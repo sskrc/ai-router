@@ -1,0 +1,567 @@
+import os
+import threading
+from io import BytesIO
+from functools import lru_cache
+from typing import List, Optional, Sequence
+
+from PIL import Image
+
+import numpy as np
+
+from ai_worker_common import (
+    bool_config,
+    int_config,
+    log_error,
+    log_info,
+    provider_signature,
+    str_config,
+)
+
+
+def _normalize_device(device: str) -> str:
+    return str(device or "").strip().lower()
+
+
+def cuda_supports_fp16() -> bool:
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return False
+
+        capability = torch.cuda.get_device_capability()
+        if isinstance(capability, (list, tuple)) and capability:
+            major = int(capability[0])
+            return major >= 7
+    except Exception:
+        return False
+    return False
+
+
+def select_torch_dtype(device: str, *, force_fp32: bool = False):
+    import torch
+
+    normalized = _normalize_device(device)
+    if not force_fp32 and normalized.startswith("cuda") and cuda_supports_fp16():
+        return torch.float16
+    return torch.float32
+
+
+def is_cuda_fp16_fallback_error(error: Exception) -> bool:
+    message = f"{type(error).__name__}: {error}".lower()
+    if any(
+        token in message
+        for token in (
+            "out of memory",
+            "oom",
+            "memory allocation failed",
+            "cuda out of memory",
+            "cublas status alloc failed",
+        )
+    ):
+        return False
+
+    return any(
+        token in message
+        for token in (
+            "half",
+            "fp16",
+            "float16",
+            "half precision",
+            "not implemented for 'half'",
+            "not implemented for 'float16'",
+            "does not support half",
+            "unsupported half",
+            "scalar type half",
+            "expected scalar type float but found half",
+            "expected scalar type half but found float",
+            "invalid device function",
+            "no kernel image is available",
+            "cudnn status not supported",
+            "cublas status not supported",
+            "cublas status execution failed",
+        )
+    )
+
+
+FACE_ANALYSIS_PROVIDER_OPTIONS = (
+    ("CUDAExecutionProvider", {"device_id": 0}),
+    ("MIGraphXExecutionProvider", {"device_id": 0}),
+    ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
+)
+
+FACE_ANALYSIS_PROVIDER_LABELS = {
+    "CUDAExecutionProvider": "cuda",
+    "MIGraphXExecutionProvider": "migraphx",
+    "OpenVINOExecutionProvider": "openvino",
+    "CPUExecutionProvider": "cpu",
+}
+
+
+def provider_name(provider_spec) -> str:
+    if isinstance(provider_spec, tuple):
+        return str(provider_spec[0])
+    return str(provider_spec)
+
+
+def provider_label(provider_name: str) -> str:
+    return FACE_ANALYSIS_PROVIDER_LABELS.get(
+        provider_name,
+        provider_name.replace("ExecutionProvider", "").lower(),
+    )
+
+
+def available_onnxruntime_providers() -> set[str]:
+    try:
+        import onnxruntime as ort
+
+        return set(ort.get_available_providers())
+    except Exception:
+        return set()
+
+
+def resolve_face_analysis_providers(
+    available_providers: Optional[Sequence[str]] = None,
+    *,
+    force_cpu: bool = False,
+) -> tuple[str, List[object]]:
+    if force_cpu:
+        return "cpu", ["CPUExecutionProvider"]
+
+    available = set(available_providers or [])
+    providers: List[object] = [
+        provider_spec
+        for provider_spec in FACE_ANALYSIS_PROVIDER_OPTIONS
+        if provider_spec[0] in available
+    ]
+    providers.append("CPUExecutionProvider")
+    return provider_label(provider_name(providers[0])), providers
+
+
+def resolve_photo_device() -> str:
+    policy = str_config("photo_ai_device_policy", "auto").lower()
+    if policy == "cpu":
+        return "cpu"
+    try:
+        import torch
+
+        if policy in {"auto", "cuda"} and torch.cuda.is_available():
+            return "cuda"
+        if policy in {"auto", "mps"} and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
+
+
+class FaceVisionRuntime:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.face_signature = ""
+        self.embedding_signature = ""
+        self.face_app = None
+        self.face_device = "none"
+        self.face_loaded = False
+        self.face_execution_provider = "none"
+        self.face_execution_providers: List[str] = []
+        self.face_ctx_id: Optional[int] = None
+        self.face_det_size = 640
+        self.face_model_name = "buffalo_l"
+        self.face_load_error: Optional[str] = None
+        self.embedding_model = None
+        self.embedding_processor = None
+        self.embedding_dtype = None
+        self.embedding_device = "none"
+        self.embedding_model_id = ""
+
+    def _face_signature(self) -> str:
+        return provider_signature(
+            [
+                "photo_face_detection_enabled",
+                "photo_ai_device_policy",
+                "photo_face_det_size",
+            ]
+        )
+
+    def _embedding_signature(self) -> str:
+        return provider_signature(
+            [
+                "photo_similarity_detection_enabled",
+                "photo_ai_device_policy",
+                "photo_image_embedding_model",
+            ]
+        )
+
+    def _load_face_app(self) -> None:
+        if not bool_config("photo_face_detection_enabled", True):
+            self.face_app = None
+            self.face_device = "disabled"
+            self.face_loaded = False
+            self.face_execution_provider = "disabled"
+            self.face_execution_providers = []
+            self.face_ctx_id = None
+            self.face_load_error = None
+            return
+        signature = self._face_signature()
+        if self.face_app is not None and signature == self.face_signature:
+            return
+        with self.lock:
+            if self.face_app is not None and signature == self.face_signature:
+                return
+            self.face_app = None
+            self.face_device = "none"
+            self.face_loaded = False
+            self.face_execution_provider = "none"
+            self.face_execution_providers = []
+            self.face_ctx_id = None
+            self.face_load_error = None
+            try:
+                from insightface.app import FaceAnalysis
+
+                device, providers = resolve_face_analysis_providers(
+                    sorted(available_onnxruntime_providers()),
+                    force_cpu=str_config("photo_ai_device_policy", "auto").lower() == "cpu",
+                )
+                ctx_id = 0 if device == "cuda" else -1
+                app = FaceAnalysis(name="buffalo_l", providers=providers)
+                det_size = int_config("photo_face_det_size", 640)
+                app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
+                self.face_app = app
+                self.face_device = device
+                self.face_loaded = True
+                self.face_execution_providers = [provider_name(provider) for provider in providers]
+                self.face_execution_provider = self.face_execution_providers[0] if self.face_execution_providers else "CPUExecutionProvider"
+                self.face_ctx_id = ctx_id
+                self.face_det_size = det_size
+                self.face_model_name = "buffalo_l"
+                self.face_signature = signature
+                log_info(f"Face detector loaded on {device} providers={self.face_execution_providers}")
+            except Exception as e:
+                self.face_signature = signature
+                self.face_app = None
+                self.face_device = "opencv_cpu_fallback"
+                self.face_loaded = False
+                self.face_execution_provider = "opencv_haar"
+                self.face_execution_providers = ["OpenCV Haar Cascade"]
+                self.face_ctx_id = None
+                self.face_load_error = str(e)
+                log_error(f"Photo face detector unavailable; using fallback without embeddings: {e}")
+
+    def _load_embedding_model(self, force_fp32: bool = False) -> None:
+        if not bool_config("photo_similarity_detection_enabled", True):
+            self.embedding_model = None
+            self.embedding_processor = None
+            self.embedding_dtype = None
+            self.embedding_device = "disabled"
+            return
+        signature = self._embedding_signature()
+        if self.embedding_model is not None and signature == self.embedding_signature:
+            return
+        with self.lock:
+            if self.embedding_model is not None and signature == self.embedding_signature:
+                return
+            self.embedding_model = None
+            self.embedding_processor = None
+            self.embedding_device = "none"
+            self.embedding_model_id = str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32")
+            import torch
+            from transformers import CLIPModel, CLIPProcessor
+
+            device = resolve_photo_device()
+            dtype_candidates = [select_torch_dtype(device, force_fp32=force_fp32)]
+            if device == "cuda" and dtype_candidates[0] == torch.float16 and not force_fp32:
+                dtype_candidates.append(torch.float32)
+
+            last_error = None
+            for dtype in dtype_candidates:
+                try:
+                    processor = CLIPProcessor.from_pretrained(self.embedding_model_id)
+                    model = CLIPModel.from_pretrained(self.embedding_model_id, torch_dtype=dtype)
+                    model.to(device)
+                    model.eval()
+                    self.embedding_processor = processor
+                    self.embedding_model = model
+                    self.embedding_dtype = dtype
+                    self.embedding_device = device
+                    self.embedding_signature = signature
+                    log_info(f"Photo image embedding model {self.embedding_model_id} loaded on {device} dtype={dtype}")
+                    return
+                except Exception as e:
+                    last_error = e
+                    self.embedding_processor = None
+                    self.embedding_model = None
+                    self.embedding_dtype = None
+                    if dtype == torch.float16 and device == "cuda" and not force_fp32 and is_cuda_fp16_fallback_error(e):
+                        log_info(f"Photo image embedding fp16 failed on cuda; retrying with fp32: {e}")
+                        continue
+                    break
+
+            self.embedding_signature = signature
+            self.embedding_model = None
+            self.embedding_processor = None
+            self.embedding_dtype = None
+            self.embedding_device = "disabled"
+            log_error(f"Photo image embedding unavailable: {last_error}")
+
+    def encode_image(self, image: Image.Image) -> tuple[Optional[str], Optional[List[float]]]:
+        self._load_embedding_model()
+        if self.embedding_model is None or self.embedding_processor is None:
+            return None, None
+        import torch
+
+        precision_retry_done = False
+        while True:
+            try:
+                with self.lock:
+                    inputs = self.embedding_processor(images=image.convert("RGB"), return_tensors="pt")
+                    inputs = {key: value.to(self.embedding_device) for key, value in inputs.items()}
+                    with torch.inference_mode():
+                        features = self.embedding_model.get_image_features(**inputs)
+                        if not hasattr(features, "norm"):
+                            if hasattr(features, "pooler_output"):
+                                features = features.pooler_output
+                            elif hasattr(features, "last_hidden_state"):
+                                features = features.last_hidden_state[:, 0]
+                            else:
+                                raise RuntimeError(f"unsupported image feature output: {type(features).__name__}")
+                        features = features / features.norm(dim=-1, keepdim=True)
+                    vector = features[0].detach().float().cpu().tolist()
+                break
+            except Exception as error:
+                if (
+                    not precision_retry_done
+                    and self.embedding_device == "cuda"
+                    and self.embedding_dtype == torch.float16
+                    and is_cuda_fp16_fallback_error(error)
+                ):
+                    log_info(f"Photo image embedding fp16 inference failed on cuda; retrying with fp32: {error}")
+                    self._load_embedding_model(force_fp32=True)
+                    if self.embedding_model is None or self.embedding_processor is None:
+                        return None, None
+                    precision_retry_done = True
+                    continue
+                raise
+        return self.embedding_model_id, vector
+
+    def detect_faces(self, image: Image.Image, frame_ms: Optional[int] = None) -> List[dict]:
+        self._load_face_app()
+        if not bool_config("photo_face_detection_enabled", True):
+            return []
+        if self.face_app is not None:
+            rgb = np.asarray(image.convert("RGB"))
+            bgr = rgb[:, :, ::-1]
+            with self.lock:
+                faces = self.face_app.get(bgr)
+            results = []
+            for index, face in enumerate(faces):
+                bbox = getattr(face, "bbox", None)
+                if bbox is None or len(bbox) < 4:
+                    continue
+                x1, y1, x2, y2 = [float(v) for v in bbox[:4]]
+                embedding = getattr(face, "normed_embedding", None)
+                if embedding is None:
+                    embedding = getattr(face, "embedding", None)
+                if embedding is not None:
+                    embedding = np.asarray(embedding, dtype=np.float32)
+                    norm = float(np.linalg.norm(embedding))
+                    embedding = (embedding / norm).tolist() if norm > 0 else embedding.tolist()
+                results.append(
+                    {
+                        "frame_ms": frame_ms,
+                        "detector_face_id": f"insightface:{frame_ms or 0}:{index}",
+                        "bbox_x": x1,
+                        "bbox_y": y1,
+                        "bbox_w": max(0.0, x2 - x1),
+                        "bbox_h": max(0.0, y2 - y1),
+                        "confidence": float(getattr(face, "det_score", 0.0) or 0.0),
+                        "embedding_model": "insightface/buffalo_l",
+                        "embedding": embedding,
+                    }
+                )
+            return results
+        return self._detect_faces_opencv_fallback(image, frame_ms)
+
+    def _detect_faces_opencv_fallback(self, image: Image.Image, frame_ms: Optional[int]) -> List[dict]:
+        try:
+            import cv2
+
+            gray = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+            cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+            cascade = cv2.CascadeClassifier(cascade_path)
+            boxes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(32, 32))
+            return [
+                {
+                    "frame_ms": frame_ms,
+                    "detector_face_id": f"opencv-haar:{frame_ms or 0}:{index}",
+                    "bbox_x": float(x),
+                    "bbox_y": float(y),
+                    "bbox_w": float(w),
+                    "bbox_h": float(h),
+                    "confidence": None,
+                    "embedding_model": None,
+                    "embedding": None,
+                }
+                for index, (x, y, w, h) in enumerate(boxes)
+            ]
+        except Exception as e:
+            log_info(f"OpenCV face fallback failed: {e}")
+            return []
+
+    def face_status(self, ensure_loaded: bool = False) -> dict:
+        if ensure_loaded:
+            self._load_face_app()
+        if not bool_config("photo_face_detection_enabled", True):
+            return {
+                "provider": "disabled",
+                "backend": "disabled",
+                "device": "none",
+                "loaded": False,
+                "detector_model": "none",
+                "execution_provider": "none",
+                "execution_providers": [],
+                "ctx_id": None,
+                "det_size": int_config("photo_face_det_size", 640),
+                "error": None,
+            }
+
+        actual_device = self.face_device
+        if actual_device == "opencv_cpu_fallback":
+            actual_device = "cpu"
+        if self.face_app is not None:
+            backend = "insightface"
+        elif self.face_device == "disabled":
+            backend = "disabled"
+        elif self.face_device == "opencv_cpu_fallback":
+            backend = "opencv_cpu_fallback"
+        else:
+            backend = self.face_device
+        execution_provider = self.face_execution_provider
+        if not self.face_loaded and self.face_device == "opencv_cpu_fallback":
+            execution_provider = "opencv_haar"
+        execution_providers = list(self.face_execution_providers)
+        if not self.face_loaded and self.face_device == "opencv_cpu_fallback":
+            execution_providers = ["OpenCV Haar Cascade"]
+        return {
+            "provider": backend,
+            "backend": backend,
+            "device": actual_device,
+            "loaded": self.face_loaded,
+            "detector_model": self.face_model_name,
+            "execution_provider": execution_provider,
+            "execution_providers": execution_providers,
+            "ctx_id": self.face_ctx_id,
+            "det_size": self.face_det_size,
+            "error": self.face_load_error,
+        }
+
+    def status(self) -> dict:
+        return {
+            "face": self.face_status(),
+            "image_embedding": {
+                "provider": "clip" if self.embedding_model is not None else self.embedding_device,
+                "model": self.embedding_model_id or str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32"),
+                "device": self.embedding_device,
+            },
+        }
+
+
+face_runtime = FaceVisionRuntime()
+# Backward-compatible alias while callers are migrated.
+photo_runtime = face_runtime
+
+
+def load_face_image(path: str) -> Image.Image:
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    from PIL import ImageOps
+
+    image = Image.open(path)
+    image = ImageOps.exif_transpose(image)
+    return image.convert("RGB")
+
+
+def load_face_image_bytes(data: bytes) -> Image.Image:
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    from PIL import ImageOps
+
+    image = Image.open(BytesIO(data))
+    image = ImageOps.exif_transpose(image)
+    return image.convert("RGB")
+
+
+def analyze_face_image(
+    image: Image.Image,
+    *,
+    frame_ms: Optional[int] = None,
+    include_embedding: bool = True,
+    include_faces: bool = True,
+    include_perceptual_hash: bool = True,
+) -> dict:
+    image_embedding_model = None
+    image_embedding = None
+    if include_embedding:
+        image_embedding_model, image_embedding = face_runtime.encode_image(image)
+
+    perceptual_hash = image_perceptual_hash(image) if include_perceptual_hash else None
+    faces = face_runtime.detect_faces(image, frame_ms=frame_ms) if include_faces else []
+    return {
+        "image_embedding_model": image_embedding_model,
+        "image_embedding": image_embedding,
+        "perceptual_hash": perceptual_hash,
+        "faces": faces,
+    }
+
+
+def analyze_face_image_bytes(
+    data: bytes,
+    frame_ms: Optional[int] = None,
+    include_embedding: bool = True,
+    include_faces: bool = True,
+    include_perceptual_hash: bool = True,
+) -> dict:
+    image = load_face_image_bytes(data)
+    return analyze_face_image(
+        image,
+        frame_ms=frame_ms,
+        include_embedding=include_embedding,
+        include_faces=include_faces,
+        include_perceptual_hash=include_perceptual_hash,
+    )
+
+
+# Backward-compatible aliases while callers are migrated.
+PhotoVisionRuntime = FaceVisionRuntime
+load_photo_image = load_face_image
+load_photo_image_bytes = load_face_image_bytes
+analyze_photo_image = analyze_face_image
+analyze_photo_image_bytes = analyze_face_image_bytes
+
+
+@lru_cache(maxsize=4)
+def _dct_matrix(size: int) -> np.ndarray:
+    indices = np.arange(size, dtype=np.float32)
+    basis = np.cos(((2.0 * indices[None, :] + 1.0) * indices[:, None] * np.pi) / (2.0 * size))
+    basis[0, :] *= np.sqrt(1.0 / size)
+    basis[1:, :] *= np.sqrt(2.0 / size)
+    return basis.astype(np.float32)
+
+
+def image_perceptual_hash(image: Image.Image) -> str:
+    small = image.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
+    pixels = np.asarray(small, dtype=np.float32)
+    dct = _dct_matrix(32) @ pixels @ _dct_matrix(32).T
+    low = dct[:8, :8]
+    median = float(np.median(low.flatten()[1:]))
+    bits = 0
+    for value in low.flatten():
+        bits = (bits << 1) | (1 if float(value) >= median else 0)
+    return f"phash64:{bits:016x}"

@@ -1,0 +1,58 @@
+[package]
+name = "fs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fuser = { version = "0.14", default-features = false }
+libc = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+bytes = "1"
+base64 = "0.22"
+uuid = { version = "1.11.0", features = ["v4", "v5"] }
+xattr = "1.4.0"
+sha2 = "0.10"
+sha1 = "0.10"
+chrono = "0.4"
+users = "0.11"
+hex = "0.4.3"
+humantime = "2.3.0"
+sha256 = "1.6.0"
+rusqlite = { version = "0.31.0", features = ["bundled"] }
+rayon = "1.11.0"
+encoding_rs = "0.8"
+regex = "1"
+# API and Task Queue
+axum = { version = "0.7.5", features = ["multipart", "ws"] }
+tokio = { version = "1.42.0", features = ["full"] }
+tokio-util = { version = "0.7.13", features = ["io"] }
+tower-http = { version = "0.6.2", features = ["fs", "cors"] }
+redis = { version = "0.27.6", features = ["tokio-comp", "json", "aio"] }
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+image = { version = "0.25", features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds"] }
+zip = "8.0.0"
+tar = "0.4"
+flate2 = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking"] }
+delharc = "0.6"
+unrar = "0.5.4"
+sevenz-rust = "0.6"
+icns = "0.4.0"
+bzip2 = "0.4"
+cab = "0.5"
+rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
+openidconnect = { version = "4.0.1", features = ["reqwest"] }
+jsonwebtoken = { version = "10.3.0", features = ["rust_crypto"] }
+dotenvy = "0.15.7"
+url = "2.5.8"
+ldap3 = "0.11.5"
+axum-extra = { version = "0.9.3", features = ["cookie", "cookie-private"] }
+mime_guess = "2.0.5"
+rand = "0.8"
+walkdir = "2.5"
+tracing = { version = "0.1", features = ["attributes"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+roxmltree = "0.21"
+async-trait = "0.1"

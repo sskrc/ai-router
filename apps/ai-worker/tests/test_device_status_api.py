@@ -1,0 +1,101 @@
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import main  # noqa: E402
+from ai_worker_common import resolve_yomitoku_device  # noqa: E402
+
+
+class FakeRuntime:
+    def __init__(self):
+        self.calls = []
+
+    def ocr_status(self, ensure_loaded: bool = False) -> dict:
+        self.calls.append(ensure_loaded)
+        return {
+            "provider": "yomitoku",
+            "configured_device": "cuda",
+            "device": "cuda",
+            "actual_device": "cuda",
+            "loaded": True,
+            "supported_devices": ["cuda", "cpu"],
+            "status": "ready",
+            "error": None,
+        }
+
+
+class FakeFaceRuntime:
+    def __init__(self):
+        self.calls = []
+
+    def face_status(self, ensure_loaded: bool = False) -> dict:
+        self.calls.append(ensure_loaded)
+        return {
+            "provider": "insightface",
+            "backend": "insightface",
+            "device": "openvino",
+            "loaded": True,
+            "detector_model": "buffalo_l",
+            "execution_provider": "OpenVINOExecutionProvider",
+            "execution_providers": ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+            "ctx_id": -1,
+            "det_size": 640,
+            "error": None,
+        }
+
+
+class DeviceStatusApiTests(unittest.TestCase):
+    def test_resolve_yomitoku_device_limits_to_cuda_or_cpu(self):
+        fake_torch_cuda = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True))
+        with patch.dict(sys.modules, {"torch": fake_torch_cuda}):
+            self.assertEqual(resolve_yomitoku_device("auto"), "cuda")
+            self.assertEqual(resolve_yomitoku_device("cuda"), "cuda")
+            self.assertEqual(resolve_yomitoku_device("cuda:0"), "cuda")
+            self.assertEqual(resolve_yomitoku_device("mps"), "cpu")
+            self.assertEqual(resolve_yomitoku_device("xpu"), "cpu")
+
+        fake_torch_cpu = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        with patch.dict(sys.modules, {"torch": fake_torch_cpu}):
+            self.assertEqual(resolve_yomitoku_device("auto"), "cpu")
+            self.assertEqual(resolve_yomitoku_device("cuda"), "cpu")
+
+    def test_device_status_endpoint_reports_ocr_and_face_runtime_devices(self):
+        fake_runtime = FakeRuntime()
+        fake_face_runtime = FakeFaceRuntime()
+        client = TestClient(main.app)
+
+        with (
+            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
+            patch.object(main, "refresh_worker_runtime", return_value=None),
+            patch.object(main, "runtime", fake_runtime),
+            patch.object(main, "face_runtime", fake_face_runtime),
+        ):
+            response = client.get("/api/ai/device-status", headers={"X-Internal-Token": "test-token"})
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["ocr"]["provider"], "yomitoku")
+            self.assertEqual(payload["ocr"]["device"], "cuda")
+            self.assertEqual(payload["ocr"]["actual_device"], "cuda")
+            self.assertEqual(payload["face"]["provider"], "insightface")
+            self.assertEqual(payload["face"]["device"], "openvino")
+            self.assertEqual(payload["face"]["execution_provider"], "OpenVINOExecutionProvider")
+            self.assertEqual(fake_runtime.calls, [True])
+            self.assertEqual(fake_face_runtime.calls, [True])
+
+            response = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"})
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(fake_runtime.calls, [True, True])
+            self.assertEqual(fake_face_runtime.calls, [True, True])
+
+
+if __name__ == "__main__":
+    unittest.main()

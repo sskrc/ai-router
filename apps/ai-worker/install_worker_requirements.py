@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Install ai-worker requirements while choosing a torch wheel that fits the GPU.
+
+The ai-worker requirements file intentionally keeps ``torch`` generic so the
+installer can decide which wheel index to use at install time.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Iterable, Sequence
+
+TORCH_FAMILY_NAMES = {"torch", "torchvision", "torchaudio"}
+DEFAULT_CU126_INDEX_URL = "https://download.pytorch.org/whl/cu126"
+DEFAULT_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
+
+
+def log(message: str) -> None:
+    print(f"[ai-worker requirements] {message}", flush=True)
+
+
+def normalize_requirement_name(line: str) -> str | None:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    if stripped.startswith(("-", ".", "/")):
+        return None
+
+    candidate = stripped.split(";", 1)[0].strip()
+    if " @ " in candidate:
+        candidate = candidate.split(" @ ", 1)[0].strip()
+    if "://" in candidate:
+        return None
+    candidate = candidate.split("[", 1)[0]
+    match = re.match(r"^([A-Za-z0-9_.-]+)", candidate)
+    if not match:
+        return None
+    return match.group(1).lower()
+
+
+def split_requirement_lines(lines: Iterable[str]) -> tuple[list[str], list[str]]:
+    torch_lines: list[str] = []
+    other_lines: list[str] = []
+
+    for line in lines:
+        name = normalize_requirement_name(line)
+        if name in TORCH_FAMILY_NAMES:
+            torch_lines.append(line)
+        else:
+            other_lines.append(line)
+
+    return torch_lines, other_lines
+
+
+def parse_compute_capability(raw_value: str) -> tuple[int, int] | None:
+    match = re.fullmatch(r"(\d+)(?:\.(\d+))?", raw_value.strip())
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2) or 0)
+
+
+def query_nvidia_gpus() -> list[tuple[str, tuple[int, int]]]:
+    cmd = [
+        "nvidia-smi",
+        "--query-gpu=name,compute_cap",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return []
+
+    gpus: list[tuple[str, tuple[int, int]]] = []
+    for row in csv.reader(result.stdout.splitlines()):
+        if len(row) < 2:
+            continue
+        name = row[0].strip()
+        capability = parse_compute_capability(row[-1])
+        if capability is None:
+            continue
+        gpus.append((name, capability))
+    return gpus
+
+
+def normalize_index_override(value: str | None) -> str | None:
+    if value is None:
+        return None
+
+    token = value.strip()
+    if not token:
+        return None
+
+    lowered = token.lower()
+    if lowered in {"auto", "default", "none", "pypi"}:
+        return None
+    if lowered in {"cpu", "cpuonly"}:
+        return DEFAULT_CPU_INDEX_URL
+    if lowered in {"cu126", "cuda126"}:
+        return DEFAULT_CU126_INDEX_URL
+    if token.startswith(("http://", "https://")):
+        return token
+
+    raise SystemExit(
+        "AI_WORKER_TORCH_INDEX_URL must be one of auto/default/none/pypi/cpu/cu126 or a full URL"
+    )
+
+
+def choose_torch_index_url(
+    index_override: str | None,
+    gpus: Sequence[tuple[str, tuple[int, int]]],
+) -> tuple[str | None, str]:
+    explicit = normalize_index_override(index_override)
+    if explicit is not None:
+        return explicit, f"using explicit AI_WORKER_TORCH_INDEX_URL={index_override!r}"
+
+    if not gpus:
+        return None, "no NVIDIA GPUs were detected, using the default PyPI wheel"
+
+    minimum_capability = min(capability for _, capability in gpus)
+    gpu_summary = ", ".join(
+        f"{name} (sm_{capability[0]}{capability[1]})" for name, capability in gpus
+    )
+    if minimum_capability < (7, 5):
+        return (
+            DEFAULT_CU126_INDEX_URL,
+            f"detected legacy NVIDIA GPU(s): {gpu_summary}; selecting the cu126 wheel",
+        )
+
+    return None, (
+        f"detected NVIDIA GPU(s): {gpu_summary}; "
+        "using the default PyPI wheel"
+    )
+
+
+def install_requirements(
+    python_bin: str,
+    requirements_path: Path,
+    index_url: str | None,
+) -> None:
+    all_lines = requirements_path.read_text(encoding="utf-8").splitlines()
+    torch_lines, other_lines = split_requirement_lines(all_lines)
+
+    if torch_lines:
+        log(f"Installing torch family requirements: {', '.join(torch_lines)}")
+        torch_cmd = [python_bin, "-m", "pip", "install"]
+        if index_url is not None:
+            torch_cmd.extend(["--index-url", index_url])
+        torch_cmd.extend(torch_lines)
+        subprocess.run(torch_cmd, check=True)
+    else:
+        log("No torch family requirements were found in the requirements file")
+
+    install_body = any(line.strip() and not line.strip().startswith("#") for line in other_lines)
+    if not install_body:
+        log("No additional requirements to install")
+        return
+
+    with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+        tmp.write("\n".join(other_lines))
+        if not other_lines or other_lines[-1] != "":
+            tmp.write("\n")
+        filtered_path = Path(tmp.name)
+
+    try:
+        log(f"Installing remaining requirements from {requirements_path}")
+        subprocess.run([python_bin, "-m", "pip", "install", "-r", str(filtered_path)], check=True)
+    finally:
+        try:
+            filtered_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Install ai-worker requirements with a torch wheel chosen for the GPU."
+    )
+    parser.add_argument("--python", required=True, help="Python interpreter to run pip through")
+    parser.add_argument(
+        "--requirements",
+        required=True,
+        help="Path to the ai-worker requirements.txt file",
+    )
+    parser.add_argument(
+        "--torch-index-url",
+        default=os.getenv("AI_WORKER_TORCH_INDEX_URL", "auto"),
+        help=(
+            "Optional override for the torch index. Use auto/default/none/pypi, "
+            "cpu, cu126, or a full URL."
+        ),
+    )
+    args = parser.parse_args(argv)
+
+    requirements_path = Path(args.requirements)
+    if not requirements_path.is_file():
+        raise SystemExit(f"requirements file not found: {requirements_path}")
+
+    gpus = query_nvidia_gpus()
+    index_url, reason = choose_torch_index_url(args.torch_index_url, gpus)
+    log(reason)
+    install_requirements(args.python, requirements_path, index_url)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

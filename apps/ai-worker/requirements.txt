@@ -1,0 +1,18 @@
+# FastAPI API (main.py): OCR and photo analysis HTTP APIs
+fastapi
+uvicorn[standard]
+requests
+python-dotenv
+
+# Face embeddings / image processing
+torch
+transformers
+
+# Imaging & OCR (process_image / Yomitoku in main.py)
+pillow
+pillow-heif
+numpy
+opencv-python
+yomitoku
+insightface
+onnxruntime
