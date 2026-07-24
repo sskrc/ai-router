@@ -16,7 +16,4 @@ __pycache__/
 *.py[cod]
 apps/ai-worker/.pycache-root-owned/
 test/
-build/
-native/
-prebuilt-binaries/
-work/
+native-stack/
