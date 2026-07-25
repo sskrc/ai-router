@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 TORCH_FAMILY_NAMES = {"torch", "torchvision", "torchaudio"}
+ONNXRUNTIME_NAMES = {"onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino"}
 DEFAULT_CU126_INDEX_URL = "https://download.pytorch.org/whl/cu126"
 DEFAULT_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
 
@@ -45,18 +46,23 @@ def normalize_requirement_name(line: str) -> str | None:
     return match.group(1).lower()
 
 
-def split_requirement_lines(lines: Iterable[str]) -> tuple[list[str], list[str]]:
+def split_requirement_lines(
+    lines: Iterable[str],
+) -> tuple[list[str], list[str], list[str]]:
     torch_lines: list[str] = []
+    onnxruntime_lines: list[str] = []
     other_lines: list[str] = []
 
     for line in lines:
         name = normalize_requirement_name(line)
         if name in TORCH_FAMILY_NAMES:
             torch_lines.append(line)
+        elif name in ONNXRUNTIME_NAMES:
+            onnxruntime_lines.append(line)
         else:
             other_lines.append(line)
 
-    return torch_lines, other_lines
+    return torch_lines, onnxruntime_lines, other_lines
 
 
 def parse_compute_capability(raw_value: str) -> tuple[int, int] | None:
@@ -92,6 +98,76 @@ def query_nvidia_gpus() -> list[tuple[str, tuple[int, int]]]:
             continue
         gpus.append((name, capability))
     return gpus
+
+
+def sysfs_class_has_intel_device(class_dir: str) -> bool:
+    try:
+        entries = list(Path(class_dir).iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        try:
+            vendor = (entry / "device" / "vendor").read_text().strip()
+        except OSError:
+            continue
+        if vendor.lower() == "0x8086":
+            return True
+    return False
+
+
+def intel_accelerator_available() -> bool:
+    """OpenVINO is only worth installing when an Intel GPU or NPU is present."""
+    try:
+        render_nodes = any(
+            entry.name.startswith("renderD") for entry in Path("/dev/dri").iterdir()
+        )
+    except OSError:
+        render_nodes = False
+    if render_nodes and sysfs_class_has_intel_device("/sys/class/drm"):
+        return True
+    return Path("/dev/accel").exists() and sysfs_class_has_intel_device("/sys/class/accel")
+
+
+def choose_onnxruntime_package(
+    package_override: str | None,
+    gpus: Sequence[tuple[str, tuple[int, int]]],
+) -> tuple[str, str]:
+    """Pick the onnxruntime build whose execution providers fit this machine.
+
+    Only one onnxruntime distribution can be installed at a time, so the
+    execution-provider fallback in face_worker.py (CUDA -> ROCm/MIGraphX ->
+    OpenVINO -> CPU) is bounded by this choice.
+    """
+    token = (package_override or "").strip().lower()
+    if token and token not in {"auto", "default"}:
+        if token in {"cpu", "cpuonly"}:
+            return "onnxruntime", "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=cpu"
+        if token in {"cuda", "gpu"}:
+            return "onnxruntime-gpu", "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=cuda"
+        if token == "openvino":
+            return (
+                "onnxruntime-openvino",
+                "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=openvino",
+            )
+        if token in ONNXRUNTIME_NAMES:
+            return token, f"using explicit AI_WORKER_ONNXRUNTIME_PACKAGE={token}"
+        raise SystemExit(
+            "AI_WORKER_ONNXRUNTIME_PACKAGE must be one of auto/cpu/cuda/gpu/openvino "
+            "or an explicit onnxruntime package name"
+        )
+
+    if gpus:
+        gpu_summary = ", ".join(name for name, _ in gpus)
+        return (
+            "onnxruntime-gpu",
+            f"detected NVIDIA GPU(s): {gpu_summary}; installing onnxruntime-gpu",
+        )
+    if intel_accelerator_available():
+        return (
+            "onnxruntime-openvino",
+            "detected Intel accelerator; installing onnxruntime-openvino",
+        )
+    return "onnxruntime", "no supported accelerator detected; installing CPU onnxruntime"
 
 
 def normalize_index_override(value: str | None) -> str | None:
@@ -144,13 +220,31 @@ def choose_torch_index_url(
     )
 
 
+def onnxruntime_install_lines(
+    onnxruntime_lines: Sequence[str],
+    package: str,
+) -> list[str]:
+    if not onnxruntime_lines:
+        return []
+    if package == "onnxruntime":
+        return list(onnxruntime_lines)
+    # Swap the distribution while keeping any version pin from the
+    # requirements line (e.g. "onnxruntime==1.20" -> "onnxruntime-gpu==1.20").
+    swapped: list[str] = []
+    for line in onnxruntime_lines:
+        name = normalize_requirement_name(line) or "onnxruntime"
+        swapped.append(line.strip().replace(name, package, 1))
+    return swapped
+
+
 def install_requirements(
     python_bin: str,
     requirements_path: Path,
     index_url: str | None,
+    onnxruntime_package: str,
 ) -> None:
     all_lines = requirements_path.read_text(encoding="utf-8").splitlines()
-    torch_lines, other_lines = split_requirement_lines(all_lines)
+    torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(all_lines)
 
     if torch_lines:
         log(f"Installing torch family requirements: {', '.join(torch_lines)}")
@@ -161,6 +255,14 @@ def install_requirements(
         subprocess.run(torch_cmd, check=True)
     else:
         log("No torch family requirements were found in the requirements file")
+
+    onnxruntime_install = onnxruntime_install_lines(onnxruntime_lines, onnxruntime_package)
+    if onnxruntime_install:
+        log(f"Installing onnxruntime requirements: {', '.join(onnxruntime_install)}")
+        subprocess.run(
+            [python_bin, "-m", "pip", "install", *onnxruntime_install],
+            check=True,
+        )
 
     install_body = any(line.strip() and not line.strip().startswith("#") for line in other_lines)
     if not install_body:
@@ -201,6 +303,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "cpu, cu126, or a full URL."
         ),
     )
+    parser.add_argument(
+        "--onnxruntime-package",
+        default=os.getenv("AI_WORKER_ONNXRUNTIME_PACKAGE", "auto"),
+        help=(
+            "Optional override for the onnxruntime distribution. Use "
+            "auto/cpu/cuda/gpu/openvino or an explicit package name."
+        ),
+    )
     args = parser.parse_args(argv)
 
     requirements_path = Path(args.requirements)
@@ -210,7 +320,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     gpus = query_nvidia_gpus()
     index_url, reason = choose_torch_index_url(args.torch_index_url, gpus)
     log(reason)
-    install_requirements(args.python, requirements_path, index_url)
+    onnxruntime_package, onnxruntime_reason = choose_onnxruntime_package(
+        args.onnxruntime_package, gpus
+    )
+    log(onnxruntime_reason)
+    install_requirements(args.python, requirements_path, index_url, onnxruntime_package)
     return 0
 
 

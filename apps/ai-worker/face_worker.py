@@ -84,17 +84,28 @@ def is_cuda_fp16_fallback_error(error: Exception) -> bool:
     )
 
 
+# Fallback order: CUDA -> HIP (ROCm/MIGraphX) -> OpenVINO -> CPU.
+# ONNX Runtime has no Vulkan execution provider, so the Vulkan tier used by
+# the native llama.cpp/whisper.cpp stack has no equivalent here.
 FACE_ANALYSIS_PROVIDER_OPTIONS = (
     ("CUDAExecutionProvider", {"device_id": 0}),
+    ("ROCMExecutionProvider", {"device_id": 0}),
     ("MIGraphXExecutionProvider", {"device_id": 0}),
     ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
 )
 
 FACE_ANALYSIS_PROVIDER_LABELS = {
     "CUDAExecutionProvider": "cuda",
-    "MIGraphXExecutionProvider": "migraphx",
+    "ROCMExecutionProvider": "hip",
+    "MIGraphXExecutionProvider": "hip",
     "OpenVINOExecutionProvider": "openvino",
     "CPUExecutionProvider": "cpu",
+}
+
+GPU_EXECUTION_PROVIDERS = {
+    "CUDAExecutionProvider",
+    "ROCMExecutionProvider",
+    "MIGraphXExecutionProvider",
 }
 
 

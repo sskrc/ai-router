@@ -7,8 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from install_worker_requirements import (  # noqa: E402
     DEFAULT_CPU_INDEX_URL,
     DEFAULT_CU126_INDEX_URL,
+    choose_onnxruntime_package,
     choose_torch_index_url,
     normalize_requirement_name,
+    onnxruntime_install_lines,
     split_requirement_lines,
 )
 
@@ -25,13 +27,14 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
         self.assertIsNone(normalize_requirement_name("-r extra.txt"))
 
     def test_split_requirement_lines_filters_torch_family(self):
-        torch_lines, other_lines = split_requirement_lines(
+        torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(
             [
                 "# comment",
                 "fastapi",
                 "torch==2.12.1",
                 "torchvision==0.27.1",
                 "torchaudio==2.12.1",
+                "onnxruntime",
                 "-r extra.txt",
                 "",
             ]
@@ -41,7 +44,33 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
             torch_lines,
             ["torch==2.12.1", "torchvision==0.27.1", "torchaudio==2.12.1"],
         )
+        self.assertEqual(onnxruntime_lines, ["onnxruntime"])
         self.assertEqual(other_lines, ["# comment", "fastapi", "-r extra.txt", ""])
+
+    def test_choose_onnxruntime_package_prefers_cuda_when_nvidia_present(self):
+        package, reason = choose_onnxruntime_package(
+            "auto",
+            [("GeForce RTX 4090", (8, 9))],
+        )
+
+        self.assertEqual(package, "onnxruntime-gpu")
+        self.assertIn("NVIDIA", reason)
+
+    def test_choose_onnxruntime_package_honors_explicit_override(self):
+        package, reason = choose_onnxruntime_package("openvino", [])
+
+        self.assertEqual(package, "onnxruntime-openvino")
+        self.assertIn("explicit", reason)
+
+    def test_onnxruntime_install_lines_keeps_version_pins(self):
+        self.assertEqual(
+            onnxruntime_install_lines(["onnxruntime==1.20.1"], "onnxruntime-gpu"),
+            ["onnxruntime-gpu==1.20.1"],
+        )
+        self.assertEqual(
+            onnxruntime_install_lines(["onnxruntime"], "onnxruntime"),
+            ["onnxruntime"],
+        )
 
     def test_choose_torch_index_uses_cu126_for_pascal(self):
         index_url, reason = choose_torch_index_url(
