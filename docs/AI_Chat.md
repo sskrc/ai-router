@@ -257,11 +257,18 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 できること:
 
-- 画像はキャプションと OCR を返す
+- 画像は、チャットモデルが画像入力対応なら画像本体を base64 で tool 結果メッセージに直接添付し、モデル自身が確認できる(RAG 検索でヒットした画像がユーザーの探しているものかの確認などに使える)
+- チャットモデルが画像非対応の場合は、ビジョンモデルによるキャプションと OCR のテキストにフォールバックする
 - 音声/動画は文字起こし結果を返す
 - PDF や Office 文書は抽出テキストの関連箇所を返す
 - 対象がディレクトリなら `list_files` と同じように一覧する
 - 判定できない形式はメタデータだけ返す
+
+画像の直接添付の制御:
+
+- `AI_CHAT_DIRECT_IMAGE_INPUT=0` で無効化(常にキャプション方式になる)
+- `AI_CHAT_DIRECT_IMAGE_MAX_BYTES` で直接添付する最大バイト数を指定(既定 20MB。超えた画像はキャプション方式にフォールバック)
+- 直接添付した base64 画像は SSE イベントやフロントエンドには送られず、LLM への tool メッセージにだけ含まれる
 
 ### `inspect_file`
 
@@ -299,7 +306,15 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 Tool 呼び出し時点では実行せず、`pending_operation` と差分/操作プレビューを返します。フロントエンドの確認ボタンから `/api/fs/ai/operations/execute` を呼んだ時点で実行されます。
 
+確認待ち操作はサーバー側にも保存されます。承認エンドポイントはクライアントが送る operation JSON を実行内容としては信頼せず、`operation_id` でサーバー側に登録済みの内容を照合・実行します(改変防止・ワンショット実行。失敗時は再承認可能)。登録の有効期限は `AI_PENDING_OPERATION_TTL_SECS`(既定 6 時間)です。
+
 既存ファイルの編集/上書きは、確認待ち作成時の SHA-256 を保持します。確認までの間に対象ファイルが変更されていた場合、実行時に stale conflict として止めます。
+
+編集系 Tool 共通の安全機構:
+
+- **read 強制**: `edit_file_replace` / `edit_file_lines` / 既存ファイルへの `write_file` は、事前に `read_file`(または `open_original_file`)で対象を読んでいないと提案自体が失敗します。読んだ後に対象が変更された場合も再読込を要求します。`AI_EDIT_REQUIRE_READ=0` で無効化できます。
+- **非 UTF-8 拒否**: UTF-8 として読めないファイル(バイナリや別エンコーディング)への編集は、内容破壊を防ぐため拒否します。
+- **編集/削除前バックアップ**: 上書き・削除の直前に物理ファイルを `AI_EDIT_BACKUP_DIR`(未指定なら最初のストレージプールの `ai_backups/`)へコピーします。uuid ごとに直近 `AI_EDIT_BACKUP_KEEP`(既定 5)世代を保持し、`index.jsonl` に記録します。ディレクトリ削除時は合計 `AI_EDIT_BACKUP_MAX_TOTAL_BYTES`(既定 500MB)まで再帰的にバックアップします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
 
 ### `edit_file_replace`
 
@@ -320,6 +335,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 - 対象はテキストファイルのみ
 - 対象サイズ上限は `AI_EDIT_TOOL_MAX_FILE_BYTES`、既定値 `2MB`
 - `replace_all=false` で SEARCH が複数一致した場合は失敗する
+- SEARCH が 0 件一致の場合、ファイル内の最も近い箇所(空白/インデント違いや類似行)を行番号つきでエラーに含めて返し、AI の自己修正を促す
 
 ### `edit_file_lines`
 
@@ -333,6 +349,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | `start_line` | Yes | 置換開始行 |
 | `end_line` | Yes | 置換終了行 |
 | `replacement` | No | 置換後テキスト。空なら範囲削除 |
+| `expected_text` | No | 置換対象範囲の現内容。指定すると照合し、行番号ズレによる誤編集を防ぐ(推奨) |
 
 ### `write_file`
 
@@ -345,7 +362,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | `target` | 条件付き | 作成/上書き先のストレージ抽象化 path |
 | `filename` | 条件付き | `target` を省略する場合のファイル名 |
 | `content` | Yes | 書き込むテキスト全文 |
-| `overwrite` | No | 既存ファイルの上書きを許可する。既定値 `true` |
+| `overwrite` | No | 既存ファイルの上書きを許可する。既定値 `false`(明示した場合のみ全文上書き可) |
 
 制限:
 
@@ -377,6 +394,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 制限:
 
 - root directory は削除不可
+- 削除前にバックアップ機構(前述)で物理ファイルを退避し、実行結果に `backed_up` / `skipped` 件数を返す
 - 既定では必ず確認待ち
 
 ## yt-dlp Tool
