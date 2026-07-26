@@ -56,3 +56,4 @@ tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 roxmltree = "0.21"
 async-trait = "0.1"
+yrs = "0.24"

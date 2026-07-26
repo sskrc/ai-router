@@ -1,6 +1,7 @@
 apps/ai-worker/qdrant_db/
 apps/ai-worker/venv/
 apps/frontend-web/node_modules/
+node_modules/
 target/
 参考資料/
 .git/

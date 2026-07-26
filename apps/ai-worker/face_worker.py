@@ -149,6 +149,59 @@ def resolve_face_analysis_providers(
     return provider_label(provider_name(providers[0])), providers
 
 
+def active_session_providers(face_app) -> List[str]:
+    """Execution providers the loaded ONNX sessions actually use.
+
+    ONNX Runtime silently drops providers it cannot initialize (e.g. the CUDA
+    provider without a working GPU), so the requested provider list is not a
+    reliable source for status reporting.
+    """
+    providers: List[str] = []
+    for model in getattr(face_app, "models", {}).values():
+        session = getattr(model, "session", None)
+        get_providers = getattr(session, "get_providers", None)
+        if not callable(get_providers):
+            continue
+        try:
+            for provider in get_providers():
+                if provider not in providers:
+                    providers.append(provider)
+        except Exception:
+            continue
+    return providers
+
+
+def effective_provider_name(active_providers: Sequence[str]) -> Optional[str]:
+    for provider_spec in FACE_ANALYSIS_PROVIDER_OPTIONS:
+        if provider_spec[0] in active_providers:
+            return provider_spec[0]
+    if "CPUExecutionProvider" in active_providers:
+        return "CPUExecutionProvider"
+    return active_providers[0] if active_providers else None
+
+
+def preload_gpu_runtime_libraries() -> None:
+    """Load the CUDA/cuDNN shared libraries that ship with the torch wheels.
+
+    onnxruntime-gpu does not bundle them; importing torch first brings the
+    pip-installed NVIDIA libraries into the process so the CUDA execution
+    provider can resolve them. onnxruntime >= 1.21 also offers preload_dlls()
+    which searches the pip-installed NVIDIA packages directly.
+    """
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        pass
+    try:
+        import onnxruntime as ort
+
+        preload = getattr(ort, "preload_dlls", None)
+        if callable(preload):
+            preload()
+    except Exception:
+        pass
+
+
 def resolve_photo_device() -> str:
     policy = str_config("photo_ai_device_policy", "auto").lower()
     if policy == "cpu":
@@ -226,37 +279,84 @@ class FaceVisionRuntime:
             self.face_execution_providers = []
             self.face_ctx_id = None
             self.face_load_error = None
-            try:
-                from insightface.app import FaceAnalysis
+            requested_device, providers = resolve_face_analysis_providers(
+                sorted(available_onnxruntime_providers()),
+                force_cpu=str_config("photo_ai_device_policy", "auto").lower() == "cpu",
+            )
+            # Fallback chain: the resolved providers (CUDA/HIP/OpenVINO -> CPU
+            # inside one session), then a pure-CPU session if that load blew
+            # up, then the OpenCV Haar cascade as a last resort.
+            attempts = [(requested_device, providers)]
+            if providers != ["CPUExecutionProvider"]:
+                attempts.append(("cpu", ["CPUExecutionProvider"]))
 
-                device, providers = resolve_face_analysis_providers(
-                    sorted(available_onnxruntime_providers()),
-                    force_cpu=str_config("photo_ai_device_policy", "auto").lower() == "cpu",
-                )
-                ctx_id = 0 if device == "cuda" else -1
-                app = FaceAnalysis(name="buffalo_l", providers=providers)
-                det_size = int_config("photo_face_det_size", 640)
-                app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
-                self.face_app = app
-                self.face_device = device
-                self.face_loaded = True
-                self.face_execution_providers = [provider_name(provider) for provider in providers]
-                self.face_execution_provider = self.face_execution_providers[0] if self.face_execution_providers else "CPUExecutionProvider"
-                self.face_ctx_id = ctx_id
-                self.face_det_size = det_size
-                self.face_model_name = "buffalo_l"
-                self.face_signature = signature
-                log_info(f"Face detector loaded on {device} providers={self.face_execution_providers}")
-            except Exception as e:
-                self.face_signature = signature
-                self.face_app = None
-                self.face_device = "opencv_cpu_fallback"
-                self.face_loaded = False
-                self.face_execution_provider = "opencv_haar"
-                self.face_execution_providers = ["OpenCV Haar Cascade"]
-                self.face_ctx_id = None
-                self.face_load_error = str(e)
-                log_error(f"Photo face detector unavailable; using fallback without embeddings: {e}")
+            last_error: Optional[Exception] = None
+            for attempt_device, attempt_providers in attempts:
+                try:
+                    from insightface.app import FaceAnalysis
+
+                    if any(
+                        provider_name(provider) in GPU_EXECUTION_PROVIDERS
+                        for provider in attempt_providers
+                    ):
+                        preload_gpu_runtime_libraries()
+                    ctx_id = 0 if attempt_device in {"cuda", "hip", "migraphx"} else -1
+                    app = FaceAnalysis(name="buffalo_l", providers=attempt_providers)
+                    det_size = int_config("photo_face_det_size", 640)
+                    app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
+
+                    # Report the provider ONNX Runtime actually initialized;
+                    # it silently drops providers it cannot load.
+                    active_providers = active_session_providers(app)
+                    effective = effective_provider_name(active_providers)
+                    if effective is not None:
+                        device = provider_label(effective)
+                        execution_provider = effective
+                        execution_providers = active_providers
+                    else:
+                        device = attempt_device
+                        execution_provider = (
+                            provider_name(attempt_providers[0])
+                            if attempt_providers
+                            else "CPUExecutionProvider"
+                        )
+                        execution_providers = [
+                            provider_name(provider) for provider in attempt_providers
+                        ]
+                    if device != attempt_device:
+                        log_info(
+                            f"Face detector requested {attempt_device} but ONNX Runtime "
+                            f"initialized {device}; active providers={active_providers}"
+                        )
+
+                    self.face_app = app
+                    self.face_device = device
+                    self.face_loaded = True
+                    self.face_execution_providers = execution_providers
+                    self.face_execution_provider = execution_provider
+                    self.face_ctx_id = ctx_id
+                    self.face_det_size = det_size
+                    self.face_model_name = "buffalo_l"
+                    self.face_signature = signature
+                    log_info(f"Face detector loaded on {device} providers={execution_providers}")
+                    return
+                except Exception as e:
+                    last_error = e
+                    log_error(
+                        f"Face detector failed to load with providers {attempt_providers}: {e}"
+                    )
+
+            self.face_signature = signature
+            self.face_app = None
+            self.face_device = "opencv_cpu_fallback"
+            self.face_loaded = False
+            self.face_execution_provider = "opencv_haar"
+            self.face_execution_providers = ["OpenCV Haar Cascade"]
+            self.face_ctx_id = None
+            self.face_load_error = str(last_error)
+            log_error(
+                f"Photo face detector unavailable; using fallback without embeddings: {last_error}"
+            )
 
     def _load_embedding_model(self, force_fp32: bool = False) -> None:
         if not bool_config("photo_similarity_detection_enabled", True):
@@ -278,34 +378,45 @@ class FaceVisionRuntime:
             import torch
             from transformers import CLIPModel, CLIPProcessor
 
-            device = resolve_photo_device()
-            dtype_candidates = [select_torch_dtype(device, force_fp32=force_fp32)]
-            if device == "cuda" and dtype_candidates[0] == torch.float16 and not force_fp32:
-                dtype_candidates.append(torch.float32)
+            # Fall back to CPU when the accelerator fails to load the model;
+            # a broken GPU stack must not disable image embeddings entirely.
+            preferred_device = resolve_photo_device()
+            device_candidates = [preferred_device]
+            if preferred_device != "cpu":
+                device_candidates.append("cpu")
 
             last_error = None
-            for dtype in dtype_candidates:
-                try:
-                    processor = CLIPProcessor.from_pretrained(self.embedding_model_id)
-                    model = CLIPModel.from_pretrained(self.embedding_model_id, torch_dtype=dtype)
-                    model.to(device)
-                    model.eval()
-                    self.embedding_processor = processor
-                    self.embedding_model = model
-                    self.embedding_dtype = dtype
-                    self.embedding_device = device
-                    self.embedding_signature = signature
-                    log_info(f"Photo image embedding model {self.embedding_model_id} loaded on {device} dtype={dtype}")
-                    return
-                except Exception as e:
-                    last_error = e
-                    self.embedding_processor = None
-                    self.embedding_model = None
-                    self.embedding_dtype = None
-                    if dtype == torch.float16 and device == "cuda" and not force_fp32 and is_cuda_fp16_fallback_error(e):
-                        log_info(f"Photo image embedding fp16 failed on cuda; retrying with fp32: {e}")
-                        continue
-                    break
+            for device in device_candidates:
+                dtype_candidates = [select_torch_dtype(device, force_fp32=force_fp32)]
+                if device == "cuda" and dtype_candidates[0] == torch.float16 and not force_fp32:
+                    dtype_candidates.append(torch.float32)
+
+                for dtype in dtype_candidates:
+                    try:
+                        processor = CLIPProcessor.from_pretrained(self.embedding_model_id)
+                        model = CLIPModel.from_pretrained(self.embedding_model_id, torch_dtype=dtype)
+                        model.to(device)
+                        model.eval()
+                        self.embedding_processor = processor
+                        self.embedding_model = model
+                        self.embedding_dtype = dtype
+                        self.embedding_device = device
+                        self.embedding_signature = signature
+                        if device != preferred_device:
+                            log_info(
+                                f"Photo image embedding fell back from {preferred_device} to {device}: {last_error}"
+                            )
+                        log_info(f"Photo image embedding model {self.embedding_model_id} loaded on {device} dtype={dtype}")
+                        return
+                    except Exception as e:
+                        last_error = e
+                        self.embedding_processor = None
+                        self.embedding_model = None
+                        self.embedding_dtype = None
+                        if dtype == torch.float16 and device == "cuda" and not force_fp32 and is_cuda_fp16_fallback_error(e):
+                            log_info(f"Photo image embedding fp16 failed on cuda; retrying with fp32: {e}")
+                            continue
+                        break
 
             self.embedding_signature = signature
             self.embedding_model = None
