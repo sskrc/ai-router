@@ -1,5 +1,6 @@
 import os
 import threading
+import time
 from io import BytesIO
 from functools import lru_cache
 from typing import List, Optional, Sequence
@@ -14,6 +15,7 @@ from ai_worker_common import (
     log_error,
     log_info,
     provider_signature,
+    release_torch_memory,
     str_config,
 )
 
@@ -123,11 +125,16 @@ def provider_label(provider_name: str) -> str:
 
 
 def available_onnxruntime_providers() -> set[str]:
+    # onnxruntime-gpu links the CUDA runtime at import time; the libraries
+    # ship with the torch wheels, so they must be preloaded before the first
+    # onnxruntime import or the import itself fails on GPU machines.
+    preload_gpu_runtime_libraries()
     try:
         import onnxruntime as ort
 
         return set(ort.get_available_providers())
-    except Exception:
+    except Exception as error:
+        log_error(f"onnxruntime is unavailable: {error}")
         return set()
 
 
@@ -232,11 +239,15 @@ class FaceVisionRuntime:
         self.face_det_size = 640
         self.face_model_name = "buffalo_l"
         self.face_load_error: Optional[str] = None
+        self.face_loaded_once = False
+        self.face_last_used = 0.0
         self.embedding_model = None
         self.embedding_processor = None
         self.embedding_dtype = None
         self.embedding_device = "none"
         self.embedding_model_id = ""
+        self.embedding_loaded_once = False
+        self.embedding_last_used = 0.0
 
     def _face_signature(self) -> str:
         return provider_signature(
@@ -332,6 +343,8 @@ class FaceVisionRuntime:
                     self.face_app = app
                     self.face_device = device
                     self.face_loaded = True
+                    self.face_loaded_once = True
+                    self.face_last_used = time.monotonic()
                     self.face_execution_providers = execution_providers
                     self.face_execution_provider = execution_provider
                     self.face_ctx_id = ctx_id
@@ -401,6 +414,8 @@ class FaceVisionRuntime:
                         self.embedding_model = model
                         self.embedding_dtype = dtype
                         self.embedding_device = device
+                        self.embedding_loaded_once = True
+                        self.embedding_last_used = time.monotonic()
                         self.embedding_signature = signature
                         if device != preferred_device:
                             log_info(
@@ -425,10 +440,39 @@ class FaceVisionRuntime:
             self.embedding_device = "disabled"
             log_error(f"Photo image embedding unavailable: {last_error}")
 
+    def unload_face(self) -> None:
+        with self.lock:
+            if self.face_app is None:
+                return
+            log_info(f"Unloading idle face detector (device {self.face_device})")
+            self.face_app = None
+            self.face_loaded = False
+        release_torch_memory()
+
+    def unload_embedding(self) -> None:
+        with self.lock:
+            if self.embedding_model is None:
+                return
+            log_info(f"Unloading idle photo image embedding model (device {self.embedding_device})")
+            self.embedding_model = None
+            self.embedding_processor = None
+            self.embedding_dtype = None
+        release_torch_memory()
+
+    def unload_idle(self, idle_timeout_seconds: float) -> None:
+        if idle_timeout_seconds <= 0:
+            return
+        now = time.monotonic()
+        if self.face_app is not None and now - self.face_last_used > idle_timeout_seconds:
+            self.unload_face()
+        if self.embedding_model is not None and now - self.embedding_last_used > idle_timeout_seconds:
+            self.unload_embedding()
+
     def encode_image(self, image: Image.Image) -> tuple[Optional[str], Optional[List[float]]]:
         self._load_embedding_model()
         if self.embedding_model is None or self.embedding_processor is None:
             return None, None
+        self.embedding_last_used = time.monotonic()
         import torch
 
         precision_retry_done = False
@@ -469,6 +513,7 @@ class FaceVisionRuntime:
         self._load_face_app()
         if not bool_config("photo_face_detection_enabled", True):
             return []
+        self.face_last_used = time.monotonic()
         if self.face_app is not None:
             rgb = np.asarray(image.convert("RGB"))
             bgr = rgb[:, :, ::-1]
@@ -551,12 +596,21 @@ class FaceVisionRuntime:
             actual_device = "cpu"
         if self.face_app is not None:
             backend = "insightface"
+            state = "loaded"
         elif self.face_device == "disabled":
             backend = "disabled"
+            state = "disabled"
         elif self.face_device == "opencv_cpu_fallback":
             backend = "opencv_cpu_fallback"
+            state = "fallback"
+        elif self.face_loaded_once:
+            # Model was verified on this device and is currently unloaded to
+            # free (V)RAM; it reloads on the next request.
+            backend = "insightface"
+            state = "idle"
         else:
             backend = self.face_device
+            state = "unverified"
         execution_provider = self.face_execution_provider
         if not self.face_loaded and self.face_device == "opencv_cpu_fallback":
             execution_provider = "opencv_haar"
@@ -568,6 +622,7 @@ class FaceVisionRuntime:
             "backend": backend,
             "device": actual_device,
             "loaded": self.face_loaded,
+            "state": state,
             "detector_model": self.face_model_name,
             "execution_provider": execution_provider,
             "execution_providers": execution_providers,
@@ -577,12 +632,18 @@ class FaceVisionRuntime:
         }
 
     def status(self) -> dict:
+        embedding_provider = (
+            "clip"
+            if self.embedding_model is not None or self.embedding_loaded_once
+            else self.embedding_device
+        )
         return {
             "face": self.face_status(),
             "image_embedding": {
-                "provider": "clip" if self.embedding_model is not None else self.embedding_device,
+                "provider": embedding_provider,
                 "model": self.embedding_model_id or str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32"),
                 "device": self.embedding_device,
+                "loaded": self.embedding_model is not None,
             },
         }
 

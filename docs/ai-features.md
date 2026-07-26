@@ -1,0 +1,88 @@
+# AI 機能
+
+保存されたファイルに対する自動 AI 処理 (インデックス・OCR・文字起こし・写真解析など) の仕組みを説明します。
+AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してください。
+
+## RAG インデックスパイプライン
+
+`ai_processing_enabled` が有効な場合、ファイルの作成・変更イベントから自動でインデックスタスクが Redis キュー (`tasks:rag_index`) に積まれ、`rag_index_worker` (systemd の独立プロセス) が処理します。
+
+```
+ファイルイベント → Redis キュー → 内容抽出 → チャンク化 → BGE-M3 埋め込み → Qdrant 登録
+```
+
+### 1. 内容抽出 (ファイル種別ごと)
+
+| 種別 | 抽出方法 |
+| --- | --- |
+| テキスト | そのまま読み取り |
+| PDF | `pdftotext` |
+| Office 文書 | `soffice` (LibreOffice) で変換して抽出 |
+| 音声 / 動画 | **whisper.cpp** (`whisper-cli`、モデル `ggml-large-v3-turbo`) で文字起こし (16 kHz にリサンプル) |
+| 画像 | Ollama のビジョンモデル (既定 `llava:7b`) によるキャプション + **ai-worker の OCR** |
+
+抽出結果 (文字起こし・OCR・リッチメタデータ) は内部 API に書き戻され、プレビューの文字起こしパネルや OCR 領域選択でも使われます。
+
+### 2. チャンク化
+
+行ベースで約 1,800 文字 (OCR は 1,600 文字) ごとに、見出しを考慮して分割します。各チャンクは `filename:` プレフィックス付きの検索テキストを持つ `IndexUnit` になります。
+
+### 3. 埋め込みとベクトル登録
+
+- 埋め込みはネイティブの **llama.cpp** (`llama-embedding`) で生成します。既定モデルは **BGE-M3** (Q8_0 GGUF)、ベクトル次元は 1024
+- ベクトルは **Qdrant** (既定 `http://127.0.0.1:6333`) のコレクション `rag_units_v3` に登録されます
+
+### 検索
+
+AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエリをベクトル化し、Qdrant を検索します。複数クエリの any/all マッチや、写真の人物名によるクエリ展開に対応します。
+
+## ai-worker (Python)
+
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービス (既定 `127.0.0.1:8000`) で、すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。設定はバックエンドの `/config` API から定期取得するため、**管理画面での設定変更が再起動なしで反映**されます。
+
+| エンドポイント | 機能 |
+| --- | --- |
+| `POST /api/ai/ocr` | **Yomitoku** による日本語対応のドキュメント OCR。段落・表・図のレイアウト座標 (0〜1 正規化) 付き |
+| `POST /api/ai/photo/analyze` | CLIP 画像埋め込み + 顔検出/埋め込み + 64bit 知覚ハッシュ (それぞれ個別に有効化可能) |
+| `GET /api/ai/status` / `device-status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
+
+- **顔検出/埋め込み**: InsightFace (`buffalo_l`) を ONNX Runtime で実行。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバック。InsightFace が使えない場合は OpenCV Haar カスケードにフォールバック
+- **画像埋め込み**: transformers の CLIP (既定 `openai/clip-vit-base-patch32`)。CUDA では fp16、エラー時 fp32 にフォールバック
+- **モデルリーパー**: 30 秒ごとにアイドル状態のモデル (既定 120 秒) をアンロードして VRAM をネイティブスタックに返します。次のリクエストで自動再ロードされます
+
+## 写真 AI (Photo Explorer)
+
+写真ワーカー群がインデックス・プレビュー・類似判定を行い、フロントエンドの Photos タブ (タイムライン / 人物 / 検索 / 類似) に反映されます。
+
+- **顔クラスタリング** — ai-worker の顔埋め込みをもとに人物クラスタを作成。UI からクラスタの統合・分割・顔の割当/除外/確認、人物への名前付けができます
+- **類似グループ** — CLIP 埋め込みと知覚ハッシュで類似・重複写真をグループ化し、重複削除に使えます
+- **写真プレビュー** — 閲覧用の軽量プレビュー (WebP / WebM / MP4) を生成します
+- **メタデータ絞り込み** — exiftool 由来のカメラ・撮影日・GPS で絞り込めます。AI チャットの `photo_search` / `photo_people` ツールからも利用可能
+
+## その他の AI 処理
+
+- **画像アップスケール** — Real-ESRGAN のネイティブ実装 (`realesrgan-ncnn-vulkan`)。モデルは `realesrgan-x4plus` / `realesrgan-x4plus-anime` / `realesr-animevideov3`
+- **AI 要約** — ファイルごとの要約を生成しサイドバーに表示
+- **Web 検索** — ローカルの SearXNG を MCP ツール `web_search` として AI チャットに公開
+
+## AI チャット
+
+- プロバイダは **Ollama** (既定チャットモデル `llama3.2:3b`、ビジョン `llava:7b`)。native tool calling に対応し、非対応モデルには JSON プロンプト方式でフォールバック
+- SSE でストリーミング配信され、ツールの実行過程 (トレース) も UI に表示されます
+- 破壊的操作 (ダウンロード・変換・編集・削除など) は即時実行せず**承認待ち操作** (`pending_operation`) を作り、ユーザーが UI で承認した時点で実行されます
+- **MCP ホスト**として外部 MCP サーバー (stdio / streamable HTTP / SSE) にも接続できます
+
+詳細なツール仕様は [AI_Chat.md](AI_Chat.md) を参照してください。
+
+## デバイスポリシーとフォールバック
+
+| コンポーネント | デバイス選択 |
+| --- | --- |
+| llama.cpp / whisper.cpp | CUDA → ROCm → Vulkan → CPU (プレビルドバイナリを GPU に合わせて選択) |
+| ai-worker (ONNX Runtime) | CUDA → ROCm/MIGraphX → OpenVINO → CPU (`PHOTO_AI_DEVICE_POLICY` で制御) |
+| Yomitoku OCR | cuda / cpu (`AI_OCR_DEVICE`。ロード失敗時は CPU に自動フォールバック) |
+| Real-ESRGAN | Vulkan |
+
+## 起動時ベンチマーク
+
+バックエンド起動時に [benchmarks/](../benchmarks/) のサンプルメディア (OCR 画像・顔画像・アップスケール画像・音声) を使って各モデルのレイテンシを計測し、デバイスが正しく使われているかを確認します。結果はダッシュボードの BenchmarkCard に表示されます (初回ロード時間とウォーム状態の 2 回目を区別して表示)。

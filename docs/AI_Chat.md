@@ -1,0 +1,629 @@
+# AI チャット Tool リファレンス
+
+このドキュメントは、AI チャットのエージェントループから呼び出せる Tool と、その機能をまとめたものです。
+AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の概要は [ai-features.md](ai-features.md) を参照してください。
+
+実装の主な参照先:
+
+- `apps/backend-rs/src/ai_chat/mod.rs`: Tool 定義、Tool 呼び出しループ、Tool 実行ディスパッチ
+- `apps/backend-rs/src/ai_chat/mcp.rs`: MCP Host/Client。外部 MCP server の `tools/list` と `tools/call` を担当
+- `apps/backend-rs/src/ai_chat/runtime.rs`: Chat リクエスト処理、ストリーミング、redaction
+- `apps/backend-rs/src/ai_chat/tools.rs`: 一般ファイル検索/一覧/読み取り/編集/作成/移動/削除、yt-dlp、ffmpeg、写真系 Tool 実行
+- `apps/backend-rs/src/ai_chat/searxng.rs`: 公開 web 検索 Tool
+- `apps/backend-rs/src/ai_chat/operations.rs`: pending_operation の実行
+- `apps/backend-rs/src/ai_chat/prompt.rs`: system prompt と Tool 使用方針
+
+## 実行フロー
+
+現在の AI worker は、単発のプラン実行ではなく反復型の Tool ループで動作します。
+Ollama など native tool calling に対応する provider では、Tool は API の `tools` パラメータとして渡され、モデルの `message.tool_calls` を実行します。
+非対応 provider では従来の JSON プロンプト方式へフォールバックします。
+挨拶や雑談など Tool が明らかに不要な入力では、Tool を渡さず通常応答します。
+
+1. LLM が native `tool_calls`、または JSON で `content` と `tool_calls` を返す
+2. AI worker が `tool_calls` の先頭 1 件だけを実行する
+3. Tool の実行結果を LLM に返す
+4. 実行結果に `pending_operation` が含まれる場合は、その時点で Tool ループを止めてユーザーの承認待ちにする
+5. LLM が次の Tool 呼び出し、または最終回答を返す
+6. `tool_calls` が空になるまで繰り返す
+
+`tool_calls` は配列形式ですが、1 回の LLM 応答につき実行される Tool は最大 1 件です。複数の操作が必要な場合は、Tool 結果を受け取った次の LLM 応答で次の 1 件を返します。
+
+LLM の応答形式:
+
+```json
+{
+  "content": "ユーザーに見せてもよい短い進捗、または最終回答",
+  "tool_calls": [
+    {
+      "id": "call_1",
+      "name": "tool_name",
+      "arguments": {
+        "key": "value"
+      }
+    }
+  ]
+}
+```
+
+上限:
+
+- 最大ステップ数: `AI_AGENT_MAX_STEPS`、既定値 `24`
+- 1ステップあたりの Tool 呼び出し数: 最大 `1`
+- 生ログの最大文字数: `AI_AGENT_RAW_TEXT_CHARS`、既定値 `24000`
+- native tool calling: `AI_AGENT_NATIVE_TOOLS=auto` が既定。`false`/`json` で無効化
+- 進捗テキストの SSE 表示: `AI_AGENT_STREAM_PROGRESS_TEXT=true` が既定
+- SSE テキスト粒度: `AI_AGENT_STREAM_TOKEN_CHARS=1` が既定。日本語はほぼ1文字ずつ、英数字は短い語単位で送信
+
+## MCP Host
+
+AI worker は MCP Host として外部 MCP server に接続できます。
+transport は `stdio`、`streamable_http`、legacy `sse` に対応します。
+設定された MCP server に対して `tools/list` を実行し、見つかった Tool を `mcp__server__tool` という名前で LLM に公開します。
+呼び出し時は `tools/call` を実行し、結果を通常の Tool 実行結果として agent loop に返します。
+`resources/list` / `resources/read` と `prompts/list` / `prompts/get` も、サーバーごとのメタ Tool として公開します。
+サーバーが client roots を要求する場合は、`AI_MCP_ROOTS_JSON` で明示した root だけを返します。
+
+設定:
+
+- `AI_MCP_ENABLED`: 既定値 `true`
+- `AI_MCP_CONFIG_JSON`: `{"mcpServers":{"name":{"command":"...","args":[],"env":{}}}}`、または `{"mcpServers":{"name":{"transport":"streamable_http","url":"http://127.0.0.1:8000/mcp"}}}` 形式
+- `AI_MCP_CONFIG_PATH`: 同じ形式の JSON ファイルパス
+- `AI_MCP_ROOTS_JSON`: `[{"uri":"file:///srv/project","name":"project"}]` または `[{"path":"/srv/project","name":"project"}]`
+- `AI_MCP_TOOL_CACHE_SECONDS`: `tools/list` 結果のキャッシュ秒数。既定値 `60`
+- `AI_MCP_TIMEOUT_SECONDS`: MCP 操作のタイムアウト秒数。既定値 `20`
+
+server 設定では `allowTools` / `denyTools` / `exposeResources` / `exposePrompts` / `requireApproval` を指定できます。
+`requireApproval=true` の tool は現時点では実行せず、明示承認が必要なエラーとして返します。
+
+`async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、Rust backend が `mcp__searxng__web_search` として公開します。
+これにより、AIChat から最新情報や一般のネット検索を行えます。
+
+MCP は外部コマンドを起動できるため、信頼できる server だけを設定してください。
+
+## 共通仕様
+
+Tool 実行結果は概ね次の形で LLM に戻されます。
+
+```json
+{
+  "tool_call_id": "call_1",
+  "tool": "tool_name",
+  "status": "ok",
+  "content": "LLM が読むための結果本文",
+  "data": {},
+  "sources": []
+}
+```
+
+失敗時:
+
+```json
+{
+  "tool_call_id": "call_1",
+  "tool": "tool_name",
+  "status": "error",
+  "error": "失敗内容",
+  "retryable": true,
+  "hint": "再試行のヒント",
+  "sources": []
+}
+```
+
+同じ Tool と同じ引数で複数回失敗した場合、同一引数での再実行は止めます。LLM は `error`、`retryable`、`hint` を見て、検索語・URL・path・Tool を変えて再試行します。
+
+## Tool 一覧
+
+| Tool | 分類 | 主な用途 |
+| --- | --- | --- |
+| `search_rag` | RAG検索 | Qdrant のベクトル検索で関連チャンクやファイル候補を探す |
+| `search_files` | 一般ファイル検索 | ファイル名/パス/ワイルドカードで仮想ファイルを探す |
+| `list_files` | 一般ファイル操作 | 仮想ディレクトリの中身を一覧する |
+| `read_file` | 一般ファイル操作 | 仮想ファイル本文、または音声/動画を含む文字起こし結果を読む |
+| `open_original_file` | 一般ファイル操作 | 画像、音声/動画、PDF、Office 文書などをモデルが確認できる形に展開する |
+| `inspect_file` | 一般ファイル操作 | ファイル/ディレクトリのメタデータを見る |
+| `present_files` | UI表示 | ユーザーに提示すべきファイルだけをチャットカードとして表示する |
+| `edit_file_replace` | ファイル編集 | SEARCH/REPLACE または search/replace で部分置換する |
+| `edit_file_lines` | ファイル編集 | 指定行範囲を置換する |
+| `write_file` | ファイル編集 | テキストファイルを新規作成、または全体上書きする |
+| `move_file` | ファイル操作 | ファイル/ディレクトリを移動またはリネームする |
+| `delete_file` | ファイル操作 | ファイル/ディレクトリを削除する |
+| `yt_dlp_search` | yt-dlp | 動画候補を検索する |
+| `yt_dlp_info` | yt-dlp | URL の動画情報を取得する |
+| `yt_dlp_download` | yt-dlp | 動画/音声を取得してストレージへ保存する |
+| `yt_dlp_download_search` | yt-dlp | 検索語を直接 yt-dlp に渡して動画/音声を保存する |
+| `photo_search` | 写真メタデータ | カメラ、登録人物/顔、場所、撮影日で写真インデックスを絞り込む |
+| `photo_people` | 写真メタデータ | `photo_search` の人物/顔条件で使える登録名候補を確認する |
+| `ffmpeg_convert` | ffmpeg | 保存済みメディアを変換しストレージへ保存する |
+
+## RAG検索 Tool
+
+### `search_rag`
+
+RAG/Qdrant のベクトル検索を行います。RAG検索は一般ファイル名検索とは別の Tool です。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | Yes | 検索語 |
+| `top_k` | No | 返す候補数。既定値は会話側の `top_k`、最大 `10` |
+
+できること:
+
+- Qdrant に登録された文書チャンクをベクトル検索する
+- 写真の人物名検索が有効な場合、人物タグを検索語に展開する
+- 検索結果の `sources[].path` を `read_file`、`open_original_file`、`ffmpeg_convert` に渡せる
+- 検索結果、ファイル候補、統計情報、写真人物マッチを `data` に返す
+
+主な戻り値:
+
+- `content`: LLM が読む検索コンテキスト
+- `data.sources`: RAG検索で見つかった source
+- `data.files`: 関連ファイル候補
+- `data.stats`: 検索統計
+- `data.photo_people_matches`: 写真人物検索で展開された人物情報
+- `data.review_targets`: 確認推奨の候補ファイル
+
+## 一般ファイル Tool
+
+一般ファイル Tool は backend API 経由で仮想ファイルシステムを操作します。AI worker はストレージ実体やローカル保存パスを直接扱いません。
+
+AI-facing Tool の対象指定は、ストレージ抽象化上の絶対 path だけを使います。
+
+- `/path/to/file.txt`
+
+UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です。モデルに渡す Tool 結果・workflow state では非表示にし、Tool 引数としても受け付けません。path が不明な場合は `search_files` または `list_files` で path を確認してから次の Tool を呼びます。
+検索・一覧・読み取りで触れただけのファイルはチャット末尾へ自動表示しません。ユーザーが次に開くべき成果物や候補は、積極的に `present_files` で明示します。
+
+### `search_files`
+
+ファイル名/パス検索を行います。RAG検索とは別で、ファイルシステム上の名前やパスを直接探します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | Yes | ファイル名、パス、またはワイルドカード |
+| `max_results` | No | 最大件数。既定値 `12`、最大 `25` |
+
+できること:
+
+- ファイル名の部分一致検索
+- 仮想パスの部分一致検索
+- `*`、`?`、`[]` を使ったワイルドカード検索
+- ディレクトリも検索対象に含める
+
+制限:
+
+- 走査ディレクトリ数の既定上限は `500`
+- 深さの既定上限は `8`
+- 上限に達した場合、結果は一部になる
+
+### `list_files`
+
+仮想ディレクトリの中身を一覧します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | No | `/` から始まるストレージ抽象化 path。省略時 `/` |
+| `max_entries` | No | 最大表示件数。既定値 `80`、最大 `200` |
+
+できること:
+
+- ディレクトリ配下のファイル/ディレクトリ一覧を返す
+- ファイルを指定した場合、その親ディレクトリを一覧する
+- 各項目の path、サイズ、種別を返す
+
+### `read_file`
+
+テキスト中心の仮想ファイル本文を読みます。画像や音声/動画、PDF、Office 文書の確認は `open_original_file` を使います。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | `/` から始まるストレージ抽象化 path |
+| `query` | No | 関連箇所抽出に使う検索語 |
+| `max_chars` | No | 最大文字数。既定値 `8000`、最大 `16000` |
+
+できること:
+
+- テキストファイルの本文を backend API から取得する
+- `query` に関連するチャンクを最大4件抽出する
+- 対象がディレクトリなら `list_files` と同じように一覧する
+- 非テキスト拡張子はメタデータのみ返す
+- 音声/動画は文字起こし結果を返す
+
+制限:
+
+- 読み取りバイト数の既定上限は `AI_FILE_TOOL_MAX_READ_BYTES`、未指定時 `512KB`
+- 本文展開できる拡張子は `TEXT_EXTENSIONS` に依存する
+- 同名候補が複数ある場合は曖昧さを返し、LLM に対象特定を促す
+
+### `open_original_file`
+
+画像、音声/動画、PDF、Office 文書などを、モデルが確認できる形で開きます。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | `/` から始まるストレージ抽象化 path |
+| `query` | No | 確認したい観点や検索語 |
+| `max_chars` | No | 最大文字数。既定値 `8000`、最大 `16000` |
+
+できること:
+
+- 画像はキャプションと OCR を返す
+- 音声/動画は文字起こし結果を返す
+- PDF や Office 文書は抽出テキストの関連箇所を返す
+- 対象がディレクトリなら `list_files` と同じように一覧する
+- 判定できない形式はメタデータだけ返す
+
+### `inspect_file`
+
+ファイルまたはディレクトリのメタデータを確認します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | `/` から始まるストレージ抽象化 path |
+
+できること:
+
+- 名前、種類、仮想パス、サイズを返す
+- 本文を読まずに対象の存在確認や変換対象確認ができる
+
+### `present_files`
+
+ユーザーにチャット上でファイルカードとして提示すべきファイルだけを明示します。
+探索中に見ただけのファイルには使わず、ユーザーが開くべき成果物・候補・確認対象にだけ使います。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `path` | 条件付き | 1件の絶対 path |
+| `paths` | 条件付き | 複数の絶対 path |
+| `note` | No | 表示カードに添える短い説明 |
+
+`path` または `paths` のどちらかが必要です。UUID、inode、job_id は受け付けません。
+
+## ファイル編集/破壊的操作 Tool
+
+これらの Tool も backend API 経由で仮想ファイルシステムを操作します。AI worker はストレージ実体を直接編集しません。
+
+Tool 呼び出し時点では実行せず、`pending_operation` と差分/操作プレビューを返します。フロントエンドの確認ボタンから `/api/fs/ai/operations/execute` を呼んだ時点で実行されます。
+
+既存ファイルの編集/上書きは、確認待ち作成時の SHA-256 を保持します。確認までの間に対象ファイルが変更されていた場合、実行時に stale conflict として止めます。
+
+### `edit_file_replace`
+
+SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | `/` から始まるストレージ抽象化 path |
+| `search` | 条件付き | 置換前の完全一致テキスト |
+| `replace` | 条件付き | 置換後テキスト |
+| `patch` | 条件付き | `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` 形式。複数ブロック可 |
+| `replace_all` | No | 同じ SEARCH が複数一致した場合に全置換する。既定値 `false` |
+
+制限:
+
+- 対象はテキストファイルのみ
+- 対象サイズ上限は `AI_EDIT_TOOL_MAX_FILE_BYTES`、既定値 `2MB`
+- `replace_all=false` で SEARCH が複数一致した場合は失敗する
+
+### `edit_file_lines`
+
+1-based inclusive の行範囲を置換します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | `/` から始まるストレージ抽象化 path |
+| `start_line` | Yes | 置換開始行 |
+| `end_line` | Yes | 置換終了行 |
+| `replacement` | No | 置換後テキスト。空なら範囲削除 |
+
+### `write_file`
+
+テキストファイルを新規作成、または既存ファイルを全文上書きします。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | 条件付き | 作成/上書き先のストレージ抽象化 path |
+| `filename` | 条件付き | `target` を省略する場合のファイル名 |
+| `content` | Yes | 書き込むテキスト全文 |
+| `overwrite` | No | 既存ファイルの上書きを許可する。既定値 `true` |
+
+制限:
+
+- テキストのみ
+- `content` 上限は `AI_EDIT_TOOL_MAX_WRITE_BYTES`、既定値 `2MB`
+
+### `move_file`
+
+ファイルまたはディレクトリを移動/リネームします。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | 移動元のストレージ抽象化 path |
+| `destination` | 条件付き | 移動先ディレクトリ、または存在しない移動先パス |
+| `new_name` | No | リネーム後の名前。移動なしリネームにも使える |
+
+### `delete_file`
+
+ファイルまたはディレクトリを削除します。ディレクトリは backend の再帰削除を使います。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `target` | Yes | 削除対象のストレージ抽象化 path |
+
+制限:
+
+- root directory は削除不可
+- 既定では必ず確認待ち
+
+## yt-dlp Tool
+
+yt-dlp Tool は動画検索、情報取得、ダウンロードを行います。ダウンロード結果は必ず backend API 経由でシステムのストレージへ保存されます。
+
+### `yt_dlp_search`
+
+yt-dlp の検索機能で動画候補を探します。YouTube だけでなく、yt-dlp が対応している検索プレフィックスや検索URLも使えます。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | No | 検索語。`search_source` が検索URLの場合は空でもよい |
+| `search_source` | No | `ytsearch`、`nicosearch`、`nicosearchdate`、`gvsearch` などの検索プレフィックス、または検索URL |
+| `limit` | No | 最大候補数。既定値 `5`、最大 `20` |
+
+できること:
+
+- `ytsearchN:<query>` を使って動画候補を取得する
+- `nicosearchN:<query>` や `nicosearchdateN:<query>` など、サイト別の検索プレフィックスも使える
+- 検索URLを直接渡して、そのサイトの検索結果一覧を取得できる
+- 候補のタイトル、URL、投稿者、長さ、extractor を返す
+- 返った `data.meta.candidates[].url` を `yt_dlp_info` や `yt_dlp_download` に渡せる
+
+### `yt_dlp_info`
+
+URL のメディア情報を取得します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `url` | Yes | `http` または `https` の完全な URL |
+
+できること:
+
+- タイトル、投稿者、URL、抽出元、長さ、公開日、説明を取得する
+- 利用可能フォーマット数を確認する
+- ダウンロード前の確認に使える
+
+### `yt_dlp_download`
+
+動画または音声を取得し、システムのストレージへ保存します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `url` | 条件付き | 1件の URL |
+| `urls` | 条件付き | 複数 URL の配列 |
+| `query` | 条件付き | URL がない場合の検索語 |
+| `queries` | 条件付き | 複数検索語の配列 |
+| `search_source` | No | `ytsearch`、`nicosearch`、`nicosearchdate` などの検索プレフィックス |
+| `limit` | No | 検索語を指定した場合の候補数。既定値 `5`、最大 `20` |
+| `format` | No | `best`、`audio`、`video` など。既定値 `best` |
+| `target_format` | No | `mp3`、`m4a`、`wav`、`flac`、`opus`、`mp4`、`webm`、`mkv` など |
+| `path` | No | 保存先のストレージ抽象化 path、またはファイル名 |
+
+`url`、`urls`、`query`、`queries` のいずれかが必要です。
+この Tool は確認待ち操作を作ります。Tool 呼び出しだけでは実行せず、`pending_operation` を返します。
+
+できること:
+
+- 1回の Tool 呼び出しで複数 URL/検索語を処理できる
+- 検索語から取得する場合は `search_source` で `nicosearch` などのサイト別検索を使える
+- 音声抽出を行える
+- 形式変換または merge output format を指定できる
+- ダウンロード後、`/fs/upload` API 経由で保存する
+- 保存されたファイルの `path` を source として返す
+- 保存ファイルのうち、ユーザーがすぐ開けると役立つものは積極的に `present_files` を呼ぶ。提示するとは `present_files` ツールを呼び出すことです。
+
+制限:
+
+- `yt-dlp` は AI worker 環境にインストールされている必要がある
+- 情報取得タイムアウト既定値は `AI_YTDLP_INFO_TIMEOUT_SECONDS=45`
+- ダウンロードタイムアウト既定値は `AI_YTDLP_TIMEOUT_SECONDS=900`
+- 最大ファイルサイズ既定値は `AI_YTDLP_MAX_FILE_MB=2048`
+- `save_to_storage=false` のような使い方は不可。保存前提
+
+### `yt_dlp_download_search`
+
+検索語句を直接 yt-dlp に渡し、URL検索Toolを挟まずに上位候補をストレージへ保存します。`search_source` を使うと、YouTube 以外の検索プレフィックスも使えます。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | 条件付き | 保存したい動画/音声の検索語 |
+| `queries` | 条件付き | 複数検索語の配列 |
+| `search_source` | No | `ytsearch`、`nicosearch`、`nicosearchdate` などの検索プレフィックス |
+| `limit` | No | 各検索語の候補数。既定値 `1`、最大 `20` |
+| `format` | No | `best`、`audio`、`video` など。既定値 `best` |
+| `target_format` | No | `mp3`、`m4a`、`wav`、`flac`、`opus`、`mp4`、`webm`、`mkv` など |
+| `path` | No | 保存先のストレージ抽象化 path、またはファイル名 |
+
+`query` または `queries` のどちらかが必要です。
+この Tool も確認待ち操作を作ります。Tool 呼び出しだけでは実行せず、`pending_operation` を返します。
+
+使い分け:
+
+- URL が既にある場合は `yt_dlp_download`
+- 検索候補をユーザーに確認したい場合は `yt_dlp_search`
+- 「この曲をmp3で保存して」のように検索語から直接保存したい場合は `yt_dlp_download_search`
+- 保存したファイルのうち、ユーザーにすぐ見せると役立つものは積極的に `present_files` を呼ぶ。提示するとは `present_files` ツールを呼び出すことです。
+
+## 写真メタデータ Tool
+
+写真メタデータ Tool は backend の Photo Explorer API を呼び、写真機能が有効な場合に写真インデックスをメタデータ条件で絞り込みます。
+AI-facing の検索条件と結果は、ストレージ抽象化上の `path`、カメラ名、登録人物/顔、場所、撮影日時などの人間が読める情報を中心に返します。
+ファイル指定に UUID や inode は使いません。
+被写体、画像内容、曖昧な「写真/画像を探す」要求では使わず、RAG上の画像キャプション/OCR/要約を探す `search_rag`、またはファイル名/pathを探す `search_files` を使います。
+
+### `photo_search`
+
+カメラ、登録人物/顔、場所、撮影日で写真インデックスを絞り込みます。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | No | 補助キーワード。単独使用不可。カメラ、人物、場所、撮影日などの条件と併用する |
+| `camera` | 条件付き | 使ったカメラのメーカー名や機種名 |
+| `person` | 条件付き | 登録済み人物/顔の名前 |
+| `people` | 条件付き | 複数の登録済み人物/顔の名前 |
+| `place` | 条件付き | 撮影場所や地名 |
+| `date_from` | 条件付き | 撮影日の開始 |
+| `date_to` | 条件付き | 撮影日の終了 |
+| `media_type` | No | `image` または `video`。単独使用不可 |
+| `dir_prefix` | No | 検索対象を絞るストレージ抽象化上のディレクトリ path。単独使用不可 |
+| `limit` | No | 最大件数。既定値 `20`、最大 `80` |
+
+`camera`、`person`/`people`、`place`、撮影日のいずれかが必要です。
+`query`、`media_type`、`dir_prefix` だけでは実行しません。
+
+できること:
+
+- `camera` で撮影機材から探す
+- `person` / `people` で登録済み人物名から探す
+- `place` で撮影場所から探す
+- `date_from` / `date_to` で撮影日から探す
+- 結果の `path` を `read_file` や `present_files` に渡せる
+
+### `photo_people`
+
+Photo Explorer に登録済みの人物/顔の名前候補を確認します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `query` | No | 人物名候補の絞り込み |
+| `limit` | No | 最大件数。既定値 `30`、最大 `80` |
+
+通常は `photo_search` の `person` / `people` に名前を直接渡せばよく、人物候補の確認が必要なときだけ使います。
+
+## ffmpeg Tool
+
+ffmpeg Tool は保存済みメディアを backend の変換 API 経由で変換します。変換結果はストレージへ保存されます。
+
+### `ffmpeg_convert`
+
+保存済みメディアを指定形式へ変換します。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `source` | 条件付き | 1件のストレージ抽象化 path |
+| `sources` | 条件付き | 複数 path の配列 |
+| `target_format` | Yes | 変換先形式 |
+| `quality` | No | `high`、`medium`、`low` |
+
+`source` または `sources` のどちらかが必要です。
+この Tool は確認待ち操作を作ります。Tool 呼び出しだけでは実行せず、`pending_operation` を返します。
+
+対応形式:
+
+- `mp3`
+- `wav`
+- `flac`
+- `mp4`
+- `webm`
+- `gif`
+- `jpg`
+- `png`
+- `webp`
+
+別名:
+
+- `jpeg` は `jpg` として扱う
+
+できること:
+
+- 1回の Tool 呼び出しで複数 path を変換ジョブ化できる
+- backend へ渡す内部ID解決は AI worker 内だけで行う
+- backend の `/convert` API に `save_to_storage=true` でジョブを作る
+- AI には source path と変換先形式だけを返し、`job_id` や状態確認URLはUIが内部的に進捗追跡へ使う
+
+## 内部補助コンポーネント
+
+### `BackendClient`
+
+`BackendClient` は LLM が直接呼ぶ Tool ではありません。各 Tool が backend API を呼ぶための共通クライアントです。
+
+主な機能:
+
+- `get_metadata_by_uuid`
+- `get_metadata_by_ino`
+- `get_children`
+- `get_file`
+- `download_file_to_temp`
+- `upload_file`
+- `start_conversion`
+- `get_conversion_job`
+- `get_conversion_activity`
+- `push_summary_event`
+- `list_photo_people`
+- `search_photo_assets`
+- `post_photo_index_result`
+
+目的:
+
+- AI worker 側にストレージ実装を持たせない
+- ファイル読み書き、アップロード、変換、写真情報取得を backend API 境界へ寄せる
+- ACL や保存先の判断を backend 側に集約する
+
+## 生ログと詳細表示
+
+チャットメッセージの詳細表示では、`raw_outputs` に以下が入ります。
+
+- `architecture`: 現在は `iterative_tool_loop`
+- `flow`: LLM応答、Tool実行、Tool結果追加、再実行の流れ
+- `paused_for_confirmation`: `pending_operation` を受けてループを止めたかどうか
+- `pause_tool`: 承認待ちに入った Tool 名
+- `available_tools`: LLM に提示された Tool 定義
+- `transcript`: 各ステップの LLM request、LLM raw response、parse 結果、Tool calls、Tool results
+- `final_answer`: 最終回答
+- `workflow_state`: 発見済み source、保存済みファイル、ffmpeg job、失敗呼び出しなど
+
+秘密情報らしいキーや高エントロピー文字列は Rust 側の AIChat runtime で redaction されます。
+
+## 現在の注意点
+
+- Tool は backend API を通してファイル操作しますが、最終的に各ストレージバックエンドで正しく動くかは backend API 側のストレージ抽象化実装に依存します。
+- `yt-dlp` と `ffmpeg` は保存前提です。機能有効化の boolean フラグで検索/保存を切り替える設計ではありません。
+- `yt-dlp` のダウンロード系 Tool と `ffmpeg_convert` は `pending_operation` を返します。`pending_operation` が返ったら AI worker は続きを生成せず、ユーザーの承認を待ちます。
+- `yt-dlp` は外部サイトへアクセスするため、運用時は URL 制限、サイズ制限、タイムアウト、ACL、監査ログを確認する必要があります。
+- `ffmpeg_convert` は非同期ジョブを返します。ジョブの進捗確認は LLM Tool ではなく、フロントエンドが backend の変換ジョブAPIをポーリングしてユーザーに表示します。

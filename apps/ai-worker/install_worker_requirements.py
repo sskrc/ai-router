@@ -257,32 +257,53 @@ def install_requirements(
         log("No torch family requirements were found in the requirements file")
 
     onnxruntime_install = onnxruntime_install_lines(onnxruntime_lines, onnxruntime_package)
+
+    install_body = any(line.strip() and not line.strip().startswith("#") for line in other_lines)
+    if install_body:
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
+            tmp.write("\n".join(other_lines))
+            if not other_lines or other_lines[-1] != "":
+                tmp.write("\n")
+            filtered_path = Path(tmp.name)
+
+        try:
+            log(f"Installing remaining requirements from {requirements_path}")
+            subprocess.run(
+                [python_bin, "-m", "pip", "install", "-r", str(filtered_path)], check=True
+            )
+        finally:
+            try:
+                filtered_path.unlink()
+            except FileNotFoundError:
+                pass
+    else:
+        log("No additional requirements to install")
+
     if onnxruntime_install:
+        # insightface declares a dependency on the CPU "onnxruntime" package,
+        # so the step above may have (re)installed it next to the variant we
+        # want. Only one onnxruntime distribution may be present — they all
+        # provide the same module and the stale one shadows the GPU build —
+        # so drop every variant and install the chosen one last.
+        log("Removing previously installed onnxruntime variants")
+        subprocess.run(
+            [
+                python_bin,
+                "-m",
+                "pip",
+                "uninstall",
+                "-y",
+                "onnxruntime",
+                "onnxruntime-gpu",
+                "onnxruntime-openvino",
+            ],
+            check=False,
+        )
         log(f"Installing onnxruntime requirements: {', '.join(onnxruntime_install)}")
         subprocess.run(
             [python_bin, "-m", "pip", "install", *onnxruntime_install],
             check=True,
         )
-
-    install_body = any(line.strip() and not line.strip().startswith("#") for line in other_lines)
-    if not install_body:
-        log("No additional requirements to install")
-        return
-
-    with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
-        tmp.write("\n".join(other_lines))
-        if not other_lines or other_lines[-1] != "":
-            tmp.write("\n")
-        filtered_path = Path(tmp.name)
-
-    try:
-        log(f"Installing remaining requirements from {requirements_path}")
-        subprocess.run([python_bin, "-m", "pip", "install", "-r", str(filtered_path)], check=True)
-    finally:
-        try:
-            filtered_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -76,6 +76,7 @@ class DeviceStatusApiTests(unittest.TestCase):
             patch.object(main, "runtime", fake_runtime),
             patch.object(main, "face_runtime", fake_face_runtime),
         ):
+            # Plain status polls must not force models into memory.
             response = client.get("/api/ai/device-status", headers={"X-Internal-Token": "test-token"})
             self.assertEqual(response.status_code, 200)
             payload = response.json()
@@ -86,15 +87,19 @@ class DeviceStatusApiTests(unittest.TestCase):
             self.assertEqual(payload["face"]["provider"], "insightface")
             self.assertEqual(payload["face"]["device"], "openvino")
             self.assertEqual(payload["face"]["execution_provider"], "OpenVINOExecutionProvider")
-            self.assertEqual(fake_runtime.calls, [True])
-            self.assertEqual(fake_face_runtime.calls, [True])
+            self.assertEqual(fake_runtime.calls, [False])
+            self.assertEqual(fake_face_runtime.calls, [False])
 
-            response = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"})
+            # The benchmark warmup opts into loading via ensure_loaded=true.
+            response = client.get(
+                "/api/ai/status?ensure_loaded=true",
+                headers={"X-Internal-Token": "test-token"},
+            )
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertEqual(payload["status"], "ok")
-            self.assertEqual(fake_runtime.calls, [True, True])
-            self.assertEqual(fake_face_runtime.calls, [True, True])
+            self.assertEqual(fake_runtime.calls, [False, True])
+            self.assertEqual(fake_face_runtime.calls, [False, True])
 
 
 if __name__ == "__main__":

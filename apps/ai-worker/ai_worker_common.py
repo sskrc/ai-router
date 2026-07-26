@@ -128,3 +128,26 @@ def int_config(key: str, default: int) -> int:
 def provider_signature(keys: Sequence[str]) -> str:
     data = {key: config_value(key) for key in keys}
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def model_idle_timeout_seconds() -> int:
+    """Idle seconds after which loaded models are dropped to free (V)RAM.
+
+    Zero or a negative value disables idle unloading.
+    """
+    return int_config("AI_WORKER_MODEL_IDLE_TIMEOUT", 120)
+
+
+def release_torch_memory() -> None:
+    """Return freed model memory to the OS / GPU after dropping references."""
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+    except Exception:
+        pass

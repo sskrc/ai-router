@@ -4,6 +4,8 @@ import json
 import mimetypes
 import os
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -17,7 +19,13 @@ try:
 except Exception:
     pass
 
-from ai_worker_common import INTERNAL_API_TOKEN, fetch_remote_config, log_error, log_info
+from ai_worker_common import (
+    INTERNAL_API_TOKEN,
+    fetch_remote_config,
+    log_error,
+    log_info,
+    model_idle_timeout_seconds,
+)
 from face_worker import analyze_face_image_bytes, face_runtime
 from ocr_worker import runtime
 
@@ -76,15 +84,45 @@ def refresh_worker_runtime() -> None:
     runtime.refresh()
 
 
-def collect_device_status() -> dict:
+def collect_device_status(ensure_loaded: bool = False) -> dict:
     refresh_worker_runtime()
-    ocr_status = runtime.ocr_status(ensure_loaded=True)
-    face_status = face_runtime.face_status(ensure_loaded=True)
+    ocr_status = runtime.ocr_status(ensure_loaded=ensure_loaded)
+    face_status = face_runtime.face_status(ensure_loaded=ensure_loaded)
     return {
         "status": "ok",
         "ocr": ocr_status,
         "face": face_status,
     }
+
+
+_MODEL_REAPER_STARTED = threading.Event()
+
+
+def _model_reaper_loop() -> None:
+    # Drop models that have not served a request for a while so their (V)RAM
+    # is available to the rest of the stack; they reload on the next request.
+    while True:
+        time.sleep(30)
+        try:
+            idle_timeout = model_idle_timeout_seconds()
+            if idle_timeout <= 0:
+                continue
+            face_runtime.unload_idle(idle_timeout)
+            runtime.unload_idle(idle_timeout)
+        except Exception as error:
+            log_error(f"Model idle unloader failed: {error}")
+
+
+def start_model_reaper() -> None:
+    if _MODEL_REAPER_STARTED.is_set():
+        return
+    _MODEL_REAPER_STARTED.set()
+    threading.Thread(target=_model_reaper_loop, name="model-reaper", daemon=True).start()
+
+
+@app.on_event("startup")
+async def _startup_model_reaper() -> None:
+    start_model_reaper()
 
 
 @app.post("/api/ai/ocr")
@@ -160,10 +198,19 @@ async def post_photo_analyze(
 
 @app.get("/api/ai/status")
 @app.get("/api/ai/device-status")
-async def get_device_status(x_internal_token: Optional[str] = Header(None)):
+async def get_device_status(
+    ensure_loaded: bool = False,
+    x_internal_token: Optional[str] = Header(None),
+):
+    """Report worker/model state.
+
+    Plain status polls must not force models into memory — they would defeat
+    the idle unloader. Pass ensure_loaded=true (used by the startup benchmark
+    warmup) to load the models and verify their devices.
+    """
     require_internal_token(x_internal_token)
     try:
-        return await asyncio.to_thread(collect_device_status)
+        return await asyncio.to_thread(collect_device_status, ensure_loaded)
     except HTTPException:
         raise
     except Exception as e:

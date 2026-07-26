@@ -5,10 +5,18 @@ import math
 import os
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from ai_worker_common import bool_config, log_info, provider_signature, resolve_yomitoku_device, str_config
+from ai_worker_common import (
+    bool_config,
+    log_info,
+    provider_signature,
+    release_torch_memory,
+    resolve_yomitoku_device,
+    str_config,
+)
 
 
 def normalize_whitespace(text: str) -> str:
@@ -255,6 +263,7 @@ class YomitokuOcrProvider:
         self.DocumentAnalyzer = None
         self.analyzer = None
         self.load_error: Optional[str] = None
+        self.last_used = 0.0
 
     def _load_on_device(self, device: str) -> None:
         from yomitoku import DocumentAnalyzer
@@ -290,6 +299,7 @@ class YomitokuOcrProvider:
     def analyze(self, image_path: str) -> OcrResult:
         try:
             self._load()
+            self.last_used = time.monotonic()
             import cv2
 
             img_cv2 = cv2.imread(image_path)
@@ -324,10 +334,13 @@ class YomitokuOcrProvider:
 
     def unload(self) -> None:
         with self.lock:
+            was_loaded = self.loaded
             self.analyzer = None
             self.DocumentAnalyzer = None
             self.loaded = False
             self.load_error = None
+        if was_loaded:
+            release_torch_memory()
 
     def runtime_device(self) -> str:
         return self.device
@@ -336,6 +349,7 @@ class YomitokuOcrProvider:
         if ensure_loaded and not self.loaded:
             try:
                 self._load()
+                self.last_used = time.monotonic()
             except Exception as error:
                 return {
                     "provider": self.provider_id,
@@ -391,6 +405,19 @@ class RuntimeManager:
         if not self.ocr_provider:
             return OcrResult(provider="disabled")
         return self.ocr_provider.analyze(image_path)
+
+    def unload_idle(self, idle_timeout_seconds: float) -> None:
+        if idle_timeout_seconds <= 0:
+            return
+        with self.lock:
+            provider = self.ocr_provider
+        if (
+            provider is not None
+            and provider.loaded
+            and time.monotonic() - provider.last_used > idle_timeout_seconds
+        ):
+            log_info(f"Unloading idle Yomitoku OCR model (device {provider.device})")
+            provider.unload()
 
     def ocr_status(self, ensure_loaded: bool = False) -> dict:
         self.refresh()
