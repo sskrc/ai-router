@@ -136,6 +136,12 @@ Tool 実行結果は概ね次の形で LLM に戻されます。
 | `photo_people` | 写真メタデータ | `photo_search` の人物/顔条件で使える登録名候補を確認する |
 | `ffmpeg_convert` | ffmpeg | 保存済みメディアを変換しストレージへ保存する |
 
+`image_upscale` について:
+
+- `model_id` は `/api/fs/ai/image-upscale/capabilities` の `models` に返る ID を使います。
+- `output_path` は `/` から始まる仮想パスで、`save_to_storage=true` のときだけ有効です。
+- `parent_path` だけを指定した場合は、そのディレクトリに自動生成名の PNG として保存します。
+
 ## RAG検索 Tool
 
 ### `search_rag`
