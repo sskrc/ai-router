@@ -132,8 +132,7 @@ Tool 実行結果は概ね次の形で LLM に戻されます。
 | `yt_dlp_info` | yt-dlp | URL の動画情報を取得する |
 | `yt_dlp_download` | yt-dlp | 動画/音声を取得してストレージへ保存する |
 | `yt_dlp_download_search` | yt-dlp | 検索語を直接 yt-dlp に渡して動画/音声を保存する |
-| `photo_search` | 写真メタデータ | カメラ、登録人物/顔、場所、撮影日で写真インデックスを絞り込む |
-| `photo_people` | 写真メタデータ | `photo_search` の人物/顔条件で使える登録名候補を確認する |
+| `photo_search` | 統合写真検索 | RAG画像内容、カメラ、登録人物/顔、場所、撮影日を組み合わせて写真を探す |
 | `ffmpeg_convert` | ffmpeg | 保存済みメディアを変換しストレージへ保存する |
 
 `image_upscale` について:
@@ -508,55 +507,49 @@ URL のメディア情報を取得します。
 - 「この曲をmp3で保存して」のように検索語から直接保存したい場合は `yt_dlp_download_search`
 - 保存したファイルのうち、ユーザーにすぐ見せると役立つものは積極的に `present_files` を呼ぶ。提示するとは `present_files` ツールを呼び出すことです。
 
-## 写真メタデータ Tool
+## 統合写真検索 Tool
 
-写真メタデータ Tool は backend の Photo Explorer API を呼び、写真機能が有効な場合に写真インデックスをメタデータ条件で絞り込みます。
+写真検索 Tool は backend の Photo Explorer とRAG検索を組み合わせ、写真機能が有効な場合に画像内容とメタデータ条件を同時に絞り込みます。
 AI-facing の検索条件と結果は、ストレージ抽象化上の `path`、カメラ名、登録人物/顔、場所、撮影日時などの人間が読める情報を中心に返します。
 ファイル指定に UUID や inode は使いません。
-被写体、画像内容、曖昧な「写真/画像を探す」要求では使わず、RAG上の画像キャプション/OCR/要約を探す `search_rag`、またはファイル名/pathを探す `search_files` を使います。
+一般文書など写真以外も含むRAG検索には独立した `search_rag`、ファイル名/pathを探す場合は `search_files` を使います。
 
 ### `photo_search`
 
-カメラ、登録人物/顔、場所、撮影日で写真インデックスを絞り込みます。
+RAG上の画像キャプション/OCR/要約によるベクトル検索と、カメラ、登録人物/顔、場所、撮影日の絞り込みを1回で行います。異なるカテゴリ間は常にANDです。同じカテゴリ内は `*_match` でOR/ANDを選択できます。
 
 引数:
 
 | 引数 | 必須 | 説明 |
 | --- | --- | --- |
-| `query` | No | 補助キーワード。単独使用不可。カメラ、人物、場所、撮影日などの条件と併用する |
-| `camera` | 条件付き | 使ったカメラのメーカー名や機種名 |
-| `person` | 条件付き | 登録済み人物/顔の名前 |
-| `people` | 条件付き | 複数の登録済み人物/顔の名前 |
-| `place` | 条件付き | 撮影場所や地名 |
-| `date_from` | 条件付き | 撮影日の開始 |
-| `date_to` | 条件付き | 撮影日の終了 |
-| `media_type` | No | `image` または `video`。単独使用不可 |
-| `dir_prefix` | No | 検索対象を絞るストレージ抽象化上のディレクトリ path。単独使用不可 |
+| `query` | 条件付き | 画像内容、被写体、行動、OCRなどを探す自然言語 |
+| `queries` | 条件付き | 複数の画像内容条件 |
+| `query_match` | No | `any` (OR、既定) または `all` (AND) |
+| `camera` / `cameras` | 条件付き | カメラのメーカー名や機種名。部分一致 |
+| `camera_match` | No | カメラ条件内の `any` / `all` |
+| `person` / `people` | 条件付き | 登録済み人物名またはalias。完全一致を優先し、候補がなければ部分一致 |
+| `people_match` | No | 人物条件内の `any` / `all` |
+| `place` / `places` | 条件付き | 都道府県、市区町村、施設名など。`place_label` とpathに部分一致 |
+| `place_match` | No | 場所条件内の `any` / `all` |
+| `date_from` | 条件付き | 撮影日時の開始。日付だけの指定も可能 |
+| `date_to` | 条件付き | 撮影日時の終了。日付だけならその日の終端を含む |
+| `media_type` | No | `image` または `video` |
+| `dir_prefix` | No | 検索対象を絞るストレージ抽象化上のディレクトリpath |
 | `limit` | No | 最大件数。既定値 `20`、最大 `80` |
 
-`camera`、`person`/`people`、`place`、撮影日のいずれかが必要です。
-`query`、`media_type`、`dir_prefix` だけでは実行しません。
+`query`/`queries`、カメラ、人物、場所、撮影日のいずれかが必要です。`media_type`、`dir_prefix` は補助条件です。
+配列と `*_match` の代わりに、単一文字列の `千葉県or神奈川県`、`佐藤 and 鈴木`、`||`、`&&`、`または`、`かつ` も解釈します。曖昧さを避けるには配列と `*_match` を推奨します。
 
 できること:
 
-- `camera` で撮影機材から探す
-- `person` / `people` で登録済み人物名から探す
-- `place` で撮影場所から探す
-- `date_from` / `date_to` で撮影日から探す
+- `queries=["船の前", "ピースしている"]`, `query_match=all` で複数の画像内容を満たすRAG候補を探す
+- `cameras=["nubia Z80 Ultra", "iPhone 16 Pro"]`, `camera_match=any` でカメラのOR検索を行う
+- `people=["佐藤", "鈴木"]`, `people_match=all` で両者が同じ写真に写ることを要求する
+- `places=["千葉県", "神奈川県"]`, `place_match=any` で地名・施設名の部分一致OR検索を行う
+- `date_from` / `date_to` で撮影日時範囲を指定する
 - 結果の `path` を `read_file` や `present_files` に渡せる
 
-### `photo_people`
-
-Photo Explorer に登録済みの人物/顔の名前候補を確認します。
-
-引数:
-
-| 引数 | 必須 | 説明 |
-| --- | --- | --- |
-| `query` | No | 人物名候補の絞り込み |
-| `limit` | No | 最大件数。既定値 `30`、最大 `80` |
-
-通常は `photo_search` の `person` / `people` に名前を直接渡せばよく、人物候補の確認が必要なときだけ使います。
+例の「nubia Z80 Ultraで千葉県で撮影した、佐藤と鈴木が船の前でピースしている画像」は、`people=["佐藤","鈴木"]`, `people_match=all`, `cameras=["nubia Z80 Ultra"]`, `places=["千葉県"]`, `queries=["船の前","ピースしている"]`, `query_match=all` として検索します。
 
 ## ffmpeg Tool
 
