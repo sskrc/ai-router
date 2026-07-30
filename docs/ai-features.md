@@ -18,8 +18,11 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 | テキスト | そのまま読み取り |
 | PDF | `pdftotext` |
 | Office 文書 | `soffice` (LibreOffice) で変換して抽出 |
-| 音声 / 動画 | **whisper.cpp** (`whisper-cli`、モデル `ggml-large-v3-turbo`) で文字起こし (16 kHz にリサンプル) |
+| 音声 | **whisper.cpp** (`whisper-cli`、モデル `ggml-large-v3-turbo`) で文字起こし (16 kHz にリサンプル) |
+| 動画 | whisper.cpp による文字起こし + 一定間隔のフレームをOllamaビジョンモデルでキャプション化 |
 | 画像 | Ollama のビジョンモデル (既定 `llava:7b`) によるキャプション + **ai-worker の OCR** |
+
+動画フレームは既定60秒 (`AI_INDEX_VIDEO_FRAME_INTERVAL_SECONDS`) 間隔で抽出し、1フレームを1つの `video_frame_caption` ポイントとしてQdrantへ登録します。最初のフレーム位置は設定によらず固定で、5秒以上の動画は5秒、5秒未満は0秒です。抽出間隔は管理画面の「動画フレーム取得間隔（秒）」からも変更できます。
 
 抽出結果 (文字起こし・OCR・リッチメタデータ) は内部 API に書き戻され、プレビューの文字起こしパネルや OCR 領域選択でも使われます。
 
