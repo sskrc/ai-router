@@ -31,7 +31,6 @@ axum = { version = "0.7.5", features = ["multipart", "ws"] }
 tokio = { version = "1.42.0", features = ["full"] }
 tokio-util = { version = "0.7.13", features = ["io"] }
 tower-http = { version = "0.6.2", features = ["fs", "cors"] }
-redis = { version = "0.27.6", features = ["tokio-comp", "json", "aio"] }
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
 image = { version = "0.25", features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds"] }

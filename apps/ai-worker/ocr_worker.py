@@ -255,9 +255,9 @@ def _extract_text_from_layout(layout: Any) -> str:
 class YomitokuOcrProvider:
     provider_id = "yomitoku"
 
-    def __init__(self, device: str):
-        self.requested_device = device
-        self.device = device
+    def __init__(self, device_policy: str):
+        self.requested_device = device_policy
+        self.device = resolve_yomitoku_device(device_policy)
         self.lock = threading.Lock()
         self.loaded = False
         self.DocumentAnalyzer = None
@@ -281,6 +281,9 @@ class YomitokuOcrProvider:
             if self.loaded:
                 return
             self.load_error = None
+            # Re-resolve on every (re)load: the GPU with the most free VRAM
+            # may have changed since the model was idle-unloaded.
+            self.device = resolve_yomitoku_device(self.requested_device)
             try:
                 self._load_on_device(self.device)
             except Exception as error:
@@ -366,7 +369,7 @@ class YomitokuOcrProvider:
         return {
             "provider": self.provider_id,
             "configured_device": self.requested_device,
-            "device": actual_device if actual_device is not None else self.requested_device,
+            "device": actual_device if actual_device is not None else self.device,
             "actual_device": actual_device,
             "loaded": self.loaded,
             "supported_devices": ["cuda", "cpu"],
@@ -384,8 +387,7 @@ class RuntimeManager:
     def _build_ocr_provider(self) -> Optional[YomitokuOcrProvider]:
         if not bool_config("yomitoku_ocr_enabled", True):
             return None
-        device = resolve_yomitoku_device(str_config("AI_OCR_DEVICE", "auto"))
-        return YomitokuOcrProvider(device)
+        return YomitokuOcrProvider(str_config("AI_OCR_DEVICE", "auto"))
 
     def refresh(self) -> None:
         ocr_sig = provider_signature(["yomitoku_ocr_enabled", "AI_OCR_DEVICE"])

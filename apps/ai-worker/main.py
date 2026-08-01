@@ -3,6 +3,7 @@ import base64
 import json
 import mimetypes
 import os
+import signal
 import tempfile
 import threading
 import time
@@ -96,19 +97,90 @@ def collect_device_status(ensure_loaded: bool = False) -> dict:
 
 
 _MODEL_REAPER_STARTED = threading.Event()
+_inflight_requests = 0
+_inflight_lock = threading.Lock()
+
+
+@app.middleware("http")
+async def _track_inflight_requests(request, call_next):
+    global _inflight_requests
+    with _inflight_lock:
+        _inflight_requests += 1
+    try:
+        return await call_next(request)
+    finally:
+        with _inflight_lock:
+            _inflight_requests -= 1
+
+
+def idle_restart_seconds() -> int:
+    """Idle seconds after which the whole worker process restarts.
+
+    Unloading the models cannot return everything to the OS: the CUDA
+    context, cuDNN handles and allocator fragmentation stay pinned in the
+    process. systemd runs the worker with Restart=always, so a graceful exit
+    after a fully idle period is the only complete reclaim. Torch and the
+    models load lazily, so the fresh process stays small until the next
+    request. Zero or a negative value disables the restart.
+    """
+    try:
+        return int(os.getenv("AI_WORKER_IDLE_RESTART_SECONDS", "600"))
+    except ValueError:
+        return 600
+
+
+def _any_model_loaded() -> bool:
+    ocr_provider = runtime.ocr_provider
+    return (
+        face_runtime.face_app is not None
+        or face_runtime.embedding_model is not None
+        or (ocr_provider is not None and ocr_provider.loaded)
+    )
+
+
+def _any_model_loaded_once() -> bool:
+    ocr_provider = runtime.ocr_provider
+    return (
+        face_runtime.face_loaded_once
+        or face_runtime.embedding_loaded_once
+        or (ocr_provider is not None and ocr_provider.last_used > 0)
+    )
 
 
 def _model_reaper_loop() -> None:
     # Drop models that have not served a request for a while so their (V)RAM
     # is available to the rest of the stack; they reload on the next request.
+    fully_idle_since: Optional[float] = None
     while True:
         time.sleep(30)
         try:
             idle_timeout = model_idle_timeout_seconds()
-            if idle_timeout <= 0:
+            if idle_timeout > 0:
+                face_runtime.unload_idle(idle_timeout)
+                runtime.unload_idle(idle_timeout)
+
+            restart_timeout = idle_restart_seconds()
+            if restart_timeout <= 0:
+                fully_idle_since = None
                 continue
-            face_runtime.unload_idle(idle_timeout)
-            runtime.unload_idle(idle_timeout)
+            with _inflight_lock:
+                busy = _inflight_requests > 0
+            if busy or _any_model_loaded() or not _any_model_loaded_once():
+                fully_idle_since = None
+                continue
+            if fully_idle_since is None:
+                fully_idle_since = time.monotonic()
+                continue
+            if time.monotonic() - fully_idle_since >= restart_timeout:
+                log_info(
+                    "Restarting idle AI worker to fully release model memory "
+                    f"(idle for {int(time.monotonic() - fully_idle_since)}s; "
+                    "systemd restarts the service)"
+                )
+                # SIGTERM lets uvicorn finish any request that slipped in and
+                # exit cleanly; Restart=always brings the worker back fresh.
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
         except Exception as error:
             log_error(f"Model idle unloader failed: {error}")
 
@@ -193,6 +265,32 @@ async def post_photo_analyze(
         raise
     except Exception as e:
         log_error(f"Photo analysis fetch error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/ai/unload")
+async def post_unload(x_internal_token: Optional[str] = Header(None)):
+    """Unload all models immediately.
+
+    Called by the index workers when a batch stage finishes so the next
+    stage's model gets the (V)RAM right away instead of waiting for the
+    idle unloader.
+    """
+    require_internal_token(x_internal_token)
+    try:
+        def _unload_all() -> dict:
+            face_runtime.unload_face()
+            face_runtime.unload_embedding()
+            provider = runtime.ocr_provider
+            if provider is not None:
+                provider.unload()
+            return {"status": "ok"}
+
+        return await asyncio.to_thread(_unload_all)
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(f"Unload request failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

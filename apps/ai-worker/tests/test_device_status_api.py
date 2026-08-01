@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -54,9 +55,10 @@ class DeviceStatusApiTests(unittest.TestCase):
     def test_resolve_yomitoku_device_limits_to_cuda_or_cpu(self):
         fake_torch_cuda = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True))
         with patch.dict(sys.modules, {"torch": fake_torch_cuda}):
-            self.assertEqual(resolve_yomitoku_device("auto"), "cuda")
-            self.assertEqual(resolve_yomitoku_device("cuda"), "cuda")
-            self.assertEqual(resolve_yomitoku_device("cuda:0"), "cuda")
+            with patch("ai_worker_common.pick_cuda_device", return_value=None):
+                self.assertEqual(resolve_yomitoku_device("auto"), "cuda")
+                self.assertEqual(resolve_yomitoku_device("cuda"), "cuda")
+            self.assertEqual(resolve_yomitoku_device("cuda:0"), "cuda:0")
             self.assertEqual(resolve_yomitoku_device("mps"), "cpu")
             self.assertEqual(resolve_yomitoku_device("xpu"), "cpu")
 
@@ -64,6 +66,15 @@ class DeviceStatusApiTests(unittest.TestCase):
         with patch.dict(sys.modules, {"torch": fake_torch_cpu}):
             self.assertEqual(resolve_yomitoku_device("auto"), "cpu")
             self.assertEqual(resolve_yomitoku_device("cuda"), "cpu")
+
+    def test_resolve_yomitoku_device_picks_gpu_with_most_free_vram(self):
+        fake_torch_cuda = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True))
+        with patch.dict(sys.modules, {"torch": fake_torch_cuda}):
+            with patch("ai_worker_common.pick_cuda_device", return_value=1):
+                self.assertEqual(resolve_yomitoku_device("auto"), "cuda:1")
+                self.assertEqual(resolve_yomitoku_device("cuda"), "cuda:1")
+            # An explicit index always wins over the free-VRAM pick.
+            self.assertEqual(resolve_yomitoku_device("cuda:1"), "cuda:1")
 
     def test_device_status_endpoint_reports_ocr_and_face_runtime_devices(self):
         fake_runtime = FakeRuntime()
@@ -100,6 +111,54 @@ class DeviceStatusApiTests(unittest.TestCase):
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(fake_runtime.calls, [False, True])
             self.assertEqual(fake_face_runtime.calls, [False, True])
+
+
+class UnloadEndpointTests(unittest.TestCase):
+    def test_unload_endpoint_unloads_all_models(self):
+        calls = []
+
+        class FakeOcrProvider:
+            def unload(self):
+                calls.append("ocr")
+
+        class FakeOcrRuntime:
+            ocr_provider = FakeOcrProvider()
+
+        class FakeFace:
+            def unload_face(self):
+                calls.append("face")
+
+            def unload_embedding(self):
+                calls.append("embedding")
+
+        client = TestClient(main.app)
+        with (
+            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
+            patch.object(main, "runtime", FakeOcrRuntime()),
+            patch.object(main, "face_runtime", FakeFace()),
+        ):
+            response = client.post(
+                "/api/ai/unload", headers={"X-Internal-Token": "test-token"}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"status": "ok"})
+            self.assertEqual(sorted(calls), ["embedding", "face", "ocr"])
+
+            response = client.post("/api/ai/unload")
+            self.assertEqual(response.status_code, 403)
+
+
+class IdleRestartConfigTests(unittest.TestCase):
+    def test_idle_restart_seconds_env_parsing(self):
+        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "0"}):
+            self.assertEqual(main.idle_restart_seconds(), 0)
+        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "900"}):
+            self.assertEqual(main.idle_restart_seconds(), 900)
+        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "bogus"}):
+            self.assertEqual(main.idle_restart_seconds(), 600)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AI_WORKER_IDLE_RESTART_SECONDS", None)
+            self.assertEqual(main.idle_restart_seconds(), 600)
 
 
 if __name__ == "__main__":

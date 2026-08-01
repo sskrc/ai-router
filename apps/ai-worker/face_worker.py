@@ -14,6 +14,7 @@ from ai_worker_common import (
     int_config,
     log_error,
     log_info,
+    pick_cuda_device,
     provider_signature,
     release_torch_memory,
     str_config,
@@ -24,14 +25,25 @@ def _normalize_device(device: str) -> str:
     return str(device or "").strip().lower()
 
 
-def cuda_supports_fp16() -> bool:
+def _cuda_index(device: str) -> int:
+    """Device index from a torch device string like "cuda:1" (default 0)."""
+    normalized = _normalize_device(device)
+    if ":" in normalized:
+        try:
+            return int(normalized.split(":", 1)[1])
+        except ValueError:
+            return 0
+    return 0
+
+
+def cuda_supports_fp16(device_index: int = 0) -> bool:
     try:
         import torch
 
         if not torch.cuda.is_available():
             return False
 
-        capability = torch.cuda.get_device_capability()
+        capability = torch.cuda.get_device_capability(device_index)
         if isinstance(capability, (list, tuple)) and capability:
             major = int(capability[0])
             return major >= 7
@@ -44,7 +56,7 @@ def select_torch_dtype(device: str, *, force_fp32: bool = False):
     import torch
 
     normalized = _normalize_device(device)
-    if not force_fp32 and normalized.startswith("cuda") and cuda_supports_fp16():
+    if not force_fp32 and normalized.startswith("cuda") and cuda_supports_fp16(_cuda_index(normalized)):
         return torch.float16
     return torch.float32
 
@@ -89,12 +101,16 @@ def is_cuda_fp16_fallback_error(error: Exception) -> bool:
 # Fallback order: CUDA -> HIP (ROCm/MIGraphX) -> OpenVINO -> CPU.
 # ONNX Runtime has no Vulkan execution provider, so the Vulkan tier used by
 # the native llama.cpp/whisper.cpp stack has no equivalent here.
-FACE_ANALYSIS_PROVIDER_OPTIONS = (
-    ("CUDAExecutionProvider", {"device_id": 0}),
-    ("ROCMExecutionProvider", {"device_id": 0}),
-    ("MIGraphXExecutionProvider", {"device_id": 0}),
-    ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
-)
+def face_analysis_provider_options(device_id: int = 0):
+    return (
+        ("CUDAExecutionProvider", {"device_id": device_id}),
+        ("ROCMExecutionProvider", {"device_id": device_id}),
+        ("MIGraphXExecutionProvider", {"device_id": device_id}),
+        ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
+    )
+
+
+FACE_ANALYSIS_PROVIDER_OPTIONS = face_analysis_provider_options(0)
 
 FACE_ANALYSIS_PROVIDER_LABELS = {
     "CUDAExecutionProvider": "cuda",
@@ -142,6 +158,7 @@ def resolve_face_analysis_providers(
     available_providers: Optional[Sequence[str]] = None,
     *,
     force_cpu: bool = False,
+    device_id: int = 0,
 ) -> tuple[str, List[object]]:
     if force_cpu:
         return "cpu", ["CPUExecutionProvider"]
@@ -149,7 +166,7 @@ def resolve_face_analysis_providers(
     available = set(available_providers or [])
     providers: List[object] = [
         provider_spec
-        for provider_spec in FACE_ANALYSIS_PROVIDER_OPTIONS
+        for provider_spec in face_analysis_provider_options(device_id)
         if provider_spec[0] in available
     ]
     providers.append("CPUExecutionProvider")
@@ -209,6 +226,19 @@ def preload_gpu_runtime_libraries() -> None:
         pass
 
 
+def resolve_photo_gpu_index(policy: str) -> int:
+    """GPU index for the photo pipeline: explicit "cuda:N" wins, else the
+    device with the most free VRAM (0 when there is nothing to choose)."""
+    normalized = _normalize_device(policy)
+    if normalized.startswith("cuda:"):
+        try:
+            return int(normalized.split(":", 1)[1])
+        except ValueError:
+            pass
+    picked = pick_cuda_device()
+    return 0 if picked is None else picked
+
+
 def resolve_photo_device() -> str:
     policy = str_config("photo_ai_device_policy", "auto").lower()
     if policy == "cpu":
@@ -216,8 +246,9 @@ def resolve_photo_device() -> str:
     try:
         import torch
 
-        if policy in {"auto", "cuda"} and torch.cuda.is_available():
-            return "cuda"
+        if (policy in {"auto", "cuda"} or policy.startswith("cuda:")) and torch.cuda.is_available():
+            index = resolve_photo_gpu_index(policy)
+            return f"cuda:{index}" if index else "cuda"
         if policy in {"auto", "mps"} and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
             return "mps"
     except Exception:
@@ -290,9 +321,12 @@ class FaceVisionRuntime:
             self.face_execution_providers = []
             self.face_ctx_id = None
             self.face_load_error = None
+            device_policy = str_config("photo_ai_device_policy", "auto").lower()
+            gpu_device_id = 0 if device_policy == "cpu" else resolve_photo_gpu_index(device_policy)
             requested_device, providers = resolve_face_analysis_providers(
                 sorted(available_onnxruntime_providers()),
-                force_cpu=str_config("photo_ai_device_policy", "auto").lower() == "cpu",
+                force_cpu=device_policy == "cpu",
+                device_id=gpu_device_id,
             )
             # Fallback chain: the resolved providers (CUDA/HIP/OpenVINO -> CPU
             # inside one session), then a pure-CPU session if that load blew
@@ -311,7 +345,7 @@ class FaceVisionRuntime:
                         for provider in attempt_providers
                     ):
                         preload_gpu_runtime_libraries()
-                    ctx_id = 0 if attempt_device in {"cuda", "hip", "migraphx"} else -1
+                    ctx_id = gpu_device_id if attempt_device in {"cuda", "hip", "migraphx"} else -1
                     app = FaceAnalysis(name="buffalo_l", providers=attempt_providers)
                     det_size = int_config("photo_face_det_size", 640)
                     app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
@@ -401,7 +435,7 @@ class FaceVisionRuntime:
             last_error = None
             for device in device_candidates:
                 dtype_candidates = [select_torch_dtype(device, force_fp32=force_fp32)]
-                if device == "cuda" and dtype_candidates[0] == torch.float16 and not force_fp32:
+                if device.startswith("cuda") and dtype_candidates[0] == torch.float16 and not force_fp32:
                     dtype_candidates.append(torch.float32)
 
                 for dtype in dtype_candidates:
@@ -428,7 +462,7 @@ class FaceVisionRuntime:
                         self.embedding_processor = None
                         self.embedding_model = None
                         self.embedding_dtype = None
-                        if dtype == torch.float16 and device == "cuda" and not force_fp32 and is_cuda_fp16_fallback_error(e):
+                        if dtype == torch.float16 and device.startswith("cuda") and not force_fp32 and is_cuda_fp16_fallback_error(e):
                             log_info(f"Photo image embedding fp16 failed on cuda; retrying with fp32: {e}")
                             continue
                         break
@@ -496,7 +530,7 @@ class FaceVisionRuntime:
             except Exception as error:
                 if (
                     not precision_retry_done
-                    and self.embedding_device == "cuda"
+                    and str(self.embedding_device).startswith("cuda")
                     and self.embedding_dtype == torch.float16
                     and is_cuda_fp16_fallback_error(error)
                 ):

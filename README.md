@@ -37,7 +37,7 @@ graph TB
     end
 
     subgraph サポートサービス Docker
-        Redis[(Redis<br/>タスクキュー)]
+        TaskDB[(SQLite<br/>耐久タスクキュー)]
         Qdrant[(Qdrant<br/>ベクトルDB)]
         Collabora[Collabora Online<br/>Office 編集]
         Authentik[Authentik<br/>認証 OIDC/LDAP]
@@ -46,8 +46,8 @@ graph TB
 
     Browser --> Caddy --> Backend
     Backend --> AIWorker
-    Backend --> Redis
-    IndexWorker --> Redis
+    Backend --> TaskDB
+    IndexWorker -->|HTTP claim/ack| Backend
     IndexWorker --> Qdrant
     IndexWorker --> Llama
     IndexWorker --> Whisper
@@ -108,7 +108,7 @@ GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。
 | レイヤー | 技術 |
 | --- | --- |
 | フロントエンド | React 19, TypeScript, Vite, Monaco Editor, Three.js, i18next (日英) |
-| バックエンド | Rust (Axum, fuser, yrs, rusqlite), Redis, SQLite |
+| バックエンド | Rust (Axum, fuser, yrs, rusqlite), SQLite |
 | AI ワーカー | Python (FastAPI), Yomitoku, InsightFace, CLIP (transformers), ONNX Runtime |
 | 推論 | llama.cpp (BGE-M3), whisper.cpp (large-v3-turbo), Ollama, Real-ESRGAN |
-| インフラ | LXD, Docker (Qdrant, Redis, Collabora, Authentik, SearXNG), Caddy, systemd |
+| インフラ | LXD, Docker (Qdrant, Collabora, Authentik, SearXNG), Caddy, systemd |
