@@ -45,8 +45,23 @@ class FaceAnalyzeRequest(BaseModel):
     include_perceptual_hash: bool = True
 
 
+# --- Service mode ---------------------------------------------------------
+# One process serves ONE model family so load/unload and memory are isolated:
+#   yomitoku (OCR) / face (InsightFace) / clip (image embedding + phash)
+#   all      (legacy combined worker, used by tests)
+AI_WORKER_MODE = (os.getenv("AI_WORKER_MODE") or "all").strip().lower()
+
+
+def mode_allows(*modes: str) -> bool:
+    return AI_WORKER_MODE == "all" or AI_WORKER_MODE in modes
+
+
 # --- FastAPI -------------------------------------------------------------
-app = FastAPI(title="AI-Worker Service")
+app = FastAPI(title=f"AI-Worker Service ({AI_WORKER_MODE})")
+
+# Simple in-process queue: inference requests are handled strictly one at a
+# time; concurrent callers wait here in arrival order.
+_INFERENCE_LOCK = asyncio.Lock()
 
 
 def require_internal_token(x_internal_token: Optional[str]) -> None:
@@ -200,6 +215,8 @@ async def _startup_model_reaper() -> None:
 @app.post("/api/ai/ocr")
 async def post_ocr(request: OcrRequest, x_internal_token: Optional[str] = Header(None)):
     require_internal_token(x_internal_token)
+    if not mode_allows("yomitoku"):
+        raise HTTPException(status_code=404, detail=f"OCR is not served by mode {AI_WORKER_MODE}")
     try:
         refresh_worker_runtime()
         image_bytes = _decode_image_payload(request.image_b64)
@@ -208,7 +225,8 @@ async def post_ocr(request: OcrRequest, x_internal_token: Optional[str] = Header
             tmp.write(image_bytes)
             tmp_path = tmp.name
         try:
-            result = await asyncio.to_thread(runtime.ocr, tmp_path)
+            async with _INFERENCE_LOCK:
+                result = await asyncio.to_thread(runtime.ocr, tmp_path)
             device = runtime.ocr_provider.runtime_device() if runtime.ocr_provider else "disabled"
             warnings = list(result.warnings or [])
             if result.provider == "disabled" and not warnings:
@@ -240,26 +258,31 @@ async def post_photo_analyze(
     x_internal_token: Optional[str] = Header(None),
 ):
     require_internal_token(x_internal_token)
-    if not any(
-        [
-            request.include_embedding,
-            request.include_faces,
-            request.include_perceptual_hash,
-        ]
-    ):
+    if not mode_allows("face", "clip"):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Photo analysis is not served by mode {AI_WORKER_MODE}",
+        )
+    # A dedicated process must never load the other family's model, even if
+    # a caller sends the wrong flags.
+    include_embedding = request.include_embedding and mode_allows("clip")
+    include_faces = request.include_faces and mode_allows("face")
+    include_perceptual_hash = request.include_perceptual_hash
+    if not any([include_embedding, include_faces, include_perceptual_hash]):
         raise HTTPException(status_code=400, detail="At least one analysis output must be requested")
 
     try:
         refresh_worker_runtime()
         image_bytes = _decode_image_payload(request.image_b64)
-        result = await asyncio.to_thread(
-            analyze_face_image_bytes,
-            image_bytes,
-            request.frame_ms,
-            request.include_embedding,
-            request.include_faces,
-            request.include_perceptual_hash,
-        )
+        async with _INFERENCE_LOCK:
+            result = await asyncio.to_thread(
+                analyze_face_image_bytes,
+                image_bytes,
+                request.frame_ms,
+                include_embedding,
+                include_faces,
+                include_perceptual_hash,
+            )
         return result
     except HTTPException:
         raise
@@ -268,13 +291,77 @@ async def post_photo_analyze(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _current_rss_mb() -> int:
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("VmRSS"):
+                    return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 0
+
+
+def max_idle_rss_mb() -> int:
+    """RSS ceiling after an unload; above it the process restarts itself so
+    the memory is guaranteed back to the OS. 0 disables."""
+    try:
+        return int(os.getenv("AI_WORKER_MAX_IDLE_RSS_MB", "2048"))
+    except ValueError:
+        return 2048
+
+
+def _maybe_restart_after_unload() -> None:
+    limit = max_idle_rss_mb()
+    if limit <= 0:
+        return
+    rss = _current_rss_mb()
+    if rss <= limit:
+        return
+    log_info(
+        f"RSS {rss}MB still above {limit}MB after unload; restarting worker "
+        "(systemd brings it back in seconds)"
+    )
+
+    def _restart() -> None:
+        time.sleep(0.5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=_restart, daemon=True).start()
+
+
+@app.post("/api/ai/load")
+async def post_load(x_internal_token: Optional[str] = Header(None)):
+    """Warm this service's model ahead of a batch."""
+    require_internal_token(x_internal_token)
+    try:
+        def _load() -> dict:
+            fetch_remote_config()
+            if mode_allows("yomitoku"):
+                runtime.refresh()
+                runtime.ocr_status(ensure_loaded=True)
+            if mode_allows("face"):
+                face_runtime.face_status(ensure_loaded=True)
+            if mode_allows("clip"):
+                face_runtime._load_embedding_model()
+            return {"status": "ok"}
+
+        async with _INFERENCE_LOCK:
+            return await asyncio.to_thread(_load)
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(f"Load request failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/api/ai/unload")
 async def post_unload(x_internal_token: Optional[str] = Header(None)):
     """Unload all models immediately.
 
-    Called by the index workers when a batch stage finishes so the next
-    stage's model gets the (V)RAM right away instead of waiting for the
-    idle unloader.
+    Called by the scheduler when this service's group is handed to another
+    model. If the process still holds too much memory afterwards it restarts
+    itself (the API returns first; systemd restores it within seconds).
     """
     require_internal_token(x_internal_token)
     try:
@@ -286,7 +373,10 @@ async def post_unload(x_internal_token: Optional[str] = Header(None)):
                 provider.unload()
             return {"status": "ok"}
 
-        return await asyncio.to_thread(_unload_all)
+        async with _INFERENCE_LOCK:
+            result = await asyncio.to_thread(_unload_all)
+        _maybe_restart_after_unload()
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -326,5 +416,7 @@ if __name__ == "__main__":
     uvicorn.run(
         app,
         host=os.getenv("AI_WORKER_HOST", "127.0.0.1"),
-        port=int(os.getenv("AI_WORKER_PORT", "8000")),
+        # AI_WORKER_SERVICE_PORT wins over the shared env file's
+        # AI_WORKER_PORT (systemd EnvironmentFile overrides Environment=).
+        port=int(os.getenv("AI_WORKER_SERVICE_PORT") or os.getenv("AI_WORKER_PORT", "8000")),
     )
