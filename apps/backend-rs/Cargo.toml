@@ -37,7 +37,7 @@ image = { version = "0.25", features = ["png", "jpeg", "webp", "tga", "tiff", "i
 zip = "8.0.0"
 tar = "0.4"
 flate2 = "1.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
 delharc = "0.6"
 unrar = "0.5.4"
 sevenz-rust = "0.6"

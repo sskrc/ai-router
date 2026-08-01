@@ -5,7 +5,19 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 ## RAG インデックスパイプライン
 
-`ai_processing_enabled` が有効な場合、ファイルの作成・変更イベントから自動でインデックスタスクが SQLite 耐久キュー (`tasks:rag_index`) に積まれ、`rag_index_worker` (systemd の独立プロセス) が内部 HTTP API 経由で claim して処理します。ワーカーは最大 `AI_INDEX_BATCH_SIZE` 件をまとめて取得し、ステージ主導 (全ファイルのキャプション → Ollama 即時アンロード → 全ファイルの OCR → AI ワーカー即時アンロード → 残りの処理) で実行するため、重い AI モデルは同時に 1 つしか GPU に載りません。
+`ai_processing_enabled` が有効な場合、ファイルイベントから SQLite 耐久キューにタスクが積まれます。キューは**モデル単位**に分かれています:
+
+| キュー | 役割 | 実行場所 |
+| --- | --- | --- |
+| `tasks:rag_index` | コーディネータ/仕上げ: ファイル種別を判定してモデル別の子タスクを展開し、全子タスク完了後にチャンク化・埋め込み・Qdrant 登録 (GPU 不使用) | rag_index_worker |
+| `tasks:ollama` | 画像キャプション / 動画フレームキャプション | rag_index_worker |
+| `tasks:yomitoku` | OCR | rag_index_worker |
+| `tasks:whisper` | 音声・動画の文字起こし (バッチ毎に whisper-server を起動しモデルロードを1回に集約) | rag_index_worker |
+| `tasks:photo_index` | 写真解析のコーディネータ/仕上げ (GPU 不使用) | バックエンド内 |
+| `tasks:face` | 顔検出 (InsightFace) | バックエンド内 → AI ワーカー |
+| `tasks:clip` | 画像埋め込み + 知覚ハッシュ (CLIP) | バックエンド内 → AI ワーカー |
+
+親タスクは子タスク展開後 `waiting` になり、最後の子が結果を報告すると自動で再アクティブ化されます (子の恒久的失敗はエラー結果として記録され、親は警告付きで仕上げに進みます)。ワーカーは**キュー単位のバッチ** (最大 `AI_INDEX_BATCH_SIZE` 件) で処理します: あるモデルのキューをまとめて claim → そのキューのスロットを取得 → モデル常駐のまま全件処理 → 完全アンロード → 次のキューへ。重い AI モデルは同時に 1 つ (GPU 枚数分) しか載りません。
 
 ```
 ファイルイベント → SQLite キュー → (バッチ: キャプション→OCR) → 内容抽出 → チャンク化 → BGE-M3 埋め込み → Qdrant 登録
@@ -32,7 +44,9 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 | --- | --- | --- |
 | `AI_INDEX_BATCH_SIZE` | 128 | ステージ主導バッチで一度に処理するファイル数 |
 | `AI_GPU_CONCURRENCY` | 0 (自動) | GPU グループの同時実行スロット数。0 は検出した GPU 枚数 |
-| `AI_QUEUE_GROUPS` | `rag_index=gpu,photo_index=gpu` | キュー→同時実行グループの割り当て。同じグループのキューはスロット数を共有 |
+| `AI_QUEUE_GROUPS` | `ollama=gpu,yomitoku=gpu,whisper=gpu,face=gpu,clip=gpu` | キュー→同時実行グループの割り当て。同じグループのキューはスロット数を共有 (コーディネータキューはグループなし) |
+
+whisper キューはバッチ開始時に **whisper-server** (プリビルド同梱、CUDA/Vulkan/ROCm/CPU 全バンドル) を空きポートで起動し、各ファイルを 16kHz WAV にして HTTP `/inference` で処理します。モデル (large-v3-turbo ≈1.5GB) のロードはバッチあたり 1 回だけになり、バッチ終了・チャット優先時にはサーバーごと終了して VRAM を解放します。サーバー起動や推論に失敗した場合は従来どおり whisper-cli にファイル単位でフォールバックします (`WHISPER_CPP_SERVER_ENABLED=false` で常に CLI)。
 
 タスクは SQLite (`task_queue` テーブル) に永続化され、クラッシュ時はリース期限切れで自動再配布されます。ステージ切替時のアンロードは**完了確認付き**です: Ollama は全常駐モデル (チャットモデル含む) へ `keep_alive: 0` を送った上で `/api/ps` が空になるまで待機 (最大 30 秒)、AI ワーカーの `POST /api/ai/unload` は解放完了後に応答が返る同期処理です。次のステージのモデルロードは必ず前のモデルの解放後に始まります。ベクトル埋め込み (llama-server / BGE-M3) だけは常駐のまま対象外です。
 
