@@ -5,7 +5,11 @@ requests
 python-dotenv
 
 # Face embeddings / image processing
+# torchvision is listed explicitly so it installs from the same wheel index
+# as torch; letting yomitoku pull it from PyPI next to a +cu126 torch leaves
+# a mismatched C extension ("operator torchvision::nms does not exist").
 torch
+torchvision
 transformers
 
 # Imaging & OCR (process_image / Yomitoku in main.py)

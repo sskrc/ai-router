@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from install_worker_requirements import (  # noqa: E402
     DEFAULT_CPU_INDEX_URL,
     DEFAULT_CU126_INDEX_URL,
+    DEFAULT_ORT_CUDA12_INDEX_URL,
+    choose_onnxruntime_index_url,
     choose_onnxruntime_package,
     choose_torch_index_url,
     normalize_requirement_name,
@@ -95,6 +97,37 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
 
         self.assertEqual(index_url, DEFAULT_CPU_INDEX_URL)
         self.assertIn("explicit AI_WORKER_TORCH_INDEX_URL", reason)
+
+    def test_choose_onnxruntime_index_uses_cuda12_feed_with_cu126_torch(self):
+        index_url, reason = choose_onnxruntime_index_url(
+            "auto", "onnxruntime-gpu", DEFAULT_CU126_INDEX_URL
+        )
+
+        self.assertEqual(index_url, DEFAULT_ORT_CUDA12_INDEX_URL)
+        self.assertIn("cu126", reason)
+
+    def test_choose_onnxruntime_index_defaults_to_pypi_for_modern_gpu(self):
+        index_url, _ = choose_onnxruntime_index_url("auto", "onnxruntime-gpu", None)
+
+        self.assertIsNone(index_url)
+
+    def test_choose_onnxruntime_index_ignores_cpu_package(self):
+        index_url, _ = choose_onnxruntime_index_url(
+            "auto", "onnxruntime", DEFAULT_CU126_INDEX_URL
+        )
+
+        self.assertIsNone(index_url)
+
+    def test_choose_onnxruntime_index_honors_explicit_override(self):
+        index_url, reason = choose_onnxruntime_index_url("cuda12", "onnxruntime", None)
+
+        self.assertEqual(index_url, DEFAULT_ORT_CUDA12_INDEX_URL)
+        self.assertIn("explicit", reason)
+
+        index_url, _ = choose_onnxruntime_index_url(
+            "pypi", "onnxruntime-gpu", DEFAULT_CU126_INDEX_URL
+        )
+        self.assertIsNone(index_url)
 
 
 if __name__ == "__main__":

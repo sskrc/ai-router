@@ -422,8 +422,19 @@ class FaceVisionRuntime:
             self.embedding_processor = None
             self.embedding_device = "none"
             self.embedding_model_id = str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32")
-            import torch
-            from transformers import CLIPModel, CLIPProcessor
+            try:
+                import torch
+                # transformers resolves CLIPModel lazily and re-raises any
+                # underlying import failure (e.g. a broken torchvision) right
+                # here, so this import must degrade like a load failure — the
+                # API keeps serving with embeddings disabled instead of
+                # turning every load/analyze request into a 500.
+                from transformers import CLIPModel, CLIPProcessor
+            except Exception as import_error:
+                self.embedding_signature = signature
+                self.embedding_device = "disabled"
+                log_error(f"Photo image embedding unavailable: {import_error}")
+                return
 
             # Fall back to CPU when the accelerator fails to load the model;
             # a broken GPU stack must not disable image embeddings entirely.

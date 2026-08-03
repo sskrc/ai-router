@@ -21,6 +21,23 @@ TORCH_FAMILY_NAMES = {"torch", "torchvision", "torchaudio"}
 ONNXRUNTIME_NAMES = {"onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino"}
 DEFAULT_CU126_INDEX_URL = "https://download.pytorch.org/whl/cu126"
 DEFAULT_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
+# PyPI onnxruntime-gpu is a CUDA 13 build, and CUDA 13 dropped Pascal/Volta
+# (sm < 7.5). Machines that get the cu126 torch wheel need the CUDA 12 build
+# of onnxruntime-gpu, published on this Azure Artifacts feed (it proxies PyPI
+# for transitive dependencies).
+DEFAULT_ORT_CUDA12_INDEX_URL = (
+    "https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/"
+    "onnxruntime-cuda-12/pypi/simple/"
+)
+# The cu126 torch wheels pin the NVIDIA runtime packages at 12.6, but the
+# CUDA 12 onnxruntime-gpu wheels are built against a newer 12.x toolkit and
+# need symbols that first shipped after 12.6 (e.g. cudaLibraryGetKernel).
+# CUDA guarantees minor-version compatibility, so raising these next to a
+# cu126 torch is safe.
+NVIDIA_RUNTIME_BUMPS = (
+    "nvidia-cuda-runtime-cu12>=12.9,<13",
+    "nvidia-cublas-cu12>=12.9,<13",
+)
 
 
 def log(message: str) -> None:
@@ -220,6 +237,42 @@ def choose_torch_index_url(
     )
 
 
+def choose_onnxruntime_index_url(
+    index_override: str | None,
+    package: str,
+    torch_index_url: str | None,
+) -> tuple[str | None, str]:
+    """Pick the wheel index for onnxruntime.
+
+    onnxruntime-gpu on PyPI is a CUDA 13 build; pair it with the CUDA 12 feed
+    whenever torch itself had to fall back to the cu126 index (legacy GPUs
+    that CUDA 13 no longer supports).
+    """
+    token = (index_override or "").strip()
+    lowered = token.lower()
+    if lowered and lowered not in {"auto", "default"}:
+        if lowered in {"none", "pypi"}:
+            return None, "using PyPI onnxruntime wheels (explicit AI_WORKER_ONNXRUNTIME_INDEX_URL)"
+        if lowered == "cuda12":
+            return (
+                DEFAULT_ORT_CUDA12_INDEX_URL,
+                "using the CUDA 12 onnxruntime feed (explicit AI_WORKER_ONNXRUNTIME_INDEX_URL)",
+            )
+        if token.startswith(("http://", "https://")):
+            return token, f"using explicit AI_WORKER_ONNXRUNTIME_INDEX_URL={token!r}"
+        raise SystemExit(
+            "AI_WORKER_ONNXRUNTIME_INDEX_URL must be one of auto/default/none/pypi/cuda12 "
+            "or a full URL"
+        )
+
+    if package == "onnxruntime-gpu" and torch_index_url == DEFAULT_CU126_INDEX_URL:
+        return (
+            DEFAULT_ORT_CUDA12_INDEX_URL,
+            "torch uses the cu126 index; installing onnxruntime-gpu from the CUDA 12 feed",
+        )
+    return None, "using PyPI onnxruntime wheels"
+
+
 def onnxruntime_install_lines(
     onnxruntime_lines: Sequence[str],
     package: str,
@@ -242,6 +295,7 @@ def install_requirements(
     requirements_path: Path,
     index_url: str | None,
     onnxruntime_package: str,
+    onnxruntime_index_url: str | None = None,
 ) -> None:
     all_lines = requirements_path.read_text(encoding="utf-8").splitlines()
     torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(all_lines)
@@ -300,8 +354,22 @@ def install_requirements(
             check=False,
         )
         log(f"Installing onnxruntime requirements: {', '.join(onnxruntime_install)}")
+        onnxruntime_cmd = [python_bin, "-m", "pip", "install"]
+        if onnxruntime_index_url is not None:
+            onnxruntime_cmd.extend(["--index-url", onnxruntime_index_url])
+        onnxruntime_cmd.extend(onnxruntime_install)
+        subprocess.run(onnxruntime_cmd, check=True)
+
+    if (
+        onnxruntime_index_url == DEFAULT_ORT_CUDA12_INDEX_URL
+        and index_url == DEFAULT_CU126_INDEX_URL
+    ):
+        log(
+            "Raising NVIDIA runtime libraries for the CUDA 12 onnxruntime build: "
+            + ", ".join(NVIDIA_RUNTIME_BUMPS)
+        )
         subprocess.run(
-            [python_bin, "-m", "pip", "install", *onnxruntime_install],
+            [python_bin, "-m", "pip", "install", "--upgrade", *NVIDIA_RUNTIME_BUMPS],
             check=True,
         )
 
@@ -332,6 +400,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "auto/cpu/cuda/gpu/openvino or an explicit package name."
         ),
     )
+    parser.add_argument(
+        "--onnxruntime-index-url",
+        default=os.getenv("AI_WORKER_ONNXRUNTIME_INDEX_URL", "auto"),
+        help=(
+            "Optional override for the onnxruntime wheel index. Use "
+            "auto/default/none/pypi, cuda12, or a full URL."
+        ),
+    )
     args = parser.parse_args(argv)
 
     requirements_path = Path(args.requirements)
@@ -345,7 +421,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.onnxruntime_package, gpus
     )
     log(onnxruntime_reason)
-    install_requirements(args.python, requirements_path, index_url, onnxruntime_package)
+    onnxruntime_index_url, onnxruntime_index_reason = choose_onnxruntime_index_url(
+        args.onnxruntime_index_url, onnxruntime_package, index_url
+    )
+    log(onnxruntime_index_reason)
+    install_requirements(
+        args.python,
+        requirements_path,
+        index_url,
+        onnxruntime_package,
+        onnxruntime_index_url,
+    )
     return 0
 
 
