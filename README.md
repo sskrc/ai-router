@@ -81,11 +81,14 @@ async-setup.sh      一括セットアップスクリプト (LXD コンテナに
 Ubuntu ホスト上で、LXD コンテナ内にスタック全体を自動構築します。
 
 ```bash
-# 開発モード (設定ファイルは rag-dev.env)
+# 開発モード (設定ファイルは rag-dev.toml)
 ./async-setup.sh --dev
 
-# 本番モード (設定ファイルは rag-deploy.env)
+# 本番モード (設定ファイルは rag-deploy.toml)
 ./async-setup.sh
+
+# 全設定の一覧と説明
+./async-setup.sh settings
 ```
 
 GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。

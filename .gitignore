@@ -12,6 +12,10 @@ target/
 .vscode/
 rag-deploy.env
 rag-dev.env
+rag-dev.env.bak
+rag-deploy.toml
+rag-dev.toml
+*.secrets.env
 *.log
 __pycache__/
 *.py[cod]
