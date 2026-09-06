@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hmac
 import json
 import mimetypes
 import os
@@ -7,6 +8,7 @@ import signal
 import tempfile
 import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -57,7 +59,14 @@ def mode_allows(*modes: str) -> bool:
 
 
 # --- FastAPI -------------------------------------------------------------
-app = FastAPI(title=f"AI-Worker Service ({AI_WORKER_MODE})")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Replaces the deprecated @app.on_event("startup") hook.
+    start_model_reaper()
+    yield
+
+
+app = FastAPI(title=f"AI-Worker Service ({AI_WORKER_MODE})", lifespan=_lifespan)
 
 # Simple in-process queue: inference requests are handled strictly one at a
 # time; concurrent callers wait here in arrival order.
@@ -67,7 +76,9 @@ _INFERENCE_LOCK = asyncio.Lock()
 def require_internal_token(x_internal_token: Optional[str]) -> None:
     if not INTERNAL_API_TOKEN:
         raise HTTPException(status_code=503, detail="Internal API token is not configured")
-    if x_internal_token != INTERNAL_API_TOKEN:
+    # Constant-time compare: the token must not be recoverable byte-by-byte
+    # through response timing, even on a loopback-only listener.
+    if not hmac.compare_digest((x_internal_token or "").encode(), INTERNAL_API_TOKEN.encode()):
         raise HTTPException(status_code=403, detail="Invalid internal token")
 
 
@@ -205,11 +216,6 @@ def start_model_reaper() -> None:
         return
     _MODEL_REAPER_STARTED.set()
     threading.Thread(target=_model_reaper_loop, name="model-reaper", daemon=True).start()
-
-
-@app.on_event("startup")
-async def _startup_model_reaper() -> None:
-    start_model_reaper()
 
 
 @app.post("/api/ai/ocr")

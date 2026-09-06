@@ -22,3 +22,5 @@ __pycache__/
 apps/ai-worker/.pycache-root-owned/
 test/
 native-stack/
+.DS_Store
+apps/frontend-web/.vite/

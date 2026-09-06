@@ -149,29 +149,20 @@ def resolve_yomitoku_device(device_policy: str) -> str:
     return "cpu"
 
 
+# Logging goes to stdout/stderr only. The workers run under systemd, so
+# journald handles retention and rotation; the old CWD-relative
+# ``ai_error.log`` grew without bound and duplicated the journal.
 def log_error(msg: str) -> None:
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    formatted = f"[{timestamp}] ERROR: {msg}\n"
-    print(formatted, file=sys.stderr)
-    try:
-        with open("ai_error.log", "a", encoding="utf-8") as f:
-            f.write(formatted)
-            if sys.exc_info()[0]:
-                f.write(traceback.format_exc())
-            f.write("-" * 40 + "\n")
-    except Exception:
-        pass
+    print(f"[{timestamp}] ERROR: {msg}", file=sys.stderr)
+    if sys.exc_info()[0]:
+        print(traceback.format_exc(), file=sys.stderr, end="")
+    sys.stderr.flush()
 
 
 def log_info(msg: str) -> None:
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    formatted = f"[{timestamp}] INFO: {msg}"
-    print(formatted)
-    try:
-        with open("ai_error.log", "a", encoding="utf-8") as f:
-            f.write(formatted + "\n")
-    except Exception:
-        pass
+    print(f"[{timestamp}] INFO: {msg}", flush=True)
 
 
 def backend_headers(user_id: Optional[int] = None, admin: bool = False) -> dict:
@@ -187,6 +178,10 @@ def backend_headers(user_id: Optional[int] = None, admin: bool = False) -> dict:
 
 def fetch_remote_config() -> None:
     global REMOTE_CONFIG
+    # An AI-only node has no backend to ask (INTERNAL_BACKEND_API_URL is set
+    # empty there); run on the env-derived defaults instead of probing.
+    if not API_BASE_URL:
+        return
     try:
         response = requests.get(
             f"{API_BASE_URL}/config",
