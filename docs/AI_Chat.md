@@ -475,7 +475,8 @@ URL のメディア情報を取得します。
 
 制限:
 
-- `yt-dlp` は AI worker 環境にインストールされている必要がある
+- `yt-dlp` は backend が動くノードの PATH 上に必要。`async-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/rag-system/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
+- `rag-ytdlp-update.timer` が毎日 04:00 (±30 分) に `pip install -U yt-dlp` を実行して最新に保つ。手動更新は `systemctl start rag-ytdlp-update.service`
 - 情報取得タイムアウト既定値は `AI_YTDLP_INFO_TIMEOUT_SECONDS=45`
 - ダウンロードタイムアウト既定値は `AI_YTDLP_TIMEOUT_SECONDS=900`
 - 最大ファイルサイズ既定値は `AI_YTDLP_MAX_FILE_MB=2048`
