@@ -28,3 +28,4 @@ apps/frontend-web/.vite/
 # Vendored frontend runtimes fetched from GitHub Releases (scripts/web-assets-dist.sh ensure)
 apps/frontend-web/public/libs/scratch/gui/
 .web-assets-dist/
+sample/
