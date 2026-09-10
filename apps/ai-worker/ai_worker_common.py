@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import traceback
 from datetime import datetime
 from typing import List, Optional, Sequence
@@ -38,6 +39,12 @@ DEFAULT_REMOTE_CONFIG = {
     "AI_OCR_DEVICE": os.getenv("AI_OCR_DEVICE", "auto"),
 }
 REMOTE_CONFIG = dict(DEFAULT_REMOTE_CONFIG)
+# How long a fetched copy of the backend config stays usable. The backend
+# probes this worker's /api/ai/status on a 2s budget, and that handler refreshes
+# the runtime config: without a TTL every poll called back into the backend's
+# /config, so backend load turned into worker status timeouts (and vice versa).
+REMOTE_CONFIG_TTL_SECONDS = 30.0
+_REMOTE_CONFIG_FETCHED_AT: float = 0.0
 
 
 def _query_gpu_inventory() -> List[dict]:
@@ -176,12 +183,18 @@ def backend_headers(user_id: Optional[int] = None, admin: bool = False) -> dict:
     return headers
 
 
-def fetch_remote_config() -> None:
-    global REMOTE_CONFIG
+def fetch_remote_config(force: bool = False) -> None:
+    global REMOTE_CONFIG, _REMOTE_CONFIG_FETCHED_AT
     # An AI-only node has no backend to ask (INTERNAL_BACKEND_API_URL is set
     # empty there); run on the env-derived defaults instead of probing.
     if not API_BASE_URL:
         return
+    now = time.monotonic()
+    if not force and now - _REMOTE_CONFIG_FETCHED_AT < REMOTE_CONFIG_TTL_SECONDS:
+        return
+    # Stamped before the request, so a slow or unreachable backend costs at
+    # most one attempt per TTL instead of one per status poll.
+    _REMOTE_CONFIG_FETCHED_AT = now
     try:
         response = requests.get(
             f"{API_BASE_URL}/config",

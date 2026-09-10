@@ -342,7 +342,8 @@ async def post_load(x_internal_token: Optional[str] = Header(None)):
     require_internal_token(x_internal_token)
     try:
         def _load() -> dict:
-            fetch_remote_config()
+            # A batch is starting: take the current settings, not a cached copy.
+            fetch_remote_config(force=True)
             if mode_allows("yomitoku"):
                 runtime.refresh()
                 runtime.ocr_status(ensure_loaded=True)
