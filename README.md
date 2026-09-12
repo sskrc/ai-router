@@ -5,7 +5,7 @@
 
 ## 主な機能
 
-- **ファイルサーバー** — FUSE ベースの仮想ファイルシステム。Web UI・WebDAV からアクセスでき、重複排除・ミラーリング・ストレージプール管理に対応
+- **ファイルサーバー** — FUSE ベースの仮想ファイルシステム。Web UI・WebDAV からアクセスでき、ミラーリング・ストレージプール管理に対応
 - **多形式プレビュー** — 画像 (RAW/PSD 含む)・動画・音声・Office/PDF・3D/CAD・DICOM・ROM (エミュレータ実行)・楽譜・UTAU/Vocaloid 歌声合成など、100 種類以上の形式をブラウザ内で表示 → [docs/frontend-preview.md](docs/frontend-preview.md)
 - **RAG 検索 / AI チャット** — 保存ファイルを自動で抽出・チャンク化・ベクトル化 (BGE-M3) して Qdrant に登録。AI チャットからツールループで検索・ファイル操作・Web 検索が可能 → [docs/ai-features.md](docs/ai-features.md) / [docs/AI_Chat.md](docs/AI_Chat.md)
 - **写真管理 (Photo Explorer)** — 顔検出・人物クラスタリング (InsightFace)、CLIP 埋め込みによる類似検索、タイムライン、カメラ・撮影地・撮影日での絞り込み
