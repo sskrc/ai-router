@@ -1,6 +1,8 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -13,6 +15,7 @@ from install_worker_requirements import (  # noqa: E402
     choose_torch_index_url,
     normalize_requirement_name,
     onnxruntime_install_lines,
+    run_pip,
     split_requirement_lines,
 )
 
@@ -128,6 +131,61 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
             "pypi", "onnxruntime-gpu", DEFAULT_CU126_INDEX_URL
         )
         self.assertIsNone(index_url)
+
+
+class RunPipTests(unittest.TestCase):
+    @staticmethod
+    def _fake_run(calls, failing_returncode=1):
+        def fake_run(cmd, **_kwargs):
+            calls.append(cmd)
+            if "--no-cache-dir" in cmd:
+                return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=failing_returncode)
+
+        return fake_run
+
+    def test_run_pip_does_not_retry_when_pip_succeeds(self):
+        calls: list[list[str]] = []
+        with mock.patch(
+            "install_worker_requirements.subprocess.run",
+            lambda cmd, **_kwargs: calls.append(cmd) or SimpleNamespace(returncode=0),
+        ):
+            run_pip("python", "install", ["torch"])
+
+        self.assertEqual(calls, [["python", "-m", "pip", "install", "torch"]])
+
+    def test_run_pip_retries_without_the_http_cache(self):
+        calls: list[list[str]] = []
+        with mock.patch("install_worker_requirements.subprocess.run", self._fake_run(calls)):
+            run_pip("python", "install", ["--index-url", "https://example.invalid", "torch"])
+
+        self.assertEqual(
+            calls,
+            [
+                ["python", "-m", "pip", "install", "--index-url", "https://example.invalid", "torch"],
+                [
+                    "python",
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-cache-dir",
+                    "--index-url",
+                    "https://example.invalid",
+                    "torch",
+                ],
+            ],
+        )
+
+    def test_run_pip_raises_when_the_retry_also_fails(self):
+        calls: list[list[str]] = []
+        with mock.patch(
+            "install_worker_requirements.subprocess.run",
+            lambda cmd, **_kwargs: calls.append(cmd) or SimpleNamespace(returncode=2),
+        ):
+            with self.assertRaises(SystemExit):
+                run_pip("python", "install", ["torch"])
+
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

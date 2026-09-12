@@ -290,6 +290,25 @@ def onnxruntime_install_lines(
     return swapped
 
 
+def run_pip(python_bin: str, command: str, args: Sequence[str]) -> None:
+    """Run a pip subcommand, retrying once with the HTTP cache disabled.
+
+    A big wheel (the torch wheel is >500 MB) sometimes ends up in pip's HTTP
+    cache with bytes that do not match the hash the index advertises, and every
+    later run then dies with "THESE PACKAGES DO NOT MATCH THE HASHES FROM THE
+    REQUIREMENTS FILE" until that entry is evicted by hand. The retry bypasses
+    the cache entirely so a corrupt entry costs one re-download, not a wedged
+    setup.
+    """
+    base = [python_bin, "-m", "pip", command]
+    if subprocess.run([*base, *args]).returncode == 0:
+        return
+    log(f"pip {command} failed; retrying once with --no-cache-dir")
+    retry = subprocess.run([*base, "--no-cache-dir", *args])
+    if retry.returncode != 0:
+        raise SystemExit(f"pip {command} failed (exit status {retry.returncode})")
+
+
 def install_requirements(
     python_bin: str,
     requirements_path: Path,
@@ -302,11 +321,11 @@ def install_requirements(
 
     if torch_lines:
         log(f"Installing torch family requirements: {', '.join(torch_lines)}")
-        torch_cmd = [python_bin, "-m", "pip", "install"]
+        torch_args: list[str] = []
         if index_url is not None:
-            torch_cmd.extend(["--index-url", index_url])
-        torch_cmd.extend(torch_lines)
-        subprocess.run(torch_cmd, check=True)
+            torch_args.extend(["--index-url", index_url])
+        torch_args.extend(torch_lines)
+        run_pip(python_bin, "install", torch_args)
     else:
         log("No torch family requirements were found in the requirements file")
 
@@ -322,9 +341,7 @@ def install_requirements(
 
         try:
             log(f"Installing remaining requirements from {requirements_path}")
-            subprocess.run(
-                [python_bin, "-m", "pip", "install", "-r", str(filtered_path)], check=True
-            )
+            run_pip(python_bin, "install", ["-r", str(filtered_path)])
         finally:
             try:
                 filtered_path.unlink()
@@ -354,11 +371,11 @@ def install_requirements(
             check=False,
         )
         log(f"Installing onnxruntime requirements: {', '.join(onnxruntime_install)}")
-        onnxruntime_cmd = [python_bin, "-m", "pip", "install"]
+        onnxruntime_args: list[str] = []
         if onnxruntime_index_url is not None:
-            onnxruntime_cmd.extend(["--index-url", onnxruntime_index_url])
-        onnxruntime_cmd.extend(onnxruntime_install)
-        subprocess.run(onnxruntime_cmd, check=True)
+            onnxruntime_args.extend(["--index-url", onnxruntime_index_url])
+        onnxruntime_args.extend(onnxruntime_install)
+        run_pip(python_bin, "install", onnxruntime_args)
 
     if (
         onnxruntime_index_url == DEFAULT_ORT_CUDA12_INDEX_URL
@@ -368,10 +385,7 @@ def install_requirements(
             "Raising NVIDIA runtime libraries for the CUDA 12 onnxruntime build: "
             + ", ".join(NVIDIA_RUNTIME_BUMPS)
         )
-        subprocess.run(
-            [python_bin, "-m", "pip", "install", "--upgrade", *NVIDIA_RUNTIME_BUMPS],
-            check=True,
-        )
+        run_pip(python_bin, "install", ["--upgrade", *NVIDIA_RUNTIME_BUMPS])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
