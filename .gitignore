@@ -27,5 +27,11 @@ apps/frontend-web/.vite/
 
 # Vendored frontend runtimes fetched from GitHub Releases (scripts/web-assets-dist.sh ensure)
 apps/frontend-web/public/libs/scratch/gui/
+apps/frontend-web/public/emulatorjs/
+apps/frontend-web/public/libs/ruffle/
 .web-assets-dist/
 sample/
+
+# Reference-only KiCad viewer bundles (4.6MB each, generated). The hand-written
+# source of truth is viewer/viewer_template.html, which stays tracked.
+viewer/dist/
