@@ -61,7 +61,7 @@ mime_guess = "2.0.5"
 rand = "0.8"
 walkdir = "2.5"
 tracing = { version = "0.1", features = ["attributes"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 roxmltree = "0.21"
 async-trait = "0.1"
 yrs = "0.24"
