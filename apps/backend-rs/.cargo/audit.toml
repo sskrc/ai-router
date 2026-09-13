@@ -1,0 +1,23 @@
+# cargo-audit configuration.
+#
+# Only advisories with **no fixed release** belong here, each with the reason
+# it cannot be acted on and what makes it survivable. Anything that can be
+# upgraded must be upgraded instead, so `cargo audit` stays a signal rather
+# than a wall of known noise (docs/problem/remaining.md 17).
+
+[advisories]
+ignore = [
+    # rsa 0.9.10 — Marvin attack (timing sidechannel in private-key
+    # operations). Transitive through jsonwebtoken and openidconnect; upstream
+    # has no fixed release. We only *verify* IdP signatures with public keys
+    # and never perform RSA private-key decryption or signing, which is what
+    # the attack needs. Revisit when rsa 0.10 lands.
+    "RUSTSEC-2023-0071",
+
+    # users 0.11.0 — `get_user_groups` appends `root` to every listing, so a
+    # deployment naming `root` in FS_OIDC_ADMIN_ROLES would grant admin to
+    # everyone. No fixed release (the crate is unmaintained). Mitigated in
+    # common/admin_groups.rs: a group named as admin is confirmed against the
+    # group's own member list before it counts.
+    "RUSTSEC-2025-0040",
+]

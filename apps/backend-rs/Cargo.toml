@@ -42,7 +42,11 @@ flate2 = "1.0"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
 delharc = "0.6"
 unrar = "0.5.4"
-sevenz-rust = "0.6"
+# sevenz-rust 0.6 is unmaintained and carries RUSTSEC-2026-0245 (path traversal
+# in its extract-to-disk helper). We only ever read entries into memory, so the
+# vulnerable call was never reachable, but the maintained fork is where fixes
+# land now (remaining.md 17).
+sevenz-rust2 = { version = "0.22", default-features = false }
 icns = "0.4.0"
 bzip2 = "0.4"
 cab = "0.5"
