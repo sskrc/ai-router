@@ -1247,6 +1247,7 @@ dependencies = [
  "libc",
  "mime_guess",
  "openidconnect",
+ "parking_lot",
  "rand 0.8.6",
  "rayon",
  "regex",

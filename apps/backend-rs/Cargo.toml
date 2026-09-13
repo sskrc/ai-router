@@ -23,6 +23,9 @@ hmac = "0.12"
 subtle = "2"
 rusqlite = { version = "0.31.0", features = ["bundled"] }
 rayon = "1.11.0"
+# Non-poisoning locks: a panic while holding a std Mutex poisons it and every
+# later lock().unwrap() panics too (remaining.md 24).
+parking_lot = "0.12"
 encoding_rs = "0.8"
 regex = "1"
 # API and Task Queue
