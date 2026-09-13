@@ -13,11 +13,15 @@ from install_worker_requirements import (  # noqa: E402
     choose_onnxruntime_index_url,
     choose_onnxruntime_package,
     choose_torch_index_url,
+    install_requirements,
     normalize_requirement_name,
     onnxruntime_install_lines,
+    pinned_torch_lines,
     run_pip,
     split_requirement_lines,
+    torch_pins_path_for_index,
 )
+import tempfile  # noqa: E402
 
 
 class InstallWorkerRequirementsTests(unittest.TestCase):
@@ -186,6 +190,109 @@ class RunPipTests(unittest.TestCase):
                 run_pip("python", "install", ["torch"])
 
         self.assertEqual(len(calls), 2)
+
+    def test_torch_pins_path_for_index_maps_each_index_to_its_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            requirements = root / "requirements.txt"
+            requirements.write_text("torch\n")
+            for name in (
+                "requirements-torch-pypi.txt",
+                "requirements-torch-cpu.txt",
+                "requirements-torch-cu126.txt",
+            ):
+                (root / name).write_text("torch==2.14.0\n")
+
+            self.assertEqual(
+                torch_pins_path_for_index(requirements, None),
+                root / "requirements-torch-pypi.txt",
+            )
+            self.assertEqual(
+                torch_pins_path_for_index(requirements, DEFAULT_CPU_INDEX_URL),
+                root / "requirements-torch-cpu.txt",
+            )
+            self.assertEqual(
+                torch_pins_path_for_index(requirements, DEFAULT_CU126_INDEX_URL),
+                root / "requirements-torch-cu126.txt",
+            )
+            # A custom index has no pin file; a missing file also yields None.
+            self.assertIsNone(torch_pins_path_for_index(requirements, "https://example.invalid/whl"))
+            (root / "requirements-torch-cpu.txt").unlink()
+            self.assertIsNone(torch_pins_path_for_index(requirements, DEFAULT_CPU_INDEX_URL))
+
+    def test_pinned_torch_lines_only_pins_listed_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pins = Path(tmp) / "requirements-torch-cu126.txt"
+            pins.write_text(
+                "# comment\ntorch==2.14.0\ntorchvision==0.29.0\nonnxruntime==1.29.0\n"
+            )
+
+            torch_lines, onnxruntime_lines = pinned_torch_lines(
+                pins, ["torch", "torchaudio"], ["onnxruntime"]
+            )
+
+        # torchvision is in the pin file but not in requirements.txt -> not added;
+        # torchaudio is listed but not pinned -> stays as written.
+        self.assertEqual(torch_lines, ["torch==2.14.0", "torchaudio"])
+        self.assertEqual(onnxruntime_lines, ["onnxruntime==1.29.0"])
+
+    def test_install_requirements_applies_lock_and_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            requirements = root / "requirements.txt"
+            requirements.write_text("fastapi\ntorch\ntorchvision\nonnxruntime\n")
+            lock = root / "requirements.lock"
+            lock.write_text("fastapi==0.141.1\n")
+            pins = root / "requirements-torch-cu126.txt"
+            pins.write_text("torch==2.14.0\ntorchvision==0.29.0\nonnxruntime==1.29.0\n")
+
+            calls: list[tuple[str, list[str]]] = []
+
+            def fake_run_pip(python_bin, command, args):
+                calls.append((command, list(args)))
+
+            with mock.patch("install_worker_requirements.run_pip", side_effect=fake_run_pip), \
+                    mock.patch("install_worker_requirements.subprocess.run") as fake_run:
+                fake_run.return_value = SimpleNamespace(returncode=0)
+                install_requirements(
+                    "python",
+                    requirements,
+                    DEFAULT_CU126_INDEX_URL,
+                    "onnxruntime-gpu",
+                    DEFAULT_ORT_CUDA12_INDEX_URL,
+                    lock_path=lock,
+                    torch_pins_path=pins,
+                )
+
+        torch_call, other_call, ort_call, bump_call = calls
+        self.assertEqual(
+            torch_call,
+            ("install", ["--index-url", DEFAULT_CU126_INDEX_URL, "torch==2.14.0", "torchvision==0.29.0"]),
+        )
+        self.assertEqual(other_call[1][0], "-r")
+        self.assertEqual(other_call[1][2:], ["-c", str(lock)])
+        self.assertEqual(
+            ort_call,
+            ("install", ["--index-url", DEFAULT_ORT_CUDA12_INDEX_URL, "onnxruntime-gpu==1.29.0"]),
+        )
+        self.assertEqual(bump_call[1][0], "--upgrade")
+
+    def test_install_requirements_without_lock_or_pins_stays_unpinned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            requirements = root / "requirements.txt"
+            requirements.write_text("fastapi\ntorch\n")
+            calls: list[tuple[str, list[str]]] = []
+
+            with mock.patch(
+                "install_worker_requirements.run_pip",
+                side_effect=lambda py, cmd, args: calls.append((cmd, list(args))),
+            ):
+                install_requirements("python", requirements, None, "onnxruntime")
+
+        self.assertEqual(calls[0], ("install", ["torch"]))
+        self.assertEqual(calls[1][1][0], "-r")
+        self.assertNotIn("-c", calls[1][1])
 
 
 if __name__ == "__main__":

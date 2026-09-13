@@ -1,0 +1,7 @@
+# torch 系と onnxruntime の固定 -- https://download.pytorch.org/whl/cu126 (Pascal など sm_75 未満の NVIDIA GPU)。
+# 2026-09-13 時点で cu126 インデックスにある版 (torch 2.14.0+cu126 / torchvision 0.29.0+cu126)。
+# onnxruntime-gpu は CUDA 12 フィード (aiinfra ... onnxruntime-cuda-12) から入り、その最新は 1.29.0
+# (PyPI の 1.30.0 はまだ無い)。Pascal 実機 (192.168.5.4) では未検証 -- 未固定時の新規導入と同じ版。
+torch==2.14.0
+torchvision==0.29.0
+onnxruntime==1.29.0

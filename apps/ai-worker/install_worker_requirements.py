@@ -3,6 +3,19 @@
 
 The ai-worker requirements file intentionally keeps ``torch`` generic so the
 installer can decide which wheel index to use at install time.
+
+Version pinning (docs/problem/remaining.md 32) lives in sibling files, all
+optional -- when absent the install is unpinned exactly as before:
+
+* ``requirements.lock``: ``pip freeze`` of a working venv minus the
+  index-specific packages; passed to pip as a constraints file (``-c``) so the
+  direct dependencies from requirements.txt resolve to those exact versions
+  while new packages that are not in the lock still resolve freely.
+  Regenerate with ``scripts/ai-worker-freeze-lock.sh``.
+* ``requirements-torch-{pypi,cpu,cu126}.txt``: pins for torch / torchvision /
+  onnxruntime per wheel index (the version sets differ between indexes, e.g.
+  the CUDA 12 onnxruntime feed lags PyPI). The file matching the chosen torch
+  index replaces the unpinned lines from requirements.txt.
 """
 
 from __future__ import annotations
@@ -38,6 +51,14 @@ NVIDIA_RUNTIME_BUMPS = (
     "nvidia-cuda-runtime-cu12>=12.9,<13",
     "nvidia-cublas-cu12>=12.9,<13",
 )
+LOCK_FILENAME = "requirements.lock"
+# Per-index pin files for the torch family and onnxruntime, keyed by the torch
+# index URL that choose_torch_index_url() returns (None = default PyPI).
+TORCH_PIN_FILENAMES = {
+    None: "requirements-torch-pypi.txt",
+    DEFAULT_CPU_INDEX_URL: "requirements-torch-cpu.txt",
+    DEFAULT_CU126_INDEX_URL: "requirements-torch-cu126.txt",
+}
 
 
 def log(message: str) -> None:
@@ -290,6 +311,55 @@ def onnxruntime_install_lines(
     return swapped
 
 
+def torch_pins_path_for_index(requirements_path: Path, index_url: str | None) -> Path | None:
+    """Return the per-index torch pin file next to requirements.txt, if present.
+
+    A custom index URL has no pin file (the version set there is unknown), so
+    torch stays unpinned for it.
+    """
+    name = TORCH_PIN_FILENAMES.get(index_url)
+    if name is None:
+        return None
+    candidate = requirements_path.parent / name
+    return candidate if candidate.is_file() else None
+
+
+def pinned_torch_lines(
+    pins_path: Path,
+    torch_lines: Sequence[str],
+    onnxruntime_lines: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Swap the unpinned torch / onnxruntime lines for the pinned ones in pins_path.
+
+    Only packages that requirements.txt actually lists are taken from the pin
+    file (dropping torchvision from requirements.txt is still honored), and a
+    listed package missing from the pin file keeps its requirements.txt line.
+    """
+    pinned: dict[str, str] = {}
+    for line in pins_path.read_text(encoding="utf-8").splitlines():
+        name = normalize_requirement_name(line)
+        if name is not None:
+            pinned[name] = line.strip()
+
+    def swap(lines: Sequence[str]) -> list[str]:
+        return [pinned.get(normalize_requirement_name(line) or "", line) for line in lines]
+
+    return swap(torch_lines), swap(onnxruntime_lines)
+
+
+def resolve_optional_file(value: str, default: Path, label: str) -> Path | None:
+    """Turn an ``auto`` / ``none`` / path CLI value into an existing Path or None."""
+    token = value.strip()
+    if token.lower() == "none":
+        return None
+    if token.lower() == "auto":
+        return default if default.is_file() else None
+    path = Path(token)
+    if not path.is_file():
+        raise SystemExit(f"{label} file not found: {path}")
+    return path
+
+
 def run_pip(python_bin: str, command: str, args: Sequence[str]) -> None:
     """Run a pip subcommand, retrying once with the HTTP cache disabled.
 
@@ -315,9 +385,19 @@ def install_requirements(
     index_url: str | None,
     onnxruntime_package: str,
     onnxruntime_index_url: str | None = None,
+    lock_path: Path | None = None,
+    torch_pins_path: Path | None = None,
 ) -> None:
     all_lines = requirements_path.read_text(encoding="utf-8").splitlines()
     torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(all_lines)
+
+    if torch_pins_path is not None:
+        torch_lines, onnxruntime_lines = pinned_torch_lines(
+            torch_pins_path, torch_lines, onnxruntime_lines
+        )
+        log(f"Pinning torch family / onnxruntime from {torch_pins_path.name}")
+    else:
+        log("No per-index torch pin file; torch family / onnxruntime stay unpinned")
 
     if torch_lines:
         log(f"Installing torch family requirements: {', '.join(torch_lines)}")
@@ -340,8 +420,16 @@ def install_requirements(
             filtered_path = Path(tmp.name)
 
         try:
-            log(f"Installing remaining requirements from {requirements_path}")
-            run_pip(python_bin, "install", ["-r", str(filtered_path)])
+            pip_args = ["-r", str(filtered_path)]
+            if lock_path is not None:
+                # The lock only constrains: packages that requirements.txt no
+                # longer lists are not installed, new ones resolve freely.
+                pip_args.extend(["-c", str(lock_path)])
+                log(f"Installing remaining requirements from {requirements_path} "
+                    f"constrained by {lock_path.name}")
+            else:
+                log(f"Installing remaining requirements from {requirements_path} (unpinned)")
+            run_pip(python_bin, "install", pip_args)
         finally:
             try:
                 filtered_path.unlink()
@@ -399,6 +487,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Path to the ai-worker requirements.txt file",
     )
     parser.add_argument(
+        "--lock",
+        default="auto",
+        help=(
+            "Constraints file for the non-torch requirements. auto (default) uses "
+            f"{LOCK_FILENAME} next to the requirements file when present, none disables pinning."
+        ),
+    )
+    parser.add_argument(
+        "--torch-pins",
+        default="auto",
+        help=(
+            "Pin file for torch / torchvision / onnxruntime. auto (default) picks "
+            "requirements-torch-{pypi,cpu,cu126}.txt for the chosen torch index when present, "
+            "none keeps them unpinned, or give a path."
+        ),
+    )
+    parser.add_argument(
         "--torch-index-url",
         default=os.getenv("AI_WORKER_TORCH_INDEX_URL", "auto"),
         help=(
@@ -439,12 +544,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.onnxruntime_index_url, onnxruntime_package, index_url
     )
     log(onnxruntime_index_reason)
+    lock_path = resolve_optional_file(
+        args.lock, requirements_path.parent / LOCK_FILENAME, "lock"
+    )
+    if args.torch_pins.strip().lower() == "auto":
+        torch_pins_path = torch_pins_path_for_index(requirements_path, index_url)
+    else:
+        torch_pins_path = resolve_optional_file(args.torch_pins, Path(), "torch pin")
     install_requirements(
         args.python,
         requirements_path,
         index_url,
         onnxruntime_package,
         onnxruntime_index_url,
+        lock_path=lock_path,
+        torch_pins_path=torch_pins_path,
     )
     return 0
 
