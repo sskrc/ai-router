@@ -10,7 +10,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -29,7 +29,7 @@ from ai_worker_common import (
     log_info,
     model_idle_timeout_seconds,
 )
-from face_worker import analyze_face_image_bytes, face_runtime
+from face_worker import analyze_face_image_bytes, analyze_face_images_bytes, face_runtime
 from ocr_worker import runtime
 
 
@@ -39,8 +39,21 @@ class OcrRequest(BaseModel):
     mime: Optional[str] = None
 
 
-class FaceAnalyzeRequest(BaseModel):
+class FaceAnalyzeItem(BaseModel):
     image_b64: str
+    frame_ms: Optional[int] = None
+
+
+class FaceAnalyzeRequest(BaseModel):
+    """Single image (``image_b64``) or a batch (``images``).
+
+    Both shapes are accepted forever: the single form is what older backends
+    and the startup benchmark send, the batch form is what the photo index
+    worker uses so CLIP sees a real batch instead of one image per request.
+    """
+
+    image_b64: Optional[str] = None
+    images: Optional[List[FaceAnalyzeItem]] = None
     frame_ms: Optional[int] = None
     include_embedding: bool = True
     include_faces: bool = True
@@ -71,6 +84,22 @@ app = FastAPI(title=f"AI-Worker Service ({AI_WORKER_MODE})", lifespan=_lifespan)
 # Simple in-process queue: inference requests are handled strictly one at a
 # time; concurrent callers wait here in arrival order.
 _INFERENCE_LOCK = asyncio.Lock()
+
+
+def _max_inference_batch() -> int:
+    """Largest group of images handed to the models in one forward pass.
+
+    The photo index worker sends ~12, but the endpoint must not let an
+    arbitrarily large request decide how much lands on the GPU at once, so a
+    bigger batch is split into chunks of this size.
+    """
+    try:
+        return max(1, int(os.getenv("AI_WORKER_MAX_INFERENCE_BATCH", "16")))
+    except ValueError:
+        return 16
+
+
+MAX_INFERENCE_BATCH = _max_inference_batch()
 
 
 def require_internal_token(x_internal_token: Optional[str]) -> None:
@@ -276,20 +305,58 @@ async def post_photo_analyze(
     include_perceptual_hash = request.include_perceptual_hash
     if not any([include_embedding, include_faces, include_perceptual_hash]):
         raise HTTPException(status_code=400, detail="At least one analysis output must be requested")
+    if request.images is not None and request.image_b64 is not None:
+        raise HTTPException(status_code=400, detail="Send either image_b64 or images, not both")
+
+    batched = request.images is not None
+    if batched and not request.images:
+        raise HTTPException(status_code=400, detail="images must not be empty")
 
     try:
         refresh_worker_runtime()
-        image_bytes = _decode_image_payload(request.image_b64)
+        if not batched:
+            image_bytes = _decode_image_payload(request.image_b64 or "")
+            async with _INFERENCE_LOCK:
+                result = await asyncio.to_thread(
+                    analyze_face_image_bytes,
+                    image_bytes,
+                    request.frame_ms,
+                    include_embedding,
+                    include_faces,
+                    include_perceptual_hash,
+                )
+            return result
+
+        # Batch form: decode up front so a broken base64 payload becomes that
+        # element's error instead of a 400 for the whole request.
+        items: List[tuple[Optional[bytes], Optional[int]]] = []
+        decode_errors: dict[int, str] = {}
+        for index, item in enumerate(request.images):
+            try:
+                items.append((_decode_image_payload(item.image_b64), item.frame_ms))
+            except HTTPException as error:
+                items.append((None, item.frame_ms))
+                decode_errors[index] = str(error.detail)
+
+        results: List[dict] = []
         async with _INFERENCE_LOCK:
-            result = await asyncio.to_thread(
-                analyze_face_image_bytes,
-                image_bytes,
-                request.frame_ms,
-                include_embedding,
-                include_faces,
-                include_perceptual_hash,
-            )
-        return result
+            # Chunked so an oversized request cannot put an unbounded batch on
+            # the GPU; the whole call still holds the lock once.
+            for start in range(0, len(items), MAX_INFERENCE_BATCH):
+                chunk = items[start : start + MAX_INFERENCE_BATCH]
+                results.extend(
+                    await asyncio.to_thread(
+                        analyze_face_images_bytes,
+                        chunk,
+                        include_embedding,
+                        include_faces,
+                        include_perceptual_hash,
+                    )
+                )
+        for index, detail in decode_errors.items():
+            if index < len(results):
+                results[index] = {"error": detail}
+        return {"results": results}
     except HTTPException:
         raise
     except Exception as e:

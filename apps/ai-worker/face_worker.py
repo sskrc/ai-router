@@ -514,17 +514,35 @@ class FaceVisionRuntime:
             self.unload_embedding()
 
     def encode_image(self, image: Image.Image) -> tuple[Optional[str], Optional[List[float]]]:
+        """Embed a single image (thin wrapper over the batched path)."""
+        model_id, vectors = self.encode_images([image])
+        return model_id, (vectors[0] if vectors else None)
+
+    def encode_images(
+        self, images: Sequence[Image.Image]
+    ) -> tuple[Optional[str], List[Optional[List[float]]]]:
+        """Embed several images with ONE ``get_image_features`` call.
+
+        The processor stacks the whole list into a single ``pixel_values``
+        tensor, so the GPU sees one forward pass instead of one per image —
+        that is where the throughput of a bulk photo index comes from. The
+        fp16 -> fp32 precision retry and the ``self.lock`` discipline are the
+        same as for a single image.
+        """
+        if not images:
+            return None, []
         self._load_embedding_model()
         if self.embedding_model is None or self.embedding_processor is None:
-            return None, None
+            return None, [None] * len(images)
         self.embedding_last_used = time.monotonic()
         import torch
 
+        rgb_images = [image.convert("RGB") for image in images]
         precision_retry_done = False
         while True:
             try:
                 with self.lock:
-                    inputs = self.embedding_processor(images=image.convert("RGB"), return_tensors="pt")
+                    inputs = self.embedding_processor(images=rgb_images, return_tensors="pt")
                     inputs = {key: value.to(self.embedding_device) for key, value in inputs.items()}
                     with torch.inference_mode():
                         features = self.embedding_model.get_image_features(**inputs)
@@ -536,7 +554,9 @@ class FaceVisionRuntime:
                             else:
                                 raise RuntimeError(f"unsupported image feature output: {type(features).__name__}")
                         features = features / features.norm(dim=-1, keepdim=True)
-                    vector = features[0].detach().float().cpu().tolist()
+                    vectors: List[Optional[List[float]]] = [
+                        row.detach().float().cpu().tolist() for row in features
+                    ]
                 break
             except Exception as error:
                 if (
@@ -548,11 +568,15 @@ class FaceVisionRuntime:
                     log_info(f"Photo image embedding fp16 inference failed on cuda; retrying with fp32: {error}")
                     self._load_embedding_model(force_fp32=True)
                     if self.embedding_model is None or self.embedding_processor is None:
-                        return None, None
+                        return None, [None] * len(images)
                     precision_retry_done = True
                     continue
                 raise
-        return self.embedding_model_id, vector
+        if len(vectors) != len(images):
+            raise RuntimeError(
+                f"image embedding returned {len(vectors)} vectors for {len(images)} images"
+            )
+        return self.embedding_model_id, vectors
 
     def detect_faces(self, image: Image.Image, frame_ms: Optional[int] = None) -> List[dict]:
         self._load_face_app()
@@ -766,12 +790,89 @@ def analyze_face_image_bytes(
     )
 
 
+def analyze_face_images_bytes(
+    items: Sequence[tuple[Optional[bytes], Optional[int]]],
+    include_embedding: bool = True,
+    include_faces: bool = True,
+    include_perceptual_hash: bool = True,
+) -> List[dict]:
+    """Analyze several images in one call, in input order.
+
+    Only CLIP can actually batch: every decodable image goes through a single
+    ``get_image_features`` pass. insightface exposes no batch API, so face
+    detection stays per image (it just avoids one HTTP round trip each), and
+    the perceptual hash is CPU-side per image.
+
+    A failure that belongs to one element (undecodable bytes, a detector
+    error) becomes that element's ``{"error": ...}`` entry; it never fails
+    its neighbours. If the batched embedding pass itself fails, the images
+    are re-encoded one by one so a single poisonous image cannot lose the
+    whole group.
+    """
+    results: List[Optional[dict]] = [None] * len(items)
+    images: List[Image.Image] = []
+    positions: List[int] = []
+    errors: List[Optional[str]] = []
+    for index, (data, _frame_ms) in enumerate(items):
+        if data is None:
+            results[index] = {"error": "image data is missing"}
+            continue
+        try:
+            images.append(load_face_image_bytes(data))
+        except Exception as error:
+            results[index] = {"error": f"failed to read image: {error}"}
+            continue
+        positions.append(index)
+        errors.append(None)
+
+    embedding_model_id: Optional[str] = None
+    vectors: List[Optional[List[float]]] = [None] * len(images)
+    if include_embedding and images:
+        try:
+            embedding_model_id, vectors = face_runtime.encode_images(images)
+        except Exception as batch_error:
+            log_error(
+                f"Batched image embedding failed for {len(images)} image(s); "
+                f"retrying one by one: {batch_error}"
+            )
+            vectors = []
+            for offset, image in enumerate(images):
+                try:
+                    model_id, vector = face_runtime.encode_image(image)
+                    embedding_model_id = model_id or embedding_model_id
+                    vectors.append(vector)
+                except Exception as error:
+                    errors[offset] = f"image embedding failed: {error}"
+                    vectors.append(None)
+
+    for offset, index in enumerate(positions):
+        if errors[offset]:
+            results[index] = {"error": errors[offset]}
+            continue
+        image = images[offset]
+        frame_ms = items[index][1]
+        try:
+            perceptual_hash = image_perceptual_hash(image) if include_perceptual_hash else None
+            faces = face_runtime.detect_faces(image, frame_ms=frame_ms) if include_faces else []
+        except Exception as error:
+            results[index] = {"error": str(error)}
+            continue
+        results[index] = {
+            "image_embedding_model": embedding_model_id,
+            "image_embedding": vectors[offset],
+            "perceptual_hash": perceptual_hash,
+            "faces": faces,
+        }
+
+    return [result if result is not None else {"error": "no analysis result"} for result in results]
+
 # Backward-compatible aliases while callers are migrated.
 PhotoVisionRuntime = FaceVisionRuntime
 load_photo_image = load_face_image
 load_photo_image_bytes = load_face_image_bytes
 analyze_photo_image = analyze_face_image
 analyze_photo_image_bytes = analyze_face_image_bytes
+analyze_photo_images_bytes = analyze_face_images_bytes
 
 
 @lru_cache(maxsize=4)
