@@ -35,3 +35,6 @@ sample/
 # Reference-only KiCad viewer bundles (4.6MB each, generated). The hand-written
 # source of truth is viewer/viewer_template.html, which stays tracked.
 viewer/dist/
+
+# Claude Code agent worktrees (created by parallel subagents)
+.claude/worktrees/
