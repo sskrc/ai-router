@@ -84,11 +84,11 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 | エンドポイント | 機能 |
 | --- | --- |
 | `POST /api/ai/ocr` | **Yomitoku** による日本語対応のドキュメント OCR。段落・表・図のレイアウト座標 (0〜1 正規化) 付き |
-| `POST /api/ai/photo/analyze` | CLIP 画像埋め込み + 顔検出/埋め込み + 64bit 知覚ハッシュ (それぞれ個別に有効化可能) |
+| `POST /api/ai/photo/analyze` | CLIP 画像埋め込み + 顔検出/埋め込み + 64bit 知覚ハッシュ (それぞれ個別に有効化可能)。`image_b64` で 1 枚、`images: [{image_b64, frame_ms?}]` で複数枚 (CLIP は 1 回の forward にまとめる)。バッチ応答は `{"results": [...]}` で入力順、失敗した要素だけ `error` を持つ |
 | `GET /api/ai/status` / `device-status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
 
 - **顔検出/埋め込み**: InsightFace (`buffalo_l`) を ONNX Runtime で実行。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバック。InsightFace が使えない場合は OpenCV Haar カスケードにフォールバック
-- **画像埋め込み**: transformers の CLIP (既定 `openai/clip-vit-base-patch32`)。CUDA では fp16、エラー時 fp32 にフォールバック
+- **画像埋め込み**: transformers の CLIP (既定 `openai/clip-vit-base-patch32`)。CUDA では fp16、エラー時 fp32 にフォールバック。バッチ入力は 1 回の `get_image_features` にまとめる (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)
 - **モデルリーパー**: 30 秒ごとにアイドル状態のモデル (既定 120 秒) をアンロードして VRAM をネイティブスタックに返します。次のリクエストで自動再ロードされます
 
 ## 写真 AI (Photo Explorer)
