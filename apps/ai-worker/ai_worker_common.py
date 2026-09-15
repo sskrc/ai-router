@@ -26,7 +26,15 @@ API_BASE_URL = os.getenv(
     "INTERNAL_BACKEND_API_URL",
     "http://127.0.0.1:3000/api/v1/internal",
 ).rstrip("/")
-INTERNAL_API_TOKEN = (os.getenv("FS_INTERNAL_API_TOKEN") or "").strip() or None
+# Prefer the AI-node token. It is accepted on the worker-config endpoint only
+# and never selects a user id, so a compromised inference node cannot use it to
+# reach anyone's files; the shared FS_INTERNAL_API_TOKEN can (remaining.md 12).
+# Falling back keeps nodes that have not been re-provisioned working.
+INTERNAL_API_TOKEN = (
+    (os.getenv("FS_AI_INTERNAL_API_TOKEN") or "").strip()
+    or (os.getenv("FS_INTERNAL_API_TOKEN") or "").strip()
+    or None
+)
 
 
 DEFAULT_REMOTE_CONFIG = {
@@ -197,7 +205,7 @@ def fetch_remote_config(force: bool = False) -> None:
     _REMOTE_CONFIG_FETCHED_AT = now
     try:
         response = requests.get(
-            f"{API_BASE_URL}/config",
+            f"{API_BASE_URL}/ai/worker-config",
             headers=backend_headers(),
             timeout=2,
         )
