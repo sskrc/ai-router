@@ -5,14 +5,16 @@ import json
 import mimetypes
 import os
 import signal
+import shutil
 import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel
 
 try:
@@ -121,6 +123,51 @@ def _decode_image_payload(image_b64: str) -> bytes:
         return base64.b64decode(payload, validate=True)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image_b64: {exc}") from exc
+
+
+# --- Binary upload path (remaining.md W-20) --------------------------------
+#
+# Images used to arrive only as base64 inside JSON: 33% more bytes on the
+# wire, and FastAPI/pydantic parsed the whole body before anything ran, so the
+# peak was roughly 2.33x the original for every request (a 12MP photo is ~5MB,
+# and photo indexing sends batches). multipart/form-data hands us an
+# ``UploadFile`` whose spooled file spills to disk past a threshold, so the
+# batch never has to exist as one contiguous decoded blob.
+#
+# The JSON shapes stay accepted forever: an AI node is provisioned separately
+# from the backend, so a newer backend regularly talks to an older worker.
+# Nothing here declares ``UploadFile``/``Form`` in a route signature either —
+# that would make FastAPI raise at import time when ``python-multipart`` is
+# missing, taking down a worker that would otherwise serve JSON fine.
+
+MULTIPART_CONTENT_TYPE = "multipart/form-data"
+# Answered when a multipart request arrives at a worker without the parser.
+# The Rust clients treat it as "this worker is JSON-only" and retry.
+MULTIPART_UNSUPPORTED_DETAIL = "multipart is not supported by this worker"
+
+
+def _is_multipart(request: Request) -> bool:
+    return (request.headers.get("content-type") or "").lower().startswith(
+        MULTIPART_CONTENT_TYPE
+    )
+
+
+async def _read_form(request: Request):
+    """``request.form()``, or a 415 when ``python-multipart`` is absent."""
+    try:
+        return await request.form()
+    except (ImportError, AssertionError, RuntimeError) as exc:
+        log_error(f"multipart parse unavailable: {exc}")
+        raise HTTPException(
+            status_code=415, detail=MULTIPART_UNSUPPORTED_DETAIL
+        ) from exc
+
+
+def _form_bool(form, name: str, default: bool) -> bool:
+    raw = form.get(name)
+    if raw is None or hasattr(raw, "read"):
+        return default
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _ocr_suffix(filename: Optional[str], mime: Optional[str]) -> str:
@@ -247,18 +294,45 @@ def start_model_reaper() -> None:
     threading.Thread(target=_model_reaper_loop, name="model-reaper", daemon=True).start()
 
 
+async def _ocr_temp_file(request: Request) -> tuple[str, Optional[str]]:
+    """Write the request's image to a temp file; return (path, filename).
+
+    multipart streams the part straight to disk, so neither the base64 text
+    nor the decoded bytes are ever held whole in memory. JSON keeps the old
+    decode-then-write path.
+    """
+    if _is_multipart(request):
+        form = await _read_form(request)
+        # Closing releases the spooled part, which starlette puts on disk once
+        # it outgrows its in-memory threshold.
+        try:
+            upload = form.get("image")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(status_code=400, detail="image part is required")
+            filename = getattr(upload, "filename", None)
+            suffix = _ocr_suffix(filename, getattr(upload, "content_type", None))
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                shutil.copyfileobj(upload.file, tmp, length=1024 * 1024)
+                return tmp.name, filename
+        finally:
+            await form.close()
+    body = OcrRequest(**(await request.json()))
+    image_bytes = _decode_image_payload(body.image_b64)
+    suffix = _ocr_suffix(body.filename, body.mime)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(image_bytes)
+        return tmp.name, body.filename
+
+
 @app.post("/api/ai/ocr")
-async def post_ocr(request: OcrRequest, x_internal_token: Optional[str] = Header(None)):
+async def post_ocr(request: Request, x_internal_token: Optional[str] = Header(None)):
     require_internal_token(x_internal_token)
     if not mode_allows("yomitoku"):
         raise HTTPException(status_code=404, detail=f"OCR is not served by mode {AI_WORKER_MODE}")
+    filename: Optional[str] = None
     try:
         refresh_worker_runtime()
-        image_bytes = _decode_image_payload(request.image_b64)
-        suffix = _ocr_suffix(request.filename, request.mime)
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(image_bytes)
-            tmp_path = tmp.name
+        tmp_path, filename = await _ocr_temp_file(request)
         try:
             async with _INFERENCE_LOCK:
                 result = await asyncio.to_thread(runtime.ocr, tmp_path)
@@ -283,13 +357,113 @@ async def post_ocr(request: OcrRequest, x_internal_token: Optional[str] = Header
     except HTTPException:
         raise
     except Exception as e:
-        log_error(f"OCR fetch error for {request.filename or 'unknown'}: {e}")
+        log_error(f"OCR fetch error for {filename or 'unknown'}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@dataclass
+class _AnalyzeInput:
+    """Both request shapes normalized to raw bytes.
+
+    Re-encoding a multipart part back into base64 just to reuse the pydantic
+    model would undo the point of the change, so the shared code below works
+    from bytes and each shape fills this in its own way.
+    """
+
+    items: List[tuple[Optional[bytes], Optional[int]]]
+    decode_errors: dict
+    batched: bool
+    include_embedding: bool
+    include_faces: bool
+    include_perceptual_hash: bool
+
+
+def _analyze_input_from_json(body: FaceAnalyzeRequest) -> _AnalyzeInput:
+    if body.images is not None and body.image_b64 is not None:
+        raise HTTPException(status_code=400, detail="Send either image_b64 or images, not both")
+    batched = body.images is not None
+    if batched and not body.images:
+        raise HTTPException(status_code=400, detail="images must not be empty")
+
+    items: List[tuple[Optional[bytes], Optional[int]]] = []
+    decode_errors: dict = {}
+    if batched:
+        # Decode up front so a broken base64 payload becomes that element's
+        # error instead of a 400 for the whole request.
+        for index, item in enumerate(body.images or []):
+            try:
+                items.append((_decode_image_payload(item.image_b64), item.frame_ms))
+            except HTTPException as error:
+                items.append((None, item.frame_ms))
+                decode_errors[index] = str(error.detail)
+    else:
+        items.append((_decode_image_payload(body.image_b64 or ""), body.frame_ms))
+    return _AnalyzeInput(
+        items=items,
+        decode_errors=decode_errors,
+        batched=batched,
+        include_embedding=body.include_embedding,
+        include_faces=body.include_faces,
+        include_perceptual_hash=body.include_perceptual_hash,
+    )
+
+
+async def _analyze_input_from_multipart(request: Request) -> _AnalyzeInput:
+    """Images as repeated ``images`` file parts (order = batch order), with
+    everything else in an ``options`` JSON text part."""
+    form = await _read_form(request)
+    try:
+        return await _analyze_input_from_form(form)
+    finally:
+        # See the OCR path: spooled parts can be real files on disk.
+        await form.close()
+
+
+async def _analyze_input_from_form(form) -> _AnalyzeInput:
+    uploads = [value for value in form.getlist("images") if hasattr(value, "read")]
+    if not uploads:
+        raise HTTPException(status_code=400, detail="images part is required")
+
+    raw_options = form.get("options")
+    options: dict = {}
+    if isinstance(raw_options, str) and raw_options.strip():
+        try:
+            parsed = json.loads(raw_options)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid options: {exc}") from exc
+        if isinstance(parsed, dict):
+            options = parsed
+
+    frame_ms_list = options.get("frame_ms")
+    if not isinstance(frame_ms_list, list):
+        frame_ms_list = []
+
+    def flag(name: str) -> bool:
+        value = options.get(name)
+        return value if isinstance(value, bool) else _form_bool(form, name, True)
+
+    items: List[tuple[Optional[bytes], Optional[int]]] = []
+    for index, upload in enumerate(uploads):
+        data = await upload.read()
+        frame_ms = frame_ms_list[index] if index < len(frame_ms_list) else None
+        items.append((data, frame_ms if isinstance(frame_ms, int) else None))
+
+    batched = options.get("batch")
+    if not isinstance(batched, bool):
+        batched = len(items) > 1
+    return _AnalyzeInput(
+        items=items,
+        decode_errors={},
+        batched=batched,
+        include_embedding=flag("include_embedding"),
+        include_faces=flag("include_faces"),
+        include_perceptual_hash=flag("include_perceptual_hash"),
+    )
 
 
 @app.post("/api/ai/photo/analyze")
 async def post_photo_analyze(
-    request: FaceAnalyzeRequest,
+    request: Request,
     x_internal_token: Optional[str] = Header(None),
 ):
     require_internal_token(x_internal_token)
@@ -298,52 +472,40 @@ async def post_photo_analyze(
             status_code=404,
             detail=f"Photo analysis is not served by mode {AI_WORKER_MODE}",
         )
+    if _is_multipart(request):
+        parsed = await _analyze_input_from_multipart(request)
+    else:
+        parsed = _analyze_input_from_json(FaceAnalyzeRequest(**(await request.json())))
+
     # A dedicated process must never load the other family's model, even if
     # a caller sends the wrong flags.
-    include_embedding = request.include_embedding and mode_allows("clip")
-    include_faces = request.include_faces and mode_allows("face")
-    include_perceptual_hash = request.include_perceptual_hash
+    include_embedding = parsed.include_embedding and mode_allows("clip")
+    include_faces = parsed.include_faces and mode_allows("face")
+    include_perceptual_hash = parsed.include_perceptual_hash
     if not any([include_embedding, include_faces, include_perceptual_hash]):
         raise HTTPException(status_code=400, detail="At least one analysis output must be requested")
-    if request.images is not None and request.image_b64 is not None:
-        raise HTTPException(status_code=400, detail="Send either image_b64 or images, not both")
-
-    batched = request.images is not None
-    if batched and not request.images:
-        raise HTTPException(status_code=400, detail="images must not be empty")
 
     try:
         refresh_worker_runtime()
-        if not batched:
-            image_bytes = _decode_image_payload(request.image_b64 or "")
+        if not parsed.batched:
+            image_bytes, frame_ms = parsed.items[0]
             async with _INFERENCE_LOCK:
                 result = await asyncio.to_thread(
                     analyze_face_image_bytes,
                     image_bytes,
-                    request.frame_ms,
+                    frame_ms,
                     include_embedding,
                     include_faces,
                     include_perceptual_hash,
                 )
             return result
 
-        # Batch form: decode up front so a broken base64 payload becomes that
-        # element's error instead of a 400 for the whole request.
-        items: List[tuple[Optional[bytes], Optional[int]]] = []
-        decode_errors: dict[int, str] = {}
-        for index, item in enumerate(request.images):
-            try:
-                items.append((_decode_image_payload(item.image_b64), item.frame_ms))
-            except HTTPException as error:
-                items.append((None, item.frame_ms))
-                decode_errors[index] = str(error.detail)
-
         results: List[dict] = []
         async with _INFERENCE_LOCK:
             # Chunked so an oversized request cannot put an unbounded batch on
             # the GPU; the whole call still holds the lock once.
-            for start in range(0, len(items), MAX_INFERENCE_BATCH):
-                chunk = items[start : start + MAX_INFERENCE_BATCH]
+            for start in range(0, len(parsed.items), MAX_INFERENCE_BATCH):
+                chunk = parsed.items[start : start + MAX_INFERENCE_BATCH]
                 results.extend(
                     await asyncio.to_thread(
                         analyze_face_images_bytes,
@@ -353,7 +515,7 @@ async def post_photo_analyze(
                         include_perceptual_hash,
                     )
                 )
-        for index, detail in decode_errors.items():
+        for index, detail in parsed.decode_errors.items():
             if index < len(results):
                 results[index] = {"error": detail}
         return {"results": results}
