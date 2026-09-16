@@ -105,6 +105,7 @@ GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。
 | [docs/ai-features.md](docs/ai-features.md) | RAG インデックス・OCR・文字起こし・写真 AI などの AI 機能 |
 | [docs/AI_Chat.md](docs/AI_Chat.md) | AI チャットのツールリファレンス |
 | [docs/sharing.md](docs/sharing.md) | 共有リンク・Web 公開・WebDAV・共同編集 |
+| [docs/AI/](docs/AI/) | AI エージェントとの作業記録 (調査結果・修正方針・修正内容) |
 
 ## 技術スタック
 

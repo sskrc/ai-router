@@ -3,7 +3,7 @@
 # Only advisories with **no fixed release** belong here, each with the reason
 # it cannot be acted on and what makes it survivable. Anything that can be
 # upgraded must be upgraded instead, so `cargo audit` stays a signal rather
-# than a wall of known noise (docs/problem/remaining.md 17).
+# than a wall of known noise (remaining.md 17).
 
 [advisories]
 ignore = [
