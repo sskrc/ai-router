@@ -17,12 +17,10 @@ sha1 = "0.10"
 chrono = "0.4"
 users = "0.11"
 hex = "0.4.3"
-humantime = "2.3.0"
 argon2 = "0.5"
 hmac = "0.12"
 subtle = "2"
 rusqlite = { version = "0.31.0", features = ["bundled"] }
-rayon = "1.11.0"
 # Non-poisoning locks: a panic while holding a std Mutex poisons it and every
 # later lock().unwrap() panics too (remaining.md 24).
 parking_lot = "0.12"
@@ -35,7 +33,11 @@ tokio-util = { version = "0.7.13", features = ["io"] }
 tower-http = { version = "0.6.2", features = ["fs", "cors"] }
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
-image = { version = "0.25", features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds"] }
+# Only the decoders the thumbnail / preview paths actually reach. The default
+# feature set also compiled the AV1 encoder (rav1e — one of the slowest crates
+# to build), OpenEXR and rayon, none of which are used
+# (efficiency-fixes-2026-09-19.md 段 7).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds", "gif", "bmp", "pnm", "qoi", "ff"] }
 zip = "8.0.0"
 tar = "0.4"
 flate2 = "1.0"
@@ -48,14 +50,15 @@ unrar = "0.5.4"
 # land now (remaining.md 17).
 sevenz-rust2 = { version = "0.22", default-features = false }
 icns = "0.4.0"
-bzip2 = "0.4"
+bzip2 = "0.6"
 cab = "0.5"
 rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
 openidconnect = { version = "4.0.1", features = ["reqwest"] }
 jsonwebtoken = { version = "10.3.0", features = ["rust_crypto"] }
-dotenvy = "0.15.7"
 url = "2.5.8"
-ldap3 = "0.11.5"
+# rustls like reqwest, instead of the default native-tls → openssl (the only
+# reason build hosts needed libssl-dev + pkg-config).
+ldap3 = { version = "0.11.5", default-features = false, features = ["sync", "tls-rustls"] }
 axum-extra = { version = "0.9.3", features = ["cookie", "cookie-private"] }
 mime_guess = "2.0.5"
 rand = "0.8"
@@ -65,3 +68,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"]
 roxmltree = "0.21"
 async-trait = "0.1"
 yrs = "0.24"
+
+[profile.release]
+# Cross-crate inlining and a smaller binary; `codegen-units` stays at the
+# default so incremental dev release builds keep their speed
+# (efficiency-fixes-2026-09-19.md 段 7).
+lto = "thin"
+strip = "debuginfo"
