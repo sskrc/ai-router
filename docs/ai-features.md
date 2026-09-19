@@ -9,7 +9,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 | キュー | サービス | 既定ポート | 内容 |
 | --- | --- | --- | --- |
-| `tasks:ollama` | ollama | 11434 | 画像キャプション / 動画フレームキャプション |
+| `tasks:ollama` | ollama **または openai** (`ai_caption_provider` で選ぶ。キュー名は歴史的に ollama のまま) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
 | `tasks:yomitoku` | rag-yomitoku | 8601 | OCR |
 | `tasks:face` | rag-face | 8602 | 顔検出 (InsightFace) |
 | `tasks:clip` | rag-clip | 8603 | 画像埋め込み + 知覚ハッシュ (CLIP) |
@@ -21,7 +21,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 #### エンドポイントとグループ
 
-設定 `ai_endpoints` (管理画面「AIサービス エンドポイント」/ env `AI_ENDPOINTS`) は `{service, url, group}` の表で、行の追加・削除ができます。**グループ (gpu1, remote1 など管理者が命名) は 1 つの物理リソース**を表し、同じグループのエンドポイントは同時に実行されません。スケジューラはバッチ開始時にグループの排他スロットを取得し、**同グループの他エンドポイントへ unload を送ってから**自分のモデルをロードします (例: remote1 の Yomitoku → Ollama 切替時は Yomitoku を先に追い出す)。同一サービスを複数グループに登録すれば並列化・分散になります。チャットは常に先頭の ollama エントリを使い、優先制御はそのグループに対して働きます。
+設定 `ai_endpoints` (管理画面「AIサービス エンドポイント」/ env `AI_ENDPOINTS`) は `{service, url, group}` の表で、行の追加・削除ができます (`openai` 行だけは任意で `api_key` を持ちます)。**グループ (gpu1, remote1 など管理者が命名) は 1 つの物理リソース**を表し、同じグループのエンドポイントは同時に実行されません。スケジューラはバッチ開始時にグループの排他スロットを取得し、**同グループの他エンドポイントへ unload を送ってから**自分のモデルをロードします (例: remote1 の Yomitoku → Ollama 切替時は Yomitoku を先に追い出す)。同一サービスを複数グループに登録すれば並列化・分散になります。チャットとキャプションは**選んだプロバイダの先頭行** (`ai_chat_provider` / `ai_caption_provider` が `ollama` なら先頭の ollama 行、`openai` なら先頭の openai 行) を使い、優先制御はチャットが使う行のグループに対して働きます。
 
 URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた **AI ゲートウェイ** (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`X-Internal-Token` 必須) を使う場合は `http://<AIノード>:28090/ollama` のように登録します。バックエンド・ワーカーの AI 向け HTTP クライアントは Ollama 呼び出しを含め常に `X-Internal-Token` を付けるので、ローカル/ゲートウェイ経由の区別なく同じコードで動きます。全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照。
 
@@ -52,13 +52,13 @@ URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=
 | --- | --- | --- |
 | `AI_INDEX_BATCH_SIZE` | 128 | ステージ主導バッチで一度に処理するファイル数 |
 
-タスクは SQLite (`task_queue` テーブル) に永続化され、クラッシュ時はリース期限切れで自動再配布されます。ステージ切替時のアンロードは**完了確認付き**です: Ollama は全常駐モデル (チャットモデル含む) へ `keep_alive: 0` を送った上で `/api/ps` が空になるまで待機 (最大 30 秒)、AI ワーカーの `POST /api/ai/unload` は解放完了後に応答が返る同期処理です。次のステージのモデルロードは必ず前のモデルの解放後に始まります。ベクトル埋め込み (llama-server / BGE-M3) だけは常駐のまま対象外です。
+タスクは SQLite (`task_queue` テーブル) に永続化され、クラッシュ時はリース期限切れで自動再配布されます。ステージ切替時のアンロードは**完了確認付き**です: Ollama は全常駐モデル (チャットモデル含む) へ `keep_alive: 0` を送った上で `/api/ps` が空になるまで待機 (最大 30 秒)、AI ワーカーの `POST /api/ai/unload` は解放完了後に応答が返る同期処理です。 `openai` 行にはアンロード命令が無いので何も送りません (llama-server はプロセスの寿命だけモデルを持ち続け、クラウド API はそもそもローカル VRAM を使わない)。次のステージのモデルロードは必ず前のモデルの解放後に始まります。ベクトル埋め込み (llama-server / BGE-M3) だけは常駐のまま対象外です。
 
 #### AI チャットの優先実行
 
 AI チャットは特別扱いです。チャットターンの間、GPU グループに優先クレームが立ち (TTL 30 秒・10 秒ごと更新)、インデックスワーカーは**実行中の 1 アイテムを終えた時点で一時停止**し、常駐モデルを即アンロードしてチャットに GPU を明け渡します。ターン終了後 15 秒 (`AI_CHAT_GPU_PRIORITY_LINGER_SECONDS`) は優先が残るため、連続する会話がバッチ処理と交互になることはありません。優先が解除されるとバッチは中断位置からそのまま再開します (再開時もチャットモデルの完全アンロードを確認してからステージモデルをロードします)。一時停止中のワーカーは「yield マーカー」を公開するため、チャット側の Queue 待機はスロット保有数ではなく実際の GPU 使用状況で解除されます。`AI_CHAT_GPU_PRIORITY=false` で無効化できます。
 
-さらに、**チャット欄への文字入力の時点で** フロントエンドが `POST /ai/chat/activity` を送り (4 秒スロットリング)、GPU グループが先行してスタンバイに入ります。入力が 15 秒 (`AI_CHAT_TYPING_STANDBY_SECONDS`) 途絶えると自動解除されます。送信後の SSE では最初のトークンが届くまで `{"type":"status","stage":...}` イベントで段階が通知されます: `queue_wait` (インデックス処理がアイテム境界に達するのを待機) → `model_loading` (Ollama がモデルをロード中) → `inference` (推論開始、最初のトークン待ち)。
+さらに、**チャット欄への文字入力の時点で** フロントエンドが `POST /ai/chat/activity` を送り (4 秒スロットリング)、GPU グループが先行してスタンバイに入ります。入力が 15 秒 (`AI_CHAT_TYPING_STANDBY_SECONDS`) 途絶えると自動解除されます。送信後の SSE では最初のトークンが届くまで `{"type":"status","stage":...}` イベントで段階が通知されます: `queue_wait` (インデックス処理がアイテム境界に達するのを待機) → `model_loading` (Ollama がモデルをロード中。OpenAI 互換では llama-server の `/health` が 503 の間だけ。クラウド API は出ない) → `inference` (推論開始、最初のトークン待ち)。
 
 #### 複数エンドポイント
 
@@ -108,7 +108,13 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## AI チャット
 
-- プロバイダは **Ollama** (既定チャットモデル `llama3.2:3b`、ビジョン `llava:7b`)。native tool calling に対応し、非対応モデルには JSON プロンプト方式でフォールバック
+- プロバイダは **Ollama** (既定。チャットモデル `llama3.2:3b`、ビジョン `llava:7b`) か **OpenAI 互換 API** (`ai_chat_provider = openai`)。native tool calling に対応し、非対応モデルには JSON プロンプト方式でフォールバック
+- **OpenAI 互換 API**: エンドポイント表に `{"service":"openai","url":"<SDK の base_url>","group":"cloud","api_key":"..."}` を足し、`OPENAI_CHAT_MODEL` (任意で `OPENAI_VISION_MODEL` / `OPENAI_TEMPERATURE`) を設定します。
+  同じ 1 種で **llama-server** (`http://host:8080/v1`。Ternary Bonsai 2 など Ollama に無いアーキテクチャはこちら)、**OpenAI** (`https://api.openai.com/v1`)、
+  **Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`)、**Anthropic** (`https://api.anthropic.com/v1`。公式に「比較・テスト用」の互換層で思考テキストは返らない) が使えます。
+  思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。鍵は `openai` 行にだけ送り、内部トークンは `openai` 行に送りません。
+  キャプション (`ai_caption_provider`) は別スイッチです: 索引は全画像・全動画フレームをバッチで流すので、クラウドに向けると全部が外へ出て課金されます (バッチ開始時に WARN ログ)。
+  設計と検証の記録は `docs/AI/prs/openai-compatible-chat-provider-2026-09-20.md`。
 - SSE でストリーミング配信され、ツールの実行過程 (トレース) も UI に表示されます
 - 破壊的操作 (ダウンロード・変換・編集・削除など) は即時実行せず**承認待ち操作** (`pending_operation`) を作り、ユーザーが UI で承認した時点で実行されます
 - **MCP ホスト**として外部 MCP サーバー (stdio / streamable HTTP / SSE) にも接続できます

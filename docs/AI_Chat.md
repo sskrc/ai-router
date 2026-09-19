@@ -16,7 +16,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 ## 実行フロー
 
 現在の AI worker は、単発のプラン実行ではなく反復型の Tool ループで動作します。
-Ollama など native tool calling に対応する provider では、Tool は API の `tools` パラメータとして渡され、モデルの `message.tool_calls` を実行します。
+Ollama と OpenAI 互換 API (`ai_chat_provider`。`ai_chat/provider.rs` が振り分け、ワイヤ形式は `common/openai_compat.rs`) のどちらでも、Tool は API の `tools` パラメータとして渡され、モデルの `tool_calls` を実行します。OpenAI 互換では送信時にメッセージを写像します (user / tool の `images` → `image_url` part、tool 結果の画像は直後の user メッセージに、ツール引数はオブジェクト → JSON 文字列)。
 非対応 provider では従来の JSON プロンプト方式へフォールバックします。
 挨拶や雑談など Tool が明らかに不要な入力では、Tool を渡さず通常応答します。
 
