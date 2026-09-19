@@ -537,7 +537,7 @@ class FaceVisionRuntime:
         self.embedding_last_used = time.monotonic()
         import torch
 
-        rgb_images = [image.convert("RGB") for image in images]
+        rgb_images = [image if image.mode == "RGB" else image.convert("RGB") for image in images]
         precision_retry_done = False
         while True:
             try:
@@ -554,9 +554,10 @@ class FaceVisionRuntime:
                             else:
                                 raise RuntimeError(f"unsupported image feature output: {type(features).__name__}")
                         features = features / features.norm(dim=-1, keepdim=True)
-                    vectors: List[Optional[List[float]]] = [
-                        row.detach().float().cpu().tolist() for row in features
-                    ]
+                    # One device→host copy for the whole batch, not one per row.
+                    vectors: List[Optional[List[float]]] = (
+                        features.detach().float().cpu().numpy().tolist()
+                    )
                 break
             except Exception as error:
                 if (
@@ -584,8 +585,10 @@ class FaceVisionRuntime:
             return []
         self.face_last_used = time.monotonic()
         if self.face_app is not None:
-            rgb = np.asarray(image.convert("RGB"))
-            bgr = rgb[:, :, ::-1]
+            rgb = np.asarray(image if image.mode == "RGB" else image.convert("RGB"))
+            # A negative-stride view makes OpenCV/insightface copy internally;
+            # make the BGR buffer contiguous once here instead.
+            bgr = np.ascontiguousarray(rgb[:, :, ::-1])
             with self.lock:
                 faces = self.face_app.get(bgr)
             results = []
@@ -722,32 +725,57 @@ face_runtime = FaceVisionRuntime()
 photo_runtime = face_runtime
 
 
-def load_face_image(path: str) -> Image.Image:
-    try:
-        import pillow_heif
+# HEIF/HEIC decoding is registered once per process (main.py does the same;
+# this covers imports outside the service, e.g. tests). It used to be
+# re-registered for every image.
+try:
+    import pillow_heif as _pillow_heif
 
-        pillow_heif.register_heif_opener()
-    except Exception:
-        pass
+    _pillow_heif.register_heif_opener()
+except Exception:
+    pass
+
+# Longest edge the models need: insightface detects at det_size 640 and CLIP
+# sees 224 px. JPEGs larger than this are decoded at a reduced DCT scale
+# (`Image.draft`), which skips most of the decode and the full-size RGB
+# buffer (efficiency-fixes-2026-09-19.md 段 3).
+ANALYSIS_DRAFT_EDGE = 1536
+
+
+def _prepare_face_image(image: Image.Image) -> Image.Image:
     from PIL import ImageOps
 
-    image = Image.open(path)
-    image = ImageOps.exif_transpose(image)
-    return image.convert("RGB")
+    if image.format == "JPEG":
+        width, height = image.size
+        longest = max(width, height)
+        if longest > ANALYSIS_DRAFT_EDGE:
+            # `draft` only picks a scale that keeps *both* edges at or above
+            # the requested size, so ask for the aspect-correct box: for
+            # 4000x3000 that is (1536, 1152) → decoded at 1/2 = 2000x1500.
+            scale = ANALYSIS_DRAFT_EDGE / float(longest)
+            requested = (max(1, int(width * scale)), max(1, int(height * scale)))
+            try:
+                image.draft("RGB", requested)
+            except Exception:
+                pass
+    # `exif_transpose` returns a full copy even when nothing needs rotating;
+    # only call it when the tag says otherwise.
+    try:
+        orientation = int(image.getexif().get(0x0112, 1) or 1)
+    except Exception:
+        orientation = 1
+    if orientation != 1:
+        image = ImageOps.exif_transpose(image)
+    # `convert` always copies; skip it when the decoder already gave RGB.
+    return image if image.mode == "RGB" else image.convert("RGB")
+
+
+def load_face_image(path: str) -> Image.Image:
+    return _prepare_face_image(Image.open(path))
 
 
 def load_face_image_bytes(data: bytes) -> Image.Image:
-    try:
-        import pillow_heif
-
-        pillow_heif.register_heif_opener()
-    except Exception:
-        pass
-    from PIL import ImageOps
-
-    image = Image.open(BytesIO(data))
-    image = ImageOps.exif_transpose(image)
-    return image.convert("RGB")
+    return _prepare_face_image(Image.open(BytesIO(data)))
 
 
 def analyze_face_image(
@@ -885,7 +913,14 @@ def _dct_matrix(size: int) -> np.ndarray:
 
 
 def image_perceptual_hash(image: Image.Image) -> str:
-    small = image.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
+    gray = image.convert("L")
+    # LANCZOS straight from full resolution to 32x32 is the slowest way to
+    # shrink; a box `reduce` to roughly 64 px first is near free and the
+    # final LANCZOS pass keeps the hash bits stable.
+    factor = min(gray.width, gray.height) // 64
+    if factor > 1:
+        gray = gray.reduce(factor)
+    small = gray.resize((32, 32), Image.Resampling.LANCZOS)
     pixels = np.asarray(small, dtype=np.float32)
     dct = _dct_matrix(32) @ pixels @ _dct_matrix(32).T
     low = dct[:8, :8]

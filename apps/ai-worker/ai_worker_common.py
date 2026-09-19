@@ -275,12 +275,28 @@ def _model_cache_dirs() -> List[str]:
         return [path for path in (item.strip() for item in configured.split(os.pathsep)) if path]
     home = os.path.expanduser("~")
     xdg_cache = os.getenv("XDG_CACHE_HOME") or os.path.join(home, ".cache")
-    dirs = []
     hf_home = os.getenv("HF_HOME") or os.path.join(xdg_cache, "huggingface")
-    dirs.append(os.getenv("HUGGINGFACE_HUB_CACHE") or os.path.join(hf_home, "hub"))
-    dirs.append(os.path.join(home, ".insightface"))
-    dirs.append(os.path.join(xdg_cache, "yomitoku"))
+    by_mode = {
+        "clip": [os.getenv("HUGGINGFACE_HUB_CACHE") or os.path.join(hf_home, "hub")],
+        "face": [os.path.join(home, ".insightface")],
+        "yomitoku": [os.path.join(xdg_cache, "yomitoku")],
+    }
+    # The three services (yomitoku / face / clip) share one HOME. Evicting
+    # every cache directory from any of them threw away the *other*
+    # processes' weights too, so each reload was a cold read from disk. Only
+    # this process's own models are dropped (efficiency-fixes-2026-09-19.md 段 3).
+    mode = (os.getenv("AI_WORKER_MODE") or "all").strip().lower()
+    if mode in by_mode:
+        dirs = by_mode[mode]
+    else:
+        dirs = [path for paths in by_mode.values() for path in paths]
     return [path for path in dirs if os.path.isdir(path)]
+
+
+_LAST_FILE_CACHE_DROP = 0.0
+# `unload_idle` can release two models within the same reaper tick; one walk
+# of the cache directory covers both.
+_FILE_CACHE_DROP_MIN_INTERVAL_SECONDS = 5.0
 
 
 def drop_model_file_cache() -> None:
@@ -296,6 +312,11 @@ def drop_model_file_cache() -> None:
     fadvise = getattr(os, "posix_fadvise", None)
     if fadvise is None:
         return
+    global _LAST_FILE_CACHE_DROP
+    now = time.monotonic()
+    if now - _LAST_FILE_CACHE_DROP < _FILE_CACHE_DROP_MIN_INTERVAL_SECONDS:
+        return
+    _LAST_FILE_CACHE_DROP = now
     for cache_dir in _model_cache_dirs():
         for dirpath, _dirnames, filenames in os.walk(cache_dir):
             for filename in filenames:
