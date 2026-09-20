@@ -9,7 +9,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 | キュー | サービス | 既定ポート | 内容 |
 | --- | --- | --- | --- |
-| `tasks:ollama` | ollama **または openai** (`ai_caption_provider` で選ぶ。キュー名は歴史的に ollama のまま) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
+| `tasks:ollama` | エンドポイント表で **「RAG index に使う」を付けた LLM 行** (ollama / openai。キュー名は歴史的に ollama のまま) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
 | `tasks:yomitoku` | rag-yomitoku | 8601 | OCR |
 | `tasks:face` | rag-face | 8602 | 顔検出 (InsightFace) |
 | `tasks:clip` | rag-clip | 8603 | 画像埋め込み + 知覚ハッシュ (CLIP) |
@@ -21,7 +21,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 #### エンドポイントとグループ
 
-設定 `ai_endpoints` (管理画面「AIサービス エンドポイント」/ env `AI_ENDPOINTS`) は `{service, url, group}` の表で、行の追加・削除ができます (`openai` 行だけは任意で `api_key` を持ちます)。**グループ (gpu1, remote1 など管理者が命名) は 1 つの物理リソース**を表し、同じグループのエンドポイントは同時に実行されません。スケジューラはバッチ開始時にグループの排他スロットを取得し、**同グループの他エンドポイントへ unload を送ってから**自分のモデルをロードします (例: remote1 の Yomitoku → Ollama 切替時は Yomitoku を先に追い出す)。同一サービスを複数グループに登録すれば並列化・分散になります。チャットとキャプションは**選んだプロバイダの先頭行** (`ai_chat_provider` / `ai_caption_provider` が `ollama` なら先頭の ollama 行、`openai` なら先頭の openai 行) を使い、優先制御はチャットが使う行のグループに対して働きます。
+設定 `ai_endpoints` (管理画面「AIサービス エンドポイント」/ env `AI_ENDPOINTS`) は `{service, url, group}` の表で、行の追加・削除ができます。LLM の行 (`ollama` / `openai`) は **1 行 = 1 モデル**で、`model` (この行が出すモデル)、`label` (表示名)、`caption` (RAG index に使う)、`chat_default` (チャットの既定)、`id` (切替用の識別子。無ければ決定的に補完) を持ち、`openai` 行は任意で `api_key` / `temperature` も持ちます。同じ URL にモデルごとの行を並べてよく、本数の上限はありません。**グループ (gpu1, remote1 など管理者が命名) は 1 つの物理リソース**を表し、同じグループのエンドポイントは同時に実行されません。スケジューラはバッチ開始時にグループの排他スロットを取得し、**同グループの他エンドポイントへ unload を送ってから**自分のモデルをロードします (例: remote1 の Yomitoku → Ollama 切替時は Yomitoku を先に追い出す)。同一サービスを複数グループに登録すれば並列化・分散になります。チャットは `chat_default` の行 (チャット画面のヘッダで任意の LLM 行へ切り替え可能。選択はブラウザに残り、リクエストの `model_id` で送られる) を使い、優先制御はその行のグループに対して働きます。キャプションは `caption` を付けた行の中から、到達可能でビジョン対応、かつグループの空いている行をバッチごとに 1 つ選びます。1 行も付いていなければ索引はキャプション無しで完了します。
 
 URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた **AI ゲートウェイ** (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`X-Internal-Token` 必須) を使う場合は `http://<AIノード>:28090/ollama` のように登録します。バックエンド・ワーカーの AI 向け HTTP クライアントは Ollama 呼び出しを含め常に `X-Internal-Token` を付けるので、ローカル/ゲートウェイ経由の区別なく同じコードで動きます。全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照。
 
@@ -108,13 +108,14 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## AI チャット
 
-- プロバイダは **Ollama** (既定。チャットモデル `llama3.2:3b`、ビジョン `llava:7b`) か **OpenAI 互換 API** (`ai_chat_provider = openai`)。native tool calling に対応し、非対応モデルには JSON プロンプト方式でフォールバック
-- **OpenAI 互換 API**: エンドポイント表に `{"service":"openai","url":"<SDK の base_url>","group":"cloud","api_key":"..."}` を足し、`OPENAI_CHAT_MODEL` (任意で `OPENAI_VISION_MODEL` / `OPENAI_TEMPERATURE`) を設定します。
-  同じ 1 種で **llama-server** (`http://host:8080/v1`。Ternary Bonsai 2 など Ollama に無いアーキテクチャはこちら)、**OpenAI** (`https://api.openai.com/v1`)、
-  **Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`)、**Anthropic** (`https://api.anthropic.com/v1`。公式に「比較・テスト用」の互換層で思考テキストは返らない) が使えます。
+- モデルはエンドポイント表の **LLM 行 (1 行 = 1 モデル)** から選びます。`chat_default` の行が既定で、チャット画面のヘッダの切替で他の行 (Ollama でも OpenAI 互換でも) に変えられます。native tool calling に対応し、非対応モデルには JSON プロンプト方式でフォールバック
+- **OpenAI 互換 API** の行 (`{"service":"openai","url":"<SDK の base_url>","group":"cloud","model":"gpt-5-mini","api_key":"..."}`) は同じ 1 種で
+  **llama-server** (`http://host:8080/v1`。Ternary Bonsai 2 など Ollama に無いアーキテクチャはこちら)、**OpenAI** (`https://api.openai.com/v1`)、
+  **Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`)、**Anthropic** (`https://api.anthropic.com/v1`。公式に「比較・テスト用」の互換層で思考テキストは返らない) を賄います。
   思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。鍵は `openai` 行にだけ送り、内部トークンは `openai` 行に送りません。
-  キャプション (`ai_caption_provider`) は別スイッチです: 索引は全画像・全動画フレームをバッチで流すので、クラウドに向けると全部が外へ出て課金されます (バッチ開始時に WARN ログ)。
-  設計と検証の記録は `docs/AI/prs/openai-compatible-chat-provider-2026-09-20.md`。
+  画像 (添付・`inspect_file`) は、選んだ行がビジョン対応ならその行、無ければ RAG index の行 → 他の行の順でビジョン対応の行を使います。
+  索引のキャプションは「RAG index に使う」を付けた行だけが対象です: 全画像・全動画フレームをバッチで流すので、クラウドの行に付けると全部が外へ出て課金されます (バッチ開始時に WARN ログ)。
+  設計と検証の記録は `docs/AI/prs/openai-compatible-chat-provider-2026-09-20.md` と `docs/AI/prs/llm-model-rows-2026-09-20.md`。
 - SSE でストリーミング配信され、ツールの実行過程 (トレース) も UI に表示されます
 - 破壊的操作 (ダウンロード・変換・編集・削除など) は即時実行せず**承認待ち操作** (`pending_operation`) を作り、ユーザーが UI で承認した時点で実行されます
 - **MCP ホスト**として外部 MCP サーバー (stdio / streamable HTTP / SSE) にも接続できます
