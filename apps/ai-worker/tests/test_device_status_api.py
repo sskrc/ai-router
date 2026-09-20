@@ -34,6 +34,7 @@ class FakeRuntime:
 class FakeFaceRuntime:
     def __init__(self):
         self.calls = []
+        self.embedding_loads = 0
 
     def face_status(self, ensure_loaded: bool = False) -> dict:
         self.calls.append(ensure_loaded)
@@ -48,6 +49,19 @@ class FakeFaceRuntime:
             "ctx_id": -1,
             "det_size": 640,
             "error": None,
+        }
+
+    def _load_embedding_model(self, force_fp32: bool = False) -> None:
+        self.embedding_loads += 1
+
+    def embedding_status(self) -> dict:
+        return {
+            "provider": "clip",
+            "model": "google/siglip2-base-patch16-256",
+            "device": "cuda",
+            "loaded": True,
+            "dimension": 768,
+            "text_encoder": True,
         }
 
 
@@ -98,8 +112,12 @@ class DeviceStatusApiTests(unittest.TestCase):
             self.assertEqual(payload["face"]["provider"], "insightface")
             self.assertEqual(payload["face"]["device"], "openvino")
             self.assertEqual(payload["face"]["execution_provider"], "OpenVINOExecutionProvider")
+            # The backend reads the vector width and the text tower from here.
+            self.assertEqual(payload["image_embedding"]["dimension"], 768)
+            self.assertTrue(payload["image_embedding"]["text_encoder"])
             self.assertEqual(fake_runtime.calls, [False])
             self.assertEqual(fake_face_runtime.calls, [False])
+            self.assertEqual(fake_face_runtime.embedding_loads, 0)
 
             # The benchmark warmup opts into loading via ensure_loaded=true.
             response = client.get(
@@ -111,6 +129,9 @@ class DeviceStatusApiTests(unittest.TestCase):
             self.assertEqual(payload["status"], "ok")
             self.assertEqual(fake_runtime.calls, [False, True])
             self.assertEqual(fake_face_runtime.calls, [False, True])
+            # ensure_loaded=true is the one caller allowed to warm the
+            # embedding model, so its dimension can be reported.
+            self.assertEqual(fake_face_runtime.embedding_loads, 1)
 
 
 class UnloadEndpointTests(unittest.TestCase):

@@ -31,7 +31,12 @@ from ai_worker_common import (
     log_info,
     model_idle_timeout_seconds,
 )
-from face_worker import analyze_face_image_bytes, analyze_face_images_bytes, face_runtime
+from face_worker import (
+    analyze_face_image_bytes,
+    analyze_face_images_bytes,
+    encode_texts,
+    face_runtime,
+)
 from ocr_worker import runtime
 
 
@@ -60,6 +65,18 @@ class FaceAnalyzeRequest(BaseModel):
     include_embedding: bool = True
     include_faces: bool = True
     include_perceptual_hash: bool = True
+
+
+class PhotoEncodeTextRequest(BaseModel):
+    """Search queries to run through the text tower of the photo model."""
+
+    texts: Optional[List[str]] = None
+
+
+# A search query is short and a page of results needs a handful of them at
+# most; these bounds keep one request from turning into a GPU batch job.
+MAX_ENCODE_TEXTS = 64
+MAX_ENCODE_TEXT_CHARS = 512
 
 
 # --- Service mode ---------------------------------------------------------
@@ -191,10 +208,18 @@ def collect_device_status(ensure_loaded: bool = False) -> dict:
     refresh_worker_runtime()
     ocr_status = runtime.ocr_status(ensure_loaded=ensure_loaded)
     face_status = face_runtime.face_status(ensure_loaded=ensure_loaded)
+    if ensure_loaded and mode_allows("clip"):
+        # dimension / text_encoder below can only be read off a loaded model,
+        # and the warmup probe is exactly the caller that wants them.
+        face_runtime._load_embedding_model()
     return {
         "status": "ok",
         "ocr": ocr_status,
         "face": face_status,
+        # The embedding model's width and whether it has a text tower; the
+        # backend reads them from here to size its Qdrant photo collection.
+        # Reported without loading anything (see embedding_status).
+        "image_embedding": face_runtime.embedding_status(),
     }
 
 
@@ -523,6 +548,59 @@ async def post_photo_analyze(
         raise
     except Exception as e:
         log_error(f"Photo analysis fetch error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/ai/photo/encode-text")
+async def post_photo_encode_text(
+    payload: PhotoEncodeTextRequest,
+    x_internal_token: Optional[str] = Header(None),
+):
+    """Encode text with the same model that produced the image vectors.
+
+    The response vectors are L2-normalised and live in the same space as
+    ``photo_assets.image_embedding``, so the backend can hand them straight
+    to Qdrant as a query vector.
+    """
+    require_internal_token(x_internal_token)
+    if not mode_allows("clip"):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Text encoding is not served by mode {AI_WORKER_MODE}",
+        )
+    texts = list(payload.texts or [])
+    if not texts or not any(text.strip() for text in texts):
+        raise HTTPException(status_code=400, detail="texts must not be empty")
+    if len(texts) > MAX_ENCODE_TEXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"texts must hold at most {MAX_ENCODE_TEXTS} entries",
+        )
+    if any(len(text) > MAX_ENCODE_TEXT_CHARS for text in texts):
+        raise HTTPException(
+            status_code=400,
+            detail=f"each text must be at most {MAX_ENCODE_TEXT_CHARS} characters",
+        )
+
+    try:
+        refresh_worker_runtime()
+        model_id: Optional[str] = None
+        vectors: List[Optional[List[float]]] = []
+        # Deliberately NOT under _INFERENCE_LOCK: a user waiting on a search
+        # must not queue behind an image batch that can hold that lock for up
+        # to 1200 seconds. face_runtime.lock already serialises the actual GPU
+        # work, so the two paths interleave one forward pass at a time.
+        for start in range(0, len(texts), MAX_INFERENCE_BATCH):
+            chunk = texts[start : start + MAX_INFERENCE_BATCH]
+            chunk_model, chunk_vectors = await asyncio.to_thread(encode_texts, chunk)
+            model_id = chunk_model or model_id
+            vectors.extend(chunk_vectors)
+        dimension = next((len(vector) for vector in vectors if vector is not None), None)
+        return {"model": model_id, "dimension": dimension, "vectors": vectors}
+    except HTTPException:
+        raise
+    except Exception as e:
+        log_error(f"Photo text encode error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

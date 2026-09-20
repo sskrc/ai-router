@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import face_worker  # noqa: E402
 from face_worker import (  # noqa: E402
     FaceVisionRuntime,
     is_cuda_fp16_fallback_error,
@@ -63,6 +64,54 @@ class EmbeddingImportFallbackTests(unittest.TestCase):
 
         self.assertIsNone(runtime.embedding_model)
         self.assertIsNone(runtime.embedding_processor)
+        self.assertEqual(runtime.embedding_device, "disabled")
+        # The import is what degraded, not the enable gate below: only the
+        # load path stamps the signature.
+        self.assertNotEqual(runtime.embedding_signature, "")
+
+
+class EmbeddingGateTests(unittest.TestCase):
+    """The model serves two features, so one of them is enough to load it."""
+
+    @staticmethod
+    def _flags(similarity: bool, semantic_search: bool):
+        values = {
+            "photo_similarity_detection_enabled": similarity,
+            "photo_semantic_search_enabled": semantic_search,
+        }
+        return lambda key, default=False: values.get(key, default)
+
+    def _load_with(self, similarity: bool, semantic_search: bool) -> FaceVisionRuntime:
+        runtime = FaceVisionRuntime()
+        broken_transformers = ModuleType("transformers")
+
+        def _raise(name):
+            raise RuntimeError(f"Could not import module '{name}'")
+
+        broken_transformers.__getattr__ = _raise
+        with patch.object(
+            face_worker, "bool_config", self._flags(similarity, semantic_search)
+        ), patch.dict(
+            sys.modules,
+            {"transformers": broken_transformers, "torch": ModuleType("torch")},
+        ):
+            runtime._load_embedding_model()
+        return runtime
+
+    def test_semantic_search_alone_still_loads_the_model(self):
+        runtime = self._load_with(similarity=False, semantic_search=True)
+        # It got past the gate and into the (deliberately broken) load path,
+        # which is the only place that stamps the signature.
+        self.assertNotEqual(runtime.embedding_signature, "")
+        self.assertEqual(runtime.embedding_device, "disabled")
+
+    def test_similarity_alone_still_loads_the_model(self):
+        runtime = self._load_with(similarity=True, semantic_search=False)
+        self.assertNotEqual(runtime.embedding_signature, "")
+
+    def test_both_disabled_skips_the_load_entirely(self):
+        runtime = self._load_with(similarity=False, semantic_search=False)
+        self.assertEqual(runtime.embedding_signature, "")
         self.assertEqual(runtime.embedding_device, "disabled")
 
 
