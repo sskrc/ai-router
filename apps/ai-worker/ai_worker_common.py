@@ -43,7 +43,7 @@ DEFAULT_REMOTE_CONFIG = {
     "photo_similarity_detection_enabled": os.getenv("PHOTO_SIMILARITY_DETECTION_ENABLED", "true").lower() != "false",
     "photo_semantic_search_enabled": os.getenv("PHOTO_SEMANTIC_SEARCH_ENABLED", "true").lower() != "false",
     "photo_ai_device_policy": os.getenv("PHOTO_AI_DEVICE_POLICY", "auto"),
-    "photo_image_embedding_model": os.getenv("PHOTO_IMAGE_EMBEDDING_MODEL", "openai/clip-vit-base-patch32"),
+    "photo_image_embedding_model": os.getenv("PHOTO_IMAGE_EMBEDDING_MODEL", "google/siglip2-base-patch16-256"),
     # Off by default: it lets the weights repository execute its own Python
     # inside this process. Only turn it on for a model that needs it.
     "photo_image_embedding_trust_remote_code": os.getenv(

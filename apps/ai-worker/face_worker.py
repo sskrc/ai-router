@@ -461,7 +461,7 @@ class FaceVisionRuntime:
             self.embedding_model = None
             self.embedding_processor = None
             self.embedding_device = "none"
-            self.embedding_model_id = str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32")
+            self.embedding_model_id = str_config("photo_image_embedding_model", "google/siglip2-base-patch16-256")
             trust_remote_code = bool_config("photo_image_embedding_trust_remote_code", False)
             try:
                 import torch
@@ -852,7 +852,7 @@ class FaceVisionRuntime:
         )
         return {
             "provider": embedding_provider,
-            "model": self.embedding_model_id or str_config("photo_image_embedding_model", "openai/clip-vit-base-patch32"),
+            "model": self.embedding_model_id or str_config("photo_image_embedding_model", "google/siglip2-base-patch16-256"),
             "device": self.embedding_device,
             "loaded": self.embedding_model is not None,
             # For the backend: the vector width decides the Qdrant photo

@@ -88,7 +88,8 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 | `GET /api/ai/status` / `device-status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
 
 - **顔検出/埋め込み**: InsightFace (`buffalo_l`) を ONNX Runtime で実行。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバック。InsightFace が使えない場合は OpenCV Haar カスケードにフォールバック
-- **画像埋め込み**: transformers の CLIP (既定 `openai/clip-vit-base-patch32`)。CUDA では fp16、エラー時 fp32 にフォールバック。バッチ入力は 1 回の `get_image_features` にまとめる (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)
+- **画像埋め込み**: transformers の `AutoModel` (既定 `google/siglip2-base-patch16-256`、768 次元)。日本語のクエリをそのまま埋め込めるモデルを選んでいる — 英語専用の CLIP では、同じ画像に対する日英プロンプトの上位ラベル一致率が 26% (実写真 80 枚、2026-09-20 実測) しかなく、日本語の意味検索が成立しない (SigLIP 2 は 57.5%)。CUDA では fp16、エラー時 fp32 にフォールバック。バッチ入力は 1 回の `get_image_features` にまとめる (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)
+- **テキスト埋め込み (画像検索用)**: `POST /api/ai/photo/encode-text` が同じモデルの `get_text_features` で クエリを画像と同じ空間に置く。SigLIP 系はテキスト側に `padding="max_length"` が要るのでモデルで切り替える
 - **モデルリーパー**: 30 秒ごとにアイドル状態のモデル (既定 120 秒) をアンロードして VRAM をネイティブスタックに返します。次のリクエストで自動再ロードされます
 
 ## 写真 AI (Photo Explorer)
