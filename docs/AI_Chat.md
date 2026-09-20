@@ -370,7 +370,7 @@ Tool 呼び出し時点では実行せず、`pending_operation` と差分/操作
 
 編集系 Tool 共通の安全機構:
 
-- **read 強制**: `edit_file_replace` / `edit_file_lines` / 既存ファイルへの `write_file` は、事前に `read_file`(または `open_original_file`)で対象を読んでいないと提案自体が失敗します。読んだ後に対象が変更された場合も再読込を要求します。`AI_EDIT_REQUIRE_READ=0` で無効化できます。
+- **read 強制**: `edit_file_replace` / `edit_file_lines` / 既存ファイルへの `write_file` は、事前に `read_file`(または `open_original_file`)で対象を読んでいないと提案自体が失敗します。読んだ後に対象が変更された場合も再読込を要求します。`delete_file` もファイル対象なら事前の read を要求します(ハッシュ比較なし、ディレクトリは対象外)。`move_file` は要求しません(内容を変えず戻せる操作で、動画や画像など `read_file` できないファイルが主な対象のため)。`AI_EDIT_REQUIRE_READ=0` で無効化できます。
 - **非 UTF-8 拒否**: UTF-8 として読めないファイル(バイナリや別エンコーディング)への編集は、内容破壊を防ぐため拒否します。
 - **編集/削除前バックアップ**: 上書き・削除の直前に物理ファイルを `AI_EDIT_BACKUP_DIR`(未指定なら最初のストレージプールの `ai_backups/`)へコピーします。uuid ごとに直近 `AI_EDIT_BACKUP_KEEP`(既定 5)世代を保持し、`index.jsonl` に記録します。ディレクトリ削除時は合計 `AI_EDIT_BACKUP_MAX_TOTAL_BYTES`(既定 500MB)まで再帰的にバックアップします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
 
@@ -452,6 +452,11 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | `destination` | 条件付き | 移動先ディレクトリ、または存在しない移動先パス |
 | `new_name` | No | リネーム後の名前。移動なしリネームにも使える |
 
+制限:
+
+- 事前の `read_file` は不要 (動画・画像・アーカイブなど読めないファイルもそのまま移動できる)
+- 既定では必ず確認待ち
+
 ### `delete_file`
 
 ファイルまたはディレクトリを削除します。ディレクトリは backend の再帰削除を使います。
@@ -465,6 +470,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 制限:
 
 - root directory は削除不可
+- ファイル対象は事前に `read_file`(または `open_original_file`)で読んでいないと提案が失敗する(`AI_EDIT_REQUIRE_READ=0` で無効化)。ディレクトリは対象外
 - 削除前にバックアップ機構(前述)で物理ファイルを退避し、実行結果に `backed_up` / `skipped` 件数を返す
 - 既定では必ず確認待ち
 
