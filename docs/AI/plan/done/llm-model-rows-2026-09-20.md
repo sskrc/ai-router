@@ -35,7 +35,7 @@ Ollama と OpenAI 互換を**それぞれ 1 つ**しか実質使えず、モデ�
 | --- | --- | --- |
 | `model` | LLM 行 | この行が出すモデル 1 つ (Ollama のモデル名 / `GET /models` の id)。空の LLM 行は候補に出ない |
 | `id` | LLM 行 | 切替と保存用の識別子。UI が追加時に生成。無い行 (TOML 由来) は `sha256(service\|url\|model)` の先頭 12 桁で決定的に補う |
-| `label` | LLM 行 | 表示名 (任意。既定は `model @ host`) |
+| `label` | LLM 行 | 表示名 (任意。既定は `model @ group`。グループがバックエンドを表す) |
 | `caption` | LLM 行 | RAG index に使う (チェックボックス)。複数可 |
 | `chat_default` | LLM 行 | チャットの既定 (ラジオ)。パース時に最初の true だけ残す。無ければ先頭の LLM 行 |
 | `temperature` | openai 行 | 任意。空 = 送らない。旧 `OPENAI_TEMPERATURE` の後継 |
@@ -82,7 +82,7 @@ ollama 行 → `ollama_chat_model` の行 (先頭行に `chat_default` = 旧 `ai
 ### 段 4. 画面
 
 - [x] 設定: エンドポイント表を LLM 行対応に (model / 表示名、RAG index チェック、チャット既定ラジオ、openai の temperature と API キー)。前段の 3 カード (プロバイダ select / Ollama / OpenAI ランタイム) を消した。行追加と LLM 行への切替で `id` を `randomUUID()` で採番
-- [x] AI チャット: ヘッダの副題をモデル切替 (`<select>`、`available` の全行、RAG 行は「· RAG」) に。`localStorage` `aiChat.modelId` に保存、`/ai/chat` と `/ai/chat/activity` に `model_id`
+- [x] AI チャット: ヘッダの副題をモデル切替 (`<select>`、`available` の全行。RAG index の印は付けない: 索引の設定でチャットとは無関係) に。`localStorage` `aiChat.modelId` に保存、`/ai/chat` と `/ai/chat/activity` に `model_id`
 - [x] Dashboard: RAG モデル欄に「RAG index: llava:7b (ollama), qwen3-vl-2b (openai)」、サービス一覧の LLM 行はモデル名チップ
 - [x] i18n ja / en (前段で足した `providers*` / `openai*` / `ollama*Runtime*` の 17 キーを削除、`endpoint*` 5 キーと `chat.modelSwitcher` / `dashboard.overview.captionModels` を追加)
 - [x] 検証: `tsc` 0 件・`eslint` 新規警告 0。headless Chromium で `/settings` (3 行のモデル表) と `/chat` (ヘッダに「gemma4:e4b @ 127.0.0.1:11434」の切替) を確認。Dashboard は段 3 のデプロイ後に見る

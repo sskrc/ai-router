@@ -49,13 +49,19 @@
 | 再起動 | バックエンド再起動後も 3 行が残った (env は `AI_ENDPOINTS` を持たない構成) |
 | キャプション (行あり) | qwen 行だけチェック → JPEG をアップロード → `running a batch queue="ollama" endpoint="http://127.0.0.1:8081/v1"`、`CAPTION provider=openai; model=qwen3-vl-2b`、`COMPLETE unit_types={"image_caption":1,"metadata":1}` |
 | キャプション (行なし) | 全行のチェックを外す → `ANALYZE caption_generation=disabled`、`COMPLETE unit_types={"image_ocr":1,"metadata":1}` (失敗にならない) |
-| 画面 | headless Chromium: 設定表に 3 行のモデル表 (モデル / 表示名 / RAG index / チャット既定 / temperature / API キー)、チャットのヘッダに `gemma4:e4b @ 127.0.0.1:11434` の切替、Dashboard の RAG index 欄と Ollama 行の detail にモデル名 |
+| 画面 | headless Chromium: 設定表に 3 行のモデル表 (モデル / 表示名 / RAG index / チャット既定 / temperature / API キー)、チャットのヘッダに `gemma4:e4b @ gpu1` の切替、Dashboard の RAG index 欄と Ollama 行の detail にモデル名 |
 | 静的 | `cargo test --lib` 327 件、`check-settings-registry.sh` OK、`tsc` 0 件、`eslint` 新規警告 0 |
 
 **見つけたこと**: ワーカーの行表は `/config` を 30 秒ごとに読むので、設定変更の直後にアップロードすると旧行で走る。
 検証中、llava の行のチェックを外した直後のアップロードが旧行 (llava) を選び、Ollama に無い llava:7b の **pull が始まった**
 (ビジョン判定が `/api/show` → 無ければ pull、という既存の流儀のため)。運用では 30 秒の話なので直さないが、
 「チェックした Ollama 行のモデルは無ければ pull される」ことは setup.md に書いた。
+
+## 追記 (同日)
+
+利用者の指摘で 2 点直した。チャットのモデル切替に付けていた「· RAG」の印は外した (RAG index は索引の設定で、チャットには関係ない)。
+表示名が無い行の既定ラベルは `モデル名 @ ホスト` から **`モデル名 @ グループ`** に変えた (グループが「どのバックエンドか」を表す名前なので、そちらが読みやすい)。
+設定表の表示名欄にはその既定値をプレースホルダで見せる。
 
 ## 後段
 
