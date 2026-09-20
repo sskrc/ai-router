@@ -60,7 +60,7 @@
   (`+` 添付 / 権限チップ / スペーサ / モデルチップ `<select>` + ▾ / 丸い送信 ↑ (生成中は ■))。ヘッダの `<select>` は撤去。
   プレースホルダは「何でもどうぞ」。バーは `nowrap` でモデルチップだけが縮む (電話幅でも送信が右端に残る)。
 - 権限チップ: `localStorage['aiChat.permissionMode']`。管理者が無効なら `aria-disabled` で薄くし、押すと理由を出す。
-  `full` に切ると 7 秒の注意書き。リクエストに `permission_mode` と `auto_approve_kinds` を載せる。
+  切り替え時の注意書きは出さない (ユーザー指示、2026-09-20)。リクエストに `permission_mode` と `auto_approve_kinds` を載せる。
 - 承認カード: `preview.diff` を `+` / `-` / `@@` で色分け (8 行で折りたたみ)、`+N / −M 行`、「常に許可」ボタン
   (種別を `autoApproveKindsRef` に入れて実行)、自動実行の印 (「フルアクセスで自動実行」/「『常に許可』で自動実行」)。
 - `subagent_start` / `subagent_done` / `agent_id` 付きイベントを 1 枚の `.chat-subagent` カードに畳む (状態・モデル・
