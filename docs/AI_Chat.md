@@ -12,6 +12,9 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 - `apps/backend-rs/src/ai_chat/searxng.rs`: 公開 web 検索 Tool
 - `apps/backend-rs/src/ai_chat/operations.rs`: pending_operation の実行
 - `apps/backend-rs/src/ai_chat/prompt.rs`: system prompt と Tool 使用方針
+- `apps/backend-rs/src/ai_chat/approval.rs`: 権限モード (ask / full / 常に許可) と確認待ち操作の即実行
+- `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs`: 編集の一致回復と差分プレビュー
+- `apps/backend-rs/src/ai_chat/grep_tool.rs` / `subagent.rs` / `todo_tool.rs`: 本文検索・サブエージェント・作業リスト
 
 ## 実行フロー
 
@@ -23,7 +26,7 @@ Ollama と OpenAI 互換 API (エンドポイント表の LLM 行。リクエス
 1. LLM が native `tool_calls`、または JSON で `content` と `tool_calls` を返す
 2. AI worker が `tool_calls` の先頭 1 件だけを実行する
 3. Tool の実行結果を LLM に返す
-4. 実行結果に `pending_operation` が含まれる場合は、その時点で Tool ループを止めてユーザーの承認待ちにする
+4. 実行結果に `pending_operation` が含まれる場合、権限モードが `ask` (既定) ならその時点で Tool ループを止めてユーザーの承認待ちにする。`full` (入力欄の「フルアクセス」) か、その種別を「常に許可」済みなら、その場で実行して結果を Tool 結果として返し、ループを続ける (後述「承認の 2 段」)
 5. LLM が次の Tool 呼び出し、または最終回答を返す
 6. `tool_calls` が空になるまで繰り返す
 
@@ -122,6 +125,7 @@ Tool 実行結果は概ね次の形で LLM に戻されます。
 | `read_file` | 一般ファイル操作 | 仮想ファイル本文、または音声/動画を含む文字起こし結果を読む |
 | `open_original_file` | 一般ファイル操作 | 画像、音声/動画、PDF、Office 文書などをモデルが確認できる形に展開する |
 | `inspect_file` | 一般ファイル操作 | ファイル/ディレクトリのメタデータを見る |
+| `grep_files` | 一般ファイル検索 | 本文を正規表現で検索する (grep 相当)。結果の行番号は `read_file` / `edit_file_lines` にそのまま渡せる |
 | `present_files` | UI表示 | ユーザーに提示すべきファイルだけをチャットカードとして表示する |
 | `edit_file_replace` | ファイル編集 | SEARCH/REPLACE または search/replace で部分置換する |
 | `edit_file_lines` | ファイル編集 | 指定行範囲を置換する |
@@ -134,6 +138,8 @@ Tool 実行結果は概ね次の形で LLM に戻されます。
 | `yt_dlp_download_search` | yt-dlp | 検索語を直接 yt-dlp に渡して動画/音声を保存する |
 | `photo_search` | 統合写真検索 | RAG画像内容、カメラ、登録人物/顔、場所、撮影日を組み合わせて写真を探す |
 | `ffmpeg_convert` | ffmpeg | 保存済みメディアを変換しストレージへ保存する |
+| `todo_write` | エージェント | 作業リストを作り、進捗を UI のチェックリストに見せる |
+| `task` | エージェント | 別の LLM 行でサブエージェントを回す (LLM 行が 2 本以上のときだけ公開) |
 
 `image_upscale` について:
 
@@ -232,11 +238,15 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 | --- | --- | --- |
 | `target` | Yes | `/` から始まるストレージ抽象化 path |
 | `query` | No | 関連箇所抽出に使う検索語 |
-| `max_chars` | No | 最大文字数。既定値 `8000`、最大 `16000` |
+| `start_line` | No | 1-based の開始行。指定すると範囲を**行番号付き** (`番号| 内容`) で返す。別名 `offset` |
+| `end_line` | No | 終了行 (inclusive)。`limit` (行数) でも指定できる |
+| `line_numbers` | No | 範囲指定なしでも行番号を付ける |
+| `max_chars` | No | 最大文字数。既定値 `16000`、最大 `16000`。範囲読みで超えた場合は「続きは start_line=N」と打ち切り位置を返す |
 
 できること:
 
 - テキストファイルの本文を backend API から取得する
+- 行範囲を行番号付きで読む。行頭の `番号|` は表示用でファイルの内容ではない (system prompt でモデルにも伝えている)。`grep_files` の `path:行番号` をそのまま `start_line` に使える
 - `query` に関連するチャンクを最大4件抽出する
 - 対象がディレクトリなら `list_files` と同じように一覧する
 - 非テキスト拡張子はメタデータのみ返す
@@ -290,6 +300,32 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 - 名前、種類、仮想パス、サイズを返す
 - 本文を読まずに対象の存在確認や変換対象確認ができる
 
+### `grep_files`
+
+ファイル本文を正規表現で検索します (grep 相当)。`search_rag` (意味検索) と `search_files` (名前検索) の間を埋めるもので、識別子・設定キー・固定の文言など字句が分かっているとき、またはインデックス未完のファイルを探すときに使います。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `pattern` | Yes | 正規表現 (Rust regex)。無効な正規表現は文字列として検索し、結果にその旨を書く |
+| `path` | No | 検索起点 (ディレクトリまたはファイル)。省略時 `/` |
+| `glob` | No | ファイル名のワイルドカード (例: `*.md`) |
+| `case_sensitive` | No | 既定 `false` |
+| `max_results` | No | 一致行の上限。既定 `50`、最大 `200` |
+| `max_files` | No | 走査ファイル数の上限。既定 `1500`、最大 `5000` |
+| `max_depth` | No | 既定 `16` |
+| `context_lines` | No | 一致行の前後に付ける行数 (0〜3) |
+
+結果は `path:行番号: 行` (文脈行は `path-行番号- 行`) で返り、走査したディレクトリ / ファイル数と打ち切りの有無を先頭に書きます。
+
+制限:
+
+- 走査は `search_files` と同じ BFS で、`check_visible` を通った項目だけを見る
+- 対象はテキスト拡張子 (`TEXT_EXTENSIONS`) と `Dockerfile` / `Makefile` 等の拡張子なし定番、サイズは `AI_EDIT_TOOL_MAX_FILE_BYTES` (既定 2MB) まで
+- 1 回の走査は `AI_GREP_TOOL_TIME_BUDGET_MS` (既定 8000) で打ち切り、「一部の結果」として返す
+- 実装は `apps/backend-rs/src/ai_chat/grep_tool.rs`
+
 ### `present_files`
 
 ユーザーにチャット上でファイルカードとして提示すべきファイルだけを明示します。
@@ -311,6 +347,23 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 Tool 呼び出し時点では実行せず、`pending_operation` と差分/操作プレビューを返します。フロントエンドの確認ボタンから `/api/fs/ai/operations/execute` を呼んだ時点で実行されます。
 
+### 承認の 2 段 (ask / full) と「常に許可」
+
+入力欄のチップで権限モードを切り替えます (`ChatRequest.permission_mode`。実装は `apps/backend-rs/src/ai_chat/approval.rs`)。
+
+| モード | 破壊的 Tool の振る舞い |
+| --- | --- |
+| `ask` (既定・「許可を求める」) | `pending_operation` を返してターンを終える。ユーザーが承認カードの「実行」を押すと `/api/fs/ai/operations/execute` が走り、フロントが「続けてください」で次のターンを開く |
+| `full` (「フルアクセス」) | 同じ操作を**その場で** `execute_pending_operation` に通し、`operation_result` と `auto_approved="full_access"` を付けた Tool 結果をモデルに返してループを続ける。1 ターンで複数の編集・削除が完結する |
+
+`ask` の承認カードには「常に許可」もあります。押した操作種別 (`kind`) はそのブラウザのページを開いている間 `auto_approve_kinds` としてリクエストに載り、サーバーは同じ即実行経路 (`auto_approved="always"`) で処理します。
+
+どちらの経路も `execute_pending_operation` を通るので、後述の SHA-256 照合・read 強制・編集/削除前バックアップはそのまま効きます。飛ばしているのはクリックだけです。
+
+管理者は設定「AI チャット › チャットの『フルアクセス』を許可」(`FS_AI_CHAT_FULL_ACCESS_ENABLED`、既定 true) で `full` を無効化できます。無効のときはリクエストの `full` を `ask` として扱い、UI のチップは無効表示になります。
+
+承認カードには `preview.diff` (unified 形式、文脈 3 行、最大 160 行) と `added_lines` / `removed_lines` が入り、承認前に変更内容を確認できます。
+
 確認待ち操作はサーバー側にも保存されます。承認エンドポイントはクライアントが送る operation JSON を実行内容としては信頼せず、`operation_id` でサーバー側に登録済みの内容を照合・実行します(改変防止・ワンショット実行。失敗時は再承認可能)。登録の有効期限は `AI_PENDING_OPERATION_TTL_SECS`(既定 6 時間)です。
 
 既存ファイルの編集/上書きは、確認待ち作成時の SHA-256 を保持します。確認までの間に対象ファイルが変更されていた場合、実行時に stale conflict として止めます。
@@ -330,17 +383,30 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | 引数 | 必須 | 説明 |
 | --- | --- | --- |
 | `target` | Yes | `/` から始まるストレージ抽象化 path |
-| `search` | 条件付き | 置換前の完全一致テキスト |
-| `replace` | 条件付き | 置換後テキスト |
+| `search` | 条件付き | 置換前のテキスト。別名 `old` / `oldString` / `old_string` |
+| `replace` | 条件付き | 置換後テキスト。別名 `new` / `newString` / `new_string` |
 | `patch` | 条件付き | `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` 形式。複数ブロック可 |
-| `replace_all` | No | 同じ SEARCH が複数一致した場合に全置換する。既定値 `false` |
+| `replace_all` | No | 同じ SEARCH が複数一致した場合に全置換する。既定値 `false`。別名 `replaceAll` |
+
+一致の自動回復 (`apps/backend-rs/src/ai_chat/edit_match.rs`。OpenCode の `edit` ツールの順に倣う):
+
+| 順 | 戦略 | 何を許すか |
+| --- | --- | --- |
+| 1 | `exact` | バイト一致 |
+| 2 | `indentation` | 両側の共通インデントを剥がして一致。置換後のテキストは**ファイル側の深さに揃え直す** (OpenCode はここまでしない) |
+| 3 | `line_trimmed` | 各行の行頭・行末の空白を無視 |
+| 4 | `whitespace` | 各行の空白の並びを 1 つに潰して比較 |
+| 5 | `anchor` | 3 行以上のブロックで、先頭行と末尾行が一致し、中間行の類似度 (Levenshtein) が平均 0.65 以上 |
+
+最初に当たった戦略で決まり、`exact` 以外で当たったときは summary に「インデントを合わせて一致」等の注記が付きます (`preview.strategies` / 実行結果の `strategies`)。
 
 制限:
 
 - 対象はテキストファイルのみ
 - 対象サイズ上限は `AI_EDIT_TOOL_MAX_FILE_BYTES`、既定値 `2MB`
-- `replace_all=false` で SEARCH が複数一致した場合は失敗する
-- SEARCH が 0 件一致の場合、ファイル内の最も近い箇所(空白/インデント違いや類似行)を行番号つきでエラーに含めて返し、AI の自己修正を促す
+- `replace_all=false` で同じ戦略が複数箇所に一致した場合は、一致した行番号を列挙して失敗する (前後の行を足して一意にするか `replace_all=true`)
+- どの戦略でも 0 件の場合、ファイル内の最も近い箇所(類似行)を行番号つきでエラーに含めて返し、AI の自己修正を促す
+- 確認待ちには `preview.diff` (unified 形式) が入る
 
 ### `edit_file_lines`
 
@@ -401,6 +467,36 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 - root directory は削除不可
 - 削除前にバックアップ機構(前述)で物理ファイルを退避し、実行結果に `backed_up` / `skipped` 件数を返す
 - 既定では必ず確認待ち
+
+## エージェント Tool
+
+### `todo_write`
+
+複数手順の依頼で、モデル自身が作業リストを持つための Tool です (OpenCode の `todowrite` に倣う)。毎回リスト全体を送り (差分ではない)、サーバーはそのターンの `ChatSessionState.todos` を置き換えて `{"type":"todo","items":[...]}` を SSE で流します。UI は吹き出しの上にチェックリストとして表示し、以後の Tool 結果の `workflow_state.todos` にも入ります。
+
+引数: `todos` — `{id?, content, status: pending|in_progress|completed|cancelled, priority?}` の配列 (最大 30 件)。実装は `apps/backend-rs/src/ai_chat/todo_tool.rs`。
+
+### `task` (サブエージェント)
+
+エンドポイント表の LLM 行が **2 本以上**あるときだけ公開されます。別の行 (別 GPU グループ / 別 API) で独立した文脈のループを回し、最終報告だけが親の Tool 結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/src/ai_chat/subagent.rs`。
+
+引数:
+
+| 引数 | 必須 | 説明 |
+| --- | --- | --- |
+| `prompt` | Yes | 子への依頼。前提・対象 path・期待する報告の形を具体的に |
+| `description` | No | UI に出る短い見出し |
+| `agent` | No | `explore` (既定・読み取り専用: 検索 / 一覧 / 読み取り / grep / web 検索) または `general` (編集を含む全 Tool。`task` / `todo_write` / `present_files` は除く) |
+| `model_id` | No | 使う LLM 行の id。省略時は親と**別グループ**の行 → 親以外の行 → 親の行の順で選ぶ |
+| `tasks` | No | 上の 4 項目を持つオブジェクトの配列。最大 4 件を**並列**に実行する |
+
+振る舞い:
+
+- 子はその行のグループに GPU 優先クレーム (`ChatGpuPriorityGuard`) を立てるので、別グループの行なら親と同時に走る
+- 子のステップ上限は `AI_SUBAGENT_MAX_STEPS` (既定 12)
+- 子の破壊的 Tool は親と同じ権限モードに従う。`full` なら即実行、`ask` なら**最初の確認待ちで子を止め**、その `pending_operation` を親の Tool 結果 (`task` の確認待ち) として持ち上げる。ユーザーが承認するといつもの流れで親が再開する
+- 子の Tool イベントは親と同じ SSE に `agent_id` / `agent_label` 付きで流れ、`subagent_start` / `subagent_done` で囲まれる。UI はこれを 1 枚のカードに畳む
+- 親への戻り値は task ごとの「見出し — モデル [グループ] (agent, steps, tool calls, ms)」と報告本文。全件失敗のときだけ `tool_error`
 
 ## yt-dlp Tool
 
