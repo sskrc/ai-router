@@ -76,6 +76,14 @@
 - CSS の規約に合わせて: 新しい `:hover` クラス 5 つを `button:not(:where(...))` の除外リストへ、寸法はトークン、
   `!important` なし。ついでに前のコミットで壊れていた `.config-endpoint-model-row` (定義なし) と `.config-grid-2col` (孤児) を直した。
 
+### 同日の手戻り
+
+- 会話が空のときの案内オーバーレイ (`position: absolute; inset: 0`) が入力欄まで覆い、クリックが吸われて
+  フォーカスできなくなっていた。旧入力欄は送信ボタンの絶対配置のために positioned で、偶然オーバーレイの上に
+  描かれていた。オーバーレイを `pointer-events: none` にし、`.chat-composer` を `position: relative` にした。
+  CDP の実クリック (`Input.dispatchMouseEvent`) で `elementFromPoint` が textarea になり、入力が入ることを確認。
+  **教訓: `.click()` は覆いを素通りするので、クリックできるかの検証は実ポインタで行う。**
+
 ## 検証
 
 | 何を | 結果 |
