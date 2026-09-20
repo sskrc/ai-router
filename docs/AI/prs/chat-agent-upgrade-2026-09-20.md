@@ -57,7 +57,10 @@
 ### 段 4 — フロント (`AIChat.tsx` ほか)
 
 - 入力欄: `.chat-composer-shell` (角丸の枕、`:focus-within` でリング、`.is-full` で警告色の枠) に textarea と 1 行のバー
-  (`+` 添付 / 権限チップ / スペーサ / モデルチップ `<select>` + ▾ / 丸い送信 ↑ (生成中は ■))。ヘッダの `<select>` は撤去。
+  (`+` 添付 / 権限チップ / スペーサ / モデルチップ ▾ / 丸い送信 ↑ (生成中は ■))。ヘッダの `<select>` は撤去。
+  モデルチップは自前のリストボックスで**上に開く** (ネイティブ `<select>` は見た目を変えられず、画面下端では開く向きも選べない。
+  ユーザー指摘で同日差し替え)。行は `.file-context-menu-item` + 2 行 (表示名 / provider · model · group)、板は
+  `--panel-strong` + `--shadow-lg`、選択行に ✓。↑↓ / Home / End / Escape、外側クリックで閉じる。
   プレースホルダは「何でもどうぞ」。バーは `nowrap` でモデルチップだけが縮む (電話幅でも送信が右端に残る)。
 - 権限チップ: `localStorage['aiChat.permissionMode']`。管理者が無効なら `aria-disabled` で薄くし、押すと理由を出す。
   切り替え時の注意書きは出さない (ユーザー指示、2026-09-20)。リクエストに `permission_mode` と `auto_approve_kinds` を載せる。
