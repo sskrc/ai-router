@@ -21,6 +21,34 @@ from ai_worker_common import (
 )
 
 
+def _normalized_bbox(
+    x1: float, y1: float, x2: float, y2: float, size: tuple[int, int]
+) -> Optional[dict]:
+    """Turn a detector box in image pixels into 0〜1 fractions of that image.
+
+    The detector never sees the original file: the backend ships a JPEG capped
+    at its own analysis edge, `_prepare_face_image` can shrink it again, and a
+    video frame arrives already scaled. The avatar, though, is cut from the
+    full-size original. Pixels do not survive that change of scale — the
+    fraction does (face-crop-scale-2026-09-21.md).
+    """
+    width, height = size
+    if width <= 0 or height <= 0:
+        return None
+    left = min(max(x1, 0.0), float(width))
+    top = min(max(y1, 0.0), float(height))
+    right = min(max(x2, 0.0), float(width))
+    bottom = min(max(y2, 0.0), float(height))
+    if right <= left or bottom <= top:
+        return None
+    return {
+        "bbox_x": left / width,
+        "bbox_y": top / height,
+        "bbox_w": (right - left) / width,
+        "bbox_h": (bottom - top) / height,
+    }
+
+
 def _normalize_device(device: str) -> str:
     return str(device or "").strip().lower()
 
@@ -736,6 +764,9 @@ class FaceVisionRuntime:
                 if bbox is None or len(bbox) < 4:
                     continue
                 x1, y1, x2, y2 = [float(v) for v in bbox[:4]]
+                box = _normalized_bbox(x1, y1, x2, y2, image.size)
+                if box is None:
+                    continue
                 embedding = getattr(face, "normed_embedding", None)
                 if embedding is None:
                     embedding = getattr(face, "embedding", None)
@@ -747,10 +778,7 @@ class FaceVisionRuntime:
                     {
                         "frame_ms": frame_ms,
                         "detector_face_id": f"insightface:{frame_ms or 0}:{index}",
-                        "bbox_x": x1,
-                        "bbox_y": y1,
-                        "bbox_w": max(0.0, x2 - x1),
-                        "bbox_h": max(0.0, y2 - y1),
+                        **box,
                         "confidence": float(getattr(face, "det_score", 0.0) or 0.0),
                         "embedding_model": "insightface/buffalo_l",
                         "embedding": embedding,
@@ -767,20 +795,24 @@ class FaceVisionRuntime:
             cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
             cascade = cv2.CascadeClassifier(cascade_path)
             boxes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(32, 32))
-            return [
-                {
-                    "frame_ms": frame_ms,
-                    "detector_face_id": f"opencv-haar:{frame_ms or 0}:{index}",
-                    "bbox_x": float(x),
-                    "bbox_y": float(y),
-                    "bbox_w": float(w),
-                    "bbox_h": float(h),
-                    "confidence": None,
-                    "embedding_model": None,
-                    "embedding": None,
-                }
-                for index, (x, y, w, h) in enumerate(boxes)
-            ]
+            results = []
+            for index, (x, y, w, h) in enumerate(boxes):
+                box = _normalized_bbox(
+                    float(x), float(y), float(x + w), float(y + h), image.size
+                )
+                if box is None:
+                    continue
+                results.append(
+                    {
+                        "frame_ms": frame_ms,
+                        "detector_face_id": f"opencv-haar:{frame_ms or 0}:{index}",
+                        **box,
+                        "confidence": None,
+                        "embedding_model": None,
+                        "embedding": None,
+                    }
+                )
+            return results
         except Exception as e:
             log_info(f"OpenCV face fallback failed: {e}")
             return []
