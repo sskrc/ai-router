@@ -40,7 +40,7 @@ URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=
 | Office 文書 | `soffice` (LibreOffice) で変換して抽出 |
 | 音声 | **whisper.cpp** (`whisper-cli`、モデル `ggml-large-v3-turbo`) で文字起こし (16 kHz にリサンプル) |
 | 動画 | whisper.cpp による文字起こし + 一定間隔のフレームをOllamaビジョンモデルでキャプション化 |
-| 画像 | Ollama のビジョンモデル (既定 `llava:7b`) によるキャプション + **ai-worker の OCR** |
+| 画像 | 「RAG index に使う」を付けたビジョンモデル (既定はチャットと同じ `gemma4:e4b` の行) によるキャプション + **ai-worker の OCR** |
 
 動画の**内容検索はフレームごとの画像ベクトル**が担います (キーフレームを全部埋め込み、近い連番は cosine 0.90 で間引いて `photo_clip_v1` へ 1 フレーム 1 点。検索は `group_by=ino` で 1 動画 1 件に畳み、当たったフレームの時刻を返します)。
 
