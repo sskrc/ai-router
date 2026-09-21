@@ -252,6 +252,22 @@ def _extract_text_from_layout(layout: Any) -> str:
     return "\n\n".join(blocks).strip()
 
 
+def _disable_recognizer_dataloader_workers(analyzer: Any) -> None:
+    """Crop and resize the text boxes inline instead of in worker processes.
+
+    Yomitoku rebuilds a DataLoader on every ``__call__``, and Python 3.14 starts
+    multiprocessing children with forkserver, so each of the four default workers
+    re-imports torch from scratch. That costs ~5s per image -- even for a photo
+    with no text at all, where the workers spin up only to find an empty dataset.
+    The crops themselves take 0.10s for a 42-line page, so there is nothing here
+    worth parallelizing (yomitoku-ocr-slow-2026-09-21.md).
+    """
+    try:
+        analyzer.ocr.recognizer._cfg.data.num_workers = 0
+    except AttributeError as error:
+        log_info(f"Yomitoku recognizer dataloader workers left at their default: {error}")
+
+
 class YomitokuOcrProvider:
     provider_id = "yomitoku"
 
@@ -272,6 +288,7 @@ class YomitokuOcrProvider:
         # Yomitoku 0.4.x requires an explicit config mapping even when
         # all default detector settings are desired.
         self.analyzer = DocumentAnalyzer(configs={}, visualize=False, device=device)
+        _disable_recognizer_dataloader_workers(self.analyzer)
         self.device = device
 
     def _load(self) -> None:
