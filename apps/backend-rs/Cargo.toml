@@ -75,3 +75,7 @@ yrs = "0.24"
 # (efficiency-fixes-2026-09-19.md 段 7).
 lto = "thin"
 strip = "debuginfo"
+
+[dev-dependencies]
+# `ServiceExt::oneshot` for driving a Router through its middleware in tests.
+tower = { version = "0.5", features = ["util"] }
