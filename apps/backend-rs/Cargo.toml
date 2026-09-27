@@ -58,7 +58,7 @@ jsonwebtoken = { version = "10.3.0", features = ["rust_crypto"] }
 url = "2.5.8"
 # rustls like reqwest, instead of the default native-tls → openssl (the only
 # reason build hosts needed libssl-dev + pkg-config).
-ldap3 = { version = "0.11.5", default-features = false, features = ["sync", "tls-rustls"] }
+ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
 axum-extra = { version = "0.9.3", features = ["cookie", "cookie-private"] }
 mime_guess = "2.0.5"
 rand = "0.8"
