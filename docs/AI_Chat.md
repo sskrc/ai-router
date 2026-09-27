@@ -115,7 +115,17 @@ Tool 実行結果は概ね次の形で LLM に戻されます。
 }
 ```
 
-同じ Tool と同じ引数で複数回失敗した場合、同一引数での再実行は止めます。LLM は `error`、`retryable`、`hint` を見て、検索語・URL・path・Tool を変えて再試行します。
+同じ Tool と同じ引数で 2 回失敗した場合、3 回目からは実行せず、前回のエラーを添えて「これ以上同じ引数では実行しません」を返します。LLM は `error`、`retryable`、`hint` を見て、検索語・URL・path・Tool を変えて再試行します。
+
+- 「同じ引数」は書き込む中身を除いて比べます (`write_file` の `content`、`edit_file_replace` の `replace`、`edit_file_lines` の `replacement`)。中身だけ書き直した再試行は、場所が同じなら同じ失敗になるためです。
+- 確認なしで操作が実行されたとき (フルアクセス・常に許可) は数え直します。フォルダを作った後など、前に失敗した呼び出しが通るようになっていることがあるためです。
+
+モデルが Tool を呼ばずに最終回答を返したとき、次のどちらかがあれば**1 ターンに 1 回だけ**回答を差し戻し、続けるか、できなかったことをそのまま答えるよう求めます (`ai_chat/loop_guard.rs`)。
+
+- 失敗したまま、後で成功していないファイル操作 (`write_file` / 編集 / `move_file` / `delete_file` / `create_directory`)。同じ path か、その中のファイルへの同じ種類の操作が成功すれば解消したとみなします (`write_file` 同士・編集系は互いに代わりになる)
+- `todo_write` の作業リストに `pending` / `in_progress` の項目が残っている
+
+2 回目の回答はそのまま受け取ります。最大ステップの最後の 1 手では差し戻しません。
 
 ## Tool 一覧
 
@@ -434,16 +444,31 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 | 引数 | 必須 | 説明 |
 | --- | --- | --- |
-| `target` | 条件付き | 作成/上書き先のストレージ抽象化 path |
-| `filename` | 条件付き | `target` を省略する場合のファイル名 |
+| `target` | Yes | 作成/上書きするファイルの、ファイル名まで含めた完全な path (`/サイト/index.html`) |
 | `content` | Yes | 書き込むテキスト全文 |
 | `overwrite` | No | 既存ファイルの上書きを許可する。既定値 `false`(明示した場合のみ全文上書き可) |
+
+スキーマに載せている場所の引数は `target` だけです。モデルが `target` と `filename` を並べて送ってきたときは、`target` をフォルダ、`filename` をその中のファイル名として読みます (以前は `filename` を捨てて「target is a directory」で失敗していた)。
+
+| 送られた引数 | 書き込み先 |
+| --- | --- |
+| `target=/サイト/index.html` | `/サイト/index.html` |
+| `target=/サイト`, `filename=index.html` | `/サイト/index.html` |
+| `target=/サイト/index.html`, `filename=index.html` (名前の重複) | `/サイト/index.html` |
+| `target=/サイト`, `filename=/サイト/index.html` | `/サイト/index.html` |
+| `filename=/サイト/index.html` だけ | `/サイト/index.html` |
+| `filename=index.html` だけ | **拒否**。保存先が分からないので完全な path を求める (以前はルートの `/index.html` と読んでいた) |
+| `target=/サイト` だけ (既存のフォルダ) | **拒否**。`/サイト/index.html` のようにファイル名まで含めるよう返す |
+| `target` と `filename` が別の場所 (`/a` と `/b/c.txt`)、`filename` にフォルダを含む (`css/site.css`) | **拒否** |
+
+書き込み先は確認待ちを作るときに決め、承認カードの `arguments.target` に書き戻します (`filename` は残さない)。承認後も同じ関数 (`write_file_destination`) を通るので、カードの path と実際に書かれる path は一致します。
 
 制限:
 
 - テキストのみ
 - `content` 上限は `AI_EDIT_TOOL_MAX_WRITE_BYTES`、既定値 `2MB`
 - 新規作成のときは保存先フォルダを提案の時点で確かめる。無ければ「先に `create_directory` で作成してください」で失敗する (承認してから失敗するカードは出さない)
+- 既存ファイルを `overwrite=true` で指したのに読んでいないときは、「既にあるファイルです」と「新しいファイルを作るつもりなら、まだ無い path を」を添えて失敗する
 
 ### `move_file`
 
@@ -455,7 +480,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | --- | --- | --- |
 | `target` | Yes | 移動元のストレージ抽象化 path |
 | `destination` | 条件付き | 移動先ディレクトリ、または存在しない移動先パス (移動と同時に名前を変える) |
-| `new_name` | No | リネーム後の名前。移動なしリネームにも使える |
+| `new_name` | No | リネーム後の名前 (フォルダは含めない)。移動なしリネームにも使える |
 
 `destination` の読み方:
 
