@@ -1,7 +1,7 @@
 # チャットのコード実行 (run_code) を入れた (2026-09-24)
 
-方針: [plan/open/chat-code-execution-2026-09-24.md](../plan/open/chat-code-execution-2026-09-24.md)。
-調査: [research/open/chat-code-execution-2026-09-23.md](../research/open/chat-code-execution-2026-09-23.md)。
+方針: [plan/done/chat-code-execution-2026-09-24.md](../plan/done/chat-code-execution-2026-09-24.md)。
+調査: [research/done/chat-code-execution-2026-09-23.md](../research/done/chat-code-execution-2026-09-23.md)。
 3 案のうち **B (サーバー側コンテナ)**。ユーザー指示「書き込みには何らかの制限が必要である」。
 
 ## 入ったもの

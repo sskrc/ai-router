@@ -1,6 +1,6 @@
 # チャットのコード実行 (案 B: サーバー側コンテナ) — 実装方針 (2026-09-24)
 
-調査: [research/open/chat-code-execution-2026-09-23.md](../../research/open/chat-code-execution-2026-09-23.md)。
+調査: [research/done/chat-code-execution-2026-09-23.md](../../research/done/chat-code-execution-2026-09-23.md)。
 3 案のうち **B (サーバー側コンテナ)** を採る。ユーザー指示:
 **「書き込みには何らかの制限が必要である」**。
 

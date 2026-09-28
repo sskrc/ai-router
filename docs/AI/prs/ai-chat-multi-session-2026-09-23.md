@@ -1,7 +1,7 @@
 # AI チャットを複数会話にし、正をサーバーへ移した (2026-09-23)
 
-調査: [research/open/ai-chat-session-storage-2026-09-23.md](../research/open/ai-chat-session-storage-2026-09-23.md)
-方針: [plan/open/ai-chat-multi-session-2026-09-23.md](../plan/open/ai-chat-multi-session-2026-09-23.md) の段 1〜4。
+調査: [research/done/ai-chat-session-storage-2026-09-23.md](../research/done/ai-chat-session-storage-2026-09-23.md)
+方針: [plan/done/ai-chat-multi-session-2026-09-23.md](../plan/done/ai-chat-multi-session-2026-09-23.md) の段 1〜4。
 段 5 (任意) は未着手なので plan は `open/` に置いたまま。
 
 ## 変えたこと
