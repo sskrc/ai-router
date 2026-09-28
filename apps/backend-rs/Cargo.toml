@@ -50,7 +50,12 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 # to build), OpenEXR and rayon, none of which are used
 # (efficiency-fixes-2026-09-19.md 段 7).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds", "gif", "bmp", "pnm", "qoi", "ff"] }
-zip = "8.0.0"
+# Every default except `aes-crypto`: nothing here decrypts (no `*_decrypt`
+# call), and an encrypted entry is refused the same way without it. It was
+# the only thing on RustCrypto's next generation (sha1 0.11 / hmac 0.13 /
+# digest 0.11 / pbkdf2 0.13 / aes 0.9), which the rest of the tree does not
+# use, so each of those was compiled twice (remaining.md W-23).
+zip = { version = "8.0.0", default-features = false, features = ["bzip2", "deflate64", "deflate", "lzma", "ppmd", "time", "zstd", "xz"] }
 tar = "0.4"
 flate2 = "1.0"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
