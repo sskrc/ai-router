@@ -268,6 +268,142 @@ def _disable_recognizer_dataloader_workers(analyzer: Any) -> None:
         log_info(f"Yomitoku recognizer dataloader workers left at their default: {error}")
 
 
+# yomitoku.data.functions.standardization_image's defaults. The unit test
+# checks the result against Yomitoku's own preprocess bit for bit, so a change
+# upstream shows up there rather than as quietly different boxes.
+_DETECTOR_MEAN = (0.485, 0.456, 0.406)
+_DETECTOR_STD = (0.229, 0.224, 0.225)
+
+
+def _device_detector_preprocess(detector: Any) -> Any:
+    """Build a drop-in for ``TextDetector.preprocess`` that normalizes on ``detector.device``.
+
+    Yomitoku normalizes the resized page in numpy with float64 constants, so
+    each image allocates two float64 temporaries of ~45 MB. That is above
+    glibc's largest mmap threshold (32 MB), so every temporary is a fresh mmap
+    and ~11,000 page faults, paid again on the next image. On dev that was two
+    thirds of the detector's time over 376 photos (132 s of 190 s; 0.11 s at
+    the median, 1.1 s at p90, 2.8 s at worst, depending on how short of memory
+    the host is), while the DBNet forward is a steady 0.15 s and the box
+    post-processing a few ms however many candidates there are
+    (yomitoku-ocr-slow-remaining-2026-09-28.md).
+
+    The arithmetic is the same (float32 divide by 255, then float64 mean/std,
+    then round to float32) and the tensor comes out bit-identical. 255 is a
+    device tensor on purpose: torch turns division by a CPU scalar into
+    multiplication by its reciprocal on CUDA, which is 1 ulp off numpy.
+    """
+    import numpy as np
+    import torch
+    from yomitoku.data.functions import resize_shortest_edge
+
+    shortest_size = detector._cfg.data.shortest_size
+    limit_size = detector._cfg.data.limit_size
+    device = detector.device
+    mean = torch.tensor(_DETECTOR_MEAN, dtype=torch.float64, device=device)
+    std = torch.tensor(_DETECTOR_STD, dtype=torch.float64, device=device)
+    divisor = torch.tensor(255.0, dtype=torch.float32, device=device)
+
+    def preprocess(img: Any) -> Any:
+        # Same steps as TextDetector.preprocess: BGR -> RGB float32, resize in
+        # float32, then standardization_image flips the channels back.
+        resized = resize_shortest_edge(img[:, :, ::-1].astype(np.float32), shortest_size, limit_size)
+        tensor = torch.from_numpy(resized).to(device).flip(-1) / divisor
+        tensor = ((tensor.double() - mean) / std).float()
+        return tensor.permute(2, 0, 1).unsqueeze(0).contiguous()
+
+    return preprocess
+
+
+def _normalize_detector_input_on_gpu(analyzer: Any) -> None:
+    """Swap the text detector's numpy normalization for the GPU one above.
+
+    Only on CUDA: on the CPU fallback torch would allocate the same float64
+    temporaries numpy does. Anything missing (a renamed attribute, a moved
+    helper) leaves Yomitoku's own preprocess in place, which is slower but
+    gives the same boxes; so does a failure while running the replacement.
+    """
+    try:
+        detector = analyzer.ocr.detector
+        if getattr(detector.device, "type", str(detector.device)) != "cuda":
+            return
+        original = detector.preprocess
+        replacement = _device_detector_preprocess(detector)
+    except (AttributeError, ImportError) as error:
+        log_info(f"Yomitoku text detector keeps its numpy preprocessing: {error}")
+        return
+
+    def preprocess(img: Any) -> Any:
+        try:
+            return replacement(img)
+        except Exception as error:
+            log_info(f"Yomitoku GPU preprocessing failed, using the numpy path: {error}")
+            return original(img)
+
+    detector.preprocess = preprocess
+
+
+def _cuda_has_fast_fp16(device: Any) -> bool:
+    """Volta (7.x) and newer. Consumer Pascal runs fp16 at 1/64 of fp32, so
+    autocast there would make the recognizer slower, not faster (same rule as
+    face_worker.cuda_supports_fp16)."""
+    try:
+        import torch
+
+        major, _minor = torch.cuda.get_device_capability(device)
+    except Exception:
+        return False
+    return int(major) >= 7
+
+
+def _run_recognizer_in_fp16(analyzer: Any) -> None:
+    """Run the PARSeq forward under fp16 autocast on GPUs with fast fp16.
+
+    The recognizer is the larger half of the OCR time on pages with text: on
+    48 text-bearing images on dev its forward went from 34.4 s to 19.4 s, and a
+    whole analyzer call from 50.9 s to 35.8 s over 67 images. Of 1,764 boxes,
+    16 read differently, and all 16 were ones the fp32 model was already unsure
+    of (confidence <= 0.40, median 0.002); on five synthetic Japanese pages the
+    text scored the same against the ground truth
+    (yomitoku-ocr-slow-remaining-2026-09-28.md).
+
+    This wraps ``model.forward`` rather than the ``analyzer(img)`` call because
+    autocast is thread-local, and DocumentAnalyzer runs the OCR in a thread
+    pool: an autocast around ``analyzer(img)`` never reaches the recognizer.
+    The logits go back to float32 so the softmax and the per-box confidence
+    (a product of up to 101 probabilities, which underflows in fp16) stay as
+    they were. If fp16 ever fails on a GPU, that call and every later one runs
+    in fp32.
+    """
+    try:
+        recognizer = analyzer.ocr.recognizer
+        model = recognizer.model
+        device = recognizer.device
+        forward = model.forward
+    except AttributeError as error:
+        log_info(f"Yomitoku recognizer keeps fp32: {error}")
+        return
+    if getattr(device, "type", str(device)) != "cuda" or not _cuda_has_fast_fp16(device):
+        return
+    import torch
+
+    fp16_failed = False
+
+    def fp16_forward(*args: Any, **kwargs: Any) -> Any:
+        nonlocal fp16_failed
+        if not fp16_failed:
+            try:
+                with torch.autocast("cuda", dtype=torch.float16):
+                    logits = forward(*args, **kwargs)
+                return logits.float()
+            except Exception as error:
+                fp16_failed = True
+                log_info(f"Yomitoku recognizer fp16 failed, falling back to fp32: {error}")
+        return forward(*args, **kwargs)
+
+    model.forward = fp16_forward
+
+
 class YomitokuOcrProvider:
     provider_id = "yomitoku"
 
@@ -289,6 +425,8 @@ class YomitokuOcrProvider:
         # all default detector settings are desired.
         self.analyzer = DocumentAnalyzer(configs={}, visualize=False, device=device)
         _disable_recognizer_dataloader_workers(self.analyzer)
+        _normalize_detector_input_on_gpu(self.analyzer)
+        _run_recognizer_in_fp16(self.analyzer)
         self.device = device
 
     def _load(self) -> None:
