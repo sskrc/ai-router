@@ -1,7 +1,7 @@
 # 送信欄にコンテキスト使用量の円グラフを出した (2026-09-22)
 
 方針: `plan/done/chat-context-gauge-2026-09-22.md`
-残作業: `research/open/chat-context-window-display-2026-09-22.md` (ホスト型 API の分母)
+残作業: `research/done/chat-context-window-display-2026-09-22.md` (ホスト型 API の分母)
 
 チャットの送信欄 (`.chat-composer-bar`) の、モデルチップの手前に小さなドーナツを置いた。
 中心に穴のあるリングが使用率ぶんだけ埋まり、右に `18%`。マウスを乗せると
