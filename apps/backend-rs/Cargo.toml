@@ -3,6 +3,18 @@ name = "fs"
 version = "0.1.0"
 edition = "2021"
 
+# CI runs clippy with -D warnings (remaining.md W-21); these two are off on
+# purpose rather than silenced one by one.
+[lints.clippy]
+# 41 functions: 7 are fuser `Filesystem` methods whose signatures the trait
+# fixes, the rest thread state pieces through handlers and workers. A struct
+# made only to get under 7 would not make those calls clearer.
+too_many_arguments = "allow"
+# The Err is an axum `Response` that the handler returns straight away
+# (`Result<_, Response>` guards such as `ensure_internal_request`). Boxing it
+# would touch every caller to save a copy on the error path.
+result_large_err = "allow"
+
 [dependencies]
 fuser = { version = "0.14", default-features = false }
 libc = "0.2"
