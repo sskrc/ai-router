@@ -115,5 +115,65 @@ class EmbeddingGateTests(unittest.TestCase):
         self.assertEqual(runtime.embedding_device, "disabled")
 
 
+class EmbeddingFp32RetryTests(unittest.TestCase):
+    """PA-169: the fp32 retry after an fp16 inference failure really loads an
+    fp32 model, and later loads stay fp32."""
+
+    def _fakes(self):
+        fake_torch = ModuleType("torch")
+        fake_torch.float16 = "fp16"
+        fake_torch.float32 = "fp32"
+        loaded = []
+
+        class FakeModel:
+            def __init__(self, dtype):
+                self.dtype = dtype
+
+            def to(self, device):
+                return self
+
+            def eval(self):
+                return self
+
+        class AutoModel:
+            @staticmethod
+            def from_pretrained(model_id, torch_dtype=None, trust_remote_code=False):
+                loaded.append(torch_dtype)
+                return FakeModel(torch_dtype)
+
+        class AutoProcessor:
+            @staticmethod
+            def from_pretrained(model_id, trust_remote_code=False):
+                return object()
+
+        fake_transformers = ModuleType("transformers")
+        fake_transformers.AutoModel = AutoModel
+        fake_transformers.AutoProcessor = AutoProcessor
+        return fake_torch, fake_transformers, loaded
+
+    def test_the_fp32_retry_replaces_the_fp16_model_and_is_remembered(self):
+        fake_torch, fake_transformers, loaded = self._fakes()
+        runtime = FaceVisionRuntime()
+        with patch.dict(sys.modules, {"torch": fake_torch, "transformers": fake_transformers}), patch.object(
+            face_worker, "resolve_photo_device", return_value="cuda:0"
+        ), patch.object(face_worker, "cuda_supports_fp16", return_value=True), patch.object(
+            face_worker, "bool_config", lambda key, default=False: default
+        ):
+            runtime._load_embedding_model()
+            self.assertEqual(runtime.embedding_dtype, "fp16")
+            # The retry: same settings, but it must not keep the fp16 model.
+            runtime._load_embedding_model(force_fp32=True)
+            self.assertEqual(runtime.embedding_dtype, "fp32")
+            self.assertEqual(loaded, ["fp16", "fp32"])
+            # Already fp32: no third load.
+            runtime._load_embedding_model(force_fp32=True)
+            self.assertEqual(loaded, ["fp16", "fp32"])
+            # After an idle unload, the next ordinary load goes straight to fp32.
+            runtime.embedding_model = None
+            runtime._load_embedding_model()
+            self.assertEqual(loaded, ["fp16", "fp32", "fp32"])
+            self.assertEqual(runtime.embedding_dtype, "fp32")
+
+
 if __name__ == "__main__":
     unittest.main()

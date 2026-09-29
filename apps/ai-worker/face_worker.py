@@ -340,6 +340,12 @@ class FaceVisionRuntime:
         self.embedding_model_id = ""
         self.embedding_loaded_once = False
         self.embedding_last_used = 0.0
+        # Set once fp16 inference has failed on this GPU: every later load
+        # (after an idle unload or a settings change) goes straight to fp32
+        # instead of failing in fp16 again (PA-169).
+        self.embedding_force_fp32 = False
+        # Whether the resident model was loaded under that rule.
+        self.embedding_loaded_fp32_forced = False
 
     def _face_signature(self) -> str:
         return provider_signature(
@@ -480,11 +486,25 @@ class FaceVisionRuntime:
             self.embedding_dtype = None
             self.embedding_device = "disabled"
             return
+        if force_fp32:
+            self.embedding_force_fp32 = True
+        force_fp32 = self.embedding_force_fp32
         signature = self._embedding_signature()
-        if self.embedding_model is not None and signature == self.embedding_signature:
+
+        def resident_is_current() -> bool:
+            # A forced fp32 load replaces a resident fp16 model even though
+            # the settings did not change: that is the whole point of the
+            # retry, and returning early here made it re-run fp16 (PA-169).
+            return (
+                self.embedding_model is not None
+                and signature == self.embedding_signature
+                and (not force_fp32 or self.embedding_loaded_fp32_forced)
+            )
+
+        if resident_is_current():
             return
         with self.lock:
-            if self.embedding_model is not None and signature == self.embedding_signature:
+            if resident_is_current():
                 return
             self.embedding_model = None
             self.embedding_processor = None
@@ -537,6 +557,7 @@ class FaceVisionRuntime:
                         self.embedding_model = model
                         self.embedding_dtype = dtype
                         self.embedding_device = device
+                        self.embedding_loaded_fp32_forced = force_fp32
                         self.embedding_loaded_once = True
                         self.embedding_last_used = time.monotonic()
                         self.embedding_signature = signature
