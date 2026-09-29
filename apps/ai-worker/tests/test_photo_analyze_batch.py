@@ -82,11 +82,30 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(
             set(payload),
-            {"image_embedding_model", "image_embedding", "perceptual_hash", "faces"},
+            {"image_embedding_model", "image_embedding", "perceptual_hash", "faces", "faces_skipped"},
         )
+        self.assertIsNone(payload["faces_skipped"])
         self.assertEqual(self.runtime.encode_image_calls, 1)
         self.assertTrue(str(payload["perceptual_hash"]).startswith("phash64:"))
         self.assertEqual(len(payload["faces"]), 1)
+
+    def test_switched_off_face_detection_says_so_instead_of_finding_nobody(self):
+        """PA-24: an empty `faces` read as "nobody here" and wiped the faces on
+        record, manual work included. Switched off, it says why instead."""
+        real_bool_config = face_worker.bool_config
+
+        def config(name, default):
+            if name == "photo_face_detection_enabled":
+                return False
+            return real_bool_config(name, default)
+
+        with patch.object(face_worker, "bool_config", config):
+            single = self.analyze({"image_b64": png_b64("red")}).json()
+            batch = self.analyze({"images": [{"image_b64": png_b64("red")}, {"image_b64": png_b64("blue")}]}).json()
+        self.assertEqual(single["faces_skipped"], face_worker.FACES_DISABLED)
+        self.assertEqual(single["faces"], [])
+        self.assertEqual([item["faces_skipped"] for item in batch["results"]], [face_worker.FACES_DISABLED] * 2)
+        self.assertEqual(self.runtime.detect_calls, [])
 
     def test_batch_runs_one_clip_pass_and_answers_in_input_order(self):
         response = self.analyze(

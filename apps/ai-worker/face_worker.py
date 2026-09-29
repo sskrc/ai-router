@@ -960,6 +960,24 @@ def load_face_image_bytes(data: bytes) -> Image.Image:
     return _prepare_face_image(Image.open(BytesIO(data)))
 
 
+FACES_DISABLED = "face detection is disabled"
+
+
+def _detect_or_skip(image: Image.Image, frame_ms: Optional[int], include_faces: bool) -> tuple[list, Optional[str]]:
+    """The faces, or why none were looked for.
+
+    With face detection switched off, ``detect_faces`` returns an empty list
+    that reads as "looked, found nobody"; the backend then replaced the
+    faces on record (and the manual work on them) with nothing (PA-24).
+    The reason travels as ``faces_skipped`` instead.
+    """
+    if not include_faces:
+        return [], None
+    if not bool_config("photo_face_detection_enabled", True):
+        return [], FACES_DISABLED
+    return face_runtime.detect_faces(image, frame_ms=frame_ms), None
+
+
 def analyze_face_image(
     image: Image.Image,
     *,
@@ -974,12 +992,13 @@ def analyze_face_image(
         image_embedding_model, image_embedding = face_runtime.encode_image(image)
 
     perceptual_hash = image_perceptual_hash(image) if include_perceptual_hash else None
-    faces = face_runtime.detect_faces(image, frame_ms=frame_ms) if include_faces else []
+    faces, faces_skipped = _detect_or_skip(image, frame_ms, include_faces)
     return {
         "image_embedding_model": image_embedding_model,
         "image_embedding": image_embedding,
         "perceptual_hash": perceptual_hash,
         "faces": faces,
+        "faces_skipped": faces_skipped,
     }
 
 
@@ -1063,7 +1082,7 @@ def analyze_face_images_bytes(
         frame_ms = items[index][1]
         try:
             perceptual_hash = image_perceptual_hash(image) if include_perceptual_hash else None
-            faces = face_runtime.detect_faces(image, frame_ms=frame_ms) if include_faces else []
+            faces, faces_skipped = _detect_or_skip(image, frame_ms, include_faces)
         except Exception as error:
             results[index] = {"error": str(error)}
             continue
@@ -1072,6 +1091,7 @@ def analyze_face_images_bytes(
             "image_embedding": vectors[offset],
             "perceptual_hash": perceptual_hash,
             "faces": faces,
+            "faces_skipped": faces_skipped,
         }
 
     return [result if result is not None else {"error": "no analysis result"} for result in results]
