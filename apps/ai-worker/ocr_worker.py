@@ -488,7 +488,13 @@ class YomitokuOcrProvider:
                 provider=self.provider_id,
             )
         except Exception as e:
-            return OcrResult(provider=self.provider_id, warnings=[str(e)])
+            # A failure (CUDA OOM, a model that will not load) is not "this
+            # image has no text": answered as an empty 200 under this
+            # provider, it replaced the OCR the backend had with nothing.
+            # It goes up to the endpoint, which answers 500, so the backend
+            # keeps what it has and retries (PA-170).
+            log_info(f"Yomitoku OCR failed for {image_path}: {e}")
+            raise
 
     def unload(self) -> None:
         with self.lock:

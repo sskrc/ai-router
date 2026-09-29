@@ -167,3 +167,50 @@ class RecognizerFp16Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OcrFailureTests(unittest.TestCase):
+    """PA-170: a failed OCR is an error, not an image without text."""
+
+    def _provider(self):
+        provider = ocr_worker.YomitokuOcrProvider.__new__(ocr_worker.YomitokuOcrProvider)
+        provider.provider_id = "yomitoku"
+        provider.lock = __import__("threading").Lock()
+        provider.loaded = True
+        provider.last_used = 0.0
+        return provider
+
+    def test_an_analyzer_failure_is_raised_not_returned_as_empty_text(self):
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("cv2 is not installed")
+        import tempfile
+
+        provider = self._provider()
+
+        def broken(_img):
+            raise RuntimeError("CUDA out of memory")
+
+        provider.analyzer = broken
+        with tempfile.NamedTemporaryFile(suffix=".png") as image:
+            __import__("PIL.Image", fromlist=["Image"]).new("RGB", (8, 8), "white").save(image.name)
+            with patch.object(ocr_worker, "log_info"):
+                with self.assertRaises(RuntimeError):
+                    provider.analyze(image.name)
+
+    def test_an_image_that_cannot_be_decoded_is_still_a_warning(self):
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("cv2 is not installed")
+        import tempfile
+
+        provider = self._provider()
+        provider.analyzer = lambda _img: self.fail("the analyzer must not run")
+        with tempfile.NamedTemporaryFile(suffix=".png") as image:
+            image.write(b"not an image")
+            image.flush()
+            result = provider.analyze(image.name)
+        self.assertEqual(result.text, "")
+        self.assertIn("cv2 failed to load image", result.warnings)
