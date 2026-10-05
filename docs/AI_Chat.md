@@ -22,19 +22,18 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 現在の AI worker は、単発のプラン実行ではなく反復型の Tool ループで動作します。
 Ollama と OpenAI 互換 API (エンドポイント表の LLM 行。リクエストの `model_id` か `chat_default` の行を `ai_chat/provider.rs` が選び、ワイヤ形式は `common/openai_compat.rs`) のどちらでも、Tool は API の `tools` パラメータとして渡され、モデルの `tool_calls` を実行します。OpenAI 互換では送信時にメッセージを写像します (user / tool の `images` → `image_url` part、tool 結果の画像は直後の user メッセージに、ツール引数はオブジェクト → JSON 文字列)。
-非対応 provider では従来の JSON プロンプト方式へフォールバックします。
-挨拶や雑談など Tool が明らかに不要な入力では、Tool を渡さず通常応答します。
+Tool は毎回渡し、呼ぶかどうかはモデルが決めます (JSON プロンプト方式へのフォールバックは無い)。
 
-1. LLM が native `tool_calls`、または JSON で `content` と `tool_calls` を返す
-2. AI worker が `tool_calls` の先頭 1 件だけを実行する
+1. LLM が本文 (`content`) と native の `tool_calls` を返す
+2. AI worker が `tool_calls` を先頭から順に実行する
 3. Tool の実行結果を LLM に返す
 4. 実行結果に `pending_operation` が含まれる場合、権限モードが `ask` (既定) ならその時点で Tool ループを止めてユーザーの承認待ちにする。`full` (入力欄の「フルアクセス」) か、その種別を「常に許可」済みなら、その場で実行して結果を Tool 結果として返し、ループを続ける (後述「承認の 2 段」)
 5. LLM が次の Tool 呼び出し、または最終回答を返す
 6. `tool_calls` が空になるまで繰り返す
 
-`tool_calls` は配列形式ですが、1 回の LLM 応答につき実行される Tool は最大 1 件です。複数の操作が必要な場合は、Tool 結果を受け取った次の LLM 応答で次の 1 件を返します。
+`tool_calls` は配列形式で、1 回の LLM 応答に含まれる呼び出しは先頭から順にすべて実行します。途中の呼び出しが確認待ち (`ask` モードの `pending_operation`) になったときは、そこでターンを止め、同じ応答の残りの呼び出しは実行しません。
 
-LLM の応答形式:
+LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 
 ```json
 {
@@ -53,12 +52,12 @@ LLM の応答形式:
 
 上限:
 
-- 最大ステップ数: `AI_AGENT_MAX_STEPS`、既定値 `40`
-- 1ステップあたりの Tool 呼び出し数: 最大 `1`
-- 生ログの最大文字数: `AI_AGENT_RAW_TEXT_CHARS`、既定値 `24000`
-- native tool calling: `AI_AGENT_NATIVE_TOOLS=auto` が既定。`false`/`json` で無効化
-- 進捗テキストの SSE 表示: `AI_AGENT_STREAM_PROGRESS_TEXT=true` が既定
-- SSE テキスト粒度: `AI_AGENT_STREAM_TOKEN_CHARS=1` が既定。日本語はほぼ1文字ずつ、英数字は短い語単位で送信
+- 最大ステップ数: `AI_AGENT_MAX_STEPS`、既定値 `40` (`0` 以下で無制限)
+- 1 ステップあたりの Tool 呼び出し数: 上限なし (確認待ちが出たところで打ち切り)
+- LLM に返す Tool 結果の長さ: `content` は 24,000 文字、`error` / `hint` は各 4,000 文字で切り詰める (固定。設定は無い)
+- Tool は常に native tool calling (Ollama の `/api/chat` / OpenAI 互換の `chat/completions` の `tools`) で渡す。JSON 形式への切り替えの設定は無い
+- 各ステップの本文は `draft_token` として流し、そのステップが Tool を呼んだときは `assistant_text` で回答欄から外してトレースに移す (設定は無い。後述)
+- SSE の粒度は、モデルのストリームの 1 チャンクが 1 イベント (分け直さない)
 
 ## MCP Host
 
@@ -259,7 +258,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 | `start_line` | No | 1-based の開始行。指定すると範囲を**行番号付き** (`番号| 内容`) で返す。別名 `offset` |
 | `end_line` | No | 終了行 (inclusive)。`limit` (行数) でも指定できる |
 | `line_numbers` | No | 範囲指定なしでも行番号を付ける |
-| `max_chars` | No | 最大文字数。既定値 `16000`、最大 `16000`。範囲読みで超えた場合は「続きは start_line=N」と打ち切り位置を返す |
+| `max_chars` | No | 最大文字数。既定値 `16000` (LLM に返すときは上の 24,000 文字でも切る)。範囲読みで超えた場合は「続きは start_line=N」と打ち切り位置を返す |
 
 できること:
 
@@ -271,8 +270,8 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 制限:
 
-- 読み取りバイト数の既定上限は `AI_FILE_TOOL_MAX_READ_BYTES`、未指定時 `512KB`
-- 本文展開できる拡張子は `TEXT_EXTENSIONS` に依存する
+- 読み取りバイト数の上限は `AI_READ_TOOL_MAX_FILE_BYTES`、既定値 16 MiB。超えた部分は読まない
+- 本文を展開できるのは、`apps/backend-rs/src/ai_chat/util.rs` の `is_text_extension` が挙げるテキストの拡張子 (と `.log` / `.json`)
 - 同名候補が複数ある場合は曖昧さを返し、LLM に対象特定を促す
 
 ### `open_original_file`
@@ -285,7 +284,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 | --- | --- | --- |
 | `target` | Yes | `/` から始まるストレージ抽象化 path |
 | `query` | No | 確認したい観点や検索語 |
-| `max_chars` | No | 最大文字数。既定値 `16000`、最大 `16000` |
+| `max_chars` | No | 最大文字数。既定値 `16000` |
 
 できること:
 
@@ -298,7 +297,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 画像の直接添付の制御:
 
 - `AI_CHAT_DIRECT_IMAGE_INPUT=0` で無効化(常にキャプション方式になる。`video_frames` のフレームも同じ)
-- `AI_CHAT_DIRECT_IMAGE_MAX_BYTES` で直接添付する最大バイト数を指定(既定 20MB。超えた画像はキャプション方式にフォールバック)
+- `AI_CHAT_DIRECT_IMAGE_MAX_BYTES` で直接添付する最大バイト数を指定(既定 20MB。超えた画像はキャプション方式にフォールバック。64MB とこの値の大きい方を超える画像はエラーにする)
 - 直接添付した base64 画像は SSE イベントやフロントエンドには送られず、LLM への tool メッセージにだけ含まれる
 
 ### `inspect_file`
@@ -338,7 +337,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 制限:
 
 - 走査は `search_files` と同じ BFS で、`check_visible` を通った項目だけを見る
-- 対象はテキスト拡張子 (`TEXT_EXTENSIONS`) と `Dockerfile` / `Makefile` 等の拡張子なし定番、サイズは `AI_EDIT_TOOL_MAX_FILE_BYTES` (既定 2MB) まで
+- 対象はテキスト拡張子 (`is_text_extension`) と `Dockerfile` / `Makefile` 等の拡張子なし定番、サイズは `AI_EDIT_TOOL_MAX_FILE_BYTES` (既定 2MB) まで
 - 1 回の走査は `AI_GREP_TOOL_TIME_BUDGET_MS` (既定 8000) で打ち切り、「一部の結果」として返す
 - 実装は `apps/backend-rs/src/ai_chat/grep_tool.rs`
 
@@ -388,7 +387,7 @@ Tool 呼び出し時点では実行せず、`pending_operation` と差分/操作
 
 - **read 強制**: `edit_file_replace` / `edit_file_lines` / 既存ファイルへの `write_file` は、事前に `read_file`(または `open_original_file`)で対象を読んでいないと提案自体が失敗します。読んだ後に対象が変更された場合も再読込を要求します。`delete_file` もファイル対象なら事前の read を要求します(ハッシュ比較なし、ディレクトリは対象外)。`move_file` は要求しません(内容を変えず戻せる操作で、動画や画像など `read_file` できないファイルが主な対象のため)。`AI_EDIT_REQUIRE_READ=0` で無効化できます。
 - **非 UTF-8 拒否**: UTF-8 として読めないファイル(バイナリや別エンコーディング)への編集は、内容破壊を防ぐため拒否します。
-- **編集/削除前バックアップ**: 上書き・削除の直前に物理ファイルを `AI_EDIT_BACKUP_DIR`(未指定なら最初のストレージプールの `ai_backups/`)へコピーします。uuid ごとに直近 `AI_EDIT_BACKUP_KEEP`(既定 5)世代を保持し、`index.jsonl` に記録します。ディレクトリ削除時は合計 `AI_EDIT_BACKUP_MAX_TOTAL_BYTES`(既定 500MB)まで再帰的にバックアップします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
+- **編集/削除前バックアップ**: 上書き・削除の直前に物理ファイルを `AI_EDIT_BACKUP_DIR`(未指定なら最初のストレージプールの `ai_backups/`)へコピーします。uuid ごとに直近 `AI_EDIT_BACKUP_KEEP`(既定 5)世代を保持し、`index.jsonl` に記録します。1 ファイルが `AI_EDIT_BACKUP_MAX_FILE_BYTES`(既定 100MB)を超えるとバックアップしません。ディレクトリ削除時は合計 `AI_EDIT_BACKUP_MAX_TOTAL_BYTES`(既定 500MB)まで再帰的にバックアップします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
 
 ### `edit_file_replace`
 
@@ -468,7 +467,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 制限:
 
 - テキストのみ
-- `content` 上限は `AI_EDIT_TOOL_MAX_WRITE_BYTES`、既定値 `2MB`
+- `content` の大きさの上限は無い。既存のファイルを上書きするときは、その既存のファイルが `AI_EDIT_TOOL_MAX_FILE_BYTES` (既定 2MB) を超えると失敗する (差分と照合のために読むため)
 - 新規作成のときは保存先フォルダを提案の時点で確かめる。無ければ「先に `create_directory` で作成してください」で失敗する (承認してから失敗するカードは出さない)
 - 既存ファイルを `overwrite=true` で指したのに読んでいないときは、「既にあるファイルです」と「新しいファイルを作るつもりなら、まだ無い path を」を添えて失敗する
 
@@ -627,7 +626,7 @@ URL のメディア情報を取得します。
 
 できること:
 
-- 1回の Tool 呼び出しで複数 URL/検索語を処理できる
+- `urls` / `queries` に複数を渡しても、確認待ちに載るのは先頭の 1 件だけ (承認後に処理するのもその 1 件)
 - 検索語から取得する場合は `search_source` で `nicosearch` などのサイト別検索を使える
 - 音声抽出を行える
 - 形式変換または merge output format を指定できる
@@ -639,8 +638,7 @@ URL のメディア情報を取得します。
 
 - `yt-dlp` は backend が動くノードの PATH 上に必要。`async-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/rag-system/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
 - `rag-ytdlp-update.timer` が毎日 04:00 (±30 分) に `pip install -U yt-dlp` を実行して最新に保つ。手動更新は `systemctl start rag-ytdlp-update.service`
-- 情報取得タイムアウト既定値は `AI_YTDLP_INFO_TIMEOUT_SECONDS=45`
-- ダウンロードタイムアウト既定値は `AI_YTDLP_TIMEOUT_SECONDS=900`
+- 情報取得・検索・ダウンロードに時間の上限は無い (yt-dlp の終了を待つ)。ダウンロードは承認のリクエストとは別のタスクで走り、タブを閉じても止まらない
 - 最大ファイルサイズ既定値は `AI_YTDLP_MAX_FILE_MB=2048`
 - `save_to_storage=false` のような使い方は不可。保存前提
 
@@ -774,7 +772,7 @@ Whisper を動かすときは、インデックスのバッチと同じ GPU の�
 
 - 1 回で取れる枚数は `AI_CHAT_VIDEO_FRAMES_MAX` (既定 8) まで。
 - `query` は、その動画のキーフレームごとの SigLIP 2 ベクトルとクエリの cosine で場面を選ぶ。
-  - 残すのは「その動画の中央値の 2 倍以上」または「0.12 以上」の場面だけ。
+  - 残すのは、スコアが「その動画の中央値の 2 倍 (ただし 0.06 以上)」か「0.12」の低い方以上の場面だけ。
   - どの場面も届かなければ「見つからない」と返す (エラーではない)。
 - ビジョン対応のチャットモデルには、画像をそのまま tool 結果に添付する。
   - 非対応のモデル、または `AI_CHAT_DIRECT_IMAGE_INPUT=0` のときは、画像モデルで 1 枚ずつ説明文にする (最大 4 枚)。
@@ -797,7 +795,7 @@ Whisper を動かすときは、インデックスのバッチと同じ GPU の�
    - 文字起こし (6,000 字まで。それを超えたら冒頭と、続きの読み方)
 4. ターンが始まると、ファイルは同じ id のまま会話 (`ai-chat-attachments/<session>/<id>`) に移る。
    吹き出しではプレーヤーで再生できる (添付の配信は Range 対応)。
-5. 送られなかった仮置きは、24 時間後に同じユーザーの次のアップロード時に消える。
+5. 送られなかった仮置きは 24 時間を過ぎると消える (全ユーザーの分を 1 時間ごとに掃除するほか、同じユーザーの次のアップロードのときにも掃除する)。
 
 メッセージを編集しても、音声・動画の添付は入力欄に戻りません。もう一度添付してください。
 
