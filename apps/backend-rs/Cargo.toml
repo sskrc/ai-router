@@ -2,6 +2,11 @@
 name = "fs"
 version = "0.1.0"
 edition = "2021"
+# The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
+# 1.93). Cargo stops on an older toolchain with this package's name in the
+# message, async-setup.sh's install_rust checks it, and clippy flags std APIs
+# newer than this (PA-314).
+rust-version = "1.93"
 
 # CI runs clippy with -D warnings (remaining.md W-21); these two are off on
 # purpose rather than silenced one by one.
