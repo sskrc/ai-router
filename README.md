@@ -1,18 +1,22 @@
 # RAG System
 
-セルフホスト型のインテリジェント・ファイルサーバーです。
-通常のファイルサーバーとして使えることに加えて、保存したファイルを AI が自動でインデックスし、RAG 検索・AI チャット・写真管理・100 種類を超えるファイル形式のブラウザプレビューを提供します。
+自分のサーバーで動かすファイルサーバーです。
+ふつうのファイルサーバーでは、置いたファイルを名前でしか探せません。
+このシステムは、置かれたファイルの中身 (文書の本文、画像に写った文字、音声や動画の発話、写真に写っているもの) を読み取ってインデックスし、中身で検索したり、AI チャットで内容を尋ねたりできるようにします。
+読み取りに使うモデル (OCR・文字起こし・埋め込み・LLM) は、既定ではすべて同じマシンの上で動きます。
+
+ファイルそのものは Web UI・WebDAV・SMB から読み書きでき、100 種類を超える形式をブラウザの中で開けます。
 
 ## 主な機能
 
-- **ファイルサーバー** — FUSE ベースの仮想ファイルシステム。Web UI・WebDAV からアクセスでき、ミラーリング・ストレージプール管理に対応
-- **多形式プレビュー** — 画像 (RAW/PSD 含む)・動画・音声・Office/PDF・3D/CAD・DICOM・ROM (エミュレータ実行)・楽譜・UTAU/Vocaloid 歌声合成など、100 種類以上の形式をブラウザ内で表示 → [docs/frontend-preview.md](docs/frontend-preview.md)
-- **RAG 検索 / AI チャット** — 保存ファイルを自動で抽出・チャンク化・ベクトル化 (BGE-M3) して Qdrant に登録。AI チャットからツールループで検索・ファイル操作・Web 検索が可能 → [docs/ai-features.md](docs/ai-features.md) / [docs/AI_Chat.md](docs/AI_Chat.md)
-- **写真管理 (Photo Explorer)** — 顔検出・人物クラスタリング (InsightFace)、CLIP 埋め込みによる類似検索、タイムライン、カメラ・撮影地・撮影日での絞り込み
-- **AI 処理** — OCR (Yomitoku・日本語対応)、音声/動画の文字起こし (whisper.cpp)、画像キャプション、Real-ESRGAN による画像アップスケール
-- **共有・公開** — パスワード/期限付き共有リンク、書き込み可能な共有、共有フォトギャラリー、HTML の Web 公開 → [docs/sharing.md](docs/sharing.md)
-- **共同編集** — テキストは Yjs (CRDT) によるリアルタイム共同編集、Office 文書は Collabora Online (WOPI) で編集
-- **認証** — Authentik (OIDC + LDAP) によるシングルサインオン。SSSD 経由で POSIX ユーザーにマッピング
+- ファイルサーバー — FUSE の仮想ファイルシステム。Web UI・WebDAV・SMB (任意) から読み書きでき、複数のディスクをストレージプールにまとめてミラーできる
+- 多形式プレビュー — 画像 (RAW/PSD 含む)・動画・音声・Office/PDF・3D/CAD・DICOM・ROM (エミュレータ実行)・楽譜・UTAU/Vocaloid 歌声合成など、100 種類以上の形式をブラウザ内で表示 → [docs/frontend-preview.md](docs/frontend-preview.md)
+- RAG 検索と AI チャット — 保存したファイルの中身を抽出・チャンク化・ベクトル化 (BGE-M3) して Qdrant に登録。AI チャットはツールを呼びながら検索・ファイル操作・Web 検索を進める → [docs/ai-features.md](docs/ai-features.md) / [docs/AI_Chat.md](docs/AI_Chat.md)
+- 写真管理 (Photo Explorer) — 顔検出と人物ごとのまとめ (InsightFace)、言葉で写真を探す検索 (画像埋め込み・キャプション・OCR の融合)、類似・重複写真のグループ、タイムライン、カメラ・撮影地・撮影日での絞り込み
+- AI 処理 — OCR (Yomitoku・日本語対応)、音声・動画の文字起こし (whisper.cpp)、画像キャプション、Real-ESRGAN による画像の高解像度化
+- 共有・公開 — パスワード・期限付きの共有リンク、書き込みできる共有、共有フォトギャラリー、HTML の Web 公開 → [docs/sharing.md](docs/sharing.md)
+- 共同編集 — テキストは Yjs (CRDT) によるリアルタイム共同編集、Office 文書は Collabora Online (WOPI) で編集
+- 認証 — Authentik (OIDC + LDAP) によるシングルサインオン。SSSD を通して POSIX ユーザーに対応付ける
 
 ## アーキテクチャ概要
 
@@ -71,9 +75,12 @@ deploy/             サポートサービス設定 (SearXNG など)
 authentik-config/   Authentik 自動セットアップ用テンプレート
 sssd-config/        SSSD 設定テンプレート (LDAP → POSIX ユーザー)
 benchmarks/         起動時ベンチマーク用のサンプルメディア
-test/               Python 実装 vs ネイティブ実装の比較ベンチマーク
+scripts/            native-stack・web-assets の配布、設定表の検査などの補助スクリプト
+viewer/             KiCad ビューアの参考実装 (フロントエンドの KiCad パーサの移植元)
+logo/               ロゴとモバイルアプリのアイコンの原画
 docs/               ドキュメント
 async-setup.sh      一括セットアップスクリプト (LXD コンテナに全スタックを構築)
+git-update.sh       変更を確かめてからコミットし origin/main へ push する補助スクリプト
 ```
 
 ## セットアップ
@@ -104,7 +111,8 @@ GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。
 | [docs/frontend-preview.md](docs/frontend-preview.md) | フロントエンドでプレビューできるファイル形式と機能 |
 | [docs/ai-features.md](docs/ai-features.md) | RAG インデックス・OCR・文字起こし・写真 AI などの AI 機能 |
 | [docs/AI_Chat.md](docs/AI_Chat.md) | AI チャットのツールリファレンス |
-| [docs/sharing.md](docs/sharing.md) | 共有リンク・Web 公開・WebDAV・共同編集 |
+| [docs/sharing.md](docs/sharing.md) | 共有リンク・Web 公開・WebDAV・SMB・共同編集 |
+| [docs/native-stack-distribution.md](docs/native-stack-distribution.md) | git に載せない大きなバイナリ・モデル・フロントエンドのランタイムの配布 |
 | [docs/AI/](docs/AI/) | AI エージェントとの作業記録 (調査結果・修正方針・修正内容) |
 
 ## 技術スタック
@@ -113,6 +121,6 @@ GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。
 | --- | --- |
 | フロントエンド | React 19, TypeScript, Vite, Monaco Editor, Three.js, i18next (日英) |
 | バックエンド | Rust (Axum, fuser, yrs, rusqlite), SQLite |
-| AI ワーカー | Python (FastAPI), Yomitoku, InsightFace, CLIP (transformers), ONNX Runtime |
+| AI ワーカー | Python (FastAPI), Yomitoku, InsightFace, 画像埋め込み (transformers。既定は SigLIP 2), ONNX Runtime |
 | 推論 | llama.cpp (BGE-M3), whisper.cpp (large-v3-turbo), Ollama, Real-ESRGAN |
 | インフラ | LXD, Docker (Qdrant, Collabora, Authentik, SearXNG), Caddy, systemd |
