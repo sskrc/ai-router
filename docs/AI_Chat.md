@@ -176,9 +176,11 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 `image_upscale` について:
 
+- `source` は `/` から始まる path です。
 - `model_id` は `/api/fs/ai/image-upscale/capabilities` の `models` に返る ID を使います。
 - `output_path` は `/` から始まる仮想パスで、`save_to_storage=true` のときだけ有効です。
 - `parent_path` だけを指定した場合は、そのディレクトリに自動生成名の PNG として保存します。
+- 確認待ちのカードは、元のファイルを uuid で固定します (モデルには見せない)。カードを押すまでの間に名前が変わっても同じファイルを処理し、押したときに今の path をルートから辿り直して権限を確かめます。
 
 ## RAG 検索ツール
 
@@ -219,7 +221,7 @@ RAG/Qdrant のベクトル検索を行います。ファイル名で探す一般
 
 path の解決と権限の確認は、backend の中で Web の API と同じ関数が行います (後述「ツールとストレージの境界」)。
 
-UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です。モデルに渡すツール結果・`workflow_state` では非表示にし、ツールの引数としても受け付けません。path が分からないときは、`search_files` か `list_files` で path を確かめてから次のツールを呼びます。
+UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operation_id` は内部実装用です。モデルに渡すツール結果・`workflow_state`・確認なしで実行した操作の結果では、これらのキー (と、ジョブの状態確認の URL、RAG のチャンクの `source_key`) をキーの名前で落とします (`prompt.rs` の `is_internal_id_key`)。画面はツールのイベントから同じ値を受け取ります。ツールの引数としても受け付けません。例外はチャットに添付した音声・動画を指す `attachment:<id>` だけです。path が分からないときは、`search_files` か `list_files` で path を確かめてから次のツールを呼びます。
 
 検索・一覧・読み取りで触れただけのファイルは、チャットの末尾に自動では表示しません。ユーザーが次に開くべき成果物や候補は、積極的に `present_files` で明示します。
 
@@ -334,7 +336,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 できること:
 
-- 名前、種類、仮想パス、サイズを返す
+- 仮想パス、名前、種類、サイズ、更新日時、所有者とグループ (ユーザー名・グループ名。名前が引けないときだけ番号) を返す
 - 本文を読まずに対象の存在確認や変換対象確認ができる
 
 ### `grep_files`
@@ -761,7 +763,7 @@ URL のメディア情報を取得します。
 
 | 形 | 対象 |
 | --- | --- |
-| `/` から始まる path、`uuid:<id>`、素の uuid | ストレージのファイル (`check_visible` を通る) |
+| `/` から始まる path | ストレージのファイル (ほかのファイルのツールと同じく、ルートから 1 段ずつ `check_visible` を通る) |
 | `attachment:<id>` | チャットに添付した音声・動画 (添付の説明に書かれている id。会話の持ち主だけが引ける) |
 
 ### `media_transcript`
