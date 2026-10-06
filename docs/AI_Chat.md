@@ -75,6 +75,7 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 呼び出されたら `tools/call` を実行し、結果を通常のツール結果としてエージェントループに返します。
 `resources/list` / `resources/read` と `prompts/list` / `prompts/get` も、サーバーごとのメタツールとして公開します。
 サーバーがクライアントの roots を求めてきたときは、`AI_MCP_ROOTS_JSON` で明示した root だけを返します。
+`stdio` のサーバーは、バックエンドの環境を引き継がずに起動します (security-review-2026-10-06.md SR-69)。渡すのは `PATH`・`HOME`・`LANG` と、定義の `env` に書いた変数だけです。バックエンドの環境には `FS_INTERNAL_API_TOKEN` などの秘密があるためです。サーバーが要る変数 (API キーなど) は、定義の `env` に書いてください。
 
 設定:
 
