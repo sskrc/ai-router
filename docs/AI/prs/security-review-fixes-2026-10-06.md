@@ -674,3 +674,91 @@ dev のサービスは再起動していない。バックエンドの release �
 - **自動クラスタが利用者をまたぐ**: `find_or_create_face_cluster` は全利用者のクラスタと照合する。SR-22 の規則では、複数の利用者の写真にまたがるクラスタは管理者しか変えられず、人物はその作成者と管理者だけが変えられる。家族で同じ人を撮る構成では人物の画面がほぼ読み取り専用になる。利用者ごとにクラスタを分けるのが構造の直し方。
 - **SR-91 の残り**: 変換・高解像度化 (Web と AI チャット) と AI チャットのメディアは、まだ `get_local_path` のパスをジョブに渡す。fs バックエンドのファイルを入力にすると、確かめてから開くまでの差し替えが効く。開いた File (か、それを写した一時ファイル) をジョブまで持たせる変更が要る。
 - `PeopleChanged` の `person_ids`・`cluster_ids` は、写真に結び付かない変更 (人物の作成・改名・グループ) ではまだ全員に流れる。id だけで名前は載らない。
+
+## 段 9: RAG の索引ワーカーとタスクキュー (と SR-93・SR-94) (2026-10-07)
+
+段 9 の 9 件のうち 8 件 (SR-34・SR-35・SR-36・SR-38・SR-74・SR-76・SR-93・SR-94) を直した。
+SR-84 は Rust の側 (状態のファイルの読み方) だけが入り、async-setup.sh の使われていない関数の削除が残る。方針の表の ✅ は付けていない (下の「残り」)。
+欠陥は 3 つの形に分かれた。
+1 つは、索引ワーカーが自分の持つものを外へ漏らすこと。子に全権の鍵を環境ごと渡し (SR-38)、全員のファイル名を uid 1000 の監査の行に書いた (SR-34)。
+もう 1 つは、キューが止まらない入力に弱いこと。落ちるタスクを取り直し続け (SR-35)、重ならない repath を積み上げた (SR-36)。
+残りは、確かめた時点と使う時点のずれ。上書きの前の本文を検索で返し (SR-76)、確かめたパスをジョブが開き直した (SR-93)。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-35 | 8f4146ab | `reset_worker` は、attempts が `DEFAULT_MAX_ATTEMPTS` に届いた running の行を戻さずに止める (`park_exhausted_in_tx`)。子は親に error の結果を報告し (PA-85)、親の無いタスクは failed にして子の結果を消す (PA-97)。止めた親の id を返す。claim も上限に届いた pending の行を止め、空いた分を次の行で埋める (`CLAIM_QUERY` はクエリプランのテストと共有)。worker-reset のハンドラ (`recover_worker`) は、止めた rag_index のファイルを `rag_index_state` に failed で記録する | `stores/task_queue_store.rs`、`workers/task_queue.rs`、`api/tasks.rs` |
+| SR-36 | e6485072 | `rag_repath_task_id` (`rag_repath:<uuid>`) で repath を 1 ファイル 1 行に重ねる。待っている行は payload の更新だけ、走っている行は rerun で 1 回だけ走り直す。索引ワーカーの周回は repath を `take_turn` で 32 件 (`REPATH_PER_TURN`) までにして index に進み、残りがあれば待ちに入らない | `workers/{task_queue,rag_event_worker}.rs`、`rag_index_worker/mod.rs` |
+| SR-34 | 6a8620ed | `POST /internal/logs` に `file_uuid` を足し、行の持ち主をその inode の所有者にする (`audit_row_uid`)。inode が無ければシステムの行 (`SYSTEM_AUDIT_UID` = 0、管理者にだけ見える)。索引ワーカーは uid 0 とファイルの uuid を送る。変換の失敗の行は、ジョブを始めた利用者 (START の行と同じ) で書く | `api/logs.rs`、`rag_index_worker/backend.rs`、`ffmpeg_worker.rs` |
+| SR-38 | 421cfa73、91b703c9 | `common::process::clear_environment` が子の環境を空にし、`child_keeps_variable` の名前 (PATH・HOME・USER・LOGNAME・LANG・LANGUAGE・TZ・TMPDIR・LD_LIBRARY_PATH・GPU_DEVICE_ORDINAL と、LC_・XDG_・CUDA_・NVIDIA_・GGML_・HIP_・ROCR_・HSA_・VK_・LIBVA_・OMP_ の接頭辞) とコマンドに直に設定した変数だけを戻す。索引ワーカーの子はすべて `rag_index_worker/child.rs` の `contained()` の中で作る (pdftotext・soffice・ffprobe・ffmpeg・whisper-server・whisper-cli)。埋め込みの CLI の予備経路も同じ関数を通す。索引ワーカーの main の最初に `forbid_inspection` (`prctl(PR_SET_DUMPABLE, 0)`) を呼び、失敗したら起動しない。91b703c9 はテストが使う環境変数を許可リストに足したもの (421cfa73 だけでは CI の registry のジョブが落ちる) | `common/{process,env,embedding_native}.rs`、`rag_index_worker/{child,mod,documents,video,whisper}.rs`、`bin/rag_index_worker.rs`、`scripts/settings-registry-allow.txt` |
+| SR-76 | d74b8784 | `common::metadata::rag_index_is_current`: `rag_index_state` の最後の実行が ok か partial で、その時の (size, mtime) が今の inode と同じときだけ、点は今の中身のもの。search_rag は `resolve_current_projection` でこれを見て、古い点のファイルを結果から落とす。要約は点を読んだ後に古ければ本文も単位も返さず、`index_stale: true` と「索引し直すまで要約は出しません」で返す (組み立ては `index_report_from_points` に切り出した) | `common/metadata.rs`、`ai_chat/rag_search.rs`、`api/ai.rs` |
+| SR-94 | 3f0a8d5e | asset_id の無い `PeopleChanged` は、管理者と、名指しの人物かクラスタのどれかが見える利用者 (`seen_people_and_clusters`) にだけ流し、id はその利用者に見えるものに絞る (`people_event_as_seen_by`)。誰も名指さないものは管理者だけ。公開共有の購読者 (フォルダの共有の scope_root、アルバムの共有のストリーム) には流さない。グループの削除のイベントにメンバーの id を載せ、写真の検索の索引はグループのイベントで文書を作り直さない | `api/photos/{events,people,mod}.rs`、`api/shares.rs`、`workers/photo_search_index_worker.rs` |
+| SR-93 | c2139f02 | 変換 (Web と AI チャットの convert_media)・高解像度化 (Web と AI チャットの upscale_image)・AI チャットのメディアの 5 か所を `storage::local_read` にし、`LocalRead` をジョブが終わるまで持つ。`ConversionManager::start_job` は `LocalRead` を受け、`ImageUpscaleStartJobParams` は `source_read: Arc<LocalRead>`、チャットのメディアは `MediaOrigin::Storage` が持つ。`LocalRead::at` (そのまま読むパス) を足した | `api/{convert,ai}.rs`、`ai_chat/{operations,media}.rs`、`workers/{ffmpeg_worker,image_upscale_worker}.rs`、`storage/local_read.rs` |
+| SR-74 | 192bf781 | settings_table に `LLAMA_CPP_EMBEDDING_SERVER_API_KEY` (cbi、`!secret:36`)。`write_embedding_env` が embedding.env に `LLAMA_API_KEY` として書く。バックエンドと索引ワーカーは `/v1/embeddings` に Bearer で付ける | `async-setup.sh`、`common/embedding_native.rs`、`scripts/settings-registry-allow.txt`、`docs/setup.md`、`docs/settings-reference.toml` |
+| SR-84 (一部) | 5637133c | `backend_runtime::read_state_file`: `O_NOFOLLOW | O_NONBLOCK` で開き、開いたハンドルで通常ファイルか・64 KiB 以下かを確かめて読む。`<backend>.selected` と launcher の記録の読み取りが使う | `common/backend_runtime.rs` |
+
+### 方針の表と違うところ
+
+- **SR-35: 止めたファイルを failed で記録する** (表に無い)。止めるだけだと、reconcile の周回 (30 分ごと) が「索引されていないファイル」として積み直し、生き返った行 (attempts = 0) でまた 5 回落ちる。fail の ack が試行を使い切った行を記録するのと同じにした。記録は今の inode の指紋なので、ファイルが書き換えられれば reconcile がまた拾う。
+  - claim の側で止まる行は、今のコードでは古い worker-reset が戻した行しか無い。そちらは記録していない (reconcile が一度生き返らせ、次の 5 回で worker-reset が記録する)。
+  - バッチで取ったタスクは、落とした 1 件と一緒に試行を使う。同じバッチの罪の無いタスクも 5 回で止まる。どれが落としたかは分からないので、表のとおり試行で止めた。止まったものは書き換えか reconcile で戻る。
+- **SR-36: 交互の単位は「1 周に repath 32 件」にした**。index の調整の周回は `ai_index_batch_size` 件まで取るので、repath も周回ごとに上限を付ければ交互になる。32 は定数で、設定の表には足していない。repath は今の場所をバックエンドから引き直すので、1 件に重ねて失うものは無い。
+- **SR-34: 行の持ち主はバックエンドが決める**。索引ワーカーの 60 か所の呼び出しに所有者を引かせる代わりに、ログの要求に `file_uuid` を載せ、バックエンドが inode の所有者を引く。ハードリンクで uuid を共有するファイルは、`get_inode_by_uuid` が返す inode の所有者になる。
+  - 変換の失敗の行は「ファイルの所有者」ではなく「ジョブを始めた利用者」にした。同じジョブの START の行がその利用者のもので、行が名指すのはその利用者が読めた変換元のブロブと ffmpeg のエラーだけ。ジョブを始めた利用者が自分の失敗を見られなくなるのを避けた。
+- **SR-38: 子に残す名前は、子ごとではなく 1 つの許可リストにした**。pdftotext は何も読まないが、soffice は HOME と XDG・ロケール・PATH、whisper.cpp と ffmpeg は GPU のランタイムの変数 (CUDA・Vulkan・VA-API・ggml) を読む。どれも鍵の入る名前ではないので、1 つの表にまとめた。
+  - 表に加えて `forbid_inspection` を足した (依頼の指示)。子は同じ uid (rag-index) なので、環境を空にしても親の `/proc/<pid>/environ` を読めた。dump 不可のプロセスの environ と mem は、`CAP_SYS_PTRACE` の無い同じ uid のプロセスから読めない。子は exec で dump 可に戻るが、鍵を持たない。
+  - 埋め込みの CLI の予備経路 (`common::embedding_native`) も含めた。索引ワーカーが細工できるファイルの本文を渡して動かす子だから。バックエンド (root) がこの経路を使うときも環境は空になる。
+  - ネイティブのバイナリの起動時のプローブ (`native_binaries` の `--help`・`--list-devices`・nvidia-smi・ldconfig) は含めていない。細工できる入力を読まず、信頼できるバイナリを決まった引数で動かすだけなので。
+- **SR-76: 点ごとの指紋ではなく `rag_index_state` を使った**。点の payload に指紋は無く、足すと既存の点が全部「指紋無し」になる。`rag_index_state` は ack が「読んだときの (size, mtime)」で記録するので、最後に点を書いた実行の指紋になる。
+  - failed は今の inode の指紋で記録される (`record_rag_index_state` の既定)。古い点を「今のもの」と取り違えないよう、ok と partial だけを今のものとした。記録の無いファイル (reconcile が採用する前のもの) も古いかもしれない側に倒した。dev の `rag_index_state` は ok 995 件・failed 1 件。
+  - 検索では本文だけでなく、そのファイルを結果から落とした。古い本文が語に一致したこと自体が、消した記述の中身を語るので。ファイル名だけの単位も一緒に落ちる。再索引が済めば戻る。
+- **SR-94: 公開共有の購読者には流さない**。名指しの人物が共有の中に写るかは、id からは分からない (共有の範囲で数え直す SQL は一覧にはあるが、イベントごとに回すには重い)。共有の画面の人物の一覧は、改名などをその場では映さず、開き直すと映る。写真に結び付くイベントは今までどおり届く。
+  - グループの削除にメンバーの id を載せた (表に無い)。誰も名指さないイベントは管理者だけに流すことにしたので、そのままではグループを見ていた利用者に届かない。作成・変更・メンバーの移動のイベントは前から id を載せている。写真の検索の索引は、これらで文書を作り直していた (グループ名はどの文書にも入らない) ので、グループのイベントでは作り直さないようにした。
+- **SR-93: 写真のプレビュー (`api/photos/preview.rs`) は替えていない**。写真はプールにしか無く、パスはプールのもの (段 8 の判断と同じ)。ほかで `get_local_path` を呼ばないことはテストで確かめる。
+- **SR-74: 鍵は環境変数 `LLAMA_API_KEY` で渡す**。`--api-key` はコマンドラインに載り、`/proc/<pid>/cmdline` は誰にでも読める。llama-server b10087 が読む名前は `LLAMA_API_KEY` (`LLAMA_ARG_API_KEY` ではない) で、バイナリの文字列と実際の起動で確かめた。
+  - 鍵で止まるのは、鍵の無い利用 (スロットの占有) まで。再起動の隙にポートを取ったプロセスは、本文と検索語と、この鍵を受け取れる。鍵は埋め込みにしか使えないので、全権の鍵と違って広がらない。ポートの取り合いそのものを止めるには、Unix ソケットで待つ必要がある (Qdrant も同じ)。
+
+### テスト
+
+- SR-35: `api::tasks` の `a_file_the_worker_keeps_dying_on_is_parked_and_recorded` (5 回取って 5 回再起動すると failed になり、`rag_index_state` が failed になり、次のファイルが取られる。試行の残る行は戻り、記録されない)。`stores::task_queue_store` の `a_child_its_worker_keeps_dying_on_reports_to_its_parent` と `a_claim_parks_a_row_out_of_attempts_and_takes_the_next`。
+- SR-36: `rag_event_worker` の `repeated_acl_changes_queue_one_repath_per_file` (ACL の変更 5 回で repath はファイルごとに 1 行、走っている repath は rerun)。`rag_index_worker` の `a_repath_turn_stops_at_its_limit`。
+- SR-34: `api::logs` の `a_workers_row_belongs_to_the_files_owner` (所有者・システムの行、一般ユーザーには自分のファイルの行だけ、管理者には全部)。`ffmpeg_worker` の `a_failed_conversion_is_logged_as_its_owners_row`。
+- SR-38: `rag_index_worker::child` に 3 本。`a_child_starts_without_the_workers_keys` (テストが置いた秘密が tokio の子にも文書の抽出の子にも届かず、PATH と直に設定した変数は届き、ほかの名前は許可リストのものだけ)。`every_child_is_contained` (子を作る行がすべて `contained(` を通り、埋め込みの CLI が環境を空にする)。`a_child_cannot_read_the_workers_environment` (テストのバイナリの写しの中で、子の `cat` が親の environ を読めたものが、`forbid_inspection` の後は Permission denied。root で走るとき (dev のコンテナ) は、写しのスレッドと子の bounding set から `CAP_SYS_PTRACE` を落としてから確かめる。dev のコンテナで root と nobody の両方で通した)。
+- SR-76: `rag_search` の `a_hit_from_overwritten_bytes_is_left_out`、`api::ai` の `an_overwritten_files_summary_shows_none_of_its_old_text` (記録なし・上書き後・新しい中身の失敗で出ず、ok / partial で今の指紋なら出る)。
+- SR-94: `api::photos` の `a_people_change_reaches_only_who_sees_the_people`。既存の `a_deletion_reaches_only_who_could_see_the_photo` の「写真に結び付かない変更は誰にでも届く」を、誰も名指さないものは管理者だけに改めた。
+- SR-93: `ffmpeg_worker` の `a_conversion_reads_the_file_opened_when_it_was_asked_for` (fs バックエンドのファイルを開いた後、途中のディレクトリを外への symlink に差し替えてから始めた変換が、開いた 1 秒の音を変換し、外の 6 秒の音ではない)。`storage::local_read` の `no_reader_opens_a_checked_path_again`。
+- SR-74: `common::embedding_native` の `the_embedding_server_is_asked_with_its_key`。dev のコンテナで llama-server b10087 (cpu) を別のポート (16999) で `LLAMA_API_KEY` 付きで動かし、`/health` と `/v1/models` は 200、`/v1/embeddings` はキー無し・違うキーで 401、正しいキーで 200 を確かめて止めた。
+- SR-84: `backend_runtime` の `a_state_file_is_read_only_as_a_regular_file` (symlink の先が出ない、FIFO で止まらない、symlink の launcher の記録は読まない、通常ファイルは読み上限を超えたものは読まない)。
+- 段の終わりの検査: `cargo test --lib --locked` (935 件、無視 1)・`cargo check --bins --locked` (dev のコンテナ)、`bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh` ((a)〜(f) とも OK。`LLAMA_API_KEY` は「コードから読まれていない」の注意に出る)、`check-proxy-routes.sh`、settings-reference.toml の作り直し (SR-74 の行が増えた)、`check-doc-links.py`。
+- **clippy**: SR-35・SR-36・SR-34・SR-38・SR-76・SR-94 は、コミットごとに `cargo clippy --all-targets --no-deps --locked -- -D warnings` を通した。SR-84 (一部)・SR-93・SR-74 と段の終わりの clippy は、Claude Code の自動の権限判定に止められて流せていない。この 3 つと 91b703c9 とこの記録は push していない (下の「残り」)。
+
+### dev に流す SQL
+
+なし (表も列も変えていない)。
+
+### 次の起動で変わること
+
+dev のサービスは再起動していない。バックエンド・索引ワーカーの release バイナリは、次のセットアップ (か再ビルドと再起動) で新しいものになる。
+
+- **SR-38**: 索引ワーカーは dump 不可になる。`cat /proc/<索引ワーカーの pid>/environ` は root にしか読めない。索引ワーカーの子 (pdftotext・soffice・ffmpeg・whisper.cpp) の environ には PATH・HOME・ロケールと GPU の変数だけが残る。whisper サービス (rag-whisper) の子も同じ関数を通るので、環境は空になる。
+- **SR-34**: 監査ログの索引の行は、ファイルの所有者の行になる。dev は無認証で運用者 (uid 1000) が管理者なので、見え方は変わらない。消えたファイルの行は uid 0 になる。
+- **SR-35**: 索引ワーカーが同じタスクで 5 回落ちると、そのタスクは failed になり、journal に `a task was parked` が出る。
+- **SR-36**: 新しい repath の id は `rag_repath:<uuid>`。前の乱数の id の行はそのまま処理されて消える。
+- **SR-76**: 書き換えた後、索引し直す前のファイルは、チャットの検索に出ず、サイドバーの要約は「索引し直すまで要約は出しません」になる。`rag_index_state` の無いファイルも同じ (reconcile が採用すれば戻る)。
+- **SR-94**: 一般ユーザーには、見えない人物の改名などのイベントが届かない。dev は管理者だけなので変わらない。
+- **SR-93**: 変換・高解像度化・チャットのメディアは、fs バックエンドのファイルを開いた記述子から読む。dev に fs バックエンドは無い。
+
+### 次のセットアップで確かめること
+
+- **SR-74**: `/etc/rag-system/embedding.env` に `LLAMA_API_KEY=`、`backend.env` と `index-worker.env` に `LLAMA_CPP_EMBEDDING_SERVER_API_KEY=` が同じ値で入ること (rag-dev.toml に自動生成の値が書き戻されること)。`rag-llama-embedding` が起動し、ExecStartPost (`/v1/models`) が通ること。`curl -s -o /dev/null -w '%{http_code}' -d '{"input":["x"]}' http://127.0.0.1:6900/v1/embeddings` が 401 になること。チャットの検索と索引の埋め込みが今までどおり動くこと。`/system/services` の embedding が緑のままであること (`/health` はキー無しで通る)。
+- **SR-38**: 索引で PDF・DOCX (soffice)・動画 (フレームと whisper)・音声が今までどおり処理されること。soffice が HOME (`/var/lib/rag-index`) にプロファイルを作れること。GPU の whisper と埋め込みの CLI が CUDA を選ぶこと (環境を空にしたので、GPU の変数が許可リストから漏れていれば CPU に落ちる)。`runuser -u rag-index -- cat /proc/$(systemctl show -p MainPID --value rag-index-worker)/environ` が Permission denied になること。
+
+### 残り
+
+- **SR-84 の残り**: async-setup.sh の使われていない `patch_native_backend_sources` (ggml のパッチ。`build_legacy_cuda_backend` の前、python のヒアドキュメントを含めて約 190 行) の削除。範囲を消す `sed -i` が Claude Code の自動の権限判定に止められ、別の手段で同じ削除をすることも禁じられたので、入れていない。消せば SR-84 は済み。
+- **clippy と push**: 5637133c (SR-84 の一部)・c2139f02 (SR-93)・91b703c9 (registry の許可リスト)・192bf781 (SR-74) とこの記録のコミットは、clippy を流せず push していない。origin/main の 421cfa73 (SR-38) は、91b703c9 が push されるまで CI の registry のジョブが落ちる。
+
+### 気づいた別の問題
+
+- **rag-ai の中の同じ uid**: whisper サービスと Python の AI サービスは同じ rag-ai で動き、どれも AI 用のトークンを環境に持つ。whisper サービスの子 (ffmpeg・whisper.cpp) は環境を空にしたが、同じ uid のほかの rag-ai のプロセス (dump 可) の environ は読める。AI 用のトークンは worker-config だけに通る鍵なので、索引ワーカーの全権のトークンほど重くない。閉じるなら rag-ai の各プロセスも dump 不可にする。
+- **ネイティブのプローブ**: 索引ワーカーと whisper サービスが起動時に動かすプローブ (`native_binaries`) は環境を継ぐ。入力は信頼できるが、同じ `clear_environment` に寄せると表がそろう。
+- **Qdrant のポート**: SR-74 と同じく、再起動の隙に 127.0.0.1:6333 を取ったプロセスは `QDRANT_API_KEY` を受け取れる。
