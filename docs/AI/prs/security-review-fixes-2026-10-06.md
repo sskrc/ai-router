@@ -494,3 +494,87 @@ dev のサービスもセットアップも流していない。dev はまだ PA
 - 索引ワーカーは、rag-ai が書ける `/run/rag-system/native-backends/llama` の起動の記録を `fs::read_to_string` で読む (SR-84 と同じ形。JSON として読めなければ捨てるだけ)
 - データのマウント (LXD のディスク) を、ユニットが動いている間に付け直すと、新しいマウントが `TemporaryFileSystem` の上に見える (`/mnt` と同じ仕組み)。付け直しはセットアップの中だけで、その後にサービスは起動し直す
 - AI ノードでは、もう backend.env を読むユニットが無い (rag-whisper も whisper.env に移った)。セットアップは今も書いている
+
+## 段 7: WebDAV・FUSE・ストレージのバックエンド (と SR-88・SR-89) (2026-10-07)
+
+段 7 の 11 件 (SR-15・SR-17〜SR-20・SR-46・SR-59〜SR-61・SR-88・SR-89) を全部直した。
+欠陥は 2 つの形に分かれた。
+1 つは、入口ごとに判定が違うこと。WebDAV の MOVE だけがスティッキービットを見ず (SR-15)、FUSE の setxattr だけが個数を数えず (SR-20)、FUSE の getxattr だけが可視性を見なかった (SR-60)。WebDAV はハードリンクの最初の名前を、要求の名前と取り違えた (SR-59)。
+もう 1 つは、バックエンドの外にあるものを信じたこと。fs と gdrive は既定で全員に開き (SR-17)、fs は root のまま symlink を辿り (SR-18)、Drive のキャッシュは共有の /tmp に置いた (SR-46)。FUSE は ACL の `*` をローカルの全アカウントに当てた (SR-61)。
+DB の列や表は足していないので、dev に流す SQL は無い。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-19 | 9f1176d7 | `common/xml_depth.rs` (新規) の `nesting_within` が、再帰せずに入れ子を数える (コメント・CDATA・処理命令・宣言と、引用符の中の `>` は読み飛ばす)。上限 `MAX_XML_NESTING` は 64。WebDAV の PROPFIND・PROPPATCH は `parse_body_xml` を通し、超えたら解析せずに 400。保存済みの dead property は、超えたら文字列として返す。索引ワーカーの OOXML・XML の取り出しも、超えた部分を空にする | `common/xml_depth.rs`、`api/webdav.rs`、`workers/rag_index_worker/documents.rs` |
+| SR-15・SR-59 | 5eca37ea | SR-15: MOVE の移動元の検査を `authorize_unlink(移動元の親, 移動元, with_contents=false)` に置き換えた。SR-59: `resolve_with_parent` で要求のパスの親と名前を引き、DELETE・MOVE はその親で確かめてその名前を消す・移す。FUSE の `link` は `authorize_link` (元のファイルが見えて、所有者か Read と Write の両方) を通す | `api/webdav.rs`、`vfs/def.rs`、`vfs/link.rs` |
+| SR-20・SR-60 | 3385fbf7 | SR-20: `common/inode.rs` に上限の定数 (名前 255・値 64 KiB・inode あたり 64 個・合計 256 KiB) と `Inode::xattr_fits` を足した。FUSE の setxattr は権限の後にこれを通し、個数と合計の超過は ENOSPC。WebDAV の PROPPATCH も同じ関数で数える (507)。SR-60: `VirtualFS::xattr_view` を足した。getxattr・listxattr は、見えない inode に ENOENT、子孫からだけ見えるフォルダには ACL も xattr も無いと答える | `common/inode.rs`、`vfs/xattr.rs`、`vfs/def.rs`、`api/webdav.rs` |
+| SR-61 | 8bf929f3 | 段 5 の `directory_uid_allowed` を `common/directory_accounts.rs` に移した。`Inode::check_acl_as`・`is_visible_by_owner_or_acl_as` (`*` を数えるかの引数) と、`*` を数えない `MetadataStore::is_visible_via_descendants_named` を足した。`VirtualFS` の `is_visible`・`check_acl`・`sees_only_through_descendants` は、uid が範囲の外なら `*` を数えない | `common/{directory_accounts,inode,metadata}.rs`、`api/auth.rs`、`vfs/def.rs`、`stores/metadata_store_sqlite.rs`、`storage/{object_storage_backend,routing_metadata_store}.rs` |
+| SR-88 | d9871fae | `update_file_content` を `Request` で受ける。inode の引き当て・`write_denial`・Content-Length の超過を本文に触れずに済ませ、`StagedBody` で `BODY_LIMIT_FILE` まで一時ファイルへ読む。生の本文は `replace_file_contents_from_file`、JSON の形は一時ファイルから解析する (どちらも spawn_blocking)。ルートの `DefaultBodyLimit` は外した | `api/files.rs`、`api/mod.rs` |
+| SR-89 | adb7b736 | `CollabSessionInner.client_owners` (client_id → uid) を足した。接続を数えるときに id を uid に結び付け、最後の接続が切れたら外す。別の uid が今つないでいる id は upgrade の前に 409、確かめてから数えるまでに取られたら数えずに 4409 で閉じる。保存の `merge_client_state` も別の uid の id は 409 | `api/editor_collab.rs` |
+| SR-17 | 0832eb87、a5df1bb9 | `storage/backend_access.rs` (新規、`BackendAccess`) が、バックエンドの定義の `owner_uid`・`owner_gid`・`acl` から所有者と ACL を作る。未設定は root の所有で ACL は空。`BackendConfig` の `google_owner_uid`・`google_owner_gid`・`google_acl` を、fs と gdrive に共通のこの 3 つにした。fs は設定の所有者と ACL を付け、mode は実ファイルのもの、chmod は set-user-ID と set-group-ID を付けない。fs と gdrive の `update_inode` は、所有者と ACL を変える更新を断る。設定画面に `BackendAccessFields` (所有者の UID・GID と ACL の行) を足した。docs/backends.md に書き方と既定を書いた | `storage/{backend_access,local_fs_backend,google_drive_backend}.rs`、`common/{config,metadata}.rs`、`main.rs`、`Config/{BackendAccessFields,UnifiedConfigForm}.tsx`、`types/config.ts`、`services/configService.ts`、翻訳 2 つ、`docs/backends.md` |
+| SR-18 | 7891201f | `open_beneath` が root の下のパスを 1 段ずつ `openat` で開く (途中は O_PATH・O_DIRECTORY・O_NOFOLLOW、最後は O_NOFOLLOW)。get_inode・lookup・readdir・open・truncate・get_recursive_size はこれで開く。chmod と xattr は `/proc/self/fd/N` を通してその inode に掛ける。作成・mkdir・改名 (`renameat2` の RENAME_NOREPLACE)・削除は、親の記述子の下の名前で行う。symlink は `Symlink` として返す。`durable::replace_user_file` は symlink を差し替えない | `storage/local_fs_backend.rs`、`storage/durable.rs` |
+| SR-46 | bca91456 | 既定のキャッシュを `$RAG_DATA_DIR/cache/gdrive/<名前>` にした (無ければユーザーのデータディレクトリの下)。`prepare_cache_dir` は、このプロセスの所有のディレクトリ (symlink でない) を 0700 にし、上のディレクトリが root かこのプロセスの所有で、他人が書けるならスティッキーであることを求める。満たさなければバックエンドは空のまま起動する。写しと版の記録は `cache_file_options` (O_NOFOLLOW、作るときは 0600) で開く | `storage/google_drive_backend.rs`、`stores/config_store.rs` |
+
+### 方針の表と違うところ
+
+- **SR-19: 上限は 64 段にした**。最初は 256 段にしたが、最適化なしのビルドのテストで、roxmltree が 256 段で 2 MiB のスタックをあふれた。WebDAV の本文は 4 段と dead property の値、OOXML の部分は数十段に収まる。
+  - 索引ワーカーの OOXML・XML の取り出しも同じ関数で守った (表に無い)。利用者が上げた深い docx で、ワーカーが再試行のたびに落ちる同じ形だった。
+- **SR-15: 移動元そのものの Write は求めなくなった**。前は移動元の親と移動元の両方に Write を求めた。表のとおり `authorize_unlink` に置き換えたので、FUSE の rename・Web の rename と同じく、親の Write とスティッキーの判定だけになる。スティッキーでない共有フォルダで他人のファイルを動かせるのは、DELETE が前からできたことと同じ。
+- **SR-59: FUSE の link の条件は、カーネルの protected_hardlinks と同じにした**。所有者か、Read と Write の両方。表の「書き込み権 (か所有者)」に Read も足した。見えないファイルは ENOENT、条件を満たさなければ EPERM。
+- **SR-20: WebDAV も、dead property だけでなく inode のすべての xattr を数える**。共通の定数にしたので、上限は 1 つになった。合計の上限 256 KiB は表に無い。値 64 KiB を 64 個で 4 MiB まで積めたので足した。FUSE は並列 (変える側 4 本) なので、同時の setxattr で数個まで上限を越えうる (数えて書くのを 1 つの取引にはしていない)。
+- **SR-60: 子孫からだけ見えるフォルダは、ACL と xattr を空にした** (表に無い)。Web の SR-53 と同じ判断。
+- **SR-61: 範囲の外でも、ACL が名指しする uid と所有者は今までどおり**。表は「`*` を当てる相手を範囲に限る」で、名指しの項目は変えていない。Web と WebDAV は変えていない。ログインできるのが範囲の uid だけなので、`*` の意味は変わらない。
+- **SR-88: JSON の形は、一時ファイルから読んでメモリで解析する**。書き込み権を確かめた後なので、型 1 (認証の前に読む) ではない。生の本文はメモリに載せない。
+- **SR-89: サーバーが id を振るのではなく、別の uid の同じ id を断る形にした**。クライアントは自分のこだまを id で捨てるので、id を振ると collabSession.ts の変更が要る。断る形はフロントを変えずに済む。id は UUID の乱数で、ふつうは重ならない。相手が切れた直後に id を取られると、相手の再接続は 15 秒ごとに断られ続ける。ただ、それには相手が切れた瞬間を当てる必要がある。
+- **SR-17: 設定の項目の名前を変えた**。`google_owner_uid`・`google_owner_gid`・`google_acl` を、fs と gdrive に共通の `owner_uid`・`owner_gid`・`acl` にした。移行は書いていない (稼働系は dev だけで、dev の設定にはこの 3 つの値が無い)。
+  - gid の既定は所有者の uid (利用者ごとのグループ) にした。表に無い。
+  - fs の mode は実ファイルのものにした (表に無い)。作った 0755 を返していたので、xattr を 1 つ変えるだけで、実ファイルの mode が 0755 に書き戻されていた。
+  - ACL の鍵の誤りは、gdrive は前と同じく空のまま起動し、fs は管理者だけにして起動する。fs には空のまま起動する仕組みが無い。どちらも全員には開かない。
+  - 所有者と ACL を変える更新は Err で断る。Web の ACL の編集は 500 (理由の文言つき)、FUSE の setxattr(system.acl) は EIO、chown は何も変えずに返る。fs の chmod は実ファイルに書き、gdrive の chmod は前と同じく何も変えない。
+  - gdrive の作成 (import_file・create_directory) は、作った人の所有者と ACL ではなく設定のものを返す。後の読み出しと食い違っていた。
+- **SR-18: 方針の「ルートの下かの確認」は、確認ではなく開き方で守った**。確かめてから開くと、その間に差し替えられる。1 段ずつ O_NOFOLLOW で開けば、途中で symlink に替わった段で止まる。openat2 (RESOLVE_NO_SYMLINKS) は使わなかった。1 段ずつの openat なら、どのカーネルでも同じに動く。
+  - get_local_path (呼び手がパスで開き直す) だけは、確認しかできない。下の「気づいた別の問題」。
+- **SR-46: 置き場所は、設定の行を足さずにコードの既定で決めた** (指示どおり)。`google_cache_dir` を設定したときも同じ検査を通す。
+
+### テスト
+
+- SR-19: `common::xml_depth` の 3 本 (開始と終了のタグで数える、コメント・CDATA・宣言・引用符の中は数えない、30 万段は解析の前に捕まり 64 段は解析できる)。`api::webdav` の `a_deeply_nested_body_is_refused_before_it_is_parsed` (30 万段の PROPFIND・PROPPATCH が 400、上限の中の値は 207 で保存される、FUSE で置ける 1 万 6 千段の値は文字列として返る)。`documents` の `a_part_nested_too_deep_is_skipped`。直す前のコードでは、30 万段の本文でテストのプロセスごと落ちる。
+- SR-15: `api::webdav` の `a_move_out_of_a_sticky_folder_needs_an_owner` (1777 で全員に Write のフォルダで、Write を継いだ他人のファイルは移せず改名もできない。持ち主は移せる)。
+- SR-59: `api::webdav` の `a_hard_links_own_name_is_the_one_deleted_or_moved` (他人のフォルダの最初の名前は残り、自分のフォルダの名前だけが移り、消える)。`vfs::def` の `a_file_is_linked_only_by_whoever_may_read_and_write_it`。
+- SR-20: `common::inode` の `attributes_are_capped_in_number_and_in_total` (64 個目の次と、合計の超過で止まり、上限でも書き直しは通る)。WebDAV の既存の `oversized_or_too_many_dead_properties_are_refused` は共通の定数で通る。
+- SR-60: `vfs::def` の `attributes_are_read_only_by_whoever_sees_the_inode` (持ち主と共有相手は全部、子孫からだけ見えるフォルダは空、見えない人は Hidden)。
+- SR-61: `vfs::def` の `the_wildcard_does_not_reach_local_accounts`。範囲の外の uid (999・500・65534・65535) は `*` で読めず書けず辿れず、公開ファイルの上の非公開のフォルダも見えない。範囲の uid・名指しの uid・所有者・root は通る。uid は、認証のテストが同時に変える開始値 (1000〜20000) のどれでも同じ側に来るものを選んだ。`*` を前提にした既存の 2 本 (`test_wildcard_acl`・`a_sticky_folder_keeps_other_users_names`) は範囲の uid に直した。
+- SR-88: `api::files` の `a_put_is_refused_before_its_body_is_read`。無い uuid・見えないファイル・書けないファイル・上限を超える Content-Length は、本文を読まずに断る。所有者の生の本文と JSON は同じ inode のまま差し替わり、壊れた JSON は 400。
+- SR-89: `editor_collab` の `a_client_id_belongs_to_the_uid_connected_under_it`。`auth_middleware_tests` の `another_user_cannot_join_under_a_connected_client_id` は、実のルーターを TCP で立て、手で組んだハンドシェイクで確かめる。別の uid は 409、自分の id と同じ uid の 2 つ目のタブは 101、持ち主のカーソルは消えない。共同編集のテストの `open_collab_socket` から、101 を確かめない `collab_handshake` を分けた。
+- SR-17: `storage::backend_access` の 2 本 (未設定は root で ACL が空、gid は所有者に従う、鍵の誤りは Err、所有者と ACL の変更は断り同じ値は通す)。`local_fs_backend` の `entries_carry_the_settings_access_and_keep_it` (未設定では誰にも見えない、設定の `*` で読める、ACL と所有者の変更は Err、chmod 4755 は実ファイルに 0755)。`google_drive_backend` の既存の 2 本を新しい既定に直した。フロントは `UnifiedConfigForm.test.tsx` (fs と gdrive にだけ欄が出て、値とチェックが入る) と `configService.test.ts` の 2 本 (鍵と UID の検査、保存の前に止まる)。
+- SR-18: `local_fs_backend` の `a_symlink_leads_nowhere_outside_the_root`。外のファイルを指す symlink は `Symlink` として見え、先が読める。読み・O_TRUNC・truncate・差し替え・chmod で外のファイルは変わらない。get_local_path は渡さない。ディレクトリを指す symlink は一覧も辿りも大きさも 0。宙に浮いた symlink の名前への作成と改名は失敗し、外に何もできない。途中で symlink に差し替えたディレクトリの下のファイルは、見えず開けず消せない。本当に下にあるものは今までどおり。
+- SR-46: `google_drive_backend` の 2 本。`a_cache_directory_is_the_backends_own_and_private` は、既定が /tmp でないこと、新しく作れば 0700、緩いものは 0700 に直すこと、symlink・他人の所有・スティッキーでない書ける親の下は断ることを見る。`cached_copies_are_private_and_not_written_through_a_symlink` は、写しと版の記録が 0600 で、写しの場所に置いた symlink の先が O_TRUNC で開いても変わらないことを見る。
+- SR-17 のコミットで、PA-86 の `save_inode_is_only_called_where_inodes_are_made` (save_inode を呼んでよい場所の表) に 2 つのファイルを足し忘れ、そのコミットではこのテストが落ちていた。段の終わりの全件のテストで見つけ、a5df1bb9 で足した。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (898 件、無視 1)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナで)、フロントの `pnpm lint` (エラー 0)・`pnpm test` (126 ファイル・1,309 件)・`pnpm exec tsc -b`、`check-doc-links.py`。settings_table は触っていないので、settings-reference.toml の作り直しは要らない。
+
+### 次の起動で変わること
+
+dev のサービスは再起動していない。バックエンドの release バイナリは、次のセットアップ (か再ビルドと再起動) で新しいものになる。フロントは Vite の dev サーバーなので、ページを開き直せば新しいコードになる。
+
+- **SR-17**: dev の FS_BACKENDS と設定 DB の `backends` は object の 1 つだけ (設定 DB は読むだけで確かめた) なので、見え方は変わらない。設定 DB の `backends` の行に残る `google_acl`・`google_owner_uid`・`google_owner_gid` (どれも null) は読まずに捨て、次に設定を保存すると `owner_uid`・`owner_gid`・`acl` に替わる。これから fs か gdrive を足すと、設定画面の「アクセス」で所有者か ACL を書くまで、管理者だけに見える。
+- **SR-61**: dev は無認証で、運用者 (uid 1000) は管理者として扱われるので変わらない。uid 1000 以外のローカルのアカウント (サービス用の利用者など) が `/mnt/rag` を見ると、ACL `*` のものが見えなくなる。ルートも `*` に Read と Execute なので、ルートの一覧から先へ進めない。SMB の利用者は LDAP の範囲なので変わらない。段 11 の記録の「気づいた別の問題」の SR-61・SR-17 (ollama などがマウント越しに `*` のファイルを読める) は、これで塞がる。
+- **SR-46**: Drive のバックエンドを `google_cache_dir` 無しで使うと、キャッシュは `$RAG_DATA_DIR/cache/gdrive/<名前>` に移り、最初の open でダウンロードし直す。/tmp に残る古いキャッシュは消してよい。dev に Drive のバックエンドは無い。段 11 の rag-ai のサンドボックスはデータディレクトリを空の tmpfs にするので、このキャッシュも rag-ai からは見えない。
+- **SR-18**: fs バックエンドの中の symlink は、リンクとして見える。FUSE では readlink で先が読め (先は読む人の権限で開く)、Web では開けない。前は先のファイルとして見え、root の権限で開けた。
+- **SR-19・SR-20**: WebDAV に 64 段より深い XML を送ると 400、1 つのファイルに 64 個か合計 256 KiB を超える xattr を付けようとすると ENOSPC (WebDAV は 507)。ふつうのクライアント (Windows・macOS・Samba の DOS 属性) は届かない。
+- **SR-89**: 同じ利用者の 2 つのタブは今までどおり。
+
+### 次のセットアップで確かめること
+
+- WebDAV のクライアント (Windows のエクスプローラーか davfs2) で、一覧・アップロード・改名・移動・削除が今までどおりできること。スティッキーな共有フォルダでは、他人のファイルの移動が 403 になること。
+- FUSE か SMB で `setfattr -n user.x -v 1` が通り、65 個目が `No space left on device` になること。ACL を外された後に、開いたままのシェルの cwd から `getfattr -d .` が失敗すること。
+- 別のローカルのアカウント (`runuser -u nobody -- ls /mnt/rag`) で、ACL `*` のフォルダが見えないこと。運用者 (uid 1000) と SMB の利用者は今までどおり見えること。
+- テキストエディタの保存 (JSON の形) と Scratch の保存 (生の本文) が通り、journal にエラーが出ないこと。
+- 2 つのブラウザで同じファイルを共同編集し、名前札とカーソルが今までどおり出ること。
+- fs と gdrive のバックエンドは、dev の設定を変えないと確かめられない (指示どおり設定 DB には書いていない)。足すときは、未設定で管理者だけに見えること、「アクセス」で ACL を書くと共有相手に見えること、Drive のキャッシュが `$RAG_DATA_DIR/cache/gdrive/` に root の 0700 でできることを見る。
+
+### 気づいた別の問題
+
+- `POST files/:uuid/editor/save` (`save_document`) は `Json` で受けるので、`write_denial` より前に本文をルートの上限 (1 GiB) まで読む。SR-88 と同じ形で、届くのは認証済みの利用者だけ。表に無いので触っていない。
+- **SR-18 の残り**: `get_local_path` の呼び手 (ダウンロード・プレビュー・索引) はパスで開き直す。確かめてから開くまでの間に、途中のディレクトリを symlink に差し替える競合は、バックエンドの側では防げない。防ぐには、呼び手に開いた `File` を渡す口 (`MetadataStore` に `open_local` のようなもの) を足し、fs バックエンドは `open_beneath` で開いて渡す。
+- **SR-61 の残り**: FUSE の dentry と属性のキャッシュ (`util::ttl_for`) は、`*` に Read のあるものを全員が見るものとして 1 秒キャッシュする。アプリの利用者が引いた直後の 1 秒は、ローカルのアカウントも名前を当てれば stat できる (大きさと時刻)。open と一覧は FUSE に届くので断る。
+- fs と gdrive で所有者や ACL の変更を断ると、Web の ACL の編集は 500 で返る。409 か 400 で、理由を画面に出す方がよい。
