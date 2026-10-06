@@ -213,3 +213,73 @@ dev のサービスは再起動していない。バックエンドの release �
 ### 気づいた別の問題
 
 - `photo_search` の queries (と query) の件数にも上限が無い。`ranked_assets` を件数分、直列に回す (`tools.rs` の `unified_photo_records` の `per_term`)。SR-75 と同じ形だが、SR の表に無いので今回は触っていない。
+
+## 段 5: 認証とセッション (2026-10-07)
+
+段 5 の 6 件のうち、SR-8・SR-9・SR-47・SR-48・SR-49 を直し、SR-10 はバックエンドの部分を直した。
+SR-10 のバックエンドの部分は済んだ。セットアップの完了表示は別の作業 (756071ea、async-setup.sh) の担当で、方針の表の SR-10 はこの段では ⬜ のままにしてある。
+この段の欠陥は、どれも「ログインした誰か」の確かめ方にあった。
+名前で引いた uid をそのまま信じる (SR-8)。失敗を数えない (SR-9)。表が空なら認証を外す (SR-47)。発行した Cookie を覚えていない (SR-48)。どのページからの接続かを見ない (SR-49)。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-8 | 4f671f18 | `directory_uid_allowed` を足した。名前で引いた uid は、Authentik の LDAP の範囲 (`AUTHENTIK_LDAP_UID_START`、既定 10000、1000 未満には下げられない) の中で、0・65534・65535・4294967294・`u32::MAX` でないものだけを通す。OIDC の callback は `host_uid_for_login` で 403、WebDAV は bind が通っても `Rejected` | `api/auth.rs`、`api/mod.rs` |
+| SR-9 | 4f671f18 | `webdav_login` が、送信元 (Caddy の最後のホップ、無ければ TCP の相手) で 5 分に 10 回、名前 (前後の空白を除いて小文字) で 5 分に 30 回の失敗を数える。超えたら LDAP にもキャッシュにも行かずに 429 と `Retry-After`。成功は送信元の数を消す。LDAP に届かない・遅いときは `Unavailable` で数えない。LDAP の接続・bind・search に 5 秒のタイムアウト。SMB の有効化のパスワードの確認も同じ関数を通す | `api/mod.rs`、`api/smb.rs` |
+| SR-47 | 68468387 | `auth_middleware` は設定の表が空 (`Ok(None)`) なら認証を有効として扱い、一度だけ error を出す。main は起動時の `config_store.save` の失敗で exit(1) | `api/mod.rs`、`main.rs` |
+| SR-48 | 8463ec0c | `auth_sessions` の表 (0001_init.sql) と `stores/session_store.rs` (新規)。Cookie の値は `v3:{32 バイトの乱数}` で、表には id の SHA-256・uid・管理者か・発行時刻・世代・IdP の `sid` を置く。`issue_session`・`resolve_session`・`end_session`。期限と世代は読むたびに今の設定で判定する。ログインのたびに期限切れの行と、利用者ごとに新しい 32 件より古い行を消す。ログアウトは行を消して管理者の付与を取り消す。フロントチャネルログアウトは、届いた Cookie の行と、`iss` が設定の issuer と同じときは `sid` の行を全部消し、付与を取り消す | `api/auth.rs`、`api/mod.rs`、`stores/{session_store,mod}.rs`、`stores/migrations/0001_init.sql`、`api/test_support.rs`、`main.rs` |
+| SR-10 (バックエンド) | 410446de | `cookie_secure` は APP_PUBLIC_URL が https なら常に true (`FS_COOKIE_SECURE=false` は無視して WARN)、それ以外は今までどおり `FS_COOKIE_SECURE`。認証の Cookie 6 つを `AuthCookie` にまとめ、Secure のときは `__Host-` を付ける (`auth_cookie` が名前と Secure を一度に決める)。認証が有効で Secure でないとき、起動時に WARN。モバイルアプリは `__Host-rag_session` と `rag_session` のどちらも受け取り、保存した名前のまま WebView に注入する | `api/auth.rs`、`api/mod.rs`、`apps/mobile-app/lib/{screens/webview_login_screen,screens/server_web_screen,services/session_store,state/app_state}.dart`、`apps/mobile-app/README.md` |
+| SR-49 | 56cc97e6 | `origin_is_this_site`: Origin の (ホスト, ポート) が APP_PUBLIC_URL か、要求の X-Forwarded-Host か Host (ポートが無ければ X-Forwarded-Proto の既定のポート) と同じときだけ通す。Origin の無い要求は通し、`null` は通さない。`require_same_origin` を共同編集の WebSocket のルートに掛け、upgrade の前に 403 | `api/util.rs`、`api/mod.rs` |
+
+### 方針の表と違うところ
+
+- **SR-8: 範囲の下限は `AUTHENTIK_LDAP_UID_START` から読むが、今は backend.env に書かれない**。settings_table のこの行の書き込み先は `c` だけで、backend は未設定として表の既定と同じ 10000 を使う。書き込み先に `b` を足すまでの間、`check-settings-registry.sh` の (e) は `scripts/settings-registry-allow.txt` の `@env-exempt` の行で外した (async-setup.sh は段 11 の作業中で触っていない)。`b` を足したらその行を消す。開始値を 10000 より下げた構成では、`b` が入るまでログインが 403 になる。
+- **SR-8: WebDAV は NSS の名前を先に見る順のまま、結果の uid を範囲で切った**。順を LDAP の uidNumber 先に変えると、NSS (FUSE・SMB と同じ見方) と食い違う uid でログインできてしまう。名前がローカルのアカウントに当たるなら、パスワードが正しくても断る。
+- **SR-9: 数える前にキャッシュを見ない**。キャッシュは成功した組だけを持つので、予算を使い切った後もキャッシュの組だけ通すと、当たりの推測だけが 200 になり、推測が続けられる。同じ送信元 (NAT) の正しい利用者も 5 分は 429 になるが、その方を選んだ。
+- **SR-9: 名前ごとの予算は 30 回にした**。共有のパスワード (リンクあたり 200 回) より低い。WebDAV のパスワードは SSO のパスワードで、当たれば全ファイルと SMB に届くため。上限に届くと、その利用者は 5 分の間 WebDAV だけ使えない (Web の画面は使える)。
+- **SR-9: SMB の有効化のフォームも数える**。表には無い。このフォームも SSO のパスワードを LDAP で確かめるので、盗んだセッションで推測に使えた。429 は画面では「有効化に失敗」の汎用の文言になる (専用の文言は足していない)。
+- **SR-10: https の APP_PUBLIC_URL では `FS_COOKIE_SECURE=false` を無視する**。ログインは APP_PUBLIC_URL に戻るので、Cookie を持つブラウザは https にいる。Secure を外して効くのは、同じホストへの平文の要求に Cookie が乗ることだけで、それが SR-10 の欠陥そのものだった。
+- **SR-10: `__Host-` はセッションの Cookie だけでなく、ログインの途中の Cookie (csrf・nonce・pkce・return_to) と id_token にも付けた**。別のポートのページが平文で植えられないのは、どれにも効くため。共有と公開ページのパスワードの Cookie (`share_<token>` など) は名前を変えていない (Secure は `cookie_secure` に従う)。値は HMAC で、植えても通らない。
+- **SR-48: id そのものは表に置かない**。SHA-256 だけを置き、DB を読めても Cookie を作れないようにした。IdP の `sid` を ID トークンから読んで行に残し、Cookie の付かない (別サイトの iframe からの) フロントチャネルログアウトでも消せるようにした。`sid` は `iss` が設定の issuer と同じときだけ見る (OIDC Front-Channel Logout の仕様では 2 つは組で来る)。
+- **SR-48: 移行は書かず 0001_init.sql を書き換えた**。今の dev の DB には `auth_sessions` が無い。dev は `FS_AUTH_ENABLED=false` で、表を使うのはログインだけなので、今は困らない。dev で認証を有効にするなら、DB を作り直すか、新しいバックエンドを起動する前に次を流す:
+
+  ```sql
+  CREATE TABLE auth_sessions (
+      id_hash    TEXT    PRIMARY KEY,
+      uid        INTEGER NOT NULL,
+      oidc_admin INTEGER NOT NULL CHECK (oidc_admin IN (0, 1)),
+      issued_at  INTEGER NOT NULL,
+      generation TEXT    NOT NULL,
+      oidc_sid   TEXT
+  );
+  CREATE INDEX idx_auth_sessions_uid ON auth_sessions(uid, issued_at);
+  CREATE INDEX idx_auth_sessions_issued ON auth_sessions(issued_at);
+  CREATE INDEX idx_auth_sessions_oidc_sid ON auth_sessions(oidc_sid);
+  ```
+
+- **SR-49: 検査はハンドラの中ではなく、ルートのミドルウェアにした**。`WebSocketUpgrade` の抽出はハンドラの本体より前に走るので、そこより前で断るため。Host と X-Forwarded-Host のどちらと合っても通す。dev の Caddy は X-Forwarded-Host を公開のアドレスに固定で書くので、SSH のトンネル (localhost) から開いた画面は Host の側で通る。スキームは比べない。同じホストとポートで http と https の両方を待つことはできず、プロキシの X-Forwarded-Proto は外側の TLS を知らないことがあるため。
+
+### テスト
+
+- SR-8: `api/auth.rs` の `only_directory_uids_can_be_logged_in_as` (範囲の境目、`AUTHENTIK_LDAP_UID_START` の上げ下げと下限、実の NSS の root・nobody・daemon が 403)。`api/mod.rs` の `a_directory_bind_only_logs_in_as_a_directory_uid`。BER を手で組んだ偽の LDAP サーバーに bind を通させ、root・nobody・daemon と、uidNumber が 0・999・65534 のものは拒み、範囲の uidNumber だけが通ること。
+- SR-9: `api/mod.rs` の `webdav_login_tests` に 3 本。`a_silent_directory_times_out` (答えない LDAP が 300 ms のタイムアウトで `Unavailable`、待つ相手のいないポートも)。`failed_logins_are_throttled_before_the_directory_is_asked` (送信元の予算・名前の予算 (大文字と空白をそろえる)・障害は数えない・成功で送信元の数が消える・空の資格は LDAP に行かない)。`dav_answers_429_without_asking_the_directory` (middleware と偽の LDAP で、10 回の 401 の後は 429 と Retry-After で、LDAP への接続が増えない)。
+- SR-47: `auth_middleware_tests` の `an_empty_settings_table_requires_authentication` (空の表で /api と /dav が資格なしで 401)。
+- SR-48: `stores/session_store.rs` に 3 本 (引けて消える、`sid` でまとめて消える、期限切れと利用者ごとの上限の掃除)。`api/auth.rs` の `a_logout_ends_every_copy_of_the_session` (表に id そのものは無い、消した後は同じ値が通らない、旧形式の偽造は通らない、別の issuer や `iss` 無しの `sid` では消えない) と `the_front_channel_ends_the_cookies_session_and_its_admin_grant`。`auth_middleware_tests` の `a_logged_out_cookie_is_refused` (実のルーターで /api/auth/logout の後、同じ Cookie が 401)。期限と世代の既存のテストは `claims_from_row` に移した。
+- SR-10: `api/auth.rs` の `https_deployments_get_secure_host_only_cookies` (https の APP_PUBLIC_URL では `FS_COOKIE_SECURE` によらず Secure、6 つの Cookie が `__Host-`・Secure・Path=/・Domain 無し・HttpOnly)。`auth_middleware_tests` の `the_session_is_read_under_the_name_in_use_only` (同じ値でも、使っていない方の名前の Cookie は 401)。モバイルの `test/session_store_test.dart` に 1 本 (名前と値の分け方)。
+- SR-49: `api/util.rs` の `only_this_sites_pages_pass_the_origin_check` (別のポート・別のホスト・後ろにドメインを付けたもの・`null`・既定のポートの違い・プロキシの後ろ・トンネル)。`auth_middleware_tests` の `the_collab_websocket_refuses_other_origins_before_the_upgrade` (実のルーターを TCP で立て、手で組んだハンドシェイクで、このサイトの Origin と Origin 無しは 101、別のポート・別のホスト・`null` は 403)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (861 件、無視 1)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナで)、`check-settings-registry.sh` (上の `@env-exempt` の行を足した後)・`check-doc-links.py`。モバイルアプリはホストの flutter で `flutter test test/session_store_test.dart test/origin_test.dart` と `flutter analyze lib test` (問題 0)。Web のフロントは触っていない。settings_table も触っていないので、settings-reference.toml の再生成は要らない。
+
+### 次のセットアップで確かめること
+
+dev のサービスは再起動していない。バックエンドの release バイナリは、次のセットアップ (か再ビルドと再起動) で新しいものになる。
+
+- **SR-8**: Authentik のふつうの利用者 (uid 10000 以上) で Web と WebDAV にログインできること。
+- **SR-9**: WebDAV のクライアントに誤ったパスワードを入れると、10 回目の後は 429 と Retry-After になり、5 分たつと正しいパスワードで入れること。Authentik の LDAP outpost を止めると journal に `the directory did not answer` が出て、再開後に 429 が残っていないこと。
+- **SR-10**: https の構成では Cookie の名前が `__Host-rag_session` などになり、全員が一度ログインし直すこと。モバイルアプリが https と http のどちらのサーバーにもログインでき、ギャラリーのタブが開くこと。http で認証が有効な構成では、バックエンドの起動時に `the session cookie is sent without Secure` の WARN が出ること (dev は認証が無効なので出ない)。
+- **SR-47**: 設定 DB に書けない状態で起動すると、バックエンドが止まり journal に `failed to persist the system configuration; not starting` が出ること (systemd が再起動を繰り返す)。
+- **SR-48**: 旧形式の Cookie は通らないので、全員が一度ログインし直すこと。ブラウザでログアウトした後、同じ Cookie を写した curl が 401 になること。Authentik でログアウトしたとき (フロントチャネル) にアプリのセッションも切れること。Authentik が ID トークンに `sid` を入れ、フロントチャネルの URL に `iss` と `sid` を付けるかは確かめていない。付けない版でも、同一サイトの構成 (既定の同じ IP の別ポート、兄弟のサブドメイン) では iframe に Cookie が付くので、その行は消える。dev で認証を有効にするなら、上の SQL か DB の作り直しが先。
+- **SR-49**: dev の共同編集 (テキストファイルを 2 つのタブで開く) がつながること。SSH のトンネル (localhost) から開いた画面でもつながること。journal に `refused a WebSocket handshake from another origin` が普段の操作で出ないこと。
+
+### 気づいた別の問題
+
+- `AUTHENTIK_LDAP_UID_START` が backend.env に書かれない (settings_table の書き込み先が `c` だけ)。SR-8 の範囲の下限に使うので、書き込み先を `cb` にし、`scripts/settings-registry-allow.txt` の `@env-exempt AUTHENTIK_LDAP_UID_START` の行を消す。
+- 同一サイトの別オリジン (同じ IP の別ポート、兄弟のサブドメイン) からの、Cookie 付きの状態を変える要求を止めるものが無い。SameSite=Lax の Cookie は同一サイトの POST にも付き、`multipart/form-data` と `application/x-www-form-urlencoded` は CORS の事前確認が無いので届く (アップロードなど、`Json` で受けないルート)。SR-49 は WebSocket だけを塞いだ。auth_middleware で、Cookie で認証した GET 以外の要求に Origin (か `Sec-Fetch-Site: same-origin`) を求める形が考えられる。SR の表に無いので今回は触っていない。
