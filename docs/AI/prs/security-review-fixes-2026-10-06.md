@@ -578,3 +578,99 @@ dev のサービスは再起動していない。バックエンドの release �
 - **SR-18 の残り**: `get_local_path` の呼び手 (ダウンロード・プレビュー・索引) はパスで開き直す。確かめてから開くまでの間に、途中のディレクトリを symlink に差し替える競合は、バックエンドの側では防げない。防ぐには、呼び手に開いた `File` を渡す口 (`MetadataStore` に `open_local` のようなもの) を足し、fs バックエンドは `open_beneath` で開いて渡す。
 - **SR-61 の残り**: FUSE の dentry と属性のキャッシュ (`util::ttl_for`) は、`*` に Read のあるものを全員が見るものとして 1 秒キャッシュする。アプリの利用者が引いた直後の 1 秒は、ローカルのアカウントも名前を当てれば stat できる (大きさと時刻)。open と一覧は FUSE に届くので断る。
 - fs と gdrive で所有者や ACL の変更を断ると、Web の ACL の編集は 500 で返る。409 か 400 で、理由を画面に出す方がよい。
+
+## 段 8: 写真と共有 (と SR-90〜SR-92) (2026-10-07)
+
+段 8 の 12 件 (SR-21・SR-22・SR-57・SR-58・SR-62・SR-63・SR-72・SR-85・SR-86・SR-90・SR-91・SR-92) を全部直した。表に無い 1 件 (fs と gdrive の ACL の編集が 500 で返る) も直した。
+欠陥は 3 つの形に分かれた。
+1 つは、見えないものを数えること。写真の一覧の next_offset は他人の行を数え (SR-21)、人物とクラスタの一覧は全員の写真から数えた件数と隠れたクラスタを返し (SR-63)、写真の SSE は見えない写真の削除を流した (SR-62)。
+もう 1 つは、「読めるなら許す」の再発 (くり返し出た型 4)。人物・クラスタ・顔は写真を 1 枚見られるだけで変えられ (SR-22)、アルバムの共有は読めるだけの写真を公開リンクにできた (SR-57)。
+残りは、境界の外へ出るもの。公開共有の要約が作成者の絶対パスと ACL を返し (SR-72)、写真の座標は止める手段なしに外部へ送られ (SR-85)、fs バックエンドは確かめたパスを開き直させた (SR-91)。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-86 | 8945e07d | `PhotoMediaFilters` が queries を重複を畳んだ後に `MAX_RAG_QUERIES` (8 件、SR-75 と共通) で切り、切った件数を `dropped_queries` に持つ。結果の本文に search_rag と同じ注記を出す。スキーマの queries に `maxItems: 8` | `ai_chat/{tools,rag_search,schema}.rs` |
+| SR-90 | 6fd4f3a3 | `save_document` を `Request` で受ける。inode・`write_denial`・Content-Length の超過を本文に触れずに済ませ、`collab_save_body_limit` (`FS_EDITOR_COLLAB_MAX_BYTES` の 4 倍、16 MiB を下回らない。既定で 32 MiB) まで `to_bytes` で読んで解析する。壊れた JSON と空の client_id は 400。ルートの `DefaultBodyLimit` は外した | `api/editor_collab.rs`、`api/mod.rs` |
+| SR-92 | b3b48b50 | `ttl_for` は、認証のある構成では `*` に Read のある inode もキャッシュさせない (`kernel_may_cache`)。無認証の構成と `FS_ATTR_CACHE_PRIVATE` は今までどおり。`FS_ATTR_CACHE_PRIVATE` の説明を合わせた | `util.rs`、`async-setup.sh`、`docs/settings-reference.toml` |
+| (ACL の 500) | 5ca8ef3d | `BackendAccess::refusal` が型付きの `AccessFixedBySettings` を返す。`update_acl` は対象がそれで断られたら 409 と `{"error": "backend_access_fixed", "detail"}`。再帰の更新で下にそのバックエンド (マウント) があれば、そこから下を skipped に数えて続ける。フロントの ACL エディタは、このコードなら「設定画面のバックエンドの『アクセス』で変える」と出す (`aclSaveFailure.ts`) | `storage/backend_access.rs`、`api/files.rs`、`api/test_support.rs`、`Modals/{AclEditor.tsx,aclSaveFailure.ts}`、翻訳 2 つ |
+| SR-72 | 69e323cc | `summary_response`・`transcript_response` に `ReportAudience` (Owner か Share) を足した。Share では、パスを共有のルートからの相対 (`share_relative_path`) にし、各点の payload の `path`・`indexed_path` をそれに置き換え、`owner_uid`・`acl_principals` を消してから units を組む。共有の 2 本は `resolve_public_share_report_target` で対象と共有のルートを引く | `api/ai.rs`、`api/shares.rs` |
+| SR-85 | e956dc9e | 外部サービスの設定 (`FS_EXTERNAL_SERVICES` の JSON) に `geocoding` を足した。`reverse_geocoding_endpoint` が一括の `enabled`・`services.geocoding`・`geocodingUrl` (既定は今までの Nominatim、空欄で止まる) を読み、止まっていれば起動時と 30 分ごとの掃引も `/places` も送らず、`pending_geocode` にも数えない。待ち行列の各要求は送る直前に設定を見直す。座標は小数 5 桁で送る。公開の shell 設定からは `geocodingUrl` を落とす。設定画面の「外部送信が発生する機能」に行と URL の欄を足した | `api/photos/places.rs`、`api/config.rs`、`common/config.rs`、`config/externalServices.ts`、`Config/ExternalServicesSection.tsx`、`common/ExternalServiceUnavailable.tsx`、翻訳 2 つ、`async-setup.sh`、`docs/settings-reference.toml` |
+| SR-62 | 445bc319 | `FsEvent::FileDeleted` に `readers` (`Inode::readers_for_event`: 所有者と ACL で Read を持つ主体) を足し、Web・FUSE の unlink と上書きの rename で詰める。写真のワーカーは `DeletedReaders` に ino ごとに預かり、`AssetDeleted` の `readers` に載せる。SSE は管理者か readers にある uid (か `*`) にだけ流す。後に続く `PeopleChanged`・`SimilarityChanged` も、写真が消えていれば管理者だけ、残っていれば見える人だけにし、クライアントへは `asset_id` を落とす。readers はどちらの型でもシリアライズしない | `common/{event,inode}.rs`、`api/{files,system}.rs`、`vfs/file.rs`、`workers/photo_event_worker.rs`、`api/photos/events.rs` |
+| SR-57 | 5e966f73 | `create_photo_album_share` は、アルバムの各写真に `asset_writable_by` (所有者・ACL の Write・管理者) を求め、外れたら 403 と `{"error": "album_photo_not_writable"}`。共有中のアルバムへの `add_album_items` も同じ規則で断る。フロントはこのコードで理由を出す | `api/photos/{visibility,albums}.rs`、`api/shares.rs`、`Photos/{photoShared.ts,AlbumShareModal.tsx,AlbumsView.tsx}`、翻訳 2 つ |
+| SR-58 | 54b746b3 | `ensure_under_share_root` の一覧の照合をアルバムの共有だけにした。公開の顔のサムネイルは `PhotoStore::representative_face_in_scope` が、代表の顔か写真で指されたクラスタの顔のうち、共有の範囲と作成者の可視性・索引の規則に合うものを 1 本の SQL で返す (代表が合えば代表) | `api/shares.rs`、`stores/photo_store/{faces,assets,mod}.rs` |
+| SR-22 | b041e862 | クラスタは顔のある写真をすべて書けるときだけ変えられる (`clusters_with_unwritable_assets`、`require_clusters_writable`)。人物は管理者・作成者・全クラスタの写真をすべて書ける人だけ (クラスタの無い人物は作成者と管理者だけ、`require_person_writable`)。顔の操作はその写真の書き込み権 (`require_face_writable`)。人物の統合は両方の書き込み権を求め、呼び手に見えるクラスタだけを移す (`merge_people_moving`)。`photo_people.created_by` を足し、API の作成で記録する | `api/photos/{visibility,people,faces,mod}.rs`、`stores/photo_store/{faces,people,assets}.rs`、`stores/migrations/0001_init.sql` |
+| SR-63 | 6b9e0507 | `seen_person_faces` / `seen_cluster_faces` が、見える写真 (可視性・索引の規則・範囲) だけで写真数・顔の数・代表を SQL で数える。`people_as_seen_by` は人物の `cluster_ids`・`cluster_keys`・`primary_cluster_id` を見えるクラスタに絞って件数と代表を差し替え、`visible_people` を通る全部 (一覧・AI チャット・名前の解決) に効く。`clusters_as_seen_by` はクラスタの一覧と変更の応答に掛ける。公開共有の顔クラスタの一覧は共有の範囲で数える | `api/photos/{visibility,people,faces,mod}.rs`、`api/shares.rs`、`stores/photo_store/{faces,mod}.rs` |
+| SR-21 | 40502fe4 | `PhotoAssetQuery` に `visibility`・`visible_foreign` を足し、`album_id`・`album_owner_uid` を `scope` (CatalogScope) にした。`list_assets` は可視性を SQL で掛け、別のバックエンドの写真は呼び手が見えると判じたものだけ通す (`append_asset_visibility_admitting`、`json_each`)。`asset_gate` が索引の規則・可視性・範囲・別のバックエンドの見える写真を `AssetGate` にまとめ、本人の検索・統合検索 (`SearchScope::gate`)・公開共有の検索と一覧が使う。fill_page の一覧 (顔クラスタと類似グループ、本人用と公開共有用) は `list_visible_face_clusters` / `list_visible_similarity_groups` で見える行だけを切る。使われなくなった `list_face_clusters` は消した | `api/photos/{assets,search_unified,faces,visibility,mod}.rs`、`api/shares.rs`、`stores/photo_store/{assets,faces,similarity,mod}.rs` |
+| SR-91 | 473c2936、5d48eaea | `MetadataStore::open_local` (既定は `get_local_path` を開く、fs は `open_beneath` で通常ファイルだけ、routing は転送) と `storage::local_read` を足した。プールの写しならそのパス、そうでなければ開いた File を持ち、それだけを指すパス (`/proc/<pid>/fd/N`) を渡す。ダウンロード (`files/:uuid`、索引ワーカーの読み取りもここ)・WebDAV の GET と COPY・WOPI の GetFile・アーカイブの一覧・ROM の判定・SQLite のプレビュー・共同編集の読み込み・メディアのメタデータ (`ensure_media_metadata`、rich metadata、字幕)・複製・AI チャットの読み取りを替えた | `storage/{local_read,local_fs_backend,routing_metadata_store,mod}.rs`、`common/metadata.rs`、`api/{files,webdav,wopi,db,editor_collab,media_meta}.rs`、`stores/media_metadata.rs`、`ai_chat/{fs_helpers,grep_tool,run_code,safety}.rs` |
+
+### 方針の表と違うところ
+
+- **SR-85: 設定の行は足さず、外部サービスの設定 (`FS_EXTERNAL_SERVICES`) に入れた**。この設定は、外部のホストへ出る機能ごとのスイッチと宛先を 1 つの JSON に持ち、画面の「外部送信が発生する機能」で送るものを示す。逆ジオコーディングを別の行にすると、同じ役目のスイッチが 2 か所になり、設定の連鎖 (Config・設定 DB・AppConfig・API・画面) も 1 本増える。JSON に `geocoding` を足せば、一括の停止 (`enabled: false`) に何もせず従う。settings_table の `FS_EXTERNAL_SERVICES` の説明と settings-reference.toml を合わせた。
+  - 設定が JSON のオブジェクトでなければ送らない。ビューアは壊れた設定を既定 (オン) で読むが、逆ジオコーディングは誰も頼まなくても動くので、閉じる側に倒した。
+  - 失敗した座標はキャッシュしないので、宛先に届かないと 30 分ごとに送り直す (前からの動き)。止めれば送らない。
+- **SR-90: 一時ファイルではなくメモリに読む**。表は「SR-88 と同じ形」。SR-88 の上限は 1 GiB だが、保存の本文は共同編集の上限 (既定 8 MiB) の文書の状態なので、上限を 32 MiB に下げてメモリで読む。JSON の解析にはどのみち全部が要る。
+- **SR-92: 無認証の構成と `FS_ATTR_CACHE_PRIVATE` は変えていない** (指示どおり `*` の inode だけ)。下の「気づいた別の問題」の 1 つ目。
+- **ACL の 500: 409 にした**。再帰の更新の下にそのバックエンドがあるときは、止めずに skipped に数える (前は途中で止まり、半分だけ変わっていた)。FUSE の `setxattr(system.acl)` は前と同じ EIO。
+- **SR-62: 後に続く `PeopleChanged`・`SimilarityChanged` も直した** (表に無い)。削除のワーカーは `AssetDeleted` の直後に、その写真の id を載せた 2 つを全員に流していた。同じ削除の知らせなので、写真が消えていれば管理者だけにした。画面は 2 つの `asset_id` を読まないので、クライアントへは落とす。名前の分からない削除 (取りこぼしの補い・再走査) は管理者だけに流れる。本人の画面は再読み込みまで消えた写真を出す。
+- **SR-57: 共有の後に足す写真も断る** (表に無い)。作成の時だけ確かめると、共有してから読めるだけの写真を足せた。配信の時の判定は前と同じ `check_visible` で、ファイルの共有と同じく、後から書き込み権を失っても共有は残る。
+- **SR-58: フォルダの共有で、共有のルートに置いたハードリンクを uuid で引けなくなった**。最初の名前の親がルートの外にあると、親を辿る判定はルートに着かない。前はルートの一覧の照合がそれを拾っていた。表のとおり一覧の照合はアルバムだけにした。
+- **SR-22: 人物には作成者の列を足した** (表に無い)。クラスタの無い人物は写真が無いので、表の「触る写真への書き込み権」では誰でも改名・統合できたままだった。作成者は自分の人物を、写真の書き込み権が無くても改名・統合できる。人物のクラスタを変えるには、そのクラスタの写真をすべて書ける必要がある。
+  - 自動クラスタは全利用者の顔を照合するので、複数の利用者の写真にまたがるクラスタは、管理者 (か人物の作成者) しか変えられない。PA-22 の「両方に写る人物は、見えるクラスタを書き換えられる」は 403 になった (既存のテストを改めた)。
+  - 統合で呼び手に見えないクラスタが残れば、元の人物は消さずに残す。見えないのに書ける写真 (Write だけの投函箱) のときに起きる。
+- **SR-63: 管理者の一覧は前と同じ** (全部見えるので数え直さない)。公開共有の顔クラスタの一覧は、作成者が管理者でも共有の範囲で数える。公開共有の人物の一覧は前から共有の範囲で数えていた (`SharePersonSummary`)。
+- **SR-21: 別のバックエンドの写真は、要求ごとに一覧を引いて 1 件ずつ判じる**。SQL にはその inode の行が無い。見えると判じた id を `json_each` で SQL に渡し、見えない行は数えない。ふつうは 0 件で、`photo_assets` を 1 回なめるだけ。行ごとの検査は残し、SQL と食い違ったときの権威にした。
+- **SR-91: ジョブに渡すパスは替えていない**。変換 (`api/convert.rs`、AI チャットの `convert_media`)・高解像度化 (`api/ai.rs`、AI チャットの `upscale_image`)・AI チャットのメディア (`ai_chat/media.rs`) は、パスを要求の後で動くジョブに渡すので、開いた File をジョブまで持たせる変更が要る。写真のプレビュー (`api/photos/preview.rs`) は、写真がオブジェクトストレージだけなので fs に届かない。下の「気づいた別の問題」。
+  - 子の exiftool・ffprobe には `/proc/<pid>/fd/N` を渡す。記述子は close-on-exec なので、子の `/proc/self` では開けない。SR-44 で変換器を別の利用者に落とすときは、記述子を渡す形に替える。
+  - 473c2936 だけでは clippy (`needless_borrows_for_generic_args`) が落ちる。段の終わりの検査で見つけ、5d48eaea で直した。
+
+### テスト
+
+- SR-86: `ai_chat::tools` の `a_photo_search_runs_a_bounded_number_of_queries` (50 件は 8 件で切られ、注記に残りの件数が出る、重複は数えない)。
+- SR-90: `editor_collab` の `a_save_is_refused_before_its_body_is_read`。無い uuid・見えないファイル・書けないファイル・上限を超える Content-Length は本文を読まずに断る。壊れた JSON と空の client_id は読んだ後に 400 で、ファイルは変わらない。所有者の保存は書き込まれる。
+- SR-92: `util` の `nothing_an_acl_decides_is_cached_by_the_kernel` (認証のある構成ではキャッシュしない、無認証と `FS_ATTR_CACHE_PRIVATE` ではする)。`ttl_for` はプロセス全体の認証の旗を読むので、規則を分けて確かめた。
+- ACL の 500: `storage::backend_access` の既存のテストに、箱に入れても型で見分けられることを足した。`api::files` の `an_acl_the_backends_settings_fix_is_refused_with_the_reason` (fs バックエンドの上の ACL の編集が 409 とコードと理由を返し、ACL は変わらない) と `a_recursive_acl_update_skips_a_backend_whose_settings_fix_it` (対象なら止まり、routing の仮想フォルダの下のマウントは skipped 1 で続く)。フロントの `aclSaveFailure.test.ts`。
+- SR-72: `api::ai` の `a_share_visitor_sees_no_owner_acl_or_path_above_the_share` (共有の受け手の unit に作成者のパス・owner_uid・acl_principals が無く、本人の unit には残る)。`api::shares` の `a_shared_files_transcript_names_only_the_path_inside_the_share` (実のハンドラで、`/home/alice` の下を共有したときの字幕の path がトップも unit も `/talk.mp3`)。要約は Qdrant を引くので、単体テストでは組み立ての関数を確かめた。
+- SR-85: `api::photos` の `reverse_geocoding_follows_the_external_services_setting` (一括の停止・自分のスイッチ・空欄・壊れた設定・file:// で送らない、ほかの機能のスイッチと古い設定では既定、座標は 5 桁) と `the_places_list_sends_nothing_with_external_services_off` (実のハンドラで、外部サービスを止めると GPS 付きの写真があっても待ち行列に入らず `pending_geocode` が 0)。`api::config` の `the_browser_is_not_told_where_the_geocoder_is`。フロントの `externalServices.test.ts` に 2 本 (設定画面の保存でスイッチと URL が残る、一括の停止で止まる)。
+- SR-62: `api::photos::events` の `a_deletion_reaches_only_who_could_see_the_photo` (名指しの uid と `*` には届き、ほかの uid には `/` の接頭辞でも届かない、名前の分からない削除は届かない、消えた写真の `PeopleChanged` は届かない、残る写真の `SimilarityChanged` は見える人だけ、クライアントへは `asset_id` が無い)。`workers::photo_event_worker` の `a_photos_deletion_names_who_could_see_it` (ワーカーが readers を `AssetDeleted` に載せ、預かりは 1 回で消える)。既存の `events_leave_without_paths_or_uuids` に readers が出ないことを足した。
+- SR-57: `api::shares` の `a_shared_album_holds_only_photos_its_owner_may_write` (読めるだけの写真が入ったアルバムの共有は 403 とコード、外せば共有でき、共有中は読めるだけの写真を足せず、書ける写真は足せる)。フロントの `albumPhotoNotWritable.test.ts`。
+- SR-58: `stores::photo_store` の `a_thumbnail_request_finds_the_clusters_face_inside_the_scope` (範囲の外なら代表の代わりに範囲の中の顔、写真の id でも引け、見えない写真の顔は飛ばし、隠れたクラスタと無い id は None)。`api::shares` の `an_album_share_resolves_only_the_photos_it_lists`。フォルダの共有の uuid の解決は既存の `uuid_outside_the_share_subtree_is_rejected` が通る。
+- SR-22: `api::photos` の `seeing_a_persons_photo_does_not_let_anyone_change_them`。2000 が 1000 に読み取りで共有した写真と、1000 が 2000 のクラスタに入れた自分の写真で、1000 は 田中花子 を改名・統合 (どちら向きも)・クラスタの統合・顔の除外・分割できず 403。自分の顔は外せる。2000 も 1000 の写真が入ったクラスタの人物は改名できない。クラスタの無い人物は作成者だけが変えられ、作成者の無い人物は誰も (管理者以外) 変えられない。投函箱の写真のクラスタは統合で移らず、元の人物に残る。既存の `another_users_person_cannot_be_read_or_changed` と `a_cluster_goes_only_to_a_person_the_user_can_see` を新しい規則に改めた。
+- SR-63: `api::photos` の `a_shared_person_is_counted_over_the_photos_the_viewer_sees` (両方の写真に写る人物は、1000 には自分のクラスタと key と 1 枚・1 顔・自分の写真の代表、2000 には自分の分。両方の写真のクラスタは、保存された代表が 2000 の写真でも 1000 には自分の写真の顔が代表。共有の範囲の外の写真は数えない)。
+- SR-21: `api::photos` の `a_search_does_not_count_photos_the_caller_cannot_see` (2000 の非公開の写真 30 枚に一致する検索は、1000 には 0 件で next_offset 0。場所で絞ると自分の 1 枚で next_offset 1。統合検索も同じ。顔クラスタと類似グループの一覧も他人の分を数えない)。`api::shares` の `a_shared_folders_search_counts_only_the_folder` (共有したフォルダの外の、作成者の写真 20 枚に一致する場所・`/` の接頭辞・外のファイルの接頭辞で、見つからず数えない)。`stores::photo_store` の `a_listing_shows_in_sql_only_what_the_user_sees` (SQL の可視性、別のバックエンドの写真は名指しのときだけ通り、ローカルの行を名指ししても通らない)。直す前のコードでは、1 本目の next_offset が 30 になる。
+- SR-91: `local_fs_backend` の `a_reader_gets_the_file_opened_not_a_path_to_open_again`。開いた後に途中のディレクトリを外への symlink に差し替えても、読み手は元のファイルを読む (古いパスは外へ行く)。symlink・ディレクトリ・差し替えたディレクトリの下のファイルは開かない。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (918 件、無視 1)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナで。clippy は増分の状態で落ちたので `CARGO_INCREMENTAL=0` で流した)、フロントの `pnpm lint` (エラー 0)・`pnpm test` (128 ファイル・1,315 件)・`pnpm exec tsc -b`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・settings-reference.toml の作り直しの差分なし・`check-doc-links.py`。途中の全件のテストで、run_code の実の実行のテスト 3 本が負荷で 1 回落ち、流し直すと通った。
+
+### dev に流す SQL
+
+SR-22 で `photo_people` に列を足した (0001_init.sql)。今の dev の DB には無い。新しいバックエンドは列が無くても落ちない。作成者は「記録なし」と読まれ (クラスタの無い人物は管理者だけが変えられる)、人物を作るたびに journal に `could not record who created a person` が出る。新しいバックエンドを起動する前に次を流すか、DB を作り直す:
+
+```sql
+ALTER TABLE photo_people ADD COLUMN created_by INTEGER;
+```
+
+### 次の起動で変わること
+
+dev のサービスは再起動していない。バックエンドの release バイナリは、次のセットアップ (か再ビルドと再起動) で新しいものになる。フロントは Vite の dev サーバーなので、ページを開き直せば新しいコードになる。
+
+- **dev は無認証で、運用者 (uid 1000) は管理者として扱われる**。SR-21・SR-22・SR-62・SR-63 は管理者には何も変えないので、dev の写真の画面の見え方は変わらない。SR-92 も無認証の構成ではキャッシュを残す。
+- **SR-85**: 逆ジオコーディングは既定でオンのまま、座標を小数 5 桁で送る。設定画面の「外部サービス」で「写真の場所の名前」を切ると送らない。公開の shell 設定から `geocodingUrl` が消える。
+- **SR-57**: 他人から読み取りで共有された写真が入ったアルバムは、共有できない (外すと共有できる)。共有中のアルバムには、書き込み権のある写真だけを足せる。
+- **SR-90**: 共同編集の保存の本文は 32 MiB まで (既定の `FS_EDITOR_COLLAB_MAX_BYTES` の 4 倍)。
+- **SR-91**: fs バックエンドのファイルのダウンロード・プレビュー・メタデータは、バックエンドが開いた記述子から読む。dev に fs バックエンドは無い。
+- **ACL の 500**: fs か gdrive のバックエンドの上で ACL を変えると、409 と理由が出る。dev に該当のバックエンドは無い。
+
+### 次のセットアップで確かめること
+
+- 写真の画面のタイムライン・検索 (語あり・語なし)・人物・顔クラスタ・類似グループが今までどおり出て、スクロールで続きが読めること。
+- 設定画面の「外部サービス」に「写真の場所の名前 (逆ジオコーディング)」の行と URL の欄が出ること。切って保存すると、30 分ごとの掃引で journal に Nominatim への要求が出ないこと (`/places` の「解決中」の表示も出ない)。
+- テキストエディタの保存 (共同編集の JSON の形) が今までどおり通ること。
+- WebDAV の GET と COPY、Collabora での編集 (WOPI の GetFile)、SQLite のプレビュー、アーカイブの一覧、AI チャットの read_file と grep が、オブジェクトストレージのファイルで今までどおり動くこと (読む場所はプールのパスのまま)。
+- 読み取りで共有された写真を入れたアルバムの共有が、理由つきで断られること。
+- 認証のある構成と一般ユーザーは dev に無いので、SR-21・SR-22・SR-62・SR-63・SR-92 の断る側は単体テストで見ている。
+
+### 気づいた別の問題
+
+- **無認証の構成の FUSE のキャッシュ**: `ttl_for` は無認証の構成では全部を 1 秒キャッシュさせる。無認証の構成でも管理者は `FS_NO_AUTH_UID` だけで、ほかのローカルのアカウントは管理者ではない。運用者が引いた直後の 1 秒は、ほかのアカウントも名前を当てれば何でも stat できる (SR-92 と同じ形)。指示どおり `*` の inode だけを変え、ここは触っていない。
+- **自動クラスタが利用者をまたぐ**: `find_or_create_face_cluster` は全利用者のクラスタと照合する。SR-22 の規則では、複数の利用者の写真にまたがるクラスタは管理者しか変えられず、人物はその作成者と管理者だけが変えられる。家族で同じ人を撮る構成では人物の画面がほぼ読み取り専用になる。利用者ごとにクラスタを分けるのが構造の直し方。
+- **SR-91 の残り**: 変換・高解像度化 (Web と AI チャット) と AI チャットのメディアは、まだ `get_local_path` のパスをジョブに渡す。fs バックエンドのファイルを入力にすると、確かめてから開くまでの差し替えが効く。開いた File (か、それを写した一時ファイル) をジョブまで持たせる変更が要る。
+- `PeopleChanged` の `person_ids`・`cluster_ids` は、写真に結び付かない変更 (人物の作成・改名・グループ) ではまだ全員に流れる。id だけで名前は載らない。
