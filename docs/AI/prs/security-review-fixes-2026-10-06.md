@@ -144,3 +144,72 @@ dev のサービスは再起動していない。バックエンドの release �
 - **SR-30・SR-31**: 256 MiB を超える PNG にサムネイルが作られず (否定のマーカーが残る)、画像の索引はサムネイルで説明されること。256 MiB を超える docx は名前だけで索引されること。
 - **SR-39**: スクリプトを含む公開ページ (index.html と同じフォルダの .js) が今までどおり動くこと。DevTools で、その .js の要求が `Sec-Fetch-Site: cross-site` で届いていること (sandbox の不透明なオリジンから)。same-origin で届くブラウザーがあれば、公開ページのスクリプトが 403 になる。
 - **SR-14**: Collabora で文書を開いて編集・保存できること。DevTools のコンソールに CSP の違反が出ないこと (特に `connect-src` の WebSocket、`img-src` の blob:)。dev では上流の CSP が `https://`・`wss://` のホストを名乗るが、`'self'` で平文 HTTP の自分のオリジンも通るはず。違反が出たら、その指示を上流の設定で直すか、`cool_html_csp` で足すかを決める。
+
+## 段 3: AI チャットの外向きの経路と確認待ち (2026-10-07)
+
+段 3 の 13 件 (SR-4・SR-23・SR-24・SR-25・SR-26・SR-45・SR-64・SR-65・SR-66・SR-67・SR-68・SR-69・SR-75) を直した。
+中心は、くり返し出た型 2「確認待ちを通らない外向きの経路」である。
+yt-dlp の事前取得、サブエージェントの委任先、MCP の「常に許可」、別のノードのモデルへの読み取りの結果。
+どれも、利用者の決めていない宛先へ、読んだ内容を運べる経路だった。
+直し方は 2 つに分かれる。確認待ちのカードに載せる (SR-4・SR-25・SR-26・SR-66) か、宛先をこちらで絞る (SR-23・SR-45・SR-67・SR-69) かである。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-4 | 30f14972 | `yt_dlp_info`・`yt_dlp_search` は yt-dlp を起動せず、同名の kind の確認待ちのカードを返す。「実行」の後に `execute_yt_dlp_info_operation`・`execute_yt_dlp_search_operation` が取りに行き、結果を `context` で返す。ダウンロードのカードの前のタイトルの取得はやめ、カードには URL か検索式を出す。カードを作る時点の検査は形だけにし、ホスト名の解決は「実行」の後に移した。管理者の設定 `ai_chat_ytdlp_enabled` (`FS_AI_CHAT_YTDLP_ENABLED`、既定 true) でツールを一覧から外せ、オフにする前のカードも実行しない。承認後の follow-up の結果は 700 → 4,000 文字 | `ai_chat/{tools,schema,operations,fs_helpers,prompt,config}.rs`、設定の鎖 (`common/{config,app_config}.rs`・`config_store.rs`・`api/config.rs`・`bootstrap/setup.rs`・`main.rs`・`async-setup.sh`・`settings-reference.toml`)、`AIChat.tsx`・`operationFollowUp.ts` (新規)・`UnifiedConfigForm.tsx`・`types/config.ts`・翻訳 2 つ・`AI_Chat.md` |
+| SR-23 | c154716c | yt-dlp に渡せるのは、許可した接頭辞の検索式か、url crate で解いた http/https の URL (正規の形) だけ (`ytdlp_target`)。スキーム無し・`//host`・大文字のスキーム・認証情報・10 進や 16 進の IPv4 も断る。`common/egress_proxy.rs` (新規) の中継を yt-dlp の起動ごとに立て、`--proxy` で渡す。中継は接続のたびにポート (80/443) と、名前を引いた全アドレスが公開のものかを確かめ、確かめたアドレスへつなぐ。私設のアドレスの判定は `is_public_address` 1 か所 | `common/egress_proxy.rs`、`ai_chat/{util,fs_helpers,tools,operations}.rs`、`async-setup.sh` (`AI_YTDLP_ALLOW_PRIVATE_URLS` の説明)、`AI_Chat.md` |
+| SR-24 | 6993aa5a | MCP の状態を `status_value` に切り出し、一般ユーザーには名前・件数・エラー (中の URL は `<url>`) だけを返す。`config`・`capabilities`・組み込みの web 検索の URL は管理者だけ。`/internal/ai/status` は呼び手が管理者かを見る。チャットの metadata は誰にも一般ユーザーの形 | `ai_chat/{mcp,searxng,runtime,status_payload}.rs` |
+| SR-26・SR-66 | 6905c3e2 | MCP のカード (`mcp_pending_operation`) の `preview.arguments` に送る引数を出す (秘密らしいキーは長さだけ、20,000 文字で切る)。ToolTraceView は「送る引数」として 8 行か 800 文字で畳む。カードに `approval_key` (`mcp_call:<サーバー>/<ツール>`) を持たせ、「常に許可」はそれで覚える。`approval_key` の無い `mcp_call` は即実行しない | `ai_chat/{mcp,approval}.rs`、`ToolTraceView.tsx`・`operationFollowUp.ts`・翻訳 2 つ・`AI_Chat.md` |
+| SR-69 | e30e5c92 | stdio の MCP サーバーを `/usr/bin/env -u NAME ... -- <command> <args>` で起動し、`PATH`・`HOME`・`LANG` と定義の `env` 以外を外す (`stdio_launch`)。コマンドラインに載るのは名前だけ。`common/env.rs` に `environment_names` | `ai_chat/mcp.rs`、`common/env.rs`、`AI_Chat.md` |
+| SR-64 | 0fc91698 | `POST /ai/chat` は `session_id` の持ち主を最初に確かめ、違えば (存在しない id も) 錠と中継表に触る前に 404 `session_not_found` | `ai_chat/runtime.rs` |
+| SR-65 | 6a756619 | 確認待ちの件数と削除を `owner_uid` で絞り、上限を利用者ごとに 200 件にした | `stores/ai_chat_store.rs`、`ai_chat/safety.rs` |
+| SR-67 | 7e3e6568 | `ai_client_builder` に `redirect::Policy::none()`。バックエンド・写真の索引・RAG の索引のクライアントがこれを使う | `common/http.rs` |
+| SR-75 | 059e72da | `search_rag` の queries を重複を除いて 8 件に切り (`rag_queries`)、外した件数を結果に注記する。スキーマに `maxItems: 8` | `ai_chat/{rag_search,schema}.rs`、`AI_Chat.md` |
+| SR-68 | c0bb7fce | GPU グループごとに、チャットのクレームが切れ目なく続いた時間を数え (`PriorityRun`)、10 分で 60 秒の休みを入れる。休みの間は立ても更新もせず、ターンのガードは自分のクレームを外す。`/ai/chat/activity` は 1 人 3 秒に 1 回まで (429)、ホルダーは利用者ごと | `ai_chat/runtime.rs`、`ai-features.md` |
+| SR-45 | 457ffd95 | `RowReach` (この機械 / ほかのノード / 外部の API) を行の URL から決める。子を走らせてよい行 (`delegable_rows`) は、この機械とほかのノードの行と、会話のモデルが外部の API のときに限り同じ API の行。モデルが外部の API の行を名指ししても断る。task の公開の条件と説明の行もこれで数える | `common/config.rs`、`ai_chat/{subagent,schema,runtime}.rs`、`AI_Chat.md` |
+| SR-25 | 3e252715 | LLM 行に `confirm_reads` (未設定ならほかのノードの行だけ有効)。有効な行では、ファイルを読む・探す 12 のツールと `input_files` 付きの `run_code` が kind `read_tool` のカードになる (`read_confirmation_card`、親のループと子のループの両方)。親の行が有効なら子も確かめる。承認後は `execute_read_tool_operation` が読み、16,000 文字まで渡す。設定画面の LLM 行に「読み取りの確認」(自動 / 確認する / 確認しない) | `common/config.rs`、`ai_chat/{approval,subagent,operations}.rs`、`UnifiedConfigForm.tsx`・`types/config.ts`・`operationFollowUp.ts`・翻訳 2 つ・`AI_Chat.md` |
+
+### 方針の表と違うところ
+
+- **SR-4: カードを作る時点では名前も引かない**。表は「確認待ちにする」だけだった。前の検査 (`validate_public_http_url`) は、カードの前にホスト名を DNS で引いていた。名前を引くだけで、モデルが名前に埋めたもの (`<読んだ内容>.attacker.example`) は相手の DNS サーバーに届く。そこで、カードの前は形だけを見て、名前は「実行」の後に引く。
+- **SR-4: 承認後にモデルへ渡す結果を 700 → 4,000 文字にした**。クリックの経路では、結果がフロントの follow-up の文に乗ってモデルへ届く。700 文字では、検索の候補が数件しか入らない。ターンの中の経路 (`settle_pending_result`) と同じ 4,000 文字にそろえた。読み取りのカード (SR-25) だけは 16,000 文字 (読むツールの上限と同じ)。
+- **SR-23: 検査するプロキシは入れた**。大きすぎる場合の代わりの手 (渡す前の検査だけ) にはしなかった。yt-dlp の汎用抽出器は 302 を別のホスト・別のポートへ辿る。手元の yt-dlp 2026.08.19 で、中継なしでは別のポートのサーバーに届き、中継を通すと届かないことをテストで確かめた (`ytdlp_reaches_a_redirect_target_only_without_the_proxy`)。yt-dlp は `--proxy` があると環境の `NO_PROXY` を見ず (`{'all': proxy}`、requests の `trust_env = False`)、ffmpeg にも `HTTP_PROXY` で同じ中継を渡す。中継に資格は付けていない。走っている間に同じ機械の別の利用者がポートを見つけても、通れるのは公開の web (80/443) だけで、それは中継が無くても届く先である。
+- **SR-23: 検索の接頭辞は 7 つに絞った**。`ytsearch`・`ytsearchdate`・`nicosearch`・`nicosearchdate`・`gvsearch`・`scsearch`・`bilisearch`。件数は 1〜20 に丸め、`all` は断る。ほかのサイトの検索は、検索ページの URL で渡せる (中継を通る)。
+- **SR-25: 既定で有効なのは「ほかのノード」の行だけ**。外部の API の行は既定で無効にした。決めたこと 5 の対象は別ノード (AI ゲートウェイ経由) で、外部の API の提供元の乗っ取りまでは前提にしていない。外部の API にも確認を掛けたい管理者は、行ごとに「確認する」を選べる。行の場所は URL だけで決め、名前は引かない (`row_reach`)。ドットの無い名前・`.local`・`.lan`・`.internal`・`.home.arpa`・`.localdomain`・`.ts.net` はほかのノード、それ以外のドット付きの名前は外部の API とみなす。
+- **SR-25: フルアクセスと「常に許可」は読み取りのカードにも効く**。権限の分岐を `ApprovalPolicy` 1 か所に置く設計 (chat-agent-upgrade-2026-09-20.md) に合わせた。フルアクセスを選んだ利用者は、この守りも外したことになる。管理者は `ai_chat_full_access_enabled` でフルアクセスそのものを消せる。
+- **SR-25: `task` の子は親の設定を受け継ぐ**。表には無い。親が確認の要る行で、子がこの機械の行なら、子は確認なしに読み、報告に中身を書いて親 (別のノード) に返せる。そこで、親の行が有効なら、子はどの行で走っていても読み取りを確かめる。
+- **SR-26: 秘密らしいキーの値は伏せ字にするが、長さは見せる**。伏せ字だけだと、プロンプトインジェクションで読んだ中身を `token` のキーの下に入れれば、カードから隠せる。長さが見えれば、長い「トークン」に気づける。
+- **SR-45: 「利用者が明示する」は、チャットのモデルにその行を選ぶこと**。表の「利用者が明示しない限り」を、新しい UI を作らずに満たした。外部の API へ委任したいときは、その API の行を会話のモデルに選ぶ。モデルが `model_id` で名指ししただけでは断る (プロンプトインジェクションでも名指しできるため)。
+- **SR-65: 1 人あたりの上限を 1,000 から 200 に下げた**。利用者ごとに数えると、表の大きさは人数に比例する。1 人が抱えるカードは、普通の使い方では数件である。
+- **SR-68: 休みの長さと間隔は定数にした** (10 分続いたら 60 秒、入力中の通知は 1 人 3 秒に 1 回)。設定の表には足していない。
+- **SR-69: `env -i` ではなく `env -u NAME` にした**。`env -i` は環境を全部消すので、定義の `env` の値をコマンドラインで渡すほかなくなり、`ps` で読める。`-u` なら、コマンドラインに載るのは変数の名前だけで、値は rust-mcp-transport の `envs` で環境に乗る。UTF-8 でない名前の変数は外せない (rust-mcp-transport が `String` の引数しか取らない)。
+
+### テスト
+
+- SR-4: `tools.rs` の `yt_dlp_card_tests` に 4 本。4 つのツールが `.invalid` のホスト (引けば失敗する名前) でもカードを返し、ask ではカードのまま残ること。実行の時点で名前を引くこと。私設のアドレス・別のポート・オプションの形 (と SR-23 の書き方) はカードにならないこと。設定のオフで一覧から消え、呼び出しも既存のカードも断られること。フロントは `operationFollowUp.test.ts` (承認された結果は 4,000 文字まで、エラーは 700 文字) と `UnifiedConfigForm.test.tsx` (スイッチの描画)。
+- SR-23: `util.rs` の `ytdlp_target_tests` に 3 本。断る値・通す値とその正規の形、search_source の形、本物の yt-dlp で中継の有無による 302 の行き先 (yt-dlp が無ければ飛ばす。`logging.rs` の許可リストにその 1 行を足した)。`egress_proxy.rs` に 5 本: 公開のアドレスの判定、公開の方針が loopback・別のポート・loopback に解決される名前・https の absolute-form をつなぐ前に断ること、許した宛先のトンネルと平文 HTTP (origin-form への書き換えと `Connection: close`)、302 で許さない宛先へ行けないこと (reqwest で)、手放すと止まること。
+- SR-24: `mcp.rs` の `status_tests` に 3 本。args・env・URL に資格情報を書いた定義で、一般ユーザーの形に資格情報も command も出ず、URL を伏せたエラーは出ること。管理者の形には定義が残ること。組み込みの web 検索の URL。
+- SR-26・SR-66: `mcp.rs` の `card_tests` に 3 本 (引数の表示と伏せ字の長さ、大きな引数の切り方、「常に許可」が 1 つのサーバーの 1 つのツールにだけ効き、素の `mcp_call` は効かないこと)。フロントは `approvalCard.test.tsx` (カードの描画・畳み・開いたとき、`collapsedArguments`、`alwaysAllowKey`)。
+- SR-69: `mcp.rs` の `stdio_env_tests`。rust-mcp-transport と同じ起動 (継承 + `envs` + 引数) で `env` を表示する子を動かし、テストが置いた秘密が届かず、定義の `env` と `PATH` は届き、起動の時点にあったほかの変数が残っていないこと。値が引数に出ないこと。
+- SR-64: `runtime.rs` の `session_owner_tests`。他人の会話への要求が 404 になり、中継表に何も残らず、持ち主が錠を取れること。存在しない id も 404。
+- SR-65: `ai_chat_store.rs` の `one_users_cards_do_not_push_out_anothers`。
+- SR-67: `http.rs` の `the_ai_client_does_not_follow_a_redirect` (307 を辿らず、転送先に要求が届かない)。
+- SR-75: `rag_search.rs` の `query_cap_tests`。
+- SR-68: `runtime.rs` の `chat_priority_tests` に 4 本 (10 分で休み・休みの後に戻る、リースより長い切れ目で数え直す、利用者ごとの間隔、ハンドラの 429)。
+- SR-45: `subagent.rs` の `a_task_stays_on_rows_the_user_already_sends_to` と `config.rs` の `row_reach_tests`。
+- SR-25: `approval.rs` の `read_confirmation_tests` に 3 本 (行ごとの既定・上書き・往復、読むツールだけがカードになり方針が効くこと、別のノードの行では親のループがカードを返して読まず、承認後に読み、この機械の行ではすぐ読むこと)。フロントは `aiEndpoints.test.ts` (`confirm_reads` の往復)・`operationFollowUp.test.ts` (読み取りは 16,000 文字まで)・`UnifiedConfigForm.test.tsx` (LLM 行だけに選択肢)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (845 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナで)、フロントの `pnpm lint` (エラー 0)・`pnpm test` (126 ファイル・1,304 件)・`pnpm exec tsc -b`、`bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`、`settings-reference.toml` の再生成の差分 (無し)。
+
+### 次のセットアップで確かめること
+
+dev のサービスは再起動していない。バックエンドの release バイナリと backend.env は、次のセットアップ (か再ビルドと再起動) で新しいものになる。フロントは Vite なので、ページを開き直せば新しいコードになる。
+
+- **SR-4**: チャットで「この動画の情報を調べて」「〜を検索して」がカードになり、「実行」で結果が次の返答に入ること。フルアクセスではカード無しで続くこと。ダウンロードのカードに URL か検索式が出ること。backend.env に `FS_AI_CHAT_YTDLP_ENABLED='true'` が入り、設定画面のスイッチを切るとツールが消えること。
+- **SR-23**: 中継を通した yt-dlp で、YouTube の動画 (https、CONNECT) と、HLS / DASH を ffmpeg で結合する動画がダウンロードできること。ニコニコ動画の検索 (`nicosearch`)。journal に `egress proxy refused` が出たら、その宛先が正当なものかを見る (CDN が私設のアドレスに解決される構成などは、`AI_YTDLP_ALLOW_PRIVATE_URLS` でしか通せない)。
+- **SR-25**: dev の P40 の行 (`100.119.12.1`) は既定で読み取りを確かめるようになった。read_file などがカードになり、「実行」で結果が次の返答に入ること。「常に許可」を押すと、そのツールはページを開いている間カード無しで走ること。信頼できるノードなら、行の「読み取りの確認」を「確認しない」にする。公開の名前 (ドット付き) で登録した AI ノードは外部の API とみなされ、既定では確かめない。そういう行は「確認する」を選ぶ。
+- **SR-45**: ローカルの行で話しているとき、外部の API の行がある構成で task が出ない (ほかに委任できる行が無ければ) か、ローカルとほかのノードの行にだけ委任すること。
+- **SR-68**: 長いチャットの間 (10 分を超える)、索引の進み具合がときどき戻ること。入力中に `/ai/chat/activity` の 429 がコンソールを埋めないこと (ページは 4 秒に 1 回しか送らない)。
+- **SR-69**: stdio の MCP サーバー (npx で起動するものなど) が、`PATH`・`HOME`・`LANG` と定義の `env` だけで起動し、ツールの一覧が取れること。npm のキャッシュなどの変数が要るサーバーは、定義の `env` に足す。
+
+### 気づいた別の問題
+
+- `photo_search` の queries (と query) の件数にも上限が無い。`ranked_assets` を件数分、直列に回す (`tools.rs` の `unified_photo_records` の `per_term`)。SR-75 と同じ形だが、SR の表に無いので今回は触っていない。
