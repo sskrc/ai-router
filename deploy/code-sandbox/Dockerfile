@@ -5,7 +5,10 @@
 # --user 65534:65534 / --cap-drop ALL を必ず付けるので、この像自体は
 # 「必要なものが入っているだけ」でよい。逆に言えば、ここに入れたものが
 # モデルの書いたコードから触れるすべてになる。
-FROM python:3.13-slim
+#
+# 土台の像はダイジェストで固定する (security-review-2026-10-06.md SR-80)。
+# 上げる手順は docs/setup.md の「固定した版とハッシュの更新」。
+FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
 
 # 日本語のラベルを描く図で豆腐 (□□□) にならないように CJK フォントを入れる。
 # matplotlib はフォントを名前で引くので、入れたうえで下の matplotlibrc で指名する。
