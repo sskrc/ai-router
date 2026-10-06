@@ -44,3 +44,45 @@ dev のサービスは再起動していない。バックエンドの release �
 - **SR-83**: 写真の意味検索 (encode-text を呼ぶ) が今までどおり返ること。
 - **SR-7**: 設定を欠いてセットアップモードで起動したとき、設定 DB の隣に root の 0600 の `setup-token` ができ、ログにその場所が出ること。LAN の別の機械から開くと /api/setup が Caddy で 403 になること。SSH のトンネルで 127.0.0.1 から開き、トークンを入れれば完了でき、完了後にファイルが消えること。LXD の proxy が PROXY protocol を送らない構成だと全員が 127.0.0.1 に見えるので、そのときはトークンだけが守りになる。
 - **SR-11**: dev (Caddy → Vite → バックエンド) で Collabora の文書が開き、WebSocket がつながること。外側に TLS の終端がある構成では、data-host が wss になること。外側のプロキシが Host を書き換える構成では、app_ws_origin が一致せず転送ヘッダの値になる。そこで ws / wss がずれたら、外側のプロキシに X-Forwarded-Proto を渡させる。
+
+## 段 2 (フロント) (2026-10-06)
+
+段 2 のうち、フロントだけで閉じる SR-1・SR-6・SR-40・SR-77・SR-78・SR-79 を直した。
+SR-39・SR-14 (バックエンド) は別に直す。
+どれも「ファイルや相手やモデルが決めた値を、アプリのオリジンで解釈させない」直しで、値の行き先を許可リストか、解釈されない形 (テキストのノード・`data:`・octet-stream) に変えた。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-1 | 132beaca | クエリの検査を `public/emulator-params.js` の `resolveEmulatorParams` に切り出し、emulator.html はその結果だけを EmulatorJS に渡す。system は既知のコア名と別名の固定の集合だけ (`Object.prototype` の名前も通さない)。rom は同じオリジンの `/api/fs/files/` と `/api/v1/public/shares/` だけで、URL として解いた後の path と query を渡す。外れたら起動しない | `public/emulator-params.js` (新規)、`public/emulator.html`、`utils/fileUtils.ts` (`ROM_SYSTEMS` を export) |
+| SR-6 | 0af7a7af | `GrowiMarkdownPreview` に `allowImageSrc` を足し、チャットの 3 か所 (回答・途中の回答・サブエージェントの報告) が `isLocalImageSrc` (同じオリジン・`data:`・このオリジンの `blob:`) を渡す。拒まれた画像はその URL へのリンク (文字は alt か URL) で出し、リンクの中では文字だけにする。同じ判定を回答の中の PlantUML と Mermaid にも掛けた | `Markdown/imagePolicy.ts` (新規)、`Markdown/GrowiMarkdownPreview.tsx`、`AIChat/AIChat.tsx`、`AIChat/ToolTraceView.tsx`、翻訳 2 つ |
+| SR-40 | b514d535 | `blobType.ts` を足した。blob: に付けてよい型はラスター画像 (jpeg・png・gif・webp・bmp) だけで、ほかは `application/octet-stream`。.eml の添付は常に octet-stream (表示しないので型は要らない)。.svg.gz は `data:` URL で `<img>` に渡す | `utils/blobType.ts` (新規)、`EmailPreview.tsx`、`MsgPreview.tsx`、`GzipPreview.tsx` |
+| SR-77 | 6d40f0e4 | `htmlPreviewSrcDoc.ts` の「文書の先頭 (先頭の doctype の直後) に置く」処理を `withLeadingMeta` に切り出し、メールの srcDoc も使う。doctype・html・head・body のどれも無い断片だけは、今までどおり標準モードの殻で包む | `utils/mailSrcDoc.ts`、`utils/htmlPreviewSrcDoc.ts` |
+| SR-78 | 780e579d | 名前札を Monaco のコンテンツウィジェットにし、名前はノードの `textContent` に入れる。位置は y-monaco と同じ読み方 (awareness の `selection.head`) で、awareness の変化と編集のたびに置き直す。`<style>` に入るのは選択とキャレットの規則だけで、許可リストを通った色とクライアントの id から作る。`escapeCssContent` は消した | `Code/collabCursors.ts` (新規)、`Code/CollaborativeMonacoEditor.tsx`、`index.css` (`.collab-name-tag`) |
+| SR-79 | d0c0933d | `svgSanitize` の href・xlink:href・src は、リンク (`<a>`) 以外では `#` で始まる文書内の参照だけを残す。style 属性や fill などの `url()` も、`#` 以外を指すものは属性ごと落とす (@import・image-set・CSS のエスケープも)。この CSS の判定 `cssFetchesOutside` は SR-6 の Mermaid の掃除と共有 | `utils/svgSanitize.ts`、`Markdown/imagePolicy.ts` |
+
+### 方針の表と違うところ
+
+- **SR-1: rom は「/api/ の経路」より狭くした**。アプリが渡す rom は、ファイルの内容 (`/api/fs/files/<uuid>/<名前>`) と共有の内容 (`/api/v1/public/shares/<token>/content`) の 2 つだけなので、その 2 つの接頭辞に絞った。emulator.html に meta の CSP は足していない。EmulatorJS はコアを `blob:` のスクリプトとして動かすので、CSP で `blob:` を許すほかなく、この経路の守りにならない。
+- **SR-6: チャットの PlantUML と Mermaid にも同じ判定を掛けた**。どちらも回答の中で自動で外へ取りに行く画像で、表の「チャットの回答の画像」に入ると判断した。
+  - PlantUML は図の本文がそのまま URL になる。既定のサーバーは plantuml.com で、モデルが書いた本文が開いただけで外へ出る。そこで、サーバーが別のオリジンなら自動で描かず、本文と「PlantUML 図を開く」リンクを出す。チャットの PlantUML の図は、同じオリジンに PlantUML を置いた構成でないと、その場では描かれなくなった。ファイルのプレビューは今までどおり描く。
+  - Mermaid は `A@{ img: "https://..." }` を `<image href>` に描き、`style`・`classDef` の値を style 属性と図の `<style>` に入れる。チャットでは、`#` 以外を指す参照を外し、外へ取りに行く `<style>` は丸ごと落とす。Mermaid が自分で書く `<style>` は `url(#...)` しか使わないので、落ちるのは URL を書かせた図の色だけ。
+- **SR-40: SVG は「許可リストの型」ではなく `data:` URL にした**。`image/svg+xml` はそれ自体が文書の型なので、blob: で許せる型に入れられない。`<img>` で SVG を描くには型が要るので、オリジンを持たない `data:` URL で渡す。
+- **SR-79: リンクは `#` 以外も残した**。`<a>` は押すまで何も取りに行かないので、`#`・`/`・http(s) を残した (調査の判断と同じ)。前は通していた `blob:` は、リンクでも落とした。
+
+### テスト
+
+- SR-1: `utils/__tests__/emulatorParams.test.ts`。`emulator-params.js` を node の vm で、ブラウザが渡すもの (URL・URLSearchParams) だけを与えて動かす。アプリが渡す全部のコア (`ROM_SYSTEMS` の値と `mame2003_plus`) が通ること、`../` で遡る system・未知の名前・`__proto__` などを拒むこと、別のオリジン・`//host`・`javascript:`・`/pages/`・`..` と `%2e%2e` で遡る rom を拒むこと、emulator.html がこの関数を通してクエリを読むこと。
+- SR-6: `Markdown/__tests__/imagePolicy.test.tsx` (react-dom/server で描く)。外部の画像と raw HTML の `<img>` が `<img>` にならずリンクになること、リンクの中では文字だけになること、同じオリジンの画像は描くこと、`allowImageSrc` 無し (ファイルのプレビュー) は今までどおりであること、PlantUML が別のオリジンなら `<img>` を出さず同じオリジンなら描くこと、`isLocalImageSrc` が `//host`・`\\host`・別のオリジンの `blob:` などを拒むこと。`Markdown/__tests__/svgResourcePolicy.test.ts` (jsdom) は Mermaid の SVG から外部の image・style 属性・`<style>` が消え、`url(#...)` とリンクは残ること。
+- SR-40: `utils/__tests__/blobType.test.ts`。SVG・HTML・XML・JS などが型を持たないこと、SVG の `data:` URL が元のバイトに戻ること、EmailPreview と GzipPreview がメールの型や `image/svg+xml` を Blob に渡さないこと。
+- SR-77: `utils/__tests__/mailSrcDoc.test.ts` に 3 本 (jsdom で解く)。`<head>` より前の画像・コメントや属性の中の `<head`・先頭の doctype のどれでも、meta が head の中で画像より前にあること。直す前の実装では 3 本とも落ちる形にした。
+- SR-78: `Code/__tests__/collabCursors.test.ts` (jsdom)。キャレットの CSS に `content` が無いこと、改ページと `}` を含む名前が `textContent` にそのまま入って head に何も足さないこと、エディタのソースが名前をスタイルシートに書かないこと。
+- SR-79: `utils/__tests__/svgSanitize.test.ts` に 3 本。外部の image・feImage・use と `blob:` が消え `#pad` は残ること、外へ取りに行く CSS (エスケープを含む) が消え `url(#m)` の mask と clip は残ること、リンクは web の住所を残し image は残さないこと。
+- 段の終わりに dev のコンテナで `pnpm test` (123 ファイル・1,294 件) と `pnpm lint` (エラー 0)、ホストで `tsc -p tsconfig.app.json --noEmit` を通した。
+
+### 確かめていないこと
+
+ブラウザでは動かしていない。dev のサービスも再起動していない (フロントは Vite の dev サーバーなので、ページを開き直せば新しいコードになる)。
+
+- **SR-1**: ROM (.nes など) と、ZIP の ROM を共有リンクからも開いて、エミュレータが今までどおり起動すること。`/emulator.html?rom=/api/fs/files/x/a.nes&system=../x` が「Missing or unsupported」の表示で止まること。本番の構成では `/emulator-params.js` が Caddy の file_server から配られること (`@app_page` の CSP が付くが、スクリプトの応答なので関係しない)。
+- **SR-6**: チャットで外部の画像を含む回答がリンクで出ること、run_code の図など同じオリジンの画像は今までどおり出ること。Mermaid の図の見た目が変わらないこと (掃除は HTML として解き直して書き戻すので、図の SVG の中身は変わらないはず)。
+- **SR-78**: 2 つのブラウザで同じファイルを開き、名前札がキャレットの上に出ること、1 行目では下に回ること、相手の編集と移動に付いて動くこと、相手が抜けたら消えること。見た目は前の `::after` に寄せたが、寸法は目盛り (`--space-1`/`--space-3`・`--radius-1`・`--text-2`) にそろえたので、少し変わる。
