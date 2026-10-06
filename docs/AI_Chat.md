@@ -233,6 +233,10 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 | --- | --- | --- |
 | `query` | Yes | ファイル名、パス、またはワイルドカード |
 | `max_results` | No | 最大件数。既定値 `12`、最大 `25` |
+| `max_scan_dirs` | No | 走査するディレクトリ数の上限。既定値 `500`、最大 `5000` |
+| `max_depth` | No | ルートから辿る深さの上限。既定値 `8`、最大 `64` |
+| `exact_name` | No | `true` のとき、名前か path の全体が `query` と一致するものだけを返す (大文字小文字は区別しない)。既定値 `false` |
+| `include_dirs` | No | `false` のとき、ディレクトリを結果に含めない。既定値 `true` |
 
 できること:
 
@@ -243,9 +247,8 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id` は内部実装用です�
 
 制限:
 
-- 走査ディレクトリ数の既定上限は `500`
-- 深さの既定上限は `8`
-- 上限に達した場合、結果は一部になる
+- 走査はルートからの幅優先で、`max_depth` より深いディレクトリは辿らない
+- `max_results` 件そろうか、`max_scan_dirs` 個のディレクトリを見た時点で走査を止める。辿っていないディレクトリが残っていれば、結果に「走査上限に達したため結果は一部です」と書く
 
 ### `list_files`
 
@@ -709,19 +712,32 @@ URL のメディア情報を取得します。
 | `query` | 条件付き | 画像内容、被写体、行動、OCRなどを探す自然言語 |
 | `queries` | 条件付き | 複数の画像内容条件 |
 | `query_match` | No | `any` (OR、既定) または `all` (AND) |
-| `camera` / `cameras` | 条件付き | カメラのメーカー名や機種名。部分一致 |
+| `cameras` | 条件付き | カメラのメーカー名や機種名の配列。部分一致 |
 | `camera_match` | No | カメラ条件内の `any` / `all` |
-| `person` / `people` | 条件付き | 登録済み人物名またはalias。完全一致を優先し、候補がなければ部分一致 |
+| `people` | 条件付き | 登録済み人物名または alias の配列。完全一致を優先し、候補がなければ部分一致 |
 | `people_match` | No | 人物条件内の `any` / `all` |
-| `place` / `places` | 条件付き | 都道府県、市区町村、施設名など。`place_label` とpathに部分一致 |
+| `places` | 条件付き | 都道府県、市区町村、施設名などの配列。`place_label` と path に部分一致 |
 | `place_match` | No | 場所条件内の `any` / `all` |
 | `date_from` | 条件付き | 撮影日時の開始。日付だけの指定も可能 |
 | `date_to` | 条件付き | 撮影日時の終了。日付だけならその日の終端を含む |
 | `media_type` | No | `image` または `video` |
-| `dir_prefix` | No | 検索対象を絞るストレージ抽象化上のディレクトリpath |
+| `dir_prefixes` | No | 検索対象を絞るストレージ抽象化上のディレクトリ path の配列。どれかの下にあるものを返す |
 | `limit` | No | 最大件数。既定値 `20`、最大 `80` |
 
-`query`/`queries`、カメラ、人物、場所、撮影日のいずれかが必要です。`media_type`、`dir_prefix` は補助条件です。
+`query`/`queries`、カメラ、人物、場所、撮影日のいずれかが必要です。`media_type`、`dir_prefixes` は補助条件です。
+
+表の名前はモデルに見せるスキーマの名前です。ハンドラは次の別名も受け付けます (スキーマには載せない。モデルが別名で呼んでも断らないため)。
+
+| スキーマの名前 | 別名 |
+| --- | --- |
+| `queries` | `q` |
+| `cameras` | `camera`、`camera_model` |
+| `people` | `person`、`person_name`、`person_names` |
+| `people_match` | `person_match` |
+| `places` | `place`、`location` |
+| `date_from` / `date_to` | `from` / `to` |
+| `dir_prefixes` | `dir_prefix` |
+| `limit` | `max_results` |
 配列と `*_match` の代わりに、単一文字列の `千葉県or神奈川県`、`佐藤 and 鈴木`、`||`、`&&`、`または`、`かつ` も解釈します。曖昧さを避けるには配列と `*_match` を推奨します。
 
 できること:
