@@ -117,6 +117,44 @@ class EncodeTextApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.runtime.encode_texts_calls, [])
 
+    def test_the_token_is_checked_before_the_body_is_read(self):
+        # SR-83: a body that is not even JSON is refused for the token (403),
+        # not parsed first (FastAPI answered 422 for it before the token).
+        response = self.client.post(
+            "/api/ai/photo/encode-text",
+            content=b"{" * 4096,
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_a_body_past_the_cap_is_refused(self):
+        oversized = b'{"texts": ["' + b"x" * main.MAX_ENCODE_TEXT_BODY_BYTES + b'"]}'
+        response = self.client.post(
+            "/api/ai/photo/encode-text", content=oversized, headers=HEADERS
+        )
+        self.assertEqual(response.status_code, 413, response.text)
+
+        # Without a Content-Length (chunked), reading stops at the cap.
+        def chunks():
+            yield b'{"texts": ["'
+            for _ in range(main.MAX_ENCODE_TEXT_BODY_BYTES // 65536 + 1):
+                yield b"x" * 65536
+            yield b'"]}'
+
+        response = self.client.post(
+            "/api/ai/photo/encode-text", content=chunks(), headers=HEADERS
+        )
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertEqual(self.runtime.encode_texts_calls, [])
+
+    def test_a_body_that_is_not_the_request_shape_is_a_400(self):
+        for body in (b"not json", b"[]", b'"texts"', b'{"texts": "one"}'):
+            response = self.client.post(
+                "/api/ai/photo/encode-text", content=body, headers=HEADERS
+            )
+            self.assertEqual(response.status_code, 400, (body, response.text))
+        self.assertEqual(self.runtime.encode_texts_calls, [])
+
     def test_an_unexpected_runtime_failure_is_a_500(self):
         def _boom(texts):
             raise RuntimeError("text tower exploded")

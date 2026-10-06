@@ -77,6 +77,9 @@ class PhotoEncodeTextRequest(BaseModel):
 # most; these bounds keep one request from turning into a GPU batch job.
 MAX_ENCODE_TEXTS = 64
 MAX_ENCODE_TEXT_CHARS = 512
+# The most an encode-text body may be. 64 queries of 512 characters fit even
+# with every character escaped as a \u surrogate pair (12 bytes): ~400KB.
+MAX_ENCODE_TEXT_BODY_BYTES = 1024 * 1024
 
 
 # --- Service mode ---------------------------------------------------------
@@ -551,9 +554,29 @@ async def post_photo_analyze(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+async def _read_capped_body(request: Request, limit: int) -> bytes:
+    """The request body, or a 413 past ``limit`` bytes.
+
+    A declared length is checked before anything is read; a body without one
+    (chunked) is read only up to the cap. uvicorn itself has no body limit.
+    """
+    too_large = HTTPException(
+        status_code=413, detail=f"Request body must be at most {limit} bytes"
+    )
+    declared = (request.headers.get("content-length") or "").strip()
+    if declared.isdigit() and int(declared) > limit:
+        raise too_large
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise too_large
+    return bytes(body)
+
+
 @app.post("/api/ai/photo/encode-text")
 async def post_photo_encode_text(
-    payload: PhotoEncodeTextRequest,
+    request: Request,
     x_internal_token: Optional[str] = Header(None),
 ):
     """Encode text with the same model that produced the image vectors.
@@ -562,12 +585,20 @@ async def post_photo_encode_text(
     ``photo_assets.image_embedding``, so the backend can hand them straight
     to Qdrant as a query vector.
     """
+    # The body is read after the token, and only up to a cap. Declared as a
+    # model argument, FastAPI read and parsed all of it before this line ran
+    # (security-review-2026-10-06.md SR-83).
     require_internal_token(x_internal_token)
     if not mode_allows("clip"):
         raise HTTPException(
             status_code=404,
             detail=f"Text encoding is not served by mode {AI_WORKER_MODE}",
         )
+    raw = await _read_capped_body(request, MAX_ENCODE_TEXT_BODY_BYTES)
+    try:
+        payload = PhotoEncodeTextRequest(**json.loads(raw or b"{}"))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid request body: {exc}") from exc
     texts = list(payload.texts or [])
     if not texts or not any(text.strip() for text in texts):
         raise HTTPException(status_code=400, detail="texts must not be empty")
