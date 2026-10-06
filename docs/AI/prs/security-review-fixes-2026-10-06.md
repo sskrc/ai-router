@@ -283,3 +283,69 @@ dev のサービスは再起動していない。バックエンドの release �
 
 - `AUTHENTIK_LDAP_UID_START` が backend.env に書かれない (settings_table の書き込み先が `c` だけ)。SR-8 の範囲の下限に使うので、書き込み先を `cb` にし、`scripts/settings-registry-allow.txt` の `@env-exempt AUTHENTIK_LDAP_UID_START` の行を消す。
 - 同一サイトの別オリジン (同じ IP の別ポート、兄弟のサブドメイン) からの、Cookie 付きの状態を変える要求を止めるものが無い。SameSite=Lax の Cookie は同一サイトの POST にも付き、`multipart/form-data` と `application/x-www-form-urlencoded` は CORS の事前確認が無いので届く (アップロードなど、`Json` で受けないルート)。SR-49 は WebSocket だけを塞いだ。auth_middleware で、Cookie で認証した GET 以外の要求に Origin (か `Sec-Fetch-Site: same-origin`) を求める形が考えられる。SR の表に無いので今回は触っていない。
+
+## 段 11 (構築のスクリプト) (2026-10-07)
+
+段 11 のうち、構築のスクリプトだけで閉じる SR-41・SR-42・SR-80・SR-81・SR-82 を直し、SR-10 のセットアップ側 (完了の表示) を足した。
+SR-10 はバックエンドの部分 (410446de、段 5) と合わせて両方が入ったが、方針の表の ✅ は段 5 の担当が付ける件として、ここでは付けていない。
+SR-16・SR-37・SR-43・SR-44 (Rust とユニットの設計が絡む) は別に直す。
+この 5 件の根は 1 つで、セットアップが root で作るものを、root 以外が読み書きできる形で置いていた。
+ホストのデータディレクトリ (SR-41)、Caddy の管理 API (SR-42)、/opt/rag-system の持ち主 (SR-82)、curl の引数のトークン (SR-81)。
+SR-80 はその逆向きで、root で実行するものを、確かめずに外から取っていた。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-81 | 8d68af99 | `ensure_auth_header_file` が mktemp (0600) の一時ファイルに `Authorization: Bearer …` を printf (bash の組み込み) で書き、curl には `-H @<ファイル>` だけを渡す。ファイルは EXIT の trap で消す | `scripts/native-stack-dist.sh`、`scripts/web-assets-dist.sh` |
+| SR-82 | 567c46dc | `unpack_repo` の tar に `--no-same-owner --no-same-permissions` を付け、umask 022 で展開する。前の木から持ち越す native-stack は、root 以外の持ち主の項目を `chown -h 0:0` で直す。作る側も `--owner=0 --group=0 --numeric-owner` で詰める | `async-setup.sh` |
+| SR-41 | 620c38ef | ホスト側: `data_dir_unsafe_ancestors` が RAG_DATA_DIR の上のディレクトリ (書いたパスと、シンボリックリンクを解いたパスの両方を / まで) を見て、root と実行者以外の持ち主か、グループ・他人の書き込みがあれば止める。`claim_data_mount_root` がマウントの後にコンテナの root で `chown 0:0` する (モードはまだ変えない)。shift=true が使えず取れなければ、`volatile.idmap.current` から引いたコンテナの root の uid で `sudo chown` の行を出して止める。コンテナ側: `secure_data_mount_top` (ユニットを書いた後) が、マウント点なら 0700 にし、`setfacl -k --set` で rag-ai と ollama にだけ x を与える。ACL の無いファイルシステムでは 0711 にして警告。`acl` を基本のパッケージに足した | `async-setup.sh`、`docs/setup.md` |
+| SR-42 | b67458f7 | global options に `admin unix//run/caddy/admin.sock`。caddy.service の drop-in (`admin-socket.conf`) で `RuntimeDirectory=caddy`・`RuntimeDirectoryMode=0700`。Caddyfile は root:caddy の 0640 で書く (`write_caddyfile_contents`)。reload は `reload_caddy` 1 か所 | `async-setup.sh`、`docs/setup.md` |
+| SR-10 (セットアップ側) | 756071ea | `print_plain_http_warning`: APP_PUBLIC_URL が http なら、フルノードの完了の表示 (dev と本番) の最後に、Cookie が平文で流れ同じホストの別のポートにも送られる危険と、https にする手順 (TLS を終端するプロキシを前に置き、APP_PUBLIC_URL と AUTHENTIK_PUBLIC_URL を https にして流し直す) を出す | `async-setup.sh`、`docs/setup.md` (「HTTPS で公開する」) |
+| SR-80 | b9b0391a | Ollama は v0.34.2 のリリースの tarball (amd64・arm64、AMD の GPU があれば amd64-rocm) を `PINNED_OLLAMA_SHA256` で照合して /usr/local に展開し、install.sh がしていた利用者・グループ・ユニットを自分で書く。yt-dlp は依存まで固定した `scripts/setup/yt-dlp-requirements.txt` (pip-compile のハッシュ付き) を `--require-hashes --only-binary :all:` で入れ、毎日の `rag-ytdlp-update.timer` を外す。Docker のイメージの既定値を `<タグ>@sha256:<索引のダイジェスト>` にし、ダイジェストの無い設定値を警告する。Docker と apt-fast の鍵を指紋で照合し (`install_apt_key`)、前に置いた鍵輪も照合する (`check_installed_apt_key`)。rustup-init 1.29.1 を sha256 で照合して動かす。run_code の像の FROM もダイジェストで固定 | `async-setup.sh`、`scripts/setup/yt-dlp-requirements.{in,txt}` (新規)、`deploy/code-sandbox/Dockerfile`、`docs/setup.md` (「固定した版とハッシュの更新」)、`docs/architecture.md`、`docs/AI_Chat.md`、`docs/settings-reference.toml` |
+| (SR-8 の残り) | 6ae16a48 | `AUTHENTIK_LDAP_UID_START` の書き込み先を `cb` にし、段 5 が足した `@env-exempt` の行を消した (段 5 の「気づいた別の問題」の 1 つめ) | `async-setup.sh`、`scripts/settings-registry-allow.txt`、`docs/settings-reference.toml` |
+
+### 方針の表と違うところ
+
+- **SR-41: 0700 だけにはしなかった。0700 に、rag-ai と ollama の x の ACL を足した** (`ls -l` では 0710 に見える)。ホストの RAG_DATA_DIR とコンテナのマウント点は同じ inode なので、ホストで 0700 にすると、データディレクトリの下のパスを直に開く ollama (モデル) と rag-ai (tmp/index・tmp/whisper・logs/native) も入れなくなる。Docker のサービスは bind mount で自分のディレクトリだけを受け取るので、このディレクトリを辿らない。ACL の uid はコンテナの中と同じ番号でホストに見える (shift=true の idmap)。dev では ollama の 997 がホストの `lxd` (システムの利用者) と同じ番号なので、ホストの `lxd` も通れる (一覧はできない)。ログインできる利用者の uid (1000 以上) とは重ならない。
+- **SR-41: 手を入れるのはホストからのマウント点だけ**。データを LXD のストレージに置く構成 (RAG_DATA_DIR が空) は、ホストの利用者から届かない。コンテナの中のモードは SR-16 で直す。
+- **SR-41: 上のディレクトリの検査は OpenSSH の StrictModes と同じ厳しさにした**。グループの書き込みも、スティッキービットのある他人の書き込み (/tmp など) も止める。持ち主は root か実行者だけを通す。
+- **SR-41: モードを絞るのはコンテナの install の終わり**。ホストの段 (configure_lxd_data_mount) では持ち主だけを root にする。先に 0700 にすると、前のセットアップから動いている ollama と rag-ai が、install の間 (数十分) データディレクトリに入れない。ACL を付ける利用者も、最初のセットアップでは install の途中で作られる。
+- **SR-42: Caddyfile も 0640 にした**。表には無い。AI ゲートウェイを有効にすると、Caddyfile に `FS_AI_INTERNAL_API_TOKEN` を直に書く。前は 0644 で、管理 API を塞いでもコンテナのどの利用者もファイルから読めた。
+- **SR-42: ソケットのモードではなく、ディレクトリ (0700) で絞った**。Caddy の `unix//path|0600` の書き方は版によって違う。Caddy 2.11.7 が作るソケットは既定で 0200 (持ち主だけが接続できる) で、ディレクトリと二重になる。
+- **SR-80: 固定した版は、dev で動いている版に合わせた**。Ollama 0.34.2 (最新は 0.35.1)、Qdrant v1.19.1、Collabora 26.04.4.1.1、SearXNG 2026.9.20-2e624bed4、rustup 1.29.1、yt-dlp 2026.8.19。Valkey 9.1.2-alpine と PostgreSQL 16.15-alpine は、同じ版のタグが dev の像の後に作り直されていたので、今のタグのダイジェストにした。yt-dlp の依存は pip-compile がその時点の最新を選んだ (charset-normalizer 3.5.2・pycryptodomex 3.24.0・websockets 17.2。dev は 3.5.1・3.23.0・17.1)。Authentik の既定は 2026.5.2 のまま (dev は設定で 2026.5.6 を書いている)。
+- **SR-80: yt-dlp の毎日の更新はやめた**。版を固定すると、毎日上げる仕組みと両立しない。サイトの仕様変更で古い yt-dlp が動かなくなったら、一覧を作り直してセットアップを流す (docs/setup.md の手順)。
+- **SR-80: `AUTHENTIK_OUTPOST_IMAGE` はタグのまま**。LDAP のアウトポストは Authentik の worker が自分で pull する。Authentik の docker のコントローラ (`authentik/outposts/controllers/docker.py` の `up`) は、この値が動いているイメージのタグに無いとコンテナを作り直すので、ダイジェスト付きの値では作り直し続けるおそれがある。pull に失敗すると Authentik 自身の版のタグに落ちるので、ここで固定しても効き目が薄い。worker のイメージ (`AUTHENTIK_IMAGE`) はダイジェストで固定した。
+- **SR-80: rustup も直した**。表には無いが、調査の本文が `sh.rustup.rs` の `curl | sh` を挙げていた。toolchain そのものは、rustup がチャンネルのマニフェストの sha256 で照合する (同じ配布元から取る値なので、配布元の侵害には効かない)。`rustup update stable` の自己更新も同じ扱いで、ここは固定していない。
+- **SR-80: Caddy の鍵の照合も強めた**。前の照合は最初の `fpr` しか見ず、固定した鍵の後ろに別の鍵を足したファイルを通した。signed-by の鍵輪は中の全部の鍵を信じるので、3 つとも「固定した鍵 1 つだけ」を求める関数にした。前のセットアップが置いた鍵輪も、毎回照合する。
+- **SR-80: Ollama の JetPack の runner は入れない**。install.sh は Jetson で追加の tarball を入れていたが、ハッシュを固定していないので、警告だけを出す。install.sh がしていた NVIDIA のドライバの導入もしない (コンテナではホストのドライバを使う)。
+- **SR-80: 設定にダイジェストの無いイメージを書いても止めない**。管理者が選んだ値なので、警告に留めた (dev の `AUTHENTIK_IMAGE = "ghcr.io/goauthentik/server:2026.5.6"` は警告になる)。`OLLAMA_VERSION` に固定した版と違う版を書くと止まる (ハッシュを持たない版を入れる道を残さないため)。
+- **SR-82: 持ち主に加えて、モードも umask 022 で絞った**。root の tar は既定でアーカイブのモードもそのまま戻すので、ホストの木にグループや他人の書き込みがあると、root の持ち物でも書けた。
+- **SR-81: 標準入力ではなく 0600 の一時ファイルにした**。1 つめの curl は標準出力を python に渡しているが、標準入力は空いている。それでも、`-H @file` なら 2 つの curl とリダイレクトの扱いが今までと同じになる (curl は別のホストへのリダイレクトに `-H` の Authorization を送らない)。
+
+### 確かめたこと
+
+async-setup.sh 全体は流していない (dev のコンテナを作り直すため)。関数を取り出して、一時のディレクトリ・dev のコンテナの /tmp・置き換えた関数で動かした。dev の Caddy・Ollama・データディレクトリと稼働中のサービスには触れていない (一時の Caddy は別のポートと /tmp の下のソケットと XDG の場所で動かし、終わった後に止まっていることを確かめた)。
+
+- SR-81: 両方のスクリプトの関数をそのまま読み、ローカルの HTTP サーバーへ同じ形で curl を流した。curl の `/proc/<pid>/cmdline` にトークンが無く、サーバーには Authorization が届き、ファイルが 0600 で、終了時に消えること。
+- SR-82: dev のコンテナの /tmp で、ホストの uid 1000 と 0666 の項目を持つアーカイブを、前の手順と新しい手順で展開した。前は 1000:1000 の 0666、新しい手順は 0:0 の 0644 になり、持ち越した native-stack にも root 以外の持ち主が残らないこと。
+- SR-41: `data_dir_unsafe_ancestors` が 0777 と 0775 の親、/tmp (1777) を含むパス、/tmp の下を指すシンボリックリンクで止まり、dev の /data/rag-system と /home/riichi の下は通ること。`secure_data_mount_top` を、マウントの判定と chown だけ置き換えて動かし、0710 と `user:ollama:--x`・`mask::--x` になること、古い ACL の項目とホストで足した既定の ACL が消えること、setfacl が使えないと 0711 と警告になること、マウント点でなければ触らないこと。dev のコンテナの tmpfs で、同じ ACL のもとで ollama が自分のサブディレクトリに書け、一番上は一覧できず、ubuntu (ホストの利用者の代わり) は中のファイルを読めないこと (0777 のときは読めた)。`volatile.idmap.current` から dev のコンテナの root の uid (1000000) を引けること。
+- SR-42: Caddy 2.11.7 (GitHub のリリース、digest で照合) を dev のコンテナの /tmp に置き、関数が出す global options で: validate が通る、待ち受けは Unix ソケットとサイトだけ、caddy の利用者は管理 API を使え ollama と ubuntu は接続できない (今の dev の 2019 番には ollama から `GET /config/` が 200 で届く)、caddy の利用者の `caddy reload` で設定が変わる、TCP の管理 API で動く Caddy にソケットの設定で reload すると失敗してサイトは前のまま。一時の systemd ユニット (User=caddy・RuntimeDirectory・ExecReload) で `systemctl reload` が通り、止めるとディレクトリが消えること。`write_caddyfile` を書き込み先と reload だけ置き換えて動かし、フルノード (ゲートウェイ付き) と AI ノードの Caddyfile が validate を通り、`caddy adapt` の `admin.listen` がソケットであること。
+- SR-10: 関数を取り出して、http の URL (IPv4・IPv6・ポート無し・大文字のスキーム) でホストの表示が合うこと、https では何も出さないこと。
+- SR-80: 鍵: 3 つの鍵を取り、指紋が固定値と合うこと。別の鍵を足したファイル・別の鍵・前に置いた鍵輪の食い違いで止まり、偽のファイルは書かないこと。armored と binary の書き分け。dev の今の 3 つの鍵輪は固定値と合う (次のセットアップで止まらない)。Ollama: 固定値をリリースの digest と `sha256sum.txt` の 2 か所で突き合わせ、tarball の先頭の `bin/ollama` が dev の 0.34.2 と同じ大きさであること、3 つの URL が取れることを見た (1.4 GB の本体は取っていない)。`install_ollama_tarballs` を偽の tarball で、/usr/local と /var/tmp を差し替えた名前空間で動かし、古い runner が消えて新しいものと rocm が入ること、ハッシュが違えば今のものに触れずに止まり、作業場所が残らないこと。rustup: rustup-init を取って照合し、動くこと、ハッシュが違えば止まること。yt-dlp: 一覧を dev のコンテナ (Python 3.14、同梱の pip 25.1.1) の一時の venv に入れ、yt-dlp 2026.08.19 が動くこと。1 つの依存のハッシュを全部変えると、何も入れずに止まること。`install_yt_dlp` が 2 回目は作り直さず、一覧が変わると固定の外のパッケージごと作り直し、一覧が無ければ止まること。イメージ: ダイジェストはレジストリの索引で取り、amd64 と arm64 を含むこと。Qdrant・Collabora・SearXNG は dev の手元の像と同じダイジェストであること。`docker compose config` が全部の参照を受け付け、`warn_unpinned_images` が既定値では黙り、dev の Authentik の値では警告すること。
+- 検査: `bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh` ((a)〜(f) すべて OK)、`check-proxy-routes.sh`、`check-doc-links.py`、`settings-reference.toml` の再生成 (SR-80 と SR-8 の残りで既定値と説明が変わった)。
+
+### 次のセットアップで確かめること
+
+dev のサービスもセットアップも流していない。どれも次のセットアップで効く。
+
+- **SR-41**: ホストで `stat /data/rag-system` が root:root の 0710、`getfacl /data/rag-system` に ollama (997) と rag-ai の uid の `--x` と `mask::--x` があること。ホストの riichi で `ls /data/rag-system` が Permission denied になること。コンテナで Ollama がモデルを読めること、rag-ai のサービス (索引ワーカー・whisper・埋め込み) が tmp/index・tmp/whisper・logs/native に書けること、Docker のサービス (Qdrant・PostgreSQL・SearXNG と Valkey・Authentik) が起動すること。journal に Permission denied が出ないこと。中を見る手順 (sqlite3 の代わりの python3 など) は `lxc exec` の中なので変わらない。
+- **SR-42**: コンテナで `ss -lx` に `/run/caddy/admin.sock` があり、`ss -lnt` に 127.0.0.1:2019 が無いこと。`/etc/caddy/Caddyfile` が root:caddy の 0640 で、`/etc/systemd/system/caddy.service.d/admin-socket.conf` があること。セットアップのログで、最初の reload が失敗して restart で移ること (2 回目のセットアップからは reload で通ること)。手で `systemctl reload caddy` が通ること。
+- **SR-80**: Ollama が 1 回だけ取り直され (印が無いので、1.4 GB)、`ollama --version` が 0.34.2、`/usr/local/lib/ollama/.rag-system-tarballs` に版とハッシュがあり、チャットとキャプションが動くこと。yt-dlp の venv が作り直され、`yt-dlp --version` が 2026.08.19、`systemctl list-timers` に rag-ytdlp-update が無いこと。YouTube の動画の情報・検索・ダウンロード (段 3 の中継つき) が動くこと。Qdrant・Collabora・SearXNG は手元の像を使い、Valkey と PostgreSQL は同じ版の新しいビルドを pull すること。dev の `AUTHENTIK_IMAGE` は警告になるので、固定するなら rag-dev.toml に `AUTHENTIK_IMAGE = "ghcr.io/goauthentik/server:2026.5.6@sha256:ed120caf710ccf82ef0026f0bc74e51615bc95ebff228a7a2d6fc60c441c3868"` と書く (このダイジェストはレジストリと dev の手元の像の両方で確かめた。`AUTHENTIK_OUTPOST_IMAGE` はタグのまま)。鍵の照合で止まらないこと。dev は cargo があるので rustup-init は走らない (新しいコンテナで確かめる)。
+- **SR-82**: dev では、セットアップの最後に dev のソースのマウント (ホストのリポジトリ、uid 1000) が /opt/rag-system に戻る。dev のマウントを外した状態か本番の構成で、`find /opt/rag-system \( ! -uid 0 -o ! -gid 0 \) -print -quit` が何も出さないこと。
+- **SR-81**: gh が無い (か未ログインの) ホストで GITHUB_TOKEN を設定して native-stack と web-assets を取れること。
+- **SR-10**: http の構成で、完了の表示の最後に WARNING の節が出ること。
+
+### 気づいた別の問題
+
+- ai-worker の venv の構築 (`pip install --upgrade pip wheel setuptools` と `install_worker_requirements.py` が入れる torch など) と、dev の段のヒアドキュメントの同じ処理は、PyPI から版を固定した範囲でハッシュなしに root で入れる。run_code の像の `pip install` も版だけでハッシュが無い。SR-80 の表に無いので触っていない。torch は GPU ごとに wheel のインデックスを選ぶので、yt-dlp と同じ形 (pip-compile のハッシュ付き) にするには、インデックスごとの一覧が要る。
+- dev のモードでは、/opt/rag-system がホストのリポジトリのマウント (コンテナの ubuntu、uid 1000 の持ち物) になる。SR-82 と同じ形だが、dev がソースを書き換える前提の作りなので触っていない。
+- 8d68af99 (SR-81) のコミットメッセージは、件名と本文の間の空行が抜け、本文が件名に続いている。push 済みなので直していない。
