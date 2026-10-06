@@ -429,3 +429,68 @@ dev のサービスは再起動していない。バックエンドの release �
 - `PUT files/:uuid` (`update_file_content`) は `Bytes` で受けるので、権限の検査の前に本文を最大 1 GiB 読む。SR-2 の型 1 と同じ形で、認証済みの利用者に限られる。表に無いので触っていない。
 - 共同編集の `client_id` はクライアントが選ぶ。別の利用者が同じ `client_id` で接続すると、接続の数え方と awareness の鍵を共有し、相手のカーソルを消したり、セッションを空に見せなかったりできる。影響はカーソルの表示とセッションの寿命に限られる。
 - logs/events は `since_id` の後を `ORDER BY id DESC LIMIT 200` で読むので、1 秒に 200 行より多く増えると古い方を飛ばす (前からの動き)。
+
+## 段 11 (データの権限と env の分割) (2026-10-07)
+
+段 11 のうち SR-37 を直し、SR-16 のセットアップの側を入れた。
+SR-16 は rag-backend の `UMask=0077` だけが残る。付けると run_code が壊れるので、コードの変更が先になる (下の「コードで要る変更」)。方針の表の ✅ は SR-37 だけに付けた。
+2 件の根は 1 つで、PA-178 で rag-ai に分けたプロセスが、分ける前と同じものを持っていた。環境 (backend.env を丸ごと) と、ファイル (0755/0644 のデータディレクトリ) の両方。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-37 | db1dbc2a | ユニットごとの env ファイル (`index-worker.env`・`whisper.env`・`embedding.env`) を足し、`ai-worker.env` も絞った。中身は `settings_table` の書き込み先の新しい文字 (i / w / l。a は Python が読む名前だけに付け直した) と、各関数が直に書く行。秘密の行き先は、全権のトークン・`QDRANT_API_KEY`・`OPENAI_API_KEY` が索引ワーカー、AI 用のトークンが索引ワーカー・whisper・AI サービス、埋め込みサーバーは鍵なし。`FS_COOKIE_KEY`・`FS_WOPI_TOKEN_SECRET`・`FS_SHARE_COOKIE_SECRET`・OIDC の秘密・`FS_BACKENDS` (Drive の資格情報を含みうる) はバックエンドだけ。索引ワーカーを新しい利用者 rag-index (HOME `/var/lib/rag-index`) で動かし、`tmp/index` と whisper.cpp のログ (`logs/native-index`) を rag-index の 0700 にする。env ファイルは mktemp で 0600 のまま書いて差し替える (`write_env_file`)。`check-settings-registry.sh` の (e) を env ファイルごとにした | `async-setup.sh`、`scripts/check-settings-registry.sh`、`scripts/settings-registry-allow.txt`、`docs/setup.md`、`docs/architecture.md`、`rag-deploy.toml.example`、`docs/settings-reference.toml` |
+| SR-16 (セットアップ側) | db1dbc2a | `prepare_data_dirs` が `files`・`metadata`・`system`・`qdrant`・`search`・`identity`・`tmp/uploads` を root の 0700 にし、`metadata/` と `system/` の直下のファイルから group と other の権限を落とす (前のセットアップの分も)。`tmp` と `logs` は、ユニットを書き直した後に 0700 にする (`secure_data_work_dirs`)。rag-ai と rag-index のユニットは `ai_unit_sandbox_lines` で、`ProtectSystem=strict`・`ProtectProc=invisible`・`TemporaryFileSystem=<データディレクトリ>:ro` に、要る作業場所だけの `BindPaths=` (whisper は `tmp/whisper` と `logs/native`、索引ワーカーは `tmp/index` と `logs/native-index:logs/native`)。書けるのは HOME と、whisper・埋め込みの `/run/rag-system/native-backends/*` だけ。FUSE のマウントの親 (`/mnt`) も `TemporaryFileSystem` で空にし、データディレクトリの外にある `FS_BACKENDS`・`FS_SYSTEM_CONFIG_DB` の場所は `InaccessiblePaths=` で隠す。データディレクトリの一番上の ACL は ollama だけにした | `async-setup.sh`、`docs/setup.md` |
+
+### 方針の表と違うところ
+
+- **SR-16: `UMask=0077` は付けていない**。rag-backend の umask は、run_code がサンドボックスに渡すファイルに効く。`common/code_sandbox.rs` は main.py と入力を `std::fs::write` で書き、サンドボックスは uid 65534 で動く。0077 では 0600 になって読めない。ほかに umask で壊れるものは見つからなかった。Caddy が配るのはセットアップが作るフロントの `dist/` だけ、ollama のモデルは ollama 自身が書き、rag-ai と rag-index の作業場所はそのユニットが書く。fs バックエンドはファイルのモードを inode から付け直す。代わりに、データディレクトリの中はディレクトリのモードで閉じた。残るのは、バックエンドが 0700 のディレクトリの外 (`/tmp` の写真のプレビューの予備の置き場など) に置くもの。rag-backend には名前空間の設定も足せない。FUSE のマウントがユニットの中に閉じて、Samba とホストから見えなくなる。理由は rag-backend のユニットの上にコメントで書いた
+- **SR-16: データディレクトリは `InaccessiblePaths=` ではなく、`TemporaryFileSystem=` で空にした**。`InaccessiblePaths=` の中には `ReadWritePaths=`・`BindPaths=` を入れ子にできない (systemd.exec(5))。隠すものを並べる形だと、後から増えたディレクトリ (バックエンドが作る `tmp/<種類>`、運用者が足したもの) が漏れる。空の tmpfs に要るものだけを結び付ける形にした。`InaccessiblePaths=` は、データディレクトリの外の場所だけに使う
+- **SR-16: FUSE のマウントは、マウント点ではなく親を隠した**。rag-ai の uid でも、ACL が `*` のファイルはマウント越しに読める (SR-61)。マウント点に `InaccessiblePaths=` を置くと、バックエンドが再起動でマウントし直したとき、新しいマウントがユニットの中に見えてしまう (dev で tmpfs のマウントし直しで確かめた)。親に `TemporaryFileSystem=` を置けば、マウントし直しても見えない (同じく確かめた)
+- **SR-16: 一番上の ACL から rag-ai を外した** (SR-41 の判断を改めた)。rag-ai と rag-index のユニットは、systemd (root) が名前空間を作るときに作業場所を結び付けるので、自分では一番上を通らない。`setfacl --set` で前のセットアップの rag-ai の項目も消える
+- **SR-16: `tmp` と `logs` を絞るのはセットアップの終わり**。前のセットアップのユニット (名前空間の無い rag-ai) は、それを通って作業場所へ行く。本番はユニットの書き直しの直後に再起動するので、絞る時点で新しいユニットが動いている。SR-41 と同じ考え方
+- **SR-16: ブロブのモードは直していない**。`files/` の下は数が多く、ディレクトリの 0700 で閉じている。データベース (`*.db`・`-wal`・`-shm`) と `system/` の直下だけ 0600 にした
+- **SR-16: `ProtectSystem=strict` と `ProtectProc=invisible` は表に無い**。「書ける場所を絞る」は `ProtectSystem=full` では効かない (`/usr`・`/etc` 以外は権限だけで決まる)。`ProtectProc=invisible` は LXD の中でも効く (ほかの利用者のプロセスが `/proc` から消える) ことを確かめて足した。同じ uid の間には効かない
+- **SR-37: `ai-worker.env` も絞った**。Python が読まない `SEARXNG_SECRET`・`AI_MCP_*` (MCP の設定に接続文字列が入りうる)・`OLLAMA_*`・`AI_CHAT_TRACE_*` などが、書き込み先の a で入っていた。a は Python が実際に読む名前だけに付け直した
+- **SR-37: 索引ワーカーの whisper.cpp のログは別のディレクトリにした**。whisper の CLI の予備の経路で、索引ワーカーも `$RAG_DATA_DIR/logs/native/whisper-cpp/whisper-cpp.log` に書く。rag-ai と共有すると、rag-ai がそこにシンボリックリンクを置き、rag-index に好きなファイルへ追記させられる。ユニットで `logs/native-index` を `logs/native` に結び付けたので、コードはそのまま
+- **SR-37: 索引ワーカーには `OPENAI_API_KEY` を渡す**。キャプションの openai の行に鍵が無いとき、索引ワーカーは `AiEndpoint::bearer_token` でこれを読む (env だけの構成の後方互換)
+- **SR-37: `[env]` (`RAG_EXTRA_ENV_VARS`) は、どの env ファイルにも書く**。運用者が足した名前で、どのプロセスが読むかセットアップには分からない。GPU や proxy の指定が届かなくなるのを避けた。鍵を入れないよう docs/setup.md に書いた
+- **SR-37: 設定レジストリの検査 (e) を env ファイルごとにした** (表に無い)。各プロセスの env ファイルに、そのプロセスの読む名前があるかを見る。索引ワーカー・whisper・埋め込みサーバーの読む名前は、許可リストの `@reads-file` (ファイル) と `@reads-name` (共有のモジュールの読み口) で決める。ファイルだけで決めると、`common/config.rs` を通る索引ワーカーに、バックエンドの鍵まで要ることになるため。`@env-exempt` には env ファイルの文字を足した (`FS_INTERNAL_API_TOKEN` は ai-worker.env だけ免除)
+
+### 確かめたこと
+
+async-setup.sh 全体は流していない。dev のユニット・サービス・データディレクトリには触れていない (一時のユニットは `systemd-run` の transient、場所は `/tmp/sr37`・`/var/lib/sr*test` で、終わった後に消した)。
+
+- 各プロセスが読む env: `common/env.rs` の読み口を呼ぶ箇所と、索引ワーカーが使うモジュール (`common/config.rs` は `default_ai_endpoints` と `bearer_token` だけ) を読んだ。dev の release バイナリ (10-06 のビルド) に名前の文字列があるかで突き合わせた。リンクされない関数の名前はバイナリに残らない。たとえば `FS_COOKIE_KEY`・`FS_SHARE_COOKIE_SECRET`・`FS_OIDC_CLIENT_SECRET` は `fs` だけにあり、`RAG_NATIVE_BUILD_ROOT` はどのバイナリにも無い。コードの読みと一致した。Python は `os.getenv` を全部見た
+- 検査: `check-settings-registry.sh` が (a)〜(f) とも OK。逆向きにも試した。表から i・w・l・a を 1 つずつ外す、whisper.env の直書きの行を消す、`@reads-file` のパスを間違える、免除の文字を変える、の 8 通りで、どれも NG になって env ファイルと文字を出す
+- 生成: コンテナの関数を dev の `/tmp` で動かし (書き込み先を差し替え、systemctl と利用者の作成は止めた)、env ファイルとユニットを作った。秘密の入り方が上の表のとおりであること (目印の値を入れた)。`systemd-analyze verify` は、無関係なシステムのユニットの警告のほかに指摘なし。AI ノードの構成 (index-worker.env と embedding.env を作らない) と、`FS_BACKENDS` に外の場所 (fs・プール・別の DB・Drive のキャッシュ・空白入り・`/opt`) を入れた構成も。隠せない場所は警告を 1 回だけ出す
+- systemd の挙動 (dev の systemd 259): `TemporaryFileSystem=:ro` の中の `BindPaths=` (`src:dst` を含む) に書けること、tmpfs の残りは読み取り専用で元のファイルは見えないこと、`ProtectSystem=strict` で HOME と指定の場所だけ書けること、`InaccessiblePaths=-` のファイルが読めず無い場所は無視されること、tmpfs の中の `InaccessiblePaths=` で失敗しないこと、`ProtectProc=invisible` でほかの利用者のプロセスが見えないこと、マウントし直しの 2 通り (上の「方針の表と違うところ」)
+- 本物のバイナリを、新しいユニットと同じ設定の transient ユニットで動かした (rag-ai の代わりに nobody、rag-index の代わりに daemon、データディレクトリは一時の場所)。`llama-native-launcher` は CUDA の候補がプローブを通り、起動の記録を状態ディレクトリに書き、別のポートで埋め込みを返した。`whisper_service` は status を返し、トークン無しを 403 にし、3 秒の音を whisper-cli (CUDA) で文字にした。作業場所は空に戻った。`rag_index_worker` は、届かないバックエンドの URL で起動し、作業場所を片付けてキューを待つところまで進んだ。動いている索引ワーカーの `/proc/<pid>/environ` は、別の uid からは Permission denied、`ProtectProc=invisible` の下ではプロセスごと見えない
+- データディレクトリの関数: 前のセットアップの形 (0755 のディレクトリ、0644 のデータベース、rag-ai の `tmp/index`) を一時の場所に作って動かした。0700 になること、データベースが 0600 になりブロブは触らないこと、`tmp/index` と `logs/native-index` の持ち主が替わること、ollama はモデルに届き metadata.db は読めないこと。dev のコンテナには `setfacl` が無い (`acl` は SR-41 で基本のパッケージに足した) ので、ACL の無いときの 0711 と警告の経路だけを通した。ACL の書式は SR-41 で確かめたものから rag-ai の項目を消しただけ
+- 検査: `bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh`、`check-proxy-routes.sh`、`check-doc-links.py`、`settings-reference.toml` の作り直し (`[env]` の説明が変わった)
+- 確かめていないこと: Python の AI サービスを新しいサンドボックスで動かすこと (モデルの取得が要る)。書くのは HOME と PrivateTmp の `/tmp` だけのはずで、PA-178 の確認と同じ前提
+
+### 次のセットアップで確かめること
+
+dev のサービスもセットアップも流していない。dev はまだ PA-178 の前の構成 (サービスが root) なので、次のセットアップで rag-ai と rag-index に同時に移る。
+
+- `id rag-index`、`systemctl show -p User rag-index-worker` が rag-index、ほかの 5 つが rag-ai。全部のユニットが起動し、journal に `Permission denied`・`Read-only file system`・`226/NAMESPACE` が出ないこと
+- `/etc/rag-system/` に 5 つの env ファイルが root の 0600 であること。`grep -l FS_COOKIE_KEY /etc/rag-system/*.env` が backend.env だけ、`grep -l '^FS_INTERNAL_API_TOKEN=' ...` が backend.env と index-worker.env だけ、embedding.env に `TOKEN`・`KEY` が無いこと。`tr '\0' '\n' </proc/$(systemctl show -p MainPID --value rag-whisper)/environ | grep -c COOKIE` が 0
+- `runuser -u rag-ai -- cat /proc/$(systemctl show -p MainPID --value rag-index-worker)/environ` が失敗すること
+- `ls /proc/$(systemctl show -p MainPID --value rag-whisper)/root/srv/rag-data` が `logs tmp` だけ、`.../root/mnt` が空であること
+- `stat -c '%a %U' /srv/rag-data/{files,metadata,system,qdrant,tmp,logs}` が 700 root、`tmp/index` と `logs/native-index` が rag-index、`tmp/whisper` と `logs/native` が rag-ai。metadata.db が 0600。データディレクトリをホストにマウントした構成では、`getfacl` に ollama の項目だけがあること
+- 索引: PDF と DOCX (soffice は rag-index の HOME に新しいプロファイルを作るので、最初の 1 件は遅い)、動画 (フレームのキャプションと whisper)、音声。OCR・写真の意味検索・顔・埋め込みの検索が今までどおり動くこと。Docker のサービス (Qdrant・PostgreSQL・SearXNG と Valkey・Authentik) が起動すること
+- run_code が動くこと (UMask は付けていないので変わらないはず)
+- 古い backend.env を読む前提のもの (手で足した行など) があれば、index-worker.env などには入らない。dev の backend.env の `FS_UPLOAD_TEMP_DIR='/tmp/rag-system-uploads'` は前の setup のもので、次から `tmp/uploads` (0700) になる
+
+### コードで要る変更
+
+- **SR-16 の残り**: `common/code_sandbox.rs` の `run_python` で、main.py と入力を書いた後に 0644 にする (`std::fs::set_permissions`。`OpenOptionsExt::mode` は umask で削られるので使えない)。ほかに uid 65534 が読むファイルがあれば同じ。そのうえで async-setup.sh の rag-backend.service に `UMask=0077` を足し (ユニットの上のコメントも直す)、SR-16 を済みにする。`/tmp` の写真のプレビューの予備の置き場と HEIC の置き場は、umask で 0700 / 0600 になる
+
+### 気づいた別の問題
+
+- **SR-38 (段 9)** は残る。索引ワーカーの子 (pdftotext・soffice・ffmpeg・whisper-cli) は rag-index のまま動き、環境を継ぐ。子の環境を空にしても、同じ uid なので `/proc/<親の pid>/environ` から全権のトークンを読める。子を rag-index とは別の uid で動かす必要がある (rag-ai に落とすか、もう 1 つ利用者を作る)
+- **SR-61・SR-17 (段 7)**: rag-ai と rag-index のユニットからは `/mnt` ごと隠したが、ほかのローカルの利用者 (ollama など) は FUSE のマウント越しに ACL `*` のファイルを読める
+- 管理画面から後で足したストレージ (データディレクトリの外の fs バックエンドなど) は、セットアップが知らないので、名前では隠れない (`/mnt` の下なら隠れる)
+- 索引ワーカーは、rag-ai が書ける `/run/rag-system/native-backends/llama` の起動の記録を `fs::read_to_string` で読む (SR-84 と同じ形。JSON として読めなければ捨てるだけ)
+- データのマウント (LXD のディスク) を、ユニットが動いている間に付け直すと、新しいマウントが `TemporaryFileSystem` の上に見える (`/mnt` と同じ仕組み)。付け直しはセットアップの中だけで、その後にサービスは起動し直す
+- AI ノードでは、もう backend.env を読むユニットが無い (rag-whisper も whisper.env に移った)。セットアップは今も書いている
