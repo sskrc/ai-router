@@ -349,3 +349,83 @@ dev のサービスもセットアップも流していない。どれも次の�
 - ai-worker の venv の構築 (`pip install --upgrade pip wheel setuptools` と `install_worker_requirements.py` が入れる torch など) と、dev の段のヒアドキュメントの同じ処理は、PyPI から版を固定した範囲でハッシュなしに root で入れる。run_code の像の `pip install` も版だけでハッシュが無い。SR-80 の表に無いので触っていない。torch は GPU ごとに wheel のインデックスを選ぶので、yt-dlp と同じ形 (pip-compile のハッシュ付き) にするには、インデックスごとの一覧が要る。
 - dev のモードでは、/opt/rag-system がホストのリポジトリのマウント (コンテナの ubuntu、uid 1000 の持ち物) になる。SR-82 と同じ形だが、dev がソースを書き換える前提の作りなので触っていない。
 - 8d68af99 (SR-81) のコミットメッセージは、件名と本文の間の空行が抜け、本文が件名に続いている。push 済みなので直していない。
+
+## 段 6: ファイル API と共同編集 (2026-10-07)
+
+段 6 の 11 件 (SR-12・SR-13・SR-50〜SR-56・SR-73・SR-87) を全部直した。
+この段の欠陥は、どれも「一度見た権限を信じ続ける」か「見えないものと書けないものを分けない」形だった。
+共同編集の接続と要約の SSE は、接続のときにしか権限を見なかった (SR-52・SR-73)。
+/relative は所有者を作者とみなした (SR-12)。
+見えない inode に 403 を返し、存在を教えた (SR-54)。
+Cookie の付いた要求は、どのページから来たかを見なかった (SR-87)。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-13 | 641dd954 | `get_audit_logs` に uid の引数を足し、SQLite が `WHERE uid = ?` で絞る。limit は i64 に収まらなければ `i64::MAX` にした (usize::MAX が -1 = 無制限になっていた)。GET /logs と logs/events は limit を 1〜1000 に切り、`spawn_blocking` で読み、失敗は 500 で返す。`idx_audit_uid (uid, id)` を足した | `api/logs.rs`、`common/metadata.rs`、`stores/metadata_store_sqlite.rs`、`storage/{routing_metadata_store,object_storage_backend,google_drive_backend,local_fs_backend}.rs`、`stores/migrations/0001_init.sql` |
+| SR-51 | 46665654 | ルートのミドルウェア `util::require_admin` を足し、system/stats・system/services・system/office-status に掛けた。ai/status は一般ユーザーに `user_status_payload` を返す。チャットの切り替えの行 (url を除く)・既定のモデル・MCP (SR-24 の公開部分)・写真の有効だけで、探りは走らせない。フロントの `ChatModelOption.url` は任意にした | `api/util.rs`、`api/mod.rs`、`ai_chat/status_payload.rs`、`ai_chat/provider.rs`、`AIChat/AIChat.tsx` |
+| SR-50・SR-53・SR-54 | 0ca627e2 | SR-54: `util::write_denial` (書けるなら None、見えて書けないなら 403、見えないなら 404) を足し、書き込みの検査を置き換えた。link-status・サムネイル・アーカイブの取り出し・update_acl は、見えないものに 404。SR-50: `parent_id = 0` の DELETE は管理者だけ (見えなければ 404、見えても 403)。SR-53: `inode_for_viewer` が、子孫からだけ見えるフォルダ (`util::seen_only_through_descendants`) の ACL と xattr を空にする | `api/files.rs`、`api/util.rs`、`api/{upload,convert,ai,pages,editor_collab}.rs` |
+| SR-55 | 4ca45b68 | shares.rs の `attachment_disposition` を util に移し、変換結果のダウンロードも使う (ASCII の filename と元の名前の `filename*`)。値が作れなくても panic せず `attachment` だけにする | `api/convert.rs`、`api/util.rs`、`api/shares.rs` |
+| SR-73 | b97d19ab | `stream_summary_events` は、そのファイルの SummaryUpdate が来るたびに inode を引いて `check_visible` をやり直し、見えなければ `map_while` で流れを終える | `api/system.rs` |
+| SR-52・SR-56 | 6a56ad05 | SR-52: `CollabBroadcastEvent::AccessChanged` (クライアントには送らない) を足した。FsEvent の見張りが AclUpdated・AttributesChanged・FileDeleted を受けると、そのファイルのセッションに流す。各接続は、それを受けたとき・取りこぼしのとき・60 秒ごとに `check_writable` をやり直し、外れたら close コード 4403 で閉じる。SR-56: 接続は upgrade の前に uid とアカウント名 (`CollabIdentity`) を持つ。`stamp_awareness` が awareness の各状態の `user` を、セッションの name・uid と、クライアントが選んだ color・clientId だけにしてから保存・中継する。フロントは 4403 で `revoked` になって再接続せず読み取り専用にし、名前札は `peerName` で `user.name` だけを読む | `api/editor_collab.rs`、`api/mod.rs`、`Code/{collabSession,collabCursors}.ts`、`Code/CollaborativeMonacoEditor.tsx`、翻訳 2 つ |
+| SR-87 | c0cb84fa | `util::request_is_from_this_site`: `Sec-Fetch-Site: same-origin` なら通し、そうでなければ Origin を `origin_is_this_site` (SR-49 と同じ。Origin の無い要求は通す) と `FS_CORS_ALLOWED_ORIGINS` で見る。`auth_middleware` の `refuse_cross_site_change` が、GET・HEAD・OPTIONS 以外で外れた要求をハンドラの前に 403 にする。セッションの Cookie の分岐と無認証モードの分岐に掛けた | `api/util.rs`、`api/mod.rs` |
+| SR-12 | 00a45bd3 | inodes に `content_writer_uid` を足し、`MetadataStore::get_content_writer` / `note_content_writer` を足した。/relative の 2 人目の主体を、最後に中身を書いた uid (記録が無ければ所有者) にした。中身を書く入口 (PUT・アップロード・WebDAV・WOPI・共同編集・AI チャットの編集・複製・FUSE) で記録する | `api/{files,upload,webdav,wopi,shares,editor_collab,util}.rs`、`ai_chat/operations.rs`、`common/metadata.rs`、`stores/metadata_store_sqlite.rs`、`storage/{routing_metadata_store,object_storage_backend}.rs`、`vfs/{file,attr,def}.rs`、`stores/migrations/0001_init.sql` |
+
+### 方針の表と違うところ
+
+- **SR-13: logs/events の流れも SQL で絞った**。前は全員の行を 200 件読んでから自分の行を残し、カーソルを全員の行で進めていた。SQL で絞るので見えない行は読まず、カーソルは自分の行で進む。
+- **SR-51: ai/status は「URL とエラー文を消す」ではなく、一般ユーザーに要るものだけを組む形にした**。一般ユーザーの画面 (チャット) が読むのは `models.chat` だけだった。消す方式だと、探りの結果に新しい欄が増えるたびに漏れる。一般ユーザーの要求では Qdrant・AI ワーカー・Ollama を探らないので、外への要求も減る。チャットの行の `group` は残した (切り替えの一覧に出している)。MCP は SR-24 の公開部分のまま (エラー文は URL を伏せて返す)。
+- **SR-53: 部分木の合計の大きさも出さない**。調査の本文が挙げていた。子孫からだけ見えるフォルダでは、行の大きさのまま返す。
+- **SR-54: 表の 5 つの経路より広く直した**。連番の inode 番号を取る経路 (create_directory の親・batch-move と batch-copy の行き先・update_acl・アップロードの親) で同じ形が残っていた。uuid の経路 (変換と高解像度化の出力先・公開ページの作成・共同編集の接続と保存) も、同じ関数に寄せた。
+  - 書き込みの検査を先にした。Write だけで Read の無い ACL (投函箱) は、今までどおり書ける。
+  - 親の種類の検査 (「ディレクトリでない」の 400) は可視の検査の後に移した。前に置くと、見えないファイルの存在が分かる。
+  - batch-move・batch-copy の見えない行き先は、無い行き先と同じ 400 にした。
+  - WebDAV (段 7) と AI チャットのツール (モデルへの文言) は触っていない。
+- **SR-50: 持ち主も消せない**。表のとおり管理者だけにした。名前の無い inode は、FUSE と SMB で開いたまま消されたもので、最後のハンドルが閉じれば消える。Web から持ち主が消す必要は無い。
+- **SR-52: 60 秒ごとの見直しと、取りこぼしのときの見直しを足した**。表は「ACL・属性の変更と削除」だけだった。OIDC の管理者の付与が切れたときはイベントが無い。ブロードキャストの取りこぼしでは、AccessChanged が抜けうる。
+  - フロントには `revoked` の状態を足した。4403 のまま再接続すると、upgrade が 403/404 で断られ続け、15 秒ごとに再接続していた (PA-82 の 4400 と同じ理由)。
+- **SR-56: awareness として読めない更新は拒む**。名前を書き換えるには解かないといけない。件数 0・65 以上・JSON でない状態・後ろに余りのあるものは、エラーで返して中継しない。クライアントは自分の状態を 1 件ずつ送るので、ふだんの更新は通る。
+- **SR-87: 無認証モードの分岐にも掛けた**。Cookie が要らないので、同じサイトどころか、どのサイトのページからでも、アップロードやフォームの POST が管理者として通っていた。dev はこのモードで動いているので、dev の普段の操作がこの検査を通ることも確かめる (下の「次のセットアップ」)。
+  - `FS_CORS_ALLOWED_ORIGINS` に書いたオリジンは通す。管理者が明示したクロスオリジンで、無認証モードで使っている構成を壊さないため。
+  - `Sec-Fetch-Site: same-origin` だけで通す。Vite の dev サーバーの proxy は `changeOrigin` で Host を書き換えるので、Origin と Host が合わない。ページはこのヘッダーを作れない。
+- **SR-12: 「2 人目の主体」は所有者の代わりに、最後に書いた人にした**。所有者は 3 人目に足していない。所有者が書いたなら所有者で、別人が書いたならその人が作者になる。
+  - 所有者が後から書き直すと、作者は所有者に戻る。中身をエディタで開いて保存した人が、その中身を引き受けたものとみなす (最後に書いた人の意味どおり)。
+  - 共同編集は、ひとつの保存に何人もの編集が入る。セッションの間に編集を送った人と、外から合流した書き込みの作者を持ち、所有者以外がひとりならその人、ふたり以上なら `NOBODY_UID` (どの参照も解かない) にした。3 人で同時に編集した Markdown は、誰かがひとりで保存し直すまで相対参照の画像が出ない。
+  - FUSE は書き込みのたびではなく、書き込みで開いたときに記録する。何も書かないハンドルでもその人が作者になるが、それは参照が解ける範囲を狭めるだけ。同じ人の 2 回目からは reader で読むだけで書かない。
+  - 複製 (Web と WebDAV の COPY) は、複製した人ではなく元のファイルの作者を引き継ぐ。中身はその人が書いたものだから。
+  - 共有への匿名のアップロードは `NOBODY_UID` にした。表には無いが、受け手が作成者のフォルダに置いた HTML を作成者が開くと、作成者だけで参照が解けた (SR-12 と同じ形で、攻撃者はアカウントも要らない)。
+  - 変換・高解像度化の出力、EXIF の回転、run_code の成果物は記録しない。どれもメディアか、所有者が呼び手と同じ。
+- **0001_init.sql を書き換えた (SR-12 の列、SR-13 の索引)**。今の dev の DB には無い。新しいバックエンドは列が無くても落ちない。`get_content_writer` の失敗は「記録なし」(所有者) になり、`note_content_writer` の失敗はログに出るだけ。ただし SR-12 の守りが効かず、書き込みのたびに ERROR が出るので、新しいバックエンドを起動する前に次を流すか、DB を作り直す:
+
+  ```sql
+  ALTER TABLE inodes ADD COLUMN content_writer_uid INTEGER;
+  CREATE INDEX idx_audit_uid ON audit_logs(uid, id);
+  ```
+
+### テスト
+
+- SR-13: `stores/metadata_store_sqlite.rs` の `audit_rows_are_filtered_and_limited_by_the_query` (uid の絞り込み・since_id・usize::MAX の limit)。`api/logs.rs` の `an_ordinary_users_log_request_is_limited_and_filtered` (ハンドラが自分の行だけを返し、limit が 1〜1000 に切られる)。
+- SR-51: `auth_middleware_tests` の `the_system_status_routes_are_admin_only` (実のルーターで、一般ユーザーは 3 つとも 403、disk-usage は通る、管理者は 200)。`ai_chat/status_payload.rs` の `an_ordinary_user_is_not_told_the_services_addresses` (行の URL・base_url・error・探りの欄が無い)。
+- SR-50・SR-53・SR-54: `api/files.rs` の `unseen_inode_tests` に 3 本。見えないものは link-status・PUT・create_directory・update_acl・サムネイルで 404 で、見えて書けないものは 403。名前の無い inode は、見えない人に 404・持ち主にも 403 で、管理者は消せる。子孫からだけ見えるフォルダは、get_metadata と一覧で ACL と xattr が空で、持ち主には見える。pages のテストの seed に可視性の索引の更新を足した (ROOT を子孫から見える状態にして、403 を確かめる)。
+- SR-55: `api/convert.rs` の `a_result_name_from_any_source_makes_a_valid_header` (引用符・改行・制御文字・日本語の名前)。
+- SR-73: `api/system.rs` の `the_summary_stream_ends_when_the_file_is_taken_away` (共有中の要約は届き、ACL を外した後の要約は届かずに流れが終わる)。
+- SR-52・SR-56: `auth_middleware_tests` の `a_collab_connection_is_closed_when_its_write_access_goes` (実のルーターを TCP で立て、手で組んだハンドシェイクとフレームの読み取りで、ACL を外した利用者の接続が 4403 で閉じ、持ち主の接続は残る)。`api/editor_collab.rs` の `a_participant_is_shown_under_its_sessions_name`。フロントの `collabRefused.test.ts` (4403 で再接続しない) と `collabCursors.test.ts` (名前札は `user.name` だけ)。
+- SR-87: `api/util.rs` の `a_change_must_come_from_this_sites_pages`。`auth_middleware_tests` の `a_change_from_another_origin_with_the_cookie_is_refused` (実のルーターで、同じホストの別のポート・別のホスト・`null` からの POST と DELETE は 403、このサイトの Origin・`Sec-Fetch-Site: same-origin`・Origin 無しの POST と、別のポートからの GET は通る) と `a_cross_origin_change_is_refused_whatever_the_route` (関数の判定と、無認証とセッションの 2 つの分岐が同じ関数を通ること)。無認証モードは実のルーターでは確かめていない。プロセス全体の旗を切り替え、ほかのテストで uid 1000 が管理者になるため。
+- SR-12: `api/files.rs` の `a_reference_resolves_only_to_what_its_last_writer_can_read_too` (実のハンドラで、1002 が PUT した後は 1002 の見えない参照が 404、見える参照は 200、1001 が書き直すと 200。inherit_owner のフォルダへのアップロードは送り手を記録)。`api/editor_collab.rs` の `a_shared_documents_author_is_the_one_other_writer`。`stores/metadata_store_sqlite.rs` の `the_content_writer_is_recorded_and_survives_a_save`。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (878 件、無視 1)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナで)、フロントの `pnpm lint` (エラー 0)・`pnpm test` (126 ファイル・1,306 件)・`pnpm exec tsc -b`、`check-doc-links.py`・`check-settings-registry.sh`。settings_table は触っていないので、settings-reference.toml の再生成は要らない。
+
+### 次のセットアップで確かめること
+
+dev のサービスは再起動していない。バックエンドの release バイナリは、次のセットアップ (か再ビルドと再起動) で新しいものになる。フロントは Vite の dev サーバーなので、ページを開き直せば新しいコードになる。
+
+- **DB**: 新しいバックエンドを起動する前に、上の SQL を流すか DB を作り直す。流さずに起動すると、FUSE の書き込みのたびに journal に `could not record who wrote the content` が出る。
+- **SR-87**: dev は無認証モードなので、普段の操作がこの検査を通る。ブラウザからアップロード・保存・削除・名前の変更・チャットの送信が通ること。SSH のトンネル (localhost) から開いた画面でも通ること。モバイルアプリの写真の同期 (Origin を送らない) が通ること。journal に `refused a state-changing request from another origin` が普段の操作で出ないこと。
+- **SR-51**: 管理者のダッシュボードが今までどおり出ること。一般ユーザーのチャットで、モデルの切り替えの一覧にラベルとモデル名が出ること。
+- **SR-52・SR-56**: 2 つのブラウザで同じファイルを開き、名前札がアカウント名で出ること。片方の利用者の ACL を外すと、その画面が「編集する権限がなくなった」を出して読み取り専用になり、持ち主の画面はつながったままであること。
+- **SR-12**: 共有フォルダの HTML (相対参照の画像入り) を別の利用者が書き換えた後、持ち主のプレビューで、書き換えた人に見えない参照が出ないこと。SMB か FUSE で書いた場合も同じであること。Markdown の相対参照の画像が、ひとりで編集・保存したファイルで今までどおり出ること。
+- **SR-73**: 要約の流れを開いたまま ACL を外すと、次の要約で流れが閉じること。
+
+### 気づいた別の問題
+
+- `PUT files/:uuid` (`update_file_content`) は `Bytes` で受けるので、権限の検査の前に本文を最大 1 GiB 読む。SR-2 の型 1 と同じ形で、認証済みの利用者に限られる。表に無いので触っていない。
+- 共同編集の `client_id` はクライアントが選ぶ。別の利用者が同じ `client_id` で接続すると、接続の数え方と awareness の鍵を共有し、相手のカーソルを消したり、セッションを空に見せなかったりできる。影響はカーソルの表示とセッションの寿命に限られる。
+- logs/events は `since_id` の後を `ORDER BY id DESC LIMIT 200` で読むので、1 秒に 200 行より多く増えると古い方を飛ばす (前からの動き)。
