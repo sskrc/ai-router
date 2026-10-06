@@ -12,10 +12,15 @@ written as code are not links.
 The documents under docs/AI move between open/ and done/ (CLAUDE.md), which is
 what breaks links; run this after moving one. Exit status 1 when any link is
 broken.
+
+A target counts only if git would commit it (tracked, or new and not ignored):
+a link into an ignored directory such as native-stack/ resolves on a machine
+that has it but not in a clean checkout, which is where CI runs this.
 """
 import collections
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 
@@ -62,7 +67,21 @@ def anchors(path):
     return _anchors[path]
 
 
+def committable_paths():
+    """Every file git would commit, and every directory holding one."""
+    listing = subprocess.run(
+        ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+        cwd=ROOT, capture_output=True, check=True).stdout.decode()
+    paths = {ROOT}
+    for relative in filter(None, listing.split('\0')):
+        while relative:
+            paths.add(os.path.join(ROOT, relative))
+            relative = os.path.dirname(relative)
+    return paths
+
+
 def main():
+    committable = committable_paths()
     files = [os.path.join(ROOT, 'README.md')]
     for directory, _, names in os.walk(os.path.join(ROOT, 'docs')):
         files += [os.path.join(directory, name) for name in names if name.endswith('.md')]
@@ -79,6 +98,8 @@ def main():
                 where = f'{os.path.relpath(path, ROOT)}:{number}'
                 if not os.path.exists(resolved):
                     broken.append(f'{where}  no such file  {target}')
+                elif resolved not in committable:
+                    broken.append(f'{where}  ignored by git (missing in a clean checkout)  {target}')
                 elif fragment and resolved.endswith('.md') and fragment not in anchors(resolved):
                     broken.append(f'{where}  no such heading  {target}')
     for line in broken:
