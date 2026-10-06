@@ -19,7 +19,7 @@
 - 保存の入口は [`utils/chatHistoryStorage.ts`](../../../../apps/frontend-web/src/utils/chatHistoryStorage.ts#L11)。
   キーは `HISTORY_KEY = 'default'` の 1 つだけで、ここが「1 セッションしかない」の正体。
   元は cookie 分割で、ヘッダが 8KB を超えて Collabora が固まったので IndexedDB に移した経緯がファイル先頭にある。
-- 何を残すかを決めているのは [`AIChat/chatHistoryPersistence.ts`](../../../../apps/frontend-web/src/components/AIChat/chatHistoryPersistence.ts) (398 行)。
+- 何を残すかを決めているのは `AIChat/chatHistoryPersistence.ts` (398 行。bf42d9f2 でブラウザ保存をやめたときに消えた)。
   メッセージ・tool trace・添付を切り詰める純関数の束で、`aggressive` の 2 段構え。
 - 書き出しは 120ms デバウンス、読み込みはマウント時の 1 回
   ([`AIChat.tsx`](../../../../apps/frontend-web/src/components/AIChat/AIChat.tsx#L302))。

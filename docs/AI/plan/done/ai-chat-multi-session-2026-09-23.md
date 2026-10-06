@@ -4,7 +4,7 @@
 過去データの移行は行わない (ユーザー指示)。
 
 **段 1〜4 は 2026-09-23 に実施した** (記録は [ai-chat-multi-session-2026-09-23.md](../../prs/ai-chat-multi-session-2026-09-23.md))。
-任意の段 5 は [ai-chat-multi-session-remaining-2026-09-28.md](../open/ai-chat-multi-session-remaining-2026-09-28.md) に移した (2026-09-28)。
+任意の段 5 は [ai-chat-multi-session-remaining-2026-09-28.md](ai-chat-multi-session-remaining-2026-09-28.md) に移した (2026-09-28)。
 
 ## 方針
 
@@ -191,7 +191,7 @@ CREATE TABLE ai_chat_attachments (
 
 ## 段 5 (任意). 後から効くもの
 
-[ai-chat-multi-session-remaining-2026-09-28.md](../open/ai-chat-multi-session-remaining-2026-09-28.md) に移した。
+[ai-chat-multi-session-remaining-2026-09-28.md](ai-chat-multi-session-remaining-2026-09-28.md) に移した。
 
 ## 入れないもの
 
