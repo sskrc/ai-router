@@ -196,7 +196,7 @@ RAG/Qdrant のベクトル検索を行います。ファイル名で探す一般
 | 引数 | 必須 | 説明 |
 | --- | --- | --- |
 | `query` | 条件付き | 検索語 |
-| `queries` | 条件付き | 複数の検索語。`query` か `queries` のどちらかが必要 |
+| `queries` | 条件付き | 複数の検索語。`query` か `queries` のどちらかが必要。重複を除いて先頭の 8 件だけを検索し、残りは結果の注記で知らせる (security-review-2026-10-06.md SR-75) |
 | `query_match` | No | `queries` の結び方。`any` (OR、既定) または `all` (AND) |
 | `top_k` | No | 返す候補数。既定値 `3`、最大 `10` |
 
