@@ -28,3 +28,10 @@ backend はこの値を first commit から一度も送っていない。変換�
 - **スキーマの説明** (4): `present_files`・`run_code`・`image_upscale`・音声と動画のツールから「uuid」を消した。
 - **テスト**: ID を持つ結果 (RAG のチャンク・ファイル・確認待ち・自動実行の ffmpeg / yt-dlp / 高解像度化の結果) からモデルに渡すメッセージを作り、全部のキーと文字列をたどって、ID のキーも uuid とジョブ id の値も無いことを確かめる (`no_internal_id_reaches_the_model`)。ほかに、自動実行の要約・`inspect_file`・高解像度化の path だけの指定と、カードがリネームに付いていき、閉じたフォルダでは断ることを確かめる。`cargo test --lib ai_chat` 167 件と clippy (警告 0) が通る。
 - `docs/AI_Chat.md` に、落とすキーと仕組み、`inspect_file` が返すもの、音声・動画の `target`、高解像度化のカードの固定を書いた。
+
+## 7・8. 共有ページの来ない分岐と使っていない文言を消す
+
+- **単体ファイルの共有** (7): プレビュー (`FullPreviewOverlay`、閉じるボタン無し・ダウンロードはツールバー) を state ではなく共有の情報から作る (`sharedFile`)。閉じる経路が無いので、プレビューを閉じた後の画面 (「インラインプレビューなし」と、無いボタンを指す説明) と、フォルダ画面の単体ファイル用の分岐、`handleDownload` の単体ファイル用の分岐を消した。その画面だけが使っていた CSS (`.shared-status`・`.shared-empty`) も消した。
+- **フォルダ画面の説明** (7): 日本語の直書き 2 文を翻訳キー (`shared.download.lead`・`note`・`noteWithPhotos`) にした。英語の画面にも日本語が出ていた。「写真」タブの文は、そのタブがあるとき (`canUsePhotoMode`) だけの別の文にした (2 つの文をつなぐと、日本語では文の間に空白が入る)。
+- **使っていない文言** (8): `shared.footer.secure` (「暗号化済み・安全」。平文 HTTP の構成では事実と違う) と、同じ表で使っていない `shared.actions.downloadFile`・`viewPreview`・`noPreview`・`noPreviewDesc` を、表と en / ja の翻訳ファイルから消した。
+- **確かめたこと**: /api を CDP で全部模擬し (共有の dev には届かない)、dev の画面でフォルダ (ja・写真タブ無し / en・写真タブあり) とファイル (ja / en) の共有を開いた。フォルダは言語どおりの説明と、写真タブの有無で替わる文。ファイルはプレビューとダウンロードボタン。tsc・eslint (エラー 0)・vitest 1253 件が通る。
