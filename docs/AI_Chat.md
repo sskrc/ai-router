@@ -88,6 +88,8 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 サーバーの設定では `allowTools` / `denyTools` / `exposeResources` / `exposePrompts` / `requireApproval` を指定できます。
 `requireApproval=true` のツールは、呼ばれた時点では実行せず、`kind` が `mcp_call` の確認待ちの操作 (`pending_operation`) を返します。
 以後はファイル操作と同じく、権限モードが `ask` なら操作カードで「実行」を押すまで動かず、`full` か「常に許可」ならその場で実行します。
+カードの `preview.arguments` には、送る引数を字下げした JSON で入れ、カードに「送る引数」として出します (security-review-2026-10-06.md SR-26)。長いものは 8 行か 800 文字で畳み、「全部表示」で開きます。`token` や `password` のような秘密らしいキーの値は「[伏せ字: N 文字]」にしますが、長さは見せます。そのキーの下に読んだファイルの中身を入れられても、長さで気づけるようにするためです。20,000 文字を超えた分はカードに出さず、残りの文字数を書きます。
+MCP のカードの「常に許可」は、そのサーバーのそのツールだけに効きます (`approval_key` = `mcp_call:<サーバー>/<ツール>`、SR-66)。
 
 `async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、backend がこれを組み込みのツール `web_search` として公開します (`mcp__searxng__web_search` という名前で呼ばれても同じ処理に回します)。
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
@@ -396,6 +398,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 | `full` (「フルアクセス」) | 同じ操作を**その場で** `execute_pending_operation` に通し、`operation_result` と `auto_approved="full_access"` を付けたツール結果をモデルに返してループを続ける。1 ターンで複数の編集・削除が完結する |
 
 `ask` の操作カードには「常に許可」もあります。押した操作種別 (`kind`) はそのブラウザのページを開いている間 `auto_approve_kinds` としてリクエストに載り、サーバーは同じ即実行経路 (`auto_approved="always"`) で処理します。
+カードが `approval_key` を持つときは、`kind` ではなくそれを覚えます。MCP のカードは `mcp_call:<サーバー>/<ツール>` を持ち、1 つのツールを許しても、ほかのツールやほかのサーバーのツールは確認待ちのままです。`approval_key` の無い `mcp_call` は、`auto_approve_kinds` に `mcp_call` があっても即実行しません。
 
 どちらの経路も `execute_pending_operation` を通るので、後述の SHA-256 照合・read 強制・編集/削除前バックアップは、操作カードから実行したときと同じように行われます。省かれるのはユーザーのクリックだけです。
 
