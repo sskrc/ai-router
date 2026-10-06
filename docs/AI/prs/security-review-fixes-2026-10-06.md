@@ -86,3 +86,61 @@ SR-39・SR-14 (バックエンド) は別に直す。
 - **SR-1**: ROM (.nes など) と、ZIP の ROM を共有リンクからも開いて、エミュレータが今までどおり起動すること。`/emulator.html?rom=/api/fs/files/x/a.nes&system=../x` が「Missing or unsupported」の表示で止まること。本番の構成では `/emulator-params.js` が Caddy の file_server から配られること (`@app_page` の CSP が付くが、スクリプトの応答なので関係しない)。
 - **SR-6**: チャットで外部の画像を含む回答がリンクで出ること、run_code の図など同じオリジンの画像は今までどおり出ること。Mermaid の図の見た目が変わらないこと (掃除は HTML として解き直して書き戻すので、図の SVG の中身は変わらないはず)。
 - **SR-78**: 2 つのブラウザで同じファイルを開き、名前札がキャレットの上に出ること、1 行目では下に回ること、相手の編集と移動に付いて動くこと、相手が抜けたら消えること。見た目は前の `::after` に寄せたが、寸法は目盛り (`--space-1`/`--space-3`・`--radius-1`・`--text-2`) にそろえたので、少し変わる。
+
+## 段 4 (と段 2 のバックエンド) (2026-10-06)
+
+段 4 の 8 件 (SR-5・SR-71・SR-32・SR-29・SR-28・SR-33・SR-30・SR-31) と、段 2 のうちバックエンドの SR-39・SR-14 を直した。
+段 4 には型が 2 つあった。ほかのファイルを読みに行く入力 (SR-5) と、上限の無い入力 (残りの 7 件) である。
+SR-5 と SR-33 は前回の監査の型にならい、入口を 1 つにまとめ (`common/ffmpeg.rs`・`common/zip_open.rs`)、ほかのコードがそこを通らずに呼んでいないことをソースを読むテストで突き合わせた。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-5 | fe8f25cd | ffmpeg・ffprobe の起動を `common/ffmpeg.rs` だけにした。ファイルの入力は `input_args` で `-format_whitelist <DEMUXERS> -protocol_whitelist file -i <path>` にする。ffprobe は `ffprobe(path)` が入力を受け取って作る。`DEMUXERS` は ffmpeg 6.1 と 8.0 の demuxer から、ほかのファイルや URL を開くもの (concat・hls・dash・imf・mlv・vobsub・dvdvideo)、ネットワーク (rtp・rtsp・sdp・sap)、スクリプト、デバイスと lavfi を除いた 350 個。変換・サムネイル・字幕・メタデータの ffprobe・チャットのメディア・写真の索引とプレビュー・顔の切り抜き・索引ワーカーのフレームと Whisper の前処理・起動時のベンチマーク・HW アクセラレーションの探査を、全部この入口に寄せた | `common/ffmpeg.rs` (新規)、`media_probe.rs`・`subtitles.rs`・`transcription.rs`・`metadata_extractor.rs`・`hwaccel.rs`、`api/files.rs`、`api/photos/preview.rs`、`ffmpeg_worker.rs`、`photo_index_worker.rs`、`rag_index_worker/{video,whisper}.rs`、`startup_benchmarks.rs` |
+| SR-71 | 1681aa21 | 写真のプレビューの変換 (NVENC の試行と VP9 の予備で 60 分を分け合う)、apng・avif の予備と顔の切り抜きのフレーム (120 秒)、フレームレートの probe (60 秒)、exiftool の向きの読み書き (60 秒)、索引ワーカーの ffprobe (60 秒) とフレーム (120 秒) を、`common::process` のランナーに通した。HW の探査 (30 秒) と起動時の Whisper のベンチマークの前処理 (10 分) も同じ形にした | `api/photos/preview.rs`、`exif_orientation.rs`、`rag_index_worker/video.rs`、`hwaccel.rs`、`startup_benchmarks.rs`、`process.rs` (テスト) |
+| SR-32 | 58bb7f0a | キーフレームの書き出し先を `$RAG_DATA_DIR/tmp/photo-index` にし、ワーカーの起動時に空にする。`select` の式で、最後に残したフレームから `1/max_fps` 秒以上空いたキーフレームだけを書く (`thin_by_rate` と同じ規則)。1 回の書き出しは 28,800 枚 (既定のレートで 4 時間分) で打ち切る。scale は幅 256 を上限にし、小さなフレームを拡大しない | `photo_index_worker.rs` |
+| SR-29 | 835b5366 | policy.xml の読める coder から EPS・EPI・EPSF・PS を外し、Ghostscript の coder (PS・PS2・PS3・EPS・EPI・EPSF・EPSI・EPT・EPT2・EPT3・EPDF・PDFA・AI) を none で名指しした。`coder_for_extension` から eps・ps を消し、写真・変換・サムネイルの表からも eps を外した | `async-setup.sh`、`imagemagick.rs`、`media_types.rs`、`photo_index_worker.rs`、`api/files.rs` |
+| SR-28・SR-33 | 0dc36cb2 | ZIP を開くのを `common/zip_open.rs` だけにした。末尾の EOCD と、ZIP64 の locator が指す範囲の EOCD64 を先に読み、どの候補の件数も、ファイルの大きさ / 76 バイト (ローカルと中央のヘッダの最小) と 200,000 件を超えないときだけ zip crate に渡す。アーカイブの一覧は `list_archive` に切り出し、10,000 件・名前の合計 8 MiB・名前 1 つ 4096 バイト・tar を展開して読む量 256 MiB で止める。止めたら `X-Archive-Truncated: true` を付ける。素の .tar はデータを seek で飛ばす。一覧は同時に 2 本まで | `common/zip_open.rs` (新規)、`api/files.rs`、`metadata_extractor.rs`、`rag_index_worker/documents.rs` |
+| SR-30 | c29e5e38 | OOXML・ODF の部品は 1 つ 32 MiB、合計 64 MiB まで展開して読み、超えた部品は警告を残して飛ばす。`BackendClient::get_bytes` に上限を足し、Content-Length か流れてくる量で超えたら `Fetched::TooLarge` を返す。文書の原本は 256 MiB を超えたら名前だけで索引し、画像の原本は 256 MiB を超えたらバックエンドのサムネイルで説明する | `rag_index_worker/{documents,backend,ingestion,units}.rs` |
+| SR-31 | 29476469 | `common::thumbnail` に `read_for_decode` (256 MiB を超える原本は読まない) と `decode_image` (1 辺 32K ピクセル・画素 512 MiB の Limits 付きの ImageReader) を足した。サムネイルの直接の復号・顔の切り抜き・写真の索引の解析用の読み込みを前者に、サムネイル・写真のプレビュー・顔の切り抜きの復号を後者にした | `common/thumbnail.rs`、`api/files.rs`、`api/photos/preview.rs`、`photo_index_worker.rs` |
+| SR-39 | 4d8649dc | `/pages` は、`Sec-Fetch-Site: same-origin` で `Sec-Fetch-Dest` が script・worker・sharedworker・serviceworker・audioworklet・paintworklet・xslt の要求を、ページを引く前に 403 で断る。公開ページの応答に `Vary: Sec-Fetch-Site, Sec-Fetch-Dest` を付けた | `api/pages.rs` |
+| SR-14 | 82714307 | cool.html の中継の応答ヘッダを `cool_html_response_headers` に切り出した。上流の CSP は `cool_html_csp` で `frame-ancestors` の指示だけを除き、`frame-ancestors 'self'` を足す。上流に CSP が無ければ今までどおり `frame-ancestors 'self'` だけ | `api/system.rs`、`remaining.md` (38) |
+
+### 方針の表と違うところ
+
+- **SR-5: dev のコンテナの ffmpeg は 8.0.1 だった**。依頼では dev の ffmpeg を 6.1.1 としていたが、6.1.1 はホスト (Ubuntu 24.04) と CI のランナーのもので、バックエンドが動く `rag-system-dev` (Ubuntu 26.04) は 8.0.1 である。`DEMUXERS` は両方の demuxer の和から作った。どちらの表にも無い demuxer (今後の ffmpeg のもの) は実行時に断る。インストール済みの ffmpeg の demuxer が全部どちらかの表に入っていることを、テスト `every_installed_demuxer_is_sorted` が確かめる。
+- **SR-5: `protocol_whitelist file` も付けた**。file の入力の既定の許可 (file・crypto・data) から、さらに data と crypto を外した。
+- **SR-5: image2 と mov は残した**。image2 が連番を読むのは、ファイル名に `%d` があるときで、読む先は入力と同じフォルダに限られる。プールのブロブは uuid の名前で拡張子も無いので、image2 にそもそも渡らない。名前の付いたファイルを持つ fs バックエンドでも、隣は同じバックエンドの同じフォルダになる。mov がデータ参照を辿るのは `enable_drefs` を立てたときだけで、既定では切れている。
+- **SR-71: 表の 4 つに加え、HW の探査と起動時のベンチマークの前処理も寄せた**。ffmpeg・ffprobe・exiftool・ImageMagick のコマンドを作る関数が、自分で `.output()`・`.status()`・`.spawn()`・`wait_with_output` を呼ばないことを、関数ごとにソースを読むテストで確かめる。この規則に合わせるため、ベンチマークの前処理は `normalize_whisper_sample` に切り出した。変換ジョブ (`ffmpeg_worker` の `execute_ffmpeg`) は、取り消せる長い処理なので時間の上限は付けていない。
+- **SR-32: 間引きに加え、枚数の上限と拡大しない scale も足した**。キーフレームの上限レートを 0 (無制限) にした構成では、間引きが効かない。そこで、1 回の書き出しに 28,800 枚の上限を付けた。後段の `thin_by_rate` は残した (同じ規則なので、ほとんど何も落とさない)。
+- **SR-28: 「truncated で返す」は応答ヘッダにした**。フロントは一覧の本文を配列として読むので、本文の形を変えると壊れる。そこで、本文は配列のまま `X-Archive-Truncated: true` を付けた。フロントはまだこのヘッダを読まない (段 2 のフロントは別のセッションが触っていたので、今回は手を入れていない)。名前の長さと合計の上限、同時に 2 本までの制限も足した。tar の GNU の長い名前は tar crate が丸ごとメモリに読むので、1 本の要求で読む量の上限 (256 MiB) まで膨らみうる。同時の本数で全体を抑えた。
+- **SR-33: 比だけでなく、200,000 件の上限も付けた**。zip crate は 1 件あたり約 200 バイトを先に確保する。比 (76 バイト/件) だけだと、確保はファイルの大きさの 2.6 倍まで許されてしまう。また、zip crate の EOCD の探し方 (後ろから候補を探し、locator が指す範囲で EOCD64 を探す) は複製していない。末尾の約 130 KB にある全候補と、locator が指す範囲 (4 MiB まで) にある全 EOCD64 を読み、その最大の件数で決める。zip crate が使う件数より小さく見積もることは無い。末尾の約 130 KB に EOCD が無い ZIP (コメントの後に大量のごみを付けたもの) は、zip crate なら開けても、ここでは断る。
+- **SR-31: 写真の索引の解析用の読み込みも含めた**。`photo_index_worker` の `load_image_bytes_for_analysis` も、同じバックエンドのプロセスで原本を丸ごと読んでいた。
+- **SR-39: `Vary` を足した**。応答の可否が fetch metadata で変わるので、ページとして取った写しをブラウザーのキャッシュがスクリプトの要求に返さないようにした。fetch metadata を送らないブラウザー (古い Safari など) は断らない。
+- **SR-14: 別のオリジンへの分離は remaining.md 38 に置いた** (方針の決めたこと 2)。
+
+### テスト
+
+- SR-5: `common/ffmpeg.rs` に 6 本。`a_concat_list_naming_another_blob_is_refused` は、同じフォルダに uuid の名前で置いた Matroska と、それを指す `ffconcat` のリストで、素の `-i` なら中身を読めること (見本が本物であること)、入口を通すと ffmpeg も ffprobe も断ること、元のブロブは読めること。`the_media_helpers_refuse_a_concat_list` は、チャットの probe と音声の切り出し・字幕の文字起こし・サムネイルが、リストからは何も読まず、元のブロブは読めること (字幕は元のブロブから文字を取り出せることも確かめる)。`ordinary_media_still_opens` は拡張子の無い動画・mp3・PNG・字幕と `.jpg` が開けること。`the_list_leaves_out_the_demuxers_that_open_other_files`・`every_installed_demuxer_is_sorted`・`no_media_command_bypasses_the_input_guard` (ほかのコードが ffmpeg・ffprobe の名前も `-i` も書かないこと。`-i` を使うほかの道具 JxrDecApp と realesrgan は名指しで除く)。`ffmpeg_worker.rs` の `a_concat_list_converts_nothing` は、変換のコマンドがリストからは何も出さず、元のブロブは変換できること。
+- SR-71: `process.rs` の `no_media_tool_is_waited_on_without_a_limit` (上の規則)。最初に流したときに、起動時のベンチマークの関数を見つけた。
+- SR-32: `the_keyframe_pass_writes_only_what_it_keeps`。全フレームがキーフレームの 4 秒の動画 (100 枚) から、2 枚/秒で 8 枚だけが書かれること、間隔が 500 ms 以上で `thin_by_rate` と一致すること、32×24 のフレームが拡大されないこと、間引きを切っても上限で止まること。
+- SR-29: `imagemagick.rs` の `postscript_has_no_way_to_ghostscript`。eps・ps などに coder も、サムネイルも、写真の種類も無いこと。setup の policy が Ghostscript の coder を名指しで切り、読める側に無いこと。policy の読み取りは既存のテストと共通の関数にした。policy.xml は dev のコンテナの ImageMagick 7.1.2 に `MAGICK_CONFIGURE_PATH` で読ませ、`eps:` 付きでも拡張子だけでも EPS が policy で断られ、PNG は読めることを確かめた。
+- SR-28: `archive_listing_limit_tests` に 4 本。10,001 件の tar.gz が 10,000 件で truncated になること。1 MiB のゼロを含む tar.gz を読む量の上限 64 KiB で読むと、その手前の 2 件で truncated になり、上限を戻すと 3 件とも読めること。素の tar は大きなエントリを読まずに飛ばすこと。長い名前を切ること。
+- SR-33: `zip_open.rs` に 6 本。普通の ZIP は開くこと。1 MiB のごみの後に 47 バイトごとに 1 件を名乗る ZIP64 の EOCD64 (zip crate の検査は通る) を断ること。疎なファイルで 200,001 件を名乗るものを断ること。locator が指す位置にある大きな件数の記録も数えること。EOCD の無いファイルを断ること。ほかのコードが `ZipArchive::new` を呼ばないこと。
+- SR-30: `documents.rs` に 2 本 (上限を 1 バイト超えた部品が飛ばされ、ほかの部品は読まれること。2 つの部品で合計の上限の大半を使うと、3 つめが飛ばされること)。`backend.rs` の `a_whole_body_past_the_limit_is_not_read` は、Content-Length 付きでもストリームでも、上限を超えた本文が `TooLarge` になり、小さな本文は返ること。
+- SR-31: `thumbnail.rs` に 2 本。上限を 1 バイト超えた疎な `.png` を読まず、サムネイルも作らないこと、小さな `.png` は読めること。ヘッダが幅 33,000 を名乗る BMP を、image crate の既定の上限なら復号できるのに、`decode_image` は Limits で断ること。
+- SR-39: `pages.rs` の `an_app_page_cannot_load_a_published_file_as_a_script`。same-origin の 7 種の宛先が 403、cross-site の script・same-origin の document と iframe・none の document・ヘッダ無しが 200 で、`Vary` が付くこと。
+- SR-14: `system.rs` の `cool_html_keeps_collaboras_csp_but_frames_only_in_the_app`。coolwsd が dev で返した CSP をそのまま入れ、ほかの指示が残り、`frame-ancestors` が 1 つで `'self'` になり、X-Frame-Options と Content-Length が落ちること。CSP が無いときと、指示の名前の大文字・小文字が違うとき。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (813 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (どれも dev のコンテナで)、`bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。settings_table は触っていないので、settings-reference.toml の再生成は要らない。
+
+### 次のセットアップで確かめること
+
+dev のサービスは再起動していない。バックエンドの release バイナリと policy.xml は、どれも次のセットアップ (か再ビルドと再起動) で新しいものになる。
+
+- **SR-5**: 普通のメディアが今までどおり動くこと。変換 (動画→mp4/webm/gif、音声→mp3)、動画・音声のサムネイル、字幕の索引、チャットの音声・動画、写真の動画のプレビューとキーフレーム。iPhone の MOV と、Matroska の字幕付きの動画も見る。断られたときの変換の失敗の文言は stderr の最後の行 ("Error opening input files: Invalid argument") になる。ffmpeg の stderr の全体 (デバッグログに出るもの) には demuxer の表 (約 2 KB) がそのまま出る。
+- **SR-71**: 長い動画 (1 時間超) の写真のプレビューが、60 分以内に終わるか、終わらなければプレビュー無しになること。
+- **SR-32**: 動画の索引の間、`$RAG_DATA_DIR/tmp/photo-index/video-frames-*` にフレームが書かれ、終わると消えること。`/tmp` に `rag-video-frames-*` が増えないこと。
+- **SR-29**: `/etc/ImageMagick-7/policy.xml` に `{PS,PS2,PS3,EPS,...}` の none の行が入り、`magick eps:a.eps out.png` が policy で断られること。.eps は写真にもサムネイルの対象にもならなくなった。前に作った .eps のサムネイルは、ファイルが変わるまで残る。
+- **SR-28**: 大きな tar.gz の一覧に `X-Archive-Truncated: true` が付き、フロントには切れた一覧がそのまま出ること (切れたことの表示は、フロントで別に足す)。
+- **SR-30・SR-31**: 256 MiB を超える PNG にサムネイルが作られず (否定のマーカーが残る)、画像の索引はサムネイルで説明されること。256 MiB を超える docx は名前だけで索引されること。
+- **SR-39**: スクリプトを含む公開ページ (index.html と同じフォルダの .js) が今までどおり動くこと。DevTools で、その .js の要求が `Sec-Fetch-Site: cross-site` で届いていること (sandbox の不透明なオリジンから)。same-origin で届くブラウザーがあれば、公開ページのスクリプトが 403 になる。
+- **SR-14**: Collabora で文書を開いて編集・保存できること。DevTools のコンソールに CSP の違反が出ないこと (特に `connect-src` の WebSocket、`img-src` の blob:)。dev では上流の CSP が `https://`・`wss://` のホストを名乗るが、`'self'` で平文 HTTP の自分のオリジンも通るはず。違反が出たら、その指示を上流の設定で直すか、`cool_html_csp` で足すかを決める。
