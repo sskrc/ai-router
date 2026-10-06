@@ -174,7 +174,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 | `ffmpeg_convert` | ffmpeg | 保存済みメディアを変換しストレージへ保存する |
 | `image_upscale` | 画像の高解像度化 | 画像を高解像度化 (アップスケール) しストレージへ保存する (`image_upscale_enabled` のときだけ公開) |
 | `todo_write` | エージェント | 作業リストを作り、進捗を UI のチェックリストに見せる |
-| `task` | エージェント | 別の LLM 行でサブエージェントを回す (LLM 行が 2 本以上のときだけ公開) |
+| `task` | エージェント | 別の LLM 行でサブエージェントを回す (委任できる LLM 行が 2 本以上のときだけ公開) |
 | `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開) |
 
 `image_upscale` について:
@@ -575,7 +575,9 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 ### `task` (サブエージェント)
 
-エンドポイント表の LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループ / 別 API) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/src/ai_chat/subagent.rs`。
+委任できる LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループなど) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/src/ai_chat/subagent.rs`。
+
+委任できる行は、会話のモデルの行で決まります (`delegable_rows`、security-review-2026-10-06.md SR-45)。この機械の行と、ほかのノードの行 (私設のアドレスや、ドットの無い名前・`.local`・`.lan`・`.internal`・`.ts.net` などの名前) には、いつでも委任できます。外部の API の行 (公開のアドレスやドット付きの名前) へは、会話のモデルが同じ API (スキーム・ホスト・ポートが同じ) の行のときだけ委任できます。子は利用者のファイルを読み、読んだ内容をその行へ送ります。会話に選んだのと別の提供元へ、それを持ち出させないためです。外部の API へ委任したいときは、チャットのモデルにその行を選びます。モデルが `model_id` で外部の API の行を名指ししても、エラーを返します。
 
 引数:
 
@@ -584,7 +586,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | `prompt` | Yes | 子への依頼。前提・対象 path・期待する報告の形を具体的に |
 | `description` | No | UI に出る短い見出し |
 | `agent` | No | `explore` (既定・読み取り専用: 検索 / 一覧 / 読み取り / grep / web 検索) または `general` (編集を含む全ツール。`task` / `todo_write` / `present_files` は除く) |
-| `model_id` | No | 使う LLM 行の id。省略時は親と別グループの行 → 親以外の行 → 親の行の順で選ぶ |
+| `model_id` | No | 使う LLM 行の id。委任できる行の中から選ぶ。省略時は親と別グループの行 → 親以外の行 → 親の行の順で選ぶ |
 | `tasks` | No | 上の 4 項目を持つオブジェクトの配列。最大 4 件を並列に実行する |
 
 振る舞い:
