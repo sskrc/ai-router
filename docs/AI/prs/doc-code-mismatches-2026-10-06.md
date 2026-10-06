@@ -35,3 +35,15 @@ backend はこの値を first commit から一度も送っていない。変換�
 - **フォルダ画面の説明** (7): 日本語の直書き 2 文を翻訳キー (`shared.download.lead`・`note`・`noteWithPhotos`) にした。英語の画面にも日本語が出ていた。「写真」タブの文は、そのタブがあるとき (`canUsePhotoMode`) だけの別の文にした (2 つの文をつなぐと、日本語では文の間に空白が入る)。
 - **使っていない文言** (8): `shared.footer.secure` (「暗号化済み・安全」。平文 HTTP の構成では事実と違う) と、同じ表で使っていない `shared.actions.downloadFile`・`viewPreview`・`noPreview`・`noPreviewDesc` を、表と en / ja の翻訳ファイルから消した。
 - **確かめたこと**: /api を CDP で全部模擬し (共有の dev には届かない)、dev の画面でフォルダ (ja・写真タブ無し / en・写真タブあり) とファイル (ja / en) の共有を開いた。フォルダは言語どおりの説明と、写真タブの有無で替わる文。ファイルはプレビューとダウンロードボタン。tsc・eslint (エラー 0)・vitest 1253 件が通る。
+
+## 9. 効かないデバイス設定を、効く OCR のデバイスに置き換える
+
+管理画面の「インデックス デバイスポリシー」(`ai_index_device_policy` / `AI_INDEX_DEVICE_POLICY`) は、どのワーカーも読んでいなかった。
+
+- **消した**: 設定表の `AI_INDEX_DEVICE_POLICY` の行、Rust の設定の全経路 (`common/config.rs`・`config_store`・`AppConfig`・`api/config.rs` の反映と PATCH・初期設定の `bootstrap/setup.rs` と `main.rs`)、TS の型と既定値、管理画面の選択肢 (CPU / 自動 / CUDA / XPU / MPS) と「インデックス用デバイスの注意」の欄、その翻訳。
+- **出した**: 同じ場所に `AI_OCR_DEVICE` (「OCR のデバイス」) を置いた。設定表の行は backend.env にも書く (`ca` → `cba`)。Rust の設定の全経路を通り、ワーカー向けの設定 (`/internal/ai/worker-config`) が ai-worker のキー名 `AI_OCR_DEVICE` で渡す。OCR のワーカーは設定の変化を見て OCR を作り直すので、次の OCR から変わる。AI ノード (backend が無い) では今までどおり ai-worker.env の値。
+- **選択肢**: 自動・CPU と、設定ファイルにそれ以外の値 (`cuda:1`) があればその値。`cuda` は `auto` と同じ動き、xpu / mps は ai-worker が CPU に落とすので出さない。欄の下の説明に、自動の選び方、CUDA が無いときとロード失敗時の CPU、次の OCR から変わること、キャプション・埋め込み・文字起こしのデバイスは AI サービスの行で決まることを書いた。
+- **テスト**: ワーカー向けの設定が送るキーが、すべて ai-worker の `DEFAULT_REMOTE_CONFIG` の名前であることを確かめる (`the_worker_knows_every_key_the_worker_config_sends`。違う名前で送ると、何も言わずに読まれない)。既存の、設定表・`AppConfig::default()`・TS の既定値の突き合わせも通る。`cargo test --lib` 773 件、`scripts/check-settings-registry.sh`、tsc・eslint が通る。dev の backend を入れ替えた後、ai-worker の OCR は `configured_device: auto` で動いている。
+- 文書: `docs/settings-reference.toml` を設定表から作り直し、`docs/ai-features.md` のデバイスの表に管理画面の欄を書いた。
+
+範囲の外で見つけたもの: `ai_embedding_device` (`AI_EMBEDDING_DEVICE`) と `ai_embedding_provider` (`AI_EMBEDDING_PROVIDER`) も、設定の経路を通るだけで実行時に読むコードが無い。管理画面には出ていないので、この文書では触れていない。

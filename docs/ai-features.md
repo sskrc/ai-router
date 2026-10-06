@@ -210,7 +210,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 | whisper.cpp | CUDA → ROCm → Vulkan → CPU (プレビルドバイナリを GPU に合わせて選び、使う前に試しに動かす) |
 | llama.cpp | CUDA → OpenVINO → Vulkan → CPU (ROCm 版は無く、AMD GPU は Vulkan。同上) |
 | ai-worker (ONNX Runtime) | CUDA → ROCm/MIGraphX → OpenVINO → CPU (`PHOTO_AI_DEVICE_POLICY` で制御) |
-| Yomitoku OCR | auto (既定) / cuda / cuda:N / cpu (`AI_OCR_DEVICE`。ロード失敗時は CPU に自動フォールバック) |
+| Yomitoku OCR | auto (既定。空きメモリの多い GPU) / cuda:N / cpu (`AI_OCR_DEVICE`。管理画面の「RAG インデックス設定」の「OCR のデバイス」でも変えられ、次の OCR から変わる。CUDA が無いときとロード失敗時は CPU に自動フォールバック) |
 | Real-ESRGAN | Vulkan |
 
 ## 起動時ベンチマーク
