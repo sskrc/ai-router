@@ -20,5 +20,5 @@
 - 履歴は DB から組むようになった。user の行は添付を畳み込んだ本文 (`model_content`) が渡るようになった。
   ただし渡すのは本文だけで、前のターンの tool の結果と thinking は今も渡さない (元の「UI には出ているのにモデルは知らない」の一部)。
 - ただし選び方は、今も `AI_CHAT_HISTORY_MESSAGES` (既定 8) 件を `LIMIT` で取るだけ (`stores/ai_chat_store.rs` の `history_for_prompt`)。
-- 1 ターンの固定費 5,951 トークン ([chat-prompt-fixed-overhead-2026-09-22.md](../open/chat-prompt-fixed-overhead-2026-09-22.md)) は 2026-09-22 の値。
+- 1 ターンの固定費 5,951 トークン ([chat-prompt-fixed-overhead-2026-09-22.md](chat-prompt-fixed-overhead-2026-09-22.md)) は 2026-09-22 の値。
   その後に run_code (09-24)・メディア (09-25)・create_directory (09-27) のツールが増えた。今の値は測っていない。

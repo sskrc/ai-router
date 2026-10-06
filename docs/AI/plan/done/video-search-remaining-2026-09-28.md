@@ -2,7 +2,7 @@
 
 元の計画: [video-search-2026-09-20.md](video-search-2026-09-20.md) (段 1〜5 は 2026-09-21 に実施)。
 ここには、入っていない 2-C・2-D と、段 6 の検証だけを移した。どれも 2026-09-28 にコードを読んで、入っていないことを確かめた。
-公開共有の検索で時刻が落ちる件は、監査の PA-256 ([project-audit-fixes-remaining-2026-09-28.md](../open/project-audit-fixes-remaining-2026-09-28.md) の段 13) で直す。
+公開共有の検索で時刻が落ちる件は、監査の PA-256 ([project-audit-fixes-remaining-2026-09-28.md](project-audit-fixes-remaining-2026-09-28.md) の段 13) で直す。
 
 ## 項目
 

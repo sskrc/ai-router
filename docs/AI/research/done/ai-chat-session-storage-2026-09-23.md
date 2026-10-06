@@ -5,7 +5,7 @@
 **ここに書いた状態は、2026-09-23 の段 1〜4 で直した** (会話の正はサーバーの SQLite になった。記録は [ai-chat-multi-session-2026-09-23.md](../../prs/ai-chat-multi-session-2026-09-23.md))。
 下の「今どこに何が置いてあるか」は、直す前の状態の記録。
 まだ効いている事実 (7 の承認待ちがプロセス内のメモリにあること、4 の履歴を件数で選んでいること) は、
-[ai-chat-session-storage-remaining-2026-09-28.md](../open/ai-chat-session-storage-remaining-2026-09-28.md) に移した (2026-09-28)。
+[ai-chat-session-storage-remaining-2026-09-28.md](ai-chat-session-storage-remaining-2026-09-28.md) に移した (2026-09-28)。
 
 ## 今どこに何が置いてあるか
 
@@ -39,7 +39,7 @@
    サーバーには何も残らないので、ログを追えるのは `AI_CHAT_TRACE_*` を入れているときだけ。
 4. **モデルから見える過去が薄い**。送っているのは直近 8 件の `role` + `content` だけで、
    前のターンの tool 結果・添付・thinking は落ちる。UI には出ているのにモデルは知らない、というずれが常にある。
-   [chat-prompt-fixed-overhead-2026-09-22.md](../open/chat-prompt-fixed-overhead-2026-09-22.md) の実測で固定費が 5,951 トークンなので、
+   [chat-prompt-fixed-overhead-2026-09-22.md](chat-prompt-fixed-overhead-2026-09-22.md) の実測で固定費が 5,951 トークンなので、
    32k の窓に対して履歴 8 件という上限は「窓が狭いから」ではなく、単に送る材料が手元にないから。
 5. **添付の実体がブラウザに溜まる**。data URL のまま 1 件 20MB・合計 64MB まで保存する
    ([`chatAttachments.ts:55`](../../../../apps/frontend-web/src/components/AIChat/chatAttachments.ts#L55))。

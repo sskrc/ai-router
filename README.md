@@ -72,8 +72,6 @@ apps/
   ai-worker/        Python (FastAPI) AI ワーカー — OCR・顔認識・CLIP 埋め込み
 native-stack/       llama.cpp / whisper.cpp のソースとプレビルドバイナリ
 deploy/             サポートサービス設定 (SearXNG など)
-authentik-config/   Authentik 自動セットアップ用テンプレート
-sssd-config/        SSSD 設定テンプレート (LDAP → POSIX ユーザー)
 benchmarks/         起動時ベンチマーク用のサンプルメディア
 scripts/            native-stack・web-assets の配布、設定表の検査などの補助スクリプト
 viewer/             KiCad ビューアの参考実装 (フロントエンドの KiCad パーサの移植元)
