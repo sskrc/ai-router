@@ -599,6 +599,13 @@ yt-dlp のツールは、動画の検索・情報取得・ダウンロードを�
 
 管理者は `ai_chat_ytdlp_enabled` (`FS_AI_CHAT_YTDLP_ENABLED`、設定画面の「チャットに yt-dlp を使わせる」) をオフにして、4 つのツールを一覧から外せます。オフにする前に作られたカードも、押しても実行しません。
 
+yt-dlp に渡せる値は 2 種類だけです (security-review-2026-10-06.md SR-23)。
+
+- `http` / `https` の完全な URL。url crate で解き、正規の形 (スキームは小文字) にしてから渡します。スキームの無い値 (`//host:port/`・`host:port/x`)、ほかのスキーム、認証情報の付いた URL、80 / 443 以外のポート、私設のアドレスを直に書いたもの (`0x7f.1` や `[::ffff:127.0.0.1]` の書き方も) は断ります
+- 許可した検索の接頭辞 (`ytsearch`・`ytsearchdate`・`nicosearch`・`nicosearchdate`・`gvsearch`・`scsearch`・`bilisearch`) の検索式。件数は 1〜20 に丸めます
+
+yt-dlp は、この確認の後もリダイレクトを辿り、名前を自分で引き直します。そこで yt-dlp の通信はすべて、起動ごとに立てる中継 (`common/egress_proxy.rs`、`--proxy`) を通します。中継は接続のたびに、ポートが 80 / 443 か、名前を引いた先が公開のアドレスかを確かめ、確かめたアドレスへつなぎます。公開のページから `127.0.0.1:6333` へのリダイレクトは、ここで断られます。yt-dlp が起動する ffmpeg も、同じ中継を使います。`AI_YTDLP_ALLOW_PRIVATE_URLS=true` にすると、URL の確認と中継の両方を外します。
+
 ### `yt_dlp_search`
 
 yt-dlp の検索機能で動画候補を探します。YouTube だけでなく、yt-dlp が対応している検索プレフィックスや検索URLも使えます。
