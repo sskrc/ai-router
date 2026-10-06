@@ -47,3 +47,13 @@ backend はこの値を first commit から一度も送っていない。変換�
 - 文書: `docs/settings-reference.toml` を設定表から作り直し、`docs/ai-features.md` のデバイスの表に管理画面の欄を書いた。
 
 範囲の外で見つけたもの: `ai_embedding_device` (`AI_EMBEDDING_DEVICE`) と `ai_embedding_provider` (`AI_EMBEDDING_PROVIDER`) も、設定の経路を通るだけで実行時に読むコードが無い。管理画面には出ていないので、この文書では触れていない。
+
+## 6. 既定文言を消し、翻訳ファイルを唯一の正にする
+
+キーが文字列リテラルの `t()` は、キーが en / ja の両方にあることを `translationKeys.test.ts` が確かめているので、既定文言は表示されない。表示されない写しは古くなり、718 か所のうち 48 か所は en / ja のどちらとも違っていた。
+
+- **既定文言を消した**: TypeScript の構文木で書き換えた (66 ファイル)。文字列の既定文言 672 か所、options の `defaultValue` 50 か所、既定文言が別の `t()` だった 1 か所。補間の値を options で渡さずに既定文言のテンプレート文字列で組んでいた呼び出しは無く、空文字列の訳も無いので、表示は変わらない。キーを組み立てる `t()` (`` t(`photos.reasons.${reason}`, …) `` など) の既定文言は、翻訳ファイルに無い値のために残した。
+- **`ai()` をやめた**: `UnifiedConfigForm.tsx` の `ai(key, fallback)` は `` t(`settings.ai.${key}`, fallback) `` で、キーの検査に掛からなかった (キーが消えると英語の既定文言が日本語の画面に出る)。58 か所を `t('settings.ai.…')` にし、ヘルパーを消した。
+- **戻らないようにした**: `translationKeys.test.ts` に「キーが文字列リテラルの `t()` に、文字列の既定文言も `defaultValue` も書かない」を足した。
+- `remaining.md` の「問題ではないと判断したもの」から、既定文言の項目 (181 か所は到達しないので問題ではない) を消した。
+- **確かめたこと**: tsc・eslint (エラー 0。警告は既存の `no-explicit-any` だけ)・vitest 1254 件。設定画面を /api の模擬で開き、9 の「OCR のデバイス」の欄を ja / en で見た (設定ファイルの値 `cuda:1` も選択肢に出る)。
