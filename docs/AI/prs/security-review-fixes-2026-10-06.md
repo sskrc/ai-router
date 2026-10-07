@@ -762,3 +762,67 @@ dev のサービスは再起動していない。バックエンド・索引ワ�
 - **rag-ai の中の同じ uid**: whisper サービスと Python の AI サービスは同じ rag-ai で動き、どれも AI 用のトークンを環境に持つ。whisper サービスの子 (ffmpeg・whisper.cpp) は環境を空にしたが、同じ uid のほかの rag-ai のプロセス (dump 可) の environ は読める。AI 用のトークンは worker-config だけに通る鍵なので、索引ワーカーの全権のトークンほど重くない。閉じるなら rag-ai の各プロセスも dump 不可にする。
 - **ネイティブのプローブ**: 索引ワーカーと whisper サービスが起動時に動かすプローブ (`native_binaries`) は環境を継ぐ。入力は信頼できるが、同じ `clear_environment` に寄せると表がそろう。
 - **Qdrant のポート**: SR-74 と同じく、再起動の隙に 127.0.0.1:6333 を取ったプロセスは `QDRANT_API_KEY` を受け取れる。
+
+## 段 10 (と SR-16 の残り) (2026-10-07)
+
+段 10 の 2 件 (SR-27・SR-70) と、段 11 の SR-16 の残り (rag-backend の `UMask=0077`) を直した。
+3 件とも `common/code_sandbox.rs` の `run_python` が作業場所を作るところから始まる。
+SR-70 は作業場所の置き場所の問題で、共有の `/tmp` に他人の読める親を作っていた。
+SR-27 は量の問題で、出力も作業場所も同時実行も、上限がバックエンドの側に無かった。
+SR-16 の残りは、その作業場所のファイルが、バックエンドの umask に頼って 65534 に読めていたことだった。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-70 | 8fdf73c8 | 作業場所の用意を `prepare_workspace` に切り出し、実行のディレクトリ (`/tmp/rag-code-<id>`) を `DirBuilder` の `mode(0o700)` で作る (作った時点から閉じている)。`create_dir_all` ではなく `create_dir` なので、同じ名前が既にあれば使わない。docker は workspace そのものを bind するので、コンテナは親を通らない | `common/code_sandbox.rs` |
+| SR-27 | 6ebf8b72 | 出力は `read_tail` が最後まで読み、各ストリームの末尾 32,000 バイト (8,000 文字ぶん) だけを、最初に確保した大きさの中で持つ。`--log-driver none` でデーモンのディスクにも書かせない。workspace は実行ごとの tmpfs (size = 入力とコードのページ + `FS_CODE_SANDBOX_WORKSPACE_MB`、nr_inodes = 入力 + 1,025、uid/gid 65534・0700・nosuid・nodev・noexec) で、mount できなければ実行しない。`SandboxGate` が全体 (`FS_CODE_SANDBOX_MAX_CONCURRENT`、既定 2) と 1 人あたり (`FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER`、既定 1) の枠を配り、超えた分は制限時間 + 30 秒まで待って断る。run_code は入力を読む前に枠を取る。`run_python` は枠 (`SandboxSlot`) を値で受け、`RunningContainer` の Drop が、捨てられた実行のクライアントを kill してから `docker rm --force` し、その後で枠を返す | `common/code_sandbox.rs`、`ai_chat/run_code.rs`、`common/logging.rs`、`async-setup.sh`、`docs/settings-reference.toml`、`docs/AI_Chat.md` |
+| SR-16 (残り) | 2e97be8d | `write_for_sandbox` が `__main__.py` と入力を書いた後に `set_permissions` で 0644 にする。rag-backend.service に `UMask=0077`。ExecStartPre の `mkdir -p "$FS_MOUNT_POINT"` は `umask 022` で流し、main.rs のマウントポイントの作成は `storage::create_mount_point` (足りないディレクトリを 0700 で作って 0755 にする) にした。ユニットの上と `prepare_data_dirs` のコメント、docs/setup.md を直した | `common/code_sandbox.rs`、`storage/mod.rs`、`main.rs`、`async-setup.sh`、`docs/setup.md` |
+
+### 方針の表と違うところ
+
+- **SR-27: 作業場所の上限は、実行ごとに mount する tmpfs にした**。表は「作業場所に大きさの上限を付け」とだけ書いていた。docker の側には、bind mount の大きさを絞る口が無い (`--storage-opt size=` はコンテナの rootfs だけ、しかも overlay2 と xfs の pquota が要る)。コンテナの中の tmpfs に置くと、入力を入れる口と成果物を出す口が無くなる (`docker cp` は tmpfs に届かない)。`--ulimit fsize` はファイル 1 本ごとの上限で、合計にならない。ホストの側で、workspace のディレクトリに大きさと inode の数を決めた tmpfs を mount し、それを bind する形にした
+  - バックエンドは root なので mount できる。dev の LXD の中でも、tmpfs を mount して docker から bind できること、コンテナ (65534) の書き込みが size と nr_inodes で `ENOSPC` になること、`--log-driver none` でも attach で出力が届くことを、手で確かめてから入れた
+  - mount できない (root でない) ときは、上限の無いディレクトリに戻さず、実行を断る。モジュールの頭の「緩める口を作らない」と同じ考え方
+  - 入力の分は上限の外に足す。`FS_CODE_SANDBOX_WORKSPACE_MB` は「コードが書ける量」になり、入力が大きくても書ける量は減らない
+  - tmpfs のページは書いたプロセスのメモリの cgroup に数えられる。コンテナが書いた分は、そのコンテナの `--memory` にも入る
+  - workspace の持ち主を 65534 にして 0700 にした (前は root の 0777)。親の 0700 と合わせて二重に閉じる
+- **SR-27: 「上限まで読んで捨て」は「最後まで読み、末尾だけ持つ」にした**。先頭を残して読むのをやめると、パイプが詰まって、たくさん出力する実行が制限時間まで止まる。モデルが直すのに要るのは末尾 (traceback) なので、`clamp_stream` が前から切っていたのと合わせた。持つのは各ストリーム 32,000 バイトで、読み終えてから 8,000 文字に切る。切った位置が文字の途中なら、その残りを捨ててから表示する
+- **SR-27: `--log-driver none` を足した** (表に無い)。dev の docker の既定は json-file で、コンテナの出力は attach と別に `/var/lib/docker/containers/<id>/<id>-json.log` へ書かれる。`--rm` で消えるのはコンテナが終わった後なので、出力し続ける実行は、制限時間までデーモンのディスクを使えた
+- **SR-27: 止めた実行のコンテナを消すようにした** (表に無い)。ターンを止めるとツールの future が捨てられる (runtime.rs の `until_turn_stopped`)。前のコードでは docker run のクライアントも kill されず、コンテナは制限時間なしで走り続けた (無限ループなら終わらない)。枠を入れても、止めるたびに枠だけが返り、コンテナが積み上がる。`RunningContainer` の Drop が、クライアントを kill し、`docker rm --force` し、その後で枠を返す
+  - 順番はクライアントが先。負荷の高いホストでは、コンテナを作るのに数秒かかる。先に `docker rm` すると、まだ無いコンテナを消し、その後でクライアントが作って走らせる。最初のテストの実行で、タイムアウトの経路がこの形でコンテナを残した (自分で消した)。タイムアウトも同じ順にした
+- **SR-27: 枠は 1 人あたりを先に取る**。1 人の待ちが、サーバー全体の枠を持ったまま待たないように。待つのは制限時間 + 30 秒 (1 回の実行と、起動・停止・取り込みの分) で、過ぎたら「1 人あたり同時に N 件まで」か「サーバー全体で同時に N 件まで」と返す。止めるボタンで待ちを抜けられる (semaphore の待ちは捨ててよい)
+- **SR-27: タイムアウトでも、それまでの出力を返す**。前は捨てていた。どこで止まったかがモデルに分かる
+- **SR-27: 実のコンテナのテストの「飛ばした」の表示を 1 つの関数にした**。テストが増えるたびに `logging.rs` の許可の数を増やさずに済む (4 → 1)。docker・イメージに加えて、root でなければ飛ばす
+- **SR-16: FUSE のマウントポイントも開いた** (表に無い)。バックエンドの書き込みの箇所を全部見て、root 以外が読むものは run_code の作業場所とマウントポイントだけだった。マウントポイントは、Samba が接続した利用者として通り、ホストの利用者も通る。セットアップが umask 022 で作るので普段は既にあるが、ExecStartPre の `mkdir -p` と main.rs の作成はユニットの umask で動く。設定 DB の `mount_point` が env と違う構成では、main.rs が途中のディレクトリごと作る
+  - 見たもの: `fs::write`・`File::create`・`create_dir_all`・`create_dir`・`DirBuilder`・`OpenOptions`・`fs::copy`・`rename`・`persist` の全箇所 (テストを除く 120 か所ほど) と、バックエンドが起動する子 (全部 root で動き、出力はバックエンドが読む)。ブランディングの画像はバックエンドが配る (Caddy の `file_server` はフロントの `dist/` だけ)。fs バックエンドはファイルとディレクトリのモードを inode から付け直す。Google Drive のキャッシュは自分で 0700。rag-ai・rag-index・ollama・Caddy・Docker のサービスは、自分の場所を自分で書くか、HTTP で受け取る。`/run/rag-system/native-backends` の記録を書くのは llama-native-launcher (rag-ai) で、バックエンドは読むだけ。whisper の作業場所 (`tmp/whisper`) を作るのは whisper サービスで、バックエンドは使わない
+
+### テスト
+
+- SR-70: `the_run_directory_is_closed_and_its_workspace_sized` (SR-27 で広げた。実行のディレクトリが 0700、入力が置かれる、既にある名前は使わない、drop で消える)
+- SR-27:
+  - `a_flooded_stream_is_read_through_and_only_its_end_kept` (16 MiB を読み通し、末尾だけを持ち、確保した大きさを超えない)
+  - `streams_are_cut_from_the_front_so_the_traceback_survives` に、文字の途中で切れた場合を足した
+  - `runs_past_the_caps_wait_for_a_slot_or_are_refused` (1 人の 2 本目と全体の 3 本目が断られ、待っている実行は空いた枠を取り、誰も走っていない利用者の項目は残らない)
+  - `the_run_directory_is_closed_and_its_workspace_sized` (workspace が別の mount で 65534 の 0700、入力のほかに決めた量だけ書けて、それを超えると root でも `ENOSPC`、ファイルの数にも上限。root でなければ、mount できずに断ることを確かめる)
+  - 実のコンテナで `a_real_run_that_floods_its_output_comes_back_with_the_end` (stdout 約 50 MB・stderr 約 5 MB で、両方の末尾が戻り、実行は自分で終わる)、`a_real_run_cannot_write_past_its_workspace` (書ける量 2 MB に 8 MB を書くと `No space left on device`、3 MB の入力は読める)、`a_run_dropped_midway_takes_its_container_with_it` (走っている実行のタスクを abort すると、枠はコンテナが消えてから返る)
+- SR-16: `the_sandbox_reads_its_files_under_a_closed_umask` (umask 0077 で起動したテストのバイナリの写しの中で、`__main__.py` と入力が 0644・実行のディレクトリが 0700、実のコンテナが入力を読み、コードが 0600 にした成果物も戻る)。`write_for_sandbox` の `set_permissions` を外すと落ちる (0600) ことを確かめた。`storage` の `a_new_mount_point_is_reachable_by_everyone`
+- dev のコンテナで、`systemd-run -p UMask=0077` の transient ユニットの中で写しのテストを流し、実のコンテナまで通ることを確かめた (イメージ名を変えると「飛ばした」が出るので、umask の検査を越えて docker の段まで進んでいる)。同じく transient ユニットで、ExecStartPre と同じ `umask 022; mkdir -p` が 0755、`umask 022` が無いと 0700 / 0600 になることを確かめた。umask 0077 の下で書いたファイルを、コンテナ (65534) が読めない (`Permission denied`) ことと、0644 にすれば読めることも、手で確かめた
+- 実のコンテナのテストは、3 回続けて全部通った。テストの後に `rag-code-` のコンテナと tmpfs のマウントが残っていないことを、毎回 `docker ps -a` と `/proc/mounts` で確かめた
+- 段の終わりの検査: `cargo test --lib --locked` (943 件、無視 2)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings` (dev のコンテナ。clippy は 3 つのコミットそれぞれでも通した)、`bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh` ((a)〜(f) とも OK)、`check-proxy-routes.sh`、settings-reference.toml の作り直し (SR-27 の 3 行が増えた)、`check-doc-links.py`
+
+### 次の起動で変わること
+
+dev のサービスは再起動していない。次のセットアップ (か再ビルドと再起動) で変わる。
+
+- **SR-27**: run_code の workspace は、実行の間だけ `/tmp/rag-code-<id>/workspace` に mount される tmpfs になる。止めるボタンを押すと、走っているコンテナが数秒で消える。タイムアウトの結果にも、それまでの標準出力が付く。混んでいるときは「1 人あたり同時に 1 件まで」などの理由で断られる
+- **SR-16**: バックエンドが新しく作るファイルは 0600、ディレクトリは 0700 になる (アップロードの一時ファイル・ブロブ・データベース・サムネイル・`/tmp` の写真のプレビューの予備の置き場など)
+
+### 次のセットアップで確かめること
+
+- **SR-16**: `systemctl show -p UMask rag-backend` が `0077`。アップロードした後の新しいブロブと、`/tmp` の写真のプレビューの予備の置き場の新しいファイルが 0600 であること。`stat -c '%a' /mnt /mnt/rag` が変わらず、Samba で接続して読み書きできること。ログイン・アップロード・サムネイル・写真のプレビュー・変換・高解像度化・チャットの添付が今までどおり動くこと (どれもバックエンドが自分で読む)
+- **SR-27**: `FS_CODE_SANDBOX_WORKSPACE_MB`・`FS_CODE_SANDBOX_MAX_CONCURRENT`・`FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER` が backend.env に入ること。チャットで run_code が動き、図が出ること (サービスの中から mount できること。lxc exec の root では確かめた)。長い出力を出すコードで末尾が返ること。無限ループのコードを止めるボタンで止め、数秒後に `docker ps --filter name=rag-code-` が空であること。実行の後に `grep rag-code /proc/mounts` が空であること
+
+### 気づいた別の問題
+
+- **落ちたときの残り**: バックエンドが実行の途中で落ちると、コンテナ (`rag-code-<id>`) と workspace の tmpfs が残る。コンテナはタイムアウトなしで走り続ける。今は起動のときに掃除していない。起動の最初に `docker rm --force` を名前 (かラベル) で掛け、`/tmp/rag-code-*` のマウントを外すと閉じる。利用者からはバックエンドを落とせないので、今回は入れていない
+- **dev の `/tmp` に古い `rag-code-*` が 46 個ある** (2026-09-24〜10-07 04:37、どれも空のディレクトリ)。この変更の前のもので、`/tmp` が作り直されるまで残る。害は無い
+- **SR-44 (段 11) を入れるときに umask が効く**: 変換器を非特権の利用者で動かすと、バックエンドが用意する出力の場所は、`UMask=0077` で root の 0700 になる。その利用者が書けるよう、run_code と同じく明示的に権限か持ち主を付ける必要がある
