@@ -175,7 +175,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 | `image_upscale` | 画像の高解像度化 | 画像を高解像度化 (アップスケール) しストレージへ保存する (`image_upscale_enabled` のときだけ公開) |
 | `todo_write` | エージェント | 作業リストを作り、進捗を UI のチェックリストに見せる |
 | `task` | エージェント | 別の LLM 行でサブエージェントを回す (委任できる LLM 行が 2 本以上のときだけ公開) |
-| `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開) |
+| `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開)。同時に走るのはサーバー全体と 1 人あたりの上限 (`FS_CODE_SANDBOX_MAX_CONCURRENT`・`FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER`) までで、超えた分は待ってから断る |
 
 `image_upscale` について:
 
