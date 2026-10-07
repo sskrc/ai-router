@@ -826,3 +826,28 @@ dev のサービスは再起動していない。次のセットアップ (か�
 - **落ちたときの残り**: バックエンドが実行の途中で落ちると、コンテナ (`rag-code-<id>`) と workspace の tmpfs が残る。コンテナはタイムアウトなしで走り続ける。今は起動のときに掃除していない。起動の最初に `docker rm --force` を名前 (かラベル) で掛け、`/tmp/rag-code-*` のマウントを外すと閉じる。利用者からはバックエンドを落とせないので、今回は入れていない
 - **dev の `/tmp` に古い `rag-code-*` が 46 個ある** (2026-09-24〜10-07 04:37、どれも空のディレクトリ)。この変更の前のもので、`/tmp` が作り直されるまで残る。害は無い
 - **SR-44 (段 11) を入れるときに umask が効く**: 変換器を非特権の利用者で動かすと、バックエンドが用意する出力の場所は、`UMask=0077` で root の 0700 になる。その利用者が書けるよう、run_code と同じく明示的に権限か持ち主を付ける必要がある
+
+## 段 11 (realesrgan と変換器の分離) (2026-10-07)
+
+段 11 の残り 2 件 (SR-43・SR-44) を直した。
+2 件とも、バックエンド (コンテナの root) が動かす外部のプログラムの置き場所と動かし方の問題だった。
+SR-43 は、動かすバイナリそのものを、root 以外も書けうるデータディレクトリの中に置いていた。
+
+| SR | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SR-43 | (このコミット) | `AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` の既定を `/usr/local/lib/realesrgan-ncnn-vulkan/{realesrgan-ncnn-vulkan,models}` にした (Rust の予備の既定 `DEFAULT_BINARY` も同じ)。`install_realesrgan_native` は、データディレクトリの中の設定値と相対パスを断り、置き場所のディレクトリを root の 0755 に直し、上のディレクトリまで root 以外が書けないこと (`path_is_root_only`) を確かめ、置いてあるバイナリとモデル 10 個の持ち主を root にして group と other の書き込みを落としてから、固定の sha256 (`REALESRGAN_BINARY_SHA256`・`REALESRGAN_MODELS_SHA256`) で照合する。合わなければアーカイブを取り直し、展開したものも同じ表で照合してから入れる。前のセットアップがデータディレクトリに置いた `tools/realesrgan-ncnn-vulkan` は消す。`prepare_data_dirs` は `tools/` を作らない | `async-setup.sh`、`workers/image_upscale_worker.rs`、`docs/architecture.md`、`docs/settings-reference.toml` |
+
+### 方針の表と違うところ
+
+- **SR-43: 古い場所の物は消す**。使わないだけにすると、root が実行していたバイナリが他人の書けうる場所に残り、設定を古い値に戻すだけで元の穴が開く。データディレクトリの `tools/` には realesrgan のほかに何も置いていなかったので、空になれば `tools/` も消す
+- **SR-43: データディレクトリの中の設定値はセットアップを止める** (表に無い)。表は既定の場所を変えるだけだった。運用者が古い値を `rag-<名前>.toml` に書いていれば、既定を変えても元の場所に入る。止めて、既定の場所を案内する
+- **SR-43: 照合の前に、持ち主とモードを直す** (表に無い)。置き場所のディレクトリやファイルを他人が書けるままだと、照合した後に差し替えられる。直してから照合すれば、照合の後に変えられるのは root だけになる。上のディレクトリ (`/usr/local/lib` など) は直さずに、他人が書けるなら止める
+
+### テスト
+
+- SR-43: `image_upscale_worker` の `the_binary_is_outside_the_data_directory` (設定表の既定がデータディレクトリの外で、Rust の予備の既定と同じ)。
+- SR-43 のセットアップの関数: async-setup.sh から `install_realesrgan_native` と関わる関数を取り出し、dev のコンテナで、`/usr/local/lib` に tmpfs を重ねた別のマウント名前空間 (`unshare -m`) の中で動かした (dev の `/usr/local/lib` には触れていない)。何も無いところに入る・入っていて一致すれば取りに行かない・バイナリを 1 バイト変えると取り直す・モデルを symlink に替えると取り直して通常のファイルに戻る・ディレクトリを 0777 にし、モデルを 0666、バイナリを 65534 の持ち物にすると、直してから照合が通る・上のディレクトリが 0777 なら止まる・データディレクトリの中 (`..` を含む書き方と、データディレクトリへの symlink を通る書き方の両方) と相対パスは止まる・壊れたアーカイブでは止まり、入っている物は変わらない。前のセットアップの `tools/` は消えた。アーカイブは dev の今のコピーと中身の sha256 が一致することも確かめた
+
+### 次のセットアップで確かめること
+
+- **SR-43**: `stat -c '%a %U' /usr/local/lib/realesrgan-ncnn-vulkan{,/realesrgan-ncnn-vulkan,/models}` が 755 root、`/etc/rag-system/backend.env` の `AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` が新しい場所、`/srv/rag-data/tools` が無いこと。セットアップのログに `realesrgan-ncnn-vulkan already installed (sha256 checked)` (2 回目から) が出ること。高解像度化が動くこと
