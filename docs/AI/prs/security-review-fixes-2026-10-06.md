@@ -754,7 +754,7 @@ dev のサービスは再起動していない。バックエンド・索引ワ�
 
 ### 残り
 
-- **SR-84 の残り**: async-setup.sh の使われていない `patch_native_backend_sources` (ggml のパッチ。`build_legacy_cuda_backend` の前、python のヒアドキュメントを含めて約 190 行) の削除。範囲を消す `sed -i` が Claude Code の自動の権限判定に止められ、別の手段で同じ削除をすることも禁じられたので、入れていない。消せば SR-84 は済み。
+- **SR-84 の残り**: async-setup.sh の使われていない `patch_native_backend_sources` (ggml のパッチ。`build_legacy_cuda_backend` の前、python のヒアドキュメントを含めて約 190 行) の削除。範囲を消す `sed -i` が Claude Code の自動の権限判定に止められ、別の手段で同じ削除をすることも禁じられたので、段 9 の中では入れなかった。2026-10-07 に、利用者の了承を得てオーケストレータが Edit で消した (呼び出しが無いことを grep で確かめ、`bash -n`・コンテナ側のヒアドキュメントの構文・check-settings-registry・check-proxy-routes を通した)。これで SR-84 は済み。`GGML_BACKEND_STATE_DIR` は env に残しているが、読む側は状態のファイルを `O_NOFOLLOW` で開く (5637133c)。
 - **clippy と push**: 5637133c (SR-84 の一部)・c2139f02 (SR-93)・91b703c9 (registry の許可リスト)・192bf781 (SR-74) とこの記録のコミットは、clippy を流せず push していない。origin/main の 421cfa73 (SR-38) は、91b703c9 が push されるまで CI の registry のジョブが落ちる。
 
 ### 気づいた別の問題
