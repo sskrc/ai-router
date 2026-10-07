@@ -1,7 +1,7 @@
 # セキュリティの精査の修正 (2026-10-06〜)
 
-[security-review-2026-10-06.md](../research/open/security-review-2026-10-06.md) の SR-n を直した記録。
-方針と進捗は [security-review-fixes-2026-10-06.md](../plan/open/security-review-fixes-2026-10-06.md)。
+[security-review-2026-10-06.md](../research/done/security-review-2026-10-06.md) の SR-n を直した記録。
+方針と進捗は [security-review-fixes-2026-10-06.md](../plan/done/security-review-fixes-2026-10-06.md)。
 段ごとに節を足す。
 
 ## 段 1: 未認証で届く口 (2026-10-06)
@@ -829,25 +829,101 @@ dev のサービスは再起動していない。次のセットアップ (か�
 
 ## 段 11 (realesrgan と変換器の分離) (2026-10-07)
 
-段 11 の残り 2 件 (SR-43・SR-44) を直した。
+段 11 の残り 2 件 (SR-43・SR-44) を直した。これで SR-1〜SR-94 はすべて済んだので、方針と調査の文書を `done/` に移した。
 2 件とも、バックエンド (コンテナの root) が動かす外部のプログラムの置き場所と動かし方の問題だった。
 SR-43 は、動かすバイナリそのものを、root 以外も書けうるデータディレクトリの中に置いていた。
+SR-44 は、アップロードされたファイルを開く変換器を、root のまま、root の環境と記述子をすべて持たせて動かしていた。
+変換器 1 つが細工したファイルで乗っ取られれば、全員のファイル・metadata.db・backend.env の鍵まで届いた。
 
 | SR | コミット | 何を変えたか | どこ |
 | --- | --- | --- | --- |
-| SR-43 | (このコミット) | `AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` の既定を `/usr/local/lib/realesrgan-ncnn-vulkan/{realesrgan-ncnn-vulkan,models}` にした (Rust の予備の既定 `DEFAULT_BINARY` も同じ)。`install_realesrgan_native` は、データディレクトリの中の設定値と相対パスを断り、置き場所のディレクトリを root の 0755 に直し、上のディレクトリまで root 以外が書けないこと (`path_is_root_only`) を確かめ、置いてあるバイナリとモデル 10 個の持ち主を root にして group と other の書き込みを落としてから、固定の sha256 (`REALESRGAN_BINARY_SHA256`・`REALESRGAN_MODELS_SHA256`) で照合する。合わなければアーカイブを取り直し、展開したものも同じ表で照合してから入れる。前のセットアップがデータディレクトリに置いた `tools/realesrgan-ncnn-vulkan` は消す。`prepare_data_dirs` は `tools/` を作らない | `async-setup.sh`、`workers/image_upscale_worker.rs`、`docs/architecture.md`、`docs/settings-reference.toml` |
+| SR-43 | 8af15f1d | `AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` の既定を `/usr/local/lib/realesrgan-ncnn-vulkan/{realesrgan-ncnn-vulkan,models}` にした (Rust の予備の既定 `DEFAULT_BINARY` も同じ)。`install_realesrgan_native` は、データディレクトリの中の設定値と相対パスを断り、置き場所のディレクトリを root の 0755 に直し、上のディレクトリまで root 以外が書けないこと (`path_is_root_only`) を確かめ、置いてあるバイナリとモデル 10 個の持ち主を root にして group と other の書き込みを落としてから、固定の sha256 (`REALESRGAN_BINARY_SHA256`・`REALESRGAN_MODELS_SHA256`) で照合する。合わなければアーカイブを取り直し、展開したものも同じ表で照合してから入れる。前のセットアップがデータディレクトリに置いた `tools/realesrgan-ncnn-vulkan` は消す。`prepare_data_dirs` は `tools/` を作らない | `async-setup.sh`、`workers/image_upscale_worker.rs`、`docs/architecture.md`、`docs/settings-reference.toml` |
+| SR-44 | (このコミット) | 変換器の起動を `common/converter.rs` の `Converter` 1 つにした (ランチャー)。root のバックエンドでは、子は fork の後・exec の前 (`pre_exec`) に、fd 3 以上を全部 close-on-exec にし (`close_range`)、`setgroups`(その利用者の補助グループ、0 は外す)・`setresgid`・`setresuid` で利用者 rag-convert になり、root に戻れないことを確かめ、`PR_SET_NO_NEW_PRIVS` を立てる。環境は空にして、固定の `PATH`・ロケール・GPU のランタイムの変数 (`child_keeps_variable` から HOME・TMPDIR・USER・LOGNAME・XDG_ を除いたもの) と、作業場所を指す `HOME`・`TMPDIR` だけを入れる。作業場所は変換器ごとに `/var/lib/rag-convert/<id>` (土台は root の 0711、作業場所は rag-convert の 0700、データディレクトリの外) で、終わると消す。入力はバックエンドが開いた記述子を渡す: ffmpeg・ffprobe は `fd:` (`-protocol_whitelist fd -fd N -i fd:`、シークできる)、ImageMagick は `<コーダ>:fd:N`、exiftool は標準入力、rsvg-convert は今までどおり標準入力。パスしか取らない heif-thumbnailer・JxrDecApp・realesrgan には、作業場所に写しを置く。出力は標準出力か、バックエンドが作って開いたファイルの記述子 (変換・音声の切り出し・写真のプレビュー。`create_output`、試しのたびに空にする)、または作業場所のファイルを `O_NOFOLLOW`・通常のファイル・rag-convert の持ち物・大きさの上限で読み戻す (`Workspace::open`)。exiftool の向きの書き換えは、標準入力から標準出力へ書かせ、バックエンドが元の持ち主・モード・時刻を付けて隣に書き、名前を替えて置き換える。GPU のプローブ (`hwaccel.rs`) も同じランチャーを通るので、プローブと変換は同じ利用者で動く。yt-dlp もランチャーを通し、取ったファイルは作業場所から写して取り込む。root でないプロセス (索引ワーカー・whisper サービス) では利用者は替えず、ほかは同じにする。root なのに rag-convert が無ければ何も起動しない (root に戻さない)。セットアップは rag-convert (システムの利用者、ログイン不可、ホーム無し) を作って video・render に入れ、`/var/lib/rag-convert` を root の 0711 で作る | `common/{converter,ffmpeg,imagemagick,thumbnail,exif_orientation,metadata_extractor,media_probe,subtitles,transcription,hwaccel,process,logging,mod}.rs`、`api/{files,photos/preview,photos/mod}.rs`、`workers/{ffmpeg_worker,photo_index_worker,image_upscale_worker,thumbnail_worker}.rs`、`workers/rag_index_worker/{video,whisper,child}.rs`、`ai_chat/{util,operations,startup_benchmarks}.rs`、`storage/local_read.rs`、`main.rs`、`async-setup.sh`、`.github/workflows/ci.yml`、`docs/setup.md`、`docs/architecture.md`、`docs/AI/research/open/remaining.md` (39 を足した) |
 
 ### 方針の表と違うところ
 
 - **SR-43: 古い場所の物は消す**。使わないだけにすると、root が実行していたバイナリが他人の書けうる場所に残り、設定を古い値に戻すだけで元の穴が開く。データディレクトリの `tools/` には realesrgan のほかに何も置いていなかったので、空になれば `tools/` も消す
 - **SR-43: データディレクトリの中の設定値はセットアップを止める** (表に無い)。表は既定の場所を変えるだけだった。運用者が古い値を `rag-<名前>.toml` に書いていれば、既定を変えても元の場所に入る。止めて、既定の場所を案内する
 - **SR-43: 照合の前に、持ち主とモードを直す** (表に無い)。置き場所のディレクトリやファイルを他人が書けるままだと、照合した後に差し替えられる。直してから照合すれば、照合の後に変えられるのは root だけになる。上のディレクトリ (`/usr/local/lib` など) は直さずに、他人が書けるなら止める
+- **SR-44: 利用者名と作業場所は設定にせず、定数にした** (`CONVERTER_USER = "rag-convert"`・`WORKSPACE_BASE = "/var/lib/rag-convert"`)。運用者が変える理由が無く、セットアップの `RAG_CONVERT_USER`・`RAG_CONVERT_WORKSPACES` と同じ値であることをテスト (`the_setup_makes_the_user_named_here`) が確かめる。テストは root で動くとき `nobody` (65534) になる
+- **SR-44: 決めたことの 6 つに加えて、JxrDecApp・realesrgan・yt-dlp もランチャーに入れた**。JxrDecApp は heif-thumbnailer と同じ、パスしか取らない画像の復号器。realesrgan は依頼の指示。yt-dlp はアップロードではなく外から取ったものを読むが、取ったものに root の ffmpeg を動かしていた (結合・音声の取り出し)。外へ出る通信は SR-23 の中継のままで、rag-convert からも 127.0.0.1 の中継に届く。取ったファイルは作業場所 (コンテナのディスク) に書かれ、`Workspace::copy_out` でデータディレクトリの作業場所に写してから取り込む
+- **SR-44: 索引ワーカーと whisper サービスの ffmpeg・ffprobe もランチャーにした**。指示は「環境の扱いだけ確かめる」だった。確かめると、字幕の読み取り (`common/subtitles.rs`) は索引ワーカーでも動くのに `contained()` を通らず、子に全権のトークンの入った環境を丸ごと渡していた (SR-38 の取りこぼし)。字幕は共通のモジュールで、バックエンドでも動くので、ランチャーに入れれば両方で直る。root でないプロセスではランチャーは利用者を替えず、環境を空にし、記述子を閉じ、`no_new_privs` を立てる (`contained()` より狭い)。それなら残りの 3 か所 (フレーム・長さ・WAV への変換) も同じ入口にした方が、「ffmpeg は ffmpeg.rs からしか起動しない」の検査が一本で済む。`every_child_is_contained` は、`Command::new` は `contained(` を、変換器はランチャーを通ることを確かめる形にした
+- **SR-44: 記述子の番号は選ばず、バックエンドの番号のまま渡す**。子の中で決めた番号 (3 など) に `dup2` すると、std が exec の失敗を知らせるパイプの番号と重なることがある。渡すファイルはコマンドが持ち、その番号は子の中でも同じファイルを指すので、子の `pre_exec` では close-on-exec を外すだけにした。ほかの記述子は、ライブラリが close-on-exec を付け忘れたものも含めて、`close_range(3, ~0, CLOSE_RANGE_CLOEXEC)` で閉じる (5.11 より前のカーネルでは 1 つずつ)
+- **SR-44: 作業場所の片付けの深いところは、rag-convert の `rm` に任せる** (表に無い)。変換器が作るのは作業場所の直下のファイルなので、ふつうはバックエンドが開いた作業場所からの相対の `unlinkat` で消える。ディレクトリが残っていれば (乗っ取られた変換器が作ったもの)、root で辿ると途中をリンクに差し替えられて外へ出されうるうえ、std の `remove_dir_all` は深い木でスタックが溢れる。rag-convert の `rm -rf` なら、消せるのは rag-convert が消せたものだけになる。自分で 000 にしたディレクトリは `chmod -R u+rwX` (これも rag-convert) で開けてからもう一度消す。消えなければ警告を出し、次の起動の `sweep_workspaces` が消す
+- **SR-44: 利用者が無いときに、サムネイルの「作れなかった」印を付けない** (表に無い)。サムネイルのワーカーは、作れなかったファイルに 7 日の印 (`.nothumb`) を付けて再試行を止める。rag-convert の無いホストでは変換器の要る形式が全部作れないので、そのまま全部に印が付き、利用者を作っても 7 日戻らない。`converter::can_start()` が偽のときは印を付けない。写真のプレビューは、前から失敗を時間を置いて試し直す
+- **SR-44: 対象外にしたもの**。変換器ではない (アップロードされたファイルを解析しない) ので、ランチャーに入れていない。どれも `every_program_the_crate_starts_is_accounted_for` の表に理由とともに載せ、表の外で `Command::new` を書くとテストが落ちる
+  - `api/smb.rs` の smbpasswd・pdbedit: Samba の利用者の登録で、入力は利用者名とパスワード
+  - `ai_chat/mcp.rs`: 管理者が設定した stdio の MCP サーバー。環境は SR-69 で空にした
+  - `ai_chat/startup_benchmarks.rs` の whisper.cpp・llama.cpp: リポジトリの見本で計る。同じファイルの、whisper の見本を WAV にする ffmpeg は、共通の ffmpeg の入口を通るのでランチャーで動く
+  - `bin/llama-native-launcher.rs`・`common/embedding_native.rs`・`common/native_binaries.rs`: 埋め込みサーバーと CLI (読むのは文字列)、起動時のプローブ (決まった引数で信頼できるバイナリを動かす)
+  - `common/code_sandbox.rs` の docker: run_code のサンドボックスそのもの (SR-27・SR-70)
+  - `workers/rag_index_worker/{documents,whisper}.rs` の pdftotext・soffice・whisper.cpp: rag-index / rag-ai で動き、`contained()` で環境を空にする (SR-37・SR-38)
+- **SR-44: バックエンドのプロセスの中で読むライブラリは範囲の外**。RAR (`unrar` = C++ の libunrar)・SQLite のプレビュー (同梱の SQLite)・zip の zstd (`zstd-sys`) は C / C++ で、root のまま、アップロードされた中身を解析する。7z (`sevenz-rust2`)・`image` なども同じプロセス。決めたこと 7 の範囲 (外部の変換器) の外なので、remaining.md に 39 として足した
 
 ### テスト
 
 - SR-43: `image_upscale_worker` の `the_binary_is_outside_the_data_directory` (設定表の既定がデータディレクトリの外で、Rust の予備の既定と同じ)。
 - SR-43 のセットアップの関数: async-setup.sh から `install_realesrgan_native` と関わる関数を取り出し、dev のコンテナで、`/usr/local/lib` に tmpfs を重ねた別のマウント名前空間 (`unshare -m`) の中で動かした (dev の `/usr/local/lib` には触れていない)。何も無いところに入る・入っていて一致すれば取りに行かない・バイナリを 1 バイト変えると取り直す・モデルを symlink に替えると取り直して通常のファイルに戻る・ディレクトリを 0777 にし、モデルを 0666、バイナリを 65534 の持ち物にすると、直してから照合が通る・上のディレクトリが 0777 なら止まる・データディレクトリの中 (`..` を含む書き方と、データディレクトリへの symlink を通る書き方の両方) と相対パスは止まる・壊れたアーカイブでは止まり、入っている物は変わらない。前のセットアップの `tools/` は消えた。アーカイブは dev の今のコピーと中身の sha256 が一致することも確かめた
+- SR-44 (`common::converter`)。dev のコンテナで root として流すと、子は実際に `nobody` (65534) になる。CI (root でない) では、利用者を替える部分だけを飛ばし、そう表示する
+  - `a_converter_runs_as_the_converter_user`: `id -u`・`id -g`・`id -G` がその利用者の値 (補助グループはその利用者のもの、0 を含まない)、`NoNewPrivs` が 1
+  - `without_the_converter_user_nothing_starts`: root で利用者が無ければ `resolve` が NotFound、uid 0 の利用者は断る。そのランチャーで `touch` を動かすと `RunError::Spawn` になり、ファイルはできない (root で動いていない)
+  - `a_converter_starts_with_an_emptied_environment`: テストが置いた秘密の名前と値が届かず、`PATH` は固定の値、`HOME`・`TMPDIR` は作業場所、ほかは許可の表の名前だけ
+  - `only_the_descriptors_handed_over_reach_the_converter`: close-on-exec を外して漏らした記述子は子に無く、渡した記述子はあって、そこから読める
+  - `the_data_directory_is_out_of_the_converters_reach`: root の 0700 のディレクトリの中の 0600 のファイルを、パスでも、バックエンドの `/proc/<pid>/fd/N` でも開けず (Permission denied)、ディレクトリの一覧もできず、渡した標準入力と作業場所の写しからは読める
+  - `the_workspace_is_read_without_following_links`: 子が置いた root のファイルへの symlink・FIFO・ディレクトリ・無い名前・`..` を含む名前・上限を超える大きさを読まず、`copy_out` も symlink を断る。root が置いたファイル (rag-convert の物でない) も読まない
+  - `the_workspace_is_removed_when_done` (直下のファイル、000 にしたディレクトリ、300 段の入れ子のどれも消える。起動しなかったランチャーの作業場所も消える)、`the_workspace_is_the_converters_alone` (作業場所は rag-convert の 0700、土台は root の 0711 で、子は一覧も名前の変更も作成もできない)、`an_output_file_is_made_anew` (出力のファイルはリンクを辿らずに作り直し、試しの間に空にする)
+  - `the_converters_work_on_files_they_cannot_open`: root の 0700 のディレクトリの 0600 のファイルから、実の ffmpeg で動画のサムネイル・長さのプローブ・FLAC の切り出し、実の ImageMagick で PPM のサムネイル (WebP)、実の exiftool で向きの書き換え (時刻・持ち主・モードが残り、一時ファイルが残らない) ができる
+  - `every_program_the_crate_starts_is_accounted_for` (上の対象外の表)・`the_setup_makes_the_user_named_here`
+- SR-44 (各モジュール)
+  - `common::ffmpeg`: `every_conversion_target_is_written_through_a_descriptor` (変換の出力の 9 形式すべてを記述子に書き、ffprobe で読め、mp4・wav・flac は長さが書き戻されている)。`a_concat_list_naming_another_blob_is_refused`・`ordinary_media_still_opens` を記述子の入力に改めた (SR-5 の concat の検査は記述子でも効く)
+  - `common::imagemagick`: `imagemagick_reads_and_writes_through_descriptors` (0700 のディレクトリのファイルを `ppm:fd:N` で読み、標準出力と、記述子のファイル (`webp:fd:N`) に書き、標準入力のバイトからも書く。コーダの無い拡張子は試さない)
+  - `common::thumbnail`: `path_only_decoders_work_on_a_copy_in_their_workspace` (heif-thumbnailer で AVIF の見本 (ffmpeg の libaom で作る) を、JxrDecApp で JXR の見本 (JxrEncApp で作る) を、0700 のディレクトリから復号する。道具が無ければ飛ばす)
+  - `image_upscale_worker`: `the_model_runs_through_the_launcher` (realesrgan を 0700 のディレクトリの入力で 2 倍にし、出力が 16x12。dev では `AI_IMAGE_UPSCALE_BINARY` に今のバイナリを渡して流し、Vulkan の装置 (dev では llvmpipe) に `nobody` で届いた。バイナリが無ければ飛ばす)
+  - `photo_index_worker`: `the_keyframe_pass_writes_only_what_it_keeps` を作業場所に改め、作業場所が消えることを足した。`ffmpeg_worker`: `a_concat_list_converts_nothing` を記述子の出力に改めた。`rag_index_worker::child`: `every_child_is_contained` を上のとおりにした
+  - 既存の写真の回転のテスト (`api::files`)・変換の取り消し (`ffmpeg_worker`)・yt-dlp の中継 (`ai_chat::util`、実の yt-dlp が `nobody` で 127.0.0.1 の中継を通る)・チャットのメディア・字幕は、手を入れずにランチャーを通って通った
+- 手で確かめたこと (dev のコンテナ、`setpriv` で `nobody`): ffprobe・ffmpeg の `fd:` の入力と出力 (mp4 の書き戻し・faststart・FLAC)、ImageMagick 7.1.2 の `<コーダ>:fd:N` の読み書き (dev の policy.xml の下)、exiftool 13.50 の標準入力から標準出力への書き換え (JPEG・PNG・TIFF・WebP・HEIC)、CUDA のプローブと NVENC、realesrgan。JxrDecApp は拡張子の無い入力を `Unsupported format in JPEG XR` で断る (前のプールのパスを渡す形では JXR の復号が動いていなかった)。CI の ffmpeg 6.1.1 (ホストと同じ版) も `fd` プロトコルを持つ
+- CI の backend のジョブに ImageMagick を足した (`imagemagick`。ランナーの Ubuntu 24.04 では ImageMagick 6 の `convert` になり、ランチャーは `magick` が無ければ `convert` を使う)。ImageMagick を使うテストは、無い環境では飛ばして、そう表示する
+- `async-setup.sh` の `ensure_converter_user` は、`useradd`・`usermod`・`getent`・`install` を置き換えて流し、利用者が無いとき・あるとき・グループが片方だけあるときの手順を確かめた
+- 段の終わりの検査: `cargo test --lib --locked` (959 件、無視 2。dev のコンテナで root として。途中の全件の 1 回で run_code の実の実行のテストが負荷で落ち、単独と再度の全件で通った)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、変換器のモジュールのテストを `nobody` として (CI と同じ root でない形で) も流した。`bash -n async-setup.sh` とコンテナ側のヒアドキュメント、`check-settings-registry.sh`、`check-proxy-routes.sh`、`check-doc-links.py`、settings-reference.toml の作り直し (SR-44 では差分なし)
+
+### dev で新しいバックエンドを動かす前に要る手作業
+
+dev のサービスは再起動していない。セットアップも流していない。新しいバックエンドは rag-convert が無いと変換器を何も起動しない (サムネイル・プレビュー・変換・高解像度化・メタデータ・回転・チャットのメディア・yt-dlp が失敗する) ので、release を作り直して再起動する前に、コンテナ (`lxc exec rag-system-dev -- bash`) で次を流す:
+
+```sh
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin rag-convert
+usermod -a -G video,render rag-convert
+install -d -o root -g root -m 0711 /var/lib/rag-convert
+# SR-43: realesrgan を新しい場所に (dev の今のコピーはリリースの sha256 と一致する)
+install -d -o root -g root -m 0755 /usr/local/lib/realesrgan-ncnn-vulkan /usr/local/lib/realesrgan-ncnn-vulkan/models
+install -o root -g root -m 0755 /srv/rag-data/tools/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan /usr/local/lib/realesrgan-ncnn-vulkan/
+install -o root -g root -m 0644 /srv/rag-data/tools/realesrgan-ncnn-vulkan/models/*.bin /srv/rag-data/tools/realesrgan-ncnn-vulkan/models/*.param /usr/local/lib/realesrgan-ncnn-vulkan/models/
+sed -i -e "s|^AI_IMAGE_UPSCALE_BINARY=.*|AI_IMAGE_UPSCALE_BINARY='/usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan'|" \
+  -e "s|^AI_IMAGE_UPSCALE_MODEL_DIR=.*|AI_IMAGE_UPSCALE_MODEL_DIR='/usr/local/lib/realesrgan-ncnn-vulkan/models'|" /etc/rag-system/backend.env
+```
+
+- `id rag-convert` に video (44) と render (990) が入ること。`sha256sum /usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan` が `22c2296a…cdbda9` であること
+- dev の `/dev/dri/renderD128` は root:root の 0660 で、rag-convert からは VA-API が使えない (次のセットアップが LXD の GPU を `mode=0666` で付け直す)。dev は CUDA を使い、`/dev/nvidia*` は 0666 なので、CUDA のプローブと NVENC は rag-convert で動く (同じ権限の nobody で手で確かめた)
+- dev のデータディレクトリは前のセットアップのまま 0755 (SR-16 の 0700 は次のセットアップで入る) なので、それまでは rag-convert もパスでデータディレクトリを読める。分離が効くのは次のセットアップから
+- DB の変更は無い (dev に流す SQL は無い)
+
+### 次の起動で変わること
+
+- 変換器はすべて rag-convert で動き、`ps` では利用者 rag-convert の ffmpeg などに見える。作業場所が `/var/lib/rag-convert/rag-convert-<id>` に一時的にできる
+- JXR のサムネイルとプレビューができるようになる (前は JxrDecApp が拡張子の無いプールのパスを断っていた)
+- メタデータ (`/metadata/rich`) の exiftool の JSON は、`SourceFile` が `-` になり、`FileName`・`Directory` が無くなる (前はプールの uuid とサーバーの中のパス)。ffprobe の JSON の `format.filename` は `fd:` になる
+- yt-dlp の取得は、まずコンテナのディスク (`/var/lib/rag-convert`) に書かれ、データディレクトリに写してから取り込む。上限 (`AI_YTDLP_MAX_FILE_MB`、既定 2 GB) までの空きがコンテナのディスクに要る
+- rag-convert の無いまま動かすと、journal に `converters ... cannot start` が 1 回出て、変換器の要る処理が失敗する。サムネイルには「作れなかった」印を付けないので、利用者を作れば次の周回で作られる
 
 ### 次のセットアップで確かめること
 
 - **SR-43**: `stat -c '%a %U' /usr/local/lib/realesrgan-ncnn-vulkan{,/realesrgan-ncnn-vulkan,/models}` が 755 root、`/etc/rag-system/backend.env` の `AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` が新しい場所、`/srv/rag-data/tools` が無いこと。セットアップのログに `realesrgan-ncnn-vulkan already installed (sha256 checked)` (2 回目から) が出ること。高解像度化が動くこと
+- **SR-44**: `id rag-convert` (システムの利用者、`/usr/sbin/nologin`、video と render)、`stat -c '%a %U' /var/lib/rag-convert` が 711 root。アップロードした動画・HEIC・PSD・RAW・SVG (rsvg-convert)・JXR のサムネイル、写真のプレビュー (動画の AV1 / VP9、HEIC の高画質 PNG)、変換 (mp4 は NVENC、webm・gif・mp3・wav・flac・jpg・png・webp)、高解像度化 (Vulkan)、写真の回転、メタデータ、チャットの音声と動画、yt-dlp のダウンロードが今までどおり動くこと。動いている間に `ps -o user= -C ffmpeg` が rag-convert、終わった後に `/var/lib/rag-convert` が空であること。journal の起動時の `ffmpeg hardware acceleration: cuda` (rag-convert で CUDA に届くこと)
+
+### 気づいた別の問題
+
+- **索引ワーカーの字幕の子が鍵を継いでいた** (SR-38 の取りこぼし、上で直した)。`common/subtitles.rs` の ffprobe・ffmpeg は、索引ワーカーで動くのに `contained()` を通らず、全権のトークン・`QDRANT_API_KEY` の入った環境を丸ごと子に渡していた。`every_child_is_contained` は `rag_index_worker/` の中しか見ていなかった。今はランチャーの検査が crate 全体を見る
+- **変換器どうしは同じ uid**。乗っ取られた変換器は、同時に動くほかの変換器の作業場所 (ほかの利用者の写しや出力) を読み書きでき、作業場所の後に残る子を残せる。データディレクトリ・鍵・root には届かない。閉じるなら、変換ごとに uid を分ける (uid の範囲を取る) か、名前空間に入れる
+- **変換器はネットワークに出られる**。rag-convert から、ループバックの認証の無いサービス (Ollama の 11434 など) と外へ届く。`CLONE_NEWNET` の空の名前空間に入れれば閉じる (root の子なので `pre_exec` で `unshare` できる)。yt-dlp だけは中継に出る必要がある
+- **ネイティブのプローブは今も環境を継ぐ** (段 9 の「気づいた別の問題」のまま)。入力は信頼できる
+- **run_code の実の実行のテストが、全件の負荷の下で docker のコンテナを Created のまま残すことがある**。全件の途中の 1 回で 8 個、通った全件の後にも 1 個残った (テストの後に消した)。SR-27 の止めたときの片付けの順 (クライアントを先に kill してから `docker rm`) の隙と見ている。バックエンドの外で作られた分は今は片付けない (段 10 の「落ちたときの残り」と同じ)
