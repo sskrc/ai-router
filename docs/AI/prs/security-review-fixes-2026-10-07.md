@@ -114,3 +114,42 @@ SC-3 で high が全部済み、critical・high は 0 になった。
 - **SC-40**: バックエンドが起動したとき、マイグレーション 0004 が dev の DB に当たり (`PRAGMA user_version` が 4)、`share_upload_usage` ができること。書き込み共有へのアップロードが通り、`share_upload_usage` の行が増えること。backend.env に 3 つの設定が書かれること。
 - **SC-41**: 書き込み共有のページ (/share) からのアップロード・フォルダの作成・削除・名前の変更が、今までどおり動くこと (同じオリジンなので通る)。
 - **SC-3・SC-38**: 画面から共有を作り直すと同じリンクが返ること (自分の共有の再利用)。共有中のアルバムに自分の写真を足せること。
+
+## 段 4: プレビューの掃除と外部の読み込み (2026-10-08)
+
+SC-66・SC-67・SC-68・SC-69・SC-71 を直した。フロントだけで閉じる。
+どれも、ファイルの中身がアプリの画面やプレビューの枠で「書かれていない動き」(外部への取得、枠の遷移、画面の覆い) をするのを止める直しである。
+CSP の meta は「探して差す」のをやめて常に先頭に置き、外部へ取りに行かない方針を部品 (`offlineSrcDoc.ts`) にして各プレビューに付けた。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-66 | 118a2be6 | `withLeadingMeta` は meta を常に先頭に置く。先頭の doctype があれば、その写しを meta の前に付ける (document.write で書く「スクリプトを実行」の枠でモードを保つ)。元の doctype は後ろに残り、構文解析が捨てる | `utils/htmlPreviewSrcDoc.ts` |
+| SC-67 | b7a186c2 | `offlineDocumentPolicy` / `withOfflinePolicy`: `default-src 'none'` で data: と blob: だけを許す CSP の meta。AsciiDoc・MHTML・ノートブックの HTML 出力・EPUB の章に付けた (EPUB は bridge の 1 本の URL だけを script-src に入れる)。HLS の書き換えを `hlsManifest.ts` に出し、外部の URI は `data:,` にする。Mermaid は呼び手の方針が無いとき `isLocalImageSrc` で外部の参照を落とす | `utils/offlineSrcDoc.ts` (新規)、`AsciidocPreview.tsx`、`MhtmlPreview.tsx`、`IpynbPreview.tsx`、`EpubPreview.tsx`、`Specialized/hlsManifest.ts` (新規)、`PlaylistPreview.tsx`、`Markdown/GrowiMarkdownPreview.tsx` |
+| SC-68 | e1af2cce | `bookSanitize.ts` に `sanitizeBookDocument` を足し、EPUB の章も foliate の本と同じ DOMPurify の設定で掃除する (meta・base・frame・frameset・portal を禁止、link は stylesheet だけ) | `utils/bookSanitize.ts`、`EpubPreview.tsx` |
+| SC-69 | c844a74a・e949ba4c | 掃除で処理命令・CDATA・コメントの節点も消し、属性は localName で判定する。`replaceWithSvgMarkup` で掃除した文字列を XML として読み直して importNode で差し込み、GerberViewer の dangerouslySetInnerHTML 2 か所をこれに替えた。e949ba4c は、NodeFilter をモジュールの読み込み時に参照して node の環境のテストを落としていたのを直したもの | `utils/svgSanitize.ts`、`GerberViewer.tsx` |
+| SC-71 | e9eabe01 | 許す class を、markdown.css が `.growi-markdown` の内側で定義する Bootstrap の名前と、プラグインが付ける class だけにした | `Markdown/markdownClasses.ts` (新規)、`GrowiMarkdownPreview.tsx` |
+
+### 方針の表と違うところ
+
+- **SC-66: meta の前に doctype の写しを付ける**。方針の表は「常に文字列の先頭に置く」。srcdoc は doctype が無くても標準のモードだが、「スクリプトを実行」の枠は document.write で書くので、先頭が doctype でないと互換のモードになる。写しは 1 つの doctype の字句 (`<!doctype[^>]*>`) で、何を写しても meta が head に入ることは変わらない。
+- **SC-67: Mermaid だけに方針を掛け、ファイルのプレビューの GrowiMarkdownPreview には `allowImageSrc` を渡していない**。渡すと PlantUML の図 (管理者が設定した外部のサーバーで描く) が全部リンクに変わる。マークダウンの画像は前から `createAssetResolver` が外部の URL を `data:,` にしているので、残る穴は Mermaid だけだった。Mermaid の SVG はアプリの DOM に直に入るので、呼び手に関係なく外部の参照を落とす。
+- **SC-67: HLS の外部の URI は消さずに `data:,` にした**。行を消すと `#EXTINF` が次の断片に掛かってしまう。空の `data:` はどこにも取りに行かず、その部分の再生だけが失敗する。
+- **SC-69: importNode にしたのは GerberViewer だけ**。Graphviz (`sanitizeSvgElement`) は前から要素を DOM のまま差し込んでいる。GerberViewer は文字列を状態に持つ作りなので、文字列のまま持ち、差し込む所で XML として読み直す部品 (`SvgMarkupGroup` / `SvgMarkupBoard`) にした。要素ごとの部品にしたのは、表示の切り替えで付け直されたときにも中身が入るようにするため。
+- **SC-71: 「専用の接頭辞に限る」ではなく、markdown.css が定義する名前に限った**。markdown.css は GROWI の文書が書く Bootstrap の名前 (alert・card・badge など、216 か所) を `.growi-markdown` の内側で定義している。接頭辞だけにすると、それらの文書の見た目が全部消える。問題だったのは markdown.css が定義しない系統 (modal・position・z・overflow・flex など) で、アプリの全体の class と重なることだった。テストは、アプリの index.css・viewers.css・widgets.css の class と重なるのが 4 つ (btn・text-center・text-muted・text-primary) だけで、その全体の規則が文字の位置と色しか決めない (position・z-index・inset などを持たない) ことを確かめる。
+
+### テスト
+
+- SC-66: `htmlPreviewSrcDoc.test.ts` に `<!-->`・`<!--->`・`--!>` の 3 つを足した (meta が img より前、出力は doctype の写しと meta から始まる)。`mailSrcDoc.test.ts` は jsdom の構文解析 (parse5) で読み、同じ 3 つで meta が head に入り img より前にあることを確かめる。旧の実装ではこの 3 つで meta が body に入る。
+- SC-67: `offlineSrcDoc.test.ts` (CSP にネットワークの源が無いこと、script は渡した 1 本だけ、meta が head で取得する要素より前)。`hlsManifest.test.ts` (外部の断片・鍵が `data:,` になり行の数が変わらないこと、外部の入れ子のプレイリストを取りに行かないこと)。`mermaidResources.test.tsx` (mermaid を差し替え、方針の無いファイルのプレビューで外部の `<image>` が落ち、同じオリジンと `#` の参照が残ること)。
+- SC-68: `bookSanitize.test.ts` の `sanitizeBookDocument` (meta・base・prefetch の link・frame・portal・object・iframe・on*・javascript: が消え、stylesheet の link・style・章のリンクが残ること)。
+- SC-69: `svgSanitize.test.ts` に 3 本 (処理命令・CDATA・コメントが消える、接頭辞の違う XLink の href と on* が消える、`replaceWithSvgMarkup` が SVG の名前空間の節点を入れ、壊れた文字列なら空にする)。
+- SC-71: `markdownClasses.test.ts` (アプリの CSS との重なりが上の 4 つだけで、その規則が位置を持たない、markdown.css の class は全部許される、modal-backdrop などは断られる)。
+- 実際のアプリの画面でも見た (dev の Vite が配る今のフロント、`/api/*` は CDP で全部模擬、外部への要求は失敗させる)。SC-1: .swf のプレビューが `/swf-frame.html` の sandbox の枠で開き、無害な SWF (背景色だけ) が描けた。SC-67・SC-68: EPUB の章の srcdoc が CSP の meta から始まり、refresh と base が無く、script-src は bridge の 1 本だけ。本の CSS は効き、外部の画像は CSP で止まり (`Refused to load the image`)、章のリンクで 2 章に移れた (bridge が動く)。SC-69: Gerber のボードとレイヤーの両方の表示で、銅箔・パッド・外形・レジストが描け、差し込んだ節点は全部 SVG の名前空間だった。
+- 段の終わりに CI と同じ検査を通した: フロントの eslint (エラー 0)・vitest 全件 (1339 件)・`tsc -b`、`check-doc-links.py`。バックエンドは触っていない。
+
+### 次のセットアップで確かめること
+
+dev の frontend は Vite なので、すでに今のコードで動いている (上の実画面の確認はそれで行った)。本番の構成では、次のビルドで効く。
+
+- **SC-67**: AsciiDoc・MHTML・ノートブック・EPUB の手元の実ファイルで、図や文字の見た目が変わらないこと (中に埋め込んだもの、data: のものは表示される)。
+- **SC-71**: GROWI 形式のマークダウン (alert・card など) の見た目が変わらないこと。
