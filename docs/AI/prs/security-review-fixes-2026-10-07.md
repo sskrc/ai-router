@@ -80,3 +80,37 @@ SC-2・SC-5・SC-7・SC-10 を直した。
 - **SC-5**: 公開ページの動画がシークできること (Range)。ディレクトリの公開ページの index が開くこと。
 - **SC-7**: 普通の .db (Firefox の places.sqlite、写真アプリのカタログなど) のプレビューで表が開き、blob の列が `<Blob n bytes>` で出ること。
 - **SC-10**: 写真モードの共有リンクで人物の一覧と人物の検索が今までどおり出ること。
+
+## 段 3: 共有と公開ページ (2026-10-08)
+
+SC-3・SC-38・SC-40・SC-41 を直した。
+4 件とも、共有のトークンや共有中のアルバムが「誰の権限で、どれだけ」動くかの抜けだった。
+SC-3 で high が全部済み、critical・high は 0 になった。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-3 | d319975b | 共有の再利用の条件に `created_by == uid` を足した (アルバムの共有と同じ)。他人の共有と同じ設定なら新しい共有を作る | `api/shares.rs` |
+| SC-38 | 8a852cc9 | `ALBUM_SHARING` (tokio の Mutex) を、アルバムの共有の作成と写真の追加の両方が、確かめる前から書いた後まで持つ | `api/photos/albums.rs`、`api/shares.rs` |
+| SC-40 | 59f84eaf | `DiskFloor`: アップロードを置くディスクの空きが `FS_UPLOAD_MIN_FREE_BYTES` (既定 1 GiB、0 で検査しない) を下回るなら 507。書く前と 64 MiB ごとに見る。通常のアップロード・チャンク (書く前と結合の前)・`StagedBody` (WebDAV・WOPI・PUT)・共有へのアップロードに掛けた。共有ごとに受けた量と件数を `share_upload_usage` (マイグレーション 0004) に数え、`FS_SHARE_UPLOAD_MAX_BYTES` (既定 10 GiB)・`FS_SHARE_UPLOAD_MAX_FILES` (既定 1 万) で断る。書く前に残りを見て、取り込む前に条件付きの UPDATE で取り、取り込みに失敗したら返す | `api/upload.rs`、`api/shares.rs`、`stores/share_uploads.rs` (新規)、`stores/migrations/0004_share_upload_usage.sql` (新規)、`api/mod.rs`・`main.rs`・`test_support.rs` (ApiState に `share_uploads`)、`async-setup.sh` (設定表に 3 行) |
+| SC-41 | 998f07da | 公開共有のルーターに `route_layer` を足した。GET・HEAD・OPTIONS 以外で、パスの共有の Cookie を持つ要求は `request_is_from_this_site` を通らなければ本文を読まずに 403 | `api/shares.rs` |
+
+### 方針の表と違うところ
+
+- **SC-38: 1 つの begin_write ではなく、プロセスの中の鍵 1 本にした**。確かめる処理 (書き込み権の判定) は inode の store を、書く処理は写真の store と共有の store をそれぞれ通り、どの store も自分で writer を取る。1 つの書き込みのトランザクションにまとめるには、3 つの store の関数に「開いたトランザクションで書く」形を足すことになる。アルバムの共有と中身を変える経路はこの 2 つだけで、書くのはバックエンドの 1 プロセスなので、鍵 1 本で互いの間に入れなくなる。
+- **SC-40: 数はマイグレーションの 0004 で足した (0001 の書き換えではない)**。dev の DB にも要るので、0003 と同じ理由で番号付きのファイルにした。共有を消すと `ON DELETE CASCADE` で行も消える。
+- **SC-40: FUSE と SMB の書き込みには空きの下限を掛けていない**。ファイルシステムとして書く経路は書き込みごとに大きさが決まらず、下限で断るとアプリが途中で ENOSPC 相当を受ける。SC-40 の攻撃者 (共有リンクの受け手) は Web の経路だけを通るので、Web の受け取りの全部に掛けた。
+- **SC-41: Cookie を持つ要求だけを見る**。方針の表は「変更系のルートに掛ける」だった。Cookie を持たない要求は何の権限も借りておらず、トークンを知る人がそのまま送れるものと変わらない。Origin の無い要求 (ブラウザ以外) は SR-87 と同じく通すので、curl などからのアップロードは今までどおり動く。写真の人物などの JSON の変更系も同じ層に入る。
+
+### テスト
+
+- SC-3: `making_a_share_never_hands_back_another_users_token` (`api/shares.rs`)。書ける carol が alice と同じ設定で共有を作ると、alice のトークンでなく自分の共有になり、作成者が carol であること。carol の同じ設定は carol の共有を、alice の同じ設定は alice の共有を再利用すること。
+- SC-38: `sharing_and_adding_wait_for_each_other` (`api/shares.rs`、マルチスレッドの tokio)。鍵を持っている間、写真の追加は終わらず待ち、その間に共有ができると、鍵を返した後に読むだけの写真が 403 で断られること。逆に共有の作成も待ち、その間に読むだけの写真が入ると、共有は作られずに 403 になること。
+- SC-40: `an_upload_keeps_the_disks_floor` (`api/upload.rs`)。下限 0 は検査しないこと、空きを超える `incoming` は 507、まだ無いディレクトリは上の階層で測ること、書いている途中は次の見直しで 507 になること。`a_share_takes_uploads_up_to_its_limits_and_gets_back_what_failed` (`stores/share_uploads.rs`) は量と件数の上限と返却。`a_share_counts_its_uploads_and_stops_at_its_limit` (`api/shares.rs`) は実のルーターで、共有へのアップロードが数えられ、上限を超えると 507 でファイルができないこと、取り込みに失敗した (プールが無い) アップロードは数えられないこと。
+- SC-41: `a_change_with_the_share_cookie_comes_from_this_site` (`api/shares.rs`)。パスワード付きの書き込み共有に、解錠の Cookie と `Sec-Fetch-Site: same-site` (別オリジン) で送ると、本文を読まずに 403。`same-origin` なら本文まで進むこと。Cookie が無ければ今までどおり 401 で、別の共有の Cookie では通らないこと。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (977 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。フロントは触っていない。settings_table に 3 行足したので、`docs/settings-reference.toml` を作り直した。
+
+### 次のセットアップで確かめること
+
+- **SC-40**: バックエンドが起動したとき、マイグレーション 0004 が dev の DB に当たり (`PRAGMA user_version` が 4)、`share_upload_usage` ができること。書き込み共有へのアップロードが通り、`share_upload_usage` の行が増えること。backend.env に 3 つの設定が書かれること。
+- **SC-41**: 書き込み共有のページ (/share) からのアップロード・フォルダの作成・削除・名前の変更が、今までどおり動くこと (同じオリジンなので通る)。
+- **SC-3・SC-38**: 画面から共有を作り直すと同じリンクが返ること (自分の共有の再利用)。共有中のアルバムに自分の写真を足せること。
