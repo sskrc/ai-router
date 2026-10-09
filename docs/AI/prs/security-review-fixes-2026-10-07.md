@@ -207,3 +207,56 @@ SR-48 で入った「ログアウトで全部の写しが止まる」を、セ�
 - **SC-31**: backend.env と Caddyfile に `FS_PROXY_SECRET` が入ること。共有のパスワードを何度か間違えたとき、Caddy を通る別の利用者が 429 にならないこと (送信元が分かれていること)。
 - **SC-6**: dev は無認証の構成なので、次にバックエンドを入れ替えると Host の検査が効く。`http://100.89.33.65:28080` (IP の直書き) で今までどおり開けること。名前で開く運用なら `FS_ALLOWED_HOSTS` に足す。
 - **SC-32**: GID の開始値が変わるので、dev の Authentik の LDAP プロバイダの gid_start_number が 2000000 になり、グループの gid が作り直されること (移行は書かない)。管理者グループの一員だけが管理者であること。
+
+## 段 6: ファイル API・共同編集・ストレージ (2026-10-09)
+
+SC-11・SC-46・SC-34・SC-37・SC-8・SC-35・SC-36・SC-42・SC-43・SC-44・SC-45 を直した。
+SC-45 の前提の SC-77 (段 10) も、ここで先に直した。
+どれも「ある口だけが、ほかの口で済ませた判定を通っていない」形だった。
+fs バックエンドは通常のファイルかを見ず、共同編集は開くときしか大きさを見ず、WebDAV は SR-53 の見え方を通っていなかった。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-11 | ea3de631 | `open_regular_beneath`: 最後の名前を O_PATH で開いて fstat し、通常のファイルだけを /proc/self/fd から開き直す (symlink は ELOOP、ディレクトリは EISDIR、ほかは ENXIO)。一覧・lookup・get_inode は FIFO・ソケット・デバイスを出さない | `storage/local_fs_backend.rs` |
+| SC-46 | ea3de631 | 書き込み (open の書き込みと O_TRUNC・truncate・置き換え) は、リンク数 2 以上と set-user-ID / set-group-ID のファイルを断る。置き換えのその場に書く分岐は無くした | `storage/local_fs_backend.rs`、`storage/durable.rs` |
+| SC-34 | c45db1ea | 既にあるフォルダが `check_visible` を通らなければ、名前が使われているだけとして 409 (使い回さない)。応答の inode は `inode_for_viewer` を通す | `api/upload.rs` |
+| SC-37 | 17b668b4 | `ConversionManager` に `WriteCheck` (Weak で `write_denial` を引く) を持たせ、取り込みの直前に聞く。書けなければジョブを失敗にして出力を消す。ジョブの source・target は "" で送り、監査ログの START の path は作るファイルの名前 | `workers/ffmpeg_worker.rs`、`api/mod.rs` |
+| SC-8 | 9013d4f5 | 更新を当てた後に文書の長さを `FS_EDITOR_COLLAB_MAX_BYTES` と比べ、超えたらそのセッションは編集を受けない (送った接続は 4400)。接続ごとに 10 秒あたりの通数 (400) と量 (上限の 2 倍 + 1 通) を数える | `api/editor_collab.rs` |
+| SC-35 | 9013d4f5 | `collab_denial`: 書き込み権に加えて `check_visible` を求める。接続・保存・60 秒ごとの見直しがこれを通る | `api/editor_collab.rs` |
+| SC-36 | 9013d4f5 | awareness の更新は 1 つの clientID だけを語り、接続の client_id は最初の更新の clientID に固定する。ほかの接続が語る clientID は断る | `api/editor_collab.rs` |
+| SC-42 | cefedcf5 | `parse_dead_prop_xattr_key` は local の部分が NCName でなければ None (PROPFIND に出さない)。FUSE の setxattr は `user.webdav.prop.` の下でその形を外れる名前を EINVAL | `api/webdav.rs`、`vfs/xattr.rs` |
+| SC-43 | cefedcf5 | PROPFIND は子孫からだけ見えるフォルダを xattr を空にして載せ、COPY はその dead property を写さない | `api/webdav.rs` |
+| SC-44 | dd08d662 | `is_drive_id` (`[A-Za-z0-9_-]{1,128}`) に外れる uuid は Drive に送らない。files の URL は `file_url` (path_segments_mut) で組む。404 の id とマウントの外の id は 60 秒 (最大 4096 件) 覚える | `storage/google_drive_backend.rs` |
+| SC-77 | a6f8a841 | FS_AUTH_ENABLED=false で PUBLIC_BIND_ADDRESS がループバックでなければ、`ALLOW_NO_AUTH_REMOTE=true` が無い限りセットアップを止める (AI ノードは除く)。バックエンドの警告から FS_API_BIND_HOST の案内を外した | `async-setup.sh` (設定表に 1 行)、`api/mod.rs` |
+| SC-45 | a6f8a841 | `ttl_for` は無認証の構成でも TTL 0。`FS_ATTR_CACHE_PRIVATE` だけが例外 | `util.rs`、`async-setup.sh` (説明の文) |
+
+### 方針の表と違うところ
+
+- **SC-46: 「その場に書く分岐でビットを落とす」は、分岐ごと無くした**。リンク数 2 以上を断るので、その場に書く場面が残らない。set-user-ID・set-group-ID の付いたファイルも、落とさずに断る。
+- **SC-37: ジョブの source・target は消さずに "" にした**。画面の表示の予備がこの欄を読むので、形は残した。
+- **SC-42: 既存のテスト `dead_property_keys_round_trip` の名前を変えた**。`display:name` (コロン入り) を往復させていたが、PROPPATCH の名前は roxmltree のタグ名の local の部分で、コロンを含まない。NCName の中でキーのエスケープが要る字 (`·` と漢字) に替えた。
+- **SC-44: 覚えるのは 404 とマウントの外の id だけ**。ネットワークやトークンの一時的な失敗まで覚えると、本物のファイルが 60 秒見えなくなる。形の正しい乱数の id を毎回変えて送られる分は、1 回ずつ Drive に届く (割り当ての消費は残る)。
+- **SC-77 を段 10 から前に出した**。SC-45 の前提のため。ループバック (127.0.0.0/8・::1・localhost) だけを確認なしで通す。Tailscale や LAN のアドレスも、届く全員が管理者になる点は変わらないので、確認を求める。
+- **SC-45: inode ごとには分けず、無認証の構成でも全部 TTL 0 にした**。方針は「運用者以外から見えない inode は TTL 0」だった。FUSE では `*` はディレクトリの利用者にしか効かない (SR-61) ので、全ローカルアカウントが見える inode は無い。分けても全部 TTL 0 になる。
+
+### テスト
+
+- SC-11: `a_fifo_is_neither_listed_nor_opened` (`storage/local_fs_backend.rs`)。FIFO は一覧にも lookup にも出ず、開けば止まらずに断られる。
+- SC-46: `a_hard_linked_or_set_user_id_file_is_not_written`・`a_users_file_keeps_its_mode_and_is_not_written_through_another_link`。ルートの外を指すハードリンクの中身が変わらず、set-user-ID のファイルに書けない。
+- SC-34: `an_unseen_folder_is_neither_used_nor_described` (`api/upload.rs`)。
+- SC-37: `an_output_goes_in_only_while_the_folder_is_writable` (`workers/ffmpeg_worker.rs`)。書き込み権を外した後の完了は失敗になり、出力が残らない。ジョブの状態にサーバーのパスが出ない。
+- SC-8: `a_document_past_its_size_takes_no_more_edits` (`api/editor_collab.rs`)。SC-35: `writing_without_reading_does_not_open_a_session`。SC-36: `a_connection_speaks_for_its_own_cursor_only`。
+- SC-42: `a_dead_property_name_that_is_not_an_xml_name_is_not_listed` (`api/webdav.rs`)。マークアップ・数字で始まる名前・コロン・空・区切り無しは出ず、setxattr の判定でも断る。PROPPATCH の作る名前 (漢字を含む) は往復する。
+- SC-43: `a_folder_seen_through_its_contents_has_no_dead_properties`。中の 1 ファイルだけを共有された利用者の PROPFIND に値も名前空間も出ず、COPY の写しに dead property が無い。所有者には出る。検査を外すと PROPFIND と COPY のどちらの節でも落ちることを確かめた。
+- SC-44: `a_uuid_drive_cannot_have_or_did_not_have_is_not_asked_again` (`storage/google_drive_backend.rs`、偽の Drive)。形の外れる uuid は 1 回も Drive に届かず、404 の id は 3 回引いて 1 回、マウントの外の id は 3 回引いて 2 回 (本体と親) だけ問い合わせる。
+- SC-45: `nothing_an_acl_decides_is_cached_by_the_kernel` (`util.rs`) を、`*` に Read のある inode が TTL 0 であることに替えた。`ttl_for` はもうプロセス全体の認証の旗を読まない。
+- SC-77: セットアップの判定を抜き出して値を替えて流した。ループバック 3 種は通り、`100.89.33.65` は止まり、`ALLOW_NO_AUTH_REMOTE=true` なら警告して通り、`127.0.0.1.evil` は止まり、AI ノードと認証ありは見ない。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (996 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。フロントは触っていない。settings_table に 1 行足して 1 行の説明を変えたので、`docs/settings-reference.toml` を作り直した。
+
+### 次のセットアップで確かめること
+
+- **SC-77: dev の次のセットアップは止まる**。`rag-dev.toml` は `FS_AUTH_ENABLED = false` で `PUBLIC_BIND_ADDRESS` を書いておらず、表の既定 `100.89.33.65` で待ち受けている (LXD の proxy で確かめた)。`rag-dev.toml` の注意 3 は「既定の 127.0.0.1」と書いているが、既定は Tailscale のアドレス。続けるなら `PUBLIC_BIND_ADDRESS = "127.0.0.1"` にするか、Tailscale の全員を管理者にすると認めて `ALLOW_NO_AUTH_REMOTE = true` を書く。
+- **SC-45**: dev は無認証なので、次にバックエンドを入れ替えると FUSE の lookup と stat が毎回バックエンドに届く (PA-132 の実測で、500 件の lstat が 26 ms から 120 ms 程度)。マウントを 1 人で使うなら `FS_ATTR_CACHE_PRIVATE = true`。
+- **SC-8**: 普段の大きさの文書の共同編集が、通数の上限 (10 秒に 400 通) で切れないこと。
+- **SC-42**: Windows や macOS の WebDAV クライアントの PROPPATCH が今までどおり通ること。
+- **SC-11**: データディレクトリに FIFO を置いても、一覧の表示が止まらないこと。
