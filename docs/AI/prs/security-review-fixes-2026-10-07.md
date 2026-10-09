@@ -305,3 +305,54 @@ SC-9・SC-22・SC-63・SC-61・SC-62・SC-39・SC-64・SC-65・SC-20 を直し�
 - **SC-61**: 今までの人物グループは作った人が無いので、メンバーを全員変えられる人と管理者だけが変えられる。dev は無認証で運用者が管理者なので、見え方は変わらない。
 - **SC-62**: 認証のある構成で、他人と共有した写真を含む類似グループを閉じる・残すと 403 になること。
 - **SC-65**: 写真の情報の画面のエラーの表示が分類の文 (例: `clip: AI service unreachable`) になること。
+
+## 段 8: AI チャット (2026-10-09)
+
+SC-19・SC-51・SC-54・SC-59・SC-57・SC-56・SC-58・SC-55・SC-50・SC-52・SC-53 を直した。
+半分は「読んだ中身が、確認なしに外へ出る」経路だった (MCP・web_search・画像の説明の行・task の委任・画像の読み込み)。
+残りは、カードと画面が見せる範囲 (ffmpeg の件数、編集の差分、エラーの URL、見えない名前) と、承認した結果が `system` に上がることだった。
+決めること 5 は推奨の案のとおりにした。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-19 | e870ca74 | `requireApproval` の既定を true にし、ツールの対応表に印が無いときも確認待ち。外すのは管理者の定義だけ (サーバーごとは `requireApproval: false`、ツールごとは `autoApprove`) | `ai_chat/mcp.rs`、`docs/AI_Chat.md` |
+| SC-51 | 2d08adc0 | `ChatSessionState.has_read` (添付、前のターンの `sources`・ツールのトレース・承認した操作の結果、このターンの読むツール・task・MCP)。立った後の `web_search` は `web_search` の確認待ち。task の子は呼んだ時点の親の状態を継ぐ | `ai_chat/approval.rs`、`ai_chat/subagent.rs`、`ai_chat/runtime.rs`、`stores/ai_chat_store.rs` |
+| SC-54 | 46ae38be | `resolve_image_model` は、選んだ行以外を `delegable_rows` に通す。画像を受ける行が無ければ失敗 | `ai_chat/provider.rs` |
+| SC-59 | 21f456a8 | 子の行が `confirm_reads` なら、委任を `task_delegate` の確認待ちにする。カードに子ごとの依頼文と行を出し、承認の後はカードの行で子を走らせて報告を渡す | `ai_chat/subagent.rs`、`ai_chat/operations.rs` |
+| SC-57 | d6b497cb | `ChatSessionState.confirm_reads`。その行では、モデルへの結果から `preview.diff` と不一致のヒントの本文を外す (画面のカードは今のまま) | `ai_chat/prompt.rs`、`ai_chat/fs_helpers.rs` |
+| SC-56 | efd15469 | フロントは `operation_followup` (`operation_id` と結果) だけを送る。サーバーが実行の結果を覚えておき、文を組む。`system` には固定の文だけ、カードの内容と結果は user のメッセージの前に入れる | `ai_chat/followup.rs` (新規)、`ai_chat/runtime.rs`、`ai_chat/persistence.rs`、`AIChat/AIChat.tsx`、`AIChat/operationFollowUp.ts` |
+| SC-58 | b29d0d86 | カードの概要に件数と形式、`preview.arguments` に全部の path。重複を除いて 20 件まで (カードと実行の両方) | `ai_chat/tools.rs`、`ai_chat/operations.rs`、`ai_chat/schema.rs` |
+| SC-55 | 94623cd2 | `resolve_inode_by_path` は見えない名前も `path not found`。`write_file` と `create_directory` は書けるフォルダでだけ「同じ名前のものが既にあります」と断る | `ai_chat/fs_helpers.rs`、`ai_chat/tools.rs`、`ai_chat/operations.rs` |
+| SC-50 | e542f34b | `shown_error`: URL を `<url>` にして出す (外したら元の文を warn でログへ)。`ToolResult::err`・チャットの失敗・子の失敗・承認した操作の失敗が通る | `ai_chat/util.rs`、`ai_chat/mod.rs`、`ai_chat/runtime.rs`、`ai_chat/subagent.rs` |
+| SC-52・SC-53 | d1868a71 | `isChatImageSrc`: チャットの添付と図、このページの `data:`・`blob:` だけ。回答・報告・ツールの画像の格子が使い、外れる画像はリンクにする | `AIChat/chatImagePolicy.ts` (新規)、`AIChat/ToolTraceView.tsx`、`AIChat/AIChat.tsx` |
+
+### 方針の表と違うところ
+
+- **SC-19: `autoApprove` を足した**。方針は「管理者が allow で外す」だった。既にある `allowTools` は「公開するツール」の意味なので、確認の要らないツールを選ぶ欄を別にした。サーバーごとに外すなら `requireApproval: false` のまま。
+- **SC-51: 「読んだ」に task と添付も数えた**。task の子はファイルを読んで報告を返し、添付は読んだファイルと同じく指示を含みうる。前のターンは、ツールのトレースの名前・応答の `sources`・承認した操作の結果の行で見分ける。分からないとき (保存の読み出しの失敗) は読んだものとする。
+- **SC-56: 結果は tool の役でなく user のメッセージの前に入れた**。方針は「tool の役で渡す」だった。保存の行は `user` / `assistant` / `system` しか持てず (CHECK)、tool の役は直前の `tool_calls` が無いと OpenAI 互換の API が断る。モデルは結果を「直前の確認待ち操作の内容と結果」として user の文の中で読む。`system` には承認・却下・失敗ごとの固定の文だけを置く。却下はフロントが実行を呼ばないので、まだ登録されているカードをこのとき取り出す。結果の記録はプロセスの中で 1 時間だけ持ち、無ければ「記録が残っていない」と伝える。
+- **SC-57: read の記録の鍵に会話を足すのは行わない**。方針の 2 つ目だった。1 つ目 (確認の要る行には差分もヒントも渡さない) で、その行のモデルが編集のカードからファイルの中身を受け取る経路は閉じた。確認の要らない行は、ファイルを直接読める。会話を鍵に入れると、承認した読み取りと書き込みの経路 (実行の時点では会話が分からない) に会話を通す変更が要り、承認の後の編集で読み直しが要る退行の危険のほうが大きい。
+- **SC-59: 承認の後の子のイベントは画面に出さない**。実行は `/ai/operations/execute` の中で走り、頼んだターンは終わっているため。報告だけを次のメッセージでモデルに渡す。子が自分の確認待ちの操作を作ったら、そこで止まる (ターンの中と同じ)。
+- **SC-55: 文言を分ける型は作らず、書けるフォルダの中での衝突だけを `lookup` で見た**。`write_file` と `create_directory` は、見えない名前を無い名前と同じに扱って先に進め、親に書けると分かった後で名前の衝突を断る。書けないフォルダでは、無い名前と同じ書き込み権限のエラーになる。`permission denied` の文字列で見分けていた 4 か所は要らなくなった。
+- **SC-50: reqwest の `without_url()` は個々の呼び出しに入れず、利用者へ出る口 1 か所で外した**。MCP の transport のエラーも reqwest のエラーを包んで URL を名乗るので、出口でまとめて外すほうが漏れが無い。
+
+### テスト
+
+- SC-19: `an_mcp_tool_waits_for_a_card_unless_the_admin_lets_it_go` (`ai_chat/mcp.rs`)。
+- SC-51: `a_search_after_a_read_waits_for_the_user` と `earlier_turns_that_read_are_remembered` (`ai_chat/approval.rs`)。フロントは承認した検索の結果を読み取りと同じ長さまで渡す (この経路は SC-56 でサーバーに移った)。
+- SC-54: `an_image_goes_only_where_a_task_could` (`ai_chat/provider.rs`、届かないローカルの行と `.invalid` の外部の行で、ネットワークに出ない)。
+- SC-59: `a_task_to_a_row_that_confirms_reads_is_a_card` (`ai_chat/subagent.rs`)。承認の後の実行 (`execute_task_delegate_operation`) は LLM の行が要るので、単体のテストは足していない。
+- SC-57: `a_row_that_confirms_reads_is_not_shown_the_files_lines` (`ai_chat/prompt.rs`)。
+- SC-56: `a_followup_is_built_by_the_server_from_what_it_ran` (`ai_chat/followup.rs`)。結果の中の指示が `system` に入らないこと、種別ごとの長さ、1 回だけ取り出せること、ほかの利用者の id では取れないこと、却下でカードが取り出されること。実画面でも、承認と却下で `operation_followup` だけが送られ、結果の文が送られないことを確かめた (/api を模擬した CDP)。
+- SC-58: `a_conversion_card_shows_every_file_and_has_a_cap` (`ai_chat/operations.rs`)。
+- SC-55: `a_hidden_name_answers_as_a_missing_one` (`ai_chat/operations.rs`)。既存の `the_card_follows_a_rename_and_checks_the_folders_above` の期待を `path not found` に変えた。
+- SC-50: `a_shown_error_names_no_url` (`ai_chat/util.rs`)。
+- SC-52・SC-53: `chatImagePolicy.test.tsx` (判定と、画像の格子が外の画像を描かないこと)。実画面でも、回答の `![](/api/auth/logout)` と検索の外部の画像はリンクになって要求が出ず、添付の画像だけが読まれることを確かめた。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1013 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、フロントの eslint (エラー 0)・vitest 全件 (1342 件)・`tsc -b`、`check-doc-links.py`。
+
+### 次のセットアップで確かめること
+
+- **SC-19**: 今の dev の MCP の定義は `{}` なので変わらない。MCP サーバーを足すと、全部のツールがカードになる。確認なしで動かしたいツールは `autoApprove` に書く。
+- **SC-51**: ファイルを読んだ後の会話で web 検索を頼むと、検索語のカードが出ること。読む前の検索はそのまま動くこと。
+- **SC-56**: カードを承認・却下した後の続きのターンで、モデルが結果を受け取って話を続けること。バックエンドを入れ替える前に出たカードは、入れ替えの後に承認すると「記録が残っていない」と伝わる (実行の結果はプロセスの中で持つため)。
+- **SC-59**: 別ノードの行 (読み取りの確認が有効) を子にする task で、委任のカードが出ること。
