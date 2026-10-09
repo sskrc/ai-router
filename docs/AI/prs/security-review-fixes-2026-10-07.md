@@ -153,3 +153,57 @@ dev の frontend は Vite なので、すでに今のコードで動いている
 
 - **SC-67**: AsciiDoc・MHTML・ノートブック・EPUB の手元の実ファイルで、図や文字の見た目が変わらないこと (中に埋め込んだもの、data: のものは表示される)。
 - **SC-71**: GROWI 形式のマークダウン (alert・card など) の見た目が変わらないこと。
+
+## 段 5: 認証とセッション (2026-10-08〜09)
+
+SC-29・SC-26・SC-27・SC-33・SC-30・SC-70・SC-28・SC-31・SC-6・SC-32 を直した。
+SR-48 で入った「ログアウトで全部の写しが止まる」を、セッションから派生したもの (長い接続・WOPI のトークン・モバイル・ブラウザに残る選択) にまで届かせ、ログアウトそのものを別サイトから起こせないようにした。
+共通部品 2 (セッションに結び付く長い接続) は `auth::SessionBinding` と `session_ended` で、SSE は認証のミドルウェアが本文を包む形にしたので、口ごとの直しは要らなかった。
+決めること 2・6・7・8 は、着手のときに確かめて推奨の案に決めた (a5001fd1)。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-29 | 503b1232 | ログアウトは POST だけ (GET は 405)、`request_is_from_this_site` を通らなければ 403、IdP へは 303。フロントチャネルは iss と sid の一致する行だけを消し、届いた Cookie では消さない。フロントはフォームの POST | `api/auth.rs`、`api/mod.rs`、`UserProvider.tsx` |
+| SC-26 | c7ece18b | `SessionBinding` (セッションの id のハッシュ・uid・要求の時に管理者だったか) と `session_ended` (30 秒ごとと、ログアウトの合図のたびに行・世代・寿命・管理者かを引き直す)。認証のミドルウェアはセッションの要求の応答が `text/event-stream` なら本文を `take_until` で包む。共同編集の接続はループに枝を足し、終われば 4403 で閉じる | `api/auth.rs`、`api/mod.rs`、`api/editor_collab.rs` |
+| SC-27 | 61ee71f6 | WOPI の JWT に `sid` (セッションの id のハッシュ) を足し、`validate_wopi_token` はそのセッションが保たれているかを見る。共有のトークンとセッションの無い呼び手のものは今のまま | `api/wopi.rs` |
+| SC-33 | 159b1817 | `SessionStore::delete_by_uid` / `uids`、`end_sessions_of` (行・管理者の付与・長い接続)、`DELETE /api/v1/internal/admin/sessions/:uid` (管理者だけ)、`sweep_departed_sessions` (5 分ごとに NSS で引き、居ない利用者を終える。誰も居なければディレクトリの不通とみなして何もしない) | `api/auth.rs`、`api/mod.rs`、`stores/session_store.rs` |
+| SC-30 | 4cda7429 | モバイルのログアウトは `POST /api/auth/logout` を呼び、WebView の Cookie を全部 (アプリと IdP) 消してから端末の保存を消す。サーバーに届かなくても端末の側は消す | `apps/mobile-app/lib/services/api_client.dart`、`lib/state/app_state.dart` |
+| SC-70 | b02a05ca | チャットのモデルと権限モードの localStorage のキーに uid を含め、前の共有のキーは最初に読むときに消す。利用者が替われば描画中にその人の選択に合わせる | `AIChat/chatPreferences.ts` (新規)、`AIChat/AIChat.tsx` |
+| SC-28 | e0575ab8 | WebDAV の失敗は送信元・名前・(送信元, 名前) に数え、成功では (送信元, 名前) の数だけを送信元の数から引く | `api/mod.rs`、`common/util.rs` |
+| SC-31 | 4b96a00c | Caddy はバックエンドへの中継に `X-Rag-Proxy` (`FS_PROXY_SECRET`) を付ける。ルーターの一番外側の層 `resolve_client_address` が、鍵の合う要求だけ転送ヘッダを、ほかは TCP の相手を送信元にして `x-rag-client-address` に入れ、`client_ip` はそれを読む | `api/util.rs`、`api/mod.rs`、`async-setup.sh` (設定表に秘密を 1 行) |
+| SC-6 | 111c911c | 無認証の分岐は、Host が IP アドレスの直書き・localhost・APP_PUBLIC_URL のホスト・`FS_ALLOWED_HOSTS` のどれでもなければ GET も 403 | `api/util.rs`、`api/mod.rs`、`async-setup.sh` (設定表に 1 行) |
+| SC-32 | 38d933c2 | `AUTHENTIK_LDAP_GID_START` の既定を 2000000 にし、UID の開始値より 100 万以上上でなければセットアップを止める。管理者の判定は主グループも含めてグループの名簿で確かめる | `common/admin_groups.rs`、`async-setup.sh` |
+
+### 方針の表と違うところ
+
+- **SC-26: SSE は口ごとに直さず、認証のミドルウェアで包んだ**。方針は「SSE の tick から呼ぶ」だった。SSE の口は 7 つあり (fs・写真・要約・ログ・タスク・高解像度化のジョブ・子の一覧)、どれも `text/event-stream` で返る。ミドルウェアがセッションで通した要求の応答をまとめて包めば、新しい口を足しても漏れない。管理者向けの流れ (AUTH-1) は、要求の時に管理者だった者が管理者でなくなったら終わる形で、同じ部品に入れた。
+- **SC-27: `sid` の無いトークンは今のまま通す**。無認証の構成など、セッションの無い呼び手が発行したものだけが該当する。盗んだ Cookie で発行したトークンは必ず `sid` を持つので、SC-27 の筋はこれで閉じる。「認証のある構成では `sid` を必須」にすると、プロセス全体の無認証の旗を読むことになり、テストどうしが干渉する。
+- **SC-28: 「(送信元, 名前) の組だけを消す」は、送信元の数からその組の数を引く形にした**。組だけを消して送信元の数を残すと、NAT の後ろの正しい利用者の打ち間違いで全員が締め出される (SR-9 で送信元の数を消していた理由)。成功した名前の分だけを許せば、正しい利用者は救われ、自分の資格でほかの名前への失敗を消すことはできない。
+- **SC-31: 鍵が設定されていない間は、転送ヘッダを今までどおり信じる**。鍵は次のセットアップで backend.env と Caddyfile に入る。それまでに TCP の相手だけを使うと、Caddy を通る全員が 127.0.0.1 になり、1 人の失敗で全員が 429 になる。
+- **SC-6: IP アドレスの直書きの Host は許可リストが無くても通す**。DNS リバインディングは攻撃者が向け直せる「名前」でしか起きない。LAN や Tailscale の IP で開く使い方を壊さないため。
+- **SC-32: ACL の所属の判定 (`uid_is_member_of`) は主グループを含めたまま**。主グループは OS の上で本当の所属なので、根の番号の重なりを GID の開始値で解き、管理者の判定だけを名簿の照合にした。
+- **SC-33: 掃除は NSS で引く**。ログインが preferred_username から NSS で uid を引くので、同じ所で引けば一貫する。Authentik で止めた利用者が LDAP から消えるまでの時間 (SSSD のキャッシュを含む) だけ遅れる。
+
+### テスト
+
+- SC-29: `a_logged_out_cookie_is_refused` (`api/mod.rs`) に、GET が 405、別サイトの Origin の POST が 403 で行が残ること、同じオリジンの POST が 303 で行が消えることを足した。`the_front_channel_leaves_the_cookies_session_alone` (`api/auth.rs`) は sid の無いフロントチャネルが Cookie の行も管理者の付与も残し、Cookie を消さないこと。実画面でも、ユーザーメニューのログアウトが Origin 付きの POST を送り、303 の先へ移ることを確かめた。
+- SC-26: `a_stream_ends_with_its_session` (`api/mod.rs`、実のルーター)。fs/events はログアウトの直後に終わり、生きている間は続くこと。管理者の tasks/events は管理者でなくなった次の見直しで終わること。普通の応答は変わらないこと。`a_collab_connection_is_closed_when_its_session_ends` は共同編集の WebSocket を実際につなぎ、ログアウトで 4403 で閉じ、別のセッションの接続は残ること。
+- SC-27: `a_token_from_a_session_ends_with_the_session` (`api/wopi.rs`)。ルートで発行したトークンが `sid` を持ち、ログアウトの後は 401、`sid` の無いトークンは通ること。
+- SC-33: `a_users_sessions_end_together` (`stores/session_store.rs`)、`a_users_sessions_can_be_ended_and_departed_users_are_found` (`api/auth.rs`、居ない利用者の選び方と、誰も居ないときに何もしないこと)、`only_an_admin_ends_a_users_sessions` (`api/mod.rs`、一般の利用者は 403、管理者なら対象のセッションだけが終わること)。
+- SC-30: `test/logout_test.dart` (サーバーへ Cookie 付きの POST、WebView の Cookie の削除、端末の保存の削除。サーバーに届かなくても端末の側は消えること)。`flutter analyze` (問題 0)・`flutter test` 全件 (55 件)。
+- SC-70: `chatPreferences.test.ts`。実画面でも、前の共有のキーと別の利用者のキーに「フルアクセス」を入れておいても、この利用者のチャットは「確認」で始まり、共有のキーは消え、この利用者自身のキーなら効くことを確かめた。
+- SC-28: `failed_logins_are_throttled_before_the_directory_is_asked` に、自分の資格で 1 回ごとに成功を挟んでも、ほかの名前への失敗で送信元の予算が尽きることを足した。
+- SC-31: `forwarded_addresses_count_only_from_the_proxy` (`api/util.rs`)。鍵が無い・違う要求は TCP の相手、鍵が合えば転送ヘッダの最後の要素、鍵が設定されていなければ今までどおり。Caddy の `header_up X-Rag-Proxy "..."` が値を 1 つの字句として `set` になることを `caddy adapt` で見た。
+- SC-6: `only_this_sites_names_are_its_hosts` (`api/util.rs`)。無認証の分岐が Host の判定を利用者のヘッダより先に呼ぶことは `a_cross_origin_change_is_refused_whatever_the_route` でソースから確かめる (無認証の構成でルーターを通すと、プロセス全体の旗がほかのテストに響くため)。
+- SC-32: `an_admin_group_counts_only_for_its_listed_members` (`common/admin_groups.rs`)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (986 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、フロントの eslint (エラー 0)・vitest 全件 (1342 件)・`tsc -b`、`bash -n async-setup.sh`、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。settings_table に 3 行足して 1 行変えたので、`docs/settings-reference.toml` を作り直した。
+
+### 次のセットアップで確かめること
+
+- **SC-29・SC-26**: 認証のある構成でログアウトし、開いていたファイルの一覧の更新 (SSE) と共同編集の接続が切れること。ログアウトの後に IdP のログアウトのページへ移ること。
+- **SC-27**: Collabora で文書を開いたままログアウトし、保存が失敗すること。開き直せば (新しいセッションで) 保存できること。デプロイの前に開いていた Office の画面は、トークンに `sid` が無いので今までどおり動く。
+- **SC-33**: 管理者で `DELETE /api/fs/admin/sessions/<uid>` を呼ぶと、その利用者のブラウザが次の操作でログインに戻ること。
+- **SC-30**: 次のアプリのビルドで、ログアウトの後に「ログイン」を押すと、IdP のパスワードを求められること。
+- **SC-31**: backend.env と Caddyfile に `FS_PROXY_SECRET` が入ること。共有のパスワードを何度か間違えたとき、Caddy を通る別の利用者が 429 にならないこと (送信元が分かれていること)。
+- **SC-6**: dev は無認証の構成なので、次にバックエンドを入れ替えると Host の検査が効く。`http://100.89.33.65:28080` (IP の直書き) で今までどおり開けること。名前で開く運用なら `FS_ALLOWED_HOSTS` に足す。
+- **SC-32**: GID の開始値が変わるので、dev の Authentik の LDAP プロバイダの gid_start_number が 2000000 になり、グループの gid が作り直されること (移行は書かない)。管理者グループの一員だけが管理者であること。
