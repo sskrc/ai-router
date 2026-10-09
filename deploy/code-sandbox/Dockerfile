@@ -16,11 +16,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
+# 版とハッシュを固定した一覧から、wheel だけで入れる (security-review-2026-10-07.md SC-72)。
+# 一覧は requirements.in から scripts/hashed-locks.sh が作る。
+COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore \
-        numpy==2.3.4 \
-        pandas==2.3.3 \
-        matplotlib==3.10.7 \
-        pillow==12.1.0
+        --require-hashes --only-binary :all: -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
 
 # Agg = 画面のない環境で PNG を書くためのバックエンド。
 # フォントキャッシュは MPLCONFIGDIR (tmpfs) に作られる。
