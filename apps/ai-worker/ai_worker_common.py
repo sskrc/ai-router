@@ -16,6 +16,21 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def forbid_inspection() -> None:
+    """Make this process undumpable, as the index worker and the Whisper
+    service make themselves: the programs it starts run as the same user, and
+    read its AI token from /proc/<pid>/environ otherwise
+    (security-review-2026-10-07.md SC-47). Called first thing at the start;
+    a failure stops the service."""
+    if not sys.platform.startswith("linux"):
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    pr_set_dumpable = 4
+    if libc.prctl(pr_set_dumpable, 0, 0, 0, 0) != 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, f"PR_SET_DUMPABLE failed: {os.strerror(errno)}")
+
 # NVML / nvidia-smi enumerate GPUs in PCI bus order while CUDA defaults to
 # fastest-first, so free-VRAM queries would not map onto torch/onnxruntime
 # device indices. Align the orders before anything initializes CUDA.

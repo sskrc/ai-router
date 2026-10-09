@@ -24,6 +24,11 @@ try:
 except Exception:
     pass
 
+import ai_worker_common as _common
+
+# Before any model loads or child starts (SC-47).
+_common.forbid_inspection()
+
 from ai_worker_common import (
     INTERNAL_API_TOKEN,
     fetch_remote_config,
