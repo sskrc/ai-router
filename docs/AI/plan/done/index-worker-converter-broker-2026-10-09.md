@@ -1,7 +1,7 @@
 # 索引ワーカーの子を変換の仲介で動かす (SC-18) の方針 (2026-10-09)
 
-調査: [security-review-2026-10-07.md](../../research/open/security-review-2026-10-07.md) の SC-18。
-元の計画: [security-review-fixes-2026-10-07.md](../open/security-review-fixes-2026-10-07.md) の段 9 の SC-18 (規模 L なので、「決めること 3」のとおりここに切り出した。結果は元の計画の SC-18 の行に書く)。
+調査: [security-review-2026-10-07.md](../../research/done/security-review-2026-10-07.md) の SC-18。
+元の計画: [security-review-fixes-2026-10-07.md](security-review-fixes-2026-10-07.md) の段 9 の SC-18 (規模 L なので、「決めること 3」のとおりここに切り出した。結果は元の計画の SC-18 の行に書く)。
 
 ## 何を直すか
 

@@ -1,7 +1,7 @@
 # セキュリティの精査の修正 (2026-10-08〜)
 
-[security-review-2026-10-07.md](../research/open/security-review-2026-10-07.md) の SC-n を直した記録。
-方針と進捗は [security-review-fixes-2026-10-07.md](../plan/open/security-review-fixes-2026-10-07.md)。
+[security-review-2026-10-07.md](../research/done/security-review-2026-10-07.md) の SC-n を直した記録。
+方針と進捗は [security-review-fixes-2026-10-07.md](../plan/done/security-review-fixes-2026-10-07.md)。
 段ごとに節を足す。
 
 着手の前に方針を読み直し、妥当と判断した。
