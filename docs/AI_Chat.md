@@ -86,8 +86,11 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 - `AI_MCP_TOOL_CACHE_SECONDS`: `tools/list` 結果のキャッシュ秒数。既定値 `60`
 - `AI_MCP_TIMEOUT_SECONDS`: MCP 操作のタイムアウト秒数。既定値 `20`
 
-サーバーの設定では `allowTools` / `denyTools` / `exposeResources` / `exposePrompts` / `requireApproval` を指定できます。
-`requireApproval=true` のツールは、呼ばれた時点では実行せず、`kind` が `mcp_call` の確認待ちの操作 (`pending_operation`) を返します。
+サーバーの設定では `allowTools` / `denyTools` / `exposeResources` / `exposePrompts` / `requireApproval` / `autoApprove` を指定できます。
+MCP のツールは、既定で全部が確認待ちです (`requireApproval` を書かなければ `true`。security-review-2026-10-07.md SC-19)。
+読んだファイルや Web の中身に書かれた指示で、モデルが読んだ内容を引数に入れて外へ送る呼び出しを、利用者のクリック無しに走らせないためです。
+確認なしで動かすツールは、管理者が定義で外します。サーバーごと外すなら `"requireApproval": false`、ツールを選ぶなら `"autoApprove": ["search", "list_resources"]` (サーバーの側のツール名。メタツールの `list_resources`・`read_resource`・`list_prompts`・`get_prompt` も同じ) です。
+確認待ちのツールは、呼ばれた時点では実行せず、`kind` が `mcp_call` の確認待ちの操作 (`pending_operation`) を返します。
 以後はファイル操作と同じく、権限モードが `ask` なら操作カードで「実行」を押すまで動かず、`full` か「常に許可」ならその場で実行します。
 カードの `preview.arguments` には、送る引数を字下げした JSON で入れ、カードに「送る引数」として出します (security-review-2026-10-06.md SR-26)。長いものは 8 行か 800 文字で畳み、「全部表示」で開きます。`token` や `password` のような秘密らしいキーの値は「[伏せ字: N 文字]」にしますが、長さは見せます。そのキーの下に読んだファイルの中身を入れられても、長さで気づけるようにするためです。20,000 文字を超えた分はカードに出さず、残りの文字数を書きます。
 MCP のカードの「常に許可」は、そのサーバーのそのツールだけに効きます (`approval_key` = `mcp_call:<サーバー>/<ツール>`、SR-66)。
