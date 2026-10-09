@@ -417,3 +417,64 @@ SC-15・SC-14・SC-12・SC-13・SC-17・SC-48・SC-21・SC-47・SC-16・SC-49・
 - **SC-16**: 文字起こしが今までどおり通ること (whisper-server が経路の下で答える)。
 - **SC-60**: MCP の stdio サーバーを足すと `rag-mcp` で動くこと。サーバーが読むファイルは `rag-mcp` が読める場所に置く。
 - **SC-18**: 索引ワーカーが rag-index・文字起こしサービスが rag-ai で動き、PDF・doc・動画のフレーム・音声の索引が通ること。`journalctl -u 'rag-convert@*'` に断られた接続が無いこと。dev には、セットアップが書くのと同じ 2 つのユニットを手で入れてある (流し直すと書き直される)。
+
+## 段 10: 構築と配置 (2026-10-10)
+
+SC-74・SC-78・SC-73・SC-76・SC-75・SC-80・SC-79・SC-25・SC-24・SC-72 を直した (SC-77 は段 6 で先に入れた)。
+セットアップが書く秘密のファイルとリポジトリの扱い、support の compose の口とネットワーク、Ollama の分離と鍵の無い口、root が取って入れるものの固定の順に進めた。
+決めること 6 は推奨の案のとおりにした。SC-72 は規模 L なので [hashed-installs-2026-10-10.md](../plan/done/hashed-installs-2026-10-10.md) に切り出した。
+dev では、セットアップを流し直す代わりに、セットアップの関数そのもの (取り出して実行) か同じ中身を手で入れて確かめた。どれも次のセットアップで同じものに書き直される。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-74 | ed019e11 | sssd.conf を `install -m 0600` で作ってから書く。秘密を展開するヒアドキュメントの書き先は、直前に 0600 で作ることをテストで見る | `async-setup.sh`、`common/app_config.rs` |
+| SC-78 | 09b09471 | 直下の `*.toml`・`*.env` とその写しを、名前を問わず .gitignore で無視し (`*.example` を除く)、git-update.sh は追加を断り、ペイロードの tar から外す (直下だけ、下の Cargo.toml は残す) | `.gitignore`、`git-update.sh`、`async-setup.sh`、`docs/setup.md` |
+| SC-73 | ff956431 | LDAP のアウトポストを、公開を 127.0.0.1 に限る compose のネットワーク `ldap` (`host_binding_ipv4`) に置く。前のネットワークに残ったアウトポストはセットアップが消し、Authentik が作り直す | `async-setup.sh`、`scripts/setup/configure_authentik.py` |
+| SC-76 | 949481ff | Authentik の環境から `AUTHENTIK_BOOTSTRAP_TOKEN` を外し (設定の表からも)、セットアップは worker の `ak shell` で 30 分のトークンを作って configure_authentik.py に渡す。スクリプトは終わるときに、それと前の `authentik-bootstrap-token` を消す | `async-setup.sh`、`scripts/setup/configure_authentik.py`、`scripts/setup/load_toml_config.py` |
+| SC-75 | 01aa86e9 | Samba のアカウントを 10 回の誤りで 30 分ロックする (`pdbedit -P`)。sharing.md に解き方と、445 を出すアドレスを信頼できる網に限る理由 | `async-setup.sh`、`docs/sharing.md` |
+| SC-80 | 628b0a14 | compose を `qdrant`・`search`・`office`・`identity`・`ldap` に分ける。`identity` はセットアップが作り、そのゲートウェイ/32 だけを Authentik の `trusted_proxy_cidrs` にする。使われなくなった `ragstack_default` は消す | `async-setup.sh` |
+| SC-79 | 23ba6aa9 | dev の Vite を専用の利用者 `rag-frontend-dev` で動かす。root の `pnpm install` は `--ignore-scripts --ignore-pnpmfile`。Vite が書く 2 つの場所だけをその利用者のものに | `async-setup.sh` |
+| SC-25 | 9f55a5c5 | ollama.service に rag-ai と同じ分離の drop-in (`sandbox.conf`)。チャットの `open_original_file` と添付の画像は、変換器 (ImageMagick、HEIC は heif-thumbnailer) が作った長辺 1536 px までのコピーだけをモデルに渡す | `async-setup.sh`、`ai_chat/image_copy.rs` (新規)、`ai_chat/fs_helpers.rs`、`ai_chat/attachments.rs`、`docs/AI_Chat.md` |
+| SC-24 | c3fb0f0f | `rag-ollama-guard.service` が nftables の表を読み込み、ローカルの Ollama のポートへの接続を root・rag-index・caddy・ollama の uid に限る。AI ゲートウェイは `/ollama` の推論と pull の経路だけを中継する | `async-setup.sh`、`docs/setup.md` |
+| SC-72 | 1c3a2757・5078cd94・7273eea1・398663c5 | venv の pip・setuptools・wheel、AI ワーカーの venv (選び方と機械ごとの一覧)、run_code の像の pip を、ハッシュ付きの一覧から `--require-hashes --only-binary :all:` で入れる。一覧は `scripts/hashed-locks.sh` が uv で作る。pnpm は packageManager の sha512 で tarball を照合してから入れる | `scripts/hashed-locks.sh` (新規)、`apps/ai-worker/locks/` (新規)、`apps/ai-worker/install_worker_requirements.py`、`deploy/code-sandbox/`、`apps/frontend-web/package.json`、`scripts/setup/frontend_pnpm_version.py`、`async-setup.sh` |
+
+### 方針の表と違うところ
+
+- **SC-73: `docker_map_ports` は外さず、ネットワークで公開のアドレスを決めた**。アウトポストは Authentik のコントローラが作るもので、compose には無い。compose に移すと、アウトポストのトークンを compose に書き、作り直しも自分で持つことになる。Docker の `daemon.json` の `ip` も試したが、効くのは既定のブリッジだけで、compose のネットワークには効かなかった (dev で確かめた)。また、Authentik は `docker_network` を変えても、既にあるアウトポストを動かさない (dev で 5 分待っても動かなかった) ので、前のネットワークのものはセットアップが消す。
+- **SC-76: 次のセットアップのトークンは、Authentik の API でなく worker の `ak shell` で作る**。bootstrap のトークンを消した後は、API に入る鍵が手元に無いため。Authentik の bootstrap の blueprint は、`AUTHENTIK_BOOTSTRAP_TOKEN` が環境にあるかぎり、消したトークンを起動のたびに作り直す (blueprint を読んで確かめた)。だから環境から外した。設定に書いたままの値は、読み込みで「廃止された」と言って止める。
+- **SC-75: 回数と時間は設定にせず、10 回・30 分に決めた**。ロックの間は正しいパスワードでも SMB に入れないので、他人が利用者の SMB を 30 分止められる。Web と WebDAV には響かない。
+- **SC-80: Valkey の `requirepass` は付けない**。網を分けた後に Valkey に届くのは SearXNG だけで、SearXNG はパスワードを持つ側なので、守るものが無い。また、Valkey の公式の像はパスワードをコマンドラインか、Valkey の利用者が読めるファイルでしか受けない。
+- **SC-79: `node_modules` はマウントの外に移さない**。ホストの eslint / tsc とコンテナの vitest が、リポジトリの中の `node_modules` を使っているため (移すと、この 2 つの手順が壊れる)。代わりに、root で動くのは `pnpm install` だけにし、木のスクリプトと pnpmfile を動かさない。Vite (vite.config.ts と node_modules のコード) は専用の利用者で動く。
+- **SC-25: 動画のフレームはそのまま**。フレームは ffmpeg (変換器) が書いた PNG で、保存されたバイト列ではないため。
+- **SC-24: OpenAI 互換の `/v1/models`・`/v1/chat/completions`・`/v1/completions`・`/v1/embeddings` も通す**。LLM の行が AI ノードの Ollama を OpenAI 互換で指すことがあるため。接続を許す uid は、セットアップのときにいる利用者の数字で書く。利用者を後から足したら、セットアップを流し直す。
+- **SC-72**: 切り出した plan の「結果」に書いた (sdist を 1 つだけ許す・openvino は一覧が無い・`cpu` の一覧も作った・cu126 のハッシュの出どころ)。
+
+### テスト
+
+- SC-74: `a_setup_file_holding_a_secret_is_made_private_before_it_is_written` (`common/app_config.rs`)。直す前の async-setup.sh に同じ検査をかけると、sssd.conf だけが引っかかることも確かめた。
+- SC-78: 捨てるリポジトリで git-update.sh の `--dry-run` (my-config.toml と prod.env.bak を断り、example と下の Cargo.toml は通す)。async-setup.sh の tar の行をそのまま流し、直下の設定が入らず Cargo.toml が入ることを見た。
+- SC-73: `the_ldap_outpost_publishes_on_the_loopback_only`。dev で、アウトポストが 127.0.0.1:389・636 だけで待ち、コンテナのブリッジのアドレスでは断られ、SSSD が利用者を引けることを確かめた。
+- SC-76: `authentik_keeps_no_api_token_of_the_setup`。dev で、セットアップの関数でトークンを作り configure_authentik.py を流した後、`authentik-bootstrap-token` と実行のトークンが消え、どちらも 403 になることを確かめた。
+- SC-75: `samba_locks_an_account_after_wrong_passwords`。dev で、捨てる利用者に 11 回誤ると `NT_STATUS_ACCOUNT_LOCKED_OUT` になり、正しいパスワードも断られ、sharing.md に書いた手順で解けることを確かめた。
+- SC-80: `the_support_services_are_kept_apart`。dev で compose をセットアップの関数で作り直し、Collabora の名前空間から Authentik・Valkey・SearXNG・Qdrant・PostgreSQL・アウトポストに届かず、WOPI の Caddy (host-gateway) には届くこと、Authentik が Caddy の来るゲートウェイの X-Forwarded-For を取り、同じネットワークの worker からのものは取らないことを確かめた。
+- SC-79: `the_dev_frontend_does_not_run_the_tree_as_root`。dev で Vite が `rag-frontend-dev` で動き、ページと依存の事前バンドルが返り、root の頃のキャッシュが空になって作り直されることを確かめた。
+- SC-25: `the_model_gets_a_converted_copy` (`ai_chat/image_copy.rs`、本物の ImageMagick で、ファイルとバイト列から長辺 1536 の JPEG、小さいものは拡大しない、中身の違うものは断る、アニメーションは 1 枚目)、`ollama_runs_in_the_ai_units_sandbox`。dev で Ollama を drop-in つきで動かし、GPU を使い (33/33 層)、llava が変換したコピーの色を答えることを確かめた。
+- SC-24: `ollama_is_reached_for_inference_by_its_own_clients_only`。dev で、表を読み込むと root・caddy・rag-index・ollama だけが繋がり、nobody などは `[::1]` やブリッジのアドレスからも切られること、ゲートウェイの関数で作った Caddy の設定で、推論と pull の経路は通り、create・copy・delete・push・blobs は 403 になることを確かめた。
+- SC-72: `tests/test_install_worker_requirements.py` (18 件、unittest。一覧の選び方・pip の引数・生成した一覧そのもの・Python の版の照合)。dev で 3 つの一覧 (bootstrap・run_code の像・`pypi-cuda` と `cpu`) を実際に入れた (plan の「結果」)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1045 件)・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、ai-worker の unittest (109 件)、`check-settings-registry.sh`、`check-doc-links.py`。フロントのコードは触っていない (package.json の packageManager だけ)。
+
+### 気づいた別の問題
+
+- **dev の LXD の proxy に `proxy_protocol` が無い**。Caddy に PROXY protocol の用意ができているときだけ有効にするので、dev の `rag_app`・`rag_auth` は送信元を渡していない。Caddy から見た送信元が全部 127.0.0.1 になり、Authentik の記録もそうなる (SC-80 の確認のときに見た)。本番の形では有効になる。
+- **ペイロードの tar に `.claude/worktrees/` が入る**。エージェントが作る作業木がリポジトリの中にあると、コンテナへ送られる (SC-78 の確認のときに見た)。追跡されないローカルの物で、設定の秘密は入っていないが、送る理由も無い。
+- **Intel のアクセラレータの OpenVINO が使えない**。onnxruntime-openvino に Python 3.14 の wheel が無い。今までも sdist の組み立てで失敗していたはずで、これからは CPU 版になる。
+- **dev の SSSD が、利用者の主グループの名前を引けない** (`cannot find name for group ID 10004`)。SC-32 で GID の範囲を変えた後、dev のディレクトリを作り直していないため。
+
+### 次のセットアップで確かめること
+
+- **SC-73・SC-80**: compose が 5 つのネットワークで上がり、`ragstack_default` が消えること。アウトポストが `ragstack_ldap` に作り直され、127.0.0.1 でだけ待つこと。Authentik のログイン (Caddy 経由) が通ること。
+- **SC-76**: セットアップが実行ごとのトークンで Authentik を構成でき、終わった後に API のトークンが残らないこと (`ak shell` で Token を引く)。古い設定の秘密のファイルに `AUTHENTIK_BOOTSTRAP_TOKEN` が残っていても使われない。
+- **SC-24**: `rag-ollama-guard` が動き、セットアップの後に rag-index で動く索引ワーカーが Ollama に繋がること。
+- **SC-25**: チャットで画像を開くと、縮小したコピーがモデルに渡ること。
+- **SC-72**: 本番の AI の venv は、一覧が変わったので作り直される。Pascal の機械 (192.168.5.4) では `cu126` の一覧が入り、onnxruntime-gpu の CUDA が動くこと (dev には Pascal が無く、入れていない)。
+- dev には、SC-18・SC-24・SC-25・SC-73・SC-79・SC-80 のユニットとネットワークを、セットアップと同じ中身で手で入れてある。次のセットアップで書き直される。
