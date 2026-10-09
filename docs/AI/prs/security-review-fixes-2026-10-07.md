@@ -356,3 +356,64 @@ SC-19・SC-51・SC-54・SC-59・SC-57・SC-56・SC-58・SC-55・SC-50・SC-52・
 - **SC-51**: ファイルを読んだ後の会話で web 検索を頼むと、検索語のカードが出ること。読む前の検索はそのまま動くこと。
 - **SC-56**: カードを承認・却下した後の続きのターンで、モデルが結果を受け取って話を続けること。バックエンドを入れ替える前に出たカードは、入れ替えの後に承認すると「記録が残っていない」と伝わる (実行の結果はプロセスの中で持つため)。
 - **SC-59**: 別ノードの行 (読み取りの確認が有効) を子にする task で、委任のカードが出ること。
+
+## 段 9: 変換器と子プロセス (2026-10-09)
+
+SC-15・SC-14・SC-12・SC-13・SC-17・SC-48・SC-21・SC-47・SC-16・SC-49・SC-60・SC-18 を直した。
+変換器は root のバックエンドが細工したファイルに対して動かすもので、SR-44 で専用の利用者・空の環境・記述子の制限は付いていた。
+残っていたのは、同じ uid を全部の変換で分け合うこと、ネットワークとタスク数とメモリがバックエンドと共通なこと、止めても子孫が残ること、そして root でない索引ワーカーと文字起こしサービスの子がそもそも替わる先を持たないことだった。
+決めること 2・3・8 は推奨の案のとおりにした。SC-18 は規模 L なので [index-worker-converter-broker-2026-10-09.md](../plan/done/index-worker-converter-broker-2026-10-09.md) に切り出した。
+
+| SC | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SC-15 | b0d659bd | 子を `process_group(0)` で起動し、終わり・期限・呼び手の取り消しのどれでもグループごと止める (`ProcessGroup`)。パイプの読み手はグループを止めた後 5 秒まで待つ。soffice に実行ごとのプロファイル。文書の抽出は `spawn_blocking` | `common/process.rs`、`rag_index_worker/documents.rs`、`rag_index_worker/ingestion.rs` |
+| SC-14 | 16f704d7 | stdout の上限 (既定 256 MiB、`Converter::limit_stdout` で下げる)。超えたらグループを止めて `OutputTooLarge`。stderr は末尾の 64 KiB。yt-dlp は 6 時間・64 MiB、高解像度化の進捗は 1 行 4 KiB | `common/process.rs`、`common/converter.rs`、`common/thumbnail.rs`、`ai_chat/util.rs`、`workers/image_upscale_worker.rs` |
+| SC-12 | dde01b7d | 作業場所ごとに 3,000,000 からの 4,096 個の uid を 1 つ借りて動かす (アカウントなし、video / render は残す)。作業場所を消すときにその uid の全プロセスを止めてから uid を返す。起動時の掃除も同じ | `common/converter.rs`、`async-setup.sh` |
+| SC-13 | 92bf3b72 | 変換器は、最初に作って持ち続ける空のネットワーク名前空間に `setns` してから権限を落とす。yt-dlp だけ `Converter::with_network` で残す | `common/converter.rs`、`ai_chat/util.rs`、`rag_index_worker/child.rs` |
+| SC-17 | 19e53f38 | `RLIMIT_CORE=0`・`RLIMIT_FSIZE=128 GiB`・`RLIMIT_NPROC=1024`、GPU を使わない変換器に `RLIMIT_AS`。rag-backend に `Delegate=yes`、委譲されていれば `converters` の cgroup に `pids.max`・`memory.max` (設定 2 行) | `common/converter.rs`、`main.rs`、`async-setup.sh`、呼び手 4 つ |
+| SC-48 | e98a2651 | yt-dlp は `--downloader native`・`--match-filter "!is_live"`、形式は `[protocol^=http]` か `[protocol=m3u8_native]` だけ | `ai_chat/operations.rs`、`ai_chat/util.rs`、`docs/AI_Chat.md` |
+| SC-21 | dae60205 | プール外のプレビューの置き場を `<データディレクトリ>/cache/` の下に (設定の既定を空に)。0700 で自分のディレクトリだけを使い、書き込みは `create_output`、配信は `O_NOFOLLOW` で開いて自分の通常のファイルを確かめる | `api/photos/preview.rs`、`common/scratch.rs`、`storage/google_drive_backend.rs`、`async-setup.sh` |
+| SC-47 | 381edfd7 | `forbid_inspection` を `common::process` に移し、文字起こしサービスの最初で呼ぶ。Python の AI サービスも `main.py` の最初で `PR_SET_DUMPABLE=0` | `bin/whisper_service.rs`、`common/process.rs`、`apps/ai-worker/ai_worker_common.py`、`apps/ai-worker/main.py` |
+| SC-16 | 5068d0c8 | whisper-server を起動ごとの乱数の `--request-path` の下で待たせ、推論もそこへ送る。起動の確認は `<経路>/` が 200 で、かつ待ち受けのソケットが子のものであるとき (`/proc/net/tcp` の inode と `/proc/<pid>/fd`) だけ | `rag_index_worker/whisper.rs` |
+| SC-49 | ee741174 | run_code のコンテナにラベル。実行中のもの以外を起動時と 10 分ごとに消し、起動時は残った作業場所も外す。止めるときは `docker rm --force` が成功するまで試してから枠を返す | `common/code_sandbox.rs`、`main.rs` |
+| SC-60 | e5df8812 | root のバックエンドは stdio の MCP サーバーを `setpriv` で `rag-mcp` として起動する (ほかのグループなし・NO_NEW_PRIVS・作業ディレクトリと HOME は `/var/lib/rag-mcp`)。利用者が無ければ起動しない。バックエンドも起動直後に dump 不可 | `ai_chat/mcp.rs`、`main.rs`、`async-setup.sh`、`docs/AI_Chat.md` |
+| SC-18 | 1fcc5706・ac2d79a4・3e864005・311eb102・c8ddd94f | pdftotext と soffice も `Converter` に。root でない索引ワーカーと文字起こしサービスの変換器は、変換の仲介 (`rag-convert.socket`、接続ごとに `rag-convert@`) に要求と記述子を送る。実行は動的な利用者 `rag-convert-run`・PID 名前空間・空のネットワーク・自分だけの /tmp で、データディレクトリは見えない | `common/convert_broker.rs` (新規)、`bin/rag_convert_run.rs` (新規)、`common/converter.rs`、`rag_index_worker/documents.rs`、`bin/rag_index_worker.rs`、`bin/whisper_service.rs`、`async-setup.sh` |
+
+### 方針の表と違うところ
+
+- **SC-16: 鍵でも UNIX ソケットでもなく、起動ごとの経路にした**。使っている whisper.cpp (v1.8.4) の whisper-server はどちらも持たない。経路は子のコマンドラインに出るので、同じ uid のプロセスからは見える。ただ、ポートを先に取った別の利用者は経路を知らず、待ち受けのソケットが子のものかも確かめるので、方針の筋 (別の利用者が答えを差し替える) は閉じた。
+- **SC-12: uid の範囲が名前空間に写っていなければ、今までの共有の uid に戻す**。止めるとサムネイルも変換も全部止まるため。そのときは一度だけエラーを残す。dev (LXD、idmap 0〜1e9) では写っている。
+- **SC-17: cgroup の分割は、ユニットが委譲しているときだけ**。委譲が無いところで cgroup を触ると systemd の管理とぶつかる。rlimit は委譲が無くても付く。
+- **SC-60: 記述子は閉じる手を足さず、閉じていることをテストで見る**。stdio の MCP は別の crate (rust-mcp-transport) の中で起動され、`pre_exec` を差し込めない。バックエンドが開くものは Rust の既定で close-on-exec で、dev の 37 本のうち 0〜2 以外に継がれるものは無かった。テストでサーバーから見える記述子が 0・1・2 だけであることを確かめる。
+- **SC-18: 仲介は root のサービスでなく systemd のソケット起動にした**。方針は「root で動く小さなサービスが、2 の Converter で動かす」だった。バックエンドの中に置くと、要求の解析が root のコードになり、変換器の cgroup をバックエンドの変換と分け合う。ソケット起動なら root で動く新しいコードは無い。dev で確かめる中で、`DynamicUser=yes` だけだと同時の実行が 1 つの uid を分け合い、本番ではバックエンドの静的な `rag-convert` が使われると分かった。名前を `rag-convert-run` に分け、`PrivatePIDs=yes` で実行どうしを見えなくした。くわしくは plan の「結果」。
+
+### テスト
+
+- SC-15: `the_childs_whole_group_is_killed`・`the_async_runner_kills_the_group_too` (`common/process.rs`)。
+- SC-14: `output_past_the_cap_is_refused_and_stderr_keeps_its_end` (`common/process.rs`)。
+- SC-12: `each_workspace_runs_as_a_uid_of_its_own` (`common/converter.rs`、root の dev で、2 つの作業場所が別の uid になって互いのファイルを開けず、`setsid` で残した子が作業場所を消すときに止まる)。
+- SC-13: `a_converter_has_no_network`・`only_yt_dlp_keeps_the_network` (`common/converter.rs`)。
+- SC-17: `a_converter_runs_under_limits` (`common/converter.rs`)。cgroup の分割は、cgroup の代わりの普通のディレクトリに書く中身で確かめた (dev の rag-backend はまだ委譲されていないので、本物の cgroup では見ていない)。
+- SC-48: `every_download_format_names_its_protocol` (`ai_chat/operations.rs`)。実際の yt-dlp で、形式の絞り込みが通ることも見た。
+- SC-21: `a_derivative_is_neither_written_nor_served_through_a_link`・`the_fallback_directories_are_below_the_data_directory` (`api/photos/preview.rs`)。テストは `RAG_DATA_DIR` を書き換えない (プロセス全体に効き、dev の実データの場所になる)。
+- SC-47: `test_forbid_inspection.py` (unittest 2 件、ai-worker の venv)。文字起こしサービスは呼ぶだけ。
+- SC-16: `a_whisper_server_answers_only_under_its_own_path`・`a_listener_is_known_by_the_process_that_holds_it` (`rag_index_worker/whisper.rs`、dev の whisper-server の実物で)。
+- SC-49: `a_run_directory_left_behind_is_swept_at_the_start` (`common/code_sandbox.rs`)。
+- SC-60: `a_stdio_server_does_not_run_as_root` (uid・グループ・HOME・NoNewPrivs・作業ディレクトリ・記述子)・`the_setup_makes_the_mcp_user_named_here` (`ai_chat/mcp.rs`)。
+- SC-18: `common/convert_broker.rs` の 8 件 (知らない相手・決まったプログラム・記述子の番号とコピーと stdin・stdout の上限・期限と呼び手の取り消しで殺す・ソケットが無い・ffmpeg と ffprobe・セットアップのユニット)、`rag_index_worker/documents.rs` の 2 件 (pdftotext と soffice を、手元と仲介の両方で)。dev には本物のユニットを入れ、rag-index からの接続で 4 つの道具、断る相手、動いている変換器の隔離、切断で殺すことを確かめた (plan の「結果」)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1035 件)・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`check-settings-registry.sh`。フロントは触っていない。
+
+### 気づいた別の問題
+
+- **`common::process` は、子を刈り取った後にグループを止める**。`run_capped` と `run_blocking` は `wait` の後で `killpg` する。刈り取った後は、その番号が新しいプロセスグループに渡りうるので、root のバックエンドが関係の無いグループを止める隙間がある (pid が一巡して同じ番号がグループの長になるまでの間、ごく短い)。仲介 (`convert_broker::watch`) では `waitid(WNOWAIT)` で終わりを見て、刈り取る前に止める形にした。`common::process` は直していない。
+- **アップロードの空き容量の下限のテストが、空きの多い時に落ちた** (dd4744cc で直した)。断られるはずの量が、実際の空きを超えていなかった。
+- **dev は、セットアップが作る利用者 (rag-index・rag-ai・rag-convert) がまだ無い**。索引ワーカーと AI のサービスは root で動き、バックエンドの変換器は rag-convert が無いので起動しない。段 9 の分離 (SC-12・SC-13・SC-17・SC-18) は、dev ではセットアップを流し直すまで効いていない。
+
+### 次のセットアップで確かめること
+
+- **SC-17**: rag-backend のユニットが `Delegate=yes` になり、起動のログに「converters run in a cgroup of their own」が出ること。`/sys/fs/cgroup/system.slice/rag-backend.service/converters/` に `pids.max` と `memory.max` があること。
+- **SC-12**: サムネイルを作っている間、変換器が 3,000,000 台の uid で動くこと (`ps -o uid,args -C ffmpeg`)。
+- **SC-21**: dev の backend.env には `PHOTO_PREVIEW_CACHE_DIR='/tmp/rag_photo_previews'` が明示されている。セットアップで消えて `<データディレクトリ>/cache/photo-previews` に移ること。
+- **SC-16**: 文字起こしが今までどおり通ること (whisper-server が経路の下で答える)。
+- **SC-60**: MCP の stdio サーバーを足すと `rag-mcp` で動くこと。サーバーが読むファイルは `rag-mcp` が読める場所に置く。
+- **SC-18**: 索引ワーカーが rag-index・文字起こしサービスが rag-ai で動き、PDF・doc・動画のフレーム・音声の索引が通ること。`journalctl -u 'rag-convert@*'` に断られた接続が無いこと。dev には、セットアップが書くのと同じ 2 つのユニットを手で入れてある (流し直すと書き直される)。
