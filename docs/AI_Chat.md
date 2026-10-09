@@ -76,6 +76,7 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 `resources/list` / `resources/read` と `prompts/list` / `prompts/get` も、サーバーごとのメタツールとして公開します。
 サーバーがクライアントの roots を求めてきたときは、`AI_MCP_ROOTS_JSON` で明示した root だけを返します。
 `stdio` のサーバーは、バックエンドの環境を引き継がずに起動します (security-review-2026-10-06.md SR-69)。渡すのは `PATH`・`HOME`・`LANG` と、定義の `env` に書いた変数だけです。バックエンドの環境には `FS_INTERNAL_API_TOKEN` などの秘密があるためです。サーバーが要る変数 (API キーなど) は、定義の `env` に書いてください。
+バックエンドが root で動くときは、`stdio` のサーバーを専用の利用者 `rag-mcp` で起動します (security-review-2026-10-07.md SC-60)。`setpriv` でほかのグループを外し、新しい権限を取れなくして、作業ディレクトリと `HOME` を `/var/lib/rag-mcp` にします。利用者とその home はセットアップが作ります。利用者が無ければ、サーバーを root で動かさずに起動を断ります。バックエンド自身は起動直後に dump 不可にするので、同じ利用者の子からも `/proc` の environ は読めません。サーバーが読むファイルは、`rag-mcp` が読める場所に置いてください。
 
 設定:
 
