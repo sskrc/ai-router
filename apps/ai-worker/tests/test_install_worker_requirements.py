@@ -1,3 +1,4 @@
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -7,55 +8,29 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from install_worker_requirements import (  # noqa: E402
+    CHOICE_INDEXES,
     DEFAULT_CPU_INDEX_URL,
     DEFAULT_CU126_INDEX_URL,
     DEFAULT_ORT_CUDA12_INDEX_URL,
+    LOCKS_DIRNAME,
+    PYPI_INDEX_URL,
+    SDIST_PACKAGES,
+    choose_lock,
     choose_onnxruntime_index_url,
     choose_onnxruntime_package,
     choose_torch_index_url,
-    install_requirements,
-    normalize_requirement_name,
-    onnxruntime_install_lines,
-    pinned_torch_lines,
+    lock_python_version,
+    locked_install_args,
+    machine_name,
+    main,
     run_pip,
-    split_requirement_lines,
-    torch_pins_path_for_index,
 )
 import tempfile  # noqa: E402
 
+LOCKS = Path(__file__).resolve().parents[1] / LOCKS_DIRNAME
+
 
 class InstallWorkerRequirementsTests(unittest.TestCase):
-    def test_normalize_requirement_name_handles_simple_specs(self):
-        self.assertEqual(normalize_requirement_name("torch"), "torch")
-        self.assertEqual(normalize_requirement_name("torch==2.12.1"), "torch")
-        self.assertEqual(
-            normalize_requirement_name("torchvision[image]==0.27.1 ; platform_system == 'Linux'"),
-            "torchvision",
-        )
-        self.assertIsNone(normalize_requirement_name("# comment"))
-        self.assertIsNone(normalize_requirement_name("-r extra.txt"))
-
-    def test_split_requirement_lines_filters_torch_family(self):
-        torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(
-            [
-                "# comment",
-                "fastapi",
-                "torch==2.12.1",
-                "torchvision==0.27.1",
-                "torchaudio==2.12.1",
-                "onnxruntime",
-                "-r extra.txt",
-                "",
-            ]
-        )
-
-        self.assertEqual(
-            torch_lines,
-            ["torch==2.12.1", "torchvision==0.27.1", "torchaudio==2.12.1"],
-        )
-        self.assertEqual(onnxruntime_lines, ["onnxruntime"])
-        self.assertEqual(other_lines, ["# comment", "fastapi", "-r extra.txt", ""])
-
     def test_choose_onnxruntime_package_prefers_cuda_when_nvidia_present(self):
         package, reason = choose_onnxruntime_package(
             "auto",
@@ -70,16 +45,6 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
 
         self.assertEqual(package, "onnxruntime-openvino")
         self.assertIn("explicit", reason)
-
-    def test_onnxruntime_install_lines_keeps_version_pins(self):
-        self.assertEqual(
-            onnxruntime_install_lines(["onnxruntime==1.20.1"], "onnxruntime-gpu"),
-            ["onnxruntime-gpu==1.20.1"],
-        )
-        self.assertEqual(
-            onnxruntime_install_lines(["onnxruntime"], "onnxruntime"),
-            ["onnxruntime"],
-        )
 
     def test_choose_torch_index_uses_cu126_for_pascal(self):
         index_url, reason = choose_torch_index_url(
@@ -191,108 +156,120 @@ class RunPipTests(unittest.TestCase):
 
         self.assertEqual(len(calls), 2)
 
-    def test_torch_pins_path_for_index_maps_each_index_to_its_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            requirements = root / "requirements.txt"
-            requirements.write_text("torch\n")
-            for name in (
-                "requirements-torch-pypi.txt",
-                "requirements-torch-cpu.txt",
-                "requirements-torch-cu126.txt",
-            ):
-                (root / name).write_text("torch==2.14.0\n")
 
-            self.assertEqual(
-                torch_pins_path_for_index(requirements, None),
-                root / "requirements-torch-pypi.txt",
-            )
-            self.assertEqual(
-                torch_pins_path_for_index(requirements, DEFAULT_CPU_INDEX_URL),
-                root / "requirements-torch-cpu.txt",
-            )
-            self.assertEqual(
-                torch_pins_path_for_index(requirements, DEFAULT_CU126_INDEX_URL),
-                root / "requirements-torch-cu126.txt",
-            )
-            # A custom index has no pin file; a missing file also yields None.
-            self.assertIsNone(torch_pins_path_for_index(requirements, "https://example.invalid/whl"))
-            (root / "requirements-torch-cpu.txt").unlink()
-            self.assertIsNone(torch_pins_path_for_index(requirements, DEFAULT_CPU_INDEX_URL))
+class HashedListTests(unittest.TestCase):
+    """security-review-2026-10-07.md SC-72: one hashed list per choice."""
 
-    def test_pinned_torch_lines_only_pins_listed_packages(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            pins = Path(tmp) / "requirements-torch-cu126.txt"
-            pins.write_text(
-                "# comment\ntorch==2.14.0\ntorchvision==0.29.0\nonnxruntime==1.29.0\n"
-            )
-
-            torch_lines, onnxruntime_lines = pinned_torch_lines(
-                pins, ["torch", "torchaudio"], ["onnxruntime"]
-            )
-
-        # torchvision is in the pin file but not in requirements.txt -> not added;
-        # torchaudio is listed but not pinned -> stays as written.
-        self.assertEqual(torch_lines, ["torch==2.14.0", "torchaudio"])
-        self.assertEqual(onnxruntime_lines, ["onnxruntime==1.29.0"])
-
-    def test_install_requirements_applies_lock_and_pins(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            requirements = root / "requirements.txt"
-            requirements.write_text("fastapi\ntorch\ntorchvision\nonnxruntime\n")
-            lock = root / "requirements.lock"
-            lock.write_text("fastapi==0.141.1\n")
-            pins = root / "requirements-torch-cu126.txt"
-            pins.write_text("torch==2.14.0\ntorchvision==0.29.0\nonnxruntime==1.29.0\n")
-
-            calls: list[tuple[str, list[str]]] = []
-
-            def fake_run_pip(python_bin, command, args):
-                calls.append((command, list(args)))
-
-            with mock.patch("install_worker_requirements.run_pip", side_effect=fake_run_pip), \
-                    mock.patch("install_worker_requirements.subprocess.run") as fake_run:
-                fake_run.return_value = SimpleNamespace(returncode=0)
-                install_requirements(
-                    "python",
-                    requirements,
-                    DEFAULT_CU126_INDEX_URL,
-                    "onnxruntime-gpu",
-                    DEFAULT_ORT_CUDA12_INDEX_URL,
-                    lock_path=lock,
-                    torch_pins_path=pins,
-                )
-
-        torch_call, other_call, ort_call, bump_call = calls
+    def test_each_choice_has_its_list(self):
+        self.assertEqual(choose_lock(None, "onnxruntime-gpu", None), "pypi-cuda")
         self.assertEqual(
-            torch_call,
-            ("install", ["--index-url", DEFAULT_CU126_INDEX_URL, "torch==2.14.0", "torchvision==0.29.0"]),
+            choose_lock(DEFAULT_CU126_INDEX_URL, "onnxruntime-gpu", DEFAULT_ORT_CUDA12_INDEX_URL), "cu126"
         )
-        self.assertEqual(other_call[1][0], "-r")
-        self.assertEqual(other_call[1][2:], ["-c", str(lock)])
-        self.assertEqual(
-            ort_call,
-            ("install", ["--index-url", DEFAULT_ORT_CUDA12_INDEX_URL, "onnxruntime-gpu==1.29.0"]),
-        )
-        self.assertEqual(bump_call[1][0], "--upgrade")
+        self.assertEqual(choose_lock(None, "onnxruntime", None), "pypi-cpu")
+        self.assertEqual(choose_lock(DEFAULT_CPU_INDEX_URL, "onnxruntime", None), "cpu")
+        # No list, no install: openvino has no wheel for the venv's Python,
+        # and an index of one's own was never resolved.
+        for unlisted in [
+            (None, "onnxruntime-openvino", None),
+            ("https://example.invalid/simple", "onnxruntime", None),
+            (DEFAULT_CU126_INDEX_URL, "onnxruntime-gpu", None),
+            (None, "onnxruntime", DEFAULT_ORT_CUDA12_INDEX_URL),
+        ]:
+            with self.assertRaises(SystemExit, msg=unlisted):
+                choose_lock(*unlisted)
 
-    def test_install_requirements_without_lock_or_pins_stays_unpinned(self):
+    def test_an_intel_accelerator_gets_the_cpu_build(self):
+        with mock.patch("install_worker_requirements.intel_accelerator_available", return_value=True):
+            package, reason = choose_onnxruntime_package("auto", [])
+        self.assertEqual(package, "onnxruntime")
+        self.assertIn("openvino", reason)
+
+    def test_machine_names(self):
+        self.assertEqual(machine_name("x86_64"), "x86_64")
+        self.assertEqual(machine_name("AMD64"), "x86_64")
+        self.assertEqual(machine_name("arm64"), "aarch64")
+        with self.assertRaises(SystemExit):
+            machine_name("riscv64")
+
+    def test_pip_takes_hashes_and_wheels_only(self):
+        lock = Path("/x/locks/cu126-x86_64.txt")
+        args = locked_install_args(lock, CHOICE_INDEXES["cu126"])
+        for flag in ["--require-hashes", "--no-deps", "--no-build-isolation"]:
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--only-binary") + 1], ":all:")
+        self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--no-binary"], list(SDIST_PACKAGES))
+        indexes = [args[i + 1] for i, arg in enumerate(args) if arg in {"--index-url", "--extra-index-url"}]
+        self.assertEqual(indexes, [DEFAULT_CU126_INDEX_URL, DEFAULT_ORT_CUDA12_INDEX_URL, PYPI_INDEX_URL])
+        self.assertEqual(args[-2:], ["-r", str(lock)])
+        # PyPI alone: pip's default index, no other.
+        args = locked_install_args(lock, CHOICE_INDEXES["pypi-cuda"])
+        self.assertNotIn("--index-url", args)
+        self.assertNotIn("--extra-index-url", args)
+
+    @staticmethod
+    def _packages(lock: Path) -> dict[str, str]:
+        packages = {}
+        for line in lock.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z0-9_.-]+)==([^ ;\\]+)", line)
+            if match:
+                packages[match.group(1).lower().replace("_", "-")] = match.group(2)
+        return packages
+
+    def test_the_generated_lists(self):
+        lists = sorted(LOCKS.glob("*.txt"))
+        names = {path.stem for path in lists}
+        for choice in CHOICE_INDEXES:
+            self.assertIn(f"{choice}-x86_64", names)
+        for lock in lists:
+            text = lock.read_text(encoding="utf-8")
+            self.assertEqual(lock_python_version(lock), "3.14", lock.name)
+            packages = self._packages(lock)
+            self.assertIn("torch", packages, lock.name)
+            onnxruntime = [name for name in packages if name.startswith("onnxruntime")]
+            self.assertEqual(len(onnxruntime), 1, f"{lock.name}: {onnxruntime}")
+            gpu = lock.stem.startswith(("pypi-cuda", "cu126"))
+            self.assertEqual(onnxruntime[0], "onnxruntime-gpu" if gpu else "onnxruntime", lock.name)
+            # Every package has its hashes.
+            blocks = re.split(r"\n(?=[A-Za-z0-9_.-]+==)", text)
+            for block in blocks[1:]:
+                self.assertIn("--hash=sha256:", block, f"{lock.name}: {block.splitlines()[0]}")
+            if lock.stem.startswith("cu126"):
+                self.assertTrue(packages["torch"].endswith("+cu126"), packages["torch"])
+                major_minor = tuple(int(part) for part in packages["nvidia-cuda-runtime-cu12"].split(".")[:2])
+                self.assertGreaterEqual(major_minor, (12, 9))
+            if lock.stem.startswith("cpu-"):
+                self.assertTrue(packages["torch"].endswith("+cpu"), packages["torch"])
+
+    def test_main_installs_the_list_for_this_gpu(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            requirements = root / "requirements.txt"
-            requirements.write_text("fastapi\ntorch\n")
-            calls: list[tuple[str, list[str]]] = []
-
-            with mock.patch(
-                "install_worker_requirements.run_pip",
-                side_effect=lambda py, cmd, args: calls.append((cmd, list(args))),
-            ):
-                install_requirements("python", requirements, None, "onnxruntime")
-
-        self.assertEqual(calls[0], ("install", ["torch"]))
-        self.assertEqual(calls[1][1][0], "-r")
-        self.assertNotIn("-c", calls[1][1])
+            (root / "requirements.txt").write_text("torch\n")
+            (root / LOCKS_DIRNAME).mkdir()
+            lock = root / LOCKS_DIRNAME / "pypi-cuda-x86_64.txt"
+            lock.write_text("# GENERATED\n# choice pypi-cuda, x86_64, uv 0, Python 3.14, 2026-10-10\n")
+            calls = []
+            patches = [
+                mock.patch("install_worker_requirements.query_nvidia_gpus", return_value=[("RTX 2060", (7, 5))]),
+                mock.patch("install_worker_requirements.machine_name", return_value="x86_64"),
+                mock.patch("install_worker_requirements.venv_python_version", return_value="3.14"),
+                mock.patch("install_worker_requirements.run_pip", lambda *args: calls.append(args)),
+            ]
+            for patch in patches:
+                patch.start()
+            try:
+                env = {name: "" for name in ("AI_WORKER_TORCH_INDEX_URL", "AI_WORKER_ONNXRUNTIME_PACKAGE", "AI_WORKER_ONNXRUNTIME_INDEX_URL")}
+                with mock.patch.dict("os.environ", env):
+                    self.assertEqual(main(["--python", "py", "--requirements", str(root / "requirements.txt")]), 0)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][2][-1], str(lock))
+                # Another Python than the list's stops the install.
+                with mock.patch("install_worker_requirements.venv_python_version", return_value="3.13"):
+                    with self.assertRaises(SystemExit):
+                        main(["--python", "py", "--requirements", str(root / "requirements.txt")])
+                self.assertEqual(len(calls), 1)
+            finally:
+                for patch in patches:
+                    patch.stop()
 
 
 if __name__ == "__main__":

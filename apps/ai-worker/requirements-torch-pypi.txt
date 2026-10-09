@@ -1,3 +1,4 @@
+# scripts/hashed-locks.sh の入力 (SC-72): ここから locks/ のハッシュ付きの一覧を作る。インストーラが読むのは一覧だけ。
 # torch 系と onnxruntime の固定 -- PyPI 既定インデックス (sm_75 以上の NVIDIA GPU、または GPU なし)。
 # install_worker_requirements.py が選んだインデックスに対応するこのファイルを、requirements.txt の
 # 同名行の代わりに使う。onnxruntime は GPU 検出結果に応じて onnxruntime-gpu / -openvino に名前だけ置換される。

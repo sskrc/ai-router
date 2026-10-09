@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Install ai-worker requirements while choosing a torch wheel that fits the GPU.
+"""Install the ai-worker requirements from the hashed list that fits the GPU.
 
-The ai-worker requirements file intentionally keeps ``torch`` generic so the
-installer can decide which wheel index to use at install time.
+Which torch wheel and which onnxruntime build fit the machine is decided here
+(NVIDIA and its compute capability, an Intel accelerator, or neither); the
+versions and the hashes of every package, the dependencies included, come
+from ``locks/<choice>-<machine>.txt`` next to requirements.txt, which
+``scripts/hashed-locks.sh`` writes. pip installs one list, with
+``--require-hashes --only-binary :all: --no-deps``: whatever an index (or
+the way to it) hands over must be the file the list names, and no source
+distribution runs code at install time, but the few in ``SDIST_PACKAGES``
+(pure Python, published only as source), which are hashed too and build with
+the venv's own setuptools from its hashed bootstrap list
+(security-review-2026-10-07.md SC-72, hashed-installs-2026-10-10.md).
 
-Version pinning (docs/problem/remaining.md 32) lives in sibling files, all
-optional -- when absent the install is unpinned exactly as before:
-
-* ``requirements.lock``: ``pip freeze`` of a working venv minus the
-  index-specific packages; passed to pip as a constraints file (``-c``) so the
-  direct dependencies from requirements.txt resolve to those exact versions
-  while new packages that are not in the lock still resolve freely.
-  Regenerate with ``scripts/ai-worker-freeze-lock.sh``.
-* ``requirements-torch-{pypi,cpu,cu126}.txt``: pins for torch / torchvision /
-  onnxruntime per wheel index (the version sets differ between indexes, e.g.
-  the CUDA 12 onnxruntime feed lags PyPI). The file matching the chosen torch
-  index replaces the unpinned lines from requirements.txt.
+A choice with no list (onnxruntime-openvino, which has no wheel for the venv's
+Python, or an index URL of one's own) stops the install rather than taking
+packages unchecked.
 """
 
 from __future__ import annotations
@@ -23,84 +23,41 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import platform
 import re
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
-TORCH_FAMILY_NAMES = {"torch", "torchvision", "torchaudio"}
 ONNXRUNTIME_NAMES = {"onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino"}
 DEFAULT_CU126_INDEX_URL = "https://download.pytorch.org/whl/cu126"
 DEFAULT_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
 # PyPI onnxruntime-gpu is a CUDA 13 build, and CUDA 13 dropped Pascal/Volta
 # (sm < 7.5). Machines that get the cu126 torch wheel need the CUDA 12 build
 # of onnxruntime-gpu, published on this Azure Artifacts feed (it proxies PyPI
-# for transitive dependencies).
+# for transitive dependencies). Its list also raises the NVIDIA runtime the
+# cu126 torch pins to the 12.x that build needs.
 DEFAULT_ORT_CUDA12_INDEX_URL = (
     "https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/"
     "onnxruntime-cuda-12/pypi/simple/"
 )
-# The cu126 torch wheels pin the NVIDIA runtime packages at 12.6, but the
-# CUDA 12 onnxruntime-gpu wheels are built against a newer 12.x toolkit and
-# need symbols that first shipped after 12.6 (e.g. cudaLibraryGetKernel).
-# CUDA guarantees minor-version compatibility, so raising these next to a
-# cu126 torch is safe.
-NVIDIA_RUNTIME_BUMPS = (
-    "nvidia-cuda-runtime-cu12>=12.9,<13",
-    "nvidia-cublas-cu12>=12.9,<13",
-)
-LOCK_FILENAME = "requirements.lock"
-# Per-index pin files for the torch family and onnxruntime, keyed by the torch
-# index URL that choose_torch_index_url() returns (None = default PyPI).
-TORCH_PIN_FILENAMES = {
-    None: "requirements-torch-pypi.txt",
-    DEFAULT_CPU_INDEX_URL: "requirements-torch-cpu.txt",
-    DEFAULT_CU126_INDEX_URL: "requirements-torch-cu126.txt",
+PYPI_INDEX_URL = "https://pypi.org/simple"
+LOCKS_DIRNAME = "locks"
+# Published only as source, and pure Python: allowed to build, from the hashed
+# sdist (the same list as ai_sdists in scripts/hashed-locks.sh).
+SDIST_PACKAGES = ("antlr4-python3-runtime",)
+# The indexes each choice's list was resolved against, searched in this order
+# (PyPI after them); none for PyPI alone.
+CHOICE_INDEXES = {
+    "pypi-cuda": (),
+    "pypi-cpu": (),
+    "cpu": (DEFAULT_CPU_INDEX_URL,),
+    "cu126": (DEFAULT_CU126_INDEX_URL, DEFAULT_ORT_CUDA12_INDEX_URL),
 }
 
 
 def log(message: str) -> None:
     print(f"[ai-worker requirements] {message}", flush=True)
-
-
-def normalize_requirement_name(line: str) -> str | None:
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        return None
-    if stripped.startswith(("-", ".", "/")):
-        return None
-
-    candidate = stripped.split(";", 1)[0].strip()
-    if " @ " in candidate:
-        candidate = candidate.split(" @ ", 1)[0].strip()
-    if "://" in candidate:
-        return None
-    candidate = candidate.split("[", 1)[0]
-    match = re.match(r"^([A-Za-z0-9_.-]+)", candidate)
-    if not match:
-        return None
-    return match.group(1).lower()
-
-
-def split_requirement_lines(
-    lines: Iterable[str],
-) -> tuple[list[str], list[str], list[str]]:
-    torch_lines: list[str] = []
-    onnxruntime_lines: list[str] = []
-    other_lines: list[str] = []
-
-    for line in lines:
-        name = normalize_requirement_name(line)
-        if name in TORCH_FAMILY_NAMES:
-            torch_lines.append(line)
-        elif name in ONNXRUNTIME_NAMES:
-            onnxruntime_lines.append(line)
-        else:
-            other_lines.append(line)
-
-    return torch_lines, onnxruntime_lines, other_lines
 
 
 def parse_compute_capability(raw_value: str) -> tuple[int, int] | None:
@@ -201,9 +158,12 @@ def choose_onnxruntime_package(
             f"detected NVIDIA GPU(s): {gpu_summary}; installing onnxruntime-gpu",
         )
     if intel_accelerator_available():
+        # onnxruntime-openvino has no wheel for the venv's Python (3.14), so
+        # it has no hashed list (scripts/hashed-locks.sh).
         return (
-            "onnxruntime-openvino",
-            "detected Intel accelerator; installing onnxruntime-openvino",
+            "onnxruntime",
+            "detected Intel accelerator, but onnxruntime-openvino has no wheel for this Python; "
+            "installing CPU onnxruntime",
         )
     return "onnxruntime", "no supported accelerator detected; installing CPU onnxruntime"
 
@@ -294,72 +254,6 @@ def choose_onnxruntime_index_url(
     return None, "using PyPI onnxruntime wheels"
 
 
-def onnxruntime_install_lines(
-    onnxruntime_lines: Sequence[str],
-    package: str,
-) -> list[str]:
-    if not onnxruntime_lines:
-        return []
-    if package == "onnxruntime":
-        return list(onnxruntime_lines)
-    # Swap the distribution while keeping any version pin from the
-    # requirements line (e.g. "onnxruntime==1.20" -> "onnxruntime-gpu==1.20").
-    swapped: list[str] = []
-    for line in onnxruntime_lines:
-        name = normalize_requirement_name(line) or "onnxruntime"
-        swapped.append(line.strip().replace(name, package, 1))
-    return swapped
-
-
-def torch_pins_path_for_index(requirements_path: Path, index_url: str | None) -> Path | None:
-    """Return the per-index torch pin file next to requirements.txt, if present.
-
-    A custom index URL has no pin file (the version set there is unknown), so
-    torch stays unpinned for it.
-    """
-    name = TORCH_PIN_FILENAMES.get(index_url)
-    if name is None:
-        return None
-    candidate = requirements_path.parent / name
-    return candidate if candidate.is_file() else None
-
-
-def pinned_torch_lines(
-    pins_path: Path,
-    torch_lines: Sequence[str],
-    onnxruntime_lines: Sequence[str],
-) -> tuple[list[str], list[str]]:
-    """Swap the unpinned torch / onnxruntime lines for the pinned ones in pins_path.
-
-    Only packages that requirements.txt actually lists are taken from the pin
-    file (dropping torchvision from requirements.txt is still honored), and a
-    listed package missing from the pin file keeps its requirements.txt line.
-    """
-    pinned: dict[str, str] = {}
-    for line in pins_path.read_text(encoding="utf-8").splitlines():
-        name = normalize_requirement_name(line)
-        if name is not None:
-            pinned[name] = line.strip()
-
-    def swap(lines: Sequence[str]) -> list[str]:
-        return [pinned.get(normalize_requirement_name(line) or "", line) for line in lines]
-
-    return swap(torch_lines), swap(onnxruntime_lines)
-
-
-def resolve_optional_file(value: str, default: Path, label: str) -> Path | None:
-    """Turn an ``auto`` / ``none`` / path CLI value into an existing Path or None."""
-    token = value.strip()
-    if token.lower() == "none":
-        return None
-    if token.lower() == "auto":
-        return default if default.is_file() else None
-    path = Path(token)
-    if not path.is_file():
-        raise SystemExit(f"{label} file not found: {path}")
-    return path
-
-
 def run_pip(python_bin: str, command: str, args: Sequence[str]) -> None:
     """Run a pip subcommand, retrying once with the HTTP cache disabled.
 
@@ -379,153 +273,98 @@ def run_pip(python_bin: str, command: str, args: Sequence[str]) -> None:
         raise SystemExit(f"pip {command} failed (exit status {retry.returncode})")
 
 
-def install_requirements(
-    python_bin: str,
-    requirements_path: Path,
+def choose_lock(
     index_url: str | None,
     onnxruntime_package: str,
-    onnxruntime_index_url: str | None = None,
-    lock_path: Path | None = None,
-    torch_pins_path: Path | None = None,
-) -> None:
-    all_lines = requirements_path.read_text(encoding="utf-8").splitlines()
-    torch_lines, onnxruntime_lines, other_lines = split_requirement_lines(all_lines)
+    onnxruntime_index_url: str | None,
+) -> str:
+    """The hashed list for a torch index and an onnxruntime build and index."""
+    if onnxruntime_package == "onnxruntime-gpu":
+        if index_url is None and onnxruntime_index_url is None:
+            return "pypi-cuda"
+        if index_url == DEFAULT_CU126_INDEX_URL and onnxruntime_index_url == DEFAULT_ORT_CUDA12_INDEX_URL:
+            return "cu126"
+    if onnxruntime_package == "onnxruntime" and onnxruntime_index_url is None:
+        if index_url is None:
+            return "pypi-cpu"
+        if index_url == DEFAULT_CPU_INDEX_URL:
+            return "cpu"
+    raise SystemExit(
+        f"no hashed list for torch from {index_url or 'PyPI'} with {onnxruntime_package} "
+        f"from {onnxruntime_index_url or 'PyPI'}: the lists are pypi-cuda, cu126, pypi-cpu and cpu "
+        "(scripts/hashed-locks.sh). onnxruntime-openvino has no wheel for the venv's Python."
+    )
 
-    if torch_pins_path is not None:
-        torch_lines, onnxruntime_lines = pinned_torch_lines(
-            torch_pins_path, torch_lines, onnxruntime_lines
-        )
-        log(f"Pinning torch family / onnxruntime from {torch_pins_path.name}")
-    else:
-        log("No per-index torch pin file; torch family / onnxruntime stay unpinned")
 
-    if torch_lines:
-        log(f"Installing torch family requirements: {', '.join(torch_lines)}")
-        torch_args: list[str] = []
-        if index_url is not None:
-            torch_args.extend(["--index-url", index_url])
-        torch_args.extend(torch_lines)
-        run_pip(python_bin, "install", torch_args)
-    else:
-        log("No torch family requirements were found in the requirements file")
+def machine_name(raw: str | None = None) -> str:
+    """The machine part of a list's name."""
+    value = (raw or platform.machine()).lower()
+    if value in {"x86_64", "amd64"}:
+        return "x86_64"
+    if value in {"aarch64", "arm64"}:
+        return "aarch64"
+    raise SystemExit(f"no hashed lists for this machine: {value}")
 
-    onnxruntime_install = onnxruntime_install_lines(onnxruntime_lines, onnxruntime_package)
 
-    install_body = any(line.strip() and not line.strip().startswith("#") for line in other_lines)
-    if install_body:
-        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
-            tmp.write("\n".join(other_lines))
-            if not other_lines or other_lines[-1] != "":
-                tmp.write("\n")
-            filtered_path = Path(tmp.name)
+def lock_python_version(lock_path: Path) -> str:
+    """The Python version a list was resolved for, from its header."""
+    for line in lock_path.read_text(encoding="utf-8").splitlines()[:5]:
+        match = re.search(r"\bPython (\d+\.\d+)\b", line)
+        if match:
+            return match.group(1)
+    raise SystemExit(f"{lock_path}: no Python version in its header")
 
-        try:
-            pip_args = ["-r", str(filtered_path)]
-            if lock_path is not None:
-                # The lock only constrains: packages that requirements.txt no
-                # longer lists are not installed, new ones resolve freely.
-                pip_args.extend(["-c", str(lock_path)])
-                log(f"Installing remaining requirements from {requirements_path} "
-                    f"constrained by {lock_path.name}")
-            else:
-                log(f"Installing remaining requirements from {requirements_path} (unpinned)")
-            run_pip(python_bin, "install", pip_args)
-        finally:
-            try:
-                filtered_path.unlink()
-            except FileNotFoundError:
-                pass
-    else:
-        log("No additional requirements to install")
 
-    if onnxruntime_install:
-        # insightface declares a dependency on the CPU "onnxruntime" package,
-        # so the step above may have (re)installed it next to the variant we
-        # want. Only one onnxruntime distribution may be present — they all
-        # provide the same module and the stale one shadows the GPU build —
-        # so drop every variant and install the chosen one last.
-        log("Removing previously installed onnxruntime variants")
-        subprocess.run(
-            [
-                python_bin,
-                "-m",
-                "pip",
-                "uninstall",
-                "-y",
-                "onnxruntime",
-                "onnxruntime-gpu",
-                "onnxruntime-openvino",
-            ],
-            check=False,
-        )
-        log(f"Installing onnxruntime requirements: {', '.join(onnxruntime_install)}")
-        onnxruntime_args: list[str] = []
-        if onnxruntime_index_url is not None:
-            onnxruntime_args.extend(["--index-url", onnxruntime_index_url])
-        onnxruntime_args.extend(onnxruntime_install)
-        run_pip(python_bin, "install", onnxruntime_args)
+def venv_python_version(python_bin: str) -> str:
+    result = subprocess.run(
+        [python_bin, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
 
-    if (
-        onnxruntime_index_url == DEFAULT_ORT_CUDA12_INDEX_URL
-        and index_url == DEFAULT_CU126_INDEX_URL
-    ):
-        log(
-            "Raising NVIDIA runtime libraries for the CUDA 12 onnxruntime build: "
-            + ", ".join(NVIDIA_RUNTIME_BUMPS)
-        )
-        run_pip(python_bin, "install", ["--upgrade", *NVIDIA_RUNTIME_BUMPS])
+
+def locked_install_args(lock_path: Path, indexes: Sequence[str]) -> list[str]:
+    """pip's arguments for one hashed list: wheels only but SDIST_PACKAGES,
+    built with the venv's own setuptools, no dependency of its own choosing
+    (the list has them all), and the list's indexes in its order."""
+    args = ["--require-hashes", "--only-binary", ":all:"]
+    for name in SDIST_PACKAGES:
+        args.extend(["--no-binary", name])
+    args.extend(["--no-build-isolation", "--no-deps"])
+    if indexes:
+        args.extend(["--index-url", indexes[0]])
+        for index in [*indexes[1:], PYPI_INDEX_URL]:
+            args.extend(["--extra-index-url", index])
+    args.extend(["-r", str(lock_path)])
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Install ai-worker requirements with a torch wheel chosen for the GPU."
+        description="Install the ai-worker requirements from the hashed list that fits the GPU."
     )
     parser.add_argument("--python", required=True, help="Python interpreter to run pip through")
     parser.add_argument(
         "--requirements",
         required=True,
-        help="Path to the ai-worker requirements.txt file",
-    )
-    parser.add_argument(
-        "--lock",
-        default="auto",
-        help=(
-            "Constraints file for the non-torch requirements. auto (default) uses "
-            f"{LOCK_FILENAME} next to the requirements file when present, none disables pinning."
-        ),
-    )
-    parser.add_argument(
-        "--torch-pins",
-        default="auto",
-        help=(
-            "Pin file for torch / torchvision / onnxruntime. auto (default) picks "
-            "requirements-torch-{pypi,cpu,cu126}.txt for the chosen torch index when present, "
-            "none keeps them unpinned, or give a path."
-        ),
+        help=f"Path to the ai-worker requirements.txt; the lists are in {LOCKS_DIRNAME}/ beside it",
     )
     parser.add_argument(
         "--torch-index-url",
         default=os.getenv("AI_WORKER_TORCH_INDEX_URL", "auto"),
-        help=(
-            "Optional override for the torch index. Use auto/default/none/pypi, "
-            "cpu, cu126, or a full URL."
-        ),
+        help="Optional override for the torch index: auto/default/none/pypi, cpu or cu126.",
     )
     parser.add_argument(
         "--onnxruntime-package",
         default=os.getenv("AI_WORKER_ONNXRUNTIME_PACKAGE", "auto"),
-        help=(
-            "Optional override for the onnxruntime distribution. Use "
-            "auto/cpu/cuda/gpu/openvino or an explicit package name."
-        ),
+        help="Optional override for the onnxruntime distribution: auto/cpu/cuda/gpu.",
     )
     parser.add_argument(
         "--onnxruntime-index-url",
         default=os.getenv("AI_WORKER_ONNXRUNTIME_INDEX_URL", "auto"),
-        help=(
-            "Optional override for the onnxruntime wheel index. Use "
-            "auto/default/none/pypi, cuda12, or a full URL."
-        ),
+        help="Optional override for the onnxruntime wheel index: auto/default/none/pypi or cuda12.",
     )
     args = parser.parse_args(argv)
 
@@ -544,22 +383,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.onnxruntime_index_url, onnxruntime_package, index_url
     )
     log(onnxruntime_index_reason)
-    lock_path = resolve_optional_file(
-        args.lock, requirements_path.parent / LOCK_FILENAME, "lock"
-    )
-    if args.torch_pins.strip().lower() == "auto":
-        torch_pins_path = torch_pins_path_for_index(requirements_path, index_url)
-    else:
-        torch_pins_path = resolve_optional_file(args.torch_pins, Path(), "torch pin")
-    install_requirements(
-        args.python,
-        requirements_path,
-        index_url,
-        onnxruntime_package,
-        onnxruntime_index_url,
-        lock_path=lock_path,
-        torch_pins_path=torch_pins_path,
-    )
+
+    choice = choose_lock(index_url, onnxruntime_package, onnxruntime_index_url)
+    lock_path = requirements_path.parent / LOCKS_DIRNAME / f"{choice}-{machine_name()}.txt"
+    if not lock_path.is_file():
+        raise SystemExit(f"no hashed list for this machine: {lock_path}")
+    want, have = lock_python_version(lock_path), venv_python_version(args.python)
+    if want != have:
+        raise SystemExit(
+            f"{lock_path.name} was resolved for Python {want}, the venv's is {have} "
+            "(scripts/hashed-locks.sh writes the lists)"
+        )
+    log(f"Installing {lock_path.name} (hashes required, wheels only)")
+    run_pip(args.python, "install", locked_install_args(lock_path, CHOICE_INDEXES[choice]))
     return 0
 
 
