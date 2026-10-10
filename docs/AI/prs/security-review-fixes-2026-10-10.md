@@ -347,6 +347,84 @@ dev のサービス・ユニットは何も変えていない。次にセット�
 - **SD-64**: stdio の MCP サーバーを足し、呼び出した後に `pgrep -u rag-mcp` が空であること。同時に 2 つ呼んでも、片方が殺されないこと。
 - **SD-62**: セットアップが `systemd 259` (26.04) で通ること。`LXD_IMAGE` を古い版にした構成では、止まること。
 
+## 段 6: ループバックの口と送信元 (2026-10-10)
+
+SD-92・SD-91・SD-17・SD-47・SD-90・SD-89 の 6 件を直した。どれも `async-setup.sh` の構築で、コンテナの nftables と Caddy の設定である。
+鍵なしでループバックに待つ口は、コンテナの中の非特権の利用者なら誰でも叩ける。それを、受け手のサービスごとに「繋げる利用者」を決めて、カーネルで落とすようにした。
+送り手の uid は送るときに分かり、受け手のソケットの cgroup は届くときに分かる。そこで、出る側 (output) で「繋げない uid の最初のパケット」に印を付け、入る側 (input) で「サービスの cgroup のソケット宛ての、印の付いたもの」を RST で返す。Ollama の runner や whisper-server のようにポートが起動のたびに変わる口も、cgroup で全部覆える。
+
+まず、決めること 4 の事前確認として、LXD のコンテナ (rag-system-dev、核 6.8・nftables 1.1.6) で `socket cgroupv2` が使えることを確かめた。使えたので、推奨案 (共通部品 4) のまま進めた。代案 (/proc の hidepid) には切り替えていない。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-92 | 3c102030 | guard の表を `add table`・`delete table`・定義の 3 文で作る (`destroy table` は nftables 1.0.8・核 6.3 から)。読み込んだ後に `nft list table` で規則を確かめ、無ければ `die` でセットアップを止める。ollama.service の drop-in に `Requires=`・`After=` を足し、guard が無ければ起動しない。install_ollama でも Ollama を起こす前に guard を入れる (初回の窓を塞ぐ) | `async-setup.sh` |
+| SD-91 | a2394cb5 | Ollama の表 (`rag_guard_ollama`) を足し、ollama.service の cgroup のソケット宛てを全ポートで、root・rag-index・caddy・ollama 以外から落とす。runner (`llama-server`) の空きポートも覆う | `async-setup.sh` (`write_loopback_guard`・`guard_service_table`) |
+| SD-17 | a2394cb5 | whisper-server の表 (`rag_guard_whisper`) を足し、rag-whisper.service の cgroup 宛てを root・rag-ai 以外から落とす。Whisper サービス自身のポート (8604) は、バックエンド・索引・Caddy が呼ぶので除く | 同上、`rag-whisper.service` の `ExecStartPre` |
+| SD-47 | a2394cb5 | AI ゲートウェイのポート宛ての、rag-ai の uid からの接続を落とす (静的な表) | 同上 |
+| SD-90 | a2394cb5 | Authentik の 9000・9443 宛て (127.0.0.0/8 と ragstack_identity のサブネット) を、root (docker-proxy) と caddy 以外から落とす | 同上 (`identity_network_subnet`) |
+| SD-89 | a2394cb5 | Caddy に LXD の proxy 用の専用のポートを足し (18401 アプリ・18402 Authentik・18403 ゲートウェイ)、PROXY ヘッダを読むのはその口だけにした。公開のポートは読まない (ヘッダを付けた要求は 400)。専用のポートへ繋げるのは root だけ (静的な表)。proxy のデバイスは、Caddyfile が新しいときだけ専用の口へ繋ぐ | `async-setup.sh` (`caddy_global_options`・`caddy_proxy_ports`・`configure_lxd_proxies`)、`docs/setup.md` |
+
+### 仕組みの要点
+
+- **表は 4 つ**。`rag_loopback_guard` (静的: Ollama の API ポート・ゲートウェイ・Authentik・Caddy の専用の口。uid だけで決まる)、サービスごとの `rag_guard_ollama`・`rag_guard_whisper` (cgroup で受け手を見る)。ユニット `rag-ollama-guard` は `rag-loopback-guard` になった (古いほうは止めて消す)。
+- **cgroup は再起動のたびに作り直され、id が変わる** (dev で確かめた。再起動後に更新しないと全部通る)。表は cgroup を id で持つので、サービスの `ExecStartPre=+nft -f` で起動の前に読み直す。`ExecStartPre` の時点で cgroup は既にあり、パスが引ける。セットアップも、動いているサービスの表をその場で読み直す。
+- **level は cgroup の深さ**。コンテナの dev では、コンテナの cgroup の根から数えた深さで当たった。核や配置で数え方が違っても外さないように、深さから 3 つ上までの 4 本を書く (当たるのは本物の 1 本だけ)。
+- **印は `meta mark` の 1 ビット** (Ollama 0x10000000・whisper 0x20000000)。SYN (`tcp flags & (syn|ack) == syn`) だけに付け、入る側でも SYN だけ調べるので、費用は接続の数で済む。ソケットの `SO_MARK` は CAP_NET_ADMIN が要るので、利用者は付け外しできない。
+- **LXD の proxy は PROXY ヘッダを UNIX ソケットへ送れない** (「The PROXY header can only be sent to tcp servers in non-nat mode」でデバイスが断られる)。そこで方針の表の「UNIX ソケットか専用のポート」のうち、専用のポートにした。proxy の接続はコンテナの中で uid 0 (dev で `meta skuid` の数え上げで確かめた) なので、「root だけ」の規則で通る。
+
+### 方針の表と違うところ
+
+- **SD-17: コマンドラインから経路を外す案は採っていない**。whisper-server (上流) は鍵も UNIX ソケットも持たず、経路を環境から読む口も無い。`/proc` の `hidepid` は、コンテナの `/proc` 全体の見え方を変え (`ps` や systemd の挙動に響く)、経路を知られても繋げなければ効かないので、表のとおり「接続できる利用者を絞る」だけにした。経路が /proc に見えることは残る (繋げるのは root と rag-ai だけ)。
+- **SD-89: 専用の口は UNIX ソケットでなく TCP**。上の「仕組みの要点」の理由。番号は設定の表に足さず、固定 (18401〜18403) にした。公開のポートに同じ番号を指定するとセットアップが止まる。ホスト側とコンテナ側のスクリプトに同じ定数が 2 つあり、テストで一致を確かめる。
+- **SD-91: 規則の足し方**。方針は「ollama.service の cgroup 宛ての全ポート」。API のポートの静的な規則も残した (cgroup の表が読めない・Ollama が別のユニットで動くときの保険)。
+- **表を作る処理を、Caddy を書く前に入れた** (`write_loopback_guard_early`)。専用の口は、guard が入るまで誰にでも開くので、Caddy を起こす前に入れる必要がある。caddy.service にも `Requires=` を付けた。
+- **dev の rag-ollama-guard を止めると、Ollama も止まった** (SD-92 で足した `Requires=` が止まるのを伝えた)。旧ユニットの片付けでは、先に Ollama の drop-in を消してから止める。
+
+### テスト
+
+- `app_config.rs` に 3 件を足し、1 件を直した: `the_loopback_guard_loads_on_old_kernels_and_is_checked_after` (`destroy` が無い・3 文・読み込み後の確認と `die`・Requires・install_ollama と Caddy の前に入る)、`the_loopback_guard_covers_every_port_of_the_services_it_guards` (cgroup の規則・各サービスの許す uid・whisper の除外ポート・ゲートウェイと Authentik と専用の口)、`the_proxy_devices_connect_to_caddy_ports_that_only_root_reaches` (番号の一致・サイトが公開と専用の 2 つのアドレスを持つ・`servers :ポート` だけにラッパー・デバイスの接続先)。
+- dev の実機で確かめた (下の表)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1174 件通過。全件の実行で `api::editor_collab::tests::only_what_an_update_changed_is_sent_on` と `common::convert_broker::tests::a_run_gets_its_files_and_gives_back_its_output` が落ちたが、単独の再実行では通った。負荷で揺れる既知のテスト)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。
+
+dev での接続の確かめ (規則を手で入れ、利用者ごとに繋いだ。OPEN = 繋がる、REFUSED = 落ちる)。
+
+| 利用者 | Ollama 11434 | Authentik 9000・9443・172.20.0.3:9000 | ゲートウェイ 28090 | Caddy の専用の口 18401 |
+| --- | --- | --- | --- | --- |
+| root | OPEN | OPEN | OPEN | OPEN |
+| rag-index | OPEN | REFUSED | OPEN | REFUSED |
+| rag-ai | REFUSED | REFUSED | REFUSED | REFUSED |
+| caddy | OPEN | OPEN | OPEN | REFUSED |
+| ollama | OPEN | REFUSED | OPEN | REFUSED |
+| nobody | REFUSED | REFUSED | OPEN | REFUSED |
+
+- **Ollama の runner**: llava:7b を読み込むと `llama-server` が 127.0.0.1:37569 で待った。root・ollama・rag-index・caddy は OPEN、rag-ai と nobody は REFUSED。同じコンテナの埋め込みサーバー (rag-llama-embedding、6900) は別の cgroup なので、誰からでも今までどおり OPEN (巻き込まない)。
+- **whisper-server**: `/api/ai/load` で起こすとポート 35965 で待った。root・rag-ai は OPEN、rag-index と nobody は REFUSED。Whisper サービスの 8604 は、全員 OPEN のまま。
+- **正規の経路**: Ollama の推論 (root から /api/generate)、Authentik (dev の Caddy 経由で 29000 が 302)、バックエンドのヘルスは動いた。
+- **再起動**: ollama.service を再起動して、`ExecStartPre` の読み直しで表が入る (API が応える)。表を読み直さずに再起動すると、新しい cgroup は守られず全部通ることも、一時のユニットで確かめた。
+- **SD-89**: Caddy 2.10 を dev に一時で起こし、公開ポートに PROXY ヘッダ付きで繋ぐと 400。専用の口では root のヘッダが採られ (`remote=1.2.3.4`)、非 root は REFUSED。LXD の proxy のデバイス (proxy_protocol=true、接続先は専用の口) を一時で足すと、ホストからの要求が通り送信元が正しく渡った。
+- dev に作った物 (一時のユニット・一時の Caddy・一時のデバイス・一時の利用者 rag-ai・一時のファイル) は全部消した。dev に残した物は、セットアップが作るのと同じ中身のガード (`rag-loopback-guard.service`・`/etc/rag-system/loopback-guard/{static,ollama}.nft`・ollama.service の drop-in `guard.conf`・caddy.service の drop-in `loopback-guard.conf`) で、旧 `rag-ollama-guard` は消えた。dev の rag-whisper のユニットは古いまま (ExecStartPre が無いので、whisper の表は入っていない。dev は whisper が root で動く)。
+
+### 気づいた別の問題
+
+- **Caddy の専用の口は、外から見ると公開と同じ中身** (Caddy は全アドレスで待つ)。外の相手は 127.0.0.1 ではないので PROXY ヘッダは無視される (400) が、アプリの口が 1 つずつ増える。LXD のブリッジから届く相手は、前から公開のポートに届いていたので、新しい露出ではない。
+- **コンテナのファイアウォールの外の相手が使う口 (Authentik の 9000 など) は、コンテナ内の別のコンテナ (Docker のブリッジ) からは何も絞っていない**。この段は「同じ netns のローカルの利用者」だけを絞る。
+- **SD-17 の経路は /proc/<pid>/cmdline から読める** まま (上)。
+- **古い Caddy (2.6) のコンテナ (dev) は、`rag-loopback-guard` に Caddy を結んだ drop-in を入れても動く**が、専用の口は無い (Caddyfile が新しくなるまで)。dev は Caddy 2.6.2 のままで、`proxy_protocol` が無い。
+- **上げるときの窓**: 既存のコンテナで新しい Caddyfile が入ってから、セットアップの終わりの 2 回目の `configure_lxd_proxies` までの間は、proxy のデバイスが旧来の公開ポートに PROXY ヘッダを送り、400 になる (PA-164 のときの逆向きの窓)。新規のコンテナには無い。
+
+### 次のセットアップで確かめること
+
+dev のコンテナはセットアップで作り直される。次に流したとき (または本番へ上げるとき) に確かめること。
+
+- **SD-92**: `systemctl status rag-loopback-guard` が active で、`nft list ruleset` に `rag_loopback_guard`・`rag_guard_ollama` (Ollama が動いているとき)・`rag_guard_whisper` があること。`systemctl cat ollama` に `Requires=rag-loopback-guard.service` と `ExecStartPre=+/usr/sbin/nft -f ...ollama.nft` があること。核が古いホスト (6.3 未満) で、セットアップが `destroy` の失敗でなく先へ進むこと (ここでは 6.8 でしか試していない)。
+- **SD-91**: Ollama でモデルを読み込んだ状態で、runner のポート (`ss -ltnp | grep llama-server`) へ、rag-ai の uid (`setpriv --reuid=$(id -u rag-ai)`) からの接続が落ちること。root・rag-index からは繋がること。キャプションと RAG のインデックスが今までどおり動くこと。
+- **SD-17**: 文字起こしを 1 件通し (索引のフロー・チャットの音声)、whisper-server のポートへ rag-index・nobody からは繋がらず、rag-ai からは繋がること。AI ノード (RAG_NODE_ROLE=ai) のゲートウェイ越しの `/whisper/` も通ること。
+- **SD-47**: AI ノードで、rag-ai の uid から `curl http://127.0.0.1:<AI_GATEWAY_PORT>/healthz` が落ち、ホスト側 (別のノード) からは通ること。
+- **SD-90**: `docker ps` の authentik-server のアドレスへ、nobody の uid から 9000 が落ちること。ログインは今までどおり通ること。
+- **SD-89**: `curl --haproxy-protocol` (または `printf 'PROXY TCP4 ...'` を nc で) を、コンテナの中の公開ポート (127.0.0.1:APP_SERVICE_PORT) へ送ると 400 になること。ホストから公開のアドレス (LXD の proxy 経由) へのアクセスで、バックエンドの記録 (WebDAV や共有のパスワードの試行の送信元) が本物の送信元になること。`lxc config device show` で rag_app・rag_auth (と rag_ai) の `connect` が 18401・18402・18403 で、`proxy_protocol: "true"` であること。Caddy が 2.7 以降で `servers :18401` などの行を Caddyfile に持つこと。
+- **ホストの核が `socket cgroupv2` を知らない (5.13 未満)**: セットアップが `socket cgroupv2 ... に対応していない` と止まること。
+- コンテナの cgroup の深さが dev と違う環境 (入れ子の LXD など) で、runner と whisper-server の規則が効くこと (上の「level」)。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
