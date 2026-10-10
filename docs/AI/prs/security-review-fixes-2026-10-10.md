@@ -4,6 +4,61 @@
 方針と進捗は [security-review-fixes-2026-10-10.md](../plan/open/security-review-fixes-2026-10-10.md)。
 段ごとに節を足す。
 
+## 段 1: アーカイブと ZIP の重い経路 (2026-10-10)
+
+SD-6・SD-1・SD-3・SD-8・SD-4・SD-2 を直した。high 4 件 (SD-1・SD-2・SD-3・SD-4) を含む。
+どれも共有リンクの受け手 (書き込みの共有ならアカウントなし) の要求 1 本か、細工した 1 ファイルで、root のバックエンド (Web・WebDAV・FUSE が 1 プロセス) をメモリか blocking の thread で止められる口だった。
+前回の SC-2 の重い読みの門は「同時に何本か」だけを数えていたので、門を作り直し (SD-6)、門の外にあった口 (一覧・ZIP の流し出し・ROM の判定・rich-metadata の抽出) を入れ、開く前の検査を zip (SD-4) と 7z (SD-2) に足した。
+決めること 1 (SD-2) は推奨の案のとおり、開く前の検査と、取り出すときの検査の両方を入れた。代案 (別 uid の子プロセスに出す) は取っていない。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-6 | 77d610f4、c6594fdc | 札を接続元 (IPv6 は /64) と、公開共有を通る要求は共有ごとにも数える (`FS_HEAVY_READ_PER_SOURCE` 既定 2、共有は 1 つ多く、ただし枠の全部は取らせない)。要求の主はタスクローカルで渡し、`resolve_client_address` の層と公開共有のルートの層 (`share_requester_scope`) が入れる。本体を流す thread 用の `Outlet`: 相手が `FS_STREAM_STALL_SECS` (既定 120 秒) 何も受け取らなければ送信を打ち切って札を返し、本体は途中で切れた形 (エラー) で終わる。取り消しの旗 `Cancel` も足した。アーカイブの取り出しの sink を `Outlet` に替え、solid の rar は読み飛ばしの総量 (前の項目の宣言の大きさの合計) に 256 MiB の上限を掛け、読み飛ばしの間も相手が去れば止める。c6594fdc は、持ち分を超えた要求を待たせる直し (下) | `common/heavy_read.rs`、`api/files.rs`、`api/shares.rs`、`api/util.rs`、`async-setup.sh`、`docs/settings-reference.toml` |
+| SD-1 | e26a6b65 | 一覧も重い読みの門 (取り出しと同じ枠) を通し、札は spawn_blocking の閉包に移して thread が終わるまで持つ。`CappedReader` と `ArchiveListing` に `Cancel` を持たせ、ハンドラの future が捨てられたら (接続を切ったら) 次の read・次の項目で止まる。`ARCHIVE_LIST_SLOTS` (別の 2 枠) は無くした | `api/files.rs` |
+| SD-3 | 7e9886d8 | ZIP の流し出し用の列 (`FS_ZIP_STREAM_SLOTS` 既定 16、接続元は 1/4・共有は 1/2 まで) の札を、バッチのダウンロードと公開共有の 3 つの入口 (`build_zip_download_response` に集まる) で取り、thread の閉包に移す。`ChannelWriter` の `blocking_send` を `Outlet` の期限付きの送信に替えた。heavy_read の外で `blocking_send` を呼ばないことをソース走査のテストで保つ | `api/files.rs`、`api/shares.rs` |
+| SD-8 | 80253cf9 | ROM の判定と rich-metadata の再抽出を重い読みの門の札の内側で動かす (札は走査する thread の閉包に移す)。抽出が空だったファイルは、大きさと更新時刻を持つ印の行 (`{"extraction_empty": {"size", "mtime_ms"}}`) を保存し、次の GET はファイルを開かずに 204 を返す。ファイルが変われば抽出し直す。ほかのキーが並んだ行は印として扱わず、クライアントには印のキーを見せない。探る物が何も無い種類 (.txt など) は札も取らず何も保存しない | `api/files.rs`、`api/media_meta.rs`、`common/metadata_extractor.rs` |
+| SD-4 | 1f3416d8 | `zip_open::open` が、開く前に中央ディレクトリを zip と同じ位置から歩いて、header・名前・extra・comment の合計が 32 MiB (`MAX_DIRECTORY_BYTES`) を超えるものを断る。宣言の大きさも同じ上限で先に断る。ZIP64 の end record と、先頭に付いた stub のずれにも合わせた | `common/zip_open.rs` |
+| SD-2 | 5b3a310b | `common/sevenz_open.rs` を新設し、7z は必ずここで開く。クレートに渡す前に start header と最初の encoded header を自前で解析し、次の header の大きさと encoded header の展開量 (32 MiB)、各 coder のメモリ (LZMA・LZMA2 の辞書、PPMd のモデル。64 MiB) を断る。取り出しは、その項目の block の coder を復号の前に見直し、その block だけを 1 thread で復号する。start header が 0 の (書き終わらなかった) アーカイブは開かない | `common/sevenz_open.rs` (新規)、`common/sevenz_fixtures/` (新規)、`api/files.rs` |
+
+### 方針の表と違うところ
+
+- **SD-3: ZIP の流し出しは、重い読みの 4 枠と別の列にした**。方針は「門に入れる」だった。ZIP は大きなフォルダなら何時間も続くので、4 枠を分け合うと、数本の長いダウンロードでアーカイブのプレビュー・SQLite のプレビューが全員 503 になる。thread の本数を縛るという目的は列を分けても同じで、接続元・共有ごとの上限も同じ仕組みで掛かる。
+- **SD-6: 持ち分を超えた要求は、断らずに待たせる** (c6594fdc)。最初は即座に 503 にしたが、写真の共有のページのように同じ接続元から 3 本以上を同時に出す画面が、前は待って通っていたのに失敗する。自分の前の要求が終わるまで、枠は 1 つも持たずに待ち、10 秒で打ち切る。ほかの接続元は待たされない。
+- **SD-6: 札を渡すのに、引数ではなくタスクローカルを使った**。公開共有のルートは、所有者の headers を作って認証済みのハンドラを呼ぶので、接続元と共有のトークンはそこで消える。ハンドラの引数を全部変えるより、要求の入口の 2 つの層 (接続元を決める層と、公開共有のルートの層) が主を入れるほうが、呼び手が増えても漏れない。
+- **SD-4: 方針の「EOCD の directory size に上限」だけでは足りなかった**。zip 8.6.0 は end record の中央ディレクトリの大きさを見ない (offset 以降の最初の項目の header を探し、宣言の件数だけ順に読む) ので、大きさを 0 と宣言すれば避けられる。そのため、宣言の大きさの上限に加えて、zip と同じ位置から項目を歩いて実際の合計を見る。歩くのは header と seek だけで、メモリは使わない。
+- **SD-2: 7z は `ArchiveReader` でなく `Archive::read` と `BlockDecoder` で開く**。`ArchiveReader::for_each_entries` は全部の block の復号器を作り、スレッド数を `available_parallelism` にする (LZMA2 は多 thread の復号器になる) うえ、読まなかった項目を読み捨てないので、solid の block の 2 つ目以降の項目は CRC で失敗した (実物の 7z で確かめた)。目当ての項目の block だけを 1 thread で復号し、前の項目は復号して捨てる (上限 256 MiB。rar の読み飛ばしと同じ定数)。これで「開いた後も、取り出す項目の folder の辞書を見る」は、その block だけで足りる。
+- **SD-2: LZMA の辞書は、デコーダが出すデータの大きさまでしか数えない**。lzma-rust2 は辞書を `min(宣言, 展開量)` で確保する。7-Zip は小さなデータに大きな辞書を宣言した archive も作るので、宣言だけで断ると正しい archive を断る。LZMA2 はデコーダが宣言どおりに確保するので、宣言をそのまま数える。上限は 64 MiB (7-Zip の最高圧縮の辞書の大きさ)。これを超える辞書の archive は、プレビューできない。
+- **SD-8: 「抽出済み・空」の印は、スキーマを変えず、既存の JSON の行に置いた**。印の行は `extraction_empty` だけのオブジェクトで、保存した時の大きさ・更新時刻と合うあいだだけ有効にした (行を消す処理が無いので、ファイルが変わったときに古い印が残らないように)。後から文字起こしなどが同じ行に書かれたときは、印のキーが並ぶだけの行になるので、印としては扱わない。
+
+### テスト
+
+- SD-6: `common/heavy_read.rs` の 14 件。1 つの接続元が枠の全部を取れず、待たされるあいだ枠を持たないので別の接続元はすぐ入れること、持ち分を超えた待ちは 10 秒で断られること、IPv6 は /64 で 1 つの要求者になること、公開共有のルートの層が共有を要求者に足すこと、読まない相手に対して送信が期限で終わり本体がエラーで終わること、遅くても読み続ける相手は切れないこと。`api/files.rs` の `archive_extract_tests` に、読まない相手が thread を握り続けないこと。rar の solid の読み飛ばしの上限は、rar を作る道具が無く、テストしていない。
+- SD-1: `a_cancelled_listing_stops_reading`・`a_dropped_request_stops_the_listing_thread` (ハンドラの future を捨てると、終わりの無い流れを読んでいる thread が止まる)。
+- SD-3: `zip_stream_tests` の 4 件。読まない相手で書きが `TimedOut` で終わり本体がエラーで終わること、相手が去れば `BrokenPipe`、実物の ZIP が流れ出て札が戻ること、`blocking_send` が `heavy_read` の外に無いこと。
+- SD-8: `rich_metadata_extraction_tests` の 4 件 (Gerber でない zip は 1 回だけ抽出し、2 回目はファイルを消しても 204 のこと、古い印は抽出し直すこと、探る物の無いファイルは何も保存しないこと、印の行を他のキーと区別すること)、`the_endpoint_reads_the_zip_inside_a_heavy_read_slot` (ROM)。
+- SD-4: `zip_open` の 6 件。名前が 60 KB の項目だけの中央ディレクトリ、宣言を 0 にした同じもの (zip 本体はそれを開けることも確かめた)、宣言が上限を超えるもの、70,000 件の ZIP64 (stub の後ろ) が開くこと、同じ ZIP64 で名前が長いものと宣言を 0 にしたものが断られること。
+- SD-2: `sevenz_open` の 10 件と、`api/files.rs` の `sevenz_reader_tests` の 4 件。実物の 7-Zip の archive (sevenz-rust2 のテスト資源。Apache-2.0、NOTICE 付き) の、plain header と encoded header (LZMA) を開く・一覧・solid の 2 つ目の項目の取り出し。手で作ったヘッダで、4 GiB の辞書と 1 TB の展開量・LZMA2 の 4 GiB・PPMd の 4 GiB・上限を超える展開量・大きなヘッダ・start header が 0 のものが断られること、辞書が大きくてもデータが小さければ断らないこと、plain header に隠した 4 GiB の辞書の block を復号の前に断ること。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1088 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`、設定の雛形 (`./async-setup.sh settings --toml`) が `docs/settings-reference.toml` と一致すること。
+
+### 気づいた別の問題
+
+- **アップロード・WebDAV・サムネイルの worker から呼ぶ `extract_inode_rich_metadata` は、門を通らない**。SD-8 が直したのは GET の経路 (公開共有から届く口)。アップロードの要求の中や worker は、ZIP の走査をそのまま回す。SD-4 の中央ディレクトリの上限で 1 回の量は抑えたが、本数は縛っていない。
+- **「抽出済み・空」の印は、ffprobe が期限 (20 秒) で殺された場合も残る**。ホストが忙しいときの一時的な失敗が、ファイルが変わるまで「空」になる。再試行の間隔を持たせるなら、印に時刻を足す。
+- **アルバムの共有の ZIP は、札を取る前に `share_children` を同期に回す** (SD-14 の範囲)。札は `build_zip_download_response` で取るので、収集の重さは今の直しでは縛られない。
+- **rar の solid の読み飛ばしは、宣言の大きさの合計で縛った**。unrar の C ライブラリの中は割り込めないので、1 項目の読み飛ばしの途中では止まらず、宣言より実際が大きい細工にも効かない。`unrar` を別 uid の子プロセスにする (決めること 1 の代案、remaining.md 39) までは、この程度。
+- **dev には 7z の道具が無く**、`lists_and_reads_a_real_archive` は飛ばされる。代わりに実物の archive 2 つを資源にして、同じ経路を通した。
+
+### 次のセットアップで確かめること
+
+dev のサービスは再起動していない。新しい設定は既定値で動くので、セットアップを流すまでは backend.env に出ないだけである。
+
+- **SD-6**: backend.env に `FS_HEAVY_READ_PER_SOURCE`・`FS_ZIP_STREAM_SLOTS`・`FS_STREAM_STALL_SECS` が出ること。同じ公開共有のアーカイブの取り出しを、読まない接続で 3 本開いたとき、3 本目が待たされて 10 秒で 503 になり、別の端末からのプレビューは通ること。
+- **SD-3**: 公開のフォルダの共有の ZIP を、読まない接続で並べたとき、120 秒で切れて thread が戻ること (`ss` で接続が消え、他のダウンロードが通る)。通常のダウンロードと、遅い回線のダウンロードが切れないこと。
+- **SD-1**: アーカイブの一覧を要求してすぐ切ることを繰り返しても、バックエンドの CPU が積み上がらないこと。
+- **SD-4**: 数万件の項目を持つ実際の ZIP (docx・xlsx・node_modules を固めたものなど) と、先頭に stub の付いた ZIP が、今までどおり開くこと。
+- **SD-2**: 実際の 7z (LZMA2・solid・BCJ) の一覧と取り出しが通ること、特に solid の archive の 2 つ目以降の項目。辞書が 64 MiB を超える 7z (`7z a -md=128m`) は、断られる旨のメッセージが出ること。
+- **SD-8**: 壊れた音声ファイルを共有に置き、rich-metadata を 2 回取ったとき、2 回目は ffprobe が起きないこと (`ps`)。
+
 ## 段 2: マークダウンと外部の読み込み (2026-10-10)
 
 SD-5・SD-79・SD-80・SD-81・SD-82・SD-83 を直した。フロントだけで閉じる。
