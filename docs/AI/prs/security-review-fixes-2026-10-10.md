@@ -118,3 +118,72 @@ dev の frontend は Vite なので、上の実画面の確認はすでに今の
 - **SD-79**: 手元の実物の HLS (同じフォルダの断片・鍵を持つもの) が再生できること。暗号化 (`#EXT-X-KEY`) と fMP4 (`#EXT-X-MAP`) の両方。
 - **SD-81**: https の本番で .torrent を開き、開いただけでは接続しないこと、「ダウンロード開始」で動くこと。管理者の設定の「外部サービス」に BitTorrent の行が出て、止めると開始が効かないこと。
 - **SD-83**: 手元の実物の .excalidraw (画像入り) が今までどおり描けること。
+
+## 段 11: ビューアのパーサ (2026-10-10)
+
+SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
+どれも、ファイルが自分で決める数 (宣言の個数・座標・入れ子の深さ・参照の数) が、ループの回数やメモリの量にそのまま届くのを止める直しである。
+前回の PA-206・PA-210・PA-225 と同じ道具を使った。目盛りの値は `Common/ticks.ts` の `tickValues`、参照の展開は `Common/parseLimits.ts` の `ExpansionBudget` と `boundedCount`、配列の最大・最小は `utils/arrayExtent.ts` の `arrayMin`・`arrayMax` である。
+深さの上限は、入れ子が 1 段 12〜24 バイトで足りるので、ファイルの長さで深さが決まる型に掛けた (EAGLE バイナリ 48、VCD の scope 128、pcap のトンネル 8)。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-31 | 4b9abe06 | Vensim の背景グリッドを `gridDots` に出し、軸ごとに `tickValues` (最大 400) で値を作る。間隔は 50 か 100 のまま、画面で 8 px より狭くなるときだけ 1-2-5 の間隔に広げる。GDS のグリッドも `tickValues` にし、回数の見積もりの足切り (`< 400`) をやめた。`fit` の倍率を `minScale`・`maxScale` (既定 1e-9〜1e9) で挟む | `vensim/vensimDraw.ts`、`ic/icDraw.ts`、`Common/useCanvasViewport.ts` |
+| SD-32 | e999e93b | `ExpansionBudget.enter` は、循環と深さの上限で断る参照にも 1 回分の予算を引く。AREF は、ループの前に列×行が残りの予算に入るかを `fits()` で見て、入らなければ配列ごと断る | `Common/parseLimits.ts`、`ic/gdsParser.ts` |
+| SD-34 | e999e93b | 平坦化の出力の頂点の総数に上限 (`MAX_FLAT_VERTICES` = 500 万点) を設け、超える図形を足す前に打ち切る | `ic/gdsParser.ts` |
+| SD-87 | e999e93b | `drawingCells` の `draws` を明示のスタックで反復にした。循環 (決めかけのセルに戻る) は、それまでと同じく「空」と数える | `ic/gdsParser.ts` |
+| SD-33 | 876c5d1c | `expandVars` は、元の文字より `MAX_EXPANSION_GROWTH` (16384 文字) を超えて伸びる置換をしない。超えるときは展開をやめて書かれたままの文字を返す。各回の置換の中で長さを足し上げるので、巨大な文字列は作られない | `ic/kicadSexpr.ts` |
+| SD-84 | 6450df8e | EAGLE バイナリの `block()` に深さ (`MAX_BIN_DEPTH` = 48) を持たせ、超えたら「入れ子が深すぎる」エラーにする | `ic/eagleBin.ts` |
+| SD-39 | 3335ef8e | `parseXml` の閉じタグは、開いている要素の名前ごとの数を持ち、一致が無ければスタックを見ずに飛ばす。巻き戻しで外した要素の数も引くので全体で線形。`findDeep`・`xFind` は添え字で進めるキューにし、`push(...children)` をやめた (共通の `findBreadthFirst`) | `ic/xmlLite.ts`、`ic/eagleXml.ts` |
+| SD-37 | 968127a8 | EAGLE の基板は、部品ごとにパッケージの図形の数を `ExpansionBudget` (40 万) に引き、尽きたら残りの部品を図形なしで並べて `PcbDoc.clipped` を立てる。回路図 (KiCad・EAGLE 共通) は 1 フレームに描く図形の合計に上限 (`MAX_SCH_FRAME_WORK` = 20 万) を置き、超えた部品を描かずに `SchDoc.clipped` を立てる。画面に「図形が多いため一部のみ描画しています」と出す。`symBB` はシンボルごとに覚える。EAGLE のシンボル解決は、無いゲート名が最初のゲートに落ちるとき、見つかったゲート名で覚える | `ic/eagleXml.ts`、`ic/kicadDraw.ts`、`ic/kicadSym.ts`、`ic/kicadSch.ts`、`ic/kicadPcb.ts`、`EcadPreview.tsx`、`locales/{ja,en}` |
+| SD-35 | 34c97b52、986cedfa | `smallMolecule` に全体の残りの枠を渡し、単位胞を詰めるのは (原子 × 操作) が 20 万と残りの枠の小さい方に入るときだけにする。詰めた原子も `total` に足す。986cedfa は、テストが上限を一時的に下げる箇所の型エラーを直したもの | `molecule/cif.ts` |
+| SD-36 | 159fa649 | `parseVox` を `voxParser.ts` に出し、XYZI の個数を `boundedCount` (チャンクの中の 4 バイト単位・全体 200 万) で切る。MAIN は再帰せず同じ繰り返しで読む。切ったときは画面に「ボクセルが多いため一部のみ描画しています」と出す。12 バイトに満たない末尾は読まずに終える | `Specialized/voxParser.ts` (新規)、`VoxPreview.tsx`、`locales/{ja,en}` |
+| SD-38 | c6e1e60b | 1 枚の断面の画素数に上限 (`MAX_SLICE_PIXELS` = 4M 画素) を設け、超えたら `sliceStride` ごとの列・行だけを取り出して描く (FITS と同じ)。バッファは間引いた大きさで、画面には断面の全体の長方形に引き伸ばす。十字線と選択は元の voxel のまま。情報の欄に間引いている旨を出す | `nifti/orientation.ts`、`nifti/render.ts`、`NiftiPreview.tsx`、`locales/{ja,en}` |
+| SD-85 | 1d7bf262 | `$scope` の深さに上限 (`MAX_SCOPE_DEPTH` = 128) を設ける。超えた scope は作らず、その中の `$var` は残した一番深い scope に入れ、`$upscope` は数えて合わせる。`countVars` を明示のスタックの反復にした | `vcd/vcdParser.ts` |
+| SD-86 | 5bcaa84a | location の `Math.min(...)`・`Math.max(...)` を `arrayMin`・`arrayMax` にした。`join(` の中の `parts.push(...)` も、引数の数の上限に当たらない `pushAll` にした | `sequence/location.ts` |
+| SD-88 | 80720ad8 | IP-in-IP (プロトコル 4・41) を 1 つのフレームで `MAX_IP_TUNNELS` (8) 段までにし、超えたら「入れ子が深すぎる」で malformed にする | `pcap/dissect.ts`、`pcap/model.ts` |
+
+### 方針の表と違うところ
+
+- **SD-32: 「AREF はループの前に列×行をまとめて予算に照らす」は、使わずに確かめるだけ**にした。まとめて引くと、各回の `enter` が引く分と二重になる。`ExpansionBudget.fits(n)` を足し、入らなければ予算を尽きた状態にして配列ごと断る。その結果、残りの予算より大きい配列 (列×行が 500 万を超えるもの) は、途中まで描くことをやめて何も描かない。図形の上限 (40 万) が先に当たるので、前から全体は描けなかった。
+- **SD-31: 方針に無い 2 つを足した**。Vensim のグリッドは、`tickValues` の打ち切り (軸ごとに 400) だけだと、遠く引いた図で点が 1 px 間隔に潰れて塗りが 16 万回になるので、画面の間隔が 8 px を切るとき間隔を広げる。`fit` の挟み込みは Vensim だけでなく、`useCanvasViewport` を使う全部に効く (他は既定の 1e-9〜1e9 なので、今までの図は動かない。FITS は `maxScale` 64 を持つので、8 画素ほどの小さな画像は、開いたときの倍率が 64 で止まる)。Vensim は `minScale` 0.05 なので、幅が約 2 万を超える図は、開いたときに全体は入らない。
+- **SD-33: 「各回の後に長さを見る」を「各回の置換の中で足し上げる」にした**。各回の後だと、その回の置換で巨大な文字列を作ってから捨てることになる。
+- **SD-37: 回路図の ExpansionBudget は使わず、1 フレームの図形の合計**にした。KiCad の回路図は、旧形式の `.lib` を兄弟のファイルから後で読み足す (`EcadPreview.tsx`) ので、読み込み時には記号の大きさが決まらない。描くたびに合計を数える (部品の数だけの足し算) 形が、読み足した後でも効く。基板の側は方針どおり読み込み時の `ExpansionBudget`。
+- **SD-37: 方針に無い 2 つを足した**。`symBB` の記憶 (当たり判定とクロスは部品の数 × シンボルの図形の数だった) と、EAGLE のシンボル解決の記憶の鍵 (調査に書かれた「無いゲート名ごとに作り直す」を塞ぐ)。
+- **SD-35: 詰める前の見積もりは上限側**。詰めた後の原子の数は、重なりを除くと (原子 × 操作) より少ないが、詰める前に分かるのは上限だけなので、上限が残りに入らないとき詰めない。全体の枠が小さくなったとき、詰めた単位胞を落とすのが先になる。
+- **SD-84: 深さを超えたらエラー**にした (一部だけ読むのではなく)。実物の深さは 8 段ほどで、超えた木は壊れているので、続きを兄弟として読み直すと意味のない図ができる。
+- **SD-36: `parseVox` を別のファイルに出した** (テストのため。ほかの方針は表どおり)。
+
+### テスト
+
+- SD-31: `vensimDraw.test.ts` (`gridDots`: 普通の間隔・1e9 幅の図・1e19 の座標・`drawDiagram`)、`icDrawGrid.test.ts` (`drawLayout`: 1e20 の 15 回拡大後に戻る)、`useCanvasViewport.test.tsx` (`fit` の倍率が `minScale`・`maxScale` に挟まれる)。
+- SD-32・34・87: `limits.test.ts` に、自分が先祖の AREF 200 万回・深さの上限の位置の AREF・32767×32767 を配列ごと断る・8191 点の多角形の AREF が頂点の上限で止まる・普通の 100×100 の配列は全部出る・3 万の別々のセルの鎖でも再帰せずに決まる・循環と空のセルの答えが変わらない。`parseLimits.test.ts` に、断られた参照も予算を引くこと・循環が切り捨てには数えられないこと・`fits`。
+- SD-33: `kicadVars.test.ts` (自分を 50 回参照するタイトル・長い値・200 万文字の値を 5000 回参照しても巨大な文字列を作らない)。
+- SD-84: `eagleBin.test.ts` (20 万段の入れ子がメッセージ付きで止まる・20 段は読める)。
+- SD-39: `xmlLimits.test.ts` (4 万の開きタグ + 6 万の合わない閉じタグと、子が 25 万の根の `xFind`。直す前は手元で 4.2 秒と 3.6 秒、今は 0.5 秒未満)。
+- SD-37: `eagleExpansion.test.ts` (3000 部品 × 3000 本の基板・無いゲート名が 4000 個の回路図・1 フレームの図形の上限・普通の回路図は切られない・`symBB` の記憶)。
+- SD-35: `molecule/__tests__/limits.test.ts` (上限を一時的に 30 万に下げ、6 ブロックのうち詰められるのは 1 つ)。
+- SD-36: `voxParser.test.ts` (XYZI の個数が残りのバイトより大きいチャンクを 3000 個・全体の上限・MAIN 10 万段・読める普通のファイル)。
+- SD-38: `sliceStride.test.ts` (16384² は間引き 8・上限に収まる最小の間引き・間引いた取り出しが元の voxel と同じ・色の断面)。
+- SD-85: `vcd.test.ts` (10 万段の `$scope`・20 万段の `countVars`)。
+- SD-86: `parse.test.ts` (30 万個の `join`・`complement(join(20 万))`)。
+- SD-88: `dissect.test.ts` (5 万段の 0 長のヘッダ・2 段の普通のトンネルは読める)。
+- 段の終わりに CI と同じ検査を通した: フロントの eslint (エラー 0、警告 194 は前からのもの)・vitest 全件 (148 ファイル・1465 件)・`tsc -p tsconfig.app.json --noEmit`。バックエンドは触っていない。
+- 実ブラウザは使っていない。描画の画面 (EcadPreview・VoxPreview・NiftiPreview の注意書き) は、型と vitest までで、目では確かめていない。
+
+### 気づいた別の問題
+
+- `ExpansionBudget.enter` は DXF・3MF・Gerber・plist の展開も使っているので、循環の参照が 1 回分の予算を引くようになった (どの既存のテストも変わらず通った)。循環が多い DXF は、前より早く予算が尽きる。
+- KiCad の基板 (`drawPcb`) と EAGLE の回路図の読み込み (`eagleSchematic`) には、部品の数 × 図形の数の上限を置いていない。基板は KiCad のフットプリントが同じ形を持つ (`fpNodes`) ので、`PA-n` の ExpansionBudget の対象になり得るが、この段では SD-37 に書かれた範囲だけを直した。
+- `symBB` の記憶は、`items`・`pins` の個数が変わらない限り同じ答えを返す。シンボルの `fields` だけが後から変わると古い箱を返すが、いまの読み込みでは起きない。
+- EAGLE の `<package>` の子の数で予算を引いているので、1 つの `<wire curve="…">` が展開する線分は数えていない (1 本あたり最大 16 本ほど)。
+- 段の途中でコミットに型エラーを 1 つ入れ (SD-35 のテスト)、次のコミット (986cedfa) で直した。push した後に気づいたので履歴には残る。
+
+### 次のセットアップで確かめること
+
+フロントだけの変更で、dev は Vite なので今のコードで動く。実画面で見ておくとよいもの。
+
+- **SD-37**: 手元の実物の EAGLE (.brd・.sch) と KiCad の回路図が、今までどおり全部描かれて「一部のみ描画」の表示が出ないこと。
+- **SD-38**: 手元の実物の NIfTI (.nii・.nii.gz) が今までどおり描かれ、情報の欄に間引きの注意書きが出ないこと (4M 画素 = 2048² までは間引かない)。
+- **SD-36**: 手元の実物の .vox が今までどおり描かれること。
+- **SD-31**: Vensim の .mdl を開いたときの背景の点が、今までどおりの間隔で出ること。
