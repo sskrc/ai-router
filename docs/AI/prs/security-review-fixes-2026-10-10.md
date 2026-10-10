@@ -624,3 +624,62 @@ SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉�
 - **SD-38**: 手元の実物の NIfTI (.nii・.nii.gz) が今までどおり描かれ、情報の欄に間引きの注意書きが出ないこと (4M 画素 = 2048² までは間引かない)。
 - **SD-36**: 手元の実物の .vox が今までどおり描かれること。
 - **SD-31**: Vensim の .mdl を開いたときの背景の点が、今までどおりの間隔で出ること。
+
+## 段 12: 構築と配置 (2026-10-10)
+
+SD-95・SD-94・SD-93 の 3 件を直した。どれも `async-setup.sh` で、SD-94 は `docs/setup.md` と設定表も触った。
+SD-95 は「セットアップを流した人の作業木に居る物が、そのままコンテナの `/opt/rag-system` に届く」、SD-94 は「タグで引く像が差し替わっても気づけない」、SD-93 は「dev で root が、コンテナの uid 1000 が書ける木の中を扱う」を止める。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-95 | 63031d4b | ペイロードの tar の除外の表に `.claude` を足した (深さを問わない)。加えて、リポジトリ直下の「先頭が `.` で git が追跡していないディレクトリ」を 1 行ずつ列挙して `--exclude=./<名前>` で除く (`payload_untracked_hidden_dirs`)。追跡されている `.github` は残す。`.git` の無い複製では `.github` だけ残す | `async-setup.sh` (`build_and_push_payload_archive`) |
+| SD-94 | c765bcb6 | LDAP のアウトポストが作られた後に、動いているコンテナの像のダイジェストを `AUTHENTIK_OUTPOST_IMAGE_DIGEST` と照合し、違えば警告する (`verify_authentik_outpost_image`)。Authentik の worker がコンテナを作るまで最大 180 秒待つ。タグで引く SR-80 の判断は変えない。設定表に 1 行足し、像を上げる手順を `docs/setup.md` に書いた | `async-setup.sh`、`docs/setup.md`、`docs/settings-reference.toml` |
+| SD-93 | dd8ca95c | dev の `rag-frontend-dev` の root の手順 (`ExecStartPre=+`) は、木の外 (pnpm の store と home・Vite の cache) だけを扱う。`pnpm install` は Vite の利用者の手順にした (`+` なし)。Vite は `--configLoader runner` で設定を木の `node_modules/.vite-temp` に書かず、プレビューの束ねの cache は `$XDG_CACHE_HOME/tsx-preview-runtime` に置く。AI ワーカーの Python の導入・pnpm の版を読む Python・backend の `cargo build` は、専用の利用者 `rag-dev-build` で、空の環境と `--no-new-privs` で流す | `async-setup.sh` (`write_systemd_services`・`ensure_dev_build_user`・`configure_dev_runtime`・`build_dev_backend`)、`vite.config.ts`、`preview-runtime/README.md` |
+
+### SD-93 の仕組みの要点
+
+- **root が木の中で触るのは、`node_modules` というディレクトリそのものだけ**。`configure_dev_runtime` が、そこに居る symlink やファイルを `rm -f` (たどらない) で消し、無ければ `mkdir` し、`chown -R -h` (リンクをたどらない) で `rag-frontend-dev` の物にする。以後の install と Vite は、その利用者が `node_modules` の中を書く。ユニットは `ReadWritePaths=` に `node_modules`・store・home・cache を挙げるだけで、`install -d` で木の中を整える手順は無い。
+- **`ReadWritePaths=` の各項に `-` を付けた**。systemd は root の手順にも名前空間を作るので、cache が無い最初の起動は `NAMESPACE` で止まる。cache は root の手順が作る。
+- **`pnpm install` の「入れた済みの印」を cache の中に移した**。印は `printf "%s\n"` で書いていたが、ユニットの中の `%s` は利用者のシェルになるので、印の中身が `/bin/bash` になり、起動のたびに install が走っていた。`%%s` に直し、印は Vite の利用者が書ける cache の中にした (旧 `frontend-pnpm-lock.sha256` は消す)。
+- **Vite は設定を木に書かない**。既定の設定の読み込みは束ねた写しを `node_modules/.vite-temp` に書く。`--configLoader runner` はメモリの中で読む。この読み方だと、設定が終わった後の `await import('vite')` は「module runner has been closed」で落ちるので、プレビューの束ねに使う `build` は設定の先頭の import に移した。
+- **`rag-dev-build` の環境**。`setpriv --reuid --regid --init-groups --no-new-privs` の後ろで `env -i` し、HOME・TMPDIR・PATH・LANG だけを渡す。root の HOME・PATH・秘密は入らない。HOME は `/var/lib/rag-system/dev/build-home` で、root が `install -d` するのはこの 1 か所だけ。中の `tmp` は、利用者に `mkdir` させる (中に置かれたリンクを root がたどらないため)。
+- **Rust の toolchain は root の `~/.rustup` にあり、他の利用者は入れない**。`rustc --print sysroot` の中身を `/var/lib/rag-system/dev/rust-toolchain` に `cp -al` (同じディスクならハードリンクで費用は無い。違えばコピー) し、`rustc -vV` の印で作り直す。`rustup update` は新しい版を横に置くので、写しは変わらない。cargo の home (取得した crate) と target は利用者の物。`--locked` で、古い `Cargo.lock` を木に書き直さず、エラーにする。
+- **以前に root が作った物は、利用者の物にする**。venv (ハッシュを確かめて入れた 6 GB) は取り直さず `chown -R -h`。cargo の target に root の持ち主の物があれば同じ。次に requirements が変われば、その利用者が作り直す。
+
+### 方針の表と違うところ
+
+- **SD-95: `.claude` は除外の表にも足した** (方針は「表に足し、直下の追跡されない隠しディレクトリを除く」)。表だけでは深さを問わない `*/.claude` が必要で、直下の列挙だけでは `.agents`・`.codex`・`.pytest_cache`・`.web-assets-dist` のような、表に無い名前の物を一般に外せない。両方を入れた。
+- **SD-94: 警告だけで止めない**。方針の表のとおり。コンテナができた後に、セットアップができることは無い (像を取り直しても、同じ経路から同じ物が来るかもしれない)。ダイジェストが空・形が違うときも警告して先へ進む。
+- **SD-93: `frontend_pnpm_version` (コンテナの installer 側) は変えていない**。方針は「pnpm の版を読む Python も非特権で」。コンテナの installer が動く時点の `/opt/rag-system` は、まだホストの木ではなく、アーカイブを root が展開した root の木 (dev の木の mount は worker の phase の後)。ホストの木を読むのは `configure_dev_runtime` の同じ呼び出しだけなので、そちらだけを `rag-dev-build` にした。
+- **SD-93: rag-dev-build の `AI_WORKER_TORCH_INDEX_URL` などの環境は渡していない**。以前の `lxc exec` も渡していなかった (GPU の検出は `nvidia-smi` で、`rag-dev-build` からも同じ結果が出た: dev の RTX 2060)。
+- **方針の「.vite-temp などは木の外に置く」は、`.vite-temp` を置かない形にした**。Vite の設定の読み込みを変えると、置く先が要らない。
+
+### テスト
+
+- `app_config.rs`: `the_dev_frontend_does_not_run_the_tree_as_root` (書き直し: root の手順は `/opt/rag-system` を名指さない・install は root の手順でない・`--configLoader runner`・`.vite-temp` が無い・`ReadWritePaths=` の項が全部 `-` 付き・`printf "%s` が無い・Vite の設定が同じ cache の変数を読む)、`the_dev_setup_builds_the_tree_as_a_user_of_its_own` (新規: 利用者の home の作り方・`configure_dev_runtime` の木の Python が全部 `as_build_user` を通る・`node_modules` の引き渡し・`build_dev_backend` が `setpriv` と `--locked` と専用の CARGO_HOME)。
+- 検査: `cargo test --lib --locked` (1207 件通過。全件の実行では `code_sandbox` の 7 件が `the container never started` で落ちたが、単独の再実行で 19 件とも通った。他の段にもある、負荷で揺れる docker のテスト)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`、フロントの `eslint .` (エラー 0)・`tsc -p tsconfig.app.json --noEmit` と `tsconfig.node.json`・vitest (148 ファイル 1467 件)。
+- **dev の実機で確かめた** (セットアップは流さず、セットアップが作るのと同じ中身を手で入れた)。
+  - ユニットは `async-setup.sh` の heredoc を抜き出して作った本物を `/etc/systemd/system/rag-frontend-dev.service` に入れた。`configure_dev_runtime` の中身 (コンテナの heredoc) もそのまま dev で流した: venv と `node_modules` と pnpm の store が、それぞれ `rag-dev-build`・`rag-frontend-dev`・`rag-frontend-dev` の物になった。
+  - 別の木 (`package.json`・`pnpm-lock.yaml`・`.npmrc` の写し) と別の cache で、同じ形のユニットを一時に作り、cache が無い最初の起動で `NAMESPACE` で止まらず、root でない install が通る (`Done in 2.8s`) ことを確かめた。2 回目は印で install が走らない。
+  - 本物の `rag-frontend-dev` を再起動して Vite が `--configLoader runner` で起動し、`/`・`/src/main.tsx`・`/libs/tsx-preview/{react,react-dom-client,lucide-react}.js` が 200 を返すことを確かめた。cache を空にして再起動し、束ねが走って `$XDG_CACHE_HOME/tsx-preview-runtime/` に書かれる。`node_modules/.vite-temp` には何も書かれなかった。
+  - `rag-dev-build` で、`python3 -m venv`・`pip install --require-hashes`・`install_worker_requirements.py` の `--help`・`frontend_pnpm_version.py` が動き、`nvidia-smi` で GPU が見つかった (root と同じ結果)。他の利用者 (`rag-frontend-dev`) が venv の python を読み込める。
+  - `build_dev_backend` の heredoc の本体を、`cargo build --release --bins --locked` を `cargo check --bins --locked`・target を一時の場所に替えて流した: toolchain の写しの作り直しの印の確認・root が作ったファイルの引き渡し・`setpriv` と空の環境での cargo が通り、build script と proc-macro (ring・libsqlite3-sys・zstd-sys・unrar_sys) が `rag-dev-build` で動いて `Finished`。release の本ビルドは、dev の稼働中のバイナリ (`/var/lib/rag-system/dev/backend-target/release/fs`) を置き換えるので流していない (下)。
+- dev に残した物は、セットアップが作るのと同じ状態: 新しいユニット、利用者 `rag-dev-build`・home `build-home`・`rust-toolchain` の写し、`node_modules`・pnpm の store と home・venv の持ち主の変更。試験用の木・ユニット・target は消した。
+
+### 気づいた別の問題
+
+- **dev の `backend-target` は root の物のまま** (次のセットアップが `chown -R -h` する)。それまでに手で root の cargo を流すと、利用者の `--locked` ビルドの前にもう一度 chown が走る。
+- **`node_modules` の持ち主が `rag-frontend-dev` になった**ので、ホストの `tsc -b` は今までと同じく `node_modules/.tmp` に書けず EACCES (以前は root の物でも同じ)。ホストでは `tsc -p tsconfig.app.json --noEmit` を使う。
+- **root が `chown -R -h` する先 (`node_modules`・store・target・venv) は、その利用者が中を作り替えられる**。`-h` と fts の相対の辿りでリンクはたどらないが、`rag-frontend-dev` や `rag-dev-build` を奪われた場合の競合は、完全には閉じていない。root が書く範囲は、dev の「持ち主が違う物があるときだけ」の引き渡しに絞った。
+- **コンテナの uid 1000 が書ける `/opt/rag-system` の `package.json`・`vite.config.ts` は、今も `rag-frontend-dev` として動く** (SC-79 の範囲)。この段は root を外しただけで、Vite が実行する木の中の JS を変えられる点は変えていない。
+
+### 次のセットアップで確かめること
+
+dev のコンテナはセットアップで作り直される。次に流したとき (または本番へ上げるとき) に確かめること。
+
+- **SD-93 (cargo)**: 次の `build_dev_backend` は release の本ビルドを `rag-dev-build` で流す。cargo の home が変わる (root の `~/.cargo` から `build-home/cargo`) ので、crate の取得は一度行われる。依存の再ビルドが起きるか (cargo のフィンガープリントが home の場所に依らないはずだが、release では確かめていない) は初回の所要時間で見る。dev のディスクは 99% 近く使われているので、`df -h /` を事前に見ておく。
+- **SD-93 (Vite)**: 最初の `rag-frontend-dev` の起動が `NAMESPACE` で止まらず、`systemctl status rag-frontend-dev` が active、`curl 127.0.0.1:<DEV_FRONTEND_PORT>/libs/tsx-preview/react.js` が 200 で、`apps/frontend-web/node_modules/.vite-temp` が作られないこと。`/var/lib/rag-system/dev/frontend-cache/pnpm-lock.sha256` が `%s` の展開 (`/bin/bash`) でなくハッシュで、2 回目の起動で `pnpm install` が走らないこと。
+- **SD-93 (Python)**: 要求ファイルを変えた後の `configure_dev_runtime` が、venv を `rag-dev-build` で作り直し、AI ワーカー (`rag-clip`・`rag-face`・`rag-yomitoku`) が起動して GPU を使うこと (`AI_WORKER_TORCH_INDEX_URL` は渡さないので、自動で `cu126` が選ばれること)。
+- **SD-93**: `lxc exec rag-system-dev -- ls -ld /opt/rag-system/apps/frontend-web/node_modules` が `rag-frontend-dev` の持ち主で、コンテナの uid 1000 が `node_modules/.vite-temp` を symlink にしても、次のセットアップ・次の再起動で root がたどらないこと。
+- **SD-95**: 作業木に `.claude/` (worktree を含む) と `.pytest_cache` などが居る状態でセットアップを流し、コンテナの `/opt/rag-system` にそれらが無く、`.github` は有ること。
+- **SD-94**: 新規のコンテナで、セットアップの終わりに `LDAP outpost image matches the pinned digest` の行が出ること。ダイジェストを書き換えて警告の行が出る場合も、セットアップが最後まで進むこと。なお今の dev は `ldap:2026.5.6` (ダイジェスト `68a595f5…`) で動いていて、既定の設定 (`ldap:2026.5.2`・固定値 `854f32f9…`) と違う。次のセットアップで worker が 2026.5.2 のコンテナを作り直せば照合は通るはずだが、残ったままなら警告が出る (その場合は dev の設定の `AUTHENTIK_OUTPOST_IMAGE` と `AUTHENTIK_OUTPOST_IMAGE_DIGEST` を揃える)。
