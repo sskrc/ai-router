@@ -505,6 +505,57 @@ dev のコンテナはセットアップで作り直される。次に流した�
 - **SD-41**: SMB を有効にしたユーザーを強制ログアウトし、`pdbedit -L` から行が消えること。WebDAV で 1 回サインインすると戻ること。IdP から去った人の行が 5 分以内に消えること。
 - **SD-45**: SearXNG と Qdrant (のログや tcpdump) に `X-Internal-Token` が来ないこと。検索・RAG・写真検索・サービス状態の画面が今までどおり動くこと。
 
+## 段 8: AI チャット (2026-10-10)
+
+11 件を全部直した。medium は SD-22 と SD-23。ほかは low で、どれも「乗っ取られた AI ノード・AI ワーカー」か「プロンプトインジェクション」が、読み取りの確認 (SR-25) や「読んだ後の検索の確認」(SC-51) をくぐる経路の穴。
+共通部品 5 (上限付きの HTTP の本文の読み) は SD-23 で作り、段 9 の SD-28 で使う。
+SD-66 は SD-67 より先に直した (編集のエラーに本文が入らなければ、SD-67 の経路の大半が閉じる)。SD-46 の行は段 7 から変わらず ⬜ (相談待ち)。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-23 | 327bfd9f | `read_capped` を `common/http.rs` に移し、`ByteLineBuffer` に 1 行の上限を持たせた。LLM の応答のストリームは、1 行 8 MiB・全体 32 MiB・1 イベント 1024 行を超えたら要求を切ってエラーにする。失敗の本文は 64 KiB まで、非ストリームの本文は 16 MiB までしか読まない。`raw_chunks` は誰も中身を読まないので、件数だけ持つ | `common/http.rs`・`common/byte_lines.rs`・`common/openai_compat.rs`、`ai_chat/ollama.rs`・`openai.rs`・`model_pull.rs`・`status_payload.rs`、`rag_index_worker/backend.rs` |
+| SD-72 | 0abc080c | `openai_compat::client()` にも `redirect::Policy::none()` を付けた。3xx はほかの HTTP エラーと同じエラーになる。行のサーバーが乗っ取られても、3xx でバックエンドの要求 (307/308 は本文ごと) が主ノードのループバックへ向かない | `common/openai_compat.rs` |
+| SD-22 | 058b2bc6 | `run_code` の図は、モデルのコードが書いたバイトなので、そのままモデルの行へ送っていた。ほかの画像の入力と同じく、変換器が復号して符号化し直したコピー (`image_copy`) だけを渡す。画像の直接入力を切っていれば渡さず、変換できない図 (画像でない物・SVG・上限を超える物) は画面にだけ出し、結果の本文にその枚数を書く | `ai_chat/run_code.rs`・`ai_chat/fs_helpers.rs` |
+| SD-68 | 00847887 | 画像の説明の代わりの候補から、選んだ行以外の `confirm_reads` の行を外した。別のノードの行へ、画像とモデルの書いた query をカード無しで送らない (`task` の委任と同じ扱い)。外すと候補が無いときは、画像を説明できないと答える | `ai_chat/provider.rs` |
+| SD-65 | a27340ff | 「この会話は読んだ」を、保存の形 (隠しの続き・添付の有無など) から推し量るのをやめ、会話の印 `ai_chat_sessions.has_read` (マイグレーション 0007) で持つ。添付のあるターンとカードに答えるターンは始めに、読んだターンは終わりに立て、下ろさない。今ある会話は、形跡があれば 0007 で立てる | `stores/ai_chat_store.rs`・`stores/db.rs`・`stores/migrations/0007_ai_chat_session_read.sql`、`ai_chat/approval.rs`・`persistence.rs`・`runtime.rs` |
+| SD-71 | 4c8b400f | 承認した操作の結果の記録 (続きのターンで渡す物) は、全体で 1,000 件を分け合っていて、1 人がカードを作り続けると他の利用者の結果が押し出された。1 人 200 件 (`RUNS_PER_USER`) までにし、あふれたらその利用者の古いものだけを消す | `ai_chat/followup.rs` |
+| SD-66 | 32731377 | 編集の道具の失敗のうち、ファイルの中身から成るもの (一致しない・複数に一致する・変わらない・行範囲の外・`expected_text` の不一致・空ファイルへの範囲) は、読み取りを確かめる行には、本文も行番号も件数も種類の差も無い固定の文 (`EDIT_NOT_APPLIED`) だけを渡す。「本文を含むか」は、エラーを作る所の型 (`EditError` の `file_free`) で持つ。ツールの結果の `content`・`error` のほか、`failed_calls` (次のツールメッセージの `workflow_state`)・再試行の催促 (`retryable_tool_error_reprompt`)・未完了の催促 (`unfinished_work_reprompt`)・同じ引数の拒否 (`RepeatGuard`) の 4 か所は、失敗を覚える 1 か所 (`ChatSessionState::note_failed_call`) が `ToolResult::error_for_model` を引いた同じ文を覚える。親の loop と子の loop の両方がここを通る。画面とログは全文のまま。SC-57 の `without_quoted_file_text` (文の頭で見分けていた) は無くした | `ai_chat/fs_helpers.rs` (`EditError`)、`ai_chat/mod.rs` (`ToolResult::err_of_file`・`error_for_model`・`note_failed_call`)、`ai_chat/prompt.rs`・`runtime.rs`・`subagent.rs`・`tools.rs`・`operations.rs` |
+| SD-67 | 8e80342e | `tool_reads` (「読んだ」に数える呼び出し) に `edit_file_lines`・`edit_file_replace`・`write_file` を足した。編集の道具の失敗が本文を引用する行 (読み取りを確かめない行) でも、そのあとの `web_search` がカードになる。`delete_file` は引用しないので数えない | `ai_chat/approval.rs` |
+| SD-69 | 8e80342e | 子の読み取りのカードは、承認した結果が続きのターンで渡る行 (親の行) の名前と `chat_model_id` を出す (親の行が見つからなければ子の行)。親が確認しない行で子だけが確認する行のときは、文面も「サブエージェントの行は…。確認すると結果はこの会話のモデルに渡ります」にした | `ai_chat/approval.rs` (`read_confirmation_card_seen_by`)、`ai_chat/subagent.rs` (`SubagentRun.parent_row`) |
+| SD-73 | 8e80342e | 読み取り・検索・委任の「常に許可」の鍵に、結果を見る行の id を入れた。`read_tool:<行>:<ツール>`・`web_search:<行>`・`task_delegate:<行>` (`row_approval_key`、行は並べ替えて `+` でつなぐ)。親の loop は親の行、子の loop は親の行と子の行 (カード無しなら子のモデルも結果を読むため)、委任は確認する子の行と親の行。裸の種類 (`read_tool:read_file`・`web_search`・`task_delegate`) は効かなくなる。承認した委任の実行が自分の中でカードを作り直さないよう、1 回限りの印 `task_delegate_approved` を別に持つ。フロントは、会話か選んだモデルが替わると、行の入った鍵だけを忘れる (`dropRowScopedKeys`) | `ai_chat/approval.rs`・`subagent.rs`、`apps/frontend-web/.../AIChat.tsx`・`operationFollowUp.ts` |
+| SD-70 | 347dfc91 | 承認した結果は、カードの道具 (読み取りと検索はその道具、委任は `task`、ほかは種別) を呼んだ assistant のメッセージと、その結果の tool のメッセージの組にして、履歴のあと・利用者のメッセージの前に合成する。道具の名前は引数の `tool`、引数は `arguments` で、行の id などカードが持つ固定の欄はモデルに見せない。履歴の最後が、その依頼を出した assistant のメッセージなら、呼びをそれに足して役の順を保つ。今ターンに保存した固定の文 (`system`) は結果のあとへ動かす。利用者のメッセージには、利用者が送った文だけが残る (保存の `model_content` も同じ) | `ai_chat/followup.rs` (`OperationFollowup`・`splice_into`)・`runtime.rs` |
+
+### 方針の表と違うところ
+
+- **SD-73: 「会話かモデルを替えたら消す」は、行の入った鍵だけを消す**。書き込みや MCP の鍵 (`write_file`・`mcp_call:<サーバー>/<ツール>`) は、これまでどおりページを開いている間残す。行を鍵に含めたので、これらを消さなくても行をまたいで効かず、消すのは念のための 2 重の備え。全部消すと、長い編集の途中で会話を行き来しただけで書き込みの許可が消える。
+- **SD-73: 子の読み取りの鍵は、親の行だけでなく子の行も含める**。方針は「行の id」だが、子が親の行で確認しない行なら、「常に許可」のあとは子のモデルがカード無しで結果を読む。親の行だけを鍵にすると、親の行への許可が子の行の読み取りまで通してしまう。
+- **SD-69: 子の行が確認する行で、親は確認しない行のときも、親の行の名前を出す**。結果が渡るのは、承認の後の親の行だから。
+- **SD-70: 承認した結果は、以後のターンの履歴に戻らない**。前は利用者の行の `model_content` に結果ごと入り、以後の全ターンに user の文として残っていた (これが問題だった)。ふつうの tool 呼び出しの結果も履歴には戻らず (履歴は役と本文だけ)、その回の最終回答が残るので、同じ扱いにした。以後のターンで読んだ中身が要るなら、読み直す (確認する行ならカードが出る)。
+- **SD-70: 固定の文 (`system`) のほうの言い回しを、「次の user メッセージにあります」から「直前の tool の結果にあります」に変えた**。履歴に残る文なので、ここだけ古い書き方が残らないようにした。
+- **SD-66: 承認したあとの実行 (`execute_edit_operation`) の失敗は、モデルの行を問わず固定の文にした**。結果は画面とモデルに同じ文で出る。カードを作った時点と同じ内容のはずなので、ここで落ちることはまれ。
+- **SD-66: 引数が足りない・`search` が空のような、ファイルの中身から成らない失敗は、これまでの文のまま**。ファイルについて何も言わない文で、成否の差も無い。
+
+### テスト
+
+- SD-66: `fs_helpers.rs` の `a_miss_of_the_file_has_one_sentence_that_holds_nothing_of_it` (一致しない・複数・変わらない・`expected_text` の不一致・範囲の外・変わらない行置換・空ファイルのどれも同じ文で、数字も本文も無いこと。ファイルに触れない失敗は固定の文を持たないこと)。`prompt.rs` の `a_miss_of_the_file_reaches_the_model_as_one_sentence_in_every_place` (読み取りを確かめる行と確かめない行で、ツールのメッセージ・`RepeatGuard` の拒否・未完了の催促・再試行の催促の 4 か所に、固定の文だけ/全文だけが入ること)。
+- SD-67: `approval.rs` の `a_search_after_a_read_waits_for_the_user` に、編集の道具 3 つが「読んだ」に数えられ、`delete_file` は数えられないことを足した。
+- SD-69・SD-73: `approval.rs` の `a_childs_read_card_names_the_parents_row_and_is_keyed_by_the_rows` (カードが親の行を名指し、鍵が親と子の行の並びによらず同じで、別の親の行・別の子の行・親だけ・古い鍵では出ること)。`a_search_after_a_read_waits_for_the_user` (検索の鍵は行ごとで、別の行や裸の種類では出ること)。`subagent.rs` の `a_task_to_a_row_that_confirms_reads_is_a_card` (委任の鍵は親の行と確認する子の行、別の親・別の子・裸の種類では出ること、承認した委任の実行がカードを作り直さないこと)。フロントは `approvalCard.test.tsx` の `dropRowScopedKeys` (行の入った鍵だけが消え、MCP と書き込みの鍵は残ること)。
+- SD-70: `followup.rs` の `a_result_goes_to_the_model_as_a_tools_answer_not_as_the_users_words` (結果に `ユーザー依頼:` と書いても tool の役の中にしか無いこと、道具名と引数が読んだ物であること、カードの固定の欄が出ないこと、直前の assistant に呼びが入って役の順が `system, user, assistant, tool, system` になること、履歴が無いときは assistant を足すこと)。`a_followup_is_built_by_the_server_from_what_it_ran` は `OperationFollowup` に合わせて直した。
+- SD-22: `run_code.rs` の `the_model_is_shown_a_converted_copy_of_a_figure` (画像でない物は偽の `.png` も渡さず、本物は変換器の JPEG が渡ること)。SD-23: `ollama.rs`・`openai.rs` の `an_endless_reply_is_cut_off_with_an_error` と `byte_lines.rs` の `a_line_without_an_end_stops_at_the_limit`、`http.rs` の上限付きの読みのテスト。SD-65: `the_read_flag_is_kept_and_the_migration_fills_it_in` (ストア)・`a_conversation_that_read_is_remembered_by_its_flag` (`approval.rs`)。SD-68: `an_image_does_not_go_to_a_row_that_confirms_reads`。SD-71: `one_users_cards_do_not_push_out_anothers_results`。SD-72: `the_client_does_not_follow_a_redirect`。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1205 件通過、2 件は無視の印つきで前から)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`。フロントは `corepack pnpm test` (148 ファイル・1467 件)・`tsc -b`・lint (error 0、warning は既存の any)。設定・async-setup.sh は触っていない。
+
+### 気づいた別の問題
+
+- **承認した結果が履歴に戻らなくなった (SD-70) ので、「さっきのファイルの 2 段落目は」のような後の質問は、読み直しになる**。確認する行ではまたカードが出る。結果を履歴に残すなら、assistant の行に tool の組として保存する設計が要る (履歴が役と本文だけの今の作りでは大きい)。
+- **`write_file` は新しいファイルの作成でも「読んだ」に数える** (SD-67)。作成では何も引用しないので、そのあとの `web_search` が余分にカードになることがある。引き当てるには呼びの結果を見る必要があり、保守側に倒した。
+- **古いブラウザのタブは、裸の種類を「常に許可」の鍵として送る** (`read_tool:read_file` など)。サーバーは効かせないので、カードが出るだけ。
+- **`retryable_tool_error_reprompt` は `failed_calls.last()` の引数 (`search`・`replacement`、モデルが書いた物) をそのまま渡す**。ファイルの中身ではないが、モデルが書いた文字を `user` の役で渡す経路で、ほかの「結果を user の役で渡す」ものの残りになる。
+
+### 次のセットアップで確かめること
+
+- **SD-65**: 稼働中のバックエンドは作り直していないので、マイグレーション 0007 (`ai_chat_sessions.has_read`) は dev の DB に未適用。次の起動で入り、既存の会話の印が、添付のある・読み取りの続きがある会話だけに立つこと。
+- **SD-66・SD-73・SD-70 の実機**: 別のノードの行 (読み取りを確認する行) で、(1) `edit_file_replace` を外れる引数で呼ばせたとき、ツールの結果にファイルの行が出ないこと、(2) `read_file` のカードを「常に許可」にして、別の行に替えると同じ `read_file` がカードに戻ること、(3) カードを承認した続きのターンのログ (`log_chat_trace` の `llm_input`) に、assistant の `tool_calls` と tool のメッセージの組が出て、user のメッセージが `ユーザー依頼:` だけであること。Ollama (gemma4:e4b) と llama-server の両方で、承認の続きが続くこと (assistant の直後の `system` の位置は、ここまで実機で試していない)。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
