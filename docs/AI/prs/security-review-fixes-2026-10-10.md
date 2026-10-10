@@ -1,7 +1,7 @@
 # セキュリティの精査の修正 (2026-10-10〜)
 
-[security-review-2026-10-10.md](../research/open/security-review-2026-10-10.md) の SD-n を直した記録。
-方針と進捗は [security-review-fixes-2026-10-10.md](../plan/open/security-review-fixes-2026-10-10.md)。
+[security-review-2026-10-10.md](../research/done/security-review-2026-10-10.md) の SD-n を直した記録。
+方針と進捗は [security-review-fixes-2026-10-10.md](../plan/done/security-review-fixes-2026-10-10.md)。
 段ごとに節を足す。
 
 ## 段 1: アーカイブと ZIP の重い経路 (2026-10-10)
