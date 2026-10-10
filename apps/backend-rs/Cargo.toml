@@ -101,3 +101,6 @@ strip = "debuginfo"
 [dev-dependencies]
 # `ServiceExt::oneshot` for driving a Router through its middleware in tests.
 tower = { version = "0.5", features = ["util"] }
+# A paused clock (`start_paused`) for the tests whose assertions are about
+# gaps of tens of milliseconds, which a loaded machine stretches.
+tokio = { version = "1.42.0", features = ["test-util"] }
