@@ -556,6 +556,66 @@ SD-66 は SD-67 より先に直した (編集のエラーに本文が入らな�
 - **SD-65**: 稼働中のバックエンドは作り直していないので、マイグレーション 0007 (`ai_chat_sessions.has_read`) は dev の DB に未適用。次の起動で入り、既存の会話の印が、添付のある・読み取りの続きがある会話だけに立つこと。
 - **SD-66・SD-73・SD-70 の実機**: 別のノードの行 (読み取りを確認する行) で、(1) `edit_file_replace` を外れる引数で呼ばせたとき、ツールの結果にファイルの行が出ないこと、(2) `read_file` のカードを「常に許可」にして、別の行に替えると同じ `read_file` がカードに戻ること、(3) カードを承認した続きのターンのログ (`log_chat_trace` の `llm_input`) に、assistant の `tool_calls` と tool のメッセージの組が出て、user のメッセージが `ユーザー依頼:` だけであること。Ollama (gemma4:e4b) と llama-server の両方で、承認の続きが続くこと (assistant の直後の `system` の位置は、ここまで実機で試していない)。
 
+## 段 9: 写真 (2026-10-10)
+
+SD-25・SD-29・SD-24・SD-78・SD-26・SD-27・SD-28・SD-75・SD-76 の 9 件を直した。バックエンドだけで閉じる。マイグレーションは 0008 と 0009。
+根は 2 つ。1 つは「バックエンドが 2 つ以上だと、写真の ino が大域の番号になり、写真の DB の `inodes` に行が無い」(SD-25・SD-29)。写真の行に持ち主の uid を持たせて、この構成でも持ち主で決められるようにした。もう 1 つは「可視性で絞る前に LIMIT・OFFSET や上位 N 件を切る」(SD-24・SD-76・SD-78・SD-75)。切る前に、見える物だけに絞った。
+SD-25 を SD-29 より先に直した。共通部品 5 (上限付きの HTTP の本文の読み) は、段 8 の SD-23 の `common/http.rs` の `read_text_capped`・`read_error_body` を SD-28 で使った。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-25 | f0731403 | `photo_assets.owner_uid` を足し (マイグレーション 0008。今ある行は `inodes` の uid から埋める)、写真を登録するとき (`upsert_asset`) にファイルの inode の uid を入れる。顔のクラスタの持ち主 (`photo_owner_uid`) は、写真の DB に inode があればその uid、無ければこの列。持ち主の分からない写真の顔は、どのクラスタとも照合せず、新しいクラスタを作る (`owner_uid IS ?` をやめて `=` にした。NULL どうしが全員の NULL のクラスタと照合していた)。列は、起動時の走査 (変わっていない写真の分) と、chown の `AclUpdated` (写真の行の持ち主だけを更新する軽い処理) でも追う | `stores/migrations/0008_photo_asset_owner.sql`・`stores/db.rs`、`stores/photo_store/{mod,assets,faces}.rs`、`workers/photo_event_worker.rs`、`api/photos/assets.rs` |
+| SD-29 | 3076f11e | 可視性の述語 (`push_asset_visibility_predicate`) が、写真の DB に inode の無い写真を、行が記録した持ち主が呼び手なら見えるとして SQL で決める。呼び手に判定を返す「別のバックエンドの写真」(`undecided_by_sql`) は、inode が無く、かつ呼び手の物でない写真だけになった。数える・集計・顔の絞り込み (`clusters_with_visible_assets` ほか 5 か所) も同じ条件。公開共有の顔クラスタの一覧は、ページの各クラスタごとに `asset_gate` を作り直し、共有の写真を探し直していた (最大 500 回) のをやめた。要求の始めに 1 回作る門が共有の規則そのものなので、返るクラスタには共有の見せる写真が必ずある。この一覧と、顔の一覧・人物の集計は、重い読みの門 (`share_heavy_read`) と作業スレッドの中で行う | `stores/photo_store/{assets,faces}.rs`、`api/shares.rs` |
+| SD-24 | 3076f11e | `list_faces_for_cluster` に `AssetGate` を渡し、`f.asset_id IN (門を通る写真)` で絞ってから LIMIT・OFFSET を切る。ログイン済み (`list_cluster_faces`) と公開共有 (`list_public_photo_cluster_faces`) の 2 本。公開のほうは、ページが空のとき (最後のページの先か、見える顔が 1 つも無いクラスタか) だけ、offset 0 の 1 件を引き直して 404 と空のページを分ける | `stores/photo_store/faces.rs`、`api/photos/faces.rs`、`api/shares.rs` |
+| SD-78 | 38760659 | `resolve_people` に、呼び手に見える人物の id の集合を渡し、`id IN (json_each)` で絞ってから 20 件を切る。ログイン済みは `visible_people` の結果から、共有は共有の人物の一覧 (`summaries`) から集合を作る | `stores/photo_store/people.rs`、`api/photos/assets.rs`、`api/shares.rs` |
+| SD-26 | 38760659 | 人物の名前の一意性を (作った人, 正規化した名前) ごとにした (マイグレーション 0009: `photo_people` を作り直し、`UNIQUE(normalized_name)` を `UNIQUE INDEX (COALESCE(created_by, -1), normalized_name)` に)。作成は作った人を INSERT と同時に記録する (前は作った後に `set_person_creator`)。名前の衝突は、API が先に「同じ作成者の、呼び手に見える人物」の中で調べ、通らなければ 409 `A person with that name already exists`。インデックスの制約違反は `PersonNameTaken` にして同じ 409 に畳む。SQLite の文は返さない | `stores/migrations/0009_person_name_per_creator.sql`・`stores/db.rs`、`stores/photo_store/{mod,people}.rs`、`api/photos/people.rs` |
+| SD-27 | a59e4213 | `AssetsMoved` の見える件数を数えるのをやめ、全員に合図だけ (`count: 0`) を流す。公開共有の根の外の移動は、これまでどおり共有の聞き手に届かない。ログイン済みの写真の SSE は 1 人 16 本まで (17 本目は 429)。本数は SSE が終わると戻る | `api/photos/events.rs`、`common/event.rs` |
+| SD-28 | ce319ea9 | 解析 (1 枚・バッチ) と語の符号化の応答は `read_text_capped` (16 MiB) で読み、失敗の本文は `read_error_body` (64 KiB) で読む。保存の前 (`apply_index_result` の始め、書き込みの鍵を取る前) に `PhotoIndexResult::check` で、画像・顔・動画の瞬間の埋め込みを 1〜4096 次元で有限に、顔を 256 件まで (検出器の順の先頭から)、顔の箱を画像の中 (0〜1 の比率) に、動画の瞬間を 512 件までに、ハッシュの長さを 128 字までに絞る。次元が合わない埋め込みは結果ごと拒む。語の符号化のベクトルも 4096 次元まで。Ollama の `/api/ps` の読みにも上限を付けた | `common/photo_embedding.rs`、`workers/photo_index_worker.rs`、`stores/photo_store/{mod,assets}.rs` |
+| SD-75 | 24b3599d | 類似グループの候補を、基点の写真の持ち主 (`photo_owner_uid` と同じ規則) の写真に限る。持ち主の分からない写真にはグループを作らない。候補は基点の時刻に近い順で 200 件 | `stores/photo_store/similarity.rs` |
+| SD-76 | 24b3599d | 公開共有の検索は、言葉があるとき、共有が見せる写真 (門を通る物) の ino と uuid を、CLIP の Qdrant の絞り (`ino` の `any`) と字幕・OCR の検索の絞り (`uuid` の `any`) に名指しする。上位 300 件と、CLIP の足切りの中央値は共有の中で決まる。共有の写真が 3,000 枚を超えるときは、名指しせずに従来どおり (作成者のライブラリ全体から取って、あとで範囲で絞る) | `api/photos/search_unified.rs`、`api/shares.rs`、`ai_chat/rag_search.rs`、`stores/photo_store/assets.rs` |
+
+### 方針の表と違うところ
+
+- **SD-25: 持ち主の列は、写真の DB に inode があるときは使わない**。方針は「クラスタの照合と可視性の判定はこの列で行う」だが、inode が実際の持ち主なので、行があればそちらを正にした (chown が `photo_assets` に届く前でも、1 バックエンドの構成ではこれまでと同じ結果になる)。列を使うのは inode の行が無い写真 (複数バックエンド) だけ。列は `AclUpdated` と起動時の走査で追う。
+- **SD-25・SD-26: マイグレーションの番号は 0008・0009**。方針は 0007 だが、0007 は段 8 の SD-65 が使った。
+- **SD-25: 持ち主の分からない写真は、「持ち主が NULL のクラスタと照合しない」だけでなく、どのクラスタとも照合しない**。方針の言い方では NULL の持ち主の写真どうしが 1 つのクラスタに入り続ける。新しいクラスタ 1 つに 1 つの顔になり、その持ち主が分かるまで (起動時の走査か次の更新) 顔の解析をやり直さないかぎり増えるだけだが、他人の顔と混ざるよりよいと判断した。
+- **SD-29: 公開の口の SQL の判定は、写真を登録した持ち主が共有の作成者のときだけ**。作成者でない人の写真 (ACL で作成者に見える物) は、複数バックエンドでは引き続き写真ごとに `get_inode` で判定する。ただし判定は作業スレッドと重い読みの門の中で、門は要求ごとに 1 回。
+- **SD-29: 重い読みの門に出したのは、顔クラスタの一覧と顔の一覧、人物の集計**。方針は「公開の口の残りの走査」。アルバムの共有の他の一覧は、段 3 の SD-14 で出した。
+- **SD-27: 数えるのをやめ、数える形は作らなかった**。方針は「数えるなら…」の選択。件数はギャラリーが読まない (再読み込みの合図だけ) ので、やめるほうを取った。副作用: 「見える写真が 1 枚も無い人は、フォルダの移動を聞かない」(SC-64) も無くなり、全員が (パスも件数も無い) 合図を受ける。受けたギャラリーは一覧を引き直すだけで、見える物は変わらない。
+- **SD-26: 衝突の判定は「同じ作成者の人物のうち、呼び手に見える物」**。作成者が記録されていない人物 (前の版が作った物) は 1 つの作成者として扱う。呼び手に見えない同名の人物に当たったときも、インデックスが同じ 409 を返すので、そのときだけは見えない人物の存在が分かる。見えない人物が同じ作成者の物で、呼び手がそれを書ける (改名の対象の人物の作成者が別人) 場合に限る狭い経路で、管理者は全部見える。
+- **SD-76: 小さな共有の CLIP の足切りは、床だけ**。方針は「足切りの中央値も範囲の中で取る」。共有の写真が 600 枚 (深さ 300 の 2 倍) より少ないと、候補の半分は検索に関係のある写真で、中央値が基準線にならず、最良の物の上に足切りが上がる (`search_unified.rs` の `clip_candidates` のコメントにある、種類を絞ると 10 本中 8 本のクエリで CLIP が空になった 2026-09-28 の dev の実測と同じ)。そのため 600 枚以上の共有だけ中央値の倍率を使い、それより小さい共有は床 (`PHOTO_SEARCH_CLIP_MIN_SCORE`、0.06) だけで切る。小さい共有では CLIP の裾に関係の薄い写真が増えるが、順位は変わらない。
+- **SD-76: 3,000 枚を超える共有は直っていない**。Qdrant に名指しする ino・uuid が数十万字になるため。この大きさでは従来どおり、作成者のライブラリ全体の上位 300 件から共有の範囲を絞る。
+
+### テスト
+
+- SD-25: `photo_store/mod.rs` の `a_photo_on_a_second_backend_keeps_its_owner_for_its_clusters` (複数バックエンドの大域の ino で、持ち主ごとにクラスタが分かれ、同じ持ち主は 1 つに入り、持ち主の分からない写真は他と混ざらず、そのクラスタの持ち主が NULL であること)、`the_owner_of_a_photo_row_follows_the_file` (chown の更新、一致していれば書かないこと、持ち主を持たない保存で消えないこと)、`the_migration_fills_in_the_owner_from_the_inode` (0008 の埋め戻し)。
+- SD-29: `a_photo_on_a_second_backend_is_judged_by_its_recorded_owner` (集計の `visible` と `foreign` の分け方、門を通した一覧に、自分の写真と、呼び手が通した他人の写真だけが出ること)。
+- SD-24: `a_page_of_a_clusters_faces_counts_only_the_faces_the_gate_shows` (見えない顔を挟んでも、1 件ずつの offset に隙間が無く、最後の先は空)。
+- SD-78: `the_people_a_word_names_are_cut_from_those_allowed` (他人の 25 人が先に並んでも自分の人物が 20 件に入ること)。`underscores_and_percents_in_a_search_match_themselves` は新しい引数に合わせた。
+- SD-26: `a_name_is_taken_per_creator` (別の作成者は同名でよく、同じ作成者は `PersonNameTaken`、改名も同じ、作成者の無い人物は 1 つの空間)、`a_person_name_is_refused_only_for_the_same_creators_people` (API: 別の人の同名は作れる。同じ人の同名は 409 と固定の文)。`stores/db.rs` の `rebuilding_the_people_table_keeps_what_references_it` (人物と、それを参照する 3 つの表の行がそろったまま残り、カスケードが働き、外部キーが戻り、名前が作成者ごとに一意なこと)。
+- SD-27: `photo_event_stream` まわりの `library_news_reaches_listeners_without_the_librarys_numbers` を、全員に `count: 0` で届き、共有の根の外の移動は聞き手に届かない形に直した。`events.rs` の `a_user_keeps_a_bounded_number_of_streams` (2 本まで、3 本目は 429、別の利用者は別、閉じると戻り、何も残らないこと)。
+- SD-28: `photo_store/mod.rs` の `an_index_result_is_held_to_what_a_model_could_send` (顔 256 件で切れ、範囲外・NaN の箱の顔が落ち、空・長すぎ・NaN の埋め込みは結果ごと拒まれ、動画の瞬間 512 件・ハッシュ 128 字を超えると拒まれ、ストアが書く前に拒むこと)、`photo_index_worker.rs` の `an_endless_analysis_reply_is_refused` (果てしない応答が上限で拒まれること)。上限付きの読み自体のテストは段 8 の `http.rs`。既存の `manual_face_work_follows_the_face_not_the_detector_order` は、画像の外へはみ出す箱 (0.9 + 0.2) を使っていたので 0.75 に直した。
+- SD-75: `a_similarity_group_holds_one_owners_photos` (別の持ち主の写真・持ち主の分からない写真が入らず、別の持ち主には相手が無いこと)。
+- SD-76: `search_unified.rs` の `the_clip_filter_can_hold_the_search_to_a_set_of_photos`、`rag_search.rs` の `the_prefilter_can_hold_the_search_to_a_set_of_files` (`ino`・`uuid` の `any` が `must` に入り、ACL とモダリティの形は変わらないこと)、`photo_store/mod.rs` の `the_photos_of_a_scope_are_named_unless_there_are_too_many` (門を通る写真の名指しと、上限を超えたら `None`)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1229 件通過、2 件は無視の印つきで前から)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。設定・async-setup.sh・フロントは触っていない。最後に全件を流したときは、同時に別の段が async-setup.sh を書き換え中で、それを読む `common::app_config::tests::ollama_runs_in_the_ai_units_sandbox` と `common::convert_broker::tests::the_setup_makes_the_broker_named_here` が落ちた (この段の変更とは無関係)。
+- 実機 (dev) では、新しいバイナリを入れず (稼働中のバックエンドは再起動しない)、dev の DB の複製 (`/root` に backup、確認後に消した) にマイグレーション 0008・0009 の SQL を流して確かめた: 780 枚の写真すべてに `owner_uid` が入ること、人物の表の作り直しのあとで 4 つの表の行数が変わらず、外部キーの検査が空であること、2 本のインデックスができること。一覧・顔クラスタ・検索の API は、新しいバイナリで動かしていないので確かめていない。
+
+### 気づいた別の問題
+
+- **dev の DB は 0001 の書き換えに追いついていない**。稼働中の DB は `user_version` 3 で、`photo_people.created_by` (SR-22) も `inodes.content_writer_uid` (SR-12) も無い。方針 (稼働系は dev だけ、壊して作り直す) どおりなら次のセットアップで作り直されるが、作り直さずに新しいバイナリを起動すると、0009 が `created_by` を写せず起動に失敗する (0001 に書き足した列は、番号付きのマイグレーションでは入らない)。そのまま起動する前に、DB を作り直すか、`photo_people.created_by` を足すこと。
+- **マイグレーション 0009 は、外部キーを切って表を作り直す初めての物**。`db.rs` の実行側に `REBUILDS_REFERENCED_TABLES` (番号と、参照している表) を足した。`PRAGMA foreign_keys` はトランザクションの中では変えられないので、その番号のあいだだけ外から切って、コミットの前に参照している表を `foreign_key_check` で調べ、戻す。以後、`ON DELETE CASCADE` で参照される表を作り直す移行は、ここに足す。
+- **複数バックエンドの構成のフォルダの写真共有は、写真を 1 枚も出さない** (`photo_asset_view.virtual_path` が空になるため、範囲 `Directory` が何にも当たらない)。調査の SD-29 に「機能の問題」として書かれていた物で、この段では直していない。
+- **複数バックエンドの構成では、今ある写真の顔クラスタは持ち主 NULL のまま**。0006 が `inodes` から埋められなかった物で、0008 は写真の行を埋めるだけ。顔の解析をやり直すと新しい持ち主のクラスタに入る。古い NULL のクラスタは名前と別名を持ったまま残り、誰のクラスタにも照合されない。
+- **今ある類似グループには、別の持ち主の写真が混ざった物が残る** (SD-75)。次にその写真が更新されるまで、1 回作られたグループは変わらない。応答の `rank` の欠番や PATCH の 403 は、その混ざった物でだけ起こる。グループを作り直す入口 (`refresh_similarity_for_asset_by_id` の全件版) は、この段では足していない。
+- **公開共有の SSE の `photo_event_as_seen_by` を、SD-27 で全員に同じ合図にした**ので、`AssetsMoved` の `count` は常に 0 になる。フロントの型 (`count: number`) は残っている。
+
+### 次のセットアップで確かめること
+
+- **マイグレーション 0008・0009**: 稼働中の dev のバックエンドは作り直していない。次のセットアップで DB が作り直されるなら、新しい DB が 0001〜0009 を通ること (`user_version` 9)。作り直さずに起動するなら、上の「気づいた別の問題」の `created_by` を先に足すこと。
+- **複数バックエンドの構成の実機**: dev は object 1 つなので、SD-25・SD-29 の経路は実機で通っていない。fs か gdrive のバックエンドを足した環境で、(1) 2 人が同じ人物の写真を上げても顔のクラスタが分かれること、(2) 自分の写真だけの一覧・顔クラスタ・検索が、写真の枚数によらず速いこと、(3) アルバムの共有の顔クラスタの一覧が重くならないこと。
+- **公開共有の検索**: 共有の写真が 600 枚より少ない共有で、言葉の検索が (CLIP の床だけの足切りでも) 順位として妥当なこと。AI の検索が有効な共有で、`RUST_LOG=fs=debug` の `photo search relevance cut` の `total` が、共有の枚数以下になること。
+- **写真のギャラリー**: フォルダの名前を変えたとき、ギャラリーが一覧を引き直すこと (`assets_moved` の合図は残っている)。同じ利用者のタブを 17 個開くと、17 個目の SSE が 429 になること。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
