@@ -483,7 +483,8 @@ dev のコンテナはセットアップで作り直される。次に流した�
   - `editor_collab::only_what_an_update_changed_is_sent_on` (806f4d69): 別のテストが共同編集の上限を環境変数 `FS_EDITOR_COLLAB_MAX_BYTES` で 2,000 に下げていて、並列の 50,000 バイトの編集が「大きすぎる」になった (3 回に 1 回)。上限をスレッドごとの値にした。
   - `stores::db::holding_the_writer_is_timed_at_the_call_site`: 保持時間の記録は全テストで共有で、上位 15 件しか出さないので、負荷で押し出された。全件で見る。
   - `media_jobs::lent_slots_come_back`・`media_metadata_event_worker` の 1 件・`catch_up` の 1 件: 数十ミリ秒の幅を実時計で測っていた。`start_paused` の停止した時計にした (貸した枠の期限は `tokio::time::Instant` に)。`Cargo.toml` の dev-dependencies に tokio の `test-util` を足した (`Cargo.lock` は変わらない)。
-  - `convert_broker::a_run_gets_its_files_and_gives_back_its_output` は、CPU の負荷 12 本の下で 25 回、全件 8 回流しても再現しなかった。原因は分からず、触っていない。負荷 8 本の全件の実行 8 回のうち 1 回、別の `rag_index_worker::documents::tests::pdftotext_and_soffice_give_the_text_through_the_converter` が落ちた (実時間の期限のように見える)。直していない。
+  - `convert_broker::a_run_gets_its_files_and_gives_back_its_output` (別のコミットで直した): 子のシェルが開いている記述子を `ls /proc/$$/fd | sort -n | tr ...` で数えていたが、dash はパイプラインの両端を fork し終わるまで握っているので、`ls` がそれを数えて「0 1 2 3 4 5」になることがある。シェルだけの 1,500 回の繰り返しで 2 回出た (負荷の無いときでも)。パイプもリダイレクトも使わない `ls /proc/$$/fd` 1 本にした (3,000 回の繰り返しで常に同じ)。
+  - **まだ不安定なテスト (直していない)**: CPU の負荷 8 本の下で全件を 20 回ほど流したとき、`workers::ffmpeg_worker::tests::ffmpegs_output_is_read_with_a_cap` (進捗の数値が最後の行まで届かない)・`a_concat_list_converts_nothing` (実際の ffmpeg を実時間で動かす)・`rag_index_worker::documents::tests::pdftotext_and_soffice_give_the_text_through_the_converter` が、1 回ずつ落ちた。どれも実物の子プロセスと実時間の期限に頼るテストで、負荷が無ければ通る。全件を普通に流して再現するのは editor_collab の 1 件だけだった。
 
 ### 気づいた別の問題
 
