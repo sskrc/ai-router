@@ -251,6 +251,102 @@ dev のバックエンドは再起動していない。async-setup.sh・設定�
 - **SD-51**: `/mnt/rag` で `touch 'a\b'`・`mkdir $'x\ny'` が `Invalid argument` になり、普通の名前 (日本語・空白・先頭のドット) は今までどおり作れること。Samba (Windows のエクスプローラー) から普通のフォルダ・ファイルが作れること。
 - **段 1 の別件**: 音声ファイル (mp3 など) を上げた後、rich-metadata が取れること (門が混んでいると、最初は空で、GET で後から埋まる)。
 
+## 段 5: 変換器と子プロセス (2026-10-10)
+
+SD-15・SD-21・SD-60・SD-18・SD-63・SD-16・SD-19・SD-20・SD-44・SD-64・SD-61・SD-62 の 12 件を直した。
+バックエンドだけでなく、セットアップ (async-setup.sh) のユニットも変わる。
+どれも「細工したファイルで乗っ取られた変換器・子プロセスが、ホストのどこまで届くか」を狭める直しである。
+段 9 (10-07) で変換器を専用の uid・空のネットワーク・作業場所に閉じ込めたが、マウント (FUSE・データ・`/tmp`)・システムコール・子の出力の量・仲介の入口・yt-dlp の後処理・環境の継承が残っていた。
+
+決めること 3 (SD-15) は推奨の案のとおり、2 つとも入れた。
+共通部品 3 (変換器のマウント名前空間) は新しい `common/converter_sandbox.rs` にまとめた (SD-61 の seccomp も同じ所)。
+LXD のコンテナ rag-system-dev の中で、`unshare(CLONE_NEWNS)`・tmpfs・bind・seccomp が root のバックエンドの子として動くことを実際に確かめた (下の「dev での確かめ」)。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-15 | ab99d1c9 | `directory_uid_allowed` に上限 (開始値から 100 万) を置き、systemd の動的な uid (61184〜65519) を外す。変換器の uid (3000000〜) が範囲の外になり、ACL の `*` の対象にならない。範囲の上限と変換器の下限の関係をテストで固定し、セットアップは `AUTHENTIK_LDAP_UID_START` が 2000000 を超えると止まる。変換器は `unshare(CLONE_NEWNS)` した名前空間で動き、FUSE のマウントの親 (隠せなければマウントポイント自身)・データディレクトリ・fs バックエンドの置き場・設定の DB を、空の読み取り専用 tmpfs (ファイルは `/dev/null`) で覆う。覆う一覧は起動時と設定の保存のたびに作り直す | `common/directory_accounts.rs`、`common/converter_sandbox.rs` (新規)、`common/converter.rs`、`api/config.rs`、`main.rs`、`async-setup.sh`、`docs/setup.md` |
+| SD-21 | ab99d1c9 | 同じ名前空間で、`/tmp`・`/var/tmp`・`/dev/shm` に変換器の作業場所を bind する。残した物は作業場所と一緒に消え、ホストの `/tmp` には何も残らない | `common/converter_sandbox.rs`、`common/converter.rs` |
+| SD-60 | b84c7dfb | `common::process` は、子の終わりを pidfd (async) か `waitid(WNOHANG\|WNOWAIT)` (blocking) で見て、グループを止めてから刈り取る。刈り取った後は `ProcessGroup` が二度と `killpg` しない。stdout の上限を超えた読み手の thread からの `killpg` もやめ、本体の側から止める | `common/process.rs`、`common/convert_broker.rs` |
+| SD-18 | bf3b4d8e | 変換ジョブの ffmpeg を `GroupedChild` (`common::process` に新設。自分のプロセスグループで起動し、終わり・取り消し・drop でグループごと止める) で動かす。stderr は末尾 64 KiB、進捗の stdout は 1 行 4 KiB の `for_each_line`。引数に `-hide_banner -loglevel error -nostats` を足した | `workers/ffmpeg_worker.rs`、`common/process.rs` |
+| SD-63 | bf3b4d8e | whisper.cpp の CLI を `run_capped` で動かす (期限は 1 時間 + 音声の長さの 6 倍で最長 1 日、stdout 64 MiB、グループ停止、stderr は末尾)。行ごとに全部溜めて流していた `run_command_with_live_logging` と `collect_logged_output` は無くした | `workers/rag_index_worker/whisper.rs`、`documents.rs`、`mod.rs` |
+| SD-16 | 1a4e2a72 | `rag-convert.socket` は `SocketGroup=rag-convert-clients` (rag-index と rag-ai だけ)・0660、1 人 24 本まで。`serve` は読む前に `SO_PEERCRED` を確かめ、要求の読み全体に 5 秒の期限を持たせる。抽出の仲介に繋がらなかった文書 (Spawn・Wait の失敗) は、名前だけのインデックスで完了にせず、タスクを失敗にして後でやり直す | `common/convert_broker.rs`、`async-setup.sh`、`workers/rag_index_worker/{documents,units,ingestion}.rs` |
+| SD-19 | ac3e64a5 | 1 人が実行中か待ちに持てる変換は 8 件 (同時に走るのは 2 件。残りは門の枠を持たずに待つ)、全員で 64 件。超えたら 429。変換の級が持てる枠は全体の半分 (1 つは残す)。長さに応じた期限 (30 分 + 長さの 20 倍、最長 1 日) を過ぎたら ffmpeg をグループごと止め、期限切れはソフトウェアでやり直さない | `workers/media_jobs.rs`、`workers/ffmpeg_worker.rs`、`api/convert.rs`、`ai_chat/operations.rs`、`docs/architecture.md` |
+| SD-20 | e832492a | yt-dlp は `--ffmpeg-location` を存在しない場所にし `--fixup never` で、自分では ffmpeg を起こさない (`--extract-audio`・`--merge-output-format` もやめた)。結合と音声の取り出しは、yt-dlp が終わった後に、同じ作業場所のネットワークの無い ffprobe・ffmpeg (`ytdlp_post.rs`) が行う。ファイルはリンクを辿らずに開いた記述子で渡し、結果は作業場所で作った記述子へ書く | `ai_chat/ytdlp_post.rs` (新規)、`ai_chat/operations.rs`、`common/ffmpeg.rs`、`common/converter.rs`、`docs/AI_Chat.md` |
+| SD-44 | 961d957d | ネイティブのプローブ (`--help`・`--list-devices`・nvidia-smi・rocminfo・ldconfig) を `probe_command` (`clear_environment`) で起動する | `common/native_binaries.rs` |
+| SD-64 | 523d104a | stdio の MCP の起動を「root の `env` が環境を空にする → `setpriv` で rag-mcp に降りる → サーバー」の順にする。動いている stdio のサーバーが 0 になったとき、rag-mcp の全プロセスを `kill -9 -1` で止める (数と掃除は 1 つの鍵の下) | `ai_chat/mcp.rs`、`docs/AI_Chat.md` |
+| SD-61 | cd61d15b | バックエンドの変換器は、`NO_NEW_PRIVS` の後に seccomp の BPF を入れる (unshare と clone の `CLONE_NEWUSER`・setns・io_uring・bpf・perf_event_open・userfaultfd・鍵リング・マウント系・カーネルモジュールを `EPERM`、`clone3` を `ENOSYS`)。`rag-convert@` と、AI・索引のユニットが共有する `ai_unit_sandbox_lines` に `SystemCallFilter=@system-service`・`SystemCallErrorNumber=EPERM`・`SystemCallArchitectures=native`、AI のユニットには `RestrictNamespaces=yes` を足した | `common/converter_sandbox.rs`、`common/converter.rs`、`async-setup.sh`、`docs/setup.md` |
+| SD-62 | cd61d15b | `rag_convert_run` は、始めに自分が PID 名前空間の 1 番か確かめ、違えばクライアントに断りを返して終わる。セットアップは、systemd の版が 257 より前なら止まる | `bin/rag_convert_run.rs`、`common/convert_broker.rs`、`async-setup.sh` |
+
+### 方針の表と違うところ
+
+- **SD-15: 上限は「`AUTHENTIK_LDAP_GID_START` の手前」でなく「UID の開始値から 100 万」にした**。`AUTHENTIK_LDAP_GID_START` はコンテナの設定 (`c`) だけで、バックエンドの env には入らない。セットアップが「GID の開始値 ≥ UID の開始値 + 100 万」を求めるので、同じ位置になる。変換器の下限 (3000000) より下に収まるよう、開始値は 2000000 までに限る (セットアップの検査と、`directory_accounts.rs` のテスト)。
+- **SD-15: 覆うのは「親の tmpfs」だけでなく、親が隠せないときのマウントポイント自身も**。親が `/` や `/opt`・`/var/lib` のように、変換器が使うものを含むとき。含むものの一覧 (`NEEDED`) は、AI のユニットの `unit_may_hide` に合わせた。変換器自身のプログラム (`AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR`) を含む置き場も覆わない (dev の backend.env は、古いセットアップの値でデータディレクトリの中を指していた。警告を出して見えるままにする。今のセットアップはデータディレクトリの中を断る)。
+- **SD-15: 名前空間を作れない環境では、警告を 1 回出して今までどおり動かす**。空のネットワーク名前空間 (SC-13) と同じ扱いで、作れなくて全部の変換が止まるより良いと判断した。root の LXD・systemd の環境では作れる。
+- **SD-21: 3 つの場所に同じ作業場所を bind する**。ツールが `/tmp` で作る `.X11-unix` のような物は要らない。作業場所の中で `/tmp`・`/var/tmp`・`/dev/shm` は同じ物で、ホストの tmpfs (メモリの課金) は使わない。
+- **SD-60: 刈り取る前の見張りは、blocking は `waitid` の間引いた確認、async は pidfd** にした。仲介 (`convert_broker::watch`) の `waitid(WNOWAIT)` と同じ関数 (`leader_has_ended`) を使う。pidfd が作れない核では、1〜50 ms の確認に戻る。
+- **SD-18: 方針に無い 2 つを足した**。ffmpeg の引数 `-hide_banner -loglevel error -nostats`。調査にあるとおり、変換の本体には `-loglevel` が無く、進捗と統計の行が変換の長さに比例して溜まっていた。失敗したときの 1 行 (最後の空でない行) は error の水準でも出る。もう 1 つは `GroupedChild` の新設で、`run_capped` と同じ「グループを止めてから刈り取る」順を、進捗を読みながら待つ呼び手にも使えるようにした。
+- **SD-63: 「ログには末尾だけを残す」ので、whisper.cpp の出力を 1 行ずつ流す live のログは無くなった**。完了後に `persist_whisper_run_log` へ末尾が渡る。期限は方針に無く、SD-19 の「入力の長さに応じた期限」と同じ考えで、WAV の大きさ (16 kHz・mono・16 bit の 1 秒 32 KB) から出した。
+- **SD-16: 抽出の失敗のうち、やり直すのは「走らなかった」ものだけ**。仲介に繋がらない・仲介が走らせずに閉じた (`RunError::Spawn`・`Wait`) とき。pdftotext・soffice が走ってエラー終了・期限切れ・出力が空のときは、今までどおり名前だけで完了にする (読めない PDF を何度もやり直さない)。方針に無い `MaxConnectionsPerSource=24` も足した (1 人が 32 本を取らない)。AF_UNIX での数え方 (送り手の uid) は、systemd の文書による。dev では動かして確かめていない。
+- **SD-19: 上限の値は定数**にした (1 人 8 件・同時 2 件・全体 64 件、変換の枠は半分)。設定表の鎖に載せていない (段 3 の SD-30 と同じ理由)。キャンセルした直後の、まだ止まり切っていない ffmpeg は数えない。
+- **SD-20: 「ネットワークの無い別の Converter」は、別の作業場所でなく、同じ作業場所の `Converter::in_workspace`** にした。yt-dlp はもう終わっていて、同じ uid の ffmpeg が同じ作業場所のファイルを、ネットワークの無い名前空間で読む。別の作業場所だと、最大数 GB のファイルを写すことになる。同じ uid でも、yt-dlp のプロセスは作業場所を消すときに kill 済み。出力は `Workspace::create_file` の記述子 (`-fd`) に書く。`output_format_args` に mkv・m4a・opus を足した。
+- **SD-20: `--audio-quality` 相当は mp3 の `-q:a 2`・aac 192k・opus 128k に決め打ち**にした (yt-dlp の既定 5 は低め)。ソースが既にその codec なら再符号化せず copy する。
+- **SD-61: seccomp は許可の表でなく、断る表にした**。変換器は ffmpeg の全 codec・ImageMagick の delegate・LibreOffice・Python で、許可の表は 1 つ漏れても現場で変換が落ちる。クレートを足さず、BPF を `common/converter_sandbox.rs` で手で組んだ (x86-64 と aarch64 で `AUDIT_ARCH` と `libc::SYS_*` を切り替える)。ユニット側の `SystemCallFilter=@system-service` は許可の表だが、systemd 259 の `@system-service` は io_uring・unshare・keyctl を含むので、ユーザー名前空間の抑止は `RestrictNamespaces=yes` (AI のユニット) と `rag-convert@` の既存の `RestrictNamespaces=yes` に頼る。
+- **SD-61: `SystemCallFilter` は `rag-llama-embedding`・`rag-index-worker`・`rag-whisper` にも掛かる** (`ai_unit_sandbox_lines` を共有しているため)。方針の「rag-convert@・rag-index・rag-ai」より広い。dev の GPU で確かめたので外さなかった。断った呼び出しは `SystemCallErrorNumber=EPERM` でエラーにし、プロセスは殺さない。
+- **SD-62: セットアップの検査は、版 (257 以上) が足りなければ `die`**。AI ノードのセットアップも通るが、既定の `ubuntu:26.04` は 259 なので当たらない。実行が PID 名前空間に入ったかは、`rag_convert_run` が自分で見る (古い systemd で更新が漏れたときの最後の守り)。
+- **SD-64: 掃除は「最後の stdio の呼び出しが終わったとき」**にした (方針は「呼び出しの後に」)。rag-mcp は全部のサーバーで共有する 1 つの uid なので、1 件ごとに `kill -9 -1` すると、同時に走る別の呼び出しを殺す。数と掃除は 1 つの鍵の下に置き、数えた後に始まる呼び出しを掃除が殺さない。
+
+### dev での確かめ
+
+dev のサービスは再起動していない。`async-setup.sh` は流していない。確かめには、セットアップが書くのと同じ中身を、別の名前 (`rag-convert-t.socket` ほか、後で全部消した) で手で入れた。
+
+- **SD-16・SD-61・SD-62 (rag-convert@)**: `async-setup.sh` の 2 つのヒアドキュメントを、変数を埋めて取り出し (`/run/rag-convert-t.sock` に変えるだけ)、同じユニットを入れた。rag-index (新しいグループの一員) から ffprobe・ffmpeg・pdftotext・soffice が通ること、グループ外の nobody は `Permission denied` になること、黙って繋いだ接続が 5.2 秒で閉じられること、1 バイトずつ送る接続が 5 秒で切られること、`PrivatePIDs=no` に書き換えると断りが返ること (pid が 1 でない旨) を見た。
+- **SD-61 (AI のユニット)**: dev の GPU (RTX 2060) で、実物のサービスを一時ユニット (`systemd-run`) として別のポートで起動し、同じ絞り (`SystemCallFilter=@system-service`・`SystemCallErrorNumber=EPERM`・`RestrictNamespaces=yes`・`SystemCallArchitectures=native`・`NoNewPrivileges=yes`) の下で動かした。CLIP は CUDA に読み込み、テキストの符号化が通った。顔と OCR (yomitoku) も読み込みが通った。llama-embedding は `llama-native-launcher` (CUDA) が埋め込みを返した。whisper_service は whisper.cpp (CUDA 13.2) で WAV の文字起こしが通った。journal に EPERM・SIGSYS は出なかった。rag-index-worker の実物は、dev のタスクを横取りするので動かしていない (同じ Rust・tokio の whisper_service が通った)。
+- **SD-15・SD-21・SD-61 (バックエンドの変換器)**: dev の rag-backend は、rag-convert の利用者が無く (セットアップの前)、変換器をそもそも起動できない。そこで cargo のテストが root で `nobody` とプールの uid を使うのと同じ道で、実物の変換器を、実際に使う `scratch_places()` (`/tmp`・`/var/tmp`・`/dev/shm`) と seccomp の下で動かした。ffmpeg・ffprobe・ImageMagick・exiftool、NVENC/NVDEC (`-hwaccel cuda`・`h264_nvenc`)、realesrgan-ncnn-vulkan (Vulkan の GPU)、yt-dlp と Python (スレッド・subprocess・asyncio) が通った。`unshare -U` と同じ呼び出しは `EPERM`、`clone3` は `ENOSYS` で、スレッドと fork と `os.system` は通る (テストに入れた)。
+- **SD-20**: 実物の yt-dlp (2026.08.19) を、ローカルの HTTP サーバーが出す DASH (映像と音声が別) に向けて、`--ffmpeg-location` と `--fixup never` 付きで動かした。`manifest.f0.mp4` と `manifest.f1.m4a` の 2 つが残り、`ytdlp_post.rs` が `manifest.mp4` に結合した。音声だけの取得は `manifest.mp3` になった (確かめた後に一時のテストは消した)。
+- **SD-64**: dev には rag-mcp が無いので、テストの代役 (`nobody`) で、環境を空にする `env` が `setpriv` より前にあること、サーバーの環境・uid・グループ・NNP・作業ディレクトリ・記述子が今までどおりのこと、掃除が別の利用者の子に触らないこと (`games` の利用者で) を確かめた。
+- dev に作った物 (グループ `rag-convert-clients` への rag-index の追加、一時のユニット・ソケット、`/var/lib/rag-sd-test`) は、確かめた後に全部消した。ビルドは、前の段と同じ `apps/backend-rs/target` (dev の稼働中のバイナリのある `/var/lib/rag-system/dev/backend-target` は使っていない)。
+
+### テスト
+
+- SD-15: `directory_accounts.rs` の 2 件 (上限・動的 uid・変換器の uid が範囲の外、開始値の上限で範囲が変換器に届かないこと、セットアップが同じ上限で止めること)。`converter.rs` の `a_converter_has_mounts_of_its_own` (覆われた親は空・マウントの中は見えない・データベースは空・ホストの側は変わらない)、`what_a_converter_needs_is_not_covered`、`converter_sandbox.rs` の 3 件 (管理画面で足した置き場・オブジェクトのプールと DB の付属のファイル・設定の DB が覆われること、変換器自身のプログラムを含む置き場を覆わないこと、作業場所は覆わないこと)。
+- SD-21: `what_a_converter_leaves_in_tmp_goes_with_its_workspace` (3 つの場所が同じ作業場所で、ホストには何も残らず、作業場所と一緒に消えること)、`the_converters_work_in_the_mounts_they_are_given` (ffprobe・ffmpeg・ImageMagick が、覆った名前空間で通ること)。
+- SD-60: `a_group_is_not_signalled_after_its_leader_is_reaped` (刈り取った後は、同じ番号のグループを止めないこと。刈り取る前は、グループの全員を止めること)、`a_leader_is_waited_for_without_being_reaped` (pidfd で待っても刈り取らないこと)。既存のグループを止めるテスト 4 件は、新しい順で通る。
+- SD-18: `ffmpegs_output_is_read_with_a_cap` (stderr 60 MB・改行の無い stdout 60 MB でも stderr は 64 KiB 以内、後の進捗の行を読めること)、`what_ffmpeg_started_goes_with_it` (終わっても取り消しても、子の子が残らないこと)。
+- SD-63: `the_cli_is_run_with_a_limit_a_cap_and_its_group` (stdout の上限・期限切れ・グループ・stderr の末尾)、`the_cli_is_given_time_for_the_sound_it_hears`。
+- SD-16: `convert_broker.rs` の `a_peer_not_named_is_answered_before_it_sends_anything` (何も送らなくても断りが返ること)、`a_request_is_cut_at_one_deadline` (黙った接続と 1 バイトずつ送る接続が全体の期限で切れること)、セットアップのユニットの確認 (グループ・0660・0666 でないこと)、`documents.rs` の `an_extractor_that_did_not_run_is_tried_again`。
+- SD-19: `media_jobs.rs` の `conversions_hold_only_part_of_the_gate`、`ffmpeg_worker.rs` の `conversions_are_counted_for_each_user_and_in_all`・`a_conversion_is_stopped_at_its_limit`。
+- SD-20: `ytdlp_post.rs` の 4 件 (結合・音声の取り出し・コピー・何もしない場合・メディアでないファイル、変換が名前空間にネットワークを持たないこと、`.f<id>` の名前の規則、音声の形式ごとの引数)。
+- SD-44: `a_probe_starts_with_an_emptied_environment`・`every_probe_goes_through_probe_command`。
+- SD-64: `the_environment_is_emptied_before_the_user_changes`・`what_a_server_leaves_is_swept_after_the_last_one`・`the_sweep_kills_what_a_user_left_and_nothing_else`、既存の 2 件は新しい順で通る。
+- SD-61: `a_converter_cannot_make_a_user_namespace`、`the_filter_is_a_program_the_kernel_takes`、ユニット側の行の確認 (`rag-convert@` と `ai_unit_sandbox_lines`)。
+- SD-62: `a_run_outside_a_pid_namespace_of_its_own_is_refused`。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1171 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`、設定の雛形が `docs/settings-reference.toml` と一致すること。全件を何十回か流して、`api::editor_collab::tests::only_what_an_update_changed_is_sent_on` が数回、`common::convert_broker::tests::a_run_gets_its_files_and_gives_back_its_output` と `stores::db::tests::holding_the_writer_is_timed_at_the_call_site` が 1 回ずつ落ちた (どれも 1 つずつ流すと通る。下の「気づいた別の問題」)。
+
+### 気づいた別の問題
+
+- **SD-64 のコミット (523d104a) は、全件を流さずに push したため、次のコミット (cd61d15b) まで `every_program_the_crate_starts_is_accounted_for` が落ちたままだった**。`mcp.rs` が `setpriv` を直に起動するのに、「起動するプログラムの一覧」に載せていなかった。cd61d15b で一覧に足した。
+- **段 4 の `only_what_an_update_changed_is_sent_on` (`api/editor_collab.rs`) が、全件を並列に流すと、10 回に 1 回ほど落ちる** (「The document is too large for collaborative editing」)。SD-11 の「セッションの合計の大きさ」の上限が、全体で共有する記録で数えるので、並列に流れる別のテストのセッションと合わさって超えるのだと思う。テストごとに記録を分けるか、上限を一時的に上げる必要がある。この段では触っていない。
+- `convert_broker` のテスト (`a_run_gets_its_files_and_gives_back_its_output`) と `stores::db` の 1 件も、負荷で 1 回ずつ落ちた。前の段の記録にあるとおり、負荷で揺れるテスト。
+- **dev の rag-backend では、バックエンドの変換器が動かない**: 利用者 rag-convert が無く、ユニットに `Delegate=yes` も無い (セットアップの前)。この段の変換器の分離 (マウント名前空間・seccomp・`/tmp` の差し替え) は、dev ではセットアップを流し直すまで効かない。確かめは cargo のテストで、同じ道 (root の子として、プールの uid へ) を通した。
+- **dev の backend.env の `AI_IMAGE_UPSCALE_BINARY` は、データディレクトリの中 (`/srv/rag-data/tools/...`) を指す**。今のセットアップはこれを断る (SR-43) が、dev は古い値のまま。覆う一覧は、この置き場を含むデータディレクトリを覆わずに警告する (SD-15 の違うところの 2 つ目)。
+- **変換器から見える `/proc` はホストのまま**で、ほかの利用者のプロセス (whisper-server のコマンドライン、SD-17) が見える。変換器の名前空間で `/proc` を `hidepid=invisible` で付け直せば隠せるが、procfs のオプションの効き方 (PID 名前空間ごとに 1 つ) が核の版で違うので、この段ではやらなかった (段 6 の SD-17 と合わせて見る)。
+- **名前空間を作れない環境では、変換器は覆いなしで動く** (警告を 1 回出す)。ネットワーク名前空間と同じ扱いで、2 つとも「黙って弱くなる」ので、`journalctl -u rag-backend` に `cannot be made` が出ていないことを、セットアップの後に見たい。
+- **`rag-index-worker` のユニットの `SystemCallFilter` は、dev で実物を動かしていない** (タスクを横取りする)。Rust・tokio の `whisper_service` (同じ土台) が通ったこと、`rag-whisper` が使う `whisper-server`・`rag-llama-embedding` が CUDA で通ったことが根拠。
+- 段 1〜4 の「気づいた別の問題」に、変換器に関わる物は無かった (段 1・4 の rich-metadata・サムネイルの抽出は、zip の走査の話で、変換器ではない)。10-07 の段 9 の「`common::process` は刈り取った後にグループを止める」は SD-60 で直した。
+
+### 次のセットアップで確かめること
+
+dev のサービス・ユニットは何も変えていない。次にセットアップを流したとき (または本番へ上げるとき) に確かめること。
+
+- **SD-16**: `getent group rag-convert-clients` に rag-index と rag-ai が入り、`ls -l /run/rag-convert.sock` が `srw-rw---- root rag-convert-clients` になること。rag-index-worker・rag-whisper を起動し直した後、`grep Groups /proc/<pid>/status` にそのグループが出て、索引 (PDF・doc・動画のフレーム) と文字起こしが通ること。`journalctl -u 'rag-convert@*'` に断られた接続が無いこと。
+- **SD-61・SD-62**: `systemctl show rag-convert@.service -p SystemCallFilter -p RestrictNamespaces` と、`systemd-analyze security rag-yomitoku.service` などで、絞りが付いていること。AI のサービス (OCR・顔・CLIP・文字起こし・埋め込み)・索引が今までどおり動き、journal に `SIGSYS`・`Operation not permitted` が増えていないこと。GPU が AMD (ROCm)・Intel の構成でも見る (dev で試せたのは NVIDIA だけ)。
+- **SD-15・SD-21・SD-61 (バックエンドの変換器)**: サムネイル・プレビュー・動画の変換・メタデータの読み取り・画像の高解像度化 (realesrgan)・yt-dlp が通ること。変換中の ffmpeg のプロセスで、`readlink /proc/<pid>/ns/mnt` がバックエンドのものと違い、`ls /proc/<pid>/root/mnt` が空であること。`journalctl -u rag-backend` に `a mount namespace for the converters cannot be made` と `is in a directory that would be hidden` が無いこと。
+- **SD-15 (uid の範囲)**: LDAP の利用者の uid に 61184〜65519 のものが無いこと (あるとその人はログインできない)。Authentik の uid は開始値 (10000) に利用者の番号を足すので、利用者が 5 万人を超えるまでは当たらない。`AUTHENTIK_LDAP_UID_START` を 2000000 より大きくしている構成が無いこと (あるとセットアップが止まる)。
+- **SD-19**: 同じ利用者が 9 件目の変換を始めると 429 になること。変換を詰めている間も、アップロードのサムネイルが出ること。
+- **SD-20**: チャットの `yt_dlp_download` で、映像と音声が別の形式のサイト (YouTube など) の動画が結合されて保存されること。音声 (`mp3`・`m4a`) の保存。`mkv` が指定なしの結合先になること。
+- **SD-64**: stdio の MCP サーバーを足し、呼び出した後に `pgrep -u rag-mcp` が空であること。同時に 2 つ呼んでも、片方が殺されないこと。
+- **SD-62**: セットアップが `systemd 259` (26.04) で通ること。`LXD_IMAGE` を古い版にした構成では、止まること。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
