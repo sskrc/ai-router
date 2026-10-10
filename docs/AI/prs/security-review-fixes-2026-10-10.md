@@ -425,6 +425,85 @@ dev のコンテナはセットアップで作り直される。次に流した�
 - **ホストの核が `socket cgroupv2` を知らない (5.13 未満)**: セットアップが `socket cgroupv2 ... に対応していない` と止まること。
 - コンテナの cgroup の深さが dev と違う環境 (入れ子の LXD など) で、runner と whisper-server の規則が効くこと (上の「level」)。
 
+## 段 7: 認証とセッション (2026-10-10)
+
+8 件のうち 7 件を直した。SD-46 (Collabora の編集画面がログアウトで切れない) は、dev で確かめた結果、方針の表の案では切れないと分かったので、直していない (下)。
+決めること 5 (SD-41) と 6 (SD-43) は推奨案どおりにした。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-40 | 0978e7b4 | 無認証になれる構成 (`PUBLIC_BIND_ADDRESS` がループバックか `ALLOW_NO_AUTH_REMOTE`) では、Caddy のアプリの口 (`APP_SERVICE_PORT` と 18401) への入りを、ループバックと Docker のブリッジ (`docker0`・`br-*`) 以外から落とす。段 6 の `rag_loopback_guard` の表に input の連鎖を足した。Caddy は 127.0.0.1 に bind していない | `async-setup.sh` (`guard_app_input_chain`、`RAG_NO_AUTH_ALLOWED`)、`docs/setup.md` |
+| SD-49 | c19f6d0f | 設定画面の `auth_enabled` は、有効から無効へは `FS_NO_AUTH_ALLOWED` (セットアップが書く) が true のときだけ。`FS_AUTH_ENABLED` は既定値の一覧から外し、バックエンドも一覧にあっても読み捨てる | `async-setup.sh`、`common/no_auth.rs`・`common/config.rs`・`api/config.rs`、`docs/settings-reference.toml` |
+| SD-43・SD-48 | 1b4e20fc | `common/directory_accounts.rs` に `Directory` (NSS の管理者グループが引けるときだけ、アカウントが「居ない」と見なす。60 秒の記憶つき) を作り、公開の共有 (`load_public_share_record`・verify)・公開ページ (配信・verify) が作成者を引いて 404 にする。去った利用者の掃除も同じ判定にして、セッションを持つのが去った人だけでも切る | `common/directory_accounts.rs`・`common/admin_groups.rs`・`api/auth.rs`・`api/shares.rs`・`api/pages.rs`・`api/mod.rs`、`docs/sharing.md` |
+| SD-42 | f930f850、013c4e7a | チャットのターンを始めたセッションに結ぶ。終わり (ログアウト・強制ログアウト・掃除) は `announce` で即座に、期限切れは各ステップと道具の前の `still_holds` で見る。`end_sessions_of` が uid のターンを全部止める。会話の無い要求のターンも uid で引けるよう、専用の鍵で登録する | `ai_chat/persistence.rs`・`ai_chat/runtime.rs`・`api/auth.rs` |
+| SD-41 | c9780b9c、0c9c14e2 | Samba の passdb の行を、強制ログアウト・去った利用者・写してから 30 日で `pdbedit -x` する。写した時刻は passdb 自身の `LCT-`。消したら WebDAV の同期キャッシュも忘れる。対象はディレクトリの uid の行だけ | `api/smb.rs`・`api/auth.rs`、`docs/sharing.md` |
+| SD-45 | 9d979e81 | `ApiState.support_client` (既定のヘッダ無し) を足し、SearXNG・Qdrant・死活確認 (Collabora・Qdrant・埋め込み) に使う。`ai_client` を使ってよいファイルをテストで固定 | `common/http.rs`・`api/mod.rs` ほか |
+
+### dev での確かめ
+
+- **SD-40**: 段 6 と同じ作りの表を、セットアップの関数そのもの (`write_loopback_guard`・`start_loopback_guard` を抜き出して dev で実行) で入れた。ホスト (LXD のブリッジ側) から eth0 の 28080・18401 への接続は拒否 (IPv6 も)。Authentik の 29000 は通る (対象外)。コンテナの 127.0.0.1 とコンテナ自身の eth0 のアドレス宛て (ループバック経由) は 200。LXD の proxy 経由 (ホストの 100.89.33.65:28080) は 200。Docker のブリッジ (authentik-server の 172.20.0.1・172.17.0.1 宛て) は 200 (Collabora の戻りと同じ経路)。ワイルドカード (`"br-*"`) が nft 1.1.6 の集合で効くことも確かめた。
+- **SD-43 の NSS**: テスト用の一時の試験で、dev の本物の NSS に対し、管理者グループ `RAG-Admin` は引けて (`Some(true)`)、uid 55555 は「居ない」、uid 1 は「居る」と出た。試験は消した。注意: NSS のグループ名は大文字小文字を区別する (`getent group rag-admin` は空)。
+- **SD-41**: 専用の passdb (一時の smb.conf) を作る本物の `smbpasswd`・`pdbedit` で、一覧・uid での削除・同期キャッシュの破棄を通すテストが dev で走る (Samba の無い環境では何もせず通る)。
+- **SD-46**: 下。
+- 一時の物は全部消した (Collabora の試験用コンテナ・WOPI の模擬・クライアント・dev の /root の作業ファイル)。dev に残した物は、段 6 に続いて `rag-loopback-guard` の表 (input の連鎖が増えた) だけで、セットアップが作る中身と同じ。
+
+### SD-46: 行わない (相談)
+
+方針は「dev で、coolwsd が編集中に CheckFileInfo を呼び直すかを確かめる。呼ばないなら、トークンの寿命を短くして再発行する」。dev の Docker の coolwsd (26.04.4.1) を、WOPI の口を模した小さなサーバーに向けた別のコンテナで動かし、WebSocket に直接つないで確かめた。結果は research の SD-46 の節に書いた。要点:
+
+- CheckFileInfo は、文書を開いたとき (と別の参加者が加わったとき) だけで、呼び直さない。
+- `access_token_ttl` を短くしても、coolwsd は期限を自分では強制しない。期限後も、そのトークンで PutFile が出る。ブラウザの `Reset_Access_Token` でトークンを差し替える口はあるが、切るのはブラウザ側の仕事で、攻撃者のブラウザは差し替えない。
+- あるトークンを 401 にすると、その参加者の保存は失敗する (`saveunauthorized`) が、WebSocket は切られず、受信も編集も続く。直後に、同じ内容 (その参加者の入力を含む) が別の参加者のトークンの PutFile で保存された。つまり調査の「攻撃者の入力が他の参加者の保存に乗る」は成り立つ。
+- coolwsd の管理コンソールには、1 人の参加者だけを切る命令が無い (`kill <pid>` は文書の全員を落とす)。
+
+したがって、寿命を短くしても、攻撃者の接続は切れず、保存への混入も防げない。一方で、短い寿命にすると、正当な利用者の長い編集が保存できなくなる恐れがあり、フロントにトークンの更新を足す必要が出る。効かない案に、その費用を払う理由が無いので入れていない。plan の SD-46 の行は ⬜ のまま、確かめた結果を書いた。切るには、`/cool` の WebSocket をバックエンド越しにして、セッションの終わりで切る (大きい変更。タイルの通信がバックエンドを通る) か、WOPI の保存を触らせない別の仕組みが要る。方針を相談したい。
+
+### 方針の表と違うところ
+
+- **SD-40: 条件は「FS_AUTH_ENABLED=false のとき」でなく「無認証になれる構成のとき」**。設定画面から実行時に無認証へ切り替えられるため (SD-49 で、切り替えられるのはループバックの bind か `ALLOW_NO_AUTH_REMOTE` のときだけにした)、その同じ条件 (`RAG_NO_AUTH_ALLOWED`) で規則を入れる。ループバック bind の構成では、認証が有効でも規則が入る。
+- **SD-40: 段 6 の確認の関数 (`start_loopback_guard`) の不具合を直した**。`nft list table ... | grep -q` は、`pipefail` 下で grep が先に抜けて nft が SIGPIPE で落ち、規則があるのに「無い」と判定していた (dev で、Ollama の表の確認が必ず失敗した)。パイプをやめた (`guard_table_has`)。段 6 の確認は静的な表だけ偶然通っていた。
+- **SD-49: `FS_NO_AUTH_ALLOWED` が無い (古い backend.env) ときは「許さない」**。有効から無効への切り替えだけを断り、すでに無効のときの送り直しは断らない。
+- **SD-43: 「directory_accounts のキャッシュ」は無かったので作った** (`Directory`)。掃除でなく公開の口で見る形。NSS が答えないとき (管理者グループが引けない・管理者グループの設定が無い) は、共有を配り続ける (全員が居なくなったと見なして共有が全部止まるほうが悪いため)。無認証のモード・uid 0 は見ない。
+- **SD-43: 管理者の「強制ログアウト」だけでは共有は止まらない**。アカウントは IdP に残るので、共有・公開ページは動き続ける (sharing.md に書いた)。方針の「推奨」は NSS から去った場合だけ。
+- **SD-48: 管理者グループが設定されていない構成は、前と同じ推測** (見つかる人が 1 人も居なければ不通とみなす) に戻る。
+- **SD-42: 会話の無い要求のターンも、`active_turns` に専用の鍵で載せた** (止める口は uid だけ)。方針の「SessionBinding を持たせる」は、タスクの局所値 (`TurnControl`) で持たせた。子の委任は同じタスクで走るので引き継ぐ。
+- **SD-41: 写した時刻は DB に持たず、passdb の `LCT-` (最終変更時刻) を使った**。WebDAV のサインインで毎回写すわけではない (プロセスのキャッシュが同じなら写さない) ので、使っていても 30 日で消える。SMB だけを使う人は、30 日ごとに WebDAV で 1 回サインインするか、有効化をやり直す (sharing.md)。
+- **SD-45: ファイルの一覧をテストに固定した**。`ai_client` を使ってよいファイルの一覧と、その使用の前後に Qdrant・SearXNG などの名前が出ないことを検査する。
+
+### テスト
+
+- `app_config.rs`: SD-40 (`the_apps_ports_do_not_take_connections_from_the_lxd_bridge_where_no_auth_can_be`・確認の関数の形)・SD-49 (`the_settings_screen_cannot_turn_authentication_off_past_the_setups_checks`)。
+- `no_auth.rs`・`config.rs`: SD-49 (切り替えの判定、`FS_AUTH_ENABLED` を既定にしない)。
+- `directory_accounts.rs`・`auth.rs`・`shares.rs`・`pages.rs`: SD-43・SD-48 (去ったアカウントの共有・公開ページが 404、不通なら配る、1 人だけの去った利用者のセッションが切れる)。
+- `persistence.rs`・`runtime.rs`: SD-42 (uid でのターンの停止、セッションが終わったらターンが止まり、書いた分を残して「停止」で保存される)。
+- `smb.rs`: SD-41 (一覧の解析、対象の選び方、本物の passdb での削除)。
+- `http.rs`: SD-45 (実際に送るヘッダ、`ai_client` を使うファイル)。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1191 件通過)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。
+- **不安定なテストの修正 (段 4・5 の記録の 4 件)**。別のコミットで直した。
+  - `editor_collab::only_what_an_update_changed_is_sent_on` (806f4d69): 別のテストが共同編集の上限を環境変数 `FS_EDITOR_COLLAB_MAX_BYTES` で 2,000 に下げていて、並列の 50,000 バイトの編集が「大きすぎる」になった (3 回に 1 回)。上限をスレッドごとの値にした。
+  - `stores::db::holding_the_writer_is_timed_at_the_call_site`: 保持時間の記録は全テストで共有で、上位 15 件しか出さないので、負荷で押し出された。全件で見る。
+  - `media_jobs::lent_slots_come_back`・`media_metadata_event_worker` の 1 件・`catch_up` の 1 件: 数十ミリ秒の幅を実時計で測っていた。`start_paused` の停止した時計にした (貸した枠の期限は `tokio::time::Instant` に)。`Cargo.toml` の dev-dependencies に tokio の `test-util` を足した (`Cargo.lock` は変わらない)。
+  - `convert_broker::a_run_gets_its_files_and_gives_back_its_output` は、CPU の負荷 12 本の下で 25 回、全件 8 回流しても再現しなかった。原因は分からず、触っていない。負荷 8 本の全件の実行 8 回のうち 1 回、別の `rag_index_worker::documents::tests::pdftotext_and_soffice_give_the_text_through_the_converter` が落ちた (実時間の期限のように見える)。直していない。
+
+### 気づいた別の問題
+
+- **段 6 の `start_loopback_guard` の確認は、上の SIGPIPE で、セットアップの実行では Ollama の表の確認が落ちて止まったはず**だった。段 6 の次のセットアップの確かめには、この修正が要る。
+- **SD-42**: ターンは `still_holds` を、各ステップと道具の前に 1 回ずつ DB から引く (同期の読み)。トークンの流れの途中は、ログアウトの通知 (`announce`) が止める。期限切れのセッションの最大の遅れは 30 秒 (再確認の間隔)。
+- **SD-43**: IdP から去ったアカウントの uid を名指しした ACL・所有物は、共有以外 (FUSE・WebDAV) では残る。セッションと共有は切るが、ファイルの所有は消さない。
+- **SD-41**: 管理者のパスワード変更後の passdb は、強制ログアウトをしなければ最長 30 日残る。
+- **SD-40 の規則は、LXD のブリッジ以外の入り口 (例: ブリッジの NIC でコンテナが LAN に直に出ている構成) から直に届く使い方を、無認証になれる構成では止める**。通常の構成 (LXD の proxy) は影響しない。
+- 段 6 の「気づいた別の問題」の「Docker のブリッジからは何も絞っていない」は、アプリの口については無認証になれる構成でも開いたまま (Collabora の戻りに要る)。
+- **`api/mod.rs` の `no_auth` の旗は実行時の設定でなお変わる**: `FS_AUTH_ENABLED` を DB の値より優先するので、再起動でセットアップの値に戻る (SD-49 の意図)。
+
+### 次のセットアップで確かめること
+
+- **SD-40**: `nft list table inet rag_loopback_guard` に `chain input` があり、`RAG_NO_AUTH_ALLOWED` が false の構成 (リモートの bind で `ALLOW_NO_AUTH_REMOTE` 無し) では無いこと。`start_loopback_guard` がセットアップを止めずに通ること (SIGPIPE の修正)。ホストから eth0 のアドレスの 28080 が拒否されること、LXD の proxy 経由と Office (Collabora の読み書き) が今までどおり動くこと。
+- **SD-49**: backend.env に `FS_NO_AUTH_ALLOWED` が出ること。`FS_ENV_DEFAULTED` に `FS_AUTH_ENABLED` が入らないこと。設定画面で認証を有効から無効にすると、リモートの bind では 403 になること。
+- **SD-43・SD-48**: IdP でアカウントを無効にし、5 分後 (1 人だけのときも) にセッションが切れ、そのアカウントの共有・公開ページが 60 秒以内に 404 になること。SSSD を止めると、共有が 404 にならないこと (ログに「the directory does not answer」)。
+- **SD-42**: チャットのターンの途中で、そのセッションをログアウト・強制ログアウトし、ターンが止まって書いた分が「停止」で残ること。
+- **SD-41**: SMB を有効にしたユーザーを強制ログアウトし、`pdbedit -L` から行が消えること。WebDAV で 1 回サインインすると戻ること。IdP から去った人の行が 5 分以内に消えること。
+- **SD-45**: SearXNG と Qdrant (のログや tcpdump) に `X-Internal-Token` が来ないこと。検索・RAG・写真検索・サービス状態の画面が今までどおり動くこと。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
