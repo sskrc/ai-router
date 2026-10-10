@@ -616,6 +616,83 @@ SD-25 を SD-29 より先に直した。共通部品 5 (上限付きの HTTP の
 - **公開共有の検索**: 共有の写真が 600 枚より少ない共有で、言葉の検索が (CLIP の床だけの足切りでも) 順位として妥当なこと。AI の検索が有効な共有で、`RUST_LOG=fs=debug` の `photo search relevance cut` の `total` が、共有の枚数以下になること。
 - **写真のギャラリー**: フォルダの名前を変えたとき、ギャラリーが一覧を引き直すこと (`assets_moved` の合図は残っている)。同じ利用者のタブを 17 個開くと、17 個目の SSE が 429 になること。
 
+## 段 10: ストレージ・FUSE (2026-10-10)
+
+SD-55・SD-56・SD-57・SD-58・SD-59・SD-54 の 6 件を直した。6 件とも low。
+FUSE・fs バックエンド・WebDAV・Google Drive・AI ユニットの置き場と、触る場所はばらばらだが、根は「ストレージの側が、中の名前・リンク・親・置き場を、自分が決めたとおりと信じている」ことである。
+SD-58・SD-59 は Google Drive の経路で、実機の Drive は無い。dev の FakeDrive (ローカルの HTTP サーバーの模擬) で確かめた。
+SD-54 は `async-setup.sh` のユニットが変わる。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-55 | 8d8347ea | `MetadataStore::refresh_visibility_above(ino)` を足した。`ino` が名前を持つ全てのフォルダ (ハードリンクなら名前ごと) から可視性の索引を計算し直し、変わったところだけ上へ進む。ACL・所有者を変える 4 つの入口 (Web の `apply_acl_update`、FUSE の `setxattr(system.acl)`・`removexattr(system.acl)`・`setattr` の chown/chmod) は、`inode.parent_id` (最初の名前の親) でなく、これを呼ぶ | `common/metadata.rs`、`stores/metadata_store_sqlite.rs`、`storage/routing_metadata_store.rs`、`storage/object_storage_backend.rs`、`vfs/def.rs`・`xattr.rs`・`attr.rs`、`api/files.rs` |
+| SD-56 | 8d8347ea | fs バックエンドの `save_inode` は、モードが今のファイルのものと違うときだけ chmod し、その前に `may_write` (リンク数 2 以上・set-user-ID・set-group-ID) を通す。断ったら `PermissionDenied`。FUSE の `setattr` は、これを `EPERM` で返す (今までは chmod の失敗を黙って成功にしていた) | `storage/local_fs_backend.rs`、`vfs/attr.rs` |
+| SD-57 | 0727b7d4 | dead property の名前の表を `dead_property_name_allowed` 1 か所にし、PROPPATCH と FUSE の setxattr (`xattr_name_allowed`) と PROPFIND の読み (`parse_dead_prop_xattr_key`) が同じ表を引く。`DAV:` は `displayname` だけ、`xml` と `xmlns` の名前空間は不可 | `api/webdav.rs` |
+| SD-58 | f5ed0fec | inode の親は、マウントの内側と確かめた親だけにする (`inside_parent`)。`get_inode`・`open` は、Drive の今の親を見て、内側でなければ対応を忘れて `None`・`ENOENT`。`list_entries`・`parent_drive_id`・移動先の親・`truncate`・`materialize`・`get_local_path`・`remove_inode_data` が引く ino も、内側と確かめた id に限る (`inside_id_for_ino`)。内側の確認は 60 秒覚える | `storage/google_drive_backend.rs` |
+| SD-59 | f5ed0fec | 項目名は、一覧にも inode にも `display_name` を通す。素直な 1 要素 (`validate_component_name` が通るもの) はそのまま。`/`・`\`・制御文字は `_` に、空・`.`・`..` は `_` に、長いものは切り、後ろに Drive の id の先頭 8 字を ` (…)` で付ける。`lookup` は一覧から引くので同じ写像になる | `storage/google_drive_backend.rs` |
+| SD-54 | 3fdad216 | AI のユニットが隠す置き場を、ユニット本体から drop-in (`<ユニット>.service.d/storage-hide.conf`) に移した。置き場は、入っているディレクトリごと空の tmpfs で隠す (`unit_may_hide_parent`: 場所の表の中で、ユニットが使うものを含まず、その中にも無く、実在するもの)。データベースのファイル・表に無い場所は名前 (`InaccessiblePaths=-`) で隠す。セットアップが `/usr/local/lib/rag-system/apply-storage-hide` (同じ関数を `declare -f` で写したもの) を入れ、バックエンドが設定の保存のときと起動のときに、`FS_BACKENDS` などを環境に入れて動かす。drop-in が変わったユニットは `try-restart` する | `async-setup.sh`、`common/ai_unit_storage.rs` (新規)、`api/config.rs`、`main.rs`、`common/app_config.rs`、`common/converter.rs`、`docs/setup.md` |
+
+### 仕組みの要点 (SD-54)
+
+- **drop-in の対象**: ollama・rag-llama-embedding・rag-index-worker・rag-yomitoku・rag-face・rag-clip・rag-whisper・`rag-convert@`。ユニットが無い物 (AI ノードのバックエンドの側など) は飛ばす。`ai_unit_sandbox_lines` は隠す行を持たなくなった (引数が 3 つになった)。
+- **道具**: `apply_storage_hide [--restart] [ユニット…]`。`flock` で直列にし、drop-in の中身が変わった物だけ書き (一時ファイルから `mv`)、`daemon-reload` する。`--restart` のときは、変わったユニットのうち実行中の物を `try-restart` する。`rag-convert@` は実行のたびに起動するので、`daemon-reload` だけで足りる。
+- **同じコードを 2 か所で動かす**: セットアップは `write_systemd_services` の中でユニットを書いた後に `apply_storage_hide` を呼び (起動し直しなし。ユニットはこの後に起動する)、Ollama は `install_ollama` の中で `apply_storage_hide ollama` を呼ぶ。バックエンドの側は、入れた道具を `--restart` 付きで動かす。道具は関数の写しなので、2 つがずれない。
+- **バックエンドの側**: `common/ai_unit_storage.rs`。設定の保存 (`PATCH /config`) とバックエンドの起動のたびに、自分の thread で道具を動かす。動いている間に来た要求は、待っている物を置き換える (最新の設定だけが要る)。道具へ渡す環境は `process::clear_environment` で空にし、`FS_BACKENDS` (置き場のパスだけ。Google の鍵は入れない)・`FS_MOUNT_POINT`・`FS_SYSTEM_CONFIG_DB` だけを足す。道具が無い (セットアップの前・AI ノード) ときは何もしない。
+
+### 方針の表と違うところ
+
+- **SD-55: ディレクトリの ACL・所有者を変えるときも、同じ入口を呼ぶ**。ディレクトリの親は 1 つなので結果は今までと同じ。ファイルだけを分けると、呼び手が種類で分岐することになる。
+- **SD-56: chmod を断るのは、モードが実際に変わるときだけ**。同じモードなら chmod を呼ばない。そのため、リンク数 2 以上や set-user-ID のファイルへの PROPPATCH・xattr の書き込み (どれも `update_inode` → `save_inode` を通る) は、モードに触れずに通る。set-user-ID のファイルでは、今までこれらが set-user-ID のビットを黙って落としていた (`SETTABLE_MODE_BITS` が落とす) が、落とさなくなった。ディレクトリ (リンク数は 2 以上が普通) は断らない。
+- **SD-56: FUSE の chmod の失敗が `EPERM` で見える**。`chmod` は今まで結果を捨てていたので、`setattr` は黙って成功を返していた。断られたときだけ `EPERM` にし、ほかの失敗は今までどおり黙って成功のまま。
+- **SD-57: 方針の「名前空間は空でなく」は、空の名前空間を断らない**。PROPPATCH は名前空間の無い property (`<x/>`) を通し、同じ表にするなら FUSE も通すのが筋で、書いても害は無い (名前空間を持たない要素として出る)。表は PROPPATCH のものをそのまま使い、断るのは `DAV:` の `displayname` 以外・`xml`・`xmlns` の名前空間。
+- **SD-57: すでに入っていた xattr も PROPFIND に出さない**。`parse_dead_prop_xattr_key` が同じ表を引くので、前に FUSE から入れた `DAV:|getetag` などは、表に出ず、live の値が勝つ。`removexattr` は表を掛けない (入ってしまった物を消せるように)。
+- **SD-58: 方針の「drive_id_for_ino で引く ino も内側と確かめた id に限る」は、確かめた物を 60 秒覚える形**にした。毎回 Drive に聞くと、一覧の 1 件ごとに `files.get` が増える。覚えるのは、一覧で見たフォルダ・歩いて内側と分かった親・`get_inode_by_uuid` で内側と分かった物。外へ動かされてから最長 60 秒は、前の内側のままに見える (PA-76 の `inside_folders` と同じ有効期間)。件数は 10 万で、超えたら古い物、それでも超えたら全部を忘れる (忘れた物は聞き直すだけ)。
+- **SD-58: 移動先の親が外のとき、`rename_entry` は黙って名前だけ変えずに失敗する**。今までは、親の ino が引けないと `None` になり、移動せずに名前だけ変わった。
+- **SD-59: 置き換えた名前は ` (id の先頭 8 字)` で終わる**。方針は「置き換えた表示名」だけ。`a/b` と `a_b` が同じフォルダにあると、`_` に置き換えただけでは同じ名前になるので、id を付けた。素直な名前は変えない。
+- **SD-54: 「許可の表」は、親を隠してよい場所の表**にした (`/mnt`・`/media`・`/srv`・`/data`・`/storage`・`/home` の下)。方針は「置き場を許可の表で足す」とだけ書く。全てのディレクトリの親を隠すと、`/var/cache` のようなシステムの場所まで隠れる。表に無い・ユニットが使う物を含む (または中にある)・実在しない (systemd は無いマウント先をホストのディスクに作る) 置き場は、今までどおり名前で隠す。置き場の親が `/srv` のようにデータディレクトリを含むときも名前になる。
+- **SD-54: 隠す行を、ユニット本体でなく drop-in に移した**。方針は「drop-in を書き直して起動し直す」で、本体に残すと、本体の行と drop-in の行が重なる (リストの設定は足し合わされる)。移した結果、`ai_unit_sandbox_lines` の第 4 引数と、`write_systemd_services` の `hide` が無くなった。
+- **SD-54: 起動し直すのは、drop-in が変わったユニットだけ**。設定を保存しても置き場が変わらなければ何も起きない。置き場が増えたときは、実行中の AI のサービス・索引ワーカー・Ollama が一度止まる (CLIP・OCR などのモデルは次の要求で読み直す)。保存のたびにでなく、置き場が変わるときだけなので、これは許容した。
+- **SD-54: バックエンドが起動のときにも道具を動かす**。DB の設定がセットアップの `FS_BACKENDS` に勝つ (PA-16) ので、セットアップを流し直すと、管理画面で足した置き場がいったん drop-in から消える。バックエンドの起動 (セットアップの最後) で直る。
+
+### dev での確かめ
+
+dev の稼働中のユニット (`rag-*.service`・`ollama.service`) は変えていない。`async-setup.sh` は流していない。道具は `/usr/local/lib/rag-system` でなく `/root/hidetest-tool` に入れ、ユニットは `rag-hidetest-*` の名前で作って、確かめた後に全部消した (`/etc/systemd/system` に `hidetest` は 0 件、`/srv/hidetest` と `/root` の道具・画像・WAV も無い)。dev の `rag-backend`・`rag-whisper`・`rag-llama-embedding`・`rag-clip`・`rag-face`・`rag-yomitoku`・`rag-index-worker`・`ollama` は、確かめの前後で active のまま。
+
+- **関数そのものを動かす**: `async-setup.sh` から `awk` で関数 (`unit_may_hide`・`unit_may_hide_parent`・`storage_paths_outside_data_dir`・`ai_unit_hide_lines`・`apply_storage_hide`・`apply_storage_hide_locked`・`ai_unit_sandbox_lines`・`install_storage_hide_tool`) をそのまま抜き出し、`lxc exec rag-system-dev -- bash -s` へ流した。`FS_BACKENDS` に、fs の 2 つの置き場 (同じ親)・object の DB と pool・`/var/cache` の Google のキャッシュ・`/mnt` の下・データディレクトリの中・無いパス・`/` 直下を入れ、`TemporaryFileSystem=/mnt:ro`・`TemporaryFileSystem=<同じ親>:ro` (1 行)・DB の 4 つのファイルの `InaccessiblePaths=-`・`/var/cache` は名前・無いパスは名前・`/` 直下は名前、`/mnt` の下とデータディレクトリの中は行が出ないこと、を確かめた。`unit_may_hide_parent` は、`/srv`・`/srv/rag-data`・`/etc/rag-system`・`/var/cache`・`/var/lib` を断り、`/srv/hidetest/storage`・`/mnt` を通した。
+- **道具と systemd**: `install_storage_hide_tool` が書いた道具で、スクラッチのユニット (`ai_unit_sandbox_lines` の行と `sleep`) に drop-in を書いた。(1) 置き場 `a` だけで起動したユニットの中は、`/srv/hidetest/other/c` が見えて `a` の親は空。(2) 置き場 `c` を足して `--restart` で道具を動かすと、drop-in に `TemporaryFileSystem=/srv/hidetest/other:ro` が増え、ユニットが起動し直されて `other` が空に見えた (ホストの側は変わらない)。(3) もう一度動かすと、drop-in が同じなので起動し直さない (MainPID が同じ)。(4) ユニットの無い名前は飛ばす。
+- **AI のサービス**: dev の GPU (RTX 2060) で、実物のサービスを一時ユニットとして別のポートで、`ai_unit_sandbox_lines` (`SystemCallFilter=@system-service` など) と道具が書いた drop-in の下で動かした。rag-yomitoku は `load` が通り、`ocr` が画像の文字 `OCR test 2026` を返した。rag-face は `load` と `photo/analyze` (`perceptual_hash` を返す) が通った。rag-clip は `load`・`encode-text` (siglip2、768 次元)・`photo/analyze` (画像の埋め込み) が通った。llama-embedding (`llama-native-launcher`、bge-m3) は `/v1/embeddings` が埋め込みを返した。whisper_service は `tmp/whisper` と `logs/native` を結び付けて、WAV の `transcribe` が whisper.cpp (cuda13.2) で通った。どれも、ユニットの中から見ると `/srv/hidetest/storage`・`/mnt`・`/srv/rag-data` は空で、journal に `SIGSYS`・`Operation not permitted` は出なかった。dev の本物のユニットは古い版 (root で動き、`ProtectSystem=full`) で、利用者 `rag-ai` も無いので、HOME は `/root` にして動かした。
+- **バックエンドから道具を動かす**: Rust のテストで、偽の道具 (環境と引数を記録する sh) を動かし、`--restart`・`FS_BACKENDS`・`FS_MOUNT_POINT`・`FS_SYSTEM_CONFIG_DB` が渡り、バックエンドの別の変数 (トークン) は渡らないことを確かめた。実物のバックエンドの再配置はしていない (稼働中のバイナリを入れ替えない)。
+
+### テスト
+
+- SD-55: `metadata_store_sqlite.rs` の `a_hard_linked_file_is_refreshed_above_every_name` (2 つの名前を持つファイルから Read を外す。最初の名前の親から計算し直しても、もう一方の親が残ること。`refresh_visibility_above` が両方と祖先を直し、変わったフォルダを返し、所有者は残ること。ルートと無い ino は何も返さないこと)。`api/files.rs` の `an_acl_edit_refreshes_the_folders_of_every_name_of_a_hard_link` (Web の ACL の編集の道で同じ結果。両方のフォルダが `visibility` に出る)。
+- SD-56: `local_fs_backend.rs` の `the_mode_of_a_hard_linked_or_set_user_id_file_is_not_changed` (外の所有者のファイルへのハードリンクと set-user-ID のファイルは、`PermissionDenied` でモードが変わらない。モードを変えない更新は通り、set-user-ID のビットを落とさない。普通のファイルとディレクトリは変わる)。
+- SD-57: `webdav.rs` の `a_dead_property_set_through_an_xattr_follows_the_proppatch_table` (`DAV:` の resourcetype・getetag・getcontentlength・getlastmodified・getcontenttype・lockdiscovery と `xml`・`xmlns` の名前空間は、xattr も PROPPATCH も断り、入っていても PROPFIND に出ない。displayname・普通の名前空間・名前空間の無い名前・`xmlns` に似た名前は通る)。
+- SD-58・SD-59: `google_drive_backend.rs` の `a_name_that_is_no_component_is_listed_under_a_plain_one` (`/`・`..`・`.`・制御文字・`\`・空白・長い名前・`/` が 2 つ。一覧の名前が全部素直で、重ならず、`lookup`・`get_inode` が同じ名前で引けること)、`an_entry_moved_out_of_the_mount_leads_nowhere` (外へ動かされた項目・フォルダ・フォルダの中の項目が、`get_inode`・`open`・`readdir`・`parent_drive_id` で何も返さず、外の親の id が一度も対応づけられないこと)、`the_parent_of_an_entry_is_one_inside_the_mount` (親が内側と外側の項目は内側を親にし、外側だけの項目は内側の項目として扱わず、親を持たない)。FakeDrive に `files.list` と名前を足した。
+- SD-54: `ai_unit_storage.rs` の 4 件。`the_tool_is_given_the_places_of_the_storage_and_no_key` (道具へ渡す JSON は置き場のパスだけで、Google の鍵を含まない)、`the_tool_is_run_with_the_places_in_an_otherwise_empty_environment` (引数・環境・失敗・道具が無い場合)、`the_setup_installs_the_tool_the_backend_runs` (パスが同じ。道具が全ての関数を写し、ユニットの本文が隠す行を持たず、全ユニットに drop-in があり、ユニットを書いた後・起動する前に呼ぶ)、`a_directory_that_holds_storage_is_hidden_whole` (`async-setup.sh` の関数をそのまま bash で動かし、ホームの下の木で、親ごと・名前・データディレクトリの中・DB のファイル・表の外を確かめる。python3 とホームが無い環境では何もしない)。`app_config.rs` の Ollama のテストと `converter.rs` の「起動するプログラムの一覧」を直した。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1233 件通過、2 件は無視の印つきで前から)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`scripts/check-settings-registry.sh`・`scripts/check-proxy-routes.sh`・`scripts/check-doc-links.py`。
+
+### 気づいた別の問題
+
+- **fs バックエンドの `save_inode` の xattr (`user.webdav.prop.`) の書き込みと消去も、リンク数 2 以上のファイルには root が書く**。SD-56 の chmod と同じ根 (ルートの外のファイルへのハードリンク) で、モードは変えずに属性だけを変える。値は他人の PROPFIND の応答に出るだけだが、同じ門 (`may_write`) を掛けるかどうかを決めていない。この段では chmod だけに掛けた。
+- **Drive の `get_inode` は、`entry_is_inside` のために、親が 60 秒以内に確かめた物でないと、親を `files.get` で歩く**。一覧を開いた直後は覚えているので増えないが、深いフォルダに直接 uuid で入ると、最大 64 回の `files.get` (PA-76 の上限) になる。`get_inode_by_uuid` の確認が先に覚えるので、同じ項目の 2 回目からは増えない。
+- **SD-54 の drop-in は、セットアップを流すまで、dev の本物のユニットには入らない**。dev のユニットは、古いセットアップが書いた物 (root・`ProtectSystem=full`・隠す行なし) のままで、バックエンドを入れ替えても道具が無いので何も起きない (debug のログだけ)。
+- **旧セットアップが書いたユニット本体の `InaccessiblePaths=` と `TemporaryFileSystem=<マウントの親>` は、新しい drop-in と重なる**。リストの設定は足し合わされ、同じ行の重複は無害。新しいセットアップがユニットを書き直せば、本体から消える。
+- **置き場を消して保存したときも、drop-in が小さくなるので AI のユニットが起動し直される**。隠す物が減るだけだが、同じ道を通る。
+- **`unit_may_hide` の「ユニットが使う場所」の表 (async-setup.sh) と、`converter_sandbox::NEEDED` (Rust) は別々の表**。2 つは中身が少し違う (AI のユニットは `RAG_STATE_DIR`・HOME を、変換器は `/var/lib/rag-convert` を持つ)。1 つにするには、バックエンドがセットアップの値 (HOME など) を知る必要がある。
+- **`PATCH /config` は、置き場の追加を全部の AI ユニットへ反映する前に応答する** (道具は別 thread)。応答の直後は、AI のユニットがまだ古い隠し方でいる。数秒。
+
+### 次のセットアップで確かめること
+
+dev のサービス・ユニットは何も変えていない。次にセットアップを流したとき (または本番へ上げるとき) に確かめること。
+
+- **SD-54 (セットアップ)**: `ls -l /usr/local/lib/rag-system/apply-storage-hide` (root の 0755)。`systemctl cat rag-clip rag-whisper rag-index-worker rag-llama-embedding ollama 'rag-convert@'` に `storage-hide.conf` の drop-in が出て、`InaccessiblePaths=`・`TemporaryFileSystem=<マウントの親>` が本体でなく drop-in にあること。ユニット本体の `TemporaryFileSystem=<データディレクトリ>:ro` と `BindPaths=` は今までどおり。AI のサービス (OCR・顔・CLIP・文字起こし・埋め込み)・索引・Ollama が通ること。
+- **SD-54 (実行時)**: 管理画面で、データディレクトリの外のディレクトリを置き場にした fs バックエンドを足して保存する。`journalctl -u rag-backend` に `ai-unit-storage` の警告が無く、`/etc/systemd/system/rag-clip.service.d/storage-hide.conf` に新しい行が増え、`rag-clip` の `MainPID` が変わり (起動し直された)、`nsenter -t <MainPID> -m ls <その置き場>` が空であること。もう一度保存しても、MainPID が変わらないこと。AI ノード (`RAG_NODE_ROLE=ai`) では道具を入れず、バックエンドも無いこと。
+- **SD-55**: FUSE で、同じファイルを 2 つのフォルダにハードリンクし、利用者 A に Read を与えて両方のフォルダが A に見えることを確かめてから、Read を取り消す (`setfacl`・Web の共有の画面のどちらでも)。A の一覧からどちらのフォルダも消えること。
+- **SD-56**: ホストで fs バックエンドのルートの外のファイルをルートの中にハードリンクし、FUSE から `chmod` すると `EPERM` になり、ホストのファイルのモードが変わらないこと。普通のファイルの `chmod` は通ること。
+- **SD-57**: FUSE で `setfattr -n 'user.webdav.prop.DAV%3A|getetag' -v x ファイル` が `EINVAL` になること。`DAV%3A|displayname` と、別の名前空間 (`urn%3Ax|colour`) は通ること。
+- **SD-58・SD-59 (実機の Drive)**: マウントしたフォルダの中の項目を、Drive の側でマウントの外へ動かし、1 分後に FUSE から開けなくなること (`ENOENT`)。名前に `/` を含む項目を Drive に置き、`ls` が最後まで通って、`a_b (xxxxxxxx)` の形で出ること。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
