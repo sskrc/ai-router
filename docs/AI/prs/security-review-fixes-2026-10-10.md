@@ -183,6 +183,74 @@ dev のバックエンドは再起動していない。async-setup.sh・設定�
 - **SD-12**: 書き込みの共有からフォルダを作ると、共有の件数 (`share_upload_usage`) が 1 増えること。
 - **SD-53**: 本番の Caddy 経由で、共有のページからのアップロード・フォルダの作成・削除・名前の変更が今までどおり通ること (Origin は同じオリジンのはず)。ブラウザ以外のクライアントで共有に書き込んでいる人がいれば、`Origin` を付けていないか。
 
+## 段 4: ファイル API・アップロード・共同編集 (2026-10-10)
+
+SD-9・SD-10・SD-7・SD-11・SD-50・SD-51 を直した。バックエンドだけで閉じる。
+どれも、一般の利用者 (SD-50 は書き込みの共有の受け手) が、本文を送る時間や更新の中身を自分で決められる口である。
+受けたものを検査する前にメモリへ積む (SD-9)、送っている間に決まりが変わるのを見直さない (SD-10・SD-50)、
+共同編集が数える大きさが見える文字だけ (SD-7)、セッションの数が無制限 (SD-11)、名前の検査が口によって抜ける (SD-51) の 5 つの型に分かれる。
+段 1・3 の「気づいた別の問題」のうち、この段の口に当たる 2 件 (アップロードの rich-metadata の抽出、選択ダウンロードの本数) も一緒に直した。
+
+| SD | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SD-9 | 30f956d4 | `PUT files/:uuid` の JSON の形は、本文の上限を `collab_save_body_limit` (共同編集の 4 倍、既定 32 MiB) にして一時ファイルへ受け、`serde_json::from_reader` でファイルから直に解析する (本文を 2 回持たない)。同時の解析は 4 本。生のバイト列の形は 1 GiB のまま。`upload_chunk` は `Bytes` 引数をやめ、セッションの持ち主と宣言の大きさを確かめてから、本文を `<index>.part` へ流し、揃ってから `<index>` に改名する (途中で切れても短いチャンクが残らない) | `api/files.rs`、`api/upload.rs`、`api/mod.rs`、`api/editor_collab.rs` (`collab_save_body_limit` を `pub(crate)` に) |
+| SD-10 | 66f3c634 | `commit_upload_target` は、名前が計画した inode のままでも、親の書き込み権 (`load_writable_parent`) と削除の認可 (中身ごと) を取り直す。断るときは仮置きの取り込みを消す。取り込みの前にも、親の書き込み権を読み直す (単発・チャンク・書き込みの共有)。`UploadTarget::Replace` の `existing` は使い道が無くなったので外した | `api/upload.rs`、`api/shares.rs` |
+| SD-50 | 36afe902 | `DiskFloor` の再検査の間隔 (64 MiB) を、プロセス全体の原子的な数で数える。下限を割ったのを見つけたら数を戻さず、以後の書き込みごとに見て断る。書き込みの共有は `ShareReservation` (新設) で、ファイルを先に取り、本文を書く間は 16 MiB ずつ予約し、書き終えたら使わなかった分を返す。失敗・接続切れ・取り込みの失敗は `Drop` で返す | `api/upload.rs`、`api/shares.rs`、`stores/share_uploads.rs` |
+| SD-7 | ccba9c28 | 更新を当てた後、(1) 'monaco' 以外の root 型があれば断り、(2) 符号化した全体の状態を本文の 4 倍までにする (`check_document_size`。測るのは、当てた更新の大きさの合計の見積もりが上限を超えたときだけ)。断ったセッションはそれ以上の編集を受けない。中継は `txn.encode_update_v1()` の差分だけ。当てても変わらない更新 (再送) は流さない。緩衝は 512 から 128 に。1 通の送信は 20 秒で打ち切り、読まない相手の接続を切る | `api/editor_collab.rs` |
+| SD-11 | ccba9c28 | セッションは全体で 256・開いた利用者ごとに 32、本文の大きさの合計は全体で `collab_max_bytes` の 32 倍・利用者ごとに 8 倍まで。超えたら、誰も入っておらず未保存の編集も無いセッションを (利用者の上限なら本人のものを) 手放し、無ければ断る。誰も入らなかったセッションは 120 秒でなく 15 秒で消す | `api/editor_collab.rs` |
+| SD-51 | 8a157ab8 | FUSE の `create`・`mknod`・`mkdir`・`symlink`・`link` と `rename` の新しい名前を `validate_component_name` に通し、外れれば EINVAL。`mkdir` は Web と同じパス長の上限 (ENAMETOOLONG)。ZIP の項目名は、各成分の `\` と制御文字を `_` にし、同じ名前になるものには ` (2)` を付ける | `vfs/def.rs`、`vfs/file.rs`、`vfs/dir.rs`、`vfs/link.rs`、`api/files.rs` |
+| 段 1 の別件 | 44334492 | アップロード (単発・チャンク・書き込みの共有・WebDAV の PUT) の rich-metadata の抽出を、重い読みの門の札を取って行う (`extract_inode_rich_metadata_metered`)。抽出する物が無いファイルは札を取らない。札が取れなくてもアップロードは失敗にせず、抽出なしで入れる | `common/metadata_extractor.rs`、`api/upload.rs`、`api/shares.rs`、`api/webdav.rs` |
+| 段 3 の別件 | 2b18aba0 | ZIP の選択ダウンロード (認証済みの `download_batch` と公開共有の選択) の項目数を 10,000 までにし、超えれば 413 | `api/files.rs`、`api/shares.rs` |
+
+### 方針の表と違うところ
+
+- **SD-9: JSON の上限は「8 MiB 程度」でなく 32 MiB**。共同編集の保存の本文の上限 (`collab_save_body_limit`、共同編集の最大の 4 倍) をそのまま使った。8 MiB の本文でも、改行や引用符を逃がせば JSON は 2 倍近くに膨らむので、本文の上限と同じ値では、エディタが開ける大きさのファイルが保存できなくなる。
+- **SD-9: 同時の解析を 4 本に絞った**。方針に無い。上限を絞っても、並列の本数に上限が無ければ 32 MiB × 本数をメモリに持てる。解析の間だけ持つ String に対して、待たせる形にした。
+- **SD-9: チャンクの上限は、設定 (`FS_UPLOAD_MAX_CHUNK_BYTES`) と 64 MiB の小さい方のまま**。流して書くのでメモリは理由でなくなったが、上限を黙って上げないため。
+- **SD-10: 「同じ inode でも見直す」は、断ったときに仮置きの取り込みを消す**ところまで足した。見直しだけだと、断った後に `.upload-<uuid>` の名前の取り込みが、書き込み権を失った人の入れたフォルダに残る。
+- **SD-50: 方針の「空きから引いて判定する」は、再検査の間隔を全体で数える形にした**。`statvfs` は書き終えた分を既に空きから引いているので、残る穴は「各要求が自分の 64 MiB まで見ない」ことだけ。全体の数を 64 MiB で割る形にすれば、同時の要求の数に比例する下回りは無くなる。見つけた後に数を戻さないのは、順番に断るだけだと、下回りが要求の数 × 64 MiB に戻るため。
+- **SD-50: 書き込みの共有は 16 MiB の塊で予約する**。1 回ごとに予約すると、書き込みの接続 (SQLite の書き手 1 本) を 64 KiB ごとに取る。塊を取りきれないときは、足りない分だけを試す。
+- **SD-7: 方針の「中継は当てて変わった差分だけ」の「差分」は `TransactionMut::encode_update_v1`**。状態ベクトルからの差分 (`encode_state_as_update_v1`) は削除の集合を毎回全部含むので、編集のたびに文書の全部の削除が全員へ流れる。
+- **SD-7: 'monaco' 以外の root 型は「当てる前に断る」でなく「当てた後に見つけて、セッションを閉じる」**。yrs の `Update` は項目の親の名前を外から見られず、当てた後の取り消しも無い。見つけたセッションは `oversized` の扱い (以後の編集を受けず、接続は 4400 で閉じる) にした。同じファイルを開いた人の編集も止まるが、細工をしたのは書き込みを持つ人なので、そのファイルの共同編集が止まる範囲で済む。
+- **SD-7: 緩衝を 512 から 128 にした**。方針に無い。1 通が最大 16 MiB なので、読まない受信者が持てる最大がそのまま 4 分の 1 になる。遅れた受信者はスナップショットで戻るので、通常の使い方には影響しない。
+- **SD-7: 「読まない受信者は lag を待たずに切る」は、送信 1 回に 20 秒の期限**にした。受信者が詰まるのは、その接続のループが `send` で止まっている間なので、そこに期限を付ければ、詰まりは 20 秒で終わる。lag の検知で切る案は、詰まった接続のループが `recv` に戻らないので効かない。
+- **SD-11: 本数と大きさの上限は、設定表でなく定数**にした (SD-30 と同じ理由)。大きさは `FS_EDITOR_COLLAB_MAX_BYTES` の倍数で持つので、設定を上げた構成でも、ファイルが 1 つは開ける。
+- **SD-11: 上限を超えたときの断り方**。`open_session` が `Err` を返し、クライアントは 4400 でセッションなしの編集に戻る (今までの「大きすぎる」と同じ道)。
+- **SD-51: 長すぎる名前は EINVAL (方針どおり)**。FUSE のカーネルは 1024 バイトまで通すので、255 バイトを超える名前はここで初めて断られる。
+
+### テスト
+
+- SD-9: `a_json_save_is_held_to_the_editors_size` (JSON は宣言も本文の途中も上限で 413 になり、断られた保存はファイルを変えないこと。上限ちょうどは通ること。生の形は同じ大きさでも通ること)。`a_chunk_is_refused_before_its_body_is_read_and_streamed_to_the_session` (別の利用者・無いセッション・宣言が上限を超えるもの・番号が上限を超えるものは、本文を読まずに断ること。持ち主のチャンクは `.part` を残さず入ること。上限を超える本文は 413)。
+- SD-10: `an_overwrite_is_authorized_again_once_the_body_is_in` (計画の後に他人が入れた見えないファイルがあるフォルダは消されず、仮置きの取り込みも消えること。親の書き込み権を失った後は、古いファイルが残り、仮置きも消えること)。既存の `an_overwrite_removes_the_old_file_only_once_the_new_one_is_in` は通る。
+- SD-50: `uploads_in_parallel_are_counted_together` (4 本が 16 MiB ずつ書くと 4 本目が再検査を起こして断られ、以後はどの要求も次の書き込みで断られること。下限に戻れば数が戻ること)。`an_upload_holds_its_share_while_it_is_written_and_gives_it_back_when_it_fails` (2 本目が 1 本目の取った分を見て断られること、書き終えた分の余りが戻ること、`Drop` でファイルも戻ること)。
+- SD-7: `an_update_that_makes_another_root_type_is_refused` (Text・Map の別名の root、以後の編集と保存の合流も断ること。普通の編集は通ること)、`the_whole_state_is_held_to_its_size_not_only_the_visible_text` (見える文字は 5 のまま、書式の属性だけで全体が上限を超えて断られること)、`only_what_an_update_changed_is_sent_on` (再送は流れず、流れた差分を当てた相手が同じ文書になり、削除だけの更新は流れること)。送信の期限 (`send_bounded`) は、WebSocket を張るテストの道具が無く、確かめていない。
+- SD-11: `sessions_are_held_to_a_count_for_each_opener_and_in_all` (利用者ごと・全体の数、使われているもの・未保存のものは手放されないこと、別の利用者は数えられないこと、大きさの合計)、`a_session_made_by_an_upgrade_alone_is_let_go_soon` (誰も入らなかったセッションは短い猶予で消え、入ったものは残ること)。
+- SD-51: `a_new_name_is_held_to_the_trees_rule`、`every_entry_that_names_something_asks_first` (FUSE の応答 (`fuser` の reply) はテストで作れないので、6 つの口の本体に検査があることをソースで見る)、`mkdir_asks_the_path_limit`。`entry_names_carry_no_backslash_or_control_character`・`a_zip_of_odd_names_has_plain_entries` (実物の ZIP の項目名)。
+- 段 1 の別件: `uploads_extract_through_the_heavy_read_gate` (4 つの口が門を通る形を使い、素の抽出を呼ばないこと。ソースを見る)、`a_file_with_nothing_to_extract_takes_no_slot`。
+- 段 3 の別件: `a_selection_past_the_cap_is_refused`。
+- 段の終わりに CI と同じ検査を通した: `cargo test --lib --locked` (1138 件)・`cargo check --bins --locked`・`cargo clippy --all-targets --no-deps --locked -- -D warnings`、`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py`。設定・async-setup.sh・フロントは触っていない。全件の実行で `common::convert_broker::tests::ffmpeg_and_ffprobe_run_through_the_broker` が一度落ちたが、単独と再実行では通った (段 3 と同じ、負荷で揺れるテスト)。
+
+### 気づいた別の問題
+
+- **共同編集の接続の本数に上限が無い**。SD-11 はセッションの数と大きさを絞ったが、1 つのセッションに繋げる接続の数 (と、その受信の予算 10 秒 400 通・約 32 MiB は接続ごと) は絞っていない。1 つのセッションを複数の接続から叩けば、受信の予算は接続の数だけ増える。
+- **SD-7 の緩衝の持ち分は、事実上「更新の大きさ × 128」が上限**。1 つの更新が最大 16 MiB で、文書の全体の上限 (32 MiB) の中で挿入と削除を繰り返せば、1 つのセッションの緩衝は 2 GiB まで取れる。送信の期限 (20 秒) と受信の予算で、現実には届きにくいが、バイト数での上限は持っていない。
+- **書き込みの共有の予約は、プロセスが落ちたときに戻らない**。`ShareReservation` は `Drop` で返すので、接続が切れても戻るが、アップロードの途中でバックエンドが再起動すると、取った分が `share_upload_usage` に残る。共有の上限 (10 GiB) に対して、再起動のたびに最大 (同時のアップロード数 × 1 GiB) が失われうる。
+- **フォルダのコピー・改名 (部分木の `inode_paths` の書き直し) とフォルダの改名の FUSE の `rename` は、パス長の上限を通らない** (段 3 の記録と同じ。FUSE の `mkdir` だけ SD-51 で入れた)。
+- **FUSE の `mknod` と `symlink`・`link` の検査は、実機で確かめていない**。普通のアプリの操作は `create`・`mkdir`・`rename` で、この 3 つは SMB やアプリからほとんど来ない。テストはソースを見るだけ。
+- **アップロード・WebDAV の取り込みの前の `extract_inode_rich_metadata_metered` は、要求の主 (接続元) が分からないと全員が 1 つの主**になる。`resolve_client_address` の層が入れるので、正しいプロキシの構成では起きない。
+- **サムネイル・画像の高解像度化のワーカーの抽出 (`thumbnail_worker`・`image_upscale_worker`) は、門を通していない**。要求ではなくワーカーが直列に回すので、段 1 の「要求の数」の問題ではないが、1 つのワーカーが数時間 ZIP を走査し続けることはありうる。
+
+### 次のセットアップで確かめること
+
+dev のバックエンドは再起動していない。async-setup.sh・設定表は触っていないので、セットアップ側の確認は無い。次に dev のバックエンドを入れ替えたとき (または本番へ上げるとき) に確かめること。
+
+- **SD-9**: テキストエディタ (共同編集が使えない大きさ・形式のファイルを含む) で保存できること。8 MiB に近い本文の JSON の保存が通ること。Web のアップロードで、大きなファイル (数百 MB) のチャンク転送が今までどおり完走すること (`<index>.part` が残らないこと。`ls $RAG_DATA_DIR/tmp/uploads/<id>`)。モバイルの写真同期のアップロードが通ること。
+- **SD-10**: 上書きのアップロード (Web の「上書き」) が今までどおり通ること。書き込みの共有からの上書きも。
+- **SD-50**: 書き込みの共有に大きなファイルを上げている途中で、`share_upload_usage` の bytes が増えていき、終わったら実際の大きさになること。途中で接続を切ると戻ること。
+- **SD-7・SD-11**: 共同編集で 2 人が同時に編集して、文字が揃うこと (中継を差分だけにしたため、実際の Monaco + y-monaco で確かめる)。1 人が再接続したとき・リロードしたときに文書が 2 倍にならないこと。別のタブから同じファイルを開き直して、15 秒以内に入った場合にセッションが残ること。
+- **SD-51**: `/mnt/rag` で `touch 'a\b'`・`mkdir $'x\ny'` が `Invalid argument` になり、普通の名前 (日本語・空白・先頭のドット) は今までどおり作れること。Samba (Windows のエクスプローラー) から普通のフォルダ・ファイルが作れること。
+- **段 1 の別件**: 音声ファイル (mp3 など) を上げた後、rich-metadata が取れること (門が混んでいると、最初は空で、GET で後から埋まる)。
+
 ## 段 11: ビューアのパーサ (2026-10-10)
 
 SD-31〜SD-39・SD-84〜SD-88 の 14 件を直した。フロントだけで閉じる。
