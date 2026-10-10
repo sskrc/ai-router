@@ -696,8 +696,9 @@ URL のメディア情報を取得します。
 - `urls` / `queries` に複数を渡すと、1 件ずつ呼び直すよう求めるエラーを返す (PA-321)
 - カードには URL か検索式をそのまま出す。前はカードを作る前にタイトルを取りに行っていたが、それも確認なしの要求だったのでやめた
 - 検索語から取得する場合は `search_source` で `nicosearch` などのサイト別検索を使える
-- 音声を抽出できる (`--extract-audio`)
-- `target_format` で、音声なら抽出後の形式 (`--audio-format`)、動画なら結合後の形式 (`--merge-output-format`。`mp4` / `webm` / `mkv`) を指定できる
+- 音声を抽出できる
+- `target_format` で、音声なら抽出後の形式 (`mp3` / `m4a` / `wav` / `flac` / `opus`)、動画なら結合後の形式 (`mp4` / `webm` / `mkv`。指定が無ければ `mkv`) を指定できる
+- 結合と音声の取り出しは、yt-dlp 自身にはさせません。yt-dlp は取得だけを行い (`--ffmpeg-location` を存在しない場所にし、`--fixup never`)、映像と音声が別々の形式のときは、別々のファイルのまま残します。それを、yt-dlp が終わった後に、ネットワークの無い変換器 (同じ作業場所の ffprobe と ffmpeg。`ai_chat/ytdlp_post.rs`) が結合・変換します。細工した媒体で ffmpeg が乗っ取られても、プロキシを通らずに外やループバックへ繋げないようにするためです (security-review-2026-10-10.md SD-20)
 - ダウンロードしたファイルは、アップロード (`/fs/upload`) と同じ取り込み処理 (`import_uploaded_file`) で保存する
 - 保存したファイルの `path` を `sources` に入れて返す
 - 保存したファイルのうち、ユーザーがすぐ開けると役立つものは、積極的に `present_files` で提示する
