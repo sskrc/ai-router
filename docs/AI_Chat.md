@@ -931,6 +931,7 @@ ffmpeg のツールは、Web の変換と同じジョブ管理で保存済みメ
 
 - path の解決: 仮想パスをルートから 1 段ずつ辿り、各段で `check_visible` を通す (`fs_helpers.rs` の `resolve_inode_by_path`)
 - 書き込みの権限: `check_writable`。移動と削除は `authorize_unlink` (どちらも `api/util.rs`)
+- 名前を外す・動かす操作: 確かめた ino を渡す `unlink_child_if`・`remove_empty_directory`・`rename_entry_if` (`common/metadata.rs`)。名前だけで外す `unlink_child`・`rename_entry` は呼ばない。認可と実行の間に名前が別の ino に替わると、確かめていないものを外すため (`common/metadata.rs` の試験が呼び手を検査する)
 - 新しいファイルの保存 (`write_file` の新規作成・yt-dlp のダウンロード): アップロードと同じ `import_uploaded_file` (`api/upload.rs`)
 - 削除: Web・WebDAV と同じ `delete_and_announce` (`api/files.rs`)
 - 変換: Web の `/convert` と同じ `conversion_manager.start_job`
