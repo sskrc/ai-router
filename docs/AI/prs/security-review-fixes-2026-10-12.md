@@ -378,3 +378,102 @@ dev の rag-backend は再起動もデプロイもしていない。`async-setup
 - **SE-26**: ログインしたブラウザ A で `/api/fs/files/<uuid>/x.css` を開き、Cookie の無いブラウザ B で同じ URL を開く。ヒット表示が出ず 401 になること。応答に `Cache-Control: private, no-cache` が付くこと。
 - **SE-25**: パスワード付きの共有の info と `/share/<token>` が、Cookie 付きの要求でも `Cache-Control: private, no-store` と `Vary: Cookie` を持つこと (`curl -I`)。パスワードの無い共有には付かないこと。
 - **SE-27**: パスワード付き (または期限付き) の公開ページの `/pages/<slug>/<file>` が、`Cache-Control: private, no-store` と `Vary: ..., Cookie` 付きで返ること。どちらも無いページは `private, no-cache` で `Vary` に Cookie を含まないこと。
+
+## 段 6: 変換器・子プロセス・AI サービスの分離 (2026-10-13)
+
+SE-39・SE-40・SE-41・SE-42・SE-43・SE-15・SE-38・SE-29 の 8 件を直した。8 件とも要確認で、blocked の件は無い。
+ただし SE-15 と SE-38 は、件のうち塞いだ経路だけを直した partial である (下の「partial の件」)。
+要確認の件なので、回帰の試験を先に書き、今のコードで欠陥が出ることを見てから直した。
+SE-39 は直す前のコードで、変換器が作った共有メモリ・メッセージキュー・セマフォと `/run/lock` のファイルがホストに残るのを見た。
+SE-40 は新しい試験が落ち、変換器から nvidia0・dri・fuse・console が見え、groups に video 相当の gid が付くのを見た。
+SE-41 は補助グループなしの nobody が `/dev/nvidia0` を rw で開けるのを dev で確かめ、新しい試験も落ちた。
+SE-42 は symlink の `<uuid>` の先へバックアップが書け、置き場が `/tmp/rag_ai_edit_backups` のままなのを試験で見た。
+SE-43 は `post_json_value` が 307 を辿って成功してしまうのを見た。
+SE-15 は 5 件中 3 件が落ちた (env だけのキーが応答の値になる・型違いの値が採られる・表が無い)。
+SE-38 は `ai_unit_sandbox_lines` の出力に `PrivatePIDs` が無いのを見た。SE-29 は smb.conf の 4 行が無いのを見た。
+
+どれも、同じ機械の上の別の主体 (変換器・MCP サーバー・AI ワーカー・smbd・AI のバックアップを置く場所) とのあいだで、名前空間か信頼の境がまたがっている件である。
+SE-39・SE-40・SE-41 は共通部品 6 (私有の名前空間と最小の `/dev`) で直した。
+変換器の IPC 名前空間と `/run` の 1777 のディレクトリ (SE-39)、GPU を使わない変換器の私有の `/dev` と補助グループ (SE-40)、stdio の MCP サーバーの私有の `/dev` (SE-41) である。
+SE-43 は SE-15 と同じく、トークンを付けた要求の相手を信用しすぎる件で、段 9 の共通部品 7 の前提になる。
+
+決めること (PLAN の「着手前に決めること」) は、推奨の案のとおりにした。推奨と違う点は 4 つあり、理由は下に書いた。
+
+- **SE-38 (専用の利用者より PrivatePIDs)**: PLAN は「専用の利用者 (rag-embed) か、rag-ai の全ユニットに `PrivatePIDs=yes`」と 2 案を並べる。後者を採った。専用の利用者は GPU のグループ・`/run/rag-system/native-backends/llama` の持ち主・ループバックのガードの規則まで触る範囲が広く、シグナルで止められるという根には `PrivatePIDs` だけで足りるため。Ollama だけは従来のまま (4 つ目の引数 `keep-pids`)。
+- **SE-40 (`with_gpu` の作り)**: コマンドは構築時に `pre_exec` を持つので、`with_gpu` は構築後に呼べるメソッドにし、共有の `AtomicBool` を子が起動時に読む形にした。結果は PLAN の案と同じである。
+- **SE-41 (縮退しない)**: 変換器の私有のマウントは、名前空間が作れないときに元の `/dev` へ縮退する。stdio の MCP サーバーは `MountPlan` を通せない (rust-mcp-transport がコマンドを起動し、`pre_exec` を差し込めない) ので、`unshare` と `sh` の短い手順で同じ `/dev` を作り、作れなければサーバーを起動しない。失敗側に倒した。
+- **SE-42 (`prepare_private_dir` を掛ける所)**: 掛けたのは、置き場の最後の分岐 (`$RAG_DATA_DIR/ai_backups`) だけにした。`AI_EDIT_BACKUP_DIR` と object のプールの下は、運用者が決めた置き場なので、持ち主や親の権限を厳しく見ると NFS などで AI の編集が止まるおそれがある。`<uuid>` のディレクトリと各ファイルの確かめ (symlink 拒否・自 uid・`O_EXCL`) は、どの置き場にも掛けた。
+
+そのほか、SE-39 は `/run`・`/dev` の 1777 のディレクトリを、空の読み取り専用 tmpfs ではなく `SCRATCH_PLACES` と同じワークスペースの重ねにした (変換器が `/run/lock` に書いても失敗せず、ワークスペースとともに消える)。
+`/dev/mqueue` の張り直しが失敗したときは、バックエンドの queue を見せたままにせず、空の tmpfs で覆う。
+SE-40 の GPU を明示する呼び手は、実装役の時点では 3 か所 (ffmpeg のハードウェア変換・hwaccel の探査・realesrgan) だった。
+確認役の指摘で、写真の動画プレビューの av1_nvenc の試行と、`FS_THUMBNAIL_FFMPEG_HWACCEL` を明示したサムネイルの ffmpeg を足し、**5 か所**になった。plan の SE-40 の行と f4821491・07830085 のコミットメッセージの「3 か所」は、そのままである。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-39 | f4821491、81819ec1 | 変換器は `unshare(CLONE_NEWNS)` だけで IPC 名前空間をバックエンドと共有していたので、SysV の共有メモリ・メッセージキュー・セマフォ、POSIX メッセージキュー、`/run/lock` のファイルが、ワークスペースの破棄と uid の返却を越えて残った。`MountPlan::enter` の `unshare` に `CLONE_NEWIPC` を足し、`/dev/mqueue` を変換器自身の IPC 名前空間から張り直す (効かなければ空の読み取り専用 tmpfs で覆う)。マウント名前空間を作れるかの探りも `CLONE_NEWIPC` を含める。`/run` と `/dev` の下の誰でも書けるディレクトリ (3 段まで・リンクは辿らない) は、変換器の起動の前に `world_writable_dirs` で見つけ、`/tmp` と同じくワークスペースを重ねる。scratch の場所・`/dev/mqueue`・ワークスペースと重なる所は除く。81819ec1 で、探索を `world_writable_dirs_in` に切り出し、幅優先 (浅い所が先) にして、4096 件で打ち切るときは `tracing::warn!` を出す。共通部品 6 の土台 | `common/converter_sandbox.rs`、`common/converter.rs` |
+| SE-40 | 07830085、81819ec1 | 変換器の `/dev` と GPU 用の補助グループを、GPU を明示した変換器だけに絞った。`Converter` に `with_gpu` を足し、指定の無い変換器は `MountPlan` が作る私有の最小の `/dev` (null・zero・full・random・urandom・tty の bind、fd・stdin・stdout・stderr のリンク、ワークスペースを重ねる shm と SE-39 の mqueue の置き場。`PrivateDevices=yes` に当たる) で動く。補助グループも自分の uid の 1 つだけにして video・render を外す。GPU を明示するのは、ffmpeg のハードウェア変換 (`build_ffmpeg_command` の hw が Some のとき)・hwaccel の探査 (`device_works`)・realesrgan (`upscaler()` に切り出し、CPU 指定でないとき) の 3 か所に、81819ec1 で写真の動画プレビューの av1_nvenc の試行 (`VideoPreviewEncoder::uses_gpu`・`video_preview_ffmpeg`) と、hwaccel を名指しした `FS_THUMBNAIL_FFMPEG_HWACCEL` のサムネイル (`thumbnail_ffmpeg`) を足した 5 か所。broker 経由の変換器は `with_gpu` を断る。`async-setup.sh` は `rag-backend.service` の上の注記を書き直しただけ (動作は変えていない) | `common/converter.rs`、`common/converter_sandbox.rs`、`common/hwaccel.rs`、`workers/ffmpeg_worker.rs`、`workers/image_upscale_worker.rs`、`api/files.rs`、`api/photos/preview.rs`、`async-setup.sh` (注記のみ) |
+| SE-41 | 6db8f4a4 | stdio の MCP サーバーは `setpriv` で rag-mcp に降りるだけで、コンテナの `/dev` (セットアップが 0666 で付けた GPU のノード) が見えたままだった。`env` の後・`setpriv` の前に `unshare --mount --ipc --propagation=private -- sh -c STDIO_PRIVATE_DEV` を挟み、root のうちに私有のマウント・IPC 名前空間を作って `/dev` を tmpfs に差し替える (SE-40 の変換器の `/dev` と同じ中身。作業場所は `/run/rag-mcp-dev.XXXXXX` で、移したあとに rmdir する)。`set -eu` なので差し替えが失敗したらサーバーは起動しない。順は `env`→`unshare`→`sh`→`setpriv`→サーバーで、環境を空にしてから降りる順 (SD-64) は保つ。起動口は `create_mcp_client` の `stdio_launch` 1 か所で、ツール一覧の取得とツール呼び出しの両方がここを通る | `ai_chat/mcp.rs` |
+| SE-42 | a3888564、81819ec1 | AI の編集・削除のバックアップの置き場が、object のプールが無い構成で `/tmp` の決まった名前 (`rag_ai_edit_backups`) になり、root が持ち主も symlink も確かめずに書き込み・追記・削除していた。最後の分岐を `$RAG_DATA_DIR/ai_backups` (無いときは temp_dir の `rag-ai-backups`) に変え、この分岐だけ `prepare_private_dir` で 0700 にして、他人が先に作っていたら操作を止める。コピーは `write_backup_file` に切り出し、`<uuid>` ディレクトリは 0700 で作って symlink でも他人の物でもないときだけ使い、`.bak` は `O_EXCL`・`O_NOFOLLOW`・0600 で新しく作る。`index.jsonl` は `O_NOFOLLOW`・0600 で開き、自分の通常ファイルのときだけ追記する。`prune_backups` は symlink を数えず、`.bak` だけを消す。81819ec1 で、置き場の 3 分岐を `backup_root_choice` に切り出して private 化の旗を試験し、`prune_backups` が symlink を数えず残すことも試験に足した | `ai_chat/safety.rs`、`docs/AI_Chat.md` |
+| SE-43 | 80365450、81819ec1 | 索引ワーカーの `BackendClient::new` は redirect の方針を持たず、reqwest の既定 (最大 10 回・別ホストへも・`X-Internal-Token` と `X-User-ID: 0` を付けたまま・307/308 は本文も再送) で 3xx を辿っていた。`redirect(Policy::none())` を足し、3xx は呼び手に見えるエラーにした。81819ec1 で、同じ型の抜けがあった索引ワーカーの `QdrantClient` (api-key とチャンクが別ホストへ辿られる) にも足した | `workers/rag_index_worker/backend.rs`、`workers/rag_index_worker/qdrant.rs` |
+| SE-15 | 9f0430ab | AI ワーカーの `fetch_remote_config` が、認証のないループバックの応答の全キーを型も見ずに設定へ重ねていた。採るキーを `AiWorkerConfigResponse` の 5 つ (bool 4 つと `AI_OCR_DEVICE`) に限り、型が合うときだけ採る (型違いはそのキーの既定のまま、本体がオブジェクトでなければ何も変えない)。モデルの場所・`trust_remote_code`・アイドルの時間・顔検出の大きさ・デバイスの方針は env だけから読む。**採るキーの絞り込みだけで、相手確認は未着手** (remaining.md 40) | `apps/ai-worker/ai_worker_common.py`、`apps/ai-worker/tests/test_remote_config_keys.py` |
+| SE-38 | 2573a293、81819ec1 | `ai_unit_sandbox_lines` に `PrivatePIDs=yes` を足し、rag-ai の 5 ユニット (埋め込み・yomitoku・face・clip・whisper) が互いを `/proc` で見られず、シグナルも送れないようにした。乗っ取られた解析器が llama-server を止めて 6900 を取る経路を、止める側から塞ぐ。Ollama の drop-in だけは 4 つ目の引数 `keep-pids` で従来のまま。rag-index-worker も同じ関数を通るので付く (自分の uid なので害はない)。**ポート 6900 を、ユニットが止まっている間に取れる残りは塞いでいない** (remaining.md 41)。81819ec1 で `async-setup.sh` のコメントの指し先を直した | `async-setup.sh`、`common/convert_broker.rs`、`common/app_config.rs` |
+| SE-29 | 80cbd446 | smb.conf の `[global]` に `dos filetimes = no`・`store dos attributes = no`・`map archive = no` (store dos attributes を切ると持ち主の x ビットが動くので)・`dos filemode = no` を書き、smbd が FUSE に断られたあと `become_root` して時刻と `user.DOSATTRIB` をやり直す経路 (FUSE には uid 0 として届き、持ち主・ACL の判定を通る) を閉じた。SMB でも時刻を変えられるのは持ち主と管理者だけになる。代わりに DOS 属性 (読み取り専用・隠し) は保存されない。docs/sharing.md にこの理由と結果を書いた | `async-setup.sh`、`api/smb.rs`、`docs/sharing.md` |
+
+### partial の件
+
+- **SE-15 (相手確認)**: 採るキーの絞り込みで、モデルの場所・`trust_remote_code` などを応答から切り離した。残るのは、AI ワーカーがバックエンドのループバックの相手を確かめないことで、5 キー自体 (OCR や顔検出を切るなど) と、設定の取得で AI トークンが相手に渡ることが残る。根本は、root 所有の Unix ソケット、または nft の `socket cgroupv2` で `rag-backend.service` 以外への接続を断る手段を足すこと。remaining.md 40 に残した。
+- **SE-38 (6900 の取り合い)**: `PrivatePIDs` は、シグナルで埋め込みサーバーを止める経路を塞ぐ。しかし rag-ai のユニットは、埋め込みサーバーが止まっている間 (セットアップの再起動・クラッシュ・起動前) に `127.0.0.1:6900` を bind できる。塞ぐには、待ち受けを持ち主の決まった Unix ソケットにするか、専用の利用者に分けるか、whisper.nft と同じ cgroup 限定の nft が要る。remaining.md 41 に残した。
+- **SE-29**: smbd を実際に動かして `become_root` の再試行が起きなくなったことは見ていない (下の「テスト」)。
+
+### 確認役の指摘
+
+9 件の指摘があり、9 件とも実在したので直した (81819ec1)。退けた件は無い。
+
+- **SE-39 の探索が 4096 件で黙って打ち切られ、深い 1777 を覆わないまま変換器が起動する (fail-open)**: 探索を `world_writable_dirs_in` (根と件数を引数に取る) に切り出し、幅優先にして、限度で打ち切るときは `tracing::warn!` を出す。深さ 1〜3 の 1777 が見つかること・深さ 3 の先・ワークスペース・場所は除外・1777 の下は見ないこと・限度が小さくても浅い方は返り深い方は返らないことを、tempdir の試験で確かめる。
+- **SE-39 の試験が、`world_writable_dirs` が常に空を返しても通る**: 上の tempdir の試験は、空を返す実装では落ちる。ホストの試験にも「`/run/lock` が 1777 なら見つかったものに含まれる」を足し、統合試験は `/run/lock` が 1777 でなければ skip する。
+- **SE-40 の写真の動画プレビューの av1_nvenc に `with_gpu` が無く、私有の `/dev` で必ず失敗して CPU の VP9 に黙って落ちる**: NVENC の試行にだけ `with_gpu` を付けた (試験 `only_the_nvenc_attempt_has_the_gpu`)。
+- **SE-40 の `FS_THUMBNAIL_FFMPEG_HWACCEL` を明示すると、サムネイルの ffmpeg が GPU を開けず、ソフトウェアに落ちて設定が黙って効かなくなる**: `thumbnail_ffmpeg(hwaccel)` で、hwaccel が Some のときだけ `with_gpu` を付ける (試験 `a_named_hardware_accelerator_gets_the_gpu`)。
+- **SE-42 の `prune_backups` の試験が、リンクを数えず残すことを確かめていない**: 刈り込み後に `0.bak` のリンクが残ること、通常の `.bak` がちょうど 2 件に減っていること (リンクを数えると `0.bak` が先に消えて落ちる) を assert した。
+- **SE-42 の `edit_backup_root` の最後の分岐だけ private 化する旗が試験されていない**: `backup_root_choice` に切り出し、3 分岐の (パス, 旗) を直接 assert する。自明だった assert は置き換えた。
+- **SE-43 の `QdrantClient` にも redirect の方針が無い**: plan の範囲外だが 1 行で直せるので採り、`a_redirect_is_not_followed_with_the_api_key` で 307 がそのまま返り、転送先が 1 回も叩かれないことを確かめる。
+- **SE-15 の相手確認が未着手なのに、research の節が消えて残りの記録が無い**: remaining.md に 40 番を足した (上の「partial の件」)。
+- **SE-38 の 6900 のポートの残りの記録が無い**: remaining.md に 41 番を足し、`async-setup.sh` のコメントの SR-74 (API キーの件で誤り) の指し先を直した。
+
+### テスト
+
+- 段の終わりの検査 (仕上げ役): コンテナ (rag-system-dev) で、HEAD 81819ec1 に対して `cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った (警告 0)。ホストで `bash -n async-setup.sh`・`scripts/check-settings-registry.sh`・`scripts/check-proxy-routes.sh` が通り、`apps/ai-worker/tests/test_remote_config_keys.py` の 5 件が通った。
+- `scripts/check-doc-links.py` は、段の終わりに壊れたリンク 1 件を報告した。remaining.md の索引の 41 番が、見出し `127.0.0.1:6900` の slug (`1270016900`) と違う綴り (`127001-6900`) を指していて、81819ec1 で入った段 6 の変更が原因だった。44965b9c で直し、233 ファイル・壊れたリンク 0 になった。
+- この段はフロント (lint・`tsc -b`) を触っていない (差分は `apps/backend-rs`・`apps/ai-worker`・`async-setup.sh`・`docs`) ので流していない。
+- 全件のテスト (`cargo test --lib`・vitest) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-39・SE-40 は `common::converter`・`converter_sandbox`・`hwaccel`・`ffmpeg_worker`・`image_upscale_worker` を含む `common::`・`workers::` の 489 件、SE-41 は `stdio` の 7 件、SE-42 は `ai_chat` の 236 件、SE-43 は `rag_index_worker` の 61 件、SE-38 は `convert_broker` の 12 件と `async-setup.sh` を読む試験のモジュールの 372 件、SE-29 は `smb::` の 9 件が通った。81819ec1 で足した試験の結果は、仕上げ役は流し直していない。
+- SE-40 の `image_upscale_worker` の試験 `the_model_runs_in_the_mounts_it_is_given` は、バイナリがコンテナの既定の場所に無いので skip になる。`AI_IMAGE_UPSCALE_BINARY`・`AI_IMAGE_UPSCALE_MODEL_DIR` で `/srv/rag-data/tools/realesrgan-ncnn-vulkan` を指して実行し、通るのを確かめた。
+- 実機 (dev に入れ替えた後) での確かめと、`async-setup.sh` を流しての確かめは流せていない (下)。SE-38 の `PrivatePIDs` は、ユニットの文字列の検査までで、別ユニットのプロセスからシグナルが届かないことは観測していない。SE-29 は生成した smb.conf と `testparm` の実効値までで、smbd を動かして `become_root` の再試行を再現する確認はしていない。
+
+### 気づいた別の問題
+
+- **realesrgan-ncnn-vulkan (dev に入っている版) は、CPU の指定 (`-g -1`) に `invalid gpu device` と答えて終わる** (SE-40 の読みで見つけた)。root で全てのデバイスが見える状態でも同じで、この段より前からの欠陥である。`binary_device_arg` が Cpu のときに渡す `-g -1` が使えず、`AI_IMAGE_UPSCALE` の CPU 指定は動かない。別件として直す。
+- **dev の realesrgan は Vulkan の llvmpipe (ソフトウェア) を選ぶ**。root で自動のときに、小さな画像で `vkWaitForFences failed -4` を出す実行が 1 回あった (試験経由の nobody の実行は通る)。GPU の ICD がコンテナに無いためと思われるが、確かめていない。
+- **GPU 周辺のライブラリ (OpenCL など) を使いうる変換器 (ImageMagick・LibreOffice など) は、私有の `/dev` では CPU に落ちる** (SE-40)。今のところ試験にも実機にも影響は見ていない。
+- **マウント名前空間を作れない環境 (非 root・`CAP_SYS_ADMIN` なし) では、私有の `/dev` は作れず、groups だけが外れる** (SE-40)。ノードが 0666 のままなら開ける。`mount_namespaces_work` の失敗のログには、GPU のノードも見える旨を足した。
+- **私有の `/dev` に `/dev/pts`・`/dev/ptmx` は入れていない** (SE-41)。変換器と同じで、pty を使う MCP サーバーは動かない。必要になったら devpts の `newinstance` を足す。
+- **`a_stdio_server_does_not_run_as_root` が、並列で流した 1 回だけ、サーバーの fd に 0 1 2 のほかに 3 を見て落ちた** (SE-41)。その後 200 回近く流して再現せず、原因は特定できていない。並列の別の試験が絡む競合の疑いで、直す前のコードでも起きうるかは未確認。
+- **rag-system-dev では `/dev/mqueue` が、コンテナ自身の IPC 名前空間ではなく別の名前空間の mqueue をマウントしている** (SE-39。master:16 の bind)。コンテナの中の `mq_open` で作った queue が `/dev/mqueue` に出ないので、mqueue の残りはファイルで見ても分からず、名前を指定した `mq_open` で確かめる。
+- **`AI_EDIT_BACKUP_DIR` と object のプールの下の `ai_backups` には `prepare_private_dir` を掛けていない** (SE-42)。置き場の先が symlink の場合は `create_dir_all` が辿る。運用者の設定か root 所有のプールの下という前提である。`.bak` のモードは、元ファイルの mode を写すものから 0600 に変わった (復元は root の手作業なので影響は無い)。
+- **`.claude/worktrees/agent-aa51d3f19ffef4b31` に古い `safety.rs` の写しが残っている** (SE-42)。作業ツリーの外の残骸で、触っていない。
+- **メディア・埋め込みの HTTP クライアントにも redirect の方針が無い** (SE-43)。`workers/media_jobs.rs` の内部 API クライアント (内部トークンを付ける宛先は自分のバックエンド)・`common/embedding_native.rs` の埋め込みクライアント・`workers/rag_index_worker/whisper.rs` の起動待ち (`reqwest::Client::new()`、トークンは付けない) である。同じ型の抜けなので、段 9 の共通部品 7 を触るときに合わせて見る。
+- **FUSE が uid 0 を、持ち主・ACL の判定なしで通す点はそのまま** (SE-29。`attr.rs`・`def.rs`・`inode.rs`)。今回は smb.conf で再試行を止めただけで、将来 smbd に別の root 再試行が増えると同じ穴が戻りうる。plan の代案 (FUSE が uid 0 を通す範囲をバックエンド自身の要求に絞る) は行っていない。
+- **同じ uid のサービスが互いの `/proc` を見られない状態は、rag-ai のユニットどうしに限る** (SE-38)。ほかに同じ uid を共有する組があるかは調べていない。
+- **ホストの python3 には numpy が無く、`apps/ai-worker/tests` のうち `ai_worker_common` だけを読む試験しか流せない** (SE-15)。`test_gpu_selection.py` などは集めるときに落ちる。
+
+### 次のセットアップで確かめること
+
+dev の rag-backend は再起動もデプロイもしていない。dev の変換器・MCP・索引ワーカーは、次のデプロイまでこの段の直しが入っていない。`async-setup.sh` は流していない。
+
+- **SE-39**: 変換中 (動画のサムネイル生成など) に `readlink /proc/$(pgrep -n ffmpeg)/ns/ipc` と `/proc/$(systemctl show -p MainPID --value rag-backend)/ns/ipc` が違う値であること。journal に「a mount namespace and an IPC namespace for the converters cannot be made」が出ていないこと (LXD の版によって `CLONE_NEWIPC` が拒まれると、変換器はバックエンドのマウントと IPC のまま動く)。変換中に `nsenter -m -t <ffmpeg の pid> findmnt /dev/mqueue` で mqueue が張り直されていること。`find /run /dev -maxdepth 3 -type d -perm -0002` で `/run/lock` のほかに誰でも書けるディレクトリがあるか (あれば変換器からはワークスペースに見える)。`awk 'FNR>1 && $8>=3000000 && $8<3004096' /proc/sysvipc/shm` と `ls -ln /dev/mqueue /run/lock` で、プールの uid の残り物が増えていないこと。変換器の通常の動作 (ffmpeg・ImageMagick・exiftool・realesrgan・GPU の hwaccel) が、IPC 名前空間を分けた後も失敗しないこと。
+- **SE-40**: 変換器の `/proc/<pid>/mountinfo` に `/dev` の tmpfs と `/dev/null` などの bind だけが見えること。動画を `ffmpeg_convert` でハードウェア変換して成功し、journal に `ffmpeg hardware acceleration: cuda` が出ること (探査が失敗して software になっていたら、`with_gpu` の経路の不具合を疑う)。写真・動画のサムネイル・プレビュー・索引 (ソフトウェアの ffmpeg) と、yt-dlp の後処理 (`ytdlp_post` の ffmpeg・ffprobe) が今までどおり動くこと。`av1_nvenc` の動画プレビューが GPU で作られること。高解像度化 (realesrgan、自動モード) が dev の GPU か llvmpipe で動くこと。GPU が付いた本番の機があるなら、ホストの `lxc config device show` とコンテナの `ls -l /dev/dri /dev/nvidia* /dev/kfd` の記録は、NEEDS-VALIDATION.md の「配備での確かめ方」のとおり所有者が取る (この直しはノードの権限に依らず効く)。
+- **SE-41**: stdio の MCP サーバー (`AI_MCP_CONFIG_JSON` に transport が stdio のもの) を 1 つ設定し、ツール一覧の取得とツール呼び出しが通ること、サーバーの中で `ls /dev` が最小の名前だけになること。コンテナに `unshare` (util-linux) と `/bin/sh` があり、`/run` が root で書けること (dev では確認済み)。
+- **SE-42**: dev で `RAG_DATA_DIR` (`/srv/rag-data`) の下の `ai_backups` が root 所有・0700 で作られること。dev は object のプールが既定なので、プールの無い構成 (`FS_BACKENDS` に fs だけ) で AI の編集を 1 回承認し、`/srv/rag-data/ai_backups/<uuid>/*.bak` と `index.jsonl` が 0600 で書かれ、`/tmp/rag_ai_edit_backups` が作られないこと。
+- **SE-43**: dev の rag-index-worker.service を入れ替えた後、OCR (yomitoku) と `api/ai/load`・`unload` が通常どおり成功し、索引のログに 3xx 由来のエラーが出ないこと。
+- **SE-15**: 次のセットアップ後、rag-clip・rag-yomitoku・rag-face の journal に `Failed to fetch remote config` が増えていないこと。管理画面で OCR・顔検出・類似写真・意味検索のスイッチと OCR の装置を変えると AI ワーカーに反映されること (5 キーが引き続き採られること)。
+- **SE-38**: `systemctl show -p PrivatePIDs,User rag-llama-embedding rag-yomitoku rag-face rag-clip rag-whisper rag-index-worker` が、どれも `PrivatePIDs=yes` であること。ollama は `PrivatePIDs=no` のままであること。全ユニットが起動すること (特に rag-llama-embedding の `ExecStartPost` の curl での待ち・rag-whisper の `ExecStartPre=+nft` と whisper-server の子プロセスと変換 broker への接続・GPU を使う rag-clip・rag-face・rag-yomitoku の CUDA・NVML の空き VRAM 選択)。rag-face の中から rag-llama-embedding の主プロセスが見えないこと (`nsenter -t <rag-face の MainPID> -p -m ps` に llama-server が出ない)。`ss -ltnp 'sport = :6900'` の持ち主が rag-llama-embedding の cgroup であること。
+- **SE-29**: `FS_SMB_ENABLED=true` の dev で `configure_samba` が通り、`/etc/samba/smb.conf` の `[global]` に 4 行が入り、smbd が再起動して active になること。コンテナの `testparm -sv` で 4 つとも No と出ること。可能なら、読めるだけの利用者 B が smbclient で他人のファイルの時刻と HIDDEN 属性を変えようとして `NT_STATUS_ACCESS_DENIED` になり、持ち主 A が FUSE から見た時刻と `user.DOSATTRIB` が変わらないこと。持ち主自身が SMB で mtime を変えられること、通常のファイルの作成・書き込み・削除が SMB から従来どおりできること。
