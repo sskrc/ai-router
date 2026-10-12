@@ -326,3 +326,55 @@ dev の rag-backend は再起動もデプロイもしていない。`async-setup
 - **SE-1**: 作成者の記録が無い人物 (自動で作られたもの) でクラスタが空のものが、管理者以外に見えなくなること。写真の権限の無い利用者の人物の一覧に、他人の空の人物が出ないこと。
 - **SE-5**: dev の公開共有 (フォルダとアルバム) で、共有より上のフォルダ名を q・place に入れても 0 件になること。共有内のファイル名・サブフォルダ名では従来どおり当たること。
 - **SE-56**: 実機で rag-face か rag-clip を止めたときの journal に `photo batch failed; retrying the images individually` が出た後、復帰を待って 1 枚ずつ送ること。`released tasks back to the queue` が送っていないタスクだけになること。
+
+## 段 5: 応答のキャッシュ指示 (2026-10-13)
+
+SE-26・SE-25・SE-27 の 3 件を直した。3 件とも要確認で、blocked・partial の件は無い。
+どれも、ログイン済みの本文・パスワード付きの共有・パスワードか期限のある公開ページの応答に Cache-Control が無く、URL だけをキーにする前段の共有キャッシュ (CDN やキャッシュ付きのプロキシ) が、ある訪問者向けの応答を Cookie の無い訪問者に返しうる件である。
+SE-26 の `files/:uuid/:filename` は末尾を無視するので、`x.css` や `x.jpg` を付けると拡張子で保存する前段に乗る。
+要確認の件なので、回帰の試験を先に書き、今のコードで欠陥が出ることを見てから直した。
+SE-26 は本文の 200 と 206・WOPI トークン・`user/info`・Cookie なしの 401 のどれにも Cache-Control が付かないのを見た。
+SE-25 はパスワード付きの共有の info が `private, no-cache` だけで `no-store` も `Vary: Cookie` も無いのを見た。
+SE-27 は解錠したパスワード付きページの 200 に Cache-Control が無い (`None`) のを見た。
+
+共通部品 5 を 2 つの層に分けた。
+`build_router` の `default_cache_control` は、Cache-Control を持たない応答に `private, no-cache` (定数 `CACHE_PRIVATE_REVALIDATE`) を付ける。CORS の層の内側にあり、ハンドラが自分で付けた指示は触らない。
+パスワード付き・期限付きの応答に `private, no-store` と `Vary: Cookie` を足すのは、共有では `route_layer` の `keep_password_share_out_of_caches` (SE-25)、公開ページでは `published_file_builder` (SE-27) である。
+
+決めること (PLAN の「着手前に決めること」) は、推奨の案のとおりにした。方針の表と違う点が 1 つある。
+
+- **SE-27 の「それ以外のページも `private`」**: PLAN は `private` とだけ書いている。どちらも無いページには `private, no-cache` (`CACHE_PRIVATE_REVALIDATE`) を付けた。SE-26 の既定と同じ指示にそろえ、公開停止・所有者の離脱・fetch metadata の判定が前段の写しで飛ばされず、毎回オリジンに届くようにするため。NEEDS-VALIDATION.md も「または no-cache」としている。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-26 | 1236ab26、8b21d87f | ログイン済みの API 応答 (ファイル本文・WOPI トークン・`/api/v1/internal/*` の JSON) に Cache-Control が無かった。`build_router` に `default_cache_control` の層を 1 つ足し、Cache-Control の無い応答に `private, no-cache` を付ける。サムネイル・チャット添付・パスワード画面の `no-store` のようにハンドラが自分の指示を付けた応答には触れない。CORS の層の内側に置いたので、本文・WOPI トークン・JSON・401 は全部この層を通る。定数 `CACHE_PRIVATE_REVALIDATE` を `pub(crate)` で出し、SE-25・SE-27 が同じ指示を使う。直す前のコードで、`files/:uuid` (`/x.css`・`/x.jpg`・`/x.pdf`・`/notes.txt` の末尾) の 200 と 206・WOPI トークン・`user/info`・Cookie なしの 401 のどれにも Cache-Control が付かないのを見た。直した後は全部が `private, no-cache` を 1 つだけ持ち、自前の指示は 2 つにならない。8b21d87f は確認役の指摘 (下) | api/mod.rs |
+| SE-25 | 939c7194 | パスワード付きの共有の応答 (info・`/share` の HTML・content・download・metadata・thumbnail・wopi-token) は `share_<token>` Cookie で可否と中身が変わるのに、SE-26 の `private, no-cache` だけで `no-store` も `Vary: Cookie` も無かった。共有の公開ルート全体 (`shares::public_router`) と wopi-token のルートに `route_layer` の `keep_password_share_out_of_caches` を置いた。パス引数 (axum が復号した token、`/share/*path` は最初の空でない区間) で共有を引き、パスワードがあれば Cache-Control を `private, no-store` に置き換えて `Vary: Cookie` を足す。復号後の token で引くので `%30` のような綴りでも同じ共有になる。パスワードの無い共有は触らず、ハンドラの指示か `default_cache_control` の `private, no-cache` のまま。試験は上の 9 経路を Cookie の有無の両方で確かめ、解錠した info と wopi-token が 200、未解錠の wopi-token が 401 で URL だけでは区別できないこと、パスワードの無い共有に `no-store` も `Vary: Cookie` も付かないことも確かめる。直す前は info が `private, no-store` に一致せず落ちた | api/shares.rs、api/mod.rs |
+| SE-27 | 0846b1f5 | `published_file_builder` (本文の 200・206・index・生成した一覧が通る 1 か所) が Cache-Control も `Vary: Cookie` も付けず、401 のパスワード画面だけが `no-store` だった。ページの可否は `page_<slug>` Cookie と現在時刻で変わるので、前段が解錠した訪問者や期限内の応答を、Cookie の無い訪問者や期限後にも返しえた。`published_file_builder` と `published_file_response` に `PublishedPage` を渡し、パスワードか期限のあるページは `private, no-store` と `Vary: Sec-Fetch-Site, Sec-Fetch-Dest, Cookie` を付ける。どちらも無いページは `private, no-cache` を付ける。試験は、パスワード付き (全体の 200・Range の 206・index・生成した一覧) と期限付き (200・206) が `private, no-store` と `Vary: Cookie` を持ち、どちらも無いページ (単一ファイルの 200・206 と index) が `private, no-cache` で Vary に Cookie を含まないことを確かめる。本文を持たない応答 (401 のパスワード画面・308 のスラッシュ補正・410・404・403) は `default_cache_control` が覆う | api/pages.rs |
+
+### 確認役の指摘
+
+SE-26 に 2 件の指摘があり、1 件を直し、1 件を退けた。
+
+- 試験が、ハンドラ自前の指示に層が触れない約束を確かめていなかった: 実在した。サムネイルの検査は拡張子 txt で 415 に着き (自前の指示を持たない)、`/pages/nope/` の 404 も自前の指示を持たず、どちらも `len()` の数だけを見ていたので、層が `contains_key` の判定を外して `private, no-cache` で上書きする形に壊れても通った。サムネイルがまだ無い `a.jpg` の 404 (`files.rs` が `no-store` を付ける) が `["no-store"]` ちょうど 1 つであること、415 は `private, no-cache` であることを確かめる形に直し、曖昧な `/pages/nope/` の検査は外した。判定を外した形では `no-store` が `private, no-cache` に置き換わって試験が落ちるのを見た (8b21d87f)。
+- `default_cache_control` の doc コメントの最終文が、SE-25・SE-27 が未修正の時点では事実と違う: 退けた。確認役が見たのは 1236ab26 の時点で、SE-25 (939c7194) と SE-27 (0846b1f5) が入った今は、コメントは事実どおりである。
+
+### テスト
+
+- 段の終わりの検査: コンテナ (rag-system-dev) で、HEAD 8b21d87f に対して `cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った (警告 0)。`check-doc-links.py` は 233 ファイル、壊れたリンク 0 だった。
+- この段はフロントと構築のスクリプト・設定を触っていない (差分は `apps/backend-rs` と `docs/AI` だけ) ので、lint・`tsc -b`・`bash -n`・`check-settings-registry.sh`・`check-proxy-routes.sh` は流していない。
+- 全件のテスト (`cargo test --lib`・vitest) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-26 は `api::` の 440 件、SE-25 は `api::shares`・`api::wopi`・`api::auth_middleware_tests`・`api::tests` の 115 件、SE-27 は `api::pages` の 12 件が通った。8b21d87f の後は `answers_without_a_cache_directive_are_private` が通っている。
+- 実機 (dev に入れ替えた後) での確かめは流せていない (下)。
+
+### 気づいた別の問題
+
+- **期限だけがある共有の応答は `private, no-cache` のままである** (SE-25)。`keep_password_share_out_of_caches` はパスワードのある共有だけに `no-store` を付ける。期限 (`expires_at`) だけがある共有では、期限後に前段へ残った写しが返りうる。plan の行は「パスワード付き」だけなので入れていない。公開ページの期限は SE-27 で `no-store` にした。
+- **`verify_public_page` (`POST /api/v1/public/pages/:slug/verify`) は `Set-Cookie` 付きの応答に Cache-Control を明示しない** (SE-27)。`default_cache_control` の `private, no-cache` に任せている。`Set-Cookie` のある応答は共有キャッシュが保存しないのが普通で、実害は見ていないが、`no-store` を明示するほうが堅い。
+- **パスワード付きの共有の写真のプレビュー・サムネイルは `no-store` になり、ブラウザが画像を再取得する** (SE-25)。意図した性能の代償である。
+
+### 次のセットアップで確かめること
+
+dev の rag-backend は再起動もデプロイもしていない。`async-setup.sh`・設定・スキーマは触っていない。前段にキャッシュ付きのプロキシや CDN を置く配備でだけ意味がある。以下は、次に dev のバックエンドを入れ替えたあとに、読み取りだけで確かめる。
+
+- **SE-26**: ログインしたブラウザ A で `/api/fs/files/<uuid>/x.css` を開き、Cookie の無いブラウザ B で同じ URL を開く。ヒット表示が出ず 401 になること。応答に `Cache-Control: private, no-cache` が付くこと。
+- **SE-25**: パスワード付きの共有の info と `/share/<token>` が、Cookie 付きの要求でも `Cache-Control: private, no-store` と `Vary: Cookie` を持つこと (`curl -I`)。パスワードの無い共有には付かないこと。
+- **SE-27**: パスワード付き (または期限付き) の公開ページの `/pages/<slug>/<file>` が、`Cache-Control: private, no-store` と `Vary: ..., Cookie` 付きで返ること。どちらも無いページは `private, no-cache` で `Vary` に Cookie を含まないこと。
