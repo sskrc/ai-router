@@ -440,7 +440,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
   - `delete_file` も、対象がファイルなら事前の read を要求します (ハッシュ比較なし、ディレクトリは対象外)。
   - `move_file` は要求しません。内容を変えずに戻せる操作で、主な対象が動画や画像など `read_file` できないファイルだからです。
 - 非 UTF-8 拒否: UTF-8 として読めないファイル (バイナリや別エンコーディング) への編集は、内容を壊さないよう拒否します。
-- 編集/削除前バックアップ: 上書き・削除の直前に、物理ファイルを `AI_EDIT_BACKUP_DIR` (未指定なら最初のストレージプールの `ai_backups/`) へコピーします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
+- 編集/削除前バックアップ: 上書き・削除の直前に、物理ファイルを `AI_EDIT_BACKUP_DIR` (未指定なら最初のストレージプールの `ai_backups/`、プールが無い構成では `$RAG_DATA_DIR/ai_backups/`。後者はバックエンド自身の 0700 のディレクトリで、他の利用者が先に作っていたら使わず、操作を止めます) へコピーします。`AI_EDIT_BACKUP_ENABLED=0` で無効化できます。
   - uuid ごとに直近 `AI_EDIT_BACKUP_KEEP` (既定 5) 世代を保持し、`index.jsonl` に記録します。
   - 1 ファイルが `AI_EDIT_BACKUP_MAX_FILE_BYTES` (既定 100MB) を超えるとバックアップしません。ディレクトリ削除時は、合計 `AI_EDIT_BACKUP_MAX_TOTAL_BYTES` (既定 500MB) まで再帰的にバックアップします。
 
