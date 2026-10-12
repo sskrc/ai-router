@@ -74,6 +74,19 @@ DEFAULT_REMOTE_CONFIG = {
     "AI_WORKER_MODEL_IDLE_TIMEOUT": os.getenv("AI_WORKER_MODEL_IDLE_TIMEOUT", "120"),
 }
 REMOTE_CONFIG = dict(DEFAULT_REMOTE_CONFIG)
+# The keys of the backend's AiWorkerConfigResponse (api/config.rs), with the
+# type each carries. Only these are taken from a response: whoever answers on
+# the backend's loopback port is not authenticated, so the model's location,
+# trust_remote_code, the idle time, the face detection size and the device
+# policy stay with the worker's own environment (security-review-2026-10-12.md
+# SE-15). A test keeps this table in step with the response struct.
+BACKEND_CONFIG_KEYS = {
+    "yomitoku_ocr_enabled": bool,
+    "photo_face_detection_enabled": bool,
+    "photo_similarity_detection_enabled": bool,
+    "photo_semantic_search_enabled": bool,
+    "AI_OCR_DEVICE": str,
+}
 # How long a fetched copy of the backend config stays usable. The backend
 # probes this worker's /api/ai/status on a 2s budget, and that handler refreshes
 # the runtime config: without a TTL every poll called back into the backend's
@@ -237,9 +250,14 @@ def fetch_remote_config(force: bool = False) -> None:
             timeout=2,
         )
         if response.status_code == 200:
-            merged = dict(DEFAULT_REMOTE_CONFIG)
-            merged.update({k: v for k, v in response.json().items() if v is not None})
-            REMOTE_CONFIG = merged
+            body = response.json()
+            if isinstance(body, dict):
+                merged = dict(DEFAULT_REMOTE_CONFIG)
+                for key, kind in BACKEND_CONFIG_KEYS.items():
+                    value = body.get(key)
+                    if isinstance(value, kind):
+                        merged[key] = value
+                REMOTE_CONFIG = merged
     except Exception as e:
         log_info(f"Failed to fetch remote config: {e}")
 
