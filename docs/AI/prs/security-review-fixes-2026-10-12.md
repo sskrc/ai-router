@@ -542,3 +542,83 @@ dev の rag-backend は再起動もデプロイもしていない。`async-setup
 - **SE-53 (ネットワークとガード)**: `docker network inspect ragstack_office` が成功し、compose が external で使えていること (既存の compose 作成のネットワークをそのまま使うので、network の設定の違いで up が止まらないこと)。`nft list table inet rag_office_guard` に input と forward の 2 つの chain があり、`iifname` が office のブリッジ (`office_network_bridge` の出力、既存なら `br-<id の先頭 12 文字>`) であること。`systemctl status rag-loopback-guard` が成功し、`restart`・`stop` で表が消え、起動で戻ること。docker が止まっているときにセットアップが `die` で止まること (`write_loopback_guard_early` と `write_systemd_services`)。
 - **SE-53 (Collabora の実機)**: ブラウザで Office 文書 (表計算・文書) を開いて編集・保存・画像の挿入・書き出しが動くこと (WOPI の戻りがアプリのポートだけで通ること)。Collabora のログに WOPI 接続の失敗が無いこと。`FS_WOPI_CALLBACK_URL` を `host.docker.internal` 以外 (別の機械の名前や IP) にしている配備では、そのホストが引けて `extra_hosts` と forward の `ip daddr` に入ること (引けないとセットアップのログに WARNING が出る)。
 - **イメージの更新時**: `COLLABORA_IMAGE` を上げたら、`/browser/<ハッシュ>` の形 (`init-uri-prefix`) と `/cool/ws` の経路が変わっていないこと (`a_real_caddy_passes_...` の許可の例を実機の要求に合わせ直す)、coolwsd.xml の `net.post_allow` と `net.lok_allow` の host の数が 8 件以下か、起動ログの LOK_ALLOW に `a^` 以外が増えていないこと。
+
+## 段 8: AI チャットと RAG (2026-10-13)
+
+SE-16・SE-31・SE-32・SE-33・SE-34・SE-76・SE-78・SE-67 の 8 件を直した。8 件とも要確認で、blocked・partial・not_a_defect の件は無い。
+要確認の件なので、回帰の試験を先に書き、直す前のコード (または直しだけを一時的に外した状態) で欠陥が出るのを見てから直した。
+SE-16 は、metadata が後から身元のキーを上書きする動きと、点 id を見ない検索の動きに一時的に戻した試験 2 本が落ちた (payload の uuid が `u-target` になり、運び役向けの id のヒットが通った)。
+SE-31 は、承認した委任の子が行を呼び続け、強制ログアウトのあとも要求が 2 件から 6 件に増えた。
+SE-32 は 3 本が落ちた (カードと違うサーバーへ解決される・素の公開名の持ち主が歩く順で入れ替わる・signature が 64 回で 50 通りに割れる)。
+SE-33 は別の行のターンで承認したカードの結果が渡った。SE-34 は `inputs` の形でカードが `None` になった。
+SE-76 は成功の結果に `u:p@` 付きの `Search URL` が出た。SE-78 は停止後のカードが `Physical file not found` まで進んだ。
+SE-67 は 20 万行のファイルに 200 行の SEARCH を渡すと、上限なしで約 7 秒走って「見つかりません」まで進んだ。
+
+8 件は、AI チャットの「利用者が承認した操作」と「利用者の書いた派生データ」が、承認した本人の意図や索引の身元の外へ届く件の続きである。
+承認した操作の縛り (SE-31・SE-32・SE-33・SE-34・SE-78) は、カードを承認したあとの実行が、承認の時点で見た対応・止めた状態・結果の宛先・読みの分類と食い違う件だった。
+SE-31 は、承認した task_delegate の子がログアウトで止まらない件、SE-32 は、MCP のカードが公開名だけで可変の名前表を引き直す件、SE-33 は、結果が名指しした行でなくターンの行のモデルへ渡る件、SE-34 は、run_code の別名キーが読みの分類を外れる件、SE-78 は、変換の停止スイッチを承認時に見直さない件である。
+外へ出る物と入る物 (SE-16・SE-76) は、利用者が書ける frame-captions の metadata が索引の点の身元を上書きする件と、web_search の成功結果が SearXNG の内部アドレスを配る件である。
+重い走査 (SE-67) は、edit_file_replace の照合が共有の tokio ワーカーの上で上限なしに走る件である。
+
+決めること (PLAN の「着手前に決めること」) は、この段の件には含まれない。方針の表と違う実装が 3 つある。
+
+- **SE-16 (metadata から検索が補うキーも外す)**: PLAN は finalize_units で予約キーを後から書く形と、検索側の点 id の突き合わせの 2 つだった。両方入れたうえで、検索が補う・まとめに使う `source_key`・`path`・`indexed_path`・`current_filename`・`current_path` も metadata から外した。`source_key` を入れると他の点の候補を押しのけられ、同じ経路で候補の差し替えができるため。
+- **SE-76 (出所で断つ)**: PLAN は「`search_url` を外し、モデルへの tool メッセージと承認したカードの応答にも見出し落としを掛ける」だった。`searxng_search_payload` が検索の URL を返さない形にして、要約の `Search URL` の行と `structuredContent.search_url` を出所で作らなくしたので、見出し落としの掛け足しは要らなくなった。`runtime.rs` の見出し落としは、古い保存済みトレース向けにそのまま残した。
+- **SE-32 (持ち主でない側は常に接尾辞付き)**: PLAN の表は、カードの結び付けと順序に依らない公開名・signature だった。同じ識別子に潰れるサーバー (「メール」と「カレンダー」はどちらも `server`) では、設定の名前が最小のものだけが素の公開名を持ち、ほかは常に接尾辞付きにした。持ち主が発見に失敗した回に、もう一方が素の名前を取って別のサーバーへ移る経路を、順序の固定だけでは塞げないため。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-16 | 1e0e4267 | 利用者が書ける frame-captions の単位の metadata が、索引の点のペイロードの `uuid`・`owner_uid`・`acl_principals` などを後から上書きできた (別のファイルの uuid の点を作って検索の候補に載せる)。(1) 索引ワーカーは、点のペイロードを組む処理を `finalize_units` から `unit_point_payload` に切り出し、単位の metadata を先に入れて、身元のキー (`uuid`・`filename`・`unit_index`・`unit_type`・`modality`・本文系・`owner_uid`・`acl_principals`・`timestamp`・`schema_version`) を後から書く。検索が補う `source_key`・`path`・`indexed_path`・`current_filename`・`current_path` は metadata から外す。`caption_*`・`frame_*`・`ocr_*`・`chunk_*` などは従来どおり載る。(2) 点 id の式を `common::qdrant::rag_point_id` の 1 か所にまとめ (worker の `make_point_id` はこれを呼ぶ)、`score_dense_hits` が `point_id_matches_payload` で、payload の `uuid`・`unit_index`・`unit_type` から作り直した id とヒットの id を比べ、食い違うもの・id や `unit_index`・`unit_type` の無いものを捨てる。改名後の再インデックスとバッチのキャプション子タスクの再利用分も、同じ `finalize_units` を通る。既存テストのヒットには id を足した | `ai_chat/rag_search.rs`、`common/qdrant.rs`、`workers/rag_index_worker/ingestion.rs`、`workers/rag_index_worker/qdrant.rs` |
+| SE-31 | cfd13242、fdfd07a9 | 承認した `task_delegate` の実行 (`execute_operation`) がチャットのターンと同じ止め方に掛かっていなかった。`execute_operation` が `SessionBinding` と `NoAuthBinding` を受け取り、`SessionTurnGuard::acquire(None, uid)` で利用者の下に載せ (`stop_turns_of` が届く)、spawn した中で `bind_turn_to_session` と `run_turn_bound` を通して `execute_pending_operation` を回す。`run_subagent` のループは各段と各道具の前で `turn_stopped` を見て止まり、`execute_task_delegate_operation` は止まっていたら報告を返さずエラーにする (応答は 400、カードは戻るので再承認できる)。確認役の指摘で、子の `dispatch_tool` も実行中に止まるようにした (下) | `ai_chat/runtime.rs`、`ai_chat/subagent.rs` |
+| SE-32 | 96c8b88e、9d30bc7a | MCP の承認後の実行 (`McpHost::execute_operation` → `execute_mcp_call`) は、公開名 `exposed_name` だけで可変な名前表を引き直し、カードの `target.server`・`target.tool`・`approval_key` を照合していなかった。名前表は `HashMap` の反復順で作り直され、`allow_tools`・`deny_tools` の並びで `config_signature` も揺れた。(1) `card_matches_mapping` を足し、引き直した対応の server・tool・`approval_key` がカードの値と違えば、またカードがそれらを持たなければ、何も起動せず日本語のエラーで断る (確認役の指摘で `kind` も照合する)。(2) `refresh` はサーバーを名前順に回す。(3) 同じ識別子に潰れるサーバーは、設定の名前が最小のものだけが素の公開名を持ち、ほかは常に接尾辞付き (`plain_name_owners`・`register_discovered_tool`)。(4) `McpServerSpec::to_value` で `allow_tools`・`deny_tools` も並べ替え、signature を安定させた | `ai_chat/mcp.rs` |
+| SE-33 | 257f248a、fdfd07a9 | 承認した `read_tool` と `task_delegate` のカードの結果は、カードが名指しした行 (`read_tool` は `arguments.chat_model_id`、`task_delegate` は `arguments.parent_model_id` で null なら既定の行) でなく、続きのターンの `request.model_id` の行のモデルへ渡っていた。`operation_followup` に `runs_on_named_row` を足し、カードの行と続きのターンの行 (`request.model_id`、無ければ既定の行) の id を比べる。違うとき、名指しした行が表に無いときは、結果とエラー文は渡さず、「別のモデル宛てに承認された」旨の固定の文 (日英) と専用の outcome (`withheld`) の system 文だけを渡す。行を名指ししないカード (書き込み・検索など) は従来どおり。名指しした行が表から消えているときは既定の行に落とさず保留にする (利用者が見ていない行へ渡るため)。確認役の指摘で、委任のカードの `parent_model_id` は `run_task_tool` が `selected_chat_model` で解決した行の id にした (下) | `ai_chat/followup.rs`、`ai_chat/runtime.rs` |
+| SE-34 | 75068350 | `run_code` のハンドラは入力ファイルを `input_files`・`inputs`・`files` の 3 キーから読むのに、読み取りの分類 `reads_storage` は `input_files` だけを見ていたので、`inputs`・`files` の形ではカードが出ず `tool_reads` も false で `has_read` が立たなかった。ハンドラが読むキーの集合 `RUN_CODE_INPUT_KEYS`・取り出し `run_code_input_paths`・判定 `run_code_reads_inputs` を `run_code.rs` の 1 か所にまとめ、ハンドラ・表示 (`run_code_call_detail`)・`reads_storage` (カードと `has_read` の両方) が同じキーを見る。判定は read ツールの対象と同じ広さで値を読む (入れ子の配列・`path` を持つ object も数える)。空の配列はどのキーでも入力なし | `ai_chat/approval.rs`、`ai_chat/run_code.rs`、`ai_chat/runtime.rs` |
+| SE-76 | f8521d94 | `searxng_summary` が 2 行目に `Search URL: <SEARXNG_URL>/search` を書き、同じ値を `structuredContent.search_url` にも入れていた。この要約がモデルへの tool メッセージと承認した `web_search` カードの応答の context になり、失敗文の URL を伏せる処理 (SC-50) も、状態の URL を管理者だけにする処理 (SR-24) も通らなかった。`searxng_search_payload` が検索の URL を返さず `Value` だけを返すようにし (画像検索の呼び出しも合わせた)、要約から `Search URL` の行を、`structuredContent` から `search_url` を外した。`docs/AI_Chat.md` に 1 段落足した | `ai_chat/searxng.rs`、`docs/AI_Chat.md` |
+| SE-78 | 8029776d | `ffmpeg_convert` のカードは、承認したときに管理者の停止スイッチ `media_conversion_enabled` を見直さず (確認はカード作成時の `dispatch_tool` とツール一覧だけ)、止めた後でも、止める前に出たカードを承認すれば変換ジョブが始まった (Web の変換 API は 403)。`execute_ffmpeg_operation` の先頭で見直し、止まっていれば `MEDIA_CONVERSION_DISABLED` (「Media conversion is disabled」、カード作成時と同じ文。`tools.rs` の `dispatch_tool` もこの定数に揃えた) で断る。見直しは `execute_pending_operation` の `ffmpeg_convert` の分岐が呼ぶ 1 か所なので、承認クリックの経路 (`execute_operation`) も自動承認も通る | `ai_chat/operations.rs`、`ai_chat/tools.rs` |
+| SE-67 | f182382a、918254d7 | `edit_match::locate` は完全一致に外れると strategy 2〜5 がファイルの全開始位置を走査し、作業量が行数 × SEARCH の行数 (anchor はさらに行長の 2 乗) に比例するのに、上限も時間の予算もなく、提案時 (`tools.rs`) と承認後の実行 (`operations.rs`) の両方で `spawn_blocking` に載らず共有 tokio ランタイムのワーカーの上で同期に走った。`locate` に作業量の予算 `WorkBudget` (`MATCH_WORK_LIMIT` = 1600 万単位。開始位置ごとに 1、行の長さ 32 バイトごとに 1、strategy 4 は確保の重さで 4 倍、anchor は Levenshtein のセル数) を付け、尽きたら一致なしでなく `MatchWorkExceeded` を返して部分的な結果を使わず、固定の文 (`EDIT_NOT_APPLIED`) で断る。呼び手は `prepare_edit_replace_text_blocking` で `spawn_blocking` に載せる (`locate` の呼び手は `fs_helpers.rs` の 1 か所)。失敗後のヒント `search_mismatch_hint` も同じ予算で止める。確認役の指摘で、SEARCH 側の trim・窓の課金・ブロックごとの予算・置換の組み立てにも予算が届くようにした (下) | `ai_chat/edit_match.rs`、`ai_chat/fs_helpers.rs`、`ai_chat/tools.rs`、`ai_chat/operations.rs` |
+
+### 確認役の指摘
+
+実装役の返却に、確認役の指摘が 9 件あった。9 件とも実在し、直した。退けたものは無い。
+
+- **SE-31 (子の `dispatch_tool` が実行中に止まらない、fdfd07a9)**: 最初の直しは、子のループが各段と各道具の「前」で `turn_stopped` を見るだけで、走り始めた 1 本の道具は、自分の完了かタイムアウトまで利用者の uid で動き続けた。`dispatch_tool` を `tokio::select!` で `until_turn_stopped()` と競わせ、止まったら道具を drop して `error=stopped` で抜けるようにした。承認した委任の子が SearXNG の応答待ち (60 秒) の `web_search` を走らせている最中にログアウトし、答えが 5 秒以内に返り検索の接続も解放される試験を `runtime.rs` に足した。`select` を外すと失敗した。`SEARXNG_URL` を環境で変える試験は `SEARXNG_ENV_TEST_LOCK` で SE-76 の試験と順番にした。
+- **SE-32 (`card_matches_mapping` が `McpToolMapping.kind` を比べない、9d30bc7a)**: 同じ (server, tool) で `kind` だけが違う対応 (同じサーバーの本物の `read_resource` ツールと `resource_read` のメタツール) へ公開名が移ると、カードの引数が別の種類の呼び出しの引数として実行されえた。カードの `target.kind` と今の対応の `kind` も照合し、カードに `kind` が無ければ断る。断る文にも `kind` を出す。`kind` だけ違う対応と `kind` の無いカードの試験を足し、照合を外すと失敗するのを見た。
+- **SE-33 (委任の `parent_model_id` が解決済みの行でなく生の `request.model_id`、fdfd07a9)**: 表から消えた id をクライアントが送り続けると、既定の行で動く正当なターンなのに続きの報告が `withheld` になり続けた。`run_task_tool` が `selected_chat_model` で解決した行の id をカードの key と `parent_model_id` に使う。副作用として、`request.model_id` が null の委任の key に既定の行の id が入るようになり、以前の「常に許可」の key は 1 回だけ一致せず、カードが出直る。消えた id・null・正しい id の 3 通りで card から follow-up まで通す試験を `followup.rs` に足した (直す前は失敗)。
+- **SE-67 (SEARCH 側の trim、918254d7)**: strategy 2 (`trim_end`)・3・5 (`trim`) の SEARCH 側の行を窓ごとに trim し直す作業が予算に載らず、末尾に 10 万バイトの空白を持つ SEARCH 行で止められなかった。走査の外で 1 回だけの前計算にした。末尾・先頭に 10 万バイトの空白を持つ SEARCH 行と 5 万行のファイルの試験 (5 秒以内) を足した。直す前は 60 秒以上かかり終わらなかった (中断した)。時間を測る試験なので、遅い機械では余裕を見る必要がある。
+- **SE-67 (`common_indent` の課金)**: strategy 2 の窓の課金が行数だけで、長い空白行を含む窓の `common_indent` が予算に載らなかった。ファイルの行ごとの `line_cost` の累積和を前計算し、窓の課金を窓の行の長さの合計にした。長い空白行を窓に含み、そのあとで一致するファイルの試験 (制限 8000 で Err、十分なら indentation で一致) を足した。最初に書いた試験は旧コードでも通ったので、ヒットが後ろにある形に直した。
+- **SE-67 (`the_match_does_not_hold_a_runtime_worker` が何も捕まえていない)**: `#[tokio::test]` の本体はワーカーでなく呼び出し元のスレッドで動くため、同期に戻しても通った。呼び出しを `tokio::spawn` したタスクの中で行い、ticker が先に動いてから始め、その間の tick が 3 以上であることと、照合が 40ms 以上かかったことを確かめるようにした。`spawn_blocking` を同期呼び出しに差し替えると失敗することを確かめた。
+- **SE-67 (`the_hint_after_a_miss_stops_at_the_same_limit` が直す前でも通る)**: 予算の有無を区別していなかった。`search_mismatch_hint_within(text, search, limit)` を作り、予算が十分なら `Some`、絞ると `None` になる 2 つの入力 (1 本目の走査・2 本目の走査それぞれ) の試験に置き換えた。入力は予算で結果が変わるよう手計算で作った。ヒントの予算の課金を外した形での実行確認はしていない (入力が予算の有無で結果の変わるものであることを計算で確かめただけ)。
+- **SE-67 (ブロックごとに新しい `WorkBudget`)**: パッチの SEARCH/REPLACE ブロックの数だけ予算が掛け算になった。`locate` が `&WorkBudget` を受け取る形にし、`apply_edit_replace_blocks` が 1 回の編集で 1 つを作って全ブロックで共有する。ブロックごとに全ファイル走査になる 400 ブロックのパッチが「作業量」で断られ、3 ブロックは通る試験を足した (直す前は失敗)。ブロック数そのものと、完全一致のブロックごとの O(ファイル) の走査には上限を付けていない。
+- **SE-67 (`replace_range` のループ)**: `replace_all` で 1 文字の SEARCH だと一致ごとに文字列の残りをずらし、一致数 × ファイルサイズに比例した。一致 (昇順・重ならない) を 1 回の走査で新しい `String` に組み立てるようにした。100 万行のファイルで `a`→`bb` の `replace_all` が 3 秒以内で結果が正しい試験と、indentation の一致が複数ある場合の試験を足した。直す前は 21 秒かかり失敗した。置換後の全体の大きさ (一致数 × 置換の長さ) の上限は付けていない。
+
+### テスト
+
+- 段の終わりの検査 (仕上げ役): コンテナ (rag-system-dev) で、HEAD fdfd07a9 に対して `cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った (警告 0)。あわせて `cargo test --lib --locked ai_chat::` を 2 回流し、2 回とも 241 件が通った (失敗 0)。
+- この段が触ったのは `apps/backend-rs` の Rust と `docs` だけ (`async-setup.sh`・設定・スクリプト・フロントは触っていない) なので、`bash -n`・`check-settings-registry.sh`・`check-proxy-routes.sh`・フロントの lint・`tsc -b` は流していない。
+- 全件のテスト (`cargo test --lib` の全部・vitest) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-16 は `rag_index_worker`・`ai_chat::rag_search`・`common::qdrant` の 73 件、SE-31 は `ai_chat::` の 220 件、SE-32 は `ai_chat::mcp` の 17 件、SE-33 は 224 件、SE-76 は 226 件、SE-78 は 227 件、SE-67 は 233 件が通った。
+- 実機の確認は流していない。dev の rag-backend と rag-index-worker は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイまで入らない。Qdrant を使う試験と、実際の SearXNG・MCP サーバー・ブラウザを使う確認は、どの件も流していない。
+
+### 気づいた別の問題
+
+- **`ai_chat::mcp::stdio_env_tests::a_stdio_server_does_not_run_as_root` が、SE-34 と SE-67 の実装役の `ai_chat::` の実行で 1 度失敗した** (最後の assert の `descriptors` が `0 1 2 3` で、期待は `0 1 2`)。仕上げ役が HEAD で単独と `ai_chat::` の全体 (2 回) を流したところ、いずれも通った。この段が触っていない stdio の起動の試験で、並行して動く別の試験や、コンテナに別のプロセスが走っていた時間帯の影響による揺れとみられる。原因は切り分けていない。段の終わりの全件のテストを流すときに出たら、この件として扱う。
+- **すでに Qdrant に入っている付け替え済みの点 (payload の `uuid` が運び役と違うもの) は、再インデックスでは消えない** (SE-16)。古い点の削除が payload の `uuid` で絞るため。検索側は id の突き合わせで捨てるようになったが、点そのものは標的の uuid の一覧 (`api/ai.rs` の `scroll_index_points`) に混ざったまま残る。dev に実害の点があるかは調べていない。再インデックスか標的の削除で消える。検索側の id の突き合わせは `unit_index` や `unit_type` を持たない古い形の点も捨てるので、古い版で作った点が稼働系にあるなら再インデックスが要る (稼働系は dev のみ)。
+- **`POST /files/<uuid>/metadata/frame-captions` は、単位の中身 (`unit_type`・metadata のキーなど) をまだ検証しない** (AR-26 の範囲)。SE-16 で、保存された値は索引の点の身元を変えられなくなったが、書き手は自分のファイルの派生テキストを任意に書ける。
+- **承認した操作の実行の束縛は、`task_delegate` の子のループにだけ効く** (SE-31)。ほかの種類の承認した操作 (yt-dlp・ファイル編集・MCP 呼び出しなど) は `turn_stopped` を見ないので、実行の途中でセッションが終わっても、その操作自体は最後まで走る (実行前のセッション確認は従来どおり)。停止の旗は uid 単位の登録 (`active_turns`) なので、承認の実行は会話の id で引く停止ボタン (`stop_turn`) からは止められない。ログアウト・強制ログアウト・去った利用者の掃除の経路だけが対象。
+- **`followup.rs` の `WEB_SEARCH_KIND` のカード (承認した検索の結果、最大 16,000 文字) と、`mcp_call`・`write_file` など行を名指ししない他のカードの結果も、続きのターンの `request.model_id` の行へ渡る** (SE-33)。SE-33 の対象は `read_tool` と `task_delegate` だけなので触っていない。検索カードは `approval_key` に行の集合を持つが、`arguments` には受け手の行が無く、同じ形の束縛はできない。`has_read` は `followup.is_some()` で立つので、結果を保留した続きのターンでも立つが、カードの出やすい側に倒れるだけなので直していない。
+- **MCP のカードには 6 時間の寿命があり、SQLite に残る** (SE-32)。直したあと、再起動で公開名の持ち主が変わった古いカードは、別のサーバーへ移らず、日本語のエラーで失敗する。利用者は呼び出しからやり直す必要がある。意図した挙動だが、画面の文言は未確認。
+- **`common_tool_call_detail` (`runtime.rs`) の `run_code` の表示用キー一覧は、まだ手書きで 3 キーを持つ** (SE-34)。表示だけで安全には関わらないので `RUN_CODE_INPUT_KEYS` には寄せていない。別名キーの `run_code` のカードを承認したあとの実行 (`execute_read_tool_operation`) は同じ判定を通るので実行できるはずだが、試験で確かめたのはカードを作る側まで。
+- **SearXNG の応答本文 (`message`) は 240 文字まで失敗文に入る** (SE-76)。SearXNG が自分の内部アドレスを本文に書く構成だと、`without_urls` の正規表現に頼る形になる。直接 `Err` を作る箇所は無いことは確かめた。
+- **変換の停止スイッチの見直しは呼び手ごとに持つ形のまま** (SE-78)。Web の変換 API・チャットの承認・`image_upscale` の 3 つは見直しを持つが、動画の変換の実行器そのものと `start_job` には確認が無く、新しい呼び手を足すときに忘れやすい。
+- **`edit_file_replace` のブロック数と `edit_file_lines` の照合は上限が無いまま** (SE-67)。ブロック数 × 予算ではなく 1 回の編集で 1 つの予算にしたが、ブロック数そのもの・完全一致のブロックごとの O(ファイル) の走査・置換後の全体の大きさには上限が無い。`edit_file_lines` は `locate` を使わず今回の対象外。
+- **着手時、SE-78 の修正とテストが作業ツリーに未コミットで既にあった**。前の実行が途中で切れたものとみられ、中身は手順どおりだったので引き継ぎ、見直しを一時的に外して欠陥が出るのを確かめ直してから戻した (8029776d)。
+
+### 次のセットアップで確かめること
+
+`async-setup.sh` はこの段で触っていない。dev の rag-backend と rag-index-worker は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイで入る。
+
+- **SE-16 (デプロイ後)**: 既存のインデックスの点の id が `rag_point_id` と一致していること (`search_rag` が従来どおり出典を返すこと)。`unit_index`・`unit_type` を持たない古い形の点があれば検索から落ちるので、再インデックスする。
+- **SE-32 (任意)**: dev で、どちらも `server` に潰れる名前 (例「テスト甲」「テスト乙」) のダミーの stdio MCP サーバーを 2 つ定義し、同名の echo ツールを持たせる。素の公開名のカードを作ってから、持ち主でない側を無効にしたり、持ち主を無効にしたりして承認する。カードの server と違えば断られ、持ち主でない側は常に接尾辞付きの名前になること。
+- **SE-33**: dev で `confirm_reads=true` の行を 2 本 (X・Y) 用意し、ask モードで `read_file` のカードを X に出させる。会話のモデルを Y に替えてから承認し、続きのターンの tool メッセージにダミーの中身でなく「別のモデル宛て」の文が入ること。同じ行のままなら従来どおり中身が渡ること。委任の「常に許可」は、`request.model_id` が null だった key が 1 回だけ出直る。
+- **SE-76**: 管理者が `SEARXNG_URL` に認証情報・秘密のパス・内部ホスト名を入れていなかったかを見直す。この修正のあとは成功の結果から出なくなるが、MCP の状態の画面には管理者向けにまだ出る。
+- **SE-78**: 会話で `ffmpeg_convert` のカードを出し、管理画面で「メディア変換」を無効にして保存し、そのカードを承認して `Media conversion is disabled` のエラーになること (`job_id` が付かないこと)。終わったらスイッチを戻す。
+- **SE-67**: dev で、ファイルに 1 文字の行を数十万行置いて `read_file` させ、無関係な SEARCH (数百行) で `edit_file_replace` を呼ばせる。作業量が上限を超えた旨の文で短い時間のうちに断られること、`top -H` でバックエンドのスレッドが長く CPU を占有しないこと。通常の大きさのファイルのインデント違い・空白違いの編集は従来どおり一致すること。
