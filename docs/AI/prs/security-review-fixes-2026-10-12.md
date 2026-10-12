@@ -95,3 +95,82 @@ dev の `rag-backend` は再起動・デプロイしていない。`async-setup.
 - **SE-30**: 無認証の dev で、LogViewer かダッシュボードのキュー表示を開いたタブを残し、別のタブの設定画面で認証を有効にして保存する。開いていたタブの SSE が数秒以内に切れ (EventSource が再接続して 401)、確認後は認証の設定を戻すこと。
 - **SE-14**: `rag-loopback-guard.service` が active で、`nft list table inet rag_loopback_guard` の output に、`RAG_NO_AUTH_ALLOWED=true` の構成だけ `tcp dport 3000 ... meta skuid != { 0, caddy, rag-index, rag-ai } reject` と `tcp dport 28080 ... meta skuid != 0 reject` が入ること。`RAG_NO_AUTH_ALLOWED=false` の構成と `RAG_NODE_ROLE=ai` では入らないこと。`/etc/caddy/Caddyfile` (0640 root:caddy) の、バックエンドへ中継する全 handle に `header_up X-Rag-Proxy` が入り、`/etc/rag-system/backend.env` に `FS_PROXY_SECRET` があること。無認証の dev で、Caddy の口 (28080) 経由の画面と API (`GET /api/fs/user/info` が `is_admin` true) が通り、同じ要求を root で 127.0.0.1:3000 へ鍵なしで送ると 403 になり、nobody など root 以外の uid から 3000 と 28080 へ繋ぐと接続が拒否されること。Office (Collabora の WOPI の戻りは Docker のブリッジ経由) とホストからの LXD proxy の経路が今までどおり動くこと。rag-mcp・rag-frontend-dev・rag-dev-build・ollama の uid が、無認証の構成で 3000 と 28080 に繋げないこと。
 - **SE-80**: `rag-index-worker` (`ProtectProc=invisible`) が `/proc/net/tcp` を読めて、バックエンドが動いている間は索引・media-job の借り出しが今までどおり進むこと (`journalctl -u rag-index-worker` に `not sending to` が出ないこと)。バックエンドを止めている間は `not sending ... nothing listens` を出して待ち、起き直したら再開すること。
+
+## 段 2: ファイルの権限と名前の束縛 (2026-10-12)
+
+SE-19・SE-21・SE-20・SE-54・SE-79・SE-4・SE-17・SE-18・SE-22・SE-75・SE-77 の 11 件を直した。
+区分は、SE-4 が low、残りの 10 件が要確認である。確定 (medium) の件はこの段に無い。
+段 1 と同じく、要確認の件は欠陥が今のコードで出ることを見てから直した方針だが、再開をはさんだので記録の濃さは件ごとに違う。
+コミットメッセージに「直す前のコードで見た」と書いた件 (SE-20・SE-54・SE-79・SE-4・SE-17・SE-18・SE-22・SE-75・SE-77) はそのとおりである。
+SE-19・SE-21 は直す前の失敗の確認をメッセージに書いておらず、SE-21 は SE-19 の部品が欠陥を閉じているのを確かめて、再生する試験を足した形になる。
+
+件は 3 つの束に分かれる。
+名前と ino の束縛 (SE-19・SE-21・SE-20・SE-54・SE-79) は、認可した時点と作用の時点が別のトランザクションで、間に別の要求が名前を付け替えられる件と、木の深さを利用者が選べる件である。
+共通部品 2 として `unlink_child_if`・`remove_empty_directory`・`rename_entry_if` を `MetadataStore` に足し、FUSE と Web・WebDAV・AI チャットの削除・移動の全部をこれに通した。
+名前だけで外す・動かす関数を api・vfs・ai_chat から呼ぶのは、ソースを読む試験で禁じている。
+共通部品 3 として、木を辿る関数の反復化と、移動・改名・コピーへのパス長の上限を入れた。
+権限の判定の取りこぼし (SE-4・SE-17・SE-18・SE-77) は、見えない物の大きさ・`'*'` の効き方・最後の書き手・状態コードの差から、見えない物の存在や中身が漏れる件である。
+名前の表現の件 (SE-22・SE-75) は、fs の uuid が衝突する件と、WebDAV の一覧の XML が壊れる件である。
+
+決めること 3 (SE-22) は推奨の案のとおり、`fs<バックエンドの番号>-<ino>` の形にした。代案 (uuid は変えず、複数が答えたら断る) は取っていない。移行の手順は書いていない。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-19 | 83934d8b、d9e67666 | 認可 (lookup・authorize_unlink・nlink の読み取り) と作用 (`unlink_child`・`rename_entry`・`remove_inode`) が別のトランザクションで、名前だけで外していた。間に別の要求が名前を別の ino に付け替えると、認可していない子の名前を外し、移動し、事前に読んだ nlink で別名の残る inode を番号ごと消した。共通部品 2 を SQLite・オブジェクトストレージ・ルーティングの各ストアに足し、FUSE の unlink・rmdir・rename と Web・WebDAV・AI チャットの削除・移動を、認可した ino を渡して呼ぶ形にした。名前が別の ino を指していれば何も変えずに断る (`NameChanged`)。最後の名前かどうかとフォルダが空かどうかは、名前を外すのと同じ書き込みで数え直す。FUSE の rename が既存の名前を置き換えるときは、置き換えと移動を 1 つのトランザクションにする。WebDAV の上書きの退避と戻し、コピーが失敗したときの後始末、アップロードの置き換えの確定も認可した ino に結ぶ。fs バックエンドの空のフォルダの削除は `AT_REMOVEDIR`。d9e67666 は確認役の指摘 (下) の 3 件を直した | `common/metadata.rs`、`stores/metadata_store_sqlite.rs`、`storage/routing_metadata_store.rs`、`storage/object_storage_backend.rs`、`storage/local_fs_backend.rs`、`vfs/def.rs`、`vfs/dir.rs`、`vfs/file.rs`、`vfs/link.rs`、`api/files.rs`、`api/webdav.rs`、`api/upload.rs`、`ai_chat/operations.rs`、`common/source_scan.rs`、`docs/AI_Chat.md` |
+| SE-21 | 83934d8b、d87bc462、d9e67666 | 空の確認と行の削除が別のトランザクションで、確認の後に入ったエントリを外部キーの連鎖で名前ごと失わせる件。欠陥は SE-19 の `remove_empty_directory` (名前の ino・空の確認・名前と行の削除が 1 つのトランザクション) で閉じている。d87bc462 は、調査の手順どおりに再生する試験を足した (確認の後に入ったフォルダとファイルは `NotEmpty` で断られて名前を保つ。行が消えた後の移動は外部キーで拒まれ、名前のない inode は残らない)。d9e67666 は、fs バックエンドで空のフォルダの削除のあとに `remove_inode_data` が、同じパスに作り直されたフォルダを `remove_dir_all` で消す窓を塞いだ (下) | `stores/metadata_store_sqlite.rs`、`storage/local_fs_backend.rs`、`storage/routing_metadata_store.rs`、`vfs/dir.rs`、`api/files.rs` |
+| SE-20 | cc9f0a55 | `delete_name` (Web・WebDAV・AI チャットの丸ごと削除) は、認可の後に配下へ入ったエントリを権限確認なしに消した。認可は配下を 1 度しか読まず、フォルダの移動は中身を確かめないので、認可の後に他人の見えないファイルを入れたフォルダを配下へ移すと、FUSE の `rm -rf` が断る削除が通った。`delete_name` に uid を渡し、走査で各エントリに着いた時点で `check_visible` と `may_take_name_out` (`authorize_entry_below`、`authorize_unlink` の配下の走査と共通) を確かめる。見えない・親に Write が無い・sticky で消せないエントリに当たったらそこで止め、そのエントリと祖先を残して 403 (`DELETE_REFUSED`) を返す。上書きアップロード・WebDAV の上書きとコピーの後始末・フォルダ作成の上書きも uid を渡す | `api/files.rs`、`api/util.rs`、`api/upload.rs`、`api/webdav.rs` |
+| SE-54 | 8c29b31c | フォルダの木を 1 段 1 フレームの再帰で辿る 5 つの関数 (disk-usage・写真の起動時の走査・`delete_name`・batch-copy・WebDAV COPY) を、作業リストの反復にした (ZIP の `walk_directory` も同じ形)。パス長の上限 (SD-12) はフォルダの作成 4 か所だけが測り、移動とコピーは測らなかったので、利用者が深さを選べる木で 2 MiB のスタックがあふれ、FUSE・SMB を含むプロセスごと落ち、起動時の写真の走査が同じ木を辿り直して再起動でも戻らなかった。移動・改名は `rename_in` が部分木の最長のフォルダのパスを書き換えの前に測り、`RenameOutcome::PathTooLong` で断る (FUSE は `ENAMETOOLONG`、Web・WebDAV は 400、AI チャットは移動できない旨)。コピーは先頭で部分木 (見えるフォルダだけ) を測り、作る各フォルダも `ensure_new_folder_fits` を通す。SE-20 の権限確認は走査の各エントリに同じ順で残した | `api/files.rs`、`api/webdav.rs`、`api/system.rs`、`api/photos/assets.rs`、`api/util.rs`、`api/test_support.rs`、`ai_chat/operations.rs`、`common/metadata.rs`、`common/names.rs`、`stores/metadata_store_sqlite.rs`、`vfs/file.rs` |
+| SE-79 | 798d76ce | AI チャットの `create_directory` が、Web の mkdir・MKCOL・アップロードのフォルダ作成が掛けるパス長の上限 (4096 バイト) を通らず、255 バイトの名前を 20 段つないだ絶対パスを承認 1 回で作れた。`plan_create_directory` が足りない段を上から `ensure_new_folder_fits` (最初の段) と `ensure_path_fits` (続く段) で測り、上限を超えるなら確認のカードを作る前に `Path too long` で断る。`execute_create_directory` は承認時に plan を立て直すので同じ検査を通り、段ごとの作成の直前にも親から測り直す | `ai_chat/operations.rs` |
+| SE-4 | fa8ecf69 | フォルダの大きさ (オブジェクトストレージの再帰の合計) が、呼び手に見えない子孫ファイルの合計を含んで返り、ACL の Read でフォルダを共有された利用者が size の差し引きから、見えないファイルの総量と増減を知れた。合計を呼び手ごとにした。管理者には全ファイルの合計を、それ以外には `check_visible` がファイルに与える条件 (所有者・ACL の Read が uid か `'*'`・物理ストレージの迂回) を満たすファイルだけを足す `get_recursive_sizes_visible_to` を、SQLite・オブジェクト・ルーティングの各ストアに足した。キャッシュの鍵は (呼び手, ino)、一覧の先読みも同じ uid で温める。共有 (公開ページ・アルバム) は作成者の uid で数える | `api/files.rs`、`api/shares.rs`、`common/metadata.rs`、`storage/object_storage_backend.rs`、`storage/routing_metadata_store.rs`、`stores/metadata_store_sqlite.rs` |
+| SE-17 | 15a24437 | 共有への匿名アップロード (書き手 `NOBODY_UID`) のページの相対参照が、共有の外にある `'*'` の読めるファイルへ解けた (`../../team/roster.csv` が 200)。`check_visible` が `NOBODY_UID` には ACL の `'*'` を効かせず、子孫経由の可視も名前の行だけを見る `is_visible_via_descendants_named` にした。FUSE の `wildcard_applies` と同じ規則で、`util.rs` の「u32::MAX はどの ACL 主体にも当たらない」という前提が `'*'` についても成り立つ | `api/util.rs`、`api/files.rs` |
+| SE-18 | c6080b44、d9e67666 | FUSE・SMB の書き込みモードの open が、書かなくても「内容の最後の書き手」を置き換え、相対参照の作者制限 (SR-12) が外れた (B が相対参照を書いた HTML を A が touch や `O_RDWR` の open で開くだけで、A の非公開ファイルまで B の参照が解けた)。書き手の記録を open から外し、内容が変わるとき (write・fallocate・`O_TRUNC` の open) に記録する。write ごとに記録するので、先に開いたハンドルで後から書いた内容も書いた人の名前で残る。open・write・fallocate は reply を作れない試験のため `*_inner` に分けた。d9e67666 は `note_content_writer` の doc を直した | `vfs/file.rs`、`vfs/def.rs`、`common/metadata.rs`、`stores/metadata_store_sqlite.rs` |
+| SE-22 | 5a8a842e、d9e67666 | fs バックエンドの合成 uuid は絶対パスの 48 ビットのハッシュで、バックエンドの番号を含まず、`get_inode_by_uuid` が設定の順の最初の一致を返したので、別のバックエンドが同じ ino を持つと、q のファイルの uuid が p のファイルに解けた。uuid を `fs<バックエンドの番号>-<ino>` の形にし、`RoutingMetadataStore::get_inode_by_uuid` はその 1 つのバックエンドだけに問い合わせる。`LocalFSBackend` は自分の形の uuid しか受けず、10 進の ino の受け付けをやめた。`CollabSession` に本文を読んだ global ino を持たせ、接続・接続中の再判定・保存・ディスクからの同期のたびに、uuid を引き直した inode と照合する。d9e67666 はコメントを正した (下) | `api/editor_collab.rs`、`api/test_support.rs`、`storage/local_fs_backend.rs`、`storage/routing_metadata_store.rs` |
+| SE-75 | 8bd02485 | WebDAV の PROPFIND の応答に、XML の Char の外の文字や予約の処理命令 `xml` がそのまま入り、そのフォルダの一覧が適合する XML パーサで読めなくなった (親フォルダに Write のある利用者が U+FFFE の名前を作る・項目に Write のある利用者が PROPPATCH で `<?XML x?>` を置く・FUSE で制御文字の値や名前空間を setxattr する、のどれでも全員に非整形式)。`xml_escape` が Char の外の文字を U+FFFD に置き換え、`is_well_formed_fragment` と PROPPATCH の要求が target を大小文字を問わず `xml` とする処理命令を断る (保存済みの値は文字列として出す)。`parse_dead_prop_xattr_key` は名前空間に Char の外の文字を含む dead prop を一覧に出さず、FUSE の setxattr も断る。`validate_component_name` は U+FFFE・U+FFFF も断る (`is_forbidden_name_char` を 1 か所にし、Google Drive の表示名の書き換えも同じ表を使う) | `api/webdav.rs`、`common/names.rs`、`storage/google_drive_backend.rs` |
+| SE-77 | 3a7da02c | 共有の作成・一覧 (`/files/:ino/shares`) が、見えない inode に 403、無い inode に 404 を返し、連番の inode 番号のどれが存在するかを、副作用の無い GET の `list_shares` だけで知れた (SR-54 が `write_denial` にまとめたとき、この経路は取り残された)。`create_share` は `util::write_denial` の状態コードを返し、`list_shares` は `check_visible` が偽なら 404、見えて読めないときだけ 403 にする。トークンから引く `handle` の `can_write` は番号を探る入口ではないので触っていない | `api/shares.rs` |
+
+### 方針の表と違うところ
+
+- **SE-19: fs バックエンドの rename over は、既定の実装では通らなかった** (d9e67666)。確認役の指摘で分かった。方針は共通部品 2 の `rename_entry_if` を 3 つのストアに足すだけだったが、既定の実装は `unlink_child` (fs では何も消さない) のあとに `NOREPLACE` の rename をするので、エディタの一時ファイルから本体への保存 (rename over) が必ず `EEXIST` で失敗した。`LocalFSBackend` に専用の実装を足し、置き換え先を `renameat2` 1 回で置き換える。
+- **SE-19: FUSE の `link` は `link_existing_child` を通す** (d9e67666)。方針にない部品である。最後の名前を外すコミットから `remove_inode` までの間に足された名前が `ON DELETE CASCADE` で消えるので、`remove_inode` を条件付きにせず、名前を足す側で閉じた (名前の数の確認と追加を 1 つの書き込みで行い、名前が 0 なら `ENOENT`)。
+- **SE-22: 衝突の照合を増やしていない**。48 ビットのハッシュの衝突が同じバックエンドの中で起きても、`BackendAccess::stamp` が 1 つのバックエンドの全エントリに同じ owner と ACL を付けるので、権限を越えない。`CollabSession.ino` の照合はバックエンドをまたぐ混同を防ぐもので、バックエンド内の衝突は検出しない。コメントにそう書いた。
+
+### 確認役の指摘
+
+段の実装のあとに確認役が指摘した 8 件のうち、7 件は実在で d9e67666 にまとめて直し、1 件は指摘の前提を退けてコメントだけ直した。
+直した 7 件は次のとおり。
+
+- SE-19: fs バックエンドの rename over が必ず `EEXIST` で失敗する (上)。
+- SE-19: 最後の名前を外してから `remove_inode` までに足された名前が、連鎖で消える (上)。
+- SE-19: Web の改名・一括移動、WebDAV の MOVE、アップロードの置き換え、AI チャットの移動に `NameChanged` の回帰試験が無い。WebDAV の `move_inode_to_destination` (名前を付け替えた後に呼ぶと 409、別の inode は動かない) と、アップロードの `commit_upload_target` (ステージ名が別のファイルに替わると 409、そのファイルは改名されない) に足した。残りの 3 つは、認可と実行の間に差し込む手段が無く、決定的な試験にならないので足していない。
+- SE-21: fs でフォルダを消したあとの `remove_inode_data` が、同じパスに作り直されたフォルダを `remove_dir_all` で消す。`removes_directory_with_its_name` を足し、フォルダが名前ごと消えるバックエンドでは `rmdir` と `remove_entry` が `remove_inode_data` を呼ばない。窓そのものの競合は決定的に再現できないので、フラグの値と実際にフォルダが消えることを試験にした。
+- SE-18: `note_content_writer` の doc コメントが「open ごと」のまま。
+- SE-22: `CollabSession.ino` と試験のコメントが、バックエンド内の衝突も防ぐかのように書かれている。照合は増やさず、コメントを正した (上)。
+- SE-22: research の要約に、直した SE-22 の文が現在形で残っている。外した。
+
+退けたのは、SE-22 の照合がバックエンド内のハッシュ衝突を検出しないことを権限の越境とみなした部分である。検出しないのは指摘のとおりだが、越境という前提が成り立たない (上の「方針の表と違うところ」)。
+
+### テスト
+
+- 段の終わりの検査: コンテナ (rag-system-dev) で `cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った。`bash -n async-setup.sh`・`check-settings-registry.sh`・`check-proxy-routes.sh`・`check-doc-links.py` (233 ファイル、壊れたリンク 0) も通った。この段はフロントを触っていないので、lint・`tsc -b` は流していない。
+- 全件のテスト (`cargo test --lib`・vitest) は、GitHub の CI が使えなくなり所有者が省いてよいと言ったので、段の終わりには流していない。d9e67666 の時点で実装役が `cargo test --lib` を流し、1323 件が通ったと記録している。その後 HEAD までに Rust のコードを変える commit は無い。
+- SE-77 は、`create_share`・`list_shares` の 2 か所だけを元に戻した状態で `an_inode_the_caller_cannot_see_answers_as_one_that_is_not_there` が失敗する (見えない inode の一覧が 404 のはずが 403) のを確かめ、直した後に通る。
+
+### 気づいた別の問題
+
+- **SE-19 の rename over (d9e67666) は、直す前のコードで失敗することを確かめていない**。再ビルドを省き、回帰試験を修正前のコードで落とす確認 (赤の確認) を行っていない。
+- **FUSE の `link` の経路そのものの試験は無い**。reply を作れないので、`link_existing_child` のストアの試験だけがある。
+- **Web の `rename_file`・`batch_move_files`・AI チャットの `execute_move_file` の `NameChanged` は、回帰試験が無い**。認可と実行の間に差し込む手段 (フック) が無く、決定的な試験にならなかった。
+- **SE-21 の `remove_inode_data` の窓は、競合の試験が無い**。決定的に再現できないので、フラグの値と結果だけを見ている。
+- **SE-19・SE-54 の断りは、Web・WebDAV で 409 (`NameChanged`)・400 (パス長) を返す**。SPA がこの状態コードの文言を出せるかは、画面で確かめていない。
+- **段の途中で、ホストのディスクの空きが 1.2 GB まで減った** (`/` が 100%、SE-77 の実装役の報告)。コンテナの cargo の target と `/root` のログが大きい。段の終わりの時点では 23 GB 空いていて 98% である。次の段のビルドで足りなくなるおそれがある。
+
+### 次のセットアップで確かめること
+
+dev の rag-backend は再起動もデプロイもしていない。以下は、次に dev のバックエンドを入れ替えたあとに確かめる。
+
+- **SE-19・SE-21**: FUSE (`/mnt/rag`) で、エディタ (vim・nano・Collabora の保存) が一時ファイルから本体へ rename over で保存できること。フォルダを消して同じ名前で作り直しても、新しいフォルダの中身が残ること。`rm -rf` と `mv` が今までどおり通ること。
+- **SE-20**: 別の利用者の見えないファイルを入れたフォルダを、Web から丸ごと削除すると 403 になり、そのファイルとフォルダが残ること。自分のファイルだけのフォルダは今までどおり消えること。
+- **SE-54**: 深いフォルダ (数百段) の削除・disk-usage・コピーが通り、パス長を超える移動・改名・コピーが断られること。バックエンドが落ちないこと。
+- **SE-22**: dev に旧形式の fs の uuid (10 進の ino) を持つ共同編集のセッションやリンクがあれば、新しい形 (`fs<n>-<ino>`) でしか解けない。移行は計画しない方針なので、開き直しで足りるかを確かめる。fs バックエンドが 2 つ以上あれば、同じ ino のファイルを別々に開いて、それぞれの本文が出ること。
+- **SE-75**: U+FFFE を含む名前のファイルを WebDAV (`PUT`) で作ろうとすると断られ、フォルダの PROPFIND が Windows の Explorer・macOS の Finder で開けること。
+- **SE-77**: 他の利用者の私的なファイルの inode 番号と、存在しない番号に対して `GET /files/<ino>/shares` が同じ 404 になること。
