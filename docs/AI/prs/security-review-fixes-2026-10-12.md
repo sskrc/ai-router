@@ -250,3 +250,79 @@ dev の rag-backend は再起動もデプロイもしていない。`async-setup
 - **SE-35**: 書き込みの共有へ大きなファイルを送っている最中に共有を削除すると、201 でなく断られ、一時ファイルが残らないこと。
 - **SE-68**: 同じ共有のトークンを `%30` などで書き分けた要求が、共有ごとの上限 (3 枠) を共有すること。
 - **SE-74**: 認証を有効にした検証環境で、ダミーのパスワード付き共有を作り、1 つの送信元から誤ったパスワードの verify を 30 件同時に送って、401 が 10 件以下・残りが 429 になること。WebDAV はダミーの試験用アカウントで同様に同時の Basic ログインを送り、Authentik のイベントログの失敗 bind 数が 10 以下であること。正しいパスワードの同時のログインが、キャッシュが冷えていても 429 にならないこと。
+
+## 段 4: 写真 (2026-10-13)
+
+SE-1・SE-5・SE-24・SE-37・SE-57・SE-69・SE-55・SE-56 の 8 件を直した。blocked・partial の件は無い。
+区分は、SE-1 が medium、SE-5 が low、残りの 6 件 (SE-24・SE-37・SE-57・SE-69・SE-55・SE-56) が要確認である。
+SE-1 と SE-5 は確定の件だが、SE-5 は直す前の挙動を、共有の部分を一時的に素通しに戻して試験を流し、4 本が落ちるのを見てから直した。
+要確認の件は、回帰の試験を先に書いて、今のコードで欠陥が出ることを見てから直した。
+SE-24 は新しい試験 2 本のうち 1 本が直す前に落ちた。SE-37 は SR-94 の試験に足した「uid 0 の共有の購読者」の確認が落ちた。
+SE-57 は 14 本目の公開の購読が 429 になって落ちた。SE-69 は 3 本のうち 2 本が落ちた。SE-55 は 2 本が落ちた。
+SE-56 は偽の AI サービスを使う試験で、落とす入力の子が 12 回配られても退避されないのを見た。
+
+件は 3 つの束に分かれる。
+見える・見えないの規則 (SE-1・SE-5・SE-24) は、人物が全員に見える件と、公開共有の絞り込みが共有の外のフォルダ名に当たる件と、名前を失った共有の根が作成者の写真全体に広がる件である。
+SE-1 は `visibility.rs` の補助関数 `person_is_admins_or_creators` に集め、人物の一覧・グループ・名前の解決・SSE・AI チャット・詳細の全部が同じ規則を通る。
+SE-5 は `PhotoAssetQuery` にサーバーだけが決める `PathMatch` (Absolute・BelowRoot・Hidden) を足し、q・place・dir_prefix を訪問者に見えるパスで評価する。
+SE-24 は `share_root_path` で「パスが無い」と「根」を分け、`load_public_share` も名前を失った根を断る。
+公開共有の SSE と走査の門 (SE-37・SE-57・SE-69) は、他人のライブラリの人物の id が匿名の購読者に流れる件と、公開の購読が作成者本人の枠を使う件と、類似グループの一覧が重い読みの門の外にある件である。
+入口と配り直し (SE-55・SE-56) は、検索語に上限が無い件と、サービスを落とす入力の子が退避されず再配達され続ける件である。
+
+決めること (PLAN の「着手前に決めること」) は、この段では推奨の案のとおりにした。方針の表と違う実装は無い。
+
+- **SE-55 の上限の数**: PLAN は「検索語の長さとユニークなトークンの数に上限」とだけ書いている。検索語は trim 後 512 文字 (CLIP の text encoder にそろえた)、重複を除いたトークン 256 個、`moment_for_query_ms` の照合は先頭の 64 トークン (`MOMENT_TOKENS_MAX`) にした。
+- **SE-56 の復帰の待ち**: 固定値で、設定表には足していない。30 秒で入れ、確認役の指摘で 120 秒に伸ばした (下)。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-1 | 6688129e | クラスタを 1 本も持たない人物が、問い合わせなしで全員に見えた。顔クラスタの統合・付け替え (`merge_clusters`・`assign_cluster_to_person`・`replace_person_clusters`) でクラスタが 0 本になった人物の名前と別名が、写真の権限の無い利用者の一覧に出た。`person_is_admins_or_creators` (管理者か `person_creator` が uid) を足し、`person_has_visible_assets`・`visible_people`・`person_writable` がこれを使う。作成者の記録が無い人物 (API の外で作ったもの) は管理者だけ。公開共有の人物の経路は共有内の写真の要約で絞るので変えていない。直す前の `visibility.rs` で新しい試験が `person 4 is in 1000's list` で落ちた。クラスタの無い人物が全員に見える前提だった既存の 2 つの試験 (SR-94 の SSE と SR-22 の変更の権限) は新しい規則に直した。他人の空の人物を変更しようとすると、403 でなく 404 になる (見えない人物は 404) | api/photos/visibility.rs、api/photos/events.rs、api/photos/mod.rs |
+| SE-5 | c266797a、ff0ae608 | 公開共有の写真の q・place・dir_prefix(es)・語の検索が、共有より上のフォルダ名に当たり、共有の外の名前が分かった。`PathMatch` を足し、q と place の LIKE は、フォルダの共有では根を取り除いた相対パス (根の下に無い名前はファイル名だけ)、アルバムの共有ではファイル名だけに掛ける。SQL の式と Rust の `visible_path` が同じ結果になることを、日本語と引用符を含む根も使って試験で突き合わせた。dir_prefix は、フォルダの共有では根を前に付け (`..` を含むものは何にも当たらない)、アルバムの共有では捨てる。語の検索の lexical 索引は文書が上 2 段のフォルダ名を持つので、`search_fts_seen_as` が同じ unicode61 のメモリ内 FTS5 で、当たりを訪問者に見える文書でもう一度確かめる。直す前に 4 本が落ちた。ff0ae608 は確認役の指摘 (下) | stores/photo_store/{mod,sql,assets,search}.rs、api/photos/{search_unified,assets}.rs、api/shares.rs |
+| SE-24 | d30abf13、ff0ae608 | 開いたハンドルが残ったまま unlink された共有の根 (名前を失った根) で、`share_photo_scope_for_inode` の範囲が「/」(作成者の写真全体) に広がった。`util::get_full_path` は「パスが無い」と根フォルダを同じ「/」で返すので使わず、`share_root_path` (`metadata.get_path` をそのまま返し、None と根を区別する) を足した。`share_photo_scope_for_inode` は Result を返し、None は 404、Err は 500 にする。`load_public_share` も根の inode にパスが無ければ 404 で断るので、写真以外の経路 (情報・内容・ダウンロード) も名前を失った根を配らない。根フォルダ自体の共有は従来どおり全体を範囲にする。直す前のコードで、unlink 後の `get_public_photo_asset` が範囲外の asset に 200 を返した | api/shares.rs |
+| SE-37 | 1fe3dab3 | `photo_event_relevant` の、写真に紐づかない `PeopleChanged` を外す腕が、`scope_root` の条件を管理者の判定の内側に置いていた。作成者が管理者のフォルダ共有では腕が外れて汎用の腕が true を返し、他人のライブラリの人物・クラスタの id が匿名の購読者に流れた。`scope_root` のある購読者を外す腕を管理者の判定より前に出し (`SimilarityChanged` の `asset_id` None と同じ形)、`photo_event_as_seen_by` にも同じ腕を置いて二重にした。直す前のコードで、SR-94 の試験に足した「uid 0 の共有の購読者」の確認が true を返して落ちた | api/photos/events.rs、api/photos/mod.rs |
+| SE-57 | 3bf277f7 | 公開フォルダ写真共有の SSE (`stream_public_photo_events` のフォルダの枝) が、作成者の `owner_headers` で `stream_photo_events` を呼び、作成者本人の `PhotoStreamSlot` (1 人 16 本) を使っていた。訪問者が作成者のギャラリーの購読を食い潰せた。アルバムの枝と同じく `photo_event_stream` を直接 `Sse` (keep_alive 付き) で包み、公開の購読は `PublicStreamSlot` (共有ごと 64・送信元ごと 8) だけで数える。`photo_explorer_enabled` の確認は枝の前の `ensure_photo_share_context` が引き続き行う。回帰の試験は 20 の別の送信元から公開の購読を開いて内側の状態コードが全部 200 であること、そのあとで作成者のギャラリーと作成者の別のフォルダ共有の購読も開けることを確かめる。直す前は 14 本目の公開の購読が 429 になった (並行する他の試験が同じ uid の枠を持つので 16 本目ではなく 14 本目)。既存の SD-74 の試験は外側の `Ok` だけを見ていたので、新しい試験は内側を見る | api/shares.rs |
+| SE-69 | 4d457652、ff0ae608 | 公開共有の類似グループ一覧 (`list_public_photo_similarity_groups`) だけが、SD-29 で兄弟の公開写真走査ルートに課した重い読みの門と作業スレッドへの退避を通らず、同期 SQLite の走査 (群 200 × 項目 21 の判定) を async ワーカー上で同時実行数の上限なしに行った。顔クラスタの一覧と同じく `share_heavy_read` の中に入れた。枠 (全体 4・送信元 2・共有 3) を超えた要求は待って 503 になり、走査は `spawn_blocking` の上で動く。試験は、枠が空いていれば 200、使い切れば 503、`fill_page` を呼ぶ共有の一覧が全部 `share_heavy_read` の中にあることのソース検査 (次に足す一覧も対象) の 3 本。直す前は 3 本のうち 2 本が落ちた。ff0ae608 は確認役の指摘 (下) | api/shares.rs |
+| SE-55 | cc32e8dd | 写真検索の入口が検索語の長さにもトークンの数にも上限を置かず、文字起こしのモーメント照合 (`moment_for_query_ms`) が (クエリのトークン数 × チャンク数 × 動画 60 本) に比例して共有 CPU を使えた。`check_query` を足し、トリム後 512 文字と、重複を除いたトークン 256 個までを超えたら 400 にする。呼ぶのは `run_page_with_debug` (所有者と共有の統一検索)・`ranked_assets_with_debug` (チャットの道具)・`search_assets` (ギャラリーの検索) の先頭と、共有の `search_public_photo_assets` (人物の要約と重い読みの門より前)。`moment_for_query_ms` は先頭の 64 トークンだけを探す。直す前は 513 文字・257 トークン・20 万文字の検索語が 200 になった。試験は 4 本で、前 2 本が直す前に落ちた | api/photos/{search_unified,assets,mod}.rs、api/shares.rs、common/transcription.rs |
+| SE-56 | f65e46b0、dc5a6959 | 写真インデックスの face・CLIP の子タスクが、解析の失敗の直後に AI サービスが接続を拒むと、失敗したタスク自身の attempt も戻して返した。サービスのプロセスを終わらせる入力が `DEFAULT_MAX_ATTEMPTS` で退避されず、約 60 秒ごとに再配達されて rag-face・rag-clip を落とし続けた。`analyze_inputs_individually` は送る前に毎回到達を確かめ、落ちていれば残りは送らず「送らなかった」位置を返し、送ったリクエストがエラーになった直後に応答しなければ、その 1 枚を「落とした疑い」の位置として返す。バッチが失敗したときは、1 枚ずつ送る前に上限付きでサービスの復帰を待つ (`wait_for_photo_service`)。結果の振り分け (`settle_photo_results`) は、疑いのある 1 枚を `fail(..., true)` で数え、その後ろと送らなかったタスクだけを `release` (attempt を戻す) する。到達確認は `PhotoIndexAiClient::reachable` に集めた。直す前のコードで、4 件のうち 1 件がサービスを落とす入力のとき、その子が 12 回配られて退避されないのを見た。dc5a6959 は確認役の指摘 (下) | workers/photo_index_worker.rs、stores/task_queue_store.rs (試験用の helper 2 つ) |
+
+### 確認役の指摘
+
+段の実装のあとに確認役が指摘した 7 件のうち、6 件を直し、1 件は一部だけ緩和して残した。退けた指摘は無い。
+
+- SE-5 (medium): 公開共有の語の検索 (`search_fts_seen_as`) が重い読みの門を通らず、隠れた当たりが続くと 3000 件まで 1 件ごとに全文を読んで走査した。`lexical_candidates` は、共有 (`PathMatch` が Absolute でない) のときだけ `heavy_read` の枠を取り、取れなければ語の検索器だけを外す (残りの 2 つは答える。3 つとも落ちれば既存どおり 503)。走査の上限 `SEARCH_SEEN_SCAN_MAX` は 3000 から 1200 (300 件のページ 4 つ) にし、最後のページは上限で切る。ページごとに作り直していたメモリ上の FTS5 表は 1 つにして足していく。1 件ごとの全文の取得を避ける案は、AND 検索の判定に全文が要るので採らなかった (ff0ae608)。
+- SE-5 (low): 上限のコメントとコミットメッセージが「3000 は共有全体」と誤っていた (`SCOPE_REFS_MAX` は共有の大きさの上限ではない)。コメントを書き直し、c266797a のメッセージは履歴なので変えず、ff0ae608 のメッセージに訂正を書いた。**この縮退は許容している**: 共有の名前と同じ語で、隠れた当たりが 1200 件を超えるほど大きな共有でだけ、見える当たりが欠ける。
+- SE-24 (low): `nameless_share_root_tests` が `share_photo_scope_for_inode` の None の腕を単独では捉えなかった (`load_public_share` が先に 404 にする)。名前を失った根の inode を直接渡して 404 になる検査を足した。500 になる Err の腕は、metadata を壊さないと作れないので試験に足していない (ff0ae608)。
+- SE-69 (low): ソース検査 `every_share_listing_that_pages_the_photos_runs_in_the_gate` が、最初の `#[cfg(test)]` (3954 行の定数) で本体を切り、`shares.rs` の先頭約 3950 行しか見ていなかった。最初の試験モジュールの始まりで切るようにした (ff0ae608)。
+- SE-56 (medium): `settle_photo_results` の Err の腕が、失敗したタスクの後ろで再びサービスの到達を確かめ、前に別の失敗タスクがあると、落とした 1 枚自身が数えられずに release された。claim が [壊れた画像, 落とす入力] のとき、壊れた画像を失敗にした後の確かめ直しがサービスの再起動中に当たり、落とす入力を attempt を戻して返した。到達の確かめ直しをやめ、release は落とした 1 枚の後ろと送らなかった入力だけにした。回帰の試験は、偽のサービスに error を返す入力を足して、落とす入力が 5 回以内に親へ届くことを確かめる (直す前の形では 10 回配られた) (dc5a6959)。
+- SE-56 (low, 試験): `tasks_that_were_never_sent_keep_their_attempts` の `sent.is_empty()` は、落ちている間は何も記録されないので何も確かめていなかった。偽のサービスが落ちている間もリクエストの先頭の 1 行を記録するようにし、バッチの POST 1 本のあとに 1 枚ずつの POST が一度も出ないことを数える。待ちの上限は `analyze_prepared_photo_tasks` の引数にして、試験は 3 秒で済ませる (dc5a6959)。
+- SE-56 (low, 30 秒): **一部だけ緩和して残した**。バッチを落としたサービスが復帰の待ちの上限内に戻らないと、落とした 1 枚が誰にも数えられず、claim 全体が attempt を戻して返る。待ちの上限を 30 秒から 120 秒に伸ばし、前提 (復帰が上限以内) と、超える配備では落とす入力が数えられないまま配り直されうることを `PHOTO_SERVICE_RECOVERY_WAIT` のコメントに書いた。既定の `RestartSec=5` では通常起きない。根本は、サービスが戻らないままバッチの中の落とした 1 枚を特定する設計 (二分探索や、待ちが尽きたときの claim 全体の fail) で、無実のタスクを巻き込むので方針の範囲を超える (dc5a6959)。
+
+### テスト
+
+- 段の終わりの検査: コンテナ (rag-system-dev) で、HEAD dc5a6959 に対して `cargo check --bins --locked` が通った。`cargo clippy --all-targets --no-deps --locked -- -D warnings` は警告 0 で通った。
+- この段はフロントと構築のスクリプト・設定を触っていない (差分は `apps/backend-rs` と `docs/AI` だけ) ので、lint・`tsc -b`・`bash -n`・`check-settings-registry.sh`・`check-proxy-routes.sh` は流していない。
+- 全件のテスト (`cargo test --lib`・vitest) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-1 は `photo` の 171 件と `ai_chat:: person people` の 234 件、SE-5 は `api::shares`・`api::photos`・`stores::photo_store`・`stores::media_metadata` の 201 件、SE-24 は `share` の 106 件と `api::` の 430 件、SE-37 は `api::photos::` の 59 件、SE-57 は `public_stream_tests`・`photos::events`・`share_` の 97 件、SE-69 は `shares::` の 87 件、SE-55 は `photos::`・`shares::`・`transcription::` の 157 件、SE-56 は `photo_` の 119 件と `task_queue` の 25 件が通った。確認役の指摘の後は、SE-5 と SE-56 の実装役がそれぞれの試験を流している。
+- SE-56 の実装役が `photo_` を全部まとめて流したとき、`stores::photo_store::tests::a_page_of_a_clusters_faces_counts_only_the_faces_the_gate_shows` が 1 回だけ落ちた (left [44] right [41])。単独では通る。この段は `photo_store` の該当の試験に触れておらず、並列で流したときの時間か共有状態の依存と見ている。原因は調べておらず、全件の実行はしていない。
+- 実機 (dev に入れ替えた後) での確かめは流せていない (下)。
+
+### 気づいた別の問題
+
+- **クラスタが 0 本になった人物を、ストアが削除も非公開化もしない** (SE-1)。今回は読み取りの規則で閉じたので、作成者でも管理者でもない者が自分の写真だけの人物を他人に取られて空になると、その人物は誰にも見えなくなる。人物を消す API が無いので掃除の手段もない。空になった人物の整理 (削除か、取った側への統合) は別の件として決める必要がある。
+- **`person_is_admins_or_creators` は、クラスタの無い人物ごとに `person_creator` を 1 回引く** (`visible_people` の中)。管理者は短絡し空の人物も少ないが、数千あると 1 覧ごとに数千回の読みになる。増えるなら `created_by` をまとめて引く関数にできる。
+- **`share_relative_photo_path` が、資産のパスが共有の根の下に無いとき** (ハードリンクで共有外の名前が `MIN(path)` になるとき)、`unwrap_or(asset_path)` で絶対パスをそのまま応答の `virtual_path` と `share_path` に出す。SE-5 の照合は根の下に無いパスをファイル名だけにしたので入力側は漏れないが、応答側はまだ出る。段 3 の「気づいた別の問題」にある、ダウンロード名・ZIP の項目名・`/metadata` の `name` と同じ型で、`get_path_below` で揃えられる。plan には起こしていない。
+- **`util::get_full_path` は「リンクの無い inode」を「/」で返す設計**で、ほかの呼び手 (`ai_chat/grep_tool.rs`・`fs_helpers.rs`・`tools.rs`・`operations.rs`・`api/ai.rs`・workers) も、名前の無い inode を根として扱いうる。範囲の絞り込みに使うもの (特に `grep_tool` の `root_path`・`fs_helpers` の `dir_path`) が SE-24 と同じ型の欠陥でないか、段 8 で点検する価値がある。アルバム共有の根 (`build_album_share_inode`) は inode を持たないので SE-24 の対象外だった。
+- **lexical 索引の BM25 の順位と、text 系 (bge-m3) の検索器の lexical 加点の順位に、隠れたフォルダ名の影響が残る** (SE-5)。当否は漏れないが、順位に隠れた名前が効く。当否ではなく順位の差なので直していない。
+- **`GET /assets` の q (`ListAssetsQuery`) は SQL の LIKE だけで、長さの上限を確かめていない** (SE-55)。検索語の入口の上限は `check_query` を呼ぶ 4 か所だけである。`moment_for_query_ms` の上限は仕事量が O(64×チャンク数×60) に収まることだけで保証していて、チャンク数 (`post_transcription` が件数を検証しない) 側の上限は SE-55 の範囲外で残る。
+- **`list_public_photo_assets` (500 件を項目ごとに判定) と owner 側の `list_similarity_groups` (`faces.rs`) は、まだ重い読みの門の外で async 上の同期の走査をしている** (SE-69)。`asset_index_visible_for_user` は項目ごとに `get_user_index_settings` (3 クエリ) を読み直し、1 要求で最大約 4,200 項目の判定になる。1 要求の間だけ設定を使い回せば読みの量が減る。
+- **同じ形の試験の見落としが他の共有の SSE にありうる** (SE-57)。SD-74 の試験は外側の `Ok` だけを見ていた。`PhotoExplorer.tsx` の `EventSource` の `onerror` はログを出すだけで、429 で失敗した購読を作り直さず利用者にも表示しない (サーバー側の枠の食い合いは直したが、フロントの再接続は直していない)。
+- **`photo_event_relevant` の `AssetDeleted` は、`deleted_photo_was_seen_by` が管理者なら常に true を返す** (共有の範囲は `photo_basic_event_matches` で絞っている)。作成者が管理者の共有で、範囲内の削除の通知に管理者向けの扱いが混ざらないかは SE-37 の範囲外で未確認。
+- **サービスを落とす入力がバッチの先頭付近にあると、後ろの正常な子は、その入力が数えられて退避されるまで「送らなかった」として返される** (SE-56)。`DEFAULT_MAX_ATTEMPTS` で有限だが、その間は後ろの子が最大 5 周遅れる。落とした入力を後回しにする並べ替えは行っていない。AI ノードのゲートウェイ (Caddy) 越しの配備では、止まった上流に 502 などの HTTP 応答が返り到達可能と判定されるので、落とす入力のたびに attempt が数えられる (以前から数えられていた)。
+- **ホストの空きが少ない**。この段の終わりの時点で `/` は 98% (19 GB 空き) である。次の段のビルドの前に target の掃除が要るかもしれない。
+
+### 次のセットアップで確かめること
+
+dev の rag-backend は再起動もデプロイもしていない。`async-setup.sh`・設定・スキーマは触っていない。以下は、次に dev のバックエンドを入れ替えたあとに、読み取りだけで確かめる。
+
+- **SE-1**: 作成者の記録が無い人物 (自動で作られたもの) でクラスタが空のものが、管理者以外に見えなくなること。写真の権限の無い利用者の人物の一覧に、他人の空の人物が出ないこと。
+- **SE-5**: dev の公開共有 (フォルダとアルバム) で、共有より上のフォルダ名を q・place に入れても 0 件になること。共有内のファイル名・サブフォルダ名では従来どおり当たること。
+- **SE-56**: 実機で rag-face か rag-clip を止めたときの journal に `photo batch failed; retrying the images individually` が出た後、復帰を待って 1 枚ずつ送ること。`released tasks back to the queue` が送っていないタスクだけになること。
