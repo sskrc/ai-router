@@ -622,3 +622,68 @@ SE-31 は、承認した task_delegate の子がログアウトで止まらな�
 - **SE-76**: 管理者が `SEARXNG_URL` に認証情報・秘密のパス・内部ホスト名を入れていなかったかを見直す。この修正のあとは成功の結果から出なくなるが、MCP の状態の画面には管理者向けにまだ出る。
 - **SE-78**: 会話で `ffmpeg_convert` のカードを出し、管理画面で「メディア変換」を無効にして保存し、そのカードを承認して `Media conversion is disabled` のエラーになること (`job_id` が付かないこと)。終わったらスイッチを戻す。
 - **SE-67**: dev で、ファイルに 1 文字の行を数十万行置いて `read_file` させ、無関係な SEARCH (数百行) で `edit_file_replace` を呼ばせる。作業量が上限を超えた旨の文で短い時間のうちに断られること、`top -H` でバックエンドのスレッドが長く CPU を占有しないこと。通常の大きさのファイルのインデント違い・空白違いの編集は従来どおり一致すること。
+
+## 段 9: AI サービスの応答の読み (2026-10-13)
+
+SE-60・SE-61・SE-62 の 3 件を直した。3 件とも要確認で、blocked・partial・not_a_defect の件は無い。
+要確認の件なので、回帰の試験を先に書き、直す前のコードで欠陥が出るのを見てから直した。
+欠陥の確かめには、本文が終わらない局所のサーバー (`common/http.rs` の `endless_server`、最大 64 MiB で止まる) を使った。
+SE-60 は 11 件の回帰試験が、上限 (16 MiB か 1 MiB) を超えて 64 MiB まで読むか、期限まで返らずに落ちた。
+SE-61 は、改行の無い 64 MiB を送って黙る相手で期限まで返らず、上限を 1 バイト超える 1 行の後に `success` が続くと `Ok` になった。
+SE-62 は 4 件 (backend の成功側・失敗側、Ollama、whisper-server) が、上限なしで読み続けて 8 秒の期限で落ちた。
+
+3 件は、AI サービス (Ollama・AI ワーカー・Whisper サーバー・埋め込みサーバー) の応答を、上限なしにメモリへ読む件の続きである。
+止めるのは要求の期限 (2 秒〜1 時間) だけで、相手が本文を送り続けると、その間バックエンドのメモリが増えた。
+SE-60 は root のバックエンドの非ストリームの応答、SE-62 は rag-index ワーカーの応答、SE-61 は Ollama の pull の進捗ストリームの 1 行である。
+3 件は共通部品 7 (上限付きの読みの徹底) で直した。`common/http.rs` の `read_capped` の系列に通し、失敗の本文は `read_error_body` (64 KiB) で切る。
+通常の応答は 16 MiB の `AI_RESPONSE_MAX_BYTES`、状態・死活の応答は新しい 1 MiB の `AI_STATUS_MAX_BYTES` で切る。
+共通部品 7 のもう 1 つの柱は、AI の応答を読む所の一覧 (`BOUNDED_READ_FILES`) と、reqwest の `.json()`・`.text()`・`.bytes()` の直読みを禁じるテストである。
+
+決めること (PLAN の「着手前に決めること」) は、この段の件には含まれない。推奨と違う選択は無い。
+SE-60 と SE-62 は、読む側のプロセスで分けた (root のバックエンドが SE-60、rag-index ワーカーが SE-62)。
+直読み禁止のテストの一覧には、SE-60 が root のバックエンドのファイルを、SE-62 がワーカーのファイルを足した。
+SE-62 は `get_json` (自分のバックエンドの応答も読む汎用の GET) にも 16 MiB の上限を掛けた。別ノードの AI ゲートウェイから `fetch_remote_config` が読むためで、推奨の範囲内である。
+Ollama の pull (`stream:false`) の本文は状態の 1 件なので、16 MiB でなく 1 MiB にした。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-60 | 98027461、ae838f66 | root のバックエンドが AI サービスの非ストリームの応答を `json()`・`text()`・`bytes()` で丸ごと読み、止まるのが要求の期限だけだった。`common/http.rs` の上限付きの読みに通した。16 MiB (`AI_RESPONSE_MAX_BYTES`) で読むのは、チャットの画像の説明 (Ollama `/api/chat`)・Whisper の文字起こし・埋め込みサーバー・起動ベンチマーク (OCR・顔・写真の埋め込み・Ollama・AI ワーカーの準備待ち)。失敗の本文は `read_error_body`。新設の 1 MiB (`AI_STATUS_MAX_BYTES`) で読むのは、`/api/ps` (`gpu_group`・`runtime`・`media` の `whisper_busy`)・`/api/version`・AI ワーカーの `/api/ai/status` の probe・`service_health` の probe・起動ベンチマークの状態の読み。`read_json_as_capped` と `read_status_json` を足し、起動ベンチマークの 7 か所の重複した読みは `read_answer` 1 か所にまとめた。共通部品 7 のテストとして `replies_of_ai_services_are_read_through_the_bounded_readers` を足した (一覧のファイルの本番コードに直読みがあると落ちる)。ae838f66 は確認役の指摘の直しで、走査が `#[cfg(test)]` の項目だけを除くようにし、一覧同士の突き合わせを足した (下) | `common/http.rs`、`ai_chat/attachments.rs`、`ai_chat/media.rs`、`ai_chat/runtime.rs`、`ai_chat/startup_benchmarks.rs`、`ai_chat/status_payload.rs`、`api/service_health.rs`、`common/embedding_native.rs`、`common/gpu_group.rs`、`common/transcription.rs` |
+| SE-61 | 1d4b58f4 | Ollama の pull の進捗ストリーム (`pull_model_streaming`) は自前の `Vec<u8>` で行を切り、1 行にも全体にも上限が無く、改行の来ない行を溜め続けた (チャンクごとに頭から走査し直すので CPU も行の長さの 2 乗)。`Vec<u8>` を `ByteLineBuffer::with_max_line` (`PULL_LINE_MAX_BYTES` = 64 KiB) に替え、行が上限を超えたら `a line of the stream is longer than N bytes` で pull の失敗にした。最後の改行の無い行は `finish()` で読む。進捗の行は解析して捨てるので、合計の上限は付けない。共通部品 7 のテストに、`bytes_stream()` を呼ぶファイルは `ByteLineBuffer` (か、それを持つ `StreamAccumulator`) を通すという規則を足した。`model_pull.rs` に試験を 3 本足した (終わらない行で 8 秒以内に失敗し登録が消える・上限を 1 バイト超える行の後の `success` も失敗・`\r\n` の 50 行と上限ちょうどの行と改行の無い末尾の `success` は完走する) | `ai_chat/model_pull.rs`、`common/http.rs` |
+| SE-62 | 6f42e048、ae838f66 | rag-index ワーカーが AI サービスの応答を `json()`・`text()`・`bytes()` で丸ごと読み、止まるのが要求の期限 (20 秒〜1 時間) だけだった。`BackendClient` の `post_json_value` と `post_multipart_value` (OCR・`api/ai/load`・`unload`・`tasks/claim`) は新しい `read_post_reply` 1 か所で 16 MiB、失敗の本文は `read_error_body`。`get_json` も 16 MiB。`post_json` と `download_to_temp` の失敗の本文も `read_error_body`。Ollama の `show` とキャプションと whisper-server の `/inference` (`read_inference_reply` に切り出した) は 16 MiB。pull (`stream:false`) は 1 MiB で、読めなかった・上限を超えた応答は Err にした (以前は読み失敗を成功扱いにしていた)。AI の応答を読む所の一覧に、ワーカーの `backend`・`ocr`・`ollama`・`scheduler`・`whisper` を足した。`backend.rs` の `download_to_temp` の `bytes_stream` は自分のバックエンドからのファイルの取得 (行に切らない) なので、一覧のテストの `FILE_DOWNLOADS` の例外に理由を書いた。`endless_server` に `serve_answering`・`serve_answering_with_status` (特定の要求だけ短く答え、残りは終わらない本文) を足した。ae838f66 は確認役の指摘の直しで、`get_bytes`・`get_bytes_prefix` の失敗の本文を 64 KiB で切るようにし、`download_to_temp` の注記を正した (下) | `common/http.rs`、`workers/rag_index_worker/backend.rs`、`workers/rag_index_worker/ollama.rs`、`workers/rag_index_worker/whisper.rs` |
+
+### 確認役の指摘
+
+実装役の返却に、確認役の指摘が 4 件あった (SE-60 が 2 件、SE-62 が 2 件)。3 件は実在して直し、1 件は注記だけを直して挙動の変更は退けた。4 件とも ae838f66 で扱った。
+
+- **SE-60 (直読み禁止のテストが最初の `#[cfg(test)]` で走査を切る)**: 実在した。`startup_benchmarks.rs` は `cfg(test)` を 3 つ、`runtime.rs` は 6 つ持ち、`startup_benchmarks.rs` は 1872 行以降の約 500 行の本番コードが走査の外だった。`without_test_code` を足し、`#[cfg(test)]` の付いた項目 (`mod`・`use`・`const` など) だけを、その終わりの `}` か `;` まで落とす。文字列・raw 文字列・文字リテラル・コメント中の括弧は数えない。回帰試験は 2 本で、合成のソースが、テストの `mod`・`use`・`const` を落としつつ後ろの直読み 3 件を拾うことと、実ファイルでテストの目印が残らず `startup_benchmarks.rs` の `spawn_startup_benchmarks`・`build_resolved_benchmarks` が残ることを見る。`startup_benchmarks.rs` の最初のテストの後ろに `r.json::<(u8, u8)>().await` を一時的に足したところ、検査が line 1671 で落ちた (旧方式なら見落とす位置)。ファイルは戻した。新しい走査範囲で実在の直読みは出なかった。
+- **SE-60 (`BOUNDED_READ_FILES` が `AI_SERVICE_FILES` と突き合わされず、正規表現が型引数の括弧を見ない)**: 実在した。両方を `tests` の定数に出し、読まない 3 つ (`api/mod.rs`・`api/test_support.rs`・`common/http.rs`) を除く `AI_SERVICE_FILES` の各項目が `BOUNDED_READ_FILES` に入っていることを assert した。正規表現は `direct_read_pattern()` にまとめ、型引数を `::<[^;{}]*?>` に緩めた。`.json::<(A, B)>()`・`.json::<Vec<(A, B)>>()` の入れ子の山括弧と、`.await` の前の改行を合成のソースで拾うことを確かめた。「`src` を全部歩いて自動で対象にする」案は、AI 以外の reqwest の呼びが大量に混ざり誤検出になるので採らず、一覧同士の突き合わせにした。
+- **SE-62 (`get_bytes`・`get_bytes_prefix` が失敗ステータスの本文を呼び手の上限まで読む)**: 実在した。上限は文書と画像で 256 MiB で、その本文がエラー文字列に入った。失敗ステータスを先に見て `read_error_body` (64 KiB) でエラーにし、成功のときだけ `max_bytes` で読む。`an_endless_error_body_is_cut_at_the_error_limit` に、上限 40 MiB の `get_bytes`・`get_bytes_prefix` を 500 の終わらない本文に当てる 2 件を足した。`read_capped` を旧実装に戻すと 41943092 バイト読まれて落ちるのを確かめてから直した。
+- **SE-62 (`download_to_temp` と `FILE_DOWNLOADS` の注記が不正確で、`Content-Length` の無い本文は上限なしにディスクへ書き続ける)**: 注記の不正確さは実在した。空き容量との照合 (`refuse_if_too_large`) は `Content-Length` があるときだけで、長さの無い終わらない本文は idle タイムアウトでしか止まらない。`download_to_temp` の doc コメントと `FILE_DOWNLOADS` の注記を、その通りに書き直した。書いた合計の上限は入れなかった。決める値が無く (動画は数 GB ありうる)、空き容量から導く値は設計の決めごとになるため。元は自分のバックエンドで、SE-80 で所有者を確かめた loopback の listener に限り、`files` の応答は `Content-Length` を持つ。メモリでなくディスクだけの話で、PLAN の範囲 (AI の応答のメモリ読み) を超えるので、挙動は変えず注記だけ正した。上限が要ると判断するなら別件にする。
+
+### テスト
+
+- 段の終わりの検査 (仕上げ役): コンテナ (rag-system-dev) で、HEAD ae838f66 に対して `cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った (警告 0)。あわせて `cargo test --lib --locked` を `common::http`・`model_pull`・`rag_index_worker`・`an_endless`・`replies_of_ai`・`startup_benchmarks` の範囲で流し、106 件が通った (失敗 0)。
+- `scripts/check-doc-links.py` は 233 ファイルで壊れたリンク 0 件だった。
+- この段が触ったのは `apps/backend-rs` の Rust と `docs` だけ (`async-setup.sh`・設定・スクリプト・フロントは触っていない) なので、`bash -n`・`check-settings-registry.sh`・`check-proxy-routes.sh`・フロントの lint・`tsc -b` は流していない。
+- 全件のテスト (`cargo test --lib` の全部・vitest) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-60 は `common::`・`ai_chat::` の関連と `api::service_health` を含む 377 件 (元から ignored の 2 件を除く)、SE-61 は 7 件と `ollama` の既存の試験、SE-62 は `rag_index_worker`・`common::http`・`gpu_group`・`transcription`・`embedding_native` の 90 件が通った。
+- 実機の確認は流していない。dev の rag-backend と rag-index-worker は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイまで入らない。実際の Ollama・Whisper・AI ワーカー・埋め込みサーバーを相手にした確認は、どの件も流していない。
+
+### 気づいた別の問題
+
+- **Qdrant の応答の読みは上限なしのまま**: `common/qdrant.rs` の 6 か所、`workers/rag_index_worker/qdrant.rs` の 7 か所、`api/ai.rs` の scroll (839・847 行付近) が、reqwest の `json()`・`text()` で読む。Qdrant は同じノードの保存先で AI サービスではなく、3 件の対象外とした (`common/http.rs` のコメントに理由を書いた)。直読み禁止の一覧にも入れていない。同じ型の欠陥だが脅威は弱い。
+- **AI サービス以外の応答の直読みも残る**: SearXNG の応答 (`ai_chat/searxng.rs` の 286・300 行付近、SE-45 で `support_client` にしたが上限は無い)、Collabora の HTML の中継 (`api/system.rs` の `response.bytes()`)、Nominatim (`api/photos/places.rs`)、`api/pages.rs`、`bootstrap/google_oauth.rs`、`workers/media_jobs.rs` の `LeaseGrant`。どれも AI サービスでなく、この段の範囲外である。
+- **pull はチャットの停止 (`until_turn_stopped`) を見ない** (SE-61): ログアウトやターンの停止のあとも、相手が進捗を送り続ける限り pull が続く。進捗の行は短いのでメモリは増えないが、タスクとコネクションが残る。最小の直しの範囲外なので触っていない。
+- **同じモデルの pull が並んでも 1 本にまとめない** (SE-61): `PullRegistration::start` は登録を上書きするだけで、引き金のたびに pull が重なりうる (調査の文書に既出)。
+- **`BackendClient::download_to_temp` は、`Content-Length` の無い (chunked の) 応答だと空き容量の事前検査が効かない** (SE-62): idle タイムアウトの間は書き続けられる。相手は自分の root のバックエンドなので優先度は低い。
+- **whisper-server の `/inference` は、上限超えのとき `returned invalid JSON: the response is larger than ...` と出る** (SE-62): 文言が少し紛らわしい。
+- **直読み禁止のテストが見るのは、`ai_client` を使うファイル (`AI_SERVICE_FILES`) と、`BOUNDED_READ_FILES` の一覧のファイルだけ**: `ai_client` を使う新しいファイルは、`AI_SERVICE_FILES` に無ければ落ち、足せば `BOUNDED_READ_FILES` にも入れないと落ちる。ただし AI サービスを `ai_client` 以外の自前の reqwest クライアントで呼ぶファイルは、一覧に足さない限り走査の外である (rag-index ワーカーのファイルは SE-62 で一覧に足した)。
+- **`startup_benchmarks.rs` の `se60_tests` の `sample_file` が、`/tmp` に 1 バイトのファイルを残す** (テストの後始末をしていない)。
+- **`ollama_model_status` (`runtime.rs`) の読みの置き換えには専用の回帰試験が無い**: チャットの 1 ターンの間 `/api/ps` を 500 ms ごとに最大 240 回読むループで、試験が重いため書かなかった。直読みの禁止テストと、`read_status_json` の試験 (`gpu_group`・`media`) で守っている。
+
+### 次のセットアップで確かめること
+
+`async-setup.sh` はこの段で触っていない。dev の rag-backend と rag-index-worker は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイで入る。
+
+- **SE-60・SE-62 (デプロイ後)**: チャットの画像の説明 (Ollama)・音声や動画の文字起こし (Whisper)・RAG のインデックス (埋め込み)・rag-index-worker の OCR・キャプション・文字起こしが、従来どおり完了すること。rag-index-worker のログに `the response is larger than` が出ないこと。上限は 16 MiB と 1 MiB で、ふつうの応答より十分大きい。
+- **SE-60 (任意)**: 管理画面の状態の画面 (`/system/services`・AI の状態) が従来どおり出ること。GPU グループの判定 (`/api/ps`) と Whisper の使用中の表示が変わらないこと。
+- **SE-61 (任意)**: dev で、存在しないモデルの Ollama pull を起こし (自動 pull が走るチャットのモデル)、進捗が出て完走すること。
