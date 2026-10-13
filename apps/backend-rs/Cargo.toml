@@ -91,7 +91,8 @@ roxmltree = "0.21"
 async-trait = "0.1"
 # CRDT for the shared editor. Decoded with the patched copy in vendor/yrs
 # (see [patch.crates-io] below): a count read from the input is checked against
-# what is left of the input before memory is reserved for it.
+# what is left of the input before memory is reserved for it, and the work of
+# integrating one is limited (yrs::work_limit, used by api/editor_collab.rs).
 yrs = "0.24"
 
 # yrs 0.24.0 reserves memory for the number of items an update *claims*
@@ -99,7 +100,9 @@ yrs = "0.24"
 # from a user could abort the whole backend where the allocation is refused. The
 # vendored copy checks every such count against the rest of the input first.
 # Re-apply after changing the version:  see scripts/patches/yrs-bounded-decode.patch
-# (security-review-2026-10-12.md SE-63). Drop this when upstream has the fix.
+# (security-review-2026-10-12.md SE-63). It also caps the blocks a decoder reads and
+# the siblings a conflict scan steps over, for a caller that asks (SE-64): 80 KB of
+# siblings took thirty seconds to integrate. Drop this when upstream has the fixes.
 [patch.crates-io]
 yrs = { path = "vendor/yrs" }
 
