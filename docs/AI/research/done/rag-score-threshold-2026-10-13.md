@@ -2,7 +2,7 @@
 
 RAG の検索のしきい値。
 
-> **しきい値の下限は 2026-10-13 に入れた** ([rag-dense-floor-2026-10-13.md](../../prs/rag-dense-floor-2026-10-13.md))。残り (リランカ・実際の質問での確かめ) は [rag-score-threshold-remaining-2026-10-13.md](../open/rag-score-threshold-remaining-2026-10-13.md)。以下は、実装の前の状態と、その根拠にした実測。
+> **しきい値の下限は 2026-10-13 に入れた** ([rag-dense-floor-2026-10-13.md](../../prs/rag-dense-floor-2026-10-13.md))。残り (リランカ・実際の質問での確かめ) は [rag-score-threshold-remaining-2026-10-13.md](../done/rag-score-threshold-remaining-2026-10-13.md)。以下は、実装の前の状態と、その根拠にした実測。
 
 2026-10-13 に、常設の残課題表 remaining.md を廃止してこの文書に移した (本文は移しただけで、書き換えていない)。remaining.md の項目番号は、それまでのコードのコメントと過去の文書が指していた番号で、[docs/AI/README.md](../../README.md) の「remaining.md の廃止」に対応を書いた。
 
