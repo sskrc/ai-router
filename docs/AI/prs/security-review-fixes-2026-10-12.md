@@ -865,3 +865,76 @@ Mermaid・電子書籍・Netron・fit・FBX と USD・ファイル一覧の drop
 - **SE-44・SE-48**: 先頭に `xml-stylesheet` 処理命令を持つ XHTML 章の EPUB/MOBI、先頭に body を書いた章を持つ EPUB (`.azw3` に改名したもの)、骨格に処理命令を持つ AZW3 を dev の電子書籍プレビューで開き、章が描かれ、開発者ツールのネットワークに外部への要求が出ないこと (読み取りだけ)。
 - **SE-49**: 別ウィンドウのページから `application/json` を載せたドラッグを落としても `batch-move` の要求が出ないこと。アプリ内の行ドラッグ (一覧の空き・フォルダ行・パンくず) は今までどおり移動できること。
 - **SE-50 (所有者が実機で)**: 新しいビルドの配布が要る (サーバーの変更は無いので、デプロイ・再起動は不要)。更新後の最初の同期で、版 2 の `sync_state.json` が読まれず全写真をサーバーと照らし直すこと (初回同期と同じ負荷)。調査の文書の nv-39 の手順 (ダミーのアカウント A・B、B が同じバイト数の別の内容を PUT、A の端末で「今すぐ整理」) で、OS の削除確認にその写真が出ず、結果の文に「サーバー側で変更されていた 1 件は端末に残しました」と出ること。
+
+## 段 12: ビューアの負荷 (2026-10-13)
+
+SE-9・SE-70・SE-71・SE-10・SE-11・SE-72・SE-73 の 7 件を直した。
+区分は、SE-9・SE-10・SE-11 が low、SE-70・SE-71・SE-72・SE-73 が要確認である。blocked・partial・not_a_defect の件は無い。
+どれも細工した 1 つのファイルをビューアが開くとき、ファイルが宣言する数 (層の数・ビット幅・SIZE・入れ子の深さ) や、名前・文字列の長さが、読み込みや毎フレームの描画の仕事を 2 乗または掛け算で膨らませ、タブの主スレッドを止める欠陥である。
+直し方は、ほぼ同じ型にそろった。宣言された数や深さに上限を置き、超えたら既存の「一部のみ描画」(clipped) か error 付きの feature に倒す。仕事を数える予算 (ExpansionBudget・MAX_SCH_FRAME_WORK) には、図形の個数でなく点・文字の数の重みを渡す。探索は 1 回だけ作る Map と Set から引く。
+Rust のバックエンドと `async-setup.sh` は触っていない。変更は SPA のビューア (`ic/`・`vcd/`・`sequence/`・`Specialized/` の Vox) とその試験だけである。
+どの件も、回帰の試験を先に書いて、直す前のコードで落ちる (または仕事の回数が上限を超える) のを見てから直した。SE-71 は 160000 文字の `=` の無い名前の並びが 18.6 秒、SE-11 は幅 400 万の値の書式化 20 回が 1.9 秒、SE-10 は銅箔層 4000 の基板が 1.9 秒かかった。いずれも node 上の vitest での計測で、ブラウザの主スレッドの実時間は見ていない。
+
+決めること (PLAN の「着手前に決めること」) に、この段の項目は無い。SE-72 の直し方だけは、PLAN の表が「上限で挟むか、固定にする」の 2 案を挙げていて、上限で挟む案を採った (下の表の下)。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-9 | d1c4870c、af145b7d | EAGLE 回路図の symbolResolver が、名前の探索 (devicesets・symbols・gates・devices) と device の connects を鍵ごとに `.find` で引き直していたので、1500 deviceset で子の読みが 227 万回、1500 ゲートで 452 万回になった。ライブラリ・deviceset・device ごとに最初に引くとき 1 回だけ Map にし (同名は `.find` と同じく最初の 1 つ)、結果は part の object ごとに覚えた。新しい symbol は、polygon の頂点数 (curve 付きは 16 倍)・その他の図形 1 つ 1・symbol 自身 1 の重みを `MAX_SCH_SYMBOL_POINTS` (400,000) の予算から引いてから作り、尽きたあとの部品は missing として描く。読み込みの切り捨ては `SchDoc.loadClipped` に分け、`drawSch` が毎フレーム書き直す clipped と合わせた。確認役の指摘で、variant と key の文字数も 16 文字 1 点で予算から引くようにした (下の「確認役の指摘」) | `ic/eagleXml.ts`、`ic/kicadSch.ts`、`ic/kicadDraw.ts`、`ic/__tests__/eagleSchematicResolver.test.ts` |
+| SE-70 | 059483a4、af145b7d | SD-37 の予算が、部品 1 個を `children.length + 1` と数え、polygon・polyline の点の数を数えなかった (回路図は図形 1 個を 1)。`packageWeight` を足し、部品 1・polygon は頂点の数 (curve 付きの頂点は 16)・curve 付き wire は 25・そのほかは 1 として、パッケージごとに WeakMap で 1 回だけ数える。回路図側は `symFrameWork` (部品 1・pin 1・poly は点の数・そのほかは 1) を symbol ごとに覚えて `MAX_SCH_FRAME_WORK` に足す。`drawSch` の共通経路にあるので、EAGLE・KiCad の S 式・KiCad の旧形式のどの入口でも同じ重みで止まる。確認役の指摘で、text と pin の名前・番号の長さも 16 文字 1 点で重みに足し、`drawText`・`textWidth`・`textBB` は 4096 文字で切るようにした | `ic/eagleXml.ts`、`ic/kicadDraw.ts`、`ic/kicadText.ts`、`ic/__tests__/eagleExpansion.test.ts` |
+| SE-71 | 3c32243a、af145b7d | xmlLite の `readAttrs` の属性の正規表現が、`=` の続かない名前文字の並びの各位置から照合を始め、長さの 2 乗になった。名前の前に、直前が名前の文字でないことの後読み `(?<![\w:.-])` を足し、並びの先頭でだけ照合を始める。途中から始まる照合は、先頭から始めた照合が失敗するときにだけ成り立つので、読む属性の結果は変わらない。確認役の指摘で、xschem の `props` の正規表現にも同じ後読みを入れた (名前は最初の英字から取る従来の結果を保つ) | `ic/xmlLite.ts`、`ic/xschemParser.ts`、`ic/__tests__/xmlLimits.test.ts`、`ic/__tests__/xschem.test.ts` |
+| SE-10 | 7a7e6dc8、af145b7d | KiCad 基板の `parsePCB` が、宣言された銅箔層を上限なしに積み、`expandLayers` が図形ごとに `indexOf` で重複を除いていたので、層数の 2 乗の仕事と層数倍の格納になった (98.6 KB・銅箔層 4000 で約 1.9 秒)。銅箔層を `MAX_COPPER_LAYERS` (64、KiCad は 32) で、宣言された層の総数を `MAX_DECLARED_LAYERS` (256) で切り、超えたら `PcbDoc.clipped` を立てて既存の「一部のみ描画」に乗せた。`expandLayers` の重複除去は挿入順を保つ Set にした。32 層の基板の展開の結果と順は変わらない | `ic/kicadPcb.ts`、`ic/__tests__/kicadPcbLayers.test.ts` |
+| SE-11 | dfbbbf31、af145b7d | VCD の `$var` のビット幅が宣言どおりに保持され、値のラベルを書式化するたびに幅に比例した文字列とループが走った (20 変数・幅 100 万の 1 フレームが約 1.2 秒)。parser で幅を `boundedCount` で `MAX_VAR_WIDTH` (65536) に切り、`vcdFormat.ts` は `MAX_FORMAT_BITS` (4096) を超える幅では下位 4096 ビットだけを書式化して先頭に … を付ける。値の語が幅より長いときは小文字化の前に切り、`valueClass` の色も表示と同じ下位 4096 ビットで決める。16 進のループは配列に積んで join する。4096 以下の幅の結果は変わらない。確認役の指摘で、real・string の値も 256 文字で切るようにした | `vcd/vcdParser.ts`、`vcd/vcdFormat.ts`、`vcd/__tests__/vcd.test.ts` |
+| SE-72 | 8942c021 | VoxPreview の床のグリッドの分割数が、SIZE (uint32) と並べたモデルの数で決まる外接箱の最大辺からそのまま出ていた (108 バイトで 30 億、SIZE 256 のモデル 20000 個で約 260 万。ヒープ不足は catch に入らない)。`voxParser.ts` に `voxPlacements` (モデルの並べ方を 1 か所に) と `voxGridFor` (置いた位置から外接箱・size・divisions を出す) を足し、divisions を `MAX_GRID_DIVISIONS` (200) で挟んだ。`VoxPreview` は同じ並べ方を使い、遠くに並ぶときは camera の far を辺に合わせて伸ばす。補助として `parseVox` は SIZE の各辺を `MAX_VOX_SIZE` (256) に挟む。普通のモデルのグリッドは変わらない | `Specialized/voxParser.ts`、`Specialized/VoxPreview.tsx`、`Specialized/__tests__/voxParser.test.ts` |
+| SE-73 | 24d8206b | GenBank の location を読む `readExpr` が入れ子の深さを数えず、各段が下の span を写すので、仕事が (深さ x span の数) になった (深さ 5536 x 2 万 span で 7.8 秒)。`readExpr` に深さを渡し、operator (join・order・bond・one-of・complement・gap) の入れ子が `MAX_LOCATION_DEPTH` (32) を超えたら `LocationSyntaxError` にした。超えた location は error 付きで spans が空の feature になり、ほかの feature は読まれる。段数は入れ子に沿って数え、兄弟の数では増えない。EMBL など他の入口も同じ関数を通る | `sequence/location.ts`、`sequence/__tests__/parse.test.ts` |
+
+`Specialized/` と `ic/`・`vcd/`・`sequence/` は、`apps/frontend-web/src/components/FileExplorer/Viewers/Specialized/` の下を指す。
+
+### 方針の表と違うところ
+
+- **SE-72: グリッドは固定にせず、上限で挟んだ**。PLAN の表は「上限で挟むか、他のビューアと同じく固定にする」の 2 案で、推奨と違う選択ではない。ボクセルの外接箱に合わせた床の大きさを保つため、挟む案を採った。普通のモデルの size・divisions は従来と同じ (試験で確認)。
+- **SE-10: 宣言された層の総数にも上限 (`MAX_DECLARED_LAYERS` = 256) を足した**。PLAN の直し方は銅箔層の 64 と Set だけだが、調査の「最小の修正」にある「宣言された層の総数にも同じ上限」を取った。必須ではないが、行の数も 100 KB 級のファイルで止まらないようにするためで、実際の KiCad の層は約 60 なので影響しない。
+- **SE-9: 予算に symbol の構築の重みを使った**。点の重みは SE-70 と同じ考え方 (polygon は頂点数、curve 付きは 16 倍) を使い、symbol 内の curve 付き wire は arc 1 件になるので 1 で数えた。SE-70 の「curve 付きの wire は 25」は回路図の net の wire (`segmentWires`) の話で、そちらは SE-70 で直した。上限は基板側の `MAX_PACKAGE_SHAPES` と同じ 400,000 にした。
+- **SE-11: parser の `MAX_VAR_WIDTH` は PLAN に数が無かったので 65536 にした**。
+
+### 確認役の指摘
+
+確認役の指摘が 6 件あった (SE-9 が 1 件、SE-70 が 1 件、SE-71 が 1 件、SE-10 が 2 件、SE-11 が 1 件)。6 件とも実在した。退けた件は無い。すべて af145b7d で直した。
+
+- **SE-9 (予算が図形の点にしか掛からず、複数ゲートの deviceset では variant と key が名前の全長ぶんゲートごとに作られて残る)**: 実在した。20 KB の deviceset 名 x 1000 ゲート x 各 1 instance で、`index.syms` の鍵だけで 20,006,890 文字が残り `loadClipped` も立たなかった。variant と key の文字数を 16 文字 1 点で予算から引くようにした。key は `take` の前に作る。通常の名前 (数十文字) は 3〜5 点で、通常の回路図は切られない。
+- **SE-70 (text の長さと行数に上限が無く、部品数 x 文字列の長さが読み込みの `textBB` と毎フレームの `fillText` に掛かる)**: コードから実在を確認した。ブラウザでの停止そのものは観測していない (確認役も同様)。重みに text と pin の名前・番号の長さを足し、`drawText`・`textWidth`・`textBB` を 4096 文字で切る 2 本立てにした。2000 部品 x 100 KB の text の基板は clipped になり、1000 部品 x 100 KB の text の KiCad シンボルは 1 フレームの `fillText` が 780 回前後で止まる。
+- **SE-71 (xschem の `props` の正規表現が同じ 2 乗の形)**: 実在した。C/T/B/N 行の末尾の `{...}` に `=` の無い 16 万字の並びを置くと 20 秒かかった。確認役は別の直し方を求めたが、手書きの走査にはせず、同じ結果を返す後読みの正規表現にした (`1abc=5` が `abc=5` になる従来の結果を保つ)。PLAN の SE-71 の行に範囲を広げた旨を書いた。
+- **SE-10 (`expandLayers` の線形性を見る試験が `indexOf` 版に戻しても通る)**: 実在した。名前を 10 万個 (一意 5 万) にし、`indexOf` 版では 3.7 秒かかって落ち、Set 版では 500 ms 以内に通ることを確かめた。先頭 3 層の順の表明も足した。ソースは変えていない。
+- **SE-10 (調査の要約表の low の説明が古い)**: 実在した。件数 1 に合わせて説明を直した (確認役の指摘で明示された修正なので調査の文書を触った)。この後 SE-11 が直ったので、いまの low の行は件数 0 のまま説明の文だけが残っている。medium の行も同じ状態で、件数表の説明は件数が 0 になった行では直していない。
+- **SE-11 (real・string 型の変数の長い値が `formatReal` でそのまま返り、`fitText` が全長を測る)**: 実在した。`MAX_FORMAT_BITS` は vec・bit 側にしか掛かっていなかった。`MAX_FORMAT_CHARS` (256) で入口を切り、超えたら … を付ける。100 万文字の string 値 3 つを 1 フレーム描くと、直す前は `measureText` に 100 万文字が渡り、直した後は 257 文字以内である。
+
+### テスト
+
+- SE-9: `eagleSchematicResolver.test.ts` (8 件)。時間でなく子の読みの回数を数える。直す前は 1500 deviceset で 227 万回、1500 ゲートで 452 万回で、`MAX_SCH_SYMBOL_POINTS` が無く 600 ゲート x 1000 線の symbol が 60 万点を保持した (4 件が落ちた)。pad 番号がゲートごとに保たれること、curve 付き頂点が 16 倍の重みで切られること、普通の回路図が切られないことも見る。確認役の指摘で、長い deviceset 名の試験を 2 件足した。
+- SE-70: `eagleExpansion.test.ts` (新規 7 件に text の 4 件を足した)。直す前に基板の curve 付き polygon・直線の polygon・curve 付き wire は clipped にならず、EAGLE の回路図は `lineTo` 2,004,006 回、KiCad の回路図は 1,999,000 回だった (5 件が落ちた。普通のパッケージと symbol が切られない 2 件は直す前から通る対照)。text は直す前に 3 件が落ちた。
+- SE-71: `xmlLimits.test.ts` に、`=` の無い長い並び・空白だけの並び・`=` の後に値の無い並び・短い名前の繰り返しが 500 ms 以内に終わること、通常の属性 (引用符 2 種・引用符なし・`=` 前後の空白・連結・`xlink:href`・実体参照・値の無い名前) の結果が変わらないことを足した (直す前は 2 件が落ちた)。`xschem.test.ts` に同じ形の試験を足した。
+- SE-10: `kicadPcbLayers.test.ts` (5 件。上限と clipped・総数の上限・32 層が切られない・順と重複除去・長い一覧が線形)。直す前は 2 件が落ちた。
+- SE-11: `vcd.test.ts` の `declared bit width (SE-11)` (5 件) と real・string の 2 件。直す前は書式化 1926 ms・1 フレーム 1192 ms で落ちた。
+- SE-72: `voxParser.test.ts` (4 件。SIZE 4e9 の切り詰め・20000 モデルが 500 ms 以内で divisions 200 に収まること・普通のモデルが従来と同じこと・ボクセル無し)。直す前は `MAX_GRID_DIVISIONS` と `MAX_VOX_SIZE` を一時的に無効な値にして 2 件が落ちるのを見た (divisions 2,599,998)。
+- SE-73: `parse.test.ts` (complement 2000 段 x 5000 範囲が error 付きで 50 ms 以内に返ること・join 5536 段が上限の error になること・32 段は読めて 33 段は拒むこと・兄弟 200 個は切られないこと・実データの 2〜3 段の形が従来と同じ spans を返すこと)。直す前は 3 件が落ちた。
+- 段の終わりの検査 (2026-10-13、HEAD af145b7d): `tsc -b` (コンテナ rag-system-dev。ホストは `node_modules/.tmp` が rag-frontend-dev 所有で書き込めない) がエラー 0 件、`eslint .` (ホスト) がエラー 0 件・警告 194 件 (すべて前からの `no-explicit-any` などで、この段のファイルは警告 0 件)、`scripts/check-doc-links.py` が 233 files・0 broken。段の中の各件の実装役は、Specialized (ic・vcd・sequence・Vox) の vitest をコンテナで流して通した (最後の確認役の指摘の後は Viewers の vitest 948 件)。この段は Rust と構築のスクリプトを触っていないので、cargo・clippy・`bash -n`・`check-settings-registry.sh`・`check-proxy-routes.sh` は流していない。全件のテスト (cargo test --lib・vitest の全部) は省略した (所有者の指示)。
+
+### 気づいた別の問題
+
+- **EAGLE の回路図の予算は、ファイル全体で共有する**。`eagleSchematic` は `loadClipped` をシート単位で立てるが、予算はファイル全体で共有する。シート 1 で尽きるとシート 2 以降もすべて印が付く。後のシートがキャッシュだけで足りても印が付くが、安全側なので直していない (SE-9)。
+- **KiCad の PCB のフットプリント (`kicadPcb.ts`) の polygon・poly の点は、SE-70 の予算 (`MAX_PACKAGE_SHAPES`) の外にある**。SE-70 の経路は EAGLE の基板と回路図だけで、KiCad の PCB は点の数が部品の数に掛かる形が残っていないか調べていない。
+- **SE-70: ブラウザでの停止そのものは観測していない**。text の長さが部品の数に掛かる形は、コードの読みと node 上の試験で確かめた。
+- **SE-71: `readAttrs` の呼び手は `parseXml` 1 か所だけ**で、xmlLite の使い手 (`eagleXml`・`eagleBin`) の試験も通る。ブラウザ (Chromium) の主スレッドでの実測は node 上の vitest だけで、所有者が 40 KB・80 KB のダミー `.sch` を dev で開く確かめは未実施。
+- **SE-72: `Box3.setFromObject(instanced)` とカメラの中心はまだ three の箱を使う**。20000 モデルのような遠い並びでは中心・カメラ位置が非常に遠くなり、float の精度で見え方が荒れうる (崩れるだけで負荷の問題ではない)。モデルの数 (XYZI チャンクの数) の上限は入れていない。ボクセル 0 個のモデルは `MAX_VOX_VOXELS` の予算に入らず、`models` 配列と `voxPlacements` の仕事がファイルの大きさに比例する (線形で、実害は小さい)。
+- **SE-73: `readExpr` は operator ごとに `c.s.slice(c.i)` で残りの文字列を切って正規表現を当てている**。V8 では slice が安いので 30 万片の join の試験 (SD-86) は速いが、エンジンによっては片の数の 2 乗になりうる。location の継続行の連結 (`parse.ts` の `feat.loc`) と feature の数には上限が無く、深さの上限で 1 feature あたりの仕事は (32 x span の数) に収まったが、feature の数に比例する仕事の係数は残る。
+- **SE-11: `VcdPreview` の値の列 (カーソル位置) は `useMemo` で全行を書式化する**。書式化 1 回の仕事は上限で一定になったが、行の数は読み込んだ変数の数まで増えうる。また `valueClass` は下位 4096 ビットだけで色を決めるので、4096 ビットより上の x/z だけが違う巨大な値は色が x にならない (表示と一致する意図的な選択)。
+- **ホストの `tsc -b` は書き込めず落ちる**。`apps/frontend-web/node_modules/.tmp` が rag-frontend-dev 所有で、tsbuildinfo を書けず TS5033 (EACCES) になる。ホストでは `tsc -p tsconfig.app.json --noEmit --incremental false` で代わりに確かめ、`tsc -b` はコンテナで流した。
+- **他セッションの headless Chrome が残っている** (pid 2139281、別の会話のスクラッチパッド `.../a0248853-.../ui/out/chrome-soDhWU`)。この段の作業のものではないので触っていない。
+
+### 次のセットアップで確かめること
+
+`async-setup.sh`・設定・スキーマはこの段で触っていないので、セットアップ側の確認は無い。dev の Vite は変更を自動で読み直す。所有者が dev の SPA で確かめる場合は次のとおり。
+
+- **SE-9・SE-70**: 調査の文書の nv-59 の手順。36 KB の EAGLE 基板と 108 KB の KiCad 回路図を自分だけが見えるフォルダに置き、EcadPreview で開いて「図形が多いため一部のみ描画しています」が出ることと、パン 1 回の描画時間を見る。巨大な EAGLE 回路図も同じ表示になる。
+- **SE-71**: 40 KB・80 KB のダミーの `.sch` (`=` の無い名前の並び) を開いて、タブが止まらないこと。
+- **SE-72**: 108 バイトの 2 モデルのダミー `.vox` と、SIZE 256 の多数のモデルの `.vox` を VoxPreview で開き、タブが止まらず、エラー表示に戻らず描画されること。
+- **SE-73**: complement を数千段入れ子にして内側に約 1 万個の範囲を置いた 200 KB 程度のダミー `.gbk` を開き、タブが止まらず、その feature だけが `operators nested more than 32 deep` の error で出て、ほかの feature が読まれること。
