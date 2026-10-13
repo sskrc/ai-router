@@ -687,3 +687,86 @@ Ollama の pull (`stream:false`) の本文は状態の 1 件なので、16 MiB �
 - **SE-60・SE-62 (デプロイ後)**: チャットの画像の説明 (Ollama)・音声や動画の文字起こし (Whisper)・RAG のインデックス (埋め込み)・rag-index-worker の OCR・キャプション・文字起こしが、従来どおり完了すること。rag-index-worker のログに `the response is larger than` が出ないこと。上限は 16 MiB と 1 MiB で、ふつうの応答より十分大きい。
 - **SE-60 (任意)**: 管理画面の状態の画面 (`/system/services`・AI の状態) が従来どおり出ること。GPU グループの判定 (`/api/ps`) と Whisper の使用中の表示が変わらないこと。
 - **SE-61 (任意)**: dev で、存在しないモデルの Ollama pull を起こし (自動 pull が走るチャットのモデル)、進捗が出て完走すること。
+
+## 段 10: 容量・共同編集・アーカイブ (2026-10-13)
+
+SE-58・SE-59・SE-63・SE-64・SE-65・SE-66 の 6 件を直した。6 件とも要確認で、blocked・partial・not_a_defect の件は無い。
+要確認の件なので、回帰の試験を先に書き、直す前のコードで欠陥が出るのを見てから直した。例外は SE-59 の WebDAV COPY の 507 の試験で、直した後に足した (同じ経路の `import_into` の試験で代えた)。
+直す前の確認で、SE-58 は下限 2^60 でも `receive_upload` が `Ok` を返し、SE-59 は 5 件 (複製・`import_file`・batch-copy・変換・高解像度化の開始) でコピーが通りジョブが作られた。
+SE-63 は更新の件数だけで abort 3 件と 142 MB の確保 1 件、SE-64 は兄弟 2000 個の更新が約 2 秒かけて `Ok` を返した。
+SE-65 は件数の多すぎるヘッダが前検査を通り、SE-66 は出力 2 本の coder の後ろに 1 GiB の辞書を置いた encoded header が通った。
+
+6 件は 3 つの話に分かれる。
+SE-58・SE-59 は、空き容量の下限 (`DiskFloor`) が通常のアップロードにしか掛かっておらず、サーバーが作るバイト (複製・変換・チャットの受け取り) が下限を割れた件である。
+SE-63・SE-64 は、共同編集の Yjs の更新 (yrs 0.24.0) の復号と統合が、更新の宣言する件数と構造のまま確保・走査し、短い更新 1 本でバックエンドごと落とせた件である。
+SE-65・SE-66 は、7z の前検査 (`sevenz_open`) が、ヘッダの宣言する件数と coder の添字で crate の確保と食い違った件である。
+
+決めること (PLAN の「着手前に決めること」) の 6 (yrs) と 7 (7z) は、推奨の案を採った。
+yrs は `[patch.crates-io]` で、registry の 0.24.0 に直しを入れた `apps/backend-rs/vendor/yrs` を使う。直しは `scripts/patches/yrs-bounded-decode.patch` にあり、素の 0.24.0 に当てると vendor と同じになることを確かめてある (取り込み直しても残る)。
+7z は、前検査を crate の確保の比に合わせる案の枠の中で、encoded header を一律の長さで抑えず、前検査の側で伸長して件数を数える案を採った (SE-65)。一律の上限は約 300 倍の比を抑えるのに 3.5 MiB 前後まで下げる必要があり、数万件の普通の 7z が開けなくなるためである。そのため `lzma-rust2` 0.20 を直接の依存に足した (`sevenz-rust2` が使うのと同じ版・同じ feature)。
+SE-64 は PLAN の案 (更新の大きさと項目数の上限) の範囲を広げた。ブロック数の上限だけでは、上限の内でも兄弟の走査が 2 乗で伸び、2000 ブロックで 2 秒かかるためで、yrs の中に歩数の予算 (`work_limit`) を足した。これも上のパッチに残した。
+
+| SE | コミット | 何を変えたか | どこ |
+| --- | --- | --- | --- |
+| SE-58 | a4911d61、53e6dc0e | `DiskFloor` を `api/upload.rs` から `common/disk_floor.rs` に移した (共通部品 8)。書き先の下のディスクを測る `DiskFloor::enter_at(dir, incoming)` を足した。チャットの音声・動画の受け取り (`receive_upload`) は `.part` を作る前に pool の `ai-chat-uploads/<uid>` のディスクを測って 507 で断り、チャンクごとに数える。データ URL の添付 (`write_attachment_bytes`。`run_code` の図と動画フレームも同じ関数) は、pool ごとに本文の大きさを見込んで測り、下限を割るなら書かずに次の pool へ進む (全部断られたら false)。`DiskFloor` を使う書き手の本番コードに `DiskFloor::enter` があることをソースで突き合わせる試験を足した。53e6dc0e は確認役の指摘の直しで、数と予約を測るディスク (`st_dev`) ごとに持つ `DiskMeter` にした (下) | `common/disk_floor.rs` (新規)、`common/mod.rs`、`api/upload.rs`、`api/shares.rs`、`ai_chat/uploads.rs`、`ai_chat/persistence.rs` |
+| SE-59 | f00f39c6、53e6dc0e、4a320cbf | サーバー側で作るバイトを `DiskFloor` に通した。`StorageFull` (型付きエラー)・`is_storage_full`・`admit_server_write` を足し、中身を複製する `ObjectStorageBackend::import_into` と `LocalFSBackend::import_file` は、ブロブを作る前にディスクを測って下限を割れば `StorageFull` で断る (同じディスク上の移動は書くバイトが無いので見ない)。これで batch-copy・WebDAV COPY・変換や高解像度化の出力の取り込みが一度に守られる。`batch_copy_files` は inos を 1000 件までにし (超えたら 413)、重複を除き、下限で断られたら残りを skipped にして打ち切り、1 件も写せなければ 507 を返す。WebDAV COPY は 507。変換 (`StartRefused::DiskFull`) と高解像度化 (`StartError::DiskFull`) は、ジョブを作る前に作業ディレクトリのディスクを測って 507。yt-dlp (チャットの承認済み操作) は、始める前と取り込む 1 ファイルごとに測る。`FS_UPLOAD_MIN_FREE_BYTES` の説明を実態に合わせた。53e6dc0e は確認役の指摘の直しで、書き込みの予約 (`ServerWrite`)・変換の実行中の監視・AI の編集前バックアップを足した。4a320cbf はフロントの分割と文言 (下) | `common/disk_floor.rs`、`storage/object_storage_backend.rs`、`storage/local_fs_backend.rs`、`api/files.rs`、`api/webdav.rs`、`api/convert.rs`、`api/ai.rs`、`workers/ffmpeg_worker.rs`、`workers/image_upscale_worker.rs`、`ai_chat/operations.rs`、`ai_chat/safety.rs`、`hooks/batchCopy.ts`、`hooks/useFileOperations.ts`、`async-setup.sh`、`docs/settings-reference.toml` |
+| SE-63 | 7e0454e4、df17599c | yrs 0.24.0 の復号が、更新の中の件数をそのまま確保に使っていた。`Read` に `remaining()` と `check_count(件数, 1 件の最小バイト数)` を足し、残りの入力に収まらない件数は `EndOfBuffer` の Err にした。`IdRange` の範囲数・`Update` のクライアント数・ブロック数・JSON と Any の内容・Any の配列と連想配列・`StateVector`・`AwarenessUpdate` の確保の前で呼ぶ。調査の文書の根 (`IdRange`) のほか、同じ文書の「別の根本原因」のクライアント数と、調べて見つけた Any の配列・連想配列 (2^44 件はどのホストでも確保が断られて abort する) も塞いだ。df17599c は確認役の指摘の直しで、`Any::decode` の入れ子の深さに `MAX_ANY_DEPTH` (128) を足した (下) | `Cargo.toml`、`Cargo.lock`、`vendor/yrs` (`src/encoding/read.rs`・`src/updates/decoder.rs`・`src/id_set.rs`・`src/update.rs`・`src/block.rs`・`src/any.rs`・`src/state_vector.rs`・`src/sync/awareness.rs`)、`api/editor_collab.rs` (試験)、`scripts/patches/yrs-bounded-decode.patch` (いずれも `apps/backend-rs` 下。パッチは `scripts/`) |
+| SE-64 | c0b6cf84、df17599c | 右起点がそれぞれ違う兄弟のブロックを並べた更新で、衝突の走査が全兄弟をたどり、2000 個 (20 KB) で約 2 秒、8000 個 (80 KB) で約 31 秒 (debug) かかった。これを tokio のワーカー上でセッションのロックを持ったまま同期実行していた。統合を `spawn_blocking` に出し、ロックは `lock_owned` で取って仕事と一緒に持たせた。同時に走るのは全セッションで 4 本まで。vendor/yrs に `work_limit` を足し、1 回の呼びで読むブロック数 (20 万) と衝突の走査の歩数 (100 万) を数え、尽きたら文書を以後の編集を断つ状態にして `DOCUMENT_TOO_COMPLEX` を返す。依存の欠けた更新は Store の pending に溜まり、更新のたびに全部が merge し直されるので、断って pending を捨てる。`schedule_idle_cleanup` はセッションのロックをテーブルを持たずに待つ。df17599c は確認役の指摘の直しで、`parent_sub` のキーの鎖と `Move` の走査にも歩数を数え、エディタが作らない形の更新を統合の前に断る `Update::holds_only_text_edits` を足した (下) | `api/editor_collab.rs`、`vendor/yrs` (`src/work_limit.rs`・`src/block.rs`・`src/update.rs`・`src/lib.rs`)、`Cargo.toml`、`scripts/patches/yrs-bounded-decode.patch` |
+| SE-65 | 02cfff6d | 7z の前検査 (`sevenz_open::read`) が、ヘッダの宣言する件数も読むようにした。plain header は FilesInfo までの件数を数える。encoded header は LZMA・LZMA2・copy の単一 coder なら、前検査の側で伸長して同じ数え方をする。ファイル・folder・sub-stream は zip と同じ 20 万件 (`MAX_ENTRIES`) まで。crate が確保する量の見込み (件ごとの費用の合計) は 128 MiB (`MAX_HEADER_MEMORY`) まで。読めない方式の encoded header は伸長後 1 MiB まで。7-Zip で作った 15 本 (plain・encoded・非 solid・BCJ・delta・PPMd・15 万件など) は前検査の前後で結果が同じで、21 万件は断られる | `common/sevenz_open.rs`、`Cargo.toml`、`Cargo.lock` |
+| SE-66 | 89fbcc6e | `check_headers` は encoded header の各 coder の unpack size を、前の coder の出力ストリームの通し番号で読み、crate (coder の番号で読む) と別の要素を見ていた。添字を crate と同じ coder の番号 (`Folder::unpack_size_at`) にし、入出力が 1 本でない coder を含む encoded header を前検査で断る。入出力が全部 1 本なら 2 つの添字は一致するので、7-Zip が書く encoded header は変わらない | `common/sevenz_open.rs` |
+
+SE-66 は SE-65 の件数の検査とは別の欠陥である (SE-65 は単一 coder の encoded header だけを伸長するので、添字の違いは出ない。多 coder の encoded header の添字は SE-66 が直した)。
+
+### 確認役の指摘
+
+確認役の指摘が 13 件あった (SE-58 が 3 件、SE-59 が 6 件 (4a320cbf と 53e6dc0e に分かれる)、SE-63 が 2 件、SE-64 が 2 件)。13 件とも実在して直した。退けた件は無いが、3 件は提案の通りでなく別の形で直した (SE-59 の `RLIMIT_FSIZE`、SE-64 の差分送信、SE-64 の 20 万の上限を上げない扱い)。
+
+- **SE-58 (再測定の数が全プロセスで 1 本)** (53e6dc0e): 実在した。プールがステージングと別のディスクにある配置では、ステージング側のアップロードが数をリセットし続ける間、チャットの受け取りは開始時の 1 回しか測られなかった。数と予約を持つ `DiskMeter` を `st_dev` ごとに持つ (`meter_for`) ようにした。試験は `each_disk_counts_its_own_writes`。
+- **SE-58 (チャンクごとの `floor.wrote` の配線の試験が無い)** (53e6dc0e): 実在した。測る値を台本にできる `LooksForTest` を足し、開始時は通り最初の再測定で下限を割る受け取りが 507 で止まり `.part` が残らないことを見る。直す前に落ちることは、本番のコードを一時的に壊す確認が分類器に断られたので確かめていない。
+- **SE-58 (`FS_UPLOAD_MIN_FREE_BYTES` の説明が測る場所の変更を反映していない)** (53e6dc0e): 実在した。`async-setup.sh`・`docs/settings-reference.toml` (`settings --toml` が一致することを確認)・`disk_floor.rs` の doc に、プールの下のディスクも別々に測ること、AI の編集前バックアップも 507 で断ること、変換は実行中も見ることを書いた。
+- **SE-59 (変換・高解像度化の下限が入口の 1 回だけ)** (53e6dc0e): 実在した。ffmpeg が data ディスクへ直接書く出力は下限を割れた。変換は実行権を取った直後と 2 秒ごとに出力先のディスクを見て、割ったら ffmpeg を止めて出力を消し、HW の再試行もせずに Failed にする。予約は待ち行列の間も持つ。高解像度化はモデルの出力が data ディスクの外にあるので、書き出す (`copy_out`) 直前に実際の大きさで通し、断られたら小さいタイル・CPU の再試行をせずに終える。提案の `RLIMIT_FSIZE` を絞る案でなく出力の監視を採った (複数ジョブが同じディスクを使うため)。監視は予約を引かない純粋な下限で、割った後の取りこぼしは最大 2 秒分の書き込みである。
+- **SE-59 (`admit_server_write` が予約せず、N 本同時なら全部通る)** (53e6dc0e): 実在した。`admit_server_write` は `ServerWrite` (RAII) を返し、先に予約してから測る。`DiskFloor::ensure` は予約を空きから引く (アップロードの再測定も)。ほぼ同時の 2 本が両方断られることはありうるが、保守側である。
+- **SE-59 (batch-copy の上限 1000 件超でフロントが分割せず、413・507 も汎用の失敗)** (4a320cbf): 実在した。`batchCopy.ts` の `chunkInos` で 1000 件ずつの要求に分け、途中で失敗してもそこまでにコピーできた分を返す。507 は `hooks.copyNoSpace`、413 は `hooks.copyTooMany` の文言にした (ja・en)。1000 がバックエンドの `MAX_BATCH_COPY_INOS` と同じ値であることを、`files.rs` を読む試験で突き合わせる。vitest (batchCopy 5 件と locales 4 件)・tsc・eslint が通った。
+- **SE-59 (AI チャットの編集前バックアップが下限を通らない)** (53e6dc0e): 実在した。`write_backup_file` が `io::copy` の前に元の大きさで通す。書き手の一覧の試験に `ai_chat/safety.rs` を足した。
+- **SE-59 (三連引用符の紛れ込みと SD-19 のコメントの位置)** (53e6dc0e): 実在した。直した。
+- **SE-59 (`convert_media`・高解像度化の 507 の腕と yt-dlp の検査が試験されていない)** (53e6dc0e): 実在した。ハンドラを実ファイルと `FloorForTest` で呼ぶ試験を 1 本ずつと、yt-dlp の検査を `admit_ytdlp_start`・`admit_ytdlp_take_in` に切り出した試験を足した。
+- **SE-63 (`Any::decode` の入れ子の深さに上限が無い)** (df17599c): 実在した。`Any::decode` は配列と連想配列の中で自分を呼び、1 段 2 バイト (`[117, 1]`) で入れ子が深くなるので、数十 KB の更新が数万段になるとスタックを使い切り (SIGSEGV)、バックエンド (Web・WebDAV・FUSE) ごと落ちた。件数での確保を塞いだ根とは別の根で、調査・方針に記録が無かったため、この指摘で見つかった別の根として prs に書く。`MAX_ANY_DEPTH` (128、`serde_json` と同じ) を超えたら `UnexpectedValue` にした。試験は、128 層は読め 129 層と 2000 層は断ること、10 万段の更新を子プロセスで試すこと (`any_array_deep`・`any_map_deep`)。パッチは素の 0.24.0 に当てて vendor と一致することを確かめて作り直した。
+- **SE-63 (上流への報告文の「5 バイトの v1 更新」は 8 バイトの誤り)** (df17599c): 指摘どおり 8 バイト (1+1+1+5) だった。誤った文言はリポジトリのどのファイルにも無い (実装役の説明のみ)。試験のコメントに 8 バイトと書いて残した。上流への報告文は「8 バイトの v1 更新 `[0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff, 0x0f]`」にする。
+- **SE-64 (`work_limit` が衝突の走査 1 か所しか数えない)** (df17599c): 実在した。`parent_sub` 付き・origin 無し・クライアント ID が全部違う項目の並びで、キーの鎖を毎回先頭まで左へたどり (約 n^2 歩、2 万個・約 300 KB で 4×10^8 歩)、`Move` の範囲走査も数えず、統合のスロット (全セッション共通の 4 本) を握った。二重に塞いだ。`Item::integrate` の 2 つの左たどりと `Move` の `integrate_block`・`find_move_loop`・`delete` の 1 歩ごとに `take_scan_step` を呼ぶ。さらに `Update::holds_only_text_edits` で、テキストの本文・削除済みの区間・書式・埋め込み以外、`parent_sub` 付き、`text` 以外の根の更新を、統合の前に `DOCUMENT_NOT_TEXT` で断って文書を閉じる (`merge_client_state` も同じ経路)。本物の編集 (挿入・削除・埋め込み・書式の全状態) は断られない。
+- **SE-64 (`MAX_UPDATE_BLOCKS` (20 万) の根拠が測られていない)** (df17599c): 測った。置換 1 件が 3 ブロック、1 ブロックが復号後に約 0.45 KB で、20 万は 1 セッションの約 6.6 万か所の別々の編集にあたり、限度のときのメモリは 1 回約 90 MB を同時 4 本である。上げるとメモリが増えるので上限は変えず、定数のコメントに根拠を書いた。限度を超えた保存は `FileExplorer` の `handleSave` が通常の PUT に落とすので、保存できなくなりはしない。提案の差分送信・既知のブロックを数えない作りにはしなかった (保存の全状態が差分と変わらず、既知のブロックを数えない形は復号時に `Skip` へ置き換える大きな作り直しになるため)。
+
+### テスト
+
+- 段の終わりの検査 (仕上げ役): コンテナ (rag-system-dev) で、`cargo check --bins --locked` と `cargo clippy --all-targets --no-deps --locked -- -D warnings` が通った (警告 0)。
+- 同じ検査で `scripts/check-settings-registry.sh` が NG になった。原因はこの段で、SE-63 の試験が `editor_collab.rs` に足した定数 `COPY` (値 `RAG_SE63_COPY`) が、`rag_index_worker/child.rs` の同名の定数 `COPY` (値 `RAG_SR38_UNDUMPABLE_COPY`) と値が食い違い、検査が「同名で値が食い違う定数」として両方を解決せず、env 名を静的に決められない呼び出し (c) が 2 件になったことだった。段 9 の終わり (7a002da3) では (c) は OK である。定数を `SE63_COPY` に改名して名前を一意にし、許可表に `RAG_SE63_COPY` を足した (79467f38)。直した後は (a)(b)(c)(e)(f) とも OK で、`an_update_claiming_more_than_it_holds_is_refused_not_allocated` も通り、clippy も警告なしで通った。
+- `bash -n async-setup.sh`・`scripts/check-proxy-routes.sh` は通った。`scripts/check-doc-links.py` は 233 ファイルで壊れたリンク 0 件だった。
+- フロント: `tsc` (`tsconfig.app.json`・`tsconfig.node.json`、`--noEmit`) は 0 件、`eslint .` は error 0 件 (warning 194 件は `no-explicit-any` などの既存のもの)。`tsc -b` そのものは `node_modules/.tmp` が別の所有者で書けず、型検査と別に `tsBuildInfoFile` を逃がして流した。
+- 全件のテスト (`cargo test --lib` の全部・vitest の全部) は省略した (所有者の指示。GitHub の CI が使えなくなったので、全件は省いてよいと言われている)。各実装役は絞り込んだ試験を流している。SE-58 は 117 件、SE-59 は `api::`・`storage::`・`workers::`・`ai_chat::`・`common::` の 1264 件のうち 1263 件、SE-63 は `editor_collab` 35 件、SE-64 は `editor_collab` 40 件と `collab` 50 件、SE-65 は `sevenz_open` 17 件と 7z 関連 32 件、SE-66 は `sevenz_open` 20 件と `archive` 15 件が通った。df17599c は `editor_collab` 45 件を含む 773 件が通った。
+- 実機の確認は流していない。dev の rag-backend は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイまで入らない。
+
+### 気づいた別の問題
+
+- **`common::hwaccel::tests::the_probe_reaches_the_gpu_a_converter_without_one_does_not`** (SE-59 の実装役が絞り込みの中で失敗を報告): 単独で流すと通る (仕上げ役が確認)。GPU の到達を見る試験で、並行の試験や dev の GPU の状態に左右されるとみられる。この段の変更とは関係が見えないが、直す前のコードで落ちるかは確かめていない。
+- **SE-58・SE-59 の下限は「最後の余白」を守るだけ**: チャットの送信と変換・高解像度化の出力には、利用者ごとの件数・総量・同時数の上限が今も無い。下限までは 1 人で埋められる (通常のアップロードも同じ)。変換・高解像度化の出力は、保存しない場合も 24 時間作業ディレクトリに残る。
+- **yt-dlp のダウンロードの先 (converter の `Workspace`) と Google Drive バックエンドの `import_file` には下限を掛けていない**: 前者は /tmp 側かデータディスクかが配備で決まる。後者はローカルのディスクに書かない。
+- **`file_staged_upload` の `move_file` は、rename が失敗すると copy に落ち、そこは `DiskFloor` を通らない**: 仮置きと会話の添付は同じ pool の中なので、通常は rename が通る。
+- **`write_attachment_bytes` が全 pool で下限に断られると false を返すが、`record_attachments` の呼び元は行を残したまま警告するだけ**: 下限の下では、何も指さない行ができうる。
+- **yrs 0.24.0 の `Read::read_string` は `from_utf8_unchecked` を使う** (SE-63): 不正な UTF-8 が入った更新は検査なしで `&str` になり、未定義動作の入口になりうる。ブロックの文字列・キー・JSON・親の名前がすべてこの経路で、今回は直していない。上流への報告に足す価値がある。
+- **yrs の `Range<u32>::decode` は `clock + len` を検査なしで足す** (SE-63): debug では panic、release では wrap して start > end の範囲になる。削除集合の範囲を使う側が壊れないかは未確認。
+- **`vendor/yrs` は registry の yrs 0.24.0 の写しなので、`cargo audit` (`scripts/audit-deps.sh`) は yrs を path 依存として見る** (SE-63): yrs に勧告が出ても registry の版の更新では直らない。vendor を取り込み直し、パッチを当て直す必要がある。0.27.3 も `IdRanges::decode` が同じ形なので、版を上げるときはパッチの当て直しを確かめる。
+- **work_limit は走査の歩数だけを数える** (SE-64): `conflicting_items.clear()` が `HashSet` の容量分の時間を使う点や、ブロックの分割 (`splice`) の作業量は数えていない。ブロック数 20 万・歩数 100 万・同時 4 本は見積もりで決め、release での所要時間は測っていない。歩数を使い切るとその文書は閉じたセッションとして残り、書き込み権のある利用者 1 人が、自分が開けるファイルの共同編集を落とせる (SC-8 と同じ性質)。
+- **yrs の復号は、宣言したブロック数をバイト数で抑えるだけ** (SE-64): `work_limit` の外で `Update` を復号する所はこのリポジトリには無いことを grep で確かめたが、将来足す所は `work_limit` の `with` を通す必要がある。
+- **7z の前検査と crate の読みの間にファイルを差し替えられると、前検査をすり抜ける** (SE-65): SD-2 から続く作りの限界である。encoded header は前検査で 1 回、crate がもう 1 回伸長するので、32 MiB のヘッダの伸長が 2 回走る (`heavy_read` の枠の中)。20 万件を越える 7z は一覧にも取り出しにも使えなくなった (zip と同じ上限)。上限を上げるときは `MAX_ENTRIES` と `MAX_HEADER_MEMORY` の両方を見る。
+- **`check_block` (取り出しの前の block 検査) は件数の検査の対象外** (SE-65): 1 folder の展開量そのもの (取り出しで確保する量) は SD-2 の範囲のまま。
+- **ホストのルートのディスクが一時 100% になった** (SE-66 の実装役の報告): 内訳は他セッションのスクラッチパッド計 32G と `apps/backend-rs/target/debug/incremental` の 32G (古い `fs-*` が 162 個)。6 時間より古い incremental だけコンテナ内で消して 26G 空けた。cargo を回し続けると再発する。仕上げ役の時点でも `/` は 98% (空き 19G) だった。
+
+### 次のセットアップで確かめること
+
+`async-setup.sh` は SE-59 で `FS_UPLOAD_MIN_FREE_BYTES` の説明の文言だけを変えた (値は同じ。流していない)。dev の rag-backend は再起動もデプロイもしていないので、この段の直しは dev の次のデプロイで入る。
+
+- **SE-58・SE-59 (セットアップ)**: 設定表の `FS_UPLOAD_MIN_FREE_BYTES` の説明が変わっただけで、`docs/settings-reference.toml` と `backend.env` の雛形が食い違わないこと (`./async-setup.sh settings --toml` が `docs/settings-reference.toml` と一致することは実装役が確認済み)。
+- **SE-58 (配備の確認、所有者が読む)**: 稼働中の `storage_pools` の先頭の path・`metadata.db` のあるディレクトリ・`FS_UPLOAD_TEMP_DIR` (無ければ `$RAG_DATA_DIR/tmp/uploads`) が同じファイルシステムか (`stat -f -c '%i %T'`)。`FS_UPLOAD_MIN_FREE_BYTES` が 0 でないか。デプロイ後に、チャットで音声・動画を上げて受け取りが従来どおり通ること。
+- **SE-59 (デプロイ後)**: `FS_UPLOAD_MIN_FREE_BYTES` を空きより大きな値にして backend を再起動した状態 (所有者が試すとき) で、`/api/fs/files/batch-copy`・WebDAV COPY・変換 (`/api/fs/convert`) が 507 になること。ふつうの値に戻して、フォルダの一括コピーが 1000 件を超える選択でも通ること。
+- **SE-63 (ビルド)**: `async-setup.sh` の `cargo build --release --bins --locked` が、更新した `Cargo.lock` と `vendor/yrs` (yrs が registry でなく path 依存) で通ること。ソースの転送の tar が `vendor` ディレクトリを落としていないこと (除外の表に `vendor` は無いことは確認済み)。
+- **SE-63・SE-64 (デプロイ後)**: 共同編集が今までどおり動くこと (2 つのブラウザで編集・貼り付け・全置換・保存・同期)。`DOCUMENT_TOO_COMPLEX` や「依存する内容が無い」エラーが出ないこと。ブラウザのコンソールで、`session_id` が変わったときの `adoptServerDocument` の流れが保たれ、pending を断るようにしたことで 400 になる経路が増えていないこと。範囲の件数だけが大きい短い更新 (base64 で `AAEAB/////w`) を WebSocket の `doc_update` で送って `Invalid doc update` が返り、`journalctl -u rag-backend` に `memory allocation of` が出ないこと。journal に `spawn_blocking` での統合の panic (`Failed to apply doc update`) が出ていないこと。直す前のバイナリを稼働している機械があれば、`journalctl -u rag-backend | grep 'memory allocation of'` で過去に起きたかを読める。
+- **SE-65・SE-66 (デプロイ後)**: dev の次のビルドが `Cargo.lock` の `lzma-rust2` の 1 行増えただけで通ること。dev で 7z の一覧と 1 件の取り出しを、encoded header の通常の 7z と plain header の 7z で 1 回ずつ試し、これまでと同じに開くこと。出力 2 本の coder の後ろに 1 GiB 辞書の LZMA coder を置いた作り物の 7z を一覧すると、前検査のエラー (`more than one input or output stream`) で返り、backend の RSS が増えないこと。
