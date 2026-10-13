@@ -71,6 +71,11 @@ unrar = "0.5.4"
 # vulnerable call was never reachable, but the maintained fork is where fixes
 # land now (remaining.md 17).
 sevenz-rust2 = { version = "0.22", default-features = false }
+# The decoder sevenz-rust2 unpacks a 7z header with, at the version it is
+# locked to: common/sevenz_open.rs unpacks the encoded header itself, to read
+# the counts it declares before the crate allocates by them (SE-65). The
+# features are the ones sevenz-rust2 asks for, so it is the same build.
+lzma-rust2 = { version = "0.20", default-features = false, features = ["std", "optimization"] }
 icns = "0.4.0"
 bzip2 = "0.6"
 cab = "0.5"

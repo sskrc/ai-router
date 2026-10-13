@@ -971,6 +971,7 @@ dependencies = [
  "jsonwebtoken",
  "ldap3",
  "libc",
+ "lzma-rust2 0.20.1",
  "mime_guess",
  "openidconnect",
  "parking_lot",
