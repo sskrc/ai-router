@@ -2,10 +2,10 @@
 
 **段 1〜9 は実装済み。** この文書は残すもの ——
 実測値・**採らないと決めた案とその理由**・計画時の記述で**実測と食い違っていたもの** —— を
-置いておくためにある。未解決課題は [remaining.md](../../research/open/remaining.md) 側にあり、この文書はそのうち
-[10](../../research/open/remaining.md#---10-140-桁超の行が-1345-行-インラインスタイル由来) /
-[33](../../research/open/remaining.md#---33-ビューアの長い行-140-桁超-474-行) と
-「[フロントエンド設計](../../research/open/remaining.md#フロントエンド設計)」節の**決着済みの判断を動かさずに**、
+置いておくためにある。未解決課題は [frontend-structure-leftovers-2026-10-13.md](../../research/open/frontend-structure-leftovers-2026-10-13.md) 側にあり、この文書はそのうち
+[10](../../research/open/frontend-structure-leftovers-2026-10-13.md#---10-140-桁超の行が-1345-行-インラインスタイル由来) /
+[33](../../research/open/frontend-structure-leftovers-2026-10-13.md#---33-ビューアの長い行-140-桁超-474-行) と
+「[フロントエンド設計](../../research/done/frontend-design-decisions-2026-10-13.md)」節の**決着済みの判断を動かさずに**、
 その内側でできることを段に分けたものだった。
 
 段の番号はこの文書内で閉じている。remaining.md の番号 (`10` / `33` / `W-n`) とは別の名前空間なので、

@@ -150,7 +150,7 @@ def _decode_image_payload(image_b64: str) -> bytes:
         raise HTTPException(status_code=400, detail=f"Invalid image_b64: {exc}") from exc
 
 
-# --- Binary upload path (remaining.md W-20) --------------------------------
+# --- Binary upload path --------------------------------
 #
 # Images used to arrive only as base64 inside JSON: 33% more bytes on the
 # wire, and FastAPI/pydantic parsed the whole body before anything ran, so the

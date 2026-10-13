@@ -227,7 +227,7 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
 
 
 class PhotoAnalyzeMultipartTests(PhotoAnalyzeApiTests):
-    """The same endpoint reached as multipart/form-data (remaining.md W-20).
+    """The same endpoint reached as multipart/form-data.
 
     Inherits the JSON suite so both shapes are held to one set of
     expectations; the JSON-only cases below are skipped rather than

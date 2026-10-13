@@ -8,7 +8,7 @@ edition = "2021"
 # newer than this (PA-314).
 rust-version = "1.93"
 
-# CI runs clippy with -D warnings (remaining.md W-21); these two are off on
+# CI runs clippy with -D warnings; these two are off on
 # purpose rather than silenced one by one.
 [lints.clippy]
 # 41 functions: 7 are fuser `Filesystem` methods whose signatures the trait
@@ -39,7 +39,7 @@ hmac = "0.12"
 subtle = "2"
 rusqlite = { version = "0.31.0", features = ["bundled", "limits"] }
 # Non-poisoning locks: a panic while holding a std Mutex poisons it and every
-# later lock().unwrap() panics too (remaining.md 24).
+# later lock().unwrap() panics too.
 parking_lot = "0.12"
 encoding_rs = "0.8"
 regex = "1"
@@ -59,7 +59,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # call), and an encrypted entry is refused the same way without it. It was
 # the only thing on RustCrypto's next generation (sha1 0.11 / hmac 0.13 /
 # digest 0.11 / pbkdf2 0.13 / aes 0.9), which the rest of the tree does not
-# use, so each of those was compiled twice (remaining.md W-23).
+# use, so each of those was compiled twice.
 zip = { version = "8.0.0", default-features = false, features = ["bzip2", "deflate64", "deflate", "lzma", "ppmd", "time", "zstd", "xz"] }
 tar = "0.4"
 flate2 = "1.0"
@@ -69,7 +69,7 @@ unrar = "0.5.4"
 # sevenz-rust 0.6 is unmaintained and carries RUSTSEC-2026-0245 (path traversal
 # in its extract-to-disk helper). We only ever read entries into memory, so the
 # vulnerable call was never reachable, but the maintained fork is where fixes
-# land now (remaining.md 17).
+# land now.
 sevenz-rust2 = { version = "0.22", default-features = false }
 # The decoder sevenz-rust2 unpacks a 7z header with, at the version it is
 # locked to: common/sevenz_open.rs unpacks the encoded header itself, to read

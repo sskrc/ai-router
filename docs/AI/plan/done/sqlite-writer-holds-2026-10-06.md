@@ -1,6 +1,6 @@
 # SQLite の書き込み接続を長く握る書き込みの直し方 (2026-10-06)
 
-調査: [remaining.md](../../research/open/remaining.md) の 4。
+調査: [sqlite-writer-hold-leftovers-2026-10-13.md](../../research/open/sqlite-writer-hold-leftovers-2026-10-13.md) の 4。
 チェックポイントを書き込みの外へ出した変更 ([sqlite-writer-checkpoint-2026-10-06.md](../../prs/sqlite-writer-checkpoint-2026-10-06.md)) の後に残った、長い書き込みを 1 つずつ直す。どれも `GET /system/stats` の `database.writer_hold.longest_in_total` (取った行ごとの最大) で効果を確かめる。
 
 ## 決めたこと
