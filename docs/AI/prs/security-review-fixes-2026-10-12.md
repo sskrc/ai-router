@@ -1,7 +1,7 @@
 # セキュリティの精査の修正 (2026-10-12〜)
 
-[security-review-2026-10-12.md](../research/open/security-review-2026-10-12.md) の SE-n を直した記録。
-方針と進捗は [security-review-fixes-2026-10-12.md](../plan/open/security-review-fixes-2026-10-12.md)。
+[security-review-2026-10-12.md](../research/done/security-review-2026-10-12.md) の SE-n を直した記録。
+方針と進捗は [security-review-fixes-2026-10-12.md](../plan/done/security-review-fixes-2026-10-12.md)。
 段ごとに節を足す。
 
 ## 段 1: 認証とセッション (2026-10-12)
@@ -938,3 +938,33 @@ Rust のバックエンドと `async-setup.sh` は触っていない。変更は
 - **SE-71**: 40 KB・80 KB のダミーの `.sch` (`=` の無い名前の並び) を開いて、タブが止まらないこと。
 - **SE-72**: 108 バイトの 2 モデルのダミー `.vox` と、SIZE 256 の多数のモデルの `.vox` を VoxPreview で開き、タブが止まらず、エラー表示に戻らず描画されること。
 - **SE-73**: complement を数千段入れ子にして内側に約 1 万個の範囲を置いた 200 KB 程度のダミー `.gbk` を開き、タブが止まらず、その feature だけが `operators nested more than 32 deep` の error で出て、ほかの feature が読まれること。
+
+## 締め (2026-10-13)
+
+80 件のうち 79 件を直し、方針の進捗表は全段 ✅ (79/79) になった。SE-23 は、管理者の共有が管理者の権限で動くのは仕様だという所有者の判断 (2026-10-12) で、行わない。
+方針 ([security-review-fixes-2026-10-12.md](../plan/done/security-review-fixes-2026-10-12.md)) と調査 ([security-review-2026-10-12.md](../research/done/security-review-2026-10-12.md)) を done に移した。調査の文書に残る節は、行わない SE-23 だけである。
+記録と実際のコミットの突き合わせでは、SE-1〜SE-80 (SE-23 を除く) のすべてが、15fb0d8b の後のコミットのメッセージに出てくることを確かめた。
+
+直さなかった範囲と、段ごとの「気づいた別の問題」のうち残るものは、remaining.md に新しい番号で移した。
+
+| 番号 | 内容 |
+| --- | --- |
+| 40・41 | SE-15・SE-38 の残り (段 6 の時点で足した) |
+| 42 | 見ていない範囲 (網羅の点検役 c6 が挙げた 5 つ・開き直した 1 単位・結論を出さずに閉じた 2 つ・精査の限界) |
+| 43 | 公開共有のハードリンクの名前が、共有の外の名前を出しうる (SE-2 の残り) |
+| 44 | AI サービス以外の応答の上限なしの読みと、redirect の方針 (SE-60 の残り) |
+| 45 | root を通す所と、同じ uid で同居するサービスの残り (SE-29 の残り) |
+| 46 | サーバー側の小さな欠陥 (キャッシュ・容量・共同編集・AI チャット・写真・試験の揺れ) |
+| 47 | クライアント側の小さな欠陥 (モバイル・3D・Netron・Mermaid・ビューアの負荷) |
+
+SE-23 は remaining.md の「仕様として確定した制限」に書いた。実機で確かめていない項目は、同じ文書の「実機確認が残っている修正」から、各段の「次のセットアップで確かめること」を指した。
+調査の文書の件数表は、直した後の状態に書き直した (low と medium の行が 0 件のまま説明の文だけ残っていた)。方針の「79 件のうち 69 件は要確認」は、SE-23 を含む数だったので 68 に直した。
+
+### 全体の検査
+
+GitHub の CI は使えず、全件のテストは所有者の指示で省いた。流したのは軽い検査だけで、結果は次のとおり。
+
+- Rust (コンテナ rag-system-dev): `cargo check --bins` 終了 0・`cargo clippy --all-targets --no-deps -- -D warnings` 終了 0 (警告 0)。この締めでは Rust のソースを触っていないので、clippy は段の途中のビルドの結果が使われ、0.21 秒で終わった。
+- フロント: eslint はエラー 0 (警告 194、既存の `no-explicit-any` など)。`tsc -b` はコンテナで終了 0 (ホストは `node_modules/.tmp` が rag-frontend-dev 所有で書き込めない)。
+- 構築: `bash -n` (async-setup.sh と scripts/*.sh) は全部通り、`check-settings-registry.sh` と `check-proxy-routes.sh` は終了 0、`check-doc-links.py` は 233 ファイルで切れたリンク 0。
+- 流していない: `cargo test`・vitest・pytest の全件、dev での実機の確かめ (バックエンドの再起動・デプロイ・`async-setup.sh` の実行はしていない)。
