@@ -2,7 +2,7 @@
 
 巨大コンポーネントの残りと、140 桁超の行。
 
-**2026-10-14: 10・33 を閉じ、28 を [frontend-structure-leftovers-remaining-2026-10-14.md](../open/frontend-structure-leftovers-remaining-2026-10-14.md) に分けた。** 10・33 の長い行の原因だったインラインスタイルは、[inline-style-to-css-modules-2026-10-13.md](../../plan/done/inline-style-to-css-modules-2026-10-13.md) で CSS Modules へ移して無くなった。28 で済んだ切り出し (`AIChat.tsx` の描画部分、`PhotoExplorer.tsx` の重複削除 `useDuplicateDelete.ts`・ギャラリー拡大・絞り込み) の経緯も、分けた先の 28 の本文にある。
+**2026-10-14: 10・33 を閉じ、28 を [frontend-structure-leftovers-remaining-2026-10-14.md](frontend-structure-leftovers-remaining-2026-10-14.md) に分けた。** 10・33 の長い行の原因だったインラインスタイルは、[inline-style-to-css-modules-2026-10-13.md](../../plan/done/inline-style-to-css-modules-2026-10-13.md) で CSS Modules へ移して無くなった。28 で済んだ切り出し (`AIChat.tsx` の描画部分、`PhotoExplorer.tsx` の重複削除 `useDuplicateDelete.ts`・ギャラリー拡大・絞り込み) の経緯も、分けた先の 28 の本文にある。
 
 2026-10-13 に、常設の残課題表 remaining.md を廃止してこの文書に移した (本文は移しただけで、書き換えていない)。remaining.md の項目番号は、それまでのコードのコメントと過去の文書が指していた番号で、[docs/AI/README.md](../../README.md) の「remaining.md の廃止」に対応を書いた。
 
