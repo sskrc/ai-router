@@ -739,7 +739,6 @@ async def post_unload(x_internal_token: Optional[str] = Header(None)):
 
 
 @app.get("/api/ai/status")
-@app.get("/api/ai/device-status")
 async def get_device_status(
     ensure_loaded: bool = False,
     x_internal_token: Optional[str] = Header(None),

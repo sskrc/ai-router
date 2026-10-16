@@ -102,7 +102,7 @@ class DeviceStatusApiTests(unittest.TestCase):
             patch.object(main, "face_runtime", fake_face_runtime),
         ):
             # Plain status polls must not force models into memory.
-            response = client.get("/api/ai/device-status", headers={"X-Internal-Token": "test-token"})
+            response = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"})
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertEqual(payload["status"], "ok")

@@ -156,7 +156,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 | --- | --- |
 | `POST /api/ai/ocr` | Yomitoku による日本語対応のドキュメント OCR。段落・表・図のレイアウト座標 (0〜1 正規化) 付き |
 | `POST /api/ai/photo/analyze` | CLIP 画像埋め込み + 顔検出/埋め込み + 64bit 知覚ハッシュ (それぞれ個別に有効化可能)。`image_b64` で 1 枚、`images: [{image_b64, frame_ms?}]` で複数枚 (CLIP は 1 回の forward にまとめる)。バッチ応答は `{"results": [...]}` で入力順、失敗した要素だけ `error` を持つ |
-| `GET /api/ai/status` / `device-status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
+| `GET /api/ai/status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
 
 - 顔検出/埋め込み: InsightFace (`buffalo_l`) を ONNX Runtime で実行します。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバックし、InsightFace が使えない場合は OpenCV Haar カスケードにフォールバックします。
 - 画像埋め込み: transformers の `AutoModel` で、既定は `google/siglip2-base-patch16-256` (768 次元) です。画像埋め込みには CLIP がよく使われますが、英語専用の CLIP では、同じ画像に対する日英プロンプトの上位ラベル一致率が 26% (実写真 80 枚、2026-09-20 実測) しかなく、日本語の意味検索が成立しません。SigLIP 2 は 57.5% で、日本語のクエリをそのまま埋め込めます。CUDA では fp16 で動かし、エラー時は fp32 にフォールバックします。バッチ入力は 1 回の `get_image_features` にまとめます (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)。
