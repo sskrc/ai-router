@@ -11,15 +11,15 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 ファイルイベント → SQLite キュー → (ステージのバッチ: キャプション / OCR / 文字起こし) → 内容抽出 → チャンク化 → BGE-M3 埋め込み → Qdrant 登録
 ```
 
-キューはモデル単位に分かれ、各モデルは独立したプロセス (常駐 Web API サービス) で動きます。
+キューはタスクの種類ごとに 1 つで、名前は種類から決まります (`workers/task_kind.rs`)。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (常駐 Web API サービス) で動きます。
 
 | キュー | サービス | 既定ポート | 内容 |
 | --- | --- | --- | --- |
-| `tasks:ollama` | エンドポイント表で「RAG index (キャプション) に使う」を付けた LLM 行 (ollama / openai。キュー名は歴史的に ollama のまま) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
-| `tasks:yomitoku` | rag-yomitoku | 8601 | OCR |
+| `tasks:caption` | エンドポイント表で「RAG index (キャプション) に使う」を付けた LLM 行 (ollama / openai) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
+| `tasks:ocr` | rag-yomitoku | 8601 | OCR |
 | `tasks:face` | rag-face | 8602 | 顔検出 (InsightFace) |
 | `tasks:clip` | rag-clip | 8603 | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
-| `tasks:whisper` | rag-whisper | 8604 | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
+| `tasks:transcription` | rag-whisper | 8604 | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
 | `tasks:rag_index` | — (rag_index_worker) | — | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (グループのスロットは取らない。埋め込みは常駐の llama-server) |
 | `tasks:rag_delete` / `tasks:rag_repath` | — (rag_index_worker) | — | インデックスからの削除と、改名・移動での名前とパスの書き換え (モデルを使わず、インデックス作成のタスクより先に処理する) |
 | `tasks:photo_index` | — (バックエンド内) | — | 写真解析のコーディネータ/仕上げ (GPU 不使用) |
