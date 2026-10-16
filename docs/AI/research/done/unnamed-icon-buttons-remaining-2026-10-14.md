@@ -45,4 +45,4 @@ UtaFormatix のダイアログの節の切り替え (`UtaformatixModal.tsx` の 
 - 1 とダイアログ全体: 共有のフック `useModalLayer` で、モーダルのダイアログが開いている間は後ろを `inert` にし、焦点を出し入れする。役割と名前の無かったダイアログには付けた。
 - 2: 節の切り替えは `role="switch"` の button、出力形式のカードは `aria-pressed` の button にした。
 
-扱わなかったもの (残りのクリックだけで動く要素 61 個と、スマホ幅の引き出し) は [keyboard-unreachable-controls-2026-10-14.md](../open/keyboard-unreachable-controls-2026-10-14.md) に分けた。
+扱わなかったもの (残りのクリックだけで動く要素 61 個と、スマホ幅の引き出し) は [keyboard-unreachable-controls-2026-10-14.md](keyboard-unreachable-controls-2026-10-14.md) に分けた。

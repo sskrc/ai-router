@@ -16,7 +16,7 @@
 | サーバー | **何も持たない** (`ChatSessionState` はターンが終われば落ちる) | ターン |
 | `safety.rs` のプロセス内 HashMap | 承認待ち operation (TTL 6h・最大 1000) | プロセス |
 
-- 保存の入口は [`utils/chatHistoryStorage.ts`](../../../../apps/frontend-web/src/utils/chatHistoryStorage.ts#L11)。
+- 保存の入口は `utils/chatHistoryStorage.ts` (旧い保存を消す処理として残ったのち、2026-10-17 に消した)。
   キーは `HISTORY_KEY = 'default'` の 1 つだけで、ここが「1 セッションしかない」の正体。
   元は cookie 分割で、ヘッダが 8KB を超えて Collabora が固まったので IndexedDB に移した経緯がファイル先頭にある。
 - 何を残すかを決めているのは `AIChat/chatHistoryPersistence.ts` (398 行。bf42d9f2 でブラウザ保存をやめたときに消えた)。
