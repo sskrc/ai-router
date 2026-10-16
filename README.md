@@ -78,7 +78,7 @@ viewer/             KiCad ビューアの参考実装 (フロントエンドの 
 logo/               ロゴとモバイルアプリのアイコンの原画
 docs/               ドキュメント
 async-setup.sh      一括セットアップスクリプト (LXD コンテナに全スタックを構築)
-git-update.sh       変更を確かめてからコミットし origin/main へ push する補助スクリプト
+git-update.sh       指定したパスの変更を確かめてからコミットし origin/main へ push する補助スクリプト
 ```
 
 ## セットアップ
