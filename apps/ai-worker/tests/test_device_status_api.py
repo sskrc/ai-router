@@ -133,6 +133,50 @@ class DeviceStatusApiTests(unittest.TestCase):
             # embedding model, so its dimension can be reported.
             self.assertEqual(fake_face_runtime.embedding_loads, 1)
 
+    def test_a_single_family_process_reports_and_loads_only_its_own_models(self):
+        # AR-104: the benchmark's ensure_loaded made the OCR process load
+        # InsightFace and the face process YomiToku.
+        fake_runtime = FakeRuntime()
+        fake_face_runtime = FakeFaceRuntime()
+        client = TestClient(main.app)
+
+        with (
+            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
+            patch.object(main, "AI_WORKER_MODE", "yomitoku"),
+            patch.object(main, "refresh_worker_runtime", return_value=None),
+            patch.object(main, "runtime", fake_runtime),
+            patch.object(main, "face_runtime", fake_face_runtime),
+        ):
+            response = client.get(
+                "/api/ai/status?ensure_loaded=true",
+                headers={"X-Internal-Token": "test-token"},
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["ocr"]["provider"], "yomitoku")
+            self.assertNotIn("face", payload)
+            self.assertNotIn("image_embedding", payload)
+            self.assertEqual(fake_runtime.calls, [True])
+            self.assertEqual(fake_face_runtime.calls, [])
+            self.assertEqual(fake_face_runtime.embedding_loads, 0)
+
+        with (
+            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
+            patch.object(main, "AI_WORKER_MODE", "face"),
+            patch.object(main, "refresh_worker_runtime", return_value=None),
+            patch.object(main, "runtime", fake_runtime),
+            patch.object(main, "face_runtime", fake_face_runtime),
+        ):
+            payload = client.get(
+                "/api/ai/status?ensure_loaded=true",
+                headers={"X-Internal-Token": "test-token"},
+            ).json()
+            self.assertNotIn("ocr", payload)
+            self.assertEqual(payload["face"]["provider"], "insightface")
+            self.assertEqual(fake_runtime.calls, [True])
+            self.assertEqual(fake_face_runtime.calls, [True])
+            self.assertEqual(fake_face_runtime.embedding_loads, 0)
+
 
 class UnloadEndpointTests(unittest.TestCase):
     def test_unload_endpoint_unloads_all_models(self):

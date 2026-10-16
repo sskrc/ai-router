@@ -213,22 +213,26 @@ def refresh_worker_runtime() -> None:
 
 
 def collect_device_status(ensure_loaded: bool = False) -> dict:
+    """The status of this process's own model family only. Asked to load
+    (`ensure_loaded`, the start-up benchmark), it loads only that family:
+    the OCR process used to load InsightFace and the face process YomiToku,
+    holding the VRAM until the idle unload (AR-104)."""
     refresh_worker_runtime()
-    ocr_status = runtime.ocr_status(ensure_loaded=ensure_loaded)
-    face_status = face_runtime.face_status(ensure_loaded=ensure_loaded)
-    if ensure_loaded and mode_allows("clip"):
-        # dimension / text_encoder below can only be read off a loaded model,
-        # and the warmup probe is exactly the caller that wants them.
-        face_runtime._load_embedding_model()
-    return {
-        "status": "ok",
-        "ocr": ocr_status,
-        "face": face_status,
+    status: dict = {"status": "ok"}
+    if mode_allows("yomitoku"):
+        status["ocr"] = runtime.ocr_status(ensure_loaded=ensure_loaded)
+    if mode_allows("face"):
+        status["face"] = face_runtime.face_status(ensure_loaded=ensure_loaded)
+    if mode_allows("clip"):
+        if ensure_loaded:
+            # dimension / text_encoder below can only be read off a loaded
+            # model, and the warmup probe is exactly the caller that wants them.
+            face_runtime._load_embedding_model()
         # The embedding model's width and whether it has a text tower; the
         # backend reads them from here to size its Qdrant photo collection.
         # Reported without loading anything (see embedding_status).
-        "image_embedding": face_runtime.embedding_status(),
-    }
+        status["image_embedding"] = face_runtime.embedding_status()
+    return status
 
 
 _MODEL_REAPER_STARTED = threading.Event()
