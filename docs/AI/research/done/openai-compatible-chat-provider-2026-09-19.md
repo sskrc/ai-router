@@ -21,7 +21,7 @@
 | `POST /api/chat` (NDJSON ストリーム、`tools`) | エージェントループの 1 ステップ | `ollama_chat_once` ← [`runtime.rs:120`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L120) |
 | `POST /api/chat` (非ストリーム、メッセージに `images`) | チャット添付画像・`inspect_file` の画像解析 | [`attachments.rs:163`](../../../../apps/backend-rs/src/ai_chat/attachments.rs#L163) ← attachments.rs:71 / 116、[`fs_helpers.rs:970`](../../../../apps/backend-rs/src/ai_chat/fs_helpers.rs#L970) |
 | `POST /api/chat` (非ストリーム、`images`) | 索引時の画像キャプション・動画フレームキャプション | `analyze_image_with_ollama` ← ollama.rs:396、[`video.rs:188`](../../../../apps/backend-rs/src/workers/rag_index_worker/video.rs#L188) |
-| `POST /api/chat` (`think: false`、応答の `eval_count` / `eval_duration`) | 起動ベンチマークの tokens/sec | [`run_ollama_benchmark`](../../../../apps/backend-rs/src/ai_chat/startup_benchmarks.rs#L878) |
+| `POST /api/chat` (`think: false`、応答の `eval_count` / `eval_duration`) | 起動ベンチマークの tokens/sec | `run_ollama_benchmark` |
 | `POST /api/chat` (`messages: []`, `keep_alive: 0`) | モデルの即時アンロード | `unload_ollama_model`、[`photo_index_worker.rs:1222`](../../../../apps/backend-rs/src/workers/photo_index_worker.rs#L1222) |
 | `POST /api/show` | モデルの存在確認・`context_length`・ビジョン対応判定 | `ensure_ollama_model_available` (60 秒キャッシュ)、`resolve_num_ctx`、`ollama_show_response_supports_images`、インデックス側の同名関数 |
 | `POST /api/pull` | 無いモデルを自動 pull (30 分タイムアウト) | `ollama_pull_model` と同名のインデックス側 |
