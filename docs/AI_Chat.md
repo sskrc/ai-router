@@ -11,8 +11,9 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/src/ai_chat/mod.rs`: リクエストとツール結果の型 (`ChatRequest` / `ToolResult`)
-- `apps/backend-rs/src/ai_chat/schema.rs`: ツール定義 (モデルに渡すスキーマ)
+- `apps/backend-rs/src/ai_chat/mod.rs`: リクエストとツール結果の型 (`ChatRequest` / `ToolResult`。共通の欄と、一部のツールだけが持つ `ToolPayload`)
+- `apps/backend-rs/src/ai_chat/tool_spec.rs`: 組み込みのツールの表。ツールごとに 1 行 (`ToolSpec`: 名前・分類・スイッチ・スキーマ・画面に出す引数・根拠の扱い・プロンプトの案内) を持ち、読み取りの一覧・確認待ちになるツールの一覧・サブエージェントに渡すツール・ループの番人の扱いはこの行から決まる。振り分けは `Tool` の列挙型で分けるので、行を足して振り分けを書き忘れるとコンパイルが通らない。画面は試験が書く `chatTools.generated.ts` で同じ表を読む
+- `apps/backend-rs/src/ai_chat/schema.rs`: ツール定義 (モデルに渡すスキーマ、表の行ごとに 1 つ)
 - `apps/backend-rs/src/ai_chat/mcp.rs`: MCP Host/Client。外部 MCP サーバーの `tools/list` と `tools/call` を担当
 - `apps/backend-rs/src/ai_chat/runtime.rs`: チャットのリクエスト処理、ツール呼び出しのループ、ストリーミング
 - `apps/backend-rs/src/ai_chat/tools.rs`: ツール実行の振り分け (`dispatch_tool`) と、一般ファイルの検索/一覧/読み取り/編集/作成/移動/削除、yt-dlp、ffmpeg、写真系のツールの実行
@@ -140,7 +141,9 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 `workflow_state` には、そのターンで見つけた根拠・提示したファイル・確認待ちの操作・作業リスト・失敗した呼び出しを、毎回入れ直します。
 ツールが内部に持つ詳細 (`raw`) はモデルには送らず、画面へのイベント (SSE) とトレースにだけ載せます。
 
-同じツールを同じ引数で 2 回失敗した場合、3 回目からは実行せず、前回のエラーを添えて「これ以上同じ引数では実行しません」を返します。LLM は `error`、`retryable`、`hint` を見て、検索語・URL・path・ツールを変えて再試行します。
+`retryable` は失敗の型 (`ToolError` の `Failure`) で決まります。権限が無い・スイッチが切られている・テキストでないファイル・件数や大きさの上限など、同じ呼び出しがまた失敗するものは `false` です (前は文言の印で決めていました)。
+
+同じツールを同じ引数で 2 回失敗した場合、3 回目からは実行せず、前回のエラーを添えて「これ以上同じ引数では実行しません」を返します (`retryable: false`。この断り自体は失敗として数えません)。LLM は `error`、`retryable`、`hint` を見て、検索語・URL・path・ツールを変えて再試行します。
 
 - 「同じ引数」は書き込む中身を除いて比べます (`write_file` の `content`、`edit_file_replace` の `replace`、`edit_file_lines` の `replacement`)。中身だけ書き直した再試行は、場所が同じなら同じ失敗になるためです。
 - 確認なしで操作が実行されたとき (フルアクセス・常に許可) は数え直します。フォルダを作った後など、前に失敗した呼び出しが通るようになっていることがあるためです。
