@@ -59,7 +59,7 @@
 
 `ai_chat_provider` / `ai_caption_provider` は設定チェーンの全段に通っている —
 [`common/config.rs:162`](../../../../apps/backend-rs/src/common/config.rs#L162) (env `AI_CHAT_PROVIDER` / `AI_CAPTION_PROVIDER`)、
-[`app_config.rs:28`](../../../../apps/backend-rs/src/common/app_config.rs#L28)、`config_store.rs:119`、`api/config.rs:279`、
+`app_config.rs:28`、`config_store.rs:119`、`api/config.rs:279`、
 `bootstrap/setup.rs:349`、`main.rs:272`、`async-setup.sh:308-309` (`cb` 列)、`docs/settings-reference.toml:456`。
 だが**値で分岐しているコードは 0 件**。`grep -rn ai_chat_provider` は保存と往復だけで、
 [`status_payload.rs:386`](../../../../apps/backend-rs/src/ai_chat/status_payload.rs#L386) は `"provider": "ollama"` を決め打ちで返す。

@@ -26,7 +26,7 @@ BACKEND_FIVE = {
     "photo_face_detection_enabled": False,
     "photo_similarity_detection_enabled": False,
     "photo_semantic_search_enabled": False,
-    "AI_OCR_DEVICE": "cpu",
+    "ai_ocr_device": "cpu",
 }
 
 
@@ -112,7 +112,7 @@ class RemoteConfigKeysTests(unittest.TestCase):
                 "photo_face_detection_enabled": 0,
                 "photo_similarity_detection_enabled": ["x"],
                 "photo_semantic_search_enabled": {"a": 1},
-                "AI_OCR_DEVICE": True,
+                "ai_ocr_device": True,
             }
         )
         for key in BACKEND_FIVE:

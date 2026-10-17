@@ -548,10 +548,10 @@ class RuntimeManager:
     def _build_ocr_provider(self) -> Optional[YomitokuOcrProvider]:
         if not bool_config("yomitoku_ocr_enabled", True):
             return None
-        return YomitokuOcrProvider(str_config("AI_OCR_DEVICE", "auto"))
+        return YomitokuOcrProvider(str_config("ai_ocr_device", "auto"))
 
     def refresh(self) -> None:
-        ocr_sig = provider_signature(["yomitoku_ocr_enabled", "AI_OCR_DEVICE"])
+        ocr_sig = provider_signature(["yomitoku_ocr_enabled", "ai_ocr_device"])
         with self.lock:
             if ocr_sig != self.ocr_signature:
                 if self.ocr_provider:
@@ -587,7 +587,7 @@ class RuntimeManager:
         if not self.ocr_provider:
             return {
                 "provider": "disabled",
-                "configured_device": str_config("AI_OCR_DEVICE", "auto"),
+                "configured_device": str_config("ai_ocr_device", "auto"),
                 "device": "none",
                 "actual_device": None,
                 "loaded": False,

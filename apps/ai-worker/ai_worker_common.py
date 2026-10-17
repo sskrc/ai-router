@@ -64,7 +64,7 @@ DEFAULT_REMOTE_CONFIG = {
         "PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE", "false"
     ).strip().lower() in {"1", "true", "yes", "on"},
     "photo_face_det_size": int(os.getenv("PHOTO_FACE_DET_SIZE", "640")),
-    "AI_OCR_DEVICE": os.getenv("AI_OCR_DEVICE", "auto"),
+    "ai_ocr_device": os.getenv("AI_OCR_DEVICE", "auto"),
     # The backend's worker-config does not carry this one, so the setting
     # reaches the worker through ai-worker.env (PA-324; int_config parses it).
     "AI_WORKER_MODEL_IDLE_TIMEOUT": os.getenv("AI_WORKER_MODEL_IDLE_TIMEOUT", "120"),
@@ -81,7 +81,7 @@ BACKEND_CONFIG_KEYS = {
     "photo_face_detection_enabled": bool,
     "photo_similarity_detection_enabled": bool,
     "photo_semantic_search_enabled": bool,
-    "AI_OCR_DEVICE": str,
+    "ai_ocr_device": str,
 }
 # How long a fetched copy of the backend config stays usable. The backend
 # probes this worker's /api/ai/status on a 2s budget, and that handler refreshes
