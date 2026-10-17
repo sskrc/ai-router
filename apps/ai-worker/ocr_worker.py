@@ -592,10 +592,26 @@ class RuntimeManager:
             }
         return provider.status(ensure_loaded=False)
 
-    def status(self) -> dict:
-        return {
-            "ocr": self.ocr_status(),
-        }
+    # The family's part of the service (main.create_app).
+    def status(self, ensure_loaded: bool = False, device: Optional[str] = None) -> dict:
+        return {"ocr": self.ocr_status(ensure_loaded=ensure_loaded, device=device)}
+
+    def load(self, device: Optional[str] = None) -> None:
+        self.ocr_status(ensure_loaded=True, device=device)
+
+    def unload(self) -> None:
+        with self.lock:
+            provider = self.ocr_provider
+        if provider is not None:
+            provider.unload()
+
+    def loaded(self) -> bool:
+        provider = self.ocr_provider
+        return provider is not None and provider.loaded
+
+    def loaded_once(self) -> bool:
+        provider = self.ocr_provider
+        return provider is not None and provider.last_used > 0
 
 
 runtime = RuntimeManager()

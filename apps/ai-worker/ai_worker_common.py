@@ -252,11 +252,9 @@ def _model_cache_dirs() -> List[str]:
     # every cache directory from any of them threw away the *other*
     # processes' weights too, so each reload was a cold read from disk. Only
     # this process's own models are dropped (efficiency-fixes-2026-09-19.md 段 3).
-    mode = (os.getenv("AI_WORKER_MODE") or "all").strip().lower()
-    if mode in by_mode:
-        dirs = by_mode[mode]
-    else:
-        dirs = [path for paths in by_mode.values() for path in paths]
+    # A process is one family (main.create_app); without one (a test), all.
+    family = (os.getenv("AI_WORKER_MODE") or "").strip().lower()
+    dirs = by_mode.get(family) or [path for paths in by_mode.values() for path in paths]
     return [path for path in dirs if os.path.isdir(path)]
 
 

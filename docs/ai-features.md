@@ -148,19 +148,22 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに 3 つのプロセス (rag-yomitoku 8601 / rag-face 8602 / rag-clip 8603) として動きます (単体で起動したときの既定は `127.0.0.1:8000`)。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに 3 つのプロセス (rag-yomitoku 8601 / rag-face 8602 / rag-clip 8603) として動きます (単体で起動したときの既定は `127.0.0.1:8000`)。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common/ai_service_client.rs` の 1 つです。
 
-設定のうち、OCR・顔検出・類似判定・意味検索の有効/無効は、管理画面で変えると再起動なしで反映されます。バックエンドの `GET /api/v1/worker/ai/worker-config` を 30 秒ごと (と `POST /api/ai/load` のたび) に読み直すためです。デバイスやモデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
+OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
-| エンドポイント | 機能 |
-| --- | --- |
-| `POST /api/ai/ocr` | Yomitoku による日本語対応のドキュメント OCR。段落・表・図のレイアウト座標 (0〜1 正規化) 付き |
-| `POST /api/ai/photo/analyze` | CLIP 画像埋め込み + 顔検出/埋め込み + 64bit 知覚ハッシュ (それぞれ個別に有効化可能)。`image_b64` で 1 枚、`images: [{image_b64, frame_ms?}]` で複数枚 (CLIP は 1 回の forward にまとめる)。バッチ応答は `{"results": [...]}` で入力順、失敗した要素だけ `error` を持つ |
-| `GET /api/ai/status` | モデル・デバイスの状態。`?ensure_loaded=true` でモデルの強制ロード |
+| エンドポイント | サービス | 機能 |
+| --- | --- | --- |
+| `POST /api/ai/ocr` | yomitoku | Yomitoku による日本語対応のドキュメント OCR (`image` パート 1 つ、`?device=`)。段落・表・図のレイアウト座標 (0〜1 正規化) 付き |
+| `POST /api/ai/faces` | face | 顔検出と顔の埋め込み。`images` パートを入力順に並べ、`options` パートの JSON に `frame_ms` (1 枚に 1 つ)。応答は `{"results": [{"faces": [...]}]}` で入力順、失敗した要素だけ `error` を持つ |
+| `POST /api/ai/embed` | clip | 画像埋め込みと 64bit 知覚ハッシュ (`options.include_perceptual_hash`、既定は true)。入力と応答の形は `faces` と同じで、画像は 1 回の forward にまとめる |
+| `POST /api/ai/encode-text` | clip | 検索の言葉を画像と同じベクトル空間に埋め込む (`{"texts": [...]}`) |
+| `GET /api/ai/status` | 全部 | そのモデル群の状態。`?ensure_loaded=true` でモデルの強制ロード |
+| `POST /api/ai/load` / `POST /api/ai/unload` | 全部 | そのモデル群のロード / アンロード |
 
 - 顔検出/埋め込み: InsightFace (`buffalo_l`) を ONNX Runtime で実行します。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバックし、InsightFace が使えない場合は OpenCV Haar カスケードにフォールバックします。
 - 画像埋め込み: transformers の `AutoModel` で、既定は `google/siglip2-base-patch16-256` (768 次元) です。画像埋め込みには CLIP がよく使われますが、英語専用の CLIP では、同じ画像に対する日英プロンプトの上位ラベル一致率が 26% (実写真 80 枚、2026-09-20 実測) しかなく、日本語の意味検索が成立しません。SigLIP 2 は 57.5% で、日本語のクエリをそのまま埋め込めます。CUDA では fp16 で動かし、エラー時は fp32 にフォールバックします。バッチ入力は 1 回の `get_image_features` にまとめます (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)。
-- テキスト埋め込み (画像検索用): `POST /api/ai/photo/encode-text` が同じモデルの `get_text_features` で、クエリを画像と同じベクトル空間に埋め込みます。SigLIP 系はテキスト側に `padding="max_length"` が要るので、モデルによって切り替えます。
+- テキスト埋め込み (画像検索用): `POST /api/ai/encode-text` が同じモデルの `get_text_features` で、クエリを画像と同じベクトル空間に埋め込みます。SigLIP 系はテキスト側に `padding="max_length"` が要るので、モデルによって切り替えます。
 - モデルリーパー: 30 秒ごとに見て、120 秒使われていないモデルをアンロードし、VRAM をネイティブスタックに返します。次のリクエストで自動再ロードされます。何もしない時間が `AI_WORKER_IDLE_RESTART_SECONDS` (既定 600 秒) 続くと、プロセスごと再起動してメモリを OS に返します。
 
 ## 写真 AI (Photo Explorer)

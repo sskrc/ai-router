@@ -9,62 +9,36 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import clip_worker  # noqa: E402
+import face_worker  # noqa: E402
 import main  # noqa: E402
+import ocr_worker  # noqa: E402
 from ai_worker_common import resolve_yomitoku_device  # noqa: E402
 
 
-class FakeRuntime:
-    def __init__(self):
-        self.calls = []
-        self.devices = []
+class FakeFamilyRuntime:
+    """A family's runtime: what it was asked, and its status."""
 
-    def ocr_status(self, ensure_loaded: bool = False, device=None) -> dict:
-        self.devices.append(device)
-        self.calls.append(ensure_loaded)
-        return {
-            "provider": "yomitoku",
-            "configured_device": "cuda",
-            "device": "cuda",
-            "actual_device": "cuda",
-            "loaded": True,
-            "supported_devices": ["cuda", "cpu"],
-            "status": "ready",
-            "error": None,
-        }
+    def __init__(self, part: dict):
+        self.part = part
+        self.status_calls: list = []
+        self.loads: list = []
+        self.unloads = 0
+
+    def status(self, ensure_loaded: bool = False, device=None) -> dict:
+        self.status_calls.append((ensure_loaded, device))
+        return dict(self.part)
+
+    def load(self, device=None) -> None:
+        self.loads.append(device)
+
+    def unload(self) -> None:
+        self.unloads += 1
 
 
-class FakeFaceRuntime:
-    def __init__(self):
-        self.calls = []
-        self.embedding_loads = 0
-
-    def face_status(self, ensure_loaded: bool = False) -> dict:
-        self.calls.append(ensure_loaded)
-        return {
-            "provider": "insightface",
-            "backend": "insightface",
-            "device": "openvino",
-            "loaded": True,
-            "detector_model": "buffalo_l",
-            "execution_provider": "OpenVINOExecutionProvider",
-            "execution_providers": ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
-            "ctx_id": -1,
-            "det_size": 640,
-            "error": None,
-        }
-
-    def _load_embedding_model(self, force_fp32: bool = False) -> None:
-        self.embedding_loads += 1
-
-    def embedding_status(self) -> dict:
-        return {
-            "provider": "clip",
-            "model": "google/siglip2-base-patch16-256",
-            "device": "cuda",
-            "loaded": True,
-            "dimension": 768,
-            "text_encoder": True,
-        }
+OCR = {"ocr": {"provider": "yomitoku", "device": "cuda", "actual_device": "cuda"}}
+FACE = {"face": {"provider": "insightface", "device": "openvino", "execution_provider": "OpenVINOExecutionProvider"}}
+CLIP = {"image_embedding": {"provider": "clip", "dimension": 768, "text_encoder": True}}
 
 
 class DeviceStatusApiTests(unittest.TestCase):
@@ -92,126 +66,48 @@ class DeviceStatusApiTests(unittest.TestCase):
             # An explicit index always wins over the free-VRAM pick.
             self.assertEqual(resolve_yomitoku_device("cuda:1"), "cuda:1")
 
-    def test_device_status_endpoint_reports_ocr_and_face_runtime_devices(self):
-        fake_runtime = FakeRuntime()
-        fake_face_runtime = FakeFaceRuntime()
-        client = TestClient(main.app)
-
-        with (
+    def runtimes(self):
+        fakes = {"yomitoku": FakeFamilyRuntime(OCR), "face": FakeFamilyRuntime(FACE), "clip": FakeFamilyRuntime(CLIP)}
+        patches = [
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "runtime", fake_runtime),
-            patch.object(main, "face_runtime", fake_face_runtime),
-        ):
-            # Plain status polls must not force models into memory.
-            response = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"})
-            self.assertEqual(response.status_code, 200)
-            payload = response.json()
-            self.assertEqual(payload["status"], "ok")
-            self.assertEqual(payload["ocr"]["provider"], "yomitoku")
-            self.assertEqual(payload["ocr"]["device"], "cuda")
-            self.assertEqual(payload["ocr"]["actual_device"], "cuda")
-            self.assertEqual(payload["face"]["provider"], "insightface")
-            self.assertEqual(payload["face"]["device"], "openvino")
-            self.assertEqual(payload["face"]["execution_provider"], "OpenVINOExecutionProvider")
-            # The backend reads the vector width and the text tower from here.
-            self.assertEqual(payload["image_embedding"]["dimension"], 768)
-            self.assertTrue(payload["image_embedding"]["text_encoder"])
-            self.assertEqual(fake_runtime.calls, [False])
-            self.assertEqual(fake_face_runtime.calls, [False])
-            self.assertEqual(fake_face_runtime.embedding_loads, 0)
+            patch.object(ocr_worker, "runtime", fakes["yomitoku"]),
+            patch.object(face_worker, "face_runtime", fakes["face"]),
+            patch.object(clip_worker, "clip_runtime", fakes["clip"]),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        return fakes
 
-            # The benchmark warmup opts into loading via ensure_loaded=true.
-            response = client.get(
-                "/api/ai/status?ensure_loaded=true",
-                headers={"X-Internal-Token": "test-token"},
-            )
-            self.assertEqual(response.status_code, 200)
-            payload = response.json()
-            self.assertEqual(payload["status"], "ok")
-            self.assertEqual(fake_runtime.calls, [False, True])
-            self.assertEqual(fake_face_runtime.calls, [False, True])
-            # ensure_loaded=true is the one caller allowed to warm the
-            # embedding model, so its dimension can be reported.
-            self.assertEqual(fake_face_runtime.embedding_loads, 1)
+    def test_each_family_reports_and_loads_only_its_own_model(self):
+        # AR-104: a process is one family by construction; the benchmark's
+        # ensure_loaded made the OCR process load InsightFace and the face
+        # process YomiToku.
+        fakes = self.runtimes()
+        for family, part in (("yomitoku", OCR), ("face", FACE), ("clip", CLIP)):
+            client = TestClient(main.create_app(family))
+            payload = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"}).json()
+            self.assertEqual(payload, {"status": "ok", **part}, family)
+            client.get("/api/ai/status?ensure_loaded=true&device=cuda:1", headers={"X-Internal-Token": "test-token"})
+            # A plain status poll does not load; the benchmark's warmup does,
+            # with the OCR device the backend sent.
+            self.assertEqual(fakes[family].status_calls, [(False, None), (True, "cuda:1")], family)
+        for family, fake in fakes.items():
+            self.assertEqual(len(fake.status_calls), 2, family)
 
-    def test_a_single_family_process_reports_and_loads_only_its_own_models(self):
-        # AR-104: the benchmark's ensure_loaded made the OCR process load
-        # InsightFace and the face process YomiToku.
-        fake_runtime = FakeRuntime()
-        fake_face_runtime = FakeFaceRuntime()
-        client = TestClient(main.app)
+    def test_load_and_unload_reach_the_familys_runtime_only(self):
+        fakes = self.runtimes()
+        client = TestClient(main.create_app("face"))
+        headers = {"X-Internal-Token": "test-token"}
+        self.assertEqual(client.post("/api/ai/load?device=cpu", headers=headers).json(), {"status": "ok"})
+        self.assertEqual(client.post("/api/ai/unload", headers=headers).json(), {"status": "ok"})
+        self.assertEqual((fakes["face"].loads, fakes["face"].unloads), (["cpu"], 1))
+        self.assertEqual((fakes["clip"].loads, fakes["clip"].unloads, fakes["yomitoku"].unloads), ([], 0, 0))
+        self.assertEqual(client.post("/api/ai/unload").status_code, 403)
 
-        with (
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "AI_WORKER_MODE", "yomitoku"),
-            patch.object(main, "runtime", fake_runtime),
-            patch.object(main, "face_runtime", fake_face_runtime),
-        ):
-            response = client.get(
-                "/api/ai/status?ensure_loaded=true&device=cuda:1",
-                headers={"X-Internal-Token": "test-token"},
-            )
-            self.assertEqual(response.status_code, 200)
-            payload = response.json()
-            self.assertEqual(payload["ocr"]["provider"], "yomitoku")
-            # The OCR device is the backend's setting, sent with the call.
-            self.assertEqual(fake_runtime.devices[-1], "cuda:1")
-            self.assertNotIn("face", payload)
-            self.assertNotIn("image_embedding", payload)
-            self.assertEqual(fake_runtime.calls, [True])
-            self.assertEqual(fake_face_runtime.calls, [])
-            self.assertEqual(fake_face_runtime.embedding_loads, 0)
-
-        with (
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "AI_WORKER_MODE", "face"),
-            patch.object(main, "runtime", fake_runtime),
-            patch.object(main, "face_runtime", fake_face_runtime),
-        ):
-            payload = client.get(
-                "/api/ai/status?ensure_loaded=true",
-                headers={"X-Internal-Token": "test-token"},
-            ).json()
-            self.assertNotIn("ocr", payload)
-            self.assertEqual(payload["face"]["provider"], "insightface")
-            self.assertEqual(fake_runtime.calls, [True])
-            self.assertEqual(fake_face_runtime.calls, [True])
-            self.assertEqual(fake_face_runtime.embedding_loads, 0)
-
-
-class UnloadEndpointTests(unittest.TestCase):
-    def test_unload_endpoint_unloads_all_models(self):
-        calls = []
-
-        class FakeOcrProvider:
-            def unload(self):
-                calls.append("ocr")
-
-        class FakeOcrRuntime:
-            ocr_provider = FakeOcrProvider()
-
-        class FakeFace:
-            def unload_face(self):
-                calls.append("face")
-
-            def unload_embedding(self):
-                calls.append("embedding")
-
-        client = TestClient(main.app)
-        with (
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "runtime", FakeOcrRuntime()),
-            patch.object(main, "face_runtime", FakeFace()),
-        ):
-            response = client.post(
-                "/api/ai/unload", headers={"X-Internal-Token": "test-token"}
-            )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {"status": "ok"})
-            self.assertEqual(sorted(calls), ["embedding", "face", "ocr"])
-
-            response = client.post("/api/ai/unload")
-            self.assertEqual(response.status_code, 403)
+    def test_an_unknown_family_is_refused(self):
+        with self.assertRaises(ValueError):
+            main.create_app("all")
 
 
 class IdleRestartConfigTests(unittest.TestCase):

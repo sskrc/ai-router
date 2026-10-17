@@ -29,7 +29,7 @@ class ForbidInspectionTests(unittest.TestCase):
     def test_main_makes_itself_undumpable_before_anything_loads(self):
         source = (WORKER_DIR / "main.py").read_text(encoding="utf-8")
         call = source.index("_common.forbid_inspection()")
-        for later in ("from face_worker import", "from ocr_worker import", "app = FastAPI("):
+        for later in ("import face_worker", "import clip_worker", "import ocr_worker", "app = FastAPI("):
             self.assertLess(call, source.index(later), later)
 
 

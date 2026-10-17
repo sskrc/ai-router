@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import face_worker  # noqa: E402
-from face_worker import (  # noqa: E402
-    FaceVisionRuntime,
+import clip_worker  # noqa: E402
+from clip_worker import (  # noqa: E402
+    ClipRuntime,
     is_cuda_fp16_fallback_error,
     select_torch_dtype,
 )
@@ -20,7 +20,7 @@ class PrecisionFallbackHelperTests(unittest.TestCase):
         fake_torch.float16 = object()
         fake_torch.float32 = object()
 
-        with patch("face_worker.cuda_supports_fp16", return_value=False), patch.dict(
+        with patch("clip_worker.cuda_supports_fp16", return_value=False), patch.dict(
             sys.modules,
             {"torch": fake_torch},
         ):
@@ -31,7 +31,7 @@ class PrecisionFallbackHelperTests(unittest.TestCase):
         fake_torch.float16 = object()
         fake_torch.float32 = object()
 
-        with patch("face_worker.cuda_supports_fp16", return_value=True), patch.dict(
+        with patch("clip_worker.cuda_supports_fp16", return_value=True), patch.dict(
             sys.modules,
             {"torch": fake_torch},
         ):
@@ -46,8 +46,8 @@ class EmbeddingImportFallbackTests(unittest.TestCase):
     def test_load_embedding_model_disables_when_transformers_import_fails(self):
         """A broken transformers/torchvision stack must degrade to disabled
         embeddings instead of raising out of the load path (which turned
-        every /api/ai/load and /api/ai/photo/analyze request into a 500)."""
-        runtime = FaceVisionRuntime()
+        every /api/ai/load and /api/ai/embed request into a 500)."""
+        runtime = ClipRuntime()
 
         broken_transformers = ModuleType("transformers")
 
@@ -76,7 +76,7 @@ class EmbeddingLoadTests(unittest.TestCase):
     the reason to load (architecture-review-ai-node-settings-2026-10-17.md)."""
 
     def test_a_call_loads_the_model(self):
-        runtime = FaceVisionRuntime()
+        runtime = ClipRuntime()
         broken_transformers = ModuleType("transformers")
 
         def _raise(name):
@@ -129,11 +129,11 @@ class EmbeddingFp32RetryTests(unittest.TestCase):
 
     def test_the_fp32_retry_replaces_the_fp16_model_and_is_remembered(self):
         fake_torch, fake_transformers, loaded = self._fakes()
-        runtime = FaceVisionRuntime()
+        runtime = ClipRuntime()
         with patch.dict(sys.modules, {"torch": fake_torch, "transformers": fake_transformers}), patch.object(
-            face_worker, "resolve_photo_device", return_value="cuda:0"
-        ), patch.object(face_worker, "cuda_supports_fp16", return_value=True), patch.object(
-            face_worker, "bool_config", lambda key, default=False: default
+            clip_worker, "resolve_photo_device", return_value="cuda:0"
+        ), patch.object(clip_worker, "cuda_supports_fp16", return_value=True), patch.object(
+            clip_worker, "bool_config", lambda key, default=False: default
         ):
             runtime._load_embedding_model()
             self.assertEqual(runtime.embedding_dtype, "fp16")

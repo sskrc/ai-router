@@ -13,10 +13,8 @@ from ai_worker_common import (  # noqa: E402
     drop_model_file_cache,
     pick_cuda_device,
 )
-from face_worker import (  # noqa: E402
-    resolve_face_analysis_providers,
-    resolve_photo_gpu_index,
-)
+from face_worker import resolve_face_analysis_providers  # noqa: E402
+from photo_input import resolve_photo_gpu_index  # noqa: E402
 
 TWO_GPUS = [
     {"index": 0, "uuid": "GPU-aaaa1111", "free_bytes": 1 * 1024**3},
@@ -83,13 +81,13 @@ class FaceProviderDeviceIdTests(unittest.TestCase):
         )
 
     def test_resolve_photo_gpu_index_prefers_explicit_policy(self):
-        with patch("face_worker.pick_cuda_device", return_value=0):
+        with patch("photo_input.pick_cuda_device", return_value=0):
             self.assertEqual(resolve_photo_gpu_index("cuda:1"), 1)
 
     def test_resolve_photo_gpu_index_uses_free_vram_pick(self):
-        with patch("face_worker.pick_cuda_device", return_value=1):
+        with patch("photo_input.pick_cuda_device", return_value=1):
             self.assertEqual(resolve_photo_gpu_index("auto"), 1)
-        with patch("face_worker.pick_cuda_device", return_value=None):
+        with patch("photo_input.pick_cuda_device", return_value=None):
             self.assertEqual(resolve_photo_gpu_index("auto"), 0)
 
 
