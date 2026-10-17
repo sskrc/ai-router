@@ -12,9 +12,6 @@ from datetime import datetime
 from typing import List, Optional, Sequence
 
 import requests
-from dotenv import load_dotenv
-
-load_dotenv()
 
 
 def forbid_inspection() -> None:
@@ -37,25 +34,19 @@ def forbid_inspection() -> None:
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
 
-# Unset falls back to the backend's own port (FS_API_PORT) instead of a fixed
-# 3000, the same default the index worker and async-setup.sh use (PA-248).
-# Set-but-empty is deliberate on an AI-only node and stays empty.
-API_BASE_URL = os.getenv(
-    "INTERNAL_BACKEND_API_URL",
-    f"http://127.0.0.1:{(os.getenv('FS_API_PORT') or '3000').strip()}/api/v1/worker",
-).rstrip("/")
-# The AI-node token. It is accepted on the worker-config endpoint only and
-# never selects a user id, so a compromised inference node cannot use it to
-# reach anyone's files; the shared FS_INTERNAL_API_TOKEN, which this process
-# never reads, can.
+# The AI-node token: the backend sends it with every call, and this process
+# accepts no call without it. It never selects a user id, and the shared
+# FS_INTERNAL_API_TOKEN, which this process never reads, is another.
 INTERNAL_API_TOKEN = (os.getenv("FS_AI_INTERNAL_API_TOKEN") or "").strip() or None
 
 
-DEFAULT_REMOTE_CONFIG = {
-    "yomitoku_ocr_enabled": True,
-    "photo_face_detection_enabled": os.getenv("PHOTO_FACE_DETECTION_ENABLED", "true").lower() != "false",
-    "photo_similarity_detection_enabled": os.getenv("PHOTO_SIMILARITY_DETECTION_ENABLED", "true").lower() != "false",
-    "photo_semantic_search_enabled": os.getenv("PHOTO_SEMANTIC_SEARCH_ENABLED", "true").lower() != "false",
+# The worker's own settings, from its environment (ai-worker.env). Which
+# features run is the backend's to decide: it calls only the ones that are on,
+# and sends what a call needs with it (the OCR device). The worker used to ask
+# the backend for the switches, which on an AI node it could not reach, so a
+# switch changed on the settings screen did not reach a remote node
+# (architecture-review-ai-node-settings-2026-10-17.md).
+SETTINGS = {
     "photo_ai_device_policy": os.getenv("PHOTO_AI_DEVICE_POLICY", "auto"),
     "photo_image_embedding_model": os.getenv("PHOTO_IMAGE_EMBEDDING_MODEL", "google/siglip2-base-patch16-256"),
     # Off by default: it lets the weights repository execute its own Python
@@ -64,31 +55,8 @@ DEFAULT_REMOTE_CONFIG = {
         "PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE", "false"
     ).strip().lower() in {"1", "true", "yes", "on"},
     "photo_face_det_size": int(os.getenv("PHOTO_FACE_DET_SIZE", "640")),
-    "ai_ocr_device": os.getenv("AI_OCR_DEVICE", "auto"),
-    # The backend's worker-config does not carry this one, so the setting
-    # reaches the worker through ai-worker.env (PA-324; int_config parses it).
     "AI_WORKER_MODEL_IDLE_TIMEOUT": os.getenv("AI_WORKER_MODEL_IDLE_TIMEOUT", "120"),
 }
-REMOTE_CONFIG = dict(DEFAULT_REMOTE_CONFIG)
-# The keys of the backend's AiWorkerConfigResponse (api/config.rs), with the
-# type each carries. Only these are taken from a response: whoever answers on
-# the backend's loopback port is not authenticated, so the model's location,
-# trust_remote_code, the idle time, the face detection size and the device
-# policy stay with the worker's own environment (security-review-2026-10-12.md
-# SE-15). A test keeps this table in step with the response struct.
-BACKEND_CONFIG_KEYS = {
-    "yomitoku_ocr_enabled": bool,
-    "photo_face_detection_enabled": bool,
-    "photo_similarity_detection_enabled": bool,
-    "photo_semantic_search_enabled": bool,
-    "ai_ocr_device": str,
-}
-# How long a fetched copy of the backend config stays usable. The backend
-# probes this worker's /api/ai/status on a 2s budget, and that handler refreshes
-# the runtime config: without a TTL every poll called back into the backend's
-# /config, so backend load turned into worker status timeouts (and vice versa).
-REMOTE_CONFIG_TTL_SECONDS = 30.0
-_REMOTE_CONFIG_FETCHED_AT: float = 0.0
 
 
 def _query_gpu_inventory() -> List[dict]:
@@ -216,48 +184,8 @@ def log_info(msg: str) -> None:
     print(f"[{timestamp}] INFO: {msg}", flush=True)
 
 
-def backend_headers() -> dict:
-    # The token is the worker's whole identity: the backend takes it as the
-    # system and reads no uid from a header.
-    headers = {}
-    if INTERNAL_API_TOKEN:
-        headers["X-Internal-Token"] = INTERNAL_API_TOKEN
-    return headers
-
-
-def fetch_remote_config(force: bool = False) -> None:
-    global REMOTE_CONFIG, _REMOTE_CONFIG_FETCHED_AT
-    # An AI-only node has no backend to ask (INTERNAL_BACKEND_API_URL is set
-    # empty there); run on the env-derived defaults instead of probing.
-    if not API_BASE_URL:
-        return
-    now = time.monotonic()
-    if not force and now - _REMOTE_CONFIG_FETCHED_AT < REMOTE_CONFIG_TTL_SECONDS:
-        return
-    # Stamped before the request, so a slow or unreachable backend costs at
-    # most one attempt per TTL instead of one per status poll.
-    _REMOTE_CONFIG_FETCHED_AT = now
-    try:
-        response = requests.get(
-            f"{API_BASE_URL}/ai/worker-config",
-            headers=backend_headers(),
-            timeout=2,
-        )
-        if response.status_code == 200:
-            body = response.json()
-            if isinstance(body, dict):
-                merged = dict(DEFAULT_REMOTE_CONFIG)
-                for key, kind in BACKEND_CONFIG_KEYS.items():
-                    value = body.get(key)
-                    if isinstance(value, kind):
-                        merged[key] = value
-                REMOTE_CONFIG = merged
-    except Exception as e:
-        log_info(f"Failed to fetch remote config: {e}")
-
-
 def config_value(key: str, default=None):
-    return REMOTE_CONFIG.get(key, DEFAULT_REMOTE_CONFIG.get(key, default))
+    return SETTINGS.get(key, default)
 
 
 def str_config(key: str, default: str = "") -> str:

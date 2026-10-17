@@ -64,7 +64,6 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
         self.client = TestClient(main.app)
         patches = [
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main, "face_runtime", self.runtime),
             patch.object(face_worker, "face_runtime", self.runtime),
         ]
@@ -89,22 +88,13 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
         self.assertTrue(str(payload["perceptual_hash"]).startswith("phash64:"))
         self.assertEqual(len(payload["faces"]), 1)
 
-    def test_switched_off_face_detection_says_so_instead_of_finding_nobody(self):
-        """PA-24: an empty `faces` read as "nobody here" and wiped the faces on
-        record, manual work included. Switched off, it says why instead."""
-        real_bool_config = face_worker.bool_config
-
-        def config(name, default):
-            if name == "photo_face_detection_enabled":
-                return False
-            return real_bool_config(name, default)
-
-        with patch.object(face_worker, "bool_config", config):
-            single = self.analyze({"image_b64": png_b64("red")}).json()
-            batch = self.analyze({"images": [{"image_b64": png_b64("red")}, {"image_b64": png_b64("blue")}]}).json()
-        self.assertEqual(single["faces_skipped"], face_worker.FACES_DISABLED)
+    def test_faces_are_looked_for_only_when_asked(self):
+        """Whether face detection is on is the backend's: it asks for faces
+        only while it is, and keeps the faces on record otherwise (PA-24).
+        The worker never decides it on its own."""
+        single = self.analyze({"image_b64": png_b64("red"), "include_faces": False}).json()
         self.assertEqual(single["faces"], [])
-        self.assertEqual([item["faces_skipped"] for item in batch["results"]], [face_worker.FACES_DISABLED] * 2)
+        self.assertIsNone(single["faces_skipped"])
         self.assertEqual(self.runtime.detect_calls, [])
 
     def test_batch_runs_one_clip_pass_and_answers_in_input_order(self):
@@ -319,15 +309,17 @@ class OcrUploadTests(unittest.TestCase):
             provider = "stub"
             warnings = []
 
-        def fake_ocr(path: str):
+        self.devices: list = []
+
+        def fake_ocr(path: str, device=None):
             self.seen.append(path)
+            self.devices.append(device)
             with open(path, "rb") as handle:
                 self.payload = handle.read()
             return StubOcrResult()
 
         patches = [
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main.runtime, "ocr", fake_ocr),
             patch.object(main.runtime, "ocr_provider", None),
         ]
@@ -338,12 +330,14 @@ class OcrUploadTests(unittest.TestCase):
     def test_multipart_part_lands_in_the_temp_file_with_its_extension(self):
         image = png_bytes("red")
         response = self.client.post(
-            "/api/ai/ocr",
+            "/api/ai/ocr?device=cuda:1",
             files=[("image", ("scan.png", image, "image/png"))],
             headers=HEADERS,
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["text"], "hello")
+        # The device is the backend's setting, sent with the call.
+        self.assertEqual(self.devices, ["cuda:1"])
         self.assertEqual(self.payload, image)
         self.assertTrue(self.seen[0].endswith(".png"))
         # The temp file is removed whichever shape was used.

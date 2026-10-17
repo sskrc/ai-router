@@ -70,18 +70,12 @@ class EmbeddingImportFallbackTests(unittest.TestCase):
         self.assertNotEqual(runtime.embedding_signature, "")
 
 
-class EmbeddingGateTests(unittest.TestCase):
-    """The model serves two features, so one of them is enough to load it."""
+class EmbeddingLoadTests(unittest.TestCase):
+    """The model serves similarity grouping and semantic search, and whether
+    either is on is the backend's: it asks only for what is on, so a call is
+    the reason to load (architecture-review-ai-node-settings-2026-10-17.md)."""
 
-    @staticmethod
-    def _flags(similarity: bool, semantic_search: bool):
-        values = {
-            "photo_similarity_detection_enabled": similarity,
-            "photo_semantic_search_enabled": semantic_search,
-        }
-        return lambda key, default=False: values.get(key, default)
-
-    def _load_with(self, similarity: bool, semantic_search: bool) -> FaceVisionRuntime:
+    def test_a_call_loads_the_model(self):
         runtime = FaceVisionRuntime()
         broken_transformers = ModuleType("transformers")
 
@@ -89,29 +83,11 @@ class EmbeddingGateTests(unittest.TestCase):
             raise RuntimeError(f"Could not import module '{name}'")
 
         broken_transformers.__getattr__ = _raise
-        with patch.object(
-            face_worker, "bool_config", self._flags(similarity, semantic_search)
-        ), patch.dict(
-            sys.modules,
-            {"transformers": broken_transformers, "torch": ModuleType("torch")},
-        ):
+        with patch.dict(sys.modules, {"transformers": broken_transformers, "torch": ModuleType("torch")}):
             runtime._load_embedding_model()
-        return runtime
-
-    def test_semantic_search_alone_still_loads_the_model(self):
-        runtime = self._load_with(similarity=False, semantic_search=True)
-        # It got past the gate and into the (deliberately broken) load path,
-        # which is the only place that stamps the signature.
+        # It went into the (deliberately broken) load path, the only place
+        # that stamps the signature.
         self.assertNotEqual(runtime.embedding_signature, "")
-        self.assertEqual(runtime.embedding_device, "disabled")
-
-    def test_similarity_alone_still_loads_the_model(self):
-        runtime = self._load_with(similarity=True, semantic_search=False)
-        self.assertNotEqual(runtime.embedding_signature, "")
-
-    def test_both_disabled_skips_the_load_entirely(self):
-        runtime = self._load_with(similarity=False, semantic_search=False)
-        self.assertEqual(runtime.embedding_signature, "")
         self.assertEqual(runtime.embedding_device, "disabled")
 
 

@@ -10,12 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from ai_worker_common import (
-    bool_config,
     log_info,
-    provider_signature,
     release_torch_memory,
     resolve_yomitoku_device,
-    str_config,
 )
 
 
@@ -540,34 +537,26 @@ class YomitokuOcrProvider:
 
 
 class RuntimeManager:
+    """The OCR provider, for the device the calls ask for. The backend sends
+    its setting (`ai_ocr_device`) with each call, so the admin screen's
+    choice applies from the next OCR on any node; a call for another device
+    than the loaded one rebuilds the provider."""
+
     def __init__(self):
         self.lock = threading.Lock()
-        self.ocr_signature = ""
         self.ocr_provider: Optional[YomitokuOcrProvider] = None
 
-    def _build_ocr_provider(self) -> Optional[YomitokuOcrProvider]:
-        if not bool_config("yomitoku_ocr_enabled", True):
-            return None
-        return YomitokuOcrProvider(str_config("ai_ocr_device", "auto"))
-
-    def refresh(self) -> None:
-        ocr_sig = provider_signature(["yomitoku_ocr_enabled", "ai_ocr_device"])
+    def provider_for(self, device: Optional[str]) -> YomitokuOcrProvider:
+        requested = (device or "auto").strip() or "auto"
         with self.lock:
-            if ocr_sig != self.ocr_signature:
+            if self.ocr_provider is None or self.ocr_provider.requested_device != requested:
                 if self.ocr_provider:
                     self.ocr_provider.unload()
-                self.ocr_provider = self._build_ocr_provider()
-                self.ocr_signature = ocr_sig
-            elif not bool_config("yomitoku_ocr_enabled", True):
-                if self.ocr_provider:
-                    self.ocr_provider.unload()
-                self.ocr_provider = None
+                self.ocr_provider = YomitokuOcrProvider(requested)
+            return self.ocr_provider
 
-    def ocr(self, image_path: str) -> OcrResult:
-        self.refresh()
-        if not self.ocr_provider:
-            return OcrResult(provider="disabled")
-        return self.ocr_provider.analyze(image_path)
+    def ocr(self, image_path: str, device: Optional[str] = None) -> OcrResult:
+        return self.provider_for(device).analyze(image_path)
 
     def unload_idle(self, idle_timeout_seconds: float) -> None:
         if idle_timeout_seconds <= 0:
@@ -582,20 +571,26 @@ class RuntimeManager:
             log_info(f"Unloading idle Yomitoku OCR model (device {provider.device})")
             provider.unload()
 
-    def ocr_status(self, ensure_loaded: bool = False) -> dict:
-        self.refresh()
-        if not self.ocr_provider:
+    def ocr_status(self, ensure_loaded: bool = False, device: Optional[str] = None) -> dict:
+        """The provider's state. Asked to load (the start-up benchmark, a batch
+        about to start), it loads for `device`; otherwise it reports the one
+        the last call made, or that none is loaded yet."""
+        if ensure_loaded:
+            return self.provider_for(device).status(ensure_loaded=True)
+        with self.lock:
+            provider = self.ocr_provider
+        if provider is None:
             return {
-                "provider": "disabled",
-                "configured_device": str_config("ai_ocr_device", "auto"),
+                "provider": "yomitoku",
+                "configured_device": device or "auto",
                 "device": "none",
                 "actual_device": None,
                 "loaded": False,
                 "supported_devices": ["cuda", "cpu"],
-                "status": "disabled",
+                "status": "unloaded",
                 "error": None,
             }
-        return self.ocr_provider.status(ensure_loaded=ensure_loaded)
+        return provider.status(ensure_loaded=False)
 
     def status(self) -> dict:
         return {

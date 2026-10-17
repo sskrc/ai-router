@@ -42,7 +42,6 @@ class EncodeTextApiTests(unittest.TestCase):
         self.client = TestClient(main.app)
         patches = [
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main, "face_runtime", self.runtime),
             patch.object(face_worker, "face_runtime", self.runtime),
         ]
@@ -215,7 +214,9 @@ class EncodeTextsRuntimeTests(unittest.TestCase):
 
 
 class EmbeddingResidencyTests(unittest.TestCase):
-    """1-F: search keeps the model warm; an explicit unload still drops it."""
+    """1-F: search keeps the model warm; an explicit unload still drops it.
+    The backend sends queries only while semantic search is on, so a query
+    encoded is what keeps the model."""
 
     def _runtime(self):
         runtime = face_worker.FaceVisionRuntime()
@@ -227,15 +228,13 @@ class EmbeddingResidencyTests(unittest.TestCase):
 
     def test_semantic_search_keeps_the_embedding_model_resident(self):
         runtime = self._runtime()
-        with patch.object(face_worker, "bool_config", lambda key, default=False: True):
-            runtime.unload_idle(1.0)
+        runtime.text_encoded = True
+        runtime.unload_idle(1.0)
         self.assertIsNotNone(runtime.embedding_model)
 
     def test_without_semantic_search_the_idle_model_is_dropped(self):
         runtime = self._runtime()
-        with patch.object(face_worker, "bool_config", lambda key, default=False: False), patch.object(
-            face_worker, "release_torch_memory", lambda: None
-        ):
+        with patch.object(face_worker, "release_torch_memory", lambda: None):
             runtime.unload_idle(1.0)
         self.assertIsNone(runtime.embedding_model)
 

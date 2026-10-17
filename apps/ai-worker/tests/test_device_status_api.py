@@ -16,8 +16,10 @@ from ai_worker_common import resolve_yomitoku_device  # noqa: E402
 class FakeRuntime:
     def __init__(self):
         self.calls = []
+        self.devices = []
 
-    def ocr_status(self, ensure_loaded: bool = False) -> dict:
+    def ocr_status(self, ensure_loaded: bool = False, device=None) -> dict:
+        self.devices.append(device)
         self.calls.append(ensure_loaded)
         return {
             "provider": "yomitoku",
@@ -97,7 +99,6 @@ class DeviceStatusApiTests(unittest.TestCase):
 
         with (
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main, "runtime", fake_runtime),
             patch.object(main, "face_runtime", fake_face_runtime),
         ):
@@ -143,17 +144,18 @@ class DeviceStatusApiTests(unittest.TestCase):
         with (
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(main, "AI_WORKER_MODE", "yomitoku"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main, "runtime", fake_runtime),
             patch.object(main, "face_runtime", fake_face_runtime),
         ):
             response = client.get(
-                "/api/ai/status?ensure_loaded=true",
+                "/api/ai/status?ensure_loaded=true&device=cuda:1",
                 headers={"X-Internal-Token": "test-token"},
             )
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertEqual(payload["ocr"]["provider"], "yomitoku")
+            # The OCR device is the backend's setting, sent with the call.
+            self.assertEqual(fake_runtime.devices[-1], "cuda:1")
             self.assertNotIn("face", payload)
             self.assertNotIn("image_embedding", payload)
             self.assertEqual(fake_runtime.calls, [True])
@@ -163,7 +165,6 @@ class DeviceStatusApiTests(unittest.TestCase):
         with (
             patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(main, "AI_WORKER_MODE", "face"),
-            patch.object(main, "refresh_worker_runtime", return_value=None),
             patch.object(main, "runtime", fake_runtime),
             patch.object(main, "face_runtime", fake_face_runtime),
         ):

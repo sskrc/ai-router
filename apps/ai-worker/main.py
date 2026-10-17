@@ -31,7 +31,6 @@ _common.forbid_inspection()
 
 from ai_worker_common import (
     INTERNAL_API_TOKEN,
-    fetch_remote_config,
     log_error,
     log_info,
     model_idle_timeout_seconds,
@@ -207,20 +206,15 @@ def _ocr_suffix(filename: Optional[str], mime: Optional[str]) -> str:
     return ".png"
 
 
-def refresh_worker_runtime() -> None:
-    fetch_remote_config()
-    runtime.refresh()
-
-
-def collect_device_status(ensure_loaded: bool = False) -> dict:
+def collect_device_status(ensure_loaded: bool = False, device: Optional[str] = None) -> dict:
     """The status of this process's own model family only. Asked to load
     (`ensure_loaded`, the start-up benchmark), it loads only that family:
     the OCR process used to load InsightFace and the face process YomiToku,
-    holding the VRAM until the idle unload (AR-104)."""
-    refresh_worker_runtime()
+    holding the VRAM until the idle unload (AR-104). `device` is the OCR's
+    (the backend's setting), for a load."""
     status: dict = {"status": "ok"}
     if mode_allows("yomitoku"):
-        status["ocr"] = runtime.ocr_status(ensure_loaded=ensure_loaded)
+        status["ocr"] = runtime.ocr_status(ensure_loaded=ensure_loaded, device=device)
     if mode_allows("face"):
         status["face"] = face_runtime.face_status(ensure_loaded=ensure_loaded)
     if mode_allows("clip"):
@@ -362,17 +356,22 @@ async def _ocr_temp_file(request: Request) -> tuple[str, Optional[str]]:
 
 
 @app.post("/api/ai/ocr")
-async def post_ocr(request: Request, x_internal_token: Optional[str] = Header(None)):
+async def post_ocr(
+    request: Request,
+    device: Optional[str] = None,
+    x_internal_token: Optional[str] = Header(None),
+):
+    """OCR one image on `device` (`auto`, `cpu`, `cuda:<n>`): the backend's
+    setting, sent with each call."""
     require_internal_token(x_internal_token)
     if not mode_allows("yomitoku"):
         raise HTTPException(status_code=404, detail=f"OCR is not served by mode {AI_WORKER_MODE}")
     filename: Optional[str] = None
     try:
-        refresh_worker_runtime()
         tmp_path, filename = await _ocr_temp_file(request)
         try:
             async with _INFERENCE_LOCK:
-                result = await asyncio.to_thread(runtime.ocr, tmp_path)
+                result = await asyncio.to_thread(runtime.ocr, tmp_path, device)
             device = runtime.ocr_provider.runtime_device() if runtime.ocr_provider else "disabled"
             warnings = list(result.warnings or [])
             if result.provider == "disabled" and not warnings:
@@ -523,7 +522,6 @@ async def post_photo_analyze(
         raise HTTPException(status_code=400, detail="At least one analysis output must be requested")
 
     try:
-        refresh_worker_runtime()
         if not parsed.batched:
             image_bytes, frame_ms = parsed.items[0]
             async with _INFERENCE_LOCK:
@@ -623,7 +621,6 @@ async def post_photo_encode_text(
         )
 
     try:
-        refresh_worker_runtime()
         model_id: Optional[str] = None
         vectors: List[Optional[List[float]]] = []
         # Deliberately NOT under _INFERENCE_LOCK: a user waiting on a search
@@ -684,16 +681,14 @@ def _maybe_restart_after_unload() -> None:
 
 
 @app.post("/api/ai/load")
-async def post_load(x_internal_token: Optional[str] = Header(None)):
-    """Warm this service's model ahead of a batch."""
+async def post_load(device: Optional[str] = None, x_internal_token: Optional[str] = Header(None)):
+    """Warm this service's model ahead of a batch (the OCR on `device`, the
+    backend's setting)."""
     require_internal_token(x_internal_token)
     try:
         def _load() -> dict:
-            # A batch is starting: take the current settings, not a cached copy.
-            fetch_remote_config(force=True)
             if mode_allows("yomitoku"):
-                runtime.refresh()
-                runtime.ocr_status(ensure_loaded=True)
+                runtime.ocr_status(ensure_loaded=True, device=device)
             if mode_allows("face"):
                 face_runtime.face_status(ensure_loaded=True)
             if mode_allows("clip"):
@@ -741,6 +736,7 @@ async def post_unload(x_internal_token: Optional[str] = Header(None)):
 @app.get("/api/ai/status")
 async def get_device_status(
     ensure_loaded: bool = False,
+    device: Optional[str] = None,
     x_internal_token: Optional[str] = Header(None),
 ):
     """Report worker/model state.
@@ -751,7 +747,7 @@ async def get_device_status(
     """
     require_internal_token(x_internal_token)
     try:
-        return await asyncio.to_thread(collect_device_status, ensure_loaded)
+        return await asyncio.to_thread(collect_device_status, ensure_loaded, device)
     except HTTPException:
         raise
     except Exception as e:
@@ -762,8 +758,6 @@ async def get_device_status(
 if __name__ == "__main__":
     import uvicorn
 
-    fetch_remote_config()
-    runtime.refresh()
     log_info(f"AI worker ready: {json.dumps(runtime.status(), ensure_ascii=False)}")
     log_info("Starting AI Worker API in API-only mode")
     uvicorn.run(

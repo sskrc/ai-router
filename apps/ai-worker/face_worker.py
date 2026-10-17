@@ -346,21 +346,16 @@ class FaceVisionRuntime:
         self.embedding_force_fp32 = False
         # Whether the resident model was loaded under that rule.
         self.embedding_loaded_fp32_forced = False
+        # Whether a search query has been encoded: the model then stays
+        # through idle periods (see unload_idle).
+        self.text_encoded = False
 
     def _face_signature(self) -> str:
-        return provider_signature(
-            [
-                "photo_face_detection_enabled",
-                "photo_ai_device_policy",
-                "photo_face_det_size",
-            ]
-        )
+        return provider_signature(["photo_ai_device_policy", "photo_face_det_size"])
 
     def _embedding_signature(self) -> str:
         return provider_signature(
             [
-                "photo_similarity_detection_enabled",
-                "photo_semantic_search_enabled",
                 "photo_ai_device_policy",
                 "photo_image_embedding_model",
                 "photo_image_embedding_trust_remote_code",
@@ -368,15 +363,6 @@ class FaceVisionRuntime:
         )
 
     def _load_face_app(self) -> None:
-        if not bool_config("photo_face_detection_enabled", True):
-            self.face_app = None
-            self.face_device = "disabled"
-            self.face_loaded = False
-            self.face_execution_provider = "disabled"
-            self.face_execution_providers = []
-            self.face_ctx_id = None
-            self.face_load_error = None
-            return
         signature = self._face_signature()
         if self.face_app is not None and signature == self.face_signature:
             return
@@ -476,16 +462,8 @@ class FaceVisionRuntime:
 
     def _load_embedding_model(self, force_fp32: bool = False) -> None:
         # Two consumers share one model: similarity grouping (image tower) and
-        # semantic search (both towers). It is only skipped when neither wants
-        # it (1-D).
-        if not bool_config("photo_similarity_detection_enabled", True) and not bool_config(
-            "photo_semantic_search_enabled", True
-        ):
-            self.embedding_model = None
-            self.embedding_processor = None
-            self.embedding_dtype = None
-            self.embedding_device = "disabled"
-            return
+        # semantic search (both towers). The backend asks only for what is
+        # switched on, so a call is the reason to load it.
         if force_fp32:
             self.embedding_force_fp32 = True
         force_fp32 = self.embedding_force_fp32
@@ -611,11 +589,12 @@ class FaceVisionRuntime:
             self.unload_face()
         # Semantic search encodes a query per search, so an idle unload would
         # put a cold load (several seconds of weights + CUDA context) in front
-        # of a user waiting for results. The trade is ~0.8 GB of VRAM held for
-        # as long as search is enabled. An explicit POST /api/ai/unload still
-        # drops it — that call is the scheduler handing the GPU to another
-        # model, and it must always win.
-        if bool_config("photo_semantic_search_enabled", True):
+        # of a user waiting for results. Once a query has been encoded (the
+        # backend sends them only while semantic search is on), the model
+        # stays: ~0.8 GB of VRAM. An explicit POST /api/ai/unload still drops
+        # it — that call is the scheduler handing the GPU to another model,
+        # and it must always win.
+        if self.text_encoded:
             return
         if self.embedding_model is not None and now - self.embedding_last_used > idle_timeout_seconds:
             self.unload_embedding()
@@ -704,6 +683,7 @@ class FaceVisionRuntime:
         if self.embedding_model is None or self.embedding_processor is None:
             return None, [None] * len(texts)
         self.embedding_last_used = time.monotonic()
+        self.text_encoded = True
         import torch
 
         prompts = [str(text) for text in texts]
@@ -769,8 +749,6 @@ class FaceVisionRuntime:
 
     def detect_faces(self, image: Image.Image, frame_ms: Optional[int] = None) -> List[dict]:
         self._load_face_app()
-        if not bool_config("photo_face_detection_enabled", True):
-            return []
         self.face_last_used = time.monotonic()
         if self.face_app is not None:
             rgb = np.asarray(image if image.mode == "RGB" else image.convert("RGB"))
@@ -841,20 +819,6 @@ class FaceVisionRuntime:
     def face_status(self, ensure_loaded: bool = False) -> dict:
         if ensure_loaded:
             self._load_face_app()
-        if not bool_config("photo_face_detection_enabled", True):
-            return {
-                "provider": "disabled",
-                "backend": "disabled",
-                "device": "none",
-                "loaded": False,
-                "detector_model": "none",
-                "execution_provider": "none",
-                "execution_providers": [],
-                "ctx_id": None,
-                "det_size": int_config("photo_face_det_size", 640),
-                "error": None,
-            }
-
         actual_device = self.face_device
         if actual_device == "opencv_cpu_fallback":
             actual_device = "cpu"
@@ -981,21 +945,13 @@ def load_face_image_bytes(data: bytes) -> Image.Image:
     return _prepare_face_image(Image.open(BytesIO(data)))
 
 
-FACES_DISABLED = "face detection is disabled"
-
-
 def _detect_or_skip(image: Image.Image, frame_ms: Optional[int], include_faces: bool) -> tuple[list, Optional[str]]:
-    """The faces, or why none were looked for.
-
-    With face detection switched off, ``detect_faces`` returns an empty list
-    that reads as "looked, found nobody"; the backend then replaced the
-    faces on record (and the manual work on them) with nothing (PA-24).
-    The reason travels as ``faces_skipped`` instead.
-    """
+    """The faces, when the call asks for them. Whether face detection is on
+    is the backend's: it does not ask while it is off, and keeps the faces on
+    record then (PA-24). ``faces_skipped`` stays in the answer for a reason
+    the worker has not to look."""
     if not include_faces:
         return [], None
-    if not bool_config("photo_face_detection_enabled", True):
-        return [], FACES_DISABLED
     return face_runtime.detect_faces(image, frame_ms=frame_ms), None
 
 
