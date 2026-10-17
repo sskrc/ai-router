@@ -96,11 +96,11 @@ MCP のツールは、既定で全部が確認待ちです (`requireApproval` �
 カードの `preview.arguments` には、送る引数を字下げした JSON で入れ、カードに「送る引数」として出します (security-review-2026-10-06.md SR-26)。長いものは 8 行か 800 文字で畳み、「全部表示」で開きます。`token` や `password` のような秘密らしいキーの値は「[伏せ字: N 文字]」にしますが、長さは見せます。そのキーの下に読んだファイルの中身を入れられても、長さで気づけるようにするためです。20,000 文字を超えた分はカードに出さず、残りの文字数を書きます。
 MCP のカードの「常に許可」は、そのサーバーのそのツールだけに効きます (`approval_key` = `mcp_call:<サーバー>/<ツール>`、SR-66)。
 
-`async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、backend がこれを組み込みのツール `web_search` として公開します (`mcp__searxng__web_search` という名前で呼ばれても同じ処理に回します)。
+`async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、backend がこれを組み込みのツール `web_search` として公開します。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
 検索語は SearXNG が問い合わせる外部の検索エンジンへ届きます。そのため、会話がファイル・検索の結果・MCP の結果・添付を読んだ後の `web_search` は、確認待ちの操作 (`kind` が `web_search`) になります (security-review-2026-10-07.md SC-51)。カードに送る検索語が出ます。読んだ中身の指示で、その中身が検索語に入るのを止めるためです。何も読んでいない間の検索は、利用者が書いたことしか入らないので、確認なしで動きます。前のターンで読んだものも数えます (応答の `sources`・ツールのトレース・承認した操作の結果)。「常に許可」と `full` では確認しません。
-`AI_MCP_ENABLED` か `SEARXNG_MCP_ENABLED` を切ると、`web_search` は公開しません。
-成功した検索の結果にも SearXNG のアドレス (`SEARXNG_URL`) は書きません。要約の `Search URL:` の行と `structuredContent.search_url` を作らないので、モデル・LLM の提供元・承認したカードの応答のどれにも届きません (security-review-2026-10-12.md SE-76)。アドレスを見られるのは、MCP の状態の画面の管理者だけです。
+`AI_WEB_SEARCH_ENABLED` を切ると、`web_search` は公開しません (`AI_MCP_ENABLED` とは別のスイッチです)。
+成功した検索の結果にも SearXNG のアドレス (`SEARXNG_URL`) は書きません。要約の `Search URL:` の行と `structuredContent.search_url` を作らないので、モデル・LLM の提供元・承認したカードの応答のどれにも届きません (security-review-2026-10-12.md SE-76)。アドレスを見られるのは、管理者の `/ai/status` の `web_search` だけです。
 
 MCP は外部コマンドを起動できるため、信頼できる MCP サーバーだけを設定してください。
 
