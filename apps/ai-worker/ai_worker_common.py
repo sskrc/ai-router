@@ -216,12 +216,10 @@ def log_info(msg: str) -> None:
     print(f"[{timestamp}] INFO: {msg}", flush=True)
 
 
-def backend_headers(user_id: Optional[int] = None, admin: bool = False) -> dict:
+def backend_headers() -> dict:
+    # The token is the worker's whole identity: the backend takes it as the
+    # system and reads no uid from a header.
     headers = {}
-    if user_id is not None:
-        headers["X-User-ID"] = str(user_id)
-    if admin:
-        headers["X-Role"] = "admin"
     if INTERNAL_API_TOKEN:
         headers["X-Internal-Token"] = INTERNAL_API_TOKEN
     return headers
