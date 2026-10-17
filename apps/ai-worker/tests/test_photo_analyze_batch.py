@@ -81,9 +81,8 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(
             set(payload),
-            {"image_embedding_model", "image_embedding", "perceptual_hash", "faces", "faces_skipped"},
+            {"image_embedding_model", "image_embedding", "perceptual_hash", "faces"},
         )
-        self.assertIsNone(payload["faces_skipped"])
         self.assertEqual(self.runtime.encode_image_calls, 1)
         self.assertTrue(str(payload["perceptual_hash"]).startswith("phash64:"))
         self.assertEqual(len(payload["faces"]), 1)
@@ -94,7 +93,6 @@ class PhotoAnalyzeApiTests(unittest.TestCase):
         The worker never decides it on its own."""
         single = self.analyze({"image_b64": png_b64("red"), "include_faces": False}).json()
         self.assertEqual(single["faces"], [])
-        self.assertIsNone(single["faces_skipped"])
         self.assertEqual(self.runtime.detect_calls, [])
 
     def test_batch_runs_one_clip_pass_and_answers_in_input_order(self):
