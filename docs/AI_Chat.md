@@ -190,7 +190,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 `image_upscale` について:
 
 - `source` は `/` から始まる path です。
-- `model_id` は `/api/fs/ai/image-upscale/capabilities` の `models` に返る ID を使います。
+- `model_id` は `/api/fs/jobs/capabilities` の `upscale.models` に返る ID を使います。
 - `output_path` は `/` から始まる仮想パスで、`save_to_storage=true` のときだけ有効です。
 - `parent_path` だけを指定した場合は、そのディレクトリに自動生成名の PNG として保存します。
 - 確認待ちのカードは、元のファイルを uuid で固定します (モデルには見せない)。カードを押すまでの間に名前が変わっても同じファイルを処理し、押したときに今の path をルートから辿り直して権限を確かめます。
@@ -922,7 +922,7 @@ ffmpeg のツールは、Web の変換と同じジョブ管理で保存済みメ
 
 - 1 回の呼び出しで、複数の path をそれぞれ変換ジョブにできる
 - path から内部 ID (`file_uuid`) への解決はツールの中で行う (モデルが渡すのは path だけ)
-- Web の `/convert` API と同じジョブ管理 (`conversion_manager.start_job`) に、`save_to_storage=true` でジョブを作る
+- Web の `/api/fs/jobs` と同じジョブの開始 (`services::user_jobs::start_job`) で、`save_to_storage=true` のジョブを作る
 - モデルには変換元の path と変換先の形式だけを返し、`job_id` や状態確認の URL は画面が進捗の追跡に使う
 
 ## ツールとストレージの境界
@@ -935,7 +935,7 @@ ffmpeg のツールは、Web の変換と同じジョブ管理で保存済みメ
 - 名前を外す・動かす操作: 確かめた ino を渡す `unlink_child_if`・`remove_empty_directory`・`rename_entry_if` (`common/metadata.rs`)。名前だけで外す `unlink_child`・`rename_entry` は呼ばない。認可と実行の間に名前が別の ino に替わると、確かめていないものを外すため (`common/metadata.rs` の試験が呼び手を検査する)
 - 新しいファイルの保存 (`write_file` の新規作成・yt-dlp のダウンロード): アップロードと同じ `import_uploaded_file` (`api/upload.rs`)
 - 削除: Web・WebDAV と同じ `delete_and_announce` (`api/files.rs`)
-- 変換: Web の `/convert` と同じ `conversion_manager.start_job`
+- 変換・高解像度化: Web の `/api/fs/jobs` と同じ `services::user_jobs::start_job`
 - 写真検索: 写真画面と同じ統合検索 (`api/photos/search_unified.rs`)
 
 ## 生ログと詳細表示
