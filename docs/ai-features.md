@@ -150,7 +150,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 [apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに 3 つのプロセス (rag-yomitoku 8601 / rag-face 8602 / rag-clip 8603) として動きます (単体で起動したときの既定は `127.0.0.1:8000`)。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。
 
-設定のうち、OCR・顔検出・類似判定・意味検索の有効/無効は、管理画面で変えると再起動なしで反映されます。バックエンドの `GET /api/v1/internal/ai/worker-config` を 30 秒ごと (と `POST /api/ai/load` のたび) に読み直すためです。デバイスやモデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
+設定のうち、OCR・顔検出・類似判定・意味検索の有効/無効は、管理画面で変えると再起動なしで反映されます。バックエンドの `GET /api/v1/worker/ai/worker-config` を 30 秒ごと (と `POST /api/ai/load` のたび) に読み直すためです。デバイスやモデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
 | エンドポイント | 機能 |
 | --- | --- |

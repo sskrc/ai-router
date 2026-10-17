@@ -42,7 +42,7 @@ os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 # Set-but-empty is deliberate on an AI-only node and stays empty.
 API_BASE_URL = os.getenv(
     "INTERNAL_BACKEND_API_URL",
-    f"http://127.0.0.1:{(os.getenv('FS_API_PORT') or '3000').strip()}/api/v1/internal",
+    f"http://127.0.0.1:{(os.getenv('FS_API_PORT') or '3000').strip()}/api/v1/worker",
 ).rstrip("/")
 # The AI-node token. It is accepted on the worker-config endpoint only and
 # never selects a user id, so a compromised inference node cannot use it to
