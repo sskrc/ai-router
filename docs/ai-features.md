@@ -39,7 +39,9 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 | `caption` | 画面の「RAG index (キャプション) に使う」 |
 | `chat_default` | チャットの既定 |
 | `id` | 切替用の識別子。無ければ決定的に補完 |
-| `api_key` / `temperature` / `context_length` | `openai` 行だけが任意で持つ。`api_key` が空なら env `OPENAI_API_KEY` |
+| `temperature` | 任意。無ければ 0.2、空文字なら送らない (受け付けない推論モデル向け) |
+| `context_length` | 任意。Ollama にはこの長さで読み込ませる (無ければモデル自身の長さを `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` に収めた長さ)。ホスト型 API では、チャットの使用率の分母になる |
+| `api_key` | `openai` 行だけが任意で持つ。空なら env `OPENAI_API_KEY` |
 
 サービスは別々のプロセスなので、どれも同時に動かせるように見えます。しかし同じ GPU に載ったサービスは VRAM を分け合っており、重いモデルを同時に 1 つしか載せられない GPU もあります。そのため各行は `group` を持ちます。グループは 1 つの物理リソースを表し、同じグループのエンドポイントは同時に実行されません。グループの名前 (gpu1、remote1 など) は管理者が付け、空のときは `gpu1`、`openai` 行は `cloud` になります。
 
@@ -49,7 +51,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた AI ゲートウェイ (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`X-Internal-Token` 必須) を使う場合は、`http://<AIノード>:28090/ollama` のように登録します。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照してください。
 
-バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め常に `X-Internal-Token` を付けるので、ローカル/ゲートウェイ経由の区別なく同じコードで動きます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
+バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め常に `X-Internal-Token` を付けるので、ローカル/ゲートウェイ経由の区別なく同じコードで動きます。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。`openai` の行には内部トークンを付けない別のクライアントを使います。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
 ### キューの同時実行制御
 

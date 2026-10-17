@@ -12,20 +12,20 @@
 ## 1. Ollama を呼んでいる場所 (全件)
 
 バックエンド (Rust) に Ollama クライアントが **2 組**ある。チャット側
-[`ai_chat/ollama.rs`](../../../../apps/backend-rs/src/ai_chat/ollama.rs) (573 行) と
-インデックス側 [`rag_index_worker/ollama.rs`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs) (728 行)
+`ai_chat/ollama.rs` (573 行) と
+インデックス側 `rag_index_worker/ollama.rs` (728 行)
 で、`show` / `pull` / `ensure_*_available` / ビジョン判定はほぼ同じ実装の複製。
 
 | Ollama エンドポイント | 何に使うか | 呼び元 |
 | --- | --- | --- |
-| `POST /api/chat` (NDJSON ストリーム、`tools`) | エージェントループの 1 ステップ | [`ollama_chat_once`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L338) ← [`runtime.rs:120`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L120) |
+| `POST /api/chat` (NDJSON ストリーム、`tools`) | エージェントループの 1 ステップ | `ollama_chat_once` ← [`runtime.rs:120`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L120) |
 | `POST /api/chat` (非ストリーム、メッセージに `images`) | チャット添付画像・`inspect_file` の画像解析 | [`attachments.rs:163`](../../../../apps/backend-rs/src/ai_chat/attachments.rs#L163) ← attachments.rs:71 / 116、[`fs_helpers.rs:970`](../../../../apps/backend-rs/src/ai_chat/fs_helpers.rs#L970) |
-| `POST /api/chat` (非ストリーム、`images`) | 索引時の画像キャプション・動画フレームキャプション | [`analyze_image_with_ollama`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L314) ← ollama.rs:396、[`video.rs:188`](../../../../apps/backend-rs/src/workers/rag_index_worker/video.rs#L188) |
+| `POST /api/chat` (非ストリーム、`images`) | 索引時の画像キャプション・動画フレームキャプション | `analyze_image_with_ollama` ← ollama.rs:396、[`video.rs:188`](../../../../apps/backend-rs/src/workers/rag_index_worker/video.rs#L188) |
 | `POST /api/chat` (`think: false`、応答の `eval_count` / `eval_duration`) | 起動ベンチマークの tokens/sec | [`run_ollama_benchmark`](../../../../apps/backend-rs/src/ai_chat/startup_benchmarks.rs#L878) |
-| `POST /api/chat` (`messages: []`, `keep_alive: 0`) | モデルの即時アンロード | [`unload_ollama_model`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L514)、[`photo_index_worker.rs:1222`](../../../../apps/backend-rs/src/workers/photo_index_worker.rs#L1222) |
-| `POST /api/show` | モデルの存在確認・`context_length`・ビジョン対応判定 | [`ensure_ollama_model_available`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L231) (60 秒キャッシュ)、[`resolve_num_ctx`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L61)、[`ollama_show_response_supports_images`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L72)、インデックス側の同名関数 |
-| `POST /api/pull` | 無いモデルを自動 pull (30 分タイムアウト) | [`ollama_pull_model`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L183) と同名のインデックス側 |
-| `GET /api/ps` | 常駐モデル一覧: チャットの `model_loading` → `inference` 表示、アンロード完了待ち、隣接サービスの追い出し | [`spawn_model_status_poller`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L942)、[`loaded_ollama_models`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L530)、[`unload_all_ollama_models`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L561)、photo_index_worker.rs:1225 |
+| `POST /api/chat` (`messages: []`, `keep_alive: 0`) | モデルの即時アンロード | `unload_ollama_model`、[`photo_index_worker.rs:1222`](../../../../apps/backend-rs/src/workers/photo_index_worker.rs#L1222) |
+| `POST /api/show` | モデルの存在確認・`context_length`・ビジョン対応判定 | `ensure_ollama_model_available` (60 秒キャッシュ)、`resolve_num_ctx`、`ollama_show_response_supports_images`、インデックス側の同名関数 |
+| `POST /api/pull` | 無いモデルを自動 pull (30 分タイムアウト) | `ollama_pull_model` と同名のインデックス側 |
+| `GET /api/ps` | 常駐モデル一覧: チャットの `model_loading` → `inference` 表示、アンロード完了待ち、隣接サービスの追い出し | [`spawn_model_status_poller`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L942)、`loaded_ollama_models`、`unload_all_ollama_models`、photo_index_worker.rs:1225 |
 | `GET /api/version` | 死活監視 | [`probe_ollama`](../../../../apps/backend-rs/src/ai_chat/status_payload.rs#L7) (`/ai/status`)、[`service_health.rs:219`](../../../../apps/backend-rs/src/api/service_health.rs#L219) (`/system/services`)、[`service_reachable`](../../../../apps/backend-rs/src/workers/rag_index_worker/mod.rs#L358) |
 
 フロントエンドは Ollama を直接呼ばない。バックエンドの応答の中の `ollama` キーと文字列 `'ollama'` に依存している (§7)。
@@ -50,7 +50,7 @@
 
 - ツール定義 [`native_tool_schema`](../../../../apps/backend-rs/src/ai_chat/schema.rs#L394) は `{"type":"function","function":{name,description,parameters}}`
 - tool メッセージ [`tool_message`](../../../../apps/backend-rs/src/ai_chat/prompt.rs#L77) は `tool_call_id` を持つ (`tool_name` / `name` も併記)
-- [`parse_tool_call`](../../../../apps/backend-rs/src/ai_chat/ollama.rs#L504) は `arguments` がオブジェクトでも文字列でも受ける
+- `parse_tool_call` は `arguments` がオブジェクトでも文字列でも受ける
 
 つまりエージェントループの**会話部分は 9 割 OpenAI 形**で、Ollama 固有なのはモデル管理 (show / pull / ps / keep_alive) と
 `num_ctx`、`thinking` の置き場、画像の置き場、ベンチの指標。
@@ -79,9 +79,9 @@
 グループの意味論 (`docs/ai-features.md` §排他):
 
 - 同じグループの行は同時に走らない。バッチ開始時にスロットを取り、**隣の行へ unload を送ってから**自分のモデルを載せる
-  ([`unload_group_endpoints`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L448))
+  (`unload_group_endpoints`)
 - チャットは開始時にグループの優先権を立て、バッチはアイテム境界で止まって全部 unload する
-  ([`pause_for_interactive_gpu`](../../../../apps/backend-rs/src/workers/rag_index_worker/ollama.rs#L480))
+  (`pause_for_interactive_gpu`)
 - チャットは `queue_wait` を出しながらバッチが譲るのを待つ ([`wait_for_gpu_slots`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L921))
 
 GPU を使わない外部 API をこの表に**そのまま**入れたときに起きること (方針で扱う):
