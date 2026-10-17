@@ -119,6 +119,9 @@ lto = "thin"
 strip = "debuginfo"
 
 [dev-dependencies]
+# The TypeScript types of the settings, written into the web app by a test
+# of `common::settings` (architecture-review-settings-2026-10-17.md).
+ts-rs = "12.0.1"
 # `ServiceExt::oneshot` for driving a Router through its middleware in tests.
 tower = { version = "0.5", features = ["util"] }
 # A paused clock (`start_paused`) for the tests whose assertions are about
