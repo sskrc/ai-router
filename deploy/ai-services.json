@@ -1,0 +1,11 @@
+{
+  "$comment": "The AI services, in one place (architecture-review-ai-services-2026-10-18.md). The setup (async-setup.sh: units, the AI gateway's routes, the default endpoint table, the loopback guard), the backend (common::ai_services: the services an endpoint row may name, the default table, the Whisper service's port; the screens get the names from it) and the AI worker (its families and their ports) read it. family: llm = an LLM server (ollama, OpenAI-compatible), ai-worker = a mode of apps/ai-worker, whisper = the Rust Whisper service. unit: its systemd unit. install: the setting that installs it. port: where it listens on its host; ollama's comes from OLLAMA_HOST. model: the model of the default table's row.",
+  "services": [
+    { "name": "ollama", "family": "llm", "unit": "ollama", "install": "INSTALL_OLLAMA", "port": 11434, "model": "gemma4:e4b" },
+    { "name": "openai", "family": "llm" },
+    { "name": "whisper", "family": "whisper", "unit": "rag-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
+    { "name": "yomitoku", "family": "ai-worker", "unit": "rag-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
+    { "name": "face", "family": "ai-worker", "unit": "rag-face", "install": "INSTALL_AI_FACE", "port": 8602 },
+    { "name": "clip", "family": "ai-worker", "unit": "rag-clip", "install": "INSTALL_AI_CLIP", "port": 8603 }
+  ]
+}

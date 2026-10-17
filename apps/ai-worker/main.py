@@ -30,13 +30,20 @@ from ai_worker_common import (  # noqa: E402
     model_idle_timeout_seconds,
 )
 
+# The AI services, as the repository lists them for the setup, the backend
+# and this worker (architecture-review-ai-services-2026-10-18.md): the families
+# this worker serves are its `ai-worker` entries, and each listens on the
+# entry's port.
+AI_SERVICES = json.loads((Path(__file__).resolve().parents[2] / "deploy" / "ai-services.json").read_text())["services"]
+FAMILY_PORTS = {service["name"]: service["port"] for service in AI_SERVICES if service["family"] == "ai-worker"}
+
 # One process serves ONE model family, by construction: `create_app(family)`
 # registers that family's routes and runtime only (yomitoku: OCR, face:
 # InsightFace, clip: the photo image embedding, its text tower and the
 # perceptual hash). The process was one app with every route, each guarding
 # itself with an `if` on the mode, and a missed `if` loaded another family's
 # model (architecture-review-ai-worker-2026-10-18.md AR-104).
-FAMILIES = ("yomitoku", "face", "clip")
+FAMILIES = tuple(FAMILY_PORTS)
 
 
 class PhotoEncodeTextRequest(BaseModel):
@@ -507,7 +514,7 @@ if __name__ == "__main__":
     uvicorn.run(
         app,
         host=os.getenv("AI_WORKER_HOST", "127.0.0.1"),
-        # AI_WORKER_SERVICE_PORT wins over the shared env file's
-        # AI_WORKER_PORT (systemd EnvironmentFile overrides Environment=).
-        port=int(os.getenv("AI_WORKER_SERVICE_PORT") or os.getenv("AI_WORKER_PORT", "8000")),
+        # The family's port of the list: the setup's routes and the default
+        # endpoint table read the same one.
+        port=FAMILY_PORTS[family],
     )

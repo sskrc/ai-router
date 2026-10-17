@@ -13,16 +13,18 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 キューはタスクの種類ごとに 1 つで、名前は種類から決まります (`workers/task_kind.rs`)。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (常駐 Web API サービス) で動きます。
 
-| キュー | サービス | 既定ポート | 内容 |
-| --- | --- | --- | --- |
-| `tasks:caption` | エンドポイント表で「RAG index (キャプション) に使う」を付けた LLM 行 (ollama / openai) | 11434 / 任意 | 画像キャプション / 動画フレームキャプション |
-| `tasks:ocr` | rag-yomitoku | 8601 | OCR |
-| `tasks:face` | rag-face | 8602 | 顔検出 (InsightFace) |
-| `tasks:clip` | rag-clip | 8603 | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
-| `tasks:transcription` | rag-whisper | 8604 | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
-| `tasks:rag_index` | — (rag_index_worker) | — | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (グループは借りない。埋め込みは常駐の llama-server) |
-| `tasks:rag_delete` / `tasks:rag_repath` | — (rag_index_worker) | — | インデックスからの削除と、改名・移動での名前とパスの書き換え (モデルを使わず、インデックス作成のタスクより先に処理する) |
-| `tasks:photo_index` | — (バックエンド内) | — | 写真解析のコーディネータ/仕上げ (GPU 不使用) |
+AI サービスの一覧 (名前・種類・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
+
+| キュー | サービス | 内容 |
+| --- | --- | --- |
+| `tasks:caption` | エンドポイント表で「RAG index (キャプション) に使う」を付けた LLM 行 (ollama / openai) | 画像キャプション / 動画フレームキャプション |
+| `tasks:ocr` | rag-yomitoku | OCR |
+| `tasks:face` | rag-face | 顔検出 (InsightFace) |
+| `tasks:clip` | rag-clip | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
+| `tasks:transcription` | rag-whisper | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
+| `tasks:rag_index` | — (rag_index_worker) | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (グループは借りない。埋め込みは常駐の llama-server) |
+| `tasks:rag_delete` / `tasks:rag_repath` | — (rag_index_worker) | インデックスからの削除と、改名・移動での名前とパスの書き換え (モデルを使わず、インデックス作成のタスクより先に処理する) |
+| `tasks:photo_index` | — (バックエンド内) | 写真解析のコーディネータ/仕上げ (GPU 不使用) |
 
 各サービスの API は常時待機し、`POST /api/ai/load` / `POST /api/ai/unload` でモデルのロード/アンロード命令を受け付けます。OCR・写真解析・ロード/アンロードは、サービスの中で 1 件ずつ処理されます (画像検索のクエリを埋め込む `encode-text` だけは、画像のバッチの後ろに並ばない)。
 
@@ -105,7 +107,7 @@ Ollama の行でモデルがサーバーに無いときは自動で pull が走�
 
 ### 複数のエンドポイント
 
-エンドポイントを増やすには、上のエンドポイント表に行を足します (カンマ区切りで複数の URL を並べる設定はありません)。表が空か壊れているときは、全部のサービスが同じホストの既定のポート (Ollama 11434・OCR 8601・顔 8602・CLIP 8603・文字起こし 8604) にある表 (グループ `gpu1`) を使います。エンドポイントを決めるのはこの表だけで、サービスごとの URL の設定はありません。形の壊れた行・知らないサービスの行・URL が空の行は、その行だけを捨てます。
+エンドポイントを増やすには、上のエンドポイント表に行を足します (カンマ区切りで複数の URL を並べる設定はありません)。表が空か壊れているときは、全部のサービスが同じホストの既定のポート ([deploy/ai-services.json](../deploy/ai-services.json) の port) にある表 (グループ `gpu1`) を使います。エンドポイントを決めるのはこの表だけで、サービスごとの URL の設定はありません。形の壊れた行・知らないサービスの行・URL が空の行は、その行だけを捨てます。
 
 - チャット — リクエストの `model_id` の行 (チャット画面の切替。ブラウザに残る)、無ければ `chat_default` の行、それも無ければ最初の LLM 行を使います。グループは借りず、その行のグループにチャットの要求を立てます (上の「AI チャットの優先実行」)。
 - インデックスのステージ (キャプション・OCR・文字起こし) — 候補は、キャプションなら「RAG index (キャプション) に使う」を付けた行、ほかはそのサービスの行です。届かない行 (5 秒の確認を 30 秒覚えておく) と、キャプションではビジョン非対応の行を除き、ほかのサービスが少ないグループから (同じなら表の順) 空いているグループを借ります。1 バッチが取る件数は、バッチの大きさを届くグループの数で割った分です。空いたグループは、まだバッチを持たないステージに先に回し、残りをすでに動いているステージに回します。どこにも届かなければ、タスクは 60 秒後にキューに戻ります。
@@ -151,7 +153,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに 3 つのプロセス (rag-yomitoku 8601 / rag-face 8602 / rag-clip 8603) として動きます (単体で起動したときの既定は `127.0.0.1:8000`)。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common/ai_service_client.rs` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに 3 つのプロセス (rag-yomitoku / rag-face / rag-clip) として動きます。系統とポートは [deploy/ai-services.json](../deploy/ai-services.json) の `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common/ai_service_client.rs` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
