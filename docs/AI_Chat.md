@@ -708,7 +708,7 @@ URL のメディア情報を取得します。
 制限:
 
 - `yt-dlp` は backend が動くノードの PATH 上に必要。`async-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/rag-system/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
-- 版は依存まで `scripts/setup/yt-dlp-requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root のバックエンドが実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](setup.md#固定した版とハッシュの更新))
+- 版は依存まで `deploy/yt-dlp/requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root のバックエンドが実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](setup.md#固定した版とハッシュの更新))
 - 情報取得・検索・ダウンロードに時間の上限は無い (yt-dlp の終了を待つ)。ダウンロードは「実行」のリクエストとは別のタスクで走り、タブを閉じても止まらない
 - 最大ファイルサイズ既定値は `AI_YTDLP_MAX_FILE_MB=2048`
 - `save_to_storage=false` のような使い方は不可。保存前提

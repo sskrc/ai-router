@@ -1,7 +1,0 @@
-# scripts/hashed-locks.sh の入力 (SC-72): ここから locks/ のハッシュ付きの一覧を作る。インストーラが読むのは一覧だけ。
-# torch 系と onnxruntime の固定 -- https://download.pytorch.org/whl/cpu (AI_WORKER_TORCH_INDEX_URL=cpu)。
-# 2026-09-13 時点で cpu インデックスにある版 (torch 2.14.0+cpu / torchvision 0.29.0+cpu)。
-# 実機導入で確認した版ではない (pypi 版と同じ番号を採用)。
-torch==2.14.0
-torchvision==0.29.0
-onnxruntime==1.30.0

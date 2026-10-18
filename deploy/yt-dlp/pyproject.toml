@@ -1,0 +1,24 @@
+# yt-dlp, which the backend runs as root to fetch what a user links
+# (security-review-2026-10-06.md SR-80): its version and every dependency's.
+# A person edits this file; uv.lock holds every version, and
+# scripts/hashed-locks.py writes from it the hashed requirements.txt the setup
+# installs into its venv with pip (install_yt_dlp;
+# architecture-review-uv-lock-2026-10-19.md). Raising the version is in
+# docs/setup.md (固定した版とハッシュの更新).
+[project]
+name = "rag-yt-dlp"
+version = "0"
+# The container's python3, which makes the venv.
+requires-python = "==3.14.*"
+dependencies = ["yt-dlp[default]==2026.8.19"]
+
+[tool.uv]
+package = false
+# Linux on x86_64 and aarch64, CPython: where the lists are installed.
+environments = [
+  "sys_platform == 'linux' and platform_machine == 'x86_64' and implementation_name == 'cpython'",
+  "sys_platform == 'linux' and platform_machine == 'aarch64' and implementation_name == 'cpython'",
+]
+
+[tool.hashed-locks]
+lists = [{ file = "requirements.txt" }]

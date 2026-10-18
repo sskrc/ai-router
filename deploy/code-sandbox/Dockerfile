@@ -17,10 +17,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # 版とハッシュを固定した一覧から、wheel だけで入れる (security-review-2026-10-07.md SC-72)。
-# 一覧は requirements.in から scripts/hashed-locks.sh が作る。
+# 一覧は pyproject.toml の uv.lock から scripts/hashed-locks.py が書き出す
+# (--only-binary :all: も一覧に書いてある)。
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore \
-        --require-hashes --only-binary :all: -r /tmp/requirements.txt \
+        --require-hashes --no-deps -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
 # Agg = 画面のない環境で PNG を書くためのバックエンド。

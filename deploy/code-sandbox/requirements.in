@@ -1,6 +1,0 @@
-# What run_code's image has for the model's code (deploy/code-sandbox/Dockerfile).
-# The hashed list is requirements.txt, made by scripts/hashed-locks.sh (security-review-2026-10-07.md SC-72).
-numpy==2.3.4
-pandas==2.3.3
-matplotlib==3.10.7
-pillow==12.3.0

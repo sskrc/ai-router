@@ -24,7 +24,7 @@ if [[ "$target" == all || "$target" == pnpm ]]; then
 fi
 
 if [[ "$target" == all || "$target" == python ]]; then
-  # セットアップが入れる Python は全部ハッシュ付きの一覧 (scripts/hashed-locks.sh) なので、
+  # セットアップが入れる Python は全部ハッシュ付きの一覧 (scripts/hashed-locks.py) なので、
   # 一覧をそのまま監査する (--no-deps: 依存はすべて一覧に書いてある)。PyPI に無い
   # torch の CUDA 版などは、監査できないと表示して飛ばす。
   pip_audit="${PIP_AUDIT:-pip-audit}"
@@ -33,7 +33,7 @@ if [[ "$target" == all || "$target" == python ]]; then
       echo "== pip-audit ($list)"
       "$pip_audit" -r "$root/$list" --no-deps --disable-pip --progress-spinner off || rc=1
     done < <(cd "$root" && git ls-files 'apps/ai-worker/locks/*.txt' 'apps/ai-worker/requirements-bootstrap.txt' \
-      'apps/ai-worker/requirements-test.txt' 'deploy/code-sandbox/requirements.txt' 'scripts/setup/yt-dlp-requirements.txt')
+      'apps/ai-worker/requirements-test.txt' 'deploy/code-sandbox/requirements.txt' 'deploy/yt-dlp/requirements.txt')
   else
     echo "pip-audit が見つかりません: python3 -m venv <dir> && <dir>/bin/pip install pip-audit" >&2
     rc=1

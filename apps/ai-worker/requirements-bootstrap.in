@@ -1,5 +1,0 @@
-# The venv's own tools, before anything else goes in (security-review-2026-10-07.md SC-72).
-# The hashed list is requirements-bootstrap.txt, made by scripts/hashed-locks.sh.
-pip==26.2.1
-setuptools==84.0.0
-wheel==0.48.0
