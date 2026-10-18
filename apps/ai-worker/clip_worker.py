@@ -12,31 +12,23 @@ from typing import List, Optional, Sequence
 import numpy as np
 from PIL import Image
 
-from ai_worker_common import bool_config, log_error, log_info, provider_signature, release_torch_memory, str_config
+from ai_worker_common import (
+    bool_config,
+    cuda_has_fast_fp16,
+    log_error,
+    log_info,
+    provider_signature,
+    release_torch_memory,
+    str_config,
+)
 from photo_input import cuda_index, load_image_bytes, normalize_device, resolve_photo_device
-
-
-def cuda_supports_fp16(device_index: int = 0) -> bool:
-    try:
-        import torch
-
-        if not torch.cuda.is_available():
-            return False
-
-        capability = torch.cuda.get_device_capability(device_index)
-        if isinstance(capability, (list, tuple)) and capability:
-            major = int(capability[0])
-            return major >= 7
-    except Exception:
-        return False
-    return False
 
 
 def select_torch_dtype(device: str, *, force_fp32: bool = False):
     import torch
 
     normalized = normalize_device(device)
-    if not force_fp32 and normalized.startswith("cuda") and cuda_supports_fp16(cuda_index(normalized)):
+    if not force_fp32 and normalized.startswith("cuda") and cuda_has_fast_fp16(cuda_index(normalized)):
         return torch.float16
     return torch.float32
 

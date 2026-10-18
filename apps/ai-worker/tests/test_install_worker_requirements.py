@@ -1,3 +1,4 @@
+import json
 import re
 import sys
 import unittest
@@ -23,6 +24,7 @@ from install_worker_requirements import (  # noqa: E402
     locked_install_args,
     machine_name,
     main,
+    read_nvidia_gpus,
     run_pip,
 )
 import tempfile  # noqa: E402
@@ -41,10 +43,27 @@ class InstallWorkerRequirementsTests(unittest.TestCase):
         self.assertIn("NVIDIA", reason)
 
     def test_choose_onnxruntime_package_honors_explicit_override(self):
-        package, reason = choose_onnxruntime_package("openvino", [])
+        package, reason = choose_onnxruntime_package("cpu", [("GeForce RTX 4090", (8, 9))])
 
-        self.assertEqual(package, "onnxruntime-openvino")
+        self.assertEqual(package, "onnxruntime")
         self.assertIn("explicit", reason)
+        # No build for Intel's accelerators has a list.
+        with self.assertRaises(SystemExit):
+            choose_onnxruntime_package("openvino", [])
+
+    def test_the_gpus_come_from_the_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu_file = Path(tmp) / "gpu.json"
+            gpu_file.write_text(json.dumps({
+                "nvidia": [{"name": "GeForce GTX 1080", "compute_capability": [6, 1]}],
+                "amd": [{"render_node": "/dev/dri/renderD129", "gfx": "gfx1100"}],
+                "intel": [],
+                "intel_npu": [],
+            }))
+            self.assertEqual(read_nvidia_gpus(gpu_file), [("GeForce GTX 1080", (6, 1))])
+            # Without the inventory there is nothing to choose from: the install stops.
+            with self.assertRaises(SystemExit):
+                read_nvidia_gpus(Path(tmp) / "missing.json")
 
     def test_choose_torch_index_uses_cu126_for_pascal(self):
         index_url, reason = choose_torch_index_url(
@@ -167,10 +186,8 @@ class HashedListTests(unittest.TestCase):
         )
         self.assertEqual(choose_lock(None, "onnxruntime", None), "pypi-cpu")
         self.assertEqual(choose_lock(DEFAULT_CPU_INDEX_URL, "onnxruntime", None), "cpu")
-        # No list, no install: openvino has no wheel for the venv's Python,
-        # and an index of one's own was never resolved.
+        # No list, no install: an index of one's own was never resolved.
         for unlisted in [
-            (None, "onnxruntime-openvino", None),
             ("https://example.invalid/simple", "onnxruntime", None),
             (DEFAULT_CU126_INDEX_URL, "onnxruntime-gpu", None),
             (None, "onnxruntime", DEFAULT_ORT_CUDA12_INDEX_URL),
@@ -178,11 +195,10 @@ class HashedListTests(unittest.TestCase):
             with self.assertRaises(SystemExit, msg=unlisted):
                 choose_lock(*unlisted)
 
-    def test_an_intel_accelerator_gets_the_cpu_build(self):
-        with mock.patch("install_worker_requirements.intel_accelerator_available", return_value=True):
-            package, reason = choose_onnxruntime_package("auto", [])
+    def test_no_nvidia_gpu_gets_the_cpu_build(self):
+        package, reason = choose_onnxruntime_package("auto", [])
         self.assertEqual(package, "onnxruntime")
-        self.assertIn("openvino", reason)
+        self.assertIn("CPU", reason)
 
     def test_machine_names(self):
         self.assertEqual(machine_name("x86_64"), "x86_64")
@@ -247,9 +263,11 @@ class HashedListTests(unittest.TestCase):
             (root / LOCKS_DIRNAME).mkdir()
             lock = root / LOCKS_DIRNAME / "pypi-cuda-x86_64.txt"
             lock.write_text("# GENERATED\n# choice pypi-cuda, x86_64, uv 0, Python 3.14, 2026-10-10\n")
+            gpu_file = root / "gpu.json"
+            gpu_file.write_text(json.dumps({"nvidia": [{"name": "RTX 2060", "compute_capability": [7, 5]}]}))
+            argv = ["--python", "py", "--gpu-file", str(gpu_file), "--requirements", str(root / "requirements.txt")]
             calls = []
             patches = [
-                mock.patch("install_worker_requirements.query_nvidia_gpus", return_value=[("RTX 2060", (7, 5))]),
                 mock.patch("install_worker_requirements.machine_name", return_value="x86_64"),
                 mock.patch("install_worker_requirements.venv_python_version", return_value="3.14"),
                 mock.patch("install_worker_requirements.run_pip", lambda *args: calls.append(args)),
@@ -259,13 +277,13 @@ class HashedListTests(unittest.TestCase):
             try:
                 env = {name: "" for name in ("AI_WORKER_TORCH_INDEX_URL", "AI_WORKER_ONNXRUNTIME_PACKAGE", "AI_WORKER_ONNXRUNTIME_INDEX_URL")}
                 with mock.patch.dict("os.environ", env):
-                    self.assertEqual(main(["--python", "py", "--requirements", str(root / "requirements.txt")]), 0)
+                    self.assertEqual(main(argv), 0)
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(calls[0][2][-1], str(lock))
                 # Another Python than the list's stops the install.
                 with mock.patch("install_worker_requirements.venv_python_version", return_value="3.13"):
                     with self.assertRaises(SystemExit):
-                        main(["--python", "py", "--requirements", str(root / "requirements.txt")])
+                        main(argv)
                 self.assertEqual(len(calls), 1)
             finally:
                 for patch in patches:

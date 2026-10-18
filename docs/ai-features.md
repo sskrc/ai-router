@@ -166,7 +166,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 | `GET /api/ai/status` | 全部 | そのモデル群の状態。`?ensure_loaded=true` でモデルの強制ロード |
 | `POST /api/ai/load` / `POST /api/ai/unload` | 全部 | そのモデル群のロード / アンロード |
 
-- 顔検出/埋め込み: InsightFace (`buffalo_l`) を ONNX Runtime で実行します。実行プロバイダは CUDA → ROCm/MIGraphX → OpenVINO → CPU の順にフォールバックし、InsightFace が使えない場合は OpenCV Haar カスケードにフォールバックします。
+- 顔検出/埋め込み: InsightFace (`buffalo_l`) を ONNX Runtime で実行します。実行プロバイダは CUDA → CPU の順にフォールバックし (インストーラが入れる ONNX Runtime は CUDA 版か CPU 版で、AMD と Intel の GPU では CPU で動く)、InsightFace が使えない場合は OpenCV Haar カスケードにフォールバックします。
 - 画像埋め込み: transformers の `AutoModel` で、既定は `google/siglip2-base-patch16-256` (768 次元) です。画像埋め込みには CLIP がよく使われますが、英語専用の CLIP では、同じ画像に対する日英プロンプトの上位ラベル一致率が 26% (実写真 80 枚、2026-09-20 実測) しかなく、日本語の意味検索が成立しません。SigLIP 2 は 57.5% で、日本語のクエリをそのまま埋め込めます。CUDA では fp16 で動かし、エラー時は fp32 にフォールバックします。バッチ入力は 1 回の `get_image_features` にまとめます (上限 `AI_WORKER_MAX_INFERENCE_BATCH`、既定 16。超えた分は分割)。
 - テキスト埋め込み (画像検索用): `POST /api/ai/encode-text` が同じモデルの `get_text_features` で、クエリを画像と同じベクトル空間に埋め込みます。SigLIP 系はテキスト側に `padding="max_length"` が要るので、モデルによって切り替えます。
 - モデルリーパー: 30 秒ごとに見て、120 秒使われていないモデルをアンロードし、VRAM をネイティブスタックに返します。次のリクエストで自動再ロードされます。何もしない時間が `AI_WORKER_IDLE_RESTART_SECONDS` (既定 600 秒) 続くと、プロセスごと再起動してメモリを OS に返します。
@@ -219,9 +219,11 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 | --- | --- |
 | whisper.cpp | CUDA → ROCm → Vulkan → CPU (プレビルドバイナリを GPU に合わせて選び、使う前に試しに動かす) |
 | llama.cpp | CUDA → OpenVINO → Vulkan → CPU (ROCm 版は無く、AMD GPU は Vulkan。同上) |
-| ai-worker (ONNX Runtime) | CUDA → ROCm/MIGraphX → OpenVINO → CPU (`PHOTO_AI_DEVICE_POLICY` で制御) |
+| ai-worker (ONNX Runtime) | CUDA → CPU (`PHOTO_AI_DEVICE_POLICY` で制御) |
 | Yomitoku OCR | auto (既定。空きメモリの多い GPU) / cuda:N / cpu (`AI_OCR_DEVICE`。管理画面の「RAG インデックス設定」の「OCR のデバイス」でも変えられ、次の OCR から変わる。CUDA が無いときとロード失敗時は CPU に自動フォールバック) |
 | Real-ESRGAN | Vulkan |
+
+どの GPU があるかは、セットアップがコンテナの中で 1 回調べて `/etc/rag-system/gpu.json` に書いたもので決まります ([setup.md](setup.md) の「GPU 対応」)。
 
 ## 起動時ベンチマーク
 

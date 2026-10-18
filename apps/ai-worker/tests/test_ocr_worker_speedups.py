@@ -121,7 +121,7 @@ class RecognizerFp16Tests(unittest.TestCase):
         # Consumer Pascal: fp16 is 1/64 rate, autocast would be a slowdown.
         forward = lambda *a, **k: None  # noqa: E731
         analyzer = _fake_recognizer("cuda", forward)
-        with patch.object(ocr_worker, "_cuda_has_fast_fp16", return_value=False):
+        with patch.object(ocr_worker, "cuda_has_fast_fp16", return_value=False):
             _run_recognizer_in_fp16(analyzer)
         self.assertIs(analyzer.ocr.recognizer.model.forward, forward)
 
@@ -131,7 +131,7 @@ class RecognizerFp16Tests(unittest.TestCase):
             return torch.zeros(2, 3, dtype=torch.float16)
 
         analyzer = _fake_recognizer("cuda", forward)
-        with patch.object(ocr_worker, "_cuda_has_fast_fp16", return_value=True), patch.object(
+        with patch.object(ocr_worker, "cuda_has_fast_fp16", return_value=True), patch.object(
             torch, "autocast", _RecordingAutocast
         ):
             _run_recognizer_in_fp16(analyzer)
@@ -149,7 +149,7 @@ class RecognizerFp16Tests(unittest.TestCase):
             return torch.ones(1, dtype=torch.float32)
 
         analyzer = _fake_recognizer("cuda", forward)
-        with patch.object(ocr_worker, "_cuda_has_fast_fp16", return_value=True), patch.object(
+        with patch.object(ocr_worker, "cuda_has_fast_fp16", return_value=True), patch.object(
             torch, "autocast", _RecordingAutocast
         ), patch.object(ocr_worker, "log_info"):
             _run_recognizer_in_fp16(analyzer)

@@ -9,7 +9,7 @@ import sys
 import time
 import traceback
 from datetime import datetime
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 import requests
 
@@ -144,6 +144,21 @@ def pick_cuda_device() -> Optional[int]:
         f"{chosen['free_bytes'] // (1024 * 1024)} MiB free) among {len(visible)} GPUs"
     )
     return best
+
+
+def cuda_has_fast_fp16(device: Any = 0) -> bool:
+    """Whether a CUDA device runs fp16 fast: Volta (7.x) and newer. Consumer
+    Pascal runs fp16 at 1/64 of fp32, so half precision there would be
+    slower, not faster. The CLIP model and the OCR recognizer go by it."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return False
+        major, _minor = torch.cuda.get_device_capability(device)
+    except Exception:
+        return False
+    return int(major) >= 7
 
 
 def resolve_yomitoku_device(device_policy: str) -> str:

@@ -20,7 +20,7 @@ class PrecisionFallbackHelperTests(unittest.TestCase):
         fake_torch.float16 = object()
         fake_torch.float32 = object()
 
-        with patch("clip_worker.cuda_supports_fp16", return_value=False), patch.dict(
+        with patch("clip_worker.cuda_has_fast_fp16", return_value=False), patch.dict(
             sys.modules,
             {"torch": fake_torch},
         ):
@@ -31,7 +31,7 @@ class PrecisionFallbackHelperTests(unittest.TestCase):
         fake_torch.float16 = object()
         fake_torch.float32 = object()
 
-        with patch("clip_worker.cuda_supports_fp16", return_value=True), patch.dict(
+        with patch("clip_worker.cuda_has_fast_fp16", return_value=True), patch.dict(
             sys.modules,
             {"torch": fake_torch},
         ):
@@ -132,7 +132,7 @@ class EmbeddingFp32RetryTests(unittest.TestCase):
         runtime = ClipRuntime()
         with patch.dict(sys.modules, {"torch": fake_torch, "transformers": fake_transformers}), patch.object(
             clip_worker, "resolve_photo_device", return_value="cuda:0"
-        ), patch.object(clip_worker, "cuda_supports_fp16", return_value=True), patch.object(
+        ), patch.object(clip_worker, "cuda_has_fast_fp16", return_value=True), patch.object(
             clip_worker, "bool_config", lambda key, default=False: default
         ):
             runtime._load_embedding_model()

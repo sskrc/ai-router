@@ -37,7 +37,7 @@ class FakeFamilyRuntime:
 
 
 OCR = {"ocr": {"provider": "yomitoku", "device": "cuda", "actual_device": "cuda"}}
-FACE = {"face": {"provider": "insightface", "device": "openvino", "execution_provider": "OpenVINOExecutionProvider"}}
+FACE = {"face": {"provider": "insightface", "device": "cuda", "execution_provider": "CUDAExecutionProvider"}}
 CLIP = {"image_embedding": {"provider": "clip", "dimension": 768, "text_encoder": True}}
 
 

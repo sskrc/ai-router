@@ -43,33 +43,22 @@ def _normalized_bbox(
     }
 
 
-# Fallback order: CUDA -> HIP (ROCm/MIGraphX) -> OpenVINO -> CPU.
-# ONNX Runtime has no Vulkan execution provider, so the Vulkan tier used by
-# the native llama.cpp/whisper.cpp stack has no equivalent here.
+# CUDA, then the CPU: the onnxruntime builds the installer puts in are the
+# CUDA one and the CPU one (install_worker_requirements.py). The ROCm and
+# OpenVINO builds have no wheel for the venv's Python, and ONNX Runtime has no
+# Vulkan provider, so on other GPUs the faces run on the CPU.
 def face_analysis_provider_options(device_id: int = 0):
-    return (
-        ("CUDAExecutionProvider", {"device_id": device_id}),
-        ("ROCMExecutionProvider", {"device_id": device_id}),
-        ("MIGraphXExecutionProvider", {"device_id": device_id}),
-        ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
-    )
+    return (("CUDAExecutionProvider", {"device_id": device_id}),)
 
 
 FACE_ANALYSIS_PROVIDER_OPTIONS = face_analysis_provider_options(0)
 
 FACE_ANALYSIS_PROVIDER_LABELS = {
     "CUDAExecutionProvider": "cuda",
-    "ROCMExecutionProvider": "hip",
-    "MIGraphXExecutionProvider": "hip",
-    "OpenVINOExecutionProvider": "openvino",
     "CPUExecutionProvider": "cpu",
 }
 
-GPU_EXECUTION_PROVIDERS = {
-    "CUDAExecutionProvider",
-    "ROCMExecutionProvider",
-    "MIGraphXExecutionProvider",
-}
+GPU_EXECUTION_PROVIDERS = {"CUDAExecutionProvider"}
 
 
 def provider_name(provider_spec) -> str:
@@ -211,9 +200,9 @@ class FaceRuntime:
                 force_cpu=device_policy == "cpu",
                 device_id=gpu_device_id,
             )
-            # Fallback chain: the resolved providers (CUDA/HIP/OpenVINO -> CPU
-            # inside one session), then a pure-CPU session if that load blew
-            # up, then the OpenCV Haar cascade as a last resort.
+            # Fallback chain: the resolved providers (CUDA -> CPU inside one
+            # session), then a pure-CPU session if that load blew up, then the
+            # OpenCV Haar cascade as a last resort.
             attempts = [(requested_device, providers)]
             if providers != ["CPUExecutionProvider"]:
                 attempts.append(("cpu", ["CPUExecutionProvider"]))
@@ -228,7 +217,7 @@ class FaceRuntime:
                         for provider in attempt_providers
                     ):
                         preload_gpu_runtime_libraries()
-                    ctx_id = gpu_device_id if attempt_device in {"cuda", "hip", "migraphx"} else -1
+                    ctx_id = gpu_device_id if attempt_device == "cuda" else -1
                     app = FaceAnalysis(name="buffalo_l", providers=attempt_providers)
                     det_size = int_config("photo_face_det_size", 640)
                     app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))

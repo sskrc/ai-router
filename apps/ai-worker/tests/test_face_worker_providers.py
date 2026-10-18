@@ -32,42 +32,30 @@ class _FakeFaceApp:
 
 
 class FaceAnalysisProviderFallbackTests(unittest.TestCase):
-    def test_resolve_face_analysis_providers_preserves_priority_order(self):
+    def test_resolve_face_analysis_providers_asks_for_cuda_then_the_cpu(self):
         device, providers = resolve_face_analysis_providers(
-            [
-                "CPUExecutionProvider",
-                "OpenVINOExecutionProvider",
-                "MIGraphXExecutionProvider",
-                "CUDAExecutionProvider",
-            ]
+            ["CPUExecutionProvider", "CUDAExecutionProvider"], device_id=1
         )
 
         self.assertEqual(device, "cuda")
         self.assertEqual(
             providers,
-            [
-                ("CUDAExecutionProvider", {"device_id": 0}),
-                ("MIGraphXExecutionProvider", {"device_id": 0}),
-                ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
-                "CPUExecutionProvider",
-            ],
+            [("CUDAExecutionProvider", {"device_id": 1}), "CPUExecutionProvider"],
         )
 
-    def test_resolve_face_analysis_providers_skips_missing_providers(self):
-        device, providers = resolve_face_analysis_providers(["OpenVINOExecutionProvider"])
-
-        self.assertEqual(device, "openvino")
-        self.assertEqual(
-            providers,
-            [
-                ("OpenVINOExecutionProvider", {"device_type": "AUTO"}),
-                "CPUExecutionProvider",
-            ],
+    def test_providers_the_installer_does_not_put_in_are_not_asked_for(self):
+        # onnxruntime's ROCm and OpenVINO builds have no wheel for the venv's
+        # Python (install_worker_requirements.py): such a provider is not asked for.
+        device, providers = resolve_face_analysis_providers(
+            ["ROCMExecutionProvider", "OpenVINOExecutionProvider", "CPUExecutionProvider"]
         )
+
+        self.assertEqual(device, "cpu")
+        self.assertEqual(providers, ["CPUExecutionProvider"])
 
     def test_resolve_face_analysis_providers_can_force_cpu(self):
         device, providers = resolve_face_analysis_providers(
-            ["CUDAExecutionProvider", "MIGraphXExecutionProvider"],
+            ["CUDAExecutionProvider"],
             force_cpu=True,
         )
 
@@ -79,20 +67,6 @@ class FaceAnalysisProviderFallbackTests(unittest.TestCase):
 
         self.assertEqual(device, "cpu")
         self.assertEqual(providers, ["CPUExecutionProvider"])
-
-    def test_resolve_face_analysis_providers_uses_rocm_for_amd(self):
-        device, providers = resolve_face_analysis_providers(
-            ["ROCMExecutionProvider", "CPUExecutionProvider"]
-        )
-
-        self.assertEqual(device, "hip")
-        self.assertEqual(
-            providers,
-            [
-                ("ROCMExecutionProvider", {"device_id": 0}),
-                "CPUExecutionProvider",
-            ],
-        )
 
     def test_active_session_providers_collects_from_all_models(self):
         app = _FakeFaceApp(

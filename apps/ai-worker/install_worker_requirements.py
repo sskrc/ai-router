@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Install the ai-worker requirements from the hashed list that fits the GPU.
 
-Which torch wheel and which onnxruntime build fit the machine is decided here
-(NVIDIA and its compute capability, an Intel accelerator, or neither); the
-versions and the hashes of every package, the dependencies included, come
+Which torch wheel and which onnxruntime build fit the machine is decided here,
+from the NVIDIA GPUs of the GPU inventory the setup wrote
+(scripts/setup/gpu_probe.py) and their compute capability; the versions and the hashes of every package, the dependencies included, come
 from ``locks/<choice>-<machine>.txt`` next to requirements.txt, which
 ``scripts/hashed-locks.sh`` writes. pip installs one list, with
 ``--require-hashes --only-binary :all: --no-deps``: whatever an index (or
@@ -13,15 +13,16 @@ distribution runs code at install time, but the few in ``SDIST_PACKAGES``
 the venv's own setuptools from its hashed bootstrap list
 (security-review-2026-10-07.md SC-72, hashed-installs-2026-10-10.md).
 
-A choice with no list (onnxruntime-openvino, which has no wheel for the venv's
-Python, or an index URL of one's own) stops the install rather than taking
-packages unchecked.
+A choice with no list (an index URL of one's own) stops the install rather
+than taking packages unchecked. Other GPUs than NVIDIA's get the CPU builds:
+torch has no list for ROCm, and onnxruntime's ROCm and OpenVINO builds have
+no wheel for the venv's Python.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
+import json
 import os
 import platform
 import re
@@ -29,7 +30,7 @@ import subprocess
 from pathlib import Path
 from typing import Sequence
 
-ONNXRUNTIME_NAMES = {"onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino"}
+ONNXRUNTIME_NAMES = {"onnxruntime", "onnxruntime-gpu"}
 DEFAULT_CU126_INDEX_URL = "https://download.pytorch.org/whl/cu126"
 DEFAULT_CPU_INDEX_URL = "https://download.pytorch.org/whl/cpu"
 # PyPI onnxruntime-gpu is a CUDA 13 build, and CUDA 13 dropped Pascal/Volta
@@ -67,87 +68,37 @@ def parse_compute_capability(raw_value: str) -> tuple[int, int] | None:
     return int(match.group(1)), int(match.group(2) or 0)
 
 
-def query_nvidia_gpus() -> list[tuple[str, tuple[int, int]]]:
-    cmd = [
-        "nvidia-smi",
-        "--query-gpu=name,compute_cap",
-        "--format=csv,noheader,nounits",
+def read_nvidia_gpus(gpu_file: Path) -> list[tuple[str, tuple[int, int]]]:
+    """The NVIDIA GPUs of the GPU inventory, as (name, compute capability)."""
+    try:
+        inventory = json.loads(gpu_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            f"cannot read the GPU inventory {gpu_file}: {error} "
+            "(the setup writes it: probe_container_gpus)"
+        )
+    return [
+        (str(gpu["name"]), (int(gpu["compute_capability"][0]), int(gpu["compute_capability"][1])))
+        for gpu in inventory.get("nvidia", [])
     ]
-    try:
-        result = subprocess.run(
-            cmd,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return []
-
-    gpus: list[tuple[str, tuple[int, int]]] = []
-    for row in csv.reader(result.stdout.splitlines()):
-        if len(row) < 2:
-            continue
-        name = row[0].strip()
-        capability = parse_compute_capability(row[-1])
-        if capability is None:
-            continue
-        gpus.append((name, capability))
-    return gpus
-
-
-def sysfs_class_has_intel_device(class_dir: str) -> bool:
-    try:
-        entries = list(Path(class_dir).iterdir())
-    except OSError:
-        return False
-    for entry in entries:
-        try:
-            vendor = (entry / "device" / "vendor").read_text().strip()
-        except OSError:
-            continue
-        if vendor.lower() == "0x8086":
-            return True
-    return False
-
-
-def intel_accelerator_available() -> bool:
-    """OpenVINO is only worth installing when an Intel GPU or NPU is present."""
-    try:
-        render_nodes = any(
-            entry.name.startswith("renderD") for entry in Path("/dev/dri").iterdir()
-        )
-    except OSError:
-        render_nodes = False
-    if render_nodes and sysfs_class_has_intel_device("/sys/class/drm"):
-        return True
-    return Path("/dev/accel").exists() and sysfs_class_has_intel_device("/sys/class/accel")
 
 
 def choose_onnxruntime_package(
     package_override: str | None,
     gpus: Sequence[tuple[str, tuple[int, int]]],
 ) -> tuple[str, str]:
-    """Pick the onnxruntime build whose execution providers fit this machine.
-
-    Only one onnxruntime distribution can be installed at a time, so the
-    execution-provider fallback in face_worker.py (CUDA -> ROCm/MIGraphX ->
-    OpenVINO -> CPU) is bounded by this choice.
-    """
+    """Pick the onnxruntime build: the CUDA one beside an NVIDIA GPU, the CPU
+    one otherwise (face_worker.py asks for CUDA, then the CPU)."""
     token = (package_override or "").strip().lower()
     if token and token not in {"auto", "default"}:
         if token in {"cpu", "cpuonly"}:
             return "onnxruntime", "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=cpu"
         if token in {"cuda", "gpu"}:
             return "onnxruntime-gpu", "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=cuda"
-        if token == "openvino":
-            return (
-                "onnxruntime-openvino",
-                "using explicit AI_WORKER_ONNXRUNTIME_PACKAGE=openvino",
-            )
         if token in ONNXRUNTIME_NAMES:
             return token, f"using explicit AI_WORKER_ONNXRUNTIME_PACKAGE={token}"
         raise SystemExit(
-            "AI_WORKER_ONNXRUNTIME_PACKAGE must be one of auto/cpu/cuda/gpu/openvino "
+            "AI_WORKER_ONNXRUNTIME_PACKAGE must be one of auto/cpu/cuda/gpu "
             "or an explicit onnxruntime package name"
         )
 
@@ -157,15 +108,7 @@ def choose_onnxruntime_package(
             "onnxruntime-gpu",
             f"detected NVIDIA GPU(s): {gpu_summary}; installing onnxruntime-gpu",
         )
-    if intel_accelerator_available():
-        # onnxruntime-openvino has no wheel for the venv's Python (3.14), so
-        # it has no hashed list (scripts/hashed-locks.sh).
-        return (
-            "onnxruntime",
-            "detected Intel accelerator, but onnxruntime-openvino has no wheel for this Python; "
-            "installing CPU onnxruntime",
-        )
-    return "onnxruntime", "no supported accelerator detected; installing CPU onnxruntime"
+    return "onnxruntime", "no NVIDIA GPU; installing CPU onnxruntime"
 
 
 def normalize_index_override(value: str | None) -> str | None:
@@ -292,7 +235,7 @@ def choose_lock(
     raise SystemExit(
         f"no hashed list for torch from {index_url or 'PyPI'} with {onnxruntime_package} "
         f"from {onnxruntime_index_url or 'PyPI'}: the lists are pypi-cuda, cu126, pypi-cpu and cpu "
-        "(scripts/hashed-locks.sh). onnxruntime-openvino has no wheel for the venv's Python."
+        "(scripts/hashed-locks.sh)"
     )
 
 
@@ -347,6 +290,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--python", required=True, help="Python interpreter to run pip through")
     parser.add_argument(
+        "--gpu-file",
+        required=True,
+        help="The GPU inventory the setup wrote (RAG_GPU_FILE, scripts/setup/gpu_probe.py)",
+    )
+    parser.add_argument(
         "--requirements",
         required=True,
         help=f"Path to the ai-worker requirements.txt; the lists are in {LOCKS_DIRNAME}/ beside it",
@@ -372,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not requirements_path.is_file():
         raise SystemExit(f"requirements file not found: {requirements_path}")
 
-    gpus = query_nvidia_gpus()
+    gpus = read_nvidia_gpus(Path(args.gpu_file))
     index_url, reason = choose_torch_index_url(args.torch_index_url, gpus)
     log(reason)
     onnxruntime_package, onnxruntime_reason = choose_onnxruntime_package(

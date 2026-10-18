@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from ai_worker_common import (
+    cuda_has_fast_fp16,
     log_info,
     release_torch_memory,
     resolve_yomitoku_device,
@@ -340,19 +341,6 @@ def _normalize_detector_input_on_gpu(analyzer: Any) -> None:
     detector.preprocess = preprocess
 
 
-def _cuda_has_fast_fp16(device: Any) -> bool:
-    """Volta (7.x) and newer. Consumer Pascal runs fp16 at 1/64 of fp32, so
-    autocast there would make the recognizer slower, not faster (same rule as
-    face_worker.cuda_supports_fp16)."""
-    try:
-        import torch
-
-        major, _minor = torch.cuda.get_device_capability(device)
-    except Exception:
-        return False
-    return int(major) >= 7
-
-
 def _run_recognizer_in_fp16(analyzer: Any) -> None:
     """Run the PARSeq forward under fp16 autocast on GPUs with fast fp16.
 
@@ -380,7 +368,7 @@ def _run_recognizer_in_fp16(analyzer: Any) -> None:
     except AttributeError as error:
         log_info(f"Yomitoku recognizer keeps fp32: {error}")
         return
-    if getattr(device, "type", str(device)) != "cuda" or not _cuda_has_fast_fp16(device):
+    if getattr(device, "type", str(device)) != "cuda" or not cuda_has_fast_fp16(device):
         return
     import torch
 

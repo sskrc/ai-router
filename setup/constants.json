@@ -13,5 +13,6 @@
   "COLLABORA_PORT": 9980,
   "AUTHENTIK_HTTP_PORT": 9000,
   "AUTHENTIK_HTTPS_PORT": 9443,
-  "AUTHENTIK_APP_SLUG": "rag-system"
+  "AUTHENTIK_APP_SLUG": "rag-system",
+  "RAG_GPU_FILE": "/etc/rag-system/gpu.json"
 }
