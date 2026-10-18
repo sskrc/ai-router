@@ -1,0 +1,10 @@
+# What the ai-worker's tests need without the models (the CI job): the
+# service's web stack and image handling, at the versions of
+# requirements.lock. The tests that need torch or yomitoku skip without them.
+# The hashed list is requirements-test.txt, made by scripts/hashed-locks.sh.
+fastapi
+httpx
+requests
+numpy
+pillow
+python-multipart
