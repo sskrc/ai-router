@@ -853,6 +853,62 @@ mod tests {
     /// rest running (architecture-review-setup-render-2026-10-18.md): every
     /// file the configuration has is read by something it names (ImageMagick's
     /// policy is read at each run), and an env file is read by its own units.
+    /// apply-config restarts what reads a file that changed: under errexit
+    /// and pipefail, diff's answer for "they differ" (1) does not end the
+    /// phase before anything is restarted, and the files of a run that stopped
+    /// after writing them are taken up by the next run, which finds them as it
+    /// writes them (architecture-review-setup-verify-2026-10-19.md).
+    #[test]
+    fn apply_config_restarts_what_reads_a_changed_file_even_after_a_run_that_stopped() {
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-apply-config").unwrap();
+        let d = dir.path().display().to_string();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let prelude = format!(
+            r#"set -eo pipefail
+APPLY_BEFORE={d}/apply-config.before
+APPLY_PENDING={d}/apply-config.pending
+SUPPORT_COMPOSE=/dev/null
+STATE=before
+render_config() {{ STATE=after; [ "${{DIE_WRITING:-}}" != 1 ] || exit 1; }}
+config_checksums() {{ cat "{d}/$STATE"; }}
+config_reader() {{ [ "$1" = /etc/rag-system/backend.env ] && echo "unit rag-backend"; return 0; }}
+systemctl() {{ echo "systemctl $*" >>"{d}/calls"; [ "${{FAIL_RESTART:-}}" != 1 ] || [ "$1" != restart ]; }}
+log() {{ :; }}"#
+        );
+        let run = |call: &str| run_setup_functions(&["apply_config", "config_changes", "keep_pending"], &prelude, call);
+        let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+        // A changed env file, and a restart that fails: the run stops, the file is pending.
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        write("before", &format!("{a}  /etc/rag-system/backend.env\n"));
+        write("after", &format!("{b}  /etc/rag-system/backend.env\n"));
+        let (ok, _, error) = run("FAIL_RESTART=1 apply_config");
+        assert!(!ok, "the failed restart ends the phase");
+        assert!(calls().contains("systemctl restart rag-backend"), "{} {error}", calls());
+        assert_eq!(std::fs::read_to_string(dir.path().join("apply-config.pending")).unwrap(), "/etc/rag-system/backend.env\n");
+        // The next run finds the file as it writes it, and restarts its reader all the same.
+        write("before", &format!("{b}  /etc/rag-system/backend.env\n"));
+        std::fs::remove_file(dir.path().join("calls")).unwrap();
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(calls().contains("systemctl restart rag-backend"), "{}", calls());
+        assert!(!dir.path().join("apply-config.pending").exists());
+        // Nothing changed and nothing pending: nothing restarts.
+        std::fs::remove_file(dir.path().join("calls")).unwrap();
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(!calls().contains("restart"), "{}", calls());
+        // A writer that dies after writing (die exits the installer): what it
+        // wrote is pending, and the next run restarts its reader.
+        write("before", &format!("{a}  /etc/rag-system/backend.env\n"));
+        let (ok, _, _) = run("DIE_WRITING=1 apply_config");
+        assert!(!ok);
+        assert_eq!(std::fs::read_to_string(dir.path().join("apply-config.pending")).unwrap(), "/etc/rag-system/backend.env\n");
+        write("before", &format!("{b}  /etc/rag-system/backend.env\n"));
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(calls().contains("systemctl restart rag-backend"), "{}", calls());
+    }
+
     #[test]
     fn apply_config_knows_what_reads_each_file() {
         let prelude = format!("AI_SERVICES_MANIFEST={}/../../deploy/ai-services.json", crate::source_scan::BACKEND_DIR);
