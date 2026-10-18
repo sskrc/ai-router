@@ -232,6 +232,36 @@ impl SettingValue for Vec<AiEndpoint> {
     fn normalized(self) -> Self {
         crate::config::normalize_ai_endpoints(self)
     }
+
+    /// The keys of the OpenAI-compatible rows are taken out. A row that has
+    /// one shows it empty, for the setup page to say it is set.
+    fn redacted(&self) -> Self {
+        self.iter()
+            .cloned()
+            .map(|mut endpoint| {
+                if endpoint.api_key.is_some() {
+                    endpoint.api_key = Some(String::new());
+                }
+                endpoint
+            })
+            .collect()
+    }
+
+    /// A row of the same id keeps its key.
+    fn or_configured(self, configured: &Self) -> Self {
+        self.into_iter()
+            .map(|mut endpoint| {
+                if endpoint.api_key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+                    if let Some(previous) =
+                        endpoint.id.as_ref().and_then(|id| configured.iter().find(|previous| previous.id.as_ref() == Some(id)))
+                    {
+                        endpoint.api_key = previous.api_key.clone();
+                    }
+                }
+                endpoint
+            })
+            .collect()
+    }
 }
 
 impl SettingValue for ExternalServices {
@@ -546,7 +576,7 @@ settings! {
     /// occupies; a model row per model of the chat and the captions.
     /// An AI service is there to take work when the table has a row for it
     /// (AR-40): an empty table is a deployment with none.
-    ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [];
+    ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [Secret];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
     external_services: ExternalServices = ExternalServices::default(), env("FS_EXTERNAL_SERVICES"), [Public];
@@ -874,19 +904,41 @@ mod tests {
         drive.backend_type = BackendType::Gdrive;
         drive.google_client_secret = Some("client-secret".into());
         drive.google_refresh_token = Some("refresh".into());
-        let configured = Settings { oidc_client_secret: "oidc".into(), backends: vec![drive.clone()], ..Settings::default() };
+        let cloud: AiEndpoint = serde_json::from_value(serde_json::json!({
+            "service": "openai", "url": "https://api.example.org/v1", "group": "cloud",
+            "model": "m", "id": "llm-cloud", "api_key": "sk-configured"
+        }))
+        .unwrap();
+        let configured = Settings {
+            oidc_client_secret: "oidc".into(),
+            backends: vec![drive.clone()],
+            ai_endpoints: vec![cloud.clone()],
+            ..Settings::default()
+        };
         let shown = configured.redacted();
         assert_eq!(shown.oidc_client_secret, "");
         assert_eq!(shown.backends[0].google_client_secret, None);
         assert_eq!(shown.backends[0].google_refresh_token, None);
-        assert_eq!(configured.configured_secrets(), ["oidc_client_secret", "backends"]);
+        assert_eq!(shown.ai_endpoints[0].api_key.as_deref(), Some(""));
+        assert_eq!(configured.configured_secrets(), ["ai_endpoints", "oidc_client_secret", "backends"]);
         let mut blank = drive.clone();
         blank.google_client_secret = Some(" ".into());
         blank.google_refresh_token = None;
-        let form = SettingsLayer { oidc_client_secret: Some(String::new()), backends: Some(vec![blank]), ..Default::default() };
+        let mut new_row = cloud.clone();
+        new_row.id = Some("llm-other".into());
+        new_row.api_key = None;
+        let form = SettingsLayer {
+            oidc_client_secret: Some(String::new()),
+            backends: Some(vec![blank]),
+            ai_endpoints: Some(vec![AiEndpoint { api_key: Some(String::new()), ..cloud }, new_row]),
+            ..Default::default()
+        };
         let kept = form.or_configured(&configured);
         assert_eq!(kept.oidc_client_secret.as_deref(), Some("oidc"));
         assert_eq!(kept.backends.unwrap()[0].google_refresh_token.as_deref(), Some("refresh"));
+        let endpoints = kept.ai_endpoints.unwrap();
+        assert_eq!(endpoints[0].api_key.as_deref(), Some("sk-configured"));
+        assert_eq!(endpoints[1].api_key, None);
     }
 
     #[test]
