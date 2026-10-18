@@ -95,6 +95,9 @@ Ubuntu ホスト上で、LXD コンテナ内にスタック全体を自動構築
 
 # 全設定の一覧と説明
 ./async-setup.sh settings
+
+# 設定だけを当て直す (入れ直さない)
+./async-setup.sh apply-config
 ```
 
 GPU (NVIDIA / AMD / Intel) は自動検出してパススルーされます。

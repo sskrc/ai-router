@@ -1,0 +1,17 @@
+{
+  "RAG_CONVERT_USER": "rag-convert",
+  "RAG_CONVERT_WORKSPACES": "/var/lib/rag-convert",
+  "RAG_CONVERT_SOCKET": "/run/rag-convert.sock",
+  "RAG_CONVERT_CLIENTS_GROUP": "rag-convert-clients",
+  "RAG_MCP_USER": "rag-mcp",
+  "RAG_MCP_HOME": "/var/lib/rag-mcp",
+  "RAG_STORAGE_HIDE_TOOL": "/usr/local/lib/rag-system/apply-storage-hide",
+  "CADDY_PROXY_PORT_APP": 18401,
+  "CADDY_PROXY_PORT_AUTH": 18402,
+  "CADDY_PROXY_PORT_AI": 18403,
+  "QDRANT_PORT": 6333,
+  "COLLABORA_PORT": 9980,
+  "AUTHENTIK_HTTP_PORT": 9000,
+  "AUTHENTIK_HTTPS_PORT": 9443,
+  "AUTHENTIK_APP_SLUG": "rag-system"
+}
