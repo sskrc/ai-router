@@ -1,16 +1,27 @@
+# Two crates: rag-core (core/: what a node runs without the backend, and what
+# the backend builds on) and this one, the backend (architecture-review-workspace-2026-10-19.md).
+[workspace]
+members = [".", "core"]
+
+[workspace.package]
+# The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
+# 1.93). Cargo stops on an older toolchain with this package's name in the
+# message, the setup's install_rust checks it, and clippy flags std APIs
+# newer than this (PA-314).
+rust-version = "1.93"
+
 [package]
 name = "fs"
 version = "0.1.0"
 edition = "2021"
-# The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
-# 1.93). Cargo stops on an older toolchain with this package's name in the
-# message, async-setup.sh's install_rust checks it, and clippy flags std APIs
-# newer than this (PA-314).
-rust-version = "1.93"
+rust-version.workspace = true
+
+[lints]
+workspace = true
 
 # CI runs clippy with -D warnings; these two are off on
 # purpose rather than silenced one by one.
-[lints.clippy]
+[workspace.lints.clippy]
 # 41 functions: 7 are fuser `Filesystem` methods whose signatures the trait
 # fixes, the rest thread state pieces through handlers and workers. A struct
 # made only to get under 7 would not make those calls clearer.
@@ -21,6 +32,7 @@ too_many_arguments = "allow"
 result_large_err = "allow"
 
 [dependencies]
+rag-core = { path = "core" }
 fuser = { version = "0.14", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -119,6 +131,8 @@ lto = "thin"
 strip = "debuginfo"
 
 [dev-dependencies]
+# The setup's shell and the source scans of rag-core's test support.
+rag-core = { path = "core", features = ["test-support"] }
 # The TypeScript types of the settings, written into the web app by a test
 # of `common::settings` (architecture-review-settings-2026-10-17.md).
 ts-rs = "12.0.1"

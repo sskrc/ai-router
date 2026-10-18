@@ -58,7 +58,7 @@
 ## 2. 「プロバイダ」スイッチは既にあるが死んでいる
 
 `ai_chat_provider` / `ai_caption_provider` は設定チェーンの全段に通っている —
-[`common/config.rs:162`](../../../../apps/backend-rs/src/common/config.rs#L162) (env `AI_CHAT_PROVIDER` / `AI_CAPTION_PROVIDER`)、
+[`common/config.rs:162`](../../../../apps/backend-rs/core/src/config.rs#L162) (env `AI_CHAT_PROVIDER` / `AI_CAPTION_PROVIDER`)、
 `app_config.rs:28`、`config_store.rs:119`、`api/config.rs:279`、
 `bootstrap/setup.rs:349`、`main.rs:272`、`async-setup.sh:308-309` (`cb` 列)、`docs/settings-reference.toml:456`。
 だが**値で分岐しているコードは 0 件**。`grep -rn ai_chat_provider` は保存と往復だけで、
@@ -67,11 +67,11 @@
 
 ## 3. エンドポイント表は閉集合で、グループは「GPU 1 枚」の意味を持つ
 
-[`AI_ENDPOINT_SERVICES = ["ollama","whisper","yomitoku","face","clip"]`](../../../../apps/backend-rs/src/common/config.rs#L14)。
-[`parse_ai_endpoints`](../../../../apps/backend-rs/src/common/config.rs#L24) は表に無い `service` の行を**黙って捨てる**。
+[`AI_ENDPOINT_SERVICES = ["ollama","whisper","yomitoku","face","clip"]`](../../../../apps/backend-rs/core/src/config.rs#L14)。
+[`parse_ai_endpoints`](../../../../apps/backend-rs/core/src/config.rs#L24) は表に無い `service` の行を**黙って捨てる**。
 フロント側にも同じ定数がある ([`types/config.ts:31`](../../../../apps/frontend-web/src/types/config.ts#L31))。
 
-チャットは常に**先頭の ollama 行** ([`chat_ollama_endpoint`](../../../../apps/backend-rs/src/common/config.rs#L123))。
+チャットは常に**先頭の ollama 行** ([`chat_ollama_endpoint`](../../../../apps/backend-rs/core/src/config.rs#L123))。
 この関数はチャット本体のほか、GPU 優先権のグループ決定 ([`chat_gpu_group`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L813)、
 [`tasks.rs:510`](../../../../apps/backend-rs/src/api/tasks.rs#L510))、インデックス側の既定 URL
 ([`rag_index_worker/config.rs:107`](../../../../apps/backend-rs/src/workers/rag_index_worker/config.rs#L107)) にも使われている。
@@ -107,14 +107,14 @@ OpenAI 形 (`data[].embedding`)、Ollama 形 (`embeddings`)、単数形 (`embedd
 
 ## 5. 共有 HTTP クライアントは `X-Internal-Token` を常に付ける
 
-[`common/http.rs:56`](../../../../apps/backend-rs/src/common/http.rs#L56) `ai_client_builder` は内部トークンを**既定ヘッダ**にする。
+[`common/http.rs:56`](../../../../apps/backend-rs/core/src/http.rs#L56) `ai_client_builder` は内部トークンを**既定ヘッダ**にする。
 `state.ai_client` はチャット・ベンチ・監視の全部の Ollama 呼び出しに使われ、インデックス側は `embedding_client` を
 「Ollama クライアント兼用」にしている ([`rag_index_worker/mod.rs:657`](../../../../apps/backend-rs/src/workers/rag_index_worker/mod.rs#L657))。
 
 この設計は「Ollama が AI ゲートウェイの後ろにいても同じコードで動く」ためのものだが、同じクライアントで
 `api.openai.com` を叩くと **`FS_AI_INTERNAL_API_TOKEN` が外部に送られる**。この値は未設定時
 `FS_INTERNAL_API_TOKEN` (任意 uid を名乗れる万能鍵、remaining.md 12) にフォールバックする
-([`ai_internal_api_token_from_env`](../../../../apps/backend-rs/src/common/http.rs#L39))。
+([`ai_internal_api_token_from_env`](../../../../apps/backend-rs/core/src/http.rs#L39))。
 
 ## 6. 秘密 (API キー) の置き場所の先例
 

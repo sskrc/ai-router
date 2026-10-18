@@ -1,0 +1,779 @@
+//! The Ollama native API, with one owner (architecture-review-ollama-2026-10-18.md
+//! AR-54): chat, show, pull, ps, version and the unload, the reading of what
+//! it answers, and whether a model takes images.
+//!
+//! The OpenAI-compatible side had its owner (`common::openai_compat`); the
+//! native one had seven callers that each built their URL, their JSON and
+//! their reading of the answer, and they had drifted: the chat took a 404 or
+//! "not found / pull it" in the body for a missing model, the RAG index only
+//! the 404; the vision check, the context length and the `/api/show` cache
+//! were copies down to their doc comments, and the index pulled with
+//! `stream: false` past the chat's progress table. A pull is the backend's
+//! only ([`PullModel`]): the index worker asks it.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// How long to wait for the next progress line of a pull. Ollama prints
+/// progress many times a second while downloading; the only quiet stretch is
+/// the sha256 verification of a finished blob, which takes well under this.
+/// There is no cap on the whole pull: a slow link that keeps making progress
+/// is allowed to finish.
+const PULL_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Ollama answers `200` and starts streaming before it has resolved the
+/// manifest, so the headers arrive quickly or the server is unreachable.
+const PULL_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest progress line taken before the pull is given up: a status, a
+/// digest and two counters are a few hundred bytes (SE-61).
+const PULL_LINE_MAX_BYTES: usize = 64 * 1024;
+/// How long an `/api/show` answer is used again (efficiency-fixes-2026-09-19.md
+/// 段 6): the chat asked it on every agent step, the index once per image.
+const SHOW_TTL: Duration = Duration::from_secs(60);
+
+/// Why an Ollama call did not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OllamaError {
+    /// The model is not on that server: a pull makes it.
+    Missing,
+    Failed(String),
+}
+
+impl std::fmt::Display for OllamaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OllamaError::Missing => write!(f, "the model is not on the Ollama server"),
+            OllamaError::Failed(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+/// The latest progress line of a pull. `total` / `completed` are the bytes
+/// of the blob (layer) being fetched, as `ollama pull` itself shows them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullProgress {
+    pub status: String,
+    pub digest: Option<String>,
+    pub total: Option<u64>,
+    pub completed: Option<u64>,
+}
+
+/// The Ollama at `base_url`, asked through `client` (`Clients::ai`, which
+/// carries the AI token for a remote gateway and follows no redirect).
+#[derive(Debug, Clone)]
+pub struct Ollama {
+    client: reqwest::Client,
+    base_url: String,
+}
+
+impl Ollama {
+    pub fn new(client: reqwest::Client, base_url: &str) -> Self {
+        Self { client, base_url: base_url.trim().trim_end_matches('/').to_string() }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/{}", self.base_url, path.trim_start_matches('/'))
+    }
+
+    /// `GET /api/version`.
+    pub async fn version(&self, timeout: Duration) -> Result<Value, String> {
+        let response = self.client.get(self.url("api/version")).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await
+    }
+
+    /// `GET /api/version` for the health screens: what it answered, and how
+    /// long it took.
+    pub async fn probe(&self, timeout: Duration) -> crate::http::StatusProbe {
+        crate::http::probe_status(self.client.get(self.url("api/version")).timeout(timeout)).await
+    }
+
+    /// Whether it answers at all.
+    pub async fn reachable(&self, timeout: Duration) -> bool {
+        self.client.get(self.url("api/version")).timeout(timeout).send().await.is_ok()
+    }
+
+    /// `POST /api/show`: the model's details, or [`OllamaError::Missing`].
+    pub async fn show(&self, model: &str, timeout: Duration) -> Result<Value, OllamaError> {
+        let model = model.trim();
+        if self.base_url.is_empty() {
+            return Err(OllamaError::Failed("Ollama base URL is empty".to_string()));
+        }
+        if model.is_empty() {
+            return Err(OllamaError::Failed("Ollama model name is empty".to_string()));
+        }
+        let response = self
+            .client
+            .post(self.url("api/show"))
+            .json(&json!({ "model": model, "verbose": false }))
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|error| OllamaError::Failed(error.to_string()))?;
+        Self::reply(response).await.map_err(|error| match error {
+            OllamaError::Failed(message) => OllamaError::Failed(format!("ollama show failed for {model}: {message}")),
+            missing => missing,
+        })
+    }
+
+    /// `POST /api/chat` with `stream: false` in `body`: the whole answer.
+    pub async fn chat(&self, body: &Value, timeout: Duration) -> Result<Value, OllamaError> {
+        let response = self.post_chat(body, timeout).await?;
+        Self::reply(response).await
+    }
+
+    /// `POST /api/chat` with `stream: true` in `body`: the response, its
+    /// status checked, for the caller to read line by line.
+    pub async fn chat_stream(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
+        let response = self.post_chat(body, timeout).await?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        Err(Self::refusal(response).await)
+    }
+
+    async fn post_chat(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
+        self.client
+            .post(self.url("api/chat"))
+            .json(body)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|error| OllamaError::Failed(error.to_string()))
+    }
+
+    /// The models resident now (`GET /api/ps`).
+    pub async fn ps(&self, timeout: Duration) -> Result<Vec<String>, String> {
+        let response = self.client.get(self.url("api/ps")).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        let payload = crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await?;
+        Ok(payload
+            .get("models")
+            .and_then(Value::as_array)
+            .map(|models| models.iter().filter_map(|model| model.get("name").and_then(Value::as_str)).map(str::to_string).collect())
+            .unwrap_or_default())
+    }
+
+    /// Unload `model` now (an empty chat with `keep_alive: 0`), so the next
+    /// stage gets the VRAM instead of waiting for Ollama's timer.
+    pub async fn unload(&self, model: &str, timeout: Duration) -> Result<(), String> {
+        let body = json!({ "model": model, "messages": [], "keep_alive": 0, "stream": false });
+        let response = self.post_chat(&body, timeout).await.map_err(|error| error.to_string())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("HTTP {}", response.status()))
+        }
+    }
+
+    /// Unload every resident model (the chat's included) and wait until
+    /// `/api/ps` lists none, so the next stage never shares the VRAM with
+    /// another model. Bounded, so a wedged Ollama cannot stall the caller.
+    pub async fn unload_all(&self) {
+        for _ in 0..30 {
+            let loaded = self.ps(Duration::from_secs(10)).await.unwrap_or_default();
+            if loaded.is_empty() {
+                return;
+            }
+            for model in &loaded {
+                let _ = self.unload(model, Duration::from_secs(60)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
+        tracing::warn!(base_url = self.base_url, "Ollama still reports resident models after the unload requests; continuing");
+    }
+
+    /// `POST /api/pull` with `stream: true`, handing each progress line to
+    /// `progress`. `Ok` once Ollama reports `success`. Only the backend
+    /// pulls ([`PullModel`]).
+    pub async fn pull(&self, model: &str, mut progress: impl FnMut(PullProgress)) -> Result<(), String> {
+        use futures::StreamExt;
+        let failed = |detail: String| format!("ollama pull failed for {model}: {detail}");
+        let request = self.client.post(self.url("api/pull")).json(&json!({ "model": model, "stream": true })).send();
+        let response = match tokio::time::timeout(PULL_CONNECT_TIMEOUT, request).await {
+            Err(_) => return Err(failed(format!("no answer from {} within {}s", self.base_url, PULL_CONNECT_TIMEOUT.as_secs()))),
+            Ok(Err(error)) => return Err(failed(error.to_string())),
+            Ok(Ok(response)) => response,
+        };
+        let status = response.status();
+        if !status.is_success() {
+            let detail = error_text(&crate::http::read_error_body(response).await);
+            return Err(failed(if detail.is_empty() { format!("HTTP {status}") } else { format!("HTTP {status}: {detail}") }));
+        }
+        let mut body = response.bytes_stream();
+        let mut buffer = crate::byte_lines::ByteLineBuffer::with_max_line(PULL_LINE_MAX_BYTES);
+        let mut apply = |line: &str| -> Result<bool, String> {
+            match parse_pull_line(line.trim()) {
+                PullLine::Error(message) => Err(failed(message)),
+                PullLine::Success => Ok(true),
+                PullLine::Progress(line) => {
+                    progress(line);
+                    Ok(false)
+                }
+                PullLine::Other => Ok(false),
+            }
+        };
+        loop {
+            let chunk = match tokio::time::timeout(PULL_IDLE_TIMEOUT, body.next()).await {
+                Err(_) => return Err(failed(format!("no progress for {}s", PULL_IDLE_TIMEOUT.as_secs()))),
+                Ok(None) => break,
+                Ok(Some(Err(error))) => return Err(failed(error.to_string())),
+                Ok(Some(Ok(bytes))) => bytes,
+            };
+            for line in buffer.push(&chunk).map_err(|error| failed(error.to_string()))? {
+                if apply(&line)? {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(line) = buffer.finish() {
+            if apply(&line)? {
+                return Ok(());
+            }
+        }
+        Err(failed("Ollama closed the stream before reporting success".to_string()))
+    }
+
+    /// The JSON of a 2xx answer, or why not.
+    async fn reply(response: reqwest::Response) -> Result<Value, OllamaError> {
+        if !response.status().is_success() {
+            return Err(Self::refusal(response).await);
+        }
+        crate::http::read_json_capped(response, crate::http::AI_RESPONSE_MAX_BYTES).await.map_err(OllamaError::Failed)
+    }
+
+    async fn refusal(response: reqwest::Response) -> OllamaError {
+        let status = response.status();
+        let body = crate::http::read_error_body(response).await;
+        if is_missing_model(status, &body) {
+            OllamaError::Missing
+        } else {
+            OllamaError::Failed(format!("HTTP {status}: {}", error_text(&body)))
+        }
+    }
+}
+
+/// The message of an Ollama error body (`{"error": "..."}`), or the body.
+pub fn error_text(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|payload| payload.get("error").and_then(Value::as_str).map(|error| error.trim().to_string()))
+        .unwrap_or_else(|| body.trim().to_string())
+}
+
+/// Whether an answer says the model is not on the server: a 404, or the
+/// body's "model ... not found / does not exist / pull it".
+fn is_missing_model(status: reqwest::StatusCode, body: &str) -> bool {
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return true;
+    }
+    let text = error_text(body).to_ascii_lowercase();
+    text.contains("model")
+        && ["not found", "does not exist", "pull it", "try pulling"].iter().any(|phrase| text.contains(phrase))
+}
+
+fn includes_vision(values: Option<&Value>) -> bool {
+    match values {
+        Some(Value::Array(items)) => items.iter().any(|value| value.as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("vision"))),
+        Some(Value::String(text)) => text.trim().eq_ignore_ascii_case("vision"),
+        _ => false,
+    }
+}
+
+/// Whether an `/api/show` answer is of a model that takes images: a
+/// projector, the `vision` capability, or a vision part in `model_info`.
+pub fn supports_images(show: &Value) -> bool {
+    let Some(obj) = show.as_object() else {
+        return false;
+    };
+    let has_projector = |map: &serde_json::Map<String, Value>| {
+        map.get("projector_info").and_then(Value::as_object).is_some_and(|projector| !projector.is_empty())
+    };
+    if has_projector(obj) || includes_vision(obj.get("capabilities")) {
+        return true;
+    }
+    if let Some(details) = obj.get("details").and_then(Value::as_object) {
+        if has_projector(details) || includes_vision(details.get("capabilities")) {
+            return true;
+        }
+    }
+    obj.get("model_info").and_then(Value::as_object).is_some_and(|info| {
+        info.iter().any(|(key, value)| {
+            let key = key.to_ascii_lowercase();
+            key.contains("projector")
+                || key.contains("vision")
+                || value.as_str().is_some_and(|text| text.to_ascii_lowercase().contains("vision"))
+        })
+    })
+}
+
+/// The model's own context length from an `/api/show` answer: Ollama
+/// reports it under an architecture-prefixed key (`qwen2.context_length`).
+pub fn context_length(show: &Value) -> Option<usize> {
+    let info = show
+        .get("model_info")
+        .or_else(|| show.get("details").and_then(|details| details.get("model_info")))
+        .and_then(Value::as_object)?;
+    info.iter()
+        .filter(|(key, _)| key.ends_with(".context_length") || *key == "context_length")
+        .filter_map(|(_, value)| value.as_u64())
+        .max()
+        .map(|value| value as usize)
+}
+
+#[derive(Debug, PartialEq)]
+enum PullLine {
+    Progress(PullProgress),
+    Success,
+    Error(String),
+    /// Not JSON, or JSON with neither `status` nor `error`.
+    Other,
+}
+
+/// Ollama's `/api/pull` stream: `{"status":"pulling manifest"}`,
+/// `{"status":"pulling sha256:…","digest":"…","total":N,"completed":M}`,
+/// `{"status":"success"}`; or `{"error":"…"}` at any point (also mid-stream
+/// with HTTP 200, since the headers went out first).
+fn parse_pull_line(line: &str) -> PullLine {
+    let Ok(payload) = serde_json::from_str::<Value>(line) else {
+        return PullLine::Other;
+    };
+    if let Some(error) = payload.get("error").and_then(Value::as_str) {
+        let error = error.trim();
+        return PullLine::Error(if error.is_empty() { "Ollama reported an error".to_string() } else { error.to_string() });
+    }
+    let Some(status) = payload.get("status").and_then(Value::as_str) else {
+        return PullLine::Other;
+    };
+    if status.trim().eq_ignore_ascii_case("success") {
+        return PullLine::Success;
+    }
+    PullLine::Progress(PullProgress {
+        status: status.trim().to_string(),
+        digest: payload.get("digest").and_then(Value::as_str).map(str::to_string),
+        total: payload.get("total").and_then(Value::as_u64),
+        completed: payload.get("completed").and_then(Value::as_u64),
+    })
+}
+
+/// The answers of `/api/show` of the last minute, by (Ollama, model). Each
+/// owner has its own (the chat's state, the index worker's services).
+#[derive(Default)]
+pub struct ShowCache {
+    entries: std::sync::Mutex<HashMap<(String, String), (Instant, Value)>>,
+}
+
+impl ShowCache {
+    fn key(base_url: &str, model: &str) -> (String, String) {
+        (base_url.trim().trim_end_matches('/').to_string(), model.trim().to_string())
+    }
+
+    fn get(&self, base_url: &str, model: &str) -> Option<Value> {
+        let entries = self.entries.lock().ok()?;
+        entries.get(&Self::key(base_url, model)).filter(|(at, _)| at.elapsed() < SHOW_TTL).map(|(_, show)| show.clone())
+    }
+
+    /// Drop the answer kept for the model: it was removed from the server
+    /// since, and the next [`ensure_model`] pulls it again.
+    pub fn forget(&self, base_url: &str, model: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(&Self::key(base_url, model));
+        }
+    }
+
+    fn put(&self, base_url: &str, model: &str, show: &Value) {
+        if let Ok(mut entries) = self.entries.lock() {
+            if entries.len() > 64 {
+                entries.retain(|_, (at, _)| at.elapsed() < SHOW_TTL);
+            }
+            entries.insert(Self::key(base_url, model), (Instant::now(), show.clone()));
+        }
+    }
+}
+
+/// How a missing model is pulled: by the backend itself (with the chat's
+/// progress table, one pull per model at a time), or by asking the backend
+/// (the index worker).
+pub trait PullModel {
+    fn pull(&self, ollama: &Ollama, model: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
+}
+
+/// The model's `/api/show` answer, pulling it first when the server does
+/// not have it; an answer of the last minute is used again.
+pub async fn ensure_model<P: PullModel>(ollama: &Ollama, shows: &ShowCache, puller: &P, model: &str) -> Result<Value, String> {
+    if let Some(show) = shows.get(ollama.base_url(), model) {
+        return Ok(show);
+    }
+    let show = match ollama.show(model, Duration::from_secs(20)).await {
+        Ok(show) => show,
+        Err(OllamaError::Missing) => {
+            tracing::info!(model, base_url = ollama.base_url(), "Ollama model is missing; pulling it");
+            puller.pull(ollama, model).await?;
+            tracing::info!(model, "Ollama model is ready");
+            ollama.show(model, Duration::from_secs(20)).await.map_err(|error| match error {
+                OllamaError::Missing => format!("Ollama model was pulled but is still unavailable: {}", model.trim()),
+                OllamaError::Failed(message) => message,
+            })?
+        }
+        Err(OllamaError::Failed(message)) => return Err(message),
+    };
+    shows.put(ollama.base_url(), model, &show);
+    Ok(show)
+}
+
+/// The pulls running now, by (Ollama, model).
+pub type PullRegistry = std::sync::Mutex<HashMap<(String, String), PullProgress>>;
+
+fn pull_key(base_url: &str, model: &str) -> (String, String) {
+    (
+        base_url.trim().trim_end_matches('/').to_string(),
+        model.trim().to_string(),
+    )
+}
+
+/// The pull of `model` on `base_url` that is running right now, if any.
+pub fn active_pull(pulls: &PullRegistry, base_url: &str, model: &str) -> Option<PullProgress> {
+    pulls
+        .lock()
+        .ok()
+        .and_then(|pulls| pulls.get(&pull_key(base_url, model)).cloned())
+}
+
+/// Registry entry for one pull; removed when dropped, so a cancelled chat
+/// request (future dropped) or an error leaves nothing behind.
+struct PullRegistration<'a> {
+    pulls: &'a PullRegistry,
+    key: (String, String),
+}
+
+impl<'a> PullRegistration<'a> {
+    fn start(registry: &'a PullRegistry, base_url: &str, model: &str) -> Self {
+        let key = pull_key(base_url, model);
+        if let Ok(mut pulls) = registry.lock() {
+            pulls.insert(
+                key.clone(),
+                PullProgress {
+                    status: "connecting".to_string(),
+                    digest: None,
+                    total: None,
+                    completed: None,
+                },
+            );
+        }
+        Self { pulls: registry, key }
+    }
+
+    fn update(&self, progress: PullProgress) {
+        if let Ok(mut pulls) = self.pulls.lock() {
+            pulls.insert(self.key.clone(), progress);
+        }
+    }
+}
+
+impl Drop for PullRegistration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pulls) = self.pulls.lock() {
+            pulls.remove(&self.key);
+        }
+    }
+}
+
+/// The backend's pulls of Ollama models: the progress table, which the chat's
+/// status poller reads (`model_downloading` with the bytes, not "loading" for
+/// the whole pull; ollama-pull-progress-in-chat-2026-09-20.md), and the turn
+/// of each (Ollama, model), so a second asker waits for the first pull
+/// instead of starting another. The chat, the benchmark and the index worker
+/// (which asks the backend, `api::ai_chat`) pull through the one table, in
+/// the backend's model catalog (`AppContext::llm_models`).
+#[derive(Default)]
+pub struct Pulls {
+    pub progress: PullRegistry,
+    turns: crate::keyed_locks::KeyedLocks<(String, String)>,
+}
+
+impl PullModel for Pulls {
+    async fn pull(&self, ollama: &Ollama, model: &str) -> Result<(), String> {
+        let key = pull_key(ollama.base_url(), model);
+        let _turn = match self.turns.try_lock(key.clone()) {
+            Some(turn) => turn,
+            None => {
+                // Another asker is pulling it: wait for that pull, and pull
+                // only if it did not leave the model there.
+                let turn = self.turns.lock(key).await;
+                if ollama.show(model, Duration::from_secs(20)).await.is_ok() {
+                    return Ok(());
+                }
+                turn
+            }
+        };
+        let registration = PullRegistration::start(&self.progress, ollama.base_url(), model);
+        ollama.pull(model, |progress| registration.update(progress)).await
+    }
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+
+    #[test]
+    fn registration_publishes_progress_and_clears_on_drop() {
+        let pulls = PullRegistry::default();
+        let base_url = "http://registry-test:11434/";
+        let model = "unit:test";
+        assert_eq!(active_pull(&pulls, base_url, model), None);
+        {
+            let registration = PullRegistration::start(&pulls, base_url, model);
+            assert_eq!(
+                active_pull(&pulls, "http://registry-test:11434", " unit:test ").map(|p| p.status),
+                Some("connecting".to_string())
+            );
+            let progress = PullProgress { status: "pulling abc".to_string(), digest: Some("sha256:abc".to_string()), total: Some(10), completed: Some(3) };
+            registration.update(progress.clone());
+            assert_eq!(active_pull(&pulls, base_url, model), Some(progress));
+        }
+        assert_eq!(active_pull(&pulls, base_url, model), None, "dropped registrations vanish");
+    }
+
+    /// Two askers of the same missing model make one pull: the second waits
+    /// for the first, then finds the model there.
+    #[tokio::test]
+    async fn a_second_asker_waits_for_the_first_pull() {
+        use axum::routing::post;
+        let pulls_made = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let made = pulls_made.clone();
+        let present = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (present_show, present_pull) = (present.clone(), present.clone());
+        let app = axum::Router::new()
+            .route(
+                "/api/show",
+                post(move || {
+                    let present = present_show.clone();
+                    async move {
+                        if present.load(std::sync::atomic::Ordering::SeqCst) {
+                            (axum::http::StatusCode::OK, "{}")
+                        } else {
+                            (axum::http::StatusCode::NOT_FOUND, "{\"error\":\"model not found\"}")
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/pull",
+                post(move || {
+                    let (made, present) = (made.clone(), present_pull.clone());
+                    async move {
+                        made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        present.store(true, std::sync::atomic::Ordering::SeqCst);
+                        "{\"status\":\"success\"}\n"
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}"));
+        let pulls = Pulls::default();
+        let (first, second) = tokio::join!(pulls.pull(&ollama, "m"), pulls.pull(&ollama, "m"));
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert_eq!(pulls_made.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::{get, post};
+
+    #[test]
+    fn a_missing_model_is_one_answer() {
+        assert!(is_missing_model(reqwest::StatusCode::NOT_FOUND, ""));
+        assert!(is_missing_model(reqwest::StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"model 'x' not found, try pulling it first"}"#));
+        assert!(!is_missing_model(reqwest::StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"out of memory"}"#));
+        assert_eq!(error_text(r#"{"error":" boom "}"#), "boom");
+        assert_eq!(error_text("plain"), "plain");
+    }
+
+    #[test]
+    fn parses_ollama_pull_lines() {
+        let progress = |status: &str, digest: Option<&str>, total, completed| PullProgress {
+            status: status.to_string(),
+            digest: digest.map(str::to_string),
+            total,
+            completed,
+        };
+        assert_eq!(parse_pull_line(r#"{"status":"pulling manifest"}"#), PullLine::Progress(progress("pulling manifest", None, None, None)));
+        assert_eq!(
+            parse_pull_line(r#"{"status":"pulling abc","digest":"sha256:abc","total":100,"completed":40}"#),
+            PullLine::Progress(progress("pulling abc", Some("sha256:abc"), Some(100), Some(40)))
+        );
+        assert_eq!(parse_pull_line(r#"{"status":"success"}"#), PullLine::Success);
+        assert_eq!(parse_pull_line(r#"{"error":"file does not exist"}"#), PullLine::Error("file does not exist".to_string()));
+        assert_eq!(parse_pull_line("not json"), PullLine::Other);
+        assert_eq!(parse_pull_line(r#"{"digest":"x"}"#), PullLine::Other);
+    }
+
+    #[test]
+    fn vision_and_context_are_read_from_show() {
+        assert!(supports_images(&json!({"capabilities": ["completion", "vision"]})));
+        assert!(supports_images(&json!({"projector_info": {"clip.has_vision_encoder": true}})));
+        assert!(supports_images(&json!({"model_info": {"mllama.vision.block_count": 32}})));
+        assert!(!supports_images(&json!({"capabilities": ["completion"], "model_info": {"qwen2.block_count": 28}})));
+        assert_eq!(context_length(&json!({"model_info": {"qwen2.context_length": 32768}})), Some(32768));
+        assert_eq!(context_length(&json!({})), None);
+    }
+
+    struct CountingPull(std::sync::atomic::AtomicUsize);
+
+    impl PullModel for CountingPull {
+        async fn pull(&self, ollama: &Ollama, model: &str) -> Result<(), String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ollama.pull(model, |_| {}).await
+        }
+    }
+
+    /// A model the server lacks is pulled (streaming, to `success`) and
+    /// shown again; the answer is kept a minute, so a second ask asks
+    /// nothing.
+    #[tokio::test]
+    async fn a_missing_model_is_pulled_and_its_show_kept() {
+        let pulled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (pulled_by_server, show_count) = (pulled.clone(), shows.clone());
+        let pulled_by_pull = pulled.clone();
+        let app = axum::Router::new()
+            .route(
+                "/api/show",
+                post(move || {
+                    let (pulled, shows) = (pulled_by_server.clone(), show_count.clone());
+                    async move {
+                        shows.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if pulled.load(std::sync::atomic::Ordering::SeqCst) {
+                            (axum::http::StatusCode::OK, r#"{"capabilities":["vision"]}"#.to_string())
+                        } else {
+                            (axum::http::StatusCode::NOT_FOUND, r#"{"error":"model 'm' not found"}"#.to_string())
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/pull",
+                post(move || {
+                    let pulled = pulled_by_pull.clone();
+                    async move {
+                        pulled.store(true, std::sync::atomic::Ordering::SeqCst);
+                        "{\"status\":\"pulling manifest\"}\n{\"status\":\"success\"}\n"
+                    }
+                }),
+            )
+            .route("/api/version", get(|| async { axum::Json(json!({"version": "0.12.0"})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}/"));
+        let cache = ShowCache::default();
+        let puller = CountingPull(Default::default());
+        let show = ensure_model(&ollama, &cache, &puller, "m").await.unwrap();
+        assert!(supports_images(&show));
+        assert!(pulled.load(std::sync::atomic::Ordering::SeqCst));
+        ensure_model(&ollama, &cache, &puller, "m").await.unwrap();
+        assert_eq!(puller.0.load(std::sync::atomic::Ordering::SeqCst), 1, "pulled once");
+        assert_eq!(shows.load(std::sync::atomic::Ordering::SeqCst), 2, "the second ask was the cache's");
+        assert_eq!(ollama.version(Duration::from_secs(5)).await.unwrap()["version"], "0.12.0");
+    }
+
+    /// A stand-in Ollama whose `/api/pull` answers 200 with `body` (finite).
+    async fn pull_server(body: Vec<u8>) -> String {
+        let app = axum::Router::new().route(
+            "/api/pull",
+            post(move || {
+                let body = body.clone();
+                async move { axum::response::Response::builder().header("content-type", "application/x-ndjson").body(axum::body::Body::from(body)).unwrap() }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    /// SE-61: a pull whose progress line never ends is cut off at the line
+    /// limit, instead of piling the line up until the backend runs out of
+    /// memory.
+    #[tokio::test]
+    async fn an_endless_progress_line_is_cut_off_with_an_error() {
+        use crate::http::endless_server;
+        let server = endless_server::serve().await;
+        let ollama = Ollama::new(reqwest::Client::new(), &server.url);
+        let error = endless_server::within(ollama.pull("endless:test", |_| {})).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+        server.assert_read_at_most(PULL_LINE_MAX_BYTES);
+    }
+
+    /// A finite line past the limit is refused too, even when a `success`
+    /// line follows it; what Ollama really sends (lines of a few hundred
+    /// bytes, `\r\n`, an unterminated last line, a line of exactly the
+    /// limit) finishes, and each progress line was handed on.
+    #[tokio::test]
+    async fn progress_lines_are_read_up_to_the_limit() {
+        let mut body = b"{\"status\":\"pulling manifest\"}\n".to_vec();
+        body.extend(std::iter::repeat_n(b'x', PULL_LINE_MAX_BYTES + 1));
+        body.extend_from_slice(b"\n{\"status\":\"success\"}\n");
+        let error = Ollama::new(reqwest::Client::new(), &pull_server(body).await).pull("long:test", |_| {}).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+
+        let mut body = Vec::new();
+        for completed in 0..50u64 {
+            body.extend_from_slice(format!("{{\"status\":\"pulling abc\",\"digest\":\"sha256:abc\",\"total\":50,\"completed\":{completed}}}\r\n").as_bytes());
+        }
+        let padding = PULL_LINE_MAX_BYTES - br#"{"pad":""}"#.len();
+        body.extend_from_slice(format!("{{\"pad\":\"{}\"}}\n", "p".repeat(padding)).as_bytes());
+        body.extend_from_slice(br#"{"status":"success"}"#);
+        let mut seen = 0;
+        let pulled = Ollama::new(reqwest::Client::new(), &pull_server(body).await).pull("ok:test", |_| seen += 1).await;
+        assert_eq!(pulled, Ok(()));
+        assert_eq!(seen, 50);
+    }
+
+    /// SE-60: `/api/ps` is read up to the status limit.
+    #[tokio::test]
+    async fn an_endless_ps_reply_is_cut_at_the_limit() {
+        use crate::http::{endless_server, AI_STATUS_MAX_BYTES};
+        let server = endless_server::serve().await;
+        let ollama = Ollama::new(reqwest::Client::new(), &server.url);
+        assert!(endless_server::within(ollama.ps(Duration::from_secs(10))).await.is_err());
+        server.assert_read_at_most(AI_STATUS_MAX_BYTES);
+    }
+
+    /// Ollama's native paths are written here only: a caller that builds its
+    /// own request is an eighth client again.
+    #[test]
+    fn ollamas_paths_are_written_here_only() {
+        use crate::source_scan::{production_lines, rust_sources};
+        let paths = ["api/chat\"", "api/show\"", "api/pull\"", "api/ps\"", "api/version\"", "api/generate\"", "\"keep_alive\""];
+        let mut found = Vec::new();
+        for (rel, file) in rust_sources() {
+            if rel == "core/src/ollama.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in production_lines(&text) {
+                let code = line.split("//").next().unwrap_or_default();
+                if paths.iter().any(|path| code.contains(path)) {
+                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "ask Ollama through common::ollama:\n{}", found.join("\n"));
+    }
+}

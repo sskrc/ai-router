@@ -1,0 +1,48 @@
+# What a node runs without the backend, and what the backend builds on
+# (src/lib.rs). An AI node builds this crate alone, for the Whisper service and
+# the converter broker's run (architecture-review-workspace-2026-10-19.md).
+[package]
+name = "rag-core"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The setup's shell and the source scans, for the backend's tests too.
+test-support = ["dep:ts-rs"]
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+bytes = "1"
+base64 = "0.22"
+uuid = { version = "1.11.0", features = ["v4", "v5"] }
+sha2 = "0.10"
+chrono = "0.4"
+users = "0.11"
+hex = "0.4.3"
+argon2 = "0.5"
+hmac = "0.12"
+subtle = "2"
+parking_lot = "0.12"
+regex = "1"
+axum = { version = "0.7.5", features = ["multipart", "ws"] }
+tokio = { version = "1.42.0", features = ["full"] }
+tokio-util = { version = "0.7.13", features = ["io"] }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
+url = "2.5.8"
+mime_guess = "2.0.5"
+rand = "0.8"
+tracing = { version = "0.1", features = ["attributes"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+async-trait = "0.1"
+ts-rs = { version = "12.0.1", optional = true }
+
+[dev-dependencies]
+ts-rs = "12.0.1"
+tokio = { version = "1.42.0", features = ["test-util"] }

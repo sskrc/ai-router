@@ -1,0 +1,1091 @@
+//! The HTTP clients, one per kind of destination ([`Clients`]), and the
+//! bounded reads of what the AI services answer.
+//!
+//! Every AI endpoint (Ollama, yomitoku, face, clip, whisper) may sit behind
+//! the AI gateway of a remote node, which rejects any request lacking
+//! `X-Internal-Token`. Attaching the token as a default header on the client
+//! means each call site — including Ollama calls, which never needed a token
+//! locally — is gateway-ready without per-request plumbing. Sending the
+//! header to a local service that ignores it is harmless. Which token a
+//! request carries is decided by the client it goes through, so a client is
+//! made here only, and the header's name is written here only
+//! (architecture-review-clients-2026-10-17.md; a test holds both).
+
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use std::time::Duration;
+
+/// Upper bound for one non-streaming inference call. Generation can take
+/// minutes, so this is deliberately generous — the point is only that a
+/// wedged service eventually releases the caller instead of pinning the
+/// request (and its runtime task) forever.
+pub const INFERENCE_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// `FS_INTERNAL_API_TOKEN` from the environment, trimmed; `None` when unset
+/// or blank.
+pub fn internal_api_token_from_env() -> Option<String> {
+    crate::env::env_optional_string("FS_INTERNAL_API_TOKEN")
+}
+
+/// Credential shared with AI nodes, from `FS_AI_INTERNAL_API_TOKEN`.
+///
+/// Separate from [`internal_api_token_from_env`] because the two grant very
+/// different things: the full internal token acts as the system (uid 0), so
+/// an AI node holding it means one compromised inference box has admin
+/// access to every user's files. The AI token is only accepted on a small
+/// allowlist of endpoints and carries no identity.
+/// Setup always writes it; unset, nothing is sent to or accepted from AI
+/// services.
+pub fn ai_internal_api_token_from_env() -> Option<String> {
+    crate::env::env_optional_string("FS_AI_INTERNAL_API_TOKEN")
+}
+
+/// The header the internal tokens travel in: the full one to our own
+/// backend, the AI one to the AI services. Requests get it from their
+/// client ([`Clients`]); the receiving side reads it by this name.
+pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
+
+/// The HTTP clients of a process, one per kind of destination, made once
+/// with its tokens. None follows a redirect (SR-67, SD-72, SE-43): no
+/// service of ours, AI service, identity provider or LLM API redirects its
+/// endpoints, and a 3xx followed would carry the request, the token with it,
+/// wherever it pointed. A request sets its own timeout where it needs one.
+#[derive(Clone, Debug)]
+pub struct Clients {
+    /// The AI services (Ollama, yomitoku, face, clip, whisper, the embedding
+    /// server), on this node or behind a remote node's AI gateway: the AI
+    /// token in every request (`FS_AI_INTERNAL_API_TOKEN`), never the full
+    /// one.
+    pub ai: reqwest::Client,
+    /// Our own backend, from the processes beside it (the index worker): the
+    /// full internal token in every request.
+    pub backend: reqwest::Client,
+    /// The services that are not AI services: SearXNG, Qdrant and the
+    /// like. No token: what these services are given they can read, and
+    /// use (security-review-fixes-2026-10-10.md SD-45). Qdrant gets its own
+    /// `api-key` per request (`common::qdrant`).
+    pub support: reqwest::Client,
+    /// The office server's internal link (Collabora). Its certificate is
+    /// checked unless the operator opts out for a self-signed one on a
+    /// trusted link (`FS_COLLABORA_ACCEPT_INVALID_CERTS=1`).
+    pub office: reqwest::Client,
+    /// Third parties: Google, the geocoder, the LLM providers and the
+    /// OpenAI-compatible servers. No token, which must never reach a third
+    /// party (openai-compatible-chat-provider-2026-09-19.md §5).
+    pub external: reqwest::Client,
+    /// The identity provider (OIDC discovery and the code exchange), which a
+    /// sign-in waits for: the whole request is bounded, because the library
+    /// that asks takes the client as it is.
+    pub identity: reqwest::Client,
+}
+
+impl Clients {
+    /// The clients with `ai_token` for the AI services and `internal_token`
+    /// for our own backend.
+    pub fn new(ai_token: Option<&str>, internal_token: Option<&str>) -> Result<Self, String> {
+        let built = |builder: reqwest::ClientBuilder, what: &str| {
+            builder.build().map_err(|error| format!("failed to build the {what} HTTP client: {error}"))
+        };
+        Ok(Self {
+            ai: built(ai_client_builder(ai_token), "AI")?,
+            backend: built(base_builder().default_headers(internal_token_headers(internal_token)), "backend")?,
+            support: built(base_builder(), "support")?,
+            office: built(
+                base_builder()
+                    .danger_accept_invalid_certs(crate::env::env_opt_in("FS_COLLABORA_ACCEPT_INVALID_CERTS")),
+                "office",
+            )?,
+            external: built(base_builder().connect_timeout(Duration::from_secs(10)), "external")?,
+            identity: built(base_builder().timeout(Duration::from_secs(10)), "identity provider")?,
+        })
+    }
+
+    /// [`Self::new`] with the tokens of the environment.
+    pub fn from_env() -> Result<Self, String> {
+        Self::new(ai_internal_api_token_from_env().as_deref(), internal_api_token_from_env().as_deref())
+    }
+}
+
+/// The blocking client of a Google Drive mount, which runs off the runtime:
+/// no token, no redirects, the connect phase bounded and the metadata calls
+/// within `timeout` (content transfers set their own). Built off any runtime.
+pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+/// What every client starts from: a short connect timeout, keep-alive
+/// pooling, no redirects.
+fn base_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .tcp_keepalive(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+/// Default headers carrying the internal token (empty when no token).
+fn internal_token_headers(internal_token: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    if let Some(token) = internal_token.map(str::trim).filter(|t| !t.is_empty()) {
+        if let Ok(value) = HeaderValue::from_str(token) {
+            headers.insert(HeaderName::from_static("x-internal-token"), value);
+        }
+    }
+    headers
+}
+
+/// The AI client's builder: the internal token as a default header. Callers
+/// add per-request timeouts (inference can legitimately take minutes).
+///
+/// Redirects are not followed (security-review-fixes-2026-10-06.md SR-67). reqwest
+/// follows them by default to any host and port, keeps `X-Internal-Token`
+/// (only Authorization and Cookie are dropped across hosts) and, for 307/308,
+/// sends the body again. An AI node that answered 3xx could so turn the
+/// backend's own requests at the services on the main node's loopback. No
+/// AI service redirects; a 3xx is now an error the caller sees.
+fn ai_client_builder(internal_token: Option<&str>) -> reqwest::ClientBuilder {
+    base_builder().default_headers(internal_token_headers(internal_token))
+}
+
+// ---------------------------------------------------------------- bounded reads
+//
+// `response.text()`, `.json()` and `.bytes()` read a body of any size into the
+// process, and the only thing that ends a server that never stops is the
+// request's own timeout: ten minutes for an inference call. A compromised AI
+// node or an LLM provider that answers with an endless body could use up the
+// memory of the backend, which runs as root and serves every user's files
+// (security-review-2026-10-10.md SD-23, SD-28). Every read of what such a
+// server sends goes through here.
+
+/// One non-streaming LLM or AI-service body: JSON of a chat reply, a list of
+/// models, a caption. Replies are text; this is far above any of them.
+pub const AI_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// A status answer: `/api/ps`, `/api/version`, the AI worker's `/api/ai/status`.
+/// A few hundred bytes in practice; these are asked every half second or from a
+/// page of the admin screen, so the limit is low.
+pub const AI_STATUS_MAX_BYTES: usize = 1024 * 1024;
+
+/// A streamed LLM reply in all (SSE or NDJSON), counted in bytes on the wire.
+pub const AI_STREAM_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// One line of such a stream.
+pub const AI_STREAM_LINE_MAX_BYTES: usize = crate::byte_lines::DEFAULT_MAX_LINE_BYTES;
+
+/// The body of a failed response, which is only read for the message in it.
+pub const ERROR_BODY_MAX_BYTES: usize = 64 * 1024;
+
+/// What [`read_capped`] read of a response.
+#[derive(Debug)]
+pub struct CappedBody {
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+    /// The body went on past the limit; `bytes` is its first `max_bytes`.
+    pub truncated: bool,
+}
+
+/// Up to `max_bytes` of `response`'s body and its Content-Type, reading no
+/// more than that off the wire.
+pub async fn read_capped(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<CappedBody, String> {
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        let room = max_bytes - bytes.len();
+        if chunk.len() > room {
+            bytes.extend_from_slice(&chunk[..room]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(CappedBody { bytes, content_type, truncated })
+}
+
+/// The body of a failed response as text, for its message: at most
+/// [`ERROR_BODY_MAX_BYTES`], empty if it could not be read.
+pub async fn read_error_body(response: reqwest::Response) -> String {
+    match read_capped(response, ERROR_BODY_MAX_BYTES).await {
+        Ok(body) => String::from_utf8_lossy(&body.bytes).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+/// A whole body as text, or an error when it is past `max_bytes` (stated by
+/// Content-Length before anything is read, or found while reading).
+pub async fn read_text_capped(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if response.content_length().is_some_and(|length| length > max_bytes as u64) {
+        return Err(body_too_large(max_bytes));
+    }
+    let body = read_capped(response, max_bytes).await?;
+    if body.truncated {
+        return Err(body_too_large(max_bytes));
+    }
+    Ok(String::from_utf8_lossy(&body.bytes).into_owned())
+}
+
+/// A whole JSON body, with the same limit as [`read_text_capped`].
+pub async fn read_json_capped(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<serde_json::Value, String> {
+    let text = read_text_capped(response, max_bytes).await?;
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// A whole JSON body as `T`, with the same limit as [`read_text_capped`].
+pub async fn read_json_as_capped<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<T, String> {
+    let text = read_text_capped(response, max_bytes).await?;
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// What a status probe found (the health screens' probes of the AI
+/// services and Ollama).
+#[derive(Debug)]
+pub enum ProbeOutcome {
+    /// It answered its status.
+    Answered(serde_json::Value),
+    /// It answered 2xx with a body that is not its status.
+    Unreadable(String),
+    /// It answered with an error status, and why.
+    Refused(reqwest::StatusCode, String),
+    /// It did not answer.
+    Down(String),
+}
+
+#[derive(Debug)]
+pub struct StatusProbe {
+    pub latency_ms: u64,
+    pub outcome: ProbeOutcome,
+}
+
+/// Send `request` and read its answer as a status, up to
+/// [`AI_STATUS_MAX_BYTES`], timing it.
+pub async fn probe_status(request: reqwest::RequestBuilder) -> StatusProbe {
+    let started = std::time::Instant::now();
+    let outcome = match request.send().await {
+        Ok(response) if response.status().is_success() => match read_json_capped(response, AI_STATUS_MAX_BYTES).await {
+            Ok(value) => ProbeOutcome::Answered(value),
+            Err(error) => ProbeOutcome::Unreadable(error),
+        },
+        Ok(response) => {
+            let status = response.status();
+            ProbeOutcome::Refused(status, read_error_body(response).await)
+        }
+        Err(error) => ProbeOutcome::Down(error.to_string()),
+    };
+    StatusProbe { latency_ms: started.elapsed().as_millis() as u64, outcome }
+}
+
+/// A status answer's JSON, `None` when it is not JSON, cannot be read or is
+/// past [`AI_STATUS_MAX_BYTES`]. For the probes that only ask whether the
+/// service answers and what it says about itself.
+pub async fn read_status_json(response: reqwest::Response) -> Option<serde_json::Value> {
+    read_json_capped(response, AI_STATUS_MAX_BYTES).await.ok()
+}
+
+pub fn body_too_large(max_bytes: usize) -> String {
+    format!("the response is larger than {max_bytes} bytes")
+}
+
+/// What a `Range` header asks of a body of `size` bytes: one byte range
+/// (RFC 9110 14.1.2). Every range handler goes through this; five copies
+/// disagreed on the suffix form and on reversed ranges (PA-110, PA-120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteRange {
+    /// No usable range: send the whole body with 200. Also the answer to
+    /// what the RFC lets a server ignore — another unit, several ranges, a
+    /// malformed or reversed range.
+    Full,
+    /// Bytes `start..=end`, for 206.
+    Partial { start: u64, end: u64 },
+    /// A range that selects nothing in this body, for 416.
+    NotSatisfiable,
+}
+
+pub fn parse_byte_range(header: Option<&str>, size: u64) -> ByteRange {
+    let Some(spec) = header.and_then(|value| value.trim().strip_prefix("bytes=")) else {
+        return ByteRange::Full;
+    };
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((first, last)) = spec.trim().split_once('-') else {
+        return ByteRange::Full;
+    };
+    let (first, last) = (first.trim(), last.trim());
+    if first.is_empty() {
+        // `bytes=-N`: the last N bytes, all of them if N is larger.
+        let Ok(suffix) = last.parse::<u64>() else {
+            return ByteRange::Full;
+        };
+        if suffix == 0 || size == 0 {
+            return ByteRange::NotSatisfiable;
+        }
+        return ByteRange::Partial { start: size.saturating_sub(suffix), end: size - 1 };
+    }
+    let Ok(start) = first.parse::<u64>() else {
+        return ByteRange::Full;
+    };
+    let end = if last.is_empty() {
+        u64::MAX
+    } else {
+        match last.parse::<u64>() {
+            Ok(end) if end >= start => end,
+            _ => return ByteRange::Full,
+        }
+    };
+    if start >= size {
+        return ByteRange::NotSatisfiable;
+    }
+    ByteRange::Partial { start, end: end.min(size - 1) }
+}
+
+/// A local server that answers with `head` and then an endless body, for the
+/// tests of every reader of an AI service's reply (SE-60). It stops sending
+/// at [`EndlessServer::SENT_MAX`] and then holds the connection open, so a
+/// reader with no limit sits there until its own timeout, having read all of
+/// it, and one with a limit has left long before.
+#[cfg(any(test, feature = "test-support"))]
+pub mod endless_server {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// What the server sends at most. Above any limit under test plus what the
+    /// socket buffers hold in flight.
+    const SENT_MAX: usize = 64 * 1024 * 1024;
+    /// What can be on the way between the server's `write` and the reader's
+    /// `read` when the reader stops: the socket buffers of both ends.
+    const IN_FLIGHT_SLACK: usize = 24 * 1024 * 1024;
+
+    pub struct EndlessServer {
+        pub url: String,
+        written: Arc<AtomicUsize>,
+    }
+
+    impl EndlessServer {
+        /// Bytes of the body written so far.
+        pub fn written(&self) -> usize {
+            self.written.load(Ordering::SeqCst)
+        }
+
+        /// The reader of this server took no more than `limit` bytes (and what
+        /// was on the way).
+        pub fn assert_read_at_most(&self, limit: usize) {
+            let written = self.written();
+            assert!(
+                written <= limit + IN_FLIGHT_SLACK,
+                "the reader took {written} bytes, past its limit of {limit}"
+            );
+        }
+    }
+
+    /// Answers `200 OK` with JSON and an endless body (no Content-Length).
+    pub async fn serve() -> EndlessServer {
+        serve_with_status("200 OK").await
+    }
+
+    /// The same, with the status line of a failed answer.
+    pub async fn serve_with_status(status: &'static str) -> EndlessServer {
+        spawn(status, None).await
+    }
+
+    /// An AI worker: `GET /api/ai/status` answers `ready` (a JSON body of
+    /// its own), every other request gets the endless body.
+    pub async fn serve_worker(ready: &'static str) -> EndlessServer {
+        spawn("200 OK", Some(("GET /api/ai/status", ready))).await
+    }
+
+    /// A server whose answer to a request starting with `request_line` is
+    /// `answer` (a JSON body of its own, with its length); every other request
+    /// gets the endless body. For a call that asks twice, once for something
+    /// small (Ollama's `/api/show`) and then for the reply under test.
+    pub async fn serve_answering(
+        request_line: &'static str,
+        answer: &'static str,
+    ) -> EndlessServer {
+        spawn("200 OK", Some((request_line, answer))).await
+    }
+
+    /// [`serve_answering`], with the status line of the endless body.
+    pub async fn serve_answering_with_status(
+        status: &'static str,
+        request_line: &'static str,
+        answer: &'static str,
+    ) -> EndlessServer {
+        spawn(status, Some((request_line, answer))).await
+    }
+
+    async fn spawn(
+        status: &'static str,
+        ready: Option<(&'static str, &'static str)>,
+    ) -> EndlessServer {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let written = Arc::new(AtomicUsize::new(0));
+        let counted = written.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { return };
+                let counted = counted.clone();
+                tokio::spawn(async move {
+                    // The request: a header, and for a POST a body this server
+                    // does not need. Whatever arrives first is enough.
+                    let mut request = [0u8; 8192];
+                    let read = stream.read(&mut request).await.unwrap_or(0);
+                    if let Some((request_line, ready)) = ready {
+                        if request[..read].starts_with(request_line.as_bytes()) {
+                            let answer = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ready}",
+                                ready.len()
+                            );
+                            let _ = stream.write_all(answer.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                    }
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                    );
+                    if stream.write_all(head.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    // `"aaaa...`: an open string, so a body that is parsed
+                    // as it is read does not end either.
+                    let chunk = [b'a'; 8192];
+                    while counted.load(Ordering::SeqCst) < SENT_MAX {
+                        if stream.write_all(&chunk).await.is_err() {
+                            return;
+                        }
+                        counted.fetch_add(chunk.len(), Ordering::SeqCst);
+                    }
+                    // Hold the connection open until the reader leaves.
+                    let mut rest = [0u8; 64];
+                    while matches!(stream.read(&mut rest).await, Ok(n) if n > 0) {}
+                });
+            }
+        });
+        EndlessServer { url, written }
+    }
+
+    /// `future` under a wall-clock limit: a reader without a limit does not
+    /// return, and the test says so instead of waiting for it.
+    pub async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(8), future)
+            .await
+            .expect("the reader did not stop at its limit: it was still reading the endless body")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_header_is_attached_when_present() {
+        let headers = internal_token_headers(Some(" secret "));
+        assert_eq!(
+            headers.get("x-internal-token").and_then(|v| v.to_str().ok()),
+            Some("secret")
+        );
+    }
+
+    /// PA-110 / PA-120: the forms RFC 9110 gives, including the suffix and
+    /// the cases a server answers with the whole body or 416.
+    #[test]
+    fn byte_ranges_follow_the_rfc() {
+        use ByteRange::*;
+        let range = |header: &str| parse_byte_range(Some(header), 10);
+        assert_eq!(parse_byte_range(None, 10), Full);
+        assert_eq!(range("bytes=2-5"), Partial { start: 2, end: 5 });
+        assert_eq!(range("bytes=2-"), Partial { start: 2, end: 9 });
+        assert_eq!(range("bytes=2-50"), Partial { start: 2, end: 9 });
+        assert_eq!(range("bytes=-3"), Partial { start: 7, end: 9 }, "the last 3 bytes");
+        assert_eq!(range("bytes=-30"), Partial { start: 0, end: 9 });
+        assert_eq!(range("bytes=5-2"), Full, "reversed is invalid, so ignored");
+        assert_eq!(range("bytes=0-1,4-5"), Full);
+        assert_eq!(range("items=0-1"), Full);
+        assert_eq!(range("bytes=x-1"), Full);
+        assert_eq!(range("bytes=10-"), NotSatisfiable);
+        assert_eq!(range("bytes=-0"), NotSatisfiable);
+        assert_eq!(parse_byte_range(Some("bytes=-3"), 0), NotSatisfiable);
+    }
+
+    /// AR-34: a client is made here only, and the token header's name is
+    /// written here only (the receiving side reads it by
+    /// `INTERNAL_TOKEN_HEADER`). Which token a request carries is its
+    /// client's (`Clients`); a client made at a call site, or a header added
+    /// there, decided it again each time, and two dozen requests added the
+    /// token by hand to clients that already carried it.
+    #[test]
+    fn clients_are_made_here_and_the_token_header_is_named_here() {
+        use crate::source_scan::{production_lines, rust_sources};
+        let construct = regex::Regex::new(r"\b(reqwest::(blocking::)?)?Client(Builder)?::(builder|new)\(").unwrap();
+        let header = regex::Regex::new(r#"(?i)"x-internal-token""#).unwrap();
+        let mut found = Vec::new();
+        for (rel, file) in rust_sources() {
+            if rel == "core/src/http.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in production_lines(&text) {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if construct.is_match(line) || header.is_match(line) {
+                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "a client or the token header outside common/http.rs; take one of `Clients`:\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// SD-45: what the AI client carries (the AI gateway's token) goes to AI
+    /// services only. A request to SearXNG, Qdrant or Collabora goes through
+    /// the support client, which has no default header. The clients are told
+    /// apart by what each sends to a server of its own, and by the files that
+    /// use the AI client: a new one has to be added to the list on purpose, and
+    /// none of its uses may be the statement of a call to a service that is not
+    /// an AI service.
+    #[tokio::test]
+    async fn the_ai_token_goes_to_ai_services_only() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen_tx = seen_tx.clone();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 4096];
+                    let read = stream.read(&mut buffer).await.unwrap_or(0);
+                    let _ = seen_tx.send(String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase());
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let clients = Clients::new(Some("ai-gateway-token"), Some("full-token")).unwrap();
+        clients.ai.get(&url).send().await.unwrap();
+        assert!(seen_rx.recv().await.unwrap().contains("x-internal-token: ai-gateway-token"));
+        clients.backend.get(&url).send().await.unwrap();
+        assert!(seen_rx.recv().await.unwrap().contains("x-internal-token: full-token"));
+        // The support services, the office server, third parties and the
+        // identity provider are given no token.
+        for client in [&clients.support, &clients.office, &clients.external, &clients.identity] {
+            client.get(&url).send().await.unwrap();
+            let request = seen_rx.recv().await.unwrap();
+            assert!(
+                !request.contains("x-internal-token") && !request.contains("ai-gateway-token") && !request.contains("full-token"),
+                "{request}"
+            );
+        }
+        let support = &clients.support;
+        // Qdrant's own key is the one thing it is given, per request.
+        support.get(&url).header("api-key", "qdrant-key").send().await.unwrap();
+        assert!(seen_rx.recv().await.unwrap().contains("api-key: qdrant-key"));
+    }
+
+    // The files that talk to AI services (the AI worker, Ollama and the
+    // gateway, whisper, the LLM endpoints) with the AI client.
+    const AI_SERVICE_FILES: &[&str] = &[
+        "src/ai_chat/media.rs",
+        "src/benchmarks/mod.rs",
+        "core/src/http.rs",
+        "core/src/llm.rs",
+        "src/search/photos.rs",
+        "src/services/liveness.rs",
+        "src/workers/photo_index_worker.rs",
+        "src/workers/rag_index_worker/ai_services.rs",
+        "src/workers/rag_index_worker/config.rs",
+        "src/workers/rag_index_worker/mod.rs",
+    ];
+
+    #[test]
+    fn the_ai_client_is_used_for_ai_services_only() {
+        // What is not an AI service: asked through `clients.support`.
+        const NOT_AI: &[&str] = &["qdrant", "searxng", "/healthz", "/hosting/discovery", "collabora"];
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
+        let mut files = Vec::new();
+        walk(&root.join("src"), &mut files);
+        walk(&root.join("core/src"), &mut files);
+        let uses_ai = regex::Regex::new(r"clients\.ai\b").unwrap();
+        for file in files {
+            let relative = file.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                if !uses_ai.is_match(line) {
+                    continue;
+                }
+                assert!(
+                    AI_SERVICE_FILES.contains(&relative.as_str()),
+                    "{relative}:{} uses the AI client, which carries the AI token; a service that is not an AI service takes `clients.support`, and a new AI file goes in the list: {line}",
+                    index + 1
+                );
+                let window = lines[index.saturating_sub(2)..(index + 7).min(lines.len())].join("\n").to_ascii_lowercase();
+                // The definitions and the test list of this file name them.
+                // The definitions, and the index worker's hand-over of its
+                // clients, name them.
+                if relative == "core/src/http.rs"
+                    || relative == "src/workers/rag_index_worker/ai_services.rs"
+                    || relative == "src/workers/rag_index_worker/config.rs"
+                {
+                    continue;
+                }
+                // The probes name Qdrant and Collabora; which client each gets is
+                // its arm of the match.
+                if relative == "src/services/liveness.rs" {
+                    assert!(
+                        text.contains("app.clients.office.get(url)")
+                            && text.contains("app.qdrant.health_request(")
+                            && text.contains("app.clients.support.get(url)"),
+                        "the plain HTTP probes (Collabora, Qdrant, the embedding server) go through their own clients"
+                    );
+                    continue;
+                }
+                for word in NOT_AI {
+                    assert!(!window.contains(word), "{relative}:{} sends the AI client to {word}: {line}", index + 1);
+                }
+            }
+        }
+    }
+
+    /// Relative to the backend's directory. The files that read a reply from Ollama, the AI
+    /// worker, whisper, the embedding server or an OpenAI-compatible endpoint
+    /// (SE-60). The index worker's files that call an AI service are here too
+    /// (SE-62). The vector store (`common::qdrant`), on the same node, is not
+    /// an AI service.
+    const BOUNDED_READ_FILES: &[&str] = &[
+        "src/ai_chat/attachments.rs",
+        "src/ai_chat/media.rs",
+        "src/ai_chat/provider.rs",
+        "src/ai_chat/runtime.rs",
+        "src/benchmarks/mod.rs",
+        "core/src/ai_service_client.rs",
+        "src/common/embedding_native.rs",
+        "src/common/gpu_group.rs",
+        "core/src/llm.rs",
+        "core/src/ollama.rs",
+        "core/src/openai_compat.rs",
+        "core/src/transcription.rs",
+        "src/services/clip.rs",
+        "src/workers/photo_index_worker.rs",
+        "src/workers/rag_index_worker/backend.rs",
+        "src/workers/rag_index_worker/captions.rs",
+        "src/workers/rag_index_worker/ocr.rs",
+        "src/workers/rag_index_worker/stages.rs",
+        "src/workers/rag_index_worker/whisper.rs",
+        "core/src/whisper_service/runtime.rs",
+    ];
+
+    /// The files in AI_SERVICE_FILES that read no reply: they build the
+    /// clients (this file), hand the AI client on (`search::photos` to
+    /// `services::clip`, the index worker's `run` and its `AiServices`,
+    /// `services::liveness` to `common::ai_service_client`), or probe whether
+    /// a service answers at all.
+    const NO_REPLY_READ: &[&str] = &[
+        "core/src/http.rs",
+        "src/search/photos.rs",
+        "src/services/liveness.rs",
+        "src/workers/rag_index_worker/ai_services.rs",
+        "src/workers/rag_index_worker/config.rs",
+        "src/workers/rag_index_worker/mod.rs",
+    ];
+
+    /// reqwest's `.json()`, `.text()` and `.bytes()` awaited, with or without a
+    /// turbofish. The turbofish may hold parentheses and nested angle brackets
+    /// (`.json::<(A, B)>()`, `.json::<Vec<(A, B)>>()`).
+    fn direct_read_pattern() -> regex::Regex {
+        regex::Regex::new(r"\.(json|text|bytes)(::<[^;{}]*?>)?\(\)\s*\.await").unwrap()
+    }
+
+    /// `text` without the items under `#[cfg(test)]` (a `mod`, a `fn`, a `use`,
+    /// a `const`), each up to its own end, and without comment lines. The code
+    /// that follows a test module is still code (SE-60: startup_benchmarks.rs
+    /// has 500 lines of it after its first one). Braces in strings, raw strings,
+    /// character literals and comments do not count towards the end of an item.
+    fn without_test_code(text: &str) -> String {
+        /// Where the item that starts at `from` ends: past the `}` or the `;`
+        /// that closes it at depth 0.
+        fn item_end(text: &str, from: usize) -> usize {
+            let bytes = text.as_bytes();
+            let mut depth = 0usize;
+            let mut i = from;
+            let is_ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+            while i < bytes.len() {
+                let byte = bytes[i];
+                match byte {
+                    b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                        i += text[i..].find('\n').unwrap_or(text.len() - i);
+                        continue;
+                    }
+                    b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                        let mut nesting = 0usize;
+                        while i < bytes.len() {
+                            if bytes[i..].starts_with(b"/*") {
+                                nesting += 1;
+                                i += 2;
+                            } else if bytes[i..].starts_with(b"*/") {
+                                nesting -= 1;
+                                i += 2;
+                                if nesting == 0 {
+                                    break;
+                                }
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        continue;
+                    }
+                    // r"..", r#".."#, br#".."#
+                    b'r' if (i == 0 || !is_ident(bytes[i - 1]) || (bytes[i - 1] == b'b' && (i < 2 || !is_ident(bytes[i - 2]))))
+                        && {
+                            let hashes = bytes[i + 1..].iter().take_while(|&&b| b == b'#').count();
+                            bytes.get(i + 1 + hashes) == Some(&b'"')
+                        } =>
+                    {
+                        let hashes = bytes[i + 1..].iter().take_while(|&&b| b == b'#').count();
+                        let close = format!("\"{}", "#".repeat(hashes));
+                        let body = i + 2 + hashes;
+                        i = match text[body..].find(&close) {
+                            Some(at) => body + at + close.len(),
+                            None => text.len(),
+                        };
+                        continue;
+                    }
+                    b'"' => {
+                        i += 1;
+                        while i < bytes.len() && bytes[i] != b'"' {
+                            i += if bytes[i] == b'\\' { 2 } else { 1 };
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    b'\'' => {
+                        // A character literal ('x', '\n', '{'), or a lifetime ('a).
+                        let rest = &text[i + 1..];
+                        if rest.starts_with('\\') {
+                            // Past the backslash and what it escapes (`'\''`).
+                            i += 1 + rest.get(2..).and_then(|tail| tail.find('\'')).map_or(rest.len(), |at| at + 3);
+                            continue;
+                        }
+                        if let Some(c) = rest.chars().next() {
+                            if rest[c.len_utf8()..].starts_with('\'') {
+                                i += 1 + c.len_utf8() + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' | b']' => depth = depth.saturating_sub(1),
+                    b'}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return i + 1;
+                        }
+                    }
+                    b';' if depth == 0 => return i + 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            panic!("an item under #[cfg(test)] has no end");
+        }
+
+        // What rag-core keeps for the tests of both crates is test code too.
+        let text = &text.replace(crate::source_scan::TEST_SUPPORT, "#[cfg(test)]");
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("#[cfg(test)]") {
+            out.push_str(&rest[..at]);
+            let after = at + "#[cfg(test)]".len();
+            rest = &rest[item_end(rest, after)..];
+        }
+        out.push_str(rest);
+        out.lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// SE-60: what an AI service answers is read through the bounded readers
+    /// of this file and nowhere else. reqwest's `.json()`, `.text()` and
+    /// `.bytes()` collect a body of any size, and the one thing that stops a
+    /// service that does not end it is the request's own timeout (ten minutes to
+    /// an hour for an inference). The files that read a reply are listed
+    /// (BOUNDED_READ_FILES), and every file that uses the AI client has to be
+    /// among them (the list of the test above, AI_SERVICE_FILES): a new one has
+    /// to be added on purpose, and none of them calls the three. A stream is
+    /// read through `ByteLineBuffer` (common/byte_lines.rs), and the test says
+    /// so of every listed file that calls `bytes_stream()`.
+    #[test]
+    fn replies_of_ai_services_are_read_through_the_bounded_readers() {
+        // A file that uses the AI client and is not scanned would be a hole
+        // that nothing reports.
+        for file in AI_SERVICE_FILES.iter().filter(|file| !NO_REPLY_READ.contains(file)) {
+            assert!(
+                BOUNDED_READ_FILES.contains(file),
+                "{file} uses the AI client but is not in BOUNDED_READ_FILES: its replies are not checked for reqwest's .json()/.text()/.bytes()"
+            );
+        }
+        // The one stream that is not an AI service's reply: the download of a
+        // file from our own backend to a scratch file, which is not cut into
+        // lines and ends at the file's own size when the backend gives it (the
+        // size is checked against the free space before it starts); a body
+        // without a length stops only at the idle timeout.
+        const FILE_DOWNLOADS: &[&str] = &["src/workers/rag_index_worker/backend.rs"];
+        let direct_read = direct_read_pattern();
+        let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
+        for relative in BOUNDED_READ_FILES {
+            let text = std::fs::read_to_string(root.join(relative))
+                .unwrap_or_else(|error| panic!("{relative} is listed but cannot be read: {error}"));
+            // The code, without its tests and comment lines.
+            let code = without_test_code(&text);
+            if let Some(found) = direct_read.find(&code) {
+                let line = code[..found.start()].matches('\n').count() + 1;
+                panic!(
+                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: the reply of an AI service goes through read_capped, read_text_capped, read_json_capped, read_json_as_capped, read_status_json or read_error_body in common/http.rs",
+                    found.as_str().trim_end_matches(".await").trim()
+                );
+            }
+            // A body read as a stream is cut into lines through ByteLineBuffer
+            // (one line without an end is an error), not with a Vec of its own
+            // (SE-61: the pull of a model grew its line without a limit). The
+            // OpenAI-compatible stream's StreamAccumulator owns one.
+            if code.contains(".bytes_stream()")
+                && !FILE_DOWNLOADS.contains(relative)
+                && !code.contains("ByteLineBuffer")
+                && !code.contains("StreamAccumulator")
+            {
+                panic!(
+                    "{relative} reads a body with bytes_stream() but not through ByteLineBuffer (common/byte_lines.rs) or StreamAccumulator: a line that never ends would grow without a limit"
+                );
+            }
+        }
+    }
+
+    /// SE-60: the scan reads the code after a test module too, and sees a read
+    /// with a parenthesised turbofish. The first version cut each file at its
+    /// first `#[cfg(test)]` (startup_benchmarks.rs has 500 lines of code after
+    /// it) and its pattern stopped at a `)` in the type arguments.
+    #[test]
+    fn the_scan_for_direct_reads_covers_code_after_a_test_module() {
+        let pattern = direct_read_pattern();
+        let source = r##"
+fn before() { let a = 1; }
+
+#[cfg(test)]
+mod tests {
+    // a brace in a comment {
+    fn t() {
+        let s = "}{";
+        let raw = r#"}}} "#;
+        let c = '}';
+        let lifetime: &'static str = "x";
+        response.json().await;
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::{HashMap, HashSet};
+
+#[cfg(any(test, feature = "test-support"))]
+const SMALL: [u8; 2] = [1, 2];
+
+fn after() {
+    let pair = response.json::<(A, B)>().await;
+}
+
+#[cfg(test)]
+mod more_tests {
+    fn t() { response.text().await; }
+}
+
+fn last() {
+    response.bytes().await;
+    response.json::<Vec<(A, B)>>()
+        .await;
+}
+"##;
+        let code = without_test_code(source);
+        assert!(!code.contains("mod tests") && !code.contains("more_tests") && !code.contains("HashMap"), "{code}");
+        assert!(code.contains("fn before") && code.contains("fn after") && code.contains("fn last"), "{code}");
+        let found: Vec<&str> = pattern.find_iter(&code).map(|found| found.as_str()).collect();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found[0].starts_with(".json::<(A, B)>()"), "{found:?}");
+        assert!(found[1].starts_with(".bytes()"), "{found:?}");
+        assert!(found[2].starts_with(".json::<Vec<(A, B)>>()"), "{found:?}");
+        // The tests' own reads (the `.json().await` in `t`) are not code.
+        assert!(!code.contains("response.text()"));
+    }
+
+    /// SE-60: on the real files, the scan drops the tests and keeps what is
+    /// after them (it neither ends early nor eats the rest of the file).
+    #[test]
+    fn the_scan_keeps_the_code_after_the_tests_of_the_real_files() {
+        let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
+        for relative in BOUNDED_READ_FILES {
+            let code = without_test_code(&std::fs::read_to_string(root.join(relative)).unwrap());
+            for test_marker in ["#[test]", "#[tokio::test]", "#[cfg(test)]", "mod tests"] {
+                assert!(!code.contains(test_marker), "{relative} still has {test_marker} in its code");
+            }
+        }
+        let benchmarks = std::fs::read_to_string(root.join("src/benchmarks/mod.rs")).unwrap();
+        assert!(
+            benchmarks.find("#[cfg(test)]").unwrap() < benchmarks.find("fn spawn_startup_benchmarks").unwrap(),
+            "the code this test looks for is after the first test module"
+        );
+        let code = without_test_code(&benchmarks);
+        assert!(
+            code.contains("fn spawn_startup_benchmarks") && code.contains("fn build_resolved_benchmarks"),
+            "the code after the first test module of benchmarks/mod.rs was dropped"
+        );
+    }
+
+    /// security-review-fixes-2026-10-06.md SR-67: a 307 from an AI service is
+    /// handed back, not followed with the token and the body to wherever it
+    /// points.
+    #[tokio::test]
+    async fn the_ai_client_does_not_follow_a_redirect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn server(response: String) -> (u16, Arc<AtomicUsize>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let hits = Arc::new(AtomicUsize::new(0));
+            let counted = hits.clone();
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let response = response.clone();
+                    tokio::spawn(async move {
+                        let mut buffer = [0u8; 4096];
+                        let _ = stream.read(&mut buffer).await;
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+            (port, hits)
+        }
+
+        let (inner, inner_hits) = server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+        )
+        .await;
+        let (outer, _) = server(format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{inner}/collections\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        let client = ai_client_builder(Some("ai-token")).build().unwrap();
+        let response = client
+            .post(format!("http://127.0.0.1:{outer}/api/chat"))
+            .body("{\"messages\":[]}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(inner_hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// A local server that sends `head`, then `body` in pieces; with
+    /// `endless` set, it goes on with `body` until the client leaves.
+    async fn body_server(head: &'static str, body: &'static [u8], endless: bool) -> u16 {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut request).await;
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    loop {
+                        if stream.write_all(body).await.is_err() || !endless {
+                            break;
+                        }
+                    }
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+
+    /// SD-23: a body is read only up to its limit; past it the reader says so
+    /// and stops, instead of keeping everything an endless server sends.
+    #[tokio::test]
+    async fn a_body_is_read_only_up_to_its_limit() {
+        const HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
+        let client = reqwest::Client::new();
+
+        let port = body_server(HEAD, b"0123456789", false).await;
+        let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+        let body = read_capped(response, 100).await.unwrap();
+        assert_eq!((body.bytes.as_slice(), body.truncated), (b"0123456789".as_slice(), false));
+        assert_eq!(body.content_type, "text/plain");
+
+        let port = body_server(HEAD, &[b'a'; 4096], true).await;
+        let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+        let body = read_capped(response, 10_000).await.unwrap();
+        assert_eq!((body.bytes.len(), body.truncated), (10_000, true));
+
+        let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+        let error = read_text_capped(response, 10_000).await.unwrap_err();
+        assert!(error.contains("larger than 10000"), "{error}");
+
+        // The length it declares is enough, before a byte is read.
+        const BIG: &str = "HTTP/1.1 200 OK\r\nContent-Length: 99999999\r\nConnection: close\r\n\r\n";
+        let port = body_server(BIG, b"x", false).await;
+        let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+        assert!(read_json_capped(response, 1000).await.unwrap_err().contains("larger than"));
+
+        // A failed answer's body is cut at the error limit, not refused.
+        let port = body_server(HEAD, &[b'e'; 4096], true).await;
+        let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+        assert_eq!(read_error_body(response).await.len(), ERROR_BODY_MAX_BYTES);
+    }
+
+    #[test]
+    fn blank_token_yields_no_header() {
+        assert!(internal_token_headers(None).is_empty());
+        assert!(internal_token_headers(Some("   ")).is_empty());
+    }
+}

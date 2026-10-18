@@ -1,0 +1,1108 @@
+//! One LLM row, ready to call, whichever API family serves it
+//! (architecture-review-llm-client-2026-10-18.md AR-58).
+//!
+//! The endpoint table's LLM rows are served by two families: Ollama's native
+//! API (`common::ollama`) and an OpenAI-compatible `/chat/completions`
+//! (`common::openai_compat`: llama-server, OpenAI, the compatibility layers
+//! of Gemini and Anthropic). This file is the one place that asks which. The
+//! chat's turns, the description of an image, the index's captions, what a
+//! model takes (images, its window), the chat's loading line, the liveness
+//! probes, emptying a group's GPU and the benchmark call [`LlmClient`] (a
+//! row) or [`LlmServer`] (an endpoint), whose family is private. A third
+//! family is a variant here and nowhere else; the test at the bottom fails
+//! when a family is told apart outside this file.
+//!
+//! Messages are built in the shape the agent loop has always used (Ollama's:
+//! `images: [b64]` on a message, tool-call arguments as an object); the
+//! OpenAI side converts them when it sends (`openai_compat::convert_messages`).
+
+use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
+use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
+use crate::openai_compat as oai;
+use base64::Engine as _;
+use futures::StreamExt;
+use reqwest::StatusCode;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+/// The API family of an LLM row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LlmProvider {
+    /// Ollama's native API.
+    Ollama,
+    /// An OpenAI-compatible `/chat/completions` server.
+    OpenAi,
+}
+
+impl LlmProvider {
+    /// The family of an endpoint row's `service`; `None` for a row that is
+    /// not an LLM (whisper, OCR, faces, CLIP).
+    pub fn of(service: &str) -> Option<Self> {
+        match service.trim() {
+            "ollama" => Some(Self::Ollama),
+            "openai" => Some(Self::OpenAi),
+            _ => None,
+        }
+    }
+
+    /// The row's `service`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::OpenAi => "openai",
+        }
+    }
+
+    /// The group of a row whose operator left it blank. A cloud API occupies
+    /// no local GPU, so it must not share `gpu1` with the local models:
+    /// every chat turn would evict the batch models for nothing. A local
+    /// llama-server that does sit on the GPU is put in `gpu1` explicitly.
+    pub fn default_group(self) -> &'static str {
+        match self {
+            Self::Ollama => DEFAULT_AI_ENDPOINT_GROUP,
+            Self::OpenAi => DEFAULT_OPENAI_ENDPOINT_GROUP,
+        }
+    }
+
+    /// Whether the family's rows take a bearer key: an OpenAI-compatible
+    /// server may be a third party. The internal token never goes to one,
+    /// and a key never goes anywhere else
+    /// (openai-compatible-chat-provider-2026-09-19.md §5).
+    pub fn takes_api_key(self) -> bool {
+        match self {
+            Self::Ollama => false,
+            Self::OpenAi => true,
+        }
+    }
+}
+
+/// The clients a row is called through: the AI client (`Clients::ai`, the AI
+/// token) for an Ollama, on this node or behind an AI node's gateway, and
+/// the external one (`Clients::external`, no token) for an OpenAI-compatible
+/// server, which may be a third party.
+#[derive(Clone)]
+pub struct LlmHttp {
+    pub ai: reqwest::Client,
+    pub external: reqwest::Client,
+}
+
+impl LlmHttp {
+    pub fn of(clients: &crate::http::Clients) -> Self {
+        Self { ai: clients.ai.clone(), external: clients.external.clone() }
+    }
+}
+
+// ----------------------------------------------------------------- servers
+
+/// One LLM server: an endpoint row, whatever model it serves.
+#[derive(Debug, Clone)]
+pub struct LlmServer {
+    wire: Wire,
+}
+
+#[derive(Debug, Clone)]
+enum Wire {
+    Ollama(Ollama),
+    OpenAi { http: reqwest::Client, endpoint: oai::Endpoint },
+}
+
+/// What a liveness probe saw.
+#[derive(Debug, Clone)]
+pub struct ServerProbe {
+    pub latency_ms: u64,
+    pub state: ServerState,
+}
+
+#[derive(Debug, Clone)]
+pub enum ServerState {
+    /// It answered: Ollama's version, or how many models an
+    /// OpenAI-compatible server lists.
+    Up { version: Option<String>, models_listed: Option<usize> },
+    /// It answered with an error status (a wrong key is a 401, not "down").
+    Refused { status: StatusCode, message: String },
+    Down(String),
+}
+
+impl LlmServer {
+    /// The server of an endpoint row; `None` when the row is not an LLM.
+    pub fn for_endpoint(endpoint: &AiEndpoint, http: &LlmHttp) -> Option<Self> {
+        let provider = LlmProvider::of(&endpoint.service)?;
+        Some(Self::new(provider, &endpoint.url, endpoint.bearer_token(), http))
+    }
+
+    fn new(provider: LlmProvider, url: &str, api_key: Option<String>, http: &LlmHttp) -> Self {
+        let wire = match provider {
+            LlmProvider::Ollama => Wire::Ollama(Ollama::new(http.ai.clone(), url)),
+            LlmProvider::OpenAi => Wire::OpenAi {
+                http: http.external.clone(),
+                endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
+            },
+        };
+        Self { wire }
+    }
+
+    pub fn base_url(&self) -> &str {
+        match &self.wire {
+            Wire::Ollama(ollama) => ollama.base_url(),
+            Wire::OpenAi { endpoint, .. } => &endpoint.base_url,
+        }
+    }
+
+    /// Ollama's `/api/version`; an OpenAI-compatible server's `GET /models`
+    /// with the row's key.
+    pub async fn probe(&self, timeout: Duration) -> ServerProbe {
+        use crate::http::ProbeOutcome;
+        match &self.wire {
+            Wire::Ollama(ollama) => {
+                let probe = ollama.probe(timeout).await;
+                let state = match probe.outcome {
+                    ProbeOutcome::Answered(payload) => ServerState::Up {
+                        version: payload
+                            .get("version")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|version| !version.is_empty())
+                            .map(str::to_string),
+                        models_listed: None,
+                    },
+                    ProbeOutcome::Unreadable(_) => ServerState::Up { version: None, models_listed: None },
+                    ProbeOutcome::Refused(status, body) => {
+                        ServerState::Refused { status, message: crate::ollama::error_text(&body) }
+                    }
+                    ProbeOutcome::Down(error) => ServerState::Down(error),
+                };
+                ServerProbe { latency_ms: probe.latency_ms, state }
+            }
+            Wire::OpenAi { http, endpoint } => {
+                let started = Instant::now();
+                let response = oai::request(http, reqwest::Method::GET, endpoint, "models").timeout(timeout).send().await;
+                let state = match response {
+                    Ok(response) if response.status().is_success() => {
+                        let listed = crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES)
+                            .await
+                            .ok()
+                            .and_then(|payload| payload.get("data").and_then(Value::as_array).map(Vec::len));
+                        ServerState::Up { version: None, models_listed: listed }
+                    }
+                    Ok(response) => {
+                        let status = response.status();
+                        let body = crate::http::read_error_body(response).await;
+                        ServerState::Refused { status, message: oai::error_message(&body) }
+                    }
+                    Err(error) => ServerState::Down(error.to_string()),
+                };
+                ServerProbe { latency_ms: started.elapsed().as_millis() as u64, state }
+            }
+        }
+    }
+
+    /// Whether the server answers at all: any HTTP answer, a hosted API's
+    /// 401 included, means it is up.
+    pub async fn reachable(&self, timeout: Duration) -> bool {
+        match &self.wire {
+            Wire::Ollama(ollama) => ollama.reachable(timeout).await,
+            Wire::OpenAi { http, endpoint } => {
+                oai::request(http, reqwest::Method::GET, endpoint, "models").timeout(timeout).send().await.is_ok()
+            }
+        }
+    }
+
+    /// Empty the server's share of its group's GPU before something else
+    /// uses the group: Ollama unloads every resident model and waits until
+    /// none is left. An OpenAI-compatible server has nothing to evict: a
+    /// hosted API holds no local VRAM, and a llama-server keeps its model for
+    /// its lifetime.
+    pub async fn release(&self) {
+        match &self.wire {
+            Wire::Ollama(ollama) => ollama.unload_all().await,
+            Wire::OpenAi { .. } => {}
+        }
+    }
+}
+
+// ------------------------------------------------------------------ models
+
+/// How long a server's answer about its model is used again: the chat asks
+/// on every agent step (efficiency-fixes-2026-09-19.md 段 6).
+const FACTS_TTL: Duration = Duration::from_secs(60);
+
+/// What a process learned of its LLM servers in the last minute (Ollama's
+/// `/api/show`, llama-server's `/props`), and who pulls a missing Ollama
+/// model: the backend itself, with its progress table (`common::ollama::Pulls`,
+/// in `AppContext::llm_models`), or the backend asked by the index worker.
+pub struct ModelCatalog<P> {
+    shows: ShowCache,
+    props: std::sync::Mutex<HashMap<String, (Instant, Option<Value>)>>,
+    puller: P,
+}
+
+impl<P: PullModel> ModelCatalog<P> {
+    pub fn new(puller: P) -> Self {
+        Self { shows: ShowCache::default(), props: Default::default(), puller }
+    }
+
+    pub fn puller(&self) -> &P {
+        &self.puller
+    }
+
+    /// llama-server's `/props`, kept a minute; `None` for anything else.
+    async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint) -> Option<Value> {
+        let key = endpoint.base_url.clone();
+        if let Ok(cache) = self.props.lock() {
+            if let Some((at, props)) = cache.get(&key) {
+                if at.elapsed() < FACTS_TTL {
+                    return props.clone();
+                }
+            }
+        }
+        let props = oai::llama_server_props(http, endpoint, Duration::from_secs(5)).await;
+        if let Ok(mut cache) = self.props.lock() {
+            if cache.len() > 64 {
+                cache.retain(|_, (at, _)| at.elapsed() < FACTS_TTL);
+            }
+            cache.insert(key, (Instant::now(), props.clone()));
+        }
+        props
+    }
+}
+
+impl<P: PullModel + Default> Default for ModelCatalog<P> {
+    fn default() -> Self {
+        Self::new(P::default())
+    }
+}
+
+/// What a server says of a model. `None`: it does not say (a hosted API).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ModelFacts {
+    pub images: Option<bool>,
+    /// The model's own window (Ollama), or the window the server runs in
+    /// (llama-server).
+    pub context_length: Option<u64>,
+}
+
+/// One step's token accounting, as the composer's context gauge needs it.
+///
+/// `prompt_tokens` already includes everything the step read (system
+/// prompt, the history that survived the cap, and every tool result the loop
+/// has appended so far), so the gauge takes the *latest* step's value and
+/// never sums across steps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// The window this step ran in. `None` for a hosted API that publishes no
+    /// probe for it and whose row does not say; the UI then draws no ring
+    /// rather than a guessed one (chat-context-gauge-2026-09-22.md).
+    pub context_length: Option<u64>,
+}
+
+impl ContextUsage {
+    pub fn to_json(self) -> Value {
+        json!({
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "context_length": self.context_length,
+        })
+    }
+}
+
+pub use oai::ToolCall;
+
+/// A model's answer to one step.
+#[derive(Debug, Clone, Default)]
+pub struct AssistantReply {
+    pub content: String,
+    pub thinking: String,
+    pub tool_calls: Vec<ToolCall>,
+    /// How many chunks the reply came in (the chunks are not kept).
+    pub raw_chunk_count: usize,
+    /// How full the window was for this step, when the server says.
+    pub usage: Option<ContextUsage>,
+}
+
+/// Where a streamed reply's pieces go as they arrive (the chat's
+/// `draft_token` and `thinking` events). `()` drops them.
+pub trait ReplySink: Send {
+    fn content(&mut self, text: &str) -> impl Future<Output = ()> + Send;
+    fn thinking(&mut self, text: &str) -> impl Future<Output = ()> + Send;
+}
+
+impl ReplySink for () {
+    async fn content(&mut self, _: &str) {}
+    async fn thinking(&mut self, _: &str) {}
+}
+
+/// Whether the model is in memory yet, for the chat's status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Residency {
+    Loaded,
+    Loading,
+}
+
+/// One short generation, timed (the dashboard's benchmark).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measurement {
+    pub duration_ms: u64,
+    pub tokens: Option<u64>,
+    pub tokens_per_second: Option<f64>,
+}
+
+/// One LLM row, ready to call.
+#[derive(Debug, Clone)]
+pub struct LlmClient {
+    server: LlmServer,
+    row: LlmModel,
+}
+
+impl LlmClient {
+    pub fn new(row: &LlmModel, http: &LlmHttp) -> Self {
+        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone() }
+    }
+
+    pub fn row(&self) -> &LlmModel {
+        &self.row
+    }
+
+    pub fn server(&self) -> &LlmServer {
+        &self.server
+    }
+
+    fn model(&self) -> Result<&str, String> {
+        let model = self.row.model.trim();
+        if model.is_empty() {
+            return Err(format!("the {} row has no model", self.row.provider.as_str()));
+        }
+        Ok(model)
+    }
+
+    /// What the server says of the model. Ollama answers from `/api/show`,
+    /// pulling a missing model first (`catalog`'s puller), and `Err` means it
+    /// could not be asked or the pull failed. llama-server answers from
+    /// `/props` (images, and the window it runs in); a hosted API says
+    /// nothing but the window its row states.
+    pub async fn facts<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<ModelFacts, String> {
+        let model = self.model()?;
+        match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let show = crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model).await?;
+                Ok(ModelFacts {
+                    images: Some(crate::ollama::supports_images(&show)),
+                    context_length: crate::ollama::context_length(&show).map(|tokens| tokens as u64),
+                })
+            }
+            Wire::OpenAi { http, endpoint } => {
+                let props = catalog.props(http, endpoint).await;
+                Ok(ModelFacts {
+                    images: props.as_ref().and_then(oai::props_supports_vision),
+                    context_length: props.as_ref().and_then(oai::props_context_length).or(self.row.context_length),
+                })
+            }
+        }
+    }
+
+    /// Whether the model takes images: what its server says (Ollama's
+    /// `/api/show`, llama-server's `/props`); for a server that says nothing
+    /// (a hosted API), what the row says (`images`); and without that, yes
+    /// for a row the admin checked for captions and no otherwise. A model
+    /// that turns out to refuse images fails its call, which says so. `Err`:
+    /// the server could not be asked (an Ollama that is down, or a pull that
+    /// failed).
+    pub async fn image_capability<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<bool, String> {
+        let facts = self.facts(catalog).await?;
+        Ok(facts.images.or(self.row.images).unwrap_or(self.row.caption))
+    }
+
+    /// The window an Ollama is asked for (`num_ctx`): the row's
+    /// `context_length` when it states one; else the model's own length
+    /// inside `AI_OLLAMA_NUM_CTX_MIN`..`AI_OLLAMA_NUM_CTX_MAX`, and the
+    /// ceiling when the model does not say. A small model is not asked for a
+    /// window it does not have (rag-score-threshold-2026-10-13.md), and every
+    /// call of a row asks for the same one, so a caption after a chat turn
+    /// does not make Ollama load the model again.
+    fn ollama_num_ctx(&self, facts: &ModelFacts) -> u64 {
+        if let Some(tokens) = self.row.context_length {
+            return tokens;
+        }
+        let min = crate::env::env_optional_usize("AI_OLLAMA_NUM_CTX_MIN").unwrap_or(8192) as u64;
+        let max = (crate::env::env_optional_usize("AI_OLLAMA_NUM_CTX_MAX").unwrap_or(32768) as u64).max(min);
+        facts.context_length.map_or(max, |tokens| tokens.clamp(min, max))
+    }
+
+    /// `options` of an Ollama chat: the row's temperature and the window.
+    fn ollama_options(&self, facts: &ModelFacts) -> Value {
+        let mut options = json!({ "num_ctx": self.ollama_num_ctx(facts) });
+        if let Some(temperature) = self.row.temperature {
+            options["temperature"] = json!(temperature);
+        }
+        options
+    }
+
+    /// One model step: `messages` (and `tools`) in, the reply out. While
+    /// streaming, the pieces go to `sink` as they arrive, and `stop` ends the
+    /// reply where it is: closing the stream makes the server stop
+    /// generating (PA-194).
+    pub async fn chat<P: PullModel>(
+        &self,
+        catalog: &ModelCatalog<P>,
+        messages: Vec<Value>,
+        tools: Option<Vec<Value>>,
+        stream: bool,
+        sink: &mut impl ReplySink,
+        stop: impl Future<Output = ()>,
+    ) -> Result<AssistantReply, String> {
+        let model = self.model()?;
+        let facts = self.facts(catalog).await?;
+        match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let num_ctx = self.ollama_num_ctx(&facts);
+                let mut body = json!({
+                    "model": model,
+                    "messages": messages,
+                    "stream": stream,
+                    "options": self.ollama_options(&facts),
+                });
+                if let Some(tools) = tools {
+                    body["tools"] = Value::Array(tools);
+                }
+                let mut retried_missing_model = false;
+                let response = loop {
+                    match ollama.chat_stream(&body, crate::http::INFERENCE_REQUEST_TIMEOUT).await {
+                        Ok(response) => break response,
+                        // A model removed since the `/api/show` above: pulled once more.
+                        Err(OllamaError::Missing) if !retried_missing_model => {
+                            retried_missing_model = true;
+                            catalog.shows.forget(ollama.base_url(), model);
+                            crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model).await?;
+                        }
+                        Err(error) => return Err(format!("ollama chat failed: {error}")),
+                    }
+                };
+                read_ollama_reply(response, stream, num_ctx, sink, stop).await
+            }
+            Wire::OpenAi { http, endpoint } => {
+                let body = oai::build_chat_body(&oai::ChatBody {
+                    model,
+                    messages: &messages,
+                    tools: tools.as_deref(),
+                    temperature: self.row.temperature,
+                    max_tokens: None,
+                    stream,
+                });
+                let reply = if stream {
+                    stream_openai_reply(http, endpoint, model, &body, sink, stop).await?
+                } else {
+                    oai::chat_completion(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
+                };
+                Ok(assistant_reply_from(reply, facts.context_length))
+            }
+        }
+    }
+
+    /// One image and a prompt, the model's text back (the chat's image
+    /// description, the index's caption). `mime` `None`: read off the bytes.
+    /// A thinking model that left its answer empty gives its thoughts.
+    pub async fn describe_image<P: PullModel>(
+        &self,
+        catalog: &ModelCatalog<P>,
+        prompt: &str,
+        bytes: &[u8],
+        mime: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        let model = self.model()?;
+        let image_b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let facts = self.facts(catalog).await?;
+                let body = json!({
+                    "model": model,
+                    "messages": [{ "role": "user", "content": prompt, "images": [image_b64] }],
+                    "stream": false,
+                    "options": self.ollama_options(&facts),
+                });
+                let payload =
+                    ollama.chat(&body, timeout).await.map_err(|error| format!("ollama vision request failed: {error}"))?;
+                let message = payload.get("message");
+                let text = |key: &str| message.and_then(|message| message.get(key)).and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let (content, thinking) = (text("content"), text("thinking"));
+                if !content.is_empty() {
+                    return Ok(content);
+                }
+                if !thinking.is_empty() {
+                    return Ok(thinking);
+                }
+                Err("ollama vision response contained no caption text".to_string())
+            }
+            Wire::OpenAi { http, endpoint } => {
+                let mime = mime.unwrap_or_else(|| oai::guess_image_mime(&image_b64));
+                oai::caption_image(http, endpoint, model, self.row.temperature, prompt, mime, &image_b64, timeout).await
+            }
+        }
+    }
+
+    /// Ollama: whether `/api/ps` lists the model. llama-server answers
+    /// `/health` with 503 while its model loads; a hosted API has no such
+    /// route and is taken as loaded, so it is never polled in a loop
+    /// (openai-compatible-chat-provider-2026-09-19.md §10-2).
+    pub async fn residency(&self) -> Residency {
+        let loaded = match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let normalize = |name: &str| name.trim().trim_end_matches(":latest").to_string();
+                let wanted = normalize(&self.row.model);
+                ollama
+                    .ps(Duration::from_secs(5))
+                    .await
+                    .is_ok_and(|models| models.iter().any(|name| normalize(name) == wanted))
+            }
+            Wire::OpenAi { http, endpoint } => {
+                oai::llama_server_health(http, endpoint, Duration::from_secs(3)).await != Some(StatusCode::SERVICE_UNAVAILABLE)
+            }
+        };
+        if loaded {
+            Residency::Loaded
+        } else {
+            Residency::Loading
+        }
+    }
+
+    /// Let go of the model's memory now (Ollama, `keep_alive: 0`); an
+    /// OpenAI-compatible server keeps its model.
+    pub async fn unload(&self) {
+        match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let _ = ollama.unload(&self.row.model, Duration::from_secs(30)).await;
+            }
+            Wire::OpenAi { .. } => {}
+        }
+    }
+
+    /// One short generation of `prompt`, timed: Ollama's `eval_count` over
+    /// its `eval_duration`, llama-server's `timings.predicted_per_second`.
+    /// Thinking is off where the server lets it be (Ollama's `think`).
+    pub async fn measure<P: PullModel>(&self, catalog: &ModelCatalog<P>, prompt: &str, timeout: Duration) -> Result<Measurement, String> {
+        let model = self.model()?;
+        let facts = self.facts(catalog).await?;
+        let messages = vec![json!({ "role": "user", "content": prompt })];
+        let started = Instant::now();
+        match &self.server.wire {
+            Wire::Ollama(ollama) => {
+                let body = json!({
+                    "model": model,
+                    "messages": messages,
+                    "stream": false,
+                    "think": false,
+                    "options": self.ollama_options(&facts),
+                });
+                let payload = ollama.chat(&body, timeout).await.map_err(|error| error.to_string())?;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                let tokens = payload.get("eval_count").and_then(Value::as_u64);
+                let eval_ns = payload.get("eval_duration").and_then(Value::as_f64).unwrap_or(0.0);
+                let tokens_per_second = tokens.filter(|tokens| *tokens > 0 && eval_ns > 0.0).map(|tokens| tokens as f64 / (eval_ns / 1e9));
+                Ok(Measurement { duration_ms, tokens, tokens_per_second })
+            }
+            Wire::OpenAi { http, endpoint } => {
+                let body = oai::build_chat_body(&oai::ChatBody {
+                    model,
+                    messages: &messages,
+                    tools: None,
+                    temperature: self.row.temperature,
+                    max_tokens: None,
+                    stream: false,
+                });
+                let reply = oai::chat_completion(http, endpoint, &body, timeout).await?;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                let tokens_per_second = reply
+                    .timings
+                    .as_ref()
+                    .and_then(|timings| timings.get("predicted_per_second"))
+                    .and_then(Value::as_f64)
+                    .filter(|rate| *rate > 0.0);
+                Ok(Measurement { duration_ms, tokens: reply.completion_tokens(), tokens_per_second })
+            }
+        }
+    }
+}
+
+/// Token accounting from a `/api/chat` reply: the `done` chunk carries
+/// `prompt_eval_count` (everything the model read) and `eval_count` (what it
+/// wrote). `num_ctx` is the window asked for on this very request, so it is
+/// the honest denominator even when the model could hold more.
+fn ollama_usage(chunk: &Value, num_ctx: u64) -> Option<ContextUsage> {
+    let prompt_tokens = chunk.get("prompt_eval_count").and_then(Value::as_u64)?;
+    Some(ContextUsage {
+        prompt_tokens,
+        completion_tokens: chunk.get("eval_count").and_then(Value::as_u64).unwrap_or(0),
+        context_length: Some(num_ctx),
+    })
+}
+
+/// A tool call of an Ollama message (arguments as an object, or a string of
+/// one).
+fn ollama_tool_call(value: &Value) -> Option<ToolCall> {
+    let object = value.as_object()?;
+    let function = object.get("function").and_then(Value::as_object)?;
+    let name = function.get("name").and_then(Value::as_str)?.to_string();
+    let arguments = match function.get("arguments") {
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({})),
+        Some(other) => other.clone(),
+        None => json!({}),
+    };
+    Some(ToolCall {
+        id: object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+        name,
+        arguments,
+    })
+}
+
+/// An Ollama `/api/chat` answer, whole or as NDJSON lines, read up to the
+/// limits (SD-23).
+async fn read_ollama_reply(
+    response: reqwest::Response,
+    stream: bool,
+    num_ctx: u64,
+    sink: &mut impl ReplySink,
+    stop: impl Future<Output = ()>,
+) -> Result<AssistantReply, String> {
+    let failed = |error: String| format!("ollama chat failed: {error}");
+    let tool_calls_of = |message: Option<&serde_json::Map<String, Value>>| -> Vec<ToolCall> {
+        message
+            .and_then(|message| message.get("tool_calls"))
+            .and_then(Value::as_array)
+            .map(|calls| calls.iter().filter_map(ollama_tool_call).collect())
+            .unwrap_or_default()
+    };
+    if !stream {
+        let payload = crate::http::read_json_capped(response, crate::http::AI_RESPONSE_MAX_BYTES).await.map_err(failed)?;
+        let message = payload.get("message").and_then(Value::as_object);
+        let text = |key: &str| message.and_then(|message| message.get(key)).and_then(Value::as_str).unwrap_or("").to_string();
+        return Ok(AssistantReply {
+            content: text("content"),
+            thinking: text("thinking"),
+            tool_calls: tool_calls_of(message),
+            raw_chunk_count: 1,
+            usage: ollama_usage(&payload, num_ctx),
+        });
+    }
+    let mut body = response.bytes_stream();
+    let mut buffer = crate::byte_lines::ByteLineBuffer::with_max_line(crate::http::AI_STREAM_LINE_MAX_BYTES);
+    let mut received = 0usize;
+    let mut reply = AssistantReply::default();
+    // Only the count and the last chunk are used; keeping every chunk made a
+    // flood of small ones the biggest thing in memory (SD-23).
+    let mut last_chunk: Option<Value> = None;
+    tokio::pin!(stop);
+    while let Some(item) = tokio::select! {
+        item = body.next() => item,
+        _ = &mut stop => None,
+    } {
+        let bytes = item.map_err(|error| error.to_string())?;
+        received = received.saturating_add(bytes.len());
+        if received > crate::http::AI_STREAM_MAX_BYTES {
+            return Err(failed(format!("the stream is longer than {} bytes", crate::http::AI_STREAM_MAX_BYTES)));
+        }
+        for line in buffer.push(&bytes).map_err(|error| failed(error.to_string()))? {
+            let Ok(parsed) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            reply.raw_chunk_count += 1;
+            let message = parsed.get("message").and_then(Value::as_object);
+            if let Some(chunk) = message.and_then(|message| message.get("thinking")).and_then(Value::as_str).filter(|chunk| !chunk.is_empty()) {
+                reply.thinking.push_str(chunk);
+                sink.thinking(chunk).await;
+            }
+            if let Some(chunk) = message.and_then(|message| message.get("content")).and_then(Value::as_str).filter(|chunk| !chunk.is_empty()) {
+                reply.content.push_str(chunk);
+                sink.content(chunk).await;
+            }
+            reply.tool_calls.extend(tool_calls_of(message));
+            if parsed.get("done").and_then(Value::as_bool).unwrap_or(false) {
+                reply.usage = ollama_usage(&parsed, num_ctx);
+                return Ok(reply);
+            }
+            last_chunk = Some(parsed);
+        }
+    }
+    reply.usage = last_chunk.as_ref().and_then(|last| ollama_usage(last, num_ctx));
+    Ok(reply)
+}
+
+/// A streamed `POST /chat/completions`, its deltas to `sink` as they arrive.
+async fn stream_openai_reply(
+    http: &reqwest::Client,
+    endpoint: &oai::Endpoint,
+    model: &str,
+    body: &Value,
+    sink: &mut impl ReplySink,
+    stop: impl Future<Output = ()>,
+) -> Result<oai::ChatReply, String> {
+    let response = oai::request(http, reqwest::Method::POST, endpoint, "chat/completions")
+        .json(body)
+        .timeout(crate::http::INFERENCE_REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| format!("openai-compatible chat request failed for {model}: {error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = crate::http::read_error_body(response).await;
+        return Err(oai::error_text(status, &text, model));
+    }
+    let mut accumulator = oai::StreamAccumulator::new();
+    let mut bytes = response.bytes_stream();
+    let mut sent_content_len = 0usize;
+    tokio::pin!(stop);
+    while let Some(item) = tokio::select! {
+        item = bytes.next() => item,
+        _ = &mut stop => None,
+    } {
+        let chunk = item.map_err(|error| error.to_string())?;
+        for event in accumulator.push(&chunk) {
+            match event {
+                oai::StreamEvent::Content(text) => {
+                    sent_content_len += text.len();
+                    sink.content(&text).await;
+                }
+                oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
+                oai::StreamEvent::Done => {}
+            }
+        }
+        if accumulator.is_done() {
+            break;
+        }
+    }
+    let reply = accumulator.finish();
+    if let Some(error) = reply.error.as_deref() {
+        return Err(format!("openai-compatible chat failed for {model}: {error}"));
+    }
+    // `finish` applies a last line the server cut off before its newline
+    // without handing the delta back; the streamed answer is the only copy on
+    // screen, so it must not lose that tail.
+    if let Some(tail) = reply.content.get(sent_content_len..).filter(|tail| !tail.is_empty()) {
+        sink.content(tail).await;
+    }
+    Ok(reply)
+}
+
+fn assistant_reply_from(reply: oai::ChatReply, context_length: Option<u64>) -> AssistantReply {
+    let usage = reply.usage.as_ref().and_then(|usage| usage.get("prompt_tokens")).and_then(Value::as_u64).map(|prompt_tokens| {
+        ContextUsage { prompt_tokens, completion_tokens: reply.completion_tokens().unwrap_or(0), context_length }
+    });
+    AssistantReply {
+        content: reply.content,
+        thinking: reply.reasoning,
+        tool_calls: reply.tool_calls,
+        raw_chunk_count: reply.raw_chunk_count,
+        usage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::llm_models;
+
+    /// Pulls nothing: the stand-in servers have every model.
+    struct NoPull;
+
+    impl PullModel for NoPull {
+        async fn pull(&self, _: &Ollama, model: &str) -> Result<(), String> {
+            Err(format!("{model} would be pulled"))
+        }
+    }
+
+    fn http() -> LlmHttp {
+        LlmHttp { ai: reqwest::Client::new(), external: reqwest::Client::new() }
+    }
+
+    fn row(mut spec: Value) -> LlmModel {
+        spec["group"] = json!("gpu1");
+        llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string())).remove(0)
+    }
+
+    async fn serve(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    /// A stand-in Ollama that keeps the last chat body it was sent.
+    async fn ollama_keeping_bodies(show: Value, answer: Value) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::routing::post;
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new()
+            .route("/api/show", post(move || { let show = show.clone(); async move { axum::Json(show) } }))
+            .route(
+                "/api/chat",
+                post(move |axum::Json(body): axum::Json<Value>| {
+                    let (kept, answer) = (kept.clone(), answer.clone());
+                    async move {
+                        kept.lock().unwrap().push(body);
+                        axum::Json(answer)
+                    }
+                }),
+            );
+        (serve(app).await, bodies)
+    }
+
+    /// Every family's row has its temperature and its window: an Ollama row
+    /// sends both, its `context_length` as `num_ctx`; without one, the
+    /// model's own length inside the bounds.
+    #[tokio::test]
+    async fn an_ollama_row_sends_its_temperature_and_window() {
+        let show = json!({"model_info": {"llama.context_length": 16384}, "capabilities": ["vision"]});
+        let answer = json!({"message": {"content": "hi"}, "done": true, "prompt_eval_count": 10, "eval_count": 2});
+        let (url, bodies) = ollama_keeping_bodies(show, answer).await;
+        let catalog = ModelCatalog::new(NoPull);
+
+        let stated = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "temperature": "0.7", "context_length": 12000})), &http());
+        let reply = stated.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "hi");
+        assert_eq!(reply.usage.unwrap().context_length, Some(12000));
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!(body["options"]["temperature"], json!(0.7));
+        assert_eq!(body["options"]["num_ctx"], json!(12000));
+
+        let auto = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "temperature": ""})), &http());
+        auto.describe_image(&catalog, "what is it", b"png", None, Duration::from_secs(5)).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert!(body["options"].get("temperature").is_none(), "{body}");
+        assert_eq!(body["options"]["num_ctx"], json!(16384));
+        assert_eq!(body["messages"][0]["images"].as_array().map(Vec::len), Some(1));
+
+        let facts = auto.facts(&catalog).await.unwrap();
+        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384) });
+    }
+
+    /// A row's temperature goes to an OpenAI-compatible server the same way,
+    /// and a server with no `/props` takes the window its row states.
+    #[tokio::test]
+    async fn an_openai_row_sends_its_temperature_and_states_its_window() {
+        use axum::routing::post;
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    kept.lock().unwrap().push(body);
+                    axum::Json(json!({
+                        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 7, "completion_tokens": 1},
+                    }))
+                }
+            }),
+        );
+        let url = format!("{}/v1", serve(app).await);
+        let client = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "m", "temperature": "0.5", "context_length": 128000})), &http());
+        let reply = client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "hi"})], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "ok");
+        assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 7, completion_tokens: 1, context_length: Some(128000) }));
+        assert_eq!(bodies.lock().unwrap()[0]["temperature"], json!(0.5));
+    }
+
+    /// What the server says wins; a server that says nothing leaves it to the
+    /// row: its `images`, else whether it is checked for captions.
+    #[tokio::test]
+    async fn whether_a_model_takes_images_is_the_server_then_the_row() {
+        let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), json!({})).await;
+        let catalog = ModelCatalog::new(NoPull);
+        let told = |spec: Value| LlmClient::new(&row(spec), &http());
+        // Ollama says text only, whatever the row claims.
+        let ollama = told(json!({"service": "ollama", "url": url, "model": "m", "images": true, "caption": true}));
+        assert_eq!(ollama.image_capability(&catalog).await, Ok(false));
+        // A server with no `/props` (nothing listens there): the row decides.
+        let hosted = |extra: Value| {
+            let mut spec = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x"});
+            spec.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            told(spec)
+        };
+        assert_eq!(hosted(json!({"images": true})).image_capability(&catalog).await, Ok(true));
+        assert_eq!(hosted(json!({"images": false, "caption": true})).image_capability(&catalog).await, Ok(false));
+        assert_eq!(hosted(json!({"caption": true})).image_capability(&catalog).await, Ok(true));
+        assert_eq!(hosted(json!({})).image_capability(&catalog).await, Ok(false));
+    }
+
+    /// The pieces of a streamed Ollama reply reach the sink as they come.
+    #[tokio::test]
+    async fn a_streamed_reply_reaches_the_sink() {
+        use axum::routing::post;
+        let lines = concat!(
+            "{\"message\":{\"thinking\":\"hm\"},\"done\":false}\n",
+            "{\"message\":{\"content\":\"a\"},\"done\":false}\n",
+            "{\"message\":{\"content\":\"b\",\"tool_calls\":[{\"function\":{\"name\":\"t\",\"arguments\":{\"x\":1}}}]},\"done\":false}\n",
+            "{\"done\":true,\"prompt_eval_count\":5,\"eval_count\":2}\n",
+        );
+        let app = axum::Router::new()
+            .route("/api/show", post(|| async { axum::Json(json!({"model_info": {}})) }))
+            .route("/api/chat", post(move || async move { lines }));
+        let url = serve(app).await;
+        struct Pieces(Vec<String>);
+        impl ReplySink for Pieces {
+            async fn content(&mut self, text: &str) {
+                self.0.push(format!("c:{text}"));
+            }
+            async fn thinking(&mut self, text: &str) {
+                self.0.push(format!("t:{text}"));
+            }
+        }
+        let mut pieces = Pieces(Vec::new());
+        let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        let reply = client.chat(&ModelCatalog::new(NoPull), vec![], None, true, &mut pieces, std::future::pending()).await.unwrap();
+        assert_eq!(pieces.0, ["t:hm", "c:a", "c:b"]);
+        assert_eq!(reply.content, "ab");
+        assert_eq!(reply.tool_calls.len(), 1);
+        assert_eq!(reply.tool_calls[0].arguments, json!({"x": 1}));
+        assert_eq!(reply.raw_chunk_count, 4);
+        // No context_length on the row: the ceiling, since the model says nothing.
+        assert_eq!(reply.usage.unwrap().context_length, Some(32768));
+    }
+
+    /// SD-23: an Ollama that never ends a line, never ends the stream, or
+    /// never ends a body is cut off with an error at the limit.
+    #[tokio::test]
+    async fn an_endless_ollama_reply_is_cut_off_with_an_error() {
+        use axum::routing::post;
+        async fn endless(status: u16, piece: &'static str) -> String {
+            let app = axum::Router::new()
+                .route("/api/show", post(|| async { axum::Json(json!({"model_info": {}})) }))
+                .route(
+                    "/api/chat",
+                    post(move || async move {
+                        let chunks = futures::stream::repeat_with(move || Ok::<_, std::convert::Infallible>(bytes::Bytes::from(piece.repeat(1024))));
+                        axum::response::Response::builder().status(status).body(axum::body::Body::from_stream(chunks)).unwrap()
+                    }),
+                );
+            serve(app).await
+        }
+        async fn chat(url: String, stream: bool) -> Result<AssistantReply, String> {
+            let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+            client.chat(&ModelCatalog::new(NoPull), vec![], None, stream, &mut (), std::future::pending()).await
+        }
+        let error = chat(endless(200, "x").await, true).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+        let lines = "{\"message\":{\"content\":\"a\"},\"done\":false}\n";
+        let error = chat(endless(200, lines).await, true).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+        let error = chat(endless(200, " ").await, false).await.unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+        let error = chat(endless(500, "e").await, true).await.unwrap_err();
+        assert!(error.contains("HTTP 500"), "{error}");
+        assert!(error.len() < 200_000, "{}", error.len());
+    }
+
+    /// A model removed between `/api/show` and the chat is pulled once more,
+    /// not answered from the minute-old show.
+    #[tokio::test]
+    async fn a_model_gone_since_the_show_is_pulled_again() {
+        use axum::routing::post;
+        let chats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = chats.clone();
+        let app = axum::Router::new()
+            .route("/api/show", post(|| async { axum::Json(json!({"model_info": {}})) }))
+            .route(
+                "/api/chat",
+                post(move || {
+                    let counted = counted.clone();
+                    async move {
+                        if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                            (axum::http::StatusCode::NOT_FOUND, r#"{"error":"model 'm' not found"}"#.to_string())
+                        } else {
+                            (axum::http::StatusCode::OK, r#"{"message":{"content":"back"},"done":true}"#.to_string())
+                        }
+                    }
+                }),
+            );
+        let url = serve(app).await;
+        let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        let reply = client.chat(&ModelCatalog::new(NoPull), vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "back");
+        assert_eq!(chats.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// Without a window on the row, an Ollama is asked for the model's own,
+    /// inside the bounds (defaults 8192..32768), and for the ceiling when
+    /// the model does not say; a stated window is asked for as it is.
+    #[test]
+    fn an_ollama_window_follows_the_row_then_the_model() {
+        let auto = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m"})), &http());
+        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens };
+        assert_eq!(auto.ollama_num_ctx(&facts(Some(16384))), 16384);
+        assert_eq!(auto.ollama_num_ctx(&facts(Some(4096))), 8192);
+        assert_eq!(auto.ollama_num_ctx(&facts(Some(131072))), 32768);
+        assert_eq!(auto.ollama_num_ctx(&facts(None)), 32768);
+        let stated = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "context_length": 4096})), &http());
+        assert_eq!(stated.ollama_num_ctx(&facts(Some(131072))), 4096);
+    }
+
+    /// A server that reports no usage does not get one invented; one with no
+    /// window gets no ring.
+    #[test]
+    fn openai_usage_needs_prompt_tokens() {
+        let mut reply = oai::ChatReply { usage: Some(json!({"prompt_tokens": 900, "completion_tokens": 30})), ..Default::default() };
+        assert_eq!(
+            assistant_reply_from(reply.clone(), None).usage,
+            Some(ContextUsage { prompt_tokens: 900, completion_tokens: 30, context_length: None })
+        );
+        reply.usage = None;
+        assert!(assistant_reply_from(reply, Some(4096)).usage.is_none());
+    }
+
+    #[test]
+    fn usage_comes_from_the_done_chunk_counters() {
+        let usage = ollama_usage(&json!({"done": true, "prompt_eval_count": 4321, "eval_count": 128}), 32768).unwrap();
+        assert_eq!(usage, ContextUsage { prompt_tokens: 4321, completion_tokens: 128, context_length: Some(32768) });
+        assert!(ollama_usage(&json!({"message": {"content": "hi"}}), 8192).is_none());
+        assert_eq!(ollama_usage(&json!({"prompt_eval_count": 10}), 8192).unwrap().completion_tokens, 0);
+    }
+
+    /// Only an LLM row has a server; its family is named by `service` alone.
+    #[test]
+    fn a_family_is_named_by_the_service() {
+        assert_eq!(LlmProvider::of("ollama"), Some(LlmProvider::Ollama));
+        assert_eq!(LlmProvider::of("openai"), Some(LlmProvider::OpenAi));
+        assert_eq!(LlmProvider::of("whisper"), None);
+        assert!(LlmServer::for_endpoint(&AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1"), &http()).is_none());
+        assert!(LlmServer::for_endpoint(&AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1"), &http()).is_some());
+    }
+
+    /// The families are told apart here only: a caller that matches on one
+    /// is a second place to teach a third family.
+    #[test]
+    fn families_are_told_apart_here_only() {
+        use crate::source_scan::{production_lines, rust_sources};
+        let marks = [
+            "LlmProvider::Ollama",
+            "LlmProvider::OpenAi",
+            "== \"ollama\"",
+            "!= \"ollama\"",
+            "== \"openai\"",
+            "!= \"openai\"",
+            "\"ollama\" =>",
+            "\"openai\" =>",
+        ];
+        let mut found = Vec::new();
+        for (rel, file) in rust_sources() {
+            if rel == "core/src/llm.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in production_lines(&text) {
+                let code = line.split("//").next().unwrap_or_default();
+                if marks.iter().any(|mark| code.contains(mark)) {
+                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "call the row through common::llm:\n{}", found.join("\n"));
+    }
+}
