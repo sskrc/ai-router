@@ -1,5 +1,5 @@
 # yt-dlp, which the backend runs as root to fetch what a user links
-# (security-review-2026-10-06.md SR-80): its version and every dependency's.
+# (security-review-fixes-2026-10-06.md SR-80): its version and every dependency's.
 # A person edits this file; uv.lock holds every version, and
 # scripts/hashed-locks.py writes from it the hashed requirements.txt the setup
 # installs into its venv with pip (install_yt_dlp;
