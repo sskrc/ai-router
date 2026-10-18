@@ -77,7 +77,8 @@ scripts/            native-stack・web-assets の配布、設定表の検査な�
 viewer/             KiCad ビューアの参考実装 (フロントエンドの KiCad パーサの移植元)
 logo/               ロゴとモバイルアプリのアイコンの原画
 docs/               ドキュメント
-async-setup.sh      一括セットアップスクリプト (LXD コンテナに全スタックを構築)
+async-setup.sh      一括セットアップスクリプト (LXD コンテナに全スタックを構築)。中身は setup/ に分けてある
+setup/              セットアップの中身 (共通の部品・ホストの手順・コンテナのインストーラ・dev の手順)
 git-update.sh       指定したパスの変更を確かめてからコミットし origin/main へ push する補助スクリプト
 ```
 
