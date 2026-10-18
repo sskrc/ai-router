@@ -1,6 +1,6 @@
 # ターンの行を、ターンの始めに 1 回だけ解くようにした (段 L6、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L6 (AR-65)。前の段: `architecture-review-web-search-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L6 (AR-65)。前の段: `architecture-review-web-search-2026-10-18.md`。
 
 チャットの 1 ターンは、どの LLM の行で動くかを、設定から何度も解き直していた。
 

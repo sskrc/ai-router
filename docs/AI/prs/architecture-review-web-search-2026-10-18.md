@@ -1,6 +1,6 @@
 # 組み込みの SearXNG を、組み込みのツール web_search として扱うようにした (段 L5、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L5 (AR-66)。前の段: `architecture-review-image-capability-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L5 (AR-66)。前の段: `architecture-review-image-capability-2026-10-18.md`。
 
 チャットの web 検索はバックエンドに組み込みの SearXNG のクライアントなのに、MCP のツールに見せかけていた。
 

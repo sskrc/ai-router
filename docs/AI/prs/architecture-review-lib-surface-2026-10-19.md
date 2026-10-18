@@ -1,6 +1,6 @@
 # lib.rs の公開を入口だけにし、関数の写しを見つける番人を入れた (段 O11、2026-10-19)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O11 (AR-117 の根・AR-119)。前の段: `architecture-review-mobile-2026-10-19.md` (O10)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O11 (AR-117 の根・AR-119)。前の段: `architecture-review-mobile-2026-10-19.md` (O10)。
 
 - **AR-117 の根**: バックエンドの lib.rs は 13 のモジュールを全部 `pub mod` で出していた。そのため rustc の dead_code は、どこからも使われない `pub` の項目を「外から使われうる」とみなして警告しなかった。使われない項目が溜まるたびに、人が探して消していた (段 U8 で消した分を含む)。
 - **AR-119**: モジュールをまたいで、同じ本体の関数を写していた。前に見つかった写し (Ollama のクライアント・`photo_asset_changed_event` など) は消したが、新しい写しを止める仕組みは無かった。

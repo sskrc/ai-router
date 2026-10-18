@@ -1,6 +1,6 @@
 # 足りない資源の調停役を 1 つにした (段 J3、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 J3 (AR-42)。前の段: `architecture-review-stage-results-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 J3 (AR-42)。前の段: `architecture-review-stage-results-2026-10-17.md`。
 
 GPU と重いメディア処理の順番待ちは、3 つの仕組みが別々の規則で分けていた。
 

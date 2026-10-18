@@ -1,6 +1,6 @@
 # HTTP クライアントを宛先の種類ごとの Clients にし、トークンをクライアントに任せた (段 H10、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 H10 (AR-34)。前の段: `architecture-review-chat-state-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 H10 (AR-34)。前の段: `architecture-review-chat-state-2026-10-17.md`。
 
 本番のコードには、クライアントを作る所が 15 か所あった (static のクライアントが 4 つ、呼ぶ所ごとの builder、`Client::new`)。リダイレクトを止めていたのは一部だけだった。`X-Internal-Token` は既定のヘッダに載せる作りなのに、要求ごとに手で付ける所が 22 あり、多くは同じトークンを二重に付けていた。トークンを引数で渡す関数もあり、チャットは `&None` を渡していた。ヘッダの名前は 25 か所に文字列で書かれ、定数は使われていなかった。
 

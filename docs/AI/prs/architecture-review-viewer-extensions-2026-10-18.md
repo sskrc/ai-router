@@ -1,6 +1,6 @@
 # 拡張子を長い接尾辞から引くようにした (段 W3、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 W3 (AR-86 のうち複合拡張子)。前の段: `architecture-review-viewer-registry-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 W3 (AR-86 のうち複合拡張子)。前の段: `architecture-review-viewer-registry-2026-10-18.md`。
 
 種別の表 (`FILE_KIND_EXTENSIONS`) とビューアの索引は、最後の 1 区切り (`extensionOf`) だけで引いていた。そのため、複合の拡張子は表の外に置いていた。
 

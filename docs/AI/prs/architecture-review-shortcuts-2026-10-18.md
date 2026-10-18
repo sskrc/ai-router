@@ -1,6 +1,6 @@
 # キーボードを 1 つのディスパッチャにまとめた (段 W8、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 W8 (AR-92)。前の段: `architecture-review-stage-hooks-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 W8 (AR-92)。前の段: `architecture-review-stage-hooks-2026-10-18.md`。
 
 キーボードの単一のディスパッチャ (`src/shortcuts/`) は、エクスプローラとプレビューしか覆っていなかった。
 

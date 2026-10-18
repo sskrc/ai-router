@@ -1,6 +1,6 @@
 # GPU を調べるのを 1 回にし、入れない ONNX の provider を消した (段 O6、2026-10-19)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O6 (AR-100)。前の段: `architecture-review-assets-dist-2026-10-18.md` (O5)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O6 (AR-100)。前の段: `architecture-review-assets-dist-2026-10-18.md` (O5)。
 
 GPU を、3 つの言語で 6 か所が別々に調べていた (AR-100)。
 

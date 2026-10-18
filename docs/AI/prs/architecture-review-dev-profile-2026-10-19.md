@@ -1,6 +1,6 @@
 # dev を本番と同じ手順の一つの形にした (段 O7、2026-10-19)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O7 (AR-98)。前の段: `architecture-review-gpu-probe-2026-10-19.md` (O6)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O7 (AR-98)。前の段: `architecture-review-gpu-probe-2026-10-19.md` (O6)。
 
 dev は、本番の手順と並ぶもう一つの手順を持っていた (AR-98)。
 

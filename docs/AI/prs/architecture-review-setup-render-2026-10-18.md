@@ -1,6 +1,6 @@
 # 設定だけを書き出す・当て直す入口を作り、試験を出力に向け、共有の値を 1 つの表にした (段 O4、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O4 (AR-97・AR-106・AR-112)。前の段: `architecture-review-setup-split-2026-10-18.md` (O3)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O4 (AR-97・AR-106・AR-112)。前の段: `architecture-review-setup-split-2026-10-18.md` (O3)。
 
 セットアップには、設定を 1 つ変えたときの入口が無かった。
 

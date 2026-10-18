@@ -1,6 +1,6 @@
 # Ollama のネイティブ API の持ち主を common::ollama の 1 つにした (段 L2、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L2 (AR-54)。前の段: `architecture-review-ai-worker-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L2 (AR-54)。前の段: `architecture-review-ai-worker-2026-10-18.md`。
 
 OpenAI 互換の通信には `common::openai_compat` という持ち主があった。Ollama のネイティブ API には無く、7 か所の呼び手がそれぞれ URL を組み、JSON を作り、答えを読んでいた。
 

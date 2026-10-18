@@ -1,6 +1,6 @@
 # AI のサービスの設定をバックエンドだけが持ち、worker-config と AI ワーカーの設定の取り口を消した (段 C7、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 C7 (AR-105・AR-109)。前の段: `architecture-review-install-switches-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 C7 (AR-105・AR-109)。前の段: `architecture-review-install-switches-2026-10-17.md`。
 
 AI ワーカー (OCR・顔・CLIP の Python のサービス) は、バックエンドの `GET /api/v1/worker/ai/worker-config` から機能のスイッチ 4 つと OCR のデバイスを 30 秒ごとに取りに行き、自分の既定の表 (`DEFAULT_REMOTE_CONFIG`) に重ねていた。AI ノードではバックエンドの URL を空にして取りに行かないので、管理画面で変えた OCR のデバイスと顔検出の on/off は、リモートのノードには黙って効かなかった。取り口には、誰も書かない .env を読む `load_dotenv()`、使われないヘッダの組み立て (`backend_headers`)、env の名前と snake_case の混ざった既定の表も残っていた。
 

@@ -1,6 +1,6 @@
 # バックエンドを Cargo の workspace にし、AI ノードは rag-core だけを組むようにした (段 O9b、2026-10-19)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O9 の後半 (AR-105)。前の段: `architecture-review-support-table-2026-10-19.md` (O9a)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O9 の後半 (AR-105)。前の段: `architecture-review-support-table-2026-10-19.md` (O9a)。
 
 AI ノード (`RAG_NODE_ROLE=ai`) の whisper のために、バックエンドのクレート全体をビルドしていた (AR-105)。
 

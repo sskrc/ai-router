@@ -1,6 +1,6 @@
 # 言語の型を common に置き、サーバーの HTML の文言を表 1 つに、API の文言をコードにした (段 H11、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 H11 (AR-35)。前の段: `architecture-review-clients-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 H11 (AR-35)。前の段: `architecture-review-clients-2026-10-17.md`。
 
 バックエンドは画面と返答の言語を場所ごとに決めていた。チャットの言語の型 `ReplyLanguage` は ai_chat にあり、共有のページと公開ページは `is_ja` の三項、インデックスのキャプションは文字列の前方一致で ja・en を切り替えていた。公開ページのパスワードの画面は設定の既定の言語だけを見て、フォルダの一覧は英語に固定されていた。AI の要約の API は、要約が無いことを日本語の文 (「このファイルの要約はまだありません。」) で返し、フロントはその文字列で「要約なし」を見分けていた。索引が古いときの文は見分けの表に無く、要約として表示されていた。ユニットの種類と役割の名前も、API が日本語で返していた。
 

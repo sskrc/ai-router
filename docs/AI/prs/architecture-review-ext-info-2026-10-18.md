@@ -1,6 +1,6 @@
 # ファイルの形式の表を拡張子 1 つに 1 行にした (段 J7、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 J7 (AR-46)。前の段: `architecture-review-ops-log-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 J7 (AR-46)。前の段: `architecture-review-ops-log-2026-10-17.md`。
 
 「この拡張子は何か」を答える一覧が、バックエンドに 18 本あった。
 

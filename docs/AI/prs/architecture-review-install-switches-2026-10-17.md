@@ -1,6 +1,6 @@
 # 入れたサービスからエンドポイントの表を作り、run_code の像と使うを分けた (段 C6、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 C6 (AR-40)。前の段: `architecture-review-typed-settings-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 C6 (AR-40)。前の段: `architecture-review-typed-settings-2026-10-17.md`。
 
 「入れる」スイッチ (`INSTALL_AI_YOMITOKU`・`FACE`・`CLIP`・`WHISPER`・`INSTALL_OLLAMA`) と「使う」スイッチ (`FS_YOMITOKU_OCR_ENABLED`・`PHOTO_FACE_DETECTION_ENABLED` など) が別々で、互いを導かなかった。入れていないサービスも、既定のエンドポイントの表は 127.0.0.1:860x を指したままで、使うスイッチも既定で on だった。`INSTALL_AI_FACE=false` の構成でも、顔検出の仕事は存在しないサービスへ向かった。写真のワーカーは、表に行が無いと既定の URL を作って送っていた。
 

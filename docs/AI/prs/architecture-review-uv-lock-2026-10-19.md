@@ -1,6 +1,6 @@
 # Python のロックを uv のプロジェクト 1 つの形にした (段 O8、2026-10-19)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O8 (AR-102)。前の段: `architecture-review-dev-profile-2026-10-19.md` (O7)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O8 (AR-102)。前の段: `architecture-review-dev-profile-2026-10-19.md` (O7)。
 
 ハッシュ付きの一覧の作り方が、ひとつにまとまっていなかった (AR-102)。
 

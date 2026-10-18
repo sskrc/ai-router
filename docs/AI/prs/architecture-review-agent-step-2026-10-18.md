@@ -1,6 +1,6 @@
 # エージェントの 1 歩を AgentLoop の 1 つにした (段 L8、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L8 (AR-61)。前の段: `architecture-review-tool-spec-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L8 (AR-61)。前の段: `architecture-review-tool-spec-2026-10-18.md`。
 
 チャットの会話のループ (`runtime`) とサブエージェントのループ (`subagent`) は、1 歩をそれぞれ書いていた。1 歩とは、モデルを呼び、答えを受け、ツールの呼び出しごとに次の連鎖を通すことである。
 

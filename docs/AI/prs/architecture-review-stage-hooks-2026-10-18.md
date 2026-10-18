@@ -1,6 +1,6 @@
 # 画像・3D・2D のキャンバスの土台を 1 つずつにした (段 W7、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 W7 (AR-89)。3 回のコミットで入れた: 自前で描く画像 (`ImageStage`)、three.js (`createThreeHost`)、2D のキャンバス (入力の層 `canvasGestures` と変換の層 `useCanvasViewport`)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 W7 (AR-89)。3 回のコミットで入れた: 自前で描く画像 (`ImageStage`)、three.js (`createThreeHost`)、2D のキャンバス (入力の層 `canvasGestures` と変換の層 `useCanvasViewport`)。
 
 ビューアの土台が、ビューアごとに書かれていた。画像はズームの有無と枠がまちまちで、three.js の 8 つはレンダラ・大きさの追従・後片付けをそれぞれ書き、2D の 6 つはホイールとポインタを自前で扱って、ほとんどが 2 本指で拡大できなかった。以下、まず画像。
 

@@ -1,6 +1,6 @@
 # AI サービスの一覧を deploy/ai-services.json の 1 つにした (段 L12、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L12 (AR-53)。前の段: `architecture-review-qdrant-2026-10-18.md`。前提にした死活の方針は `ai-liveness-polling-2026-10-18.md` で入れた。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L12 (AR-53)。前の段: `architecture-review-qdrant-2026-10-18.md`。前提にした死活の方針は `ai-liveness-polling-2026-10-18.md` で入れた。
 
 AI サービスの一覧 (yomitoku・face・clip・whisper とポート 8601〜8604) は、4 言語の 18 か所ほどに手で書いてあった。
 

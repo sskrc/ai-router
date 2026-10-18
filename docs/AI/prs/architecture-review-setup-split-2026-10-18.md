@@ -1,6 +1,6 @@
 # async-setup.sh を setup/ のファイルに分け、写しの関数を 1 つにした (段 O3、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 O3 (AR-96)。前の段: `architecture-review-ci-2026-10-18.md` (O2)。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 O3 (AR-96)。前の段: `architecture-review-ci-2026-10-18.md` (O2)。
 
 `async-setup.sh` は 6,200 行の 1 つのファイルで、その中にコンテナの側のインストーラが 3,850 行の引用ヒアドキュメント (`<<'INSTALL'`) として入っていた。
 

@@ -1,6 +1,6 @@
 # ai-worker を「1 プロセス 1 モデル群」のアプリにし、AI サービスのクライアントを 1 つにした (段 L1、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L1 (AR-104・AR-108)。前の段: `architecture-review-user-jobs-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L1 (AR-104・AR-108)。前の段: `architecture-review-user-jobs-2026-10-18.md`。
 
 ai-worker は 3 つのプロセス (yomitoku・face・clip) で動く。それぞれが全部のルートを持つ 1 つのアプリで、「1 プロセスは 1 つのモデル群だけ」という決まりを、ハンドラごとの `if mode_allows(...)` の 9 か所で守っていた。
 

@@ -1,6 +1,6 @@
 # チャットのツールを宣言の表 1 つにし、失敗の「再試行しても無駄か」を型にした (段 L7、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L7 (AR-56・AR-8)。前の段: `architecture-review-turn-context-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L7 (AR-56・AR-8)。前の段: `architecture-review-turn-context-2026-10-18.md`。
 
 チャットのツールを 1 つ足すには、文字列の名前で書いた表を 10 か所前後直す必要があった。
 

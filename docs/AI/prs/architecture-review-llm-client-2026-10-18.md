@@ -1,6 +1,6 @@
 # LLM の行を呼ぶ口を common::llm の 1 つにした (段 L3、2026-10-18)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 L3 (AR-58)。前の段: `architecture-review-ollama-2026-10-18.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 L3 (AR-58)。前の段: `architecture-review-ollama-2026-10-18.md`。
 
 LLM の行は 2 つの系統で動く。Ollama のネイティブ API と、OpenAI 互換の `/chat/completions` (llama-server・OpenAI・Gemini と Anthropic の互換層) である。「エージェントのループは系統に依存しない」という作りは `chat_once` の中でだけ成り立ち、外では次の場所が系統を見分けていた。
 

@@ -1,6 +1,6 @@
 # 設定を宣言の表 1 つから作り、読み方を 1 つに、検査をサーバーの validate() にした (段 C1〜C3、2026-10-17)
 
-方針: [architecture-review-2026-10-16.md](../plan/open/architecture-review-2026-10-16.md) の段 C1・C2・C3 (AR-36・AR-37・AR-39)、段 Z12b (AR-55) と AR-38 の残り。前の段: `architecture-review-rich-metadata-2026-10-17.md`。
+方針: [architecture-review-2026-10-16.md](../plan/done/architecture-review-2026-10-16.md) の段 C1・C2・C3 (AR-36・AR-37・AR-39)、段 Z12b (AR-55) と AR-38 の残り。前の段: `architecture-review-rich-metadata-2026-10-17.md`。
 
 設定 1 つは、ほぼ同じ形の構造体 5 つ (`Config`・`AppConfig`・`PatchConfig`・`SetupPayload`・`SetupDefaultsResponse`) と、手書きの写し 6 本を通っていた。env の読み込み、設定 DB の load と save、既定値の当て込み、PATCH (`if let Some(val) = payload.x` が 48 個)、起動時のセットアップの結果、セットアップの既定値である。どれか 1 つを書き忘れると、値が再起動で消えたり、画面から変えられなかったりした。コンパイラは気づかない。
 
