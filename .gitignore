@@ -36,11 +36,13 @@ native-stack/
 .DS_Store
 apps/frontend-web/.vite/
 
-# Vendored frontend runtimes fetched from GitHub Releases (scripts/web-assets-dist.sh ensure)
+# Vendored frontend runtimes fetched from GitHub Releases (scripts/assets-dist.py,
+# web-assets.manifest.json), the bundles a pack writes, and the download cache
 apps/frontend-web/public/libs/scratch/gui/
 apps/frontend-web/public/emulatorjs/
 apps/frontend-web/public/libs/ruffle/
-.web-assets-dist/
+.assets-dist/
+.assets-cache/
 sample/
 
 # Reference-only KiCad viewer bundles (4.6MB each, generated). The hand-written
