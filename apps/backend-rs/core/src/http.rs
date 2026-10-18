@@ -238,13 +238,17 @@ pub async fn read_text_capped(
     Ok(String::from_utf8_lossy(&body.bytes).into_owned())
 }
 
+/// `{base}/{path}`, with one slash between them whatever either brings.
+pub fn join_url(base: &str, path: &str) -> String {
+    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
 /// A whole JSON body, with the same limit as [`read_text_capped`].
 pub async fn read_json_capped(
     response: reqwest::Response,
     max_bytes: usize,
 ) -> Result<serde_json::Value, String> {
-    let text = read_text_capped(response, max_bytes).await?;
-    serde_json::from_str(&text).map_err(|error| error.to_string())
+    read_json_as_capped(response, max_bytes).await
 }
 
 /// A whole JSON body as `T`, with the same limit as [`read_text_capped`].
@@ -920,10 +924,10 @@ mod tests {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 const SMALL: [u8; 2] = [1, 2];
 
 fn after() {

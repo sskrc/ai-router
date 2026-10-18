@@ -1825,7 +1825,7 @@ mod tests {
         const ELSEWHERE: &[(&str, &str)] = &[
             ("core/src/converter.rs", "the launcher itself"),
             ("core/src/convert_broker.rs", "the broker's run, as the uid systemd gave it, of what common::converter built on the client's side (SC-18)"),
-            ("src/bin/llama-native-launcher.rs", "llama-server, in the rag-ai unit; texts, not files"),
+            ("core/src/bin/llama-native-launcher.rs", "llama-server, in the rag-ai unit; texts, not files"),
             ("core/src/native_binaries.rs", "probes of the native binaries, ldconfig, vulkaninfo: fixed arguments, no user file"),
             ("src/common/embedding_native.rs", "the llama-embedding CLI: texts, not files; its environment is emptied (SR-38)"),
             ("src/common/code_sandbox.rs", "docker, for run_code's own sandbox (SR-27, SR-70)"),

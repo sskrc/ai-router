@@ -39,11 +39,7 @@ impl Endpoint {
 
     /// `{base_url}/{path}` for the OpenAI routes (`chat/completions`, `models`).
     pub fn url(&self, path: &str) -> String {
-        format!(
-            "{}/{}",
-            self.base_url.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
+        crate::http::join_url(&self.base_url, path)
     }
 
     /// llama-server serves `/health` and `/props` at the server root, next to

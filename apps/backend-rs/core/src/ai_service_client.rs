@@ -52,7 +52,7 @@ impl AiService {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}/{}", self.base_url, path.trim_start_matches('/'))
+        crate::http::join_url(&self.base_url, path)
     }
 
     /// `GET /api/ai/status`: the family's state. `ensure_loaded` (the

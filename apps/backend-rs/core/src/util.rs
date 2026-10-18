@@ -199,6 +199,17 @@ pub fn extract_cookie_value<'a>(cookie_header: &'a str, name: &str) -> Option<&'
     })
 }
 
+/// Seconds since the Unix epoch, now (0 on a clock before it): what the
+/// sessions, the grants and the uploads compare against.
+pub fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0)
+}
+
+/// [`unix_now_secs`] as the stores keep it (an SQLite integer).
+pub fn unix_now_secs_i64() -> i64 {
+    i64::try_from(unix_now_secs()).unwrap_or(i64::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,4 +228,3 @@ mod tests {
         assert_eq!(back, value);
     }
 }
-

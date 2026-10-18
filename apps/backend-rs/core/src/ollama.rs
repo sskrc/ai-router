@@ -76,7 +76,7 @@ impl Ollama {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}/{}", self.base_url, path.trim_start_matches('/'))
+        crate::http::join_url(&self.base_url, path)
     }
 
     /// `GET /api/version`.
