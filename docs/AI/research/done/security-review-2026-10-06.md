@@ -26,7 +26,7 @@ ID (`SR-n`) は振り直さない。直したら本文から消し、要約は�
 
 ## まず読むもの
 
-- 2026-10-07 にすべて直した。バックエンドのプロセスの中でアップロードされたファイルを解析するライブラリ (libunrar・SQLite など) は、SR-44 の範囲 (外部の変換器) の外として [security-leftovers-2026-10-13.md](../open/security-leftovers-2026-10-13.md) の 39 に残した。
+- 2026-10-07 にすべて直した。バックエンドのプロセスの中でアップロードされたファイルを解析するライブラリ (libunrar・SQLite など) は、SR-44 の範囲 (外部の変換器) の外として [security-leftovers-remaining-2026-10-19.md](../open/security-leftovers-remaining-2026-10-19.md) の 39 に残した。
 
 ## くり返し出た型
 
