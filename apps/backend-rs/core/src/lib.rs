@@ -7,6 +7,7 @@
 
 pub mod ai_service_client;
 pub mod ai_services;
+pub mod anthropic_compat;
 pub mod arbiter;
 pub mod audit;
 pub mod backend_runtime;

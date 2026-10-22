@@ -1,21 +1,24 @@
 //! One LLM row, ready to call, whichever API family serves it
 //! (architecture-review-llm-client-2026-10-18.md AR-58).
 //!
-//! The endpoint table's LLM rows are served by two families: Ollama's native
-//! API (`common::ollama`) and an OpenAI-compatible `/chat/completions`
-//! (`common::openai_compat`: llama-server, OpenAI, the compatibility layers
-//! of Gemini and Anthropic). This file is the one place that asks which. The
+//! The endpoint table's LLM rows are served by three families: Ollama's native
+//! API (`common::ollama`), an OpenAI-compatible `/chat/completions`
+//! (`common::openai_compat`: llama-server, OpenAI, the compatibility layer of
+//! Gemini) and Anthropic's Messages API (`common::anthropic_compat`,
+//! anthropic-llm-provider-2026-10-22.md). This file is the one place that asks which. The
 //! chat's turns, the description of an image, the index's captions, what a
 //! model takes (images, its window), the chat's loading line, the liveness
 //! probes, emptying a group's GPU and the benchmark call [`LlmClient`] (a
-//! row) or [`LlmServer`] (an endpoint), whose family is private. A third
+//! row) or [`LlmServer`] (an endpoint), whose family is private. A fourth
 //! family is a variant here and nowhere else; the test at the bottom fails
 //! when a family is told apart outside this file.
 //!
 //! Messages are built in the shape the agent loop has always used (Ollama's:
 //! `images: [b64]` on a message, tool-call arguments as an object); the
-//! OpenAI side converts them when it sends (`openai_compat::convert_messages`).
+//! OpenAI and Anthropic sides convert them when they send
+//! (`openai_compat::convert_messages`, `anthropic_compat::convert_messages`).
 
+use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
@@ -34,6 +37,8 @@ pub enum LlmProvider {
     Ollama,
     /// An OpenAI-compatible `/chat/completions` server.
     OpenAi,
+    /// Anthropic's Messages API (`POST /v1/messages`).
+    Anthropic,
 }
 
 impl LlmProvider {
@@ -43,6 +48,7 @@ impl LlmProvider {
         match service.trim() {
             "ollama" => Some(Self::Ollama),
             "openai" => Some(Self::OpenAi),
+            "anthropic" => Some(Self::Anthropic),
             _ => None,
         }
     }
@@ -52,6 +58,7 @@ impl LlmProvider {
         match self {
             Self::Ollama => "ollama",
             Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
         }
     }
 
@@ -62,18 +69,25 @@ impl LlmProvider {
     pub fn default_group(self) -> &'static str {
         match self {
             Self::Ollama => DEFAULT_AI_ENDPOINT_GROUP,
-            Self::OpenAi => DEFAULT_OPENAI_ENDPOINT_GROUP,
+            Self::OpenAi | Self::Anthropic => DEFAULT_OPENAI_ENDPOINT_GROUP,
         }
     }
 
-    /// Whether the family's rows take a bearer key: an OpenAI-compatible
-    /// server may be a third party. The internal token never goes to one,
+    /// Whether the family's rows take an API key (a bearer one, or Anthropic's
+    /// `x-api-key`): an OpenAI-compatible server may be a third party. The internal token never goes to one,
     /// and a key never goes anywhere else
     /// (openai-compatible-chat-provider-2026-09-19.md §5).
     pub fn takes_api_key(self) -> bool {
+        self.api_key_env().is_some()
+    }
+
+    /// The environment variable a row of the family takes its key from when
+    /// the row has none; `None` for a family that takes no key.
+    pub fn api_key_env(self) -> Option<&'static str> {
         match self {
-            Self::Ollama => false,
-            Self::OpenAi => true,
+            Self::Ollama => None,
+            Self::OpenAi => Some("OPENAI_API_KEY"),
+            Self::Anthropic => Some("ANTHROPIC_API_KEY"),
         }
     }
 }
@@ -81,7 +95,7 @@ impl LlmProvider {
 /// The clients a row is called through: the AI client (`Clients::ai`, the AI
 /// token) for an Ollama, on this node or behind an AI node's gateway, and
 /// the external one (`Clients::external`, no token) for an OpenAI-compatible
-/// server, which may be a third party.
+/// or an Anthropic server, which may be a third party.
 #[derive(Clone)]
 pub struct LlmHttp {
     pub ai: reqwest::Client,
@@ -106,6 +120,7 @@ pub struct LlmServer {
 enum Wire {
     Ollama(Ollama),
     OpenAi { http: reqwest::Client, endpoint: oai::Endpoint },
+    Anthropic { http: reqwest::Client, endpoint: oai::Endpoint },
 }
 
 /// What a liveness probe saw.
@@ -139,6 +154,10 @@ impl LlmServer {
                 http: http.external.clone(),
                 endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
             },
+            LlmProvider::Anthropic => Wire::Anthropic {
+                http: http.external.clone(),
+                endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
+            },
         };
         Self { wire }
     }
@@ -146,12 +165,12 @@ impl LlmServer {
     pub fn base_url(&self) -> &str {
         match &self.wire {
             Wire::Ollama(ollama) => ollama.base_url(),
-            Wire::OpenAi { endpoint, .. } => &endpoint.base_url,
+            Wire::OpenAi { endpoint, .. } | Wire::Anthropic { endpoint, .. } => &endpoint.base_url,
         }
     }
 
-    /// Ollama's `/api/version`; an OpenAI-compatible server's `GET /models`
-    /// with the row's key.
+    /// Ollama's `/api/version`; an OpenAI-compatible or Anthropic server's
+    /// `GET /models` with the row's key.
     pub async fn probe(&self, timeout: Duration) -> ServerProbe {
         use crate::http::ProbeOutcome;
         match &self.wire {
@@ -175,9 +194,12 @@ impl LlmServer {
                 };
                 ServerProbe { latency_ms: probe.latency_ms, state }
             }
-            Wire::OpenAi { http, endpoint } => {
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {
                 let started = Instant::now();
-                let response = oai::request(http, reqwest::Method::GET, endpoint, "models").timeout(timeout).send().await;
+                let response = match self.models_request() {
+                    Some(builder) => builder.timeout(timeout).send().await,
+                    None => unreachable!("a hosted family lists its models"),
+                };
                 let state = match response {
                     Ok(response) if response.status().is_success() => {
                         let listed = crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES)
@@ -203,9 +225,20 @@ impl LlmServer {
     pub async fn reachable(&self, timeout: Duration) -> bool {
         match &self.wire {
             Wire::Ollama(ollama) => ollama.reachable(timeout).await,
-            Wire::OpenAi { http, endpoint } => {
-                oai::request(http, reqwest::Method::GET, endpoint, "models").timeout(timeout).send().await.is_ok()
-            }
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => match self.models_request() {
+                Some(builder) => builder.timeout(timeout).send().await.is_ok(),
+                None => false,
+            },
+        }
+    }
+
+    /// `GET /models` of a hosted family, with the row's key as that family
+    /// sends it; `None` for Ollama.
+    fn models_request(&self) -> Option<reqwest::RequestBuilder> {
+        match &self.wire {
+            Wire::Ollama(_) => None,
+            Wire::OpenAi { http, endpoint } => Some(oai::request(http, reqwest::Method::GET, endpoint, "models")),
+            Wire::Anthropic { http, endpoint } => Some(ant::request(http, reqwest::Method::GET, endpoint, "models")),
         }
     }
 
@@ -217,7 +250,7 @@ impl LlmServer {
     pub async fn release(&self) {
         match &self.wire {
             Wire::Ollama(ollama) => ollama.unload_all().await,
-            Wire::OpenAi { .. } => {}
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
         }
     }
 }
@@ -229,7 +262,7 @@ impl LlmServer {
 const FACTS_TTL: Duration = Duration::from_secs(60);
 
 /// What a process learned of its LLM servers in the last minute (Ollama's
-/// `/api/show`, llama-server's `/props`), and who pulls a missing Ollama
+/// `/api/show`, llama-server's `/props`, Anthropic's `/v1/models/{model}`), and who pulls a missing Ollama
 /// model: the backend itself, with its progress table (`common::ollama::Pulls`,
 /// in `AppContext::llm_models`), or the backend asked by the index worker.
 pub struct ModelCatalog<P> {
@@ -249,22 +282,32 @@ impl<P: PullModel> ModelCatalog<P> {
 
     /// llama-server's `/props`, kept a minute; `None` for anything else.
     async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint) -> Option<Value> {
-        let key = endpoint.base_url.clone();
+        self.remembered(endpoint.base_url.clone(), oai::llama_server_props(http, endpoint, Duration::from_secs(5))).await
+    }
+
+    /// Anthropic's `GET /v1/models/{model}`, kept a minute.
+    async fn anthropic_info(&self, http: &reqwest::Client, endpoint: &oai::Endpoint, model: &str) -> Option<Value> {
+        let key = format!("anthropic {} {model}", endpoint.base_url);
+        self.remembered(key, ant::model_info(http, endpoint, model, Duration::from_secs(5))).await
+    }
+
+    /// What `fetch` finds, kept a minute under `key` (a miss too).
+    async fn remembered(&self, key: String, fetch: impl Future<Output = Option<Value>>) -> Option<Value> {
         if let Ok(cache) = self.props.lock() {
-            if let Some((at, props)) = cache.get(&key) {
+            if let Some((at, found)) = cache.get(&key) {
                 if at.elapsed() < FACTS_TTL {
-                    return props.clone();
+                    return found.clone();
                 }
             }
         }
-        let props = oai::llama_server_props(http, endpoint, Duration::from_secs(5)).await;
+        let found = fetch.await;
         if let Ok(mut cache) = self.props.lock() {
             if cache.len() > 64 {
                 cache.retain(|_, (at, _)| at.elapsed() < FACTS_TTL);
             }
-            cache.insert(key, (Instant::now(), props.clone()));
+            cache.insert(key, (Instant::now(), found.clone()));
         }
-        props
+        found
     }
 }
 
@@ -381,8 +424,9 @@ impl LlmClient {
     /// What the server says of the model. Ollama answers from `/api/show`,
     /// pulling a missing model first (`catalog`'s puller), and `Err` means it
     /// could not be asked or the pull failed. llama-server answers from
-    /// `/props` (images, and the window it runs in); a hosted API says
-    /// nothing but the window its row states.
+    /// `/props` (images, and the window it runs in); Anthropic's from
+    /// `/v1/models/{model}` (images, and the model's window); another hosted
+    /// API says nothing but the window its row states.
     pub async fn facts<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<ModelFacts, String> {
         let model = self.model()?;
         match &self.server.wire {
@@ -398,6 +442,14 @@ impl LlmClient {
                 Ok(ModelFacts {
                     images: props.as_ref().and_then(oai::props_supports_vision),
                     context_length: props.as_ref().and_then(oai::props_context_length).or(self.row.context_length),
+                })
+            }
+            Wire::Anthropic { http, endpoint } => {
+                let info = catalog.anthropic_info(http, endpoint, model).await;
+                Ok(ModelFacts {
+                    images: info.as_ref().and_then(ant::info_supports_images),
+                    // The row's window is what the operator chose to spend; the model's is its limit.
+                    context_length: self.row.context_length.or_else(|| info.as_ref().and_then(ant::info_context_length)),
                 })
             }
         }
@@ -498,6 +550,22 @@ impl LlmClient {
                 };
                 Ok(assistant_reply_from(reply, facts.context_length))
             }
+            Wire::Anthropic { http, endpoint } => {
+                let body = ant::build_chat_body(&ant::ChatBody {
+                    model,
+                    messages: &messages,
+                    tools: tools.as_deref(),
+                    temperature: self.row.temperature,
+                    max_tokens: None,
+                    stream,
+                });
+                let reply = if stream {
+                    stream_anthropic_reply(http, endpoint, model, &body, sink, stop).await?
+                } else {
+                    ant::chat_message(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
+                };
+                Ok(assistant_reply_from(reply, facts.context_length))
+            }
         }
     }
 
@@ -540,6 +608,9 @@ impl LlmClient {
                 let mime = mime.unwrap_or_else(|| oai::guess_image_mime(&image_b64));
                 oai::caption_image(http, endpoint, model, self.row.temperature, prompt, mime, &image_b64, timeout).await
             }
+            Wire::Anthropic { http, endpoint } => {
+                ant::caption_image(http, endpoint, model, self.row.temperature, prompt, &image_b64, timeout).await
+            }
         }
     }
 
@@ -560,6 +631,7 @@ impl LlmClient {
             Wire::OpenAi { http, endpoint } => {
                 oai::llama_server_health(http, endpoint, Duration::from_secs(3)).await != Some(StatusCode::SERVICE_UNAVAILABLE)
             }
+            Wire::Anthropic { .. } => true,
         };
         if loaded {
             Residency::Loaded
@@ -575,7 +647,7 @@ impl LlmClient {
             Wire::Ollama(ollama) => {
                 let _ = ollama.unload(&self.row.model, Duration::from_secs(30)).await;
             }
-            Wire::OpenAi { .. } => {}
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
         }
     }
 
@@ -621,6 +693,19 @@ impl LlmClient {
                     .and_then(Value::as_f64)
                     .filter(|rate| *rate > 0.0);
                 Ok(Measurement { duration_ms, tokens: reply.completion_tokens(), tokens_per_second })
+            }
+            Wire::Anthropic { http, endpoint } => {
+                let body = ant::build_chat_body(&ant::ChatBody {
+                    model,
+                    messages: &messages,
+                    tools: None,
+                    temperature: self.row.temperature,
+                    max_tokens: None,
+                    stream: false,
+                });
+                let reply = ant::chat_message(http, endpoint, &body, timeout).await?;
+                // A hosted API reports no generation speed of its own.
+                Ok(Measurement { duration_ms: started.elapsed().as_millis() as u64, tokens: reply.completion_tokens(), tokens_per_second: None })
             }
         }
     }
@@ -790,6 +875,61 @@ async fn stream_openai_reply(
     Ok(reply)
 }
 
+/// A streamed `POST /v1/messages`, its deltas to `sink` as they arrive.
+async fn stream_anthropic_reply(
+    http: &reqwest::Client,
+    endpoint: &oai::Endpoint,
+    model: &str,
+    body: &Value,
+    sink: &mut impl ReplySink,
+    stop: impl Future<Output = ()>,
+) -> Result<oai::ChatReply, String> {
+    let response = ant::request(http, reqwest::Method::POST, endpoint, "messages")
+        .json(body)
+        .timeout(crate::http::INFERENCE_REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| format!("anthropic chat request failed for {model}: {error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = crate::http::read_error_body(response).await;
+        return Err(ant::error_text(status, &text, model));
+    }
+    let mut accumulator = ant::StreamAccumulator::new();
+    let mut bytes = response.bytes_stream();
+    let mut sent_content_len = 0usize;
+    tokio::pin!(stop);
+    while let Some(item) = tokio::select! {
+        item = bytes.next() => item,
+        _ = &mut stop => None,
+    } {
+        let chunk = item.map_err(|error| error.to_string())?;
+        for event in accumulator.push(&chunk) {
+            match event {
+                oai::StreamEvent::Content(text) => {
+                    sent_content_len += text.len();
+                    sink.content(&text).await;
+                }
+                oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
+                oai::StreamEvent::Done => {}
+            }
+        }
+        if accumulator.is_done() {
+            break;
+        }
+    }
+    let reply = accumulator.finish();
+    if let Some(error) = reply.error.as_deref() {
+        return Err(format!("anthropic chat failed for {model}: {error}"));
+    }
+    // A last line cut off before its newline is applied by `finish` without
+    // its delta being handed back; the tail must not be lost on screen.
+    if let Some(tail) = reply.content.get(sent_content_len..).filter(|tail| !tail.is_empty()) {
+        sink.content(tail).await;
+    }
+    Ok(reply)
+}
+
 fn assistant_reply_from(reply: oai::ChatReply, context_length: Option<u64>) -> AssistantReply {
     let usage = reply.usage.as_ref().and_then(|usage| usage.get("prompt_tokens")).and_then(Value::as_u64).map(|prompt_tokens| {
         ContextUsage { prompt_tokens, completion_tokens: reply.completion_tokens().unwrap_or(0), context_length }
@@ -908,6 +1048,89 @@ mod tests {
         assert_eq!(reply.content, "ok");
         assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 7, completion_tokens: 1, context_length: Some(128000) }));
         assert_eq!(bodies.lock().unwrap()[0]["temperature"], json!(0.5));
+    }
+
+    /// An `anthropic` row talks Messages: the key as `x-api-key`, the system
+    /// text apart, `max_tokens` set, and the window and the images from the
+    /// models route unless the row states its own.
+    #[tokio::test]
+    async fn an_anthropic_row_speaks_messages() {
+        use axum::http::HeaderMap;
+        use axum::routing::{get, post};
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Value, String)>::new()));
+        let kept = seen.clone();
+        let app = axum::Router::new()
+            .route(
+                "/v1/messages",
+                post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+                    let kept = kept.clone();
+                    async move {
+                        let key = headers.get("x-api-key").and_then(|key| key.to_str().ok()).unwrap_or("").to_string();
+                        kept.lock().unwrap().push((body, key));
+                        axum::Json(json!({
+                            "type": "message", "stop_reason": "end_turn",
+                            "content": [{"type": "text", "text": "hello"}],
+                            "usage": {"input_tokens": 12, "output_tokens": 3},
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v1/models/claude-x",
+                get(|| async { axum::Json(json!({"id": "claude-x", "max_input_tokens": 200000, "capabilities": {"image_input": {"supported": true}}})) }),
+            );
+        let url = serve(app).await;
+        let client = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "claude-x", "api_key": "sk-1", "temperature": "0.5"})), &http());
+        let catalog = ModelCatalog::new(NoPull);
+        let messages = vec![json!({"role": "system", "content": "be brief"}), json!({"role": "user", "content": "hi"})];
+        let reply = client.chat(&catalog, messages, None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "hello");
+        assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 12, completion_tokens: 3, context_length: Some(200000) }));
+        let (body, key) = seen.lock().unwrap().pop().unwrap();
+        assert_eq!(key, "sk-1");
+        assert_eq!(body["system"], "be brief");
+        assert_eq!(body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]));
+        assert_eq!(body["temperature"], json!(0.5));
+        assert!(body["max_tokens"].as_u64().is_some_and(|tokens| tokens > 0));
+        assert_eq!(client.facts(&catalog).await, Ok(ModelFacts { images: Some(true), context_length: Some(200000) }));
+        assert_eq!(client.image_capability(&catalog).await, Ok(true));
+        assert_eq!(client.residency().await, Residency::Loaded);
+    }
+
+    /// The pieces of a streamed Messages reply reach the sink as they come,
+    /// and a refusal is the one line the chat shows.
+    #[tokio::test]
+    async fn an_anthropic_stream_reaches_the_sink_and_a_refusal_is_one_line() {
+        use axum::routing::post;
+        let sse = concat!(
+            "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"b\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        let app = axum::Router::new().route("/v1/messages", post(move || async move { sse }));
+        let url = serve(app).await;
+        struct Pieces(Vec<String>);
+        impl ReplySink for Pieces {
+            async fn content(&mut self, text: &str) {
+                self.0.push(text.to_string());
+            }
+            async fn thinking(&mut self, _: &str) {}
+        }
+        let mut pieces = Pieces(Vec::new());
+        let client = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "m", "context_length": 1000})), &http());
+        let reply = client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, true, &mut pieces, std::future::pending()).await.unwrap();
+        assert_eq!(pieces.0, ["a", "b"]);
+        assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 5, completion_tokens: 2, context_length: Some(1000) }));
+
+        let refusing = axum::Router::new().route(
+            "/v1/messages",
+            post(|| async { (axum::http::StatusCode::UNAUTHORIZED, r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#) }),
+        );
+        let client = LlmClient::new(&row(json!({"service": "anthropic", "url": serve(refusing).await, "model": "m"})), &http());
+        let error = client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, true, &mut (), std::future::pending()).await.unwrap_err();
+        assert!(error.contains("HTTP 401") && error.contains("invalid x-api-key"), "{error}");
     }
 
     /// What the server says wins; a server that says nothing leaves it to the
@@ -1070,6 +1293,7 @@ mod tests {
     fn a_family_is_named_by_the_service() {
         assert_eq!(LlmProvider::of("ollama"), Some(LlmProvider::Ollama));
         assert_eq!(LlmProvider::of("openai"), Some(LlmProvider::OpenAi));
+        assert_eq!(LlmProvider::of("anthropic"), Some(LlmProvider::Anthropic));
         assert_eq!(LlmProvider::of("whisper"), None);
         assert!(LlmServer::for_endpoint(&AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1"), &http()).is_none());
         assert!(LlmServer::for_endpoint(&AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1"), &http()).is_some());
@@ -1083,12 +1307,16 @@ mod tests {
         let marks = [
             "LlmProvider::Ollama",
             "LlmProvider::OpenAi",
+            "LlmProvider::Anthropic",
             "== \"ollama\"",
             "!= \"ollama\"",
             "== \"openai\"",
             "!= \"openai\"",
             "\"ollama\" =>",
             "\"openai\" =>",
+            "== \"anthropic\"",
+            "!= \"anthropic\"",
+            "\"anthropic\" =>",
         ];
         let mut found = Vec::new();
         for (rel, file) in rust_sources() {

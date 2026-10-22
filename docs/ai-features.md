@@ -44,9 +44,9 @@ AI サービスの一覧 (名前・種類・ユニット・入れる設定・ポ
 | `temperature` | 任意。無ければ 0.2、空文字なら送らない (受け付けない推論モデル向け) |
 | `context_length` | 任意。Ollama にはこの長さで読み込ませる (無ければモデル自身の長さを `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` に収めた長さ)。ホスト型 API では、チャットの使用率の分母になる |
 | `images` | 任意。画像を受けるか。Ollama と llama-server はサーバーの答えを使い、答えないサーバー (ホスト型 API) ではこの値。無ければ `caption` の行だけが受ける |
-| `api_key` | `openai` 行だけが任意で持つ。空なら env `OPENAI_API_KEY` |
+| `api_key` | `openai` 行と `anthropic` 行だけが任意で持つ。空なら env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
 
-サービスは別々のプロセスなので、どれも同時に動かせるように見えます。しかし同じ GPU に載ったサービスは VRAM を分け合っており、重いモデルを同時に 1 つしか載せられない GPU もあります。そのため各行は `group` を持ちます。グループは 1 つの物理リソースを表し、同じグループのエンドポイントは同時に実行されません。グループの名前 (gpu1、remote1 など) は管理者が付け、空のときは `gpu1`、`openai` 行は `cloud` になります。
+サービスは別々のプロセスなので、どれも同時に動かせるように見えます。しかし同じ GPU に載ったサービスは VRAM を分け合っており、重いモデルを同時に 1 つしか載せられない GPU もあります。そのため各行は `group` を持ちます。グループは 1 つの物理リソースを表し、同じグループのエンドポイントは同時に実行されません。グループの名前 (gpu1、remote1 など) は管理者が付け、空のときは `gpu1`、`openai` 行と `anthropic` 行は `cloud` になります。
 
 スケジューラはバッチ開始時にグループを調停役 (`common::arbiter`) から借り、同じグループに載っているモデルを降ろしてから自分のモデルをロードします。降ろす範囲は、どちらのワーカーでもグループの全エンドポイントです (両方が同じ runner `workers::stage_batch` を使う)。たとえば remote1 で Yomitoku から Ollama に切り替えるときは、Yomitoku を先に降ろします。逆に、同じサービスを複数のグループに登録すると、グループごとに並行して動くので処理を分散できます。
 
@@ -193,14 +193,19 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 
 ## AI チャット
 
-- モデルはエンドポイント表の LLM 行 (1 行 = 1 モデル) から選びます。`chat_default` の行が既定で、チャット画面のヘッダの切替で他の行 (Ollama でも OpenAI 互換でも) に変えられます。ツールは native tool calling (Ollama の `/api/chat` / OpenAI 互換の `chat/completions` の `tools`) で渡します (JSON プロンプト方式への切り替えは無い)。
+- モデルはエンドポイント表の LLM 行 (1 行 = 1 モデル) から選びます。`chat_default` の行が既定で、チャット画面のヘッダの切替で他の行 (Ollama でも OpenAI 互換でも) に変えられます。ツールは native tool calling (Ollama の `/api/chat` / OpenAI 互換の `chat/completions` の `tools` / Anthropic の `messages` の `tools`) で渡します (JSON プロンプト方式への切り替えは無い)。
 - OpenAI 互換 API の行 (`{"service":"openai","url":"<SDK の base_url>","group":"cloud","model":"gpt-5-mini","api_key":"..."}`) は、この 1 種で次の接続先に使えます。
   - llama-server (`http://host:8080/v1`。Ternary Bonsai 2 など Ollama に無いアーキテクチャはこちら)
   - OpenAI (`https://api.openai.com/v1`)
   - Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`)
-  - Anthropic (`https://api.anthropic.com/v1`。公式に「比較・テスト用」の互換層で、思考テキストは返らない)
 
-  思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。鍵は `openai` 行にだけ送り、内部トークンは `openai` 行に送りません。
+  Anthropic の Claude は、この互換層でなく `anthropic` の行 (Messages API) で使います。
+  `{"service":"anthropic","url":"https://api.anthropic.com","group":"cloud","model":"claude-sonnet-4-6","api_key":"..."}`。
+  `url` は SDK の `base_url` と同じで、`/v1` は付けても付けなくてもかまいません。鍵は `x-api-key` で送り、行に無ければ env `ANTHROPIC_API_KEY` を使います。
+  コンテキスト長と画像の可否は `GET /v1/models/{model}` から取ります (行に書けばそちらが先)。`max_tokens` は 16384 を送り、temperature は 0〜1 に収めて送ります。
+  temperature を受け付けないモデルは、行の temperature を空文字にします。設計は `docs/AI/prs/anthropic-llm-provider-2026-10-22.md` にあります。
+
+  思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。鍵は `openai` 行と `anthropic` 行にだけ送り、内部トークンはその行に送りません。
   設計と検証の記録は `docs/AI/prs/openai-compatible-chat-provider-2026-09-20.md` と `docs/AI/prs/llm-model-rows-2026-09-20.md` にあります。
 - 画像 (添付・`inspect_file`) は、選んだ行がビジョン対応ならその行、無ければ RAG index の行 → 他の行の順でビジョン対応の行を使います。
 - インデックスのキャプションは「RAG index (キャプション) に使う」を付けた行だけが対象です。すべての画像と、すべての動画のキャプション用フレームをバッチで流すので、**クラウドの行に付けると全部がクラウドへ送られて課金されます** (バッチ開始時に WARN ログ)。

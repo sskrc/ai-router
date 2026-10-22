@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Default resource group for AI endpoints. Groups are admin-defined labels
 /// (gpu1, remote1, ...); endpoints sharing a group never run concurrently.
 pub const DEFAULT_AI_ENDPOINT_GROUP: &str = "gpu1";
-/// Group an `openai` row gets when the operator leaves it blank
+/// Group an `openai` or `anthropic` row gets when the operator leaves it blank
 /// (`LlmProvider::default_group`).
 pub const DEFAULT_OPENAI_ENDPOINT_GROUP: &str = "cloud";
 /// `temperature` sent for an LLM row unless the operator blanks the setting
@@ -15,7 +15,7 @@ pub use crate::llm::LlmProvider;
 /// One AI service endpoint: which model service it is, where it listens,
 /// and which physical resource (group) it occupies while working.
 ///
-/// LLM rows (`ollama` / `openai`) are **one row = one model**: the same URL
+/// LLM rows (`ollama` / `openai` / `anthropic`) are **one row = one model**: the same URL
 /// appears once per model it should serve, each row carrying its own
 /// `model`, an `id` the chat switcher refers to, the `caption` checkbox for
 /// RAG indexing and the `chat_default` radio (llm-model-rows-2026-09-20.md).
@@ -25,9 +25,10 @@ pub struct AiEndpoint {
     pub service: String,
     pub url: String,
     pub group: String,
-    /// Bearer credential for `openai` rows (cloud APIs, or a llama-server
-    /// started with `--api-key`). Never attached to any other service, and
-    /// the internal token is never attached to `openai` rows: the two
+    /// Credential for `openai` rows (cloud APIs, or a llama-server started
+    /// with `--api-key`) and `anthropic` rows (Anthropic's `x-api-key`). Never
+    /// attached to any other service, and the internal token is never
+    /// attached to those rows: the two
     /// credentials must not cross (openai-compatible-chat-provider-2026-09-19.md §5,
     /// `LlmProvider::takes_api_key`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,16 +124,16 @@ impl AiEndpoint {
         is_llm_service(&self.service)
     }
 
-    /// The key to send to an `openai` row: the row's own, else the
-    /// `OPENAI_API_KEY` environment fallback for env-only deployments. Note
-    /// the fallback applies to every `openai` row without a key of its own.
+    /// The key to send to an `openai` or `anthropic` row: the row's own, else
+    /// the family's environment fallback (`LlmProvider::api_key_env`) for
+    /// env-only deployments. Note the fallback applies to every row of the
+    /// family without a key of its own.
     pub fn bearer_token(&self) -> Option<String> {
         if !LlmProvider::of(&self.service).is_some_and(LlmProvider::takes_api_key) {
             return None;
         }
-        self.api_key
-            .clone()
-            .or_else(|| crate::env::env_optional_string("OPENAI_API_KEY"))
+        let fallback = LlmProvider::of(&self.service)?.api_key_env()?;
+        self.api_key.clone().or_else(|| crate::env::env_optional_string(fallback))
     }
 }
 
@@ -611,7 +612,7 @@ mod ai_endpoint_tests {
 
     #[test]
     fn unknown_services_are_still_dropped() {
-        let rows = parse_ai_endpoints(r#"[{"service":"anthropic","url":"https://x","group":"cloud"}]"#);
+        let rows = parse_ai_endpoints(r#"[{"service":"mistral","url":"https://x","group":"cloud"}]"#);
         assert!(rows.is_empty());
     }
 
@@ -752,6 +753,27 @@ mod ai_endpoint_tests {
         assert_eq!(ollama.bearer_token(), None);
         crate::env::set_for_test("OPENAI_API_KEY", None);
         assert_eq!(without_key.bearer_token(), None);
+    }
+
+    /// An `anthropic` row keeps its own key and falls back to its own
+    /// environment variable, never to the OpenAI one; it lands in `cloud`.
+    #[test]
+    fn an_anthropic_row_has_its_own_key_and_group() {
+        crate::env::set_for_test("OPENAI_API_KEY", Some("openai-env"));
+        crate::env::set_for_test("ANTHROPIC_API_KEY", Some("anthropic-env"));
+        let rows = parse_ai_endpoints(
+            r#"[{"service":"anthropic","url":"https://api.anthropic.com","group":"","model":"claude-x","api_key":" row "},
+                {"service":"anthropic","url":"https://api.anthropic.com","group":"","model":"claude-y"}]"#,
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.is_llm() && row.group == DEFAULT_OPENAI_ENDPOINT_GROUP));
+        assert_eq!(rows[0].bearer_token().as_deref(), Some("row"));
+        assert_eq!(rows[1].bearer_token().as_deref(), Some("anthropic-env"));
+        let models = llm_models(&rows);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].api_key.as_deref(), Some("anthropic-env"));
+        crate::env::set_for_test("OPENAI_API_KEY", None);
+        crate::env::set_for_test("ANTHROPIC_API_KEY", None);
     }
 }
 
