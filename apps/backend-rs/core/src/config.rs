@@ -6,6 +6,8 @@ pub const DEFAULT_AI_ENDPOINT_GROUP: &str = "gpu1";
 /// Group an `openai` or `anthropic` row gets when the operator leaves it blank
 /// (`LlmProvider::default_group`).
 pub const DEFAULT_OPENAI_ENDPOINT_GROUP: &str = "cloud";
+/// The most calls a row may be set to take at once (`AiEndpoint::max_parallel`).
+pub const MAX_PARALLEL_CALLS: u32 = 64;
 /// `temperature` sent for an LLM row unless the operator blanks the setting
 /// (some reasoning models reject the field).
 pub const DEFAULT_LLM_TEMPERATURE: &str = "0.2";
@@ -93,6 +95,11 @@ pub struct AiEndpoint {
     /// Absent = what the server shows, else the family's first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_wire: Option<ThinkingWire>,
+    /// LLM rows: how many calls the row takes at once (chat-features-2026-10-22.md
+    /// L). Absent = 1 for every family and group: the admin raises it for a
+    /// server known to take more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<u32>,
 }
 
 /// Services whose rows are LLM model rows.
@@ -135,6 +142,7 @@ impl AiEndpoint {
             thinking: None,
             thinking_level: None,
             thinking_wire: None,
+            max_parallel: None,
         }
     }
 
@@ -202,7 +210,9 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
                 endpoint.confirm_reads = None;
                 endpoint.thinking = None;
                 endpoint.thinking_level = None;
+                endpoint.max_parallel = None;
             }
+            endpoint.max_parallel = endpoint.max_parallel.filter(|limit| *limit > 1).map(|limit| limit.min(MAX_PARALLEL_CALLS));
             if !provider.is_some_and(|provider| endpoint.thinking_wire.is_some_and(|wire| provider.thinking_wires().contains(&wire))) {
                 endpoint.thinking_wire = None;
             }
@@ -317,6 +327,8 @@ pub struct LlmModel {
     pub thinking_level: Option<ThinkingLevel>,
     /// See [`AiEndpoint::thinking_wire`]; `None` = what the server shows.
     pub thinking_wire: Option<ThinkingWire>,
+    /// See [`AiEndpoint::max_parallel`], with the default applied.
+    pub max_parallel: usize,
 }
 
 impl LlmModel {
@@ -359,6 +371,7 @@ impl LlmModel {
             thinking: endpoint.thinking,
             thinking_level: endpoint.thinking_level,
             thinking_wire: endpoint.thinking_wire.filter(|wire| provider.thinking_wires().contains(wire)),
+            max_parallel: endpoint.max_parallel.map_or(1, |limit| limit.clamp(1, MAX_PARALLEL_CALLS) as usize),
         })
     }
 
@@ -378,6 +391,7 @@ impl LlmModel {
         endpoint.thinking = self.thinking;
         endpoint.thinking_level = self.thinking_level;
         endpoint.thinking_wire = self.thinking_wire;
+        endpoint.max_parallel = (self.max_parallel > 1).then_some(self.max_parallel as u32);
         endpoint
     }
 
@@ -831,6 +845,25 @@ mod ai_endpoint_tests {
         let saved = serde_json::to_value(&rows[3]).unwrap();
         assert_eq!((saved["thinking"].as_str(), saved["thinking_wire"].as_str()), (Some("none"), Some("between_tools")));
         assert!(serde_json::to_value(&rows[2]).unwrap().get("thinking").is_none(), "auto is not written back");
+    }
+
+    /// A row takes one call at a time unless the admin says more; a value
+    /// past the ceiling is the ceiling, and a row that is not an LLM has none.
+    #[test]
+    fn a_row_takes_one_call_at_a_time_unless_raised() {
+        let rows = parse_ai_endpoints(
+            r#"[{"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"a"},
+                {"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"b","max_parallel":4},
+                {"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"c","max_parallel":1000},
+                {"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"d","max_parallel":0},
+                {"group":"","service":"whisper","url":"http://127.0.0.1:8604","max_parallel":3}]"#,
+        );
+        let limits: Vec<Option<u32>> = rows.iter().map(|row| row.max_parallel).collect();
+        assert_eq!(limits, [None, Some(4), Some(MAX_PARALLEL_CALLS), None, None]);
+        let models = llm_models(&rows);
+        assert_eq!(models.iter().map(|row| row.max_parallel).collect::<Vec<_>>(), [1, 4, MAX_PARALLEL_CALLS as usize, 1]);
+        assert_eq!(models[1].to_endpoint().max_parallel, Some(4));
+        assert_eq!(models[0].to_endpoint().max_parallel, None);
     }
 
     #[test]
