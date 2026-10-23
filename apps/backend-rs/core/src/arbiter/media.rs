@@ -10,7 +10,8 @@
 //! 2. [`MediaJobClass::ConvertMedia`] — the conversion tool, video/audio.
 //! 3. [`MediaJobClass::Thumbnail`] — upload pipeline, grid thumbnails.
 //! 4. [`MediaJobClass::Preview`] — upload pipeline, previews / HEIC PNGs.
-//! 5. [`MediaJobClass::Index`] — RAG and photo index frame/audio extraction.
+//! 5. [`MediaJobClass::Storyboard`] — a video's seek-bar frames.
+//! 6. [`MediaJobClass::Index`] — RAG and photo index frame/audio extraction.
 //!
 //! Waiters of the same class are served in arrival order, so a long queue of
 //! previews cannot reorder itself around a newer preview.
@@ -45,6 +46,9 @@ pub enum MediaJobClass {
     Thumbnail,
     /// Upload pipeline: photo/video previews, HEIC high-quality PNGs, face crops.
     Preview,
+    /// A video's storyboard: the frames the seek bar shows on hover. Behind
+    /// the previews (a viewer waits for those), ahead of the index.
+    Storyboard,
     /// RAG / photo index frame and audio extraction.
     Index,
 }
@@ -64,6 +68,7 @@ impl MediaJobClass {
             MediaJobClass::ConvertMedia => "convert_media",
             MediaJobClass::Thumbnail => "thumbnail",
             MediaJobClass::Preview => "preview",
+            MediaJobClass::Storyboard => "storyboard",
             MediaJobClass::Index => "index",
         }
     }
@@ -72,11 +77,12 @@ impl MediaJobClass {
         Self::ALL.into_iter().find(|class| class.as_str() == name)
     }
 
-    const ALL: [MediaJobClass; 5] = [
+    const ALL: [MediaJobClass; 6] = [
         MediaJobClass::ConvertImage,
         MediaJobClass::ConvertMedia,
         MediaJobClass::Thumbnail,
         MediaJobClass::Preview,
+        MediaJobClass::Storyboard,
         MediaJobClass::Index,
     ];
 }
@@ -836,6 +842,7 @@ mod tests {
         let mut handles = Vec::new();
         for class in [
             MediaJobClass::Index,
+            MediaJobClass::Storyboard,
             MediaJobClass::Preview,
             MediaJobClass::ConvertMedia,
             MediaJobClass::ConvertImage,
@@ -862,6 +869,7 @@ mod tests {
                 MediaJobClass::ConvertImage,
                 MediaJobClass::ConvertMedia,
                 MediaJobClass::Preview,
+                MediaJobClass::Storyboard,
                 MediaJobClass::Index,
             ]
         );
