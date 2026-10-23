@@ -897,10 +897,12 @@ ffmpeg のツールは、Web の変換と同じジョブ管理で保存済みメ
 | --- | --- | --- |
 | `source` | 条件付き | 1件のストレージ抽象化 path |
 | `sources` | 条件付き | 複数 path の配列 |
-| `target_format` | Yes | 変換先形式 |
+| `target_format` | 条件付き | 変換先形式 |
 | `quality` | No | `high`、`medium`、`low` |
+| `advanced` | 条件付き | 詳細モード。`container` (拡張子と同じ id)、`video`・`audio`・`subtitle` ごとの扱い (`{"mode": "keep" \| "copy" \| "drop" \| "encode", "encoder": "libx264"}`)、`crf`・`video_bitrate_kbps`・`width`・`height`・`fps`・`audio_bitrate_kbps`・`sample_rate`・`channels`・`all_tracks`・`exclude_streams`・`drop_metadata`・`start_seconds`・`end_seconds` |
 
-`source` または `sources` のどちらかが必要です。1 回で変換できるのは 20 件までです (security-review-2026-10-07.md SC-58)。
+`source` または `sources` のどちらかが必要です。`target_format` と `advanced` はどちらか一方です。
+`advanced` は、画面の変換ダイアログの「詳細」と同じ型 (`services::user_jobs::conversion_advanced::AdvancedConversion`) です。コンテナとエンコーダはサーバーの ffmpeg にあるものだけを名前で受け、カードを出す前に確かめます。ジョブを始める前には、生成した短い入力で ffmpeg に組み合わせを書かせ、書けなければ ffmpeg の理由を返します (ffmpeg-advanced-conversion-mode-2026-10-23.md)。1 回で変換できるのは 20 件までです (security-review-2026-10-07.md SC-58)。
 このツールは確認待ちの操作を作ります。呼び出しだけでは実行せず、`pending_operation` を返します。カードの概要には件数と変換先の形式を、「送る引数」には変換する全部の path を出します。前は 1 件目だけを出していて、承認すると残りも全部変換していました。
 
 対応形式:
