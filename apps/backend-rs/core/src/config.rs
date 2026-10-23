@@ -11,6 +11,7 @@ pub const DEFAULT_OPENAI_ENDPOINT_GROUP: &str = "cloud";
 pub const DEFAULT_LLM_TEMPERATURE: &str = "0.2";
 
 pub use crate::llm::LlmProvider;
+pub use crate::thinking::{ThinkingLevel, ThinkingSupport, ThinkingWire};
 
 /// One AI service endpoint: which model service it is, where it listens,
 /// and which physical resource (group) it occupies while working.
@@ -78,6 +79,20 @@ pub struct AiEndpoint {
     /// another node (`RowReach::OtherNode`), off otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_reads: Option<bool>,
+    /// LLM rows: how the model thinks (chat-features-2026-10-22.md T).
+    /// Absent (`auto`) = what its server says. A value this build does not
+    /// know costs the field, not the row (`parse_ai_endpoints`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingSupport>,
+    /// LLM rows: how deeply a thinking model thinks. Absent = the server's
+    /// default. The admin's, never the user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    /// LLM rows of a family with more than one way to say it
+    /// (`LlmProvider::thinking_wires`); one of another family is dropped.
+    /// Absent = what the server shows, else the family's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_wire: Option<ThinkingWire>,
 }
 
 /// Services whose rows are LLM model rows.
@@ -117,6 +132,9 @@ impl AiEndpoint {
             context_length: None,
             images: None,
             confirm_reads: None,
+            thinking: None,
+            thinking_level: None,
+            thinking_wire: None,
         }
     }
 
@@ -182,6 +200,11 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
                 endpoint.context_length = None;
                 endpoint.images = None;
                 endpoint.confirm_reads = None;
+                endpoint.thinking = None;
+                endpoint.thinking_level = None;
+            }
+            if !provider.is_some_and(|provider| endpoint.thinking_wire.is_some_and(|wire| provider.thinking_wires().contains(&wire))) {
+                endpoint.thinking_wire = None;
             }
             if endpoint.chat_default {
                 if seen_default || endpoint.model.is_none() {
@@ -212,6 +235,10 @@ pub fn parse_ai_endpoints(spec: &str) -> Vec<AiEndpoint> {
     let rows = rows
         .into_iter()
         .enumerate()
+        .map(|(index, mut row)| {
+            drop_unknown_choices(&mut row);
+            (index, row)
+        })
         .filter_map(|(index, row)| match serde_json::from_value::<AiEndpoint>(row) {
             Ok(endpoint) if row_is_usable(&endpoint) => Some(endpoint),
             Ok(_) => {
@@ -225,6 +252,26 @@ pub fn parse_ai_endpoints(spec: &str) -> Vec<AiEndpoint> {
         })
         .collect();
     normalize_ai_endpoints(rows)
+}
+
+/// A row's choices of how its model thinks that this build does not know
+/// (a typo, a value of a later version, `auto`) are taken out, so they cost
+/// the field and not the row.
+fn drop_unknown_choices(row: &mut serde_json::Value) {
+    fn known<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> bool {
+        serde_json::from_value::<T>(value.clone()).is_ok()
+    }
+    let Some(object) = row.as_object_mut() else {
+        return;
+    };
+    let mut drop_unless = |key: &str, is_known: fn(&serde_json::Value) -> bool| {
+        if object.get(key).is_some_and(|value| !is_known(value)) {
+            object.remove(key);
+        }
+    };
+    drop_unless("thinking", known::<ThinkingSupport>);
+    drop_unless("thinking_level", known::<ThinkingLevel>);
+    drop_unless("thinking_wire", known::<ThinkingWire>);
 }
 
 /// What is wrong with the rows of a table sent to be saved: each needs a
@@ -264,6 +311,12 @@ pub struct LlmModel {
     pub images: Option<bool>,
     /// See [`AiEndpoint::confirm_reads`], with the default applied.
     pub confirm_reads: bool,
+    /// See [`AiEndpoint::thinking`]; `None` = what the server says.
+    pub thinking: Option<ThinkingSupport>,
+    /// See [`AiEndpoint::thinking_level`].
+    pub thinking_level: Option<ThinkingLevel>,
+    /// See [`AiEndpoint::thinking_wire`]; `None` = what the server shows.
+    pub thinking_wire: Option<ThinkingWire>,
 }
 
 impl LlmModel {
@@ -303,6 +356,9 @@ impl LlmModel {
             confirm_reads: endpoint
                 .confirm_reads
                 .unwrap_or_else(|| row_reach(&endpoint.url) == RowReach::OtherNode),
+            thinking: endpoint.thinking,
+            thinking_level: endpoint.thinking_level,
+            thinking_wire: endpoint.thinking_wire.filter(|wire| provider.thinking_wires().contains(wire)),
         })
     }
 
@@ -319,6 +375,9 @@ impl LlmModel {
         endpoint.context_length = self.context_length;
         endpoint.images = self.images;
         endpoint.confirm_reads = Some(self.confirm_reads);
+        endpoint.thinking = self.thinking;
+        endpoint.thinking_level = self.thinking_level;
+        endpoint.thinking_wire = self.thinking_wire;
         endpoint
     }
 
@@ -731,6 +790,35 @@ mod ai_endpoint_tests {
         assert_eq!(models[0].temperature, Some(0.6));
         assert_eq!(models[0].context_length, Some(16384));
         assert_eq!(models[0].images, Some(false));
+    }
+
+    /// A row says how its model thinks (chat-features-2026-10-22.md T1):
+    /// the values come back through the parse and `to_endpoint`, a value
+    /// this build does not know is dropped (not the row), a way of saying it
+    /// that belongs to another family is dropped, and a row that is not an
+    /// LLM has none.
+    #[test]
+    fn a_row_keeps_how_its_model_thinks() {
+        let rows = parse_ai_endpoints(
+            r#"[{"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"q","thinking":"toggle","thinking_level":"high","thinking_wire":"chat_template_kwargs"},
+                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking":"always","thinking_level":"xhigh","thinking_wire":"reasoning_effort"},
+                {"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking":"auto","thinking_wire":"disabled"},
+                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"d","thinking":"none","thinking_wire":"between_tools"},
+                {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking":"toggle","thinking_level":"low","thinking_wire":"disabled"}]"#,
+        );
+        assert_eq!(rows.len(), 5, "an unknown value costs the field, not the row");
+        assert_eq!((rows[0].thinking, rows[0].thinking_level, rows[0].thinking_wire), (Some(ThinkingSupport::Toggle), Some(ThinkingLevel::High), Some(ThinkingWire::ChatTemplateKwargs)));
+        assert_eq!((rows[1].thinking, rows[1].thinking_level, rows[1].thinking_wire), (Some(ThinkingSupport::Always), None, None));
+        assert_eq!((rows[2].thinking, rows[2].thinking_wire), (None, None));
+        assert_eq!((rows[3].thinking, rows[3].thinking_wire), (Some(ThinkingSupport::Unsupported), Some(ThinkingWire::BetweenTools)));
+        assert_eq!((rows[4].thinking, rows[4].thinking_level, rows[4].thinking_wire), (None, None, None));
+        let models = llm_models(&rows);
+        assert_eq!(models[0].to_endpoint().thinking_wire, Some(ThinkingWire::ChatTemplateKwargs));
+        let back = models[0].to_endpoint();
+        assert_eq!((back.thinking, back.thinking_level), (Some(ThinkingSupport::Toggle), Some(ThinkingLevel::High)));
+        let saved = serde_json::to_value(&rows[3]).unwrap();
+        assert_eq!((saved["thinking"].as_str(), saved["thinking_wire"].as_str()), (Some("none"), Some("between_tools")));
+        assert!(serde_json::to_value(&rows[2]).unwrap().get("thinking").is_none(), "auto is not written back");
     }
 
     #[test]

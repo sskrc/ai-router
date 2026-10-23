@@ -22,6 +22,7 @@ use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
+use crate::thinking::ThinkingWire;
 use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::StatusCode;
@@ -79,6 +80,17 @@ impl LlmProvider {
     /// (openai-compatible-chat-provider-2026-09-19.md §5).
     pub fn takes_api_key(self) -> bool {
         self.api_key_env().is_some()
+    }
+
+    /// The ways a row of the family may say whether its model thinks
+    /// (`AiEndpoint::thinking_wire`), the default first; empty for a family
+    /// that has one way (Ollama's `think`).
+    pub fn thinking_wires(self) -> &'static [ThinkingWire] {
+        match self {
+            Self::Ollama => &[],
+            Self::OpenAi => &[ThinkingWire::ReasoningEffort, ThinkingWire::ChatTemplateKwargs],
+            Self::Anthropic => &[ThinkingWire::Disabled, ThinkingWire::BetweenTools],
+        }
     }
 
     /// The environment variable a row of the family takes its key from when
