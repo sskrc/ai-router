@@ -15,6 +15,7 @@
 //! changes is a row here, a row of the setup table in async-setup.sh, a field
 //! of the form and its words.
 
+use crate::ai_backends::AiAssignments;
 use crate::audit::AuditLevel;
 use crate::config::{AiEndpoint, BackendConfig, BackendType};
 use crate::external_services::ExternalServices;
@@ -261,6 +262,16 @@ impl SettingValue for Vec<AiEndpoint> {
                 endpoint
             })
             .collect()
+    }
+}
+
+impl SettingValue for AiAssignments {
+    fn from_env_text(text: &str) -> Result<Self, &'static str> {
+        serde_json::from_str(text).map_err(|_| "a JSON object of row ids by use (chat, caption, ...)")
+    }
+
+    fn normalized(self) -> Self {
+        AiAssignments::normalized(self)
     }
 }
 
@@ -580,6 +591,11 @@ settings! {
     /// An AI service is there to take work when the table has a row for it
     /// (AR-40): an empty table is a deployment with none.
     ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [Secret];
+    /// What each row of `ai_endpoints` is used for, by row id: the chat's
+    /// default, the captions, the subtitles' translation, the speech, the
+    /// separation, the image and the music generation. Unset uses take
+    /// their default row (`ai_backends::AiAssignments`).
+    ai_assignments: AiAssignments = AiAssignments::default(), env("AI_ASSIGNMENTS"), [];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
     external_services: ExternalServices = ExternalServices::default(), env("FS_EXTERNAL_SERVICES"), [Public];
@@ -633,6 +649,11 @@ impl Settings {
     /// measures it asks this.
     pub fn image_upscale_offered(&self) -> bool {
         self.image_upscale_enabled && crate::image_upscale::installed()
+    }
+
+    /// The LLM rows, with what the assignments use each for.
+    pub fn llm_models(&self) -> Vec<crate::config::LlmModel> {
+        crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments)
     }
 
     /// Whether the endpoint table has a row for `service`: whether that AI
@@ -1072,6 +1093,11 @@ mod tests {
             crate::thinking::ThinkingLevel::decl(&cfg),
             crate::thinking::ThinkingWire::decl(&cfg),
             AiEndpoint::decl(&cfg),
+            AiAssignments::decl(&cfg),
+            crate::ai_services::Family::decl(&cfg),
+            crate::ai_backends::RowField::decl(&cfg),
+            crate::ai_backends::Purpose::decl(&cfg),
+            crate::ai_backends::ServiceTraits::decl(&cfg),
             crate::external_services::ExternalServiceSwitches::decl(&cfg),
             ExternalServices::decl(&cfg),
             Settings::decl(&cfg),
@@ -1083,6 +1109,10 @@ mod tests {
         out.push_str(&format!(
             "/** The services an endpoint row may name (`deploy/ai-services.json`). */\nexport const AI_ENDPOINT_SERVICES = [{}] as const;\n\nexport type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];\n\n",
             crate::ai_services::names().iter().map(|service| format!("'{service}'")).collect::<Vec<_>>().join(", ")
+        ));
+        out.push_str(&format!(
+            "/** What a row of each service takes, and what the backend does with it (`common::ai_backends::traits`). */\nexport const AI_SERVICE_TRAITS: ServiceTraits[] = {};\n\n",
+            serde_json::to_string_pretty(&crate::ai_backends::all_traits()).unwrap()
         ));
         let keys = |kind: Kind| {
             SETTINGS.iter().filter(|setting| setting.is(kind)).map(|setting| format!("'{}'", setting.key)).collect::<Vec<_>>().join(" | ")

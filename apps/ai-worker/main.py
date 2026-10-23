@@ -470,7 +470,9 @@ def create_app(family: str) -> FastAPI:
         require_internal_token(x_internal_token)
         try:
             payload = await asyncio.to_thread(runtime_of().status, ensure_loaded, device)
-            return {"status": "ok", **payload}
+            # Every AI service says whether its model is in memory at the top
+            # level, as the Whisper service does (the settings screen's row state).
+            return {"status": "ok", **payload, "loaded": runtime_of().loaded()}
         except Exception as e:
             log_error(f"Status error: {e}")
             raise HTTPException(status_code=500, detail=str(e))

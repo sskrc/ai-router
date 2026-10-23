@@ -18,11 +18,12 @@
 //! backend reads the family only: an engine speaking the same protocol is
 //! another row, not another code path.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// The protocol a service speaks: what the backend sends it and reads back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Family {
     /// An LLM server: Ollama, an OpenAI-compatible one or Anthropic's

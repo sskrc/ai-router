@@ -943,26 +943,24 @@ log() {{ :; }}"#
         }
     }
 
-    /// AR-40: the endpoint table the setup writes when the operator wrote
-    /// none is the services it installed: with all of them, the backend's
-    /// default table; with one left out, no row for it.
+    /// AR-40: the setup writes no endpoint table of its own; it tells the
+    /// backend which services it installed (`AI_INSTALLED_SERVICES`), and
+    /// the backend's default table (`config::default_ai_endpoints`, the one
+    /// default table) has their rows only (chat-features-2026-10-22.md W1).
     #[test]
-    fn the_setup_makes_the_endpoint_table_from_what_it_installs() {
-        let table = |prelude: &str| {
-            let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\n{prelude}", list_prelude()), "installed_ai_endpoints_json");
-            assert!(ok, "{error}");
-            out
+    fn the_setup_tells_the_backend_what_it_installed() {
+        let installed = |extra: &str| {
+            let env = rendered_file(extra, "/etc/rag-system/backend.env");
+            let line = env.lines().find(|line| line.starts_with("AI_INSTALLED_SERVICES=")).expect("the line").to_string();
+            line.trim_start_matches("AI_INSTALLED_SERVICES=").trim_matches('"').to_string()
         };
-        let all = table("");
-        assert_eq!(crate::config::parse_ai_endpoints(&all), crate::config::default_ai_endpoints());
-        let some = table("INSTALL_AI_FACE=false\nINSTALL_OLLAMA=false");
-        let services: Vec<String> =
-            crate::config::parse_ai_endpoints(&some).into_iter().map(|row| row.service).collect();
-        assert_eq!(services, ["whisper", "yomitoku", "clip"]);
-        let none = table("INSTALL_AI_FACE=false INSTALL_OLLAMA=false INSTALL_AI_YOMITOKU=false INSTALL_AI_CLIP=false INSTALL_AI_WHISPER=false");
-        assert_eq!(none, "[]");
-        let script = super::setup_sources();
-        assert!(script.contains("  [[ -n \"${AI_ENDPOINTS:-}\" ]] || AI_ENDPOINTS=\"$(installed_ai_endpoints_json)\"\n"));
+        assert_eq!(installed(""), "ollama whisper yomitoku face clip");
+        assert_eq!(installed("INSTALL_AI_FACE = false\nINSTALL_OLLAMA = false"), "whisper yomitoku clip");
+        let env = rendered_file("", "/etc/rag-system/backend.env");
+        assert!(env.lines().any(|line| line == "AI_ENDPOINTS=\"\""), "no table of the setup's own:\n{env}");
+        let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\nINSTALL_AI_CLIP=false", list_prelude()), "installed_ai_services");
+        assert!(ok, "{error}");
+        assert_eq!(out, "ollama whisper yomitoku face");
     }
 
     /// The app's own units, one list the installer starts and a dev setup's
@@ -993,7 +991,7 @@ log() {{ :; }}"#
         "ai_service_port",
         "ai_service_units",
         "ai_gateway_services",
-        "installed_ai_endpoints_json",
+        "installed_ai_services",
     ];
 
     fn list_prelude() -> String {

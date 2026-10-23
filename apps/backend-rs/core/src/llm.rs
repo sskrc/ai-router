@@ -18,6 +18,7 @@
 //! OpenAI and Anthropic sides convert them when they send
 //! (`openai_compat::convert_messages`, `anthropic_compat::convert_messages`).
 
+use crate::ai_backends::RowField;
 use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
@@ -93,6 +94,73 @@ impl LlmProvider {
         }
     }
 
+    /// The fields a row of the family takes (`ai_backends::traits`): a key
+    /// for the families that may be a third party; the images switch where
+    /// the server cannot be asked (Ollama's `/api/show` answers it); no
+    /// temperature for Anthropic, whose current models refuse sampling
+    /// values with a 400.
+    pub fn row_fields(self) -> &'static [RowField] {
+        use RowField::*;
+        match self {
+            Self::Ollama => &[Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, MaxParallel, Benchmark],
+            Self::OpenAi => &[
+                ApiKey, Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingWire, MaxParallel, Benchmark,
+            ],
+            Self::Anthropic => {
+                &[ApiKey, Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingWire, MaxParallel, Benchmark]
+            }
+        }
+    }
+
+    /// Where a server of the family that the setup installs on this host
+    /// listens, its list's `port` given: Ollama's bind is the setup's
+    /// `OLLAMA_HOST` (an address of all interfaces is reached on the
+    /// loopback).
+    pub fn local_url(self, port: u16) -> String {
+        let bind = match self {
+            Self::Ollama => crate::env::env_optional_string("OLLAMA_HOST"),
+            Self::OpenAi | Self::Anthropic => None,
+        };
+        let host_port = bind
+            .map(|bind| bind.trim().trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string())
+            .filter(|bind| !bind.is_empty())
+            .map(|bind| match bind.strip_prefix("0.0.0.0:") {
+                Some(port) => format!("127.0.0.1:{port}"),
+                None => bind,
+            })
+            .unwrap_or_else(|| format!("127.0.0.1:{port}"));
+        format!("http://{host_port}")
+    }
+
+    /// What a new row's URL looks like (the settings screen's example): the
+    /// list's port on this host where the setup installs the family.
+    pub fn url_example(self, port: Option<u16>) -> String {
+        match self {
+            Self::Ollama => format!("http://127.0.0.1:{}", port.unwrap_or(11434)),
+            Self::OpenAi => "http://127.0.0.1:8080/v1".to_string(),
+            Self::Anthropic => "https://api.anthropic.com".to_string(),
+        }
+    }
+
+    /// A model name of the family, for the settings screen's example.
+    pub fn model_example(self) -> &'static str {
+        match self {
+            Self::Ollama => "gemma4:e4b",
+            Self::OpenAi => "gpt-5-mini / qwen3-vl-2b",
+            Self::Anthropic => "claude-sonnet-4-6",
+        }
+    }
+
+    /// Whether a model the server lacks is pulled (`ollama::ensure_model`).
+    pub fn pulls_models(self) -> bool {
+        matches!(self, Self::Ollama)
+    }
+
+    /// Whether the server lets go of a model when told ([`LlmClient::unload`]).
+    pub fn unloads(self) -> bool {
+        matches!(self, Self::Ollama)
+    }
+
     /// The environment variable a row of the family takes its key from when
     /// the row has none; `None` for a family that takes no key.
     pub fn api_key_env(self) -> Option<&'static str> {
@@ -144,9 +212,10 @@ pub struct ServerProbe {
 
 #[derive(Debug, Clone)]
 pub enum ServerState {
-    /// It answered: Ollama's version, or how many models an
-    /// OpenAI-compatible server lists.
-    Up { version: Option<String>, models_listed: Option<usize> },
+    /// It answered: Ollama's version and the models it holds in memory
+    /// (`/api/ps`; `None` for a server that does not say), or how many
+    /// models an OpenAI-compatible server lists.
+    Up { version: Option<String>, models_listed: Option<usize>, resident: Option<Vec<String>> },
     /// It answered with an error status (a wrong key is a 401, not "down").
     Refused { status: StatusCode, message: String },
     Down(String),
@@ -181,8 +250,8 @@ impl LlmServer {
         }
     }
 
-    /// Ollama's `/api/version`; an OpenAI-compatible or Anthropic server's
-    /// `GET /models` with the row's key.
+    /// Ollama's `/api/version` and `/api/ps`; an OpenAI-compatible or
+    /// Anthropic server's `GET /models` with the row's key.
     pub async fn probe(&self, timeout: Duration) -> ServerProbe {
         use crate::http::ProbeOutcome;
         match &self.wire {
@@ -197,8 +266,9 @@ impl LlmServer {
                             .filter(|version| !version.is_empty())
                             .map(str::to_string),
                         models_listed: None,
+                        resident: ollama.ps(timeout).await.ok(),
                     },
-                    ProbeOutcome::Unreadable(_) => ServerState::Up { version: None, models_listed: None },
+                    ProbeOutcome::Unreadable(_) => ServerState::Up { version: None, models_listed: None, resident: None },
                     ProbeOutcome::Refused(status, body) => {
                         ServerState::Refused { status, message: crate::ollama::error_text(&body) }
                     }
@@ -218,7 +288,7 @@ impl LlmServer {
                             .await
                             .ok()
                             .and_then(|payload| payload.get("data").and_then(Value::as_array).map(Vec::len));
-                        ServerState::Up { version: None, models_listed: listed }
+                        ServerState::Up { version: None, models_listed: listed, resident: None }
                     }
                     Ok(response) => {
                         let status = response.status();
@@ -1107,7 +1177,7 @@ mod tests {
 
     fn row(mut spec: Value) -> LlmModel {
         spec["group"] = json!("gpu1");
-        llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string())).remove(0)
+        llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string()), &Default::default()).remove(0)
     }
 
     async fn serve(app: axum::Router) -> String {
@@ -1311,25 +1381,27 @@ mod tests {
     }
 
     /// What the server says wins; a server that says nothing leaves it to the
-    /// row: its `images`, else whether it is checked for captions.
+    /// row: its `images`, else whether the captions are assigned to it.
     #[tokio::test]
     async fn whether_a_model_takes_images_is_the_server_then_the_row() {
         let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), json!({})).await;
         let catalog = ModelCatalog::new(NoPull);
         let told = |spec: Value| LlmClient::new(&row(spec), &http());
         // Ollama says text only, whatever the row claims.
-        let ollama = told(json!({"service": "ollama", "url": url, "model": "m", "images": true, "caption": true}));
+        let ollama = told(json!({"service": "ollama", "url": url, "model": "m", "images": true}));
         assert_eq!(ollama.image_capability(&catalog).await, Ok(false));
         // A server with no `/props` (nothing listens there): the row decides.
-        let hosted = |extra: Value| {
-            let mut spec = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x"});
+        let hosted = |extra: Value, caption: bool| {
+            let mut spec = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "group": "gpu1", "id": "r"});
             spec.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            told(spec)
+            let assignments = crate::ai_backends::AiAssignments { caption: Some(if caption { vec!["r".into()] } else { Vec::new() }), ..Default::default() };
+            let rows = llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string()), &assignments);
+            LlmClient::new(&rows[0], &http())
         };
-        assert_eq!(hosted(json!({"images": true})).image_capability(&catalog).await, Ok(true));
-        assert_eq!(hosted(json!({"images": false, "caption": true})).image_capability(&catalog).await, Ok(false));
-        assert_eq!(hosted(json!({"caption": true})).image_capability(&catalog).await, Ok(true));
-        assert_eq!(hosted(json!({})).image_capability(&catalog).await, Ok(false));
+        assert_eq!(hosted(json!({"images": true}), false).image_capability(&catalog).await, Ok(true));
+        assert_eq!(hosted(json!({"images": false}), true).image_capability(&catalog).await, Ok(false));
+        assert_eq!(hosted(json!({}), true).image_capability(&catalog).await, Ok(true));
+        assert_eq!(hosted(json!({}), false).image_capability(&catalog).await, Ok(false));
     }
 
     /// The pieces of a streamed Ollama reply reach the sink as they come.

@@ -1,0 +1,380 @@
+//! What each service of the endpoint table is to the settings screen, and
+//! what each row is used for (chat-features-2026-10-22.md W).
+//!
+//! The screen used to decide by the service's name which fields a row shows
+//! (a key for `openai`, a model for the three LLM families), and the backend
+//! decided the same things again in its own places (which fields a row keeps,
+//! which rows are measured). [`traits`] is the one table: the screen draws a
+//! row from it, [`crate::config::normalize_ai_endpoints`] keeps the fields it
+//! names, and the benchmark asks it what a row is measured by default. A
+//! field added to the rows is a [`RowField`] and a line in the family's list.
+//!
+//! What a row is for (the chat's default, the captions, and the services
+//! still to come) is not a flag on the row but [`AiAssignments`], one setting:
+//! a row is where a service runs, an assignment is what it is used for.
+
+use crate::ai_services::{self, Family};
+use crate::config::{row_reach, AiEndpoint, RowReach, DEFAULT_AI_ENDPOINT_GROUP};
+use crate::llm::LlmProvider;
+use serde::{Deserialize, Serialize};
+
+/// A field an endpoint row may carry besides its service, URL, group and id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RowField {
+    ApiKey,
+    Model,
+    Label,
+    Temperature,
+    ContextLength,
+    /// The images switch: only where the server cannot be asked.
+    Images,
+    ConfirmReads,
+    /// How the model thinks (T): `auto`, `toggle`, `always`, `none`.
+    Thinking,
+    ThinkingLevel,
+    /// Only for a family with more than one way ([`ServiceTraits::thinking_wires`]).
+    ThinkingWire,
+    /// How many calls the row takes at once (L).
+    MaxParallel,
+    /// Whether the dashboard measures the row (X).
+    Benchmark,
+}
+
+/// What a row can be used for. A row serves a use when its service's
+/// [`ServiceTraits::purposes`] lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    Chat,
+    Caption,
+    SubtitleTranslation,
+    Speech,
+    Separation,
+    ImageGeneration,
+    MusicGeneration,
+}
+
+impl Purpose {
+    pub const ALL: [Purpose; 7] = [
+        Purpose::Chat,
+        Purpose::Caption,
+        Purpose::SubtitleTranslation,
+        Purpose::Speech,
+        Purpose::Separation,
+        Purpose::ImageGeneration,
+        Purpose::MusicGeneration,
+    ];
+}
+
+/// One service as the settings screen draws its rows. The table is static
+/// (the setup page needs it too, before any server can be asked), so the web
+/// app gets it as a generated constant (`AI_SERVICE_TRAITS` in
+/// settings.generated.ts), not from a request.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+// Every `Option` here is left out when it is none.
+#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+pub struct ServiceTraits {
+    pub service: String,
+    pub family: Family,
+    /// The fields a row of it takes; the others are dropped when a row is
+    /// read.
+    pub fields: Vec<RowField>,
+    /// A row takes an API key (a server that may be a third party).
+    pub takes_key: bool,
+    /// The backend pulls a model the server does not have (Ollama).
+    pub can_pull: bool,
+    /// Switching its GPU group lets go of its model (`/api/ai/unload`, or
+    /// Ollama's `keep_alive: 0`).
+    pub can_unload: bool,
+    /// Measured unless the admin turns it off (a row on a hosted API is not,
+    /// whatever this says: it would be billed).
+    pub benchmark_by_default: bool,
+    /// What its rows can be assigned to.
+    pub purposes: Vec<Purpose>,
+    /// The group of a row whose admin left it blank.
+    pub default_group: String,
+    /// The ways a row may say whether its model thinks, the default first;
+    /// empty for a family with one way.
+    pub thinking_wires: Vec<crate::thinking::ThinkingWire>,
+    /// What a new row's URL looks like (empty for an engine hosted
+    /// elsewhere, which has no port of the list).
+    pub url_example: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_example: Option<String>,
+}
+
+impl ServiceTraits {
+    pub fn takes(&self, field: RowField) -> bool {
+        self.fields.contains(&field)
+    }
+
+    pub fn serves(&self, purpose: Purpose) -> bool {
+        self.purposes.contains(&purpose)
+    }
+}
+
+/// The table's line for `service`; `None` for a name the list does not have.
+pub fn traits(service: &str) -> Option<ServiceTraits> {
+    let spec = ai_services::get(service.trim())?;
+    let traits = match spec.family {
+        Family::Llm => {
+            let provider = LlmProvider::of(&spec.name)?;
+            ServiceTraits {
+                service: spec.name.clone(),
+                family: spec.family,
+                fields: provider.row_fields().to_vec(),
+                takes_key: provider.takes_api_key(),
+                can_pull: provider.pulls_models(),
+                can_unload: provider.unloads(),
+                benchmark_by_default: true,
+                purposes: vec![Purpose::Chat, Purpose::Caption, Purpose::SubtitleTranslation],
+                default_group: provider.default_group().to_string(),
+                thinking_wires: provider.thinking_wires().to_vec(),
+                url_example: provider.url_example(spec.port),
+                model_example: Some(spec.model.clone().unwrap_or_else(|| provider.model_example().to_string())),
+            }
+        }
+        // A service of the AI services' protocols (docs/ai-service-protocols.md):
+        // one model, loaded on use and let go of by `/api/ai/unload`. The
+        // generators are heavy and measured only when the admin says.
+        family => {
+            let (purposes, benchmark_by_default) = match family {
+                Family::Tts => (vec![Purpose::Speech], true),
+                Family::Separation => (vec![Purpose::Separation], true),
+                Family::ImageGen => (vec![Purpose::ImageGeneration], false),
+                Family::MusicGen => (vec![Purpose::MusicGeneration], false),
+                Family::AiWorker | Family::Whisper | Family::Llm => (Vec::new(), true),
+            };
+            ServiceTraits {
+                service: spec.name.clone(),
+                family,
+                fields: vec![RowField::Benchmark],
+                takes_key: false,
+                can_pull: false,
+                can_unload: true,
+                benchmark_by_default,
+                purposes,
+                default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
+                thinking_wires: Vec::new(),
+                url_example: spec.port.map(|port| format!("http://127.0.0.1:{port}")).unwrap_or_default(),
+                model_example: None,
+            }
+        }
+    };
+    Some(traits)
+}
+
+/// Every service's line, in the list's order.
+pub fn all_traits() -> Vec<ServiceTraits> {
+    ai_services::names().iter().filter_map(|name| traits(name)).collect()
+}
+
+/// Whether the dashboard measures `row` when its admin did not say: what its
+/// service says, and never a row on a hosted API, which bills each call and
+/// whose timings say more of the network than of the model.
+pub fn benchmark_by_default(row: &AiEndpoint) -> bool {
+    traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark) && traits.benchmark_by_default)
+        && row_reach(&row.url) != RowReach::HostedApi
+}
+
+/// Whether the dashboard measures `row`: the admin's switch, else
+/// [`benchmark_by_default`]. The one place that decides (X1).
+pub fn benchmarks(row: &AiEndpoint) -> bool {
+    traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark)) && row.benchmark.unwrap_or_else(|| benchmark_by_default(row))
+}
+
+/// What each use goes to: a row id per use (`caption` may have several).
+/// Unset is the default: the first row that serves the use, and for the
+/// subtitles' translation, the chat's row. The captions' default is the
+/// chat's row unless that row is on a hosted API: the index sends every
+/// image and video frame, and an API bills each (none is sent there unless
+/// the admin assigns it). An id that names no row of the table, or a row
+/// that cannot serve the use, is passed over.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS), ts(optional_fields))]
+#[serde(default, deny_unknown_fields)]
+pub struct AiAssignments {
+    /// The chat's model unless the user switches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// The rows the index captions with (the batch picks one whose group is
+    /// free). Empty: no captions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_translation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_generation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_generation: Option<String>,
+}
+
+/// Whether `row` can serve `purpose`: its service serves it, and an LLM row
+/// has a model.
+fn serves(row: &AiEndpoint, purpose: Purpose) -> bool {
+    traits(&row.service).is_some_and(|traits| traits.serves(purpose)) && (!row.is_llm() || row.model.is_some())
+}
+
+impl AiAssignments {
+    /// The ids the setting holds for `purpose` (one, or the captions' list).
+    fn assigned(&self, purpose: Purpose) -> Option<Vec<String>> {
+        let one = |id: &Option<String>| id.clone().map(|id| vec![id]);
+        match purpose {
+            Purpose::Chat => one(&self.chat),
+            Purpose::Caption => self.caption.clone(),
+            Purpose::SubtitleTranslation => one(&self.subtitle_translation),
+            Purpose::Speech => one(&self.speech),
+            Purpose::Separation => one(&self.separation),
+            Purpose::ImageGeneration => one(&self.image_generation),
+            Purpose::MusicGeneration => one(&self.music_generation),
+        }
+    }
+
+    /// The rows `purpose` goes to, by id, in the order to try. Empty when no
+    /// row serves it, or the captions were assigned none.
+    pub fn rows_for(&self, purpose: Purpose, rows: &[AiEndpoint]) -> Vec<String> {
+        let id_of = |row: &AiEndpoint| row.id.clone().unwrap_or_default();
+        let serving = |id: &str| rows.iter().any(|row| row.id.as_deref() == Some(id) && serves(row, purpose));
+        if let Some(ids) = self.assigned(purpose) {
+            if ids.is_empty() {
+                return Vec::new();
+            }
+            let valid: Vec<String> = ids.into_iter().filter(|id| serving(id)).collect();
+            if !valid.is_empty() {
+                return valid;
+            }
+        }
+        match purpose {
+            Purpose::Caption => self
+                .rows_for(Purpose::Chat, rows)
+                .into_iter()
+                .filter(|id| rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()) && row_reach(&row.url) != RowReach::HostedApi))
+                .collect(),
+            Purpose::SubtitleTranslation => self.rows_for(Purpose::Chat, rows),
+            _ => rows.iter().find(|row| serves(row, purpose)).map(id_of).into_iter().collect(),
+        }
+    }
+
+    /// The setting as the backend reads it: ids trimmed, blanks dropped.
+    pub fn normalized(self) -> Self {
+        let one = |id: Option<String>| id.map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
+        Self {
+            chat: one(self.chat),
+            caption: self.caption.map(|ids| ids.into_iter().filter_map(|id| one(Some(id))).collect()),
+            subtitle_translation: one(self.subtitle_translation),
+            speech: one(self.speech),
+            separation: one(self.separation),
+            image_generation: one(self.image_generation),
+            music_generation: one(self.music_generation),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse_ai_endpoints;
+
+    fn table(rows: serde_json::Value) -> Vec<AiEndpoint> {
+        parse_ai_endpoints(&rows.to_string())
+    }
+
+    /// Every service of the list has a line, and the families' differences
+    /// are its lines: a key and the images switch for the hosted families,
+    /// pulling and the images answer for Ollama, no temperature for
+    /// Anthropic, nothing of a model for the AI services.
+    #[test]
+    fn each_service_has_its_line() {
+        assert_eq!(all_traits().len(), ai_services::names().len());
+        let line = |service: &str| traits(service).unwrap();
+        assert!(line("ollama").can_pull && !line("ollama").takes_key && !line("ollama").takes(RowField::Images));
+        assert_eq!(line("ollama").model_example.as_deref(), ai_services::get("ollama").unwrap().model.as_deref());
+        assert_eq!(line("whisper").url_example, "http://127.0.0.1:8604");
+        assert!(line("openai").takes(RowField::ApiKey) && line("openai").takes(RowField::Images) && line("openai").takes(RowField::Temperature));
+        assert!(line("anthropic").takes_key && line("anthropic").takes(RowField::ApiKey) && !line("anthropic").takes(RowField::Temperature));
+        assert_eq!(line("anthropic").default_group, "cloud");
+        assert_eq!(line("whisper").fields, [RowField::Benchmark]);
+        assert!(line("yomitoku").can_unload && line("yomitoku").purposes.is_empty());
+        assert!(line("ollama").serves(Purpose::Chat) && !line("clip").serves(Purpose::Chat));
+        assert!(traits("nope").is_none());
+        assert!(line("image-gen").serves(Purpose::ImageGeneration) && !line("image-gen").benchmark_by_default);
+        assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
+        assert_eq!(line("anthropic").thinking_wires.len(), 2);
+    }
+
+    /// A row is measured by its switch; without one, unless it is on a
+    /// hosted API.
+    #[test]
+    fn a_row_is_measured_by_its_switch_and_a_hosted_api_is_off_by_default() {
+        let rows = table(serde_json::json!([
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "m"},
+            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "gpt"},
+            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "gpt2", "benchmark": true},
+            {"service": "anthropic", "url": "http://10.0.0.5:8000", "group": "remote1", "model": "c"},
+            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1", "benchmark": false},
+        ]));
+        let measured: Vec<bool> = rows.iter().map(benchmarks).collect();
+        assert_eq!(measured, [true, false, true, true, false]);
+        assert!(!benchmark_by_default(&rows[2]), "the default stays off; the switch turned it on");
+    }
+
+    /// Unset, the chat goes to the first LLM row and the captions and the
+    /// subtitles to the chat's; an assignment wins where it names a row that
+    /// serves the use; an empty caption list is no captions.
+    #[test]
+    fn a_use_goes_to_its_assignment_or_the_default() {
+        let rows = table(serde_json::json!([
+            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1"},
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "a", "id": "a"},
+            {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "model": "b", "id": "b"},
+            {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "id": "no-model"},
+        ]));
+        let none = AiAssignments::default();
+        assert_eq!(none.rows_for(Purpose::Chat, &rows), ["a"]);
+        assert_eq!(none.rows_for(Purpose::Caption, &rows), ["a"]);
+        assert_eq!(none.rows_for(Purpose::SubtitleTranslation, &rows), ["a"]);
+        assert!(none.rows_for(Purpose::Speech, &rows).is_empty());
+
+        let set = AiAssignments { chat: Some("b".into()), caption: Some(vec!["gone".into(), "a".into()]), ..Default::default() };
+        assert_eq!(set.rows_for(Purpose::Chat, &rows), ["b"]);
+        assert_eq!(set.rows_for(Purpose::Caption, &rows), ["a"]);
+        assert_eq!(set.rows_for(Purpose::SubtitleTranslation, &rows), ["b"], "the subtitles follow the chat");
+
+        let whisper = rows[0].id.clone().unwrap();
+        let wrong = AiAssignments { chat: Some(whisper), caption: Some(vec!["no-model".into()]), ..Default::default() };
+        assert_eq!(wrong.rows_for(Purpose::Chat, &rows), ["a"], "a row that cannot chat is passed over");
+        assert_eq!(wrong.rows_for(Purpose::Caption, &rows), ["a"]);
+
+        let off = AiAssignments { caption: Some(Vec::new()), ..Default::default() };
+        assert!(off.rows_for(Purpose::Caption, &rows).is_empty());
+
+        // A chat on a hosted API does not take the captions unless assigned them.
+        let hosted = table(serde_json::json!([
+            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "gpt", "id": "g"},
+        ]));
+        assert_eq!(none.rows_for(Purpose::Chat, &hosted), ["g"]);
+        assert!(none.rows_for(Purpose::Caption, &hosted).is_empty());
+        assert_eq!(none.rows_for(Purpose::SubtitleTranslation, &hosted), ["g"]);
+        let assigned = AiAssignments { caption: Some(vec!["g".into()]), ..Default::default() };
+        assert_eq!(assigned.rows_for(Purpose::Caption, &hosted), ["g"]);
+    }
+
+    /// The setting takes only the uses it knows, and reads blanks as unset.
+    #[test]
+    fn the_assignments_read_strictly_and_trim() {
+        assert!(serde_json::from_str::<AiAssignments>(r#"{"chatt": "a"}"#).is_err());
+        let read: AiAssignments = serde_json::from_str(r#"{"chat": " a ", "caption": ["", " b"], "speech": " "}"#).unwrap();
+        let read = read.normalized();
+        assert_eq!(read.chat.as_deref(), Some("a"));
+        assert_eq!(read.caption, Some(vec!["b".to_string()]));
+        assert_eq!(read.speech, None);
+    }
+}

@@ -5,6 +5,7 @@
 //! these modules as `fs::common::*`; an AI node builds this crate alone
 //! (architecture-review-workspace-2026-10-19.md).
 
+pub mod ai_backends;
 pub mod ai_service_client;
 pub mod ai_services;
 pub mod anthropic_compat;

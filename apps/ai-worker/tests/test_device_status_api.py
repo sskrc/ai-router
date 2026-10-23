@@ -35,6 +35,9 @@ class FakeFamilyRuntime:
     def unload(self) -> None:
         self.unloads += 1
 
+    def loaded(self) -> bool:
+        return len(self.status_calls) > 1
+
 
 OCR = {"ocr": {"provider": "yomitoku", "device": "cuda", "actual_device": "cuda"}}
 FACE = {"face": {"provider": "insightface", "device": "cuda", "execution_provider": "CUDAExecutionProvider"}}
@@ -87,7 +90,8 @@ class DeviceStatusApiTests(unittest.TestCase):
         for family, part in (("yomitoku", OCR), ("face", FACE), ("clip", CLIP)):
             client = TestClient(main.create_app(family))
             payload = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"}).json()
-            self.assertEqual(payload, {"status": "ok", **part}, family)
+            # Whether the model is in memory is said at the top level too.
+            self.assertEqual(payload, {"status": "ok", **part, "loaded": False}, family)
             client.get("/api/ai/status?ensure_loaded=true&device=cuda:1", headers={"X-Internal-Token": "test-token"})
             # A plain status poll does not load; the benchmark's warmup does,
             # with the OCR device the backend sent.
