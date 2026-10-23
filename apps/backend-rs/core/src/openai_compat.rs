@@ -806,7 +806,7 @@ pub fn error_indicates_missing_model(status: StatusCode, body: &str) -> bool {
         || text.contains("no such model")
         || text.contains("not exist")
         || text.contains("is not available");
-    (status == StatusCode::NOT_FOUND && mentions_model) || (mentions_model && missing)
+    mentions_model && (status == StatusCode::NOT_FOUND || missing)
 }
 
 // ------------------------------------------------------------------ probes

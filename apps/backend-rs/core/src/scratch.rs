@@ -127,6 +127,8 @@ pub fn clear_work_dir(kind: &str) {
 }
 
 /// Bytes free to an unprivileged writer on the filesystem holding `path`.
+// statvfs's fields are u64 on 64-bit Linux and narrower on other targets.
+#[allow(clippy::unnecessary_cast)]
 pub fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
