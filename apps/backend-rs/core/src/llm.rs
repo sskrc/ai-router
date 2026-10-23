@@ -22,12 +22,12 @@ use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
-use crate::thinking::{ThinkingFacts, ThinkingSupport, ThinkingWire};
+use crate::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingMode, ThinkingSupport, ThinkingWire};
 use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::time::{Duration, Instant};
 
@@ -281,11 +281,25 @@ pub struct ModelCatalog<P> {
     shows: ShowCache,
     props: std::sync::Mutex<HashMap<String, (Instant, Option<Value>)>>,
     puller: P,
+    /// The rows whose server refused the thinking field once: they are sent
+    /// none for the rest of this process (chat-features-2026-10-22.md T,
+    /// decision 10).
+    refused_thinking: std::sync::Mutex<HashSet<String>>,
 }
 
 impl<P: PullModel> ModelCatalog<P> {
     pub fn new(puller: P) -> Self {
-        Self { shows: ShowCache::default(), props: Default::default(), puller }
+        Self { shows: ShowCache::default(), props: Default::default(), puller, refused_thinking: Default::default() }
+    }
+
+    /// Whether the row's server refused the thinking field in this process.
+    pub fn refuses_thinking(&self, row_id: &str) -> bool {
+        self.refused_thinking.lock().is_ok_and(|refused| refused.contains(row_id))
+    }
+
+    /// Note that the row's server refused it; `true` the first time.
+    fn refuse_thinking(&self, row_id: &str) -> bool {
+        self.refused_thinking.lock().is_ok_and(|mut refused| refused.insert(row_id.to_string()))
     }
 
     pub fn puller(&self) -> &P {
@@ -381,7 +395,18 @@ pub struct AssistantReply {
     pub raw_chunk_count: usize,
     /// How full the window was for this step, when the server says.
     pub usage: Option<ContextUsage>,
+    /// What a family needs back, as it came, when the reply is sent again in
+    /// the same turn: an Anthropic reply's content blocks when it thought
+    /// (the thinking blocks and their signatures; chat-features-2026-10-22.md
+    /// T, decision 8). The agent loop puts it on the assistant message under
+    /// [`WIRE_BLOCKS`]; only the Anthropic side reads it, and it is never
+    /// stored.
+    pub wire_blocks: Option<Value>,
 }
+
+/// The key of an assistant message that carries its reply's
+/// [`AssistantReply::wire_blocks`].
+pub const WIRE_BLOCKS: &str = "wire_blocks";
 
 /// Where a streamed reply's pieces go as they arrive (the chat's
 /// `draft_token` and `thinking` events). `()` drops them.
@@ -415,11 +440,50 @@ pub struct Measurement {
 pub struct LlmClient {
     server: LlmServer,
     row: LlmModel,
+    /// What the caller asks of the model's thinking.
+    ask: ThinkingAsk,
+}
+
+/// One chat call as it is sent (twice when the thinking field is refused).
+struct ChatCall<'a> {
+    facts: &'a ModelFacts,
+    messages: &'a [Value],
+    tools: Option<&'a [Value]>,
+    stream: bool,
+    thinking: ThinkingMode,
+    wire: Option<ThinkingWire>,
 }
 
 impl LlmClient {
     pub fn new(row: &LlmModel, http: &LlmHttp) -> Self {
-        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone() }
+        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone(), ask: ThinkingAsk::default() }
+    }
+
+    /// The same row, asking `ask` of the model's thinking: the user's switch
+    /// (`ThinkingAsk::from_switch`), or `Least` for a call that needs no
+    /// thought.
+    pub fn with_thinking(mut self, ask: ThinkingAsk) -> Self {
+        self.ask = ask;
+        self
+    }
+
+    /// What the caller asks of the model's thinking.
+    pub fn thinking_ask(&self) -> ThinkingAsk {
+        self.ask
+    }
+
+    /// What a call with `ask` sends of thinking, and the row's way of
+    /// saying it (chat-features-2026-10-22.md T, decision 6): the row's own
+    /// setting, else what its server says, and nothing for a model not known
+    /// to think or a server that refused the field in this process.
+    fn thinking<P: PullModel>(&self, catalog: &ModelCatalog<P>, facts: &ModelFacts, ask: ThinkingAsk) -> (ThinkingMode, Option<ThinkingWire>) {
+        let mode = if catalog.refuses_thinking(&self.row.id) {
+            ThinkingMode::Unsent
+        } else {
+            crate::thinking::resolve(self.row.thinking, facts.thinking.support, self.row.thinking_level, ask)
+        };
+        let wire = self.row.thinking_wire.or(facts.thinking.wire).or_else(|| self.row.provider.thinking_wires().first().copied());
+        (mode, wire)
     }
 
     pub fn row(&self) -> &LlmModel {
@@ -554,20 +618,57 @@ impl LlmClient {
         sink: &mut impl ReplySink,
         stop: impl Future<Output = ()>,
     ) -> Result<AssistantReply, String> {
-        let model = self.model()?;
         let facts = self.facts(catalog).await?;
+        let (thinking, wire) = self.thinking(catalog, &facts, self.ask);
+        let mut call = ChatCall { facts: &facts, messages: &messages, tools: tools.as_deref(), stream, thinking, wire };
+        tokio::pin!(stop);
+        match self.send_chat(catalog, &call, sink, &mut stop).await {
+            // A server that does not take the field: once more without it, and
+            // none for this row from now on (chat-features-2026-10-22.md T, decision 10).
+            Err(error) if thinking != ThinkingMode::Unsent && refusal_names_thinking(&error) => {
+                if catalog.refuse_thinking(&self.row.id) {
+                    tracing::warn!(model = self.row.model, %error, "the model's server refused the thinking field; it is not sent to this row again");
+                }
+                call.thinking = ThinkingMode::Unsent;
+                self.send_chat(catalog, &call, sink, &mut stop).await
+            }
+            other => other,
+        }
+    }
+
+    async fn send_chat<P: PullModel>(
+        &self,
+        catalog: &ModelCatalog<P>,
+        call: &ChatCall<'_>,
+        sink: &mut impl ReplySink,
+        stop: impl Future<Output = ()>,
+    ) -> Result<AssistantReply, String> {
+        let model = self.model()?;
+        let ChatCall { facts, messages, tools, stream, thinking, wire } = *call;
         match &self.server.wire {
             Wire::Ollama(ollama) => {
-                let num_ctx = self.ollama_num_ctx(&facts);
+                let num_ctx = self.ollama_num_ctx(facts);
+                // What only the Anthropic side reads stays here.
+                let messages: Vec<Value> = messages
+                    .iter()
+                    .map(|message| {
+                        let mut message = message.clone();
+                        if let Some(object) = message.as_object_mut() {
+                            object.remove(WIRE_BLOCKS);
+                        }
+                        message
+                    })
+                    .collect();
                 let mut body = json!({
                     "model": model,
                     "messages": messages,
                     "stream": stream,
-                    "options": self.ollama_options(&facts),
+                    "options": self.ollama_options(facts),
                 });
                 if let Some(tools) = tools {
-                    body["tools"] = Value::Array(tools);
+                    body["tools"] = Value::Array(tools.to_vec());
                 }
+                crate::ollama::apply_thinking(&mut body, thinking);
                 let mut retried_missing_model = false;
                 let response = loop {
                     match ollama.chat_stream(&body, crate::http::INFERENCE_REQUEST_TIMEOUT).await {
@@ -584,14 +685,15 @@ impl LlmClient {
                 read_ollama_reply(response, stream, num_ctx, sink, stop).await
             }
             Wire::OpenAi { http, endpoint } => {
-                let body = oai::build_chat_body(&oai::ChatBody {
+                let mut body = oai::build_chat_body(&oai::ChatBody {
                     model,
-                    messages: &messages,
-                    tools: tools.as_deref(),
+                    messages,
+                    tools,
                     temperature: self.row.temperature,
                     max_tokens: None,
                     stream,
                 });
+                oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
                     stream_openai_reply(http, endpoint, model, &body, sink, stop).await?
                 } else {
@@ -600,14 +702,8 @@ impl LlmClient {
                 Ok(assistant_reply_from(reply, facts.context_length))
             }
             Wire::Anthropic { http, endpoint } => {
-                let body = ant::build_chat_body(&ant::ChatBody {
-                    model,
-                    messages: &messages,
-                    tools: tools.as_deref(),
-                    temperature: self.row.temperature,
-                    max_tokens: None,
-                    stream,
-                });
+                let mut body = ant::build_chat_body(&ant::ChatBody { model, messages, tools, max_tokens: None, stream });
+                ant::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
                     stream_anthropic_reply(http, endpoint, model, &body, sink, stop).await?
                 } else {
@@ -658,7 +754,7 @@ impl LlmClient {
                 oai::caption_image(http, endpoint, model, self.row.temperature, prompt, mime, &image_b64, timeout).await
             }
             Wire::Anthropic { http, endpoint } => {
-                ant::caption_image(http, endpoint, model, self.row.temperature, prompt, &image_b64, timeout).await
+                ant::caption_image(http, endpoint, model, prompt, &image_b64, timeout).await
             }
         }
     }
@@ -702,21 +798,23 @@ impl LlmClient {
 
     /// One short generation of `prompt`, timed: Ollama's `eval_count` over
     /// its `eval_duration`, llama-server's `timings.predicted_per_second`.
-    /// Thinking is off where the server lets it be (Ollama's `think`).
+    /// Thinking is off where the model can stop, the least where it cannot
+    /// (`ThinkingAsk::Least`).
     pub async fn measure<P: PullModel>(&self, catalog: &ModelCatalog<P>, prompt: &str, timeout: Duration) -> Result<Measurement, String> {
         let model = self.model()?;
         let facts = self.facts(catalog).await?;
+        let (thinking, wire) = self.thinking(catalog, &facts, ThinkingAsk::Least);
         let messages = vec![json!({ "role": "user", "content": prompt })];
         let started = Instant::now();
         match &self.server.wire {
             Wire::Ollama(ollama) => {
-                let body = json!({
+                let mut body = json!({
                     "model": model,
                     "messages": messages,
                     "stream": false,
-                    "think": false,
                     "options": self.ollama_options(&facts),
                 });
+                crate::ollama::apply_thinking(&mut body, thinking);
                 let payload = ollama.chat(&body, timeout).await.map_err(|error| error.to_string())?;
                 let duration_ms = started.elapsed().as_millis() as u64;
                 let tokens = payload.get("eval_count").and_then(Value::as_u64);
@@ -725,7 +823,7 @@ impl LlmClient {
                 Ok(Measurement { duration_ms, tokens, tokens_per_second })
             }
             Wire::OpenAi { http, endpoint } => {
-                let body = oai::build_chat_body(&oai::ChatBody {
+                let mut body = oai::build_chat_body(&oai::ChatBody {
                     model,
                     messages: &messages,
                     tools: None,
@@ -733,6 +831,7 @@ impl LlmClient {
                     max_tokens: None,
                     stream: false,
                 });
+                oai::apply_thinking(&mut body, thinking, wire);
                 let reply = oai::chat_completion(http, endpoint, &body, timeout).await?;
                 let duration_ms = started.elapsed().as_millis() as u64;
                 let tokens_per_second = reply
@@ -744,14 +843,8 @@ impl LlmClient {
                 Ok(Measurement { duration_ms, tokens: reply.completion_tokens(), tokens_per_second })
             }
             Wire::Anthropic { http, endpoint } => {
-                let body = ant::build_chat_body(&ant::ChatBody {
-                    model,
-                    messages: &messages,
-                    tools: None,
-                    temperature: self.row.temperature,
-                    max_tokens: None,
-                    stream: false,
-                });
+                let mut body = ant::build_chat_body(&ant::ChatBody { model, messages: &messages, tools: None, max_tokens: None, stream: false });
+                ant::apply_thinking(&mut body, thinking, wire);
                 let reply = ant::chat_message(http, endpoint, &body, timeout).await?;
                 // A hosted API reports no generation speed of its own.
                 Ok(Measurement { duration_ms: started.elapsed().as_millis() as u64, tokens: reply.completion_tokens(), tokens_per_second: None })
@@ -823,6 +916,7 @@ async fn read_ollama_reply(
             tool_calls: tool_calls_of(message),
             raw_chunk_count: 1,
             usage: ollama_usage(&payload, num_ctx),
+            wire_blocks: None,
         });
     }
     let mut body = response.bytes_stream();
@@ -989,6 +1083,7 @@ fn assistant_reply_from(reply: oai::ChatReply, context_length: Option<u64>) -> A
         tool_calls: reply.tool_calls,
         raw_chunk_count: reply.raw_chunk_count,
         usage,
+        wire_blocks: reply.wire_blocks,
     }
 }
 
@@ -1139,7 +1234,7 @@ mod tests {
         assert_eq!(key, "sk-1");
         assert_eq!(body["system"], "be brief");
         assert_eq!(body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]));
-        assert_eq!(body["temperature"], json!(0.5));
+        assert!(body.get("temperature").is_none(), "an anthropic row sends no temperature: {body}");
         assert!(body["max_tokens"].as_u64().is_some_and(|tokens| tokens > 0));
         assert_eq!(
             client.facts(&catalog).await,
@@ -1379,6 +1474,158 @@ mod tests {
         assert_eq!(LlmProvider::of("whisper"), None);
         assert!(LlmServer::for_endpoint(&AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1"), &http()).is_none());
         assert!(LlmServer::for_endpoint(&AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1"), &http()).is_some());
+    }
+
+    /// A stand-in OpenAI-compatible or Anthropic server that keeps each body
+    /// it was sent and answers `answer`; `props` is its `/props` (none: no route).
+    async fn hosted_keeping_bodies(path: &'static str, props: Option<Value>, answer: Value) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::routing::{get, post};
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        let mut app = axum::Router::new().route(
+            path,
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let (kept, answer) = (kept.clone(), answer.clone());
+                async move {
+                    kept.lock().unwrap().push(body);
+                    axum::Json(answer)
+                }
+            }),
+        );
+        if let Some(props) = props {
+            app = app.route("/props", get(move || { let props = props.clone(); async move { axum::Json(props) } }));
+        }
+        (serve(app).await, bodies)
+    }
+
+    /// What each family is sent of thinking (chat-features-2026-10-22.md T,
+    /// decisions 1, 6, 7, 11): nothing to a model not known to think, off
+    /// and on with the row's depth to one that can stop, the depth alone to
+    /// one that cannot, and the least for a chore.
+    #[tokio::test]
+    async fn each_family_is_told_whether_to_think() {
+        let catalog = ModelCatalog::new(NoPull);
+        let sent = |bodies: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| bodies.lock().unwrap().pop().unwrap();
+        let answer = json!({"message": {"content": "ok"}, "done": true});
+
+        // Ollama: the model says it thinks.
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "thinking"]}), answer.clone()).await;
+        let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking_level": "high"})), &http());
+        client.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["think"], json!("high"));
+        client.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["think"], json!(false));
+        client.measure(&catalog, "Hi", Duration::from_secs(5)).await.unwrap();
+        assert_eq!(sent(&bodies)["think"], json!(false), "the benchmark does not think");
+        let always = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking": "always"})), &http());
+        always.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["think"], json!(true), "a model that cannot stop is not told to");
+        always.with_thinking(ThinkingAsk::Least).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["think"], json!("low"));
+        // ...and a model that does not think is sent nothing.
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), answer).await;
+        let plain = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking_level": "high"})), &http());
+        plain.with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert!(sent(&bodies).get("think").is_none());
+
+        // llama-server: told through its template, which has no depth.
+        let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
+        let props = json!({"chat_template": "{{ enable_thinking }}", "default_generation_settings": {}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", Some(props), completion.clone()).await;
+        let llama = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "q", "thinking_level": "low"})), &http());
+        llama.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        let body = sent(&bodies);
+        assert_eq!(body["chat_template_kwargs"], json!({"enable_thinking": false}));
+        assert!(body.get("reasoning_effort").is_none());
+        llama.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["chat_template_kwargs"], json!({"enable_thinking": true}));
+
+        // A hosted API says nothing: nothing unless the admin says it thinks.
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
+        let unknown = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking_level": "low"})), &http());
+        unknown.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        let body = sent(&bodies);
+        assert!(body.get("reasoning_effort").is_none() && body.get("chat_template_kwargs").is_none(), "{body}");
+        let told = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium"})), &http());
+        told.clone().chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("medium"));
+        told.with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("none"));
+
+        // Anthropic: adaptive with its summary shown, the depth as the effort, no temperature.
+        let message = json!({"type": "message", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking_level": "high", "temperature": "0.5"})), &http());
+        claude.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap();
+        let body = sent(&bodies);
+        assert_eq!(body["thinking"], json!({"type": "adaptive", "display": "summarized"}));
+        assert_eq!(body["output_config"], json!({"effort": "high"}));
+        assert!(body.get("temperature").is_none());
+        let stops = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "s", "thinking": "toggle", "thinking_wire": "between_tools"})), &http());
+        stops.with_thinking(ThinkingAsk::Off).chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(sent(&bodies)["thinking"], json!({"type": "between_tools"}));
+    }
+
+    /// A server that refuses the field gets the call again without it, and
+    /// the row is sent none from then on (decision 10); a refusal about
+    /// something else is the call's error.
+    #[tokio::test]
+    async fn a_refused_thinking_field_is_dropped_for_the_row() {
+        use axum::routing::post;
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    let refused = body.get("reasoning_effort").is_some();
+                    kept.lock().unwrap().push(body);
+                    if refused {
+                        (axum::http::StatusCode::BAD_REQUEST, r#"{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}"#.to_string())
+                    } else {
+                        (axum::http::StatusCode::OK, json!({"choices": [{"message": {"content": "ok"}}]}).to_string())
+                    }
+                }
+            }),
+        );
+        let url = format!("{}/v1", serve(app).await);
+        let catalog = ModelCatalog::new(NoPull);
+        let client = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "g", "thinking": "always", "thinking_level": "low", "id": "refusing"})), &http());
+        let reply = client.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "ok");
+        let sent: Vec<bool> = bodies.lock().unwrap().drain(..).map(|body| body.get("reasoning_effort").is_some()).collect();
+        assert_eq!(sent, [true, false]);
+        assert!(catalog.refuses_thinking("refusing"));
+        client.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        let sent: Vec<bool> = bodies.lock().unwrap().drain(..).map(|body| body.get("reasoning_effort").is_some()).collect();
+        assert_eq!(sent, [false], "the row is not sent the field again");
+    }
+
+    /// An Anthropic reply that thought carries its blocks; an Ollama is not
+    /// sent them.
+    #[tokio::test]
+    async fn the_blocks_of_a_reply_go_back_to_anthropic_only() {
+        let message = json!({
+            "type": "message", "stop_reason": "tool_use",
+            "content": [
+                {"type": "thinking", "thinking": "hm", "signature": "sig"},
+                {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
+            ],
+        });
+        let (url, _) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c"})), &http());
+        let catalog = ModelCatalog::new(NoPull);
+        let reply = claude.chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap();
+        let blocks = reply.wire_blocks.clone().unwrap();
+        assert_eq!(blocks[0]["signature"], "sig");
+
+        let (url, bodies) = ollama_keeping_bodies(json!({}), json!({"message": {"content": "ok"}, "done": true})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        let messages = vec![json!({"role": "assistant", "content": "", WIRE_BLOCKS: blocks})];
+        ollama.chat(&catalog, messages, None, false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert!(body["messages"][0].get(WIRE_BLOCKS).is_none(), "{body}");
     }
 
     /// The families are told apart here only: a caller that matches on one

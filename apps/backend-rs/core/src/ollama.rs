@@ -317,6 +317,19 @@ pub fn supports_images(show: &Value) -> bool {
     })
 }
 
+/// Say in `body` whether the model thinks (chat-features-2026-10-22.md T,
+/// decision 7): Ollama's top-level `think`, `false` for off, the depth as
+/// its name or `true` without one.
+pub fn apply_thinking(body: &mut Value, mode: crate::thinking::ThinkingMode) {
+    use crate::thinking::ThinkingMode;
+    match mode {
+        ThinkingMode::Unsent => {}
+        ThinkingMode::Off => body["think"] = json!(false),
+        ThinkingMode::On(None) => body["think"] = json!(true),
+        ThinkingMode::On(Some(level)) => body["think"] = json!(level.as_str()),
+    }
+}
+
 /// Whether an `/api/show` answer is of a model that thinks: the `thinking`
 /// capability (chat-thinking-control-2026-10-16.md 3).
 pub fn supports_thinking(show: &Value) -> bool {

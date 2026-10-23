@@ -12,6 +12,8 @@
 //! `common::llm` reads both the same way.
 
 use crate::openai_compat::{arguments_from_str, guess_image_mime, ChatReply, Endpoint, StreamEvent, ToolCall};
+use crate::llm::WIRE_BLOCKS;
+use crate::thinking::{ThinkingMode, ThinkingWire};
 use reqwest::StatusCode;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -46,13 +48,39 @@ pub fn request(client: &reqwest::Client, method: reqwest::Method, endpoint: &End
 
 /// Request body for `POST /v1/messages`. `messages` are in the Ollama shape
 /// the callers build; they are converted here.
+///
+/// No `temperature`: most of today's models refuse the sampling fields with
+/// a 400 (chat-features-2026-10-22.md T, decision 9).
 pub struct ChatBody<'a> {
     pub model: &'a str,
     pub messages: &'a [Value],
     pub tools: Option<&'a [Value]>,
-    pub temperature: Option<f64>,
     pub max_tokens: Option<u64>,
     pub stream: bool,
+}
+
+/// Say in `body` whether the model thinks (chat-features-2026-10-22.md T,
+/// decision 7). On is adaptive thinking with its summary shown (without
+/// `display`, today's models send the thoughts empty), the depth as
+/// `output_config.effort`; off is the row's way of stopping it
+/// (`disabled`, or `between_tools` for a model that stops so).
+pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    match mode {
+        ThinkingMode::Unsent => {}
+        ThinkingMode::On(level) => {
+            body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+            if let Some(level) = level {
+                body["output_config"] = json!({ "effort": level.as_str() });
+            }
+        }
+        ThinkingMode::Off => {
+            let kind = match wire {
+                Some(ThinkingWire::BetweenTools) => "between_tools",
+                _ => "disabled",
+            };
+            body["thinking"] = json!({ "type": kind });
+        }
+    }
 }
 
 pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
@@ -66,10 +94,6 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
     }
     if let Some(tools) = body.tools.filter(|tools| !tools.is_empty()) {
         map.insert("tools".to_string(), Value::Array(convert_tools(tools)));
-    }
-    if let Some(temperature) = body.temperature {
-        // The API takes 0.0..=1.0; the row's field is shared with families that take up to 2.
-        map.insert("temperature".to_string(), json!(temperature.clamp(0.0, 1.0)));
     }
     if body.stream {
         map.insert("stream".to_string(), Value::Bool(true));
@@ -174,6 +198,18 @@ pub fn convert_messages(messages: &[Value]) -> (Option<String>, Vec<Value>) {
                 }
             }
             "assistant" => {
+                // A reply of this turn that thought goes back as it came,
+                // its thinking blocks and their signatures unchanged
+                // (`AssistantReply::wire_blocks`): the API wants them back
+                // across a tool call, and a changed one is refused.
+                if let Some(kept) = object.get(WIRE_BLOCKS).and_then(Value::as_array).filter(|kept| !kept.is_empty()) {
+                    open_calls.clear();
+                    for block in kept.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")) {
+                        open_calls.push_back(tool_id(block.get("id").and_then(Value::as_str).unwrap_or("")));
+                    }
+                    push_blocks(&mut out, "assistant", kept.clone());
+                    continue;
+                }
                 let mut blocks = Vec::new();
                 if !text.trim().is_empty() {
                     blocks.push(text_block(&text));
@@ -287,6 +323,12 @@ fn error_value_message(error: &Value) -> String {
     }
 }
 
+/// A block of the model's thoughts, which goes back as it came
+/// (`thinking` with its `signature`, or `redacted_thinking`).
+fn is_thinking_block(block: &Value) -> bool {
+    matches!(block.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking"))
+}
+
 /// A non-stream `POST /v1/messages` payload.
 pub fn parse_non_stream(payload: &Value) -> Result<ChatReply, String> {
     if let Some(error) = error_of(payload) {
@@ -317,6 +359,9 @@ pub fn parse_non_stream(payload: &Value) -> Result<ChatReply, String> {
     if !reply.content.is_empty() {
         reply.content_chunks.push(reply.content.clone());
     }
+    if blocks.iter().any(is_thinking_block) {
+        reply.wire_blocks = Some(Value::Array(blocks.clone()));
+    }
     reply.finish_reason = payload.get("stop_reason").and_then(Value::as_str).map(str::to_string);
     reply.usage = payload.get("usage").and_then(normalised_usage);
     Ok(reply)
@@ -342,6 +387,9 @@ pub struct StreamAccumulator {
     limit_error: Option<String>,
     reply: ChatReply,
     tools: BTreeMap<u64, PartialToolUse>,
+    /// The `thinking`, `redacted_thinking` and `text` blocks as they came,
+    /// by index, for the reply's `wire_blocks`.
+    kept: BTreeMap<u64, Value>,
     input_tokens: Option<Value>,
     output_tokens: Option<u64>,
     done: bool,
@@ -355,6 +403,7 @@ impl Default for StreamAccumulator {
             limit_error: None,
             reply: ChatReply::default(),
             tools: BTreeMap::new(),
+            kept: BTreeMap::new(),
             input_tokens: None,
             output_tokens: None,
             done: false,
@@ -410,8 +459,20 @@ impl StreamAccumulator {
             }
             Some("content_block_start") => {
                 let block = event.get("content_block").unwrap_or(&Value::Null);
+                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                match block.get("type").and_then(Value::as_str) {
+                    Some("thinking") => {
+                        self.kept.insert(index, json!({ "type": "thinking", "thinking": "", "signature": "" }));
+                    }
+                    Some("redacted_thinking") => {
+                        self.kept.insert(index, block.clone());
+                    }
+                    Some("text") => {
+                        self.kept.insert(index, json!({ "type": "text", "text": "" }));
+                    }
+                    _ => {}
+                }
                 if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                    let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
                     self.tools.insert(
                         index,
                         PartialToolUse {
@@ -427,6 +488,7 @@ impl StreamAccumulator {
                 match delta.get("type").and_then(Value::as_str) {
                     Some("text_delta") => {
                         if let Some(text) = delta.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            self.keep(&event, "text", text);
                             self.reply.content.push_str(text);
                             self.reply.content_chunks.push(text.to_string());
                             events.push(StreamEvent::Content(text.to_string()));
@@ -434,8 +496,14 @@ impl StreamAccumulator {
                     }
                     Some("thinking_delta") => {
                         if let Some(text) = delta.get("thinking").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            self.keep(&event, "thinking", text);
                             self.reply.reasoning.push_str(text);
                             events.push(StreamEvent::Reasoning(text.to_string()));
+                        }
+                    }
+                    Some("signature_delta") => {
+                        if let Some(signature) = delta.get("signature").and_then(Value::as_str) {
+                            self.keep(&event, "signature", signature);
                         }
                     }
                     Some("input_json_delta") => {
@@ -469,6 +537,14 @@ impl StreamAccumulator {
         }
     }
 
+    /// Add `piece` to the field `key` of the kept block the event is about.
+    fn keep(&mut self, event: &Value, key: &str, piece: &str) {
+        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(Value::String(text)) = self.kept.get_mut(&index).and_then(|block| block.get_mut(key)) {
+            text.push_str(piece);
+        }
+    }
+
     /// Fold the buffered tail and the tool inputs into the reply.
     pub fn finish(mut self) -> ChatReply {
         if let Some(error) = self.limit_error.take() {
@@ -480,15 +556,23 @@ impl StreamAccumulator {
             let mut events = Vec::new();
             self.push_line(&tail, &mut events);
         }
-        for (_, tool) in std::mem::take(&mut self.tools) {
+        let thought = self.kept.values().any(is_thinking_block);
+        for (index, tool) in std::mem::take(&mut self.tools) {
             if tool.name.trim().is_empty() {
                 continue;
             }
-            self.reply.tool_calls.push(ToolCall {
+            let call = ToolCall {
                 id: if tool.id.is_empty() { tool_id("") } else { tool.id },
                 name: tool.name,
                 arguments: arguments_from_str(&tool.input),
-            });
+            };
+            if thought {
+                self.kept.insert(index, json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments }));
+            }
+            self.reply.tool_calls.push(call);
+        }
+        if thought {
+            self.reply.wire_blocks = Some(Value::Array(std::mem::take(&mut self.kept).into_values().collect()));
         }
         if let Some(mut usage) = self.input_tokens.take() {
             // `message_start` knows what was read; `message_delta` what was written.
@@ -579,13 +663,12 @@ pub async fn caption_image(
     client: &reqwest::Client,
     endpoint: &Endpoint,
     model: &str,
-    temperature: Option<f64>,
     prompt: &str,
     image_base64: &str,
     timeout: Duration,
 ) -> Result<String, String> {
     let messages = vec![json!({ "role": "user", "content": prompt, "images": [image_base64] })];
-    let body = build_chat_body(&ChatBody { model, messages: &messages, tools: None, temperature, max_tokens: None, stream: false });
+    let body = build_chat_body(&ChatBody { model, messages: &messages, tools: None, max_tokens: None, stream: false });
     let reply = chat_message(client, endpoint, &body, timeout).await?;
     let text = reply.content.trim();
     if !text.is_empty() {
@@ -676,15 +759,14 @@ mod tests {
     }
 
     #[test]
-    fn the_body_has_max_tokens_system_and_a_clamped_temperature() {
+    fn the_body_has_max_tokens_and_system_and_no_temperature() {
         let messages = vec![json!({"role": "system", "content": "s"}), json!({"role": "user", "content": "u"})];
-        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, temperature: Some(1.7), max_tokens: None, stream: true });
+        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, max_tokens: None, stream: true });
         assert_eq!(body["max_tokens"], DEFAULT_MAX_TOKENS);
         assert_eq!(body["system"], "s");
-        assert_eq!(body["temperature"], 1.0);
         assert_eq!(body["stream"], true);
-        assert!(body.get("tools").is_none());
-        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, temperature: None, max_tokens: Some(64), stream: false });
+        assert!(body.get("tools").is_none() && body.get("temperature").is_none());
+        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, max_tokens: Some(64), stream: false });
         assert_eq!(body["max_tokens"], 64);
         assert!(body.get("stream").is_none() && body.get("temperature").is_none());
     }
@@ -768,5 +850,74 @@ mod tests {
         assert_eq!(info_context_length(&info), Some(200000));
         assert_eq!(info_supports_images(&info), Some(true));
         assert_eq!(info_supports_images(&json!({"id": "m"})), None);
+    }
+
+    /// The four ways a call says whether to think (chat-features-2026-10-22.md
+    /// T, decision 7): nothing, adaptive with the summary shown and the depth
+    /// as the effort, and the row's way of stopping.
+    #[test]
+    fn thinking_is_adaptive_with_its_summary_and_off_is_the_rows_way() {
+        use crate::thinking::ThinkingLevel;
+        let body = |mode, wire| {
+            let mut body = json!({});
+            apply_thinking(&mut body, mode, wire);
+            body
+        };
+        assert_eq!(body(ThinkingMode::Unsent, None), json!({}));
+        assert_eq!(body(ThinkingMode::On(None), None), json!({"thinking": {"type": "adaptive", "display": "summarized"}}));
+        assert_eq!(
+            body(ThinkingMode::On(Some(ThinkingLevel::Medium)), None),
+            json!({"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "medium"}})
+        );
+        assert_eq!(body(ThinkingMode::Off, None), json!({"thinking": {"type": "disabled"}}));
+        assert_eq!(body(ThinkingMode::Off, Some(ThinkingWire::BetweenTools)), json!({"thinking": {"type": "between_tools"}}));
+    }
+
+    /// A streamed reply that thought keeps its blocks as they came, the
+    /// signature included, with its tool calls; sent back in the same turn,
+    /// they go as they are, and the tool result still names its call.
+    #[test]
+    fn thinking_blocks_go_back_with_their_signatures() {
+        let sse = concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"let me \"}}\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"look\"}}\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}\n",
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n",
+            "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"reading\"}}\n",
+            "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read_file\"}}\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"/a\\\"}\"}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let mut accumulator = StreamAccumulator::new();
+        accumulator.push(sse.as_bytes());
+        let reply = accumulator.finish();
+        assert_eq!(reply.reasoning, "let me look");
+        let blocks = reply.wire_blocks.clone().expect("a reply that thought keeps its blocks");
+        assert_eq!(
+            blocks,
+            json!([
+                {"type": "thinking", "thinking": "let me look", "signature": "sig-1"},
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "text", "text": "reading"},
+                {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
+            ])
+        );
+        let messages = vec![
+            json!({"role": "user", "content": "read it"}),
+            json!({"role": "assistant", "content": "reading", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: blocks}),
+            json!({"role": "tool", "tool_call_id": "toolu_1", "content": "text of a"}),
+        ];
+        let (_, converted) = convert_messages(&messages);
+        assert_eq!(converted[1]["content"], blocks);
+        assert_eq!(converted[2]["content"][0]["tool_use_id"], "toolu_1");
+
+        // A reply that did not think has none, and a message without them is built as before.
+        let mut plain = StreamAccumulator::new();
+        plain.push(b"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\ndata: {\"type\":\"message_stop\"}\n");
+        assert!(plain.finish().wire_blocks.is_none());
+        let whole = parse_non_stream(&json!({"type": "message", "content": [{"type": "thinking", "thinking": "t", "signature": "s"}, {"type": "text", "text": "a"}]})).unwrap();
+        assert_eq!(whole.wire_blocks.unwrap()[0]["signature"], "s");
     }
 }

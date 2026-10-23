@@ -11,6 +11,7 @@
 //! object); [`convert_messages`] turns that into OpenAI content parts and
 //! string arguments at send time, so the loop itself stays provider-neutral.
 
+use crate::thinking::{ThinkingMode, ThinkingWire};
 use crate::config::AiEndpoint;
 use reqwest::StatusCode;
 use serde_json::{json, Map, Value};
@@ -107,6 +108,22 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
         );
     }
     Value::Object(map)
+}
+
+/// Say in `body` whether the model thinks (chat-features-2026-10-22.md T,
+/// decision 7), the row's way: `reasoning_effort` (the depth; `none` for
+/// off, nothing for on without a depth) or the template's
+/// `enable_thinking` (llama-server, vLLM; it has no depth).
+pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    match (wire, mode) {
+        (_, ThinkingMode::Unsent) => {}
+        (Some(ThinkingWire::ChatTemplateKwargs), mode) => {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": mode != ThinkingMode::Off });
+        }
+        (_, ThinkingMode::Off) => body["reasoning_effort"] = json!("none"),
+        (_, ThinkingMode::On(Some(level))) => body["reasoning_effort"] = json!(level.as_str()),
+        (_, ThinkingMode::On(None)) => {}
+    }
 }
 
 /// `data:` URL for an inline image content part.
@@ -346,6 +363,9 @@ pub struct ChatReply {
     pub raw_chunk_count: usize,
     /// An `{"error": ...}` object seen in the stream instead of a choice.
     pub error: Option<String>,
+    /// The content blocks of an Anthropic reply that thought, as they came
+    /// (`AssistantReply::wire_blocks`); `None` from every other server.
+    pub wire_blocks: Option<Value>,
 }
 
 impl ChatReply {
@@ -447,6 +467,7 @@ pub fn parse_non_stream(payload: &Value) -> Result<ChatReply, String> {
             .filter(|timings| !timings.is_null()),
         raw_chunk_count: 1,
         error: None,
+        wire_blocks: None,
     })
 }
 
