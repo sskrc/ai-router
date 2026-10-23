@@ -203,6 +203,7 @@ pub const FORMATS: &[ExtInfo] = &[
     audio("alac").convert(),
     audio("amr").convert(),
     video("amv").convert(),
+    image("ani").photo(),
     audio("ape").convert(),
     image("apng").photo().convert().magick(),
     image("arw").photo().magick(),
