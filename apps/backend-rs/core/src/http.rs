@@ -622,6 +622,7 @@ mod tests {
         "core/src/llm.rs",
         "src/search/photos.rs",
         "src/services/liveness.rs",
+        "src/services/user_jobs/remote_ai.rs",
         "src/workers/photo_index_worker.rs",
         "src/workers/rag_index_worker/ai_services.rs",
         "src/workers/rag_index_worker/config.rs",
@@ -699,7 +700,8 @@ mod tests {
         "src/ai_chat/provider.rs",
         "src/ai_chat/runtime.rs",
         "src/benchmarks/mod.rs",
-        "core/src/ai_service_client.rs",
+        "core/src/ai_service_client/mod.rs",
+        "core/src/ai_service_client/heavy.rs",
         "src/common/embedding_native.rs",
         "src/common/gpu_group.rs",
         "core/src/llm.rs",
@@ -719,12 +721,14 @@ mod tests {
     /// The files in AI_SERVICE_FILES that read no reply: they build the
     /// clients (this file), hand the AI client on (`search::photos` to
     /// `services::clip`, the index worker's `run` and its `AiServices`,
-    /// `services::liveness` to `common::ai_service_client`), or probe whether
+    /// `services::liveness` and the user jobs of the heavy AI services to
+    /// `common::ai_service_client`), or probe whether
     /// a service answers at all.
     const NO_REPLY_READ: &[&str] = &[
         "core/src/http.rs",
         "src/search/photos.rs",
         "src/services/liveness.rs",
+        "src/services/user_jobs/remote_ai.rs",
         "src/workers/rag_index_worker/ai_services.rs",
         "src/workers/rag_index_worker/config.rs",
         "src/workers/rag_index_worker/mod.rs",

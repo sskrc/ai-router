@@ -1007,24 +1007,31 @@ log() {{ :; }}"#
     /// into it, not a copy kept by hand.
     #[test]
     fn the_setup_reads_the_ai_services_from_the_list() {
-        use crate::ai_services::{services, Family};
+        use crate::ai_services::{services, Runtime};
         let run = |prelude: &str, call: &str| {
             let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\n{prelude}", list_prelude()), call);
             assert!(ok, "{error}");
             out
         };
+        // The units are of what this repository runs (Ollama's own setup aside),
+        // chosen by the runtime, whatever protocol each speaks.
         let units: Vec<String> = services()
             .iter()
-            .filter(|service| service.family != Family::Llm)
+            .filter(|service| matches!(service.runtime, Some(Runtime::AiWorker | Runtime::Whisper)))
             .filter_map(|service| service.unit.clone())
             .collect();
         assert_eq!(run("", "ai_service_units").lines().collect::<Vec<_>>(), units);
         let routes = run("AI_WORKER_HOST=10.0.0.2", "ai_gateway_services");
-        for service in services().iter().filter(|service| service.install.is_some()) {
+        for service in services() {
+            let Some(runtime) = service.runtime else {
+                // An engine hosted elsewhere: nothing here to route to.
+                assert!(!routes.lines().any(|line| line.starts_with(&format!("{} ", service.name))), "{} in {routes}", service.name);
+                continue;
+            };
             let port = service.port.unwrap();
-            let host = match service.family {
-                Family::AiWorker => format!("10.0.0.2:{port}"),
-                _ => format!("127.0.0.1:{port}"),
+            let host = match runtime {
+                Runtime::AiWorker => format!("10.0.0.2:{port}"),
+                Runtime::Ollama | Runtime::Whisper => format!("127.0.0.1:{port}"),
             };
             assert!(routes.lines().any(|line| line == format!("{} {host}", service.name)), "{} in {routes}", service.name);
         }

@@ -1,12 +1,14 @@
 {
-  "$comment": "The AI services, in one place (architecture-review-ai-services-2026-10-18.md). The setup (async-setup.sh: units, the AI gateway's routes, the default endpoint table, the loopback guard), the backend (common::ai_services: the services an endpoint row may name, the default table, the Whisper service's port; the screens get the names from it) and the AI worker (its families and their ports) read it. family: llm = an LLM server (ollama, OpenAI-compatible, Anthropic), ai-worker = a mode of apps/ai-worker, whisper = the Rust Whisper service. unit: its systemd unit. install: the setting that installs it. port: where it listens on its host; ollama's comes from OLLAMA_HOST. model: the model of the default table's row.",
+  "$comment": "The AI services, in one place (architecture-review-ai-services-2026-10-18.md). The setup (async-setup.sh: units, the AI gateway's routes, the default endpoint table, the loopback guard), the backend (common::ai_services: the services an endpoint row may name, the default table, the Whisper service's port; the screens get the names from it) and the AI worker (its modes and their ports) read it. family: the protocol the backend speaks to it (docs/ai-service-protocols.md): llm = an LLM server (ollama, OpenAI-compatible, Anthropic), ai-worker = OCR, faces, image embedding, whisper = transcription, tts = speech, separation = stems of a recording, image-gen and music-gen = generation. The backend reads the family, never the engine's name: another engine speaking the same protocol is another row. runtime: the program this repository runs it with (ollama, ai-worker = a mode of apps/ai-worker, whisper = the Rust Whisper service); a service without one is an engine someone else hosts, named by a row's URL, and the setup installs nothing for it. A service with a runtime has unit (its systemd unit), install (the setting that installs it) and port (where it listens on its host; ollama's comes from OLLAMA_HOST); one without has none of them. model: the model of the default table's row.",
   "services": [
-    { "name": "ollama", "family": "llm", "unit": "ollama", "install": "INSTALL_OLLAMA", "port": 11434, "model": "gemma4:e4b" },
+    { "name": "ollama", "family": "llm", "runtime": "ollama", "unit": "ollama", "install": "INSTALL_OLLAMA", "port": 11434, "model": "gemma4:e4b" },
     { "name": "openai", "family": "llm" },
     { "name": "anthropic", "family": "llm" },
-    { "name": "whisper", "family": "whisper", "unit": "rag-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
-    { "name": "yomitoku", "family": "ai-worker", "unit": "rag-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
-    { "name": "face", "family": "ai-worker", "unit": "rag-face", "install": "INSTALL_AI_FACE", "port": 8602 },
-    { "name": "clip", "family": "ai-worker", "unit": "rag-clip", "install": "INSTALL_AI_CLIP", "port": 8603 }
+    { "name": "whisper", "family": "whisper", "runtime": "whisper", "unit": "rag-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
+    { "name": "yomitoku", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
+    { "name": "face", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-face", "install": "INSTALL_AI_FACE", "port": 8602 },
+    { "name": "clip", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-clip", "install": "INSTALL_AI_CLIP", "port": 8603 },
+    { "name": "image-gen", "family": "image-gen" },
+    { "name": "music-gen", "family": "music-gen" }
   ]
 }

@@ -1,5 +1,5 @@
-"""The families this worker serves are the `ai-worker` entries of
-deploy/ai-services.json, the list the setup and the backend read too
+"""The modes this worker serves are the entries of deploy/ai-services.json
+whose runtime is `ai-worker`, the list the setup and the backend read too
 (architecture-review-ai-services-2026-10-18.md): each has a runtime, routes and
 its own port, and nothing else is served."""
 

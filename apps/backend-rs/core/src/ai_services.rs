@@ -11,19 +11,49 @@
 //! What a service does stays where it is done (the dispatch by name in the
 //! scheduler and the workers): this is which services there are, what each
 //! is, and where it listens.
+//!
+//! Two questions, two fields (chat-features-2026-10-22.md S): the `family` is
+//! the protocol the backend speaks to the service (docs/ai-service-protocols.md),
+//! and the `runtime` is the program this repository runs it with. The
+//! backend reads the family only: an engine speaking the same protocol is
+//! another row, not another code path.
 
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-/// What kind of server a service is.
+/// The protocol a service speaks: what the backend sends it and reads back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Family {
-    /// An LLM server: Ollama, or an OpenAI-compatible one (`common::llm`).
+    /// An LLM server: Ollama, an OpenAI-compatible one or Anthropic's
+    /// (`common::llm`).
     Llm,
-    /// A mode of apps/ai-worker (`/api/ai/*`, `common::ai_service_client`).
+    /// OCR, faces and the image embedding (`/api/ai/*`,
+    /// `common::ai_service_client`).
     AiWorker,
-    /// The Rust Whisper service (`workers::whisper_service`).
+    /// Transcription (`/api/ai/transcribe`).
+    Whisper,
+    /// Speech from text (`/api/ai/speech`).
+    Tts,
+    /// The stems of a recording (`/api/ai/separate`, a job).
+    Separation,
+    /// Images from a prompt (`/api/ai/generate`, a job).
+    ImageGen,
+    /// Music from tags and lyrics (`/api/ai/generate`, a job).
+    MusicGen,
+}
+
+/// The program this repository runs a service with. A service without one
+/// is an engine hosted elsewhere, named by a row's URL: the setup installs
+/// nothing for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    /// The Ollama server (its address comes from the setup's `OLLAMA_HOST`).
+    Ollama,
+    /// A mode of apps/ai-worker: one process, one service (`main.py`).
+    AiWorker,
+    /// The Rust Whisper service (`whisper_service`).
     Whisper,
 }
 
@@ -33,6 +63,9 @@ pub struct AiServiceSpec {
     /// What an endpoint row names (`service`).
     pub name: String,
     pub family: Family,
+    /// What runs it here; `None` for an engine hosted elsewhere.
+    #[serde(default)]
+    pub runtime: Option<Runtime>,
     /// Its systemd unit, when the setup installs one.
     #[serde(default)]
     pub unit: Option<String>,
@@ -79,26 +112,35 @@ pub fn port(name: &str) -> Option<u16> {
     get(name).and_then(|service| service.port)
 }
 
+/// The protocol the service `name` speaks.
+pub fn family_of(name: &str) -> Option<Family> {
+    get(name).map(|service| service.family)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every service the setup installs has a unit, a setting and a port, and
-    /// the names are unique: the setup makes its units, routes and default
-    /// table from these.
+    /// A service this repository runs has a unit, a setting and a port; an
+    /// engine hosted elsewhere has none of them (the setup makes no unit,
+    /// route or default row for it). The names are unique: the setup makes
+    /// its units, routes and default table from these.
     #[test]
     fn the_list_says_what_the_setup_needs() {
         let mut seen = std::collections::HashSet::new();
         for service in services() {
             assert!(seen.insert(service.name.as_str()), "{} twice", service.name);
-            if service.install.is_some() {
-                assert!(service.unit.is_some() && service.port.is_some(), "{} is installed without a unit or a port", service.name);
-            }
-            if service.family != Family::Llm {
-                assert!(service.install.is_some(), "{} is not installed by anything", service.name);
+            let installed = [service.unit.is_some(), service.install.is_some(), service.port.is_some()];
+            match service.runtime {
+                Some(_) => assert_eq!(installed, [true; 3], "{} runs here without a unit, a setting or a port", service.name),
+                None => assert_eq!(installed, [false; 3], "{} is hosted elsewhere and has a unit, a setting or a port", service.name),
             }
         }
         assert_eq!(port("whisper"), Some(8604));
-        assert_eq!(get("openai").map(|service| service.family), Some(Family::Llm));
+        assert_eq!(family_of("openai"), Some(Family::Llm));
+        // The generators are engines someone else hosts (chat-features-2026-10-22.md S).
+        for family in [Family::ImageGen, Family::MusicGen] {
+            assert!(services().iter().any(|service| service.family == family && service.runtime.is_none()), "{family:?}");
+        }
     }
 }

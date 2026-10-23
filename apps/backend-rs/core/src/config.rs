@@ -530,6 +530,18 @@ pub fn endpoints_for_service(endpoints: &[AiEndpoint], service: &str) -> Vec<AiE
         .collect()
 }
 
+/// The rows of every service that speaks `family`'s protocol, in table
+/// order: what a caller of a heavy AI service (speech, stems, generation)
+/// picks from, by the protocol and never by the engine's name
+/// (chat-features-2026-10-22.md S).
+pub fn endpoints_for_family(endpoints: &[AiEndpoint], family: crate::ai_services::Family) -> Vec<AiEndpoint> {
+    endpoints
+        .iter()
+        .filter(|endpoint| crate::ai_services::family_of(&endpoint.service) == Some(family))
+        .cloned()
+        .collect()
+}
+
 /// What a backend is: the native store, a host folder, a Google Drive folder.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]

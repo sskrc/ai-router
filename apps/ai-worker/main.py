@@ -31,11 +31,12 @@ from ai_worker_common import (  # noqa: E402
 )
 
 # The AI services, as the repository lists them for the setup, the backend
-# and this worker (architecture-review-ai-services-2026-10-18.md): the families
-# this worker serves are its `ai-worker` entries, and each listens on the
-# entry's port.
+# and this worker (architecture-review-ai-services-2026-10-18.md): the modes
+# this worker serves are the entries it runs (`runtime` `ai-worker`, whatever
+# protocol each speaks: chat-features-2026-10-22.md S), and each listens on
+# the entry's port.
 AI_SERVICES = json.loads((Path(__file__).resolve().parents[2] / "deploy" / "ai-services.json").read_text())["services"]
-FAMILY_PORTS = {service["name"]: service["port"] for service in AI_SERVICES if service["family"] == "ai-worker"}
+FAMILY_PORTS = {service["name"]: service["port"] for service in AI_SERVICES if service.get("runtime") == "ai-worker"}
 
 # One process serves ONE model family, by construction: `create_app(family)`
 # registers that family's routes and runtime only (yomitoku: OCR, face:

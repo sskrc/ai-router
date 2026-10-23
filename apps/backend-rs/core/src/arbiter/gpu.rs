@@ -429,10 +429,17 @@ impl GpuGroups {
 /// How often a chat claim is renewed (it lasts [`CLAIM_TTL`]).
 const CLAIM_REFRESH: Duration = Duration::from_secs(10);
 
-/// The chat's lease of a group, for a turn or for a tool the turn runs
-/// (AR-43): one type, so the turn, its sub-agents and its media tools
-/// follow the same rules. Given back when dropped, however the turn ends
+/// The lease of a group for what a user waits for in front of the screen: a
+/// chat turn, a tool the turn runs (AR-43), and the other interactive work
+/// (a subtitle's translation, speech, a dub's separation:
+/// chat-features-2026-10-22.md S). One type, so all of them follow the same
+/// rules: only the batches of the same group step aside, never another
+/// group nor a user's job. Given back when dropped, however the work ends
 /// (a panic included, PA-251).
+///
+/// The caller names the holder (`ai-chat`, `subtitle-translate-<uid>`):
+/// the name the dashboard shows, with a suffix of its own so that two
+/// leases of one caller never end each other's claim.
 pub enum InteractiveLease {
     /// A claim (see the module): batches are granted nothing while it is
     /// live and the holder steps aside. Renewed until dropped, then let go
@@ -448,22 +455,24 @@ pub enum InteractiveLease {
 }
 
 impl InteractiveLease {
-    /// A chat turn's: a claim when the policy admits one.
-    pub fn for_turn(group: &str) -> Self {
-        Self::claim(group).unwrap_or(Self::Beside)
+    /// Work that goes on beside the model the group runs (a chat turn): a
+    /// claim when the policy admits one.
+    pub fn for_turn(group: &str, holder: &str) -> Self {
+        Self::claim(group, holder).unwrap_or(Self::Beside)
     }
 
-    /// A tool's that empties the group for its model (whisper): a claim and
-    /// the batches stepping aside, or else a hold; waiting up to `limit`
-    /// either way. `on_wait` is called once when there is something to
-    /// wait for. `None` when the hold did not come within `limit`.
-    pub async fn for_tool(group: &str, limit: Duration, on_wait: impl FnOnce()) -> Option<Self> {
-        if let Some(claim) = Self::claim(group) {
+    /// Work that empties the group for its model (whisper, speech, a
+    /// separation): a claim and the batches stepping aside, or else a hold;
+    /// waiting up to `limit` either way. `on_wait` is called once when there
+    /// is something to wait for. `None` when the hold did not come within
+    /// `limit`.
+    pub async fn for_tool(group: &str, holder: &str, limit: Duration, on_wait: impl FnOnce()) -> Option<Self> {
+        if let Some(claim) = Self::claim(group, holder) {
             claim.wait_for_batches(limit, on_wait).await;
             return Some(claim);
         }
         let gpu = &super::arbiter().gpu;
-        let holder = format!("ai-chat-tool-{}", uuid::Uuid::new_v4().simple());
+        let holder = unique_holder(holder);
         if let Some(hold) = gpu.hold(group, &holder, LeaseClass::Interactive, Duration::ZERO).await {
             return Some(Self::Held(hold));
         }
@@ -471,12 +480,12 @@ impl InteractiveLease {
         gpu.hold(group, &holder, LeaseClass::Interactive, limit).await.map(Self::Held)
     }
 
-    fn claim(group: &str) -> Option<Self> {
+    fn claim(group: &str, holder: &str) -> Option<Self> {
         let gpu = &super::arbiter().gpu;
         if !gpu.policy().enabled() {
             return None;
         }
-        let holder = format!("ai-chat-{}", uuid::Uuid::new_v4().simple());
+        let holder = unique_holder(holder);
         if !gpu.claim_interactive(group, &holder, CLAIM_TTL) {
             return None;
         }
@@ -513,6 +522,11 @@ impl InteractiveLease {
         on_wait();
         gpu.wait_yielded(group, limit).await;
     }
+}
+
+/// `name` and a suffix of its own.
+fn unique_holder(name: &str) -> String {
+    format!("{name}-{}", uuid::Uuid::new_v4().simple())
 }
 
 impl Drop for InteractiveLease {
@@ -742,6 +756,34 @@ mod tests {
         assert!(!run.admit(at, gap), "the run is over");
         assert!(!run.admit(at + Duration::from_secs(30), gap), "still in the break");
         assert!(run.admit(at + COOLDOWN, gap), "a new run after the break");
+    }
+
+    /// The caller names the interactive lease's holder (chat-features-2026-10-22.md
+    /// S): the dashboard shows that name, and two leases of one name are two
+    /// claims, so that one ending does not end the other.
+    #[tokio::test]
+    async fn the_caller_names_the_interactive_holder() {
+        let _env = POLICY_ENV_TEST.lock().await;
+        let gpu = &super::super::arbiter().gpu;
+        let group = "gpu-holder-name-test";
+
+        crate::env::set_for_test("AI_CHAT_GPU_PRIORITY", Some("off"));
+        let held = InteractiveLease::for_tool(group, "subtitle-translate-7", Duration::ZERO, || {}).await.unwrap();
+        let shown = gpu.snapshot().into_iter().find(|snapshot| snapshot.group == group).and_then(|snapshot| snapshot.holder).unwrap();
+        assert!(shown.holder.starts_with("subtitle-translate-7-"), "{}", shown.holder);
+        assert_eq!(shown.class, LeaseClass::Interactive);
+        drop(held);
+
+        crate::env::set_for_test("AI_CHAT_GPU_PRIORITY", None);
+        let first = InteractiveLease::for_turn(group, "subtitle-translate-7");
+        let second = InteractiveLease::for_turn(group, "subtitle-translate-7");
+        assert!(first.claimed() && second.claimed());
+        let claims = |prefix: &str| {
+            gpu.groups.lock().get(group).map_or(0, |state| state.interactive.keys().filter(|holder| holder.starts_with(prefix)).count())
+        };
+        assert_eq!(claims("subtitle-translate-7-"), 2);
+        drop(first);
+        drop(second);
     }
 
     #[test]

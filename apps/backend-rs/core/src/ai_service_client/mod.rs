@@ -8,6 +8,19 @@
 //! any more. Images go as multipart only: `images` parts in batch order and
 //! an `options` JSON part, or the OCR's one `image` part. Every reply is read
 //! up to a limit (the service may be one that was taken over, SD-28).
+//!
+//! The heavy services (speech, separation, image and music generation)
+//! speak the protocols of docs/ai-service-protocols.md: [`heavy`], with an
+//! engine that speaks them for the tests ([`mock`]).
+
+pub mod heavy;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock;
+
+pub use heavy::{
+    EngineAbout, ImageRequest, MusicRequest, OutputShape, RemoteJob, RemoteJobState, RemoteOutput, SeparationModel,
+    SeparationOptions, SpeechRequest, Voice,
+};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -221,10 +234,10 @@ mod tests {
     #[test]
     fn the_ai_services_paths_are_written_here_only() {
         use crate::source_scan::{production_lines, rust_sources};
-        const HOME: &[&str] = &["core/src/ai_service_client.rs", "core/src/whisper_service/mod.rs"];
+        const HOME: &[&str] = &["core/src/ai_service_client/", "core/src/whisper_service/mod.rs"];
         let mut found = Vec::new();
         for (rel, file) in rust_sources() {
-            if HOME.contains(&rel.as_str()) {
+            if HOME.iter().any(|home| rel.starts_with(home)) {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap();
