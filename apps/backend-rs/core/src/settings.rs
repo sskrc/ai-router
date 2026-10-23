@@ -561,6 +561,9 @@ settings! {
     /// takes them out of the tool list; on, every call still waits for the
     /// user's click.
     ai_chat_ytdlp_enabled: bool = true, env("FS_AI_CHAT_YTDLP_ENABLED"), [];
+    /// Each user's own instructions to the chat, put into every turn's
+    /// system prompt below the rules (chat-features-2026-10-22.md D).
+    ai_chat_custom_instructions_enabled: bool = true, env("FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED"), [];
     ai_processing_enabled: bool = true, env("FS_AI_PROCESSING_ENABLED"), [Public];
     image_ai_processing_enabled: bool = true, env("FS_IMAGE_AI_PROCESSING_ENABLED"), [];
     yomitoku_ocr_enabled: bool = true, env("FS_YOMITOKU_OCR_ENABLED"), [];
