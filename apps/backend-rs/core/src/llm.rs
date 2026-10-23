@@ -22,7 +22,7 @@ use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
-use crate::thinking::ThinkingWire;
+use crate::thinking::{ThinkingFacts, ThinkingSupport, ThinkingWire};
 use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::StatusCode;
@@ -336,6 +336,11 @@ pub struct ModelFacts {
     /// The model's own window (Ollama), or the window the server runs in
     /// (llama-server).
     pub context_length: Option<u64>,
+    /// Whether the model thinks, and how its server is told
+    /// (chat-features-2026-10-22.md T, decision 3): Ollama's `thinking`
+    /// capability, llama-server's template taking `enable_thinking`, and
+    /// always for Anthropic's models. Nothing from another hosted API.
+    pub thinking: ThinkingFacts,
 }
 
 /// One step's token accounting, as the composer's context gauge needs it.
@@ -440,13 +445,33 @@ impl LlmClient {
     /// `/v1/models/{model}` (images, and the model's window); another hosted
     /// API says nothing but the window its row states.
     pub async fn facts<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<ModelFacts, String> {
+        self.read_facts(catalog, true).await
+    }
+
+    /// [`facts`](Self::facts) without pulling a missing Ollama model: the
+    /// liveness round asks every row and must not start a download; `Err`
+    /// for a model the server does not have.
+    pub async fn facts_without_pull<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<ModelFacts, String> {
+        self.read_facts(catalog, false).await
+    }
+
+    async fn read_facts<P: PullModel>(&self, catalog: &ModelCatalog<P>, pull: bool) -> Result<ModelFacts, String> {
         let model = self.model()?;
         match &self.server.wire {
             Wire::Ollama(ollama) => {
-                let show = crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model).await?;
+                let show = if pull {
+                    crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model).await?
+                } else {
+                    crate::ollama::show_without_pull(ollama, &catalog.shows, model).await?
+                };
+                let thinks = crate::ollama::supports_thinking(&show);
                 Ok(ModelFacts {
                     images: Some(crate::ollama::supports_images(&show)),
                     context_length: crate::ollama::context_length(&show).map(|tokens| tokens as u64),
+                    thinking: ThinkingFacts {
+                        support: Some(if thinks { ThinkingSupport::Toggle } else { ThinkingSupport::Unsupported }),
+                        wire: None,
+                    },
                 })
             }
             Wire::OpenAi { http, endpoint } => {
@@ -454,6 +479,16 @@ impl LlmClient {
                 Ok(ModelFacts {
                     images: props.as_ref().and_then(oai::props_supports_vision),
                     context_length: props.as_ref().and_then(oai::props_context_length).or(self.row.context_length),
+                    // A server that answers `/props` is a llama-server: told by its template
+                    // (`reasoning_effort` does not stop it; chat-thinking-control-2026-10-16.md 5).
+                    thinking: match props.as_ref() {
+                        Some(props) => ThinkingFacts {
+                            support: oai::props_thinking_switch(props)
+                                .map(|switch| if switch { ThinkingSupport::Toggle } else { ThinkingSupport::Unsupported }),
+                            wire: Some(ThinkingWire::ChatTemplateKwargs),
+                        },
+                        None => ThinkingFacts::default(),
+                    },
                 })
             }
             Wire::Anthropic { http, endpoint } => {
@@ -462,6 +497,8 @@ impl LlmClient {
                     images: info.as_ref().and_then(ant::info_supports_images),
                     // The row's window is what the operator chose to spend; the model's is its limit.
                     context_length: self.row.context_length.or_else(|| info.as_ref().and_then(ant::info_context_length)),
+                    // Today's models think by default; one that can stop is the admin's `toggle`.
+                    thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None },
                 })
             }
         }
@@ -1031,7 +1068,7 @@ mod tests {
         assert_eq!(body["messages"][0]["images"].as_array().map(Vec::len), Some(1));
 
         let facts = auto.facts(&catalog).await.unwrap();
-        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384) });
+        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384), thinking: ThinkingFacts { support: Some(ThinkingSupport::Unsupported), wire: None } });
     }
 
     /// A row's temperature goes to an OpenAI-compatible server the same way,
@@ -1104,7 +1141,10 @@ mod tests {
         assert_eq!(body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]));
         assert_eq!(body["temperature"], json!(0.5));
         assert!(body["max_tokens"].as_u64().is_some_and(|tokens| tokens > 0));
-        assert_eq!(client.facts(&catalog).await, Ok(ModelFacts { images: Some(true), context_length: Some(200000) }));
+        assert_eq!(
+            client.facts(&catalog).await,
+            Ok(ModelFacts { images: Some(true), context_length: Some(200000), thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None } })
+        );
         assert_eq!(client.image_capability(&catalog).await, Ok(true));
         assert_eq!(client.residency().await, Residency::Loaded);
     }
@@ -1143,6 +1183,36 @@ mod tests {
         let client = LlmClient::new(&row(json!({"service": "anthropic", "url": serve(refusing).await, "model": "m"})), &http());
         let error = client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, true, &mut (), std::future::pending()).await.unwrap_err();
         assert!(error.contains("HTTP 401") && error.contains("invalid x-api-key"), "{error}");
+    }
+
+    /// What each server says of a model's thinking (chat-features-2026-10-22.md
+    /// T, decision 3): Ollama's `thinking` capability, a llama-server's
+    /// template taking `enable_thinking` (then told through the template),
+    /// nothing from a server with no `/props`; and the round's read does not
+    /// pull a missing model.
+    #[tokio::test]
+    async fn the_servers_say_whether_a_model_thinks() {
+        use axum::routing::{get, post};
+        let catalog = ModelCatalog::new(NoPull);
+        let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion", "thinking"]}), json!({})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        assert_eq!(ollama.facts(&catalog).await.unwrap().thinking, ThinkingFacts { support: Some(ThinkingSupport::Toggle), wire: None });
+
+        let template = |text: &'static str| axum::Router::new().route("/props", get(move || async move { axum::Json(json!({"chat_template": text, "default_generation_settings": {}})) }));
+        let llama = format!("{}/v1", serve(template("{%- set enable_thinking = enable_thinking | default(false) -%}")).await);
+        let llama = LlmClient::new(&row(json!({"service": "openai", "url": llama, "model": "q"})), &http());
+        assert_eq!(llama.facts(&catalog).await.unwrap().thinking, ThinkingFacts { support: Some(ThinkingSupport::Toggle), wire: Some(ThinkingWire::ChatTemplateKwargs) });
+        let plain = format!("{}/v1", serve(template("{{ messages }}")).await);
+        let plain = LlmClient::new(&row(json!({"service": "openai", "url": plain, "model": "q"})), &http());
+        assert_eq!(plain.facts(&catalog).await.unwrap().thinking.support, Some(ThinkingSupport::Unsupported));
+        let hosted = LlmClient::new(&row(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x"})), &http());
+        assert_eq!(hosted.facts(&catalog).await.unwrap().thinking, ThinkingFacts::default());
+
+        let missing = axum::Router::new().route("/api/show", post(|| async { (axum::http::StatusCode::NOT_FOUND, r#"{"error":"model 'm' not found"}"#) }));
+        let missing = LlmClient::new(&row(json!({"service": "ollama", "url": serve(missing).await, "model": "m"})), &http());
+        assert!(missing.facts_without_pull(&catalog).await.is_err());
+        let error = missing.facts(&catalog).await.unwrap_err();
+        assert!(error.contains("would be pulled"), "{error}");
     }
 
     /// What the server says wins; a server that says nothing leaves it to the
@@ -1270,7 +1340,7 @@ mod tests {
     #[test]
     fn an_ollama_window_follows_the_row_then_the_model() {
         let auto = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m"})), &http());
-        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens };
+        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default() };
         assert_eq!(auto.ollama_num_ctx(&facts(Some(16384))), 16384);
         assert_eq!(auto.ollama_num_ctx(&facts(Some(4096))), 8192);
         assert_eq!(auto.ollama_num_ctx(&facts(Some(131072))), 32768);

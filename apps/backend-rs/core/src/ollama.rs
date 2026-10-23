@@ -317,6 +317,14 @@ pub fn supports_images(show: &Value) -> bool {
     })
 }
 
+/// Whether an `/api/show` answer is of a model that thinks: the `thinking`
+/// capability (chat-thinking-control-2026-10-16.md 3).
+pub fn supports_thinking(show: &Value) -> bool {
+    show.get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|capabilities| capabilities.iter().any(|value| value.as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("thinking"))))
+}
+
 /// The model's own context length from an `/api/show` answer: Ollama
 /// reports it under an architecture-prefixed key (`qwen2.context_length`).
 pub fn context_length(show: &Value) -> Option<usize> {
@@ -427,6 +435,17 @@ pub async fn ensure_model<P: PullModel>(ollama: &Ollama, shows: &ShowCache, pull
         }
         Err(OllamaError::Failed(message)) => return Err(message),
     };
+    shows.put(ollama.base_url(), model, &show);
+    Ok(show)
+}
+
+/// `model`'s `/api/show`, from `shows` when it is there, without pulling a
+/// missing model: `Err` for one the server does not have.
+pub async fn show_without_pull(ollama: &Ollama, shows: &ShowCache, model: &str) -> Result<Value, String> {
+    if let Some(show) = shows.get(ollama.base_url(), model) {
+        return Ok(show);
+    }
+    let show = ollama.show(model, Duration::from_secs(20)).await.map_err(|error| error.to_string())?;
     shows.put(ollama.base_url(), model, &show);
     Ok(show)
 }

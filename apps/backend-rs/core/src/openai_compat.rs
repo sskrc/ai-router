@@ -824,6 +824,13 @@ pub fn props_supports_vision(props: &Value) -> Option<bool> {
         .and_then(Value::as_bool)
 }
 
+/// Whether the model's chat template takes `enable_thinking` (a model that
+/// thinks and can be told not to; chat-thinking-control-2026-10-16.md 5),
+/// from a `/props` payload. `None`: no template shown.
+pub fn props_thinking_switch(props: &Value) -> Option<bool> {
+    props.get("chat_template").and_then(Value::as_str).map(|template| template.contains("enable_thinking"))
+}
+
 /// The model's context size from a `/props` payload.
 pub fn props_context_length(props: &Value) -> Option<u64> {
     props
