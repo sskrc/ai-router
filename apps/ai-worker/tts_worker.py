@@ -6,14 +6,21 @@ chat-features-2026-10-22.md F1). One model family per process
 The weights, the voices and UniDic (the dictionary of the Japanese reading)
 are the setup's, fetched and checked against their sha256 into AI_MODEL_DIR
 (fetch_models.py, models.json); nothing is fetched here. Japanese goes
-through misaki's reading (fugashi on UniDic).
+through misaki's reading (fugashi on UniDic). Mandarin goes through misaki's
+too (jieba, pypinyin, cn2an). English, Spanish, French, Hindi, Italian and
+Portuguese go through eSpeak NG, the system's library (the setup installs the
+package), and English also through spaCy's en_core_web_sm, which the setup
+fetches (tts-languages-2026-10-24.md).
 """
 
 from __future__ import annotations
 
+import glob
+import importlib.util
 import io
 import json
 import os
+import re
 import threading
 import time
 import wave
@@ -26,18 +33,31 @@ from heavy_protocol import ProtocolError
 MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/rag-system/ai-models"))
 KOKORO_DIR = MODEL_DIR / "kokoro"
 UNIDIC_DIR = MODEL_DIR / "unidic"
+SPACY_DIR = MODEL_DIR / "spacy" / "en_core_web_sm"
+SPACY_MODEL = "en_core_web_sm"
 REPO_ID = "hexgrad/Kokoro-82M"
 SAMPLE_RATE = 24_000
 TEXT_MAX_CHARS = 1000
 SPEED_MIN, SPEED_MAX = 0.5, 2.0
 # Kokoro names a voice by its language's letter (and the speaker's sex), which
-# is also the letter of its pipeline: the languages this service reads.
-# Japanese only: the English reading needs espeak-ng, whose library from
-# espeakng-loader 0.2.4 ends the whole process when it starts (exit status 1,
-# with "Error processing file .../phontab" naming the CI's path, wherever
-# the data path is pointed). A voice of another language is not offered until
-# that works (tts-kokoro-2026-10-24.md).
-LANGUAGES = {"j": "ja"}
+# is also the letter of its pipeline: the languages Kokoro reads. A language is
+# offered only where what its reading needs is in place (`available_letters`):
+# Japanese and Mandarin need their packages and, for Japanese, UniDic;
+# Spanish, French, Hindi, Italian and Portuguese need eSpeak NG; English
+# (American `a`, British `b`) needs both that and spaCy's model. Where one is
+# missing the language is not in the voice list, and a request for it is
+# refused. The eSpeak NG library of espeakng-loader 0.2.4 ends the whole
+# process when it starts ("Error processing file .../phontab"), so the
+# system's is used (tts-languages-2026-10-24.md).
+LANGUAGES = {"a": "en", "b": "en", "e": "es", "f": "fr", "h": "hi", "i": "it", "j": "ja", "p": "pt", "z": "zh"}
+ESPEAK_LETTERS = "efhip"
+ENGLISH_LETTERS = "ab"
+# Where a distribution puts the system's eSpeak NG (Debian and Ubuntu: under
+# the multiarch directory).
+ESPEAK_LIBRARIES = ["/usr/lib/*-linux-gnu/libespeak-ng.so.1", "/usr/lib/libespeak-ng.so.1", "/usr/lib64/libespeak-ng.so.1"]
+ESPEAK_DATA = ["/usr/lib/*-linux-gnu/espeak-ng-data", "/usr/lib/espeak-ng-data", "/usr/lib64/espeak-ng-data", "/usr/share/espeak-ng-data"]
+# What Mandarin's reading imports.
+MANDARIN_MODULES = ("jieba", "pypinyin", "cn2an", "ordered_set")
 
 ABOUT = {
     "engine": "kokoro",
@@ -61,8 +81,52 @@ ABOUT = {
             "text": "Japanese readings: UniDic 3.1.0 (NINJAL), with fugashi and misaki.",
             "url": "https://clrd.ninjal.ac.jp/unidic/",
         },
+        {
+            "text": "Mandarin readings: misaki with jieba, pypinyin and cn2an (MIT).",
+            "url": "https://github.com/hexgrad/misaki",
+        },
+        {
+            "text": "English, Spanish, French, Hindi, Italian and Portuguese readings: eSpeak NG (GPL-3.0), the system's library, and for English spaCy's en_core_web_sm (MIT).",
+            "url": "https://github.com/espeak-ng/espeak-ng",
+        },
     ],
 }
+
+
+def _first_match(patterns: list[str], needs: str = "") -> Optional[str]:
+    """The first path of the glob patterns that exists (and holds `needs`)."""
+    for pattern in patterns:
+        for path in sorted(glob.glob(pattern)):
+            if not needs or os.path.exists(os.path.join(path, needs)):
+                return path
+    return None
+
+
+def system_espeak() -> Optional[tuple[str, str]]:
+    """The system's eSpeak NG library and its data directory, when both are installed."""
+    library = _first_match(ESPEAK_LIBRARIES)
+    data = _first_match(ESPEAK_DATA, "phontab")
+    return (library, data) if library and data else None
+
+
+def spacy_model_dir() -> Optional[Path]:
+    """The directory of spaCy's en_core_web_sm the setup fetched, when it is there."""
+    for path in sorted(SPACY_DIR.glob(f"{SPACY_MODEL}-*")):
+        if (path / "config.cfg").is_file():
+            return path
+    return None
+
+
+def available_letters() -> set[str]:
+    """The languages (by Kokoro's letter) whose reading has what it needs."""
+    letters = {"j"}
+    if all(importlib.util.find_spec(name) for name in MANDARIN_MODULES):
+        letters.add("z")
+    if system_espeak():
+        letters.update(ESPEAK_LETTERS)
+        if spacy_model_dir():
+            letters.update(ENGLISH_LETTERS)
+    return letters
 
 
 def _voice_ids() -> list[str]:
@@ -77,11 +141,13 @@ def _voice_ids() -> list[str]:
 
 
 def voices() -> list[dict]:
-    """The protocol's voice list: id, a name and the language."""
+    """The protocol's voice list: id, a name and the language, of the
+    languages that can be read here."""
+    letters = available_letters()
     return [
         {"id": voice, "name": voice.split("_", 1)[-1].replace("_", " ").title(), "lang": LANGUAGES[voice[0]]}
         for voice in _voice_ids()
-        if voice[:1] in LANGUAGES
+        if voice[:1] in LANGUAGES and voice[0] in letters
     ]
 
 
@@ -166,10 +232,48 @@ class TtsRuntime:
                 log_error(f"Kokoro did not load on {device}: {error}")
         raise ProtocolError("failed", f"Kokoro did not load: {last_error}")
 
+    @staticmethod
+    def _use_system_espeak() -> None:
+        """Point phonemizer (which misaki's eSpeak reading goes through) at the
+        system's library and data: misaki points it at espeakng-loader's when
+        it is imported, so this is done after kokoro is."""
+        found = system_espeak()
+        if not found:
+            raise ProtocolError("unsupported", "eSpeak NG is not installed")
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+
+        EspeakWrapper.set_library(found[0])
+        EspeakWrapper.set_data_path(found[1])
+
+    @staticmethod
+    def _use_local_spacy() -> None:
+        """Have misaki's English reading load the setup's en_core_web_sm: it
+        asks spaCy for the model by name and downloads it when no package of
+        that name is installed, and nothing is fetched here."""
+        model = spacy_model_dir()
+        if model is None:
+            raise ProtocolError("unsupported", "spaCy's English model is not installed")
+        import spacy
+
+        if getattr(spacy.load, "_rag_local", False):
+            return
+        loader, is_package = spacy.load, spacy.util.is_package
+
+        def load(name, *args, **kwargs):
+            return loader(str(model) if name == SPACY_MODEL else name, *args, **kwargs)
+
+        load._rag_local = True  # type: ignore[attr-defined]
+        spacy.load = load
+        spacy.util.is_package = lambda name: True if name == SPACY_MODEL else is_package(name)
+
     def _pipeline(self, letter: str):
         if letter not in self.pipelines:
             from kokoro import KPipeline
 
+            if letter in ESPEAK_LETTERS + ENGLISH_LETTERS:
+                self._use_system_espeak()
+            if letter in ENGLISH_LETTERS:
+                self._use_local_spacy()
             self.pipelines[letter] = KPipeline(lang_code=letter, repo_id=REPO_ID, model=self.model)
         return self.pipelines[letter]
 
@@ -182,6 +286,10 @@ class TtsRuntime:
             try:
                 self._load()
                 pipeline = self._pipeline(voice[0])
+                if voice[0] in ESPEAK_LETTERS:
+                    # Kokoro does not cut an eSpeak reading and drops what is
+                    # past its limit: one sentence a line.
+                    text = re.sub(r"([.!?;:。？！])[ \t]+", r"\1\n", text)
                 chunks = []
                 for result in pipeline(text, voice=str(KOKORO_DIR / "voices" / f"{voice}.pt"), speed=speed):
                     if result.audio is not None:

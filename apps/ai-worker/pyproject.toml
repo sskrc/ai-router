@@ -31,6 +31,12 @@ dependencies = [
   # imports it, and pyopenjtalk-plus is the same module as a wheel with its
   # dictionary inside. So the extra's packages are named here, that one
   # swapped. The UniDic dictionary itself is the setup's (models.json).
+  # Mandarin's reading is misaki's `zh` extra, named here (cn2an, jieba,
+  # ordered-set, pypinyin, pypinyin-dict). English, Spanish, French, Hindi,
+  # Italian and Portuguese are read through eSpeak NG, the system's library
+  # (the setup installs the package; espeakng-loader's own build ends the
+  # process at start), and English also through spaCy's en_core_web_sm,
+  # which the setup fetches (models.json).
   "kokoro==0.9.4",
   "misaki==0.9.4",
   "fugashi",
@@ -38,6 +44,11 @@ dependencies = [
   "mojimoji",
   "unidic",
   "pyopenjtalk-plus",
+  "cn2an",
+  "jieba",
+  "ordered-set",
+  "pypinyin",
+  "pypinyin-dict",
   # Source separation (separator_worker.py, the separator mode): UVR's MDX-Net
   # models through python-audio-separator, which runs them on the onnxruntime
   # of the list (the GPU one, or the CPU one). Its `gpu`/`cpu` extras would
@@ -130,4 +141,5 @@ lists = [
 # mojimoji (speech's Japanese reading) has a C++ extension, built with the
 # bootstrap's Cython; docopt and unidic are pure Python.
 # diffq (the separator's, for Demucs' quantized models) is a C++ extension too.
-sdists = ["antlr4-python3-runtime", "diffq", "docopt", "mojimoji", "unidic"]
+# jieba (Mandarin's word cutting) is pure Python, source only.
+sdists = ["antlr4-python3-runtime", "diffq", "docopt", "jieba", "mojimoji", "unidic"]
