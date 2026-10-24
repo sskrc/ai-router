@@ -29,29 +29,44 @@ pub enum ThinkingSupport {
     Unsupported,
 }
 
-/// How deeply a thinking model thinks. Unset: the server's default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How deeply a thinking model thinks, shallow to deep. Unset: the
+/// server's default. The names are the APIs' own values, sent as they are;
+/// which of them a family can send is its line of the table
+/// (`LlmProvider::thinking_levels`), and which a model takes, the admin's
+/// choice on its row (thinking-levels-all-2026-10-24.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingLevel {
+    /// OpenAI's GPT-5.
+    Minimal,
     Low,
     Medium,
     High,
+    /// Anthropic's and OpenAI's newer models.
+    Xhigh,
+    /// Anthropic only.
+    Max,
 }
 
 impl ThinkingLevel {
+    pub const ALL: [ThinkingLevel; 6] = [Self::Minimal, Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max];
+
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Minimal => "minimal",
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
         }
     }
 }
 
-/// A list of depths as a row keeps it: low, medium, high, each once.
+/// A list of depths as a row keeps it: shallow to deep, each once.
 pub fn offered_levels(levels: Vec<ThinkingLevel>) -> Vec<ThinkingLevel> {
-    [ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High].into_iter().filter(|level| levels.contains(level)).collect()
+    ThinkingLevel::ALL.into_iter().filter(|level| levels.contains(level)).collect()
 }
 
 /// The depth of a call: the user's choice when the admin offered it, else
@@ -62,15 +77,15 @@ pub fn pick_level(chosen: Option<ThinkingLevel>, offered: &[ThinkingLevel], defa
 }
 
 /// The depths the user may choose from on a row: what the admin offered,
-/// but only where a depth is sent at all. A model not known to think takes
-/// none, and a server told by `chat_template_kwargs` has no depth. The one
-/// rule, for the chat's list (`/ai/status`) and the settings screen alike.
-pub fn choosable_levels(support: Option<ThinkingSupport>, wire: Option<ThinkingWire>, offered: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
-    let thinks = matches!(support, Some(ThinkingSupport::Toggle | ThinkingSupport::Always));
-    if !thinks || wire.is_some_and(|wire| !wire.carries_depth()) {
+/// but only where the model thinks and the call can carry them (`sendable`,
+/// `LlmProvider::levels_on`; none on `chat_template_kwargs`), less those its
+/// server refused in this process. The one rule, for the chat's list
+/// (`/ai/status`) and the call alike.
+pub fn choosable_levels(support: Option<ThinkingSupport>, sendable: &[ThinkingLevel], offered: &[ThinkingLevel], refused: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
+    if !matches!(support, Some(ThinkingSupport::Toggle | ThinkingSupport::Always)) {
         return Vec::new();
     }
-    offered.to_vec()
+    offered.iter().copied().filter(|level| sendable.contains(level) && !refused.contains(level)).collect()
 }
 
 impl ThinkingWire {
@@ -183,11 +198,17 @@ mod tests {
         assert_eq!(pick_level(Some(Low), &[], None), None, "nothing offered: the user does not choose");
         assert_eq!(pick_level(None, &[Low], Some(Medium)), Some(Medium));
         let all = [Low, Medium, High];
-        assert_eq!(choosable_levels(Some(Toggle), None, &all), all);
-        assert_eq!(choosable_levels(Some(Always), Some(ThinkingWire::ReasoningEffort), &all), all);
-        assert!(choosable_levels(Some(Unsupported), None, &all).is_empty());
-        assert!(choosable_levels(None, None, &all).is_empty(), "not asked yet");
-        assert!(choosable_levels(Some(Toggle), Some(ThinkingWire::ChatTemplateKwargs), &all).is_empty(), "no depth on that wire");
+        assert_eq!(choosable_levels(Some(Toggle), &all, &all, &[]), all);
+        assert_eq!(choosable_levels(Some(Always), &all, &all, &[]), all);
+        assert!(choosable_levels(Some(Unsupported), &all, &all, &[]).is_empty());
+        assert!(choosable_levels(None, &all, &all, &[]).is_empty(), "not asked yet");
+        assert!(choosable_levels(Some(Toggle), &[], &all, &[]).is_empty(), "no depth on that wire");
+        assert_eq!(choosable_levels(Some(Toggle), &[Low, High], &all, &[]), [Low, High], "only what the call can carry");
+        assert_eq!(choosable_levels(Some(Toggle), &all, &all, &[Medium]), [Low, High], "less what the server refused");
+        assert_eq!(offered_levels(vec![ThinkingLevel::Max, ThinkingLevel::Minimal, Medium, ThinkingLevel::Xhigh]), ThinkingLevel::ALL.into_iter().filter(|level| ![Low, High].contains(level)).collect::<Vec<_>>());
+        for level in ThinkingLevel::ALL {
+            assert_eq!(serde_json::to_value(level).unwrap(), serde_json::json!(level.as_str()), "sent as the APIs spell it");
+        }
     }
 
     #[test]

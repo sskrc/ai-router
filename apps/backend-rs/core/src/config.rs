@@ -88,8 +88,9 @@ pub struct AiEndpoint {
     pub thinking_level: Option<ThinkingLevel>,
     /// LLM rows: the depths the admin lets the user choose from
     /// (chat-features-2026-10-22.md T, 10-24). Absent or empty = the user
-    /// does not choose and `thinking_level` is used. Kept in the order low,
-    /// medium, high without repeats (`thinking::offered_levels`).
+    /// does not choose and `thinking_level` is used. Kept shallow to deep
+    /// without repeats (`thinking::offered_levels`), and only the family's
+    /// (`LlmProvider::thinking_levels`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
     /// LLM rows of a family with more than one way to say it
@@ -310,11 +311,13 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
                 .filter(|limit| takes(RowField::MaxParallel) && *limit > 1)
                 .map(|limit| limit.min(MAX_PARALLEL_CALLS));
             endpoint.thinking = endpoint.thinking.filter(|_| takes(RowField::Thinking));
-            endpoint.thinking_level = endpoint.thinking_level.filter(|_| takes(RowField::ThinkingLevel));
+            // A depth the row's family cannot send is dropped (thinking-levels-all-2026-10-24.md 3).
+            let family_levels = LlmProvider::of(&endpoint.service).map(LlmProvider::thinking_levels).unwrap_or_default();
+            endpoint.thinking_level = endpoint.thinking_level.filter(|level| takes(RowField::ThinkingLevel) && family_levels.contains(level));
             endpoint.thinking_levels = endpoint
                 .thinking_levels
                 .filter(|_| takes(RowField::ThinkingLevels))
-                .map(crate::thinking::offered_levels)
+                .map(|levels| crate::thinking::offered_levels(levels).into_iter().filter(|level| family_levels.contains(level)).collect::<Vec<_>>())
                 .filter(|levels| !levels.is_empty());
             // A way of saying it that the row's family does not have is dropped.
             let wires = LlmProvider::of(&endpoint.service).map(LlmProvider::thinking_wires).unwrap_or_default();
@@ -994,13 +997,14 @@ mod ai_endpoint_tests {
     }
 
     /// The depths a row lets the user choose from (T, 10-24): kept in the
-    /// order low, medium, high without repeats, a value this build does not
-    /// know costs the value (not the list), an empty list is none, and a row
-    /// that is not an LLM has none.
+    /// order shallow to deep without repeats, a value this build does not
+    /// know costs the value (not the list), so does one the row's family
+    /// cannot send, an empty list is none, and a row that is not an LLM has
+    /// none.
     #[test]
     fn a_row_keeps_the_depths_the_user_may_choose() {
         let rows = parse_ai_endpoints(
-            r#"[{"group":"","service":"openai","url":"http://x/v1","model":"a","thinking_levels":["high","low","high","xhigh"]},
+            r#"[{"group":"","service":"openai","url":"http://x/v1","model":"a","thinking_levels":["high","low","high","ultra","max"]},
                 {"group":"","service":"openai","url":"http://x/v1","model":"b","thinking_levels":[]},
                 {"group":"","service":"openai","url":"http://x/v1","model":"c","thinking_levels":"high"},
                 {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking_levels":["low"]}]"#,
@@ -1025,7 +1029,7 @@ mod ai_endpoint_tests {
     fn a_row_keeps_how_its_model_thinks() {
         let rows = parse_ai_endpoints(
             r#"[{"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"q","thinking":"toggle","thinking_level":"high","thinking_wire":"chat_template_kwargs"},
-                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking":"always","thinking_level":"xhigh","thinking_wire":"reasoning_effort"},
+                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking":"always","thinking_level":"ultra","thinking_wire":"reasoning_effort"},
                 {"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking":"auto","thinking_wire":"disabled"},
                 {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"d","thinking":"none","thinking_wire":"between_tools"},
                 {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking":"toggle","thinking_level":"low","thinking_wire":"disabled"}]"#,

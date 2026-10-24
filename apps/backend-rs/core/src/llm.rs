@@ -94,6 +94,29 @@ impl LlmProvider {
         }
     }
 
+    /// The depths the family's API takes, shallow to deep
+    /// (thinking-levels-all-2026-10-24.md): Ollama's `think` low to high;
+    /// OpenAI's `reasoning_effort` minimal to xhigh (its off, `none`, is not
+    /// a depth); Anthropic's `output_config.effort` low to max. Which of
+    /// them a model takes is the admin's choice on its row.
+    pub fn thinking_levels(self) -> &'static [ThinkingLevel] {
+        use ThinkingLevel::*;
+        match self {
+            Self::Ollama => &[Low, Medium, High],
+            Self::OpenAi => &[Minimal, Low, Medium, High, Xhigh],
+            Self::Anthropic => &[Low, Medium, High, Xhigh, Max],
+        }
+    }
+
+    /// The depths a call can carry on `wire`: none where the way of saying
+    /// it has no depth (`chat_template_kwargs`).
+    pub fn levels_on(self, wire: Option<ThinkingWire>) -> &'static [ThinkingLevel] {
+        if wire.is_some_and(|wire| !wire.carries_depth()) {
+            return &[];
+        }
+        self.thinking_levels()
+    }
+
     /// The fields a row of the family takes (`ai_backends::traits`): a key
     /// for the families that may be a third party; the images switch where
     /// the server cannot be asked (Ollama's `/api/show` answers it); no
@@ -355,11 +378,14 @@ pub struct ModelCatalog<P> {
     /// none for the rest of this process (chat-features-2026-10-22.md T,
     /// decision 10).
     refused_thinking: std::sync::Mutex<HashSet<String>>,
+    /// The depths a row's server refused: that row is not sent them again in
+    /// this process (thinking-levels-all-2026-10-24.md 5).
+    refused_levels: std::sync::Mutex<HashSet<(String, ThinkingLevel)>>,
 }
 
 impl<P: PullModel> ModelCatalog<P> {
     pub fn new(puller: P) -> Self {
-        Self { shows: ShowCache::default(), props: Default::default(), puller, refused_thinking: Default::default() }
+        Self { shows: ShowCache::default(), props: Default::default(), puller, refused_thinking: Default::default(), refused_levels: Default::default() }
     }
 
     /// Whether the row's server refused the thinking field in this process.
@@ -370,6 +396,19 @@ impl<P: PullModel> ModelCatalog<P> {
     /// Note that the row's server refused it; `true` the first time.
     fn refuse_thinking(&self, row_id: &str) -> bool {
         self.refused_thinking.lock().is_ok_and(|mut refused| refused.insert(row_id.to_string()))
+    }
+
+    /// The depths the row's server refused in this process.
+    pub fn refused_levels(&self, row_id: &str) -> Vec<ThinkingLevel> {
+        let Ok(refused) = self.refused_levels.lock() else {
+            return Vec::new();
+        };
+        ThinkingLevel::ALL.into_iter().filter(|level| refused.contains(&(row_id.to_string(), *level))).collect()
+    }
+
+    /// Note that the row's server refused `level`; `true` the first time.
+    fn refuse_level(&self, row_id: &str, level: ThinkingLevel) -> bool {
+        self.refused_levels.lock().is_ok_and(|mut refused| refused.insert((row_id.to_string(), level)))
     }
 
     pub fn puller(&self) -> &P {
@@ -565,15 +604,31 @@ impl LlmClient {
     /// saying it (chat-features-2026-10-22.md T, decision 6): the row's own
     /// setting, else what its server says, and nothing for a model not known
     /// to think or a server that refused the field in this process.
+    ///
+    /// A depth goes only where the call can carry it (`levels_on`) and the
+    /// server has not refused it: the user's, if offered, else the row's own.
     fn thinking<P: PullModel>(&self, catalog: &ModelCatalog<P>, facts: &ModelFacts, ask: ThinkingAsk) -> (ThinkingMode, Option<ThinkingWire>) {
+        let wire = self.row.thinking_wire.or(facts.thinking.wire).or_else(|| self.row.provider.thinking_wires().first().copied());
         let mode = if catalog.refuses_thinking(&self.row.id) {
             ThinkingMode::Unsent
         } else {
-            let level = crate::thinking::pick_level(self.level, &self.row.thinking_levels, self.row.thinking_level);
+            let refused = catalog.refused_levels(&self.row.id);
+            let sendable = self.row.provider.levels_on(wire);
+            let support = self.row.thinking.or(facts.thinking.support);
+            let offered = crate::thinking::choosable_levels(support, sendable, &self.row.thinking_levels, &refused);
+            let own = self.row.thinking_level.filter(|level| sendable.contains(level) && !refused.contains(level));
+            let level = crate::thinking::pick_level(self.level, &offered, own);
             crate::thinking::resolve(self.row.thinking, facts.thinking.support, level, ask)
         };
-        let wire = self.row.thinking_wire.or(facts.thinking.wire).or_else(|| self.row.provider.thinking_wires().first().copied());
         (mode, wire)
+    }
+
+    /// What to send after the server refused `level`: the row's own depth
+    /// when that is another one it has not refused, else no depth.
+    fn after_refused_level<P: PullModel>(&self, catalog: &ModelCatalog<P>, level: ThinkingLevel, wire: Option<ThinkingWire>) -> ThinkingMode {
+        let refused = catalog.refused_levels(&self.row.id);
+        let own = self.row.thinking_level.filter(|own| *own != level && !refused.contains(own) && self.row.provider.levels_on(wire).contains(own));
+        ThinkingMode::On(own)
     }
 
     pub fn row(&self) -> &LlmModel {
@@ -712,17 +767,29 @@ impl LlmClient {
         let (thinking, wire) = self.thinking(catalog, &facts, self.ask);
         let mut call = ChatCall { facts: &facts, messages: &messages, tools: tools.as_deref(), stream, thinking, wire };
         tokio::pin!(stop);
-        match self.send_chat(catalog, &call, sink, &mut stop).await {
-            // A server that does not take the field: once more without it, and
-            // none for this row from now on (chat-features-2026-10-22.md T, decision 10).
-            Err(error) if thinking != ThinkingMode::Unsent && refusal_names_thinking(&error) => {
-                if catalog.refuse_thinking(&self.row.id) {
-                    tracing::warn!(model = self.row.model, %error, "the model's server refused the thinking field; it is not sent to this row again");
+        loop {
+            let error = match self.send_chat(catalog, &call, sink, &mut stop).await {
+                Err(error) if call.thinking != ThinkingMode::Unsent && refusal_names_thinking(&error) => error,
+                other => return other,
+            };
+            call.thinking = match call.thinking {
+                // A depth the model does not take: not again on this row, and
+                // the row's own or none instead (thinking-levels-all-2026-10-24.md 5).
+                ThinkingMode::On(Some(level)) => {
+                    if catalog.refuse_level(&self.row.id, level) {
+                        tracing::warn!(model = self.row.model, level = level.as_str(), %error, "the model's server refused the thinking depth; it is not sent to this row again");
+                    }
+                    self.after_refused_level(catalog, level, call.wire)
                 }
-                call.thinking = ThinkingMode::Unsent;
-                self.send_chat(catalog, &call, sink, &mut stop).await
-            }
-            other => other,
+                // A server that does not take the field: once more without it, and
+                // none for this row from now on (chat-features-2026-10-22.md T, decision 10).
+                _ => {
+                    if catalog.refuse_thinking(&self.row.id) {
+                        tracing::warn!(model = self.row.model, %error, "the model's server refused the thinking field; it is not sent to this row again");
+                    }
+                    ThinkingMode::Unsent
+                }
+            };
         }
     }
 
@@ -1822,6 +1889,92 @@ mod tests {
         assert_eq!(sent(&bodies)["output_config"], json!({"effort": "low"}));
     }
 
+    /// Every depth a family's API takes goes as its own value, and a depth
+    /// it does not take is dropped from the row (thinking-levels-all-2026-10-24.md).
+    #[tokio::test]
+    async fn every_depth_of_a_family_is_sent_and_no_other() {
+        use ThinkingLevel::*;
+        let sent = |bodies: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| bodies.lock().unwrap().pop().unwrap();
+        let chat = |client: LlmClient| async move { client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap() };
+        let all = json!(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+        let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
+        let openai = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "max", "thinking_levels": all})), &http());
+        assert_eq!(openai.row().thinking_levels, vec![Minimal, Low, Medium, High, Xhigh]);
+        assert_eq!(openai.row().thinking_level, None, "max is not OpenAI's");
+        for level in [Minimal, Low, Medium, High, Xhigh] {
+            chat(openai.clone().with_thinking_level(Some(level))).await;
+            assert_eq!(sent(&bodies)["reasoning_effort"], json!(level.as_str()));
+        }
+
+        let message = json!({"type": "message", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking": "always", "thinking_level": "minimal", "thinking_levels": all})), &http());
+        assert_eq!(claude.row().thinking_levels, vec![Low, Medium, High, Xhigh, Max]);
+        assert_eq!(claude.row().thinking_level, None, "minimal is not Anthropic's");
+        for level in [Low, Medium, High, Xhigh, Max] {
+            chat(claude.clone().with_thinking_level(Some(level))).await;
+            assert_eq!(sent(&bodies)["output_config"], json!({"effort": level.as_str()}));
+        }
+
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "thinking"]}), json!({"message": {"content": "ok"}, "done": true})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking_levels": all})), &http());
+        assert_eq!(ollama.row().thinking_levels, vec![Low, Medium, High]);
+        for level in [Low, Medium, High] {
+            chat(ollama.clone().with_thinking_level(Some(level))).await;
+            assert_eq!(sent(&bodies)["think"], json!(level.as_str()));
+        }
+    }
+
+    /// A depth the model refuses is not sent to the row again: the call goes
+    /// once more with the row's own depth, then with none, and the field
+    /// itself is kept (thinking-levels-all-2026-10-24.md 5).
+    #[tokio::test]
+    async fn a_refused_depth_falls_to_the_rows_own_then_to_none() {
+        use axum::routing::post;
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    let effort = body.get("reasoning_effort").and_then(Value::as_str).map(str::to_string);
+                    kept.lock().unwrap().push(body);
+                    match effort.as_deref() {
+                        Some("xhigh") | Some("minimal") => (
+                            axum::http::StatusCode::BAD_REQUEST,
+                            r#"{"error":{"message":"Unsupported value: 'reasoning_effort' does not support this value with this model."}}"#.to_string(),
+                        ),
+                        _ => (axum::http::StatusCode::OK, json!({"choices": [{"message": {"content": "ok"}}]}).to_string()),
+                    }
+                }
+            }),
+        );
+        let url = format!("{}/v1", serve(app).await);
+        let catalog = ModelCatalog::new(NoPull);
+        let efforts = |bodies: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| -> Vec<Option<String>> {
+            bodies.lock().unwrap().drain(..).map(|body| body.get("reasoning_effort").and_then(Value::as_str).map(str::to_string)).collect()
+        };
+        let row = row(json!({"service": "openai", "url": url, "model": "g", "thinking": "toggle", "thinking_level": "medium", "thinking_levels": ["minimal", "medium", "xhigh"], "id": "picky"}));
+        let client = LlmClient::new(&row, &http());
+
+        let reply = client.clone().with_thinking_level(Some(ThinkingLevel::Xhigh)).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.content, "ok");
+        assert_eq!(efforts(&bodies), [Some("xhigh".into()), Some("medium".into())], "the row's own after the refusal");
+        assert_eq!(catalog.refused_levels("picky"), vec![ThinkingLevel::Xhigh]);
+        assert!(!catalog.refuses_thinking("picky"), "the field itself is kept");
+        client.clone().with_thinking_level(Some(ThinkingLevel::Xhigh)).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(efforts(&bodies), [Some("medium".into())], "not sent again");
+
+        // The row's own refused too: no depth.
+        let own_refused = LlmClient::new(&LlmModel { thinking_level: Some(ThinkingLevel::Minimal), id: "pickier".into(), ..row.clone() }, &http());
+        own_refused.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(efforts(&bodies), [Some("minimal".into()), None]);
+        assert_eq!(catalog.refused_levels("pickier"), vec![ThinkingLevel::Minimal]);
+    }
+
     /// A server that refuses the field gets the call again without it, and
     /// the row is sent none from then on (decision 10); a refusal about
     /// something else is the call's error.
@@ -1847,7 +2000,8 @@ mod tests {
         );
         let url = format!("{}/v1", serve(app).await);
         let catalog = ModelCatalog::new(NoPull);
-        let client = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "g", "thinking": "always", "thinking_level": "low", "id": "refusing"})), &http());
+        // Off is `reasoning_effort: none`, which carries no depth to fall back from.
+        let client = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "g", "thinking": "toggle", "id": "refusing"})), &http()).with_thinking(ThinkingAsk::Off);
         let reply = client.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(reply.content, "ok");
         let sent: Vec<bool> = bodies.lock().unwrap().drain(..).map(|body| body.get("reasoning_effort").is_some()).collect();

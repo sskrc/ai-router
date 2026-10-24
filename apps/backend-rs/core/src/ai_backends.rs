@@ -34,7 +34,8 @@ pub enum RowField {
     /// How the model thinks (T): `auto`, `toggle`, `always`, `none`.
     Thinking,
     ThinkingLevel,
-    /// The depths the user may choose from (a subset of low, medium, high).
+    /// The depths the user may choose from (a subset of the family's
+    /// [`ServiceTraits::thinking_levels`]).
     ThinkingLevels,
     /// Only for a family with more than one way ([`ServiceTraits::thinking_wires`]).
     ThinkingWire,
@@ -112,6 +113,9 @@ pub struct ServiceTraits {
     /// The ways a row may say whether its model thinks, the default first;
     /// empty for a family with one way.
     pub thinking_wires: Vec<crate::thinking::ThinkingWire>,
+    /// The depths its API takes, shallow to deep (`LlmProvider::thinking_levels`);
+    /// empty for a service that does not think.
+    pub thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     /// What a new row's URL looks like (empty for an engine hosted
     /// elsewhere, which has no port of the list).
     pub url_example: String,
@@ -146,6 +150,7 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 purposes: vec![Purpose::Chat, Purpose::Caption, Purpose::SubtitleTranslation],
                 default_group: provider.default_group().to_string(),
                 thinking_wires: provider.thinking_wires().to_vec(),
+                thinking_levels: provider.thinking_levels().to_vec(),
                 url_example: provider.url_example(spec.port),
                 model_example: Some(spec.model.clone().unwrap_or_else(|| provider.model_example().to_string())),
             }
@@ -177,6 +182,7 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 purposes,
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
                 thinking_wires: Vec::new(),
+                thinking_levels: Vec::new(),
                 url_example: spec.port.map(|port| format!("http://127.0.0.1:{port}")).unwrap_or_default(),
                 model_example: None,
             }
