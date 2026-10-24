@@ -142,7 +142,7 @@
 ### `separation`: 音源の分離
 
 - `GET /api/ai/models` → `200 {"models": [{"id": "UVR-MDX-NET-Inst_HQ_3", "label": "UVR-MDX-NET Inst HQ 3", "stems": ["vocals", "instrumental"]}]}`
-  - エンジンが使えるモデルの一覧です。行に管理者が許したモデルの一覧があり、バックエンドはそれ以外を送りません。
+  - エンジンが使えるモデルの一覧です。**先頭が既定のモデルです。** 行に管理者が許したモデルの一覧 (`allowed_models`) があり、バックエンドは許したもの以外を送りません。一覧が無い行は、先頭の 1 つだけを許したことになります。
 - `POST /api/ai/separate` (`multipart/form-data`)
   - `options` (JSON の文字列): `{"model": "<id>", "stems": ["vocals", "instrumental"]}`。`stems` を省くと、モデルの全部の stem。
   - `audio` (ファイル): `audio/wav`。**バックエンドが ffmpeg で作った PCM の WAV** (16 bit・44.1 kHz・ステレオ) だけが届きます。利用者のファイル (mp4 など) の容れ物は届きません。エンジンはそれ以外の形を `415` で断ります。

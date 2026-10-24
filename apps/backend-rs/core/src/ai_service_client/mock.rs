@@ -89,6 +89,8 @@ impl MockEngine {
             .route("/api/ai/generate", post(generate))
             .route("/api/ai/jobs/:id", get(job).delete(delete_job))
             .route("/api/ai/jobs/:id/outputs/:index", get(output))
+            // A WAV of a recording is more than axum's default of 2 MB.
+            .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(engine.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port for the mock engine");
         let address = listener.local_addr().expect("the mock engine's address");

@@ -122,7 +122,18 @@ pub struct AiEndpoint {
     /// output, and the backend cannot ask the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license_note: Option<String>,
+    /// `separation` rows: the models of the engine a user may ask for, by
+    /// their ids (`GET /api/ai/models`). Absent = the engine's first-listed
+    /// (its default) only. The admin's: the models differ much in what they
+    /// take of the GPU and the time, and the engine lists what it has, not
+    /// what it is meant to be asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_models: Option<Vec<String>>,
 }
+
+/// The most models a row may allow, and the longest id of one.
+pub const ALLOWED_MODELS_MAX: usize = 32;
+pub const ALLOWED_MODEL_MAX_CHARS: usize = 128;
 
 /// What an `image-gen` row allows when its admin said nothing: a few
 /// pictures of about a megapixel.
@@ -139,7 +150,33 @@ pub const MAX_MUSIC_SECONDS_BOUND: u32 = 600;
 /// The longest `license_note`, in characters.
 pub const LICENSE_NOTE_MAX_CHARS: usize = 200;
 
+/// A list of model ids as a row keeps it: each trimmed, those that are not an
+/// id (empty, too long, other than letters, digits and `_-.`) dropped, no id
+/// twice, no more than [`ALLOWED_MODELS_MAX`].
+fn clean_model_ids(ids: Vec<String>) -> Vec<String> {
+    let mut clean: Vec<String> = Vec::new();
+    for id in ids {
+        let id = id.trim().to_string();
+        let fits = !id.is_empty() && id.chars().count() <= ALLOWED_MODEL_MAX_CHARS && id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
+        if fits && !clean.contains(&id) && clean.len() < ALLOWED_MODELS_MAX {
+            clean.push(id);
+        }
+    }
+    clean
+}
+
 impl AiEndpoint {
+    /// Of the models an engine lists, those a user may ask this row for: the
+    /// ones the admin allowed (in the engine's order), or the engine's
+    /// first-listed alone when the admin said nothing. A model the admin
+    /// allowed that the engine does not list is not one the row can serve.
+    pub fn permitted_models<'a, T>(&self, listed: &'a [T], id_of: impl Fn(&T) -> &str) -> Vec<&'a T> {
+        match &self.allowed_models {
+            None => listed.first().into_iter().collect(),
+            Some(allowed) => listed.iter().filter(|model| allowed.iter().any(|id| id == id_of(model))).collect(),
+        }
+    }
+
     /// The most images one request to this row may make.
     pub fn image_count_limit(&self) -> u32 {
         self.max_images.unwrap_or(DEFAULT_MAX_IMAGES).clamp(1, MAX_IMAGES_BOUND)
@@ -203,6 +240,7 @@ impl AiEndpoint {
             max_image_side: None,
             max_duration: None,
             license_note: None,
+            allowed_models: None,
         }
     }
 
@@ -258,6 +296,7 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             endpoint.license_note = trimmed(endpoint.license_note)
                 .filter(|_| takes(RowField::LicenseNote))
                 .map(|note| note.chars().filter(|ch| !ch.is_control()).take(LICENSE_NOTE_MAX_CHARS).collect());
+            endpoint.allowed_models = endpoint.allowed_models.filter(|_| takes(RowField::AllowedModels)).map(clean_model_ids);
             endpoint.id = trimmed(endpoint.id);
             endpoint.max_parallel = endpoint
                 .max_parallel
@@ -871,7 +910,7 @@ mod ai_endpoint_tests {
     #[test]
     fn the_default_table_is_what_the_setup_installed() {
         let services = |installed: Option<&str>| installed_ai_endpoints(installed).into_iter().map(|row| row.service).collect::<Vec<_>>();
-        assert_eq!(services(None), ["ollama", "whisper", "yomitoku", "face", "clip"]);
+        assert_eq!(services(None), ["ollama", "whisper", "yomitoku", "face", "clip", "kokoro", "separator"]);
         assert_eq!(services(Some("whisper yomitoku clip")), ["whisper", "yomitoku", "clip"]);
         assert!(services(Some("")).is_empty());
         assert_eq!(installed_ai_endpoints(Some("whisper"))[0].url, "http://127.0.0.1:8604");

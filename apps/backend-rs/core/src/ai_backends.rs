@@ -48,6 +48,8 @@ pub enum RowField {
     /// `image-gen` and `music-gen`: the engine's version and licence, in
     /// the admin's words.
     LicenseNote,
+    /// `separation`: the models of the engine users may ask for (U).
+    AllowedModels,
 }
 
 /// What a row can be used for. A row serves a use when its service's
@@ -163,6 +165,7 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 fields: match family {
                     Family::ImageGen => vec![RowField::Benchmark, RowField::MaxImages, RowField::MaxImageSide, RowField::LicenseNote],
                     Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
+                    Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
                     _ => vec![RowField::Benchmark],
                 },
                 takes_key: false,
@@ -346,6 +349,34 @@ mod tests {
         let long = "a".repeat(500);
         let cut = table(serde_json::json!([{"service": "music-gen", "url": "http://10.0.0.6:9000", "group": "r", "license_note": long}]));
         assert_eq!(cut[0].license_note.as_deref().map(|note| note.chars().count()), Some(crate::config::LICENSE_NOTE_MAX_CHARS));
+    }
+
+    /// A separation row's allowed models are ids, clean and few; another
+    /// service's row has none. Unset, a row serves the engine's first-listed
+    /// model only; set, those it lists that the admin allowed.
+    #[test]
+    fn a_separation_row_serves_the_models_its_admin_allowed() {
+        let many: Vec<String> = (0..60).map(|n| format!("m{n}")).collect();
+        let rows = table(serde_json::json!([
+            {"service": "separator", "url": "http://127.0.0.1:8606", "group": "gpu1"},
+            {"service": "separator", "url": "http://127.0.0.1:8606", "group": "gpu1",
+             "allowed_models": [" htdemucs ", "htdemucs", "../etc", "", "UVR-MDX-NET-Inst_HQ_3", "a b", "x".repeat(200)]},
+            {"service": "separator", "url": "http://127.0.0.1:8606", "group": "gpu1", "allowed_models": []},
+            {"service": "separator", "url": "http://127.0.0.1:8606", "group": "gpu1", "allowed_models": many},
+            {"service": "kokoro", "url": "http://127.0.0.1:8605", "group": "gpu1", "allowed_models": ["x"]},
+        ]));
+        assert_eq!(rows[0].allowed_models, None);
+        assert_eq!(rows[1].allowed_models.as_deref(), Some(["htdemucs".to_string(), "UVR-MDX-NET-Inst_HQ_3".to_string()].as_slice()));
+        assert_eq!(rows[2].allowed_models.as_deref(), Some([].as_slice()), "an empty list allows none");
+        assert_eq!(rows[3].allowed_models.as_ref().map(Vec::len), Some(crate::config::ALLOWED_MODELS_MAX));
+        assert_eq!(rows[4].allowed_models, None, "a service without models drops the field");
+
+        let listed = ["UVR-MDX-NET-Inst_HQ_3", "htdemucs", "htdemucs_ft"];
+        let ids = |row: &AiEndpoint| row.permitted_models(&listed, |id| id).into_iter().copied().collect::<Vec<_>>();
+        assert_eq!(ids(&rows[0]), ["UVR-MDX-NET-Inst_HQ_3"], "the default alone");
+        assert_eq!(ids(&rows[1]), ["UVR-MDX-NET-Inst_HQ_3", "htdemucs"], "the engine's order, what it lists");
+        assert!(ids(&rows[2]).is_empty());
+        assert!(AiEndpoint::new("separator", "http://x", "g").permitted_models::<&str>(&[], |id| id).is_empty());
     }
 
     /// A row is measured by its switch; without one, unless it is on a
