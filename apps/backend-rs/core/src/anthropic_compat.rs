@@ -290,6 +290,13 @@ pub fn convert_tools(tools: &[Value]) -> Vec<Value> {
                 schema["type"] = json!("object");
             }
             let mut converted = json!({ "name": name, "input_schema": schema });
+            // Without this the API holds a call's arguments back until they
+            // are complete, and the card for a file being written has nothing
+            // to show. The arguments are then ours to check: the reply reader
+            // already turns an unparseable one into a tool error.
+            if crate::tool_draft::is_drafted(name) {
+                converted["eager_input_streaming"] = json!(true);
+            }
             if let Some(description) = function.get("description").and_then(Value::as_str).filter(|text| !text.is_empty()) {
                 converted["description"] = json!(description);
             }
@@ -374,6 +381,8 @@ struct PartialToolUse {
     id: String,
     name: String,
     input: String,
+    /// How far the model has got with a file-writing call's input.
+    scan: crate::tool_draft::DraftScan,
 }
 
 /// Incremental SSE parser for `stream: true`. Feed it bytes as they arrive;
@@ -479,6 +488,7 @@ impl StreamAccumulator {
                             id: block.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
                             name: block.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
                             input: String::new(),
+                            scan: Default::default(),
                         },
                     );
                 }
@@ -510,6 +520,16 @@ impl StreamAccumulator {
                         let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
                         if let (Some(tool), Some(fragment)) = (self.tools.get_mut(&index), delta.get("partial_json").and_then(Value::as_str)) {
                             tool.input.push_str(fragment);
+                            tool.scan.push(fragment);
+                            if crate::tool_draft::is_drafted(&tool.name) {
+                                events.push(StreamEvent::ToolDraft(crate::tool_draft::ToolDraft {
+                                    index,
+                                    tool: tool.name.clone(),
+                                    target: tool.scan.target().map(str::to_string),
+                                    lines: tool.scan.lines(),
+                                    bytes: tool.scan.bytes(),
+                                }));
+                            }
                         }
                     }
                     _ => {}
@@ -828,6 +848,30 @@ mod tests {
             assert_eq!(reply.finish_reason.as_deref(), Some("tool_use"));
             assert!(reply.error.is_none());
         }
+    }
+
+    /// chat-features-2026-10-22.md B: the input of a file-writing call, as
+    /// `input_json_delta` pieces, reported as it arrives; and its definition
+    /// asks the API to stream it.
+    #[test]
+    fn a_file_being_written_is_reported_and_asked_to_stream() {
+        let line = |value: serde_json::Value| format!("data: {value}\n\n");
+        let mut accumulator = StreamAccumulator::new();
+        let mut events = accumulator.push(line(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "write_file", "input": {}}})).as_bytes());
+        for fragment in ["{\"path\":\"/n.md\",\"content\":\"a\\nb", "\\nc\\n"] {
+            events.extend(accumulator.push(line(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": fragment}})).as_bytes()));
+        }
+        let drafts: Vec<_> = events.into_iter().filter_map(|event| match event { StreamEvent::ToolDraft(draft) => Some(draft), _ => None }).collect();
+        assert_eq!(drafts.len(), 2);
+        assert_eq!((drafts[0].index, drafts[0].lines, drafts[0].target.as_deref()), (1, 1, Some("/n.md")));
+        assert_eq!(drafts[1].lines, 3);
+
+        let tools = convert_tools(&[
+            json!({"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}}),
+            json!({"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}),
+        ]);
+        assert_eq!(tools[0]["eager_input_streaming"], json!(true));
+        assert!(tools[1].get("eager_input_streaming").is_none());
     }
 
     #[test]

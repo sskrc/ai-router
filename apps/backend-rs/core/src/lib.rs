@@ -43,6 +43,7 @@ pub mod settings;
 pub mod setup_constants;
 pub mod text_tokens;
 pub mod thinking;
+pub mod tool_draft;
 pub mod transcription;
 pub mod util;
 pub mod whisper_cpp;

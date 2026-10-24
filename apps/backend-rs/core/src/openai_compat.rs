@@ -478,6 +478,8 @@ pub fn parse_non_stream(payload: &Value) -> Result<ChatReply, String> {
 pub enum StreamEvent {
     Content(String),
     Reasoning(String),
+    /// A file-writing call's arguments are coming in (`tool_draft`).
+    ToolDraft(crate::tool_draft::ToolDraft),
     Done,
 }
 
@@ -486,6 +488,8 @@ struct PartialToolCall {
     id: Option<String>,
     name: String,
     arguments: String,
+    /// How far the model has got with a file-writing call's arguments.
+    scan: crate::tool_draft::DraftScan,
 }
 
 /// Incremental SSE parser for `stream: true`. Feed it bytes as they arrive;
@@ -654,7 +658,7 @@ impl StreamAccumulator {
                 }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                     for call in calls {
-                        self.apply_tool_call_delta(call);
+                        self.apply_tool_call_delta(call, events);
                     }
                 }
             }
@@ -662,7 +666,7 @@ impl StreamAccumulator {
         self.reply.raw_chunk_count += 1;
     }
 
-    fn apply_tool_call_delta(&mut self, call: &Value) {
+    fn apply_tool_call_delta(&mut self, call: &Value, events: &mut Vec<StreamEvent>) {
         let Some(object) = call.as_object() else {
             return;
         };
@@ -695,7 +699,19 @@ impl StreamAccumulator {
                 }
             }
             match function.get("arguments") {
-                Some(Value::String(fragment)) => partial.arguments.push_str(fragment),
+                Some(Value::String(fragment)) => {
+                    partial.arguments.push_str(fragment);
+                    partial.scan.push(fragment);
+                    if crate::tool_draft::is_drafted(&partial.name) {
+                        events.push(StreamEvent::ToolDraft(crate::tool_draft::ToolDraft {
+                            index,
+                            tool: partial.name.clone(),
+                            target: partial.scan.target().map(str::to_string),
+                            lines: partial.scan.lines(),
+                            bytes: partial.scan.bytes(),
+                        }));
+                    }
+                }
                 Some(Value::Object(map)) => {
                     partial.arguments = Value::Object(map.clone()).to_string()
                 }
@@ -1184,6 +1200,39 @@ mod tests {
         assert_eq!(reply.tool_calls.len(), 1);
         assert_eq!(reply.tool_calls[0].arguments, json!({"path": "/x"}));
         assert!(reply.finish_reason.is_none());
+    }
+
+    /// chat-features-2026-10-22.md B: a file-writing call's arguments come in
+    /// pieces, and each piece says where the file stands. The text itself is
+    /// not in the event, and a call to another tool has none.
+    #[test]
+    fn a_file_being_written_is_reported_as_it_arrives() {
+        let chunk = |index: u32, name: Option<&str>, arguments: &str| {
+            let function = match name {
+                Some(name) => json!({"name": name, "arguments": arguments}),
+                None => json!({"arguments": arguments}),
+            };
+            format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": index, "id": format!("c{index}"), "function": function}]}}]}))
+        };
+        let mut acc = StreamAccumulator::new();
+        let mut drafts = Vec::new();
+        for text in [
+            chunk(0, Some("write_file"), "{\"target\":\"/a/note.md\",\"content\":\"one\\ntw"),
+            chunk(0, None, "o\\nthree"),
+            chunk(1, Some("read_file"), "{\"path\":\"/x\"}"),
+        ] {
+            for event in acc.push(text.as_bytes()) {
+                if let StreamEvent::ToolDraft(draft) = event {
+                    drafts.push(draft);
+                }
+            }
+        }
+        assert_eq!(drafts.len(), 2, "no draft for read_file: {drafts:?}");
+        assert_eq!((drafts[0].index, drafts[0].lines, drafts[0].target.as_deref()), (0, 1, Some("/a/note.md")));
+        assert_eq!((drafts[1].lines, drafts[1].target.as_deref()), (2, Some("/a/note.md")));
+        // The call itself is read as before.
+        let reply = acc.finish();
+        assert_eq!(reply.tool_calls.len(), 2);
     }
 
     /// An error object mid-stream (rate limit after the headers went out).

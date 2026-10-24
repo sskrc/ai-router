@@ -483,6 +483,11 @@ pub const WIRE_BLOCKS: &str = "wire_blocks";
 pub trait ReplySink: Send {
     fn content(&mut self, text: &str) -> impl Future<Output = ()> + Send;
     fn thinking(&mut self, text: &str) -> impl Future<Output = ()> + Send;
+    /// A file-writing call whose arguments are still being written. Most
+    /// sinks have no card to draw it on.
+    fn tool_draft(&mut self, _draft: &crate::tool_draft::ToolDraft) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 impl ReplySink for () {
@@ -1108,6 +1113,7 @@ async fn stream_openai_reply(
                     sink.content(&text).await;
                 }
                 oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
+                oai::StreamEvent::ToolDraft(draft) => sink.tool_draft(&draft).await,
                 oai::StreamEvent::Done => {}
             }
         }
@@ -1164,6 +1170,7 @@ async fn stream_anthropic_reply(
                     sink.content(&text).await;
                 }
                 oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
+                oai::StreamEvent::ToolDraft(draft) => sink.tool_draft(&draft).await,
                 oai::StreamEvent::Done => {}
             }
         }
