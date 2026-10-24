@@ -1,6 +1,6 @@
 # FFmpeg 変換の詳細モード (2026-10-23、段 Q1・Q2)
 
-方針は [chat-features-2026-10-22.md](../plan/open/chat-features-2026-10-22.md) の Q。測ったことは [ffmpeg-advanced-conversion-2026-10-23.md](../research/done/ffmpeg-advanced-conversion-2026-10-23.md) (段 Q0)。
+方針は [chat-features-2026-10-22.md](../plan/done/chat-features-2026-10-22.md) の Q。測ったことは [ffmpeg-advanced-conversion-2026-10-23.md](../research/done/ffmpeg-advanced-conversion-2026-10-23.md) (段 Q0)。
 
 変換のダイアログに「詳細」を足した。コンテナと、映像・音声・字幕のそれぞれを「既定・エンコード・コピー・書き出さない」から選び、エンコーダを名前で選べる。解像度・フレームレート・CRF かビットレート・サンプルレート・チャンネル数・トラックの選択と除外・メタデータ・切り出しも選べる。チャットの `ffmpeg_convert` も、同じ型を `advanced` で受ける。通常のモードは今のまま。
 
