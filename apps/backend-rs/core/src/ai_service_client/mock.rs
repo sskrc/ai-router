@@ -55,6 +55,8 @@ struct Engine {
     requests: Mutex<HashMap<&'static str, usize>>,
     /// The last JSON body of each route.
     bodies: Mutex<HashMap<&'static str, Value>>,
+    /// The last audio a route was sent (a separation's WAV).
+    audios: Mutex<HashMap<&'static str, Vec<u8>>>,
 }
 
 /// A running mock engine.
@@ -115,6 +117,11 @@ impl MockEngine {
     /// The last JSON body (or a separation's options) sent to `name`.
     pub fn last_body(&self, name: &str) -> Option<Value> {
         self.engine.bodies.lock().get(name).cloned()
+    }
+
+    /// The audio the route `name` was last sent.
+    pub fn last_audio(&self, name: &str) -> Option<Vec<u8>> {
+        self.engine.audios.lock().get(name).cloned()
     }
 
     /// Whether the job `id` was deleted.
@@ -320,6 +327,7 @@ async fn separate(State(engine): State<Arc<Engine>>, headers: HeaderMap, mut for
         }
     }
     engine.bodies.lock().insert("separate", options.clone());
+    engine.audios.lock().insert("separate", input.clone());
     if !(input.len() >= 12 && &input[..4] == b"RIFF" && &input[8..12] == b"WAVE") {
         return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media", "not a WAV");
     }

@@ -594,6 +594,9 @@ settings! {
     ai_index_max_image_pixels: u64 = 1_572_864, env("AI_INDEX_MAX_IMAGE_PIXELS"), [], check(|value| at_least(*value, 1));
     ai_index_video_frame_interval_seconds: u64 = 60, env("AI_INDEX_VIDEO_FRAME_INTERVAL_SECONDS"), [], check(|value| at_least(*value, 1));
     ai_index_batch_size: u64 = 128, env("AI_INDEX_BATCH_SIZE"), [], check(|value| at_least(*value, 1));
+    /// The longest recording (minutes) that is split into stems: a longer one
+    /// is refused when the job is asked for (chat-features-2026-10-22.md U).
+    separation_max_minutes: u64 = 30, env("SEPARATION_MAX_MINUTES"), [], check(|value| at_least(*value, 1));
     /// The AI services: where each listens and which resource (group) it
     /// occupies; a model row per model of the chat and the captions.
     /// An AI service is there to take work when the table has a row for it
