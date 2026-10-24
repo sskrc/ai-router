@@ -23,7 +23,7 @@ use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
-use crate::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingMode, ThinkingSupport, ThinkingWire};
+use crate::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingLevel, ThinkingMode, ThinkingSupport, ThinkingWire};
 use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::StatusCode;
@@ -102,12 +102,12 @@ impl LlmProvider {
     pub fn row_fields(self) -> &'static [RowField] {
         use RowField::*;
         match self {
-            Self::Ollama => &[Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, MaxParallel, Benchmark],
+            Self::Ollama => &[Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark],
             Self::OpenAi => &[
-                ApiKey, Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingWire, MaxParallel, Benchmark,
+                ApiKey, Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark,
             ],
             Self::Anthropic => {
-                &[ApiKey, Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingWire, MaxParallel, Benchmark]
+                &[ApiKey, Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]
             }
         }
     }
@@ -517,6 +517,8 @@ pub struct LlmClient {
     row: LlmModel,
     /// What the caller asks of the model's thinking.
     ask: ThinkingAsk,
+    /// The depth the user chose; used only when the row offers it.
+    level: Option<ThinkingLevel>,
 }
 
 /// One chat call as it is sent (twice when the thinking field is refused).
@@ -531,7 +533,7 @@ struct ChatCall<'a> {
 
 impl LlmClient {
     pub fn new(row: &LlmModel, http: &LlmHttp) -> Self {
-        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone(), ask: ThinkingAsk::default() }
+        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone(), ask: ThinkingAsk::default(), level: None }
     }
 
     /// The same row, asking `ask` of the model's thinking: the user's switch
@@ -540,6 +542,18 @@ impl LlmClient {
     pub fn with_thinking(mut self, ask: ThinkingAsk) -> Self {
         self.ask = ask;
         self
+    }
+
+    /// The depth the user chose (`ChatRequest::thinking_level`). It counts
+    /// only if the row offers it (`thinking::pick_level`).
+    pub fn with_thinking_level(mut self, level: Option<ThinkingLevel>) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// The depth the user chose, for a client made for a task's child.
+    pub fn thinking_level_chosen(&self) -> Option<ThinkingLevel> {
+        self.level
     }
 
     /// What the caller asks of the model's thinking.
@@ -555,7 +569,8 @@ impl LlmClient {
         let mode = if catalog.refuses_thinking(&self.row.id) {
             ThinkingMode::Unsent
         } else {
-            crate::thinking::resolve(self.row.thinking, facts.thinking.support, self.row.thinking_level, ask)
+            let level = crate::thinking::pick_level(self.level, &self.row.thinking_levels, self.row.thinking_level);
+            crate::thinking::resolve(self.row.thinking, facts.thinking.support, level, ask)
         };
         let wire = self.row.thinking_wire.or(facts.thinking.wire).or_else(|| self.row.provider.thinking_wires().first().copied());
         (mode, wire)
@@ -1762,6 +1777,49 @@ mod tests {
         let stops = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "s", "thinking": "toggle", "thinking_wire": "between_tools"})), &http());
         stops.with_thinking(ThinkingAsk::Off).chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(sent(&bodies)["thinking"], json!({"type": "between_tools"}));
+    }
+
+    /// The depth the user chose reaches the body only where the admin
+    /// offered it (chat-features-2026-10-22.md T, 10-24): else the row's own
+    /// depth goes, and a row that offers none ignores the choice.
+    #[tokio::test]
+    async fn the_users_depth_is_sent_only_where_the_row_offers_it() {
+        let sent = |bodies: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| bodies.lock().unwrap().pop().unwrap();
+        let chat = |client: LlmClient| async move { client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap() };
+        let high = Some(ThinkingLevel::High);
+
+        // OpenAI-compatible, reasoning_effort: offered low and high, default medium.
+        let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
+        let offers = LlmClient::new(
+            &row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium", "thinking_levels": ["high", "low", "high", "huge"]})),
+            &http(),
+        );
+        assert_eq!(offers.row().thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High], "kept in order, without repeats or unknown values");
+        chat(offers.clone().with_thinking_level(high)).await;
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("high"));
+        chat(offers.clone().with_thinking_level(Some(ThinkingLevel::Medium))).await;
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("medium"), "not offered: the row's own");
+        chat(offers.clone()).await;
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("medium"), "not chosen: the row's own");
+        chat(offers.clone().with_thinking(ThinkingAsk::Off).with_thinking_level(high)).await;
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("none"), "off stays off whatever the depth");
+        let closed = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium"})), &http());
+        chat(closed.with_thinking_level(high)).await;
+        assert_eq!(sent(&bodies)["reasoning_effort"], json!("medium"), "a row that offers none ignores the choice");
+
+        // Ollama: the string.
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "thinking"]}), json!({"message": {"content": "ok"}, "done": true})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking_levels": ["low", "high"]})), &http());
+        chat(ollama.with_thinking_level(Some(ThinkingLevel::Low))).await;
+        assert_eq!(sent(&bodies)["think"], json!("low"));
+
+        // Anthropic: the effort.
+        let message = json!({"type": "message", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking": "always", "thinking_levels": ["low", "high"]})), &http());
+        chat(claude.with_thinking_level(Some(ThinkingLevel::Low))).await;
+        assert_eq!(sent(&bodies)["output_config"], json!({"effort": "low"}));
     }
 
     /// A server that refuses the field gets the call again without it, and

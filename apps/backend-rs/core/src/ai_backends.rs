@@ -34,6 +34,8 @@ pub enum RowField {
     /// How the model thinks (T): `auto`, `toggle`, `always`, `none`.
     Thinking,
     ThinkingLevel,
+    /// The depths the user may choose from (a subset of low, medium, high).
+    ThinkingLevels,
     /// Only for a family with more than one way ([`ServiceTraits::thinking_wires`]).
     ThinkingWire,
     /// How many calls the row takes at once (L).

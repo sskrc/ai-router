@@ -82,10 +82,16 @@ pub struct AiEndpoint {
     /// know costs the field, not the row (`parse_ai_endpoints`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingSupport>,
-    /// LLM rows: how deeply a thinking model thinks. Absent = the server's
-    /// default. The admin's, never the user's.
+    /// LLM rows: how deeply a thinking model thinks when the user has not
+    /// chosen. Absent = the server's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<ThinkingLevel>,
+    /// LLM rows: the depths the admin lets the user choose from
+    /// (chat-features-2026-10-22.md T, 10-24). Absent or empty = the user
+    /// does not choose and `thinking_level` is used. Kept in the order low,
+    /// medium, high without repeats (`thinking::offered_levels`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_levels: Option<Vec<ThinkingLevel>>,
     /// LLM rows of a family with more than one way to say it
     /// (`LlmProvider::thinking_wires`); one of another family is dropped.
     /// Absent = what the server shows, else the family's first.
@@ -233,6 +239,7 @@ impl AiEndpoint {
             confirm_reads: None,
             thinking: None,
             thinking_level: None,
+            thinking_levels: None,
             thinking_wire: None,
             max_parallel: None,
             benchmark: None,
@@ -304,6 +311,11 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
                 .map(|limit| limit.min(MAX_PARALLEL_CALLS));
             endpoint.thinking = endpoint.thinking.filter(|_| takes(RowField::Thinking));
             endpoint.thinking_level = endpoint.thinking_level.filter(|_| takes(RowField::ThinkingLevel));
+            endpoint.thinking_levels = endpoint
+                .thinking_levels
+                .filter(|_| takes(RowField::ThinkingLevels))
+                .map(crate::thinking::offered_levels)
+                .filter(|levels| !levels.is_empty());
             // A way of saying it that the row's family does not have is dropped.
             let wires = LlmProvider::of(&endpoint.service).map(LlmProvider::thinking_wires).unwrap_or_default();
             endpoint.thinking_wire = endpoint.thinking_wire.filter(|wire| takes(RowField::ThinkingWire) && wires.contains(wire));
@@ -369,6 +381,14 @@ fn drop_unknown_choices(row: &mut serde_json::Value) {
     drop_unless("thinking", known::<ThinkingSupport>);
     drop_unless("thinking_level", known::<ThinkingLevel>);
     drop_unless("thinking_wire", known::<ThinkingWire>);
+    // The depths the user may choose: a value this build does not know costs
+    // the value, not the list.
+    if let Some(levels) = object.get_mut("thinking_levels") {
+        *levels = match levels.as_array() {
+            Some(items) => serde_json::Value::Array(items.iter().filter(|item| known::<ThinkingLevel>(item)).cloned().collect()),
+            None => serde_json::Value::Null,
+        };
+    }
 }
 
 /// What is wrong with the rows of a table sent to be saved: each needs a
@@ -415,6 +435,8 @@ pub struct LlmModel {
     pub thinking: Option<ThinkingSupport>,
     /// See [`AiEndpoint::thinking_level`].
     pub thinking_level: Option<ThinkingLevel>,
+    /// See [`AiEndpoint::thinking_levels`]; empty = the user does not choose.
+    pub thinking_levels: Vec<ThinkingLevel>,
     /// See [`AiEndpoint::thinking_wire`]; `None` = what the server shows.
     pub thinking_wire: Option<ThinkingWire>,
     /// See [`AiEndpoint::max_parallel`], with the default applied.
@@ -464,6 +486,7 @@ impl LlmModel {
                 .unwrap_or_else(|| row_reach(&endpoint.url) == RowReach::OtherNode),
             thinking: endpoint.thinking,
             thinking_level: endpoint.thinking_level,
+            thinking_levels: crate::thinking::offered_levels(endpoint.thinking_levels.clone().unwrap_or_default()),
             thinking_wire: endpoint.thinking_wire.filter(|wire| provider.thinking_wires().contains(wire)),
             max_parallel: endpoint.max_parallel.map_or(1, |limit| limit.clamp(1, MAX_PARALLEL_CALLS) as usize),
         })
@@ -482,6 +505,7 @@ impl LlmModel {
         endpoint.confirm_reads = Some(self.confirm_reads);
         endpoint.thinking = self.thinking;
         endpoint.thinking_level = self.thinking_level;
+        endpoint.thinking_levels = (!self.thinking_levels.is_empty()).then(|| self.thinking_levels.clone());
         endpoint.thinking_wire = self.thinking_wire;
         endpoint.max_parallel = (self.max_parallel > 1).then_some(self.max_parallel as u32);
         endpoint.benchmark = Some(self.benchmark);
@@ -967,6 +991,29 @@ mod ai_endpoint_tests {
         assert_eq!(models[0].temperature, Some(0.6));
         assert_eq!(models[0].context_length, Some(16384));
         assert_eq!(models[0].images, None, "Ollama answers whether a model takes images; the row does not say");
+    }
+
+    /// The depths a row lets the user choose from (T, 10-24): kept in the
+    /// order low, medium, high without repeats, a value this build does not
+    /// know costs the value (not the list), an empty list is none, and a row
+    /// that is not an LLM has none.
+    #[test]
+    fn a_row_keeps_the_depths_the_user_may_choose() {
+        let rows = parse_ai_endpoints(
+            r#"[{"group":"","service":"openai","url":"http://x/v1","model":"a","thinking_levels":["high","low","high","xhigh"]},
+                {"group":"","service":"openai","url":"http://x/v1","model":"b","thinking_levels":[]},
+                {"group":"","service":"openai","url":"http://x/v1","model":"c","thinking_levels":"high"},
+                {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking_levels":["low"]}]"#,
+        );
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
+        assert_eq!(rows[1].thinking_levels, None);
+        assert_eq!(rows[2].thinking_levels, None);
+        assert_eq!(rows[3].thinking_levels, None);
+        let models = llm_models(&rows, &Default::default());
+        assert_eq!(models[0].thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High]);
+        assert_eq!(models[0].to_endpoint().thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
+        assert!(serde_json::to_value(&rows[1]).unwrap().get("thinking_levels").is_none(), "none is not written back");
     }
 
     /// A row says how its model thinks (chat-features-2026-10-22.md T1):

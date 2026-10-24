@@ -1,7 +1,9 @@
 //! Whether a model thinks, and how deeply (chat-features-2026-10-22.md T).
 //!
-//! The admin says, row by row, how a model thinks ([`ThinkingSupport`]) and
-//! how deeply ([`ThinkingLevel`]); the user says only whether to think. What
+//! The admin says, row by row, how a model thinks ([`ThinkingSupport`]),
+//! how deeply by default ([`ThinkingLevel`]) and which depths the user may
+//! choose from; the user says whether to think and, among those, how
+//! deeply ([`pick_level`]). What
 //! is sent is decided in one place, [`resolve`], from the row, what the
 //! server says of the model, and what the caller asks; each family's wire
 //! layer then writes that [`ThinkingMode`] in its own way
@@ -44,6 +46,37 @@ impl ThinkingLevel {
             Self::Medium => "medium",
             Self::High => "high",
         }
+    }
+}
+
+/// A list of depths as a row keeps it: low, medium, high, each once.
+pub fn offered_levels(levels: Vec<ThinkingLevel>) -> Vec<ThinkingLevel> {
+    [ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High].into_iter().filter(|level| levels.contains(level)).collect()
+}
+
+/// The depth of a call: the user's choice when the admin offered it, else
+/// the row's own. A choice the row does not offer is not an error; it falls
+/// to the row's depth (the server decides, whatever a client sends).
+pub fn pick_level(chosen: Option<ThinkingLevel>, offered: &[ThinkingLevel], default: Option<ThinkingLevel>) -> Option<ThinkingLevel> {
+    chosen.filter(|level| offered.contains(level)).or(default)
+}
+
+/// The depths the user may choose from on a row: what the admin offered,
+/// but only where a depth is sent at all. A model not known to think takes
+/// none, and a server told by `chat_template_kwargs` has no depth. The one
+/// rule, for the chat's list (`/ai/status`) and the settings screen alike.
+pub fn choosable_levels(support: Option<ThinkingSupport>, wire: Option<ThinkingWire>, offered: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
+    let thinks = matches!(support, Some(ThinkingSupport::Toggle | ThinkingSupport::Always));
+    if !thinks || wire.is_some_and(|wire| !wire.carries_depth()) {
+        return Vec::new();
+    }
+    offered.to_vec()
+}
+
+impl ThinkingWire {
+    /// Whether the way of saying it has room for a depth.
+    pub fn carries_depth(self) -> bool {
+        !matches!(self, Self::ChatTemplateKwargs)
     }
 }
 
@@ -141,6 +174,22 @@ mod tests {
 
     /// The row wins over the server; nothing known is nothing sent; off is
     /// off only where the model can stop, and a chore asks for the least.
+    #[test]
+    fn a_depth_is_the_users_only_when_the_admin_offered_it() {
+        use ThinkingLevel::{High, Low, Medium};
+        assert_eq!(offered_levels(vec![High, Low, High]), vec![Low, High]);
+        assert_eq!(pick_level(Some(Low), &[Low, High], Some(Medium)), Some(Low));
+        assert_eq!(pick_level(Some(Medium), &[Low, High], Some(High)), Some(High), "not offered: the row's own");
+        assert_eq!(pick_level(Some(Low), &[], None), None, "nothing offered: the user does not choose");
+        assert_eq!(pick_level(None, &[Low], Some(Medium)), Some(Medium));
+        let all = [Low, Medium, High];
+        assert_eq!(choosable_levels(Some(Toggle), None, &all), all);
+        assert_eq!(choosable_levels(Some(Always), Some(ThinkingWire::ReasoningEffort), &all), all);
+        assert!(choosable_levels(Some(Unsupported), None, &all).is_empty());
+        assert!(choosable_levels(None, None, &all).is_empty(), "not asked yet");
+        assert!(choosable_levels(Some(Toggle), Some(ThinkingWire::ChatTemplateKwargs), &all).is_empty(), "no depth on that wire");
+    }
+
     #[test]
     fn the_mode_follows_the_row_then_the_server_then_the_ask() {
         let high = Some(ThinkingLevel::High);

@@ -215,12 +215,13 @@
 ### 何をするか
 
 思考に対応するモデルでは、チャットの入力欄の横で、利用者が思考を ON/OFF できるようにする。初期値は ON。
-思考の深さ (`low`・`medium`・`high`) は、利用者には選ばせない。管理者が、モデルの行ごとに設定画面で決める。
+思考の深さ (`low`・`medium`・`high`) は、管理者が行ごとに、利用者が選べる深さを指定する。利用者はその中から入力欄で選ぶ (10-24 の指示。それまでは「利用者には選ばせない」だった)。
+管理者が何も指定しない行では、利用者は選べず、管理者の既定の深さ (`thinking_level`) を使う。
 
 | 誰が | 何を決める | どこで |
 | --- | --- | --- |
-| 管理者 | 行の思考の扱い (自動・切り替えられる・常に思考・対応しない)、思考の深さ、OpenAI 互換の行の送り方 | 設定画面のモデルの行 |
-| 利用者 | 思考を使うか (ON/OFF) | チャットの入力欄。ブラウザごとに覚える |
+| 管理者 | 行の思考の扱い (自動・切り替えられる・常に思考・対応しない)、既定の深さ、利用者が選べる深さ (`thinking_levels`)、OpenAI 互換の行の送り方 | 設定画面のモデルの行 |
+| 利用者 | 思考を使うか (ON/OFF)、管理者が許した深さの中から使う深さ | チャットの入力欄。ブラウザごとに覚える |
 
 ### 決めたこと
 
@@ -239,7 +240,7 @@
 4. **`/ai/status` の判定は、要求の中で調べない。**
    - `ChatModelRow` に `thinking: "toggle" | "always" | "none" | null` を足す。`null` はまだ調べていない行で、切り替えは出さない。
    - 写しは `services::liveness` の巡回に載せる。巡回で「つながる」と分かった LLM の行について、10 分に 1 回、`facts()` を呼んで行ごとの答えを覚える。設定の保存で巡回を起こす (`wake`) ときは、間隔を待たずに調べ直す。
-   - 同じ写しに `images: Option<bool>` も入れる (H で使う)。深さは一般ユーザーに渡さない。
+   - 同じ写しに `images: Option<bool>` も入れる (H で使う)。管理者の既定の深さは一般ユーザーに渡さない。渡すのは、利用者が選べる深さの一覧 `thinking_levels` だけ (10-24)。
    - 同じ写しを、管理者の設定画面にも「自動の答え」として出す (W)。
 5. **ON/OFF は利用者の要求ごとに送る。**
    - `ChatRequest.thinking: Option<bool>`。無い (None) は ON。
@@ -273,11 +274,17 @@
     - サブエージェントは、親のターンの ON/OFF に従う。深さは子の行のものを使う。
     - 字幕の翻訳 (I) は `Off`。
     - 画像の説明・RAG のキャプション (`describe_image`) は、今のまま変えない。
+13. **利用者が選べる深さ (10-24)。**
+    - 行の項目 `thinking_levels` (`low`・`medium`・`high` の部分集合。順は low・medium・high、重複なし、知らない値は値だけ捨てる。空は無しと同じ)。`AI_SERVICE_TRAITS` で `thinking_levels` を持つのは LLM の行だけ。
+    - 選べる深さは 1 か所の規則 `thinking::choosable_levels` で決める。思考する行 (`toggle`・`always`) で、送り方に深さがあるときだけ出す。対応しない行 (`none`) と `chat_template_kwargs` の行 (llama-server・vLLM、深さが送れない) には出さない。まだ答えを聞いていない `auto` の行も出さない。
+    - `ChatRequest.thinking_level` を足す。`llm.rs` の `resolve` の入口 (`pick_level`) で、利用者の値が行の `thinking_levels` に入っているときだけ使い、入っていなければ行の `thinking_level` にする。許可外の値は断らず、黙って行の既定に落とす (サーバーが必ず検査する。壊れた・古い画面の要求を拒まないため)。OFF は OFF のまま。
+    - サブエージェントは親の選択に従う。ただし子の行が許していない深さは、その行の既定になる。題名づけ・翻訳・ベンチマークは今まで通り最小。
+    - `/ai/status` の `ChatModelRow.thinking_levels` に、その行で選べる深さを返す。`localStorage` の `aiChat.thinkingLevel.<uid>` に端末ごとに覚え、行の一覧に無い深さは行の既定に戻す。
 12. **深さの値は 3 つだけ。** `low`・`medium`・`high`。設定画面は選択式にし、バックエンドの解析は、これ以外の文字列を捨てる。空は「サーバーの既定」。Anthropic の `xhigh`・`max` は出さない。
 
 ### しないこと
 
-- 利用者が深さを選べるようにすること。
+- 管理者が許していない深さを、利用者が選べるようにすること。
 - モデルの名前から、思考への対応や深さを推定すること。
 - 思考の長さの上限 (トークン数、`budget_tokens`) の設定。今の Anthropic のモデルは `budget_tokens` を拒む。
 - 会話の途中で ON/OFF を変えたときに、過去の思考を消す・つけ直すこと。
@@ -708,6 +715,7 @@ HyperFlame の項目は、ユーザーの指示で消した (10-23)。
 | **T2** | バックエンド: `ModelFacts.thinking` と 3 系統の読み取り。巡回 (`services::liveness`) での行ごとの写し (10 分・保存時)。`ChatModelRow` に `thinking`・`images` を足す (ts-rs の型も) | ✅ (2026-10-23。写しは `services/model_answers.rs`、巡回の後に 10 分ごと・保存で全部。pull はしない) |
 | **T3** | バックエンド: `ChatRequest.thinking`、`LlmClient::with_thinking` と `ThinkingMode` の解決、4 通りの送り方、Anthropic の `display`・温度を送らない・`disabled`/`between_tools`・署名の往復 (`wire_blocks`)、断られたときの再送、題名づけは `Off`、サブエージェントは親に従う、`measure` も同じ解決を通す。模擬のサーバーで本体を捕まえる試験 (対応しない行には指定が無い・OFF・ON と深さ・`always`・断られて外して再送・Anthropic の往復で署名が返る) | ✅ (2026-10-23、chat-thinking-backend-2026-10-23.md。ターンの中の切り詰めは今のコードに無い) |
 | **T4** | フロント: W の行に「思考」(自動・切り替えられる・常に思考・対応しない)、「思考の深さ」(既定・low・medium・high)、OpenAI 互換の行だけ「送り方」。入力欄の ON/OFF の切り替え (`aria-pressed`・`aria-label`+`title`、`localStorage` の `aiChat.thinking`、`toggle` の行だけ出す)。要求と承認の続きの要求に値を付ける。日本語・英語の文言。`controlNames` の試験 | ✅ (2026-10-24、入力欄は chat-thinking-switch-composer-2026-10-24.md、行の欄は ai-backends-settings-2026-10-24.md) |
+| **T6** | (10-24) 利用者が選べる深さ: 行の `thinking_levels`・`ChatRequest.thinking_level`・`resolve` の `pick_level`・`/ai/status` の一覧・入力欄の深さの選択・管理者の行の「利用者が選べる深さ」。試験 (解析・許可外・OFF・3 系統の本体・サブエージェント・状態の一覧・フロントの選択と保存・e2e `thinking-depth-is-sent`) | ✅ (2026-10-24、chat-thinking-depth-choice-2026-10-24.md) |
 | **T5** | dev の実機: gemma4:e4b で ON/OFF を切り替え、思考の表示が出る・出ないこと。対応しない行で切り替えが出ないこと。llama-server の行。管理者が深さを変えて、送った本体が変わること。[device-verification-pending-2026-10-13.md](../../research/open/device-verification-pending-2026-10-13.md) に書く | 残りの文書へ移した ([chat-features-remaining-2026-10-24.md](../open/chat-features-remaining-2026-10-24.md) の T5) |
 | **A0** | 実測: dev で長い会話 (思考と大きなツール結果、`write_file` の確認待ちを含む) を作り、開く応答の大きさ・フロントのヒープ・スマホ相当 (CPU/メモリを絞った headless) を測り、research に書く | ✅ |
 | **A1** | バックエンド: `thinking_chars`・`thinking_tail` の列、開く応答の切り詰め、ページ分け (`before`)、`details` の API。確認待ちが本文を持たないフロントで承認できる試験 | ✅ |
