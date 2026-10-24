@@ -223,6 +223,36 @@ pub async fn extract_audio_for_transcription(
     Ok(())
 }
 
+/// The sound of `source` from `start` for `duration` seconds as a 16-bit
+/// stereo WAV at 44.1 kHz in `target`: what a separation engine is given
+/// (docs/ai-service-protocols.md). The user's file, with its container, never
+/// reaches the engine: ffmpeg reads it here and the engine gets this.
+pub async fn extract_audio_section_wav(
+    source: &Path,
+    target: &Path,
+    start: f64,
+    duration: f64,
+    class: MediaJobClass,
+) -> Result<(), String> {
+    let target_file = crate::converter::create_output(target)
+        .map_err(|error| format!("could not create {}: {error}", target.display()))?;
+    let mut command = crate::ffmpeg::ffmpeg();
+    command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", &format!("{:.3}", start.max(0.0))]);
+    command.ffmpeg_input(source);
+    command
+        .args(["-t", &format!("{:.3}", duration.max(0.0)), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le"])
+        .ffmpeg_output(&target_file, &["-f", "wav"]);
+    let output = command
+        .run_media(EXTRACTION_TIMEOUT, class)
+        .await
+        .map_err(|error| format!("ffmpeg execution failed: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() { "ffmpeg could not extract the audio".to_string() } else { format!("ffmpeg could not extract the audio: {stderr}") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
