@@ -126,7 +126,11 @@ def run_pip(python_bin: str, command: str, args: Sequence[str]) -> None:
 def install_args(lock_path: Path) -> list[str]:
     """pip's arguments for one list; the list itself says the indexes, the
     hashes and that only wheels go in but its sdists."""
-    return ["--require-hashes", "--no-deps", "--no-build-isolation", "-r", str(lock_path)]
+    # --ignore-requires-python: kokoro and misaki say `<3.13` of themselves and
+    # run on the venv's 3.14 (the speech's tests and a real synthesis there);
+    # uv's lock ignores such an upper bound, pip does not. What goes in is only
+    # what the list names, by hash, so the bound is the one check dropped.
+    return ["--require-hashes", "--no-deps", "--no-build-isolation", "--ignore-requires-python", "-r", str(lock_path)]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

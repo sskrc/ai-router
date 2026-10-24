@@ -6,8 +6,7 @@ chat-features-2026-10-22.md F1). One model family per process
 The weights, the voices and UniDic (the dictionary of the Japanese reading)
 are the setup's, fetched and checked against their sha256 into AI_MODEL_DIR
 (fetch_models.py, models.json); nothing is fetched here. Japanese goes
-through misaki's reading (fugashi on UniDic), English through misaki's
-English G2P with spaCy's small model, which is a hashed package of the venv.
+through misaki's reading (fugashi on UniDic).
 """
 
 from __future__ import annotations
@@ -33,7 +32,12 @@ TEXT_MAX_CHARS = 1000
 SPEED_MIN, SPEED_MAX = 0.5, 2.0
 # Kokoro names a voice by its language's letter (and the speaker's sex), which
 # is also the letter of its pipeline: the languages this service reads.
-LANGUAGES = {"j": "ja", "a": "en"}
+# Japanese only: the English reading needs espeak-ng, whose library from
+# espeakng-loader 0.2.4 ends the whole process when it starts (exit status 1,
+# with "Error processing file .../phontab" naming the CI's path, wherever
+# the data path is pointed). A voice of another language is not offered until
+# that works (tts-kokoro-2026-10-24.md).
+LANGUAGES = {"j": "ja"}
 
 ABOUT = {
     "engine": "kokoro",

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 import ai_worker_common as _common
@@ -24,6 +24,7 @@ _common.forbid_inspection()
 import clip_worker  # noqa: E402
 import face_worker  # noqa: E402
 import ocr_worker  # noqa: E402
+import separator_worker  # noqa: E402
 import tts_worker  # noqa: E402
 from heavy_protocol import ProtocolError  # noqa: E402
 from ai_worker_common import (  # noqa: E402
@@ -354,14 +355,96 @@ def _tts_routes(app: FastAPI, lock: asyncio.Lock) -> None:
         return Response(content=wav, media_type="audio/wav")
 
 
+def _separator_routes(app: FastAPI, lock: asyncio.Lock) -> None:
+    """The ``separation`` protocol (docs/ai-service-protocols.md): the models,
+    and a job per separation: made, asked about, its stems fetched, deleted.
+    The WAV is the backend's, made by its ffmpeg; nothing else is read."""
+
+    @app.get("/api/ai/models")
+    async def get_models(x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        return {"models": separator_worker.models()}
+
+    @app.get("/api/ai/about")
+    async def get_about(x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        return separator_worker.ABOUT
+
+    @app.post("/api/ai/separate", status_code=202)
+    async def post_separate(request: Request, x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        limit = separator_worker.INPUT_MAX_BYTES
+        declared = (request.headers.get("content-length") or "").strip()
+        if declared.isdigit() and int(declared) > limit + 64 * 1024:
+            raise ProtocolError("too_large", f"the audio is at most {limit} bytes")
+        runtime = separator_worker.separator_runtime
+        form = await _read_form(request)
+        job_dir = None
+        try:
+            try:
+                options = json.loads(form.get("options") or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError("invalid_request", f"options is not JSON: {exc}") from exc
+            model, stems = separator_worker.check_options(options)
+            upload = form.get("audio")
+            if upload is None or not hasattr(upload, "read"):
+                raise ProtocolError("invalid_request", "the audio part is required")
+            if runtime.busy():
+                raise ProtocolError("busy", "another separation is running")
+            job_dir = separator_worker.new_job_dir()
+            audio_path = job_dir / "input.wav"
+            received = 0
+            with audio_path.open("wb") as out:
+                head = b""
+                while chunk := await upload.read(1024 * 1024):
+                    if not head:
+                        head = chunk[:12]
+                        if not separator_worker.looks_like_wav(head):
+                            raise ProtocolError("unsupported_media", "the audio is not a WAV")
+                    received += len(chunk)
+                    if received > limit:
+                        raise ProtocolError("too_large", f"the audio is at most {limit} bytes")
+                    out.write(chunk)
+            if not received:
+                raise ProtocolError("unsupported_media", "the audio is not a WAV")
+            job = runtime.create(model, stems, audio_path)
+            job_dir = None
+            return {"job": job.view()}
+        finally:
+            await form.close()
+            if job_dir is not None:
+                shutil.rmtree(job_dir, ignore_errors=True)
+
+    @app.get("/api/ai/jobs/{job_id}")
+    async def get_job(job_id: str, x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        return separator_worker.separator_runtime.get(job_id).view()
+
+    @app.delete("/api/ai/jobs/{job_id}", status_code=204)
+    async def delete_job(job_id: str, x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        await asyncio.to_thread(separator_worker.separator_runtime.delete, job_id)
+        return Response(status_code=204)
+
+    @app.get("/api/ai/jobs/{job_id}/outputs/{index}")
+    async def get_output(job_id: str, index: int, x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        job = separator_worker.separator_runtime.get(job_id)
+        if job.state != "done" or not 0 <= index < len(job.outputs):
+            raise ProtocolError("not_found", "no such output")
+        output = job.outputs[index]
+        return FileResponse(output["path"], media_type=output["content_type"])
+
+
 # The family's runtime, read at call time (a test swaps it out), and its routes.
 _RUNTIMES = {
     "yomitoku": lambda: ocr_worker.runtime,
     "face": lambda: face_worker.face_runtime,
     "clip": lambda: clip_worker.clip_runtime,
     "kokoro": lambda: tts_worker.tts_runtime,
+    "separator": lambda: separator_worker.separator_runtime,
 }
-_ROUTES = {"yomitoku": _ocr_routes, "face": _face_routes, "clip": _clip_routes, "kokoro": _tts_routes}
+_ROUTES = {"yomitoku": _ocr_routes, "face": _face_routes, "clip": _clip_routes, "kokoro": _tts_routes, "separator": _separator_routes}
 
 
 # --- Memory: idle unload and restart ----------------------------------------
@@ -536,6 +619,8 @@ def create_app(family: str) -> FastAPI:
             async with lock:
                 await asyncio.to_thread(runtime_of().load, device)
             return {"status": "ok"}
+        except ProtocolError:
+            raise
         except Exception as e:
             log_error(f"Load request failed: {e}")
             raise HTTPException(status_code=500, detail=str(e))
@@ -551,6 +636,8 @@ def create_app(family: str) -> FastAPI:
                 await asyncio.to_thread(runtime_of().unload)
             _maybe_restart_after_unload()
             return {"status": "ok"}
+        except ProtocolError:
+            raise
         except Exception as e:
             log_error(f"Unload request failed: {e}")
             raise HTTPException(status_code=500, detail=str(e))

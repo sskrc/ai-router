@@ -9,6 +9,7 @@
     { "name": "face", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-face", "install": "INSTALL_AI_FACE", "port": 8602 },
     { "name": "clip", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-clip", "install": "INSTALL_AI_CLIP", "port": 8603 },
     { "name": "kokoro", "family": "tts", "runtime": "ai-worker", "unit": "rag-kokoro", "install": "INSTALL_AI_KOKORO", "port": 8605 },
+    { "name": "separator", "family": "separation", "runtime": "ai-worker", "unit": "rag-separator", "install": "INSTALL_AI_SEPARATOR", "port": 8606 },
     { "name": "image-gen", "family": "image-gen" },
     { "name": "music-gen", "family": "music-gen" }
   ]

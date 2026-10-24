@@ -61,7 +61,7 @@ class TtsApiTests(unittest.TestCase):
         voices = self.client.get("/api/ai/voices", headers=HEADERS).json()["voices"]
         by_id = {voice["id"]: voice["lang"] for voice in voices}
         self.assertEqual(by_id["jf_alpha"], "ja")
-        self.assertEqual(by_id["af_heart"], "en")
+        self.assertEqual(set(by_id.values()), {"ja"}, "Japanese only (tts_worker.LANGUAGES)")
         self.assertTrue(all(voice["name"] for voice in voices))
 
     def test_the_credits_say_where_the_training_data_came_from(self):
@@ -81,6 +81,7 @@ class TtsApiTests(unittest.TestCase):
             ({"voice": "nobody"}, 422, "unsupported"),
             ({"voice": "../x"}, 422, "unsupported"),
             ({"lang": "en"}, 422, "unsupported"),
+            ({"voice": "af_heart", "lang": "en"}, 422, "unsupported"),
         ]
         for fields, status, code in cases:
             response = self.speak(**fields)

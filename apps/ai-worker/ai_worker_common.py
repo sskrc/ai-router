@@ -265,6 +265,7 @@ def _model_cache_dirs() -> List[str]:
         "yomitoku": [os.path.join(xdg_cache, "yomitoku")],
         # The setup's fetched models (fetch_models.py), read-only to the service.
         "kokoro": [os.path.join(model_dir, "kokoro"), os.path.join(model_dir, "unidic")],
+        "separator": [os.path.join(model_dir, "separator")],
     }
     # The three services (yomitoku / face / clip) share one HOME. Evicting
     # every cache directory from any of them threw away the *other*

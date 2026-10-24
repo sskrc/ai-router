@@ -2,7 +2,7 @@
 """Fetch a set of models.json into the model directory, each file checked
 against its pinned size and sha256 (chat-features-2026-10-22.md F1).
 
-    fetch_models.py --set kokoro --dest /var/lib/rag-system/ai-models
+    fetch_models.py --set kokoro [--set separator ...] --dest /var/lib/rag-system/ai-models
 
 The setup runs it as root before the AI units start; the services read the
 files from the directory (AI_MODEL_DIR) and fetch nothing themselves. A file
@@ -143,15 +143,16 @@ def fetch(files: list[dict], dest: Path, cache: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--set", required=True, help="the set of models.json to fetch")
+    parser.add_argument("--set", required=True, action="append", help="a set of models.json to fetch (more than one: each in turn)")
     parser.add_argument("--dest", required=True, type=Path, help="the model directory (AI_MODEL_DIR)")
     args = parser.parse_args(argv)
-    files = load_set(args.set)
     # Where an archive is downloaded to before it is unpacked.
     cache = args.dest / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
-    fetch(files, args.dest, cache)
-    log(f"{args.set}: {len(files)} file(s) in place under {args.dest}")
+    for name in args.set:
+        files = load_set(name)
+        fetch(files, args.dest, cache)
+        log(f"{name}: {len(files)} file(s) in place under {args.dest}")
     return 0
 
 

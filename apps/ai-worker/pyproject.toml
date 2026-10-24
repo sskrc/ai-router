@@ -38,9 +38,13 @@ dependencies = [
   "mojimoji",
   "unidic",
   "pyopenjtalk-plus",
-  # misaki's English reading loads spaCy's small model, which it would
-  # otherwise pip-install at run time; here it is a hashed package.
-  "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+  # Source separation (separator_worker.py, the separator mode): UVR's MDX-Net
+  # models through python-audio-separator, which runs them on the onnxruntime
+  # of the list (the GPU one, or the CPU one). Its `gpu`/`cpu` extras would
+  # name an onnxruntime of their own, a second build of one module; audioread
+  # is imported by it and declared by nothing.
+  "audio-separator==0.47.1",
+  "audioread",
 ]
 
 # One per choice install_worker_requirements.py makes: the torch build and the
@@ -125,4 +129,5 @@ lists = [
 # hashed sdist with the venv's own setuptools. Everything else is a wheel.
 # mojimoji (speech's Japanese reading) has a C++ extension, built with the
 # bootstrap's Cython; docopt and unidic are pure Python.
-sdists = ["antlr4-python3-runtime", "docopt", "mojimoji", "unidic"]
+# diffq (the separator's, for Demucs' quantized models) is a C++ extension too.
+sdists = ["antlr4-python3-runtime", "diffq", "docopt", "mojimoji", "unidic"]

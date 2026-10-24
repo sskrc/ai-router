@@ -123,7 +123,7 @@ class HashedListTests(unittest.TestCase):
 
     def test_pip_takes_the_list_with_hashes_and_no_dependency_of_its_own(self):
         lock = Path("/x/locks/cu126.txt")
-        self.assertEqual(install_args(lock), ["--require-hashes", "--no-deps", "--no-build-isolation", "-r", str(lock)])
+        self.assertEqual(install_args(lock), ["--require-hashes", "--no-deps", "--no-build-isolation", "--ignore-requires-python", "-r", str(lock)])
 
     @staticmethod
     def _packages(lock: Path) -> dict[str, list[str]]:
