@@ -25,6 +25,22 @@ dependencies = [
   # preprocessing and wraps its recognizer's forward for fp16, so a new
   # version is checked by hand before it moves.
   "yomitoku==0.4.1",
+  # Speech (tts_worker.py, the kokoro mode). misaki's `ja` extra would bring
+  # pyopenjtalk, an sdist that builds Open JTalk and fetches its dictionary at
+  # run time; misaki's Japanese reading (cutlet, fugashi on UniDic) only
+  # imports it, and pyopenjtalk-plus is the same module as a wheel with its
+  # dictionary inside. So the extra's packages are named here, that one
+  # swapped. The UniDic dictionary itself is the setup's (models.json).
+  "kokoro==0.9.4",
+  "misaki==0.9.4",
+  "fugashi",
+  "jaconv",
+  "mojimoji",
+  "unidic",
+  "pyopenjtalk-plus",
+  # misaki's English reading loads spaCy's small model, which it would
+  # otherwise pip-install at run time; here it is a hashed package.
+  "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]
 
 # One per choice install_worker_requirements.py makes: the torch build and the
@@ -47,7 +63,8 @@ cpu = ["torch==2.14.0", "torchvision==0.29.0", "onnxruntime==1.30.0"]
 
 [dependency-groups]
 # The venv's own tools, before anything else goes in (SC-72).
-bootstrap = ["pip==26.2.1", "setuptools==84.0.0", "wheel==0.48.0"]
+# Cython builds mojimoji, an sdist with a C++ extension (the sdists below).
+bootstrap = ["pip==26.2.1", "setuptools==84.0.0", "wheel==0.48.0", "cython==3.3.0"]
 # What the tests need without the models (the CI's ai-worker job): the web
 # stack and image handling. The tests that need torch or yomitoku skip.
 test = ["fastapi", "httpx", "requests", "numpy", "pillow", "python-multipart"]
@@ -106,4 +123,6 @@ lists = [
 ]
 # Published only as source, and pure Python: built at install time from the
 # hashed sdist with the venv's own setuptools. Everything else is a wheel.
-sdists = ["antlr4-python3-runtime"]
+# mojimoji (speech's Japanese reading) has a C++ extension, built with the
+# bootstrap's Cython; docopt and unidic are pure Python.
+sdists = ["antlr4-python3-runtime", "docopt", "mojimoji", "unidic"]

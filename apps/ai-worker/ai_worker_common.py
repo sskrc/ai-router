@@ -258,10 +258,13 @@ def _model_cache_dirs() -> List[str]:
     home = os.path.expanduser("~")
     xdg_cache = os.getenv("XDG_CACHE_HOME") or os.path.join(home, ".cache")
     hf_home = os.getenv("HF_HOME") or os.path.join(xdg_cache, "huggingface")
+    model_dir = os.getenv("AI_MODEL_DIR", "/var/lib/rag-system/ai-models")
     by_mode = {
         "clip": [os.getenv("HUGGINGFACE_HUB_CACHE") or os.path.join(hf_home, "hub")],
         "face": [os.path.join(home, ".insightface")],
         "yomitoku": [os.path.join(xdg_cache, "yomitoku")],
+        # The setup's fetched models (fetch_models.py), read-only to the service.
+        "kokoro": [os.path.join(model_dir, "kokoro"), os.path.join(model_dir, "unidic")],
     }
     # The three services (yomitoku / face / clip) share one HOME. Evicting
     # every cache directory from any of them threw away the *other*

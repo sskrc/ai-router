@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 import ai_worker_common as _common
@@ -23,6 +24,8 @@ _common.forbid_inspection()
 import clip_worker  # noqa: E402
 import face_worker  # noqa: E402
 import ocr_worker  # noqa: E402
+import tts_worker  # noqa: E402
+from heavy_protocol import ProtocolError  # noqa: E402
 from ai_worker_common import (  # noqa: E402
     INTERNAL_API_TOKEN,
     log_error,
@@ -312,13 +315,53 @@ def _clip_routes(app: FastAPI, lock: asyncio.Lock) -> None:
             raise HTTPException(status_code=500, detail=str(e))
 
 
+# A speech request is a short JSON object: the text is at most
+# tts_worker.TEXT_MAX_CHARS characters.
+MAX_SPEECH_BODY_BYTES = 64 * 1024
+
+
+def _tts_routes(app: FastAPI, lock: asyncio.Lock) -> None:
+    """The ``tts`` protocol (docs/ai-service-protocols.md): the voices, one
+    speech per request, the engine's credits."""
+
+    @app.get("/api/ai/voices")
+    async def get_voices(x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        return {"voices": tts_worker.voices()}
+
+    @app.get("/api/ai/about")
+    async def get_about(x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        return tts_worker.ABOUT
+
+    @app.post("/api/ai/speech")
+    async def post_speech(request: Request, x_internal_token: Optional[str] = Header(None)):
+        require_internal_token(x_internal_token)
+        try:
+            raw = await _read_capped_body(request, MAX_SPEECH_BODY_BYTES)
+        except HTTPException as exc:
+            raise ProtocolError("too_large", str(exc.detail)) from exc
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError as exc:
+            raise ProtocolError("invalid_request", f"the body is not JSON: {exc}") from exc
+        if not isinstance(body, dict):
+            raise ProtocolError("invalid_request", "the body is not a JSON object")
+        text, voice, speed = tts_worker.check_request(body.get("text"), body.get("voice"), body.get("speed", 1.0), body.get("lang"))
+        runtime = tts_worker.tts_runtime
+        async with lock:
+            wav = await asyncio.to_thread(runtime.speak, text, voice, speed)
+        return Response(content=wav, media_type="audio/wav")
+
+
 # The family's runtime, read at call time (a test swaps it out), and its routes.
 _RUNTIMES = {
     "yomitoku": lambda: ocr_worker.runtime,
     "face": lambda: face_worker.face_runtime,
     "clip": lambda: clip_worker.clip_runtime,
+    "kokoro": lambda: tts_worker.tts_runtime,
 }
-_ROUTES = {"yomitoku": _ocr_routes, "face": _face_routes, "clip": _clip_routes}
+_ROUTES = {"yomitoku": _ocr_routes, "face": _face_routes, "clip": _clip_routes, "kokoro": _tts_routes}
 
 
 # --- Memory: idle unload and restart ----------------------------------------
@@ -443,6 +486,14 @@ def create_app(family: str) -> FastAPI:
         yield
 
     app = FastAPI(title=f"AI-Worker Service ({family})", lifespan=lifespan)
+
+    @app.exception_handler(ProtocolError)
+    async def protocol_error(_request: Request, error: ProtocolError):
+        # The heavy services' refusals, in their protocol's shape
+        # (heavy_protocol.py).
+        if error.status >= 500:
+            log_error(f"{family}: {error.message}")
+        return JSONResponse(status_code=error.status, content=error.body())
     # Inference requests are handled strictly one at a time; concurrent
     # callers wait here in arrival order.
     lock = asyncio.Lock()

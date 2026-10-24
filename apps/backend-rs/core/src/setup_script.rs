@@ -954,13 +954,13 @@ log() {{ :; }}"#
             let line = env.lines().find(|line| line.starts_with("AI_INSTALLED_SERVICES=")).expect("the line").to_string();
             line.trim_start_matches("AI_INSTALLED_SERVICES=").trim_matches('"').to_string()
         };
-        assert_eq!(installed(""), "ollama whisper yomitoku face clip");
-        assert_eq!(installed("INSTALL_AI_FACE = false\nINSTALL_OLLAMA = false"), "whisper yomitoku clip");
+        assert_eq!(installed(""), "ollama whisper yomitoku face clip kokoro");
+        assert_eq!(installed("INSTALL_AI_FACE = false\nINSTALL_OLLAMA = false"), "whisper yomitoku clip kokoro");
         let env = rendered_file("", "/etc/rag-system/backend.env");
         assert!(env.lines().any(|line| line == "AI_ENDPOINTS=\"\""), "no table of the setup's own:\n{env}");
         let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\nINSTALL_AI_CLIP=false", list_prelude()), "installed_ai_services");
         assert!(ok, "{error}");
-        assert_eq!(out, "ollama whisper yomitoku face");
+        assert_eq!(out, "ollama whisper yomitoku face kokoro");
     }
 
     /// The app's own units, one list the installer starts and a dev setup's
