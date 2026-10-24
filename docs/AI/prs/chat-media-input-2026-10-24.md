@@ -48,3 +48,28 @@ G0 の測定 ([voice-input-whisper-group-2026-10-24.md](../research/open/voice-i
 
 - 音声入力のために LLM を下ろさない。Whisper は載せたままにする。VRAM が足りない GPU (Whisper の約 2 GB と LLM が一緒に入らないもの) では、Whisper の読み込みが失敗するか Ollama が一部を CPU に置く。G0 は 12 GB の dev でしか測っていない。そのような GPU では、Whisper を別のグループに置くか、行を CPU にする (今の仕組みのまま)。専用の設定は足していない。
 - Kokoro が入ったときの同じグループでの挙動は、F1 のあとに G0 を測り直す。
+
+## H1: カメラの静止画
+
+入力欄のマイクの隣にカメラのボタン (`ComposerCameraButton`)。押すと映像と「撮影」のボタンのダイアログ (`CameraCaptureDialog`、`useModalLayer`、初めて開くときに読み込む) が出て、撮った 1 枚が、ファイルを選んだときと同じ道 (`useChatComposer` の `attachFiles` → `readAttachmentFiles`) で添付になる。枚数・大きさの上限もその道のまま。
+
+| 何 | どこ |
+| --- | --- |
+| 撮った絵を長辺 1536 px (解析に使う静止画と同じ大きさ) に縮め、拡大はしない。JPEG の品質 0.9。ファイル名は `camera-<日時>.jpg`。縮める計算は純粋な関数 | `AIChat/cameraCapture.ts` |
+| ストリームはダイアログが出ている間だけ開き、閉じる・カメラを切り替える・壊れるとすぐ止める (カメラの灯りが点くのは見せている間だけ)。背面を先に開き、ボタンで前面と切り替える。撮った画像はメモリの中のファイルで、添付以外には残らない | `CameraCaptureDialog.tsx` |
+| **ボタンを出す条件**: 使っているモデルが画像を受けない (`/ai/status` の行の `images: false`、T2 で入ったサーバーの答え) **かつ** キャプションの行が 1 つも無いときだけ出さない。画像を受けない行にも、バックエンドがキャプションの行で文字にしてから渡すので、それだけでは出さない理由にならない。まだ調べていない行 (`null`) でも出す。使えない環境 (平文の HTTP・API が無いブラウザ) では V0 の `useMediaAvailability` で、ボタンは出したまま無効にして理由を `title` に出す | `chatImagePolicy.ts` の `cameraOffered`・`useChatAgentSettings.ts` |
+| 殻 (`AIChat.tsx`) に足したのは `cameraOffered` の 1 行 | |
+
+### 試験 (H1)
+
+- vitest: `cameraCapture.test.ts` (縮め方・拡大しない・不正な寸法・ファイル名・`cameraOffered` の 4 つの場合)。`controlNames`・`modalDialogs`・`clickables`・`styleConventions` の番人は通った (番人は、`.ui-primary-action` が既に言っている `display`・`gap` をモジュールに重ねて書いたのを見つけた。消した)。
+- 実画面 (CDP) でカメラのダイアログを開くことは、dev が平文の HTTP なので、この環境では確かめていない。
+
+## H2 (会話の中のカメラのフレーム)
+
+G2 (ターン制の音声会話) のあとに回す。方針の H2 は「G の会話の中で『画面を見せる』を ON にしたとき」の機能で、G2 が前提なため。G2 は F の読み上げ (Kokoro) が入ってから。
+
+## 実機で確かめていないこと (G1・H1 を足して)
+
+- HTTPS の前に立つものがある環境と、スマホで、マイクの許可・録音・文字になること、カメラの許可・撮影・添付になること。
+- Whisper と LLM が GPU に同時に載らない機械での音声入力 (G0 は 12 GB の dev だけ)。
