@@ -33,6 +33,11 @@ pub const MUSIC_OUTPUT_MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub const JOB_OUTPUTS_MAX: usize = 16;
 /// How often a running job is asked about.
 pub const JOB_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The longest a job may take, queued and running, before the backend gives
+/// up on the engine and deletes it: a piece of music takes minutes, and an
+/// engine that says `running` for ever would hold the GPU group and one of
+/// the user's places for as long.
+pub const JOB_MAX_WAIT: Duration = Duration::from_secs(3 * 3600);
 
 const JSON_MAX_BYTES: usize = crate::http::AI_STATUS_MAX_BYTES;
 const MESSAGE_MAX_CHARS: usize = 1_000;
@@ -484,6 +489,7 @@ impl AiService {
         &self,
         id: &str,
         cancel: &CancellationToken,
+        max_wait: Duration,
         mut on_progress: impl FnMut(&RemoteJob),
     ) -> Result<RemoteJob, String> {
         const ASK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -491,7 +497,12 @@ impl AiService {
         // waited out; more end the job.
         const MISSES_ALLOWED: u32 = 5;
         let mut misses = 0;
+        let started = tokio::time::Instant::now();
         loop {
+            if started.elapsed() > max_wait {
+                let _ = self.delete_job(id, ASK_TIMEOUT).await;
+                return Err(format!("the engine did not finish the job within {} minutes", max_wait.as_secs() / 60));
+            }
             let asked = tokio::select! {
                 asked = self.job(id, ASK_TIMEOUT) => asked,
                 _ = cancel.cancelled() => {
@@ -644,6 +655,22 @@ mod tests {
         AiService::new(engine.client(), &engine.url)
     }
 
+    /// An engine that says `running` for ever does not hold the job for
+    /// ever: past the wait it is deleted and the job fails.
+    #[tokio::test]
+    async fn a_job_that_never_finishes_is_given_up_on() {
+        let engine = MockEngine::start().await;
+        engine.set(Behavior { polls_to_finish: 100_000, ..Behavior::default() });
+        let service = service(&engine);
+        let job = service
+            .generate_image(&ImageRequest { prompt: "x".to_string(), negative: None, width: 64, height: 64, count: 1, seed: None, steps: None }, QUICK)
+            .await
+            .unwrap();
+        let error = service.await_job(&job.id, &CancellationToken::new(), Duration::from_secs(2), |_| {}).await.unwrap_err();
+        assert!(error.contains("did not finish"), "{error}");
+        assert_eq!(engine.jobs(), 0, "the engine's job was deleted");
+    }
+
     #[test]
     fn an_audio_kind_has_its_extension() {
         assert_eq!(audio_extension("audio/wav"), Some("wav"));
@@ -696,7 +723,7 @@ mod tests {
         assert!(service.generate_image(&request, QUICK).await.unwrap_err().contains("steps of 16"));
         let job = service.generate_image(&ImageRequest { height: 64, ..request }, QUICK).await.unwrap();
         let mut seen = Vec::new();
-        let done = service.await_job(&job.id, &CancellationToken::new(), |job| seen.push(job.state)).await.unwrap();
+        let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |job| seen.push(job.state)).await.unwrap();
         assert_eq!(seen.first(), Some(&RemoteJobState::Running));
         assert_eq!(done.outputs.len(), 2);
         let dir = Dir::new();
@@ -722,7 +749,7 @@ mod tests {
         let service = service(&engine);
         engine.set(Behavior { longer_than_said: true, ..Behavior::default() });
         let job = service.generate_music(&MusicRequest { tags: "piano".to_string(), lyrics: None, duration: 30, seed: Some(1) }, QUICK).await.unwrap();
-        let done = service.await_job(&job.id, &CancellationToken::new(), |_| {}).await.unwrap();
+        let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap();
         let dir = Dir::new();
         let dest = dir.path().join("music.wav");
         let error = service.fetch_job_output(&job.id, 0, &done.outputs[0], OutputShape::Audio, &dest, MUSIC_OUTPUT_MAX_BYTES, QUICK).await.unwrap_err();
@@ -743,7 +770,7 @@ mod tests {
         std::fs::write(&wav, super::super::mock::wav_bytes(4_000)).unwrap();
         let job = service.separate(&wav, &SeparationOptions { model: "two-stems".to_string(), stems: None }, QUICK).await.unwrap();
         let cancel = CancellationToken::new();
-        let waiting = service.await_job(&job.id, &cancel, |_| {});
+        let waiting = service.await_job(&job.id, &cancel, JOB_MAX_WAIT, |_| {});
         let (result, _) = tokio::join!(waiting, async {
             tokio::time::sleep(Duration::from_millis(1_500)).await;
             cancel.cancel();
@@ -753,7 +780,7 @@ mod tests {
 
         engine.set(Behavior { fail_jobs: true, ..Behavior::default() });
         let job = service.separate(&wav, &SeparationOptions { model: "two-stems".to_string(), stems: None }, QUICK).await.unwrap();
-        let error = service.await_job(&job.id, &CancellationToken::new(), |_| {}).await.unwrap_err();
+        let error = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap_err();
         assert!(error.contains("failed"), "{error}");
 
         // Not a WAV: not sent.
