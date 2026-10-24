@@ -35,7 +35,10 @@
 
 ## 確かめていないこと
 
-- 画面の台本 `long-opens-and-follows-at-the-bottom` は、負荷の下の headless で 3 回に 1 回ほど「追従が外れる」と落ちる (単独では通る)。上へスクロールした印と区別できない縮みが原因かは未確認。
 
 - 実機 (Android の WebView) での OOM の改善。`device-verification-pending-2026-10-13.md` の項目に当たる。
-- 全件の画面の比較 (`screens.mjs`・`compare.mjs`) は流していない。チャットの画面の見た目は、思考のカードの CSS を `ThinkingPanel.module.css` に移したので、思考のあるメッセージで差が出うる。
+- 画面の比較 (`screens.mjs`・`compare.mjs`) は、A2 が触るチャットの 11 場面 (`ch-*`、dark) だけ流した: 前の版 (c09cdc51、その版の台本) と今の版で差 0。他の場面 (全 262) は、チャット以外に触れていないので流していない。
+
+## 追従が外れる不具合 (後から直した)
+
+台本 `long-opens-and-follows-at-the-bottom` が、負荷の下で 3 回に 1 回ほど「追従が外れる」と落ちた。原因はアプリ側の欠陥だった: 最新の 6 件から出た行が `content-visibility` で高さを手放すと、一覧が縮んで、ブラウザが scrollTop を新しい末尾に切り詰める。そのあとストリームで一覧が伸びてから届く scroll イベントは、「scrollTop が前より小さく、末尾から遠い」ので、`useStickToBottom` が利用者が上へスクロールしたと読んで追従を止めていた。一覧が縮んだ間の scrollTop の減りは利用者の操作に数えないようにした (`useStickToBottom.ts`)。直したあと台本は 4 回続けて通った (A2 の前の版も、速いストリームで追従が外れることがあった)。
