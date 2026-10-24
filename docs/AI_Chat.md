@@ -654,6 +654,24 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 - 子のツールのイベントは親と同じ SSE に `agent_id` / `agent_label` 付きで流れ、`subagent_start` / `subagent_done` で囲まれる。UI はこれを 1 枚のカードに畳む
 - 親への戻り値は task ごとの「見出し — モデル [グループ] (agent, steps, tool calls, ms)」と報告本文。全件失敗のときだけ `tool_error`
 
+### `create_simulation`
+
+動かして見せるページ (物理・アルゴリズム・グラフなど) を、会話の中に出すツールです (`apps/backend-rs/src/ai_chat/simulation.rs`)。定義は省く側 (`tool_search` で読み込む) です。
+
+- 引数: `title` (80 字まで)・`html` (JS と CSS を中に書いた 1 つの HTML、200 KB まで。超えると断り、短くするよう返す)。外のファイル・CDN・`fetch`・フォームの送信は使えないとモデルに伝え、それらしい書き方があれば結果に注意を添える。
+- 保存: ページは会話のメッセージの添付 (`kind=document`、`text/html`) として置き、トレースには id・題・大きさだけを入れる (`run_code` の図と同じ。トレースの列は 512K 字を超えると列ごと消えるため)。ファイルとしては書かない (確認待ちもない)。会話を消すと一緒に消える。保存されていない会話では出せない。
+- 添付の配信は HTML を `application/octet-stream` のダウンロードとして返す (`attachment_headers`) ので、そのアドレスを開いてもページとして動かない。
+- 画面: 会話の中に題・大きさ・「動かす」「コードを見る」のカードが出る。**「動かす」を押すまで、ページを読みも動かしもしない。** コードはモデルが読んだものを元に書いたものなので、押す前に中身を見られる。
+
+動かす枠は 2 重です。
+
+1. アプリが枠に入れるのは `/simulation-host.html` (サンドボックス、opaque origin)。ここは、中の枠 (`/simulation-frame.html`) を作って文書を渡す自分の小さなスクリプトだけを動かし、`frame-src 'self'` を持つ。ページが自分の枠を別のアドレスへ送る (`location.href = 'https://…?d=読んだ中身'`) のは、CSP の指示では止められず、**その枠を持つページの `frame-src` だけが止める** (試験で確かめた。Navigation API は、サンドボックスの枠の cross-origin の移動では発火しないので使えない)。そのためにアプリが直接ではなく、このページを挟む。
+2. その中の `/simulation-frame.html` が、モデルの書いたページを書き込まれて動く。サンドボックスに `allow-same-origin` が無く (セッションもストレージも親の文書も読めない)、ポップアップ・フォーム・上の画面の移動も無い。CSP は `default-src 'none'` で、インラインのスクリプトとスタイルと、`data:`・`blob:` の画像・音・フォントだけを許す。`fetch`・XHR・WebSocket・EventSource・ビーコン・画像・スクリプト・スタイルシート・フレーム・ワーカー・フォームの送信は、どれも外へ出ない。
+
+両方の方針は `deploy/content-security-policies.env` の `SIMULATION_HOST_CONTENT_SECURITY_POLICY`・`SIMULATION_FRAME_CONTENT_SECURITY_POLICY` に 1 つずつあり、Caddy (`80-caddy.sh` の `FRONTEND_OWN_POLICY_FILES`) が 2 つのページに付けます。DNS の先読みと `Referer` も止めるため、`X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` を付けます。vite の開発サーバーはヘッダーを送らないので、各ページが同じ方針を `<meta>` にも持ち、試験が 2 つを突き合わせています。
+
+残る危険: `<link rel="preconnect">` が名前の解決だけを外へ送る道は、ブラウザの実装によって CSP が止めない (本文は送れず、名前だけ。試験では確かめていない)。ページが親へ送る `postMessage` は、ホストのページが `simulation:` で始まる型だけを上 (アプリ) へ渡し、アプリはそれを聞いていない。
+
 ## yt-dlp のツール
 
 yt-dlp のツールは、動画の検索・情報取得・ダウンロードを行います。ダウンロードしたファイルは、必ずシステムのストレージへ保存します。
