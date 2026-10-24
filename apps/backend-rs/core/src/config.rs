@@ -101,6 +101,61 @@ pub struct AiEndpoint {
     /// each call).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub benchmark: Option<bool>,
+    /// `image-gen` rows: the most images one request may ask for. Absent =
+    /// [`DEFAULT_MAX_IMAGES`]. The admin's: the machine behind the row is
+    /// theirs to know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_images: Option<u32>,
+    /// `image-gen` rows: the longest side, in pixels, of an image a request
+    /// may ask for and an engine may send back. Absent =
+    /// [`DEFAULT_MAX_IMAGE_SIDE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_image_side: Option<u32>,
+    /// `music-gen` rows: the longest piece, in seconds, a request may ask
+    /// for. Absent = [`DEFAULT_MAX_MUSIC_SECONDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_duration: Option<u32>,
+    /// `image-gen` and `music-gen` rows: which engine, version and licence
+    /// the row's server runs, in the admin's words (FLUX.2 [klein] 4B,
+    /// Apache-2.0). Shown beside the row and to the admin who assigns it;
+    /// the licences of these engines differ in what may be done with their
+    /// output, and the backend cannot ask the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_note: Option<String>,
+}
+
+/// What an `image-gen` row allows when its admin said nothing: a few
+/// pictures of about a megapixel.
+pub const DEFAULT_MAX_IMAGES: u32 = 4;
+pub const DEFAULT_MAX_IMAGE_SIDE: u32 = 1024;
+/// The protocol's own bounds (docs/ai-service-protocols.md).
+pub const MAX_IMAGES_BOUND: u32 = 8;
+pub const MIN_IMAGE_SIDE: u32 = 64;
+pub const MAX_IMAGE_SIDE_BOUND: u32 = 4096;
+/// What a `music-gen` row allows when its admin said nothing: two minutes.
+pub const DEFAULT_MAX_MUSIC_SECONDS: u32 = 120;
+pub const MIN_MUSIC_SECONDS: u32 = 5;
+pub const MAX_MUSIC_SECONDS_BOUND: u32 = 600;
+/// The longest `license_note`, in characters.
+pub const LICENSE_NOTE_MAX_CHARS: usize = 200;
+
+impl AiEndpoint {
+    /// The most images one request to this row may make.
+    pub fn image_count_limit(&self) -> u32 {
+        self.max_images.unwrap_or(DEFAULT_MAX_IMAGES).clamp(1, MAX_IMAGES_BOUND)
+    }
+
+    /// The longest side of an image this row makes, a multiple of 16 the
+    /// protocol takes.
+    pub fn image_side_limit(&self) -> u32 {
+        let side = self.max_image_side.unwrap_or(DEFAULT_MAX_IMAGE_SIDE).clamp(MIN_IMAGE_SIDE, MAX_IMAGE_SIDE_BOUND);
+        side - side % 16
+    }
+
+    /// The longest piece of music this row makes, in seconds.
+    pub fn music_seconds_limit(&self) -> u32 {
+        self.max_duration.unwrap_or(DEFAULT_MAX_MUSIC_SECONDS).clamp(MIN_MUSIC_SECONDS, MAX_MUSIC_SECONDS_BOUND)
+    }
 }
 
 /// Services whose rows are LLM model rows.
@@ -144,6 +199,10 @@ impl AiEndpoint {
             thinking_wire: None,
             max_parallel: None,
             benchmark: None,
+            max_images: None,
+            max_image_side: None,
+            max_duration: None,
+            license_note: None,
         }
     }
 
@@ -193,6 +252,12 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             endpoint.images = endpoint.images.filter(|_| takes(RowField::Images));
             endpoint.confirm_reads = endpoint.confirm_reads.filter(|_| takes(RowField::ConfirmReads));
             endpoint.benchmark = endpoint.benchmark.filter(|_| takes(RowField::Benchmark));
+            endpoint.max_images = endpoint.max_images.filter(|_| takes(RowField::MaxImages)).map(|_| endpoint.image_count_limit());
+            endpoint.max_image_side = endpoint.max_image_side.filter(|_| takes(RowField::MaxImageSide)).map(|_| endpoint.image_side_limit());
+            endpoint.max_duration = endpoint.max_duration.filter(|_| takes(RowField::MaxDuration)).map(|_| endpoint.music_seconds_limit());
+            endpoint.license_note = trimmed(endpoint.license_note)
+                .filter(|_| takes(RowField::LicenseNote))
+                .map(|note| note.chars().filter(|ch| !ch.is_control()).take(LICENSE_NOTE_MAX_CHARS).collect());
             endpoint.id = trimmed(endpoint.id);
             endpoint.max_parallel = endpoint
                 .max_parallel

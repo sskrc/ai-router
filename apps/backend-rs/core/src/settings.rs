@@ -664,6 +664,14 @@ impl Settings {
         crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments)
     }
 
+    /// The row `purpose` goes to (its assignment, else the first row that
+    /// serves it): what a use that has no model of its own (the generators)
+    /// asks. `None` when no row serves it, which is how the use is off.
+    pub fn assigned_row(&self, purpose: crate::ai_backends::Purpose) -> Option<crate::config::AiEndpoint> {
+        let id = self.ai_assignments.rows_for(purpose, &self.ai_endpoints).into_iter().next()?;
+        self.ai_endpoints.iter().find(|row| row.id.as_deref() == Some(id.as_str())).cloned()
+    }
+
     /// Whether the endpoint table has a row for `service`: whether that AI
     /// service is there to take work at all.
     pub fn has_service(&self, service: &str) -> bool {

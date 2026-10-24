@@ -40,6 +40,14 @@ pub enum RowField {
     MaxParallel,
     /// Whether the dashboard measures the row (X).
     Benchmark,
+    /// `image-gen`: images per request, and the longest side (N).
+    MaxImages,
+    MaxImageSide,
+    /// `music-gen`: the longest piece (R).
+    MaxDuration,
+    /// `image-gen` and `music-gen`: the engine's version and licence, in
+    /// the admin's words.
+    LicenseNote,
 }
 
 /// What a row can be used for. A row serves a use when its service's
@@ -152,7 +160,11 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
-                fields: vec![RowField::Benchmark],
+                fields: match family {
+                    Family::ImageGen => vec![RowField::Benchmark, RowField::MaxImages, RowField::MaxImageSide, RowField::LicenseNote],
+                    Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
+                    _ => vec![RowField::Benchmark],
+                },
                 takes_key: false,
                 can_pull: false,
                 can_unload: true,
@@ -302,12 +314,38 @@ mod tests {
         assert!(line("anthropic").takes_key && line("anthropic").takes(RowField::ApiKey) && !line("anthropic").takes(RowField::Temperature));
         assert_eq!(line("anthropic").default_group, "cloud");
         assert_eq!(line("whisper").fields, [RowField::Benchmark]);
+        assert!(line("image-gen").takes(RowField::MaxImageSide) && line("image-gen").takes(RowField::MaxImages) && !line("image-gen").takes(RowField::MaxDuration));
+        assert!(line("music-gen").takes(RowField::MaxDuration) && line("music-gen").takes(RowField::LicenseNote) && !line("music-gen").takes(RowField::MaxImages));
         assert!(line("yomitoku").can_unload && line("yomitoku").purposes.is_empty());
         assert!(line("ollama").serves(Purpose::Chat) && !line("clip").serves(Purpose::Chat));
         assert!(traits("nope").is_none());
         assert!(line("image-gen").serves(Purpose::ImageGeneration) && !line("image-gen").benchmark_by_default);
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 2);
+    }
+
+    /// The limits of a generator row are the admin's, kept to the protocol's
+    /// bounds, and only on the family they are for; the licence note is cut.
+    #[test]
+    fn a_generators_limits_are_kept_to_its_family_and_the_protocols_bounds() {
+        let rows = table(serde_json::json!([
+            {"service": "image-gen", "url": "http://10.0.0.5:9000", "group": "remote1",
+             "max_images": 99, "max_image_side": 1000, "max_duration": 30, "license_note": "  FLUX.2 [klein] 4B, Apache-2.0  "},
+            {"service": "image-gen", "url": "http://10.0.0.5:9001", "group": "remote1", "max_images": 0, "max_image_side": 10},
+            {"service": "image-gen", "url": "http://10.0.0.5:9002", "group": "remote1"},
+            {"service": "music-gen", "url": "http://10.0.0.6:9000", "group": "remote2", "max_duration": 9000, "max_images": 3, "license_note": "YuE2-3B"},
+            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1", "max_images": 3, "license_note": "x"},
+        ]));
+        assert_eq!((rows[0].max_images, rows[0].max_image_side, rows[0].max_duration), (Some(8), Some(992), None));
+        assert_eq!(rows[0].license_note.as_deref(), Some("FLUX.2 [klein] 4B, Apache-2.0"));
+        assert_eq!((rows[1].max_images, rows[1].max_image_side), (Some(1), Some(64)));
+        assert_eq!((rows[2].image_count_limit(), rows[2].image_side_limit()), (4, 1024), "the defaults");
+        assert_eq!((rows[3].max_duration, rows[3].max_images, rows[3].music_seconds_limit()), (Some(600), None, 600));
+        assert_eq!(rows[3].license_note.as_deref(), Some("YuE2-3B"));
+        assert!(rows[4].max_images.is_none() && rows[4].license_note.is_none());
+        let long = "a".repeat(500);
+        let cut = table(serde_json::json!([{"service": "music-gen", "url": "http://10.0.0.6:9000", "group": "r", "license_note": long}]));
+        assert_eq!(cut[0].license_note.as_deref().map(|note| note.chars().count()), Some(crate::config::LICENSE_NOTE_MAX_CHARS));
     }
 
     /// A row is measured by its switch; without one, unless it is on a
