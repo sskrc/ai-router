@@ -192,6 +192,15 @@ impl AiService {
         serde_json::from_value(value).map_err(|error| format!("unexpected reply: {error}"))
     }
 
+    /// `POST /api/ai/transcribe` with the audio in memory (a short voice
+    /// input, already cut to FLAC by the caller): the same route as
+    /// [`transcribe`](Self::transcribe), the bytes sent as the `file` part.
+    pub async fn transcribe_bytes<T: DeserializeOwned>(&self, audio: Vec<u8>, filename: &str, timeout: Duration) -> Result<T, String> {
+        let part = reqwest::multipart::Part::bytes(audio).file_name(filename.to_string());
+        let value = self.post_form("api/ai/transcribe", reqwest::multipart::Form::new().part("file", part), timeout).await?;
+        serde_json::from_value(value).map_err(|error| format!("unexpected reply: {error}"))
+    }
+
     /// `POST /api/ai/encode-text`: search queries in the image embedding
     /// space.
     pub async fn encode_text(&self, texts: &[String], timeout: Duration) -> Result<EncodedTexts, String> {

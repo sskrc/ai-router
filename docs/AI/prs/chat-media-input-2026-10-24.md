@@ -1,6 +1,6 @@
-# チャットのマイクとカメラの入口 (2026-10-24、段 V0)
+# チャットのマイクとカメラ (2026-10-24、段 V0・G1・H1)
 
-方針は [chat-features-2026-10-22.md](../plan/open/chat-features-2026-10-22.md) の V0。音声入力 (G) とカメラ (H) の前提を入れた。
+方針は [chat-features-2026-10-22.md](../plan/open/chat-features-2026-10-22.md) の V0・G・H。V0 はマイクとカメラの入口、G1 は押している間の音声入力、H1 は静止画のカメラ。
 
 ## 何を変えたか
 
@@ -25,3 +25,26 @@
 
 - HTTPS の前に立つものがある環境で、Caddy の見出しが届き、ブラウザがマイクとカメラを聞くこと。
 - iOS・Android の実機で、WebView が許可を求め、サーバー以外のオリジンが断られること。
+
+## G1: 音声入力 (押している間)
+
+G0 の測定 ([voice-input-whisper-group-2026-10-24.md](../research/open/voice-input-whisper-group-2026-10-24.md)) で道を決めた。今のチャットの道 (グループを空けるために LLM を下ろし、文字にして Whisper を下ろす) は、音声入力 1 回ごとに次の答えが 7〜30 秒遅れる。dev では LLM と Whisper が同時に GPU に載るので、**LLM を下ろさず、Whisper も載せたままにする**。
+
+| 何 | どこ |
+| --- | --- |
+| `POST /api/fs/ai/chat/transcribe` (multipart の `audio`)。読むのは 5 MiB まで (チャンクごとに数える。本体の上限も同じ大きさ)。ブラウザの入れ物 (webm・ogg・mp4) を読むのは ffmpeg だけで、先頭の 62 秒を 16 kHz のモノラル FLAC にして Whisper へ渡す。ブラウザの録音は見出しに長さが無いので、長さは出来た FLAC で測り、60.5 秒を超えたら 422。音声はどこにも残さない (作業ファイルは終わりでも失敗でも消える)。利用者ごとに同時 1 本 (429)。グループを別の仕事が長く持っているときは 503。文字起こしの結果は `{text, language}` | `src/ai_chat/voice.rs`・`api/ai_chat.rs`・`api/error.rs` (`VoiceRefusal` の状態の割り当て) |
+| 優先度: `InteractiveLease::for_tool(group, "voice-input-<uid>", 20 秒)` で、同じグループのインデックスは止まる。モデルは下ろさない。Whisper が GPU を離れるのは、別の仕事がグループを取るとき (`gpu_group`) | 同上 |
+| `AiService::transcribe_bytes`: ファイルのパスでなくメモリのバイト列を同じ経路 (`/api/ai/transcribe`) へ。`/api/ai/` のパスは `ai_service_client` の外に書かない番人のまま | `core/src/ai_service_client/mod.rs` |
+| `/ai/status` の `voice_input`: 設定が入っていて、エンドポイントの表に whisper の行があり、巡回が「止まっている」と見ていないとき真 (まだ調べていない行は真)。安全な文脈かどうかはブラウザでしか分からないので、フロントの `useMediaAvailability` が見る | `status_payload.rs`・`api.generated.ts` |
+| 画面: 入力欄の「+」の横にマイクのボタン (`ComposerMicButton`)。ポインタを押している間、またはフォーカスして Space・Enter を押している間だけ録音する。録音中は危険色の丸と秒数が出る (開いているマイクの見える印)。離すと文字にして入力欄の末尾に足す (送らない)。60 秒で自動で止まる。短すぎる押し (0.3 秒未満) は捨てる。コンポーネントが消えると録音も要求も捨ててマイクを放す。使えないときはボタンを無効にして理由を `title` に出す (平文の HTTP・録音できないブラウザ・サーバーが使えない) | `AIChat/ComposerMicButton.tsx`・`useVoiceInput.ts`・`voiceRecording.ts` (純粋な関数)・`chatSessionsApi.transcribeVoice`。殻 (`AIChat.tsx`) に足したのは `voiceInput`・`onNotice` の 2 行 |
+
+### 試験 (G1)
+
+- cargo: `voice.rs` の 3 本 (webm 2 秒が文字になり作業ファイルが残らない・空・大きすぎる・音声でない・65 秒・同じ利用者の同時 2 本目が 429 で別の利用者は通る・whisper の行が無い/設定が切れていると使えない)。`mutable_statics`・`layering`・API の契約・`/api/ai/` の番人・ts-rs の差分は通った。
+- vitest: `voiceRecording.test.ts` (録音の型の選び方・時計・入力欄への足し方・ファイル名)。`controlNames`・`clickables`・`modalDialogs`・`theme` の番人は通った。
+- 画面: e2e の模擬の `/ai/status` に `voice_input: true` を足し、入力欄にマイクのボタンが出る所を撮って確かめた (ダーク)。**e2e の `ch-guide`・`ch-thread` の「準備できた」の条件は、10-19 の「開くときは新しい会話にする」の修正のあとから、会話が開かず通らない** (この変更の前からの食い違いで、台本の側の直しは別)。
+
+### 決めたこと (G1)
+
+- 音声入力のために LLM を下ろさない。Whisper は載せたままにする。VRAM が足りない GPU (Whisper の約 2 GB と LLM が一緒に入らないもの) では、Whisper の読み込みが失敗するか Ollama が一部を CPU に置く。G0 は 12 GB の dev でしか測っていない。そのような GPU では、Whisper を別のグループに置くか、行を CPU にする (今の仕組みのまま)。専用の設定は足していない。
+- Kokoro が入ったときの同じグループでの挙動は、F1 のあとに G0 を測り直す。
