@@ -201,6 +201,18 @@ impl OutputShape {
     }
 }
 
+/// The file extension of an audio `content_type` the protocol allows
+/// (`OutputShape::Audio`); `None` for any other.
+pub fn audio_extension(content_type: &str) -> Option<&'static str> {
+    match content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
+        "audio/flac" => Some("flac"),
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/ogg" => Some("ogg"),
+        _ => None,
+    }
+}
+
 fn is_token(text: &str, max: usize, extra: &[char]) -> bool {
     !text.is_empty() && text.len() <= max && text.chars().all(|ch| ch.is_ascii_alphanumeric() || extra.contains(&ch))
 }
@@ -630,6 +642,16 @@ mod tests {
 
     fn service(engine: &MockEngine) -> AiService {
         AiService::new(engine.client(), &engine.url)
+    }
+
+    #[test]
+    fn an_audio_kind_has_its_extension() {
+        assert_eq!(audio_extension("audio/wav"), Some("wav"));
+        assert_eq!(audio_extension("Audio/FLAC; charset=x"), Some("flac"));
+        assert_eq!(audio_extension("audio/mpeg"), Some("mp3"));
+        assert_eq!(audio_extension("audio/ogg"), Some("ogg"));
+        assert_eq!(audio_extension("image/png"), None);
+        assert_eq!(audio_extension("audio/midi"), None);
     }
 
     #[tokio::test]
