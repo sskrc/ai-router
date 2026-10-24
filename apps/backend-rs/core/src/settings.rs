@@ -184,6 +184,24 @@ impl SettingValue for AuditLevel {
     }
 }
 
+/// A list of names: the AI services an admin left out of the endpoint table.
+impl SettingValue for Vec<String> {
+    fn from_env_text(text: &str) -> Result<Self, &'static str> {
+        Ok(text.split(|ch: char| ch.is_whitespace() || ch == ',').map(str::to_string).collect::<Vec<_>>().normalized())
+    }
+
+    /// Trimmed, lower-case, no blank, no repeat.
+    fn normalized(self) -> Self {
+        let mut names: Vec<String> = Vec::new();
+        for name in self.into_iter().map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+}
+
 impl SettingValue for Vec<BackendConfig> {
     fn from_env_text(text: &str) -> Result<Self, &'static str> {
         serde_json::from_str(text).map_err(|_| "a JSON array of backends")
@@ -602,6 +620,12 @@ settings! {
     /// An AI service is there to take work when the table has a row for it
     /// (AR-40): an empty table is a deployment with none.
     ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [Secret];
+    /// The services the setup installed that the admin took out of the table
+    /// on purpose. A saved table lists the rows of the services installed
+    /// when it was saved; a service installed later has no row in it, and is
+    /// given its default row unless it is named here (`resolve_settings`).
+    /// The screen's save writes it.
+    ai_services_declined: Vec<String> = Vec::new(), env("AI_SERVICES_DECLINED"), [];
     /// What each row of `ai_endpoints` is used for, by row id: the chat's
     /// default, the captions, the subtitles' translation, the speech, the
     /// separation, the image and the music generation. Unset uses take
@@ -802,6 +826,27 @@ impl Environment {
     /// Both parts, the operator's over the setup's.
     pub fn all(&self) -> SettingsLayer {
         self.defaulted.clone().overlay(self.explicit.clone())
+    }
+
+    /// The settings: the environment's, the `saved` rows over them, the
+    /// defaults for the rest. A saved endpoint table lists the services that
+    /// were installed when it was saved, so a service installed since has no
+    /// row in it: it is given its default row, unless the admin took it out
+    /// on purpose (`ai_services_declined`) or the operator wrote the table
+    /// in the environment (then the table is theirs, as written).
+    pub fn resolve(&self, saved: &SettingsLayer) -> Settings {
+        let mut settings = self.all().overlay(saved.clone()).resolve();
+        if self.explicit.ai_endpoints.is_none() && saved.ai_endpoints.is_some() {
+            let declined = settings.ai_services_declined.clone();
+            let mut rows = std::mem::take(&mut settings.ai_endpoints);
+            for row in crate::config::default_ai_endpoints() {
+                if !rows.iter().any(|have| have.service == row.service) && !declined.contains(&row.service) {
+                    rows.push(row);
+                }
+            }
+            settings.ai_endpoints = crate::config::normalize_ai_endpoints(rows);
+        }
+        settings
     }
 
     /// Whether the environment says where to mount, on which port and onto
@@ -1033,6 +1078,33 @@ mod tests {
         assert_eq!(Settings::default().in_effect(), Settings::default(), "the default table has every service");
         let none = Settings { ai_endpoints: Vec::new(), ..Settings::default() };
         assert_eq!(none.validate(), [], "a deployment without AI services is one the settings take");
+    }
+
+    /// A saved table lists the services installed when it was saved. A
+    /// service the setup installed later gets its default row, so a new
+    /// deploy offers it without a hand edit; one the admin took out stays
+    /// out, and a table the operator wrote in the environment is not added to.
+    #[test]
+    fn a_service_installed_after_the_table_was_saved_gets_its_row() {
+        let without = |service: &str| -> Vec<AiEndpoint> {
+            crate::config::default_ai_endpoints().into_iter().filter(|row| row.service != service).collect()
+        };
+        let services = |settings: &Settings| settings.ai_endpoints.iter().map(|row| row.service.clone()).collect::<Vec<_>>();
+        let env = Environment::default();
+
+        let saved = SettingsLayer { ai_endpoints: Some(without("kokoro")), ..Default::default() };
+        let settings = env.resolve(&saved);
+        assert!(services(&settings).contains(&"kokoro".to_string()), "a new service has its row");
+        assert_eq!(services(&settings).len(), crate::config::default_ai_endpoints().len());
+
+        let declined = SettingsLayer { ai_services_declined: Some(vec!["kokoro".to_string()]), ..saved.clone() };
+        assert!(!services(&env.resolve(&declined)).contains(&"kokoro".to_string()), "a declined service stays out");
+
+        let written = Environment { explicit: saved.clone(), ..Environment::default() };
+        assert!(!services(&written.resolve(&SettingsLayer::default())).contains(&"kokoro".to_string()), "the operator's table is theirs");
+
+        assert_eq!(env.resolve(&SettingsLayer::default()).ai_endpoints, crate::config::default_ai_endpoints(), "nothing saved: the defaults");
+        assert_eq!(crate::config::services_left_out(&without("separator")), ["separator"]);
     }
 
     /// The public shell configuration is the public rows, and no secret is

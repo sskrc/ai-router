@@ -623,6 +623,16 @@ pub fn default_ai_endpoints() -> Vec<AiEndpoint> {
     installed_ai_endpoints(crate::env::env_optional_string("AI_INSTALLED_SERVICES").as_deref())
 }
 
+/// The installed services `rows` has no row for: what an admin who saves
+/// this table has taken out of it (`Settings::ai_services_declined`).
+pub fn services_left_out(rows: &[AiEndpoint]) -> Vec<String> {
+    default_ai_endpoints()
+        .into_iter()
+        .map(|row| row.service)
+        .filter(|service| !rows.iter().any(|row| &row.service == service))
+        .collect()
+}
+
 /// [`default_ai_endpoints`] for the services `installed` names (space
 /// separated); `None` = every service the list installs.
 fn installed_ai_endpoints(installed: Option<&str>) -> Vec<AiEndpoint> {
