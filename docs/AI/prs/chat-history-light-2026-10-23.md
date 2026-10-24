@@ -1,6 +1,6 @@
 # 長い会話を開く重さを減らした (段 A1・A2)
 
-方針は [chat-features-2026-10-22.md](../plan/open/chat-features-2026-10-22.md) の A。測り方と修正前の値は [chat-history-weight-2026-10-23.md](../research/open/chat-history-weight-2026-10-23.md)。
+方針は [chat-features-2026-10-22.md](../plan/open/chat-features-2026-10-22.md) の A。測り方と修正前の値は [chat-history-weight-2026-10-23.md](../research/done/chat-history-weight-2026-10-23.md)。
 
 ## 何を変えたか
 
@@ -31,7 +31,7 @@
 
 ## 修正後の値
 
-[chat-history-weight-2026-10-23.md](../research/open/chat-history-weight-2026-10-23.md) の末尾。
+[chat-history-weight-2026-10-23.md](../research/done/chat-history-weight-2026-10-23.md) の末尾。
 
 ## 確かめていないこと
 
