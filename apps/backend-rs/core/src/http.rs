@@ -78,7 +78,46 @@ pub struct Clients {
     pub identity: reqwest::Client,
 }
 
+/// A client that reaches the web through its own [`EgressProxy`]: every
+/// connection it makes (redirects and name lookups included) is checked by
+/// `policy` when it is opened, so a request the model composed cannot be
+/// pointed at this machine or its network. One per request: the proxy is
+/// gone when this is dropped. No token, no cookies, no redirects of its own
+/// (the caller follows them, checking each hop).
+pub struct EgressClient {
+    client: reqwest::Client,
+    _proxy: crate::egress_proxy::EgressProxy,
+}
+
+impl EgressClient {
+    pub async fn start(policy: crate::egress_proxy::EgressPolicy) -> Result<Self, String> {
+        let proxy = crate::egress_proxy::EgressProxy::start(policy)
+            .await
+            .map_err(|error| format!("failed to start the egress proxy: {error}"))?;
+        let client = base_builder()
+            .proxy(reqwest::Proxy::all(proxy.url()).map_err(|error| error.to_string())?)
+            .build()
+            .map_err(|error| format!("failed to build the egress HTTP client: {error}"))?;
+        Ok(Self { client, _proxy: proxy })
+    }
+
+    pub fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+}
+
 impl Clients {
+    /// The client for a request to a URL a model chose: the public web
+    /// only (`EgressPolicy::public_web`), through a proxy of its own.
+    pub async fn egress(&self) -> Result<EgressClient, String> {
+        self.egress_with(crate::egress_proxy::EgressPolicy::public_web()).await
+    }
+
+    /// [`Self::egress`] under another policy (a test that needs the loopback).
+    pub async fn egress_with(&self, policy: crate::egress_proxy::EgressPolicy) -> Result<EgressClient, String> {
+        EgressClient::start(policy).await
+    }
+
     /// The clients with `ai_token` for the AI services and `internal_token`
     /// for our own backend.
     pub fn new(ai_token: Option<&str>, internal_token: Option<&str>) -> Result<Self, String> {

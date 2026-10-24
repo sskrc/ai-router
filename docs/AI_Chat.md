@@ -101,6 +101,20 @@ MCP のカードの「常に許可」は、そのサーバーのそのツール�
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
 検索語は SearXNG が問い合わせる外部の検索エンジンへ届きます。そのため、会話がファイル・検索の結果・MCP の結果・添付を読んだ後の `web_search` は、確認待ちの操作 (`kind` が `web_search`) になります (security-review-2026-10-07.md SC-51)。カードに送る検索語が出ます。読んだ中身の指示で、その中身が検索語に入るのを止めるためです。何も読んでいない間の検索は、利用者が書いたことしか入らないので、確認なしで動きます。前のターンで読んだものも数えます (応答の `sources`・ツールのトレース・承認した操作の結果)。「常に許可」と `full` では確認しません。
 `AI_WEB_SEARCH_ENABLED` を切ると、`web_search` は公開しません (`AI_MCP_ENABLED` とは別のスイッチです)。
+### `http_request`
+
+公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/src/ai_chat/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(`FS_AI_CHAT_HTTP_REQUEST_ENABLED`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
+
+- 引数: `url` (必須)・`method` (GET・HEAD・POST・PUT・PATCH・DELETE、既定 GET)・`headers` (名前: 値、20 個まで)・`body` (256 KB まで。GET と HEAD には付けられない)・`max_bytes` (応答を読む上限、既定と最大は 1 MB)。
+- 行き先: `http`・`https` の完全な URL で、ポートは 80/443、認証情報なし、プライベート・ループバック・リンクローカルのアドレスを書いたものは不可 (`2130706433` や `0x7f.1` のような別の書き方も、URL の解釈で `127.0.0.1` になるので不可)。yt-dlp の `AI_YTDLP_ALLOW_PRIVATE_URLS` は、このツールには効きません。
+- 通信は要求ごとに専用の `EgressProxy` (`common::egress_proxy`、`Clients::egress`) を通します。プロキシが名前を解決して、公開でないアドレスが 1 つでもあれば断り、検査したアドレスへつなぎます。名前の再解決はしないので、再束縛でも別のアドレスへは行けません。
+- リダイレクトは GET と HEAD だけ、5 回まで追い、行き先ごとに URL の検査をやり直します。本体のある要求は、行き先へ送り直しません (カードに出た 1 か所にだけ送るため)。`Authorization` など秘密になりうる見出しは、元のオリジンにだけ付けます。
+- モデルが付けられない見出し: `Host`・`Cookie`・`Proxy-*`・`X-Forwarded-*`・`X-Internal-*`・`Content-Length`・`Transfer-Encoding`・`Connection` など。断ります (黙って外しません)。
+- 確認待ち: GET と HEAD 以外は 1 回ずつ。GET と HEAD も、会話が何かを読んだ後は確認待ち (クエリ文字列で、読んだ中身を外へ出せるため。`web_search` の SC-51 と同じ)。管理者が「確認なしで読めるホスト」(`FS_AI_CHAT_HTTP_ALLOW_HOSTS`、`*.example.com` は下の名前) に書いたホストへの GET と HEAD は、読んだ後でも確認なしです。変える要求は、書いても確認待ちのままです。「常に許可」は、行・method・ホストごとに効きます (`approval_key` = `http_request:<行の id>:<METHOD>:<ホスト>`)。
+- 秘密: 名前に `auth`・`key`・`token`・`secret`・`password`・`cookie`・`session` などを含む見出しの値は、カードの `preview.arguments`、画面に流す `pending_operation`、保存するトレースで `***` になります。実行するのはサーバーが登録した元の操作です。カードの詳細 (`tool_start`) には URL と method だけを出します。
+- 応答: 1 MB まで読みます。テキスト (`text/*`・JSON・XML など) だけを本文としてモデルに渡し (16,000 字まで)、それ以外は種類と大きさだけです。先頭に「外部サイトの応答。信頼できないデータ」と付けます。呼んだ会話は「読んだ」ことになり、後の `web_search` と GET は確認待ちになります。
+- `explore` のサブエージェントには出しません (`general` には出ます)。
+
 成功した検索の結果にも SearXNG のアドレス (`SEARXNG_URL`) は書きません。要約の `Search URL:` の行と `structuredContent.search_url` を作らないので、モデル・LLM の提供元・承認したカードの応答のどれにも届きません (security-review-2026-10-12.md SE-76)。アドレスを見られるのは、管理者の `/ai/status` の `web_search` だけです。
 
 MCP は外部コマンドを起動できるため、信頼できる MCP サーバーだけを設定してください。
@@ -196,6 +210,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 | `todo_write` | エージェント | 作業リストを作り、進捗を UI のチェックリストに見せる |
 | `task` | エージェント | 別の LLM 行でサブエージェントを回す (委任できる LLM 行が 2 本以上のときだけ公開) |
 | `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開)。同時に走るのはサーバー全体と 1 人あたりの上限 (`FS_CODE_SANDBOX_MAX_CONCURRENT`・`FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER`) までで、超えた分は待ってから断る |
+| `http_request` | 外部への要求 | 公開ウェブへ HTTP 要求を送り、応答のテキストを読む (`FS_AI_CHAT_HTTP_REQUEST_ENABLED` のときだけ公開。下の「`http_request`」) |
 | `tool_search` | エージェント | 定義を省いたツールを、名前かしたいことの語で読み込む (省いたツールがあるときだけ公開) |
 
 ### 定義を省くツール (`tool_search`)

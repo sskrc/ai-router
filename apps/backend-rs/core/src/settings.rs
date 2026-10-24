@@ -575,6 +575,14 @@ settings! {
     /// Each user's own instructions to the chat, put into every turn's
     /// system prompt below the rules (chat-features-2026-10-22.md D).
     ai_chat_custom_instructions_enabled: bool = true, env("FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED"), [];
+    /// The chat's `http_request` (chat-features-2026-10-22.md O): off until
+    /// an admin turns it on. Anything but a plain read, and a read after the
+    /// conversation has read something, waits for a click.
+    ai_chat_http_request_enabled: bool = false, env("FS_AI_CHAT_HTTP_REQUEST_ENABLED"), [];
+    /// The hosts a read by `http_request` may go to without a click after
+    /// the conversation has read something (names separated by commas or
+    /// spaces; `*.example.com` for the names below it).
+    ai_chat_http_allow_hosts: String = String::new(), env("FS_AI_CHAT_HTTP_ALLOW_HOSTS"), [];
     ai_processing_enabled: bool = true, env("FS_AI_PROCESSING_ENABLED"), [Public];
     image_ai_processing_enabled: bool = true, env("FS_IMAGE_AI_PROCESSING_ENABLED"), [];
     yomitoku_ocr_enabled: bool = true, env("FS_YOMITOKU_OCR_ENABLED"), [];
