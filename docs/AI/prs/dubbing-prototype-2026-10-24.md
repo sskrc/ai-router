@@ -1,6 +1,6 @@
 # 吹き替えの試作 (段 I3) (2026-10-24)
 
-方針: chat-features-2026-10-22.md の I。測定と考察は [dubbing-prototype-2026-10-24.md](../research/open/dubbing-prototype-2026-10-24.md)。
+方針: chat-features-2026-10-22.md の I。測定と考察は [dubbing-prototype-2026-10-24.md](../research/done/dubbing-prototype-2026-10-24.md)。
 
 ## 入ったもの
 
