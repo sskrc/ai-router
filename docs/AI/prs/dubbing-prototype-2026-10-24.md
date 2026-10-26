@@ -16,4 +16,4 @@ I4 は着手していない。測って分かったこと (上の research): Kok
 ## 検証と、していないこと
 
 - 試作を最後まで通した (CPU、77 秒)。数字は research に。
-- **耳では聞いていない。** GPU・本物の動画・本物の訳では測っていない。dev での確認は [device-verification-pending-2026-10-13.md](../research/open/device-verification-pending-2026-10-13.md)。
+- **耳では聞いていない。** GPU・本物の動画・本物の訳では測っていない。dev での確認は [device-verification-pending-2026-10-13.md](../research/done/device-verification-pending-2026-10-13.md)。

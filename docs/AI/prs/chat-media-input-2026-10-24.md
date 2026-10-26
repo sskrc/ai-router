@@ -28,7 +28,7 @@
 
 ## G1: 音声入力 (押している間)
 
-G0 の測定 ([voice-input-whisper-group-2026-10-24.md](../research/open/voice-input-whisper-group-2026-10-24.md)) で道を決めた。今のチャットの道 (グループを空けるために LLM を下ろし、文字にして Whisper を下ろす) は、音声入力 1 回ごとに次の答えが 7〜30 秒遅れる。dev では LLM と Whisper が同時に GPU に載るので、**LLM を下ろさず、Whisper も載せたままにする**。
+G0 の測定 ([voice-input-whisper-group-2026-10-24.md](../research/done/voice-input-whisper-group-2026-10-24.md)) で道を決めた。今のチャットの道 (グループを空けるために LLM を下ろし、文字にして Whisper を下ろす) は、音声入力 1 回ごとに次の答えが 7〜30 秒遅れる。dev では LLM と Whisper が同時に GPU に載るので、**LLM を下ろさず、Whisper も載せたままにする**。
 
 | 何 | どこ |
 | --- | --- |

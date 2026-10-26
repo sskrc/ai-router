@@ -38,4 +38,4 @@
 ## 確かめていないこと
 
 - 実物のマイク・Whisper・Kokoro で、通話の画面の状態の移り変わりと、最初の 1 往復が思考なしで送られること
-  (e2e は Chrome の偽のマイクで「聞いています」までを見た)。[device-verification-pending-2026-10-13.md](../research/open/device-verification-pending-2026-10-13.md) の G2 に足した。
+  (e2e は Chrome の偽のマイクで「聞いています」までを見た)。[device-verification-pending-2026-10-13.md](../research/done/device-verification-pending-2026-10-13.md) の G2 に足した。
