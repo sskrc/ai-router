@@ -99,10 +99,6 @@ pub fn whisper_model_path() -> PathBuf {
     native_source_root().join("whisper.cpp/models/ggml-large-v3-turbo.bin")
 }
 
-pub fn llama_model_path() -> PathBuf {
-    native_source_root().join("llama.cpp/models/bge-m3-q8_0.gguf")
-}
-
 fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;

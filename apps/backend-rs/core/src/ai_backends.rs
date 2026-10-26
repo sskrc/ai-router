@@ -202,7 +202,9 @@ pub fn benchmarks(row: &AiEndpoint) -> bool {
 /// is the default, one row: the first LLM row for the chat, and the chat's
 /// row for the captions and the subtitles' translation. The captions' default leaves out a row on a hosted API: the
 /// index sends every image and video frame, and an API bills each (none is
-/// sent there unless the admin assigns it). An id that names no row of the
+/// sent there unless the admin assigns it). The subtitles' default keeps only
+/// a row on this machine: a transcript is sent to another node or a hosted
+/// API only where the admin assigned that row to it. An id that names no row of the
 /// table, or a row that cannot serve the use, is passed over.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS), ts(optional_fields))]
@@ -261,7 +263,14 @@ impl AiAssignments {
                 .into_iter()
                 .filter(|id| rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()) && row_reach(&row.url) != RowReach::HostedApi))
                 .collect(),
-            Purpose::SubtitleTranslation => self.rows_for(Purpose::Chat, rows),
+            // The chat's row, if it is on this machine: the transcript goes to
+            // the model unasked, so a row on another node or a hosted API only
+            // takes it when the admin assigned it (open-research-priority-fixes-2026-10-26.md).
+            Purpose::SubtitleTranslation => self
+                .rows_for(Purpose::Chat, rows)
+                .into_iter()
+                .filter(|id| rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()) && row_reach(&row.url) == RowReach::ThisMachine))
+                .collect(),
             Purpose::Chat => rows.iter().find(|row| serves(row, purpose)).and_then(|row| row.id.clone()).into_iter().collect(),
         }
     }
@@ -433,9 +442,20 @@ mod tests {
         ]));
         assert_eq!(none.rows_for(Purpose::Chat, &hosted), ["g"]);
         assert!(none.rows_for(Purpose::Caption, &hosted).is_empty());
-        assert_eq!(none.rows_for(Purpose::SubtitleTranslation, &hosted), ["g"]);
+        assert!(none.rows_for(Purpose::SubtitleTranslation, &hosted).is_empty(), "no transcript goes to a hosted API unasked");
         let assigned = AiAssignments { caption: Some(vec!["g".into()]), ..Default::default() };
         assert_eq!(assigned.rows_for(Purpose::Caption, &hosted), ["g"]);
+        let translating = AiAssignments { subtitle_translation: Some(vec!["g".into()]), ..Default::default() };
+        assert_eq!(translating.rows_for(Purpose::SubtitleTranslation, &hosted), ["g"], "an assigned row is believed");
+
+        // Nor to another node of the deployment.
+        let node = table(serde_json::json!([
+            {"service": "ollama", "url": "http://gpu-box.local:11434", "group": "gpu2", "model": "n", "id": "n"},
+        ]));
+        assert_eq!(none.rows_for(Purpose::Chat, &node), ["n"]);
+        assert!(none.rows_for(Purpose::SubtitleTranslation, &node).is_empty());
+        let translating = AiAssignments { subtitle_translation: Some(vec!["n".into()]), ..Default::default() };
+        assert_eq!(translating.rows_for(Purpose::SubtitleTranslation, &node), ["n"]);
     }
 
     /// The setting takes only the uses it knows, and reads blanks as unset.

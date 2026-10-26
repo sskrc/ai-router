@@ -425,6 +425,20 @@ mod tests {
         // which the service reads too) excepted.
         assert!(guard.contains("system.slice/rag-whisper.service \\\n      \"$(guard_uid_list \"$RAG_AI_USER\")\" \"$(ai_service_port whisper)\""));
         assert!(script.contains("ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/whisper.nft"));
+        // Whose listener may take an AI service's port (41): each unit loads
+        // its own table at every start, as its cgroup is new each time, and
+        // the table lets only a socket in that cgroup through.
+        let owner = script.split("\nguard_owner_table() {").nth(1).expect("the owner table");
+        let owner = &owner[..owner.find("\n}\n").unwrap()];
+        assert!(owner.contains("socket cgroupv2 level %s \"%s\" meta mark set meta mark | %s"));
+        assert!(owner.contains("meta mark & %s == 0 reject with tcp reset"));
+        for unit_file in [
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-whisper.nft",
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-embedding.nft",
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-${ai_service}.nft",
+        ] {
+            assert!(script.contains(unit_file), "{unit_file}");
+        }
         assert!(!script.contains("WHISPER_SERVICE_PORT"), "the port is the list's, not a setting");
         // The gateway's port: not from rag-ai. Authentik: root and Caddy.
         assert!(guard.contains("tcp dport ${AI_GATEWAY_PORT} fib daddr type local meta skuid ${ai_uid} reject with tcp reset"));

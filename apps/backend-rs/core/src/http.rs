@@ -955,6 +955,45 @@ mod tests {
         }
     }
 
+    /// The same rule for every reply of every service the backend asks, not
+    /// only the AI services' (open-research-priority-fixes-2026-10-26.md):
+    /// SearXNG, Nominatim, Google, Collabora's page and the backend's own
+    /// gate answered through reqwest's `.json()`, `.text()` and `.bytes()`,
+    /// which collect a body of any size. A body is read through
+    /// `read_capped` and the readers built on it, with a limit named for what
+    /// it reads. The multipart fields of an upload (`field.bytes()`) are not
+    /// a reply, and are limited where the upload is read; a place that must
+    /// read a reply whole is listed here with its reason.
+    #[test]
+    fn no_reply_is_read_without_a_limit_anywhere() {
+        /// (file, why a reply may be read whole there).
+        const READ_WHOLE: &[(&str, &str)] = &[
+            ("core/src/source_scan.rs", "the scanner of the sources: it holds the text of `#[cfg(test)]` and makes no request"),
+        ];
+        let pattern = regex::Regex::new(r"(\w*)\s*\.(json|text|bytes)(::<[^;{}]*?>)?\(\)\s*\.await").unwrap();
+        for (relative, path) in crate::source_scan::rust_sources() {
+            if READ_WHOLE.iter().any(|(file, _)| *file == relative) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // The scan of a file whose test items it cannot follow would pass for
+            // it: those are read on their own.
+            let code = std::panic::catch_unwind(|| without_test_code(&text))
+                .unwrap_or_else(|_| panic!("{relative}: the scan cannot find where an item under #[cfg(test)] ends"));
+            for found in pattern.captures_iter(&code) {
+                if &found[1] == "field" {
+                    continue;
+                }
+                let at = found.get(0).unwrap().start();
+                let line = code[..at].matches('\n').count() + 1;
+                panic!(
+                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: it goes through read_capped, read_text_capped, read_json_capped or read_json_as_capped in common/http.rs, with a limit named for what it reads",
+                    found[0].trim().trim_end_matches(".await").trim()
+                );
+            }
+        }
+    }
+
     /// SE-60: the scan reads the code after a test module too, and sees a read
     /// with a parenthesised turbofish. The first version cut each file at its
     /// first `#[cfg(test)]` (startup_benchmarks.rs has 500 lines of code after

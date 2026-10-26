@@ -763,10 +763,16 @@ impl LlmClient {
         sink: &mut impl ReplySink,
         stop: impl Future<Output = ()>,
     ) -> Result<AssistantReply, String> {
-        let facts = self.facts(catalog).await?;
+        tokio::pin!(stop);
+        // The server's facts, and the pull of a model it lacks, are under the
+        // turn's stop as the reply is: a stopped turn does not wait out a
+        // download (open-research-priority-fixes-2026-10-26.md).
+        let facts = tokio::select! {
+            facts = self.facts(catalog) => facts?,
+            _ = &mut stop => return Ok(AssistantReply::default()),
+        };
         let (thinking, wire) = self.thinking(catalog, &facts, self.ask);
         let mut call = ChatCall { facts: &facts, messages: &messages, tools: tools.as_deref(), stream, thinking, wire };
-        tokio::pin!(stop);
         loop {
             let error = match self.send_chat(catalog, &call, sink, &mut stop).await {
                 Err(error) if call.thinking != ThinkingMode::Unsent && refusal_names_thinking(&error) => error,
@@ -802,6 +808,7 @@ impl LlmClient {
     ) -> Result<AssistantReply, String> {
         let model = self.model()?;
         let ChatCall { facts, messages, tools, stream, thinking, wire } = *call;
+        tokio::pin!(stop);
         match &self.server.wire {
             Wire::Ollama(ollama) => {
                 let num_ctx = self.ollama_num_ctx(facts);
@@ -834,12 +841,15 @@ impl LlmClient {
                         Err(OllamaError::Missing) if !retried_missing_model => {
                             retried_missing_model = true;
                             catalog.shows.forget(ollama.base_url(), model);
-                            crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model).await?;
+                            tokio::select! {
+                                ensured = crate::ollama::ensure_model(ollama, &catalog.shows, &catalog.puller, model) => { ensured?; }
+                                _ = &mut stop => return Ok(AssistantReply::default()),
+                            }
                         }
                         Err(error) => return Err(format!("ollama chat failed: {error}")),
                     }
                 };
-                read_ollama_reply(response, stream, num_ctx, sink, stop).await
+                read_ollama_reply(response, stream, num_ctx, sink, &mut stop).await
             }
             Wire::OpenAi { http, endpoint } => {
                 let mut body = oai::build_chat_body(&oai::ChatBody {
@@ -852,7 +862,7 @@ impl LlmClient {
                 });
                 oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
-                    stream_openai_reply(http, endpoint, model, &body, sink, stop).await?
+                    stream_openai_reply(http, endpoint, model, &body, sink, &mut stop).await?
                 } else {
                     oai::chat_completion(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
@@ -862,7 +872,7 @@ impl LlmClient {
                 let mut body = ant::build_chat_body(&ant::ChatBody { model, messages, tools, max_tokens: None, stream });
                 ant::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
-                    stream_anthropic_reply(http, endpoint, model, &body, sink, stop).await?
+                    stream_anthropic_reply(http, endpoint, model, &body, sink, &mut stop).await?
                 } else {
                     ant::chat_message(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };

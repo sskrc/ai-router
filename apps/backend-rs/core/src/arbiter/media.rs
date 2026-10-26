@@ -548,7 +548,7 @@ impl RemoteGate {
         };
         match response.status() {
             status if status == reqwest::StatusCode::NO_CONTENT => BorrowOutcome::NotYet,
-            status if status.is_success() => match response.json::<MediaLeaseGrant>().await {
+            status if status.is_success() => match crate::http::read_json_as_capped::<MediaLeaseGrant>(response, crate::http::AI_STATUS_MAX_BYTES).await {
                 Ok(grant) => BorrowOutcome::Granted(grant.lease_id),
                 Err(error) => BorrowOutcome::Unreachable(error.to_string()),
             },

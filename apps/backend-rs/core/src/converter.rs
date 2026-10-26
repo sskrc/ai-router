@@ -128,9 +128,55 @@ fn pool_is_mapped() -> bool {
     })
 }
 
-/// A converter uid, taken from the pool until this is dropped.
+/// A converter uid, taken from the pool until this is dropped, and the lock
+/// that keeps another process of this host off it meanwhile.
 #[derive(Debug)]
-struct UidLease(u32);
+struct UidLease(u32, #[allow(dead_code)] Option<File>);
+
+/// Where a process claims a uid of the pool against the others of this host
+/// (`<uid>` files, each held with `flock` while the uid is leased). The
+/// backend is the one process that leases them; but a test binary, or a second
+/// run by hand, has a pool of its own that starts at the same uid, and a
+/// workspace that ended killed everything of its uid: the converters of the
+/// other process, with SIGKILL (the flake of the probe of the GPU in
+/// `common::hwaccel`).
+fn uid_claim_dir() -> &'static Path {
+    Path::new("/run/rag-system/converter-uids")
+}
+
+/// `uid` claimed, or `Ok(None)` where it is held by another process; `Ok(Some(None))`
+/// when claims cannot be made here (the directory cannot be made: not root,
+/// a read-only `/run`), and the pool of this process alone decides.
+fn claim_uid(uid: u32) -> io::Result<Option<Option<File>>> {
+    static DIRECTORY: OnceLock<bool> = OnceLock::new();
+    let usable = *DIRECTORY.get_or_init(|| {
+        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(uid_claim_dir());
+        if let Err(error) = &made {
+            tracing::warn!(%error, "converter uids are not claimed against other processes of this host");
+        }
+        made.is_ok()
+    });
+    if !usable {
+        return Ok(Some(None));
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(0o600)
+        .open(uid_claim_dir().join(uid.to_string()))?;
+    // SAFETY: flock on a descriptor this function owns.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(Some(Some(file)));
+    }
+    let error = io::Error::last_os_error();
+    if error.kind() == io::ErrorKind::WouldBlock {
+        Ok(None)
+    } else {
+        Err(error)
+    }
+}
 
 impl UidLease {
     /// A free uid, or `None` when the pool cannot be used here.
@@ -142,10 +188,23 @@ impl UidLease {
         for step in 0..CONVERTER_UID_COUNT {
             let offset = (pool.next + step) % CONVERTER_UID_COUNT;
             let uid = CONVERTER_UID_BASE + offset;
-            if pool.taken.insert(uid) {
-                pool.next = (offset + 1) % CONVERTER_UID_COUNT;
-                return Ok(Some(UidLease(uid)));
+            if pool.taken.contains(&uid) {
+                continue;
             }
+            // Held by another process of this host: not this one's to take.
+            let claim = match claim_uid(uid) {
+                Ok(Some(claim)) => claim,
+                Ok(None) => continue,
+                // A claim that cannot be made is no reason for a converter
+                // not to start: this process's own pool decides.
+                Err(error) => {
+                    tracing::warn!(%error, uid, "a converter uid could not be claimed against other processes");
+                    None
+                }
+            };
+            pool.taken.insert(uid);
+            pool.next = (offset + 1) % CONVERTER_UID_COUNT;
+            return Ok(Some(UidLease(uid, claim)));
         }
         Err(io::Error::new(io::ErrorKind::WouldBlock, "every converter uid is in use"))
     }
@@ -1422,6 +1481,22 @@ pub fn installed(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A uid claimed by one process is not taken by another until it is let
+    /// go: its workspace's end killed everything of the uid, the other
+    /// process's converters among it (the flake of the GPU probe).
+    #[test]
+    fn a_converter_uid_is_claimed_against_other_processes() {
+        // Far from the pool's ends, where the pool's own tests and runs work.
+        let uid = super::CONVERTER_UID_BASE + super::CONVERTER_UID_COUNT - 1;
+        let Ok(Some(Some(first))) = super::claim_uid(uid) else {
+            super::skipped("no directory for the claims here (not root)");
+            return;
+        };
+        assert!(matches!(super::claim_uid(uid), Ok(None)), "a second claim of the same uid");
+        drop(first);
+        assert!(matches!(super::claim_uid(uid), Ok(Some(Some(_)))), "the uid is free again once let go");
+    }
+
     use super::*;
 
     /// Whether this process is root, so that the converter really becomes

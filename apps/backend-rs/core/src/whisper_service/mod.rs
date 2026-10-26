@@ -292,7 +292,22 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let port = crate::ai_services::port("whisper").expect("deploy/ai-services.json gives the whisper service a port");
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     tracing::info!(host, port, "whisper service listening");
-    axum::serve(listener, app).await?;
+    // On a stop request the server stops taking connections and the running
+    // transcription's child dies with its request (`kill_on_drop`); the caller
+    // sees a failure and tries again later.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            crate::process::stop_requested().await;
+            tracing::info!("whisper service: stop requested");
+            // A transcription can run for minutes: do not wait for it.
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                crate::scratch::clear_work_dir(WORK_KIND);
+                std::process::exit(0);
+            });
+        })
+        .await?;
+    crate::scratch::clear_work_dir(WORK_KIND);
     Ok(())
 }
 

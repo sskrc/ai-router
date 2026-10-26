@@ -10,6 +10,25 @@
 //! than it was sized for (PA-99).
 
 use crate::arbiter::media::MediaJobClass;
+
+/// Resolves when systemd (or an operator) asks this process to stop: SIGTERM
+/// or SIGINT.
+///
+/// A unit with `PrivatePIDs=yes` runs its body as PID 1 of its own PID
+/// namespace, and the kernel drops a signal sent to such an init unless the
+/// process has a handler for it — so without this, `systemctl stop` waits out
+/// `TimeoutStopSec` and ends in SIGKILL (open-research-priority-fixes-2026-10-26.md).
+pub async fn stop_requested() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+        // No handler can be installed: never resolve, as before.
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+}
 use std::process::Output;
 use std::time::{Duration, Instant};
 
