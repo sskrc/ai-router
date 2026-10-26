@@ -33,7 +33,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 ツールは毎回、API の `tools` パラメータとして渡し (native tool calling)、呼ぶかどうかはモデルが決めます。
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
 
-使う LLM は、エンドポイント表の LLM 行から `ai_chat/provider.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行。ワイヤ形式は `common/openai_compat.rs`)。
+使う LLM は、エンドポイント表の LLM 行から `ai_chat/provider.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行のうち `services::row_choice` が選ぶ 1 行。ワイヤ形式は `common/openai_compat.rs`)。
 OpenAI 互換では、送信時にメッセージを写像します (user / tool の `images` → `image_url` part、tool 結果の画像は直後の user メッセージに、ツール引数はオブジェクト → JSON 文字列)。
 
 1. LLM が本文 (`content`) と native の `tool_calls` を返す

@@ -202,6 +202,18 @@ impl AiEndpoint {
     }
 }
 
+/// The generators' limits of `rows` taken together: the first row with each
+/// limit the largest any row has. What the chat says a generator can make
+/// and cuts a card to; the job then goes to a row that makes it whole
+/// (`user_jobs::generation`). `None` for no rows.
+pub fn widest_row(rows: &[AiEndpoint]) -> Option<AiEndpoint> {
+    let mut widest = rows.first()?.clone();
+    widest.max_images = rows.iter().map(AiEndpoint::image_count_limit).max();
+    widest.max_image_side = rows.iter().map(AiEndpoint::image_side_limit).max();
+    widest.max_duration = rows.iter().map(AiEndpoint::music_seconds_limit).max();
+    Some(widest)
+}
+
 /// Services whose rows are LLM model rows.
 pub fn is_llm_service(service: &str) -> bool {
     LlmProvider::of(service).is_some()
@@ -423,7 +435,8 @@ pub struct LlmModel {
     pub label: String,
     /// The captions are assigned to the row (`AiAssignments`).
     pub caption: bool,
-    /// The chat's default row (`AiAssignments`).
+    /// One of the chat's default rows (`AiAssignments`): a turn the user
+    /// did not point at a row runs on one of them (`services::row_choice`).
     pub chat_default: bool,
     /// `None` = do not send `temperature` (blanked by the admin, or a family
     /// that takes none).
@@ -469,7 +482,7 @@ impl LlmModel {
         let id = endpoint.id.clone().unwrap_or_else(|| derive_row_id(&endpoint.service, &endpoint.url, &model));
         Some(Self {
             caption: uses.caption.contains(&id),
-            chat_default: uses.chat.as_deref() == Some(id.as_str()),
+            chat_default: uses.chat.contains(&id),
             benchmark: crate::ai_backends::benchmarks(endpoint),
             id,
             provider,
@@ -591,7 +604,7 @@ pub fn row_reach(url: &str) -> RowReach {
 
 /// The rows the chat's default and the captions are assigned to.
 struct RowUses {
-    chat: Option<String>,
+    chat: Vec<String>,
     caption: Vec<String>,
 }
 
@@ -600,19 +613,29 @@ struct RowUses {
 pub fn llm_models(endpoints: &[AiEndpoint], assignments: &crate::ai_backends::AiAssignments) -> Vec<LlmModel> {
     use crate::ai_backends::Purpose;
     let uses = RowUses {
-        chat: assignments.rows_for(Purpose::Chat, endpoints).into_iter().next(),
+        chat: assignments.rows_for(Purpose::Chat, endpoints),
         caption: assignments.rows_for(Purpose::Caption, endpoints),
     };
     endpoints.iter().filter_map(|endpoint| LlmModel::from_endpoint(endpoint, &uses)).collect()
 }
 
-/// The chat model when the user has not switched: the assigned row, else
-/// the first LLM row.
+/// The chat's default rows: the assigned ones, else the first LLM row. A
+/// turn the user did not point at a row runs on one of them, picked by
+/// `services::row_choice`.
+pub fn default_chat_models(models: &[LlmModel]) -> Vec<&LlmModel> {
+    let assigned: Vec<&LlmModel> = models.iter().filter(|model| model.chat_default).collect();
+    if assigned.is_empty() {
+        models.first().into_iter().collect()
+    } else {
+        assigned
+    }
+}
+
+/// The first of the chat's default rows, in the table's order: what is
+/// shown as the chat's model, and where no work is sent (the group the
+/// workers assume).
 pub fn default_chat_model(models: &[LlmModel]) -> Option<&LlmModel> {
-    models
-        .iter()
-        .find(|model| model.chat_default)
-        .or_else(|| models.first())
+    default_chat_models(models).into_iter().next()
 }
 
 /// Rows the RAG index captions are assigned to, in table order.
@@ -907,7 +930,7 @@ mod ai_endpoint_tests {
         assert!(find_llm_model(&models, "").is_none());
 
         let assigned = AiAssignments {
-            chat: Some("my-row".into()),
+            chat: Some(vec!["my-row".into()]),
             caption: Some(vec![rows[1].id.clone().unwrap(), "my-row".into()]),
             ..Default::default()
         };
@@ -915,6 +938,13 @@ mod ai_endpoint_tests {
         assert_eq!(default_chat_model(&models).unwrap().id, "my-row");
         assert_eq!(models.iter().filter(|row| row.chat_default).count(), 1);
         assert_eq!(captions(&models), ["llava:7b", "qwen3-vl-2b"]);
+
+        // Several default rows: each is marked, the first in the table is shown.
+        let several = AiAssignments { chat: Some(vec!["my-row".into(), rows[1].id.clone().unwrap()]), ..Default::default() };
+        let models = llm_models(&rows, &several);
+        let defaults: Vec<&str> = default_chat_models(&models).iter().map(|row| row.model.as_str()).collect();
+        assert_eq!(defaults, ["llava:7b", "qwen3-vl-2b"]);
+        assert_eq!(default_chat_model(&models).unwrap().model, "llava:7b");
     }
 
     #[test]

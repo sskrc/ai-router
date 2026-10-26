@@ -626,10 +626,9 @@ settings! {
     /// given its default row unless it is named here (`resolve_settings`).
     /// The screen's save writes it.
     ai_services_declined: Vec<String> = Vec::new(), env("AI_SERVICES_DECLINED"), [];
-    /// What each row of `ai_endpoints` is used for, by row id: the chat's
-    /// default, the captions, the subtitles' translation, the speech, the
-    /// separation, the image and the music generation. Unset uses take
-    /// their default row (`ai_backends::AiAssignments`).
+    /// Which LLM rows of `ai_endpoints` each use may run on, by row id: the
+    /// chat's default, the captions, the subtitles' translation. Unset uses
+    /// take their default row (`ai_backends::AiAssignments`).
     ai_assignments: AiAssignments = AiAssignments::default(), env("AI_ASSIGNMENTS"), [];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
@@ -691,12 +690,12 @@ impl Settings {
         crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments)
     }
 
-    /// The row `purpose` goes to (its assignment, else the first row that
-    /// serves it): what a use that has no model of its own (the generators)
-    /// asks. `None` when no row serves it, which is how the use is off.
-    pub fn assigned_row(&self, purpose: crate::ai_backends::Purpose) -> Option<crate::config::AiEndpoint> {
-        let id = self.ai_assignments.rows_for(purpose, &self.ai_endpoints).into_iter().next()?;
-        self.ai_endpoints.iter().find(|row| row.id.as_deref() == Some(id.as_str())).cloned()
+    /// The rows of `family`, in the table's order: a service that is not
+    /// assigned (speech, separation, the generators) runs on any of them
+    /// (`services::row_choice` picks), and is off when there are none
+    /// (ai-purpose-assignments-2026-10-26.md).
+    pub fn family_rows(&self, family: crate::ai_services::Family) -> Vec<crate::config::AiEndpoint> {
+        crate::config::endpoints_for_family(&self.ai_endpoints, family)
     }
 
     /// Whether the endpoint table has a row for `service`: whether that AI

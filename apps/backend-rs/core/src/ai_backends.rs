@@ -9,9 +9,12 @@
 //! names, and the benchmark asks it what a row is measured by default. A
 //! field added to the rows is a [`RowField`] and a line in the family's list.
 //!
-//! What a row is for (the chat's default, the captions, and the services
-//! still to come) is not a flag on the row but [`AiAssignments`], one setting:
-//! a row is where a service runs, an assignment is what it is used for.
+//! What an LLM row is for (the chat's default, the captions, the subtitles'
+//! translation) is not a flag on the row but [`AiAssignments`], one setting:
+//! a row is where a service runs, an assignment is what it is used for. The
+//! other services are not assigned: every row of their family is used, and
+//! the backend picks among them (`services::row_choice`,
+//! ai-purpose-assignments-2026-10-26.md).
 
 use crate::ai_services::{self, Family};
 use crate::config::{row_reach, AiEndpoint, RowReach, DEFAULT_AI_ENDPOINT_GROUP};
@@ -55,8 +58,8 @@ pub enum RowField {
     AllowedModels,
 }
 
-/// What a row can be used for. A row serves a use when its service's
-/// [`ServiceTraits::purposes`] lists it.
+/// What an LLM row can be assigned to. A row serves a use when its
+/// service's [`ServiceTraits::purposes`] lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -64,22 +67,10 @@ pub enum Purpose {
     Chat,
     Caption,
     SubtitleTranslation,
-    Speech,
-    Separation,
-    ImageGeneration,
-    MusicGeneration,
 }
 
 impl Purpose {
-    pub const ALL: [Purpose; 7] = [
-        Purpose::Chat,
-        Purpose::Caption,
-        Purpose::SubtitleTranslation,
-        Purpose::Speech,
-        Purpose::Separation,
-        Purpose::ImageGeneration,
-        Purpose::MusicGeneration,
-    ];
+    pub const ALL: [Purpose; 3] = [Purpose::Chat, Purpose::Caption, Purpose::SubtitleTranslation];
 }
 
 /// One service as the settings screen draws its rows. The table is static
@@ -156,16 +147,11 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
             }
         }
         // A service of the AI services' protocols (docs/ai-service-protocols.md):
-        // one model, loaded on use and let go of by `/api/ai/unload`. The
-        // generators are heavy and measured only when the admin says.
+        // one model, loaded on use and let go of by `/api/ai/unload`. Not
+        // assigned: every row of it is used. The generators are heavy and
+        // measured only when the admin says.
         family => {
-            let (purposes, benchmark_by_default) = match family {
-                Family::Tts => (vec![Purpose::Speech], true),
-                Family::Separation => (vec![Purpose::Separation], true),
-                Family::ImageGen => (vec![Purpose::ImageGeneration], false),
-                Family::MusicGen => (vec![Purpose::MusicGeneration], false),
-                Family::AiWorker | Family::Whisper | Family::Llm => (Vec::new(), true),
-            };
+            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen);
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
@@ -179,7 +165,7 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 can_pull: false,
                 can_unload: true,
                 benchmark_by_default,
-                purposes,
+                purposes: Vec::new(),
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
                 thinking_wires: Vec::new(),
                 thinking_levels: Vec::new(),
@@ -210,34 +196,29 @@ pub fn benchmarks(row: &AiEndpoint) -> bool {
     traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark)) && row.benchmark.unwrap_or_else(|| benchmark_by_default(row))
 }
 
-/// What each use goes to: a row id per use (`caption` may have several).
-/// Unset is the default: the first row that serves the use, and for the
-/// subtitles' translation, the chat's row. The captions' default is the
-/// chat's row unless that row is on a hosted API: the index sends every
-/// image and video frame, and an API bills each (none is sent there unless
-/// the admin assigns it). An id that names no row of the table, or a row
-/// that cannot serve the use, is passed over.
+/// What each use goes to: the rows, by id, each use may run on (the
+/// backend picks one of them for each piece of work,
+/// `services::row_choice`). Unset is the default, one row: the first LLM row
+/// for the chat, and the chat's rows for the captions and the subtitles'
+/// translation. The captions' default leaves out a row on a hosted API: the
+/// index sends every image and video frame, and an API bills each (none is
+/// sent there unless the admin assigns it). An id that names no row of the
+/// table, or a row that cannot serve the use, is passed over.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS), ts(optional_fields))]
 #[serde(default, deny_unknown_fields)]
 pub struct AiAssignments {
-    /// The chat's model unless the user switches.
+    /// The chat's model unless the user switches. Never empty: an empty
+    /// list reads as unset.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat: Option<String>,
+    pub chat: Option<Vec<String>>,
     /// The rows the index captions with (the batch picks one whose group is
     /// free). Empty: no captions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<Vec<String>>,
+    /// Empty reads as unset: the chat's rows.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle_translation: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speech: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub separation: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_generation: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub music_generation: Option<String>,
+    pub subtitle_translation: Option<Vec<String>>,
 }
 
 /// Whether `row` can serve `purpose`: its service serves it, and an LLM row
@@ -247,30 +228,28 @@ fn serves(row: &AiEndpoint, purpose: Purpose) -> bool {
 }
 
 impl AiAssignments {
-    /// The ids the setting holds for `purpose` (one, or the captions' list).
-    fn assigned(&self, purpose: Purpose) -> Option<Vec<String>> {
-        let one = |id: &Option<String>| id.clone().map(|id| vec![id]);
+    /// The ids the setting holds for `purpose`.
+    pub fn assigned(&self, purpose: Purpose) -> Option<&Vec<String>> {
         match purpose {
-            Purpose::Chat => one(&self.chat),
-            Purpose::Caption => self.caption.clone(),
-            Purpose::SubtitleTranslation => one(&self.subtitle_translation),
-            Purpose::Speech => one(&self.speech),
-            Purpose::Separation => one(&self.separation),
-            Purpose::ImageGeneration => one(&self.image_generation),
-            Purpose::MusicGeneration => one(&self.music_generation),
+            Purpose::Chat => self.chat.as_ref(),
+            Purpose::Caption => self.caption.as_ref(),
+            Purpose::SubtitleTranslation => self.subtitle_translation.as_ref(),
         }
     }
 
-    /// The rows `purpose` goes to, by id, in the order to try. Empty when no
-    /// row serves it, or the captions were assigned none.
+    /// The rows `purpose` goes to, by id, in the table's order. Empty when
+    /// no row serves it, or the captions were assigned none.
     pub fn rows_for(&self, purpose: Purpose, rows: &[AiEndpoint]) -> Vec<String> {
-        let id_of = |row: &AiEndpoint| row.id.clone().unwrap_or_default();
         let serving = |id: &str| rows.iter().any(|row| row.id.as_deref() == Some(id) && serves(row, purpose));
         if let Some(ids) = self.assigned(purpose) {
             if ids.is_empty() {
                 return Vec::new();
             }
-            let valid: Vec<String> = ids.into_iter().filter(|id| serving(id)).collect();
+            let valid: Vec<String> = rows
+                .iter()
+                .filter_map(|row| row.id.clone())
+                .filter(|id| ids.contains(id) && serving(id))
+                .collect();
             if !valid.is_empty() {
                 return valid;
             }
@@ -282,21 +261,30 @@ impl AiAssignments {
                 .filter(|id| rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()) && row_reach(&row.url) != RowReach::HostedApi))
                 .collect(),
             Purpose::SubtitleTranslation => self.rows_for(Purpose::Chat, rows),
-            _ => rows.iter().find(|row| serves(row, purpose)).map(id_of).into_iter().collect(),
+            Purpose::Chat => rows.iter().find(|row| serves(row, purpose)).and_then(|row| row.id.clone()).into_iter().collect(),
         }
     }
 
-    /// The setting as the backend reads it: ids trimmed, blanks dropped.
+    /// The setting as the backend reads it: ids trimmed, blanks and
+    /// repeats dropped; an empty list of the chat or the subtitles is unset
+    /// (only the captions can be turned off).
     pub fn normalized(self) -> Self {
-        let one = |id: Option<String>| id.map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
+        let ids = |ids: Option<Vec<String>>| {
+            ids.map(|ids| {
+                let mut kept: Vec<String> = Vec::new();
+                for id in ids.into_iter().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()) {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
+                kept
+            })
+        };
+        let some = |ids: Option<Vec<String>>| ids.filter(|ids| !ids.is_empty());
         Self {
-            chat: one(self.chat),
-            caption: self.caption.map(|ids| ids.into_iter().filter_map(|id| one(Some(id))).collect()),
-            subtitle_translation: one(self.subtitle_translation),
-            speech: one(self.speech),
-            separation: one(self.separation),
-            image_generation: one(self.image_generation),
-            music_generation: one(self.music_generation),
+            chat: some(ids(self.chat)),
+            caption: ids(self.caption),
+            subtitle_translation: some(ids(self.subtitle_translation)),
         }
     }
 }
@@ -330,7 +318,8 @@ mod tests {
         assert!(line("yomitoku").can_unload && line("yomitoku").purposes.is_empty());
         assert!(line("ollama").serves(Purpose::Chat) && !line("clip").serves(Purpose::Chat));
         assert!(traits("nope").is_none());
-        assert!(line("image-gen").serves(Purpose::ImageGeneration) && !line("image-gen").benchmark_by_default);
+        assert!(line("image-gen").purposes.is_empty() && !line("image-gen").benchmark_by_default);
+        assert!(line("kokoro").purposes.is_empty() && line("kokoro").benchmark_by_default, "a service of the protocols is used, not assigned");
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 2);
     }
@@ -418,15 +407,21 @@ mod tests {
         assert_eq!(none.rows_for(Purpose::Chat, &rows), ["a"]);
         assert_eq!(none.rows_for(Purpose::Caption, &rows), ["a"]);
         assert_eq!(none.rows_for(Purpose::SubtitleTranslation, &rows), ["a"]);
-        assert!(none.rows_for(Purpose::Speech, &rows).is_empty());
 
-        let set = AiAssignments { chat: Some("b".into()), caption: Some(vec!["gone".into(), "a".into()]), ..Default::default() };
+        let set = AiAssignments { chat: Some(vec!["b".into()]), caption: Some(vec!["gone".into(), "a".into()]), ..Default::default() };
         assert_eq!(set.rows_for(Purpose::Chat, &rows), ["b"]);
         assert_eq!(set.rows_for(Purpose::Caption, &rows), ["a"]);
         assert_eq!(set.rows_for(Purpose::SubtitleTranslation, &rows), ["b"], "the subtitles follow the chat");
 
+        // Several rows, in the table's order whatever the setting's.
+        let several = AiAssignments { chat: Some(vec!["b".into(), "a".into()]), ..Default::default() };
+        assert_eq!(several.rows_for(Purpose::Chat, &rows), ["a", "b"]);
+        assert_eq!(several.rows_for(Purpose::SubtitleTranslation, &rows), ["a", "b"]);
+        let translation = AiAssignments { subtitle_translation: Some(vec!["b".into()]), ..several.clone() };
+        assert_eq!(translation.rows_for(Purpose::SubtitleTranslation, &rows), ["b"]);
+
         let whisper = rows[0].id.clone().unwrap();
-        let wrong = AiAssignments { chat: Some(whisper), caption: Some(vec!["no-model".into()]), ..Default::default() };
+        let wrong = AiAssignments { chat: Some(vec![whisper]), caption: Some(vec!["no-model".into()]), ..Default::default() };
         assert_eq!(wrong.rows_for(Purpose::Chat, &rows), ["a"], "a row that cannot chat is passed over");
         assert_eq!(wrong.rows_for(Purpose::Caption, &rows), ["a"]);
 
@@ -447,11 +442,16 @@ mod tests {
     /// The setting takes only the uses it knows, and reads blanks as unset.
     #[test]
     fn the_assignments_read_strictly_and_trim() {
-        assert!(serde_json::from_str::<AiAssignments>(r#"{"chatt": "a"}"#).is_err());
-        let read: AiAssignments = serde_json::from_str(r#"{"chat": " a ", "caption": ["", " b"], "speech": " "}"#).unwrap();
+        assert!(serde_json::from_str::<AiAssignments>(r#"{"chatt": ["a"]}"#).is_err());
+        assert!(serde_json::from_str::<AiAssignments>(r#"{"speech": ["a"]}"#).is_err(), "the services of the protocols are not assigned");
+        assert!(serde_json::from_str::<AiAssignments>(r#"{"chat": "a"}"#).is_err());
+        let read: AiAssignments = serde_json::from_str(r#"{"chat": [" a ", "a", " "], "caption": ["", " b"], "subtitle_translation": [" "]}"#).unwrap();
         let read = read.normalized();
-        assert_eq!(read.chat.as_deref(), Some("a"));
+        assert_eq!(read.chat, Some(vec!["a".to_string()]));
         assert_eq!(read.caption, Some(vec!["b".to_string()]));
-        assert_eq!(read.speech, None);
+        assert_eq!(read.subtitle_translation, None, "an empty list of the subtitles is unset");
+        let off: AiAssignments = serde_json::from_str(r#"{"caption": [], "chat": []}"#).unwrap();
+        let off = off.normalized();
+        assert_eq!((off.caption, off.chat), (Some(Vec::new()), None), "the captions alone can be turned off");
     }
 }
