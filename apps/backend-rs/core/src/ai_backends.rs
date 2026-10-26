@@ -196,11 +196,11 @@ pub fn benchmarks(row: &AiEndpoint) -> bool {
     traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark)) && row.benchmark.unwrap_or_else(|| benchmark_by_default(row))
 }
 
-/// What each use goes to: the rows, by id, each use may run on (the
-/// backend picks one of them for each piece of work,
-/// `services::row_choice`). Unset is the default, one row: the first LLM row
-/// for the chat, and the chat's rows for the captions and the subtitles'
-/// translation. The captions' default leaves out a row on a hosted API: the
+/// What each use goes to, by row id: the chat's one default row, and the
+/// rows the captions and the subtitles' translation may run on (the backend
+/// picks one of them for each piece of work, `services::row_choice`). Unset
+/// is the default, one row: the first LLM row for the chat, and the chat's
+/// row for the captions and the subtitles' translation. The captions' default leaves out a row on a hosted API: the
 /// index sends every image and video frame, and an API bills each (none is
 /// sent there unless the admin assigns it). An id that names no row of the
 /// table, or a row that cannot serve the use, is passed over.
@@ -208,15 +208,15 @@ pub fn benchmarks(row: &AiEndpoint) -> bool {
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS), ts(optional_fields))]
 #[serde(default, deny_unknown_fields)]
 pub struct AiAssignments {
-    /// The chat's model unless the user switches. Never empty: an empty
-    /// list reads as unset.
+    /// The chat's model unless the user switches: one row, the model the
+    /// chat opens on (ai-chat-default-single-2026-10-26.md).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat: Option<Vec<String>>,
+    pub chat: Option<String>,
     /// The rows the index captions with (the batch picks one whose group is
     /// free). Empty: no captions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<Vec<String>>,
-    /// Empty reads as unset: the chat's rows.
+    /// Empty reads as unset: the chat's row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle_translation: Option<Vec<String>>,
 }
@@ -229,16 +229,17 @@ fn serves(row: &AiEndpoint, purpose: Purpose) -> bool {
 
 impl AiAssignments {
     /// The ids the setting holds for `purpose`.
-    pub fn assigned(&self, purpose: Purpose) -> Option<&Vec<String>> {
+    pub fn assigned(&self, purpose: Purpose) -> Option<Vec<String>> {
         match purpose {
-            Purpose::Chat => self.chat.as_ref(),
-            Purpose::Caption => self.caption.as_ref(),
-            Purpose::SubtitleTranslation => self.subtitle_translation.as_ref(),
+            Purpose::Chat => self.chat.clone().map(|id| vec![id]),
+            Purpose::Caption => self.caption.clone(),
+            Purpose::SubtitleTranslation => self.subtitle_translation.clone(),
         }
     }
 
-    /// The rows `purpose` goes to, by id, in the table's order. Empty when
-    /// no row serves it, or the captions were assigned none.
+    /// The rows `purpose` goes to, by id, in the table's order (the chat's,
+    /// one at most). Empty when no row serves it, or the captions were
+    /// assigned none.
     pub fn rows_for(&self, purpose: Purpose, rows: &[AiEndpoint]) -> Vec<String> {
         let serving = |id: &str| rows.iter().any(|row| row.id.as_deref() == Some(id) && serves(row, purpose));
         if let Some(ids) = self.assigned(purpose) {
@@ -266,8 +267,8 @@ impl AiAssignments {
     }
 
     /// The setting as the backend reads it: ids trimmed, blanks and
-    /// repeats dropped; an empty list of the chat or the subtitles is unset
-    /// (only the captions can be turned off).
+    /// repeats dropped; a blank chat and an empty list of the subtitles are
+    /// unset (only the captions can be turned off).
     pub fn normalized(self) -> Self {
         let ids = |ids: Option<Vec<String>>| {
             ids.map(|ids| {
@@ -282,7 +283,7 @@ impl AiAssignments {
         };
         let some = |ids: Option<Vec<String>>| ids.filter(|ids| !ids.is_empty());
         Self {
-            chat: some(ids(self.chat)),
+            chat: self.chat.map(|id| id.trim().to_string()).filter(|id| !id.is_empty()),
             caption: ids(self.caption),
             subtitle_translation: some(ids(self.subtitle_translation)),
         }
@@ -408,20 +409,18 @@ mod tests {
         assert_eq!(none.rows_for(Purpose::Caption, &rows), ["a"]);
         assert_eq!(none.rows_for(Purpose::SubtitleTranslation, &rows), ["a"]);
 
-        let set = AiAssignments { chat: Some(vec!["b".into()]), caption: Some(vec!["gone".into(), "a".into()]), ..Default::default() };
+        let set = AiAssignments { chat: Some("b".into()), caption: Some(vec!["gone".into(), "a".into()]), ..Default::default() };
         assert_eq!(set.rows_for(Purpose::Chat, &rows), ["b"]);
         assert_eq!(set.rows_for(Purpose::Caption, &rows), ["a"]);
         assert_eq!(set.rows_for(Purpose::SubtitleTranslation, &rows), ["b"], "the subtitles follow the chat");
 
-        // Several rows, in the table's order whatever the setting's.
-        let several = AiAssignments { chat: Some(vec!["b".into(), "a".into()]), ..Default::default() };
-        assert_eq!(several.rows_for(Purpose::Chat, &rows), ["a", "b"]);
+        // Several rows of the subtitles, in the table's order whatever the setting's.
+        let several = AiAssignments { subtitle_translation: Some(vec!["b".into(), "a".into()]), ..Default::default() };
         assert_eq!(several.rows_for(Purpose::SubtitleTranslation, &rows), ["a", "b"]);
-        let translation = AiAssignments { subtitle_translation: Some(vec!["b".into()]), ..several.clone() };
-        assert_eq!(translation.rows_for(Purpose::SubtitleTranslation, &rows), ["b"]);
+        assert_eq!(several.rows_for(Purpose::Chat, &rows), ["a"], "the chat is one row");
 
         let whisper = rows[0].id.clone().unwrap();
-        let wrong = AiAssignments { chat: Some(vec![whisper]), caption: Some(vec!["no-model".into()]), ..Default::default() };
+        let wrong = AiAssignments { chat: Some(whisper), caption: Some(vec!["no-model".into()]), ..Default::default() };
         assert_eq!(wrong.rows_for(Purpose::Chat, &rows), ["a"], "a row that cannot chat is passed over");
         assert_eq!(wrong.rows_for(Purpose::Caption, &rows), ["a"]);
 
@@ -444,13 +443,13 @@ mod tests {
     fn the_assignments_read_strictly_and_trim() {
         assert!(serde_json::from_str::<AiAssignments>(r#"{"chatt": ["a"]}"#).is_err());
         assert!(serde_json::from_str::<AiAssignments>(r#"{"speech": ["a"]}"#).is_err(), "the services of the protocols are not assigned");
-        assert!(serde_json::from_str::<AiAssignments>(r#"{"chat": "a"}"#).is_err());
-        let read: AiAssignments = serde_json::from_str(r#"{"chat": [" a ", "a", " "], "caption": ["", " b"], "subtitle_translation": [" "]}"#).unwrap();
+        assert!(serde_json::from_str::<AiAssignments>(r#"{"chat": ["a", "b"]}"#).is_err(), "the chat is one row");
+        let read: AiAssignments = serde_json::from_str(r#"{"chat": " a ", "caption": ["", " b"], "subtitle_translation": [" "]}"#).unwrap();
         let read = read.normalized();
-        assert_eq!(read.chat, Some(vec!["a".to_string()]));
+        assert_eq!(read.chat.as_deref(), Some("a"));
         assert_eq!(read.caption, Some(vec!["b".to_string()]));
         assert_eq!(read.subtitle_translation, None, "an empty list of the subtitles is unset");
-        let off: AiAssignments = serde_json::from_str(r#"{"caption": [], "chat": []}"#).unwrap();
+        let off: AiAssignments = serde_json::from_str(r#"{"caption": [], "chat": " "}"#).unwrap();
         let off = off.normalized();
         assert_eq!((off.caption, off.chat), (Some(Vec::new()), None), "the captions alone can be turned off");
     }
