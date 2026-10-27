@@ -453,15 +453,33 @@ mod tests {
     /// (the LXD proxy devices) and the Docker bridges (Collabora's call back to
     /// the app) only, not from eth0 on the LXD bridge (security-review-2026-10-10.md
     /// SD-40). Caddy is not bound to 127.0.0.1: that would shut the Docker
-    /// bridges out too.
+    /// bridges out too. Collabora's bridge is named by the setup (rag-office),
+    /// not a br-*, and is let in by its name: without it every document showed
+    /// "unauthorized WOPI host" (collabora-wopi-callback-reset-2026-10-27.md).
     #[test]
     fn the_apps_ports_do_not_take_connections_from_the_lxd_bridge_where_no_auth_can_be() {
         let script = super::setup_sources();
-        let chain = script.split("\nguard_app_input_chain() {\n").nth(1).expect("the input chain");
-        let chain = &chain[..chain.find("\n}\n").unwrap()];
-        assert!(chain.contains("[[ \"${RAG_NO_AUTH_ALLOWED:-false}\" == \"true\" && \"${RAG_NODE_ROLE:-full}\" != \"ai\" ]] || return 0"));
-        assert!(chain.contains("tcp dport { ${APP_SERVICE_PORT}, ${CADDY_PROXY_PORT_APP} } iifname != { \"lo\", \"docker0\", \"br-*\" } reject with tcp reset"));
-        assert!(chain.contains("hook input"));
+        let run = |bridge: &str, env: &str| {
+            let prelude = format!(
+                "office_network_bridge() {{ printf '%s' '{bridge}'; }}\nAPP_SERVICE_PORT=28080\nCADDY_PROXY_PORT_APP=28081\n{env}"
+            );
+            run_setup_functions(&["guard_app_input_chain"], &prelude, "guard_app_input_chain")
+        };
+        let rule = |interfaces: &str| format!("tcp dport {{ 28080, 28081 }} iifname != {{ {interfaces} }} reject with tcp reset");
+        let (ok, chain, _) = run("rag-office", "RAG_NO_AUTH_ALLOWED=true");
+        assert!(ok && chain.contains("hook input"), "{chain}");
+        assert!(chain.contains(&rule(r#""lo", "docker0", "br-*", "rag-office""#)), "{chain}");
+        // A network compose made keeps its br-<id>, which br-* already covers;
+        // with no network yet (the parallel phase), Docker's bridges only.
+        for bridge in ["br-0123456789ab", ""] {
+            let (ok, chain, _) = run(bridge, "RAG_NO_AUTH_ALLOWED=true");
+            assert!(ok && chain.contains(&rule(r#""lo", "docker0", "br-*""#)), "{bridge}: {chain}");
+        }
+        // Where no-auth cannot be, or on an AI node, nothing.
+        for env in ["RAG_NO_AUTH_ALLOWED=false", "RAG_NO_AUTH_ALLOWED=true\nRAG_NODE_ROLE=ai"] {
+            let (ok, chain, _) = run("rag-office", env);
+            assert!(ok && chain.is_empty(), "{env}: {chain}");
+        }
         // The chain is in the static table, which the guard unit loads.
         let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).unwrap();
         let guard = &guard[..guard.find("\nstart_loopback_guard() {\n").unwrap()];
