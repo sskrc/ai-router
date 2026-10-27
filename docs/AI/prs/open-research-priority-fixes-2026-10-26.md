@@ -1,6 +1,6 @@
 # research/open の優先する修正 (2026-10-26)
 
-方針: [open-research-priority-fixes-2026-10-26.md](../plan/done/open-research-priority-fixes-2026-10-26.md) (段 10 だけは [open-research-priority-fixes-remaining-2026-10-26.md](../plan/open/open-research-priority-fixes-remaining-2026-10-26.md) に分けた)。
+方針: [open-research-priority-fixes-2026-10-26.md](../plan/done/open-research-priority-fixes-2026-10-26.md) (段 10 だけは [open-research-priority-fixes-remaining-2026-10-26.md](../plan/done/open-research-priority-fixes-remaining-2026-10-26.md) に分けた)。
 調査: [pid-namespace-sigterm-2026-10-19.md](../research/done/pid-namespace-sigterm-2026-10-19.md)・[security-leftovers-remaining-2026-10-19.md](../research/done/security-leftovers-remaining-2026-10-19.md)・[security-review-chat-features-remaining-2026-10-24.md](../research/done/security-review-chat-features-remaining-2026-10-24.md)・[architecture-review-remaining-2026-10-19.md](../research/done/architecture-review-remaining-2026-10-19.md)。残りは [security-leftovers-remaining-2026-10-26.md](../research/open/security-leftovers-remaining-2026-10-26.md) と [architecture-review-remaining-2026-10-26.md](../research/open/architecture-review-remaining-2026-10-26.md)。
 
 ## 入ったもの
@@ -45,7 +45,7 @@
 
 - `ai_assignments` の保存値に、今の型が知らない `speech` が残っていて、起動のたびに「読めないので外した」と警告が出る (dev の DB に古い値。コードの欠陥ではない)。
 - `ani_cursor.rs` (`chunks_exact` の警告) と `subtitle_translate.rs` の試験 (`MutexGuard` を await をまたいで持つ) に、clippy の既存の警告がある。
-- 段 10 (Collabora の別オリジン) は、運用者が決めるまで着手しない。決めるための事実 (Cookie はポートを区別しない) を [残りの方針](../plan/open/open-research-priority-fixes-remaining-2026-10-26.md) に書いた。
+- 段 10 (Collabora の別オリジン) は、運用者が決めるまで着手しない。決めるための事実 (Cookie はポートを区別しない) を [残りの方針](../plan/done/open-research-priority-fixes-remaining-2026-10-26.md) に書いた。
 
 ## 次のセットアップで確かめること
 

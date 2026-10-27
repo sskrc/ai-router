@@ -1,6 +1,6 @@
 # research/open の優先する修正 (2026-10-26)
 
-> **2026-10-26: 段 10 を除く 12 段が済んだので、元の名前のまま `done/` に移した。** 段 10 (Collabora を別のオリジンで配る) は、運用者が「今回は見送る」としたので、[open-research-priority-fixes-remaining-2026-10-26.md](../open/open-research-priority-fixes-remaining-2026-10-26.md) に分けた。
+> **2026-10-26: 段 10 を除く 12 段が済んだので、元の名前のまま `done/` に移した。** 段 10 (Collabora を別のオリジンで配る) は、運用者が「今回は見送る」としたので、[open-research-priority-fixes-remaining-2026-10-26.md](open-research-priority-fixes-remaining-2026-10-26.md) に分けた。
 > 直した内容と、dev で確かめたことは [prs/open-research-priority-fixes-2026-10-26.md](../../prs/open-research-priority-fixes-2026-10-26.md)。
 
 `research/open/` の 13 の文書 (2026-10-26 の時点。うち 2 つは同じ日に済みとして `done/` へ移した) から、コードで直せて実害のあるものを選び、優先の順に段に分けた。
@@ -54,7 +54,7 @@
 | 7 | 公開共有の名前とパスを、共有の中の名前にする | ✅ |
 | 8 | 資源と応答の小さい欠陥 (46 のうち選んだもの) | ✅ |
 | 9 | root のプロセスの中のパーサを、変換用のユーザーの子へ出す | ✅ |
-| 10 | Collabora を別のオリジンで配る | 見送り (運用者が決めるまで。[残りの方針](../open/open-research-priority-fixes-remaining-2026-10-26.md)) |
+| 10 | Collabora を別のオリジンで配る | 行わない (2026-10-27 に運用者が同じオリジンを受け入れた。[残りの方針](open-research-priority-fixes-remaining-2026-10-26.md)) |
 | 11 | 試験の揺れと、子に渡る記述子 | ✅ |
 | 12 | 埋め込みの状態の表示と Qdrant の接続先を 1 つにする | ✅ |
 | 13 | ダッシュボードの内部のキューを型から作る | ✅ |
