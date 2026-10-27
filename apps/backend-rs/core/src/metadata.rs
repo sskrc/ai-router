@@ -137,6 +137,11 @@ pub struct RagIndexState {
     /// index now has the scenes: not current, though the bytes are.
     #[serde(default)]
     pub frames_superseded: bool,
+    /// The model stages (`caption`, `ocr`, `transcription`) the run was
+    /// asked for but had no row to run on: stale once a row serves one
+    /// (ai-feature-availability-2026-10-27.md).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unserved: Vec<String>,
 }
 
 /// `path` below the folder path `dir_path`, with no leading `/`: `None` when
