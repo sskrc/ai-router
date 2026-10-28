@@ -101,6 +101,25 @@
 - ホストの `*.secrets.env` に残った `FS_AI_INTERNAL_API_TOKEN` の行は、読まれるだけで、どこにも書かれない (害は無い)。
 - dev はゲートウェイを開いていない (`AI_GATEWAY_ENABLED` は入れるものの設定で、apply-config では変えられない)。本物の AI ノードの入れ直しで、ゲートウェイの Caddyfile がそのまま読まれることは、まだ見ていない。
 
+## あとで直した文書 (同じ日)
+
+上の「文書」で直し漏れていた箇所が、古いトークンの説明のまま残っていた。古い名前を `git grep` で探し直して直した。
+
+- `docs/ai-features.md`
+  - 表の `api_key` の列 (「`openai` と `anthropic` の行だけ」→ どの行も)。
+  - ゲートウェイの登録 (`X-Internal-Token` 必須 → 鍵を行の `api_key` に書く)。
+  - AI のクライアントの段落 (「常に `X-Internal-Token` を付ける」→ 行の鍵をその行にだけ)。
+  - ai-worker の節 (「内部トークンで保護」→ 鍵を見ず、127.0.0.1 と nftables)。
+  - OpenAI 互換の節の「内部トークンはその行に送らない」を消した。
+- `docs/architecture.md`
+  - 図の ai-worker の注記を直した。
+  - 「サービス間の呼び出しは `X-Internal-Token`」を「ワーカーからバックエンドへの呼び出し」に絞った。
+- `docs/setup.md`: Caddy の行の「トークン検証」を「`AI_GATEWAY_API_KEYS` の鍵の検証」にした。
+- インデックスワーカー (`rag_index_worker/mod.rs`) のコメント。キャプションの Ollama がゲートウェイを通れるのは、行ごとの `LlmServer` が行の鍵を持つから。
+- 方針 `chat-features-remaining-2026-10-24.md` の項目 6 (公開のアドレスの行に内部トークンが付く → 警告)。前提が無くなり、警告も消したことを書き足した。
+
+残っている `X-Internal-Token` は、どれもワーカーとバックエンドの間の `FS_INTERNAL_API_TOKEN` の話で、正しい。
+
 ## 気づいたこと (直していない)
 
 - 無認証の dev では、管理者の `GET /api/fs/config` がエンドポイント表の行の鍵をそのまま返す。設定画面が鍵の欄に値を入れるため。伏せているのはセットアップの画面だけ。これまでは openai と anthropic の行だけだったが、今後はどの行も鍵を持ちうる。

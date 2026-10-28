@@ -42,7 +42,7 @@ AI サービスの一覧 (名前・系統・動かすプログラム・ユニッ
 | `temperature` | 任意。無ければ 0.2、空文字なら送らない (受け付けない推論モデル向け)。`anthropic` 行は持たない (今のモデルが標本化の値を 400 で断るため、送らない) |
 | `context_length` | 任意。Ollama にはこの長さで読み込ませる (無ければモデル自身の長さを `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` に収めた長さ)。ホスト型 API では、チャットの使用率の分母になる |
 | `images` | 任意。`openai` 行と `anthropic` 行だけが持つ。画像を受けるか。llama-server はサーバーの答えを使い、答えないサーバー (ホスト型 API) ではこの値。無ければキャプションに割り当てた行だけが受ける。Ollama はいつもサーバーの答え |
-| `api_key` | `openai` 行と `anthropic` 行だけが任意で持つ。空なら env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+| `api_key` | どの行も任意で持つ。その行の URL を受けるサーバーの鍵で、その行の要求にだけ付ける (`Authorization: Bearer`、`anthropic` 行は `x-api-key`)。空なら送らない。ただし `openai` 行と `anthropic` 行は、空なら env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
 | `benchmark` | どの行も任意で持つ。ダッシュボードで測るか。無ければ、公開の API の行 (課金される) と画像・音楽生成の行 (重い) は測らず、それ以外は測る |
 | `thinking` | LLM の行だけ。モデルの思考の扱い: `toggle` (思考でき、切れる。モデルのメニューの「思考」に「無し」を出す)・`always` (思考するが切れない。gpt-oss や Anthropic の今のモデル)・`none` (対応しない。何も送らない)。無ければサーバーの答えから決める (Ollama は `/api/show` の `thinking`、llama-server は `/props` のテンプレートの `enable_thinking`、Anthropic は `always`)。名前からは推さない |
 | `thinking_level` | 既定の思考の深さ。利用者が選ばなかったときの深さ。無ければサーバーの既定。値は `minimal`・`low`・`medium`・`high`・`xhigh`・`max` のうち、系統の API が受け付けるもの (Ollama の `think` は low〜high、OpenAI 互換の `reasoning_effort` は minimal〜xhigh、Anthropic の `output_config.effort` は low〜max)。系統に無い値は読むときに捨てる |
@@ -62,9 +62,9 @@ AI サービスの一覧 (名前・系統・動かすプログラム・ユニッ
 
 どの行を使うかは用途で決まります。チャットは割り当て (`ai_assignments.chat`) の行を使い、チャット画面のヘッダで任意の LLM 行へ切り替えられます。選択はブラウザに残り、リクエストの `model_id` で送られます。チャットの優先制御 (下の「AI チャットの優先実行」) は、使う行のグループにかかります。キャプションは、キャプションに割り当てた行のうち、到達可能でビジョン対応、かつグループの空いている行をバッチごとに 1 つ選びます (ほかのサービスが少ないグループを先に選ぶ。下の「複数のエンドポイント」)。割り当てが `[]` なら、インデックスはキャプション無しで完了します。
 
-URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた AI ゲートウェイ (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`X-Internal-Token` 必須) を使う場合は、`http://<AIノード>:28090/ollama` のように登録します。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照してください。
+URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた AI ゲートウェイ (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`AI_GATEWAY_API_KEYS` の鍵が必須) を使う場合は、`http://<AIノード>:28090/ollama` のように登録し、行の `api_key` に AI ノードの鍵を書きます。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照してください。
 
-バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め常に `X-Internal-Token` を付けるので、ローカル/ゲートウェイ経由の区別なく同じコードで動きます。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。`openai` の行には内部トークンを付けない別のクライアントを使います。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
+バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のあるゲートウェイ経由の行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
 ### キューの同時実行制御
 
@@ -168,7 +168,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。すべてのエンドポイントは内部トークン (`X-Internal-Token`) で保護されます。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (バックエンド)・rag-index・caddy (AI ゲートウェイ) だけで、nftables が絞ります。別の機械から使うときは、ゲートウェイが鍵を確かめます ([architecture.md](architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
@@ -220,7 +220,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
   コンテキスト長と画像の可否は `GET /v1/models/{model}` から取ります (行に書けばそちらが先)。`max_tokens` は 16384 を送り、temperature は 0〜1 に収めて送ります。
   temperature を受け付けないモデルは、行の temperature を空文字にします。設計は `docs/AI/prs/anthropic-llm-provider-2026-10-22.md` にあります。
 
-  思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。鍵は `openai` 行と `anthropic` 行にだけ送り、内部トークンはその行に送りません。
+  思考は `reasoning_content` を返すサーバー (llama-server) でだけ表示されます。
   設計と検証の記録は `docs/AI/prs/openai-compatible-chat-provider-2026-09-20.md` と `docs/AI/prs/llm-model-rows-2026-09-20.md` にあります。
 - 画像 (添付・`inspect_file`) は、選んだ行がビジョン対応ならその行、無ければ RAG index の行 → 他の行の順でビジョン対応の行を使います。
 - インデックスのキャプションは「RAG index (キャプション) に使う」を付けた行だけが対象です。すべての画像と、すべての動画のキャプション用フレームをバッチで流すので、**クラウドの行に付けると全部がクラウドへ送られて課金されます** (バッチ開始時に WARN ログ)。
