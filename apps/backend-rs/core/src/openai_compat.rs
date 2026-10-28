@@ -475,6 +475,9 @@ pub enum StreamEvent {
     Reasoning(String),
     /// A file-writing call's arguments are coming in (`tool_draft`).
     ToolDraft(crate::tool_draft::ToolDraft),
+    /// How many tokens the step read, said before the reply (Anthropic's
+    /// `message_start`). The others say it only at the end, with the reply.
+    PromptRead(u64),
     Done,
 }
 

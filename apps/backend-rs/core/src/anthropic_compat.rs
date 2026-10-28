@@ -500,6 +500,11 @@ impl StreamAccumulator {
         match event.get("type").and_then(Value::as_str) {
             Some("message_start") => {
                 self.input_tokens = event.get("message").and_then(|message| message.get("usage")).and_then(normalised_usage);
+                // The gauge has it now, not when the answer is done
+                // (chat-ui-feedback-2026-10-29.md U2).
+                if let Some(tokens) = self.input_tokens.as_ref().and_then(|usage| usage.get("prompt_tokens")).and_then(Value::as_u64) {
+                    events.push(StreamEvent::PromptRead(tokens));
+                }
             }
             Some("content_block_start") => {
                 let block = event.get("content_block").unwrap_or(&Value::Null);
@@ -874,7 +879,8 @@ mod tests {
             }
             assert!(accumulator.is_done());
             let reply = accumulator.finish();
-            let pieces: Vec<_> = events.iter().filter(|event| !matches!(event, StreamEvent::Done)).cloned().collect();
+            assert_eq!(events.first(), Some(&StreamEvent::PromptRead(25)), "what was read comes first");
+            let pieces: Vec<_> = events.iter().filter(|event| !matches!(event, StreamEvent::Done | StreamEvent::PromptRead(_))).cloned().collect();
             assert_eq!(pieces, [StreamEvent::Reasoning("hm".into()), StreamEvent::Content("a".into()), StreamEvent::Content("b".into())]);
             assert_eq!(events.last(), Some(&StreamEvent::Done));
             assert_eq!(reply.content, "ab");

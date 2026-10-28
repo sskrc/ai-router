@@ -522,6 +522,11 @@ pub trait ReplySink: Send {
     fn tool_draft(&mut self, _draft: &crate::tool_draft::ToolDraft) -> impl Future<Output = ()> + Send {
         async {}
     }
+    /// What the step read, when the server says it before the reply
+    /// (`StreamEvent::PromptRead`); the reply carries it again at the end.
+    fn prompt_read(&mut self, _usage: ContextUsage) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 impl ReplySink for () {
@@ -727,6 +732,23 @@ impl LlmClient {
     /// window it does not have (rag-score-threshold-2026-10-13.md), and every
     /// call of a row asks for the same one, so a caption after a chat turn
     /// does not make Ollama load the model again.
+    /// The window a step's usage names ([`ContextUsage::context_length`]):
+    /// Ollama's `num_ctx`, which it runs the model in, else what the server
+    /// or the row says. Nothing is pulled to find out.
+    pub async fn window<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Option<u64> {
+        let facts = self.facts_without_pull(catalog).await.ok()?;
+        match &self.server.wire {
+            Wire::Ollama(_) => Some(self.ollama_num_ctx(&facts)),
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => facts.context_length,
+        }
+    }
+
+    /// Whether the server says what a step read before it answers
+    /// (Anthropic's `message_start`); the others say it with the reply.
+    pub fn says_prompt_first(&self) -> bool {
+        matches!(self.server.wire, Wire::Anthropic { .. })
+    }
+
     fn ollama_num_ctx(&self, facts: &ModelFacts) -> u64 {
         if let Some(tokens) = self.row.context_length {
             return tokens;
@@ -857,7 +879,7 @@ impl LlmClient {
                 });
                 oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
-                    stream_openai_reply(http, endpoint, model, &body, sink, &mut stop).await?
+                    stream_openai_reply(http, endpoint, model, &body, facts.context_length, sink, &mut stop).await?
                 } else {
                     oai::chat_completion(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
@@ -867,7 +889,7 @@ impl LlmClient {
                 let mut body = ant::build_chat_body(&ant::ChatBody { model, messages, tools, max_tokens: None, stream });
                 ant::apply_thinking(&mut body, thinking, wire);
                 let mut reply = if stream {
-                    stream_anthropic_reply(http, endpoint, model, &body, sink, &mut stop).await?
+                    stream_anthropic_reply(http, endpoint, model, &body, facts.context_length, sink, &mut stop).await?
                 } else {
                     ant::chat_message(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
@@ -1000,7 +1022,7 @@ impl LlmClient {
                 });
                 oai::apply_thinking(&mut body, thinking, wire);
                 let mut pieces = FirstPiece::default();
-                let reply = tokio::time::timeout(timeout, stream_openai_reply(http, endpoint, model, &body, &mut pieces, std::future::pending()))
+                let reply = tokio::time::timeout(timeout, stream_openai_reply(http, endpoint, model, &body, None, &mut pieces, std::future::pending()))
                     .await
                     .map_err(|_| format!("no answer within {} s", timeout.as_secs()))??;
                 let duration_ms = started.elapsed().as_millis() as u64;
@@ -1019,7 +1041,7 @@ impl LlmClient {
                 ant::apply_thinking(&mut body, thinking, wire);
                 let mut pieces = FirstPiece::default();
                 let reply =
-                    tokio::time::timeout(timeout, stream_anthropic_reply(http, endpoint, model, &body, &mut pieces, std::future::pending()))
+                    tokio::time::timeout(timeout, stream_anthropic_reply(http, endpoint, model, &body, None, &mut pieces, std::future::pending()))
                         .await
                         .map_err(|_| format!("no answer within {} s", timeout.as_secs()))??;
                 // A hosted API reports no generation speed of its own.
@@ -1171,6 +1193,7 @@ async fn stream_openai_reply(
     endpoint: &oai::Endpoint,
     model: &str,
     body: &Value,
+    context_length: Option<u64>,
     sink: &mut impl ReplySink,
     stop: impl Future<Output = ()>,
 ) -> Result<oai::ChatReply, String> {
@@ -1202,6 +1225,9 @@ async fn stream_openai_reply(
                 }
                 oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
                 oai::StreamEvent::ToolDraft(draft) => sink.tool_draft(&draft).await,
+                oai::StreamEvent::PromptRead(prompt_tokens) => {
+                    sink.prompt_read(ContextUsage { prompt_tokens, completion_tokens: 0, context_length }).await
+                }
                 oai::StreamEvent::Done => {}
             }
         }
@@ -1228,6 +1254,7 @@ async fn stream_anthropic_reply(
     endpoint: &oai::Endpoint,
     model: &str,
     body: &Value,
+    context_length: Option<u64>,
     sink: &mut impl ReplySink,
     stop: impl Future<Output = ()>,
 ) -> Result<oai::ChatReply, String> {
@@ -1259,6 +1286,9 @@ async fn stream_anthropic_reply(
                 }
                 oai::StreamEvent::Reasoning(text) => sink.thinking(&text).await,
                 oai::StreamEvent::ToolDraft(draft) => sink.tool_draft(&draft).await,
+                oai::StreamEvent::PromptRead(prompt_tokens) => {
+                    sink.prompt_read(ContextUsage { prompt_tokens, completion_tokens: 0, context_length }).await
+                }
                 oai::StreamEvent::Done => {}
             }
         }
@@ -1548,11 +1578,17 @@ mod tests {
                 self.0.push(text.to_string());
             }
             async fn thinking(&mut self, _: &str) {}
+            async fn prompt_read(&mut self, usage: ContextUsage) {
+                self.0.push(format!("read {} of {:?}", usage.prompt_tokens, usage.context_length));
+            }
         }
         let mut pieces = Pieces(Vec::new());
         let client = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "m", "context_length": 1000})), &http());
+        assert!(client.says_prompt_first());
         let reply = client.chat(&ModelCatalog::new(NoPull), vec![json!({"role": "user", "content": "x"})], None, true, &mut pieces, std::future::pending()).await.unwrap();
-        assert_eq!(pieces.0, ["a", "b"]);
+        // What was read reaches the gauge before the answer does
+        // (chat-ui-feedback-2026-10-29.md U2).
+        assert_eq!(pieces.0, ["read 5 of Some(1000)", "a", "b"]);
         assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 5, completion_tokens: 2, context_length: Some(1000) }));
 
         let refusing = axum::Router::new().route(
