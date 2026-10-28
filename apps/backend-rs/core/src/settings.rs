@@ -580,6 +580,10 @@ settings! {
     photo_video_analysis_enabled: bool = true, env("PHOTO_VIDEO_ANALYSIS_ENABLED"), [];
     media_conversion_enabled: bool = true, env("FS_MEDIA_CONVERSION_ENABLED"), [Public];
     image_upscale_enabled: bool = true, env("FS_IMAGE_UPSCALE_ENABLED"), [Public];
+    /// The separation into stems (UVR's models), and so the dub, which
+    /// takes its instrumental from it. Off, neither is offered while a
+    /// separation row answers (`user_jobs::separation_offered`).
+    audio_separation_enabled: bool = true, env("FS_AUDIO_SEPARATION_ENABLED"), [];
     /// Whether users may switch the chat composer to "full access"
     /// (chat-agent-upgrade-2026-09-20.md).
     ai_chat_full_access_enabled: bool = true, env("FS_AI_CHAT_FULL_ACCESS_ENABLED"), [Public];
