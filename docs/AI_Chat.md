@@ -991,23 +991,15 @@ ffmpeg のツールは、Web の変換と同じジョブ管理で保存済みメ
 - 変換・高解像度化: Web の `/api/fs/jobs` と同じ `services::user_jobs::start_job`
 - 写真検索: 写真画面と同じ統合検索 (`api/photos/search_unified.rs`)
 
-## 生ログと詳細表示
+## 生ログ
 
-チャットメッセージの詳細表示では、`raw_outputs` に以下が入ります (`runtime.rs` が組み立てる)。
+チャットメッセージの「詳細を表示」(モデルの生の出力・提示したツール定義・MCP の状態を JSON で出す開発用の表示) は 2026-10-28 に廃止しました。終わりの `metadata` イベントは、答えの出典 (`sources`)・提示したファイル (`presented_files`)・文脈の使用量 (`context_usage`) だけを運びます (chat-media-output-and-noise-2026-10-28.md)。
 
-- `architecture`: `rust_tool_loop`
-- `tool_mode`: ツールを渡したターンは `native_tools`、渡さなかったターンは `direct_no_tool`
-- `mcp`: MCP Host の状態 (有効かどうか、サーバー名、ツールなどの件数、接続のエラー、設定、組み込みの `web_search`)
-- `available_tools`: LLM に提示したツール定義
-- `transcript`: 各ステップの LLM 応答の解析結果 (`step`、ストリームのチャンク数 `llm_raw_response_chunk_count`、`parsed` の本文・思考・`tool_calls`)
-- `final_answer`: 最終回答。ターンを最後まで回したときは、思考の全文 (`final_thinking`) も入る
-- `workflow_state`: 確認待ちにした操作 (`pending_operations`)。空でなければ、そのターンはループを確認待ちで止めている
-
-ツールの実行結果は `raw_outputs` ではなく、メッセージのトレース (`tool_trace`) に入ります。
+ツールの実行結果は、メッセージのトレース (`tool_trace`) に入ります。モデルの応答そのものは、チャットのトレースログ (`log_chat_trace`、有効なときだけ) に残ります。
 
 秘密を伏せる処理は、キーの名前だけで判断します。
 モデルに渡すツール結果 (`prompt.rs`) と、トレースのツールカードに出す引数の要約 (`runtime.rs`) からは、名前に `token` / `secret` / `password` / `authorization` / `cookie` / `api_key` を含むキーを除きます。
-`mcp` に載る MCP の設定は、同じ種類の名前のキーの値を `[REDACTED]` に置き換えます (`mcp.rs`)。
+MCP の状態を返すとき (`mcp_host_status`) は、設定の同じ種類の名前のキーの値を `[REDACTED]` に置き換えます (`mcp.rs`)。
 値の中身から秘密を見分ける処理 (高エントロピーの文字列の検出など) はありません。
 
 ## 現在の注意点
