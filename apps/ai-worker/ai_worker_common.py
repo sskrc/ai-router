@@ -17,7 +17,7 @@ import requests
 def forbid_inspection() -> None:
     """Make this process undumpable, as the index worker and the Whisper
     service make themselves: the programs it starts run as the same user, and
-    read its AI token from /proc/<pid>/environ otherwise
+    read the other requests' images and audio from /proc/<pid>/mem otherwise
     (security-review-2026-10-07.md SC-47). Called first thing at the start;
     a failure stops the service."""
     if not sys.platform.startswith("linux"):
@@ -32,12 +32,6 @@ def forbid_inspection() -> None:
 # fastest-first, so free-VRAM queries would not map onto torch/onnxruntime
 # device indices. Align the orders before anything initializes CUDA.
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
-
-
-# The AI-node token: the backend sends it with every call, and this process
-# accepts no call without it. It never selects a user id, and the shared
-# FS_INTERNAL_API_TOKEN, which this process never reads, is another.
-INTERNAL_API_TOKEN = (os.getenv("FS_AI_INTERNAL_API_TOKEN") or "").strip() or None
 
 
 # The worker's own settings, from its environment (ai-worker.env). Which

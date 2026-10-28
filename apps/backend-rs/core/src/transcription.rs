@@ -158,15 +158,14 @@ pub fn moment_for_query_ms(transcription: &TranscriptionResult, query: &str) -> 
     })
 }
 
-/// Send one media file to the standalone whisper service, through the AI
-/// client (`Clients::ai`), which carries the AI token.
+/// Send one media file to the whisper service of a row
+/// (`AiService::for_row`, its key with it).
 pub async fn transcribe_via_whisper_service(
-    http: &reqwest::Client,
-    service_url: &str,
+    service: &crate::ai_service_client::AiService,
     media_path: &Path,
     filename: &str,
 ) -> Result<TranscriptionResult, String> {
-    crate::ai_service_client::AiService::new(http.clone(), service_url)
+    service
         .transcribe(media_path, filename, Duration::from_secs(3600))
         .await
         .map_err(|error| format!("whisper service failed: {error}"))
@@ -380,11 +379,11 @@ mod se60_tests {
     async fn an_endless_whisper_reply_is_cut_at_the_limit() {
         let media = std::env::temp_dir().join(format!("se60-clip-{}.flac", std::process::id()));
         std::fs::write(&media, b"audio").unwrap();
-        let client = reqwest::Client::new();
+        let service = |url: &str| crate::ai_service_client::AiService::new(reqwest::Client::new(), url, None);
 
         let server = endless_server::serve().await;
         let result = endless_server::within(transcribe_via_whisper_service(
-            &client, &server.url, &media, "clip.flac",
+            &service(&server.url), &media, "clip.flac",
         ))
         .await;
         assert!(result.unwrap_err().contains("larger than"));
@@ -392,7 +391,7 @@ mod se60_tests {
 
         let server = endless_server::serve_with_status("500 Internal Server Error").await;
         let result = endless_server::within(transcribe_via_whisper_service(
-            &client, &server.url, &media, "clip.flac",
+            &service(&server.url), &media, "clip.flac",
         ))
         .await;
         assert!(result.unwrap_err().starts_with("whisper service failed: HTTP 500"));

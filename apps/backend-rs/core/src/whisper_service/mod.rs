@@ -1,5 +1,10 @@
 //! Standalone whisper transcription service.
 //!
+//! It listens on the loopback only and asks for no key: who may connect is
+//! the loopback guard's (the setup's nftables), and another node reaches it
+//! through the AI gateway, which checks the key (ai-backend-api-keys-2026-10-28.md).
+//! It reads what a request carries and nothing of the caller's files.
+//!
 //! Always-on HTTP API that manages a `whisper-server` child process: the
 //! model is loaded by spawning the child (POST /api/ai/load or lazily on the
 //! first request) and evicted by killing it (POST /api/ai/unload) — process
@@ -10,7 +15,7 @@
 //! hang for up to an hour and make the service look dead while it is working.
 
 use axum::extract::{DefaultBodyLimit, Multipart, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -33,7 +38,6 @@ struct ServiceState {
     /// Mirrors `session.is_some()` so liveness polls can report whether the
     /// model is resident without taking the inference lock.
     loaded: AtomicBool,
-    internal_token: Option<String>,
 }
 
 impl ServiceState {
@@ -44,31 +48,7 @@ impl ServiceState {
     }
 }
 
-fn check_token(state: &ServiceState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
-    let Some(expected) = state.internal_token.as_deref() else {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Internal API token is not configured".to_string(),
-        ));
-    };
-    let provided = headers
-        .get(crate::http::INTERNAL_TOKEN_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    // Constant-time like every other token check in the tree
-    // (`api::util::internal_token_matches`, ai-worker's `hmac.compare_digest`):
-    // a plain `!=` short-circuits on the first differing byte.
-    if !crate::util::constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
-        return Err((StatusCode::FORBIDDEN, "Invalid internal token".to_string()));
-    }
-    Ok(())
-}
-
-async fn status(
-    headers: HeaderMap,
-    State(state): State<Arc<ServiceState>>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    check_token(&state, &headers)?;
+async fn status(State(state): State<Arc<ServiceState>>) -> Result<impl IntoResponse, (StatusCode, String)> {
     // Lock-free by design: `try_lock` only reports whether a transcription is
     // in flight, and `loaded` is a mirror kept outside the lock. Waiting on
     // the lock here is what made this endpoint hang mid-transcription.
@@ -83,11 +63,7 @@ async fn status(
     })))
 }
 
-async fn load(
-    headers: HeaderMap,
-    State(state): State<Arc<ServiceState>>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    check_token(&state, &headers)?;
+async fn load(State(state): State<Arc<ServiceState>>) -> Result<impl IntoResponse, (StatusCode, String)> {
     // A transcription in flight already implies a resident model, so answer
     // immediately instead of queueing behind it for the whole run.
     let Ok(mut session) = state.session.try_lock() else {
@@ -103,11 +79,7 @@ async fn load(
     ))
 }
 
-async fn unload(
-    headers: HeaderMap,
-    State(state): State<Arc<ServiceState>>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    check_token(&state, &headers)?;
+async fn unload(State(state): State<Arc<ServiceState>>) -> Result<impl IntoResponse, (StatusCode, String)> {
     // Unlike `load`, this one does wait for the lock: the caller (the group
     // scheduler) needs the memory actually freed before handing the GPU over.
     let mut session = state.session.lock().await;
@@ -120,11 +92,9 @@ async fn unload(
 }
 
 async fn transcribe(
-    headers: HeaderMap,
     State(state): State<Arc<ServiceState>>,
     mut multipart: Multipart,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    check_token(&state, &headers)?;
     if !state.runtime.is_enabled() {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -270,12 +240,9 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     crate::scratch::clear_work_dir(WORK_KIND);
     let state = Arc::new(ServiceState {
         // Its whisper-server children are on the loopback and take no token.
-        runtime: WhisperRuntime::from_env(crate::http::Clients::new(None, None)?.ai),
+        runtime: WhisperRuntime::from_env(crate::http::Clients::new(None)?.ai),
         session: Mutex::new(None),
         loaded: AtomicBool::new(false),
-        // AI-side service: it verifies what the backend sends, and the
-        // backend now sends the AI-node token.
-        internal_token: crate::http::ai_internal_api_token_from_env(),
     });
 
     let app = Router::new()
@@ -286,12 +253,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024 * 1024))
         .with_state(state);
 
-    let host = crate::env::env_string("WHISPER_SERVICE_HOST", "127.0.0.1");
-    // Its port is the list's (`deploy/ai-services.json`), as the setup's
-    // routes and loopback guard read it: not a setting.
+    // The loopback only, whatever the deployment: it asks for no key. Its
+    // port is the list's (`deploy/ai-services.json`), as the setup's routes
+    // and loopback guard read it: not a setting.
     let port = crate::ai_services::port("whisper").expect("deploy/ai-services.json gives the whisper service a port");
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    tracing::info!(host, port, "whisper service listening");
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    tracing::info!(port, "whisper service listening on the loopback");
     // On a stop request the server stops taking connections and the running
     // transcription's child dies with its request (`kill_on_drop`); the caller
     // sees a failure and tries again later.
@@ -318,17 +285,10 @@ mod tests {
 
     fn test_state() -> Arc<ServiceState> {
         Arc::new(ServiceState {
-            runtime: WhisperRuntime::from_env(crate::http::Clients::new(None, None).unwrap().ai),
+            runtime: WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai),
             session: Mutex::new(None),
             loaded: AtomicBool::new(true),
-            internal_token: Some("test-token".to_string()),
         })
-    }
-
-    fn authorized_headers() -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert("X-Internal-Token", "test-token".parse().unwrap());
-        headers
     }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -348,7 +308,7 @@ mod tests {
 
         let response = tokio::time::timeout(
             Duration::from_secs(1),
-            status(authorized_headers(), State(state.clone())),
+            status(State(state.clone())),
         )
         .await
         .expect("status must not wait on the inference lock")
@@ -369,7 +329,7 @@ mod tests {
 
         let response = tokio::time::timeout(
             Duration::from_secs(1),
-            load(authorized_headers(), State(state.clone())),
+            load(State(state.clone())),
         )
         .await
         .expect("load must not wait on the inference lock")
@@ -378,14 +338,5 @@ mod tests {
         let payload = body_json(response.into_response()).await;
         assert_eq!(payload["busy"], serde_json::json!(true));
         drop(held);
-    }
-
-    #[tokio::test]
-    async fn status_rejects_a_wrong_token() {
-        let state = test_state();
-        let mut headers = HeaderMap::new();
-        headers.insert("X-Internal-Token", "nope".parse().unwrap());
-        let error = status(headers, State(state)).await.err().expect("rejected");
-        assert_eq!(error.0, StatusCode::FORBIDDEN);
     }
 }

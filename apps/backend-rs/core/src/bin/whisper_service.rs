@@ -1,6 +1,6 @@
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Before anything else: its ffmpeg and whisper.cpp run as the same user,
-    // and must not read its AI token from /proc/<pid>/environ
+    // Before anything else: its whisper.cpp runs as the same user, and must
+    // not read the other requests' media from /proc/<pid>/mem
     // (security-review-2026-10-07.md SC-47).
     let undumpable = rag_core::process::forbid_inspection();
     rag_core::logging::init();

@@ -1,6 +1,6 @@
 """SC-47: the AI services make themselves undumpable at the start, so the
-programs they start (as the same user) cannot read their AI token from
-/proc/<pid>/environ."""
+programs they start (as the same user) cannot read the other requests' data
+from /proc/<pid>/mem."""
 
 import subprocess
 import sys

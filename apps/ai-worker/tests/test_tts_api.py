@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main  # noqa: E402
 import tts_worker  # noqa: E402
 
-HEADERS = {"X-Internal-Token": "test-token"}
 
 
 class StubRuntime:
@@ -39,7 +38,6 @@ class TtsApiTests(unittest.TestCase):
         self.runtime = StubRuntime()
         self.client = TestClient(main.create_app("kokoro"))
         for item in [
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(tts_worker, "tts_runtime", self.runtime),
         ]:
             item.start()
@@ -47,7 +45,7 @@ class TtsApiTests(unittest.TestCase):
 
     def speak(self, **fields):
         body = {"text": "こんにちは。", "voice": "jf_alpha", "speed": 1.0, "lang": "ja"} | fields
-        return self.client.post("/api/ai/speech", json=body, headers=HEADERS)
+        return self.client.post("/api/ai/speech", json=body)
 
     def test_a_request_comes_back_as_a_16_bit_mono_wav(self):
         response = self.speak()
@@ -60,7 +58,7 @@ class TtsApiTests(unittest.TestCase):
 
     def voices_with(self, letters):
         with patch.object(tts_worker, "available_letters", return_value=set(letters)):
-            return self.client.get("/api/ai/voices", headers=HEADERS).json()["voices"]
+            return self.client.get("/api/ai/voices").json()["voices"]
 
     def test_the_voices_are_the_models_json_with_their_language(self):
         voices = self.voices_with(tts_worker.LANGUAGES)
@@ -125,7 +123,7 @@ class TtsApiTests(unittest.TestCase):
         self.assertEqual(seen, ["Hola.\n¿Cómo estás?\nMuy bien;\ngracias.", "Hello. How are you?", "你好。你好吗？"], "only the eSpeak languages are cut")
 
     def test_the_credits_say_where_the_training_data_came_from(self):
-        about = self.client.get("/api/ai/about", headers=HEADERS).json()
+        about = self.client.get("/api/ai/about").json()
         self.assertEqual((about["engine"], about["license"]), ("kokoro", "Apache-2.0"))
         texts = " ".join(credit["text"] for credit in about["credits"])
         self.assertIn("CC BY 3.0", texts)
@@ -162,19 +160,20 @@ class TtsApiTests(unittest.TestCase):
         self.assertEqual(self.speak(text="あ" * 1000).status_code, 200)
 
     def test_a_body_that_is_not_an_object_is_refused(self):
-        response = self.client.post("/api/ai/speech", content=b"[1]", headers=HEADERS)
+        response = self.client.post("/api/ai/speech", content=b"[1]")
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"))
-        response = self.client.post("/api/ai/speech", content=b"x" * (main.MAX_SPEECH_BODY_BYTES + 1), headers=HEADERS)
+        response = self.client.post("/api/ai/speech", content=b"x" * (main.MAX_SPEECH_BODY_BYTES + 1))
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (413, "too_large"))
 
-    def test_every_route_wants_the_token(self):
-        self.assertEqual(self.client.get("/api/ai/voices").status_code, 403)
-        self.assertEqual(self.client.get("/api/ai/about").status_code, 403)
-        self.assertEqual(self.client.post("/api/ai/speech", json={}).status_code, 403)
+    def test_no_route_asks_for_a_key(self):
+        # The key is the AI gateway's to check (ai-backend-api-keys-2026-10-28.md).
+        self.assertEqual(self.client.get("/api/ai/voices").status_code, 200)
+        self.assertEqual(self.client.get("/api/ai/about").status_code, 200)
+        self.assertEqual(self.client.post("/api/ai/speech", json={}).status_code, 400)
 
     def test_the_other_modes_do_not_serve_speech(self):
         other = TestClient(main.create_app("clip"))
-        self.assertEqual(other.post("/api/ai/speech", json={}, headers=HEADERS).status_code, 404)
+        self.assertEqual(other.post("/api/ai/speech", json={}).status_code, 404)
 
     def test_missing_model_files_are_said_not_fetched(self):
         runtime = tts_worker.TtsRuntime()

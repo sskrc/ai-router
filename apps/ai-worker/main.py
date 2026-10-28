@@ -1,5 +1,4 @@
 import asyncio
-import hmac
 import json
 import mimetypes
 import os
@@ -12,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
@@ -28,7 +27,6 @@ import separator_worker  # noqa: E402
 import tts_worker  # noqa: E402
 from heavy_protocol import ProtocolError  # noqa: E402
 from ai_worker_common import (  # noqa: E402
-    INTERNAL_API_TOKEN,
     log_error,
     log_info,
     model_idle_timeout_seconds,
@@ -42,6 +40,12 @@ from ai_worker_common import (  # noqa: E402
 AI_SERVICES = json.loads((Path(__file__).resolve().parents[2] / "deploy" / "ai-services.json").read_text())["services"]
 FAMILY_PORTS = {service["name"]: service["port"] for service in AI_SERVICES if service.get("runtime") == "ai-worker"}
 
+# The service asks for no key and listens on the loopback only: who may
+# connect is the setup's loopback guard (nftables), and another node reaches
+# it through the AI gateway, which checks the key
+# (ai-backend-api-keys-2026-10-28.md). It reads what a request carries and
+# nothing of the caller's files: one AI node may serve several deployments.
+#
 # One process serves ONE model family, by construction: `create_app(family)`
 # registers that family's routes and runtime only (yomitoku: OCR, face:
 # InsightFace, clip: the photo image embedding, its text tower and the
@@ -80,15 +84,6 @@ def _max_inference_batch() -> int:
 
 
 MAX_INFERENCE_BATCH = _max_inference_batch()
-
-
-def require_internal_token(x_internal_token: Optional[str]) -> None:
-    if not INTERNAL_API_TOKEN:
-        raise HTTPException(status_code=503, detail="Internal API token is not configured")
-    # Constant-time compare: the token must not be recoverable byte-by-byte
-    # through response timing, even on a loopback-only listener.
-    if not hmac.compare_digest((x_internal_token or "").encode(), INTERNAL_API_TOKEN.encode()):
-        raise HTTPException(status_code=403, detail="Invalid internal token")
 
 
 # --- Images arrive as multipart/form-data only ------------------------------
@@ -182,14 +177,9 @@ async def _batched(lock: asyncio.Lock, items: list, run: Callable[[list], list])
 
 def _ocr_routes(app: FastAPI, lock: asyncio.Lock) -> None:
     @app.post("/api/ai/ocr")
-    async def post_ocr(
-        request: Request,
-        device: Optional[str] = None,
-        x_internal_token: Optional[str] = Header(None),
-    ):
+    async def post_ocr(request: Request, device: Optional[str] = None):
         """OCR one image (the ``image`` part) on `device` (`auto`, `cpu`,
         `cuda:<n>`): the backend's setting, sent with each call."""
-        require_internal_token(x_internal_token)
         runtime = ocr_worker.runtime
         form = await _read_form(request)
         filename: Optional[str] = None
@@ -234,10 +224,9 @@ def _ocr_routes(app: FastAPI, lock: asyncio.Lock) -> None:
 
 def _face_routes(app: FastAPI, lock: asyncio.Lock) -> None:
     @app.post("/api/ai/faces")
-    async def post_faces(request: Request, x_internal_token: Optional[str] = Header(None)):
+    async def post_faces(request: Request):
         """The faces of each image: ``{"results": [{"faces": [...]} | {"error"}]}``
         in input order."""
-        require_internal_token(x_internal_token)
         items, _options = await _read_images(request)
         try:
             return {"results": await _batched(lock, items, lambda chunk: face_worker.detect_faces_bytes(chunk))}
@@ -250,11 +239,10 @@ def _face_routes(app: FastAPI, lock: asyncio.Lock) -> None:
 
 def _clip_routes(app: FastAPI, lock: asyncio.Lock) -> None:
     @app.post("/api/ai/embed")
-    async def post_embed(request: Request, x_internal_token: Optional[str] = Header(None)):
+    async def post_embed(request: Request):
         """The embedding of each image, and its perceptual hash unless
         ``options.include_perceptual_hash`` is false: ``{"results": [...]}`` in
         input order, one forward pass per chunk."""
-        require_internal_token(x_internal_token)
         items, options = await _read_images(request)
         include_perceptual_hash = options.get("include_perceptual_hash", True) is not False
         try:
@@ -269,17 +257,15 @@ def _clip_routes(app: FastAPI, lock: asyncio.Lock) -> None:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/ai/encode-text")
-    async def post_encode_text(request: Request, x_internal_token: Optional[str] = Header(None)):
+    async def post_encode_text(request: Request):
         """Encode text with the same model that produced the image vectors.
 
         The response vectors are L2-normalised and live in the same space as
         the image embeddings, so the backend hands them straight to Qdrant as
         a query vector.
         """
-        # The body is read after the token, and only up to a cap. Declared as
-        # a model argument, FastAPI read and parsed all of it before this line
-        # ran (security-review-2026-10-06.md SR-83).
-        require_internal_token(x_internal_token)
+        # The body is read only up to a cap. Declared as a model argument,
+        # FastAPI read and parsed all of it first (security-review-2026-10-06.md SR-83).
         raw = await _read_capped_body(request, MAX_ENCODE_TEXT_BODY_BYTES)
         try:
             payload = PhotoEncodeTextRequest(**json.loads(raw or b"{}"))
@@ -326,18 +312,15 @@ def _tts_routes(app: FastAPI, lock: asyncio.Lock) -> None:
     speech per request, the engine's credits."""
 
     @app.get("/api/ai/voices")
-    async def get_voices(x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_voices():
         return {"voices": tts_worker.voices()}
 
     @app.get("/api/ai/about")
-    async def get_about(x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_about():
         return tts_worker.ABOUT
 
     @app.post("/api/ai/speech")
-    async def post_speech(request: Request, x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def post_speech(request: Request):
         try:
             raw = await _read_capped_body(request, MAX_SPEECH_BODY_BYTES)
         except HTTPException as exc:
@@ -361,18 +344,15 @@ def _separator_routes(app: FastAPI, lock: asyncio.Lock) -> None:
     The WAV is the backend's, made by its ffmpeg; nothing else is read."""
 
     @app.get("/api/ai/models")
-    async def get_models(x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_models():
         return {"models": separator_worker.models()}
 
     @app.get("/api/ai/about")
-    async def get_about(x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_about():
         return separator_worker.ABOUT
 
     @app.post("/api/ai/separate", status_code=202)
-    async def post_separate(request: Request, x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def post_separate(request: Request):
         limit = separator_worker.INPUT_MAX_BYTES
         declared = (request.headers.get("content-length") or "").strip()
         if declared.isdigit() and int(declared) > limit + 64 * 1024:
@@ -416,19 +396,16 @@ def _separator_routes(app: FastAPI, lock: asyncio.Lock) -> None:
                 shutil.rmtree(job_dir, ignore_errors=True)
 
     @app.get("/api/ai/jobs/{job_id}")
-    async def get_job(job_id: str, x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_job(job_id: str):
         return separator_worker.separator_runtime.get(job_id).view()
 
     @app.delete("/api/ai/jobs/{job_id}", status_code=204)
-    async def delete_job(job_id: str, x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def delete_job(job_id: str):
         await asyncio.to_thread(separator_worker.separator_runtime.delete, job_id)
         return Response(status_code=204)
 
     @app.get("/api/ai/jobs/{job_id}/outputs/{index}")
-    async def get_output(job_id: str, index: int, x_internal_token: Optional[str] = Header(None)):
-        require_internal_token(x_internal_token)
+    async def get_output(job_id: str, index: int):
         job = separator_worker.separator_runtime.get(job_id)
         if job.state != "done" or not 0 <= index < len(job.outputs):
             raise ProtocolError("not_found", "no such output")
@@ -592,16 +569,11 @@ def create_app(family: str) -> FastAPI:
                 inflight.count -= 1
 
     @app.get("/api/ai/status")
-    async def get_status(
-        ensure_loaded: bool = False,
-        device: Optional[str] = None,
-        x_internal_token: Optional[str] = Header(None),
-    ):
+    async def get_status(ensure_loaded: bool = False, device: Optional[str] = None):
         """The state of this family's model. A plain status poll must not
         force the model into memory — it would defeat the idle unloader;
         ``ensure_loaded=true`` (the start-up benchmark) loads it, on `device`
         for the OCR (the backend's setting)."""
-        require_internal_token(x_internal_token)
         try:
             payload = await asyncio.to_thread(runtime_of().status, ensure_loaded, device)
             # Every AI service says whether its model is in memory at the top
@@ -612,9 +584,8 @@ def create_app(family: str) -> FastAPI:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/ai/load")
-    async def post_load(device: Optional[str] = None, x_internal_token: Optional[str] = Header(None)):
+    async def post_load(device: Optional[str] = None):
         """Warm the model ahead of a batch (the OCR on `device`)."""
-        require_internal_token(x_internal_token)
         try:
             async with lock:
                 await asyncio.to_thread(runtime_of().load, device)
@@ -626,11 +597,10 @@ def create_app(family: str) -> FastAPI:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/ai/unload")
-    async def post_unload(x_internal_token: Optional[str] = Header(None)):
+    async def post_unload():
         """Unload the model now: the GPU group is handed to another model. If
         the process still holds too much memory afterwards it restarts itself
         (the API answers first; systemd restores it within seconds)."""
-        require_internal_token(x_internal_token)
         try:
             async with lock:
                 await asyncio.to_thread(runtime_of().unload)
@@ -654,8 +624,9 @@ if __name__ == "__main__":
     log_info(f"AI worker ({family}) ready")
     uvicorn.run(
         app,
-        host=os.getenv("AI_WORKER_HOST", "127.0.0.1"),
-        # The family's port of the list: the setup's routes and the default
-        # endpoint table read the same one.
+        # The loopback only, whatever the deployment: the service asks for no
+        # key. The family's port of the list: the setup's routes and the
+        # default endpoint table read the same one.
+        host="127.0.0.1",
         port=FAMILY_PORTS[family],
     )

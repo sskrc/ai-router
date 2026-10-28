@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import clip_worker  # noqa: E402
 import main  # noqa: E402
 
-HEADERS = {"X-Internal-Token": "test-token"}
 
 
 class StubVisionRuntime:
@@ -42,7 +41,6 @@ class EncodeTextApiTests(unittest.TestCase):
         self.runtime = StubVisionRuntime()
         self.client = TestClient(main.create_app("clip"))
         patches = [
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(clip_worker, "clip_runtime", self.runtime),
         ]
         for item in patches:
@@ -50,7 +48,7 @@ class EncodeTextApiTests(unittest.TestCase):
             self.addCleanup(item.stop)
 
     def encode(self, body: dict):
-        return self.client.post("/api/ai/encode-text", json=body, headers=HEADERS)
+        return self.client.post("/api/ai/encode-text", json=body)
 
     def test_queries_come_back_as_vectors_with_the_model_and_dimension(self):
         response = self.encode({"texts": ["海の写真", "a photo of a receipt"]})
@@ -105,31 +103,25 @@ class EncodeTextApiTests(unittest.TestCase):
     def test_a_face_process_has_no_text_encoding(self):
         # AR-104: the face service is its own app, without the clip routes.
         client = TestClient(main.create_app("face"))
-        response = client.post("/api/ai/encode-text", json={"texts": ["海"]}, headers=HEADERS)
+        response = client.post("/api/ai/encode-text", json={"texts": ["海"]})
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.runtime.encode_texts_calls, [])
 
-    def test_token_is_still_required(self):
-        response = self.client.post(
-            "/api/ai/encode-text", json={"texts": ["海"]}
-        )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.runtime.encode_texts_calls, [])
-
-    def test_the_token_is_checked_before_the_body_is_read(self):
-        # SR-83: a body that is not even JSON is refused for the token (403),
-        # not parsed first (FastAPI answered 422 for it before the token).
+    def test_a_body_that_is_not_json_is_refused(self):
+        # SR-83: the body is read up to its cap and then parsed, by the route
+        # (FastAPI answered 422 for it, having parsed all of it first).
         response = self.client.post(
             "/api/ai/encode-text",
             content=b"{" * 4096,
             headers={"Content-Type": "application/json"},
         )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.runtime.encode_texts_calls, [])
 
     def test_a_body_past_the_cap_is_refused(self):
         oversized = b'{"texts": ["' + b"x" * main.MAX_ENCODE_TEXT_BODY_BYTES + b'"]}'
         response = self.client.post(
-            "/api/ai/encode-text", content=oversized, headers=HEADERS
+            "/api/ai/encode-text", content=oversized
         )
         self.assertEqual(response.status_code, 413, response.text)
 
@@ -141,7 +133,7 @@ class EncodeTextApiTests(unittest.TestCase):
             yield b'"]}'
 
         response = self.client.post(
-            "/api/ai/encode-text", content=chunks(), headers=HEADERS
+            "/api/ai/encode-text", content=chunks()
         )
         self.assertEqual(response.status_code, 413, response.text)
         self.assertEqual(self.runtime.encode_texts_calls, [])
@@ -149,7 +141,7 @@ class EncodeTextApiTests(unittest.TestCase):
     def test_a_body_that_is_not_the_request_shape_is_a_400(self):
         for body in (b"not json", b"[]", b'"texts"', b'{"texts": "one"}'):
             response = self.client.post(
-                "/api/ai/encode-text", content=body, headers=HEADERS
+                "/api/ai/encode-text", content=body
             )
             self.assertEqual(response.status_code, 400, (body, response.text))
         self.assertEqual(self.runtime.encode_texts_calls, [])

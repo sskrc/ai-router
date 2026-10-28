@@ -58,9 +58,10 @@ impl std::error::Error for RunError {}
 /// Make this process undumpable, so that the children it starts, which run as
 /// the same user, cannot read its environment or memory through `/proc`. Call
 /// it first thing at the start of the process: the index worker
-/// (security-review-2026-10-06.md SR-38) and the Whisper service, whose
-/// ffmpeg and whisper.cpp run as rag-ai and read its AI token from
-/// `/proc/<pid>/environ` (security-review-2026-10-07.md SC-47).
+/// (security-review-2026-10-06.md SR-38, which also holds the endpoint
+/// rows' keys in its memory) and the Whisper service, whose whisper.cpp runs
+/// as rag-ai and could read the media of the other requests from
+/// `/proc/<pid>/mem` (security-review-2026-10-07.md SC-47).
 pub fn forbid_inspection() -> std::io::Result<()> {
     // SAFETY: PR_SET_DUMPABLE takes one integer argument and touches no memory
     // of ours.
@@ -371,8 +372,8 @@ pub fn contained<C: ChildCommand>(mut command: C) -> C {
 /// through, keeping what was set (or removed) on `command` itself, whichever
 /// side of this call that was done on. A child inherits the whole of its
 /// parent's environment otherwise: in the index worker that is the full
-/// internal token, `QDRANT_API_KEY` and the AI token, for any code that runs
-/// inside a parser to read with getenv (security-review-2026-10-06.md SR-38).
+/// internal token and `QDRANT_API_KEY`, for any code that runs inside a
+/// parser to read with getenv (security-review-2026-10-06.md SR-38).
 pub fn clear_environment(command: &mut std::process::Command) {
     let own: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> = command
         .get_envs()

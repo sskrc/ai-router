@@ -75,14 +75,6 @@ impl LlmProvider {
         }
     }
 
-    /// Whether the family's rows take an API key (a bearer one, or Anthropic's
-    /// `x-api-key`): an OpenAI-compatible server may be a third party. The internal token never goes to one,
-    /// and a key never goes anywhere else
-    /// (openai-compatible-chat-provider-2026-09-19.md §5).
-    pub fn takes_api_key(self) -> bool {
-        self.api_key_env().is_some()
-    }
-
     /// The ways a row of the family may say whether its model thinks
     /// (`AiEndpoint::thinking_wire`), the default first; empty for a family
     /// that has one way (Ollama's `think`).
@@ -117,8 +109,8 @@ impl LlmProvider {
         self.thinking_levels()
     }
 
-    /// The fields a row of the family takes (`ai_backends::traits`): a key
-    /// for the families that may be a third party; the images switch where
+    /// The fields a row of the family takes (`ai_backends::traits`): the
+    /// images switch where
     /// the server cannot be asked (Ollama's `/api/show` answers it); no
     /// temperature for Anthropic, whose current models refuse sampling
     /// values with a 400.
@@ -127,10 +119,10 @@ impl LlmProvider {
         match self {
             Self::Ollama => &[Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark],
             Self::OpenAi => &[
-                ApiKey, Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark,
+                Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark,
             ],
             Self::Anthropic => {
-                &[ApiKey, Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]
+                &[Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]
             }
         }
     }
@@ -185,7 +177,8 @@ impl LlmProvider {
     }
 
     /// The environment variable a row of the family takes its key from when
-    /// the row has none; `None` for a family that takes no key.
+    /// the row has none (`AiEndpoint::api_key_to_send`); `None` for a family
+    /// whose rows have no fallback (an Ollama's key is its row's only).
     pub fn api_key_env(self) -> Option<&'static str> {
         match self {
             Self::Ollama => None,
@@ -195,10 +188,11 @@ impl LlmProvider {
     }
 }
 
-/// The clients a row is called through: the AI client (`Clients::ai`, the AI
-/// token) for an Ollama, on this node or behind an AI node's gateway, and
-/// the external one (`Clients::external`, no token) for an OpenAI-compatible
-/// or an Anthropic server, which may be a third party.
+/// The clients a row is called through: the AI client (`Clients::ai`) for an
+/// Ollama, on this node or behind an AI node's gateway, and the external one
+/// (`Clients::external`) for an OpenAI-compatible or an Anthropic server,
+/// which may be a third party. Neither carries a credential: each request
+/// carries its row's key (`AiEndpoint::api_key_to_send`).
 #[derive(Clone)]
 pub struct LlmHttp {
     pub ai: reqwest::Client,
@@ -248,12 +242,12 @@ impl LlmServer {
     /// The server of an endpoint row; `None` when the row is not an LLM.
     pub fn for_endpoint(endpoint: &AiEndpoint, http: &LlmHttp) -> Option<Self> {
         let provider = LlmProvider::of(&endpoint.service)?;
-        Some(Self::new(provider, &endpoint.url, endpoint.bearer_token(), http))
+        Some(Self::new(provider, &endpoint.url, endpoint.api_key_to_send(), http))
     }
 
     fn new(provider: LlmProvider, url: &str, api_key: Option<String>, http: &LlmHttp) -> Self {
         let wire = match provider {
-            LlmProvider::Ollama => Wire::Ollama(Ollama::new(http.ai.clone(), url)),
+            LlmProvider::Ollama => Wire::Ollama(Ollama::new(http.ai.clone(), url, api_key.as_deref())),
             LlmProvider::OpenAi => Wire::OpenAi {
                 http: http.external.clone(),
                 endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },

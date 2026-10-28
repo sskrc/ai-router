@@ -30,12 +30,11 @@ pub struct AiEndpoint {
     pub service: String,
     pub url: String,
     pub group: String,
-    /// Credential for `openai` rows (cloud APIs, or a llama-server started
-    /// with `--api-key`) and `anthropic` rows (Anthropic's `x-api-key`). Never
-    /// attached to any other service, and the internal token is never
-    /// attached to those rows: the two
-    /// credentials must not cross (openai-compatible-chat-provider-2026-09-19.md §5,
-    /// `LlmProvider::takes_api_key`).
+    /// The key the server at `url` asks for, on a row of any service:
+    /// Anthropic's `x-api-key` on an `anthropic` row, `Authorization: Bearer`
+    /// on every other (a cloud API, a llama-server started with `--api-key`,
+    /// an AI node's gateway). None: the calls carry no key. It goes to this
+    /// row's URL only ([`Self::api_key_to_send`], ai-backend-api-keys-2026-10-28.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     /// LLM rows: the one model this row serves (Ollama model name, or the
@@ -268,16 +267,14 @@ impl AiEndpoint {
         is_llm_service(&self.service)
     }
 
-    /// The key to send to an `openai` or `anthropic` row: the row's own, else
-    /// the family's environment fallback (`LlmProvider::api_key_env`) for
-    /// env-only deployments. Note the fallback applies to every row of the
-    /// family without a key of its own.
-    pub fn bearer_token(&self) -> Option<String> {
-        if !LlmProvider::of(&self.service).is_some_and(LlmProvider::takes_api_key) {
-            return None;
-        }
-        let fallback = LlmProvider::of(&self.service)?.api_key_env()?;
-        self.api_key.clone().or_else(|| crate::env::env_optional_string(fallback))
+    /// The key this row's calls carry: the row's own, else, on an `openai` or
+    /// `anthropic` row, the family's environment fallback
+    /// (`LlmProvider::api_key_env`) for env-only deployments. Note the
+    /// fallback applies to every row of the family without a key of its own.
+    /// None: the calls carry no key.
+    pub fn api_key_to_send(&self) -> Option<String> {
+        let own = self.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
+        own.or_else(|| LlmProvider::of(&self.service)?.api_key_env().and_then(crate::env::env_optional_string))
     }
 }
 
@@ -302,7 +299,7 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             if endpoint.group.is_empty() {
                 endpoint.group = traits.as_ref().map_or(DEFAULT_AI_ENDPOINT_GROUP, |traits| traits.default_group.as_str()).to_string();
             }
-            endpoint.api_key = trimmed(endpoint.api_key).filter(|_| takes(RowField::ApiKey));
+            endpoint.api_key = trimmed(endpoint.api_key);
             endpoint.model = trimmed(endpoint.model).filter(|_| takes(RowField::Model));
             endpoint.label = trimmed(endpoint.label).filter(|_| takes(RowField::Label));
             endpoint.temperature = endpoint.temperature.map(|text| text.trim().to_string()).filter(|_| takes(RowField::Temperature));
@@ -487,7 +484,7 @@ impl LlmModel {
             provider,
             url: endpoint.url.clone(),
             group: endpoint.group.clone(),
-            api_key: endpoint.bearer_token(),
+            api_key: endpoint.api_key_to_send(),
             label: endpoint
                 .label
                 .clone()
@@ -820,18 +817,20 @@ mod ai_endpoint_tests {
     use super::*;
 
     #[test]
-    fn openai_rows_keep_their_key_and_default_to_the_cloud_group() {
+    fn every_row_keeps_its_key_and_openai_defaults_to_the_cloud_group() {
         let rows = parse_ai_endpoints(
             r#"[
-                {"service":"ollama","url":"http://127.0.0.1:11434/","group":"gpu1","api_key":"leak"},
+                {"service":"ollama","url":"http://127.0.0.1:11434/","group":"gpu1","api_key":" node-key "},
                 {"service":"OpenAI","url":"https://api.openai.com/v1/","group":"","api_key":" sk-test "},
-                {"service":"openai","url":"http://127.0.0.1:8080/v1","group":"gpu1"}
+                {"service":"openai","url":"http://127.0.0.1:8080/v1","group":"gpu1"},
+                {"service":"whisper","url":"http://10.0.0.5:28090/whisper","group":"remote1","api_key":"  "}
             ]"#,
         );
-        assert_eq!(rows.len(), 3);
-        // A key on a non-openai row is dropped: the internal token is that
-        // row's credential and the two must not cross.
-        assert_eq!(rows[0].api_key, None);
+        assert_eq!(rows.len(), 4);
+        // A row of any service keeps its key: an AI node's gateway asks for
+        // one (ai-backend-api-keys-2026-10-28.md). A blank one is none.
+        assert_eq!(rows[0].api_key.as_deref(), Some("node-key"));
+        assert_eq!(rows[3].api_key, None);
         assert_eq!(rows[1].service, "openai");
         assert_eq!(rows[1].url, "https://api.openai.com/v1");
         assert_eq!(rows[1].group, DEFAULT_OPENAI_ENDPOINT_GROUP);
@@ -843,7 +842,7 @@ mod ai_endpoint_tests {
         // key do not grow an `api_key: null`.
         let json = serde_json::to_string(&rows).unwrap();
         assert!(json.contains("\"api_key\":\"sk-test\""));
-        assert_eq!(json.matches("api_key").count(), 1);
+        assert_eq!(json.matches("api_key").count(), 2);
     }
 
     /// PA-115: a malformed row costs that row, not the table.
@@ -1081,26 +1080,27 @@ mod ai_endpoint_tests {
         assert_eq!(models[0].to_endpoint().max_parallel, None);
     }
 
+    /// A row sends its own key; only an `openai` or `anthropic` row falls
+    /// back to its family's environment variable.
     #[test]
-    fn bearer_token_is_only_ever_for_openai_rows() {
+    fn a_row_sends_its_own_key_and_only_the_hosted_families_fall_back_to_the_env() {
         crate::env::set_for_test("OPENAI_API_KEY", Some("env-key"));
         let with_key = AiEndpoint {
             api_key: Some("row-key".to_string()),
             ..AiEndpoint::new("openai", "https://x/v1", "cloud")
         };
-        assert_eq!(with_key.bearer_token().as_deref(), Some("row-key"));
+        assert_eq!(with_key.api_key_to_send().as_deref(), Some("row-key"));
         let without_key = AiEndpoint {
             api_key: None,
             ..with_key.clone()
         };
-        assert_eq!(without_key.bearer_token().as_deref(), Some("env-key"));
-        let ollama = AiEndpoint {
-            service: "ollama".to_string(),
-            ..with_key.clone()
-        };
-        assert_eq!(ollama.bearer_token(), None);
+        assert_eq!(without_key.api_key_to_send().as_deref(), Some("env-key"));
+        let ollama = AiEndpoint { service: "ollama".to_string(), ..with_key.clone() };
+        assert_eq!(ollama.api_key_to_send().as_deref(), Some("row-key"));
+        let whisper = AiEndpoint { service: "whisper".to_string(), ..without_key.clone() };
+        assert_eq!(whisper.api_key_to_send(), None, "no env fallback outside the hosted families");
         crate::env::set_for_test("OPENAI_API_KEY", None);
-        assert_eq!(without_key.bearer_token(), None);
+        assert_eq!(without_key.api_key_to_send(), None);
     }
 
     /// An `anthropic` row keeps its own key and falls back to its own
@@ -1115,8 +1115,8 @@ mod ai_endpoint_tests {
         );
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.is_llm() && row.group == DEFAULT_OPENAI_ENDPOINT_GROUP));
-        assert_eq!(rows[0].bearer_token().as_deref(), Some("row"));
-        assert_eq!(rows[1].bearer_token().as_deref(), Some("anthropic-env"));
+        assert_eq!(rows[0].api_key_to_send().as_deref(), Some("row"));
+        assert_eq!(rows[1].api_key_to_send().as_deref(), Some("anthropic-env"));
         let models = llm_models(&rows, &Default::default());
         assert_eq!(models.len(), 2);
         assert_eq!(models[1].api_key.as_deref(), Some("anthropic-env"));

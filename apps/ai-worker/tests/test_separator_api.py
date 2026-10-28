@@ -22,7 +22,6 @@ import fake_separator_engine  # noqa: E402
 import main  # noqa: E402
 import separator_worker  # noqa: E402
 
-HEADERS = {"X-Internal-Token": "test-token"}
 MODEL = "UVR-MDX-NET-Inst_HQ_3"
 
 
@@ -40,7 +39,6 @@ class SeparatorApiTests(unittest.TestCase):
         self.addCleanup(self.runtime._stop_engine)
         self.client = TestClient(main.create_app("separator"))
         for item in [
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(separator_worker, "separator_runtime", self.runtime),
             patch.object(separator_worker, "MODEL_DIR", self.root / "models"),
             patch.object(separator_worker, "JOBS_DIR", self.root / "jobs"),
@@ -55,23 +53,22 @@ class SeparatorApiTests(unittest.TestCase):
             "/api/ai/separate",
             files={"audio": ("audio.wav", audio, "audio/wav")},
             data={"options": json.dumps(options)},
-            headers=HEADERS,
         )
 
     def until(self, job_id: str, states: set[str], seconds: float = 30.0) -> dict:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            job = self.client.get(f"/api/ai/jobs/{job_id}", headers=HEADERS).json()
+            job = self.client.get(f"/api/ai/jobs/{job_id}").json()
             if job["state"] in states:
                 return job
             time.sleep(0.05)
         self.fail(f"the job never reached {states}")
 
     def test_the_models_are_those_whose_files_the_setup_put_in_place(self):
-        models = self.client.get("/api/ai/models", headers=HEADERS).json()["models"]
+        models = self.client.get("/api/ai/models").json()["models"]
         self.assertEqual([(model["id"], model["stems"]) for model in models], [(MODEL, ["vocals", "instrumental"])])
         (self.root / "models" / "UVR-MDX-NET-Inst_HQ_3.onnx").unlink()
-        self.assertEqual(self.client.get("/api/ai/models", headers=HEADERS).json()["models"], [])
+        self.assertEqual(self.client.get("/api/ai/models").json()["models"], [])
         self.assertEqual(self.separate(wav()).status_code, 422)
 
     def test_a_job_runs_and_each_stem_is_fetched_then_the_job_is_deleted(self):
@@ -83,13 +80,13 @@ class SeparatorApiTests(unittest.TestCase):
         self.assertEqual(done["state"], "done", done)
         self.assertEqual([output["name"] for output in done["outputs"]], ["vocals", "instrumental"])
         for index, output in enumerate(done["outputs"]):
-            fetched = self.client.get(f"/api/ai/jobs/{job['id']}/outputs/{index}", headers=HEADERS)
+            fetched = self.client.get(f"/api/ai/jobs/{job['id']}/outputs/{index}")
             self.assertEqual((fetched.status_code, fetched.headers["content-type"]), (200, "audio/wav"))
             self.assertEqual(len(fetched.content), output["bytes"])
             self.assertTrue(fetched.content.endswith(b"Vocals" if output["name"] == "vocals" else b"Instrumental"))
-        self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}/outputs/2", headers=HEADERS).status_code, 404)
-        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}", headers=HEADERS).status_code, 204)
-        self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}", headers=HEADERS).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}/outputs/2").status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}").status_code, 204)
+        self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}").status_code, 404)
         self.assertEqual(list((self.root / "jobs").glob("*/input.wav")), [], "the input is not kept")
 
     def test_only_the_stems_asked_for_are_kept(self):
@@ -112,25 +109,25 @@ class SeparatorApiTests(unittest.TestCase):
         self.assertEqual(self.separate(wav()).status_code, 409, "one job at a time")
         self.assertTrue(self.runtime.busy())
         started = time.monotonic()
-        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}", headers=HEADERS).status_code, 204)
+        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}").status_code, 204)
         self.assertLess(time.monotonic() - started, 15)
         self.assertFalse(self.runtime.loaded(), "the engine process is gone")
         self.assertFalse(self.runtime.busy())
         self.assertFalse((self.root / "jobs" / job["id"]).exists())
-        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}", headers=HEADERS).status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/ai/jobs/{job['id']}").status_code, 404)
         # And the next one starts a new engine.
         self.assertEqual(self.until(self.separate(wav(b"song")).json()["job"]["id"], {"done", "failed"})["state"], "done")
 
     def test_an_unload_waits_for_no_job_and_refuses_while_one_runs(self):
         self.until(self.separate(wav(b"song")).json()["job"]["id"], {"done"})
         self.assertTrue(self.runtime.loaded())
-        self.assertEqual(self.client.post("/api/ai/unload", headers=HEADERS).status_code, 200)
+        self.assertEqual(self.client.post("/api/ai/unload").status_code, 200)
         self.assertFalse(self.runtime.loaded())
         job = self.separate(wav(b"SLOW")).json()["job"]
         self.until(job["id"], {"running"})
-        refused = self.client.post("/api/ai/unload", headers=HEADERS)
+        refused = self.client.post("/api/ai/unload")
         self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (409, "busy"))
-        self.client.delete(f"/api/ai/jobs/{job['id']}", headers=HEADERS)
+        self.client.delete(f"/api/ai/jobs/{job['id']}")
 
     def test_refusals_carry_the_protocols_code_and_status(self):
         cases = [
@@ -139,9 +136,9 @@ class SeparatorApiTests(unittest.TestCase):
             (self.separate(wav(), model="nobody"), 422, "unsupported"),
             (self.separate(wav(), stems=["drums"]), 422, "unsupported"),
             (self.separate(wav(), stems=[]), 400, "invalid_request"),
-            (self.client.post("/api/ai/separate", data={"options": "{}"}, files={"x": ("x", b"y")}, headers=HEADERS), 422, "unsupported"),
-            (self.client.post("/api/ai/separate", data={"options": "[1]"}, files={"audio": ("a", wav())}, headers=HEADERS), 400, "invalid_request"),
-            (self.client.get("/api/ai/jobs/nope", headers=HEADERS), 404, "not_found"),
+            (self.client.post("/api/ai/separate", data={"options": "{}"}, files={"x": ("x", b"y")}), 422, "unsupported"),
+            (self.client.post("/api/ai/separate", data={"options": "[1]"}, files={"audio": ("a", wav())}), 400, "invalid_request"),
+            (self.client.get("/api/ai/jobs/nope"), 404, "not_found"),
         ]
         for response, status, code in cases:
             self.assertEqual((response.status_code, response.json()["error"]["code"]), (status, code), response.text)
@@ -153,15 +150,16 @@ class SeparatorApiTests(unittest.TestCase):
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (413, "too_large"))
         self.assertEqual(list((self.root / "jobs").glob("*/*")), [])
 
-    def test_every_route_wants_the_token(self):
+    def test_no_route_asks_for_a_key(self):
+        # The key is the AI gateway's to check (ai-backend-api-keys-2026-10-28.md).
         for method, path in [("get", "/api/ai/models"), ("get", "/api/ai/about"), ("post", "/api/ai/separate"), ("get", "/api/ai/jobs/x"), ("delete", "/api/ai/jobs/x"), ("get", "/api/ai/jobs/x/outputs/0")]:
-            self.assertEqual(getattr(self.client, method)(path).status_code, 403, path)
+            self.assertNotIn(getattr(self.client, method)(path).status_code, (401, 403, 503), path)
 
     def test_a_finished_job_is_forgotten_after_a_while(self):
         job = self.separate(wav(b"song")).json()["job"]
         self.until(job["id"], {"done"})
         with patch.object(separator_worker, "KEEP_SECONDS", -1):
-            self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}", headers=HEADERS).status_code, 404)
+            self.assertEqual(self.client.get(f"/api/ai/jobs/{job['id']}").status_code, 404)
         self.assertFalse((self.root / "jobs" / job["id"]).exists())
 
     def test_the_engine_fetches_nothing(self):

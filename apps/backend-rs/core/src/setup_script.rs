@@ -498,7 +498,9 @@ mod tests {
     /// the backend lets in only Caddy's key (api/util.rs ThroughProxy). The
     /// connection is turned away as well for the uids that have no business
     /// there (security-review-2026-10-12.md SE-14): the backend's port for all
-    /// but root, Caddy and the two workers, Caddy's app port for all but root.
+    /// but root, Caddy and the index worker (the AI services hold no key to
+    /// show it, ai-backend-api-keys-2026-10-28.md), Caddy's app port for all
+    /// but root.
     /// Only where no-auth can be, and not on an AI node (no app, no backend).
     #[test]
     fn the_backends_and_the_apps_ports_turn_away_other_uids_where_no_auth_can_be() {
@@ -507,7 +509,7 @@ mod tests {
         let rules = &rules[..rules.find("\n}\n").unwrap()];
         assert!(rules.contains("[[ \"${RAG_NO_AUTH_ALLOWED:-false}\" == \"true\" && \"${RAG_NODE_ROLE:-full}\" != \"ai\" ]] || return 0"));
         assert!(rules.contains("tcp dport %s fib daddr type local meta skuid != { %s } reject with tcp reset"));
-        assert!(rules.contains("\"$FS_API_PORT\" \"$(guard_uid_list caddy \"$RAG_INDEX_USER\" \"$RAG_AI_USER\")\""));
+        assert!(rules.contains("\"$FS_API_PORT\" \"$(guard_uid_list caddy \"$RAG_INDEX_USER\")\""));
         assert!(rules.contains("tcp dport %s fib daddr type local meta skuid != 0 reject with tcp reset\\n' \"$APP_SERVICE_PORT\""));
         // Nothing of the services that a crafted file may have taken over:
         for user in ["ollama", "RAG_MCP_USER", "RAG_FRONTEND_DEV_USER", "BUILD_USER"] {
@@ -522,6 +524,71 @@ mod tests {
         let table = rendered_file("", "/etc/rag-system/loopback-guard/static.nft");
         assert!(table.contains("tcp dport 3000 fib daddr type local meta skuid != { 0, "), "{table}");
         assert!(table.contains("tcp dport 28080 fib daddr type local meta skuid != 0 reject with tcp reset"), "{table}");
+    }
+
+    /// The AI services this repository runs ask for no key: another node
+    /// reaches them through the AI gateway, which checks one, and on the node
+    /// only root (the backend), the index worker and Caddy may connect to
+    /// their ports. The services' own user (rag-ai) is not among them
+    /// (ai-backend-api-keys-2026-10-28.md).
+    #[test]
+    fn only_the_callers_of_the_ai_services_may_connect_to_them() {
+        let table = rendered_file("", "/etc/rag-system/loopback-guard/static.nft");
+        let ports: Vec<String> = crate::ai_services::services()
+            .iter()
+            .filter(|service| matches!(service.runtime, Some(crate::ai_services::Runtime::AiWorker | crate::ai_services::Runtime::Whisper)))
+            .filter_map(|service| service.port.map(|port| port.to_string()))
+            .collect();
+        let rule = table
+            .lines()
+            .find(|line| line.contains(&format!("tcp dport {{ {} }}", ports.join(", "))))
+            .unwrap_or_else(|| panic!("no rule for the AI services' ports {ports:?}:\n{table}"));
+        assert!(rule.contains("fib daddr type local meta skuid != { 0, ") && rule.ends_with("reject with tcp reset"), "{rule}");
+        assert_eq!(rule.matches(", ").count(), ports.len() - 1 + 2, "root, the index worker and Caddy: {rule}");
+        let script = super::setup_sources();
+        let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).unwrap();
+        assert!(guard.contains("$(guard_uid_list \"$RAG_INDEX_USER\" caddy)"));
+        // The services listen on the loopback, whatever the deployment.
+        assert!(!script.contains("AI_WORKER_HOST") && !script.contains("WHISPER_SERVICE_HOST"));
+        let worker = repo_file("../ai-worker/main.py");
+        assert!(worker.contains("host=\"127.0.0.1\",") && !worker.contains("x_internal_token"));
+    }
+
+    /// The AI gateway asks for one of AI_GATEWAY_API_KEYS as a bearer, keeps
+    /// it from the services, and does not open without one; a key Caddy
+    /// would read as a pattern, or one that would break the Caddyfile, stops
+    /// the setup.
+    #[test]
+    fn the_ai_gateway_asks_for_one_of_its_keys() {
+        let caddyfile = rendered_file("AI_GATEWAY_ENABLED = \"true\"\nAI_GATEWAY_API_KEYS = \"key-one, key/two==\"", "/etc/caddy/Caddyfile");
+        let site = caddyfile.split("http://:28090, ").nth(1).unwrap_or_else(|| panic!("no gateway:\n{caddyfile}"));
+        assert!(site.contains("        @unauthorized not {\n            header Authorization \"Bearer key-one\"\n            header Authorization \"Bearer key/two==\"\n        }\n"), "{site}");
+        assert!(site.contains("respond @unauthorized \"invalid API key\" 401"));
+        assert!(site.find("@unauthorized").unwrap() < site.find("handle_path").unwrap(), "the key is checked before any route");
+        assert_eq!(site.matches("header_up -Authorization").count(), site.matches("reverse_proxy ").count());
+        assert!(!caddyfile.contains("X-Internal-Token \"") && !caddyfile.contains("FS_AI_INTERNAL_API_TOKEN"));
+
+        let script = super::setup_sources();
+        let check = |keys: &str| {
+            let functions = format!("die() {{ echo \"$*\" >&2; exit 1; }}\n{}", setup_function_text("ai_gateway_api_keys"));
+            std::process::Command::new("bash")
+                .arg("-c")
+                .arg(format!("set -u\n{functions}\nAI_GATEWAY_API_KEYS='{keys}' ai_gateway_api_keys"))
+                .output()
+                .unwrap()
+        };
+        let good = check(" a1 ,b.2~_-+/=, ");
+        assert!(good.status.success());
+        assert_eq!(String::from_utf8_lossy(&good.stdout), "a1\nb.2~_-+/=\n");
+        for bad in ["", " , ", "a*", "a\"b", "a b", "=a"] {
+            assert!(!check(bad).status.success(), "{bad:?}");
+        }
+        // The keys are a secret of the node that opens the gateway, and an AI
+        // node makes its own.
+        let roles = script.split("\nrole_secret_names() {\n").nth(1).unwrap();
+        let roles = &roles[..roles.find("\n}\n").unwrap()];
+        assert!(roles.contains("printf '%s\\n' AI_GATEWAY_API_KEYS") && roles.contains("grep -vx AI_GATEWAY_API_KEYS"), "{roles}");
+        assert!(script.contains("\nAI_GATEWAY_API_KEYS|c|!secret:36|"));
     }
 
     /// The setup's authentication switch is the operator's even when they wrote
@@ -951,8 +1018,16 @@ log() {{ :; }}"#
         };
         assert_eq!(reader("/etc/rag-system/backend.env"), "unit rag-backend\n");
         assert_eq!(reader("/etc/rag-system/whisper.env"), "unit rag-whisper\n");
+        // Every mode of the ai-worker, whatever protocol it speaks: Kokoro and
+        // the separator were left running on the old file.
         let ai = reader("/etc/rag-system/ai-worker.env");
-        for unit in ["rag-yomitoku", "rag-face", "rag-clip"] {
+        let modes: Vec<String> = crate::ai_services::services()
+            .iter()
+            .filter(|service| service.runtime == Some(crate::ai_services::Runtime::AiWorker))
+            .filter_map(|service| service.unit.clone())
+            .collect();
+        assert!(modes.contains(&"rag-kokoro".to_string()) && modes.contains(&"rag-separator".to_string()), "{modes:?}");
+        for unit in modes {
             assert!(ai.contains(&format!("unit {unit}\n")), "{ai}");
         }
         assert!(!ai.contains("rag-whisper"), "{ai}");
@@ -1051,7 +1126,7 @@ log() {{ :; }}"#
             .filter_map(|service| service.unit.clone())
             .collect();
         assert_eq!(run("", "ai_service_units").lines().collect::<Vec<_>>(), units);
-        let routes = run("AI_WORKER_HOST=10.0.0.2", "ai_gateway_services");
+        let routes = run("", "ai_gateway_services");
         for service in services() {
             let Some(runtime) = service.runtime else {
                 // An engine hosted elsewhere: nothing here to route to.
@@ -1059,10 +1134,11 @@ log() {{ :; }}"#
                 continue;
             };
             let port = service.port.unwrap();
-            let host = match runtime {
-                Runtime::AiWorker => format!("10.0.0.2:{port}"),
-                Runtime::Ollama | Runtime::Whisper => format!("127.0.0.1:{port}"),
-            };
+            // Every service the gateway passes to listens on the loopback: the
+            // ai-worker's modes and the Whisper service ask for no key
+            // (ai-backend-api-keys-2026-10-28.md).
+            let _ = runtime;
+            let host = format!("127.0.0.1:{port}");
             assert!(routes.lines().any(|line| line == format!("{} {host}", service.name)), "{} in {routes}", service.name);
         }
         assert_eq!(run("", "ai_service_port whisper"), crate::ai_services::port("whisper").unwrap().to_string());

@@ -1,14 +1,13 @@
 //! The HTTP clients, one per kind of destination ([`Clients`]), and the
 //! bounded reads of what the AI services answer.
 //!
-//! Every AI endpoint (Ollama, yomitoku, face, clip, whisper) may sit behind
-//! the AI gateway of a remote node, which rejects any request lacking
-//! `X-Internal-Token`. Attaching the token as a default header on the client
-//! means each call site — including Ollama calls, which never needed a token
-//! locally — is gateway-ready without per-request plumbing. Sending the
-//! header to a local service that ignores it is harmless. Which token a
-//! request carries is decided by the client it goes through, so a client is
-//! made here only, and the header's name is written here only
+//! An AI endpoint (Ollama, yomitoku, face, clip, whisper, ...) may sit behind
+//! the AI gateway of another node, which asks for the key its admin gave the
+//! endpoint's row. That key is the row's, and goes with the row's requests
+//! only ([`with_api_key`]); no client carries one of its own
+//! (ai-backend-api-keys-2026-10-28.md). The full internal token, which our
+//! own backend asks of the index worker, is the backend client's. A client
+//! is made here only, and the token header's name is written here only
 //! (architecture-review-clients-2026-10-17.md; a test holds both).
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -26,23 +25,50 @@ pub fn internal_api_token_from_env() -> Option<String> {
     crate::env::env_optional_string("FS_INTERNAL_API_TOKEN")
 }
 
-/// Credential shared with AI nodes, from `FS_AI_INTERNAL_API_TOKEN`.
-///
-/// Separate from [`internal_api_token_from_env`] because the two grant very
-/// different things: the full internal token acts as the system (uid 0), so
-/// an AI node holding it means one compromised inference box has admin
-/// access to every user's files. The AI token is only accepted on a small
-/// allowlist of endpoints and carries no identity.
-/// Setup always writes it; unset, nothing is sent to or accepted from AI
-/// services.
-pub fn ai_internal_api_token_from_env() -> Option<String> {
-    crate::env::env_optional_string("FS_AI_INTERNAL_API_TOKEN")
+/// The header the internal token travels in to our own backend. Requests
+/// get it from their client ([`Clients::backend`]); the backend reads it by
+/// this name.
+pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
+
+/// `builder` with an endpoint row's key as `Authorization: Bearer`; as it
+/// was when the row has none. Every request to an AI service, an Ollama and
+/// an OpenAI-compatible server takes its key here, from its own row, so a
+/// key goes to its row's URL only.
+pub fn with_api_key(builder: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
+    match api_key.map(str::trim).filter(|key| !key.is_empty()) {
+        Some(key) => builder.bearer_auth(key),
+        None => builder,
+    }
 }
 
-/// The header the internal tokens travel in: the full one to our own
-/// backend, the AI one to the AI services. Requests get it from their
-/// client ([`Clients`]); the receiving side reads it by this name.
-pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
+/// The server of an endpoint row: where it is, the client that reaches it,
+/// and the row's key, which every request to it carries ([`with_api_key`]).
+/// What the AI services' client and the Ollama client stand on.
+#[derive(Debug, Clone)]
+pub struct RowServer {
+    client: reqwest::Client,
+    base_url: String,
+    api_key: Option<String>,
+}
+
+impl RowServer {
+    pub fn new(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
+        Self {
+            client,
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            api_key: api_key.map(str::trim).filter(|key| !key.is_empty()).map(str::to_string),
+        }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// A request to `path` of the server, with the row's key.
+    pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        with_api_key(self.client.request(method, join_url(&self.base_url, path)), self.api_key.as_deref())
+    }
+}
 
 /// The HTTP clients of a process, one per kind of destination, made once
 /// with its tokens. None follows a redirect (SR-67, SD-72, SE-43): no
@@ -51,10 +77,9 @@ pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
 /// wherever it pointed. A request sets its own timeout where it needs one.
 #[derive(Clone, Debug)]
 pub struct Clients {
-    /// The AI services (Ollama, yomitoku, face, clip, whisper, the embedding
-    /// server), on this node or behind a remote node's AI gateway: the AI
-    /// token in every request (`FS_AI_INTERNAL_API_TOKEN`), never the full
-    /// one.
+    /// The AI services (Ollama, yomitoku, face, clip, whisper, ...), on this
+    /// node or behind another node's AI gateway. No credential of its own:
+    /// a request carries its row's key ([`with_api_key`]).
     pub ai: reqwest::Client,
     /// Our own backend, from the processes beside it (the index worker): the
     /// full internal token in every request.
@@ -118,14 +143,13 @@ impl Clients {
         EgressClient::start(policy).await
     }
 
-    /// The clients with `ai_token` for the AI services and `internal_token`
-    /// for our own backend.
-    pub fn new(ai_token: Option<&str>, internal_token: Option<&str>) -> Result<Self, String> {
+    /// The clients, with `internal_token` for our own backend.
+    pub fn new(internal_token: Option<&str>) -> Result<Self, String> {
         let built = |builder: reqwest::ClientBuilder, what: &str| {
             builder.build().map_err(|error| format!("failed to build the {what} HTTP client: {error}"))
         };
         Ok(Self {
-            ai: built(ai_client_builder(ai_token), "AI")?,
+            ai: built(base_builder(), "AI")?,
             backend: built(base_builder().default_headers(internal_token_headers(internal_token)), "backend")?,
             support: built(base_builder(), "support")?,
             office: built(
@@ -138,9 +162,9 @@ impl Clients {
         })
     }
 
-    /// [`Self::new`] with the tokens of the environment.
+    /// [`Self::new`] with the token of the environment.
     pub fn from_env() -> Result<Self, String> {
-        Self::new(ai_internal_api_token_from_env().as_deref(), internal_api_token_from_env().as_deref())
+        Self::new(internal_api_token_from_env().as_deref())
     }
 }
 
@@ -156,7 +180,9 @@ pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Cli
 }
 
 /// What every client starts from: a short connect timeout, keep-alive
-/// pooling, no redirects.
+/// pooling, no redirects (security-review-fixes-2026-10-06.md SR-67: reqwest
+/// would follow one to any host and port with the request's headers that are
+/// not Authorization or Cookie, and for 307/308 send the body again).
 fn base_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
@@ -174,19 +200,6 @@ fn internal_token_headers(internal_token: Option<&str>) -> HeaderMap {
         }
     }
     headers
-}
-
-/// The AI client's builder: the internal token as a default header. Callers
-/// add per-request timeouts (inference can legitimately take minutes).
-///
-/// Redirects are not followed (security-review-fixes-2026-10-06.md SR-67). reqwest
-/// follows them by default to any host and port, keeps `X-Internal-Token`
-/// (only Authorization and Cookie are dropped across hosts) and, for 307/308,
-/// sends the body again. An AI node that answered 3xx could so turn the
-/// backend's own requests at the services on the main node's loopback. No
-/// AI service redirects; a 3xx is now an error the caller sees.
-fn ai_client_builder(internal_token: Option<&str>) -> reqwest::ClientBuilder {
-    base_builder().default_headers(internal_token_headers(internal_token))
 }
 
 // ---------------------------------------------------------------- bounded reads
@@ -605,15 +618,13 @@ mod tests {
         );
     }
 
-    /// SD-45: what the AI client carries (the AI gateway's token) goes to AI
-    /// services only. A request to SearXNG, Qdrant or Collabora goes through
-    /// the support client, which has no default header. The clients are told
-    /// apart by what each sends to a server of its own, and by the files that
-    /// use the AI client: a new one has to be added to the list on purpose, and
-    /// none of its uses may be the statement of a call to a service that is not
-    /// an AI service.
+    /// SD-45: no client but the backend's carries a credential of its own. A
+    /// key is a row's, and goes with that row's requests only
+    /// ([`with_api_key`], ai-backend-api-keys-2026-10-28.md): the AI client
+    /// sends nothing to a server that is not the row's, and a request to
+    /// SearXNG, Qdrant or Collabora carries nothing but what it adds itself.
     #[tokio::test]
-    async fn the_ai_token_goes_to_ai_services_only() {
+    async fn only_the_backend_client_carries_a_credential_and_a_key_is_its_rows() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -631,24 +642,25 @@ mod tests {
             }
         });
         let url = format!("http://127.0.0.1:{port}/");
-        let clients = Clients::new(Some("ai-gateway-token"), Some("full-token")).unwrap();
-        clients.ai.get(&url).send().await.unwrap();
-        assert!(seen_rx.recv().await.unwrap().contains("x-internal-token: ai-gateway-token"));
+        let clients = Clients::new(Some("full-token")).unwrap();
         clients.backend.get(&url).send().await.unwrap();
         assert!(seen_rx.recv().await.unwrap().contains("x-internal-token: full-token"));
-        // The support services, the office server, third parties and the
-        // identity provider are given no token.
-        for client in [&clients.support, &clients.office, &clients.external, &clients.identity] {
+        // The AI services, the support services, the office server, third
+        // parties and the identity provider are given nothing by the client.
+        for client in [&clients.ai, &clients.support, &clients.office, &clients.external, &clients.identity] {
             client.get(&url).send().await.unwrap();
             let request = seen_rx.recv().await.unwrap();
-            assert!(
-                !request.contains("x-internal-token") && !request.contains("ai-gateway-token") && !request.contains("full-token"),
-                "{request}"
-            );
+            assert!(!request.contains("x-internal-token") && !request.contains("authorization") && !request.contains("full-token"), "{request}");
         }
-        let support = &clients.support;
+        // A row's key goes as a bearer; a row without one (or a blank one) sends none.
+        with_api_key(clients.ai.get(&url), Some(" row-key ")).send().await.unwrap();
+        assert!(seen_rx.recv().await.unwrap().contains("authorization: bearer row-key\r\n"));
+        for none in [None, Some(""), Some("  ")] {
+            with_api_key(clients.ai.get(&url), none).send().await.unwrap();
+            assert!(!seen_rx.recv().await.unwrap().contains("authorization"), "{none:?}");
+        }
         // Qdrant's own key is the one thing it is given, per request.
-        support.get(&url).header("api-key", "qdrant-key").send().await.unwrap();
+        clients.support.get(&url).header("api-key", "qdrant-key").send().await.unwrap();
         assert!(seen_rx.recv().await.unwrap().contains("api-key: qdrant-key"));
     }
 
@@ -660,6 +672,7 @@ mod tests {
         "core/src/http.rs",
         "core/src/llm.rs",
         "src/search/photos.rs",
+        "src/services/clip.rs",
         "src/services/liveness.rs",
         "src/ai_chat/voice.rs",
         "src/benchmarks/heavy.rs",
@@ -673,64 +686,22 @@ mod tests {
         "src/workers/rag_index_worker/mod.rs",
     ];
 
+    /// A file that uses the AI client is in AI_SERVICE_FILES, on purpose: the
+    /// test of the bounded readers below scans the files of that list, and a
+    /// file it does not know would be a hole that nothing reports.
     #[test]
-    fn the_ai_client_is_used_for_ai_services_only() {
-        // What is not an AI service: asked through `clients.support`.
-        const NOT_AI: &[&str] = &["qdrant", "searxng", "/healthz", "/hosting/discovery", "collabora"];
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|extension| extension == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
-        let mut files = Vec::new();
-        walk(&root.join("src"), &mut files);
-        walk(&root.join("core/src"), &mut files);
+    fn the_files_that_use_the_ai_client_are_listed() {
         let uses_ai = regex::Regex::new(r"clients\.ai\b").unwrap();
-        for file in files {
-            let relative = file.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let mut found = Vec::new();
+        for (relative, file) in crate::source_scan::rust_sources() {
             let text = std::fs::read_to_string(&file).unwrap();
-            let lines: Vec<&str> = text.lines().collect();
-            for (index, line) in lines.iter().enumerate() {
-                if !uses_ai.is_match(line) {
-                    continue;
-                }
-                assert!(
-                    AI_SERVICE_FILES.contains(&relative.as_str()),
-                    "{relative}:{} uses the AI client, which carries the AI token; a service that is not an AI service takes `clients.support`, and a new AI file goes in the list: {line}",
-                    index + 1
-                );
-                let window = lines[index.saturating_sub(2)..(index + 7).min(lines.len())].join("\n").to_ascii_lowercase();
-                // The definitions and the test list of this file name them.
-                // The definitions, and the index worker's hand-over of its
-                // clients, name them.
-                if relative == "core/src/http.rs"
-                    || relative == "src/workers/rag_index_worker/ai_services.rs"
-                    || relative == "src/workers/rag_index_worker/config.rs"
-                {
-                    continue;
-                }
-                // The probes name Qdrant and Collabora; which client each gets is
-                // its arm of the match.
-                if relative == "src/services/liveness.rs" {
-                    assert!(
-                        text.contains("app.clients.office.get(url)")
-                            && text.contains("app.qdrant.health_request(")
-                            && text.contains("app.clients.support.get(url)"),
-                        "the plain HTTP probes (Collabora, Qdrant, the embedding server) go through their own clients"
-                    );
-                    continue;
-                }
-                for word in NOT_AI {
-                    assert!(!window.contains(word), "{relative}:{} sends the AI client to {word}: {line}", index + 1);
+            for (n, line) in crate::source_scan::production_lines(&text) {
+                if uses_ai.is_match(line) && !AI_SERVICE_FILES.contains(&relative.as_str()) {
+                    found.push(format!("{relative}:{}: {}", n + 1, line.trim()));
                 }
             }
         }
+        assert!(found.is_empty(), "a file that uses the AI client goes in AI_SERVICE_FILES:\n{}", found.join("\n"));
     }
 
     /// Relative to the backend's directory. The files that read a reply from Ollama, the AI
@@ -1109,9 +1080,8 @@ fn last() {
             "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{inner}/collections\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         ))
         .await;
-        let client = ai_client_builder(Some("ai-token")).build().unwrap();
-        let response = client
-            .post(format!("http://127.0.0.1:{outer}/api/chat"))
+        let client = base_builder().build().unwrap();
+        let response = with_api_key(client.post(format!("http://127.0.0.1:{outer}/api/chat")), Some("row-key"))
             .body("{\"messages\":[]}")
             .send()
             .await

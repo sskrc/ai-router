@@ -30,7 +30,7 @@ impl Endpoint {
     pub fn from_ai_endpoint(endpoint: &AiEndpoint) -> Self {
         Self {
             base_url: endpoint.url.trim().trim_end_matches('/').to_string(),
-            api_key: endpoint.bearer_token(),
+            api_key: endpoint.api_key_to_send(),
         }
     }
 
@@ -60,13 +60,7 @@ pub fn request(
     endpoint: &Endpoint,
     path: &str,
 ) -> reqwest::RequestBuilder {
-    let mut builder = client.request(method, endpoint.url(path));
-    if let Some(key) = endpoint.api_key.as_deref().map(str::trim) {
-        if !key.is_empty() {
-            builder = builder.bearer_auth(key);
-        }
-    }
-    builder
+    crate::http::with_api_key(client.request(method, endpoint.url(path)), endpoint.api_key.as_deref())
 }
 
 // ---------------------------------------------------------------- messages
@@ -834,13 +828,8 @@ pub async fn llama_server_props(
     endpoint: &Endpoint,
     timeout: Duration,
 ) -> Option<Value> {
-    let mut builder = client
-        .get(format!("{}/props", endpoint.server_root()))
-        .timeout(timeout);
-    if let Some(key) = endpoint.api_key.as_deref() {
-        builder = builder.bearer_auth(key);
-    }
-    let response = builder.send().await.ok()?;
+    let builder = client.get(format!("{}/props", endpoint.server_root())).timeout(timeout);
+    let response = crate::http::with_api_key(builder, endpoint.api_key.as_deref()).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -1403,7 +1392,7 @@ mod tests {
         .await;
         let endpoint = Endpoint { base_url: format!("http://127.0.0.1:{outer}/v1"), api_key: None };
         let error = chat_completion(
-            &crate::http::Clients::new(None, None).unwrap().external,
+            &crate::http::Clients::new(None).unwrap().external,
             &endpoint,
             &json!({"model": "m", "messages": []}),
             Duration::from_secs(10),

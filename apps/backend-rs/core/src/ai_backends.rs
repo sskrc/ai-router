@@ -21,12 +21,13 @@ use crate::config::{row_reach, AiEndpoint, RowReach, DEFAULT_AI_ENDPOINT_GROUP};
 use crate::llm::LlmProvider;
 use serde::{Deserialize, Serialize};
 
-/// A field an endpoint row may carry besides its service, URL, group and id.
+/// A field an endpoint row may carry besides its service, URL, group, key
+/// and id, which every row has: the key the server at the URL asks for
+/// (`AiEndpoint::api_key`) is one whatever the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RowField {
-    ApiKey,
     Model,
     Label,
     Temperature,
@@ -87,8 +88,6 @@ pub struct ServiceTraits {
     /// The fields a row of it takes; the others are dropped when a row is
     /// read.
     pub fields: Vec<RowField>,
-    /// A row takes an API key (a server that may be a third party).
-    pub takes_key: bool,
     /// The backend pulls a model the server does not have (Ollama).
     pub can_pull: bool,
     /// Switching its GPU group lets go of its model (`/api/ai/unload`, or
@@ -134,7 +133,6 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 service: spec.name.clone(),
                 family: spec.family,
                 fields: provider.row_fields().to_vec(),
-                takes_key: provider.takes_api_key(),
                 can_pull: provider.pulls_models(),
                 can_unload: provider.unloads(),
                 benchmark_by_default: true,
@@ -161,7 +159,6 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                     Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
                     _ => vec![RowField::Benchmark],
                 },
-                takes_key: false,
                 can_pull: false,
                 can_unload: true,
                 benchmark_by_default,
@@ -309,18 +306,18 @@ mod tests {
     }
 
     /// Every service of the list has a line, and the families' differences
-    /// are its lines: a key and the images switch for the hosted families,
+    /// are its lines: the images switch for the hosted families,
     /// pulling and the images answer for Ollama, no temperature for
     /// Anthropic, nothing of a model for the AI services.
     #[test]
     fn each_service_has_its_line() {
         assert_eq!(all_traits().len(), ai_services::names().len());
         let line = |service: &str| traits(service).unwrap();
-        assert!(line("ollama").can_pull && !line("ollama").takes_key && !line("ollama").takes(RowField::Images));
+        assert!(line("ollama").can_pull && !line("ollama").takes(RowField::Images));
         assert_eq!(line("ollama").model_example.as_deref(), ai_services::get("ollama").unwrap().model.as_deref());
         assert_eq!(line("whisper").url_example, "http://127.0.0.1:8604");
-        assert!(line("openai").takes(RowField::ApiKey) && line("openai").takes(RowField::Images) && line("openai").takes(RowField::Temperature));
-        assert!(line("anthropic").takes_key && line("anthropic").takes(RowField::ApiKey) && !line("anthropic").takes(RowField::Temperature));
+        assert!(line("openai").takes(RowField::Images) && line("openai").takes(RowField::Temperature));
+        assert!(!line("anthropic").takes(RowField::Temperature));
         assert_eq!(line("anthropic").default_group, "cloud");
         assert_eq!(line("whisper").fields, [RowField::Benchmark]);
         assert!(line("image-gen").takes(RowField::MaxImageSide) && line("image-gen").takes(RowField::MaxImages) && !line("image-gen").takes(RowField::MaxDuration));

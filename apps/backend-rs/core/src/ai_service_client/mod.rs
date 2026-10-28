@@ -47,25 +47,31 @@ struct BatchReply<T> {
     results: Vec<T>,
 }
 
-/// The service at `base_url`, asked through `client` (one of
-/// `common::http::Clients`, which carries the token and follows no redirect).
+/// The service at `base_url`, asked through `client` (`Clients::ai`, which
+/// follows no redirect), with its row's key as a bearer when the row has one
+/// (ai-backend-api-keys-2026-10-28.md).
 #[derive(Debug, Clone)]
 pub struct AiService {
-    client: reqwest::Client,
-    base_url: String,
+    server: crate::http::RowServer,
 }
 
 impl AiService {
-    pub fn new(client: reqwest::Client, base_url: &str) -> Self {
-        Self { client, base_url: base_url.trim().trim_end_matches('/').to_string() }
+    /// The service of an endpoint row: its URL, and its key.
+    pub fn for_row(client: reqwest::Client, row: &crate::config::AiEndpoint) -> Self {
+        Self::new(client, &row.url, row.api_key_to_send().as_deref())
+    }
+
+    pub fn new(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
+        Self { server: crate::http::RowServer::new(client, base_url, api_key) }
     }
 
     pub fn base_url(&self) -> &str {
-        &self.base_url
+        self.server.base_url()
     }
 
-    fn url(&self, path: &str) -> String {
-        crate::http::join_url(&self.base_url, path)
+    /// Every request to the service: its URL, and the row's key.
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.server.request(method, path)
     }
 
     /// `GET /api/ai/status`: the family's state. `ensure_loaded` (the
@@ -80,7 +86,7 @@ impl AiService {
 
     /// Whether the service process answers at all, whatever it says.
     pub async fn reachable(&self, timeout: Duration) -> bool {
-        self.client.get(self.url("api/ai/status")).timeout(timeout).send().await.is_ok()
+        self.request(reqwest::Method::GET, "api/ai/status").timeout(timeout).send().await.is_ok()
     }
 
     /// A status probe for the health screens: what it answered, and how
@@ -98,11 +104,11 @@ impl AiService {
         if let Some(device) = device {
             query.push(crate::config::ocr_device_query(device));
         }
-        let url = match query.is_empty() {
-            true => self.url("api/ai/status"),
-            false => format!("{}?{}", self.url("api/ai/status"), query.join("&")),
+        let path = match query.is_empty() {
+            true => "api/ai/status".to_string(),
+            false => format!("api/ai/status?{}", query.join("&")),
         };
-        crate::http::probe_status(self.client.get(url).timeout(timeout)).await
+        crate::http::probe_status(self.request(reqwest::Method::GET, &path).timeout(timeout)).await
     }
 
     /// `POST /api/ai/load`: warm the model ahead of a batch (the OCR's on
@@ -121,7 +127,7 @@ impl AiService {
     }
 
     async fn post_empty(&self, path: &str, timeout: Duration) -> Result<(), String> {
-        let response = self.client.post(self.url(path)).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let response = self.request(reqwest::Method::POST, path).timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if status.is_success() {
             Ok(())
@@ -205,8 +211,7 @@ impl AiService {
     /// space.
     pub async fn encode_text(&self, texts: &[String], timeout: Duration) -> Result<EncodedTexts, String> {
         let response = self
-            .client
-            .post(self.url("api/ai/encode-text"))
+            .request(reqwest::Method::POST, "api/ai/encode-text")
             .json(&serde_json::json!({ "texts": texts }))
             .timeout(timeout)
             .send()
@@ -218,7 +223,7 @@ impl AiService {
 
     async fn post_form(&self, path: &str, form: reqwest::multipart::Form, timeout: Duration) -> Result<Value, String> {
         let response =
-            self.client.post(self.url(path)).multipart(form).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+            self.request(reqwest::Method::POST, path).multipart(form).timeout(timeout).send().await.map_err(|error| error.to_string())?;
         Self::reply(response).await
     }
 
@@ -297,7 +302,7 @@ mod tests {
 
     #[tokio::test]
     async fn images_go_as_parts_in_order_with_their_frames() {
-        let service = AiService::new(reqwest::Client::new(), &echo_service().await);
+        let service = AiService::new(reqwest::Client::new(), &echo_service().await, None);
         let images = [ImageInput { bytes: b"a", frame_ms: Some(0) }, ImageInput { bytes: b"b", frame_ms: None }];
         let faces: Vec<Value> = service.faces(&images, Duration::from_secs(5)).await.unwrap();
         assert_eq!(faces[1]["index"], 1);

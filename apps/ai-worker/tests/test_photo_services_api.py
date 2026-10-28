@@ -23,7 +23,6 @@ import face_worker  # noqa: E402
 import main  # noqa: E402
 import ocr_worker  # noqa: E402
 
-HEADERS = {"X-Internal-Token": "test-token"}
 
 
 def png_bytes(color: str) -> bytes:
@@ -73,12 +72,12 @@ class FaceApiTests(unittest.TestCase):
     def setUp(self):
         self.runtime = StubFaceRuntime()
         self.client = TestClient(main.create_app("face"))
-        for item in (patch.object(main, "INTERNAL_API_TOKEN", "test-token"), patch.object(face_worker, "face_runtime", self.runtime)):
+        for item in (patch.object(face_worker, "face_runtime", self.runtime),):
             item.start()
             self.addCleanup(item.stop)
 
     def faces(self, images, options=None):
-        return self.client.post("/api/ai/faces", files=image_parts(images, options), headers=HEADERS)
+        return self.client.post("/api/ai/faces", files=image_parts(images, options))
 
     def test_faces_of_each_image_come_back_in_input_order(self):
         response = self.faces([png_bytes("red"), png_bytes("lime"), png_bytes("blue")], {"frame_ms": [0, 1500, None]})
@@ -94,26 +93,28 @@ class FaceApiTests(unittest.TestCase):
         self.assertIn("failed to read image", results[1]["error"])
         self.assertIn("detector exploded", results[2]["error"])
 
-    def test_requests_without_images_or_the_token_are_refused(self):
-        self.assertEqual(self.client.post("/api/ai/faces", files=[("options", (None, "{}"))], headers=HEADERS).status_code, 400)
-        self.assertEqual(self.client.post("/api/ai/faces", files=image_parts([png_bytes("red")])).status_code, 403)
+    def test_a_request_without_images_is_refused_and_no_key_is_asked(self):
+        # The key is the AI gateway's to check; the service asks for none
+        # (ai-backend-api-keys-2026-10-28.md).
+        self.assertEqual(self.client.post("/api/ai/faces", files=[("options", (None, "{}"))]).status_code, 400)
+        self.assertEqual(self.client.post("/api/ai/faces", files=image_parts([png_bytes("red")])).status_code, 200)
 
     def test_the_face_service_has_no_other_familys_routes(self):
         # AR-104: one family per process, by construction.
         for path in ("/api/ai/embed", "/api/ai/encode-text", "/api/ai/ocr"):
-            self.assertEqual(self.client.post(path, headers=HEADERS).status_code, 404, path)
+            self.assertEqual(self.client.post(path).status_code, 404, path)
 
 
 class EmbedApiTests(unittest.TestCase):
     def setUp(self):
         self.runtime = StubClipRuntime()
         self.client = TestClient(main.create_app("clip"))
-        for item in (patch.object(main, "INTERNAL_API_TOKEN", "test-token"), patch.object(clip_worker, "clip_runtime", self.runtime)):
+        for item in (patch.object(clip_worker, "clip_runtime", self.runtime),):
             item.start()
             self.addCleanup(item.stop)
 
     def embed(self, images, options=None):
-        return self.client.post("/api/ai/embed", files=image_parts(images, options), headers=HEADERS)
+        return self.client.post("/api/ai/embed", files=image_parts(images, options))
 
     def test_a_batch_runs_one_forward_pass_and_answers_in_input_order(self):
         response = self.embed([png_bytes("red"), png_bytes("lime"), png_bytes("blue")])
@@ -148,12 +149,12 @@ class EmbedApiTests(unittest.TestCase):
 
     def test_base64_json_is_no_longer_taken(self):
         # AR-108: images arrive as multipart only.
-        response = self.client.post("/api/ai/embed", json={"image_b64": "AAAA"}, headers=HEADERS)
+        response = self.client.post("/api/ai/embed", json={"image_b64": "AAAA"})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.runtime.encode_images_calls, [])
 
     def test_the_clip_service_has_no_faces_route(self):
-        self.assertEqual(self.client.post("/api/ai/faces", headers=HEADERS).status_code, 404)
+        self.assertEqual(self.client.post("/api/ai/faces").status_code, 404)
 
 
 class OcrApiTests(unittest.TestCase):
@@ -178,7 +179,6 @@ class OcrApiTests(unittest.TestCase):
             return StubOcrResult()
 
         for item in (
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(ocr_worker.runtime, "ocr", fake_ocr),
             patch.object(ocr_worker.runtime, "ocr_provider", None),
         ):
@@ -187,7 +187,7 @@ class OcrApiTests(unittest.TestCase):
 
     def test_the_image_part_lands_in_the_temp_file_with_its_extension(self):
         image = png_bytes("red")
-        response = self.client.post("/api/ai/ocr?device=cuda:1", files=[("image", ("scan.png", image, "image/png"))], headers=HEADERS)
+        response = self.client.post("/api/ai/ocr?device=cuda:1", files=[("image", ("scan.png", image, "image/png"))])
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["text"], "hello")
         # The device is the backend's setting, sent with the call.
@@ -196,13 +196,11 @@ class OcrApiTests(unittest.TestCase):
         self.assertTrue(self.seen[0].endswith(".png"))
         self.assertFalse(Path(self.seen[0]).exists(), "the temp file is removed")
 
-    def test_requests_without_the_image_part_or_the_token_are_refused(self):
-        response = self.client.post("/api/ai/ocr", files=[("other", (None, "x"))], headers=HEADERS)
+    def test_a_request_without_the_image_part_is_refused(self):
+        response = self.client.post("/api/ai/ocr", files=[("other", (None, "x"))])
         self.assertEqual(response.status_code, 400)
         self.assertIn("image part is required", response.json()["detail"])
-        response = self.client.post("/api/ai/ocr", files=[("image", ("scan.png", png_bytes("red"), "image/png"))])
-        self.assertEqual(response.status_code, 403)
-        response = self.client.post("/api/ai/ocr", json={"image_b64": "AAAA"}, headers=HEADERS)
+        response = self.client.post("/api/ai/ocr", json={"image_b64": "AAAA"})
         self.assertEqual(response.status_code, 400, "base64 JSON is no longer taken")
 
 

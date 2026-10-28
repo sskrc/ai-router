@@ -59,29 +59,25 @@ pub struct PullProgress {
 }
 
 /// The Ollama at `base_url`, asked through `client` (`Clients::ai`, which
-/// carries the AI token for a remote gateway and follows no redirect).
+/// follows no redirect), with the row's key as a bearer when it has one: an
+/// Ollama itself asks for none, an AI node's gateway in front of it does.
 #[derive(Debug, Clone)]
 pub struct Ollama {
-    client: reqwest::Client,
-    base_url: String,
+    server: crate::http::RowServer,
 }
 
 impl Ollama {
-    pub fn new(client: reqwest::Client, base_url: &str) -> Self {
-        Self { client, base_url: base_url.trim().trim_end_matches('/').to_string() }
+    pub fn new(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
+        Self { server: crate::http::RowServer::new(client, base_url, api_key) }
     }
 
     pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
-    fn url(&self, path: &str) -> String {
-        crate::http::join_url(&self.base_url, path)
+        self.server.base_url()
     }
 
     /// `GET /api/version`.
     pub async fn version(&self, timeout: Duration) -> Result<Value, String> {
-        let response = self.client.get(self.url("api/version")).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let response = self.server.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
@@ -92,26 +88,26 @@ impl Ollama {
     /// `GET /api/version` for the health screens: what it answered, and how
     /// long it took.
     pub async fn probe(&self, timeout: Duration) -> crate::http::StatusProbe {
-        crate::http::probe_status(self.client.get(self.url("api/version")).timeout(timeout)).await
+        crate::http::probe_status(self.server.request(reqwest::Method::GET, "api/version").timeout(timeout)).await
     }
 
     /// Whether it answers at all.
     pub async fn reachable(&self, timeout: Duration) -> bool {
-        self.client.get(self.url("api/version")).timeout(timeout).send().await.is_ok()
+        self.server.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.is_ok()
     }
 
     /// `POST /api/show`: the model's details, or [`OllamaError::Missing`].
     pub async fn show(&self, model: &str, timeout: Duration) -> Result<Value, OllamaError> {
         let model = model.trim();
-        if self.base_url.is_empty() {
+        if self.base_url().is_empty() {
             return Err(OllamaError::Failed("Ollama base URL is empty".to_string()));
         }
         if model.is_empty() {
             return Err(OllamaError::Failed("Ollama model name is empty".to_string()));
         }
         let response = self
-            .client
-            .post(self.url("api/show"))
+            .server
+            .request(reqwest::Method::POST, "api/show")
             .json(&json!({ "model": model, "verbose": false }))
             .timeout(timeout)
             .send()
@@ -140,8 +136,7 @@ impl Ollama {
     }
 
     async fn post_chat(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
-        self.client
-            .post(self.url("api/chat"))
+        self.server.request(reqwest::Method::POST, "api/chat")
             .json(body)
             .timeout(timeout)
             .send()
@@ -151,7 +146,7 @@ impl Ollama {
 
     /// The models resident now (`GET /api/ps`).
     pub async fn ps(&self, timeout: Duration) -> Result<Vec<String>, String> {
-        let response = self.client.get(self.url("api/ps")).timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let response = self.server.request(reqwest::Method::GET, "api/ps").timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
@@ -190,7 +185,7 @@ impl Ollama {
             }
             tokio::time::sleep(Duration::from_millis(1000)).await;
         }
-        tracing::warn!(base_url = self.base_url, "Ollama still reports resident models after the unload requests; continuing");
+        tracing::warn!(base_url = self.base_url(), "Ollama still reports resident models after the unload requests; continuing");
     }
 
     /// `POST /api/pull` with `stream: true`, handing each progress line to
@@ -199,9 +194,9 @@ impl Ollama {
     pub async fn pull(&self, model: &str, mut progress: impl FnMut(PullProgress)) -> Result<(), String> {
         use futures::StreamExt;
         let failed = |detail: String| format!("ollama pull failed for {model}: {detail}");
-        let request = self.client.post(self.url("api/pull")).json(&json!({ "model": model, "stream": true })).send();
+        let request = self.server.request(reqwest::Method::POST, "api/pull").json(&json!({ "model": model, "stream": true })).send();
         let response = match tokio::time::timeout(PULL_CONNECT_TIMEOUT, request).await {
-            Err(_) => return Err(failed(format!("no answer from {} within {}s", self.base_url, PULL_CONNECT_TIMEOUT.as_secs()))),
+            Err(_) => return Err(failed(format!("no answer from {} within {}s", self.base_url(), PULL_CONNECT_TIMEOUT.as_secs()))),
             Ok(Err(error)) => return Err(failed(error.to_string())),
             Ok(Ok(response)) => response,
         };
@@ -614,7 +609,7 @@ mod pull_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}"));
+        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}"), None);
         let pulls = Pulls::default();
         let (first, second) = tokio::join!(pulls.pull(&ollama, "m"), pulls.pull(&ollama, "m"));
         assert_eq!((first, second), (Ok(()), Ok(())));
@@ -712,7 +707,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}/"));
+        let ollama = Ollama::new(reqwest::Client::new(), &format!("http://{address}/"), None);
         let cache = ShowCache::default();
         let puller = CountingPull(Default::default());
         let show = ensure_model(&ollama, &cache, &puller, "m").await.unwrap();
@@ -746,7 +741,7 @@ mod tests {
     async fn an_endless_progress_line_is_cut_off_with_an_error() {
         use crate::http::endless_server;
         let server = endless_server::serve().await;
-        let ollama = Ollama::new(reqwest::Client::new(), &server.url);
+        let ollama = Ollama::new(reqwest::Client::new(), &server.url, None);
         let error = endless_server::within(ollama.pull("endless:test", |_| {})).await.unwrap_err();
         assert!(error.contains("longer than"), "{error}");
         server.assert_read_at_most(PULL_LINE_MAX_BYTES);
@@ -761,7 +756,7 @@ mod tests {
         let mut body = b"{\"status\":\"pulling manifest\"}\n".to_vec();
         body.extend(std::iter::repeat_n(b'x', PULL_LINE_MAX_BYTES + 1));
         body.extend_from_slice(b"\n{\"status\":\"success\"}\n");
-        let error = Ollama::new(reqwest::Client::new(), &pull_server(body).await).pull("long:test", |_| {}).await.unwrap_err();
+        let error = Ollama::new(reqwest::Client::new(), &pull_server(body).await, None).pull("long:test", |_| {}).await.unwrap_err();
         assert!(error.contains("longer than"), "{error}");
 
         let mut body = Vec::new();
@@ -772,7 +767,7 @@ mod tests {
         body.extend_from_slice(format!("{{\"pad\":\"{}\"}}\n", "p".repeat(padding)).as_bytes());
         body.extend_from_slice(br#"{"status":"success"}"#);
         let mut seen = 0;
-        let pulled = Ollama::new(reqwest::Client::new(), &pull_server(body).await).pull("ok:test", |_| seen += 1).await;
+        let pulled = Ollama::new(reqwest::Client::new(), &pull_server(body).await, None).pull("ok:test", |_| seen += 1).await;
         assert_eq!(pulled, Ok(()));
         assert_eq!(seen, 50);
     }
@@ -782,7 +777,7 @@ mod tests {
     async fn an_endless_ps_reply_is_cut_at_the_limit() {
         use crate::http::{endless_server, AI_STATUS_MAX_BYTES};
         let server = endless_server::serve().await;
-        let ollama = Ollama::new(reqwest::Client::new(), &server.url);
+        let ollama = Ollama::new(reqwest::Client::new(), &server.url, None);
         assert!(endless_server::within(ollama.ps(Duration::from_secs(10))).await.is_err());
         server.assert_read_at_most(AI_STATUS_MAX_BYTES);
     }

@@ -16,7 +16,6 @@ import numpy as np
 worker, models, out_dir = sys.argv[1:4]
 os.environ["AI_MODEL_DIR"] = models
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
-os.environ["FS_AI_INTERNAL_API_TOKEN"] = "x"
 sys.path.insert(0, worker)
 out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
 import tts_worker, separator_worker

@@ -97,9 +97,5 @@ def prepare_image(image: Image.Image) -> Image.Image:
     return image if image.mode == "RGB" else image.convert("RGB")
 
 
-def load_image(path: str) -> Image.Image:
-    return prepare_image(Image.open(path))
-
-
 def load_image_bytes(data: bytes) -> Image.Image:
     return prepare_image(Image.open(BytesIO(data)))

@@ -72,7 +72,6 @@ class DeviceStatusApiTests(unittest.TestCase):
     def runtimes(self):
         fakes = {"yomitoku": FakeFamilyRuntime(OCR), "face": FakeFamilyRuntime(FACE), "clip": FakeFamilyRuntime(CLIP)}
         patches = [
-            patch.object(main, "INTERNAL_API_TOKEN", "test-token"),
             patch.object(ocr_worker, "runtime", fakes["yomitoku"]),
             patch.object(face_worker, "face_runtime", fakes["face"]),
             patch.object(clip_worker, "clip_runtime", fakes["clip"]),
@@ -89,10 +88,10 @@ class DeviceStatusApiTests(unittest.TestCase):
         fakes = self.runtimes()
         for family, part in (("yomitoku", OCR), ("face", FACE), ("clip", CLIP)):
             client = TestClient(main.create_app(family))
-            payload = client.get("/api/ai/status", headers={"X-Internal-Token": "test-token"}).json()
+            payload = client.get("/api/ai/status").json()
             # Whether the model is in memory is said at the top level too.
             self.assertEqual(payload, {"status": "ok", **part, "loaded": False}, family)
-            client.get("/api/ai/status?ensure_loaded=true&device=cuda:1", headers={"X-Internal-Token": "test-token"})
+            client.get("/api/ai/status?ensure_loaded=true&device=cuda:1")
             # A plain status poll does not load; the benchmark's warmup does,
             # with the OCR device the backend sent.
             self.assertEqual(fakes[family].status_calls, [(False, None), (True, "cuda:1")], family)
@@ -102,12 +101,10 @@ class DeviceStatusApiTests(unittest.TestCase):
     def test_load_and_unload_reach_the_familys_runtime_only(self):
         fakes = self.runtimes()
         client = TestClient(main.create_app("face"))
-        headers = {"X-Internal-Token": "test-token"}
-        self.assertEqual(client.post("/api/ai/load?device=cpu", headers=headers).json(), {"status": "ok"})
-        self.assertEqual(client.post("/api/ai/unload", headers=headers).json(), {"status": "ok"})
+        self.assertEqual(client.post("/api/ai/load?device=cpu").json(), {"status": "ok"})
+        self.assertEqual(client.post("/api/ai/unload").json(), {"status": "ok"})
         self.assertEqual((fakes["face"].loads, fakes["face"].unloads), (["cpu"], 1))
         self.assertEqual((fakes["clip"].loads, fakes["clip"].unloads, fakes["yomitoku"].unloads), ([], 0, 0))
-        self.assertEqual(client.post("/api/ai/unload").status_code, 403)
 
     def test_an_unknown_family_is_refused(self):
         with self.assertRaises(ValueError):

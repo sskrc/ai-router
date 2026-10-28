@@ -47,7 +47,7 @@ struct Job {
 
 #[derive(Default)]
 struct Engine {
-    token: Option<String>,
+    key: Option<String>,
     behavior: Mutex<Behavior>,
     jobs: Mutex<HashMap<String, Job>>,
     deleted: Mutex<HashSet<String>>,
@@ -72,13 +72,14 @@ impl MockEngine {
         Self::serve(None).await
     }
 
-    /// An engine that refuses a request without `token` in `X-Internal-Token`.
-    pub async fn start_with_token(token: &str) -> Self {
-        Self::serve(Some(token.to_string())).await
+    /// An engine that refuses a request without `key` as its bearer, as an
+    /// AI node's gateway does.
+    pub async fn start_with_key(key: &str) -> Self {
+        Self::serve(Some(key.to_string())).await
     }
 
-    async fn serve(token: Option<String>) -> Self {
-        let engine = Arc::new(Engine { token, ..Engine::default() });
+    async fn serve(key: Option<String>) -> Self {
+        let engine = Arc::new(Engine { key, ..Engine::default() });
         let app = axum::Router::new()
             .route("/api/ai/status", get(status))
             .route("/api/ai/load", post(|State(engine): State<Arc<Engine>>, headers: HeaderMap| async move { simple(&engine, &headers, "load") }))
@@ -100,9 +101,14 @@ impl MockEngine {
         Self { url: format!("http://{address}"), engine }
     }
 
-    /// The AI client the backend uses, with this engine's token.
+    /// The AI client the backend uses.
     pub fn client(&self) -> reqwest::Client {
-        crate::http::Clients::new(self.engine.token.as_deref(), None).expect("the AI client").ai
+        crate::http::Clients::new(None).expect("the AI client").ai
+    }
+
+    /// The key a row of this engine is given.
+    pub fn key(&self) -> Option<&str> {
+        self.engine.key.as_deref()
     }
 
     pub fn set(&self, behavior: Behavior) {
@@ -211,12 +217,12 @@ fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }
 
-/// The token checked and the request counted; a refusal when the token is
+/// The key checked and the request counted; a refusal when the key is
 /// wrong.
 fn admit(engine: &Engine, headers: &HeaderMap, route: &'static str) -> Result<(), Response> {
-    if let Some(token) = &engine.token {
-        if headers.get(crate::http::INTERNAL_TOKEN_HEADER).and_then(|value| value.to_str().ok()) != Some(token.as_str()) {
-            return Err(refuse(StatusCode::UNAUTHORIZED, "unauthorized", "no token"));
+    if let Some(key) = &engine.key {
+        if headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()) != Some(format!("Bearer {key}").as_str()) {
+            return Err(refuse(StatusCode::UNAUTHORIZED, "unauthorized", "no key"));
         }
     }
     *engine.requests.lock().entry(route).or_default() += 1;

@@ -763,7 +763,7 @@ mod tests {
         let gate = test_gate(1);
         let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(gate)));
         let base = fake_backend(table, Duration::from_millis(200), true);
-        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None, None).unwrap().backend)));
+        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None).unwrap().backend)));
 
         let held = gate.acquire(MediaJobClass::Preview).await;
         let order = std::sync::Arc::new(Mutex::new(Vec::new()));
@@ -809,14 +809,14 @@ mod tests {
         let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(test_gate(1))));
         let base = fake_backend(table, Duration::from_millis(10), true);
         let me = users::get_effective_uid();
-        let squatted = RemoteGate { listener_owner: Some(me + 1), ..RemoteGate::new(base.clone(), crate::http::Clients::new(None, Some("full")).unwrap().backend) };
+        let squatted = RemoteGate { listener_owner: Some(me + 1), ..RemoteGate::new(base.clone(), crate::http::Clients::new(Some("full")).unwrap().backend) };
         match squatted.borrow(MediaJobClass::Index).await {
             BorrowOutcome::Unreachable(reason) => assert!(reason.contains("not sending"), "{reason}"),
             _ => panic!("a request went to a listener that is not the backend's"),
         }
         assert_eq!(table.lent(), 0);
         assert!(squatted.post(path::MEDIA_RELEASE).is_err());
-        let backend = RemoteGate { listener_owner: Some(me), ..RemoteGate::new(base, crate::http::Clients::new(None, Some("full")).unwrap().backend) };
+        let backend = RemoteGate { listener_owner: Some(me), ..RemoteGate::new(base, crate::http::Clients::new(Some("full")).unwrap().backend) };
         assert!(matches!(backend.borrow(MediaJobClass::Index).await, BorrowOutcome::Granted(_)));
     }
 
@@ -826,7 +826,7 @@ mod tests {
     async fn a_backend_that_lends_nothing_leaves_the_local_gate() {
         let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(test_gate(1))));
         let base = fake_backend(table, Duration::from_millis(10), false);
-        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None, None).unwrap().backend)));
+        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None).unwrap().backend)));
         let permit = tokio::time::timeout(Duration::from_secs(5), remote.acquire(MediaJobClass::Index))
             .await
             .expect("fell back instead of waiting forever");

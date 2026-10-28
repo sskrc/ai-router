@@ -991,7 +991,7 @@ mod tests {
             beam_size: 1,
             no_gpu: true,
             backend_state_dir: None,
-            http: crate::http::Clients::new(None, None).unwrap().ai,
+            http: crate::http::Clients::new(None).unwrap().ai,
         };
         let session = runtime.start_server().await.expect("whisper-server started");
         let url = reqwest::Url::parse(&session.base_url).unwrap();
@@ -1042,7 +1042,7 @@ mod tests {
     /// another process's start does not empty.
     #[test]
     fn the_workspace_is_in_the_service_s_own_directory() {
-        let service = WhisperRuntime::from_env(crate::http::Clients::new(None, None).unwrap().ai).workspace("rag-whisper-srv");
+        let service = WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai).workspace("rag-whisper-srv");
         assert!(service.path().starts_with(crate::scratch::work_dir("whisper")));
         assert!(service.path().is_dir());
     }

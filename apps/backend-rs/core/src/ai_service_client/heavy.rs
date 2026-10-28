@@ -323,7 +323,7 @@ impl AiService {
     /// `GET /api/ai/about`: the engine, its license and the credits the
     /// screens show.
     pub async fn about(&self, timeout: Duration) -> Result<EngineAbout, String> {
-        let response = self.client.get(self.url("api/ai/about")).timeout(timeout).send().await.map_err(send_error)?;
+        let response = self.request(reqwest::Method::GET, "api/ai/about").timeout(timeout).send().await.map_err(send_error)?;
         let mut about: EngineAbout = json(response).await?;
         about.engine = clip(&about.engine, 64);
         about.version = about.version.map(|text| clip(&text, 64));
@@ -340,7 +340,7 @@ impl AiService {
     /// `GET /api/ai/voices` (`tts`): the voices, those outside the protocol
     /// left out.
     pub async fn voices(&self, timeout: Duration) -> Result<Vec<Voice>, String> {
-        let response = self.client.get(self.url("api/ai/voices")).timeout(timeout).send().await.map_err(send_error)?;
+        let response = self.request(reqwest::Method::GET, "api/ai/voices").timeout(timeout).send().await.map_err(send_error)?;
         let Voices { voices } = json(response).await?;
         Ok(voices
             .into_iter()
@@ -360,7 +360,7 @@ impl AiService {
             return Err("the speech speed is 0.5 to 2.0".to_string());
         }
         let response =
-            self.client.post(self.url("api/ai/speech")).json(request).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::POST, "api/ai/speech").json(request).timeout(timeout).send().await.map_err(send_error)?;
         if !response.status().is_success() {
             return Err(failure(response).await);
         }
@@ -380,7 +380,7 @@ impl AiService {
 
     /// `GET /api/ai/models` (`separation`).
     pub async fn separation_models(&self, timeout: Duration) -> Result<Vec<SeparationModel>, String> {
-        let response = self.client.get(self.url("api/ai/models")).timeout(timeout).send().await.map_err(send_error)?;
+        let response = self.request(reqwest::Method::GET, "api/ai/models").timeout(timeout).send().await.map_err(send_error)?;
         let Models { models } = json(response).await?;
         Ok(models
             .into_iter()
@@ -409,7 +409,7 @@ impl AiService {
         let options = serde_json::to_string(options).map_err(|error| error.to_string())?;
         let form = reqwest::multipart::Form::new().text("options", options).part("audio", audio);
         let response =
-            self.client.post(self.url("api/ai/separate")).multipart(form).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::POST, "api/ai/separate").multipart(form).timeout(timeout).send().await.map_err(send_error)?;
         Self::started(response).await
     }
 
@@ -430,7 +430,7 @@ impl AiService {
             return Err("an image job makes 1 to 8 images in 1 to 200 steps".to_string());
         }
         let response =
-            self.client.post(self.url("api/ai/generate")).json(request).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
         Self::started(response).await
     }
 
@@ -447,7 +447,7 @@ impl AiService {
             return Err("a piece of music is 5 to 600 seconds".to_string());
         }
         let response =
-            self.client.post(self.url("api/ai/generate")).json(request).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
         Self::started(response).await
     }
 
@@ -459,7 +459,7 @@ impl AiService {
     /// `GET /api/ai/jobs/{id}`.
     pub async fn job(&self, id: &str, timeout: Duration) -> Result<RemoteJob, String> {
         let response =
-            self.client.get(self.url(&format!("api/ai/jobs/{id}"))).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::GET, &format!("api/ai/jobs/{id}")).timeout(timeout).send().await.map_err(send_error)?;
         let job: RemoteJob = json(response).await?;
         let job = job.checked()?;
         if job.id != id {
@@ -472,7 +472,7 @@ impl AiService {
     /// outputs go. A job the engine has forgotten is gone already.
     pub async fn delete_job(&self, id: &str, timeout: Duration) -> Result<(), String> {
         let response =
-            self.client.delete(self.url(&format!("api/ai/jobs/{id}"))).timeout(timeout).send().await.map_err(send_error)?;
+            self.request(reqwest::Method::DELETE, &format!("api/ai/jobs/{id}")).timeout(timeout).send().await.map_err(send_error)?;
         if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
             Ok(())
         } else {
@@ -578,8 +578,7 @@ impl AiService {
             return Err(format!("the output {} is larger than its limit", expected.name));
         }
         let mut response = self
-            .client
-            .get(self.url(&format!("api/ai/jobs/{id}/outputs/{index}")))
+            .request(reqwest::Method::GET, &format!("api/ai/jobs/{id}/outputs/{index}"))
             .timeout(timeout)
             .send()
             .await
@@ -652,7 +651,7 @@ mod tests {
     }
 
     fn service(engine: &MockEngine) -> AiService {
-        AiService::new(engine.client(), &engine.url)
+        AiService::new(engine.client(), &engine.url, engine.key())
     }
 
     /// An engine that says `running` for ever does not hold the job for
@@ -790,12 +789,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_token_goes_with_every_request() {
-        let engine = MockEngine::start_with_token("secret").await;
+    async fn the_rows_key_goes_with_every_request() {
+        let engine = MockEngine::start_with_key("secret").await;
         let service = service(&engine);
         assert!(service.about(QUICK).await.is_ok());
-        let bare = AiService::new(reqwest::Client::new(), &engine.url);
+        let row = crate::config::AiEndpoint { api_key: Some("secret".to_string()), ..crate::config::AiEndpoint::new("kokoro", &engine.url, "gpu1") };
+        assert!(AiService::for_row(engine.client(), &row).about(QUICK).await.is_ok());
+        let bare = AiService::new(reqwest::Client::new(), &engine.url, None);
         assert!(bare.about(QUICK).await.unwrap_err().contains("401"));
+        let wrong = AiService::new(reqwest::Client::new(), &engine.url, Some("other"));
+        assert!(wrong.about(QUICK).await.unwrap_err().contains("401"));
     }
 
     #[test]

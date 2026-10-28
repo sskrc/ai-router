@@ -121,7 +121,7 @@ fn is_executable_file(path: &Path) -> bool {
 /// the backend and the workers is (`common::process::clear_environment`). The
 /// probes read no input of anyone's, so nothing here crosses a boundary by
 /// itself; but in the index worker and the Whisper service the environment
-/// holds the internal token, the AI token and the Qdrant key, and a probe
+/// holds the internal token and the Qdrant key, and a probe
 /// reaches the native bundle, the GPU driver and what it reads
 /// (security-review-2026-10-10.md SD-44).
 fn probe_command(program: impl AsRef<std::ffi::OsStr>) -> Command {

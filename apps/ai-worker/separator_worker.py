@@ -162,8 +162,8 @@ class SeparatorRuntime:
         parent, child = multiprocessing.Pipe()
         # A program of its own, not a fork or a spawn of this one: a spawn runs
         # this module again, and the engine needs none of the service. It is
-        # given the pipe and no key (the AI token is the service's).
-        environment = {key: value for key, value in os.environ.items() if key != "FS_AI_INTERNAL_API_TOKEN"}
+        # given the pipe.
+        environment = dict(os.environ)
         device = _visible_device()
         if device is not None:
             environment["CUDA_VISIBLE_DEVICES"] = device
