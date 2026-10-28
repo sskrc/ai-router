@@ -84,7 +84,8 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
 }
 
 pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
-    let (system, messages) = convert_messages(body.messages);
+    let tools = body.tools.filter(|tools| !tools.is_empty()).map(|tools| Value::Array(convert_tools(tools)));
+    let (system, messages) = convert_messages(body.messages, &tools_mark(tools.as_ref()));
     let mut map = Map::new();
     map.insert("model".to_string(), json!(body.model));
     map.insert("max_tokens".to_string(), json!(body.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)));
@@ -92,8 +93,8 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
     if let Some(system) = system {
         map.insert("system".to_string(), json!(system));
     }
-    if let Some(tools) = body.tools.filter(|tools| !tools.is_empty()) {
-        map.insert("tools".to_string(), Value::Array(convert_tools(tools)));
+    if let Some(tools) = tools {
+        map.insert("tools".to_string(), tools);
     }
     if body.stream {
         map.insert("stream".to_string(), Value::Bool(true));
@@ -171,15 +172,45 @@ fn push_tool_result(out: &mut Vec<(&'static str, Vec<Value>)>, block: Value) {
     }
 }
 
+/// The mark of the `tools` a request sends, for [`bind_blocks`].
+fn tools_mark(tools: Option<&Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = tools.map(Value::to_string).unwrap_or_default();
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+/// A reply's blocks as they go back on its assistant message
+/// ([`WIRE_BLOCKS`]): as they came, with the mark of the `tools` its request
+/// sent. A thinking block's signature holds only under the tools it was made
+/// with, and the turn's set grows when the model loads one
+/// (anthropic-thinking-signature-tool-search-2026-10-28.md).
+pub fn bind_blocks(reply: &mut ChatReply, body: &Value) {
+    if let Some(content) = reply.wire_blocks.take() {
+        reply.wire_blocks = Some(json!({ "tools": tools_mark(body.get("tools")), "content": content }));
+    }
+}
+
+/// What a reply goes back as ([`bind_blocks`]): every block under the tools
+/// it was made with, and the text and calls alone under any other. `None`:
+/// nothing kept, or nothing left.
+fn replayed_blocks(kept: Option<&Value>, tools: &str) -> Option<Vec<Value>> {
+    let kept = kept?;
+    let same_tools = kept.get("tools").and_then(Value::as_str) == Some(tools);
+    let blocks: Vec<Value> =
+        kept.get("content")?.as_array()?.iter().filter(|block| same_tools || !is_thinking_block(block)).cloned().collect();
+    (!blocks.is_empty()).then_some(blocks)
+}
+
 /// Ollama-shaped messages to Anthropic's: the `system` text apart from the
-/// messages, and the messages alternating `user` / `assistant`.
+/// messages, and the messages alternating `user` / `assistant`. `tools` is the
+/// mark of the tools the request sends ([`tools_mark`]).
 ///
 /// - `system` (and `developer`) messages are joined into the one `system` string.
 /// - `images: [b64]` become `image` blocks, on a tool message inside its `tool_result`.
 /// - `assistant.tool_calls` become `tool_use` blocks (arguments as an object).
 /// - A `tool` message becomes a `tool_result` in a `user` message, keyed by
 ///   `tool_call_id`; one that carries none answers the oldest call still open.
-pub fn convert_messages(messages: &[Value]) -> (Option<String>, Vec<Value>) {
+pub fn convert_messages(messages: &[Value], tools: &str) -> (Option<String>, Vec<Value>) {
     let mut system: Vec<String> = Vec::new();
     let mut out: Vec<(&'static str, Vec<Value>)> = Vec::new();
     let mut open_calls: VecDeque<String> = VecDeque::new();
@@ -201,13 +232,17 @@ pub fn convert_messages(messages: &[Value]) -> (Option<String>, Vec<Value>) {
                 // A reply of this turn that thought goes back as it came,
                 // its thinking blocks and their signatures unchanged
                 // (`AssistantReply::wire_blocks`): the API wants them back
-                // across a tool call, and a changed one is refused.
-                if let Some(kept) = object.get(WIRE_BLOCKS).and_then(Value::as_array).filter(|kept| !kept.is_empty()) {
+                // across a tool call, and a changed one is refused. Made
+                // before the turn loaded a tool, it goes back without its
+                // thoughts, which the new set would refuse: the set only
+                // grows, so those are the turn's first ones, and a run taken
+                // from the front is what the API lets go.
+                if let Some(kept) = replayed_blocks(object.get(WIRE_BLOCKS), tools) {
                     open_calls.clear();
                     for block in kept.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")) {
                         open_calls.push_back(tool_id(block.get("id").and_then(Value::as_str).unwrap_or("")));
                     }
-                    push_blocks(&mut out, "assistant", kept.clone());
+                    push_blocks(&mut out, "assistant", kept);
                     continue;
                 }
                 let mut blocks = Vec::new();
@@ -742,7 +777,7 @@ mod tests {
             json!({"role": "tool", "content": "listing"}),
             json!({"role": "user", "content": "go on"}),
         ];
-        let (system, out) = convert_messages(&messages);
+        let (system, out) = convert_messages(&messages, &tools_mark(None));
         assert_eq!(system.as_deref(), Some("be brief"));
         assert_eq!(out.len(), 3);
         assert_eq!(out[0]["content"][1]["source"]["media_type"], "image/jpeg");
@@ -759,7 +794,7 @@ mod tests {
     #[test]
     fn empty_text_is_never_sent() {
         let messages = vec![json!({"role": "user", "content": "  "}), json!({"role": "assistant", "content": ""}), json!({"role": "user", "content": "hi"})];
-        let (system, out) = convert_messages(&messages);
+        let (system, out) = convert_messages(&messages, &tools_mark(None));
         assert!(system.is_none());
         assert_eq!(out, vec![json!({"role": "user", "content": [{"type": "text", "text": "hi"}]})]);
     }
@@ -936,7 +971,7 @@ mod tests {
         );
         let mut accumulator = StreamAccumulator::new();
         accumulator.push(sse.as_bytes());
-        let reply = accumulator.finish();
+        let mut reply = accumulator.finish();
         assert_eq!(reply.reasoning, "let me look");
         let blocks = reply.wire_blocks.clone().expect("a reply that thought keeps its blocks");
         assert_eq!(
@@ -948,14 +983,17 @@ mod tests {
                 {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
             ])
         );
+        let tools = [tool("read_file")];
+        let asked = build_chat_body(&ChatBody { model: "m", messages: &[], tools: Some(&tools), max_tokens: None, stream: true });
+        bind_blocks(&mut reply, &asked);
         let messages = vec![
             json!({"role": "user", "content": "read it"}),
-            json!({"role": "assistant", "content": "reading", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: blocks}),
+            json!({"role": "assistant", "content": "reading", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: reply.wire_blocks}),
             json!({"role": "tool", "tool_call_id": "toolu_1", "content": "text of a"}),
         ];
-        let (_, converted) = convert_messages(&messages);
-        assert_eq!(converted[1]["content"], blocks);
-        assert_eq!(converted[2]["content"][0]["tool_use_id"], "toolu_1");
+        let sent = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: Some(&tools), max_tokens: None, stream: true });
+        assert_eq!(sent["messages"][1]["content"], blocks);
+        assert_eq!(sent["messages"][2]["content"][0]["tool_use_id"], "toolu_1");
 
         // A reply that did not think has none, and a message without them is built as before.
         let mut plain = StreamAccumulator::new();
@@ -963,5 +1001,66 @@ mod tests {
         assert!(plain.finish().wire_blocks.is_none());
         let whole = parse_non_stream(&json!({"type": "message", "content": [{"type": "thinking", "thinking": "t", "signature": "s"}, {"type": "text", "text": "a"}]})).unwrap();
         assert_eq!(whole.wire_blocks.unwrap()[0]["signature"], "s");
+    }
+
+    fn tool(name: &str) -> Value {
+        json!({"type": "function", "function": {"name": name, "description": name, "parameters": {"type": "object", "properties": {}}}})
+    }
+
+    /// A reply that thought before the turn loaded a tool goes back without
+    /// its thoughts, its text and calls as they came, on every request after;
+    /// one made under the grown set keeps them
+    /// (anthropic-thinking-signature-tool-search-2026-10-28.md).
+    #[test]
+    fn a_thought_goes_back_only_under_the_tools_it_was_made_with() {
+        let core = [tool("tool_search")];
+        let grown = [tool("tool_search"), tool("task")];
+        let reply_under = |tools: &[Value], blocks: Value| {
+            let asked = build_chat_body(&ChatBody { model: "m", messages: &[], tools: Some(tools), max_tokens: None, stream: true });
+            let mut reply = ChatReply { wire_blocks: Some(blocks), ..Default::default() };
+            bind_blocks(&mut reply, &asked);
+            reply.wire_blocks
+        };
+        let searched = json!([
+            {"type": "thinking", "thinking": "find a tool", "signature": "sig-1"},
+            {"type": "redacted_thinking", "data": "opaque"},
+            {"type": "text", "text": "looking"},
+            {"type": "tool_use", "id": "toolu_1", "name": "tool_search", "input": {"query": "task"}},
+        ]);
+        let delegated = json!([
+            {"type": "thinking", "thinking": "hand it over", "signature": "sig-2"},
+            {"type": "tool_use", "id": "toolu_2", "name": "task", "input": {}},
+        ]);
+        let mut messages = vec![
+            json!({"role": "system", "content": "s"}),
+            json!({"role": "user", "content": "ask gemma"}),
+            json!({"role": "assistant", "content": "looking", "tool_calls": [{"id": "toolu_1", "function": {"name": "tool_search", "arguments": {"query": "task"}}}], WIRE_BLOCKS: reply_under(&core, searched)}),
+            json!({"role": "tool", "tool_call_id": "toolu_1", "content": "loaded task"}),
+        ];
+        let send = |tools: &[Value], messages: &[Value]| {
+            build_chat_body(&ChatBody { model: "m", messages, tools: Some(tools), max_tokens: None, stream: true })["messages"].clone()
+        };
+
+        // Under the set it was made with: as it came.
+        assert_eq!(send(&core, &messages)[1]["content"][0]["signature"], "sig-1");
+        // Under the grown set: the text and the call, as they came.
+        let sent = send(&grown, &messages);
+        assert_eq!(
+            sent[1]["content"],
+            json!([
+                {"type": "text", "text": "looking"},
+                {"type": "tool_use", "id": "toolu_1", "name": "tool_search", "input": {"query": "task"}},
+            ])
+        );
+        assert_eq!(sent[2]["content"][0]["tool_use_id"], "toolu_1");
+
+        // The next reply was made under the grown set: its thoughts go back,
+        // the first reply's stay out.
+        messages.push(json!({"role": "assistant", "content": "", "tool_calls": [{"id": "toolu_2", "function": {"name": "task", "arguments": {}}}], WIRE_BLOCKS: reply_under(&grown, delegated.clone())}));
+        messages.push(json!({"role": "tool", "tool_call_id": "toolu_2", "content": "gemma said hi"}));
+        let sent = send(&grown, &messages);
+        assert!(!sent[1]["content"].as_array().unwrap().iter().any(is_thinking_block), "{sent}");
+        assert_eq!(sent[3]["content"], delegated);
+        assert_eq!(sent[4]["content"][0]["tool_use_id"], "toolu_2");
     }
 }

@@ -357,8 +357,9 @@ pub struct ChatReply {
     pub raw_chunk_count: usize,
     /// An `{"error": ...}` object seen in the stream instead of a choice.
     pub error: Option<String>,
-    /// The content blocks of an Anthropic reply that thought, as they came
-    /// (`AssistantReply::wire_blocks`); `None` from every other server.
+    /// The content blocks of an Anthropic reply that thought, as they came,
+    /// then with its request's mark (`anthropic_compat::bind_blocks`;
+    /// `AssistantReply::wire_blocks`); `None` from every other server.
     pub wire_blocks: Option<Value>,
 }
 

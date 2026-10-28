@@ -172,13 +172,16 @@ pub fn resolve(row: Option<ThinkingSupport>, facts: Option<ThinkingSupport>, lev
 }
 
 /// Whether a refusal is about the thinking field: a 4xx whose text names
-/// it. Such a call is sent once more without the field.
+/// it. Such a call is sent once more without the field. A thinking block's
+/// signature refused is about the blocks the call carried back, not the
+/// field: the same call fails without it, and the row would stop thinking
+/// for nothing (anthropic-thinking-signature-tool-search-2026-10-28.md).
 pub fn refusal_names_thinking(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     let client_error = lower.match_indices("http 4").any(|(at, _)| {
         lower[at + "http 4".len()..].chars().take(2).filter(char::is_ascii_digit).count() == 2
     });
-    client_error && ["think", "reasoning", "effort"].iter().any(|word| lower.contains(word))
+    client_error && !lower.contains("signature") && ["think", "reasoning", "effort"].iter().any(|word| lower.contains(word))
 }
 
 #[cfg(test)]
@@ -236,5 +239,11 @@ mod tests {
         assert!(!refusal_names_thinking("anthropic chat failed for m: HTTP 500 Internal Server Error: thinking failed"));
         assert!(!refusal_names_thinking("openai-compatible chat failed for m: HTTP 401 Unauthorized: bad key"));
         assert!(!refusal_names_thinking("connection refused while thinking"));
+        assert!(!refusal_names_thinking(
+            "anthropic chat failed for claude-opus-5-5: HTTP 400 Bad Request: messages.1.content.0: Invalid `signature` in `thinking` block. \
+             The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". \
+             That setting requires the `thinking-binding-controls-2026-08-01` value in the `anthropic-beta` header. \
+             The tools list differs from the one this block was created with."
+        ));
     }
 }

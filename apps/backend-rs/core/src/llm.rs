@@ -501,9 +501,10 @@ pub struct AssistantReply {
     /// What a family needs back, as it came, when the reply is sent again in
     /// the same turn: an Anthropic reply's content blocks when it thought
     /// (the thinking blocks and their signatures; chat-features-2026-10-22.md
-    /// T, decision 8). The agent loop puts it on the assistant message under
-    /// [`WIRE_BLOCKS`]; only the Anthropic side reads it, and it is never
-    /// stored.
+    /// T, decision 8), with the mark of the tools it was made under
+    /// (`anthropic_compat::bind_blocks`). The agent loop puts it on the
+    /// assistant message under [`WIRE_BLOCKS`]; only the Anthropic side reads
+    /// it, and it is never stored.
     pub wire_blocks: Option<Value>,
 }
 
@@ -865,11 +866,12 @@ impl LlmClient {
             Wire::Anthropic { http, endpoint } => {
                 let mut body = ant::build_chat_body(&ant::ChatBody { model, messages, tools, max_tokens: None, stream });
                 ant::apply_thinking(&mut body, thinking, wire);
-                let reply = if stream {
+                let mut reply = if stream {
                     stream_anthropic_reply(http, endpoint, model, &body, sink, &mut stop).await?
                 } else {
                     ant::chat_message(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
+                ant::bind_blocks(&mut reply, &body);
                 Ok(assistant_reply_from(reply, facts.context_length))
             }
         }
@@ -2016,6 +2018,39 @@ mod tests {
         assert_eq!(sent, [false], "the row is not sent the field again");
     }
 
+    /// A thinking block's signature refused is the call's error, sent once:
+    /// the row keeps its depth and its thinking
+    /// (anthropic-thinking-signature-tool-search-2026-10-28.md).
+    #[tokio::test]
+    async fn a_refused_signature_leaves_the_rows_thinking_alone() {
+        use axum::routing::post;
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    kept.lock().unwrap().push(body);
+                    (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. The tools list differs from the one this block was created with."}}"#,
+                    )
+                }
+            }),
+        );
+        let url = serve(app).await;
+        let catalog = ModelCatalog::new(NoPull);
+        let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking_level": "low", "id": "bound"})), &http());
+        let error = claude.chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap_err();
+        assert!(error.contains("signature"), "{error}");
+        let sent = bodies.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "not sent again");
+        assert_eq!(sent[0]["output_config"], json!({"effort": "low"}), "the depth was sent");
+        assert!(catalog.refused_levels("bound").is_empty());
+        assert!(!catalog.refuses_thinking("bound"));
+    }
+
     /// An Anthropic reply that thought carries its blocks; an Ollama is not
     /// sent them.
     #[tokio::test]
@@ -2027,12 +2062,32 @@ mod tests {
                 {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
             ],
         });
-        let (url, _) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let (url, sent) = hosted_keeping_bodies("/v1/messages", None, message).await;
         let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c"})), &http());
         let catalog = ModelCatalog::new(NoPull);
-        let reply = claude.chat(&catalog, vec![json!({"role": "user", "content": "x"})], None, false, &mut (), std::future::pending()).await.unwrap();
+        let tool = |name: &str| json!({"type": "function", "function": {"name": name, "parameters": {"type": "object"}}});
+        let core = vec![tool("read_file")];
+        let reply = claude
+            .chat(&catalog, vec![json!({"role": "user", "content": "x"})], Some(core.clone()), false, &mut (), std::future::pending())
+            .await
+            .unwrap();
         let blocks = reply.wire_blocks.clone().unwrap();
-        assert_eq!(blocks[0]["signature"], "sig");
+        assert_eq!(blocks["content"][0]["signature"], "sig");
+
+        // Sent back under the tools it was made with, the thought goes; under
+        // a set the turn has grown since, it stays out
+        // (anthropic-thinking-signature-tool-search-2026-10-28.md).
+        let turn = vec![
+            json!({"role": "user", "content": "x"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: blocks}),
+            json!({"role": "tool", "tool_call_id": "toolu_1", "content": "a"}),
+        ];
+        let first_block = |sent: &std::sync::Arc<std::sync::Mutex<Vec<Value>>>| sent.lock().unwrap().pop().unwrap()["messages"][1]["content"][0]["type"].clone();
+        claude.chat(&catalog, turn.clone(), Some(core.clone()), false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(first_block(&sent), "thinking");
+        let grown = vec![tool("read_file"), tool("task")];
+        claude.chat(&catalog, turn, Some(grown), false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(first_block(&sent), "tool_use");
 
         let (url, bodies) = ollama_keeping_bodies(json!({}), json!({"message": {"content": "ok"}, "done": true})).await;
         let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
