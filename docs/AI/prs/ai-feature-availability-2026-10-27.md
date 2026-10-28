@@ -1,6 +1,6 @@
 # AI のエンジンが「無い」「届かない」ときの扱い (2026-10-27)
 
-調査 [ai-feature-availability-2026-10-27.md](../research/open/ai-feature-availability-2026-10-27.md)、方針 [ai-feature-availability-2026-10-27.md](../plan/open/ai-feature-availability-2026-10-27.md) の C1・C2・Q1〜Q5。
+調査 [ai-feature-availability-2026-10-27.md](../research/done/ai-feature-availability-2026-10-27.md)、方針 [ai-feature-availability-2026-10-27.md](../plan/done/ai-feature-availability-2026-10-27.md) の C1・C2・Q1〜Q5。
 
 ## 決めたこと (ユーザーの案のとおり)
 
