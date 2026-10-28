@@ -69,11 +69,16 @@
   - `vitest` は、`PersonDetailView.tsx` の規約違反の 1 件 (3c0b7aba で入ったもの) を除いて通る。
   - e2e: `voice-unavailable` (足した) と `voice-call` が通る。「できること」を撮って、11 節が出ることを見た。
 
+## dev の実機で確かめたこと (2026-10-28)
+
+dev には生成の行が無いので、同じ `Liveness::serves` で決まる分離 (`rag-separator`) で見た。画面は headless Chrome で `/chat` を開いて読んだ。GET だけを通し、ほかの `/api` と WebSocket は止めた。
+
+- `rag-separator` を止めた → 5 秒以内に、`/ai/status` の `tools` から `separate_audio` が消えた。`/jobs/capabilities` は `separation: null`・`dubbing: false` になった (`subtitle_translation` は true のまま)。「できること」から「音の分離」の節が消えた。戻すと 3 つとも戻った。
+- `rag-whisper` を止めた → 5 秒で `voice_input: false`。入力欄のマイクが消え、空の入力欄のボタンは無効の「送信」になった。戻すと (whisper の起動に約 10 秒) マイクと「音声会話を始める」が戻った。
+
 ## 次のセットアップで確かめること
 
 - `rag_index_state` に列を足したので、dev の DB は開くときに `SchemaMismatch` で止まる。行を写して作り直す。
-- dev の実機
-  - 生成の行を止める → 15 秒以内に「できること」と AI のツールから消える。戻すと出る。
-  - whisper を止める → マイクが消え、空の入力欄のボタンが無効の送信ボタンになる。
+- dev の実機 (2026-10-28 時点で未。共有の dev の設定とファイルを変えるので、auto mode に止められた)
   - OCR の行を消して画像を入れる → 段が作られず `unserved=ocr` が記録される → 行を戻す → 拾い直される。
   - 埋め込みのサーバーを止めて保存する → ファイルがキューで待ち、戻すとインデックスされる。
