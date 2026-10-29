@@ -4,6 +4,10 @@
 members = [".", "core"]
 
 [workspace.package]
+# The system's version, which the sidebar shows with the commit build.rs reads
+# (build-version-2026-10-29.md). Raised by hand; run `cargo update -w` with it,
+# or the setup's `cargo build --locked` stops on the old one in Cargo.lock.
+version = "0.1.0"
 # The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
 # 1.93). Cargo stops on an older toolchain with this package's name in the
 # message, the setup's install_rust checks it, and clippy flags std APIs
@@ -12,7 +16,7 @@ rust-version = "1.93"
 
 [package]
 name = "fs"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 rust-version.workspace = true
 

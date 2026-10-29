@@ -3,7 +3,7 @@
 # the converter broker's run (architecture-review-workspace-2026-10-19.md).
 [package]
 name = "rag-core"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 rust-version.workspace = true
 

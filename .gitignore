@@ -13,6 +13,9 @@ target/
 rag-deploy.env
 rag-dev.env
 rag-dev.env.bak
+# Which commit a packed tree is; written into the archive only
+# (setup/host/50-payload.sh, build-version-2026-10-29.md).
+/build-info.txt
 rag-deploy.toml
 rag-dev.toml
 *.secrets.env
