@@ -26,6 +26,8 @@ YuE2 は 1 つの重み (YuE2-3B) で「作る」「カバー」「手直し」�
 - **楽譜**は ABC 記譜法の文字列。歌の旋律 (`Vocal`) と楽器の旋律 (`Ins`) の 2 声と、和音の記号だけを持つ。YuE2 は楽譜を書き出せ、渡された楽譜どおりに曲を作れる。
 - **カバー**で YuE2 は音を受け取らない。SheetSage2 が音を楽譜に起こし、YuE2 はその旋律で新しいスタイル・歌詞の曲を作り直す。元の歌い手の声は残らない。歌詞は別に用意する。
 - **自然言語での手直し**は YuE2 の機能ではない。外の LLM のエージェント (公式のおすすめは GPT-6 Astra) が、頼まれた変更を楽譜・スタイル・歌詞の書き換えに直す。YuE2 はそれを受けて曲を**最初から全部**作り直す。区間だけの差し替えは無い。
+- **YuE2-3B が YuE2 そのもの。** 公開された生成の重みはこれ 1 つで、論文・デモ・評価もこの重み (約 3.58B) で作られている。どの機能も 3B で動く (8 節)。
+- **今の `music-gen` が使えるのは「作る」の一部だけ。** 楽譜・カバー・手直しは、どれも約束に通り道が無い。長さの扱いも YuE2 と合わない (7 節)。
 
 ## 1. 全体の形
 
@@ -212,9 +214,37 @@ Z4|
   - 試したのは RTX 5090 (32GB)。常駐で約 18GB を使う。24GB の板では同時の数を下げるよう書いてある。1 本の要求で 1.68 倍、4 本同時で 3.31 倍速い (自己申告)。
 - **すぐ試せる所**: NOIZ の無料のデモ (`yue.noizai.net`)、ローカルの画面 Maestro。
 
-## 7. このリポジトリの `music-gen` の約束との違い
+## 7. このリポジトリの `music-gen` で使える機能
 
-約束は `docs/ai-service-protocols.md` の `music-gen`、チャットの道具は `backend-rs/src/ai_chat/schema.rs:396-415` (`generate_music`)、送る形は `backend-rs/core/src/ai_service_client/heavy.rs:130-134,439-446` (HEAD 8a4adb3d)。
+パスは `apps/backend-rs/` からの相対。行番号は 2026-10-29 (717203d1) の時点のもの。
+
+### 今の `music-gen` がすること
+
+- チャットの道具 `generate_music` (`src/ai_chat/schema.rs:396-415`) が AI に見せる欄は `tags`・`lyrics` (省くと歌の無い曲)・`duration` (秒)・`seed`・`title`・`parent_path`・`output` だけ。
+- エンジンに送るのは `tags`・`lyrics`・`duration`・`seed` (`core/src/ai_service_client/heavy.rs:130-134`)。`lyrics` は空白だけなら `null` にして送る (`src/services/user_jobs/generation.rs:297-302`)。
+- 取るのは `music` という名前の**音の出力 1 つだけ** (`generation.rs:292-296`)。エンジンが楽譜を出しても、取りにいかない (`src/services/user_jobs/remote_ai.rs:251-262` は期待した出力だけを取る)。
+- できた音が行の上限の秒数 (`max_duration`、既定 120、最大 600、`core/src/config.rs:153-155,199-201`) より長いと、ジョブは失敗になる (`src/services/user_jobs/output_check.rs:96-97`)。
+- エンジンの側 (約束で話す層) はこのリポジトリに無い。本物のエンジンではまだ試していない (prs の chat-generate-image-music-2026-10-23.md)。
+
+### YuE2 の機能ごとの対応
+
+| YuE2 の機能 | 今の `music-gen` で | 理由 |
+| --- | --- | --- |
+| 歌詞+スタイル → 曲 | **一部だけ使える** | `tags` → `style`、`lyrics` → `lyrics` は渡せる。`cot` は選べない |
+| 曲の長さ | **合わない** | YuE2 に長さの欄が無い。`duration` は伝わらず、行の上限 (既定 120 秒) を超えた曲は失敗になる |
+| 歌の無い曲 (`lyrics` 無し) | 層しだい | YuE2 は歌詞を受ける前提。歌の無い曲はスキルの手順 (楽譜の声を移す) を層が再現する必要がある |
+| 楽譜を書き出す | **使えない** | 出力は音 1 つ。楽譜は取らない |
+| 楽譜を渡して作る | **使えない** | 要求に `abc` も `cot` も無い |
+| カバー | **使えない** | 元の曲の音を送る道が無い。SheetSage2 も無い |
+| 自然言語での手直し | **使えない** | AI が前の楽譜を読めず、書き換えた楽譜を渡せない。`tags` や `lyrics` を変えて作り直すと、旋律ごと別の曲になる |
+| `cfg_scale`・何本か作って選ぶ | 使えない | 欄が無い。出力も 1 つ |
+| 種 | ほぼ使える | 約束は 0〜2^32-1、YuE2 は 0〜2^63-1 |
+
+- YuE2 の手直しは、外の LLM が楽譜を書き換える作りになっている。チャットの AI はこの「外の LLM」に当たる。ただし今の道具では、楽譜を読むことも渡すこともできない。
+
+### 約束の欄の違い
+
+約束は `docs/ai-service-protocols.md` の `music-gen`。
 
 | | 約束 (今) | YuE2 |
 | --- | --- | --- |
@@ -232,6 +262,28 @@ Z4|
 - 10-23 の調査の「日本語の歌に対応」は、デモの 9 曲で裏が取れる。モデルのカードの札には無い。
 - BF16 が要るので、Pascal の機械 (compute capability 6.x) では既定のままでは動かない。FP8 の選択肢は 8.9 以上。方針どおり別の機械で動かす前提と食い違いは無い。
 
+## 8. YuE2-3B との関係
+
+- Hugging Face の `m-a-p` (作者の組織) にある YuE2 は `YuE2-3B`・`YuE2-Vae`・`YuE2-Vae-legacy` の 3 つ (10-29 に API で確かめた)。**生成の重みは YuE2-3B だけ。** 大きい版・小さい版は出ていない。
+- 技術報告は「本体のモデルは約 3.58B」と書き、リンク先は `m-a-p/YuE2-3B`。
+  - 構造: 28 層・幅 2,048・文脈 24,576・音響は 25 Hz の 64 次元・学習は bfloat16。
+  - 学習の音源は 346,000 時間。
+- 作る・カバー・楽譜の手直し・エージェントの手直しは、どれも「同じ重み (the same checkpoint)」で評価している (技術報告・README)。カバー用・手直し用の別の重みは無い。
+  - カバーの評価は「一般の生成の重み」を使い、カバー用の学習はしていない (`docs/benchmarks.md`)。
+  - The Last Train の手直しも「同じ YuE2 のモデル」が毎回の版を作った (技術報告 5.4 節)。
+- だから、1〜6 節の機能はどれも YuE2-3B でできる。違いが出るのは動かす道具の側だけ。
+
+  | 動かす道具 | 重み | 作る | 楽譜の出し入れ | カバー | 手直し |
+  | --- | --- | --- | --- | --- | --- |
+  | 公式 (`yue2-infer` + スキル) | YuE2-3B (BF16) | ○ | ○ | ○ (SheetSage2 は別の環境) | ○ (外の LLM+スキル) |
+  | YuE2-Turbo | 同上 | ○ | ○ (`abc`・`/score`) | ○ (`/v1/covers`) | 道具は無い |
+  | ComfyUI | int8 に変えた 3B | ○ | ABC を出すノードと受ける口がある | ○ (雛形あり) | 道具は無い |
+  | yue2.cpp (GGML) | Q8_0 などに変えた 3B | ○ | ○ (`yue-plan` が `score.abc`) | ○ (書き起こしも同梱) | 道具は無い |
+  | audio.cpp | BF16・Q8_0・Q4_0 の 3B | ○ | 楽譜を受ける (`abc_file`) | ○ (`cot=melody`) | 書いていない |
+
+- 有志の量子化 (GGUF・MLX・FP8・NVFP4 など) や LoRA・マージが多数ある。重みは同じ 3B を縮めたもので、別のモデルではない。質の変化は作者の評価に無い。
+- yue2.cpp は BF16 を要らず、CPU・CUDA・Vulkan で動くと書いている (Q8_0 で 65 秒の曲のピークが 5.8GB)。古い GPU で動くかは書いていない。yue2.cpp は Q4 を出していない (「Q5 より下で壊れる」)。
+
 ## 確かめていないこと
 
 - 日本語の歌の質 (聴いていない)。
@@ -240,6 +292,8 @@ Z4|
 - デモの手直しに使った LLM (データに名前が無い)。
 - 24GB の板での Turbo の実際の VRAM と速さ。
 - 既存の曲のカバーの権利の扱い (公式の文書に無い)。
+- 量子化した 3B (ComfyUI の int8・GGUF) で、楽譜どおりに鳴る割合や音の質がどれだけ落ちるか。
+- yue2.cpp が Pascal の機械で動くか。
 
 ## 出典
 
@@ -249,4 +303,6 @@ Z4|
 - https://map-yue2.github.io/ (`data/cases.js`・`data/agentic-editing.js`)
 - https://docs.comfy.org/tutorials/audio/yue2/yue2
 - https://github.com/NoizAI/YuE2-Turbo
+- 技術報告 `docs/technical_report.pdf` (3.58B・Table 13・5.4 節)
+- https://huggingface.co/api/models?author=m-a-p&search=YuE2 ・ https://huggingface.co/Serveurperso/YuE2-GGUF (yue2.cpp) ・ https://huggingface.co/audio-cpp/Yue2-3B-GGUF
 - https://gigazine.net/news/20260911-yue2-music-generation-ai/
