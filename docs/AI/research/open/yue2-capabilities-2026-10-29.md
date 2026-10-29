@@ -225,6 +225,11 @@ Z4|
 - 取るのは `music` という名前の**音の出力 1 つだけ** (`generation.rs:292-296`)。エンジンが楽譜を出しても、取りにいかない (`src/services/user_jobs/remote_ai.rs:251-262` は期待した出力だけを取る)。
 - できた音が行の上限の秒数 (`max_duration`、既定 120、最大 600、`core/src/config.rs:153-155,199-201`) より長いと、ジョブは失敗になる (`src/services/user_jobs/output_check.rs:96-97`)。
 - エンジンの側 (約束で話す層) はこのリポジトリに無い。本物のエンジンではまだ試していない (prs の chat-generate-image-music-2026-10-23.md)。
+- 層は別の PC で動いている。dev の `music-gen` の行は `http://100.121.100.50:18500` (グループ `H100`、`max_duration` 600)。10-29 に GET で確かめたこと:
+  - `/api/ai/status` は `{"status":"ok","loaded":false,"busy":false,"ready":true,"queued":0}`。
+  - `/api/ai/about` は `engine: "yue2"`・`version: "0.1.5"`・`model: "m-a-p/YuE2-3B"`・`license: "CC-BY-NC-4.0"`。
+  - 約束に無いパス (`/health/ready` など) は `404`。
+  - 層のソースはこの PC に無い。`duration` と `lyrics: null` をどう扱うかは分からない。
 
 ### YuE2 の機能ごとの対応
 
