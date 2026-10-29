@@ -180,7 +180,7 @@
 
   | 欄 | 意味 |
   | --- | --- |
-  | `source` | フォルダの音か動画、またはチャットの添付 |
+  | `source` | フォルダの音か動画 (チャットの添付は保存してから使う。B9 の実装で決めた) |
   | `start`・`end` | 使う範囲 |
   | `tags`・`lyrics` | 新しいスタイルと歌詞 (歌詞は必須) |
   | `seed`・`title`・`parent_path`・`output` | 共通 |
@@ -238,6 +238,6 @@
 | B6 | 道具を分ける: `generate_music`・`generate_music_turbo`・`cover_music` の欄と説明・`Switch` を 2 つに | ✅ `generate_music` (単体)・`generate_music_turbo` を別の道具にし、`Switch::MusicGeneration`・`MusicTurbo` でそれぞれのエンジンの死活に従って出す。欄はエンジンの能力で出し分け (`plan`・`score`・`score_path`・`based_on`、単体だけ `only_score`、秒で作るエンジンだけ `duration`)。`based_on` は元の楽譜の記録から tags・lyrics・seed・楽譜を引き継ぎ、違い (旋律・和音・テンポなど) をカードと結果に出す。手直しの決まりは道具の案内 (`EDIT_GUIDE`)。チャットの見出しの案内はどちらかが出ていれば出す。cargo test --workspace --lib・clippy・tsc・vitest (AIChat) が通る。`cover_music` は B9 |
 | B7 | 楽譜から作る・手直し・楽譜のファイルからのカバー (両方) | ☐ |
 | B8 | 歌の無い曲 (両方) | ✅ 歌詞を省くと、YuE2 では区切りの見出しだけの歌詞で楽譜を作り (単体は楽譜だけ・Turbo は 1 曲作ってその楽譜)、`instrumentalize` で `Vocal` を `Ins` へ移し、移した楽譜の区切りを歌詞にして作る。スタイルは公式どおり `Instrumental, ... no vocals, no singing, no choir, no spoken words.`。楽譜を渡したときは移して 1 回。記録の歌詞は無し。試験 (単体で 2 回・Turbo で 2 回・楽譜からは 1 回)・cargo test --workspace --lib・clippy が通る |
-| B9 | 音からのカバー (`cover_music`) | ☐ |
+| B9 | 音からのカバー (`cover_music`) | ✅ `cover_music` (Turbo の道具)。元はユーザーのフォルダの音か動画 (カードで `source_uuid` に固定)・範囲 `start`/`end` (約 6 分まで)・歌詞は必須で、足りなければ `media_transcript` を案内。ジョブは ffmpeg (メディアの順番待ち) で 24 kHz モノラルの FLAC を作って `POST /v1/covers` に送り、旋律の楽譜を曲の隣に残す (記録に元の path)。カードに権利と送り先の注意。チャットの添付を元にするのは行わない (保存してから使う)。試験 (FLAC が送られる・歌詞が届く・楽譜の記録)・cargo test --workspace --lib・clippy・tsc・vitest (AIChat) が通る |
 | B10 | 2 本作って選ぶ (`candidates`) | ☐ |
 | B11 | 本物で 11 の 4 つを確かめる | ☐ |
