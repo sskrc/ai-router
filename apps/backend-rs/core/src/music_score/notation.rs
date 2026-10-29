@@ -53,6 +53,14 @@ impl Key {
         None
     }
 
+    /// The key with this many sharps (positive) or flats (negative), as a
+    /// key signature in a MusicXML or MIDI file gives it.
+    pub fn from_fifths(fifths: i8, minor: bool) -> Option<Key> {
+        let index = usize::try_from(i16::from(fifths) + 7).ok()?;
+        let keys = if minor { &MINOR_KEYS } else { &MAJOR_KEYS };
+        keys.get(index).map(|&name| Key { name, fifths, minor })
+    }
+
     /// The signature's alteration of a letter (index into [`LETTERS`]).
     pub fn signature(self, letter: usize) -> i64 {
         let count = self.fifths.unsigned_abs() as usize;
@@ -297,6 +305,11 @@ mod tests {
         for name in ["Dmix", "C ", "c", "Amin", "Gbm"] {
             assert!(Key::parse(name).is_none(), "{name}");
         }
+        assert_eq!(Key::from_fifths(2, false), Some(d));
+        assert_eq!(Key::from_fifths(-3, true), Some(c_minor));
+        assert_eq!(Key::from_fifths(7, true).map(|k| k.name), Some("A#m"));
+        assert_eq!(Key::from_fifths(-8, false), None);
+        assert_eq!(Key::from_fifths(i8::MIN, false), None);
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! difference an edit made, the chord-free score of a cover, the
 //! instrumental's voice transfer and the MusicXML the viewer draws and plays
 //! all read a score here, once and the same way: a score that passes is
-//! drawn and compared as the model will read it.
+//! drawn and compared as the model will read it. A user's own MusicXML or
+//! MIDI file becomes a score here too ([`import_musicxml()`],
+//! [`import_midi()`]), written by the instrumental's writer and read back.
 //!
 //! The dialect is not ABC at large. A fixed eight-line header (`X:1`, a
 //! blank `T:`, `M:`, `L:1/<power of two>`, `Q:1/4=<BPM>`, the `Vocal` and
@@ -45,6 +47,7 @@
 mod compare;
 #[cfg(test)]
 mod fixtures;
+mod import;
 mod musicxml;
 mod notation;
 mod parse;
@@ -53,6 +56,7 @@ mod rewrite;
 use serde::Serialize;
 
 pub use compare::{compare, ChordChanges, Comparison, VoiceChanges};
+pub use import::{import_midi, import_musicxml, Imported, TrackInfo, MAX_IMPORT_BYTES, MAX_IMPORT_SECONDS};
 pub use parse::Score;
 pub use rewrite::{instrumentalize, strip_chords, AffectedNote, Transfer};
 
@@ -103,6 +107,9 @@ pub enum ProblemCode {
     Meter,
     /// The score is valid but the operation cannot be applied to it.
     Transform,
+    /// A MusicXML or MIDI file cannot be made a score ([`import_musicxml()`],
+    /// [`import_midi()`]).
+    Import,
 }
 
 /// Why a score is refused, and where.

@@ -17,7 +17,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 /// The section names an instrumental's score may carry (`compile_score.py`).
-const SECTIONS: [&str; 8] = ["intro", "verse", "pre-chorus", "chorus", "bridge", "interlude", "outro", "instrumental"];
+pub(super) const SECTIONS: [&str; 8] = ["intro", "verse", "pre-chorus", "chorus", "bridge", "interlude", "outro", "instrumental"];
 
 /// What moving the vocal melody to `Ins` did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -211,7 +211,7 @@ pub fn instrumentalize(text: &str) -> Result<(String, Transfer), Vec<Problem>> {
         }
     }
 
-    let converted = compile(source.bpm, &bars, &merged, &chords).map_err(transform_problem)?;
+    let converted = compile(source.bpm, &bars, &[], &merged, &chords).map_err(transform_problem)?;
     let target = parse_tune(&converted, 0).map_err(|problems| unreadable("the instrumental score", &problems))?;
     if target.ins.events() != merged || !target.vocal.notes.is_empty() {
         return Err(transform_problem("the voice transfer changed the intended notes"));
@@ -252,14 +252,17 @@ fn outside(start: Ticks, end: Ticks, occupied: &[(Ticks, Ticks)]) -> Vec<(Ticks,
 }
 
 /// One bar of the score to write.
-struct EventBar<'a> {
-    start: Ticks,
-    end: Ticks,
-    meter: Meter,
-    key: Key,
+pub(super) struct EventBar<'a> {
+    pub start: Ticks,
+    pub end: Ticks,
+    pub meter: Meter,
+    pub key: Key,
     /// The section the bar is in.
-    section: Option<&'a str>,
+    pub section: Option<&'a str>,
 }
+
+/// A sounding note to write: onset, MIDI pitch and length.
+pub(super) type Event = (Ticks, u8, Ticks);
 
 /// The coarsest whole-note fraction that writes `time`: 1/1024 of a whole
 /// is one tick.
@@ -271,27 +274,31 @@ fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }
 
-/// Writes notes on `Ins` and chords on `Vocal` in the native dialect
-/// (`compile_score.py`'s `compile_events`): one group per run of up to four
-/// bars with the same meter, key and section, `L:` the coarsest power of two
-/// from 1/32 that writes every time, and each bar's notes spelled for its key.
-fn compile(
+/// Writes a score in the native dialect from events (`compile_score.py`'s
+/// `compile_events`): the two melodies, each monophonic, and the chords on
+/// `Vocal`; one group per run of up to four bars with the same meter, key
+/// and section, `L:` the coarsest power of two from 1/32 that writes every
+/// time, and each bar's notes spelled for its key. The instrumental writes
+/// notes in `Ins` only, an imported melody in `Vocal` only, where a chord
+/// change inside a note splits it with a tie.
+pub(super) fn compile(
     bpm: u32,
     bars: &[EventBar],
-    notes: &[(Ticks, u8, Ticks)],
+    vocal: &[Event],
+    ins: &[Event],
     chords: &[(Ticks, &str)],
 ) -> Result<String, String> {
-    if notes.is_empty() {
-        return Err("the instrumental score has no sounding notes".into());
+    if vocal.is_empty() && ins.is_empty() {
+        return Err("the score has no sounding notes".into());
     }
-    if notes.windows(2).any(|pair| pair[0].0 + pair[0].2 > pair[1].0) {
+    if [vocal, ins].iter().any(|notes| notes.windows(2).any(|pair| pair[0].0 + pair[0].2 > pair[1].0)) {
         return Err("overlapping melody notes; choose one lead line first".into());
     }
     let mut unit: u64 = 32;
     for bar in bars {
         unit = lcm(unit, 4 * u64::from(bar.meter.unit));
     }
-    for &(onset, _, duration) in notes {
+    for &(onset, _, duration) in vocal.iter().chain(ins) {
         unit = lcm(lcm(unit, whole_denominator(onset)), whole_denominator(duration));
     }
     for &(at, _) in chords {
@@ -301,65 +308,8 @@ fn compile(
         return Err("the rhythm is outside the power-of-two grid".into());
     }
     let unit_ticks = TICKS_PER_WHOLE / unit as Ticks;
-
-    let mut ins = Vec::with_capacity(bars.len());
-    let mut vocal = Vec::with_capacity(bars.len());
-    let mut first = 0;
-    let mut next_chord = 0;
-    let mut current: Option<&str> = None;
-    for bar in bars {
-        while first < notes.len() && notes[first].0 + notes[first].2 <= bar.start {
-            first += 1;
-        }
-        let mut written = String::new();
-        let mut cursor = bar.start;
-        let mut active = [None; 7];
-        let mut any = false;
-        for &(onset, pitch, duration) in notes[first..].iter().take_while(|note| note.0 < bar.end) {
-            any = true;
-            let (a, b) = (onset.max(bar.start), (onset + duration).min(bar.end));
-            if a > cursor {
-                rests(a - cursor, unit_ticks, &mut written)?;
-            }
-            let parts = lengths(b - a, unit_ticks)?;
-            for (index, units) in parts.iter().enumerate() {
-                written.push_str(&spelling(pitch, bar.key, &mut active));
-                if *units != 1 {
-                    written.push_str(&units.to_string());
-                }
-                if index + 1 < parts.len() || b < onset + duration {
-                    written.push('-');
-                }
-            }
-            cursor = b;
-        }
-        if cursor < bar.end {
-            rests(bar.end - cursor, unit_ticks, &mut written)?;
-        }
-        ins.push(if any { written } else { "Z".to_string() });
-
-        while next_chord < chords.len() && chords[next_chord].0 <= bar.start {
-            current = Some(chords[next_chord].1);
-            next_chord += 1;
-        }
-        let mut changes = vec![(bar.start, current)];
-        while next_chord < chords.len() && chords[next_chord].0 < bar.end {
-            current = Some(chords[next_chord].1);
-            changes.push((chords[next_chord].0, current));
-            next_chord += 1;
-        }
-        let mut written = String::new();
-        for (index, &(at, symbol)) in changes.iter().enumerate() {
-            let stop = changes.get(index + 1).map_or(bar.end, |next| next.0);
-            if let Some(symbol) = symbol {
-                written.push('"');
-                written.push_str(symbol);
-                written.push('"');
-            }
-            rests(stop - at, unit_ticks, &mut written)?;
-        }
-        vocal.push(if changes.iter().any(|(_, symbol)| symbol.is_some()) { written } else { "Z".to_string() });
-    }
+    let vocal = write_voice(bars, vocal, chords, unit_ticks)?;
+    let ins = write_voice(bars, ins, &[], unit_ticks)?;
 
     let Some(opening) = bars.first() else {
         return Err("the score has no bars".into());
@@ -401,6 +351,88 @@ fn compile(
         index = end;
     }
     Ok(lines.join("\n") + "\n")
+}
+
+/// One voice's bars: its notes, the rests between them and the chord
+/// symbols, the chord in force restated at each bar's start. A bar with
+/// neither notes nor chords is `Z`.
+fn write_voice(
+    bars: &[EventBar],
+    notes: &[Event],
+    chords: &[(Ticks, &str)],
+    unit_ticks: Ticks,
+) -> Result<Vec<String>, String> {
+    let mut rendered = Vec::with_capacity(bars.len());
+    let mut first = 0;
+    let mut next_chord = 0;
+    let mut current: Option<&str> = None;
+    for bar in bars {
+        while first < notes.len() && notes[first].0 + notes[first].2 <= bar.start {
+            first += 1;
+        }
+        while next_chord < chords.len() && chords[next_chord].0 <= bar.start {
+            current = Some(chords[next_chord].1);
+            next_chord += 1;
+        }
+        let mut changes: Vec<(Ticks, &str)> = current.map(|symbol| (bar.start, symbol)).into_iter().collect();
+        while next_chord < chords.len() && chords[next_chord].0 < bar.end {
+            current = Some(chords[next_chord].1);
+            changes.push(chords[next_chord]);
+            next_chord += 1;
+        }
+        // The bar in pieces: from, to, the pitch sounding (none for a rest)
+        // and whether its note goes on past the bar.
+        let mut pieces: Vec<(Ticks, Ticks, Option<u8>, bool)> = Vec::new();
+        let mut cursor = bar.start;
+        for &(onset, pitch, duration) in notes[first..].iter().take_while(|note| note.0 < bar.end) {
+            let (a, b) = (onset.max(bar.start), (onset + duration).min(bar.end));
+            if a > cursor {
+                pieces.push((cursor, a, None, false));
+            }
+            pieces.push((a, b, Some(pitch), b < onset + duration));
+            cursor = b;
+        }
+        if pieces.is_empty() && changes.is_empty() {
+            rendered.push("Z".to_string());
+            continue;
+        }
+        if cursor < bar.end {
+            pieces.push((cursor, bar.end, None, false));
+        }
+        let mut written = String::new();
+        let mut active = [None; 7];
+        let mut change = changes.iter().peekable();
+        for (from, to, pitch, goes_on) in pieces {
+            let mut at = from;
+            while at < to {
+                while let Some(&(_, symbol)) = change.next_if(|&&(time, _)| time <= at) {
+                    written.push('"');
+                    written.push_str(symbol);
+                    written.push('"');
+                }
+                // A chord change inside the piece cuts it there, tied.
+                let stop = change.peek().map_or(to, |&&(time, _)| time.min(to));
+                match pitch {
+                    Some(pitch) => {
+                        let parts = lengths(stop - at, unit_ticks)?;
+                        for (index, units) in parts.iter().enumerate() {
+                            written.push_str(&spelling(pitch, bar.key, &mut active));
+                            if *units != 1 {
+                                written.push_str(&units.to_string());
+                            }
+                            if index + 1 < parts.len() || stop < to || goes_on {
+                                written.push('-');
+                            }
+                        }
+                    }
+                    None => rests(stop - at, unit_ticks, &mut written)?,
+                }
+                at = stop;
+            }
+        }
+        rendered.push(written);
+    }
+    Ok(rendered)
 }
 
 /// A length as the multipliers that write it, longest first.
@@ -590,6 +622,21 @@ mod tests {
         assert!(converted.contains("\nV: Vocal\nZ3|\nV: Ins\n^F8F8f8=F8|^A32-|^A32|\n"), "{converted}");
         let (converted, _) = instrumentalize(&one_group("Z|", "D16-D16|")).expect("instrumental");
         assert!(converted.contains("\nV: Vocal\nZ|\nV: Ins\nD32|\n"), "{converted}");
+    }
+
+    #[test]
+    fn a_chord_change_inside_a_vocal_note_ties_it() {
+        let (key, meter) = (Key::parse("C").expect("C"), Meter { beats: 4, unit: 4 });
+        let bars = [
+            EventBar { start: 0, end: 1024, meter, key, section: Some("verse") },
+            EventBar { start: 1024, end: 2048, meter, key, section: Some("verse") },
+        ];
+        let chords = [(0, "C"), (512, "Am7"), (1024, "F")];
+        let written = compile(88, &bars, &[(0, 64, 1536)], &[], &chords).expect("compile");
+        assert!(written.contains("\nV: Vocal\n\"C\"E16-\"Am7\"E16-|\"F\"E16z16|\nV: Ins\nZ2|\n"), "{written}");
+        let read = parse(&written).expect("score");
+        assert_eq!(read.vocal.events(), vec![(0, 64, 1536)]);
+        assert_eq!(read.vocal.harmony(), vec![(0, "C"), (512, "Am7"), (1024, "F")]);
     }
 
     #[test]
