@@ -239,5 +239,5 @@
 | B7 | 楽譜から作る・手直し・楽譜のファイルからのカバー (両方) | ☐ |
 | B8 | 歌の無い曲 (両方) | ✅ 歌詞を省くと、YuE2 では区切りの見出しだけの歌詞で楽譜を作り (単体は楽譜だけ・Turbo は 1 曲作ってその楽譜)、`instrumentalize` で `Vocal` を `Ins` へ移し、移した楽譜の区切りを歌詞にして作る。スタイルは公式どおり `Instrumental, ... no vocals, no singing, no choir, no spoken words.`。楽譜を渡したときは移して 1 回。記録の歌詞は無し。試験 (単体で 2 回・Turbo で 2 回・楽譜からは 1 回)・cargo test --workspace --lib・clippy が通る |
 | B9 | 音からのカバー (`cover_music`) | ✅ `cover_music` (Turbo の道具)。元はユーザーのフォルダの音か動画 (カードで `source_uuid` に固定)・範囲 `start`/`end` (約 6 分まで)・歌詞は必須で、足りなければ `media_transcript` を案内。ジョブは ffmpeg (メディアの順番待ち) で 24 kHz モノラルの FLAC を作って `POST /v1/covers` に送り、旋律の楽譜を曲の隣に残す (記録に元の path)。カードに権利と送り先の注意。チャットの添付を元にするのは行わない (保存してから使う)。試験 (FLAC が送られる・歌詞が届く・楽譜の記録)・cargo test --workspace --lib・clippy・tsc・vitest (AIChat) が通る |
-| B10 | 2 本作って選ぶ (`candidates`) | ☐ |
+| B10 | 2 本作って選ぶ (`candidates`) | ✅ `generate_music_turbo` の `candidates: 2` を Turbo の `n: 2` で送り、`<名>-1`・`<名>-2` の曲と楽譜を残す (記録の seed は 2 本目が次の値)。片方が失敗したら、ジョブの枠組みの `forgo_output` でその出力を外して `candidate_failed` を知らせる。2 本は Turbo の歌詞か楽譜からだけ (カバー・楽譜から作る歌の無い曲・楽譜だけは不可)。結果に両方の楽譜。試験 (2 本・片方の失敗)・cargo test --workspace --lib・clippy が通る |
 | B11 | 本物で 11 の 4 つを確かめる | ☐ |

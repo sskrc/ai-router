@@ -132,6 +132,8 @@ pub struct MusicAskWire {
 /// One song of a finished job, to fetch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MusicSong {
+    /// Which of the songs asked for it is (0, or 1 of a pair).
+    pub index: usize,
     /// Its seed, when the engine says it (a candidate of a pair).
     pub seed: Option<u64>,
     pub audio: Option<SongPart>,
@@ -273,7 +275,7 @@ impl MusicEngine {
                         .map(|index| SongPart::Output { job: done.id.clone(), index, output: done.outputs[index].clone() })
                 };
                 let truncated = done.warnings.iter().any(|warning| warning.code == "truncated");
-                Ok(MusicDone { songs: vec![MusicSong { seed: None, audio: part("music"), score: part("score"), truncated }], failures: Vec::new() })
+                Ok(MusicDone { songs: vec![MusicSong { index: 0, seed: None, audio: part("music"), score: part("score"), truncated }], failures: Vec::new() })
             }
             Self::Turbo(turbo) => {
                 let done = turbo.await_job(id, cancel, max_wait, |job| on_progress(MusicProgress { fraction: None, stage: job.stage.clone() })).await?;
@@ -325,10 +327,11 @@ impl MusicEngine {
 fn turbo_done(done: &TurboJob) -> MusicDone {
     let mut songs = Vec::new();
     let mut failures = Vec::new();
-    for song in done.songs() {
+    for (index, song) in done.songs().into_iter().enumerate() {
         if song.status.made() {
             let has_score = song.result.as_ref().is_some_and(|result| result.score_url.is_some());
             songs.push(MusicSong {
+                index,
                 seed: song.seed,
                 audio: Some(SongPart::Turbo { song: song.id.clone() }),
                 score: has_score.then(|| SongPart::Turbo { song: song.id.clone() }),

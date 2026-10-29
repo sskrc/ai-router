@@ -33,11 +33,13 @@ pub struct TurboBehavior {
     pub not_ready: bool,
     /// The audio says it is FLAC and is not.
     pub wrong_magic: bool,
+    /// The second song of a pair fails (`partial_failed`).
+    pub fail_second: bool,
 }
 
 impl Default for TurboBehavior {
     fn default() -> Self {
-        Self { polls_to_finish: 2, fail_with: None, truncated: false, queue_full: 0, not_ready: false, wrong_magic: false }
+        Self { polls_to_finish: 2, fail_with: None, truncated: false, queue_full: 0, not_ready: false, wrong_magic: false, fail_second: false }
     }
 }
 
@@ -405,7 +407,8 @@ fn single(behavior: &TurboBehavior, id: &str, job: &TurboJob) -> Value {
         return answer;
     }
     answer["stage"] = json!("finished");
-    if let Some(code) = &behavior.fail_with {
+    let failing = behavior.fail_with.clone().or_else(|| (behavior.fail_second && job.request["index"] == 1).then(|| "inference_failed".to_string()));
+    if let Some(code) = &failing {
         answer["status"] = json!("failed");
         answer["error"] = json!({ "code": code, "message": "Input could not be generated; check score and context length." });
         return answer;
