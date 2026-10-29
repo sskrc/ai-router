@@ -31,18 +31,52 @@ pub struct Behavior {
     pub longer_than_said: bool,
     /// A job's answer carries an id outside the protocol.
     pub bad_job_id: bool,
+    /// What `GET /api/ai/music` answers; `None`: it is not there (an engine
+    /// of the old protocol).
+    pub music: Option<Value>,
+    /// A music job says it was cut at its limit.
+    pub truncated: bool,
 }
 
 impl Default for Behavior {
     fn default() -> Self {
-        Self { polls_to_finish: 2, fail_jobs: false, wrong_magic: false, longer_than_said: false, bad_job_id: false }
+        Self {
+            polls_to_finish: 2,
+            fail_jobs: false,
+            wrong_magic: false,
+            longer_than_said: false,
+            bad_job_id: false,
+            music: Some(yue2_music()),
+            truncated: false,
+        }
     }
 }
+
+/// What a YuE2 engine says it does (`GET /api/ai/music`): the length from
+/// the lyrics, scores in its ABC dialect, no instrumental of its own.
+pub fn yue2_music() -> Value {
+    json!({ "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false })
+}
+
+/// What an engine that makes a piece of the asked length says: no scores,
+/// and an instrumental when there are no lyrics.
+pub fn timed_music() -> Value {
+    json!({ "length": "duration", "max_seconds": 600, "score": null, "plans": [], "instrumental": true })
+}
+
+/// A short score in YuE2's dialect, with chords: what the mocks write when
+/// they are not given one.
+pub const SAMPLE_SCORE: &str = "X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=96\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nV: Ins clef=treble name=\"Ins Melody\" snm=\"Inst.\"\nK:C\n% verse\nV: Vocal\n\"C\"C4E4G4E4|\"G\"D4F4G8|\nV: Ins\nZ2|\n% chorus\nV: Vocal\n\"F\"A4G4F4E4|\"C\"C16|\nV: Ins\nZ2|\n";
+
+/// [`SAMPLE_SCORE`] without its chords: what a transcription for a cover is.
+pub const SAMPLE_MELODY: &str = "X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=96\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nV: Ins clef=treble name=\"Ins Melody\" snm=\"Inst.\"\nK:C\n% verse\nV: Vocal\nC4E4G4E4|D4F4G8|\nV: Ins\nZ2|\n% chorus\nV: Vocal\nA4G4F4E4|C16|\nV: Ins\nZ2|\n";
 
 struct Job {
     polls: u32,
     /// (name, content type, bytes), made when the job is.
     outputs: Vec<(String, &'static str, Vec<u8>)>,
+    /// What a done job tells the user (`truncated`).
+    warnings: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -88,6 +122,7 @@ impl MockEngine {
             .route("/api/ai/voices", get(voices))
             .route("/api/ai/speech", post(speech))
             .route("/api/ai/models", get(models))
+            .route("/api/ai/music", get(music))
             .route("/api/ai/separate", post(separate))
             .route("/api/ai/generate", post(generate))
             .route("/api/ai/jobs/:id", get(job).delete(delete_job))
@@ -314,10 +349,70 @@ async fn models(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Respon
     .into_response()
 }
 
+async fn music(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = admit(&engine, &headers, "music") {
+        return refused;
+    }
+    match engine.behavior.lock().music.clone() {
+        Some(music) => Json(music).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "not_found", "no such route"),
+    }
+}
+
 fn new_job(engine: &Engine, outputs: Vec<(String, &'static str, Vec<u8>)>) -> Response {
+    new_job_warning(engine, outputs, Vec::new())
+}
+
+fn new_job_warning(engine: &Engine, outputs: Vec<(String, &'static str, Vec<u8>)>, warnings: Vec<Value>) -> Response {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    engine.jobs.lock().insert(id.clone(), Job { polls: 0, outputs });
+    engine.jobs.lock().insert(id.clone(), Job { polls: 0, outputs, warnings });
     (StatusCode::ACCEPTED, Json(json!({ "job": { "id": id, "state": "queued", "progress": null, "outputs": [] } }))).into_response()
+}
+
+/// A music job as the engine's `GET /api/ai/music` says it works: the
+/// fields it does not take refused as the protocol says, a score made (or
+/// the one it was given kept) when it makes scores.
+fn music_job(engine: &Engine, body: &Value) -> Response {
+    let behavior = engine.behavior.lock().clone();
+    let Some(music) = behavior.music else {
+        // An engine of the old protocol: the piece, of the asked length.
+        let seconds = body["duration"].as_u64().unwrap_or(5) as u32;
+        return new_job(engine, vec![("music".to_string(), "audio/wav", audio(engine, wav_bytes(seconds * 100)))]);
+    };
+    let bad = |message: &str| refuse(StatusCode::BAD_REQUEST, "invalid_request", message);
+    let by_lyrics = music["length"] == "lyrics";
+    if by_lyrics != body["duration"].is_null() {
+        return bad("duration does not match the engine's length");
+    }
+    if body["lyrics"].is_null() && music["instrumental"] != true {
+        return bad("lyrics are required");
+    }
+    let scores = !music["score"].is_null();
+    let plan = body["plan"].as_str();
+    let only_score = body["only_score"].as_bool().unwrap_or(false);
+    if !scores && (plan.is_some() || !body["score"].is_null() || only_score) {
+        return bad("this engine makes no scores");
+    }
+    if (!body["score"].is_null() || only_score) && plan == Some("off") {
+        return bad("a score needs a plan");
+    }
+    if only_score && !body["score"].is_null() {
+        return bad("only_score makes a score; one was given");
+    }
+    if body["score"].as_str().is_some_and(|score| score.contains("INVALID")) {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_score", "the score cannot be generated");
+    }
+    let mut outputs = Vec::new();
+    if !only_score {
+        let seconds = if by_lyrics { 3 } else { body["duration"].as_u64().unwrap_or(5) as u32 };
+        outputs.push(("music".to_string(), "audio/wav", audio(engine, wav_bytes(seconds * 24_000))));
+    }
+    if scores && plan != Some("off") {
+        let score = body["score"].as_str().unwrap_or(if plan == Some("melody") { SAMPLE_MELODY } else { SAMPLE_SCORE });
+        outputs.push(("score".to_string(), "text/vnd.abc; charset=utf-8", score.as_bytes().to_vec()));
+    }
+    let warnings = if behavior.truncated { vec![json!({ "code": "truncated", "message": "the song reached the token limit" })] } else { Vec::new() };
+    new_job_warning(engine, outputs, warnings)
 }
 
 async fn separate(State(engine): State<Arc<Engine>>, headers: HeaderMap, mut form: Multipart) -> Response {
@@ -364,8 +459,7 @@ async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, Json(bo
         return new_job(&engine, outputs);
     }
     if body.get("tags").is_some() {
-        let seconds = body["duration"].as_u64().unwrap_or(5) as u32;
-        return new_job(&engine, vec![("music".to_string(), "audio/wav", audio(&engine, wav_bytes(seconds * 100)))]);
+        return music_job(&engine, &body);
     }
     refuse(StatusCode::BAD_REQUEST, "invalid_request", "neither an image nor a music request")
 }
@@ -394,7 +488,7 @@ async fn job(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path(id): Pa
         .iter()
         .map(|(name, content_type, bytes)| json!({ "name": name, "content_type": content_type, "bytes": bytes.len() }))
         .collect();
-    Json(json!({ "id": shown_id, "state": "done", "progress": 1.0, "outputs": outputs })).into_response()
+    Json(json!({ "id": shown_id, "state": "done", "progress": 1.0, "outputs": outputs, "warnings": job.warnings })).into_response()
 }
 
 async fn delete_job(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path(id): Path<String>) -> Response {

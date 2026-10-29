@@ -12,9 +12,17 @@
 | `tts` | 文から音声 | 1 回の要求で返す | 最初のエンジンは Kokoro (ai-worker のモード) |
 | `separation` | 録音を声・伴奏などに分ける | ジョブ | 最初のエンジンは python-audio-separator (ai-worker のモード) |
 | `image-gen` | プロンプトから画像 | ジョブ | 無い。別の機械に用意する |
-| `music-gen` | タグと歌詞から音楽 | ジョブ | 無い。別の機械に用意する |
+| `music-gen` | タグと歌詞から音楽・楽譜 | ジョブ | 無い。別の機械に用意する |
+| `yue2-turbo` | 同じく音楽・楽譜、音からのカバー | YuE2-Turbo の API そのもの | 無い。別の機械に用意する |
 
-方針は `docs/AI/plan/` の chat-features-2026-10-22.md の S。
+音楽には系統が 2 つあります。
+
+- `music-gen`: この文書の約束 (下の「`music-gen`」)。YuE2 単体の層や、秒で作るエンジン。
+- `yue2-turbo`: YuE2-Turbo の API そのもの (下の「`yue2-turbo`」)。話し方が違うので別の系統で、この文書の他の節 (状態・ジョブ・誤り) は使いません。
+
+チャットは 2 つを別の道具として出し、どちらを使うかはモデルが選びます。
+
+方針は `docs/AI/plan/` の chat-features-2026-10-22.md の S と、yue2-music-backends-2026-10-29.md。
 
 ## 1 回で返すか、ジョブにするか
 
@@ -96,6 +104,7 @@
 | 読み上げの WAV 1 つ | 32 MiB |
 | 画像 1 枚 | 64 MiB |
 | 音楽 1 曲 | 512 MiB |
+| 楽譜 1 つ | 256 KiB |
 | 分離の stem 1 つ | 送った WAV の 2 倍 + 1 MiB (32 bit の WAV で返してよい) |
 | ジョブの出力の数 | 16 |
 
@@ -103,6 +112,7 @@
 
 - 音声は、`Content-Type` と先頭のバイト列が合うものだけを受けます。WAV (`audio/wav`、`RIFF....WAVE`)・FLAC (`audio/flac`、`fLaC`)・MP3 (`audio/mpeg`、`ID3` かフレームの同期)・Ogg (`audio/ogg`、`OggS`)。そのあと、保存する前に ffmpeg で読めることを確かめます。
 - 画像は PNG (`image/png`、PNG の署名) だけを受けます。保存する前に、デコードできて寸法が要求の内にあることを確かめます。
+- 楽譜は `text/vnd.abc` (または `text/plain`) の UTF-8 だけを受けます。保存する前に、YuE2 の ABC の方言として読めるかを確かめます。読めない楽譜も保存はし、読めなかったことを利用者に伝えます (エンジンの楽譜を勝手に直さない)。
 
 ## ジョブ (separation・image-gen・music-gen)
 
@@ -134,6 +144,7 @@
 | `stage` | 今していること (人が読む、80 字まで)。無ければ `null` |
 | `error` | `failed` のとき、誤りの節と同じ `{code, message}` |
 | `outputs` | `done` のときだけ。`[{ "name": "vocals", "content_type": "audio/wav", "bytes": 52428800 }]` |
+| `warnings` | 省いてよい。`done` のジョブの、利用者に伝えること `[{code, message}]` (8 つまで)。音楽の `truncated` (上限で切れた) など |
 
 - `outputs` の `name` は `[a-z0-9_-]` の 1〜32 字です (分離なら stem の名前、画像なら `image-1` など)。バックエンドはファイル名の手がかりにだけ使います。
 - 出力を取る要求の応答は、`Content-Type` と `Content-Length` を付け、本体にそのバイト列を入れます。`bytes` と食い違えば、バックエンドは誤りとして捨てます。
@@ -172,20 +183,81 @@
 
 ### `music-gen`: 音楽の生成
 
+サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。
+
+- `GET /api/ai/music` → `200` 下の形。エンジンが何をできるか。死活の巡回が `status` に続けて聞きます。**この要求でモデルを載せてはいけません。** 答えないエンジンは、この約束で話していないものとして使いません。
+
+  ```json
+  { "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false }
+  ```
+
+  | 項目 | 意味 |
+  | --- | --- |
+  | `length` | `duration` = 要求の `duration` (秒) に従う。`lyrics` = 歌詞と楽譜で長さが決まり、`duration` を受けない |
+  | `max_seconds` | 作る最も長い曲 (秒、5〜3,600) |
+  | `score` | 楽譜の形。`null` = 楽譜を扱わない。`abc-yue2` = YuE2 の ABC の方言 (下) |
+  | `plans` | 受ける `plan`。`score` が `null` なら空 |
+  | `instrumental` | `lyrics: null` を受けて歌の無い曲を作るか。`false` のエンジンには `null` を送りません。楽譜を扱うエンジンなら、バックエンドが楽譜の歌の旋律を楽器へ移してから作らせます |
+
 - `POST /api/ai/generate` (JSON)
 
   ```json
-  { "tags": "j-pop, female vocal, piano", "lyrics": "[verse]\n...", "duration": 120, "seed": null }
+  { "tags": "j-pop, female vocal, piano", "lyrics": "[verse]\n...", "duration": null, "seed": 42,
+    "plan": "full", "score": null, "only_score": false }
   ```
 
   | 項目 | 範囲 |
   | --- | --- |
-  | `tags` | 1〜1,000 字。ジャンル・楽器・声 |
-  | `lyrics` | 10,000 字まで、または `null` (歌の無い曲) |
-  | `duration` | 秒。5〜600。行の上限の内 |
-  | `seed` | 0〜2^32-1、または `null` |
+  | `tags` | 1〜2,000 字。ジャンル・楽器・声・言語・テンポ |
+  | `lyrics` | 16,000 字まで。`null` は `instrumental` のエンジンにだけ送る |
+  | `duration` | `length: "duration"` のエンジンには秒 (5〜`max_seconds`)。`length: "lyrics"` のエンジンには `null` |
+  | `seed` | 0〜2^32-1。バックエンドがいつも決めて送る |
+  | `plan` | `plans` のどれか、または `null` (エンジンの既定)。楽譜を扱わないエンジンには `null` |
+  | `score` | 楽譜の文字列 (64,000 字まで) か `null`。渡すと、エンジンは楽譜を自分で書かずにこれに従う。`plan` が `full` か `melody` のときだけ |
+  | `only_score` | `true` なら楽譜だけを作り、音を作らない。`score` と `plan: "off"` とは組めない |
 
-- 出力: 1 つ。`name` は `music`、形は WAV・FLAC・MP3・Ogg のどれか。
+  受けない組み合わせは `400 invalid_request` で断ります。楽譜が方言に合わない・その楽譜からは作れないときは `400 invalid_score` で断ります。黙って変えないでください。
+- 出力:
+  - `music`: 音。形は WAV・FLAC・MP3・Ogg のどれか。`only_score` のときは無い。
+  - `score`: 楽譜。`text/vnd.abc; charset=utf-8`。楽譜を扱うエンジンで `plan` が `off` でないときは、必ず付ける。
+- 曲や楽譜が上限で切れたら、ジョブの `warnings` に `{"code": "truncated", "message": "..."}` を入れます。
+
+### 楽譜の方言 (`abc-yue2`)
+
+YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキルの
+[abc-editing.md](https://github.com/multimodal-art-projection/YuE/blob/main/skills/yue2-music/references/abc-editing.md)
+と `abc_tools.py` です。
+
+- 声は `Vocal` と `Ins` の 2 つで、どちらも単旋律です。和音の記号 (`"Am7"`) は `Vocal` に書きます。
+- `% verse` などの注釈が曲の区切りです。歌詞は楽譜に入れず、`lyrics` で渡します。
+- 臨時記号は、音名ごとにオクターブをまたいで、小節の終わりまで効きます。
+- バックエンドは、送る前と受けた後に、この方言として読めるかを確かめます (`core/src/music_score`)。
+- フォルダに保存する楽譜には、`X:` の行より前に、作ったときの要求を `%` の注釈で書きます。ABC では `X:` より前は曲の外です。エンジンに送るときは、バックエンドがそこを落とします。
+
+### `yue2-turbo`: YuE2-Turbo の API
+
+系統 `yue2-turbo` の行 (サービス `yue2-turbo`) には、バックエンドは
+[YuE2-Turbo](https://github.com/NoizAI/YuE2-Turbo) (コミット 7c88813b) の API で話します。
+この約束の他の節 (状態・ジョブ・誤りの形) は使いません。
+
+- **鍵**: 行の「API キー」を `Authorization: Bearer` で送ります。Turbo の `YUE2_API_KEY` (16 字以上) と同じ値にします。
+- **使う道**:
+
+  | 道 | 使い方 |
+  | --- | --- |
+  | `GET /internal/load` | 死活。`ready` が `true` なら使える。鍵の誤りもここで分かる |
+  | `POST /v1/jobs` | 曲を作る。`style` (= `tags`)・`lyrics`・`cot` (= `plan`)・`seed`・`abc` (= `score`)・`n` (1 か 2)。`cfg_scale` は送らない |
+  | `POST /v1/covers` | 音からのカバー (multipart)。`audio`・`style`・`lyrics`・`seed` |
+  | `GET /v1/jobs/{id}` | 1 秒ごとに様子を聞く |
+  | `POST /v1/jobs/{id}/cancel` | 取り消す |
+  | `GET /v1/jobs/{id}/audio`・`/score` | FLAC と楽譜を取る |
+
+- **`Idempotency-Key`** に利用者のジョブの id を入れます。送り直しても、Turbo で二重のジョブになりません。
+- **`429`・`503`** は `Retry-After` だけ待って送り直します。
+- **状態**: `succeeded` は成功、`truncated` は成功して「上限で切れた」と添える、`failed` は `error.code` を言葉にして失敗、`cancelled` は取り消し。`n: 2` の組の `partial_failed` は、できた方を渡して失敗を添えます。
+- **カバーの音**は、バックエンドが ffmpeg で 24 kHz・モノラルの FLAC にして送ります (40 MiB まで)。Turbo の中の SheetSage2 は、どの入力もこの形に直してから読みます。
+- **下ろさない**: Turbo には重みを下ろす道がありません。バックエンドは `yue2-turbo` の行の GPU のグループを下ろさず、共有で並べて送ります。そのため、`yue2-turbo` の行のグループに他のサービスを置くと、設定の検査で断ります。
+- **消さない**: Turbo にはジョブを消す道がありません。作ったものと受けた音は、Turbo の設定 (既定 24 時間・5 GiB) で片づきます。
 
 ## 1 回で返す要求 (tts)
 
@@ -224,4 +296,6 @@
 2. 管理者の設定画面のエンドポイント表で、その系統のサービスの行の URL を、新しいサーバーに向けます。GPU のグループは、そのサーバーの機械の名前 (`remote1` など) にします。
 3. バックエンドのコードと設定の他の場所は変えません。
 
-このリポジトリの試験は、この約束で話す模擬のエンジン (`common::ai_service_mock`、試験の中だけ) で、バックエンドの側を確かめています。
+音楽では、YuE2-Turbo の API で話すエンジンなら、サービス `yue2-turbo` の行に向けても使えます。チャットは、`music-gen` の行と `yue2-turbo` の行を別の道具として出します。
+
+このリポジトリの試験は、この約束で話す模擬のエンジン (`ai_service_client::mock`) と、YuE2-Turbo の API で話す模擬 (`ai_service_client::mock_turbo`) で、バックエンドの側を確かめています。どちらも試験の中だけで使います。

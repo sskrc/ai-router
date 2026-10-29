@@ -29,6 +29,12 @@ pub const SPEECH_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const IMAGE_OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The most one generated piece of music may be.
 pub const MUSIC_OUTPUT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// The most one score may be: 64,000 characters of four bytes.
+pub const SCORE_OUTPUT_MAX_BYTES: u64 = 256 * 1024;
+/// The music protocols' text limits (`music-gen` and YuE2-Turbo's alike).
+pub const MUSIC_TAGS_MAX_CHARS: usize = 2_000;
+pub const MUSIC_LYRICS_MAX_CHARS: usize = 16_000;
+pub const SCORE_MAX_CHARS: usize = 64_000;
 /// The most outputs one job may have.
 pub const JOB_OUTPUTS_MAX: usize = 16;
 /// How often a running job is asked about.
@@ -129,10 +135,19 @@ pub struct ImageRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct MusicRequest {
     pub tags: String,
+    /// `None` only to an engine that makes an instrumental of its own.
     pub lyrics: Option<String>,
-    /// Seconds.
-    pub duration: u32,
-    pub seed: Option<u32>,
+    /// Seconds, to an engine that makes the length it is asked; `None` to
+    /// one whose length follows its lyrics.
+    pub duration: Option<u32>,
+    pub seed: u32,
+    /// How the engine plans the piece; `None`: its own way (and always to an
+    /// engine that makes no scores).
+    pub plan: Option<super::music::MusicPlan>,
+    /// The score to follow instead of writing one.
+    pub score: Option<String>,
+    /// Only the score, no sound.
+    pub only_score: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -159,7 +174,14 @@ pub struct RemoteJob {
     pub error: Option<RemoteError>,
     #[serde(default)]
     pub outputs: Vec<RemoteOutput>,
+    /// What a done job tells the user (a piece cut at its limit:
+    /// `truncated`).
+    #[serde(default)]
+    pub warnings: Vec<RemoteError>,
 }
+
+/// The most warnings a job's answer keeps.
+const WARNINGS_MAX: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RemoteError {
@@ -185,6 +207,8 @@ pub enum OutputShape {
     /// WAV, FLAC, MP3 or Ogg.
     Audio,
     Png,
+    /// A score: ABC as text (`text/vnd.abc`, or plain text), UTF-8.
+    Score,
 }
 
 impl OutputShape {
@@ -202,6 +226,7 @@ impl OutputShape {
                     || (essence == "audio/ogg" && head.starts_with(b"OggS"))
             }
             OutputShape::Png => essence == "image/png" && head.starts_with(b"\x89PNG\r\n\x1a\n"),
+            OutputShape::Score => matches!(essence.as_str(), "text/vnd.abc" | "text/plain") && !head.contains(&0),
         }
     }
 }
@@ -247,6 +272,11 @@ impl RemoteJob {
         if let Some(error) = self.error.as_mut() {
             error.code = clip(&error.code, 32);
             error.message = clip(&error.message, MESSAGE_MAX_CHARS);
+        }
+        self.warnings.truncate(WARNINGS_MAX);
+        for warning in &mut self.warnings {
+            warning.code = clip(&warning.code, 32);
+            warning.message = clip(&warning.message, MESSAGE_MAX_CHARS);
         }
         if self.outputs.len() > JOB_OUTPUTS_MAX {
             return Err(format!("the engine sent {} outputs (at most {JOB_OUTPUTS_MAX})", self.outputs.len()));
@@ -434,17 +464,28 @@ impl AiService {
         Self::started(response).await
     }
 
+    /// `GET /api/ai/music` (`music-gen`): what the engine makes. One that
+    /// does not answer it does not speak the protocol.
+    pub async fn music_capabilities(&self, timeout: Duration) -> Result<super::music::MusicCapabilities, String> {
+        let response = self.request(reqwest::Method::GET, "api/ai/music").timeout(timeout).send().await.map_err(send_error)?;
+        let capabilities: super::music::MusicCapabilities = json(response).await?;
+        capabilities.checked()
+    }
+
     /// `POST /api/ai/generate` (`music-gen`): a job making one piece of
-    /// music, checked against the protocol's ranges first.
+    /// music or its score, checked against the protocol's ranges first.
     pub async fn generate_music(&self, request: &MusicRequest, timeout: Duration) -> Result<RemoteJob, String> {
-        if request.tags.trim().is_empty() || request.tags.chars().count() > 1_000 {
-            return Err("the tags are 1 to 1000 characters".to_string());
+        if request.tags.trim().is_empty() || request.tags.chars().count() > MUSIC_TAGS_MAX_CHARS {
+            return Err(format!("the tags are 1 to {MUSIC_TAGS_MAX_CHARS} characters"));
         }
-        if request.lyrics.as_ref().is_some_and(|text| text.chars().count() > 10_000) {
-            return Err("the lyrics are at most 10000 characters".to_string());
+        if request.lyrics.as_ref().is_some_and(|text| text.chars().count() > MUSIC_LYRICS_MAX_CHARS) {
+            return Err(format!("the lyrics are at most {MUSIC_LYRICS_MAX_CHARS} characters"));
         }
-        if !(5..=600).contains(&request.duration) {
-            return Err("a piece of music is 5 to 600 seconds".to_string());
+        if request.duration.is_some_and(|seconds| !(5..=3_600).contains(&seconds)) {
+            return Err("a piece of music is 5 to 3600 seconds".to_string());
+        }
+        if request.score.as_ref().is_some_and(|score| score.trim().is_empty() || score.chars().count() > SCORE_MAX_CHARS) {
+            return Err(format!("a score is 1 to {SCORE_MAX_CHARS} characters"));
         }
         let response =
             self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
@@ -540,6 +581,33 @@ impl AiService {
                 }
             }
         }
+    }
+
+    /// The text output `expected` of the done job `id` (a score), read into
+    /// memory no further than `max_bytes`, of the kind `shape` takes and
+    /// UTF-8.
+    pub async fn fetch_job_text(&self, id: &str, index: usize, expected: &RemoteOutput, max_bytes: u64, timeout: Duration) -> Result<String, String> {
+        if expected.bytes > max_bytes {
+            return Err(format!("the output {} is larger than its limit", expected.name));
+        }
+        let response = self
+            .request(reqwest::Method::GET, &format!("api/ai/jobs/{id}/outputs/{index}"))
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(send_error)?;
+        if !response.status().is_success() {
+            return Err(failure(response).await);
+        }
+        let content_type = content_type(&response);
+        let body = crate::http::read_capped(response, expected.bytes as usize).await?;
+        if body.truncated || body.bytes.len() as u64 != expected.bytes {
+            return Err(format!("the output {} is not the size the job said", expected.name));
+        }
+        if !OutputShape::Score.accepts(&content_type, &body.bytes) {
+            return Err(format!("the output {} is not what it says it is", expected.name));
+        }
+        String::from_utf8(body.bytes).map_err(|_| format!("the output {} is not UTF-8", expected.name))
     }
 
     /// `GET /api/ai/jobs/{id}/outputs/{index}`: the output `expected` (from
@@ -746,8 +814,9 @@ mod tests {
     async fn an_engine_that_lies_about_an_output_is_not_believed() {
         let engine = MockEngine::start().await;
         let service = service(&engine);
-        engine.set(Behavior { longer_than_said: true, ..Behavior::default() });
-        let job = service.generate_music(&MusicRequest { tags: "piano".to_string(), lyrics: None, duration: 30, seed: Some(1) }, QUICK).await.unwrap();
+        engine.set(Behavior { longer_than_said: true, music: Some(super::super::mock::timed_music()), ..Behavior::default() });
+        let request = MusicRequest { tags: "piano".to_string(), lyrics: None, duration: Some(30), seed: 1, plan: None, score: None, only_score: false };
+        let job = service.generate_music(&request, QUICK).await.unwrap();
         let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap();
         let dir = Dir::new();
         let dest = dir.path().join("music.wav");

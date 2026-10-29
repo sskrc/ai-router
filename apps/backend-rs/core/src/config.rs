@@ -415,6 +415,13 @@ pub fn check_ai_endpoints(rows: &[AiEndpoint], errors: &mut Vec<crate::settings:
         if row.url.trim().is_empty() {
             errors.push(SettingError::new(format!("ai_endpoints.{index}.url"), Invalid::Required));
         }
+        // A service that cannot let its model go has its group to itself:
+        // nothing else would ever be granted the device
+        // (yue2-music-backends-2026-10-29.md).
+        let resident = crate::ai_backends::traits(&row.service).is_some_and(|traits| !traits.can_unload);
+        if resident && rows.iter().any(|other| other.group == row.group && other.service != row.service) {
+            errors.push(SettingError::new(format!("ai_endpoints.{index}.group"), Invalid::GroupOfItsOwn));
+        }
     }
 }
 

@@ -92,7 +92,7 @@
 
 ### 3. 行と、2 つの話し方を見分ける所
 
-- `deploy/ai-services.json` に `yue2-turbo` (系統 `music-gen`) を足す。
+- `deploy/ai-services.json` に `yue2-turbo` を足す。系統も `yue2-turbo` にする (10-29 実装時に変えた。このリポジトリでは「系統 = バックエンドが話す取り決め」で、Turbo は取り決めが違う。サービス名で分岐する所を作らずに済む)。
   - 行の欄は `api_key`・`license_note`・ベンチマーク。`max_duration` は持たない。
   - 単体の `music-gen` の `max_duration` は、`length: "duration"` のエンジンのときだけ効く。
 - **話し方を見分けるのは 1 か所。** `common::music_engine` に `MusicEngine` を置く (単体の口と Turbo の口)。
@@ -230,8 +230,8 @@
 | 段 | 内容 | 状態 |
 | --- | --- | --- |
 | B0 | 別の PC: 単体の層を取り決めに合わせる・Turbo を立てる (利用者) | ☐ |
-| B1 | 取り決めの文書 (`music-gen` を広げる・`yue2-turbo` の節)・模擬のエンジン 2 種 | ☐ |
-| B2 | 行 (`yue2-turbo`)・`MusicEngine`・Turbo の口・死活 2 種・GPU (Turbo は専用・共有・下ろさない)・`seed`・長さ・ベンチマーク | ☐ |
+| B1 | 取り決めの文書 (`music-gen` を広げる・`yue2-turbo` の節)・模擬のエンジン 2 種 | ✅ `docs/ai-service-protocols.md`・`mock.rs` (`/api/ai/music`・楽譜・`warnings`)・`mock_turbo.rs` (本物の FLAC を返す)。B2 の試験で使って確かめた |
+| B2 | 行 (`yue2-turbo`)・`MusicEngine`・Turbo の口・死活 2 種・GPU (Turbo は専用・共有・下ろさない)・`seed`・長さ・ベンチマーク | ✅ 系統 `yue2-turbo`・`yue2_turbo.rs`・`music.rs` (`MusicEngine`)・`user_jobs/music.rs` (`MusicWork`)・死活 (`/api/ai/music`・`/internal/load`)・`Settings::validate` の `group_of_its_own`・ベンチマーク。cargo test --workspace --lib (1,541 件と 339 件)・clippy (新しい警告なし)・tsc が通る。チャットの道具は B6 まで今の `generate_music` のまま (楽譜の扱いの `plan` だけ読む) |
 | B3 | ABC の方言の解析器 | ☐ |
 | B4 | 楽譜を受け取る (`.abc` の保存・添付・道具の結果・切れた知らせ) | ☐ |
 | B5 | 楽譜を見る (形式の表・変換の API・ビューア・チャットの「楽譜」) | ☐ |

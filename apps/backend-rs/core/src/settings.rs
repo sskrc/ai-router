@@ -44,6 +44,9 @@ pub enum Invalid {
     NotAUid,
     /// Read when the server starts; the setup sets it.
     SetAtSetup,
+    /// A GPU group a YuE2-Turbo row shares with another service: Turbo
+    /// keeps its weights on the device and cannot let them go for the other.
+    GroupOfItsOwn,
 }
 
 /// One value that is wrong: the setting, and inside it the place of the

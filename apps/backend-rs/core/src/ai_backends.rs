@@ -149,18 +149,24 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
         // assigned: every row of it is used. The generators are heavy and
         // measured only when the admin says.
         family => {
-            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen);
+            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen | Family::Yue2Turbo);
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
                 fields: match family {
                     Family::ImageGen => vec![RowField::Benchmark, RowField::MaxImages, RowField::MaxImageSide, RowField::LicenseNote],
+                    // The longest piece holds for an engine that makes the
+                    // length it is asked (`length: "duration"`); YuE2's
+                    // follows its lyrics and is not cut.
                     Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
+                    Family::Yue2Turbo => vec![RowField::Benchmark, RowField::LicenseNote],
                     Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
                     _ => vec![RowField::Benchmark],
                 },
                 can_pull: false,
-                can_unload: true,
+                // YuE2-Turbo keeps its weights on the device and has no way
+                // to let them go (yue2-music-backends-2026-10-29.md).
+                can_unload: family != Family::Yue2Turbo,
                 benchmark_by_default,
                 purposes: Vec::new(),
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),

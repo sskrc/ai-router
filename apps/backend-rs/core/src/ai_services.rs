@@ -40,8 +40,12 @@ pub enum Family {
     Separation,
     /// Images from a prompt (`/api/ai/generate`, a job).
     ImageGen,
-    /// Music from tags and lyrics (`/api/ai/generate`, a job).
+    /// Music from tags and lyrics, and its score (`/api/ai/generate`, a job).
     MusicGen,
+    /// Music, its score and covers through YuE2-Turbo's own API (`/v1/jobs`,
+    /// yue2-music-backends-2026-10-29.md): another protocol, so another
+    /// family, beside `MusicGen` rather than in it.
+    Yue2Turbo,
 }
 
 /// The program this repository runs a service with. A service without one
@@ -140,7 +144,7 @@ mod tests {
         assert_eq!(port("whisper"), Some(8604));
         assert_eq!(family_of("openai"), Some(Family::Llm));
         // The generators are engines someone else hosts (chat-features-2026-10-22.md S).
-        for family in [Family::ImageGen, Family::MusicGen] {
+        for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo] {
             assert!(services().iter().any(|service| service.family == family && service.runtime.is_none()), "{family:?}");
         }
     }

@@ -11,11 +11,17 @@
 //!
 //! The heavy services (speech, separation, image and music generation)
 //! speak the protocols of docs/ai-service-protocols.md: [`heavy`], with an
-//! engine that speaks them for the tests ([`mock`]).
+//! engine that speaks them for the tests ([`mock`]). Music is also made by
+//! YuE2-Turbo through its own API ([`yue2_turbo`], [`mock_turbo`]); [`music`]
+//! is the one face of both.
 
 pub mod heavy;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_turbo;
+pub mod music;
+pub mod yue2_turbo;
 
 pub use heavy::{
     EngineAbout, ImageRequest, MusicRequest, OutputShape, RemoteJob, RemoteJobState, RemoteOutput, SeparationModel,
