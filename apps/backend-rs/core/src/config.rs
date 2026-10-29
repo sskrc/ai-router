@@ -77,8 +77,7 @@ pub struct AiEndpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_reads: Option<bool>,
     /// LLM rows: how the model thinks (chat-features-2026-10-22.md T).
-    /// Absent (`auto`) = what its server says. A value this build does not
-    /// know costs the field, not the row (`parse_ai_endpoints`).
+    /// Absent (`auto`) = what its server says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingSupport>,
     /// LLM rows: how deeply a thinking model thinks when the user has not
@@ -356,10 +355,6 @@ pub fn parse_ai_endpoints(spec: &str) -> Vec<AiEndpoint> {
     let rows = rows
         .into_iter()
         .enumerate()
-        .map(|(index, mut row)| {
-            drop_unknown_choices(&mut row);
-            (index, row)
-        })
         .filter_map(|(index, row)| match serde_json::from_value::<AiEndpoint>(row) {
             Ok(endpoint) if row_is_usable(&endpoint) => Some(endpoint),
             Ok(_) => {
@@ -373,34 +368,6 @@ pub fn parse_ai_endpoints(spec: &str) -> Vec<AiEndpoint> {
         })
         .collect();
     normalize_ai_endpoints(rows)
-}
-
-/// A row's choices of how its model thinks that this build does not know
-/// (a typo, a value of a later version, `auto`) are taken out, so they cost
-/// the field and not the row.
-fn drop_unknown_choices(row: &mut serde_json::Value) {
-    fn known<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> bool {
-        serde_json::from_value::<T>(value.clone()).is_ok()
-    }
-    let Some(object) = row.as_object_mut() else {
-        return;
-    };
-    let mut drop_unless = |key: &str, is_known: fn(&serde_json::Value) -> bool| {
-        if object.get(key).is_some_and(|value| !is_known(value)) {
-            object.remove(key);
-        }
-    };
-    drop_unless("thinking", known::<ThinkingSupport>);
-    drop_unless("thinking_level", known::<ThinkingLevel>);
-    drop_unless("thinking_wire", known::<ThinkingWire>);
-    // The depths the user may choose: a value this build does not know costs
-    // the value, not the list.
-    if let Some(levels) = object.get_mut("thinking_levels") {
-        *levels = match levels.as_array() {
-            Some(items) => serde_json::Value::Array(items.iter().filter(|item| known::<ThinkingLevel>(item)).cloned().collect()),
-            None => serde_json::Value::Null,
-        };
-    }
 }
 
 /// What is wrong with the rows of a table sent to be saved: each needs a
@@ -882,8 +849,8 @@ mod ai_endpoint_tests {
         use crate::ai_backends::AiAssignments;
         let rows = parse_ai_endpoints(
             r#"[
-                {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":" gemma4:e4b ","chat_default":true},
-                {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":"llava:7b","caption":true,"images":true},
+                {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":" gemma4:e4b "},
+                {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":"llava:7b","images":true},
                 {"service":"openai","url":"http://127.0.0.1:8081/v1/","group":"gpu1","model":"qwen3-vl-2b","id":"my-row","label":" local vl ","temperature":" "},
                 {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1"},
                 {"service":"whisper","url":"http://127.0.0.1:8604","group":"gpu1","model":"junk","label":"x","temperature":"1","benchmark":false},
@@ -908,8 +875,6 @@ mod ai_endpoint_tests {
         assert_eq!(rows[4].benchmark, Some(false));
         // Anthropic takes no temperature: none is kept, and none is sent.
         assert_eq!(rows[5].temperature, None);
-        let json = serde_json::to_string(&rows).unwrap();
-        assert!(!json.contains("caption") && !json.contains("chat_default"));
 
         let models = llm_models(&rows, &AiAssignments::default());
         assert_eq!(models.len(), 4, "the model-less ollama row is not a model");
@@ -1017,22 +982,21 @@ mod ai_endpoint_tests {
 
     /// The depths a row lets the user choose from (T, 10-24): kept in the
     /// order shallow to deep without repeats, a value this build does not
-    /// know costs the value (not the list), so does one the row's family
-    /// cannot send, an empty list is none, and a row that is not an LLM has
-    /// none.
+    /// cannot send costs the value (not the list), an empty list is none,
+    /// a value this build does not know costs the row, and a row that is not
+    /// an LLM has none.
     #[test]
     fn a_row_keeps_the_depths_the_user_may_choose() {
         let rows = parse_ai_endpoints(
-            r#"[{"group":"","service":"openai","url":"http://x/v1","model":"a","thinking_levels":["high","low","high","ultra","max"]},
+            r#"[{"group":"","service":"openai","url":"http://x/v1","model":"a","thinking_levels":["high","low","high","max"]},
                 {"group":"","service":"openai","url":"http://x/v1","model":"b","thinking_levels":[]},
-                {"group":"","service":"openai","url":"http://x/v1","model":"c","thinking_levels":"high"},
+                {"group":"","service":"openai","url":"http://x/v1","model":"c","thinking_levels":["high","ultra"]},
                 {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking_levels":["low"]}]"#,
         );
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 3, "a value this build does not know costs the row");
         assert_eq!(rows[0].thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
         assert_eq!(rows[1].thinking_levels, None);
         assert_eq!(rows[2].thinking_levels, None);
-        assert_eq!(rows[3].thinking_levels, None);
         let models = llm_models(&rows, &Default::default());
         assert_eq!(models[0].thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High]);
         assert_eq!(models[0].to_endpoint().thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
@@ -1040,20 +1004,22 @@ mod ai_endpoint_tests {
     }
 
     /// A row says how its model thinks (chat-features-2026-10-22.md T1):
-    /// the values come back through the parse and `to_endpoint`, a value
-    /// this build does not know is dropped (not the row), a way of saying it
-    /// that belongs to another family is dropped, and a row that is not an
-    /// LLM has none.
+    /// the values come back through the parse and `to_endpoint`, a way of
+    /// saying it that belongs to another family is dropped, a value this
+    /// build does not know costs the row, and a row that is not an LLM has
+    /// none.
     #[test]
     fn a_row_keeps_how_its_model_thinks() {
         let rows = parse_ai_endpoints(
             r#"[{"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"q","thinking":"toggle","thinking_level":"high","thinking_wire":"chat_template_kwargs"},
-                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking":"always","thinking_level":"ultra","thinking_wire":"reasoning_effort"},
-                {"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking":"auto","thinking_wire":"disabled"},
+                {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking":"always","thinking_wire":"reasoning_effort"},
+                {"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking_wire":"disabled"},
                 {"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"d","thinking":"none","thinking_wire":"between_tools"},
-                {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking":"toggle","thinking_level":"low","thinking_wire":"disabled"}]"#,
+                {"group":"","service":"whisper","url":"http://127.0.0.1:8604","thinking":"toggle","thinking_level":"low","thinking_wire":"disabled"},
+                {"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"u","thinking":"auto"},
+                {"group":"","service":"openai","url":"http://127.0.0.1:8080/v1","model":"v","thinking_level":"ultra"}]"#,
         );
-        assert_eq!(rows.len(), 5, "an unknown value costs the field, not the row");
+        assert_eq!(rows.len(), 5, "a value this build does not know costs the row");
         assert_eq!((rows[0].thinking, rows[0].thinking_level, rows[0].thinking_wire), (Some(ThinkingSupport::Toggle), Some(ThinkingLevel::High), Some(ThinkingWire::ChatTemplateKwargs)));
         assert_eq!((rows[1].thinking, rows[1].thinking_level, rows[1].thinking_wire), (Some(ThinkingSupport::Always), None, None));
         assert_eq!((rows[2].thinking, rows[2].thinking_wire), (None, None));

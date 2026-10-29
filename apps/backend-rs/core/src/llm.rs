@@ -1901,10 +1901,10 @@ mod tests {
         let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
         let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
         let offers = LlmClient::new(
-            &row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium", "thinking_levels": ["high", "low", "high", "huge"]})),
+            &row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium", "thinking_levels": ["high", "low", "high"]})),
             &http(),
         );
-        assert_eq!(offers.row().thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High], "kept in order, without repeats or unknown values");
+        assert_eq!(offers.row().thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High], "kept in order, without repeats");
         chat(offers.clone().with_thinking_level(high)).await;
         assert_eq!(sent(&bodies)["reasoning_effort"], json!("high"));
         chat(offers.clone().with_thinking_level(Some(ThinkingLevel::Medium))).await;
