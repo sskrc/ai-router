@@ -441,8 +441,9 @@ pub const FORMATS: &[ExtInfo] = &[
 ];
 
 /// An extension two types share, told apart by the file's first bytes:
-/// the name alone gets the extension's row in [`FORMATS`], a file whose
-/// head [`Self::sniff`] matches gets [`Self::row`].
+/// the name alone gets the extension's row in [`FORMATS`] (none when the
+/// other type is one the app does not read), a file whose head
+/// [`Self::sniff`] matches gets [`Self::row`].
 pub struct SharedExt {
     pub ext: &'static str,
     /// How many of the first bytes the sniff reads.
@@ -451,11 +452,50 @@ pub struct SharedExt {
     pub row: ExtInfo,
 }
 
-/// `.ts` is TypeScript (its row) or an MPEG transport stream: a video the
-/// conversions read and the thumbnails draw a frame of. The explorer tells
-/// them apart the same way (`mpegTsSniff.ts`, PA-319).
-pub const SHARED: &[SharedExt] =
-    &[SharedExt { ext: "ts", head: MPEG_TS_SNIFF_BYTES, sniff: is_mpeg_ts_head, row: video("ts").convert() }];
+/// - `.abc` is a score in ABC notation (text: what the music engines write,
+///   yue2-music-backends-2026-10-29.md §6) or Alembic, a 3D scene's binary
+///   interchange format the app does not read. By its name alone it is
+///   nothing, so an Alembic file is never read as text; a text with a tune
+///   is the score. The explorer tells them apart the same way (`abcSniff.ts`).
+/// - `.ts` is TypeScript (its row) or an MPEG transport stream: a video the
+///   conversions read and the thumbnails draw a frame of. The explorer tells
+///   them apart the same way (`mpegTsSniff.ts`, PA-319).
+pub const SHARED: &[SharedExt] = &[
+    SharedExt { ext: "abc", head: ABC_SNIFF_BYTES, sniff: is_abc_head, row: text("abc") },
+    SharedExt { ext: "ts", head: MPEG_TS_SNIFF_BYTES, sniff: is_mpeg_ts_head, row: video("ts").convert() },
+];
+
+/// As much as the explorer reads to choose a viewer (`PREVIEW_SNIFF_BYTES`).
+/// A score made here is headed by the request that made it (`% rag-music`
+/// lines, the lyrics among them), so its `X:` line can come late.
+const ABC_SNIFF_BYTES: usize = 64 * 1024;
+
+/// A score in ABC: text, with a line that begins `X:` (a tune's first
+/// header field). A head cut before any such line is one still while every
+/// line of it is a `%` comment or blank: the request a score made here
+/// starts with can outrun the head. Alembic's containers (Ogawa, HDF5) are
+/// binary, with NUL bytes from their first few.
+fn is_abc_head(head: &[u8]) -> bool {
+    if head.contains(&0) {
+        return false;
+    }
+    let text = match std::str::from_utf8(head) {
+        Ok(text) => text,
+        // The head may end inside a character.
+        Err(error) if error.error_len().is_none() => std::str::from_utf8(&head[..error.valid_up_to()]).unwrap_or_default(),
+        Err(_) => return false,
+    };
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.iter().any(|line| line.starts_with("X:")) {
+        return true;
+    }
+    if head.len() < ABC_SNIFF_BYTES {
+        return false;
+    }
+    // The last line may be cut; the whole ones are asked.
+    lines.pop();
+    lines.iter().any(|line| line.starts_with('%')) && lines.iter().all(|line| line.starts_with('%') || line.trim().is_empty())
+}
 
 /// Three packets of the longest kind.
 const MPEG_TS_SNIFF_BYTES: usize = 204 * 3;
@@ -586,6 +626,9 @@ fn content_type_override(extension: &str) -> Option<&'static str> {
             "application/octet-stream"
         }
         "mid" | "midi" => "audio/midi",
+        // A score in ABC notation, by its name: an Alembic file is served as
+        // one too, which no reader of it minds (`SHARED` decides what it is).
+        "abc" => "text/vnd.abc",
         "png" => "image/png",
         "jpg" | "jpeg" | "jfif" => "image/jpeg",
         "webp" => "image/webp",
@@ -801,6 +844,31 @@ mod tests {
         assert!(is_document_extension("docx") && !is_text_extension("docx"));
     }
 
+    /// `.abc`: Alembic by its name (nothing the app reads, so never text),
+    /// a score by a text with a tune (yue2-music-backends-2026-10-29.md §6).
+    #[test]
+    fn an_abc_file_is_a_score_only_by_a_text_with_a_tune() {
+        assert_eq!(ext_info("abc"), None);
+        assert!(!is_text_extension("abc") && !may_have_thumbnail("abc"));
+        assert_eq!(head_needed("ABC"), ABC_SNIFF_BYTES);
+        let score = "% rag-music engine: music-gen\n% rag-music lyrics: [verse]\nX:1\nT:\nM:4/4\n";
+        assert_eq!(classify("abc", score.as_bytes()).map(|row| (row.kind, row.ext)), Some((Kind::Text, "abc")));
+        // A head that ends inside a character.
+        let cut = "X:1\nT:\n% サビ".as_bytes();
+        assert!(classify("abc", &cut[..cut.len() - 1]).is_some());
+        // Alembic's Ogawa container, text with no tune, an `X:` that does not begin a line.
+        assert_eq!(classify("abc", b"Ogawa\xff\x00\x00\x00\x00\x00\x00\nX:1\n"), None);
+        assert_eq!(classify("abc", b"notes\n"), None);
+        assert_eq!(classify("abc", b"see X:1\n"), None);
+        // A request longer than the head: comments up to where it was cut.
+        let long = format!("% rag-music tags: pop\n{}", "% rag-music lyrics: ラララ\n".repeat(4000));
+        assert!(classify("abc", &long.as_bytes()[..ABC_SNIFF_BYTES]).is_some());
+        let prose = "a line of prose\n".repeat(5000);
+        assert_eq!(classify("abc", &prose.as_bytes()[..ABC_SNIFF_BYTES]), None);
+        assert_eq!(classify("abc", &" ".repeat(ABC_SNIFF_BYTES).into_bytes()), None);
+        assert_eq!(content_type_for_name("song.abc"), "text/vnd.abc");
+    }
+
     /// What each flag means holds for its rows: a photo is an image or a
     /// video, a conversion reads media, ImageMagick and the browser are
     /// about images, the rotation and the upscaler about photos.
@@ -871,7 +939,7 @@ mod tests {
     fn every_override_is_a_well_formed_media_type() {
         let extensions = [
             "mp4", "webm", "ogg", "mp3", "wav", "flac", "dsf", "dsd", "onnx", "tflite", "pdmodel",
-            "mlmodel", "mlpackage", "mid", "midi", "png", "jpg", "jpeg", "jfif", "webp", "gif",
+            "mlmodel", "mlpackage", "mid", "midi", "abc", "png", "jpg", "jpeg", "jfif", "webp", "gif",
             "bmp", "svg", "heic", "heif", "xbm", "xpm", "pdf", "txt", "log", "php", "json", "ico",
             "woff", "woff2", "otf", "ttf", "pmx", "pmd", "vmd", "vpd", "sb", "sb2", "sb3", "tlh",
             "vbs", "bat", "vsh", "cmd", "ini", "htaccess", "ps1", "config", "ahk", "kt", "user",
