@@ -9,6 +9,7 @@
 //! letter and octave it was written with, its `<alter>` the alteration in
 //! force. A bar a voice rests through is a whole-measure rest.
 
+use crate::xml_text::escape;
 use super::notation::{gcd, parse_chord, Key, PitchName, Ticks, TICKS_PER_QUARTER, TICKS_PER_WHOLE};
 use super::parse::{Bar, Chord, Note, Score, Track};
 use super::{title_case, Voice};
@@ -375,24 +376,6 @@ fn pitch_xml(element: &str, pitch: PitchName) -> String {
     xml
 }
 
-/// Text for XML content or an attribute: the five special characters
-/// escaped, and characters XML 1.0 cannot carry dropped.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if c < ' ' || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {

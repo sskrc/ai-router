@@ -49,6 +49,7 @@ pub mod transcription;
 pub mod util;
 pub mod whisper_cpp;
 pub mod whisper_service;
+pub mod xml_text;
 
 // What the tests of both crates read: the setup's shell and the sources.
 #[cfg(any(test, feature = "test-support"))]

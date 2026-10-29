@@ -233,7 +233,7 @@
 | B1 | 取り決めの文書 (`music-gen` を広げる・`yue2-turbo` の節)・模擬のエンジン 2 種 | ✅ `docs/ai-service-protocols.md`・`mock.rs` (`/api/ai/music`・楽譜・`warnings`)・`mock_turbo.rs` (本物の FLAC を返す)。B2 の試験で使って確かめた |
 | B2 | 行 (`yue2-turbo`)・`MusicEngine`・Turbo の口・死活 2 種・GPU (Turbo は専用・共有・下ろさない)・`seed`・長さ・ベンチマーク | ✅ 系統 `yue2-turbo`・`yue2_turbo.rs`・`music.rs` (`MusicEngine`)・`user_jobs/music.rs` (`MusicWork`)・死活 (`/api/ai/music`・`/internal/load`)・`Settings::validate` の `group_of_its_own`・ベンチマーク。cargo test --workspace --lib (1,541 件と 339 件)・clippy (新しい警告なし)・tsc が通る。チャットの道具は B6 まで今の `generate_music` のまま (楽譜の扱いの `plan` だけ読む) |
 | B3 | ABC の方言の解析器 | ✅ `core/src/music_score/` (確かめる・要約・比べる・和音を外す・旋律を移す・MusicXML へ)。公式の 3 つの例と同じ解釈。49 件の試験・clippy が通る。公式の helper と違う所 (誤りを 50 件まで集める・比べる結果に場所を出す・旋律を移すのは既定の規則だけ) は mod.rs の冒頭に書いた。MusicXML・MIDI から方言へは B7 |
-| B4 | 楽譜を受け取る (`.abc` の保存・添付・道具の結果・切れた知らせ) | ☐ |
+| B4 | 楽譜を受け取る (`.abc` の保存・添付・道具の結果・切れた知らせ) | ✅ `.abc` の頭に要求の記録 (`% rag-music ...`、`ScoreRecord`)・受けた楽譜を解析器で読み、読めなければ `score_unreadable`・切れたら `truncated` (`UserJob.warnings`)・送る楽譜も解析器で確かめて頭を落とす・道具の結果に楽譜の全文と要約。XML のエスケープを `core/src/xml_text.rs` の 1 つにした (WebDAV と MusicXML)。cargo test --workspace --lib・clippy・tsc・vitest が通る (vitest の `PersonDetailView` の 1 件は HEAD から落ちている別件) |
 | B5 | 楽譜を見る (形式の表・変換の API・ビューア・チャットの「楽譜」) | ☐ |
 | B6 | 道具を分ける: `generate_music`・`generate_music_turbo`・`cover_music` の欄と説明・`Switch` を 2 つに | ☐ |
 | B7 | 楽譜から作る・手直し・楽譜のファイルからのカバー (両方) | ☐ |
