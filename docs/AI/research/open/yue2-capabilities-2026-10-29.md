@@ -297,6 +297,89 @@ Z4|
 - 有志の量子化 (GGUF・MLX・FP8・NVFP4 など) や LoRA・マージが多数ある。重みは同じ 3B を縮めたもので、別のモデルではない。質の変化は作者の評価に無い。
 - yue2.cpp は BF16 を要らず、CPU・CUDA・Vulkan で動くと書いている (Q8_0 で 65 秒の曲のピークが 5.8GB)。古い GPU で動くかは書いていない。yue2.cpp は Q4 を出していない (「Q5 より下で壊れる」)。
 
+## 9. YuE2-Turbo の API (ソースで確かめた形)
+
+`NoizAI/YuE2-Turbo` の main (7c88813b、2026-09-22。これより後のコミットは 10-29 の時点で無い) の `src/yue2/service.py`・`service_store.py`・`cover.py`・`pipeline.py`。
+
+### サーバー
+
+- FastAPI (`Noiz YuE2` 0.1.0)、uvicorn のワーカー 1 つ。待ち受けの既定は `127.0.0.1:8000` (`YUE2_HOST`・`YUE2_PORT`)。
+- 鍵は `Authorization: Bearer <YUE2_API_KEY>` (16 字以上)。違えば `401`。`/health/*` だけは鍵が要らない。
+- 重みは GPU に常駐する (`YUE2_RESIDENT_MODELS` の既定は true)。**モデルを下ろす API は無い。**
+- 1 つの仕事の時間の上限は 1,200 秒 (`YUE2_TASK_TIMEOUT_SECONDS`)。超えると `failed`・`timeout`。
+- サーバーが走っている途中で止まると、走っていたジョブは次の起動で `failed`・`worker_interrupted` になる。待っていたジョブは残る。
+
+### 道
+
+| 道 | 鍵 | 中身 |
+| --- | --- | --- |
+| `GET /health/live` | 不要 | `{"status": "alive"}` |
+| `GET /health/ready` | 不要 | `200 {"status": "ready"}`。読み込み中は `503 {"status": "loading"}`、起動に失敗したら `503 {"status": "failed"}` |
+| `GET /internal/load` | 要 | 待ち行列の様子: `active_requests`・`queue_depth`・`items`・`ready`・`capacity`・`ar_concurrency`・`nar_batch_size` |
+| `POST /v1/jobs` | 要 | 曲を作る (JSON)。`202` でジョブを返す。同じ `Idempotency-Key` と同じ本体なら `200` で前のジョブを返す |
+| `POST /v1/covers` | 要 | 音からカバーを作る (multipart)。`202` でジョブ |
+| `GET /v1/jobs/{id}` | 要 | ジョブの様子 |
+| `POST /v1/jobs/{id}/cancel` | 要 | 取り消す。待っているジョブはその場で `cancelled` |
+| `GET /v1/jobs/{id}/audio` | 要 | `audio/flac` |
+| `GET /v1/jobs/{id}/score` | 要 | `text/plain; charset=utf-8` の ABC |
+
+- 結果のファイルは、`succeeded` か `truncated` のジョブだけが返す。それ以外は `409`。`cot: "off"` のジョブは楽譜が無く `404`。
+- **楽譜だけ・書き起こしだけを返す道は無い。** 楽譜は、音まで作り終えたジョブからしか取れない。
+- ジョブを消す道は無い。結果は 24 時間か、全部で 5GiB を超えるまで残る (`YUE2_ARTIFACT_RETENTION_SECONDS`・`YUE2_ARTIFACT_MAX_GIB`、300 秒ごとに片づけ)。カバーで受けた音は `covers/<sha256>.bin` に置かれる。
+- 待ち行列が `YUE2_MAX_PENDING` (既定 16) で埋まると `429`、準備ができていなければ `503`。どちらも `Retry-After: 5`。同じ `Idempotency-Key` で本体が違えば `409`。
+- 誤りの本体は FastAPI の形 `{"detail": "..."}`。`POST /v1/jobs` の欄の誤りは `422 {"detail": [{"loc": ..., "msg": ..., "type": ...}]}`。
+
+### `POST /v1/jobs` の本体
+
+欄の外は断る (`extra="forbid"`)。
+
+| 欄 | 範囲 | 既定 |
+| --- | --- | --- |
+| `n` | 1 か 2 | 1 |
+| `style` | 1〜2,000 字、空白だけは不可 | 必須 |
+| `lyrics` | 1〜16,000 字、空白だけは不可 | 必須 |
+| `cot` | `full`・`melody`・`off` | `full` |
+| `seed` | 0〜2^63-1 | **831001 (固定)** |
+| `abc` | 1〜64,000 字。`cot: "off"` とは組めない | なし |
+| `cfg_scale` | 0〜20 | なし |
+
+- 見出しは `Idempotency-Key` (1〜128 字) と `X-Admission-Id` (128 字まで)。
+- `cfg_scale ≠ 1` と `cot: "off"` は、Turbo の速い道でなく元の PyTorch の道で作る。
+- `seed` を省くと毎回 831001 になる。同じ歌詞とスタイルなら、同じ曲を作り直すことになる。
+
+### `POST /v1/covers` の本体 (multipart)
+
+- 欄は `audio` (ファイル、空でなく 40MiB まで)・`style`・`lyrics`・`seed` (既定 831001)・`cfg_scale`。`n`・`cot`・`abc` は無い。
+- 中の流れ:
+  1. SheetSage2 で旋律だけの楽譜に起こす (`melody_only`。段は `transcribing`)。
+  2. 起こした楽譜を `abc` に、`cot` を `melody` にして、ふつうの生成に回す。
+- 書き起こしは GPU なら BF16、CPU なら FP32。SheetSage2 は最初のカバーで読み込み、その後も載ったまま (`close` を呼ぶ所が無い)。
+- 和音を残す書き起こしは選べない。
+- 返る楽譜 (`/score`) は、起こした旋律の楽譜。
+
+### ジョブの形
+
+```json
+{ "id": "…", "admission_id": null, "status": "running", "stage": "semantic",
+  "created_at": 0, "updated_at": 0, "started_at": 0, "finished_at": null,
+  "cancel_requested": false, "tokens": {"abc": 120, "semantic": 3400},
+  "result": null, "error": null }
+```
+
+- `status` は `queued`・`running`・`succeeded`・`truncated`・`failed`・`cancelled`。
+- `stage` は `queued` → `claimed_waiting` → (`transcribing`) → `planning` → `semantic` → `synthesis` → `decode` → `saving` → `finished`。
+- 進み具合の割合は無い。`tokens` の数だけ。
+- `result` (終わったとき) の欄:
+  - `audio_url`・`score_url` (`cot: "off"` なら `null`)
+  - `audio_seconds`・`sample_rate`
+  - `truncated: {"abc": bool, "semantic": bool}`
+  - `timing`・`configuration`
+- `error` は `{code, message}`。`code` は `timeout`・`invalid_generation` (入力の誤り。楽譜と文脈の長さを見よ)・`inference_failed`・`worker_interrupted`。
+- `n: 2` のとき:
+  - 返るのは「組」(`kind: "group"`・`candidate_ids`)。子は `seed` と `seed+1` の 2 つ。
+  - 組の `status` には `partial_failed` もある。
+  - `result.outputs` は子ごとの結果。音と楽譜は、子の `id` で取る。
+
 ## 確かめていないこと
 
 - 日本語の歌の質 (聴いていない)。
