@@ -2428,6 +2428,7 @@ dependencies = [
  "rand 0.8.6",
  "regex",
  "reqwest",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",

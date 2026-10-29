@@ -33,6 +33,7 @@ pub mod logging;
 pub mod loopback_owner;
 pub mod media_types;
 pub mod metadata;
+pub mod music_score;
 pub mod names;
 pub mod native_binaries;
 pub mod ollama;
