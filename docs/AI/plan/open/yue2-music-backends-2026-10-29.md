@@ -235,7 +235,7 @@
 | B3 | ABC の方言の解析器 | ✅ `core/src/music_score/` (確かめる・要約・比べる・和音を外す・旋律を移す・MusicXML へ)。公式の 3 つの例と同じ解釈。49 件の試験・clippy が通る。公式の helper と違う所 (誤りを 50 件まで集める・比べる結果に場所を出す・旋律を移すのは既定の規則だけ) は mod.rs の冒頭に書いた。MusicXML・MIDI から方言へは B7 |
 | B4 | 楽譜を受け取る (`.abc` の保存・添付・道具の結果・切れた知らせ) | ✅ `.abc` の頭に要求の記録 (`% rag-music ...`、`ScoreRecord`)・受けた楽譜を解析器で読み、読めなければ `score_unreadable`・切れたら `truncated` (`UserJob.warnings`)・送る楽譜も解析器で確かめて頭を落とす・道具の結果に楽譜の全文と要約。XML のエスケープを `core/src/xml_text.rs` の 1 つにした (WebDAV と MusicXML)。cargo test --workspace --lib・clippy・tsc・vitest が通る (vitest の `PersonDetailView` の 1 件は HEAD から落ちている別件) |
 | B5 | 楽譜を見る (形式の表・変換の API・ビューア・チャットの「楽譜」) | ☐ |
-| B6 | 道具を分ける: `generate_music`・`generate_music_turbo`・`cover_music` の欄と説明・`Switch` を 2 つに | ☐ |
+| B6 | 道具を分ける: `generate_music`・`generate_music_turbo`・`cover_music` の欄と説明・`Switch` を 2 つに | ✅ `generate_music` (単体)・`generate_music_turbo` を別の道具にし、`Switch::MusicGeneration`・`MusicTurbo` でそれぞれのエンジンの死活に従って出す。欄はエンジンの能力で出し分け (`plan`・`score`・`score_path`・`based_on`、単体だけ `only_score`、秒で作るエンジンだけ `duration`)。`based_on` は元の楽譜の記録から tags・lyrics・seed・楽譜を引き継ぎ、違い (旋律・和音・テンポなど) をカードと結果に出す。手直しの決まりは道具の案内 (`EDIT_GUIDE`)。チャットの見出しの案内はどちらかが出ていれば出す。cargo test --workspace --lib・clippy・tsc・vitest (AIChat) が通る。`cover_music` は B9 |
 | B7 | 楽譜から作る・手直し・楽譜のファイルからのカバー (両方) | ☐ |
 | B8 | 歌の無い曲 (両方) | ☐ |
 | B9 | 音からのカバー (`cover_music`) | ☐ |
