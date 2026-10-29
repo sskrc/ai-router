@@ -1,4 +1,4 @@
-# 重い AI サービスの約束 (tts・separation・image-gen・music-gen)
+# 重い AI サービスの約束 (tts・separation・image-gen・music-gen・yue2-turbo)
 
 バックエンドが、読み上げ・音源の分離・画像の生成・音楽の生成のエンジンと話す約束です。
 エンジンを替える人は、この文書だけを読めば足りるように書いています。
