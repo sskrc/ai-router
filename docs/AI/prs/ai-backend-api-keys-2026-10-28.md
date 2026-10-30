@@ -1,7 +1,7 @@
 # AI バックエンドの鍵を「受ける側が持ち、行ごとに書く」形にした (2026-10-28)
 
 調査は [ai-backend-api-keys-2026-10-28.md](../research/done/ai-backend-api-keys-2026-10-28.md)、方針は [ai-backend-api-keys-2026-10-28.md](../plan/done/ai-backend-api-keys-2026-10-28.md)。
-残り (1 つの AI バックエンドを複数の RAG-System で使うときの判断) は [ai-backend-api-keys-remaining-2026-10-28.md](../research/open/ai-backend-api-keys-remaining-2026-10-28.md)。
+残り (1 つの AI バックエンドを複数の RAG-System で使うときの判断) は [ai-backend-api-keys-remaining-2026-10-28.md](../research/done/ai-backend-api-keys-remaining-2026-10-28.md)。
 
 クラスタで 1 本の `FS_AI_INTERNAL_API_TOKEN` (`X-Internal-Token`) を消した。
 代わりに、OpenAI の API と同じ形にした。受ける側 (AI ノードのゲートウェイ) が鍵を持ち、呼ぶ側はエンドポイント表の行ごとに鍵を書く。

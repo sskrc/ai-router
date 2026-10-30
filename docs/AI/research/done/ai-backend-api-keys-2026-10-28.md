@@ -8,7 +8,7 @@
 
 ここにはコードで確かめた事実だけを置く。直し方は [ai-backend-api-keys-2026-10-28.md](../../plan/done/ai-backend-api-keys-2026-10-28.md) (plan) に書く。
 
-**10-28 に §1〜§3 から出た修正は全部入った** ([prs/ai-backend-api-keys-2026-10-28.md](../../prs/ai-backend-api-keys-2026-10-28.md))。§4 の後半 (1 つの AI バックエンドを複数の RAG-System で使うときに起きること) は判断が残るので、[ai-backend-api-keys-remaining-2026-10-28.md](../open/ai-backend-api-keys-remaining-2026-10-28.md) に分けた。
+**10-28 に §1〜§3 から出た修正は全部入った** ([prs/ai-backend-api-keys-2026-10-28.md](../../prs/ai-backend-api-keys-2026-10-28.md))。§4 の後半 (1 つの AI バックエンドを複数の RAG-System で使うときに起きること) は判断が残るので、[ai-backend-api-keys-remaining-2026-10-28.md](ai-backend-api-keys-remaining-2026-10-28.md) に分けた。
 
 パスは repo の根からの相対。行番号は 2026-10-28 (23e88553) の時点のもの。
 
@@ -95,4 +95,4 @@ RAG-System の側にあるもの (AI サービスの外):
 - GPU グループの順番待ち (`common::arbiter`)。グループごとに排他の保持は 1 つで、`Interactive` > `UserJob` > `Batch` の順に、同じクラスは届いた順に出す。
 - グループを切り替えるとき、そのグループの AI サービスに `POST /api/ai/unload` (Ollama は `keep_alive: 0`) を送ってモデルを下ろす (`apps/backend-rs/src/common/gpu_group.rs`)。
 
-1 つの AI バックエンドを複数の RAG-System で使うときに起きることは、[ai-backend-api-keys-remaining-2026-10-28.md](../open/ai-backend-api-keys-remaining-2026-10-28.md) に分けた。
+1 つの AI バックエンドを複数の RAG-System で使うときに起きることは、[ai-backend-api-keys-remaining-2026-10-28.md](ai-backend-api-keys-remaining-2026-10-28.md) に分けた。

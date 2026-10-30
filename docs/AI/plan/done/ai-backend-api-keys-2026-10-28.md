@@ -63,4 +63,4 @@
 - 別の RAG-System の unload でモデルが下りること。
 - 音源分離が全体で同時に 1 件であること。
 
-どれも鍵とは別の判断になる。AI バックエンドの中に優先度つきの待ち行列を持たせるか、unload を呼び出し元ごとに数えるかを、利用者に聞いてから決める。残りは [ai-backend-api-keys-remaining-2026-10-28.md](../../research/open/ai-backend-api-keys-remaining-2026-10-28.md) (research)。
+どれも鍵とは別の判断になる。AI バックエンドの中に優先度つきの待ち行列を持たせるか、unload を呼び出し元ごとに数えるかを、利用者に聞いてから決める。残りは [ai-backend-api-keys-remaining-2026-10-28.md](../../research/done/ai-backend-api-keys-remaining-2026-10-28.md) (research)。

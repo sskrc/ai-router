@@ -1,0 +1,72 @@
+# セキュリティの精査の残り (39・42・45〜47) の直し (2026-10-30)
+
+元の調査: [security-leftovers-remaining-2026-10-26.md](../../research/open/security-leftovers-remaining-2026-10-26.md)。番号は元のまま。
+各項目の詳しい事実は、[security-review-fixes-2026-10-12.md](../../prs/security-review-fixes-2026-10-12.md) の該当する段の「気づいた別の問題」にある。
+
+38 (Collabora の同じオリジン) は 10-27 に運用者が受け入れ、行わないと決めた。46 の「AI チャット」は [chat-stop-and-follow-2026-10-30.md](chat-stop-and-follow-2026-10-30.md) の CS2 で行う。
+
+## 方針
+
+### 39. root のバックエンドの中で読む、利用者のファイルのパーサの残り
+
+- 10-26 に C / C++ のもの (RAR・SQLite・zstd) と 7z の見出しを、変換用の利用者の子 `rag_parse` に出した。同じ形で、残りを `rag_parse` に出す: 7z の項目の展開 (`sevenz-rust2`)・`delharc`・`cab`・`icns`・PE のアイコン・利用者のファイルを読む `image` のデコード。
+- 渡すのは作業場所の写し (RAR・SQLite と同じ)。写しを読むので、7z の前検査と読みの間の差し替え (46 の 7z) も無くなる。
+- yrs (共同編集) は外に出さない。セッションの状態がバックエンドのメモリにあり、量の上限 (SR-28 など) と作業量の上限で抑える。
+
+### 45. root を通す所と、同じ uid で同居するサービス
+
+- 45a: FUSE が uid 0 を、持ち主・ACL の判定なしで通す範囲を、バックエンド自身の要求だけに絞る。smbd など別の root の要求は、利用者として判定する。
+- 45b: 同じ uid を共有するサービスの組を洗い、互いの `/proc` を見られるものに `PrivatePIDs=yes` (か同じ効果) を付ける。
+- 45c: coolwsd が WOPI ホスト (アプリ自身) を外部データの取得先に加える件。アプリが認証なしで返す GET を洗い、文書の中身から読めて害になるものを塞ぐ。
+
+### 46. サーバー側の小さな欠陥
+
+- 46a SMB と強制ログアウト: SMB の有効化に、キャッシュでなくその場で確かめたサインイン (`webdav_login_verified`) を求める。強制ログアウトの `forget_user` の完了を待てるようにする。`pdbedit -x -u` の終了コードを手元の Samba で確かめ、非 0 の版でも行が残らない形にする。
+- 46b 容量: チャットの送信 (添付) と、変換・高解像度化・生成の出力に、利用者ごとの同時数と量の上限を付ける。今ある容量の仕組み (空きの下限・共有の割り当て) に載せる。
+- 46c 共同編集: `work_limit` に `conflicting_items.clear()` とブロックの分割の作業量も数える。歩数を使い切った文書が、閉じたセッションとして残らない形にする。vendor の yrs の `read_string` (`from_utf8_unchecked`)・`Range<u32>::decode` (検査なしの足し算)・`Any::decode` の入れ子の深さに、検査と上限を入れる (上流への報告は所有者が行う)。
+- 46d 写真: クラスタが 0 本になった人物を消せるようにする (SE-1)。`list_public_photo_assets` と `list_similarity_groups` を重い読みの門に入れる。lexical 索引の文書に、隠れたフォルダの名前を入れない (SE-5)。PhotoExplorer の SSE が 429 で失敗した購読を作り直す。
+- 46e GPU と変換器: realesrgan の CPU 指定 (`-g -1`) が動かない件を直す (動かせないなら設定で CPU を選べないようにする)。私有の `/dev` に `/dev/pts` を入れ、pty を使う MCP サーバーを動かす。`AI_EDIT_BACKUP_DIR` の先が symlink なら断る。
+
+### 47. クライアント側の小さな欠陥
+
+- 47a モバイルの自動削除 (SE-50): サーバーが内容のハッシュを返せるかを確かめ、返せるなら自動削除の基準に使う。Flutter の試験を流せないなら、行わないと決めて理由を書く。
+- 47b 3D: `USDComposer` が USDZ の中に無い外部のテクスチャを取りに行かないようにする。three を上げたときの見直し (FBX・`usdParse.ts`) は、版を上げる段の話なのでコメントに残す。
+- 47c Netron・電子書籍・XSLT: DocumentationSidebar の `entry.title` を文字として入れる。`guard_user_content_with` が `Sec-Fetch-Dest: xslt` の同じオリジンの取得を拒む。接頭辞付きの根の XHTML の章で `sanitizeBookSection` が例外にならない。
+- 47d Mermaid: 枠から返った SVG を、アプリの側でも無害化してから入れる。
+- 47e ドラッグ: dragend が届かないときに、記録が次の操作まで残らない。
+- 47f ビューアの負荷: EAGLE の回路図の予算をシートごとに。KiCad PCB のフットプリントの polygon・poly の点を `MAX_PACKAGE_SHAPES` の予算に入れる。VoxPreview の遠い並びの精度と XYZI チャンクの数の上限。GenBank の `readExpr` の切り出し・location の継続行・feature の数の上限。VcdPreview は見える行だけを書式化する。
+
+### 42. 4 回目の精査で見ていない範囲
+
+挙げた範囲を読み、欠陥が確かめられたら直す。読んだ範囲と結論をこの文書に書く。
+
+- 42a: 動画のキーフレームを 1 回の AI 解析にまとめて送るときの大きさ。可視性の再計算が書き込みの接続を占める時間。アップロードの後の派生物が、容量の下限と共有の割り当てに数えられているか。
+- 42b: 同じオリジンで配る外部のスクリプト (EmulatorJS・Ruffle・Scratch の GUI) が、DOM から設定を読む道具にならないか。
+- 42c: DXF と 3MF の展開の予算が点と三角形を数えているか。3D ビューアが `Object.prototype` に書かれた値を読んで害になる箇所。fit-file-parser が書いた値を読む箇所。
+- 42d: WebDAV の Basic のサインインで、LDAP が確かめた名前と、uid を決める NSS の名前が、同じアカウントを指すか。
+
+精査そのものの限界 (稼働中の環境・上流のソフトウェアの実行時の挙動) は、静的に読む範囲の外なので残る。
+
+## 進み具合
+
+| 段 | 内容 | 状態 |
+| --- | --- | --- |
+| 39 | 残りのパーサを `rag_parse` に出す (7z の差し替えも) | |
+| 45a | FUSE の uid 0 をバックエンド自身に絞る | |
+| 45b | 同じ uid のサービスの `/proc` | |
+| 45c | coolwsd の外部データと、認証なしの GET | |
+| 46a | SMB と強制ログアウト | |
+| 46b | 容量 (利用者ごとの上限) | |
+| 46c | 共同編集の作業量と yrs の検査 | |
+| 46d | 写真 (人物の削除・重い読みの門・隠れた名前・SSE) | |
+| 46e | GPU と変換器 (realesrgan の CPU・`/dev/pts`・バックアップの symlink) | |
+| 47a | モバイルの自動削除 | |
+| 47b | USDZ の外のテクスチャ | |
+| 47c | Netron・電子書籍・XSLT | |
+| 47d | Mermaid の SVG | |
+| 47e | ドラッグの記録 | |
+| 47f | ビューアの負荷の上限 | |
+| 42a | キーフレーム・可視性の再計算・派生物の容量 | |
+| 42b | 外部のスクリプトと DOM | |
+| 42c | DXF・3MF・3D・fit | |
+| 42d | WebDAV の名前の正規化 | |
