@@ -63,7 +63,7 @@
 | 46e | GPU と変換器 (realesrgan の CPU・`/dev/pts`・バックアップの symlink) | |
 | 47a | モバイルの自動削除 | ✅ 行わない: サーバーは内容のハッシュを持たない (`metadata.sql` の inodes・blobs に列が無く、`Inode` の JSON にも無い。dedup 削除後は書く経路ごとの再計算もない)。返すには全部の書き込みの経路 (FUSE・アップロード・WebDAV・Drive) でハッシュを持ち続けるか、整理のたびに全写真を読み直すかになり、このセッションの範囲の「小さな欠陥」に収まらない。今の mtime・ctime の全部一致 (SE-50) は、書き込みが ctime を動かし誰も戻せないので、同期後の差し替えを止めている。残る根 (初回同期の前に同名・同サイズを置く) は調査 47 に残す。Flutter は手元にあるが、サーバー側の変更が要るので確かめる対象が無い |
 | 47b | USDZ の外のテクスチャ | ✅ `usdImport.ts` の `composeUsd` が `USDComposer` にマネージャを渡さない (`null`)。新しい `__tests__/usdComposeExternal.test.ts` は、`DefaultLoadingManager` に URL の変換を置いた状態で、中に無い外部のテクスチャを名指す USDA を組み、変換が呼ばれず `Image` も作られないことを見る。直す前の版では `['external-texture.png']` が呼ばれて落ち、直して通る。`usdParse.test.ts` も通る (全 8 件)。tsc・eslint 0 件。three を上げるときの見直し (USDComposer・FBX・`usdParse.ts`) は `composeUsd` のコメントに残した |
-| 47c | Netron・電子書籍・XSLT | |
+| 47c | Netron・電子書籍・XSLT | ✅ (1) `view.js` の `Sidebar._update` が `entry.title` を `textContent` で入れ、`netron-hardening.patch` に足した (元の版へ戻して当て直すと作業ツリーと `cmp` で一致)。`netronSinks.test.ts` の「sidebar title」2 件: 直す前は 1 件が落ち、直して 12 件通る。(2) `guard_user_content_with` は答えを組む側で要求の見出しを持たないので、拒否は 1 つの層 `middleware::refuse_xslt_fetch` (router 全体、`files.rs` の `fetched_as_xslt`) に置いた。全部の経路 (WebDAV・共有・アーカイブの取り出しも) が 1 か所で守られ、足し忘れが出ない。`cargo test -p fs --lib xslt_fetch` と `an_unknown_route` (本物の router で `Sec-Fetch-Dest: xslt` + 同じオリジンが 403、それ以外は通る) が通る。(3) `bookSanitize.ts` の `cleanedInPlace` が、DOMPurify の「root node is forbidden」を受けたら捨てて HTML として直す。`bookSanitize.test.ts` に接頭辞付きの根と HTML でも SVG でもない根の 2 件を足し、直す前は 2 件とも落ち、34 件通る。tsc・eslint 0 件。clippy は `subtitle_translate.rs` の古い指摘 1 件で止まる (触っていない) |
 | 47d | Mermaid の SVG | |
 | 47e | ドラッグの記録 | |
 | 47f | ビューアの負荷の上限 | |
