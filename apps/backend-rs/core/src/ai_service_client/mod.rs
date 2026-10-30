@@ -32,6 +32,31 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::Duration;
 
+/// The most images one request to a service carries.
+const BATCH_MAX_IMAGES: usize = 32;
+/// The most image bytes one request carries (the first image always goes,
+/// whatever its size).
+const BATCH_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Where to cut `sizes` into requests: each range holds at most `max_images`
+/// images and, past its first image, at most `max_bytes` bytes.
+fn batch_ranges(sizes: &[usize], max_images: usize, max_bytes: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let (mut start, mut bytes) = (0usize, 0usize);
+    for (index, size) in sizes.iter().enumerate() {
+        if index > start && (index - start >= max_images || bytes.saturating_add(*size) > max_bytes) {
+            ranges.push(start..index);
+            start = index;
+            bytes = 0;
+        }
+        bytes = bytes.saturating_add(*size);
+    }
+    if start < sizes.len() {
+        ranges.push(start..sizes.len());
+    }
+    ranges
+}
+
 /// One image of a batch, and the frame of the video it was cut from.
 #[derive(Debug, Clone, Copy)]
 pub struct ImageInput<'a> {
@@ -172,7 +197,28 @@ impl AiService {
             .await
     }
 
+    /// The images go in requests of at most [`BATCH_MAX_IMAGES`] images and
+    /// [`BATCH_MAX_BYTES`] bytes, one after another, and the results are
+    /// joined in input order. A video's keyframes are hundreds of images:
+    /// in one request the body, the service's decode and the reply (read up
+    /// to `AI_RESPONSE_MAX_BYTES`, one vector each) all grew with the count,
+    /// and a long enough video's reply was refused whole.
     async fn batch<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        images: &[ImageInput<'_>],
+        options: Value,
+        timeout: Duration,
+    ) -> Result<Vec<T>, String> {
+        let sizes: Vec<usize> = images.iter().map(|image| image.bytes.len()).collect();
+        let mut results = Vec::with_capacity(images.len());
+        for range in batch_ranges(&sizes, BATCH_MAX_IMAGES, BATCH_MAX_BYTES) {
+            results.extend(self.batch_once(path, &images[range], options.clone(), timeout).await?);
+        }
+        Ok(results)
+    }
+
+    async fn batch_once<T: DeserializeOwned>(
         &self,
         path: &str,
         images: &[ImageInput<'_>],
@@ -304,6 +350,26 @@ mod tests {
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("http://{address}/")
+    }
+
+    #[test]
+    fn a_batch_is_cut_by_count_and_by_bytes() {
+        assert!(batch_ranges(&[], 3, 10).is_empty());
+        assert_eq!(batch_ranges(&[1; 7], 3, 100), vec![0..3, 3..6, 6..7]);
+        assert_eq!(batch_ranges(&[6, 6, 6], 10, 10), vec![0..1, 1..2, 2..3]);
+        // The first image of a request goes whatever its size.
+        assert_eq!(batch_ranges(&[500, 1, 1], 10, 10), vec![0..1, 1..3]);
+    }
+
+    #[tokio::test]
+    async fn a_long_batch_is_sent_in_pieces_and_joined_in_order() {
+        let service = AiService::new(reqwest::Client::new(), &echo_service().await, None);
+        let many = vec![ImageInput { bytes: b"x", frame_ms: Some(1) }; BATCH_MAX_IMAGES * 2 + 5];
+        let results: Vec<Value> = service.faces(&many, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(results.len(), many.len());
+        // The echo numbers the images of each request from 0.
+        assert_eq!(results[BATCH_MAX_IMAGES]["index"], 0);
+        assert_eq!(results[BATCH_MAX_IMAGES - 1]["index"], BATCH_MAX_IMAGES - 1);
     }
 
     #[tokio::test]
