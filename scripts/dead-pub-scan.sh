@@ -15,11 +15,20 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 crate="$repo/apps/backend-rs"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-target="${DEAD_PUB_SCAN_TARGET:-$work/target}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+work="$tmp"
+target="${DEAD_PUB_SCAN_TARGET:-$tmp/target}"
 
-(cd "$crate" && tar --exclude=./target -cf - .) | (cd "$work" && tar xf -)
+# The copy keeps the repository's layout: the crates read files outside the
+# backend with include_str! (../../deploy, ../../setup/constants.json,
+# ../../scripts/setup/gpu_probe.py), since rag-core moved out (the workspace
+# split, architecture-review-workspace-2026-10-19.md).
+mkdir -p "$work/apps/backend-rs" "$work/scripts"
+(cd "$crate" && tar --exclude=./target -cf - .) | (cd "$work/apps/backend-rs" && tar xf -)
+cp -a "$repo/deploy" "$repo/setup" "$work/"
+cp -a "$repo/scripts/setup" "$work/scripts/"
+work="$work/apps/backend-rs"
 
 python3 - "$work" <<'PY'
 import glob, os, re, sys
