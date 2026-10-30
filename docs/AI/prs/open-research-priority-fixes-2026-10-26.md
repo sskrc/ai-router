@@ -1,7 +1,7 @@
 # research/open の優先する修正 (2026-10-26)
 
 方針: [open-research-priority-fixes-2026-10-26.md](../plan/done/open-research-priority-fixes-2026-10-26.md) (段 10 だけは [open-research-priority-fixes-remaining-2026-10-26.md](../plan/done/open-research-priority-fixes-remaining-2026-10-26.md) に分けた)。
-調査: [pid-namespace-sigterm-2026-10-19.md](../research/done/pid-namespace-sigterm-2026-10-19.md)・[security-leftovers-remaining-2026-10-19.md](../research/done/security-leftovers-remaining-2026-10-19.md)・[security-review-chat-features-remaining-2026-10-24.md](../research/done/security-review-chat-features-remaining-2026-10-24.md)・[architecture-review-remaining-2026-10-19.md](../research/done/architecture-review-remaining-2026-10-19.md)。残りは [security-leftovers-remaining-2026-10-26.md](../research/open/security-leftovers-remaining-2026-10-26.md) と [architecture-review-remaining-2026-10-26.md](../research/open/architecture-review-remaining-2026-10-26.md)。
+調査: [pid-namespace-sigterm-2026-10-19.md](../research/done/pid-namespace-sigterm-2026-10-19.md)・[security-leftovers-remaining-2026-10-19.md](../research/done/security-leftovers-remaining-2026-10-19.md)・[security-review-chat-features-remaining-2026-10-24.md](../research/done/security-review-chat-features-remaining-2026-10-24.md)・[architecture-review-remaining-2026-10-19.md](../research/done/architecture-review-remaining-2026-10-19.md)。残りは [security-leftovers-remaining-2026-10-26.md](../research/done/security-leftovers-remaining-2026-10-26.md) と [architecture-review-remaining-2026-10-26.md](../research/open/architecture-review-remaining-2026-10-26.md)。
 
 ## 入ったもの
 

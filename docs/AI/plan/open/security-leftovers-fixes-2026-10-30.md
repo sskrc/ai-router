@@ -1,6 +1,6 @@
 # セキュリティの精査の残り (39・42・45〜47) の直し (2026-10-30)
 
-元の調査: [security-leftovers-remaining-2026-10-26.md](../../research/open/security-leftovers-remaining-2026-10-26.md)。番号は元のまま。
+元の調査: [security-leftovers-remaining-2026-10-31.md](../../research/open/security-leftovers-remaining-2026-10-31.md) (39 と 46 の 7z は済んで [security-leftovers-remaining-2026-10-26.md](../../research/done/security-leftovers-remaining-2026-10-26.md) に残した)。番号は元のまま。
 各項目の詳しい事実は、[security-review-fixes-2026-10-12.md](../../prs/security-review-fixes-2026-10-12.md) の該当する段の「気づいた別の問題」にある。
 
 38 (Collabora の同じオリジン) は 10-27 に運用者が受け入れ、行わないと決めた。46 の「AI チャット」は 10-30 に [chat-stop-and-follow-2026-10-30.md](../done/chat-stop-and-follow-2026-10-30.md) の CS2 で済んだ (prs [chat-operation-stop-2026-10-30.md](../../prs/chat-operation-stop-2026-10-30.md))。調査 `security-leftovers-remaining-2026-10-26.md` の 46「AI チャット」の分け方は、この方針を行う別のセッションが 46 の残りと一緒に直す。
@@ -11,7 +11,8 @@
 
 - 10-26 に C / C++ のもの (RAR・SQLite・zstd) と 7z の見出しを、変換用の利用者の子 `rag_parse` に出した。同じ形で、残りを `rag_parse` に出す: 7z の項目の展開 (`sevenz-rust2`)・`delharc`・`cab`・`icns`・PE のアイコン・利用者のファイルを読む `image` のデコード。
 - 渡すのは作業場所の写し (RAR・SQLite と同じ)。写しを読むので、7z の前検査と読みの間の差し替え (46 の 7z) も無くなる。
-- yrs (共同編集) は外に出さない。セッションの状態がバックエンドのメモリにあり、量の上限 (SR-28 など) と作業量の上限で抑える。
+- yrs (共同編集) は外に出さない。セッションの状態がバックエンドのメモリにあり、更新を受けるたびに木を持ち続けるので、1 回ごとに子へ渡す形にならない。量の上限 (SR-28 など) と作業量の上限で抑える。残る検査は 46c。
+- 出さなかったもの: 索引ワーカー (`rag_index_worker`、利用者 `rag-index`) の `prepare_indexable_image_bytes` は、root でない別のプロセスなので対象にしない。管理者だけが置くブランディングの画像 (`api/branding.rs`) と、ImageMagick・ffmpeg・heif・JxrDecApp が書いた PNG・TIFF の読み戻し (変換器の出力) は、利用者の書いたファイルそのものではないので、バックエンドの中のままにした。
 
 ### 45. root を通す所と、同じ uid で同居するサービス
 
@@ -51,7 +52,7 @@
 
 | 段 | 内容 | 状態 |
 | --- | --- | --- |
-| 39 | 残りのパーサを `rag_parse` に出す (7z の差し替えも) | |
+| 39 | 残りのパーサを `rag_parse` に出す (7z の差し替えも) | ✅ 10-31: 7z の項目の展開 (写しで渡す)・LHA・cab (一覧)・icns・PE のアイコン・ANI・利用者の画像の `image` のデコード (サムネイル・顔の切り出し・写真の解析・高解像度化) を `rag_parse` に出した。`parse_helper` の試験 9 件 (7z の項目・LZH と cab・icns・画像・写しで渡すことの検査) と `pe_icon`・`ani_cursor`・`archive` の試験が、rag-system-dev で本物の `rag_parse` を通って 60 件通過 (ホストでは同じ試験が本体の中の代わりの経路で通る)。番人 `libunrar_and_the_preview_are_named_in_the_helpers_files_only` に delharc・cab・icns・7z のデコーダ・PE のアイコン・ANI・`ImageReader::open` を足した。`cargo test -p fs --lib` は 1572 件通過で、落ちるのは前から落ちる 2 件だけ。yrs は外に出さない (下)。[prs](../../prs/parsers-to-rag-parse-2026-10-31.md) |
 | 45a | FUSE の uid 0 をバックエンド自身に絞る | |
 | 45b | 同じ uid のサービスの `/proc` | |
 | 45c | coolwsd の外部データと、認証なしの GET | |
