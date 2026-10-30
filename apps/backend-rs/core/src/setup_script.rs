@@ -239,6 +239,9 @@ mod tests {
         // for root to prepare a directory for, and the preview runtime's cache
         // is in the cache directory the unit already has.
         assert!(unit.contains("pnpm dev --configLoader runner "));
+        // Vite proxies to the backend's port, which the setting decides
+        // (vite.config.ts reads FS_API_PORT).
+        assert!(unit.contains("\nEnvironment=FS_API_PORT=3000\n"), "{unit}");
         assert!(!unit.contains("install -d -o rag-frontend-dev -g rag-frontend-dev node_modules"));
         assert!(!unit.contains(".vite-temp") && !unit.contains(".cache/tsx-preview-runtime"));
         // A missing path in ReadWritePaths= would stop the unit at NAMESPACE
@@ -653,21 +656,55 @@ mod tests {
             let to = from + script[from..].find("\n)\n").expect("the end of the table") + 3;
             script[from..to].to_string()
         };
-        let function = {
-            let from = script.find("\ncaddy_proxy_handle() {\n").expect("caddy_proxy_handle");
+        let function = |name: &str| -> String {
+            let from = script.find(&format!("\n{name}() {{\n")).unwrap_or_else(|| panic!("{name}"));
             let to = from + script[from + 1..].find("\n}\n").expect("its end") + 4;
             script[from..to].to_string()
         };
         let program = format!(
-            "set -u\n{}\n{}\n{}\n{function}\nFS_API_PORT=1; app_scheme=http; app_hostport=app.test; collabora_upstream=http://127.0.0.1:9980\nstrip_client_auth_headers='            header_up -X-Internal-Token'\n\
-             for route in \"${{CADDY_PROXY_ROUTES[@]}}\"; do\n  case \"$route\" in /browser*|/hosting*|/cool*) caddy_proxy_handle $route; echo ;; esac\ndone\n",
-            block("\nCADDY_PROXY_ROUTES=(\n"),
+            "set -u\nPROXY_ROUTES_MANIFEST={}/../../deploy/proxy-routes.json\n{}\n{}\n{}\n{}\nFS_API_PORT=1; app_scheme=http; app_hostport=app.test; collabora_upstream=http://127.0.0.1:9980\nstrip_client_auth_headers='            header_up -X-Internal-Token'\n\
+             while read -r route; do\n  case \"$route\" in /browser*|/hosting*|/cool*) caddy_proxy_handle $route; echo ;; esac\ndone < <(caddy_proxy_routes)\n",
+            crate::source_scan::BACKEND_DIR,
+            function("caddy_proxy_routes"),
             block("\nCADDY_COLLABORA_ALLOWED=(\n"),
             block("\nCADDY_COLLABORA_DENIED=(\n"),
+            function("caddy_proxy_handle"),
         );
         let output = std::process::Command::new("bash").arg("-c").arg(program).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// The paths Caddy proxies are the rows of deploy/proxy-routes.json, in its
+    /// order, each with the body limit the row gives. Vite's dev server builds
+    /// its routes from the same file (apps/frontend-web/vite.proxy.ts, checked
+    /// by proxyRoutes.contract.test.ts); a path written into the setup alone
+    /// would work in production and not in dev again (PA-163,
+    /// architecture-review-proxy-routes-2026-10-30.md).
+    #[test]
+    fn caddy_proxies_the_rows_of_the_one_route_table() {
+        let table: serde_json::Value = serde_json::from_str(&repo_file("../../deploy/proxy-routes.json")).unwrap();
+        let rows = table["routes"].as_array().expect("routes");
+        assert!(!rows.is_empty());
+        for caddyfile in [rendered_file("", "/etc/caddy/Caddyfile"), rendered_file("--dev", "/etc/caddy/Caddyfile")] {
+            let mut from = 0;
+            for row in rows {
+                let path = row["path"].as_str().unwrap();
+                let at = caddyfile[from..].find(&format!("\n    handle {path}* {{\n")).unwrap_or_else(|| panic!("{path} is not a handle, or is out of order, in the Caddyfile"));
+                from += at + 1;
+                // The handle ends at the next one: its body limit is inside.
+                let end = caddyfile[from + 1..].find("\n    handle ").map_or(caddyfile.len(), |next| from + 1 + next);
+                let handle = &caddyfile[from..end];
+                match row["body_limit"].as_str() {
+                    Some(limit) => assert!(handle.contains(&format!("max_size {limit}\n")), "{path}: {handle}"),
+                    None => assert!(!handle.contains("max_size"), "{path}: {handle}"),
+                }
+            }
+        }
+        // The Caddyfile has no route of its own that the table lacks: the
+        // setup's own list is the function that reads the file.
+        let script = super::setup_sources();
+        assert!(!script.contains("CADDY_PROXY_ROUTES"), "the route table is deploy/proxy-routes.json alone");
     }
 
     /// Collabora is reached through an allow list, not a deny list
