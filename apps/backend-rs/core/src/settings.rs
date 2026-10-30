@@ -622,6 +622,15 @@ settings! {
     /// The longest recording (minutes) that is split into stems: a longer one
     /// is refused when the job is asked for (chat-features-2026-10-22.md U).
     separation_max_minutes: u64 = 30, env("SEPARATION_MAX_MINUTES"), [], check(|value| at_least(*value, 1));
+    /// What one user's files of the chat may come to in all: what they
+    /// attached or a tool made for a conversation, and the recordings waiting
+    /// to be sent (security-leftovers-fixes-2026-10-30.md 46b). 0 turns the
+    /// limit off.
+    ai_chat_files_max_bytes_per_user: u64 = 20 * 1024 * 1024 * 1024, env("AI_CHAT_FILES_MAX_BYTES_PER_USER"), [];
+    /// What one user's jobs may hold for download at once: the outputs of the
+    /// ones that finished and the room the running ones were admitted for.
+    /// They go when downloaded or after a day. 0 turns the limit off.
+    user_job_downloads_max_bytes_per_user: u64 = 10 * 1024 * 1024 * 1024, env("USER_JOB_DOWNLOADS_MAX_BYTES_PER_USER"), [];
     /// The AI services: where each listens and which resource (group) it
     /// occupies; a model row per model of the chat and the captions.
     /// An AI service is there to take work when the table has a row for it
