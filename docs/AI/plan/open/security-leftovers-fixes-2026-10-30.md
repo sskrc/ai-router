@@ -53,7 +53,7 @@
 | 段 | 内容 | 状態 |
 | --- | --- | --- |
 | 39 | 残りのパーサを `rag_parse` に出す (7z の差し替えも) | ✅ 10-31: 7z の項目の展開 (写しで渡す)・LHA・cab (一覧)・icns・PE のアイコン・ANI・利用者の画像の `image` のデコード (サムネイル・顔の切り出し・写真の解析・高解像度化) を `rag_parse` に出した。`parse_helper` の試験 9 件 (7z の項目・LZH と cab・icns・画像・写しで渡すことの検査) と `pe_icon`・`ani_cursor`・`archive` の試験が、rag-system-dev で本物の `rag_parse` を通って 60 件通過 (ホストでは同じ試験が本体の中の代わりの経路で通る)。番人 `libunrar_and_the_preview_are_named_in_the_helpers_files_only` に delharc・cab・icns・7z のデコーダ・PE のアイコン・ANI・`ImageReader::open` を足した。`cargo test -p fs --lib` は 1572 件通過で、落ちるのは前から落ちる 2 件だけ。yrs は外に出さない (下)。[prs](../../prs/parsers-to-rag-parse-2026-10-31.md) |
-| 45a | FUSE の uid 0 をバックエンド自身に絞る | |
+| 45a | FUSE の uid 0 をバックエンド自身に絞る | ✅ 10-31: `Caller::of_request` が、要求元のプロセスが自分でない uid 0 を何も持たない利用者 (4294967294) に置き換える。例外は smbd の接続がルートを root で調べる getattr/access だけ。試験 `root_from_another_process_is_judged_as_a_user` と、dev で root の `ls` が断られ、一時の利用者で `smbclient` が通るのを確認 (例外なしでは `BAD_NETWORK_NAME`)。[prs](../../prs/fuse-root-from-other-processes-2026-10-31.md) |
 | 45b | 同じ uid のサービスの `/proc` | |
 | 45c | coolwsd の外部データと、認証なしの GET | |
 | 46a | SMB と強制ログアウト | |
