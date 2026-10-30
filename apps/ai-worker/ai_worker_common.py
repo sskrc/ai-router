@@ -8,8 +8,9 @@ import subprocess
 import sys
 import time
 import traceback
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, List, Optional, Sequence
+from typing import Any, List, Mapping, Optional
 
 import requests
 
@@ -34,23 +35,120 @@ def forbid_inspection() -> None:
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
 
-# The worker's own settings, from its environment (ai-worker.env). Which
-# features run is the backend's to decide: it calls only the ones that are on,
-# and sends what a call needs with it (the OCR device). The worker used to ask
-# the backend for the switches, which on an AI node it could not reach, so a
-# switch changed on the settings screen did not reach a remote node
-# (architecture-review-ai-node-settings-2026-10-17.md).
-SETTINGS = {
-    "photo_ai_device_policy": os.getenv("PHOTO_AI_DEVICE_POLICY", "auto"),
-    "photo_image_embedding_model": os.getenv("PHOTO_IMAGE_EMBEDDING_MODEL", "google/siglip2-base-patch16-256"),
-    # Off by default: it lets the weights repository execute its own Python
-    # inside this process. Only turn it on for a model that needs it.
-    "photo_image_embedding_trust_remote_code": os.getenv(
-        "PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE", "false"
-    ).strip().lower() in {"1", "true", "yes", "on"},
-    "photo_face_det_size": int(os.getenv("PHOTO_FACE_DET_SIZE", "640")),
-    "AI_WORKER_MODEL_IDLE_TIMEOUT": os.getenv("AI_WORKER_MODEL_IDLE_TIMEOUT", "120"),
-}
+class SettingsError(RuntimeError):
+    """ai-worker.env lacks a setting, or holds one the worker cannot read."""
+
+
+class _Variables:
+    """Reads the variables of a mapping, keeping what is wrong with them so
+    that one error names every one."""
+
+    TRUE = {"1", "true", "yes", "on"}
+    FALSE = {"0", "false", "no", "off"}
+
+    def __init__(self, environ: Mapping[str, str]):
+        self.environ = environ
+        self.problems: List[str] = []
+
+    def text(self, name: str) -> str:
+        value = self.environ.get(name)
+        if value is None:
+            self.problems.append(f"{name} is not set")
+            return ""
+        return value.strip()
+
+    def whole(self, name: str) -> int:
+        value = self.text(name)
+        try:
+            return int(value)
+        except ValueError:
+            if name in self.environ:
+                self.problems.append(f"{name}={value!r} is not a whole number")
+            return 0
+
+    def flag(self, name: str) -> bool:
+        value = self.text(name).lower()
+        if value not in self.TRUE | self.FALSE and name in self.environ:
+            self.problems.append(f"{name}={value!r} is not true or false")
+        return value in self.TRUE
+
+    def paths(self, name: str) -> List[str]:
+        return [path for path in (item.strip() for item in self.text(name).split(os.pathsep)) if path]
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    """The worker's own settings: its environment, ai-worker.env. The setup
+    writes that file from its settings table (setup/host/10-settings.sh, the
+    rows marked `a`), each row with the operator's value or the table's
+    default. The worker keeps no
+    default of its own: a copy here was one more place to change, and one
+    that could drift from the table (ai-worker-settings-2026-10-30.md).
+    A setting missing or unreadable stops the service at its start.
+
+    Which features run is the backend's to decide: it calls only the ones
+    that are on, and sends what a call needs with it (the OCR device). The
+    worker used to ask the backend for the switches, which on an AI node it
+    could not reach, so a switch changed on the settings screen did not reach
+    a remote node (architecture-review-ai-node-settings-2026-10-17.md)."""
+
+    # The photo models' device: auto, cpu, cuda, cuda:<n>, mps.
+    device_policy: str
+    image_embedding_model: str
+    # It lets the weights repository execute its own Python inside this
+    # process: only for a model that needs it.
+    image_embedding_trust_remote_code: bool
+    face_det_size: int
+    # Idle seconds after which a model is dropped (0 or less: never).
+    model_idle_timeout: int
+    max_inference_batch: int
+    # Fully idle seconds after which the process restarts (0 or less: never).
+    idle_restart_seconds: int
+    # The RSS above which the process restarts after an unload (0: never).
+    max_idle_rss_mb: int
+    drop_file_cache: bool
+    # Empty: the family's own cache directories (_model_cache_dirs).
+    model_cache_dirs: List[str]
+
+    @classmethod
+    def read(cls, environ: Mapping[str, str]) -> "WorkerSettings":
+        variable = _Variables(environ)
+        settings = cls(
+            device_policy=variable.text("PHOTO_AI_DEVICE_POLICY").lower(),
+            image_embedding_model=variable.text("PHOTO_IMAGE_EMBEDDING_MODEL"),
+            image_embedding_trust_remote_code=variable.flag("PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE"),
+            face_det_size=variable.whole("PHOTO_FACE_DET_SIZE"),
+            model_idle_timeout=variable.whole("AI_WORKER_MODEL_IDLE_TIMEOUT"),
+            max_inference_batch=max(1, variable.whole("AI_WORKER_MAX_INFERENCE_BATCH")),
+            idle_restart_seconds=variable.whole("AI_WORKER_IDLE_RESTART_SECONDS"),
+            max_idle_rss_mb=variable.whole("AI_WORKER_MAX_IDLE_RSS_MB"),
+            drop_file_cache=variable.flag("AI_WORKER_DROP_FILE_CACHE"),
+            model_cache_dirs=variable.paths("AI_WORKER_MODEL_CACHE_DIRS"),
+        )
+        if variable.problems:
+            raise SettingsError(
+                "ai-worker.env, which the setup writes from its settings table: " + "; ".join(variable.problems)
+            )
+        return settings
+
+
+_SETTINGS: Optional[WorkerSettings] = None
+
+
+def settings() -> WorkerSettings:
+    """The settings, read from the environment at the first call (the service
+    makes it at its start, so a missing one stops it there); the service runs
+    with these until it restarts. A test swaps them with `use_settings`."""
+    global _SETTINGS
+    if _SETTINGS is None:
+        _SETTINGS = WorkerSettings.read(os.environ)
+    return _SETTINGS
+
+
+def use_settings(value: Optional[WorkerSettings]) -> None:
+    """Replace the settings (None: read the environment again at the next call)."""
+    global _SETTINGS
+    _SETTINGS = value
 
 
 def _query_gpu_inventory() -> List[dict]:
@@ -193,34 +291,10 @@ def log_info(msg: str) -> None:
     print(f"[{timestamp}] INFO: {msg}", flush=True)
 
 
-def config_value(key: str, default=None):
-    return SETTINGS.get(key, default)
-
-
-def str_config(key: str, default: str = "") -> str:
-    value = config_value(key, default)
-    return str(value).strip() if value is not None else default
-
-
-def bool_config(key: str, default: bool = False) -> bool:
-    value = config_value(key, default)
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}
-
-
-def int_config(key: str, default: int) -> int:
-    value = config_value(key, default)
-    try:
-        return int(value)
-    except Exception:
-        return default
-
-
-def provider_signature(keys: Sequence[str]) -> str:
-    data = {key: config_value(key) for key in keys}
+def provider_signature(*names: str) -> str:
+    """A hash of the named settings: a resident model is current while it is the same."""
+    current = settings()
+    data = {name: getattr(current, name) for name in names}
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -229,7 +303,7 @@ def model_idle_timeout_seconds() -> int:
 
     Zero or a negative value disables idle unloading.
     """
-    return int_config("AI_WORKER_MODEL_IDLE_TIMEOUT", 120)
+    return settings().model_idle_timeout
 
 
 def _malloc_trim() -> None:
@@ -246,9 +320,9 @@ def _malloc_trim() -> None:
 
 
 def _model_cache_dirs() -> List[str]:
-    configured = os.getenv("AI_WORKER_MODEL_CACHE_DIRS")
-    if configured:
-        return [path for path in (item.strip() for item in configured.split(os.pathsep)) if path]
+    current = settings()
+    if current.model_cache_dirs:
+        return list(current.model_cache_dirs)
     home = os.path.expanduser("~")
     xdg_cache = os.getenv("XDG_CACHE_HOME") or os.path.join(home, ".cache")
     hf_home = os.getenv("HF_HOME") or os.path.join(xdg_cache, "huggingface")
@@ -285,7 +359,7 @@ def drop_model_file_cache() -> None:
     after the models are unloaded. The files are read-only, so the pages are
     clean and droppable; the next model load re-reads them from disk.
     """
-    if os.getenv("AI_WORKER_DROP_FILE_CACHE", "true").strip().lower() in {"0", "false", "no", "off"}:
+    if not settings().drop_file_cache:
         return
     fadvise = getattr(os, "posix_fadvise", None)
     if fadvise is None:

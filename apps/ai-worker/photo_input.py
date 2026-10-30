@@ -6,7 +6,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from ai_worker_common import pick_cuda_device, str_config
+from ai_worker_common import pick_cuda_device, settings
 
 # HEIF/HEIC decoding is registered once per process.
 try:
@@ -46,7 +46,7 @@ def resolve_photo_gpu_index(policy: str) -> int:
 
 
 def resolve_photo_device() -> str:
-    policy = str_config("photo_ai_device_policy", "auto").lower()
+    policy = settings().device_policy
     if policy == "cpu":
         return "cpu"
     try:

@@ -3,6 +3,11 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 from face_worker import (  # noqa: E402
     active_session_providers,

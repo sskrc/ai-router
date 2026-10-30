@@ -18,6 +18,11 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import fake_separator_engine  # noqa: E402
 import main  # noqa: E402
 import separator_worker  # noqa: E402

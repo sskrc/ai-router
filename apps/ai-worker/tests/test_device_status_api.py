@@ -8,6 +8,11 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import clip_worker  # noqa: E402
 import face_worker  # noqa: E402
@@ -112,16 +117,17 @@ class DeviceStatusApiTests(unittest.TestCase):
 
 
 class IdleRestartConfigTests(unittest.TestCase):
-    def test_idle_restart_seconds_env_parsing(self):
-        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "0"}):
-            self.assertEqual(main.idle_restart_seconds(), 0)
-        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "900"}):
+    def test_the_restart_limits_are_the_settings(self):
+        from ai_worker_common import WorkerSettings, use_settings
+
+        env = {**table_env.worker_environment(), "AI_WORKER_IDLE_RESTART_SECONDS": "900", "AI_WORKER_MAX_IDLE_RSS_MB": "0"}
+        try:
+            use_settings(WorkerSettings.read(env))
             self.assertEqual(main.idle_restart_seconds(), 900)
-        with patch.dict(os.environ, {"AI_WORKER_IDLE_RESTART_SECONDS": "bogus"}):
-            self.assertEqual(main.idle_restart_seconds(), 600)
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("AI_WORKER_IDLE_RESTART_SECONDS", None)
-            self.assertEqual(main.idle_restart_seconds(), 600)
+            self.assertEqual(main.max_idle_rss_mb(), 0)
+        finally:
+            table_env.install()
+        self.assertEqual(main.idle_restart_seconds(), 600)
 
 
 if __name__ == "__main__":

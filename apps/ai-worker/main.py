@@ -30,6 +30,7 @@ from ai_worker_common import (  # noqa: E402
     log_error,
     log_info,
     model_idle_timeout_seconds,
+    settings,
 )
 
 # The AI services, as the repository lists them for the setup, the backend
@@ -70,20 +71,14 @@ MAX_ENCODE_TEXT_CHARS = 512
 MAX_ENCODE_TEXT_BODY_BYTES = 1024 * 1024
 
 
-def _max_inference_batch() -> int:
+def max_inference_batch() -> int:
     """Largest group of images handed to the models in one forward pass.
 
     The photo index worker sends ~12, but the endpoint must not let an
     arbitrarily large request decide how much lands on the GPU at once, so a
     bigger batch is split into chunks of this size.
     """
-    try:
-        return max(1, int(os.getenv("AI_WORKER_MAX_INFERENCE_BATCH", "16")))
-    except ValueError:
-        return 16
-
-
-MAX_INFERENCE_BATCH = _max_inference_batch()
+    return settings().max_inference_batch
 
 
 # --- Images arrive as multipart/form-data only ------------------------------
@@ -162,13 +157,13 @@ async def _read_capped_body(request: Request, limit: int) -> bytes:
 
 
 async def _batched(lock: asyncio.Lock, items: list, run: Callable[[list], list]) -> list:
-    """``run`` over ``items`` in chunks of ``MAX_INFERENCE_BATCH``, holding the
+    """``run`` over ``items`` in chunks of ``max_inference_batch()``, holding the
     inference lock once for the whole call: an oversized request cannot put
     an unbounded batch on the GPU."""
     results: list = []
     async with lock:
-        for start in range(0, len(items), MAX_INFERENCE_BATCH):
-            results.extend(await asyncio.to_thread(run, items[start : start + MAX_INFERENCE_BATCH]))
+        for start in range(0, len(items), max_inference_batch()):
+            results.extend(await asyncio.to_thread(run, items[start : start + max_inference_batch()]))
     return results
 
 
@@ -288,8 +283,8 @@ def _clip_routes(app: FastAPI, lock: asyncio.Lock) -> None:
             # lock for up to 1200 seconds. The runtime's own lock already
             # serialises the actual GPU work, so the two paths interleave one
             # forward pass at a time.
-            for start in range(0, len(texts), MAX_INFERENCE_BATCH):
-                chunk = texts[start : start + MAX_INFERENCE_BATCH]
+            for start in range(0, len(texts), max_inference_batch()):
+                chunk = texts[start : start + max_inference_batch()]
                 chunk_model, chunk_vectors = await asyncio.to_thread(clip_worker.encode_texts, chunk)
                 model_id = chunk_model or model_id
                 vectors.extend(chunk_vectors)
@@ -437,10 +432,7 @@ def idle_restart_seconds() -> int:
     models load lazily, so the fresh process stays small until the next
     request. Zero or a negative value disables the restart.
     """
-    try:
-        return int(os.getenv("AI_WORKER_IDLE_RESTART_SECONDS", "600"))
-    except ValueError:
-        return 600
+    return settings().idle_restart_seconds
 
 
 def _current_rss_mb() -> int:
@@ -457,10 +449,7 @@ def _current_rss_mb() -> int:
 def max_idle_rss_mb() -> int:
     """RSS ceiling after an unload; above it the process restarts itself so
     the memory is guaranteed back to the OS. 0 disables."""
-    try:
-        return int(os.getenv("AI_WORKER_MAX_IDLE_RSS_MB", "2048"))
-    except ValueError:
-        return 2048
+    return settings().max_idle_rss_mb
 
 
 def _maybe_restart_after_unload() -> None:
@@ -620,6 +609,9 @@ if __name__ == "__main__":
     import uvicorn
 
     family = (os.getenv("AI_WORKER_MODE") or "").strip().lower()
+    # A setting missing from ai-worker.env stops the service here, not at the
+    # first request that needs it.
+    settings()
     app = create_app(family)
     log_info(f"AI worker ({family}) ready")
     uvicorn.run(

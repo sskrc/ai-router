@@ -5,6 +5,11 @@ from types import ModuleType
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import clip_worker  # noqa: E402
 from clip_worker import (  # noqa: E402
@@ -132,9 +137,7 @@ class EmbeddingFp32RetryTests(unittest.TestCase):
         runtime = ClipRuntime()
         with patch.dict(sys.modules, {"torch": fake_torch, "transformers": fake_transformers}), patch.object(
             clip_worker, "resolve_photo_device", return_value="cuda:0"
-        ), patch.object(clip_worker, "cuda_has_fast_fp16", return_value=True), patch.object(
-            clip_worker, "bool_config", lambda key, default=False: default
-        ):
+        ), patch.object(clip_worker, "cuda_has_fast_fp16", return_value=True):
             runtime._load_embedding_model()
             self.assertEqual(runtime.embedding_dtype, "fp16")
             # The retry: same settings, but it must not keep the fp16 model.

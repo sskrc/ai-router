@@ -11,7 +11,7 @@ from typing import List, Optional, Sequence
 import numpy as np
 from PIL import Image
 
-from ai_worker_common import int_config, log_error, log_info, provider_signature, release_torch_memory, str_config
+from ai_worker_common import log_error, log_info, provider_signature, release_torch_memory, settings
 from photo_input import load_image_bytes, resolve_photo_gpu_index
 
 
@@ -177,7 +177,7 @@ class FaceRuntime:
         self.face_last_used = 0.0
 
     def _face_signature(self) -> str:
-        return provider_signature(["photo_ai_device_policy", "photo_face_det_size"])
+        return provider_signature("device_policy", "face_det_size")
 
     def _load_face_app(self) -> None:
         signature = self._face_signature()
@@ -193,7 +193,7 @@ class FaceRuntime:
             self.face_execution_providers = []
             self.face_ctx_id = None
             self.face_load_error = None
-            device_policy = str_config("photo_ai_device_policy", "auto").lower()
+            device_policy = settings().device_policy
             gpu_device_id = 0 if device_policy == "cpu" else resolve_photo_gpu_index(device_policy)
             requested_device, providers = resolve_face_analysis_providers(
                 sorted(available_onnxruntime_providers()),
@@ -219,7 +219,7 @@ class FaceRuntime:
                         preload_gpu_runtime_libraries()
                     ctx_id = gpu_device_id if attempt_device == "cuda" else -1
                     app = FaceAnalysis(name="buffalo_l", providers=attempt_providers)
-                    det_size = int_config("photo_face_det_size", 640)
+                    det_size = settings().face_det_size
                     app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
 
                     # Report the provider ONNX Runtime actually initialized;

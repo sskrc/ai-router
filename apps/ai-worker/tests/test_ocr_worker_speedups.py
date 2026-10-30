@@ -5,6 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import ocr_worker  # noqa: E402
 from ocr_worker import (  # noqa: E402

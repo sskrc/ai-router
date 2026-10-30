@@ -13,13 +13,12 @@ import numpy as np
 from PIL import Image
 
 from ai_worker_common import (
-    bool_config,
     cuda_has_fast_fp16,
     log_error,
     log_info,
     provider_signature,
     release_torch_memory,
-    str_config,
+    settings,
 )
 from photo_input import cuda_index, load_image_bytes, normalize_device, resolve_photo_device
 
@@ -130,11 +129,9 @@ class ClipRuntime:
 
     def _embedding_signature(self) -> str:
         return provider_signature(
-            [
-                "photo_ai_device_policy",
-                "photo_image_embedding_model",
-                "photo_image_embedding_trust_remote_code",
-            ]
+            "device_policy",
+            "image_embedding_model",
+            "image_embedding_trust_remote_code",
         )
 
     def _load_embedding_model(self, force_fp32: bool = False) -> None:
@@ -164,8 +161,8 @@ class ClipRuntime:
             self.embedding_model = None
             self.embedding_processor = None
             self.embedding_device = "none"
-            self.embedding_model_id = str_config("photo_image_embedding_model", "google/siglip2-base-patch16-256")
-            trust_remote_code = bool_config("photo_image_embedding_trust_remote_code", False)
+            self.embedding_model_id = settings().image_embedding_model
+            trust_remote_code = settings().image_embedding_trust_remote_code
             try:
                 import torch
                 # Auto* rather than CLIP*: SigLIP / multilingual towers are a
@@ -444,7 +441,7 @@ class ClipRuntime:
         )
         return {
             "provider": embedding_provider,
-            "model": self.embedding_model_id or str_config("photo_image_embedding_model", "google/siglip2-base-patch16-256"),
+            "model": self.embedding_model_id or settings().image_embedding_model,
             "device": self.embedding_device,
             "loaded": self.embedding_model is not None,
             # For the backend: the vector width decides the Qdrant photo

@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import sys
 import tempfile
@@ -6,6 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import ai_worker_common  # noqa: E402
 from ai_worker_common import (  # noqa: E402
@@ -94,7 +100,7 @@ class FaceProviderDeviceIdTests(unittest.TestCase):
 class DropModelFileCacheTests(unittest.TestCase):
     def test_disabled_via_env_skips_cache_walk(self):
         with (
-            patch.dict(os.environ, {"AI_WORKER_DROP_FILE_CACHE": "false"}),
+            patch.object(ai_worker_common, "settings", return_value=dataclasses.replace(ai_worker_common.settings(), drop_file_cache=False)),
             patch.object(ai_worker_common, "_model_cache_dirs") as cache_dirs,
         ):
             drop_model_file_cache()
@@ -107,7 +113,6 @@ class DropModelFileCacheTests(unittest.TestCase):
             small = Path(tmp_dir) / "config.json"
             small.write_bytes(b"{}")
             with (
-                patch.dict(os.environ, {"AI_WORKER_DROP_FILE_CACHE": "true"}),
                 patch.object(ai_worker_common, "_model_cache_dirs", return_value=[tmp_dir]),
             ):
                 drop_model_file_cache()

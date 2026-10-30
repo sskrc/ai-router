@@ -17,6 +17,11 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import clip_worker  # noqa: E402
 import face_worker  # noqa: E402
@@ -142,10 +147,10 @@ class EmbedApiTests(unittest.TestCase):
         self.assertEqual([item["image_embedding"] for item in results], [[99.0], [99.0]])
 
     def test_an_oversized_batch_is_chunked_instead_of_rejected(self):
-        count = main.MAX_INFERENCE_BATCH + 3
+        count = main.max_inference_batch() + 3
         response = self.embed([png_bytes("red")] * count)
         self.assertEqual(len(response.json()["results"]), count)
-        self.assertEqual(self.runtime.encode_images_calls, [main.MAX_INFERENCE_BATCH, 3])
+        self.assertEqual(self.runtime.encode_images_calls, [main.max_inference_batch(), 3])
 
     def test_base64_json_is_no_longer_taken(self):
         # AR-108: images arrive as multipart only.

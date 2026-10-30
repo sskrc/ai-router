@@ -15,6 +15,11 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import table_env  # noqa: E402
+
+table_env.install()  # the worker's settings: the table's defaults
 
 import clip_worker  # noqa: E402
 import main  # noqa: E402
@@ -71,14 +76,14 @@ class EncodeTextApiTests(unittest.TestCase):
         self.assertEqual(payload["vectors"], [None])
 
     def test_an_oversized_request_is_chunked_instead_of_rejected(self):
-        count = main.MAX_INFERENCE_BATCH + 3
+        count = main.max_inference_batch() + 3
         if count > main.MAX_ENCODE_TEXTS:
             self.skipTest("AI_WORKER_MAX_INFERENCE_BATCH leaves no room under the cap")
         response = self.encode({"texts": ["query"] * count})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(response.json()["vectors"]), count)
         self.assertEqual(
-            self.runtime.encode_texts_calls, [main.MAX_INFERENCE_BATCH, 3]
+            self.runtime.encode_texts_calls, [main.max_inference_batch(), 3]
         )
 
     def test_request_validation(self):
@@ -273,9 +278,7 @@ class EmbeddingResidencyTests(unittest.TestCase):
 
     def test_an_explicit_unload_drops_it_even_with_search_enabled(self):
         runtime = self._runtime()
-        with patch.object(clip_worker, "bool_config", lambda key, default=False: True), patch.object(
-            clip_worker, "release_torch_memory", lambda: None
-        ):
+        with patch.object(clip_worker, "release_torch_memory", lambda: None):
             runtime.unload_embedding()
         self.assertIsNone(runtime.embedding_model)
         self.assertIsNone(runtime.embedding_processor)
