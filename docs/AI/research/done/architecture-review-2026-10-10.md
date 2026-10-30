@@ -1,6 +1,6 @@
 # 設計の監査 (2026-10-10)
 
-> **2026-10-19: 方針 [architecture-review-2026-10-16.md](../../plan/done/architecture-review-2026-10-16.md) の段が全部済んだので、この文書を done に移した。** 残った項目 (AR-8・AR-27・AR-28・AR-37・AR-39・AR-48・AR-55・AR-80・AR-81・AR-82・AR-84・AR-86・AR-89・AR-105・AR-107・AR-110・AR-116) は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に分けた。
+> **2026-10-19: 方針 [architecture-review-2026-10-16.md](../../plan/done/architecture-review-2026-10-16.md) の段が全部済んだので、この文書を done に移した。** 残った項目 (AR-8・AR-27・AR-28・AR-37・AR-39・AR-48・AR-55・AR-80・AR-81・AR-82・AR-84・AR-86・AR-89・AR-105・AR-107・AR-110・AR-116) は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に分けた。
 
 このシステムには「ここ 1 か所に寄せた」とコメントに書かれた部品が多い。
 設定の表、OpenAI 互換のワイヤ層、可視性の抽出子、API のパスの組み立て、ファイル形式の表、ショートカットのディスパッチャ、Qdrant のクライアントなどがそうだ。
@@ -141,7 +141,7 @@ ID (`AR-n`) は振り直さない。直したら本文から消し、要約は�
 
 AR-1〜7 は 2026-10-17 までに直した。書き換わる static を持ち主の状態へ移したのが最後 (AR-7。prs `architecture-review-chat-state-2026-10-17.md`)。
 
-残った AR-8 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-8 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
@@ -153,25 +153,25 @@ AR-1〜7 は 2026-10-17 までに直した。書き換わる static を持ち主
 
 ## HTTP API と認証
 
-残った AR-27・AR-28 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-27・AR-28 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
 ## 設定
 
-残った AR-37・AR-39 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-37・AR-39 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
 ## ジョブ基盤とワーカー
 
-残った AR-48 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-48 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
 ## AI・LLM
 
-残った AR-55 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-55 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
@@ -181,19 +181,19 @@ AR-1〜7 は 2026-10-17 までに直した。書き換わる static を持ち主
 
 ## フロントエンド
 
-残った AR-80・AR-81・AR-82・AR-84・AR-86・AR-89 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-80・AR-81・AR-82・AR-84・AR-86・AR-89 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
 ## セットアップ・運用・他のアプリ
 
-残った AR-105・AR-107・AR-110 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-105・AR-107・AR-110 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 
 ## 使われていないコード
 
-残った AR-116 は [architecture-review-remaining-2026-10-19.md](../open/architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
+残った AR-116 は [architecture-review-remaining-2026-10-19.md](architecture-review-remaining-2026-10-19.md) に移した (2026-10-19)。
 
 ---
 

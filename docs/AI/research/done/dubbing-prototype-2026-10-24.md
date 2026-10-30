@@ -1,6 +1,6 @@
 # 吹き替えの試作の測定 (段 I3) (2026-10-24)
 
-**済み (2026-10-26)**: この測定に従った吹き替え (段 I4) は 2026-10-24 に入った ([dubbing-2026-10-24.md](../../prs/dubbing-2026-10-24.md))。下の「測れなかったこと」の GPU での時間と耳での確認は、[device-verification-pending-2026-10-13.md](../open/device-verification-pending-2026-10-13.md) の「吹き替えの試作」「吹き替え (I4)」に残っている。
+**済み (2026-10-26)**: この測定に従った吹き替え (段 I4) は 2026-10-24 に入った ([dubbing-2026-10-24.md](../../prs/dubbing-2026-10-24.md))。下の「測れなかったこと」の GPU での時間と耳での確認は、[device-verification-pending-2026-10-13.md](device-verification-pending-2026-10-13.md) の「吹き替えの試作」「吹き替え (I4)」に残っている。
 
 方針は chat-features-2026-10-22.md の I (吹き替え)。分離 (U) と読み上げ (F) を cue の時刻に合わせて鳴らす試作を作り、手元の CPU で測った。
 試作は `apps/ai-worker/prototypes/dub_prototype.py` (サービスの一部ではなく、CI でも走らせない)。**I4 には着手していない** (この測定の時点)。
