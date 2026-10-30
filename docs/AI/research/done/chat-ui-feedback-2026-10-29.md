@@ -2,7 +2,7 @@
 
 ユーザーの指摘 (スクリーンショット 2 枚付き) を、コードで原因まで追った。この文書は事実だけを書く。直し方は [chat-ui-feedback-2026-10-29.md](../../plan/done/chat-ui-feedback-2026-10-29.md) (plan)。
 
-**6 を除いて直した** ([prs/chat-ui-feedback-2026-10-29.md](../../prs/chat-ui-feedback-2026-10-29.md))。6 (会話のファイルをまとめる案) と、検証の途中で見つけた答えの追従の不具合は [chat-ui-feedback-remaining-2026-10-29.md](../open/chat-ui-feedback-remaining-2026-10-29.md) に分けた。
+**6 を除いて直した** ([prs/chat-ui-feedback-2026-10-29.md](../../prs/chat-ui-feedback-2026-10-29.md))。6 (会話のファイルをまとめる案) と、検証の途中で見つけた答えの追従の不具合は [chat-ui-feedback-remaining-2026-10-29.md](chat-ui-feedback-remaining-2026-10-29.md) に分けた。
 
 ## 1. 答えている間は、モデルと思考の深さを変えられない
 
@@ -36,7 +36,7 @@
 
 ## 6. 周りの AI が作ったものと、チャットに上げたものを 1 つにまとめる案
 
-[chat-ui-feedback-remaining-2026-10-29.md](../open/chat-ui-feedback-remaining-2026-10-29.md) に分けた (ユーザーの判断待ち)。
+[chat-ui-feedback-remaining-2026-10-29.md](chat-ui-feedback-remaining-2026-10-29.md) に分けた (ユーザーの判断待ち)。
 
 ## 7. Web 検索の画像の格子が、空の枠だけになる
 

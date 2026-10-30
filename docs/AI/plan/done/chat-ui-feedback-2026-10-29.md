@@ -2,7 +2,7 @@
 
 調査: [chat-ui-feedback-2026-10-29.md](../../research/done/chat-ui-feedback-2026-10-29.md) (research)。番号は調査の節と同じ。記録: [prs/chat-ui-feedback-2026-10-29.md](../../prs/chat-ui-feedback-2026-10-29.md)。
 
-U6 (ユーザーの判断待ち) は [chat-ui-feedback-remaining-2026-10-29.md](../open/chat-ui-feedback-remaining-2026-10-29.md) に分けた。
+U6 (ユーザーの判断待ち) は [chat-ui-feedback-remaining-2026-10-29.md](chat-ui-feedback-remaining-2026-10-29.md) に分けた。
 
 ## 進捗
 

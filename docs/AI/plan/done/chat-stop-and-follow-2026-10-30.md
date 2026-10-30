@@ -3,7 +3,7 @@
 元の調査:
 
 - [chat-generation-blocking-and-display-remaining-2026-10-29.md](../../research/done/chat-generation-blocking-and-display-remaining-2026-10-29.md): yt-dlp のダウンロードが停止を見ない。
-- [chat-ui-feedback-remaining-2026-10-29.md](../../research/open/chat-ui-feedback-remaining-2026-10-29.md) の 2: 最下部で送ると、答えを追いかけないことがある。
+- [chat-ui-feedback-remaining-2026-10-29.md](../../research/done/chat-ui-feedback-remaining-2026-10-29.md) の 2: 最下部で送ると、答えを追いかけないことがある。
 - [security-leftovers-remaining-2026-10-26.md](../../research/open/security-leftovers-remaining-2026-10-26.md) の 46「AI チャット」: 承認した操作の実行の束縛 (SE-31) が `task_delegate` の子にしか効かない、行を名指ししないカードの結果 (SE-33)、変換の停止スイッチ (SE-78)。詳細は [security-review-fixes-2026-10-12.md](../../prs/security-review-fixes-2026-10-12.md) の段 8 の「気づいた別の問題」。
 
 ## 方針
