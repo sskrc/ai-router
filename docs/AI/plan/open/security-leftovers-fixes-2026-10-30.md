@@ -61,8 +61,8 @@
 | 46c | 共同編集の作業量と yrs の検査 | |
 | 46d | 写真 (人物の削除・重い読みの門・隠れた名前・SSE) | |
 | 46e | GPU と変換器 (realesrgan の CPU・`/dev/pts`・バックアップの symlink) | |
-| 47a | モバイルの自動削除 | |
-| 47b | USDZ の外のテクスチャ | |
+| 47a | モバイルの自動削除 | ✅ 行わない: サーバーは内容のハッシュを持たない (`metadata.sql` の inodes・blobs に列が無く、`Inode` の JSON にも無い。dedup 削除後は書く経路ごとの再計算もない)。返すには全部の書き込みの経路 (FUSE・アップロード・WebDAV・Drive) でハッシュを持ち続けるか、整理のたびに全写真を読み直すかになり、このセッションの範囲の「小さな欠陥」に収まらない。今の mtime・ctime の全部一致 (SE-50) は、書き込みが ctime を動かし誰も戻せないので、同期後の差し替えを止めている。残る根 (初回同期の前に同名・同サイズを置く) は調査 47 に残す。Flutter は手元にあるが、サーバー側の変更が要るので確かめる対象が無い |
+| 47b | USDZ の外のテクスチャ | ✅ `usdImport.ts` の `composeUsd` が `USDComposer` にマネージャを渡さない (`null`)。新しい `__tests__/usdComposeExternal.test.ts` は、`DefaultLoadingManager` に URL の変換を置いた状態で、中に無い外部のテクスチャを名指す USDA を組み、変換が呼ばれず `Image` も作られないことを見る。直す前の版では `['external-texture.png']` が呼ばれて落ち、直して通る。`usdParse.test.ts` も通る (全 8 件)。tsc・eslint 0 件。three を上げるときの見直し (USDComposer・FBX・`usdParse.ts`) は `composeUsd` のコメントに残した |
 | 47c | Netron・電子書籍・XSLT | |
 | 47d | Mermaid の SVG | |
 | 47e | ドラッグの記録 | |
