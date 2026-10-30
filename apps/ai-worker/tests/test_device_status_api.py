@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -21,6 +22,9 @@ import ocr_worker  # noqa: E402
 from ai_worker_common import resolve_yomitoku_device  # noqa: E402
 
 
+ROOT = Path(__file__).resolve().parents[3]
+
+
 class FakeFamilyRuntime:
     """A family's runtime: what it was asked, and its status."""
 
@@ -29,19 +33,24 @@ class FakeFamilyRuntime:
         self.status_calls: list = []
         self.loads: list = []
         self.unloads = 0
+        self.in_memory = False
 
     def status(self, ensure_loaded: bool = False, device=None) -> dict:
         self.status_calls.append((ensure_loaded, device))
+        if ensure_loaded:
+            self.in_memory = True
         return dict(self.part)
 
     def load(self, device=None) -> None:
         self.loads.append(device)
+        self.in_memory = True
 
     def unload(self) -> None:
         self.unloads += 1
+        self.in_memory = False
 
     def loaded(self) -> bool:
-        return len(self.status_calls) > 1
+        return self.in_memory
 
 
 OCR = {"ocr": {"provider": "yomitoku", "device": "cuda", "actual_device": "cuda"}}
@@ -110,6 +119,38 @@ class DeviceStatusApiTests(unittest.TestCase):
         self.assertEqual(client.post("/api/ai/unload").json(), {"status": "ok"})
         self.assertEqual((fakes["face"].loads, fakes["face"].unloads), (["cpu"], 1))
         self.assertEqual((fakes["clip"].loads, fakes["clip"].unloads, fakes["yomitoku"].unloads), ([], 0, 0))
+
+    def test_each_family_keeps_the_lifecycle_the_shared_example_gives(self):
+        # docs/ai-service-lifecycle.json: the Rust whisper service
+        # (core/src/whisper_service) is tested against the same example. The
+        # two implementations stay two; the agreement is the example
+        # (ai-worker-lifecycle-contract-2026-10-30.md).
+        contract = json.loads((ROOT / "docs" / "ai-service-lifecycle.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(contract["scenarios"]), 3, "the example lost its scenarios")
+        for family in ("yomitoku", "face", "clip"):
+            for scenario in contract["scenarios"]:
+                label = f"{family}: {scenario['name']}"
+                fakes = self.runtimes()
+                fakes[family].in_memory = scenario["initially"]["loaded"]
+                loads_before = len(fakes[family].loads)
+                client = TestClient(main.create_app(family))
+                for step in scenario["steps"]:
+                    request = step["request"]
+                    response = {
+                        "status": lambda: client.get("/api/ai/status"),
+                        "load": lambda: client.post("/api/ai/load"),
+                        "unload": lambda: client.post("/api/ai/unload"),
+                    }[request]()
+                    self.assertEqual(response.status_code, 200, f"{label}: {request}")
+                    body = response.json()
+                    for field, value in step["expect"].items():
+                        self.assertEqual(body.get(field), value, f"{label}: {request}: {field} in {body}")
+                    if request == "status":
+                        self.assertIsInstance(body["loaded"], bool, label)
+                        self.assertIsInstance(body.get("busy", False), bool, label)
+                self.assertEqual(fakes[family].in_memory, scenario["finally"]["loaded"], label)
+                if scenario["name"] == "poll_does_not_load":
+                    self.assertEqual(len(fakes[family].loads), loads_before, label)
 
     def test_an_unknown_family_is_refused(self):
         with self.assertRaises(ValueError):

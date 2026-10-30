@@ -1,0 +1,46 @@
+{
+  "about": "AI サービスの /api/ai/status・load・unload の約束の例。docs/ai-service-protocols.md の「状態・読み込み・下ろす」の節が指す。ai-worker (Python、apps/ai-worker/tests/test_device_status_api.py) と whisper サービス (Rust、core/src/whisper_service) の試験が、同じこの例で確かめる。実装は 2 つのまま。例を変えたら両方が落ちる。",
+  "answer": {
+    "status_code": 200,
+    "carries": "どの応答も、本文は JSON の連想配列で `status` が \"ok\"。`expect` に書いた欄は、その値で返す。書いていない欄は、サービスごとに足してよい。",
+    "status_fields": {
+      "loaded": "bool、必須。モデルがメモリにあるか。",
+      "busy": "bool、あれば。要求かジョブを処理している間 true。"
+    }
+  },
+  "scenarios": [
+    {
+      "name": "poll_does_not_load",
+      "about": "死活の巡回 (15 秒ごと) の status は、モデルを載せない。載せるとアイドルの解放が効かなくなる。",
+      "initially": { "loaded": false },
+      "steps": [
+        { "request": "status", "expect": { "status": "ok", "loaded": false } },
+        { "request": "status", "expect": { "status": "ok", "loaded": false } }
+      ],
+      "finally": { "loaded": false }
+    },
+    {
+      "name": "unload_releases_the_model",
+      "about": "載っているモデルを unload で下ろすと、status は loaded が false になる。下ろしていても unload は成功する。",
+      "initially": { "loaded": true },
+      "steps": [
+        { "request": "status", "expect": { "status": "ok", "loaded": true } },
+        { "request": "unload", "expect": { "status": "ok" } },
+        { "request": "status", "expect": { "status": "ok", "loaded": false } },
+        { "request": "unload", "expect": { "status": "ok" } }
+      ],
+      "finally": { "loaded": false }
+    },
+    {
+      "name": "load_then_unload",
+      "about": "load は 200 で status ok。load の後に unload すれば、下りている。",
+      "initially": { "loaded": false },
+      "steps": [
+        { "request": "load", "expect": { "status": "ok" } },
+        { "request": "unload", "expect": { "status": "ok" } },
+        { "request": "status", "expect": { "status": "ok", "loaded": false } }
+      ],
+      "finally": { "loaded": false }
+    }
+  ]
+}

@@ -50,6 +50,8 @@
 
 今の AI サービス (ai-worker・whisper) と同じです。
 
+この 3 つの要求の約束は、例が 1 つの JSON にあります: [ai-service-lifecycle.json](ai-service-lifecycle.json)。ai-worker (Python) の試験と whisper サービス (Rust) の試験が、同じこの例で確かめます。実装は 2 つのままです。約束を変えるときは、表とこの例を直します。
+
 | 要求 | 応答 | 意味 |
 | --- | --- | --- |
 | `GET /api/ai/status` | `200 {"status": "ok", "loaded": bool, "busy": bool, ...}` | モデルを載せているか、仕事中か。**この要求でモデルを載せてはいけません** (15 秒ごとの死活の巡回が呼びます)。`busy` は、要求かジョブを処理している間 `true` |

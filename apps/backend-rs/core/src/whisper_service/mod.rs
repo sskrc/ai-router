@@ -235,6 +235,16 @@ async fn transcribe(
 /// The working directory for received media (`$RAG_DATA_DIR/tmp/whisper`).
 const WORK_KIND: &str = "whisper";
 
+fn router(state: Arc<ServiceState>) -> Router {
+    Router::new()
+        .route("/api/ai/status", get(status))
+        .route("/api/ai/load", post(load))
+        .route("/api/ai/unload", post(unload))
+        .route("/api/ai/transcribe", post(transcribe))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024 * 1024))
+        .with_state(state)
+}
+
 pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // What a previous run left behind (it was killed mid-request).
     crate::scratch::clear_work_dir(WORK_KIND);
@@ -245,13 +255,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         loaded: AtomicBool::new(false),
     });
 
-    let app = Router::new()
-        .route("/api/ai/status", get(status))
-        .route("/api/ai/load", post(load))
-        .route("/api/ai/unload", post(unload))
-        .route("/api/ai/transcribe", post(transcribe))
-        .layer(DefaultBodyLimit::max(8 * 1024 * 1024 * 1024))
-        .with_state(state);
+    let app = router(state);
 
     // The loopback only, whatever the deployment: it asks for no key. Its
     // port is the list's (`deploy/ai-services.json`), as the setup's routes
@@ -338,5 +342,58 @@ mod tests {
         let payload = body_json(response.into_response()).await;
         assert_eq!(payload["busy"], serde_json::json!(true));
         drop(held);
+    }
+
+    /// The lifecycle every AI service keeps (`/api/ai/status`, `load`,
+    /// `unload`), as `docs/ai-service-lifecycle.json` gives it. The Python
+    /// ai-worker's test reads the same file: the two implementations stay two
+    /// (whisper is Rust on purpose), the agreement is the example
+    /// (ai-worker-lifecycle-contract-2026-10-30.md).
+    #[tokio::test]
+    async fn it_keeps_the_lifecycle_the_shared_example_gives() {
+        use axum::body::Body;
+        use axum::http::{Method, Request};
+        use tower::ServiceExt;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ai-service-lifecycle.json");
+        let contract: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("the shared example")).expect("json");
+        let scenarios = contract["scenarios"].as_array().expect("scenarios");
+        assert!(scenarios.len() >= 3, "the example lost its scenarios");
+
+        for scenario in scenarios {
+            let name = scenario["name"].as_str().expect("name");
+            let state = test_state();
+            state.mark_loaded(scenario["initially"]["loaded"].as_bool().expect("initially.loaded"));
+            let app = router(state.clone());
+            for step in scenario["steps"].as_array().expect("steps") {
+                let request = step["request"].as_str().expect("request");
+                let (method, uri) = match request {
+                    "status" => (Method::GET, "/api/ai/status"),
+                    "load" => (Method::POST, "/api/ai/load"),
+                    "unload" => (Method::POST, "/api/ai/unload"),
+                    other => panic!("{name}: unknown request {other}"),
+                };
+                let response = app
+                    .clone()
+                    .oneshot(Request::builder().method(method).uri(uri).body(Body::empty()).unwrap())
+                    .await
+                    .expect("response");
+                assert_eq!(response.status(), StatusCode::OK, "{name}: {request}");
+                let body = body_json(response).await;
+                for (field, value) in step["expect"].as_object().expect("expect") {
+                    assert_eq!(&body[field], value, "{name}: {request}: {field} in {body}");
+                }
+                if request == "status" {
+                    assert!(body["loaded"].is_boolean(), "{name}: loaded is a bool in {body}");
+                    assert!(body.get("busy").is_none_or(|busy| busy.is_boolean()), "{name}: busy is a bool in {body}");
+                }
+            }
+            assert_eq!(
+                state.loaded.load(Ordering::Relaxed),
+                scenario["finally"]["loaded"].as_bool().expect("finally.loaded"),
+                "{name}: the model's state at the end"
+            );
+        }
     }
 }
