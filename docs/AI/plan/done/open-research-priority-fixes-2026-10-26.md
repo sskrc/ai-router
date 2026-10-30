@@ -193,7 +193,7 @@
 - **埋め込みのモデルの比較** ([embeddinggemma2-vs-bge-m3-2026-10-08.md](../../research/done/embeddinggemma2-vs-bge-m3-2026-10-08.md)): 手元の文書で検索の質を測るのが先である。段 12 で状態の表示を 1 つにすると、替えるときに直す所が減る。
 - **測定の記録** ([voice-input-whisper-group-2026-10-24.md](../../research/done/voice-input-whisper-group-2026-10-24.md)): 方針は chat-features で済んでいる。残りは GPU での測り直しで、実機確認に含まれる。
 - **機能追加の前の現状** ([chat-features-current-state-2026-10-22.md](../../research/done/chat-features-current-state-2026-10-22.md)・[ai-media-services-and-settings-2026-10-23.md](../../research/done/ai-media-services-and-settings-2026-10-23.md)): 対応する方針は [chat-features-remaining-2026-10-24.md](../open/chat-features-remaining-2026-10-24.md) と [ai-backends-settings-ui-2026-10-23.md](../open/ai-backends-settings-ui-2026-10-23.md) にある。
-- **フロントの構造** ([frontend-large-files-2026-10-18.md](../../research/open/frontend-large-files-2026-10-18.md) と AR-8・27・28・37・80・81・82・84・86・89・105・107・110・116): 状態の持ち主と経路の重複で、利用者に見える害は小さい。この中では AR-82 (形式の表が 8 系統) と AR-81 (開いた呼び手で編集できるかが変わる) が重い。上の段の後に、別の方針にする。
+- **フロントの構造** ([frontend-large-files-2026-10-18.md](../../research/done/frontend-large-files-2026-10-18.md) と AR-8・27・28・37・80・81・82・84・86・89・105・107・110・116): 状態の持ち主と経路の重複で、利用者に見える害は小さい。この中では AR-82 (形式の表が 8 系統) と AR-81 (開いた呼び手で編集できるかが変わる) が重い。上の段の後に、別の方針にする。
 - **42 (見ていない範囲)**: 直すものではなく、次の精査の範囲である。
 - **45 のほか・46 のほか・47**: 安全側に倒れる挙動、多層防御の提案、上流への報告 (yrs) が中心で、漏れや乗っ取りに繋がる道が無い。
 - **「未確定」の 1 (共有の訪問者に字幕の翻訳を使わせるか)・4 (カメラの文を履歴に残すか)**: ユーザーの判断で、セキュリティの欠陥ではない。今のまま (403・残す) で害は無い。
