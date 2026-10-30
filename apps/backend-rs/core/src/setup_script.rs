@@ -1357,4 +1357,69 @@ log() {{ :; }}"#
             assert!(samba.contains(&format!("pdbedit -P {policy} >/dev/null\n")), "{policy}");
         }
     }
+
+    /// Every service the setup writes, with the user it runs as and whether
+    /// it has a PID namespace of its own (`PrivatePIDs=yes`, here or in a
+    /// drop-in of its name): `(unit, user, private)`. A unit with no `User=`
+    /// runs as root; a `DynamicUser=` one has the name `User=` gives.
+    fn services_by_user(extra: &str) -> Vec<(String, String, bool)> {
+        let root = rendered(extra).join("etc/systemd/system");
+        let mut services = Vec::new();
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()).map(str::to_string) else { continue };
+            if !name.ends_with(".service") || !path.is_file() {
+                continue;
+            }
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            let drop_in = root.join(format!("{name}.d"));
+            if let Ok(entries) = std::fs::read_dir(&drop_in) {
+                for entry in entries {
+                    text.push('\n');
+                    text.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap());
+                }
+            }
+            let user = text.lines().find_map(|line| line.strip_prefix("User=")).unwrap_or("root").to_string();
+            let private = text.lines().any(|line| line == "PrivatePIDs=yes");
+            services.push((name, user, private));
+        }
+        services
+    }
+
+    /// 45b: units of one uid see each other's processes (ProtectProc=invisible
+    /// hides only other users'). So a user that more than one unit runs as
+    /// gives each its own PID namespace (SE-38 did it for rag-ai). The units
+    /// of root are the ones that cannot: the backend's FUSE mount has to be
+    /// seen by the host (no mount namespace for it, SR-16), and root's other
+    /// units are one-shot steps of the setup or its own services, which hold
+    /// the same rights whatever they see. A new unit under a user that
+    /// another unit has, or under root, must be added here on purpose.
+    #[test]
+    fn units_that_share_a_user_do_not_see_each_other_in_proc() {
+        use std::collections::BTreeMap;
+        for extra in ["", "--dev"] {
+            let services = services_by_user(extra);
+            let mut by_user: BTreeMap<&str, Vec<&(String, String, bool)>> = BTreeMap::new();
+            for service in &services {
+                by_user.entry(service.1.as_str()).or_default().push(service);
+            }
+            for (user, units) in &by_user {
+                let names: Vec<&str> = units.iter().map(|unit| unit.0.as_str()).collect();
+                if *user == "root" {
+                    // The backend (no mount namespace, so that its FUSE mount
+                    // is seen by the host) and the guard's one-shot load of
+                    // the nft tables, which leaves no process behind.
+                    let mut names = names;
+                    names.sort();
+                    assert_eq!(names, ["rag-backend.service", "rag-loopback-guard.service"], "the units of root ({extra:?})");
+                    continue;
+                }
+                if units.len() > 1 {
+                    for unit in units {
+                        assert!(unit.2, "{} shares the user {user} with {names:?} and sees their processes ({extra:?})", unit.0);
+                    }
+                }
+            }
+        }
+    }
 }
