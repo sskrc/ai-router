@@ -78,4 +78,6 @@ R2 の互換 API は、行の枠までを通すだけだった。AI-Router は G
 
 ## コミットと dev
 
-コミットは下に追記する。
+- `5c700452` (本体)・`52846a41` (whisper の `vram_bytes` の番号の見つけ方)。どちらも main に push 済み。RAG-System のバックエンドの `fs` と `rag-core` を変えたので、dev の release を `52846a41` の `git archive` (他のセッションの書きかけを避けるため clean-src) から作り直した (`fs`・`rag_index_worker`・`whisper_service`)。`rag-backend`・`rag-index-worker`・`rag-whisper` を入れ直し、`/api/fs/system/version` が `52846a41`・`dirty: false`。スキーマは変えていない。AI-Router は dev に入れていない (R7 まで)。
+- dev (GPU つきの LXD) で確かめたこと: whisper を `/api/ai/load` で載せると `vram_bytes` が `1967128576` (= 1876 MiB、`nvidia-smi` のホストの番号の行と同じ)、`/api/ai/unload` のあとは `null`。ai-worker は、載っている yomitoku・face の `vram_bytes` が `null` (上の「残したこと」)。ai-worker の Python は作業ツリー (`/opt/rag-system` はホストの作業ツリーの bind) から動くので、再起動した系統から `vram_bytes` の欄が出る。
+- 作業ツリーの別の列の書きかけ (`src/ai_chat/*` など) は触っていない。
