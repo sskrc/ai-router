@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1・R2) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R3) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -13,8 +13,9 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`
 - 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・利用者 (トークン) ごとに公平な行の枠・クラスとトークンごとの同時実行数・429
-
-GPU の順番待ち (モデルの出し入れ) と窓はまだありません。互換のチャット API は、行の枠までを通します (段 R3 で `use_model` が入ります)。
+- GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
+- 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
+- `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
 
 ## 組む・動かす
 
@@ -30,12 +31,25 @@ ai_router --config /etc/rag-system/ai-router.toml serve
 
 ## 設定ファイル (TOML)
 
-機械に属する 3 つだけを書きます。`--config` で指さなければ `/etc/rag-system/ai-router.toml` を読みます。知らないキーはエラーです。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/rag-system/ai-router.toml` を読みます。知らないキーはエラーです。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
+
+# GPU の順番待ち。どれも任意で、書いた数が既定です。
+[arbiter]
+margin_mb        = 512    # どのグループの VRAM からも引く余白 (同じ機械の RAG-System の NVENC など)
+min_hold_seconds = 180    # 載せた窓は、この間はほかのモデルに替えられない
+max_hold_seconds = 1200   # ほかのモデルが待っているとき、窓はこの時間で終わる
+lease_seconds    = 60     # 更新が無いまま、窓がこの時間たつと消える (5〜3600)
+
+# グループの VRAM の量。nvidia-smi で分からないとき (別の機械のグループ、GPU が複数ある機械) に書く。
+# どちらも無いグループは、モデルを 1 つずつ載せる。
+[groups.gpu1]
+vram_mb   = 12288         # 量そのもの。gpu_index より先
+gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total を読む
 ```
 
 トークン・エンドポイントの表・束・方針は、設定ファイルではなく SQLite の `<data_dir>/router.db` に置きます。管理の CLI が同じファイルを書くので、サーバーを動かしたまま変えられます (取り消したトークンは次の要求から断ります)。
@@ -87,13 +101,15 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `files_bytes`・`files_ttl_seconds` | 仮置きの容量 (バイト、0 は無し) と期限 | 0・3600 |
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
 | `cors_origins` | 画面から直接つなぐときに許す出どころ (`https://host[:port]`、パスなし) | なし |
+| `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
 
 `builtin:` の提供元は `files`・`photos`・`media`・`web`・`generate`・`code`・`agent` です。
 
 **今の段で効く欄**:
 
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
-- `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))。
+- `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限)。
+- `admin`: `GET /admin/arbiter`。
 - `files_*` は `capabilities` に出すだけです (仮置きは段 R5)。`tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
 
 ### endpoints import
@@ -131,6 +147,8 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `GET /v1/models`・`GET /v1/models/{id}` | 必要 | トークンが使える束と行 |
 | `POST /v1/chat/completions` | 必要 | OpenAI 互換のチャット (ストリームあり・なし) |
 | `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし) |
+| `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
+| `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
 
 トークンが無い・違う・取り消し済みは、どれも `401 invalid_token` です (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 を返します (道を問い合わせて探せないように)。トークンがあって道が無ければ `404 not_found`。
 
@@ -146,6 +164,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 | 状態 | `code` | いつ |
 | --- | --- | --- |
+| 400 | `window_is_batch`・`window_model_mismatch` | 窓の下の要求が `batch` でないクラスを言った・窓の行と違うモデルを呼んだ |
 | 400 | `invalid_json`・`model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | 要求の形が違う |
 | 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、Anthropic が動かすツール、`n` が 2 以上) |
 | 400 | `images_not_supported` | 画像を、画像を読めない行に送った |
@@ -156,9 +175,12 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 403 | `service_not_allowed` | トークンの方針に `llm` がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
+| 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
 | 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
 | 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった |
+| 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった |
+| 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
 
 ### GET /v1/models
 
@@ -212,7 +234,62 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 - トークンごと・クラスごとの**同時に走る要求の数** (`concurrency`) を超えると `429 too_many_running` (`Retry-After: 1`)。数えるのは、行の枠を待っている間も含みます。
 - トークンごとの**1 分あたりの要求の数** (`rate_per_minute`、チャットの要求だけ) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。
 - 数はプロセスの中にあり、再起動で 0 に戻ります。
-- `batch` の要求を、窓の外では受けない決め (方針 §4) は、窓 (段 R3) と一緒に入ります。いまの `batch` は、同時実行の数の上限だけを受けます。
+- `batch` の要求は、窓の外では受けません (`429 window_required`、`Retry-After: 5`)。窓の下では、同時実行の数の上限と、窓の同時件数の両方に収まる分だけ受けます。
+
+### 順番待ち (GPU)
+
+LLM の呼び出しは、行の枠を取ったあと、**その行のモデルの使用**を `rag_core` の順番待ち (`arbiter`) から取り、呼び出しの間だけ持ちます (ストリームが終わるまで)。規則は方針 §3 のとおりです。
+
+- 載っているモデルはすぐ使えます。別のグループのモデルとは待ち合いません。
+- 使っている呼び出しがあるモデルは、ほかのために下ろしません。同じグループの別のモデルが要るときは、空くまで、クラスの順 (同じクラスは到着順) で待ちます。待つのは最長 600 秒で、過ぎると `503 model_busy` です。
+- 公開 API の行 (OpenAI・Anthropic など) は GPU を使わないので、使用を取りません。
+- 下ろすのは、順番待ちが持ち主として渡された操作 (`rag_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`。
+- **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
+  - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
+  - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
+  - 余白 (`margin_mb`、既定 512) は、どのグループの量からも引きます。
+  - **予算より大きいモデル**は、締め出さず、1 つずつ載せます。
+
+### 窓
+
+裏の処理 (インデックス・定期実行) の呼び手は、やることの一覧を自分で持ち、AI-Router には「今この分だけ送ってよい」という許可 (窓) を求めます。データは窓をもらってから送ります。AI-Router に乗る裏の処理は、窓の数 × 同時件数に収まります。
+
+```
+POST /v1/windows
+{"work": {"model": "gemma4"}, "pending": 12034, "oldest_age_seconds": 10800, "wait_seconds": 20}
+→ 200 {"window_id": "win_…", "row": "local-gemma", "class": "batch", "max_in_flight": 3, "lease_seconds": 60}
+→ 204 (wait_seconds のうちに順番が来なかった。すぐもう一度頼む)
+```
+
+- `work` は `{"model": 行の id か束の名前}` (LLM。束なら、前に使った行が空いていればそれ) か `{"row": 行の id}` (どのサービスの行でも)。方針の `models`・`services`・`external_providers` で見えるものだけです。`class` は書いても `batch` だけ。`wait_seconds` は最長 20 秒。
+- `pending` (まだ送っていない件数) と `oldest_age_seconds` (一番古い 1 件の待った秒) が**需要**です。呼び手はやることの一覧の中身を送りません。
+- `max_in_flight` は、トークンの `concurrency.batch` と行の `max_parallel` の小さい方です。
+
+```
+POST /v1/windows/{id}/renew        {"pending": 11000, "oldest_age_seconds": 10900}   (本文は省ける)
+→ 200 {"state": "ok" | "yield", "reason": null | "urgent" | "drained" | "other_model", "max_in_flight": 3, "expires_in_seconds": 60}
+→ 404 window_not_found   (窓が無い。期限切れ・返し済み。`yield` と同じに止める)
+DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
+```
+
+- 窓の下で送る要求には、ヘッダ `X-AI-Window: <window_id>` を付けます。窓が、その要求のモデルを載せたまま持つので、要求ごとにモデルの使用は取りません。窓の行と違うモデルは `400 window_model_mismatch`。窓が無い・ほかのトークンの窓は `429 window_required`。
+- 更新は 20 秒ごとに。**`lease_seconds` (既定 60) 更新が無ければ窓は消え**、モデルの使用も戻ります。AI-Router が再起動しても同じです (窓は覚えていません。呼び手は 404 で知り、取り直します)。
+- `yield` を受けたら、走っている要求を終えて、窓を返します (`DELETE`)。`yield` の後は新しい要求を `429 window_closing` で断り、30 秒たっても返されなければ AI-Router が窓を取り上げます。`reason`:
+  - `urgent`: チャット・利用者が待つジョブが、同じグループの別のモデルを待っている (割り込み)。
+  - `drained`: `pending` が 0 になった (最低の時間 `min_hold_seconds` のあと)。
+  - `other_model`: 上限の時間 `max_hold_seconds` を過ぎ、別のモデルの需要が待っている。
+
+**次に載せるモデルの選び方** (予算に入らず、同じグループに一緒に載せられないとき):
+
+1. 載っているモデルの窓は、すぐ出ます。予算に入る (下ろさずに載る) モデルも、すぐ出ます。
+2. 載せ替えが要るモデルは、ほかのモデルの窓が守られているあいだは待ちます。窓が守られるのは、最低の時間 (3 分) のあいだと、そのあとも呼び手に仕事が残っている (`pending` > 0) あいだで、上限の時間 (20 分) に達したら、ほかのモデルが待っているときに限り終わります。
+3. 載せ替えを待つ需要の中では、**窓をもらったのが一番古いトークン**から (トークンが順に回る)。同じトークンの中では、件数と古さの得点 (`ln(1+件数) + ln(1+古さ(分))`) の大きい方。
+
+需要は、呼び手が最後に言ってから 60 秒覚えます (窓を頼んだあと、204 でもう一度頼むまでの間も順番に数えるため)。
+
+### 管理の API
+
+`GET /admin/arbiter` (方針の `admin` が `true` のトークンだけ。ほかは `403 admin_required`) は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
 
 ### GET /v1/capabilities
 
@@ -234,7 +311,6 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R3: GPU の順番待ちと窓 (`/v1/windows`)・管理の API
 - R4: 埋め込み (`/v1/embeddings`)
 - R5: AI サービスの API と仮置きのファイル
 - R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)

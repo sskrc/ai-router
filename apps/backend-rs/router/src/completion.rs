@@ -5,8 +5,11 @@
 //! A request is read into a [`ChatRequest`] (`openai_wire`, `anthropic_wire`),
 //! counted against its token's limits (`limits`), resolved to a row or a bundle
 //! by the token's policy (`models`), given a row (`llm_bundles::choose_member`)
-//! and a slot of it (`llm_slots`, the token as the user), and sent to the row
-//! with `LlmClient`, whichever family the row speaks. The reply is written back
+//! and a slot of it (`llm_slots`, the token as the user), given its row's model
+//! on the GPU (the arbiter's `use_model`, for the length of the call), and sent to
+//! the row with `LlmClient`, whichever family the row speaks. A request of the
+//! `batch` class is taken only under a window (`X-AI-Window`, `windows`), which
+//! holds the model for it. The reply is written back
 //! in the family the request came in by. The router runs no tool: the
 //! caller's tools go to the model and its calls come back.
 
@@ -17,6 +20,10 @@ use crate::limits::{Limits, Permit, Refused};
 use crate::models::{self, Target};
 use crate::policy::ServiceKind;
 use crate::openai_wire;
+use crate::window_api::{refused as window_refused, window_class};
+use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
+use rag_core::arbiter::gpu::GpuGroups;
+use rag_core::gpu_group::{use_llm_in, ModelHeld};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -41,6 +48,9 @@ use tokio::sync::mpsc;
 
 /// How long a request waits for a slot of its row before it is refused.
 pub const SLOT_WAIT: Duration = Duration::from_secs(600);
+/// How long a request waits for its row's model to be free of the models in
+/// front of it on the group (the arbiter's `use_model`) before it is refused.
+pub const MODEL_WAIT: Duration = Duration::from_secs(600);
 /// How many requests may wait for one row's slots: past this a request is
 /// refused at once (section 4: a short queue, then 429).
 pub const MAX_WAITING_PER_ROW: usize = 32;
@@ -69,6 +79,11 @@ pub struct Serving {
     pub choice: Arc<RowChoice>,
     pub limits: Arc<Limits>,
     pub slot_wait: Duration,
+    pub model_wait: Duration,
+    /// The GPU groups the models are used in: the process's arbiter's.
+    pub gpu: &'static GpuGroups,
+    /// The windows background callers send under.
+    pub windows: Arc<Windows>,
     /// The row that answered a token's last request to a bundle: the bundle's
     /// next request keeps to it while it is free (a request is the router's
     /// turn; a conversation stays on its row).
@@ -76,7 +91,7 @@ pub struct Serving {
 }
 
 impl Serving {
-    pub fn new(http: LlmHttp) -> Self {
+    pub fn new(http: LlmHttp, gpu: &'static GpuGroups, windows: WindowConfig) -> Self {
         Self {
             http,
             catalog: ModelCatalog::new(NoPull),
@@ -84,11 +99,14 @@ impl Serving {
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
             slot_wait: SLOT_WAIT,
+            model_wait: MODEL_WAIT,
+            gpu,
+            windows: Windows::new(gpu, windows),
             previous: Mutex::new(HashMap::new()),
         }
     }
 
-    fn previous_row(&self, token: &str, bundle: &str) -> Option<String> {
+    pub(crate) fn previous_row(&self, token: &str, bundle: &str) -> Option<String> {
         self.previous.lock().get(&(token.to_string(), bundle.to_string())).cloned()
     }
 
@@ -196,7 +214,7 @@ fn pick(state: &AppState, token_id: &str, target: &Target) -> Result<Picked, Api
     Ok(Picked { row, _used: used, keeps_thinking })
 }
 
-async fn load_tables(state: &AppState) -> Result<(Vec<rag_core::config::AiEndpoint>, Vec<rag_core::llm_bundles::ModelBundle>), ApiError> {
+pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<rag_core::config::AiEndpoint>, Vec<rag_core::llm_bundles::ModelBundle>), ApiError> {
     state.db.run(|db| Ok((crate::endpoints::load(db)?, crate::bundles::load(db)?))).await.map_err(|error| {
         tracing::error!(%error, "the endpoint table could not be read");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
@@ -231,12 +249,31 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if !policy.allows_service(ServiceKind::Llm) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
-    let class = policy.class_for(requested_class(&headers)?.or(request.tier));
+    let asked = requested_class(&headers)?.or(request.tier);
+    let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    // Background work (`batch`) is taken under a window only: what reaches the
+    // router is then what it was told it may process (section 4). A request
+    // under a window is background work whatever it says.
+    let class = match &window {
+        Some(_) => window_class(asked)?,
+        None => policy.class_for(asked),
+    };
+    if class == LeaseClass::Batch && window.is_none() {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "window_required").retry_after(5));
+    }
     let serving = state.serving.clone();
     let permit = serving.limits.admit(&token.id, policy, class).map_err(refused)?;
 
     let (rows, bundles) = load_tables(&state).await?;
-    let target = models::resolve(policy, &rows, &bundles, &request.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    let mut target = models::resolve(policy, &rows, &bundles, &request.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    // A request under a window goes to the window's row, a bundle's included.
+    let mut under_window: Option<WindowPermit> = None;
+    if let Some(id) = &window {
+        let window_row = serving.windows.row_of(&token.id, id).ok_or_else(|| window_refused(Refusal::Unknown))?;
+        let row = target.rows().into_iter().find(|row| row.id == window_row).cloned().ok_or_else(|| window_refused(Refusal::WrongRow))?;
+        under_window = Some(serving.windows.enter(&token.id, id, &[&row.id]).map_err(window_refused)?);
+        target = Target::Row(row);
+    }
     let picked = pick(&state, &token.id, &target)?;
     let row = picked.row.clone();
     if request.has_images && row.images == Some(false) {
@@ -259,10 +296,18 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .await
         .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))?;
 
+    // The row's model, for this call and no longer: another call of the same
+    // model goes on beside it, a different one on the group waits its turn, and
+    // nobody unloads it while it answers. Under a window, the window holds it.
+    let model = match under_window {
+        Some(_) => None,
+        None => Some(use_llm_in(serving.gpu, &row, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
+    };
+
     attach_thinking(&mut request, &row, picked.keeps_thinking);
     let client = LlmClient::new(&row, &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
-    let held = Held { _permit: permit, _slot: slot, _picked: picked };
+    let held = Held { _permit: permit, _slot: slot, _picked: picked, _model: model, _window: under_window };
     let shown_model = target.name().to_string();
 
     if !request.stream {
@@ -358,6 +403,9 @@ struct Held {
     _permit: Permit,
     _slot: rag_core::llm_slots::LlmSlot,
     _picked: Picked,
+    /// The row's model on its group, when no window holds it.
+    _model: Option<ModelHeld>,
+    _window: Option<WindowPermit>,
 }
 
 /// A piece of a streamed reply, from the task that makes it to the response.

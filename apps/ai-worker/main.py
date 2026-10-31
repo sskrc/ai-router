@@ -30,6 +30,7 @@ from ai_worker_common import (  # noqa: E402
     log_error,
     log_info,
     model_idle_timeout_seconds,
+    process_vram_bytes,
     settings,
 )
 
@@ -566,8 +567,13 @@ def create_app(family: str) -> FastAPI:
         try:
             payload = await asyncio.to_thread(runtime_of().status, ensure_loaded, device)
             # Every AI service says whether its model is in memory at the top
-            # level, as the Whisper service does (the settings screen's row state).
-            return {"status": "ok", **payload, "loaded": runtime_of().loaded()}
+            # level, as the Whisper service does (the settings screen's row state),
+            # and what the model takes of the GPU when it is (`vram_bytes`, null
+            # when not loaded or when this machine cannot tell): the AI-Router's
+            # arbiter loads models together by it.
+            loaded = runtime_of().loaded()
+            vram_bytes = await asyncio.to_thread(process_vram_bytes) if loaded else None
+            return {"status": "ok", **payload, "loaded": loaded, "vram_bytes": vram_bytes}
         except Exception as e:
             log_error(f"Status error: {e}")
             raise HTTPException(status_code=500, detail=str(e))

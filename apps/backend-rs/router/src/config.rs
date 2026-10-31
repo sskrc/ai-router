@@ -6,6 +6,20 @@
 //! listen     = "127.0.0.1:8700"
 //! data_dir   = "/var/lib/ai-router"
 //! public_url = "https://ai.example.com"   # optional
+//!
+//! # The GPU arbiter (all optional; the numbers below are the defaults).
+//! [arbiter]
+//! margin_mb        = 512    # kept free for the rest of the machine (NVENC of RAG-System)
+//! min_hold_seconds = 180    # a window is kept this long before another model may displace it
+//! max_hold_seconds = 1200   # ... and at most this long while another model waits
+//! lease_seconds    = 60     # a window not renewed for this long is gone
+//!
+//! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
+//! # group on another machine, or one of several GPUs of this one). Without
+//! # either, the models of the group are loaded one at a time.
+//! [groups.gpu1]
+//! vram_mb   = 12288         # the memory, or
+//! gpu_index = 0             # the index `nvidia-smi` gives the device
 //! ```
 //!
 //! A key the file does not know is an error: a misspelt `listen` would
@@ -13,8 +27,10 @@
 
 use crate::error::{Error, Result};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Where the file is looked for when the CLI is not told.
 pub const DEFAULT_PATH: &str = "/etc/rag-system/ai-router.toml";
@@ -32,6 +48,86 @@ pub struct Config {
     /// a proxy with TLS). Answered in `GET /v1/capabilities`.
     #[serde(default)]
     pub public_url: Option<String>,
+    #[serde(default)]
+    pub arbiter: ArbiterConfig,
+    /// What the file says of a group's device, by the group's name in the
+    /// endpoint table.
+    #[serde(default)]
+    pub groups: BTreeMap<String, GroupConfig>,
+}
+
+/// The arbiter's numbers (ai-router-2026-11-01.md sections 3 and 4).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArbiterConfig {
+    /// What is kept free of every group's memory for the rest of the machine:
+    /// an NVENC encode of RAG-System on the same GPU takes some.
+    #[serde(default = "ArbiterConfig::default_margin_mb")]
+    pub margin_mb: u64,
+    /// Once a model is loaded for a window, no other model displaces it for
+    /// this long.
+    #[serde(default = "ArbiterConfig::default_min_hold")]
+    pub min_hold_seconds: u64,
+    /// While other models wait, the window ends after this long.
+    #[serde(default = "ArbiterConfig::default_max_hold")]
+    pub max_hold_seconds: u64,
+    /// How long a window lasts without a renewal.
+    #[serde(default = "ArbiterConfig::default_lease")]
+    pub lease_seconds: u64,
+}
+
+impl ArbiterConfig {
+    fn default_margin_mb() -> u64 {
+        512
+    }
+    fn default_min_hold() -> u64 {
+        180
+    }
+    fn default_max_hold() -> u64 {
+        1200
+    }
+    fn default_lease() -> u64 {
+        60
+    }
+
+    pub fn margin_bytes(&self) -> u64 {
+        self.margin_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn min_hold(&self) -> Duration {
+        Duration::from_secs(self.min_hold_seconds)
+    }
+
+    pub fn max_hold(&self) -> Duration {
+        Duration::from_secs(self.max_hold_seconds)
+    }
+
+    pub fn lease(&self) -> Duration {
+        Duration::from_secs(self.lease_seconds)
+    }
+}
+
+impl Default for ArbiterConfig {
+    fn default() -> Self {
+        Self {
+            margin_mb: Self::default_margin_mb(),
+            min_hold_seconds: Self::default_min_hold(),
+            max_hold_seconds: Self::default_max_hold(),
+            lease_seconds: Self::default_lease(),
+        }
+    }
+}
+
+/// A group's device, as the file says it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupConfig {
+    /// The device's memory in MiB; it wins over `gpu_index`.
+    #[serde(default)]
+    pub vram_mb: Option<u64>,
+    /// The device's index in `nvidia-smi`, whose memory is read.
+    #[serde(default)]
+    pub gpu_index: Option<u32>,
 }
 
 impl Config {
@@ -52,6 +148,18 @@ impl Config {
             }
             config.public_url = Some(public_url);
         }
+        let arbiter = &config.arbiter;
+        if arbiter.min_hold_seconds > arbiter.max_hold_seconds {
+            return Err("arbiter: min_hold_seconds is longer than max_hold_seconds".to_string());
+        }
+        if !(5..=3600).contains(&arbiter.lease_seconds) || arbiter.max_hold_seconds > 24 * 3600 {
+            return Err("arbiter: lease_seconds is 5 to 3600 and max_hold_seconds at most a day".to_string());
+        }
+        for (group, device) in &config.groups {
+            if group.trim().is_empty() || device.vram_mb == Some(0) {
+                return Err(format!("groups.{group}: a name, and a vram_mb that is more than 0"));
+            }
+        }
         Ok(config)
     }
 }
@@ -71,6 +179,19 @@ mod tests {
     }
 
     #[test]
+    fn the_arbiters_numbers_and_the_groups_devices_are_read() {
+        let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
+        assert_eq!(bare.arbiter, ArbiterConfig::default());
+        assert_eq!((bare.arbiter.margin_bytes(), bare.arbiter.min_hold(), bare.arbiter.max_hold()), (512 << 20, Duration::from_secs(180), Duration::from_secs(1200)));
+        assert!(bare.groups.is_empty());
+        let text = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nmargin_mb = 1024\n[groups.gpu1]\nvram_mb = 12288\n[groups.gpu2]\ngpu_index = 1\n";
+        let config = Config::parse(text).unwrap();
+        assert_eq!(config.arbiter.margin_bytes(), 1024 << 20);
+        assert_eq!(config.groups["gpu1"], GroupConfig { vram_mb: Some(12288), gpu_index: None });
+        assert_eq!(config.groups["gpu2"], GroupConfig { vram_mb: None, gpu_index: Some(1) });
+    }
+
+    #[test]
     fn a_file_that_is_not_what_it_should_be_is_refused() {
         for bad in [
             "data_dir = \"/d\"",
@@ -79,6 +200,10 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"relative/dir\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\npublic_url = \"ftp://x\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\nlisten_on = \"x\"",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nmin_hold_seconds = 60\nmax_hold_seconds = 10",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nlease_seconds = 1",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nwindows = 3",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 0",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
         }

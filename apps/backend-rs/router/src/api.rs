@@ -1,7 +1,8 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
-//! the token layer: `GET /v1/capabilities` and the compatible API
-//! (`completion`). The windows, the embeddings, the AI services and the turns
-//! come in the steps after this one (ai-router-2026-11-01.md section 6).
+//! the token layer: `GET /v1/capabilities`, the compatible API
+//! (`completion`) and the windows (`window_api`). The embeddings, the AI
+//! services and the turns come in the steps after this one
+//! (ai-router-2026-11-01.md section 6).
 
 use crate::completion;
 use crate::db::Db;
@@ -12,7 +13,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use serde_json::json;
 use std::sync::Arc;
@@ -96,6 +97,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models/:id", get(completion::model))
         .route("/v1/chat/completions", post(completion::chat_completions).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
         .route("/v1/messages", post(completion::messages).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
+        .route("/v1/windows", post(crate::window_api::open))
+        .route("/v1/windows/:id/renew", post(crate::window_api::renew))
+        .route("/v1/windows/:id", delete(crate::window_api::close))
+        .route("/admin/arbiter", get(crate::window_api::arbiter))
         // A path that is not the router's answers 401 to a caller without a
         // token too, so the paths are not found out by asking.
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "not_found") })
@@ -182,7 +187,7 @@ mod tests {
         .unwrap();
         let liveness = Arc::new(Liveness::default());
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
-        let serving = Arc::new(completion::Serving::new(rag_core::llm::LlmHttp::of(&rag_core::http::Clients::new(None).unwrap())));
+        let serving = Arc::new(completion::Serving::new(rag_core::llm::LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default()));
         let app = router(AppState { db: db.clone(), liveness: liveness.clone(), public_url: None, serving });
         Fixture { app, db, liveness }
     }

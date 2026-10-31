@@ -229,7 +229,7 @@ fn env_with(rows: Value, bundles: Value, policy: &str, configure: impl FnOnce(&m
     crate::endpoints::replace(&db, &table).unwrap();
     crate::bundles::replace(&db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
     let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
-    let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()));
+    let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
     configure(&mut serving);
     let state = AppState { db, liveness: Arc::new(Liveness::default()), public_url: None, serving: Arc::new(serving) };
     Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }
@@ -694,12 +694,16 @@ async fn the_class_is_read_and_lowered_to_what_the_token_may_have() {
     assert_eq!(class_of(&headers), "user_job", "the token's default");
     let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "interactive")], ask()).await;
     assert_eq!(class_of(&headers), "user_job", "a request for more is brought down to the cap");
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "batch")], ask()).await;
-    assert_eq!(class_of(&headers), "batch");
+    // Background work is taken under a window only (windows::tests has the
+    // requests under one): asked for without, in either of the two ways, it is
+    // told to ask for a window.
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "batch")], ask()).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("window_required")));
+    assert_eq!(headers.get("retry-after").unwrap(), "5");
     let mut flex = ask();
     flex["service_tier"] = json!("flex");
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], flex).await;
-    assert_eq!(class_of(&headers), "batch", "flex is batch");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], flex).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("window_required")), "flex is batch");
     let mut flex_and_header = request_in(Dialect::OpenAi, "oa", false);
     flex_and_header["service_tier"] = json!("flex");
     let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "user-job")], flex_and_header).await;
@@ -729,7 +733,7 @@ async fn a_token_over_its_running_requests_gets_a_429_with_retry_after() {
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many_running")));
     assert_eq!(headers.get("retry-after").unwrap(), "1");
     assert_eq!(json_of(&body)["error"]["type"], "rate_limit_error");
-    let (status, _, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "batch")], ask()).await;
+    let (status, _, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "user_job")], ask()).await;
     assert_eq!(status, StatusCode::OK, "another class has its own count");
     assert_eq!(running.await.unwrap().0, StatusCode::OK);
     let (status, _, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
@@ -1142,4 +1146,221 @@ async fn a_reply_cut_at_its_length_ends_as_length() {
             }
         }
     }
+}
+
+// ------------------------------------------------------- the GPU and the windows
+
+async fn raw(app: &Router, method: &str, token: &str, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> (StatusCode, HeaderMap, String) {
+    let mut request = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    let response = app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 1 << 24).await.unwrap();
+    (parts.status, parts.headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+const BATCH: &str = r#"{"models": ["*"], "services": ["llm"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 3}, "rate_per_minute": 1000}"#;
+
+/// What the group's table says of a model: how many uses hold it.
+fn uses_of(env: &Env, model: &str) -> usize {
+    env.state.serving.gpu.snapshot().into_iter().flat_map(|group| group.models).find(|shown| shown.model == model).map_or(0, |shown| shown.users)
+}
+
+/// A window is asked for, renewed and given back; the ones that are not the
+/// token's, not a model of the token's, or not for batch work are refused.
+#[tokio::test]
+async fn a_window_is_opened_renewed_and_given_back() {
+    let rows = json!([row("openai", &openai_upstream(Fake::new()).await, "oa", "g1", json!({"max_parallel": 4}))]);
+    let env = env(rows, json!([]), BATCH);
+    let open = |body: Value| {
+        let (app, token) = (env.app.clone(), env.token.clone());
+        async move { raw(&app, "POST", &token, "/v1/windows", &[], Some(body)).await }
+    };
+
+    let (status, _, body) = open(json!({"work": {"model": "oa"}, "pending": 12, "oldest_age_seconds": 30, "wait_seconds": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let window = json_of(&body);
+    assert_eq!((window["row"].as_str(), window["max_in_flight"].as_u64(), window["class"].as_str()), (Some("oa"), Some(3), Some("batch")), "the most the token may run in batch, of what the row takes");
+    let path = format!("/v1/windows/{}/renew", window["window_id"].as_str().unwrap());
+    assert_eq!(uses_of(&env, "gemma4"), 1, "the window holds the model");
+
+    let (status, _, body) = raw(&env.app, "POST", &env.token, &path, &[], Some(json!({"pending": 5, "oldest_age_seconds": 40}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((json_of(&body)["state"].as_str(), json_of(&body)["max_in_flight"].as_u64()), (Some("ok"), Some(3)));
+    assert_eq!(raw(&env.app, "POST", &env.token, &path, &[], None).await.0, StatusCode::OK, "a renewal may say nothing");
+    assert_eq!(raw(&env.app, "POST", &env.token, &path, &[], Some(json!({"pending": "many"}))).await.0, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = raw(&env.app, "DELETE", &env.token, &path.replace("/renew", ""), &[], None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(uses_of(&env, "gemma4"), 0, "given back");
+    let (status, _, body) = raw(&env.app, "POST", &env.token, &path, &[], None).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("window_not_found")), "gone: stop as for a yield");
+    assert_eq!(raw(&env.app, "DELETE", &env.token, "/v1/windows/win_nope", &[], None).await.0, StatusCode::NO_CONTENT, "giving back what is not there is no error");
+
+    for (body, code) in [
+        (json!({"work": {"model": "oa"}, "class": "interactive"}), "window_is_batch"),
+        (json!({"work": {"model": "oa", "row": "oa"}}), "invalid_work"),
+        (json!({"work": {}}), "invalid_work"),
+        (json!({"work": {"model": "oa"}, "unknown": 1}), "invalid_json"),
+    ] {
+        let (status, _, answer) = open(body.clone()).await;
+        assert_eq!((status, json_of(&answer)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some(code)), "{body}");
+    }
+    let (status, _, answer) = open(json!({"work": {"model": "nope"}})).await;
+    assert_eq!((status, json_of(&answer)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")));
+    let (status, _, answer) = open(json!({"work": {"row": "oa"}, "wait_seconds": 0})).await;
+    assert_eq!(status, StatusCode::OK, "a row by its id: {answer}");
+}
+
+/// A token that may run no batch work is told so; a window is not for a model
+/// the token cannot name.
+#[tokio::test]
+async fn a_token_without_batch_work_or_the_model_has_no_window() {
+    let rows = json!([row("openai", &openai_upstream(Fake::new()).await, "oa", "g1", json!({}))]);
+    let none = r#"{"models": ["*"], "services": ["llm"], "concurrency": {"batch": 0}}"#;
+    let env = env(rows.clone(), json!([]), none);
+    let (status, _, body) = raw(&env.app, "POST", &env.token, "/v1/windows", &[], Some(json!({"work": {"model": "oa"}}))).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("class_not_allowed")));
+    let narrow = env_with(rows, json!([]), r#"{"models": ["other"], "services": ["llm"]}"#, |_| {});
+    let (status, _, _) = raw(&narrow.app, "POST", &narrow.token, "/v1/windows", &[], Some(json!({"work": {"model": "oa"}}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a row the policy does not list is not found");
+}
+
+/// Background work goes through a window: the window's row serves it
+/// (a bundle's name included), the window holds the model, the number at once
+/// is the window's, and nobody else can use it.
+#[tokio::test]
+async fn a_batch_request_is_taken_under_a_window_and_no_other_way() {
+    let (first, second) = (Fake::slow(300), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({"max_parallel": 2})),
+        row("openai", &openai_upstream(second.clone()).await, "two", "g1", json!({"model": "qwen", "max_parallel": 4})),
+    ]);
+    let env = env(rows, json!([{"id": "pair", "label": "pair", "members": ["one", "two"]}]), BATCH);
+    let (_, other) = {
+        let created = tokens::create(&env.state.db, "other", Policy::parse(BATCH).unwrap()).unwrap();
+        (created.0, created.1.expose().to_string())
+    };
+    let open = |model: &str| raw(&env.app, "POST", &env.token, "/v1/windows", &[], Some(json!({"work": {"model": model}, "pending": 9, "wait_seconds": 1})));
+    let (status, _, body) = open("one").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = json_of(&body)["window_id"].as_str().unwrap().to_string();
+    let under = [("x-ai-window", id.as_str())];
+
+    // No window, a window that is not there, another token's: all told to ask.
+    for (token, headers) in [(&env.token, vec![("x-ai-priority", "batch")]), (&env.token, vec![("x-ai-window", "win_nope")]), (&other, vec![("x-ai-window", id.as_str())])] {
+        let (status, headers, body) = call(&env.app, token, "/v1/chat/completions", &headers, request_in(Dialect::OpenAi, "one", false)).await;
+        let code = json_of(&body)["error"]["code"].as_str().map(str::to_string);
+        assert_eq!((status, code.as_deref(), headers.get("retry-after").map(|value| value.to_str().unwrap())), (StatusCode::TOO_MANY_REQUESTS, Some("window_required"), Some("5")));
+    }
+    // A request under a window is batch work, whatever else it asks, and for
+    // the window's model.
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-window", id.as_str()), ("x-ai-priority", "interactive")], request_in(Dialect::OpenAi, "one", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("window_is_batch")));
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "two", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("window_model_mismatch")));
+    assert!(second.requests().is_empty());
+
+    // Under the window: served, as batch, by its row; the model is the window's
+    // one use, not another beside it; and no more than the window allows at once (what the row takes: the token may run three).
+    let running: Vec<_> = (0..3)
+        .map(|_| {
+            let (app, token, id) = (env.app.clone(), env.token.clone(), id.clone());
+            tokio::spawn(async move { call(&app, &token, "/v1/chat/completions", &[("x-ai-window", id.as_str())], request_in(Dialect::OpenAi, "pair", false)).await })
+        })
+        .collect();
+    while first.requests().len() < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(uses_of(&env, "gemma4"), 1, "the window's use, and none of the requests'");
+    assert_eq!(env.state.serving.windows.snapshot().windows[0].in_flight, 2);
+    let mut answers = Vec::new();
+    for request in running {
+        answers.push(request.await.unwrap());
+    }
+    let refused: Vec<_> = answers.iter().filter(|(status, ..)| *status == StatusCode::TOO_MANY_REQUESTS).collect();
+    assert_eq!(refused.len(), 1, "the third is over what the window takes (the row takes two at once): {answers:?}");
+    assert_eq!(json_of(&refused[0].2)["error"]["code"], "window_full");
+    for (status, headers, _) in answers.iter().filter(|(status, ..)| *status == StatusCode::OK) {
+        assert_eq!((*status, headers.get("x-ai-class").unwrap().to_str().unwrap(), headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "batch", "one"), "the bundle's name went to the window's row");
+    }
+    assert!(second.requests().is_empty(), "the other row of the bundle was not asked");
+    assert_eq!(env.state.serving.windows.snapshot().windows[0].in_flight, 0);
+
+    // Told to yield, the window takes no new request.
+    let (status, ..) = raw(&env.app, "DELETE", &env.token, &format!("/v1/windows/{id}"), &[], None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "one", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("window_required")), "a window given back");
+}
+
+/// A chat request uses its row's model for the call, and a request for another
+/// model of the group waits for it: the arbiter's rule, in the router.
+#[tokio::test]
+async fn a_request_uses_its_rows_model_for_the_call_and_another_model_waits() {
+    let (first, second) = (Fake::slow(300), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({})),
+        row("openai", &openai_upstream(second.clone()).await, "two", "g1", json!({"model": "qwen"})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let start = |model: &'static str| {
+        let (app, token) = (env.app.clone(), env.token.clone());
+        tokio::spawn(async move { call(&app, &token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, model, false)).await })
+    };
+    let one = start("one");
+    while first.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(uses_of(&env, "gemma4"), 1, "in use while it answers");
+    let two = start("two");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(second.requests().is_empty(), "the other model of the group waits for the first call");
+    assert_eq!(one.await.unwrap().0, StatusCode::OK);
+    assert_eq!(two.await.unwrap().0, StatusCode::OK);
+    assert_eq!(second.requests().len(), 1);
+    assert_eq!((uses_of(&env, "gemma4"), uses_of(&env, "qwen")), (0, 0), "given back when the calls ended");
+}
+
+/// A request that waits too long for the group's model is refused, not held.
+#[tokio::test]
+async fn a_request_that_waits_too_long_for_the_model_is_refused() {
+    let first = Fake::slow(400);
+    let rows = json!([
+        row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({})),
+        row("openai", &openai_upstream(Fake::new()).await, "two", "g1", json!({"model": "qwen"})),
+    ]);
+    let env = env_with(rows, json!([]), WIDE, |serving| serving.model_wait = Duration::from_millis(100));
+    let running = {
+        let (app, token) = (env.app.clone(), env.token.clone());
+        tokio::spawn(async move { call(&app, &token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "one", false)).await })
+    };
+    while first.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "two", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str(), headers.get("retry-after").unwrap().to_str().unwrap()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_busy"), "5"));
+    assert_eq!(running.await.unwrap().0, StatusCode::OK);
+}
+
+/// What the arbiter holds is for an admin token to read.
+#[tokio::test]
+async fn the_arbiters_state_is_for_an_admin_token() {
+    let rows = json!([row("openai", &openai_upstream(Fake::new()).await, "oa", "g1", json!({}))]);
+    let env = env(rows, json!([]), BATCH);
+    let (status, _, body) = raw(&env.app, "GET", &env.token, "/admin/arbiter", &[], None).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("admin_required")));
+    let admin = tokens::create(&env.state.db, "admin", Policy::parse(r#"{"admin": true}"#).unwrap()).unwrap().1.expose().to_string();
+    let (status, _, _) = raw(&env.app, "POST", &env.token, "/v1/windows", &[], Some(json!({"work": {"model": "oa"}, "pending": 4}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = raw(&env.app, "GET", &admin, "/admin/arbiter", &[], None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = json_of(&body);
+    assert_eq!(shown["gpu"][0]["group"], "g1");
+    assert_eq!((shown["gpu"][0]["models"][0]["model"].as_str(), shown["gpu"][0]["models"][0]["users"].as_u64()), (Some("gemma4"), Some(1)));
+    assert_eq!((shown["windows"][0]["row"].as_str(), shown["windows"][0]["pending"].as_u64()), (Some("oa"), Some(4)));
+    assert!(shown["demands"].as_array().unwrap().is_empty(), "the demand was answered by the window");
 }

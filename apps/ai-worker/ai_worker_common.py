@@ -219,6 +219,69 @@ def _visible_gpu_inventory(gpus: List[dict], visible_spec: Optional[str]) -> Lis
     return visible
 
 
+def _own_pids() -> set:
+    """The numbers this process is known by: its own and the one it has in each
+    namespace above it (the driver names a process by the host's number, and
+    `NSpid` lists them from the outermost down)."""
+    pids = {os.getpid()}
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("NSpid:"):
+                    pids.update(int(item) for item in line.split()[1:] if item.isdigit())
+                    break
+    except OSError:
+        pass
+    return pids
+
+
+def process_vram_bytes() -> Optional[int]:
+    """What this process takes of the GPUs' memory, for the status the AI-Router
+    reads (the arbiter loads as many models on a group as its memory allows,
+    ai-router-2026-11-01.md section 3). None when it cannot be told: no NVML or
+    nvidia-smi, or this process is not in the driver's view (the number the
+    driver gives need not be one of ours in another PID namespace). Read from
+    the driver, so no CUDA context is created for it."""
+    pids = _own_pids()
+    try:
+        import pynvml
+
+        pynvml.nvmlInit()
+        try:
+            found = False
+            total = 0
+            for index in range(pynvml.nvmlDeviceGetCount()):
+                handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                for process in pynvml.nvmlDeviceGetComputeRunningProcesses(handle):
+                    used = getattr(process, "usedGpuMemory", None)
+                    if process.pid in pids and used is not None:
+                        found = True
+                        total += int(used)
+            return total if found else None
+        finally:
+            pynvml.nvmlShutdown()
+    except Exception:
+        pass
+    try:
+        output = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout
+    except Exception:
+        return None
+    found = False
+    total = 0
+    for line in output.strip().splitlines():
+        parts = [item.strip() for item in line.split(",")]
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) in pids:
+            found = True
+            total += int(parts[1]) * 1024 * 1024
+    return total if found else None
+
+
 def pick_cuda_device() -> Optional[int]:
     """CUDA device index (torch/onnxruntime numbering) with the most free VRAM.
 

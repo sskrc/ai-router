@@ -1,0 +1,283 @@
+//! What a GPU group's models are, and how a tool takes a use of one.
+//!
+//! Endpoints that share a group share a device. A tool used to empty the
+//! whole group before it ran, whoever was still using what it unloaded. Now
+//! the arbiter keeps the table of the group's models (`arbiter::models`,
+//! ai-router-2026-11-01.md section 3) and a tool asks for a use of its model
+//! first: a model in use is never unloaded, a different one waits its turn,
+//! and unloading is [`EndpointEvictor`]'s alone.
+//!
+//! It is here, in `rag-core`, for both of its users: the backend, and the
+//! AI-Router (ai-router-2026-11-01.md section 3), whose rows are the same
+//! endpoint table.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::arbiter::gpu::{GpuGroups, LeaseClass};
+use crate::arbiter::models::{Evictor, ModelKey, ModelUse};
+use crate::config::{AiEndpoint, LlmModel, RowReach};
+use crate::llm::{LlmHttp, LlmServer};
+
+/// How long a tool of a chat turn (a transcription, a reading aloud) waits
+/// for the models in front of it.
+pub const TOOL_MODEL_WAIT: Duration = Duration::from_secs(300);
+
+/// How long a chat's model call waits for its model: the call of another
+/// user, or the one item of a batch in flight, is in front of it.
+pub const CHAT_MODEL_WAIT: Duration = Duration::from_secs(600);
+
+/// How long a job a user started waits for the models in front of it.
+pub const JOB_MODEL_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// The model's place in its group's table was not granted in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelBusy;
+
+impl std::fmt::Display for ModelBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the GPU is busy with another model; try again in a moment")
+    }
+}
+
+/// A use of a model, until dropped (a panic included). Nothing for a row that
+/// holds no local GPU (a hosted API): it has no model to keep loaded.
+pub struct ModelHeld(#[allow(dead_code)] Option<ModelUse<'static>>);
+
+/// Whether a row's calls take a device of ours (or of an AI node of ours):
+/// a hosted API does not.
+pub fn takes_gpu(url: &str) -> bool {
+    crate::config::row_reach(url) != RowReach::HostedApi
+}
+
+/// The model an endpoint row is. An LLM row is its model of its server; a
+/// service row has the one its process serves, so it has no model name.
+pub fn endpoint_key(endpoint: &AiEndpoint) -> ModelKey {
+    let model = if endpoint.is_llm() { endpoint.model.as_deref().map(str::trim).unwrap_or_default() } else { "" };
+    ModelKey::new(&endpoint.group, endpoint.service.trim(), model)
+}
+
+/// The model an LLM row is ([`endpoint_key`] of the row it was made from).
+pub fn llm_key(row: &LlmModel) -> ModelKey {
+    ModelKey::new(&row.group, row.provider.as_str(), row.model.trim())
+}
+
+/// A use of `key` for this process, waiting up to `wait` in the group's
+/// queue ([`crate::arbiter::gpu::GpuGroups::use_model`]).
+pub async fn use_key(key: &ModelKey, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    use_key_in(&crate::arbiter::arbiter().gpu, key, class, wait).await
+}
+
+/// [`use_key`] in the groups `groups` (the process's own, [`crate::arbiter::arbiter`],
+/// or a set a test makes).
+pub async fn use_key_in(groups: &'static GpuGroups, key: &ModelKey, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    groups.use_model(key, class, wait).await.map(|used| ModelHeld(Some(used))).ok_or(ModelBusy)
+}
+
+/// A use of the model of a service row (whisper, a reader, a separator).
+pub async fn use_endpoint(endpoint: &AiEndpoint, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    if !takes_gpu(&endpoint.url) {
+        return Ok(ModelHeld(None));
+    }
+    use_key(&endpoint_key(endpoint), class, wait).await
+}
+
+/// A use of the model of an LLM row, for the length of one call.
+pub async fn use_llm(row: &LlmModel, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    use_llm_in(&crate::arbiter::arbiter().gpu, row, class, wait).await
+}
+
+/// [`use_llm`] in the groups `groups`.
+pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
+    if !takes_gpu(&row.url) {
+        return Ok(ModelHeld(None));
+    }
+    use_key_in(groups, &llm_key(row), class, wait).await
+}
+
+/// Ask one service endpoint (whisper, yomitoku, ...) to drop its model,
+/// through the AI client (`Clients::ai`) with the row's key. A service that
+/// cannot let its model go (YuE2-Turbo keeps its weights resident and has
+/// no such API) is not asked: its group is its own (`Settings::validate`).
+pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {
+    if !crate::ai_backends::traits(&row.service).is_none_or(|traits| traits.can_unload) {
+        return;
+    }
+    let _ = crate::ai_service_client::AiService::for_row(client.clone(), row).unload(Duration::from_secs(120)).await;
+}
+
+/// Unload one model of the arbiter's table from the endpoints of its group
+/// (ai-router-2026-11-01.md section 3): an LLM server lets go of that model
+/// (Ollama, `keep_alive: 0`, the others of its server stay); a service
+/// process drops its own through its unload API.
+pub async fn evict_model(http: &LlmHttp, endpoints: &[AiEndpoint], key: &ModelKey) {
+    let mut seen: HashSet<String> = HashSet::new();
+    for endpoint in endpoints.iter().filter(|endpoint| endpoint.group == key.group && endpoint.service.trim() == key.service) {
+        match LlmServer::for_endpoint(endpoint, http) {
+            Some(server) => {
+                if endpoint.model.as_deref().map(str::trim) == Some(key.model.as_str()) && seen.insert(endpoint.url.clone()) {
+                    server.release_model(&key.model).await;
+                }
+            }
+            None => {
+                if seen.insert(endpoint.url.clone()) {
+                    unload_service(&http.ai, endpoint).await;
+                }
+            }
+        }
+    }
+}
+
+/// The arbiter's [`Evictor`], over the endpoint table as it is now (read
+/// again for every eviction, so a row edited since is followed).
+pub struct EndpointEvictor {
+    http: LlmHttp,
+    endpoints: Box<dyn Fn() -> Vec<AiEndpoint> + Send + Sync>,
+}
+
+impl EndpointEvictor {
+    pub fn new(http: LlmHttp, endpoints: impl Fn() -> Vec<AiEndpoint> + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self { http, endpoints: Box::new(endpoints) })
+    }
+}
+
+#[async_trait::async_trait]
+impl Evictor for EndpointEvictor {
+    async fn evict(&self, key: &ModelKey) {
+        evict_model(&self.http, &(self.endpoints)(), key).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arbiter::models::Evictor;
+    use axum::extract::State;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use parking_lot::Mutex;
+    use serde_json::{json, Value};
+
+    /// What the servers were asked, and the models the Ollama one holds.
+    #[derive(Default)]
+    struct Servers {
+        loaded: Mutex<Vec<String>>,
+        unloads: Mutex<Vec<String>>,
+    }
+
+    async fn serve(servers: Arc<Servers>) -> String {
+        async fn ps(State(servers): State<Arc<Servers>>) -> Json<Value> {
+            let models: Vec<Value> = servers.loaded.lock().iter().map(|name| json!({ "name": name })).collect();
+            Json(json!({ "models": models }))
+        }
+        async fn chat(State(servers): State<Arc<Servers>>, Json(body): Json<Value>) -> Json<Value> {
+            let model = body["model"].as_str().unwrap_or_default().to_string();
+            servers.loaded.lock().retain(|name| name.trim_end_matches(":latest") != model.trim_end_matches(":latest"));
+            servers.unloads.lock().push(format!("ollama:{model}"));
+            Json(json!({}))
+        }
+        async fn unload(State(servers): State<Arc<Servers>>) -> Json<Value> {
+            servers.unloads.lock().push("service".to_string());
+            Json(json!({ "status": "ok" }))
+        }
+        let app = Router::new()
+            .route("/api/ps", get(ps))
+            .route("/api/chat", post(chat))
+            .route("/api/ai/unload", post(unload))
+            .with_state(servers);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    fn row(service: &str, url: &str, group: &str, model: Option<&str>) -> AiEndpoint {
+        AiEndpoint { model: model.map(str::to_string), ..AiEndpoint::new(service, url, group) }
+    }
+
+    fn http() -> LlmHttp {
+        let client = reqwest::Client::new();
+        LlmHttp { ai: client.clone(), external: client }
+    }
+
+    /// An Ollama row gives up the one model of the key and keeps the others
+    /// of its server; a service row unloads itself; rows of another group
+    /// or another service are left alone.
+    #[tokio::test]
+    async fn the_evictor_unloads_the_model_of_the_key_and_no_other() {
+        let servers = Arc::new(Servers::default());
+        *servers.loaded.lock() = vec!["gemma4:latest".to_string(), "qwen:latest".to_string()];
+        let url = serve(servers.clone()).await;
+        let rows = vec![
+            row("ollama", &url, "gpu1", Some("gemma4")),
+            row("ollama", &url, "gpu1", Some("qwen")),
+            row("ollama", &url, "gpu2", Some("gemma4")),
+            row("whisper", &url, "gpu1", None),
+        ];
+        let evictor = EndpointEvictor::new(http(), move || rows.clone());
+
+        evictor.evict(&ModelKey::new("gpu1", "ollama", "gemma4")).await;
+        assert_eq!(*servers.unloads.lock(), ["ollama:gemma4"], "the one model, once");
+        assert_eq!(*servers.loaded.lock(), ["qwen:latest"], "the other model of the server stays");
+
+        evictor.evict(&ModelKey::new("gpu1", "whisper", "")).await;
+        assert_eq!(*servers.unloads.lock(), ["ollama:gemma4", "service"]);
+
+        evictor.evict(&ModelKey::new("gpu3", "ollama", "gemma4")).await;
+        assert_eq!(servers.unloads.lock().len(), 2, "a group with no such row asks nothing");
+    }
+
+    /// The scene of the plan's section 3: a call of user A is running on a
+    /// model while user B's transcription asks for the group. B waits for A's
+    /// call to end, then A's model is unloaded for it; A's next step waits
+    /// behind B, and B's model is not unloaded while B is in it.
+    #[tokio::test]
+    async fn a_transcription_waits_for_a_call_and_the_next_call_waits_behind_it() {
+        use crate::arbiter::gpu::{GpuGroups, LeaseClass};
+        let servers = Arc::new(Servers::default());
+        *servers.loaded.lock() = vec!["gemma4:latest".to_string()];
+        let url = serve(servers.clone()).await;
+        let rows = vec![row("ollama", &url, "gpu1", Some("gemma4")), row("whisper", &url, "gpu1", None)];
+        let (gemma, whisper) = (endpoint_key(&rows[0]), endpoint_key(&rows[1]));
+        let groups = GpuGroups::default();
+        groups.set_evictor(EndpointEvictor::new(http(), move || rows.clone()));
+        let wait = Duration::from_secs(30);
+        let still = Duration::from_millis(150);
+
+        let call_of_a = groups.use_model(&gemma, LeaseClass::Interactive, wait).await.unwrap();
+        let transcription_of_b = groups.use_model(&whisper, LeaseClass::Interactive, wait);
+        tokio::pin!(transcription_of_b);
+        assert!(tokio::time::timeout(still, &mut transcription_of_b).await.is_err(), "B waits while A's call runs");
+        assert!(servers.unloads.lock().is_empty(), "A's model is not unloaded under it");
+
+        drop(call_of_a);
+        let transcription_of_b = transcription_of_b.await.unwrap();
+        assert_eq!(*servers.unloads.lock(), ["ollama:gemma4"], "A's model went when B had the room");
+
+        let next_call_of_a = groups.use_model(&gemma, LeaseClass::Interactive, wait);
+        tokio::pin!(next_call_of_a);
+        assert!(tokio::time::timeout(still, &mut next_call_of_a).await.is_err(), "A's next call waits behind B");
+        assert_eq!(servers.unloads.lock().len(), 1, "B's model is not unloaded under it");
+
+        drop(transcription_of_b);
+        let _next_call_of_a = next_call_of_a.await.unwrap();
+        assert_eq!(*servers.unloads.lock(), ["ollama:gemma4", "service"], "B's model went for A's next call");
+    }
+
+    /// A row is its model on its server; a service row has no model name; a
+    /// hosted API takes no use at all.
+    #[tokio::test]
+    async fn a_row_is_its_model_and_a_hosted_api_has_none_to_keep() {
+        let ollama = row("ollama", "http://127.0.0.1:11434", "gpu1", Some(" gemma4 "));
+        assert_eq!(endpoint_key(&ollama), ModelKey::new("gpu1", "ollama", "gemma4"));
+        let whisper = row("whisper", "http://127.0.0.1:8604", "gpu1", Some("ignored"));
+        assert_eq!(endpoint_key(&whisper), ModelKey::new("gpu1", "whisper", ""));
+        let llm = crate::config::llm_models(&[ollama], &Default::default()).remove(0);
+        assert_eq!(llm_key(&llm), ModelKey::new("gpu1", "ollama", "gemma4"), "the chat's row names the model as the table's row does");
+
+        let hosted = row("openai", "https://api.example.com/v1", "cloud", Some("gpt"));
+        let held = use_endpoint(&hosted, LeaseClass::Interactive, Duration::from_millis(10)).await.unwrap();
+        assert!(held.0.is_none(), "a hosted API holds no device of ours");
+    }
+}

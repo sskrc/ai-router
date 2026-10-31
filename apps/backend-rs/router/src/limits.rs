@@ -70,6 +70,12 @@ impl Limits {
         Ok(Permit { limits: self.clone(), key })
     }
 
+    /// Count a request that takes no class's place (a window asked for) against
+    /// the token's minute.
+    pub fn check_rate(&self, token_id: &str, limit: u32) -> Result<(), Refused> {
+        self.count_in_minute(token_id, limit)
+    }
+
     fn count_in_minute(&self, token_id: &str, limit: u32) -> Result<(), Refused> {
         let now = Instant::now();
         let mut minutes = self.minutes.lock();

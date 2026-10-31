@@ -6,6 +6,8 @@ use crate::config::Config;
 use crate::db::Db;
 use crate::error::{Error, Result};
 use crate::liveness::{self, Liveness, Probes};
+use crate::vram;
+use crate::windows::WindowConfig;
 use rag_core::http::Clients;
 use rag_core::llm::LlmHttp;
 use std::sync::Arc;
@@ -18,14 +20,20 @@ pub async fn serve(config: Config) -> Result<()> {
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
-    let serving = Arc::new(Serving::new(LlmHttp::of(&clients)));
+    // The arbiter of this process: the groups' models, and who may use them.
+    let gpu: &'static rag_core::arbiter::gpu::GpuGroups = &rag_core::arbiter::arbiter().gpu;
+    let evictor_rows = db.clone();
+    rag_core::arbiter::arbiter().set_evictor(rag_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
+    let serving = Arc::new(Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter)));
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
+    let sizes = tokio::spawn(vram::run(gpu, db.clone(), LlmHttp::of(&clients), config.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the AI-Router is up");
     let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving });
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
     round.abort();
+    sizes.abort();
     tracing::info!("the AI-Router stopped");
     Ok(())
 }

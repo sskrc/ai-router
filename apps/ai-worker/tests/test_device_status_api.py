@@ -104,13 +104,41 @@ class DeviceStatusApiTests(unittest.TestCase):
             client = TestClient(main.create_app(family))
             payload = client.get("/api/ai/status").json()
             # Whether the model is in memory is said at the top level too.
-            self.assertEqual(payload, {"status": "ok", **part, "loaded": False}, family)
+            self.assertEqual(payload, {"status": "ok", **part, "loaded": False, "vram_bytes": None}, family)
             client.get("/api/ai/status?ensure_loaded=true&device=cuda:1")
             # A plain status poll does not load; the benchmark's warmup does,
             # with the OCR device the backend sent.
             self.assertEqual(fakes[family].status_calls, [(False, None), (True, "cuda:1")], family)
         for family, fake in fakes.items():
             self.assertEqual(len(fake.status_calls), 2, family)
+
+    def test_status_says_what_a_loaded_model_takes_of_the_gpu(self):
+        # The AI-Router's arbiter loads models together by it; an unloaded
+        # model takes nothing, and the process is not asked.
+        fakes = self.runtimes()
+        client = TestClient(main.create_app("face"))
+        with patch.object(main, "process_vram_bytes", return_value=3 * 1024**3) as asked:
+            self.assertIsNone(client.get("/api/ai/status").json()["vram_bytes"])
+            asked.assert_not_called()
+            fakes["face"].in_memory = True
+            self.assertEqual(client.get("/api/ai/status").json()["vram_bytes"], 3 * 1024**3)
+        with patch.object(main, "process_vram_bytes", return_value=None):
+            self.assertIsNone(client.get("/api/ai/status").json()["vram_bytes"], "a machine that cannot tell")
+
+    def test_process_vram_is_the_drivers_figure_for_this_process_only(self):
+        import ai_worker_common as common
+
+        output = "4242, 2048\n9999, 512\n4242, 1024\n"
+        result = SimpleNamespace(stdout=output)
+        with patch.dict(sys.modules, {"pynvml": None}), patch.object(common, "_own_pids", return_value={4242, 7}):
+            with patch.object(common.subprocess, "run", return_value=result):
+                # Two devices, one process: the sum; the other process is not ours.
+                self.assertEqual(common.process_vram_bytes(), 3072 * 1024 * 1024)
+            with patch.object(common, "_own_pids", return_value={1}):
+                with patch.object(common.subprocess, "run", return_value=result):
+                    self.assertIsNone(common.process_vram_bytes(), "not in the driver's view")
+            with patch.object(common.subprocess, "run", side_effect=FileNotFoundError):
+                self.assertIsNone(common.process_vram_bytes(), "no nvidia-smi")
 
     def test_load_and_unload_reach_the_familys_runtime_only(self):
         fakes = self.runtimes()

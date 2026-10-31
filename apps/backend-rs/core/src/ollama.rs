@@ -146,21 +146,21 @@ impl Ollama {
 
     /// The models resident now (`GET /api/ps`).
     pub async fn ps(&self, timeout: Duration) -> Result<Vec<String>, String> {
+        Ok(self.loaded(timeout).await?.into_iter().map(|model| model.name).collect())
+    }
+
+    /// The models resident now, with what each takes on the device
+    /// (`GET /api/ps`: `size_vram`, the part of it that is in video memory).
+    pub async fn loaded(&self, timeout: Duration) -> Result<Vec<LoadedModel>, String> {
         let response = self.server.request(reqwest::Method::GET, "api/ps").timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
         }
         let payload = crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await?;
-        Ok(payload
-            .get("models")
-            .and_then(Value::as_array)
-            .map(|models| models.iter().filter_map(|model| model.get("name").and_then(Value::as_str)).map(str::to_string).collect())
-            .unwrap_or_default())
+        Ok(loaded_models(&payload))
     }
 
-    /// Unload `model` now (an empty chat with `keep_alive: 0`), so the next
-    /// stage gets the VRAM instead of waiting for Ollama's timer.
     pub async fn unload(&self, model: &str, timeout: Duration) -> Result<(), String> {
         let body = json!({ "model": model, "messages": [], "keep_alive": 0, "stream": false });
         let response = self.post_chat(&body, timeout).await.map_err(|error| error.to_string())?;
@@ -254,6 +254,31 @@ impl Ollama {
             OllamaError::Failed(format!("HTTP {status}: {}", error_text(&body)))
         }
     }
+}
+
+/// A model `GET /api/ps` lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModel {
+    pub name: String,
+    /// Bytes of it in video memory; `None` when the server does not say.
+    pub size_vram: Option<u64>,
+}
+
+/// The models of an `/api/ps` answer.
+pub fn loaded_models(payload: &Value) -> Vec<LoadedModel> {
+    payload
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| {
+                    let name = model.get("name").and_then(Value::as_str)?.to_string();
+                    Some(LoadedModel { name, size_vram: model.get("size_vram").and_then(Value::as_u64) })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The message of an Ollama error body (`{"error": "..."}`), or the body.
@@ -633,6 +658,25 @@ mod tests {
         assert!(!is_missing_model(reqwest::StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"out of memory"}"#));
         assert_eq!(error_text(r#"{"error":" boom "}"#), "boom");
         assert_eq!(error_text("plain"), "plain");
+    }
+
+    /// `/api/ps` says what each model takes in video memory.
+    #[test]
+    fn the_models_resident_are_listed_with_what_they_take_of_the_device() {
+        let payload = serde_json::json!({"models": [
+            {"name": "gemma4:latest", "size": 9_000_000_000u64, "size_vram": 7_500_000_000u64},
+            {"name": "qwen:latest", "size": 1},
+            {"size_vram": 5}
+        ]});
+        assert_eq!(
+            loaded_models(&payload),
+            [
+                LoadedModel { name: "gemma4:latest".to_string(), size_vram: Some(7_500_000_000) },
+                LoadedModel { name: "qwen:latest".to_string(), size_vram: None },
+            ],
+            "a row without a name is left out"
+        );
+        assert!(loaded_models(&serde_json::json!({})).is_empty());
     }
 
     #[test]

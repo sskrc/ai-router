@@ -722,7 +722,7 @@ mod tests {
         "core/src/ai_service_client/music.rs",
         "core/src/ai_service_client/yue2_turbo.rs",
         "src/common/embedding_native.rs",
-        "src/common/gpu_group.rs",
+        "core/src/gpu_group.rs",
         "core/src/llm.rs",
         "core/src/ollama.rs",
         "core/src/openai_compat.rs",

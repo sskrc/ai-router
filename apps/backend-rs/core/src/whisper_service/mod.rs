@@ -20,7 +20,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
@@ -38,6 +38,10 @@ struct ServiceState {
     /// Mirrors `session.is_some()` so liveness polls can report whether the
     /// model is resident without taking the inference lock.
     loaded: AtomicBool,
+    /// The pid of the whisper-server child that holds the model (0 when none),
+    /// kept outside the lock for the same reason: `status` says what the model
+    /// takes of the device.
+    child_pid: AtomicU32,
 }
 
 impl ServiceState {
@@ -45,6 +49,15 @@ impl ServiceState {
     /// to look inside the lock.
     fn mark_loaded(&self, loaded: bool) {
         self.loaded.store(loaded, Ordering::Relaxed);
+        if !loaded {
+            self.child_pid.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// [`Self::mark_loaded`] for a session just started (or none).
+    fn mark_session(&self, session: &Option<WhisperServerSession>) {
+        self.child_pid.store(session.as_ref().and_then(|session| session.child.id()).unwrap_or(0), Ordering::Relaxed);
+        self.loaded.store(session.is_some(), Ordering::Relaxed);
     }
 }
 
@@ -53,13 +66,20 @@ async fn status(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespo
     // in flight, and `loaded` is a mirror kept outside the lock. Waiting on
     // the lock here is what made this endpoint hang mid-transcription.
     let busy = state.session.try_lock().is_err();
+    let loaded = state.loaded.load(Ordering::Relaxed);
+    // What the model takes of the device: the child's, which only a loaded
+    // model has. `null` when the machine cannot say (no NVIDIA tool, or the
+    // child is not in the tool's view).
+    let pid = state.child_pid.load(Ordering::Relaxed);
+    let vram_bytes = if loaded && pid != 0 { crate::gpu_memory::process_memory(&[pid]).await } else { None };
     Ok(Json(json!({
         "status": "ok",
         "mode": "whisper",
         "enabled": state.runtime.is_enabled(),
-        "loaded": state.loaded.load(Ordering::Relaxed),
+        "loaded": loaded,
         "busy": busy,
         "model": state.runtime.model_path(),
+        "vram_bytes": vram_bytes,
     })))
 }
 
@@ -73,7 +93,7 @@ async fn load(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespons
         *session = state.runtime.start_server().await;
     }
     let loaded = session.is_some();
-    state.mark_loaded(loaded);
+    state.mark_session(&session);
     Ok(Json(
         json!({"status": "ok", "loaded": loaded, "busy": false}),
     ))
@@ -165,7 +185,7 @@ async fn transcribe(
     let mut session = state.session.lock().await;
     if session.is_none() {
         *session = state.runtime.start_server().await;
-        state.mark_loaded(session.is_some());
+        state.mark_session(&session);
     }
     let outcome = match session.as_ref() {
         Some(active) => {
@@ -253,6 +273,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         runtime: WhisperRuntime::from_env(crate::http::Clients::new(None)?.ai),
         session: Mutex::new(None),
         loaded: AtomicBool::new(false),
+        child_pid: AtomicU32::new(0),
     });
 
     let app = router(state);
@@ -292,6 +313,7 @@ mod tests {
             runtime: WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai),
             session: Mutex::new(None),
             loaded: AtomicBool::new(true),
+            child_pid: AtomicU32::new(0),
         })
     }
 

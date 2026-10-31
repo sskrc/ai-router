@@ -429,12 +429,13 @@ impl GpuGroups {
                     waiting: group.waiting.len(),
                     models: Vec::new(),
                     model_waiting: 0,
+                    budget: None,
                 };
                 (name.clone(), snapshot)
             })
             .collect();
         drop(groups);
-        for (name, (models, model_waiting)) in self.models.snapshot() {
+        for (name, found) in self.models.snapshot() {
             let entry = by_name.entry(name.clone()).or_insert_with(|| GpuGroupSnapshot {
                 group: name,
                 holder: None,
@@ -443,13 +444,15 @@ impl GpuGroups {
                 waiting: 0,
                 models: Vec::new(),
                 model_waiting: 0,
+                budget: None,
             });
-            entry.models = models;
-            entry.model_waiting = model_waiting;
+            entry.models = found.models;
+            entry.model_waiting = found.waiting;
+            entry.budget = found.budget;
         }
         let mut snapshot: Vec<GpuGroupSnapshot> = by_name
             .into_values()
-            .filter(|group| group.holder.is_some() || !group.shared.is_empty() || group.chat_claimed || group.waiting > 0 || !group.models.is_empty() || group.model_waiting > 0)
+            .filter(|group| group.holder.is_some() || !group.shared.is_empty() || group.chat_claimed || group.waiting > 0 || !group.models.is_empty() || group.model_waiting > 0 || group.budget.is_some())
             .collect();
         snapshot.sort_by(|a, b| a.group.cmp(&b.group));
         snapshot
@@ -582,6 +585,10 @@ pub struct GpuGroupSnapshot {
     pub models: Vec<ModelSnapshot>,
     /// The requests that wait for the group's models.
     pub model_waiting: usize,
+    /// What the models may take of the device (its memory less the margin),
+    /// when that is known.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub budget: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

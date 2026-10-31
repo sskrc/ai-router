@@ -15,9 +15,12 @@
 //!    that the waiter is not starved by it. A user of a less urgent class
 //!    (batch work) is asked to let go at its next item
 //!    ([`ModelUse::yield_requested`]).
-//! 4. With no sizes known (this step), the models that are not resident are
-//!    loaded one at a time, as before. A group whose budget and sizes are
-//!    known will take as many as fit (`router`, a later step).
+//! 4. With no sizes known, the models that are not resident are loaded one
+//!    at a time, as before. A group whose budget ([`GpuGroups::set_budget`])
+//!    and sizes ([`GpuGroups::observe_size`]) are known takes as many as fit:
+//!    a model that is not loaded is taken in beside the others when its size
+//!    fits what is left of the budget, and otherwise the idle ones that
+//!    were used longest ago are unloaded until it does.
 //! 5. A resident model (the embedding server) is never unloaded, and never
 //!    counts against rule 4.
 //!
@@ -105,15 +108,39 @@ struct UseEntry {
 struct Row {
     uses: Vec<UseEntry>,
     resident: bool,
-    /// Bytes it takes on the device, when known. Not used yet.
+    /// Bytes it takes on the device, when known.
     size: Option<u64>,
     last_used: Instant,
 }
 
 impl Row {
-    fn new(now: Instant) -> Self {
-        Self { uses: Vec::new(), resident: false, size: None, last_used: now }
+    fn new(now: Instant, size: Option<u64>) -> Self {
+        Self { uses: Vec::new(), resident: false, size, last_used: now }
     }
+}
+
+/// What a group's models may take of its device: the memory it has, less
+/// what the rest of the machine keeps (the margin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Budget {
+    total: u64,
+    margin: u64,
+}
+
+impl Budget {
+    fn available(self) -> u64 {
+        self.total.saturating_sub(self.margin)
+    }
+}
+
+/// What it takes to use a model now.
+enum Room {
+    /// It is loaded, or there is room beside what is.
+    Free,
+    /// These models go first (idle ones, in the order they are unloaded).
+    Evict(Vec<ModelKey>),
+    /// Models in use (or being unloaded) hold the room.
+    Busy,
 }
 
 #[derive(Debug)]
@@ -126,6 +153,11 @@ struct Waiter {
 #[derive(Debug, Default)]
 struct ModelGroup {
     rows: HashMap<ModelKey, Row>,
+    /// What the models may take, when the group's memory is known.
+    budget: Option<Budget>,
+    /// The size each model was last seen to take, kept after it is unloaded:
+    /// what a model not loaded will take is what it took.
+    sizes: HashMap<ModelKey, u64>,
     /// The requests that cannot be granted yet.
     waiting: Vec<Waiter>,
     /// The models being unloaded now; nobody loads another meanwhile.
@@ -178,27 +210,78 @@ impl ModelGroup {
         if self.waiting.iter().any(|other| other.seq != request.seq && other.key != *key && (other.class, other.seq) < (class, request.seq)) {
             return Step::Wait;
         }
-        let loaded = self.rows.contains_key(key) && !self.evicting.contains(key);
-        if !loaded {
-            if !self.evicting.is_empty() {
-                return Step::Wait;
-            }
-            // Rule 4. Rules 2 and 5: the others must be idle, and a resident
-            // one stays.
-            let others: Vec<(&ModelKey, &Row)> = self.rows.iter().filter(|(other, row)| *other != key && !row.resident).collect();
-            if others.iter().any(|(_, row)| !row.uses.is_empty()) {
-                return Step::Wait;
-            }
-            if !others.is_empty() {
-                let keys: Vec<ModelKey> = others.into_iter().map(|(other, _)| other.clone()).collect();
+        match self.room_for(key) {
+            Room::Free => {}
+            Room::Evict(keys) => {
                 self.evicting.clone_from(&keys);
                 return Step::Evict(keys);
             }
+            Room::Busy => return Step::Wait,
         }
-        let row = self.rows.entry(key.clone()).or_insert_with(|| Row::new(now));
+        let known = self.sizes.get(key).copied();
+        let row = self.rows.entry(key.clone()).or_insert_with(|| Row::new(now, known));
         row.last_used = now;
         row.uses.push(UseEntry { id: request.id.to_string(), class, holder: request.holder.map(str::to_string), expires: request.expires });
         Step::Granted
+    }
+
+    /// What the size of a row is: what it was declared, or last seen.
+    fn size_of(&self, key: &ModelKey) -> Option<u64> {
+        self.rows.get(key).and_then(|row| row.size).or_else(|| self.sizes.get(key).copied())
+    }
+
+    /// What using `key` takes (rule 4). Does not change the table.
+    fn room_for(&self, key: &ModelKey) -> Room {
+        if self.rows.contains_key(key) && !self.evicting.contains(key) {
+            return Room::Free;
+        }
+        if !self.evicting.is_empty() {
+            return Room::Busy;
+        }
+        // Rules 2 and 5: the others must be idle, and a resident one stays.
+        let others: Vec<(&ModelKey, &Row)> = self.rows.iter().filter(|(other, row)| *other != key && !row.resident).collect();
+        if let Some(room) = self.room_by_size(key, &others) {
+            return room;
+        }
+        if others.iter().any(|(_, row)| !row.uses.is_empty()) {
+            return Room::Busy;
+        }
+        if others.is_empty() {
+            Room::Free
+        } else {
+            Room::Evict(others.into_iter().map(|(other, _)| other.clone()).collect())
+        }
+    }
+
+    /// The sized form of rule 4; `None` when the sizes it needs are not all
+    /// known, or the model would not fit the budget alone (then it is taken
+    /// one at a time, as a model of unknown size is: it is not kept out).
+    fn room_by_size(&self, key: &ModelKey, others: &[(&ModelKey, &Row)]) -> Option<Room> {
+        let available = self.budget?.available();
+        let need = self.size_of(key)?;
+        let mut used = 0u64;
+        for (other, row) in &self.rows {
+            used += row.size.or_else(|| self.sizes.get(other).copied())?;
+        }
+        let kept: u64 = self.rows.iter().filter(|(other, row)| row.resident && *other != key).map(|(other, row)| row.size.or_else(|| self.sizes.get(other).copied()).unwrap_or(0)).sum();
+        if kept.saturating_add(need) > available {
+            return None;
+        }
+        if used.saturating_add(need) <= available {
+            return Some(Room::Free);
+        }
+        // Idle models, the one used longest ago first, until it fits.
+        let mut idle: Vec<(&ModelKey, &Row)> = others.iter().copied().filter(|(_, row)| row.uses.is_empty()).collect();
+        idle.sort_by_key(|(_, row)| row.last_used);
+        let mut freed = Vec::new();
+        for (other, row) in idle {
+            if used.saturating_add(need) <= available {
+                break;
+            }
+            used = used.saturating_sub(row.size.or_else(|| self.sizes.get(other).copied()).unwrap_or(0));
+            freed.push(other.clone());
+        }
+        Some(if used.saturating_add(need) <= available { Room::Evict(freed) } else { Room::Busy })
     }
 
     fn forget_waiter(&mut self, seq: u64) -> bool {
@@ -206,6 +289,14 @@ impl ModelGroup {
         self.waiting.retain(|waiter| waiter.seq != seq);
         self.waiting.len() != before
     }
+}
+
+/// A group's models as the dashboard shows them.
+pub(super) struct GroupModels {
+    pub models: Vec<ModelSnapshot>,
+    pub waiting: usize,
+    /// What the models may take of the device, when its memory is known.
+    pub budget: Option<u64>,
 }
 
 /// The table of every group's models, and the queue for them.
@@ -441,10 +532,14 @@ impl ModelTable {
         let row_changed = {
             let mut groups = self.groups.lock();
             let group = groups.entry(key.group.clone()).or_default();
-            let row = group.rows.entry(key.clone()).or_insert_with(|| Row::new(Instant::now()));
+            let known = size.or_else(|| group.sizes.get(key).copied());
+            let row = group.rows.entry(key.clone()).or_insert_with(|| Row::new(Instant::now(), known));
             let changed = row.resident != resident || row.size != size;
             row.resident = resident;
             row.size = size;
+            if let Some(size) = size {
+                group.sizes.insert(key.clone(), size);
+            }
             changed
         };
         if row_changed {
@@ -452,8 +547,51 @@ impl ModelTable {
         }
     }
 
+    /// The size `key` was seen to take. Kept for the model after it is
+    /// unloaded, and given to its row while it is loaded.
+    fn observe_size(&self, key: &ModelKey, size: u64) {
+        let changed = {
+            let mut groups = self.groups.lock();
+            let group = groups.entry(key.group.clone()).or_default();
+            let was = group.sizes.insert(key.clone(), size);
+            let row_was = group.rows.get_mut(key).map(|row| row.size.replace(size));
+            was != Some(size) || row_was.is_some_and(|row_was| row_was != Some(size))
+        };
+        if changed {
+            self.changed.notify_waiters();
+        }
+    }
+
+    fn set_budget(&self, group: &str, budget: Option<Budget>) {
+        let changed = {
+            let mut groups = self.groups.lock();
+            let group = groups.entry(group.to_string()).or_default();
+            let changed = group.budget != budget;
+            group.budget = budget;
+            changed
+        };
+        if changed {
+            self.changed.notify_waiters();
+        }
+    }
+
+    /// Whether `key` is loaded (a row of it is in the table, and it is not
+    /// being unloaded).
+    fn is_loaded(&self, key: &ModelKey) -> bool {
+        self.groups.lock().get(&key.group).is_some_and(|group| group.rows.contains_key(key) && !group.evicting.contains(key))
+    }
+
+    /// Whether a use of `key` would be granted at once, with nothing
+    /// unloaded and nobody ahead of it: it is loaded, or there is room beside
+    /// what is.
+    fn fits_now(&self, key: &ModelKey) -> bool {
+        let mut groups = self.groups.lock();
+        let group = groups.entry(key.group.clone()).or_default();
+        matches!(group.room_for(key), Room::Free) && group.waiting.iter().all(|waiter| waiter.key == *key)
+    }
+
     /// The models and the waiters of each group.
-    pub(super) fn snapshot(&self) -> HashMap<String, (Vec<ModelSnapshot>, usize)> {
+    pub(super) fn snapshot(&self) -> HashMap<String, GroupModels> {
         let now = Instant::now();
         let groups = self.groups.lock();
         groups
@@ -476,7 +614,7 @@ impl ModelTable {
                     })
                     .collect();
                 models.sort_by(|a, b| (&a.service, &a.model).cmp(&(&b.service, &b.model)));
-                (name.clone(), (models, group.waiting.len()))
+                (name.clone(), GroupModels { models, waiting: group.waiting.len(), budget: group.budget.map(Budget::available) })
             })
             .collect()
     }
@@ -541,6 +679,33 @@ impl GpuGroups {
     /// as loaded.
     pub fn declare_model(&self, key: &ModelKey, resident: bool, size: Option<u64>) {
         self.models.declare(key, resident, size);
+    }
+
+    /// States what the models of `group` may take: the device's memory and
+    /// what is kept for the rest of the machine. Given again, it replaces
+    /// what was said (the memory is read again, or the operator's setting
+    /// changed); `None` takes it back (rule 4 is then the one-at-a-time form).
+    pub fn set_budget(&self, group: &str, total_bytes: Option<u64>, margin_bytes: u64) {
+        self.models.set_budget(group, total_bytes.map(|total| Budget { total, margin: margin_bytes }));
+    }
+
+    /// Tells the table what `key` takes on the device (the server says: the
+    /// bytes in video memory). It is the size the model is taken to have the
+    /// next time it is loaded, too.
+    pub fn observe_size(&self, key: &ModelKey, size_bytes: u64) {
+        self.models.observe_size(key, size_bytes);
+    }
+
+    /// Whether `key` is loaded: a use of it takes nothing to load.
+    pub fn is_loaded(&self, key: &ModelKey) -> bool {
+        self.models.is_loaded(key)
+    }
+
+    /// Whether a use of `key` would be granted at once: loaded, or room
+    /// beside what is loaded, and no other model waits ahead of it. The window
+    /// scheduler asks it to see whether a demand displaces anything.
+    pub fn fits_now(&self, key: &ModelKey) -> bool {
+        self.models.fits_now(key)
     }
 
     /// The one who unloads: given once; a second is ignored.
@@ -840,6 +1005,132 @@ mod tests {
         assert_eq!(gpu.snapshot()[0].model_waiting, 0);
         assert!(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.is_some(), "not held back by the one that left");
         drop(first);
+    }
+
+    const GB: u64 = 1 << 30;
+
+    /// The sizes the tests of rule 4 give: a 12 GB device with 512 MB kept
+    /// for the machine. `gemma4` (6 GB) and `whisper` (3 GB) fit beside each
+    /// other; `qwen` (8 GB) does not fit beside `gemma4`.
+    fn sized() -> (Arc<GpuGroups>, Arc<Recorder>) {
+        let (gpu, recorder) = table();
+        gpu.set_budget("gpu1", Some(12 * GB), GB / 2);
+        gpu.observe_size(&key("gemma4"), 6 * GB);
+        gpu.observe_size(&ModelKey::new("gpu1", "whisper", ""), 3 * GB);
+        gpu.observe_size(&key("qwen"), 8 * GB);
+        (gpu, recorder)
+    }
+
+    fn whisper() -> ModelKey {
+        ModelKey::new("gpu1", "whisper", "")
+    }
+
+    /// Rule 4, sized: two models whose sizes fit the budget are loaded
+    /// together, and nothing is unloaded for the second.
+    #[tokio::test(start_paused = true)]
+    async fn two_models_that_fit_the_budget_are_loaded_together() {
+        let (gpu, recorder) = sized();
+        let first = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        let second = gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.expect("beside the first, at once");
+        assert!(recorder.evicted.lock().is_empty());
+        assert_eq!((users(&gpu, "gemma4"), users(&gpu, "")), (Some(1), Some(1)));
+        assert_eq!(gpu.snapshot()[0].budget, Some(12 * GB - GB / 2));
+        // A third that does not fit beside both waits for them.
+        assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::from_secs(5)).await.is_none());
+        drop((first, second));
+    }
+
+    /// What does not fit the budget goes in when the models in the way are
+    /// idle: the one used longest ago goes first, and only as many as it takes.
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_model_used_longest_ago_makes_room() {
+        let (gpu, recorder) = sized();
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::advance(Duration::from_secs(10)).await;
+        drop(gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::advance(Duration::from_secs(10)).await;
+        // qwen (8) needs 11.5 - 8 = 3.5 GB freed of the 9 in use: gemma4 (6) is
+        // the older, and its leaving is enough.
+        let used = gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"], "whisper stays: it was not in the way");
+        assert_eq!(users(&gpu, ""), Some(0), "whisper is still loaded");
+        drop(used);
+    }
+
+    /// A model in use is not unloaded to make room, sized or not.
+    #[tokio::test(start_paused = true)]
+    async fn a_model_in_use_keeps_its_room_under_a_budget() {
+        let (gpu, recorder) = sized();
+        let held = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::from_secs(5)).await.is_none());
+        assert!(recorder.evicted.lock().is_empty());
+        drop(held);
+        assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.is_some());
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
+    }
+
+    /// A resident model counts against the budget but is not unloaded for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_resident_model_is_taken_from_the_budget() {
+        let (gpu, recorder) = sized();
+        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
+        gpu.declare_model(&embedding, true, Some(GB));
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        // 1 (resident) + 6 + 3 = 10 <= 11.5: whisper joins gemma4.
+        drop(gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert!(recorder.evicted.lock().is_empty());
+        // 1 + 8 = 9 fits alone beside the resident one, so gemma4 and whisper go.
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        let mut evicted = recorder.evicted.lock().clone();
+        evicted.sort();
+        assert_eq!(evicted, ["", "gemma4"], "both idle models; the resident one stays");
+        assert!(users(&gpu, "bge-m3").is_some());
+    }
+
+    /// Without a size for the model, or for a model that is loaded, the
+    /// group keeps to one at a time as before; a size learnt is kept after
+    /// the model is unloaded.
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_size_keeps_the_one_at_a_time_rule() {
+        let (gpu, recorder) = table();
+        gpu.set_budget("gpu1", Some(12 * GB), GB / 2);
+        gpu.observe_size(&key("gemma4"), 6 * GB);
+        // `whisper` has no size: gemma4 goes for it.
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        drop(gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
+        // Its size is learnt while it is loaded, and kept when it is gone.
+        gpu.observe_size(&whisper(), 3 * GB);
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(recorder.evicted.lock().len(), 1, "both sizes are known: gemma4 comes in beside whisper");
+        // A budget taken back: one at a time again.
+        gpu.set_budget("gpu1", None, 0);
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(recorder.evicted.lock().len(), 3);
+    }
+
+    /// A model that would not fit the budget even alone is taken one at a
+    /// time, not kept out for good.
+    #[tokio::test(start_paused = true)]
+    async fn a_model_larger_than_the_budget_is_not_kept_out() {
+        let (gpu, recorder) = table();
+        gpu.set_budget("gpu1", Some(4 * GB), 0);
+        gpu.observe_size(&key("gemma4"), 6 * GB);
+        gpu.observe_size(&key("qwen"), GB);
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert!(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.is_some());
+        assert_eq!(*recorder.evicted.lock(), ["qwen"]);
+    }
+
+    /// `fits_now` says whether a use needs nothing unloaded and nobody ahead.
+    #[tokio::test(start_paused = true)]
+    async fn fits_now_says_whether_a_use_displaces_anything() {
+        let (gpu, _recorder) = sized();
+        let held = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert!(gpu.fits_now(&key("gemma4")), "loaded");
+        assert!(gpu.fits_now(&whisper()), "room beside it");
+        assert!(!gpu.fits_now(&key("qwen")), "the other model is in the way");
+        drop(held);
     }
 
     /// Without an evictor the table still keeps the one-at-a-time rule (the

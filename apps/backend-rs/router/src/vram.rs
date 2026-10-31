@@ -1,0 +1,254 @@
+//! What each GPU group may hold, and what each model takes
+//! (ai-router-2026-11-01.md section 3, rule 4).
+//!
+//! The arbiter loads the models of a group one at a time until it knows two
+//! things: the memory of the group's device, and what a model takes once it is
+//! loaded. This is where the router learns them, in a round of its own every
+//! [`INTERVAL`] (the table is read again each round, so a row the admin CLI
+//! imports is followed):
+//!
+//! - The memory of a group: the file's `vram_mb`, or `nvidia-smi` for the
+//!   file's `gpu_index`, or, for the group of this machine's own services
+//!   when it has one GPU, that one. A group on another machine the file does
+//!   not describe stays unknown.
+//! - What a model takes: an Ollama's `/api/ps` says `size_vram` of each model it
+//!   holds; an AI service's status says `vram_bytes` while its model is loaded
+//!   (`apps/ai-worker/main.py`, `rag_core::whisper_service`). A size is kept
+//!   after the model is unloaded, as what it will take the next time.
+//!
+//! The margin of the machine (512 MB by default) is taken from every group's
+//! memory, for the NVENC encode of a RAG-System on the same GPU.
+
+use crate::config::{Config, GroupConfig};
+use crate::db::Db;
+use rag_core::arbiter::gpu::GpuGroups;
+use rag_core::config::AiEndpoint;
+use rag_core::gpu_group::{endpoint_key, takes_gpu};
+use rag_core::gpu_memory::{self, GpuMemory};
+use rag_core::llm::LlmHttp;
+use rag_core::ollama::{same_model, Ollama};
+use rag_core::ai_service_client::AiService;
+use std::collections::BTreeSet;
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// Between rounds.
+pub const INTERVAL: Duration = Duration::from_secs(10);
+/// What one question to a server waits.
+const ASK_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the devices' memory is kept before `nvidia-smi` is asked again: it
+/// does not change.
+const TOTALS_KEPT: Duration = Duration::from_secs(300);
+
+/// The memory a group's models may take, in bytes before the margin; `None`
+/// when nothing says it. `local` is whether the group is that of this
+/// machine's own services.
+pub fn group_memory(group: Option<&GroupConfig>, totals: &[GpuMemory], local: bool) -> Option<u64> {
+    if let Some(mebibytes) = group.and_then(|group| group.vram_mb) {
+        return mebibytes.checked_mul(1 << 20);
+    }
+    if let Some(index) = group.and_then(|group| group.gpu_index) {
+        return totals.iter().find(|gpu| gpu.index == index).map(|gpu| gpu.total_bytes);
+    }
+    match totals {
+        [only] if local => Some(only.total_bytes),
+        _ => None,
+    }
+}
+
+/// The groups of the rows that use a device of ours: a group of hosted APIs
+/// has none.
+fn device_groups(rows: &[AiEndpoint]) -> BTreeSet<String> {
+    rows.iter().filter(|row| takes_gpu(&row.url)).map(|row| row.group.clone()).collect()
+}
+
+/// What `rows` and the file say of each group's memory, given to the arbiter.
+pub fn apply_budgets(gpu: &GpuGroups, config: &Config, rows: &[AiEndpoint], totals: &[GpuMemory]) {
+    let local = rag_core::arbiter::local_group(rows);
+    for group in device_groups(rows) {
+        let memory = group_memory(config.groups.get(&group), totals, group == local);
+        gpu.set_budget(&group, memory, config.arbiter.margin_bytes());
+    }
+}
+
+/// Ask the servers of `rows` what their loaded models take, and tell the
+/// arbiter. A server that does not answer, or does not say, tells nothing.
+pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
+    let mut asked: BTreeSet<String> = BTreeSet::new();
+    for row in rows.iter().filter(|row| takes_gpu(&row.url)) {
+        if row.is_llm() {
+            // One Ollama is asked once, for all its rows.
+            if row.service != "ollama" || !asked.insert(row.url.clone()) {
+                continue;
+            }
+            let ollama = Ollama::new(http.ai.clone(), &row.url, row.api_key_to_send().as_deref());
+            let Ok(loaded) = ollama.loaded(ASK_TIMEOUT).await else {
+                continue;
+            };
+            for model in loaded {
+                let Some(size) = model.size_vram.filter(|size| *size > 0) else {
+                    continue;
+                };
+                for served in rows.iter().filter(|other| other.url == row.url && other.is_llm()) {
+                    if served.model.as_deref().is_some_and(|name| same_model(name, &model.name)) {
+                        gpu.observe_size(&endpoint_key(served), size);
+                    }
+                }
+            }
+        } else {
+            let service = AiService::for_row(http.ai.clone(), row);
+            let Ok(status) = service.status(false, None, ASK_TIMEOUT).await else {
+                continue;
+            };
+            let loaded = status.get("loaded").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            if let (true, Some(size)) = (loaded, status.get("vram_bytes").and_then(serde_json::Value::as_u64).filter(|size| *size > 0)) {
+                gpu.observe_size(&endpoint_key(row), size);
+            }
+        }
+    }
+}
+
+/// The round: the memory of the groups and the sizes of the models, every
+/// [`INTERVAL`], for as long as the server runs.
+pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config) {
+    let mut totals: Vec<GpuMemory> = Vec::new();
+    let mut read_at: Option<Instant> = None;
+    loop {
+        let table = {
+            let db = db.clone();
+            tokio::task::spawn_blocking(move || crate::endpoints::load(&db)).await
+        };
+        match table {
+            Ok(Ok(rows)) => {
+                if read_at.is_none_or(|at| at.elapsed() >= TOTALS_KEPT) {
+                    totals = gpu_memory::totals().await;
+                    read_at = Some(Instant::now());
+                }
+                apply_budgets(gpu, &config, &rows, &totals);
+                measure(gpu, &rows, &http).await;
+            }
+            Ok(Err(error)) => tracing::error!(%error, "the endpoint table could not be read; the sizes stand"),
+            Err(error) => tracing::error!(%error, "reading the endpoint table failed"),
+        }
+        tokio::time::sleep(INTERVAL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::endpoints;
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use rag_core::arbiter::gpu::LeaseClass;
+    use rag_core::arbiter::models::ModelKey;
+    use serde_json::{json, Value};
+
+    const GB: u64 = 1 << 30;
+
+    fn gpu() -> &'static GpuGroups {
+        Box::leak(Box::new(GpuGroups::default()))
+    }
+
+    fn totals() -> Vec<GpuMemory> {
+        vec![GpuMemory { index: 0, total_bytes: 12 * GB }, GpuMemory { index: 1, total_bytes: 24 * GB }]
+    }
+
+    /// The file's figure first, then its device's, then the one GPU of the
+    /// local group; a group on another machine is not known by guessing.
+    #[test]
+    fn a_groups_memory_is_the_files_or_its_devices_or_the_only_one() {
+        let said = GroupConfig { vram_mb: Some(8192), gpu_index: Some(1) };
+        assert_eq!(group_memory(Some(&said), &totals(), false), Some(8 * GB), "vram_mb wins over gpu_index");
+        let indexed = GroupConfig { vram_mb: None, gpu_index: Some(1) };
+        assert_eq!(group_memory(Some(&indexed), &totals(), false), Some(24 * GB));
+        assert_eq!(group_memory(Some(&GroupConfig { vram_mb: None, gpu_index: Some(7) }), &totals(), true), None, "no such device");
+        let one = [GpuMemory { index: 0, total_bytes: 12 * GB }];
+        assert_eq!(group_memory(None, &one, true), Some(12 * GB), "the one GPU of this machine's own group");
+        assert_eq!(group_memory(None, &one, false), None, "a group on another machine is not that GPU");
+        assert_eq!(group_memory(None, &totals(), true), None, "which of two is not said");
+        assert_eq!(group_memory(None, &[], true), None, "no nvidia-smi");
+    }
+
+    fn rows(json: &str) -> Vec<AiEndpoint> {
+        endpoints::parse(json).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_budgets_follow_the_table_and_the_file() {
+        let rows = rows(
+            r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"},
+                {"service": "whisper", "url": "http://10.0.0.9:8604", "id": "whisper", "group": "remote"},
+                {"service": "openai", "url": "https://api.example.com/v1", "model": "gpt", "id": "cloud", "group": "cloud"}]"#,
+        );
+        let config = Config::parse("listen = \"127.0.0.1:1\"\ndata_dir = \"/d\"\n[groups.remote]\nvram_mb = 24576\n").unwrap();
+        let gpu = gpu();
+        apply_budgets(gpu, &config, &rows, &[GpuMemory { index: 0, total_bytes: 12 * GB }]);
+        let shown: Vec<(String, Option<u64>)> = gpu.snapshot().into_iter().map(|group| (group.group, group.budget)).collect();
+        // gpu1 is the loopback group with the machine's one GPU; remote is the
+        // file's; the hosted API has no device, so no group.
+        assert_eq!(shown, [("gpu1".to_string(), Some(12 * GB - (512 << 20))), ("remote".to_string(), Some(24 * GB - (512 << 20)))]);
+    }
+
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    /// What an Ollama says it holds and what a service says it takes become
+    /// the sizes of the rows' models: the arbiter then loads them together.
+    #[tokio::test]
+    async fn the_sizes_are_read_from_the_servers_and_two_models_that_fit_are_loaded_together() {
+        let ollama = serve(Router::new().route(
+            "/api/ps",
+            get(|| async { Json(json!({"models": [{"name": "gemma4:latest", "size_vram": 6u64 << 30}, {"name": "other:latest", "size_vram": 1}]})) }),
+        ))
+        .await;
+        let service = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": true, "vram_bytes": 3u64 << 30})) }))).await;
+        let rows = rows(&json!([
+            {"service": "ollama", "url": ollama, "model": "gemma4", "id": "local", "group": "gpu1"},
+            {"service": "whisper", "url": service, "id": "whisper", "group": "gpu1"}
+        ]).to_string());
+        let gpu = gpu();
+        let http = LlmHttp::of(&rag_core::http::Clients::new(None).unwrap());
+        let config = Config::parse("listen = \"127.0.0.1:1\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 12288\n").unwrap();
+        apply_budgets(gpu, &config, &rows, &[]);
+
+        // Before anything is known, the second model displaces the first.
+        let gemma = endpoint_key(&rows[0]);
+        let whisper = endpoint_key(&rows[1]);
+        assert_eq!(gemma, ModelKey::new("gpu1", "ollama", "gemma4"));
+        let held = gpu.use_model(&gemma, LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert!(!gpu.fits_now(&whisper), "sizes unknown: one at a time");
+
+        measure(gpu, &rows, &http).await;
+        assert!(gpu.fits_now(&whisper), "6 GB and 3 GB fit 12 GB less the margin");
+        let both = gpu.use_model(&whisper, LeaseClass::Interactive, Duration::ZERO).await;
+        assert!(both.is_some(), "loaded together, nothing unloaded");
+        let sizes: Vec<(String, Option<u64>)> = gpu.snapshot()[0].models.iter().map(|model| (model.service.clone(), model.size)).collect();
+        assert_eq!(sizes, [("ollama".to_string(), Some(6 * GB)), ("whisper".to_string(), Some(3 * GB))]);
+        drop((held, both));
+    }
+
+    /// A server that does not answer, a model not loaded, and a status
+    /// without a size tell nothing, and nothing fails.
+    #[tokio::test]
+    async fn a_server_that_says_nothing_tells_nothing() {
+        let silent = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false, "vram_bytes": 5u64 << 30})) }))).await;
+        let no_size = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": true, "vram_bytes": Value::Null})) }))).await;
+        let rows = rows(&json!([
+            {"service": "ollama", "url": "http://127.0.0.1:1", "model": "gemma4", "id": "down", "group": "gpu1"},
+            {"service": "whisper", "url": silent, "id": "unloaded", "group": "gpu1"},
+            {"service": "yomitoku", "url": no_size, "id": "no-size", "group": "gpu1"}
+        ]).to_string());
+        let gpu = gpu();
+        measure(gpu, &rows, &LlmHttp::of(&rag_core::http::Clients::new(None).unwrap())).await;
+        for row in &rows {
+            let held = gpu.use_model(&endpoint_key(row), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+            assert!(gpu.snapshot()[0].models.iter().all(|model| model.size.is_none()), "{}: no size", row.id.as_deref().unwrap());
+            drop(held);
+        }
+    }
+}

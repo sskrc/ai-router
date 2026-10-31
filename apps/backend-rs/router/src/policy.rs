@@ -201,6 +201,10 @@ pub struct Policy {
     /// default.
     #[serde(default)]
     pub cors_origins: Vec<String>,
+    /// Whether the token may read the router's own state (`/admin/...`): what
+    /// the arbiter holds, for the dashboard. Not for an app.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 impl Default for Policy {

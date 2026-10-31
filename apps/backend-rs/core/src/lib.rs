@@ -22,6 +22,8 @@ pub mod egress_proxy;
 pub mod env;
 pub mod external_services;
 pub mod ffmpeg;
+pub mod gpu_group;
+pub mod gpu_memory;
 pub mod gpu_inventory;
 pub mod http;
 pub mod image_upscale;

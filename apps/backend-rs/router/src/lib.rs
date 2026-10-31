@@ -5,11 +5,12 @@
 //! two are to live in different repositories (section 10 of the plan), and
 //! `guards` keeps the direction.
 //!
-//! Steps R1 and R2 are here: the configuration, the database with its tokens,
+//! Steps R1 to R3 are here: the configuration, the database with its tokens,
 //! endpoint table and bundles, the token layer, `/healthz`,
-//! `/v1/capabilities`, the admin CLI, and the compatible chat API
-//! (`/v1/models`, `/v1/chat/completions`, `/v1/messages`). The windows, the
-//! embeddings, the AI services and the turns follow, each as a step of the plan.
+//! `/v1/capabilities`, the admin CLI, the compatible chat API
+//! (`/v1/models`, `/v1/chat/completions`, `/v1/messages`), and the GPU arbiter
+//! with its windows (`vram`, `windows`, `window_api`). The embeddings, the AI
+//! services and the turns follow, each as a step of the plan.
 
 pub mod anthropic_wire;
 pub mod api;
@@ -30,6 +31,9 @@ pub mod policy;
 pub mod server;
 pub mod tokens;
 pub mod util;
+pub mod vram;
+pub mod window_api;
+pub mod windows;
 
 #[cfg(test)]
 mod guards;
