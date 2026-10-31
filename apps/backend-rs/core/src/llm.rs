@@ -499,8 +499,8 @@ pub struct AssistantReply {
     /// What a family needs back, as it came, when the reply is sent again in
     /// the same turn: an Anthropic reply's content blocks when it thought
     /// (the thinking blocks and their signatures; chat-features-2026-10-22.md
-    /// T, decision 8), with the mark of the tools it was made under
-    /// (`anthropic_compat::bind_blocks`). The agent loop puts it on the
+    /// T, decision 8), with the mark of the tools it was made under and of
+    /// the row that made it (`anthropic_compat::bind_blocks`). The agent loop puts it on the
     /// assistant message under [`WIRE_BLOCKS`]; only the Anthropic side reads
     /// it, and it is never stored.
     pub wire_blocks: Option<Value>,
@@ -884,14 +884,14 @@ impl LlmClient {
                 Ok(assistant_reply_from(reply, facts.context_length))
             }
             Wire::Anthropic { http, endpoint } => {
-                let mut body = ant::build_chat_body(&ant::ChatBody { model, messages, tools, max_tokens: None, stream });
+                let mut body = ant::build_chat_body(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream });
                 ant::apply_thinking(&mut body, thinking, wire);
                 let mut reply = if stream {
                     stream_anthropic_reply(http, endpoint, model, &body, facts.context_length, sink, &mut stop).await?
                 } else {
                     ant::chat_message(http, endpoint, &body, crate::http::INFERENCE_REQUEST_TIMEOUT).await?
                 };
-                ant::bind_blocks(&mut reply, &body);
+                ant::bind_blocks(&mut reply, &body, &self.row.id);
                 Ok(assistant_reply_from(reply, facts.context_length))
             }
         }
@@ -1033,7 +1033,7 @@ impl LlmClient {
                 Ok(Measurement { duration_ms, tokens, tokens_per_second })
             }
             Wire::Anthropic { http, endpoint } => {
-                let mut body = ant::build_chat_body(&ant::ChatBody { model, messages: &messages, tools: None, max_tokens: None, stream: true });
+                let mut body = ant::build_chat_body(&ant::ChatBody { model, row: &self.row.id, messages: &messages, tools: None, max_tokens: None, stream: true });
                 ant::apply_thinking(&mut body, thinking, wire);
                 let mut pieces = FirstPiece::default();
                 let reply =
@@ -2118,7 +2118,12 @@ mod tests {
         claude.chat(&catalog, turn.clone(), Some(core.clone()), false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(first_block(&sent), "thinking");
         let grown = vec![tool("read_file"), tool("task")];
-        claude.chat(&catalog, turn, Some(grown), false, &mut (), std::future::pending()).await.unwrap();
+        claude.chat(&catalog, turn.clone(), Some(grown), false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(first_block(&sent), "tool_use");
+        // Under another row, even of the same server, it stays out too: the
+        // rows of a bundle (`llm_bundles`) do not share a thought.
+        let other = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c2"})), &http());
+        other.chat(&catalog, turn, Some(core.clone()), false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(first_block(&sent), "tool_use");
 
         let (url, bodies) = ollama_keeping_bodies(json!({}), json!({"message": {"content": "ok"}, "done": true})).await;

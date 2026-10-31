@@ -13,7 +13,7 @@
 //! translation) is not a flag on the row but [`AiAssignments`], one setting:
 //! a row is where a service runs, an assignment is what it is used for. The
 //! other services are not assigned: every row of their family is used, and
-//! the backend picks among them (`services::row_choice`,
+//! the backend picks among them (`row_choice`,
 //! ai-purpose-assignments-2026-10-26.md).
 
 use crate::ai_services::{self, Family};
@@ -201,7 +201,7 @@ pub fn benchmarks(row: &AiEndpoint) -> bool {
 
 /// What each use goes to, by row id: the chat's one default row, and the
 /// rows the captions and the subtitles' translation may run on (the backend
-/// picks one of them for each piece of work, `services::row_choice`). Unset
+/// picks one of them for each piece of work, `row_choice`). Unset
 /// is the default, one row: the first LLM row for the chat, and the chat's
 /// row for the captions and the subtitles' translation. The captions' default leaves out a row on a hosted API: the
 /// index sends every image and video frame, and an API bills each (none is

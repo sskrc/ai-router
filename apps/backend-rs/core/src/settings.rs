@@ -20,6 +20,7 @@ use crate::audit::AuditLevel;
 use crate::config::{AiEndpoint, BackendConfig, BackendType};
 use crate::external_services::ExternalServices;
 use crate::language::Language;
+use crate::llm_bundles::ModelBundle;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -47,6 +48,11 @@ pub enum Invalid {
     /// A GPU group a YuE2-Turbo row shares with another service: Turbo
     /// keeps its weights on the device and cannot let them go for the other.
     GroupOfItsOwn,
+    /// An id a row or another bundle already has.
+    IdTaken,
+    /// A bundle's member that is not an LLM row of the endpoint table with
+    /// a model.
+    NotAnLlmRow,
 }
 
 /// One value that is wrong: the setting, and inside it the place of the
@@ -283,6 +289,16 @@ impl SettingValue for Vec<AiEndpoint> {
                 endpoint
             })
             .collect()
+    }
+}
+
+impl SettingValue for Vec<ModelBundle> {
+    fn from_env_text(text: &str) -> Result<Self, &'static str> {
+        serde_json::from_str(text).map_err(|_| "a JSON array of bundles ({id, label, members})")
+    }
+
+    fn normalized(self) -> Self {
+        crate::llm_bundles::normalize_model_bundles(self)
     }
 }
 
@@ -646,6 +662,11 @@ settings! {
     /// chat's default, the captions, the subtitles' translation. Unset uses
     /// take their default row (`ai_backends::AiAssignments`).
     ai_assignments: AiAssignments = AiAssignments::default(), env("AI_ASSIGNMENTS"), [];
+    /// Rows of `ai_endpoints` the admin declares to be one model, each under
+    /// a name (`llm_bundles`): the chat's model menu and the assignments'
+    /// chat can name a bundle where they name a row, and a turn runs on the
+    /// member that is up and has a free slot. A bundle's id is not a row's.
+    ai_model_bundles: Vec<ModelBundle> = Vec::new(), env("AI_MODEL_BUNDLES"), [];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
     external_services: ExternalServices = ExternalServices::default(), env("FS_EXTERNAL_SERVICES"), [Public];
@@ -679,6 +700,7 @@ impl Settings {
         self.check_rows(&mut errors);
         check_backends(&self.backends, &mut errors);
         crate::config::check_ai_endpoints(&self.ai_endpoints, &mut errors);
+        crate::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
         self.external_services.check("external_services", &mut errors);
         if self.auth_enabled {
             for (key, value) in [
@@ -701,14 +723,32 @@ impl Settings {
         self.image_upscale_enabled && crate::image_upscale::installed()
     }
 
-    /// The LLM rows, with what the assignments use each for.
+    /// The LLM rows, with what the assignments use each for. When the chat's
+    /// default is a bundle (`chat_default_bundle`), no row is the default.
     pub fn llm_models(&self) -> Vec<crate::config::LlmModel> {
-        crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments)
+        let mut models = crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
+        if self.chat_default_bundle().is_some() {
+            for model in &mut models {
+                model.chat_default = false;
+            }
+        }
+        models
+    }
+
+    /// The bundle the chat opens on, when the assignments' chat names one:
+    /// an id no row has, of a bundle that still has a row.
+    pub fn chat_default_bundle(&self) -> Option<&ModelBundle> {
+        let id = self.ai_assignments.chat.as_deref()?;
+        if self.ai_endpoints.iter().any(|row| row.id.as_deref() == Some(id)) {
+            return None;
+        }
+        let models = crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
+        self.ai_model_bundles.iter().find(|bundle| bundle.id == id && !bundle.rows(&models).is_empty())
     }
 
     /// The rows of `family`, in the table's order: a service that is not
     /// assigned (speech, separation, the generators) runs on any of them
-    /// (`services::row_choice` picks), and is off when there are none
+    /// (`row_choice` picks), and is off when there are none
     /// (ai-purpose-assignments-2026-10-26.md).
     pub fn family_rows(&self, family: crate::ai_services::Family) -> Vec<crate::config::AiEndpoint> {
         crate::config::endpoints_for_family(&self.ai_endpoints, family)
@@ -1073,6 +1113,41 @@ mod tests {
         assert_eq!(json, serde_json::json!({"field": "ai_index_batch_size", "code": "at_least", "min": 1}));
     }
 
+    /// The bundles are a setting of their own (`AI_MODEL_BUNDLES`): read from
+    /// JSON, checked against the table, and a chat default that names one
+    /// leaves every row without the default flag.
+    #[test]
+    fn bundles_are_a_setting_the_chat_default_may_name() {
+        use crate::llm_bundles::ModelBundle;
+        let row = |id: &str| AiEndpoint { id: Some(id.to_string()), model: Some("gemma".to_string()), ..AiEndpoint::new("ollama", &format!("http://127.0.0.1:{}", 11000 + id.len()), "gpu1") };
+        let bundle = |id: &str, members: &[&str]| ModelBundle { id: id.to_string(), label: None, members: members.iter().map(|member| member.to_string()).collect() };
+        let settings = Settings {
+            ai_endpoints: vec![row("a"), row("bb")],
+            ai_model_bundles: vec![bundle("gemma", &["a", "bb"])],
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), []);
+        assert!(settings.chat_default_bundle().is_none(), "the assignments name none");
+        assert!(settings.llm_models().iter().any(|model| model.chat_default));
+
+        let named = Settings { ai_assignments: AiAssignments { chat: Some("gemma".to_string()), ..Default::default() }, ..settings.clone() };
+        assert_eq!(named.chat_default_bundle().map(|bundle| bundle.id.as_str()), Some("gemma"));
+        assert!(named.llm_models().iter().all(|model| !model.chat_default), "the default is the bundle, not a row");
+        let row_named = Settings { ai_assignments: AiAssignments { chat: Some("bb".to_string()), ..Default::default() }, ..settings.clone() };
+        assert!(row_named.chat_default_bundle().is_none());
+        assert_eq!(row_named.llm_models().iter().filter(|model| model.chat_default).count(), 1);
+        let gone = Settings { ai_model_bundles: vec![bundle("gemma", &["lost"])], ..named.clone() };
+        assert!(gone.chat_default_bundle().is_none(), "a bundle with no row left is not a default");
+
+        let wrong = Settings { ai_model_bundles: vec![bundle("a", &["bb"]), bundle("empty", &[])], ..settings };
+        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
+        assert_eq!(errors["ai_model_bundles.0.id"], Invalid::IdTaken);
+        assert_eq!(errors["ai_model_bundles.1.members"], Invalid::Required);
+
+        assert_eq!(Vec::<ModelBundle>::from_env_text(r#"[{"id": " g ", "members": ["a", "a"]}]"#).map(SettingValue::normalized), Ok(vec![bundle("g", &["a"])]));
+        assert!(Vec::<ModelBundle>::from_env_text("gemma").is_err());
+    }
+
     /// AR-40: a service with no row in the endpoint table takes no work,
     /// whatever its switch says; the switches as saved are what the screen
     /// shows.
@@ -1200,6 +1275,7 @@ mod tests {
             crate::thinking::ThinkingWire::decl(&cfg),
             AiEndpoint::decl(&cfg),
             AiAssignments::decl(&cfg),
+            ModelBundle::decl(&cfg),
             crate::ai_services::Family::decl(&cfg),
             crate::ai_backends::RowField::decl(&cfg),
             crate::ai_backends::Purpose::decl(&cfg),

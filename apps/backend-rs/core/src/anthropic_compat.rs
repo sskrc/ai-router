@@ -53,6 +53,9 @@ pub fn request(client: &reqwest::Client, method: reqwest::Method, endpoint: &End
 /// a 400 (chat-features-2026-10-22.md T, decision 9).
 pub struct ChatBody<'a> {
     pub model: &'a str,
+    /// The id of the row the call is made on: a thought goes back only to
+    /// the row that made it ([`bind_blocks`]).
+    pub row: &'a str,
     pub messages: &'a [Value],
     pub tools: Option<&'a [Value]>,
     pub max_tokens: Option<u64>,
@@ -85,7 +88,7 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
 
 pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
     let tools = body.tools.filter(|tools| !tools.is_empty()).map(|tools| Value::Array(convert_tools(tools)));
-    let (system, messages) = convert_messages(body.messages, &tools_mark(tools.as_ref()));
+    let (system, messages) = convert_messages(body.messages, &binding_mark(tools.as_ref(), body.row));
     let mut map = Map::new();
     map.insert("model".to_string(), json!(body.model));
     map.insert("max_tokens".to_string(), json!(body.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)));
@@ -172,45 +175,49 @@ fn push_tool_result(out: &mut Vec<(&'static str, Vec<Value>)>, block: Value) {
     }
 }
 
-/// The mark of the `tools` a request sends, for [`bind_blocks`].
-fn tools_mark(tools: Option<&Value>) -> String {
+/// The mark of what a thinking block's signature is bound to, for
+/// [`bind_blocks`]: the `tools` a request sends, and the row it is made on.
+fn binding_mark(tools: Option<&Value>, row: &str) -> String {
     use sha2::{Digest, Sha256};
     let text = tools.map(Value::to_string).unwrap_or_default();
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    format!("{:x}", Sha256::digest(format!("{row}\n{text}").as_bytes()))
 }
 
 /// A reply's blocks as they go back on its assistant message
 /// ([`WIRE_BLOCKS`]): as they came, with the mark of the `tools` its request
-/// sent. A thinking block's signature holds only under the tools it was made
+/// sent and of the row that made it (`row`, the id of the row of the call).
+/// A thinking block's signature holds only under the tools it was made
 /// with, and the turn's set grows when the model loads one
-/// (anthropic-thinking-signature-tool-search-2026-10-28.md).
-pub fn bind_blocks(reply: &mut ChatReply, body: &Value) {
+/// (anthropic-thinking-signature-tool-search-2026-10-28.md). It holds only
+/// for the row that made it too: a conversation that goes on under another
+/// row of a bundle (`llm_bundles`) sends the earlier thoughts no more.
+pub fn bind_blocks(reply: &mut ChatReply, body: &Value, row: &str) {
     if let Some(content) = reply.wire_blocks.take() {
-        reply.wire_blocks = Some(json!({ "tools": tools_mark(body.get("tools")), "content": content }));
+        reply.wire_blocks = Some(json!({ "mark": binding_mark(body.get("tools"), row), "content": content }));
     }
 }
 
 /// What a reply goes back as ([`bind_blocks`]): every block under the tools
-/// it was made with, and the text and calls alone under any other. `None`:
-/// nothing kept, or nothing left.
-fn replayed_blocks(kept: Option<&Value>, tools: &str) -> Option<Vec<Value>> {
+/// and the row it was made with, and the text and calls alone under any
+/// other. `None`: nothing kept, or nothing left.
+fn replayed_blocks(kept: Option<&Value>, mark: &str) -> Option<Vec<Value>> {
     let kept = kept?;
-    let same_tools = kept.get("tools").and_then(Value::as_str) == Some(tools);
+    let same_binding = kept.get("mark").and_then(Value::as_str) == Some(mark);
     let blocks: Vec<Value> =
-        kept.get("content")?.as_array()?.iter().filter(|block| same_tools || !is_thinking_block(block)).cloned().collect();
+        kept.get("content")?.as_array()?.iter().filter(|block| same_binding || !is_thinking_block(block)).cloned().collect();
     (!blocks.is_empty()).then_some(blocks)
 }
 
 /// Ollama-shaped messages to Anthropic's: the `system` text apart from the
 /// messages, and the messages alternating `user` / `assistant`. `tools` is the
-/// mark of the tools the request sends ([`tools_mark`]).
+/// mark of the tools the request sends and the row it is for ([`binding_mark`]).
 ///
 /// - `system` (and `developer`) messages are joined into the one `system` string.
 /// - `images: [b64]` become `image` blocks, on a tool message inside its `tool_result`.
 /// - `assistant.tool_calls` become `tool_use` blocks (arguments as an object).
 /// - A `tool` message becomes a `tool_result` in a `user` message, keyed by
 ///   `tool_call_id`; one that carries none answers the oldest call still open.
-pub fn convert_messages(messages: &[Value], tools: &str) -> (Option<String>, Vec<Value>) {
+pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<Value>) {
     let mut system: Vec<String> = Vec::new();
     let mut out: Vec<(&'static str, Vec<Value>)> = Vec::new();
     let mut open_calls: VecDeque<String> = VecDeque::new();
@@ -237,7 +244,7 @@ pub fn convert_messages(messages: &[Value], tools: &str) -> (Option<String>, Vec
                 // thoughts, which the new set would refuse: the set only
                 // grows, so those are the turn's first ones, and a run taken
                 // from the front is what the API lets go.
-                if let Some(kept) = replayed_blocks(object.get(WIRE_BLOCKS), tools) {
+                if let Some(kept) = replayed_blocks(object.get(WIRE_BLOCKS), mark) {
                     open_calls.clear();
                     for block in kept.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")) {
                         open_calls.push_back(tool_id(block.get("id").and_then(Value::as_str).unwrap_or("")));
@@ -728,7 +735,7 @@ pub async fn caption_image(
     timeout: Duration,
 ) -> Result<String, String> {
     let messages = vec![json!({ "role": "user", "content": prompt, "images": [image_base64] })];
-    let body = build_chat_body(&ChatBody { model, messages: &messages, tools: None, max_tokens: None, stream: false });
+    let body = build_chat_body(&ChatBody { model, row: "", messages: &messages, tools: None, max_tokens: None, stream: false });
     let reply = chat_message(client, endpoint, &body, timeout).await?;
     let text = reply.content.trim();
     if !text.is_empty() {
@@ -782,7 +789,7 @@ mod tests {
             json!({"role": "tool", "content": "listing"}),
             json!({"role": "user", "content": "go on"}),
         ];
-        let (system, out) = convert_messages(&messages, &tools_mark(None));
+        let (system, out) = convert_messages(&messages, &binding_mark(None, "row"));
         assert_eq!(system.as_deref(), Some("be brief"));
         assert_eq!(out.len(), 3);
         assert_eq!(out[0]["content"][1]["source"]["media_type"], "image/jpeg");
@@ -799,7 +806,7 @@ mod tests {
     #[test]
     fn empty_text_is_never_sent() {
         let messages = vec![json!({"role": "user", "content": "  "}), json!({"role": "assistant", "content": ""}), json!({"role": "user", "content": "hi"})];
-        let (system, out) = convert_messages(&messages, &tools_mark(None));
+        let (system, out) = convert_messages(&messages, &binding_mark(None, "row"));
         assert!(system.is_none());
         assert_eq!(out, vec![json!({"role": "user", "content": [{"type": "text", "text": "hi"}]})]);
     }
@@ -821,12 +828,12 @@ mod tests {
     #[test]
     fn the_body_has_max_tokens_and_system_and_no_temperature() {
         let messages = vec![json!({"role": "system", "content": "s"}), json!({"role": "user", "content": "u"})];
-        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, max_tokens: None, stream: true });
+        let body = build_chat_body(&ChatBody { model: "m", row: "row", messages: &messages, tools: None, max_tokens: None, stream: true });
         assert_eq!(body["max_tokens"], DEFAULT_MAX_TOKENS);
         assert_eq!(body["system"], "s");
         assert_eq!(body["stream"], true);
         assert!(body.get("tools").is_none() && body.get("temperature").is_none());
-        let body = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: None, max_tokens: Some(64), stream: false });
+        let body = build_chat_body(&ChatBody { model: "m", row: "row", messages: &messages, tools: None, max_tokens: Some(64), stream: false });
         assert_eq!(body["max_tokens"], 64);
         assert!(body.get("stream").is_none() && body.get("temperature").is_none());
     }
@@ -990,14 +997,14 @@ mod tests {
             ])
         );
         let tools = [tool("read_file")];
-        let asked = build_chat_body(&ChatBody { model: "m", messages: &[], tools: Some(&tools), max_tokens: None, stream: true });
-        bind_blocks(&mut reply, &asked);
+        let asked = build_chat_body(&ChatBody { model: "m", row: "row", messages: &[], tools: Some(&tools), max_tokens: None, stream: true });
+        bind_blocks(&mut reply, &asked, "row");
         let messages = vec![
             json!({"role": "user", "content": "read it"}),
             json!({"role": "assistant", "content": "reading", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: reply.wire_blocks}),
             json!({"role": "tool", "tool_call_id": "toolu_1", "content": "text of a"}),
         ];
-        let sent = build_chat_body(&ChatBody { model: "m", messages: &messages, tools: Some(&tools), max_tokens: None, stream: true });
+        let sent = build_chat_body(&ChatBody { model: "m", row: "row", messages: &messages, tools: Some(&tools), max_tokens: None, stream: true });
         assert_eq!(sent["messages"][1]["content"], blocks);
         assert_eq!(sent["messages"][2]["content"][0]["tool_use_id"], "toolu_1");
 
@@ -1022,9 +1029,9 @@ mod tests {
         let core = [tool("tool_search")];
         let grown = [tool("tool_search"), tool("task")];
         let reply_under = |tools: &[Value], blocks: Value| {
-            let asked = build_chat_body(&ChatBody { model: "m", messages: &[], tools: Some(tools), max_tokens: None, stream: true });
+            let asked = build_chat_body(&ChatBody { model: "m", row: "row", messages: &[], tools: Some(tools), max_tokens: None, stream: true });
             let mut reply = ChatReply { wire_blocks: Some(blocks), ..Default::default() };
-            bind_blocks(&mut reply, &asked);
+            bind_blocks(&mut reply, &asked, "row");
             reply.wire_blocks
         };
         let searched = json!([
@@ -1044,7 +1051,7 @@ mod tests {
             json!({"role": "tool", "tool_call_id": "toolu_1", "content": "loaded task"}),
         ];
         let send = |tools: &[Value], messages: &[Value]| {
-            build_chat_body(&ChatBody { model: "m", messages, tools: Some(tools), max_tokens: None, stream: true })["messages"].clone()
+            build_chat_body(&ChatBody { model: "m", row: "row", messages, tools: Some(tools), max_tokens: None, stream: true })["messages"].clone()
         };
 
         // Under the set it was made with: as it came.
@@ -1068,5 +1075,40 @@ mod tests {
         assert!(!sent[1]["content"].as_array().unwrap().iter().any(is_thinking_block), "{sent}");
         assert_eq!(sent[3]["content"], delegated);
         assert_eq!(sent[4]["content"][0]["tool_use_id"], "toolu_2");
+    }
+
+    /// A thought goes back only to the row that made it: a conversation that
+    /// goes on under another row of a bundle (`llm_bundles`) sends the text
+    /// and the calls as they came, without the earlier thoughts, whose
+    /// signatures that row would refuse.
+    #[test]
+    fn a_thought_goes_back_only_to_the_row_that_made_it() {
+        let tools = [tool("read_file")];
+        let made = json!([
+            {"type": "thinking", "thinking": "look first", "signature": "sig-1"},
+            {"type": "text", "text": "reading"},
+            {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
+        ]);
+        let asked = build_chat_body(&ChatBody { model: "m", row: "a", messages: &[], tools: Some(&tools), max_tokens: None, stream: true });
+        let mut reply = ChatReply { wire_blocks: Some(made), ..Default::default() };
+        bind_blocks(&mut reply, &asked, "a");
+        let messages = vec![
+            json!({"role": "user", "content": "read it"}),
+            json!({"role": "assistant", "content": "reading", "tool_calls": [{"id": "toolu_1", "function": {"name": "read_file", "arguments": {"path": "/a"}}}], WIRE_BLOCKS: reply.wire_blocks}),
+            json!({"role": "tool", "tool_call_id": "toolu_1", "content": "text of a"}),
+        ];
+        let send = |row: &str| build_chat_body(&ChatBody { model: "m", row, messages: &messages, tools: Some(&tools), max_tokens: None, stream: true })["messages"].clone();
+
+        assert_eq!(send("a")[1]["content"][0]["signature"], "sig-1", "the row that made it");
+        let other = send("b");
+        assert_eq!(
+            other[1]["content"],
+            json!([
+                {"type": "text", "text": "reading"},
+                {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
+            ]),
+            "another row of the bundle"
+        );
+        assert_eq!(other[2]["content"][0]["tool_use_id"], "toolu_1", "the result still names its call");
     }
 }

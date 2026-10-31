@@ -34,6 +34,8 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
 
 使う LLM は、エンドポイント表の LLM 行から `ai_chat/provider.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行。ワイヤ形式は `common/openai_compat.rs`)。
+
+`model_id` と `ai_assignments.chat` には、行の代わりに LLM の束 (設定 `ai_model_bundles`、`common/llm_bundles.rs`。管理者が「同じモデル」と宣言した行の組) の `id` も書けます。束のときは、ターンの初めに `choose_member` が、落ちていない行から、前のターンに答えた行の枠が空いていればその行、空いていなければ枠の空いている行 (`common/row_choice.rs` の順) を 1 つ選び、そのターンの間は変えません。選んだ行の `id` は、ターンが開くアシスタントのメッセージの `row_id` と、最初の `session` イベントの `row_id` に残ります。確認待ちのカードに答えた続きは新しいターンなので選び直しますが、前の行が空いていれば同じ行です。`task` の子は束の `id` を取らず、行を自分で選びます。Anthropic の行の思考は、作った行にだけ結び付くので、会話が別の行に移ると前の思考は外して送ります。詳しくは [ai-features.md](ai-features.md) の「LLM の束」。
 OpenAI 互換では、送信時にメッセージを写像します (user / tool の `images` → `image_url` part、tool 結果の画像は直後の user メッセージに、ツール引数はオブジェクト → JSON 文字列)。
 
 1. LLM が本文 (`content`) と native の `tool_calls` を返す
