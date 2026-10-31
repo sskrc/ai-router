@@ -643,6 +643,18 @@ settings! {
     /// to be sent (security-leftovers-fixes-2026-10-30.md 46b). 0 turns the
     /// limit off.
     ai_chat_files_max_bytes_per_user: u64 = 20 * 1024 * 1024 * 1024, env("AI_CHAT_FILES_MAX_BYTES_PER_USER"), [];
+    /// How many chat turns run at once, in all (ai-router-2026-11-01.md A3):
+    /// a turn started past it is refused with `chat_busy`. A turn is the
+    /// whole of an answer, including a conversation's own turns and a
+    /// request that names no conversation. 0 turns the limit off.
+    ai_chat_max_turns: u64 = 16, env("AI_CHAT_MAX_TURNS"), [];
+    /// How many chat turns one user runs at once (refused with `chat_busy`
+    /// past it). 0 turns the limit off.
+    ai_chat_max_turns_per_user: u64 = 3, env("AI_CHAT_MAX_TURNS_PER_USER"), [];
+    /// How long a call waits for a free slot of a model row (the row's
+    /// `max_parallel`) before it fails. The slots go to the users in turn
+    /// (`llm_slots`), so a user with many calls does not hold up the rest.
+    ai_llm_slot_wait_seconds: u64 = 600, env("AI_LLM_SLOT_WAIT_SECONDS"), [], check(|value| at_least(*value, 1));
     /// What one user's jobs may hold for download at once: the outputs of the
     /// ones that finished and the room the running ones were admitted for.
     /// They go when downloaded or after a day. 0 turns the limit off.

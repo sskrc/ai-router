@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(choose(&up(), Some("bb")), "bb", "the row of the turn before, though it is not the first");
         assert_eq!(choose(&up(), Some("gone")), "a", "a row the bundle no longer has");
 
-        let held = slots.acquire(&models[1]).await;
+        let held = slots.acquire(&models[1], "u", std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(choose(&up(), Some("bb")), "a", "its slot is held: another row takes the turn");
         drop(held);
         assert_eq!(choose(&up(), Some("bb")), "bb");
@@ -373,11 +373,11 @@ mod tests {
         let members: Vec<&LlmModel> = models.iter().collect();
         let choose = |down: &Down| picked(choose_member(&choice, &slots, down, &members, None));
 
-        let first = slots.acquire(&models[0]).await;
+        let first = slots.acquire(&models[0], "u", std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(choose(&up()), "bb", "the first is busy");
-        let second = slots.acquire(&models[1]).await;
+        let second = slots.acquire(&models[1], "u", std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(choose(&up()), "ccc");
-        let third = slots.acquire(&models[2]).await;
+        let third = slots.acquire(&models[2], "u", std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(choose(&up()), "a", "all busy: the first, whose call will wait for its slot");
         drop((first, second, third));
 

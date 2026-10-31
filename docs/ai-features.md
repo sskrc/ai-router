@@ -48,7 +48,7 @@ AI サービスの一覧 (名前・系統・動かすプログラム・ユニッ
 | `thinking_level` | 既定の思考の深さ。利用者が選ばなかったときの深さ。無ければサーバーの既定。値は `minimal`・`low`・`medium`・`high`・`xhigh`・`max` のうち、系統の API が受け付けるもの (Ollama の `think` は low〜high、OpenAI 互換の `reasoning_effort` は minimal〜xhigh、Anthropic の `output_config.effort` は low〜max)。系統に無い値は読むときに捨てる |
 | `thinking_levels` | 利用者がモデルのメニューの「思考」で選べる深さ (系統の深さの部分集合、`thinking_level` と同じ値)。空なら利用者は選べない。思考しない行と、深さを送れない送り方 (llama-server・vLLM の `chat_template_kwargs`) の行では出ない。モデルが受け付ける深さは系統の一部のことがあり (例: OpenAI の o 系は low〜high)、それを選ぶのは管理者 |
 | `thinking_wire` | 送り方。OpenAI 互換は `reasoning_effort` か `chat_template_kwargs` (llama-server・vLLM はこちら、既定は `/props` に答えるかで決まる)、Anthropic は思考を切るときの `disabled` か `between_tools` |
-| `max_parallel` | LLM の行だけ。1 つの行に同時に送る数。既定 1 (系統・グループで変えない)。チャットの本編・サブエージェント・題名づけ・字幕の翻訳が同じ枠を通る |
+| `max_parallel` | LLM の行だけ。1 つの行に同時に送る数。既定 1 (系統・グループで変えない)。チャットの本編・サブエージェント・題名づけ・字幕の翻訳・添付の画像の説明が同じ枠を通る。枠の渡し方は「LLM の行の枠と、ターンの上限」 |
 | `allowed_models` | `separation` の行だけ。利用者が選べるモデルの `id` (エンジンの `GET /api/ai/models` にあるもの)。無ければエンジンが最初に挙げるモデルだけ |
 | `max_images`・`max_image_side`・`max_duration`・`license_note` | `image-gen` (枚数・長辺) と `music-gen` (長さ) の行。要求はこの上限に切られる。`max_duration` は、秒で作るエンジン (`GET /api/ai/music` の `length` が `duration`) にだけ効く。YuE2 は長さが歌詞で決まり、約 6 分が上限。`yue2-turbo` の行は `license_note` だけを持つ。`license_note` は、そのエンジンの版とライセンスを管理者の言葉で書く欄 |
 
@@ -183,6 +183,13 @@ Ollama の行でモデルがサーバーに無いときは自動で pull が走�
 ### 検索
 
 AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエリをベクトル化し、Qdrant を検索します。複数クエリの any/all マッチや、写真の人物名によるクエリ展開に対応します。
+
+## LLM の行の枠と、ターンの上限
+
+- **枠は利用者ごとの順番で渡します** (`common/llm_slots.rs`、ai-router-2026-11-01.md A3)。行の枠が全部使われているとき、空いた枠は、その行の枠を最後にもらったのが一番前の利用者に渡します (まだもらっていない利用者が先)。同じ利用者の中は届いた順です。1 人が 4 件、別の人が 1 件待っていれば、順に「1 人目・2 人目・1 人目・1 人目・1 人目」の枠になり、2 人目は 1 人目の 4 件が終わるのを待ちません。以前は届いた順で、1 人の 4 件の後ろに並んでいました。
+- 添付の画像の説明 (`analyze_image`) も、ステップと同じ行の枠を取ります。取らなかったときは、枠の上限と順番を素通りしていました。
+- 枠を待つ上限は設定 `AI_LLM_SLOT_WAIT_SECONDS` (既定 600 秒)。過ぎた呼び出しは「モデルがほかの依頼で埋まっていました」と失敗し、枠の待ち行から外れます。待ちを 2 秒より長く続けた答えは、状態の出来事 (`{"type":"status","stage":"slot_wait","ahead":N}`) で「順番待ち (前に N 件)」を出し、枠が取れたら `inference` に戻します。
+- **ターンの上限**: 同時に走るチャットのターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)、1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3)。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` (`Retry-After: 5`) で断り、画面は文にして吹き出しに出します。`session_id` の無い要求も数えます。確認待ちのカードの実行は数えません。0 でその上限を使いません。同じ会話の 2 つ目のターンは従来どおり `409 turn_in_progress` です。
 
 ## ai-worker (Python)
 
