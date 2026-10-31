@@ -44,6 +44,7 @@ pub mod server;
 pub mod sniff;
 pub mod speech_text;
 pub mod tokens;
+pub mod upscale;
 pub mod util;
 pub mod vision_api;
 pub mod vram;

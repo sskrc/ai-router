@@ -21,6 +21,14 @@
 //! max_file_mb = 1024    # one upload, and one file a job makes
 //! memo_mb     = 64      # what is remembered of what was made from a file's content
 //!
+//! # The upscaler: realesrgan-ncnn-vulkan, a program of this machine (all optional).
+//! [upscale]
+//! binary         = "/usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan"
+//! model_dir      = "/usr/local/lib/realesrgan-ncnn-vulkan/models"   # default: `models/` beside the binary
+//! helper         = "/opt/rag-system/bin/ai_router_image"            # default: beside the router's own program
+//! tile_sizes     = [128, 96, 64]   # tried in this order while an attempt fails for want of memory
+//! max_megapixels = 24              # the largest picture taken in (the output is up to 4 times a side)
+//!
 //! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
 //! # group on another machine, or one of several GPUs of this one). Without
 //! # either, the models of the group are loaded one at a time.
@@ -59,6 +67,8 @@ pub struct Config {
     pub arbiter: ArbiterConfig,
     #[serde(default)]
     pub files: FilesConfig,
+    #[serde(default)]
+    pub upscale: UpscaleConfig,
     /// What the file says of a group's device, by the group's name in the
     /// endpoint table.
     #[serde(default)]
@@ -189,6 +199,35 @@ impl Default for FilesConfig {
     }
 }
 
+/// The upscaler's places and limits (ai-router-upscale-job-2026-11-01.md). It is
+/// not a row of the endpoint table: realesrgan-ncnn-vulkan is a program of this
+/// machine, not a server, so what names it is the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpscaleConfig {
+    /// The program. Default: where the setup puts it (`rag_core::image_upscale::DEFAULT_BINARY`).
+    #[serde(default)]
+    pub binary: Option<PathBuf>,
+    /// The models it loads. Default: `models/` beside the program.
+    #[serde(default)]
+    pub model_dir: Option<PathBuf>,
+    /// The child that reads a picture (`ai_router_image`). Default: beside the
+    /// router's own program.
+    #[serde(default)]
+    pub helper: Option<PathBuf>,
+    /// The tile sizes, largest first; an attempt that fails for memory is run
+    /// again with the next. Default: 128, 96 and 64.
+    #[serde(default)]
+    pub tile_sizes: Option<Vec<u32>>,
+    /// The most pixels of a picture taken in, in millions. Default: 24.
+    #[serde(default)]
+    pub max_megapixels: Option<u32>,
+}
+
+/// The most megapixels the file may let in: the output is 4 times a side.
+const UPSCALE_MEGAPIXELS_MAX: u32 = 100;
+const UPSCALE_TILE_MAX: u32 = 1024;
+
 /// A group's device, as the file says it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -229,6 +268,18 @@ impl Config {
         let files = &config.files;
         if files.total_mb == 0 || files.max_file_mb == 0 || files.memo_mb == 0 || files.max_file_mb > files.total_mb {
             return Err("files: total_mb, max_file_mb and memo_mb are more than 0, and max_file_mb is not more than total_mb".to_string());
+        }
+        let upscale = &config.upscale;
+        for path in [&upscale.binary, &upscale.model_dir, &upscale.helper].into_iter().flatten() {
+            if !path.is_absolute() {
+                return Err("upscale: binary, model_dir and helper are absolute paths".to_string());
+            }
+        }
+        if upscale.tile_sizes.as_ref().is_some_and(|sizes| sizes.is_empty() || sizes.iter().any(|size| *size == 0 || *size > UPSCALE_TILE_MAX)) {
+            return Err(format!("upscale: tile_sizes is a list of sizes from 1 to {UPSCALE_TILE_MAX}"));
+        }
+        if upscale.max_megapixels.is_some_and(|megapixels| megapixels == 0 || megapixels > UPSCALE_MEGAPIXELS_MAX) {
+            return Err(format!("upscale: max_megapixels is 1 to {UPSCALE_MEGAPIXELS_MAX}"));
         }
         for (group, device) in &config.groups {
             if group.trim().is_empty() || device.vram_mb == Some(0) {
@@ -279,6 +330,16 @@ mod tests {
     }
 
     #[test]
+    fn the_upscalers_places_and_limits_are_read() {
+        let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
+        assert_eq!(bare.upscale, UpscaleConfig::default());
+        let text = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"/opt/r/realesrgan\"\nmodel_dir = \"/opt/r/models\"\nhelper = \"/opt/b/ai_router_image\"\ntile_sizes = [64, 32]\nmax_megapixels = 8\n";
+        let set = Config::parse(text).unwrap().upscale;
+        assert_eq!((set.binary.as_deref(), set.model_dir.as_deref(), set.helper.as_deref()), (Some(Path::new("/opt/r/realesrgan")), Some(Path::new("/opt/r/models")), Some(Path::new("/opt/b/ai_router_image"))));
+        assert_eq!((set.tile_sizes, set.max_megapixels), (Some(vec![64, 32]), Some(8)));
+    }
+
+    #[test]
     fn a_file_that_is_not_what_it_should_be_is_refused() {
         for bad in [
             "data_dir = \"/d\"",
@@ -293,6 +354,12 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 100\ntotal_mb = 10",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmemo_mb = 0",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"relative/realesrgan\"",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = []",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = [0]",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nmax_megapixels = 0",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nmax_megapixels = 101",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ncpu = true",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
         }

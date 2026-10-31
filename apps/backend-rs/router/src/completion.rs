@@ -91,6 +91,9 @@ pub struct Serving {
     /// What an embedding server takes of its group's memory
     /// (`ArbiterConfig::embedding_mb`): resident, so kept out of the budget.
     pub embedding_bytes: u64,
+    /// The upscaler, a program of this machine that jobs of kind `upscale` run
+    /// (`upscale`).
+    pub upscale: crate::upscale::Upscaler,
     /// The row that answered a token's last request to a bundle: the bundle's
     /// next request keeps to it while it is free (a request is the router's
     /// turn; a conversation stays on its row).
@@ -111,6 +114,7 @@ impl Serving {
             windows: Windows::new(gpu, windows),
             engines: LlmSlots::default(),
             embedding_bytes: crate::config::ArbiterConfig::default().embedding_bytes(),
+            upscale: Default::default(),
             previous: Mutex::new(HashMap::new()),
         }
     }

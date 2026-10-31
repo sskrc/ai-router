@@ -185,7 +185,7 @@ async fn capabilities(State(state): State<AppState>, Extension(Principal(token))
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         })?;
     let (rows, bundles) = tables;
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref())))
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered())))
 }
 
 #[cfg(test)]

@@ -101,17 +101,53 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
     usable.iter().copied().min_by_key(rank).ok_or_else(not_found)
 }
 
+/// The class a call asks for: its body's `priority`, else `X-AI-Priority`.
+fn asked_class(headers: &HeaderMap, priority: Option<&str>) -> Result<Option<LeaseClass>, ApiError> {
+    match priority.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => Ok(Some(parse_class(text).ok_or_else(|| invalid("invalid_priority"))?)),
+        None => requested_class(headers),
+    }
+}
+
 impl Call {
+    /// Admit a call for work the router does with a program of its own (the
+    /// upscaler), which no row of the table stands for: the policy, the class and
+    /// the token's limits, as for any call, and a row made up for the program
+    /// in the group of this machine's GPU (`upscale::row`), so that the call
+    /// waits at its slot and for its model like the others.
+    ///
+    /// Such work is for a person who waits (`interactive` or `user_job`): it is
+    /// not taken under a window (`X-AI-Window`) or as `batch`, which only a
+    /// window lets in, and a window is for a row of the table.
+    pub async fn begin_builtin(state: &AppState, token: &TokenRecord, headers: &HeaderMap, kind: ServiceKind, priority: Option<&str>) -> Result<Call, ApiError> {
+        let policy = &token.policy;
+        if !policy.allows_service(kind) {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+        }
+        if headers.contains_key("x-ai-window") {
+            return Err(invalid("window_not_supported"));
+        }
+        let class = policy.class_for(asked_class(headers, priority)?);
+        if class == LeaseClass::Batch {
+            return Err(invalid("batch_not_supported"));
+        }
+        let permit = state.serving.limits.admit(&token.id, policy, class).map_err(refused)?;
+        let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
+            tracing::error!(%error, "the endpoint table could not be read");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        })?;
+        let row = crate::upscale::row(&rag_core::arbiter::local_group(&rows));
+        let row_id = row.id.clone().unwrap_or_default();
+        Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit })
+    }
+
     /// Admit a call of the token: its policy, class, window, limits and row.
     pub async fn begin(state: &AppState, token: &TokenRecord, headers: &HeaderMap, wanted: Wanted<'_>) -> Result<Call, ApiError> {
         let policy = &token.policy;
         if !policy.allows_service(wanted.kind) {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
         }
-        let requested = match wanted.priority.map(str::trim).filter(|text| !text.is_empty()) {
-            Some(text) => Some(parse_class(text).ok_or_else(|| invalid("invalid_priority"))?),
-            None => requested_class(headers)?,
-        };
+        let requested = asked_class(headers, wanted.priority)?;
         let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
         // Background work (`batch`) is taken under a window only (section 4).
         let class = match &window {

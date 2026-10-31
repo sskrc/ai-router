@@ -74,6 +74,7 @@ dependencies = [
  "chrono",
  "futures",
  "hex",
+ "image",
  "parking_lot",
  "rag-core",
  "rand 0.8.6",

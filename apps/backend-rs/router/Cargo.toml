@@ -18,6 +18,13 @@ path = "src/lib.rs"
 name = "ai_router"
 path = "src/main.rs"
 
+# The child that reads a stranger's picture for the upscale job, started as a
+# converter (rag-core's `converter`). The only place of this crate that uses
+# `image`; `guards` keeps it so.
+[[bin]]
+name = "ai_router_image"
+path = "src/bin/ai_router_image.rs"
+
 [dependencies]
 rag-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
@@ -38,6 +45,9 @@ base64 = "0.22"
 chrono = "0.4"
 url = "2.5.8"
 tracing = { version = "0.1", features = ["attributes"] }
+# Only for `ai_router_image`: the formats the file store sniffs (`sniff`) and the
+# ones the backend builds `image` with.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "gif", "bmp"] }
 toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
 
 [dev-dependencies]

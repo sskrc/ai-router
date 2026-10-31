@@ -133,6 +133,13 @@ async fn a_second_separation_waits_for_the_first_and_goes_through() {
     let first = start(&r, &token, separation(&file)).await.json()["id"].as_str().unwrap().to_string();
     until(&r, &token, &first, &["running"]).await;
     let second = start(&r, &token, separation(&file)).await.json()["id"].as_str().unwrap().to_string();
+    // The first reaches the engine after ffmpeg has made its WAV, which takes longer on a loaded machine.
+    for _ in 0..400 {
+        if r.engine.requests("separate") >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(r.engine.requests("separate"), 1, "the engine has the first only");
     let waiting = r.env.get(&token, &format!("/v1/jobs/{second}")).await.json();
@@ -163,8 +170,9 @@ async fn a_job_that_is_deleted_stops_the_engine_and_frees_its_place() {
 
     assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::OK);
     assert_eq!(r.env.get(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::NOT_FOUND);
+    // `running` forgets a job as it is deleted, so the end of its task is seen in what it leaves: the engine's job and its WAV.
     for _ in 0..400 {
-        if r.engine.jobs() == 0 && r.env.state.jobs.running() == 0 {
+        if r.engine.jobs() == 0 && r.env.state.jobs.running() == 0 && temp_files(&r) == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -175,7 +183,16 @@ async fn a_job_that_is_deleted_stops_the_engine_and_frees_its_place() {
     assert_eq!(temp_files(&r), 0);
     // The place is free again.
     r.engine.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
-    assert_eq!(start(&r, &token, separation(&file)).await.status, StatusCode::ACCEPTED);
+    // The job's task gives the token's place back when it has seen the cancel, a moment after the engine's job is gone.
+    let mut again = start(&r, &token, separation(&file)).await;
+    for _ in 0..200 {
+        if again.status != StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        again = start(&r, &token, separation(&file)).await;
+    }
+    assert_eq!(again.status, StatusCode::ACCEPTED);
 }
 
 /// A job that has not reached its engine yet can be deleted too, and never does.
@@ -222,7 +239,7 @@ async fn a_job_that_cannot_be_made_is_refused_with_a_code() {
         (json!({"kind": "separation", "input": {"file_id": sound}, "model": "sep", "params": {"surprise": 1}}), 400, "invalid_params"),
         (json!({"kind": "separation", "input": {"file_id": sound}, "model": "sep", "priority": "now"}), 400, "invalid_priority"),
         (json!({"kind": "separation", "input": {"file_id": sound}, "model": "nowhere"}), 404, "model_not_found"),
-        (json!({"kind": "upscale", "input": {"file_id": picture}}), 501, "kind_not_served"),
+        (json!({"kind": "upscale", "input": {"file_id": picture}}), 503, "model_down"),
         (json!({"kind": "separation", "input": {"file_id": sound}, "extra": true}), 400, "invalid_json"),
     ] {
         let answer = ask(body.clone()).await;

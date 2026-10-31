@@ -27,6 +27,10 @@ pub async fn serve(config: Config) -> Result<()> {
     rag_core::arbiter::arbiter().set_evictor(rag_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
     let mut serving = Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter));
     serving.embedding_bytes = config.arbiter.embedding_bytes();
+    serving.upscale = crate::upscale::Upscaler::from_config(&config.upscale);
+    if !serving.upscale.offered() {
+        tracing::info!("the upscaler (realesrgan-ncnn-vulkan and ai_router_image) is not installed: no upscale jobs");
+    }
     let serving = Arc::new(serving);
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
     let sizes = tokio::spawn(vram::run(gpu, db.clone(), LlmHttp::of(&clients), config.clone()));

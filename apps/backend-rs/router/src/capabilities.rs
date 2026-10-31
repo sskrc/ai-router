@@ -141,7 +141,7 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 
 /// What the token `token` can use, from the table `rows`, the `bundles` and
 /// the last round `liveness`.
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>) -> Capabilities {
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>, upscale_offered: bool) -> Capabilities {
     let policy = &token.policy;
     let health_of = |service: &str, url: &str| {
         liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
@@ -185,7 +185,11 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         .into_iter()
         .filter(|kind| policy.allows_service(*kind))
         .map(|kind| {
-            let states: Vec<Reach> = listed.iter().filter(|(of, _, _)| *of == kind).map(|(_, state, _)| *state).collect();
+            // The upscaler is a program of this machine, not a row: there when it is installed.
+            let states: Vec<Reach> = match kind {
+                ServiceKind::Upscale if upscale_offered => vec![Reach::Up],
+                _ => listed.iter().filter(|(of, _, _)| *of == kind).map(|(_, state, _)| *state).collect(),
+            };
             let (rows, up, unknown) = count(&states);
             ServiceInfo { kind, state: availability(rows, up, unknown), rows, up }
         })
@@ -270,7 +274,7 @@ mod tests {
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);
         liveness.found("yomitoku", "http://127.0.0.1:8601", Reach::Down);
-        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), Some("https://ai.example.com"))).unwrap()
+        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), Some("https://ai.example.com"), false)).unwrap()
     }
 
     fn ids(answer: &serde_json::Value) -> Vec<&str> {

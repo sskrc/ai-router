@@ -10,6 +10,8 @@
 //!   row's slot instead of being refused by the engine with a 409.
 //! - **Music**: the engine of the row (a `music-gen` one, or YuE2-Turbo,
 //!   `MusicEngine`); the sound and the score of each song are files.
+//! - **Upscale**: the picture enlarged by realesrgan (`upscale`), a program of this
+//!   machine; the picture is read by a child, not here. One PNG, which is a file.
 //! - **Cover**: the first ten minutes of the recording as 24 kHz mono FLAC (at
 //!   most 40 MiB), made by ffmpeg, to YuE2-Turbo.
 //!
@@ -27,6 +29,7 @@ use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine};
 use rag_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
 use rag_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
 use rag_core::arbiter::media::MediaJobClass;
+use rag_core::image_upscale::ImageUpscaleModelSpec;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -49,6 +52,7 @@ pub enum Work {
     Separation { input: Input, options: SeparationOptions },
     Music { ask: MusicAskWire },
     Cover { input: Input, ask: MusicAskWire },
+    Upscale { input: Input, spec: &'static ImageUpscaleModelSpec },
 }
 
 /// How a job ended when it did not make what was asked.
@@ -124,6 +128,7 @@ async fn execute(state: &AppState, call: &Call, id: &str, work: Work, cancel: &C
         Work::Separation { input, options } => separate(state, call, id, &input, &options, cancel).await,
         Work::Music { ask } => compose(state, call, id, &ask, None, cancel).await,
         Work::Cover { input, ask } => compose(state, call, id, &ask, Some(&input), cancel).await,
+        Work::Upscale { input, spec } => upscale(state, call, id, &input, spec, cancel).await,
     }
 }
 
@@ -140,6 +145,30 @@ async fn keep(state: &AppState, call: &Call, id: &str, path: PathBuf, name: &str
         Failure::Code(error.code())
     })?;
     Ok(Output { file_id: record.id, name: record.name, mime_type: record.mime, bytes: record.bytes })
+}
+
+// ----------------------------------------------------------------- upscale
+
+/// The name the enlarged picture is kept under: the picture's own, and the
+/// factor.
+fn upscaled_name(input: &Input, scale: u32) -> String {
+    let stem = Path::new(&input.name).file_stem().and_then(|stem| stem.to_str()).filter(|stem| !stem.is_empty()).unwrap_or("image");
+    format!("{stem}-x{scale}.png")
+}
+
+async fn upscale(state: &AppState, call: &Call, id: &str, input: &Input, spec: &ImageUpscaleModelSpec, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let dest = Temp::new(state)?;
+    let report = |fraction: f64, stage: &str| jobs::progress(&state.db, id, Some(fraction), Some(stage));
+    let max_bytes = state.files.config().max_file_bytes();
+    state.serving.upscale.make(&input.path, spec, dest.path(), max_bytes, &report, cancel).await.map_err(|failure| match failure {
+        crate::upscale::Failure::Cancelled => Failure::Cancelled,
+        crate::upscale::Failure::Code(code) => Failure::Code(code),
+    })?;
+    let path = dest.path().to_path_buf();
+    let output = keep(state, call, id, path, &upscaled_name(input, spec.scale), Kind::Image, "image/png", cancel).await;
+    // `keep` moved the file when it took it; what it did not take goes.
+    drop(dest);
+    Ok(Done { outputs: vec![output?], warnings: Vec::new() })
 }
 
 // -------------------------------------------------------------- separation

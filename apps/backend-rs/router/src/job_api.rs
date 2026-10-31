@@ -9,8 +9,9 @@
 //! ```
 //!
 //! The kinds are `separation` (a sound into its stems), `music` (a song and its
-//! score, from tags and lyrics) and `cover` (a song made on the melody of a
-//! recording); `upscale` is named and not yet served. The input is a file the
+//! score, from tags and lyrics), `cover` (a song made on the melody of a
+//! recording) and `upscale` (a picture enlarged by realesrgan, a program of
+//! this machine and not a row of the table: `upscale`). The input is a file the
 //! token kept (`file_id`): the job reads it from the store, makes what its engine
 //! takes from it, and keeps what the engine makes as files of the token's own
 //! (they are read with `GET /v1/files/{id}`). The job is the token's alone.
@@ -30,6 +31,7 @@ use crate::job_runner::{self, Work};
 use crate::jobs::{self, Kind};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind as FileKind;
+use crate::upscale::ImageError;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -39,6 +41,7 @@ use rag_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS
 use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
 use rag_core::ai_service_client::{AiService, SeparationOptions};
 use rag_core::ai_services::Family;
+use rag_core::image_upscale::{ImageUpscaleModelSpec, IMAGE_UPSCALE_MODELS};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -106,6 +109,22 @@ struct CoverParams {
     lyrics: String,
     #[serde(default)]
     seed: Option<u32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct UpscaleParams {
+    #[serde(default)]
+    upscale_model: Option<String>,
+}
+
+/// The model of an upscale: the one named, else the first (which RAG-System's own
+/// upscale takes by default too).
+fn upscale_model(params: UpscaleParams) -> Result<&'static ImageUpscaleModelSpec, ApiError> {
+    match params.upscale_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
+        Some(wanted) => IMAGE_UPSCALE_MODELS.iter().find(|spec| spec.id == wanted).ok_or_else(|| invalid("unknown_upscale_model")),
+        None => Ok(&IMAGE_UPSCALE_MODELS[0]),
+    }
 }
 
 fn params<T: for<'de> Deserialize<'de>>(value: Option<Value>) -> Result<T, ApiError> {
@@ -222,8 +241,14 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     if token.policy.files_bytes == 0 {
         return Err(FileError::NotAllowed.api());
     }
+    // The upscaler is a program of this machine: no row to name, and not there on a machine without it.
     if kind == Kind::Upscale {
-        return Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "kind_not_served"));
+        if request.model.as_deref().map(str::trim).is_some_and(|model| !model.is_empty() && model != crate::upscale::ROW_ID) {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "model_not_found"));
+        }
+        if !state.serving.upscale.offered() {
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"));
+        }
     }
     let input = match (input_kinds(kind), request.input) {
         (Some(kinds), Some(reference)) => {
@@ -239,7 +264,10 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     // request says one.
     let priority = request.priority.or_else(|| requested_class(&headers).ok().flatten().is_none().then(|| "user_job".to_string()));
     let family = (kind == Kind::Cover).then_some(Family::Yue2Turbo);
-    let call = Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, ..Wanted::of(service_of(kind)) }).await?;
+    let call = match kind {
+        Kind::Upscale => Call::begin_builtin(&state, &token, &headers, ServiceKind::Upscale, priority.as_deref()).await?,
+        _ => Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, ..Wanted::of(service_of(kind)) }).await?,
+    };
     let work = match kind {
         Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },
         Kind::Music => Work::Music { ask: music_ask(&state, &call, params(request.params)?).await? },
@@ -252,7 +280,17 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             let ask = MusicAskWire { tags: cover.tags, lyrics: Some(cover.lyrics), duration: None, seed: seed_of(cover.seed), plan: None, score: None, only_score: false, candidates: 1 };
             Work::Cover { input: input.expect("a cover has its input"), ask }
         }
-        Kind::Upscale => unreachable!("an upscale was refused above"),
+        Kind::Upscale => {
+            let input = input.expect("an upscale has its input");
+            let spec = upscale_model(params(request.params)?)?;
+            // Looked at before the job waits: a picture that is not one, or too large, is a 400 now, not a failure after the queue.
+            state.serving.upscale.check(&input.path).await.map_err(|error| match error {
+                ImageError::Unreadable => invalid("unreadable_image"),
+                ImageError::TooLarge => invalid("image_too_large"),
+                ImageError::Failed => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"),
+            })?;
+            Work::Upscale { input, spec }
+        }
     };
     let ttl_ms = (token.policy.files_ttl_seconds as i64).saturating_mul(1000);
     let record = state.db.run({
@@ -304,3 +342,5 @@ pub async fn delete(State(state): State<AppState>, Extension(principal): Extensi
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod upscale_tests;

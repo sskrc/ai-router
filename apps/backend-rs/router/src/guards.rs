@@ -52,3 +52,23 @@ fn the_router_reads_no_environment_variable() {
         }
     }
 }
+
+/// The router reads no picture itself: what decodes or encodes a stranger's
+/// bytes is `ai_router_image`, a child started as a converter
+/// (ai-router-upscale-job-2026-11-01.md). Only that program's source
+/// (`src/bin/`) may use the `image` crate.
+#[test]
+fn the_router_does_not_decode_pictures_itself() {
+    let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("image = {"), "the picture child is built on the `image` crate");
+    for (path, text) in sources() {
+        if path.components().any(|part| part.as_os_str() == "bin") || path.ends_with("guards.rs") {
+            continue;
+        }
+        for line in code_lines(&text) {
+            // `image::` as a path of its own, not the end of a longer name.
+            let uses = line.match_indices("image::").any(|(at, _)| !line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            assert!(!uses && !line.contains("use image"), "{} reads a picture itself: {line}", path.display());
+        }
+    }
+}

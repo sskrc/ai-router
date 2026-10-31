@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R5。R5 は高解像度化を除く) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R5) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -19,7 +19,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
-- ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。進み具合・取り消し・出力は仮置きのファイル。高解像度化 (`upscale`) はまだ (`501 kind_not_served`)
+- ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
 ## 組む・動かす
 
@@ -47,6 +47,15 @@ public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び
 total_mb    = 20480   # 仮置き全体。超えると古いファイルから消える
 max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
 memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
+
+# 高解像度化 (任意)。realesrgan-ncnn-vulkan はこの機械のプログラムで、表の行ではない。
+# プログラムと、画像を読む子 (ai_router_image) の両方があるときだけ、`upscale` が使える。
+[upscale]
+binary         = "/usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan"   # 既定。セットアップが置く場所
+model_dir      = "/usr/local/lib/realesrgan-ncnn-vulkan/models"                   # 既定は binary の隣の models/
+helper         = "/opt/rag-system/bin/ai_router_image"                             # 既定は ai_router の隣
+tile_sizes     = [128, 96, 64]   # 大きい順。メモリ不足で失敗したら、次の小さいタイルでやり直す
+max_megapixels = 24              # 受ける画像の画素数の上限 (百万画素)。出力は 1 辺が最大 4 倍
 
 # GPU の順番待ち。どれも任意で、書いた数が既定です。
 [arbiter]
@@ -207,10 +216,10 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない) |
 | 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
 | 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ)) |
+| 400 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない: モデルを知らない・画像として読めない・`max_megapixels` を超える・`batch` か窓の下で頼んだ ([高解像度化](#高解像度化-upscale)) |
 | 400 | `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration` | 音楽・カバーの欄が、行のエンジンの取れないもの |
 | 403 | `files_not_allowed` | トークンの `files_bytes` が 0 (ファイルを預けられず、ジョブも頼めない) |
 | 404 | `job_not_found` | ジョブが無い・期限が切れた・ほかのトークンのもの |
-| 501 | `kind_not_served` | `upscale` (高解像度化) は、まだジョブにならない |
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
@@ -445,16 +454,28 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | `separation` | `input.file_id`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
 | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジンには書かない・秒で決めるエンジンには必須。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
 | `cover` | `input.file_id`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にして YuE2-Turbo へ渡す (40 MiB まで) | `tags`・`lyrics` (どちらも必須)・`seed` | `music-1.flac` と楽譜 |
-| `upscale` | 画像 | | まだ (`501 kind_not_served`) |
+| `upscale` | `input.file_id`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
 
 - **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
 - **頼むときに確かめること**: 入力の種類と持ち主 (ほかのトークンのファイルは `file_not_found`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
 - **順番**: ジョブはトークンとクラスごとの同時実行数に数え (待っている間も。超えると `429 too_many_running`)、そのあと行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、同じエンジンへの 2 件目は、エンジンに 409 で断られずに、ここで `queued` のまま待ち、1 件目が終わると進みます。待つのは最長 30 分で、過ぎると `failed` (`model_busy`)。
 - **取り消し**: `DELETE` は、走っているジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、記録と、作ったファイルを消します。順番を待っているジョブも消せて、エンジンには届きません。完了したジョブの `DELETE` は、記録と出力のファイルを消します。
-- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す)・`conversion_failed` (ffmpeg が入力を読めなかった)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
+- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す。高解像度化ではプログラムの失敗・出力が PNG でない・大きさが違う)・`conversion_failed` (ffmpeg が入力を読めなかった。高解像度化では、画像を読む子が動かなかった)・`unreadable_image`・`image_too_large` (高解像度化。ふつうは頼むときに 400 で断る)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
 - **期限**: ジョブの記録も、トークンの `files_ttl_seconds` で消えます。ルーターを再起動すると、走っていたジョブは `failed` (`restarted`) になります。覚えているのはファイルだけです (方針 §4)。
 - **ほかのトークンには見えません**: 一覧にも出ず、`GET`・`DELETE` は `job_not_found`。ジョブの id は 96 ビットの乱数です。
 - **出力のファイル**は、アップロードと同じ容量に数え、同じ期限で消えます。`GET /v1/files/{file_id}/content` で取り、残したいものは呼び手が保存します。
+
+#### 高解像度化 (`upscale`)
+
+エンドポイントの表の行ではなく、AI-Router が動かすこの機械のプログラム (realesrgan-ncnn-vulkan) です。`model` は書かないか `upscale` だけ (ほかは `404 model_not_found`)。
+
+- **モデル**: `params.upscale_model` は、RAG-System の高解像度化と同じ id です。2 倍は `caidas/swin2SR-lightweight-x2-64` (先頭・既定)・`caidas/swin2SR-classical-sr-x2-64`、4 倍は `caidas/swin2SR-classical-sr-x4-64`・`caidas/swin2SR-compressed-sr-x4-48`・`caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr`・`xinntao/RealESRGAN_x4plus_anime_6B`。知らない id は `400 unknown_upscale_model`。
+- **画像は子が読む**: AI-Router の本体は、他人の画像を読みません。変換用の子 `ai_router_image` (変換用の利用者・空の環境・ネットワークなし・専用の作業場所で動く) が、頼むときに画像の大きさを見て、動かすときに向きを直した 8 ビット RGB の PNG とアルファに分け、モデルのあとでアルファを戻します。モデルが作った PNG は、ヘッダ (署名と大きさ) を見て、元の 1〜4 倍に収まらなければ `engine_failed` にします。
+- **頼むときに確かめること**: 画像として読めるか (`400 unreadable_image`)・画素数が `max_megapixels` (既定 24 百万画素) 以下か (`400 image_too_large`)・プログラムと子が入っているか (入っていなければ `503 model_down`。`GET /v1/capabilities` の `services` の `upscale` は `unavailable`)。
+- **クラス**: `interactive` か `user_job` (既定)。`batch` と窓 (`X-AI-Window`) は受けません (窓は表の行のためのもの): `400 batch_not_supported`・`400 window_not_supported`。
+- **順番**: GPU の順番待ちには、この機械のグループ (ループバックの AI サービスの行のグループ、無ければ `local`) の、サービス `upscaler`・モデル名なしの 1 つのモデルとして載ります (RAG-System の高解像度化と同じ鍵)。モデルの枠は 1 つで、2 件目は `queued` のまま待ちます。同じグループのほかのモデル (分離・読み上げなど) は、高解像度化が使っている間は載らず、終われば進みます。
+- **やり直し**: メモリ不足らしい失敗 (`out of memory`・`vk`・`tile` を含む言葉) のときは、`tile_sizes` の次の小さいタイルでやり直します。ほかの失敗はそこで終わります。CPU への切り替えはありません。
+- **進み具合**: `stage` は `reading`・`upscaling`・`retrying with smaller tiles`・`finishing` (アルファを戻す)・`saving`。`progress` は、モデルが出す百分率を 0.15〜0.93 に写したものです。
 
 ### 管理の API
 
@@ -468,7 +489,7 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | --- | --- |
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
-| `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い |
+| `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel`。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名) |
@@ -480,6 +501,5 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R5 の残り: 高解像度化 (`POST /v1/jobs` の `kind: upscale`)
 - R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

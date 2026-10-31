@@ -71,9 +71,6 @@ R4 までの AI-Router は、チャット・埋め込み・窓だけを出して
 
 ## 残したこと
 
-- **高解像度化 (`POST /v1/jobs` の `kind: upscale`)**。`501 kind_not_served` で断っている。理由:
-  - エンジンが、エンドポイントの表の外にある。realesrgan-ncnn-vulkan は、この機械の実行ファイルで、RAG-System では `fs` の `services/user_jobs/upscale.rs` が走らせる (JobRun・変換用の子の作業場所・GPU の確保・タイルを小さくして CPU に落とす試行・アルファの付け直し)。`ServiceKind::Upscale` に対応する表の行が無く、AI-Router の順番待ち (`use_model`) に載せる鍵が決まらない。表の行にするには `deploy/ai-services.json`・`rag-core` の `ai_services` (系統)・RAG-System の設定の検査に手が入る。`rag-core` の変更は、この段で止めて決める。
-  - 他人の画像を、デコードして 8 ビットの RGB にし、アルファを分ける。RAG-System は、その読みを `rag_parse` (変換用の子) に出している (`common/parse_helper.rs`)。AI-Router では R7 が、`rag_convert_run` と一緒に入れる。それより前に `image` クレートを AI-Router の本体に入れて他人の画像を読むのは、10-26 の整理 (記憶 `parser-helper-and-converter-uids`) に逆らう。
-  - 決めること: (1) 表の行にするか (系統 `upscale`)、AI-Router の中の組み込みの仕事にするか、(2) 読みを変換用の子に出す形 (R7 の `rag_convert_run` への相乗り)。方針 §10 の「`image_upscale` は AI-Router へ移す」はこの 2 つを決めてから。
+- **高解像度化 (`POST /v1/jobs` の `kind: upscale`)** は、[ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md) (2026-11-01) で入れた。ここで挙げた決めること 2 つは、(1) 表の行にせず AI-Router の組み込みの仕事にする (鍵は RAG-System の高解像度化と同じ手元のグループの `upscaler`)、(2) 画像の読みは変換用の子 `ai_router_image` に出す (本体は `image` を使わない)、と決まった。`rag-core` は変えていない。
 - 呼び手が `window` の下で頼むジョブ (`batch`) は、窓の使用の数に、ジョブの全期間が数えられる (`WindowPermit` をジョブが持つ)。長いジョブを窓の下で頼むと、窓の同時件数を 1 つ長く使う。分離・音楽は `user_job` のものなので、使い方としては想定していない。
 - 同じ機械の RAG-System の変換 (NVENC) と、分離の ffmpeg は、メディアの順番待ち (`arbiter::media`) を、別のプロセスのものとして数える。両方を 1 台に入れる R7 で、枠の数を決める。
