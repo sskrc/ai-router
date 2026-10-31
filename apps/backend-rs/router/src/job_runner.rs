@@ -187,10 +187,10 @@ async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, option
     }
     let wav_bytes = std::fs::metadata(wav.path()).map(|meta| meta.len()).map_err(|_| Failure::Code("conversion_failed"))?;
     stage(state, id, None, "separating");
-    let started = tokio::select! {
-        started = service.separate(wav.path(), options, START_TIMEOUT) => started.map_err(|error| engine_failed(call, &error))?,
-        _ = cancel.cancelled() => return Err(Failure::Cancelled),
-    };
+    // The request is not given up on a cancel (ai-router-job-cancel-race-2026-11-01.md): the engine may have taken
+    // the job already, and its id is in the answer that would be dropped. It is waited for (at most START_TIMEOUT), and the cancel is
+    // seen by `finish`, which deletes the engine's job by that id.
+    let started = service.separate(wav.path(), options, START_TIMEOUT).await.map_err(|error| engine_failed(call, &error))?;
     let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), Some("separating"));
     let shape = |_: &rag_core::ai_service_client::RemoteOutput| Some((OutputShape::Audio, separation_stem_max_bytes(wav_bytes)));
     let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
@@ -246,6 +246,21 @@ fn mime_of_extension(extension: &str) -> &'static str {
     }
 }
 
+/// The token a job's start is made with. A `music-gen` engine's start is one
+/// request: given up on a cancel, the engine may have taken the job already
+/// and its id is lost, so the request is waited for (at most its own timeout)
+/// and `await_done` sees the cancel and deletes the job by that id. YuE2-Turbo's
+/// start retries a full queue for up to half an hour, which a cancel has to end,
+/// so it keeps the job's token (a cancel in the very moment its request is sent
+/// is still given up on: ai-router-job-cancel-race-2026-11-01.md, what is left).
+fn start_token(engine: &MusicEngine, cancel: &CancellationToken) -> CancellationToken {
+    if engine.loadable().is_some() {
+        CancellationToken::new()
+    } else {
+        cancel.clone()
+    }
+}
+
 /// A piece of music (or a cover of `source`) made by the row's engine; each
 /// song's sound and score are kept.
 async fn compose(state: &AppState, call: &Call, id: &str, ask: &MusicAskWire, source: Option<&Input>, cancel: &CancellationToken) -> Result<Done, Failure> {
@@ -259,11 +274,11 @@ async fn compose(state: &AppState, call: &Call, id: &str, ask: &MusicAskWire, so
                 return Err(Failure::Cancelled);
             }
             stage(state, id, None, "composing");
-            engine.start_cover(flac.path(), ask, id, cancel).await
+            engine.start_cover(flac.path(), ask, id, &start_token(&engine, cancel)).await
         }
         None => {
             stage(state, id, None, "composing");
-            engine.start(ask, id, cancel).await
+            engine.start(ask, id, &start_token(&engine, cancel)).await
         }
     };
     let engine_id = started.map_err(|error| engine_failed(call, &error))?;

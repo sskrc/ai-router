@@ -205,6 +205,13 @@ async fn a_job_waiting_for_its_turn_can_be_deleted() {
     let first = start(&r, &token, separation(&file)).await.json()["id"].as_str().unwrap().to_string();
     until(&r, &token, &first, &["running"]).await;
     let second = start(&r, &token, separation(&file)).await.json()["id"].as_str().unwrap().to_string();
+    // The first is `running` while ffmpeg makes its WAV; it is deleted only once the engine has it, which takes longer on a loaded machine.
+    for _ in 0..400 {
+        if r.engine.requests("separate") >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(r.env.delete(&token, &format!("/v1/jobs/{second}")).await.status, StatusCode::OK);
     r.env.delete(&token, &format!("/v1/jobs/{first}")).await;

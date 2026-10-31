@@ -341,6 +341,8 @@ pub async fn delete(State(state): State<AppState>, Extension(principal): Extensi
 }
 
 #[cfg(test)]
+mod cancel_race_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod upscale_tests;
