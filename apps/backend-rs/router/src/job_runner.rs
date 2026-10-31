@@ -251,8 +251,9 @@ fn mime_of_extension(extension: &str) -> &'static str {
 /// and its id is lost, so the request is waited for (at most its own timeout)
 /// and `await_done` sees the cancel and deletes the job by that id. YuE2-Turbo's
 /// start retries a full queue for up to half an hour, which a cancel has to end,
-/// so it keeps the job's token (a cancel in the very moment its request is sent
-/// is still given up on: ai-router-job-cancel-race-2026-11-01.md, what is left).
+/// so it keeps the job's token: it looks at the cancel only before a request
+/// and in the wait, and a cancel that comes in a request stops the job that
+/// request made, by its id (yue2-turbo-cancel-race-2026-11-01.md).
 fn start_token(engine: &MusicEngine, cancel: &CancellationToken) -> CancellationToken {
     if engine.loadable().is_some() {
         CancellationToken::new()

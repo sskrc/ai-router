@@ -315,14 +315,22 @@ impl Yue2Turbo {
 
     /// Send what `build` makes until it is admitted: a 429 or 503 is
     /// tried again after its `Retry-After`, up to [`REFUSED_MAX_WAIT`].
+    ///
+    /// `cancel` is looked at before a request is sent and in the wait, never
+    /// in a request that is on its way: Turbo may have made the job already,
+    /// and its id is in the answer, so a request dropped there would leave a
+    /// job nobody can stop. A cancel that comes in a request is seen when its
+    /// answer is in, and the job it made is stopped by its id
+    /// (yue2-turbo-cancel-race-2026-11-01.md).
     async fn admitted(&self, cancel: &CancellationToken, build: impl Fn() -> reqwest::RequestBuilder) -> Result<TurboJob, String> {
         const SEND_TIMEOUT: Duration = Duration::from_secs(600);
+        const CANCEL_TIMEOUT: Duration = Duration::from_secs(30);
         let started = tokio::time::Instant::now();
         loop {
-            let sent = tokio::select! {
-                sent = build().timeout(SEND_TIMEOUT).send() => sent.map_err(send_error)?,
-                _ = cancel.cancelled() => return Err("cancelled".to_string()),
-            };
+            if cancel.is_cancelled() {
+                return Err("cancelled".to_string());
+            }
+            let sent = build().timeout(SEND_TIMEOUT).send().await.map_err(send_error)?;
             let status = sent.status();
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
                 if started.elapsed() > REFUSED_MAX_WAIT {
@@ -335,7 +343,12 @@ impl Yue2Turbo {
                 }
             }
             let job: TurboJob = json(sent).await?;
-            return job.checked();
+            let job = job.checked()?;
+            if cancel.is_cancelled() {
+                let _ = self.cancel(&job.id, CANCEL_TIMEOUT).await;
+                return Err("cancelled".to_string());
+            }
+            return Ok(job);
         }
     }
 
@@ -589,6 +602,66 @@ mod tests {
         let off = TurboRequest { cot: MusicPlan::Off, abc: Some("X:1".to_string()), ..song(1) };
         assert!(client.submit(&off, "off", &CancellationToken::new()).await.is_err());
         assert_eq!(server.requests("submit"), 1);
+    }
+
+    /// A cancel in the moment Turbo has made the job, with its answer still
+    /// on the way (yue2-turbo-cancel-race-2026-11-01.md): the request is not
+    /// dropped, so the job's id is not lost, and the job is stopped by it.
+    #[tokio::test]
+    async fn a_cancel_while_the_answer_is_held_stops_the_job_it_made() {
+        for covering in [false, true] {
+            let server = MockTurbo::start("a-key-of-sixteen-chars").await;
+            server.hold_answers();
+            let client = turbo(&server);
+            let dir = Dir::new();
+            let audio = dir.path().join("in.flac");
+            std::fs::write(&audio, super::super::mock_turbo::flac_bytes(24_000)).unwrap();
+            let cancel = CancellationToken::new();
+            let sending = async {
+                if covering {
+                    let cover = TurboCover { style: "jazz".to_string(), lyrics: "[Verse]\nla".to_string(), seed: 3 };
+                    client.cover(&audio, &cover, "cover-held", &cancel).await
+                } else {
+                    client.submit(&song(1), "held", &cancel).await
+                }
+            };
+            let (result, ()) = tokio::join!(sending, async {
+                while server.held() == 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                assert_eq!(server.jobs(), 1, "Turbo has the job and the backend has not heard its id");
+                cancel.cancel();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                server.release();
+            });
+            assert_eq!(result.unwrap_err(), "cancelled", "covering: {covering}");
+            assert_eq!(server.cancelled_jobs(), 1, "the job Turbo made is stopped by its id (covering: {covering})");
+        }
+    }
+
+    /// A cancel before the first request sends nothing, and one in a full
+    /// queue's wait ends it at once.
+    #[tokio::test]
+    async fn a_cancel_before_sending_or_in_a_wait_sends_no_more() {
+        let server = MockTurbo::start("a-key-of-sixteen-chars").await;
+        let client = turbo(&server);
+        let early = CancellationToken::new();
+        early.cancel();
+        assert_eq!(client.submit(&song(1), "early", &early).await.unwrap_err(), "cancelled");
+        assert_eq!(server.requests("submit"), 0);
+
+        server.set(TurboBehavior { queue_full: 1_000, retry_after: 60, ..TurboBehavior::default() });
+        let cancel = CancellationToken::new();
+        let full = song(1);
+        let (result, ()) = tokio::join!(client.submit(&full, "full", &cancel), async {
+            while server.requests("submit") == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            cancel.cancel();
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert_eq!(server.requests("submit"), 1);
+        assert_eq!(server.jobs(), 0);
     }
 
     /// A cover sends the recording and its words; Turbo transcribes first.

@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use rag_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -142,4 +143,46 @@ async fn a_music_job_deleted_as_the_engine_takes_it_does_not_leave_the_engines_j
     let token = r.env.token("app", WIDE_FILES);
     delete_while_the_answer_is_held(&r, &token, json!({"kind": "music", "model": "music", "params": {"tags": "pop", "lyrics": "la"}})).await;
     assert_eq!(r.engine.requests("generate"), 1);
+}
+
+/// The same for YuE2-Turbo (yue2-turbo-cancel-race-2026-11-01.md): the mock holds the answer that carries the job's id, the job is deleted in between, and the job Turbo made is stopped by its id.
+#[tokio::test]
+async fn a_turbo_job_deleted_as_turbo_takes_it_does_not_leave_turbos_job() {
+    const KEY: &str = "a-key-of-sixteen-chars";
+    for covering in [false, true] {
+        let turbo = MockTurbo::start(KEY).await;
+        // Long enough that Turbo's job would run on for ever.
+        turbo.set(TurboBehavior { polls_to_finish: 100_000, ..TurboBehavior::default() });
+        turbo.hold_answers();
+        let env = Env::new(json!([{"service": "yue2-turbo", "url": turbo.url, "id": "turbo", "group": "g3", "api_key": KEY}]));
+        let token = env.token("app", WIDE_FILES);
+        let body = if covering {
+            let file = env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
+            json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock", "lyrics": "[verse]\nla"}})
+        } else {
+            json!({"kind": "music", "model": "turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla"}})
+        };
+        let started = env.post_json(&token, "/v1/jobs", &[], body).await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+        let id = started.json()["id"].as_str().unwrap().to_string();
+        for _ in 0..1200 {
+            if turbo.held() >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(turbo.jobs(), 1, "Turbo has the job, and the router has not heard its id (covering: {covering})");
+        assert_eq!(env.delete(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        turbo.release();
+        for _ in 0..400 {
+            if turbo.cancelled_jobs() == 1 && env.state.jobs.running() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(turbo.cancelled_jobs(), 1, "the job Turbo made was stopped, so it does not go on with the GPU for nobody (covering: {covering})");
+        assert_eq!(env.state.jobs.running(), 0);
+        assert_eq!(env.get(&token, &format!("/v1/jobs/{id}")).await.status, StatusCode::NOT_FOUND);
+    }
 }

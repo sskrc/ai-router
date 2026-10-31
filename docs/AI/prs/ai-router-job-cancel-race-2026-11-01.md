@@ -28,7 +28,7 @@
 
 ## 残したこと
 
-- **YuE2-Turbo の開始 (音楽とカバー) に、同じ競合が 1 つ残っている。** `Yue2Turbo::admitted` (`core/src/ai_service_client/yue2_turbo.rs`) が、要求の送信そのものを `cancel` と競わせている。送信中に取り消すと、Turbo が作ったジョブの id を失う。直すには `admitted` の中で、取り消してよいのを「待ち (`Retry-After` の眠り) と、送る前」に限り、送信中の要求は応答まで待つ必要がある。ただし `rag-core` を変える作業になる (今回は `router/` の範囲に止めた) うえ、`Yue2Turbo` は RAG-System のベンチマーク (`src/benchmarks/heavy.rs`) とも共有している。次のどちらかを利用者が決める。
+- **(直した: [yue2-turbo-cancel-race-2026-11-01.md](yue2-turbo-cancel-race-2026-11-01.md)) YuE2-Turbo の開始 (音楽とカバー) に、同じ競合が 1 つ残っている。** `Yue2Turbo::admitted` (`core/src/ai_service_client/yue2_turbo.rs`) が、要求の送信そのものを `cancel` と競わせている。送信中に取り消すと、Turbo が作ったジョブの id を失う。直すには `admitted` の中で、取り消してよいのを「待ち (`Retry-After` の眠り) と、送る前」に限り、送信中の要求は応答まで待つ必要がある。ただし `rag-core` を変える作業になる (今回は `router/` の範囲に止めた) うえ、`Yue2Turbo` は RAG-System のベンチマーク (`src/benchmarks/heavy.rs`) とも共有している。次のどちらかを利用者が決める。
   - `admitted` を直す (送信中は取り消さない。Turbo の `Idempotency-Key` は呼び手が決める)。
   - いまのまま、閉じた窓の確率に任せる。
   今回 `start_token` が Turbo にはジョブの token を渡し続けるのは、満杯の待ち (最長 30 分) を取り消しで止められるようにするため。

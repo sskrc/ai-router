@@ -35,11 +35,13 @@ pub struct TurboBehavior {
     pub wrong_magic: bool,
     /// The second song of a pair fails (`partial_failed`).
     pub fail_second: bool,
+    /// The seconds a 429 asks to be waited.
+    pub retry_after: u64,
 }
 
 impl Default for TurboBehavior {
     fn default() -> Self {
-        Self { polls_to_finish: 2, fail_with: None, truncated: false, queue_full: 0, not_ready: false, wrong_magic: false, fail_second: false }
+        Self { polls_to_finish: 2, fail_with: None, truncated: false, queue_full: 0, not_ready: false, wrong_magic: false, fail_second: false, retry_after: 0 }
     }
 }
 
@@ -60,6 +62,10 @@ struct Server {
     requests: Mutex<HashMap<&'static str, usize>>,
     bodies: Mutex<HashMap<&'static str, Value>>,
     cover_audio: Mutex<Option<Vec<u8>>>,
+    /// The answers of [`MockTurbo::hold_answers`].
+    hold: std::sync::atomic::AtomicBool,
+    held: std::sync::atomic::AtomicUsize,
+    permits: tokio::sync::Notify,
 }
 
 /// A running mock of YuE2-Turbo.
@@ -121,6 +127,29 @@ impl MockTurbo {
     /// Whether the job `id` was asked to stop.
     pub fn cancelled(&self, id: &str) -> bool {
         self.server.jobs.lock().get(id).is_some_and(|job| job.cancel_requested)
+    }
+
+    /// From now on a submission or a cover makes its job at once and holds
+    /// the answer that carries the job's id until [`MockTurbo::release`]: the
+    /// moment a test cancels in, with the order set by the test.
+    pub fn hold_answers(&self) {
+        self.server.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many answers are held now.
+    pub fn held(&self) -> usize {
+        self.server.held.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Lets one held answer go.
+    pub fn release(&self) {
+        self.server.permits.notify_one();
+    }
+
+    /// How many jobs were asked to stop (a pair counts its group and both
+    /// candidates).
+    pub fn cancelled_jobs(&self) -> usize {
+        self.server.jobs.lock().values().filter(|job| job.cancel_requested).count()
     }
 
     /// The jobs it has made (a pair counts its group and both candidates).
@@ -260,7 +289,7 @@ fn make(server: &Server, headers: &HeaderMap, request: Value) -> Response {
         let mut behavior = server.behavior.lock();
         if behavior.queue_full > 0 {
             behavior.queue_full -= 1;
-            return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")], Json(json!({ "detail": "Queue is full" }))).into_response();
+            return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", behavior.retry_after.to_string())], Json(json!({ "detail": "Queue is full" }))).into_response();
         }
     }
     let key = headers.get("idempotency-key").and_then(|value| value.to_str().ok()).map(str::to_string);
@@ -305,7 +334,17 @@ async fn submit(State(server): State<Arc<Server>>, headers: HeaderMap, Json(body
     if let Err(refused) = checked(&body) {
         return refused;
     }
-    make(&server, &headers, body)
+    let answer = make(&server, &headers, body);
+    hold_answer(&server).await;
+    answer
+}
+
+/// The wait of [`MockTurbo::hold_answers`], after the job is made.
+async fn hold_answer(server: &Server) {
+    if server.hold.load(std::sync::atomic::Ordering::SeqCst) {
+        server.held.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        server.permits.notified().await;
+    }
 }
 
 async fn cover(State(server): State<Arc<Server>>, headers: HeaderMap, mut form: Multipart) -> Response {
@@ -341,7 +380,9 @@ async fn cover(State(server): State<Arc<Server>>, headers: HeaderMap, mut form: 
     if request["style"].as_str().is_none_or(|text| text.trim().is_empty()) || request["lyrics"].as_str().is_none_or(|text| text.trim().is_empty()) {
         return detail(StatusCode::UNPROCESSABLE_ENTITY, "Text must not be blank");
     }
-    make(&server, &headers, request)
+    let answer = make(&server, &headers, request);
+    hold_answer(&server).await;
+    answer
 }
 
 /// The job `id` as it is now; a group's from its candidates, as Turbo's
