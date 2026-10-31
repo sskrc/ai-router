@@ -1,0 +1,116 @@
+//! OCR, faces and CLIP over HTTP, against a worker made in the tests.
+
+use crate::testing::{Env, Part, Worker, WIDE_FILES};
+use axum::http::StatusCode;
+use rag_core::ai_service_client::mock::png_bytes;
+use serde_json::json;
+
+async fn rig() -> (Env, Worker) {
+    let worker = Worker::start().await;
+    let env = Env::new(json!([
+        {"service": "yomitoku", "url": worker.url, "id": "ocr", "group": "g1"},
+        {"service": "face", "url": worker.url, "id": "faces", "group": "g1"},
+        {"service": "clip", "url": worker.url, "id": "clip", "group": "g1"}
+    ]));
+    (env, worker)
+}
+
+#[tokio::test]
+async fn a_picture_is_read_and_remembered_for_its_token() {
+    let (env, worker) = rig().await;
+    let (mine, theirs) = (env.token("mine", WIDE_FILES), env.token("theirs", WIDE_FILES));
+    let png = png_bytes(8, 8);
+    let read = |token: String, device: &'static str| {
+        let (env, png) = (&env, png.clone());
+        async move { env.post_form(&token, "/v1/ocr", &[], &[Part::Text("device", device), Part::File("image", "page.png", &png)]).await }
+    };
+    let answer = read(mine.clone(), "cuda:1").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.json()["text"], format!("{} bytes of text", png.len()));
+    assert_eq!(answer.header("x-ai-row").as_deref(), Some("ocr"));
+    assert_eq!(worker.seen.devices.lock().clone(), ["cuda:1"]);
+    read(mine.clone(), "cuda:1").await;
+    assert_eq!(worker.count("ocr"), 1, "the same picture, row and device: what was read");
+    read(mine.clone(), "cpu").await;
+    assert_eq!(worker.count("ocr"), 2, "another device is another reading");
+    read(theirs.clone(), "cuda:1").await;
+    assert_eq!(worker.count("ocr"), 3, "another token's picture is its own");
+    // A picture kept by its token is read by id; another token's is not there.
+    let id = env.upload(&mine, "page.png", &png).await;
+    assert_eq!(env.post_form(&mine, "/v1/ocr", &[], &[Part::Text("file_id", &id)]).await.status, StatusCode::OK);
+    assert_eq!(env.post_form(&theirs, "/v1/ocr", &[], &[Part::Text("file_id", &id)]).await.code(), "file_not_found");
+}
+
+#[tokio::test]
+async fn what_is_not_a_picture_or_a_device_is_refused() {
+    let (env, worker) = rig().await;
+    let token = env.token("app", WIDE_FILES);
+    let sound = rag_core::ai_service_client::mock::wav_bytes(100);
+    for (parts, code) in [
+        (vec![Part::File("image", "page.png", &sound)], "unsupported_media"),
+        (vec![Part::File("image", "page.png", b"%PDF-1.7\n")], "unsupported_media"),
+        (vec![Part::Text("device", "cuda:99x"), Part::File("image", "a.png", &png_bytes(8, 8))], "invalid_device"),
+        (vec![Part::Text("device", "../gpu"), Part::File("image", "a.png", &png_bytes(8, 8))], "invalid_device"),
+        (vec![Part::Text("model", "faces"), Part::File("image", "a.png", &png_bytes(8, 8))], "model_not_found"),
+        (vec![Part::Text("model", "ocr")], "file_missing"),
+    ] {
+        assert_eq!(env.post_form(&token, "/v1/ocr", &[], &parts).await.code(), code);
+    }
+    let without = env.token("without", r#"{"models": ["*"], "services": ["faces"]}"#);
+    assert_eq!(env.post_form(&without, "/v1/ocr", &[], &[Part::File("image", "a.png", &png_bytes(8, 8))]).await.code(), "service_not_allowed");
+    assert_eq!(worker.count("ocr"), 0, "nothing reached the worker");
+}
+
+/// Faces and CLIP take the pictures in a batch: the parts, then the kept
+/// files, in the order given; and answer one result each.
+#[tokio::test]
+async fn pictures_are_sent_in_a_batch_in_order() {
+    let (env, worker) = rig().await;
+    let token = env.token("app", WIDE_FILES);
+    let (a, b, c) = (png_bytes(8, 8), png_bytes(9, 9), png_bytes(10, 10));
+    let kept = env.upload(&token, "kept.png", &c).await;
+    let faces = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a), Part::File("images", "b.png", &b), Part::Text("file_id", &kept)]).await;
+    assert_eq!(faces.status, StatusCode::OK, "{}", faces.text());
+    assert_eq!(faces.json()["results"].as_array().unwrap().len(), 3);
+    assert_eq!(worker.seen.batches.lock().last().unwrap().clone(), [a.len(), b.len(), c.len()]);
+
+    let clip = env.post_form(&token, "/v1/clip/image", &[], &[Part::File("images", "a.png", &a), Part::Text("include_perceptual_hash", "true")]).await;
+    assert_eq!(clip.status, StatusCode::OK, "{}", clip.text());
+    assert_eq!(clip.json()["results"][0]["embedding"], json!([0.0, 0.5]));
+    assert_eq!(worker.seen.options.lock().last().unwrap()["include_perceptual_hash"], true);
+
+    let text = env.post_json(&token, "/v1/clip/text", &[], json!({"texts": ["a cat", "犬"]})).await;
+    assert_eq!(text.status, StatusCode::OK, "{}", text.text());
+    assert_eq!(text.json(), json!({"model": "clip-fake", "vectors": [[5.0, 1.0], [1.0, 1.0]]}));
+    assert_eq!(worker.seen.texts.lock().last().unwrap().clone(), ["a cat", "犬"]);
+}
+
+#[tokio::test]
+async fn a_batch_the_router_will_not_take_is_refused() {
+    let (env, worker) = rig().await;
+    let token = env.token("app", WIDE_FILES);
+    let png = png_bytes(8, 8);
+    let many: Vec<Part> = (0..33).map(|_| Part::File("images", "a.png", &png)).collect();
+    assert_eq!(env.post_form(&token, "/v1/faces", &[], &many).await.code(), "too_many_files");
+    assert_eq!(env.post_form(&token, "/v1/faces", &[], &[Part::Text("model", "faces")]).await.code(), "file_missing");
+    assert_eq!(env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &png), Part::File("images", "b.png", b"MZ\x90\0\x03\0\0\0")]).await.code(), "unsupported_media", "one of them is not a picture");
+    assert_eq!(env.post_form(&token, "/v1/clip/image", &[], &[Part::File("images", "a.png", &png), Part::Text("include_perceptual_hash", "maybe")]).await.code(), "invalid_request");
+    let long = "x".repeat(1001);
+    for (body, code) in [
+        (json!({}), "invalid_input"),
+        (json!({"texts": []}), "invalid_input"),
+        (json!({"texts": [1]}), "unsupported_input"),
+        (json!({"texts": [" "]}), "invalid_input"),
+        (json!({"texts": [long]}), "invalid_input"),
+        (json!({"texts": vec!["a"; 257]}), "too_many_inputs"),
+    ] {
+        assert_eq!(env.post_json(&token, "/v1/clip/text", &[], body.clone()).await.code(), code, "{body}");
+    }
+    let faces_only = env.token("faces-only", r#"{"models": ["*"], "services": ["faces"]}"#);
+    assert_eq!(env.post_form(&faces_only, "/v1/clip/image", &[], &[Part::File("images", "a.png", &png)]).await.code(), "service_not_allowed");
+    assert_eq!(env.post_json(&faces_only, "/v1/clip/text", &[], json!({"texts": ["a"]})).await.code(), "service_not_allowed");
+    assert_eq!(worker.count("faces") + worker.count("embed") + worker.count("encode"), 0, "nothing reached the worker");
+    *worker.seen.refuse.lock() = Some(500);
+    let failed = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &png)]).await;
+    assert_eq!((failed.status, failed.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
+}

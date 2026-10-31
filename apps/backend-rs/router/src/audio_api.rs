@@ -1,0 +1,182 @@
+//! `POST /v1/audio/transcriptions` and `POST /v1/audio/speech`: OpenAI's
+//! speech-to-text and text-to-speech, over the whisper service and the
+//! speech engine of the table (ai-router-2026-11-01.md section 6).
+//!
+//! **Transcriptions.** The recording is the multipart part `file` or a file the
+//! token kept (`file_id`); any sound or video (the service finds the sound track
+//! and cuts it into windows itself, whatever the length). The answer is
+//! OpenAI's: `json` (`{"text"}`), `text`, `verbose_json` (with the language, the
+//! length and the segments with their times in seconds), `srt` and `vtt`.
+//! What whisper cannot be asked (`language`, `prompt`, `temperature`, word
+//! times) is read and left out, and said in `X-AI-Ignored`. What was
+//! transcribed is remembered by the recording's hash for the token that had it
+//! done, so the same file is not transcribed twice (`files::memo_get`).
+//!
+//! **Speech.** `input` is cut at the ends of sentences into pieces the engine
+//! takes, read piece by piece, and joined into one WAV. `voice` is one of the
+//! engine's; the answer is PCM WAV (`response_format` may be `wav` only).
+
+use crate::api::{ApiError, AppState, Principal};
+use crate::calls::{upstream_failed, Call, Wanted};
+use crate::chat_request::invalid;
+use crate::inputs::{read_form, FormLimits, Input};
+use crate::policy::ServiceKind;
+use crate::sniff::Kind;
+use crate::speech_text;
+use axum::body::Bytes;
+use axum::extract::multipart::{Multipart, MultipartRejection};
+use axum::extract::State;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use rag_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
+use rag_core::ai_service_client::{AiService, SpeechRequest};
+use rag_core::transcription::TranscriptionResult;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+/// How long a call waits for its engine's turn: a recording and a reading are
+/// something a person waits for, but not for ever.
+const ENGINE_WAIT: Duration = Duration::from_secs(600);
+/// How long a transcription may take at the service (the service's own limit
+/// is longer for a long recording; a caller that goes away ends it sooner).
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(3600);
+/// How long one piece of a reading may take.
+const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the engine may take to list its voices.
+const VOICES_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most characters one reading takes (OpenAI's own limit).
+pub const SPEECH_INPUT_MAX_CHARS: usize = 4096;
+/// The route of a transcription takes a body as large as a file may be.
+pub fn transcription_body_limit(state: &AppState) -> usize {
+    state.files.config().max_file_bytes() as usize + (1 << 20)
+}
+
+const FORMATS: [&str; 5] = ["json", "text", "verbose_json", "srt", "vtt"];
+
+pub async fn transcriptions(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, multipart: Result<Multipart, MultipartRejection>) -> Result<Response, ApiError> {
+    let token = principal.0;
+    if !token.policy.allows_service(ServiceKind::Whisper) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+    }
+    let mut form = read_form(&state, multipart, FormLimits { file_fields: &["file"], max_files: 1, max_total: state.files.config().max_file_bytes() }).await?;
+    let format = form.text("response_format").unwrap_or("json").to_string();
+    if !FORMATS.contains(&format.as_str()) {
+        return Err(invalid("unsupported_response_format"));
+    }
+    // What whisper is not asked: said, not done.
+    let mut ignored: Vec<&str> = ["language", "prompt", "temperature"].into_iter().filter(|field| form.text(field).is_some()).collect();
+    if form.texts_of("timestamp_granularities[]").contains(&"word") || form.texts_of("timestamp_granularities").contains(&"word") {
+        ignored.push("timestamp_granularities");
+    }
+    let input = Input::of_form(&state, &token, &mut form, "file").await?;
+    input.must_be(&[Kind::Audio, Kind::Video])?;
+    let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
+    let call = Call::begin(&state, &token, &headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(ServiceKind::Whisper) }).await?;
+
+    // The same recording from the same token, by the same row: what was made.
+    let key = format!("{}:{}", input.sha256, call.row_id);
+    let remembered = state.files.memo_get(&call.owner, "transcription", &key).await.and_then(|note| serde_json::from_value::<TranscriptionResult>(note).ok());
+    let transcript = match remembered {
+        Some(transcript) => transcript,
+        None => {
+            let _turn = call.engage(&state, ENGINE_WAIT).await?;
+            let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+            let made: TranscriptionResult = service
+                .transcribe(&input.path, &input.sent_as("audio"), TRANSCRIBE_TIMEOUT)
+                .await
+                .map_err(|error| upstream_failed(&call.row, &error))?;
+            state.files.memo_put(&call.owner, &token.policy, "transcription", &key, &serde_json::to_value(&made).unwrap_or(Value::Null)).await;
+            made
+        }
+    };
+    Ok(call.answer(transcript_response(&format, &transcript), &ignored))
+}
+
+/// A time as `HH:MM:SS` with a separator before the milliseconds.
+fn clock(seconds: f64, separator: char) -> String {
+    let millis = (seconds.max(0.0) * 1000.0).round() as u64;
+    format!("{:02}:{:02}:{:02}{separator}{:03}", millis / 3_600_000, millis / 60_000 % 60, millis / 1000 % 60, millis % 1000)
+}
+
+fn transcript_response(format: &str, transcript: &TranscriptionResult) -> Response {
+    let plain = |text: String, content_type: &'static str| ([(header::CONTENT_TYPE, HeaderValue::from_static(content_type))], text).into_response();
+    match format {
+        "text" => plain(transcript.text.clone(), "text/plain; charset=utf-8"),
+        "srt" => {
+            let body: String = transcript
+                .chunks
+                .iter()
+                .enumerate()
+                .map(|(index, chunk)| format!("{}\n{} --> {}\n{}\n\n", index + 1, clock(chunk.start, ','), clock(chunk.end, ','), chunk.text.trim()))
+                .collect();
+            plain(body, "text/plain; charset=utf-8")
+        }
+        "vtt" => {
+            let body: String = transcript.chunks.iter().map(|chunk| format!("{} --> {}\n{}\n\n", clock(chunk.start, '.'), clock(chunk.end, '.'), chunk.text.trim())).collect();
+            plain(format!("WEBVTT\n\n{body}"), "text/vtt; charset=utf-8")
+        }
+        "verbose_json" => {
+            let segments: Vec<Value> = transcript.chunks.iter().enumerate().map(|(id, chunk)| json!({"id": id, "start": chunk.start, "end": chunk.end, "text": chunk.text})).collect();
+            let duration = transcript.chunks.iter().map(|chunk| chunk.end).fold(0.0, f64::max);
+            Json(json!({"task": "transcribe", "language": transcript.language, "duration": duration, "text": transcript.text, "segments": segments, "warnings": transcript.warnings})).into_response()
+        }
+        _ => Json(json!({"text": transcript.text})).into_response(),
+    }
+}
+
+// ---------------------------------------------------------------- speech
+
+struct Reading {
+    model: Option<String>,
+    priority: Option<String>,
+    input: String,
+    voice: Option<String>,
+    speed: f32,
+}
+
+fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| invalid("invalid_json"))?;
+    let text = |field: &str| value.get(field).filter(|value| !value.is_null()).map(|value| value.as_str().map(|text| text.trim().to_string()).ok_or_else(|| invalid("invalid_request"))).transpose();
+    let input = value.get("input").and_then(Value::as_str).map(str::trim).filter(|input| !input.is_empty()).ok_or_else(|| invalid("invalid_input"))?.to_string();
+    if input.chars().count() > SPEECH_INPUT_MAX_CHARS {
+        return Err(invalid("input_too_long"));
+    }
+    let speed = match value.get("speed").filter(|speed| !speed.is_null()) {
+        None => 1.0,
+        Some(speed) => speed.as_f64().filter(|speed| (0.5..=2.0).contains(speed)).ok_or_else(|| invalid("invalid_speed"))? as f32,
+    };
+    // The engine's own sound is WAV; the other formats OpenAI offers are not made.
+    if let Some(format) = text("response_format")?.filter(|format| !format.is_empty()) {
+        if format != "wav" {
+            return Err(invalid("unsupported_response_format"));
+        }
+    }
+    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed })
+}
+
+pub async fn speech(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let token = principal.0;
+    let reading = parse_reading(&body)?;
+    drop(body);
+    let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), ..Wanted::of(ServiceKind::Tts) }).await?;
+    let _turn = call.engage(&state, ENGINE_WAIT).await?;
+    let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+    let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    // No voice named is the engine's first.
+    let voice = match &reading.voice {
+        Some(wanted) => voices.iter().find(|voice| &voice.id == wanted).ok_or_else(|| invalid("unknown_voice"))?,
+        None => voices.first().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"))?,
+    };
+    let mut sounds = Vec::new();
+    for piece in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS) {
+        let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
+        sounds.push(service.speech(&request, PIECE_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?);
+    }
+    let sound = speech_text::join(&sounds).map_err(|error| upstream_failed(&call.row, &error))?;
+    let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], sound).into_response();
+    Ok(call.answer(response, &[]))
+}
+
+#[cfg(test)]
+mod tests;

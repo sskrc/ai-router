@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R4) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R4 と、R5 の済んだ分) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -17,6 +17,8 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
+- ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限 (R5 の一部)
+- AI サービスの API (R5 の一部): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 
 ## 組む・動かす
 
@@ -38,6 +40,12 @@ ai_router --config /etc/rag-system/ai-router.toml serve
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
+
+# 仮置きのファイル (任意。書いた数が既定です)。
+[files]
+total_mb    = 20480   # 仮置き全体。超えると古いファイルから消える
+max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
+memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
 
 # GPU の順番待ち。どれも任意で、書いた数が既定です。
 [arbiter]
@@ -112,7 +120,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
 - `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限)。
 - `admin`: `GET /admin/arbiter`。
-- `files_*` は `capabilities` に出すだけです (仮置きは段 R5)。`tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
+- `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
+- `tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
 
 ### endpoints import
 
@@ -155,6 +164,10 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `POST /v1/chat/completions` | 必要 | OpenAI 互換のチャット (ストリームあり・なし) |
 | `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし) |
 | `POST /v1/embeddings` | 必要 | OpenAI 互換の埋め込み ([埋め込み](#post-v1embeddings)) |
+| `POST /v1/audio/transcriptions`・`POST /v1/audio/speech` | 必要 | OpenAI 互換の文字起こしと読み上げ ([AI サービスの API](#ai-サービスの-api)) |
+| `POST /v1/images/generations` | 必要 | OpenAI 互換の画像の生成 |
+| `POST /v1/ocr`・`POST /v1/faces`・`POST /v1/clip/image`・`POST /v1/clip/text` | 必要 | AI ワーカーの読み取り (独自) |
+| `POST /v1/files`・`GET /v1/files`・`GET`/`DELETE /v1/files/{id}`・`GET /v1/files/{id}/content` | 必要 | ファイルの仮置き ([仮置きのファイル](#仮置きのファイル)) |
 | `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
 | `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
 
@@ -181,7 +194,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `tool_choice_needs_tools`・`unknown_tool_choice` | 道具を強いる `tool_choice` に道具が無い・名指した道具が `tools` に無い |
 | 400 | `max_tokens_not_supported`・`temperature_not_supported`・`top_p_not_supported`・`stop_not_supported`・`response_format_not_supported`・`tool_choice_not_supported` | 選んだ行の系統が、その形の欄を持たない (下の表) |
 | 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
-| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`) がない |
+| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`) がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
@@ -189,6 +202,13 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
 | 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった |
 | 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった。埋め込みでは、サーバーの枠を 1 バッチ分、待つ上限 (600 秒) まで待っても取れなかった |
+| 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない) |
+| 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
+| 403 | `files_not_allowed` | トークンの `files_bytes` が 0 |
+| 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
+| 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
+| 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
+| 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
 | 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
 
 ### GET /v1/models
@@ -325,6 +345,80 @@ DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
 
 需要は、呼び手が最後に言ってから 60 秒覚えます (窓を頼んだあと、204 でもう一度頼むまでの間も順番に数えるため)。
 
+### 仮置きのファイル
+
+ルーターに仕事を頼むとき、ファイルは先に預けて id で指せます。ルーターが持つのは「今、処理している分」だけなので、容量も期限も小さく、預けたものは期限で消えます。残したいファイルは、呼び手が自分で保存してください。
+
+```
+POST /v1/files            multipart/form-data の `file`  →  200 {"id": "file_…", "object": "file", "bytes": 52428800,
+                                                               "created_at": 1730000000, "expires_at": 1730003600, "filename": "talk.wav",
+                                                               "purpose": "input", "mime_type": "audio/wav", "kind": "audio", "sha256": "…"}
+GET    /v1/files                 →  {"object": "list", "data": [ファイル, …], "has_more": false}   (新しい順、200 件まで)
+GET    /v1/files/{id}            →  ファイル
+GET    /v1/files/{id}/content    →  中身 (attachment、`nosniff`、種類は中身から決めたもの)
+DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "deleted": true}
+```
+
+- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。短いトークン (段 R6) では、その `end_user` に絞ります。持ち主を決めるのは `files::owner_of` の 1 か所です。
+- **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
+- **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。
+- **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
+- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、古いものから (持ち主を問わず) 消します。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。
+- **中身から作ったものの覚え書き** (段 R5 の文字起こしなど) は、中身のハッシュで引き、同じファイルでは作り直しません。持ち主ごとに別で、期限はトークンのファイルの期限、全体は `memo_mb`。`files_bytes` が 0 のトークンは覚えません。
+- ジョブ (段 R5 の続き) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
+- 中身はログに出しません。
+
+### AI サービスの API
+
+どれも、行の選び方・クラス・窓・同時実行数・順番待ちは、チャットや埋め込みと同じです。
+
+- **行**: 要求の `model` (文字起こしと読み上げは欄、画像の読み取りは欄 `model`) は、行の `id`、なければ行の `model` の名前。書かなければ、トークンが使える、その系統の行のうち、死活が `up`、まだ見ていない、`down` の順で先の 1 つ。名前が表に無い・方針が挙げていない行は `404 model_not_found` (OpenAI の SDK で `model: "whisper-1"` と書くなら、行の `id` を `whisper-1` にする)。
+- **クラス**: 独自の欄 `priority` (本文・multipart の欄)、なければ `X-AI-Priority`。`batch` は窓の下 (`X-AI-Window`) だけ。
+- **順番**: 行の枠 (`max_parallel`、既定 1) をクラスの順・トークンが順に回る順で待ち、そのあと行のモデルの使用を取ります。AI サービスは 1 つずつしか受けないので、2 件目は、サービスに 409 で断られず、ここで待ちます (最長 600 秒、過ぎると `503 model_busy`)。
+- **失敗**: AI サービスが失敗したら `502 upstream_error` (サービスの言葉は答えに出さず、ログに行の id とともに残す)。呼び手が切れると、サービスへの呼び出しも、画像の生成の job も止めます。
+- 欄で受けて使わないもの (OpenAI の欄でサービスが取れないもの) は、`X-AI-Ignored` に名前を並べます。
+
+#### POST /v1/audio/transcriptions
+
+OpenAI の文字起こし。multipart で、録音は `file` か、預けたファイル `file_id` (両方は `input_twice`)。音声か動画なら何でも受けます (音声の取り出しと窓への区切りは whisper のサービスの中で、録音の長さによりません)。
+
+| 欄 | 中身 |
+| --- | --- |
+| `model` | 行 (上) |
+| `response_format` | `json` (既定・`{"text"}`)・`text`・`verbose_json` (`task`・`language`・`duration`・`text`・`segments[]` = `id`・`start`・`end`・`text`、秒)・`srt`・`vtt`。ほかは `unsupported_response_format` |
+| `language`・`prompt`・`temperature`・`timestamp_granularities[]=word` | 読んで使いません (whisper のサービスに渡す口が無い)。`X-AI-Ignored` で知らせます |
+| `priority` | クラス |
+
+- 同じ録音 (中身のハッシュ) を、同じトークンが、同じ行で頼むと、サービスを呼ばずに前の結果で答えます。トークンごとに別で、`files_bytes` が 0 のトークンは覚えません (仮置きの[覚え書き](#仮置きのファイル))。
+- 録音は、受けながら仮置きの一時ファイルに書き、サービスへ送ったら消します。1 回に受けるのは `[files] max_file_mb` まで。
+
+#### POST /v1/audio/speech
+
+OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_format", "priority"}`。`input` は 4,096 字まで (`input_too_long`)。エンジンが 1 回に取る 1,000 字を超える分は、文の終わりで切って順に読み、1 つの WAV に繋ぎます。`voice` はエンジンの声の `id` (無ければ先頭の声。ほかは `unknown_voice`)。`speed` は 0.5 から 2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかの形は `unsupported_response_format`)。答えは `audio/wav` (PCM 16 bit・モノラル)。声の言語は、エンジンの声の一覧から付けます。
+
+#### POST /v1/images/generations
+
+OpenAI の画像の生成。JSON `{"model", "prompt", "n", "size", "response_format", "priority"}` と、エンジンの欄 `negative_prompt`・`seed`・`steps`。
+
+- `prompt` は 4,000 字まで。`n` は 1 から 8 で、行の `max_images` (既定 4) まで。`size` は `"幅x高さ"` で、各辺は 64 から 4096 の 16 の倍数、行の `max_image_side` (既定 1024) まで。書かなければ 1024 (行の上限が小さければそれ)。行の上限を超えると `n_over_limit`・`size_over_limit`。
+- 答えは `{"created", "data": [{"b64_json"}]}`。`response_format: "url"` なら `{"url", "file_id"}`: 画像をトークンの仮置きに出力として置き、`url` は `GET /v1/files/{id}/content` の道 (同じトークンが要る。`public_url` を設定していればその前置き付き)。`files_bytes` が 0 のトークンは `files_not_allowed`。
+- 画像は PNG で、中身を見て確かめます。エンジンが言った大きさと違う・PNG でない・失敗したときは `502`。
+- `quality`・`style`・`background`・`output_format`・`output_compression`・`moderation`・`user` は読んで使いません (`X-AI-Ignored`)。
+
+#### POST /v1/ocr・/v1/faces・/v1/clip/image・/v1/clip/text
+
+AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を、トークンと順番待ちの下に置いたものです。応答はワーカーの JSON のまま (座標は、送った画像に対する 0〜1 の比率: 画像を縮めて送るなら、呼び手は縮めた画像に対するものとして読む)。
+
+| 道 | 要求 | 答え |
+| --- | --- | --- |
+| `POST /v1/ocr` | multipart: `image` か `file_id`。`device` (`auto`・`cpu`・`cuda:<n>`、既定 `auto`)・`model`・`priority` | `{text, layout, coordinate_space, image_size, provider, device, warnings}` |
+| `POST /v1/faces` | multipart: `images` (繰り返し)・`file_id` (繰り返し)。32 枚まで・合計 128 MiB まで | `{"results": [{"faces": [...]} \| {"error"}, …]}` (入れた順) |
+| `POST /v1/clip/image` | 同じ。`include_perceptual_hash` (`true`・`false`) | `{"results": [{"embedding", …}, …]}` |
+| `POST /v1/clip/text` | JSON `{"texts": [...]}` 256 件まで・各 1,000 字まで | `{"model", "vectors": [[…] \| null, …]}` |
+
+- 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。
+- OCR は、同じ画像・行・`device` を同じトークンが頼むと、前の結果で答えます。
+
 ### 管理の API
 
 `GET /admin/arbiter` (方針の `admin` が `true` のトークンだけ。ほかは `403 admin_required`) は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
@@ -349,6 +443,6 @@ DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R5: AI サービスの API と仮置きのファイル
+- R5 の残り: ジョブ (`POST /v1/jobs`: 分離・高解像度化・音楽・カバー)
 - R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

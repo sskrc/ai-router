@@ -104,7 +104,7 @@ fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], liveness: &crate::liveness:
 }
 
 /// The key of the queue of a row's server: rows that name one server share it.
-fn queue_key(row: &AiEndpoint) -> String {
+pub(crate) fn queue_key(row: &AiEndpoint) -> String {
     format!("{}:{}", row.service, row.url.trim_end_matches('/'))
 }
 

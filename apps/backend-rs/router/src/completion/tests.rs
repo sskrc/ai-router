@@ -231,7 +231,7 @@ fn env_with(rows: Value, bundles: Value, policy: &str, configure: impl FnOnce(&m
     let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
     let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
     configure(&mut serving);
-    let state = AppState { db, liveness: Arc::new(Liveness::default()), public_url: None, serving: Arc::new(serving) };
+    let state = AppState::testing(db, Arc::new(Liveness::default()), Arc::new(serving));
     Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }
 }
 

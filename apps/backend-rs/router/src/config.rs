@@ -15,6 +15,12 @@
 //! lease_seconds    = 60     # a window not renewed for this long is gone
 //! embedding_mb     = 1024   # what an embedding server takes of its group's memory (0 for one on the CPU)
 //!
+//! # The file store (all optional; the numbers below are the defaults).
+//! [files]
+//! total_mb    = 20480   # everything the store holds; past it the oldest files go
+//! max_file_mb = 1024    # one upload, and one file a job makes
+//! memo_mb     = 64      # what is remembered of what was made from a file's content
+//!
 //! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
 //! # group on another machine, or one of several GPUs of this one). Without
 //! # either, the models of the group are loaded one at a time.
@@ -51,6 +57,8 @@ pub struct Config {
     pub public_url: Option<String>,
     #[serde(default)]
     pub arbiter: ArbiterConfig,
+    #[serde(default)]
+    pub files: FilesConfig,
     /// What the file says of a group's device, by the group's name in the
     /// endpoint table.
     #[serde(default)]
@@ -133,6 +141,54 @@ impl Default for ArbiterConfig {
     }
 }
 
+/// The file store's numbers (ai-router-2026-11-01.md section 8). A token's own
+/// room and time are its policy's (`files_bytes`, `files_ttl_seconds`); these
+/// are the machine's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilesConfig {
+    /// What the whole store may hold, in MiB: past it the oldest files go.
+    #[serde(default = "FilesConfig::default_total_mb")]
+    pub total_mb: u64,
+    /// The largest file one request may bring, or a job may make, in MiB.
+    #[serde(default = "FilesConfig::default_max_file_mb")]
+    pub max_file_mb: u64,
+    /// What the notes of what was made from a file's content may take in all,
+    /// in MiB; past it the oldest go.
+    #[serde(default = "FilesConfig::default_memo_mb")]
+    pub memo_mb: u64,
+}
+
+impl FilesConfig {
+    fn default_total_mb() -> u64 {
+        20 * 1024
+    }
+    fn default_max_file_mb() -> u64 {
+        1024
+    }
+    fn default_memo_mb() -> u64 {
+        64
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.total_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn max_file_bytes(&self) -> u64 {
+        self.max_file_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn memo_bytes(&self) -> u64 {
+        self.memo_mb.saturating_mul(1 << 20)
+    }
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self { total_mb: Self::default_total_mb(), max_file_mb: Self::default_max_file_mb(), memo_mb: Self::default_memo_mb() }
+    }
+}
+
 /// A group's device, as the file says it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +225,10 @@ impl Config {
         }
         if !(5..=3600).contains(&arbiter.lease_seconds) || arbiter.max_hold_seconds > 24 * 3600 {
             return Err("arbiter: lease_seconds is 5 to 3600 and max_hold_seconds at most a day".to_string());
+        }
+        let files = &config.files;
+        if files.total_mb == 0 || files.max_file_mb == 0 || files.memo_mb == 0 || files.max_file_mb > files.total_mb {
+            return Err("files: total_mb, max_file_mb and memo_mb are more than 0, and max_file_mb is not more than total_mb".to_string());
         }
         for (group, device) in &config.groups {
             if group.trim().is_empty() || device.vram_mb == Some(0) {
@@ -210,6 +270,15 @@ mod tests {
     }
 
     #[test]
+    fn the_file_stores_numbers_are_read() {
+        let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
+        assert_eq!(bare.files, FilesConfig::default());
+        assert_eq!((bare.files.total_bytes(), bare.files.max_file_bytes(), bare.files.memo_bytes()), (20 << 30, 1 << 30, 64 << 20));
+        let set = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\ntotal_mb = 100\nmax_file_mb = 10\n").unwrap();
+        assert_eq!((set.files.total_mb, set.files.max_file_mb, set.files.memo_mb), (100, 10, 64));
+    }
+
+    #[test]
     fn a_file_that_is_not_what_it_should_be_is_refused() {
         for bad in [
             "data_dir = \"/d\"",
@@ -222,6 +291,8 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nlease_seconds = 1",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nwindows = 3",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 0",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 100\ntotal_mb = 10",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmemo_mb = 0",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
         }

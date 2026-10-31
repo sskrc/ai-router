@@ -1,0 +1,225 @@
+//! Transcriptions and speech over HTTP, against a whisper service and a speech
+//! engine made in the tests.
+
+use crate::testing::{Env, Part, Worker, WIDE_FILES};
+use axum::http::StatusCode;
+use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use serde_json::json;
+
+struct Rig {
+    env: Env,
+    worker: Worker,
+    engine: MockEngine,
+}
+
+async fn rig() -> Rig {
+    let worker = Worker::start().await;
+    let engine = MockEngine::start().await;
+    let env = Env::new(json!([
+        {"service": "whisper", "url": worker.url, "id": "whisper", "group": "g1"},
+        {"service": "kokoro", "url": engine.url, "id": "voice", "group": "g2"}
+    ]));
+    Rig { env, worker, engine }
+}
+
+fn recording() -> Vec<u8> {
+    wav_bytes(16_000)
+}
+
+#[tokio::test]
+async fn a_recording_is_transcribed_in_each_format() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let sound = recording();
+    let send = |format: &'static str| {
+        let (env, token, sound) = (&r.env, token.clone(), sound.clone());
+        async move { env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("model", "whisper"), Part::Text("response_format", format), Part::File("file", "talk.wav", &sound)]).await }
+    };
+    let json = send("json").await;
+    assert_eq!(json.status, StatusCode::OK, "{}", json.text());
+    assert_eq!(json.json(), json!({"text": "こんにちは 世界"}));
+    assert_eq!(json.header("x-ai-row").as_deref(), Some("whisper"));
+    assert_eq!(json.header("x-ai-class").as_deref(), Some("interactive"));
+    assert_eq!(r.worker.seen.files.lock().clone(), vec![("audio.wav".to_string(), sound.len())], "the service is sent the sound as it is, by a name its decoder takes");
+
+    let verbose = send("verbose_json").await.json();
+    assert_eq!((verbose["task"].as_str(), verbose["language"].as_str(), verbose["duration"].as_f64()), (Some("transcribe"), Some("ja"), Some(3725.25)));
+    assert_eq!(verbose["segments"][1], json!({"id": 1, "start": 1.5, "end": 3725.25, "text": "世界"}));
+    assert_eq!(send("text").await.text(), "こんにちは 世界");
+    assert_eq!(send("srt").await.text(), "1\n00:00:00,000 --> 00:00:01,500\nこんにちは\n\n2\n00:00:01,500 --> 01:02:05,250\n世界\n\n");
+    assert_eq!(send("vtt").await.text(), "WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nこんにちは\n\n00:00:01.500 --> 01:02:05.250\n世界\n\n");
+    assert_eq!(r.worker.count("transcribe"), 1, "the same recording was transcribed once; the rest came from what was remembered");
+    assert!(send("pdf").await.code() == "unsupported_response_format");
+}
+
+/// What the same token has had transcribed is not done again; another token
+/// has it done for itself.
+#[tokio::test]
+async fn a_recording_is_transcribed_once_for_its_token() {
+    let r = rig().await;
+    let (first, second) = (r.env.token("one", WIDE_FILES), r.env.token("two", WIDE_FILES));
+    let sound = recording();
+    let ask = |token: String| {
+        let (env, sound) = (&r.env, sound.clone());
+        async move { env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("model", "whisper"), Part::File("file", "talk.wav", &sound)]).await }
+    };
+    assert_eq!(ask(first.clone()).await.status, StatusCode::OK);
+    assert_eq!(ask(first.clone()).await.status, StatusCode::OK);
+    assert_eq!(r.worker.count("transcribe"), 1);
+    assert_eq!(ask(second).await.status, StatusCode::OK);
+    assert_eq!(r.worker.count("transcribe"), 2, "another token's call is its own");
+    // A token that keeps no files remembers nothing.
+    let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["whisper"]}"#);
+    assert_eq!(ask(bare.clone()).await.status, StatusCode::OK);
+    assert_eq!(ask(bare).await.status, StatusCode::OK);
+    assert_eq!(r.worker.count("transcribe"), 4);
+}
+
+#[tokio::test]
+async fn a_kept_file_is_transcribed_by_its_id_and_only_by_its_token() {
+    let r = rig().await;
+    let (mine, theirs) = (r.env.token("mine", WIDE_FILES), r.env.token("theirs", WIDE_FILES));
+    let id = r.env.upload(&mine, "talk.wav", &recording()).await;
+    let ok = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id), Part::Text("response_format", "text")]).await;
+    assert_eq!((ok.status, ok.text().as_str()), (StatusCode::OK, "こんにちは 世界"));
+    let other = r.env.post_form(&theirs, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id)]).await;
+    assert_eq!((other.status, other.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
+    let picture = r.env.upload(&mine, "a.png", &rag_core::ai_service_client::mock::png_bytes(8, 8)).await;
+    let wrong = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &picture)]).await;
+    assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"), "a picture is not a recording");
+    let both = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id), Part::File("file", "a.wav", &recording())]).await;
+    assert_eq!(both.code(), "input_twice");
+    let none = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("model", "whisper")]).await;
+    assert_eq!(none.code(), "file_missing");
+    let script = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::File("file", "talk.wav", b"#!/bin/sh\n")]).await;
+    assert_eq!((script.status, script.code().as_str()), (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"));
+    assert_eq!(r.worker.count("transcribe"), 1, "what was refused never reached the service");
+}
+
+/// What whisper cannot be asked is said and not done.
+#[tokio::test]
+async fn what_whisper_is_not_asked_is_said() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let answer = r
+        .env
+        .post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("language", "en"), Part::Text("prompt", "names"), Part::Text("timestamp_granularities[]", "word"), Part::File("file", "a.wav", &recording())])
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("language,prompt,timestamp_granularities"));
+}
+
+async fn transcribe(r: &Rig, token: &str, model: &str, headers: &[(&str, &str)], sound: &[u8]) -> crate::testing::Answer {
+    r.env.post_form(token, "/v1/audio/transcriptions", headers, &[Part::Text("model", model), Part::File("file", "a.wav", sound)]).await
+}
+
+#[tokio::test]
+async fn the_policy_the_row_and_the_limits_are_kept() {
+    let r = rig().await;
+    let sound = recording();
+    let without = r.env.token("without", r#"{"models": ["*"], "services": ["llm"]}"#);
+    assert_eq!(transcribe(&r, &without, "whisper", &[], &sound).await.code(), "service_not_allowed");
+    let narrow = r.env.token("narrow", r#"{"models": ["voice"], "services": ["whisper", "tts"]}"#);
+    assert_eq!(transcribe(&r, &narrow, "whisper", &[], &sound).await.code(), "model_not_found", "a row its policy does not list");
+    let app = r.env.token("app", WIDE_FILES);
+    assert_eq!(transcribe(&r, &app, "whisper-9", &[], &sound).await.code(), "model_not_found");
+    assert_eq!(transcribe(&r, &app, "whisper", &[("x-ai-priority", "urgent")], &sound).await.code(), "invalid_priority");
+    let window = transcribe(&r, &app, "whisper", &[("x-ai-priority", "batch")], &sound).await;
+    assert_eq!((window.status, window.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "window_required"));
+    assert_eq!(window.header("retry-after").as_deref(), Some("5"));
+    assert_eq!(r.worker.count("transcribe"), 0);
+
+    // A row the round found down is not called.
+    r.env.found("whisper", &r.worker.url, crate::liveness::Reach::Down);
+    let down = transcribe(&r, &app, "whisper", &[], &sound).await;
+    assert_eq!((down.status, down.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"));
+
+    // A service that fails is a 502 with a code, not its words.
+    r.env.found("whisper", &r.worker.url, crate::liveness::Reach::Up);
+    *r.worker.seen.refuse.lock() = Some(500);
+    let failed = transcribe(&r, &app, "whisper", &[], &sound).await;
+    assert_eq!((failed.status, failed.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
+    assert!(!failed.text().contains("refused"));
+}
+
+/// A token's running calls of a class are counted: the second while the first
+/// runs is a 429, and the engine serves one at a time (the second never
+/// reaches it).
+#[tokio::test]
+async fn running_calls_of_a_token_are_counted() {
+    let r = rig().await;
+    let token = r.env.token("one", r#"{"models": ["*"], "services": ["whisper"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000}"#);
+    let gate = r.worker.gate();
+    let sound = recording();
+    let env = std::sync::Arc::new(r.env);
+    let first = {
+        let (env, token, sound) = (env.clone(), token.clone(), sound.clone());
+        tokio::spawn(async move { env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("response_format", "text"), Part::File("file", "a.wav", &sound)]).await })
+    };
+    for _ in 0..200 {
+        if r.worker.count("transcribe") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.worker.count("transcribe"), 1, "the first reached the service");
+    let second = env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::File("file", "b.wav", &wav_bytes(8000))]).await;
+    assert_eq!((second.status, second.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "too_many_running"));
+    assert_eq!(second.header("retry-after").as_deref(), Some("1"));
+    gate.add_permits(10);
+    assert_eq!(first.await.unwrap().status, StatusCode::OK);
+    let third = env.post_form(&token, "/v1/audio/transcriptions", &[], &[Part::File("file", "b.wav", &wav_bytes(8000))]).await;
+    assert_eq!(third.status, StatusCode::OK, "the count came down when the first ended");
+}
+
+// ------------------------------------------------------------- speech
+
+#[tokio::test]
+async fn a_text_is_read_aloud_in_pieces_and_comes_back_as_one_sound() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let sentence = "これは一つの文です。";
+    let text = sentence.repeat(250); // 2,500 characters: three pieces at least
+    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": text, "voice": "af_heart", "speed": 1.25})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.header("content-type").as_deref(), Some("audio/wav"));
+    assert!(r.engine.requests("speech") >= 3);
+    // The mock's sound is 2,400 samples a character at 24 kHz: all the text is in it.
+    let seconds = crate::speech_text::seconds(&answer.body).unwrap();
+    assert!((seconds - 2500.0 * 2400.0 / 24_000.0).abs() < 1.0, "{seconds}");
+    let last = r.engine.last_body("speech").unwrap();
+    assert_eq!((last["voice"].as_str(), last["lang"].as_str(), last["speed"].as_f64()), (Some("af_heart"), Some("en"), Some(1.25)), "the voice's language, and the speed");
+    // No voice is the engine's first.
+    let first = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voice", "input": "hi", "response_format": "wav"})).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(r.engine.last_body("speech").unwrap()["voice"], "jf_alpha");
+}
+
+#[tokio::test]
+async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let ask = |body: serde_json::Value| {
+        let (env, token) = (&r.env, token.clone());
+        async move { env.post_json(&token, "/v1/audio/speech", &[], body).await }
+    };
+    for (body, code) in [
+        (json!({"model": "voice"}), "invalid_input"),
+        (json!({"model": "voice", "input": "  "}), "invalid_input"),
+        (json!({"model": "voice", "input": "あ".repeat(4097)}), "input_too_long"),
+        (json!({"model": "voice", "input": "a", "voice": "nobody"}), "unknown_voice"),
+        (json!({"model": "voice", "input": "a", "voice": "../escape"}), "unknown_voice"),
+        (json!({"model": "voice", "input": "a", "speed": 4.0}), "invalid_speed"),
+        (json!({"model": "voice", "input": "a", "response_format": "mp3"}), "unsupported_response_format"),
+        (json!({"model": "other", "input": "a"}), "model_not_found"),
+    ] {
+        assert_eq!(ask(body.clone()).await.code(), code, "{body}");
+    }
+    assert_eq!(r.engine.requests("speech"), 0);
+    // An engine whose sound is not a WAV is a failure of the engine.
+    r.engine.set(Behavior { wrong_magic: true, ..Behavior::default() });
+    let bad = ask(json!({"model": "voice", "input": "a"})).await;
+    assert_eq!((bad.status, bad.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
+    let without = r.env.token("without", r#"{"models": ["*"], "services": ["whisper"]}"#);
+    assert_eq!(r.env.post_json(&without, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a"})).await.code(), "service_not_allowed");
+}

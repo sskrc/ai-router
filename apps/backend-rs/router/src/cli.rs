@@ -224,7 +224,7 @@ mod tests {
 
     impl Cli {
         fn new() -> Self {
-            Self { config: Config { listen: "127.0.0.1:0".parse().unwrap(), data_dir: crate::db::test_dir(), public_url: None, arbiter: Default::default(), groups: Default::default() } }
+            Self { config: Config { listen: "127.0.0.1:0".parse().unwrap(), data_dir: crate::db::test_dir(), public_url: None, arbiter: Default::default(), files: Default::default(), groups: Default::default() } }
         }
 
         fn file(&self, name: &str, text: &str) -> String {

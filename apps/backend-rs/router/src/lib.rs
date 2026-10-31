@@ -15,7 +15,9 @@
 
 pub mod anthropic_wire;
 pub mod api;
+pub mod audio_api;
 pub mod bundles;
+pub mod calls;
 pub mod capabilities;
 pub mod chat_request;
 pub mod cli;
@@ -24,18 +26,28 @@ pub mod config;
 pub mod db;
 pub mod embeddings;
 pub mod endpoints;
+pub mod engine_jobs;
 pub mod error;
+pub mod file_api;
+pub mod files;
+pub mod image_api;
+pub mod inputs;
 pub mod limits;
 pub mod liveness;
 pub mod models;
 pub mod openai_wire;
 pub mod policy;
 pub mod server;
+pub mod sniff;
+pub mod speech_text;
 pub mod tokens;
 pub mod util;
+pub mod vision_api;
 pub mod vram;
 pub mod window_api;
 pub mod windows;
 
 #[cfg(test)]
 mod guards;
+#[cfg(test)]
+mod testing;

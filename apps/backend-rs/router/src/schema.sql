@@ -40,3 +40,70 @@ CREATE TABLE bundles (
     label   TEXT,
     members TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- A file kept for a token (ai-router-2026-11-01.md section 8): what a caller
+-- uploaded to have the router work on it, and what a job made. The bytes are
+-- in the store's directory under the SHA-256, one copy for the same content
+-- whoever holds it; a row is one holder's claim on them. `owner` is the token
+-- (and, for a short token, its end user): nobody else reads the row.
+CREATE TABLE files (
+    id         TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    sha256     TEXT NOT NULL,
+    bytes      INTEGER NOT NULL,
+    name       TEXT NOT NULL,
+    mime       TEXT NOT NULL,
+    -- audio, video, image or text
+    kind       TEXT NOT NULL,
+    -- upload or output
+    origin     TEXT NOT NULL,
+    job_id     TEXT,
+    -- Milliseconds since the epoch.
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX files_owner ON files(owner, created_at);
+CREATE INDEX files_sha ON files(sha256);
+CREATE INDEX files_expiry ON files(expires_at);
+-- The same content uploaded twice by one holder is one file.
+CREATE UNIQUE INDEX files_owner_upload ON files(owner, sha256) WHERE origin = 'upload';
+
+-- What was made from a file's content, remembered by the content's hash so
+-- the same file is not worked on twice: a transcript. One holder's own.
+CREATE TABLE memos (
+    owner      TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    bytes      INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, kind, key)
+) WITHOUT ROWID;
+
+CREATE INDEX memos_created ON memos(created_at);
+
+-- A job a token asked for (separation, upscale, music, cover). The state is
+-- the router's own: the engine's job is the router's to follow, and a job
+-- that was running when the router stopped is failed when it starts again.
+CREATE TABLE jobs (
+    id         TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    -- queued, running, done or failed
+    state      TEXT NOT NULL,
+    progress   REAL,
+    stage      TEXT,
+    -- The code of why it failed.
+    error      TEXT,
+    -- A JSON array of the files it made: {file_id, name, mime_type, bytes}.
+    outputs    TEXT NOT NULL,
+    -- A JSON array of what it says of how it went (an output cut at its limit).
+    warnings   TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX jobs_owner ON jobs(owner, created_at);

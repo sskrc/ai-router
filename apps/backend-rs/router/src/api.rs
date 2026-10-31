@@ -24,6 +24,19 @@ pub struct AppState {
     pub liveness: Arc<Liveness>,
     pub public_url: Option<String>,
     pub serving: Arc<crate::completion::Serving>,
+    /// The files kept for the tokens (`files`).
+    pub files: crate::files::FileStore,
+}
+
+impl AppState {
+    /// A state for a test: the files go in a directory of its own under the
+    /// system's temporary one, which is made when a file is first kept.
+    #[cfg(test)]
+    pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
+        let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
+        let files = crate::files::FileStore::new(db.clone(), root, Default::default());
+        Self { db, liveness, public_url: None, serving, files }
+    }
 }
 
 /// The token a request carried, found by the token layer: what a handler asks
@@ -98,6 +111,16 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/chat/completions", post(completion::chat_completions).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
         .route("/v1/messages", post(completion::messages).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
         .route("/v1/embeddings", post(crate::embeddings::embeddings).layer(DefaultBodyLimit::max(crate::embeddings::MAX_BODY_BYTES)))
+        .route("/v1/files", post(crate::file_api::upload).layer(DefaultBodyLimit::max(state.files.config().max_file_bytes() as usize + (1 << 20))).get(crate::file_api::list))
+        .route("/v1/files/:id", get(crate::file_api::show).delete(crate::file_api::delete))
+        .route("/v1/files/:id/content", get(crate::file_api::content))
+        .route("/v1/audio/transcriptions", post(crate::audio_api::transcriptions).layer(DefaultBodyLimit::max(crate::audio_api::transcription_body_limit(&state))))
+        .route("/v1/audio/speech", post(crate::audio_api::speech))
+        .route("/v1/images/generations", post(crate::image_api::generations))
+        .route("/v1/ocr", post(crate::vision_api::ocr).layer(DefaultBodyLimit::max(crate::vision_api::IMAGE_MAX_BYTES as usize + (1 << 20))))
+        .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
+        .route("/v1/clip/image", post(crate::vision_api::clip_image).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
+        .route("/v1/clip/text", post(crate::vision_api::clip_text).layer(DefaultBodyLimit::max(crate::vision_api::TEXT_BODY_MAX_BYTES)))
         .route("/v1/windows", post(crate::window_api::open))
         .route("/v1/windows/:id/renew", post(crate::window_api::renew))
         .route("/v1/windows/:id", delete(crate::window_api::close))
@@ -189,7 +212,7 @@ mod tests {
         let liveness = Arc::new(Liveness::default());
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         let serving = Arc::new(completion::Serving::new(rag_core::llm::LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default()));
-        let app = router(AppState { db: db.clone(), liveness: liveness.clone(), public_url: None, serving });
+        let app = router(AppState::testing(db.clone(), liveness.clone(), serving));
         Fixture { app, db, liveness }
     }
 

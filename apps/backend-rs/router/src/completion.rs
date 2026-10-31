@@ -145,11 +145,17 @@ pub(crate) fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>,
     let Some(value) = headers.get("x-ai-priority") else {
         return Ok(None);
     };
-    match value.to_str().map(|text| text.trim().to_ascii_lowercase().replace('-', "_")).as_deref() {
-        Ok("interactive") => Ok(Some(LeaseClass::Interactive)),
-        Ok("user_job") => Ok(Some(LeaseClass::UserJob)),
-        Ok("batch") => Ok(Some(LeaseClass::Batch)),
-        _ => Err(invalid("invalid_priority")),
+    value.to_str().ok().and_then(parse_class).map(Some).ok_or_else(|| invalid("invalid_priority"))
+}
+
+/// A class as a caller spells it (`interactive`, `user_job`, `user-job`,
+/// `batch`).
+pub(crate) fn parse_class(text: &str) -> Option<LeaseClass> {
+    match text.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "interactive" => Some(LeaseClass::Interactive),
+        "user_job" => Some(LeaseClass::UserJob),
+        "batch" => Some(LeaseClass::Batch),
+        _ => None,
     }
 }
 
