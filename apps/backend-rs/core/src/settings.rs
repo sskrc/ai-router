@@ -21,6 +21,7 @@ use crate::config::{AiEndpoint, BackendConfig, BackendType};
 use crate::external_services::ExternalServices;
 use crate::language::Language;
 use crate::llm_bundles::ModelBundle;
+use crate::tool_policy::ToolPolicy;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -299,6 +300,16 @@ impl SettingValue for Vec<ModelBundle> {
 
     fn normalized(self) -> Self {
         crate::llm_bundles::normalize_model_bundles(self)
+    }
+}
+
+impl SettingValue for ToolPolicy {
+    fn from_env_text(text: &str) -> Result<Self, &'static str> {
+        serde_json::from_str(text).map_err(|_| "a JSON object ({\"providers\": {name: bool}, \"tools\": {name: bool}})")
+    }
+
+    fn normalized(self) -> Self {
+        ToolPolicy::normalized(self)
     }
 }
 
@@ -689,6 +700,12 @@ settings! {
     /// chat can name a bundle where they name a row, and a turn runs on the
     /// member that is up and has a free slot. A bundle's id is not a row's.
     ai_model_bundles: Vec<ModelBundle> = Vec::new(), env("AI_MODEL_BUNDLES"), [];
+    /// Which tools the chat may offer, by provider (`builtin:files`,
+    /// `builtin:web`, `mcp:<server>`) and by tool; the tool's own switch
+    /// beats its provider's (`tool_policy`). Not named = on. It only takes
+    /// tools out: the switches of the tools and an MCP server's `denyTools`
+    /// still decide first. The settings screen does not show it.
+    ai_tool_policy: ToolPolicy = ToolPolicy::default(), env("AI_TOOL_POLICY"), [];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
     external_services: ExternalServices = ExternalServices::default(), env("FS_EXTERNAL_SERVICES"), [Public];
@@ -723,6 +740,7 @@ impl Settings {
         check_backends(&self.backends, &mut errors);
         crate::config::check_ai_endpoints(&self.ai_endpoints, &mut errors);
         crate::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
+        crate::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
         self.external_services.check("external_services", &mut errors);
         if self.auth_enabled {
             for (key, value) in [
@@ -1186,6 +1204,24 @@ mod tests {
         assert!(Vec::<ModelBundle>::from_env_text("gemma").is_err());
     }
 
+    /// The tool policy is a setting of its own (`AI_TOOL_POLICY`): empty by
+    /// default (everything on), read from JSON, and a provider that names
+    /// nothing is refused where it is saved.
+    #[test]
+    fn the_tool_policy_is_a_setting_that_starts_empty() {
+        assert_eq!(Settings::default().ai_tool_policy, ToolPolicy::default());
+        let from_env = ToolPolicy::from_env_text(r#"{"providers": {" builtin:web ": false}, "tools": {"read_file": false}}"#).map(SettingValue::normalized).unwrap();
+        assert!(!from_env.allows("builtin:web", "web_search") && !from_env.allows("builtin:files", "read_file"));
+        assert!(from_env.allows("builtin:files", "list_files"));
+        assert!(ToolPolicy::from_env_text("web").is_err());
+        assert!(ToolPolicy::from_env_text(r#"{"provider": {}}"#).is_err(), "a misspelled field is refused, not read as on");
+        let kept = Settings { ai_tool_policy: from_env, ..Settings::default() };
+        assert_eq!(kept.validate(), []);
+        let wrong = Settings { ai_tool_policy: ToolPolicy::from_env_text(r#"{"providers": {"builtin:network": false}}"#).unwrap(), ..Settings::default() };
+        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
+        assert_eq!(errors["ai_tool_policy.providers.builtin:network"], Invalid::Malformed);
+    }
+
     /// AR-40: a service with no row in the endpoint table takes no work,
     /// whatever its switch says; the switches as saved are what the screen
     /// shows.
@@ -1314,6 +1350,7 @@ mod tests {
             AiEndpoint::decl(&cfg),
             AiAssignments::decl(&cfg),
             ModelBundle::decl(&cfg),
+            ToolPolicy::decl(&cfg),
             crate::ai_services::Family::decl(&cfg),
             crate::ai_backends::RowField::decl(&cfg),
             crate::ai_backends::Purpose::decl(&cfg),

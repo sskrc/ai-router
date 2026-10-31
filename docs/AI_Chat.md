@@ -257,6 +257,36 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - `parent_path` だけを指定した場合は、そのディレクトリに自動生成名の PNG として保存します。
 - 確認待ちのカードは、元のファイルを uuid で固定します (モデルには見せない)。カードを押すまでの間に名前が変わっても同じファイルを処理し、押したときに今の path をルートから辿り直して権限を確かめます。
 
+### ツールの提供元と方針
+
+ツールの表の行 (`ToolSpec`) は、どの機能の束かを表す提供元を 1 つ持ちます (ai-router-2026-11-01.md B1)。
+
+| 提供元 | ツール |
+| --- | --- |
+| `builtin:files` | `search_rag`・`search_files`・`list_files`・`list_chat_files`・`read_file`・`open_original_file`・`inspect_file`・`grep_files`・`edit_file_replace`・`edit_file_lines`・`write_file`・`move_file`・`delete_file`・`create_directory`・`save_chat_files`・`present_files` |
+| `builtin:photos` | `photo_search` |
+| `builtin:media` | `media_transcript`・`video_frames`・`ffmpeg_convert`・`image_upscale`・`separate_audio` |
+| `builtin:web` | `web_search`・`http_request`・yt-dlp の 4 つ。サイトへ要求を送るものを 1 つにまとめた (yt-dlp はモデルが選んだサイトへ要求を送るので、メディアでなくここ) |
+| `builtin:generate` | `generate_image`・`generate_music`・`generate_music_turbo`・`cover_music`・`create_simulation` |
+| `builtin:code` | `run_code` |
+| `builtin:agent` | `task`・`todo_write`・`ask_user`・`tool_search` |
+
+外部 MCP のツールの提供元は `mcp:<サーバー名>` (設定の `mcpServers` に書いた名前) です。
+
+方針は設定 `ai_tool_policy` (env `AI_TOOL_POLICY`、JSON。設定画面には出さない) に書きます。
+
+```json
+{"providers": {"builtin:web": false, "mcp:mail": false},
+ "tools": {"http_request": true, "mcp__mail__list": true}}
+```
+
+- `providers` は提供元ごとの on/off、`tools` はツールごとの on/off です。ツールの名前は、組み込みはその名前、MCP は `mcp__<サーバー>__<ツール>` (モデルに見える名前) です。
+- ツール自身の指定が提供元の指定に勝ちます。上の例では、web を切って `http_request` だけを残し、`mail` サーバーを切って `mcp__mail__list` だけを残します。書かないものは on です。既定は空 (全部 on)。
+- 方針は出すツールを減らすだけです。今の設定のスイッチ (`code_sandbox_enabled`・`ai_chat_ytdlp_enabled`・`FS_AI_CHAT_HTTP_REQUEST_ENABLED`・`AI_WEB_SEARCH_ENABLED` など) と、MCP の `allowTools`・`denyTools` はそのまま残り、どちらかが off のツールは、方針が on でも出ません。
+- 同じ判定が 3 か所で使われます。ターンに出すツール (定義とプロンプト)、モデルが名前で呼んだときの実行、確認待ちのカードを押したときの実行です。切ったツールを名前で呼ぶと「<ツール> は方針で使えません」と断り (同じ呼び出しはもう通らない失敗)、切る前に作ったカードを押しても何も実行しません。MCP のツールが確認待ちなら、切った後は呼び出しの時点で断り、カードは作りません。
+- `tool_search` だけは方針で切れません。出したツールを読み込むだけで、出していないツールは渡さないためです。
+- 提供元の名前に誤りがあると (`builtin:` の綴り違いなど) 保存を断ります (`invalid_settings`)。ツールの名前は、MCP のツールや将来のツールもあるので、知らない名前も受けます。
+
 ## RAG 検索ツール
 
 ### `search_rag`
