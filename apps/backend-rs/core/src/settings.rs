@@ -655,6 +655,16 @@ settings! {
     /// `max_parallel`) before it fails. The slots go to the users in turn
     /// (`llm_slots`), so a user with many calls does not hold up the rest.
     ai_llm_slot_wait_seconds: u64 = 600, env("AI_LLM_SLOT_WAIT_SECONDS"), [], check(|value| at_least(*value, 1));
+    /// How many read tools one reply of the model runs at once (ai-router-2026-11-01.md
+    /// A4): the calls that come in a row and only read (the tools of the
+    /// class `Read`, not the media tools) start together and their results
+    /// reach the model in the order they were called. Any other call ends
+    /// the run, and one that asks for a click is not in it. 1 runs them one
+    /// by one.
+    ai_chat_max_parallel_reads: u64 = 4, env("AI_CHAT_MAX_PARALLEL_READS"), [], check(|value| between(*value, 1, 16));
+    /// How many sub-agents one `task` call runs at once, and so how many
+    /// `tasks` it may name.
+    ai_chat_max_parallel_subagents: u64 = 4, env("AI_CHAT_MAX_PARALLEL_SUBAGENTS"), [], check(|value| between(*value, 1, 8));
     /// What one user's jobs may hold for download at once: the outputs of the
     /// ones that finished and the room the running ones were admitted for.
     /// They go when downloaded or after a day. 0 turns the limit off.
@@ -1123,6 +1133,22 @@ mod tests {
         assert_eq!(errors["backends.1.storage_pools.0.group"], Invalid::Required);
         let json = serde_json::to_value(SettingError::new("ai_index_batch_size", Invalid::AtLeast { min: 1 })).unwrap();
         assert_eq!(json, serde_json::json!({"field": "ai_index_batch_size", "code": "at_least", "min": 1}));
+    }
+
+    /// ai-router-2026-11-01.md A4: how many reads and how many sub-agents run
+    /// at once start at 4, and stay between 1 and what the loop holds.
+    #[test]
+    fn the_parallel_limits_of_the_chat_are_checked() {
+        let defaults = Settings::default();
+        assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents), (4, 4));
+        let wrong = Settings { ai_chat_max_parallel_reads: 17, ai_chat_max_parallel_subagents: 9, ..Settings::default() };
+        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
+        assert_eq!(errors["ai_chat_max_parallel_reads"], Invalid::Between { min: 1, max: 16 });
+        assert_eq!(errors["ai_chat_max_parallel_subagents"], Invalid::Between { min: 1, max: 8 });
+        let none = Settings { ai_chat_max_parallel_reads: 0, ai_chat_max_parallel_subagents: 0, ..Settings::default() };
+        assert_eq!(none.validate().len(), 2);
+        let edges = Settings { ai_chat_max_parallel_reads: 1, ai_chat_max_parallel_subagents: 8, ..Settings::default() };
+        assert_eq!(edges.validate(), []);
     }
 
     /// The bundles are a setting of their own (`AI_MODEL_BUNDLES`): read from
