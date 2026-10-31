@@ -78,4 +78,5 @@
 
 ## コミットと dev
 
-この文書の下に、コミットと dev への反映を書く。
+- `c4a8270b` (本体)。main に push 済み。`fs` と `rag-core` を変えたので、dev の release を `c4a8270b` の `git archive` (他のセッションの書きかけを避けるため、別名の `clean-src-r4`) から作り直した (`cargo build --release --locked -p fs -p rag-core --bins`、`ai-router` は作っていない)。`rag-backend`・`rag-index-worker`・`rag-whisper` を入れ直し、`/api/fs/system/version` が `c4a8270b`・`dirty: false`、`rag-llama-embedding` を含む 4 つが `active`。スキーマは変えていない。AI-Router は dev に入れていない (R7 まで)。
+- dev の `rag-llama-embedding` (ユニットの引数・ポートは変えていない) は、この段の前後で同じに動く。
