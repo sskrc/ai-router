@@ -63,6 +63,7 @@ AI-Router が、標準の SDK から呼べるチャットの API を出す。`ra
 - 外から `/v1/models` を使うクライアント (Claude Code など) を実機の SDK で通すこと。形は SDK の読む欄に合わせたが、実際の SDK では試していない。
 - AI-Router は R7 まで dev に入れない。
 
-## コミット
+## コミットと dev
 
+- コミット `faa63d82` (main に push 済み)。dev には入れていない (AI-Router は R7 まで dev に入れない。RAG-System のバックエンドも変えていない)。
 - 作業ツリーに別列の書きかけ (`core/src/settings.rs`・`src/ai_chat/*`・画面) があるので、`git commit -- <router と文書のパス>` で自分のものだけを入れた。
