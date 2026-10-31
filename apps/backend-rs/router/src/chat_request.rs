@@ -8,6 +8,7 @@
 use crate::api::ApiError;
 use axum::http::StatusCode;
 use rag_core::arbiter::gpu::LeaseClass;
+use rag_core::llm_call::{CallOptions, ResponseFormat, ToolChoice};
 use rag_core::thinking::{ThinkingAsk, ThinkingLevel};
 use rand::RngCore;
 use serde_json::Value;
@@ -47,6 +48,10 @@ pub struct ChatRequest {
     pub thinking_blocks: Vec<(usize, Vec<Value>)>,
     /// Whether a message carries an image.
     pub has_images: bool,
+    /// What the request asked beyond its messages (`max_tokens`, `stop`,
+    /// `response_format`, `tool_choice` ...), for the row's call
+    /// (llm-call-options-2026-11-01.md).
+    pub options: CallOptions,
 }
 
 impl ChatRequest {
@@ -63,6 +68,7 @@ impl ChatRequest {
             wants_thinking: false,
             thinking_blocks: Vec::new(),
             has_images: false,
+            options: CallOptions::default(),
         }
     }
 }
@@ -70,6 +76,62 @@ impl ChatRequest {
 /// A request the router cannot take, with the code a caller decides by.
 pub fn invalid(code: &'static str) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, code)
+}
+
+/// A field of a body that is there and not `null` (a client may send the
+/// fields it did not set as `null`).
+pub fn given<'a>(body: &'a Value, key: &str) -> Option<&'a Value> {
+    body.get(key).filter(|value| !value.is_null())
+}
+
+/// `max_tokens`: a whole number above zero.
+pub fn read_max_tokens(value: &Value) -> Result<u64, ApiError> {
+    value.as_u64().filter(|tokens| *tokens > 0).ok_or_else(|| invalid("invalid_max_tokens"))
+}
+
+/// A sampling number between 0 and `most`.
+pub fn read_sampling(value: &Value, most: f64, code: &'static str) -> Result<f64, ApiError> {
+    value.as_f64().filter(|number| number.is_finite() && (0.0..=most).contains(number)).ok_or_else(|| invalid(code))
+}
+
+/// A stop text or a list of them (up to 16, none empty).
+pub fn read_stop(value: &Value) -> Result<Vec<String>, ApiError> {
+    let texts: Vec<&Value> = match value {
+        Value::Array(list) => list.iter().collect(),
+        single => vec![single],
+    };
+    let stops: Option<Vec<String>> = texts.iter().map(|text| text.as_str().filter(|text| !text.is_empty()).map(str::to_string)).collect();
+    stops.filter(|stops| stops.len() <= 16).ok_or_else(|| invalid("invalid_stop"))
+}
+
+/// A JSON schema the answer must fit: an object.
+pub fn schema_format(name: Option<&Value>, schema: Option<&Value>, strict: Option<&Value>) -> Result<ResponseFormat, ApiError> {
+    let schema = schema.filter(|schema| schema.is_object()).ok_or_else(|| invalid("unsupported_response_format"))?;
+    Ok(ResponseFormat::JsonSchema {
+        name: name.and_then(Value::as_str).map(str::to_string),
+        schema: schema.clone(),
+        strict: strict.and_then(Value::as_bool),
+    })
+}
+
+/// A forced tool choice needs tools, and the tool it names among them.
+pub fn check_tool_choice(request: &ChatRequest) -> Result<(), ApiError> {
+    match &request.options.tool_choice {
+        ToolChoice::Auto => Ok(()),
+        ToolChoice::Required if request.tools.is_empty() => Err(invalid("tool_choice_needs_tools")),
+        ToolChoice::Required => Ok(()),
+        ToolChoice::Tool(name) => {
+            if request.tools.is_empty() {
+                return Err(invalid("tool_choice_needs_tools"));
+            }
+            let defined = request.tools.iter().any(|tool| tool.get("function").and_then(|function| function.get("name")).and_then(Value::as_str) == Some(name));
+            if defined {
+                Ok(())
+            } else {
+                Err(invalid("unknown_tool_choice"))
+            }
+        }
+    }
 }
 
 /// The depth a request names: the APIs' own words.

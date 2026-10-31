@@ -149,6 +149,10 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `invalid_json`・`model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | 要求の形が違う |
 | 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、Anthropic が動かすツール、`n` が 2 以上) |
 | 400 | `images_not_supported` | 画像を、画像を読めない行に送った |
+| 400 | `invalid_max_tokens`・`invalid_temperature`・`invalid_top_p`・`invalid_stop` | 呼び出しの欄の値が読めない (`max_tokens` は 1 以上の整数、`temperature` は 0 から 2 (Anthropic の形は 1)、`top_p` は 0 から 1、`stop` は空でない文字列の 16 個まで) |
+| 400 | `unsupported_response_format`・`unsupported_tool_choice` | 読めない `response_format` (`text`・`json_object`・`json_schema` のほか。Anthropic の形は `json_schema` だけ)・`tool_choice` (`none`・`auto`・`required`・名指しのほか) |
+| 400 | `tool_choice_needs_tools`・`unknown_tool_choice` | 道具を強いる `tool_choice` に道具が無い・名指した道具が `tools` に無い |
+| 400 | `max_tokens_not_supported`・`temperature_not_supported`・`top_p_not_supported`・`stop_not_supported`・`response_format_not_supported`・`tool_choice_not_supported` | 選んだ行の系統が、その形の欄を持たない (下の表) |
 | 403 | `service_not_allowed` | トークンの方針に `llm` がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
@@ -175,14 +179,26 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 - **ツール**: `tools` の定義はそのままモデルに渡し、モデルの呼び出し (`tool_calls`・`tool_use`) はそのまま返します。ルーターはツールを動かしません。結果は呼び手が次の要求で返します。
 - **画像**: `data:` の URL (OpenAI の `image_url`)・base64 (Anthropic の `image` ブロック)。ルーターは、呼び手が指した別の URL を取りに行きません。
-- **ストリーム**: OpenAI は `chat.completion.chunk` と `data: [DONE]` (`stream_options.include_usage` を付けると、最後に使用量)。Anthropic は `message_start` から `message_stop`。モデルのサーバーが道具の呼び出しを返事と一緒に渡すので、道具の呼び出しは本文のあとに 1 つずつ出ます。呼び手が切れると、行への呼び出しも止まり、枠と同時実行の数は返ります。
+- **ストリーム**: OpenAI は `chat.completion.chunk` と `data: [DONE]` (`stream_options.include_usage` を付けると、最後に使用量)。Anthropic は `message_start` から `message_stop`。道具の呼び出しは、引数が全部そろってから、本文のあとに 1 つずつ出ます (引数の途中は流れません。Ollama の行は呼び出しを丸ごと 1 回で渡すので流しようがなく、OpenAI 互換・Anthropic の行の引数の断片は `LlmClient` が溜めて 1 つにしてから渡します。見送った理由は [llm-call-options-2026-11-01.md](AI/prs/llm-call-options-2026-11-01.md))。呼び手が切れると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - **思考**: OpenAI で受けたときは `reasoning_content` に出します。`reasoning_effort` は `none` で切り、ほかは深さにします。Anthropic では `thinking` が `enabled`・`adaptive` のときだけ思考を頼み (`disabled` と無指定は切る。ただし切れない行は考える)、`output_config.effort` を深さにします。
   - Anthropic の行の思考は、署名ごと、来たとおりに返します。呼び手がそれを次の要求に付けて返すと、同じ行に署名のまま届きます。ストリームでは、署名が全体のあとに分かるので、思考のあとの本文は署名まで待たせて出します (思考の本文は流れます)。
   - 束が前と別の行に替えたときは、前の思考を外して送ります (行ごとに結び付く署名なので)。前の行は、トークンと束ごとに、ルーターが覚えています (再起動で忘れ、そのときは思考を送ります)。
   - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
-- **受けても効かない欄**: `max_tokens`・`temperature`・`top_p`・`stop`・`response_format`・`tool_choice` (`none` のほかは。`none` は道具を渡さない)・`metadata`・`n` (2 以上は断る)。モデルを呼ぶ口 (`LlmClient::chat`) が持たない欄で、行の側の設定 (行の `temperature`・既定の `max_tokens`) が使われます。
+- **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`rag_core::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata`・`n` (2 以上は断る) などは読みません。
+  - 行の系統ごとの場所と、取れない欄は次のとおりです。取れない形の欄は、答え方を変えずに、要求を**コードで断ります** (400、上の表)。Anthropic の現在のモデルは `temperature`・`top_p` を 400 で断るので、Anthropic の行には**送らず**、応答のヘッダ `X-AI-Ignored` (`temperature,top_p` のように、読んだが送らなかった欄) で知らせます。
+
+    | 欄 | OpenAI 互換の行 | Ollama の行 | Anthropic の行 |
+    | --- | --- | --- | --- |
+    | `max_tokens` | `max_tokens` | `options.num_predict` | `max_tokens` |
+    | `temperature`・`top_p` | そのまま | `options.temperature`・`options.top_p` | 送らない (`X-AI-Ignored`) |
+    | `stop` | `stop` | `options.stop` | `stop_sequences` |
+    | `response_format` | `response_format` (`json_object`・`json_schema`) | `format` (`"json"` か、スキーマ) | `output_config.format` (`json_schema` だけ。`json_object` は断る) |
+    | `tool_choice` の `required`・名指し | `tool_choice` | 断る | `tool_choice` の `any`・`tool` |
+
+  - OpenAI の本物のサーバーの一部 (推論モデル) は `max_tokens` を断り `max_completion_tokens` を求めます。ルーターは `max_tokens` で送ります (llama-server・Ollama の互換口・古い形はこれで通る)。
+  - Anthropic の新しいモデルの一部は、強いる `tool_choice` (`any`・`tool`) を 400 で断ります。ルーターは断らずに送り、行のサーバーの 400 は `502 upstream_error` になります。
 - **答えた行**: 応答のヘッダ `X-AI-Row` (行の id) と `X-AI-Class` (どのクラスで受けたか)。応答の `model` は、呼び手が書いた名前 (束なら束の名前)。
-- 終わり方 (`finish_reason`・`stop_reason`) は、道具の呼び出しがあれば `tool_calls`・`tool_use`、なければ `stop`・`end_turn` です。行が長さで止まったことは、いまは区別しません。
+- **終わり方** (`finish_reason`・`stop_reason`) は、行が言ったとおりです。長さで切れたら `length`・`max_tokens`、止め文字に当たったら `stop`・`stop_sequence`、断ったら `content_filter`・`refusal`。そうでなく道具の呼び出しがあれば `tool_calls`・`tool_use`、なければ `stop`・`end_turn`。行が何も言わなかった (呼び手が止めた) ときも、この最後の 2 通りです。
 
 #### 束と行の選び方
 

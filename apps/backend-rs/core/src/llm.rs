@@ -21,6 +21,7 @@
 use crate::ai_backends::RowField;
 use crate::anthropic_compat as ant;
 use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
+use crate::llm_call::{self, CallCheck, CallField, CallOptions, FinishReason};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
 use crate::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingLevel, ThinkingMode, ThinkingSupport, ThinkingWire};
@@ -125,6 +126,28 @@ impl LlmProvider {
                 &[Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]
             }
         }
+    }
+
+    /// What a call's options (`CallOptions`) mean to the family: the fields
+    /// it cannot take as asked, which refuse the call, and the ones its models
+    /// refuse, which are left out. The names of the fields in each family are
+    /// the table in `llm_call.rs`.
+    pub fn check_call(self, options: &CallOptions) -> CallCheck {
+        let mut check = CallCheck::default();
+        for field in options.fields_set() {
+            match (self, field) {
+                // Anthropic's current models refuse the sampling fields with a 400.
+                (Self::Anthropic, CallField::Temperature | CallField::TopP) => check.ignored.push(field),
+                // Ollama has no way to force a tool.
+                (Self::Ollama, CallField::ToolChoice) => check.unsupported.push(field),
+                // Anthropic takes a schema, not "any JSON object".
+                (Self::Anthropic, CallField::ResponseFormat) if !matches!(options.response_format, Some(llm_call::ResponseFormat::JsonSchema { .. })) => {
+                    check.unsupported.push(field)
+                }
+                _ => {}
+            }
+        }
+        check
     }
 
     /// Where a server of the family that the setup installs on this host
@@ -494,6 +517,10 @@ pub struct AssistantReply {
     pub tool_calls: Vec<ToolCall>,
     /// How many chunks the reply came in (the chunks are not kept).
     pub raw_chunk_count: usize,
+    /// How the server said the reply ended; `None` when it said nothing (a
+    /// reply the caller stopped, or a stream that broke off). Read it through
+    /// [`finish_reason`](Self::finish_reason).
+    pub finish: Option<FinishReason>,
     /// How full the window was for this step, when the server says.
     pub usage: Option<ContextUsage>,
     /// What a family needs back, as it came, when the reply is sent again in
@@ -504,6 +531,19 @@ pub struct AssistantReply {
     /// assistant message under [`WIRE_BLOCKS`]; only the Anthropic side reads
     /// it, and it is never stored.
     pub wire_blocks: Option<Value>,
+}
+
+impl AssistantReply {
+    /// Why the reply ended: what the server said when that was a cut or a
+    /// refusal or a stop sequence, else tool calls when the reply has some,
+    /// else a plain stop.
+    pub fn finish_reason(&self) -> FinishReason {
+        match self.finish {
+            Some(reason @ (FinishReason::Length | FinishReason::Refusal | FinishReason::StopSequence)) => reason,
+            _ if !self.tool_calls.is_empty() => FinishReason::ToolCalls,
+            _ => FinishReason::Stop,
+        }
+    }
 }
 
 /// The key of an assistant message that carries its reply's
@@ -556,6 +596,9 @@ pub struct LlmClient {
     ask: ThinkingAsk,
     /// The depth the user chose; used only when the row offers it.
     level: Option<ThinkingLevel>,
+    /// What the caller asks of each chat call besides its messages
+    /// ([`with_options`](Self::with_options)); none for the chat's own loop.
+    options: CallOptions,
 }
 
 /// One chat call as it is sent (twice when the thinking field is refused).
@@ -570,7 +613,22 @@ struct ChatCall<'a> {
 
 impl LlmClient {
     pub fn new(row: &LlmModel, http: &LlmHttp) -> Self {
-        Self { server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http), row: row.clone(), ask: ThinkingAsk::default(), level: None }
+        Self {
+            server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http),
+            row: row.clone(),
+            ask: ThinkingAsk::default(),
+            level: None,
+            options: CallOptions::default(),
+        }
+    }
+
+    /// The same row, with `options` on every [`chat`](Self::chat) call
+    /// (llm-call-options-2026-11-01.md). The image description, the benchmark
+    /// and the probes do not read them. The fields the family cannot take
+    /// (`LlmProvider::check_call`) fail the call; the caller asks first.
+    pub fn with_options(mut self, options: CallOptions) -> Self {
+        self.options = options;
+        self
     }
 
     /// The same row, asking `ask` of the model's thinking: the user's switch
@@ -779,6 +837,9 @@ impl LlmClient {
         stop: impl Future<Output = ()>,
     ) -> Result<AssistantReply, String> {
         tokio::pin!(stop);
+        if let Some(field) = self.row.provider.check_call(&self.options).unsupported.first() {
+            return Err(format!("the {} row cannot take {}", self.row.provider.as_str(), field.as_str()));
+        }
         // The server's facts, and the pull of a model it lacks, are under the
         // turn's stop as the reply is: a stopped turn does not wait out a
         // download (open-research-priority-fixes-2026-10-26.md).
@@ -847,6 +908,7 @@ impl LlmClient {
                 if let Some(tools) = tools {
                     body["tools"] = Value::Array(tools.to_vec());
                 }
+                llm_call::apply_ollama(&self.options, &mut body);
                 crate::ollama::apply_thinking(&mut body, thinking);
                 let mut retried_missing_model = false;
                 let response = loop {
@@ -875,6 +937,7 @@ impl LlmClient {
                     max_tokens: None,
                     stream,
                 });
+                llm_call::apply_openai(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 oai::apply_thinking(&mut body, thinking, wire);
                 let reply = if stream {
                     stream_openai_reply(http, endpoint, model, &body, facts.context_length, sink, &mut stop).await?
@@ -886,6 +949,7 @@ impl LlmClient {
             Wire::Anthropic { http, endpoint } => {
                 let mut body = ant::build_chat_body(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream });
                 ant::apply_thinking(&mut body, thinking, wire);
+                llm_call::apply_anthropic(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 let mut reply = if stream {
                     stream_anthropic_reply(http, endpoint, model, &body, facts.context_length, sink, &mut stop).await?
                 } else {
@@ -1087,6 +1151,12 @@ fn ollama_usage(chunk: &Value, num_ctx: u64) -> Option<ContextUsage> {
     })
 }
 
+/// How an Ollama reply ended: `done_reason` of the whole answer or of the
+/// `done` chunk.
+fn ollama_finish(payload: &Value) -> Option<FinishReason> {
+    payload.get("done_reason").and_then(Value::as_str).and_then(FinishReason::from_wire)
+}
+
 /// A tool call of an Ollama message (arguments as an object, or a string of
 /// one).
 fn ollama_tool_call(value: &Value) -> Option<ToolCall> {
@@ -1136,6 +1206,7 @@ async fn read_ollama_reply(
             thinking: text("thinking"),
             tool_calls: tool_calls_of(message),
             raw_chunk_count: 1,
+            finish: ollama_finish(&payload),
             usage: ollama_usage(&payload, num_ctx),
             wire_blocks: None,
         });
@@ -1174,6 +1245,7 @@ async fn read_ollama_reply(
             reply.tool_calls.extend(tool_calls_of(message));
             if parsed.get("done").and_then(Value::as_bool).unwrap_or(false) {
                 reply.usage = ollama_usage(&parsed, num_ctx);
+                reply.finish = ollama_finish(&parsed);
                 return Ok(reply);
             }
             last_chunk = Some(parsed);
@@ -1313,6 +1385,7 @@ fn assistant_reply_from(reply: oai::ChatReply, context_length: Option<u64>) -> A
         thinking: reply.reasoning,
         tool_calls: reply.tool_calls,
         raw_chunk_count: reply.raw_chunk_count,
+        finish: reply.finish_reason.as_deref().and_then(FinishReason::from_wire),
         usage,
         wire_blocks: reply.wire_blocks,
     }
@@ -2132,6 +2205,182 @@ mod tests {
         ollama.chat(&catalog, messages, None, false, &mut (), std::future::pending()).await.unwrap();
         let body = bodies.lock().unwrap().pop().unwrap();
         assert!(body["messages"][0].get(WIRE_BLOCKS).is_none(), "{body}");
+    }
+
+    fn sample_options() -> CallOptions {
+        CallOptions {
+            max_tokens: Some(48),
+            temperature: Some(0.3),
+            top_p: Some(0.8),
+            stop: vec!["END".to_string()],
+            response_format: Some(llm_call::ResponseFormat::JsonSchema { name: None, schema: json!({"type": "object"}), strict: None }),
+            tool_choice: llm_call::ToolChoice::Required,
+        }
+    }
+
+    fn look_tool() -> Value {
+        json!({"type": "function", "function": {"name": "look", "parameters": {"type": "object"}}})
+    }
+
+    /// The chat's own call carries none of the call options: each family's
+    /// body is what a row's settings alone make, and an Anthropic body keeps
+    /// its default `max_tokens` (llm-call-options-2026-11-01.md).
+    #[tokio::test]
+    async fn a_call_without_options_sends_none_of_them() {
+        let catalog = ModelCatalog::new(NoPull);
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        let tools = Some(vec![look_tool()]);
+
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "tools"]}), json!({"message": {"content": "ok"}, "done": true})).await;
+        let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "temperature": "0.7", "context_length": 9000})), &http());
+        client.chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!(body["options"], json!({"num_ctx": 9000, "temperature": 0.7}));
+        assert!(body.get("format").is_none(), "{body}");
+
+        let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
+        let client = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "temperature": "0.7"})), &http());
+        client.chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        for key in ["max_tokens", "top_p", "stop", "response_format", "tool_choice"] {
+            assert!(body.get(key).is_none(), "{key} in {body}");
+        }
+        assert_eq!(body["temperature"], json!(0.7));
+
+        let message = json!({"type": "message", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let client = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c"})), &http());
+        client.chat(&catalog, messages, tools, false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!(body["max_tokens"], json!(ant::DEFAULT_MAX_TOKENS));
+        for key in ["stop_sequences", "tool_choice", "temperature", "top_p"] {
+            assert!(body.get(key).is_none(), "{key} in {body}");
+        }
+        assert!(body.get("output_config").is_none_or(|config| config.get("format").is_none()), "{body}");
+    }
+
+    /// Each family is sent the options in its own fields (the table in
+    /// `llm_call.rs`), over the row's own temperature; a family that refuses
+    /// a field its models do not take is not sent it.
+    #[tokio::test]
+    async fn the_call_options_reach_each_family_in_its_own_fields() {
+        let catalog = ModelCatalog::new(NoPull);
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        let tools = Some(vec![look_tool()]);
+
+        // Ollama has no forced tool: the call is refused, not answered differently.
+        let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "tools"]}), json!({"message": {"content": "{}"}, "done": true})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "temperature": "0.7", "context_length": 9000})), &http());
+        let refused = ollama.clone().with_options(sample_options()).chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await;
+        assert!(refused.unwrap_err().contains("tool_choice"));
+        assert!(bodies.lock().unwrap().is_empty(), "nothing was sent");
+        let without_forcing = CallOptions { tool_choice: llm_call::ToolChoice::Auto, ..sample_options() };
+        ollama.with_options(without_forcing).chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!(body["options"], json!({"num_ctx": 9000, "temperature": 0.3, "num_predict": 48, "top_p": 0.8, "stop": ["END"]}));
+        assert_eq!(body["format"], json!({"type": "object"}));
+
+        let completion = json!({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]});
+        let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
+        let openai = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "temperature": "0.7"})), &http());
+        openai.with_options(sample_options()).chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!((body["max_tokens"].clone(), body["temperature"].clone(), body["top_p"].clone(), body["stop"].clone()), (json!(48), json!(0.3), json!(0.8), json!(["END"])));
+        assert_eq!(body["response_format"], json!({"type": "json_schema", "json_schema": {"name": "response", "schema": {"type": "object"}}}));
+        assert_eq!(body["tool_choice"], json!("required"));
+
+        let message = json!({"type": "message", "content": [{"type": "text", "text": "{}"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
+        let anthropic = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking_level": "high"})), &http());
+        anthropic.clone().with_options(sample_options()).chat(&catalog, messages.clone(), tools.clone(), false, &mut (), std::future::pending()).await.unwrap();
+        let body = bodies.lock().unwrap().pop().unwrap();
+        assert_eq!((body["max_tokens"].clone(), body["stop_sequences"].clone()), (json!(48), json!(["END"])));
+        assert_eq!(body["tool_choice"], json!({"type": "any"}));
+        assert_eq!(body["output_config"]["format"], json!({"type": "json_schema", "schema": {"type": "object"}}));
+        assert_eq!(body["output_config"]["effort"], json!("high"), "the format joins the effort");
+        assert!(body.get("temperature").is_none() && body.get("top_p").is_none(), "{body}");
+        // "any JSON object" has no form in the Messages API.
+        let object = CallOptions { response_format: Some(llm_call::ResponseFormat::JsonObject), ..Default::default() };
+        let refused = anthropic.with_options(object).chat(&catalog, messages, tools, false, &mut (), std::future::pending()).await;
+        assert!(refused.unwrap_err().contains("response_format"));
+
+        assert_eq!(LlmProvider::Anthropic.check_call(&sample_options()), CallCheck { unsupported: vec![], ignored: vec![CallField::Temperature, CallField::TopP] });
+        assert_eq!(LlmProvider::Ollama.check_call(&sample_options()).unsupported, vec![CallField::ToolChoice]);
+        assert_eq!(LlmProvider::OpenAi.check_call(&sample_options()), CallCheck::default());
+    }
+
+    /// A reply cut at its length says so, in each family's word, streamed and whole;
+    /// tool calls beat a plain stop but not a cut.
+    #[tokio::test]
+    async fn a_reply_cut_at_its_length_says_so() {
+        use axum::routing::post;
+        let catalog = ModelCatalog::new(NoPull);
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        let streamed = |content_type: &'static str, text: String| ([(axum::http::header::CONTENT_TYPE, content_type)], text);
+
+        let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), json!({"message": {"content": "ab"}, "done": true, "done_reason": "length"})).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        let reply = ollama.chat(&catalog, messages.clone(), None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.finish_reason(), FinishReason::Length);
+
+        let app = axum::Router::new()
+            .route("/api/show", post(|| async { axum::Json(json!({"capabilities": ["completion"]})) }))
+            .route(
+                "/api/chat",
+                post(move || async move {
+                    streamed(
+                        "application/x-ndjson",
+                        format!("{}\n{}\n", json!({"message": {"content": "ab"}, "done": false}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})),
+                    )
+                }),
+            );
+        let url = serve(app).await;
+        let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        let reply = ollama.chat(&catalog, messages.clone(), None, true, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!((reply.content.as_str(), reply.finish_reason()), ("ab", FinishReason::Length));
+
+        let whole = json!({"choices": [{"message": {"content": "ab"}, "finish_reason": "length"}]});
+        let (url, _) = hosted_keeping_bodies("/v1/chat/completions", None, whole).await;
+        let openai = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g"})), &http());
+        let reply = openai.chat(&catalog, messages.clone(), None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.finish_reason(), FinishReason::Length);
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || async move {
+                streamed("text/event-stream", format!("data: {}\n\ndata: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": {"content": "ab"}}]}), json!({"choices": [{"delta": {}, "finish_reason": "length"}]})))
+            }),
+        );
+        let url = serve(app).await;
+        let openai = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g"})), &http());
+        let reply = openai.chat(&catalog, messages.clone(), None, true, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.finish_reason(), FinishReason::Length);
+
+        let whole = json!({"type": "message", "content": [{"type": "text", "text": "ab"}], "stop_reason": "max_tokens", "usage": {"input_tokens": 1, "output_tokens": 2}});
+        let (url, _) = hosted_keeping_bodies("/v1/messages", None, whole).await;
+        let anthropic = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c"})), &http());
+        let reply = anthropic.chat(&catalog, messages.clone(), None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(reply.finish_reason(), FinishReason::Length);
+        let events = [
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 1}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ab"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}, "usage": {"output_tokens": 2}}),
+            json!({"type": "message_stop"}),
+        ];
+        let text: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+        let app = axum::Router::new().route("/v1/messages", post(move || { let text = text.clone(); async move { streamed("text/event-stream", text) } }));
+        let url = serve(app).await;
+        let anthropic = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c"})), &http());
+        let reply = anthropic.chat(&catalog, messages, None, true, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!((reply.content.as_str(), reply.finish_reason()), ("ab", FinishReason::Length));
+
+        let call = ToolCall { id: "c".into(), name: "look".into(), arguments: json!({}) };
+        let with_call = AssistantReply { tool_calls: vec![call], ..Default::default() };
+        assert_eq!(with_call.finish_reason(), FinishReason::ToolCalls);
+        assert_eq!(AssistantReply { finish: Some(FinishReason::Length), ..with_call }.finish_reason(), FinishReason::Length);
+        assert_eq!(AssistantReply::default().finish_reason(), FinishReason::Stop);
     }
 
     /// The families are told apart here only: a caller that matches on one

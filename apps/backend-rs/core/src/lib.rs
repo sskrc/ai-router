@@ -29,6 +29,7 @@ pub mod inode;
 pub mod keyed_locks;
 pub mod language;
 pub mod llm;
+pub mod llm_call;
 pub mod llm_bundles;
 pub mod llm_slots;
 pub mod logging;

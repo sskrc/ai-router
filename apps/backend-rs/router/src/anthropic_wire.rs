@@ -12,8 +12,12 @@
 //! returns.
 
 use crate::api::ApiError;
-use crate::chat_request::{call_id, image_of_data_url, invalid, level_named, random_hex, usage_of, ChatRequest, StreamWriter};
+use crate::chat_request::{
+    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_max_tokens, read_sampling, read_stop, schema_format, usage_of, ChatRequest,
+    StreamWriter,
+};
 use rag_core::llm::AssistantReply;
+use rag_core::llm_call::ToolChoice;
 use rag_core::thinking::ThinkingAsk;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -108,6 +112,8 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
         }
     }
 
+    read_options(body, &mut request)?;
+
     request.stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     // Anthropic's API thinks only when asked; a row that cannot stop thinking
     // thinks anyway (`ThinkingSupport::Always`).
@@ -116,6 +122,44 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     request.ask = if request.wants_thinking { ThinkingAsk::On } else { ThinkingAsk::Off };
     request.level = body.get("output_config").and_then(|config| config.get("effort")).and_then(Value::as_str).and_then(level_named);
     Ok(request)
+}
+
+/// The fields of the call (llm-call-options-2026-11-01.md). `tool_choice` of
+/// type `none` is not an option: the request then has no tools (above). A
+/// forced tool is named as an OpenAI function, as `tools` was read.
+fn read_options(body: &Value, request: &mut ChatRequest) -> Result<(), ApiError> {
+    if let Some(tokens) = given(body, "max_tokens") {
+        request.options.max_tokens = Some(read_max_tokens(tokens)?);
+    }
+    if let Some(temperature) = given(body, "temperature") {
+        request.options.temperature = Some(read_sampling(temperature, 1.0, "invalid_temperature")?);
+    }
+    if let Some(top_p) = given(body, "top_p") {
+        request.options.top_p = Some(read_sampling(top_p, 1.0, "invalid_top_p")?);
+    }
+    if let Some(stop) = given(body, "stop_sequences") {
+        request.options.stop = read_stop(stop)?;
+    }
+    // `output_format` is the name structured outputs had before `output_config.format`.
+    let format = body.get("output_config").and_then(|config| given(config, "format")).or_else(|| given(body, "output_format"));
+    if let Some(format) = format {
+        request.options.response_format = match format.get("type").and_then(Value::as_str) {
+            Some("json_schema") => Some(schema_format(None, format.get("schema"), None)?),
+            _ => return Err(invalid("unsupported_response_format")),
+        };
+    }
+    if let Some(choice) = given(body, "tool_choice") {
+        match choice.get("type").and_then(Value::as_str) {
+            Some("auto" | "none") => {}
+            Some("any") => request.options.tool_choice = ToolChoice::Required,
+            Some("tool") => {
+                let name = choice.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).ok_or_else(|| invalid("unsupported_tool_choice"))?;
+                request.options.tool_choice = ToolChoice::Tool(name.to_string());
+            }
+            _ => return Err(invalid("unsupported_tool_choice")),
+        }
+    }
+    check_tool_choice(request)
 }
 
 fn read_user(content: &Value, names: &HashMap<String, String>, request: &mut ChatRequest) -> Result<(), ApiError> {
@@ -208,11 +252,7 @@ fn read_assistant(content: &Value, names: &mut HashMap<String, String>, request:
 }
 
 fn stop_reason(reply: &AssistantReply) -> &'static str {
-    if reply.tool_calls.is_empty() {
-        "end_turn"
-    } else {
-        "tool_use"
-    }
+    reply.finish_reason().anthropic_name()
 }
 
 /// The blocks of a reply: an Anthropic row's as they came, else what the model

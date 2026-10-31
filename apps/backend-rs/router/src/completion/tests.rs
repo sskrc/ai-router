@@ -27,11 +27,13 @@ struct Fake {
     signature: Option<&'static str>,
     /// How many requests are being answered at once.
     answering: Arc<std::sync::atomic::AtomicUsize>,
+    /// The upstream cuts its reply at the length it was allowed.
+    cut: bool,
 }
 
 impl Fake {
     fn new() -> Self {
-        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default() }
+        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default(), cut: false }
     }
 
     fn slow(delay_ms: u64) -> Self {
@@ -40,6 +42,10 @@ impl Fake {
 
     fn failing() -> Self {
         Self { fail: true, ..Self::new() }
+    }
+
+    fn cutting() -> Self {
+        Self { cut: true, ..Self::new() }
     }
 
     fn signing(signature: &'static str) -> Self {
@@ -76,6 +82,13 @@ async fn openai_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) 
     if fake.fail {
         return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
     }
+    if fake.cut {
+        return if body["stream"] == true {
+            sse(vec![json!({"choices": [{"delta": {"content": "hel"}}]}), json!({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}})], true)
+        } else {
+            Json(json!({"choices": [{"message": {"role": "assistant", "content": "hel"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}})).into_response()
+        };
+    }
     if body["stream"] == true {
         sse(
             vec![
@@ -106,6 +119,15 @@ async fn ollama_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) 
     if fake.fail {
         return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
     }
+    if fake.cut {
+        let done = json!({"message": {"role": "assistant", "content": ""}, "done": true, "done_reason": "length", "prompt_eval_count": 7, "eval_count": 3});
+        return if body["stream"] == true {
+            let text = format!("{}\n{done}\n", json!({"message": {"role": "assistant", "content": "hel"}, "done": false}));
+            Response::builder().header("content-type", "application/x-ndjson").body(Body::from(text)).unwrap()
+        } else {
+            Json(json!({"message": {"role": "assistant", "content": "hel"}, "done": true, "done_reason": "length", "prompt_eval_count": 7, "eval_count": 3})).into_response()
+        };
+    }
     let call = json!({"function": {"name": "look", "arguments": {"x": 1}}});
     if body["stream"] == true {
         let lines = [
@@ -135,6 +157,23 @@ async fn anthropic_messages(AxumState(fake): AxumState<Fake>, Json(body): Json<V
     fake.answering.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     if fake.fail {
         return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    }
+    if fake.cut {
+        return if body["stream"] == true {
+            sse(
+                vec![
+                    json!({"type": "message_start", "message": {"usage": {"input_tokens": 7}}}),
+                    json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                    json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hel"}}),
+                    json!({"type": "content_block_stop", "index": 0}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}, "usage": {"output_tokens": 3}}),
+                    json!({"type": "message_stop"}),
+                ],
+                false,
+            )
+        } else {
+            Json(json!({"id": "msg_1", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "hel"}], "stop_reason": "max_tokens", "usage": {"input_tokens": 7, "output_tokens": 3}})).into_response()
+        };
     }
     let signature = fake.signature;
     if body["stream"] == true {
@@ -910,4 +949,197 @@ async fn a_token_without_the_llm_service_is_refused_and_a_bad_body_is_named() {
     let body = json_of(core::str::from_utf8(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap());
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!((body["type"].as_str(), body["error"]["type"].as_str(), body["error"]["message"].as_str()), (Some("error"), Some("permission_error"), Some("service_not_allowed")));
+}
+
+// ------------------------------------------------------- the options of a call
+
+/// A request with every option of the call set, in the form `dialect` writes
+/// them; `force_tool` adds the forced tool.
+fn request_with_options(dialect: Dialect, model: &str, stream: bool, force_tool: bool) -> Value {
+    let schema = json!({"type": "object", "properties": {"a": {"type": "string"}}});
+    let mut body = request_in(dialect, model, stream);
+    match dialect {
+        Dialect::OpenAi => {
+            body["max_tokens"] = json!(48);
+            body["temperature"] = json!(0.3);
+            body["top_p"] = json!(0.8);
+            body["stop"] = json!("END");
+            body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "shape", "schema": schema, "strict": true}});
+            if force_tool {
+                body["tool_choice"] = json!({"type": "function", "function": {"name": "look"}});
+            }
+        }
+        Dialect::Anthropic => {
+            body["max_tokens"] = json!(48);
+            body["temperature"] = json!(0.3);
+            body["top_p"] = json!(0.8);
+            body["stop_sequences"] = json!(["END"]);
+            body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}});
+            if force_tool {
+                body["tool_choice"] = json!({"type": "tool", "name": "look"});
+            }
+        }
+    }
+    body
+}
+
+/// Each family a request comes in by, to each family a row speaks: what the
+/// request set of the call reaches the row's server in the row's own fields
+/// (the upstream is asked what it received); what the row's family cannot
+/// take is refused by code, and what its models refuse is named in
+/// `X-AI-Ignored`.
+#[tokio::test]
+async fn the_options_of_a_request_reach_each_row_in_its_own_form() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({"temperature": "0.9"})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({"temperature": "0.9"})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({"thinking": "toggle"})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let schema = json!({"type": "object", "properties": {"a": {"type": "string"}}});
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for stream in [false, true] {
+            let said = |row: &str| format!("{dialect:?} -> {row} stream={stream}");
+
+            let before = openai.requests().len();
+            let (status, headers, body) = call(&env.app, &env.token, path_of(dialect), &[], request_with_options(dialect, "oa", stream, true)).await;
+            assert_eq!(status, StatusCode::OK, "{}: {body}", said("oa"));
+            assert!(headers.get("x-ai-ignored").is_none());
+            let sent = &openai.requests()[before];
+            assert_eq!((sent["max_tokens"].clone(), sent["temperature"].clone(), sent["top_p"].clone(), sent["stop"].clone()), (json!(48), json!(0.3), json!(0.8), json!(["END"])), "{}", said("oa"));
+            // OpenAI's name and `strict` have no place in Anthropic's request.
+            let inner = if dialect == Dialect::OpenAi { json!({"name": "shape", "schema": schema, "strict": true}) } else { json!({"name": "response", "schema": schema}) };
+            assert_eq!(sent["response_format"], json!({"type": "json_schema", "json_schema": inner}), "{}", said("oa"));
+            assert_eq!(sent["tool_choice"], json!({"type": "function", "function": {"name": "look"}}), "{}", said("oa"));
+
+            let before = anthropic.requests().len();
+            let (status, headers, body) = call(&env.app, &env.token, path_of(dialect), &[], request_with_options(dialect, "an", stream, true)).await;
+            assert_eq!(status, StatusCode::OK, "{}: {body}", said("an"));
+            assert_eq!(headers.get("x-ai-ignored").unwrap(), "temperature,top_p", "the row's models refuse the sampling fields");
+            let sent = &anthropic.requests()[before];
+            assert_eq!((sent["max_tokens"].clone(), sent["stop_sequences"].clone()), (json!(48), json!(["END"])), "{}", said("an"));
+            assert!(sent.get("temperature").is_none() && sent.get("top_p").is_none(), "{}", said("an"));
+            assert_eq!(sent["output_config"]["format"], json!({"type": "json_schema", "schema": schema}), "{}", said("an"));
+            assert_eq!(sent["tool_choice"], json!({"type": "tool", "name": "look"}), "{}", said("an"));
+
+            // Ollama cannot force a tool: the request is refused before anything is sent.
+            let before = ollama.requests().len();
+            let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], request_with_options(dialect, "ol", stream, true)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{}", said("ol"));
+            assert_eq!(json_of(&body)["error"]["code"], "tool_choice_not_supported");
+            assert_eq!(ollama.requests().len(), before);
+            let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], request_with_options(dialect, "ol", stream, false)).await;
+            assert_eq!(status, StatusCode::OK, "{}: {body}", said("ol"));
+            let sent = &ollama.requests()[before];
+            assert_eq!(sent["options"]["num_predict"], json!(48), "{}", said("ol"));
+            assert_eq!((sent["options"]["temperature"].clone(), sent["options"]["top_p"].clone(), sent["options"]["stop"].clone()), (json!(0.3), json!(0.8), json!(["END"])), "{}", said("ol"));
+            assert_eq!(sent["format"], schema, "{}", said("ol"));
+        }
+    }
+}
+
+/// A request that sets none of the options sends the rows what it always did.
+#[tokio::test]
+async fn a_request_without_options_sends_none() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for row_id in ["oa", "ol", "an"] {
+            // Anthropic's API requires `max_tokens`, so a request in its form has one.
+            let mut request = request_in(dialect, row_id, false);
+            request.as_object_mut().unwrap().remove("max_tokens");
+            let (status, headers, _) = call(&env.app, &env.token, path_of(dialect), &[], request).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(headers.get("x-ai-ignored").is_none());
+        }
+        let (a, o, c) = (openai.requests().pop().unwrap(), ollama.requests().pop().unwrap(), anthropic.requests().pop().unwrap());
+        for key in ["top_p", "stop", "response_format", "tool_choice", "temperature"] {
+            assert!(a.get(key).is_none(), "{key} in {a}");
+        }
+        assert_eq!(o["options"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["num_ctx"], "{o}");
+        assert!(o.get("format").is_none());
+        // The Anthropic API's own `max_tokens` of the request is not the row's default.
+        assert_eq!(c["max_tokens"], json!(rag_core::anthropic_compat::DEFAULT_MAX_TOKENS));
+        for key in ["stop_sequences", "tool_choice"] {
+            assert!(c.get(key).is_none(), "{key} in {c}");
+        }
+    }
+}
+
+/// A body the router cannot read as options is refused by its code.
+#[tokio::test]
+async fn options_that_cannot_be_taken_are_refused_by_code() {
+    let anthropic = Fake::new();
+    let env = env(json!([row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g1", json!({}))]), json!([]), WIDE);
+    let code = |status_and_body: (StatusCode, HeaderMap, String)| {
+        assert_eq!(status_and_body.0, StatusCode::BAD_REQUEST, "{}", status_and_body.2);
+        json_of(&status_and_body.2)["error"]["code"].as_str().unwrap().to_string()
+    };
+    let by_openai = |extra: Value| {
+        let mut body = json!({"model": "an", "messages": [{"role": "user", "content": "x"}]});
+        body.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap());
+        body
+    };
+    let tool = json!([{"type": "function", "function": {"name": "look", "parameters": tool_schema()}}]);
+    let mut cases = vec![
+        (json!({"max_tokens": 0}), "invalid_max_tokens"),
+        (json!({"max_tokens": "many"}), "invalid_max_tokens"),
+        (json!({"temperature": 9}), "invalid_temperature"),
+        (json!({"top_p": -1}), "invalid_top_p"),
+        (json!({"stop": [""]}), "invalid_stop"),
+        (json!({"response_format": {"type": "xml"}}), "unsupported_response_format"),
+        (json!({"response_format": {"type": "json_schema", "json_schema": {}}}), "unsupported_response_format"),
+        (json!({"tool_choice": "required"}), "tool_choice_needs_tools"),
+        (json!({"tools": tool, "tool_choice": {"type": "function", "function": {"name": "other"}}}), "unknown_tool_choice"),
+        (json!({"tools": tool, "tool_choice": {"type": "allowed_tools"}}), "unsupported_tool_choice"),
+        // "any JSON object" has no form in the Messages API.
+        (json!({"response_format": {"type": "json_object"}}), "response_format_not_supported"),
+    ];
+    for (extra, expected) in cases.drain(..) {
+        assert_eq!(code(call(&env.app, &env.token, "/v1/chat/completions", &[], by_openai(extra.clone())).await), expected, "{extra}");
+    }
+    assert!(anthropic.requests().is_empty(), "nothing reached the row");
+    // `null` fields are the same as none, and `none`/`auto` are not options.
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], by_openai(json!({"temperature": null, "stop": null, "tool_choice": "auto", "max_completion_tokens": 20}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(anthropic.requests()[0]["max_tokens"], json!(20), "max_completion_tokens is max_tokens");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], json!({"model": "an", "max_tokens": 5, "messages": [{"role": "user", "content": "x"}], "tool_choice": {"type": "any"}})).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("tool_choice_needs_tools")));
+}
+
+/// A reply the model cut at its length ends as `length` for OpenAI and
+/// `max_tokens` for Anthropic, from a row of every family, whole and streamed.
+#[tokio::test]
+async fn a_reply_cut_at_its_length_ends_as_length() {
+    let (openai, ollama, anthropic) = (Fake::cutting(), Fake::cutting(), Fake::cutting());
+    let rows = json!([
+        row("openai", &openai_upstream(openai).await, "oa", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama).await, "ol", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic).await, "an", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for row_id in ["oa", "ol", "an"] {
+            for stream in [false, true] {
+                let said = format!("{dialect:?} -> {row_id} stream={stream}");
+                let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, row_id, stream)).await;
+                assert_eq!(status, StatusCode::OK, "{said}: {body}");
+                let (text, calls) = answer_of(dialect, stream, &body);
+                assert_eq!((text.as_str(), calls.is_empty()), ("hel", true), "{said}");
+                let ended = match (dialect, stream) {
+                    (Dialect::OpenAi, false) => json_of(&body)["choices"][0]["finish_reason"].clone(),
+                    (Dialect::OpenAi, true) => sse_events(&body).iter().rev().find_map(|(_, chunk)| chunk["choices"].get(0).map(|choice| choice["finish_reason"].clone()).filter(|reason| !reason.is_null())).unwrap(),
+                    (Dialect::Anthropic, false) => json_of(&body)["stop_reason"].clone(),
+                    (Dialect::Anthropic, true) => sse_events(&body).iter().find(|(name, _)| name == "message_delta").unwrap().1["delta"]["stop_reason"].clone(),
+                };
+                assert_eq!(ended, if dialect == Dialect::OpenAi { "length" } else { "max_tokens" }, "{said}");
+            }
+        }
+    }
 }

@@ -4,14 +4,20 @@
 //!
 //! Tools go through as the caller defined them and a call comes back as the
 //! model made it: the router runs none. What the model's server is given of
-//! the request is what `LlmClient::chat` takes; the sampling fields
-//! (`temperature`, `max_tokens`, `stop` ...), `tool_choice` other than `none`
-//! and `response_format` are read and left out (docs/ai-router.md).
+//! the request is what `LlmClient::chat` takes, and the fields of the call
+//! (`max_tokens`, `temperature`, `top_p`, `stop`, `response_format`,
+//! `tool_choice`) go in `CallOptions`, which the row's family writes in its
+//! own form (docs/ai-router.md). A reply ends with the reason the model gave:
+//! `stop`, `tool_calls` or `length`.
 
 use crate::api::ApiError;
-use crate::chat_request::{call_id, image_of_data_url, invalid, level_named, random_hex, unix_seconds, usage_of, ChatRequest, StreamWriter};
+use crate::chat_request::{
+    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_max_tokens, read_sampling, read_stop, schema_format, unix_seconds, usage_of,
+    ChatRequest, StreamWriter,
+};
 use rag_core::arbiter::gpu::LeaseClass;
 use rag_core::llm::AssistantReply;
+use rag_core::llm_call::{ResponseFormat, ToolChoice};
 use rag_core::openai_compat::arguments_from_str;
 use rag_core::thinking::ThinkingAsk;
 use serde_json::{json, Map, Value};
@@ -117,6 +123,7 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
             request.tools = tools.clone();
         }
     }
+    read_options(body, &mut request)?;
 
     request.stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     request.include_usage = body.get("stream_options").and_then(|options| options.get("include_usage")).and_then(Value::as_bool).unwrap_or(false);
@@ -135,6 +142,50 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     Ok(request)
 }
 
+/// The fields of the call. `tool_choice: "none"` is not an option: the
+/// request then has no tools (above).
+fn read_options(body: &Value, request: &mut ChatRequest) -> Result<(), ApiError> {
+    // `max_completion_tokens` is the newer name of `max_tokens`.
+    if let Some(tokens) = given(body, "max_completion_tokens").or_else(|| given(body, "max_tokens")) {
+        request.options.max_tokens = Some(read_max_tokens(tokens)?);
+    }
+    if let Some(temperature) = given(body, "temperature") {
+        request.options.temperature = Some(read_sampling(temperature, 2.0, "invalid_temperature")?);
+    }
+    if let Some(top_p) = given(body, "top_p") {
+        request.options.top_p = Some(read_sampling(top_p, 1.0, "invalid_top_p")?);
+    }
+    if let Some(stop) = given(body, "stop") {
+        request.options.stop = read_stop(stop)?;
+    }
+    if let Some(format) = given(body, "response_format") {
+        request.options.response_format = match format.get("type").and_then(Value::as_str) {
+            Some("text") => None,
+            Some("json_object") => Some(ResponseFormat::JsonObject),
+            Some("json_schema") => {
+                let inner = format.get("json_schema");
+                let field = |key: &str| inner.and_then(|inner| inner.get(key));
+                Some(schema_format(field("name"), field("schema"), field("strict"))?)
+            }
+            _ => return Err(invalid("unsupported_response_format")),
+        };
+    }
+    match given(body, "tool_choice") {
+        None => {}
+        Some(Value::String(choice)) => match choice.as_str() {
+            "none" | "auto" => {}
+            "required" => request.options.tool_choice = ToolChoice::Required,
+            _ => return Err(invalid("unsupported_tool_choice")),
+        },
+        Some(choice) if choice.get("type").and_then(Value::as_str) == Some("function") => {
+            let name = choice.get("function").and_then(|function| function.get("name")).and_then(Value::as_str).filter(|name| !name.is_empty());
+            request.options.tool_choice = ToolChoice::Tool(name.ok_or_else(|| invalid("unsupported_tool_choice"))?.to_string());
+        }
+        Some(_) => return Err(invalid("unsupported_tool_choice")),
+    }
+    check_tool_choice(request)
+}
+
 fn tool_call_json(call: &rag_core::llm::ToolCall, index: Option<usize>) -> Value {
     let mut out = json!({
         "id": call_id(&call.id, "call"),
@@ -148,11 +199,7 @@ fn tool_call_json(call: &rag_core::llm::ToolCall, index: Option<usize>) -> Value
 }
 
 fn finish_reason(reply: &AssistantReply) -> &'static str {
-    if reply.tool_calls.is_empty() {
-        "stop"
-    } else {
-        "tool_calls"
-    }
+    reply.finish_reason().openai_name()
 }
 
 fn usage_json(reply: &AssistantReply) -> Value {

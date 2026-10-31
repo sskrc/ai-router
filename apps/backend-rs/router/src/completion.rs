@@ -27,6 +27,7 @@ use rag_core::arbiter::gpu::LeaseClass;
 use rag_core::config::{LlmModel, LlmProvider};
 use rag_core::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, ModelCatalog, ReplySink, WIRE_BLOCKS};
 use rag_core::llm_bundles::choose_member;
+use rag_core::llm_call::CallField;
 use rag_core::llm_slots::LlmSlots;
 use rag_core::ollama::{Ollama, PullModel};
 use rag_core::row_choice::{RowChoice, RowUse};
@@ -128,8 +129,17 @@ fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>, ApiError> 
 /// What the router tells of how it served a request, in headers: the row that
 /// answered (the admin's own id for it) and the class it was served in (a
 /// token's request for a more urgent one is lowered).
-fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass) -> Response {
+///
+/// `X-AI-Ignored` names the fields of the request that the row's family leaves
+/// out because its models refuse them (`LlmProvider::check_call`).
+fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass, ignored: &[CallField]) -> Response {
     let headers = response.headers_mut();
+    if !ignored.is_empty() {
+        let names: Vec<&str> = ignored.iter().map(|field| field.as_str()).collect();
+        if let Ok(value) = HeaderValue::from_str(&names.join(",")) {
+            headers.insert("x-ai-ignored", value);
+        }
+    }
     if let Ok(value) = HeaderValue::from_str(&row.id) {
         headers.insert("x-ai-row", value);
     }
@@ -232,6 +242,12 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if request.has_images && row.images == Some(false) {
         return Err(invalid("images_not_supported"));
     }
+    // A field the row's family cannot take as asked is refused by code; one its
+    // models refuse is left out and named in `X-AI-Ignored`.
+    let check = row.provider.check_call(&request.options);
+    if let Some(field) = check.unsupported.first() {
+        return Err(invalid(field.unsupported_code()));
+    }
     if serving.slots.waiting(&row) >= MAX_WAITING_PER_ROW {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "queue_full").retry_after(5));
     }
@@ -244,7 +260,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))?;
 
     attach_thinking(&mut request, &row, picked.keeps_thinking);
-    let client = LlmClient::new(&row, &serving.http).with_thinking(request.ask).with_thinking_level(request.level);
+    let client = LlmClient::new(&row, &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
     let held = Held { _permit: permit, _slot: slot, _picked: picked };
     let shown_model = target.name().to_string();
@@ -259,7 +275,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             Dialect::OpenAi => openai_wire::render(&shown_model, &reply),
             Dialect::Anthropic => anthropic_wire::render(&shown_model, &reply, request.wants_thinking),
         };
-        return Ok(served_by(Json(value).into_response(), &row, class));
+        return Ok(served_by(Json(value).into_response(), &row, class, &check.ignored));
     }
 
     let writer: Box<dyn StreamWriter> = match dialect {
@@ -333,7 +349,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .header("x-accel-buffering", "no")
         .body(Body::from_stream(events))
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-    Ok(served_by(response, &row, class))
+    Ok(served_by(response, &row, class, &check.ignored))
 }
 
 /// What a request holds while it runs: its place among the token's running
