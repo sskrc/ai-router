@@ -22,7 +22,9 @@
 //!    fits what is left of the budget, and otherwise the idle ones that
 //!    were used longest ago are unloaded until it does.
 //! 5. A resident model (the embedding server) is never unloaded, and never
-//!    counts against rule 4.
+//!    counts against rule 4: its size is kept back from the group's budget,
+//!    and nobody waits for it, because a use of it holds nothing that another
+//!    model needs (rule 3 does not queue it behind a waiting model).
 //!
 //! The table says what is loaded, or what someone holds a use of; the
 //! process that uses a model loads it. Unloading is the owner's: whoever
@@ -205,9 +207,12 @@ impl ModelGroup {
 
     fn step(&mut self, request: &Request<'_>, now: Instant) -> Step {
         let (key, class) = (request.key, request.class);
+        let resident = self.rows.get(key).is_some_and(|row| row.resident);
         // Rule 3: those ahead of this request in the queue (a more urgent
         // class, or the same and earlier) that want another model go first.
-        if self.waiting.iter().any(|other| other.seq != request.seq && other.key != *key && (other.class, other.seq) < (class, request.seq)) {
+        // Not for a resident model (rule 5): it takes nothing the waiter needs,
+        // and a search's embedding would otherwise wait for a model's load.
+        if !resident && self.waiting.iter().any(|other| other.seq != request.seq && other.key != *key && (other.class, other.seq) < (class, request.seq)) {
             return Step::Wait;
         }
         match self.room_for(key) {
@@ -547,6 +552,19 @@ impl ModelTable {
         }
     }
 
+    fn forget_resident(&self, key: &ModelKey) {
+        let forgotten = {
+            let mut groups = self.groups.lock();
+            groups.get_mut(&key.group).is_some_and(|group| {
+                let idle_resident = group.rows.get(key).is_some_and(|row| row.resident && row.uses.is_empty());
+                idle_resident && group.rows.remove(key).is_some()
+            })
+        };
+        if forgotten {
+            self.changed.notify_waiters();
+        }
+    }
+
     /// The size `key` was seen to take. Kept for the model after it is
     /// unloaded, and given to its row while it is loaded.
     fn observe_size(&self, key: &ModelKey, size: u64) {
@@ -679,6 +697,14 @@ impl GpuGroups {
     /// as loaded.
     pub fn declare_model(&self, key: &ModelKey, resident: bool, size: Option<u64>) {
         self.models.declare(key, resident, size);
+    }
+
+    /// Takes back what [`Self::declare_model`] said of `key`: a resident model
+    /// that is out of the table's rows (its row was taken out of the endpoint
+    /// table) is not kept in the budget. A model with a use stays until the
+    /// next call, and one not declared resident is left alone.
+    pub fn forget_resident(&self, key: &ModelKey) {
+        self.models.forget_resident(key);
     }
 
     /// States what the models of `group` may take: the device's memory and
@@ -929,6 +955,53 @@ mod tests {
         let used = gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
         assert!(gpu.use_model(&embedding, LeaseClass::Interactive, Duration::ZERO).await.is_some());
         drop(used);
+    }
+
+    /// Rule 5, the queue: a use of a resident model does not wait behind a
+    /// model that waits for the room (a search's embedding does not wait for a
+    /// chat model's load), and does not keep that model out either; a model that
+    /// is not resident still queues behind the waiter.
+    #[tokio::test(start_paused = true)]
+    async fn a_resident_model_does_not_queue_behind_a_waiting_model() {
+        let (gpu, recorder) = table();
+        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
+        gpu.declare_model(&embedding, true, Some(600_000_000));
+        let first = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        let waiter = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|used| used.key().model.clone()) })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiter.is_finished(), "qwen waits for gemma4's use");
+        // The waiter is ahead in the queue and of the same class; the embedding
+        // is granted at once all the same, and a model of the waiter's own kind
+        // would not be.
+        let used = gpu.use_model(&embedding, LeaseClass::Batch, Duration::ZERO).await.expect("a resident model is not queued");
+        assert!(!used.yield_requested(), "nothing is asked of it");
+        assert!(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.is_none(), "a model that is not resident waits behind the waiter");
+        drop(first);
+        assert_eq!(waiter.await.unwrap().as_deref(), Some("qwen"));
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
+        assert_eq!(users(&gpu, "bge-m3"), Some(1), "still used, never unloaded");
+    }
+
+    /// A resident row taken out of the endpoint table leaves the table of
+    /// models (its size is no longer kept back), unless it is being used; a
+    /// model that is not resident is not touched.
+    #[tokio::test(start_paused = true)]
+    async fn a_resident_model_can_be_forgotten_when_it_is_idle() {
+        let (gpu, _recorder) = table();
+        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
+        gpu.declare_model(&embedding, true, Some(600_000_000));
+        let used = gpu.use_model(&embedding, LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        gpu.forget_resident(&embedding);
+        assert!(gpu.is_loaded(&embedding), "in use: kept");
+        drop(used);
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        gpu.forget_resident(&key("gemma4"));
+        assert!(gpu.is_loaded(&key("gemma4")), "not resident: left alone");
+        gpu.forget_resident(&embedding);
+        assert!(!gpu.is_loaded(&embedding));
     }
 
     /// A use of another process lapses without renewals, is kept by them, and

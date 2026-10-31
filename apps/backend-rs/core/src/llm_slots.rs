@@ -18,6 +18,15 @@
 //! the order they came. A user who has four waiting and one who has one take
 //! the next slots in turn: theirs, the other's, theirs, theirs, theirs.
 //!
+//! The class of a call goes before the users' turns: a call of a more urgent
+//! class (`LeaseClass`) is given a slot before any of a less urgent one, and
+//! the turns of the users are taken within a class. The chat's calls are all
+//! `Interactive`, which leaves the order as it was. The AI-Router's embedding
+//! server is kept by the same queue (`acquire_for`, ai-router-2026-11-01.md
+//! section 9): its caller gives the server one batch at a time and takes a
+//! slot for each, so a search's query passes the rest of an index's thousand
+//! texts at the next batch.
+//!
 //! A wait has an end: past it, the call is refused ([`SlotTimeout`]) rather
 //! than held until the connection gives up. A call that has waited a while
 //! can say how many are ahead of it (`acquire_noting`).
@@ -26,6 +35,7 @@
 //! ([`LlmSlots::is_free`], `llm_bundles`); the AI-Router holds the same
 //! slots for its own callers, by token (ai-router-2026-11-01.md section 6).
 
+use crate::arbiter::gpu::LeaseClass;
 use crate::config::LlmModel;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -108,6 +118,7 @@ struct Queue {
 
 struct Waiter {
     ticket: u64,
+    class: LeaseClass,
     user: Arc<str>,
     wake: oneshot::Sender<LlmSlot>,
 }
@@ -123,14 +134,24 @@ impl Queue {
         self.held == 0 && self.waiting.is_empty()
     }
 
-    /// The waiting calls in the order they will be given a slot: the users in
-    /// the order of their last grant (never given one first, those by who
-    /// came first), and each pass takes one call of each user. A user given
-    /// a slot goes to the back of the next pass, so the order of the users
-    /// holds from one pass to the next.
+    /// The waiting calls in the order they will be given a slot: the more
+    /// urgent class first, and within a class the users in the order of their
+    /// last grant (never given one first, those by who came first), and each
+    /// pass takes one call of each user. A user given a slot goes to the back
+    /// of the next pass, so the order of the users holds from one pass to the
+    /// next.
     fn order(&self) -> Vec<u64> {
+        let mut order = Vec::with_capacity(self.waiting.len());
+        for class in [LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch] {
+            order.extend(self.order_in(class));
+        }
+        order
+    }
+
+    fn order_in(&self, class: LeaseClass) -> Vec<u64> {
+        let waiting: Vec<&Waiter> = self.waiting.iter().filter(|waiter| waiter.class == class).collect();
         let mut users: Vec<(u64, u64, &Arc<str>)> = Vec::new();
-        for waiter in &self.waiting {
+        for waiter in &waiting {
             let name: &str = &waiter.user;
             if users.iter().any(|entry| &**entry.2 == name) {
                 continue;
@@ -138,11 +159,11 @@ impl Queue {
             users.push((self.served.get(&waiter.user).copied().unwrap_or(0), waiter.ticket, &waiter.user));
         }
         users.sort_by_key(|(served, first, _)| (*served, *first));
-        let mut order = Vec::with_capacity(self.waiting.len());
+        let mut order = Vec::with_capacity(waiting.len());
         let mut pass = 0;
-        while order.len() < self.waiting.len() {
+        while order.len() < waiting.len() {
             for (_, _, user) in &users {
-                if let Some(waiter) = self.waiting.iter().filter(|waiter| waiter.user == **user).nth(pass) {
+                if let Some(waiter) = waiting.iter().filter(|waiter| waiter.user == **user).nth(pass) {
                     order.push(waiter.ticket);
                 }
             }
@@ -245,26 +266,42 @@ impl LlmSlots {
         row: &LlmModel,
         user: &str,
         patience: Patience,
+        on_wait: impl FnMut(usize),
+    ) -> Result<LlmSlot, SlotTimeout> {
+        self.acquire_for(&row.id, row.max_parallel, user, LeaseClass::Interactive, patience, on_wait).await
+    }
+
+    /// One of the `limit` slots of the server named `key` for `user`, in
+    /// `class`, with the wait and the notice of [`Self::acquire_noting`]. The
+    /// chat's rows are keyed by their ids; the AI-Router keys what it keeps
+    /// to one call at a time by the server's address.
+    pub async fn acquire_for(
+        &self,
+        key: &str,
+        limit: usize,
+        user: &str,
+        class: LeaseClass,
+        patience: Patience,
         mut on_wait: impl FnMut(usize),
     ) -> Result<LlmSlot, SlotTimeout> {
         let (wake, mut slot) = oneshot::channel();
         let ticket = {
             let mut rows = self.rows.lock();
-            let queue = rows.entry(row.id.clone()).or_default();
-            queue.limit = row.max_parallel.max(1);
+            let queue = rows.entry(key.to_string()).or_default();
+            queue.limit = limit.max(1);
             queue.arrivals += 1;
             let ticket = queue.arrivals;
-            queue.waiting.push(Waiter { ticket, user: Arc::from(user), wake });
+            queue.waiting.push(Waiter { ticket, class, user: Arc::from(user), wake });
             ticket
         };
         // Every call goes through the queue, so that the slots are given in
         // one order whether or not there was a free one.
         let granted = {
             let mut rows = self.rows.lock();
-            rows.get_mut(&row.id).map(|queue| queue.grant(&self.rows, &row.id)).unwrap_or_default()
+            rows.get_mut(key).map(|queue| queue.grant(&self.rows, key)).unwrap_or_default()
         };
         hand_over(granted);
-        let place = Place { rows: &self.rows, row: &row.id, ticket };
+        let place = Place { rows: &self.rows, row: key, ticket };
 
         let started = Instant::now();
         let mut said: Option<usize> = None;
@@ -308,7 +345,12 @@ impl LlmSlots {
 
     /// How many calls wait for `row` now.
     pub fn waiting(&self, row: &LlmModel) -> usize {
-        self.rows.lock().get(&row.id).map_or(0, |queue| queue.waiting.len())
+        self.waiting_for(&row.id)
+    }
+
+    /// How many calls wait for the server named `key` now.
+    pub fn waiting_for(&self, key: &str) -> usize {
+        self.rows.lock().get(key).map_or(0, |queue| queue.waiting.len())
     }
 }
 
@@ -415,6 +457,34 @@ mod tests {
         let slots = Arc::new(LlmSlots::default());
         let order = given_in_order(&slots, &row("a", None), "A", &[("A", "a1"), ("B", "b1"), ("A", "a2"), ("C", "c1"), ("B", "b2")]).await;
         assert_eq!(order, ["b1", "c1", "a1", "b2", "a2"]);
+    }
+
+    /// The class goes before the users' turns: an interactive call that comes
+    /// last is given the slot before the batch calls that came first, whoever
+    /// they are, and within a class the users still take turns.
+    #[tokio::test]
+    async fn a_more_urgent_class_goes_first_and_the_users_take_turns_within_it() {
+        let slots = Arc::new(LlmSlots::default());
+        let held = slots.acquire_for("server", 1, "holder", LeaseClass::Batch, Patience::up_to(LONG), |_| {}).await.unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut tasks = Vec::new();
+        let queued = [("A", LeaseClass::Batch, "a-batch-1"), ("A", LeaseClass::Batch, "a-batch-2"), ("B", LeaseClass::Batch, "b-batch"), ("C", LeaseClass::UserJob, "c-job"), ("D", LeaseClass::Interactive, "d-chat")];
+        for (index, (user, class, label)) in queued.into_iter().enumerate() {
+            let (queue, order) = (slots.clone(), order.clone());
+            tasks.push(tokio::spawn(async move {
+                let slot = queue.acquire_for("server", 1, user, class, Patience::up_to(LONG), |_| {}).await.unwrap();
+                order.lock().push(label);
+                drop(slot);
+            }));
+            while slots.waiting_for("server") <= index {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        drop(held);
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(*order.lock(), ["d-chat", "c-job", "a-batch-1", "b-batch", "a-batch-2"]);
     }
 
     /// A call stops waiting at its end, leaves the queue, and the row goes

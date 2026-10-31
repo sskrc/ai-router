@@ -114,6 +114,15 @@ pub struct ServiceTraits {
 }
 
 impl ServiceTraits {
+    /// Whether its group must hold nothing else: a service that cannot let
+    /// its model go keeps the device to itself, since nothing else would ever
+    /// be granted it. The embedding server is the exception: the arbiter
+    /// knows it as resident and takes its size from the group's budget
+    /// (`arbiter::models`, rule 5), so the rest of the group is served.
+    pub fn needs_group_alone(&self) -> bool {
+        !self.can_unload && self.family != Family::Embedding
+    }
+
     pub fn takes(&self, field: RowField) -> bool {
         self.fields.contains(&field)
     }
@@ -149,7 +158,7 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
         // assigned: every row of it is used. The generators are heavy and
         // measured only when the admin says.
         family => {
-            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen | Family::Yue2Turbo);
+            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen | Family::Yue2Turbo | Family::Embedding);
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
@@ -161,12 +170,17 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                     Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
                     Family::Yue2Turbo => vec![RowField::Benchmark, RowField::LicenseNote],
                     Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
+                    // The model it serves, in the admin's words (what a reply says it
+                    // was made by), and how many calls its server takes at once
+                    // (`--parallel`). Not measured by the dashboard.
+                    Family::Embedding => vec![RowField::Model, RowField::MaxParallel],
                     _ => vec![RowField::Benchmark],
                 },
                 can_pull: false,
                 // YuE2-Turbo keeps its weights on the device and has no way
-                // to let them go (yue2-music-backends-2026-10-29.md).
-                can_unload: family != Family::Yue2Turbo,
+                // to let them go (yue2-music-backends-2026-10-29.md); neither
+                // has an embedding server, which stays loaded.
+                can_unload: !matches!(family, Family::Yue2Turbo | Family::Embedding),
                 benchmark_by_default,
                 purposes: Vec::new(),
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
@@ -335,6 +349,37 @@ mod tests {
         assert!(line("kokoro").purposes.is_empty() && line("kokoro").benchmark_by_default, "a service of the protocols is used, not assigned");
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 2);
+    }
+
+    /// An embedding row names its model and the calls its server takes at
+    /// once and nothing else; it is not measured, cannot be unloaded, and
+    /// shares its group with other services (the arbiter holds its size back
+    /// from the group's budget: it is resident), unlike a service that has no
+    /// way to let its model go.
+    #[test]
+    fn an_embedding_row_is_a_resident_one_that_shares_its_group() {
+        let line = traits("embedding").unwrap();
+        assert_eq!(line.family, Family::Embedding);
+        assert_eq!(line.fields, [RowField::Model, RowField::MaxParallel]);
+        assert!(!line.can_unload && !line.needs_group_alone() && !line.benchmark_by_default && line.purposes.is_empty());
+        assert_eq!(line.url_example, "http://127.0.0.1:6900");
+        assert!(traits("yue2-turbo").unwrap().needs_group_alone());
+        let rows = table(serde_json::json!([
+            {"service": "embedding", "url": "http://127.0.0.1:6900/", "group": "gpu1", "model": " bge-m3 ", "max_parallel": 4, "label": "x", "benchmark": true},
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma"},
+        ]));
+        assert_eq!((rows[0].model.as_deref(), rows[0].max_parallel, rows[0].label.as_deref(), rows[0].benchmark), (Some("bge-m3"), Some(4), None, None));
+        assert!(!benchmarks(&rows[0]), "the dashboard does not measure an embedding server");
+        let mut errors = Vec::new();
+        crate::config::check_ai_endpoints(&rows, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut errors = Vec::new();
+        let turbo = table(serde_json::json!([
+            {"service": "yue2-turbo", "url": "http://10.0.0.5:9000", "group": "gpu1"},
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma"},
+        ]));
+        crate::config::check_ai_endpoints(&turbo, &mut errors);
+        assert_eq!(errors.len(), 1, "a service that cannot let go still needs its group alone");
     }
 
     /// The limits of a generator row are the admin's, kept to the protocol's

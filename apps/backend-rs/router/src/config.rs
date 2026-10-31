@@ -13,6 +13,7 @@
 //! min_hold_seconds = 180    # a window is kept this long before another model may displace it
 //! max_hold_seconds = 1200   # ... and at most this long while another model waits
 //! lease_seconds    = 60     # a window not renewed for this long is gone
+//! embedding_mb     = 1024   # what an embedding server takes of its group's memory (0 for one on the CPU)
 //!
 //! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
 //! # group on another machine, or one of several GPUs of this one). Without
@@ -74,6 +75,12 @@ pub struct ArbiterConfig {
     /// How long a window lasts without a renewal.
     #[serde(default = "ArbiterConfig::default_lease")]
     pub lease_seconds: u64,
+    /// What an embedding server takes of its group's memory, in MiB. The server
+    /// says nothing of it, and it is resident (never unloaded), so the arbiter
+    /// keeps this much back from the group's budget (section 3, rule 5). 0 for
+    /// a server that runs on the CPU. Every embedding row is taken to take it.
+    #[serde(default = "ArbiterConfig::default_embedding_mb")]
+    pub embedding_mb: u64,
 }
 
 impl ArbiterConfig {
@@ -89,9 +96,16 @@ impl ArbiterConfig {
     fn default_lease() -> u64 {
         60
     }
+    fn default_embedding_mb() -> u64 {
+        1024
+    }
 
     pub fn margin_bytes(&self) -> u64 {
         self.margin_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn embedding_bytes(&self) -> u64 {
+        self.embedding_mb.saturating_mul(1 << 20)
     }
 
     pub fn min_hold(&self) -> Duration {
@@ -114,6 +128,7 @@ impl Default for ArbiterConfig {
             min_hold_seconds: Self::default_min_hold(),
             max_hold_seconds: Self::default_max_hold(),
             lease_seconds: Self::default_lease(),
+            embedding_mb: Self::default_embedding_mb(),
         }
     }
 }
@@ -187,6 +202,9 @@ mod tests {
         let text = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nmargin_mb = 1024\n[groups.gpu1]\nvram_mb = 12288\n[groups.gpu2]\ngpu_index = 1\n";
         let config = Config::parse(text).unwrap();
         assert_eq!(config.arbiter.margin_bytes(), 1024 << 20);
+        assert_eq!((bare.arbiter.embedding_bytes(), config.arbiter.embedding_bytes()), (1024 << 20, 1024 << 20));
+        let cpu = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nembedding_mb = 0\n").unwrap();
+        assert_eq!(cpu.arbiter.embedding_bytes(), 0, "an embedding server on the CPU takes none of the group's memory");
         assert_eq!(config.groups["gpu1"], GroupConfig { vram_mb: Some(12288), gpu_index: None });
         assert_eq!(config.groups["gpu2"], GroupConfig { vram_mb: None, gpu_index: Some(1) });
     }

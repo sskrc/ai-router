@@ -1,0 +1,253 @@
+//! `POST /v1/embeddings` (OpenAI's embeddings API, ai-router-2026-11-01.md
+//! section 9).
+//!
+//! The embedding server is `llama-server --embedding --parallel 1`: it serves in
+//! the order calls reach it, so a search's one query waited for every text an
+//! index had sent before it. The router puts
+//! the order of its own in front of it:
+//!
+//! - A request of many texts is sent [`BATCH`] at a time, and each batch asks
+//!   for the server's slot again (`LlmSlots::acquire_for`, keyed by the server's
+//!   address). The slot goes to the most urgent class first, and to the tokens in
+//!   turn within a class, so an `interactive` request that comes in the middle of
+//!   a `batch` one of thousands of texts is served at the end of the batch in
+//!   flight, and the rest of the big request goes on after it.
+//! - The model is resident (the arbiter never unloads it, its size is kept out of
+//!   the group's budget), so the use the call takes of it (`use_model`) never
+//!   waits; it is there so the dashboard shows who is using it.
+//! - `batch` work is taken under a window like any other (`X-AI-Window`, section
+//!   4), for the embedding row: a window for it is given at once.
+//!
+//! The answer is OpenAI's: `data[].embedding` as floats or, for the SDKs that
+//! ask for it, base64 of little-endian `f32`s; `model` is the row's model (what
+//! the caller records beside the vectors, to know whether an index it built is
+//! still the one this model answers for), else what the server says, else the
+//! row's id. The vectors are L2-normalised by the server.
+
+use crate::api::{ApiError, AppState, Principal};
+use crate::chat_request::invalid;
+use crate::completion::{class_name, refused, requested_class};
+use crate::liveness::Reach;
+use crate::policy::{Policy, ServiceKind};
+use crate::window_api::{refused as window_refused, window_class};
+use crate::windows::Refusal;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use base64::Engine as _;
+use rag_core::ai_services::{family_of, Family};
+use rag_core::arbiter::gpu::{GpuGroups, LeaseClass};
+use rag_core::arbiter::models::ModelKey;
+use rag_core::config::AiEndpoint;
+use rag_core::embedding_server::{EmbedError, EmbeddingServer, BATCH};
+use rag_core::gpu_group::{endpoint_key, takes_gpu, use_key_in, ModelHeld};
+use rag_core::llm_slots::Patience;
+use serde::Serialize;
+use serde_json::Value;
+use std::time::Duration;
+
+/// How many texts one request may carry (OpenAI's own limit).
+pub const MAX_INPUTS: usize = 2048;
+/// The largest request body: 2,048 passages of some thousand characters.
+pub const MAX_BODY_BYTES: usize = 16 << 20;
+/// How long one batch of a request waits for the server's slot before the
+/// request is refused.
+pub const QUEUE_WAIT: Duration = Duration::from_secs(600);
+
+/// What a request asked.
+#[derive(Debug)]
+struct Asked {
+    /// A row's id, or the model name of a row.
+    model: String,
+    inputs: Vec<String>,
+    base64: bool,
+}
+
+fn parse(value: &Value) -> Result<Asked, ApiError> {
+    let model = value.get("model").and_then(Value::as_str).map(str::trim).filter(|model| !model.is_empty()).ok_or_else(|| invalid("invalid_model"))?;
+    let inputs: Vec<String> = match value.get("input") {
+        Some(Value::String(text)) => vec![text.clone()],
+        Some(Value::Array(items)) if !items.is_empty() => {
+            if items.len() > MAX_INPUTS {
+                return Err(invalid("too_many_inputs"));
+            }
+            items.iter().map(|item| item.as_str().map(str::to_string).ok_or_else(|| invalid("unsupported_input"))).collect::<Result<_, _>>()?
+        }
+        _ => return Err(invalid("invalid_input")),
+    };
+    if inputs.iter().any(|text| text.trim().is_empty()) {
+        return Err(invalid("empty_input"));
+    }
+    let base64 = match value.get("encoding_format").filter(|format| !format.is_null()).map(Value::as_str) {
+        None | Some(Some("float")) => false,
+        Some(Some("base64")) => true,
+        _ => return Err(invalid("unsupported_encoding_format")),
+    };
+    // The model has one size: a shorter vector is not a cut of it.
+    if value.get("dimensions").is_some_and(|dimensions| !dimensions.is_null()) {
+        return Err(invalid("dimensions_not_supported"));
+    }
+    Ok(Asked { model: model.to_string(), inputs, base64 })
+}
+
+/// The row a request names, among the embedding rows the token may use: by the
+/// row's id, else by its model name (the first that is not down).
+fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], liveness: &crate::liveness::Liveness, name: &str) -> Option<&'a AiEndpoint> {
+    let usable: Vec<&AiEndpoint> = rows.iter().filter(|row| family_of(&row.service) == Some(Family::Embedding) && policy.allows_row(row)).collect();
+    if let Some(row) = usable.iter().find(|row| row.id.as_deref() == Some(name)) {
+        return Some(row);
+    }
+    let named: Vec<&&AiEndpoint> = usable.iter().filter(|row| row.model.as_deref() == Some(name)).collect();
+    named.iter().find(|row| liveness.reach_of(&row.service, &row.url) != Reach::Down).or(named.first()).map(|row| **row)
+}
+
+/// The key of the queue of a row's server: rows that name one server share it.
+fn queue_key(row: &AiEndpoint) -> String {
+    format!("{}:{}", row.service, row.url.trim_end_matches('/'))
+}
+
+/// Tell the arbiter the row's model is resident, and what it takes. Said
+/// again at every request (it changes nothing the second time), so a row
+/// imported a moment ago is kept before the round that follows the table has
+/// run. A row on a hosted API takes none of our device.
+pub fn declare_resident(gpu: &GpuGroups, row: &AiEndpoint, bytes: u64) -> Option<ModelKey> {
+    if family_of(&row.service) != Some(Family::Embedding) || !takes_gpu(&row.url) {
+        return None;
+    }
+    let key = endpoint_key(row);
+    gpu.declare_model(&key, true, Some(bytes));
+    Some(key)
+}
+
+/// The answer, written as it is rather than as a `Value`: a `Value` holds a
+/// number as `f64`, which writes an `f32` with the digits it does not have.
+#[derive(Serialize)]
+struct Answer<'a> {
+    object: &'static str,
+    data: Vec<Item<'a>>,
+    model: String,
+    usage: Usage,
+}
+
+#[derive(Serialize)]
+struct Usage {
+    prompt_tokens: u64,
+    total_tokens: u64,
+}
+
+#[derive(Serialize)]
+struct Item<'a> {
+    object: &'static str,
+    index: usize,
+    embedding: Vector<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Vector<'a> {
+    Floats(&'a [f32]),
+    Base64(String),
+}
+
+/// The little-endian bytes of the numbers, in base64: what OpenAI's SDKs ask
+/// for by default and decode.
+fn base64_of(vector: &[f32]) -> String {
+    let mut bytes = Vec::with_capacity(vector.len() * 4);
+    for number in vector {
+        bytes.extend_from_slice(&number.to_le_bytes());
+    }
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn failed(row: &AiEndpoint, error: &EmbedError) -> ApiError {
+    let said: String = error.to_string().chars().take(200).collect();
+    tracing::warn!(row = row.id.as_deref().unwrap_or_default(), error = %said, "an embedding row failed a request");
+    match error {
+        EmbedError::Rejected(_) => invalid("input_rejected"),
+        EmbedError::Failed(_) => ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"),
+    }
+}
+
+pub async fn embeddings(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: axum::http::HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let token = principal.0;
+    let policy = &token.policy;
+    let value: Value = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
+    let asked = parse(&value)?;
+    drop(value);
+    if !policy.allows_service(ServiceKind::Embedding) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+    }
+    let requested = requested_class(&headers)?;
+    let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    // Background work (`batch`) is taken under a window only (section 4).
+    let class = match &window {
+        Some(_) => window_class(requested)?,
+        None => policy.class_for(requested),
+    };
+    if class == LeaseClass::Batch && window.is_none() {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "window_required").retry_after(5));
+    }
+    let serving = state.serving.clone();
+    let _permit = serving.limits.admit(&token.id, policy, class).map_err(refused)?;
+
+    let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
+        tracing::error!(%error, "the endpoint table could not be read");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    })?;
+    let row = pick(policy, &rows, &state.liveness, &asked.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.clone();
+    let row_id = row.id.clone().unwrap_or_default();
+    let _window = match &window {
+        Some(id) => {
+            serving.windows.row_of(&token.id, id).ok_or_else(|| window_refused(Refusal::Unknown))?;
+            Some(serving.windows.enter(&token.id, id, &[&row_id]).map_err(window_refused)?)
+        }
+        None => None,
+    };
+    if state.liveness.reach_of(&row.service, &row.url) == Reach::Down {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
+    }
+    let server = EmbeddingServer::for_endpoint(&row, &serving.http).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    let resident = declare_resident(serving.gpu, &row, serving.embedding_bytes);
+    let engine = queue_key(&row);
+    let slots = row.max_parallel.unwrap_or(1) as usize;
+
+    let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(asked.inputs.len());
+    let (mut tokens, mut said_model) = (0u64, None);
+    for batch in asked.inputs.chunks(BATCH) {
+        // The server's slot for this batch, in the order of the class and the
+        // tokens' turns; a model use beside it, for the dashboard, unless the
+        // window holds it.
+        let _slot = serving
+            .engines
+            .acquire_for(&engine, slots, &token.id, class, Patience::up_to(QUEUE_WAIT), |_| {})
+            .await
+            .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?;
+        let _use: Option<ModelHeld> = match (&_window, &resident) {
+            (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
+            _ => None,
+        };
+        let embedded = server.embed(batch).await.map_err(|error| failed(&row, &error))?;
+        tokens += embedded.prompt_tokens;
+        said_model = said_model.or(embedded.model);
+        vectors.extend(embedded.vectors);
+    }
+
+    let shown_model = row.model.clone().or(said_model).unwrap_or_else(|| row_id.clone());
+    let data: Vec<Item<'_>> = vectors
+        .iter()
+        .enumerate()
+        .map(|(index, vector)| Item { object: "embedding", index, embedding: if asked.base64 { Vector::Base64(base64_of(vector)) } else { Vector::Floats(vector) } })
+        .collect();
+    let mut response = Json(Answer { object: "list", data, model: shown_model, usage: Usage { prompt_tokens: tokens, total_tokens: tokens } }).into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&row_id) {
+        headers.insert("x-ai-row", value);
+    }
+    headers.insert("x-ai-class", HeaderValue::from_static(class_name(class)));
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests;

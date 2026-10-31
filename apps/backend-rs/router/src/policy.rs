@@ -50,11 +50,11 @@ impl ServiceKind {
     /// The kind of work an endpoint table's service does. `None` for a name
     /// this build does not know (`rag_core::ai_services`).
     ///
-    /// There is no row for `Embedding` and `Upscale` yet: the embedding server
-    /// becomes a row in step R4, the upscaler in R5.
+    /// There is no row for `Upscale` yet: the upscaler becomes one in step R5.
     pub fn of_service(service: &str) -> Option<Self> {
         Some(match service {
             "ollama" | "openai" | "anthropic" => ServiceKind::Llm,
+            "embedding" => ServiceKind::Embedding,
             "whisper" => ServiceKind::Whisper,
             "yomitoku" => ServiceKind::Ocr,
             "face" => ServiceKind::Faces,

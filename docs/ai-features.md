@@ -13,7 +13,7 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 キューはタスクの種類ごとに 1 つで、名前は種類から決まります (`workers/task_kind.rs`)。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (常駐 Web API サービス) で動きます。
 
-AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper) はこのリポジトリがそのサービスを動かす方法です。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
+AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper・llama-server) はこのリポジトリがそのサービスを動かす方法です。埋め込みサーバー (`embedding`、系統も `embedding`、runtime は llama-server) は OpenAI の `POST /v1/embeddings` で話し、ユニット `rag-llama-embedding` はバックエンドと一緒に入る (入れる設定は無く、既定の表にも載らない) ので、一覧にはユニットとポートだけがあります。AI-Router はこれを表の行として出します ([ai-router.md](ai-router.md))。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
 
 | キュー | サービス | 内容 |
 | --- | --- | --- |

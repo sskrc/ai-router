@@ -24,7 +24,9 @@ pub async fn serve(config: Config) -> Result<()> {
     let gpu: &'static rag_core::arbiter::gpu::GpuGroups = &rag_core::arbiter::arbiter().gpu;
     let evictor_rows = db.clone();
     rag_core::arbiter::arbiter().set_evictor(rag_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
-    let serving = Arc::new(Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter)));
+    let mut serving = Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter));
+    serving.embedding_bytes = config.arbiter.embedding_bytes();
+    let serving = Arc::new(serving);
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
     let sizes = tokio::spawn(vram::run(gpu, db.clone(), LlmHttp::of(&clients), config.clone()));
 

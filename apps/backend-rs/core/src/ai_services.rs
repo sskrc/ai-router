@@ -46,6 +46,10 @@ pub enum Family {
     /// yue2-music-backends-2026-10-29.md): another protocol, so another
     /// family, beside `MusicGen` rather than in it.
     Yue2Turbo,
+    /// Text embeddings: an OpenAI-compatible `POST /v1/embeddings`
+    /// (`embedding_server`, ai-router-2026-11-01.md section 9). One model,
+    /// resident: the arbiter never unloads it.
+    Embedding,
 }
 
 /// The program this repository runs a service with. A service without one
@@ -60,6 +64,9 @@ pub enum Runtime {
     AiWorker,
     /// The Rust Whisper service (`whisper_service`).
     Whisper,
+    /// llama.cpp's `llama-server`, started by `llama-native-launcher`: the
+    /// embedding server. It comes with the backend (no switch of its own).
+    LlamaServer,
 }
 
 /// One service of the list.
@@ -74,7 +81,8 @@ pub struct AiServiceSpec {
     /// Its systemd unit, when the setup installs one.
     #[serde(default)]
     pub unit: Option<String>,
-    /// The setting that installs it.
+    /// The setting that installs it; none for a service that comes with the
+    /// backend (the embedding server).
     #[serde(default)]
     pub install: Option<String>,
     /// Where it listens on its host.
@@ -126,10 +134,11 @@ pub fn family_of(name: &str) -> Option<Family> {
 mod tests {
     use super::*;
 
-    /// A service this repository runs has a unit, a setting and a port; an
-    /// engine hosted elsewhere has none of them (the setup makes no unit,
-    /// route or default row for it). The names are unique: the setup makes
-    /// its units, routes and default table from these.
+    /// A service this repository runs has a unit and a port, and a setting
+    /// that installs it unless it comes with the backend (the embedding
+    /// server); an engine hosted elsewhere has none of them (the setup makes
+    /// no unit, route or default row for it). The names are unique: the
+    /// setup makes its units, routes and default table from these.
     #[test]
     fn the_list_says_what_the_setup_needs() {
         let mut seen = std::collections::HashSet::new();
@@ -137,11 +146,13 @@ mod tests {
             assert!(seen.insert(service.name.as_str()), "{} twice", service.name);
             let installed = [service.unit.is_some(), service.install.is_some(), service.port.is_some()];
             match service.runtime {
+                Some(Runtime::LlamaServer) => assert_eq!(installed, [true, false, true], "{} comes with the backend: a unit and a port, no switch", service.name),
                 Some(_) => assert_eq!(installed, [true; 3], "{} runs here without a unit, a setting or a port", service.name),
                 None => assert_eq!(installed, [false; 3], "{} is hosted elsewhere and has a unit, a setting or a port", service.name),
             }
         }
         assert_eq!(port("whisper"), Some(8604));
+        assert_eq!(family_of("embedding"), Some(Family::Embedding));
         assert_eq!(family_of("openai"), Some(Family::Llm));
         // The generators are engines someone else hosts (chat-features-2026-10-22.md S).
         for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo] {

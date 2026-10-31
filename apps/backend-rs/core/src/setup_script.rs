@@ -1165,8 +1165,10 @@ log() {{ :; }}"#
         assert_eq!(run("", "ai_service_units").lines().collect::<Vec<_>>(), units);
         let routes = run("", "ai_gateway_services");
         for service in services() {
-            let Some(runtime) = service.runtime else {
-                // An engine hosted elsewhere: nothing here to route to.
+            let Some(runtime) = service.runtime.filter(|runtime| *runtime != Runtime::LlamaServer) else {
+                // An engine hosted elsewhere has nothing here to route to, and
+                // the embedding server is not passed through the gateway: it
+                // is served by AI-Router (ai-router-2026-11-01.md section 9).
                 assert!(!routes.lines().any(|line| line.starts_with(&format!("{} ", service.name))), "{} in {routes}", service.name);
                 continue;
             };
@@ -1179,6 +1181,15 @@ log() {{ :; }}"#
             assert!(routes.lines().any(|line| line == format!("{} {host}", service.name)), "{} in {routes}", service.name);
         }
         assert_eq!(run("", "ai_service_port whisper"), crate::ai_services::port("whisper").unwrap().to_string());
+        // The embedding server's port is the list's too: the setting's default
+        // is read from it, and the setup writes no copy.
+        assert_eq!(run("", "ai_service_port embedding"), crate::ai_services::port("embedding").unwrap().to_string());
+        assert!(!run("", "ai_service_units").lines().any(|unit| unit == "rag-llama-embedding"), "the embedding unit is the backend's (app_units), not an AI service's");
+        let port = crate::ai_services::port("embedding").unwrap();
+        let backend_env = rendered_file("", "/etc/rag-system/backend.env");
+        assert!(backend_env.lines().any(|line| line.contains("LLAMA_CPP_EMBEDDING_SERVER_URL") && line.contains(&format!(":{port}"))), "the setting's default port is the list's:\n{backend_env}");
+        let guard = rendered_file("", "/etc/rag-system/loopback-guard/owner-embedding.nft");
+        assert!(guard.contains(&format!("tcp dport {port} ")), "the owner guard names the list's port:\n{guard}");
 
         let script = super::setup_sources();
         assert_eq!(script.matches("\nai_gateway_services() {\n").count(), 1, "one definition, written into the container's script");

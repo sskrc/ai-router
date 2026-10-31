@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R3) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R4) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -16,6 +16,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
+- 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 
 ## 組む・動かす
 
@@ -44,6 +45,7 @@ margin_mb        = 512    # どのグループの VRAM からも引く余白 (�
 min_hold_seconds = 180    # 載せた窓は、この間はほかのモデルに替えられない
 max_hold_seconds = 1200   # ほかのモデルが待っているとき、窓はこの時間で終わる
 lease_seconds    = 60     # 更新が無いまま、窓がこの時間たつと消える (5〜3600)
+embedding_mb     = 1024   # 埋め込みサーバーが、そのグループの VRAM から取る量 (CPU で動かすなら 0)
 
 # グループの VRAM の量。nvidia-smi で分からないとき (別の機械のグループ、GPU が複数ある機械) に書く。
 # どちらも無いグループは、モデルを 1 つずつ載せる。
@@ -118,6 +120,11 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 - RAG-System は、読めない行を黙って落としますが、取り込みは厳密です。形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
 - id の無い行には、RAG-System と同じ規則で id を付けます。
+- 埋め込みサーバーの行は、サービス `embedding` です。URL はサーバーの根 (`http://127.0.0.1:6900`。呼び出しは `/v1/embeddings`)、持てる欄は `model` (応答に出すモデルの名前)・`max_parallel`・鍵 (サーバーを `--api-key` で動かすなら) です。
+  ```json
+  {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3", "api_key": "…"}
+  ```
+  既定のポート 6900 は、`deploy/ai-services.json` の `embedding` の行 (セットアップの `LLAMA_CPP_EMBEDDING_SERVER_PORT` の既定もここから) です。RAG-System の既定の表には載せません (RAG-System が AI-Router 経由で埋め込むのは段 C2)。
 - 行の API キーは `router.db` に平文で入ります (AI-Router が行を呼ぶときに使う)。`capabilities` を含めて、API の答えには出しません。
 
 ### bundles set
@@ -134,7 +141,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 ## 死活
 
-表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です (RAG-System の `services::liveness` と同じ)。
+表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です (RAG-System の `services::liveness` と同じ)。
 
 ## API
 
@@ -147,6 +154,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `GET /v1/models`・`GET /v1/models/{id}` | 必要 | トークンが使える束と行 |
 | `POST /v1/chat/completions` | 必要 | OpenAI 互換のチャット (ストリームあり・なし) |
 | `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし) |
+| `POST /v1/embeddings` | 必要 | OpenAI 互換の埋め込み ([埋め込み](#post-v1embeddings)) |
 | `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
 | `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
 
@@ -172,14 +180,15 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `unsupported_response_format`・`unsupported_tool_choice` | 読めない `response_format` (`text`・`json_object`・`json_schema` のほか。Anthropic の形は `json_schema` だけ)・`tool_choice` (`none`・`auto`・`required`・名指しのほか) |
 | 400 | `tool_choice_needs_tools`・`unknown_tool_choice` | 道具を強いる `tool_choice` に道具が無い・名指した道具が `tools` に無い |
 | 400 | `max_tokens_not_supported`・`temperature_not_supported`・`top_p_not_supported`・`stop_not_supported`・`response_format_not_supported`・`tool_choice_not_supported` | 選んだ行の系統が、その形の欄を持たない (下の表) |
-| 403 | `service_not_allowed` | トークンの方針に `llm` がない |
+| 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
+| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`) がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
 | 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
 | 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった |
-| 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった |
+| 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった。埋め込みでは、サーバーの枠を 1 バッチ分、待つ上限 (600 秒) まで待っても取れなかった |
 | 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
 
 ### GET /v1/models
@@ -236,6 +245,34 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 - 数はプロセスの中にあり、再起動で 0 に戻ります。
 - `batch` の要求は、窓の外では受けません (`429 window_required`、`Retry-After: 5`)。窓の下では、同時実行の数の上限と、窓の同時件数の両方に収まる分だけ受けます。
 
+### POST /v1/embeddings
+
+OpenAI の埋め込み API です。系統 `embedding` の行 (`llama-server --embedding` の `rag-llama-embedding`、BGE-M3) を呼びます。方針の `services` に `embedding` が要ります。
+
+```json
+POST /v1/embeddings
+{"model": "bge", "input": ["文 1", "文 2"], "encoding_format": "float"}
+→ {"object": "list", "model": "bge-m3", "usage": {"prompt_tokens": 920, "total_tokens": 920},
+   "data": [{"object": "embedding", "index": 0, "embedding": [0.01, …]}, …]}
+```
+
+- **`model`** (必須): 行の id。行の id でなければ、行の `model` の名前 (`bge-m3`) で探し、落ちていない行を先にします。方針の `models` が挙げ、系統が `embedding` の行だけが対象です。無い・許されていないときは、どちらも `404 model_not_found`。
+- **`input`**: 文字列か、文字列の配列 (2048 件まで、本文は 16 MiB まで)。空の文字列・トークンの配列 (`[[1, 2]]`) は断ります。
+- **`encoding_format`**: `float` (既定) か `base64` (リトルエンディアンの `f32` を base64 にしたもの。OpenAI の SDK は既定でこれを頼んで自分で戻す)。
+- **`dimensions`** は断ります (`dimensions_not_supported`)。モデルの次元は 1 つで、短くした写しは別のモデルのベクトルとして扱えないためです。
+- **応答の `model`** は、行の `model`。行に無ければ、サーバーが言ったモデル、それも無ければ行の id です。呼び手 (RAG-System) はこれをベクトルと一緒に記録し、AI-Router が答えるモデルが記録と違ったら、検索の密ベクトルを止めて再インデックスを求めます。**行には `model` を書いてください** (サーバーが言う名前は、読み込んだファイルの名前になることがある)。
+- ベクトルは、サーバーに L2 正規化 (`embd_normalize: 2`) を頼みます。RAG-System の検索のしきい値 (`embedding_profile`) はこれを前提にしています。公開 API の行 (OpenAI の本物) には、その欄を含まない素の呼び出しをします。
+- 応答のヘッダ `X-AI-Row`・`X-AI-Class` は、チャットと同じです。
+
+**順番**: llama-server は `--parallel 1` で、届いた順にしか処理しません。1 回に何千件も送ると、検索の 1 件の問い合わせが全部の後ろに並びます。AI-Router は手前に、サーバーごとの待ち列を置きます (行の URL ごと。同じサーバーを指す行は 1 つの列を分けます)。
+
+- 件数の多い要求は、**16 件ずつ**に切ってサーバーへ送り、1 バッチごとに列の枠を取り直します。枠は、急なクラス (`interactive` → `user_job` → `batch`) が先で、同じクラスの中はトークンが順に回ります (`rag_core::llm_slots`、チャットの行の枠と同じ列です)。そのため、`batch` の大きな要求の途中に来た `interactive` の問い合わせは、いま走っているバッチの終わりに走り、大きな要求の残りはその後に続きます。
+- 同時に走る呼び出しの数は、行の `max_parallel` (既定 1。サーバーを `--parallel` で動かすなら、同じ数)。
+- 1 バッチの枠を待つのは最長 600 秒で、過ぎると `503 model_busy`。
+- `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。モデルは常駐なので、窓はすぐ出ます。
+
+**常駐**: 埋め込みのモデルは、順番待ちに常駐として載ります。下ろされず、グループの予算から**引かれます** (方針 §3 の規則 5)。サイズは、サーバーが言わないので、設定の `[arbiter] embedding_mb` (既定 1024) です。このホストで BGE-M3 (Q8_0・`-c 8192 -b 8192 -ub 8192`・全層 GPU) の llama-server が使った量は約 740 MiB でした。CPU で動かすなら 0 にします。同じグループに埋め込みの行は 1 つ (2 つあっても 1 つとして数えます)。行を表から外せば、次の巡回 (10 秒) で順番待ちからも外れます。使用 (呼び出しの間) は、画面 (`/admin/arbiter`) の使っている数に出ますが、常駐のモデルは待たされません。
+
 ### 順番待ち (GPU)
 
 LLM の呼び出しは、行の枠を取ったあと、**その行のモデルの使用**を `rag_core` の順番待ち (`arbiter`) から取り、呼び出しの間だけ持ちます (ストリームが終わるまで)。規則は方針 §3 のとおりです。
@@ -249,6 +286,7 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
   - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
   - 余白 (`margin_mb`、既定 512) は、どのグループの量からも引きます。
   - **予算より大きいモデル**は、締め出さず、1 つずつ載せます。
+  - 埋め込みのモデルは**常駐**で、下ろしません。その大きさ (`embedding_mb`) は予算から引き、ほかのモデルが載るのを待たせません ([埋め込み](#post-v1embeddings))。
 
 ### 窓
 
@@ -300,7 +338,7 @@ DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い |
-| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel` |
+| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel`。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名) |
 | `mcp_servers` | 方針のとおり |
@@ -311,7 +349,6 @@ DELETE /v1/windows/{id}            → 204   (無い窓を返しても 204)
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R4: 埋め込み (`/v1/embeddings`)
 - R5: AI サービスの API と仮置きのファイル
 - R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

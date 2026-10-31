@@ -84,6 +84,13 @@ pub struct Serving {
     pub gpu: &'static GpuGroups,
     /// The windows background callers send under.
     pub windows: Arc<Windows>,
+    /// The order of the calls to each embedding server: one call at a time,
+    /// the class and the tokens' turns deciding whose is next
+    /// (`embeddings`).
+    pub engines: LlmSlots,
+    /// What an embedding server takes of its group's memory
+    /// (`ArbiterConfig::embedding_mb`): resident, so kept out of the budget.
+    pub embedding_bytes: u64,
     /// The row that answered a token's last request to a bundle: the bundle's
     /// next request keeps to it while it is free (a request is the router's
     /// turn; a conversation stays on its row).
@@ -102,6 +109,8 @@ impl Serving {
             model_wait: MODEL_WAIT,
             gpu,
             windows: Windows::new(gpu, windows),
+            engines: LlmSlots::default(),
+            embedding_bytes: crate::config::ArbiterConfig::default().embedding_bytes(),
             previous: Mutex::new(HashMap::new()),
         }
     }
@@ -119,11 +128,11 @@ impl Serving {
     }
 }
 
-fn refused(refused: Refused) -> ApiError {
+pub(crate) fn refused(refused: Refused) -> ApiError {
     ApiError::new(StatusCode::TOO_MANY_REQUESTS, refused.code).retry_after(refused.retry_after_seconds)
 }
 
-fn class_name(class: LeaseClass) -> &'static str {
+pub(crate) fn class_name(class: LeaseClass) -> &'static str {
     match class {
         LeaseClass::Interactive => "interactive",
         LeaseClass::UserJob => "user_job",
@@ -132,7 +141,7 @@ fn class_name(class: LeaseClass) -> &'static str {
 }
 
 /// `X-AI-Priority`: the class a request asks for.
-fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>, ApiError> {
+pub(crate) fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>, ApiError> {
     let Some(value) = headers.get("x-ai-priority") else {
         return Ok(None);
     };

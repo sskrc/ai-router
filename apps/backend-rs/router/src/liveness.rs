@@ -13,6 +13,7 @@ use crate::util::now_ms;
 use parking_lot::RwLock;
 use rag_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome, StatusProbe};
 use rag_core::config::AiEndpoint;
+use rag_core::embedding_server::EmbeddingServer;
 use rag_core::llm::{LlmHttp, LlmServer, ServerState};
 use serde::Serialize;
 use serde_json::Value;
@@ -233,6 +234,10 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
                 Err(error) => (Reach::Down, Some(error)),
             }
         }
+        None if rag_core::ai_services::family_of(&row.service) == Some(rag_core::ai_services::Family::Embedding) => match EmbeddingServer::for_endpoint(row, &probes.llm) {
+            Some(server) => ai_service_state(&mut health, server.probe(PROBE_TIMEOUT).await),
+            None => (Reach::Down, Some("not an embedding row".to_string())),
+        },
         None => ai_service_state(&mut health, AiService::new(probes.ai.clone(), &row.url, row.api_key_to_send().as_deref()).probe(PROBE_TIMEOUT).await),
     };
     health.latency_ms = health.latency_ms.or(Some(started.elapsed().as_millis() as u64));
@@ -261,6 +266,7 @@ fn ai_service_state(health: &mut Health, probe: StatusProbe) -> (Reach, Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
     use rag_core::http::Clients;
 
     fn row(service: &str, url: &str, model: Option<&str>) -> AiEndpoint {
@@ -332,5 +338,37 @@ mod tests {
         assert_eq!(liveness.reach_of("face", "http://127.0.0.1:9"), Reach::Down);
         assert_eq!(liveness.reach_of("ollama", "http://127.0.0.1:9"), Reach::Down);
         assert!(liveness.health_of("face", "http://127.0.0.1:9").unwrap().error.is_some());
+    }
+
+    /// An embedding server is probed at its `/health`, which asks no key: up
+    /// when it answers, down when it is still loading its model (a 503).
+    #[tokio::test]
+    async fn an_embedding_server_is_probed_at_its_health() {
+        let loading = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = loading.clone();
+        let app = axum::Router::new().route(
+            "/health",
+            axum::routing::get(move || {
+                let loading = flag.load(std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    if loading {
+                        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "loading").into_response()
+                    } else {
+                        axum::Json(serde_json::json!({"status": "ok"})).into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let clients = Clients::new(None).unwrap();
+        let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
+        let row = row("embedding", &url, None);
+        let up = probe(&probes, &row).await;
+        assert_eq!((up.state, up.error), (Reach::Up, None));
+        loading.store(true, std::sync::atomic::Ordering::SeqCst);
+        let down = probe(&probes, &row).await;
+        assert_eq!((down.state, down.error.as_deref()), (Reach::Down, Some("HTTP 503 Service Unavailable")));
     }
 }

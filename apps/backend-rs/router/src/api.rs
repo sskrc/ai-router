@@ -1,7 +1,7 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
 //! the token layer: `GET /v1/capabilities`, the compatible API
-//! (`completion`) and the windows (`window_api`). The embeddings, the AI
-//! services and the turns come in the steps after this one
+//! (`completion`), the embeddings (`embeddings`) and the windows
+//! (`window_api`). The AI services and the turns come in the steps after this one
 //! (ai-router-2026-11-01.md section 6).
 
 use crate::completion;
@@ -97,6 +97,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models/:id", get(completion::model))
         .route("/v1/chat/completions", post(completion::chat_completions).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
         .route("/v1/messages", post(completion::messages).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
+        .route("/v1/embeddings", post(crate::embeddings::embeddings).layer(DefaultBodyLimit::max(crate::embeddings::MAX_BODY_BYTES)))
         .route("/v1/windows", post(crate::window_api::open))
         .route("/v1/windows/:id/renew", post(crate::window_api::renew))
         .route("/v1/windows/:id", delete(crate::window_api::close))
