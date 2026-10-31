@@ -57,6 +57,20 @@ pub fn replace(db: &Db, bundles: &[ModelBundle]) -> Result<()> {
     })
 }
 
+/// The members of each bundle that `rows` (a new endpoint table) no longer
+/// has, as `(bundle id, missing row ids)`. A bundle names rows by id; one the
+/// table lost is left out of the bundle when it is shown, and whoever replaced
+/// the table (the CLI, the admin API) tells the admin.
+pub fn lost_members(bundles: &[ModelBundle], rows: &[AiEndpoint]) -> Vec<(String, Vec<String>)> {
+    bundles
+        .iter()
+        .filter_map(|bundle| {
+            let missing: Vec<String> = bundle.members.iter().filter(|id| !rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()))).cloned().collect();
+            (!missing.is_empty()).then(|| (bundle.id.clone(), missing))
+        })
+        .collect()
+}
+
 /// The bundles, by id.
 pub fn load(db: &Db) -> Result<Vec<ModelBundle>> {
     db.with(|conn| {
@@ -104,6 +118,14 @@ mod tests {
         assert_eq!(loaded[0].label, None);
         replace(&db, &parse("[]", &table()).unwrap()).unwrap();
         assert!(load(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_members_a_new_table_lost_are_named() {
+        let bundles = parse(r#"[{"id": "gemma4", "members": ["local", "cloud"]}, {"id": "a", "members": ["cloud"]}, {"id": "b", "members": ["local"]}]"#, &table()).unwrap();
+        let smaller = crate::endpoints::parse(r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#).unwrap();
+        assert_eq!(lost_members(&bundles, &smaller), [("gemma4".to_string(), vec!["cloud".to_string()]), ("a".to_string(), vec!["cloud".to_string()])]);
+        assert!(lost_members(&bundles, &table()).is_empty());
     }
 
     #[test]

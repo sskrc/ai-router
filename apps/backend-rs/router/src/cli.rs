@@ -176,11 +176,8 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             writeln!(err, "{} rows imported ({per_service}).", imported.rows)?;
             // A bundle names rows by id; one the table no longer has is left
             // out of the bundle when it is shown, and the admin is told.
-            for bundle in bundles::load(&db)? {
-                let missing: Vec<&String> = bundle.members.iter().filter(|id| !rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()))).collect();
-                if !missing.is_empty() {
-                    writeln!(err, "warning: bundle {:?} names rows the table no longer has: {}", bundle.id, missing.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "))?;
-                }
+            for (bundle, missing) in bundles::lost_members(&bundles::load(&db)?, &rows) {
+                writeln!(err, "warning: bundle {bundle:?} names rows the table no longer has: {}", missing.join(", "))?;
             }
         }
         Admin::BundlesSet { file } => {
@@ -224,7 +221,7 @@ mod tests {
 
     impl Cli {
         fn new() -> Self {
-            Self { config: Config { listen: "127.0.0.1:0".parse().unwrap(), data_dir: crate::db::test_dir(), public_url: None, arbiter: Default::default(), files: Default::default(), upscale: Default::default(), groups: Default::default() } }
+            Self { config: Config { listen: "127.0.0.1:0".parse().unwrap(), data_dir: crate::db::test_dir(), public_url: None, admin_ui_dir: None, arbiter: Default::default(), files: Default::default(), upscale: Default::default(), groups: Default::default() } }
         }
 
         fn file(&self, name: &str, text: &str) -> String {

@@ -195,9 +195,7 @@ pub fn refused(refusal: Refusal) -> ApiError {
 /// `GET /admin/arbiter`: the groups with their models, uses and what they wait
 /// for, the windows and the demands. Admin tokens only.
 pub async fn arbiter(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
-    if !principal.0.policy.admin {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "admin_required"));
-    }
+    crate::admin::require_admin(&principal.0)?;
     let snapshot = state.serving.windows.snapshot();
     Ok(Json(json!({
         "gpu": state.serving.gpu.snapshot(),

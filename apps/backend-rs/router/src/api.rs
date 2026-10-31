@@ -56,11 +56,20 @@ pub struct ApiError {
     status: StatusCode,
     code: &'static str,
     retry_after: Option<u64>,
+    detail: Option<String>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code, retry_after: None }
+        Self { status, code, retry_after: None, detail: None }
+    }
+
+    /// Say why, for the admin API: the reasons a policy, a table or a bundle
+    /// list was not usable, as a text for the admin to read. The code is still
+    /// what a caller decides by.
+    pub fn detail(mut self, reasons: String) -> Self {
+        self.detail = Some(reasons);
+        self
     }
 
     /// Tell the caller to try again in `seconds` (`Retry-After`).
@@ -93,7 +102,10 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({"type": "error", "error": {"type": self.kind(), "code": self.code, "message": self.code}});
+        let mut body = json!({"type": "error", "error": {"type": self.kind(), "code": self.code, "message": self.code}});
+        if let Some(detail) = self.detail {
+            body["error"]["detail"] = json!(detail);
+        }
         let mut response = (self.status, Json(body)).into_response();
         if self.status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
@@ -129,6 +141,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/windows/:id/renew", post(crate::window_api::renew))
         .route("/v1/windows/:id", delete(crate::window_api::close))
         .route("/admin/arbiter", get(crate::window_api::arbiter))
+        .merge(crate::admin::routes())
         // A path that is not the router's answers 401 to a caller without a
         // token too, so the paths are not found out by asking.
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "not_found") })

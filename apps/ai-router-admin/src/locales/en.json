@@ -1,0 +1,265 @@
+{
+  "admin": {
+    "common": {
+      "cancel": "Cancel",
+      "loading": "Loading…",
+      "refresh": "Reload"
+    },
+    "shell": {
+      "sections": "Admin sections",
+      "language": "Language",
+      "languages": {
+        "ja": "日本語",
+        "en": "English"
+      },
+      "toLight": "Switch to the light theme",
+      "toDark": "Switch to the dark theme",
+      "signOut": "Sign out"
+    },
+    "tabs": {
+      "tokens": "Tokens",
+      "endpoints": "Endpoints",
+      "bundles": "Bundles",
+      "arbiter": "Arbiter"
+    },
+    "errors": {
+      "invalid_token": "The token is wrong or has been revoked.",
+      "admin_required": "This token has no admin rights.",
+      "invalid_policy": "This policy cannot be used. The reasons are below.",
+      "invalid_token_request": "The token could not be made. Check that its name is not in use.",
+      "invalid_endpoints": "This endpoint table cannot be used. Nothing was changed.",
+      "invalid_bundles": "These bundles cannot be used. Nothing was changed.",
+      "invalid_json": "The AI-Router could not read what was sent.",
+      "own_token": "The token in use here cannot be revoked or lose its admin rights from this screen. Use another admin token.",
+      "not_found": "The target was not found. It may already be revoked or gone.",
+      "internal": "The AI-Router failed inside. Check its log.",
+      "unreachable": "Cannot reach the AI-Router.",
+      "unexpected": "An unexpected answer came back."
+    },
+    "signIn": {
+      "lead": "Managing the AI-Router needs a token with admin rights.",
+      "token": "Admin token",
+      "hint": "It is remembered only until this tab is closed, and kept nowhere else.",
+      "submit": "Sign in"
+    },
+    "tokens": {
+      "title": "Tokens",
+      "lead": "Make one for each caller of the AI-Router. Its policy sets the models and services it may use, how urgent its calls may be, how many at once, its tools, and its files.",
+      "new": "New token",
+      "newTitle": "New token",
+      "editTitle": "Policy of {{name}}",
+      "name": "Name",
+      "namePlaceholder": "e.g. RAG-System",
+      "nameHint": "The list and the arbiter screen show this name. Two tokens that are not revoked cannot share one.",
+      "create": "Create",
+      "savePolicy": "Save the policy",
+      "created": "Made {{when}}",
+      "live": "Live",
+      "revokedAt": "Revoked {{when}}",
+      "adminChip": "Admin",
+      "externalChip": "May use hosted APIs",
+      "classChip": "Most urgent: {{class}}",
+      "edit": "Edit the policy of {{name}}",
+      "revoke": "Revoke {{name}}",
+      "revokeTitle": "Revoke {{name}}?",
+      "revokeBody": "A revoked token stops working from its next request. This cannot be undone; make a new token if it is needed again.",
+      "revokeConfirm": "Revoke",
+      "empty": "There are no tokens yet.",
+      "secretTitle": "Token of {{name}}",
+      "secretOnce": "This is the only time the token can be seen. The AI-Router keeps only a hash of it, so it cannot be got back once this is closed.",
+      "secretField": "The new token",
+      "copy": "Copy",
+      "copied": "Copied",
+      "secretUse": "Give it to the caller as the value of Authorization: Bearer.",
+      "secretDone": "I have it"
+    },
+    "policy": {
+      "sections": {
+        "access": "What it may use",
+        "urgency": "Urgency and numbers",
+        "tools": "Tools",
+        "files": "File store",
+        "pages": "Calls from a page"
+      },
+      "models": {
+        "label": "Models and bundles",
+        "hint": "Row ids or bundle names, one to a line. * is all of them. Empty means none."
+      },
+      "services": {
+        "label": "Services",
+        "hint": "The kinds of work it may call. Only these can be used, besides what the models above allow.",
+        "kinds": {
+          "llm": "Chat (LLM)",
+          "embedding": "Embeddings",
+          "whisper": "Transcription",
+          "ocr": "Text recognition (OCR)",
+          "faces": "Faces",
+          "clip": "Image search (CLIP)",
+          "tts": "Speech",
+          "separation": "Source separation",
+          "upscale": "Upscaling",
+          "image-gen": "Image generation",
+          "music": "Music"
+        }
+      },
+      "external": {
+        "label": "Hosted APIs",
+        "on": "May use rows on hosted APIs such as OpenAI and Anthropic",
+        "hint": "When on, what this token sends leaves the operator's network."
+      },
+      "admin": {
+        "label": "Admin rights",
+        "on": "May use this screen and the /admin API",
+        "hint": "Not for an app. It can make and revoke tokens and rewrite the tables."
+      },
+      "maxClass": {
+        "label": "Most urgent class it may ask for",
+        "hint": "A request for something more urgent is served as this."
+      },
+      "defaultClass": {
+        "label": "Class when none is given",
+        "hint": "The same as the most urgent class it may ask for, or less urgent."
+      },
+      "classes": {
+        "interactive": {
+          "label": "Interactive",
+          "meta": "A request a person waits for, such as chat"
+        },
+        "user_job": {
+          "label": "User job",
+          "meta": "Upscaling or a conversion that a person started and waits for"
+        },
+        "batch": {
+          "label": "Batch",
+          "meta": "Indexing and the like. Runs only inside a window"
+        }
+      },
+      "concurrency": {
+        "hint": "How many calls of each class may run at once."
+      },
+      "rate": {
+        "label": "Requests per minute",
+        "hint": "A request past this is refused with 429."
+      },
+      "providers": {
+        "label": "Providers of built-in tools",
+        "hint": "The tools of a provider that is not checked cannot be used.",
+        "kinds": {
+          "files": "Files",
+          "photos": "Photos",
+          "media": "Audio and video",
+          "web": "Web",
+          "generate": "Generation",
+          "code": "Code execution",
+          "agent": "Sub-agents"
+        }
+      },
+      "toolsOff": {
+        "label": "Tools switched off",
+        "hint": "Names of tools to refuse under an enabled provider, one to a line."
+      },
+      "mcp": {
+        "label": "External MCP servers it may use",
+        "hint": "Server names, one to a line."
+      },
+      "filesMb": {
+        "label": "File store size (MiB)",
+        "hint": "0 keeps no files."
+      },
+      "ttl": {
+        "label": "Seconds a file is kept",
+        "hint": "A file is removed once this long has passed."
+      },
+      "cors": {
+        "label": "Origins that may call",
+        "hint": "Origins a browser page may call from, as https://app.example.com, one to a line. Empty allows none."
+      },
+      "problems": {
+        "whole_number": "Write a whole number, 0 or more.",
+        "class_order": "It cannot be more urgent than the most urgent class it may ask for.",
+        "summary": "Some fields cannot be read. Fix the marked ones."
+      }
+    },
+    "endpoints": {
+      "title": "Endpoint table",
+      "lead": "Where each AI service runs. Each row shows whether it answers and whether its model is loaded. Keys are never shown: a row whose key is set keeps it when it is saved as shown.",
+      "empty": "There are no rows. Add one below.",
+      "saveBar": "Saving the endpoints",
+      "changed": "There are changes that are not saved.",
+      "unchanged": "No changes.",
+      "revert": "Revert",
+      "save": "Save",
+      "saved": "Saved a table of {{count}} rows.",
+      "bundlesLosing": "Bundles still name rows the table lost: {{bundles}}. Fix the bundles."
+    },
+    "bundles": {
+      "title": "Bundles",
+      "lead": "Give LLM rows that are the same model one name. A caller asks for the bundle, and the AI-Router picks a row that is up and has room.",
+      "noRows": "No row can go in a bundle. Add an LLM row with a model to the endpoint table.",
+      "empty": "There are no bundles yet.",
+      "add": "Add a bundle",
+      "name": "Name",
+      "nameHint": "It cannot be a row's id. A policy names rows and bundles alike by this.",
+      "label": "Display name",
+      "labelHint": "What a model menu shows. Empty shows the name.",
+      "members": "Rows",
+      "membersHint": "They are tried in the order of the table.",
+      "pick": "Pick rows",
+      "remove": "Remove bundle {{name}}",
+      "unnamed": "unnamed bundle",
+      "saveBar": "Saving the bundles",
+      "saved": "Saved the bundles.",
+      "problems": {
+        "blank": "Write a name.",
+        "repeated": "Another bundle has this name.",
+        "is_a_row": "A row has this id.",
+        "no_members": "Pick at least one row."
+      }
+    },
+    "arbiter": {
+      "title": "Arbiter",
+      "lead": "What the GPU arbiter holds now: for each group the models loaded and who uses them, the windows for background work, and the requests waiting for one. It is read again every few seconds.",
+      "noGroups": "There are no groups yet.",
+      "budget": "Room for models",
+      "holder": "Held by",
+      "heldBy": "{{holder}} ({{class}})",
+      "free": "nobody",
+      "waiting": "Waiting",
+      "unknown": "unknown",
+      "noModels": "No model is loaded.",
+      "model": "Model",
+      "users": "In use",
+      "size": "Size",
+      "state": "State",
+      "resident": "Resident",
+      "yieldRequested": "Asked to yield",
+      "inUse": "In use",
+      "idle": "Idle {{span}}",
+      "windows": "Windows",
+      "noWindows": "No window is open.",
+      "demands": "Requests waiting for a window",
+      "noDemands": "No request waits for a window.",
+      "token": "Token",
+      "row": "Row",
+      "pending": "Pending",
+      "inFlight": "Running",
+      "age": "Open for",
+      "oldest": "Oldest wait",
+      "seen": "Last heard",
+      "ago": "{{span}} ago",
+      "renewsIn": "{{span}} left",
+      "yielding": {
+        "urgent": "Yielding to an urgent call",
+        "drained": "Nothing left to send",
+        "other_model": "Yielding to another model"
+      }
+    },
+    "reusedText": {
+      "apiKey": {
+        "hint": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For an AI node's gateway, write one of that node's AI_GATEWAY_API_KEYS.",
+        "hintOpenAi": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key.",
+        "hintAnthropic": "The API key the server at this row's URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key."
+      }
+    }
+  }
+}

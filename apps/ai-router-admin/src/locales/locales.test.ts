@@ -1,0 +1,56 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { ERROR_CODES } from '../components/errorText'
+import en from './en.json'
+import ja from './ja.json'
+
+const leaves = (value: unknown, path = ''): string[] =>
+  typeof value === 'object' && value !== null ? Object.entries(value).flatMap(([key, child]) => leaves(child, path ? `${path}.${key}` : key)) : [path]
+
+const sources = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) return sources(path)
+    return /\.(ts|tsx)$/.test(name) && !/\.test\./.test(name) ? [path] : []
+  })
+
+describe('the words of the screen', () => {
+  it('are written in both languages, key for key', () => {
+    expect(leaves(en).sort()).toEqual(leaves(ja).sort())
+  })
+
+  it('have no empty text', () => {
+    for (const [name, locale] of [['ja', ja], ['en', en]] as const) {
+      expect(JSON.stringify(locale), name).not.toMatch(/:\s*""/)
+    }
+  })
+
+  it('have every key the code asks for by name', () => {
+    const have = new Set(leaves(ja))
+    const asked = new Set<string>()
+    for (const file of sources(new URL('..', import.meta.url).pathname)) {
+      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*['"`](admin\.[A-Za-z0-9_.]+)['"`]/g)) asked.add(match[1])
+    }
+    expect([...asked].filter((key) => !have.has(key))).toEqual([])
+    expect(asked.size).toBeGreaterThan(100)
+  })
+
+  it('have the keys the code builds from a value', () => {
+    const have = new Set(leaves(ja))
+    const wanted = [
+      ...['tokens', 'endpoints', 'bundles', 'arbiter'].map((tab) => `admin.tabs.${tab}`),
+      ...['interactive', 'user_job', 'batch'].flatMap((cls) => [`admin.policy.classes.${cls}.label`, `admin.policy.classes.${cls}.meta`]),
+      ...['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'music'].map((kind) => `admin.policy.services.kinds.${kind}`),
+      ...['files', 'photos', 'media', 'web', 'generate', 'code', 'agent'].map((name) => `admin.policy.providers.kinds.${name}`),
+      ...['whole_number', 'class_order'].map((problem) => `admin.policy.problems.${problem}`),
+      ...['blank', 'repeated', 'is_a_row', 'no_members'].map((problem) => `admin.bundles.problems.${problem}`),
+      ...['urgent', 'drained', 'other_model'].map((why) => `admin.arbiter.yielding.${why}`),
+      ...['ja', 'en'].map((language) => `admin.shell.languages.${language}`),
+      'admin.shell.toLight',
+      'admin.shell.toDark',
+      ...[...ERROR_CODES, 'unexpected'].map((code) => `admin.errors.${code}`),
+    ]
+    expect(wanted.filter((key) => !have.has(key))).toEqual([])
+  })
+})

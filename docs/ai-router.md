@@ -4,12 +4,13 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R5) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R5 と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
-- アクセストークンの作成・一覧・取り消し (管理の CLI)
-- エンドポイントの表と束の取り込み (管理の CLI)
+- アクセストークンの作成・一覧・取り消し (管理の CLI と、管理の API・[管理画面](#管理画面))
+- エンドポイントの表と束の取り込み (管理の CLI と、管理の API・管理画面)
+- 管理画面: `/ui/` (トークン・エンドポイントの表・束・順番待ち。ビルドしたファイルを AI-Router が配る)
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`
 - 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・利用者 (トークン) ごとに公平な行の枠・クラスとトークンごとの同時実行数・429
@@ -41,6 +42,7 @@ ai_router --config /etc/rag-system/ai-router.toml serve
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
+admin_ui_dir = "/opt/rag-system/apps/ai-router-admin/dist"  # 任意。絶対パス。管理画面のビルドを /ui/ で配る。無ければ画面は出さない
 
 # 仮置きのファイル (任意。書いた数が既定です)。
 [files]
@@ -89,7 +91,7 @@ ai_router [--config <file>] endpoints import <JSON のファイル>
 ai_router [--config <file>] bundles set <JSON のファイル>
 ```
 
-ファイルの代わりに `-` を書くと、標準入力から読みます。
+ファイルの代わりに `-` を書くと、標準入力から読みます。トークンの作成・取り消し・表と束の取り込みは、[管理の API](#管理の-api) と同じ関数で行います。どちらで変えても、もう一方の次の要求から見えます。
 
 ### token create
 
@@ -192,7 +194,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 {"type": "error", "error": {"type": "rate_limit_error", "code": "too_many_running", "message": "too_many_running"}}
 ```
 
-`code` が判断に使う値で、`message` は `code` と同じです。`type` は状態から決めます (400 `invalid_request_error`・401 `authentication_error`・403 `permission_error`・404 `not_found_error`・429 `rate_limit_error`・503 `overloaded_error`・それ以外 `api_error`)。429 と 503 の一部は `Retry-After` (秒) を付けます。
+`code` が判断に使う値で、`message` は `code` と同じです。`type` は状態から決めます (400 `invalid_request_error`・401 `authentication_error`・403 `permission_error`・404 `not_found_error`・429 `rate_limit_error`・503 `overloaded_error`・それ以外 `api_error`)。429 と 503 の一部は `Retry-After` (秒) を付けます。管理の API だけは、方針・表・束が使えないとき、その理由を英語の文で `error.detail` に足します (`code` は `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles`)。
 
 | 状態 | `code` | いつ |
 | --- | --- | --- |
@@ -225,6 +227,9 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
 | 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
+| 400 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API: 方針・名前・表・束が使えない。理由は `error.detail` ([管理の API](#管理の-api)) |
+| 404 | `not_found` | 管理の API: 名指しした取り消していないトークンが無い |
+| 409 | `own_token` | 管理の API: 呼んでいるトークン自身を取り消す・自身から `admin` を外そうとした |
 
 ### GET /v1/models
 
@@ -479,7 +484,43 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 
 ### 管理の API
 
-`GET /admin/arbiter` (方針の `admin` が `true` のトークンだけ。ほかは `403 admin_required`) は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
+方針の `admin` が `true` のトークンだけが呼べます。ほかのトークンは `403 admin_required`、トークンなしは `401` です。管理のトークンは `token create` で、方針に `"admin": true` を書いて作ります。アプリには付けません。
+
+| 道 | 中身 |
+| --- | --- |
+| `GET /admin/tokens` | 取り消したものも含む全部のトークン: `{tokens: [{id, name, created_at, revoked_at, policy}]}`。秘密もハッシュも出さない |
+| `POST /admin/tokens` | `{name, policy}` で作る。`201` で `{token, secret}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
+| `PUT /admin/tokens/{id}/policy` | `{policy}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針 |
+| `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る |
+| `GET /admin/endpoints` | `{rows, status, checked_at}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとの `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded` |
+| `PUT /admin/endpoints` | `{rows}` で表を丸ごと取り替える (`endpoints import` と同じ検査)。答えは `GET` と同じ形に `imported` と `bundles_losing_rows` (表から消えた行を、まだ名指ししている束) を足したもの |
+| `GET /admin/bundles`・`PUT /admin/bundles` | `{bundles: [{id, label, members}]}` を読む・取り替える (`bundles set` と同じ検査) |
+| `GET /admin/arbiter` | 下 |
+
+- **方針は CLI の `--policy` のファイルと同じ読み方**です。`policy` は [方針 (policy)](#方針-policy) の JSON で、`max_class` だけを書けば `default_class` も同じになります。知らない欄・使えない値は `400 invalid_policy` で、理由は `error.detail` に英語で出ます (`error.code` は画面が言葉にするほう)。
+- **鍵の扱い**: `PUT /admin/endpoints` で、行の `api_key` が `""` なら、同じ id・同じ URL の今の行の鍵を残します。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。URL を変えた行は、`""` でも鍵を引き継ぎません (鍵はもらった URL にだけ送るため)。表示のまま送れば、鍵は変わりません。
+- **自分のトークン**: 呼んでいるトークン自身は、この API では取り消せず、`admin` も外せません (`409 own_token`)。閉め出されたときの道は、CLI だけです。
+- **状態の `error`**: 鍵のある行では、サーバーの答えのうち `": "` より前だけを返します (`HTTP 401 Unauthorized`)。OpenAI は、鍵を伏せ字にして答えに書くことがあるためです。
+- 検査に落ちたときは何も変えません。
+
+`GET /admin/arbiter` は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
+
+## 管理画面
+
+`apps/ai-router-admin/` の Vite のアプリ (React) です。トークンの作成・方針の編集・取り消し、エンドポイントの表、束、順番待ちの様子を、[管理の API](#管理の-api) で扱います。日本語と英語があります。
+
+```bash
+cd apps/ai-router-admin
+pnpm install --frozen-lockfile                 # LXD の dev コンテナの中で (frontend-web と同じ決まり)
+node_modules/.bin/vite build --configLoader runner    # dist/ ができる
+```
+
+設定ファイルの `admin_ui_dir` に `dist/` を指すと、AI-Router が **`/ui/`** で配ります (`/` は `/ui/` へ移す)。`admin_ui_dir` が無ければ、画面は出ません。
+
+- ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
+- 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
+- 画面は、AI-Router の「エンドポイントの表」の行の編集を、RAG-System の画面の部品 (`apps/frontend-web/src/components/Config/AiBackends`) から借りています。RAG-System の側からは段 C5 で消えるので、そのときに部品を管理画面へ移します。借りるものの一覧は `apps/ai-router-admin/vite.config.ts` と `tsconfig.app.json` にあります。
+- 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities
 

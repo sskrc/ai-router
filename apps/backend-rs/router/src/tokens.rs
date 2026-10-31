@@ -115,16 +115,23 @@ fn all(conn: &Connection) -> Result<Vec<(TokenRecord, String)>> {
     Ok(rows)
 }
 
-/// Revoke the live token whose id or name is `which`.
+/// Revoke the live token whose id or name is `which` (the CLI's way: the
+/// admin types either).
 pub fn revoke(db: &Db, which: &str) -> Result<TokenRecord> {
+    revoke_where(db, "(id = ?1 OR name = ?1)", which)
+}
+
+/// Revoke the live token whose id is `id`: the admin API names a token by its
+/// id alone, so a token named like another's id is not taken for it.
+pub fn revoke_id(db: &Db, id: &str) -> Result<TokenRecord> {
+    revoke_where(db, "id = ?1", id)
+}
+
+fn revoke_where(db: &Db, condition: &str, which: &str) -> Result<TokenRecord> {
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let found = tx
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND (id = ?1 OR name = ?1)"),
-                [which],
-                record_of,
-            )
+            .query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND {condition}"), [which], record_of)
             .optional()?;
         let Some((mut record, _)) = found else {
             return Err(Error::NotFound(format!("a live token {which:?}")));
@@ -133,6 +140,26 @@ pub fn revoke(db: &Db, which: &str) -> Result<TokenRecord> {
         tx.execute("UPDATE tokens SET revoked_at = ?1 WHERE id = ?2", params![now, record.id])?;
         tx.commit()?;
         record.revoked_at = Some(now);
+        Ok(record)
+    })
+}
+
+/// Give the live token `id` another policy. The token and its secret stay;
+/// the server reads the policy again on the token's next request.
+pub fn set_policy(db: &Db, id: &str, policy: Policy) -> Result<TokenRecord> {
+    policy.validate()?;
+    let policy_json = serde_json::to_string(&policy).expect("a policy is JSON");
+    db.with(|conn| {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let found = tx
+            .query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND id = ?1"), [id], record_of)
+            .optional()?;
+        let Some((mut record, _)) = found else {
+            return Err(Error::NotFound(format!("a live token {id:?}")));
+        };
+        tx.execute("UPDATE tokens SET policy = ?1 WHERE id = ?2", params![policy_json, record.id])?;
+        tx.commit()?;
+        record.policy = policy;
         Ok(record)
     })
 }
@@ -216,6 +243,37 @@ mod tests {
         let listed = list(&db).unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed[0].revoked_at.is_some() && listed[1].revoked_at.is_none());
+    }
+
+    #[test]
+    fn a_policy_is_changed_for_a_live_token_and_its_secret_stays() {
+        let db = Db::open_in_memory();
+        let (record, secret) = create(&db, "chat", policy()).unwrap();
+        let mut wider = policy();
+        wider.external_providers = true;
+        let changed = set_policy(&db, &record.id, wider.clone()).unwrap();
+        assert_eq!(changed.policy, wider);
+        assert!(authenticate(&db, secret.expose()).unwrap().unwrap().policy.external_providers, "the next request sees it");
+        let mut bad = policy();
+        bad.rate_per_minute = 0;
+        assert!(set_policy(&db, &record.id, bad).is_err());
+        assert!(authenticate(&db, secret.expose()).unwrap().unwrap().policy.external_providers, "a policy that is not usable changes nothing");
+        assert!(matches!(set_policy(&db, "nobody", policy()), Err(Error::NotFound(_))));
+        revoke_id(&db, &record.id).unwrap();
+        assert!(matches!(set_policy(&db, &record.id, policy()), Err(Error::NotFound(_))), "a revoked token is not given a policy");
+    }
+
+    /// The admin API names a token by its id, and a name that looks like
+    /// another token's id does not take its place.
+    #[test]
+    fn revoking_by_id_does_not_take_a_name_for_an_id() {
+        let db = Db::open_in_memory();
+        let (first, _) = create(&db, "first", policy()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let (_, _) = create(&db, &first.id, policy()).unwrap();
+        let revoked = revoke_id(&db, &first.id).unwrap();
+        assert_eq!(revoked.name, "first");
+        assert!(matches!(revoke_id(&db, "second"), Err(Error::NotFound(_))), "only an id names a token here");
     }
 
     #[test]

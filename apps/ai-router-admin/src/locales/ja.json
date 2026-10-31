@@ -1,0 +1,265 @@
+{
+  "admin": {
+    "common": {
+      "cancel": "キャンセル",
+      "loading": "読み込んでいます…",
+      "refresh": "読み込み直す"
+    },
+    "shell": {
+      "sections": "管理の項目",
+      "language": "言語",
+      "languages": {
+        "ja": "日本語",
+        "en": "English"
+      },
+      "toLight": "明るい表示にする",
+      "toDark": "暗い表示にする",
+      "signOut": "サインアウト"
+    },
+    "tabs": {
+      "tokens": "トークン",
+      "endpoints": "エンドポイント",
+      "bundles": "束",
+      "arbiter": "順番待ち"
+    },
+    "errors": {
+      "invalid_token": "トークンが違うか、取り消されています。",
+      "admin_required": "このトークンには管理の権限がありません。",
+      "invalid_policy": "この方針は使えません。理由は下にあります。",
+      "invalid_token_request": "トークンを作れませんでした。名前が使われていないかを確かめてください。",
+      "invalid_endpoints": "このエンドポイントの表は使えません。何も変えていません。",
+      "invalid_bundles": "この束は使えません。何も変えていません。",
+      "invalid_json": "送った内容を AI-Router が読めませんでした。",
+      "own_token": "いま使っているトークンは、ここでは取り消せず、管理の権限も外せません。別の管理トークンで行ってください。",
+      "not_found": "対象が見つかりません。すでに取り消されたか、消えています。",
+      "internal": "AI-Router の中で失敗しました。ログを見てください。",
+      "unreachable": "AI-Router につながりません。",
+      "unexpected": "思いがけない答えが返りました。"
+    },
+    "signIn": {
+      "lead": "AI-Router を管理するには、管理の権限があるトークンが要ります。",
+      "token": "管理トークン",
+      "hint": "このタブを閉じるまでだけ覚えます。ほかには保存しません。",
+      "submit": "サインイン"
+    },
+    "tokens": {
+      "title": "トークン",
+      "lead": "AI-Router を呼べる相手ごとに 1 つ作ります。方針で、使えるモデルとサービス・急ぎの度合い・同時の数・ツール・ファイルを決めます。",
+      "new": "トークンを作る",
+      "newTitle": "トークンを作る",
+      "editTitle": "{{name}} の方針",
+      "name": "名前",
+      "namePlaceholder": "例: RAG-System",
+      "nameHint": "一覧と順番待ちの画面でこの名前を使います。取り消されていないトークンの間で重ねられません。",
+      "create": "作る",
+      "savePolicy": "方針を保存する",
+      "created": "{{when}} に作成",
+      "live": "有効",
+      "revokedAt": "{{when}} に取り消し",
+      "adminChip": "管理",
+      "externalChip": "外部の API も使える",
+      "classChip": "最も急ぎ: {{class}}",
+      "edit": "{{name}} の方針を編集する",
+      "revoke": "{{name}} を取り消す",
+      "revokeTitle": "{{name}} を取り消しますか",
+      "revokeBody": "取り消したトークンは、次の要求から使えなくなります。元に戻せません。必要なら、新しいトークンを作り直します。",
+      "revokeConfirm": "取り消す",
+      "empty": "トークンはまだありません。",
+      "secretTitle": "{{name}} のトークン",
+      "secretOnce": "このトークンを見られるのは、今だけです。AI-Router はハッシュしか持たないので、閉じたあとは取り出せません。",
+      "secretField": "新しいトークン",
+      "copy": "コピーする",
+      "copied": "コピーしました",
+      "secretUse": "呼ぶ側には、Authorization: Bearer の値として渡します。",
+      "secretDone": "控えました"
+    },
+    "policy": {
+      "sections": {
+        "access": "使えるもの",
+        "urgency": "急ぎの度合いと数",
+        "tools": "ツール",
+        "files": "ファイルの仮置き",
+        "pages": "画面からの呼び出し"
+      },
+      "models": {
+        "label": "モデルと束",
+        "hint": "行の id か束の名前を、1 行に 1 つ。* は全部です。空のときは、どれも使えません。"
+      },
+      "services": {
+        "label": "サービス",
+        "hint": "呼んでよい仕事の種類です。上のモデルの指定とは別に、ここにあるものだけが使えます。",
+        "kinds": {
+          "llm": "チャット (LLM)",
+          "embedding": "埋め込み",
+          "whisper": "文字起こし",
+          "ocr": "文字認識 (OCR)",
+          "faces": "顔",
+          "clip": "画像の検索 (CLIP)",
+          "tts": "読み上げ",
+          "separation": "音源の分離",
+          "upscale": "高解像度化",
+          "image-gen": "画像の生成",
+          "music": "音楽"
+        }
+      },
+      "external": {
+        "label": "外部の API",
+        "on": "OpenAI・Anthropic などの外部の API の行を使ってよい",
+        "hint": "オンにすると、このトークンで送った内容が運用者のネットワークの外へ出ます。"
+      },
+      "admin": {
+        "label": "管理の権限",
+        "on": "この管理画面と /admin の API を使ってよい",
+        "hint": "アプリには付けません。トークンの作成・取り消しと、表の書き換えができます。"
+      },
+      "maxClass": {
+        "label": "最も急ぎにできる度合い",
+        "hint": "これより急ぎの指定は、この度合いで受けます。"
+      },
+      "defaultClass": {
+        "label": "指定がないときの度合い",
+        "hint": "最も急ぎにできる度合いと同じか、それより急がない度合いにします。"
+      },
+      "classes": {
+        "interactive": {
+          "label": "対話",
+          "meta": "チャットなど、人が待っている要求"
+        },
+        "user_job": {
+          "label": "ユーザーの仕事",
+          "meta": "人が始めて待つ、高解像度化や変換"
+        },
+        "batch": {
+          "label": "裏の処理",
+          "meta": "インデックスなど。窓の中だけで動く"
+        }
+      },
+      "concurrency": {
+        "hint": "度合いごとに、同時に走らせてよい数です。"
+      },
+      "rate": {
+        "label": "1 分あたりの要求の数",
+        "hint": "これを超えた要求は 429 で断ります。"
+      },
+      "providers": {
+        "label": "組み込みツールの提供元",
+        "hint": "チェックしない提供元のツールは使えません。",
+        "kinds": {
+          "files": "ファイル",
+          "photos": "写真",
+          "media": "音声・動画",
+          "web": "ウェブ",
+          "generate": "生成",
+          "code": "コードの実行",
+          "agent": "サブエージェント"
+        }
+      },
+      "toolsOff": {
+        "label": "切るツール",
+        "hint": "有効な提供元のうち、使わせないツールの名前を 1 行に 1 つ。"
+      },
+      "mcp": {
+        "label": "使ってよい外部 MCP",
+        "hint": "サーバーの名前を 1 行に 1 つ。"
+      },
+      "filesMb": {
+        "label": "仮置きの容量 (MiB)",
+        "hint": "0 なら、ファイルを預かりません。"
+      },
+      "ttl": {
+        "label": "ファイルを残す秒数",
+        "hint": "この秒数がたつと、預かったファイルを消します。"
+      },
+      "cors": {
+        "label": "呼び出しを許す出どころ",
+        "hint": "ブラウザの画面から直接つなぐ出どころを、https://app.example.com の形で 1 行に 1 つ。空なら許しません。"
+      },
+      "problems": {
+        "whole_number": "0 以上の整数で書いてください。",
+        "class_order": "最も急ぎにできる度合いより急ぎにはできません。",
+        "summary": "読めない欄があります。印のついた欄を直してください。"
+      }
+    },
+    "endpoints": {
+      "title": "エンドポイントの表",
+      "lead": "AI サービスがどこで動いているかの表です。行ごとに、つながるか・モデルが載っているかを見られます。鍵は表示しません。保存では、鍵が設定済みの行は、表示のまま送れば鍵が残ります。",
+      "empty": "行がありません。下から足してください。",
+      "saveBar": "エンドポイントの保存",
+      "changed": "保存していない変更があります。",
+      "unchanged": "変更はありません。",
+      "revert": "元に戻す",
+      "save": "保存する",
+      "saved": "{{count}} 行の表を保存しました。",
+      "bundlesLosing": "表から消えた行が、束に残っています: {{bundles}}。束を直してください。"
+    },
+    "bundles": {
+      "title": "束",
+      "lead": "同じモデルとして扱う LLM の行を 1 つの名前にまとめます。呼ぶ側は束の名前で頼み、AI-Router が動いていて空いている行を選びます。",
+      "noRows": "束に入れられる行がありません。エンドポイントの表に、モデルを決めた LLM の行を足してください。",
+      "empty": "束はまだありません。",
+      "add": "束を足す",
+      "name": "名前",
+      "nameHint": "行の id と同じにはできません。方針は行も束も、この名前で指します。",
+      "label": "表示名",
+      "labelHint": "モデルのメニューに出す名前です。空なら名前を出します。",
+      "members": "入れる行",
+      "membersHint": "表の順に試します。",
+      "pick": "行を選ぶ",
+      "remove": "束 {{name}} を消す",
+      "unnamed": "名前のない束",
+      "saveBar": "束の保存",
+      "saved": "束を保存しました。",
+      "problems": {
+        "blank": "名前を書いてください。",
+        "repeated": "ほかの束と同じ名前です。",
+        "is_a_row": "行の id と同じ名前です。",
+        "no_members": "行を 1 つ以上選んでください。"
+      }
+    },
+    "arbiter": {
+      "title": "順番待ち",
+      "lead": "GPU の割り振りの、いまの様子です。グループごとに載っているモデルと使っている相手、裏の処理の窓、窓を待つ要求を見られます。数秒ごとに読み直します。",
+      "noGroups": "グループはまだありません。",
+      "budget": "モデルに使える量",
+      "holder": "占めている相手",
+      "heldBy": "{{holder}} ({{class}})",
+      "free": "なし",
+      "waiting": "待っている要求",
+      "unknown": "不明",
+      "noModels": "載っているモデルはありません。",
+      "model": "モデル",
+      "users": "使用中",
+      "size": "大きさ",
+      "state": "状態",
+      "resident": "常駐",
+      "yieldRequested": "譲る依頼中",
+      "inUse": "使用中",
+      "idle": "{{span}} 使われていない",
+      "windows": "窓",
+      "noWindows": "開いている窓はありません。",
+      "demands": "窓を待つ要求",
+      "noDemands": "窓を待つ要求はありません。",
+      "token": "トークン",
+      "row": "行",
+      "pending": "待ちの数",
+      "inFlight": "実行中",
+      "age": "開いてから",
+      "oldest": "最も古い待ち",
+      "seen": "最後の連絡",
+      "ago": "{{span}} 前",
+      "renewsIn": "あと {{span}}",
+      "yielding": {
+        "urgent": "急ぎに譲る",
+        "drained": "送るものがない",
+        "other_model": "別のモデルに譲る"
+      }
+    },
+    "reusedText": {
+      "apiKey": {
+        "hint": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません (認証なし)。AI ノードのゲートウェイには、そのノードの AI_GATEWAY_API_KEYS の 1 つを書きます。",
+        "hintOpenAi": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません。",
+        "hintAnthropic": "この行の URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら鍵を送りません。"
+      }
+    }
+  }
+}

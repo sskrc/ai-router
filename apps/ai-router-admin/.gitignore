@@ -1,0 +1,3 @@
+# What the build writes (the router serves it: admin_ui_dir) and what the e2e writes.
+dist/
+e2e/out/

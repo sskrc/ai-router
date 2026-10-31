@@ -44,7 +44,7 @@ pub async fn serve(config: Config) -> Result<()> {
     }
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
     let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone()));
-    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default() });
+    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default() }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
     round.abort();
     sizes.abort();

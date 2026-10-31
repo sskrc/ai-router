@@ -13,6 +13,8 @@
 //! `POST /v1/embeddings` (`embeddings`). The AI services and the turns follow,
 //! each as a step of the plan.
 
+pub mod admin;
+pub mod admin_ui;
 pub mod anthropic_wire;
 pub mod api;
 pub mod audio_api;

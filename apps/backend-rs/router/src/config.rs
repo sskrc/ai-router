@@ -6,6 +6,7 @@
 //! listen     = "127.0.0.1:8700"
 //! data_dir   = "/var/lib/ai-router"
 //! public_url = "https://ai.example.com"   # optional
+//! admin_ui_dir = "/opt/rag-system/apps/ai-router-admin/dist"   # optional: the admin screen's built files, served under /ui/
 //!
 //! # The GPU arbiter (all optional; the numbers below are the defaults).
 //! [arbiter]
@@ -63,6 +64,10 @@ pub struct Config {
     /// a proxy with TLS). Answered in `GET /v1/capabilities`.
     #[serde(default)]
     pub public_url: Option<String>,
+    /// The built admin screen (`apps/ai-router-admin`), which the router serves
+    /// under `/ui/` (`admin_ui`); an absolute path. None: no screen.
+    #[serde(default)]
+    pub admin_ui_dir: Option<PathBuf>,
     #[serde(default)]
     pub arbiter: ArbiterConfig,
     #[serde(default)]
@@ -251,6 +256,9 @@ impl Config {
         if !config.data_dir.is_absolute() {
             return Err("data_dir must be an absolute path".to_string());
         }
+        if config.admin_ui_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+            return Err("admin_ui_dir must be an absolute path".to_string());
+        }
         if let Some(public_url) = config.public_url.take().map(|url| url.trim().trim_end_matches('/').to_string()).filter(|url| !url.is_empty()) {
             let parsed = url::Url::parse(&public_url).map_err(|error| format!("public_url: {error}"))?;
             if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
@@ -302,6 +310,9 @@ mod tests {
         assert_eq!(config.public_url.as_deref(), Some("https://ai.example.com"));
         let bare = Config::parse("listen = \"[::1]:8700\"\ndata_dir = \"/d\"").unwrap();
         assert_eq!(bare.public_url, None);
+        assert_eq!(bare.admin_ui_dir, None, "no screen unless the file names its files");
+        let with_screen = Config::parse("listen = \"[::1]:8700\"\ndata_dir = \"/d\"\nadmin_ui_dir = \"/srv/admin/dist\"").unwrap();
+        assert_eq!(with_screen.admin_ui_dir.as_deref(), Some(Path::new("/srv/admin/dist")));
     }
 
     #[test]
@@ -347,6 +358,7 @@ mod tests {
             "listen = \"127.0.0.1\"\ndata_dir = \"/d\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"relative/dir\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\npublic_url = \"ftp://x\"",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\nadmin_ui_dir = \"dist\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\nlisten_on = \"x\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nmin_hold_seconds = 60\nmax_hold_seconds = 10",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nlease_seconds = 1",
