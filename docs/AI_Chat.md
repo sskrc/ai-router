@@ -287,6 +287,20 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - `tool_search` だけは方針で切れません。出したツールを読み込むだけで、出していないツールは渡さないためです。
 - 提供元の名前に誤りがあると (`builtin:` の綴り違いなど) 保存を断ります (`invalid_settings`)。ツールの名前は、MCP のツールや将来のツールもあるので、知らない名前も受けます。
 
+### 呼び手のツール
+
+チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/src/ai_chat/host_tools.rs`)。ファイルのツールも、のちにこの形で渡します (B3b)。まだ画面や API からは渡せず、渡す道は `ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
+
+- ツール 1 つは `HostToolSpec`: `name`・`description`・`input_schema` に、`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (確認待ちのカードの中身を呼び手が作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (画面での名前) を持ちます。
+- 名前が組み込みのツール・MCP のツール (`mcp__…`)・`tool_search` とぶつかる、呼び手の間で重なる、モデルが呼べない綴り (`[A-Za-z0-9_-]` で 64 文字まで) の場合、`HostToolSet::new` が断り、ターンは始まりません (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate`)。
+- ターンは呼び手に `HostToolCall` (`call_id`・`name`・`arguments`・`phase`・`operation_ref`) を送り、`HostToolOutcome` (`preview`・`done`・`failed`) を受けます。確認が要るかは `approval` と `reads` で決まります。`always` は毎回、`after_read` は会話が何かを読んだ後 (添付・読むツールの結果) だけ、`reads` のツールは、結果を見るモデルの行が読みを確認する行 (別のノード) のときです。
+- 確認が要るとき: `preview` のツールには `phase: preview` で呼び、カード (`ApprovalCard`: `title`・`summary`・`preview` (`format`: `diff`・`markdown`・`json`・`text`)・`approval_key`・`kind`) と `operation_ref` を受けて、ほかの確認待ちと同じ表に登録し、ターンを止めます。`preview` でないツールは、引数から作ったカードで、`operation_ref` なしです。押す (承認する) と `phase: execute` で、`operation_ref` を付けて呼びます。フルアクセスと「常に許可」の判定は、ほかのカードと同じ `settle_pending_result` の 1 か所です。
+- 確認が要らないときは、すぐ `phase: execute` で呼びます。呼び手が 10 分以内に答えなければ、モデルに「答えませんでした」と返して続けます。
+- 「常に許可」の鍵は `host:<呼び手の id>:<カードの approval_key>` です (カードに書かれている。`approval_key` が無ければツールの名前)。呼び手が組み込みのツールの鍵と同じ綴りを書いても、通りません。
+- カードのクリックは、ターンとは別のリクエストです。ターンが始まるとき、そのターンの呼び手を (利用者, 呼び手の id) で覚え、カードを承認すると、その呼び手に `execute` を頼みます。再起動すると呼び手のつながりは消えるので、再起動の前に作ったカードは「つながっていません」で断り、カードは残ります。
+- 型 (`ApprovalCard` ほか) は `apps/frontend-web/src/types/hostTools.generated.ts` に、試験が書き出します。
+- この段では、タスクの子 (`task`) には呼び手のツールを渡しません。
+
 ## RAG 検索ツール
 
 ### `search_rag`
