@@ -50,7 +50,7 @@ impl ServiceKind {
     /// The kind of work an endpoint table's service does. `None` for a name
     /// this build does not know (`rag_core::ai_services`).
     ///
-    /// There is no row for `Upscale` yet: the upscaler becomes one in step R5.
+    /// There is no row for `Upscale` yet: the upscaler is a program of the machine, not a service of the table (the jobs of kind `upscale` are not served: ai-router-services-api-2026-11-01.md).
     pub fn of_service(service: &str) -> Option<Self> {
         Some(match service {
             "ollama" | "openai" | "anthropic" => ServiceKind::Llm,

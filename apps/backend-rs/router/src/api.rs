@@ -26,6 +26,8 @@ pub struct AppState {
     pub serving: Arc<crate::completion::Serving>,
     /// The files kept for the tokens (`files`).
     pub files: crate::files::FileStore,
+    /// The jobs running in this process (`jobs`).
+    pub jobs: Arc<crate::jobs::Jobs>,
 }
 
 impl AppState {
@@ -35,7 +37,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        Self { db, liveness, public_url: None, serving, files }
+        Self { db, liveness, public_url: None, serving, files, jobs: Default::default() }
     }
 }
 
@@ -121,6 +123,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/image", post(crate::vision_api::clip_image).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/text", post(crate::vision_api::clip_text).layer(DefaultBodyLimit::max(crate::vision_api::TEXT_BODY_MAX_BYTES)))
+        .route("/v1/jobs", post(crate::job_api::create).get(crate::job_api::list))
+        .route("/v1/jobs/:id", get(crate::job_api::show).delete(crate::job_api::delete))
         .route("/v1/windows", post(crate::window_api::open))
         .route("/v1/windows/:id/renew", post(crate::window_api::renew))
         .route("/v1/windows/:id", delete(crate::window_api::close))

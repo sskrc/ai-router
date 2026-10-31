@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R4 と、R5 の済んだ分) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R5。R5 は高解像度化を除く) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -17,8 +17,9 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
-- ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限 (R5 の一部)
-- AI サービスの API (R5 の一部): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
+- ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
+- AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
+- ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。進み具合・取り消し・出力は仮置きのファイル。高解像度化 (`upscale`) はまだ (`501 kind_not_served`)
 
 ## 組む・動かす
 
@@ -167,6 +168,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `POST /v1/audio/transcriptions`・`POST /v1/audio/speech` | 必要 | OpenAI 互換の文字起こしと読み上げ ([AI サービスの API](#ai-サービスの-api)) |
 | `POST /v1/images/generations` | 必要 | OpenAI 互換の画像の生成 |
 | `POST /v1/ocr`・`POST /v1/faces`・`POST /v1/clip/image`・`POST /v1/clip/text` | 必要 | AI ワーカーの読み取り (独自) |
+| `POST /v1/jobs`・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}` | 必要 | 長い仕事 ([ジョブ](#ジョブ)) |
 | `POST /v1/files`・`GET /v1/files`・`GET`/`DELETE /v1/files/{id}`・`GET /v1/files/{id}/content` | 必要 | ファイルの仮置き ([仮置きのファイル](#仮置きのファイル)) |
 | `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
 | `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
@@ -204,7 +206,11 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった。埋め込みでは、サーバーの枠を 1 バッチ分、待つ上限 (600 秒) まで待っても取れなかった |
 | 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない) |
 | 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
-| 403 | `files_not_allowed` | トークンの `files_bytes` が 0 |
+| 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ)) |
+| 400 | `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration` | 音楽・カバーの欄が、行のエンジンの取れないもの |
+| 403 | `files_not_allowed` | トークンの `files_bytes` が 0 (ファイルを預けられず、ジョブも頼めない) |
+| 404 | `job_not_found` | ジョブが無い・期限が切れた・ほかのトークンのもの |
+| 501 | `kind_not_served` | `upscale` (高解像度化) は、まだジョブにならない |
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
@@ -365,7 +371,7 @@ DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "dele
 - **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
 - **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、古いものから (持ち主を問わず) 消します。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。
 - **中身から作ったものの覚え書き** (段 R5 の文字起こしなど) は、中身のハッシュで引き、同じファイルでは作り直しません。持ち主ごとに別で、期限はトークンのファイルの期限、全体は `memo_mb`。`files_bytes` が 0 のトークンは覚えません。
-- ジョブ (段 R5 の続き) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
+- ジョブ ([ジョブ](#ジョブ)) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
 - 中身はログに出しません。
 
 ### AI サービスの API
@@ -419,6 +425,37 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 - 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。
 - OCR は、同じ画像・行・`device` を同じトークンが頼むと、前の結果で答えます。
 
+### ジョブ
+
+エンジンの長い仕事 (数分かかる分離・曲の生成) は、ジョブで頼みます。頼む・様子を聞く・取り消すの 3 つで、出力は仮置きのファイルです ([仮置きのファイル](#仮置きのファイル))。
+
+```
+POST /v1/jobs {"kind": "separation", "input": {"file_id": "file_…"}, "model": "<行の id>",
+               "params": {"separation_model": "two-stems", "stems": ["vocals"]}, "priority": "user_job"}
+→ 202 {"id": "job_…", "object": "job", "kind": "separation", "state": "queued", "progress": null, "stage": "queued",
+       "error": null, "outputs": [], "warnings": [], "created_at": 1730000000, "expires_at": 1730003600}
+GET    /v1/jobs/{id}   → 同じ形。`state` は queued・running・done・failed。`progress` は 0〜1 か null。
+                         done なら `outputs`: [{"file_id", "name": "vocals.wav", "mime_type": "audio/wav", "bytes"}]
+GET    /v1/jobs        → {"object": "list", "data": [ジョブ, …], "has_more": false}   (新しい順、100 件まで)
+DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
+```
+
+| `kind` | 入力 | `params` | 出力 |
+| --- | --- | --- | --- |
+| `separation` | `input.file_id`: 音声か動画。先頭の 20 分を、ffmpeg で 16 bit・ステレオ・44.1 kHz の WAV にしてエンジンへ渡す (超えるなら `warnings` に `truncated`) | `separation_model` (行の管理者が許し、エンジンが持つモデル。書かなければ先頭)・`stems` (そのモデルの stem から) | stem ごとに 1 ファイル `<stem>.wav` (か `.flac`) |
+| `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジンには書かない・秒で決めるエンジンには必須。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
+| `cover` | `input.file_id`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にして YuE2-Turbo へ渡す (40 MiB まで) | `tags`・`lyrics` (どちらも必須)・`seed` | `music-1.flac` と楽譜 |
+| `upscale` | 画像 | | まだ (`501 kind_not_served`) |
+
+- **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
+- **頼むときに確かめること**: 入力の種類と持ち主 (ほかのトークンのファイルは `file_not_found`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
+- **順番**: ジョブはトークンとクラスごとの同時実行数に数え (待っている間も。超えると `429 too_many_running`)、そのあと行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、同じエンジンへの 2 件目は、エンジンに 409 で断られずに、ここで `queued` のまま待ち、1 件目が終わると進みます。待つのは最長 30 分で、過ぎると `failed` (`model_busy`)。
+- **取り消し**: `DELETE` は、走っているジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、記録と、作ったファイルを消します。順番を待っているジョブも消せて、エンジンには届きません。完了したジョブの `DELETE` は、記録と出力のファイルを消します。
+- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す)・`conversion_failed` (ffmpeg が入力を読めなかった)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
+- **期限**: ジョブの記録も、トークンの `files_ttl_seconds` で消えます。ルーターを再起動すると、走っていたジョブは `failed` (`restarted`) になります。覚えているのはファイルだけです (方針 §4)。
+- **ほかのトークンには見えません**: 一覧にも出ず、`GET`・`DELETE` は `job_not_found`。ジョブの id は 96 ビットの乱数です。
+- **出力のファイル**は、アップロードと同じ容量に数え、同じ期限で消えます。`GET /v1/files/{file_id}/content` で取り、残したいものは呼び手が保存します。
+
 ### 管理の API
 
 `GET /admin/arbiter` (方針の `admin` が `true` のトークンだけ。ほかは `403 admin_required`) は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
@@ -443,6 +480,6 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R5 の残り: ジョブ (`POST /v1/jobs`: 分離・高解像度化・音楽・カバー)
+- R5 の残り: 高解像度化 (`POST /v1/jobs` の `kind: upscale`)
 - R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

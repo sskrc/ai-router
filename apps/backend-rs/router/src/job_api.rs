@@ -1,0 +1,306 @@
+//! `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/{id}` and `DELETE /v1/jobs/{id}`:
+//! the long work of the engines (ai-router-2026-11-01.md section 6).
+//!
+//! ```text
+//! POST /v1/jobs {"kind": "separation", "input": {"file_id": "file_…"}, "model": "<row>",
+//!                "params": {"separation_model": "…", "stems": ["vocals"]}, "priority": "user_job"}
+//!   -> 202 {"id": "job_…", "object": "job", "kind", "state": "queued", "progress", "stage", "error",
+//!           "outputs": [{"file_id", "name", "mime_type", "bytes"}], "warnings": [], "created_at", "expires_at"}
+//! ```
+//!
+//! The kinds are `separation` (a sound into its stems), `music` (a song and its
+//! score, from tags and lyrics) and `cover` (a song made on the melody of a
+//! recording); `upscale` is named and not yet served. The input is a file the
+//! token kept (`file_id`): the job reads it from the store, makes what its engine
+//! takes from it, and keeps what the engine makes as files of the token's own
+//! (they are read with `GET /v1/files/{id}`). The job is the token's alone.
+//!
+//! What can be checked without waiting is checked when the job is asked for (a
+//! `400` with a code, the engine's own lists and abilities asked first); the
+//! job then waits for its engine's turn like any call, and says as it goes how
+//! far it is.
+
+use crate::api::{ApiError, AppState, Principal};
+use crate::calls::{upstream_failed, Call, Wanted};
+use crate::chat_request::invalid;
+use crate::completion::requested_class;
+use crate::files::{owner_of, FileError};
+use crate::inputs::Input;
+use crate::job_runner::{self, Work};
+use crate::jobs::{self, Kind};
+use crate::policy::ServiceKind;
+use crate::sniff::Kind as FileKind;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use rag_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS, MUSIC_TAGS_MAX_CHARS, SCORE_MAX_CHARS};
+use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
+use rag_core::ai_service_client::{AiService, SeparationOptions};
+use rag_core::ai_services::Family;
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+
+/// The most jobs a list shows.
+const LIST_MAX: usize = 100;
+/// How long the engine may take to answer what it can do.
+const ASK_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most songs one YuE2-Turbo job makes (a pair).
+const MUSIC_CANDIDATES_MAX: u8 = 2;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    kind: String,
+    #[serde(default)]
+    input: Option<InputRef>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    params: Option<Value>,
+    #[serde(default)]
+    priority: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputRef {
+    file_id: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct SeparationParams {
+    #[serde(default)]
+    separation_model: Option<String>,
+    #[serde(default)]
+    stems: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MusicParams {
+    tags: String,
+    #[serde(default)]
+    lyrics: Option<String>,
+    #[serde(default)]
+    duration: Option<u32>,
+    #[serde(default)]
+    seed: Option<u32>,
+    #[serde(default)]
+    plan: Option<String>,
+    #[serde(default)]
+    score: Option<String>,
+    #[serde(default)]
+    only_score: Option<bool>,
+    #[serde(default)]
+    candidates: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoverParams {
+    tags: String,
+    lyrics: String,
+    #[serde(default)]
+    seed: Option<u32>,
+}
+
+fn params<T: for<'de> Deserialize<'de>>(value: Option<Value>) -> Result<T, ApiError> {
+    serde_json::from_value(value.unwrap_or_else(|| Value::Object(Default::default()))).map_err(|_| invalid("invalid_params"))
+}
+
+fn seed_of(seed: Option<u32>) -> u32 {
+    seed.unwrap_or_else(rand::random)
+}
+
+fn service_of(kind: Kind) -> ServiceKind {
+    match kind {
+        Kind::Separation => ServiceKind::Separation,
+        Kind::Upscale => ServiceKind::Upscale,
+        Kind::Music | Kind::Cover => ServiceKind::Music,
+    }
+}
+
+/// The input a kind needs, and the kinds of file it may be.
+fn input_kinds(kind: Kind) -> Option<&'static [FileKind]> {
+    match kind {
+        Kind::Separation | Kind::Cover => Some(&[FileKind::Audio, FileKind::Video]),
+        Kind::Upscale => Some(&[FileKind::Image]),
+        Kind::Music => None,
+    }
+}
+
+/// The tags and the lyrics of a song as the engine takes them.
+fn check_text(tags: &str, lyrics: Option<&str>) -> Result<(), ApiError> {
+    if tags.trim().is_empty() || tags.chars().count() > MUSIC_TAGS_MAX_CHARS {
+        return Err(invalid("invalid_tags"));
+    }
+    if lyrics.is_some_and(|text| text.chars().count() > MUSIC_LYRICS_MAX_CHARS) {
+        return Err(invalid("invalid_lyrics"));
+    }
+    Ok(())
+}
+
+/// What the engine of a separation row may be asked: the model (one the row's
+/// admin allows and the engine has) and the stems it makes.
+async fn separation_options(state: &AppState, call: &Call, params: SeparationParams) -> Result<SeparationOptions, ApiError> {
+    let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+    let listed = service.separation_models(ASK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    let permitted: Vec<_> = call.row.permitted_models(&listed, |model| &model.id).into_iter().filter(|model| !model.stems.is_empty() && model.stems.len() <= JOB_OUTPUTS_MAX).collect();
+    let model = match params.separation_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
+        Some(wanted) => permitted.iter().find(|model| model.id == wanted).ok_or_else(|| invalid("unknown_separation_model"))?,
+        None => permitted.first().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"))?,
+    };
+    let stems = match params.stems {
+        None => None,
+        Some(stems) => {
+            if stems.is_empty() || stems.iter().any(|stem| !model.stems.contains(stem)) {
+                return Err(invalid("invalid_stems"));
+            }
+            Some(stems)
+        }
+    };
+    Ok(SeparationOptions { model: model.id.clone(), stems })
+}
+
+/// A song as the engine of `call`'s row can make it: the fields the engine
+/// says it takes, and no others.
+async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result<MusicAskWire, ApiError> {
+    check_text(&params.tags, params.lyrics.as_deref())?;
+    let engine = MusicEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    let abilities = engine.capabilities(ASK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    let plan = match params.plan.as_deref() {
+        None => None,
+        Some(text) => Some(MusicPlan::parse(text).ok_or_else(|| invalid("invalid_plan"))?),
+    };
+    let only_score = params.only_score.unwrap_or(false);
+    let candidates = params.candidates.unwrap_or(1);
+    if candidates == 0 || candidates > MUSIC_CANDIDATES_MAX {
+        return Err(invalid("invalid_candidates"));
+    }
+    if candidates > 1 && !engine.is_turbo() {
+        return Err(invalid("candidates_not_supported"));
+    }
+    if params.lyrics.is_none() && !abilities.instrumental {
+        return Err(invalid("lyrics_required"));
+    }
+    match (abilities.length, params.duration) {
+        (MusicLength::Duration, None) => return Err(invalid("duration_required")),
+        (MusicLength::Duration, Some(seconds)) if seconds < 5 || seconds > abilities.max_seconds.min(call.row.music_seconds_limit()) => return Err(invalid("invalid_duration")),
+        (MusicLength::Lyrics, Some(_)) => return Err(invalid("duration_not_accepted")),
+        _ => {}
+    }
+    if plan.is_some_and(|plan| !abilities.plans.contains(&plan)) {
+        return Err(invalid("plan_not_supported"));
+    }
+    if let Some(score) = &params.score {
+        if !abilities.scores() {
+            return Err(invalid("score_not_supported"));
+        }
+        if score.trim().is_empty() || score.chars().count() > SCORE_MAX_CHARS {
+            return Err(invalid("invalid_score"));
+        }
+    }
+    if only_score && !abilities.scores() {
+        return Err(invalid("only_score_not_supported"));
+    }
+    Ok(MusicAskWire { tags: params.tags, lyrics: params.lyrics, duration: params.duration, seed: seed_of(params.seed), plan, score: params.score, only_score, candidates })
+}
+
+pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let token = principal.0;
+    let request: Request = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
+    drop(body);
+    let kind = Kind::parse(request.kind.trim()).ok_or_else(|| invalid("invalid_kind"))?;
+    if !token.policy.allows_service(service_of(kind)) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+    }
+    // What a job makes is kept as files: a token with no room for files has no jobs.
+    if token.policy.files_bytes == 0 {
+        return Err(FileError::NotAllowed.api());
+    }
+    if kind == Kind::Upscale {
+        return Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "kind_not_served"));
+    }
+    let input = match (input_kinds(kind), request.input) {
+        (Some(kinds), Some(reference)) => {
+            let input = Input::stored(&state, &owner_of(&token), reference.file_id.trim()).await?;
+            input.must_be(kinds)?;
+            Some(input)
+        }
+        (Some(_), None) => return Err(invalid("input_missing")),
+        (None, Some(_)) => return Err(invalid("input_not_expected")),
+        (None, None) => None,
+    };
+    // A job is something a person waits for: the class of its own, unless the
+    // request says one.
+    let priority = request.priority.or_else(|| requested_class(&headers).ok().flatten().is_none().then(|| "user_job".to_string()));
+    let family = (kind == Kind::Cover).then_some(Family::Yue2Turbo);
+    let call = Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, ..Wanted::of(service_of(kind)) }).await?;
+    let work = match kind {
+        Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },
+        Kind::Music => Work::Music { ask: music_ask(&state, &call, params(request.params)?).await? },
+        Kind::Cover => {
+            let cover: CoverParams = params(request.params)?;
+            check_text(&cover.tags, Some(&cover.lyrics))?;
+            if cover.lyrics.trim().is_empty() {
+                return Err(invalid("lyrics_required"));
+            }
+            let ask = MusicAskWire { tags: cover.tags, lyrics: Some(cover.lyrics), duration: None, seed: seed_of(cover.seed), plan: None, score: None, only_score: false, candidates: 1 };
+            Work::Cover { input: input.expect("a cover has its input"), ask }
+        }
+        Kind::Upscale => unreachable!("an upscale was refused above"),
+    };
+    let ttl_ms = (token.policy.files_ttl_seconds as i64).saturating_mul(1000);
+    let record = state.db.run({
+        let owner = call.owner.clone();
+        move |db| jobs::create(db, &owner, kind, ttl_ms)
+    })
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "a job could not be recorded");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    })?;
+    let cancel = state.jobs.start(&record.id);
+    job_runner::spawn(state.clone(), call, record.id.clone(), work, cancel);
+    Ok((StatusCode::ACCEPTED, Json(record.json())).into_response())
+}
+
+fn internal(error: crate::error::Error) -> ApiError {
+    tracing::error!(%error, "the jobs could not be read");
+    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+}
+
+fn not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "job_not_found")
+}
+
+pub async fn list(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
+    let owner = owner_of(&principal.0);
+    let listed = state.db.run(move |db| jobs::list(db, &owner, LIST_MAX)).await.map_err(internal)?;
+    Ok(Json(serde_json::json!({"object": "list", "data": listed.iter().map(jobs::Record::json).collect::<Vec<_>>(), "has_more": false})))
+}
+
+pub async fn show(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    let owner = owner_of(&principal.0);
+    let found = state.db.run(move |db| jobs::get(db, &owner, &id)).await.map_err(internal)?;
+    found.map(|record| Json(record.json())).ok_or_else(not_found)
+}
+
+/// Stop the job if it runs, and remove it with what it made.
+pub async fn delete(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+    let owner = owner_of(&principal.0);
+    let (held, found) = (id.clone(), owner.clone());
+    let record = state.db.run(move |db| jobs::get(db, &found, &held)).await.map_err(internal)?.ok_or_else(not_found)?;
+    state.jobs.stop(&record.id);
+    let (held, found) = (record.id.clone(), owner.clone());
+    state.db.run(move |db| jobs::delete(db, &found, &held)).await.map_err(internal)?;
+    state.files.delete_job_outputs(&owner, &record.id).await;
+    Ok(Json(serde_json::json!({"id": record.id, "object": "job", "deleted": true})))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,289 @@
+//! What a job does once it is admitted (ai-router-2026-11-01.md sections 6
+//! and 8): wait for its engine's turn, make what the engine is given from the
+//! file the token kept, follow the engine's job to its end, and keep what it
+//! made as files of the token's.
+//!
+//! - **Separation**: the sound of the file as a 16-bit stereo 44.1 kHz WAV made by
+//!   ffmpeg (the engine never reads the caller's container, and takes only this
+//!   form, docs/ai-service-protocols.md), then the engine's job; each stem is a
+//!   file. The engine serves one job at a time; a second one waits here for the
+//!   row's slot instead of being refused by the engine with a 409.
+//! - **Music**: the engine of the row (a `music-gen` one, or YuE2-Turbo,
+//!   `MusicEngine`); the sound and the score of each song are files.
+//! - **Cover**: the first ten minutes of the recording as 24 kHz mono FLAC (at
+//!   most 40 MiB), made by ffmpeg, to YuE2-Turbo.
+//!
+//! A job that is deleted (`cancel`) stops where it is: the engine's job is
+//! deleted, so it stops using the GPU, and nothing it made is kept.
+
+use crate::api::AppState;
+use crate::calls::Call;
+use crate::files::FileError;
+use crate::inputs::Input;
+use crate::jobs::{self, Output};
+use crate::sniff::Kind;
+use rag_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
+use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine};
+use rag_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
+use rag_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
+use rag_core::arbiter::media::MediaJobClass;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// How long a job waits for its engine's turn (and its model's).
+pub const JOB_WAIT: Duration = Duration::from_secs(30 * 60);
+/// How long the engine may take to take a job.
+const START_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long ffmpeg may take on a recording.
+const CONVERT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// The most of a recording a separation takes, in seconds: the engine's WAV is
+/// 10.5 MB a minute.
+pub const SEPARATION_MAX_SECONDS: f64 = 20.0 * 60.0;
+/// The most of a recording a cover is made from, in seconds.
+pub const COVER_MAX_SECONDS: f64 = 10.0 * 60.0;
+const COVER_RATE: u32 = 24_000;
+
+/// What a job is made of, as admitted.
+pub enum Work {
+    Separation { input: Input, options: SeparationOptions },
+    Music { ask: MusicAskWire },
+    Cover { input: Input, ask: MusicAskWire },
+}
+
+/// How a job ended when it did not make what was asked.
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    /// It was deleted: nothing is written of it.
+    Cancelled,
+    Code(&'static str),
+}
+
+struct Done {
+    outputs: Vec<Output>,
+    warnings: Vec<String>,
+}
+
+/// A file of the store's temporary directory, removed when dropped.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(state: &AppState) -> Result<Self, Failure> {
+        state.files.temp_path().map(Temp).map_err(|_| Failure::Code("internal"))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Run the job `id` in the background.
+pub fn spawn(state: AppState, call: Call, id: String, work: Work, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let outcome = execute(&state, &call, &id, work, &cancel).await;
+        match outcome {
+            Ok(done) if !cancel.is_cancelled() => jobs::finish_ok(&state.db, &id, &done.outputs, &done.warnings),
+            Ok(_) | Err(Failure::Cancelled) => {
+                // Deleted while it ran: what it made goes with it.
+                state.files.delete_job_outputs(&call.owner, &id).await;
+            }
+            Err(Failure::Code(code)) => jobs::finish_failed(&state.db, &id, code),
+        }
+        state.jobs.ended(&id);
+    });
+}
+
+/// What the engine's error came to: a stop is not a failure. The engine's
+/// words go to the log with the row, not to the caller.
+fn engine_failed(call: &Call, error: &str) -> Failure {
+    if error == "cancelled" {
+        return Failure::Cancelled;
+    }
+    let said: String = error.chars().take(200).collect();
+    tracing::warn!(row = call.row_id, error = %said, "an engine failed a job");
+    Failure::Code("engine_failed")
+}
+
+fn stage(state: &AppState, id: &str, progress: Option<f64>, stage: &str) {
+    jobs::progress(&state.db, id, progress, Some(stage));
+}
+
+async fn execute(state: &AppState, call: &Call, id: &str, work: Work, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let _turn = tokio::select! {
+        turn = call.engage(state, JOB_WAIT) => turn.map_err(|_| Failure::Code("model_busy"))?,
+        _ = cancel.cancelled() => return Err(Failure::Cancelled),
+    };
+    stage(state, id, None, "starting");
+    match work {
+        Work::Separation { input, options } => separate(state, call, id, &input, &options, cancel).await,
+        Work::Music { ask } => compose(state, call, id, &ask, None, cancel).await,
+        Work::Cover { input, ask } => compose(state, call, id, &ask, Some(&input), cancel).await,
+    }
+}
+
+/// A file the job made, kept for the token: its place in the job's answer.
+async fn keep(state: &AppState, call: &Call, id: &str, path: PathBuf, name: &str, kind: Kind, mime: &str, cancel: &CancellationToken) -> Result<Output, Failure> {
+    if cancel.is_cancelled() {
+        let _ = std::fs::remove_file(&path);
+        return Err(Failure::Cancelled);
+    }
+    let record = state.files.adopt_output(&call.owner, &call.token.policy, path, name, kind, mime, Some(id)).await.map_err(|error| {
+        if matches!(error, FileError::Failed(_)) {
+            tracing::error!(row = call.row_id, "a job's output could not be kept");
+        }
+        Failure::Code(error.code())
+    })?;
+    Ok(Output { file_id: record.id, name: record.name, mime_type: record.mime, bytes: record.bytes })
+}
+
+// -------------------------------------------------------------- separation
+
+async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, options: &SeparationOptions, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+    stage(state, id, None, "extracting");
+    let wav = Temp::new(state)?;
+    rag_core::transcription::extract_audio_section_wav(&input.path, wav.path(), 0.0, SEPARATION_MAX_SECONDS, MediaJobClass::ConvertMedia).await.map_err(|error| {
+        let said: String = error.chars().take(200).collect();
+        tracing::warn!(row = call.row_id, error = %said, "a recording could not be made into the engine's WAV");
+        Failure::Code("conversion_failed")
+    })?;
+    if cancel.is_cancelled() {
+        return Err(Failure::Cancelled);
+    }
+    let wav_bytes = std::fs::metadata(wav.path()).map(|meta| meta.len()).map_err(|_| Failure::Code("conversion_failed"))?;
+    stage(state, id, None, "separating");
+    let started = tokio::select! {
+        started = service.separate(wav.path(), options, START_TIMEOUT) => started.map_err(|error| engine_failed(call, &error))?,
+        _ = cancel.cancelled() => return Err(Failure::Cancelled),
+    };
+    let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), Some("separating"));
+    let shape = |_: &rag_core::ai_service_client::RemoteOutput| Some((OutputShape::Audio, separation_stem_max_bytes(wav_bytes)));
+    let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
+    drop(wav);
+    stage(state, id, Some(1.0), "receiving");
+    let mut outputs = Vec::new();
+    for made in &mut finished.made {
+        let extension = audio_extension(&made.content_type).ok_or(Failure::Code("engine_failed"))?;
+        let mime = made.content_type.split(';').next().unwrap_or_default().trim().to_string();
+        outputs.push(keep(state, call, id, made.take(), &format!("{}.{extension}", made.name), Kind::Audio, &mime, cancel).await?);
+    }
+    let mut warnings = finished.warnings;
+    // A recording longer than the engine is given is cut at the limit.
+    if wav_bytes >= (SEPARATION_MAX_SECONDS * 44_100.0 * 4.0) as u64 {
+        warnings.push("truncated".to_string());
+    }
+    Ok(Done { outputs, warnings })
+}
+
+// ------------------------------------------------------------------- music
+
+/// A cover's part of its recording as the FLAC the engine is sent: made by
+/// ffmpeg, the engine is never given the caller's file.
+async fn cover_flac(call: &Call, source: &Path, dest: &Path) -> Result<(), Failure> {
+    let failed = |what: &str| {
+        tracing::warn!(row = call.row_id, what, "a recording could not be made into the cover's FLAC");
+        Failure::Code("conversion_failed")
+    };
+    let file = rag_core::converter::create_output(dest).map_err(|_| failed("create"))?;
+    let mut command = rag_core::ffmpeg::ffmpeg();
+    command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin"]);
+    command.ffmpeg_input(source);
+    command.args(["-t", &format!("{COVER_MAX_SECONDS:.3}"), "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", &COVER_RATE.to_string(), "-c:a", "flac"]);
+    let format = rag_core::ffmpeg::output_format_args("flac").ok_or_else(|| failed("format"))?;
+    command.ffmpeg_output(&file, format);
+    let output = command.run_media(CONVERT_TIMEOUT, MediaJobClass::ConvertMedia).await.map_err(|_| failed("run"))?;
+    if !output.status.success() {
+        return Err(failed("ffmpeg"));
+    }
+    if std::fs::metadata(dest).map(|meta| meta.len() > COVER_MAX_BYTES).unwrap_or(true) {
+        return Err(Failure::Code("audio_too_long"));
+    }
+    Ok(())
+}
+
+fn mime_of_extension(extension: &str) -> &'static str {
+    match extension {
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A piece of music (or a cover of `source`) made by the row's engine; each
+/// song's sound and score are kept.
+async fn compose(state: &AppState, call: &Call, id: &str, ask: &MusicAskWire, source: Option<&Input>, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let engine = MusicEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or(Failure::Code("engine_failed"))?;
+    let started = match source {
+        Some(input) => {
+            stage(state, id, None, "extracting");
+            let flac = Temp::new(state)?;
+            cover_flac(call, &input.path, flac.path()).await?;
+            if cancel.is_cancelled() {
+                return Err(Failure::Cancelled);
+            }
+            stage(state, id, None, "composing");
+            engine.start_cover(flac.path(), ask, id, cancel).await
+        }
+        None => {
+            stage(state, id, None, "composing");
+            engine.start(ask, id, cancel).await
+        }
+    };
+    let engine_id = started.map_err(|error| engine_failed(call, &error))?;
+    let outcome = songs_of(state, call, id, &engine, &engine_id, cancel).await;
+    // The engine lets its outputs go (YuE2-Turbo keeps its own until they expire).
+    engine.finish(&engine_id).await;
+    outcome
+}
+
+async fn songs_of(state: &AppState, call: &Call, id: &str, engine: &MusicEngine, engine_id: &str, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let done = engine
+        .await_done(engine_id, cancel, |progress| jobs::progress(&state.db, id, progress.fraction.map(f64::from), progress.stage.as_deref().or(Some("composing"))))
+        .await
+        .map_err(|error| engine_failed(call, &error))?;
+    if done.songs.is_empty() {
+        let said = done.failures.first().cloned().unwrap_or_default();
+        return Err(engine_failed(call, &said));
+    }
+    stage(state, id, Some(1.0), "receiving");
+    let (mut outputs, mut warnings) = (Vec::new(), Vec::new());
+    for (number, song) in done.songs.iter().enumerate() {
+        let number = number + 1;
+        if let Some(part) = &song.audio {
+            let temp = Temp::new(state)?;
+            let extension = engine.fetch_audio(part, temp.path(), MUSIC_OUTPUT_MAX_BYTES).await.map_err(|error| engine_failed(call, &error))?;
+            let path = temp.path().to_path_buf();
+            let output = keep(state, call, id, path, &format!("music-{number}.{extension}"), Kind::Audio, mime_of_extension(extension), cancel).await;
+            // `keep` moved the file when it took it; what it did not take goes.
+            drop(temp);
+            outputs.push(output?);
+        }
+        if let Some(part) = &song.score {
+            let text = engine.fetch_score(part).await.map_err(|error| engine_failed(call, &error))?;
+            if text.len() as u64 > SCORE_OUTPUT_MAX_BYTES {
+                return Err(Failure::Code("engine_failed"));
+            }
+            let temp = Temp::new(state)?;
+            std::fs::write(temp.path(), text.as_bytes()).map_err(|_| Failure::Code("internal"))?;
+            let path = temp.path().to_path_buf();
+            let output = keep(state, call, id, path, &format!("score-{number}.abc"), Kind::Text, "text/vnd.abc", cancel).await;
+            drop(temp);
+            outputs.push(output?);
+        }
+        if song.truncated && !warnings.iter().any(|code| code == "truncated") {
+            warnings.push("truncated".to_string());
+        }
+    }
+    if !done.failures.is_empty() {
+        warnings.push("partial_failed".to_string());
+    }
+    Ok(Done { outputs, warnings })
+}
