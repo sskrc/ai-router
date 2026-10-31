@@ -32,9 +32,11 @@ CREATE TABLE endpoints (
     body     TEXT NOT NULL
 );
 
--- A bundle: LLM rows the admin declares to be the same model, shown under one
--- name. `rows` is a JSON array of endpoint ids.
+-- A bundle (`rag_core::llm_bundles::ModelBundle`): LLM rows the admin declares
+-- to be the same model, shown under one name. `members` is a JSON array of
+-- endpoint ids, in the order they are tried.
 CREATE TABLE bundles (
-    name TEXT PRIMARY KEY,
-    rows TEXT NOT NULL
+    id      TEXT PRIMARY KEY,
+    label   TEXT,
+    members TEXT NOT NULL
 ) WITHOUT ROWID;

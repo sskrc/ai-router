@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1・R2) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -12,8 +12,9 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - エンドポイントの表と束の取り込み (管理の CLI)
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`
+- 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・利用者 (トークン) ごとに公平な行の枠・クラスとトークンごとの同時実行数・429
 
-LLM を呼ぶ API (OpenAI 互換・Anthropic 互換) と GPU の順番待ちはまだありません。トークンを作って `capabilities` を見るところまでです。
+GPU の順番待ち (モデルの出し入れ) と窓はまだありません。互換のチャット API は、行の枠までを通します (段 R3 で `use_model` が入ります)。
 
 ## 組む・動かす
 
@@ -89,7 +90,11 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `builtin:` の提供元は `files`・`photos`・`media`・`web`・`generate`・`code`・`agent` です。
 
-**今の段で効くのは、`models`・`services`・`external_providers`・`max_class`・`default_class`・`concurrency`・`rate_per_minute`・`files_*` を `capabilities` に出すところまで**です。要求の中でこれらを守らせる (クラスへの引き下げ・同時実行数と回数の上限・仮置き) のは、互換 API 以降の段です。`tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
+**今の段で効く欄**:
+
+- `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
+- `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))。
+- `files_*` は `capabilities` に出すだけです (仮置きは段 R5)。`tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
 
 ### endpoints import
 
@@ -101,13 +106,15 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 ### bundles set
 
-同じモデルとして束ねる行の組を、**まるごと置き換えます**。
+同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は RAG-System の設定 `AI_MODEL_BUNDLES` と同じです (`rag_core::llm_bundles::ModelBundle`)。
 
 ```json
-[ { "name": "gemma4", "rows": ["local-gemma", "cloud-gemma"] } ]
+[ { "id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"] } ]
 ```
 
-名前は、行の id と重ならないこと (方針の `models` は行と束を同じ名前の空間で数えるため)。中の行は、表にある、`model` を持つ LLM の行です。`[]` で束をなくします。表を取り込み直して束の行が消えたときは、取り込みのときに警告を出し、`capabilities` ではその行を数えません。選び方 (どの行を使うか) と、束の能力が中の行の最小になることは、互換 API の段です。
+`label` は省けます (メニューに出す名前。省くと `id`)。`id` は、行の id や別の束の id と重ならないこと (方針の `models` は行と束を同じ名前の空間で数えるため)。`members` は、表にある、`model` を持つ LLM の行です。同じ行を 2 回書くと 1 回にします。`[]` で束をなくします。表を取り込み直して束の行が消えたときは、取り込みのときに警告を出し、`capabilities` ではその行を数えません。
+
+`ai_router bundles set` は R1 では `{"name", "rows"}` の形でした。R2 で RAG-System と同じ型に合わせたので、スキーマ (`bundles` の表) も替わっています。R1 で作った `router.db` は開くときに止まります。消して作り直してください。
 
 ## 死活
 
@@ -115,14 +122,81 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 ## API
 
-トークンは `Authorization: Bearer air_…` で送ります。Anthropic の SDK のために `x-api-key: air_…` も受けます (両方あれば `Authorization`)。エラーは文でなくコードで返します。
+トークンは `Authorization: Bearer air_…` で送ります。Anthropic の SDK のために `x-api-key: air_…` も受けます (両方あれば `Authorization`)。
 
 | 道 | 認証 | 中身 |
 | --- | --- | --- |
 | `GET /healthz` | 不要 | `{"status": "ok", "version": …}` |
 | `GET /v1/capabilities` | 必要 | そのトークンで使えるもの |
+| `GET /v1/models`・`GET /v1/models/{id}` | 必要 | トークンが使える束と行 |
+| `POST /v1/chat/completions` | 必要 | OpenAI 互換のチャット (ストリームあり・なし) |
+| `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし) |
 
-トークンが無い・違う・取り消し済みは、どれも `401 {"error": {"code": "invalid_token"}}` です (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 を返します (道を問い合わせて探せないように)。トークンがあって道が無ければ `404 not_found`。
+トークンが無い・違う・取り消し済みは、どれも `401 invalid_token` です (`WWW-Authenticate: Bearer` つき)。ルーターに無い道も、トークンが無ければ 401 を返します (道を問い合わせて探せないように)。トークンがあって道が無ければ `404 not_found`。
+
+### エラー
+
+誤りは文でなくコードで返します。形は、OpenAI の SDK と Anthropic の SDK のどちらも自分の欄を読めるようにしてあります。
+
+```json
+{"type": "error", "error": {"type": "rate_limit_error", "code": "too_many_running", "message": "too_many_running"}}
+```
+
+`code` が判断に使う値で、`message` は `code` と同じです。`type` は状態から決めます (400 `invalid_request_error`・401 `authentication_error`・403 `permission_error`・404 `not_found_error`・429 `rate_limit_error`・503 `overloaded_error`・それ以外 `api_error`)。429 と 503 の一部は `Retry-After` (秒) を付けます。
+
+| 状態 | `code` | いつ |
+| --- | --- | --- |
+| 400 | `invalid_json`・`model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | 要求の形が違う |
+| 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、Anthropic が動かすツール、`n` が 2 以上) |
+| 400 | `images_not_supported` | 画像を、画像を読めない行に送った |
+| 403 | `service_not_allowed` | トークンの方針に `llm` がない |
+| 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
+| 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
+| 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
+| 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
+| 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった |
+
+### GET /v1/models
+
+トークンが使える LLM の行 (方針の `models` が id を挙げ、公開 API の行なら `external_providers` が `true`) と束 (名前を挙げたもの) を、行・束の順に返します。OpenAI の一覧と Anthropic の一覧の欄を 1 つにしてあるので、どちらの SDK でも読めます。
+
+```json
+{"object": "list", "has_more": false, "first_id": "local", "last_id": "gemma",
+ "data": [{"id": "gemma", "object": "model", "type": "model", "created": 0, "created_at": "1970-01-01T00:00:00Z",
+           "owned_by": "ai-router", "display_name": "Gemma 4", "kind": "bundle", "state": "up",
+           "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"]}]}
+```
+
+`kind` は `row` か `bundle`。`state` は `up`・`down`・`unknown`・`unavailable`。URL・グループ・鍵は出しません。**束の能力は、中の使える行の最小**です: 画像は全部が読めるときだけ・思考の切り替えは全部が持つときだけ・深さは共通のもの・窓は一番短いもの。`capabilities` の `bundles` にも同じ欄が出ます。
+
+### POST /v1/chat/completions・POST /v1/messages
+
+`model` に行の id か束の名前を書きます。受けた形をルーターの中の形 (`LlmClient` が取る形) に読み、選んだ行の API (Ollama・OpenAI 互換・Anthropic) で送り、返事を、受けた形に書き直します。OpenAI で受けて Anthropic の行へ、Anthropic で受けて Ollama の行へ、どの組み合わせも通ります。
+
+- **ツール**: `tools` の定義はそのままモデルに渡し、モデルの呼び出し (`tool_calls`・`tool_use`) はそのまま返します。ルーターはツールを動かしません。結果は呼び手が次の要求で返します。
+- **画像**: `data:` の URL (OpenAI の `image_url`)・base64 (Anthropic の `image` ブロック)。ルーターは、呼び手が指した別の URL を取りに行きません。
+- **ストリーム**: OpenAI は `chat.completion.chunk` と `data: [DONE]` (`stream_options.include_usage` を付けると、最後に使用量)。Anthropic は `message_start` から `message_stop`。モデルのサーバーが道具の呼び出しを返事と一緒に渡すので、道具の呼び出しは本文のあとに 1 つずつ出ます。呼び手が切れると、行への呼び出しも止まり、枠と同時実行の数は返ります。
+- **思考**: OpenAI で受けたときは `reasoning_content` に出します。`reasoning_effort` は `none` で切り、ほかは深さにします。Anthropic では `thinking` が `enabled`・`adaptive` のときだけ思考を頼み (`disabled` と無指定は切る。ただし切れない行は考える)、`output_config.effort` を深さにします。
+  - Anthropic の行の思考は、署名ごと、来たとおりに返します。呼び手がそれを次の要求に付けて返すと、同じ行に署名のまま届きます。ストリームでは、署名が全体のあとに分かるので、思考のあとの本文は署名まで待たせて出します (思考の本文は流れます)。
+  - 束が前と別の行に替えたときは、前の思考を外して送ります (行ごとに結び付く署名なので)。前の行は、トークンと束ごとに、ルーターが覚えています (再起動で忘れ、そのときは思考を送ります)。
+  - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
+- **受けても効かない欄**: `max_tokens`・`temperature`・`top_p`・`stop`・`response_format`・`tool_choice` (`none` のほかは。`none` は道具を渡さない)・`metadata`・`n` (2 以上は断る)。モデルを呼ぶ口 (`LlmClient::chat`) が持たない欄で、行の側の設定 (行の `temperature`・既定の `max_tokens`) が使われます。
+- **答えた行**: 応答のヘッダ `X-AI-Row` (行の id) と `X-AI-Class` (どのクラスで受けたか)。応答の `model` は、呼び手が書いた名前 (束なら束の名前)。
+- 終わり方 (`finish_reason`・`stop_reason`) は、道具の呼び出しがあれば `tool_calls`・`tool_use`、なければ `stop`・`end_turn` です。行が長さで止まったことは、いまは区別しません。
+
+#### 束と行の選び方
+
+- 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**前にそのトークンが同じ束で使った行の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
+- **行の枠** (`max_parallel`) は、`rag_core::llm_slots` が配ります。**トークンを「利用者」として**、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。同じトークンの中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。
+- 1 つの行で待てるのは 32 件までで、超えると `429 queue_full`。待つのは最長 600 秒で、過ぎると `503 rows_busy`。
+
+#### クラスと上限
+
+- 要求のクラスは、ヘッダ `X-AI-Priority` (`interactive`・`user_job`・`batch`)、OpenAI 互換の `service_tier: "flex"` (`batch`)・`"priority"` (`interactive`) の順に読みます。無ければ、トークンの `default_class`。トークンの `max_class` より急なものは、`max_class` に下げて受けます (断らない。受けたクラスは `X-AI-Class`)。
+- トークンごと・クラスごとの**同時に走る要求の数** (`concurrency`) を超えると `429 too_many_running` (`Retry-After: 1`)。数えるのは、行の枠を待っている間も含みます。
+- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`、チャットの要求だけ) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。
+- 数はプロセスの中にあり、再起動で 0 に戻ります。
+- `batch` の要求を、窓の外では受けない決め (方針 §4) は、窓 (段 R3) と一緒に入ります。いまの `batch` は、同時実行の数の上限だけを受けます。
 
 ### GET /v1/capabilities
 
@@ -134,7 +208,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel` |
-| `bundles` | 使える束: `name`・`state`・`rows`・`up` (使える行の数と、答えている数) |
+| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名) |
 | `mcp_servers` | 方針のとおり |
 
@@ -144,7 +218,6 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R2: 互換 API (`/v1/models`・`/v1/chat/completions`・`/v1/messages`)・束の選び方・クラスと同時実行数の上限
 - R3: GPU の順番待ちと窓 (`/v1/windows`)・管理の API
 - R4: 埋め込み (`/v1/embeddings`)
 - R5: AI サービスの API と仮置きのファイル

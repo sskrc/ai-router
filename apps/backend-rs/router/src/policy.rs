@@ -313,7 +313,12 @@ impl Policy {
     /// The hosted-API rule alone: a row a bundle holds is checked by it, and
     /// by the bundle's name instead of its own id.
     pub fn allows_reach(&self, row: &AiEndpoint) -> bool {
-        self.external_providers || row_reach(&row.url) != RowReach::HostedApi
+        self.allows_url(&row.url)
+    }
+
+    /// [`Self::allows_reach`] for a row known by its URL (an `LlmModel`).
+    pub fn allows_url(&self, url: &str) -> bool {
+        self.external_providers || row_reach(url) != RowReach::HostedApi
     }
 }
 

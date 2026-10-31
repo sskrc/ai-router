@@ -17,7 +17,7 @@ commands:
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
   endpoints import <file|->                  replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
-  bundles set <file|->                       replace the bundles with a JSON array of {\"name\", \"rows\": [ids]}
+  bundles set <file|->                       replace the bundles with a JSON array of {\"id\", \"label\", \"members\": [ids]}
 
 <file> may be - for standard input. The configuration file is /etc/rag-system/ai-router.toml
 unless --config says another (see docs/ai-router.md).";
@@ -177,9 +177,9 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             // A bundle names rows by id; one the table no longer has is left
             // out of the bundle when it is shown, and the admin is told.
             for bundle in bundles::load(&db)? {
-                let missing: Vec<&String> = bundle.rows.iter().filter(|id| !rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()))).collect();
+                let missing: Vec<&String> = bundle.members.iter().filter(|id| !rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()))).collect();
                 if !missing.is_empty() {
-                    writeln!(err, "warning: bundle {:?} names rows the table no longer has: {}", bundle.name, missing.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "))?;
+                    writeln!(err, "warning: bundle {:?} names rows the table no longer has: {}", bundle.id, missing.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "))?;
                 }
             }
         }
@@ -305,11 +305,11 @@ mod tests {
         outcome.unwrap();
         assert!(err.contains("2 rows imported") && err.contains("ollama 1") && err.contains("openai 1"), "{err}");
 
-        let bundle = cli.file("bundles.json", r#"[{"name": "gemma4", "rows": ["local", "cloud"]}]"#);
+        let bundle = cli.file("bundles.json", r#"[{"id": "gemma4", "members": ["local", "cloud"]}]"#);
         let (outcome, _, err) = cli.run(Admin::BundlesSet { file: bundle });
         outcome.unwrap();
         assert!(err.contains("1 bundles set"));
-        let bad = cli.file("bad.json", r#"[{"name": "x", "rows": ["nobody"]}]"#);
+        let bad = cli.file("bad.json", r#"[{"id": "x", "members": ["nobody"]}]"#);
         assert!(cli.run(Admin::BundlesSet { file: bad }).0.is_err());
 
         let smaller = cli.file("smaller.json", r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#);

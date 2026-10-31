@@ -1,7 +1,9 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
-//! the token layer. The compatible API, the windows and the turns come in the
-//! steps after this one (ai-router-2026-11-01.md section 6).
+//! the token layer: `GET /v1/capabilities` and the compatible API
+//! (`completion`). The windows, the embeddings, the AI services and the turns
+//! come in the steps after this one (ai-router-2026-11-01.md section 6).
 
+use crate::completion;
 use crate::db::Db;
 use crate::liveness::Liveness;
 use crate::tokens::{self, TokenRecord, MAX_TOKEN_CHARS};
@@ -9,7 +11,8 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde_json::json;
 use std::sync::Arc;
@@ -19,6 +22,7 @@ pub struct AppState {
     pub db: Db,
     pub liveness: Arc<Liveness>,
     pub public_url: Option<String>,
+    pub serving: Arc<crate::completion::Serving>,
 }
 
 /// The token a request carried, found by the token layer: what a handler asks
@@ -28,22 +32,58 @@ pub struct Principal(pub TokenRecord);
 
 /// An error answer: a status and a code. The message is the code, not a
 /// sentence: a caller decides by it, and a screen words it.
+///
+/// The body is `{"type": "error", "error": {"type", "code", "message"}}`: the
+/// fields the OpenAI SDKs and the Anthropic SDKs read an error by are both
+/// there, so either finds its own.
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code }
+        Self { status, code, retry_after: None }
+    }
+
+    /// Tell the caller to try again in `seconds` (`Retry-After`).
+    pub fn retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The kind of error the two families' SDKs name by the status.
+    fn kind(&self) -> &'static str {
+        match self.status.as_u16() {
+            400 | 413 | 422 => "invalid_request_error",
+            401 => "authentication_error",
+            403 => "permission_error",
+            404 => "not_found_error",
+            429 => "rate_limit_error",
+            503 | 529 => "overloaded_error",
+            _ => "api_error",
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut response = (self.status, Json(json!({"error": {"code": self.code}}))).into_response();
+        let body = json!({"type": "error", "error": {"type": self.kind(), "code": self.code, "message": self.code}});
+        let mut response = (self.status, Json(body)).into_response();
         if self.status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(seconds) = self.retry_after {
+            response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
         }
         response
     }
@@ -52,6 +92,10 @@ impl IntoResponse for ApiError {
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/v1/capabilities", get(capabilities))
+        .route("/v1/models", get(completion::list_models))
+        .route("/v1/models/:id", get(completion::model))
+        .route("/v1/chat/completions", post(completion::chat_completions).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
+        .route("/v1/messages", post(completion::messages).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
         // A path that is not the router's answers 401 to a caller without a
         // token too, so the paths are not found out by asking.
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "not_found") })
@@ -138,7 +182,8 @@ mod tests {
         .unwrap();
         let liveness = Arc::new(Liveness::default());
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
-        let app = router(AppState { db: db.clone(), liveness: liveness.clone(), public_url: None });
+        let serving = Arc::new(completion::Serving::new(rag_core::llm::LlmHttp::of(&rag_core::http::Clients::new(None).unwrap())));
+        let app = router(AppState { db: db.clone(), liveness: liveness.clone(), public_url: None, serving });
         Fixture { app, db, liveness }
     }
 

@@ -1,6 +1,7 @@
 //! `ai_router serve`: the database, the liveness round and the HTTP server.
 
 use crate::api::{self, AppState};
+use crate::completion::Serving;
 use crate::config::Config;
 use crate::db::Db;
 use crate::error::{Error, Result};
@@ -17,11 +18,12 @@ pub async fn serve(config: Config) -> Result<()> {
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
+    let serving = Arc::new(Serving::new(LlmHttp::of(&clients)));
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
 
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the AI-Router is up");
-    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone() });
+    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving });
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
     round.abort();
     tracing::info!("the AI-Router stopped");

@@ -4,12 +4,12 @@
 //! bundles and the last liveness round, and shows nothing a token may not use:
 //! not the rows its policy leaves out, and never a URL, a group or a key.
 
-use crate::bundles::Bundle;
 use crate::liveness::{Reach, Snapshot};
 use crate::policy::{Concurrency, ServiceKind};
 use crate::tokens::TokenRecord;
 use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::config::{row_reach, AiEndpoint, RowReach, ThinkingLevel, ThinkingSupport};
+use rag_core::config::{llm_models, row_reach, AiEndpoint, RowReach, ThinkingLevel, ThinkingSupport};
+use rag_core::llm_bundles::ModelBundle;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -104,10 +104,21 @@ pub struct RowInfo {
 #[derive(Debug, Serialize)]
 pub struct BundleInfo {
     pub name: String,
+    /// What a menu shows: the bundle's label, else its name.
+    pub label: String,
     pub state: Availability,
     /// The rows of the bundle the token may use, and how many answer.
     pub rows: usize,
     pub up: usize,
+    /// What the bundle offers: the least of its usable rows' (`models::bundle_abilities`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingSupport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_levels: Option<Vec<ThinkingLevel>>,
 }
 
 /// The token's tool policy as it stands. The built-in tools themselves come
@@ -130,15 +141,12 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 
 /// What the token `token` can use, from the table `rows`, the `bundles` and
 /// the last round `liveness`.
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[Bundle], liveness: &Snapshot, public_url: Option<&str>) -> Capabilities {
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>) -> Capabilities {
     let policy = &token.policy;
-    let reach = |row: &AiEndpoint| {
-        liveness
-            .servers
-            .iter()
-            .find(|health| health.service == row.service && health.url.trim_end_matches('/') == row.url.trim_end_matches('/'))
-            .map_or((Reach::Unknown, None), |health| (health.state, health.latency_ms))
+    let health_of = |service: &str, url: &str| {
+        liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
     };
+    let reach = |row: &AiEndpoint| health_of(&row.service, &row.url).map_or((Reach::Unknown, None), |health| (health.state, health.latency_ms));
     let count = |states: &[Reach]| {
         (
             states.len(),
@@ -186,19 +194,26 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[Bundle], liven
     // A bundle is named in the policy; the rows in it are checked for the
     // hosted-API rule only, not by their own ids.
     let bundles = if policy.allows_service(ServiceKind::Llm) {
+        let models = llm_models(rows, &Default::default());
         bundles
             .iter()
-            .filter(|bundle| policy.lists(&bundle.name))
+            .filter(|bundle| policy.lists(&bundle.id))
             .map(|bundle| {
-                let states: Vec<Reach> = bundle
-                    .rows
-                    .iter()
-                    .filter_map(|id| rows.iter().find(|row| row.id.as_deref() == Some(id.as_str())))
-                    .filter(|row| row.is_llm() && policy.allows_reach(row))
-                    .map(|row| reach(row).0)
-                    .collect();
-                let (rows, up, unknown) = count(&states);
-                BundleInfo { name: bundle.name.clone(), state: availability(rows, up, unknown), rows, up }
+                let usable: Vec<_> = bundle.rows(&models).into_iter().filter(|row| policy.allows_url(&row.url)).collect();
+                let states: Vec<Reach> = usable.iter().map(|row| health_of(row.provider.as_str(), &row.url).map_or(Reach::Unknown, |health| health.state)).collect();
+                let (count, up, unknown) = count(&states);
+                let least = crate::models::bundle_abilities(&usable);
+                BundleInfo {
+                    name: bundle.id.clone(),
+                    label: bundle.display_label().to_string(),
+                    state: availability(count, up, unknown),
+                    rows: count,
+                    up,
+                    context_length: least.as_ref().and_then(|least| least.context_length),
+                    images: least.as_ref().and_then(|least| least.images),
+                    thinking: least.as_ref().and_then(|least| least.thinking),
+                    thinking_levels: least.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
+                }
             })
             .filter(|bundle| bundle.rows > 0)
             .collect()
@@ -250,7 +265,7 @@ mod tests {
 
     fn built(policy: &str) -> serde_json::Value {
         let rows = crate::endpoints::parse(TABLE).unwrap();
-        let bundles = vec![Bundle { name: "gemma".to_string(), rows: vec!["local".to_string(), "cloud".to_string()] }];
+        let bundles = vec![ModelBundle { id: "gemma".to_string(), label: None, members: vec!["local".to_string(), "cloud".to_string()] }];
         let liveness = Liveness::default();
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);

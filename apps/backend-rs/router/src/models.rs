@@ -1,0 +1,232 @@
+//! The models a token can name: the LLM rows and the bundles its policy lists
+//! (ai-router-2026-11-01.md sections 5 and 6). `GET /v1/models` shows them, and
+//! a request's `model` is resolved to one of them here, by the same rule as
+//! `capabilities`: a row by its id, a bundle by its name, a row on a hosted API
+//! only for a token that may reach one.
+
+use crate::capabilities::Availability;
+use crate::liveness::{Reach, Snapshot};
+use crate::policy::{Policy, ServiceKind};
+use rag_core::config::{llm_models, AiEndpoint, LlmModel, ThinkingLevel, ThinkingSupport};
+use rag_core::llm_bundles::{Capabilities as Abilities, ModelBundle};
+use serde::Serialize;
+
+/// What a request's `model` came to.
+#[derive(Debug, Clone)]
+pub enum Target {
+    Row(LlmModel),
+    /// A bundle and its rows the token may use, in the bundle's order. Not
+    /// empty.
+    Bundle { bundle: ModelBundle, members: Vec<LlmModel> },
+}
+
+impl Target {
+    /// The name the caller used: a row's id or the bundle's.
+    pub fn name(&self) -> &str {
+        match self {
+            Target::Row(row) => &row.id,
+            Target::Bundle { bundle, .. } => &bundle.id,
+        }
+    }
+
+    /// Every row that may answer: the row, or the bundle's members.
+    pub fn rows(&self) -> Vec<&LlmModel> {
+        match self {
+            Target::Row(row) => vec![row],
+            Target::Bundle { members, .. } => members.iter().collect(),
+        }
+    }
+}
+
+/// What a row offers, as far as its row of the table says.
+fn abilities_of(row: &LlmModel) -> Abilities {
+    Abilities { images: row.images, thinking: row.thinking, thinking_levels: row.thinking_levels.clone(), context_length: row.context_length }
+}
+
+/// What a bundle offers: the least of its rows' (`Capabilities::least`).
+/// `None` for no rows.
+pub fn bundle_abilities(rows: &[&LlmModel]) -> Option<Abilities> {
+    Abilities::least(rows.iter().map(|row| abilities_of(row)))
+}
+
+/// The bundle `name` and its usable rows, if the policy lists it and any row
+/// of it can be used.
+fn bundle_target(policy: &Policy, models: &[LlmModel], bundles: &[ModelBundle], name: &str) -> Option<Target> {
+    let bundle = bundles.iter().find(|bundle| bundle.id == name).filter(|bundle| policy.lists(&bundle.id))?;
+    let members: Vec<LlmModel> = bundle.rows(models).into_iter().filter(|row| policy.allows_url(&row.url)).cloned().collect();
+    (!members.is_empty()).then(|| Target::Bundle { bundle: bundle.clone(), members })
+}
+
+fn row_target(policy: &Policy, models: &[LlmModel], name: &str) -> Option<Target> {
+    models.iter().find(|row| row.id == name).filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url)).map(|row| Target::Row(row.clone()))
+}
+
+/// What `name` is for a token with `policy`: a row it may use, or a bundle it
+/// may use. `None` for a name the table does not have, one the policy does not
+/// list, and one a token may not reach (the caller cannot tell which).
+pub fn resolve(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], name: &str) -> Option<Target> {
+    if !policy.allows_service(ServiceKind::Llm) {
+        return None;
+    }
+    let models = llm_models(rows, &Default::default());
+    let name = name.trim();
+    row_target(policy, &models, name).or_else(|| bundle_target(policy, &models, bundles, name))
+}
+
+/// One entry of `GET /v1/models`: OpenAI's fields and Anthropic's together, so
+/// either family's SDK reads the same list.
+#[derive(Debug, Serialize)]
+pub struct ModelEntry {
+    pub id: String,
+    pub object: &'static str,
+    #[serde(rename = "type")]
+    pub kind_of_object: &'static str,
+    pub created: i64,
+    pub created_at: &'static str,
+    pub owned_by: &'static str,
+    pub display_name: String,
+    /// `row` or `bundle`.
+    pub kind: &'static str,
+    /// Whether it answers now (`up`, `down`, `unknown`, `unavailable`).
+    pub state: Availability,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingSupport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_levels: Option<Vec<ThinkingLevel>>,
+}
+
+fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, abilities: Option<Abilities>) -> ModelEntry {
+    ModelEntry {
+        id: id.to_string(),
+        object: "model",
+        kind_of_object: "model",
+        created: 0,
+        created_at: "1970-01-01T00:00:00Z",
+        owned_by: "ai-router",
+        display_name: display_name.to_string(),
+        kind,
+        state,
+        context_length: abilities.as_ref().and_then(|least| least.context_length),
+        images: abilities.as_ref().and_then(|least| least.images),
+        thinking: abilities.as_ref().and_then(|least| least.thinking),
+        thinking_levels: abilities.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
+    }
+}
+
+fn availability_of(states: &[Reach]) -> Availability {
+    let up = states.iter().filter(|state| **state == Reach::Up).count();
+    let unknown = states.iter().filter(|state| **state == Reach::Unknown).count();
+    match (states.len(), up, unknown) {
+        (0, _, _) => Availability::Unavailable,
+        (_, 0, 0) => Availability::Down,
+        (_, 0, _) => Availability::Unknown,
+        _ => Availability::Up,
+    }
+}
+
+fn reach(liveness: &Snapshot, row: &LlmModel) -> Reach {
+    liveness
+        .servers
+        .iter()
+        .find(|health| health.service == row.provider.as_str() && health.url.trim_end_matches('/') == row.url.trim_end_matches('/'))
+        .map_or(Reach::Unknown, |health| health.state)
+}
+
+/// The models the token can name: the rows, then the bundles, as the policy
+/// lists them.
+pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot) -> Vec<ModelEntry> {
+    if !policy.allows_service(ServiceKind::Llm) {
+        return Vec::new();
+    }
+    let models = llm_models(rows, &Default::default());
+    let mut listed: Vec<ModelEntry> = models
+        .iter()
+        .filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url))
+        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), Some(abilities_of(row))))
+        .collect();
+    for bundle in bundles {
+        let Some(Target::Bundle { members, .. }) = bundle_target(policy, &models, bundles, &bundle.id) else {
+            continue;
+        };
+        let members: Vec<&LlmModel> = members.iter().collect();
+        let states: Vec<Reach> = members.iter().map(|row| reach(liveness, row)).collect();
+        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), bundle_abilities(&members)));
+    }
+    listed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table() -> Vec<AiEndpoint> {
+        crate::endpoints::parse(
+            r#"[
+                {"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1", "images": true, "context_length": 32768},
+                {"service": "openai", "url": "https://api.openai.com/v1", "model": "gemma4", "id": "cloud", "group": "cloud", "images": false, "context_length": 8192},
+                {"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "gpu1"}
+            ]"#,
+        )
+        .unwrap()
+    }
+
+    fn bundles() -> Vec<ModelBundle> {
+        vec![ModelBundle { id: "gemma".into(), label: Some("Gemma 4".into()), members: vec!["local".into(), "cloud".into()] }]
+    }
+
+    fn ids(listed: &[ModelEntry]) -> Vec<&str> {
+        listed.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    /// A name is a row the policy lists, or a bundle it lists; a hosted row is
+    /// the token's only with `external_providers`; the OCR row is no model.
+    #[test]
+    fn a_name_is_resolved_by_the_policy() {
+        let rows = table();
+        let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm", "ocr"], "external_providers": true}"#).unwrap();
+        assert!(matches!(resolve(&wide, &rows, &bundles(), "local"), Some(Target::Row(_))));
+        assert!(matches!(resolve(&wide, &rows, &bundles(), "cloud"), Some(Target::Row(_))));
+        match resolve(&wide, &rows, &bundles(), "gemma") {
+            Some(Target::Bundle { members, .. }) => assert_eq!(members.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["local", "cloud"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(resolve(&wide, &rows, &bundles(), "ocr").is_none(), "an OCR row is not a model");
+        assert!(resolve(&wide, &rows, &bundles(), "nobody").is_none());
+
+        let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
+        assert!(resolve(&local, &rows, &bundles(), "cloud").is_none(), "no hosted API without external_providers");
+        match resolve(&local, &rows, &bundles(), "gemma") {
+            Some(Target::Bundle { members, .. }) => assert_eq!(members.len(), 1, "the hosted member is left out of the bundle"),
+            other => panic!("{other:?}"),
+        }
+
+        let by_bundle = Policy::parse(r#"{"models": ["gemma"], "services": ["llm"], "external_providers": true}"#).unwrap();
+        assert!(resolve(&by_bundle, &rows, &bundles(), "local").is_none(), "the rows are used through the bundle only");
+        assert!(resolve(&by_bundle, &rows, &bundles(), "gemma").is_some());
+
+        let no_llm = Policy::parse(r#"{"models": ["*"], "services": ["ocr"]}"#).unwrap();
+        assert!(resolve(&no_llm, &rows, &bundles(), "local").is_none());
+    }
+
+    /// A bundle offers the least of its rows'.
+    #[test]
+    fn a_bundle_offers_the_least_of_its_rows() {
+        let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
+        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default());
+        assert_eq!(ids(&listed), ["local", "cloud", "gemma"]);
+        let gemma = listed.last().unwrap();
+        assert_eq!((gemma.kind, gemma.display_name.as_str()), ("bundle", "Gemma 4"));
+        assert_eq!(gemma.context_length, Some(8192), "the shortest window");
+        assert_eq!(gemma.images, Some(false), "a row that takes no images takes them from the bundle");
+        assert_eq!(listed[0].context_length, Some(32768));
+        assert_eq!(listed[0].kind, "row");
+
+        let json = serde_json::to_value(gemma).unwrap();
+        assert_eq!((json["object"].as_str(), json["type"].as_str()), (Some("model"), Some("model")));
+        assert_eq!(json["state"], "unknown", "not asked yet");
+    }
+}

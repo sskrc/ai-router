@@ -1,0 +1,913 @@
+//! The compatible API against upstream servers of the three families, made in
+//! the tests: each family a request comes in by against each a row speaks,
+//! streamed and whole, tool calls, thoughts, bundles, classes, limits.
+
+use super::*;
+use crate::api::{self, AppState};
+use crate::db::Db;
+use crate::liveness::{Liveness, Reach};
+use crate::policy::Policy;
+use crate::tokens;
+use axum::body::Body;
+use axum::extract::State as AxumState;
+use axum::http::Request;
+use axum::routing::{get, post};
+use axum::Router;
+use futures::StreamExt;
+use tower::ServiceExt;
+
+// ---------------------------------------------------------------- upstreams
+
+#[derive(Clone)]
+struct Fake {
+    received: Arc<Mutex<Vec<Value>>>,
+    delay: Duration,
+    fail: bool,
+    /// An Anthropic upstream thinks, and signs it.
+    signature: Option<&'static str>,
+    /// How many requests are being answered at once.
+    answering: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default() }
+    }
+
+    fn slow(delay_ms: u64) -> Self {
+        Self { delay: Duration::from_millis(delay_ms), ..Self::new() }
+    }
+
+    fn failing() -> Self {
+        Self { fail: true, ..Self::new() }
+    }
+
+    fn signing(signature: &'static str) -> Self {
+        Self { signature: Some(signature), ..Self::new() }
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        self.received.lock().clone()
+    }
+
+    async fn begin(&self, body: &Value) {
+        self.received.lock().push(body.clone());
+        tokio::time::sleep(self.delay).await;
+    }
+}
+
+async fn serve_app(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+fn sse(events: Vec<Value>, done: bool) -> Response {
+    let mut text: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+    if done {
+        text.push_str("data: [DONE]\n\n");
+    }
+    Response::builder().header("content-type", "text/event-stream").body(Body::from(text)).unwrap()
+}
+
+async fn openai_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
+    fake.begin(&body).await;
+    if fake.fail {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    }
+    if body["stream"] == true {
+        sse(
+            vec![
+                json!({"choices": [{"delta": {"content": "hel"}}]}),
+                json!({"choices": [{"delta": {"content": "lo"}}]}),
+                json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "look", "arguments": "{\"x\":"}}]}}]}),
+                json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "1}"}}]}}]}),
+                json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}}),
+            ],
+            true,
+        )
+    } else {
+        Json(json!({
+            "choices": [{"message": {"role": "assistant", "content": "hello", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "look", "arguments": "{\"x\":1}"}}]}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3}
+        }))
+        .into_response()
+    }
+}
+
+async fn openai_upstream(fake: Fake) -> String {
+    let app = Router::new().route("/v1/chat/completions", post(openai_chat)).with_state(fake);
+    format!("{}/v1", serve_app(app).await)
+}
+
+async fn ollama_chat(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
+    fake.begin(&body).await;
+    if fake.fail {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    }
+    let call = json!({"function": {"name": "look", "arguments": {"x": 1}}});
+    if body["stream"] == true {
+        let lines = [
+            json!({"message": {"role": "assistant", "content": "hel"}, "done": false}),
+            json!({"message": {"role": "assistant", "content": "lo"}, "done": false}),
+            json!({"message": {"role": "assistant", "content": "", "tool_calls": [call]}, "done": false}),
+            json!({"message": {"role": "assistant", "content": ""}, "done": true, "prompt_eval_count": 7, "eval_count": 3}),
+        ];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        Response::builder().header("content-type", "application/x-ndjson").body(Body::from(text)).unwrap()
+    } else {
+        Json(json!({"message": {"role": "assistant", "content": "hello", "tool_calls": [call]}, "done": true, "prompt_eval_count": 7, "eval_count": 3})).into_response()
+    }
+}
+
+async fn ollama_upstream(fake: Fake) -> String {
+    let app = Router::new()
+        .route("/api/show", post(|| async { Json(json!({"capabilities": ["completion", "tools"]})) }))
+        .route("/api/chat", post(ollama_chat))
+        .with_state(fake);
+    serve_app(app).await
+}
+
+async fn anthropic_messages(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
+    fake.answering.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    fake.begin(&body).await;
+    fake.answering.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    if fake.fail {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "boom").into_response();
+    }
+    let signature = fake.signature;
+    if body["stream"] == true {
+        let mut events = vec![json!({"type": "message_start", "message": {"usage": {"input_tokens": 7}}})];
+        let mut index = 0;
+        if let Some(signature) = signature {
+            events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": "hm"}}));
+            events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": signature}}));
+            events.push(json!({"type": "content_block_stop", "index": index}));
+            index += 1;
+        }
+        events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}));
+        events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": "hel"}}));
+        events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": "lo"}}));
+        events.push(json!({"type": "content_block_stop", "index": index}));
+        index += 1;
+        events.push(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}}));
+        events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": "{\"x\":"}}));
+        events.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": "1}"}}));
+        events.push(json!({"type": "content_block_stop", "index": index}));
+        events.push(json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 3}}));
+        events.push(json!({"type": "message_stop"}));
+        sse(events, false)
+    } else {
+        let mut content = Vec::new();
+        if let Some(signature) = signature {
+            content.push(json!({"type": "thinking", "thinking": "hm", "signature": signature}));
+        }
+        content.push(json!({"type": "text", "text": "hello"}));
+        content.push(json!({"type": "tool_use", "id": "toolu_1", "name": "look", "input": {"x": 1}}));
+        Json(json!({"id": "msg_1", "type": "message", "role": "assistant", "content": content, "stop_reason": "tool_use", "usage": {"input_tokens": 7, "output_tokens": 3}})).into_response()
+    }
+}
+
+async fn anthropic_upstream(fake: Fake) -> String {
+    let app = Router::new().route("/v1/messages", post(anthropic_messages)).route("/v1/models/:model", get(|| async { StatusCode::NOT_FOUND })).with_state(fake);
+    serve_app(app).await
+}
+
+// ------------------------------------------------------------------ the router
+
+struct Env {
+    app: Router,
+    state: AppState,
+    token: String,
+}
+
+/// A router over `rows` (a JSON table), `bundles` and a token with `policy`.
+fn env_with(rows: Value, bundles: Value, policy: &str, configure: impl FnOnce(&mut Serving)) -> Env {
+    let db = Db::open_in_memory();
+    let table = crate::endpoints::parse(&rows.to_string()).unwrap();
+    crate::endpoints::replace(&db, &table).unwrap();
+    crate::bundles::replace(&db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
+    let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
+    let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()));
+    configure(&mut serving);
+    let state = AppState { db, liveness: Arc::new(Liveness::default()), public_url: None, serving: Arc::new(serving) };
+    Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }
+}
+
+fn env(rows: Value, bundles: Value, policy: &str) -> Env {
+    env_with(rows, bundles, policy, |_| {})
+}
+
+const WIDE: &str = r#"{"models": ["*"], "services": ["llm"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 1000}"#;
+
+fn row(service: &str, url: &str, id: &str, group: &str, extra: Value) -> Value {
+    let mut row = json!({"service": service, "url": url, "model": "gemma4", "id": id, "group": group, "temperature": ""});
+    row.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    row
+}
+
+async fn send(app: &Router, token: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Response {
+    let mut request = Request::builder().method("POST").uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    app.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap()
+}
+
+async fn call(app: &Router, token: &str, path: &str, headers: &[(&str, &str)], body: Value) -> (StatusCode, HeaderMap, String) {
+    let response = send(app, token, path, headers, body).await;
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 1 << 24).await.unwrap();
+    (parts.status, parts.headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+fn json_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}: {text}"))
+}
+
+fn tool_schema() -> Value {
+    json!({"type": "object", "properties": {"x": {"type": "integer"}}})
+}
+
+fn request_in(dialect: Dialect, model: &str, stream: bool) -> Value {
+    match dialect {
+        Dialect::OpenAi => json!({
+            "model": model, "stream": stream, "stream_options": {"include_usage": true},
+            "messages": [{"role": "user", "content": "say hello"}],
+            "tools": [{"type": "function", "function": {"name": "look", "description": "d", "parameters": tool_schema()}}]
+        }),
+        Dialect::Anthropic => json!({
+            "model": model, "max_tokens": 100, "stream": stream,
+            "messages": [{"role": "user", "content": "say hello"}],
+            "tools": [{"name": "look", "description": "d", "input_schema": tool_schema()}]
+        }),
+    }
+}
+
+fn path_of(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::OpenAi => "/v1/chat/completions",
+        Dialect::Anthropic => "/v1/messages",
+    }
+}
+
+/// The `data:` payloads of an event stream, with the event name of each
+/// (OpenAI's have none).
+fn sse_events(text: &str) -> Vec<(String, Value)> {
+    text.split("\n\n")
+        .filter(|chunk| !chunk.trim().is_empty())
+        .filter_map(|chunk| {
+            let name = chunk.lines().find_map(|line| line.strip_prefix("event: ")).unwrap_or("").to_string();
+            let data = chunk.lines().find_map(|line| line.strip_prefix("data: "))?;
+            (data != "[DONE]").then(|| (name, json_of(data)))
+        })
+        .collect()
+}
+
+/// What a reply says in the form a family writes it: its text, and its tool
+/// calls as (name, arguments).
+fn answer_of(dialect: Dialect, stream: bool, text: &str) -> (String, Vec<(String, Value)>) {
+    match (dialect, stream) {
+        (Dialect::OpenAi, false) => {
+            let message = &json_of(text)["choices"][0]["message"];
+            let calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
+            (
+                message["content"].as_str().unwrap_or("").to_string(),
+                calls.iter().map(|call| (call["function"]["name"].as_str().unwrap().to_string(), json_of(call["function"]["arguments"].as_str().unwrap()))).collect(),
+            )
+        }
+        (Dialect::OpenAi, true) => {
+            let mut content = String::new();
+            let mut calls: Vec<(String, String)> = Vec::new();
+            for (_, chunk) in sse_events(text) {
+                let Some(choice) = chunk["choices"].get(0) else { continue };
+                content.push_str(choice["delta"]["content"].as_str().unwrap_or(""));
+                for call in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
+                    let at = call["index"].as_u64().unwrap() as usize;
+                    while calls.len() <= at {
+                        calls.push((String::new(), String::new()));
+                    }
+                    calls[at].0.push_str(call["function"]["name"].as_str().unwrap_or(""));
+                    calls[at].1.push_str(call["function"]["arguments"].as_str().unwrap_or(""));
+                }
+            }
+            (content, calls.into_iter().map(|(name, arguments)| (name, json_of(&arguments))).collect())
+        }
+        (Dialect::Anthropic, false) => {
+            let message = json_of(text);
+            let blocks = message["content"].as_array().unwrap();
+            (
+                blocks.iter().filter(|block| block["type"] == "text").map(|block| block["text"].as_str().unwrap()).collect(),
+                blocks.iter().filter(|block| block["type"] == "tool_use").map(|block| (block["name"].as_str().unwrap().to_string(), block["input"].clone())).collect(),
+            )
+        }
+        (Dialect::Anthropic, true) => {
+            let mut content = String::new();
+            let mut calls: Vec<(usize, String, String)> = Vec::new();
+            for (_, event) in sse_events(text) {
+                match event["type"].as_str() {
+                    Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
+                        calls.push((event["index"].as_u64().unwrap() as usize, event["content_block"]["name"].as_str().unwrap().to_string(), String::new()))
+                    }
+                    Some("content_block_delta") => match event["delta"]["type"].as_str() {
+                        Some("text_delta") => content.push_str(event["delta"]["text"].as_str().unwrap()),
+                        Some("input_json_delta") => {
+                            let index = event["index"].as_u64().unwrap() as usize;
+                            calls.iter_mut().find(|call| call.0 == index).unwrap().2.push_str(event["delta"]["partial_json"].as_str().unwrap());
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            (content, calls.into_iter().map(|(_, name, arguments)| (name, json_of(&arguments))).collect())
+        }
+    }
+}
+
+/// Every family a request comes in by, to every family a row speaks, whole and
+/// streamed: the caller gets the text and the tool call in its own family's
+/// form, and the row's server is spoken to in its own.
+#[tokio::test]
+async fn every_family_in_reaches_every_family_out() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({"thinking": "toggle"})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for (row_id, upstream) in [("oa", &openai), ("ol", &ollama), ("an", &anthropic)] {
+            for stream in [false, true] {
+                let before = upstream.requests().len();
+                let (status, headers, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, row_id, stream)).await;
+                let said = format!("{dialect:?} -> {row_id} stream={stream}: {body}");
+                assert_eq!(status, StatusCode::OK, "{said}");
+                assert_eq!(headers.get("x-ai-row").unwrap(), row_id);
+                assert_eq!(headers.get("x-ai-class").unwrap(), "interactive");
+                let (text, calls) = answer_of(dialect, stream, &body);
+                assert_eq!(text, "hello", "{said}");
+                assert_eq!(calls, vec![("look".to_string(), json!({"x": 1}))], "{said}");
+
+                let sent = &upstream.requests()[before];
+                assert_eq!(sent["stream"] == true, stream, "{said}");
+                match row_id {
+                    "oa" => {
+                        assert_eq!(sent["tools"][0]["function"]["name"], "look", "{said}");
+                        assert_eq!(sent["messages"][0], json!({"role": "user", "content": "say hello"}), "{said}");
+                    }
+                    "ol" => {
+                        assert_eq!(sent["tools"][0]["function"]["parameters"], tool_schema(), "{said}");
+                        assert_eq!(sent["messages"][0]["content"], "say hello", "{said}");
+                    }
+                    _ => {
+                        assert_eq!(sent["tools"][0]["input_schema"], tool_schema(), "{said}");
+                        assert_eq!(sent["messages"][0]["content"][0]["text"], "say hello", "{said}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A usage report goes out the way each family gives it.
+#[tokio::test]
+async fn usage_and_the_end_of_the_reply_are_reported() {
+    let fake = Fake::new();
+    let env = env(json!([row("ollama", &ollama_upstream(fake.clone()).await, "ol", "g1", json!({}))]), json!([]), WIDE);
+    let (_, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "ol", false)).await;
+    let out = json_of(&body);
+    assert_eq!(out["usage"], json!({"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}));
+    assert_eq!(out["choices"][0]["finish_reason"], "tool_calls");
+    assert_eq!(out["model"], "ol");
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], request_in(Dialect::Anthropic, "ol", true)).await;
+    let events = sse_events(&body);
+    let delta = events.iter().find(|(name, _)| name == "message_delta").unwrap();
+    assert_eq!((delta.1["delta"]["stop_reason"].as_str(), delta.1["usage"]["output_tokens"].as_u64()), (Some("tool_use"), Some(3)));
+    assert_eq!(events.last().unwrap().0, "message_stop");
+    let (_, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "ol", true)).await;
+    let chunks = sse_events(&body);
+    assert_eq!(chunks.last().unwrap().1["usage"]["completion_tokens"], 3, "the usage chunk a caller asked for");
+    assert!(body.ends_with("data: [DONE]\n\n"));
+}
+
+/// A tool call and its result go to each family in its own form: arguments as
+/// a string to OpenAI, an object to Ollama, `tool_use` and `tool_result` to
+/// Anthropic.
+#[tokio::test]
+async fn a_tool_result_goes_to_each_family_in_its_own_form() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let by_openai = |model: &str| {
+        json!({"model": model, "messages": [
+            {"role": "user", "content": "look"},
+            {"role": "assistant", "content": null, "tool_calls": [{"id": "call_9", "type": "function", "function": {"name": "look", "arguments": "{\"x\": 2}"}}]},
+            {"role": "tool", "tool_call_id": "call_9", "content": "seen"}
+        ], "tools": [{"type": "function", "function": {"name": "look", "parameters": tool_schema()}}]})
+    };
+    let by_anthropic = |model: &str| {
+        json!({"model": model, "max_tokens": 10, "messages": [
+            {"role": "user", "content": "look"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_9", "name": "look", "input": {"x": 2}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_9", "content": "seen"}]}
+        ], "tools": [{"name": "look", "input_schema": tool_schema()}]})
+    };
+    for (dialect, make) in [(Dialect::OpenAi, &by_openai as &dyn Fn(&str) -> Value), (Dialect::Anthropic, &by_anthropic)] {
+        for (row_id, upstream) in [("oa", &openai), ("ol", &ollama), ("an", &anthropic)] {
+            let before = upstream.requests().len();
+            let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], make(row_id)).await;
+            assert_eq!(status, StatusCode::OK, "{dialect:?} -> {row_id}: {body}");
+            let sent = &upstream.requests()[before];
+            let messages = sent["messages"].as_array().unwrap();
+            let id = if dialect == Dialect::OpenAi { "call_9" } else { "toolu_9" };
+            match row_id {
+                "oa" => {
+                    let call = &messages[1]["tool_calls"][0];
+                    assert_eq!(call["function"]["arguments"], "{\"x\":2}", "a string, {dialect:?}");
+                    assert_eq!(call["id"], id);
+                    assert_eq!((messages[2]["role"].as_str(), messages[2]["tool_call_id"].as_str(), messages[2]["content"].as_str()), (Some("tool"), Some(id), Some("seen")));
+                }
+                "ol" => {
+                    assert_eq!(messages[1]["tool_calls"][0]["function"]["arguments"], json!({"x": 2}), "an object, {dialect:?}");
+                    assert_eq!(messages[2]["tool_name"], "look");
+                    assert_eq!(messages[2]["content"], "seen");
+                }
+                _ => {
+                    assert_eq!(messages[1]["content"][0], json!({"type": "tool_use", "id": id, "name": "look", "input": {"x": 2}}), "{dialect:?}");
+                    assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+                    assert_eq!(messages[2]["content"][0]["tool_use_id"], id);
+                }
+            }
+        }
+    }
+}
+
+/// An image goes to each family as it takes one.
+#[tokio::test]
+async fn an_image_goes_to_each_family_as_it_takes_one() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({"images": true})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({"images": true})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({"images": true})),
+        row("openai", &openai_upstream(Fake::new()).await, "blind", "g4", json!({"images": false})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let by_openai = |model: &str| json!({"model": model, "messages": [{"role": "user", "content": [{"type": "text", "text": "what"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]});
+    for row_id in ["oa", "ol", "an"] {
+        let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], by_openai(row_id)).await;
+        assert_eq!(status, StatusCode::OK, "{row_id}: {body}");
+    }
+    let sent = &openai.requests()[0]["messages"][0]["content"];
+    assert!(sent.as_array().unwrap().iter().any(|part| part["type"] == "image_url" && part["image_url"]["url"].as_str().unwrap().ends_with("iVBORw0KGgo=")), "{sent}");
+    assert_eq!(ollama.requests()[0]["messages"][0]["images"], json!(["iVBORw0KGgo="]));
+    assert_eq!(anthropic.requests()[0]["messages"][0]["content"][1]["type"], "image");
+    // A row that takes none, and a link the router would have to fetch.
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], by_openai("blind")).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("images_not_supported")));
+    let link = json!({"model": "oa", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}]}]});
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], link).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("unsupported_image_url")));
+}
+
+/// An Anthropic row's thoughts are given with their signature, in a stream and
+/// whole; a caller that sends them back gets them to the row, and a request
+/// that goes to a row of another family leaves them out.
+#[tokio::test]
+async fn an_anthropic_rows_signed_thoughts_come_back_to_it() {
+    let fake = Fake::signing("SIG-A");
+    let ollama = Fake::new();
+    let rows = json!([
+        row("anthropic", &anthropic_upstream(fake.clone()).await, "an", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let ask = |stream: bool| {
+        let mut body = request_in(Dialect::Anthropic, "an", stream);
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": 1000});
+        body
+    };
+
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(false)).await;
+    assert_eq!(json_of(&body)["content"][0], json!({"type": "thinking", "thinking": "hm", "signature": "SIG-A"}));
+
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(true)).await;
+    let events = sse_events(&body);
+    let at = |kind: &str| events.iter().position(|(_, event)| event["delta"]["type"] == kind).unwrap_or_else(|| panic!("no {kind}: {body}"));
+    assert_eq!(events[at("signature_delta")].1["delta"]["signature"], "SIG-A");
+    assert!(at("thinking_delta") < at("signature_delta") && at("signature_delta") < at("text_delta"), "a thought is signed before the text: {body}");
+
+    // The caller returns what it was given.
+    let history = json!([
+        {"role": "user", "content": "look"},
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "hm", "signature": "SIG-A"},
+            {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {"x": 1}}
+        ]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]}
+    ]);
+    let mut again = ask(false);
+    again["messages"] = history.clone();
+    let before = fake.requests().len();
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], again).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = &fake.requests()[before]["messages"][1]["content"];
+    assert_eq!(sent[0], json!({"type": "thinking", "thinking": "hm", "signature": "SIG-A"}), "the signature goes back as it came: {sent}");
+    assert_eq!(sent[1]["type"], "tool_use");
+
+    // A thought nobody signed is not sent to a row that would refuse it.
+    let mut unsigned = ask(false);
+    unsigned["messages"] = json!([
+        {"role": "user", "content": "look"},
+        {"role": "assistant", "content": [{"type": "thinking", "thinking": "hm", "signature": ""}, {"type": "text", "text": "ok"}]},
+        {"role": "user", "content": "go on"}
+    ]);
+    let before = fake.requests().len();
+    call(&env.app, &env.token, "/v1/messages", &[], unsigned).await;
+    let sent = &fake.requests()[before]["messages"][1]["content"];
+    assert!(sent.as_array().unwrap().iter().all(|block| block["type"] != "thinking"), "{sent}");
+
+    // To a row of another family the thoughts do not go; the row is spoken to in its own form.
+    let mut other = ask(false);
+    other["model"] = json!("ol");
+    other["messages"] = history;
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], other).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!ollama.requests()[0].to_string().contains("SIG-A"));
+    // And what it thinks is shown to a caller that asked, as a thought nobody signed.
+    let mut thinking_ollama = ask(false);
+    thinking_ollama["model"] = json!("ol");
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], thinking_ollama).await;
+    assert_eq!(json_of(&body)["content"][0]["type"], "text", "this model has no thoughts to show: {body}");
+}
+
+/// A bundle's thoughts stay with the row that made them: a request a bundle
+/// gives to another row than the last leaves them out.
+#[tokio::test]
+async fn a_bundles_thoughts_do_not_move_to_another_row() {
+    let (first, second) = (Fake::signing("SIG-1"), Fake::signing("SIG-2"));
+    let rows = json!([
+        row("anthropic", &anthropic_upstream(first.clone()).await, "an1", "g1", json!({})),
+        row("anthropic", &anthropic_upstream(second.clone()).await, "an2", "g2", json!({})),
+    ]);
+    let env = env(rows, json!([{"id": "claude", "members": ["an1", "an2"]}]), WIDE);
+    let ask = |messages: Value| {
+        let mut body = request_in(Dialect::Anthropic, "claude", false);
+        body["thinking"] = json!({"type": "adaptive"});
+        body["messages"] = messages;
+        body
+    };
+    let (_, headers, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(json!([{"role": "user", "content": "hi"}]))).await;
+    assert_eq!(headers.get("x-ai-row").unwrap(), "an1", "the bundle's first row");
+    let thought = json_of(&body)["content"][0].clone();
+    assert_eq!(thought["signature"], "SIG-1");
+    let history = json!([
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [thought, {"type": "text", "text": "hello"}]},
+        {"role": "user", "content": "go on"}
+    ]);
+
+    // The row is free: the conversation stays on it, and its thought goes back.
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/messages", &[], ask(history.clone())).await;
+    assert_eq!(headers.get("x-ai-row").unwrap(), "an1");
+    assert_eq!(first.requests().last().unwrap()["messages"][1]["content"][0]["signature"], "SIG-1");
+
+    // The row's slot is taken: the bundle gives the request to the other row, which never saw the thought.
+    let row_one = rag_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap(), &Default::default()).remove(0);
+    let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
+    let (_, headers, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(history)).await;
+    assert_eq!(headers.get("x-ai-row").unwrap(), "an2", "{body}");
+    let received = second.requests();
+    let sent = &received.last().unwrap()["messages"][1]["content"];
+    assert!(sent.as_array().unwrap().iter().all(|block| block["type"] != "thinking"), "{sent}");
+    drop(busy);
+}
+
+/// A bundle goes round a row that is down, and answers 503 when all are.
+#[tokio::test]
+async fn a_bundle_goes_round_a_row_that_is_down() {
+    let (first, second) = (Fake::new(), Fake::new());
+    let (first_url, second_url) = (openai_upstream(first.clone()).await, openai_upstream(second.clone()).await);
+    let rows = json!([row("openai", &first_url, "one", "g1", json!({})), row("openai", &second_url, "two", "g2", json!({}))]);
+    let env = env(rows, json!([{"id": "gemma", "members": ["one", "two"]}]), WIDE);
+    let ask = || request_in(Dialect::OpenAi, "gemma", false);
+
+    env.state.liveness.found("openai", &first_url, Reach::Down);
+    let (status, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "two"));
+    assert!(first.requests().is_empty());
+
+    env.state.liveness.found("openai", &second_url, Reach::Down);
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_down")));
+    assert!(headers.get("retry-after").is_some());
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "one", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_down")), "a row asked for by name, too");
+}
+
+/// A request that fills a row's slots goes to the other row of a bundle, and a
+/// bundle keeps a conversation on its row while the row is free.
+#[tokio::test]
+async fn a_bundle_keeps_its_row_and_goes_round_a_full_one() {
+    let (first, second) = (Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({})),
+        row("openai", &openai_upstream(second.clone()).await, "two", "g2", json!({})),
+    ]);
+    let env = env(rows, json!([{"id": "gemma", "label": "Gemma", "members": ["one", "two"]}]), WIDE);
+    let ask = || request_in(Dialect::OpenAi, "gemma", false);
+    let row_of = |headers: &HeaderMap| headers.get("x-ai-row").unwrap().to_str().unwrap().to_string();
+
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(row_of(&headers), "one");
+    let table = crate::endpoints::load(&env.state.db).unwrap();
+    let models = rag_core::config::llm_models(&table, &Default::default());
+    let held = env.state.serving.slots.acquire(&models[0], "someone", Duration::from_secs(1)).await.unwrap();
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(row_of(&headers), "two", "the first row has no free slot");
+    drop(held);
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(row_of(&headers), "two", "the conversation stays on the row that answered last, while it is free");
+    // The upstream is spoken to by its own model name, not the bundle's.
+    assert_eq!(second.requests()[0]["model"], "gemma4");
+}
+
+/// The class a request is served in: the header, `service_tier`, the token's
+/// default, and a cap.
+#[tokio::test]
+async fn the_class_is_read_and_lowered_to_what_the_token_may_have() {
+    let fake = Fake::new();
+    let rows = json!([row("openai", &openai_upstream(fake).await, "oa", "g1", json!({}))]);
+    let policy = r#"{"models": ["*"], "services": ["llm"], "default_class": "user_job", "max_class": "user_job", "concurrency": {"user_job": 5, "batch": 5}}"#;
+    let env = env(rows, json!([]), policy);
+    let class_of = |headers: &HeaderMap| headers.get("x-ai-class").unwrap().to_str().unwrap().to_string();
+    let ask = || request_in(Dialect::OpenAi, "oa", false);
+
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(class_of(&headers), "user_job", "the token's default");
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "interactive")], ask()).await;
+    assert_eq!(class_of(&headers), "user_job", "a request for more is brought down to the cap");
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "batch")], ask()).await;
+    assert_eq!(class_of(&headers), "batch");
+    let mut flex = ask();
+    flex["service_tier"] = json!("flex");
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], flex).await;
+    assert_eq!(class_of(&headers), "batch", "flex is batch");
+    let mut flex_and_header = request_in(Dialect::OpenAi, "oa", false);
+    flex_and_header["service_tier"] = json!("flex");
+    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "user-job")], flex_and_header).await;
+    assert_eq!(class_of(&headers), "user_job", "the header says it and wins; a dash is read as an underscore");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "urgent")], ask()).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_priority")));
+}
+
+/// Over a class's running requests a token is told to come back; the classes
+/// are counted apart; a request that ends makes room.
+#[tokio::test]
+async fn a_token_over_its_running_requests_gets_a_429_with_retry_after() {
+    let fake = Fake::slow(400);
+    let rows = json!([row("openai", &openai_upstream(fake.clone()).await, "oa", "g1", json!({"max_parallel": 4}))]);
+    let policy = r#"{"models": ["*"], "services": ["llm"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}}"#;
+    let env = env(rows, json!([]), policy);
+    let ask = || request_in(Dialect::OpenAi, "oa", false);
+
+    let running = tokio::spawn({
+        let (app, token, body) = (env.app.clone(), env.token.clone(), ask());
+        async move { call(&app, &token, "/v1/chat/completions", &[], body).await }
+    });
+    while fake.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("too_many_running")));
+    assert_eq!(headers.get("retry-after").unwrap(), "1");
+    assert_eq!(json_of(&body)["error"]["type"], "rate_limit_error");
+    let (status, _, _) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-priority", "batch")], ask()).await;
+    assert_eq!(status, StatusCode::OK, "another class has its own count");
+    assert_eq!(running.await.unwrap().0, StatusCode::OK);
+    let (status, _, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(status, StatusCode::OK, "a request that ended makes room");
+    assert_eq!(env.state.serving.limits.running_of(&tokens::list(&env.state.db).unwrap()[0].id, LeaseClass::Interactive), 0);
+}
+
+#[tokio::test]
+async fn a_token_over_its_requests_a_minute_gets_a_429() {
+    let fake = Fake::new();
+    let rows = json!([row("openai", &openai_upstream(fake.clone()).await, "oa", "g1", json!({}))]);
+    let policy = r#"{"models": ["*"], "services": ["llm"], "rate_per_minute": 2, "concurrency": {"interactive": 9}}"#;
+    let env = env(rows, json!([]), policy);
+    for _ in 0..2 {
+        assert_eq!(call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", false)).await.0, StatusCode::OK);
+    }
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited")));
+    let wait: u64 = headers.get("retry-after").unwrap().to_str().unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    assert_eq!(fake.requests().len(), 2, "the third did not reach the row");
+}
+
+/// A request that waits too long for a row's slot is told so; one that would
+/// wait behind a long queue is refused at once.
+#[tokio::test]
+async fn a_full_row_makes_a_request_wait_then_gives_up() {
+    let fake = Fake::new();
+    let rows = json!([row("openai", &openai_upstream(fake.clone()).await, "oa", "g1", json!({}))]);
+    let env = env_with(rows, json!([]), WIDE, |serving| serving.slot_wait = Duration::from_millis(300));
+    let table = crate::endpoints::load(&env.state.db).unwrap();
+    let model = rag_core::config::llm_models(&table, &Default::default()).remove(0);
+    let held = env.state.serving.slots.acquire(&model, "someone", Duration::from_secs(1)).await.unwrap();
+
+    let started = std::time::Instant::now();
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("rows_busy")));
+    assert!(headers.get("retry-after").is_some());
+    assert!(started.elapsed() >= Duration::from_millis(250), "it waited its time first");
+    assert_eq!(env.state.serving.slots.waiting(&model), 0, "and left the queue");
+    assert!(fake.requests().is_empty());
+
+    // 32 others wait already.
+    let waiters: Vec<_> = (0..MAX_WAITING_PER_ROW)
+        .map(|n| {
+            let (state, model) = (env.state.clone(), model.clone());
+            tokio::spawn(async move { state.serving.slots.acquire(&model, &format!("w{n}"), Duration::from_secs(30)).await })
+        })
+        .collect();
+    while env.state.serving.slots.waiting(&model) < MAX_WAITING_PER_ROW {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("queue_full")));
+    assert!(headers.get("retry-after").is_some());
+    for waiter in waiters {
+        waiter.abort();
+    }
+    drop(held);
+}
+
+/// The slots of a row are given round the tokens that wait: a token with one
+/// request is not behind another's whole queue.
+#[tokio::test]
+async fn the_slots_of_a_row_are_given_round_the_tokens() {
+    let fake = Fake::slow(150);
+    let rows = json!([row("openai", &openai_upstream(fake.clone()).await, "oa", "g1", json!({}))]);
+    let env = env(rows, json!([]), WIDE);
+    let (_, other) = tokens::create(&env.state.db, "other", Policy::parse(WIDE).unwrap()).unwrap();
+    let other = other.expose().to_string();
+    let table = crate::endpoints::load(&env.state.db).unwrap();
+    let model = rag_core::config::llm_models(&table, &Default::default()).remove(0);
+
+    let ask = |text: &str| json!({"model": "oa", "messages": [{"role": "user", "content": text}]});
+    let spawn_call = |token: String, text: &'static str| {
+        let (app, body) = (env.app.clone(), ask(text));
+        tokio::spawn(async move { call(&app, &token, "/v1/chat/completions", &[], body).await.0 })
+    };
+    let mut calls = vec![spawn_call(env.token.clone(), "a1")];
+    while fake.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for (waiting, (token, text)) in [(1, (env.token.clone(), "a2")), (2, (env.token.clone(), "a3")), (3, (other, "b1"))] {
+        calls.push(spawn_call(token, text));
+        while env.state.serving.slots.waiting(&model) < waiting {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    for call in calls {
+        assert_eq!(call.await.unwrap(), StatusCode::OK);
+    }
+    let order: Vec<String> = fake.requests().iter().map(|body| body["messages"][0]["content"].as_str().unwrap().to_string()).collect();
+    assert_eq!(order, ["a1", "b1", "a2", "a3"], "the second token is served before the first token's second request");
+}
+
+/// The caller going away stops the row and gives everything back.
+#[tokio::test]
+async fn a_caller_that_goes_away_gives_the_request_back() {
+    let rows = json!([row("openai", &slow_stream_upstream().await, "oa", "g1", json!({}))]);
+    let env = env(rows, json!([]), WIDE);
+    let table = crate::endpoints::load(&env.state.db).unwrap();
+    let model = rag_core::config::llm_models(&table, &Default::default()).remove(0);
+    let token_id = tokens::list(&env.state.db).unwrap()[0].id.clone();
+
+    let response = send(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("chat.completion.chunk"));
+    assert_eq!(env.state.serving.limits.running_of(&token_id, LeaseClass::Interactive), 1);
+    assert!(!env.state.serving.slots.is_free(&model), "the slot is held while it streams");
+    drop(body);
+    let started = std::time::Instant::now();
+    while env.state.serving.limits.running_of(&token_id, LeaseClass::Interactive) != 0 || !env.state.serving.slots.is_free(&model) {
+        assert!(started.elapsed() < Duration::from_secs(5), "the request was not given back");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// An upstream that streams a piece every 50 ms for a long time.
+async fn slow_stream_upstream() -> String {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            let chunks = futures::stream::unfold(0usize, |n| async move {
+                if n > 200 {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let line = format!("data: {}\n\n", json!({"choices": [{"delta": {"content": format!("t{n}")}}]}));
+                Some((Ok::<_, Infallible>(Bytes::from(line)), n + 1))
+            });
+            Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(chunks)).unwrap()
+        }),
+    );
+    format!("{}/v1", serve_app(app).await)
+}
+
+#[tokio::test]
+async fn a_failing_row_is_a_502_whole_and_streamed() {
+    let rows = json!([
+        row("openai", &openai_upstream(Fake::failing()).await, "bad_openai", "g1", json!({})),
+        row("ollama", &ollama_upstream(Fake::failing()).await, "bad_ollama", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(Fake::failing()).await, "bad_anthropic", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+        for row_id in ["bad_openai", "bad_ollama", "bad_anthropic"] {
+            for stream in [false, true] {
+                let (status, _, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, row_id, stream)).await;
+                assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream_error")), "{dialect:?} {row_id} {stream}: {body}");
+                assert!(!body.contains("boom"), "what the row said is not passed on");
+            }
+        }
+    }
+    let table = crate::endpoints::load(&env.state.db).unwrap();
+    let model = rag_core::config::llm_models(&table, &Default::default()).remove(0);
+    assert!(env.state.serving.slots.is_free(&model), "a failed request gave its slot back");
+}
+
+/// `GET /v1/models` lists what the token can name, once for both families; a
+/// name the policy does not give is not found.
+#[tokio::test]
+async fn the_models_are_what_the_policy_gives() {
+    let rows = json!([
+        row("openai", "http://127.0.0.1:1/v1", "local", "g1", json!({"context_length": 4096})),
+        row("openai", "https://api.openai.com/v1", "cloud", "g2", json!({"context_length": 1024})),
+        json!({"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "g3"}),
+    ]);
+    let bundles = json!([{"id": "gemma", "label": "Gemma", "members": ["local", "cloud"]}]);
+    let env = env(rows, bundles, r#"{"models": ["local", "gemma"], "services": ["llm", "ocr"], "external_providers": true}"#);
+    let get = |path: &str| {
+        let request = Request::builder().uri(path.to_string()).header("authorization", format!("Bearer {}", env.token)).body(Body::empty()).unwrap();
+        let app = env.app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let (parts, body) = response.into_parts();
+            (parts.status, json_of(core::str::from_utf8(&axum::body::to_bytes(body, 1 << 20).await.unwrap()).unwrap()))
+        }
+    };
+    let (status, list) = get("/v1/models").await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = list["data"].as_array().unwrap().iter().map(|model| model["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["local", "gemma"], "the OCR row is no model, and 'cloud' is not listed by name");
+    assert_eq!((list["object"].as_str(), list["has_more"].as_bool(), list["first_id"].as_str(), list["last_id"].as_str()), (Some("list"), Some(false), Some("local"), Some("gemma")));
+    let gemma = &list["data"][1];
+    assert_eq!((gemma["kind"].as_str(), gemma["display_name"].as_str(), gemma["type"].as_str(), gemma["object"].as_str()), (Some("bundle"), Some("Gemma"), Some("model"), Some("model")));
+    assert_eq!(gemma["context_length"], 1024, "the shortest window of its rows");
+    assert!(!list.to_string().contains("api.openai.com"), "no address");
+
+    let (status, one) = get("/v1/models/gemma").await;
+    assert_eq!((status, one["id"].as_str()), (StatusCode::OK, Some("gemma")));
+    let (status, missing) = get("/v1/models/cloud").await;
+    assert_eq!((status, missing["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")));
+
+    for model in ["cloud", "ocr", "nobody"] {
+        let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], json!({"model": model, "messages": [{"role": "user", "content": "x"}]})).await;
+        assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "{model}");
+    }
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], json!({"messages": []})).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("model_missing")));
+}
+
+#[tokio::test]
+async fn a_token_without_the_llm_service_is_refused_and_a_bad_body_is_named() {
+    let rows = json!([row("openai", "http://127.0.0.1:1/v1", "local", "g1", json!({}))]);
+    let env = env(rows, json!([]), r#"{"models": ["*"], "services": ["ocr"]}"#);
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "local", false)).await;
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("service_not_allowed")));
+    let request = Request::builder().method("POST").uri("/v1/messages").header("authorization", format!("Bearer {}", env.token)).body(Body::from("not json")).unwrap();
+    let response = env.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    // Anthropic's SDKs send the key in x-api-key, and the error is read by either family.
+    let request = Request::builder().method("POST").uri("/v1/messages").header("x-api-key", &env.token).body(Body::from(request_in(Dialect::Anthropic, "local", false).to_string())).unwrap();
+    let response = env.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = json_of(core::str::from_utf8(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap());
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!((body["type"].as_str(), body["error"]["type"].as_str(), body["error"]["message"].as_str()), (Some("error"), Some("permission_error"), Some("service_not_allowed")));
+}

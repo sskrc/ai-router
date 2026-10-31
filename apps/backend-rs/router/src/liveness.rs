@@ -84,6 +84,14 @@ pub struct Liveness {
     snapshot: RwLock<Arc<Snapshot>>,
 }
 
+/// The choice among a bundle's rows (`rag_core::llm_bundles::choose_member`)
+/// reads the register as it is: a server not asked yet counts as up.
+impl rag_core::row_choice::RowLiveness for Liveness {
+    fn answers(&self, service: &str, url: &str) -> bool {
+        self.reach_of(service, url) != Reach::Down
+    }
+}
+
 fn same_url(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
