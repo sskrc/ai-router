@@ -15,7 +15,10 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 - `apps/backend-rs/src/ai_chat/tool_spec.rs`: 組み込みのツールの表。ツールごとに 1 行 (`ToolSpec`: 名前・分類・スイッチ・スキーマ・画面に出す引数・根拠の扱い・プロンプトの案内) を持ち、読み取りの一覧・確認待ちになるツールの一覧・サブエージェントに渡すツール・ループの番人の扱いはこの行から決まる。振り分けは `Tool` の列挙型で分けるので、行を足して振り分けを書き忘れるとコンパイルが通らない。画面は試験が書く `chatTools.generated.ts` で同じ表を読む
 - `apps/backend-rs/src/ai_chat/schema.rs`: ツール定義 (モデルに渡すスキーマ、表の行ごとに 1 つ)
 - `apps/backend-rs/src/ai_chat/mcp.rs`: MCP Host/Client。外部 MCP サーバーの `tools/list` と `tools/call` を担当
-- `apps/backend-rs/src/ai_chat/runtime.rs`: チャットのリクエスト処理、ツール呼び出しのループ、ストリーミング
+- `apps/backend-rs/src/ai_chat/runtime.rs`: ターンの始まり (モデルの行の選択・順番待ち・ストリーミング)、確認待ちのカードの実行 (`run_operation`)
+- `apps/backend-rs/src/ai_chat/turn_loop.rs`: ターンのループ (`run_turn`)。前のやり取りを受け取り、出来事を流し、ターンの結果と `transcript_append` を返す。会話の保存は持たない (下の「ループとドライバー」)
+- `apps/backend-rs/src/ai_chat/turn_driver.rs` / `persistence.rs`: ターンの前に読み、後に書く側 (`TurnDriver`)
+- `apps/backend-rs/src/ai_chat/ports.rs` / `server_ports.rs`: ループが頼む 3 つの口 (設定・確認待ちのカードの店・会話のファイルの店) と、サーバーの実装 (SQLite とプール)
 - `apps/backend-rs/src/ai_chat/tools.rs`: ツール実行の振り分け (`dispatch_tool`) と、一般ファイルの検索/一覧/読み取り/編集/作成/移動/削除、yt-dlp、ffmpeg、写真系のツールの実行
 - `apps/backend-rs/src/ai_chat/searxng.rs`: 公開 web 検索のツール (`web_search`)
 - `apps/backend-rs/src/ai_chat/operations.rs`: pending_operation の実行
@@ -299,8 +302,19 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 「常に許可」の鍵は `host:<呼び手の id>:<カードの approval_key>` です (カードに書かれている。`approval_key` が無ければツールの名前)。呼び手が組み込みのツールの鍵と同じ綴りを書いても、通りません。
 - カードのクリックは、ターンとは別のリクエストです。ターンが始まるとき、そのターンの呼び手を (利用者, 呼び手の id) で覚え、カードを承認すると、その呼び手に `execute` を頼みます。再起動すると呼び手のつながりは消えるので、再起動の前に作ったカードは「つながっていません」で断り、カードは残ります。
 - 型 (`ApprovalCard` ほか) は `apps/frontend-web/src/types/hostTools.generated.ts` に、試験が書き出します。
+- 画面は、カードを次のように描きます (ai-router-2026-11-01.md F4、`components/AIChat/ApprovalCard.tsx`)。見出し (「実行確認が必要です」) と「実行」「常に許可」「却下」のボタンはチャットのもので、どのカードも同じです。その間の本文は、`ChatHost.cardKinds` (種類 → 描く部品) に登録された描き方で描きます。引く名前は、アプリのカード (`host_tool`) ではそのアプリが付けた `ApprovalCard::kind`、サーバー自身の確認待ち (編集・移動・MCP など) ではその操作の `kind` です。登録の無い種類は、汎用の描き方で `title`・`summary`・`preview` を描きます。`preview` は `format` で描き分け、`diff` は差分 (+/− の行数つき)、`markdown` は返事と同じ Markdown (画像は、チャットが読み込んでよい所のものだけ)、`json` は送る引数、`text` はそのままの文字です。長い中身は 8 行か 800 文字から先を畳みます。`json` は、キーの名前に `secret`・`token`・`password`・`api_key`・`authorization`・`cookie`・`session`・`credential` などを含む値を `[伏せ字: N 文字]` に伏せます (MCP のカードと同じ決まり)。RAG-System は、自分の操作の種類 (ファイルのツール・MCP・生成など) を `components/RagSystemChat/ragCardKinds.ts` で登録しています。
 - 呼び手の答えには、ほかに次の欄があります。`done` の `sources` (答えの根拠として画面に並べるもの)・`images` (モデルに見せる画像、base64)・`data` (結果のほかの欄。画面のイベントにそのまま出る)、`failed` の `message_without_content` (読みを確認する行へは、ファイルの中身を引いた文)、カードの `fields` (呼び手が自分の描き方を登録した `kind` の、描くための欄)。`preview` への `done` は「承認するものが無い」(フォルダが既にある、など) で、カードは作りません。
 - この段では、タスクの子 (`task`) には、サーバー自身の呼び手 (ファイル) のツールだけを渡し、アプリが渡したツールは渡しません。
+
+#### ループとドライバー
+
+ターンは 2 つに分かれています (ai-router-2026-11-01.md B4)。
+
+- **ループ** (`turn_loop.rs` の `run_turn`): モデルに聞き、ツールを走らせ、出来事を画面へ流します。会話を持ちません。入力 `TurnInput` は、前のやり取り (`previous`。窓に合わせてループが削ります)・ユーザー自身の指示・会話が何かを読んでいたか (`has_read`)・呼び手のツール・開いているフォルダなどです。出力 `TurnOutcome` は、終わり方 (`Answered`・`Stopped`・`WaitingApproval`・`Failed`)・答え・思考・画面が答えと一緒に描くもの (トレース・根拠・提示したファイル・作業リスト・窓の量)・`transcript_append` です。
+- **`transcript_append`**: このターンが、次にモデルが読むものへ足すメッセージを、読んだ順に並べたものです。答えたカードの呼び出しと結果とその後の文・ユーザーのメッセージ・ステップが足したもの (モデルの呼び出しと思考・ツールの結果・答え)。ループは返すだけで、いまの会話の行にはこの全部を置く場所が無いので、ドライバーは書きません (トレースの `turn_end` に出ます)。次のターンは今までどおり行から前のやり取りを組み立てます。
+- **ドライバー** (`turn_driver.rs` の `TurnDriver`): ターンの前に、ユーザーのメッセージと空のアシスタントの行を書き (最初のトークンの前。読み手が離れても会話に残るため)、ループが要るものを読みます (前のやり取り・窓・ユーザーの指示・読んだ印・答えたカードの記録)。ループを回したあと、閉じる出来事 (`metadata` のあとに `done`。失敗したターンは `done` だけ) を流し、答え・思考・トレース・根拠・提示したファイル・作業リスト・窓の量を行に書きます。
+- ループが頼む口は `ports.rs` の 3 つです。設定 (`CurrentSettings`)、確認待ちのカードの店 (`PendingStore`: `put`・`take`)、会話のファイルの店 (`ChatFiles`: 引く・並べる・実体の場所・先に送った録音・実体を書く・行を足す)。サーバーの実装は `server_ports.rs` (SQLite とプール) です。
+- `ChatContext` は `AppContext` に deref しません。ループが使うのは、設定・HTTP のクライアント・モデルの状態と枠・死活・確認待ちのカードの店・会話のファイルの店で、サーバーの木・ファイル・店は `ChatContext::app` と書いて使う側 (ファイルとメディアのツール・カードの実行・ドライバー) だけが触ります。`lib.rs` の `loop_boundary` が、ループのファイルがサーバーの手 (`.app`・`AppContext`・`ai_chat_store`・`crate::stores`・ドライバーの関数など) を名指さないことを、ソースを読んで確かめます。
 
 #### ファイルのツールは `FsHost`
 
