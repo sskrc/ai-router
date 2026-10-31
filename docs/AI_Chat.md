@@ -289,7 +289,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### 呼び手のツール
 
-チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/src/ai_chat/host_tools.rs`)。ファイルのツールも、のちにこの形で渡します (B3b)。まだ画面や API からは渡せず、渡す道は `ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
+チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/src/ai_chat/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、まだ画面や API からは開いておらず、`ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
 
 - ツール 1 つは `HostToolSpec`: `name`・`description`・`input_schema` に、`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (確認待ちのカードの中身を呼び手が作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (画面での名前) を持ちます。
 - 名前が組み込みのツール・MCP のツール (`mcp__…`)・`tool_search` とぶつかる、呼び手の間で重なる、モデルが呼べない綴り (`[A-Za-z0-9_-]` で 64 文字まで) の場合、`HostToolSet::new` が断り、ターンは始まりません (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate`)。
@@ -299,7 +299,19 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 「常に許可」の鍵は `host:<呼び手の id>:<カードの approval_key>` です (カードに書かれている。`approval_key` が無ければツールの名前)。呼び手が組み込みのツールの鍵と同じ綴りを書いても、通りません。
 - カードのクリックは、ターンとは別のリクエストです。ターンが始まるとき、そのターンの呼び手を (利用者, 呼び手の id) で覚え、カードを承認すると、その呼び手に `execute` を頼みます。再起動すると呼び手のつながりは消えるので、再起動の前に作ったカードは「つながっていません」で断り、カードは残ります。
 - 型 (`ApprovalCard` ほか) は `apps/frontend-web/src/types/hostTools.generated.ts` に、試験が書き出します。
-- この段では、タスクの子 (`task`) には呼び手のツールを渡しません。
+- 呼び手の答えには、ほかに次の欄があります。`done` の `sources` (答えの根拠として画面に並べるもの)・`images` (モデルに見せる画像、base64)・`data` (結果のほかの欄。画面のイベントにそのまま出る)、`failed` の `message_without_content` (読みを確認する行へは、ファイルの中身を引いた文)、カードの `fields` (呼び手が自分の描き方を登録した `kind` の、描くための欄)。`preview` への `done` は「承認するものが無い」(フォルダが既にある、など) で、カードは作りません。
+- この段では、タスクの子 (`task`) には、サーバー自身の呼び手 (ファイル) のツールだけを渡し、アプリが渡したツールは渡しません。
+
+#### ファイルのツールは `FsHost`
+
+ファイルのツールは、組み込みのツールの表 (`ToolSpec`) の行ではなく、サーバー自身の呼び手 `FsHost` (`fs_host.rs`) のツールです。ターンは、アプリのツールと同じに扱います (定義を出し、`HostTools::call` で頼み、変えるツールは `preview` → `execute`)。中身は組み込みだったときのままで、引数・ACL の確かめ方・ファイルを uuid と SHA-256 で固定するカード・読んでから編集の規則・カードの差分・結果は変わりません。
+
+- `FsHost` は `in_process` の呼び手です。呼び出しに時間の上限は付けず、カードは画面が知っている `kind` (`edit_file_replace`・`move_file` など) と欄 (`ApprovalCard::fields` にそのカードを丸ごと) で出し、「常に許可」の鍵はその `kind` のままです (`host:<id>:…` にはしません)。カードを押したときは、ターンを持たない `FsHost` を作って実行します (再起動の後でも押せます)。
+- `operation_ref` は、カードを作ったときに固定した欄 (`operation_id`・`kind`・`target`・`expected_sha256`・`expected_absent`・`create_plan`) の JSON です。引数は押したときにカードから戻ります。画面に出すカードには `operation_ref` を載せません。
+- カードに載るのは、それまでと同じ `kind`・`arguments`・`target`・`preview` に、押したときに誰が実行するかを表す `host_call` (`host`・`tool`・`call_id`) を足したものです。
+- 読むツールは、読みを確認する行ではループが `read_tool` のカードで止めます (鍵は行ごと)。続けて読むツールは同時に走ります。
+- 変えるツール (`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`save_chat_files`) は `approval: always`・`preview: true`、読むツールは `approval: none`・`reads: true`、`save_chat_files` だけが `defer: true` です。ツールの行 (種類・提供元・スイッチ・案内の文・実行中の 1 行) は `fs_host.rs` の `FileTool::spec` に置き、`spec_of` が表の行と同じに引きます。
+- 表の行を外したので、モデルに渡すツールの並びは「組み込み → MCP → ファイル → アプリ」になります。プロンプトの案内の文とカードが出るツールの一覧も、ファイルのツールが先です。
 
 ## RAG 検索ツール
 
