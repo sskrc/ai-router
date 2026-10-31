@@ -1,7 +1,9 @@
-# Two crates: rag-core (core/: what a node runs without the backend, and what
-# the backend builds on) and this one, the backend (architecture-review-workspace-2026-10-19.md).
+# Three crates: rag-core (core/: what a node runs without the backend, and what
+# the backend builds on), this one, the backend (architecture-review-workspace-2026-10-19.md),
+# and ai-router (router/: the server the AI features move to, which builds on
+# rag-core and never on the backend; ai-router-2026-11-01.md).
 [workspace]
-members = [".", "core"]
+members = [".", "core", "router"]
 
 [workspace.package]
 # The system's version, which the sidebar shows with the commit build.rs reads

@@ -1,0 +1,54 @@
+//! What the crate may not become: the plan puts it in a repository of its own
+//! (ai-router-2026-11-01.md section 10), so it builds on `rag-core` and never
+//! on the backend, and it reads its settings from the file and the database,
+//! not from the environment.
+
+use std::path::{Path, PathBuf};
+
+fn sources() -> Vec<(PathBuf, String)> {
+    fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                found.push((path, text));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    found
+}
+
+/// The lines of a file that are not its tests, comments or this file's own
+/// patterns.
+fn code_lines(text: &str) -> impl Iterator<Item = &str> {
+    let production = text.split("#[cfg(test)]").next().unwrap_or(text);
+    production.lines().filter(|line| !line.trim_start().starts_with("//"))
+}
+
+#[test]
+fn the_router_does_not_depend_on_the_backend() {
+    let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let dependencies = manifest.split("[dependencies]").nth(1).unwrap_or_default().split("\n[").next().unwrap_or_default();
+    assert!(!dependencies.lines().any(|line| line.trim_start().starts_with("fs ") || line.trim_start().starts_with("fs=")), "the router depends on fs");
+    for (path, text) in sources() {
+        for line in code_lines(&text) {
+            assert!(!line.contains("use fs::") && !line.contains(" fs::common"), "{} uses the backend: {line}", path.display());
+        }
+    }
+}
+
+#[test]
+fn the_router_reads_no_environment_variable() {
+    for (path, text) in sources() {
+        if path.ends_with("guards.rs") {
+            continue;
+        }
+        for line in code_lines(&text) {
+            assert!(!line.contains("env::var") && !line.contains("env::vars"), "{} reads the environment: {line}", path.display());
+        }
+    }
+}

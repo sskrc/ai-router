@@ -1,0 +1,331 @@
+//! The command line: `serve`, and the admin's commands that change what the
+//! server holds (tokens, the endpoint table, bundles) through the same
+//! database, so they take effect while it runs.
+
+use crate::config::{self, Config};
+use crate::error::{Error, Result};
+use crate::{bundles, db::Db, endpoints, policy::Policy, tokens};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: ai_router [--config <file>] <command>
+
+commands:
+  serve                                      run the server
+  token create --name <name> --policy <file> make a token; it is printed once, to stdout
+  token list                                 the tokens and their state
+  token revoke <id|name>                     revoke a token
+  endpoints import <file|->                  replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
+  bundles set <file|->                       replace the bundles with a JSON array of {\"name\", \"rows\": [ids]}
+
+<file> may be - for standard input. The configuration file is /etc/rag-system/ai-router.toml
+unless --config says another (see docs/ai-router.md).";
+
+/// The most a file given to a command may be: far above any policy, table or
+/// bundle list.
+const MAX_INPUT_BYTES: u64 = 8 << 20;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Serve,
+    Admin(Admin),
+    Help,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Admin {
+    TokenCreate { name: String, policy: String },
+    TokenList,
+    TokenRevoke { which: String },
+    EndpointsImport { file: String },
+    BundlesSet { file: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invocation {
+    pub config: Option<PathBuf>,
+    pub command: Command,
+}
+
+/// The arguments after the program's name.
+pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
+    let mut rest = args.iter().map(String::as_str).peekable();
+    let mut config = None;
+    while let Some(arg) = rest.peek().copied() {
+        if arg == "--config" {
+            rest.next();
+            config = Some(PathBuf::from(rest.next().ok_or("--config needs a file")?));
+        } else if let Some(path) = arg.strip_prefix("--config=") {
+            rest.next();
+            config = Some(PathBuf::from(path));
+        } else {
+            break;
+        }
+    }
+    let words: Vec<&str> = rest.collect();
+    let command = match words.as_slice() {
+        [] | ["help" | "--help" | "-h"] => Command::Help,
+        ["serve"] => Command::Serve,
+        ["token", "create", options @ ..] => {
+            let (mut name, mut policy) = (None, None);
+            let mut options = options.iter();
+            while let Some(option) = options.next() {
+                let value = options.next().ok_or_else(|| format!("{option} needs a value"))?;
+                match *option {
+                    "--name" => name = Some(value.to_string()),
+                    "--policy" => policy = Some(value.to_string()),
+                    other => return Err(format!("token create does not take {other}")),
+                }
+            }
+            Command::Admin(Admin::TokenCreate {
+                name: name.ok_or("token create needs --name")?,
+                policy: policy.ok_or("token create needs --policy <file>")?,
+            })
+        }
+        ["token", "list"] => Command::Admin(Admin::TokenList),
+        ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
+        ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string() }),
+        ["bundles", "set", file] => Command::Admin(Admin::BundlesSet { file: file.to_string() }),
+        other => return Err(format!("not a command: {}", other.join(" "))),
+    };
+    Ok(Invocation { config, command })
+}
+
+pub fn main(args: &[String]) -> ExitCode {
+    let invocation = match parse(args) {
+        Ok(invocation) => invocation,
+        Err(message) => {
+            eprintln!("ai_router: {message}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if invocation.command == Command::Help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    rag_core::logging::init();
+    let path = invocation.config.unwrap_or_else(|| PathBuf::from(config::DEFAULT_PATH));
+    let outcome = Config::load(&path).and_then(|config| match invocation.command {
+        Command::Serve => run_server(config),
+        Command::Admin(command) => execute(&config, command, &mut std::io::stdin(), &mut std::io::stdout(), &mut std::io::stderr()),
+        Command::Help => Ok(()),
+    });
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ai_router: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_server(config: Config) -> Result<()> {
+    // First thing of the server: what it holds in memory (the rows' keys) is
+    // not to be read from `/proc` by another process of the same user.
+    rag_core::process::forbid_inspection()?;
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(crate::server::serve(config))
+}
+
+fn read_input(file: &str, stdin: &mut dyn Read) -> Result<String> {
+    let mut text = String::new();
+    let read = if file == "-" {
+        stdin.take(MAX_INPUT_BYTES + 1).read_to_string(&mut text)
+    } else {
+        std::fs::File::open(file).and_then(|opened| opened.take(MAX_INPUT_BYTES + 1).read_to_string(&mut text))
+    };
+    read.map_err(|error| Error::Invalid(format!("{file} cannot be read: {error}")))?;
+    if text.len() as u64 > MAX_INPUT_BYTES {
+        return Err(Error::Invalid(format!("{file} is larger than {} MiB", MAX_INPUT_BYTES >> 20)));
+    }
+    Ok(text)
+}
+
+fn when(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms).map_or_else(|| ms.to_string(), |time| time.format("%Y-%m-%d %H:%M:%SZ").to_string())
+}
+
+/// Run an admin command against the database of `config`. A new token is
+/// written to `out` and nothing else is, so `TOKEN=$(ai_router token create …)`
+/// holds only the token; what the admin should read goes to `err`.
+pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
+    let db = Db::open(&config.data_dir)?;
+    match command {
+        Admin::TokenCreate { name, policy } => {
+            let policy = Policy::parse(&read_input(&policy, stdin)?)?;
+            let (record, secret) = tokens::create(&db, &name, policy)?;
+            writeln!(out, "{}", secret.expose())?;
+            writeln!(err, "token {:?} made (id {}). The token is printed once, above; only its hash is kept.", record.name, record.id)?;
+        }
+        Admin::TokenList => {
+            writeln!(out, "{:<14}{:<24}{:<10}{:<22}SERVICES", "ID", "NAME", "STATE", "CREATED")?;
+            for token in tokens::list(&db)? {
+                let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
+                let services = token.policy.services.iter().map(|kind| kind.as_str()).collect::<Vec<_>>().join(",");
+                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{}", token.id, token.name, state, when(token.created_at), services)?;
+            }
+        }
+        Admin::TokenRevoke { which } => {
+            let record = tokens::revoke(&db, &which)?;
+            writeln!(err, "token {:?} (id {}) revoked; the server refuses it from its next request.", record.name, record.id)?;
+        }
+        Admin::EndpointsImport { file } => {
+            let rows = endpoints::parse(&read_input(&file, stdin)?)?;
+            let imported = endpoints::replace(&db, &rows)?;
+            let per_service = imported.per_service.iter().map(|(service, count)| format!("{service} {count}")).collect::<Vec<_>>().join(", ");
+            writeln!(err, "{} rows imported ({per_service}).", imported.rows)?;
+            // A bundle names rows by id; one the table no longer has is left
+            // out of the bundle when it is shown, and the admin is told.
+            for bundle in bundles::load(&db)? {
+                let missing: Vec<&String> = bundle.rows.iter().filter(|id| !rows.iter().any(|row| row.id.as_deref() == Some(id.as_str()))).collect();
+                if !missing.is_empty() {
+                    writeln!(err, "warning: bundle {:?} names rows the table no longer has: {}", bundle.name, missing.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", "))?;
+                }
+            }
+        }
+        Admin::BundlesSet { file } => {
+            let parsed = bundles::parse(&read_input(&file, stdin)?, &endpoints::load(&db)?)?;
+            bundles::replace(&db, &parsed)?;
+            writeln!(err, "{} bundles set.", parsed.len())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_commands_are_read() {
+        let one = |line: &str| parse(&args(line)).unwrap();
+        assert_eq!(one("serve").command, Command::Serve);
+        assert_eq!(one("--config /x.toml serve").config, Some(PathBuf::from("/x.toml")));
+        assert_eq!(one("--config=/x.toml token list").config, Some(PathBuf::from("/x.toml")));
+        assert_eq!(one("token create --name chat --policy p.json").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "p.json".into() }));
+        assert_eq!(one("token create --policy - --name chat").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "-".into() }));
+        assert_eq!(one("token revoke abc").command, Command::Admin(Admin::TokenRevoke { which: "abc".into() }));
+        assert_eq!(one("endpoints import -").command, Command::Admin(Admin::EndpointsImport { file: "-".into() }));
+        assert_eq!(one("bundles set b.json").command, Command::Admin(Admin::BundlesSet { file: "b.json".into() }));
+        assert_eq!(one("--help").command, Command::Help);
+        assert_eq!(one("").command, Command::Help);
+        for bad in ["nothing", "token create --name chat", "token create --policy p", "token create --name a --policy b --x y", "token revoke", "--config", "endpoints import a b"] {
+            assert!(parse(&args(bad)).is_err(), "{bad} was taken");
+        }
+    }
+
+    struct Cli {
+        config: Config,
+    }
+
+    impl Cli {
+        fn new() -> Self {
+            Self { config: Config { listen: "127.0.0.1:0".parse().unwrap(), data_dir: crate::db::test_dir(), public_url: None } }
+        }
+
+        fn file(&self, name: &str, text: &str) -> String {
+            let path = self.config.data_dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_string_lossy().into_owned()
+        }
+
+        fn run(&self, command: Admin) -> (Result<()>, String, String) {
+            self.run_with(command, "")
+        }
+
+        fn run_with(&self, command: Admin, stdin: &str) -> (Result<()>, String, String) {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let outcome = execute(&self.config, command, &mut stdin.as_bytes(), &mut out, &mut err);
+            (outcome, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+        }
+    }
+
+    impl Drop for Cli {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.config.data_dir);
+        }
+    }
+
+    /// The token goes alone to stdout, once; the list never shows it; what the
+    /// file says is the token's policy; a revoked token is no longer live.
+    #[test]
+    fn a_token_is_made_listed_and_revoked() {
+        let cli = Cli::new();
+        let policy = cli.file("policy.json", r#"{"models": ["*"], "services": ["llm", "ocr"]}"#);
+        let (outcome, out, err) = cli.run(Admin::TokenCreate { name: "chat".into(), policy });
+        outcome.unwrap();
+        let token = out.trim_end();
+        assert!(token.starts_with("air_") && !token.contains(char::is_whitespace), "stdout is the token alone: {out:?}");
+        assert!(err.contains("printed once") && !err.contains(token));
+
+        let (_, listing, _) = cli.run(Admin::TokenList);
+        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("llm,ocr"), "{listing}");
+        assert!(!listing.contains(token));
+
+        let db = Db::open(&cli.config.data_dir).unwrap();
+        let found = tokens::authenticate(&db, token).unwrap().unwrap();
+        assert_eq!(found.name, "chat");
+        drop(db);
+
+        let (outcome, _, err) = cli.run(Admin::TokenRevoke { which: "chat".into() });
+        outcome.unwrap();
+        assert!(err.contains("revoked"));
+        let (_, listing, _) = cli.run(Admin::TokenList);
+        assert!(listing.contains("revoked"), "{listing}");
+        let db = Db::open(&cli.config.data_dir).unwrap();
+        assert!(tokens::authenticate(&db, token).unwrap().is_none());
+        assert!(cli.run(Admin::TokenRevoke { which: "chat".into() }).0.is_err());
+    }
+
+    #[test]
+    fn a_policy_that_is_not_usable_makes_no_token_and_prints_none() {
+        let cli = Cli::new();
+        let policy = cli.file("policy.json", r#"{"services": ["llm"], "typo": 1}"#);
+        let (outcome, out, _) = cli.run(Admin::TokenCreate { name: "chat".into(), policy });
+        assert!(outcome.is_err() && out.is_empty());
+        let (outcome, out, _) = cli.run_with(Admin::TokenCreate { name: "chat".into(), policy: "-".into() }, r#"{"services": ["llm"]}"#);
+        outcome.unwrap();
+        assert!(out.starts_with("air_"), "a policy may come from standard input");
+        assert!(cli.run(Admin::TokenCreate { name: "x".into(), policy: "/nonexistent/policy.json".into() }).0.is_err());
+    }
+
+    #[test]
+    fn the_table_and_the_bundles_are_imported_and_a_lost_row_is_said() {
+        let cli = Cli::new();
+        let table = cli.file(
+            "table.json",
+            r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"},
+                {"service": "openai", "url": "https://x.example.com/v1", "model": "gemma4", "id": "cloud", "group": "cloud"}]"#,
+        );
+        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: table });
+        outcome.unwrap();
+        assert!(err.contains("2 rows imported") && err.contains("ollama 1") && err.contains("openai 1"), "{err}");
+
+        let bundle = cli.file("bundles.json", r#"[{"name": "gemma4", "rows": ["local", "cloud"]}]"#);
+        let (outcome, _, err) = cli.run(Admin::BundlesSet { file: bundle });
+        outcome.unwrap();
+        assert!(err.contains("1 bundles set"));
+        let bad = cli.file("bad.json", r#"[{"name": "x", "rows": ["nobody"]}]"#);
+        assert!(cli.run(Admin::BundlesSet { file: bad }).0.is_err());
+
+        let smaller = cli.file("smaller.json", r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#);
+        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: smaller });
+        outcome.unwrap();
+        assert!(err.contains("warning") && err.contains("gemma4") && err.contains("cloud"), "{err}");
+    }
+
+    #[test]
+    fn a_database_of_another_schema_stops_every_command() {
+        let cli = Cli::new();
+        {
+            let conn = rusqlite::Connection::open(cli.config.data_dir.join("router.db")).unwrap();
+            conn.execute_batch("CREATE TABLE tokens (id TEXT)").unwrap();
+        }
+        let (outcome, _, _) = cli.run(Admin::TokenList);
+        assert!(matches!(outcome, Err(Error::SchemaMismatch { .. })));
+    }
+}

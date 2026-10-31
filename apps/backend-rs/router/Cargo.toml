@@ -1,0 +1,45 @@
+# AI-Router: the server that takes the AI features of RAG-System apart from it
+# (ai-router-2026-11-01.md). It builds on rag-core and never on fs; Cargo keeps
+# that direction, and a test of `guards` keeps it from being written back in.
+[package]
+name = "ai-router"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "ai_router"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ai_router"
+path = "src/main.rs"
+
+[dependencies]
+rag-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.31.0", features = ["bundled"] }
+parking_lot = "0.12"
+axum = { version = "0.7.5" }
+tokio = { version = "1.42.0", features = ["full"] }
+futures = "0.3"
+# Only to name `Clients::ai`; the features are the ones the workspace builds it with.
+reqwest = { version = "0.12", default-features = false }
+sha2 = "0.10"
+hex = "0.4.3"
+subtle = "2"
+rand = "0.8"
+base64 = "0.22"
+chrono = "0.4"
+url = "2.5.8"
+tracing = { version = "0.1", features = ["attributes"] }
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
+
+[dev-dependencies]
+tokio = { version = "1.42.0", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+uuid = { version = "1.11.0", features = ["v4"] }
