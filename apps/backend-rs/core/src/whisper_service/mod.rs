@@ -42,6 +42,10 @@ struct ServiceState {
     /// kept outside the lock for the same reason: `status` says what the model
     /// takes of the device.
     child_pid: AtomicU32,
+    /// The number the driver gives the child, found when it began to use the
+    /// device (a unit in its own PID namespace does not know the host's
+    /// number for it); 0 when not found.
+    device_pid: AtomicU32,
 }
 
 impl ServiceState {
@@ -51,7 +55,21 @@ impl ServiceState {
         self.loaded.store(loaded, Ordering::Relaxed);
         if !loaded {
             self.child_pid.store(0, Ordering::Relaxed);
+            self.device_pid.store(0, Ordering::Relaxed);
         }
+    }
+
+    /// Starts the whisper-server child, and finds which process of the driver's
+    /// list it is: the one that was not there before it started.
+    async fn start_session(&self) -> Option<WhisperServerSession> {
+        let before = crate::gpu_memory::compute_pids().await;
+        let session = self.runtime.start_server().await;
+        let found = match (&session, before) {
+            (Some(_), Some(before)) => crate::gpu_memory::compute_pids().await.and_then(|after| crate::gpu_memory::the_new_pid(&before, &after)),
+            _ => None,
+        };
+        self.device_pid.store(found.unwrap_or(0), Ordering::Relaxed);
+        session
     }
 
     /// [`Self::mark_loaded`] for a session just started (or none).
@@ -70,8 +88,8 @@ async fn status(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespo
     // What the model takes of the device: the child's, which only a loaded
     // model has. `null` when the machine cannot say (no NVIDIA tool, or the
     // child is not in the tool's view).
-    let pid = state.child_pid.load(Ordering::Relaxed);
-    let vram_bytes = if loaded && pid != 0 { crate::gpu_memory::process_memory(&[pid]).await } else { None };
+    let pids: Vec<u32> = [state.child_pid.load(Ordering::Relaxed), state.device_pid.load(Ordering::Relaxed)].into_iter().filter(|pid| *pid != 0).collect();
+    let vram_bytes = if loaded && !pids.is_empty() { crate::gpu_memory::process_memory(&pids).await } else { None };
     Ok(Json(json!({
         "status": "ok",
         "mode": "whisper",
@@ -90,7 +108,7 @@ async fn load(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespons
         return Ok(Json(json!({"status": "ok", "loaded": true, "busy": true})));
     };
     if session.is_none() {
-        *session = state.runtime.start_server().await;
+        *session = state.start_session().await;
     }
     let loaded = session.is_some();
     state.mark_session(&session);
@@ -184,7 +202,7 @@ async fn transcribe(
     // stays resident until an explicit unload.
     let mut session = state.session.lock().await;
     if session.is_none() {
-        *session = state.runtime.start_server().await;
+        *session = state.start_session().await;
         state.mark_session(&session);
     }
     let outcome = match session.as_ref() {
@@ -274,6 +292,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         session: Mutex::new(None),
         loaded: AtomicBool::new(false),
         child_pid: AtomicU32::new(0),
+        device_pid: AtomicU32::new(0),
     });
 
     let app = router(state);
@@ -314,6 +333,7 @@ mod tests {
             session: Mutex::new(None),
             loaded: AtomicBool::new(true),
             child_pid: AtomicU32::new(0),
+            device_pid: AtomicU32::new(0),
         })
     }
 

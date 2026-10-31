@@ -19,7 +19,7 @@ R2 の互換 API は、行の枠までを通すだけだった。AI-Router は G
 | **`gpu_group` を `fs` から `rag-core` へ移した** (`endpoint_key`・`llm_key`・`use_key`/`use_llm`・`ModelHeld`・`EndpointEvictor`・`evict_model`・その試験 3 件)。AI-Router は `fs` に頼れない (方針 §10) が、行の鍵と下ろし方は同じ表の行のものだから。`fs` は `common::gpu_group` として再エクスポートするので、呼び手は変えていない。`use_key_in`・`use_llm_in` は、組を指定する形 (AI-Router は自分のプロセスの `arbiter()` を渡し、試験は自分の組を渡す) | `core/src/gpu_group.rs`・`core/src/lib.rs`・`src/common/mod.rs`・`core/src/http.rs` (有限の読みの走査の一覧のパスを直した) |
 | `nvidia-smi` を読む部品。グループの量 (`--query-gpu=index,memory.total`)・プロセスの使用量 (`--query-compute-apps=pid,used_memory`、`/proc/<pid>/status` の `NSpid` も数える)。無い・答えない・見えないときは空か `None` | `core/src/gpu_memory.rs` (新規)・`core/src/converter.rs` (外部プログラムの一覧に理由つきで足した) |
 | `Ollama::loaded` (`/api/ps` の `size_vram` つき)・`loaded_models` | `core/src/ollama.rs` |
-| whisper サービスの `/api/ai/status` が `vram_bytes` を返す (載っているとき、子プロセスの量)。`status` は排他を取らない決めなので、子の pid も排他の外に写してある | `core/src/whisper_service/mod.rs` |
+| whisper サービスの `/api/ai/status` が `vram_bytes` を返す (載っているとき、子プロセスの量)。`status` は排他を取らない決めなので、子の pid も排他の外に写してある。ドライバが言う番号 (PID 名前空間の中の子には分からない) は、子を起こす前後の `nvidia-smi --query-compute-apps` の差で、新しく増えた 1 つだけを選んで知る (2 つ以上増えたら誰のか分からないので `null`) | `core/src/whisper_service/mod.rs`・`core/src/gpu_memory.rs` |
 
 ### `ai-worker` (Python)
 
@@ -69,7 +69,7 @@ R2 の互換 API は、行の枠までを通すだけだった。AI-Router は G
 
 ## 残したこと・できていないこと
 
-- **AI ワーカーと whisper の `vram_bytes` の実機は未。** このホストと dev には ai-worker のモデルを載せたものが無く、`nvidia-smi` が答えるプロセス番号を、systemd の `PrivatePIDs` の下のプロセスで引けるかは確かめていない。引けなければ `null` のままで、そのサービスのモデルは大きさ不明 = 1 つずつに戻る (動かなくなりはしない)。R7 で AI-Router とユニットを入れるときに、実機で見る。
+- **ai-worker の `vram_bytes` は、PID 名前空間の中では `null` になる (dev で確かめた)。** `PrivatePIDs` のユニット (と LXD のコンテナ) の中のプロセスは、自分のホストでの番号を知らず、`nvidia-smi` はホストの番号で答えるので、`NSpid` を数えても当たらない。dev (LXD + `PrivatePIDs`) では、載っている yomitoku・face の `vram_bytes` が `null` だった。そのときの AI サービスのモデルは、大きさ不明 = 1 つずつに戻る (動かなくなりはしない)。whisper は、子を起こす前後の差で番号が分かるので、dev でも見られるはず (下の「コミットと dev」)。ai-worker の側は、モデルを載せる所が系統ごとに散らばっていて、前後の差を取る 1 か所が無い。載せる所を 1 つにするか、名前空間の外から測る (ルーターが機械のプロセスの表を見る) のが続きで、**決めて頼む必要がある**。
 - 表に載るのは、AI-Router が使用を取ったモデルだけ。Ollama が自分で持っているモデル (`keep_alive` の残り) は、使われるまで表に無い。そのモデルが VRAM を使っていることは予算の計算に入らない (大きさは `/api/ps` で分かるが、行が無い)。同じ機械の RAG-System が載せるモデルも同じ。余白 512 MB はこの食い違いの一部も吸う。
 - 窓のモデルの載せ替えは、窓の持ち主の次の更新で知らせる (最長 `lease_seconds` の間隔)。急ぎの待ちが来てから呼び手が気づくまで、更新の間隔 (呼び手が決める、20 秒ごとを想定) の分は遅れる。
 - 埋め込み (常駐のモデルとして予算から引く) は R4。表には `declare_model(…, resident)` があり、埋め込みの行を足すときに使う。

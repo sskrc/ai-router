@@ -59,6 +59,23 @@ pub fn parse_process_memory(output: &str, pids: &[u32]) -> Option<u64> {
     found.then_some(sum)
 }
 
+/// The pids in the lines of `nvidia-smi --query-compute-apps=pid,used_memory ...`.
+pub fn parse_compute_pids(output: &str) -> Vec<u32> {
+    let mut pids: Vec<u32> = output.lines().filter_map(|line| line.split_once(',')?.0.trim().parse().ok()).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+/// The one pid that is in `after` and not in `before`: the process that began to
+/// use a device between the two looks. `None` when none did, or more than one
+/// (another process began too: which is ours is not known).
+pub fn the_new_pid(before: &[u32], after: &[u32]) -> Option<u32> {
+    let mut new = after.iter().copied().filter(|pid| !before.contains(pid));
+    let first = new.next()?;
+    new.next().is_none().then_some(first)
+}
+
 /// The numbers a process is known by, from the line `NSpid:` of its
 /// `/proc/<pid>/status`: its own, and the one it has in each namespace above
 /// (the driver names a process by the host's number).
@@ -81,6 +98,12 @@ async fn nvidia_smi(arguments: &[&str]) -> Option<String> {
 /// `nvidia-smi` or it fails.
 pub async fn totals() -> Vec<GpuMemory> {
     nvidia_smi(&["--query-gpu=index,memory.total", "--format=csv,noheader,nounits"]).await.map(|output| parse_totals(&output)).unwrap_or_default()
+}
+
+/// The pids that use a device now (as the driver names them: the host's, to a
+/// process in another PID namespace); `None` when the tool cannot say.
+pub async fn compute_pids() -> Option<Vec<u32>> {
+    nvidia_smi(&["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]).await.map(|output| parse_compute_pids(&output))
 }
 
 /// What the process `pid` (and its other numbers in the namespaces above it)
@@ -114,6 +137,15 @@ mod tests {
         assert_eq!(parse_process_memory(output, &[100, 200]), Some(3584 * MIB));
         assert_eq!(parse_process_memory(output, &[300]), None, "not in the tool's view");
         assert_eq!(parse_process_memory("", &[100]), None);
+    }
+
+    #[test]
+    fn the_process_that_began_to_use_a_device_is_the_one_new_pid() {
+        assert_eq!(parse_compute_pids("20, 1\n10, 5\n20, 2\nnoise\n"), [10, 20]);
+        assert_eq!(the_new_pid(&[10, 20], &[10, 20, 30]), Some(30));
+        assert_eq!(the_new_pid(&[10, 20], &[10, 20]), None, "none began");
+        assert_eq!(the_new_pid(&[10], &[10, 20, 30]), None, "two began: which is ours is not known");
+        assert_eq!(the_new_pid(&[], &[]), None);
     }
 
     #[test]
