@@ -9,7 +9,11 @@
 //! waiting. A chat turn does not hold the group; it claims it, and while a
 //! claim is live no exclusive hold is granted, and the holder pauses at its
 //! next item, marked as yielded, so the chat's model gets the device.
+//!
+//! Beside the holds, the group keeps the table of the models it has loaded
+//! and who uses them ([`super::models`]).
 
+use super::models::{ModelSnapshot, ModelTable};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -110,6 +114,8 @@ pub struct GpuGroups {
     changed: Notify,
     next_seq: AtomicU64,
     policy: InteractivePolicy,
+    /// The models each group has loaded (`use_model`).
+    pub(super) models: ModelTable,
 }
 
 impl Default for GpuGroups {
@@ -119,6 +125,7 @@ impl Default for GpuGroups {
             changed: Notify::new(),
             next_seq: AtomicU64::new(0),
             policy: InteractivePolicy::default(),
+            models: ModelTable::default(),
         }
     }
 }
@@ -309,6 +316,7 @@ impl GpuGroups {
                 group.interactive.remove(holder);
             }
         }
+        self.release_model_holder(holder);
         self.changed.notify_waiters();
     }
 
@@ -405,21 +413,43 @@ impl GpuGroups {
     pub fn snapshot(&self) -> Vec<GpuGroupSnapshot> {
         let now = Instant::now();
         let groups = self.groups.lock();
-        let mut snapshot: Vec<GpuGroupSnapshot> = groups
+        let mut by_name: HashMap<String, GpuGroupSnapshot> = groups
             .iter()
-            .map(|(name, group)| GpuGroupSnapshot {
-                group: name.clone(),
-                holder: group.exclusive.as_ref().filter(|hold| hold.expires.is_none_or(|at| at > now)).map(|hold| HolderSnapshot {
-                    holder: hold.holder.clone(),
-                    class: hold.class,
-                    yielded: hold.yielded,
-                    expires_in_seconds: hold.expires.map(|at| at.saturating_duration_since(now).as_secs()),
-                }),
-                shared: group.shared.keys().cloned().collect(),
-                chat_claimed: group.interactive.values().any(|until| *until > now),
-                waiting: group.waiting.len(),
+            .map(|(name, group)| {
+                let snapshot = GpuGroupSnapshot {
+                    group: name.clone(),
+                    holder: group.exclusive.as_ref().filter(|hold| hold.expires.is_none_or(|at| at > now)).map(|hold| HolderSnapshot {
+                        holder: hold.holder.clone(),
+                        class: hold.class,
+                        yielded: hold.yielded,
+                        expires_in_seconds: hold.expires.map(|at| at.saturating_duration_since(now).as_secs()),
+                    }),
+                    shared: group.shared.keys().cloned().collect(),
+                    chat_claimed: group.interactive.values().any(|until| *until > now),
+                    waiting: group.waiting.len(),
+                    models: Vec::new(),
+                    model_waiting: 0,
+                };
+                (name.clone(), snapshot)
             })
-            .filter(|group| group.holder.is_some() || !group.shared.is_empty() || group.chat_claimed || group.waiting > 0)
+            .collect();
+        drop(groups);
+        for (name, (models, model_waiting)) in self.models.snapshot() {
+            let entry = by_name.entry(name.clone()).or_insert_with(|| GpuGroupSnapshot {
+                group: name,
+                holder: None,
+                shared: Vec::new(),
+                chat_claimed: false,
+                waiting: 0,
+                models: Vec::new(),
+                model_waiting: 0,
+            });
+            entry.models = models;
+            entry.model_waiting = model_waiting;
+        }
+        let mut snapshot: Vec<GpuGroupSnapshot> = by_name
+            .into_values()
+            .filter(|group| group.holder.is_some() || !group.shared.is_empty() || group.chat_claimed || group.waiting > 0 || !group.models.is_empty() || group.model_waiting > 0)
             .collect();
         snapshot.sort_by(|a, b| a.group.cmp(&b.group));
         snapshot
@@ -548,6 +578,10 @@ pub struct GpuGroupSnapshot {
     pub shared: Vec<String>,
     pub chat_claimed: bool,
     pub waiting: usize,
+    /// The models loaded on the group, and how many uses hold each.
+    pub models: Vec<ModelSnapshot>,
+    /// The requests that wait for the group's models.
+    pub model_waiting: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

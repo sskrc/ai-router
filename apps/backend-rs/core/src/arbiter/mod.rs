@@ -1,6 +1,7 @@
 //! The one arbiter of the machine's scarce resources
 //! (architecture-review-arbiter-2026-10-17.md AR-42): the GPU groups
-//! ([`gpu`]) and the pool of heavy media processing ([`media`]). Whoever
+//! ([`gpu`]) with the models each has loaded ([`models`], ai-router-2026-11-01.md
+//! section 3) and the pool of heavy media processing ([`media`]). Whoever
 //! uses one asks here: a stage batch and the chat's transcription tool for a
 //! group, the upscaler for the local device, an NVENC encode for a share of
 //! it, every ffmpeg and ImageMagick run for a media slot. Another process
@@ -14,12 +15,15 @@
 
 pub mod gpu;
 pub mod media;
+pub mod models;
 pub mod protocol;
 
 use gpu::{GpuGroupSnapshot, GpuGroups};
 use media::{MediaJobGate, MediaJobSnapshot};
-use protocol::{ArbiterResult, GpuClient, GpuRequest, MAX_LEASE_SECONDS, MAX_WAIT_SECONDS};
+use models::{Evictor, ModelRenewed};
+use protocol::{ArbiterResult, GpuClient, GpuRequest, ModelRequest, MAX_LEASE_SECONDS, MAX_WAIT_SECONDS};
 use std::sync::OnceLock;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct Arbiter {
@@ -60,6 +64,12 @@ impl Arbiter {
     /// local group follows the table's edits.
     pub fn read_local_group_from(&self, source: impl Fn() -> String + Send + Sync + 'static) {
         let _ = self.local_group.set(Box::new(source));
+    }
+
+    /// The one who unloads models when another needs the room, given once by
+    /// the owner of the arbiter ([`models::Evictor`]).
+    pub fn set_evictor(&self, evictor: Arc<dyn Evictor>) {
+        self.gpu.set_evictor(evictor);
     }
 
     /// The group of this machine's GPU now ([`local_group`]).
@@ -114,6 +124,15 @@ impl GpuClient for LocalGpu {
     async fn release_holder(&self, holder: &str) -> ArbiterResult<()> {
         GpuClient::release_holder(&arbiter().gpu, holder).await
     }
+    async fn acquire_model(&self, request: &ModelRequest) -> ArbiterResult<Option<String>> {
+        arbiter().gpu.acquire_model(request).await
+    }
+    async fn renew_model(&self, use_id: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<ModelRenewed> {
+        GpuClient::renew_model(&arbiter().gpu, use_id, holder, lease_seconds).await
+    }
+    async fn release_model(&self, use_id: &str, holder: &str) -> ArbiterResult<()> {
+        GpuClient::release_model(&arbiter().gpu, use_id, holder).await
+    }
 }
 
 fn wait(seconds: u64) -> Duration {
@@ -160,6 +179,21 @@ impl GpuClient for GpuGroups {
         GpuGroups::release_holder(self, holder);
         Ok(())
     }
+
+    async fn acquire_model(&self, request: &ModelRequest) -> ArbiterResult<Option<String>> {
+        Ok(self
+            .use_model_leased(&request.key, request.class, &request.holder, lease(request.lease_seconds), wait(request.wait_seconds))
+            .await)
+    }
+
+    async fn renew_model(&self, use_id: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<ModelRenewed> {
+        Ok(GpuGroups::renew_model(self, use_id, holder, lease(lease_seconds)))
+    }
+
+    async fn release_model(&self, use_id: &str, holder: &str) -> ArbiterResult<()> {
+        GpuGroups::release_model(self, use_id, holder);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +226,7 @@ mod tests {
         for declaration in [
             gpu::LeaseClass::decl(&cfg),
             gpu::HolderSnapshot::decl(&cfg),
+            models::ModelSnapshot::decl(&cfg),
             GpuGroupSnapshot::decl(&cfg),
             media::MediaClassSnapshot::decl(&cfg),
             MediaJobSnapshot::decl(&cfg),

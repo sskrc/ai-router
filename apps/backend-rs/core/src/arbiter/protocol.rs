@@ -4,6 +4,7 @@
 //! is one request type and one path, here.
 
 use super::gpu::LeaseClass;
+use super::models::{ModelKey, ModelRenewed};
 use serde::{Deserialize, Serialize};
 
 /// The paths, under the workers' router (`/api/v1/worker/`).
@@ -17,6 +18,9 @@ pub mod path {
     pub const GPU_FREE: &str = "arbiter/gpu/free";
     pub const GPU_YIELDED: &str = "arbiter/gpu/yielded";
     pub const GPU_CLAIMS: &str = "arbiter/gpu/claims";
+    pub const MODEL_ACQUIRE: &str = "arbiter/model/acquire";
+    pub const MODEL_RENEW: &str = "arbiter/model/renew";
+    pub const MODEL_RELEASE: &str = "arbiter/model/release";
     pub const RELEASE_HOLDER: &str = "arbiter/holder/release";
 }
 
@@ -112,6 +116,37 @@ pub struct GpuClaims {
     pub claimed: bool,
 }
 
+/// Use `key` (a model of a group), waiting up to `wait_seconds`; the use
+/// lapses after `lease_seconds` without a renewal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelRequest {
+    pub key: ModelKey,
+    pub holder: String,
+    pub class: LeaseClass,
+    pub lease_seconds: u64,
+    #[serde(default)]
+    pub wait_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelGrant {
+    /// The use to renew and give back; `None` when it did not come in time.
+    pub use_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelRenewRequest {
+    pub use_id: String,
+    pub holder: String,
+    pub lease_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelReleaseRequest {
+    pub use_id: String,
+    pub holder: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseHolderRequest {
     pub holder: String,
@@ -134,6 +169,12 @@ pub trait GpuClient: Send + Sync {
     /// Whether a chat claim on `group` is still live (see [`GpuClaimsQuery`]).
     async fn wait_claims_over(&self, group: &str, wait_seconds: u64) -> ArbiterResult<bool>;
     async fn release_holder(&self, holder: &str) -> ArbiterResult<()>;
+    /// The id of the use of a model granted, if any (see [`ModelRequest`]).
+    async fn acquire_model(&self, request: &ModelRequest) -> ArbiterResult<Option<String>>;
+    /// Extends the use; says whether it still holds and whether a more
+    /// urgent model waits for the batch to let go.
+    async fn renew_model(&self, use_id: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<ModelRenewed>;
+    async fn release_model(&self, use_id: &str, holder: &str) -> ArbiterResult<()>;
 }
 
 #[cfg(test)]

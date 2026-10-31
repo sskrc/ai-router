@@ -341,6 +341,16 @@ impl LlmServer {
         }
     }
 
+    /// Unload one model of the server and wait until it has gone (Ollama,
+    /// `keep_alive: 0`); an OpenAI-compatible server keeps its model. The
+    /// arbiter's eviction of a model (`arbiter::models::Evictor`).
+    pub async fn release_model(&self, model: &str) {
+        match &self.wire {
+            Wire::Ollama(ollama) => ollama.unload_and_wait(model).await,
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
+        }
+    }
+
     /// Empty the server's share of its group's GPU before something else
     /// uses the group: Ollama unloads every resident model and waits until
     /// none is left. An OpenAI-compatible server has nothing to evict: a
@@ -951,12 +961,10 @@ impl LlmClient {
     pub async fn residency(&self) -> Residency {
         let loaded = match &self.server.wire {
             Wire::Ollama(ollama) => {
-                let normalize = |name: &str| name.trim().trim_end_matches(":latest").to_string();
-                let wanted = normalize(&self.row.model);
                 ollama
                     .ps(Duration::from_secs(5))
                     .await
-                    .is_ok_and(|models| models.iter().any(|name| normalize(name) == wanted))
+                    .is_ok_and(|models| models.iter().any(|name| crate::ollama::same_model(name, &self.row.model)))
             }
             Wire::OpenAi { http, endpoint } => {
                 oai::llama_server_health(http, endpoint, Duration::from_secs(3)).await != Some(StatusCode::SERVICE_UNAVAILABLE)
