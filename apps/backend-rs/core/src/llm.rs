@@ -350,18 +350,6 @@ impl LlmServer {
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
         }
     }
-
-    /// Empty the server's share of its group's GPU before something else
-    /// uses the group: Ollama unloads every resident model and waits until
-    /// none is left. An OpenAI-compatible server has nothing to evict: a
-    /// hosted API holds no local VRAM, and a llama-server keeps its model for
-    /// its lifetime.
-    pub async fn release(&self) {
-        match &self.wire {
-            Wire::Ollama(ollama) => ollama.unload_all().await,
-            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
-        }
-    }
 }
 
 // ------------------------------------------------------------------ models

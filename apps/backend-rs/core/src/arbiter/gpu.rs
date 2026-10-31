@@ -491,7 +491,7 @@ impl InteractiveLease {
         Self::claim(group, holder).unwrap_or(Self::Beside)
     }
 
-    /// Work that empties the group for its model (whisper, speech, a
+    /// Work that needs the device for its own model (whisper, speech, a
     /// separation): a claim and the batches stepping aside, or else a hold;
     /// waiting up to `limit` either way. `on_wait` is called once when there
     /// is something to wait for. `None` when the hold did not come within

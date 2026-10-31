@@ -172,8 +172,8 @@ impl Ollama {
     }
 
     /// Unload `model` and wait until `/api/ps` no longer lists it, so what
-    /// is loaded next does not share the VRAM with it. Bounded, like
-    /// [`Self::unload_all`].
+    /// is loaded next does not share the VRAM with it. Bounded, so a wedged
+    /// Ollama cannot stall the caller.
     pub async fn unload_and_wait(&self, model: &str) {
         for _ in 0..30 {
             let loaded = self.ps(Duration::from_secs(10)).await.unwrap_or_default();
@@ -184,23 +184,6 @@ impl Ollama {
             tokio::time::sleep(Duration::from_millis(1000)).await;
         }
         tracing::warn!(base_url = self.base_url(), model, "Ollama still lists the model after the unload requests; continuing");
-    }
-
-    /// Unload every resident model (the chat's included) and wait until
-    /// `/api/ps` lists none, so the next stage never shares the VRAM with
-    /// another model. Bounded, so a wedged Ollama cannot stall the caller.
-    pub async fn unload_all(&self) {
-        for _ in 0..30 {
-            let loaded = self.ps(Duration::from_secs(10)).await.unwrap_or_default();
-            if loaded.is_empty() {
-                return;
-            }
-            for model in &loaded {
-                let _ = self.unload(model, Duration::from_secs(60)).await;
-            }
-            tokio::time::sleep(Duration::from_millis(1000)).await;
-        }
-        tracing::warn!(base_url = self.base_url(), "Ollama still reports resident models after the unload requests; continuing");
     }
 
     /// `POST /api/pull` with `stream: true`, handing each progress line to

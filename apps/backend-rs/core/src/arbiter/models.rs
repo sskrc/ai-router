@@ -1,8 +1,8 @@
 //! The models each GPU group has loaded, and who is using them
 //! (ai-router-2026-11-01.md section 3).
 //!
-//! A tool used to empty its group of every other model before it ran
-//! (`common::gpu_group::unload_group_endpoints`), whoever was using them. Here
+//! A tool used to empty its group of every other model before it ran,
+//! whoever was using them. Here
 //! the arbiter keeps the table instead, and whoever needs a GPU model asks
 //! for a use of it first ([`GpuGroups::use_model`]). The rules:
 //!
