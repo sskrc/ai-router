@@ -34,7 +34,7 @@ AI-Router の API の型つきのクライアント。`rag-core` だけに頼り
 死活の巡回が、ほかの対象と並行に `GET /v1/capabilities` を読む (2 秒で切る)。答えは `RouterState` (`Liveness::router()`) が持つ。
 
 - **出すか** (トークンがその系統の行を使ってよいか): `Settings::in_effect(&Offered)` と `rag_stages(settings, &offered)`。`Offered` は `rag-core` の型 (トークンが使える系統の集合)。バックエンドは `SettingsStore::in_effect()`/`offered()` で読む (巡回が `set_offered` で置く)。インデックスのワーカー (別のプロセス) は、バックエンドから読んだ設定のアドレスとトークンで、自分で AI-Router に尋ねる (`ai_router::offered_by`、`RemoteFlags.offered`)。写真の `PhotoIndexSwitches::from_settings` は効いている設定を受けるだけにし、読む所 (`photo_event_worker`・`photo_index_worker`・`photo_reconcile`・設定の保存・`benchmarks`・写真の検索) が `in_effect` を通す
-- **今使えるか** (`Liveness::answers`): ツールの出し分け (`Offer::serves`・`HostSwitch`)・読み上げ・マイク・音源の分離・生成・チャットのモデルの一覧は、みなこの 1 つを通る。AI-Router が届き、そのエンジンを使えると答え (系統と、そのエンジンの行が落ちていない)、行自身のサーバーも落ちていないときだけ真。AI-Router に届かない間はどれも出ない
+- **今使えるか** (`Liveness::answers`): ツールの出し分け (`Offer::serves`・`HostSwitch`)・読み上げ・マイク・音源の分離・生成・チャットのモデルの一覧は、みなこの 1 つを通る。AI-Router が届き、そのエンジンを使えると答え (系統と、そのエンジンの行が落ちていない。LLM の行は系統だけを見る)、行自身のサーバーも落ちていないときだけ真。AI-Router に届かない間はどれも出ない。**LLM を系統だけで見る理由**: dev で、AI-Router の表に無い外部 API (Anthropic) の 2 行がチャットのモデルの一覧から消えた (3 行 → 1 行)。チャットが AI-Router のモデルで動くのは C3 からで、それまでの一覧は RAG-System の表のものだから、系統が使えるあいだは消さない
 - 前の答えは、届かない間 (一時の失敗) は残す。**出す**は前のままなので、インデックスの仕事は待ち行列で待つ。トークンを AI-Router が知らない (401)・別のアドレスになった・設定を消したときは、残さず、何も出さない
 - 答えが前に無かった系統を足したときは、RAG のインデックスの落ちた分 (`unserved`) と写真の拾い直しを求める (`take_router`)
 - AI-Router は `/system/services` の 1 行 (`ai-router`、`detail` に使える系統の一覧) と、`GET /config/ai-backends` の `router` に出る
