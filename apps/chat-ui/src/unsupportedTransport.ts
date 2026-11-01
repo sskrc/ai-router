@@ -36,7 +36,6 @@ export const unsupportedTransport = (overrides: Partial<ChatTransport> = {}): Ch
     startTurn: refused,
     followTurn: refused,
     stopTurn: refused,
-    reportActivity: refused,
     executeOperation: refused,
     attachmentUrl: unsupported,
     fileUrl: unsupported,

@@ -391,17 +391,6 @@
   --diff-meta-bg: rgba(99, 102, 241, 0.12);
   --diff-meta-fg: #c7d2fe;
 
-  /* A four-step ramp, worst to best. Data, like the syntax and diff palettes
-     above: it grades a measurement, so it does not move when the app's accent
-     does, but it needs a value per theme to stay legible on whichever ground
-     it is plotted on. The benchmark bars are the only reader.
-     `--success` cannot do this job - it is one colour, and this scale has two
-     steps that both mean "good". */
-  --perf-1: #f87171;
-  --perf-2: #f59e0b;
-  --perf-3: #84cc16;
-  --perf-4: #22c55e;
-
 
   /* No offset: a soft halo under a floating surface (a viewer overlay, a
      lifted sheet) rather than a cast shadow. 40 sites wrote their own. */
@@ -572,14 +561,6 @@
   --diff-hunk-fg: #0550ae;
   --diff-meta-bg: rgba(79, 70, 229, 0.08);
   --diff-meta-fg: #3730a3;
-
-  /* The light half of the ramp. The dark set's lime and green are Tailwind's
-     400/500 shades, which glow on a white track; these are the 600/700s, held
-     to the same four hues so a filled step still reads as the same grade. */
-  --perf-1: #dc2626;
-  --perf-2: #d97706;
-  --perf-3: #4d7c0f;
-  --perf-4: #15803d;
 
 
   --shadow-ambient: 0 0 40px rgba(15, 23, 42, 0.12);

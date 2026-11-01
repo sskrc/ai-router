@@ -123,8 +123,6 @@ export interface ChatTransport {
     followTurn(sessionId: string, signal?: AbortSignal): Promise<ChatEventBody | 'idle'>;
     /** Stop the caller's running turn in a conversation. Rejects when none was running or the request failed. */
     stopTurn(sessionId: string): Promise<void>;
-    /** The box is being typed in: wake the model row `modelId` (or the default) so the answer starts at once. */
-    reportActivity(modelId: string | null): Promise<void>;
     /** Run the operation of an approval card; the answer is the server's, as it came. */
     executeOperation(operation: PendingOperation): Promise<Record<string, unknown>>;
 

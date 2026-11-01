@@ -11,12 +11,8 @@ import { appendDictation } from './voiceRecording';
 /**
  * The message being written: its text and attachments, the recordings
  * uploading ahead of it, and the drop, paste and file-picker ways in.
- *
- * `activityModelId` names the model row the typing ping wakes: any edit in
- * the box puts the GPU queues on standby so the answer starts at once (the
- * claim expires by itself after ~15 s of silence).
  */
-export const useChatComposer = (activityModelId: () => string | null) => {
+export const useChatComposer = () => {
     const { t } = useTranslation();
     const transport = useChatTransport();
     const [input, setInput] = useState('');
@@ -30,7 +26,6 @@ export const useChatComposer = (activityModelId: () => string | null) => {
     const pollsRef = useRef(new Map<string, number>());
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const lastActivityRef = useRef(0);
 
     useEffect(() => {
         attachmentsRef.current = attachments;
@@ -187,10 +182,6 @@ export const useChatComposer = (activityModelId: () => string | null) => {
 
     const onChange = useEventCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
         setInput(event.target.value);
-        const now = Date.now();
-        if (now - lastActivityRef.current < 4000) return;
-        lastActivityRef.current = now;
-        void transport.reportActivity(activityModelId()).catch(() => {});
     });
 
     const onPaste = useEventCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {

@@ -98,7 +98,6 @@ export const scriptedTransport = () => {
     startTurn: async (request) => slowStream(answerTo(request), 40),
     followTurn: async () => 'idle',
     stopTurn: async () => undefined,
-    reportActivity: async () => undefined,
     // The approval ran the app's tool; what the card shows of it is the answer's `context`.
     executeOperation: async () => ({ context: 'Saved.' }),
     getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),

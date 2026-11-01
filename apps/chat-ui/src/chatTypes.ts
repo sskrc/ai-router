@@ -268,7 +268,7 @@ export interface OperationResult {
 /** One job a call started, as its event lists it (`chat_job` in operations.rs). */
 export interface ToolJobFields {
     job_id?: string;
-    /** `conversion`, `upscale`, `separation`, `image-generation`, `music-generation`. */
+    /** `conversion`, `upscale`, `separation`, `dubbing`. */
     kind?: string;
     /** The file it reads, or the folder a generation writes to. */
     source?: string;

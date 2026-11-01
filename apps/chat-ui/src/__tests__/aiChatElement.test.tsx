@@ -43,7 +43,7 @@ const transportWith = (id = 's1') => {
         createSession: async () => { asked.createSession += 1; return summary(id); },
         fetchSession: async () => ({ ...summary(id), messages: [], has_more: false }),
         getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),
-        fetchStatus: async () => ({ status: 'online', mcp: null, photo: { status: 'off' }, voice_input: false, speech_output: false, tools: [], models: { chat: { provider: 'x', model: 'x', available: [] } } }),
+        fetchStatus: async () => ({ status: 'online', photo: { status: 'off' }, voice_input: false, speech_output: false, tools: [], models: { chat: { provider: 'x', model: 'x', available: [] } } }),
     });
     return { transport, asked };
 };

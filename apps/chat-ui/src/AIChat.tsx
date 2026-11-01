@@ -69,7 +69,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
     const filePreview = useChatFilePreview();
     const composerNotice = useTimedNotice(7000);
     const agent = useChatAgentSettings(sessions.activeId, sessions.setModel);
-    const composer = useChatComposer(() => agent.current().modelId);
+    const composer = useChatComposer();
     const thread = useChatThread({ sessions, agent, jobs, jobRows, selectedFileUuid, notify: composerNotice.show });
     const approvals = useOperationApprovals(thread, jobs);
     const thumbnailInos = useMemo(() => presentedThumbnailInos(thread.messages), [thread.messages]);

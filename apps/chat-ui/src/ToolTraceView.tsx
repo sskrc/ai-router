@@ -14,7 +14,7 @@
 
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AudioLines, Bot, ChevronDown, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, Code2, ExternalLink, FilePen, FileText, FileVideo, FolderInput, Globe, Image as ImageIcon, Layers, ListChecks, Loader2, MessageCircleQuestion, Music, Plug, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
+import { AudioLines, Bot, ChevronDown, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, Code2, ExternalLink, FilePen, FileText, FileVideo, FolderInput, Globe, Layers, ListChecks, Loader2, MessageCircleQuestion, Plug, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
 import GrowiMarkdownPreview from '@rag-system/ui-kit/markdown/GrowiMarkdownPreview';
 import { useChatPictures } from './chatImagePolicy';
 import { useChatTransport } from './chatTransport';
@@ -69,8 +69,6 @@ const JOB_ICONS: Record<string, LucideIcon> = {
     upscale: Sparkles,
     separation: AudioLines,
     dubbing: AudioLines,
-    'image-generation': ImageIcon,
-    'music-generation': Music,
 };
 
 /** The last part of a path. */
