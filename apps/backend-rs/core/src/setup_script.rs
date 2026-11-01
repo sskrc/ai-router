@@ -602,8 +602,11 @@ mod tests {
         let site = site_of("AI_ROUTER_PUBLIC = \"true\"").expect("the site");
         assert!(site.contains("reverse_proxy 127.0.0.1:8700 {\n        flush_interval -1\n"), "{site}");
         assert!(!site.contains("Authorization") && !site.contains("@unauthorized"), "no key in Caddy: {site}");
-        assert!(!site.contains("Strict-Transport-Security") && !site.contains("@admin"), "plain http, the screen open: {site}");
-        let https = site_of("AI_ROUTER_PUBLIC = \"true\"\nAI_ROUTER_PUBLIC_URL = \"https://ai.example.com\"\nAI_ROUTER_ADMIN_PUBLIC = \"false\"").expect("the site");
+        assert!(!site.contains("Strict-Transport-Security"), "plain http: {site}");
+        assert!(site.contains("@admin path /ui /ui/* /admin /admin/*"), "the screen is off the opened port unless the operator opens it: {site}");
+        let open = site_of("AI_ROUTER_PUBLIC = \"true\"\nAI_ROUTER_ADMIN_PUBLIC = \"true\"").expect("the site");
+        assert!(!open.contains("@admin"), "the screen open: {open}");
+        let https = site_of("AI_ROUTER_PUBLIC = \"true\"\nAI_ROUTER_PUBLIC_URL = \"https://ai.example.com\"").expect("the site");
         assert!(https.contains("Strict-Transport-Security"), "{https}");
         assert!(https.contains("@admin path /ui /ui/* /admin /admin/*\n    respond @admin \"not served on this port\" 404"), "{https}");
         // The ai role opens it, and has no other site.

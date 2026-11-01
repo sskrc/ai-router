@@ -10,7 +10,7 @@ AI-Router (R1〜R6) はホストで手で動かすものだった。セットア
 
 ### AI-Router の中 (`router/`、コミット `6d1444cd`)
 
-- **名前空間の外から VRAM を測る** (`vram.rs` の `Outside`): `vram_bytes` を言えないサービス (`PrivatePIDs` の ai-worker) は、そのユニットの `cgroup.procs` の番号 (AI-Router の側の数え方) を、`nvidia-smi --query-compute-apps` の番号と突き合わせ、合った行の合計を大きさにする。ユニットは `deploy/ai-services.json` の `unit`、行の URL がループバックのものだけ。サービスが自分で言った大きさが先。**AI-Router と `nvidia-smi` が同じ PID 名前空間にあるときだけ合う。LXD のコンテナの中 (セットアップの形、dev も本番も) では、`nvidia-smi` がホストの番号で答えるので合わず、何も言わない** (dev で確かめた。下の「できていないこと」)
+- **名前空間の外から VRAM を測る** (`vram.rs` の `Outside`): `vram_bytes` を言えないサービス (`PrivatePIDs` の ai-worker) は、そのユニットの `cgroup.procs` の番号 (AI-Router の側の数え方) を、`nvidia-smi --query-compute-apps` の番号と突き合わせ、合った行の合計を大きさにする。ユニットは `deploy/ai-services.json` の `unit`、行の URL がループバックのものだけ。サービスが自分で言った大きさが先。**AI-Router と `nvidia-smi` が同じ PID 名前空間にあるときだけ合う。LXD のコンテナの中 (セットアップの形、dev も本番も) では、`nvidia-smi` がホストの番号で答えるので合わず、何も言わない** (dev で確かめた。下の「できていないこと」)。**この道は R7b で消し、ai-worker が自分で言う形に置き換えた** ([ai-router-vram-self-report-2026-11-01.md](ai-router-vram-self-report-2026-11-01.md))
 - **変換用の子からデータの場所を隠す・変換用の cgroup を分ける** (`server.rs` の `prepare_converters`): `rag_core::converter_sandbox::hide_from_converters` と `converter::prepare_cgroup`。前は呼んでおらず、`Hidden` は空、cgroup は分かれていなかった。`hide_from_converters` はデータの場所を環境変数 `RAG_DATA_DIR` から取るので (`rag-core` を変えない決めのため)、ユニットの環境にセットアップが `data_dir` と同じ値を書く。食い違うと警告を出す
 - **高解像度化の大きさと予算** (`[upscale] vram_mb`、既定 1536 の見積もり): 表にこの機械の行が無くても、高解像度化が使えるなら `local` のグループに予算 (量 − 余白) を付け、`upscaler` の大きさとして渡す
 - `ai_router endpoints import --if-empty`: セットアップの最初の表を 1 回だけ入れる
@@ -35,7 +35,7 @@ AI-Router (R1〜R6) はホストで手で動かすものだった。セットア
 - **root で動かす**: 上のとおり。非 root で動かすなら、変換用の子の道 (ブローカーの `PROGRAMS` に ffmpeg 以外と `with_gpu`・共有の作業場所を足す) と MCP の道を作り直す必要があり、`rag-core` を変える。いまの形は、バックエンドと同じ力を持つ代わりに、ユニットの絞りはバックエンドと同じ程度 (PID 名前空間・`ProtectSystem` なし)。公開の前の見直し (D3) の対象
 - **データの場所を `RAG_DATA_DIR` で渡す**: `hide_from_converters` が環境変数からしか取れないため (`rag-core` の変更を避けた)。`rag-core` に「隠す場所を渡す関数」を足せば、環境変数と `data_dir` の食い違いは起きなくなる (決めてほしいこと)
 - **既定は RAG-System と同じ機械に入れる (`INSTALL_AI_ROUTER=true`)**。C1〜C5 の前なので、RAG-System は AI-Router を使わず、AI-Router はループバックで待つだけ (メモリは、起動時に Ollama などを呼ぶ巡回の分だけ)。外には開かない
-- **`/admin/` と `/ui/` は既定で外にも出す** (`AI_ROUTER_ADMIN_PUBLIC=true`): 管理画面を別の機械から使うため。どちらも管理トークンが要る。閉じたい運用者は false
+- **`/admin/` と `/ui/` の既定は外に出さない** (`AI_ROUTER_ADMIN_PUBLIC=false`、R7b で true から変えた: [ai-router-vram-self-report-2026-11-01.md](ai-router-vram-self-report-2026-11-01.md))。外から使うなら true を書く。どちらも管理トークンが要る
 - **Caddy の許可から外した**: ゲートウェイが無くなったので、Caddy は AI サービスにも Ollama にも用が無い (最小の権限)
 
 ## 確かめたこと
@@ -57,6 +57,7 @@ AI-Router (R1〜R6) はホストで手で動かすものだった。セットア
 
 ## できていないこと・決めてほしいこと
 
+- **(解決済み: [ai-router-vram-self-report-2026-11-01.md](ai-router-vram-self-report-2026-11-01.md))** ai-worker が自分で言う形に置き換え、`Outside` は消した。以下は、そのときの記録。
 - **LXD の中では ai-worker の VRAM が測れない**: 上のとおり、コンテナの中の `nvidia-smi` はホストの番号で答え、ユニットの cgroup の番号 (コンテナの番号) と合わない (dev で、yomitoku の `vram_bytes` は `null`、cgroup の番号 27346 と `nvidia-smi` の番号 1978410 ほかが合わないことを確かめた)。実装は、AI-Router を `nvidia-smi` と同じ名前空間 (LXD の外のホスト) で動かすときに効く。コンテナの中で測るには、(a) ai-worker が、モデルを載せる前後の `nvidia-smi` の番号の差で自分の番号を知る (whisper がしている形。載せる所が系統ごとに散らばっているので 1 か所にまとめる)、(b) AI-Router が、サービスに載せさせる前後の差で知る、のどちらかが要る。どちらも `rag-core`・`apps/ai-worker` を変える。**決めてほしい**。それまでは、ai-worker のモデルは大きさ不明 = 1 つずつ載る (止まらない)
 - **`RAG_NODE_ROLE=ai` の実インストールは流していない** (コンテナを作り直す道)。読んだ範囲: `render` が全部のファイルを書き (Caddyfile・ユニット・番・環境・toml)、試験が `app_units`・ビルドの選び方・番を確かめ、`cargo check -p rag-core -p ai-router --bin …` で単体のビルドの指定が通り、本番の管理画面のビルドは上のとおり確かめた。ホストで次を流して確かめてほしい: `RAG_NODE_ROLE = "ai"` と `PUBLIC_BIND_ADDRESS` を書いた別の設定ファイルで `./async-setup.sh <設定>`。終わりに管理トークンが 1 回出る。`curl -fsS http://<アドレス>:28090/healthz` と `curl -H "Authorization: Bearer <トークン>" …/v1/capabilities`
 - **公開のポート (LXD の proxy → Caddy の 18403 → AI-Router) は dev では開かなかった** (`AI_ROUTER_PUBLIC=false`)。site の中身は一時の Caddy で確かめたが、PROXY ヘッダの道は実機で見ていない

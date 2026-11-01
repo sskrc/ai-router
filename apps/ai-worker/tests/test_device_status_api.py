@@ -117,28 +117,145 @@ class DeviceStatusApiTests(unittest.TestCase):
         # model takes nothing, and the process is not asked.
         fakes = self.runtimes()
         client = TestClient(main.create_app("face"))
-        with patch.object(main, "process_vram_bytes", return_value=3 * 1024**3) as asked:
+        with patch.object(main.vram_meter, "bytes", return_value=3 * 1024**3) as asked:
             self.assertIsNone(client.get("/api/ai/status").json()["vram_bytes"])
             asked.assert_not_called()
             fakes["face"].in_memory = True
             self.assertEqual(client.get("/api/ai/status").json()["vram_bytes"], 3 * 1024**3)
-        with patch.object(main, "process_vram_bytes", return_value=None):
+        with patch.object(main.vram_meter, "bytes", return_value=None):
             self.assertIsNone(client.get("/api/ai/status").json()["vram_bytes"], "a machine that cannot tell")
 
-    def test_process_vram_is_the_drivers_figure_for_this_process_only(self):
+    def test_the_meter_reads_this_process_by_the_numbers_it_has_when_none_is_learned(self):
         import ai_worker_common as common
 
-        output = "4242, 2048\n9999, 512\n4242, 1024\n"
-        result = SimpleNamespace(stdout=output)
-        with patch.dict(sys.modules, {"pynvml": None}), patch.object(common, "_own_pids", return_value={4242, 7}):
-            with patch.object(common.subprocess, "run", return_value=result):
-                # Two devices, one process: the sum; the other process is not ours.
-                self.assertEqual(common.process_vram_bytes(), 3072 * 1024 * 1024)
-            with patch.object(common, "_own_pids", return_value={1}):
-                with patch.object(common.subprocess, "run", return_value=result):
-                    self.assertIsNone(common.process_vram_bytes(), "not in the driver's view")
-            with patch.object(common.subprocess, "run", side_effect=FileNotFoundError):
-                self.assertIsNone(common.process_vram_bytes(), "no nvidia-smi")
+        apps = {4242: 3072 * 1024 * 1024, 9999: 512 * 1024 * 1024}
+        with patch.object(common, "_own_pids", return_value={4242, 7}):
+            self.assertEqual(common.VramMeter(lambda: apps).bytes(), 3072 * 1024 * 1024, "the other process is not ours")
+        with patch.object(common, "_own_pids", return_value={1}):
+            self.assertIsNone(common.VramMeter(lambda: apps).bytes(), "not in the driver's view")
+        self.assertIsNone(common.VramMeter(lambda: None).bytes(), "no nvidia-smi")
+
+    def test_the_meter_finds_its_process_by_what_changed_in_the_drivers_list_around_a_load(self):
+        import ai_worker_common as common
+
+        GB = 1024**3
+        listed = {10: GB}
+        meter = common.VramMeter(lambda: dict(listed))
+        with patch.object(common, "_own_pids", return_value={1}):  # another PID namespace
+            before = meter.snapshot()
+            self.assertEqual(before, {10: GB})
+            listed[30] = 2 * GB
+            meter.learn(before, loading=True)
+            self.assertEqual(meter.bytes(), 2 * GB, "the one process that joined")
+            listed[30] = 3 * GB
+            self.assertEqual(meter.bytes(), 3 * GB, "its figure now, not the one of the load")
+            # A later load with the context still there: the number is kept, even
+            # if another process joins in that moment.
+            before = meter.snapshot()
+            listed[40] = GB
+            meter.learn(before, loading=True)
+            self.assertEqual(meter.bytes(), 3 * GB)
+            # The process went away (a child stopped at unload): nothing is said
+            # until the next load finds the new one.
+            del listed[30]
+            self.assertIsNone(meter.bytes())
+            before = meter.snapshot()
+            listed[50] = 4 * GB
+            meter.learn(before, loading=True)
+            self.assertEqual(meter.bytes(), 4 * GB)
+
+    def test_a_load_that_made_a_process_take_more_names_it_though_it_was_listed_already(self):
+        import ai_worker_common as common
+
+        GB = 1024**3
+        listed = {10: GB, 20: GB}
+        meter = common.VramMeter(lambda: dict(listed))
+        with patch.object(common, "_own_pids", return_value={1}):
+            before = meter.snapshot()
+            listed[20] = 3 * GB  # the context was there from an earlier load
+            listed[10] = GB + 1024  # noise under the threshold
+            meter.learn(before, loading=True)
+            self.assertEqual(meter.bytes(), 3 * GB)
+
+    def test_two_candidates_at_once_are_narrowed_by_the_next_change_and_nothing_is_said_before(self):
+        import ai_worker_common as common
+
+        GB = 1024**3
+        listed = {10: 1}
+        meter = common.VramMeter(lambda: dict(listed))
+        with patch.object(common, "_own_pids", return_value={1}):
+            before = meter.snapshot()
+            listed.update({20: 5 * GB, 30: 6 * GB})  # ours and another service's
+            meter.learn(before, loading=True)
+            self.assertIsNone(meter.bytes(), "which of the two is ours is not known")
+            # Our unload frees memory of one of them only.
+            before = meter.snapshot()
+            listed[20] = GB
+            meter.learn(before, loading=False)
+            self.assertEqual(meter.bytes(), GB, "the one that gave memory back is ours")
+            self.assertTrue(meter.known)
+            # A later change of another's does not move it.
+            before = meter.snapshot()
+            listed[30] = 2 * GB
+            meter.learn(before, loading=False)
+            self.assertEqual(meter.bytes(), GB)
+
+    def test_a_model_that_did_not_load_or_a_driver_that_cannot_be_asked_learns_nothing(self):
+        import ai_worker_common as common
+
+        listed = {10: 1}
+        meter = common.VramMeter(lambda: dict(listed))
+        with patch.object(common, "_own_pids", return_value={1}):
+            before = meter.snapshot()
+            meter.learn(before, loading=True)
+            self.assertIsNone(meter.bytes(), "nothing changed (a model on the CPU)")
+            self.assertIsNone(common.VramMeter(lambda: None).snapshot(), "no driver to ask")
+            meter.learn(None, loading=True)
+            self.assertFalse(meter.known)
+
+    def test_a_request_that_loads_the_model_teaches_the_meter(self):
+        import ai_worker_common as common
+
+        fakes = self.runtimes()
+        listed = {10: 1024**3}
+        meter = common.VramMeter(lambda: dict(listed))
+        original = fakes["face"].load
+
+        def load_and_join(device=None):
+            original(device)
+            listed[77] = 5 * 1024**3
+
+        fakes["face"].load = load_and_join
+        client = TestClient(main.create_app("face"))
+        with patch.object(main, "vram_meter", meter), patch.object(common, "_own_pids", return_value={1}):
+            self.assertIsNone(client.get("/api/ai/status").json()["vram_bytes"])
+            client.post("/api/ai/load")
+            self.assertEqual(client.get("/api/ai/status").json()["vram_bytes"], 5 * 1024**3)
+
+    def test_an_unload_teaches_the_meter_only_while_it_does_not_know(self):
+        import ai_worker_common as common
+
+        GB = 1024**3
+        fakes = self.runtimes()
+        listed = {10: GB, 77: 5 * GB}
+        asked = []
+        meter = common.VramMeter(lambda: asked.append(1) or dict(listed))
+        original = fakes["face"].unload
+
+        def unload_and_shrink():
+            original()
+            listed[77] = GB
+
+        fakes["face"].unload = unload_and_shrink
+        client = TestClient(main.create_app("face"))
+        fakes["face"].in_memory = True
+        with patch.object(main, "vram_meter", meter), patch.object(common, "_own_pids", return_value={1}):
+            client.post("/api/ai/unload")
+            self.assertTrue(meter.known)
+            fakes["face"].in_memory = True
+            asked.clear()
+            client.post("/api/ai/unload")
+            self.assertEqual(asked, [], "known: the driver is not asked around an unload")
 
     def test_load_and_unload_reach_the_familys_runtime_only(self):
         fakes = self.runtimes()

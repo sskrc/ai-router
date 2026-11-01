@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from dataclasses import dataclass
@@ -235,29 +236,23 @@ def _own_pids() -> set:
     return pids
 
 
-def process_vram_bytes() -> Optional[int]:
-    """What this process takes of the GPUs' memory, for the status the AI-Router
-    reads (the arbiter loads as many models on a group as its memory allows,
-    ai-router-2026-11-01.md section 3). None when it cannot be told: no NVML or
-    nvidia-smi, or this process is not in the driver's view (the number the
-    driver gives need not be one of ours in another PID namespace). Read from
-    the driver, so no CUDA context is created for it."""
-    pids = _own_pids()
+def compute_app_memory() -> Optional[dict]:
+    """What each process that holds a context on a GPU takes of the GPUs'
+    memory, by the number the driver lists it with (summed over devices); None
+    when there is no NVML or nvidia-smi to ask. Read from the driver, so no
+    CUDA context is created for it."""
     try:
         import pynvml
 
         pynvml.nvmlInit()
         try:
-            found = False
-            total = 0
+            apps: dict = {}
             for index in range(pynvml.nvmlDeviceGetCount()):
                 handle = pynvml.nvmlDeviceGetHandleByIndex(index)
                 for process in pynvml.nvmlDeviceGetComputeRunningProcesses(handle):
                     used = getattr(process, "usedGpuMemory", None)
-                    if process.pid in pids and used is not None:
-                        found = True
-                        total += int(used)
-            return total if found else None
+                    apps[int(process.pid)] = apps.get(int(process.pid), 0) + int(used or 0)
+            return apps
         finally:
             pynvml.nvmlShutdown()
     except Exception:
@@ -272,14 +267,100 @@ def process_vram_bytes() -> Optional[int]:
         ).stdout
     except Exception:
         return None
-    found = False
-    total = 0
+    apps = {}
     for line in output.strip().splitlines():
         parts = [item.strip() for item in line.split(",")]
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) in pids:
-            found = True
-            total += int(parts[1]) * 1024 * 1024
-    return total if found else None
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            apps[int(parts[0])] = apps.get(int(parts[0]), 0) + int(parts[1]) * 1024 * 1024
+    return apps
+
+
+class VramMeter:
+    """What this service's model takes of the GPUs' memory, for the status the
+    AI-Router reads (the arbiter loads as many models on a group as its memory
+    allows, ai-router-2026-11-01.md section 3; ai-router-vram-self-report-2026-11-01.md).
+
+    The driver lists a process by the number of the namespace `nvidia-smi` runs
+    in, and a service in a PID namespace of its own (a `PrivatePIDs` unit, an LXD
+    container) does not know it: its own number, and the `NSpid` chain it can
+    read, do not meet the driver's list. So the service finds its number from
+    what changes in the list around the requests that change what it holds, as
+    the Whisper service does for its child. A request that loads the model makes
+    its process join the list or take more (an increase of at least
+    `MIN_CHANGE`), and an unload makes it take less; those processes are the
+    candidates. One candidate is the service's. Several (another service loading
+    or unloading in the same moment) are kept, and the next request that
+    changes what the service holds narrows them to the ones it has in common:
+    the number is not known until one is left, and it is `null` till then. The
+    process that holds the model is the one found whichever it is (the
+    separator runs its model in a child, which a load joins afresh each time).
+    With no number found, the numbers of this process in its own namespaces
+    are tried (where the service shares the driver's namespace they are the
+    driver's).
+
+    The size is the process's figure of the driver: the model, its CUDA
+    context and what a run keeps, the memory the group has to find room for.
+    A model on the CPU changes nothing in the list, and so never learns a
+    number of its own."""
+
+    MIN_CHANGE = 16 * 1024 * 1024
+
+    def __init__(self, ask=compute_app_memory):
+        self._ask = ask
+        self._lock = threading.Lock()
+        self._driver_pid: Optional[int] = None
+        self._candidates: frozenset = frozenset()
+
+    @property
+    def known(self) -> bool:
+        return self._driver_pid is not None
+
+    def snapshot(self) -> Optional[dict]:
+        """What the driver lists now, taken before a request that loads or
+        unloads the model. None when the driver cannot be asked."""
+        return self._ask()
+
+    def learn(self, before: Optional[dict], loading: bool) -> None:
+        """After such a request: the processes the load or unload changed are
+        candidates; the ones that were already candidates and still are, are
+        kept in preference."""
+        if before is None:
+            return
+        after = self._ask()
+        if after is None:
+            return
+        with self._lock:
+            if self._driver_pid is not None and self._driver_pid in after:
+                return
+            if loading:
+                changed = {pid for pid, used in after.items() if pid not in before or used - before[pid] >= self.MIN_CHANGE}
+            else:
+                changed = {pid for pid, used in after.items() if pid in before and before[pid] - used >= self.MIN_CHANGE}
+            if not changed:
+                return
+            narrowed = self._candidates & changed
+            self._candidates = frozenset(narrowed or changed)
+            self._driver_pid = next(iter(self._candidates)) if len(self._candidates) == 1 else None
+
+    def bytes(self) -> Optional[int]:
+        """What the model takes now; None when the driver cannot say (no tool,
+        or this service is not in the driver's list)."""
+        apps = self._ask()
+        if apps is None:
+            return None
+        with self._lock:
+            pid = self._driver_pid
+            if pid is not None and pid not in apps:
+                # The process that held it is gone (a child that was stopped).
+                self._driver_pid = pid = None
+                self._candidates = frozenset()
+        if pid is not None:
+            return apps[pid]
+        ours = [apps[number] for number in _own_pids() if number in apps]
+        return sum(ours) if ours else None
+
+
+vram_meter = VramMeter()
 
 
 def pick_cuda_device() -> Optional[int]:

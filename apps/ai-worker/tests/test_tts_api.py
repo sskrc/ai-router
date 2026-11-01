@@ -37,6 +37,9 @@ class StubRuntime:
     def status(self, ensure_loaded=False, device=None):
         return {"busy": False, "loaded": False}
 
+    def loaded(self):
+        return False
+
 
 class TtsApiTests(unittest.TestCase):
     def setUp(self):

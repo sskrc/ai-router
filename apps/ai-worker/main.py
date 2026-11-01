@@ -30,8 +30,8 @@ from ai_worker_common import (  # noqa: E402
     log_error,
     log_info,
     model_idle_timeout_seconds,
-    process_vram_bytes,
     settings,
+    vram_meter,
 )
 
 # The AI services, as the repository lists them for the setup, the backend
@@ -548,15 +548,47 @@ def create_app(family: str) -> FastAPI:
     # callers wait here in arrival order.
     lock = asyncio.Lock()
 
+    def changes_what_is_held(request: Request) -> Optional[bool]:
+        """Whether the request can load the model (True) or unload it (False),
+        or neither (None): a status poll loads only when it asks (the
+        benchmark's warmup)."""
+        path = request.url.path
+        if path == "/api/ai/unload":
+            return False
+        if path == "/api/ai/status":
+            return True if "ensure_loaded" in request.query_params else None
+        return True
+
     @app.middleware("http")
     async def track_inflight_requests(request, call_next):
         with inflight.lock:
             inflight.count += 1
+        # A request that loads the model (it was out of memory) or unloads it
+        # (while the service does not yet know the number the driver lists its
+        # process by) is where the service learns that number (VramMeter): the
+        # driver's list before it, and after.
+        loading = changes_what_is_held(request)
+        before = None
+        try:
+            if loading is not None:
+                held = runtime_of().loaded()
+                wanted = (not held) if loading else (held and not vram_meter.known)
+            else:
+                wanted = False
+            if wanted:
+                before = await asyncio.to_thread(vram_meter.snapshot)
+        except Exception as e:
+            log_error(f"VRAM snapshot failed: {e}")
         try:
             return await call_next(request)
         finally:
             with inflight.lock:
                 inflight.count -= 1
+            if before is not None and (not loading or runtime_of().loaded()):
+                try:
+                    await asyncio.to_thread(vram_meter.learn, before, bool(loading))
+                except Exception as e:
+                    log_error(f"VRAM measure failed: {e}")
 
     @app.get("/api/ai/status")
     async def get_status(ensure_loaded: bool = False, device: Optional[str] = None):
@@ -572,7 +604,7 @@ def create_app(family: str) -> FastAPI:
             # when not loaded or when this machine cannot tell): the AI-Router's
             # arbiter loads models together by it.
             loaded = runtime_of().loaded()
-            vram_bytes = await asyncio.to_thread(process_vram_bytes) if loaded else None
+            vram_bytes = await asyncio.to_thread(vram_meter.bytes) if loaded else None
             return {"status": "ok", **payload, "loaded": loaded, "vram_bytes": vram_bytes}
         except Exception as e:
             log_error(f"Status error: {e}")
