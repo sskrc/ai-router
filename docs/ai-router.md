@@ -153,6 +153,15 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 - 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。RAG-System は今までどおり取りに行きます。
 - ルーターは環境変数を読みません。ハーネスの調整は、すべてこの節の項目です。
 
+## CORS
+
+別のオリジンのページが、短いトークンで AI-Router を直接呼ぶための決まりです。**何も書かなければ、何も返しません** (今までどおり、ブラウザはページに答えを読ませません)。
+
+- 許す出どころは、トークンの方針の `cors_origins` (`https://host[:port]`。パスなし・`*` なし・`null` は不可) だけです。短いトークンは、元のトークンのものを引き継ぎ、`narrow.cors_origins` で一部に絞れます (元に無いものは `narrowing_widens`)。
+- **事前確認 (`OPTIONS` と `Access-Control-Request-Method`)** は、ブラウザがトークンを付けないので、トークンの前に答えます。どれかの生きたトークンが挙げている出どころなら、`204` と `Access-Control-Allow-Origin` (その出どころそのもの。`*` は返しません)・`Allow-Methods`・`Allow-Headers` (`authorization`・`content-type`・`x-api-key`・`anthropic-version`・`last-event-id`・`idempotency-key`)・`Max-Age` を返します。ルーターが読まない見出しを求める、または誰も挙げていない出どころなら 403 `origin_not_allowed` です。
+- **本物の要求**は、トークンを読んだあとで、要求の `Origin` をそのトークン (短いトークンならその狭めた一覧) と照らし、挙げていなければ 403 `origin_not_allowed` (実行しません)。挙げていれば、答えに `Access-Control-Allow-Origin` (その出どころ)・`Access-Control-Expose-Headers` (`x-turn-id`・`retry-after`・`content-disposition`) を付けます。`Origin` の無い要求 (サーバーから) は、今までどおりです。
+- どの答えにも `Vary: Origin` を付けます。`Access-Control-Allow-Credentials` は付けません (cookie を使わず、トークンは `Authorization` です)。
+
 ## 管理の CLI
 
 ```
@@ -205,7 +214,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `mcp_servers` | 使ってよい外部 MCP のサーバー名 | なし |
 | `files_bytes`・`files_ttl_seconds` | 仮置きの容量 (バイト、0 は無し) と期限 | 0・3600 |
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
-| `cors_origins` | 画面から直接つなぐときに許す出どころ (`https://host[:port]`、パスなし) | なし |
+| `cors_origins` | 別のオリジンのページから直接つなぐときに許す出どころ (`https://host[:port]`、パスなし。`*` は書けない)。短いトークンは、これを引き継ぐか、一部に絞る | なし |
 | `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
 | `session_tokens_per_user` | 利用者 1 人が持てる、期限の来ていない短いトークンの数 | 32 |
 | `skip_confirmation` | 呼び手が、確認のカードを待たずに実行させてよいか (`approval_mode: full`・`always_allow`)。信頼できる呼び手 (自分のサーバー) のトークンにだけ付ける | `false` |
@@ -220,7 +229,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - `skip_confirmation`: ターン API の `approval_mode: full` と `always_allow`。`false` のトークンがどちらかを書くと、ターンを始めず 403 `approval_mode_not_allowed` で断ります (黙って `ask` にはしません。呼び手が知らないまま、確認が要る動作になるのを避けるため)。`approval_mode: ask` は、どのトークンも使えます。
 - `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
 - `tools`・`mcp_servers`: ターン API で使える組み込みツールと外部 MCP ([ターン API](#ターン-api))。
-- `cors_origins` は、まだ何も制御しません。
+- `cors_origins`: ブラウザの別のオリジンからの呼び出し ([CORS](#cors))。
 
 ### endpoints import
 
@@ -323,6 +332,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
+| 403 | `origin_not_allowed` | `Origin` を付けた要求 (ブラウザ) の出どころを、トークンが `cors_origins` に挙げていない・事前確認 (`OPTIONS`) の出どころをどの生きたトークンも挙げていない |
 | 429 | `auth_throttled` | 同じアドレスから、トークンを断られた要求が 1 分に 30 回を超えた (その分の残りは、トークンを見ずに断る。`Retry-After` は分の終わりまで) |
 | 429 | `too_many_session_tokens` | 同じ利用者が、期限の来ていない短いトークンを `session_tokens_per_user` 持っている |
 | 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`) か、一時の領域の合計 (`spool_mb`) の上限に達している (`Retry-After` 5 秒) |
@@ -537,6 +547,7 @@ curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H '
   | --- | --- |
   | `models`・`services`・`mcp_servers` | 元のトークンが持つ名前のうちの一部 |
   | `external_providers` | `false` にだけできる |
+  | `cors_origins` | 元のトークンが持つ出どころのうちの一部 (書かなければ全部。`[]` で無し) |
   | `skip_confirmation` | 短いトークンは、書かなければ `false`。`true` と書けるのは、元のトークンが `true` のときだけ。画面を持つ人に確認の省略を渡すかどうかは、アプリが決める |
   | `max_class` | 元と同じか、急がない方 |
   | `concurrency` | 欄ごとの小さい方 |
@@ -1004,7 +1015,7 @@ defineHostTool({
 
 - **アプリのトークンをブラウザに渡さない。** 例の確かめは、ページの 6 つのファイルと API の答えにトークンが無いこと、短いトークンがアプリのものでないこと、短いトークンが別のトークンを作れないことを見ています。
 - **HTTPS**: ブラウザとアプリのサーバーの間、アプリのサーバーと AI-Router の間 (同じ機械でなければ) は HTTPS にします。AI-Router の待ち受けは平文なので、前にプロキシを置きます (TLS は前のプロキシで終端)。セッションの cookie には `Secure` を付けます。
-- **CORS**: 画面はアプリのサーバーに同じオリジンで話すので、設定は要りません。別のオリジンのページが短いトークンで AI-Router に直接つなぐときは、トークンの `cors_origins` にそのオリジンを入れます (ただし、`cors_origins` はまだ何も制御しません。[方針の欄](#方針-policy))。
+- **CORS**: 画面はアプリのサーバーに同じオリジンで話すので、設定は要りません。別のオリジンのページが短いトークンで AI-Router に直接つなぐときは、元のトークンの `cors_origins` にそのオリジンを入れます ([CORS](#cors))。
 - **利用者の確かめと、変更を伴う要求の出どころ** (例は `Origin` を見る) はアプリの仕事です。SDK の `owner` には、アプリがログインで確かめた利用者を渡します。
 - AI-Router が会話を持たないので、保存先を失うと会話も失います。バックアップはアプリの保存先で行います。
 

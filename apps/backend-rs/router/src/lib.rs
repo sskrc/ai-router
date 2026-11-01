@@ -25,6 +25,7 @@ pub mod chat_request;
 pub mod cli;
 pub mod completion;
 pub mod config;
+pub mod cors;
 pub mod db;
 pub mod embeddings;
 pub mod endpoints;

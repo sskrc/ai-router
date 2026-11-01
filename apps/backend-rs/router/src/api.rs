@@ -191,6 +191,10 @@ fn client_address(request: &Request) -> Option<std::net::IpAddr> {
 }
 
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    // A preflight carries no token (the browser does not send one): answered before the token is asked for.
+    if let Some(answer) = crate::cors::preflight(&state, request.method(), request.headers()).await {
+        return answer;
+    }
     let address = client_address(&request);
     // An address that has had its tokens refused too often is not looked at for the rest of the minute.
     if let Some(wait) = address.and_then(|address| state.serving.limits.auth_blocked(address)) {
@@ -219,9 +223,21 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         // mistyped: what is wrong with it is the admin's to look up.
         Ok(None) => refused("refused_token"),
         Ok(Some(record)) => {
+            // A page of another origin is served only if the token lists it (cors_origins); a request with no Origin is a server's.
+            let origin = crate::cors::origin_of(request.headers()).map(str::to_string);
+            let allowed = origin.as_deref().map(|origin| crate::cors::lists(&record.policy.cors_origins, origin));
+            if allowed == Some(false) {
+                let mut refused = ApiError::new(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
+                refused.headers_mut().insert(header::VARY, HeaderValue::from_static("Origin"));
+                return refused;
+            }
             request.extensions_mut().insert(Principal(record));
             let mut response = next.run(request).await;
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Some(origin) = origin {
+                crate::cors::allow(response.headers_mut(), &origin);
+            }
+            response.headers_mut().append(header::VARY, HeaderValue::from_static("Origin"));
             response
         }
         Err(error) => {

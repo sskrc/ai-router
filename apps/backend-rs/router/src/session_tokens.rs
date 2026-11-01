@@ -68,6 +68,10 @@ pub struct Narrowing {
     pub files_ttl_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_per_minute: Option<u32>,
+    /// The origins a page may call from with this token: some of the token's own, which a short token has all of
+    /// otherwise (`[]` for none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cors_origins: Option<Vec<String>>,
     /// Whether the short token's holder may skip confirmation (`full`,
     /// `always_allow`): the token's own unless `false` is said here (a short token
     /// for a screen the app does not trust with it). `true` is never more than the
@@ -80,9 +84,7 @@ pub struct Narrowing {
 /// asks for more than the token has.
 pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Policy, &'static str> {
     let mut policy = parent.clone();
-    // A page does not call from another origin than the app's own; and a short
-    // token never reads the router's own state.
-    policy.cors_origins = Vec::new();
+    // A short token never reads the router's own state.
     policy.admin = false;
     // The token's own, which `false` narrows (the RAG-System's chat runs its users'
     // turns under short tokens of the token that may skip confirmation: they skip too).
@@ -151,6 +153,12 @@ pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Pol
             return Err("files_ttl_seconds");
         }
         policy.files_ttl_seconds = ttl;
+    }
+    if let Some(origins) = &narrowing.cors_origins {
+        if origins.iter().any(|origin| !parent.cors_origins.contains(origin)) {
+            return Err("cors_origins");
+        }
+        policy.cors_origins = origins.clone();
     }
     if let Some(rate) = narrowing.rate_per_minute {
         if rate > parent.rate_per_minute || rate == 0 {
