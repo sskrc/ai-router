@@ -36,10 +36,32 @@ C1 までで、RAG-System は「AI の何が使えるか」を AI-Router の答�
 
 ## どう確かめたか
 
-(追記: 下の「コミット」の後に実機の確かめを書く)
+- `cargo test -p fs --lib`: 1,640 件のうち 1,637 件が通る。落ちるのは前から落ちる 3 件 (`pdftotext_and_soffice…`・`a_job_reserves_the_disk_until_its_work_is_over`・`a_child_cannot_read_the_workers_environment`)。`cargo test -p ai-router-client --lib`: 7 件が通る。`cargo clippy -p fs -p ai-router-client --all-targets -- -D warnings`: 0 件。番人 `duplicate_functions` (同じ本体の関数を 2 つ書かない) に一度落ちたので、各ジョブの `run` を `runs_on_router!` に 1 つにした。ホストの作業ツリーは他の列の書きかけでビルドできなかったので、`git archive HEAD` に自分のファイルを重ねた写しで流した。
+- 偽の AI-Router (`user_jobs/fake_router.rs`。`/v1/files`・`/v1/jobs`・`/v1/audio/speech`・`/v1/images/generations`・`/v1/chat/completions` を HTTP で話す) の試験:
+  - ジョブの開始と出力の保存: 高解像度化は、アルファのある画像が PNG のまま入力になり、`upscale` が頼まれ、PNG が出力になる。分離は、入力が FLAC (44.1 kHz・ステレオ・16 bit) で、頼んだ欄 (モデル・stem・クラス) がそのまま届き、stem が選んだ形式でフォルダに入る。吹き替えは、1 分ごとの分離が `interactive` で頼まれ、切り出した音だけが送られ、1 つ済むたびに取れる。音楽は、曲と楽譜の記録・pair の 2 曲目の seed・一方の失敗と警告 (`candidate_failed`・`truncated`)・歌のない曲の 2 つのジョブ (楽譜 → 移した楽譜で曲)・カバーの FLAC。画像の生成は、PNG を 1 枚ずつ作り直して確かめ、フォルダに入る。読み上げは `interactive` で呼ばれ、WAV の形を確かめる。字幕の翻訳は、番号の読み取り・文脈・メモリの写し・`user_job`・`reasoning_effort: none`・温度。
+  - 進み具合: 偽のジョブが `running` のまま数回答え、画面のジョブの `stage` と `progress` が動く。
+  - 取り消し: 走っているジョブの取り消しで `DELETE /v1/jobs/{id}` が 1 回届き、仮置きの入力とジョブが残らない。ジョブを作る要求の答えを止めて取り消すと、答えのあとにそのジョブが消える (`a_cancel_while_the_router_answers_deletes_the_job_it_made`)。画像の生成は、呼びかけが切られて AI-Router の呼び出しが切れる。取り消されたジョブが `running` で `Running` に戻らない。
+  - 出力の確かめ: PNG でない出力・ない stem・失敗の符号 (`engine_failed`・`image_too_large`・`model_down`・`files_full`) が、ジョブの失敗の文になり、作業場所と仮置きが空になる。
+  - A1: ターンが同じグループを確保している間、ターンが待つジョブ (`beside_turn`) は `interactive`、待たないジョブは `user_job` で頼まれ、どちらも待たずに通る (分離・高解像度化)。音楽・画像の生成も、ターンが待つとき `interactive`。
+  - 高解像度化が出る条件: スイッチが入り、AI-Router が `upscale` を使えると答え、落ちていないときだけ (`up` は出る、`down`・`unavailable`・スイッチ切れ・AI-Router なしは出ない)。
+- **dev** (コミット `dc788ccb` の `git archive` を別名の clean-src (`clean-src-c4`) に展開し、`fs`・`rag_index_worker` などを `RAG_BUILD_*` を渡して release で作り直した (2 分 43 秒)。`rag-backend`・`rag-index-worker` を入れ直し、`/api/fs/system/version` が `dc788ccb`・`dirty: false`)。本物の `rag-ai-router` につないで、ジョブをそれぞれ 1 回ずつ流した:
+
+  | ジョブ | 結果 |
+  | --- | --- |
+  | 読み上げ (kokoro) | 200・WAV 310,844 バイト・17.2 秒 (最初の呼び出しで読み込みを含む) |
+  | 高解像度化 (realesrgan) | 96×64 の PNG が 6.5 秒で `completed`、`pic__upscaled-swin2sr-lightweight-x2-64.png` がフォルダに入った。AI-Router の `jobs`・`files` は終わると 0 |
+  | 音源の分離 (UVR-MDX-NET) | 14 秒の WAV が 16 秒で `completed`、`song (ボーカル).flac`・`song (伴奏).flac`。進み具合は `extracting` → `queued` → `separating` (10%) → `converting` → 100% |
+  | 分離の取り消し | 走っているジョブ (`separating`) を `DELETE /api/fs/jobs/<id>` で取り消し (204)。4 秒後に job は `cancelled`・AI-Router の `jobs`・`files` は 0・フォルダに何も書かれていない |
+  | 吹き替えの伴奏 | 読み上げの音声 (6 秒) で 1 分の分離が 11 秒、`instrumental-0000.wav` が取れる状態で `completed`。`jobs`・`files` は 0 |
+  | 字幕の翻訳・吹き替えの訳 (gemma4:e4b) | 日本語の cue が英語に (2.2 秒・2.6 秒、`room` つき)。最初の 1 回は、モデルが載っていないところで索引が GPU を使っている最中だったため、120 秒の上限で `translation_failed` になった (原因は下の「残したこと」)。上限を 600 秒にして直した |
+  | RAG-System の再起動 | 前の run が AI-Router に頼んだジョブ (走っている分離) が、起動のときに消えた (ログ: `AI-Router: removed the jobs the previous run left removed=1`) |
+
+  試験の資料 (フォルダに入れた画像・音・出力・読み上げの音声、AI-Router の仮置き) は片づけた。dev の `rag-backend` を、片づけのあとで 1 回再起動した。
+- **未**: 音楽・カバー (dev の AI-Router に `music` の系統が無い)・画像の生成 (`image-gen` の系統が無い)・HEIC/AVIF の高解像度化・チャットの中の高解像度化と分離を、画面かチャットから流しての確かめ (試験だけ)・設定の画面。
 
 ## 残したこと・範囲外
 
+- **二重の順番待ちの間 (C2・C3 まで)**: ジョブは AI-Router の `use_model` で順番を待つが、インデックスと (C3 までの) チャットの LLM は RAG-System の `arbiter` で自分の GPU を決める。2 つの順番待ちは、互いが載せたモデルを知らないので、VRAM を取り合うと片方が待たされる。dev で、索引が走っている最中の最初の字幕の翻訳が 2 分を超えた。C2 (窓) と C3 で解ける。
 - 上の「判断」の、エンジンの情報の API。
 - 動画の変換 (ffmpeg・NVENC)・起動時のベンチマーク (`benchmarks/`) は、RAG-System に残した。ベンチマークは、ローカルのエンジンを直に呼ぶ (C5 で消える)。`Settings::image_upscale_offered`・`image_upscale::installed` (rag-core) は、ベンチマークだけが使う (C4 は `rag-core` を変えないため。C5 で消す)。
 - チャットのターンの中の LLM は C3、インデックスは C2 の仕事で、触っていない。
@@ -51,4 +73,5 @@ C1 までで、RAG-System は「AI の何が使えるか」を AI-Router の答�
 
 ## コミット
 
-(追記)
+- `dc788ccb` 本体 (コード・試験・`docs/ai-router.md`・`docs/ai-features.md`・この文書)。main に push 済み。
+- この文書の「どう確かめたか」と進捗表の C4 の ✅、字幕の翻訳の呼び出しの上限 (120 秒 → 600 秒) のコミット。
