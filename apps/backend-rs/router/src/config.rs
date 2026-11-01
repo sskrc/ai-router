@@ -40,7 +40,7 @@
 //! http_request         = false   # `http_request`: the model's own requests to public sites
 //! yt_dlp               = false   # `yt_dlp_info`/`yt_dlp_search`/`yt_dlp_download` (runs as the converter user, through a proxy of public addresses)
 //! yt_dlp_program       = "/usr/local/bin/yt-dlp"   # default: yt-dlp, then python3 -m yt_dlp
-//! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read (`*.example.com`)
+//! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read, and a redirect may go to: names, and `*.name` of two labels or more (`*.example.com`; a start with `*.com` is refused)
 //! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
 //! card_ttl_seconds     = 21600   # how long a card waits for a click
 //! parallel_reads       = 4       # read tools one reply of the model runs at once (1 to 16)
@@ -723,6 +723,9 @@ impl Config {
         if config.harness.trace.path.is_none() {
             config.harness.trace.path = Some(config.data_dir.join("chat-trace.log"));
         }
+        if let Some(problem) = ai_harness::http_request::allow_hosts_problem(&config.turns.http_allow_hosts) {
+            return Err(format!("turns.http_allow_hosts: {problem}"));
+        }
         let harness = &config.harness;
         if let Some(url) = &harness.searxng_url {
             let parsed = url::Url::parse(url.trim()).map_err(|error| format!("harness.searxng_url: {error}"))?;
@@ -812,6 +815,18 @@ mod tests {
         let deployment = config.harness.deployment(Duration::from_secs(60), Vec::new());
         assert!(deployment.environment_names.iter().any(|name| name == "PATH"), "the process's variables are named, so that `env -u` takes them out: {:?}", deployment.environment_names);
         assert_eq!(deployment.trace.path, Path::new("/var/lib/ai-router/chat-trace.log"));
+    }
+
+    /// The hosts a read may reach unasked are names and `*.` names of two labels or more; one that would be every site
+    /// stops the start (RS-17).
+    #[test]
+    fn the_allowed_hosts_are_not_every_site() {
+        let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[turns]\n";
+        assert!(Config::parse(&format!("{head}http_allow_hosts = \"example.com, *.docs.example.org\"")).is_ok());
+        for bad in ["*", "*.com", "com", "ex*.com"] {
+            let error = Config::parse(&format!("{head}http_allow_hosts = \"{bad}\"")).unwrap_err();
+            assert!(error.contains("http_allow_hosts"), "{bad}: {error}");
+        }
     }
 
     #[test]

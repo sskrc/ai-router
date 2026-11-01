@@ -75,7 +75,7 @@ code_sandbox      = false   # run_code: モデルが書いた Python をコン�
 http_request      = false   # http_request: モデル自身の、公開サイトへの要求
 yt_dlp            = false   # yt_dlp_info / yt_dlp_search / yt_dlp_download (変換用の利用者・公開アドレスだけを通す中継で動く)
 yt_dlp_program    = "/usr/local/bin/yt-dlp"   # 既定は yt-dlp、無ければ python3 -m yt_dlp
-http_allow_hosts  = ""      # 何かを読んだ後でも確認なしで読める host (`*.example.com`)
+http_allow_hosts  = ""      # 何かを読んだ後でも確認なしで読め、リダイレクトでたどれる host。名前と、`*.` + 2 ラベル以上 (`*.example.com`)。`*.com` や `*` は起動で断る
 host_call_seconds = 600     # 呼び手のツールの答えを待つ長さ
 card_ttl_seconds  = 21600   # 確認待ちのカードが押されるのを待つ長さ
 max_running       = 16      # 同時に動くターンの数 (全トークンの合計)
@@ -503,6 +503,8 @@ POST /v1/embeddings
 #### 組み込みツールと方針
 
 組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツール (RAG-System のファイル) は AI-Router にありません。呼び手が自分のツールとして渡します。
+
+**`http_request` の読み取りの許可 (`[turns] http_allow_hosts`)**: 名前の完全一致か、明示した `*.name` (ラベルの境目。`*.example.com` は `a.example.com` を許し、`example.com` と `badexample.com` は許さない) だけです。公開サフィックスの一覧は持たないので、多くの人が共有する接尾辞 (`*.github.io` など) を書けば、その全部を許すことになります。**書かないでください**。読み取りのリダイレクトは、最初のサイト・その `www.` の兄弟・許可したホストにだけたどり、ほかへは、たどらずに理由を返します (モデルがその URL を直接指定すれば、後で読むカードの規則に入ります)。
 
 AI-Router 自身のメディアのツールは、仮置きのファイル (`chat:<id>`。`input.files` で渡したファイルと、ツールが作ったファイル) を受けます。AI サービスの API (R5) と同じ道を通り、トークンの方針・クラス・同時実行数・容量・GPU の順番はそのままです。定義は `tool_search` で読み込まれます。
 

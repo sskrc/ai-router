@@ -89,6 +89,9 @@ pub struct HttpRequest {
     pub max_bytes: usize,
     /// The `User-Agent` it is sent with (the app's: `AppPrompt::user_agent`).
     pub user_agent: String,
+    /// The hosts the admin listed (`ai_chat_http_allow_hosts`): a redirect may go to one of these, to the site it
+    /// began at, or to its `www.` twin, and nowhere else (RS-17).
+    pub allow_hosts: String,
 }
 
 /// The headers the model may not set: whose the connection or the proxy
@@ -180,7 +183,7 @@ impl HttpRequest {
             }
         }
         let max_bytes = as_usize(args.get("max_bytes"), RESPONSE_MAX_BYTES).clamp(1, RESPONSE_MAX_BYTES);
-        Ok(Self { url, method, headers, body, max_bytes, user_agent: USER_AGENT.to_string() })
+        Ok(Self { url, method, headers, body, max_bytes, user_agent: USER_AGENT.to_string(), allow_hosts: String::new() })
     }
 
     /// A read the way the card rule counts it.
@@ -207,6 +210,39 @@ pub fn host_is_allowed(host: &str, list: &str) -> bool {
             None => !entry.is_empty() && entry == host,
         }
     })
+}
+
+/// Whether the list the admin wrote holds only what `host_is_allowed` can use: a name, or `*.` and a name of at least
+/// two labels (`*.example.com`, not `*.com` or `*`, which would be every site). There is no list of public suffixes
+/// here: a suffix that many people share (`*.github.io`) is the admin's to leave out, and the docs say so. The first
+/// entry that is not usable, said.
+pub fn allow_hosts_problem(list: &str) -> Option<String> {
+    for entry in list.split(|c: char| c == ',' || c.is_whitespace()).map(str::trim).filter(|entry| !entry.is_empty()) {
+        let name = entry.strip_prefix("*.").unwrap_or(entry);
+        let wildcard = name.len() != entry.len();
+        let labels: Vec<&str> = name.trim_end_matches('.').split('.').collect();
+        let usable_label = |label: &&str| !label.is_empty() && label.len() <= 63 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !label.starts_with('-') && !label.ends_with('-');
+        if entry.contains('*') && !wildcard || name.contains('*') || !labels.iter().all(usable_label) {
+            return Some(format!("{entry}: ホスト名か `*.` で始めたホスト名にしてください (`*` の位置は先頭のラベルだけです)"));
+        }
+        if wildcard && labels.len() < 2 {
+            return Some(format!("{entry}: `*.` の後ろには 2 つ以上のラベル (`*.example.com`) が要ります。`*.com` はすべてのサイトを許すことになります"));
+        }
+        if !wildcard && labels.len() < 2 && !entry.eq_ignore_ascii_case("localhost") {
+            return Some(format!("{entry}: ホスト名は 2 つ以上のラベル (`example.com`) で書いてください"));
+        }
+    }
+    None
+}
+
+/// Whether a redirect of a read from `from` to `to` may be followed: to the same site, to the `www.` twin of it (or
+/// the other way), or to a host the admin listed. Any other host is not followed: the first URL was held to the card
+/// rule for its own host, and what a site answers with is not the user's or the admin's word for another one.
+pub fn redirect_allowed(from: &str, to: &str, allow_hosts: &str) -> bool {
+    let plain = |host: &str| host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (from, to) = (plain(from), plain(to));
+    let bare = |host: &str| host.strip_prefix("www.").unwrap_or(host).to_string();
+    from == to || bare(&from) == bare(&to) || host_is_allowed(&to, allow_hosts)
 }
 
 /// Whether a call is a card now: always for a request that is not a plain
@@ -370,6 +406,10 @@ pub async fn follow(egress: &EgressClient, request: &HttpRequest, check: UrlChec
                 }
                 // Each hop is held to the rule the first URL was.
                 let next = check(next.as_str()).map_err(|error| format!("リダイレクト先を使えません: {error}"))?;
+                // And to the card rule: a site's own redirect to another one is not a request the user or the admin named.
+                if !redirect_allowed(request.url.host_str().unwrap_or_default(), next.host_str().unwrap_or_default(), &request.allow_hosts) {
+                    return Err(format!("リダイレクト先 ({}) は、最初のサイトでも許可したサイトでもないので、たどりません。必要なら、その URL を直接指定してください", next.host_str().unwrap_or_default()));
+                }
                 trail.push(url.to_string());
                 url = next;
                 continue;
@@ -448,6 +488,7 @@ pub async fn run_http_request(state: &ChatContext, args: &Value, call_id: &str, 
     }
     let mut request = HttpRequest::parse(args, public_url)?;
     request.user_agent = state.own.prompt().user_agent;
+    request.allow_hosts = state.settings.current().ai_chat_http_allow_hosts.clone();
     let egress = state.clients.egress().await?;
     let content = fetch(&egress, &request, public_url).await?;
     Ok(ToolResult::ok(HTTP_REQUEST_TOOL, call_id, step, content))
@@ -680,7 +721,9 @@ mod tests {
         if let (Some(target), Some(extra)) = (arguments.as_object_mut(), extra.as_object()) {
             target.extend(extra.clone());
         }
-        let request = HttpRequest::parse(&arguments, any_url)?;
+        let mut request = HttpRequest::parse(&arguments, any_url)?;
+        // The machine under its other name is a host the admin listed, for the tests that redirect to it.
+        request.allow_hosts = "localhost".to_string();
         fetch(egress, &request, any_url).await
     }
 
@@ -791,6 +834,45 @@ mod tests {
         assert_eq!(target.hits.load(Ordering::SeqCst), 0);
         let head = origin.heads.lock().unwrap()[0].clone();
         assert!(head.starts_with("POST /form"), "{head}");
+    }
+
+    /// The list of hosts a read may reach unasked is names and `*.name` of at least two labels, and a redirect goes
+    /// to the same site, its `www.` twin or a listed host, not to any other (RS-17).
+    #[test]
+    fn the_allowed_hosts_are_exact_or_a_wildcard_with_a_site_and_a_redirect_stays_in_them() {
+        for good in ["", "example.com", "example.com, *.docs.example.org  api.test", "localhost", "*.github.io"] {
+            assert_eq!(allow_hosts_problem(good), None, "{good:?}");
+        }
+        for bad in ["*", "*.com", "com", "*.", "ex*ample.com", "a.*.com", "http://example.com", "example.com/x", "-a.com", "*.*.com", "exa mple.com x_y.com"] {
+            assert!(allow_hosts_problem(bad).is_some(), "{bad:?}");
+        }
+        // A wildcard takes the names below, at a label's edge, not the name itself nor a longer name that ends alike.
+        assert!(host_is_allowed("a.example.com", "*.example.com") && !host_is_allowed("example.com", "*.example.com") && !host_is_allowed("badexample.com", "*.example.com"));
+        assert!(host_is_allowed("EXAMPLE.com.", "example.com") && !host_is_allowed("example.com.evil.example", "example.com"));
+        // A redirect: the same site, the `www.` twin, a listed host; nothing else.
+        assert!(redirect_allowed("example.com", "example.com", ""));
+        assert!(redirect_allowed("example.com", "www.example.com", "") && redirect_allowed("www.example.com", "example.com", ""));
+        assert!(redirect_allowed("example.com", "cdn.partner.org", "*.partner.org") && !redirect_allowed("example.com", "cdn.partner.org", ""));
+        assert!(!redirect_allowed("example.com", "evil.example", "example.com") && !redirect_allowed("example.com", "example.com.evil.example", ""));
+    }
+
+    /// A read is not carried by its site's redirect to another site: it is told why, and nothing is sent there.
+    #[tokio::test]
+    async fn a_redirect_to_another_site_is_not_followed() {
+        let target = server(&[("/end", TEXT)]).await;
+        let location = format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{}/end\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", target.port);
+        let routes: &'static [(&str, &str)] = Box::leak(Box::new([("/go", &*Box::leak(location.into_boxed_str()))]));
+        let origin = server(routes).await;
+        let egress = egress(vec![origin.port, target.port]).await;
+        // 127.0.0.1 to `localhost`: another host, though the same machine.
+        let request = HttpRequest::parse(&json!({"url": format!("http://127.0.0.1:{}/go", origin.port)}), any_url).unwrap();
+        let error = fetch(&egress, &request, any_url).await.unwrap_err();
+        assert!(error.contains("リダイレクト先") && error.contains("たどりません"), "{error}");
+        assert_eq!(target.hits.load(Ordering::SeqCst), 0, "nothing was sent to the other site");
+        // Listed by the admin, it is followed.
+        let mut listed = HttpRequest::parse(&json!({"url": format!("http://127.0.0.1:{}/go", origin.port)}), any_url).unwrap();
+        listed.allow_hosts = "localhost".to_string();
+        assert!(fetch(&egress, &listed, any_url).await.unwrap().contains("hello"));
     }
 
     /// The production policy: this machine and its neighbours are not on the
