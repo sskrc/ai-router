@@ -220,6 +220,25 @@ fn the_site_that_opens_the_router_limits_the_body() {
     assert!(site.contains("request_body") && site.contains("max_size 2GB"), "{site}");
 }
 
+/// The token of the index workers (RS-12): a policy the router takes, for the models the indexing calls and nothing of the
+/// router's tools or files, and not the chat's.
+#[test]
+fn the_policy_of_the_index_token_is_only_what_the_indexing_calls() {
+    let script = setup_sources();
+    let output = std::process::Command::new("bash").arg("-c").arg(format!("{}\nai_router_index_policy", function_text(&script, "ai_router_index_policy"))).output().unwrap();
+    assert!(output.status.success());
+    let policy = Policy::parse(&String::from_utf8(output.stdout).unwrap()).expect("the policy is one the router takes");
+    let mut kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["clip", "embedding", "faces", "llm", "ocr", "whisper"], "no tts, separation, upscale, image generation or music");
+    assert!(policy.tools.providers.is_empty() && policy.mcp_servers.is_empty(), "none of the router's tools");
+    assert_eq!(policy.files_bytes, 0, "no room for files");
+    assert!(!policy.skip_confirmation && !policy.admin && !policy.external_providers);
+    // The tokens are made and kept as the app's is: a file each, in the setup's two places.
+    let tokens = setup_sources();
+    assert!(tokens.contains("ai_router_token_for_workers") && tokens.contains("AI_ROUTER_WORKER_TOKEN=\"$(ai_router_token_for_workers)\""));
+}
+
 /// The first table the setup imports: what `endpoints::parse` takes, whatever
 /// the key of the embedding server is.
 #[test]

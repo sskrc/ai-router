@@ -726,6 +726,12 @@ settings! {
     /// The token the app asks AI-Router with (`air_...`). What the token may
     /// use is the router's to say, and to change.
     ai_router_token: String = String::new(), env("AI_ROUTER_TOKEN"), [Secret];
+    /// The token the index workers ask AI-Router with (`air_...`): one of its own, that may use only what the
+    /// indexing calls (the models, the embeddings, the captions, the OCR, the faces, the CLIP and Whisper) and none
+    /// of the router's tools. A worker is a process of the least-trusted uid that reads the files; the token of
+    /// the chat is more than it needs (ai-router-security-review-2026-11-01.md RS-12). Empty: the workers use
+    /// `ai_router_token` as before.
+    ai_router_worker_token: String = String::new(), env("AI_ROUTER_WORKER_TOKEN"), [Secret];
     /// Whether `ai_router_url` may be an `http://` address of another machine. Not by
     /// default: the token (`air_...`) and what the users send the AI would cross the
     /// network unencrypted. For a closed network the operator trusts; a loopback
@@ -797,6 +803,15 @@ impl Settings {
             }
         }
         errors
+    }
+
+    /// The token a worker of the index asks AI-Router with: its own (`ai_router_worker_token`), else the app's.
+    pub fn worker_router_token(&self) -> &str {
+        if self.ai_router_worker_token.trim().is_empty() {
+            &self.ai_router_token
+        } else {
+            &self.ai_router_worker_token
+        }
     }
 
     /// The LLM rows, with what the assignments use each for. When the chat's
@@ -1282,6 +1297,12 @@ mod tests {
             assert_eq!(with(fine), [], "{fine}");
         }
         assert!(!Settings::default().ai_router_allow_plaintext, "refused unless said");
+        // The index workers have a token of their own when there is one, else the app's (RS-12).
+        let both = Settings { ai_router_token: "air_app".into(), ai_router_worker_token: "air_worker".into(), ..Settings::default() };
+        assert_eq!(both.worker_router_token(), "air_worker");
+        assert_eq!(Settings { ai_router_token: "air_app".into(), ..Settings::default() }.worker_router_token(), "air_app", "none of their own: the app's");
+        assert_eq!(Settings { ai_router_token: "air_app".into(), ai_router_worker_token: "  ".into(), ..Settings::default() }.worker_router_token(), "air_app");
+        assert!(both.configured_secrets().contains(&"ai_router_worker_token") && both.redacted().ai_router_worker_token.is_empty(), "a secret the settings page leaves out");
         let configured = Settings { ai_router_token: "air_secret".to_string(), ..Settings::default() };
         assert_eq!(configured.redacted().ai_router_token, "");
         assert!(configured.configured_secrets().contains(&"ai_router_token"));

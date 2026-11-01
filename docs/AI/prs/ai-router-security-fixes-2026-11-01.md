@@ -130,3 +130,7 @@
 ## RS-17 許可ホストとリダイレクト
 
 - 公開サフィックスの一覧は足さず、許可を「完全一致 + 明示した `*.name`」にし、起動で `*`・`*.com` を断る (`allow_hosts_problem`)。読み取りのリダイレクトは、最初のサイト・`www.` の兄弟・許可したホストだけをたどり、ほかはたどらずに理由を返す (`redirect_allowed`)。
+
+## RS-12 index worker 用のトークン
+
+- 設定 `ai_router_worker_token` (秘密) を足し、index worker と、その capabilities の読みが、これで AI-Router を呼ぶ (無ければ `ai_router_token`)。セットアップが `rag-index` のトークンを、インデックスが呼ぶモデルだけで作り、`apply-config` も足りないトークンを作る。
