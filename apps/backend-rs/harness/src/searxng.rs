@@ -1,5 +1,4 @@
 use super::*;
-use rag_core::env::{env_optional_f64, env_optional_string, env_url};
 
 /// The chat's own web search, through the deployment's SearXNG
 /// (architecture-review-web-search-2026-10-18.md): a built-in tool, not an
@@ -9,12 +8,6 @@ pub const WEB_SEARCH_TOOL: &str = "web_search";
 /// The tests that set SEARXNG_URL (the process's environment) take turns.
 #[cfg(any(test, feature = "test-support"))]
 pub static SEARXNG_ENV_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Whether the chat offers `web_search` (`AI_WEB_SEARCH_ENABLED`, on unless
-/// turned off). The MCP switch does not touch it.
-pub fn web_search_enabled() -> bool {
-    env_opt_out("AI_WEB_SEARCH_ENABLED")
-}
 
 pub fn web_search_tool_definition() -> ToolDef {
     tool_def(
@@ -42,7 +35,7 @@ pub async fn run_web_search(
     step: usize,
     turn: Option<&TurnRecord>,
 ) -> Result<ToolResult, String> {
-    if !state.chat.search.enabled {
+    if !state.chat.deployment.search().enabled {
         return Err("web search is turned off".to_string());
     }
 
@@ -229,7 +222,7 @@ pub async fn searxng_search_payload(
     time_range: &str,
     safesearch: i64,
 ) -> Result<Value, String> {
-    let base_url = state.chat.search.url.clone();
+    let base_url = state.chat.deployment.search().url;
     let search_url = format!("{}/search", base_url.trim_end_matches('/'));
     let mut params = vec![
         ("q".to_string(), clean_text(query, 512)),
@@ -252,10 +245,10 @@ pub async fn searxng_search_payload(
     let response = state
         .clients.support
         .get(&search_url)
-        .header(reqwest::header::USER_AGENT, state.chat.search.user_agent.clone())
+        .header(reqwest::header::USER_AGENT, state.chat.deployment.search().user_agent)
         .header(reqwest::header::ACCEPT, "application/json")
         .query(&params)
-        .timeout(state.chat.search.timeout)
+        .timeout(state.chat.deployment.search().timeout)
         .send()
         .await
         .map_err(|error| format!("SearXNG request failed: {error}"))?;
@@ -313,7 +306,7 @@ pub async fn attach_thumbnails(
         })
         .collect();
     let fetched: Vec<(usize, Result<ImageCopy, String>)> = futures::stream::iter(wanted)
-        .map(|(index, url)| async move { (index, fetch_thumbnail(state.images.as_ref(), egress, &url, check, &state.chat.search.user_agent).await) })
+        .map(|(index, url)| async move { (index, fetch_thumbnail(state.images.as_ref(), egress, &url, check, &state.chat.deployment.search().user_agent).await) })
         .buffer_unordered(THUMBNAIL_FETCHES)
         .take_until(tokio::time::sleep(THUMBNAILS_WITHIN))
         .collect()
@@ -386,47 +379,6 @@ pub async fn fetch_thumbnail(
 /// of kilobytes, and a service that does not end its body cannot fill the
 /// backend's memory (open-research-priority-fixes-2026-10-26.md).
 pub const SEARXNG_RESPONSE_MAX_BYTES: usize = 4 * 1024 * 1024;
-
-/// How the chat reaches its web search: whether it is offered, where the
-/// SearXNG is, how the requests introduce themselves and how long they take.
-/// RAG-System reads them from the environment (`from_env`, which is also the
-/// default); AI-Router is given them from its own file, so it reads no variable
-/// of the process.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SearchConfig {
-    pub enabled: bool,
-    pub url: String,
-    pub user_agent: String,
-    pub timeout: Duration,
-}
-
-impl SearchConfig {
-    pub fn from_env() -> Self {
-        Self { enabled: web_search_enabled(), url: searxng_base_url(), user_agent: searxng_user_agent(), timeout: searxng_timeout() }
-    }
-}
-
-impl Default for SearchConfig {
-    fn default() -> Self {
-        Self::from_env()
-    }
-}
-
-pub fn searxng_base_url() -> String {
-    env_url("SEARXNG_URL", "http://127.0.0.1:8080")
-}
-
-pub fn searxng_timeout() -> Duration {
-    let seconds = env_optional_f64("SEARXNG_TIMEOUT_SECONDS")
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(20.0);
-    Duration::from_secs_f64(seconds)
-}
-
-pub fn searxng_user_agent() -> String {
-    env_optional_string("SEARXNG_USER_AGENT")
-        .unwrap_or_else(|| "rag-system-searxng-rust/1.0".to_string())
-}
 
 pub fn clean_text(value: &str, limit: usize) -> String {
     let text = html_unescape_basic(&strip_html_tags(value));

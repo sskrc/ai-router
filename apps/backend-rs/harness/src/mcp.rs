@@ -12,18 +12,11 @@ pub struct McpToolMapping {
     /// The server's `readOnlyHint` for the tool (a meta-tool of the host is not).
     pub read_only: bool,
 }
-use rag_core::env::{env_optional_f64, env_optional_string, env_string};
 use rag_core::tool_policy::{mcp_provider, ToolPolicy};
 use rust_mcp_sdk::error::McpSdkError;
 use rust_mcp_sdk::TransportError;
 use sha1::{Digest, Sha1};
 
-
-/// Whether the chat may start MCP servers at all (`AI_MCP_ENABLED`, on
-/// unless turned off). The built-in web search has its own switch.
-pub fn mcp_enabled() -> bool {
-    env_opt_out("AI_MCP_ENABLED")
-}
 
 /// The MCP host's state for `/ai/status` and the chat's metadata
 /// (security-review-2026-10-06.md SR-24). Everyone gets the server names, the
@@ -356,12 +349,14 @@ pub fn mcp_client_details(roots: &[Value]) -> InitializeRequestParams {
 
 pub fn create_mcp_client(
     spec: &McpServerSpec,
-    roots: &[Value],
+    deployment: &dyn Deployment,
 ) -> Result<Arc<rust_mcp_sdk::mcp_client::ClientRuntime>, String> {
-    let client_details = mcp_client_details(roots);
-    let handler = AiChatMcpClientHandler::new(roots.to_vec());
+    let roots = deployment.mcp_roots();
+    let timeout = deployment.mcp_timeout();
+    let client_details = mcp_client_details(&roots);
+    let handler = AiChatMcpClientHandler::new(roots);
     if spec.transport == "stdio" {
-        let (command, args) = stdio_launch(spec)?;
+        let (command, args) = stdio_launch_taking_out(spec, deployment.environment_names())?;
         let transport = StdioTransport::create_with_server_launch(
             command,
             args,
@@ -370,7 +365,7 @@ pub fn create_mcp_client(
             } else {
                 Some(spec.env.clone())
             },
-            mcp_transport_options(),
+            mcp_transport_options(timeout),
         )
         .map_err(|e| e.to_string())?;
         return Ok(client_runtime::create_client(
@@ -388,7 +383,7 @@ pub fn create_mcp_client(
         let transport = ClientSseTransport::new(
             &spec.url,
             ClientSseTransportOptions {
-                request_timeout: mcp_request_timeout(),
+                request_timeout: timeout,
                 custom_headers: optional_headers(&spec.headers),
                 ..ClientSseTransportOptions::default()
             },
@@ -409,7 +404,7 @@ pub fn create_mcp_client(
         client_details,
         StreamableTransportOptions {
             mcp_url: spec.url.clone(),
-            request_options: mcp_request_options(&spec.headers),
+            request_options: mcp_request_options(&spec.headers, timeout),
         },
         handler,
         None,
@@ -524,6 +519,8 @@ if [ -x /usr/bin/python3 ]; then
 fi
 exec "$@""#;
 
+/// What a stdio server is started with: `names` are the variables of the
+/// backend's environment, which are taken out of the server's own.
 /// The command line that starts a stdio MCP server with only
 /// `STDIO_KEPT_ENV` and the definition's own `env`
 /// (security-review-fixes-2026-10-06.md SR-69). rust-mcp-transport adds the `env`
@@ -544,11 +541,6 @@ exec "$@""#;
 /// privileges, its own home (SC-60). Between them, `unshare` gives the server
 /// a mount namespace and an IPC namespace of its own, and a `/dev` without the
 /// GPU's nodes ([`STDIO_PRIVATE_DEV`], SE-41).
-pub fn stdio_launch(spec: &McpServerSpec) -> Result<(String, Vec<String>), String> {
-    stdio_launch_taking_out(spec, rag_core::env::environment_names())
-}
-
-/// [`stdio_launch`], for a backend whose environment holds `names`.
 pub fn stdio_launch_taking_out(spec: &McpServerSpec, mut names: Vec<String>) -> Result<(String, Vec<String>), String> {
     let identity = mcp_identity()?;
     let found = |path: &'static str, name: &'static str| {
@@ -661,30 +653,16 @@ pub fn sweep_processes_of(uid: u32, gid: u32) {
     let _ = rag_core::process::run_blocking(command, Duration::from_secs(10));
 }
 
-pub fn mcp_request_timeout() -> Duration {
-    env_optional_f64("AI_MCP_TIMEOUT_SECONDS")
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .map(Duration::from_secs_f64)
-        .unwrap_or_else(|| Duration::from_secs(20))
-}
-
-pub fn mcp_cache_ttl() -> Duration {
-    env_optional_f64("AI_MCP_TOOL_CACHE_SECONDS")
-        .filter(|value| value.is_finite() && *value >= 0.0)
-        .map(Duration::from_secs_f64)
-        .unwrap_or_else(|| Duration::from_secs(60))
-}
-
-pub fn mcp_transport_options() -> TransportOptions {
+pub fn mcp_transport_options(timeout: Duration) -> TransportOptions {
     TransportOptions {
-        timeout: mcp_request_timeout(),
+        timeout,
         ..TransportOptions::default()
     }
 }
 
-pub fn mcp_request_options(headers: &HashMap<String, String>) -> RequestOptions {
+pub fn mcp_request_options(headers: &HashMap<String, String>, timeout: Duration) -> RequestOptions {
     RequestOptions {
-        request_timeout: mcp_request_timeout(),
+        request_timeout: timeout,
         custom_headers: optional_headers(headers),
         ..RequestOptions::default()
     }
@@ -698,8 +676,9 @@ pub fn optional_headers(headers: &HashMap<String, String>) -> Option<HashMap<Str
     }
 }
 
-pub fn load_roots() -> Vec<Value> {
-    let text = env_string("AI_MCP_ROOTS_JSON", "");
+/// The roots of `text` (the shape of an environment's `AI_MCP_ROOTS_JSON`: a
+/// list of `{uri | path, name}`, or `{roots: [...]}`), as `{uri, name}`.
+pub fn roots_from_text(text: &str) -> Vec<Value> {
     let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
         return Vec::new();
     };
@@ -796,9 +775,6 @@ pub fn lexical_normalize_path(path: std::path::PathBuf) -> std::path::PathBuf {
     normalized
 }
 
-pub fn root_count() -> usize {
-    load_roots().len()
-}
 
 pub fn value_string_list(value: Option<&Value>) -> Vec<String> {
     value
@@ -1078,18 +1054,6 @@ pub struct McpHostState {
     pub last_config: HashMap<String, Value>,
 }
 
-/// What the MCP servers are, when the app that runs the loop gives it them
-/// (AI-Router, from its file) and the loop does not read the environment:
-/// whether they are on, the definitions in the shape of `AI_MCP_CONFIG_JSON`,
-/// the roots a server is told of, and how long a connection nobody uses is kept.
-#[derive(Debug, Clone)]
-pub struct McpSettings {
-    pub enabled: bool,
-    pub config: Value,
-    pub roots: Vec<Value>,
-    pub idle: Duration,
-}
-
 /// The MCP servers' tools, resources and prompts as discovered, the sweep
 /// that discovers them, and the connections the sweep and the calls share
 /// (ai-router-2026-11-01.md A6). In the chat's state.
@@ -1101,9 +1065,9 @@ pub struct McpHost {
     /// A server is started once and kept: one connection per server, closed
     /// when nobody has used it for `AI_MCP_IDLE_SECONDS`.
     pub pool: McpPool,
-    /// What the app gave (`McpSettings`); none: the environment's, read when
-    /// it is asked (RAG-System).
-    pub settings: Option<McpSettings>,
+    /// What the machine says (`Deployment`): whether MCP is on, the servers,
+    /// the roots, the times.
+    pub deployment: Arc<dyn Deployment>,
     /// The tests' own definitions and idle time, so that they do not share
     /// the process's environment.
     #[cfg(any(test, feature = "test-support"))]
@@ -1114,17 +1078,17 @@ pub struct McpHost {
 
 impl Default for McpHost {
     fn default() -> Self {
-        Self::new()
+        Self::new(Arc::new(FixedDeployment::default()))
     }
 }
 
 impl McpHost {
-    pub fn new() -> Self {
+    pub fn new(deployment: Arc<dyn Deployment>) -> Self {
         Self {
             state: tokio::sync::Mutex::new(McpHostState::default()),
             refresh_lock: tokio::sync::Mutex::new(()),
             pool: McpPool::default(),
-            settings: None,
+            deployment,
             #[cfg(any(test, feature = "test-support"))]
             config_override: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -1136,24 +1100,16 @@ impl McpHost {
     /// connection left alone for `idle`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_config(raw: Value, idle: Duration) -> Self {
-        Self { config_override: Some(raw), idle_override: Some(idle), ..Self::new() }
+        Self { config_override: Some(raw), idle_override: Some(idle), ..Self::default() }
     }
 
-    /// A host that is given what it needs and reads no variable.
-    pub fn with_settings(settings: McpSettings) -> Self {
-        Self { settings: Some(settings), ..Self::new() }
-    }
-
-    /// The roots the servers are told of: the app's, or the environment's.
+    /// The roots the servers are told of.
     pub fn roots(&self) -> Vec<Value> {
-        match &self.settings {
-            Some(settings) => settings.roots.clone(),
-            None => load_roots(),
-        }
+        self.deployment.mcp_roots()
     }
 
     pub fn enabled(&self) -> bool {
-        self.settings.as_ref().map_or_else(mcp_enabled, |settings| settings.enabled)
+        self.deployment.mcp_enabled()
     }
 
     pub fn idle_timeout(&self) -> Duration {
@@ -1161,10 +1117,7 @@ impl McpHost {
         if let Some(idle) = self.idle_override {
             return idle;
         }
-        match &self.settings {
-            Some(settings) => settings.idle,
-            None => mcp_idle_timeout(),
-        }
+        self.deployment.mcp_idle()
     }
 
     pub fn load_config(&self) -> HashMap<String, Value> {
@@ -1172,26 +1125,10 @@ impl McpHost {
         if let Some(raw) = &self.config_override {
             return extract_servers(raw);
         }
-        if let Some(settings) = &self.settings {
-            return if settings.enabled { extract_servers(&settings.config) } else { HashMap::new() };
-        }
-        if !mcp_enabled() {
+        if !self.enabled() {
             return HashMap::new();
         }
-        let mut raw = Value::Object(Map::new());
-        if let Some(path) = env_optional_string("AI_MCP_CONFIG_PATH") {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                    merge_json_values(&mut raw, value);
-                }
-            }
-        }
-        if let Some(text) = env_optional_string("AI_MCP_CONFIG_JSON") {
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                merge_json_values(&mut raw, value);
-            }
-        }
-        extract_servers(&raw)
+        extract_servers(&self.deployment.mcp_servers())
     }
 
     pub async fn status(self: &Arc<Self>, admin: bool) -> Value {
@@ -1291,7 +1228,7 @@ impl McpHost {
     }
 
     pub async fn refresh(&self) {
-        let ttl = mcp_cache_ttl();
+        let ttl = self.deployment.mcp_cache_ttl();
         let config = self.load_config();
         let signature = self.config_signature(&config);
         if self.cache_is_fresh(&signature).await {
@@ -1315,7 +1252,7 @@ impl McpHost {
         ordered.sort_by(|a, b| a.0.cmp(b.0));
         // All the servers at once, each for the request timeout at most: the
         // sweep takes as long as the slowest, not the sum.
-        let limit = mcp_request_timeout();
+        let limit = self.deployment.mcp_timeout();
         let answers = futures::future::join_all(ordered.iter().map(|(server_name, spec)| async move {
             let found = tokio::time::timeout(limit, self.discover_server(server_name, (*spec).clone()))
                 .await
@@ -1384,7 +1321,7 @@ impl McpHost {
     {
         let mut again = false;
         loop {
-            let (connection, _in_flight, was_used) = self.pool.acquire(spec, self.idle_timeout(), &self.roots()).await?;
+            let (connection, _in_flight, was_used) = self.pool.acquire(spec, self.idle_timeout(), self.deployment.as_ref()).await?;
             match op(connection.client.clone()).await {
                 Ok(value) => {
                     connection.served();
@@ -1616,15 +1553,6 @@ pub fn generated_of(result: &ToolResult) -> Vec<Value> {
 // The connections (ai-router-2026-11-01.md A6)
 // ---------------------------------------------------------------------------
 
-/// How long a connection that nobody asked for may stay open
-/// (`AI_MCP_IDLE_SECONDS`).
-pub fn mcp_idle_timeout() -> Duration {
-    env_optional_f64("AI_MCP_IDLE_SECONDS")
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .map(Duration::from_secs_f64)
-        .unwrap_or_else(|| Duration::from_secs(300))
-}
-
 /// A connection that has been left this long is asked `ping` before it is
 /// used again: a server that died meanwhile is found out before the call, not
 /// by it.
@@ -1639,6 +1567,8 @@ pub struct McpConnection {
     pub _run: StdioRun,
     /// The definition it was opened for: a changed one opens a new one.
     pub signature: String,
+    /// How long a `ping` is waited for.
+    pub ping_limit: Duration,
     pub usage: std::sync::Mutex<ConnectionUse>,
     pub closed: std::sync::atomic::AtomicBool,
 }
@@ -1684,7 +1614,7 @@ impl McpConnection {
     /// Whether the server answers: any answer of its own does (a server with
     /// no `ping` says so), a connection that is gone or silent does not.
     pub async fn answers(&self) -> bool {
-        let limit = mcp_request_timeout().min(Duration::from_secs(5));
+        let limit = self.ping_limit;
         match tokio::time::timeout(limit, self.client.ping(None, Some(limit))).await {
             Ok(Ok(_)) => true,
             Ok(Err(error)) => !is_connection_error(&error),
@@ -1723,10 +1653,10 @@ impl McpPool {
     /// The server's connection, opened when there is none, for a request to
     /// run on; and whether it had answered before (a request that fails on
     /// such a connection may be put to a new one).
-    pub async fn acquire(&self, spec: &McpServerSpec, idle: Duration, roots: &[Value]) -> Result<(Arc<McpConnection>, InFlight, bool), String> {
+    pub async fn acquire(&self, spec: &McpServerSpec, idle: Duration, deployment: &dyn Deployment) -> Result<(Arc<McpConnection>, InFlight, bool), String> {
         let slot = self.slot(&spec.name);
         for _ in 0..2 {
-            let (connection, in_flight, was_used, idle_for) = Self::checkout(&slot, spec, idle, roots).await?;
+            let (connection, in_flight, was_used, idle_for) = Self::checkout(&slot, spec, idle, deployment).await?;
             if was_used && idle_for >= MCP_PING_AFTER && !connection.answers().await {
                 drop(in_flight);
                 self.discard(&spec.name, &connection).await;
@@ -1741,7 +1671,7 @@ impl McpPool {
         slot: &Arc<McpSlot>,
         spec: &McpServerSpec,
         idle: Duration,
-        roots: &[Value],
+        deployment: &dyn Deployment,
     ) -> Result<(Arc<McpConnection>, InFlight, bool, Duration), String> {
         let signature = spec.to_value().to_string();
         let mut live = slot.live.lock().await;
@@ -1754,7 +1684,7 @@ impl McpPool {
             *live = None;
             connection.close().await;
         }
-        let connection = connect(spec, signature, roots).await?;
+        let connection = connect(spec, signature, deployment).await?;
         let (in_flight, was_used, idle_for) = connection.begin();
         *live = Some(connection.clone());
         watch_idle(slot.clone(), &connection, idle);
@@ -1795,15 +1725,16 @@ impl McpPool {
 
 /// A new connection: the process started (or the session opened) and
 /// initialized.
-pub async fn connect(spec: &McpServerSpec, signature: String, roots: &[Value]) -> Result<Arc<McpConnection>, String> {
+pub async fn connect(spec: &McpServerSpec, signature: String, deployment: &dyn Deployment) -> Result<Arc<McpConnection>, String> {
     // Before the client (dropped after it).
     let run = StdioRun::begin(spec);
-    let client = create_mcp_client(spec, roots)?;
+    let client = create_mcp_client(spec, deployment)?;
     client.clone().start().await.map_err(|error| error.to_string())?;
     Ok(Arc::new(McpConnection {
         client,
         _run: run,
         signature,
+        ping_limit: deployment.mcp_timeout().min(Duration::from_secs(5)),
         usage: std::sync::Mutex::new(ConnectionUse { in_flight: 0, last_used: Instant::now(), served: 0 }),
         closed: std::sync::atomic::AtomicBool::new(false),
     }))
@@ -2240,7 +2171,7 @@ pub async fn file_media(sink: Option<&McpSink<'_>>, media: Vec<McpMedia>) -> Fil
         filed.notes.push(format!("(画像・音声 {} 件は、ここでは取り込めません)", media.len()));
         return filed;
     };
-    let shows_images = direct_image_input_enabled()
+    let shows_images = sink.state.chat.deployment.direct_image_input()
         && match sink.models {
             Some(models) => turn_takes_images(sink.state, models).await,
             None => false,
@@ -2285,7 +2216,7 @@ pub async fn file_media(sink: Option<&McpSink<'_>>, media: Vec<McpMedia>) -> Fil
             .map(|coder| format!("image/{coder}"))
             .unwrap_or_else(|| item.mime.clone());
         let copy = match sink.state.images.copy_bytes(bytes, &declared).await {
-            Ok(copy) if copy.bytes.len() <= direct_image_max_bytes() => copy,
+            Ok(copy) if copy.bytes.len() <= sink.state.chat.deployment.direct_image_max_bytes() => copy,
             Ok(_) => {
                 filed.notes.push(format!("(画像 {number} は変換しても大きすぎるので取り込みませんでした)"));
                 continue;

@@ -2,7 +2,6 @@
 //! (the store itself is `ports::PendingStore`).
 
 use super::*;
-use rag_core::env::env_positive_u64;
 
 // ---------------------------------------------------------------------------
 // サーバー側 pending operation ストア
@@ -17,15 +16,6 @@ use rag_core::env::env_positive_u64;
 /// cards never push out anyone else's (security-review-fixes-2026-10-06.md SR-65);
 /// past it, the user's own oldest go.
 pub const MAX_PENDING_OPERATIONS_PER_USER: i64 = 200;
-
-pub fn pending_operation_ttl() -> Duration {
-    let secs = env_positive_u64("AI_PENDING_OPERATION_TTL_SECS", 6 * 60 * 60);
-    Duration::from_secs(secs)
-}
-
-pub fn pending_operation_ttl_secs() -> i64 {
-    pending_operation_ttl().as_secs().min(i64::MAX as u64) as i64
-}
 
 /// 確認待ち操作を登録する。SQLite の `ai_chat_pending_operations` に置くので、
 /// バックエンドを再起動しても、開き直した会話のカードから実行できる
@@ -44,7 +34,7 @@ pub fn register_pending_operation(
         uid,
         session_id,
         pending,
-        pending_operation_ttl_secs(),
+        state.chat.deployment.pending_ttl().as_secs().min(i64::MAX as u64) as i64,
         MAX_PENDING_OPERATIONS_PER_USER,
     ) {
         tracing::warn!(%error, operation_id, "AI chat: registering an approval card failed");
@@ -70,7 +60,7 @@ pub fn take_pending_operation(
         return Err("operation_id がありません。".to_string());
     }
     use super::ports::PendingTake;
-    match state.pending.take(operation_id, uid, pending_operation_ttl_secs()) {
+    match state.pending.take(operation_id, uid, state.chat.deployment.pending_ttl().as_secs().min(i64::MAX as u64) as i64) {
         Ok(PendingTake::Found { operation, session_id }) => Ok(TakenOperation { operation, session_id }),
         Ok(PendingTake::Missing) => Err(
             "この確認待ち操作はサーバーに存在しないか期限切れです。AI に再度依頼して新しい確認待ち操作を作成してください。"

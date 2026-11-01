@@ -1,5 +1,4 @@
 use super::*;
-use rag_core::env::{env_optional_string, env_u64, env_usize};
 
 pub const TRACE_TEXT_KEYS: &[&str] = &["content", "text", "prompt", "response", "thinking"];
 
@@ -7,13 +6,14 @@ pub const TRACE_TEXT_KEYS: &[&str] = &["content", "text", "prompt", "response", 
 /// histories with base64 attachments — is only built when tracing is on
 /// (it is off by default; efficiency-fixes-2026-09-19.md 段 5).
 pub async fn log_chat_trace(trace: &TraceLog, event: &str, fields: impl FnOnce() -> Value) {
-    if !trace_enabled() {
+    let settings = trace.settings();
+    if !settings.enabled {
         return;
     }
     let fields = fields();
 
-    let include_text = trace_include_text();
-    let preview_chars = trace_preview_chars();
+    let include_text = settings.include_text;
+    let preview_chars = settings.preview_chars;
     let mut payload = Map::new();
     payload.insert("event".to_string(), Value::String(event.to_string()));
     payload.insert(
@@ -58,20 +58,39 @@ pub struct TraceSink {
     pub written: u64,
 }
 
-/// The trace file the chat has open, if any. In the chat's state.
-#[derive(Default)]
-pub struct TraceLog(tokio::sync::Mutex<Option<TraceSink>>);
+/// The trace file the chat has open, if any, and what the deployment says of
+/// it (`Deployment::trace`). In the chat's state.
+pub struct TraceLog {
+    sink: tokio::sync::Mutex<Option<TraceSink>>,
+    deployment: Arc<dyn Deployment>,
+}
 
-/// Appends one line, rotating at [`trace_max_bytes`].
+impl Default for TraceLog {
+    fn default() -> Self {
+        Self::new(Arc::new(FixedDeployment::default()))
+    }
+}
+
+impl TraceLog {
+    pub fn new(deployment: Arc<dyn Deployment>) -> Self {
+        Self { sink: tokio::sync::Mutex::new(None), deployment }
+    }
+
+    pub fn settings(&self) -> TraceSettings {
+        self.deployment.trace()
+    }
+}
+
+/// Appends one line, rotating at the settings' `max_bytes`.
 ///
 /// Rotation keeps a single previous generation (`<path>.1`), so the trace
 /// occupies at most twice the limit however long the process runs. The audit
 /// found an 870 KB `ai_chat_trace.log` left in the working tree by a default
 /// that was on, relative, and unbounded.
 pub async fn append_trace_line(trace: &TraceLog, line: &str) {
-    let path = trace_log_path();
-    let max_bytes = trace_max_bytes();
-    let mut guard = trace.0.lock().await;
+    let settings = trace.settings();
+    let (path, max_bytes) = (settings.path, settings.max_bytes);
+    let mut guard = trace.sink.lock().await;
 
     // Reopen when the sink is cold or the configured path changed under us.
     if guard.as_ref().is_none_or(|sink| sink.path != path) {
@@ -217,41 +236,9 @@ pub fn truncate_trace_text(text: &str, preview_chars: usize) -> String {
     out
 }
 
-pub fn trace_enabled() -> bool {
-    // Off by default: this writes every chat event, and nothing prunes it but
-    // the rotation below.
-    rag_core::env::env_opt_in("AI_CHAT_TRACE_ENABLED")
-}
-
-/// Rotate once the file would pass this; `0` disables rotation.
-pub fn trace_max_bytes() -> u64 {
-    env_u64("AI_CHAT_TRACE_MAX_BYTES", 16 * 1024 * 1024)
-}
-
-pub fn trace_include_text() -> bool {
-    rag_core::env::env_opt_in("AI_CHAT_TRACE_INCLUDE_TEXT")
-}
-
-pub fn trace_preview_chars() -> usize {
-    env_usize("AI_CHAT_TRACE_PREVIEW_CHARS", 240)
-}
-
-pub fn trace_log_path() -> std::path::PathBuf {
-    env_optional_string("AI_CHAT_TRACE_LOG_PATH")
-        .map(std::path::PathBuf::from)
-        // Absolute, so an unconfigured run cannot drop the file in whatever
-        // directory the process happens to have been started from. The
-        // deployed default points at the data directory (settings_table).
-        .unwrap_or_else(|| std::env::temp_dir().join("rag_ai_chat_trace.log"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// These tests set process-wide env vars that only they read.
-    /// An async mutex, because one of them holds it across an await.
-    static TEST_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn unique_trace_path() -> std::path::PathBuf {
         std::env::temp_dir().join(format!("rag-trace-test-{}.log", Uuid::new_v4()))
@@ -276,41 +263,17 @@ mod tests {
 
     #[test]
     fn tracing_is_off_unless_switched_on() {
-        let _guard = TEST_GUARD.blocking_lock();
-        let previous = std::env::var("AI_CHAT_TRACE_ENABLED").ok();
-        rag_core::env::set_for_test("AI_CHAT_TRACE_ENABLED", None);
-        assert!(!trace_enabled(), "the trace log must default to off");
-        rag_core::env::set_for_test("AI_CHAT_TRACE_ENABLED", Some("true"));
-        assert!(trace_enabled());
-        rag_core::env::set_for_test("AI_CHAT_TRACE_ENABLED", previous.as_deref());
-    }
-
-    #[test]
-    fn the_default_path_is_absolute() {
-        let _guard = TEST_GUARD.blocking_lock();
-        let previous = std::env::var("AI_CHAT_TRACE_LOG_PATH").ok();
-        rag_core::env::set_for_test("AI_CHAT_TRACE_LOG_PATH", None);
-        let path = trace_log_path();
-        assert!(
-            path.is_absolute(),
-            "an unconfigured trace path must not be relative to the CWD: {path:?}"
-        );
-        if let Some(value) = previous {
-            rag_core::env::set_for_test("AI_CHAT_TRACE_LOG_PATH", Some(&value));
-        }
+        let defaults = TraceSettings::default();
+        assert!(!defaults.enabled, "the trace log must default to off");
+        assert!(defaults.path.is_absolute(), "an unconfigured trace path must not be relative to the CWD: {:?}", defaults.path);
     }
 
     #[tokio::test]
     async fn writing_past_the_limit_rotates_and_keeps_one_generation() {
-        let _guard = TEST_GUARD.lock().await;
         let path = unique_trace_path();
         let rotated = rotated_trace_path(&path);
-        let previous_path = std::env::var("AI_CHAT_TRACE_LOG_PATH").ok();
-        let previous_max = std::env::var("AI_CHAT_TRACE_MAX_BYTES").ok();
-        rag_core::env::set_for_test("AI_CHAT_TRACE_LOG_PATH", path.to_str());
-        rag_core::env::set_for_test("AI_CHAT_TRACE_MAX_BYTES", Some("64"));
-
-        let trace = TraceLog::default();
+        let deployment = FixedDeployment { trace: TraceSettings { enabled: true, path: path.clone(), max_bytes: 64, ..TraceSettings::default() }, ..FixedDeployment::default() };
+        let trace = TraceLog::new(Arc::new(deployment));
         let line = "x".repeat(31) + "\n"; // 32 bytes
         for _ in 0..10 {
             append_trace_line(&trace, &line).await;
@@ -328,7 +291,5 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&rotated);
-        rag_core::env::set_for_test("AI_CHAT_TRACE_LOG_PATH", previous_path.as_deref());
-        rag_core::env::set_for_test("AI_CHAT_TRACE_MAX_BYTES", previous_max.as_deref());
     }
 }

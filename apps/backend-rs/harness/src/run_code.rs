@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::code_sandbox::{
-    preflight, queue_wait, run_python, safe_file_name, sandbox_gate, save_to_storage_enabled,
+    preflight, queue_wait, run_python, safe_file_name, sandbox_gate,
     SandboxInput, SandboxLimits, SandboxRun,
 };
 
@@ -296,7 +296,7 @@ pub async fn execute_code_sandbox_save(
     uid: u32,
     operation: &Value,
 ) -> Result<Value, String> {
-    if !save_to_storage_enabled() {
+    if !state.liveness.deployment().sandbox().save_enabled {
         return Err("成果物のファイル保存は無効です".to_string());
     }
     let args = operation
@@ -327,7 +327,7 @@ pub async fn figure_copies_for_model(state: &ChatContext, outputs: &[crate::code
     let mut skipped = 0usize;
     for output in outputs.iter().filter(|output| output.is_inline_image()) {
         match state.images.copy_bytes(output.bytes.clone(), &output.mime).await {
-            Ok(copy) if copy.bytes.len() <= direct_image_max_bytes() => {
+            Ok(copy) if copy.bytes.len() <= state.chat.deployment.direct_image_max_bytes() => {
                 images.push(BASE64_STANDARD.encode(&copy.bytes));
             }
             Ok(_) => skipped += 1,
@@ -361,11 +361,12 @@ pub async fn run_code_impl(
         return Err("code is required".to_string());
     }
 
-    let limits = SandboxLimits::from_env();
+    let sandbox = state.chat.deployment.sandbox();
+    let limits = sandbox.limits.clone();
     preflight(&limits).await?;
     // The wait for a slot comes before the inputs are read, so that runs in
     // the queue hold no copies of files (security-review-2026-10-06.md SR-27).
-    let slot = sandbox_gate().acquire(uid, queue_wait(&limits)).await?;
+    let slot = sandbox_gate(sandbox.concurrent, sandbox.concurrent_per_user).acquire(uid, queue_wait(&limits)).await?;
 
     let targets = run_code_input_paths(&call.arguments);
     let (inputs, input_notes) = collect_inputs(state, uid, turn.map(|turn| turn.session_id.as_str()), &targets, &limits).await?;
@@ -374,7 +375,7 @@ pub async fn run_code_impl(
     // the calculation: the chart in the conversation is most of the value.
     // Run it, then say why the file did not land.
     let save_requested = as_bool(call.arguments.get("save_outputs")).unwrap_or(false);
-    let save_blocked = (save_requested && !save_to_storage_enabled()).then_some(
+    let save_blocked = (save_requested && !sandbox.save_enabled).then_some(
         "このインスタンスでは成果物をファイルとして保存できません (管理者設定)。結果は会話の中にだけ残ります",
     );
 
@@ -422,7 +423,7 @@ pub async fn run_code_impl(
     // (security-review-2026-10-10.md SD-22). One that does not convert is
     // left on the screen only.
     if !figures.is_empty()
-        && direct_image_input_enabled()
+        && state.chat.deployment.direct_image_input()
         && turn_takes_images(state, models).await
     {
         let (images, skipped) = figure_copies_for_model(state, &run.outputs).await;

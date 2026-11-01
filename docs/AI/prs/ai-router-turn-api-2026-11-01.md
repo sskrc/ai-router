@@ -1,12 +1,12 @@
-# AI-Router: ターン API (段 R6、2026-11-01、途中)
+# AI-Router: ターン API (段 R6、2026-11-01)
 
-**2026-11-01 の続き (2 回目)**: 利用者の決め 4 つ (足りないモデルを取りに行かない・環境変数を引数に・ファイルの参照名・メディアのカード無し) を入れ、画像をモデルに見せる道・`video_frames`・`ffmpeg_convert`・`generate_image`・外部 MCP の実際の試験を足し、まれに落ちる管理の試験を直した。残りは yt-dlp の 3 つだけ。下の「続きで足したもの」を先に読む。
+**R6 はこれで済んだ。** 1 回目 (骨組み・呼び手のツール・確認待ち・つなぎ直し・方針・短いトークン・メディアのツールの一部)、2 回目 (取りに行かない・検索と MCP の引数化・画像の写し・フレーム・変換・生成・MCP の試験)、3 回目 (残りの環境変数の引数化と番人・yt-dlp) の記録で、下の「3 回目で足したもの」を最後に読む。
 
 方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R6 (設計は §7)。
 前の段は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)・[ai-harness-crate-2026-11-01.md](ai-harness-crate-2026-11-01.md) (B5)。
 API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API」。
 
-**R6 はまだ ✅ ではない (yt-dlp が残る)。** 段 (1) 骨組み・出来事・停止・つなぎ直し、(2) 呼び手のツールと確認待ち・期限・方針、(3) ハーネスの組み込みツール (ハーネスの 8 個と外部 MCP)、(4) メディアのツールの一部 (文字起こし・高解像度化・分離・曲の生成とカバー)、(5) 短いトークンが済み、(4) の残り (フレーム・ffmpeg の変換・画像の生成・yt-dlp・画像をモデルに見せる写し) と MCP の実際の確かめが残っている (下の「残したこと」)。
+(R6 は ✅。実機 (実際の LLM と呼び手・whisper・画像のエンジン・root での yt-dlp と MCP の起動) は R7 で dev に入れてから。)
 
 ## 何を変えたか
 
@@ -45,8 +45,7 @@ API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API�
 ### 決めたことの理由 (2 回目)
 
 - **取りに行かない: 型を一般化した。** `rag-core` の `Pulls` を変えずに (変えられない)、ハーネスの側で 2 通りを持つ列挙にした。RAG-System の台帳 (`AppContext::llm_models`) は変えず、`ChatCatalog::Pulling` が同じ `Arc` を包むので、進み具合の表示 (`active_pull`) も、ベンチマークや字幕翻訳が共有する台帳も、今までどおり。fs は `state.llm_models` を直に使っていた 3 か所だけ `state.app.llm_models` にした。
-- **環境変数: 既定は環境のまま、引数があればそれを使う。** fs の側を書き換えず、同じ口に環境から読んだ値を渡す形と同じ結果にするため、`SearchConfig::default()` と `McpHost::new()` が今までの環境の読み方をそのまま持つ。ルーターは両方を引数で作るので、**検索と MCP のためには環境変数を読まない**。
-- **まだハーネスが環境から読むもの**: `AI_AGENT_MAX_STEPS`・`AI_SUBAGENT_MAX_STEPS`・`AI_MCP_TIMEOUT_SECONDS`・`AI_MCP_TOOL_CACHE_SECONDS`・`FS_CODE_SANDBOX_*`・`AI_CHAT_DIRECT_IMAGE_*`・`AI_CHAT_TRACE_*`・`AI_PENDING_OPERATION_TTL_SECS`。決めの外だったので、足していない (`docs/ai-router.md` に「まだ環境変数から読むもの」として書いた)。どれも未設定で既定の値になる。ルーターのターンが `run_code` を使うとき、コンテナの画像などは `FS_CODE_SANDBOX_IMAGE` の既定になる。
+- **環境変数 (2 回目の判断。3 回目で締めた)**: 検索と MCP だけを引数にし、残りは環境のままにしていた。3 回目で、ハーネスが読む変数を全部 `Deployment` に移した。
 - **メディアのツールにカードを出さない・`chat:<id>` と id の対応**: 利用者の決めのとおり、`docs/ai-router.md` に書いた。
 - **`video_frames` と `ffmpeg_convert` は、入力が保存済みのファイルのとき**: `input.files` で渡したファイルか、トークンの仮置きのファイル。同じターンの中で `run_code` などが作ったばかりのファイルは、まだ仮置きに入っていないので、ターンが終わってから (次のターンで) 使える。
 - **`view_image` の写しは JPEG (品質 85)・透明は黒に落とす。** モデルに見せるためだけの写しで、元は変えない。
@@ -58,10 +57,32 @@ API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API�
 - `cargo test -p fs --lib`: 1629 件通過。落ちたのは、前から落ちる 3 件 (`pdftotext_and_soffice…`・`a_job_reserves_the_disk…`・`a_child_cannot_read_the_workers_environment`) と、全件のときだけ落ちた 2 件 (`delete_name_tests`・`public_upload_revalidation_tests` の各 1 件。単独では 3 回とも通る。流すたびに落ちる試験が入れ替わるので、負荷の揺れ)。fs の変更は `ChatCatalog` への載せ替え (4 か所)・`McpHost::config_signature` が値を取る形になった試験の呼び出し (`loop_tests/mcp.rs`)。
 - 本物の ffmpeg (このホスト) で、WAV の FLAC への変換と、動画 (ffmpeg の `testsrc` で作った 2 秒) の 2 つのフレームの切り出し。
 
-## 続きで残したこと
+## 3 回目で足したもの
 
-- **yt-dlp の 3 つ (`yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download`)**: 未。ネットワークに出る子の起動 (`rag-core` の番人が名指すファイルの規則)・URL の検査 (ハーネスの `parse_http_url`・`refuse_non_public_url`)・ダウンロードの大きさの上限・作ったファイルの仮置きが要る。RAG-System の `util.rs` のものをそのまま持ってこず、ルーターの変換用の子としてまとめて作る。
-- 実機 (実際の LLM と呼び手・実際の whisper や画像のエンジン): R7 で dev に入れてから。
+| 何 | どこ |
+| --- | --- |
+| **ハーネスが環境変数を読む所を 0 に**: ハーネスが頼む口 `Deployment` (検索・MCP のサーバー・root・つなぎの長さ・要求の長さ・一覧の覚え・ターンと子の段の上限・`run_code` の入れ物と同時数と保存・画像を直に見せるか・記録・カードを待つ長さ・MCP の子から外す環境の名前) を、`ChatState` (と `Reachability::deployment`) が持つ。`McpHost`・`TraceLog` も持つ。値の固定版 `FixedDeployment` は試験とルーターが使う。試験が環境を書き換えていた 2 つ (記録の切り替えと回す) は、`FixedDeployment` で書き直した | `harness/src/deployment.rs`・`loop_context.rs`・`mcp.rs`・`trace.rs`・`searxng.rs`・`code_sandbox.rs`・`run_code.rs`・`subagent.rs`・`turn_loop.rs`・`pending.rs`・`schema.rs`・`tool_spec.rs` |
+| **番人**: ハーネスの本番のソースが `env::var`・`env::vars`・`var_os`・`rag_core::env`・`environment_names()` を使わない (`deployment.rs` の問いの宣言と、MCP の子の起動が `Deployment` に聞くところだけが除外) | `harness/src/guards.rs` |
+| **fs は環境から読んで同じ口に渡す**: 読み方を、1 つのファイル `EnvDeployment` にまとめた (読む変数と既定の値は、ハーネスに書いてあったそのまま。答えは聞かれたときに読むので、動いている間の変更も今までどおり見える)。`ServerState` の既定がこれで作る。`Reachability` の fs の実装がこれを返す | `src/ai_chat/deployment_env.rs`・`context.rs`・`server_ports.rs`・`status_payload.rs`・`lib.rs` (`FILES` の一覧)・`api/config.rs`・試験の呼び出し |
+| **ルーターは `[harness]` から**: `mcp_timeout_seconds`・`mcp_cache_seconds`・`agent_max_steps`・`subagent_max_steps`・`direct_image_input`・`direct_image_max_bytes`・`[harness.sandbox]`・`[harness.trace]` を足し、`HarnessConfig::deployment` が `FixedDeployment` にする。カードを待つ長さは `[turns] card_ttl_seconds`。成果物をフォルダに保存する道は、ルーターには無い (`save_enabled` は常に false) | `router/src/config.rs`・`turns/mod.rs`・`turns/run.rs`・`turns/ports.rs` |
+| **yt-dlp の 3 つ** (`yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download`): ルーターの変換用の子として、ネットワークを保つ唯一の子 (`Converter::with_network`)・公開アドレスの 80/443 だけを通す中継 (`EgressProxy`)・URL の検査 (`parse_http_url`・`refuse_non_public_url`)・ダウンロードは yt-dlp 自身が HTTP(S) と native HLS で取る形式だけ・大きさは `[files] max_file_mb` まで・作ったファイルはトークンの仮置きへ。`[turns] yt_dlp = true` にしたときだけ出る。`yt_dlp_program` でプログラムを指せる | `turns/ytdlp.rs`・`turns/media.rs`・`config.rs` |
+| 番人: ネットワークを保つ子を起こすのは `turns/ytdlp.rs` だけで、そこは公開アドレスの中継を通る (`rag-core` の `only_yt_dlp_keeps_the_network` が見ない `router/` の分) | `router/src/guards.rs` |
+
+### 3 回目の判断
+
+- **`Deployment` は、`ChatState` と `Reachability` の両方から引ける。** ツールの定義と入り切り (`run_code` の保存の注意・`web_search` の switch) は `Offer` (設定・死活・委任先) しか持たず、fs の `Offer::new(...)` の呼び出しが 20 か所近くあるため、`Offer` に欄を足さず、死活の口 (`Reachability`) から引けるようにした。fs の実装は 1 つだけ。
+- **`mcp_timeout`・`mcp_cache_ttl` などの「聞かれたときに読む」は、そのまま。** 環境の値を起動のときに 1 回だけ読む形に替えると、今まで動いている間に変わった値が効いた挙動 (MCP の設定ファイル・root・サーバーの定義) が変わるので、口は聞かれたときに答える形にした。
+- **yt-dlp はカードを出さない。** メディアのツールと同じ判断 (方針の提供元 `builtin:web`・設定の switch・同時実行数・公開アドレスだけの中継で縛る)。RAG-System のカードは、ファイルの保存先の選択と一緒にあるもので、ルーターには保存先が無い。
+- **`yt_dlp_download` の名前は yt-dlp が出力する名前を信じない。** 標準出力の最後の行を、`/` や `.` で始まらない 1 つの名前として検査し、拡張子で種類を決め、変換用の作業場所から `copy_out` で取り出す (開いたときに `O_NOFOLLOW`・変換用の利用者の持ち物であること)。
+- **試験は、yt-dlp の代わりの短いスクリプト。** 本物の yt-dlp はネットワークに出るので、試験には使わない。`root` で動く本番の `setpriv` の経路・中継を通る実際の取得は、R7 で dev に入れてから確かめる。
+
+### 3 回目の確かめたこと
+
+- `cargo test -p ai-harness`: 41 件通過 (記録の試験 2 件を 1 件にまとめた。環境を書き換える試験が無くなった)。
+- `cargo test -p ai-router`: 270 件通過 (新規: yt-dlp 1・番人 1・`[harness]` の読みの拡張)。負荷が高いと `job_api` の時間の試験が揺れることがある (単独で通る)。
+- `cargo test -p fs --lib`: 前から落ちる 3 件 (`pdftotext…`・`a_job_reserves…`・`a_child_cannot_read…`) と、負荷でだけ落ちる 1 件を除き通過。途中で落ちた自分の 2 件 (`chat_files_of_the_server`・`mutable_statics`) は、一覧に足すのと `static` を `const` にするので直した。
+- `cargo test -p rag-core --lib`: 前から落ちる `converter_sandbox` の 1 件を除き通過 (519 件)。
+- `cargo clippy --workspace --all-targets -- -D warnings`: 前からの `subtitle_translate.rs` の 1 件だけ。
 
 ## 判断
 
@@ -98,6 +119,4 @@ API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API�
 
 ## 残したこと
 
-- yt-dlp の 3 つ (`yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download`): 未 (上の「続きで残したこと」)。
-- 実機 (実際の LLM と実際の呼び手): 未。R7 まで dev には入れない。
-- 最初の回に残していた、フレーム・変換・画像の生成・画像の写し・外部 MCP の確かめは、2 回目に済んだ。
+- 実機 (実際の LLM と実際の呼び手・whisper・画像のエンジン・本番の `root` での yt-dlp と stdio の MCP の起動): R7 で dev に入れてから。

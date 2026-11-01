@@ -692,14 +692,16 @@ async fn an_external_mcp_server_of_the_routers_file_is_used_by_the_tokens_that_l
 fn the_harness_part_of_the_file_is_read_and_held() {
     let base = "listen = \"127.0.0.1:0\"\ndata_dir = \"/tmp/x\"\n";
     let config = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://127.0.0.1:8080/\"\nmcp_roots = [\"/srv/shared\"]\n")).unwrap().harness;
-    let search = config.search();
-    assert_eq!((search.enabled, search.url.as_str()), (true, "http://127.0.0.1:8080"));
-    assert_eq!(config.mcp().roots.len(), 1);
-    assert!(!config.mcp().enabled, "no server, no MCP");
+    let given = config.deployment(Duration::from_secs(60));
+    assert_eq!((given.search.enabled, given.search.url.as_str()), (true, "http://127.0.0.1:8080"));
+    assert_eq!(given.mcp_roots.len(), 1);
+    assert!(!given.mcp_enabled, "no server, no MCP");
+    assert_eq!((given.agent_max_steps, given.subagent_max_steps, given.mcp_timeout), (40, 12, Duration::from_secs(20)));
+    assert!(!given.sandbox.save_enabled && !given.trace.enabled, "nothing is saved into a folder, and no trace, unless written");
     let off = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://x\"\nweb_search = false\n")).unwrap().harness;
-    assert!(!off.search().enabled);
-    assert!(!crate::config::HarnessConfig::default().search().enabled, "no URL, no search");
-    for bad in ["searxng_url = \"ftp://x\"", "mcp_roots = [\"relative\"]", "mcp_idle_seconds = 0", "unknown = 1"] {
+    assert!(!off.deployment(Duration::from_secs(60)).search.enabled);
+    assert!(!crate::config::HarnessConfig::default().deployment(Duration::from_secs(60)).search.enabled, "no URL, no search");
+    for bad in ["searxng_url = \"ftp://x\"", "mcp_roots = [\"relative\"]", "mcp_idle_seconds = 0", "mcp_timeout_seconds = 0", "unknown = 1", "trace.path = \"relative.log\""] {
         assert!(crate::config::Config::parse(&format!("{base}[harness]\n{bad}\n")).is_err(), "{bad}");
     }
 }
@@ -790,4 +792,71 @@ async fn the_model_converts_a_file_and_cuts_frames_with_ffmpeg() {
         let id = file["id"].as_str().unwrap();
         assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK);
     }
+}
+
+// ------------------------------------------------------------------ yt-dlp
+
+/// A stand-in for yt-dlp that answers as it does in shape: the JSON of a page,
+/// the JSON of a search, and a file made in its working directory.
+const FAKE_YT_DLP: &str = r#"#!/bin/sh
+case "$*" in
+  *--flat-playlist*) echo '{"entries":[{"title":"灯台の動画","uploader":"u","duration":61,"url":"https://example.com/a"}]}' ;;
+  *--dump-single-json*) echo '{"title":"灯台","uploader":"海の人","duration":125,"webpage_url":"https://example.com/v","description":"波の音"}' ;;
+  *) printf 'not really a video' > download.mp4; echo download.mp4 ;;
+esac
+"#;
+
+fn fake_yt_dlp() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("router-yt-dlp-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = dir.join("yt-dlp");
+    std::fs::write(&path, FAKE_YT_DLP).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+const WEB: &str = r#"{"models": ["*"], "services": ["llm"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:web": true}}}"#;
+
+/// The model looks a video up, searches, and fetches one: through the program
+/// the operator named, with the URL held to the public web, and the file kept
+/// for the token. Off unless the operator turned it on.
+#[tokio::test]
+async fn the_model_uses_yt_dlp_when_the_operator_allows_it() {
+    let program = fake_yt_dlp();
+    let (base, fake) = model(vec![
+        call_of("c0", "tool_search", json!({"query": "yt_dlp_info yt_dlp_search yt_dlp_download"})),
+        call_of("c1", "yt_dlp_info", json!({"url": "https://example.com/v"})),
+        call_of("c2", "yt_dlp_search", json!({"query": "灯台", "limit": 3})),
+        call_of("c3", "yt_dlp_download", json!({"url": "https://example.com/v"})),
+        call_of("c4", "yt_dlp_info", json!({"url": "http://127.0.0.1:6333/x"})),
+        said("調べて取ってきました"),
+    ])
+    .await;
+    let rows = json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]);
+    let env = Env::with_turns(rows.clone(), TurnsConfig { yt_dlp: true, yt_dlp_program: Some(program.clone()), ..Default::default() });
+    let token = env.token("app", WEB);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の動画を調べて"}}), no_reply()).await;
+
+    let result = |tool: &str, at: usize| events.iter().filter(|event| event["type"] == "tool_end" && event["tool"] == tool).nth(at).cloned().unwrap_or_else(|| panic!("{tool} ended: {:?}", types(&events)));
+    assert_eq!(result("yt_dlp_info", 0)["ok"], true, "{}", result("yt_dlp_info", 0));
+    assert_eq!(result("yt_dlp_search", 0)["ok"], true);
+    assert_eq!(result("yt_dlp_download", 0)["ok"], true, "{}", result("yt_dlp_download", 0));
+    assert_eq!(result("yt_dlp_info", 1)["ok"], false, "a private address is refused before yt-dlp is asked");
+    let told = fake.seen.lock().last().unwrap()["messages"].to_string();
+    assert!(told.contains("海の人") && told.contains("灯台の動画"), "the model read what yt-dlp said: {told}");
+    let files = events.iter().find(|event| event["type"] == "files").expect("the download is told");
+    let id = files["files"][0]["id"].as_str().unwrap();
+    assert_eq!((files["files"][0]["mime_type"].as_str(), files["files"][0]["kind"].as_str()), (Some("video/mp4"), Some("video")));
+    assert!(told.contains(&format!("chat:{id}")));
+    assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK);
+
+    // Off unless the operator allows it: the tools are not even named.
+    let (base, fake) = model(vec![said("a")]).await;
+    let off = Env::new(json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]));
+    let token = off.token("app", WEB);
+    follow(&off, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    assert!(!fake.seen.lock()[0]["messages"][0]["content"].to_string().contains("yt_dlp"));
+    let _ = std::fs::remove_dir_all(program.parent().unwrap());
 }

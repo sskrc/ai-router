@@ -144,13 +144,13 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     hosts.timeout = turns.config.host_call();
 
     let ctx = ChatContext {
-        chat: Arc::new(ChatState { operation_runs: Default::default(), trace: Default::default(), mcp: turns.chat.mcp.clone(), hosts: Default::default(), search: turns.chat.search.clone() }),
+        chat: Arc::new(ChatState::with_mcp(turns.deployment.clone(), turns.chat.mcp.clone())),
         settings: Arc::new(TurnSettings(Arc::new(settings))),
         clients: turns.clients.clone(),
         llm_models: turns.models.clone(),
         llm_slots: serving.slots.clone(),
         row_choice: serving.choice.clone(),
-        liveness: Arc::new(RouterReach { liveness: state.liveness.clone(), web_search: turns.chat.search.enabled }),
+        liveness: Arc::new(RouterReach { liveness: state.liveness.clone(), deployment: turns.deployment.clone() }),
         pending,
         chat_files: files.clone(),
         own: Arc::new(own),

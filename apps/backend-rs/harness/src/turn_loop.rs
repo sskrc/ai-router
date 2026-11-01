@@ -219,7 +219,7 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
         answered_questions: followup.as_ref().map(|followup| followup.answered_questions.clone()).unwrap_or_default(),
         ..Default::default()
     };
-    let max_agent_steps = agent_max_steps();
+    let max_agent_steps = state.chat.deployment.agent_max_steps();
     log_chat_trace(
         &state.chat.trace,
         "chat_request",

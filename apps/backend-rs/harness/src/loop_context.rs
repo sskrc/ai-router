@@ -9,19 +9,39 @@
 use super::*;
 
 /// The loop's state, made once with the handles. A test makes its own.
-#[derive(Default)]
 pub struct ChatState {
     /// The cards that were run, for the turn that answers them (SC-56).
     pub operation_runs: OperationRuns,
-    /// The trace file (`AI_CHAT_TRACE`), open while tracing is on.
+    /// The trace file, open while tracing is on.
     pub trace: TraceLog,
     /// The MCP servers as discovered.
     pub mcp: Arc<McpHost>,
     /// The apps that gave a turn tools, which run the cards of those tools
     /// when they are approved.
     pub hosts: HostRegistry,
-    /// How the web search is reached (`SearchConfig`).
-    pub search: SearchConfig,
+    /// What the machine says: the web search, the MCP servers, the sandbox, the
+    /// limits (`Deployment`).
+    pub deployment: Arc<dyn Deployment>,
+}
+
+impl ChatState {
+    /// The state of a loop on the machine `deployment` describes. The MCP
+    /// connections are new; `with_mcp` shares some.
+    pub fn new(deployment: Arc<dyn Deployment>) -> Self {
+        Self { operation_runs: OperationRuns::default(), trace: TraceLog::new(deployment.clone()), mcp: Arc::new(McpHost::new(deployment.clone())), hosts: HostRegistry::default(), deployment }
+    }
+
+    /// The same, over MCP connections that already exist (a router shares them
+    /// between its turns).
+    pub fn with_mcp(deployment: Arc<dyn Deployment>, mcp: Arc<McpHost>) -> Self {
+        Self { mcp, ..Self::new(deployment) }
+    }
+}
+
+impl Default for ChatState {
+    fn default() -> Self {
+        Self::new(Arc::new(FixedDeployment::default()))
+    }
 }
 
 /// What the loop is given. Cloned where a turn moves to a task of its own.

@@ -34,6 +34,8 @@
 //! [turns]
 //! code_sandbox         = false   # `run_code`: the model's Python in a container (needs docker on this machine)
 //! http_request         = false   # `http_request`: the model's own requests to public sites
+//! yt_dlp               = false   # `yt_dlp_info`/`yt_dlp_search`/`yt_dlp_download` (runs as the converter user, through a proxy of public addresses)
+//! yt_dlp_program       = "/usr/local/bin/yt-dlp"   # default: yt-dlp, then python3 -m yt_dlp
 //! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read (`*.example.com`)
 //! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
 //! card_ttl_seconds     = 21600   # how long a card waits for a click
@@ -48,6 +50,22 @@
 //! searxng_timeout_seconds = 20
 //! mcp_idle_seconds    = 300                       # a connection to an MCP server nobody uses is closed after this
 //! mcp_roots           = ["/srv/shared"]           # the roots the MCP servers are told of
+//! mcp_timeout_seconds = 20                        # a request to an MCP server
+//! mcp_cache_seconds   = 60                        # a server's list of tools is kept this long
+//! agent_max_steps     = 40                        # steps of a turn (0: no limit)
+//! subagent_max_steps  = 12
+//! direct_image_input  = true                      # a picture a tool made is shown to the model as it is ...
+//! direct_image_max_bytes = 20971520               # ... up to this large
+//!
+//! [harness.sandbox]                               # run_code, when [turns] code_sandbox is on
+//! image = "rag-code-sandbox:1"
+//! timeout_seconds = 30
+//! memory_mb = 1024
+//! concurrent = 2
+//!
+//! [harness.trace]                                 # every event of a turn, for finding faults (off)
+//! enabled = false
+//! path = "/var/lib/ai-router/chat-trace.log"
 //!
 //! # The external MCP servers (a token may use the ones its policy lists). The
 //! # shape is a server of `mcpServers` in an MCP client's own file.
@@ -109,9 +127,11 @@ pub struct Config {
     pub groups: BTreeMap<String, GroupConfig>,
 }
 
-/// What the chat's harness reaches that is the machine's: the web search and
-/// the external MCP servers (ai-router-2026-11-01.md section 7). They are given
-/// to the harness, which reads no variable of the process for them.
+/// What the chat's harness reaches and is held to on this machine
+/// (ai-router-2026-11-01.md section 7): the web search, the external MCP
+/// servers, the step limits, the sandbox of the model's code, the pictures and
+/// the trace. They are given to the harness as its `Deployment`: the harness
+/// reads no variable of the process, and neither does the router.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessConfig {
@@ -129,9 +149,135 @@ pub struct HarnessConfig {
     pub mcp_servers: BTreeMap<String, serde_json::Value>,
     #[serde(default = "HarnessConfig::default_idle")]
     pub mcp_idle_seconds: u64,
+    /// How long a request to an MCP server may take.
+    #[serde(default = "HarnessConfig::default_mcp_timeout")]
+    pub mcp_timeout_seconds: u64,
+    /// How long a list of a server's tools is kept before it is asked again.
+    #[serde(default = "HarnessConfig::default_mcp_cache")]
+    pub mcp_cache_seconds: u64,
     /// Directories (absolute) the MCP servers are told of as their roots.
     #[serde(default)]
     pub mcp_roots: Vec<PathBuf>,
+    /// The most steps of a turn (0 is no limit) and of a sub-agent.
+    #[serde(default = "HarnessConfig::default_agent_steps")]
+    pub agent_max_steps: usize,
+    #[serde(default = "HarnessConfig::default_subagent_steps")]
+    pub subagent_max_steps: usize,
+    /// Whether a picture a tool made is shown to the model as it is, and the
+    /// largest that is.
+    #[serde(default = "HarnessConfig::default_true")]
+    pub direct_image_input: bool,
+    #[serde(default = "HarnessConfig::default_image_bytes")]
+    pub direct_image_max_bytes: usize,
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
+    #[serde(default)]
+    pub trace: TraceConfig,
+}
+
+/// How the model's code is run when `[turns] code_sandbox` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxConfig {
+    #[serde(default = "SandboxConfig::default_image")]
+    pub image: String,
+    #[serde(default = "SandboxConfig::default_timeout")]
+    pub timeout_seconds: u64,
+    #[serde(default = "SandboxConfig::default_memory")]
+    pub memory_mb: u64,
+    #[serde(default = "SandboxConfig::default_cpus")]
+    pub cpus: String,
+    #[serde(default = "SandboxConfig::default_pids")]
+    pub pids: u64,
+    #[serde(default = "SandboxConfig::default_tmpfs")]
+    pub tmpfs_mb: u64,
+    #[serde(default = "SandboxConfig::default_workspace")]
+    pub workspace_mb: u64,
+    #[serde(default = "SandboxConfig::default_files")]
+    pub max_output_files: usize,
+    #[serde(default = "SandboxConfig::default_output_bytes")]
+    pub max_output_bytes: u64,
+    #[serde(default = "SandboxConfig::default_input_bytes")]
+    pub max_input_bytes: u64,
+    /// How many runs at once, in all and for one user.
+    #[serde(default = "SandboxConfig::default_concurrent")]
+    pub concurrent: usize,
+    #[serde(default = "SandboxConfig::default_per_user")]
+    pub concurrent_per_user: usize,
+}
+
+impl SandboxConfig {
+    fn default_image() -> String {
+        "rag-code-sandbox:1".to_string()
+    }
+    fn default_timeout() -> u64 {
+        30
+    }
+    fn default_memory() -> u64 {
+        1024
+    }
+    fn default_cpus() -> String {
+        "1.0".to_string()
+    }
+    fn default_pids() -> u64 {
+        128
+    }
+    fn default_tmpfs() -> u64 {
+        64
+    }
+    fn default_workspace() -> u64 {
+        128
+    }
+    fn default_files() -> usize {
+        8
+    }
+    fn default_output_bytes() -> u64 {
+        8 << 20
+    }
+    fn default_input_bytes() -> u64 {
+        32 << 20
+    }
+    fn default_concurrent() -> usize {
+        2
+    }
+    fn default_per_user() -> usize {
+        1
+    }
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        toml::from_str("").expect("every key has a default")
+    }
+}
+
+/// The trace file of the harness: every event of a turn, for finding out what
+/// went wrong. Off unless written here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TraceConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether the text of the messages goes in (otherwise a preview of it).
+    #[serde(default)]
+    pub include_text: bool,
+    #[serde(default = "TraceConfig::default_preview")]
+    pub preview_chars: usize,
+    /// Where it is written (absolute); none: the system's temporary directory.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// Rotated once it would pass this; 0 does not rotate.
+    #[serde(default = "TraceConfig::default_max")]
+    pub max_bytes: u64,
+}
+
+impl TraceConfig {
+    fn default_preview() -> usize {
+        240
+    }
+    fn default_max() -> u64 {
+        16 << 20
+    }
 }
 
 impl HarnessConfig {
@@ -147,40 +293,91 @@ impl HarnessConfig {
     fn default_idle() -> u64 {
         300
     }
+    fn default_mcp_timeout() -> u64 {
+        20
+    }
+    fn default_mcp_cache() -> u64 {
+        60
+    }
+    fn default_agent_steps() -> usize {
+        ai_harness::DEFAULT_AGENT_MAX_STEPS
+    }
+    fn default_subagent_steps() -> usize {
+        ai_harness::DEFAULT_SUBAGENT_MAX_STEPS
+    }
+    fn default_image_bytes() -> usize {
+        20 << 20
+    }
 }
 
 impl Default for HarnessConfig {
     fn default() -> Self {
-        Self { searxng_url: None, web_search: true, searxng_user_agent: Self::default_agent(), searxng_timeout_seconds: Self::default_search_timeout(), mcp_servers: BTreeMap::new(), mcp_idle_seconds: Self::default_idle(), mcp_roots: Vec::new() }
+        toml::from_str("").expect("every key has a default")
     }
 }
 
 impl HarnessConfig {
-    /// What the harness is given of the web search.
-    pub fn search(&self) -> ai_harness::SearchConfig {
-        ai_harness::SearchConfig {
-            enabled: self.web_search && self.searxng_url.is_some(),
-            url: self.searxng_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string(),
-            user_agent: self.searxng_user_agent.clone(),
-            timeout: Duration::from_secs(self.searxng_timeout_seconds),
-        }
-    }
-
-    /// What the harness is given of the MCP servers: on when there are any.
-    pub fn mcp(&self) -> ai_harness::McpSettings {
-        ai_harness::McpSettings {
-            enabled: !self.mcp_servers.is_empty(),
-            config: serde_json::json!({"mcpServers": self.mcp_servers}),
-            roots: self
-                .mcp_roots
-                .iter()
-                .filter_map(|root| {
-                    let uri = ai_harness::path_to_file_uri(&root.to_string_lossy())?;
-                    let name = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| uri.clone());
-                    Some(serde_json::json!({"uri": uri, "name": name}))
-                })
-                .collect(),
-            idle: Duration::from_secs(self.mcp_idle_seconds),
+    /// What the harness is given: the machine's answers, as fixed ones. A card
+    /// waits for `pending_ttl` (`[turns]`'s). The router keeps no folder of the
+    /// user's, so what the sandbox made is never saved into one.
+    pub fn deployment(&self, pending_ttl: Duration) -> ai_harness::FixedDeployment {
+        let roots = self
+            .mcp_roots
+            .iter()
+            .filter_map(|root| {
+                let uri = ai_harness::path_to_file_uri(&root.to_string_lossy())?;
+                let name = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| uri.clone());
+                Some(serde_json::json!({"uri": uri, "name": name}))
+            })
+            .collect();
+        let sandbox = &self.sandbox;
+        let trace = &self.trace;
+        ai_harness::FixedDeployment {
+            search: ai_harness::SearchConfig {
+                enabled: self.web_search && self.searxng_url.is_some(),
+                url: self.searxng_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string(),
+                user_agent: self.searxng_user_agent.clone(),
+                timeout: Duration::from_secs(self.searxng_timeout_seconds),
+            },
+            mcp_enabled: !self.mcp_servers.is_empty(),
+            mcp_servers: serde_json::json!({"mcpServers": self.mcp_servers}),
+            mcp_roots: roots,
+            mcp_idle: Duration::from_secs(self.mcp_idle_seconds),
+            mcp_timeout: Duration::from_secs(self.mcp_timeout_seconds),
+            mcp_cache_ttl: Duration::from_secs(self.mcp_cache_seconds),
+            agent_max_steps: self.agent_max_steps,
+            subagent_max_steps: self.subagent_max_steps.max(1),
+            sandbox: ai_harness::SandboxSettings {
+                limits: ai_harness::code_sandbox::SandboxLimits {
+                    image: sandbox.image.clone(),
+                    timeout: Duration::from_secs(sandbox.timeout_seconds.clamp(1, 600)),
+                    memory_mb: sandbox.memory_mb,
+                    cpus: ai_harness::code_sandbox::sanitized_cpus(&sandbox.cpus),
+                    pids: sandbox.pids,
+                    tmpfs_mb: sandbox.tmpfs_mb,
+                    workspace_mb: sandbox.workspace_mb,
+                    max_output_files: sandbox.max_output_files,
+                    max_output_bytes: sandbox.max_output_bytes,
+                    max_input_bytes: sandbox.max_input_bytes,
+                },
+                concurrent: sandbox.concurrent.max(1),
+                concurrent_per_user: sandbox.concurrent_per_user.max(1),
+                save_enabled: false,
+            },
+            direct_image_input: self.direct_image_input,
+            direct_image_max_bytes: self.direct_image_max_bytes,
+            trace: ai_harness::TraceSettings {
+                enabled: trace.enabled,
+                include_text: trace.include_text,
+                preview_chars: trace.preview_chars,
+                path: trace.path.clone().unwrap_or_else(|| std::env::temp_dir().join("ai_router_chat_trace.log")),
+                max_bytes: trace.max_bytes,
+            },
+            pending_ttl,
+            // The router starts no stdio MCP server with the secrets of its own
+            // environment by name: it has none to hide (it reads no variable), and
+            // the launcher empties the server's environment.
+            environment_names: Vec::new(),
         }
     }
 }
@@ -196,6 +393,14 @@ pub struct TurnsConfig {
     /// `http_request`, off until the operator turns it on.
     #[serde(default)]
     pub http_request: bool,
+    /// yt-dlp for the model (`yt_dlp_info`, `yt_dlp_search`, `yt_dlp_download`), off
+    /// until the operator turns it on: a call sends a request to a site the model
+    /// picked.
+    #[serde(default)]
+    pub yt_dlp: bool,
+    /// The program that runs it (absolute); none: `yt-dlp`, then `python3 -m yt_dlp`.
+    #[serde(default)]
+    pub yt_dlp_program: Option<PathBuf>,
     /// The hosts a read by `http_request` may reach without a card after something
     /// was read.
     #[serde(default)]
@@ -233,7 +438,7 @@ impl TurnsConfig {
 
 impl Default for TurnsConfig {
     fn default() -> Self {
-        Self { code_sandbox: false, http_request: false, http_allow_hosts: String::new(), host_call_seconds: Self::default_host_call(), card_ttl_seconds: Self::default_card_ttl(), max_running: Self::default_max_running() }
+        Self { code_sandbox: false, http_request: false, yt_dlp: false, yt_dlp_program: None, http_allow_hosts: String::new(), host_call_seconds: Self::default_host_call(), card_ttl_seconds: Self::default_card_ttl(), max_running: Self::default_max_running() }
     }
 }
 
@@ -413,6 +618,9 @@ impl Config {
         if !config.data_dir.is_absolute() {
             return Err("data_dir must be an absolute path".to_string());
         }
+        if config.turns.yt_dlp_program.as_ref().is_some_and(|program| !program.is_absolute()) {
+            return Err("turns.yt_dlp_program must be an absolute path".to_string());
+        }
         if config.admin_ui_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
             return Err("admin_ui_dir must be an absolute path".to_string());
         }
@@ -430,8 +638,11 @@ impl Config {
                 return Err("harness.searxng_url must be an http or https URL".to_string());
             }
         }
-        if harness.searxng_timeout_seconds == 0 || harness.mcp_idle_seconds == 0 {
-            return Err("harness: searxng_timeout_seconds and mcp_idle_seconds are more than 0".to_string());
+        if harness.searxng_timeout_seconds == 0 || harness.mcp_idle_seconds == 0 || harness.mcp_timeout_seconds == 0 {
+            return Err("harness: searxng_timeout_seconds, mcp_idle_seconds and mcp_timeout_seconds are more than 0".to_string());
+        }
+        if harness.trace.path.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err("harness.trace.path is an absolute path".to_string());
         }
         if harness.mcp_roots.iter().any(|root| !root.is_absolute()) {
             return Err("harness.mcp_roots are absolute paths".to_string());

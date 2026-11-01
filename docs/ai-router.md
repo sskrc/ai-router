@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R5 と、R6 の途中と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R6 と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -20,7 +20,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
-- ターン API (R6、途中。メディアのツールは yt-dlp 以外): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
+- ターン API (R6): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
@@ -65,6 +65,8 @@ max_megapixels = 24              # 受ける画像の画素数の上限 (百万�
 [turns]
 code_sandbox      = false   # run_code: モデルが書いた Python をコンテナで動かす (この機械に docker が要る)
 http_request      = false   # http_request: モデル自身の、公開サイトへの要求
+yt_dlp            = false   # yt_dlp_info / yt_dlp_search / yt_dlp_download (変換用の利用者・公開アドレスだけを通す中継で動く)
+yt_dlp_program    = "/usr/local/bin/yt-dlp"   # 既定は yt-dlp、無ければ python3 -m yt_dlp
 http_allow_hosts  = ""      # 何かを読んだ後でも確認なしで読める host (`*.example.com`)
 host_call_seconds = 600     # 呼び手のツールの答えを待つ長さ
 card_ttl_seconds  = 21600   # 確認待ちのカードが押されるのを待つ長さ
@@ -78,6 +80,22 @@ searxng_user_agent      = "ai-router-search/1"
 searxng_timeout_seconds = 20
 mcp_idle_seconds        = 300                       # 使われない MCP サーバーへのつなぎを閉じるまで
 mcp_roots               = ["/srv/shared"]           # MCP サーバーに伝える root (絶対パス)
+mcp_timeout_seconds     = 20                        # MCP サーバーへの 1 要求
+mcp_cache_seconds       = 60                        # サーバーのツールの一覧を覚えておく長さ
+agent_max_steps         = 40                        # ターンの段の上限 (0 は無し)
+subagent_max_steps      = 12
+direct_image_input      = true                      # ツールが作った画像を、そのままモデルに見せる
+direct_image_max_bytes  = 20971520                  # (これ以下のもの)
+
+[harness.sandbox]                                   # run_code (`[turns] code_sandbox` を入れたとき)
+image = "rag-code-sandbox:1"
+timeout_seconds = 30
+memory_mb = 1024
+concurrent = 2
+
+[harness.trace]                                     # ターンの全部の出来事の記録 (既定は無し)
+enabled = false
+path = "/var/lib/ai-router/chat-trace.log"
 
 [harness.mcp_servers.docs]                          # 外部 MCP サーバー。MCP クライアントの mcpServers の 1 つと同じ形
 command = "/usr/local/bin/docs-mcp"
@@ -106,7 +124,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 ## チャットのハーネスの設定
 
-ターン API が動かすハーネス (`ai-harness`) が使う、この機械のものです。RAG-System は同じ口に環境変数から読んだ値を渡し、AI-Router は設定ファイルの `[harness]` から渡します (この節の項目について、ハーネスがルーターの環境変数を読むことはありません)。
+ターン API が動かすハーネス (`ai-harness`) が、この機械について決めてもらうものです。ハーネスは環境変数を読みません (番人 `harness/src/guards.rs` が見張る)。RAG-System は環境変数から読んだ値を、AI-Router は設定ファイルの `[harness]` から読んだ値を、同じ口 (`Deployment`) に渡します。
 
 | キー | 中身 | 既定 |
 | --- | --- | --- |
@@ -114,10 +132,16 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 | `searxng_user_agent`・`searxng_timeout_seconds` | 検索の要求の名乗りと待つ長さ | `ai-router-search/1`・20 |
 | `mcp_servers.<名前>` | 外部 MCP サーバー。`command`・`args`・`env` (stdio)、`url` (HTTP) ほか、MCP クライアントの `mcpServers` の 1 つと同じ。1 つも書かなければ MCP は無い | 無し |
 | `mcp_roots`・`mcp_idle_seconds` | MCP サーバーに伝える root (絶対パス)・使われないつなぎを閉じるまで | 無し・300 |
+| `mcp_timeout_seconds`・`mcp_cache_seconds` | MCP サーバーへの 1 要求の長さ・ツールの一覧を覚えておく長さ | 20・60 |
+| `agent_max_steps`・`subagent_max_steps` | ターンの段の上限 (0 は無し)・サブエージェントの段の上限 | 40・12 |
+| `direct_image_input`・`direct_image_max_bytes` | ツールが作った画像をそのままモデルに見せるか・その大きさの上限 | `true`・20 MiB |
+| `sandbox.*` | `run_code` の入れ物: `image`・`timeout_seconds` (最大 600)・`memory_mb`・`cpus`・`pids`・`tmpfs_mb`・`workspace_mb`・`max_output_files`・`max_output_bytes`・`max_input_bytes`・`concurrent`・`concurrent_per_user`。成果物をフォルダへ保存する道は、ルーターには無い | RAG-System と同じ |
+| `trace.*` | ターンの全部の出来事を書く記録: `enabled`・`include_text`・`preview_chars`・`path` (絶対パス)・`max_bytes` (超えたら 1 世代だけ残して回す) | 書かない |
 
+- カードを押されるまで待つ長さは `[turns] card_ttl_seconds` です。
 - トークンが使える MCP サーバーは、方針の `mcp_servers` に挙げたものです。
 - 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。RAG-System は今までどおり取りに行きます。
-- **まだ環境変数から読むもの**: ハーネスの細かい調整は、いまもプロセスの環境から読みます (`AI_AGENT_MAX_STEPS`・`AI_SUBAGENT_MAX_STEPS`・`AI_MCP_TIMEOUT_SECONDS`・`AI_MCP_TOOL_CACHE_SECONDS`・`FS_CODE_SANDBOX_*`・`AI_CHAT_DIRECT_IMAGE_*`・`AI_CHAT_TRACE_*`・`AI_PENDING_OPERATION_TTL_SECS`)。どれも未設定なら既定の値です。必要なら R7 のユニットが決めます。
+- ルーターは環境変数を読みません。ハーネスの調整は、すべてこの節の項目です。
 
 ## 管理の CLI
 
@@ -444,6 +468,7 @@ AI-Router 自身のメディアのツールは、仮置きのファイル (`chat
 | `view_image` | `builtin:media` | `llm` | 画像をモデルに見せる。画像を読む子 (`ai_router_image`) が、読み直して JPEG の写し (長辺 1536 以下・向きを直す・透明は落とす) を作る。モデルに渡るのは写しで、受けたバイト列ではない |
 | `video_frames` | `builtin:media` | (無し) | 動画の指定した時刻 (最大 6) のフレームを JPEG に切り出し、ファイルにして、モデルにも見せる (ffmpeg) |
 | `ffmpeg_convert` | `builtin:media` | (無し) | 音声・動画・画像の形式の変換 (mp4・webm・mkv・gif・webp・jpg・png・mp3・m4a・opus・wav・flac)。ffmpeg は変換用の利用者・ネットワークなしで動く |
+| `yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download` | `builtin:web` | (無し。`[turns] yt_dlp = true` のときだけ) | 動画のページを調べる・動画サイトを検索する・動画か音声をダウンロードしてトークンのファイルにする。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く。URL は先に公開の http/https かを検査する。ファイル 1 つの大きさは `[files] max_file_mb` まで |
 | `generate_image` | `builtin:generate` | `image-gen` | 画像の生成 (`POST /v1/images/generations`)。作った画像はトークンのファイル |
 | `image_upscale` | `builtin:media` | `upscale` | 画像の高解像度化 (`POST /v1/jobs` の `upscale`) |
 | `separate_audio` | `builtin:media` | `separation` | 音源の分離 (`separation`)。取り出す音源は `stems` |
@@ -453,6 +478,8 @@ AI-Router 自身のメディアのツールは、仮置きのファイル (`chat
 メディアのツールは、確認のカードを出しません。RAG-System では重いジョブをカードで確認しますが、AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
 
 ジョブのツールが作ったファイルは、トークンのファイルとして残り、モデルに `chat:<id>` で伝わり、`files` の出来事で呼び手に伝わります。ターンを止めると、待っていたジョブも取り消します。ファイルの容量 (`files_bytes`) が 0 のトークンには、ファイルを作るツールは出ません。
+
+**制約**: `run_code` など、ターンの途中で一時のファイルとして作られるものは、ターンが終わるまで仮置きに入りません。同じターンの中の `ffmpeg_convert`・`video_frames`・`media_transcript` などには渡せません (次のターンから使えます)。ジョブやダウンロードが作ったファイルは、作られた時点で仮置きにあるので、続けて使えます。
 
 - 使えるのは、トークンの方針の `tools` が提供元を on にしたものだけです (名前のない提供元は off)。`false` にしたツールは使えません。要求の `builtin` は、その内側でさらに狭めます。
 - 外部 MCP のサーバーは、`mcp_servers` に挙げたものが使えます (`tools.providers` の `mcp:<server>` を `false` にすると止まる)。サーバーは設定ファイルの `[harness.mcp_servers]` に書きます ([チャットのハーネスの設定](#チャットのハーネスの設定))。
@@ -712,5 +739,4 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R6 の残り: メディアのツールのうち yt-dlp (情報・検索・ダウンロード)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

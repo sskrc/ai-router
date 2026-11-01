@@ -11,11 +11,3 @@ pub const DEFAULT_MAX_READ_CHARS: usize = 16_000;
 pub const DEFAULT_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
 pub const DEFAULT_MAX_ATTACHMENT_TEXT_CHARS: usize = 12_000;
 pub const DEFAULT_MAX_ATTACHMENT_TOTAL_TEXT_CHARS: usize = 32_000;
-
-pub fn direct_image_input_enabled() -> bool {
-    rag_core::env::env_opt_out("AI_CHAT_DIRECT_IMAGE_INPUT")
-}
-
-pub fn direct_image_max_bytes() -> usize {
-    rag_core::env::env_usize("AI_CHAT_DIRECT_IMAGE_MAX_BYTES", 20 * 1024 * 1024)
-}

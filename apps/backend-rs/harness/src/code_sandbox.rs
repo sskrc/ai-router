@@ -38,8 +38,6 @@ use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-use rag_core::env::{env_opt_in, env_positive_u64, env_positive_usize, env_string};
-
 pub const MIB: u64 = 1024 * 1024;
 
 /// Where the code runs and what it may touch, all from settings.
@@ -56,28 +54,6 @@ pub struct SandboxLimits {
     pub max_output_files: usize,
     pub max_output_bytes: u64,
     pub max_input_bytes: u64,
-}
-
-impl SandboxLimits {
-    pub fn from_env() -> Self {
-        Self {
-            image: env_string("FS_CODE_SANDBOX_IMAGE", "rag-code-sandbox:1"),
-            timeout: Duration::from_secs(
-                env_positive_u64("FS_CODE_SANDBOX_TIMEOUT_SECS", 30).min(600),
-            ),
-            memory_mb: env_positive_u64("FS_CODE_SANDBOX_MEMORY_MB", 1024),
-            cpus: sanitized_cpus(&env_string("FS_CODE_SANDBOX_CPUS", "1.0")),
-            pids: env_positive_u64("FS_CODE_SANDBOX_PIDS", 128),
-            tmpfs_mb: env_positive_u64("FS_CODE_SANDBOX_TMPFS_MB", 64),
-            workspace_mb: env_positive_u64("FS_CODE_SANDBOX_WORKSPACE_MB", 128),
-            max_output_files: env_positive_usize("FS_CODE_SANDBOX_MAX_OUTPUT_FILES", 8),
-            max_output_bytes: env_positive_u64("FS_CODE_SANDBOX_MAX_OUTPUT_BYTES", 8 * 1024 * 1024),
-            max_input_bytes: env_positive_u64(
-                "FS_CODE_SANDBOX_MAX_INPUT_BYTES",
-                32 * 1024 * 1024,
-            ),
-        }
-    }
 }
 
 /// How many runs may go at once, on the whole server and per user
@@ -159,28 +135,16 @@ impl SandboxGate {
     }
 }
 
-/// The server's gate, sized from settings when it is first used.
-pub fn sandbox_gate() -> &'static SandboxGate {
+/// The server's gate, sized when it is first used (by what the deployment says).
+pub fn sandbox_gate(concurrent: usize, per_user: usize) -> &'static SandboxGate {
     static GATE: OnceLock<SandboxGate> = OnceLock::new();
-    GATE.get_or_init(|| {
-        SandboxGate::new(
-            env_positive_usize("FS_CODE_SANDBOX_MAX_CONCURRENT", 2),
-            env_positive_usize("FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER", 1),
-        )
-    })
+    GATE.get_or_init(|| SandboxGate::new(concurrent, per_user))
 }
 
 /// How long a run waits for a slot: one run's time limit, and the margin it
 /// takes to start, stop and collect.
 pub fn queue_wait(limits: &SandboxLimits) -> Duration {
     limits.timeout + Duration::from_secs(30)
-}
-
-/// Whether results may be written back into the user's storage at all.
-/// Off by default: the chat is useful without it, and a write is the one
-/// thing a sandbox escape would want.
-pub fn save_to_storage_enabled() -> bool {
-    env_opt_in("FS_CODE_SANDBOX_SAVE_ENABLED")
 }
 
 /// `--cpus` goes onto a command line, so it may only look like a number.

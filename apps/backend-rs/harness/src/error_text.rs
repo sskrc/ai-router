@@ -22,4 +22,3 @@ pub fn shown_error(error: &str) -> String {
     shown
 }
 
-pub use rag_core::env::env_opt_out;

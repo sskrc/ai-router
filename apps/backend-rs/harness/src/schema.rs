@@ -33,8 +33,8 @@ pub mod defs {
     /// `pip install` and `open('/data/...')` and then explains that the tool is
     /// broken. Saying where files come from and where they have to go is what
     /// makes the first attempt work.
-    pub fn run_code(_: &Offer) -> ToolDef {
-        let save_note = if crate::code_sandbox::save_to_storage_enabled() {
+    pub fn run_code(offer: &Offer) -> ToolDef {
+        let save_note = if offer.liveness.deployment().sandbox().save_enabled {
             "成果物を利用者のファイルとして保存したいときだけ save_outputs=true と output_parent_path を指定してください (保存は確認待ちになります)。"
         } else {
             "このインスタンスでは成果物をファイルとして保存できません。結果は会話の中にだけ残ります。"

@@ -143,7 +143,10 @@ impl ChatFiles for MemoryFiles {
 }
 
 /// Every server answers.
-pub struct AllUp;
+#[derive(Default)]
+pub struct AllUp {
+    pub deployment: FixedDeployment,
+}
 
 impl rag_core::row_choice::RowLiveness for AllUp {
     fn answers(&self, _: &str, _: &str) -> bool {
@@ -152,6 +155,10 @@ impl rag_core::row_choice::RowLiveness for AllUp {
 }
 
 impl Reachability for AllUp {
+    fn deployment(&self) -> &dyn Deployment {
+        &self.deployment
+    }
+
     fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
         None
     }
@@ -225,7 +232,7 @@ pub fn test_chat() -> TestChat {
         llm_models: Default::default(),
         llm_slots: Default::default(),
         row_choice: Default::default(),
-        liveness: Arc::new(AllUp),
+        liveness: Arc::new(AllUp::default()),
         pending: pending.clone(),
         chat_files: files.clone(),
         own: Arc::new(NoApp),

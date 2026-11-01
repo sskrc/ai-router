@@ -72,3 +72,19 @@ fn the_router_does_not_decode_pictures_itself() {
         }
     }
 }
+
+/// Only yt-dlp keeps the network: no other code of the crate starts a converter
+/// with it, and that one goes through the proxy of public addresses (the
+/// backend's own rule, `rag-core`'s `only_yt_dlp_keeps_the_network`, for the
+/// files that crate does not scan).
+#[test]
+fn only_yt_dlp_keeps_the_network() {
+    for (path, text) in sources() {
+        let uses = code_lines(&text).any(|line| line.contains("Converter::with_network("));
+        let is_ytdlp = path.ends_with("turns/ytdlp.rs");
+        assert!(!uses || is_ytdlp, "{} starts a converter with the network", path.display());
+        if is_ytdlp {
+            assert!(uses && text.contains("EgressPolicy::public_web()"), "yt-dlp runs through the proxy of public addresses");
+        }
+    }
+}

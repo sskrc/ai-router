@@ -69,7 +69,11 @@ fn the_harness_reads_no_environment_variable_itself() {
             continue;
         }
         for line in code_lines(&text) {
-            assert!(!line.contains("env::var") && !line.contains("env::vars"), "{} reads the environment: {line}", path.display());
+            let reads = ["env::var", "env::vars", "var_os", "rag_core::env", "environment_names()"].iter().any(|pattern| line.contains(pattern));
+            // `Deployment` names the question (`fn environment_names`); the app that
+            // runs the harness answers it.
+            let asks = path.ends_with("deployment.rs") || line.contains("deployment.environment_names()");
+            assert!(!reads || asks, "{} reads the environment: {line}", path.display());
         }
     }
 }

@@ -26,6 +26,7 @@ pub mod run;
 pub mod settings;
 pub mod transcript;
 pub mod users;
+pub mod ytdlp;
 
 use crate::config::TurnsConfig;
 use ai_harness::{ChatCatalog, ChatState};
@@ -53,6 +54,8 @@ pub struct Turns {
     /// The MCP servers' connections are shared; the rest of a turn's state
     /// (the runs of its cards, the caller's tools) is made for the turn.
     pub chat: Arc<ChatState>,
+    /// What the machine says to the harness (`[harness]`).
+    pub deployment: Arc<ai_harness::FixedDeployment>,
     /// The models' state of the turns: a model missing from its server is never
     /// fetched on a caller's request (`ChatCatalog::refusing`).
     pub models: Arc<ChatCatalog>,
@@ -62,16 +65,10 @@ pub struct Turns {
 
 impl Turns {
     pub fn new(clients: Clients, config: TurnsConfig, harness: &crate::config::HarnessConfig) -> Arc<Self> {
-        // Made with every field given, so that nothing is read of the
-        // process's environment (`ChatState::default` would).
-        let chat = ChatState {
-            operation_runs: Default::default(),
-            trace: Default::default(),
-            mcp: Arc::new(ai_harness::McpHost::with_settings(harness.mcp())),
-            hosts: Default::default(),
-            search: harness.search(),
-        };
-        Arc::new(Self { config, clients, chat: Arc::new(chat), models: Arc::new(ChatCatalog::refusing()), users: Arc::default(), live: Mutex::default() })
+        // What the machine says, from the file; the harness reads no variable.
+        let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(harness.deployment(config.card_ttl()));
+        let chat = ChatState::new(deployment.clone());
+        Arc::new(Self { config, clients, chat: Arc::new(chat), deployment, models: Arc::new(ChatCatalog::refusing()), users: Arc::default(), live: Mutex::default() })
     }
 
     pub fn insert(&self, turn: Arc<LiveTurn>) {

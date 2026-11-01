@@ -277,13 +277,6 @@ pub fn web_search_result_for_user(content: &str) -> String {
     }
 }
 
-pub fn agent_max_steps() -> usize {
-    rag_core::env::env_optional_string("AI_AGENT_MAX_STEPS")
-        .and_then(|value| value.parse::<isize>().ok())
-        .map(|value| value.max(0) as usize)
-        .unwrap_or(DEFAULT_AGENT_MAX_STEPS)
-}
-
 pub fn retryable_tool_error_reprompt(ctx: &ChatSessionState) -> Value {
     let last_failed = ctx
         .failed_calls

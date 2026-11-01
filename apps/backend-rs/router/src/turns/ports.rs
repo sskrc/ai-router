@@ -37,8 +37,8 @@ impl CurrentSettings for TurnSettings {
 /// taken to answer, as the compatible API takes it.
 pub struct RouterReach {
     pub liveness: Arc<Liveness>,
-    /// Whether the web search is offered: the router's file says.
-    pub web_search: bool,
+    /// What the machine says to the harness: the router's file.
+    pub deployment: Arc<ai_harness::FixedDeployment>,
 }
 
 impl rag_core::row_choice::RowLiveness for RouterReach {
@@ -48,8 +48,8 @@ impl rag_core::row_choice::RowLiveness for RouterReach {
 }
 
 impl Reachability for RouterReach {
-    fn web_search_enabled(&self) -> bool {
-        self.web_search
+    fn deployment(&self) -> &dyn ai_harness::Deployment {
+        self.deployment.as_ref()
     }
 
     fn music_capabilities(&self, _service: &str, _url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {

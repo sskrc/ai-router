@@ -25,10 +25,6 @@ pub const TASK_TOOL_NAME: &str = "task";
 pub const DEFAULT_SUBAGENT_MAX_STEPS: usize = 12;
 pub const REPORT_CHARS: usize = 6_000;
 
-pub fn subagent_max_steps() -> usize {
-    rag_core::env::env_positive_usize("AI_SUBAGENT_MAX_STEPS", DEFAULT_SUBAGENT_MAX_STEPS)
-}
-
 /// The tool is offered when there is a row to delegate to, the
 /// conversation's own included (`models` being the rows `delegable_rows`
 /// leaves; chat-features-2026-10-22.md L). A child on the parent's row waits
@@ -361,7 +357,7 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
         confirm_reads: row.confirm_reads || run.parent_confirms_reads,
         ..Default::default()
     };
-    let max_steps = subagent_max_steps();
+    let max_steps = run.state.chat.deployment.subagent_max_steps();
     // The steps (`AgentLoop`, the same as the conversation's): a card is the
     // parent turn's, handed to the parent's row.
     let mut agent = AgentLoop::new(

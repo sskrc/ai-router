@@ -47,6 +47,9 @@ pub const VIEW: &str = "view_image";
 pub const IMAGE: &str = "generate_image";
 pub const CONVERT: &str = "ffmpeg_convert";
 pub const FRAMES: &str = "video_frames";
+pub const YT_INFO: &str = "yt_dlp_info";
+pub const YT_SEARCH: &str = "yt_dlp_search";
+pub const YT_DOWNLOAD: &str = "yt_dlp_download";
 pub const UPSCALE: &str = "image_upscale";
 pub const SEPARATE: &str = "separate_audio";
 pub const MUSIC: &str = "generate_music";
@@ -126,6 +129,33 @@ const FFMPEG_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FRAMES_MAX: usize = 6;
 const FRAME_EDGE: u32 = 1024;
 
+fn def_yt_info(_: &Offer) -> ToolDef {
+    tool_def(YT_INFO, "動画のページ (YouTube など) のタイトル・投稿者・長さ・説明を調べます。url に公開の http/https の URL を渡します。", object_schema(json!({"url": {"type": "string"}}), &["url"]))
+}
+
+fn def_yt_search(_: &Offer) -> ToolDef {
+    tool_def(
+        YT_SEARCH,
+        "動画サイトの検索で、動画を探します。",
+        object_schema(
+            json!({
+                "query": {"type": "string", "description": "検索語。"},
+                "search_source": {"type": "string", "enum": ["ytsearch", "ytsearchdate", "nicosearch", "nicosearchdate", "gvsearch", "scsearch", "bilisearch"], "description": "検索するサイト (省略すると ytsearch)。"},
+                "limit": {"type": "integer", "description": "件数 (1 から 20、省略すると 5)。"},
+            }),
+            &["query"],
+        ),
+    )
+}
+
+fn def_yt_download(_: &Offer) -> ToolDef {
+    tool_def(
+        YT_DOWNLOAD,
+        "動画 (または音声だけ) をダウンロードして、ファイルを作ります。作ったファイルは chat:<id> で返ります。",
+        object_schema(json!({"url": {"type": "string"}, "kind": {"type": "string", "enum": ["video", "audio"], "description": "音声だけなら audio。省略すると video。"}}), &["url"]),
+    )
+}
+
 fn def_upscale(_: &Offer) -> ToolDef {
     tool_def(UPSCALE, "画像を高解像度化し、新しいファイルを作ります。作ったファイルは chat:<id> で返ります。", target_schema(json!({"upscale_model": {"type": "string", "description": "高解像度化のモデル (省略可)。"}}), &[]))
 }
@@ -179,6 +209,9 @@ fn tools() -> Vec<Tool> {
     vec![
         Tool { spec: read(TRANSCRIPT, P::Media, def_transcript, &["target"]), service: Some(ServiceKind::Whisper), makes_files: false },
         Tool { spec: read(VIEW, P::Media, def_view, &["target"]), service: Some(ServiceKind::Llm), makes_files: false },
+        Tool { spec: read(YT_INFO, P::Web, def_yt_info, &["url"]), service: None, makes_files: false },
+        Tool { spec: read(YT_SEARCH, P::Web, def_yt_search, &["query"]), service: None, makes_files: false },
+        Tool { spec: make(YT_DOWNLOAD, P::Web, def_yt_download, &["url"]), service: None, makes_files: true },
         Tool { spec: make(CONVERT, P::Media, def_convert, &["target", "format"]), service: None, makes_files: true },
         Tool { spec: read(FRAMES, P::Media, def_frames, &["target"]), service: None, makes_files: true },
         Tool { spec: make(IMAGE, P::Generate, def_image, &["prompt"]), service: Some(ServiceKind::ImageGen), makes_files: true },
@@ -197,7 +230,7 @@ pub fn specs() -> Vec<ToolSpec> {
 }
 
 pub struct RouterMedia {
-    state: AppState,
+    pub(super) state: AppState,
     token: TokenRecord,
     files: Arc<TurnFiles>,
     /// The turn's tool policy: what the token allows, cut by the request.
@@ -217,6 +250,7 @@ impl RouterMedia {
             && tool.service.is_none_or(|service| self.token.policy.allows_service(service))
             && (!tool.makes_files || self.token.policy.files_bytes > 0)
             && (tool.spec.name != UPSCALE || self.state.serving.upscale.offered())
+            && (!matches!(tool.spec.name, YT_INFO | YT_SEARCH | YT_DOWNLOAD) || self.state.turns.config.yt_dlp)
             && (tool.spec.name != VIEW || self.state.serving.upscale.pictures_offered())
     }
 
@@ -284,7 +318,7 @@ impl RouterMedia {
     }
 
     /// A file ffmpeg made, kept for the token and named to the model.
-    async fn keep(&self, path: std::path::PathBuf, name: &str, kind: Kind, mime: &str) -> Result<crate::files::FileRecord, Failure> {
+    pub(super) async fn keep_made(&self, path: std::path::PathBuf, name: &str, kind: Kind, mime: &str) -> Result<crate::files::FileRecord, Failure> {
         match self.state.files.adopt_output(&self.files.holder, &self.token.policy, path.clone(), name, kind, mime, None).await {
             Ok(record) => {
                 self.files.produced(&record.id);
@@ -315,7 +349,7 @@ impl RouterMedia {
             return Err(failure);
         }
         let stem = input.name.rsplit_once('.').map_or(input.name.as_str(), |(stem, _)| stem);
-        let record = self.keep(dest, &format!("{stem}.{format}"), *kind, mime).await?;
+        let record = self.keep_made(dest, &format!("{stem}.{format}"), *kind, mime).await?;
         Ok(format!("作ったファイル:\n- {} ({}, {} bytes) {}", record.name, record.mime, record.bytes, reference(&record.id)))
     }
 
@@ -339,7 +373,7 @@ impl RouterMedia {
             }
             let bytes = tokio::fs::read(&dest).await.map_err(|_| Failure::fatal("フレームを読めません"))?;
             shown.push(base64::engine::general_purpose::STANDARD.encode(&bytes));
-            let record = self.keep(dest, &format!("frame-{time:.1}s.jpg"), Kind::Image, "image/jpeg").await?;
+            let record = self.keep_made(dest, &format!("frame-{time:.1}s.jpg"), Kind::Image, "image/jpeg").await?;
             lines.push(format!("- {time:.1} 秒 ({} bytes) {}", record.bytes, reference(&record.id)));
         }
         Ok((lines.join("\n"), shown))
@@ -458,17 +492,17 @@ impl Drop for JobGuard {
 }
 
 /// Why a tool did not do what it was asked, and whether another try may.
-struct Failure {
+pub(super) struct Failure {
     message: String,
     retryable: bool,
 }
 
 impl Failure {
-    fn retryable(message: impl Into<String>) -> Self {
+    pub(super) fn retryable(message: impl Into<String>) -> Self {
         Self { message: message.into(), retryable: true }
     }
 
-    fn fatal(message: impl Into<String>) -> Self {
+    pub(super) fn fatal(message: impl Into<String>) -> Self {
         Self { message: message.into(), retryable: false }
     }
 
@@ -496,7 +530,7 @@ impl HostTools for RouterMedia {
             .into_iter()
             .filter(|tool| self.offered(tool))
             .map(|tool| {
-                let def = (tool.spec.definition)(&Offer::new(&settings, &NoLiveness, &[]));
+                let def = (tool.spec.definition)(&Offer::new(&settings, &NoLiveness(self.state.turns.deployment.as_ref()), &[]));
                 HostToolSpec { reads: tool.spec.class == ToolClass::Read, defer: tool.spec.defer, display: None, ..HostToolSpec::new(def.name, def.description, def.parameters) }
             })
             .collect()
@@ -526,6 +560,9 @@ impl HostTools for RouterMedia {
         }
         let ran = match call.name.as_str() {
             TRANSCRIPT => self.transcript(args).await,
+            YT_INFO => self.yt_info(args).await,
+            YT_SEARCH => self.yt_search(args).await,
+            YT_DOWNLOAD => self.yt_download(args).await,
             IMAGE => self.pictures(args).await,
             CONVERT => self.convert(args).await,
             UPSCALE => {
@@ -559,15 +596,19 @@ impl HostTools for RouterMedia {
 }
 
 /// A register of what answers for the definitions, which say nothing of it.
-struct NoLiveness;
+struct NoLiveness<'a>(&'a ai_harness::FixedDeployment);
 
-impl rag_core::row_choice::RowLiveness for NoLiveness {
+impl rag_core::row_choice::RowLiveness for NoLiveness<'_> {
     fn answers(&self, _: &str, _: &str) -> bool {
         true
     }
 }
 
-impl Reachability for NoLiveness {
+impl Reachability for NoLiveness<'_> {
+    fn deployment(&self) -> &dyn Deployment {
+        self.0
+    }
+
     fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
         None
     }
