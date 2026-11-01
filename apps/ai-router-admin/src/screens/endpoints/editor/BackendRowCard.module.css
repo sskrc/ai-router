@@ -1,0 +1,144 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.card + .card {
+  border-top: 1px solid var(--border-color);
+}
+
+/* One line of the rows' table. The head and every row share the columns, so
+   they line up: the name takes what is left, the rest are fixed. */
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 4rem;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.lineLive {
+  grid-template-columns: minmax(0, 1fr) 7rem 7rem 7.5rem 4rem;
+}
+
+.head {
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--text-1);
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+}
+
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-self: start;
+  padding: var(--space-1) var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  border-radius: var(--radius-1);
+  white-space: nowrap;
+}
+
+.sortActive {
+  color: var(--accent-primary);
+}
+
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.icon {
+  display: inline-flex;
+  padding: var(--space-3);
+  border-radius: var(--radius-2);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.title {
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--text-3);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.summary {
+  font-size: var(--text-1);
+  color: var(--text-muted);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* A narrow screen has no room for the columns: the name and the buttons take
+   the first line, the cells (RowStatusCells) wrap under it. */
+@media (max-width: 768px) {
+  .line,
+  .lineLive {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: var(--space-3);
+  }
+
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+
+  .headStatic {
+    display: none;
+  }
+
+  /* The buttons come last in the line; put them beside the name. */
+  .nameCell {
+    flex: 1 1 calc(100% - 5rem);
+    order: -2;
+  }
+
+  .actions {
+    flex: none;
+    order: -1;
+  }
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.chevronClosed {
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--info-border);
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: var(--text-2);
+}
+
+.noticeText {
+  flex: 1 1 200px;
+}
+
+.body {
+  border-top: 1px solid var(--border-color);
+}

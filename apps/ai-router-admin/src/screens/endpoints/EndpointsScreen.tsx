@@ -4,15 +4,15 @@ import { Plus, RefreshCw, RotateCcw, Save, TriangleAlert } from 'lucide-react'
 import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
 import SelectMenu from '@rag-system/ui-kit/components/SelectMenu'
 import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu'
-import BackendRowCard, { BackendRowsHead } from '@rag-web/components/Config/AiBackends/BackendRowCard'
-import GroupOverview from '@rag-web/components/Config/AiBackends/GroupOverview'
-import { changeService, groupsOf, newRow, rowName } from '@rag-web/components/Config/AiBackends/endpointRows'
-import type { ServiceChangeNotice } from '@rag-web/components/Config/AiBackends/endpointRows'
-import type { BackendRow } from '@rag-web/components/Config/AiBackends/kinds'
-import { kindOf } from '@rag-web/components/Config/AiBackends/kinds'
-import { nextSort, sortedIndices } from '@rag-web/components/Config/AiBackends/rowOrder'
-import type { RowSort } from '@rag-web/components/Config/AiBackends/rowOrder'
-import { iconOf } from '@rag-web/components/Config/AiBackends/serviceIcons'
+import BackendRowCard, { BackendRowsHead } from './editor/BackendRowCard'
+import GroupOverview from './editor/GroupOverview'
+import { changeService, groupsOf, newRow, rowName } from './editor/endpointRows'
+import type { ServiceChangeNotice } from './editor/endpointRows'
+import type { BackendRow } from './editor/kinds'
+import { kindOf } from './editor/kinds'
+import { nextSort, sortedIndices } from './editor/rowOrder'
+import type { RowSort } from './editor/rowOrder'
+import { iconOf } from './editor/serviceIcons'
 import { AdminApiError } from '../../api/client'
 import type { EndpointsAnswer, SavedEndpoints } from '../../api/types'
 import ErrorNote from '../../components/ErrorNote'
@@ -28,9 +28,8 @@ type OpenNotices = Record<string, { notices: ServiceChangeNotice[]; before: Back
 
 /**
  * The endpoint table: where each AI service runs, with its state. The row
- * editor is the web app's, which this screen reuses (its translations too);
- * what is the router's is the loading, the state of each row, and the one
- * Save that replaces the table. A row's key is never shown: a row that has one
+ * editor is `./editor`; this screen is the loading, the state of each row, and
+ * the one Save that replaces the table. A row's key is never shown: a row that has one
  * shows it set, and saved as it is shown it keeps it.
  */
 const EndpointsScreen: React.FC = () => {
@@ -66,14 +65,14 @@ const EndpointsScreen: React.FC = () => {
   const statusOfRow = (row: BackendRow) => (row.id ? statuses.get(row.id) : undefined)
   const changed = isChanged(rows, saved)
   const groups = groupsOf(rows)
-  const serviceLabel = (service: string) => t(`settings.aiBackends.services.${service}.label`, service)
+  const serviceLabel = (service: string) => t(`rowEditor.services.${service}.label`, service)
   const nameOf = (index: number) => rowName(rows[index], serviceLabel(rows[index].service))
   const describeGroup = (name: string) => (groups.find((group) => group.name === name)?.members ?? []).map(nameOf).join('・')
   const serviceOptions: SelectMenuOption[] = ROUTER_KINDS.map((kind) => ({
     value: kind.service,
     icon: iconOf(kind.service, kind.family),
     label: serviceLabel(kind.service),
-    meta: t(`settings.aiBackends.services.${kind.service}.meta`, ''),
+    meta: t(`rowEditor.services.${kind.service}.meta`, ''),
   }))
   const toggle = (key: string) =>
     setOpen((previous) => {
@@ -125,7 +124,7 @@ const EndpointsScreen: React.FC = () => {
         <>
           <GroupOverview groups={groups} nameOf={nameOf} />
           <div className={`glass ${styles.rows}`}>
-            <BackendRowsHead live benchmark={false} sort={sort} onSort={(column) => setSort((previous) => nextSort(previous, column))} />
+            <BackendRowsHead sort={sort} onSort={(column) => setSort((previous) => nextSort(previous, column))} />
             {sortedIndices(rows, sort, nameOf, statusOfRow).map((index) => {
               const row = rows[index]
               const key = row.id ?? `${row.service}|${row.url}|${index}`
@@ -141,8 +140,6 @@ const EndpointsScreen: React.FC = () => {
                   row={row}
                   kind={kindOf(ROUTER_KINDS, row.service)}
                   status={statusOfRow(row)}
-                  live
-                  benchmark={false}
                   disabled={busy}
                   open={open.has(key)}
                   onToggle={() => toggle(key)}
@@ -177,8 +174,8 @@ const EndpointsScreen: React.FC = () => {
               icon={Plus}
               options={serviceOptions}
               disabled={busy}
-              placeholder={t('settings.aiBackends.row.add')}
-              ariaLabel={t('settings.aiBackends.row.add')}
+              placeholder={t('rowEditor.row.add')}
+              ariaLabel={t('rowEditor.row.add')}
               onChange={(service) => {
                 const row = newRow(service, ROUTER_KINDS)
                 setRows([...rows, row])

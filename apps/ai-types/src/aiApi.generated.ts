@@ -2,7 +2,7 @@
 // by its test `the_frontend_types_are_generated_from_the_answers`. Not to be
 // edited: run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
 
-import type { Purpose, ThinkingLevel, ThinkingSupport, ThinkingWire } from './aiSettings.generated';
+import type { Purpose, ThinkingLevel, ThinkingSupport } from './aiSettings.generated';
 
 export type Reach = "unknown" | "up" | "down" | "disabled";
 
@@ -90,35 +90,11 @@ export type WebSearchState = { enabled: boolean, url: string, };
 
 export type ResourcePolicy = { runtime: string, backend: string, preferred_backends: Array<string>, note: string, };
 
-export type StartupBenchmarkItem = { key: string, 
-/**
- * Display name when the key is not one the dashboard knows: the LLM
- * items are one per model row, so the row names itself here rather
- * than the frontend keeping a table of ids.
- */
-label?: string, enabled: boolean, status: string, binary?: string, backend?: string, duration_ms?: number, metric_label?: string, metric_value?: number, detail?: string, error?: string, 
-/**
- * Why the row has no figure when that is not a failure: `off` (the
- * admin switched its benchmark off, `AiEndpoint::benchmark`) or
- * `no_speed` (it answered and said no speed).
- */
-reason?: string, 
-/**
- * The row is on a hosted API and measured: each run is billed.
- */
-billed?: boolean, };
-
-export type StartupBenchmarksSnapshot = { status: string, items: Array<StartupBenchmarkItem>, };
-
 export type AiStatus = { 
 /**
  * `online`.
  */
-status: string, models: AiModels, 
-/**
- * The MCP host's own report (security-review-2026-10-06.md SR-24).
- */
-mcp: unknown, photo: FeatureState, 
+status: string, models: AiModels, photo: FeatureState, 
 /**
  * Whether the composer's microphone can be used: voice input is on and
  * the whisper service was not found down (chat-media-input-2026-10-24.md).
@@ -136,7 +112,7 @@ speech_output: boolean,
  * sections of "what the chat can do" (an engine that does not answer
  * takes its tool off both).
  */
-tools: Array<string>, benchmarks?: StartupBenchmarksSnapshot, web_search?: WebSearchState, resource_policy?: ResourcePolicy, };
+tools: Array<string>, web_search?: WebSearchState, resource_policy?: ResourcePolicy, };
 
 export type VoiceTranscript = { text: string, 
 /**
@@ -159,54 +135,6 @@ enabled: boolean, max_chars: number,
 prompt_section: string, };
 
 export type ChatPreferencesUpdate = { custom_instructions: string, };
-
-export type RowReach = "this_machine" | "other_node" | "hosted_api";
-
-export type AutoAnswers = { 
-/**
- * Whether the model takes images; none when the server does not say.
- */
-images: boolean | null, context_length: number | null, 
-/**
- * How the model thinks; `unsupported` when the server says nothing of it.
- */
-thinking: ThinkingSupport, 
-/**
- * The way the server is told, when it shows which.
- */
-thinking_wire: ThinkingWire | null, };
-
-export type AiBackendRow = { id: string, service: string, 
-/**
- * Where its server is, as its URL tells: a hosted API bills each call
- * and is sent less (SR-25).
- */
-reach: RowReach, 
-/**
- * What the last background round found of its server.
- */
-liveness: Reach, latency_ms?: number, error?: string, busy?: boolean, 
-/**
- * Whether its model is in memory, where the server says.
- */
-loaded?: boolean, 
-/**
- * Whether the dashboard measures it when the admin has not said (the
- * row's `benchmark`).
- */
-benchmark_default: boolean, 
-/**
- * What the row's server said of its model, as the liveness round last
- * asked it (an LLM row; none before it was asked): the screen shows it
- * beside the fields left to the server.
- */
-auto?: AutoAnswers, 
-/**
- * What the dashboard's benchmark last found of the row: a figure, why
- * there is none (`reason`, `error`), or whether a run is billed. None
- * before the first round, and for a service the benchmark has no item for.
- */
-benchmark?: StartupBenchmarkItem, };
 
 export type ModelKind = "row" | "bundle";
 
@@ -315,10 +243,6 @@ services: Array<AiRouterServiceStatus>,
 embedding?: EmbeddingIndexStatus, };
 
 export type AiBackendsReport = { 
-/**
- * Each row of the endpoint table, in its order.
- */
-rows: Array<AiBackendRow>, 
 /**
  * Where each purpose goes now, the defaults applied: ids of `models`.
  */

@@ -19,11 +19,11 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
-    /* The web app's files that this app reuses ask for the libraries both apps
-       have; each one is this app's copy (vite.config.ts dedupes the same
-       list), or the two Reacts' types would not be one. */
+    /* The shared packages (ui-kit, ai-types) are read as source from their own
+       folders, and ask for the libraries this app has too; each one is this
+       app's copy (vite.config.ts dedupes the same list), or the two Reacts'
+       types would not be one. */
     "paths": {
-      "@rag-web/*": ["../frontend-web/src/*"],
       "react": ["./node_modules/@types/react"],
       "react/*": ["./node_modules/@types/react/*"],
       "react-dom": ["./node_modules/@types/react-dom"],

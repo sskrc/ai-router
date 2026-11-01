@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { fileURLToPath, URL } from 'node:url'
 
 // The admin screen of the AI-Router (ai-router-admin-2026-11-01.md).
 //
@@ -12,24 +11,23 @@ import { fileURLToPath, URL } from 'node:url'
 // The shared pieces (the dropdown, the dialog layer, the shortcut and theme
 // providers, the stylesheet, the words) come from `@rag-system/ui-kit`, and
 // the types the Rust tests write (the endpoint rows, the arbiter's snapshot,
-// the AI settings) from `@rag-system/ai-types`. What is still read from the
-// web app's source (`@rag-web`) is what the web app owns until step C5 takes
-// the endpoint screen out of it: the row editor
-// (`components/Config/AiBackends`), `types/config` and the words of that
-// editor. A file there asks for `react` and the rest of the libraries the two
-// apps both have, from its own node_modules: `dedupe` makes both ask this
-// app's, or the page would have two Reacts.
-const ragWeb = fileURLToPath(new URL('../frontend-web/src', import.meta.url))
-
+// the AI settings) from `@rag-system/ai-types`. The row editor and its words
+// are this app's own (`src/screens/endpoints/editor`, `src/locales`): it reads
+// no file of the web app.
+//
+// Both packages are read as source, from their own folders, and ask for
+// `react` and the rest of the libraries this app has too, from their own
+// node_modules: `dedupe` makes both ask this app's, or the page would have
+// two Reacts. Their folders are inside the workspace root, which Vite lets
+// the dev server read by default (`server.fs.allow`), so nothing is allowed
+// beyond that.
 export default defineConfig({
   base: '/ui/',
   plugins: [react()],
   resolve: {
-    alias: { '@rag-web': ragWeb },
     dedupe: ['react', 'react-dom', 'react-i18next', 'i18next', 'lucide-react'],
   },
   server: {
-    fs: { allow: ['..'] },
     // The dev server calls an AI-Router that is running: AI_ROUTER_URL, or the
     // address the docs use.
     proxy: {

@@ -253,13 +253,202 @@
         "drained": "送るものがない",
         "other_model": "別のモデルに譲る"
       }
+    }
+  },
+  "rowEditor": {
+    "row": {
+      "add": "サービスを追加",
+      "expand": "詳しく見る",
+      "collapse": "閉じる",
+      "remove": "このサービスを削除"
     },
-    "reusedText": {
-      "apiKey": {
-        "hint": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません (認証なし)。AI ノードのゲートウェイには、そのノードの AI_GATEWAY_API_KEYS の 1 つを書きます。",
-        "hintOpenAi": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません。",
-        "hintAnthropic": "この行の URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら鍵を送りません。"
+    "group": {
+      "new": "新しいグループ…",
+      "newPlaceholder": "remote1",
+      "hint": "同じ機械の同じ GPU で動く行を、同じグループにします。"
+    },
+    "blocks": {
+      "connection": "接続",
+      "model": "モデル",
+      "thinking": "Thinking",
+      "limits": "上限と出どころ",
+      "operation": "動かし方"
+    },
+    "fields": {
+      "service": "サービス",
+      "group": "グループ",
+      "url": "URL",
+      "apiKey": "API キー",
+      "model": "モデル",
+      "label": "表示名",
+      "thinking": "Thinking",
+      "thinkingLevel": "Effort",
+      "thinkingLevels": "利用者が選べる Effort",
+      "thinkingWire": "Thinking の送り方",
+      "images": "画像入力",
+      "contextLength": "コンテキスト長",
+      "temperature": "Temperature",
+      "maxParallel": "並列実行数",
+      "confirmReads": "読み取りの確認",
+      "maxImages": "1 回の最大枚数",
+      "maxImageSide": "最大の辺 (px)",
+      "maxDuration": "最大の長さ (秒)",
+      "licenseNote": "エンジンと版・ライセンス",
+      "allowedModels": "許したモデル"
+    },
+    "url": {
+      "empty": "URL なし"
+    },
+    "apiKey": {
+      "hint": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません (認証なし)。AI ノードのゲートウェイには、そのノードの AI_GATEWAY_API_KEYS の 1 つを書きます。",
+      "hintOpenAi": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません。",
+      "hintAnthropic": "この行の URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら鍵を送りません。",
+      "placeholder": "空なら認証なし",
+      "configured": "設定済み (空欄のままなら変更しない)"
+    },
+    "model": {
+      "hint": "サーバーが一覧に出すモデルの id です。",
+      "hintPull": "Ollama のモデル名です。無ければ自動で取り込みます。"
+    },
+    "thinking": {
+      "auto": "自動 (サーバーの答えに従う)",
+      "toggle": "切り替えられる",
+      "toggleMeta": "利用者が入力欄で ON/OFF できる",
+      "always": "常に Thinking",
+      "alwaysMeta": "切れないモデル。Effort だけ送る",
+      "none": "対応しない",
+      "noneMeta": "Thinking の指定を何も送らない",
+      "hint": {
+        "toggle": "入力欄に Thinking の切り替えが出ます。",
+        "always": "Thinking を切れないモデルです。Effort だけ送ります。",
+        "none": "Thinking の指定を送りません。",
+        "unknown": "サーバーの答えから決めます。まだ答えがありません。"
       }
+    },
+    "thinkingLevel": {
+      "default": "サーバーの既定",
+      "hint": "利用者が選ばなかったときの Effort です。"
+    },
+    "thinkingLevels": {
+      "hint": "チャットで利用者が選べる Effort です。選ばなければ上の Effort です。"
+    },
+    "thinkingWire": {
+      "reasoning_effort": "OpenAI などのクラウド",
+      "chat_template_kwargs": "llama-server・vLLM (Effort は送れない)",
+      "disabled": "切るときに disabled を送る",
+      "between_tools": "切るときに between_tools を送る",
+      "hint": {
+        "openai": "OpenAI 互換のサーバーへの Thinking の指定の形です。",
+        "anthropic": "Thinking を切るときの送り方です。モデルによって受ける形が違います。"
+      }
+    },
+    "images": {
+      "auto": "自動",
+      "on": "受ける",
+      "off": "受けない",
+      "hint": "サーバーが答えないときだけ、ここで決めます。"
+    },
+    "confirmReads": {
+      "auto": "自動 (別のノードなら確認)",
+      "on": "確認する",
+      "off": "確認しない",
+      "hint": "ファイルを読んだ結果を、モデルに渡す前に利用者に確かめるかどうかです。"
+    },
+    "contextLength": {
+      "unknown": "自動 (不明)"
+    },
+    "maxParallel": {
+      "hint": "同時に受けられるバックエンドのときだけ、1 より上げます。"
+    },
+    "status": {
+      "unsaved": "保存すると状態が出ます",
+      "liveness": {
+        "up": "オンライン",
+        "down": "オフライン",
+        "unknown": "未確認"
+      },
+      "loaded": "読み込み済み",
+      "unloaded": "未読み込み"
+    },
+    "notice": {
+      "groupMoved": "グループを {{from}} から {{to}} に変えました (クラウドの API はローカルの GPU を使わないため)。",
+      "fieldsDropped": "このサービスに無い項目を消しました: {{fields}}。",
+      "undo": "元に戻す"
+    },
+    "services": {
+      "ollama": {
+        "label": "Ollama",
+        "meta": "ローカルの LLM・画像を読むモデル"
+      },
+      "openai": {
+        "label": "OpenAI 互換",
+        "meta": "llama-server・OpenAI・Gemini"
+      },
+      "anthropic": {
+        "label": "Anthropic",
+        "meta": "Claude (Messages API)"
+      },
+      "whisper": {
+        "label": "Whisper",
+        "meta": "音声・動画の文字起こし"
+      },
+      "yomitoku": {
+        "label": "Yomitoku",
+        "meta": "日本語の OCR"
+      },
+      "face": {
+        "label": "Face",
+        "meta": "顔の検出と顔のベクトル"
+      },
+      "clip": {
+        "label": "CLIP",
+        "meta": "画像のベクトル (意味検索)"
+      },
+      "kokoro": {
+        "label": "読み上げ",
+        "meta": "文を声にする (tts の約束で話すエンジン)"
+      },
+      "image-gen": {
+        "label": "画像生成",
+        "meta": "image-gen の約束で話す別の機械のエンジン"
+      },
+      "music-gen": {
+        "label": "音楽生成",
+        "meta": "music-gen の約束で話す別の機械のエンジン"
+      },
+      "yue2-turbo": {
+        "label": "音楽生成 (YuE2-Turbo)",
+        "meta": "YuE2-Turbo の API で話す別の機械のサーバー (速い・2 本・音からのカバー)"
+      },
+      "embedding": {
+        "label": "埋め込み",
+        "meta": "文のベクトル (意味検索)"
+      },
+      "separator": {
+        "label": "音源分離",
+        "meta": "音を声と伴奏などに分ける"
+      }
+    },
+    "limits": {
+      "maxImages": "1 回の要求で作らせる枚数の上限です。空なら 4。",
+      "maxImageSide": "画像の長い辺の上限です。空なら 1024。",
+      "maxDuration": "1 曲の長さの上限です。空なら 120 秒。",
+      "licenseNote": "エンジンと版・ライセンスです。出力の使い方はエンジンごとに違います。",
+      "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
+      "allowedModels": "利用者が選べるモデルの id を、カンマか空白で区切って書きます。空ならエンジンの既定のモデルだけです。",
+      "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
+    },
+    "columns": {
+      "group": "グループ",
+      "liveness": "接続",
+      "loaded": "モデル",
+      "name": "サービス"
+    },
+    "sort": {
+      "by": "{{column}}で並べ替え (今: {{order}})",
+      "asc": "昇順",
+      "desc": "降順",
+      "none": "表の順"
     }
   }
 }

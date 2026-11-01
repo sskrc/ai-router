@@ -253,13 +253,202 @@
         "drained": "Nothing left to send",
         "other_model": "Yielding to another model"
       }
+    }
+  },
+  "rowEditor": {
+    "row": {
+      "add": "Add a service",
+      "expand": "Show details",
+      "collapse": "Hide details",
+      "remove": "Remove this service"
     },
-    "reusedText": {
-      "apiKey": {
-        "hint": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For an AI node's gateway, write one of that node's AI_GATEWAY_API_KEYS.",
-        "hintOpenAi": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key.",
-        "hintAnthropic": "The API key the server at this row's URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key."
+    "group": {
+      "new": "New group…",
+      "newPlaceholder": "remote1",
+      "hint": "Rows on the same GPU of the same machine share a group."
+    },
+    "blocks": {
+      "connection": "Connection",
+      "model": "Model",
+      "thinking": "Thinking",
+      "limits": "Limits and origin",
+      "operation": "Operation"
+    },
+    "fields": {
+      "service": "Service",
+      "group": "Group",
+      "url": "URL",
+      "apiKey": "API key",
+      "model": "Model",
+      "label": "Display name",
+      "thinking": "Thinking",
+      "thinkingLevel": "Effort",
+      "thinkingLevels": "Efforts users may choose",
+      "thinkingWire": "How thinking is sent",
+      "images": "Image input",
+      "contextLength": "Context length",
+      "temperature": "Temperature",
+      "maxParallel": "Parallel requests",
+      "confirmReads": "Confirm reads",
+      "maxImages": "Images per request",
+      "maxImageSide": "Longest side (px)",
+      "maxDuration": "Longest piece (s)",
+      "licenseNote": "Engine, version and licence",
+      "allowedModels": "Allowed models"
+    },
+    "url": {
+      "empty": "no URL"
+    },
+    "apiKey": {
+      "hint": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For an AI node's gateway, write one of that node's AI_GATEWAY_API_KEYS.",
+      "hintOpenAi": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key.",
+      "hintAnthropic": "The API key the server at this row's URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key.",
+      "placeholder": "empty: no authentication",
+      "configured": "Configured — leave blank to keep"
+    },
+    "model": {
+      "hint": "The model id the server lists.",
+      "hintPull": "The Ollama model name. A missing model is pulled automatically."
+    },
+    "thinking": {
+      "auto": "Automatic (follows the server)",
+      "toggle": "Can be switched",
+      "toggleMeta": "Users turn it on and off in the composer",
+      "always": "Always thinks",
+      "alwaysMeta": "Cannot be turned off; only the effort is sent",
+      "none": "Not supported",
+      "noneMeta": "Nothing about thinking is sent",
+      "hint": {
+        "toggle": "The composer shows a thinking switch.",
+        "always": "This model cannot stop thinking; only the effort is sent.",
+        "none": "Nothing about thinking is sent.",
+        "unknown": "Decided from the server's answer, which has not come yet."
       }
+    },
+    "thinkingLevel": {
+      "default": "Server default",
+      "hint": "The effort used when the user has not chosen one."
+    },
+    "thinkingLevels": {
+      "hint": "The efforts users can pick in the chat. With none checked, the effort above is used."
+    },
+    "thinkingWire": {
+      "reasoning_effort": "OpenAI and other clouds",
+      "chat_template_kwargs": "llama-server, vLLM (no effort)",
+      "disabled": "Send disabled to turn it off",
+      "between_tools": "Send between_tools to turn it off",
+      "hint": {
+        "openai": "The form an OpenAI-compatible server takes thinking in.",
+        "anthropic": "How thinking is turned off; models differ in what they accept."
+      }
+    },
+    "images": {
+      "auto": "Automatic",
+      "on": "Takes images",
+      "off": "No images",
+      "hint": "Set here only for a server that does not say."
+    },
+    "confirmReads": {
+      "auto": "Automatic (confirm on another node)",
+      "on": "Confirm",
+      "off": "Do not confirm",
+      "hint": "Whether users confirm what a read returns before it goes to the model."
+    },
+    "contextLength": {
+      "unknown": "Automatic (unknown)"
+    },
+    "maxParallel": {
+      "hint": "Raise it above 1 only for a backend that takes several requests at once."
+    },
+    "status": {
+      "unsaved": "Save to see its state",
+      "liveness": {
+        "up": "Online",
+        "down": "Offline",
+        "unknown": "Not checked"
+      },
+      "loaded": "Loaded",
+      "unloaded": "Not loaded"
+    },
+    "notice": {
+      "groupMoved": "Moved from group {{from}} to {{to}} (a cloud API uses no local GPU).",
+      "fieldsDropped": "Removed fields this service does not have: {{fields}}.",
+      "undo": "Undo"
+    },
+    "services": {
+      "ollama": {
+        "label": "Ollama",
+        "meta": "Local LLM / vision model"
+      },
+      "openai": {
+        "label": "OpenAI-compatible",
+        "meta": "llama-server / OpenAI / Gemini"
+      },
+      "anthropic": {
+        "label": "Anthropic",
+        "meta": "Claude (Messages API)"
+      },
+      "whisper": {
+        "label": "Whisper",
+        "meta": "Audio and video transcription"
+      },
+      "yomitoku": {
+        "label": "Yomitoku",
+        "meta": "Japanese OCR"
+      },
+      "face": {
+        "label": "Face",
+        "meta": "Face detection and face vectors"
+      },
+      "clip": {
+        "label": "CLIP",
+        "meta": "Image vectors for semantic search"
+      },
+      "kokoro": {
+        "label": "Speech",
+        "meta": "Reads text aloud (an engine speaking the tts contract)"
+      },
+      "image-gen": {
+        "label": "Image generation",
+        "meta": "An engine on another machine speaking the image-gen contract"
+      },
+      "music-gen": {
+        "label": "Music generation",
+        "meta": "An engine on another machine speaking the music-gen contract"
+      },
+      "yue2-turbo": {
+        "label": "Music generation (YuE2-Turbo)",
+        "meta": "A server on another machine speaking YuE2-Turbo's API (fast, pairs, covers of a recording)"
+      },
+      "embedding": {
+        "label": "Embedding",
+        "meta": "Text vectors for semantic search"
+      },
+      "separator": {
+        "label": "Audio separation",
+        "meta": "Splits a recording into vocals and accompaniment"
+      }
+    },
+    "limits": {
+      "maxImages": "The most images one request may ask for. Empty: 4.",
+      "maxImageSide": "The longest side of an image. Empty: 1024.",
+      "maxDuration": "The longest piece, in seconds. Empty: 120.",
+      "licenseNote": "The engine, version and licence. What may be done with the output differs between engines.",
+      "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
+      "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the engine's default model.",
+      "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
+    },
+    "columns": {
+      "group": "Group",
+      "liveness": "Connection",
+      "loaded": "Model",
+      "name": "Service"
+    },
+    "sort": {
+      "by": "Sort by {{column}} (now: {{order}})",
+      "asc": "ascending",
+      "desc": "descending",
+      "none": "table order"
     }
   }
 }

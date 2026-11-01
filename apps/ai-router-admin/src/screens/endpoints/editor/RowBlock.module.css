@@ -1,0 +1,37 @@
+.block {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: var(--space-6);
+  padding: var(--space-6) 0;
+}
+
+.block + .block {
+  border-top: 1px solid var(--border-color);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-3);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-6);
+  row-gap: var(--space-7);
+}
+
+/* A narrow screen: the title goes above its fields, and the fields take one column. */
+@media (max-width: 768px) {
+  .block {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-6);
+  }
+}

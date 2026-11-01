@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { AI_SERVICE_TRAITS } from '@rag-system/ai-types/aiSettings'
 import { ERROR_CODES } from '../components/errorText'
 import en from './en.json'
 import ja from './ja.json'
@@ -30,7 +31,7 @@ describe('the words of the screen', () => {
     const have = new Set(leaves(ja))
     const asked = new Set<string>()
     for (const file of sources(new URL('..', import.meta.url).pathname)) {
-      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*['"`](admin\.[A-Za-z0-9_.]+)['"`]/g)) asked.add(match[1])
+      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*['"`]((?:admin|rowEditor)\.[A-Za-z0-9_.]+)['"`]/g)) asked.add(match[1])
     }
     expect([...asked].filter((key) => !have.has(key))).toEqual([])
     expect(asked.size).toBeGreaterThan(100)
@@ -49,6 +50,8 @@ describe('the words of the screen', () => {
       ...['ja', 'en'].map((language) => `admin.shell.languages.${language}`),
       'admin.shell.toLight',
       'admin.shell.toDark',
+      ...AI_SERVICE_TRAITS.map((kind) => `rowEditor.services.${kind.service}.label`),
+      ...['up', 'down', 'unknown'].map((state) => `rowEditor.status.liveness.${state}`),
       ...[...ERROR_CODES, 'unexpected'].map((code) => `admin.errors.${code}`),
     ]
     expect(wanted.filter((key) => !have.has(key))).toEqual([])

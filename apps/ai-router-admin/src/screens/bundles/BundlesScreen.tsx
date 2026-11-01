@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Layers, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import SelectMenu from '@rag-system/ui-kit/components/SelectMenu'
 import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu'
-import RowField from '@rag-web/components/Config/AiBackends/RowField'
-import { rowName } from '@rag-web/components/Config/AiBackends/endpointRows'
+import RowField from '../../components/RowField'
+import { rowName } from '../endpoints/editor/endpointRows'
 import { randomUUID } from '@rag-system/ui-kit/utils/randomId'
 import { AdminApiError } from '../../api/client'
 import type { BundlesAnswer, EndpointsAnswer } from '../../api/types'
@@ -42,7 +42,7 @@ const BundlesScreen: React.FC = () => {
   const rows = bundleRows(tableRows)
   const options: SelectMenuOption[] = rows.map((row) => ({
     value: row.id as string,
-    label: rowName(row, t(`settings.aiBackends.services.${row.service}.label`, row.service)),
+    label: rowName(row, t(`rowEditor.services.${row.service}.label`, row.service)),
     meta: `${row.model} · ${row.group}`,
   }))
   const problems = problemsOf(drafts, rows)

@@ -726,7 +726,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
-- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@rag-system/ui-kit`) から読みます。AI-Router の「エンドポイントの表」の行の編集だけは、RAG-System の画面の部品 (`apps/frontend-web/src/components/Config/AiBackends`) と、Rust の試験が `apps/frontend-web/src/types/` に書く生成された型から借りています。RAG-System の側からは段 C5 で消えるので、そのときに部品を管理画面へ移します。借りるものの一覧は `apps/ai-router-admin/vite.config.ts` と `tsconfig.app.json` にあります。
+- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@rag-system/ui-kit`) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は frontend-web の中身を読みません (`@rag-web` の別名は段 C5 で廃止しました)。型は Rust の試験が書く `apps/ai-types` から読みます。
 - 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities

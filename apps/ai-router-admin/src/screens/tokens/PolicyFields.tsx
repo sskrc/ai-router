@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import RowField from '@rag-web/components/Config/AiBackends/RowField'
+import RowField from '../../components/RowField'
 import SelectMenu from '@rag-system/ui-kit/components/SelectMenu'
 import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu'
 import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from '../../api/types'
