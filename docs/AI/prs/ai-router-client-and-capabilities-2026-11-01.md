@@ -54,6 +54,25 @@ AI-Router の API の型つきのクライアント。`rag-core` だけに頼り
 - 画面: `tsc -p tsconfig.app.json`・`eslint` (`AiBackends/`) が通る。`vitest` の `src/__tests__/style`・`src/components/Config`・`src/locales` は、前からの `styleConventions` の `PersonDetailView` 以外が通る (新規: `AiRouterPart` の 3 件)
 - `bash -n` (`async-setup.sh`・`setup/*/*.sh`)・`scripts/check-settings-registry.sh`・`scripts/check-doc-links.py` (この段の分は 0 件)
 
+## dev での確かめ
+
+`git archive HEAD` (`8be8ef84`) を dev の `clean-src` でビルドし (`fs`・`rag_index_worker`・`ai_router`・`ai_router_image`、release、`--locked`)、`./async-setup.sh apply-config --dev` で当てた。変わったのは `backend.env` の `AI_ROUTER_TOKEN` だけで (R7 が置いた `rag-system` のトークンの中身が入った)、`rag-backend` が起きた。そのあと `rag-index-worker`・`rag-ai-router` を入れ直した。`GET /api/fs/system/version` は `8be8ef84`・`dirty: false`。
+
+本物の `rag-ai-router` (同じ機械、127.0.0.1:8700) と RAG-System をつないで、次を確かめた (`/system/services`・`/config/ai-backends`・`/ai/status`・`/metadata/1/children` を読む):
+
+| 状態 | AI-Router の行 | 使える系統 | チャットのモデル | ツール | 声の入力・読み上げ | ファイル・Qdrant・Collabora |
+| --- | --- | --- | --- | --- | --- | --- |
+| 最初 | up | 9 (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale。image-gen・music は行なし) | 3 | 28 | できる | 全部通る |
+| `rag-system` のトークンの方針を `services: ["ocr"]` に狭める (管理 API の `PUT /admin/tokens/{id}/policy`) | up | ocr だけ | 0 | 26 | できない | 全部通る |
+| 方針を戻す | up | 9 | 3 | 28 | できる | 全部通る |
+| `rag-ai-router` を止める | down (`AI-Router did not answer: … Connection refused`、アドレスは文に入らない) | 前の答えのまま | 0 | 26 | できない | 全部通る |
+| 起こし直す | up | 9 | 3 | 28 | できる | 全部通る |
+
+- 方針の変更は 15 秒の巡回で RAG-System に届き (AI-Router の URL・トークンは変えていない)、AI の機能だけが出し入れされる。止めている間も、ファイルの一覧・Qdrant・Collabora は答える
+- 最初に確かめたとき (`f535ef0b`)、チャットのモデルが 3 から 1 に減った。AI-Router の表に無い外部 API (Anthropic) の 2 行が一覧から消えていた。LLM の行を系統だけで見る形に直し (`8be8ef84`)、3 に戻った
+- 管理トークン (`c1-admin`) は確かめのために作り、使い終わって取り消した。`rag-system` の方針は元に戻した
+- 画面 (Vite) は、`AiRouterPart.tsx` とその CSS が dev の Vite から 200 で出ることだけを見た。**設定の画面を実際のブラウザで開いての確かめは未**
+
 ## 決めたこと・判断
 
 - **AI-Router を設定しなければ、AI の機能は出ない** (後方互換なし)。AI サービスを呼ぶ所が C2〜C4 まで表の行を直に呼ぶ間も、出す・出さないは AI-Router の答えで決まる。そのため、AI-Router の表と RAG-System の表が違うと「出ているのに呼べない」ことがありえる (セットアップは同じ既定の表を両方に入れる)。C5 で表を消すと解ける
@@ -66,4 +85,10 @@ AI-Router の API の型つきのクライアント。`rag-core` だけに頼り
 - 呼ぶ所の載せ替えは C2 (インデックス・埋め込み・検索の問い合わせ)・C3 (チャット)・C4 (ファイルのジョブ)
 - **F6h との重なり**: F6h が `router/src/files.rs` (`FileObject`)・`session_tokens.rs` (`Request`・`Response`・`Narrowing`) に、同じ JSON の型を ts-rs 付きで書いている。クライアントの `StoredFile`・`SessionToken`・`SessionTokenRequest` と形が同じで、片方に寄せられる (F6h が済んだあとに、クライアントの型をルーターの型の再エクスポートにするか、逆にするか)。この段では触っていない
 - ターンの出来事・本文の型 (`TurnEvent.data`・`start_turn` の本文) は `Value`/`Serialize` のまま。C3 が `ai-harness` の型 (F6h の `wire`) に読む
-- **未**: dev での確かめ (次のコミットの追記)。`RAG_NODE_ROLE=ai` の実インストール (R7 のまま)。最初の入れ方でのトークンの書き込み (`make_first_ai_router_tokens` の `--phase config`) は、新しいコンテナでは流していない
+- **未**: 設定の画面を実際のブラウザで開いての確かめ。`RAG_NODE_ROLE=ai` の実インストール (R7 のまま)。最初の入れ方でのトークンの書き込み (`make_first_ai_router_tokens` の `--phase config`) は、新しいコンテナでは流していない (dev では `apply-config` で当て、トークンが `backend.env` に入ることを確かめた)
+
+## コミット
+
+- `f535ef0b` 本体 (クライアント・設定・使える機能・画面・文書・セットアップ)
+- `8be8ef84` LLM の行を系統だけで見る (dev での確かめで見つけた)
+- この文書と進捗表の ✅ のコミット
