@@ -103,6 +103,11 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 | `ask_user::*` のうち 5 件 (`a_small_models_shapes_are_taken_and_other_is_dropped`・`answers_keep_only_what_was_offered`・`a_message_sent_past_the_question_skips_it`・`no_policy_answers_and_no_child_asks`・`the_same_question_is_not_asked_again`) | harness の `ask_user::tests` (同じ名前)。場所の引き当ては作り物 (`Err("no storage")`) |
 | `ask_user::a_place_is_looked_up_again_as_the_user`・`a_question_waits_for_the_answer_and_the_answer_reaches_the_model`・`a_question_right_after_a_retryable_failure_is_sent_back_once` | **未** (fs の `place_in_storage` と、fs の試験専用の駆動役 `loop_tests/driver.rs` を通る。駆動役を harness のループの入口に替えるときに振り分ける) |
 
+| `followup::*` 6 件 | harness の `followup::tests` (同じ名前)。アプリの要求 (`ChatRequest`) の代わりに、必要な 2 つの欄 (`operation_followup`・`model_id`) だけの試験用の `Request`。場所の引き当ては作り物。設定の行は `MemorySettings::edit` |
+| `prompt::*` のうち 7 件 (`a_row_that_confirms_reads_is_not_shown_the_files_lines`・`a_miss_of_the_file_reaches_the_model_as_one_sentence_in_every_place`・`tool_result_message_carries_each_chunk_body_once`・`no_internal_id_reaches_the_model`・`the_users_instructions_sit_below_the_rules`・`the_instructions_cannot_end_their_block`・`non_object_sources_are_passed_through`) | harness の `prompt::tests` (同じ名前)。fs の `EditError`・`set_pending_diff`・`build_file_source` は、試験の中の同じ形の作り物 (編集の失敗は `err_with_file_free`、カードの差分は手で `preview` に入れる) に |
+| `prompt::the_admin_switch_takes_them_out` | fs の `ai_chat::persistence::custom_instructions_tests` (利用者の指示を持つのは fs のストア) |
+| `prompt::the_model_is_told_of_the_files_and_the_record_keeps_the_words` | fs の `ai_chat::attachments::request_message_tests` (要求の本文を作るのは fs) |
+
 harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 
 ## 状態
