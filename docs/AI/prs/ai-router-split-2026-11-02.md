@@ -97,6 +97,13 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 | `tool_set::*` 6 件 (`the_core_is_loaded_and_the_rest_is_named`・`calling_a_deferred_tool_loads_it_and_asks_again`・`loading_appends_without_moving_the_rest`・`a_search_finds_by_name_and_by_words`・`a_call_in_the_request_loads_its_tool`・`a_child_keeps_its_share`) | harness の `tool_set::tests` (同じ名前)。`own_index()` は `ToolIndex::default()` に。道具の定義が `defer` を自分で言う (呼び手の道具は `HostToolSpec::defer` で言う) 形にした |
 | `loop_guard::*` 3 件 (`a_rewritten_body_is_still_the_same_call`・`the_refusal_names_the_error_it_repeats`・`a_failure_stays_open_until_the_same_path_goes_through`) | harness の `loop_guard::tests` (同じ名前)。`own_index()` は、ファイルの道具の行を模した作り物の行 (`files_index()`) に |
 | `simulation::*` 3 件 | harness の `simulation::tests` (同じ名前)。`ServerChat` と SQLite の代わりに `testing::test_chat()` の `MemoryFiles`。「別の利用者は読めない」の確認は会話のストア (fs) の性質なので、この試験からは外した (ストアの試験が持つ) |
+| `agent_step::*` 12 件 (読みの並列・結果の順・止め・MCP の読み・ゲージの推定ほか) | harness の `agent_step::tests` (同じ名前)。ファイルの道具は `testing::FakeFiles` (読みは即答・`/` への書き込みは失敗) と `files_rows()`、設定は `MemorySettings::edit`、モデルは本物の AI の代わりに axum の台本の応答 |
+| `approval::tests::*` 4 件・`read_confirmation_tests::*` 5 件・`stopped_card_tests::*` 1 件・`web_search_card_tests::a_search_after_a_read_waits_for_the_user` | harness の `approval::tests`・`read_confirmation_tests`・`stopped_card_tests`・`web_search_card_tests` (同じ名前)。読んだ後にカードの結果を読む試験は `testing::test_chat_with_files` (`FilesApp`) の道具を使う。Web 検索を持つ機械は `FixedDeployment`+`AllUp` で作る |
+| `approval::web_search_card_tests::a_conversation_that_read_is_remembered_by_its_flag` | fs の `ai_chat::persistence::read_flag_tests` (会話のストアに「読んだ」の旗を持つのは fs の性質) |
+| `ask_user::*` のうち 5 件 (`a_small_models_shapes_are_taken_and_other_is_dropped`・`answers_keep_only_what_was_offered`・`a_message_sent_past_the_question_skips_it`・`no_policy_answers_and_no_child_asks`・`the_same_question_is_not_asked_again`) | harness の `ask_user::tests` (同じ名前)。場所の引き当ては作り物 (`Err("no storage")`) |
+| `ask_user::a_place_is_looked_up_again_as_the_user`・`a_question_waits_for_the_answer_and_the_answer_reaches_the_model`・`a_question_right_after_a_retryable_failure_is_sent_back_once` | **未** (fs の `place_in_storage` と、fs の試験専用の駆動役 `loop_tests/driver.rs` を通る。駆動役を harness のループの入口に替えるときに振り分ける) |
+
+harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 
 ## 状態
 

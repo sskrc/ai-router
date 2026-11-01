@@ -459,3 +459,114 @@ pub fn question_followup(
         records,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::test_chat;
+
+    #[test]
+    fn a_small_models_shapes_are_taken_and_other_is_dropped() {
+        let questions = parse_questions(&json!({
+            "question": " どの形式にしますか？ ",
+            "options": ["mp4", {"label": "webm", "description": "小さい"}, "mp4", "その他", ""],
+            "multiSelect": true,
+        }))
+        .unwrap();
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].question, "どの形式にしますか？");
+        assert_eq!(questions[0].options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>(), ["mp4", "webm"]);
+        assert_eq!(questions[0].options[1].description, "小さい");
+        assert!(questions[0].multi_select);
+
+        let one = parse_questions(&json!({"questions": [{"question": "保存先は？", "options": ["/a"], "multi_select": true}]})).unwrap();
+        assert!(!one[0].multi_select, "one option is not a choice of several");
+        let others = parse_questions(&json!({"question": "形式は？", "options": ["MP4", "その他（指定してください）", "Other (please specify)", "その他の形式"]})).unwrap();
+        assert_eq!(others[0].options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>(), ["MP4", "その他の形式"]);
+        assert!(parse_questions(&json!({})).is_err());
+        assert!(parse_questions(&json!({"questions": []})).is_err());
+        assert!(parse_questions(&json!({"questions": [{"question": ""}]})).is_err());
+        let four = json!({"questions": [{"question": "a"}, {"question": "b"}, {"question": "c"}, {"question": "d"}]});
+        assert!(parse_questions(&four).is_err());
+        let seven = json!({"questions": [{"question": "a", "options": ["1", "2", "3", "4", "5", "6", "7"]}]});
+        assert!(parse_questions(&seven).is_err());
+    }
+    #[test]
+    fn answers_keep_only_what_was_offered() {
+        let questions = parse_questions(&json!({"questions": [
+            {"question": "形式は？", "header": "形式", "options": ["mp4", "webm"]},
+            {"question": "どれを含めますか？", "options": ["音声", "字幕", "章"], "multi_select": true},
+            {"question": "ファイル名は？"},
+        ]}))
+        .unwrap();
+        let nowhere = |_: &str, _: Option<Pick>| -> Result<String, String> { Err("no storage".into()) };
+        let answers = checked_answers(
+            &questions,
+            &[
+                QuestionAnswer { selected: vec!["webm".into(), "mp4".into(), "avi".into()], ..Default::default() },
+                QuestionAnswer { selected: vec!["字幕".into(), "章".into(), "字幕".into()], text: " 英語も ".into(), ..Default::default() },
+            ],
+            &nowhere,
+        );
+        assert_eq!(answers[0], json!({"question": "形式は？", "selected": ["webm"]}), "a single choice keeps one");
+        assert_eq!(answers[1], json!({"question": "どれを含めますか？", "selected": ["字幕", "章"], "text": "英語も"}));
+        assert_eq!(answers[2], json!({"question": "ファイル名は？", "answered": false}));
+        let note = answer_note(&questions, &answers, language::Language::Ja);
+        assert_eq!(note, "[直前の質問への回答]\n1. 形式: webm\n2. 字幕 / 章 / 英語も\n3. (回答なし)");
+
+        let long = "x".repeat(ANSWER_TEXT_CHARS + 50);
+        let unknown = checked_answers(&[], &[QuestionAnswer { selected: vec!["  何でも ".into()], text: long, ..Default::default() }], &nowhere);
+        assert_eq!(unknown[0]["selected"], json!(["何でも"]));
+        assert_eq!(unknown[0]["text"].as_str().unwrap().chars().count(), ANSWER_TEXT_CHARS);
+    }
+    /// A message sent past an open question settles it as skipped and tells
+    /// the model so; the follow-up of a card of another kind under the
+    /// question's outcome puts the card back.
+    #[test]
+    fn a_message_sent_past_the_question_skips_it() {
+        let state = test_chat().context;
+        let call = ToolCall { id: "c".into(), name: ASK_USER_TOOL.into(), arguments: json!({"question": "保存先は？"}) };
+        let card = ask_user_impl(&call, 1, &ChatSessionState::default()).unwrap().pending_operation.unwrap();
+        register_pending_operation(&state, &card, 1000, None);
+        let skipped = OperationFollowUpRequest { operation_id: field_str(&card, "operation_id").unwrap().into(), outcome: "skipped".into(), answers: vec![] };
+        let followup = question_followup(&state, 1000, &skipped, language::Language::Ja, &|_, _| Err("no storage".to_string())).expect("a follow-up");
+        assert!(followup.answer_note.is_none() && !followup.reads);
+        assert!(followup.text.contains("\"answered\":false"), "{}", followup.text);
+        assert!(followup.system.contains("メッセージ"), "{}", followup.system);
+        assert!(question_followup(&state, 1000, &skipped, language::Language::Ja, &|_, _| Err("no storage".to_string())).is_none(), "taken once; nothing more to say");
+
+        let edit = pending_operation("delete_file", json!({}), "/a.txt".into(), "a.txt".into(), "削除".into(), "");
+        register_pending_operation(&state, &edit, 1000, None);
+        let wrong = OperationFollowUpRequest { operation_id: field_str(&edit, "operation_id").unwrap().into(), outcome: "answered".into(), answers: vec![] };
+        assert!(question_followup(&state, 1000, &wrong, language::Language::Ja, &|_, _| Err("no storage".to_string())).is_none());
+        assert!(take_pending_operation(&state, &wrong.operation_id, 1000).is_ok(), "the card was put back");
+    }
+    /// No policy answers a question, and a task's child is not given one.
+    #[tokio::test]
+    async fn no_policy_answers_and_no_child_asks() {
+        let state = test_chat().context;
+        let call = ToolCall { id: "c".into(), name: ASK_USER_TOOL.into(), arguments: json!({"question": "保存先は？"}) };
+        let result = ask_user_impl(&call, 1, &ChatSessionState::default()).unwrap();
+        let everything = ApprovalPolicy { full_access: true, auto_kinds: [ASK_USER_TOOL.to_string()].into_iter().collect() };
+        let (_, pending) = settle_pending_result(&state, 1000, &everything, None, result).await;
+        assert!(pending.is_some_and(|pending| is_question(&pending)));
+        for agent in ["explore", "general"] {
+            assert!(!subagent_tools(&state, agent, &HostToolSet::default()).await.names().contains(&ASK_USER_TOOL.to_string()), "{agent}");
+        }
+    }
+    #[test]
+    fn the_same_question_is_not_asked_again() {
+        let asked = parse_questions(&json!({"question": "形式は？", "options": ["mp4", "webm"]})).unwrap();
+        let ctx = ChatSessionState { answered_questions: AnsweredQuestions::new(&asked, true), ..Default::default() };
+        let call = ToolCall { id: "c".into(), name: ASK_USER_TOOL.into(), arguments: json!({"questions": [{"question": " 形式は？ "}]}) };
+        let error = ask_user_impl(&call, 1, &ctx).unwrap_err();
+        assert_eq!(error.kind, Failure::Repeated);
+        assert!(error.contains("答えています"), "{error}");
+
+        let other = ToolCall { arguments: json!({"questions": [{"question": "保存先は？"}]}), ..call };
+        let card = ask_user_impl(&other, 1, &ctx).unwrap().pending_operation.expect("a card");
+        assert!(is_question(&card));
+        assert_eq!(card["arguments"]["questions"][0]["question"], "保存先は？");
+        assert_eq!(card["preview"]["summary"], "保存先は？");
+    }
+}

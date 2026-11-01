@@ -241,3 +241,105 @@ pub fn test_chat() -> TestChat {
     };
     TestChat { context, settings, pending, files }
 }
+
+/// The files' tools of an app of the process, made up for the loop's tests: the
+/// reads answer at once, a write of `/` fails as writing a folder does, and
+/// the app keeps nothing. What the loop knows of such an app is its rows
+/// (`files_rows`: the class of each tool, what a call changes), as it knows
+/// the rows of the router's own tools.
+pub struct FakeFiles;
+
+const FILE_READS: [&str; 5] = ["list_files", "search_files", "read_file", "grep_files", "search_rag"];
+
+/// The rows of `FakeFiles`' tools, reads first.
+pub fn files_rows() -> Vec<ToolSpec> {
+    use rag_core::tool_policy::ToolProvider as P;
+    fn target_of(args: &Value) -> Option<String> {
+        ["target", "path"].iter().find_map(|key| args.get(key).and_then(Value::as_str)).map(str::to_string)
+    }
+    let read = |name: &'static str, definition: fn(&Offer) -> ToolDef| row(name, P::Files, ToolClass::Read, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped);
+    let mut rows = vec![
+        read("list_files", |_| tool_def("list_files", "d", json!({"type": "object", "properties": {}}))),
+        read("search_files", |_| tool_def("search_files", "d", json!({"type": "object", "properties": {}}))),
+        read("read_file", |_| tool_def("read_file", "d", json!({"type": "object", "properties": {}}))),
+        read("grep_files", |_| tool_def("grep_files", "d", json!({"type": "object", "properties": {}}))),
+        read("search_rag", |_| tool_def("search_rag", "d", json!({"type": "object", "properties": {}}))),
+    ];
+    for name in ["write_file", "edit_file_replace", "edit_file_lines"] {
+        let definition: fn(&Offer) -> ToolDef = match name {
+            "write_file" => |_| tool_def("write_file", "d", json!({"type": "object", "properties": {}})),
+            "edit_file_replace" => |_| tool_def("edit_file_replace", "d", json!({"type": "object", "properties": {}})),
+            _ => |_| tool_def("edit_file_lines", "d", json!({"type": "object", "properties": {}})),
+        };
+        rows.push(ToolSpec { target: Some(target_of), body: &["content", "replace"], ..row(name, P::Files, ToolClass::EditText, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped) });
+    }
+    rows.push(ToolSpec { target: Some(target_of), ..row("delete_file", P::Files, ToolClass::ChangeFiles, Switch::ALWAYS, |_| tool_def("delete_file", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped) });
+    rows
+}
+
+#[async_trait::async_trait]
+impl HostTools for FakeFiles {
+    fn id(&self) -> &str {
+        "fs"
+    }
+
+    fn in_process(&self) -> bool {
+        true
+    }
+
+    fn tools(&self) -> Vec<HostToolSpec> {
+        files_rows()
+            .iter()
+            .map(|spec| {
+                let changes = spec.class.asks_first();
+                HostToolSpec { reads: !changes, approval: if changes { HostApproval::Always } else { HostApproval::None }, preview: changes, ..HostToolSpec::new(spec.name, "d", json!({"type": "object", "properties": {}})) }
+            })
+            .collect()
+    }
+
+    async fn call(&self, call: HostToolCall) -> HostToolOutcome {
+        if FILE_READS.contains(&call.name.as_str()) {
+            return HostToolOutcome::done(format!("{} の結果", call.name));
+        }
+        let target = call.arguments.get("target").and_then(Value::as_str).unwrap_or("");
+        if target.trim_matches('/').is_empty() {
+            return HostToolOutcome::failed(format!("{target} はフォルダです。"), true);
+        }
+        HostToolOutcome::done("ok")
+    }
+}
+
+/// A set of tools with `FakeFiles` as the app of the process.
+pub fn files_hosts() -> HostToolSet {
+    HostToolSet::default().with_own(Arc::new(FakeFiles), files_rows()).expect("the files' tools have names of their own")
+}
+
+/// An app of the process whose tools are `FakeFiles`': the one that runs the
+/// cards of its tools after their click.
+pub struct FilesApp;
+
+#[async_trait::async_trait]
+impl OwnHosts for FilesApp {
+    fn set_for(&self, _: &ChatContext, _: &HostTurn<'_>, callers: &HostToolSet) -> HostToolSet {
+        callers.with_own(Arc::new(FakeFiles), files_rows()).unwrap_or_else(|_| callers.clone())
+    }
+
+    fn for_card(&self, _: &ChatContext, _: u32, id: &str) -> Option<Arc<dyn HostTools>> {
+        (id == "fs").then(|| Arc::new(FakeFiles) as Arc<dyn HostTools>)
+    }
+
+    fn index(&self) -> ToolIndex {
+        ToolIndex::new(files_rows())
+    }
+
+    async fn run_named(&self, _: &ChatContext, _: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
+        FILE_READS.contains(&call.name.as_str()).then(|| Ok(ToolResult::ok(&call.name, &call.id, step, format!("{} の結果", call.name))))
+    }
+}
+
+/// `test_chat` with the app of `FakeFiles` as the app that runs the loop.
+pub fn test_chat_with_files() -> TestChat {
+    let mut chat = test_chat();
+    chat.context.own = Arc::new(FilesApp);
+    chat
+}

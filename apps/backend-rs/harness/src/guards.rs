@@ -172,7 +172,9 @@ fn the_harness_says_nothing_of_the_app() {
     .unwrap();
     let mut found = Vec::new();
     for (path, text) in sources() {
-        if path.ends_with("guards.rs") {
+        // `testing.rs` is the tests' stand-in for an app (its tools are made up,
+        // and named as an app of the files would): it is compiled only for tests.
+        if path.ends_with("guards.rs") || path.ends_with("testing.rs") {
             continue;
         }
         let file = path.file_name().unwrap().to_string_lossy().to_string();
