@@ -1,6 +1,6 @@
 # AI-Router のセキュリティの見直しの直し (2026-11-01)
 
-方針: [ai-router-security-fixes-2026-11-01.md](../plan/open/ai-router-security-fixes-2026-11-01.md)。調査: [ai-router-security-review-2026-11-01.md](../research/open/ai-router-security-review-2026-11-01.md)。
+方針: [ai-router-security-fixes-2026-11-01.md](../plan/done/ai-router-security-fixes-2026-11-01.md)。調査: [ai-router-security-review-2026-11-01.md](../research/done/ai-router-security-review-2026-11-01.md)。
 
 この文書は、直した順に積む。各項目に、欠陥・直した場所・確かめ方を書く。
 
@@ -138,3 +138,8 @@
 ## RS-11 Ollama の口の持ち主の表
 
 - `owner-ollama.nft` を足し、Ollama の drop-in が起動ごとに読む。ユニットが止まっている間、別の uid が 11434 を待ち受けられない。runner のポートは、起動ごとに変わるので、この表の外 (接続できる uid の制限 `ollama.nft` は、これまでどおり)。
+
+## dev での確かめ (2回目) と文書の分け
+
+- dev (`rag-system-dev`) に、HEAD から `fs`・`rag_index_worker`・`rag_parse`・`ai_router`・`ai_router_image` を作り直して当てた (`apply-config --dev`)。`rag-index` のトークンが作られ (`llm,embedding,whisper,ocr,faces,clip` だけ)、`owner-ollama.nft` が入って Ollama が起動し、チャットの 1 往復 (`full`・`always_allow` つき) が通り、index worker は起動の直後は「埋め込みが答えない」と言ったあと、約 40 秒で「埋め込みと Qdrant が答えます」に戻った (自分のトークンでの capabilities)。apply-config と再起動のあいだの数秒、古いルーターが新しい方針の欄を読めずに出したエラーは、再起動で消えた。
+- 方針と調査は、済んだ分を元の名前のまま `done/` に移し、残り (実機の関門・MCP の uid・`read_header`・RAG-System 本体の許可ホストの検査) を `-remaining-2026-11-02` として `open/` に分けた。
