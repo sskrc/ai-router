@@ -89,4 +89,5 @@ B5 で `mcp.rs`・`simulation.rs` が `harness/` に移り、`cardPreview`・`si
 
 ## コミットと dev
 
-(コミット後に書く)
+- コミット: `8bb17dff` `feat(ai-types): ターンの出来事と呼び手の本文の型を TS に生成し、チャットの手書きの読みを型のとおりに替えた (段 F6h)` (本文書・進捗表と同じコミット)。なお、`docs/ai-router.md` と `docs/AI_Chat.md` の この段の追記 (型の置き場・画面の出来事との違い) は、並行していた C1 のコミット `f535ef0b` に、作業ツリーのまま入っていた (文書だけ。コードより先に履歴に出る)。
+- dev への反映: 済み。HEAD (`8bb17dff`) を `git archive` して dev の `clean-src` で `fs`・`rag_index_worker` の release を作り (2 分 37 秒)、`rag-backend`・`rag-index-worker` を入れ直した。`/api/fs/system/version` は `8bb17dff…`・`dirty: false`。スキーマ・設定は変えていない。実機でチャットを動かす確かめ (モデルに聞く・カード・つなぎ直し) は**未**。
