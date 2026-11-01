@@ -84,15 +84,15 @@ mod tests {
     fn a_row_is_the_tables_or_an_apps_and_otherwise_none() {
         let bare = ToolIndex::default();
         assert_eq!(bare.class("run_code"), Some(ToolClass::Code));
-        assert!(bare.spec("read_file").is_none() && !bare.is_builtin_name("read_file"));
-        let app = ToolIndex::new(vec![row("read_file", ToolClass::Read), row("edit_file", ToolClass::EditText)]);
-        assert_eq!(app.class("read_file"), Some(ToolClass::Read));
-        assert!(app.is_builtin_name("edit_file") && !app.is_builtin_name("nothing"));
+        assert!(bare.spec("look_up").is_none() && !bare.is_builtin_name("look_up"));
+        let app = ToolIndex::new(vec![row("look_up", ToolClass::Read), row("change_it", ToolClass::EditText)]);
+        assert_eq!(app.class("look_up"), Some(ToolClass::Read));
+        assert!(app.is_builtin_name("change_it") && !app.is_builtin_name("nothing"));
         // The apps' rows come first, then the table's.
         let names = app.specs().into_iter().map(|spec| spec.name).collect::<Vec<_>>();
-        assert_eq!(&names[..2], ["read_file", "edit_file"]);
+        assert_eq!(&names[..2], ["look_up", "change_it"]);
         assert!(names.contains(&"run_code"));
         // What asks first is read off the classes.
-        assert!(app.asking_first().contains(&"edit_file") && !app.asking_first().contains(&"read_file"));
+        assert!(app.asking_first().contains(&"change_it") && !app.asking_first().contains(&"look_up"));
     }
 }

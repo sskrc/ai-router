@@ -182,15 +182,15 @@ impl OwnHosts for NoApp {
 #[async_trait::async_trait]
 impl CodeFiles for NoApp {
     async fn open_input(&self, _: &ChatContext, _: u32, target: &str) -> Result<CodeInput, String> {
-        Err(format!("{target} は読めません (この呼び手にはストレージがありません)"))
+        Err(format!("{target} は読めません (この呼び手には保存先がありません)"))
     }
 
     async fn check_save(&self, _: &ChatContext, _: u32, _: &str, _: &[String]) -> Result<(), String> {
-        Err("この呼び手にはストレージがありません".to_string())
+        Err("この呼び手には保存先がありません".to_string())
     }
 
     async fn save(&self, _: &ChatContext, _: u32, _: &str, _: &[Value]) -> Result<Vec<Value>, String> {
-        Err("この呼び手にはストレージがありません".to_string())
+        Err("この呼び手には保存先がありません".to_string())
     }
 }
 

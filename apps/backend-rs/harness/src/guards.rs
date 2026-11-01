@@ -155,3 +155,32 @@ fn the_harness_logs_through_tracing_and_does_not_print() {
         }
     }
 }
+
+/// The harness says nothing of the app that runs it: not the names of its tools
+/// (the files', the media's), not where it keeps what the user has, not its own
+/// name. What the model is told of them is the app's (`AppPrompt`, the tools'
+/// own definitions and guide lines, `HostToolSpec::description`).
+#[test]
+fn the_harness_says_nothing_of_the_app() {
+    let words = regex::Regex::new(
+        r"read_file|search_rag|search_files|write_file|edit_file|open_original_file|list_files|list_chat_files|inspect_file|grep_files|move_file|delete_file|create_directory|photo_search|save_chat_files|present_files|media_transcript|video_frames|yt_dlp|yt-dlp|ffmpeg|image_upscale|generate_image|generate_music|cover_music|separate_audio|RAG-System|RAG/|ストレージ",
+    )
+    .unwrap();
+    let mut found = Vec::new();
+    for (path, text) in sources() {
+        if path.ends_with("guards.rs") {
+            continue;
+        }
+        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        let production = text.split("#[cfg(test)]").next().unwrap_or(&text);
+        for (n, line) in production.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if let Some(hit) = words.find(line) {
+                found.push(format!("{file}:{}: `{}`", n + 1, hit.as_str()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "the harness names the app (say it through AppPrompt or the tool's own words):\n{}", found.join("\n"));
+}

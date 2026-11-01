@@ -225,6 +225,11 @@ pub struct ToolSpec {
     /// ledger of work left undone (`FileOperationLedger`): `Some(None)` when
     /// the arguments name none. `None` for a tool that changes no place.
     pub target: Option<fn(&Value) -> Option<String>>,
+    /// A call's content is what the panel shows, and is not folded into a
+    /// short summary: the stdout and the traceback of `run_code`, the files
+    /// shown, what a download made. A summary would leave the user with
+    /// "completed" and nothing to read.
+    pub shown_whole: bool,
 }
 
 impl ToolSpec {
@@ -272,7 +277,8 @@ impl Tool {
         match self {
             Tool::RunCode => ToolSpec {
                 defer: true,
-                guide: &["run_code は、桁数の多い計算・集計・統計・日付の計算や、数値を図にして見せたいときに使ってください。暗算で数字を出さずコードで確かめる方が確実です。図はファイル名だけで保存すると (plt.savefig(\"chart.png\")) 会話に表示されます。入力も同じディレクトリに置かれるのでファイル名だけで開けます。ネットワークは使えず、ストレージのファイルは input_files で渡したものだけが読めます。"],
+                shown_whole: true,
+                guide: &["run_code は、桁数の多い計算・集計・統計・日付の計算や、数値を図にして見せたいときに使ってください。暗算で数字を出さずコードで確かめる方が確実です。図はファイル名だけで保存すると (plt.savefig(\"chart.png\")) 会話に表示されます。入力も同じディレクトリに置かれるのでファイル名だけで開けます。ネットワークは使えず、利用者のファイルは input_files で渡したものだけが読めます。"],
                 ..row("run_code", P::Code, Code, Switch::CODE_SANDBOX, defs::run_code, Detail::Own(run_code_call_detail), Dropped)
             },
             Tool::WebSearch => ToolSpec {
@@ -317,7 +323,7 @@ pub fn row(
     detail: Detail,
     sources: Sources,
 ) -> ToolSpec {
-    ToolSpec { name, provider, class, switch: switch.into(), definition, detail, sources, body: &[], guide: &[], job: None, defer: false, heavy: false, target: None }
+    ToolSpec { name, provider, class, switch: switch.into(), definition, detail, sources, body: &[], guide: &[], job: None, defer: false, heavy: false, target: None, shown_whole: false }
 }
 
 /// The built-in tools `offer` offers, in table order.

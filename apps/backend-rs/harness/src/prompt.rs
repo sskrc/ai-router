@@ -229,15 +229,17 @@ pub fn tool_result_message(result: &ToolResult, ctx: &ChatSessionState) -> Value
     message
 }
 
-/// A tool's lines for the model (`ToolSpec::guide`), with the list of
-/// upscaling models put in.
-pub fn tool_guide_lines(spec: &ToolSpec) -> Vec<String> {
+/// A tool's lines for the model (`ToolSpec::guide`), with the app's own words
+/// put in (`AppPrompt::substitutions`).
+pub fn tool_guide_lines(spec: &ToolSpec, app: &AppPrompt) -> Vec<String> {
     let guide = spec.guide;
     if guide.is_empty() {
         return Vec::new();
     }
-    let image_upscale_models = rag_core::image_upscale::image_upscale_model_catalog();
-    guide.iter().map(|line| line.replace("{image_upscale_models}", &image_upscale_models)).collect()
+    guide
+        .iter()
+        .map(|line| app.substitutions.iter().fold(line.to_string(), |line, (word, text)| line.replace(word.as_str(), text)))
+        .collect()
 }
 
 pub fn system_prompt(
@@ -248,7 +250,7 @@ pub fn system_prompt(
 ) -> String {
     let tool_names = tools.names().join(", ");
     let reply_instruction = language.reply_instruction();
-    let approval_instruction = approval_instruction(&tools.index, approval);
+    let approval_instruction = approval_instruction(&tools.index, &tools.app, approval);
     let user_section = custom.map(user_instructions_section).unwrap_or_default();
     // The lines about each tool loaded, in the table's order (`ToolSpec::guide`);
     // a deferred tool's come with its definition (`ToolSet::search`), and the
@@ -259,7 +261,7 @@ pub fn system_prompt(
         .specs()
         .into_iter()
         .filter(|spec| offered.contains(spec.name))
-        .flat_map(|spec| tool_guide_lines(&spec))
+        .flat_map(|spec| tool_guide_lines(&spec, &tools.app))
         .map(|line| format!("- {line}\n"))
         .collect::<String>()
         + &tools.index_lines();
@@ -289,14 +291,15 @@ pub fn system_prompt(
 }
 
 /// How the destructive tools behave this turn (chat-agent-upgrade-2026-09-20.md).
-pub fn approval_instruction(index: &ToolIndex, approval: &ApprovalPolicy) -> String {
+pub fn approval_instruction(index: &ToolIndex, app: &AppPrompt, approval: &ApprovalPolicy) -> String {
     // The tools whose calls are cards (`ToolClass::asks_first`): the
     // yt-dlp lookups too, which send a request out like a download does
     // (security-review-2026-10-06.md SR-4).
     let destructive = index.asking_first().join(", ");
+    let check = &app.check_before_change;
     if approval.full_access {
         return format!(
-            "現在は【フルアクセス】モードです。{destructive} は確認なしにその場で実行され、結果が tool 結果の operation_result (auto_approved=full_access) として返ります。ユーザーは途中で止められないので、削除・上書き・移動の前に read_file / inspect_file / list_files で対象を確かめ、依頼された範囲だけを変更してください。実行後は待たずに次の作業へ進み、最後に何を変えたかをまとめてください。"
+            "現在は【フルアクセス】モードです。{destructive} は確認なしにその場で実行され、結果が tool 結果の operation_result (auto_approved=full_access) として返ります。ユーザーは途中で止められないので、{check}依頼された範囲だけを変更してください。実行後は待たずに次の作業へ進み、最後に何を変えたかをまとめてください。"
         );
     }
     let mut text = format!(

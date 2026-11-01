@@ -2228,8 +2228,9 @@ pub async fn file_media(sink: Option<&McpSink<'_>>, media: Vec<McpMedia>) -> Fil
             match keep(sink, "document", &name, mime, &bytes).await {
                 Some(file) => {
                     let reference = super::ports::reference(file["id"].as_str().unwrap_or(""));
+                    let hint = sink.state.own.prompt().filed_sound_hint.replace("{reference}", &reference);
                     filed.notes.push(format!(
-                        "音声 {name} ({mime}、{} bytes) をチャット欄に出しました ({reference})。音声の中身はモデルには渡していません。文字にするなら media_transcript に {reference} を渡します。",
+                        "音声 {name} ({mime}、{} bytes) をチャット欄に出しました ({reference})。音声の中身はモデルには渡していません。{hint}",
                         bytes.len(),
                     ));
                     filed.generated.push(file);
@@ -2274,7 +2275,7 @@ pub async fn file_media(sink: Option<&McpSink<'_>>, media: Vec<McpMedia>) -> Fil
             filed.llm_images.len()
         ));
     } else if filed.generated.iter().any(|file| file["kind"] == "image") {
-        filed.notes.push("画像の中身を見るには、上の chat:<id> を open_original_file に渡します。".to_string());
+        filed.notes.push(sink.state.own.prompt().filed_image_hint);
     }
     filed
 }

@@ -71,7 +71,7 @@ pub fn resolve(state: &ChatContext, uid: u32, session: Option<&str>, id: &str) -
         });
     };
     if session != Some(owner_session.as_str()) {
-        return Err(ToolError::final_error(format!("chat:{id} はこの会話のファイルではありません。list_chat_files で、この会話のファイルを確かめてください")));
+        return Err(ToolError::final_error(format!("chat:{id} はこの会話のファイルではありません。この会話のファイルを確かめてください")));
     }
     if !is_file(&row) {
         return Err(ToolError::final_error(format!("chat:{id} は会話のファイルではありません")));

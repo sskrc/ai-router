@@ -35,9 +35,9 @@ pub mod defs {
     /// makes the first attempt work.
     pub fn run_code(_: &Offer) -> ToolDef {
         let save_note = if crate::code_sandbox::save_to_storage_enabled() {
-            "成果物をユーザーのストレージに保存したいときだけ save_outputs=true と output_parent_path を指定してください (保存は確認待ちになります)。"
+            "成果物を利用者のファイルとして保存したいときだけ save_outputs=true と output_parent_path を指定してください (保存は確認待ちになります)。"
         } else {
-            "このインスタンスでは成果物をストレージに保存できません。結果は会話の中にだけ残ります。"
+            "このインスタンスでは成果物をファイルとして保存できません。結果は会話の中にだけ残ります。"
         };
         tool_def(
             "run_code",
@@ -46,7 +46,7 @@ pub mod defs {
     計算・集計・統計・日付の処理・グラフの作図など、確実な答えが要るものは推測せずこれを使ってください。\
     利用できるのは numpy / pandas / matplotlib / pillow と標準ライブラリだけです。\
     ネットワークは使えません (pip install も URL の取得も失敗します)。\
-    ストレージのファイルは直接開けません。読みたいファイルは input_files に / から始まる path (この会話のファイルは chat:<id>) で渡すと作業ディレクトリに置かれ、ファイル名だけで開けます (例: pd.read_csv('売上.csv'))。\
+    利用者のファイルは直接開けません。読みたいファイルは input_files に / から始まる path (この会話のファイルは chat:<id>) で渡すと作業ディレクトリに置かれ、ファイル名だけで開けます (例: pd.read_csv('売上.csv'))。\
     グラフや表を見せたいときは作業ディレクトリにファイル名だけで保存してください (例: plt.savefig('chart.png'))。保存した画像はそのまま会話に表示されます。\
     入力も出力も同じディレクトリなので、絶対パスを書く必要はありません。\
     コンテナは毎回作り直されるので、前回の変数もファイルも残りません。必要な処理は 1 回のコードにまとめてください。{save_note}"

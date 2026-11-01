@@ -91,14 +91,7 @@ pub fn event_result_for_user(index: &ToolIndex, tool_name: &str, mut result: Too
             result.operation_result = None;
         }
         result.raw = None;
-    } else if tool_name != "present_files"
-        // run_code's content is what the panel shows -- the stdout and the
-        // traceback. Folding it into a 900-character summary would leave the
-        // user with "正常終了" and nothing to read.
-        && tool_name != "run_code"
-        && !tool_name.starts_with("ffmpeg_")
-        && !tool_name.starts_with("yt_dlp_download")
-    {
+    } else if !index.spec(tool_name).is_some_and(|spec| spec.shown_whole) {
         let summary = trim_text(&result.content, 900);
         if result.summary.is_none() && !summary.is_empty() {
             result.summary = Some(summary);

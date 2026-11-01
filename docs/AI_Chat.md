@@ -19,7 +19,8 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
   - `prompt.rs` / `tool_set.rs` / `tool_spec.rs` / `schema.rs` / `dispatch.rs`: プロンプト、ツールの定義の組み立てと `tool_search`、ハーネスの表の 8 個 (`run_code`・`web_search`・`todo_write`・`ask_user`・`task`・`tool_search`・`http_request`・`create_simulation`) の行と定義、道具の振り分けとカードの実行
   - `mcp.rs` / `searxng.rs` / `http_request.rs` / `run_code.rs` / `code_sandbox.rs` / `subagent.rs` / `todo_tool.rs` / `ask_user.rs` / `simulation.rs`: 外部 MCP、`web_search`、`http_request`、Python のサンドボックス、サブエージェント、作業リスト、質問、シミュレーション
   - `trace.rs` / `events.rs` / `result.rs` / `loop_support.rs` / `args.rs` / `pending.rs` / `testing.rs`: トレース、出来事、ツール結果の型、ステップの周りの手、引数とカードの作り方、確認待ちの登録、試験用の文脈 (feature `test-support`)
-  - `guards.rs`: `fs` の型の名前・環境変数の直読み・変わる static・外のプログラムの起動・返事の直読み・印字を、ソースから締め出す番人
+  - `AppPrompt` (`loop_context.rs`): アプリが言うことば (誰か・規則・警告・子の規則・案内の語の差し替え・`User-Agent`)。ハーネスの文はアプリの名前・ツールの名前を持たない
+  - `guards.rs`: `fs` の型の名前・環境変数の直読み・変わる static・外のプログラムの起動・返事の直読み・印字・アプリの言葉 (ツール名・「ストレージ」・RAG-System) を、ソースから締め出す番人
 - `apps/backend-rs/src/ai_chat/` (サーバーの側): `context.rs` (`ServerChat` は `ChatContext` に `Deref`、`ServerState` は `ChatState` に `Deref`)・`server_ports.rs` / `code_files.rs` (ループの口のサーバーの実装: SQLite とプール・呼び手・ストレージ・画像の変換)・`fs_host.rs` / `media_host.rs` (サーバー自身の呼び手: ファイルのツール 17 個 `FsHost` と、メディアと生成のツール 13 個 `MediaHost`)・`host_schema.rs` (その定義)・`turn_driver.rs` / `persistence.rs` (ターンの前に読み、後に書く側 `TurnDriver`)・`runtime.rs` (ターンの始まり、確認待ちのカードの実行 `run_operation`)・`operations.rs` / `tools.rs` (カードの実行と写真系のツールの実行)・`provider.rs` (モデルの選択肢の一覧)・`media.rs` / `uploads.rs` / `voice.rs` ほか。ループのファイルにあった、サーバーが要る試験は `loop_tests/`
 - `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs` / `grep_tool.rs`: 編集の一致回復と差分プレビュー、本文検索
 

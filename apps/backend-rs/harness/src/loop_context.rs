@@ -56,11 +56,36 @@ pub struct AppPrompt {
     pub rules: Vec<String>,
     /// Lines (without their dash) put with the warnings about untrusted data.
     pub cautions: Vec<String>,
+    /// Lines (without their dash) put in the prompt of a task's child.
+    pub child_rules: Vec<String>,
+    /// Words that stand for the app's own in a tool's guide lines (`{name}` is
+    /// replaced by the text), as the list of models of a conversion.
+    pub substitutions: Vec<(String, String)>,
+    /// What a model is told of the app's own check before a change under full
+    /// access: how it finds out what it is about to change (ends with `、`).
+    pub check_before_change: String,
+    /// What a model is told of a sound an MCP server's result filed in the
+    /// conversation, to say what can be done with it (`{reference}` is its name).
+    pub filed_sound_hint: String,
+    /// The same, for a picture.
+    pub filed_image_hint: String,
+    /// The `User-Agent` of the model's own HTTP requests.
+    pub user_agent: String,
 }
 
 impl Default for AppPrompt {
     fn default() -> Self {
-        Self { identity: "あなたはツールを使えるアシスタントです。".to_string(), rules: Vec::new(), cautions: Vec::new() }
+        Self {
+            identity: "あなたはツールを使えるアシスタントです。".to_string(),
+            rules: Vec::new(),
+            cautions: Vec::new(),
+            child_rules: Vec::new(),
+            substitutions: Vec::new(),
+            check_before_change: "削除・上書き・移動の前に、読むツールで対象を確かめ、".to_string(),
+            filed_sound_hint: String::new(),
+            filed_image_hint: String::new(),
+            user_agent: "ai-chat/1".to_string(),
+        }
     }
 }
 

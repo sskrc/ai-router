@@ -165,7 +165,7 @@ impl ToolSet {
             let Some(def) = self.load(&name) else { continue };
             lines.push(format!("- {}: {}", def.name, def.description));
             if let Some(spec) = index.spec(&def.name) {
-                lines.extend(tool_guide_lines(&spec).into_iter().map(|line| format!("  - {line}")));
+                lines.extend(tool_guide_lines(&spec, &self.app).into_iter().map(|line| format!("  - {line}")));
             }
             names.push(name);
         }

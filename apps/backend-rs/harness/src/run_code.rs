@@ -280,7 +280,7 @@ pub async fn build_save_operation(
         parent_path.clone(),
         names,
         summary,
-        "コード実行の成果物をストレージへ書き込みます。",
+        "コード実行の成果物をファイルとして書き込みます。",
     );
     set_pending_expected_absent(&mut pending, true);
     Ok(pending)
@@ -297,7 +297,7 @@ pub async fn execute_code_sandbox_save(
     operation: &Value,
 ) -> Result<Value, String> {
     if !save_to_storage_enabled() {
-        return Err("成果物のストレージ保存は無効です".to_string());
+        return Err("成果物のファイル保存は無効です".to_string());
     }
     let args = operation
         .get("arguments")
@@ -375,7 +375,7 @@ pub async fn run_code_impl(
     // Run it, then say why the file did not land.
     let save_requested = as_bool(call.arguments.get("save_outputs")).unwrap_or(false);
     let save_blocked = (save_requested && !save_to_storage_enabled()).then_some(
-        "このインスタンスでは成果物をストレージに保存できません (管理者設定)。結果は会話の中にだけ残ります",
+        "このインスタンスでは成果物をファイルとして保存できません (管理者設定)。結果は会話の中にだけ残ります",
     );
 
     let run = run_python(&code, &inputs, &limits, slot).await?;
@@ -471,7 +471,7 @@ pub async fn run_code_impl(
             }
             Err(error) => {
                 result.content =
-                    format!("{}\nストレージへの保存はできませんでした: {error}", result.content);
+                    format!("{}\nファイルへの保存はできませんでした: {error}", result.content);
                 ran.save_to_storage = Some(false);
             }
         }
