@@ -54,6 +54,9 @@ pub enum Invalid {
     /// A bundle's member that is not an LLM row of the endpoint table with
     /// a model.
     NotAnLlmRow,
+    /// An `http://` address of another machine, which the token and the users' data
+    /// would cross in the clear, without `ai_router_allow_plaintext`.
+    PlaintextOffMachine,
 }
 
 /// One value that is wrong: the setting, and inside it the place of the
@@ -387,6 +390,22 @@ fn http_url_or_empty(value: &str) -> Result<(), Invalid> {
     }
 }
 
+/// Whether `value` is an `http://` address whose host is not this machine (the loopback or
+/// `localhost`): what the token and the users' data would cross in the clear.
+fn router_url_is_plaintext_off_machine(value: &str) -> bool {
+    let value = value.trim();
+    let Ok(url) = url::Url::parse(value) else { return false };
+    if url.scheme() != "http" {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+        Some(url::Host::Domain(name)) => !name.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
+}
+
 fn absolute(value: &str) -> Result<(), Invalid> {
     required(value)?;
     if value.starts_with('/') {
@@ -707,6 +726,11 @@ settings! {
     /// The token the app asks AI-Router with (`air_...`). What the token may
     /// use is the router's to say, and to change.
     ai_router_token: String = String::new(), env("AI_ROUTER_TOKEN"), [Secret];
+    /// Whether `ai_router_url` may be an `http://` address of another machine. Not by
+    /// default: the token (`air_...`) and what the users send the AI would cross the
+    /// network unencrypted. For a closed network the operator trusts; a loopback
+    /// address needs no such word (ai-router-security-review-2026-11-01.md RS-10).
+    ai_router_allow_plaintext: bool = false, env("AI_ROUTER_ALLOW_PLAINTEXT"), [];
     /// Which LLM rows of `ai_endpoints` each use may run on, by row id: the
     /// chat's default, the captions, the subtitles' translation. Unset uses
     /// take their default row (`ai_backends::AiAssignments`).
@@ -758,6 +782,9 @@ impl Settings {
         crate::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
         crate::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
         self.external_services.check("external_services", &mut errors);
+        if router_url_is_plaintext_off_machine(&self.ai_router_url) && !self.ai_router_allow_plaintext {
+            errors.push(SettingError::new("ai_router_url", Invalid::PlaintextOffMachine));
+        }
         if self.auth_enabled {
             for (key, value) in [
                 ("oidc_issuer_url", &self.oidc_issuer_url),
@@ -1244,6 +1271,17 @@ mod tests {
         for wrong in ["127.0.0.1:8700", "ftp://x", "http://", "ai"] {
             assert_eq!(with(wrong).iter().map(|error| error.field.as_str()).collect::<Vec<_>>(), ["ai_router_url"], "{wrong}");
         }
+        // An `http://` address of another machine sends the token in the clear: refused unless the operator says so (RS-10).
+        for plain in ["http://192.168.5.4:8700", "http://ai.example.com", "HTTP://10.0.0.1/", "http://[fd00::1]:8700"] {
+            let errors = with(plain);
+            assert_eq!(errors.iter().map(|error| (error.field.as_str(), &error.invalid)).collect::<Vec<_>>(), [("ai_router_url", &Invalid::PlaintextOffMachine)], "{plain}");
+            let allowed = Settings { ai_router_url: plain.to_string(), ai_router_allow_plaintext: true, ..Settings::default() };
+            assert_eq!(allowed.validate(), [], "{plain} with the word");
+        }
+        for fine in ["http://127.0.0.1:8700", "http://localhost:8700", "http://[::1]:8700", "https://ai.example.com", "https://192.168.5.4:8700"] {
+            assert_eq!(with(fine), [], "{fine}");
+        }
+        assert!(!Settings::default().ai_router_allow_plaintext, "refused unless said");
         let configured = Settings { ai_router_token: "air_secret".to_string(), ..Settings::default() };
         assert_eq!(configured.redacted().ai_router_token, "");
         assert!(configured.configured_secrets().contains(&"ai_router_token"));

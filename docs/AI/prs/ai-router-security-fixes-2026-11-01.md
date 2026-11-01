@@ -101,3 +101,7 @@
 
 - 署名の鍵に世代を持たせた (`secrets` の `session_key_generation`)。短いトークンの主張に世代 `g` が入り、今の世代と違えば断る。`ai_router token rotate-session-key` と `POST /admin/session-key/rotate` が鍵を新しくして世代を進める (前の短いトークンは全部、次の要求から断られる)。1 つだけ止めるのは元のトークンの取り消し。
 - 方針の `session_tokens_per_user` (既定 32) で、同じ利用者が持てる期限前の短いトークンの数を縛る。数えるのは `Limits` のメモリで、スキーマは変えていない (dev の `router.db` が形違いで止まらない)。
+
+## RS-10 平文の別の機械の AI-Router
+
+- `Settings::validate()` が、`ai_router_url` が別の機械の平文の `http://` のとき断る (`PlaintextOffMachine`)。許す設定は `ai_router_allow_plaintext` (既定 false。環境変数 `AI_ROUTER_ALLOW_PLAINTEXT`、セットアップの表に行)。設定の画面にチェック欄と、誤りの言葉を足した。ループバックと `localhost` は、何も書かなくてよい。
