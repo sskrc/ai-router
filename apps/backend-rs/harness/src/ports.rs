@@ -68,6 +68,18 @@ pub trait PendingStore: Send + Sync {
 // The files of a conversation
 // ---------------------------------------------------------------------------
 
+/// The head of the name a tool is given in place of a path.
+pub const PREFIX: &str = "chat:";
+
+/// The name the pictures of a web search's results are filed under; they are
+/// the search's own thumbnails, not files of the conversation.
+pub const SEARCH_THUMBNAIL_PREFIX: &str = "search-thumbnail-";
+
+/// How a tool names the file `id` of a conversation, as the model is told.
+pub fn reference(id: &str) -> String {
+    format!("{PREFIX}{id}")
+}
+
 /// Whose a file of the conversation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Maker {
