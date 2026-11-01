@@ -19,7 +19,7 @@
 // (apps/frontend-web/e2e/lib.mjs). Only the processes it started are stopped. Exit 1 on a failure. Output goes to
 // check/out/<label>/ (git ignored).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -126,7 +126,8 @@ const appPort = await freePort();
 const dataDir = join(OUT, 'app-data');
 const app = background('example', process.execPath, ['--no-warnings', join(EXAMPLE, 'src', 'server.ts')], {
   cwd: EXAMPLE,
-  env: { ...process.env, AI_ROUTER_URL: ROUTER, AI_ROUTER_TOKEN: ROUTER_TOKEN, AI_ROUTER_MODEL: 'fake', PORT: String(appPort), HOST: '127.0.0.1', EXAMPLE_DATA_DIR: dataDir },
+  // Saving a note takes a moment, so that the page can be seen waiting for it.
+  env: { ...process.env, EXAMPLE_SAVE_DELAY_MS: '1500', AI_ROUTER_URL: ROUTER, AI_ROUTER_TOKEN: ROUTER_TOKEN, AI_ROUTER_MODEL: 'fake', PORT: String(appPort), HOST: '127.0.0.1', EXAMPLE_DATA_DIR: dataDir },
 });
 const ORIGIN = `http://127.0.0.1:${appPort}`;
 await until('the example server', async () => (await fetch(`${ORIGIN}/`)).ok);
@@ -215,8 +216,14 @@ await check('a tool that changes things stops at a card, and does nothing until 
   await shot(cdp, 'card');
 });
 
-await check('the click saves it once, and the turn goes on from where it stopped', async () => {
+await check('the click saves it once, the card says it is running until the tool is done, and the turn goes on from where it stopped', async () => {
   await clickButton('Execute');
+  // Not "done" before it is: the tool is still at work (it takes a moment), the card says so, and nothing is saved yet.
+  await must('the card to say it is running', `document.querySelector('ai-chat')?.innerText.includes('Executing...')`, 3000);
+  assert(!(await buttons()).includes('Execute'), 'the card still offers the click while it runs');
+  assert(notesOnDisk().length === 0, 'the note was saved before the tool was done');
+  await shot(cdp, 'executing');
+  await must('the card to be settled once the tool is done', `!document.querySelector('ai-chat')?.innerText.includes('Executing...')`, 10000);
   await must('the turn to go on after the click', `document.querySelector('ai-chat')?.innerText.includes('Done: Saved the note "Shopping"')`);
   await idle();
   const notes = notesOnDisk();
@@ -240,6 +247,26 @@ await check('a refusal saves nothing, and the model is told', async () => {
   await shot(cdp, 'rejected');
 });
 
+await check('a tool that fails is said as a failure, not as done', async () => {
+  // The notes cannot be written: where they go is a file.
+  const notes = join(dataDir, 'notes');
+  renameSync(notes, `${notes}.off`);
+  writeFileSync(notes, 'in the way');
+  try {
+    await send('please save a third note');
+    await must('the third card', `document.querySelector('ai-chat')?.innerText.includes('Save the note "Third" with 1 line')`);
+    await clickButton('Execute');
+    await must('the failure to be said', `document.querySelector('ai-chat')?.innerText.includes('The note could not be saved.')`, 20000);
+    await idle();
+    assert(!(await text()).includes('Executing...'), 'the card is still running');
+    await shot(cdp, 'failed');
+  } finally {
+    rmSync(notes, { force: true });
+    renameSync(`${notes}.off`, notes);
+  }
+  assert(notesOnDisk().length === 1 && notesOnDisk()[0].title === 'Shopping', `a note was saved that should not be: ${JSON.stringify(notesOnDisk())}`);
+});
+
 await check('what the model was shown of the app\'s tools is what the app defined, and the router\'s own tools were not offered', async () => {
   const offered = llm.requests[0].tools?.map((tool) => tool.function.name).sort();
   assert(JSON.stringify(offered) === JSON.stringify(['list_notes', 'save_note']), `the model was offered ${JSON.stringify(offered)}`);
@@ -256,8 +283,20 @@ await check('a reload draws the conversation back, and the answered cards are an
   }
   const shown = await text();
   assert(shown.includes('Saved the note') || shown.includes('Shopping'), `the saved note's card is gone: ${shown}`);
-  assert(!(await buttons()).includes('Execute'), 'a card that was answered is waiting again');
+  // The two cards that were answered are not waiting. The one whose tool failed is: the router puts a card that did not run back, to be answered again.
+  const waiting = (await buttons()).filter((name) => name === 'Execute');
+  assert(waiting.length === 1, `${waiting.length} cards wait (one, the one that failed, should)`);
+  assert((await text()).includes('Save the note "Third"'), 'the waiting card is not the one that failed');
   await shot(cdp, 'reloaded');
+});
+
+await check('the card that failed can be answered again, and runs this time', async () => {
+  await clickButton('Execute');
+  await must('the card to say it is running', `document.querySelector('ai-chat')?.innerText.includes('Executing...')`, 5000);
+  await must('the card to be settled', `!document.querySelector('ai-chat')?.innerText.includes('Executing...') && !document.querySelector('ai-chat')?.innerText.includes('Confirmation required')`, 15000);
+  await idle();
+  const notes = notesOnDisk();
+  assert(notes.length === 2 && notes[1].title === 'Third', `the notes on disk: ${JSON.stringify(notes)}`);
 });
 
 await check('nothing the browser is given holds the app\'s token, and a short token is not the app\'s', async () => {
@@ -297,7 +336,8 @@ await check('one user\'s conversations are not another\'s', async () => {
 });
 
 await check('the browser saw no error, made no request off the page, and its policy is in force', async () => {
-  const errors = cdp.errors();
+  // (The failed click is a 409 of the app's own, which the browser logs as a failed load: it is what that check made happen.)
+  const errors = cdp.errors().filter((error) => !/409 \(Conflict\).*\/api\/operations\/[^/]+\/execute/.test(error));
   assert(errors.length === 0, `errors in the console: ${errors.join(' / ')}`);
   const off = cdp.requests.map((request) => request.url).filter((url) => !url.startsWith(ORIGIN) && !url.startsWith('data:') && !url.startsWith('blob:'));
   assert(off.length === 0, `requests off the page: ${off.join(', ')}`);

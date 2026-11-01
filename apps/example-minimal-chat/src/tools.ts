@@ -19,7 +19,7 @@ const readNote = (input: unknown): { title: string; body: string } => {
  * `execute` runs only after the click, and only for what the card showed (`operationRef`).
  * `list_notes` only reads, so it runs at once.
  */
-export const createTools = (notes: Notes) => [
+export const createTools = (notes: Notes, options: { delayMs?: number } = {}) => [
   defineHostTool<{ title: string; body: string }>({
     name: 'save_note',
     description: 'Save a note for the user. Use it when the user asks to keep, remember or write down something. The user confirms before it is saved.',
@@ -49,8 +49,15 @@ export const createTools = (notes: Notes) => [
     },
     execute: async (note, context) => {
       if (context.operationRef !== pinned(note)) throw new HostToolFailure('The note is not the one on the card. Ask again.');
-      const saved = await notes.save(context.owner, note);
-      return { content: `Saved the note "${saved.title}".`, summary: saved.title };
+      if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+      try {
+        const saved = await notes.save(context.owner, note);
+        return { content: `Saved the note "${saved.title}".`, summary: saved.title };
+      } catch (error) {
+        // What the model and the user are told is not the server's paths: the cause is in this server's log.
+        console.error('save_note:', error);
+        throw new HostToolFailure('The note could not be saved.', { retryable: true });
+      }
     },
   }),
   defineHostTool<Record<string, never>>({

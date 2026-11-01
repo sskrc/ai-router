@@ -186,18 +186,21 @@ export class Conversations {
    */
   static settleCard(conversation: StoredConversation, operationId: string, outcome: CardOutcome, answers?: unknown): void {
     conversation.cards = conversation.cards.filter((card) => card.operation_id !== operationId);
-    for (const message of conversation.messages) {
-      for (const item of message.tool_trace) {
-        if (pendingId(item) !== operationId) continue;
-        delete item.pending_operation;
-        delete item.operation_error;
-        if (outcome === 'approved') {
-          item.operation_result = {};
-          item.operation_status = 'executed';
-        } else {
-          item.operation_status = outcome;
-          if (outcome === 'answered') item.question_answers = answers;
-        }
+    for (const message of conversation.messages) Conversations.settleTrace(message.tool_trace, operationId, outcome, answers);
+  }
+
+  /** The same for a trace that is not (yet) in a conversation: the turn that is going on from the card holds a copy of its row's trace. */
+  static settleTrace(trace: Array<Record<string, unknown>>, operationId: string, outcome: CardOutcome, answers?: unknown): void {
+    for (const item of trace) {
+      if (pendingId(item) !== operationId) continue;
+      delete item.pending_operation;
+      delete item.operation_error;
+      if (outcome === 'approved') {
+        item.operation_result = {};
+        item.operation_status = 'executed';
+      } else {
+        item.operation_status = outcome;
+        if (outcome === 'answered') item.question_answers = answers;
       }
     }
   }

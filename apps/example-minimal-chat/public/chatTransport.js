@@ -28,6 +28,9 @@ const call = async (path, { method = 'GET', body, signal } = {}) => {
 
 const json = async (path, options) => (await call(path, options)).json();
 
+/** What the user chose (model, language, "always allow") in the last request: the click on a card has none of its own. */
+let lastChoices = {};
+
 export const httpTransport = () =>
   unsupportedTransport({
     listSessions: (limit) => json(`/api/sessions${limit ? `?limit=${limit}` : ''}`),
@@ -40,16 +43,20 @@ export const httpTransport = () =>
     truncateSession: async (id, fromSeq) => void (await call(`/api/sessions/${id}/truncate`, { method: 'POST', body: { from_seq: fromSeq } })),
 
     // A turn: the answer is the stream of events the chat draws, ended by `done`.
-    startTurn: async (request, signal) => (await call('/api/chat', { method: 'POST', body: request, signal })).body,
+    startTurn: async (request, signal) => {
+      lastChoices = { model_id: request.model_id, language: request.language, auto_approve_kinds: request.auto_approve_kinds };
+      return (await call('/api/chat', { method: 'POST', body: request, signal })).body;
+    },
     // A turn the conversation is already running (a page that was reloaded meanwhile): none is a 204.
     followTurn: async (sessionId, signal) => {
       const response = await call(`/api/sessions/${sessionId}/stream`, { signal });
       return response.status === 204 ? 'idle' : response.body;
     },
     stopTurn: async (sessionId) => void (await call(`/api/sessions/${sessionId}/stop`, { method: 'POST', body: {} })),
-    // The click on a card needs nothing of its own here: the answer to the card (`approved`) goes with the next
-    // request, and the server runs the tool then, for the card it kept.
-    executeOperation: async () => ({}),
+    // The click on a card: the server approves it, the router asks the server to run the tool, and the answer is what
+    // the tool did (or why it failed), so the card says "Executing..." until it is known. The chat's next request, for
+    // the same card, is the turn that goes on from there. It is sent with what the chat last sent of the user's choices.
+    executeOperation: async (operation) => json(`/api/operations/${encodeURIComponent(operation.operation_id)}/execute`, { method: 'POST', body: lastChoices }),
 
     getPreferences: () => json('/api/preferences'),
     setCustomInstructions: (text) => json('/api/preferences', { method: 'PUT', body: { custom_instructions: text } }),

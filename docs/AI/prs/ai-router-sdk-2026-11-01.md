@@ -45,7 +45,7 @@
   - **この選びは `mcp.ts` の 1 ファイルに閉じている。** 公式の SDK に替えるなら、`McpStdioClient` の 3 つの関数 (`connect`・`tools`・`callTool`) を替えるだけで、`mcpHostTools` と試験は変わらない。
   - 公式の MCP サーバーとの相互運用は**確かめていない** (下の「残したこと」)。
   - 新しい外の依存は 1 つも足していない。lockfile に足したのは、2 つの新しいパッケージの importer の行だけ (既存の版を指す: `eslint`・`vitest`・`typescript` ほかは chat-ui と同じ解決)。
-- **確認のカードの流れ: クリックでは何も実行せず、決定 (`decisions`) で実行する。** RAG-System はファイルのカードをクリックで backend が実行し (結果をすぐ見せるため)、その結果を覚えて `decisions` の `execute` に返す。SDK は R6 の設計どおり、AI-Router が頼む `phase: execute` で 1 回だけ実行する。画面の `executeOperation` は、例では何もせず `{}` を返す。その代わり、カードは押した直後に「実行済み」と描かれ、ツールの本当の結果は続きのターンの `tool_result` で届く (実行が失敗しても、押した直後の表示は変わらない)。決めてほしいこと 2 を見る。
+- **確認のカードの流れ (2 回目の直しで変えた。下の「カードを押した直後」を見る)。** 1 回目は、クリックでは何も実行せず、決定 (`decisions`) の続きのターンで AI-Router が頼む `execute` で実行していた。そのため、カードは押した直後に「実行済み」と描かれ、ツールの本当の結果 (失敗を含む) は続きのターンまで画面に届かなかった。
 - **アプリのトークンの置き場。** 例は環境変数 `AI_ROUTER_TOKEN` から読み、ブラウザに出す物 (ページの 6 ファイルと API の答え) に無いことを確かめで見る。ブラウザが AI-Router に直接つなぐ形には `SessionTokens.get(利用者)` の短いトークンだけを渡す (例の `GET /api/short-token`)。ターンは、サーバーが利用者の短いトークンで頼む (ファイルとカードが利用者のもの。短いトークンが作れないときだけ、アプリのトークンで `end_user` を名乗る)。
 - **例を `apps/ai-router-sdk-ts/examples/` に入れず、`apps/example-minimal-chat/` にした。** `pnpm-workspace.yaml` が `apps/*` なので、`apps/` 直下の別のパッケージにしないと workspace に入らない。SDK が頼むのは `@rag-system/ai-types` だけで、例が頼む `@rag-system/chat-ui` を SDK に持ち込まない。
 - **例のサーバーは TypeScript のまま Node で動かす (Node 22.18 以上。型を外して実行する)。** 例の中の相対 import は `.ts`、パラメータ・プロパティは使わない (型を外すだけでは書き換えられない)。SDK は Node 18 から動くよう `dist/` (`tsc`) の JS を配り、型は `src/` を指す (`exports` の `types`)。
@@ -55,14 +55,14 @@
 
 ## 確かめたこと
 
-- SDK (`apps/ai-router-sdk-ts`): `tsc` 0 件・ESLint 0 件・`vitest` 62 件 (6 ファイル)・`tsc -p tsconfig.build.json` で `dist/` ができ、`dist/` の JS は型の import を含まない。偽の AI-Router (`testing/fakeRouter.ts`) に対して:
+- SDK (`apps/ai-router-sdk-ts`): `tsc` 0 件・ESLint 0 件・`vitest` 66 件 (6 ファイル。62 件に、カードの `execute` の 4 件を足した)・`tsc -p tsconfig.build.json` で `dist/` ができ、`dist/` の JS は型の import を含まない。偽の AI-Router (`testing/fakeRouter.ts`) に対して:
   - 流れの読み (チャンクの境目・CRLF・多バイト・コメント)・クライアント (bearer・誤りの `code`/`status`/`Retry-After`・届かない・取り消しは `AbortError`・番号つきの出来事と `after` での取り直し・呼び出しの答えと `call_not_waiting`・multipart のアップロード)・短いトークン (使い回す・期限の前に作り直す・同時の要求は 1 つ・失敗は覚えない・短いトークンは作れない)。
   - ターン: 画面の出来事に直して中継・会話に書く・`transcript_append` を次のターンの `messages` に足して送り返す・短いトークンで頼む (アプリのトークンでない)・アプリの指示と利用者の選び (モデル・言語・`full`・`always_allow`・思考・ファイル) が要求に載る・ルーターを呼ぶ前に断れるもの (会話が無い・別の持ち主・走っている・空・カードが無い)・ルーターが断った (`model_not_found`) は答えとして返して行を書かない・ルーターの最初のモデル。
   - アプリのツール: 確認の要らない呼び出しが走って POST で答える・失敗はモデルが読む・**カードで止まり、決定で続き、ツールは 1 回だけ、カードが固定した印 (`operation_ref`) で実行**・拒否は何も実行しない・ルーターが決定を取らなかったカードは残る・質問 (`ask_user`) も同じ道・同じ呼び出しが 2 度届いても 1 回。
   - 切れた・止めた: 止める (ルーターに伝わり、出た分は残って `stopped`)・流れが切れたら最後の番号の次から取り直して出来事が欠けも重なりもしない・取り直せないときは「接続が切れた」と言って行を `error` に・遅れて来た読み手が最初から読める (読み手が離れてもターンは続く)・動かなくなった行を `stopped` にする・会話を保存できなくても落ちずに答えとして返す・止めてもルーターが終わらせないときは見切る。
   - 会話の保存: 一覧・名前・ピン・ページ・検索・編集で切る・削除・持ち主ごと・ターンの書き込みと名前の変更が互いを失わない・メモリ版と JSON のファイル版が同じ試験を通る (再起動をまたぐ・名前を割れる id は見つからず書けない・別の持ち主のファイルは渡さない)。
   - MCP: Python の stdio のサーバー (ログ行を標準出力に混ぜ、サーバーの方から `roots/list` を尋ね、2 ページのツール・失敗・画像・遅い呼び出し) に、握手・全ページの一覧・呼び出し・環境の絞り込み・時間切れ・起動できない・すぐ終わる、アプリのツール名 (`[A-Za-z0-9_-]{1,64}`)・読むだけと宣言したものは確認なし・失敗と画像と `structuredContent`。
-- 例 (`apps/example-minimal-chat`): `tsc` 0 件・ESLint 0 件。**`pnpm check:example` が 11 件通る**。本物の `ai_router` (dev の release のバイナリの写し) を、**使い捨ての `router.db`・別のポートで起こし**、行は台本の OpenAI 互換の偽のモデル 1 つ (`check/fakeLlm.mjs`)、トークンはその DB にだけ CLI (`token create`) で作り、例のサーバーをつなぎ、headless Chrome (F6d の `apps/frontend-web/e2e/lib.mjs`) で動かす。**dev の共有の AI-Router には触っていない**。通すこと:
+- 例 (`apps/example-minimal-chat`): `tsc` 0 件・ESLint 0 件。**`pnpm check:example` が 13 件通る** (最初の 11 件に、カードを押した直後の「実行中」・失敗する保存・押し直しの 2 件を足した。「カードを押した直後」を見る)。本物の `ai_router` (dev の release のバイナリの写し) を、**使い捨ての `router.db`・別のポートで起こし**、行は台本の OpenAI 互換の偽のモデル 1 つ (`check/fakeLlm.mjs`)、トークンはその DB にだけ CLI (`token create`) で作り、例のサーバーをつなぎ、headless Chrome (F6d の `apps/frontend-web/e2e/lib.mjs`) で動かす。**dev の共有の AI-Router には触っていない**。通すこと:
   - ページは 1 本のスクリプトと 1 本のスタイルシートで、インラインのスクリプト・スタイルが無い。
   - 送ると答えが流れて届く (途中の状態が 3 つ以上見える)。
   - アプリのツールのうち読むだけのもの (`list_notes`) は、確認なしで走り、モデルが答えを読む。
@@ -73,7 +73,7 @@
   - ページ・API のどの答えにもアプリのトークンが無い。短いトークンは `airs_` で、アプリのものでなく、ルーターでは利用者の持ち物として使え、別のトークンは作れない (403)。別のオリジンからの変更の要求は断られる (403)。
   - 別の利用者は、会話を一覧にも読みにも (404)・ターンの実行にも使えない。
   - ブラウザのコンソールにエラーが無く、ページの外への要求が無く、ページの方針がインラインのスタイルを実際に断っている。
-  - **確かめが働くことの確認**: 例のツールから `approval`・`preview`・`operationRef` の検査を外す (書き込みが確認なしで走る) と、確かめが 3 件落ちる (カードが出ない・押せない・拒否の場面)。戻して 11 件通る。
+  - **確かめが働くことの確認**: 例のツールから `approval`・`preview`・`operationRef` の検査を外す (書き込みが確認なしで走る) と、確かめが 3 件落ちる (カードが出ない・押せない・拒否の場面)。戻して 11 件通る (11 件だった時に測った)。
 - チャットの束: `pnpm build:bundle` で `dist/ai-chat.bundle.js` (2.59 MB、gzip 651 kB)・`dist/ai-chat.bundle.css` (1.56 MB、gzip 965 kB。数式の字体が `data:` で入っている)。`chat-ui` の `tsc`・ESLint 0 件・`vitest` 301 件が通る。F6d の `pnpm check:example` (素の HTML・8 件) は変わらず通る。
 - 追随: 作業ツリーの全体の `pnpm install --frozen-lockfile` (dev のユニットのやり方・Vite の利用者・コンテナ) が通る (「Lockfile is up to date」)。`pnpm audit --prod --audit-level high` は HEAD の lockfile と作業ツリーで同じ (15 件・6 low / 1 moderate / 6 high (1 ignored) / 2 critical、どれも frontend-web の経路で、前からのもの。増えていない)。`cargo test -p rag-core --lib setup_script` 32 件が通る (`the_tree_is_one_pnpm_workspace_that_the_dev_unit_can_install` が、新しい 2 つのパッケージを importer と `ReadWritePaths=` で見る)。`apps/frontend-web` は変えていない: `tsc` 0 件・`vitest` の全件 (220 ファイル・1,813 件。`chat-ui` の `src/` を歩く番人も含む) が通る。
 
@@ -88,7 +88,6 @@
   - ツールが作ったファイル (`files` の出来事) の取り込み: `onFiles` で受けるだけで、既定は何もしない。画面に出すには、アプリが保存して、行の `presented_files` / `generated` に入れる。
   - 長い会話の `messages` を切る: すべてを送る。AI-Router の上限 (`too_many_messages`) を超える長さの会話は、アプリが `turn` の `messages` の長さで決める。
   - 画面の読み上げ・音声入力・写真・「全部を許可」の確認 (`fullAccessEnabled`)。例の画面は `fullAccessEnabled: false`。
-- 例の画面の「カードの実行」は、押した直後に実行済みと描く (決めたことを見る)。
 - 例の cookie の利用者は、ログインの代わりの目印で、実際のアプリは自分のログインの利用者を渡す。
 - dev の `rag-frontend-dev` のユニットは、新しい 2 つのパッケージの `node_modules` を、次のセットアップ (`apply-config --dev`) で `prepare_dev_frontend` が渡す (`apps/*/package.json` を数える)。この作業では、コンテナで手で `mkdir`・`chown` して入れた。インストーラ全体は流していない。
 
@@ -99,6 +98,17 @@
 
 ## 決めてほしいこと
 
-1. **MCP を自前の客側にした** (上)。公式の SDK に替えるなら、92 パッケージ分の解決を lockfile に足す手 (隔離した写しで解いて、足す分だけ移す) が要る。
-2. **確認のカードを押した直後の表示。** 今は、押した直後に「実行済み」と描かれ、本当の結果は続きのターンで来る。RAG-System のように押した時に実行して結果を見せるには、「決定を待って execute の結果を返す」道を SDK に足す (`executeOperation` が決定のターンの結果を待つ) か、AI-Router に「カードを実行だけする」道を足す必要がある。後者は R6 の設計の変更なので、決めてもらう。
-3. **CI の新しい job (`ai-router-sdk`) は `cargo build -p ai-router` (debug) を含む。** rust-cache を使うが、初回は数分かかる。重ければ、例の確かめだけを夜間にする。
+1. (決めてもらった) **MCP を自前の客側にした** (上)。公式の SDK に替えるなら、92 パッケージ分の解決を lockfile に足す手 (隔離した写しで解いて、足す分だけ移す) が要る。
+2. (決めてもらった) カードを押した直後の表示。直した。下の「カードを押した直後」を見る。
+3. (決めてもらった: そのままでよい) **CI の新しい job (`ai-router-sdk`) は `cargo build -p ai-router` (debug) を含む。** rust-cache を使うが、初回は数分かかる。重ければ、例の確かめだけを夜間にする。
+
+## カードを押した直後 (D1 の続き、2026-11-01)
+
+押した直後に「実行済み」と描いて、ツールの本当の結果が続きのターンまで届かないのは、組み込む側の利用者が最初に見る所で誤解を生むので、SDK の側で直した。R6 の設計 (決定のターンで `execute` が呼び手に来る) と `apps/backend-rs`・`apps/chat-ui` のコードは変えていない。
+
+- **画面の仕組みは元から足りていた。** `useOperationApprovals` は、`transport.executeOperation(operation)` が答えるまでカードを `executing` (「Executing...」) と描き、答えが来たら結果を載せて済みにし、投げたら `error` と描く。1 回目は、例の `executeOperation` が何もせず `{}` をすぐ返していたので、押した直後に済みになっていた。
+- **`ChatBackend.execute(owner, operationId, settings)`**: カードを承認する決定のターンを始め (`run` に `claim`)、AI-Router が「カードが実行された」と言った時 (`operation_done`。言わずに終わったら、ツールの答え) に、ツールの結果 (`Execution`: `executed` と `content`・`summary`・`sources`・`data`、または `failed` と理由) を返す。ターンは続けて答え、会話に書く。実行できたカードは、そのとき保存先の会話と、ターンが書き戻す行の写しの両方で、答え済みにする (後者を忘れると、ターンの終わりの書き込みがカードを待ちに戻す)。実行できなかったカードは残し、もう一度答えられる (AI-Router も戻す)。
+- **画面の次の要求 (同じカードの `decision`) は、その続きのターンになる**: `run` が、`execute` が始めたターンを見つけて返す。出来事は最初から読める。1 回だけ取れ、ターンが済んでいても 60 秒は取れる。`outcome` が `error` (押したのに失敗した) でも同じターンに付く (モデルは AI-Router から失敗を聞いている)。
+- 続きのターンの `input` は、決定の本文に利用者の言葉が無いと、空のメッセージになった (AI-Router は `input` を利用者の言葉として読む)。決定のターンは「続けてください」(`Please continue.`・`ja` なら `続けてください。`) を送る。画面は元から同じ文を送っていた。
+- 例: `POST /api/operations/{id}/execute` (画面の最後の選択 — モデル・言語・「常に許可」— を載せる)。結果は `200 {operation_result, context}`、失敗は `409 operation_failed` と理由。`save_note` の失敗は、サーバーのパスを出さない文 (「The note could not be saved.」。原因はサーバーのログ) にした。確かめのために、保存を遅らせる設定 (`EXAMPLE_SAVE_DELAY_MS`) を足した。
+- 試験: SDK に 4 件 (`execute` はツールの結果をターンが答える前に返し、画面の要求が同じターンを取り、実行は 1 回・決定は 1 回・「続けてください」を送る / ターンが済んでからの要求も取れる / 失敗は失敗として返りカードが残って再度答えられる / 無いカード・別の利用者・ルーターが断ったものは断る)。`pnpm check:example` は 13 件に: 押した直後のカードが「Executing...」で、ボタンが無く、ディスクに何も無い (保存を 1.5 秒遅らせる)・済んでから「Executing...」が消える・**失敗する保存** (メモの置き場を、ファイルに置き換える) は「The note could not be saved.」と言い、保存されない・再読み込みでその失敗したカードだけが待ちに戻り (AI-Router の設計どおり)、押し直すと今度は保存される。

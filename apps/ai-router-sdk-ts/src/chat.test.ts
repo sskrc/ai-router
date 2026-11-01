@@ -449,3 +449,114 @@ describe('a turn that goes wrong in the app\'s own part', () => {
     expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ status: 'stopped', content: 'partial' });
   });
 });
+
+describe('the click on a card (`execute`)', () => {
+  /** A turn that stops at a card, and a decision that runs it and then keeps the turn open until `release`. */
+  const cardScript = (gate: { release: () => void; waiting: Promise<void> }, count: { runs: number }) => async (t: FakeTurn, { decision }: { decision: boolean }) => {
+    if (!decision) {
+      const preview = await t.call({ call_id: 'c1', name: 'save_note', arguments: { title: 'Shopping', body: 'milk' }, phase: 'preview' });
+      t.emit({ type: 'approval_required', operation_id: 'op-1', kind: 'host_tool', approval_key: 'host:save_note', card: preview.status === 'preview' ? preview.card : {} });
+      t.end({ status: 'waiting_approval', operations: ['op-1'], transcript_append: [{ role: 'user', content: 'save it' }] });
+      return;
+    }
+    count.runs += 1;
+    const outcome = await t.call({ call_id: 'c1', name: 'save_note', arguments: { title: 'Shopping', body: 'milk' }, phase: 'execute', operation_ref: 'pinned:Shopping' });
+    t.emit({ type: 'operation_done', operation_id: 'op-1', status: outcome.status === 'done' ? 'executed' : 'failed', ...(outcome.status === 'failed' ? { error: outcome.message } : {}) });
+    await gate.waiting;
+    t.emit({ type: 'content', content: 'Then I answered.', step: 1 });
+    t.end({ answer: 'Then I answered.', transcript_append: [{ role: 'assistant', content: 'Then I answered.' }] });
+  };
+  const gate = () => {
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { release, waiting };
+  };
+
+  it('says how the tool ran as soon as the router has it, while the turn goes on; the screen\'s own request is that turn', async () => {
+    const { tool, saved } = notesTool();
+    const held = gate();
+    const count = { runs: 0 };
+    const { router, backend, session, turn } = await setup(cardScript(held, count), { tools: [tool] });
+    await turn({ text: 'save it' });
+
+    // The click: the answer is the tool's own, and the turn has not answered yet.
+    const ran = await backend.execute(OWNER, 'op-1', { language: 'en' });
+    expect(ran).toEqual({ status: 'executed', content: 'saved Shopping' });
+    expect(saved).toEqual([{ title: 'Shopping', ref: 'pinned:Shopping' }]);
+    expect(backend.running(OWNER, session.id)).toBeDefined();
+    expect((await backend.conversations.get(OWNER, session.id))?.cards).toEqual([]);
+    const trace = (await backend.conversations.get(OWNER, session.id))?.messages[1]?.tool_trace ?? [];
+    expect(trace.some((item) => item.pending_operation)).toBe(false);
+
+    // The screen's request for the same card takes up that turn: no second decision, no second run.
+    const joined = await backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'approved' } });
+    expect(joined.sessionId).toBe(session.id);
+    held.release();
+    const shown = await events(joined);
+    expect(kinds(shown)).toEqual(['session', 'draft_token', 'metadata', 'done']);
+    expect(count.runs).toBe(1);
+    expect(saved).toHaveLength(1);
+    expect(decisionsOf(router)).toHaveLength(1);
+    // The turn is asked to go on (the router reads `input` as the user's words; none would be an empty message).
+    expect(decisionsOf(router)[0]?.body).toMatchObject({ input: { text: 'Please continue.' } });
+    expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ content: 'Then I answered.', status: 'complete' });
+    // It is taken once.
+    await expect(backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'approved' } })).rejects.toMatchObject({ code: 'card_not_found' });
+  });
+
+  it('is still there for the screen\'s request when the turn is over before it comes', async () => {
+    const { tool } = notesTool();
+    const held = gate();
+    held.release();
+    const { backend, session, turn } = await setup(cardScript(held, { runs: 0 }), { tools: [tool] });
+    await turn({ text: 'save it' });
+    await backend.execute(OWNER, 'op-1');
+    await vi.waitFor(() => expect(backend.running(OWNER, session.id)).toBeUndefined());
+    const shown = await events(await backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'approved' } }));
+    expect(kinds(shown)).toEqual(['session', 'draft_token', 'metadata', 'done']);
+  });
+
+  it('says a failure as a failure, and the card stays to be answered again; the model\'s turn goes on from the router\'s word', async () => {
+    const failing = defineHostTool<{ title: string; body: string }>({
+      name: 'save_note',
+      description: '',
+      inputSchema: {},
+      approval: 'always',
+      preview: (args) => ({ card: { title: 'Save', summary: args.title }, operationRef: 'r' }),
+      execute: () => {
+        throw new HostToolFailure('The note could not be saved.', { retryable: true });
+      },
+    });
+    const held = gate();
+    held.release();
+    const { backend, session, turn } = await setup(cardScript(held, { runs: 0 }), { tools: [failing] });
+    await turn({ text: 'save it' });
+    const ran = await backend.execute(OWNER, 'op-1');
+    expect(ran).toEqual({ status: 'failed', error: 'The note could not be saved.' });
+    // The screen then says the click failed: that is the same turn, not another.
+    const shown = await events(await backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'error' } }));
+    expect(shown.at(-1)).toEqual({ type: 'done' });
+    const stored = await backend.conversations.get(OWNER, session.id);
+    expect(stored?.cards.map((card) => card.operation_id)).toEqual(['op-1']);
+    expect(stored?.messages[1]?.tool_trace.some((item) => (item.pending_operation as { operation_id?: string } | undefined)?.operation_id === 'op-1')).toBe(true);
+    // It can be answered again.
+    expect(await backend.execute(OWNER, 'op-1')).toMatchObject({ status: 'failed' });
+  });
+
+  it('refuses a card that is not the user\'s or is not there, and says it when the router would not take the decision', async () => {
+    const { tool } = notesTool();
+    const held = gate();
+    held.release();
+    const { backend, turn } = await setup(cardScript(held, { runs: 0 }), { tools: [tool] });
+    await turn({ text: 'save it' });
+    await expect(backend.execute(OWNER, 'nope')).rejects.toMatchObject({ code: 'card_not_found', status: 404 });
+    await expect(backend.execute('mallory', 'op-1')).rejects.toMatchObject({ code: 'card_not_found' });
+
+    const router = await new FakeRouter({ tokens: ['air_other'] }).start();
+    open.push(router);
+    const refused = new ChatBackend({ client: new AiRouterClient({ baseUrl: router.url, token: 'air_app' }), store: backend.conversations.store, model: 'row-a', sessionTokens: false, tools: [tool] });
+    expect(await refused.execute(OWNER, 'op-1')).toMatchObject({ status: 'failed', error: expect.stringContaining('AI-Router') });
+  });
+});

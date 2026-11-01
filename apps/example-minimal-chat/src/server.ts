@@ -36,6 +36,8 @@ export interface ExampleConfig {
   port: number;
   /** A row or a bundle of AI-Router's table. Left out: the router's first. */
   model?: string;
+  /** For the check: how long saving a note takes, so that the page can be seen waiting for it. */
+  saveDelayMs?: number;
   /** Mark the cookie `Secure`: set it when the page is served over HTTPS. */
   secureCookie?: boolean;
 }
@@ -137,7 +139,7 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
   const backend = new ChatBackend({
     client: router,
     store: new JsonFileConversationStore(join(config.dataDir, 'conversations')),
-    tools: createTools(notes),
+    tools: createTools(notes, { delayMs: config.saveDelayMs ?? 0 }),
     ...(config.model ? { model: config.model } : {}),
     turn: ({ owner }) => ({
       // This app's say in the turn: who the assistant is, what it may use, what the user asked of it.
@@ -192,6 +194,19 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
       return send(res, 200, { token: made.token, expires_at: made.expires_at });
     }
     if (method === 'GET' && path === '/api/search') return send(res, 200, await conversations.search(owner, url.searchParams.get('q') ?? ''));
+    // The click on a card: approved, and answered with how the tool ran (its result, or why it failed) as soon as it has.
+    // The turn goes on and answers; the page's next request (`/api/chat`, the same card) is that turn.
+    const execute = /^\/api\/operations\/([A-Za-z0-9_-]+)\/execute$/.exec(path);
+    if (method === 'POST' && execute) {
+      const body = await readJson(req);
+      const ran = await backend.execute(owner, execute[1] ?? '', {
+        modelId: text(body.model_id) ?? null,
+        language: body.language === 'ja' ? 'ja' : 'en',
+        alwaysAllow: Array.isArray(body.auto_approve_kinds) ? body.auto_approve_kinds.filter((key): key is string => typeof key === 'string') : [],
+      });
+      if (ran.status === 'failed') throw new HttpError(409, 'operation_failed', ran.error);
+      return send(res, 200, { operation_result: { status: 'executed', content: ran.content, summary: ran.summary }, context: ran.summary ?? ran.content });
+    }
     if (method === 'POST' && path === '/api/chat') {
       const live = await backend.run(owner, screenRequest(await readJson(req)));
       const response = live.response();
@@ -329,6 +344,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     port: Number(env('PORT', '3000')),
     ...(process.env.AI_ROUTER_MODEL ? { model: process.env.AI_ROUTER_MODEL } : {}),
     secureCookie: process.env.SECURE_COOKIE === '1',
+    ...(process.env.EXAMPLE_SAVE_DELAY_MS ? { saveDelayMs: Number(process.env.EXAMPLE_SAVE_DELAY_MS) } : {}),
   });
   console.log(`example-minimal-chat: ${started.url}`);
   const stop = () => void started.close().then(() => process.exit(0));

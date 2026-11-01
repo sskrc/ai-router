@@ -943,8 +943,8 @@ defineHostTool({
 
 1. モデルが呼ぶと、AI-Router が `host_tool_call` (`phase: preview`) を出し、SDK が `preview` を呼んで、カードと `operation_ref` を返します。
 2. カード (`approval_required`) が画面に出て、ターンは `waiting_approval` で終わります。カードは会話の保存先に残ります。
-3. 利用者が押すと、画面は次の要求に `decision` を載せて送ります。SDK がそれを `POST /v1/turns/{id}/decisions` に送ると、AI-Router は `phase: execute` と `operation_ref` で `execute` を頼み、続きのターンが結果を踏まえて答えます。
-4. 拒否なら、何も実行しません。同じ呼び出しが 2 度届いても (流れを取り直したとき) `execute` は 1 回です。
+3. 利用者が押すと、画面は先に `executeOperation` で「実行」を頼みます。SDK の `backend.execute(利用者, operationId)` が `POST /v1/turns/{id}/decisions` を送ると、AI-Router は `phase: execute` と `operation_ref` で `execute` を頼み、続きのターンが始まります。`execute` は、AI-Router が「カードが実行された」と言った時 (`operation_done`)、ツールの結果 (または失敗) をすぐ返します。ターンは続けて答えます。画面のカードは、その結果が届くまで「実行中」と描かれ、届いて初めて済みになります。そのあとの画面の次の要求 (同じカードの `decision`) は、その続きのターンを最初から読みます (新しい決定にはなりません)。
+4. 実行に失敗したら、画面は失敗を言い (`409 operation_failed` と理由)、カードは残って、あとでもう一度答えられます (再読み込みで待ちに戻ります)。拒否なら、何も実行しません (すぐ済みます)。同じ呼び出しが 2 度届いても (流れを取り直したとき) `execute` は 1 回です。
 
 `operationRef` は、利用者が見たものと実行するものを結ぶ印です (ファイルの版の hash など)。`execute` は、いまの状態が印と合わなければ `HostToolFailure` で断ります。印の値が無いときは、欄ごと送りません。
 
@@ -964,7 +964,7 @@ defineHostTool({
 <ai-chat id="chat" locale="ja" theme="dark"></ai-chat>
 ```
 
-チャットは、サーバーとの通信を `ChatTransport` (会話の一覧・ターン・止める・設定ほか) としてアプリから受けます。例の `public/chatTransport.js` は、アプリのサーバーの道に合わせた 1 つで、使わない呼び出し (添付の録音・読み上げ) は `unsupportedTransport` に任せます。カードの「実行」を押しても、例では何も実行せず、次の要求の `decision` で SDK がツールを実行します。
+チャットは、サーバーとの通信を `ChatTransport` (会話の一覧・ターン・止める・設定ほか) としてアプリから受けます。例の `public/chatTransport.js` は、アプリのサーバーの道に合わせた 1 つで、使わない呼び出し (添付の録音・読み上げ) は `unsupportedTransport` に任せます。カードの「実行」(`executeOperation`) は、例では `POST /api/operations/{id}/execute` で、ツールの結果が出るまで答えません。画面はそのあいだ「実行中」と描きます。
 
 - ページの CSP は `script-src 'self'; style-src 'self'; font-src 'self' data:; connect-src 'self'` で足ります (インラインのスクリプト・スタイルは足さない)。例のサーバーがヘッダで送り、確かめが破れていないことを見ています。
 - 数式 (KaTeX) の出力は `style` 属性を使うので、`style-src 'unsafe-inline'` を許さないページでは数式の寸法が崩れます ([chat-ui の README](../apps/chat-ui/README.md))。

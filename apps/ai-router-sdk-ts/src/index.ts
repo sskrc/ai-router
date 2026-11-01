@@ -13,6 +13,7 @@ export type { CardOutcome, ConversationHit } from './conversations.js';
 export { ChatBackend, ChatError, describeRouterError } from './chat.js';
 export type { ChatBackendOptions, ScreenTurnRequest, TurnExtras } from './chat.js';
 export { LiveTurn } from './liveTurn.js';
+export type { Execution } from './liveTurn.js';
 export { chatStatus } from './status.js';
 export { ScreenLedger } from './screen.js';
 export { readSse } from './sse.js';

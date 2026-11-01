@@ -6,7 +6,8 @@ import { AiRouterClient, type TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
 import { AiRouterError, isAiRouterError } from './errors.js';
 import { HostTools, type AnyHostTool } from './hostTools.js';
-import { LiveTurn } from './liveTurn.js';
+import { LiveTurn, type Execution } from './liveTurn.js';
+import type { HostToolOutcome } from '@rag-system/ai-types/hostTools';
 import { pendingOperation, ScreenLedger, type CardSeen } from './screen.js';
 import { SessionTokens, type SessionTokensOptions } from './sessionTokens.js';
 import type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
@@ -148,6 +149,8 @@ export class ChatBackend {
   readonly tools: HostTools;
   readonly sessionTokens: SessionTokens | undefined;
   private readonly live = new Map<string, LiveTurn>();
+  /** Turns started by the click on a card, until the screen's own request for the same card takes them up. */
+  private readonly claimed = new Map<string, LiveTurn>();
 
   constructor(private readonly options: ChatBackendOptions) {
     this.conversations = new Conversations(options.store);
@@ -170,7 +173,15 @@ export class ChatBackend {
    * rest happens in the turn, which tells the screen in its own events (a failure is
    * an answer, as the screen reads it).
    */
-  async run(owner: string, request: ScreenTurnRequest): Promise<LiveTurn> {
+  async run(owner: string, request: ScreenTurnRequest, options: { claim?: boolean } = {}): Promise<LiveTurn> {
+    // The screen asks for the card it already had run (`execute`): it is the turn that is running, or ran, for it.
+    if (request.decision) {
+      const taken = this.claimed.get(this.key(owner, request.decision.operationId));
+      if (taken && taken.sessionId === request.sessionId) {
+        this.claimed.delete(this.key(owner, request.decision.operationId));
+        return taken;
+      }
+    }
     const conversation = await this.conversations.get(owner, request.sessionId);
     if (!conversation) throw new ChatError('session_not_found', 404, 'There is no such conversation.');
     if (this.running(owner, request.sessionId)) throw new ChatError('turn_in_progress', 409, 'The conversation is still answering the last message.');
@@ -186,6 +197,11 @@ export class ChatBackend {
     if (!asked && !text && !(request.files?.length)) throw new ChatError('empty_turn', 400, 'There is nothing to send.');
     const live = new LiveTurn(owner, request.sessionId);
     this.live.set(this.key(owner, request.sessionId), live);
+    const claimKey = options.claim && asked ? this.key(owner, asked.decision.operationId) : undefined;
+    if (claimKey && asked) {
+      live.claimedFor = asked.decision.operationId;
+      this.claimed.set(claimKey, live);
+    }
     void this.drive(live, { ...request, text, modelText }, conversation, asked)
       .catch((error: unknown) => {
         // Nothing a turn does may take the process down: what went wrong is the answer, as for any failure.
@@ -196,9 +212,34 @@ export class ChatBackend {
       .finally(() => {
         this.tools.forget(live.turnId ?? '');
         this.live.delete(this.key(owner, request.sessionId));
+        live.resolveExecution({ status: 'failed', error: 'the turn ended before the card was run' });
         live.end();
+        // The screen's own request for the card follows the click at once; a screen that never sends it does not keep the turn for ever.
+        if (claimKey) {
+          setTimeout(() => {
+            if (this.claimed.get(claimKey) === live) this.claimed.delete(claimKey);
+          }, 60_000).unref();
+        }
       });
     return live;
+  }
+
+  /**
+   * The user clicked "run" on a card: approve it, and say how it ran.
+   *
+   * AI-Router asks the app to run the tool in the turn the decision starts, so that is what this starts; the answer is
+   * the tool's own result (or its failure), known as soon as the router has it, while the turn goes on and answers.
+   * The screen's own request for the same card (its follow-up, `run` with the same `decision`) is that turn: it is
+   * given its events from the start. A card that failed to run stays, and can be answered again.
+   * `settings` are what the screen would have sent with the follow-up (the model, the language, "always allow").
+   */
+  async execute(owner: string, operationId: string, settings: Omit<ScreenTurnRequest, 'sessionId' | 'decision' | 'text' | 'modelText' | 'files'> = {}): Promise<Execution> {
+    for (const conversation of await this.options.store.list(owner)) {
+      if (!Conversations.findCard(conversation, operationId)) continue;
+      const live = await this.run(owner, { ...settings, sessionId: conversation.id, decision: { operationId, outcome: 'approved' } }, { claim: true });
+      return live.execution;
+    }
+    throw new ChatError('card_not_found', 404, 'That card is gone: it was answered, or it ran out of time.');
   }
 
   /** The screen joins the turn the conversation is running: its events from the start. A response, or `undefined` when none is running. */
@@ -260,6 +301,7 @@ export class ChatBackend {
   private async drive(live: LiveTurn, request: ScreenTurnRequest, conversation: StoredConversation, asked: Asked | undefined): Promise<void> {
     const { owner, sessionId } = live;
     const fail = (words: string) => {
+      live.resolveExecution({ status: 'failed', error: words });
       live.push({ type: 'token', content: `(error: ${words})` });
       live.push({ type: 'done' });
     };
@@ -272,6 +314,8 @@ export class ChatBackend {
       if (!model) return fail('there is no model to ask for');
       const extras = (await this.options.turn?.({ owner, request, conversation })) ?? {};
       const files = request.files ?? [];
+      // The turn that goes on from a card is asked to go on: the router reads its input as the user's words, and none is an empty message.
+      const userWords = request.modelText || request.text || (asked ? (request.language === 'ja' ? '続けてください。' : 'Please continue.') : '');
       const body: TurnBody = {
         model,
         messages: Conversations.transcriptOf(conversation),
@@ -282,7 +326,7 @@ export class ChatBackend {
         ...(request.language ? { language: request.language } : {}),
         ...(request.thinking !== undefined ? { thinking: request.thinking } : {}),
         ...(request.thinkingLevel ? { thinking_level: request.thinkingLevel } : {}),
-        ...((request.modelText ?? request.text) || files.length > 0 ? { input: { text: request.modelText ?? request.text ?? '', files } } : {}),
+        ...(userWords || files.length > 0 ? { input: { text: userWords, files } } : {}),
         ...(line.endUser ? { end_user: line.endUser } : {}),
         ...extras,
       };
@@ -297,7 +341,7 @@ export class ChatBackend {
       return fail(isAiRouterError(error) ? (this.options.describeError ?? describeRouterError)(error) : error instanceof Error ? error.message : String(error));
     }
 
-    if (asked) await this.conversations.update(owner, sessionId, (stored) => Conversations.settleCard(stored, asked.decision.operationId, asked.decision.outcome, asked.decision.answers));
+    if (asked && !live.claimedFor) await this.conversations.update(owner, sessionId, (stored) => Conversations.settleCard(stored, asked.decision.operationId, asked.decision.outcome, asked.decision.answers));
 
     const reading = new Reading({ options: this.options, tools: this.tools, conversations: this.conversations }, live, request, asked !== undefined, line.client, abort);
     live.turnId = stream.turnId;
@@ -409,7 +453,8 @@ class Reading {
         this.files.push(...event.files);
         return false;
       case 'operation_done':
-        if (event.status === 'failed') this.kit.options.onError?.(new Error(event.error ?? 'failed'), 'a card the router ran failed');
+        if (this.live.claimedFor === event.operation_id) await this.cardRan(event.status === 'executed', event.error);
+        else if (event.status === 'failed') this.kit.options.onError?.(new Error(event.error ?? 'failed'), 'a card the router ran failed');
         return false;
       case 'error': {
         this.errorText = event.message;
@@ -445,6 +490,8 @@ class Reading {
     const turnId = this.live.turnId ?? '';
     const task = (async () => {
       const outcome = await this.kit.tools.answer(call, { owner: this.live.owner, turnId, signal: this.toolAbort.signal });
+      // What the tool said of the card the user approved (`ChatBackend.execute` gives it back as soon as the router says the card ran).
+      if (call.phase === 'execute') this.executed = outcome;
       try {
         await this.client.answerHostCall(turnId, { call_id: call.call_id, outcome });
       } catch (error) {
@@ -453,6 +500,31 @@ class Reading {
       }
     })().finally(() => this.calls.delete(task));
     this.calls.add(task);
+  }
+
+  private executed: HostToolOutcome | undefined;
+  private cardSettled = false;
+
+  /**
+   * The card the user approved (`ChatBackend.execute`) ran, or did not. A card that ran is answered from now on (the
+   * stored trace, and the copy this turn writes back, say so); one that did not stays to be answered again.
+   */
+  private async cardRan(ran: boolean, error?: string): Promise<void> {
+    const operationId = this.live.claimedFor;
+    if (!operationId || this.cardSettled) return;
+    this.cardSettled = true;
+    const said = this.executed;
+    if (!ran) {
+      this.live.resolveExecution({ status: 'failed', error: error ?? (said?.status === 'failed' ? said.message : 'the card did not run') });
+      return;
+    }
+    Conversations.settleTrace(this.ledger.trace, operationId, 'approved');
+    await this.kit.conversations.update(this.live.owner, this.live.sessionId, (stored) => Conversations.settleCard(stored, operationId, 'approved'));
+    this.live.resolveExecution(
+      said?.status === 'done'
+        ? { status: 'executed', content: said.content, ...(said.summary !== undefined ? { summary: said.summary } : {}), ...(said.sources !== undefined ? { sources: said.sources } : {}), ...(said.data !== undefined ? { data: said.data } : {}) }
+        : { status: 'executed', content: '' },
+    );
   }
 
   /** The turn opens in the conversation: the user's message and the empty answer, written before the first word. */
@@ -502,6 +574,8 @@ class Reading {
     const { owner, sessionId } = this.live;
     const stopped = this.live.stopRequested;
     const end = this.end;
+    // The router did not say the card ran: the tool's own answer, if there was one, does.
+    await this.cardRan(this.executed?.status === 'done');
     if (end?.status !== 'failed' && end) {
       this.live.push({ type: 'metadata', phase: 'final', sources: end.sources, presented_files: end.presented_files, context_usage: end.context_usage });
     } else if (!end && !stopped) {

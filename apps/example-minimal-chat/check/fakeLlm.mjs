@@ -38,13 +38,9 @@ export const reply = (messages) => {
     const result = unwrap(textOf(lastTool.content));
     return closing(result.includes('Result: ') ? result.split('Result: ').pop() : result.split('\n').pop());
   }
-  if (/save (a|another) note/i.test(said)) {
-    const another = /another/i.test(said);
-    return {
-      kind: 'call',
-      name: 'save_note',
-      arguments: JSON.stringify(another ? { title: 'Reminder', body: 'call mom' } : { title: 'Shopping', body: 'milk\neggs\nbread' }),
-    };
+  if (/save (a third|another|a) note/i.test(said)) {
+    const title = /another/i.test(said) ? { title: 'Reminder', body: 'call mom' } : /third/i.test(said) ? { title: 'Third', body: 'one line' } : { title: 'Shopping', body: 'milk\neggs\nbread' };
+    return { kind: 'call', name: 'save_note', arguments: JSON.stringify(title) };
   }
   if (/what notes/i.test(said)) return { kind: 'call', name: 'list_notes', arguments: '{}' };
   return { kind: 'text', text: `You said: ${said.split('\n').at(-1)}. This answer comes a few words at a time.` };

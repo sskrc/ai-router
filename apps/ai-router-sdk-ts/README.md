@@ -72,9 +72,16 @@ chatStatus(await client.capabilities());                          // the models 
 - keeps running when the screen goes away: the events are kept until the turn is over, and a reader that comes late gets
   them from the start (`follow`).
 
-A card that needs a click ends the turn (`waiting_approval`). The screen sends the answer as the next request
-(`decision`): `run` with `{ decision: { operationId, outcome } }` goes on from the card, and the router asks your server
-to `execute` the tool, with the `operationRef` your `preview` returned. Check it in `execute` (see below).
+A card that needs a click ends the turn (`waiting_approval`). The user's answer comes back in two steps:
+
+1. **`backend.execute(user, operationId)`** is the click on "run". It approves the card; AI-Router asks your server to
+   `execute` the tool in the turn that starts, with the `operationRef` your `preview` returned (check it in `execute`, see
+   below). It answers with how the tool ran as soon as the router says the card ran: `{ status: 'executed', content, summary }`
+   or `{ status: 'failed', error }`. The turn goes on and answers meanwhile. A screen that shows "Executing..." until this
+   answers never says "done" before it is. A card that failed stays, and can be answered again.
+2. **`backend.run(user, { sessionId, decision: { operationId, outcome } })`** is the screen's own request for the same
+   card (a refusal, an answer to a question, or, after `execute`, the follow-up the chat sends): for a card `execute`
+   started, it is that turn, with its events from the start; for the others it starts the turn that goes on.
 
 ## The pieces
 
@@ -84,7 +91,7 @@ to `execute` the tool, with the `operationRef` your `preview` returned. Check it
 | `AiRouterError` | The router's `code` (`model_not_found`, `rows_busy`, `files_full`, ...) and `status`; `unreachable` (no answer), `temporary` (worth trying again), `retryAfterSeconds`, `invalidToken`. |
 | `SessionTokens` | A short token for each user, kept while it has time, made again before it ends. **This is what a browser may be given**, never the app's own token. `clientFor(user)` is the router under the user's token. |
 | `defineHostTool`, `HostTools` | Your tools, by name. `preview` makes the card, `execute` does the work, `validate` reads the model's arguments. `HostToolFailure` is a failure the model reads (`retryable`). A call that is delivered twice runs once. |
-| `ChatBackend`, `LiveTurn` | The turn, as above. `LiveTurn.response()` is a `Response` of server-sent events; `read()` is the same as an async iterable. |
+| `ChatBackend`, `LiveTurn` | The turn, as above (`run`, `execute`, `follow`, `stop`, `detail`). `LiveTurn.response()` is a `Response` of server-sent events; `read()` is the same as an async iterable. |
 | `Conversations`, `ConversationStore` | What a chat screen asks of the conversation store (list, a page, rename, pin, edit, search, details of a message). The store is yours: `MemoryConversationStore`, `JsonFileConversationStore` (one JSON file for each conversation, renamed into place), or your database. Every change goes through one lock for the conversation, so a turn writing and a rename do not lose each other. |
 | `chatStatus` | The screen's first question (which models, what the AI can do), made of `capabilities`. |
 | `./mcp` | `McpStdioClient` and `mcpHostTools`: MCP servers on this machine as your own tools (below). |
