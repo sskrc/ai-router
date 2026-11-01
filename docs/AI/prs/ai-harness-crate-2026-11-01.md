@@ -58,9 +58,16 @@ B5 は大きい。この文書は、済んだ所までの記録で、段階ご�
 - **ツールの並びが変わった: 表 (8 個) → MCP → ファイル → メディア → アプリ。** プロンプトの案内の文は、ファイル → メディア → 表の順になる (前は表の中に `run_code` がメディアの間にあった)。`chatTools.generated.ts` は `run_code` の行が 3 行下がっただけ。
 - **旧い形のカードは押せない。** B3b と同じ: `host_call` の無いメディアのカードは「unsupported operation kind」になる (カードの有効期限は 6 時間)。
 
+## 段階 4: ツールの事実の索引 `ToolIndex` とループ守りの台帳
+
+- ループが名前でツールの事実を引く所 (`spec_of`・`class_of`・`is_builtin_name`・`tools_that_ask_first`) は、`FileTool`・`MediaTool` の静的な表を直に引いていた。`ToolIndex` (`tool_index.rs`) に替えた。ハーネスの表 (`Tool`) と、ターンの呼び手の組が持つ「同じプロセスの呼び手の行」(`HostToolSet::with_own(host, specs)`) を引く。ターンの状態 `ChatSessionState::tools` と `ToolSet::index` が持ち、`AgentLoop::with_hosts` が組から作る。名前だけで引く関数 (`call_signature`・`tool_reads`・`reads_storage`・`should_merge_sources`・`event_result_for_user`・`tool_call_detail`・`approval_instruction`・`read_confirmation_card_seen_by` ほか) は索引を第 1 引数に取る。静的な名簿 (OnceLock) は使っていない。
+- `HostToolSet::new` が断る名前は、ハーネスの表の名前・`mcp__`・`tool_search` だけになった (`fs` の名前はクレートが知らない)。ファイルやメディアの名前を取る呼び手は、サーバー自身の呼び手と組にするときに `Duplicate` で断られる。このとき、ターンは呼び手のツールを外してサーバー自身のツールだけで進む。
+- `FileOperationLedger` (未完了の台帳) は、ファイルの名前を知らない。`ToolSpec::target` (呼び出しの引数から、変える場所を出す関数) の欄を足し、台帳はそれだけを引く。ファイルのツールの行 (`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`) が、自分の場所の出し方を持つ。
+- 前の「残り」の 1・2 はこれで済み、残りは次の 4 つ (下)。
+
 ## 残り (次の段階)
 
-B5 はここまで。ループ本体はまだ `fs` の `ai_chat/` にあり、クレートに移ったのは、頼る先を持たない型 (段階 1) だけ。段階 2・3 は、移すための下ごしらえで、`fs` の中で済んでいる。残りは、移す作業と、移すために切る 6 つの糸。糸の調査 (どのファイルが何に頼るか) は済んでいて、次のとおり。
+B5 はここまで。ループ本体はまだ `fs` の `ai_chat/` にあり、クレートに移ったのは、頼る先を持たない型 (段階 1) だけ。段階 2・3 は、移すための下ごしらえで、`fs` の中で済んでいる。残りは、移す作業と、移すために切る糸 (段階 4 で 2 つ済んだ。下の 3〜6)。糸の調査 (どのファイルが何に頼るか) は済んでいて、次のとおり。
 
 1. **ツールの事実の引き方 (`spec_of`・`class_of`・`is_builtin_name`)**。`FileTool`・`MediaTool` の静的な表を直に引いている (承認・ループ守り・並列・プロンプト・サブエージェント・`runtime` の画面向けの整え)。クレートの側は、呼び手が名乗る事実 (`ToolSpec` から切った表) を引く形にする。案: 呼び手を作るとき `HostToolSet::with_own(host, specs)` で表を渡し、ターンの `ChatSessionState` が索引 (`ToolIndex`) を持つ。名前だけで引く関数 (`tool_reads`・`edits_storage`・`should_merge_sources` など 15 か所ほど) に索引を渡す。
 2. **ループ守りの台帳 `FileOperationLedger`**。ファイルの名前 (`FileTool::WriteFile` など) と、引数から行き先を出す関数 (`write_file_destination`・`directory_target`) を知っている。`ToolSpec` に「呼び出しの行き先を引数から出す関数」の欄を足し、台帳はそれだけを使う。
