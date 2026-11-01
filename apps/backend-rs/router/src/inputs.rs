@@ -62,8 +62,10 @@ impl Form {
 
 /// Read a multipart request: the parts that are files are written down as they
 /// come, the others are text.
-pub async fn read_form(state: &AppState, multipart: Result<Multipart, MultipartRejection>, limits: FormLimits) -> Result<Form, ApiError> {
+pub async fn read_form(state: &AppState, token: &str, multipart: Result<Multipart, MultipartRejection>, limits: FormLimits) -> Result<Form, ApiError> {
     let mut multipart = multipart_of(multipart)?;
+    // One place for the whole request, however many files it has (a batch of pictures is one upload).
+    let place = state.files.begin(token).map_err(|error| error.api())?;
     let (mut texts, mut files) = (Vec::new(), Vec::new());
     let (mut parts, mut left) = (0usize, limits.max_total);
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
@@ -82,7 +84,7 @@ pub async fn read_form(state: &AppState, multipart: Result<Multipart, MultipartR
         let file_name = field.file_name().unwrap_or("file").to_string();
         // Past the room the request has left is a file too large, not a store
         // that is full (nothing is being stored).
-        let mut spool = state.files.spool(left).await.map_err(|error| error.api())?;
+        let mut spool = state.files.spool_under(&place, left).await.map_err(|error| error.api())?;
         while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
             spool.write(&chunk).await.map_err(|error| if matches!(error, FileError::Full) { FileError::TooLarge.api() } else { error.api() })?;
         }

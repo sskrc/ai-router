@@ -30,6 +30,7 @@ async fn a_file_is_kept_listed_read_and_deleted() {
     assert_eq!(content.body, sound);
     assert_eq!(content.header("content-type").as_deref(), Some("audio/wav"));
     assert_eq!(content.header("x-content-type-options").as_deref(), Some("nosniff"));
+    assert_eq!(content.header("content-security-policy").as_deref(), Some("sandbox"), "a file opened as a page is a sandbox");
     assert_eq!(content.header("content-disposition").as_deref(), Some("attachment; filename=\"talk.wav\""));
 
     let deleted = env.delete(&token, &format!("/v1/files/{id}")).await;

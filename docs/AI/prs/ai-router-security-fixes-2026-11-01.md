@@ -91,3 +91,8 @@
 
 - `SimulationCard`: 初めて見るシミュレーションは、コードを開き、「読んでから押してください・WebRTC では外へ通信できるブラウザがある」の言葉を出す。動かすのは押したときだけ。押したあとは、そのタブの間 (`sessionStorage` の `aiChat.simulationsRun`)、同じシミュレーションのコードは閉じて出る。ツールの「常に許可」の鍵とは別の鍵で、混ぜない。
 - e2e: `simulation-runs-on-request` を「コードがすぐ読まれて出る・枠は押すまで出ない」に直した。`simulation` は、枠が頁に自前の保存先を渡す実態に合わせ、アプリの `localStorage`・cookie が見えないことを見る形にして、落ちていた 1 件を直した。全部通る。
+
+## RS-8 受け取りの同時数と、出力の応答の見出し (決めた形)
+
+- `[files]` に `uploads_per_token` (既定 4) と `spool_mb` (既定 `max_file_mb` の 4 倍) を足した。要求ごとに 1 つの「場所」を取り (`FileStore::begin`。1 回の要求の複数のファイルは 1 つ)、書いたバイト数を合計に数える。超えると 429 `uploads_busy`。場所とバイトは、ファイルが預かられるか捨てられたときに戻る。
+- ツールが作った出力 (SVG など) の `mime` は変えない。ダウンロード応答に `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けた。画像を `inline` で返す道は無い。

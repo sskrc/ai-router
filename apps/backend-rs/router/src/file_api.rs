@@ -68,7 +68,7 @@ pub async fn upload(State(state): State<AppState>, Extension(principal): Extensi
             return Err(invalid("file_twice"));
         }
         let name = field.file_name().unwrap_or("file").to_string();
-        let mut spool = state.files.receive(&token.policy).await.map_err(|error| error.api())?;
+        let mut spool = state.files.receive(&token.id, &token.policy).await.map_err(|error| error.api())?;
         while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
             spool.write(&chunk).await.map_err(|error| error.api())?;
         }
@@ -104,6 +104,9 @@ pub async fn content(State(state): State<AppState>, Extension(principal): Extens
     }
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(record.bytes));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // Whatever the file is (a tool's SVG or HTML keeps the type the tool gave), opened as it is it is a page of no origin
+    // that runs nothing and reaches nothing (ai-router-security-review-2026-11-01.md RS-8).
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
     let ascii: String = record.name.chars().map(|ch| if ch.is_ascii_graphic() && !matches!(ch, '"' | '\\' | ';') { ch } else { '_' }).collect();
     if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"")) {
         headers.insert(header::CONTENT_DISPOSITION, value);

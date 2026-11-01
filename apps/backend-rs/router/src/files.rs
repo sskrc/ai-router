@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 /// The longest name kept for a file.
@@ -144,6 +145,8 @@ pub enum FileError {
     TooLarge,
     /// The bytes are not a kind of file the router works on.
     Unsupported,
+    /// The callers' uploads in flight are at their limit (the token's, or the temporary room in all).
+    Busy,
     /// The store could not be written or read.
     Failed(String),
 }
@@ -155,6 +158,7 @@ impl FileError {
             FileError::Full => ApiError::new(StatusCode::INSUFFICIENT_STORAGE, "files_full"),
             FileError::TooLarge => ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "file_too_large"),
             FileError::Unsupported => ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"),
+            FileError::Busy => ApiError::new(StatusCode::TOO_MANY_REQUESTS, "uploads_busy").retry_after(5),
             FileError::Failed(what) => {
                 tracing::error!(%what, "the file store failed");
                 ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
@@ -169,6 +173,7 @@ impl FileError {
             FileError::Full => "files_full",
             FileError::TooLarge => "file_too_large",
             FileError::Unsupported => "unsupported_media",
+            FileError::Busy => "uploads_busy",
             FileError::Failed(_) => "internal",
         }
     }
@@ -191,6 +196,51 @@ pub struct FileStore {
     db: Db,
     root: PathBuf,
     config: FilesConfig,
+    intake: Arc<Intake>,
+}
+
+/// The files being received and not yet kept, by token and in all: a caller cannot make the temporary
+/// directory grow by sending many at once (`[files] uploads_per_token`, `spool_mb`;
+/// ai-router-security-review-2026-11-01.md RS-8). A file is counted from the moment it starts to come
+/// until it is kept or dropped (`Hold`).
+#[derive(Default)]
+struct Intake {
+    per_token: parking_lot::Mutex<std::collections::HashMap<String, usize>>,
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+/// One request's place in [`Intake`] (the files of one request share it): its token's count and
+/// the bytes its files have written, given back when the last of them goes.
+pub struct Hold {
+    intake: Arc<Intake>,
+    token: String,
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+impl Hold {
+    /// `more` bytes written, if the room in all has them.
+    fn grow(&self, more: u64, room: u64) -> std::result::Result<(), FileError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let after = self.intake.bytes.fetch_add(more, SeqCst).saturating_add(more);
+        self.bytes.fetch_add(more, SeqCst);
+        if after > room {
+            return Err(FileError::Busy);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.intake.bytes.fetch_sub(self.bytes.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+        let mut tokens = self.intake.per_token.lock();
+        if let Some(count) = tokens.get_mut(&self.token) {
+            *count -= 1;
+            if *count == 0 {
+                tokens.remove(&self.token);
+            }
+        }
+    }
 }
 
 /// A file being received: written to the store's own temporary directory,
@@ -204,6 +254,8 @@ pub struct Spool {
     head: Vec<u8>,
     max_file: u64,
     room: u64,
+    hold: Option<Arc<Hold>>,
+    spool_room: u64,
 }
 
 impl Spool {
@@ -216,6 +268,9 @@ impl Spool {
         }
         if self.bytes > self.room {
             return Err(FileError::Full);
+        }
+        if let Some(hold) = self.hold.as_ref() {
+            hold.grow(chunk.len() as u64, self.spool_room)?;
         }
         if self.head.len() < sniff::HEAD_BYTES {
             let take = (sniff::HEAD_BYTES - self.head.len()).min(chunk.len());
@@ -237,7 +292,7 @@ impl Spool {
             file.flush().await?;
         }
         let digest = std::mem::take(&mut self.hasher).finalize();
-        Ok(Spooled { path: self.path.take(), sha256: hex::encode(digest), bytes: self.bytes, head: std::mem::take(&mut self.head) })
+        Ok(Spooled { path: self.path.take(), sha256: hex::encode(digest), bytes: self.bytes, head: std::mem::take(&mut self.head), _hold: self.hold.take() })
     }
 }
 
@@ -258,6 +313,8 @@ pub struct Spooled {
     pub sha256: String,
     pub bytes: u64,
     pub head: Vec<u8>,
+    /// Its place among the files being received, until it is kept or dropped.
+    _hold: Option<Arc<Hold>>,
 }
 
 impl Spooled {
@@ -322,7 +379,7 @@ impl FileStore {
     /// A store in `root`, whose directories are made when they are first
     /// written to.
     pub fn new(db: Db, root: PathBuf, config: FilesConfig) -> Self {
-        Self { db, root, config }
+        Self { db, root, config, intake: Arc::default() }
     }
 
     /// [`Self::new`] for the server: the directories made now, private to the
@@ -333,7 +390,7 @@ impl FileStore {
         for dir in [root.clone(), root.join("blobs"), root.join("tmp")] {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
         }
-        let store = Self { db, root, config };
+        let store = Self { db, root, config, intake: Arc::default() };
         for entry in std::fs::read_dir(store.tmp_dir())? {
             let _ = std::fs::remove_file(entry?.path());
         }
@@ -400,7 +457,38 @@ impl FileStore {
             options.write(true).create_new(true).mode(0o600);
             tokio::fs::File::from_std(options.open(&path)?)
         };
-        Ok(Spool { path: Some(path), file: Some(file), hasher: Sha256::new(), bytes: 0, head: Vec::new(), max_file: self.config.max_file_bytes(), room })
+        Ok(Spool { path: Some(path), file: Some(file), hasher: Sha256::new(), bytes: 0, head: Vec::new(), max_file: self.config.max_file_bytes(), room, hold: None, spool_room: self.config.spool_bytes() })
+    }
+
+    /// [`Self::spool`] for what `token` sends: counted among the files being received, so that
+    /// one token cannot have more than `uploads_per_token` of them at once and all the callers
+    /// together cannot have more than `spool_mb` of them in the temporary directory
+    /// (`FileError::Busy`, 429).
+    pub async fn spool_for(&self, token: &str, room: u64) -> std::result::Result<Spool, FileError> {
+        let place = self.begin(token)?;
+        self.spool_under(&place, room).await
+    }
+
+    /// A request's place among the files being received: counted for `token` until the last of
+    /// its files is kept or dropped.
+    pub fn begin(&self, token: &str) -> std::result::Result<Arc<Hold>, FileError> {
+        let mut tokens = self.intake.per_token.lock();
+        let count = tokens.entry(token.to_string()).or_insert(0);
+        if *count >= self.config.uploads_per_token {
+            if *count == 0 {
+                tokens.remove(token);
+            }
+            return Err(FileError::Busy);
+        }
+        *count += 1;
+        Ok(Arc::new(Hold { intake: self.intake.clone(), token: token.to_string(), bytes: Default::default() }))
+    }
+
+    /// [`Self::spool`] for a file of the request that holds `place`.
+    pub async fn spool_under(&self, place: &Arc<Hold>, room: u64) -> std::result::Result<Spool, FileError> {
+        let mut spool = self.spool(room).await?;
+        spool.hold = Some(place.clone());
+        Ok(spool)
     }
 
     /// Start receiving a file for the holder: refused at once when his policy
@@ -408,11 +496,11 @@ impl FileStore {
     /// room. What he has already kept is counted when the file is taken in
     /// ([`Self::commit_upload`]), not while it comes: the content may be one
     /// he holds, which takes no more room.
-    pub async fn receive(&self, policy: &Policy) -> std::result::Result<Spool, FileError> {
+    pub async fn receive(&self, token: &str, policy: &Policy) -> std::result::Result<Spool, FileError> {
         if policy.files_bytes == 0 {
             return Err(FileError::NotAllowed);
         }
-        self.spool(policy.files_bytes).await
+        self.spool_for(token, policy.files_bytes).await
     }
 
     /// How much more the holder may keep.
@@ -463,7 +551,7 @@ impl FileStore {
                 hasher.update(&buffer[..read]);
                 bytes += read as u64;
             }
-            Ok(Spooled { path: Some(path), sha256: hex::encode(hasher.finalize()), bytes, head })
+            Ok(Spooled { path: Some(path), sha256: hex::encode(hasher.finalize()), bytes, head, _hold: None })
         })
         .await
         .map_err(|error| FileError::Failed(error.to_string()))??;

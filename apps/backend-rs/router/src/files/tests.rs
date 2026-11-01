@@ -30,7 +30,7 @@ fn policy(bytes: u64, ttl: u64) -> Policy {
 }
 
 async fn spooled(store: &FileStore, policy: &Policy, bytes: &[u8]) -> std::result::Result<Spooled, FileError> {
-    let mut spool = store.receive(policy).await?;
+    let mut spool = store.receive("t-test", policy).await?;
     // In two pieces: a file arrives in chunks.
     let (a, b) = bytes.split_at(bytes.len() / 2);
     spool.write(a).await?;
@@ -131,7 +131,7 @@ async fn bytes_that_are_not_media_are_refused() {
 /// and a file is refused while it comes, not after.
 #[tokio::test]
 async fn the_holders_room_and_the_one_file_limit_are_kept() {
-    let f = fixture_with(FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1 });
+    let f = fixture_with(FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1, ..FilesConfig::default() });
     let png = png_bytes(16, 16);
     assert!(matches!(upload(&f, "t1", &policy(0, 3600), "a.png", &png).await, Err(FileError::NotAllowed)));
 
@@ -173,7 +173,7 @@ async fn a_file_expires_and_is_swept() {
 #[tokio::test]
 async fn past_the_stores_limit_the_holders_own_oldest_go() {
     // The store holds about three of these.
-    let config = FilesConfig { total_mb: 1, max_file_mb: 1, memo_mb: 1 };
+    let config = FilesConfig { total_mb: 1, max_file_mb: 1, memo_mb: 1, ..FilesConfig::default() };
     let f = fixture_with(config);
     let policy = policy(10 << 20, 3600);
     let nap = || tokio::time::sleep(std::time::Duration::from_millis(5));
@@ -194,6 +194,39 @@ async fn past_the_stores_limit_the_holders_own_oldest_go() {
     let refused = upload(&f, "t3", &policy, "5.wav", &wav_bytes(152_000)).await;
     assert!(matches!(refused, Err(FileError::Full)), "{refused:?}");
     assert!(f.store.get("t2", &t2_only.id).await.is_some() && f.store.get("t1", &t1_new.id).await.is_some());
+}
+
+/// What is being received is counted by token and in all (RS-8): one token cannot have more than
+/// `uploads_per_token` files coming at once, all the callers together cannot have more than `spool_mb`
+/// in the temporary directory, and a place is given back when the file is kept or dropped.
+#[tokio::test]
+async fn files_being_received_are_limited_by_token_and_in_all() {
+    let config = FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1, uploads_per_token: 2, spool_mb: Some(1) };
+    let f = fixture_with(config);
+    let a = f.store.spool_for("t1", u64::MAX).await.unwrap();
+    let b = f.store.spool_for("t1", u64::MAX).await.unwrap();
+    assert!(matches!(f.store.spool_for("t1", u64::MAX).await, Err(FileError::Busy)), "a third for the same token");
+    let mut other = f.store.spool_for("t2", u64::MAX).await.expect("another token is not held back by the first");
+    // A file dropped gives its place back.
+    drop(a);
+    let c = f.store.spool_for("t1", u64::MAX).await.expect("the place came back");
+    drop((b, c));
+    // The room in all: two tokens each writing most of a megabyte cannot both.
+    other.write(&vec![1u8; 600_000]).await.unwrap();
+    let mut second = f.store.spool_for("t3", u64::MAX).await.unwrap();
+    let refused = second.write(&vec![2u8; 600_000]).await;
+    assert!(matches!(refused, Err(FileError::Busy)), "{refused:?}");
+    drop(second);
+    // What was written is given back with the file: the room is there again.
+    drop(other);
+    let mut third = f.store.spool_for("t3", u64::MAX).await.unwrap();
+    third.write(&vec![3u8; 600_000]).await.unwrap();
+    // A file received whole still counts until it is kept (here: dropped).
+    let whole = third.finish().await.unwrap();
+    let mut fourth = f.store.spool_for("t4", u64::MAX).await.unwrap();
+    assert!(matches!(fourth.write(&vec![4u8; 600_000]).await, Err(FileError::Busy)));
+    drop(whole);
+    assert_eq!(std::fs::read_dir(f.store.tmp_dir()).map(|dir| dir.count()).unwrap_or(0), 1, "only the fourth's file is left");
 }
 
 /// A job's output is kept like an upload (its kind is the job's), with the
@@ -255,7 +288,7 @@ async fn what_was_made_from_a_content_is_remembered_for_its_holder() {
 /// Past the notes' limit the oldest are forgotten.
 #[tokio::test]
 async fn past_the_notes_limit_the_oldest_are_forgotten() {
-    let f = fixture_with(FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1 });
+    let f = fixture_with(FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1, ..FilesConfig::default() });
     let policy = policy(1 << 20, 3600);
     let big = |n: usize| json!({"text": "y".repeat(400 * 1024), "n": n});
     for n in 0..3 {

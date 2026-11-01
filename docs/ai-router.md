@@ -56,6 +56,8 @@ hide_paths = ["/srv/rag-data", "/mnt"]       # 任意。絶対パスの配列。
 total_mb    = 20480   # 仮置き全体。超えると古いファイルから消える
 max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
 memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
+uploads_per_token = 4 # 1 つのトークンが同時に受け取り中にできるファイルの数 (超えると 429 `uploads_busy`)
+spool_mb    = 4096    # 受け取り中で、まだ預かっていないファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)
 
 # 高解像度化 (任意)。realesrgan-ncnn-vulkan はこの機械のプログラムで、表の行ではない。
 # プログラムと、画像を読む子 (ai_router_image) の両方があるときだけ、`upscale` が使える。
@@ -312,6 +314,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
+| 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`) か、一時の領域の合計 (`spool_mb`) の上限に達している (`Retry-After` 5 秒) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
 | 403 | `class_not_allowed`・`admin_required`・`approval_mode_not_allowed` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ・`skip_confirmation` でないトークンが `approval_mode: full` か `always_allow` を書いた |
 | 400 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API: 方針・名前・表・束が使えない。理由は `error.detail` ([管理の API](#管理の-api)) |
@@ -601,7 +604,7 @@ DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "dele
 
 - **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。短いトークンでは、その `end_user` に絞ります。持ち主を決めるのは `files::owner_of` の 1 か所です。
 - **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
-- **ツールが作った出力 (`run_code` の図など) の種類は、ツールの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。AI-Router の応答は `attachment` と `nosniff` なので、これだけでページとして開かれることはありませんが、**ファイルの中身を自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて** (`nosniff` と `attachment` を付けて) ください。
+- **ツールが作った出力 (`run_code` の図など) の種類は、ツールの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
 - **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。
 - **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
 - **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full`)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップの `rag-system` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。

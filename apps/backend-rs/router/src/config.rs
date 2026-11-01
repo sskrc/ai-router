@@ -22,6 +22,8 @@
 //! total_mb    = 20480   # everything the store holds; past it the oldest files go
 //! max_file_mb = 1024    # one upload, and one file a job makes
 //! memo_mb     = 64      # what is remembered of what was made from a file's content
+//! uploads_per_token = 4 # files one token may be receiving at once (429 `uploads_busy` past it)
+//! spool_mb    = 4096    # the room, in all, for what is being received and not yet kept (default: 4 x max_file_mb)
 //!
 //! # The upscaler: realesrgan-ncnn-vulkan, a program of this machine (all optional).
 //! [upscale]
@@ -568,9 +570,28 @@ pub struct FilesConfig {
     /// in MiB; past it the oldest go.
     #[serde(default = "FilesConfig::default_memo_mb")]
     pub memo_mb: u64,
+    /// How many files one token may be receiving (or holding, received and not yet kept) at once.
+    #[serde(default = "FilesConfig::default_uploads_per_token")]
+    pub uploads_per_token: usize,
+    /// The room, in all, for the files being received and not yet kept: the temporary directory is
+    /// no larger than this for what comes in, however many callers there are. Default: four files
+    /// of the largest size (`max_file_mb`), so the temporary directory is a few times one file.
+    #[serde(default)]
+    pub spool_mb: Option<u64>,
 }
 
 impl FilesConfig {
+    fn default_uploads_per_token() -> usize {
+        4
+    }
+
+    pub fn spool_bytes(&self) -> u64 {
+        match self.spool_mb {
+            Some(mb) => mb.saturating_mul(1 << 20),
+            None => self.max_file_bytes().saturating_mul(4),
+        }
+    }
+
     fn default_total_mb() -> u64 {
         20 * 1024
     }
@@ -596,7 +617,7 @@ impl FilesConfig {
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { total_mb: Self::default_total_mb(), max_file_mb: Self::default_max_file_mb(), memo_mb: Self::default_memo_mb() }
+        Self { total_mb: Self::default_total_mb(), max_file_mb: Self::default_max_file_mb(), memo_mb: Self::default_memo_mb(), uploads_per_token: Self::default_uploads_per_token(), spool_mb: None }
     }
 }
 
@@ -722,6 +743,9 @@ impl Config {
         let files = &config.files;
         if files.total_mb == 0 || files.max_file_mb == 0 || files.memo_mb == 0 || files.max_file_mb > files.total_mb {
             return Err("files: total_mb, max_file_mb and memo_mb are more than 0, and max_file_mb is not more than total_mb".to_string());
+        }
+        if files.uploads_per_token == 0 || files.spool_bytes() < files.max_file_bytes() {
+            return Err("files: uploads_per_token is more than 0, and spool_mb is at least max_file_mb (one file must fit)".to_string());
         }
         let upscale = &config.upscale;
         for path in [&upscale.binary, &upscale.model_dir, &upscale.helper].into_iter().flatten() {

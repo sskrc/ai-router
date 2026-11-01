@@ -74,7 +74,7 @@ fn ocr_device(form: &Form) -> Result<String, ApiError> {
 pub async fn ocr(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, multipart: Result<Multipart, MultipartRejection>) -> Result<Response, ApiError> {
     let token = principal.0;
     kind_check(&token, ServiceKind::Ocr)?;
-    let mut form = read_form(&state, multipart, FormLimits { file_fields: &["image"], max_files: 1, max_total: IMAGE_MAX_BYTES }).await?;
+    let mut form = read_form(&state, &token.id, multipart, FormLimits { file_fields: &["image"], max_files: 1, max_total: IMAGE_MAX_BYTES }).await?;
     let device = ocr_device(&form)?;
     let input = Input::of_form(&state, &token, &mut form, "image").await?;
     input.must_be(&[Kind::Image])?;
@@ -144,7 +144,7 @@ fn frame_times(form: &Form, pictures: usize) -> Result<Vec<Option<i64>>, ApiErro
 
 async fn batch(state: &AppState, token: &TokenRecord, headers: &HeaderMap, multipart: Result<Multipart, MultipartRejection>, kind: ServiceKind) -> Result<Batch, ApiError> {
     kind_check(token, kind)?;
-    let mut form = read_form(state, multipart, FormLimits { file_fields: &["images"], max_files: BATCH_MAX_IMAGES, max_total: BATCH_MAX_BYTES }).await?;
+    let mut form = read_form(state, &token.id, multipart, FormLimits { file_fields: &["images"], max_files: BATCH_MAX_IMAGES, max_total: BATCH_MAX_BYTES }).await?;
     let inputs = images_of(state, token, &mut form).await?;
     let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
     let call = Call::begin(state, token, headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(kind) }).await?;
