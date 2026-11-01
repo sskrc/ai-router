@@ -1,0 +1,47 @@
+# The chat's harness: the loop of a turn and the tools it runs itself
+# (ai-router-2026-11-01.md B5). It builds on rag-core alone, never on fs (the
+# backend); Cargo keeps that direction, and a test of `guards` keeps the
+# backend's names out of the source. The backend uses it through the traits the
+# loop is given (`ports`, `host_tools`), and AI-Router will carry it (step R6).
+[package]
+name = "ai-harness"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "ai_harness"
+path = "src/lib.rs"
+
+[features]
+# The TypeScript types of the wire, written into the web app by the backend's
+# test (`host_tools`).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+rag-core = { path = "../core" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+async-trait = "0.1"
+tokio = { version = "1.42.0", features = ["full"] }
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+base64 = "0.22"
+uuid = { version = "1.11.0", features = ["v4", "v5"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+url = "2.5.8"
+tracing = { version = "0.1", features = ["attributes"] }
+chrono = "0.4"
+parking_lot = "0.12"
+ts-rs = { version = "12.0.1", optional = true }
+sha2 = "0.10"
+hex = "0.4.3"
+rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
+
+[dev-dependencies]
+rag-core = { path = "../core", features = ["test-support"] }
+tokio = { version = "1.42.0", features = ["test-util"] }

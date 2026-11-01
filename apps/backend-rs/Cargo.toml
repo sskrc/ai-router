@@ -1,9 +1,11 @@
-# Three crates: rag-core (core/: what a node runs without the backend, and what
+# Four crates: rag-core (core/: what a node runs without the backend, and what
 # the backend builds on), this one, the backend (architecture-review-workspace-2026-10-19.md),
-# and ai-router (router/: the server the AI features move to, which builds on
-# rag-core and never on the backend; ai-router-2026-11-01.md).
+# ai-router (router/: the server the AI features move to, which builds on
+# rag-core and never on the backend; ai-router-2026-11-01.md) and ai-harness
+# (harness/: the chat's loop and the tools it runs itself, which builds on
+# rag-core alone and which the backend uses; ai-router-2026-11-01.md B5).
 [workspace]
-members = [".", "core", "router"]
+members = [".", "core", "router", "harness"]
 
 [workspace.package]
 # The system's version, which the sidebar shows with the commit build.rs reads
@@ -39,6 +41,7 @@ result_large_err = "allow"
 
 [dependencies]
 rag-core = { path = "core" }
+ai-harness = { path = "harness" }
 fuser = { version = "0.14", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -139,6 +142,7 @@ strip = "debuginfo"
 [dev-dependencies]
 # The setup's shell and the source scans of rag-core's test support.
 rag-core = { path = "core", features = ["test-support"] }
+ai-harness = { path = "harness", features = ["ts"] }
 # The TypeScript types of the settings, written into the web app by a test
 # of `common::settings` (architecture-review-settings-2026-10-17.md).
 ts-rs = "12.0.1"
