@@ -26,6 +26,7 @@ pub mod run;
 pub mod settings;
 pub mod transcript;
 pub mod users;
+pub mod wire;
 pub mod ytdlp;
 
 use crate::config::TurnsConfig;

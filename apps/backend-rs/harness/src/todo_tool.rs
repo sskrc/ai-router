@@ -122,14 +122,7 @@ pub async fn todo_write_impl(
 ) -> Result<ToolResult, String> {
     let todos = normalize_todos(&call.arguments)?;
     ctx.todos = todos.clone();
-    let _ = tx
-        .send(json!({
-            "type": "todo",
-            "items": todos,
-            "step": step,
-            "call_id": call.id,
-        }))
-        .await;
+    let _ = tx.send(LoopEvent::Todo { items: todos.clone(), step, call_id: call.id.clone() }.into_value()).await;
     let summary = todo_summary(&ctx.todos);
     let mut result = ToolResult::ok(TODO_TOOL_NAME, &call.id, step, summary.clone());
     result.summary = Some(summary);

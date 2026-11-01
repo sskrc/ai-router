@@ -316,20 +316,17 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
         error: None,
         duration_ms: 0,
     };
-    let _ = run
-        .tx
-        .send(json!({
-            "type": "subagent_start",
-            "agent_id": agent_id,
-            "description": spec.description,
-            "agent": spec.agent,
-            "model_id": row.id,
-            "model_label": row.label,
-            "group": row.group,
-            "step": run.parent_step,
-            "call_id": run.parent_call_id,
-        }))
-        .await;
+    let start = LoopEvent::SubagentStart {
+        agent_id: agent_id.clone(),
+        description: spec.description.clone(),
+        agent: spec.agent.to_string(),
+        model_id: row.id.clone(),
+        model_label: row.label.clone(),
+        group: row.group.clone(),
+        step: run.parent_step,
+        call_id: run.parent_call_id.to_string(),
+    };
+    let _ = run.tx.send(start.into_value()).await;
 
     // A child's card is the parent turn's: what is approved is handed to the
     // parent's row, and without a card the child's row reads it.
@@ -416,25 +413,22 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
     }
     drop(lease);
     outcome.duration_ms = started.elapsed().as_millis();
-    let _ = run
-        .tx
-        .send(json!({
-            "type": "subagent_done",
-            "agent_id": agent_id,
-            "description": spec.description,
-            "agent": spec.agent,
-            "model_id": row.id,
-            "model_label": row.label,
-            "report": trim_text(&outcome.report, 2_000),
-            "steps": outcome.steps,
-            "tool_calls": outcome.tool_calls,
-            "error": outcome.error,
-            "pending": outcome.pending.is_some(),
-            "duration_ms": outcome.duration_ms,
-            "step": run.parent_step,
-            "call_id": run.parent_call_id,
-        }))
-        .await;
+    let done = LoopEvent::SubagentDone {
+        agent_id: agent_id.clone(),
+        description: spec.description.clone(),
+        agent: spec.agent.to_string(),
+        model_id: row.id.clone(),
+        model_label: row.label.clone(),
+        report: trim_text(&outcome.report, 2_000),
+        steps: outcome.steps,
+        tool_calls: outcome.tool_calls,
+        error: outcome.error.clone(),
+        pending: outcome.pending.is_some(),
+        duration_ms: u64::try_from(outcome.duration_ms).unwrap_or(u64::MAX),
+        step: run.parent_step,
+        call_id: run.parent_call_id.to_string(),
+    };
+    let _ = run.tx.send(done.into_value()).await;
     outcome
 }
 
@@ -708,7 +702,7 @@ pub async fn run_task_tool(
     result.raw = Some(raw);
     if failures > 0 && failures == outcomes.len() {
         result.error = Some("すべてのサブエージェントが失敗しました".to_string());
-        result.event_type = "tool_error".to_string();
+        result.event_type = ToolEventKind::ToolError;
         result.retryable = Some(true);
     }
     Ok(result)

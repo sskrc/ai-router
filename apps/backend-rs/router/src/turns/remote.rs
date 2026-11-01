@@ -5,8 +5,9 @@
 //! (`/v1/turns/{id}/host-results`), which reaches the call that waits here.
 
 use super::live::LiveTurn;
+use super::wire::TurnEvent;
 use ai_harness::{HostToolCall, HostToolOutcome, HostToolSpec, HostTools};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -42,14 +43,7 @@ impl HostTools for RemoteHost {
         // Waiting before the call goes out, so an answer that comes at once
         // finds it.
         let answer = self.turn.await_answer(&call.call_id);
-        let event = json!({
-            "type": "host_tool_call",
-            "call_id": call.call_id,
-            "name": call.name,
-            "arguments": call.arguments,
-            "phase": call.phase,
-            "operation_ref": call.operation_ref,
-        });
+        let event = TurnEvent::HostToolCall(call.clone()).into_value();
         if self.events.send(event).await.is_err() {
             return HostToolOutcome::failed("the turn is over", false);
         }

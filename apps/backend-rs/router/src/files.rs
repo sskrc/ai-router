@@ -31,6 +31,7 @@ use crate::util::now_ms;
 use axum::http::StatusCode;
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -85,22 +86,50 @@ pub struct FileRecord {
     pub expires_at: i64,
 }
 
+/// What a caller is told of a file: OpenAI's file object, with the router's own
+/// fields. Times are seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FileObject {
+    pub id: String,
+    /// Always `file`.
+    #[cfg_attr(test, ts(type = "\"file\""))]
+    pub object: String,
+    pub bytes: u64,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub filename: String,
+    /// `input` (the caller's upload) or `output` (what a job or a tool made).
+    #[cfg_attr(test, ts(type = "\"input\" | \"output\""))]
+    pub purpose: String,
+    pub mime_type: String,
+    /// `audio`, `video`, `image` or `text`.
+    pub kind: String,
+    pub sha256: String,
+}
+
 impl FileRecord {
-    /// What a caller is told of it (OpenAI's file object, with the router's
-    /// own fields). Times are seconds.
+    pub fn object(&self) -> FileObject {
+        FileObject {
+            id: self.id.clone(),
+            object: "file".to_string(),
+            bytes: self.bytes,
+            created_at: self.created_at / 1000,
+            expires_at: self.expires_at / 1000,
+            filename: self.name.clone(),
+            purpose: match self.origin {
+                Origin::Upload => "input",
+                Origin::Output => "output",
+            }
+            .to_string(),
+            mime_type: self.mime.clone(),
+            kind: self.kind.as_str().to_string(),
+            sha256: self.sha256.clone(),
+        }
+    }
+
     pub fn json(&self) -> Value {
-        json!({
-            "id": self.id,
-            "object": "file",
-            "bytes": self.bytes,
-            "created_at": self.created_at / 1000,
-            "expires_at": self.expires_at / 1000,
-            "filename": self.name,
-            "purpose": match self.origin { Origin::Upload => "input", Origin::Output => "output" },
-            "mime_type": self.mime,
-            "kind": self.kind.as_str(),
-            "sha256": self.sha256,
-        })
+        serde_json::to_value(self.object()).unwrap_or_else(|_| json!({}))
     }
 }
 

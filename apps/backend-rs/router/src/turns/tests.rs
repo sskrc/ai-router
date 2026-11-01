@@ -139,7 +139,29 @@ async fn open(env: &Env, token: &str, method: &str, path: &str, body: Value, mut
         }
         seen = events.len();
     }
-    (status, events_of(&text), turn_id)
+    let events = events_of(&text);
+    for event in &events {
+        reads_as_the_wire(event);
+    }
+    (status, events, turn_id)
+}
+
+/// Every event of a real turn is one of the wire's types (`wire.rs`,
+/// `ai_harness::LoopEvent`), so the TypeScript made from them is what is sent.
+fn reads_as_the_wire(event: &Value) {
+    use crate::turns::wire::TurnEvent;
+    let kind = event["type"].as_str().unwrap_or_default();
+    assert!(event["seq"].is_u64(), "every event has its number: {event}");
+    match kind {
+        "tool_end" => assert!(event["ok"].is_boolean() && event.get("pending_operation").is_none() && event["call_id"].is_string(), "{event}"),
+        "turn_started" | "content" | "host_tool_call" | "approval_required" | "ask_user" | "operation_done" | "files" | "error" | "turn_end" => {
+            serde_json::from_value::<TurnEvent>(event.clone()).unwrap_or_else(|error| panic!("{kind} is not a TurnEvent ({error}): {event}"));
+        }
+        "thinking" | "tool_draft" | "tool_start" | "assistant_text" | "context" | "todo" | "status" | "subagent_start" | "subagent_done" => {
+            serde_json::from_value::<ai_harness::LoopEvent>(event.clone()).unwrap_or_else(|error| panic!("{kind} is not a LoopEvent ({error}): {event}"));
+        }
+        other => panic!("an event of the wire that has no type: {other}: {event}"),
+    }
 }
 
 fn no_reply() -> Reply {

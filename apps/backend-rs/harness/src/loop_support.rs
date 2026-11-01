@@ -20,14 +20,7 @@ pub async fn take_back_draft(
     content: &str,
     discarded: Option<&str>,
 ) {
-    let mut fields = vec![
-        ("content".to_string(), Value::String(content.to_string())),
-        ("step".to_string(), Value::Number(step.into())),
-    ];
-    if let Some(reason) = discarded {
-        fields.push(("discarded".to_string(), Value::String(reason.to_string())));
-    }
-    let event = json_event("assistant_text", fields);
+    let event = LoopEvent::AssistantText { content: content.to_string(), step, discarded: discarded.map(str::to_string) }.into_value();
     if !content.trim().is_empty() {
         ctx.tool_trace.push(event.clone());
     }
@@ -39,15 +32,14 @@ pub async fn take_back_draft(
 /// here for a "details" panel, which is gone
 /// (chat-media-output-and-noise-2026-10-28.md).
 pub async fn send_metadata_and_done(tx: &mpsc::Sender<Value>, ctx: &ChatSessionState) {
-    let metadata = json!({
-        "type": "metadata",
-        "phase": "final",
-        "sources": ctx.sources,
-        "presented_files": ctx.presented_files,
-        "context_usage": ctx.context_usage.map(ContextUsage::to_json),
-    });
-    let _ = tx.send(metadata).await;
-    let _ = tx.send(json!({"type":"done"})).await;
+    let metadata = LoopEvent::Metadata {
+        phase: "final".to_string(),
+        sources: ctx.sources.clone(),
+        presented_files: ctx.presented_files.clone(),
+        context_usage: ctx.context_usage.map(UsageReading::from),
+    };
+    let _ = tx.send(metadata.into_value()).await;
+    let _ = tx.send(LoopEvent::Done.into_value()).await;
 }
 
 /// Whether a result's sources are sources of the answer (`ToolSpec::sources`).

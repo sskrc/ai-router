@@ -53,7 +53,6 @@ pub mod chat_lookup;
 pub mod code_sandbox;
 pub mod dispatch;
 pub mod error_text;
-pub mod events;
 pub mod followup;
 pub mod host_tools;
 pub mod http_request;
@@ -77,6 +76,7 @@ pub mod tool_spec;
 pub mod trace;
 pub mod turn_loop;
 pub mod turn_stop;
+pub mod wire;
 
 pub use catalog::*;
 pub use deployment::*;
@@ -91,7 +91,6 @@ pub use ask_user::*;
 pub use chat_lookup::*;
 pub use dispatch::*;
 pub use error_text::*;
-pub use events::*;
 pub use followup::*;
 pub use host_tools::*;
 pub use http_request::*;
@@ -115,6 +114,7 @@ pub use tool_spec::*;
 pub use trace::*;
 pub use turn_loop::*;
 pub use turn_stop::*;
+pub use wire::*;
 
 #[cfg(test)]
 mod guards;

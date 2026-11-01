@@ -295,7 +295,7 @@ impl<'a> AgentLoop<'a> {
         if self.streams() && !self.models.client().says_prompt_first() {
             if let Some(window) = self.state.llm_models.window(self.models.client()).await {
                 let guess = ContextUsage { prompt_tokens: estimate_prompt(sent_bytes, self.measured), completion_tokens: 0, context_length: Some(window) };
-                self.send(context_event(Some(step), guess, true)).await;
+                self.send(LoopEvent::context(Some(step), guess, true).into_value()).await;
             }
         }
         let events = self.streams().then_some(self.tx);
@@ -321,7 +321,7 @@ impl<'a> AgentLoop<'a> {
         if let (Some(usage), true) = (reply.usage, self.streams()) {
             self.ctx.context_usage = Some(usage);
             self.measured = Some(MeasuredStep { usage, sent: sent_bytes });
-            self.send(context_event(Some(step), usage, false)).await;
+            self.send(LoopEvent::context(Some(step), usage, false).into_value()).await;
         }
         let calls = || {
             reply
@@ -504,16 +504,16 @@ impl<'a> AgentLoop<'a> {
     /// The call begins: counted, and shown on the screen as running.
     pub async fn start_call(&mut self, call: &ToolCall, step: usize) {
         self.tool_calls += 1;
-        let start_event = json_event(
-            "tool_start",
-            [
-                ("tool", Value::String(call.name.clone())),
-                ("label", Value::String(self.hosts.label(&call.name).to_string())),
-                ("detail", Value::String(tool_call_detail(&self.ctx.tools, &call.name, &call.arguments))),
-                ("call_id", Value::String(call.id.clone())),
-                ("step", Value::Number(step.into())),
-            ],
-        );
+        let start_event = LoopEvent::ToolStart {
+            tool: call.name.clone(),
+            label: self.hosts.label(&call.name).to_string(),
+            detail: tool_call_detail(&self.ctx.tools, &call.name, &call.arguments),
+            call_id: call.id.clone(),
+            step,
+            agent_id: None,
+            agent_label: None,
+        }
+        .into_value();
         self.send(start_event.clone()).await;
         self.ctx.tool_trace.push(start_event);
     }

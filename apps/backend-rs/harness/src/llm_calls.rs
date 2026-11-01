@@ -175,19 +175,19 @@ impl ReplySink for StepEvents<'_> {
     /// gauge moves now rather than when the answer is done.
     async fn prompt_read(&mut self, usage: ContextUsage) {
         if let Some(tx) = self.tx {
-            let _ = tx.send(context_event(self.step, usage, false)).await;
+            let _ = tx.send(LoopEvent::context(self.step, usage, false).into_value()).await;
         }
     }
 
     async fn content(&mut self, text: &str) {
         if let Some(tx) = self.tx {
-            let _ = tx.send(step_chunk_event("draft_token", text, self.step)).await;
+            let _ = tx.send(LoopEvent::DraftToken { content: text.to_string(), step: self.step }.into_value()).await;
         }
     }
 
     async fn thinking(&mut self, text: &str) {
         if let Some(tx) = self.tx {
-            let _ = tx.send(step_chunk_event("thinking", text, self.step)).await;
+            let _ = tx.send(LoopEvent::Thinking { content: text.to_string(), step: self.step }.into_value()).await;
         }
     }
 
@@ -198,19 +198,15 @@ impl ReplySink for StepEvents<'_> {
         if !self.drafts.allows(draft, std::time::Instant::now()) {
             return;
         }
-        let mut fields = vec![
-            ("index", Value::from(draft.index)),
-            ("tool", Value::String(draft.tool.clone())),
-            ("lines", Value::from(draft.lines)),
-            ("bytes", Value::from(draft.bytes)),
-        ];
-        if let Some(target) = &draft.target {
-            fields.push(("target", Value::String(target.clone())));
-        }
-        if let Some(step) = self.step {
-            fields.push(("step", Value::from(step)));
-        }
-        let _ = tx.send(json_event("tool_draft", fields)).await;
+        let event = LoopEvent::ToolDraft {
+            index: draft.index,
+            tool: draft.tool.clone(),
+            lines: draft.lines,
+            bytes: draft.bytes,
+            target: draft.target.clone(),
+            step: self.step,
+        };
+        let _ = tx.send(event.into_value()).await;
     }
 }
 
@@ -242,7 +238,7 @@ pub async fn chat_once(
             |ahead| {
                 waited.store(true, std::sync::atomic::Ordering::Relaxed);
                 if let Some(tx) = events {
-                    let _ = tx.try_send(json!({"type": "status", "stage": "slot_wait", "ahead": ahead}));
+                    let _ = tx.try_send(LoopEvent::Status { stage: "slot_wait".to_string(), ahead: Some(ahead), completed: None, total: None, detail: None }.into_value());
                 }
             },
         ) => slot.map_err(|timeout| timeout.to_string())?,
@@ -252,7 +248,7 @@ pub async fn chat_once(
     // The wait is over: the answer's status goes back to what it was before
     // the queue.
     if let (true, Some(tx)) = (waited.load(std::sync::atomic::Ordering::Relaxed), events) {
-        let _ = tx.try_send(json!({"type": "status", "stage": "inference"}));
+        let _ = tx.try_send(LoopEvent::stage("inference").into_value());
     }
     // The row's model, used for the call and only for it: another call of
     // the same model goes on beside it, a different one on the group waits,

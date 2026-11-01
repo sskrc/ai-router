@@ -9,6 +9,7 @@
     "./arbiter": "./src/arbiter.generated.ts",
     "./chatTools": "./src/chatTools.generated.ts",
     "./hostTools": "./src/hostTools.generated.ts",
+    "./turn": "./src/turn.generated.ts",
     "./userJobs": "./src/userJobs.generated.ts"
   },
   "scripts": {

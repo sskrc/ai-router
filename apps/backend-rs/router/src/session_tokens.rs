@@ -23,7 +23,6 @@ use base64::Engine;
 use hmac::{Hmac, Mac};
 use rag_core::arbiter::gpu::LeaseClass;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
@@ -40,17 +39,23 @@ const MAX_END_USER_CHARS: usize = super::turns::request::MAX_END_USER_CHARS;
 /// How a short token is narrower than the token it stands on. What it does not
 /// say is the token's own. Every entry has to be inside what the token has.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct Narrowing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "Array<string>"))]
     pub services: Option<Vec<ServiceKind>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_providers: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_class: Option<LeaseClass>,
+    /// How many calls of each class at once, for the classes it names (the
+    /// token's own for the others).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "{ interactive?: number, user_job?: number, batch?: number }"))]
     pub concurrency: Option<Concurrency>,
     /// The built-in providers it keeps (`builtin:web`); the others go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,14 +196,31 @@ pub fn verify(db: &Db, presented: &str) -> Result<Option<TokenRecord>> {
     Ok(Some(TokenRecord { policy, end_user: Some(claims.u), ..parent }))
 }
 
+/// The body of `POST /v1/session-tokens`.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields, rename = "SessionTokenRequest"))]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub end_user: String,
     #[serde(default)]
     pub ttl_seconds: Option<u64>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Narrowing>"))]
     pub narrow: Narrowing,
+}
+
+/// What `POST /v1/session-tokens` answers.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SessionTokenResponse"))]
+pub struct Response {
+    /// The short token (`airs_…`), to give to the user's screen.
+    pub token: String,
+    pub end_user: String,
+    /// When it ends, in seconds since the epoch.
+    pub expires_at: i64,
+    pub ttl_seconds: u64,
 }
 
 fn refused(status: StatusCode, code: &'static str) -> ApiError {
@@ -207,7 +229,7 @@ fn refused(status: StatusCode, code: &'static str) -> ApiError {
 
 /// `POST /v1/session-tokens`: a short token for one user of the app that holds
 /// this token. A short token cannot make another.
-pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, body: axum::body::Bytes) -> std::result::Result<Json<Value>, ApiError> {
+pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, body: axum::body::Bytes) -> std::result::Result<Json<Response>, ApiError> {
     let token = principal.0;
     if token.end_user.is_some() {
         return Err(refused(StatusCode::FORBIDDEN, "session_token_not_allowed"));
@@ -232,7 +254,7 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     if short.len() > MAX_CHARS {
         return Err(refused(StatusCode::BAD_REQUEST, "invalid_session_token_request"));
     }
-    Ok(Json(json!({"token": short, "end_user": end_user, "expires_at": expires, "ttl_seconds": ttl})))
+    Ok(Json(Response { token: short, end_user, expires_at: expires, ttl_seconds: ttl }))
 }
 
 #[cfg(test)]

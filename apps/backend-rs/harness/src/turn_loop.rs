@@ -280,7 +280,7 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
                 // holds the error alone.
                 take_back_draft(tx, &mut agent.ctx, step, "", None).await;
                 let message = format!("(エラー: {})", shown_error(&error));
-                let _ = tx.send(json_event("token", [("content", Value::String(message.clone()))])).await;
+                let _ = tx.send(LoopEvent::Token { content: message.clone() }.into_value()).await;
                 let transcript_append = append_of(followup.as_ref(), &user_message, &agent.messages[added_from..]);
                 return TurnOutcome { end: TurnEnd::Failed, final_reply: message, thinking: agent.thinking, ctx: agent.ctx, transcript_append };
             }
@@ -315,12 +315,7 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
 
     if !stopped && max_agent_steps > 0 && step > max_agent_steps && final_reply.trim().is_empty() {
         final_reply = "最大ステップ数に到達しました。現在の Tool 実行結果から判断できる範囲で処理を停止しました。".to_string();
-        let _ = tx
-            .send(json_event(
-                "token",
-                [("content", Value::String(final_reply.clone()))],
-            ))
-            .await;
+        let _ = tx.send(LoopEvent::Token { content: final_reply.clone() }.into_value()).await;
     }
     ctx.final_answer = final_reply.clone();
     TurnOutcome { end: if stopped { TurnEnd::Stopped } else { TurnEnd::Answered }, final_reply, thinking, ctx, transcript_append }
@@ -330,7 +325,7 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
 /// the context is, then the end of the stream. A failed turn has no metadata.
 pub async fn send_closing_events(tx: &mpsc::Sender<Value>, outcome: &TurnOutcome) {
     if outcome.end == TurnEnd::Failed {
-        let _ = tx.send(json!({"type":"done"})).await;
+        let _ = tx.send(LoopEvent::Done.into_value()).await;
     } else {
         send_metadata_and_done(tx, &outcome.ctx).await;
     }

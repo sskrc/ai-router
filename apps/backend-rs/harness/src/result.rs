@@ -16,10 +16,21 @@ pub struct ToolDef {
     pub defer: Option<bool>,
 }
 
+/// Whether a call's result is its answer or its failure: the `type` of the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ToolEventKind {
+    ToolResult,
+    ToolError,
+}
+
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields, rename = "ToolResultFields"))]
 pub struct ToolResult {
     #[serde(rename = "type")]
-    pub event_type: String,
+    pub event_type: ToolEventKind,
     pub tool: String,
     pub call_id: String,
     pub step: usize,
@@ -33,6 +44,7 @@ pub struct ToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "number"))]
     pub duration_ms: Option<u128>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_count: Option<usize>,
@@ -43,21 +55,26 @@ pub struct ToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub sources: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub images: Vec<Value>,
     /// LLM 入力へ直接添付する base64 画像。イベント(SSE)には含めない。
     #[serde(skip)]
     pub llm_images: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub pending_operation: Option<Value>,
     /// Set when the pending operation ran without the user's click:
     /// `full_access` or `always` (chat-agent-upgrade-2026-09-20.md).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_approved: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub operation_result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub raw: Option<Value>,
     /// `error` told without what it quotes of a file, when it quotes any
     /// (`EditError`). What the model is told on a row whose reads wait for a
@@ -68,8 +85,16 @@ pub struct ToolResult {
     /// Not sent.
     #[serde(skip)]
     pub repeated: bool,
-    /// What only some tools' results carry.
+    /// A sub-agent's call carries the sub-agent's id and name (`tag_agent`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_label: Option<String>,
+    /// What only some tools' results carry: the fields of one of the payloads.
+    /// The TypeScript has them all, each one optional (`ToolResult` there is
+    /// `ToolResultFields` with the payloads of `ToolPayload`).
     #[serde(flatten)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub payload: ToolPayload,
 }
 
@@ -77,6 +102,7 @@ pub struct ToolResult {
 /// every tool's fields. Flattened into the event, so the screen reads the
 /// same fields.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum ToolPayload {
     #[default]
@@ -97,10 +123,13 @@ pub enum ToolPayload {
     Generated(GeneratedPayload),
     /// The fields an app's tool gave its result for the screen, beyond the
     /// ones every result has (`HostToolOutcome::Done::data`).
+    #[cfg_attr(feature = "ts", ts(type = "{ [key in string]?: unknown }"))]
     Fields(Map<String, Value>),
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct JobPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_uuid: Option<String>,
@@ -123,17 +152,23 @@ pub struct JobPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub jobs: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct UploadsPayload {
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub uploaded: Vec<Value>,
     pub uploaded_count: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct CodePayload {
     /// The code `run_code` ran, so the screen can show what was executed.
     pub code: String,
@@ -141,6 +176,7 @@ pub struct CodePayload {
     /// store. The bytes never ride in the trace: a JSON column over
     /// `MAX_JSON_CHARS` is dropped whole on the way into SQLite.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub figures: Vec<Value>,
     /// Whether its outputs go to storage (a card asks), when they were
     /// asked to.
@@ -149,20 +185,28 @@ pub struct CodePayload {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct FramesPayload {
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub figures: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct PresentedPayload {
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub presented_files: Vec<Value>,
 }
 
 impl ToolResult {
     pub fn ok(tool: &str, call_id: &str, step: usize, content: String) -> Self {
         Self {
-            event_type: "tool_result".to_string(),
+            event_type: ToolEventKind::ToolResult,
+            agent_id: None,
+            agent_label: None,
             tool: tool.to_string(),
             call_id: call_id.to_string(),
             step,
@@ -203,7 +247,7 @@ impl ToolResult {
         let error = error.into();
         let message = shown_error(&error.message);
         let mut out = Self::ok(tool, call_id, step, message.clone());
-        out.event_type = "tool_error".to_string();
+        out.event_type = ToolEventKind::ToolError;
         out.error = Some(message);
         out.retryable = Some(error.kind == Failure::Retryable);
         out.repeated = error.kind == Failure::Repeated;
@@ -324,6 +368,9 @@ impl ChatSessionState {
 /// What the screen is told of the files an `output=chat` call filed in the
 /// conversation: the call's card shows them.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct GeneratedPayload {
+    #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub generated: Vec<Value>,
 }

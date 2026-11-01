@@ -17,8 +17,9 @@ name = "ai_harness"
 path = "src/lib.rs"
 
 [features]
-# The TypeScript types of the wire, written into the web app by the backend's
-# test (`host_tools`).
+# The TypeScript types of the wire (the app's tools, the loop's events), written
+# into `apps/ai-types` by the tests of the backend (`host_tools`) and of
+# AI-Router (`turns::wire`).
 ts = ["dep:ts-rs"]
 # The helpers the backend's tests of the loop use (a loop of a test's own, the
 # MCP server of a test, the tools of a test).

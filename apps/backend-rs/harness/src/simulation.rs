@@ -39,7 +39,10 @@ pub fn create_simulation_tool_definition() -> ToolDef {
 
 /// What the screen is told of the page: where to fetch it and what to call it.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SimulationPayload {
+    /// `id`, `title`, `size` of the page the conversation holds.
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub simulation: Value,
 }
 

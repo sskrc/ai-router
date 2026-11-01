@@ -10,6 +10,7 @@ use super::request::{Decision, TurnBody};
 use super::settings::{turn_settings, TurnPolicy};
 use super::transcript::settle_dangling;
 use super::users::UserGuard;
+use super::wire::{OperationStatus, TurnEvent, TurnStatus};
 use crate::api::{ApiError, AppState};
 use crate::completion::{load_tables, parse_class, refused};
 use crate::limits::Permit;
@@ -21,7 +22,6 @@ use axum::body::Body;
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::llm::ContextUsage;
 use rand::RngCore;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -236,7 +236,7 @@ impl Run {
     async fn run(self, events: &mpsc::Sender<Value>) {
         let Run { live, ctx, models, hosts, files, body, decision, uid, class, row_name, .. } = self;
         let say = |event: Value| async { let _ = events.send(event).await; };
-        say(json!({"type": "turn_started", "turn_id": live.id, "model": row_name, "row": models.row().id, "class": crate::completion::class_name(class)})).await;
+        say(TurnEvent::TurnStarted { turn_id: live.id.clone(), model: row_name.clone(), row: models.row().id.clone(), class }.into_value()).await;
         // The caller's tools are kept by who runs them, for the run of a card
         // that was answered.
         ctx.chat.hosts.keep(uid, &hosts);
@@ -287,36 +287,36 @@ impl Run {
         let (mut kept, lost) = files.settle().await;
         kept.extend(files.produced_records());
         if !kept.is_empty() || !lost.is_empty() {
-            say(json!({"type": "files", "files": kept.iter().map(|record| record.json()).collect::<Vec<_>>(), "not_kept": lost})).await;
+            say(TurnEvent::Files { files: kept.iter().map(|record| record.object()).collect(), not_kept: lost }.into_value()).await;
         }
         let status = match outcome.end {
-            TurnEnd::Answered => "done",
-            TurnEnd::Stopped => "stopped",
-            TurnEnd::Failed => "failed",
+            TurnEnd::Answered => TurnStatus::Done,
+            TurnEnd::Stopped => TurnStatus::Stopped,
+            TurnEnd::Failed => TurnStatus::Failed,
             TurnEnd::WaitingApproval => {
                 if outcome.ctx.pending_operations.iter().any(is_question) {
-                    "waiting_answer"
+                    TurnStatus::WaitingAnswer
                 } else {
-                    "waiting_approval"
+                    TurnStatus::WaitingApproval
                 }
             }
         };
         if outcome.end == TurnEnd::Failed {
-            say(json!({"type": "error", "code": "turn_failed", "message": outcome.final_reply})).await;
+            say(TurnEvent::Error { code: "turn_failed".to_string(), message: outcome.final_reply.clone() }.into_value()).await;
         }
-        say(json!({
-            "type": "turn_end",
-            "status": status,
-            "answer": outcome.final_reply,
-            "thinking": outcome.thinking,
-            "transcript_append": outcome.transcript_append,
-            "operations": outcome.ctx.pending_operations.iter().filter_map(|operation| operation.get("operation_id").cloned()).collect::<Vec<_>>(),
-            "sources": outcome.ctx.sources,
-            "presented_files": outcome.ctx.presented_files,
-            "todos": outcome.ctx.todos,
-            "context_usage": outcome.ctx.context_usage.map(ContextUsage::to_json),
-            "row": models.row().id,
-        }))
+        say(TurnEvent::TurnEnd {
+            status,
+            answer: outcome.final_reply,
+            thinking: outcome.thinking,
+            transcript_append: outcome.transcript_append,
+            operations: outcome.ctx.pending_operations.iter().filter_map(|operation| operation.get("operation_id").and_then(Value::as_str).map(str::to_string)).collect(),
+            sources: outcome.ctx.sources,
+            presented_files: outcome.ctx.presented_files,
+            todos: outcome.ctx.todos,
+            context_usage: outcome.ctx.context_usage.map(UsageReading::from),
+            row: models.row().id.clone(),
+        }
+        .into_value())
         .await;
         live.abandon_calls();
     }
@@ -329,7 +329,8 @@ async fn run_approved(ctx: &ChatContext, uid: u32, operation_id: &str, events: &
     let taken = match take_pending_operation(ctx, operation_id, uid) {
         Ok(taken) => taken,
         Err(error) => {
-            let _ = events.send(json!({"type": "operation_done", "operation_id": operation_id, "status": "failed", "error": shown_error(&error)})).await;
+            let failed = TurnEvent::OperationDone { operation_id: operation_id.to_string(), status: OperationStatus::Failed, error: Some(shown_error(&error)) };
+            let _ = events.send(failed.into_value()).await;
             return;
         }
     };
@@ -348,9 +349,10 @@ async fn run_approved(ctx: &ChatContext, uid: u32, operation_id: &str, events: &
     };
     ctx.chat.operation_runs.record(uid, operation_id, run);
     let event = match &result {
-        Ok(_) => json!({"type": "operation_done", "operation_id": operation_id, "status": "executed"}),
-        Err(error) => json!({"type": "operation_done", "operation_id": operation_id, "status": "failed", "error": shown_error(&error.message)}),
-    };
+        Ok(_) => TurnEvent::OperationDone { operation_id: operation_id.to_string(), status: OperationStatus::Executed, error: None },
+        Err(error) => TurnEvent::OperationDone { operation_id: operation_id.to_string(), status: OperationStatus::Failed, error: Some(shown_error(&error.message)) },
+    }
+    .into_value();
     if result.is_err() {
         restore_pending_operation(ctx, taken, uid);
     }

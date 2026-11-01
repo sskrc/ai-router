@@ -27,15 +27,20 @@ pub const PATH_CHARS: usize = 1_024;
 
 /// One question, as the card shows it and the server keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct Question {
     pub question: String,
     /// A short heading for the card (`形式`, `保存先`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
     pub header: String,
     /// None: the free text is the answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<QuestionOption>>"))]
     pub options: Vec<QuestionOption>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub multi_select: bool,
     /// The answer is a place in storage, chosen from the folder tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,6 +49,7 @@ pub struct Question {
 
 /// What a question that asks for a place takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Pick {
     Folder,
@@ -51,9 +57,11 @@ pub enum Pick {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct QuestionOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
     pub description: String,
 }
 
@@ -61,6 +69,7 @@ pub struct QuestionOption {
 /// chosen (their labels), what was typed, and the place chosen from the
 /// folder tree.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct QuestionAnswer {
     #[serde(default)]
     pub selected: Vec<String>,

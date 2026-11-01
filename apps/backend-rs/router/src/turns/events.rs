@@ -11,8 +11,9 @@
 //! | `assistant_text` | `assistant_text`: the text of step `step` was not the answer |
 //! | `status`, `subagent_start`, `subagent_done` | the same |
 
-use ai_harness::{approval_key, is_question};
-use serde_json::{json, Map, Value};
+use super::wire::TurnEvent;
+use ai_harness::{approval_key, is_question, ApprovalCard, CardFormat, CardPreview, Question};
+use serde_json::{json, Value};
 
 fn renamed(mut event: Value, to: &str) -> Value {
     if let Some(fields) = event.as_object_mut() {
@@ -25,27 +26,28 @@ fn renamed(mut event: Value, to: &str) -> Value {
 /// (`title`, `summary`, `preview`), the key "always allow" is kept by, and the
 /// kind the caller draws it by. A card a caller's tool made is the card the
 /// caller gave; the harness's own are made of what the operation says.
-pub fn card_of(pending: &Value) -> Value {
-    if let Some(card) = pending.get("card").filter(|card| card.is_object()) {
-        let mut card = card.clone();
-        if let Some(fields) = card.as_object_mut() {
-            fields.entry("kind").or_insert_with(|| pending.get("kind").cloned().unwrap_or(Value::Null));
-        }
-        return card;
-    }
+pub fn card_of(pending: &Value) -> ApprovalCard {
     let kind = pending.get("kind").and_then(Value::as_str).unwrap_or("operation");
+    if let Some(card) = pending.get("card").filter(|card| card.is_object()) {
+        if let Ok(mut card) = serde_json::from_value::<ApprovalCard>(card.clone()) {
+            card.kind.get_or_insert_with(|| kind.to_string());
+            return card;
+        }
+    }
     let target = pending.get("target").cloned().unwrap_or(Value::Null);
     let title = target.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(kind);
     let summary = pending.pointer("/preview/summary").and_then(Value::as_str).unwrap_or_default();
-    let mut card = Map::new();
-    card.insert("title".into(), json!(title));
-    card.insert("summary".into(), json!(summary));
-    if let Some(arguments) = pending.get("arguments").filter(|arguments| !arguments.is_null()) {
-        card.insert("preview".into(), json!({"format": "json", "body": serde_json::to_string_pretty(arguments).unwrap_or_default()}));
+    ApprovalCard {
+        title: title.to_string(),
+        summary: summary.to_string(),
+        preview: pending
+            .get("arguments")
+            .filter(|arguments| !arguments.is_null())
+            .map(|arguments| CardPreview { format: CardFormat::Json, body: serde_json::to_string_pretty(arguments).unwrap_or_default() }),
+        approval_key: Some(approval_key(pending)),
+        kind: Some(kind.to_string()),
+        fields: None,
     }
-    card.insert("approval_key".into(), json!(approval_key(pending)));
-    card.insert("kind".into(), json!(kind));
-    Value::Object(card)
 }
 
 /// The events the router sends for one the loop made.
@@ -62,18 +64,13 @@ pub fn to_wire(event: Value) -> Vec<Value> {
             }
             let mut out = vec![renamed(event, "tool_end")];
             if let Some(pending) = pending {
-                let operation_id = pending.get("operation_id").cloned().unwrap_or(Value::Null);
+                let operation_id = pending.get("operation_id").and_then(Value::as_str).unwrap_or_default().to_string();
                 if is_question(&pending) {
-                    let questions = pending.pointer("/arguments/questions").cloned().unwrap_or_else(|| json!([]));
-                    out.push(json!({"type": "ask_user", "operation_id": operation_id, "questions": questions, "card": card_of(&pending)}));
+                    let questions = pending.pointer("/arguments/questions").cloned().and_then(|questions| serde_json::from_value::<Vec<Question>>(questions).ok()).unwrap_or_default();
+                    out.push(TurnEvent::AskUser { operation_id, questions, card: card_of(&pending) }.into_value());
                 } else {
-                    out.push(json!({
-                        "type": "approval_required",
-                        "operation_id": operation_id,
-                        "kind": pending.get("kind").cloned().unwrap_or(Value::Null),
-                        "approval_key": approval_key(&pending),
-                        "card": card_of(&pending),
-                    }));
+                    let kind = pending.get("kind").and_then(Value::as_str).unwrap_or("operation").to_string();
+                    out.push(TurnEvent::ApprovalRequired { operation_id, kind, approval_key: approval_key(&pending), card: card_of(&pending) }.into_value());
                 }
             }
             out
@@ -82,7 +79,8 @@ pub fn to_wire(event: Value) -> Vec<Value> {
         // What the router itself says of the turn goes as it is.
         "turn_started" | "files" | "turn_end" | "error" | "operation_done" => vec![event],
         // Nothing else is the router's to send: the closing events (`metadata`,
-        // `done`) are made by the turn's own end.
+        // `done`) are made by the turn's own end, and `session` and
+        // `tool_progress` are an app's own (`LoopEvent`).
         _ => Vec::new(),
     }
 }
@@ -121,7 +119,7 @@ mod tests {
     fn a_card_of_the_harness_is_made_of_its_operation() {
         let operation = json!({"operation_id": "op", "kind": "web_search", "arguments": {"tool": "web_search", "arguments": {"query": "q"}}, "target": {"path": "", "name": "Web 検索"}, "preview": {"summary": "検索します"}});
         let card = card_of(&operation);
-        assert_eq!((card["title"].as_str(), card["summary"].as_str(), card["kind"].as_str(), card["approval_key"].as_str()), (Some("Web 検索"), Some("検索します"), Some("web_search"), Some("web_search")));
-        assert_eq!(card["preview"]["format"], "json");
+        assert_eq!((card.title.as_str(), card.summary.as_str(), card.kind.as_deref(), card.approval_key.as_deref()), ("Web 検索", "検索します", Some("web_search"), Some("web_search")));
+        assert_eq!(card.preview.map(|preview| preview.format), Some(CardFormat::Json));
     }
 }
