@@ -107,6 +107,10 @@ fn the_policy_of_the_rag_system_token_is_one_the_router_takes() {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
     }
     assert!(policy.concurrency.batch > 0, "it asks for windows for its background work");
+    for provider in ["builtin:agent", "builtin:media", "builtin:web", "builtin:generate", "builtin:code"] {
+        assert_eq!(policy.tools.providers.get(provider), Some(&true), "the router's own tools of the turn are on for the app: {provider}");
+    }
+    assert!(!policy.tools.providers.contains_key("builtin:files"), "the files' tools are the app's own");
     // The admin's policy is the one in the setup's host steps.
     let tokens = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../setup/host/65-ai-router.sh")).unwrap();
     assert!(tokens.contains("printf '%s' '{\"admin\": true}'"));

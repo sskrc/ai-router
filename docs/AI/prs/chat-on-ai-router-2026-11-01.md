@@ -85,4 +85,28 @@ C5 の行に書き足す: RAG-System の設定のうち、上の最後の行の�
 
 ## 実機 (dev)
 
-(次のコミットで書く)
+HEAD (`9c61818a`) を `git archive` して dev の `clean-src-c3` で作り (3 分 5 秒)、`rag-backend`・`rag-index-worker` を入れ直した。`/api/fs/system/version` は `9c61818a`・`dirty: false`。**スキーマが変わった** (`ai_chat_messages.transcript`) ので、`copy_rows.py` で DB を作り直して行を写した (52 表、行数の差 0、`integrity_check` ok、旧い DB は `/srv/rag-data/metadata/metadata.db.bak-c3-2026-11-01`)。実の Ollama (`gemma4:e4b`) と本物の `rag-ai-router` で、使い捨ての会話 (終わりに全部消した) を `curl` 相当の SSE (`c3_probe.py`) で通した。
+
+| 確かめ | 結果 |
+| --- | --- |
+| モデルの一覧 | `/ai/status` の `models.chat.available` は AI-Router の行 1 つ (`6600b5867acd`)。AI-Router の表に無い RAG-System 側の外部 API の行 (Anthropic) は、一覧から消える (表が違うため。C5 で表を揃える) |
+| 会話 | 「私の名前は太郎です」→ 次のターン「私の名前は?」に「太郎さんです」。`session`・`context`・`draft_token`・`metadata`・`done` の順で、行は `complete`。2 ターン目の `messages` は 1 ターン目の記録 |
+| ファイルのツール | `list_files` を実際のストレージに。`tool_start`→`tool_result`、フォルダ名を答えた |
+| カード・拒否 | `create_directory` でカード (`kind: create_directory`、鍵 `host:app:create_directory`、これまでの操作の形)。拒否は `decisions` に届き、フォルダは作られない |
+| カード・承認 | クリックで `フォルダを作成しました: /c3-probe-dir` (カードの結果)。続きのターンでは、AI-Router の `execute` が同じ結果を受け、記録の tool メッセージに「結果: フォルダを作成しました」(2 回目は走らない)。作ったフォルダは API で消した (ごみ箱) |
+| 停止 | 5 つ目の文字で `/ai/chat/stop`。行は `stopped`・`1\n2\n3` までを残した |
+| つなぎ直し | 流れている途中で `GET /ai/chat/sessions/{id}/stream`: 最初から最後まで 215 件、本文が一致 |
+| 添付 | 録音 (WAV) と画像 (PNG) を付けて送ると、AI-Router の仮置きに置かれ、行のファイルの id が AI-Router の id (`file_…`)。モデルは `open_original_file chat:<その id>` で画像を読めた (RAG-System の側の道具が AI-Router の id を解く) |
+
+**見つけて直したこと** (実機の出力から):
+
+- `ユーザー依頼:` の札がターンの記録に 2 つ付いた (AI-Router の札と RAG-System の札)。言葉だけの文は、札を付けない。
+- AI-Router が、カードの呼び出しを外した後に残す、空のアシスタントのメッセージが記録に入る。モデルの server (Anthropic) は空を断るので、次のターンに渡すときに外す。
+- AI-Router の行に表示名が無いとき、画面のメニューが行の id だけになった。モデル名を使う。
+- **`rag-system` のトークンの方針に、AI-Router のツール (`builtin:agent`・`media`・`web`・`generate`・`code`) が入っていなかった** (R7 のセットアップが「ターンのツールは何も on にしない」としていた)。ターンに出るのは `FsHost` と `tool_search` だけで、`media_transcript`・`view_image`・`todo_write`・`ask_user`・`task` は「使えません」になった。セットアップの方針 (`ai_router_app_policy`) に足し、試験 (`the_policy_of_the_rag_system_token_is_one_the_router_takes`) で見る。
+
+**未** (実機で確かめていない):
+
+- AI-Router のメディアのツール (`media_transcript`・`view_image`・分離・高解像度化) と `ask_user`・Web 検索・MCP のカード。dev の `rag-system` トークンの方針を直す (管理者のトークンを作る) 操作が、自動の権限の確認で断られた。**決めてほしいこと 4**: dev の `./async-setup.sh` を流し直すか、管理画面で `rag-system` の方針の `tools` に上の 5 つを足す。足せば、`c3_probe.py attach` で録音の文字起こしを確かめられる。
+- 実画面 (CDP) での会話・カード・添付。画面のコードは変えておらず、出来事の形は試験が `LoopEvent` として読んで確かめている。e2e の台本も流していない。
+- 上の修正 (札・空のメッセージ・表示名・方針) を入れた版の dev への反映。コミットのあと入れ直す。
