@@ -10,7 +10,7 @@
 
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
-| D2 | リポジトリを分ける (下の「D2 の手順」)。**利用者の許可を取ってから**。新しいリポジトリを作る・push する・名前・公開か非公開かを、許可なしに決めない | C5・D1 (済み)・利用者の許可 | 許可待ち。手順だけを書いた (2026-11-02)。リポジトリは作っていない・push していない |
+| D2 | リポジトリを分ける (下の「D2 の手順」)。許可は出ている (2026-11-02: 利用者 `sskrc` の下に**非公開の** `ai-router` を作る・履歴を書き換えた**写し**を push する・このリポジトリには通常のコミットだけを積む) | C5・D1 (済み) | **途中** (2026-11-02)。段 0 済み (タグ `pre-ai-router-split-2026-11-02`)。段 1 は 1-a〜1-c が済み、残りは下の「段 1 の進み具合」。リポジトリは**まだ作っていない** (段 1 が済むまで 2 以降に進まない)。記録: [ai-router-split-2026-11-02.md](../../prs/ai-router-split-2026-11-02.md)・事実: [ai-router-split-coupling-2026-11-02.md](../../research/open/ai-router-split-coupling-2026-11-02.md) |
 | C3-実機 | AI-Router のメディアのツール (`media_transcript`・`view_image` ほか)・`ask_user`・Web 検索・MCP のカードを、実の LLM で確かめる | 利用者の操作 (録音・画像の添付・実ブラウザ・MCP の用意) | 一部済み (ask_user・チャット・検索・読み上げは dev で確認)。残りは下の「C3 の実機」 |
 | C5-実機 | `./async-setup.sh --dev` の全体 (コンテナを作り直す道)・設定の画面と管理画面を dev の実ブラウザで開く・音楽と画像の生成の実機 | 利用者の操作 (dev を壊す恐れ) | 未 |
 | S | セキュリティの見直しの直しの残り: 関門-1〜4・MCP の uid・`read_header`・RAG-System 本体の許可ホストの検査 | | 別の文書が持つ: [ai-router-security-fixes-remaining-2026-11-02.md](ai-router-security-fixes-remaining-2026-11-02.md) |
@@ -61,6 +61,28 @@
 - `apps/ui-kit/src/testing/backendSource.ts`・`apps/chat-ui/src/__tests__/packageBoundary.test.ts` は、`apps/backend-rs/` の Rust のソースを読んで、型や名前の食い違いを検査する。AI-Router の側の Rust (`router/`・`harness/`) だけを読む形にし、RAG-System の Rust を読む検査は RAG-System 側に残す。
 - `apps/ai-types/src/*.generated.ts` は Rust の試験が書く。書き先は、AI の型は AI-Router の `ai-types`、RAG-System の `api.generated.ts` などは `apps/frontend-web/src/types/`。`RAG_WRITE_GENERATED=1` で流す試験が、どちらのリポジトリでも自分の生成物だけを書く。
 - 3 つの `eslint.config.js` と `apps/ai-router-admin/src/shared.test.ts`・`src/api/itemBody.ts`・`public/theme-init.js`、`apps/ui-kit/src/shortcuts/registry.ts`・`src/utils/fileExtensions.ts` は、`frontend-web` を名指している (どれも説明か、別名の設定。移すときに 1 つずつ読む)。
+
+### 段 1 の進み具合 (2026-11-02)
+
+段 1 を始めて測ると、「`fs` が AI の部品を読む」の大半は試験の道具で、本番の読みは薄い。**しかし `fs` の `ai_chat` はハーネスの枠組みの上に建っており**、`ai-host-contract` は手順 (2) の「`host_tools`・`wire`・`result`・`text` の一部」より広い (事実は [ai-router-split-coupling-2026-11-02.md](../../research/open/ai-router-split-coupling-2026-11-02.md) の節 2〜4・7)。✅ は検証が通ったものだけ。
+
+| 番号 | 内容 | 状態 |
+| --- | --- | --- |
+| 1-a | `ai-contract` を切る: `ai_services`・`thinking`・`byte_lines`・`LeaseClass`・`engine` (`EngineAbout`・`Voice`・`SeparationModel`・`OutputShape`・上限の定数・`EncodedTexts`)・`music` (`MusicCapabilities` ほか)・`transcription` (答えの型)・`tool_policy`・`image_upscale` (モデル表)。rag-core は再エクスポートで今のパスを保つ | ✅ |
+| 1-b | `ai-router-client` が rag-core を読まない (依存は `ai-contract` だけ。`RouterClient::of` は `reqwest::Client`) | ✅ |
+| 1-c | 確認の台本が `frontend-web/e2e/lib.mjs` を借りない (`apps/e2e-kit/chrome.mjs`) | ✅ (管理画面の台本の本物の実行は未) |
+| 1-d | `llm::{ToolCall, ContextUsage}`・`row_choice::RowLiveness`・`openai_compat::{image_part, guess_image_mime}`・`ai_backends::{AiAssignments, Purpose}`・`ai_service_client::mock` の材料 (`wav_bytes` ほか) の持ち主を決めて動かす。fs の本番が読む | 未 |
+| 1-e | 高解像度化: RAG-System が `GET /v1/engines` の `upscale` (モデル・上限) を読み、`image_upscale` の静的な表と env (`AI_IMAGE_UPSCALE_MODEL_ID`) を読まなくする | 未 |
+| 1-f | **`ai-host-contract` の中身を決めて切る** (`contract`・`result`・`tool_spec` の道具の表の枠組み・`args`・`schema`・`ports`・`followup`・`wire`・`text` ほか。約 5,000 行。`tool_spec` の `Offer` は `Settings` と `Liveness` を読む) | 未 (**決めてほしい**: 下の A) |
+| 1-g | fs の中のループの残り (`ServerChat` の `ChatContext`・`server_ports`・`deployment_env`) と `ai_chat/loop_tests/` (16 ファイル・5,185 行・試験 122 件、fs のサーバーが要る) の行き先 | 未 (**決めてほしい**: 下の B) |
+| 1-h | `Settings` の `Kind::Carried` 8 行と `ai_tool_policy` を、ハーネスが読む AI-Router の設定の型に移す (rag-core の `Settings` の AI の行を 0 に) | 未 (1-f・1-g の後) |
+| 1-i | `apps/ai-types` の生成物のうち書き手が fs の 4 つ (`aiApi`・`userJobs`・`chatTools`・`hostTools`) の持ち主 (節 7) | 未 (**決めてほしい**: 下の C) |
+
+**決めてほしいこと**
+
+- **A. `ai-host-contract` の広さ。** (2)(b) は「`host_tools`・`wire`・`result`・`text` の一部」と書くが、`fs_host.rs`・`tools.rs` は `ToolSpec`・`Offer`・`Switch`・`ToolError`・`ToolResult`・`ToolDef` の枠組みで道具を書き、`ports` の `ChatFiles`・`PendingStore`・`ImageCopy` も本番で使う。(i) 広い取り決めの crate にする (約 5,000 行、`Settings` に頼る部分を切る必要がある)、(ii) `fs_host` の道具を `HostToolSpec` (呼び手の取り決め) だけで書き直し、枠組みの側 (`tool_spec`・`Offer`・`Switch`) は harness に残す。出来上がりは (ii) のほうが取り決めが小さいが、`fs_host`・`tools`・`fs_helpers` (約 4,000 行) の書き直しになる。
+- **B. `loop_tests/` の行き先。** fs のサーバーが要るので harness の crate へは動かせない。(i) 消す (ループの確かめは harness の試験 63 件と `router/src/turns/tests.rs`・`router/tests` と、段 6 の実物の確認に任せる。ループ・承認・MCP・質問・フォローアップ・道具の表を通した確かめは `loop_tests/` だけなので、減る)、(ii) harness の crate に試験用の呼び手 (メモリ上のファイルの `HostTools`) を作って写す (大きい)、(iii) fs の dev-dependency に `ai-harness` を残す (rag-core が別の写しになるので型が食い違う。勧めない)。
+- **C. `aiApi`・`userJobs`・`chatTools`・`hostTools` の型の持ち主。** チャットの部品が読む型で、書き手が fs。`hostTools`・`chatTools` は `ai-host-contract` (A) の型なら AI-Router の側で書ける。`aiApi` (`/ai/status` ほか)・`userJobs` (ジョブ API) は、チャットの部品が「アプリの API に期待する形」で、(i) `ai-host-contract` の型にして fs がそれを返す、(ii) チャットの部品が自分で型を持ち、fs の試験が満たすことを見る、のどちらか。
 
 ### 手順
 

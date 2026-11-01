@@ -51,4 +51,11 @@ rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`a
 
 ## 状態
 
-D2 は**途中**。段 1 の残りは、次のとおり (事実は [ai-router-split-coupling-2026-11-02.md](../research/open/ai-router-split-coupling-2026-11-02.md))。
+D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。
+
+済み: 段 0・段 1 の 1-a〜1-c。残りの段 1 (1-d〜1-i) と、決めてほしいこと A・B・C は、[ai-router-remaining-2026-11-02.md](../plan/open/ai-router-remaining-2026-11-02.md) の「段 1 の進み具合」にある。段 2 以降の手順は同じ文書の「手順」のとおりで、ここまでで変わったのは次の点だけ: 移すものの一覧に `apps/backend-rs/contract/` と `apps/e2e-kit/` を足す・`music_score`・`gpu_inventory`・`text_tokens` は移さない (router が読まない)。
+
+## ずれの恐れがある写し (これまでに作ったもの)
+
+- `apps/backend-rs/router/client/src/body.rs`: rag-core の `http` の上限付きの読み取りの写し (約 50 行)。
+- `apps/e2e-kit/chrome.mjs`: `apps/frontend-web/e2e/lib.mjs` の汎用の半分の写し。
