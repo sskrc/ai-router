@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -24,6 +24,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
+- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
 - セットアップ (R7): `async-setup.sh` が AI-Router を入れる (ユニット `rag-ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン)。RAG-System と同じ機械に入れる形と、AI-Router だけのノード (`RAG_NODE_ROLE = "ai"`) がある ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))
 
@@ -880,6 +881,107 @@ RAG-System の設定 `ai_assignments` (`chat`・`caption`・`subtitle_translatio
 - AI-Router に無い `id` (前の形の値・行が外れた) は飛ばし、残りが無ければ既定に戻ります。書き換える移行はしません。AI-Router に届かない間は、保存した値を表示し (画面が「届かない」と言う)、キャプションと字幕の翻訳は、答えが来るまで始めません (インデックスは待ち行列で待つ)。
 - 1 か所で決めます: `services::assignments` (`models`・`chat_default`・`effective`・`first_answering`)。設定の画面の報告・チャットの既定・インデックスのキャプション・字幕の翻訳・吹き替えの訳が、みなここを読みます。
 
+## 組み込み: ほかのアプリに置く
+
+ほかのアプリにチャットを置く手順です (段 D1)。例は `apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `apps/ai-router-sdk-ts/` (`@rag-system/ai-router-sdk`。API は [README](../apps/ai-router-sdk-ts/README.md))、画面は `apps/chat-ui/` の `<ai-chat>` ([README](../apps/chat-ui/README.md)) です。
+
+```
+利用者のブラウザ             アプリのサーバー (SDK)                AI-Router
+ <ai-chat> ─────────▶ ChatBackend: 会話の保存・アプリのツール ─────▶ ハーネス・組み込みツール
+ (1 ファイルの束) ◀─────  画面の出来事 (SSE)               ◀───── host_tool_call・カード・turn_end
+                        アプリのツールを実行して POST で返す ─────▶
+```
+
+- つなぐ向きは「アプリのサーバー → AI-Router」だけです。AI-Router はアプリのツールを、アプリが開いた流れの `host_tool_call` で頼み、アプリは結果を POST で返します。
+- 会話はアプリが持ちます。AI-Router が返す `transcript_append` を保存し、次のターンの `messages` に足して送り返します。
+- アプリのトークン (`air_…`) はサーバーだけが持ちます。ブラウザには渡しません。
+
+### 1. トークンを作る
+
+アプリごとに 1 つ、管理の CLI で作ります。方針は、アプリが使うものだけを与えます。
+
+```bash
+cat > policy.json <<'EOF'
+{ "models": ["*"], "services": ["llm"], "max_class": "interactive", "files_bytes": 1048576 }
+EOF
+TOKEN=$(ai_router token create --name notes-app --policy policy.json)   # air_… は、アプリのサーバーの環境変数にだけ置く
+```
+
+- 組み込みツール (`web`・`code` ほか) や外部 MCP を使わせるなら、`tools`・`mcp_servers` を足します。例のアプリは、自分のツールだけを使うので要りません (要求の `builtin: []`)。
+- `services` に `llm` があれば、モデルの一覧 (`GET /v1/capabilities`) とチャットが使えます。ファイルを預ける (`POST /v1/files`) なら `files_bytes` が要ります。
+
+### 2. 短いトークンで利用者ごとに分ける
+
+`SessionTokens` が、利用者ごとの短いトークン (`POST /v1/session-tokens`) を作り、期限の前に作り直します。`ChatBackend` は、ターンをこの短いトークンで頼むので、仮置きのファイルと確認待ちのカードは**利用者のもの**になります (別の利用者・アプリ自身のトークンからは見えません)。
+
+ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。例の `GET /api/short-token` がその形です。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。
+
+### 3. ターンを中継する
+
+```ts
+const backend = new ChatBackend({ client, store, tools, model });   // client: アプリのトークンの AiRouterClient
+const live = await backend.run(利用者, { sessionId, text });          // 会話が無い・ターンが走っている・カードが無い、は ChatError
+return live.response();                                              // 画面が読む出来事 (text/event-stream)
+```
+
+- 画面が読む出来事の形に直すのは SDK です (`content` は `draft_token` か `token`、`tool_end` は `tool_result` か `tool_error` でカードはその結果に載る、`session`・`metadata`・`done` は呼び手が作る)。RAG-System の `ai_chat/router_screen.rs` と同じ規則です。
+- 流れが途中で切れたら、最後の番号の次から `GET /v1/turns/{id}/stream?after=` で取り直します。画面が離れても、ターンは最後まで動き、会話に書かれます。戻ってきた画面は `backend.follow()` で最初から読み直せます。
+- 止める: `backend.stop(利用者, sessionId)` (AI-Router の `…/stop` を呼ぶ)。AI-Router の誤りは `AiRouterError` で、`code` を保ちます。
+
+### 4. アプリのツールを登録する
+
+```ts
+defineHostTool({
+  name: 'save_note', description: '…', inputSchema: { … },
+  approval: 'always',                                                   // 利用者のクリックを待つ
+  preview: (note) => ({ card: { title, summary, preview: { format: 'text', body } }, operationRef: 固定の印 }),
+  execute: async (note, { owner, operationRef }) => { /* 印がカードのものと合うか確かめて、書く */ },
+});
+```
+
+確認の要るツールの流れは、[確認待ち](#確認待ち) のとおりです。
+
+1. モデルが呼ぶと、AI-Router が `host_tool_call` (`phase: preview`) を出し、SDK が `preview` を呼んで、カードと `operation_ref` を返します。
+2. カード (`approval_required`) が画面に出て、ターンは `waiting_approval` で終わります。カードは会話の保存先に残ります。
+3. 利用者が押すと、画面は次の要求に `decision` を載せて送ります。SDK がそれを `POST /v1/turns/{id}/decisions` に送ると、AI-Router は `phase: execute` と `operation_ref` で `execute` を頼み、続きのターンが結果を踏まえて答えます。
+4. 拒否なら、何も実行しません。同じ呼び出しが 2 度届いても (流れを取り直したとき) `execute` は 1 回です。
+
+`operationRef` は、利用者が見たものと実行するものを結ぶ印です (ファイルの版の hash など)。`execute` は、いまの状態が印と合わなければ `HostToolFailure` で断ります。印の値が無いときは、欄ごと送りません。
+
+手元の MCP サーバー (stdio) も、アプリのツールにできます (`@rag-system/ai-router-sdk/mcp` の `mcpHostTools`)。サーバーはアプリが起こし、AI-Router からは届きません。読むだけと宣言したツールは確認なしで動き、ほかは確認待ちになります。
+
+### 5. 会話を保存する
+
+保存先は `ConversationStore` (`list`・`load`・`save`・`remove`) で、アプリが決めます。メモリ版 (`MemoryConversationStore`)・JSON のファイル版 (`JsonFileConversationStore`。会話 1 つが 1 ファイル、書き込みは置き換え) があり、実際のアプリは自分の DB で実装します。会話は持ち主 (アプリの利用者の文字列) ごとで、別の持ち主の会話は見つかりません。`transcript_append` はターンのアシスタントの行に保存し、`messages` として送り返します (SDK がします)。
+
+### 6. チャットの部品を置く
+
+バンドラの無いページには、1 ファイルの束を使います (`pnpm --filter @rag-system/chat-ui build:bundle`)。アプリのサーバーが、パッケージの `exports` (`@rag-system/chat-ui/bundle`・`bundle.css`) から 2 ファイルを返します。
+
+```html
+<link rel="stylesheet" href="/chat-ui/ai-chat.bundle.css" />
+<script type="module" src="/main.js"></script>      <!-- import './chat-ui/ai-chat.bundle.js'; chat.transport = httpTransport() -->
+<ai-chat id="chat" locale="ja" theme="dark"></ai-chat>
+```
+
+チャットは、サーバーとの通信を `ChatTransport` (会話の一覧・ターン・止める・設定ほか) としてアプリから受けます。例の `public/chatTransport.js` は、アプリのサーバーの道に合わせた 1 つで、使わない呼び出し (添付の録音・読み上げ) は `unsupportedTransport` に任せます。カードの「実行」を押しても、例では何も実行せず、次の要求の `decision` で SDK がツールを実行します。
+
+- ページの CSP は `script-src 'self'; style-src 'self'; font-src 'self' data:; connect-src 'self'` で足ります (インラインのスクリプト・スタイルは足さない)。例のサーバーがヘッダで送り、確かめが破れていないことを見ています。
+- 数式 (KaTeX) の出力は `style` 属性を使うので、`style-src 'unsafe-inline'` を許さないページでは数式の寸法が崩れます ([chat-ui の README](../apps/chat-ui/README.md))。
+
+### 7. 注意
+
+- **アプリのトークンをブラウザに渡さない。** 例の確かめは、ページの 6 つのファイルと API の答えにトークンが無いこと、短いトークンがアプリのものでないこと、短いトークンが別のトークンを作れないことを見ています。
+- **HTTPS**: ブラウザとアプリのサーバーの間、アプリのサーバーと AI-Router の間 (同じ機械でなければ) は HTTPS にします。AI-Router の待ち受けは平文なので、前にプロキシを置きます (TLS は前のプロキシで終端)。セッションの cookie には `Secure` を付けます。
+- **CORS**: 画面はアプリのサーバーに同じオリジンで話すので、設定は要りません。別のオリジンのページが短いトークンで AI-Router に直接つなぐときは、トークンの `cors_origins` にそのオリジンを入れます (ただし、`cors_origins` はまだ何も制御しません。[方針の欄](#方針-policy))。
+- **利用者の確かめと、変更を伴う要求の出どころ** (例は `Origin` を見る) はアプリの仕事です。SDK の `owner` には、アプリがログインで確かめた利用者を渡します。
+- AI-Router が会話を持たないので、保存先を失うと会話も失います。バックアップはアプリの保存先で行います。
+
+### 8. 確かめる
+
+- `apps/ai-router-sdk-ts` の `pnpm test`: 偽の AI-Router (R6 の API を話す小さな HTTP サーバー) に対して、ターン・呼び手のツールの往復・カード (承認で 1 回だけ実行・拒否で何も実行しない)・`transcript_append` の送り返し・停止・つなぎ直し・遅れて来た読み手・短いトークン・アップロード・stdio の MCP を確かめます。
+- `apps/example-minimal-chat` の `pnpm check:example`: 本物の `ai_router` を使い捨ての DB と別のポートで起こし (モデルだけ台本の偽物)、例のサーバーをつないで、headless Chrome でチャットの往復・読むツール・確認のカードの承認と拒否・再読み込み・利用者の分離を通します (`AI_ROUTER_BIN` か `cargo build -p ai-router` が要ります)。
+
 ## 予定
 
-方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、RAG-System 側のつなぎ (段 C。C1 は済み、C4 でファイルのジョブを載せ替えた。C2・C3 でインデックスとチャットを載せ替える)・サーバー用の SDK (D1)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。
+方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、RAG-System 側のつなぎ (段 C。C1 は済み、C4 でファイルのジョブを載せ替えた。C2・C3 でインデックスとチャットを載せ替える)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。サーバー用の SDK (D1) は [組み込み](#組み込み-ほかのアプリに置く) に書きました。

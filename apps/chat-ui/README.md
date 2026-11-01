@@ -74,6 +74,27 @@ chat.transport = myTransport();                  // 通信は必ず渡す。渡�
 | `FilePreview`・`PathPicker`・`ScoreViewer`・`PresentedFiles`・`PresentedThumbnailSync`・`BackLayer`・`openInExplorer` | 何も描かない | ファイルを持つアプリの部品 (React の部品なので、渡すのは React を使うアプリ) |
 | `simulationPage` | **無い** | シミュレーションを動かすページの場所 (下) |
 
+## バンドラの無いページ: 1 ファイルの束
+
+React・ui-kit・型・`<ai-chat>` の登録まで入った自己完結の ES モジュール 1 つと、CSS 1 つ。`pnpm build:bundle` が `dist/` に書く
+(`vite.bundle.config.ts`。`pnpm build` の出力と同じ `dist/` に並ぶ)。
+
+| ファイル (`exports` の行) | 中身 |
+| --- | --- |
+| `@rag-system/chat-ui/bundle` (`dist/ai-chat.bundle.js`) | 読み込むと `<ai-chat>` が登録される。ページのスクリプトに要るもの (`defineAiChatElement`・`ChatTransportError`・`unsupportedTransport`・`noSpeech`) をここから export する |
+| `@rag-system/chat-ui/bundle.css` (`dist/ai-chat.bundle.css`) | ui-kit の基本の CSS・チャットの CSS Modules・スキン。数式の字体は `data:` の URL で入っている (ページの `font-src` に `data:` を許す) |
+
+```html
+<link rel="stylesheet" href="/chat-ui/ai-chat.bundle.css" />
+<script type="module" src="/main.js"></script>   <!-- main.js: import './chat-ui/ai-chat.bundle.js' -->
+...
+<ai-chat id="chat" locale="en" theme="dark"></ai-chat>
+```
+
+`<script type="module">` 1 本と `<link>` 1 本が、ページに足すものの全部です。インラインのスクリプト・スタイルは足しません (`script-src 'self'`・
+`style-src 'self'` のページで動く)。ダイアログの読み込み (`import()`) は 1 ファイルに折り込んであります。配るのは組み込む側の仕事で、
+`apps/example-minimal-chat/` は、パッケージの `exports` 越しに 2 ファイルを見つけて自分のサーバーから返す形です。
+
 ## 訳
 
 要素は自分の i18next の実体を持つ (`i18next.createInstance()`)。ui-kit の束とチャットの束 (`elementLocales.ts`) で始めて、
@@ -95,8 +116,8 @@ React のアプリは、要素を使わずに ui-kit の束 (`@rag-system/ui-kit
   ページの層なしの CSS が勝つ。
 - **`dist/` を読むバンドラ** (`examples/plain-html`): `pnpm build` が書く `dist/chat-ui.css` (ui-kit の基本の CSS・チャットの
   CSS Modules・スキンを 1 つにしたもの) を `<link>` で読む。インラインの `<style>` は足さない。`dist/` の JS は ui-kit・
-  ai-types・react を外の依存として import するので、これも束ねるバンドラが要る。依存まで束ねた 1 ファイルを
-  ブラウザに直接読ませる配り方 (バンドラの無いページ向け) は、パッケージを配る形が決まる D1・D2 で決める。
+  ai-types・react を外の依存として import するので、これも束ねるバンドラが要る。バンドラの無いページは、依存まで束ねた
+  1 ファイルを読む (次の「バンドラの無いページ」)。
 - 要素は `display: block; height: 100%` (層の中)。大きさはページが決める (`ai-chat { height: 600px }`)。
 
 light DOM の代償として、次のことをページが受け入れる。

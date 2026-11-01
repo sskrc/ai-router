@@ -1,0 +1,2 @@
+# What `pnpm build` writes (the JavaScript Node runs; the types are read from src/).
+dist/

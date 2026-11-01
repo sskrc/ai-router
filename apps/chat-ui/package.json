@@ -21,14 +21,17 @@
     "./assets/simulation-host.html": "./assets/simulation-host.html",
     "./assets/simulation-host.js": "./assets/simulation-host.js",
     "./testing/WithChatHost": "./src/testing/WithChatHost.tsx",
-    "./testing/fakeChatHost": "./src/testing/fakeChatHost.ts"
+    "./testing/fakeChatHost": "./src/testing/fakeChatHost.ts",
+    "./bundle": "./dist/ai-chat.bundle.js",
+    "./bundle.css": "./dist/ai-chat.bundle.css"
   },
   "scripts": {
     "build": "vite build",
     "check:example": "node examples/check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:bundle": "vite build --config vite.bundle.config.ts --configLoader runner"
   },
   "peerDependencies": {
     "i18next": "^25.8.10",

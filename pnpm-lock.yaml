@@ -85,6 +85,34 @@ importers:
         specifier: ^5.0.3
         version: 5.0.5(@types/node@24.19.2)(vite@7.3.7(@types/node@24.19.2))
 
+  apps/ai-router-sdk-ts:
+    dependencies:
+      '@rag-system/ai-types':
+        specifier: workspace:*
+        version: link:../ai-types
+    devDependencies:
+      '@eslint/js':
+        specifier: ^9.39.1
+        version: 9.39.4
+      '@types/node':
+        specifier: ^24.12.0
+        version: 24.12.0
+      eslint:
+        specifier: ^9.39.1
+        version: 9.39.4
+      globals:
+        specifier: ^16.5.0
+        version: 16.5.0
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      typescript-eslint:
+        specifier: ^8.48.0
+        version: 8.57.0(eslint@9.39.4)(typescript@5.9.3)
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@types/node@24.12.0)(jsdom@26.1.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.1(@types/node@24.12.0)(terser@5.46.0))
+
   apps/ai-types:
     devDependencies:
       typescript:
@@ -154,6 +182,34 @@ importers:
       vitest:
         specifier: ^5.0.3
         version: 5.0.3(@types/node@24.12.0)(jsdom@26.1.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.1(@types/node@24.12.0)(terser@5.46.0))
+
+  apps/example-minimal-chat:
+    dependencies:
+      '@rag-system/ai-router-sdk':
+        specifier: workspace:*
+        version: link:../ai-router-sdk-ts
+      '@rag-system/chat-ui':
+        specifier: workspace:*
+        version: link:../chat-ui
+    devDependencies:
+      '@eslint/js':
+        specifier: ^9.39.1
+        version: 9.39.4
+      '@types/node':
+        specifier: ^24.12.0
+        version: 24.12.0
+      eslint:
+        specifier: ^9.39.1
+        version: 9.39.4
+      globals:
+        specifier: ^16.5.0
+        version: 16.5.0
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      typescript-eslint:
+        specifier: ^8.48.0
+        version: 8.57.0(eslint@9.39.4)(typescript@5.9.3)
 
   apps/frontend-web:
     dependencies:

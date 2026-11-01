@@ -46,15 +46,21 @@ const importsOf = (file: string): string[] => {
 
 describe('the exports table', () => {
     const targets = Object.entries(exportsTable).map(([key, target]) => ({ key, path: join(ROOT, target) }));
+    // What a build writes (`pnpm build:bundle`: the one-file build for a page with no bundler). The row is the file's name; the file is there once it is built.
+    const built = targets.filter(({ path }) => relative(ROOT, path).startsWith('dist/'));
+    // The source the one-file build is made from: a way in that is not a row.
+    const BUNDLE_ENTRY = join(SRC, 'bundle.ts');
 
-    it('names only files that exist, and no test', () => {
-        expect(targets.filter(({ path }) => !existsSync(path)).map(({ key }) => key)).toEqual([]);
+    it('names only files that exist (the build\'s excepted), and no test', () => {
+        expect(targets.filter(({ path }) => !built.some((one) => one.path === path) && !existsSync(path)).map(({ key }) => key)).toEqual([]);
+        expect(built.map(({ key }) => key)).toEqual(['./bundle', './bundle.css']);
+        expect(existsSync(BUNDLE_ENTRY)).toBe(true);
         expect(targets.filter(({ path }) => isTest(relative(ROOT, path))).map(({ key }) => key)).toEqual([]);
     });
 
     it('is a way in to every source file', () => {
         const reached = new Set<string>();
-        const queue = targets.map(({ path }) => path).filter((path) => /\.tsx?$/.test(path));
+        const queue = [...targets.map(({ path }) => path).filter((path) => /\.tsx?$/.test(path)), BUNDLE_ENTRY];
         for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
             if (reached.has(file)) continue;
             reached.add(file);
