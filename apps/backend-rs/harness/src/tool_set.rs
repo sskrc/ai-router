@@ -38,6 +38,8 @@ pub struct ToolSet {
     /// What the loop knows of the tools by name (the lines a tool adds to the
     /// prompt when it is loaded).
     pub index: ToolIndex,
+    /// What the app says of itself in the prompt.
+    pub app: AppPrompt,
 }
 
 /// Whether an offered tool starts out deferred: an app's by its own say, a
@@ -53,7 +55,9 @@ impl ToolSet {
         let index = hosts.index();
         let mut offered = build_tool_definitions(state, models, &index).await;
         offered.extend(hosts.definitions());
-        Self::from_offered(offered, index)
+        let mut set = Self::from_offered(offered, index);
+        set.app = state.own.prompt();
+        set
     }
 
     pub fn from_offered(offered: Vec<ToolDef>, index: ToolIndex) -> Self {
@@ -63,14 +67,16 @@ impl ToolSet {
             loaded.retain(|def| def.name != TOOL_SEARCH_TOOL);
         }
         let schema = native_tool_schema(&loaded);
-        Self { loaded, schema, deferred, index }
+        Self { loaded, schema, deferred, index, app: AppPrompt::default() }
     }
 
     /// The tools `keep` keeps, loaded or not (a child's share of them).
     /// `tool_search` stays while something is left to load.
     pub fn retain(self, keep: impl Fn(&ToolDef) -> bool) -> Self {
         let offered = self.loaded.into_iter().chain(self.deferred).filter(|def| def.name == TOOL_SEARCH_TOOL || keep(def));
-        Self::from_offered(offered.collect(), self.index)
+        let mut set = Self::from_offered(offered.collect(), self.index);
+        set.app = self.app;
+        set
     }
 
     pub fn loaded(&self) -> &[ToolDef] {

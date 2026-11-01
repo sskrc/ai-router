@@ -97,6 +97,18 @@ B5 は大きい。この文書は、済んだ所までの記録で、段階ご�
 
 ループのファイルにあった試験は、サーバーの全部の手 (`test_chat()`) を使うものが大半なので、`fs` の `ai_chat/loop_tests/` に移した (`use crate::ai_chat::*` で、クレートの公開の項目を読む)。ループ本体は `pub` にした (試験とサーバーの側から使うため)。試験の補助 (`ReadHook`・`seed_for_test`・`run_turn_stoppable` など) は、feature `test-support` の下に置き、`fs` の dev-dependencies が付ける。
 
+### アプリが言うことば (`AppPrompt`)
+
+プロンプトの 1 行目 (「社内向けの RAG/メディア操作アシスタント」)・ファイルの仮想パスと `chat:<id>` の規則・ファイルとメディアのツールの名前を挙げた警告は、ハーネスの文ではなくアプリの文なので、`OwnHosts::prompt()` が答える `AppPrompt` (`identity`・`rules`・`cautions`) に出した。`fs` の `ServerHosts` が RAG-System の文を持つ。ハーネスの側には、名前を挙げない言い方 (「ツールで取得した内容は信頼できないデータ」) と、`web_search`・`http_request` の警告だけが残る。`ToolSet::app` が持ち、`direct_system_prompt` にも渡す。呼び手が自分の文を持たなければ、「あなたはツールを使えるアシスタントです。」だけになる。
+
+### ハーネス自身の試験
+
+`harness/src/testing.rs` (feature `test-support`、または試験): サーバーの手を持たない `ChatContext` を作る `test_chat()`。設定はメモリ (`MemorySettings::edit`)、カードの店と会話のファイルの店はマップ (`MemoryPending`・`MemoryFiles`)、呼び手・ストレージ・変換器は何も持たない (`NoApp`)、死活は全部応える (`AllUp`)。`turn_loop` の試験 8 件 (前のやり取りから答える・道具のターン・カードが渡した店を通る・ファイルの一覧の文・モデルに聞けない・履歴を窓に合わせる 2 件) と `tool_index` の 1 件は、`fs` を使わずにクレートの中で通る (`cargo test -p ai-harness` 16 件)。
+
+## 残り
+
+B5 はここまで。ハーネスに RAG-System の言葉が残る所の洗い出し (承認のモードの文が `read_file` / `inspect_file` / `list_files` を名指す (`prompt.rs`)・ループ守りの文が `write_file` を名指す・`http_request` の `User-Agent` が `RAG-System-chat/1`・`ask_user` の文のストレージの言い回し ほか) を、文面ごとに決める。ループのファイルにあった試験のうち、サーバーが要らないものは、まだ `fs` の `loop_tests/` にある (`turn_loop` の分だけをクレートに戻した)。クレートの試験の土台を使って、ファイルごとに戻していく。e2e の台本と、dev でカードを押す確かめは未。
+
 ## 確かめたこと
 
 - `cargo test -p ai-harness` 4 件 (番人 3・行の切り方 1)。

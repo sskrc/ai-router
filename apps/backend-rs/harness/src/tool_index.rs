@@ -62,3 +62,37 @@ impl std::fmt::Debug for ToolIndex {
         f.debug_list().entries(self.own.iter().map(|spec| spec.name)).finish()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(name: &'static str, class: ToolClass) -> ToolSpec {
+        ToolSpec { name, ..Tool::TodoWrite.spec() }.with_class(class)
+    }
+
+    impl ToolSpec {
+        fn with_class(mut self, class: ToolClass) -> Self {
+            self.class = class;
+            self
+        }
+    }
+
+    /// The loop knows the table's tools without any app, and an app's by the
+    /// rows its set was given; a name nobody offers has no row.
+    #[test]
+    fn a_row_is_the_tables_or_an_apps_and_otherwise_none() {
+        let bare = ToolIndex::default();
+        assert_eq!(bare.class("run_code"), Some(ToolClass::Code));
+        assert!(bare.spec("read_file").is_none() && !bare.is_builtin_name("read_file"));
+        let app = ToolIndex::new(vec![row("read_file", ToolClass::Read), row("edit_file", ToolClass::EditText)]);
+        assert_eq!(app.class("read_file"), Some(ToolClass::Read));
+        assert!(app.is_builtin_name("edit_file") && !app.is_builtin_name("nothing"));
+        // The apps' rows come first, then the table's.
+        let names = app.specs().into_iter().map(|spec| spec.name).collect::<Vec<_>>();
+        assert_eq!(&names[..2], ["read_file", "edit_file"]);
+        assert!(names.contains(&"run_code"));
+        // What asks first is read off the classes.
+        assert!(app.asking_first().contains(&"edit_file") && !app.asking_first().contains(&"read_file"));
+    }
+}

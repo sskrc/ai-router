@@ -41,6 +41,8 @@ pub mod limits;
 pub mod lines;
 pub mod ports;
 pub mod text;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod agent_step;
 pub mod approval;
 pub mod args;

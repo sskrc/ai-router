@@ -11,26 +11,17 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/harness/` (クレート `ai-harness`、`rag-core` だけに頼る。段 B5 の途中で、ループ本体はまだ `fs` の `ai_chat/` にある): 呼び手との取り決め `contract.rs` (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)・ループが頼む口 `ports.rs` (設定・確認待ちのカードの店・会話のファイルの店)・`language.rs`・`lines.rs`・`text.rs`。`guards.rs` が、`fs` の型の名前と環境変数の直読みをソースから締め出す。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)
-- `apps/backend-rs/src/ai_chat/mod.rs` / `result.rs`: リクエストの型 (`ChatRequest`) と、ツール結果の型 (`ToolResult`。共通の欄と、一部のツールだけが持つ `ToolPayload`)・`ChatSessionState`
-- `apps/backend-rs/src/ai_chat/tool_spec.rs`: ハーネスが自分で走らせる組み込みのツール (`run_code`・`web_search`・`todo_write`・`ask_user`・`task`・`tool_search`・`http_request`・`create_simulation`) の表。ツールごとに 1 行 (`ToolSpec`: 名前・分類・スイッチ・スキーマ・画面に出す引数・根拠の扱い・プロンプトの案内) を持ち、読み取りの一覧・確認待ちになるツールの一覧・サブエージェントに渡すツール・ループの番人の扱いはこの行から決まる。呼び手のツール (ファイル・メディア) の行も同じ形 (`ToolSpec`) で、`fs_host.rs` の `FileTool` と `media_host.rs` の `MediaTool` に置く。画面は試験が書く `chatTools.generated.ts` で全部の表を読む
-- `apps/backend-rs/src/ai_chat/fs_host.rs` / `media_host.rs`: サーバー自身の呼び手 (`HostTools`、`in_process`)。ファイルのツール 17 個 (`FsHost`) と、メディアと生成のツール 13 個 (`MediaHost`: yt-dlp・変換・高解像度化・画像と音楽の生成・分離・文字起こし・フレーム)。ターンは呼び手のツールを、アプリのツールと同じに扱う
-- `apps/backend-rs/src/ai_chat/schema.rs`: ツール定義 (モデルに渡すスキーマ、表の行ごとに 1 つ)
-- `apps/backend-rs/src/ai_chat/mcp.rs`: MCP Host/Client。外部 MCP サーバーの `tools/list` と `tools/call` を担当
-- `apps/backend-rs/src/ai_chat/runtime.rs`: ターンの始まり (モデルの行の選択・順番待ち・ストリーミング)、確認待ちのカードの実行 (`run_operation`)
-- `apps/backend-rs/src/ai_chat/loop_support.rs` / `args.rs` / `pending.rs`: ステップの周りの手 (下書きの取り下げ・閉じる出来事・画面に出す結果の整え・促しの文)、引数を読む手とカードの作り方と URL の規則、確認待ちのカードの登録と取り出し
-- `apps/backend-rs/src/ai_chat/turn_loop.rs`: ターンのループ (`run_turn`)。前のやり取りを受け取り、出来事を流し、ターンの結果と `transcript_append` を返す。会話の保存は持たない (下の「ループとドライバー」)
-- `apps/backend-rs/src/ai_chat/turn_driver.rs` / `persistence.rs`: ターンの前に読み、後に書く側 (`TurnDriver`)
-- `apps/backend-rs/src/ai_chat/server_ports.rs`: ループが頼む口 (`ports`) のサーバーの実装 (SQLite とプール)
-- `apps/backend-rs/src/ai_chat/tools.rs`: ツール実行の振り分け (`dispatch_tool`)。ハーネスの表のツールと MCP を走らせ、呼び手のツールは呼び手に頼む。写真系のツールの実行もここ
-- `apps/backend-rs/src/ai_chat/searxng.rs`: 公開 web 検索のツール (`web_search`)
-- `apps/backend-rs/src/ai_chat/operations.rs`: pending_operation の実行
-- `apps/backend-rs/src/ai_chat/prompt.rs`: system prompt とツールの使い方の指示、モデルに渡すツール結果の組み立て
-- `apps/backend-rs/src/ai_chat/approval.rs`: 権限モード (ask / full / 常に許可) と確認待ち操作の即実行
-- `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs`: 編集の一致回復と差分プレビュー
-- `apps/backend-rs/src/ai_chat/grep_tool.rs` / `subagent.rs` / `todo_tool.rs`: 本文検索・サブエージェント・作業リスト
-- `apps/backend-rs/src/ai_chat/run_code.rs`: Python のサンドボックス実行 (`run_code`)
-- `apps/backend-rs/src/ai_chat/media.rs` / `uploads.rs`: 音声・動画の文字起こしとフレームの実体 (`MediaHost` が呼ぶ)、チャットへの音声・動画の添付
+- `apps/backend-rs/harness/` (クレート `ai-harness`、`rag-core` だけに頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
+  - `contract.rs` / `host_tools.rs` / `tool_index.rs`: 呼び手との取り決め (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)、ターンが持つ呼び手の組 (`HostToolSet`)、名前でツールの事実を引く索引 (`ToolIndex`)
+  - `ports.rs` / `loop_context.rs`: ループが頼む口 (設定・確認待ちのカードの店・会話のファイルの店・呼び手を作る口 `OwnHosts`・`run_code` の入出力 `CodeFiles`・画像の写し `ImageCopies`・死活 `Reachability`) と、ループの文脈 (`ChatContext`・`ChatState`)
+  - `turn_loop.rs` / `agent_step.rs` / `llm_calls.rs`: ターンのループ (`run_turn`)、1 段、行の選び方と呼び出し
+  - `approval.rs` / `loop_guard.rs` / `followup.rs` / `turn_stop.rs`: 確認待ちの判定・ループ守りと未完了の台帳・承認の続き・止める印
+  - `prompt.rs` / `tool_set.rs` / `tool_spec.rs` / `schema.rs` / `dispatch.rs`: プロンプト、ツールの定義の組み立てと `tool_search`、ハーネスの表の 8 個 (`run_code`・`web_search`・`todo_write`・`ask_user`・`task`・`tool_search`・`http_request`・`create_simulation`) の行と定義、道具の振り分けとカードの実行
+  - `mcp.rs` / `searxng.rs` / `http_request.rs` / `run_code.rs` / `code_sandbox.rs` / `subagent.rs` / `todo_tool.rs` / `ask_user.rs` / `simulation.rs`: 外部 MCP、`web_search`、`http_request`、Python のサンドボックス、サブエージェント、作業リスト、質問、シミュレーション
+  - `trace.rs` / `events.rs` / `result.rs` / `loop_support.rs` / `args.rs` / `pending.rs` / `testing.rs`: トレース、出来事、ツール結果の型、ステップの周りの手、引数とカードの作り方、確認待ちの登録、試験用の文脈 (feature `test-support`)
+  - `guards.rs`: `fs` の型の名前・環境変数の直読み・変わる static・外のプログラムの起動・返事の直読み・印字を、ソースから締め出す番人
+- `apps/backend-rs/src/ai_chat/` (サーバーの側): `context.rs` (`ServerChat` は `ChatContext` に `Deref`、`ServerState` は `ChatState` に `Deref`)・`server_ports.rs` / `code_files.rs` (ループの口のサーバーの実装: SQLite とプール・呼び手・ストレージ・画像の変換)・`fs_host.rs` / `media_host.rs` (サーバー自身の呼び手: ファイルのツール 17 個 `FsHost` と、メディアと生成のツール 13 個 `MediaHost`)・`host_schema.rs` (その定義)・`turn_driver.rs` / `persistence.rs` (ターンの前に読み、後に書く側 `TurnDriver`)・`runtime.rs` (ターンの始まり、確認待ちのカードの実行 `run_operation`)・`operations.rs` / `tools.rs` (カードの実行と写真系のツールの実行)・`provider.rs` (モデルの選択肢の一覧)・`media.rs` / `uploads.rs` / `voice.rs` ほか。ループのファイルにあった、サーバーが要る試験は `loop_tests/`
+- `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs` / `grep_tool.rs`: 編集の一致回復と差分プレビュー、本文検索
 
 ## 実行フロー
 
@@ -39,11 +30,11 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 ツールは毎回、API の `tools` パラメータとして渡し (native tool calling)、呼ぶかどうかはモデルが決めます。
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
 
-使う LLM は、エンドポイント表の LLM 行から `ai_chat/provider.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行。ワイヤ形式は `common/openai_compat.rs`)。
+使う LLM は、エンドポイント表の LLM 行から `ai-harness` の `llm_calls.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行。ワイヤ形式は `common/openai_compat.rs`)。
 
 同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は `AI_LLM_SLOT_WAIT_SECONDS` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
 
-**読み取り系ツールの並列** (`ai_chat/agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、進捗を出して長く待つ `media_transcript`・`video_frames` (`ToolSpec::heavy`) を除く) は、まとめて同時に走ります。上限は設定 `AI_CHAT_MAX_PARALLEL_READS` (既定 4、1 で 1 つずつ)。
+**読み取り系ツールの並列** (`ai-harness` の `agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、進捗を出して長く待つ `media_transcript`・`video_frames` (`ToolSpec::heavy`) を除く) は、まとめて同時に走ります。上限は設定 `AI_CHAT_MAX_PARALLEL_READS` (既定 4、1 で 1 つずつ)。
 
 - 読み取り以外の呼び出し (編集・移動・`task`・`todo_write`・MCP のツールなど) が来たら、そこで区切ります。前の読み取りが全部終わってから、それを走らせ、その後ろの読み取りは次のまとまりになります。
 - 外部 MCP のツールが入るのは、サーバーが `readOnlyHint` で「読むだけ」と言い、かつ管理者が確認なしで動かすと決めたもの (`requireApproval: false` か `autoApprove`) だけです。確認待ちのカードになるツールと、`readOnlyHint` の無いツールは入りません。ヒントはサーバーの言い分なので、確認なしにする許可の代わりにはしません。
@@ -129,7 +120,7 @@ MCP のカードの「常に許可」は、そのサーバーのそのツール�
 `AI_WEB_SEARCH_ENABLED` を切ると、`web_search` は公開しません (`AI_MCP_ENABLED` とは別のスイッチです)。
 ### `http_request`
 
-公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/src/ai_chat/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(`FS_AI_CHAT_HTTP_REQUEST_ENABLED`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
+公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/harness/src/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(`FS_AI_CHAT_HTTP_REQUEST_ENABLED`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
 
 - 引数: `url` (必須)・`method` (GET・HEAD・POST・PUT・PATCH・DELETE、既定 GET)・`headers` (名前: 値、20 個まで)・`body` (256 KB まで。GET と HEAD には付けられない)・`max_bytes` (応答を読む上限、既定と最大は 1 MB)。
 - 行き先: `http`・`https` の完全な URL で、ポートは 80/443、認証情報なし、プライベート・ループバック・リンクローカルのアドレスを書いたものは不可 (`2130706433` や `0x7f.1` のような別の書き方も、URL の解釈で `127.0.0.1` になるので不可)。yt-dlp の `AI_YTDLP_ALLOW_PRIVATE_URLS` は、このツールには効きません。
@@ -195,7 +186,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 「同じ引数」は書き込む中身を除いて比べます (`write_file` の `content`、`edit_file_replace` の `replace`、`edit_file_lines` の `replacement`)。中身だけ書き直した再試行は、場所が同じなら同じ失敗になるためです。
 - 確認なしで操作が実行されたとき (フルアクセス・常に許可) は数え直します。フォルダを作った後など、前に失敗した呼び出しが通るようになっていることがあるためです。
 
-モデルがツールを呼ばずに最終回答を返したとき、次のどちらかがあれば 1 ターンに 1 回だけ回答を差し戻し、続けるか、できなかったことをそのまま答えるよう求めます (`ai_chat/loop_guard.rs`)。
+モデルがツールを呼ばずに最終回答を返したとき、次のどちらかがあれば 1 ターンに 1 回だけ回答を差し戻し、続けるか、できなかったことをそのまま答えるよう求めます (`harness/src/loop_guard.rs`)。
 
 - 失敗したまま、後で成功していないファイル操作 (`write_file` / 編集 / `move_file` / `delete_file` / `create_directory`)。同じ path か、その中のファイルへの同じ種類の操作が成功すれば解消したとみなします (`write_file` 同士・編集系は互いに代わりになる)
 - `todo_write` の作業リストに `pending` / `in_progress` の項目が残っている
@@ -295,7 +286,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### 呼び手のツール
 
-チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/src/ai_chat/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、まだ画面や API からは開いておらず、`ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
+チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/harness/src/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、まだ画面や API からは開いておらず、`ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
 
 - ツール 1 つは `HostToolSpec`: `name`・`description`・`input_schema` に、`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (確認待ちのカードの中身を呼び手が作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (画面での名前) を持ちます。
 - 名前が組み込みのツール・MCP のツール (`mcp__…`)・`tool_search` とぶつかる、呼び手の間で重なる、モデルが呼べない綴り (`[A-Za-z0-9_-]` で 64 文字まで) の場合、`HostToolSet::new` が断り、ターンは始まりません (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate`)。
@@ -537,7 +528,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 
 ### 確認の 2 段 (ask / full) と「常に許可」
 
-入力欄のチップで権限モードを切り替えます (`ChatRequest.permission_mode`。実装は `apps/backend-rs/src/ai_chat/approval.rs`)。
+入力欄のチップで権限モードを切り替えます (`ChatRequest.permission_mode`。実装は `apps/backend-rs/harness/src/approval.rs`)。
 
 | モード | 破壊的なツールの振る舞い |
 | --- | --- |
@@ -551,7 +542,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 
 カードの「実行」の結果 (成功・失敗) と却下は、サーバーが会話の記録のカードにも書きます (`persistence.rs` の `record_card_outcome`。成功はジョブ・保存したファイル・結果を入れて `pending_operation` を外し、失敗は確認待ちに戻すので残します)。前は押した画面の状態にだけ入り、開き直すとカードが確認待ちに戻って、押すと 409 でした (chat-ui-feedback-2026-10-29.md U3b)。
 
-カードに答えた後の次のターンで、フロントが送るのは `operation_followup` (`operation_id` と `approved` / `rejected` / `error`) だけです (security-review-2026-10-07.md SC-56)。モデルへ伝える文はサーバーが組みます (`ai_chat/followup.rs`)。`/api/fs/ai/operations/execute` が実行の結果を `operation_id` で 1 時間覚えておき、却下ならまだ登録されているカードを取り出します。`system` の役で保存するのは、承認・却下・失敗ごとの固定の文だけです。カードの種別・概要・対象と結果 (読み取り・検索・委任は 16,000 文字、ほかは 4,000 文字、失敗は 700 文字まで) は、ツールの結果として渡します。カードの道具を呼んだ assistant のメッセージと、その結果の tool のメッセージの組を、そのターンの user のメッセージの前に合成します (security-review-2026-10-10.md SD-70。前は user のメッセージの先頭に文字でつないでいて、結果が `ユーザー依頼:` と書けば利用者の依頼と見分けが付きませんでした)。user のメッセージには利用者が送った文だけが残り、結果は以後のターンの履歴には戻りません。前はフロントが組んだ文を `system_followup` で送り、読んだファイルや外部の返した文が、以後の毎ターン `system` の権威で入っていました。
+カードに答えた後の次のターンで、フロントが送るのは `operation_followup` (`operation_id` と `approved` / `rejected` / `error`) だけです (security-review-2026-10-07.md SC-56)。モデルへ伝える文はサーバーが組みます (`harness/src/followup.rs`)。`/api/fs/ai/operations/execute` が実行の結果を `operation_id` で 1 時間覚えておき、却下ならまだ登録されているカードを取り出します。`system` の役で保存するのは、承認・却下・失敗ごとの固定の文だけです。カードの種別・概要・対象と結果 (読み取り・検索・委任は 16,000 文字、ほかは 4,000 文字、失敗は 700 文字まで) は、ツールの結果として渡します。カードの道具を呼んだ assistant のメッセージと、その結果の tool のメッセージの組を、そのターンの user のメッセージの前に合成します (security-review-2026-10-10.md SD-70。前は user のメッセージの先頭に文字でつないでいて、結果が `ユーザー依頼:` と書けば利用者の依頼と見分けが付きませんでした)。user のメッセージには利用者が送った文だけが残り、結果は以後のターンの履歴には戻りません。前はフロントが組んだ文を `system_followup` で送り、読んだファイルや外部の返した文が、以後の毎ターン `system` の権威で入っていました。
 
 管理者は設定「AI チャット › チャットの『フルアクセス』を許可」(`FS_AI_CHAT_FULL_ACCESS_ENABLED`、既定 true) で `full` を無効化できます。無効のときはリクエストの `full` を `ask` として扱い、UI のチップは無効表示になります。
 
@@ -732,11 +723,11 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 複数手順の依頼で、モデル自身が作業リストを持つためのツールです (OpenCode の `todowrite` に倣う)。毎回リスト全体を送り (差分ではない)、サーバーはそのターンの `ChatSessionState.todos` を置き換えて `{"type":"todo","items":[...]}` を SSE で流します。UI は吹き出しの上にチェックリストとして表示し、以後のツール結果の `workflow_state.todos` にも入ります。
 
-引数: `todos` — `{id?, content, status: pending|in_progress|completed|cancelled, priority?}` の配列 (最大 30 件)。実装は `apps/backend-rs/src/ai_chat/todo_tool.rs`。
+引数: `todos` — `{id?, content, status: pending|in_progress|completed|cancelled, priority?}` の配列 (最大 30 件)。実装は `apps/backend-rs/harness/src/todo_tool.rs`。
 
 ### `ask_user`
 
-モデルが作業の途中でユーザーに質問し、答えを待つためのツールです (chat-ask-user-2026-10-29.md)。実装は `apps/backend-rs/src/ai_chat/ask_user.rs`、画面は `QuestionCard.tsx`。
+モデルが作業の途中でユーザーに質問し、答えを待つためのツールです (chat-ask-user-2026-10-29.md)。実装は `apps/backend-rs/harness/src/ask_user.rs`、画面は `QuestionCard.tsx`。
 依頼の解釈で結果が変わる分かれ目があり、ツールで調べても決められないときだけ使うよう、プロンプトで案内します (調べれば分かることを聞かない・確認待ちになる操作の前に「実行してよいか」を聞かない・秘密を聞かない)。
 
 引数: `questions` — 1〜3 個の問いの配列。
@@ -764,7 +755,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 ### `task` (サブエージェント)
 
-委任できる LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループなど) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/src/ai_chat/subagent.rs`。
+委任できる LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループなど) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/harness/src/subagent.rs`。
 
 委任できる行は、会話のモデルの行で決まります (`delegable_rows`、security-review-2026-10-06.md SR-45)。この機械の行と、ほかのノードの行 (私設のアドレスや、ドットの無い名前・`.local`・`.lan`・`.internal`・`.ts.net` などの名前) には、いつでも委任できます。外部の API の行 (公開のアドレスやドット付きの名前) へは、会話のモデルが同じ API (スキーム・ホスト・ポートが同じ) の行のときだけ委任できます。子は利用者のファイルを読み、読んだ内容をその行へ送ります。会話に選んだのと別の提供元へ、それを持ち出させないためです。外部の API へ委任したいときは、チャットのモデルにその行を選びます。モデルが `model_id` で外部の API の行を名指ししても、エラーを返します。
 
@@ -788,7 +779,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 ### `create_simulation`
 
-動かして見せるページ (物理・アルゴリズム・グラフなど) を、会話の中に出すツールです (`apps/backend-rs/src/ai_chat/simulation.rs`)。定義は省く側 (`tool_search` で読み込む) です。
+動かして見せるページ (物理・アルゴリズム・グラフなど) を、会話の中に出すツールです (`apps/backend-rs/harness/src/simulation.rs`)。定義は省く側 (`tool_search` で読み込む) です。
 
 - 引数: `title` (80 字まで)・`html` (JS と CSS を中に書いた 1 つの HTML、200 KB まで。超えると断り、短くするよう返す)。外のファイル・CDN・`fetch`・フォームの送信は使えないとモデルに伝え、それらしい書き方があれば結果に注意を添える。
 - 保存: ページは会話のメッセージの添付 (`kind=document`、`text/html`) として置き、トレースには id・題・大きさだけを入れる (`run_code` の図と同じ。トレースの列は 512K 字を超えると列ごと消えるため)。ファイルとしては書かない (確認待ちもない)。会話を消すと一緒に消える。保存されていない会話では出せない。

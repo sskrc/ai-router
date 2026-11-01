@@ -45,6 +45,25 @@ pub struct ChatContext {
     pub images: Arc<dyn ImageCopies>,
 }
 
+/// What the app that runs the loop says of itself in the prompt: who the
+/// assistant is, and the rules that are the app's (how a file is named, what
+/// the app's tools take). The harness's own lines say nothing of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPrompt {
+    /// The first sentence: who the assistant is.
+    pub identity: String,
+    /// Lines (without their dash) put among the rules of the tools.
+    pub rules: Vec<String>,
+    /// Lines (without their dash) put with the warnings about untrusted data.
+    pub cautions: Vec<String>,
+}
+
+impl Default for AppPrompt {
+    fn default() -> Self {
+        Self { identity: "あなたはツールを使えるアシスタントです。".to_string(), rules: Vec::new(), cautions: Vec::new() }
+    }
+}
+
 /// The turn an app's own tools are made for: who it is for, the rows it runs
 /// on, the message its files go under, the language, the folder the screen has
 /// open, and where a running tool tells its progress (a task's child has none).
@@ -74,6 +93,11 @@ pub trait OwnHosts: Send + Sync {
     /// The rows of the app's own tools (`ToolIndex`), for what runs with no
     /// turn around it.
     fn index(&self) -> ToolIndex;
+
+    /// What the app says of itself in the prompt.
+    fn prompt(&self) -> AppPrompt {
+        AppPrompt::default()
+    }
 
     /// A call of one of the app's own tools by its name, run as the loop runs
     /// it. `None` when `call` names none of them.
