@@ -808,15 +808,15 @@ async fn an_external_mcp_server_of_the_routers_file_is_used_by_the_tokens_that_l
 fn the_harness_part_of_the_file_is_read_and_held() {
     let base = "listen = \"127.0.0.1:0\"\ndata_dir = \"/tmp/x\"\n";
     let config = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://127.0.0.1:8080/\"\nmcp_roots = [\"/srv/shared\"]\n")).unwrap().harness;
-    let given = config.deployment(Duration::from_secs(60));
+    let given = config.deployment(Duration::from_secs(60), Vec::new());
     assert_eq!((given.search.enabled, given.search.url.as_str()), (true, "http://127.0.0.1:8080"));
     assert_eq!(given.mcp_roots.len(), 1);
     assert!(!given.mcp_enabled, "no server, no MCP");
     assert_eq!((given.agent_max_steps, given.subagent_max_steps, given.mcp_timeout), (40, 12, Duration::from_secs(20)));
     assert!(!given.sandbox.save_enabled && !given.trace.enabled, "nothing is saved into a folder, and no trace, unless written");
     let off = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://x\"\nweb_search = false\n")).unwrap().harness;
-    assert!(!off.deployment(Duration::from_secs(60)).search.enabled);
-    assert!(!crate::config::HarnessConfig::default().deployment(Duration::from_secs(60)).search.enabled, "no URL, no search");
+    assert!(!off.deployment(Duration::from_secs(60), Vec::new()).search.enabled);
+    assert!(!crate::config::HarnessConfig::default().deployment(Duration::from_secs(60), Vec::new()).search.enabled, "no URL, no search");
     for bad in ["searxng_url = \"ftp://x\"", "mcp_roots = [\"relative\"]", "mcp_idle_seconds = 0", "mcp_timeout_seconds = 0", "unknown = 1", "trace.path = \"relative.log\""] {
         assert!(crate::config::Config::parse(&format!("{base}[harness]\n{bad}\n")).is_err(), "{bad}");
     }

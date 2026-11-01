@@ -49,6 +49,7 @@ listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (�
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
 admin_ui_dir = "/opt/rag-system/apps/ai-router-admin/dist"  # 任意。絶対パス。管理画面のビルドを /ui/ で配る。無ければ画面は出さない
+hide_paths = ["/srv/rag-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子と MCP サーバーに見せない場所 (同じ機械の RAG-System のデータ・マウント・保管場所。セットアップが書く)
 
 # 仮置きのファイル (任意。書いた数が既定です)。
 [files]
@@ -125,7 +126,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
 - スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。
-- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) から隠す場所も、この `data_dir` を `rag_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `RAG_DATA_DIR` の別の値と食い違うことはありません。ユニットの `RAG_DATA_DIR` は、`rag-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
+- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `rag_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `RAG_DATA_DIR` の別の値と食い違うことはありません。ユニットの `RAG_DATA_DIR` は、`rag-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## チャットのハーネスの設定
 
@@ -145,6 +146,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 - カードを押されるまで待つ長さは `[turns] card_ttl_seconds` です。
 - トークンが使える MCP サーバーは、方針の `mcp_servers` に挙げたものです。
+- stdio の MCP サーバーは、root のルーターから専用の利用者 (`rag-mcp`) になって起こされ、サーバーごとに mount・IPC・**PID の名前空間**と自分の `/proc` を持ちます (別のサーバーのプロセスと環境は見えません)。`data_dir` と `hide_paths` の場所は空に見えます。ただし**利用者 (uid) とネットワークは全部のサーバーで共有**で、ホーム (`/var/lib/rag-mcp`) も 1 つです。`env` に別々の秘密を置いたサーバーを並べても、1 つが乗っ取られれば、同じ uid で読める範囲 (ホームのファイル) は、ほかにも及びます。信頼の違うサーバーは、別の AI-Router (別のトークンの口) に分けてください。
 - 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。RAG-System は今までどおり取りに行きます。
 - ルーターは環境変数を読みません。ハーネスの調整は、すべてこの節の項目です。
 

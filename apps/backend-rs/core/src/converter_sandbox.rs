@@ -261,13 +261,36 @@ pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
     ));
 }
 
-/// Cover `data_dir` from the converters from now on, for a process that has
-/// no mount and no pools and is told where it keeps its data by its own
-/// configuration (AI-Router's `data_dir`), not by the environment. The caller
-/// passes the place; it is not read from `RAG_DATA_DIR`, so the two cannot
-/// differ (ai-router-client-and-capabilities-2026-11-01.md).
-pub fn hide_data_dir_from_converters(data_dir: &Path) {
-    install(hidden_for("", Some(data_dir), &[], &[]));
+/// Cover `data_dir` and `also` from the converters from now on, for a process
+/// that has no mount and no pools and is told where it keeps its data, and what
+/// else on the machine is not for a converter to see, by its own configuration
+/// (AI-Router's `data_dir` and `hide_paths`), not by the environment. The caller
+/// passes the places; they are not read from `RAG_DATA_DIR`, so the two cannot
+/// differ (ai-router-client-and-capabilities-2026-11-01.md). `also` is for the
+/// storage of another program on the machine (the RAG-System that lives beside
+/// AI-Router: its data, its FUSE mount, its pools), which a converter of this
+/// process would otherwise see (ai-router-security-review-2026-11-01.md RS-4).
+///
+/// The places covered are returned: the ones a converter needs (its programs,
+/// its workspaces) or that are not plain absolute paths are not covered, and
+/// each of those is said in the log. The caller gives the same list to what else
+/// it starts in a mount namespace of its own (the stdio MCP servers).
+pub fn hide_data_dir_from_converters(data_dir: &Path, also: &[PathBuf]) -> Vec<PathBuf> {
+    let mut hidden = hidden_for("", Some(data_dir), &[], &[]);
+    for place in also {
+        if may_cover(place, None) {
+            if !hidden.dirs.contains(place) {
+                hidden.dirs.push(place.clone());
+            }
+        } else {
+            tracing::warn!(place = %place.display(), "a place the configuration says to hide from the converters is one they need, or not a plain absolute path: it is not covered");
+        }
+    }
+    // The parents first: a path under one that is covered is not reached.
+    hidden.dirs.sort_by_key(|path| path.components().count());
+    let covered = hidden.dirs.clone();
+    install(hidden);
+    covered
 }
 
 /// What is covered from now on. A converter's own program, which the setup
@@ -774,12 +797,24 @@ mod tests {
     /// of the backend's, and not what `RAG_DATA_DIR` says.
     #[test]
     fn a_data_directory_given_by_the_caller_is_the_only_one_covered() {
-        hide_data_dir_from_converters(Path::new("/srv/ai-router"));
+        let covered = hide_data_dir_from_converters(Path::new("/srv/ai-router"), &[]);
         let hidden = HIDDEN.read().unwrap().clone();
         assert_eq!(hidden.dirs, vec![PathBuf::from("/srv/ai-router")]);
+        assert_eq!(covered, hidden.dirs);
         assert!(hidden.files.is_empty(), "{:?}", hidden.files);
-        hide_data_dir_from_converters(Path::new("/usr/lib/not-covered"));
+        hide_data_dir_from_converters(Path::new("/usr/lib/not-covered"), &[]);
         assert!(HIDDEN.read().unwrap().dirs.is_empty(), "a place the converters need is not covered (may_cover)");
+
+        // The places the configuration adds are covered with the data directory (the
+        // storage of the RAG-System beside AI-Router), the ones a converter needs or
+        // that are not plain paths are not, and what is covered is what is returned.
+        // (In this test: the covering is the process's, which tests run side by side.)
+        let also = vec![PathBuf::from("/mnt"), PathBuf::from("/var/lib/rag-system"), PathBuf::from("/usr/share"), PathBuf::from("relative/dir"), PathBuf::from("/srv/../etc"), PathBuf::from("/var/lib/rag-system")];
+        let covered = hide_data_dir_from_converters(Path::new("/var/lib/ai-router"), &also);
+        let expected: std::collections::BTreeSet<PathBuf> = ["/mnt", "/var/lib/ai-router", "/var/lib/rag-system"].iter().map(PathBuf::from).collect();
+        assert_eq!(covered.iter().cloned().collect::<std::collections::BTreeSet<_>>(), expected, "{covered:?}");
+        assert_eq!(covered.len(), 3, "a place named twice is covered once: {covered:?}");
+        assert_eq!(HIDDEN.read().unwrap().dirs, covered);
         *HIDDEN.write().unwrap() = Hidden::default();
     }
 

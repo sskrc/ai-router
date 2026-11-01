@@ -7,6 +7,7 @@
 //! data_dir   = "/var/lib/ai-router"
 //! public_url = "https://ai.example.com"   # optional
 //! admin_ui_dir = "/opt/rag-system/apps/ai-router-admin/dist"   # optional: the admin screen's built files, served under /ui/
+//! hide_paths = ["/var/lib/rag-system", "/mnt"]   # optional: what else the converters and the MCP servers do not see (the RAG-System beside this router)
 //!
 //! # The GPU arbiter (all optional; the numbers below are the defaults).
 //! [arbiter]
@@ -115,6 +116,13 @@ pub struct Config {
     /// under `/ui/` (`admin_ui`); an absolute path. None: no screen.
     #[serde(default)]
     pub admin_ui_dir: Option<PathBuf>,
+    /// Directories (absolute) the converters and the stdio MCP servers do not see,
+    /// besides `data_dir`: the data, the mount and the pools of the RAG-System that
+    /// lives on the same machine, which this router knows nothing of. The setup
+    /// writes them. A place those children need (their programs, their
+    /// workspaces) is not covered and is said in the log.
+    #[serde(default)]
+    pub hide_paths: Vec<PathBuf>,
     #[serde(default)]
     pub arbiter: ArbiterConfig,
     #[serde(default)]
@@ -324,7 +332,7 @@ impl HarnessConfig {
     /// What the harness is given: the machine's answers, as fixed ones. A card
     /// waits for `pending_ttl` (`[turns]`'s). The router keeps no folder of the
     /// user's, so what the sandbox made is never saved into one.
-    pub fn deployment(&self, pending_ttl: Duration) -> ai_harness::FixedDeployment {
+    pub fn deployment(&self, pending_ttl: Duration, hidden_places: Vec<PathBuf>) -> ai_harness::FixedDeployment {
         let roots = self
             .mcp_roots
             .iter()
@@ -382,6 +390,7 @@ impl HarnessConfig {
             // environment by name: it has none to hide (it reads no variable), and
             // the launcher empties the server's environment.
             environment_names: Vec::new(),
+            hidden_places,
         }
     }
 }
@@ -663,6 +672,14 @@ impl Config {
         if config.admin_ui_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
             return Err("admin_ui_dir must be an absolute path".to_string());
         }
+        for place in &config.hide_paths {
+            let text = place.to_string_lossy();
+            // `components()` drops a `.` inside a path, so the text is what is looked at.
+            let dots = text.split('/').any(|part| part == "." || part == "..");
+            if !place.is_absolute() || dots || text.chars().any(char::is_control) {
+                return Err(format!("hide_paths: {text:?} is not a plain absolute path"));
+            }
+        }
         if let Some(public_url) = config.public_url.take().map(|url| url.trim().trim_end_matches('/').to_string()).filter(|url| !url.is_empty()) {
             let parsed = url::Url::parse(&public_url).map_err(|error| format!("public_url: {error}"))?;
             if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
@@ -739,6 +756,20 @@ mod tests {
         assert_eq!(bare.admin_ui_dir, None, "no screen unless the file names its files");
         let with_screen = Config::parse("listen = \"[::1]:8700\"\ndata_dir = \"/d\"\nadmin_ui_dir = \"/srv/admin/dist\"").unwrap();
         assert_eq!(with_screen.admin_ui_dir.as_deref(), Some(Path::new("/srv/admin/dist")));
+    }
+
+    /// What else the converters and the MCP servers do not see is written as plain
+    /// absolute paths; anything else stops the start (RS-4).
+    #[test]
+    fn the_places_to_hide_are_plain_absolute_paths() {
+        let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n";
+        let config = Config::parse(&format!("{head}hide_paths = [\"/var/lib/rag-system\", \"/mnt\"]")).unwrap();
+        assert_eq!(config.hide_paths, [Path::new("/var/lib/rag-system"), Path::new("/mnt")]);
+        assert!(Config::parse(head).unwrap().hide_paths.is_empty());
+        for bad in ["\"relative\"", "\"/a/../b\"", "\"/a/./b\"", "\"/a\\nb\""] {
+            let error = Config::parse(&format!("{head}hide_paths = [{bad}]")).unwrap_err();
+            assert!(error.contains("hide_paths"), "{bad}: {error}");
+        }
     }
 
     #[test]

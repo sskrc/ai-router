@@ -65,9 +65,11 @@ pub struct Turns {
 }
 
 impl Turns {
-    pub fn new(clients: Clients, config: TurnsConfig, harness: &crate::config::HarnessConfig) -> Arc<Self> {
+    /// `hidden`: the places the stdio MCP servers do not see (what the configuration
+    /// hides from the converters).
+    pub fn new(clients: Clients, config: TurnsConfig, harness: &crate::config::HarnessConfig, hidden: Vec<std::path::PathBuf>) -> Arc<Self> {
         // What the machine says, from the file; the harness reads no variable.
-        let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(harness.deployment(config.card_ttl()));
+        let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(harness.deployment(config.card_ttl(), hidden));
         let chat = ChatState::new(deployment.clone());
         Arc::new(Self { config, clients, chat: Arc::new(chat), deployment, models: Arc::new(ChatCatalog::refusing()), users: Arc::default(), live: Mutex::default() })
     }
@@ -153,7 +155,7 @@ mod keeping_tests {
     /// ones stay.
     #[test]
     fn ended_turns_are_kept_to_a_number() {
-        let turns = Turns::new(Clients::new(None).unwrap(), Default::default(), &Default::default());
+        let turns = Turns::new(Clients::new(None).unwrap(), Default::default(), &Default::default(), Vec::new());
         let running = LiveTurn::new("running".into(), "h".into());
         turns.insert(running.clone());
         for at in 0..KEEP_ENDED + 5 {

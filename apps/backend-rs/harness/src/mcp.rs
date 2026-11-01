@@ -356,7 +356,7 @@ pub fn create_mcp_client(
     let client_details = mcp_client_details(&roots);
     let handler = AiChatMcpClientHandler::new(roots);
     if spec.transport == "stdio" {
-        let (command, args) = stdio_launch_taking_out(spec, deployment.environment_names())?;
+        let (command, args) = stdio_launch(spec, deployment.environment_names(), &deployment.hidden_places())?;
         let transport = StdioTransport::create_with_server_launch(
             command,
             args,
@@ -482,6 +482,23 @@ pub fn mcp_identity() -> Result<Option<(u32, u32)>, String> {
 /// A failure of any step ends the shell (`set -e`): the server does not start
 /// in the container's `/dev`.
 pub const STDIO_PRIVATE_DEV: &str = r#"set -eu
+# The places of this machine that the server does not see (the storage of another
+# program that lives here): each is covered by an empty tmpfs in this mount
+# namespace. They come in RAG_MCP_HIDE, one to a line, and the variable is gone
+# before the server is started.
+if [ -n "${RAG_MCP_HIDE:-}" ]; then
+    list=$RAG_MCP_HIDE
+    unset RAG_MCP_HIDE
+    old_ifs=$IFS
+    IFS='
+'
+    for place in $list; do
+        [ -d "$place" ] || continue
+        mount -t tmpfs -o ro,mode=0555,nosuid,nodev,noexec,size=4k,nr_inodes=2 tmpfs "$place"
+    done
+    IFS=$old_ifs
+fi
+unset RAG_MCP_HIDE
 holder=$(mktemp -d /run/rag-mcp-dev.XXXXXX)
 mount -t tmpfs -o mode=0755,nosuid,noexec,size=64k,nr_inodes=64 tmpfs "$holder"
 for node in null zero full random urandom tty; do
@@ -541,7 +558,19 @@ exec "$@""#;
 /// privileges, its own home (SC-60). Between them, `unshare` gives the server
 /// a mount namespace and an IPC namespace of its own, and a `/dev` without the
 /// GPU's nodes ([`STDIO_PRIVATE_DEV`], SE-41).
-pub fn stdio_launch_taking_out(spec: &McpServerSpec, mut names: Vec<String>) -> Result<(String, Vec<String>), String> {
+pub fn stdio_launch_taking_out(spec: &McpServerSpec, names: Vec<String>) -> Result<(String, Vec<String>), String> {
+    stdio_launch(spec, names, &[])
+}
+
+/// [`stdio_launch_taking_out`] with `hidden`: directories (absolute, one to a
+/// line when written, so none has a line break) that the server does not see in
+/// its own mount namespace, as the converters do not
+/// (ai-router-security-review-2026-11-01.md RS-4). Also, as root, the server is in
+/// a PID namespace of its own with its own `/proc`: it sees no other server's
+/// processes, so it cannot read another server's environment or signal it
+/// (RS-5), and it is killed with the `unshare` that started it
+/// (`--kill-child`), which the namespace's init would otherwise outlive.
+pub fn stdio_launch(spec: &McpServerSpec, mut names: Vec<String>, hidden: &[std::path::PathBuf]) -> Result<(String, Vec<String>), String> {
     let identity = mcp_identity()?;
     let found = |path: &'static str, name: &'static str| {
         if std::path::Path::new(path).exists() { path } else { name }
@@ -559,10 +588,18 @@ pub fn stdio_launch_taking_out(spec: &McpServerSpec, mut names: Vec<String>) -> 
         args.push(format!("--chdir={}", mcp_workdir()));
         args.push("--".to_string());
         args.push(format!("HOME={}", mcp_home()));
+        let hidden: Vec<String> = hidden.iter().map(|place| place.to_string_lossy().to_string()).filter(|place| place.starts_with('/') && !place.contains(['\n', '\0'])).collect();
+        if !hidden.is_empty() {
+            args.push(format!("RAG_MCP_HIDE={}", hidden.join("\n")));
+        }
         args.extend([
             found("/usr/bin/unshare", "unshare").to_string(),
             "--mount".to_string(),
             "--ipc".to_string(),
+            "--pid".to_string(),
+            "--fork".to_string(),
+            "--kill-child".to_string(),
+            "--mount-proc".to_string(),
             "--propagation=private".to_string(),
             "--".to_string(),
             found("/bin/sh", "sh").to_string(),
@@ -2447,3 +2484,64 @@ pub fn prompt_tools(server_name: &str, require_approval: impl Fn(&str) -> bool) 
     ]
 }
 
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    fn is_root() -> bool {
+        // SAFETY: no arguments.
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    fn probe(script: &str) -> McpServerSpec {
+        McpServerSpec::from_value("probe", &json!({"command": "/bin/sh", "args": ["-c", script]})).unwrap()
+    }
+
+    /// The places given to the launch reach the script as one variable of lines,
+    /// which the script drops before the server starts, and the server is put in
+    /// a PID namespace of its own that dies with its `unshare` (RS-4, RS-5).
+    #[test]
+    fn the_launch_names_the_hidden_places_and_a_pid_namespace_of_its_own() {
+        let hidden = [std::path::PathBuf::from("/var/lib/rag-system"), std::path::PathBuf::from("/mnt"), std::path::PathBuf::from("relative"), std::path::PathBuf::from("/with\nbreak")];
+        let (_, args) = stdio_launch(&probe("true"), Vec::new(), &hidden).unwrap();
+        if !is_root() {
+            assert!(!args.iter().any(|arg| arg.starts_with("RAG_MCP_HIDE=")), "nobody to become, and no mount namespace to cover in: {args:?}");
+            return;
+        }
+        assert!(args.iter().any(|arg| arg == "RAG_MCP_HIDE=/var/lib/rag-system\n/mnt"), "only plain absolute paths, one to a line: {args:?}");
+        for flag in ["--pid", "--fork", "--kill-child", "--mount-proc"] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag} in {args:?}");
+        }
+        assert!(STDIO_PRIVATE_DEV.contains("unset RAG_MCP_HIDE"), "the server is not told the list");
+        let (_, none) = stdio_launch(&probe("true"), Vec::new(), &[]).unwrap();
+        assert!(!none.iter().any(|arg| arg.starts_with("RAG_MCP_HIDE=")));
+    }
+
+    /// As root (where the MCP user is a user of its own), a server does not see the
+    /// places that were hidden, nor the processes outside its PID namespace, and is
+    /// not told the list. Not run as anyone else: there is no mount namespace to make.
+    #[test]
+    fn a_server_does_not_see_the_hidden_places_or_the_other_processes() {
+        if !is_root() {
+            eprintln!("skipped: needs root to make the namespaces");
+            return;
+        }
+        let place = std::env::temp_dir().join(format!("rag-mcp-hide-{}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::set_permissions(&place, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(place.join("secret"), "x").unwrap();
+        std::fs::set_permissions(place.join("secret"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let script = format!("ls -A {0} | wc -l; echo ---; ls /proc | grep -c '^[0-9]*$'; echo ---; env | grep -c RAG_MCP_HIDE; true", place.display());
+        let (command, args) = stdio_launch(&probe(&script), Vec::new(), std::slice::from_ref(&place)).unwrap();
+        let output = std::process::Command::new(&command).args(&args).output().unwrap();
+        let _ = std::fs::remove_dir_all(&place);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let printed = String::from_utf8_lossy(&output.stdout).to_string();
+        let parts: Vec<String> = printed.split("---\n").map(|part| part.trim().to_string()).collect();
+        assert_eq!(parts[0], "0", "the place is covered: {printed}");
+        let visible: u32 = parts[1].parse().unwrap();
+        assert!(visible <= 8, "a PID namespace of its own sees few processes, not the machine's: {printed}");
+        assert_eq!(parts[2], "0", "the server is not told the list: {printed}");
+    }
+}

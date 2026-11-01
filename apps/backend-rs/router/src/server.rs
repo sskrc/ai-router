@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// SIGTERM nothing handles (`PrivatePIDs`).
 pub async fn serve(config: Config) -> Result<()> {
     let db = Db::open(&config.data_dir)?;
-    prepare_converters(&config);
+    let hidden = prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
@@ -44,7 +44,7 @@ pub async fn serve(config: Config) -> Result<()> {
         tracing::warn!(unfinished, "jobs that were running when the router stopped are failed");
     }
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
-    let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone(), &config.harness);
+    let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone(), &config.harness, hidden);
     let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone(), turns.clone()));
     let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), turns }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
@@ -64,10 +64,15 @@ pub async fn serve(config: Config) -> Result<()> {
 /// (`Delegate=yes`), so that a converter taken over by a crafted file cannot
 /// fill the router's. The data directory is the configuration's `data_dir`,
 /// passed to `rag_core`, not a second value of the environment's that could
-/// differ (ai-router-client-and-capabilities-2026-11-01.md).
-fn prepare_converters(config: &Config) {
-    rag_core::converter_sandbox::hide_data_dir_from_converters(&config.data_dir);
+/// differ (ai-router-client-and-capabilities-2026-11-01.md). What else the
+/// configuration says to hide (`hide_paths`: the storage of the RAG-System beside
+/// this router) is hidden from them too, and the places covered are returned for
+/// the stdio MCP servers, which are started in a mount namespace of their own
+/// and get the same cover (ai-router-security-review-2026-11-01.md RS-4).
+fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
+    let covered = rag_core::converter_sandbox::hide_data_dir_from_converters(&config.data_dir, &config.hide_paths);
     rag_core::converter::prepare_cgroup();
+    covered
 }
 
 /// What has expired in the file store is removed once a minute.

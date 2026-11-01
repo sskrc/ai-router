@@ -28,6 +28,11 @@ fn the_configuration_the_setup_renders_is_one_the_router_takes() {
     assert!(config.upscale.binary.is_some() && config.upscale.model_dir.is_some());
     assert_eq!(config.harness.searxng_url.as_deref(), Some("http://127.0.0.1:8080"), "the SearXNG of the machine, on a node with the support services");
     assert!(!config.turns.yt_dlp);
+    // The RAG-System beside it: its data directory and the parent of its FUSE mount are not for the
+    // router's converters and MCP servers to see (RS-4). An AI node has no RAG-System here.
+    assert!(config.hide_paths.iter().any(|place| place == std::path::Path::new("/srv/rag-data")), "{:?}", config.hide_paths);
+    assert!(config.hide_paths.iter().any(|place| place == std::path::Path::new("/mnt")), "the parent of /mnt/rag: {:?}", config.hide_paths);
+    assert!(config_of("RAG_NODE_ROLE = \"ai\"\nINSTALL_BACKEND = \"false\"").hide_paths.is_empty(), "a node without the backend has nothing of it to hide");
 
     let node = config_of(
         "RAG_NODE_ROLE = \"ai\"\nAI_ROUTER_PUBLIC_URL = \"https://ai.example.com/\"\nAI_ROUTER_YT_DLP = \"true\"\nAI_ROUTER_LISTEN_PORT = \"8701\"\n\
@@ -115,6 +120,59 @@ fn the_policy_of_the_rag_system_token_is_one_the_router_takes() {
     let tokens = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../setup/host/65-ai-router.sh")).unwrap();
     assert!(tokens.contains("printf '%s' '{\"admin\": true}'"));
     assert!(Policy::parse("{\"admin\": true}").expect("the admin's policy").admin);
+}
+
+/// No converter's uid sends anything out of the machine: yt-dlp keeps the host's network and is
+/// held to the router's proxy by nothing but its own `--proxy`, so the kernel holds the uids to the
+/// loopback (RS-5). The range is the pool `rag_core::converter` hands out.
+#[test]
+fn a_converters_uid_may_use_the_loopback_only() {
+    use rag_core::converter::{CONVERTER_UID_BASE, CONVERTER_UID_COUNT};
+    let rules = rendered_file("", "/etc/rag-system/loopback-guard/static.nft");
+    let (first, last) = (CONVERTER_UID_BASE, CONVERTER_UID_BASE + CONVERTER_UID_COUNT - 1);
+    let rule = format!("meta skuid {first}-{last} oifname != \"lo\" drop");
+    assert!(rules.contains(&rule), "{rule} is not in the rules:\n{rules}");
+    // It is in the output chain, where a packet's uid is known.
+    let output = rules.split("chain output {").nth(1).and_then(|rest| rest.split("\n  }").next()).expect("the output chain");
+    assert!(output.contains(&rule));
+}
+
+/// The unit of the router is not left with what it never uses: a root process that faces the network
+/// and reads what strangers send keeps the capabilities and the system calls its children need, the
+/// kernel's tunables, modules and clock are not its to change, and the file system is read-only but
+/// for the places it writes (RS-6). What it keeps was found by taking each away in rag-system-dev
+/// and running a converter and an MCP server under it; this holds the unit to that list, and to what
+/// it must not lose (the GPU's nodes, the cgroups it delegates).
+#[test]
+fn the_router_unit_keeps_only_what_its_children_need() {
+    let unit = rendered_file("", "/etc/systemd/system/rag-ai-router.service");
+    for line in [
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "PrivateTmp=yes",
+        "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes",
+        "ProtectKernelLogs=yes",
+        "ProtectClock=yes",
+        "LockPersonality=yes",
+        "RestrictSUIDSGID=yes",
+        "SystemCallFilter=@system-service @mount @sandbox",
+        "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_ADMIN",
+        "Delegate=yes",
+    ] {
+        assert!(unit.lines().any(|found| found == line), "{line} is not in the unit:\n{unit}");
+    }
+    let writable = unit.lines().find_map(|line| line.strip_prefix("ReadWritePaths=")).expect("what it writes in");
+    for place in ["/var/lib/ai-router", "/var/lib/rag-convert", "/var/lib/rag-mcp", "/run"] {
+        assert!(writable.split(' ').any(|path| path.trim_start_matches('-') == place), "{place} in {writable}");
+    }
+    // A place that is not there is not a reason for the unit not to start.
+    assert!(writable.split(' ').filter(|path| path.starts_with('-')).count() >= 2, "{writable}");
+    // What the upscaler and the delegated cgroups need.
+    for line in ["PrivateDevices=yes", "ProtectControlGroups=yes", "ProtectProc=invisible", "RestrictNamespaces=yes"] {
+        assert!(!unit.lines().any(|found| found == line), "{line} breaks a child of the router");
+    }
 }
 
 /// The first table the setup imports: what `endpoints::parse` takes, whatever

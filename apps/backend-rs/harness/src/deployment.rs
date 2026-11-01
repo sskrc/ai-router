@@ -113,6 +113,12 @@ pub trait Deployment: Send + Sync {
     /// server is started with them taken out of its own (a server of this
     /// machine must not find the app's keys by name).
     fn environment_names(&self) -> Vec<String>;
+    /// Directories of this machine a stdio MCP server does not see (covered by an
+    /// empty tmpfs in its mount namespace): the storage of another program that
+    /// lives here. None by default.
+    fn hidden_places(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
 }
 
 /// A deployment of fixed answers: what a test runs with, and what AI-Router
@@ -134,6 +140,7 @@ pub struct FixedDeployment {
     pub trace: TraceSettings,
     pub pending_ttl: Duration,
     pub environment_names: Vec<String>,
+    pub hidden_places: Vec<std::path::PathBuf>,
 }
 
 impl Default for FixedDeployment {
@@ -154,6 +161,7 @@ impl Default for FixedDeployment {
             trace: TraceSettings::default(),
             pending_ttl: Duration::from_secs(6 * 60 * 60),
             environment_names: Vec::new(),
+            hidden_places: Vec::new(),
         }
     }
 }
@@ -203,5 +211,8 @@ impl Deployment for FixedDeployment {
     }
     fn environment_names(&self) -> Vec<String> {
         self.environment_names.clone()
+    }
+    fn hidden_places(&self) -> Vec<std::path::PathBuf> {
+        self.hidden_places.clone()
     }
 }

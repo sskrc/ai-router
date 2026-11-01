@@ -39,7 +39,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        let turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), Default::default(), &Default::default());
+        let turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), Default::default(), &Default::default(), Vec::new());
         Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), turns }
     }
 }

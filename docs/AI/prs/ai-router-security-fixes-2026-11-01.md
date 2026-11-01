@@ -28,3 +28,25 @@
 - 例: `src/narrowing.ts` に狭め (`CHAT_NARROWING` にファイルの容量と回数) を書き、`ChatBackend` に渡した。画面が使わない `GET /api/short-token` は消した (認証なしの cookie の持ち主に配る道が無くなる)。`check.mjs` の短いトークンの確かめは、SDK で作ったトークンがアプリのトークンより狭いこと・別のトークンを作れないこと・`approval_mode: full` を断られること・`/admin` を読めないことに替えた。
 - 文書: SDK の README と `docs/ai-router.md` の「絞ってある」の文を、実装のとおりに書いた (広さは書いたもの・渡すのはログインを確かめた利用者にだけ・確認の省略は別に許す)。
 - 確かめ: SDK の `vitest` 69 件 (`narrow` なしの拒否・既定の狭め・書いた広さ・逃げ道が無いこと)・`tsc`・`eslint`、`pnpm check:example` (本物の `ai_router` と headless Chrome。13 件通過)。
+
+## RS-4 子から隠す範囲を、同居する RAG-System の置き場まで広げた
+
+- 欠陥: 変換用の子と MCP の子から隠すのは AI-Router の `data_dir` だけで、同じコンテナの RAG-System のデータ・FUSE のマウント・保管場所は見えた (`rag_core::converter_sandbox::hide_data_dir_from_converters` が 1 つの場所だけを受け、MCP の起動は何も隠さなかった)。
+- 直し: `ai-router.toml` に `hide_paths` (絶対パスの配列。`.`・`..`・制御文字は起動で断る) を足した。`hide_data_dir_from_converters(data_dir, also)` が `also` も隠し、**隠した場所を返す** (子が要る場所は隠さず、ログに出す)。この一覧を MCP の起動にも渡す (`Deployment::hidden_places`、`stdio_launch`。mount の名前空間の中で、一覧の場所に空の読み取り専用 tmpfs を被せ、一覧の変数は子に渡さない)。`rag-core` を変えたのはこの 1 関数と、その試験だけ。
+- セットアップ: `ai_router_hide_paths` が、RAG-System のデータ (`RAG_CONTAINER_DATA_DIR`) と、AI のサービスから隠す一覧 (`ai_unit_hide_lines`: FUSE のマウントの親・保管場所の親・外の保管場所) を `hide_paths` に書く。バックエンドの無い AI ノードは空。あとから足した保管場所は、置き場の表にある親の下なら今の一覧が隠し、そうでなければ次の `apply-config` で隠れる。
+- 確かめ: dev (`rag-system-dev`) の使い捨てのルーター (別のポート・別のデータ) で、本物の変換用の子 (yt-dlp の代役を uid 3000000 で動かした) と stdio MCP サーバー (uid 991) が `hide_paths` の場所を空に見ること。`the_places_to_hide_are_plain_absolute_paths`・`a_data_directory_given_by_the_caller_is_the_only_one_covered`・`the_configuration_the_setup_renders_is_one_the_router_takes`・root で流す `a_server_does_not_see_the_hidden_places_or_the_other_processes` (dev で通過)。
+
+## RS-5 yt-dlp と MCP の子の名前空間
+
+- 欠陥: yt-dlp は `--proxy` を守らせる以外にネットワークを縛られず (`Converter::with_network` はホストのネットワークのまま)、stdio MCP の子は PID とネットワークを共有していた。
+- 直し (yt-dlp): ネットワーク名前空間を分ける代わりに、`rag_loopback_guard` の output に `meta skuid 3000000-3004095 oifname != "lo" drop` を足した。変換用の uid (`rag_core::converter` の `CONVERTER_UID_BASE` から `CONVERTER_UID_COUNT` 個) は loopback の外へ何も送れず、中継 (loopback) だけが道になる。ほかの loopback の口は、これまでどおり口ごとの規則が守る。名前空間を分けるには veth か中継の仕組みを `rag-core` に足すことになり、この規則が同じ目的 (中継を通らない外への通信をカーネルが断つ) を 1 行で果たすので、こちらにした。範囲は `rag_core::converter` の定数と試験 `a_converters_uid_may_use_the_loopback_only` が突き合わせる。
+- 直し (MCP): `unshare` に `--pid --fork --kill-child --mount-proc` を足した。サーバーごとに PID の空間と自分の `/proc` を持ち、別のサーバーのプロセスも `/proc/<pid>/environ` も見えない。`--kill-child` で、起こした `unshare` が終われば名前空間ごと止まる。
+- 残したこと: MCP のサーバーごとの uid の分離とネットワークの分離。MCP のサーバーは外へ繋がる必要があるものが多く (npx・API)、uid を分けるには変換用の利用者の仕組みの拡張が要る。運用者への注意として、`docs/ai-router.md` に「MCP の `env` に別々の秘密を置いても、サーバー同士は同じ uid で、同じホームを共有する」と書いた。
+- 確かめ: dev で、直前は変換用の uid から `1.1.1.1:80` に繋がり (`connected`)、規則の後は繋がらないこと (中継の道は動き、`yt_dlp_info` が成功)。MCP の子が `pids_visible: 1` を答えること。
+
+## RS-6 ユニットの封じ込め
+
+- 欠陥: `rag-ai-router.service` に封じ込めが無かった (`UMask`・`Delegate`・`LimitCORE` だけ。`systemd-analyze security` は 9.6)。
+- 直し: `ai_router_unit_sandbox_lines` を足した。付けたもの: `NoNewPrivileges`・`ProtectSystem=strict`・`ProtectHome`・`PrivateTmp`・`ProtectKernelTunables`/`Modules`/`Logs`・`ProtectClock`・`ProtectHostname`・`LockPersonality`・`RestrictRealtime`・`RestrictSUIDSGID`・`RestrictAddressFamilies` (UNIX・INET・INET6・NETLINK)・`SystemCallFilter=@system-service @mount @sandbox`・`CapabilityBoundingSet` (CAP_CHOWN・CAP_DAC_OVERRIDE・CAP_FOWNER・CAP_KILL・CAP_SETGID・CAP_SETUID・CAP_SYS_ADMIN)・`ReadWritePaths` (データ・変換用の作業場所・MCP のホーム・/run)・`LimitNOFILE`・`TasksMax`。付けないもの: `PrivateDevices` (高解像度化が GPU のノードを使う)・`ProtectControlGroups` (子の cgroup を delegate している)・`RestrictNamespaces` (MCP のサーバーが user namespace を使うことがある)。
+- 能力の決め方: dev の使い捨てのユニット (本物と同じ性質) で、15 個の候補から 1 つずつ外し、変換用の子 (yt-dlp の代役) と stdio MCP を動かして、落ちたものを残した。`CAP_KILL`・`CAP_FOWNER` は、この 2 つの流れでは落ちなかったが、止めるとき・作ったファイルを直すときにコードが使うので残した。
+- 確かめ: 露出 9.6 → 4.4 (`systemd-analyze security`、使い捨てのユニット)。試験 `the_router_unit_keeps_only_what_its_children_need`。実ユニットの dev 反映は、このあとの「dev」に書く。

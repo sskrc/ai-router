@@ -84,7 +84,7 @@ impl Env {
         let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
         configure(&mut serving);
         let mut state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
-        state.turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), turns, &harness);
+        state.turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), turns, &harness, Vec::new());
         Self { app: api::router(state.clone()), state, db }
     }
 
