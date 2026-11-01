@@ -72,7 +72,7 @@
 | 1-b | `ai-router-client` が rag-core を読まない (依存は `ai-contract` だけ。`RouterClient::of` は `reqwest::Client`) | ✅ |
 | 1-c | 確認の台本が `frontend-web/e2e/lib.mjs` を借りない (`apps/e2e-kit/chrome.mjs`) | ✅ (管理画面の台本の本物の実行は未) |
 | 1-d | `fs` の本番が読む小さな型の持ち主を決めて動かす: `ToolCall`・`ContextUsage` (→ `ai-host-contract`)・画像のメッセージ部品・試験の材料 (→ `ai-contract`)・`RowLiveness` (`fs` の本番は `&Liveness`)・`ai_backends::{AiAssignments, Purpose}` (RAG-System の設定の型。rag-core に残す) | ✅ (`impl RowLiveness for Liveness` は 1-g まで残る) |
-| 1-e | 高解像度化: RAG-System が `GET /v1/engines` の `upscale` (モデル・上限) を読み、`image_upscale` の静的な表と env (`AI_IMAGE_UPSCALE_MODEL_ID`) を読まなくする | 未 |
+| 1-e | 高解像度化: RAG-System が `GET /v1/engines` の `upscale` (モデル・上限) を読み、`image_upscale` の静的な表と env (`AI_IMAGE_UPSCALE_MODEL_ID`) を読まなくする (表は router の `upscale_models.rs` へ。記録は prs の 1-e) | ✅ |
 | 1-f | `ai-host-contract` を切る。**第 1 回 (済み)**: `contract`・`wire`・`text`・`lines`・`limits`・`error_text`・ツールの定義と結果 (`ToolDef`・`ToolResult`・ペイロード)・失敗 (`ToolError`・`Failure`)・`ToolCall`・`ContextUsage`。**残り**: `fs` の本番が読む、ほかのハーネスの型 (下の「1-f の残り」) を、host-contract に移すか `fs` の持ち物にするか決めて動かし、`fs` の道具の表を `ToolSpec` から `HostToolSpec` だけの形に直す | 第 1 回 ✅・残り 未 |
 | 1-g | `fs` の中のループの残り (`ServerChat` の `ChatContext`・`server_ports`・`deployment_env`) を消し、`ai_chat/loop_tests/` を B のとおりに振り分ける | 未 |
 | 1-h | `Settings` の `Kind::Carried` 8 行と `ai_tool_policy` を、ハーネスが読む AI-Router の設定の型に移す (rag-core の `Settings` の AI の行を 0 に) | 未 (1-g の後) |

@@ -27,7 +27,7 @@
 | `MusicPlan`・`MusicLength`・`ScoreDialect`・`MusicCapabilities` | `core/src/ai_service_client/music.rs` | `contract/src/music.rs` (`checked` は `pub` にした) |
 | `TranscriptionChunk`・`TranscriptionResult`・`TRANSCRIPTION_SAMPLE_RATE` (文字起こしの答え) | `core/src/transcription.rs` | `contract/src/transcription.rs` (保存の形・クエリの検索・音声の取り出しは rag-core に残る) |
 | `ToolProvider`・`ToolPolicy`・`mcp_provider` (トークンの方針) | `core/src/tool_policy.rs` | `contract/src/tool_policy.rs` (`unknown_providers` を足した。設定の検査 `check_tool_policy` は rag-core に残る) |
-| `ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`・`IMAGE_UPSCALE_OUTPUT_FORMAT`・`image_upscale_model_spec`・`image_upscale_model_catalog` | `core/src/image_upscale.rs` | `contract/src/image_upscale.rs` (プログラムの場所・読む形式・既定のモデル (env) は rag-core に残る) |
+| `ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`・`IMAGE_UPSCALE_OUTPUT_FORMAT`・`image_upscale_model_spec`・`image_upscale_model_catalog` | `core/src/image_upscale.rs` | `contract/src/image_upscale.rs` (プログラムの場所・読む形式・既定のモデル (env) は rag-core に残る)。**1-e で、モデルの表は router の `upscale_models.rs` に移り、contract には出力の形式 `IMAGE_UPSCALE_OUTPUT_FORMAT` だけが残った** |
 
 rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`ai_service_client::heavy`・`music`・`arbiter::gpu` の再エクスポートで、**今までのパス (`common::ai_services` など) をそのまま使える**。呼び出し側は 1 行も変えていない。サービスへの HTTP の呼び出し (`AiService` の method・`RemoteJob`・`SpeechRequest` ほか) は、サービスと話すのは AI-Router だけなので rag-core に残した (D2 で AI-Router へ移る)。
 
@@ -75,6 +75,17 @@ harness は `pub use ai_host_contract::{contract, error_text, limits, lines, tex
 ### 1-i (一部). `hostTools.generated.ts` を host-contract の試験が書く
 
 呼び手のツールの型は `ai-host-contract` の型なので、TypeScript を書く試験も crate の中に移した (`host-contract/src/contract.rs` の `ts_tests`。`RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts` で書く)。生成物の内容は同じで、先頭の「Made from」の行だけが変わった。`chatTools`・`aiApi`・`userJobs` は未。
+
+### 1-e. 高解像度化のモデルは AI-Router が言う (RAG-System は表を読まない)
+
+RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engines` の `upscale` (R8: モデルと画素の上限) 1 本になった。
+
+- `RouterState` に `upscale_models()` と `can_upscale()` (種類を出していて、AI-Router の高解像度化が 1 つ以上のモデルを挙げる) を足した。`Liveness::answers("upscale")` は `can_upscale()` を見る。プログラムが無い機械の AI-Router は `models: []` を答えるので、そのとき・古い AI-Router (`engines` を言わない) のとき・届かないとき (`engines` は届かない間は前の答えのまま、最初から無ければ空) は、高解像度化は出さない。分離・読み上げの `can_separate`・`can_speak` と同じ形。
+- `GET /jobs/capabilities` の `upscale.models` は AI-Router が言ったモデル (`ai_router_client::engines::UpscaleModel` をそのまま返す。`api::jobs` の同じ形の写しは消した)。`default_model_id` はその先頭 (AI-Router 自身の既定)。画面に見える JSON の形は同じ。
+- ジョブの開始 (`user_jobs::upscale::choose_model`): 名前が無ければ先頭。名前があって一覧があれば、一覧に無いものは 400。一覧が空なら名前をそのまま AI-Router に渡し、AI-Router のジョブが断る (`unknown_upscale_model`)。名前も一覧も無ければ失敗。ジョブの実行側 (`Upscale::on_router`) はモデルを表で確かめるのをやめた。
+- 消したもの: env `AI_IMAGE_UPSCALE_MODEL_ID` (`setup/host/10-settings.sh` と `docs/settings-reference.toml` の行も)・`default_image_upscale_model_id`・`image_upscale_model_spec`・`image_upscale_model_catalog`・`binary_path`・`installed` (どこも読んでいなかった)。チャットの `{image_upscale_models}` の差し込みは、本番のターンでは AI-Router に送られず、どの道具の説明にも置き場が無かったので `substitutions` を空にした。
+- 移したもの: モデルの表 (`ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`、`native_model_name` を持つ) とプログラムの既定の場所 (`DEFAULT_BINARY`) は、AI-Router だけが読むので `router/src/upscale_models.rs` に。`ai-contract` の `image_upscale` には、RAG-System も読む出力の形式 (`IMAGE_UPSCALE_OUTPUT_FORMAT`) だけが残り、rag-core の `image_upscale` は、その再エクスポートと、渡せる拡張子 (形式の表の `upscale_in`) だけになった。
+- 試験: `an_upscale_is_offered_with_the_models_the_router_lists` (AI-Router の答えを変えると、選択肢・既定が変わる。モデルが空・`upscale` が無いときは出さない)・`the_model_is_one_the_router_lists` (`choose_model`)・`the_engines_are_asked_with_the_capabilities_and_kept_while_the_router_is_slow` に `upscale` を足した (偽の AI-Router の HTTP で、届いた答えが残る・404 で空になる)・`an_upscale_is_offered_while_the_router_has_an_upscaler_that_answers` に「モデルが空」「engines を言わない」を足した。確かめた: `cargo test` (fs 1,504・router 324・rag-core 511 ほか)・clippy 0 件・`scripts/check-settings-registry.sh`。
 
 ### 試験の振り分け (B) の台帳
 

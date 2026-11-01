@@ -51,6 +51,7 @@ pub mod speech_text;
 pub mod tokens;
 pub mod turns;
 pub mod upscale;
+pub mod upscale_models;
 pub mod util;
 pub mod vision_api;
 pub mod vram;

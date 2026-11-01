@@ -42,7 +42,7 @@ use rag_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS
 use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
 use rag_core::ai_service_client::{AiService, SeparationOptions};
 use rag_core::ai_services::Family;
-use rag_core::image_upscale::{ImageUpscaleModelSpec, IMAGE_UPSCALE_MODELS};
+use crate::upscale_models::{ImageUpscaleModelSpec, IMAGE_UPSCALE_MODELS};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;

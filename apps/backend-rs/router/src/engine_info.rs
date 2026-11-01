@@ -23,7 +23,7 @@ use rag_core::ai_service_client::music::{MusicCapabilities, MusicEngine as Music
 use rag_core::ai_service_client::AiService;
 use rag_core::ai_services::{family_of, Family};
 use rag_core::config::AiEndpoint;
-use rag_core::image_upscale::IMAGE_UPSCALE_MODELS;
+use crate::upscale_models::IMAGE_UPSCALE_MODELS;
 use std::collections::HashMap;
 use std::time::Duration;
 

@@ -26,7 +26,7 @@
 use crate::config::UpscaleConfig;
 use rag_core::config::AiEndpoint;
 use rag_core::converter::{Converter, Workspace};
-use rag_core::image_upscale::{ImageUpscaleModelSpec, DEFAULT_BINARY};
+use crate::upscale_models::{ImageUpscaleModelSpec, DEFAULT_BINARY};
 use rag_core::process::{for_each_line, GroupedChild};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

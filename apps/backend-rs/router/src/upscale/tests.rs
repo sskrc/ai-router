@@ -145,7 +145,7 @@ fn source(fakes: &Fakes, width: u32, height: u32) -> PathBuf {
 }
 
 fn spec(scale: u32) -> &'static ImageUpscaleModelSpec {
-    rag_core::image_upscale::IMAGE_UPSCALE_MODELS.iter().find(|spec| spec.scale == scale).unwrap()
+    crate::upscale_models::IMAGE_UPSCALE_MODELS.iter().find(|spec| spec.scale == scale).unwrap()
 }
 
 /// What `make` reported, in order.

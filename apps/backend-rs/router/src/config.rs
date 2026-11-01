@@ -636,7 +636,7 @@ impl Default for FilesConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpscaleConfig {
-    /// The program. Default: where the setup puts it (`rag_core::image_upscale::DEFAULT_BINARY`).
+    /// The program. Default: where the setup puts it (`upscale_models::DEFAULT_BINARY`).
     #[serde(default)]
     pub binary: Option<PathBuf>,
     /// The models it loads. Default: `models/` beside the program.

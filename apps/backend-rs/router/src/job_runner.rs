@@ -29,7 +29,7 @@ use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine};
 use rag_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
 use rag_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
 use rag_core::arbiter::media::MediaJobClass;
-use rag_core::image_upscale::ImageUpscaleModelSpec;
+use crate::upscale_models::ImageUpscaleModelSpec;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
