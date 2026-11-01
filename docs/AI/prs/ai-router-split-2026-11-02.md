@@ -83,6 +83,9 @@ harness は `pub use ai_host_contract::{contract, error_text, limits, lines, tex
 | 旧い試験 (`ai_chat::loop_tests::…`) | 新しい場所・理由 |
 | --- | --- |
 | `host_tools::the_frontend_types_are_generated_from_the_card` | `ai-host-contract` の `contract::ts_tests::the_frontend_types_are_generated_from_the_card` (移した。内容は同じ) |
+| `tool_set::*` 6 件 (`the_core_is_loaded_and_the_rest_is_named`・`calling_a_deferred_tool_loads_it_and_asks_again`・`loading_appends_without_moving_the_rest`・`a_search_finds_by_name_and_by_words`・`a_call_in_the_request_loads_its_tool`・`a_child_keeps_its_share`) | harness の `tool_set::tests` (同じ名前)。`own_index()` は `ToolIndex::default()` に。道具の定義が `defer` を自分で言う (呼び手の道具は `HostToolSpec::defer` で言う) 形にした |
+| `loop_guard::*` 3 件 (`a_rewritten_body_is_still_the_same_call`・`the_refusal_names_the_error_it_repeats`・`a_failure_stays_open_until_the_same_path_goes_through`) | harness の `loop_guard::tests` (同じ名前)。`own_index()` は、ファイルの道具の行を模した作り物の行 (`files_index()`) に |
+| `simulation::*` 3 件 | harness の `simulation::tests` (同じ名前)。`ServerChat` と SQLite の代わりに `testing::test_chat()` の `MemoryFiles`。「別の利用者は読めない」の確認は会話のストア (fs) の性質なので、この試験からは外した (ストアの試験が持つ) |
 
 ## 状態
 
