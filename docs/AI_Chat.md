@@ -33,7 +33,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 ツールは毎回、API の `tools` パラメータとして渡し (native tool calling)、呼ぶかどうかはモデルが決めます。
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
 
-使う LLM は、エンドポイント表の LLM 行から `ai-harness` の `llm_calls.rs` が選びます (リクエストの `model_id` の行、指定が無ければ割り当て (`ai_assignments.chat`) の行。ワイヤ形式は `common/openai_compat.rs`)。
+使う LLM は、AI-Router の `GET /v1/models` の行か束です (リクエストの `model_id`、指定が無ければ割り当て (`ai_assignments.chat`、AI-Router のモデルの `id`))。`model` にその `id` をそのまま入れて AI-Router に頼み、行・束の解決は AI-Router が `ai-harness` の `llm_calls.rs` でします (ワイヤ形式は `common/openai_compat.rs`)。この backend は LLM の行を自分で選びません。
 
 同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は `AI_LLM_SLOT_WAIT_SECONDS` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
 
@@ -45,7 +45,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 - 結果は、モデルにも画面にも、記録の `tool_trace` にも、呼び出しの順で届きます。遅い読み取りが先頭にあると、その後ろの結果はその終わりを待ってから届きます。画面には、まとまりの `tool_start` が先に並び、続けて `tool_result` が呼び出しの順に並びます (画面は `call_id` で結び付けるので、順が混ざっても崩れません)。
 - ターンの停止は、走っている読み取りを全部止めます。止められた読み取りはそれぞれ停止のエラーを返し、次のステップが始まる前にターンが止まります。失敗の数え方 (ループの番人・未完了の差し戻し) は、1 つずつ走るときと同じです。
 
-`model_id` と `ai_assignments.chat` には、行の代わりに LLM の束 (設定 `ai_model_bundles`、`common/llm_bundles.rs`。管理者が「同じモデル」と宣言した行の組) の `id` も書けます。束のときは、ターンの初めに `choose_member` が、落ちていない行から、前のターンに答えた行の枠が空いていればその行、空いていなければ枠の空いている行 (`common/row_choice.rs` の順) を 1 つ選び、そのターンの間は変えません。選んだ行の `id` は、ターンが開くアシスタントのメッセージの `row_id` と、最初の `session` イベントの `row_id` に残ります。確認待ちのカードに答えた続きは新しいターンなので選び直しますが、前の行が空いていれば同じ行です。`task` の子は束の `id` を取らず、行を自分で選びます。Anthropic の行の思考は、作った行にだけ結び付くので、会話が別の行に移ると前の思考は外して送ります。詳しくは [ai-features.md](ai-features.md) の「LLM の束」。
+`model_id` と `ai_assignments.chat` には、行の代わりに LLM の束 (AI-Router の束。管理者が「同じモデル」と宣言した行の組。AI-Router の管理画面で編集します。RAG-System の設定 `ai_model_bundles` はもう読みません) の `id` も書けます。束のときは、ターンの初めに AI-Router の `choose_member` が、落ちていない行から、前のターンに答えた行の枠が空いていればその行、空いていなければ枠の空いている行 (`common/row_choice.rs` の順) を 1 つ選び、そのターンの間は変えません。選んだ行の `id` は、ターンが開くアシスタントのメッセージの `row_id` と、最初の `session` イベントの `row_id` に残ります。確認待ちのカードに答えた続きは新しいターンなので選び直しますが、前の行が空いていれば同じ行です。`task` の子は束の `id` を取らず、行を自分で選びます。Anthropic の行の思考は、作った行にだけ結び付くので、会話が別の行に移ると前の思考は外して送ります。詳しくは [ai-features.md](ai-features.md) の「LLM の束」。
 OpenAI 互換では、送信時にメッセージを写像します (user / tool の `images` → `image_url` part、tool 結果の画像は直後の user メッセージに、ツール引数はオブジェクト → JSON 文字列)。
 
 1. LLM が本文 (`content`) と native の `tool_calls` を返す
@@ -90,7 +90,7 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
                             ファイルのツール (FsHost) ── POST /v1/turns/{id}/host-results ─▶
 ```
 
-- **ターンの前**: `ai_router_url`・`ai_router_token` が無ければ、答えに「AI-Router がつながっていません」を出し (行は書かない)、モデルは `model_id` (AI-Router の行か束。知らない `id` は既定にする)、無ければ設定の既定を AI-Router が持つときはそれ、無ければ最初の束か行です。利用者ごとに AI-Router の短いトークン (`end_user` = 利用者の id) を作って使い (作れなければ自分のトークンと `end_user`)、AI-Router の公平な順番・仮置きのファイル・カードは利用者のものになります。添付のうち画像と先に上げた録音は AI-Router の仮置きに置き (`router_files.rs`)、文書・テキスト・カメラの 1 枚はこれまでどおり文にします (カメラの 1 枚の説明は、画像を読める AI-Router の行が作る)。
+- **ターンの前**: `ai_router_url`・`ai_router_token` が無ければ、答えに「AI-Router がつながっていません」を出し (行は書かない)、モデルは `model_id` (AI-Router の行か束。知らない `id` は既定にする)、無ければ設定の既定 (`ai_assignments.chat`、AI-Router のモデルの `id`。落ちていないとき) 、無ければ最初の束か行です (`services::assignments`)。利用者ごとに AI-Router の短いトークン (`end_user` = 利用者の id) を作って使い (作れなければ自分のトークンと `end_user`)、AI-Router の公平な順番・仮置きのファイル・カードは利用者のものになります。添付のうち画像と先に上げた録音は AI-Router の仮置きに置き (`router_files.rs`)、文書・テキスト・カメラの 1 枚はこれまでどおり文にします (カメラの 1 枚の説明は、画像を読める AI-Router の行が作る)。
 - **前のやり取り**: AI-Router は会話を持たないので、各ターンの `turn_end` の `transcript_append` (ユーザーのメッセージ・モデルの呼び出しと思考の署名・ツールの結果・答え) を、そのターンのアシスタントの行の `transcript` に保存し、次のターンの `messages` にそのまま足して送ります (`AiChatStore::transcript_for_prompt`)。承認の続きのターンは同じ行の記録に足します。記録の無い行 (流れを失ったターン) は、行の本文から作ります。
 - **中継** (`router_screen.rs`): 画面が読む出来事は変えていません。AI-Router の `content` は `draft_token` (段あり) か `token`、`tool_end` と続くカード (`approval_required`・`ask_user`) は `pending_operation` つきの `tool_result`/`tool_error` にします。`session`・`metadata`・`done` は backend が作ります。会話の行は `turn_started` の行 (答える行) が分かってから開きます。
 - **ファイルのツール**: `host_tool_call` が来たら、`FsHost` で実行して `/host-results` に返します (同時に来たものは並べて走らせる)。引数・権限・読んでから編集の規則・カードは `FsHost` のままです。

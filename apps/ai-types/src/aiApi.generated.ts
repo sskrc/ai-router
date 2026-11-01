@@ -208,9 +208,43 @@ auto?: AutoAnswers,
  */
 benchmark?: StartupBenchmarkItem, };
 
-export type PurposeRows = { purpose: Purpose, rows: Array<string>, 
+export type ModelKind = "row" | "bundle";
+
+export type AssignableModel = { 
 /**
- * The admin assigned it; otherwise the rows are its default.
+ * What a request names: the row's id or the bundle's name.
+ */
+id: string, label: string, kind: ModelKind, 
+/**
+ * Whether it answers now. `unavailable` is never listed.
+ */
+state: 'up' | 'down' | 'unknown' | 'unavailable', 
+/**
+ * A row on a hosted API: what is sent to it leaves the network and is
+ * billed. Not said of a bundle.
+ */
+external: boolean, 
+/**
+ * A row's model.
+ */
+model?: string, 
+/**
+ * Whether it takes images, as far as the router says.
+ */
+images?: boolean, 
+/**
+ * A bundle's rows the token may use, and how many of them answer.
+ */
+rows?: number, up?: number, 
+/**
+ * The uses it can serve: the captions need a model that is not said not to
+ * read images.
+ */
+purposes: Array<Purpose>, };
+
+export type PurposeRows = { purpose: Purpose, models: Array<string>, 
+/**
+ * The admin assigned it; otherwise the models are its default.
  */
 assigned: boolean, };
 
@@ -286,9 +320,16 @@ export type AiBackendsReport = {
  */
 rows: Array<AiBackendRow>, 
 /**
- * Where each purpose goes now, the defaults applied.
+ * Where each purpose goes now, the defaults applied: ids of `models`.
  */
 purposes: Array<PurposeRows>, 
+/**
+ * What a purpose can be assigned: AI-Router's LLM rows and bundles, as the
+ * token may use them and as the router last said (ai-router-2026-11-01.md
+ * C5a). Empty until the router has answered, or when it cannot be reached
+ * (`router`): the screen shows what is saved.
+ */
+models: Array<AssignableModel>, 
 /**
  * The settings the environment sets: what the screen saves for them is
  * replaced by the environment's value at the next start.

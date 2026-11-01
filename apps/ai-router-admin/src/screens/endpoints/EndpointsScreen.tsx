@@ -162,8 +162,7 @@ const EndpointsScreen: React.FC = () => {
                   groups={groups}
                   describeGroup={describeGroup}
                   onServiceChange={(service) => {
-                    // The router has no assignments (the web app's "uses"): a bundle is what picks rows.
-                    const changedRow = changeService(row, service, ROUTER_KINDS, {})
+                    const changedRow = changeService(row, service, ROUTER_KINDS)
                     setRows(rows.map((one, at) => (at === index ? changedRow.row : one)))
                     setNotices((previous) => ({ ...previous, [key]: { notices: changedRow.notices, before: row } }))
                   }}

@@ -1,5 +1,5 @@
+import { AI_SERVICE_TRAITS } from '@rag-system/ai-types/aiSettings'
 import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
-import { isLlmService } from '@rag-web/types/config'
 import type { Bundle } from '../../api/types'
 
 /**
@@ -21,6 +21,9 @@ export const draftsOf = (bundles: readonly Bundle[]): BundleDraft[] => bundles.m
 /** What is sent: a label left empty is left out. */
 export const bundlesOf = (drafts: readonly BundleDraft[]): { id: string; label?: string; members: string[] }[] =>
   drafts.map((draft) => ({ id: draft.id.trim(), ...(draft.label.trim() ? { label: draft.label.trim() } : {}), members: draft.members }))
+
+/** Whether the service is an LLM's (a row of it names a model). */
+const isLlmService = (service: string): boolean => AI_SERVICE_TRAITS.some((traits) => traits.service === service && traits.family === 'llm')
 
 /** The rows a bundle may hold: an LLM row with a model, named by its id. */
 export const bundleRows = (rows: readonly AiEndpoint[]): AiEndpoint[] => rows.filter((row) => isLlmService(row.service) && Boolean(row.model) && Boolean(row.id))

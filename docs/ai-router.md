@@ -219,7 +219,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 ### bundles set
 
-同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は RAG-System の設定 `AI_MODEL_BUNDLES` と同じです (`rag_core::llm_bundles::ModelBundle`)。
+同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `rag_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 `AI_MODEL_BUNDLES` はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
 
 ```json
 [ { "id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"] } ]
@@ -837,7 +837,7 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 
 **埋め込みのモデルの記録**: RAG のコレクションの最初のベクトルを作ったとき、モデルの名前 (行の `model`) と次元を記録します。AI-Router の埋め込みがそれと違うと (`capabilities` の行の `model`、`/v1/embeddings` の `model` と次元)、インデックスはベクトルを作らず、検索は問い合わせの埋め込みを頼みません。設定画面の AI-Router の欄に警告と「再インデックスを始める」ボタンが出ます。ボタンは `POST /api/fs/ai/embedding/reindex` (管理者のみ): 埋め込みを 1 回頼んで次元を知り、RAG のコレクションを作り直し、全ファイルのインデックスの状態と字句の索引を消し、記録を新しいモデルにします。**行には `model` を書いてください** (書かないと、記録との照合は答えのモデルと次元だけで行います)。
 
-**決めたこと**: キャプションの行は、RAG-System の割り当て (`ai_assignments.caption`) の行のうち、AI-Router にも同じ id の行があって落ちておらず画像を読めるものです (段 C5 で割り当てが AI-Router の側に移るまで)。OCR・文字起こし・顔・CLIP は、AI-Router のその系統で落ちていない最初の行です。AI-Router の顔の API は動画のフレームの時刻 (`frame_ms`) を受け取らないので、呼び手が付け直します (`photo_index_worker` の `restore_frame_times`)。
+**決めたこと**: キャプションのモデルは、RAG-System の割り当て (`ai_assignments.caption`。値は AI-Router の `/v1/models` の `id`。行でも束でもよい。段 C5a) の最初の、落ちていないと AI-Router が答え、画像を読めるものです。OCR・文字起こし・顔・CLIP は、AI-Router のその系統で落ちていない最初の行です。AI-Router の顔の API は動画のフレームの時刻 (`frame_ms`) を受け取らないので、呼び手が付け直します (`photo_index_worker` の `restore_frame_times`)。
 
 ### ファイルのジョブ (段 C4)
 
@@ -869,6 +869,16 @@ RAG-System のチャットは、このターン API の呼び手です。
 - 画像と先に上げた録音は仮置きに置き (`input.files`)、会話のファイルは自分の id を持ち続けて、AI-Router が付けた id を対応表 (`ai_chat_attachments.router_file`) に残します。モデルには AI-Router の id が `chat:<id>` として伝わり、ファイルのツールはどちらの id でも引きます。同じ中身は AI-Router が 1 つにまとめるので、同じ id が 2 つの会話のファイルに付いても、会話ごとに自分のものを引きます。AI-Router のツールが作ったファイル (`files`) は、自分の新しい id で会話のファイルに取り込み、AI-Router の id を対応表に残します。
 - モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。画像の説明 (カメラの 1 枚・`open_original_file`) は、画像を読める行を選んで、互換のチャット (`/v1/chat/completions`、クラス `interactive`) で作ります。
 - 詳しくは [AI_Chat.md](AI_Chat.md) の「AI-Router で動くターン」と、[記録](AI/prs/chat-on-ai-router-2026-11-01.md)。
+
+### 用途の割り当て (段 C5a)
+
+RAG-System の設定 `ai_assignments` (`chat`・`caption`・`subtitle_translation`) は、**AI-Router の `GET /v1/models` の `id`** (行の `id` か、束の名前) を持ちます。RAG-System の `ai_endpoints` の表の `id` は割り当てに使いません。
+
+- 要求は `model` に、保存した `id` をそのまま入れます。行・束の解決は AI-Router (束なら、その `row_choice`) で、RAG-System は束の中を知りません。窓 (キャプション) の `work.model` も同じです。
+- 選択肢は、RAG-System のバックエンドが `capabilities` (巡回で持っている答え) から作り、`GET /api/fs/config/ai-backends` の `models` に載せます (行・束の順。落ちている行も載せ、用途を受けられるかを `purposes` で言う)。`purposes[].models` は、いまの用途の行き先 (既定をあてはめたもの) です。設定の画面は、束も同じ一覧から選びます。
+- 既定: チャットは、答えている最初の束、無ければ最初の行。キャプションと字幕の翻訳は、チャットのモデルが公開 API でない行ならそれ、そうでなければ公開 API でない最初の行 (束は書いたときだけ)。キャプションは画像を読めないモデルを使いません。
+- AI-Router に無い `id` (前の形の値・行が外れた) は飛ばし、残りが無ければ既定に戻ります。書き換える移行はしません。AI-Router に届かない間は、保存した値を表示し (画面が「届かない」と言う)、キャプションと字幕の翻訳は、答えが来るまで始めません (インデックスは待ち行列で待つ)。
+- 1 か所で決めます: `services::assignments` (`models`・`chat_default`・`effective`・`first_answering`)。設定の画面の報告・チャットの既定・インデックスのキャプション・字幕の翻訳・吹き替えの訳が、みなここを読みます。
 
 ## 予定
 
