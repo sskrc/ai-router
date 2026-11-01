@@ -7,5 +7,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     globals: false,
+    // vitest 5.0.5 keeps a module cache in the workspace root's node_modules,
+    // which the container's Vite user owns (the host cannot write it). The
+    // tests are quick pure logic; the cache buys nothing.
+    fsModuleCache: false,
   },
 })

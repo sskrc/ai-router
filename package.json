@@ -1,0 +1,25 @@
+{
+  "name": "rag-system",
+  "private": true,
+  "packageManager": "pnpm@10.30.1+sha512.3590e550d5384caa39bd5c7c739f72270234b2f6059e13018f975c313b1eb9fefcc09714048765d4d9efe961382c312e624572c0420762bdc5d5940cdf9be73a",
+  "pnpm": {
+    "overrides": {
+      "opensheetmusicdisplay>gl": "-",
+      "@excalidraw/excalidraw>sass": "-",
+      "@excalidraw/excalidraw>nanoid": "^3.3.18",
+      "@excalidraw/mermaid-to-excalidraw>nanoid": "^5.1.16",
+      "chevrotain>lodash-es": "^4.18.0",
+      "@chevrotain/cst-dts-gen>lodash-es": "^4.18.0",
+      "@chevrotain/gast>lodash-es": "^4.18.0",
+      "tinyglobby>picomatch": "^4.0.4",
+      "bittorrent-tracker>ws": "^8.21.0",
+      "@thaunknown/simple-websocket>ws": "^8.21.0",
+      "socks>ip-address": "^10.7.1"
+    },
+    "auditConfig": {
+      "ignoreGhsas": [
+        "GHSA-2p57-rm9w-gvfp"
+      ]
+    }
+  }
+}

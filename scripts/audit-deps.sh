@@ -19,8 +19,8 @@ if [[ "$target" == all || "$target" == cargo ]]; then
 fi
 
 if [[ "$target" == all || "$target" == pnpm ]]; then
-  echo "== pnpm audit --prod --audit-level high (apps/frontend-web)"
-  (cd "$root/apps/frontend-web" && pnpm audit --prod --audit-level high) || rc=1
+  echo "== pnpm audit --prod --audit-level high (pnpm の workspace 全体)"
+  (cd "$root" && pnpm audit --prod --audit-level high) || rc=1
 fi
 
 if [[ "$target" == all || "$target" == python ]]; then

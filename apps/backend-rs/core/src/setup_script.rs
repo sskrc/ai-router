@@ -258,6 +258,40 @@ mod tests {
         assert!(unit.contains("\nEnvironment=XDG_CACHE_HOME=/var/lib/rag-system/dev/frontend-cache\n"));
     }
 
+    /// The tree is one pnpm workspace (pnpm-workspace-2026-11-01.md): the pnpm
+    /// version is written once, in the root's package.json (the setup's
+    /// frontend_pnpm_version.py and CI read it there); one lock file at the
+    /// root names each app as an importer; and dev's Vite unit, which installs
+    /// the whole workspace under ProtectSystem=strict, may write the
+    /// node_modules of the root and of each app (a new app is named in the
+    /// unit's ReadWritePaths=, and this fails until it is).
+    #[test]
+    fn the_tree_is_one_pnpm_workspace_that_the_dev_unit_can_install() {
+        let root = std::path::Path::new(crate::source_scan::BACKEND_DIR).join("../..");
+        let read = |relative: &str| repo_file(&format!("../../{relative}"));
+        let manifest = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("package.json");
+        assert!(read("pnpm-workspace.yaml").lines().any(|line| line.trim() == "- apps/*"));
+        let top = manifest(&read("package.json"));
+        let manager = top["packageManager"].as_str().expect("packageManager");
+        assert!(manager.starts_with("pnpm@") && manager.contains("+sha512."), "{manager}");
+        let lock = read("pnpm-lock.yaml");
+        let unit = rendered_file("--dev", "/etc/systemd/system/rag-frontend-dev.service");
+        let paths = unit.lines().find_map(|line| line.strip_prefix("ReadWritePaths=")).expect("ReadWritePaths");
+        assert!(paths.split(' ').any(|path| path == "-/opt/rag-system/node_modules"), "{paths}");
+        let mut apps = 0;
+        for entry in std::fs::read_dir(root.join("apps")).expect("apps") {
+            let dir = entry.expect("entry").path();
+            let name = dir.file_name().unwrap().to_string_lossy().to_string();
+            let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else { continue };
+            apps += 1;
+            assert!(manifest(&text).get("packageManager").is_none(), "{name}: the pnpm version is the root's alone");
+            assert!(!dir.join("pnpm-lock.yaml").exists(), "{name}: the lock file is the root's alone");
+            assert!(lock.lines().any(|line| line == format!("  apps/{name}:")), "{name} is not an importer of pnpm-lock.yaml");
+            assert!(paths.split(' ').any(|path| path == format!("-/opt/rag-system/apps/{name}/node_modules")), "{name}: {paths}");
+        }
+        assert!(apps >= 2);
+    }
+
     /// dev's setup does not build what the tree holds as root: the AI workers'
     /// Python environment, the backend (cargo runs the tree's build scripts
     /// and proc-macros) and the pnpm version go through a user of its own,

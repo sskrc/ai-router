@@ -510,8 +510,8 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 `apps/ai-router-admin/` の Vite のアプリ (React) です。トークンの作成・方針の編集・取り消し、エンドポイントの表、束、順番待ちの様子を、[管理の API](#管理の-api) で扱います。日本語と英語があります。
 
 ```bash
+pnpm install --frozen-lockfile                 # LXD の dev コンテナの中で、リポジトリ直下から (pnpm の workspace 全体。frontend-web と同じ決まり)
 cd apps/ai-router-admin
-pnpm install --frozen-lockfile                 # LXD の dev コンテナの中で (frontend-web と同じ決まり)
 node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 ```
 
