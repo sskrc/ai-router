@@ -1,0 +1,150 @@
+# @rag-system/chat-ui
+
+AI のチャットの画面。会話の一覧・スレッド・入力欄・承認のカード・音声の会話までを描く。
+どのサーバーにもアプリのファイルにも触らない。サーバーとの通信は `ChatTransport`、アプリの部品は
+`ChatHost` として、組み込む側が渡す (ai-router-2026-11-01.md §7)。
+
+組み込み方は 2 つ。
+
+| 組み込み先 | 使うもの |
+| --- | --- |
+| React のアプリ | `@rag-system/chat-ui/AIChat` を `ChatHostContext`・`ChatTransportContext` の中に置く (RAG-System の `RagSystemChat/` がその例) |
+| React を使わないページ | カスタム要素 `<ai-chat>` (下) |
+
+## 素の HTML のページに置く
+
+```html
+<link rel="stylesheet" href="chat-ui.css" />   <!-- ソースを読むバンドラなら要らない (下の「CSS」) -->
+<script type="module" src="main.js"></script>
+...
+<ai-chat id="chat" locale="ja" theme="dark"></ai-chat>
+```
+
+```js
+// main.js
+import '@rag-system/chat-ui/register';          // <ai-chat> を登録する (import 1 つ)
+const chat = document.getElementById('chat');
+chat.transport = myTransport();                  // 通信は必ず渡す。渡すまで何も描かない
+```
+
+名前や登録の時期を選びたいときは `import { defineAiChatElement } from '@rag-system/chat-ui/element'` を呼ぶ
+(`defineAiChatElement('my-chat')`。同じ名前なら何度呼んでもよい。別のものが使っている名前なら名指しで落ちる)。
+
+動く最小の例が `examples/plain-html/` にある。サーバーの代わりに台本で答える `ChatTransport`
+(`scriptedTransport.js`) で、メッセージを送る・応答が流れる・承認のカードが出る、まで通る。
+`pnpm check:example` がこの例をビルドして headless Chrome で動かし、上のことと下の約束を確かめる
+(Node 22 と `google-chrome` が要る)。
+
+### 属性 (文字列)
+
+| 属性 | 値 |
+| --- | --- |
+| `theme` | `dark` か `light`。要素に `data-theme` として付く。無ければ、要素より上の `data-theme`、それも無ければ `dark` |
+| `locale` | `ja` か `en`。無ければページの `lang`、それも無ければ `en` |
+| `embedded` | 真偽。エディタの横の細い面板としての描き方 |
+| `autofocus` | 真偽。入力欄に焦点を置く |
+| `selected-file-uuid` | 利用者が開いているファイルの id (ファイルを持つアプリのため。ターンの要求に載る) |
+
+### プロパティ (オブジェクト)
+
+| プロパティ | 型 | 役目 |
+| --- | --- | --- |
+| `transport` | `ChatTransport` | サーバーとの通信 (`chatTransport.ts`)。会話の保存・ターンと流れ・承認の実行・添付・設定。**必須**。差し替えると、新しいサーバーに会話の一覧から聞き直す |
+| `host` | `Partial<ChatHost>` | アプリが持つ部品 (`chatHost.ts`)。渡さなかったものは `standaloneChatHost` |
+| `colors` | `Record<string, string>` | `--chat-*` の変数。`chatTheme.skin.css` が一覧。ほかの名前は警告して捨てる。スタイルシートで `ai-chat { --chat-… }` と書くのと同じ |
+
+同じ task の中で続けて代入すれば、描くのは 1 回。要素が定義される前に代入したものも、定義されたときに引き継ぐ。
+
+### 通信 (`ChatTransport`)
+
+20 を超える呼び出しがある。使わないものは `unsupportedTransport(overrides)` に任せるとよい: 全部が
+`ChatTransportError` で断る transport に、アプリが答えられる呼び出しだけを上書きする。断られた呼び出しは、
+その操作の失敗として画面に出る。読み上げが無いアプリは `noSpeech` (既定)。
+
+### ホストの部品 (`ChatHost`)
+
+素の HTML のページは React の部品を書けないので、部品は既定が何も描かない形になっている。
+
+| `host` の項目 | 既定 (`standaloneChatHost`) | 渡すと |
+| --- | --- | --- |
+| `user` | 誰もサインインしていない | アバターの見た目と、選択の保存先の鍵 |
+| `fullAccessEnabled` | `true` | `false` で「全部を許可」を出さない |
+| `jobs` | 追う仕事が無い | チャットが始めた変換などの仕事の進み (`list`・`track`・`look`) |
+| `cardKinds` | 空 (どのカードも汎用で描く) | カードの `kind` ごとの描き方 (React の部品) |
+| `FilePreview`・`PathPicker`・`ScoreViewer`・`PresentedFiles`・`PresentedThumbnailSync`・`BackLayer`・`openInExplorer` | 何も描かない | ファイルを持つアプリの部品 (React の部品なので、渡すのは React を使うアプリ) |
+| `simulationPage` | **無い** | シミュレーションを動かすページの場所 (下) |
+
+## 訳
+
+要素は自分の i18next の実体を持つ (`i18next.createInstance()`)。ui-kit の束とチャットの束 (`elementLocales.ts`) で始めて、
+`locale` 属性で切り替わる。理由は 2 つ: ホストのページに i18next が無くても動く、ページが自分の i18next を持っていても
+その言語や訳を変えない (グローバルの実体に触らない)。ページの言葉は要素の束に入らない
+(アプリ自身の種類のカードが言葉を持つなら、そのカードがアプリの言葉で書く)。
+
+React のアプリは、要素を使わずに ui-kit の束 (`@rag-system/ui-kit/locales`) とチャットの束
+(`@rag-system/chat-ui/locales` の `resources`) を、自分の i18next に `addResourceBundle` で足す
+(RAG-System の `i18n.ts`)。
+
+## CSS
+
+要素は **light DOM** に描く (shadow DOM は使わない)。CSS Modules の名前は hash なのでページと衝突せず、
+ダイアログは `<body>` に出るので shadow の外に届く。見た目は `--chat-*` の変数で渡す。
+
+- **ソースを読むバンドラ** (RAG-System の frontend-web がそう。`exports` はソースの TS を指す): `@rag-system/chat-ui/element`
+  (か `register`) を import すれば、チャットの CSS と ui-kit の基本の CSS (`@layer global`) が付いてくる。
+  ページの層なしの CSS が勝つ。
+- **`dist/` を読むバンドラ** (`examples/plain-html`): `pnpm build` が書く `dist/chat-ui.css` (ui-kit の基本の CSS・チャットの
+  CSS Modules・スキンを 1 つにしたもの) を `<link>` で読む。インラインの `<style>` は足さない。`dist/` の JS は ui-kit・
+  ai-types・react を外の依存として import するので、これも束ねるバンドラが要る。依存まで束ねた 1 ファイルを
+  ブラウザに直接読ませる配り方 (バンドラの無いページ向け) は、パッケージを配る形が決まる D1・D2 で決める。
+- 要素は `display: block; height: 100%` (層の中)。大きさはページが決める (`ai-chat { height: 600px }`)。
+
+light DOM の代償として、次のことをページが受け入れる。
+
+- ui-kit の基本の CSS は `*` の `margin`・`padding` を 0 にし、`body` の字体と色を決める。
+- ダイアログが開いている間に後ろを `inert` にするのは、`<body>` の直下の `#root` だけ。ページの本体を `#root` に入れると効く。
+- 数式 (KaTeX) の出力は `style` 属性を持つので、`style-src` に `'unsafe-inline'` を許さないページでは数式の寸法が崩れる。
+  チャット自身は `style` 属性を字句で書かず、色は CSSOM (`style.setProperty`) で付けるので、`style-src 'self'` だけでも動く
+  (`examples/plain-html/index.html` の方針で確かめている)。
+
+## 要素が守ること
+
+- インラインのスクリプト・`<style>` を足さない。
+- 要素が `<body>` から外れたら、React の root・ダイアログ・キーボードの listener・観察を全部片づける。
+  文書の中での移動 (`appendChild`) では片づけない。
+- 複数の `<ai-chat>` は互いに独立 (サーバー・言語・テーマ・会話がそれぞれ別)。
+
+## シミュレーションのページと CSP
+
+モデルが書いたページを動かす「シミュレーション」のカードは、**パッケージが配る 2 つのページ**で動かす。
+
+| ファイル (`exports` の行) | 役目 |
+| --- | --- |
+| `@rag-system/chat-ui/assets/simulation-host.html` と `simulation-host.js` | カードが `<iframe>` で開くページ。枠 (`simulation-frame.html`) を持つだけで、動かすのはモデルのページではない |
+| `@rag-system/chat-ui/assets/simulation-frame.html` | モデルのページが動く、何にもつながらない枠 |
+
+3 つのファイルは**同じ場所**に置く (互いを相対の名前で呼ぶ)。
+
+**既定の場所は無い。** 組み込む側が、配った `simulation-host.html` の URL を `host.simulationPage` で渡す。渡さなければ
+シミュレーションのカードは「このアプリでは使えません」と言い、ソースの表示だけが残る (動かす釦は出ない)。
+
+組み込む側は、この 2 ページを配り、**方針を満たす**。方針はアプリの持ち物で、パッケージは決めない。RAG-System の値は
+`deploy/content-security-policies.env` にある。
+
+| ページ | 方針 (`deploy/content-security-policies.env` の変数) | 付けるヘッダー |
+| --- | --- | --- |
+| `simulation-host.html` | `SIMULATION_HOST_CONTENT_SECURITY_POLICY` (sandbox・`frame-src 'self'`・`script-src 'self'`・`frame-ancestors 'self'`) | `X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` |
+| `simulation-frame.html` | `SIMULATION_FRAME_CONTENT_SECURITY_POLICY` (sandbox・`default-src 'none'`・インラインだけ許す) | 同じ 2 つ。**`X-Frame-Options` を付けない** (枠を開くのは、不透明な origin の sandbox のホストページ) |
+
+- 方針は、ページの `<meta>` にも同じものが入っている (ヘッダーが無いときの保険)。ヘッダーで送る方が強い。
+- `simulation-host.html` を開くページ (アプリ本体) の `frame-src` を絞っているなら、ホストページの場所を許す。
+- RAG-System の組み立て方: `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、3 つのファイルを
+  パッケージの `exports` 越しに読み、ビルドでは束に入れ、dev ではサーバーが返す。リポジトリには写しを置かない。
+  方針は Caddy が送る (`setup/container/80-caddy.sh`)。試験 `simulationFrame.test.ts`・`caddyFrontendPolicy.test.ts` が、
+  ページ・方針・配る側を突き合わせる。
+
+## 試験の道具
+
+- `@rag-system/chat-ui/testing/fakeChatHost`・`WithChatHost` は、アプリの試験が使う。
+- `examples/check.mjs` は、アプリの e2e の道具 (`apps/frontend-web/e2e/lib.mjs`) を借りて Chrome を動かす。
+  リポジトリを分けたあとの置き場は D2 で決める。

@@ -13,13 +13,19 @@
     "./chatSessionsApi": "./src/chatSessionsApi.ts",
     "./chatTransport": "./src/chatTransport.ts",
     "./chatTypes": "./src/chatTypes.ts",
+    "./element": "./src/aiChatElement.tsx",
     "./jobState": "./src/jobState.ts",
     "./locales": "./src/locales/index.ts",
+    "./register": "./src/register.ts",
+    "./assets/simulation-frame.html": "./assets/simulation-frame.html",
+    "./assets/simulation-host.html": "./assets/simulation-host.html",
+    "./assets/simulation-host.js": "./assets/simulation-host.js",
     "./testing/WithChatHost": "./src/testing/WithChatHost.tsx",
     "./testing/fakeChatHost": "./src/testing/fakeChatHost.ts"
   },
   "scripts": {
     "build": "vite build",
+    "check:example": "node examples/check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run"

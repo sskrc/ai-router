@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- A page that sets no inline script and no inline style: the chat needs neither,
+       and this policy is how the check (../check.mjs) holds it to that. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'" />
+  <title>&lt;ai-chat&gt; in a plain HTML page</title>
+  <!-- The package's stylesheet (the kit's tokens, the chat's own), built by `pnpm build`. -->
+  <link rel="stylesheet" href="../../dist/chat-ui.css" />
+  <link rel="stylesheet" href="./page.css" />
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <h1>A page with no React in it</h1>
+  <!-- The whole of the chat is this one line. `main.js` gives it a transport. -->
+  <ai-chat id="chat" locale="en" theme="dark"></ai-chat>
+</body>
+</html>

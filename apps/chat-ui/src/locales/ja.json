@@ -368,7 +368,8 @@
             "collapse": "元に戻す",
             "showSource": "コードを見る",
             "hideSource": "コードを隠す",
-            "unreadable": "このシミュレーションを読み込めませんでした。"
+            "unreadable": "このシミュレーションを読み込めませんでした。",
+            "unavailable": "このアプリでは動かせません。モデルが書いたコードは読めます。"
         },
         "runCode": {
             "source": "実行したコード"

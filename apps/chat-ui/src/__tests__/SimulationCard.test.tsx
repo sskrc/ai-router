@@ -7,6 +7,8 @@ import SimulationCard from '../SimulationCard';
 import { attachmentsToShow } from '../chatMessages';
 import { traceItemFromResult } from '../chatStreamEvents';
 import { ChatTransportError } from '../chatTransport';
+import type { ChatHost } from '../chatHost';
+import { fakeChatHost } from '../testing/fakeChatHost';
 import { fakeChatTransport } from '../testing/fakeChatTransport';
 import { WithChatHost } from '../testing/WithChatHost';
 
@@ -19,7 +21,9 @@ const transport = fakeChatTransport({
         return new TextEncoder().encode(page).buffer as ArrayBuffer;
     },
 });
-const draw = (element: React.ReactNode) => root.render(<WithChatHost transport={transport}>{element}</WithChatHost>);
+// Where the app serves the package's `simulation-host.html`: the chat has no address of its own.
+const draw = (element: React.ReactNode, overrides: Partial<ChatHost> = { simulationPage: '/simulation-host.html' }) =>
+    root.render(<WithChatHost host={fakeChatHost(overrides)} transport={transport}>{element}</WithChatHost>);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,6 +82,24 @@ describe('SimulationCard', () => {
     it('shows the source without running it', async () => {
         api.readPage.mockResolvedValue('<p id="src">x</p>');
         await act(async () => draw(<SimulationCard simulation={simulation} />));
+        await act(async () => button('chat.simulation.showSource').click());
+        expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
+        expect(host.querySelector('iframe')).toBeNull();
+    });
+
+    it('runs the page where the app says it serves the host page', async () => {
+        api.readPage.mockResolvedValue('<canvas></canvas>');
+        await act(async () => draw(<SimulationCard simulation={simulation} />, { simulationPage: '/embed/pages/simulation-host.html' }));
+        await act(async () => button('chat.simulation.run').click());
+        expect(host.querySelector('iframe')!.getAttribute('src')).toBe('/embed/pages/simulation-host.html');
+    });
+
+    it('offers no Run when the app gives no page (there is no default), and still shows the source', async () => {
+        api.readPage.mockResolvedValue('<p id="src">x</p>');
+        await act(async () => draw(<SimulationCard simulation={simulation} />, {}));
+        expect(button('chat.simulation.run')).toBeUndefined();
+        expect(host.textContent).toContain('chat.simulation.unavailable');
+        expect(host.textContent).not.toContain('chat.simulation.note');
         await act(async () => button('chat.simulation.showSource').click());
         expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
         expect(host.querySelector('iframe')).toBeNull();

@@ -357,6 +357,16 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 変えるツール (`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`save_chat_files`) は `approval: always`・`preview: true`、読むツールは `approval: none`・`reads: true`、`save_chat_files` だけが `defer: true` です。ツールの行 (種類・提供元・スイッチ・案内の文・実行中の 1 行) は `fs_host.rs` の `FileTool::spec` に置き、`spec_of` が表の行と同じに引きます。
 - 表の行を外したので、モデルに渡すツールの並びは「組み込み → MCP → ファイル → アプリ」になります。プロンプトの案内の文とカードが出るツールの一覧も、ファイルのツールが先です。
 
+### チャットの画面を組み込む (カスタム要素 `<ai-chat>`)
+
+チャットの画面は `apps/chat-ui` (`@rag-system/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `apps/chat-ui/README.md`)。
+
+- 要素は light DOM に描き、`import '@rag-system/chat-ui/register'` で登録します。属性 (`theme`・`locale`・`embedded`・`autofocus`・`selected-file-uuid`) と、プロパティ `transport` (`ChatTransport`。必須)・`host` (`ChatHost` のうちアプリが持つ分。残りは何も描かない既定)・`colors` (`--chat-*` の変数) を受けます。
+- 訳は要素が自分の i18next の実体で持つので、ページに i18next が無くても動きます。RAG-System のように React でチャットを持つアプリは、ui-kit とチャットの訳の束を自分の i18next に足します。
+- シミュレーションのページは、パッケージが配ります (次の `create_simulation` の節)。場所は `ChatHost.simulationPage` で渡し、既定はありません。
+- 要素が `<body>` から外れると、React の root・ダイアログ・キーボードの listener を全部片づけます。複数の要素は互いに独立です。
+- `apps/chat-ui/examples/plain-html/` が、台本で答える `ChatTransport` で素の HTML のページにチャットを置いた最小の例で、`pnpm check:example` が headless Chrome で、送信・応答・承認カード・インラインの script と style が無いことまで確かめます。
+
 ## RAG 検索ツール
 
 ### `search_rag`
@@ -824,8 +834,10 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 動かす枠は 2 重です。
 
-1. アプリが枠に入れるのは `/simulation-host.html` (サンドボックス、opaque origin)。ここは、中の枠 (`/simulation-frame.html`) を作って文書を渡す自分の小さなスクリプトだけを動かし、`frame-src 'self'` を持つ。ページが自分の枠を別のアドレスへ送る (`location.href = 'https://…?d=読んだ中身'`) のは、CSP の指示では止められず、**その枠を持つページの `frame-src` だけが止める** (試験で確かめた。Navigation API は、サンドボックスの枠の cross-origin の移動では発火しないので使えない)。そのためにアプリが直接ではなく、このページを挟む。
-2. その中の `/simulation-frame.html` が、モデルの書いたページを書き込まれて動く。サンドボックスに `allow-same-origin` が無く (セッションもストレージも親の文書も読めない)、ポップアップ・フォーム・上の画面の移動も無い。CSP は `default-src 'none'` で、インラインのスクリプトとスタイルと、`data:`・`blob:` の画像・音・フォントだけを許す。`fetch`・XHR・WebSocket・EventSource・ビーコン・画像・スクリプト・スタイルシート・フレーム・ワーカー・フォームの送信は、どれも外へ出ない。
+1. アプリが枠に入れるのは `simulation-host.html` (サンドボックス、opaque origin。RAG-System では `/simulation-host.html`)。ここは、中の枠 (`simulation-frame.html`) を作って文書を渡す自分の小さなスクリプトだけを動かし、`frame-src 'self'` を持つ。ページが自分の枠を別のアドレスへ送る (`location.href = 'https://…?d=読んだ中身'`) のは、CSP の指示では止められず、**その枠を持つページの `frame-src` だけが止める** (試験で確かめた。Navigation API は、サンドボックスの枠の cross-origin の移動では発火しないので使えない)。そのためにアプリが直接ではなく、このページを挟む。
+2. その中の `simulation-frame.html` が、モデルの書いたページを書き込まれて動く。サンドボックスに `allow-same-origin` が無く (セッションもストレージも親の文書も読めない)、ポップアップ・フォーム・上の画面の移動も無い。CSP は `default-src 'none'` で、インラインのスクリプトとスタイルと、`data:`・`blob:` の画像・音・フォントだけを許す。`fetch`・XHR・WebSocket・EventSource・ビーコン・画像・スクリプト・スタイルシート・フレーム・ワーカー・フォームの送信は、どれも外へ出ない。
+
+2 つのページ (とホストページの `simulation-host.js`) は**チャットのパッケージが配ります** (`apps/chat-ui/assets/`、`@rag-system/chat-ui/assets/…` の `exports`)。置き場所は組み込む側が `ChatHost.simulationPage` (ホストページの URL) で渡し、**既定はありません**。渡さないアプリのカードは「このアプリでは使えません」と言い、ソースの表示だけが残ります。RAG-System は `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、パッケージの `exports` 越しにこの 3 つのファイルを束 (dev ではサーバーの応答) に入れ、ルートに置きます。リポジトリに写しはありません。方針はアプリの持ち物で、組み込む側がこのページを配って満たすことは `apps/chat-ui/README.md` にあります。
 
 両方の方針は `deploy/content-security-policies.env` の `SIMULATION_HOST_CONTENT_SECURITY_POLICY`・`SIMULATION_FRAME_CONTENT_SECURITY_POLICY` に 1 つずつあり、Caddy (`80-caddy.sh` の `FRONTEND_OWN_POLICY_FILES`) が 2 つのページに付けます。DNS の先読みと `Referer` も止めるため、`X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` を付けます。vite の開発サーバーはヘッダーを送らないので、各ページが同じ方針を `<meta>` にも持ち、試験が 2 つを突き合わせています。
 

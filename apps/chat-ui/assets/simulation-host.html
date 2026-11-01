@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <!-- The page the app frames for a chat simulation (SimulationCard.tsx). It holds
+       the frame the model's page runs in (simulation-frame.html) and nothing
+       else, and it exists for its policy: a frame may only be sent to another
+       address by the policy of the page that holds it (frame-src), and a script
+       of the model's page can send its own frame wherever it likes with what it
+       knows in the query. Here that is limited to this server's own files.
+       Its script is simulation-host.js. The three files of the package
+       (simulation-host.html, simulation-host.js, simulation-frame.html) are
+       named by each other without a leading slash, so they work from any
+       directory the app serves them in, as long as it is the same one. The
+       server sends this policy as a header,
+       with the sandbox (deploy/content-security-policies.env
+       SIMULATION_HOST_CONTENT_SECURITY_POLICY); this copy holds where the header
+       is absent (the dev server), and a test holds the two together
+       (simulationFrame.test.ts). An app that serves these pages carries the
+       policies of deploy/content-security-policies.env with them (the package's README.md). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'" />
+  <style>
+    html, body, iframe { margin: 0; padding: 0; border: 0; width: 100%; height: 100%; }
+    /* An inline iframe leaves a line gap under it, which made this page scroll
+       beside the simulation's own scrollbar. */
+    iframe { display: block; }
+    html, body { overflow: hidden; }
+  </style>
+  <script src="simulation-host.js"></script>
+</head>
+<body></body>
+</html>

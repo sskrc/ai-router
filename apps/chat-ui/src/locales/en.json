@@ -368,7 +368,8 @@
             "collapse": "Shrink",
             "showSource": "Show code",
             "hideSource": "Hide code",
-            "unreadable": "This simulation could not be loaded."
+            "unreadable": "This simulation could not be loaded.",
+            "unavailable": "This app does not run simulations here. The code the model wrote can still be read."
         },
         "runCode": {
             "source": "Code that ran"

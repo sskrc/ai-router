@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <!-- The frame the chat's simulations run in (create_simulation, SimulationCard.tsx),
+       inside simulation-host.html (simulation-host.js).
+       The page is written by the model: it runs inline scripts and styles and
+       nothing else. It loads nothing and connects nowhere (default-src 'none'),
+       and it is a sandbox without allow-same-origin, so it has no session and
+       no storage beyond the frame (see the script). The server sends this policy as a header, with the sandbox
+       (deploy/content-security-policies.env SIMULATION_FRAME_CONTENT_SECURITY_POLICY);
+       this copy holds where the header is absent (the dev server), and a test
+       holds the two together (simulationFrame.test.ts). The script below is the
+       only one that is this file's own: it waits for the document to become.
+       What no policy of this page can stop, a script sending the frame itself to
+       an address with what it knows in the query, the host page's frame-src does:
+       that is why the frame is not framed by the app directly. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'" />
+  <script>
+    (function () {
+      // No storage in this sandbox: reading localStorage, sessionStorage or
+      // document.cookie throws, and a page that keeps a high score there
+      // stops at that line. Give it storage that lives as long as the frame
+      // and reaches nothing else, as preview-frame.js does.
+      function memoryStorage() {
+        var items = new Map();
+        var api = {
+          get length() { return items.size; },
+          key: function (i) { var k = Array.from(items.keys())[i]; return k === undefined ? null : k; },
+          getItem: function (k) { k = String(k); return items.has(k) ? items.get(k) : null; },
+          setItem: function (k, v) { items.set(String(k), String(v)); },
+          removeItem: function (k) { items.delete(String(k)); },
+          clear: function () { items.clear(); },
+        };
+        return new Proxy(api, {
+          get: function (t, p) { return p in t || typeof p !== 'string' ? t[p] : items.has(p) ? items.get(p) : undefined; },
+          set: function (t, p, v) { if (typeof p === 'string' && !(p in t)) items.set(p, String(v)); return true; },
+          has: function (t, p) { return p in t || items.has(p); },
+          deleteProperty: function (t, p) { items.delete(p); return true; },
+          ownKeys: function () { return Array.from(items.keys()); },
+          getOwnPropertyDescriptor: function (t, p) {
+            return items.has(p) ? { value: items.get(p), writable: true, enumerable: true, configurable: true } : undefined;
+          },
+        });
+      }
+      ['localStorage', 'sessionStorage'].forEach(function (name) {
+        try { void window[name]; } catch (e) {
+          Object.defineProperty(window, name, { value: memoryStorage(), configurable: true });
+        }
+      });
+      try { void document.cookie; } catch (e) {
+        Object.defineProperty(document, 'cookie', { get: function () { return ''; }, set: function () {}, configurable: true });
+      }
+
+      // The same limit as the tool's (create_simulation): 200 KB.
+      var MAX_CHARS = 200 * 1024;
+      window.addEventListener('message', function (event) {
+        // Only the page that framed this one: the host page, which is a
+        // sandbox itself and so has no origin to compare.
+        if (event.source !== window.parent) return;
+        var data = event.data;
+        if (!data || data.type !== 'preview-frame:load' || typeof data.html !== 'string' || data.html.length > MAX_CHARS) return;
+        document.open();
+        document.write(data.html);
+        document.close();
+      });
+      window.parent.postMessage({ type: 'preview-frame:ready' }, '*');
+    })();
+  </script>
+</head>
+<body></body>
+</html>
