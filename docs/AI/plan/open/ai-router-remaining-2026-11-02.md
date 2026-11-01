@@ -11,7 +11,7 @@
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
 | D2 | リポジトリを分ける (下の「D2 の手順」)。**利用者の許可を取ってから**。新しいリポジトリを作る・push する・名前・公開か非公開かを、許可なしに決めない | C5・D1 (済み)・利用者の許可 | 許可待ち。手順だけを書いた (2026-11-02)。リポジトリは作っていない・push していない |
-| C3-実機 | AI-Router のメディアのツール (`media_transcript`・`view_image` ほか)・`ask_user`・Web 検索・MCP のカードを、実の LLM で確かめる | 利用者の操作 (dev の `rag-system` トークンの方針の `tools`) | 未 (下の「C3 の実機」) |
+| C3-実機 | AI-Router のメディアのツール (`media_transcript`・`view_image` ほか)・`ask_user`・Web 検索・MCP のカードを、実の LLM で確かめる | 利用者の操作 (録音・画像の添付・実ブラウザ・MCP の用意) | 一部済み (ask_user・チャット・検索・読み上げは dev で確認)。残りは下の「C3 の実機」 |
 | C5-実機 | `./async-setup.sh --dev` の全体 (コンテナを作り直す道)・設定の画面と管理画面を dev の実ブラウザで開く・音楽と画像の生成の実機 | 利用者の操作 (dev を壊す恐れ) | 未 |
 | S | セキュリティの見直しの直しの残り: 関門-1〜4・MCP の uid・`read_header`・RAG-System 本体の許可ホストの検査 | | 別の文書が持つ: [ai-router-security-fixes-remaining-2026-11-02.md](ai-router-security-fixes-remaining-2026-11-02.md) |
 | 持ち越し | 設計の判断が要る小さいもの (下) | 利用者の判断 | 未 |
@@ -126,18 +126,9 @@
 
 (元は [chat-on-ai-router-2026-11-01.md](../../prs/chat-on-ai-router-2026-11-01.md) の「実機 (dev、2 回目)」の未の項目)
 
-- dev の `rag-system` トークンの方針は `tools.providers` の `agent`・`media`・`web`・`generate`・`code` が `false` のまま (2026-11-01 の時点)。直すには、**dev のコンテナで管理者のトークンを作る操作**が要る。この操作は自動の権限の確認で断られた (迂回しない)。ユーザーに頼むコマンド (dev のコンテナで root):
-
-  ```bash
-  echo '{"admin": true}' > /root/c3-admin.json
-  A=$(ai_router --config /etc/rag-system/ai-router.toml token create --name c3-admin --policy /root/c3-admin.json)
-  # `ai_router ... token list` で rag-system のトークンの id を見て、tools.providers の agent・media・web・generate・code を true にした方針を PUT:
-  #   curl -X PUT -H "Authorization: Bearer $A" -H 'content-type: application/json' -d @policy.json http://127.0.0.1:8700/admin/tokens/<id>/policy
-  ai_router --config /etc/rag-system/ai-router.toml token revoke c3-admin; rm /root/c3-admin.json
-  ```
-
-  (管理画面の「トークン」で、rag-system の方針の `tools` に 5 つを足す形でもよい。`./async-setup.sh --dev` は、新しい方針でトークンを作り直す。`apply-config --dev` だけでは、既にあるトークンの方針は変わらない。)
-- そのあとで確かめること: (1) 録音を添付して「何を話している?」(`media_transcript`)、画像を添付して「何が映っている?」(`view_image`)。(2) 質問のカード (`ask_user`) が出て、答えるとターンが続く。(3) Web 検索のカード。(4) 外部の MCP のカード (承認で実行・拒否で実行されない・「常に許可」)。(5) 実画面で、ファイルのカードの承認・停止・つなぎ直し (CDP の台本は [ai-router-finishing-2026-11-01.md](../../prs/ai-router-finishing-2026-11-01.md) で通した)。
+- **2026-11-02 に分かったこと**: `./async-setup.sh apply-config --dev` は「RAG-System の AI-Router のトークンにセットアップの方針を当てる」(`Giving the RAG-System's AI-Router tokens the setup's policy`) を行う。これで dev の `rag-system` トークンの方針に `tools` が入り、`/ai/status` の `tools` にメディアのツール (`media_transcript`・`view_image` ほか)・`ask_user`・`web_search` が出た。**管理者のトークンを作る操作は要らなかった** (前の担当が頼もうとした手順は不要)。
+- この列で、dev の実の `gemma4:e4b` と、HEAD (`4673fbd4`) の `rag-backend`・`rag-ai-router` で確かめた: チャットの 1 往復 (`list_files` を呼んで名前を答える)・`search_rag` (AI-Router の埋め込みで問い合わせ)・`ask_user` (質問のカードが出て、ターンが `waiting_answer` で止まる)・読み上げ (`/ai/speech`、`audio/wav`)・写真検索 (CLIP)。
+- **まだ**確かめていないこと (人の操作か、添付・外部のものが要る): (1) 録音を添付して「何を話している?」(`media_transcript`)、画像を添付して「何が映っている?」(`view_image`)。(2) 質問のカードに画面から答えてターンが続くこと。(3) Web 検索のカード (SearXNG が動いているか)。(4) 外部の MCP のカード (承認で実行・拒否で実行されない・「常に許可」)。(5) 実ブラウザで、ファイルのカードの承認・停止・つなぎ直し (画面の台本 (模擬の API) は、5 組 68 件 + チャットの 24 件が通った)。
 
 ## 持ち越し (設計の判断・実機が要るもの)
 

@@ -82,3 +82,35 @@ CLAUDE.md の「一部だけ済んだら分ける」に従った。方針は、D
 - `docs/AI/README.md` の索引を直し、動かした 3 つの文書へのリンク (`prs/`・`docs/`・`research/` の約 55 文書。パスの `open` を `done` に直しただけ) を直した。方針の中の、元の `../open/` (動いた先の `done/`) と段 S の残りへのリンクも直した。
 - **`scripts/check-doc-links.py` が、前から 34 件のリンク切れを出していた** (1 件は今回の移動、32 件はこの計画より前の移動や削除。`AIChat/` を `apps/chat-ui/` へ移した F6c などで、古い文書が指す `apps/frontend-web/src/components/AIChat/…`・`schema.rs`・`prompt.rs`・`embedding_native.rs` などが無くなった)。古い文書の、存在しないソースへのリンク 31 件はリンクを外して `コード` の書き方にし、`docs/ai-router.md` の見出し `高解像度化 (`upscale`)` は、リンクの検査の切り方に合わせて `高解像度化 (upscale)` にした。0 件になった。
 - `scripts/check-code-doc-refs.py` は、この計画の外の 2 件を出す (`webvensimEmbed.ts` が指す `docs/EMBEDDING.md` は、別のリポジトリ (WebVensim) の文書。`sqlite_preview.rs` が指す `PA-12` は `security-review-2026-10-07.md` に無い)。どちらも前からで、直していない。
+
+## 5. 最後の通しの検証 (2026-11-02、HEAD `4673fbd4`)
+
+| 確かめ | 結果 |
+| --- | --- |
+| `cargo test --workspace` | 全部通る (fs 1,527・rag-core 523・ai-router 323 ほか)。前から落ちていた 3 件 (`a_child_cannot_read_the_workers_environment`・`pdftotext_and_soffice`・`rag_index_worker` の `/proc/<pid>/environ`) も、今回は通った |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 件 |
+| 画面 (frontend-web) | tsc 0 件・ESLint エラー 0 件 (警告 103 件は前から)・vitest 220 ファイル 1,813 件 |
+| chat-ui・ui-kit・ai-types・管理画面・SDK | tsc 0 件・ESLint 0 件 (ai-types は tsc だけ)・vitest 309・211・46・71 件 |
+| e2e の台本 (`checks.mjs` の 5 組) | chat 24 件・explorer・photos・preview・simulation 計 68 件、全部通る (`checks.mjs` を 1 本で流すと explorer の途中で 25 分の上限に当たるので、explorer 以降は 1 組ずつ流した) |
+| `pnpm check:example` | chat-ui の例 8 件・`example-minimal-chat` 15 件 (本物の `ai_router` を使い捨ての DB で起こす) 全部通る |
+| 管理画面の e2e (`apps/ai-router-admin/e2e`) | **最初は 7 件落ちた**。下の「見つけて直したこと」 |
+| `scripts/check-settings-registry.sh` | 全部 OK (前から (c)(f) が落ちていた。下) |
+| `scripts/check-doc-links.py` | 0 件 (前から 34 件。4 を参照) |
+| `bash -n async-setup.sh` | 通る。`shellcheck` はホストにもコンテナにも無く、`scripts/check-shell.sh` は流せなかった |
+
+### 見つけて直したこと
+
+- **AI-Router の管理画面の書き込みが 403 `origin_not_allowed` で全部断られていた** (`router/src/api.rs` の `authenticate`)。段 S の CORS の直しが、`Origin` を付けた要求をトークンの `cors_origins` と照らし、挙げていなければ断る。ブラウザは**同じ出どころの書き込みにも `Origin` を付ける**ので、AI-Router が配る管理画面からのトークンの作成・方針の変更・表と束の保存が、`cors_origins` の無いトークンで全部断られた (読む GET は `Origin` が付かないので通っていた)。管理画面の e2e が落ちて分かった。dev に管理画面は入っていなかったので、実機では出なかった。`Origin` が要求の `Host` と同じ (スキームは見ない) なら AI-Router 自身の出どころとして通す (`cors::is_own_origin`)。別の出どころは今までどおり断り、自分の出どころには CORS のヘッダを付けない。試験 `the_routers_own_origin_is_not_another_origin`。`Host` を書き換えて中継するプロキシの後ろでは、画面の出どころを `cors_origins` に挙げる (`docs/ai-router.md` に書いた)。
+- **`scripts/check-settings-registry.sh` の (c) 16 件**: 別の担当の `ai_chat/deployment_env.rs` の `seconds(name, ..)` が env を読むヘルパと見なされ、同じ名前の別の関数 (`wav::seconds` ほか) の呼び出しが「名前を決められない env の読み」になっていた。ヘルパを `env_seconds` に改名した。(f) の 1 件は `AI_ROUTER_BIN` (例の確かめが使う node の道具の変数) を許可リストに載せた。`docs/settings-reference.toml` を表に合わせて作り直した (2 行の説明が足りなかった)。
+
+### dev (HEAD から作り直して確かめた)
+
+- HEAD を `git archive` → dev の `clean-src` で `fs`・`rag_index_worker`・`rag_parse`・`ai_router`・`ai_router_image` を release で作り (3 分)、`rag-backend`・`rag-index-worker`・`rag-ai-router` の順に入れ直し、`apply-config --dev` を当てた。`GET /api/fs/system/version` が `4673fbd4`・`dirty: false`。
+- `apply-config --dev` が「AI-Router のトークンにセットアップの方針を当てる」ので、dev の `rag-system` トークンに `tools` が入り、`/ai/status` の `tools` に `media_transcript`・`view_image`・`ask_user`・`web_search` などが出た。**管理者のトークンを作る操作は要らなかった** (C3 の未の項目の手順は不要だった)。
+- 実の `gemma4:e4b` で: チャットの 1 往復 (`list_files` を呼んで答える)・`search_rag` (AI-Router の埋め込みで問い合わせ、候補が返る)・`ask_user` (質問のカードが出て、ターンが答えを待つ)・読み上げ (`POST /ai/speech` が `audio/wav` 79 KB)・写真検索 (CLIP、1 件)。`/config/ai-backends` が、埋め込みのモデルの記録と AI-Router の行が `compatible`。`rag-index` のトークンは `live`。
+- **確かめられなかったこと**: インデックスのワーカーが専用のトークンで動くことの実物での確認 (ワーカーの設定の取得を、同じ uid の `curl` で再現しようとしたが、`Workers only` と断られた (principal の決め方)。専用のトークンだけで動くことは試験で確かめた)。画面を開いての確認 (ホストから dev の Caddy に届かない)。
+
+### 片づけ
+
+- dev の `/var/lib/rag-system/dev/` の、この計画の担当が作った展開木 (`clean-src-b5b`・`-b5c`・`-c3`・`-c4`・`-rs`) とログ (`build-*.log` 9 本)、コンテナの `/root` の展開用の tar 10 本を消した。`clean-src` は、手順 (`dev-env-drift-on-deploy.md`) が使う場所で、今回の HEAD を展開してある。`agent-c-target`・`test-target`・`backend-test-target` はこの計画のものか分からず (10-23〜24 の日付)、残した。
+- ホストの作業用の置き場 (`c2target` 15 GB・`c2tree`・`c2btree`・`c4tree` ほか) と `e2e/out/`・`examples/out/` の撮ったものを消した。`apps/backend-rs/target` (共有の cargo の出力) は 114 GB で、ホストのディスクの空きは 58 GB。必要なら `cargo clean` で空く (次のビルドが長くなる)。
