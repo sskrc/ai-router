@@ -25,6 +25,9 @@
 | `LeaseClass` | `core/src/arbiter/gpu.rs` | `contract/src/lease.rs` |
 | `EngineAbout`・`Credit`・`Voice`・`SeparationModel`・`OutputShape`・`audio_extension`・`separation_stem_max_bytes`・プロトコルの上限の定数・`EncodedTexts` | `core/src/ai_service_client/heavy.rs`・`mod.rs` | `contract/src/engine.rs` |
 | `MusicPlan`・`MusicLength`・`ScoreDialect`・`MusicCapabilities` | `core/src/ai_service_client/music.rs` | `contract/src/music.rs` (`checked` は `pub` にした) |
+| `TranscriptionChunk`・`TranscriptionResult`・`TRANSCRIPTION_SAMPLE_RATE` (文字起こしの答え) | `core/src/transcription.rs` | `contract/src/transcription.rs` (保存の形・クエリの検索・音声の取り出しは rag-core に残る) |
+| `ToolProvider`・`ToolPolicy`・`mcp_provider` (トークンの方針) | `core/src/tool_policy.rs` | `contract/src/tool_policy.rs` (`unknown_providers` を足した。設定の検査 `check_tool_policy` は rag-core に残る) |
+| `ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`・`IMAGE_UPSCALE_OUTPUT_FORMAT`・`image_upscale_model_spec`・`image_upscale_model_catalog` | `core/src/image_upscale.rs` | `contract/src/image_upscale.rs` (プログラムの場所・読む形式・既定のモデル (env) は rag-core に残る) |
 
 rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`ai_service_client::heavy`・`music`・`arbiter::gpu` の再エクスポートで、**今までのパス (`common::ai_services` など) をそのまま使える**。呼び出し側は 1 行も変えていない。サービスへの HTTP の呼び出し (`AiService` の method・`RemoteJob`・`SpeechRequest` ほか) は、サービスと話すのは AI-Router だけなので rag-core に残した (D2 で AI-Router へ移る)。
 

@@ -6,6 +6,9 @@
 pub mod ai_services;
 pub mod byte_lines;
 pub mod engine;
+pub mod image_upscale;
 pub mod lease;
 pub mod music;
 pub mod thinking;
+pub mod tool_policy;
+pub mod transcription;
