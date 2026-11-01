@@ -759,6 +759,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | `tts` | `voices` (`id`・`name`・`lang`。全部の行の和) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大 |
+| `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つ側が、これと記録を突き合わせる (RAG-System は、変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
 
 方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
@@ -781,7 +782,7 @@ let answer = router.capabilities().await?;                                     /
 | 呼び出し | 道 |
 | --- | --- |
 | `capabilities()` | `GET /v1/capabilities` |
-| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`upscale`) |
+| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`upscale`・`clip`) |
 | `embed(model, inputs, &CallOptions)` | `POST /v1/embeddings` (base64 で受け、`Embedded {model, vectors, prompt_tokens}`) |
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
 | `upload_file`・`file`・`files`・`file_content`・`delete_file` | ファイルの仮置き |

@@ -232,3 +232,25 @@ async fn a_picture_goes_to_a_row_that_takes_it_whole() {
         assert_eq!(answer.header("x-ai-row").as_deref(), Some(row), "{size} x{count}");
     }
 }
+
+/// The model of the picture-embedding engine is what its status says; nothing
+/// until the round asked it, and nothing when it does not answer (an app that
+/// keeps its vectors waits for it, the way it waits for the text embedding).
+#[tokio::test]
+async fn the_picture_embedding_says_its_model() {
+    let engine = MockEngine::start().await;
+    let env = Env::new(json!([{"service": "clip", "url": engine.url, "id": "clip", "group": "g1"}]));
+    let token = env.token("app", WIDE_FILES);
+    assert!(env.get(&token, "/v1/engines").await.json().get("clip").is_none(), "nothing was asked yet");
+    env.learn().await;
+    assert_eq!(env.get(&token, "/v1/engines").await.json()["clip"], json!({"model": "mock/clip-model"}));
+    // A token without the kind is not told.
+    let narrow = env.token("narrow", r#"{"models": ["*"], "services": ["llm"]}"#);
+    assert!(env.get(&narrow, "/v1/engines").await.json().get("clip").is_none());
+    // An engine that refuses the router's key says nothing.
+    let keyed = MockEngine::start_with_key("not-the-routers").await;
+    let env = Env::new(json!([{"service": "clip", "url": keyed.url, "id": "clip", "group": "g1"}]));
+    let token = env.token("app", WIDE_FILES);
+    env.learn().await;
+    assert!(env.get(&token, "/v1/engines").await.json().get("clip").is_none());
+}

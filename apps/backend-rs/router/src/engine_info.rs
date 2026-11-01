@@ -17,7 +17,7 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{Engines, ImageEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel};
+use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel};
 use rag_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use rag_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use rag_core::ai_service_client::AiService;
@@ -41,6 +41,8 @@ pub enum Known {
     Music { family: Family, capabilities: MusicCapabilities },
     /// A picture engine says nothing of itself: the row's bounds are its.
     Picture,
+    /// The model the picture-embedding engine's vectors are of (its status).
+    Clip { model: String },
 }
 
 /// What the last round found, by row id: the rows of the kinds that have
@@ -96,7 +98,7 @@ impl Register {
 
 /// Whether the engines of `kind` have anything to say.
 fn is_asked(kind: ServiceKind) -> bool {
-    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen)
+    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::Clip)
 }
 
 /// Ask the engine of `row` what it can do.
@@ -122,6 +124,13 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
             Some(Known::Music { family: family_of(&row.service)?, capabilities })
         }
         ServiceKind::ImageGen => Some(Known::Picture),
+        ServiceKind::Clip => match AiService::for_row(probes.ai.clone(), row).probe(ASK_TIMEOUT).await.outcome {
+            rag_core::http::ProbeOutcome::Answered(status) => {
+                let model = status.pointer("/image_embedding/model").and_then(serde_json::Value::as_str).map(str::trim).filter(|model| !model.is_empty())?;
+                Some(Known::Clip { model: model.to_string() })
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -195,6 +204,13 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
         answer.image_gen = Some(ImageEngines {
             max_side: answering.iter().map(|row| row.image_side_limit()).max().unwrap_or(0),
             max_count: answering.iter().map(|row| row.image_count_limit()).max().unwrap_or(0),
+        });
+    }
+    if policy.allows_service(ServiceKind::Clip) {
+        // The first row that answered says; rows of one table are one model.
+        answer.clip = known(ServiceKind::Clip).find_map(|(_, known)| match known {
+            Known::Clip { model } => Some(ClipEngines { model: model.clone() }),
+            _ => None,
         });
     }
     if policy.allows_service(ServiceKind::Upscale) {

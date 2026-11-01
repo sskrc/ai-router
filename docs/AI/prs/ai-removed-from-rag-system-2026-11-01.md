@@ -68,8 +68,19 @@
 - **rag-core の整理**: 本番でも試験でも誰も呼ばない `transcribe_bytes`・`transcribe_via_whisper_service` (とその試験)・`LocalGpu`/`local_gpu`・`launcher_selection_from_env`・`selected_backend_label_from_env`・`default_chat_group`・`widest_row`・`ffprobe_in`・`image_upscale_native_model_name`・`image_upscale_offered`・`Settings::to_layer` を消した。試験だけが使うもの (`to_endpoint`・`use_endpoint`・`for_tool`・`active_pull`・`same_melody`・`is_configured` ほか) と、AI-Router が使うもの (`arbiter::gpu`・`gpu_group`・`llm*`・`ai_services`・`ai_service_client`・`ollama`・`thinking`・`tool_policy`・`row_choice`) は D2 まで残す。`GpuClient` と GPU の通信の型 (`arbiter/protocol.rs`) は fs からも索引ワーカーからも呼ばれないが、`GpuGroups` が実装している trait なので、D2 で AI-Router へ一緒に移す。
 - **dev** (`42a0f727`): HEAD を `git archive` で `clean-src` に展開し、`fs`・`rag_index_worker`・`ai_router`・`ai_router_image`・`rag_parse` を release で作り直した (3 分 28 秒)。`apply-config --dev` (loopback の番と env の変更を当てた) のあと `rag-ai-router`・`rag-backend`・`rag-index-worker` を再起動。`/api/fs/system/version` が `42a0f727`・`dirty: false`。実物で確かめた: `/ai/status` (chat のモデルは AI-Router の行・`voice_input`・`speech_output` が true・`tools` に files のツールと AI-Router の `tool_search`)・`/config/ai-backends` (`{purposes, models, pinned, router}`)・`/system/services` (office・qdrant・ai-router の 3 行)・チャットの 1 ターン (89 の出来事・`done`)。索引ワーカーのログに、古い版が出していた `ai_chat_ytdlp_enabled` の警告は、再起動のあとは無い。**未**: 設定の画面を dev の実ブラウザで開く・音楽と画像の生成・`./async-setup.sh --dev` の全体 (コンテナを作り直す道)・`60-builds.sh` の実際の組み立て。
 
-## 残り (4 回目に回す)
+## 続き (4 回目): CLIP のモデル名を AI-Router の答えで読む・(c) の差・web の組み立て
 
-- CLIP のモデル名 (`PHOTO_IMAGE_EMBEDDING_MODEL`) を AI-Router の答えで読む形に (AI-Router の `/v1/engines` に clip の欄を足し、`photo_embedding::model_id` の呼び手 8 か所を答えから読む。env を消す)。
-- 設定の `Settings` の運び役の行を、AI-Router へ移す (D2) まで残している (`Kind::Carried`)。
-- `./async-setup.sh --dev` の全体と、設定の画面の実ブラウザでの確かめ。
+- **CLIP のモデル名** (`PHOTO_IMAGE_EMBEDDING_MODEL` を RAG-System が読まなくなった):
+  - AI-Router の `GET /v1/engines` に `clip: {model}` を足した (`router/src/engine_info.rs` の `Known::Clip`、`ai-router-client` の `ClipEngines`。clip のサービスの状態の `image_embedding.model` を、巡回の末尾で尋ねる。`docs/ai-router.md`・試験 `the_picture_embedding_says_its_model`)。
+  - RAG-System は答えを 1 か所で持つ: `RouterState::clip_model()` を `take_router` が `SettingsStore::clip_model` に写し (router が一時的に落ちている間は前の答えのまま)、写真のワーカー・検索・`embedding_profile` はそれを引くだけ。env を読む `photo_embedding::model_id` は無くなった。セットアップの表の `PHOTO_IMAGE_EMBEDDING_MODEL` は ai-worker だけに書く (RAG-System は読まない)。
+  - 答えが変わると (最初の答えは変わりではない) 写真と写真の検索の索引の catch-up を頼み、古いモデルのベクトルを作り直す。
+  - まだ聞けていない間: 写真の索引の古さの判定 (`freshness`) はベクトルを古いとしない・検索のベクトルの公開 (`photo_search_index_worker`) は待つ (最初の答えが catch-up を頼む)・文字列の検索のクエリの埋め込みは「モデルがまだ分からない」で失敗して、字句だけで答える。試験: `photo_reconcile` (聞けていないときは古くない)・`settings_store` (最初・同じ・別のモデル)・`ai_router` (`clip_model`)。
+- **`check-settings-registry.sh` の (c)**: 17 件 (C5 の前の HEAD で数え直した。「前から 14 件」の数が古かった) から 16 件になった。どれも env 呼び出しではなく、ヘルパの名前の推論が拾う `seconds(`・`name(`・`dyn Fn(` などの誤検出で、この段で増えた物は無い。
+- **web の組み立て (`60-builds.sh` の `build_web_apps` が叩く手順)**: `./async-setup.sh --dev` の全体は dev を壊す恐れがあるので流さず、HEAD の木の写し (`git archive`) を dev のコンテナの別の場所に展開し、`pnpm install --frozen-lockfile --filter 'web_ui...' --filter 'ai-router-admin...'` → 管理画面の `pnpm build` → frontend-web の `pnpm build` (`tsc -b && vite build`) を流した。どれも通る (frontend-web の vite の設定が `deploy/` を読むので、`deploy/` も写した)。写しは消した。
+- **全体の試験**: `cargo test --workspace` は fs 1521・rag-core 523・ai-harness 63・client 8・ai-router 302 中 301。落ちた 1 件 (`job_api::a_job_that_is_deleted_stops_the_engine_and_frees_its_place`) は、負荷が高いと落ちる前からの試験で (C5 の最初の基準の実行でも落ちた)、単独では 3 回通る。
+
+## 残り
+
+- `./async-setup.sh --dev` の全体 (コンテナを作り直す道)。dev を壊す恐れがあるので流していない。
+- 設定の画面と管理画面を dev の実ブラウザで開く確認 (ホストから dev の Caddy に届かない。画面の模擬 e2e は通る)。
+- 運び役の行 (`Kind::Carried`) と `GpuClient` は D2 まで残る。

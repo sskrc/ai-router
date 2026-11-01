@@ -280,7 +280,7 @@ async fn status(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Respon
     if let Err(refused) = admit(&engine, &headers, "status") {
         return refused;
     }
-    Json(json!({ "status": "ok", "loaded": true, "busy": busy(&engine) })).into_response()
+    Json(json!({ "status": "ok", "loaded": true, "busy": busy(&engine), "image_embedding": {"model": "mock/clip-model"} })).into_response()
 }
 
 async fn unload(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Response {

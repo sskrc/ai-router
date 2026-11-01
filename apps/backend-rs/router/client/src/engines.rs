@@ -37,6 +37,17 @@ pub struct Engines {
     pub image_gen: Option<ImageEngines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upscale: Option<UpscaleEngines>,
+    /// The picture-embedding (CLIP) engine: the model its vectors are of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipEngines>,
+}
+
+/// The model the picture-embedding engine answers with: the vectors it makes
+/// are comparable only with those of the same model, so an app that keeps them
+/// records it (the way it records the text embedding's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipEngines {
+    pub model: String,
 }
 
 /// The models a person may choose from for a separation: those every answering
