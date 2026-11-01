@@ -213,7 +213,8 @@ async fn capabilities(State(state): State<AppState>, Extension(Principal(token))
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         })?;
     let (rows, bundles) = tables;
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered())))
+    let names = crate::turns::offered_tool_names(&state, &token, &rows, &bundles);
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered(), names)))
 }
 
 #[cfg(test)]
@@ -326,5 +327,24 @@ mod tests {
         let (_, _, again) = get(&wide).await;
         assert_eq!(ids(&again), ["ocr"]);
         assert_eq!(again["rows"][0]["state"], "down");
+    }
+
+    /// The tools an app may offer are the ones a turn would offer: a provider
+    /// the token has is not enough when the machine's switch is off
+    /// (`[turns] code_sandbox`, `http_request`), and a provider it has not is
+    /// out whatever the machine says.
+    #[tokio::test]
+    async fn the_tools_named_are_the_ones_a_turn_would_offer() {
+        let f = fixture();
+        let (_, secret) = tokens::create(&f.db, "app", Policy::parse(r#"{"models": ["*"], "services": ["llm"], "tools": {"providers": {"builtin:code": true, "builtin:agent": true, "builtin:web": true}}}"#).unwrap()).unwrap();
+        let header = format!("Bearer {}", secret.expose());
+        let (_, _, body) = call(&f.app, "/v1/capabilities", &[("authorization", &header)]).await;
+        let names: Vec<&str> = body["tools"]["names"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+        assert!(names.contains(&"todo_write") && names.contains(&"ask_user"), "{names:?}");
+        assert!(!names.contains(&"run_code"), "the provider is the token's, the sandbox is off on this machine: {names:?}");
+        assert!(!names.contains(&"http_request"), "{names:?}");
+        assert!(!names.contains(&"yt_dlp_info"), "yt-dlp is off on this machine: {names:?}");
+        let (_, _, bare) = call(&f.app, "/v1/capabilities", &[("authorization", &format!("Bearer {}", tokens::create(&f.db, "bare", Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap()).unwrap().1.expose()))]).await;
+        assert!(!bare["tools"]["names"].as_array().unwrap().iter().any(|name| name == "todo_write"), "a token with no provider has none: {}", bare["tools"]);
     }
 }

@@ -40,6 +40,9 @@
 //! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read (`*.example.com`)
 //! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
 //! card_ttl_seconds     = 21600   # how long a card waits for a click
+//! parallel_reads       = 4       # read tools one reply of the model runs at once (1 to 16)
+//! parallel_subagents   = 4       # sub-agents one `task` call runs at once (1 to 8)
+//! slot_wait_seconds    = 600     # how long a call waits for a free slot of a model row
 //! max_running          = 16      # turns running at once, all tokens together
 //!
 //! # What the chat's harness reaches (all optional). The router reads no
@@ -415,6 +418,15 @@ pub struct TurnsConfig {
     /// How many turns run at once.
     #[serde(default = "TurnsConfig::default_max_running")]
     pub max_running: usize,
+    /// How many read tools one reply of the model runs at once.
+    #[serde(default = "TurnsConfig::default_parallel_reads")]
+    pub parallel_reads: u64,
+    /// How many sub-agents one `task` call runs at once.
+    #[serde(default = "TurnsConfig::default_parallel_subagents")]
+    pub parallel_subagents: u64,
+    /// How long a call waits for a free slot of a model row before it fails.
+    #[serde(default = "TurnsConfig::default_slot_wait")]
+    pub slot_wait_seconds: u64,
 }
 
 impl TurnsConfig {
@@ -426,6 +438,15 @@ impl TurnsConfig {
     }
     fn default_max_running() -> usize {
         16
+    }
+    fn default_parallel_reads() -> u64 {
+        4
+    }
+    fn default_parallel_subagents() -> u64 {
+        4
+    }
+    fn default_slot_wait() -> u64 {
+        600
     }
 
     pub fn host_call(&self) -> Duration {
@@ -439,7 +460,7 @@ impl TurnsConfig {
 
 impl Default for TurnsConfig {
     fn default() -> Self {
-        Self { code_sandbox: false, http_request: false, yt_dlp: false, yt_dlp_program: None, http_allow_hosts: String::new(), host_call_seconds: Self::default_host_call(), card_ttl_seconds: Self::default_card_ttl(), max_running: Self::default_max_running() }
+        Self { code_sandbox: false, http_request: false, yt_dlp: false, yt_dlp_program: None, http_allow_hosts: String::new(), host_call_seconds: Self::default_host_call(), card_ttl_seconds: Self::default_card_ttl(), max_running: Self::default_max_running(), parallel_reads: Self::default_parallel_reads(), parallel_subagents: Self::default_parallel_subagents(), slot_wait_seconds: Self::default_slot_wait() }
     }
 }
 

@@ -740,7 +740,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel`。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
-| `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名) |
+| `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
 | `mcp_servers` | 方針のとおり |
 
 行が見えるのは、系統が `services` にあり、id (または `*`) が `models` にあり、公開 API の行なら `external_providers` が `true` のときです。束は名前が `models` にあり、中に使える行が 1 つ以上あるときに見えます (束の中の行は、公開 API かどうかだけを調べ、行の id では数えません)。

@@ -85,6 +85,15 @@ pub enum Kind {
     /// Read when the server starts: the setup sets it, the settings screen
     /// does not.
     Boot,
+    /// A row of AI-Router's, which the harness reads through `Settings`
+    /// because it takes the value there (`router/src/turns/settings.rs` fills
+    /// them from the router's own `[turns]` and its tables). This app never
+    /// sets one: the environment is not read for it, the setup has no
+    /// variable for it, the screens do not show it. (A test of the harness's
+    /// loop in this crate sets them through a layer, as the router's turns
+    /// do.)
+    /// It moves out with the harness (ai-router-2026-11-01.md D2).
+    Carried,
     /// A value of the environment that does not read stops the start, where
     /// for the others it is a warning: a typo in the authentication switch
     /// must not be read as "no authentication" (PA-15).
@@ -492,7 +501,9 @@ macro_rules! settings {
             fn read_env(read: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
                 let mut layer = Self::default();
                 $(
-                    if let Some(text) = read($env).filter(|text| !text.trim().is_empty()) {
+                    if Setting::named(stringify!($key)).is_some_and(|setting| setting.is(Kind::Carried)) {
+                        // Not this app's to set.
+                    } else if let Some(text) = read($env).filter(|text| !text.trim().is_empty()) {
                         match <$ty as SettingValue>::from_env_text(&text) {
                             Ok(value) => {
                                 let check: fn(&$ty) -> Result<(), Invalid> = settings!(@check $($check)?);
@@ -630,22 +641,18 @@ settings! {
     ai_chat_full_access_enabled: bool = true, env("FS_AI_CHAT_FULL_ACCESS_ENABLED"), [Public];
     /// `run_code`: model-written Python in a throwaway container
     /// (chat-code-execution-2026-09-24.md). Off unless an admin turns it on.
-    code_sandbox_enabled: bool = false, env("FS_CODE_SANDBOX_ENABLED"), [Public];
-    /// The chat's yt-dlp tools (security-review-2026-10-06.md SR-4). Off
-    /// takes them out of the tool list; on, every call still waits for the
-    /// user's click.
-    ai_chat_ytdlp_enabled: bool = true, env("FS_AI_CHAT_YTDLP_ENABLED"), [];
+    code_sandbox_enabled: bool = false, env("FS_CODE_SANDBOX_ENABLED"), [Carried];
     /// Each user's own instructions to the chat, put into every turn's
     /// system prompt below the rules (chat-features-2026-10-22.md D).
     ai_chat_custom_instructions_enabled: bool = true, env("FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED"), [];
     /// The chat's `http_request` (chat-features-2026-10-22.md O): off until
     /// an admin turns it on. Anything but a plain read, and a read after the
     /// conversation has read something, waits for a click.
-    ai_chat_http_request_enabled: bool = false, env("FS_AI_CHAT_HTTP_REQUEST_ENABLED"), [];
+    ai_chat_http_request_enabled: bool = false, env("FS_AI_CHAT_HTTP_REQUEST_ENABLED"), [Carried];
     /// The hosts a read by `http_request` may go to without a click after
     /// the conversation has read something (names separated by commas or
     /// spaces; `*.example.com` for the names below it).
-    ai_chat_http_allow_hosts: String = String::new(), env("FS_AI_CHAT_HTTP_ALLOW_HOSTS"), [];
+    ai_chat_http_allow_hosts: String = String::new(), env("FS_AI_CHAT_HTTP_ALLOW_HOSTS"), [Carried];
     ai_processing_enabled: bool = true, env("FS_AI_PROCESSING_ENABLED"), [Public];
     image_ai_processing_enabled: bool = true, env("FS_IMAGE_AI_PROCESSING_ENABLED"), [];
     yomitoku_ocr_enabled: bool = true, env("FS_YOMITOKU_OCR_ENABLED"), [];
@@ -676,17 +683,17 @@ settings! {
     /// How long a call waits for a free slot of a model row (the row's
     /// `max_parallel`) before it fails. The slots go to the users in turn
     /// (`llm_slots`), so a user with many calls does not hold up the rest.
-    ai_llm_slot_wait_seconds: u64 = 600, env("AI_LLM_SLOT_WAIT_SECONDS"), [], check(|value| at_least(*value, 1));
+    ai_llm_slot_wait_seconds: u64 = 600, env("AI_LLM_SLOT_WAIT_SECONDS"), [Carried], check(|value| at_least(*value, 1));
     /// How many read tools one reply of the model runs at once (ai-router-2026-11-01.md
     /// A4): the calls that come in a row and only read (the tools of the
     /// class `Read`, not the media tools) start together and their results
     /// reach the model in the order they were called. Any other call ends
     /// the run, and one that asks for a click is not in it. 1 runs them one
     /// by one.
-    ai_chat_max_parallel_reads: u64 = 4, env("AI_CHAT_MAX_PARALLEL_READS"), [], check(|value| between(*value, 1, 16));
+    ai_chat_max_parallel_reads: u64 = 4, env("AI_CHAT_MAX_PARALLEL_READS"), [Carried], check(|value| between(*value, 1, 16));
     /// How many sub-agents one `task` call runs at once, and so how many
     /// `tasks` it may name.
-    ai_chat_max_parallel_subagents: u64 = 4, env("AI_CHAT_MAX_PARALLEL_SUBAGENTS"), [], check(|value| between(*value, 1, 8));
+    ai_chat_max_parallel_subagents: u64 = 4, env("AI_CHAT_MAX_PARALLEL_SUBAGENTS"), [Carried], check(|value| between(*value, 1, 8));
     /// What one user's jobs may hold for download at once: the outputs of the
     /// ones that finished and the room the running ones were admitted for.
     /// They go when downloaded or after a day. 0 turns the limit off.
@@ -695,7 +702,7 @@ settings! {
     /// occupies; a model row per model of the chat and the captions.
     /// An AI service is there to take work when the table has a row for it
     /// (AR-40): an empty table is a deployment with none.
-    ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [Secret];
+    ai_endpoints: Vec<AiEndpoint> = Vec::new(), env("AI_ENDPOINTS"), [Carried, Secret];
     /// Where AI-Router is, the server the AI features are asked of
     /// (ai-router-2026-11-01.md C1): empty is none. What the app offers of the
     /// AI follows the router's answer to what its token may use
@@ -705,12 +712,6 @@ settings! {
     /// The token the app asks AI-Router with (`air_...`). What the token may
     /// use is the router's to say, and to change.
     ai_router_token: String = String::new(), env("AI_ROUTER_TOKEN"), [Secret];
-    /// The services the setup installed that the admin took out of the table
-    /// on purpose. A saved table lists the rows of the services installed
-    /// when it was saved; a service installed later has no row in it, and is
-    /// given its default row unless it is named here (`resolve_settings`).
-    /// The screen's save writes it.
-    ai_services_declined: Vec<String> = Vec::new(), env("AI_SERVICES_DECLINED"), [];
     /// Which LLM rows of `ai_endpoints` each use may run on, by row id: the
     /// chat's default, the captions, the subtitles' translation. Unset uses
     /// take their default row (`ai_backends::AiAssignments`).
@@ -719,7 +720,7 @@ settings! {
     /// a name (`llm_bundles`): the chat's model menu and the assignments'
     /// chat can name a bundle where they name a row, and a turn runs on the
     /// member that is up and has a free slot. A bundle's id is not a row's.
-    ai_model_bundles: Vec<ModelBundle> = Vec::new(), env("AI_MODEL_BUNDLES"), [];
+    ai_model_bundles: Vec<ModelBundle> = Vec::new(), env("AI_MODEL_BUNDLES"), [Carried];
     /// Which tools the chat may offer, by provider (`builtin:files`,
     /// `builtin:web`, `mcp:<server>`) and by tool; the tool's own switch
     /// beats its provider's (`tool_policy`). Not named = on. It only takes
@@ -938,24 +939,9 @@ impl Environment {
     }
 
     /// The settings: the environment's, the `saved` rows over them, the
-    /// defaults for the rest. A saved endpoint table lists the services that
-    /// were installed when it was saved, so a service installed since has no
-    /// row in it: it is given its default row, unless the admin took it out
-    /// on purpose (`ai_services_declined`) or the operator wrote the table
-    /// in the environment (then the table is theirs, as written).
+    /// defaults for the rest.
     pub fn resolve(&self, saved: &SettingsLayer) -> Settings {
-        let mut settings = self.all().overlay(saved.clone()).resolve();
-        if self.explicit.ai_endpoints.is_none() && saved.ai_endpoints.is_some() {
-            let declined = settings.ai_services_declined.clone();
-            let mut rows = std::mem::take(&mut settings.ai_endpoints);
-            for row in crate::config::default_ai_endpoints() {
-                if !rows.iter().any(|have| have.service == row.service) && !declined.contains(&row.service) {
-                    rows.push(row);
-                }
-            }
-            settings.ai_endpoints = crate::config::normalize_ai_endpoints(rows);
-        }
-        settings
+        self.all().overlay(saved.clone()).resolve()
     }
 
     /// Whether the environment says where to mount, on which port and onto
@@ -1277,31 +1263,20 @@ mod tests {
         assert_eq!(Settings::default().ai_router_url, "", "no router unless one is named");
     }
 
-    /// A saved table lists the services installed when it was saved. A
-    /// service the setup installed later gets its default row, so a new
-    /// deploy offers it without a hand edit; one the admin took out stays
-    /// out, and a table the operator wrote in the environment is not added to.
+    /// A row of AI-Router's (`Kind::Carried`) is not this app's to set: the
+    /// environment says nothing of it, though a row of the app's own is read.
     #[test]
-    fn a_service_installed_after_the_table_was_saved_gets_its_row() {
-        let without = |service: &str| -> Vec<AiEndpoint> {
-            crate::config::default_ai_endpoints().into_iter().filter(|row| row.service != service).collect()
+    fn a_carried_row_is_not_read_from_the_environment() {
+        let env = |name: &str| match name {
+            "FS_AI_CHAT_HTTP_ALLOW_HOSTS" => Some("a.example.com".to_string()),
+            "AI_ENDPOINTS" => Some(r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "m"}]"#.to_string()),
+            "FS_AI_PROCESSING_ENABLED" => Some("false".to_string()),
+            _ => None,
         };
-        let services = |settings: &Settings| settings.ai_endpoints.iter().map(|row| row.service.clone()).collect::<Vec<_>>();
-        let env = Environment::default();
-
-        let saved = SettingsLayer { ai_endpoints: Some(without("kokoro")), ..Default::default() };
-        let settings = env.resolve(&saved);
-        assert!(services(&settings).contains(&"kokoro".to_string()), "a new service has its row");
-        assert_eq!(services(&settings).len(), crate::config::default_ai_endpoints().len());
-
-        let declined = SettingsLayer { ai_services_declined: Some(vec!["kokoro".to_string()]), ..saved.clone() };
-        assert!(!services(&env.resolve(&declined)).contains(&"kokoro".to_string()), "a declined service stays out");
-
-        let written = Environment { explicit: saved.clone(), ..Environment::default() };
-        assert!(!services(&written.resolve(&SettingsLayer::default())).contains(&"kokoro".to_string()), "the operator's table is theirs");
-
-        assert_eq!(env.resolve(&SettingsLayer::default()).ai_endpoints, crate::config::default_ai_endpoints(), "nothing saved: the defaults");
-        assert_eq!(crate::config::services_left_out(&without("separator")), ["separator"]);
+        let layer = SettingsLayer::read_env(&env).unwrap();
+        assert_eq!((layer.ai_chat_http_allow_hosts, layer.ai_endpoints), (None, None));
+        assert_eq!(layer.ai_processing_enabled, Some(false));
+        assert!(SETTINGS.iter().filter(|setting| setting.is(Kind::Carried)).all(|setting| !setting.is(Kind::Public)), "a carried row is not shown to anyone");
     }
 
     /// The public shell configuration is the public rows, and no secret is
@@ -1478,6 +1453,11 @@ mod tests {
         let mut missing = Vec::new();
         let mut mismatches = Vec::new();
         for setting in SETTINGS {
+            // AI-Router's rows have no variable in this app's setup.
+            if setting.is(Kind::Carried) {
+                assert!(!table.contains_key(setting.env), "{} is AI-Router's: the setup table does not list it", setting.env);
+                continue;
+            }
             let Some(default) = table.get(setting.env) else {
                 missing.push(setting.env);
                 continue;

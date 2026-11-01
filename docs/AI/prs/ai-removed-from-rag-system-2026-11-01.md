@@ -46,3 +46,14 @@
 6. `/ai/status` の `tools` は、AI-Router の `[turns]` の `code_sandbox`・`http_request` を答えが持たないので、提供元が on なら出す (実際は off のことがある)。AI-Router の `capabilities.tools` に提供されるツールの名前を足すのが筋。**決めてほしい**。
 7. `/ai/chat/activity` (入力中の ping): chat-ui を直す段 (F6d) で消す。`apps/chat-ui/src/useChatJobs.ts` の `JobKind`・`aiChatElement.test.tsx` の `mcp: null` も F6d の側で直す (frontend-web の `tsc` はそこだけ落ちる)。
 8. `PHOTO_IMAGE_EMBEDDING_MODEL` (CLIP のモデル名) は RAG-System の env のまま。AI-Router の答えで読む形にする。
+
+## 続き (2 回目): ツールの一覧・設定の行・文書の一部
+
+- **`/ai/status` の `tools`**: AI-Router の `capabilities` に `tools.names` を足した (`router/src/turns/mod.rs` の `offered_tool_names`。ハーネスの 8 つを `[turns]`・`[harness]` の on/off・方針・行の数で、AI-Router 自身のツールをトークンのサービスと機械で絞る。ターンが作る一覧と同じ規則)。`ai-router-client` の `ToolsInfo.names`・`docs/ai-router.md`・試験 (`the_tools_named_are_the_ones_a_turn_would_offer`: 提供元がトークンのでも、機械の `code_sandbox`・`http_request`・yt-dlp が off なら出ない) を足した。RAG-System は files のツールと `names` を読み、`ai_tool_policy` で絞るだけ (自前のスイッチを見ない)。
+- **設定の行**:
+  - `Kind::Carried` を足した。AI-Router のハーネスが `Settings` の欄として読む行 (`ai_endpoints`・`ai_model_bundles`・`code_sandbox_enabled`・`ai_chat_http_*`・`ai_llm_slot_wait_seconds`・`ai_chat_max_parallel_*`) に付け、環境を読まず、セットアップの表・`backend.env`・`settings-reference.toml`・設定の画面に出さない。値は AI-Router の `[turns]` から入る。**運び役が本当に要るかを確かめた**: ハーネスは `Settings` の欄を直に読み (12 か所)、`MemorySettings` で試験される。欄を `[turns]` の値だけの別の型にするとハーネスの全部の読み手と試験が変わるので、行は D2 (ハーネスの移動) まで残す。
+  - `ai_chat_max_parallel_reads`・`ai_chat_max_parallel_subagents`・`ai_llm_slot_wait_seconds` は、AI-Router が設定しておらず既定のままだった (C3 の文書の「`[turns]` の TOML にある」は誤り)。`[turns] parallel_reads`・`parallel_subagents`・`slot_wait_seconds` を足し、`turn_settings` が運ぶ (ハーネスの範囲に丸める。試験あり)。
+  - 消した: `ai_chat_ytdlp_enabled` (誰も読まない)・`ai_services_declined`・`Environment::resolve` の既定の行の足し込み・`settings_store::save` の declined の書き込み・`config::services_left_out`。`default_ai_endpoints` は試験だけ (AI-Router の最初の表とセットアップのシェルの照合用) にし、`AI_INSTALLED_SERVICES` は `backend.env` から外した。
+  - セットアップの表から 11 行 (上の行と `AI_INSTALLED_SERVICES`) と、誰も読まなくなった 8 行 (`AI_CHAT_TYPING_STANDBY_SECONDS`・`AI_CHAT_VIDEO_FRAMES_MAX` ほか・`RAG_STARTUP_BENCHMARKS`) を外し、`settings-registry-allow.txt` に運び役の行の理由を書き、`docs/settings-reference.toml` を作り直した。`scripts/check-settings-registry.sh` は (a)(b)(b2)(e)(f) OK、(c) は前からの 16 件。
+- **文書**: `ai-features.md` (入力中のスタンバイ・ベンチマーク)・`AI_Chat.md` (消えた設定の名前)・`rag-deploy.toml.example` (エンドポイントの表の例を消す) を直した。`setup.md` ほかは残り。
+- 試験: `cargo test --workspace` を流し、fs は 1520 件 (落ちるのは無し)。rag-core の `setup_script::the_tree_is_one_pnpm_workspace…` は、別の担当の `apps/ai-router-sdk-ts` (まだ追跡されておらず、`pnpm-lock.yaml` に入っていない) で落ちる。この段の外。

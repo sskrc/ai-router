@@ -228,6 +228,11 @@ pub struct ToolsInfo {
     pub providers: BTreeMap<String, bool>,
     #[serde(default)]
     pub off: Vec<String>,
+    /// The built-in tools a turn of this token is offered now (the harness's
+    /// and the router's own, by `[turns]`, `[harness]`, the policy and the
+    /// services): what a turn would refuse is not here.
+    #[serde(default)]
+    pub names: Vec<String>,
 }
 
 #[cfg(test)]

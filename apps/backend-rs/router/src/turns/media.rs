@@ -229,6 +229,23 @@ pub fn specs() -> Vec<ToolSpec> {
     tools().into_iter().map(|tool| tool.spec).collect()
 }
 
+/// [`RouterMedia::offered`] for a turn that is not made yet: what the tool
+/// needs of the policy, the token and the machine.
+fn offered_by(state: &AppState, token: &TokenRecord, policy: &ToolPolicy, tool: &Tool) -> bool {
+    policy.allows(tool.spec.provider.key(), tool.spec.name)
+        && tool.service.is_none_or(|service| token.policy.allows_service(service))
+        && (!tool.makes_files || token.policy.files_bytes > 0)
+        && (tool.spec.name != UPSCALE || state.serving.upscale.offered())
+        && (!matches!(tool.spec.name, YT_INFO | YT_SEARCH | YT_DOWNLOAD) || state.turns.config.yt_dlp)
+        && (tool.spec.name != VIEW || state.serving.upscale.pictures_offered())
+}
+
+/// The names of the router's own tools a turn of `token` under `policy` is
+/// offered, in the table's order.
+pub fn offered_names(state: &AppState, token: &TokenRecord, policy: &ToolPolicy) -> Vec<String> {
+    tools().into_iter().filter(|tool| offered_by(state, token, policy, tool)).map(|tool| tool.spec.name.to_string()).collect()
+}
+
 pub struct RouterMedia {
     pub(super) state: AppState,
     token: TokenRecord,
@@ -246,12 +263,7 @@ impl RouterMedia {
     /// name are on, its service is the token's, and the machine has what it
     /// needs.
     fn offered(&self, tool: &Tool) -> bool {
-        self.policy.allows(tool.spec.provider.key(), tool.spec.name)
-            && tool.service.is_none_or(|service| self.token.policy.allows_service(service))
-            && (!tool.makes_files || self.token.policy.files_bytes > 0)
-            && (tool.spec.name != UPSCALE || self.state.serving.upscale.offered())
-            && (!matches!(tool.spec.name, YT_INFO | YT_SEARCH | YT_DOWNLOAD) || self.state.turns.config.yt_dlp)
-            && (tool.spec.name != VIEW || self.state.serving.upscale.pictures_offered())
+        offered_by(&self.state, &self.token, &self.policy, tool)
     }
 
     /// The file `target` names, as the token's file in the store.

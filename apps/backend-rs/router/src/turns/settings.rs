@@ -139,6 +139,9 @@ pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: &[AiEndpoint],
         code_sandbox_enabled: config.code_sandbox,
         ai_chat_http_request_enabled: config.http_request,
         ai_chat_http_allow_hosts: config.http_allow_hosts.clone(),
+        ai_chat_max_parallel_reads: config.parallel_reads.clamp(1, 16),
+        ai_chat_max_parallel_subagents: config.parallel_subagents.clamp(1, 8),
+        ai_llm_slot_wait_seconds: config.slot_wait_seconds.max(1),
         ..Settings::default()
     }
 }
@@ -216,5 +219,18 @@ mod tests {
         let reaching = policy(r#"{"models": ["local", "cloud"], "services": ["llm"], "external_providers": true}"#);
         let (cut, _) = rows_for(&reaching, &rows, &[]);
         assert_eq!(cut.len(), 2);
+    }
+
+    /// What the operator wrote under `[turns]` is what the harness reads: the
+    /// numbers it runs in parallel and waits for, kept inside the harness's
+    /// own limits.
+    #[test]
+    fn the_turns_numbers_reach_the_harness_inside_its_limits() {
+        let config = TurnsConfig { parallel_reads: 99, parallel_subagents: 0, slot_wait_seconds: 0, code_sandbox: true, ..TurnsConfig::default() };
+        let settings = turn_settings(&config, &Policy::default(), &[], &[], ToolPolicy::default());
+        assert_eq!((settings.ai_chat_max_parallel_reads, settings.ai_chat_max_parallel_subagents, settings.ai_llm_slot_wait_seconds), (16, 1, 1));
+        assert!(settings.code_sandbox_enabled);
+        let defaults = turn_settings(&TurnsConfig::default(), &Policy::default(), &[], &[], ToolPolicy::default());
+        assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents, defaults.ai_llm_slot_wait_seconds), (4, 4, 600));
     }
 }

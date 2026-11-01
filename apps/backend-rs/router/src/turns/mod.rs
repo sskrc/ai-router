@@ -106,6 +106,42 @@ impl Turns {
     }
 }
 
+/// The names of the tools a turn of `token` is offered, as the turn itself
+/// would offer them (`api::create`): the harness's own (`run_code`,
+/// `http_request`, `web_search`, `task`, ...) by the `[turns]` and `[harness]`
+/// switches, the token's policy and the rows it may use, then the router's own
+/// (`media`) by the token's services and the machine. A caller's tools are
+/// not here: they come with the turn. What `GET /v1/capabilities` says of the
+/// tools (`tools.names`), so an app does not offer what the turn would refuse.
+pub fn offered_tool_names(state: &crate::api::AppState, token: &crate::tokens::TokenRecord, rows: &[rag_core::config::AiEndpoint], bundles: &[rag_core::llm_bundles::ModelBundle]) -> Vec<String> {
+    use ai_harness::{offered_tools, Deployment, Offer, Reachability};
+    struct Everything<'a>(&'a ai_harness::FixedDeployment);
+    impl rag_core::row_choice::RowLiveness for Everything<'_> {
+        fn answers(&self, _: &str, _: &str) -> bool {
+            true
+        }
+    }
+    impl Reachability for Everything<'_> {
+        fn deployment(&self) -> &dyn Deployment {
+            self.0
+        }
+        fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+            None
+        }
+    }
+    let policy = &token.policy;
+    let own = media::specs().iter().map(|spec| (spec.name.to_string(), spec.provider.key().to_string())).collect();
+    let servers = state.turns.chat.mcp.load_config().into_keys().collect();
+    let tool_policy = settings::TurnPolicy { policy, builtin: None, servers, own }.tool_policy();
+    let turn_settings = settings::turn_settings(&state.turns.config, policy, rows, bundles, tool_policy.clone());
+    let models = rag_core::config::llm_models(&turn_settings.ai_endpoints, &Default::default());
+    let liveness = Everything(state.turns.deployment.as_ref());
+    let offer = Offer::new(&turn_settings, &liveness, &models);
+    let mut names: Vec<String> = offered_tools(&offer).into_iter().map(|tool| tool.name().to_string()).collect();
+    names.extend(media::offered_names(state, token, &tool_policy));
+    names
+}
+
 #[cfg(test)]
 mod tests;
 

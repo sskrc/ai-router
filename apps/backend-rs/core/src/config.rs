@@ -621,30 +621,19 @@ pub fn find_llm_model<'a>(models: &'a [LlmModel], id: &str) -> Option<&'a LlmMod
 }
 
 
-/// Default endpoint table: every service the setup installed
-/// (`AI_INSTALLED_SERVICES`, which it writes; unset, every service it can
-/// install), on this host at its port of `deploy/ai-services.json`, sharing
-/// one group. An LLM row serves the list's model, and the assignments'
-/// defaults give it the chat and the captions (Ollama pulls it on first use).
-/// Another host or model is a row of `AI_ENDPOINTS`, the one place endpoints
-/// are configured. This is the one default table: the setup writes no table
-/// of its own (chat-features-2026-10-22.md W1).
+/// The table AI-Router's first one is held to: every service the setup
+/// installed (`AI_INSTALLED_SERVICES`; unset, every service it can install),
+/// on this host at its port of `deploy/ai-services.json`, sharing one group.
+/// The setup writes that table itself (`ai_router_default_endpoints`, in
+/// shell); this is what its test checks it against. Nothing runs it.
+#[cfg(test)]
 pub fn default_ai_endpoints() -> Vec<AiEndpoint> {
     installed_ai_endpoints(crate::env::env_optional_string("AI_INSTALLED_SERVICES").as_deref())
 }
 
-/// The installed services `rows` has no row for: what an admin who saves
-/// this table has taken out of it (`Settings::ai_services_declined`).
-pub fn services_left_out(rows: &[AiEndpoint]) -> Vec<String> {
-    default_ai_endpoints()
-        .into_iter()
-        .map(|row| row.service)
-        .filter(|service| !rows.iter().any(|row| &row.service == service))
-        .collect()
-}
-
 /// [`default_ai_endpoints`] for the services `installed` names (space
 /// separated); `None` = every service the list installs.
+#[cfg(test)]
 fn installed_ai_endpoints(installed: Option<&str>) -> Vec<AiEndpoint> {
     let installed = |name: &str| installed.is_none_or(|names| names.split_whitespace().any(|installed| installed == name));
     let rows = crate::ai_services::services()

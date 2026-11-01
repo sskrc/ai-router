@@ -1118,21 +1118,13 @@ log() {{ :; }}"#
         }
     }
 
-    /// AR-40: the setup writes no endpoint table of its own; it tells the
-    /// backend which services it installed (`AI_INSTALLED_SERVICES`), and
-    /// the backend's default table (`config::default_ai_endpoints`, the one
-    /// default table) has their rows only (chat-features-2026-10-22.md W1).
+    /// AR-40: which services the setup installed is one list
+    /// (`installed_ai_services`), which AI-Router's first table is made from.
+    /// The backend is not told: the table is not its own.
     #[test]
-    fn the_setup_tells_the_backend_what_it_installed() {
-        let installed = |extra: &str| {
-            let env = rendered_file(extra, "/etc/rag-system/backend.env");
-            let line = env.lines().find(|line| line.starts_with("AI_INSTALLED_SERVICES=")).expect("the line").to_string();
-            line.trim_start_matches("AI_INSTALLED_SERVICES=").trim_matches('"').to_string()
-        };
-        assert_eq!(installed(""), "ollama whisper yomitoku face clip kokoro separator");
-        assert_eq!(installed("INSTALL_AI_FACE = false\nINSTALL_OLLAMA = false"), "whisper yomitoku clip kokoro separator");
+    fn the_setup_lists_what_it_installed_for_the_routers_table_only() {
         let env = rendered_file("", "/etc/rag-system/backend.env");
-        assert!(env.lines().any(|line| line == "AI_ENDPOINTS=\"\""), "no table of the setup's own:\n{env}");
+        assert!(!env.contains("AI_INSTALLED_SERVICES") && !env.contains("AI_ENDPOINTS"), "the backend has no table:\n{env}");
         let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\nINSTALL_AI_CLIP=false", list_prelude()), "installed_ai_services");
         assert!(ok, "{error}");
         assert_eq!(out, "ollama whisper yomitoku face kokoro separator");
