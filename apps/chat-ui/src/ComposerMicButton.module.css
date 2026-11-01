@@ -1,0 +1,37 @@
+.mic {
+  /* A touch hold must not select text, open the callout or scroll. */
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* The open microphone: a danger-toned pill with the seconds, pulsing. */
+.recording {
+  width: auto;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  background: var(--chat-danger-soft);
+  color: var(--chat-danger);
+  animation: micPulse 1.2s ease-in-out infinite;
+}
+
+.clock {
+  font-size: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.spin {
+  animation: micSpin 0.9s linear infinite;
+}
+
+@keyframes micPulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--chat-danger-soft);
+  }
+}
+
+@keyframes micSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,0 +1,422 @@
+{
+    "chat": {
+        "assistantLabel": "Assistant",
+        "discardedReply": {
+            "default": "Not used as the answer; the model was asked to think again",
+            "retryable_error": "A tool had failed, so this reply was not used as the answer and the model was asked to try another way",
+            "unfinished_work": "Work was left unfinished, so this reply was not used as the answer and the model was asked to carry on",
+            "generic_reply": "This reply asked what to do instead of using the tool results, so it was not used as the answer and the model was asked to answer again"
+        },
+        "title": "AI Assistant",
+        "subtitle": "AI Runtime",
+        "modelSwitcher": "Model",
+        "answeredBy": "Answered by: {{row}}",
+        "bundle": {
+            "title": "Bundles",
+            "hint": "Rows that run the same model, taken as one. A row that is free answers.",
+            "rows": "{{rows}} rows",
+            "images": "Images"
+        },
+        "placeholder": "Ask anything",
+        "placeholderImage": "Ask about this image...",
+        "placeholderAttachment": "Ask about the attached file...",
+        "empty": "How can I help you today?",
+        "thinking": {
+            "label": "Thinking",
+            "hint": "A higher effort gives more careful answers but takes longer. Applies from the next message.",
+            "offChip": "No thinking",
+            "nextTurn": "The answer in progress keeps its settings; this applies from your next message.",
+            "reset": "Reset",
+            "unset": "Not set",
+            "efforts": {
+                "off": "Off",
+                "on": "On",
+                "minimal": "Minimal",
+                "low": "Low",
+                "medium": "Medium",
+                "high": "High",
+                "xhigh": "Extra high",
+                "max": "Max"
+            }
+        },
+        "thinkingPanel": {
+            "showAll": "Show the {{count}} lines before",
+            "showTail": "Show only the last {{count}} lines",
+            "omitted": "{{count}} more characters not shown",
+            "loading": "Loading",
+            "loadFailed": "Could not load it"
+        },
+        "abridged": {
+            "load": "Load all of it"
+        },
+        "toolDraft": {
+            "writingTo": "Writing to {{path}}…",
+            "preparing": "Preparing to write…",
+            "lines": "{{count}} line",
+            "lines_plural": "{{count}} lines"
+        },
+        "olderMessages": "Load earlier messages",
+        "stageQueueWait": "Waiting for the GPU queue...",
+        "stageSlotWait": "Waiting for a turn ({{ahead}} ahead)",
+        "stageModelLoading": "Loading the model...",
+        "stageModelDownloading": "Downloading the model...",
+        "stageTranscribing": "Transcribing",
+        "send": "Send",
+        "stop": "Stop",
+        "stopped": "Generation stopped.",
+        "copyMessage": "Copy",
+        "editMessage": "Edit",
+        "capabilities": {
+            "button": "What it can do",
+            "sections": {
+                "rag": {
+                    "title": "RAG Search",
+                    "body": "Find answers from indexed documents, image OCR, and photo metadata."
+                },
+                "webSearch": {
+                    "title": "Web Search",
+                    "body": "Search the public web through SearXNG to check news, prices, specs, image results, and other up-to-date information."
+                },
+                "files": {
+                    "title": "File Tools",
+                    "body": "Search by name or path, grep file bodies, read line ranges, and make partial edits, line edits, creations, moves and deletions with a diff preview. Choose in the composer whether each operation is confirmed or runs under full access."
+                },
+                "video": {
+                    "title": "Video Fetching",
+                    "body": "Search video candidates with yt-dlp and save selected video or audio to storage."
+                },
+                "conversion": {
+                    "title": "Media Conversion",
+                    "body": "Convert saved audio, video, and image files with ffmpeg while progress is shown in the UI."
+                },
+                "upscale": {
+                    "title": "Image Upscaling",
+                    "body": "Upscale images while showing progress in the UI."
+                },
+                "imageGeneration": {
+                    "title": "Image Generation",
+                    "body": "Make images from a description, saved to a folder or shown in the chat."
+                },
+                "musicGeneration": {
+                    "title": "Music Generation",
+                    "body": "Makes a song and its score from words for the genre, instruments and mood, and lyrics, into a folder or the chat. You can have its score changed and the song made again."
+                },
+                "separation": {
+                    "title": "Stem Separation",
+                    "body": "Split the sound of a saved song or video into parts such as vocals and accompaniment (UVR models)."
+                },
+                "attachments": {
+                    "title": "Attachments",
+                    "body": "Images, PDFs, Office documents, and text files can be sent with your message."
+                },
+                "subagents": {
+                    "title": "Sub-agents",
+                    "body": "With two or more LLM rows, wide explorations and independent jobs can be delegated to another model, up to four at once. Long requests show their progress as a task list."
+                }
+            }
+        },
+        "attachments": {
+            "dropHint": "Drop images, PDFs, documents, text, audio or video files",
+            "image": "Image",
+            "text": "Text",
+            "document": "Document",
+            "audio": "Audio",
+            "video": "Video",
+            "uploading": "Uploading {{percent}}%",
+            "transcribing": "Transcribing",
+            "transcribed": "Transcribed",
+            "transcribeFailed": "Could not transcribe",
+            "uploadFailed": "Could not upload \"{{name}}\": {{error}}",
+            "uploadPending": "Wait for the audio / video upload to finish before sending.",
+            "mediaNotRestored": "Audio / video ({{name}}) cannot be restored when editing. Attach it again.",
+            "remove": "Remove attachment",
+            "download": "Download \"{{name}}\"",
+            "saveToFolder": "Save \"{{name}}\" to a folder",
+            "saveTitle": "Folder to save \"{{name}}\" in",
+            "saveSubmit": "Save here",
+            "saving": "Saving…",
+            "saved": "Saved to {{path}}",
+            "saveFailed": "Could not save: {{error}}",
+            "saveFailedUnknown": "unknown reason",
+            "truncated": "partially sent",
+            "unsupported": "\"{{name}}\" is an unsupported binary file.",
+            "readFailed": "Could not read \"{{name}}\".",
+            "tooLarge": "\"{{name}}\" exceeds the attachment size limit.",
+            "extraImageIgnored": "Up to four images are supported. \"{{name}}\" was not added.",
+            "score": "Score",
+            "scoreTitle": "Open \"{{name}}\" as a score"
+        },
+        "progress": {
+            "ytdlpRunning": "Running yt-dlp...",
+            "ffmpegStarting": "Starting ffmpeg job...",
+            "generationRunning": "Generating...",
+            "separationStarting": "Starting separation job...",
+            "imageUpscaleStarting": "Starting image upscaling...",
+            "queued": "Queued",
+            "completed": "Completed",
+            "failed": "Failed",
+            "jobGone": "No longer on the server",
+            "jobChecking": "Checking…",
+            "savedFiles": "Saved {{count}} file",
+            "savedFiles_plural": "Saved {{count}} files"
+        },
+        "operations": {
+            "pending": "Confirmation required",
+            "executing": "Executing...",
+            "rejected": "Rejected",
+            "execute": "Execute",
+            "reject": "Reject",
+            "deleteWarning": "This is a delete operation. Directories are deleted recursively.",
+            "target": "Target",
+            "resultPath": "Result",
+            "alwaysAllow": "Always allow",
+            "alwaysAllowHint": "Run this kind of operation without confirmation while this page stays open",
+            "alwaysAllowToolHint": "Run this MCP tool ({{tool}}) without confirmation while this page stays open. Other tools still ask",
+            "arguments": "Arguments to send",
+            "showArguments": "Show all ({{count}} lines)",
+            "hideArguments": "Collapse the arguments",
+            "hideContent": "Collapse",
+            "content": "Content",
+            "hiddenValue": "[hidden: {{count}} chars]",
+            "diff": "Changes",
+            "lineCounts": "+{{added}} / −{{removed}} lines",
+            "showDiff": "Show all {{count}} lines",
+            "hideDiff": "Collapse the diff",
+            "nestedPending": "Confirm on the parent card"
+        },
+        "sources": {
+            "match": "{{score}}% match",
+            "openInExplorer": "Open in Explorer",
+            "loadingContext": "Loading context...",
+            "failedToLoad": "Failed to load file content."
+        },
+        "presentedFiles": {
+            "titleWithCount": "Presented files ({{count}})",
+            "openInExplorer": "Open in Explorer"
+        },
+        "errors": {
+            "failedToConnect": "Error: Failed to connect to AI service.",
+            "turnInProgress": "This conversation is still writing its previous answer. Send again once it has finished.",
+            "chatBusy": "The chat is busy and cannot start an answer now. Wait a moment and send again."
+        },
+        "toolTrace": {
+            "sourceFile": "Source file",
+            "targetFormat": "Target format",
+            "saveTo": "Save to",
+            "storage": "Storage",
+            "temporaryDownload": "Temporary download only",
+            "jobId": "job_id",
+            "model": "Model",
+            "scale": "Scale",
+            "outputFilename": "Output filename",
+            "imageFallback": "Image result",
+            "durationMs": "{{value}} ms",
+            "durationSeconds": "{{value}} s",
+            "run": "Used a tool {{count}} time",
+            "run_plural": "Used tools {{count}} times",
+            "runFailed": "{{count}} failed",
+            "runFailed_plural": "{{count}} failed",
+            "listSeparator": ", ",
+            "output": "Output"
+        },
+        "tools": {
+            "search_rag": "Search documents",
+            "search_files": "Search files",
+            "list_files": "List a folder",
+            "list_chat_files": "List the conversation's files",
+            "read_file": "Read a file",
+            "open_original_file": "Open the original file",
+            "inspect_file": "Inspect a file",
+            "grep_files": "Search inside files",
+            "edit_file_replace": "Edit a file",
+            "edit_file_lines": "Edit lines",
+            "write_file": "Write a file",
+            "move_file": "Move",
+            "delete_file": "Delete",
+            "create_directory": "Create a folder",
+            "yt_dlp_search": "Search videos",
+            "yt_dlp_info": "Get video info",
+            "yt_dlp_download": "Save a video",
+            "yt_dlp_download_search": "Find and save a video",
+            "photo_search": "Search photos",
+            "ffmpeg_convert": "Convert media",
+            "image_upscale": "Upscale an image",
+            "generate_image": "Generate an image",
+            "generate_music": "Generate music",
+            "generate_music_turbo": "Generate music (Turbo)",
+            "cover_music": "Cover a song",
+            "save_chat_files": "Save chat files",
+            "separate_audio": "Separate audio",
+            "run_code": "Run code",
+            "media_transcript": "Transcribe",
+            "video_frames": "Look at video frames",
+            "present_files": "Present files",
+            "web_search": "Web search",
+            "todo_write": "Update the task list",
+            "ask_user": "Question",
+            "task": "Hand off to a sub-agent",
+            "tool_search": "Find tools",
+            "http_request": "HTTP request",
+            "create_simulation": "Create a simulation"
+        },
+        "question": {
+            "title": "A question from the AI",
+            "submit": "Answer",
+            "otherPlaceholder": "Other (type your own)",
+            "otherLabel": "Other answer",
+            "textPlaceholder": "Type your answer",
+            "textLabel": "Answer",
+            "composerHint": "You can also answer from the message box",
+            "skipped": "Not answered here; the next message was sent instead",
+            "spokenChoices": "The choices are: {{choices}}.",
+            "noAnswer": "(no answer)",
+            "pickSubmit": "Choose this"
+        },
+        "prompts": {
+            "resumeRequest": "Please continue."
+        },
+        "camera": {
+            "open": "Take a photo and attach it",
+            "title": "Camera",
+            "unsaved": "Camera or screen image (not saved)",
+            "words": "What the camera saw",
+            "wordsDelete": "Delete what the camera saw",
+            "wordsDeleteFailed": "Could not delete it",
+            "preview": "Camera preview",
+            "opening": "Opening the camera",
+            "shoot": "Take photo",
+            "switch": "Switch between the front and back camera",
+            "failures": {
+                "denied": "The camera could not be used. Check the browser's camera permission",
+                "failed": "The photo could not be taken"
+            }
+        },
+        "voiceChat": {
+            "title": "Voice conversation",
+            "start": "Start a voice conversation",
+            "onHint": "Start a voice conversation. The microphone stays open, and each answer is read aloud when you finish speaking",
+            "offHint": "End the voice conversation (closes the microphone)",
+            "end": "End",
+            "phases": {
+                "listening": "Listening",
+                "hearing": "Hearing you",
+                "transcribing": "Writing your words",
+                "thinking": "Thinking",
+                "speaking": "Reading the answer"
+            },
+            "voice": "Voice for reading aloud"
+        },
+        "voice": {
+            "hold": "Hold to record your voice",
+            "recording": "Recording",
+            "releaseToStop": "Release to turn it into text",
+            "transcribing": "Turning it into text",
+            "failures": {
+                "denied": "The microphone could not be used. Check the browser's microphone permission",
+                "failed": "The recording could not be turned into text",
+                "busy": "The last recording is still being transcribed. Wait a moment",
+                "tooLong": "A recording is at most 60 seconds",
+                "unavailable": "Voice input is not available now"
+            }
+        },
+        "attach": "Attach files",
+        "context": {
+            "tooltip": "Context {{percent}}% used — {{used}} / {{total}} tokens (latest turn)",
+            "tooltipEstimated": "Context about {{percent}}% used (estimate) — about {{used}} / {{total}} tokens. The model's own count replaces it once it answers"
+        },
+        "permission": {
+            "ask": "Ask permission",
+            "full": "Full access",
+            "askHint": "Edits, moves, deletes, downloads and conversions are confirmed before they run. Click to switch to full access",
+            "fullHint": "Edits, moves, deletes, downloads and conversions run without confirmation. Click to go back to asking",
+            "disabled": "The administrator has turned full access off. Every operation asks for confirmation"
+        },
+        "subagent": {
+            "title": "Sub-agent",
+            "running": "Running",
+            "done": "Done",
+            "failed": "Failed",
+            "steps": "{{steps}} steps / {{calls}} tools"
+        },
+        "todo": {
+            "title": "Task list"
+        },
+        "sessions": {
+            "title": "Conversations",
+            "new": "New chat",
+            "empty": "No conversations yet",
+            "untitled": "Untitled conversation",
+            "rename": "Rename",
+            "pin": "Pin",
+            "unpin": "Unpin",
+            "delete": "Delete this conversation",
+            "deleteConfirm": "This conversation will be deleted. This cannot be undone.",
+            "deleteHint": "Delete this conversation (Shift+click to skip the confirmation)",
+            "open": "Conversation list",
+            "loadFailed": "Could not load the conversation",
+            "busy": "This conversation is already answering",
+            "search": "Search conversations",
+            "searchPlaceholder": "Search conversations…",
+            "noMatches": "No matches"
+        },
+        "simulation": {
+            "size": "{{size}} KB",
+            "note": "Runs the code the model wrote inside a frame that cannot reach the network. Nothing runs until you press Run.",
+            "run": "Run",
+            "stop": "Stop",
+            "expand": "Enlarge",
+            "collapse": "Shrink",
+            "showSource": "Show code",
+            "hideSource": "Hide code",
+            "unreadable": "This simulation could not be loaded."
+        },
+        "runCode": {
+            "source": "Code that ran"
+        },
+        "frames": {
+            "openAt": "Open the video at {{time}}"
+        },
+        "liveShare": {
+            "camera": "Camera",
+            "screen": "Screen",
+            "hint": "Send the picture, one frame every {{seconds}} seconds, with each thing you say (not saved)",
+            "live": {
+                "camera": "Sending the camera image",
+                "screen": "Sending the screen"
+            },
+            "preview": {
+                "camera": "Camera image",
+                "screen": "The shared screen"
+            },
+            "screenFailed": "The screen could not be shared"
+        },
+        "instructions": {
+            "title": "Instructions to the AI chat",
+            "description": "What the AI should know in every conversation: tone, the shape of answers, what to assume. The same instructions apply on every device.",
+            "label": "Instructions",
+            "placeholder": "e.g. Answer briefly and put the conclusion first. Write code in Python.",
+            "count": "{{count}} / {{max}} characters",
+            "clear": "Clear",
+            "hint": "The AI ranks these below the system's rules, approvals and security instructions. They cannot skip the approval of file writes and other operations.",
+            "saved": "Saved. They apply from your next message.",
+            "saveFailed": "Could not save.",
+            "tooLong": "At most {{max}} characters.",
+            "preview": "What the AI is given",
+            "open": "Instructions for the AI",
+            "off": "The administrator has turned this off. Instructions are not used for now.",
+            "loadFailed": "Could not load the instructions."
+        }
+    },
+    "media": {
+        "blocked": {
+            "insecure": {
+                "microphone": "The microphone needs HTTPS; this connection is not encrypted",
+                "camera": "The camera needs HTTPS; this connection is not encrypted"
+            },
+            "unsupported": {
+                "microphone": "This browser cannot record from the microphone",
+                "camera": "This browser cannot use the camera"
+            }
+        }
+    }
+}

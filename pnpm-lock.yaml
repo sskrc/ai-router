@@ -91,6 +91,70 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
 
+  apps/chat-ui:
+    dependencies:
+      '@rag-system/ai-types':
+        specifier: workspace:*
+        version: link:../ai-types
+      '@rag-system/ui-kit':
+        specifier: workspace:*
+        version: link:../ui-kit
+      framer-motion:
+        specifier: ^12.34.0
+        version: 12.36.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      lucide-react:
+        specifier: ^0.564.0
+        version: 0.564.0(react@19.2.4)
+    devDependencies:
+      '@eslint/js':
+        specifier: ^9.39.1
+        version: 9.39.4
+      '@types/node':
+        specifier: ^24.12.0
+        version: 24.12.0
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.14)
+      eslint:
+        specifier: ^9.39.1
+        version: 9.39.4
+      eslint-plugin-react-hooks:
+        specifier: ^7.0.1
+        version: 7.0.1(eslint@9.39.4)
+      eslint-plugin-react-refresh:
+        specifier: ^0.4.24
+        version: 0.4.26(eslint@9.39.4)
+      globals:
+        specifier: ^16.5.0
+        version: 16.5.0
+      i18next:
+        specifier: ^25.8.10
+        version: 25.8.18(typescript@5.9.3)
+      react:
+        specifier: ^19.2.0
+        version: 19.2.4
+      react-dom:
+        specifier: ^19.2.0
+        version: 19.2.4(react@19.2.4)
+      react-i18next:
+        specifier: ^16.5.4
+        version: 16.5.8(i18next@25.8.18(typescript@5.9.3))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      typescript-eslint:
+        specifier: ^8.48.0
+        version: 8.57.0(eslint@9.39.4)(typescript@5.9.3)
+      vite:
+        specifier: ^7.3.1
+        version: 7.3.1(@types/node@24.12.0)(terser@5.46.0)
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@types/node@24.12.0)(jsdom@26.1.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.1(@types/node@24.12.0)(terser@5.46.0))
+
   apps/frontend-web:
     dependencies:
       '@alexaltea/capstone-js':
@@ -126,6 +190,9 @@ importers:
       '@rag-system/ai-types':
         specifier: workspace:*
         version: link:../ai-types
+      '@rag-system/chat-ui':
+        specifier: workspace:*
+        version: link:../chat-ui
       '@rag-system/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit

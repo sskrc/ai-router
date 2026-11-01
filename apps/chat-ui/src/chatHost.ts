@@ -1,0 +1,149 @@
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
+import type { JobKind, UserJob } from '@rag-system/ai-types/userJobs';
+import type { ApprovalCard } from '@rag-system/ai-types/hostTools';
+import type { OpenPanels } from './openPanels';
+import type { ChatFileRecord } from './chatTransport';
+import type { PendingOperation, PresentedFileItem, ToolTraceItem } from './chatTypes';
+
+/**
+ * What the chat asks of the app it sits in (ai-router-2026-11-01.md, F1).
+ *
+ * The chat draws a conversation and nothing else. Whatever needs the app's
+ * own pieces (its file viewer, its folder picker, its history, who is signed
+ * in, the jobs it follows) comes through here, so the chat reads none of
+ * those directly and another app can hold it with a host of its own.
+ * `RagSystemChat` is RAG-System's host; `packageBoundary.test.ts` keeps the
+ * package from reaching past the door (it imports nothing of the app).
+ *
+ * Components and plain values only, no hooks: a host built from hooks lives
+ * in the component that provides it, and this is what it hands over.
+ */
+
+/** Who is using the chat: the avatar's look, and the key the choices are kept under. */
+export interface ChatHostUser {
+    uid: number;
+    is_admin: boolean;
+}
+
+/** A job the chat started, as the app learns of it before the server says more. */
+export type JobSeed = Partial<UserJob> & { id: string; kind: JobKind };
+
+/** The jobs the app follows; the chat starts none itself, it hands them over and reads how far they got. */
+export interface ChatHostJobs {
+    /** The jobs the app follows now. */
+    list: readonly UserJob[];
+    /** Follow a job the chat started. `downloaded`: never fetch its output here (a job of a conversation opened again). */
+    track: (seed: JobSeed, options?: { downloaded?: boolean }) => void;
+    /**
+     * The server's record of a job: `gone` when it has none (it restarted, or
+     * the job expired). Rejects when the server cannot be reached; ask again later.
+     */
+    look: (id: string) => Promise<UserJob | 'gone'>;
+}
+
+/** The file viewer, laid over the chat. */
+export interface ChatFilePreviewProps {
+    /** The app's record of the file (what its transport's `fileRecord` returned), when the chat could fetch it. */
+    file?: ChatFileRecord;
+    fileUuid: string;
+    filename: string;
+    /** Open a video at this moment (milliseconds). */
+    videoStartMs?: number;
+    onClose: () => void;
+    onPrev?: () => void;
+    onNext?: () => void;
+    hasPrev: boolean;
+    hasNext: boolean;
+}
+
+/** A folder or a file chosen from the app's own storage; `path` is the answer. */
+export interface ChatPathPickerProps {
+    isOpen: boolean;
+    onClose: () => void;
+    /** What may be chosen: a folder, or a file (folders only open). */
+    pick: 'folder' | 'file';
+    icon?: ReactNode;
+    title: ReactNode;
+    submitLabel: ReactNode;
+    onPick: (picked: { path: string }) => void;
+}
+
+/** The cards of the files an answer pointed at (`present_files`). */
+export interface ChatPresentedFilesProps {
+    items: PresentedFileItem[];
+    /** Open `file` in the viewer, paging through `siblings`. */
+    onOpenPreview: (file: PresentedFileItem, siblings: PresentedFileItem[]) => void;
+    onOpenInExplorer: (file: PresentedFileItem) => void;
+}
+
+/** A score the chat kept, drawn and played read-only (the app's own score viewer). */
+export interface ChatScoreViewerProps {
+    filename: string;
+    bytes: Uint8Array;
+}
+
+/** Something laid over the chat that the app's Back button closes. */
+export interface ChatBackLayerProps {
+    /** Back (or anything else that took the layer away) closed it: the chat drops what it shows. */
+    onBack: () => void;
+    /** `close` is for the user closing it by hand: it takes the layer away the way Back does. */
+    children: (close: () => void) => ReactNode;
+}
+
+/**
+ * What an app's own way of drawing a kind of card is given (F4). It draws the
+ * card between the header and the buttons, which are the chat's: a card is
+ * answered the same way whoever drew it.
+ */
+export interface ChatCardBodyProps {
+    /** The operation as the server sent it. Its own fields (`preview`, `target`, `card.fields`) are what an app's kind draws from. */
+    operation: PendingOperation;
+    /** The card in the one shape every app's card has (`cardOf`); an app's kind may leave it unread. */
+    card: ApprovalCard;
+    /** The call's line, for what it said of the operation (`operation_summary`). */
+    trace: ToolTraceItem;
+    /** Where a fold of this card is kept in `panels` (add a suffix for each fold the card has). */
+    panelKey: string;
+    panels: OpenPanels;
+}
+
+/**
+ * The kinds of card an app draws itself, by kind: an operation's `kind`
+ * (`edit_file_replace`), or for a card of the app's own tool the `kind` the
+ * app gave it (`ApprovalCard::kind`). A kind that is not here is drawn
+ * generically from the card's `title`, `summary` and `preview` (`ApprovalCardView`).
+ */
+export type ChatCardKinds = Readonly<Record<string, ComponentType<ChatCardBodyProps>>>;
+
+export interface ChatHost {
+    user: ChatHostUser | null;
+    /** Whether the app lets a turn run with full access (an administrator can take it away). */
+    fullAccessEnabled: boolean;
+    jobs: ChatHostJobs;
+    FilePreview: ComponentType<ChatFilePreviewProps>;
+    PathPicker: ComponentType<ChatPathPickerProps>;
+    /** May load its code when first drawn: the chat holds it in a `Suspense`. */
+    ScoreViewer: ComponentType<ChatScoreViewerProps>;
+    PresentedFiles: ComponentType<ChatPresentedFilesProps>;
+    /**
+     * Keeps the thumbnails of the thread's file cards current while it is
+     * mounted: one that is made after its card was drawn replaces the icon.
+     * `inos` are the files whose thumbnail the server makes.
+     */
+    PresentedThumbnailSync: ComponentType<{ inos: ReadonlySet<number> }>;
+    BackLayer: ComponentType<ChatBackLayerProps>;
+    /** Show a file or a folder where the app lists its files. */
+    openInExplorer: (file: PresentedFileItem) => void;
+    /** How the app draws its own kinds of approval card; every other kind is drawn generically. */
+    cardKinds: ChatCardKinds;
+}
+
+export const ChatHostContext = createContext<ChatHost | undefined>(undefined);
+
+export const useChatHost = (): ChatHost => {
+    const host = useContext(ChatHostContext);
+    if (host === undefined) {
+        throw new Error('useChatHost must be used within a ChatHostContext.Provider');
+    }
+    return host;
+};

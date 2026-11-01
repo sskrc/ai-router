@@ -1,0 +1,51 @@
+/* The frame the chat sets code and diffs in. Approval card: the unified diff
+   the server attached to the operation. run_code: the Python that ran, what
+   it printed (chat-code-execution-2026-09-24.md). One frame for the three --
+   the only difference is that output wraps: a traceback line is long and has
+   no column structure worth preserving, while the source and a diff do. */
+/* Padding and the margin under it are what `.markdown-content pre` gave these
+   blocks (the answer's own rule, which beat the chat's): the chat is always set
+   inside an answer. */
+.block {
+  margin: 0 0 var(--space-5);
+  padding: var(--space-5);
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-code-bg);
+  color: var(--chat-text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+}
+
+.spaced {
+  margin-top: var(--space-4);
+}
+
+.codeDiff {
+  white-space: pre;
+  tab-size: 4;
+}
+
+.codeSource {
+  white-space: pre;
+}
+
+.codeOutput {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diffAdd {
+  color: var(--chat-success);
+}
+
+.diffDel {
+  color: var(--chat-danger);
+}
+
+.diffHunk {
+  color: var(--chat-text-muted);
+}

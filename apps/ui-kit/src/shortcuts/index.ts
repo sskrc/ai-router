@@ -18,11 +18,14 @@ export { default as ShortcutModalScope } from './ShortcutModalScope';
 export { default as ShortcutHelp } from './ShortcutHelp';
 export { default as KeyChip } from './KeyChip';
 export {
-    SHORTCUT_DEFINITIONS,
-    SHORTCUT_GROUPS,
-    SHORTCUTS_BY_ID,
+    findShortcutConflicts,
+    registerShortcuts,
+    shortcutDefinitions,
+    shortcutGroups,
     type ShortcutDefinition,
+    type ShortcutGroup,
     type ShortcutScopeName,
+    type ShortcutSet,
 } from './registry';
 export { formatStroke, formatStrokes, isAppleKeyboard, matchesStroke } from './keys';
 export {

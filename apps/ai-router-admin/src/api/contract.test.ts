@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { backendSource, itemBody } from './backendSource'
 import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'
 import { emptyPolicy } from '../screens/tokens/policyForm'
@@ -10,7 +10,7 @@ import { emptyPolicy } from '../screens/tokens/policyForm'
  * other did not follow fails here, the way the web app's contract tests hold
  * its API table to the backend's `.route` lines.
  */
-const router = (file: string) => readFileSync(new URL(`../../../backend-rs/router/src/${file}`, import.meta.url), 'utf8')
+const router = (file: string) => backendSource(`router/src/${file}`)
 
 /** The code of a file before its test module. */
 const production = (source: string) => source.split(/#\[cfg\(test\)\]\s*mod tests/)[0]
@@ -35,13 +35,14 @@ describe('the policy', () => {
   const source = production(router('policy.rs'))
 
   it('has the fields the form has', () => {
-    const body = source.split('pub struct Policy {')[1].split('\n}\n')[0]
+    const body = itemBody(source, 'pub struct Policy {', 'router/src/policy.rs')
     const fields = [...body.matchAll(/^\s{4}pub (\w+):/gm)].map((match) => match[1])
     expect(Object.keys(emptyPolicy()).sort()).toEqual([...fields].sort())
   })
 
   it('has the kinds of service the screen offers', () => {
-    const body = source.split('pub enum ServiceKind {')[1].split('\n}\n')[0]
+    // The kinds are `rag-core`'s (ai_services.rs): the router's policy names them, and so does RAG-System's table.
+    const body = itemBody(backendSource('core/src/ai_services.rs'), 'pub enum ServiceKind {', 'core/src/ai_services.rs')
     const kebab = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
     const kinds = [...body.matchAll(/^\s{4}(\w+),/gm)].map((match) => kebab(match[1]))
     expect([...SERVICE_KINDS]).toEqual(kinds)
@@ -53,8 +54,7 @@ describe('the policy', () => {
   })
 
   it('has the classes the arbiter has, most urgent first', () => {
-    const arbiter = readFileSync(new URL('../../../backend-rs/core/src/arbiter/gpu.rs', import.meta.url), 'utf8')
-    const body = arbiter.split('pub enum LeaseClass {')[1].split('\n}\n')[0]
+    const body = itemBody(backendSource('core/src/arbiter/gpu.rs'), 'pub enum LeaseClass {', 'core/src/arbiter/gpu.rs')
     const snake = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
     expect([...CLASSES]).toEqual([...body.matchAll(/^\s{4}(\w+),/gm)].map((match) => snake(match[1])))
   })

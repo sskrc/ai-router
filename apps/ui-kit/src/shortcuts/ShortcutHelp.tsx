@@ -2,7 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Keyboard, X } from 'lucide-react';
-import { SHORTCUT_DEFINITIONS, SHORTCUT_GROUPS } from './registry';
+import { shortcutDefinitions, shortcutGroups, shortcutNotes } from './registry';
 import { formatStrokes } from './keys';
 import { useShortcutHelp } from './context';
 import KeyChip from './KeyChip';
@@ -19,10 +19,11 @@ const ShortcutHelp: React.FC = () => {
 
     if (!isOpen) return null;
 
-    const groups = SHORTCUT_GROUPS
+    const definitions = shortcutDefinitions();
+    const groups = shortcutGroups()
         .map((group) => ({
             ...group,
-            rows: SHORTCUT_DEFINITIONS.filter((definition) => definition.group === group.id && !definition.hidden),
+            rows: definitions.filter((definition) => definition.group === group.id && !definition.hidden),
         }))
         .filter((group) => group.rows.length > 0);
 
@@ -86,9 +87,11 @@ const ShortcutHelp: React.FC = () => {
                                 </section>
                             ))}
                         </div>
-                        <p className={styles.editorNote}>
-                            {t('shortcuts.editorNote')}
-                        </p>
+                        {shortcutNotes().map((key) => (
+                            <p key={key} className={styles.note}>
+                                {t(key)}
+                            </p>
+                        ))}
                     </div>
                 </div>
             </div>

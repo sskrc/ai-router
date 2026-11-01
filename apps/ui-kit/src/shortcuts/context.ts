@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import type { ShortcutScopeName } from './registry';
+import { scopePriority, type ShortcutScopeName } from './registry';
 import type { ScopeRecord, ShortcutHandlerMap } from './dispatch';
 
 // Contexts and hooks for the shortcut dispatcher. Kept apart from
@@ -64,6 +64,8 @@ export const useShortcutScope = (
     const registry = useContext(ShortcutRegistryContext);
     const recordRef = useRef<ScopeRecord | null>(null);
     if (recordRef.current === null) {
+        // A scope nobody registered has no place in the order: say so now, not as a key that never fires.
+        scopePriority(name);
         recordRef.current = { sequence: ++scopeSequence, name, enabled: true, exclusive: false, handlers: {} };
     }
     const record = recordRef.current;

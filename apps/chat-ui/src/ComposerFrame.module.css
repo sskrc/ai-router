@@ -1,0 +1,70 @@
+/* The box the message is written in (chat-agent-upgrade-2026-09-20.md): one
+   rounded shell holding the text, and a bar under it with the buttons. The
+   written message and the spoken conversation (VoiceCallView) are both set in
+   it. The shell carries the focus ring (`:focus-within`), so the textarea
+   itself draws none. */
+
+/* Positioned so it paints above the empty-state overlay (absolute, inset 0)
+   that the panel shows before the first message. */
+.composerFrame {
+  position: relative;
+  flex-shrink: 0;
+  padding: var(--space-8);
+  border-top: 1px solid var(--chat-border-color);
+}
+
+.composerShell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-4);
+  background: var(--chat-surface-color);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.composerShell:focus-within {
+  border-color: var(--chat-accent-primary);
+  box-shadow: 0 0 0 4px var(--chat-accent-soft);
+}
+
+.composerShell.composerShellFull {
+  border-color: var(--chat-warning-border);
+}
+
+/* One row; the model chip is the part that gives way (ellipsis), so the send
+   button stays at the right edge on a phone. Everything else keeps its size:
+   a shrinkable icon was squeezed by the chip's width, and the attach,
+   microphone and camera buttons moved when the thinking step changed it
+   (chat-composer-narrow-bar-2026-10-29.md). */
+.composerBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.composerSpacer {
+  flex: 1 1 auto;
+}
+
+.composerNotice {
+  margin-top: var(--space-3);
+  color: var(--chat-warning);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+}
+
+@media (max-width: 768px), (max-height: 480px) {
+  /* 121px of a 844px screen, and 149px against a 155px thread when the phone
+     is on its side. The shell's own padding below takes the rest. */
+  .composerFrame {
+    padding: var(--space-4);
+  }
+
+  .composerShell {
+    padding: var(--space-3) var(--space-4);
+  }
+}

@@ -1,0 +1,586 @@
+.todoCount {
+  color: var(--chat-text-muted);
+  font-weight: var(--weight-normal);
+}
+
+.todoIconCompleted {
+  color: var(--chat-success);
+}
+
+.todoIconInProgress {
+  color: var(--chat-info);
+}
+
+.todoIconCancelled {
+  color: var(--chat-text-muted);
+}
+
+.todoIconPending {
+  color: var(--chat-text-muted);
+}
+
+/* The trace sits above the answer and speaks below it
+   (chat-tool-trace-quiet-2026-10-28.md): small type in the muted colours,
+   no frames and no fills. Colour is left to a failed call's cross and to
+   the card that waits for a click. */
+.traceList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  width: 100%;
+  min-width: 0;
+}
+
+/* One line: a call, a folded run, a file being written. It reaches past
+   the text column by its own padding, so its icon starts where the answer's
+   text does and the hover tint has room around the words. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: calc(100% + 2 * var(--space-3));
+  min-width: 0;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-1);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  text-align: left;
+}
+
+.lineIcon {
+  flex-shrink: 0;
+  color: var(--chat-text-muted);
+}
+
+.lineIconFailed {
+  color: var(--chat-danger);
+}
+
+.lineName {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  color: var(--chat-text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.lineDetail {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.lineEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.call {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Under the line, at its name: a failure's words (two lines until the line
+   is opened), and what the call left for the user to see. */
+.callError {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-left: calc(14px + var(--space-4));
+  color: var(--chat-danger);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.callErrorWhole {
+  margin-left: calc(14px + var(--space-4));
+  color: var(--chat-danger);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+/* What became of an operation the user refused, under its line. */
+.callNote {
+  margin-left: calc(14px + var(--space-4));
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+.callShown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-left: calc(14px + var(--space-4));
+  min-width: 0;
+}
+
+.callShown:empty {
+  display: none;
+}
+
+/* What the line opens, and the lines of a folded run: hung on a rule under
+   the icon, their text at the name. */
+.callBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-left: var(--space-3);
+  padding-left: calc(14px + var(--space-4) - var(--space-3) - 2px);
+  border-left: 2px solid var(--chat-border-color);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+}
+
+.runBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-left: var(--space-3);
+  padding-left: calc(14px + var(--space-4) - var(--space-3) - 2px);
+  border-left: 2px solid var(--chat-border-color);
+}
+
+.callOutput {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--chat-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+}
+
+.bodyLabel {
+  margin-bottom: calc(-1 * var(--space-2));
+  color: var(--chat-text-muted);
+}
+
+.jobDetails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.runFailed {
+  color: var(--chat-danger);
+}
+
+/* A reply between the calls is the answer's voice: drawn as its text is. */
+.assistantText {
+  color: var(--chat-text-primary);
+  font-size: var(--text-3);
+  line-height: var(--leading-normal);
+}
+
+.discardedNote {
+  margin-bottom: var(--space-2);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+/* A reply the loop sent back to the model instead of answering with it. */
+.assistantTextDiscarded {
+  padding-left: var(--space-5);
+  border-left: 2px dashed var(--chat-border-strong);
+  color: var(--chat-text-muted);
+}
+
+/* A call that starts a job, while it runs: a moving bar and what it does. */
+.inlineProgress {
+  min-width: 0;
+}
+
+.inlineProgressBar {
+  width: 45%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.inlineProgressLabel {
+  margin-top: var(--space-2);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+/* The jobs a call started, a row each: icon, what it makes, where it
+   stands; a bar while it runs, its pictures and sounds once done. */
+.jobList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.jobLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+.jobIcon {
+  flex-shrink: 0;
+}
+
+.jobName {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--chat-text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.jobFrom {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.jobStatus {
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.jobStatusFailed {
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--chat-danger);
+}
+
+.jobBar {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width var(--duration-base) var(--ease-standard);
+}
+
+.jobError {
+  color: var(--chat-danger);
+  font-size: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.searchImages {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-4);
+}
+
+/* auto-fill: two thumbnails stay tiles, not two halves of the row. */
+.searchImageGrid {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.searchImageCard {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-surface-color);
+  overflow: hidden;
+  min-width: 0;
+  width: 100%;
+}
+
+.searchImagePreview {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  /* The frame's ratio holds whatever the picture's is. */
+  overflow: hidden;
+  background: var(--chat-surface-hover);
+}
+
+.searchImageThumbnail {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.searchImageLinkBadge {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  padding: var(--space-2);
+  /* On the thumbnail's own pixels, so it is pinned across */
+  /* themes: the picture behind it does not lighten. */
+  background: var(--chat-on-media-plate);
+  color: var(--chat-on-media-text);
+}
+
+.searchImageCaption {
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.searchImageTitle {
+  font-size: var(--text-2);
+  font-weight: var(--weight-medium);
+  color: var(--chat-text-primary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.searchImageMeta {
+  font-size: var(--text-2);
+  color: var(--chat-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.subagentChildren {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.subagentError {
+  color: var(--chat-danger);
+  font-size: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* The fill of a progress bar while the job runs. */
+.progressRunning {
+  background: var(--chat-info-solid);
+}
+
+/* Under a stored card the server cut (chat-history-light-2026-10-23.md). */
+.abridgedNote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--chat-text-muted);
+  font-size: var(--text-1);
+}
+
+.abridgedLoad {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--chat-accent-primary);
+  font-size: var(--text-1);
+  cursor: pointer;
+}
+
+/* What a running tool says it is waiting on (a transcription), under its line. */
+.toolProgressLine {
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+/* `run_code`: the pictures it left. */
+.codeFigures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.codeFigure {
+  display: block;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-surface-color);
+  overflow: hidden;
+}
+
+.codeFigureImage {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.codeFigureCaption {
+  padding: var(--space-2) var(--space-4);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* `video_frames`: the stills, each with its moment in the video. A still has
+   a `:hover`, so it is AIChat.skin.css's (`.chat-frame`). */
+.frameGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.frameTime {
+  padding: var(--space-2) var(--space-4);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The model's checklist (`todo_write`). */
+.todo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-surface-hover);
+}
+
+.todoTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--chat-text-secondary);
+  font-size: var(--text-2);
+  font-weight: var(--weight-bold);
+}
+
+.todoList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* What `.markdown-content ul` gives a list in an answer. */
+  margin: 0 0 var(--space-5);
+  padding: 0 0 0 var(--space-7);
+  list-style: none;
+}
+
+.todoItem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--chat-text-primary);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.todoIcon {
+  flex-shrink: 0;
+  margin-top: var(--space-1);
+}
+
+.todoItemCompleted {
+  color: var(--chat-text-muted);
+  text-decoration: line-through;
+}
+
+.todoItemCancelled {
+  color: var(--chat-text-muted);
+}
+
+.todoItemInProgress {
+  font-weight: var(--weight-semibold);
+}
+
+/* One `task` sub-agent: a line of the trace, then its own lines and its
+   report hung on a rule under it (chat-tool-trace-quiet-2026-10-28.md). The
+   line's toggle has a `:hover`, so it is AIChat.skin.css's. */
+.subagent {
+  width: 100%;
+  min-width: 0;
+}
+
+.subagentFailed {
+  color: var(--chat-danger);
+}
+
+.subagentTitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  color: var(--chat-text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.subagentMeta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.subagentStatus {
+  white-space: nowrap;
+}
+
+.subagentStatusFailed {
+  color: var(--chat-danger);
+}
+
+.subagentBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0 var(--space-3);
+  padding-left: calc(14px + var(--space-4) - var(--space-3) - 2px);
+  border-left: 2px solid var(--chat-border-color);
+}
+
+.subagentReport {
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  font-size: var(--text-3);
+}
+
+@media (max-width: 768px) {
+  .searchImages {
+    gap: var(--space-3);
+  }
+
+  .searchImageGrid {
+    gap: var(--space-1);
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  }
+
+  .searchImagePreview {
+    aspect-ratio: 1 / 1;
+  }
+}

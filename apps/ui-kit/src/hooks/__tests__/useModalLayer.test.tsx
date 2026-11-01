@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { motion } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShortcutProvider, useShortcutScope, useShortcuts } from '../../shortcuts';
+import '../../shortcuts/__tests__/testRows';
 import { openModalLayer, useModalLayer } from '../useModalLayer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

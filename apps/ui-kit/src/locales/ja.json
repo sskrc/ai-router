@@ -2,71 +2,20 @@
     "shortcuts": {
         "title": "キーボードショートカット",
         "subtitle": "有効なキーは画面の状態で切り替わります（プレビュー中はプレビューのキーが優先）。",
-        "editorNote": "テキストエディタを開いているときは VS Code 準拠のキーが有効です（Ctrl+K Ctrl+S で一覧）。",
         "groups": {
-            "global": "全体",
-            "explorerNav": "ファイル一覧の移動",
-            "explorerAction": "ファイル操作",
-            "explorerView": "表示",
-            "preview": "プレビュー",
-            "player": "メディア再生"
+            "global": "全体"
         },
         "keys": {
             "shortcutHelp": "ショートカット一覧を表示",
-            "modalClose": "ダイアログを閉じる",
-            "explorerFocusSearch": "ファイル名で検索（ブラウザの検索より優先）",
-            "explorerViewGrid": "グリッド表示",
-            "explorerViewList": "リスト表示",
-            "explorerGoUp": "上の階層へ移動",
-            "explorerHistoryBack": "戻る",
-            "explorerHistoryForward": "進む",
-            "explorerDetails": "詳細を表示",
-            "explorerRename": "名前を変更",
-            "explorerQuickPreview": "プレビューを開く（対応形式がなければ選択に追加）",
-            "explorerMove": "選択を移動",
-            "explorerExtendSelection": "選択範囲を広げる",
-            "explorerMoveFocusOnly": "選択はそのままフォーカスだけ移動",
-            "explorerEdges": "先頭 / 末尾へ移動",
-            "explorerOpen": "開く",
-            "explorerSelectAll": "すべて選択",
-            "explorerCopy": "選択をコピー",
-            "explorerCut": "選択を切り取り",
-            "explorerPaste": "貼り付け（OSのファイルを優先）",
-            "explorerDelete": "ゴミ箱へ移動",
-            "explorerDeleteImmediately": "完全に削除",
-            "previewClose": "プレビューを閉じる（全画面中はまず全画面を解除）",
-            "previewPrevFile": "前のファイル",
-            "previewStepFile": "前 / 次のファイル（プレイヤーにフォーカスがあっても有効）",
-            "previewPrev": "前のファイル",
-            "previewStepFileArrows": "前 / 次のファイル（再生中でも常に有効。漫画のビューアではページ送り）",
-            "previewTogglePlay": "再生 / 一時停止",
-            "previewSave": "保存（テキスト / drawio）",
-            "previewToggleAiChat": "AIチャットの開閉",
-            "playerTogglePlay": "再生 / 一時停止",
-            "playerJump": "10秒 戻る / 進む（←/→ はファイル送りなのでシークはこちら）",
-            "playerVolume": "音量を上げる / 下げる",
-            "playerMute": "ミュート",
-            "playerFullscreen": "全画面",
-            "playerSubtitles": "字幕の表示切り替え",
-            "playerFrameStep": "1コマ戻る / 進む",
-            "playerPlaybackRate": "再生速度を下げる / 上げる",
-            "playerSeekFraction": "再生位置を 0〜90% へジャンプ",
-            "playerEdges": "先頭 / 末尾へ",
-            "previewZoomIn": "拡大",
-            "previewZoom": "拡大 / 縮小",
-            "previewZoomFit": "画面に合わせる",
-            "previewRotateRight": "右に回転",
-            "previewRotate": "右 / 左に回転（EXIFも書き換わる）",
-            "previewToggleInfo": "メディア情報の開閉",
-            "previewDownload": "ダウンロード",
-            "playerTranscript": "文字起こしパネルの開閉"
+            "modalClose": "ダイアログを閉じる"
         }
     },
     "common": {
         "close": "閉じる",
         "openMenu": "メニューを開く",
         "delete": "削除",
-        "cancel": "キャンセル"
+        "cancel": "キャンセル",
+        "save": "保存"
     },
     "preview": {
         "markdown": {
@@ -87,7 +36,16 @@
         "openInNewTab": "新しいタブで開く",
         "play": "再生",
         "pause": "一時停止",
-        "loadingPreview": "プレビューを読み込み中..."
+        "loadingPreview": "プレビューを読み込み中...",
+        "mute": "ミュート",
+        "unmute": "ミュート解除",
+        "audio": {
+            "seekPosition": "シーク位置"
+        },
+        "abcScore": {
+            "loading": "楽譜を読み込み中...",
+            "loadFailed": "楽譜を読み込めませんでした。"
+        }
     },
     "externalServices": {
         "unavailableTitle": "{{service}} に接続できません",
@@ -96,5 +54,8 @@
         "services": {
             "plantuml": "PlantUML の描画サーバー"
         }
+    },
+    "jobs": {
+        "cancelled": "キャンセル済み"
     }
 }

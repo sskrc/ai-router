@@ -1,0 +1,2 @@
+# What `pnpm build` writes (a check that the package builds on its own).
+dist/

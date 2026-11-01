@@ -1,5 +1,5 @@
 import { matchesStroke } from './keys';
-import { SCOPE_PRIORITY, SHORTCUTS_BY_SCOPE, type ShortcutDefinition, type ShortcutScopeName } from './registry';
+import { scopePriority, shortcutsOfScope, type ShortcutDefinition, type ShortcutScopeName } from './registry';
 
 // The resolution rules, kept free of React and of the DOM so they can be
 // reasoned about (and exercised) on their own. `ShortcutProvider` supplies the
@@ -42,7 +42,7 @@ export interface ScopeRecord {
 }
 
 export const byPrecedence = (a: ScopeRecord, b: ScopeRecord) =>
-    SCOPE_PRIORITY[b.name] - SCOPE_PRIORITY[a.name] || b.sequence - a.sequence;
+    scopePriority(b.name) - scopePriority(a.name) || b.sequence - a.sequence;
 
 /** Active scopes, highest priority first. */
 export const orderScopes = (scopes: readonly ScopeRecord[]) => [...scopes].sort(byPrecedence);
@@ -75,7 +75,7 @@ export const dispatchShortcut = (
     for (const scope of orderScopes(scopes)) {
         if (!scope.enabled) continue;
 
-        for (const definition of SHORTCUTS_BY_SCOPE.get(scope.name) ?? []) {
+        for (const definition of shortcutsOfScope(scope.name)) {
             // Documented in the registry, implemented by a focused widget.
             if (definition.reference) continue;
             if ((definition.phase ?? 'bubble') !== phase) continue;

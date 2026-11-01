@@ -1,0 +1,107 @@
+.tray {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.rejectedNotice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  border: 1px solid var(--chat-warning-border);
+  background: var(--chat-warning-soft);
+  color: var(--chat-warning);
+  border-radius: var(--radius-2);
+  padding: var(--space-4);
+  font-size: var(--text-2);
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  border: 1px solid var(--chat-border-color);
+  background: var(--chat-surface-color);
+  border-radius: var(--radius-2);
+  max-width: 280px;
+  position: relative;
+  overflow: hidden;
+}
+
+.chipThumbnail {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: var(--radius-1);
+}
+
+.chipIcon {
+  color: var(--chat-text-muted);
+  flex-shrink: 0;
+}
+
+.chipText {
+  min-width: 0;
+  flex: 1;
+}
+
+.chipName {
+  font-size: var(--text-2);
+  color: var(--chat-text-primary);
+}
+
+.chipMeta {
+  font-size: var(--text-2);
+  color: var(--chat-text-muted);
+}
+
+.removeButton {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-pill);
+  /* A near-opaque plate, not a surface tint: the button overlaps */
+  /* the chip (and, for an image attachment, its thumbnail), so it */
+  /* has to carry --text-primary on its own ground in both themes. */
+  background: var(--chat-panel-strong);
+  color: var(--chat-text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  z-index: 1;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.chipImage {
+  padding: var(--space-3) var(--space-10) var(--space-3) var(--space-3);
+}
+
+.chipNonImage {
+  padding: var(--space-4) var(--space-10) var(--space-4) var(--space-4);
+}
+
+/* What an upload has sent so far, under the file's name
+   (chat-media-input-2026-09-25.md). */
+.uploadTrack {
+  margin-top: var(--space-2);
+}
+
+.uploadBar {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--chat-info-solid);
+  transition: width var(--duration-base) var(--ease-standard);
+}

@@ -1,0 +1,77 @@
+/* The card of an operation waiting for the click (or running after it). Settled,
+   an operation is its call's line (chat-media-output-and-noise-2026-10-28.md). */
+
+.operationCard {
+  border-radius: var(--radius-2);
+  border: 1px solid var(--chat-warning-border);
+  background: var(--chat-warning-soft);
+  padding: var(--space-4) var(--space-5);
+  color: var(--chat-text-primary);
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+
+.operationHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-weight: var(--weight-semibold);
+}
+
+
+.nestedPendingNote {
+  color: var(--chat-text-muted);
+}
+
+
+.operationActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+
+.executeButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--chat-success-border);
+  background: var(--chat-success-soft);
+  color: var(--chat-success);
+  border-radius: var(--radius-2);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  font-size: var(--text-2);
+}
+
+
+.alwaysAllowButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--chat-info-border);
+  background: var(--chat-info-soft);
+  color: var(--chat-info);
+  border-radius: var(--radius-2);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  font-size: var(--text-2);
+}
+
+
+.rejectButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--chat-border-color);
+  background: var(--chat-surface-color);
+  color: var(--chat-text-muted);
+  border-radius: var(--radius-2);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  font-size: var(--text-2);
+}

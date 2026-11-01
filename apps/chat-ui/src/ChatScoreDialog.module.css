@@ -1,0 +1,41 @@
+.overlay {
+  z-index: var(--z-overlay);
+}
+
+/* As large as a page of the score wants; the whole screen on a phone. */
+.dialog {
+  width: min(1100px, 94vw);
+  height: min(900px, 92vh);
+  pointer-events: auto;
+}
+
+@media (max-width: 768px) {
+  .dialog {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+}
+
+.header {
+  flex: 0 0 auto;
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
+  border-bottom: 1px solid var(--chat-border-color);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--chat-text-primary);
+  font-size: var(--text-4);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}

@@ -1,0 +1,215 @@
+/* The sections side by side, one under another on a phone. */
+.capabilityGuide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex-shrink: 0;
+  max-height: 45%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--chat-border-color);
+  background: var(--chat-surface-color);
+  border-radius: var(--radius-2);
+  padding: var(--space-5);
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+}
+
+.guideSection {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.guideSectionIcon {
+  color: var(--chat-accent-primary);
+  flex-shrink: 0;
+  margin-top: var(--space-1);
+}
+
+.guideSectionText {
+  min-width: 0;
+}
+
+.guideSectionTitle {
+  font-size: var(--text-3);
+  font-weight: var(--weight-bold);
+  color: var(--chat-text-primary);
+  margin-bottom: var(--space-1);
+}
+
+.guideSectionBody {
+  font-size: var(--text-2);
+  line-height: var(--leading-normal);
+  color: var(--chat-text-muted);
+}
+
+.sessionChevron {
+  flex-shrink: 0;
+}
+
+.titleIcon {
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-shrink: 0;
+}
+
+.guideButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--chat-border-color);
+  color: var(--chat-text-primary);
+  border-radius: var(--radius-2);
+  padding: var(--space-4);
+  font-size: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.newConversationButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--chat-border-color);
+  background: var(--chat-surface-color);
+  color: var(--chat-text-primary);
+  border-radius: var(--radius-2);
+  padding: var(--space-4);
+  font-size: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.guideButtonOpen {
+  background: var(--chat-accent-soft);
+}
+
+.guideButtonClosed {
+  background: var(--chat-surface-color);
+}
+
+.chatHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  justify-content: space-between;
+  padding: 0 var(--space-4);
+  min-width: 0;
+}
+
+/* `overflow: hidden` is the whole fix for the title painting over the buttons
+   to its right. The box did shrink -- `flex: 1; min-width: 0` was already
+   here -- but nothing clipped what was drawn in it, so a `nowrap` title kept
+   painting past its own edge: 271px of text in a 44px box at 390px, 83px of
+   it on top of the "capabilities" button. Measured, not guessed; the header
+   rects are compared in scripts/mobile-density-measure.mjs. */
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+/* The page name gives way before the model name does. It was the other way
+   around -- the name was `nowrap` and the model name carried the whole
+   shortfall, which crushed it to 0px and made it invisible at every phone
+   width. The model in use is the part that cannot be guessed from elsewhere. */
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Only below COMPACT, where it stands in for the page name. */
+.headerSession {
+  display: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-surface-color);
+  color: var(--chat-text-primary);
+  font-size: var(--text-3);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .capabilityGuide {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* "What it can do" loses its label first, at a medium width; "new
+   conversation" keeps its label until the compact breakpoint. */
+@media (max-width: 1024px) {
+  .guideLabel {
+    display: none;
+  }
+}
+
+@media (max-width: 768px), (max-height: 480px) {
+  .title {
+    display: none;
+  }
+
+  .guideLabel {
+    display: none;
+  }
+
+  .heading {
+    gap: var(--space-4);
+  }
+
+  .headerSession {
+    display: inline-flex;
+    flex: 0 1 auto;
+  }
+
+  /* 8px here against 12px everywhere else put the drawer button 4px left of
+     where the other five tabs draw it. */
+  .chatHeader {
+    padding-inline: var(--space-5);
+  }
+}
+
+/* The editor's side panel is narrow at any window width: the compact header. */
+.title.titleEmbedded,
+.guideLabel.guideLabelEmbedded {
+  display: none;
+}
+
+.heading.headingEmbedded {
+  gap: var(--space-4);
+}
+
+.headerSession.headerSessionEmbedded {
+  display: inline-flex;
+  flex: 0 1 auto;
+}
+
+/* The panel's own close button sits over the header's right edge; leave it room. */
+.chatHeader.headerEmbedded {
+  padding-inline-end: calc(var(--space-4) + 32px);
+}

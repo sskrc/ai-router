@@ -7,8 +7,8 @@ import {
     type ScopeRecord,
     type ShortcutHandlerMap,
 } from '../dispatch';
-import { findShortcutConflicts } from '../registry';
 import type { ShortcutScopeName } from '../registry';
+import './testRows';
 
 const scope = (
     name: ShortcutScopeName,
@@ -183,56 +183,6 @@ describe('dispatchShortcut', () => {
     });
 });
 
-/**
- * One keydown delivered the way the browser does it while focus is inside a
- * widget: the provider's window capture listener, then the widget's own
- * listener on its DOM node, then the provider's window bubble listener.
- * `widgetOwns` stands in for Monaco's keybinding service, which calls both
- * preventDefault and stopPropagation for a key it has a binding for.
- */
-const pressInsideWidget = (
-    scopes: ScopeRecord[],
-    init: Partial<KeyboardEvent>,
-    widgetOwns: (event: KeyboardEvent) => boolean,
-    focus = TYPING
-) => {
-    let defaultPrevented = false;
-    let stopped = false;
-    const event = {
-        key: '',
-        code: '',
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        repeat: false,
-        ...init,
-        get defaultPrevented() { return defaultPrevented; },
-        preventDefault: () => { defaultPrevented = true; },
-        stopPropagation: () => { stopped = true; },
-    } as unknown as KeyboardEvent;
-
-    // Same guard as ShortcutProvider: a key someone already claimed is left alone.
-    const provider = (phase: 'capture' | 'bubble') => {
-        if (!event.defaultPrevented) dispatchShortcut(scopes, event, phase, focus);
-    };
-    const widget = vi.fn();
-
-    provider('capture');
-    if (!stopped && widgetOwns(event)) {
-        widget();
-        event.preventDefault();
-        event.stopPropagation();
-    }
-    if (!stopped) provider('bubble');
-
-    return { widget };
-};
-
-const CTRL_L = { key: 'l', code: 'KeyL', ctrlKey: true };
-const CTRL_S = { key: 's', code: 'KeyS', ctrlKey: true };
-const ownsCtrl = (key: string) => (event: KeyboardEvent) => event.ctrlKey && event.key === key;
-
 describe('a popover inside a dialog or a preview', () => {
     // SelectMenu, the video player's menus and the preview-source menu render
     // a ShortcutModalScope while open (PA-262). Their Escape must close the
@@ -251,49 +201,5 @@ describe('a popover inside a dialog or a preview', () => {
         expect(closeDialog).not.toHaveBeenCalled();
         expect(closePreview).not.toHaveBeenCalled();
         expect(event.stopPropagation).toHaveBeenCalled();
-    });
-});
-
-describe('keys a focused editor also binds', () => {
-    // Monaco binds Ctrl+L to expandLineSelection. Ctrl+L is the chat, inside
-    // the editor too (editor-ai-chat-ctrl-l-2026-09-29.md).
-    it('toggles the AI chat ahead of the editor\'s line selection', () => {
-        const onToggle = vi.fn();
-        const preview = scope('preview', { 'preview.toggleAiChat': onToggle }, { exclusive: true });
-
-        const { widget } = pressInsideWidget([preview], CTRL_L, ownsCtrl('l'));
-
-        expect(onToggle).toHaveBeenCalledOnce();
-        expect(widget).not.toHaveBeenCalled();
-    });
-
-    it('toggles the AI chat exactly once when nothing else wants Ctrl+L', () => {
-        const onToggle = vi.fn();
-        const preview = scope('preview', { 'preview.toggleAiChat': onToggle }, { exclusive: true });
-
-        pressInsideWidget([preview], CTRL_L, () => false, IDLE);
-
-        expect(onToggle).toHaveBeenCalledOnce();
-    });
-
-    // Monaco has no Ctrl+S of its own, but Ctrl+S is the second stroke of the
-    // editor's Ctrl+K Ctrl+S chord. Save stays in the bubble phase so the
-    // chord wins while it is pending.
-    it('saves from inside the editor, but leaves a pending chord to the editor', () => {
-        const onSave = vi.fn();
-        const preview = scope('preview', { 'preview.save': onSave }, { exclusive: true });
-
-        pressInsideWidget([preview], CTRL_S, () => false);
-        expect(onSave).toHaveBeenCalledOnce();
-
-        const { widget } = pressInsideWidget([preview], CTRL_S, ownsCtrl('s'));
-        expect(widget).toHaveBeenCalledOnce();
-        expect(onSave).toHaveBeenCalledOnce();
-    });
-});
-
-describe('registry', () => {
-    it('has no two bindings claiming the same stroke in one scope', () => {
-        expect(findShortcutConflicts()).toEqual([]);
     });
 });

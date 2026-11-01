@@ -1,0 +1,273 @@
+/* The chat's controls that have a `:hover`.
+
+   A module cannot hold a `:hover` (cssModules.test.ts): index.css tints every
+   <button> that does not restyle itself on hover, and tells the two apart by
+   a `:where()` list of class names (hoverFeedback.test.ts), which a renamed
+   module class can never be on. And a module rule beats a shared one whatever
+   the specificity, so the hover cannot sit in the shared sheet with the look
+   itself in a module. These controls therefore keep their whole look here,
+   under the names the list knows. Everything else of the chat's look is in
+   the CSS Module beside the component that draws it. Read by AIChat.tsx. */
+@layer global {
+  /* The "new conversation" button above the list. */
+  .chat-sessions-new {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--chat-border-color);
+    border-radius: var(--radius-2);
+    background: var(--chat-surface-color);
+    color: var(--chat-text-primary);
+    font-size: var(--text-2);
+    cursor: pointer;
+    transition: background var(--duration-fast), color var(--duration-fast);
+  }
+
+  .chat-sessions-new:hover,
+  .chat-sessions-new:focus-visible {
+    background: var(--chat-surface-hover);
+  }
+
+  /* A row of the conversation list. */
+  .chat-session-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    border-radius: var(--radius-2);
+    padding-right: var(--space-2);
+  }
+
+  .chat-session-row:hover {
+    background: var(--chat-surface-hover);
+  }
+
+  .chat-session-row.is-active {
+    background: var(--chat-accent-soft);
+  }
+
+  /* The row actions appear on hover or keyboard focus. On touch there is no
+     hover, so `:focus-within` is not enough -- the row is wide enough to keep
+     them visible below COMPACT instead (see the media block below). */
+  .chat-session-actions {
+    display: none;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
+  }
+
+  .chat-session-row:hover .chat-session-actions,
+  .chat-session-row:focus-within .chat-session-actions,
+  .chat-session-row.is-active .chat-session-actions {
+    display: inline-flex;
+  }
+
+  /* Copy and edit under the user's message: a framed round icon that firms up
+     under the pointer. */
+  .chat-message-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    padding: 0;
+    border: 1px solid var(--chat-border-color);
+    border-radius: var(--radius-pill);
+    background: var(--chat-surface-color);
+    color: var(--chat-text-muted);
+    cursor: pointer;
+    line-height: var(--leading-none);
+    transition: color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-message-action:hover {
+    color: var(--chat-text-primary);
+    border-color: var(--chat-border-strong);
+    background: var(--chat-surface-hover);
+  }
+
+  /* The composer's round icon buttons: attach, microphone, camera. */
+  .chat-composer-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--chat-text-secondary);
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-composer-icon:hover {
+    background: var(--chat-surface-hover);
+    color: var(--chat-text-primary);
+  }
+
+  /* The permission chip: quiet while asking, warning-toned under full access.
+     The `.is-full` rule sits after `:hover` so the tone holds under the pointer.
+     The live-share chips of the spoken conversation use it with `.is-on`. */
+  .chat-mode-chip {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--chat-text-secondary);
+    font-size: var(--text-2);
+    line-height: var(--leading-normal);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-mode-chip:hover {
+    background: var(--chat-surface-hover);
+    color: var(--chat-text-primary);
+  }
+
+  .chat-mode-chip.is-full {
+    color: var(--chat-warning);
+    border-color: var(--chat-warning-border);
+    background: var(--chat-warning-soft);
+  }
+
+  .chat-mode-chip.is-on {
+    color: var(--chat-accent-primary);
+    border-color: var(--chat-accent-border);
+    background: var(--chat-accent-soft);
+  }
+
+  .chat-mode-chip:disabled,
+  .chat-mode-chip[aria-disabled='true'] {
+    opacity: 0.55;
+  }
+
+  /* The model chip: opens the switcher. */
+  .chat-model-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--chat-text-secondary);
+    font: inherit;
+    font-size: var(--text-2);
+    line-height: var(--leading-normal);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-model-chip:hover,
+  .chat-model-chip.is-open {
+    background: var(--chat-surface-hover);
+    color: var(--chat-text-primary);
+  }
+
+  /* The send button, and stop (also the spoken conversation's end button). */
+  .chat-send-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--chat-accent-solid);
+    color: var(--chat-text-on-accent);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: filter var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-send-button:hover {
+    filter: brightness(1.08);
+  }
+
+  .chat-send-button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .chat-send-button.is-stop {
+    background: var(--chat-danger-solid);
+  }
+
+  /* `video_frames`: one still, with its moment in the video. */
+  .chat-frame {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--chat-border-color);
+    border-radius: var(--radius-2);
+    background: var(--chat-surface-color);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-frame:hover {
+    border-color: var(--chat-accent-primary);
+  }
+
+  .chat-frame img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  /* One `task` sub-agent's line in the trace: the toggle that opens it. */
+  .chat-subagent-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    width: calc(100% + 2 * var(--space-3));
+    margin: 0 calc(-1 * var(--space-3));
+    padding: var(--space-1) var(--space-3);
+    border: none;
+    border-radius: var(--radius-1);
+    background: transparent;
+    color: var(--chat-text-muted);
+    font-size: var(--text-2);
+    line-height: var(--leading-normal);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-standard);
+  }
+
+  .chat-subagent-toggle:hover {
+    background: var(--chat-surface-hover);
+  }
+
+  .chat-subagent-toggle > svg {
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 768px) {
+    /* No hover on touch: the actions stay out. */
+    .chat-session-actions {
+      display: inline-flex;
+    }
+  }
+}

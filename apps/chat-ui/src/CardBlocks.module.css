@@ -1,0 +1,61 @@
+/* The blocks an approval card is drawn from (CardBlocks.tsx). */
+
+.diffBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+
+.diffHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+
+.argumentsBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+
+.argumentsHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--chat-text-muted);
+  font-size: var(--text-2);
+}
+
+/* The card's own lines: what it says it does, what to check, where it acts. */
+.operationSummary {
+  color: var(--chat-text-muted);
+  overflow-wrap: anywhere;
+}
+
+
+.operationWarning {
+  color: var(--chat-warning);
+}
+
+.operationTarget {
+  color: var(--chat-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* What the app calls the operation, and a markdown preview (the app's text, drawn as the answer's is). */
+.cardTitle {
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.markdownBody {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

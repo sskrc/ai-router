@@ -1,0 +1,422 @@
+{
+    "chat": {
+        "assistantLabel": "アシスタント",
+        "discardedReply": {
+            "default": "この返事は回答にせず、モデルにもう一度考えさせました",
+            "retryable_error": "ツールが失敗したままだったので、この返事は回答にせず、モデルに別の方法を試させました",
+            "unfinished_work": "終わっていない作業が残っていたので、この返事は回答にせず、モデルに続けさせました",
+            "generic_reply": "ツールの結果を使わずに用件を聞き返していたので、この返事は回答にせず、モデルに答え直させました"
+        },
+        "title": "AI アシスタント",
+        "subtitle": "AI ランタイム",
+        "modelSwitcher": "モデル",
+        "answeredBy": "答えた行: {{row}}",
+        "bundle": {
+            "title": "束",
+            "hint": "同じモデルを複数の行で動かしているときの組です。空いている行が答えます。",
+            "rows": "{{rows}} 行",
+            "images": "画像"
+        },
+        "placeholder": "何でもどうぞ",
+        "placeholderImage": "この画像について質問してください...",
+        "placeholderAttachment": "添付ファイルについて質問してください...",
+        "empty": "今日はどのようなお手伝いができますか？",
+        "thinking": {
+            "label": "Thinking",
+            "hint": "Effort を上げるほど答えは丁寧になりますが、時間がかかります。次の送信から変わります。",
+            "offChip": "Thinking なし",
+            "nextTurn": "いま答えている分はそのままで、次のメッセージから使います。",
+            "reset": "リセット",
+            "unset": "未選択",
+            "efforts": {
+                "off": "無し",
+                "on": "有り",
+                "minimal": "最小",
+                "low": "低",
+                "medium": "中",
+                "high": "高",
+                "xhigh": "超高",
+                "max": "最大"
+            }
+        },
+        "thinkingPanel": {
+            "showAll": "前の {{count}} 行も表示",
+            "showTail": "最後の {{count}} 行だけ表示",
+            "omitted": "以下略 ({{count}} 字)",
+            "loading": "読み込み中",
+            "loadFailed": "読み込めませんでした"
+        },
+        "abridged": {
+            "load": "全文を読み込む"
+        },
+        "toolDraft": {
+            "writingTo": "{{path}} に書いています…",
+            "preparing": "書き込みを準備しています…",
+            "lines": "{{count}} 行",
+            "lines_plural": "{{count}} 行"
+        },
+        "olderMessages": "前のメッセージを読み込む",
+        "stageQueueWait": "キューで待機中...",
+        "stageSlotWait": "順番待ち (前に {{ahead}} 件)",
+        "stageModelLoading": "モデル読み込み中...",
+        "stageModelDownloading": "モデルをダウンロード中...",
+        "stageTranscribing": "文字起こし中",
+        "send": "送信",
+        "stop": "停止",
+        "stopped": "生成を停止しました。",
+        "copyMessage": "コピー",
+        "editMessage": "編集",
+        "capabilities": {
+            "button": "できること",
+            "sections": {
+                "rag": {
+                    "title": "RAG検索",
+                    "body": "インデックス済みの文書、画像OCR、写真メタデータから関連情報を探して回答できます。"
+                },
+                "webSearch": {
+                    "title": "ウェブ検索",
+                    "body": "SearXNG を使って公開ウェブを検索し、ニュース、価格、仕様、画像結果などの最新情報を確認できます。"
+                },
+                "files": {
+                    "title": "ファイル操作",
+                    "body": "ファイル名やパスの検索、本文の grep、行範囲の読み取り、差分付きの部分編集・行編集・作成・移動・削除ができます。確認して実行するか、フルアクセスで確認なしに実行するかを入力欄で選べます。"
+                },
+                "video": {
+                    "title": "動画取得",
+                    "body": "yt-dlpで動画候補を検索し、指定した動画や音声をストレージへ保存できます。"
+                },
+                "conversion": {
+                    "title": "メディア変換",
+                    "body": "保存済みの音声・動画・画像をffmpegで変換し、進捗を画面に表示できます。"
+                },
+                "upscale": {
+                    "title": "画像高解像度化",
+                    "body": "画像を高解像度化し、進捗を画面に表示できます。"
+                },
+                "imageGeneration": {
+                    "title": "画像生成",
+                    "body": "言葉で説明した画像を作り、フォルダに保存するか、チャット欄に出せます。"
+                },
+                "musicGeneration": {
+                    "title": "音楽生成",
+                    "body": "ジャンル・楽器・雰囲気を表す語と歌詞から、曲とその楽譜を作ります。フォルダに保存するか、チャット欄に出せます。できた楽譜を直して、作り直すこともできます。"
+                },
+                "separation": {
+                    "title": "音の分離",
+                    "body": "保存済みの曲や動画の音を、ボーカルと伴奏などのパートに分けて保存できます (UVR のモデル)。"
+                },
+                "attachments": {
+                    "title": "添付ファイル",
+                    "body": "画像、PDF、Office文書、テキストファイルをメッセージと一緒に読み込めます。"
+                },
+                "subagents": {
+                    "title": "サブエージェント",
+                    "body": "チャットに使えるモデルが 2 つ以上設定されているとき、広い探索や独立した作業を別のモデルに任せ、最大 4 件を並列に進められます。長い依頼では、作業リストに進捗が表示されます。"
+                }
+            }
+        },
+        "attachments": {
+            "dropHint": "画像、PDF、文書、テキスト、音声・動画ファイルをドロップ",
+            "image": "画像",
+            "text": "テキスト",
+            "document": "文書",
+            "audio": "音声",
+            "video": "動画",
+            "uploading": "アップロード中 {{percent}}%",
+            "transcribing": "文字起こし中",
+            "transcribed": "文字起こし済み",
+            "transcribeFailed": "文字起こしできませんでした",
+            "uploadFailed": "「{{name}}」をアップロードできませんでした: {{error}}",
+            "uploadPending": "音声・動画のアップロードが終わるまで待ってから送信してください。",
+            "mediaNotRestored": "メッセージを編集するときは、音声・動画の添付 ({{name}}) を元に戻せません。もう一度添付してください。",
+            "remove": "添付を削除",
+            "download": "「{{name}}」をダウンロード",
+            "saveToFolder": "「{{name}}」をフォルダに保存",
+            "saveTitle": "「{{name}}」の保存先のフォルダ",
+            "saveSubmit": "ここに保存",
+            "saving": "保存中…",
+            "saved": "{{path}} に保存しました",
+            "saveFailed": "保存できませんでした: {{error}}",
+            "saveFailedUnknown": "理由は分かりません",
+            "truncated": "一部のみ送信",
+            "unsupported": "「{{name}}」は対応していないバイナリファイルです。",
+            "readFailed": "「{{name}}」を読み込めませんでした。",
+            "tooLarge": "「{{name}}」は添付サイズ上限を超えています。",
+            "extraImageIgnored": "画像は4枚まで対応しています。「{{name}}」は追加しませんでした。",
+            "score": "楽譜",
+            "scoreTitle": "「{{name}}」を楽譜で開く"
+        },
+        "progress": {
+            "ytdlpRunning": "yt-dlpを実行中...",
+            "ffmpegStarting": "ffmpegジョブを開始中...",
+            "generationRunning": "生成中...",
+            "separationStarting": "分離ジョブを開始中...",
+            "imageUpscaleStarting": "画像高解像度化を開始中...",
+            "queued": "待機中",
+            "completed": "完了",
+            "failed": "失敗",
+            "jobGone": "サーバーに記録がありません",
+            "jobChecking": "確認中…",
+            "savedFiles": "{{count}} 個のファイルを保存しました",
+            "savedFiles_plural": "{{count}} 件のファイルを保存しました"
+        },
+        "operations": {
+            "pending": "実行確認が必要です",
+            "executing": "実行中...",
+            "rejected": "却下しました",
+            "execute": "実行",
+            "reject": "却下",
+            "deleteWarning": "削除の操作です。フォルダの場合は中身もすべて削除されます。",
+            "target": "対象",
+            "resultPath": "結果",
+            "alwaysAllow": "常に許可",
+            "alwaysAllowHint": "この種類の操作を、このページを開いている間は確認なしで実行します",
+            "alwaysAllowToolHint": "この MCP ツール ({{tool}}) を、このページを開いている間は確認なしで実行します。ほかのツールは確認します",
+            "arguments": "送る引数",
+            "showArguments": "全部表示 ({{count}} 行)",
+            "hideArguments": "引数を折りたたむ",
+            "hideContent": "折りたたむ",
+            "content": "内容",
+            "hiddenValue": "[伏せ字: {{count}} 文字]",
+            "diff": "変更内容",
+            "lineCounts": "+{{added}} / −{{removed}} 行",
+            "showDiff": "全 {{count}} 行を表示",
+            "hideDiff": "差分を折りたたむ",
+            "nestedPending": "確認は親の操作カードで行います"
+        },
+        "sources": {
+            "match": "{{score}}% 一致",
+            "openInExplorer": "エクスプローラーで開く",
+            "loadingContext": "コンテキストを読み込み中...",
+            "failedToLoad": "ファイル内容の読み込みに失敗しました。"
+        },
+        "presentedFiles": {
+            "titleWithCount": "提示されたファイル ({{count}})",
+            "openInExplorer": "エクスプローラーで開く"
+        },
+        "errors": {
+            "failedToConnect": "エラー: AI サービスへの接続に失敗しました。",
+            "turnInProgress": "この会話では前の返答をまだ生成しています。終わってからもう一度送信してください。",
+            "chatBusy": "いま混み合っていて、返答を始められません。少し待ってからもう一度送信してください。"
+        },
+        "toolTrace": {
+            "sourceFile": "元ファイル",
+            "targetFormat": "変換先",
+            "saveTo": "保存先",
+            "storage": "ストレージに保存",
+            "temporaryDownload": "一時ダウンロードのみ",
+            "jobId": "job_id",
+            "model": "モデル",
+            "scale": "倍率",
+            "outputFilename": "出力ファイル名",
+            "imageFallback": "画像結果",
+            "durationMs": "{{value}} ms",
+            "durationSeconds": "{{value}} 秒",
+            "run": "ツールを {{count}} 回使いました",
+            "run_plural": "ツールを {{count}} 回使いました",
+            "runFailed": "{{count}} 件失敗",
+            "runFailed_plural": "{{count}} 件失敗",
+            "listSeparator": "、",
+            "output": "出力"
+        },
+        "tools": {
+            "search_rag": "文書を検索",
+            "search_files": "ファイルを検索",
+            "list_files": "フォルダの中を見る",
+            "list_chat_files": "会話のファイルを見る",
+            "read_file": "ファイルを読む",
+            "open_original_file": "元のファイルを開く",
+            "inspect_file": "ファイルを調べる",
+            "grep_files": "ファイルの中を検索",
+            "edit_file_replace": "ファイルを編集",
+            "edit_file_lines": "行を編集",
+            "write_file": "ファイルを書く",
+            "move_file": "移動",
+            "delete_file": "削除",
+            "create_directory": "フォルダを作成",
+            "yt_dlp_search": "動画を検索",
+            "yt_dlp_info": "動画の情報を取得",
+            "yt_dlp_download": "動画を保存",
+            "yt_dlp_download_search": "動画を探して保存",
+            "photo_search": "写真を検索",
+            "ffmpeg_convert": "メディア変換",
+            "image_upscale": "画像高解像度化",
+            "generate_image": "画像生成",
+            "generate_music": "音楽生成",
+            "generate_music_turbo": "音楽生成 (Turbo)",
+            "cover_music": "カバーを作る",
+            "save_chat_files": "チャットのファイルを保存",
+            "separate_audio": "音の分離",
+            "run_code": "コードを実行",
+            "media_transcript": "文字起こし",
+            "video_frames": "動画の場面を見る",
+            "present_files": "ファイルを示す",
+            "web_search": "ウェブ検索",
+            "todo_write": "作業リストを更新",
+            "ask_user": "質問",
+            "task": "サブエージェントに任せる",
+            "tool_search": "ツールを探す",
+            "http_request": "HTTP リクエスト",
+            "create_simulation": "シミュレーションを作成"
+        },
+        "question": {
+            "title": "AI からの質問",
+            "submit": "回答する",
+            "otherPlaceholder": "その他 (自由に入力)",
+            "otherLabel": "その他の答え",
+            "textPlaceholder": "答えを入力",
+            "textLabel": "答え",
+            "composerHint": "入力欄から答えることもできます",
+            "skipped": "カードでは答えず、次のメッセージを送りました",
+            "spokenChoices": "選択肢は {{choices}} です。",
+            "noAnswer": "(回答なし)",
+            "pickSubmit": "これにする"
+        },
+        "prompts": {
+            "resumeRequest": "続けてください。"
+        },
+        "camera": {
+            "open": "カメラで撮影して添付",
+            "title": "カメラ",
+            "unsaved": "カメラ・画面の画像 (保存なし)",
+            "words": "カメラに見えたもの",
+            "wordsDelete": "見えたものの文を消す",
+            "wordsDeleteFailed": "消せませんでした",
+            "preview": "カメラの映像",
+            "opening": "カメラを開いています",
+            "shoot": "撮影",
+            "switch": "前面・背面のカメラを切り替える",
+            "failures": {
+                "denied": "カメラを使えませんでした。ブラウザのカメラの許可を確かめてください",
+                "failed": "写真を撮れませんでした"
+            }
+        },
+        "voiceChat": {
+            "title": "音声会話",
+            "start": "音声会話を始める",
+            "onHint": "音声会話を始める。マイクが開いたままになり、話し終えると答えが読み上げられます",
+            "offHint": "音声会話を終える (マイクを閉じます)",
+            "end": "終了",
+            "phases": {
+                "listening": "聞いています",
+                "hearing": "話を聞いています",
+                "transcribing": "文字にしています",
+                "thinking": "答えを考えています",
+                "speaking": "読み上げています"
+            },
+            "voice": "読み上げの声"
+        },
+        "voice": {
+            "hold": "押している間、声を録音",
+            "recording": "録音中",
+            "releaseToStop": "離すと文字にします",
+            "transcribing": "文字にしています",
+            "failures": {
+                "denied": "マイクを使えませんでした。ブラウザのマイクの許可を確かめてください",
+                "failed": "音声を文字にできませんでした",
+                "busy": "前の録音を文字にしています。少し待ってください",
+                "tooLong": "録音は 60 秒までです",
+                "unavailable": "音声入力は今使えません"
+            }
+        },
+        "attach": "ファイルを添付",
+        "context": {
+            "tooltip": "コンテキスト {{percent}}% 使用 — {{used}} / {{total}} トークン (直近のターン)",
+            "tooltipEstimated": "コンテキスト 約 {{percent}}% 使用 (推定) — 約 {{used}} / {{total}} トークン。モデルが答えると正しい値になります"
+        },
+        "permission": {
+            "ask": "許可を求める",
+            "full": "フルアクセス",
+            "askHint": "ファイルの編集・移動・削除・取得・変換は実行前に確認します。クリックでフルアクセスに切り替え",
+            "fullHint": "編集・移動・削除・取得・変換を確認なしで実行します。クリックで都度確認に戻す",
+            "disabled": "管理者がフルアクセスを無効にしています。操作は毎回確認になります"
+        },
+        "subagent": {
+            "title": "サブエージェント",
+            "running": "実行中",
+            "done": "完了",
+            "failed": "失敗",
+            "steps": "{{steps}} ステップ / {{calls}} ツール"
+        },
+        "todo": {
+            "title": "作業リスト"
+        },
+        "sessions": {
+            "title": "会話",
+            "new": "新しいチャット",
+            "empty": "まだ会話がありません",
+            "untitled": "無題の会話",
+            "rename": "名前を変える",
+            "pin": "ピン留めする",
+            "unpin": "ピン留めを外す",
+            "delete": "この会話を削除",
+            "deleteConfirm": "この会話を削除します。元に戻せません。",
+            "deleteHint": "この会話を削除 (Shift+クリックで確認せずに削除)",
+            "open": "会話の一覧",
+            "loadFailed": "会話を読み込めませんでした",
+            "busy": "この会話は応答中です",
+            "search": "会話を検索",
+            "searchPlaceholder": "会話を検索…",
+            "noMatches": "見つかりませんでした"
+        },
+        "simulation": {
+            "size": "{{size}} KB",
+            "note": "モデルが書いたコードを、外へつながらない枠の中で動かします。「動かす」を押すまで動きません。",
+            "run": "動かす",
+            "stop": "止める",
+            "expand": "拡大",
+            "collapse": "元に戻す",
+            "showSource": "コードを見る",
+            "hideSource": "コードを隠す",
+            "unreadable": "このシミュレーションを読み込めませんでした。"
+        },
+        "runCode": {
+            "source": "実行したコード"
+        },
+        "frames": {
+            "openAt": "{{time}} から動画を開く"
+        },
+        "liveShare": {
+            "camera": "カメラ",
+            "screen": "画面",
+            "hint": "映像を {{seconds}} 秒ごとに 1 枚、話しかけるたびにモデルへ送ります (保存されません)",
+            "live": {
+                "camera": "カメラの映像を送信中",
+                "screen": "画面を送信中"
+            },
+            "preview": {
+                "camera": "カメラの映像",
+                "screen": "共有している画面"
+            },
+            "screenFailed": "画面を共有できませんでした"
+        },
+        "instructions": {
+            "title": "AI チャットへの指示",
+            "description": "全部の会話で AI に伝えておきたいこと (口調・答えの形・前提) を書きます。どの端末から使っても同じ指示が効きます。",
+            "label": "指示",
+            "placeholder": "例: です・ます調で、結論を先に書いてください。コードは Python で書いてください。",
+            "count": "{{count}} / {{max}} 字",
+            "clear": "消す",
+            "hint": "AI はこの指示を、システムの規則・確認待ち・セキュリティの指示より下に置きます。ファイルの書き込みなどの確認待ちは、この指示では省けません。",
+            "saved": "保存しました。次の送信から効きます。",
+            "saveFailed": "保存できませんでした。",
+            "tooLong": "{{max}} 字までです。",
+            "preview": "AI に渡る形",
+            "open": "AI への指示",
+            "off": "管理者がこの機能を切っています。いまは指示を書いても使われません。",
+            "loadFailed": "指示を読み込めませんでした。"
+        }
+    },
+    "media": {
+        "blocked": {
+            "insecure": {
+                "microphone": "マイクは HTTPS でしか使えません。この接続は暗号化されていません",
+                "camera": "カメラは HTTPS でしか使えません。この接続は暗号化されていません"
+            },
+            "unsupported": {
+                "microphone": "このブラウザではマイクで録音できません",
+                "camera": "このブラウザではカメラを使えません"
+            }
+        }
+    }
+}
