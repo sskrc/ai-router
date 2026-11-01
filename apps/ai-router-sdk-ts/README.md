@@ -118,7 +118,7 @@ defineHostTool<{ path: string }>({
 });
 ```
 
-- A tool that only reads: `reads: true`, `approval: 'none'`.
+- A tool that only reads: `approval: 'none'` (`reads` is `true` unless you say `false`: a tool is taken for one that brings content into the chat, and after one the router asks before a web search or an outgoing request). `reads: false` is for a tool that brings nothing in (one that only writes).
 - A name is letters, digits, `_` and `-`, at most 64, and not a built-in tool's (the router refuses the turn with
   `host_tool_name_taken`).
 - `operationRef` is left out of the JSON when you return none.
@@ -153,7 +153,7 @@ brings its server side along, about ninety packages (express, hono, jose, ajv, .
   `skip_confirmation: false` in `narrow` (`CHAT_NARROWING` does). A screen that may skip confirmation is a screen that can run
   what a card asks about with no click: write `false` for a token you give a screen.
 - **The router needs to be told what a tool reads.** A tool that brings what the user can see into the chat must say
-  `reads: true`, and the `tool` messages of a turn must be sent back with the next one as they came (`transcript_append`):
+  `reads: true` (the default; say `false` only for one that brings nothing in), and the `tool` messages of a turn must be sent back with the next one as they came (`transcript_append`):
   the router makes a web search or an outgoing request a card once the conversation has read something, and it knows that from
   these two.
 - **Every conversation has an owner**, the string you pass as `owner`/`user`. A store call for the wrong owner finds nothing.

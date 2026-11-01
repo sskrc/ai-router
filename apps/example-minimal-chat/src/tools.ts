@@ -32,6 +32,8 @@ export const createTools = (notes: Notes, options: { delayMs?: number } = {}) =>
       required: ['title', 'body'],
       additionalProperties: false,
     },
+    // It brings nothing into the chat (it only writes what the user was shown): the one tool here that says `reads: false`.
+    reads: false,
     approval: 'always',
     display: 'Save a note',
     targetArgs: ['title'],

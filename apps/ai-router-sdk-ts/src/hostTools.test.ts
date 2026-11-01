@@ -29,11 +29,14 @@ describe('defineHostTool', () => {
 
 describe('HostTools', () => {
   it('describes its tools as the turn\'s `tools`: what is left out stays out of the JSON', () => {
-    const tools = new HostTools([saveNote(), defineHostTool({ name: 'now', description: 'time', inputSchema: { type: 'object' }, reads: true, execute: () => 'x' })]);
+    const tools = new HostTools([saveNote(), defineHostTool({ name: 'now', description: 'time', inputSchema: { type: 'object' }, reads: true, execute: () => 'x' }), defineHostTool({ name: 'echo', description: 'echo', inputSchema: { type: 'object' }, reads: false, execute: () => 'x' })]);
     expect(tools.specs()).toEqual([
-      { name: 'save_note', description: 'Save a note', input_schema: expect.any(Object), approval: 'always', reads: false, preview: true, defer: false, display: 'Save note' },
+      { name: 'save_note', description: 'Save a note', input_schema: expect.any(Object), approval: 'always', reads: true, preview: true, defer: false, display: 'Save note' },
       { name: 'now', description: 'time', input_schema: { type: 'object' }, approval: 'none', reads: true, preview: false, defer: false },
+      { name: 'echo', description: 'echo', input_schema: { type: 'object' }, approval: 'none', reads: false, preview: false, defer: false },
     ]);
+    // A tool that does not say is taken for one that reads: the safe side (RS-23).
+    expect(new HostTools([defineHostTool({ name: 'quiet', description: 'q', inputSchema: { type: 'object' }, execute: () => 'x' })]).specs()[0]?.reads).toBe(true);
   });
 
   it('refuses two tools of one name when they are added, not in a turn', () => {

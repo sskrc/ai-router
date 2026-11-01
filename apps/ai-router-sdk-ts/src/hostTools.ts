@@ -70,7 +70,14 @@ export interface HostToolDefinition<Args = Record<string, unknown>> {
    * `after_read`: it waits only once something was read in the turn.
    */
   approval?: HostApproval;
-  /** A call brings in what the user can see: it counts as a read for `after_read`. */
+  /**
+   * A call brings in what the user can see (or what the outside sent): the turn counts it as a read, and
+   * after one the router asks before it sends anything out (a web search, a request, yt-dlp), because what
+   * was read may be in what is sent. **Not said, it is `true`**: the router is told a tool reads unless the
+   * app says it does not. Say `false` only for a tool that brings nothing into the chat (one that only
+   * writes, or answers with what the model gave it)
+   * (ai-router-security-review-2026-11-01.md RS-23).
+   */
   reads?: boolean;
   /** Named in one line, its definition loaded when the model asks (`tool_search`). */
   defer?: boolean;
@@ -119,7 +126,7 @@ export const specOf = (tool: AnyHostTool): HostToolSpec => ({
   description: tool.description,
   input_schema: tool.inputSchema,
   approval: tool.approval ?? 'none',
-  reads: tool.reads ?? false,
+  reads: tool.reads ?? true,
   preview: tool.preview !== undefined,
   defer: tool.defer ?? false,
   ...(tool.display !== undefined ? { display: tool.display } : {}),

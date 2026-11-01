@@ -114,3 +114,7 @@
 
 - `SandboxGate` に、グループ (トークンの番号) ごとの枠を足した。`[harness.sandbox] concurrent_per_token` (既定 1)。`OwnHosts::sandbox_group` が答える (RAG-System 本体の `src/` は、グループなしで今までと同じ)。
 - ターンのファイルの持ち主を `token/end_user` にした。`end_user` を名前で渡すターンは、その利用者のファイルとアプリが預けたファイルだけを見られる。アプリのトークンが利用者のファイルを読めないことは、変えていない (最初に読めるようにしたが、短いトークンの利用者のファイルが「アプリ自身のトークンからは見えない」という既存の取り決めと試験に反するので戻した)。
+
+## RS-23 SDK の `reads` の既定
+
+- `defineHostTool` の `reads` を言わないツールは `true` (読む) として届ける。書くだけのツールが `reads: false` を言う。README と例 (`save_note`) を合わせた。
