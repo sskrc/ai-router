@@ -13,6 +13,11 @@
 //! ai-analysis-image-is-not-the-original.md): a box the worker answers is a
 //! fraction of the picture it was sent.
 //!
+//! A batch may name the moment of a video each picture was cut at (the field
+//! `frame_ms`, a JSON list with one entry for each picture, in their order):
+//! the worker dates a face by it, and the caller cannot, since the caller cut
+//! the frames.
+//!
 //! The OCR is remembered by the picture's hash for the token that had it read.
 
 use crate::api::{ApiError, AppState, Principal};
@@ -119,6 +124,22 @@ struct Batch {
     call: Call,
     form: Form,
     images: Vec<Vec<u8>>,
+    /// The moment of a video each picture was cut at (milliseconds), in the
+    /// order of the pictures: what the worker dates a face or a vector by.
+    frame_ms: Vec<Option<i64>>,
+}
+
+/// The field `frame_ms`: a JSON list with one entry (a number of
+/// milliseconds, or null for a still) for each picture, or none at all.
+fn frame_times(form: &Form, pictures: usize) -> Result<Vec<Option<i64>>, ApiError> {
+    let Some(text) = form.text("frame_ms") else {
+        return Ok(vec![None; pictures]);
+    };
+    let times: Vec<Option<i64>> = serde_json::from_str(text).map_err(|_| invalid("invalid_frame_ms"))?;
+    if times.len() != pictures || times.iter().flatten().any(|ms| *ms < 0) {
+        return Err(invalid("invalid_frame_ms"));
+    }
+    Ok(times)
 }
 
 async fn batch(state: &AppState, token: &TokenRecord, headers: &HeaderMap, multipart: Result<Multipart, MultipartRejection>, kind: ServiceKind) -> Result<Batch, ApiError> {
@@ -131,23 +152,24 @@ async fn batch(state: &AppState, token: &TokenRecord, headers: &HeaderMap, multi
     for input in &inputs {
         images.push(input.read(IMAGE_MAX_BYTES).await?);
     }
-    Ok(Batch { call, form, images })
+    let frame_ms = frame_times(&form, images.len())?;
+    Ok(Batch { call, form, images, frame_ms })
 }
 
-fn inputs_of(images: &[Vec<u8>]) -> Vec<ImageInput<'_>> {
-    images.iter().map(|bytes| ImageInput { bytes, frame_ms: None }).collect()
+fn inputs_of<'a>(images: &'a [Vec<u8>], frame_ms: &[Option<i64>]) -> Vec<ImageInput<'a>> {
+    images.iter().zip(frame_ms).map(|(bytes, frame_ms)| ImageInput { bytes, frame_ms: *frame_ms }).collect()
 }
 
 pub async fn faces(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, multipart: Result<Multipart, MultipartRejection>) -> Result<Response, ApiError> {
-    let Batch { call, images, .. } = batch(&state, &principal.0, &headers, multipart, ServiceKind::Faces).await?;
+    let Batch { call, images, frame_ms, .. } = batch(&state, &principal.0, &headers, multipart, ServiceKind::Faces).await?;
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
-    let results: Vec<Value> = service.faces(&inputs_of(&images), WORK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    let results: Vec<Value> = service.faces(&inputs_of(&images, &frame_ms), WORK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
     Ok(call.answer(Json(json!({"results": results})).into_response(), &[]))
 }
 
 pub async fn clip_image(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, multipart: Result<Multipart, MultipartRejection>) -> Result<Response, ApiError> {
-    let Batch { call, form, images } = batch(&state, &principal.0, &headers, multipart, ServiceKind::Clip).await?;
+    let Batch { call, form, images, frame_ms } = batch(&state, &principal.0, &headers, multipart, ServiceKind::Clip).await?;
     let with_hash = match form.text("include_perceptual_hash") {
         None | Some("false") | Some("0") => false,
         Some("true") | Some("1") => true,
@@ -155,7 +177,7 @@ pub async fn clip_image(State(state): State<AppState>, Extension(principal): Ext
     };
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
-    let results: Vec<Value> = service.embed(&inputs_of(&images), with_hash, WORK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    let results: Vec<Value> = service.embed(&inputs_of(&images, &frame_ms), with_hash, WORK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
     Ok(call.answer(Json(json!({"results": results})).into_response(), &[]))
 }
 

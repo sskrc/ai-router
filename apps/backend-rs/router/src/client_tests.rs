@@ -287,10 +287,12 @@ async fn the_ai_services_answer_in_the_clients_types() {
     assert_eq!(r.worker.seen.devices.lock().last().map(String::as_str), Some("cpu"));
     let stored = client.upload_file("b.png", picture.clone()).await.unwrap().id;
     // Pictures brought come first and stored ones after, as the router answers.
-    let faces: Vec<Value> = client.faces(vec![Upload::stored(&stored), Upload::bytes("a.png", picture.clone()), Upload::bytes("c.png", picture.clone())], &options).await.unwrap();
+    let faces: Vec<Value> = client.faces(vec![Upload::stored(&stored), Upload::bytes("a.png", picture.clone()), Upload::bytes("c.png", picture.clone())], &[Some(5_000), None, Some(0)], &options).await.unwrap();
     assert_eq!(faces.len(), 3);
     assert_eq!(faces[2]["faces"][0]["index"], 2);
-    let vectors: Vec<Value> = client.clip_images(vec![Upload::bytes("a.png", picture)], true, &options).await.unwrap();
+    // The moments follow the pictures to the worker in the router's order: brought, then stored.
+    assert_eq!(r.worker.seen.options.lock().last().unwrap()["frame_ms"], json!([null, 0, 5000]));
+    let vectors: Vec<Value> = client.clip_images(vec![Upload::bytes("a.png", picture)], &[], true, &options).await.unwrap();
     assert_eq!(vectors[0]["embedding"], json!([0.0, 0.5]));
     assert_eq!(r.worker.seen.options.lock().last().unwrap()["include_perceptual_hash"], true);
     let texts = client.clip_text(&["cat".to_string(), "dog food".to_string()], None, &options).await.unwrap();

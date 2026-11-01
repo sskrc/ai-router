@@ -228,7 +228,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
   - キャプション・OCR・ファイル名のテキストのベクトル (RAG と同じ Qdrant のインデックス)
   - 字句インデックス (SQLite の FTS5。日本語は 2 文字ずつに分けてインデックスに入れるので、「東京」のような 2 文字の語でも当たります)
 
-  ベクトルの 2 つは、上位 300 件から関係の薄いものを足切りで落とします。足切りの値は埋め込みモデルごとの表 (`common/embedding_profile.rs`) にあり、表に無いモデルを測るときは設定 (`PHOTO_SEARCH_CLIP_MIN_SCORE`・`PHOTO_SEARCH_CLIP_MIN_MEDIAN_RATIO`・`PHOTO_SEARCH_TEXT_MIN_SCORE`) で上書きします。字句インデックスは当たったものだけを返します。3 つを順位で融合 (RRF) してから、人物・カメラ・場所・撮影日時の条件を SQL の AND で絞り込みます。チャットでは各カテゴリ内の any/all も選べます。Photos タブで検索語が空なら、撮影日時の順の一覧です。検索語のベクトル (CLIP と、キャプション・OCR 用の BGE-M3) は AI-Router に `interactive` で頼みます。画像のベクトルが使えないとき (AI-Router に届かない・CLIP の行が落ちているなど) は残りの 2 つで、AI-Router に全く届かず、埋め込みのモデルが変わって止めているときは字句インデックスだけで返し、検索欄の下にそう出します。
+  ベクトルの 2 つは、上位 300 件から関係の薄いものを足切りで落とします。足切りの値は埋め込みモデルごとの表 (`common/embedding_profile.rs`) にあり、表に無いモデルを測るときは設定 (`PHOTO_SEARCH_CLIP_MIN_SCORE`・`PHOTO_SEARCH_CLIP_MIN_MEDIAN_RATIO`・`PHOTO_SEARCH_TEXT_MIN_SCORE`) で上書きします。字句インデックスは当たったものだけを返します。3 つを順位で融合 (RRF) してから、人物・カメラ・場所・撮影日時の条件を SQL の AND で絞り込みます。チャットでは各カテゴリ内の any/all も選べます。Photos タブで検索語が空なら、撮影日時の順の一覧です。検索語のベクトル (CLIP と、キャプション・OCR 用の BGE-M3) は AI-Router に `interactive` で頼みます。画像のベクトルが使えないとき (AI-Router に届かない・CLIP の行が落ちているなど) は残りの 2 つで、AI-Router に全く届かず、埋め込みのモデルが変わって止めているときは字句インデックスだけで返し、検索欄の下にそう出します。RAG の文書の検索 (`search_rag`) も、ベクトルが得られないときは、単位ごとの字句の索引 (`rag_unit_texts`・`rag_units_fts`) だけで答えます ([ai-router.md](ai-router.md#インデックスと検索-段-c2) の「字句の索引」)。
 
 ## 画像の高解像度化・要約・Web 検索
 

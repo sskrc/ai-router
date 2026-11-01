@@ -638,8 +638,8 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 | 道 | 要求 | 答え |
 | --- | --- | --- |
 | `POST /v1/ocr` | multipart: `image` か `file_id`。`device` (`auto`・`cpu`・`cuda:<n>`、既定 `auto`)・`model`・`priority` | `{text, layout, coordinate_space, image_size, provider, device, warnings}` |
-| `POST /v1/faces` | multipart: `images` (繰り返し)・`file_id` (繰り返し)。32 枚まで・合計 128 MiB まで | `{"results": [{"faces": [...]} \| {"error"}, …]}` (入れた順) |
-| `POST /v1/clip/image` | 同じ。`include_perceptual_hash` (`true`・`false`) | `{"results": [{"embedding", …}, …]}` |
+| `POST /v1/faces` | multipart: `images` (繰り返し)・`file_id` (繰り返し)。32 枚まで・合計 128 MiB まで。`frame_ms` (任意): 動画から切った 1 枚ごとの時刻 (ミリ秒、静止画は `null`) の JSON の配列を、枚数ぶん、`images` の次に `file_id` の順で。顔の `frame_ms` と `detector_face_id` の時刻になる (合わなければ `400 invalid_frame_ms`) | `{"results": [{"faces": [...]} \| {"error"}, …]}` (入れた順) |
+| `POST /v1/clip/image` | 同じ (`frame_ms` も)。`include_perceptual_hash` (`true`・`false`) | `{"results": [{"embedding", …}, …]}` |
 | `POST /v1/clip/text` | JSON `{"texts": [...]}` 256 件まで・各 1,000 字まで | `{"model", "vectors": [[…] \| null, …]}` |
 
 - 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。
@@ -822,17 +822,19 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 
 | 仕事 | クラス | 頼み方 |
 | --- | --- | --- |
-| 画像の説明 (キャプション) | `batch` | 窓 `{"work": {"model": 行の id}}` の下で `POST /v1/chat/completions` (`X-AI-Window`)。画像は長辺 1536 に縮めた写し |
+| 画像の説明 (キャプション) | `batch` | 窓 `{"work": {"model": 行の id}}` の下で `RouterClient::chat` (`POST /v1/chat/completions`、`X-AI-Window`)。画像は長辺 1536 に縮めた写し |
 | OCR・顔・CLIP の画像 | `batch` | 窓 `{"work": {"row": 行の id}}` の下で `POST /v1/ocr`・`/v1/faces`・`/v1/clip/image` (顔・CLIP は 12 枚か 48 MB ずつ) |
-| 文字起こし | `batch` | 窓の下で `POST /v1/audio/transcriptions`。16 kHz の FLAC を 15 分ずつに切って送り、時刻を足して繋ぐ (1 回の要求は 10 分以内で答えが返る長さにする) |
+| 文字起こし | `batch` | 窓の下で `POST /v1/audio/transcriptions`。16 kHz の FLAC を 1 つで送る。長い音声を区切るのは文字起こしのサービスで (R5)、クライアントは 1 時間まで待つ |
 | 本文・キャプション・OCR の埋め込み | `batch` | 埋め込みの行の窓 (すぐ出る) の下で `POST /v1/embeddings`、16 件ずつ |
 | 検索の問い合わせ (BGE-M3・CLIP) | `interactive` | `POST /v1/embeddings`・`/v1/clip/text` |
 
 **窓**: ステージごとに、キューの件数と一番古い 1 件の待った秒を添えて窓を頼みます。順番が来なければ (204) 何も claim せず、3 秒ごとに頼み直します。窓をもらってから `AI_INDEX_BATCH_SIZE` 件まで claim し、窓の下で 1 項目ずつ送ります (1 回に 1 つの要求だけを送るので、窓の同時件数を超えません)。窓は 20 秒ごとに更新して、残りの件数と古さを伝えます。更新が `yield` を返したら、手元の 1 項目を終え、始めていない項目を試行回数を使わずにキューへ返し、窓を返します。窓が無い (404・期限切れ) ときも同じに止まります。キューが空になれば窓を返します。
 
-**AI-Router に届かないとき**: AI-Router が落ちている間は、インデックスの親タスクも段のタスクもキューで待ち (試行回数を使わず、60 秒ごとに見直す)、写真の検索は字句 (FTS5 の BM25) だけで答えます。RAG の文書の検索は字句の検索器を持たないので、問い合わせの埋め込みが得られない間は結果が空になり、統計に `embedding` の失敗が出ます。
+**AI-Router に届かないとき**: AI-Router が落ちている間は、インデックスの親タスクも段のタスクもキューで待ち (試行回数を使わず、60 秒ごとに見直す)、検索は字句だけで答えます (次の「字句の索引」)。写真の検索は、写真の字句 (FTS5 の BM25) だけで答え、`search_meta.degraded` に落ちた retriever (`clip`・`text`) が出ます。
 
-**埋め込みのモデルの記録**: RAG のコレクションの最初のベクトルを作ったとき、モデルの名前 (行の `model`) と次元を記録します。AI-Router の埋め込みがそれと違うと (`capabilities` の行の `model`、`/v1/embeddings` の `model` と次元)、インデックスはベクトルを作らず、検索は問い合わせの埋め込みを頼みません。設定画面の AI-Router の欄に警告と「再インデックスを始める」ボタンが出ます。ボタンは `POST /api/fs/ai/embedding/reindex` (管理者のみ): 埋め込みを 1 回頼んで次元を知り、RAG のコレクションを作り直し、全ファイルのインデックスの状態を消し、記録を新しいモデルにします。**行には `model` を書いてください** (書かないと、記録との照合は答えのモデルと次元だけで行います)。
+**字句の索引 (段 C2b)**: RAG の文書の検索も、ベクトルが無くても答えます。インデックスのワーカーは、Qdrant に点を書いたあと、同じ単位 (チャンク・キャプション・OCR・文字起こし・名前の単位) の文字を、バックエンドの `POST /api/v1/worker/files/:uuid/lexical` に送ります (500 単位ずつ。最初の 1 回が、そのファイルの前の単位を置き換える)。バックエンドは `rag_unit_texts` と FTS5 の `rag_units_fts` に置きます (写真の検索の字句と同じ作り: 2 文字ずつの `grams` と、漢字 1 字の `kanji`)。ファイルの削除 (`rag_delete`)・inode の削除 (外部キー)・インデックスのやり直しで消え、名前の変更は名前の単位だけを書き直します。検索は、ベクトルの候補に、字句の候補 (BM25 の上位。写真の検索の単位は除く: 写真には自分の字句の retriever がある) を足し、字句だけの単位の中身 (と、見てよい人か) は Qdrant から点の id で読みます。両方が見つけた単位は 1 つで、ベクトルの得点で数えます。今の点の付け方 (ベクトルの得点と字句の重なりの重み付き和) をそのまま使うので、ベクトルが無いときは、字句の重なりの順で答えます。結果の `stats.degraded` に、ベクトルを得られなかったとき `dense` が出ます (写真の検索の `degraded` と同じ形)。
+
+**埋め込みのモデルの記録**: RAG のコレクションの最初のベクトルを作ったとき、モデルの名前 (行の `model`) と次元を記録します。AI-Router の埋め込みがそれと違うと (`capabilities` の行の `model`、`/v1/embeddings` の `model` と次元)、インデックスはベクトルを作らず、検索は問い合わせの埋め込みを頼みません。設定画面の AI-Router の欄に警告と「再インデックスを始める」ボタンが出ます。ボタンは `POST /api/fs/ai/embedding/reindex` (管理者のみ): 埋め込みを 1 回頼んで次元を知り、RAG のコレクションを作り直し、全ファイルのインデックスの状態と字句の索引を消し、記録を新しいモデルにします。**行には `model` を書いてください** (書かないと、記録との照合は答えのモデルと次元だけで行います)。
 
 **決めたこと**: キャプションの行は、RAG-System の割り当て (`ai_assignments.caption`) の行のうち、AI-Router にも同じ id の行があって落ちておらず画像を読めるものです (段 C5 で割り当てが AI-Router の側に移るまで)。OCR・文字起こし・顔・CLIP は、AI-Router のその系統で落ちていない最初の行です。AI-Router の顔の API は動画のフレームの時刻 (`frame_ms`) を受け取らないので、呼び手が付け直します (`photo_index_worker` の `restore_frame_times`)。
 

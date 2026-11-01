@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 pub use rag_core::ai_service_client::EncodedTexts;
 
+/// How long a transcription is waited for: what the router waits for the speech service.
+const TRANSCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// What a call reads: the bytes it brings, or a file of the store.
 #[derive(Debug, Clone)]
 pub enum Upload {
@@ -103,13 +106,15 @@ impl RouterClient {
     // ------------------------------------------------------------ transcription
 
     /// Transcribe a recording or a video's sound with the row `model` (none: the first usable one),
-    /// with the times of its parts.
+    /// with the times of its parts. A long recording is cut into parts by the speech service itself
+    /// (ai-router-services-api-2026-11-01.md), so it is sent whole; the wait is the router's own for
+    /// it, an hour.
     pub async fn transcribe(&self, recording: Upload, model: Option<&str>, options: &CallOptions) -> Result<Transcription> {
         let mut form = with_upload(Form::new(), "file", "file_id", recording).text("response_format", "verbose_json");
         if let Some(model) = model {
             form = form.text("model", model.to_string());
         }
-        self.call(options.apply(self.request(Method::POST, "/v1/audio/transcriptions").multipart(form)), WORK_TIMEOUT).await
+        self.call(options.apply(self.request(Method::POST, "/v1/audio/transcriptions").multipart(form)), TRANSCRIBE_TIMEOUT).await
     }
 
     /// Say `request.input` aloud. A WAV (PCM 16 bit, mono).
@@ -210,23 +215,38 @@ impl RouterClient {
         self.call(options.apply(self.request(Method::POST, "/v1/ocr").multipart(form)), WORK_TIMEOUT).await
     }
 
-    /// The faces of pictures: one answer for each, the pictures brought first and then the
-    /// stored ones, each group in the order given.
-    pub async fn faces<T: serde::de::DeserializeOwned>(&self, images: Vec<Upload>, options: &CallOptions) -> Result<Vec<T>> {
-        self.batch("/v1/faces", images, None, options).await
+    /// The faces of pictures: one answer for each, in the order given. `frame_ms` names, for
+    /// each picture, the moment of a video it was cut at (milliseconds; none for a still):
+    /// what the worker dates a face by. An empty list is all stills.
+    pub async fn faces<T: serde::de::DeserializeOwned>(&self, images: Vec<Upload>, frame_ms: &[Option<i64>], options: &CallOptions) -> Result<Vec<T>> {
+        self.batch("/v1/faces", images, frame_ms, None, options).await
     }
 
-    /// The CLIP vectors of pictures, in the same order as [`RouterClient::faces`]'.
-    pub async fn clip_images<T: serde::de::DeserializeOwned>(&self, images: Vec<Upload>, include_perceptual_hash: bool, options: &CallOptions) -> Result<Vec<T>> {
-        self.batch("/v1/clip/image", images, Some(include_perceptual_hash), options).await
+    /// The CLIP vectors of pictures, in the same order, with the same `frame_ms` as
+    /// [`RouterClient::faces`].
+    pub async fn clip_images<T: serde::de::DeserializeOwned>(&self, images: Vec<Upload>, frame_ms: &[Option<i64>], include_perceptual_hash: bool, options: &CallOptions) -> Result<Vec<T>> {
+        self.batch("/v1/clip/image", images, frame_ms, Some(include_perceptual_hash), options).await
     }
 
-    async fn batch<T: serde::de::DeserializeOwned>(&self, path: &str, images: Vec<Upload>, perceptual_hash: Option<bool>, options: &CallOptions) -> Result<Vec<T>> {
+    async fn batch<T: serde::de::DeserializeOwned>(&self, path: &str, images: Vec<Upload>, frame_ms: &[Option<i64>], perceptual_hash: Option<bool>, options: &CallOptions) -> Result<Vec<T>> {
+        if !frame_ms.is_empty() && frame_ms.len() != images.len() {
+            return Err(Error::Unreadable(format!("{} frame times for {} pictures", frame_ms.len(), images.len())));
+        }
+        // The router takes the pictures brought first and the stored ones after, so the times
+        // follow in that order.
         let (mut brought, mut stored) = (Vec::new(), Vec::new());
-        for image in images {
+        let (mut brought_ms, mut stored_ms) = (Vec::new(), Vec::new());
+        for (index, image) in images.into_iter().enumerate() {
+            let ms = frame_ms.get(index).copied().flatten();
             match image {
-                Upload::Bytes { name, bytes } => brought.push((name, bytes)),
-                Upload::Stored(id) => stored.push(id),
+                Upload::Bytes { name, bytes } => {
+                    brought.push((name, bytes));
+                    brought_ms.push(ms);
+                }
+                Upload::Stored(id) => {
+                    stored.push(id);
+                    stored_ms.push(ms);
+                }
             }
         }
         let mut form = Form::new();
@@ -238,6 +258,10 @@ impl RouterClient {
         }
         if let Some(with) = perceptual_hash {
             form = form.text("include_perceptual_hash", with.to_string());
+        }
+        if frame_ms.iter().any(Option::is_some) {
+            brought_ms.extend(stored_ms);
+            form = form.text("frame_ms", serde_json::to_string(&brought_ms).map_err(|error| Error::Unreadable(error.to_string()))?);
         }
         #[derive(Deserialize)]
         struct Answer<T> {

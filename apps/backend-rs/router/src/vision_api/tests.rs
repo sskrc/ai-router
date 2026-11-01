@@ -85,6 +85,26 @@ async fn pictures_are_sent_in_a_batch_in_order() {
     assert_eq!(worker.seen.texts.lock().last().unwrap().clone(), ["a cat", "犬"]);
 }
 
+/// A batch names the moment of a video each picture was cut at; the worker
+/// is told, in the order of the pictures; a list that does not fit them, or
+/// is not one, is refused.
+#[tokio::test]
+async fn the_moments_of_a_videos_frames_reach_the_worker() {
+    let (env, worker) = rig().await;
+    let token = env.token("app", WIDE_FILES);
+    let (a, b) = (png_bytes(8, 8), png_bytes(9, 9));
+    let faces = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a), Part::File("images", "b.png", &b), Part::Text("frame_ms", "[0, 40000]")]).await;
+    assert_eq!(faces.status, StatusCode::OK, "{}", faces.text());
+    assert_eq!(worker.seen.options.lock().last().unwrap()["frame_ms"], json!([0, 40000]));
+    let still = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a)]).await;
+    assert_eq!(still.status, StatusCode::OK);
+    assert_eq!(worker.seen.options.lock().last().unwrap()["frame_ms"], json!([null]), "no moment is a still");
+    for wrong in ["[0]", "[0, -1]", "not json", "{}"] {
+        let refused = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a), Part::File("images", "b.png", &b), Part::Text("frame_ms", wrong)]).await;
+        assert_eq!(refused.code(), "invalid_frame_ms", "{wrong}");
+    }
+}
+
 #[tokio::test]
 async fn a_batch_the_router_will_not_take_is_refused() {
     let (env, worker) = rig().await;
