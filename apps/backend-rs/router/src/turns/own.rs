@@ -19,6 +19,8 @@ pub struct RouterOwn {
     pub tools: Option<Arc<dyn HostTools>>,
     /// The rows of the own tools, by tool name (`ToolIndex`).
     pub specs: Vec<ToolSpec>,
+    /// The rules the caller gave the turn, put among the router's own.
+    pub rules: Option<AppRules>,
 }
 
 impl RouterOwn {
@@ -34,6 +36,20 @@ impl RouterOwn {
     pub fn providers(&self) -> Vec<(String, String)> {
         self.specs.iter().map(|spec| (spec.name.to_string(), spec.provider.key().to_string())).collect()
     }
+}
+
+/// The router's own lines with the caller's rules among them: the caller's
+/// come after the router's, in the rules, never in the user's instructions.
+pub fn app_prompt_with(rules: Option<&AppRules>) -> AppPrompt {
+    let mut prompt = app_prompt();
+    let Some(rules) = rules else { return prompt };
+    if let Some(identity) = rules.identity.as_deref().map(str::trim).filter(|identity| !identity.is_empty()) {
+        prompt.identity = identity.to_string();
+    }
+    prompt.rules.extend(rules.rules.iter().cloned());
+    prompt.cautions.extend(rules.cautions.iter().cloned());
+    prompt.child_rules.extend(rules.child_rules.iter().cloned());
+    prompt
 }
 
 /// What the router says of itself in the prompt: who the assistant is is the
@@ -61,7 +77,7 @@ impl OwnHosts for RouterOwn {
     }
 
     fn prompt(&self) -> AppPrompt {
-        app_prompt()
+        app_prompt_with(self.rules.as_ref())
     }
 
     async fn run_named(&self, _state: &ChatContext, _turn: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {

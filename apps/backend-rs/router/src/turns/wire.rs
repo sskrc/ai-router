@@ -336,6 +336,7 @@ mod tests {
         );
         out.push_str("// ---- What a caller sends.\n\n");
         for declaration in [
+            ai_harness::AppRules::decl(&cfg),
             Input::decl(&cfg),
             Decision::decl(&cfg),
             TurnBody::decl(&cfg),

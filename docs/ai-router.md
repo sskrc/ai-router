@@ -416,10 +416,11 @@ POST /v1/embeddings
 | `model` | 行の id か束の名前 (必須)。トークンが使えないものは 404 `model_not_found` |
 | `messages` | 前のターンまでの `transcript_append` を、順に足したもの |
 | `input` | `{"text", "files": [仮置きのファイルの id]}`。API の欄 (`input.files`・`files` の出来事) はファイルの id そのまま。モデルには `chat:<id>` で伝わり、ツールに渡す名前も `chat:<id>` (`file:<id>` も受ける) |
-| `tools` | 呼び手のツール。`name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads`・`preview`・`defer`・`display` |
+| `tools` | 呼び手のツール。`name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads`・`preview`・`defer`・`display`・`target_args`・`family`。`target_args` (変えるものを指す引数の名前、先に有るもの) を書いたツールは、呼びが失敗したまま同じ場所で成功していない (同じ `family` のツールの成功でも済む) 間、ターンが答えで終わるのを一度だけ差し戻される |
 | `builtin` | 使う組み込みツール。提供元 (`builtin:web`・`mcp:<server>`) とツール名の一覧で、トークンの方針の内側でだけ狭める。無ければトークンが許す全部、`[]` なら無し |
 | `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`) |
-| `instructions`・`language`・`thinking`・`thinking_level` | アプリの指示・答える言葉 (`ja`・`en`)・思考 |
+| `app_prompt` | アプリの規則 `{identity, rules, cautions, child_rules}` (誰か・ツールの使い方・信頼できないデータへの注意)。ターンの規則の中、利用者の指示より上に入る。トークンの方針も `instructions` も、これを消せない。1 種類につき 32 行まで、1 行 2,000 文字まで (越えると 400 `invalid_app_prompt`) |
+| `instructions`・`language`・`thinking`・`thinking_level` | 利用者の指示 (規則より下の枠に入る)・答える言葉 (`ja`・`en`)・思考 |
 | `end_user` | 利用者を表す呼び手の文字列。確認待ちのカードと公平な順番を利用者ごとに分ける |
 | `priority` | `interactive` (既定)・`user_job`。`batch` は 400 `batch_not_supported` |
 
@@ -862,11 +863,11 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 
 RAG-System のチャットは、このターン API の呼び手です。
 
-- 画面の `POST /api/fs/ai/chat` を受けた backend が、会話ごとの短いトークン (`end_user` = `<利用者の id>.<会話の id>`) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。ファイルのツール (`FsHost`) は呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたら backend の中で走らせて `host-results` に返します。
+- 画面の `POST /api/fs/ai/chat` を受けた backend が、利用者ごとの短いトークン (`end_user` = 利用者の id。公平な順番・ファイル・カードは利用者のもの) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。アプリ自身の規則 (誰か・ファイルのツールの使い方) は `app_prompt` で、利用者の好みだけを `instructions` で送ります。ファイルのツール (`FsHost`) は呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたら backend の中で走らせて `host-results` に返します。
 - 会話は backend が持ちます。`turn_end` の `transcript_append` を、そのターンのアシスタントの行 (`ai_chat_messages.transcript`) に保存し、次のターンの `messages` にそのまま足して送ります。
 - カードの決定 (`approved`・`rejected`・`answered`・`skipped`) は、カードを作ったターンの `decisions` に送ります。ファイルのカードは、画面のクリックで backend が実行し、その結果を覚えておいて、`decisions` が頼む `phase: execute` に同じ結果を返します (ファイルを 2 回変えない)。
-- 画像と先に上げた録音は仮置きに置き (`input.files`)、AI-Router が付けた id が、そのまま会話のファイルの id になります。AI-Router のツールが作ったファイル (`files`) は、その id のまま会話のファイルに取り込みます。
-- モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。
+- 画像と先に上げた録音は仮置きに置き (`input.files`)、会話のファイルは自分の id を持ち続けて、AI-Router が付けた id を対応表 (`ai_chat_attachments.router_file`) に残します。モデルには AI-Router の id が `chat:<id>` として伝わり、ファイルのツールはどちらの id でも引きます。同じ中身は AI-Router が 1 つにまとめるので、同じ id が 2 つの会話のファイルに付いても、会話ごとに自分のものを引きます。AI-Router のツールが作ったファイル (`files`) は、自分の新しい id で会話のファイルに取り込み、AI-Router の id を対応表に残します。
+- モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。画像の説明 (カメラの 1 枚・`open_original_file`) は、画像を読める行を選んで、互換のチャット (`/v1/chat/completions`、クラス `interactive`) で作ります。
 - 詳しくは [AI_Chat.md](AI_Chat.md) の「AI-Router で動くターン」と、[記録](AI/prs/chat-on-ai-router-2026-11-01.md)。
 
 ## 予定

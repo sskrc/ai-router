@@ -56,7 +56,7 @@ pub fn resolve(state: &ChatContext, uid: u32, session: Option<&str>, id: &str) -
     if id.is_empty() {
         return Err("chat:<id> の id がありません".into());
     }
-    let found = state.chat_files.find(uid, id)?;
+    let found = state.chat_files.find_in(uid, session, id)?;
     let Some((owner_session, row)) = found else {
         // Not on a message yet: the upload the next message carries.
         let staged = state.chat_files.staged(uid, id).ok_or_else(|| ToolError::from(format!("chat:{id} が見つかりません")))?;

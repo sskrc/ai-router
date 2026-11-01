@@ -193,7 +193,7 @@ impl HostToolSet {
 
     /// What the loop knows of each tool of this set by its name.
     pub fn index(&self) -> ToolIndex {
-        ToolIndex::new(self.own.clone())
+        ToolIndex::new(self.own.clone()).with_tracked(self.entries.iter().map(|entry| &entry.spec))
     }
 
     /// How long one call may take (the tests').

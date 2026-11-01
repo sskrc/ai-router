@@ -15,13 +15,41 @@ use super::*;
 #[derive(Clone, Default)]
 pub struct ToolIndex {
     pub own: Arc<Vec<ToolSpec>>,
+    /// The tools of the apps that are only talked to, which say what they
+    /// change (`HostToolSpec::target_args`): the ledger of work left undone
+    /// follows them by it.
+    pub tracked: Arc<Vec<TrackedTool>>,
+}
+
+/// What a tool of an app says of what its calls change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedTool {
+    pub name: String,
+    pub target_args: Vec<String>,
+    pub family: Option<String>,
 }
 
 impl ToolIndex {
     /// The index of the table and of `own`, the rows of the apps of the
     /// process, in the order they are offered.
     pub fn new(own: Vec<ToolSpec>) -> Self {
-        Self { own: Arc::new(own) }
+        Self { own: Arc::new(own), tracked: Arc::default() }
+    }
+
+    /// This index, following the tools of the apps that name what they change.
+    pub fn with_tracked<'a>(mut self, specs: impl IntoIterator<Item = &'a HostToolSpec>) -> Self {
+        let tracked = specs
+            .into_iter()
+            .filter(|spec| !spec.target_args.is_empty())
+            .map(|spec| TrackedTool { name: spec.name.clone(), target_args: spec.target_args.clone(), family: spec.family.clone() })
+            .collect();
+        self.tracked = Arc::new(tracked);
+        self
+    }
+
+    /// The tracked tool called `name`.
+    pub fn tracked_tool(&self, name: &str) -> Option<&TrackedTool> {
+        self.tracked.iter().find(|tool| tool.name == name)
     }
 
     /// The facts of the tool called `name`, wherever its row is.

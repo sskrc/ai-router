@@ -140,6 +140,13 @@ pub trait ChatFiles: Send + Sync {
     /// conversation it is in.
     fn find(&self, uid: u32, id: &str) -> Result<Option<(String, FileRow)>, String>;
 
+    /// [`Self::find`] for a call that runs in the conversation `session`: a
+    /// store that holds one file for the same bytes in several conversations
+    /// finds the one of this conversation first.
+    fn find_in(&self, uid: u32, _session: Option<&str>, id: &str) -> Result<Option<(String, FileRow)>, String> {
+        self.find(uid, id)
+    }
+
     /// The files of the conversation `session_id`, newest first.
     fn list(&self, uid: u32, session_id: &str) -> Result<Vec<ListedFile>, String>;
 

@@ -55,7 +55,7 @@ C5 の行に書き足す: RAG-System の設定のうち、上の最後の行の�
 ## 判断
 
 1. **`transcript_append` の置き場: 列 `ai_chat_messages.transcript` (JSON の配列)。** B4 の担当が「会話の行に呼び出し・結果・思考の署名の置き場が無い」と言った件。行ごとに別の表を作ると、読む側 (`transcript_for_prompt`) が行と表を突き合わせるだけになる。アシスタントの行 1 つが、そのターンの足したものを全部持つ。承認の続きは同じ行に足すので、1 行 = 1 回の頼みごと (止まったターン + 続き) になり、切り詰め (編集・やり直し) は行ごと消えるので、記録も一緒に消える。`tool_trace` (画面の表示用・512KB で切れる) とは別の列にした。理由: 画面用の記録は切ってよいが、モデルが読む記録は欠けると署名が合わなくなる。
-2. **会話ごとの `end_user` と短いトークン。** AI-Router の仮置きは同じ中身を 1 つにまとめる (同じトークンが同じバイト列を預けると同じ id)。`end_user` を利用者の id だけにすると、同じ画像を 2 つの会話に添付した利用者のファイルの id が、2 つの会話で同じになり、会話のファイルの主キー (id) とぶつかる。会話ごとの持ち主にすれば、id は会話ごとに別。代わりに、AI-Router の側の公平さは会話ごと (1 人が 3 つの会話で同時に動かせば 3 人分) になる: 1 人の同時ターンの上限は RAG-System が守っている (`ai_chat_max_turns_per_user`)。**決めてほしいこと 1**: 公平さを利用者ごとにしたいなら、`end_user` を利用者にして、ファイルの id の衝突を別の手で避ける (AI-Router が呼び手の指定した id を受ける、など)。
+2. **(2 回目で替えた。下の「続き」の判断 1) 会話ごとの `end_user` と短いトークン。** AI-Router の仮置きは同じ中身を 1 つにまとめる (同じトークンが同じバイト列を預けると同じ id)。`end_user` を利用者の id だけにすると、同じ画像を 2 つの会話に添付した利用者のファイルの id が、2 つの会話で同じになり、会話のファイルの主キー (id) とぶつかる。会話ごとの持ち主にすれば、id は会話ごとに別。代わりに、AI-Router の側の公平さは会話ごと (1 人が 3 つの会話で同時に動かせば 3 人分) になる: 1 人の同時ターンの上限は RAG-System が守っている (`ai_chat_max_turns_per_user`)。**決めてほしいこと 1**: 公平さを利用者ごとにしたいなら、`end_user` を利用者にして、ファイルの id の衝突を別の手で避ける (AI-Router が呼び手の指定した id を受ける、など)。
 3. **ファイルのカードは、クリックで RAG-System が実行する (`ran:` を覚えて AI-Router の `execute` に返す)。** AI-Router の決定の道 (`decisions` が `execute` を頼む) だけにすると、クリックの答えが「承認した」だけになり、カードに出る結果 (保存したファイル・移した先) と失敗のやり直し (カードが戻る) が無くなる。今までの画面の動き (結果がすぐ出る・失敗なら戻る) を保つ。代わりに、クリックと決定の間に backend が再起動すると、覚えた結果は `ai_chat_pending_operations` に残るので引き継がれるが、画面のつなぎ (クリックの答えを受けた後に続きを送り損なう) は、従来と同じく失われる。
 4. **画面の再接続は backend の記録で応える。** 上の「停止・つなぎ直し」。
 5. **モデルの一覧は AI-Router の `/v1/capabilities`** (C1 が巡回で持っている答え) から作る。`/v1/models` を別に呼ばない: 同じトークンの同じ答えで、巡回が 15 秒ごとに更新していて、能力 (画像・思考・窓) も入っている。
@@ -83,7 +83,35 @@ C5 の行に書き足す: RAG-System の設定のうち、上の最後の行の�
 - **`ChatModelRow.provider` の型**は `&'static str` から `String` にした (AI-Router の行の `service` を入れる)。TS の型は変わらない。
 - 管理画面の `contract.test.ts` の `has the kinds of service…` は、C1 の `ServiceKind` の移動で落ちたまま (範囲外)。
 
-## 実機 (dev)
+## 続き (2 回目、2026-11-01)
+
+決めたこと (出来上がりの質で判断) に沿って、残っていたものを済ませた。
+
+| 何 | どこ |
+| --- | --- |
+| 公平さを利用者ごとに: `end_user` = 利用者の id。ファイルの id の衝突は、会話のファイルが自分の id を持ち続け、AI-Router の id を対応表 (`ai_chat_attachments.router_file`) に残す形で避けた。モデルには AI-Router の id が伝わり、`FsHost` はどちらでも引く。AI-Router が作ったファイルは、新しい id で取り込む | `router_turn.rs`・`router_files.rs`・`server_ports.rs`・`stores/ai_chat_store.rs`・`schema/metadata.sql`・`harness/src/ports.rs` (`ChatFiles::find_in`) |
+| カメラの 1 枚と `open_original_file` の画像の説明を、AI-Router の互換のチャット (`/v1/chat/completions`、`interactive`) で作る。画像を読める行を選ぶ (ターンの行が読めればそれ、読めなければ別の行か束)。ターンの行が画像を読めるなら、今までどおり縮小した写しをモデルに直に見せる | `router_vision.rs`・`fs_helpers.rs`・`attachments.rs`・`fs_host.rs` |
+| `app_prompt` (規則の枠) をターンの要求に足した。RAG-System は、誰か・ファイル引数の決まり・ファイルのツールの案内の文をここで送り、`instructions` には利用者の好みだけを入れる。AI-Router は、これを AI-Router 自身の規則の後ろ・利用者の指示の前に入れる。1 種類 32 行・1 行 2,000 文字まで | `harness/src/contract.rs` (`AppRules`)・`router/src/turns/{request,own,run}.rs`・`turn.generated.ts`・`docs/ai-router.md` |
+| (f) の後半: `MediaHost`・`media.rs` (文字起こしとフレームの道具)・`generation.rs`・`music.rs`・`separation.rs`・`chat_file_jobs.rs`・`ytdlp_post.rs`・`code_files.rs` (`ServerCodeFiles`)・`tools.rs` と `fs_helpers.rs` と `util.rs` と `operations.rs` の yt-dlp・ffmpeg・高解像度化の分・`host_schema.rs` のメディアの定義を消した。`ServerHosts` はファイルだけ。`ServerCodeFiles`・`ServerImages` は、`ChatContext` が持たなければならない空の実装 (`NoCodeFiles`・`NoImageCopies`) になった (写しの本物 `ServerImages` は試験のときだけ)。`save_chat_files` は `save_files.rs` に。音声・動画の概要 (`read_file` が返す ffprobe の要約) は `media_kind.rs` に。`/ai/status` の `tools` に、AI-Router のメディアと生成のツールをトークンの方針と使えるサービスから数えて足した (`router_tool_names`) | `apps/backend-rs/src/ai_chat/` |
+| 未完了の差し戻し: `HostToolSpec` に `target_args`・`family` を足し、`ToolIndex` が「変える場所を言うツール」を持つ。AI-Router のハーネスの台帳 (`FileOperationLedger`) が、呼び手のツールの失敗を追い、同じ場所の成功で消し、残っていれば答えを一度だけ差し戻す。`FsHost` が自分のツールの引数名と編集の family を言う | `harness/src/{contract,tool_index,host_tools,loop_guard}.rs`・`fs_host.rs` |
+| 拒否のあとの文: 結果の文と system の文に「ユーザーが拒否した。実行されていない。変更は何も行われていない。確認待ちは終わっている」と書き、拒否を黙らせる文を外した | `harness/src/followup.rs` |
+| `rag-system` のトークンの方針に AI-Router のツールの提供元 5 つ (`agent`・`media`・`web`・`generate`・`code`) | `setup/lib/ai-services.sh` (1 回目) |
+
+### 続きの判断
+
+1. **公平さは利用者ごと。** `end_user` を会話ごとにすると、1 人が 3 つの会話を動かせば AI-Router の中で 3 人分の順番を取れる。RAG-System の `ai_chat_max_turns_per_user` が 1 人の同時ターンを抑えているが、抑えの外に出る分が無いほうが筋が通る。ファイルの id の衝突 (同じ中身を同じ利用者が 2 つの会話に付ける) は AI-Router の側の仕様なので、RAG-System が自分の id を持ち、AI-Router の id との対応を持つ形で避ける。代わりに、ファイルの id が 2 つあり、`FsHost` の引き方 (`find_attachment`) が、自分の id → 同じ会話の router_file → 新しい行、の順で引く。同じ id が 2 つの会話にあっても、`find_in` が呼びの会話のものを先に返す。
+2. **画像の説明は AI-Router の互換のチャット。** RAG-System の LLM の行 (`LlmClient`) は、チャットからはもう使わない (C5 で消せる)。説明の呼びは、`rag-core` の `ModelCatalog` の通り道 (枠・GPU の順番待ち) ではなく、AI-Router の順番待ちに乗る。代わりに、画像を読む行が無ければ「画像を読めるモデルが AI-Router にありません」で、カメラの 1 枚と `open_original_file` が失敗する (前は RAG-System の別の行を探した)。
+3. **`app_prompt` は規則の枠。** アプリ (トークンを持つ呼び手) は、規則・注意・子の規則・誰かを足せるが、`User-Agent` や案内の語の差し替え・確認の前の確かめの文は足せない (AI-Router 自身の値のまま)。利用者の指示 (`instructions`) は閉じ札を取り除いたうえで `<user_instructions>` の中に入り、規則より下と書かれる。試験: `the_apps_rules_stand_above_the_users_instructions`。トークンの方針は、ツールと行を絞るだけで、規則には触れない。
+4. **`target_args` は HostToolSpec の欄。** ファイルの名前を知らない台帳にするため、ツール名ではなく、呼び手が「どの引数が変える場所か」と「互いに代わる仲間」を言う形にした。AI-Router のメディアのツール (ルーターの行) は今までどおり行の `target` 関数。
+5. **`user_jobs/generation.rs`・`music.rs` の残り。** チャットの生成・音楽のツールが AI-Router に移って、`start_generation` ほか、チャットだけが呼んでいた分が使われなくなった (`#![allow(dead_code)]` と理由を付けて残した。消すのは C4 の範囲の続き)。`beside_turn` (A1) も、呼ぶ側の `chat_file_jobs.rs`・`generation.rs` が消えたので使われていない。同じ範囲。
+
+### 続きで確かめたこと
+
+- `cargo test -p fs --lib`: 1588 件通過・失敗 4 件 (前から落ちる `pdftotext_and_soffice…`・`a_child_cannot_read_the_workers_environment`、単独で通る `a_full_wal_is_checkpointed_off_the_writer`、直した `the_writers_of_a_users_bytes_enter_the_floor`)。新規: `router_tests` に 3 件 (1 つの AI-Router の id が 2 つの会話のファイルにあっても会話ごとに自分のを引く・画像を読む行が説明を作る・ファイルが自分の id と対応表を持つ)、`router_vision` 1 件、`status_payload` の AI-Router のツール名 1 件。消した試験: メディアと生成と yt-dlp のツール (`MediaHost`・カード・定義・方針) の分。`ai_chat` 内は 300 件通過。
+- `cargo test -p ai-router`: 300 件 (新規: `app_prompt` が規則の枠にあること・呼び手のツールの失敗が差し戻されること・`ToolEnd` が `ToolResult` の欄を全部持つこと)。`cargo test -p ai-harness`: 44 件 (新規: 呼び手のツールの台帳)。
+- `cargo clippy --workspace --all-targets`: 0 件。
+
+
 
 HEAD (`9c61818a`) を `git archive` して dev の `clean-src-c3` で作り (3 分 5 秒)、`rag-backend`・`rag-index-worker` を入れ直した。`/api/fs/system/version` は `9c61818a`・`dirty: false`。**スキーマが変わった** (`ai_chat_messages.transcript`) ので、`copy_rows.py` で DB を作り直して行を写した (52 表、行数の差 0、`integrity_check` ok、旧い DB は `/srv/rag-data/metadata/metadata.db.bak-c3-2026-11-01`)。実の Ollama (`gemma4:e4b`) と本物の `rag-ai-router` で、使い捨ての会話 (終わりに全部消した) を `curl` 相当の SSE (`c3_probe.py`) で通した。
 

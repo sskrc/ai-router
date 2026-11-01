@@ -6,7 +6,7 @@
 //! default mode.
 
 use crate::api::ApiError;
-use ai_harness::HostToolSpec;
+use ai_harness::{AppRules, HostToolSpec};
 use axum::http::StatusCode;
 use rag_core::language::Language;
 use rag_core::thinking::ThinkingLevel;
@@ -91,9 +91,14 @@ pub struct TurnBody {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
     pub always_allow: Vec<String>,
-    /// The app's instructions to the model.
+    /// The app's instructions to the model: they stand where the user's own
+    /// instructions do, below the rules.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// The app's rules (who the assistant is, how its tools are used): among
+    /// the turn's own rules, above `instructions`.
+    #[serde(default)]
+    pub app_prompt: Option<AppRules>,
     /// Who the turn is for, in the caller's words: the cards and the turn's
     /// fairness are kept apart for each.
     #[serde(default)]
@@ -157,6 +162,9 @@ impl TurnBody {
             if end_user.trim().is_empty() || end_user.chars().count() > MAX_END_USER_CHARS || end_user.chars().any(char::is_control) {
                 return Err(invalid("invalid_end_user"));
             }
+        }
+        if self.app_prompt.as_ref().is_some_and(|rules| !rules.within_limits()) {
+            return Err(invalid("invalid_app_prompt"));
         }
         if let Some(mode) = &self.approval_mode {
             if !matches!(mode.trim().to_ascii_lowercase().as_str(), "ask" | "full") {

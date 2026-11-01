@@ -89,12 +89,26 @@ pub struct FileOperationLedger {
 /// The path a call that changes a place is about: `None` for any other
 /// tool, `Some(None)` when the arguments name none (`ToolSpec::target`).
 pub fn operation_path(index: &ToolIndex, tool: &str, args: &Value) -> Option<Option<String>> {
-    index.spec(tool)?.target.map(|target| target(args))
+    if let Some(target) = index.spec(tool).and_then(|spec| spec.target) {
+        return Some(target(args));
+    }
+    // A tool of an app that is only talked to says which arguments name it.
+    let tracked = index.tracked_tool(tool)?;
+    let named = tracked
+        .target_args
+        .iter()
+        .filter_map(|key| args.get(key).and_then(Value::as_str))
+        .map(|path| path.trim().trim_end_matches('/'))
+        .find(|path| !path.is_empty());
+    Some(named.map(str::to_string))
 }
 
 /// Operations that can stand in for each other: a failed `write_file` is
 /// done once the same file is edited instead (the tools that edit text).
-pub fn family<'a>(index: &ToolIndex, tool: &'a str) -> &'a str {
+pub fn family<'a>(index: &'a ToolIndex, tool: &'a str) -> &'a str {
+    if let Some(family) = index.tracked_tool(tool).and_then(|tracked| tracked.family.as_deref()) {
+        return family;
+    }
     match index.class(tool) {
         Some(ToolClass::EditText) => "content",
         _ => tool,
@@ -194,4 +208,35 @@ pub fn unfinished_work_reprompt(
     text.push('\n');
     text.push_str(language.reply_instruction());
     Some(json!({"role": "user", "content": text}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracked(name: &str, family: Option<&str>) -> HostToolSpec {
+        HostToolSpec { target_args: vec!["path".into(), "name".into()], family: family.map(str::to_string), ..HostToolSpec::new(name, "d", json!({"type": "object"})) }
+    }
+
+    /// A tool of an app that is only talked to, and says what its calls change,
+    /// is followed by the ledger of work left undone as a tool of the process
+    /// is: a failure stays until the same place is done by a tool of its
+    /// family, and the turn is sent back while one is left.
+    #[test]
+    fn a_tool_of_an_app_is_followed_by_what_it_says_it_changes() {
+        let specs = [tracked("put_note", Some("content")), tracked("edit_note", Some("content")), tracked("drop_note", None), HostToolSpec::new("find_note", "d", json!({"type": "object"}))];
+        let index = ToolIndex::default().with_tracked(specs.iter());
+        let mut ledger = FileOperationLedger::default();
+        ledger.record(&index, "put_note", &json!({"path": "/n/a/"}), Some("denied"));
+        ledger.record(&index, "find_note", &json!({"path": "/n/a"}), Some("not found"));
+        assert_eq!(ledger.failed.len(), 1, "a tool that names no target is not followed");
+        assert_eq!(ledger.failed[0].path.as_deref(), Some("/n/a"));
+        assert!(unfinished_work_reprompt(&ledger, &[], super::super::language::Language::Ja).is_some(), "the turn is not let end on it");
+
+        ledger.record(&index, "drop_note", &json!({"path": "/n/a"}), None);
+        assert_eq!(ledger.failed.len(), 1, "another family does not settle it");
+        ledger.record(&index, "edit_note", &json!({"path": "/n/a"}), None);
+        assert!(ledger.failed.is_empty(), "the same place done by a tool of its family");
+        assert!(unfinished_work_reprompt(&ledger, &[], super::super::language::Language::Ja).is_none());
+    }
 }

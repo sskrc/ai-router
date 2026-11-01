@@ -52,7 +52,20 @@ defer: boolean,
 /**
  * The name the screen shows for a call.
  */
-display?: string, };
+display?: string, 
+/**
+ * The arguments that name what a call changes (the first one the call
+ * has): a call that failed is work left undone until the same is done on
+ * the same place, and the turn is not let end on it without a word
+ * (`FileOperationLedger`). Empty: the tool is not tracked.
+ */
+target_args?: Array<string>, 
+/**
+ * Tools of one family stand for each other: a failed call is settled by
+ * the success of any tool of its family on the same place (an edit for a
+ * failed write). Left out, a tool is its own family.
+ */
+family?: string, };
 
 export type HostPhase = "preview" | "execute";
 

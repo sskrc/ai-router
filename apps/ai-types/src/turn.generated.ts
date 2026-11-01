@@ -196,6 +196,24 @@ export type TurnStreamEvent = (
 
 // ---- What a caller sends.
 
+export type AppRules = { 
+/**
+ * The first sentence: who the assistant is. Left out, the router's own.
+ */
+identity?: string, 
+/**
+ * Lines (without their dash) among the rules of the tools.
+ */
+rules: Array<string>, 
+/**
+ * Lines with the warnings about untrusted data.
+ */
+cautions: Array<string>, 
+/**
+ * Lines in the prompt of a task's child.
+ */
+child_rules: Array<string>, };
+
 export type Input = { text?: string, 
 /**
  * Ids of files kept for the token (`/v1/files`).
@@ -241,9 +259,15 @@ approval_mode?: 'ask' | 'full',
  */
 always_allow?: Array<string>, 
 /**
- * The app's instructions to the model.
+ * The app's instructions to the model: they stand where the user's own
+ * instructions do, below the rules.
  */
 instructions?: string, 
+/**
+ * The app's rules (who the assistant is, how its tools are used): among
+ * the turn's own rules, above `instructions`.
+ */
+app_prompt?: AppRules, 
 /**
  * Who the turn is for, in the caller's words: the cards and the turn's
  * fairness are kept apart for each.

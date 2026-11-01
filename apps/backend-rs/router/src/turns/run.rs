@@ -112,7 +112,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let user = turns.users.enter(&owner);
     let id = new_turn_id();
 
-    let mut own = RouterOwn { tools: None, specs: super::media::specs() };
+    let mut own = RouterOwn { tools: None, specs: super::media::specs(), rules: body.app_prompt.clone() };
     let cut = TurnPolicy { policy: &policy, builtin: body.builtin.as_deref(), servers: configured_servers(&turns), own: own.providers() };
     if !cut.unknown_entries().is_empty() {
         return Err(invalid("invalid_builtin"));

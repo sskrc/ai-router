@@ -52,6 +52,18 @@ pub struct HostToolSpec {
     /// The name the screen shows for a call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
+    /// The arguments that name what a call changes (the first one the call
+    /// has): a call that failed is work left undone until the same is done on
+    /// the same place, and the turn is not let end on it without a word
+    /// (`FileOperationLedger`). Empty: the tool is not tracked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub target_args: Vec<String>,
+    /// Tools of one family stand for each other: a failed call is settled by
+    /// the success of any tool of its family on the same place (an edit for a
+    /// failed write). Left out, a tool is its own family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
 }
 
 impl HostToolSpec {
@@ -67,6 +79,8 @@ impl HostToolSpec {
             preview: false,
             defer: false,
             display: None,
+            target_args: Vec::new(),
+            family: None,
         }
     }
 
@@ -218,6 +232,43 @@ pub fn retryable() -> bool {
     true
 }
 
+/// What an app says of itself and of how its tools are used, as rules the
+/// turn puts among its own (`app_prompt` of a turn's request). They are the
+/// app's, and weigh above the user's instructions (`user_instructions_section`
+/// says the user's weigh less than all of them): nothing the user writes, and
+/// no policy of the token, takes them out. Not a place for what the router's
+/// own lines and the tools' guides already say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct AppRules {
+    /// The first sentence: who the assistant is. Left out, the router's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// Lines (without their dash) among the rules of the tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+    /// Lines with the warnings about untrusted data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cautions: Vec<String>,
+    /// Lines in the prompt of a task's child.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_rules: Vec<String>,
+}
+
+impl AppRules {
+    /// The most lines of each kind, and the longest one.
+    pub const MAX_LINES: usize = 32;
+    pub const MAX_LINE_CHARS: usize = 2_000;
+
+    /// Whether it is within the limits a request may carry.
+    pub fn within_limits(&self) -> bool {
+        let fits = |lines: &[String]| lines.len() <= Self::MAX_LINES && lines.iter().all(|line| line.chars().count() <= Self::MAX_LINE_CHARS);
+        fits(&self.rules) && fits(&self.cautions) && fits(&self.child_rules) && self.identity.as_ref().is_none_or(|identity| identity.chars().count() <= Self::MAX_LINE_CHARS)
+    }
+}
+
 /// An app's tools. A turn holds any number of them.
 #[async_trait::async_trait]
 pub trait HostTools: Send + Sync {
@@ -242,4 +293,16 @@ pub trait HostTools: Send + Sync {
     /// Runs one call. Never returns while it waits for a person: the user's
     /// click is the turn's, not the app's.
     async fn call(&self, call: HostToolCall) -> HostToolOutcome;
+}
+
+#[cfg(all(test, feature = "ts"))]
+mod ts_tests {
+    use super::*;
+    use ts_rs::TS;
+
+    #[test]
+    fn the_types_say_what_a_call_changes() {
+        let decl = HostToolSpec::decl(&ts_rs::Config::new());
+        assert!(decl.contains("target_args?") && decl.contains("family?"), "{decl}");
+    }
 }
