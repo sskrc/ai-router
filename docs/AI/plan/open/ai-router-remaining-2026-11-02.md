@@ -74,7 +74,7 @@
 | 1-d | `fs` の本番が読む小さな型の持ち主を決めて動かす: `ToolCall`・`ContextUsage` (→ `ai-host-contract`)・画像のメッセージ部品・試験の材料 (→ `ai-contract`)・`RowLiveness` (`fs` の本番は `&Liveness`)・`ai_backends::{AiAssignments, Purpose}` (RAG-System の設定の型。rag-core に残す) | ✅ (`impl RowLiveness for Liveness` は 1-g まで残る) |
 | 1-e | 高解像度化: RAG-System が `GET /v1/engines` の `upscale` (モデル・上限) を読み、`image_upscale` の静的な表と env (`AI_IMAGE_UPSCALE_MODEL_ID`) を読まなくする (表は router の `upscale_models.rs` へ。記録は prs の 1-e) | ✅ |
 | 1-f | `ai-host-contract` を切る。**第 1 回 (済み)**: `contract`・`wire`・`text`・`lines`・`limits`・`error_text`・ツールの定義と結果 (`ToolDef`・`ToolResult`・ペイロード)・失敗 (`ToolError`・`Failure`)・`ToolCall`・`ContextUsage`。**残り**: `fs` の本番が読む、ほかのハーネスの型 (下の「1-f の残り」) を、host-contract に移すか `fs` の持ち物にするか決めて動かし、`fs` の道具の表を `ToolSpec` から `HostToolSpec` だけの形に直す | 第 1 回 ✅・残り 未 |
-| 1-g | `fs` の中のループの残り (`ServerChat` の `ChatContext`・`server_ports`・`deployment_env`) を消し、`ai_chat/loop_tests/` を B のとおりに振り分ける | 未 |
+| 1-g | `fs` の中のループの残り (`ServerChat` の `ChatContext`・`server_ports`・`deployment_env`) を消し、`ai_chat/loop_tests/` を B のとおりに振り分ける | **一部 ✅** (2026-11-02): `loop_tests/` 122 件のうち 55 件を移した (harness へ 49・host-contract へ 1・fs の本来の置き場へ 3+…。台帳は prs の「試験の振り分け (B) の台帳」)。**残り 67 件**: `host_tools` 10・`mcp` 27・`llm_calls` 14・`tool_spec` 5・`schema` 4 (fs の `FsHost` の定義の試験)・`ask_user` 3 (fs の場所の引き当てと駆動役を通る)・`run_code` 2・`searxng` 2 (変換器とストレージが要る)。`ServerChat` の `ChatContext` と `server_ports`・`deployment_env`・駆動役 `loop_tests/driver.rs` は、この 67 件が済むまで残る |
 | 1-h | `Settings` の `Kind::Carried` 8 行と `ai_tool_policy` を、ハーネスが読む AI-Router の設定の型に移す (rag-core の `Settings` の AI の行を 0 に) | 未 (1-g の後) |
 | 1-i | `apps/ai-types` の生成物の持ち主 (C): `hostTools` は済み (host-contract の試験が書く)。`chatTools`・`aiApi`・`userJobs` は未 | 一部 ✅ |
 
