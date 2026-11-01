@@ -11,7 +11,7 @@ use super::*;
 /// The loop's state, made once with the handles. A test makes its own.
 pub struct ChatState {
     /// The cards that were run, for the turn that answers them (SC-56).
-    pub operation_runs: OperationRuns,
+    pub operation_runs: Arc<OperationRuns>,
     /// The trace file, open while tracing is on.
     pub trace: TraceLog,
     /// The MCP servers as discovered.
@@ -28,7 +28,7 @@ impl ChatState {
     /// The state of a loop on the machine `deployment` describes. The MCP
     /// connections are new; `with_mcp` shares some.
     pub fn new(deployment: Arc<dyn Deployment>) -> Self {
-        Self { operation_runs: OperationRuns::default(), trace: TraceLog::new(deployment.clone()), mcp: Arc::new(McpHost::new(deployment.clone())), hosts: HostRegistry::default(), deployment }
+        Self { operation_runs: Arc::default(), trace: TraceLog::new(deployment.clone()), mcp: Arc::new(McpHost::new(deployment.clone())), hosts: HostRegistry::default(), deployment }
     }
 
     /// The same, over MCP connections that already exist (a router shares them

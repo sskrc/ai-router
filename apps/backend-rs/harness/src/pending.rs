@@ -55,12 +55,18 @@ pub fn take_pending_operation(
     operation_id: &str,
     uid: u32,
 ) -> Result<TakenOperation, String> {
+    take_pending_in(&*state.pending, state.chat.deployment.pending_ttl().as_secs().min(i64::MAX as u64) as i64, operation_id, uid)
+}
+
+/// [`take_pending_operation`] over the cards' store of an app that holds it
+/// itself, for a card that lives `ttl_secs`.
+pub fn take_pending_in(store: &dyn PendingStore, ttl_secs: i64, operation_id: &str, uid: u32) -> Result<TakenOperation, String> {
     let operation_id = operation_id.trim();
     if operation_id.is_empty() {
         return Err("operation_id がありません。".to_string());
     }
     use super::ports::PendingTake;
-    match state.pending.take(operation_id, uid, state.chat.deployment.pending_ttl().as_secs().min(i64::MAX as u64) as i64) {
+    match store.take(operation_id, uid, ttl_secs) {
         Ok(PendingTake::Found { operation, session_id }) => Ok(TakenOperation { operation, session_id }),
         Ok(PendingTake::Missing) => Err(
             "この確認待ち操作はサーバーに存在しないか期限切れです。AI に再度依頼して新しい確認待ち操作を作成してください。"

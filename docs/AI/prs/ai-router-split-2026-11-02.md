@@ -104,6 +104,13 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 - 移したもの: モデルの表 (`ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`、`native_model_name` を持つ) とプログラムの既定の場所 (`DEFAULT_BINARY`) は、AI-Router だけが読むので `router/src/upscale_models.rs` に。`ai-contract` の `image_upscale` には、RAG-System も読む出力の形式 (`IMAGE_UPSCALE_OUTPUT_FORMAT`) だけが残り、rag-core の `image_upscale` は、その再エクスポートと、渡せる拡張子 (形式の表の `upscale_in`) だけになった。
 - 試験: `an_upscale_is_offered_with_the_models_the_router_lists` (AI-Router の答えを変えると、選択肢・既定が変わる。モデルが空・`upscale` が無いときは出さない)・`the_model_is_one_the_router_lists` (`choose_model`)・`the_engines_are_asked_with_the_capabilities_and_kept_while_the_router_is_slow` に `upscale` を足した (偽の AI-Router の HTTP で、届いた答えが残る・404 で空になる)・`an_upscale_is_offered_while_the_router_has_an_upscaler_that_answers` に「モデルが空」「engines を言わない」を足した。確かめた: `cargo test` (fs 1,504・router 324・rag-core 511 ほか)・clippy 0 件・`scripts/check-settings-registry.sh`。
 
+### 1-g (一部). `ServerChat` の本番は `ChatContext` を持たない
+
+- 本番の `ServerChat` は、設定 (`settings`)・カードの置き場 (`pending`: `SqlitePending`)・会話のファイルの置き場 (`chat_files`: `PoolChatFiles`)・`liveness`・`app`・`chat` を直に持つ。ハーネスのループを `fs` で動かす入口の `ChatContext` (`core`)・`Deref`・`with_core`・`over`・`core()` と、それを作るための `ServerHosts`・`NoCodeFiles`・`ServerImages`・`impl CurrentSettings for SettingsStore` は、**`#[cfg(test)]` だけ**にした (残っている `fs_host` の試験が、ループを通して `FsHost` を確かめているため。1-f の担当が `HostTools` の口を直に呼ぶ形に書き直したら消す)。
+- `ServerState` (`chat`) の `core: Arc<ChatState>` も試験だけ。本番が使っていた `operation_runs` は `ServerState` の欄 (`Arc<OperationRuns>`、harness の `ChatState` と同じ物を試験で共有) に、カードの期限は `deployment_env::pending_ttl_secs` に。
+- harness に、ループの外から使える入口を足した: `chat_lookup::resolve_in(&dyn ChatFiles, …)`・`pending::take_pending_in(&dyn PendingStore, ttl, …)` (今までの `resolve`・`take_pending_operation` はこれに任せる)。`fs` の本番 (`fs_host`・`router_cards`) はこちらを呼ぶ。
+- 残っている本番の読み (`Offer`・`Reachability`・`ENV_DEPLOYMENT`) は、`fs_host`・`status_payload` が `ToolSpec` の枠組みを読むからで、1-f の担当が道具の表を `HostToolSpec` だけの形にしたあとで消せる (`deployment_env.rs` の `EnvDeployment` と `server_ports.rs` の `impl Reachability for Liveness`・`liveness.rs` の `impl RowLiveness for Liveness`)。
+
 ### 試験の振り分け (B) の台帳
 
 `apps/backend-rs/src/ai_chat/loop_tests/` は始点で 16 ファイル・5,185 行・試験 122 件。1 件ずつ振り分けた結果をここに積む (旧い試験名 → 新しい場所、または重複で消した理由)。

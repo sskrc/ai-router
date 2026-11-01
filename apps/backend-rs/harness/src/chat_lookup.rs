@@ -52,14 +52,20 @@ pub fn is_file(row: &super::ports::FileRow) -> bool {
 /// of another conversation, even the same user's, is refused, and so is
 /// another user's.
 pub fn resolve(state: &ChatContext, uid: u32, session: Option<&str>, id: &str) -> Result<ChatFile, ToolError> {
+    resolve_in(&*state.chat_files, uid, session, id)
+}
+
+/// [`resolve`] over the conversations' files of an app that holds them itself
+/// (the backend's tools of the files, which have no loop around them).
+pub fn resolve_in(files: &dyn ChatFiles, uid: u32, session: Option<&str>, id: &str) -> Result<ChatFile, ToolError> {
     let id = bare_id(id);
     if id.is_empty() {
         return Err("chat:<id> の id がありません".into());
     }
-    let found = state.chat_files.find_in(uid, session, id)?;
+    let found = files.find_in(uid, session, id)?;
     let Some((owner_session, row)) = found else {
         // Not on a message yet: the upload the next message carries.
-        let staged = state.chat_files.staged(uid, id).ok_or_else(|| ToolError::from(format!("chat:{id} が見つかりません")))?;
+        let staged = files.staged(uid, id).ok_or_else(|| ToolError::from(format!("chat:{id} が見つかりません")))?;
         return Ok(ChatFile {
             id: id.to_string(),
             name: staged.name,
@@ -76,12 +82,10 @@ pub fn resolve(state: &ChatContext, uid: u32, session: Option<&str>, id: &str) -
     if !is_file(&row) {
         return Err(ToolError::final_error(format!("chat:{id} は会話のファイルではありません")));
     }
-    let path = state
-        .chat_files
+    let path = files
         .path_of(&owner_session, &row.id)
         .ok_or_else(|| ToolError::from(format!("chat:{id} の実体が見つかりません (会話のファイルは消えたか、期限切れです)")))?;
-    let made_by = state
-        .chat_files
+    let made_by = files
         .list(uid, &owner_session)?
         .into_iter()
         .find(|file| file.row.id == row.id)
