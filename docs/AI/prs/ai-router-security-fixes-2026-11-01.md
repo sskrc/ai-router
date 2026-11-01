@@ -134,3 +134,7 @@
 ## RS-12 index worker 用のトークン
 
 - 設定 `ai_router_worker_token` (秘密) を足し、index worker と、その capabilities の読みが、これで AI-Router を呼ぶ (無ければ `ai_router_token`)。セットアップが `rag-index` のトークンを、インデックスが呼ぶモデルだけで作り、`apply-config` も足りないトークンを作る。
+
+## RS-11 Ollama の口の持ち主の表
+
+- `owner-ollama.nft` を足し、Ollama の drop-in が起動ごとに読む。ユニットが止まっている間、別の uid が 11434 を待ち受けられない。runner のポートは、起動ごとに変わるので、この表の外 (接続できる uid の制限 `ollama.nft` は、これまでどおり)。

@@ -239,6 +239,21 @@ fn the_policy_of_the_index_token_is_only_what_the_indexing_calls() {
     assert!(tokens.contains("ai_router_token_for_workers") && tokens.contains("AI_ROUTER_WORKER_TOKEN=\"$(ai_router_token_for_workers)\""));
 }
 
+/// Ollama's port has an owner table like the others': loaded by Ollama's own start (so it is in place before Ollama listens, and
+/// no other uid takes the port while the unit is down); and no such table where there is no Ollama (RS-11).
+#[test]
+fn ollamas_port_has_an_owner_table_loaded_at_its_start() {
+    let table = rendered_file("", "/etc/rag-system/loopback-guard/owner-ollama.nft");
+    assert!(table.contains("table inet rag_own_ollama") && table.contains("tcp dport 11434") && table.contains("system.slice/ollama.service"), "{table}");
+    assert!(table.contains("reject with tcp reset"), "{table}");
+    let dropin = rendered_file("", "/etc/systemd/system/ollama.service.d/guard.conf");
+    let loads: Vec<&str> = dropin.lines().filter(|line| line.starts_with("ExecStartPre=")).collect();
+    assert!(loads.iter().any(|line| line.ends_with("/owner-ollama.nft")) && loads.iter().any(|line| line.ends_with("/ollama.nft")), "both tables are loaded at its start: {dropin}");
+    // The unit that a table's file belongs to is Ollama's, so a change of the file restarts it.
+    let script = setup_sources();
+    assert!(script.contains("[[ \"$name\" == \"ollama\" ]]") && script.contains("printf '%s\\n' ollama"));
+}
+
 /// The first table the setup imports: what `endpoints::parse` takes, whatever
 /// the key of the embedding server is.
 #[test]
