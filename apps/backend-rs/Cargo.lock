@@ -65,6 +65,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-contract"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
 name = "ai-harness"
 version = "0.1.0"
 dependencies = [
@@ -131,10 +140,10 @@ dependencies = [
 name = "ai-router-client"
 version = "0.1.0"
 dependencies = [
+ "ai-contract",
  "base64 0.22.1",
  "bytes",
  "futures",
- "rag-core",
  "reqwest",
  "serde",
  "serde_json",
@@ -2492,6 +2501,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 name = "rag-core"
 version = "0.1.0"
 dependencies = [
+ "ai-contract",
  "argon2",
  "async-trait",
  "axum",

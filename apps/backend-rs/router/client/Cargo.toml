@@ -1,9 +1,9 @@
 # The typed client of AI-Router's API: what RAG-System, and any app that embeds
 # the AI features, calls it by (ai-router-2026-11-01.md section 10, step C1).
 #
-# It builds on rag-core alone, as ai-router and ai-harness do, and the router
+# It builds on ai-contract alone (rag-core is each side's own), and the router
 # builds on it for the types both sides read (`GET /v1/capabilities`): the
-# direction is client -> rag-core, router -> client, so nothing circles. When
+# direction is client -> contract, router -> client, so nothing circles. When
 # the router moves to a repository of its own (step D2), this is the crate the
 # app takes by a tag.
 [package]
@@ -20,11 +20,11 @@ name = "ai_router_client"
 path = "src/lib.rs"
 
 [dependencies]
-rag-core = { path = "../../core" }
+ai-contract = { path = "../../contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The client itself comes from the caller (`rag_core::http::Clients::ai`: no
-# redirect followed, no credential of its own); only its request builder is used.
+# The client itself comes from the caller (its `Clients::ai`: no redirect
+# followed, no credential of its own); only its request builder is used.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart"] }
 futures = "0.3"
 bytes = "1"

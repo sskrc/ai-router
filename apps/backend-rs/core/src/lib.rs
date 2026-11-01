@@ -5,14 +5,15 @@
 //! these modules as `fs::common::*`; an AI node builds this crate alone
 //! (architecture-review-workspace-2026-10-19.md).
 
+// What AI-Router answers, in the contract crate; the old paths stay.
+pub use ai_contract::{ai_services, byte_lines, thinking};
+
 pub mod ai_backends;
 pub mod ai_service_client;
-pub mod ai_services;
 pub mod anthropic_compat;
 pub mod arbiter;
 pub mod audit;
 pub mod backend_runtime;
-pub mod byte_lines;
 pub mod config;
 pub mod convert_broker;
 pub mod converter;
@@ -50,7 +51,6 @@ pub mod scratch;
 pub mod settings;
 pub mod setup_constants;
 pub mod text_tokens;
-pub mod thinking;
 pub mod tool_draft;
 pub mod tool_policy;
 pub mod transcription;

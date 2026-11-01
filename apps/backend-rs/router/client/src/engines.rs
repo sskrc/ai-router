@@ -13,9 +13,9 @@
 //! empty: a caller offers nothing then, and the router refuses a job it is asked
 //! for. It never carries a URL, a group or a key.
 
-use rag_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice};
-use rag_core::ai_service_client::music::MusicCapabilities;
-use rag_core::ai_services::Family;
+use ai_contract::engine::{EngineAbout, SeparationModel, Voice};
+use ai_contract::music::MusicCapabilities;
+use ai_contract::ai_services::Family;
 use crate::client::{RouterClient, CONTROL_TIMEOUT};
 use crate::error::Result;
 use reqwest::Method;

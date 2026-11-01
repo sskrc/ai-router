@@ -7,9 +7,9 @@
 //! it may use; a kind of service that is not in `services` is not the token's.
 //! It never carries a URL, a group or a key.
 
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::ai_services::ServiceKind;
-use rag_core::thinking::{ThinkingLevel, ThinkingSupport};
+use ai_contract::lease::LeaseClass;
+use ai_contract::ai_services::ServiceKind;
+use ai_contract::thinking::{ThinkingLevel, ThinkingSupport};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

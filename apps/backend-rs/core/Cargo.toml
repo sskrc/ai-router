@@ -12,9 +12,10 @@ workspace = true
 
 [features]
 # The setup's shell and the source scans, for the backend's tests too.
-test-support = ["dep:ts-rs"]
+test-support = ["dep:ts-rs", "ai-contract/test-support"]
 
 [dependencies]
+ai-contract = { path = "../contract" }
 libc = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

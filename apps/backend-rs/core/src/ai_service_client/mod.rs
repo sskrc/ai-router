@@ -66,12 +66,7 @@ pub struct ImageInput<'a> {
 
 pub use crate::http::{ProbeOutcome, StatusProbe};
 
-/// What the clip service answers for search queries.
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct EncodedTexts {
-    pub model: Option<String>,
-    pub vectors: Vec<Option<Vec<f32>>>,
-}
+pub use ai_contract::engine::EncodedTexts;
 
 #[derive(serde::Deserialize)]
 struct BatchReply<T> {

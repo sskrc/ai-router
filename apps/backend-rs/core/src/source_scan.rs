@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// The backend's directory (apps/backend-rs), which holds both crates: the
-/// backend's sources in `src/`, rag-core's in `core/src/`
+/// The backend's directory (apps/backend-rs), which holds the crates: the
+/// backend's sources in `src/`, rag-core's in `core/src/`, the contract's in
+/// `contract/src/`
 /// (architecture-review-workspace-2026-10-19.md).
 pub const BACKEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
@@ -89,7 +90,7 @@ fn only_for_tests(root: &Path, path: &Path) -> bool {
     }
 }
 
-/// Every `.rs` file of both crates, with its path relative to the backend's
+/// Every `.rs` file of the three crates, with its path relative to the backend's
 /// directory (`src/api/files.rs`, `core/src/env.rs`), except the modules only
 /// the tests build ([`only_for_tests`]).
 pub fn rust_sources() -> Vec<(String, PathBuf)> {
@@ -100,7 +101,7 @@ pub fn rust_sources() -> Vec<(String, PathBuf)> {
 pub fn rust_sources_all() -> Vec<(String, PathBuf)> {
     let root = Path::new(BACKEND_DIR);
     let mut files = Vec::new();
-    let mut stack = vec![root.join("src"), root.join("core/src")];
+    let mut stack = vec![root.join("src"), root.join("core/src"), root.join("contract/src")];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

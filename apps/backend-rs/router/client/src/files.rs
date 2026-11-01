@@ -61,11 +61,11 @@ impl RouterClient {
     pub async fn file_content(&self, id: &str, max_bytes: usize) -> Result<Vec<u8>> {
         let response = self.send(self.request(Method::GET, &format!("/v1/files/{id}/content")), WORK_TIMEOUT).await?;
         if response.content_length().is_some_and(|length| length > max_bytes as u64) {
-            return Err(Error::Unreadable(rag_core::http::body_too_large(max_bytes)));
+            return Err(Error::Unreadable(crate::body::body_too_large(max_bytes)));
         }
-        let body = rag_core::http::read_capped(response, max_bytes).await.map_err(Error::Unreachable)?;
+        let body = crate::body::read_capped(response, max_bytes).await.map_err(Error::Unreachable)?;
         if body.truncated {
-            return Err(Error::Unreadable(rag_core::http::body_too_large(max_bytes)));
+            return Err(Error::Unreadable(crate::body::body_too_large(max_bytes)));
         }
         Ok(body.bytes)
     }

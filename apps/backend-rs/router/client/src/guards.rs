@@ -1,6 +1,7 @@
 //! What the client may not become: it is the crate an app takes from AI-Router's
-//! repository (ai-router-2026-11-01.md section 10), so it builds on `rag-core`
-//! alone, and the one thing it adds to a call is the token it was given.
+//! repository (ai-router-2026-11-01.md section 10), so it builds on `ai-contract`
+//! alone (not on rag-core, which an app has a copy of its own), and the one
+//! thing it adds to a call is the token it was given.
 
 use std::path::{Path, PathBuf};
 
@@ -23,10 +24,10 @@ fn code_lines(text: &str) -> impl Iterator<Item = &str> {
 }
 
 #[test]
-fn the_client_depends_on_rag_core_alone() {
+fn the_client_depends_on_the_contract_alone() {
     let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let dependencies = manifest.split("[dependencies]").nth(1).unwrap_or_default().split("\n[").next().unwrap_or_default();
-    for crate_name in ["fs", "ai-router", "ai-harness"] {
+    for crate_name in ["fs", "ai-router", "ai-harness", "rag-core"] {
         assert!(
             !dependencies.lines().any(|line| line.trim_start().starts_with(&format!("{crate_name} ")) || line.trim_start().starts_with(&format!("{crate_name}="))),
             "the client depends on {crate_name}"
@@ -34,7 +35,7 @@ fn the_client_depends_on_rag_core_alone() {
     }
 }
 
-/// The caller gives the HTTP client (`rag_core::http::Clients`, which follows no
+/// The caller gives the HTTP client (its `Clients::ai`, which follows no
 /// redirect), and the token is in the one place that makes a request.
 #[test]
 fn the_client_makes_no_http_client_and_reads_no_environment() {

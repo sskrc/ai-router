@@ -5,8 +5,8 @@
 use crate::client::{class_name, RouterClient, CONTROL_TIMEOUT};
 use crate::error::Result;
 use reqwest::Method;
-use rag_core::ai_services::Family;
-use rag_core::arbiter::gpu::LeaseClass;
+use ai_contract::ai_services::Family;
+use ai_contract::lease::LeaseClass;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

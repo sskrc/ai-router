@@ -7,7 +7,7 @@
 # (harness/: the chat's loop and the tools it runs itself, which builds on
 # rag-core alone and which the backend uses; ai-router-2026-11-01.md B5).
 [workspace]
-members = [".", "core", "router", "router/client", "harness"]
+members = [".", "core", "contract", "router", "router/client", "harness"]
 
 [workspace.package]
 # The system's version, which the sidebar shows with the commit build.rs reads

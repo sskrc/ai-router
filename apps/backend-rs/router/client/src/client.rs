@@ -2,8 +2,8 @@
 
 use crate::capabilities::Capabilities;
 use crate::error::{code_of, Error, Result};
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::http::{join_url, read_capped, ERROR_BODY_MAX_BYTES};
+use crate::body::{join_url, read_capped, ERROR_BODY_MAX_BYTES};
+use ai_contract::lease::LeaseClass;
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -14,7 +14,7 @@ pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a call that does the router's work waits: a model may have to be
 /// loaded before it runs.
-pub(crate) const WORK_TIMEOUT: Duration = rag_core::http::INFERENCE_REQUEST_TIMEOUT;
+pub(crate) const WORK_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The most a JSON answer of the router may be before it is refused.
 pub(crate) const JSON_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -74,12 +74,12 @@ pub(crate) fn class_name(class: LeaseClass) -> &'static str {
 }
 
 impl RouterClient {
-    /// The router at `base_url`, asked with `token` through the `ai` client of
-    /// `clients` (which follows no redirect, and carries no credential of its
-    /// own). None when the address or the token is blank: that is an app with no
-    /// router set, which has no AI features, not a router that does not answer.
-    pub fn of(clients: &rag_core::http::Clients, base_url: &str, token: &str) -> Option<Self> {
-        Self::new(clients.ai.clone(), base_url, token)
+    /// The router at `base_url`, asked with `token` through `http` (a client
+    /// that follows no redirect and carries no credential of its own). None
+    /// when the address or the token is blank: that is an app with no router
+    /// set, which has no AI features, not a router that does not answer.
+    pub fn of(http: &reqwest::Client, base_url: &str, token: &str) -> Option<Self> {
+        Self::new(http.clone(), base_url, token)
     }
 
     pub(crate) fn new(http: reqwest::Client, base_url: &str, token: &str) -> Option<Self> {
@@ -125,7 +125,7 @@ impl RouterClient {
 
     /// The answer's body read as `T`.
     pub(crate) async fn json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
-        rag_core::http::read_json_as_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreadable)
+        crate::body::read_json_as_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreadable)
     }
 
     /// A request sent and its JSON answer read.

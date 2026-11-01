@@ -1,0 +1,47 @@
+# AI-Router を別のリポジトリに分ける (段 D2、2026-11-02)
+
+方針は [ai-router-remaining-2026-11-02.md](../plan/open/ai-router-remaining-2026-11-02.md) の「D2 の手順」。設計は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の §10。
+**この文書は書き足していく。今は「段 0 と段 1 の途中」まで。D2 は済んでいない (下の「状態」)。**
+
+利用者の許可 (2026-11-02): GitHub の利用者 `sskrc` の下に**非公開の**リポジトリ `ai-router` を作る・`git filter-repo` で履歴を書き換えた**写し**をそこへ push する・このリポジトリの main に AI-Router の部分を外す**通常のコミット**を積む。このリポジトリの履歴の書き換え・force push・公開リポジトリは許可の外。
+
+## 段 0: 始める前の状態 (済み)
+
+- 始点のコミット: `04eb7ba48911255df04e14ec9dde63c9bd8700ee`。目印のタグ `pre-ai-router-split-2026-11-02` をこのコミットに打って push した。
+- この時点で通ったもの: `cargo test --workspace` (2,466 件、落ちるのは無し・3 件は ignored)・`cargo clippy --workspace --all-targets -- -D warnings` (0 件)・`tsc` (frontend-web・ui-kit・chat-ui・ai-types・ai-router-admin・ai-router-sdk-ts・example-minimal-chat)・`eslint` (エラー 0、frontend-web の警告 103 は前から)・`vitest` (frontend-web 1,813・ui-kit 211・chat-ui 309・ai-router-admin 46・ai-router-sdk-ts 71)・`chat-ui` の `check:example` (8 件)・`example-minimal-chat` の `check:example` (15 件)・`scripts/check-settings-registry.sh`・`scripts/check-doc-links.py` (656 ファイル、0 件)。
+- 前からの 1 件: `scripts/check-code-doc-refs.py` が `sqlite_preview.rs` の `security-review-2026-10-07.md has no PA-12` と `webvensimEmbed.ts` の `docs/EMBEDDING.md` を挙げる (この段の前からで、触っていない)。
+
+## 段 1: このリポジトリの中で先に直す
+
+### 1-a. `ai-contract` を切った (AI-Router の答えの型)
+
+`apps/backend-rs/contract/` (`ai-contract`、lib 名 `ai_contract`)。I/O も状態も持たず、serde と (試験用の) ts-rs だけに頼る。**AI-Router の答えを読む側 (アプリ・`ai-router-client`) と、答える側 (rag-core の AI の部分・router) が、互いに頼らずに同じ型を読む**ための crate。
+
+| 何 | 元の場所 | 今の場所 |
+| --- | --- | --- |
+| `ServiceKind`・`Family`・`Offered` (AI サービスの系統) | `core/src/ai_services.rs` | `contract/src/ai_services.rs` |
+| `ThinkingLevel`・`ThinkingSupport`・`ThinkingAsk` ほか | `core/src/thinking.rs` | `contract/src/thinking.rs` |
+| `ByteLineBuffer` (SSE・NDJSON の行切り) | `core/src/byte_lines.rs` | `contract/src/byte_lines.rs` |
+| `LeaseClass` | `core/src/arbiter/gpu.rs` | `contract/src/lease.rs` |
+| `EngineAbout`・`Credit`・`Voice`・`SeparationModel`・`OutputShape`・`audio_extension`・`separation_stem_max_bytes`・プロトコルの上限の定数・`EncodedTexts` | `core/src/ai_service_client/heavy.rs`・`mod.rs` | `contract/src/engine.rs` |
+| `MusicPlan`・`MusicLength`・`ScoreDialect`・`MusicCapabilities` | `core/src/ai_service_client/music.rs` | `contract/src/music.rs` (`checked` は `pub` にした) |
+
+rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`ai_service_client::heavy`・`music`・`arbiter::gpu` の再エクスポートで、**今までのパス (`common::ai_services` など) をそのまま使える**。呼び出し側は 1 行も変えていない。サービスへの HTTP の呼び出し (`AiService` の method・`RemoteJob`・`SpeechRequest` ほか) は、サービスと話すのは AI-Router だけなので rag-core に残した (D2 で AI-Router へ移る)。
+
+**`music_score` は動かさなかった。** §10 の一覧は「AI-Router へ移す」と書くが、`router/`・`harness/` は 1 行も読んでおらず、RAG-System の画面の楽譜 (メタデータ・検証) だけが読む。RAG-System に残る。
+
+### 1-b. `ai-router-client` が rag-core を読まなくなった
+
+アプリが `ai-router-client` を git の依存 (タグ) で取るとき、AI-Router の rag-core (別の写し) を一緒に連れてこないために。
+
+- 依存は `ai-contract` だけ (`rag-core` は外した。番人 `the_client_depends_on_the_contract_alone` が、`fs`・`ai-router`・`ai-harness`・`rag-core` のどれにも頼らないことを見る)。
+- `RouterClient::of` は `&rag_core::http::Clients` でなく `&reqwest::Client` を受ける (アプリの `Clients::ai`)。アプリ側の入口は `services::ai_router::router_client(&clients, url, token)` の 1 つ (`clients.ai` を触るファイルを増やさない。`http.rs` の名簿の番人に合わせた)。
+- 上限付きで本文を読む小さな道具 (`read_capped`・`read_json_as_capped`・`join_url`・`body_too_large`) は `router/client/src/body.rs` に持つ (rag-core の `http` と同じ読み方の写し 約 50 行。**ずれの恐れがある基盤**として次の一覧に載せる)。
+
+### 確かめたこと (1-a・1-b)
+
+`cargo test --workspace` 2,466 件・clippy 0 件。ビルドの版を数える `build_version` の番人は、`include_str!` が `contract/` から `deploy/ai-services.json` を読むため、`core/src/source_scan.rs` の走査に `contract/src` を足して通した。
+
+## 状態
+
+D2 は**途中**。段 1 の残りは、次のとおり (事実は [ai-router-split-coupling-2026-11-02.md](../research/open/ai-router-split-coupling-2026-11-02.md))。

@@ -670,6 +670,7 @@ mod tests {
         "core/src/http.rs",
         "core/src/llm.rs",
         "src/search/photos.rs",
+        "src/services/ai_router.rs",
         "src/services/clip.rs",
         "src/services/liveness.rs",
         "src/ai_chat/voice.rs",
@@ -706,6 +707,7 @@ mod tests {
     /// an AI service.
     const BOUNDED_READ_FILES: &[&str] = &[
         "src/ai_chat/attachments.rs",
+        "src/services/ai_router.rs",
         "src/ai_chat/provider.rs",
         "src/ai_chat/runtime.rs",
         "core/src/ai_service_client/mod.rs",

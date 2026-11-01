@@ -15,7 +15,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub use rag_core::ai_service_client::EncodedTexts;
+pub use ai_contract::engine::EncodedTexts;
 
 /// How long a transcription is waited for: what the router waits for the speech service.
 const TRANSCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -120,9 +120,9 @@ impl RouterClient {
     /// Say `request.input` aloud. A WAV (PCM 16 bit, mono).
     pub async fn speech(&self, request: &SpeechRequest<'_>, options: &CallOptions) -> Result<Vec<u8>> {
         let response = self.send(options.apply(self.request(Method::POST, "/v1/audio/speech").json(request)), WORK_TIMEOUT).await?;
-        let body = rag_core::http::read_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreachable)?;
+        let body = crate::body::read_capped(response, JSON_MAX_BYTES).await.map_err(Error::Unreachable)?;
         if body.truncated {
-            return Err(Error::Unreadable(rag_core::http::body_too_large(JSON_MAX_BYTES)));
+            return Err(Error::Unreadable(crate::body::body_too_large(JSON_MAX_BYTES)));
         }
         Ok(body.bytes)
     }

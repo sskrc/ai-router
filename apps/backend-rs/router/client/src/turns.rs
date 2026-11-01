@@ -12,7 +12,7 @@
 
 use crate::client::{RouterClient, CONTROL_TIMEOUT};
 use crate::error::{Error, Result};
-use rag_core::byte_lines::ByteLineBuffer;
+use ai_contract::byte_lines::ByteLineBuffer;
 use futures::StreamExt;
 use reqwest::Method;
 use serde::Serialize;
