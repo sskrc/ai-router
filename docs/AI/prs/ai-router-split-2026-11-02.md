@@ -72,6 +72,18 @@ harness は `pub use ai_host_contract::{contract, error_text, limits, lines, tex
 - 試験の材料 `wav_bytes`・`png_bytes`・`SAMPLE_SCORE`・`yue2_music` を `contract/src/testing.rs` (`test-support` の feature) へ。`fs` の偽の AI-Router・偽のジョブが使う。`ai_service_client::mock` が再エクスポート。
 - 残り (決めた): `ai_backends::{AiAssignments, Purpose}` は RAG-System の設定の型で、rag-core に残す (AI-Router の写しでは `traits` の側だけが残る)。`RowLiveness` は `fs` の本番の読みを `&Liveness` に替えた (`separation_served`・`upscale_served`)。`impl RowLiveness for Liveness` は、`server_ports.rs` (ハーネスのループの試験専用の入口) が消えるまで残る。
 
+### 1-i (一部). `hostTools.generated.ts` を host-contract の試験が書く
+
+呼び手のツールの型は `ai-host-contract` の型なので、TypeScript を書く試験も crate の中に移した (`host-contract/src/contract.rs` の `ts_tests`。`RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts` で書く)。生成物の内容は同じで、先頭の「Made from」の行だけが変わった。`chatTools`・`aiApi`・`userJobs` は未。
+
+### 試験の振り分け (B) の台帳
+
+`apps/backend-rs/src/ai_chat/loop_tests/` は始点で 16 ファイル・5,185 行・試験 122 件。1 件ずつ振り分けた結果をここに積む (旧い試験名 → 新しい場所、または重複で消した理由)。
+
+| 旧い試験 (`ai_chat::loop_tests::…`) | 新しい場所・理由 |
+| --- | --- |
+| `host_tools::the_frontend_types_are_generated_from_the_card` | `ai-host-contract` の `contract::ts_tests::the_frontend_types_are_generated_from_the_card` (移した。内容は同じ) |
+
 ## 状態
 
 D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。

@@ -305,4 +305,41 @@ mod ts_tests {
         let decl = HostToolSpec::decl(&ts_rs::Config::new());
         assert!(decl.contains("target_args?") && decl.contains("family?"), "{decl}");
     }
+
+    /// The TypeScript of the wire between a turn and the app that calls it
+    /// (`apps/ai-types/src/hostTools.generated.ts`): with `RAG_WRITE_GENERATED`
+    /// set this test writes it, and either way it fails when the file on disk
+    /// is not what the types say.
+    #[test]
+    fn the_frontend_types_are_generated_from_the_card() {
+        let cfg = ts_rs::Config::new().with_large_int("number");
+        let exported = |declaration: String| match declaration.strip_prefix("type ") {
+            Some(rest) => format!("export type {rest}\n\n"),
+            None => format!("{}\n\n", declaration.replacen("\ntype ", "\nexport type ", 1)),
+        };
+        let mut out = String::from(
+            "// Made from apps/backend-rs/host-contract/src/contract.rs by its test\n\
+             // `the_frontend_types_are_generated_from_the_card`. Not to be edited:\n\
+             // run `RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
+        );
+        for declaration in [
+            CardFormat::decl(&cfg),
+            CardPreview::decl(&cfg),
+            ApprovalCard::decl(&cfg),
+            HostApproval::decl(&cfg),
+            HostToolSpec::decl(&cfg),
+            HostPhase::decl(&cfg),
+            HostToolCall::decl(&cfg),
+            HostToolOutcome::decl(&cfg),
+        ] {
+            out.push_str(&exported(declaration));
+        }
+        let out = out.trim_end().to_string() + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ai-types/src/hostTools.generated.ts");
+        if std::env::var_os("RAG_WRITE_GENERATED").is_some() {
+            std::fs::write(&path, &out).unwrap();
+        }
+        let written = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(written == out, "hostTools.generated.ts is not what its test makes: write it again with RAG_WRITE_GENERATED=1 and commit it");
+    }
 }
