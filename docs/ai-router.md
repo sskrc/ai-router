@@ -158,6 +158,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 ai_router [--config <file>] serve
 ai_router [--config <file>] token create --name <名前> --policy <JSON のファイル>
 ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
+ai_router [--config <file>] token rotate-session-key
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
 ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
@@ -169,6 +170,10 @@ ai_router [--config <file>] bundles set <JSON のファイル>
 ### token set-policy
 
 生きているトークンに別の方針を当てます。秘密は変わりません (新しいトークンは作りません)。サーバーは、そのトークンの次の要求から新しい方針を読みます。セットアップは、`rag-system` のトークンにこれを毎回使い、セットアップの書いた方針に当て直します。
+
+### token rotate-session-key
+
+短いトークンの署名の鍵を新しくし、世代を 1 つ進めます。これまでの短いトークンは、サーバーの次の要求から全部断られます。鍵が漏れたとき・全部の画面を一度にログアウトさせたいときに使います。
 
 ### token create
 
@@ -201,6 +206,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
 | `cors_origins` | 画面から直接つなぐときに許す出どころ (`https://host[:port]`、パスなし) | なし |
 | `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
+| `session_tokens_per_user` | 利用者 1 人が持てる、期限の来ていない短いトークンの数 | 32 |
 | `skip_confirmation` | 呼び手が、確認のカードを待たずに実行させてよいか (`approval_mode: full`・`always_allow`)。信頼できる呼び手 (自分のサーバー) のトークンにだけ付ける | `false` |
 
 `builtin:` の提供元は `files`・`photos`・`media`・`web`・`generate`・`code`・`agent` です。
@@ -314,6 +320,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
+| 429 | `too_many_session_tokens` | 同じ利用者が、期限の来ていない短いトークンを `session_tokens_per_user` 持っている |
 | 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`) か、一時の領域の合計 (`spool_mb`) の上限に達している (`Retry-After` 5 秒) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
 | 403 | `class_not_allowed`・`admin_required`・`approval_mode_not_allowed` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ・`skip_confirmation` でないトークンが `approval_mode: full` か `always_allow` を書いた |
@@ -533,6 +540,8 @@ curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H '
   | `files_bytes`・`files_ttl_seconds`・`rate_per_minute` | 元の値以下 |
 - 短いトークンは、AI-Router の秘密の鍵 (`router.db` の `secrets`) で署名した、主張 (元のトークンの id・利用者・期限・狭め方) です。AI-Router は保存せず、使われるたびに、署名・期限・元のトークンが取り消されていないことを確かめ、**そのときの**元のトークンの方針を狭め直します。元のトークンを取り消せば、短いトークンも使えなくなります。
 - 同時実行数と要求の回数は、元のトークンと分け合います。`GET /v1/capabilities` は、狭めた方針を返します。
+- **1 人あたりの数**: 同じ利用者 (`end_user`) が、期限の来ていない短いトークンを、元のトークンの方針の `session_tokens_per_user` (既定 32) より多くは作れません (429 `too_many_session_tokens`。数えるのはメモリの中で、AI-Router を起こし直すと数え直します)。
+- **鍵の入れ替え**: 短いトークンの署名の鍵には世代があります。`ai_router token rotate-session-key` か `POST /admin/session-key/rotate` で鍵を替えると、それより前に作った**短いトークンは全部**、次の要求から断られます (元のトークンは変わりません)。1 つだけ止めたいときは、元のトークンを取り消します (そのトークンの短いトークンが全部止まります)。
 
 ### 順番待ち (GPU)
 
@@ -714,6 +723,7 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | --- | --- |
 | `GET /admin/tokens` | 取り消したものも含む全部のトークン: `{tokens: [{id, name, created_at, revoked_at, policy}]}`。秘密もハッシュも出さない |
 | `POST /admin/tokens` | `{name, policy}` で作る。`201` で `{token, secret}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
+| `POST /admin/session-key/rotate` | 短いトークンの署名の鍵を新しくする (`{"generation"}` を返す)。前の短いトークンは全部断られる |
 | `PUT /admin/tokens/{id}/policy` | `{policy}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針 |
 | `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る |
 | `GET /admin/endpoints` | `{rows, status, checked_at}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとの `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded` |

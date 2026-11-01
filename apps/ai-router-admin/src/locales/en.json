@@ -147,6 +147,10 @@
         "label": "Requests per minute",
         "hint": "A request past this is refused with 429."
       },
+      "sessionTokens": {
+        "label": "Short tokens per user",
+        "hint": "How many short tokens one user may hold that have not ended. A request past this is refused with 429 (default 32)."
+      },
       "providers": {
         "label": "Providers of built-in tools",
         "hint": "The tools of a provider that is not checked cannot be used.",

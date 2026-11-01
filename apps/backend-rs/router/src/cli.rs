@@ -15,6 +15,7 @@ commands:
   serve                                      run the server
   token create --name <name> --policy <file> make a token; it is printed once, to stdout
   token set-policy <id|name> --policy <file> give a live token another policy (its secret stays)
+  token rotate-session-key                   a new key for the short tokens: every short token made before is refused
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
   endpoints import [--if-empty] <file|->     replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
@@ -39,6 +40,7 @@ pub enum Command {
 pub enum Admin {
     TokenCreate { name: String, policy: String },
     TokenSetPolicy { which: String, policy: String },
+    TokenRotateSessionKey,
     TokenList,
     TokenRevoke { which: String },
     EndpointsImport { file: String, if_empty: bool },
@@ -87,6 +89,7 @@ pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
             })
         }
         ["token", "set-policy", which, "--policy", policy] => Command::Admin(Admin::TokenSetPolicy { which: which.to_string(), policy: policy.to_string() }),
+        ["token", "rotate-session-key"] => Command::Admin(Admin::TokenRotateSessionKey),
         ["token", "list"] => Command::Admin(Admin::TokenList),
         ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
         ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: false }),
@@ -166,6 +169,10 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             let record = tokens::set_policy_of(&db, &which, Policy::parse(&read_input(&policy, stdin)?)?)?;
             writeln!(err, "token {:?} (id {}) has the policy it was given; the server reads it from the token's next request.", record.name, record.id)?;
         }
+        Admin::TokenRotateSessionKey => {
+            let generation = db.rotate_session_key()?;
+            writeln!(err, "the short tokens' key is replaced (generation {generation}); every short token made before is refused from the server's next request.")?;
+        }
         Admin::TokenList => {
             writeln!(out, "{:<14}{:<24}{:<10}{:<22}SERVICES", "ID", "NAME", "STATE", "CREATED")?;
             for token in tokens::list(&db)? {
@@ -221,6 +228,7 @@ mod tests {
         assert_eq!(one("--config=/x.toml token list").config, Some(PathBuf::from("/x.toml")));
         assert_eq!(one("token create --name chat --policy p.json").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "p.json".into() }));
         assert_eq!(one("token create --policy - --name chat").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "-".into() }));
+        assert_eq!(one("token rotate-session-key").command, Command::Admin(Admin::TokenRotateSessionKey));
         assert_eq!(one("token revoke abc").command, Command::Admin(Admin::TokenRevoke { which: "abc".into() }));
         assert_eq!(one("endpoints import -").command, Command::Admin(Admin::EndpointsImport { file: "-".into(), if_empty: false }));
         assert_eq!(one("endpoints import --if-empty t.json").command, Command::Admin(Admin::EndpointsImport { file: "t.json".into(), if_empty: true }));

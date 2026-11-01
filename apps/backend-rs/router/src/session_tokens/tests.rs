@@ -71,7 +71,7 @@ async fn a_short_token_is_checked_every_time() {
 
     // Out of time.
     let key = env.db.session_key().unwrap();
-    let old = issue(&key, &Claims { t: tokens::list(&env.db).unwrap()[0].id.clone(), u: "alice".into(), e: 1, n: Narrowing::default() });
+    let old = issue(&key, &Claims { t: tokens::list(&env.db).unwrap()[0].id.clone(), u: "alice".into(), e: 1, n: Narrowing::default(), g: 0 });
     assert_eq!(env.get(&old, "/v1/capabilities").await.status.as_u16(), 401);
 
     // A short token does not make a short token, and the token's own answer is
@@ -82,6 +82,48 @@ async fn a_short_token_is_checked_every_time() {
     // It falls with the token.
     tokens::revoke(&env.db, "app").unwrap();
     assert_eq!(env.get(&short, "/v1/capabilities").await.status.as_u16(), 401);
+}
+
+/// A new key ends every short token at once (RS-9): the one made before the rotation is refused, one made
+/// after it works, the token the old one stood on is untouched, and the answer of the admin's way carries
+/// the generation. Only an admin token may rotate.
+#[tokio::test]
+async fn a_new_key_ends_every_short_token_made_before() {
+    let env = Env::new(rows());
+    let token = env.token("app", PARENT);
+    let admin = env.token("admin", r#"{"admin": true}"#);
+    let before = mint(&env, &token, json!({"end_user": "alice"})).await.1["token"].as_str().unwrap().to_string();
+    assert_eq!(env.get(&before, "/v1/capabilities").await.status.as_u16(), 200);
+    assert_eq!(env.post_json(&token, "/admin/session-key/rotate", &[], json!({})).await.status.as_u16(), 403, "an app's token cannot rotate it");
+    let rotated = env.post_json(&admin, "/admin/session-key/rotate", &[], json!({})).await;
+    assert_eq!((rotated.status.as_u16(), rotated.json()["generation"].as_u64()), (200, Some(1)));
+    assert_eq!(env.get(&before, "/v1/capabilities").await.status.as_u16(), 401, "made under the key that was replaced");
+    assert_eq!(env.get(&token, "/v1/capabilities").await.status.as_u16(), 200, "the token it stood on is as it was");
+    let after = mint(&env, &token, json!({"end_user": "alice"})).await.1["token"].as_str().unwrap().to_string();
+    assert_eq!(env.get(&after, "/v1/capabilities").await.status.as_u16(), 200);
+    // The key alone is not what is checked: the generation in the claims is too (the same key with the old generation).
+    let (generation, key) = env.db.session_signing().unwrap();
+    assert_eq!(generation, 1);
+    let stale = issue(&key, &Claims { t: tokens::list(&env.db).unwrap().iter().find(|t| t.name == "app").unwrap().id.clone(), u: "alice".into(), e: 9_999_999_999, n: Narrowing::default(), g: 0 });
+    assert_eq!(env.get(&stale, "/v1/capabilities").await.status.as_u16(), 401);
+    assert_eq!(env.db.rotate_session_key().unwrap(), 2);
+}
+
+/// One end user cannot have more short tokens that have not ended than the token's policy says, and
+/// another user is not held back by it (RS-9).
+#[tokio::test]
+async fn one_user_cannot_hold_more_short_tokens_than_the_policy_says() {
+    let env = Env::new(rows());
+    let token = env.token("app", &PARENT.replace("\"files_bytes\"", "\"session_tokens_per_user\": 2, \"files_bytes\""));
+    for _ in 0..2 {
+        assert_eq!(mint(&env, &token, json!({"end_user": "alice"})).await.0.as_u16(), 200);
+    }
+    let (status, body) = mint(&env, &token, json!({"end_user": "alice"})).await;
+    assert_eq!((status.as_u16(), body["error"]["code"].as_str()), (429, Some("too_many_session_tokens")));
+    assert_eq!(mint(&env, &token, json!({"end_user": "bob"})).await.0.as_u16(), 200, "another user");
+    // The default is room to spare.
+    assert_eq!(crate::policy::Policy::default().session_tokens_per_user, 32);
+    assert!(crate::policy::Policy::parse(r#"{"session_tokens_per_user": 0}"#).is_err());
 }
 
 /// What is asked for is checked: who it is for, how long, and its shape.

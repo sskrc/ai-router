@@ -25,12 +25,13 @@ export interface PolicyDraft {
   filesMb: string
   filesTtlSeconds: string
   ratePerMinute: string
+  sessionTokensPerUser: string
   corsOrigins: string
   admin: boolean
   skipConfirmation: boolean
 }
 
-export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'defaultClass'
+export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'sessionTokensPerUser' | 'defaultClass'
 
 /** Why a field cannot be read, as a key of the screen's words. */
 export type FieldProblem = 'whole_number' | 'class_order'
@@ -55,6 +56,7 @@ export const emptyPolicy = (): Policy => ({
   cors_origins: [],
   admin: false,
   skip_confirmation: false,
+  session_tokens_per_user: 32,
 })
 
 const lines = (list: string[]): string => list.join('\n')
@@ -85,6 +87,7 @@ export const draftOf = (policy: Policy): PolicyDraft => ({
   filesMb: String(policy.files_bytes / MIB),
   filesTtlSeconds: String(policy.files_ttl_seconds),
   ratePerMinute: String(policy.rate_per_minute),
+  sessionTokensPerUser: String(policy.session_tokens_per_user),
   corsOrigins: lines(policy.cors_origins),
   admin: policy.admin,
   skipConfirmation: policy.skip_confirmation,
@@ -111,6 +114,7 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
   const batch = count('concurrency.batch', draft.concurrency.batch)
   const ttl = count('filesTtlSeconds', draft.filesTtlSeconds)
   const rate = count('ratePerMinute', draft.ratePerMinute)
+  const perUser = count('sessionTokensPerUser', draft.sessionTokensPerUser)
   const megabytes = Number(draft.filesMb)
   if (draft.filesMb.trim() === '' || !Number.isFinite(megabytes) || megabytes < 0) problems.filesMb = 'whole_number'
   // The default may not be more urgent than the most the token may ask for.
@@ -133,6 +137,7 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
       cors_origins: listOf(draft.corsOrigins),
       admin: draft.admin,
       skip_confirmation: draft.skipConfirmation,
+      session_tokens_per_user: perUser,
     },
   }
 }

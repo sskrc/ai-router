@@ -171,6 +171,9 @@ struct Claims {
     e: i64,
     #[serde(default)]
     n: Narrowing,
+    /// The generation of the key it was signed under (`Db::rotate_session_key`).
+    #[serde(default)]
+    g: u64,
 }
 
 type Mac256 = Hmac<Sha256>;
@@ -194,13 +197,14 @@ fn issue(key: &[u8], claims: &Claims) -> String {
 pub fn verify(db: &Db, presented: &str) -> Result<Option<TokenRecord>> {
     let Some(rest) = presented.strip_prefix(PREFIX).filter(|_| presented.len() <= MAX_CHARS) else { return Ok(None) };
     let Some((payload, signature)) = rest.split_once('.') else { return Ok(None) };
-    let key = db.session_key()?;
+    let (generation, key) = db.session_signing()?;
     let expected = sign(&key, payload);
     if !bool::from(expected.as_bytes().ct_eq(signature.as_bytes())) {
         return Ok(None);
     }
     let Some(claims) = URL_SAFE_NO_PAD.decode(payload).ok().and_then(|bytes| serde_json::from_slice::<Claims>(&bytes).ok()) else { return Ok(None) };
-    if claims.e <= now_ms() / 1000 {
+    // Signed under a key that has been replaced: made before the key was rotated.
+    if claims.e <= now_ms() / 1000 || claims.g != generation {
         return Ok(None);
     }
     let Some(parent) = tokens::live_by_id(db, &claims.t)? else { return Ok(None) };
@@ -259,12 +263,16 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     }
     // Held to the token now, so a request for more is refused at once.
     narrow(&token.policy, &request.narrow).map_err(|_| refused(StatusCode::BAD_REQUEST, "narrowing_widens"))?;
-    let key = state.db.session_key().map_err(|error| {
+    let (generation, key) = state.db.session_signing().map_err(|error| {
         tracing::error!(%error, "the signing key could not be read");
         refused(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     })?;
     let expires = now_ms() / 1000 + ttl as i64;
-    let short = issue(&key, &Claims { t: token.id.clone(), u: end_user.clone(), e: expires, n: request.narrow });
+    // One user cannot ask for short tokens without end: the count of those that have not ended is the token's to set.
+    if !state.serving.limits.issue_short_token(&token.id, &end_user, token.policy.session_tokens_per_user, now_ms() / 1000, expires) {
+        return Err(refused(StatusCode::TOO_MANY_REQUESTS, "too_many_session_tokens").retry_after(30));
+    }
+    let short = issue(&key, &Claims { t: token.id.clone(), u: end_user.clone(), e: expires, n: request.narrow, g: generation });
     if short.len() > MAX_CHARS {
         return Err(refused(StatusCode::BAD_REQUEST, "invalid_session_token_request"));
     }

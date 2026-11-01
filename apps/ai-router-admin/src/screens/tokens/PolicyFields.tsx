@@ -26,7 +26,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
   const problemText = (field: PolicyField) => (problems[field] ? <span className={styles.problem} role="alert">{t(`admin.policy.problems.${problems[field]}`)}</span> : undefined)
   const toggleService = (kind: ServiceKind) => set({ services: draft.services.includes(kind) ? draft.services.filter((one) => one !== kind) : [...draft.services, kind] })
   const toggleProvider = (key: string) => set({ providers: { ...draft.providers, [key]: !draft.providers[key] } })
-  const number = (field: 'ratePerMinute' | 'filesTtlSeconds' | 'filesMb') => (
+  const number = (field: 'ratePerMinute' | 'sessionTokensPerUser' | 'filesTtlSeconds' | 'filesMb') => (
     <input id={id(field)} type="text" inputMode="decimal" className="glass-input" value={draft[field]} aria-invalid={problems[field] ? true : undefined} onChange={(event) => set({ [field]: event.target.value })} />
   )
   const concurrency = (cls: LeaseClass) => (
@@ -91,6 +91,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         </div>
         <div className={styles.grid}>
           <RowField label={t('admin.policy.rate.label')} htmlFor={id('ratePerMinute')} hint={problemText('ratePerMinute') ?? t('admin.policy.rate.hint')}>{number('ratePerMinute')}</RowField>
+          <RowField label={t('admin.policy.sessionTokens.label')} htmlFor={id('sessionTokensPerUser')} hint={problemText('sessionTokensPerUser') ?? t('admin.policy.sessionTokens.hint')}>{number('sessionTokensPerUser')}</RowField>
         </div>
       </section>
 

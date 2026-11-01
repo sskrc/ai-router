@@ -45,6 +45,7 @@ export interface Policy {
   cors_origins: string[]
   admin: boolean
   skip_confirmation: boolean
+  session_tokens_per_user: number
 }
 
 export interface TokenRow {

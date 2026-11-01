@@ -36,7 +36,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use rag_core::config::{row_reach, AiEndpoint};
 use rag_core::llm_bundles::ModelBundle;
@@ -51,6 +51,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/tokens", get(list_tokens).post(create_token))
         .route("/admin/tokens/:id", delete(revoke_token))
         .route("/admin/tokens/:id/policy", put(set_policy))
+        .route("/admin/session-key/rotate", post(rotate_session_key))
         .route("/admin/endpoints", get(show_endpoints).put(replace_endpoints))
         .route("/admin/bundles", get(show_bundles).put(replace_bundles))
         .layer(middleware::from_fn(admin_only))
@@ -143,6 +144,14 @@ async fn set_policy(State(state): State<AppState>, Extension(Principal(caller)):
     }
     let record = state.db.run(move |db| tokens::set_policy(db, &id, policy)).await.map_err(|error| failed(error, "invalid_policy"))?;
     Ok(Json(json!({"token": token_json(&record)})))
+}
+
+/// `POST /admin/session-key/rotate`: a new key for the short tokens. Every short token made before is
+/// refused from the next request (the way to end all of them at once; one at a time is the revoking of
+/// the token they stand on).
+async fn rotate_session_key(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let generation = state.db.run(|db| db.rotate_session_key()).await.map_err(|error| failed(error, "invalid_token_request"))?;
+    Ok(Json(json!({"generation": generation})))
 }
 
 async fn revoke_token(State(state): State<AppState>, Extension(Principal(caller)): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {

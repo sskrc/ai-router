@@ -18,6 +18,7 @@ const wide = (): Policy => ({
   cors_origins: ['https://app.example.com'],
   admin: true,
   skip_confirmation: true,
+  session_tokens_per_user: 8,
 })
 
 describe('the policy form', () => {

@@ -110,6 +110,11 @@ pub struct Policy {
     /// request for it from a token without it is refused by code.
     #[serde(default)]
     pub skip_confirmation: bool,
+    /// How many short tokens one end user of the app may have that have not ended: a screen that asks
+    /// for a new one over and over is told no (429 `too_many_session_tokens`) until one ends
+    /// (ai-router-security-review-2026-11-01.md RS-9).
+    #[serde(default = "Policy::default_session_tokens_per_user")]
+    pub session_tokens_per_user: u32,
 }
 
 impl Default for Policy {
@@ -132,6 +137,9 @@ impl Policy {
     }
     fn default_rate() -> u32 {
         600
+    }
+    fn default_session_tokens_per_user() -> u32 {
+        32
     }
 
     /// A policy as an admin wrote it, checked. A file that gives `max_class`
@@ -174,6 +182,9 @@ impl Policy {
         }
         if self.rate_per_minute == 0 {
             problems.push("rate_per_minute: 0 would refuse every request".to_string());
+        }
+        if self.session_tokens_per_user == 0 {
+            problems.push("session_tokens_per_user: 0 would let no short token be made".to_string());
         }
         if self.cors_origins.len() > MAX_LIST {
             problems.push(format!("cors_origins: more than {MAX_LIST} entries"));

@@ -74,6 +74,40 @@ impl Db {
         })
     }
 
+    /// The key short tokens are signed with, and its generation: a short token carries the generation
+    /// it was signed under and is refused once the key has been replaced (`rotate_session_key`).
+    pub fn session_signing(&self) -> Result<(u64, Vec<u8>)> {
+        let key = self.session_key()?;
+        let generation = self.with(|conn| {
+            Ok(conn.query_row("SELECT value FROM secrets WHERE name = 'session_key_generation'", [], |row| row.get::<_, Vec<u8>>(0)).optional()?)
+        })?;
+        let generation = generation.and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok()).map(u64::from_be_bytes).unwrap_or(0);
+        Ok((generation, key))
+    }
+
+    /// A new signing key and the next generation, in one step: every short token made before is refused
+    /// from the next request, whatever its end (ai-router-security-review-2026-11-01.md RS-9). Returns the
+    /// new generation.
+    pub fn rotate_session_key(&self) -> Result<u64> {
+        use rand::RngCore;
+        self.with(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let current: u64 = tx
+                .query_row("SELECT value FROM secrets WHERE name = 'session_key_generation'", [], |row| row.get::<_, Vec<u8>>(0))
+                .optional()?
+                .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
+                .map(u64::from_be_bytes)
+                .unwrap_or(0);
+            let next = current + 1;
+            let mut key = vec![0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut key);
+            tx.execute("INSERT INTO secrets (name, value) VALUES ('session_key', ?1) ON CONFLICT(name) DO UPDATE SET value = excluded.value", [&key])?;
+            tx.execute("INSERT INTO secrets (name, value) VALUES ('session_key_generation', ?1) ON CONFLICT(name) DO UPDATE SET value = excluded.value", [&next.to_be_bytes().to_vec()])?;
+            tx.commit()?;
+            Ok(next)
+        })
+    }
+
     /// `work` off the async runtime's threads, for a handler: the stores'
     /// functions take the database and block on it.
     pub async fn run<T: Send + 'static>(&self, work: impl FnOnce(&Db) -> Result<T> + Send + 'static) -> Result<T> {

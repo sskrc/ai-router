@@ -96,3 +96,8 @@
 
 - `[files]` に `uploads_per_token` (既定 4) と `spool_mb` (既定 `max_file_mb` の 4 倍) を足した。要求ごとに 1 つの「場所」を取り (`FileStore::begin`。1 回の要求の複数のファイルは 1 つ)、書いたバイト数を合計に数える。超えると 429 `uploads_busy`。場所とバイトは、ファイルが預かられるか捨てられたときに戻る。
 - ツールが作った出力 (SVG など) の `mime` は変えない。ダウンロード応答に `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けた。画像を `inline` で返す道は無い。
+
+## RS-9 短いトークンの鍵の世代・利用者ごとの数
+
+- 署名の鍵に世代を持たせた (`secrets` の `session_key_generation`)。短いトークンの主張に世代 `g` が入り、今の世代と違えば断る。`ai_router token rotate-session-key` と `POST /admin/session-key/rotate` が鍵を新しくして世代を進める (前の短いトークンは全部、次の要求から断られる)。1 つだけ止めるのは元のトークンの取り消し。
+- 方針の `session_tokens_per_user` (既定 32) で、同じ利用者が持てる期限前の短いトークンの数を縛る。数えるのは `Limits` のメモリで、スキーマは変えていない (dev の `router.db` が形違いで止まらない)。
