@@ -1,0 +1,120 @@
+//! What the loop runs with: the handles it is given (`ChatContext`), what it
+//! keeps between calls (`ChatState`), and the traits by which the app that runs
+//! it lends it what is the app's: the app's own tools (`OwnHosts`), the user's
+//! storage for `run_code` (`CodeFiles`) and the conversion of a picture
+//! (`ImageCopies`). Nothing here names a store, the tree or the pools: the
+//! server makes them (`context.rs`, `server_ports.rs`) and the loop does not
+//! know whose they are.
+
+use super::*;
+
+/// The loop's state, made once with the handles. A test makes its own.
+#[derive(Default)]
+pub struct ChatState {
+    /// The cards that were run, for the turn that answers them (SC-56).
+    pub operation_runs: OperationRuns,
+    /// The trace file (`AI_CHAT_TRACE`), open while tracing is on.
+    pub trace: TraceLog,
+    /// The MCP servers as discovered.
+    pub mcp: Arc<McpHost>,
+    /// The apps that gave a turn tools, which run the cards of those tools
+    /// when they are approved.
+    pub hosts: HostRegistry,
+}
+
+/// What the loop is given. Cloned where a turn moves to a task of its own.
+#[derive(Clone)]
+pub struct ChatContext {
+    pub chat: Arc<ChatState>,
+    pub settings: Arc<dyn CurrentSettings>,
+    pub clients: rag_core::http::Clients,
+    pub llm_models: Arc<rag_core::llm::ModelCatalog<rag_core::ollama::Pulls>>,
+    pub llm_slots: Arc<rag_core::llm_slots::LlmSlots>,
+    pub row_choice: Arc<rag_core::row_choice::RowChoice>,
+    /// What answers now, as the loop asks it (`Reachability`).
+    pub liveness: Arc<dyn Reachability>,
+    /// The cards waiting for a click (`PendingStore`).
+    pub pending: Arc<dyn PendingStore>,
+    /// The files of the conversations (`ChatFiles`).
+    pub chat_files: Arc<dyn ChatFiles>,
+    /// The app's own tools (`OwnHosts`).
+    pub own: Arc<dyn OwnHosts>,
+    /// The user's storage, for `run_code` (`CodeFiles`).
+    pub code_files: Arc<dyn CodeFiles>,
+    /// The copy of a picture a model is shown (`ImageCopies`).
+    pub images: Arc<dyn ImageCopies>,
+}
+
+/// The turn an app's own tools are made for: who it is for, the rows it runs
+/// on, the message its files go under, the language, the folder the screen has
+/// open, and where a running tool tells its progress (a task's child has none).
+pub struct HostTurn<'a> {
+    pub uid: u32,
+    pub models: &'a TurnModels,
+    pub turn: Option<&'a TurnRecord>,
+    pub language: language::Language,
+    pub selected_parent_path: &'a str,
+    pub progress: Option<mpsc::Sender<Value>>,
+}
+
+/// The tools of the app that runs the loop, which run in its process, in its
+/// own name (the files of RAG-System, the media tools). The loop holds them as
+/// it holds the tools of an app it only talks to, and asks this for what a
+/// connection cannot say: the app built for the click on a card, and a call of
+/// a tool by its name with no loop around it.
+#[async_trait::async_trait]
+pub trait OwnHosts: Send + Sync {
+    /// The set of a turn: the app's own tools, then `callers`' (those of the
+    /// app that calls the chat).
+    fn set_for(&self, state: &ChatContext, turn: &HostTurn<'_>, callers: &HostToolSet) -> HostToolSet;
+
+    /// The app that runs the cards of `id` for `uid`, built for the click.
+    fn for_card(&self, state: &ChatContext, uid: u32, id: &str) -> Option<Arc<dyn HostTools>>;
+
+    /// The rows of the app's own tools (`ToolIndex`), for what runs with no
+    /// turn around it.
+    fn index(&self) -> ToolIndex;
+
+    /// A call of one of the app's own tools by its name, run as the loop runs
+    /// it. `None` when `call` names none of them.
+    async fn run_named(&self, state: &ChatContext, turn: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>>;
+}
+
+/// A file of the user's storage the sandbox is given a copy of.
+pub struct CodeInput {
+    pub name: String,
+    pub size: u64,
+    /// Where the bytes lie, as the storage's backend opened it.
+    pub path: PathBuf,
+    /// What keeps the file open until its bytes are read.
+    pub held: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+/// What `run_code` asks of the user's storage: a file read as `read_file`
+/// reads it (the same resolution, the same access check), and the save of what
+/// a run made into a folder. The sandbox itself is the harness's.
+#[async_trait::async_trait]
+pub trait CodeFiles: Send + Sync {
+    /// The file `target` of the storage, for `uid`.
+    async fn open_input(&self, state: &ChatContext, uid: u32, target: &str) -> Result<CodeInput, String>;
+
+    /// Whether `uid` may save files named `names` into the folder
+    /// `parent_path`, and that none of them is there already.
+    async fn check_save(&self, state: &ChatContext, uid: u32, parent_path: &str, names: &[String]) -> Result<(), String>;
+
+    /// Saves the conversation's files `files` (rows of what `run_code` kept:
+    /// `id`, `name`) into the folder, as `uid`. The rows of what was saved.
+    async fn save(&self, state: &ChatContext, uid: u32, parent_path: &str, files: &[Value]) -> Result<Vec<Value>, String>;
+}
+
+/// The conversion of a picture into what a model is shown: decoded and
+/// encoded again by a converter, never as it was stored (SC-25).
+#[async_trait::async_trait]
+pub trait ImageCopies: Send + Sync {
+    /// A copy of the image `bytes` of type `mime`.
+    async fn copy_bytes(&self, bytes: Vec<u8>, mime: &str) -> Result<ImageCopy, String>;
+
+    /// A small copy of a picture fetched from the web as WebP; `coder` is what
+    /// its bytes are (`sniffed_coder`).
+    async fn copy_thumbnail(&self, bytes: Vec<u8>, coder: &'static str) -> Result<ImageCopy, String>;
+}

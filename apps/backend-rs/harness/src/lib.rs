@@ -8,15 +8,107 @@
 //! of a conversation (`ports`), and the tools of the app (`contract`,
 //! `host_tools`).
 
+
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
+use rust_mcp_sdk::schema::{
+    CallToolRequestParams, ClientCapabilities, ClientRoots, GetPromptRequestParams, Implementation,
+    InitializeRequestParams, ListRootsResult, ReadResourceRequestParams, RequestParams, Root,
+    RpcError, LATEST_PROTOCOL_VERSION,
+};
+use rust_mcp_sdk::{
+    mcp_client::client_runtime, ClientSseTransport, ClientSseTransportOptions, McpClient,
+    RequestOptions, StdioTransport, StreamableTransportOptions, ToMcpClientHandler,
+    TransportOptions,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::path::Path as FsPath;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::fs;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+use rag_core::llm::{AssistantReply, ContextUsage, ToolCall};
+use crate::text::{normalize_whitespace, trim_text};
+
 pub mod contract;
 pub mod language;
+pub mod limits;
 pub mod lines;
 pub mod ports;
 pub mod text;
+pub mod agent_step;
+pub mod approval;
+pub mod args;
+pub mod ask_user;
+pub mod chat_lookup;
+pub mod code_sandbox;
+pub mod dispatch;
+pub mod error_text;
+pub mod events;
+pub mod followup;
+pub mod host_tools;
+pub mod http_request;
+pub mod llm_calls;
+pub mod loop_context;
+pub mod loop_guard;
+pub mod loop_support;
+pub mod mcp;
+pub mod pending;
+pub mod prompt;
+pub mod result;
+pub mod run_code;
+pub mod schema;
+pub mod searxng;
+pub mod simulation;
+pub mod subagent;
+pub mod todo_tool;
+pub mod tool_index;
+pub mod tool_set;
+pub mod tool_spec;
+pub mod trace;
+pub mod turn_loop;
+pub mod turn_stop;
 
 pub use contract::*;
 pub use language::*;
+pub use limits::*;
 pub use ports::*;
+pub use agent_step::*;
+pub use approval::*;
+pub use args::*;
+pub use ask_user::*;
+pub use chat_lookup::*;
+pub use dispatch::*;
+pub use error_text::*;
+pub use events::*;
+pub use followup::*;
+pub use host_tools::*;
+pub use http_request::*;
+pub use llm_calls::*;
+pub use loop_context::*;
+pub use loop_guard::*;
+pub use loop_support::*;
+pub use mcp::*;
+pub use pending::*;
+pub use prompt::*;
+pub use result::*;
+pub use run_code::*;
+pub use schema::*;
+pub use searxng::*;
+pub use simulation::*;
+pub use subagent::*;
+pub use todo_tool::*;
+pub use tool_index::*;
+pub use tool_set::*;
+pub use tool_spec::*;
+pub use trace::*;
+pub use turn_loop::*;
+pub use turn_stop::*;
 
 #[cfg(test)]
 mod guards;

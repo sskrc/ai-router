@@ -214,7 +214,7 @@ impl HostToolOutcome {
     }
 }
 
-fn retryable() -> bool {
+pub fn retryable() -> bool {
     true
 }
 

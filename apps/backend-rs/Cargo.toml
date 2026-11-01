@@ -142,7 +142,7 @@ strip = "debuginfo"
 [dev-dependencies]
 # The setup's shell and the source scans of rag-core's test support.
 rag-core = { path = "core", features = ["test-support"] }
-ai-harness = { path = "harness", features = ["ts"] }
+ai-harness = { path = "harness", features = ["ts", "test-support"] }
 # The TypeScript types of the settings, written into the web app by a test
 # of `common::settings` (architecture-review-settings-2026-10-17.md).
 ts-rs = "12.0.1"

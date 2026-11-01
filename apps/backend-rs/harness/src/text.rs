@@ -17,3 +17,8 @@ pub fn trim_text(text: &str, max_chars: usize) -> String {
         text.chars().take(max_chars).collect()
     }
 }
+
+/// The extension of a file name in lower case, `""` when it has none.
+pub fn file_ext_lower(name: &str) -> String {
+    std::path::Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase()
+}

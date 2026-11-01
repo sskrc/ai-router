@@ -73,3 +73,85 @@ fn the_harness_reads_no_environment_variable_itself() {
         }
     }
 }
+
+/// Every static that holds more than a value computed once is the process's or
+/// the machine's, by design, and is listed with why (the same rule as the
+/// backend's `mutable_statics`): what the work keeps between calls belongs to
+/// its owner (`ChatState`, the turn's state), where a test makes its own.
+#[test]
+fn a_static_that_changes_is_the_process_s_and_listed() {
+    // (file, name): per task, never shared (who a turn is stopped for); the
+    // sandbox's bound on the machine's containers; the MCP servers' one user,
+    // whose leftover processes are swept when the last of its servers is done.
+    const PROCESS_WIDE: &[(&str, &str)] = &[
+        ("turn_stop.rs", "TURN_STOP"),
+        ("code_sandbox.rs", "GATE"),
+        ("code_sandbox.rs", "ACTIVE"),
+        ("mcp.rs", "STDIO_RUNS"),
+        // The tests' own (`test-support`): a count of the sweeps, and the lock that
+        // keeps two tests from changing the one environment at once.
+        ("mcp.rs", "STDIO_SWEEPS"),
+        ("searxng.rs", "SEARXNG_ENV_TEST_LOCK"),
+    ];
+    let item = regex::Regex::new(r"^\s*(pub(\([a-z]+\))? )?static (mut )?([A-Z_0-9]+)\s*:\s*(.*)$").unwrap();
+    let once = regex::Regex::new(r"^(std::sync::)?(OnceLock|LazyLock)<").unwrap();
+    let mut found = Vec::new();
+    for (path, text) in sources() {
+        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        for line in code_lines(&text) {
+            let Some(captures) = item.captures(line) else { continue };
+            let (name, ty) = (&captures[4], captures[5].trim());
+            if once.is_match(ty) || ty.starts_with("Once") || PROCESS_WIDE.contains(&(file.as_str(), name)) {
+                continue;
+            }
+            found.push(format!("{file}: {name}: {ty}"));
+        }
+    }
+    assert!(found.is_empty(), "a static that changes; put the state in its owner or list it with why:\n{}", found.join("\n"));
+}
+
+/// A program is started through `rag_core::converter` (a uid of its own, no
+/// network), except the two the harness starts itself: docker, for the sandbox
+/// of `run_code`, and `setpriv`, to kill what the MCP user left.
+#[test]
+fn a_program_is_started_through_the_converter() {
+    const ELSEWHERE: &[&str] = &["code_sandbox.rs", "mcp.rs"];
+    for (path, text) in sources() {
+        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        if ELSEWHERE.contains(&file.as_str()) || file == "guards.rs" {
+            continue;
+        }
+        for line in code_lines(&text) {
+            assert!(!line.contains("Command::new("), "{file} starts a program itself: {line}");
+        }
+    }
+}
+
+/// What an AI service or a site answers is read through the bounded readers of
+/// `rag_core::http`: reqwest's `.json()`, `.text()` and `.bytes()` collect a body
+/// of any size.
+#[test]
+fn replies_are_read_through_the_bounded_readers() {
+    let direct = regex::Regex::new(r"\.(json|text|bytes)(::<[^;{}]*?>)?\(\)\s*\.await").unwrap();
+    for (path, text) in sources() {
+        if path.ends_with("guards.rs") {
+            continue;
+        }
+        let code = code_lines(&text).collect::<Vec<_>>().join("\n");
+        assert!(!direct.is_match(&code), "{} reads a reply with reqwest's .json()/.text()/.bytes()", path.display());
+    }
+}
+
+/// The harness prints nothing: it logs through tracing.
+#[test]
+fn the_harness_logs_through_tracing_and_does_not_print() {
+    let needle = format!("{}{}", "print", "ln!");
+    for (path, text) in sources() {
+        if path.ends_with("guards.rs") {
+            continue;
+        }
+        for line in code_lines(&text) {
+            assert!(!line.contains(&needle), "{} prints: {line}", path.display());
+        }
+    }
+}

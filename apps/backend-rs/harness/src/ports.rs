@@ -68,6 +68,11 @@ pub trait PendingStore: Send + Sync {
 // The files of a conversation
 // ---------------------------------------------------------------------------
 
+/// The MIME type of the marker a shared camera frame leaves in a
+/// conversation's row in place of the picture. The frontend says the same
+/// (`cameraCapture.ts`).
+pub const CAMERA_FRAME_MIME: &str = "application/x-camera-frame";
+
 /// The head of the name a tool is given in place of a path.
 pub const PREFIX: &str = "chat:";
 
@@ -154,4 +159,34 @@ pub trait ChatFiles: Send + Sync {
     /// `id` when one is given (the bytes were written under it first).
     /// Returns the file's id.
     fn append(&self, message_id: &str, id: Option<&str>, kind: &str, name: &str, mime: &str, size: i64) -> Result<String, String>;
+}
+
+// ---------------------------------------------------------------------------
+// A copy of a picture
+// ---------------------------------------------------------------------------
+
+/// The longer edge of the copy a model is shown: what the photo analysis sends
+/// too, and more than a vision model looks at.
+pub const MAX_EDGE: u32 = 1536;
+
+/// The longer edge of a web search result's thumbnail as the chat files it: a
+/// tile of the result grid, sharp at twice its size.
+pub const THUMBNAIL_EDGE: u32 = 320;
+
+/// The copy, and its type.
+pub struct ImageCopy {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+}
+
+/// The coder of a picture fetched from the web, read off its first bytes:
+/// JPEG, PNG, GIF and WebP only, whatever the server said it was.
+pub fn sniffed_coder(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpeg"),
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n', ..] => Some("png"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        _ => None,
+    }
 }

@@ -73,6 +73,7 @@ dependencies = [
  "chrono",
  "futures",
  "hex",
+ "libc",
  "parking_lot",
  "rag-core",
  "regex",
@@ -80,12 +81,15 @@ dependencies = [
  "rust-mcp-sdk",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tracing",
  "ts-rs",
  "url",
+ "users",
  "uuid",
 ]
 
