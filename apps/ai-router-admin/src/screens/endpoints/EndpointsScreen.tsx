@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, RefreshCw, RotateCcw, Save, TriangleAlert } from 'lucide-react'
-import type { AiEndpoint } from '@rag-web/types/settings.generated'
+import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
 import SelectMenu from '@rag-system/ui-kit/components/SelectMenu'
 import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu'
 import BackendRowCard, { BackendRowsHead } from '@rag-web/components/Config/AiBackends/BackendRowCard'

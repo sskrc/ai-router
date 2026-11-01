@@ -1316,34 +1316,36 @@ mod tests {
         assert!(found.is_empty(), "a setting's variable read outside the settings:\n{}", found.join("\n"));
     }
 
-    /// AR-36: the web app's types of the settings are these, written by
-    /// this test into `apps/frontend-web/src/types/settings.generated.ts`. A
-    /// row added here changes the file, and the test fails until the file is
-    /// written again (`RAG_WRITE_GENERATED=1 cargo test --lib --
+    /// AR-36: the web app's types of the settings are these, written by this
+    /// test. The AI's part (the endpoint rows, the assignments, the bundles,
+    /// the tool policy, the services' traits and the thinking levels: what the
+    /// chat, the admin screen of the AI-Router and the settings screen all
+    /// read) goes to the workspace package `apps/ai-types`
+    /// (`aiSettings.generated.ts`); the rest to `apps/frontend-web/src/types/
+    /// settings.generated.ts` (ai-types-package-2026-11-01.md). A row added
+    /// here changes a file, and the test fails until the files are written
+    /// again (`RAG_WRITE_GENERATED=1 cargo test --lib --
     /// the_frontend_types`) and committed.
     #[test]
     fn the_frontend_types_are_generated_from_the_settings() {
         use crate::audit::AuditLevel;
         use crate::config::StoragePool;
         use crate::inode::Permission;
+        use crate::source_scan::{settle_generated, GeneratedHome};
         use ts_rs::TS;
         let cfg = ts_rs::Config::new().with_large_int("number");
         let exported = |declaration: String| match declaration.strip_prefix("type ") {
             Some(rest) => format!("export type {rest}\n\n"),
             None => format!("{}\n\n", declaration.replacen("\ntype ", "\nexport type ", 1)),
         };
-        let mut out = String::from(
+
+        // The AI's part.
+        let mut ai = String::from(
             "// Made from apps/backend-rs/core/src/settings.rs by its test\n\
              // `the_frontend_types_are_generated_from_the_settings`. Not to be edited:\n\
              // run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.\n\n",
         );
         for declaration in [
-            Language::decl(&cfg),
-            AuditLevel::decl(&cfg),
-            Permission::decl(&cfg),
-            BackendType::decl(&cfg),
-            StoragePool::decl(&cfg),
-            BackendConfig::decl(&cfg),
             crate::thinking::ThinkingSupport::decl(&cfg),
             crate::thinking::ThinkingLevel::decl(&cfg),
             crate::thinking::ThinkingWire::decl(&cfg),
@@ -1355,6 +1357,33 @@ mod tests {
             crate::ai_backends::RowField::decl(&cfg),
             crate::ai_backends::Purpose::decl(&cfg),
             crate::ai_backends::ServiceTraits::decl(&cfg),
+        ] {
+            ai.push_str(&exported(declaration));
+        }
+        ai.push_str(&format!(
+            "/** The services an endpoint row may name (`deploy/ai-services.json`). */\nexport const AI_ENDPOINT_SERVICES = [{}] as const;\n\nexport type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];\n\n",
+            crate::ai_services::names().iter().map(|service| format!("'{service}'")).collect::<Vec<_>>().join(", ")
+        ));
+        ai.push_str(&format!(
+            "/** What a row of each service takes, and what the backend does with it (`common::ai_backends::traits`). */\nexport const AI_SERVICE_TRAITS: ServiceTraits[] = {};\n",
+            serde_json::to_string_pretty(&crate::ai_backends::all_traits()).unwrap()
+        ));
+        settle_generated(GeneratedHome::AiTypes, "aiSettings.generated.ts", &ai);
+
+        // The rest: RAG-System's own settings (the AI's rows in `Settings` are the AI package's types).
+        let mut out = String::from(
+            "// Made from apps/backend-rs/core/src/settings.rs by its test\n\
+             // `the_frontend_types_are_generated_from_the_settings`. Not to be edited:\n\
+             // run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.\n\n\
+             import type { AiAssignments, AiEndpoint, ModelBundle, ToolPolicy } from '@rag-system/ai-types/aiSettings';\n\n",
+        );
+        for declaration in [
+            Language::decl(&cfg),
+            AuditLevel::decl(&cfg),
+            Permission::decl(&cfg),
+            BackendType::decl(&cfg),
+            StoragePool::decl(&cfg),
+            BackendConfig::decl(&cfg),
             crate::external_services::ExternalServiceSwitches::decl(&cfg),
             ExternalServices::decl(&cfg),
             Settings::decl(&cfg),
@@ -1363,14 +1392,6 @@ mod tests {
         ] {
             out.push_str(&exported(declaration));
         }
-        out.push_str(&format!(
-            "/** The services an endpoint row may name (`deploy/ai-services.json`). */\nexport const AI_ENDPOINT_SERVICES = [{}] as const;\n\nexport type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];\n\n",
-            crate::ai_services::names().iter().map(|service| format!("'{service}'")).collect::<Vec<_>>().join(", ")
-        ));
-        out.push_str(&format!(
-            "/** What a row of each service takes, and what the backend does with it (`common::ai_backends::traits`). */\nexport const AI_SERVICE_TRAITS: ServiceTraits[] = {};\n\n",
-            serde_json::to_string_pretty(&crate::ai_backends::all_traits()).unwrap()
-        ));
         let keys = |kind: Kind| {
             SETTINGS.iter().filter(|setting| setting.is(kind)).map(|setting| format!("'{}'", setting.key)).collect::<Vec<_>>().join(" | ")
         };
@@ -1399,15 +1420,7 @@ mod tests {
             "\n/** Every setting at its default, the native store in the setup's data directory: where tests start. */\nexport const EXAMPLE_SETTINGS: Settings = {};\n",
             serde_json::to_string_pretty(&example).unwrap()
         ));
-        let path = std::path::Path::new(crate::source_scan::BACKEND_DIR).join("../frontend-web/src/types/settings.generated.ts");
-        if std::env::var_os("RAG_WRITE_GENERATED").is_some() {
-            std::fs::write(&path, &out).unwrap();
-        }
-        let written = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            written == out,
-            "settings.generated.ts is not what the settings make: write it again with RAG_WRITE_GENERATED=1 and commit it"
-        );
+        settle_generated(GeneratedHome::Web, "settings.generated.ts", &out);
     }
 
     /// The setup table in async-setup.sh writes each setting's default into

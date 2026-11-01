@@ -1,7 +1,7 @@
 /**
  * What a speech engine says of itself: the contract of a `SpeechSource`, which
  * the kit states and a server's answer has to fit. RAG-System's wire type
- * (`SpeechEngine` in its generated `api.generated.ts`) has the same shape;
+ * (`SpeechEngine` in the web app's generated `api.generated.ts`) has the same shape;
  * `ragSpeech.ts` hands one where the other is expected, so the compiler keeps
  * the two in step.
  */

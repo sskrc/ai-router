@@ -1,4 +1,4 @@
-import type { AiEndpoint } from '@rag-web/types/settings.generated'
+import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
 import { isLlmService } from '@rag-web/types/config'
 import type { Bundle } from '../../api/types'
 

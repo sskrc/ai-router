@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@rag-system/ai-types": "workspace:*",
     "@rag-system/ui-kit": "workspace:*",
     "i18next": "^25.8.10",
     "lucide-react": "^0.564.0",

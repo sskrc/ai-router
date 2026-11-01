@@ -1,0 +1,20 @@
+{
+  "name": "@rag-system/ai-types",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./aiApi": "./src/aiApi.generated.ts",
+    "./aiSettings": "./src/aiSettings.generated.ts",
+    "./arbiter": "./src/arbiter.generated.ts",
+    "./chatTools": "./src/chatTools.generated.ts",
+    "./hostTools": "./src/hostTools.generated.ts",
+    "./userJobs": "./src/userJobs.generated.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3"
+  }
+}

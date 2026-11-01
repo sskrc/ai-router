@@ -77,7 +77,7 @@ impl Purpose {
 /// One service as the settings screen draws its rows. The table is static
 /// (the setup page needs it too, before any server can be asked), so the web
 /// app gets it as a generated constant (`AI_SERVICE_TRAITS` in
-/// settings.generated.ts), not from a request.
+/// aiSettings.generated.ts of apps/ai-types), not from a request.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
 // Every `Option` here is left out when it is none.

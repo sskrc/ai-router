@@ -70,6 +70,8 @@ apps/
   backend-rs/       Rust バックエンド (FUSE 仮想FS + Axum API + 各種ワーカー)
   frontend-web/     React 19 + TypeScript + Vite の Web UI
   ai-router-admin/  AI-Router の管理画面 (Vite + React。pnpm の workspace で frontend-web と lockfile を共有)
+  ui-kit/           共通の部品・テーマ・Markdown・訳のパッケージ (@rag-system/ui-kit。pnpm の workspace)
+  ai-types/         AI の取り決めの型のパッケージ (@rag-system/ai-types。Rust の試験が書き出す。手で書かない)
   ai-worker/        Python (FastAPI) AI ワーカー — OCR・顔認識・CLIP 埋め込み
 native-stack/       llama.cpp / whisper.cpp のソースとプレビルドバイナリ
 deploy/             サポートサービス設定 (SearXNG など)

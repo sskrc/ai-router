@@ -23,6 +23,9 @@ importers:
 
   apps/ai-router-admin:
     dependencies:
+      '@rag-system/ai-types':
+        specifier: workspace:*
+        version: link:../ai-types
       '@rag-system/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
@@ -82,6 +85,12 @@ importers:
         specifier: ^5.0.3
         version: 5.0.5(@types/node@24.19.2)(vite@7.3.7(@types/node@24.19.2))
 
+  apps/ai-types:
+    devDependencies:
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
   apps/frontend-web:
     dependencies:
       '@alexaltea/capstone-js':
@@ -114,6 +123,9 @@ importers:
       '@pixiv/three-vrm':
         specifier: ^3.5.5
         version: 3.5.5(three@0.183.2)
+      '@rag-system/ai-types':
+        specifier: workspace:*
+        version: link:../ai-types
       '@rag-system/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit

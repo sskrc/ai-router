@@ -1,6 +1,6 @@
 import { adminRoutes } from './routes'
 import type { ArbiterAnswer, BundlesAnswer, EndpointsAnswer, MadeToken, Policy, SavedEndpoints, TokenAnswer, TokensAnswer } from './types'
-import type { AiEndpoint } from '@rag-web/types/settings.generated'
+import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
 
 /**
  * A call the router refused: the status, the code a screen words it by
