@@ -373,14 +373,14 @@ mod tests {
     /// Ollama asks for no key: on the node only the users that talk to it may
     /// connect (security-review-2026-10-07.md SC-24). Caddy is not one of them
     /// since the AI gateway that passed its inference through is gone: its
-    /// client is AI-Router (root), the index worker and Ollama's own runners.
+    /// client is AI-Router (root) and Ollama's own runners.
     #[test]
     fn ollama_is_reached_for_inference_by_its_own_clients_only() {
         let script = super::setup_sources();
         assert!(!script.contains("ai_gateway_caddy_block") && !script.contains("AI_GATEWAY"), "the AI gateway is AI-Router's now");
         let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).expect("the guard");
         assert!(guard.contains("tcp dport ${port} fib daddr type local meta skuid != { ${uids} } reject with tcp reset"));
-        assert!(guard.contains("uids=\"$(guard_uid_list \"$RAG_INDEX_USER\" ollama)\""));
+        assert!(guard.contains("uids=\"$(guard_uid_list ollama)\""));
         let services = script.split("\nwrite_systemd_services() {\n").nth(1).unwrap();
         assert!(services.contains("\n  write_loopback_guard require\n  start_loopback_guard\n"));
     }
@@ -558,8 +558,9 @@ mod tests {
 
     /// The AI services this repository runs ask for no key: another node
     /// reaches them through AI-Router, which checks one, and on the node only
-    /// root (AI-Router, the backend) and the index worker may connect to their
-    /// ports. The services' own user (rag-ai) is not among them, and Caddy,
+    /// root (AI-Router) may connect to their ports: the backend and the index
+    /// worker ask AI-Router, not them. The services' own user (rag-ai) is not
+    /// among them, and Caddy,
     /// which opens AI-Router only, is not (ai-backend-api-keys-2026-10-28.md).
     #[test]
     fn only_the_callers_of_the_ai_services_may_connect_to_them() {
@@ -573,11 +574,11 @@ mod tests {
             .lines()
             .find(|line| line.contains(&format!("tcp dport {{ {} }}", ports.join(", "))))
             .unwrap_or_else(|| panic!("no rule for the AI services' ports {ports:?}:\n{table}"));
-        assert!(rule.contains("fib daddr type local meta skuid != { 0, ") && rule.ends_with("reject with tcp reset"), "{rule}");
-        assert_eq!(rule.matches(", ").count(), ports.len() - 1 + 1, "root and the index worker: {rule}");
+        assert!(rule.contains("fib daddr type local meta skuid != { 0 } reject with tcp reset") && rule.ends_with("reject with tcp reset"), "root alone: {rule}");
+        assert_eq!(rule.matches(", ").count(), ports.len() - 1, "{rule}");
         let script = super::setup_sources();
         let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).unwrap();
-        assert!(guard.contains("skuid != { $(guard_uid_list \"$RAG_INDEX_USER\") } reject with tcp reset"));
+        assert!(guard.contains("skuid != { $(guard_uid_list) } reject with tcp reset"));
         // The services listen on the loopback, whatever the deployment.
         assert!(!script.contains("AI_WORKER_HOST") && !script.contains("WHISPER_SERVICE_HOST"));
         let worker = repo_file("../ai-worker/main.py");
