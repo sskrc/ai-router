@@ -477,14 +477,14 @@ AI-Router 自身のメディアのツールは、仮置きのファイル (`chat
 | `view_image` | `builtin:media` | `llm` | 画像をモデルに見せる。画像を読む子 (`ai_router_image`) が、読み直して JPEG の写し (長辺 1536 以下・向きを直す・透明は落とす) を作る。モデルに渡るのは写しで、受けたバイト列ではない |
 | `video_frames` | `builtin:media` | (無し) | 動画の指定した時刻 (最大 6) のフレームを JPEG に切り出し、ファイルにして、モデルにも見せる (ffmpeg) |
 | `ffmpeg_convert` | `builtin:media` | (無し) | 音声・動画・画像の形式の変換 (mp4・webm・mkv・gif・webp・jpg・png・mp3・m4a・opus・wav・flac)。ffmpeg は変換用の利用者・ネットワークなしで動く |
-| `yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download` | `builtin:web` | (無し。`[turns] yt_dlp = true` のときだけ) | 動画のページを調べる・動画サイトを検索する・動画か音声をダウンロードしてトークンのファイルにする。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く。URL は先に公開の http/https かを検査する。ファイル 1 つの大きさは `[files] max_file_mb` まで |
+| `yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download` | `builtin:web` | (無し。`[turns] yt_dlp = true` のときだけ) | 動画のページを調べる・動画サイトを検索する・動画か音声をダウンロードしてトークンのファイルにする。**調べる・検索するは、会話が何かを読んだ後は確認のカード、ダウンロードは常に確認のカード** (`http_request`・`web_search` と同じ規則。「常に許可」の鍵は `yt_dlp_info:<host>`・`yt_dlp_search:<検索元>`・`yt_dlp_download:<host>`)。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く。URL は先に公開の http/https かを検査する。ファイル 1 つの大きさは `[files] max_file_mb` まで |
 | `generate_image` | `builtin:generate` | `image-gen` | 画像の生成 (`POST /v1/images/generations`)。作った画像はトークンのファイル |
 | `image_upscale` | `builtin:media` | `upscale` | 画像の高解像度化 (`POST /v1/jobs` の `upscale`) |
 | `separate_audio` | `builtin:media` | `separation` | 音源の分離 (`separation`)。取り出す音源は `stems` |
 | `cover_music` | `builtin:media` | `music` | 歌詞を替えたカバー (`cover`) |
 | `generate_music` | `builtin:generate` | `music` | 曲の生成 (`music`) |
 
-メディアのツールは、確認のカードを出しません。RAG-System では重いジョブをカードで確認しますが、AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
+メディアのツール (ffmpeg の変換・文字起こし・画像・高解像度化・音源の分離・曲) は、確認のカードを出しません。RAG-System では重いジョブをカードで確認しますが、AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。外のサイトへ、モデルの選んだ URL や検索語を送る yt-dlp の 3 つだけは別で、上の表のとおりカードを通ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
 
 ジョブのツールが作ったファイルは、トークンのファイルとして残り、モデルに `chat:<id>` で伝わり、`files` の出来事で呼び手に伝わります。ターンを止めると、待っていたジョブも取り消します。ファイルの容量 (`files_bytes`) が 0 のトークンには、ファイルを作るツールは出ません。
 

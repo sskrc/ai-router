@@ -458,8 +458,10 @@ impl<'a> AgentLoop<'a> {
     /// A call of an app's tool: a card, or the app's answer now. Whether it is
     /// a card is the tool's own facts (`HostToolSpec::needs_card`); whether the
     /// card runs without a click is `settle_pending_result`'s, after this.
-    pub async fn run_host_call(&mut self, entry: &HostEntry, call: &ToolCall, step: usize) -> Result<ToolResult, ToolError> {
-        entry.run(self.hosts.timeout, call, step, self.ctx.has_read, self.ctx.confirm_reads).await
+    /// `had_read` is whether the conversation had read before this call: a
+    /// reading tool is not made a card by its own read.
+    pub async fn run_host_call(&mut self, entry: &HostEntry, call: &ToolCall, step: usize, had_read: bool) -> Result<ToolResult, ToolError> {
+        entry.run(self.hosts.timeout, call, step, had_read, self.ctx.confirm_reads).await
     }
 }
 

@@ -665,7 +665,7 @@ impl<'a> AgentLoop<'a> {
                 // An app's tool: the app runs it, and decides nothing the loop's
                 // cards do (`run_host_call`).
                 _ => match self.hosts.find(&call.name).cloned() {
-                    Some(entry) => self.run_host_call(&entry, call, step).await,
+                    Some(entry) => self.run_host_call(&entry, call, step, had_read).await,
                     None => {
                         dispatch_tool(
                             self.state,

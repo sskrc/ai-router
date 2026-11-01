@@ -889,9 +889,32 @@ fn fake_yt_dlp() -> std::path::PathBuf {
 
 const WEB: &str = r#"{"models": ["*"], "services": ["llm"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:web": true}}}"#;
 
+/// The card the turn stopped at, and the turn's end.
+fn the_card(events: &[Value]) -> &Value {
+    events.iter().find(|event| event["type"] == "approval_required").unwrap_or_else(|| panic!("a card: {:?}", types(events)))
+}
+
+/// The user's click on the card `events` ended at: the turn goes on from it.
+async fn click(env: &Env, token: &str, turn_id: &str, events: &[Value], outcome: &str, extra: Value) -> (Vec<Value>, String) {
+    let mut body = json!({"model": "row", "messages": end_of(events)["transcript_append"].clone(), "decision": {"operation_id": the_card(events)["operation_id"].clone(), "outcome": outcome}});
+    for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+        body[key] = value;
+    }
+    let (status, events, next) = follow(env, token, &format!("/v1/turns/{turn_id}/decisions"), body, no_reply()).await;
+    assert_eq!(status, StatusCode::OK, "{events:?}");
+    (events, next)
+}
+
+fn result_of<'a>(events: &'a [Value], tool: &str, at: usize) -> &'a Value {
+    events.iter().filter(|event| event["type"] == "tool_end" && event["tool"] == tool).nth(at).unwrap_or_else(|| panic!("{tool} ended: {:?}", types(events)))
+}
+
 /// The model looks a video up, searches, and fetches one: through the program
 /// the operator named, with the URL held to the public web, and the file kept
-/// for the token. Off unless the operator turned it on.
+/// for the token. Off unless the operator turned it on. A lookup is a card once
+/// the conversation has read something; a download is a card every time; with
+/// full access and for a key the user said "always allow" for they run at once
+/// (ai-router-security-review-2026-11-01.md RS-1).
 #[tokio::test]
 async fn the_model_uses_yt_dlp_when_the_operator_allows_it() {
     let program = fake_yt_dlp();
@@ -899,27 +922,38 @@ async fn the_model_uses_yt_dlp_when_the_operator_allows_it() {
         call_of("c0", "tool_search", json!({"query": "yt_dlp_info yt_dlp_search yt_dlp_download"})),
         call_of("c1", "yt_dlp_info", json!({"url": "https://example.com/v"})),
         call_of("c2", "yt_dlp_search", json!({"query": "灯台", "limit": 3})),
+        // The turn after a click loads its tools again.
+        call_of("c0", "tool_search", json!({"query": "yt_dlp_download"})),
         call_of("c3", "yt_dlp_download", json!({"url": "https://example.com/v"})),
-        call_of("c4", "yt_dlp_info", json!({"url": "http://127.0.0.1:6333/x"})),
         said("調べて取ってきました"),
     ])
     .await;
     let rows = json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]);
     let env = Env::with_turns(rows.clone(), TurnsConfig { yt_dlp: true, yt_dlp_program: Some(program.clone()), ..Default::default() });
     let token = env.token("app", WEB);
-    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の動画を調べて"}}), no_reply()).await;
+    let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の動画を調べて"}}), no_reply()).await;
 
-    let result = |tool: &str, at: usize| events.iter().filter(|event| event["type"] == "tool_end" && event["tool"] == tool).nth(at).cloned().unwrap_or_else(|| panic!("{tool} ended: {:?}", types(&events)));
-    assert_eq!(result("yt_dlp_info", 0)["ok"], true, "{}", result("yt_dlp_info", 0));
-    assert_eq!(result("yt_dlp_search", 0)["ok"], true);
-    assert_eq!(result("yt_dlp_download", 0)["ok"], true, "{}", result("yt_dlp_download", 0));
-    assert_eq!(result("yt_dlp_info", 1)["ok"], false, "a private address is refused before yt-dlp is asked");
-    let told = fake.seen.lock().last().unwrap()["messages"].to_string();
-    assert!(told.contains("海の人") && told.contains("灯台の動画"), "the model read what yt-dlp said: {told}");
+    // Before anything is read, a lookup runs; the search after it is a card.
+    assert_eq!(result_of(&events, "yt_dlp_info", 0)["ok"], true, "{}", result_of(&events, "yt_dlp_info", 0));
+    let card = the_card(&events);
+    assert_eq!((card["kind"].as_str(), card["approval_key"].as_str(), card["card"]["title"].as_str()), (Some("yt_dlp"), Some("yt_dlp_search:ytsearch"), Some("yt_dlp_search")), "{card}");
+    assert!(card["card"]["summary"].as_str().unwrap().contains("灯台"), "{card}");
+    assert_eq!(end_of(&events)["status"], "waiting_approval");
+
+    // The click runs the search, and the download after it is a card, too.
+    let (events, turn_id) = click(&env, &token, &turn_id, &events, "approved", json!({})).await;
+    assert!(events.iter().any(|event| event["type"] == "operation_done" && event["status"] == "executed"), "{:?}", types(&events));
+    assert_eq!(the_card(&events)["approval_key"], "yt_dlp_download:example.com");
+    assert_eq!(end_of(&events)["status"], "waiting_approval");
+    let (events, _) = click(&env, &token, &turn_id, &events, "approved", json!({})).await;
     let files = events.iter().find(|event| event["type"] == "files").expect("the download is told");
     let id = files["files"][0]["id"].as_str().unwrap();
     assert_eq!((files["files"][0]["mime_type"].as_str(), files["files"][0]["kind"].as_str()), (Some("video/mp4"), Some("video")));
-    assert!(told.contains(&format!("chat:{id}")));
+    // The model read what yt-dlp said (the caller keeps the conversation: each
+    // turn is sent only the one before).
+    let told: Vec<String> = fake.seen.lock().iter().map(|request| request["messages"].to_string()).collect();
+    assert!(told.iter().any(|sent| sent.contains("海の人")) && told.iter().any(|sent| sent.contains("灯台の動画")), "{told:?}");
+    assert!(told.last().unwrap().contains(&format!("chat:{id}")), "the file is named to the model");
     assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK);
 
     // Off unless the operator allows it: the tools are not even named.
@@ -930,3 +964,40 @@ async fn the_model_uses_yt_dlp_when_the_operator_allows_it() {
     assert!(!fake.seen.lock()[0]["messages"][0]["content"].to_string().contains("yt_dlp"));
     let _ = std::fs::remove_dir_all(program.parent().unwrap());
 }
+
+/// A download is a card even when nothing was read; "full access" and "always
+/// allow" for the card's key run it at once; a private address is refused
+/// before yt-dlp is asked.
+#[tokio::test]
+async fn a_yt_dlp_download_is_a_card_unless_the_user_allowed_it() {
+    let program = fake_yt_dlp();
+    let download = || call_of("c1", "yt_dlp_download", json!({"url": "https://example.com/v"}));
+    let find = || call_of("c0", "tool_search", json!({"query": "yt_dlp_info yt_dlp_search yt_dlp_download"}));
+    let (base, fake) = model(vec![find(), download(), find(), download(), said("full"), find(), download(), said("always"), find(), call_of("c1", "yt_dlp_info", json!({"url": "http://127.0.0.1:6333/x"})), said("done")]).await;
+    let rows = json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]);
+    let env = Env::with_turns(rows, TurnsConfig { yt_dlp: true, yt_dlp_program: Some(program.clone()), ..Default::default() });
+    let token = env.token("app", WEB);
+    let ask = |extra: Value| {
+        let mut body = json!({"model": "row", "input": {"text": "取ってきて"}});
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            body[key] = value;
+        }
+        body
+    };
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", ask(json!({})), no_reply()).await;
+    assert_eq!(the_card(&events)["approval_key"], "yt_dlp_download:example.com", "a card before anything was read");
+    assert!(events.iter().all(|event| event["type"] != "files"), "nothing was fetched");
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", ask(json!({"approval_mode": "full"})), no_reply()).await;
+    assert!(events.iter().all(|event| event["type"] != "approval_required") && events.iter().any(|event| event["type"] == "files"), "full access runs it: {:?}", types(&events));
+    assert_eq!(result_of(&events, "yt_dlp_download", 0)["ok"], true);
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", ask(json!({"always_allow": ["yt_dlp_download:example.com"]})), no_reply()).await;
+    assert!(events.iter().any(|event| event["type"] == "files"), "its key runs it: {:?}", types(&events));
+    let (_, events, _) = follow(&env, &token, "/v1/turns", ask(json!({})), no_reply()).await;
+    assert_eq!(result_of(&events, "yt_dlp_info", 0)["ok"], false, "a private address is refused before yt-dlp is asked");
+    assert!(fake.seen.lock().len() >= 9);
+    let _ = std::fs::remove_dir_all(program.parent().unwrap());
+}
+

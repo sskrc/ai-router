@@ -211,7 +211,10 @@ fn tools() -> Vec<Tool> {
         Tool { spec: read(VIEW, P::Media, def_view, &["target"]), service: Some(ServiceKind::Llm), makes_files: false },
         Tool { spec: read(YT_INFO, P::Web, def_yt_info, &["url"]), service: None, makes_files: false },
         Tool { spec: read(YT_SEARCH, P::Web, def_yt_search, &["query"]), service: None, makes_files: false },
-        Tool { spec: make(YT_DOWNLOAD, P::Web, def_yt_download, &["url"]), service: None, makes_files: true },
+        // A download reaches a site the model picked and takes room and time: a
+        // card every time, as the harness's other outward tools are
+        // (ai-router-security-review-2026-11-01.md RS-1).
+        Tool { spec: ToolSpec { class: ToolClass::Outbound, ..make(YT_DOWNLOAD, P::Web, def_yt_download, &["url"]) }, service: None, makes_files: true },
         Tool { spec: make(CONVERT, P::Media, def_convert, &["target", "format"]), service: None, makes_files: true },
         Tool { spec: read(FRAMES, P::Media, def_frames, &["target"]), service: None, makes_files: true },
         Tool { spec: make(IMAGE, P::Generate, def_image, &["prompt"]), service: Some(ServiceKind::ImageGen), makes_files: true },
@@ -543,7 +546,14 @@ impl HostTools for RouterMedia {
             .filter(|tool| self.offered(tool))
             .map(|tool| {
                 let def = (tool.spec.definition)(&Offer::new(&settings, &NoLiveness(self.state.turns.deployment.as_ref()), &[]));
-                HostToolSpec { reads: tool.spec.class == ToolClass::Read, defer: tool.spec.defer, display: None, ..HostToolSpec::new(def.name, def.description, def.parameters) }
+                HostToolSpec {
+                    reads: tool.spec.class == ToolClass::Read,
+                    defer: tool.spec.defer,
+                    display: None,
+                    approval: outbound_approval(tool.spec.name),
+                    preview: outbound_approval(tool.spec.name) != HostApproval::None,
+                    ..HostToolSpec::new(def.name, def.description, def.parameters)
+                }
             })
             .collect()
     }
@@ -555,6 +565,10 @@ impl HostTools for RouterMedia {
         // The policy again, now: a tool the turn does not offer does not run.
         if !self.offered(&tool) {
             return HostToolOutcome::failed(format!("{} は方針で使えません", call.name), false);
+        }
+        // The card of a tool that reaches a site: what goes out, before it goes.
+        if call.phase == HostPhase::Preview {
+            return outbound_card(&call);
         }
         let args = &call.arguments;
         let target = field_str(args, "target").unwrap_or_default().to_string();
@@ -604,6 +618,63 @@ impl HostTools for RouterMedia {
             Ok(content) => HostToolOutcome::done(content),
             Err(failure) => HostToolOutcome::failed(failure.message, failure.retryable),
         }
+    }
+}
+
+/// The kind of the card of a tool that reaches a site (yt-dlp).
+pub const OUTBOUND_KIND: &str = "yt_dlp";
+
+/// When a call of `name` is a card: yt-dlp sends the model's URL or search
+/// words to a site, so it is held as `http_request` and `web_search` are. A
+/// lookup or a search is a card once the conversation has read something (what
+/// it read may be in the URL or the words), a download is a card every time.
+fn outbound_approval(name: &str) -> HostApproval {
+    match name {
+        YT_INFO | YT_SEARCH => HostApproval::AfterRead,
+        YT_DOWNLOAD => HostApproval::Always,
+        _ => HostApproval::None,
+    }
+}
+
+/// The card of a call of a yt-dlp tool (`Preview`): the destination and what
+/// is sent, and the key "always allow" is kept by (the tool and the site, or
+/// the tool and the search source), so a click for one site lets no other
+/// through.
+fn outbound_card(call: &HostToolCall) -> HostToolOutcome {
+    let args = &call.arguments;
+    let (target, scope, summary) = if call.name == YT_SEARCH {
+        let source = field_str(args, "search_source").map(str::trim).filter(|source| !source.is_empty()).unwrap_or("ytsearch").to_string();
+        let query = ai_harness::text::trim_text(&ai_harness::text::normalize_whitespace(field_str(args, "query").unwrap_or_default()), 300);
+        (query.clone(), source.clone(), format!("動画サイトの検索 ({source}) に、検索語を送ります: {query}"))
+    } else {
+        let url = match parse_http_url(field_str(args, "url").unwrap_or_default(), "url") {
+            Ok(url) => url,
+            Err(message) => return HostToolOutcome::failed(message, true),
+        };
+        let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+        let shown = ai_harness::text::trim_text(url.as_str(), 300);
+        let summary = if call.name == YT_DOWNLOAD { format!("{host} の動画をダウンロードして、ファイルにします: {shown}") } else { format!("{host} へ URL を送って、動画の情報を調べます: {shown}") };
+        (shown, host, summary)
+    };
+    let key = format!("{}:{scope}", call.name);
+    let mut pending = pending_operation(
+        OUTBOUND_KIND,
+        call.arguments.clone(),
+        target,
+        call.name.clone(),
+        summary.clone(),
+        "この会話はファイルや検索の結果を読んでいます。URL や検索語にその中身が入っていないか確かめてください。頼んでいないものなら却下してください。",
+    );
+    if let Some(object) = pending.as_object_mut() {
+        object.insert("approval_key".to_string(), Value::String(key.clone()));
+    }
+    let body = serde_json::to_string_pretty(&call.arguments).unwrap_or_else(|_| "{}".to_string());
+    if let Some(preview) = pending.get_mut("preview").and_then(Value::as_object_mut) {
+        preview.insert("arguments".to_string(), Value::String(body.clone()));
+    }
+    HostToolOutcome::Preview {
+        card: ApprovalCard { title: call.name.clone(), summary, preview: Some(CardPreview { format: CardFormat::Json, body }), approval_key: Some(key), kind: Some(OUTBOUND_KIND.to_string()), fields: Some(pending) },
+        operation_ref: None,
     }
 }
 
