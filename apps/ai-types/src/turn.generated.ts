@@ -181,8 +181,11 @@ operations: Array<string>, sources: Array<unknown>, presented_files: Array<unkno
  */
 row: string, };
 
-/** A tool's end: the loop's `tool_result` or `tool_error` under the plan's name. `ok` says which; a card of the call comes as its own event (`approval_required`, `ask_user`) after it. */
-export type ToolEnd = Omit<ToolResult, 'type' | 'pending_operation'> & { type: 'tool_end', ok: boolean };
+export type ToolEndKind = "tool_end";
+
+export type ToolEndFields = { type: ToolEndKind, ok: boolean, tool: string, call_id: string, step: number, content: string, summary?: string, error?: string, retryable?: boolean, detail?: string, duration_ms?: number, source_count?: number, file_count?: number, unit_count?: number, mode?: string, sources?: Array<unknown>, images?: Array<unknown>, auto_approved?: string, operation_result?: unknown, raw?: unknown, agent_id?: string, agent_label?: string, };
+
+export type ToolEnd = ToolEndFields & Partial<JobPayload & UploadsPayload & CodePayload & FramesPayload & PresentedPayload & SimulationPayload & GeneratedPayload>;
 
 /** An event of the stream, but for the number every one has. The loop's `tool_result` and `tool_error`, `draft_token` and `token` are `tool_end` and `content` here, and `metadata`, `done`, `session` and `tool_progress` are not sent. */
 export type TurnStreamEvent = (

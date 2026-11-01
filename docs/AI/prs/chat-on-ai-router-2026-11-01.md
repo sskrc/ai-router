@@ -1,0 +1,88 @@
+# チャットを AI-Router のターンに載せ替える (段 C3、2026-11-01)
+
+方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C3 (設計は §7)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[turn-loop-and-driver-2026-11-01.md](turn-loop-and-driver-2026-11-01.md) (B4)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md) (F6h)。使い方は [docs/AI_Chat.md](../../AI_Chat.md) の「AI-Router で動くターン」。
+
+**状態: 途中。** 載せ替え本体 (中継・ファイルのツールの往復・カード・保存と次のターン・添付とファイル・判断と停止とつなぎ直し・モデルの一覧) は入って、試験が通る。残りは「`MediaHost` と、ループを RAG-System の中で動かす部品の削除」(下の「残したこと」)。進捗表の C3 は ✅ にしていない。
+
+## 何が変わったか
+
+チャットの 1 ターンは、AI-Router の `POST /v1/turns` で動く。RAG-System (`apps/backend-rs/src/ai_chat/`) は呼び手になった。
+
+| 何 | どこ |
+| --- | --- |
+| ターンの組み立てと流れの読み (駆動役)。`AI-Router がつながっていない` と、始められなかった理由は、行を書かずに答えとして出す | `router_turn.rs` |
+| AI-Router の出来事を画面の出来事へ (`content`→`draft_token`/`token`、`tool_end` と続くカード→`pending_operation` つきの `tool_result`/`tool_error`)。トレースの組み立て | `router_screen.rs` |
+| カードの記録 `CardRecord` (どのターンのカードか・ファイルのカードのクリックで何を走らせるか・質問)。クリックの実行 `run_own` と、その結果の保管 (`ran:`) | `router_cards.rs` |
+| 添付を AI-Router の仮置きへ (`send_attachments`)、AI-Router が作ったファイルを会話へ (`bring_in`) | `router_files.rs` |
+| 会話の行に `transcript` の列。`append_transcript`・`transcript_for_prompt` | `stores/ai_chat_store.rs`・`stores/schema/metadata.sql` |
+| モデルの一覧と既定を AI-Router の答えから (`router_model_rows`・`default_router_model`・`router_offers`) | `provider.rs`・`status_payload.rs` |
+| `ToolEnd` を Rust の型にして TS を生成 (C の (c)) | `router/src/turns/wire.rs`・`events.rs`・`apps/ai-types/src/turn.generated.ts` |
+| 偽の AI-Router (ターン API を HTTP で答える。R6 の「偽の呼び手」の逆向き) と、その上の試験 13 件 | `fake_turns.rs`・`router_tests.rs` |
+
+### 流れ
+
+1. `ai_router_url`・`ai_router_token` から `RouterClient` を作る。**会話ごとに短いトークン** (`end_user` = `<uid>.<会話の id>`) を作って使う。AI-Router の仮置きのファイルとカードは `token + end_user` のものなので、ファイルの id が別の会話の何かを指さない (下の判断 2)。短いトークンを作れなければ、自分のトークンと `end_user` を要求に書く。
+2. モデルは、画面の `model_id` (AI-Router の行か束。持っていない id は既定にする)。無ければ、設定の既定 (`ai_assignments.chat` の束かフラグのついた行) を AI-Router が持つときはそれ、無ければ最初の束か行。
+3. 添付: 画像と先に上げた録音は AI-Router の仮置きに置き (画像は変換用の子が読み直した JPEG の写し)、`input.files` に id を書く。**AI-Router が付けた id が、そのまま会話のファイルの id になる**ので、`chat:<id>` は `FsHost` (`read_file` ほか) にも AI-Router のメディアのツールにも同じ名前で渡せる。文書とテキストは今までどおり本文を文にし、カメラの 1 枚は今までどおり言葉にする。録音は上げた時点では文字にしない (モデルが `media_transcript` を頼んだときに作る)。画面の「文字起こし中」の表示は、状態が `none` で止まる。
+4. 前のやり取り: 各アシスタントの行の `transcript` (`transcript_append` を保存したもの) を順に並べて `messages` に送る。呼び出し・結果・思考の署名がそのまま戻るので、Anthropic の署名は前のメッセージに結び付いたまま。記録の無い行 (流れを失ったターン) は、ユーザーの文 (`model_content` か本文) と答えの文から作る。承認の続きのターンは、同じ行の記録に足す。
+5. 要求: `tools` に `FsHost` の定義 17 個、`instructions` にアプリの言葉 (今までの `ServerHosts::prompt`)・ファイルのツールの案内の文 (`FileTool::spec().guide`)・利用者の好み。選んでいるフォルダと最近のファイルの行は、前の履歴を書き換えないよう、ユーザーの文の頭に付ける。`approval_mode` は、設定が許し、画面が `full` を求めたときだけ `full`。`always_allow` は画面が持つ鍵。`builtin` は `ai_tool_policy` の提供元 (空の方針なら付けない)。
+6. 流れを読む。出来事は画面の出来事にして `tx` へ。`host_tool_call` は `FsHost` で走らせ (同時に来たものは別のタスク)、`/host-results` に返す。`turn_started` の行が分かってから会話の行を開く (ユーザーのメッセージと空のアシスタントの行、`session` の出来事)。流れが切れたら、最後に読んだ番号の次から `GET /v1/turns/{id}/stream?after=` でつなぎ直す (5 回まで)。
+7. `turn_end`: `transcript_append` を行に足し、答え・思考・トレース・根拠・提示したファイル・作業リスト・窓の量を行に書き (`finish_turn`)、`metadata`・`done` を流す。失敗したターンは `done` だけ。AI-Router が作ったファイル (`files`) は会話に取り込む。
+
+### カードと判断
+
+- 変えるツールは `phase: preview` で `FsHost` がカードを作り、AI-Router が `approval_required` を出す。画面には、`card.fields` (`FsHost` が作った、これまでの操作) を、AI-Router のカードの id と鍵 (`host:app:<ツール>`) で見せる (`own_operation`)。AI-Router 自身のカード (Web 検索・MCP・委任) は、AI-Router の汎用のカードを、画面が読む欄 (`preview.summary`・`preview.arguments`・`target`) に直して見せる (`builtin_operation`)。質問は `kind: ask_user` の操作。
+- **クリック** (`POST /ai/operations/execute`): ファイルのカードは、ここで実行する (今までどおり。結果はカードに出て、失敗ならカードは戻る)。結果は `ran:<固定した操作の id>` で覚える。AI-Router 自身のカードは、ここでは何も走らせず `deferred` と答える。
+- **続き** (`operation_followup`): `approved`・`rejected`・`answered`・`skipped` は、カードを作ったターンの `POST /v1/turns/{id}/decisions` に送る (`messages` には止まったターンまでが入っている)。承認なら AI-Router が `phase: execute` で `operation_ref` を付けて頼み、`ran:` の結果をそのまま返す (ファイルを 2 回変えない)。質問の答えは、`pick` を保存先として確かめてから送る。`error` (クリックの実行が失敗) は決定にせず、失敗の文をつけた普通のターンにする (カードは戻っていて、もう一度押せる)。
+- カードの記録は `ai_chat_pending_operations` に残る (`kind: router_card`)。backend を再起動しても押せる。
+
+### 停止・つなぎ直し
+
+- 停止: `/stop` を AI-Router に送り、`turn_end` (`stopped`) までの答えを行に残す。`turn_end` が来なければ、それまでに流れた文を答えにして `stopped`。
+- 画面のつなぎ直し: **backend が出来事を覚えていて画面の再接続に応える** (従来の `live_turns`)。画面の `after` の道は変えない。理由: AI-Router のターンの記録は 10 分・1,000 件までで、画面の出来事 (`session`・`metadata`・`done`・合成した `tool_result`) は backend が作ったものだから、AI-Router の流れをそのまま中継しても画面の出来事の列にならない。backend と AI-Router の間が切れたときだけ `stream?after=` を使う。backend を再起動するとターンは失われる (行は起動のときに `stopped` になる、従来と同じ)。
+
+### 設定のうち、渡すものと AI-Router に任せるもの
+
+| RAG-System の設定 | どうなるか |
+| --- | --- |
+| `ai_tool_policy` | 提供元の on/off を `builtin` に (トークンの方針の内側で狭めるだけ)。ツール単位の off は `builtin` で書けないので、トークンの方針 (`tools`) に書く |
+| `ai_chat_full_access_enabled` | 許したうえで、画面が `full` を求めたときだけ `approval_mode: full` |
+| `ai_chat_max_turns`・`ai_chat_max_turns_per_user` | RAG-System が、ターンを頼む前に守る (`429 chat_busy`、従来のまま) |
+| `ai_chat_max_parallel_reads`・`ai_chat_max_parallel_subagents`・ステップ数・`http_request` の設定・yt-dlp・`run_code` の入れ物・外部 MCP | AI-Router の `[harness]`・`[turns]` (TOML)。RAG-System のこれらの設定は、チャットに効かなくなった。**設定の画面と `/ai/status` の `mcp` の節から消すのは C5 に回す** (この段で画面は消していない) |
+
+C5 の行に書き足す: RAG-System の設定のうち、上の最後の行の項目と、MCP の節 (`status.mcp`・設定の画面)、`ai_chat_ytdlp_enabled`・`ai_chat_http_*`・`code_sandbox_*`。AI-Router の TOML に同じ意味の項目がある (`docs/ai-router.md` の「チャットのハーネスの設定」)。
+
+## 判断
+
+1. **`transcript_append` の置き場: 列 `ai_chat_messages.transcript` (JSON の配列)。** B4 の担当が「会話の行に呼び出し・結果・思考の署名の置き場が無い」と言った件。行ごとに別の表を作ると、読む側 (`transcript_for_prompt`) が行と表を突き合わせるだけになる。アシスタントの行 1 つが、そのターンの足したものを全部持つ。承認の続きは同じ行に足すので、1 行 = 1 回の頼みごと (止まったターン + 続き) になり、切り詰め (編集・やり直し) は行ごと消えるので、記録も一緒に消える。`tool_trace` (画面の表示用・512KB で切れる) とは別の列にした。理由: 画面用の記録は切ってよいが、モデルが読む記録は欠けると署名が合わなくなる。
+2. **会話ごとの `end_user` と短いトークン。** AI-Router の仮置きは同じ中身を 1 つにまとめる (同じトークンが同じバイト列を預けると同じ id)。`end_user` を利用者の id だけにすると、同じ画像を 2 つの会話に添付した利用者のファイルの id が、2 つの会話で同じになり、会話のファイルの主キー (id) とぶつかる。会話ごとの持ち主にすれば、id は会話ごとに別。代わりに、AI-Router の側の公平さは会話ごと (1 人が 3 つの会話で同時に動かせば 3 人分) になる: 1 人の同時ターンの上限は RAG-System が守っている (`ai_chat_max_turns_per_user`)。**決めてほしいこと 1**: 公平さを利用者ごとにしたいなら、`end_user` を利用者にして、ファイルの id の衝突を別の手で避ける (AI-Router が呼び手の指定した id を受ける、など)。
+3. **ファイルのカードは、クリックで RAG-System が実行する (`ran:` を覚えて AI-Router の `execute` に返す)。** AI-Router の決定の道 (`decisions` が `execute` を頼む) だけにすると、クリックの答えが「承認した」だけになり、カードに出る結果 (保存したファイル・移した先) と失敗のやり直し (カードが戻る) が無くなる。今までの画面の動き (結果がすぐ出る・失敗なら戻る) を保つ。代わりに、クリックと決定の間に backend が再起動すると、覚えた結果は `ai_chat_pending_operations` に残るので引き継がれるが、画面のつなぎ (クリックの答えを受けた後に続きを送り損なう) は、従来と同じく失われる。
+4. **画面の再接続は backend の記録で応える。** 上の「停止・つなぎ直し」。
+5. **モデルの一覧は AI-Router の `/v1/capabilities`** (C1 が巡回で持っている答え) から作る。`/v1/models` を別に呼ばない: 同じトークンの同じ答えで、巡回が 15 秒ごとに更新していて、能力 (画像・思考・窓) も入っている。
+6. **カメラの 1 枚の言葉と `open_original_file` の画像の説明は、まだ RAG-System の LLM の行で作る。** AI-Router のモデルで作る道が無い (互換 API を呼ぶ口を RAG-System に持たない)。C5 で RAG-System の LLM の行が消える前に、決める必要がある (**決めてほしいこと 2**)。
+7. **ループの試験は残した (`loop_tests/driver.rs`、試験のときだけ)。** ファイルのツールの安全 (権限・隠し名・読んでから編集・カードが固定するもの) は、ループが出すツールとして試験してあり、400 件近くある。ループを RAG-System の本番の道から外したので、同じ駆動役を `#[cfg(test)]` の写しとして残し、試験が通ることを保った。
+
+## 確かめたこと
+
+- `cargo test -p fs --lib`: 1648 件通過・失敗 3 件 (前から落ちる `pdftotext_and_soffice…`・`a_job_reserves_the_disk…`・`a_child_cannot_read_the_workers_environment`)。F6h の担当が「全件のときだけ落ちた」と書いた `a_row_for_a_stage_none…`・`the_frontend_types_…answers`・`a_video_without_a_whisper_row…` は、いまは通る (C1 の書きかけだった)。`services::clip` の 1 件が途中の全件で 1 度落ちた (C2 の書きかけ。次の全件では通る)。
+  - 新規 13 件 (`ai_chat::router_tests`): ターンを頼み、短いトークンで、画面の出来事・行・`transcript_append` を保存し次のターンの `messages` にそのまま足す / 行の記録と文から作る前のやり取り (承認の続きは同じ行に足す) / `FsHost` が HTTP で `host_tool_call` に答え、トレースが行に残る / ファイルのカード: プレビュー → カード (今までの操作) → クリックで実行 → 決定が同じ結果を受け、2 回変えない / 拒否 / AI-Router 自身のカード (クリックは何も走らせず、決定で AI-Router が走らせる) / 質問と答えの確かめ / 停止 / 流れが切れて `after=` でつなぎ直す / 録音を AI-Router に置き、その id が会話のファイルの id になる / AI-Router が作ったファイルを会話に取り込む / つながらない AI-Router は行を残さずに答える / モデルの一覧。
+  - `router_screen` の 4 件: 名前の対応・カードが乗る・質問・ファイルのカード。`router_cards`・`router_files` に各 1〜2 件。
+  - 前からの `ai_chat` の試験 (ファイルのツールの安全・ループの守りなど) は `loop_tests/driver.rs` を通って通る。直した試験: 状態の `models.chat` 2 件を AI-Router の答えで書き直し、モデルの一覧の試験 1 件 (行の表から作る) は消した。
+- `cargo test -p ai-router -p ai-harness -p ai-router-client`: 288・42・7 件通過 (ai-router に `a_tools_end_has_every_field_of_the_loops_result` を足した)。
+- `cargo clippy --workspace --all-targets`: 前からの `stores/task_queue_store.rs` の 1 件 (C2 の書きかけ) 以外 0 件。
+- 画面: `tsc -p tsconfig.app.json` 0 件。画面のコードは変えていない。
+- 生成: `turn.generated.ts` を `RAG_WRITE_GENERATED=1` で作り直した (`ToolEnd` が Rust の型になった)。
+
+## 残したこと
+
+- **段 C3 の残り (f)**: RAG-System の中に残っている、チャットの道からは使わない部品。`MediaHost` と、その行 (`media_host.rs` の 13 個のツール・`media.rs`・`generation.rs`・`music.rs`・`separation.rs`・`chat_file_jobs.rs` (A1 の `beside_turn`)・`ytdlp_post.rs`・`tools.rs` のうち写真以外)・`ServerHosts` の `MediaHost` の分・`ServerCodeFiles`・`ServerImages`・`/ai/status` の `tools` の一覧の組み込みの分・`loop_tests` のうちメディアと生成の試験。消せなかった理由: `FsHost` の `save_chat_files` と `open_original_file` が `generation.rs`・`media.rs` の関数を使う (分けてから消す)、`media_host.rs` に C4 の未コミットの変更がある、`chat_file_jobs.rs` は `user_jobs/` (C4 の範囲) の関数を呼ぶ、削除は別の段階にしないと試験の差が大きい。本番の道は、これらを呼ばない (駆動役が `ServerHosts` を使わない)。
+- **ファイルのツールの未完了の差し戻し** (`loop_guard.rs` の `FileOperationLedger`) は、AI-Router のハーネスの中では働かない (B3b の prs が予告した、ファイルの側に残る部分)。ファイルの編集を失敗したまま答えを返しても、差し戻さない。`HostToolSpec` に本文欄・提供元などの欄を足す段 (B5 の残り) が要る。
+- **アプリの言葉の置き場**: `instructions` は AI-Router で「利用者の指示」の枠 (規則より下) に入る。アプリ自身の規則 (誰か・ファイル引数の決まり・案内の文) も、そこに入る。ツールの安全は `FsHost` が守るので壊れないが、規則の重みが下がる。**決めてほしいこと 3**: ターンの要求に `app_prompt` (規則の枠) を足すか。
+- **以前のターンの添付が期限切れ** (`files_ttl_seconds`): 仮置きから消えた画像・録音は、AI-Router のメディアのツールに渡せない (`FsHost` の `read_file` は会話のファイルから読めるので使える)。添付し直す。
+- **`/ai/status` の `tools`** (画面の案内の節を出し入れする一覧) は、まだ RAG-System の判断 (C1 のまま)。AI-Router のツールの名前の一覧を答えが持てば、置き換える。
+- **`ChatModelRow.provider` の型**は `&'static str` から `String` にした (AI-Router の行の `service` を入れる)。TS の型は変わらない。
+- 管理画面の `contract.test.ts` の `has the kinds of service…` は、C1 の `ServiceKind` の移動で落ちたまま (範囲外)。
+
+## 実機 (dev)
+
+(次のコミットで書く)

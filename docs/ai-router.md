@@ -816,6 +816,17 @@ let answer = router.capabilities().await?;                                     /
 - **エンジンの情報はまだ RAG-System の行から読みます**: 分離のモデルと stem の一覧・読み上げの声・音楽の能力 (長さ・楽譜)・画像の上限は、エンドポイントの表の行のエンジンに尋ね、AI-Router は頼まれたときに確かめ直します (合わなければ 400)。AI-Router が表のこれらを答える API を出したら (段 C5 の前)、RAG-System の表は要らなくなります。
 - **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`files_full`・`image_too_large` ほか) は、ジョブの失敗の文にします。
 
+### チャット (段 C3)
+
+RAG-System のチャットは、このターン API の呼び手です。
+
+- 画面の `POST /api/fs/ai/chat` を受けた backend が、会話ごとの短いトークン (`end_user` = `<利用者の id>.<会話の id>`) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。ファイルのツール (`FsHost`) は呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたら backend の中で走らせて `host-results` に返します。
+- 会話は backend が持ちます。`turn_end` の `transcript_append` を、そのターンのアシスタントの行 (`ai_chat_messages.transcript`) に保存し、次のターンの `messages` にそのまま足して送ります。
+- カードの決定 (`approved`・`rejected`・`answered`・`skipped`) は、カードを作ったターンの `decisions` に送ります。ファイルのカードは、画面のクリックで backend が実行し、その結果を覚えておいて、`decisions` が頼む `phase: execute` に同じ結果を返します (ファイルを 2 回変えない)。
+- 画像と先に上げた録音は仮置きに置き (`input.files`)、AI-Router が付けた id が、そのまま会話のファイルの id になります。AI-Router のツールが作ったファイル (`files`) は、その id のまま会話のファイルに取り込みます。
+- モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。
+- 詳しくは [AI_Chat.md](AI_Chat.md) の「AI-Router で動くターン」と、[記録](AI/prs/chat-on-ai-router-2026-11-01.md)。
+
 ## 予定
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、RAG-System 側のつなぎ (段 C。C1 は済み、C4 でファイルのジョブを載せ替えた。C2・C3 でインデックスとチャットを載せ替える)・サーバー用の SDK (D1)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。

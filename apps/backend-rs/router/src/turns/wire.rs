@@ -101,6 +101,94 @@ pub enum TurnEvent {
     },
 }
 
+/// The `type` of a tool's end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ToolEndKind {
+    ToolEnd,
+}
+
+/// A tool's end on the stream: the loop's `tool_result` or `tool_error` under
+/// the plan's name (`events::to_wire`). `ok` says which of the two it was, and
+/// the card of the call, if it made one, is an event of its own after it, so
+/// there is no `pending_operation` here. What the loop's result carries is
+/// the same fields (`ai_harness::ToolResult`); the fields of the payloads some
+/// tools' results carry beside them (`ToolPayload`) are `payload` here, the
+/// TypeScript's `Partial<...>` of them all. A test reads a result with every
+/// field into this and compares: a field the loop's result gets that this does
+/// not have fails it, instead of being dropped from the wire.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields, rename = "ToolEndFields"))]
+pub struct ToolEnd {
+    #[serde(rename = "type")]
+    pub event_type: ToolEndKind,
+    pub ok: bool,
+    pub tool: String,
+    pub call_id: String,
+    pub step: usize,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(type = "Array<unknown>"))]
+    pub sources: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(type = "Array<unknown>"))]
+    pub images: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_approved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
+    pub operation_result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
+    pub raw: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_label: Option<String>,
+    /// The fields of the payload the tool's result carried, as they were.
+    #[serde(flatten)]
+    #[cfg_attr(test, ts(skip))]
+    pub payload: serde_json::Map<String, Value>,
+}
+
+impl ToolEnd {
+    /// The loop's result event (`tool_result` or `tool_error`, its card taken
+    /// off) as a tool's end. None when it is not a result.
+    pub fn of(mut result: Value) -> Option<Self> {
+        let fields = result.as_object_mut()?;
+        fields.remove("pending_operation");
+        let ok = fields.get("error").is_none_or(Value::is_null);
+        fields.insert("type".to_string(), json!("tool_end"));
+        fields.insert("ok".to_string(), json!(ok));
+        serde_json::from_value(result).ok()
+    }
+
+    pub fn into_value(self) -> Value {
+        serde_json::to_value(self).unwrap_or_else(|_| json!({}))
+    }
+}
+
 impl TurnEvent {
     /// The event as it goes on the stream.
     pub fn into_value(self) -> Value {
@@ -140,6 +228,40 @@ mod tests {
         assert_eq!(end["status"], "waiting_answer");
         assert!(end["context_usage"].is_null() && end.as_object().unwrap().contains_key("context_usage"), "{end}");
         assert!(serde_json::from_value::<TurnEvent>(end).is_ok());
+    }
+
+    /// A tool's end has every field the loop's result has but the card (and the
+    /// payload's, which ride beside them): a field the result gets that `ToolEnd`
+    /// lacks would land in `payload` untyped, and this fails instead.
+    #[test]
+    fn a_tools_end_has_every_field_of_the_loops_result() {
+        let mut result = ai_harness::ToolResult::ok("read_file", "c1", 2, "読みました".to_string());
+        result.summary = Some("要約".into());
+        result.error = Some("失敗".into());
+        result.retryable = Some(true);
+        result.detail = Some("詳細".into());
+        result.duration_ms = Some(12);
+        result.source_count = Some(1);
+        result.file_count = Some(2);
+        result.unit_count = Some(3);
+        result.mode = Some("m".into());
+        result.sources = vec![json!({"path": "/a"})];
+        result.images = vec![json!({"id": "i"})];
+        result.pending_operation = Some(json!({"operation_id": "op"}));
+        result.auto_approved = Some("always".into());
+        result.operation_result = Some(json!({"ok": true}));
+        result.raw = Some(json!({"x": 1}));
+        result.agent_id = Some("task-1".into());
+        result.agent_label = Some("探す".into());
+        let event = result.into_event();
+        let result_keys: std::collections::BTreeSet<String> = event.as_object().unwrap().keys().cloned().collect();
+        let end = ToolEnd::of(event).expect("a result reads as a tool's end");
+        assert!(end.payload.is_empty(), "a field of the loop's result that ToolEnd does not have: {:?}", end.payload);
+        let end_keys: std::collections::BTreeSet<String> = end.into_value().as_object().unwrap().keys().cloned().collect();
+        let mut expected = result_keys;
+        expected.remove("pending_operation");
+        expected.insert("ok".to_string());
+        assert_eq!(end_keys, expected, "what goes out is the result's fields, the card off and `ok` on, `type` the plan's");
     }
 
     /// The types of the turn API for the web app, SDKs and the chat's screen,
@@ -198,13 +320,14 @@ mod tests {
             TurnStatus::decl(&cfg),
             OperationStatus::decl(&cfg),
             TurnEvent::decl(&cfg),
+            ToolEndKind::decl(&cfg),
+            ToolEnd::decl(&cfg),
+            format!("type ToolEnd = ToolEndFields & Partial<{}>;", payloads.join(" & ")),
         ] {
             out.push_str(&exported(declaration));
         }
         out.push_str(
-            "/** A tool's end: the loop's `tool_result` or `tool_error` under the plan's name. `ok` says which; a card of the call comes as its own event (`approval_required`, `ask_user`) after it. */\n\
-             export type ToolEnd = Omit<ToolResult, 'type' | 'pending_operation'> & { type: 'tool_end', ok: boolean };\n\n\
-             /** An event of the stream, but for the number every one has. The loop's `tool_result` and `tool_error`, `draft_token` and `token` are `tool_end` and `content` here, and `metadata`, `done`, `session` and `tool_progress` are not sent. */\n\
+            "/** An event of the stream, but for the number every one has. The loop's `tool_result` and `tool_error`, `draft_token` and `token` are `tool_end` and `content` here, and `metadata`, `done`, `session` and `tool_progress` are not sent. */\n\
              export type TurnStreamEvent = (\n    \
                  | TurnEvent\n    \
                  | ToolEnd\n    \

@@ -11,7 +11,7 @@
 //! | `assistant_text` | `assistant_text`: the text of step `step` was not the answer |
 //! | `status`, `subagent_start`, `subagent_done` | the same |
 
-use super::wire::TurnEvent;
+use super::wire::{ToolEnd, TurnEvent};
 use ai_harness::{approval_key, is_question, ApprovalCard, CardFormat, CardPreview, Question};
 use serde_json::{json, Value};
 
@@ -56,13 +56,16 @@ pub fn to_wire(event: Value) -> Vec<Value> {
     match kind.as_str() {
         "draft_token" | "token" => vec![renamed(event, "content")],
         "tool_result" | "tool_error" => {
-            let mut event = event;
-            let pending = event.as_object_mut().and_then(|fields| fields.remove("pending_operation")).filter(|pending| !pending.is_null());
-            let ok = event.get("error").is_none_or(Value::is_null);
-            if let Some(fields) = event.as_object_mut() {
-                fields.insert("ok".to_string(), json!(ok));
-            }
-            let mut out = vec![renamed(event, "tool_end")];
+            let pending = event.get("pending_operation").filter(|pending| !pending.is_null()).cloned();
+            // The end goes out as the type that says what it is (`ToolEnd`).
+            let end = match ToolEnd::of(event.clone()) {
+                Some(end) => end.into_value(),
+                None => {
+                    tracing::warn!("a tool's result did not read as a tool's end");
+                    renamed(event, "tool_end")
+                }
+            };
+            let mut out = vec![end];
             if let Some(pending) = pending {
                 let operation_id = pending.get("operation_id").and_then(Value::as_str).unwrap_or_default().to_string();
                 if is_question(&pending) {

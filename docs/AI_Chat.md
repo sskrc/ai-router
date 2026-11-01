@@ -21,12 +21,14 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
   - `trace.rs` / `wire.rs` / `result.rs` / `loop_support.rs` / `args.rs` / `pending.rs` / `testing.rs`: トレース、ループの出来事の型 (`LoopEvent`。画面へ流す出来事と AI-Router の出来事のもと)、ツール結果の型、ステップの周りの手、引数とカードの作り方、確認待ちの登録、試験用の文脈 (feature `test-support`)
   - `AppPrompt` (`loop_context.rs`): アプリが言うことば (誰か・規則・警告・子の規則・案内の語の差し替え・`User-Agent`)。ハーネスの文はアプリの名前・ツールの名前を持たない
   - `guards.rs`: `fs` の型の名前・環境変数の直読み・変わる static・外のプログラムの起動・返事の直読み・印字・アプリの言葉 (ツール名・「ストレージ」・RAG-System) を、ソースから締め出す番人
-- `apps/backend-rs/src/ai_chat/` (サーバーの側): `context.rs` (`ServerChat` は `ChatContext` に `Deref`、`ServerState` は `ChatState` に `Deref`)・`server_ports.rs` / `code_files.rs` (ループの口のサーバーの実装: SQLite とプール・呼び手・ストレージ・画像の変換)・`fs_host.rs` / `media_host.rs` (サーバー自身の呼び手: ファイルのツール 17 個 `FsHost` と、メディアと生成のツール 13 個 `MediaHost`)・`host_schema.rs` (その定義)・`turn_driver.rs` / `persistence.rs` (ターンの前に読み、後に書く側 `TurnDriver`)・`runtime.rs` (ターンの始まり、確認待ちのカードの実行 `run_operation`)・`operations.rs` / `tools.rs` (カードの実行と写真系のツールの実行)・`provider.rs` (モデルの選択肢の一覧)・`media.rs` / `uploads.rs` / `voice.rs` ほか。ループのファイルにあった、サーバーが要る試験は `loop_tests/`
+- `apps/backend-rs/src/ai_chat/` (サーバーの側): `router_turn.rs` / `router_screen.rs` / `router_cards.rs` / `router_files.rs` (ターンを AI-Router に頼み、流れを画面へ中継する側。下の「AI-Router で動くターン」)・`context.rs` (`ServerChat` は `ChatContext` に `Deref`、`ServerState` は `ChatState` に `Deref`)・`server_ports.rs` / `code_files.rs` (ループの口のサーバーの実装: SQLite とプール・呼び手・ストレージ・画像の変換)・`fs_host.rs` / `media_host.rs` (サーバー自身の呼び手: ファイルのツール 17 個 `FsHost` と、メディアと生成のツール 13 個 `MediaHost`。`MediaHost` はチャットの道からは使わない (メディアのツールは AI-Router のもの)。消すのは段 C3 の残り)・`host_schema.rs` (その定義)・`persistence.rs` (ターンの行を書く・読む)・`runtime.rs` (ターンの始まりと上限、確認待ちのカードのクリック `run_operation`)・`turn_context.rs` (開いているフォルダと質問の答えの場所)・`operations.rs` / `tools.rs` (カードの実行と写真系のツールの実行)・`provider.rs` (モデルの選択肢の一覧)・`media.rs` / `uploads.rs` / `voice.rs` ほか。ループのファイルにあった、サーバーが要る試験は `loop_tests/`
 - `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs` / `grep_tool.rs`: 編集の一致回復と差分プレビュー、本文検索
 
 ## 実行フロー
 
-エージェントループは backend (`apps/backend-rs`) のプロセスの中で動き、モデルの応答にツール呼び出しがある限り、ツールを実行して結果を返すことを繰り返します。
+エージェントループ (モデルに聞き、ツールを走らせる往復) は AI-Router で動きます (段 C3)。この backend は、ターンを AI-Router の `POST /v1/turns` で頼み、流れを画面へ中継し、ファイルのツール (`FsHost`) を AI-Router の頼みで走らせ、会話を保存する「呼び手」です。詳しくは次の「AI-Router で動くターン」。以下のループの説明 (ツールの並列・束・方針など) は、AI-Router の中のハーネス (`apps/backend-rs/harness/`) のことで、設定は AI-Router の TOML (`[harness]`・`[turns]`) にあります。
+
+モデルの応答にツール呼び出しがある限り、ツールを実行して結果を返すことを繰り返します。
 
 ツールは毎回、API の `tools` パラメータとして渡し (native tool calling)、呼ぶかどうかはモデルが決めます。
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
@@ -77,6 +79,34 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 - 最大ステップ数: `AI_AGENT_MAX_STEPS`、既定値 `40` (`0` 以下で無制限)
 - 1 ステップあたりのツール呼び出し数: 上限なし (確認待ちが出たところで打ち切り)。続いて並ぶ読み取り系ツールは、`AI_CHAT_MAX_PARALLEL_READS` (既定 4、1〜16) 本まで同時に走る (下の「読み取り系ツールの並列」)
 - LLM に返すツール結果の長さ: `content` は 24,000 文字、`error` / `hint` は各 4,000 文字で切り詰める (固定。設定は無い)
+
+## AI-Router で動くターン
+
+設計は [ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §7、記録は [chat-on-ai-router-2026-11-01.md](AI/prs/chat-on-ai-router-2026-11-01.md)。API は [ai-router.md](ai-router.md) の「ターン API」。
+
+```
+画面 ──POST /ai/chat──▶ backend (router_turn.rs) ──POST /v1/turns──▶ AI-Router (ハーネス・組み込みツール・MCP)
+      ◀── 画面の出来事 ──   中継・会話の保存        ◀── SSE: content / tool_* / host_tool_call / approval_required / turn_end
+                            ファイルのツール (FsHost) ── POST /v1/turns/{id}/host-results ─▶
+```
+
+- **ターンの前**: `ai_router_url`・`ai_router_token` が無ければ、答えに「AI-Router がつながっていません」を出し (行は書かない)、モデルは `model_id` (AI-Router の行か束。知らない `id` は既定にする)、無ければ設定の既定を AI-Router が持つときはそれ、無ければ最初の束か行です。会話ごとに AI-Router の短いトークン (`end_user` = `<uid>.<会話の id>`) を作って使い (作れなければ自分のトークンと `end_user`)、AI-Router の仮置きのファイルとカードが会話のものになります。添付のうち画像と先に上げた録音は AI-Router の仮置きに置き (`router_files.rs`)、文書・テキスト・カメラの 1 枚はこれまでどおり文にします。
+- **前のやり取り**: AI-Router は会話を持たないので、各ターンの `turn_end` の `transcript_append` (ユーザーのメッセージ・モデルの呼び出しと思考の署名・ツールの結果・答え) を、そのターンのアシスタントの行の `transcript` に保存し、次のターンの `messages` にそのまま足して送ります (`AiChatStore::transcript_for_prompt`)。承認の続きのターンは同じ行の記録に足します。記録の無い行 (流れを失ったターン) は、行の本文から作ります。
+- **中継** (`router_screen.rs`): 画面が読む出来事は変えていません。AI-Router の `content` は `draft_token` (段あり) か `token`、`tool_end` と続くカード (`approval_required`・`ask_user`) は `pending_operation` つきの `tool_result`/`tool_error` にします。`session`・`metadata`・`done` は backend が作ります。会話の行は `turn_started` の行 (答える行) が分かってから開きます。
+- **ファイルのツール**: `host_tool_call` が来たら、`FsHost` で実行して `/host-results` に返します (同時に来たものは並べて走らせる)。引数・権限・読んでから編集の規則・カードは `FsHost` のままです。
+- **カード**: 変えるツールは、`phase: preview` の答え (カードと `operation_ref`) から AI-Router が `approval_required` を出します。画面には、これまでと同じ操作 (カードの `fields`) を、AI-Router のカードの id と鍵で見せます。クリックは `POST /ai/operations/execute`: ファイルのカードはここで実行し (結果は今までどおりカードに出る。失敗ならカードは戻る)、実行の結果を `operation_ref` で覚えます。AI-Router 自身のツールのカード (Web 検索・MCP・委任) はここでは実行せず「承認した」とだけ答えます。続きのターン (`operation_followup`) で、backend は決定 (`approved`・`rejected`・`answered`・`skipped`) を `POST /v1/turns/{id}/decisions` に送ります。承認なら AI-Router が `phase: execute` を頼み、覚えておいた結果を返します (ファイルを 2 回変えない)。質問 (`ask_user`) は、保存先の `pick` を backend が確かめてから送ります。カードは `ai_chat_pending_operations` に残り、backend を再起動しても押せます。
+- **停止・つなぎ直し**: 停止は AI-Router の `/stop` に送り、そこまでの答えを行に残して `stopped` にします。画面の再接続は、これまでどおり backend が出来事を覚えていて、`GET /ai/chat/sessions/{id}/stream` で最初から流します。backend と AI-Router の間が切れたときは、最後に読んだ番号の次から `GET /v1/turns/{id}/stream?after=` でつなぎ直します (5 回まで)。backend を再起動するとターンは失われます (行は起動のとき `stopped` になる)。
+- **AI-Router が作ったファイル** (`files` の出来事): 内容を取り込み、AI-Router が付けた id のまま会話のファイル (`ai-chat-attachments`) にします。モデルは `chat:<id>` で、AI-Router のツールにも `FsHost` のツールにも同じ名前で渡せます。
+- **モデルの一覧**: `/ai/status` の `models.chat.available` は、AI-Router の `GET /v1/capabilities` の LLM の行と束です (落ちているものは出ない)。
+
+渡す設定:
+
+| RAG-System の設定 | AI-Router へ |
+| --- | --- |
+| `ai_tool_policy` | 提供元の on/off を `builtin` (トークンの方針の内側で狭める) にします。ツール単位の off は渡せないので、トークンの方針 (`tools`) に書きます |
+| `ai_chat_full_access_enabled` | 許可した上で、画面が `full` を求めたときだけ `approval_mode: full` |
+| `ai_chat_max_turns`・`ai_chat_max_turns_per_user` | これまでどおり backend が、ターンを頼む前に守ります (`429 chat_busy`) |
+| `ai_chat_max_parallel_reads`・`..._subagents`・ステップ数・`http_request`・yt-dlp・`run_code` の入れ物・外部 MCP | AI-Router の TOML (`[harness]`・`[turns]`)。RAG-System の設定はチャットに効きません (段 C5 で画面から消す) |
 
 ## MCP Host
 
@@ -289,7 +319,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### 呼び手のツール
 
-チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/harness/src/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、まだ画面や API からは開いておらず、`ChatRequest::host_tools` (サーバーの中でだけ付ける。リクエストの本文からは読まない) だけです。
+チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/harness/src/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、AI-Router のターン API の `tools` です (RAG-System も `FsHost` をこの道で渡します)。画面や RAG-System の API からは、アプリのツールは渡せません。
 
 - ツール 1 つは `HostToolSpec`: `name`・`description`・`input_schema` に、`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (確認待ちのカードの中身を呼び手が作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (画面での名前) を持ちます。
 - 名前が組み込みのツール・MCP のツール (`mcp__…`)・`tool_search` とぶつかる、呼び手の間で重なる、モデルが呼べない綴り (`[A-Za-z0-9_-]` で 64 文字まで) の場合、`HostToolSet::new` が断り、ターンは始まりません (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate`)。
@@ -309,7 +339,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 - **ループ** (`turn_loop.rs` の `run_turn`): モデルに聞き、ツールを走らせ、出来事を画面へ流します。会話を持ちません。入力 `TurnInput` は、前のやり取り (`previous`。窓に合わせてループが削ります)・ユーザー自身の指示・会話が何かを読んでいたか (`has_read`)・呼び手のツール・開いているフォルダなどです。出力 `TurnOutcome` は、終わり方 (`Answered`・`Stopped`・`WaitingApproval`・`Failed`)・答え・思考・画面が答えと一緒に描くもの (トレース・根拠・提示したファイル・作業リスト・窓の量)・`transcript_append` です。
 - **`transcript_append`**: このターンが、次にモデルが読むものへ足すメッセージを、読んだ順に並べたものです。答えたカードの呼び出しと結果とその後の文・ユーザーのメッセージ・ステップが足したもの (モデルの呼び出しと思考・ツールの結果・答え)。ループは返すだけで、いまの会話の行にはこの全部を置く場所が無いので、ドライバーは書きません (トレースの `turn_end` に出ます)。次のターンは今までどおり行から前のやり取りを組み立てます。
-- **ドライバー** (`turn_driver.rs` の `TurnDriver`): ターンの前に、ユーザーのメッセージと空のアシスタントの行を書き (最初のトークンの前。読み手が離れても会話に残るため)、ループが要るものを読みます (前のやり取り・窓・ユーザーの指示・読んだ印・答えたカードの記録)。ループを回したあと、閉じる出来事 (`metadata` のあとに `done`。失敗したターンは `done` だけ) を流し、答え・思考・トレース・根拠・提示したファイル・作業リスト・窓の量を行に書きます。
+- **ドライバー** (以前の `TurnDriver`。ループが AI-Router に移った (段 C3) いまは、`router_turn.rs` が同じ役目をします。ループの試験のための写しが `loop_tests/driver.rs` にあります): ターンの前に、ユーザーのメッセージと空のアシスタントの行を書き (最初のトークンの前。読み手が離れても会話に残るため)、ループが要るものを読みます (前のやり取り・窓・ユーザーの指示・読んだ印・答えたカードの記録)。ループを回したあと、閉じる出来事 (`metadata` のあとに `done`。失敗したターンは `done` だけ) を流し、答え・思考・トレース・根拠・提示したファイル・作業リスト・窓の量を行に書きます。
 - ループが頼む口は `ports.rs` の 3 つです。設定 (`CurrentSettings`)、確認待ちのカードの店 (`PendingStore`: `put`・`take`)、会話のファイルの店 (`ChatFiles`: 引く・並べる・実体の場所・先に送った録音・実体を書く・行を足す)。サーバーの実装は `server_ports.rs` (SQLite とプール) です。
 - `ChatContext` は `AppContext` に deref しません。ループが使うのは、設定・HTTP のクライアント・モデルの状態と枠・死活・確認待ちのカードの店・会話のファイルの店で、サーバーの木・ファイル・店は `ChatContext::app` と書いて使う側 (ファイルとメディアのツール・カードの実行・ドライバー) だけが触ります。`lib.rs` の `loop_boundary` が、ループのファイルがサーバーの手 (`.app`・`AppContext`・`ai_chat_store`・`crate::stores`・ドライバーの関数など) を名指さないことを、ソースを読んで確かめます。
 
