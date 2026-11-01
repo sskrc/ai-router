@@ -23,6 +23,9 @@ importers:
 
   apps/ai-router-admin:
     dependencies:
+      '@rag-system/ui-kit':
+        specifier: workspace:*
+        version: link:../ui-kit
       i18next:
         specifier: ^25.8.10
         version: 25.10.10(typescript@5.9.3)
@@ -111,6 +114,9 @@ importers:
       '@pixiv/three-vrm':
         specifier: ^3.5.5
         version: 3.5.5(three@0.183.2)
+      '@rag-system/ui-kit':
+        specifier: workspace:*
+        version: link:../ui-kit
       '@sevenc-nanashi/valuetree-ts':
         specifier: npm:@jsr/sevenc-nanashi__valuetree-ts@0.2.1
         version: '@jsr/sevenc-nanashi__valuetree-ts@0.2.1'
@@ -165,9 +171,6 @@ importers:
       gerber-to-svg:
         specifier: ^4.2.8
         version: 4.2.8
-      highlight.js:
-        specifier: ^11.11.1
-        version: 11.11.1
       hls.js:
         specifier: ^1.6.16
         version: 1.6.16
@@ -234,9 +237,6 @@ importers:
       pkijs:
         specifier: ^3.4.0
         version: 3.4.0
-      plantuml-encoder:
-        specifier: ^1.4.0
-        version: 1.4.0
       postal-mime:
         specifier: ^2.7.5
         version: 2.7.5
@@ -249,36 +249,6 @@ importers:
       react-i18next:
         specifier: ^16.5.4
         version: 16.5.8(i18next@25.8.18(typescript@5.9.3))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3)
-      react-markdown:
-        specifier: ^10.1.0
-        version: 10.1.0(@types/react@19.2.14)(react@19.2.4)
-      rehype-katex:
-        specifier: ^7.0.1
-        version: 7.0.1
-      rehype-raw:
-        specifier: ^7.0.0
-        version: 7.0.0
-      rehype-sanitize:
-        specifier: ^6.0.0
-        version: 6.0.0
-      remark-cjk-friendly:
-        specifier: ^2.3.1
-        version: 2.3.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
-      remark-cjk-friendly-gfm-strikethrough:
-        specifier: ^2.3.1
-        version: 2.3.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
-      remark-directive:
-        specifier: ^4.0.0
-        version: 4.0.0
-      remark-emoji:
-        specifier: ^5.0.2
-        version: 5.0.2
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1
-      remark-math:
-        specifier: ^6.0.0
-        version: 6.0.0
       shpjs:
         specifier: ^6.2.0
         version: 6.2.0
@@ -388,6 +358,112 @@ importers:
       wabt:
         specifier: ^1.0.39
         version: 1.0.39
+
+  apps/ui-kit:
+    dependencies:
+      dompurify:
+        specifier: ^3.4.16
+        version: 3.4.16
+      framer-motion:
+        specifier: ^12.34.0
+        version: 12.36.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      highlight.js:
+        specifier: ^11.11.1
+        version: 11.11.1
+      katex:
+        specifier: ^0.16.28
+        version: 0.16.38
+      lucide-react:
+        specifier: ^0.564.0
+        version: 0.564.0(react@19.2.4)
+      mermaid:
+        specifier: ^11.16.1
+        version: 11.17.2
+      plantuml-encoder:
+        specifier: ^1.4.0
+        version: 1.4.0
+      react-markdown:
+        specifier: ^10.1.0
+        version: 10.1.0(@types/react@19.2.14)(react@19.2.4)
+      rehype-katex:
+        specifier: ^7.0.1
+        version: 7.0.1
+      rehype-raw:
+        specifier: ^7.0.0
+        version: 7.0.0
+      rehype-sanitize:
+        specifier: ^6.0.0
+        version: 6.0.0
+      remark-cjk-friendly:
+        specifier: ^2.3.1
+        version: 2.3.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
+      remark-cjk-friendly-gfm-strikethrough:
+        specifier: ^2.3.1
+        version: 2.3.1(@types/mdast@4.0.4)(micromark-util-types@2.0.2)(micromark@4.0.2)(unified@11.0.5)
+      remark-directive:
+        specifier: ^4.0.0
+        version: 4.0.0
+      remark-emoji:
+        specifier: ^5.0.2
+        version: 5.0.2
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1
+      remark-math:
+        specifier: ^6.0.0
+        version: 6.0.0
+    devDependencies:
+      '@eslint/js':
+        specifier: ^9.39.1
+        version: 9.39.4
+      '@types/katex':
+        specifier: ^0.16.8
+        version: 0.16.8
+      '@types/node':
+        specifier: ^24.12.0
+        version: 24.12.0
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.14)
+      eslint:
+        specifier: ^9.39.1
+        version: 9.39.4
+      eslint-plugin-react-hooks:
+        specifier: ^7.0.1
+        version: 7.0.1(eslint@9.39.4)
+      eslint-plugin-react-refresh:
+        specifier: ^0.4.24
+        version: 0.4.26(eslint@9.39.4)
+      globals:
+        specifier: ^16.5.0
+        version: 16.5.0
+      i18next:
+        specifier: ^25.8.10
+        version: 25.8.18(typescript@5.9.3)
+      react:
+        specifier: ^19.2.0
+        version: 19.2.4
+      react-dom:
+        specifier: ^19.2.0
+        version: 19.2.4(react@19.2.4)
+      react-i18next:
+        specifier: ^16.5.4
+        version: 16.5.8(i18next@25.8.18(typescript@5.9.3))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      typescript-eslint:
+        specifier: ^8.48.0
+        version: 8.57.0(eslint@9.39.4)(typescript@5.9.3)
+      vite:
+        specifier: ^7.3.1
+        version: 7.3.1(@types/node@24.12.0)(terser@5.46.0)
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@types/node@24.12.0)(jsdom@26.1.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.1(@types/node@24.12.0)(terser@5.46.0))
 
 packages:
 

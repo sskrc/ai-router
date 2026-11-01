@@ -1,0 +1,41 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  align-items: center;
+  text-align: center;
+}
+
+.title {
+  font-size: var(--text-5);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  margin-bottom: var(--space-4);
+}
+
+.message {
+  font-size: var(--text-3);
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-5);
+  width: 100%;
+  margin-top: var(--space-4);
+}
+
+.cancelButton {
+  flex: 1;
+  padding: var(--space-4);
+}
+
+.confirmButton {
+  flex: 1;
+  padding: var(--space-4);
+  border-radius: var(--radius-2);
+  font-size: var(--text-3);
+  font-weight: var(--weight-medium);
+  box-shadow: 0 4px 12px var(--danger-border);
+}
