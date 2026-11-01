@@ -33,7 +33,13 @@ pub struct Limits {
     /// The ends (seconds) of the short tokens made and not yet ended, by token and end user
     /// (what `session_tokens_per_user` counts; kept in memory, so a restart starts the count again).
     issued: Mutex<HashMap<(String, String), Vec<i64>>>,
+    /// The start of an address's current window of refused tokens, and how many were refused in it.
+    auth_failures: Mutex<HashMap<std::net::IpAddr, (Instant, u32)>>,
 }
+
+/// How many requests with a token the router refuses an address may make in a minute before the
+/// router stops looking at what that address sends, for the rest of the minute.
+pub const AUTH_FAILURES_PER_MINUTE: u32 = 30;
 
 /// A running request of a token's class, given back when dropped (the
 /// request ends, is cancelled, or fails).
@@ -92,6 +98,34 @@ impl Limits {
         }
         *count += 1;
         Ok(())
+    }
+
+    /// Whether `address` has used up its refused tokens of this minute: the seconds until its minute
+    /// ends, when it has. The check comes before the token table is read, so a flood of tokens that
+    /// are not tokens costs a lookup in this map and nothing of the database
+    /// (ai-router-security-review-2026-11-01.md RS-13).
+    pub fn auth_blocked(&self, address: std::net::IpAddr) -> Option<u64> {
+        let now = Instant::now();
+        let failures = self.auth_failures.lock();
+        let (started, count) = failures.get(&address)?;
+        let elapsed = now.duration_since(*started);
+        (elapsed < MINUTE && *count >= AUTH_FAILURES_PER_MINUTE).then(|| MINUTE.saturating_sub(elapsed).as_secs_f64().ceil().max(1.0) as u64)
+    }
+
+    /// A request of `address` that the router refused for its token. How many this minute (the
+    /// caller logs the first ones, not each of a flood).
+    pub fn auth_failed(&self, address: std::net::IpAddr) -> u32 {
+        let now = Instant::now();
+        let mut failures = self.auth_failures.lock();
+        if failures.len() > 4096 {
+            failures.retain(|_, (started, _)| now.duration_since(*started) < MINUTE);
+        }
+        let (started, count) = failures.entry(address).or_insert((now, 0));
+        if now.duration_since(*started) >= MINUTE {
+            (*started, *count) = (now, 0);
+        }
+        *count += 1;
+        *count
     }
 
     /// Make room for a short token of the end user `user` of the token `token_id`, that ends at

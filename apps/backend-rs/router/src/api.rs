@@ -178,9 +178,37 @@ fn presented_token(headers: &HeaderMap) -> Option<String> {
     token.filter(|token| !token.is_empty() && token.len() <= crate::session_tokens::MAX_CHARS)
 }
 
+/// Who a request is from, for counting the tokens the router refuses: the address that connected,
+/// and, when that is this machine (the proxy in front, which puts the client it saw last in
+/// `X-Forwarded-For`), that client. A request with no known peer (a test) has none.
+fn client_address(request: &Request) -> Option<std::net::IpAddr> {
+    let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()?.0.ip();
+    if !peer.is_loopback() {
+        return Some(peer);
+    }
+    let forwarded = request.headers().get("x-forwarded-for").and_then(|value| value.to_str().ok()).and_then(|value| value.rsplit(',').next()).and_then(|last| last.trim().parse::<std::net::IpAddr>().ok());
+    Some(forwarded.unwrap_or(peer))
+}
+
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let address = client_address(&request);
+    // An address that has had its tokens refused too often is not looked at for the rest of the minute.
+    if let Some(wait) = address.and_then(|address| state.serving.limits.auth_blocked(address)) {
+        return ApiError::new(StatusCode::TOO_MANY_REQUESTS, "auth_throttled").retry_after(wait).into_response();
+    }
+    let refused = |reason: &'static str| {
+        if let Some(address) = address {
+            let count = state.serving.limits.auth_failed(address);
+            // The address, the time (the log's) and the kind of refusal: never the token, the headers or a body. The first
+            // ones of a minute, and the one that starts the throttle, not every one of a flood.
+            if count <= 5 || count == crate::limits::AUTH_FAILURES_PER_MINUTE {
+                tracing::warn!(%address, reason, count, "a request was refused for its token");
+            }
+        }
+        ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token").into_response()
+    };
     let Some(token) = presented_token(request.headers()) else {
-        return ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token").into_response();
+        return refused("no_token");
     };
     let found = state
         .db
@@ -189,7 +217,7 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     match found {
         // One answer for a token that is not one, one revoked and one
         // mistyped: what is wrong with it is the admin's to look up.
-        Ok(None) => ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token").into_response(),
+        Ok(None) => refused("refused_token"),
         Ok(Some(record)) => {
             request.extensions_mut().insert(Principal(record));
             let mut response = next.run(request).await;
@@ -296,6 +324,42 @@ mod tests {
         tokens::revoke(&f.db, "app").unwrap();
         let (status, _, body) = call(&f.app, "/v1/capabilities", &[("authorization", &bearer)]).await;
         assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid_token")), "a revoked token is refused at once, with the same answer");
+    }
+
+    /// An address whose tokens are refused over and over is not looked at for the rest of the minute
+    /// (429 before the token table is read); another address, and a good token from a quiet one, are
+    /// not held back (RS-13). The address is the peer's, or the client the proxy in front names when
+    /// the peer is this machine.
+    #[tokio::test]
+    async fn an_address_that_is_refused_over_and_over_is_throttled() {
+        let f = fixture();
+        let (_, secret) = tokens::create(&f.db, "app", Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap()).unwrap();
+        let bearer = format!("Bearer {}", secret.expose());
+        let from = |peer: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder().uri("/v1/capabilities").extension(axum::extract::ConnectInfo(format!("{peer}:5000").parse::<std::net::SocketAddr>().unwrap()));
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let app = f.app.clone();
+            async move { app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status() }
+        };
+        for _ in 0..crate::limits::AUTH_FAILURES_PER_MINUTE {
+            assert_eq!(from("203.0.113.9", &[("authorization", "Bearer air_nope")]).await, StatusCode::UNAUTHORIZED);
+        }
+        // The next one is told to wait, even with a token that would have been taken: the router does not look.
+        assert_eq!(from("203.0.113.9", &[("authorization", &bearer)]).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(from("203.0.113.9", &[]).await, StatusCode::TOO_MANY_REQUESTS);
+        // Another address is as it was.
+        assert_eq!(from("203.0.113.10", &[("authorization", &bearer)]).await, StatusCode::OK);
+        // Behind the proxy on this machine, the client is the one the proxy names (the last it added), not the proxy.
+        assert_eq!(from("127.0.0.1", &[("authorization", &bearer), ("x-forwarded-for", "1.2.3.4, 203.0.113.9")]).await, StatusCode::TOO_MANY_REQUESTS, "the throttled client, seen through the proxy");
+        assert_eq!(from("127.0.0.1", &[("authorization", &bearer), ("x-forwarded-for", "203.0.113.9, 198.51.100.7")]).await, StatusCode::OK, "a client of its own (a forged first entry is not read)");
+        // A peer that is not this machine is not believed about its forwarding.
+        assert_eq!(from("203.0.113.11", &[("authorization", &bearer), ("x-forwarded-for", "203.0.113.9")]).await, StatusCode::OK);
+        // A request with no known peer (a test) is not counted.
+        for _ in 0..40 {
+            assert_eq!(call(&f.app, "/v1/capabilities", &[]).await.0, StatusCode::UNAUTHORIZED);
+        }
     }
 
     /// The same table gives two tokens two answers, by their policies; and

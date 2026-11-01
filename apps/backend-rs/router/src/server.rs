@@ -47,7 +47,7 @@ pub async fn serve(config: Config) -> Result<()> {
     let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone(), &config.harness, hidden);
     let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone(), turns.clone()));
     let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), turns }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
-    axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stopped()).await?;
     round.abort();
     sizes.abort();
     sweeper.abort();

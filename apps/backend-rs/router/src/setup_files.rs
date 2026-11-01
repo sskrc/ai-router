@@ -211,6 +211,15 @@ fn the_router_unit_keeps_only_what_its_children_need() {
     }
 }
 
+/// The site that opens the router stops a body that is too large before the router reads it (RS-13).
+#[test]
+fn the_site_that_opens_the_router_limits_the_body() {
+    let caddyfile = rendered_file("AI_ROUTER_PUBLIC = \"true\"", "/etc/caddy/Caddyfile");
+    let site = caddyfile.split("# --- AI-Router").nth(1).expect("the router's site");
+    let site = &site[..site.find("\n}\n").unwrap_or(site.len())];
+    assert!(site.contains("request_body") && site.contains("max_size 2GB"), "{site}");
+}
+
 /// The first table the setup imports: what `endpoints::parse` takes, whatever
 /// the key of the embedding server is.
 #[test]

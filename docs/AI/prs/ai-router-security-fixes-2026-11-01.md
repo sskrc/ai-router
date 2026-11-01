@@ -105,3 +105,7 @@
 ## RS-10 平文の別の機械の AI-Router
 
 - `Settings::validate()` が、`ai_router_url` が別の機械の平文の `http://` のとき断る (`PlaintextOffMachine`)。許す設定は `ai_router_allow_plaintext` (既定 false。環境変数 `AI_ROUTER_ALLOW_PLAINTEXT`、セットアップの表に行)。設定の画面にチェック欄と、誤りの言葉を足した。ループバックと `localhost` は、何も書かなくてよい。
+
+## RS-13 認証の前の絞りと失敗のログ
+
+- 認証結果の表は入れない (失効がすぐ効く)。`authenticate` の前に、アドレスごとの断られた数 (`Limits`) を見て、1 分に 30 回を超えたら 429 `auth_throttled`。アドレスは `ConnectInfo` の相手 (同じ機械なら `X-Forwarded-For` の最後)。ログは `tracing::warn` にアドレス・理由の種類・回数だけ。Caddy のルーターの口に `request_body max_size 2GB`。`read_header` は Caddy の global の書き方を変えるので、していない。
