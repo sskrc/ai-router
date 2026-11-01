@@ -77,6 +77,7 @@ dependencies = [
 name = "ai-harness"
 version = "0.1.0"
 dependencies = [
+ "ai-host-contract",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -101,6 +102,18 @@ dependencies = [
  "url",
  "users",
  "uuid",
+]
+
+[[package]]
+name = "ai-host-contract"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "regex",
+ "serde",
+ "serde_json",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2502,6 +2515,7 @@ name = "rag-core"
 version = "0.1.0"
 dependencies = [
  "ai-contract",
+ "ai-host-contract",
  "argon2",
  "async-trait",
  "axum",

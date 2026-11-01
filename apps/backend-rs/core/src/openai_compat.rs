@@ -328,14 +328,7 @@ fn stringify_tool_call_arguments(call: &Value) -> Value {
 
 // ----------------------------------------------------------------- replies
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ToolCall {
-    pub id: String,
-    pub name: String,
-    /// Parsed arguments (an object when the model produced valid JSON; `{}`
-    /// otherwise, with the raw text kept under `_raw` for the trace).
-    pub arguments: Value,
-}
+pub use ai_host_contract::call::ToolCall;
 
 #[derive(Debug, Clone, Default)]
 pub struct ChatReply {

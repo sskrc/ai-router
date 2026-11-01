@@ -49,6 +49,23 @@ rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`a
 
 `apps/e2e-kit/chrome.mjs` (`package.json` を持たない共有の置き場。pnpm の workspace には入らない) に、`apps/frontend-web/e2e/lib.mjs` の**汎用の半分** (Chrome を起こして DevTools で動かす・`evaluate`・`waitFor`・`click`・`byText`・`byLabel`・`shot`・`stepper` ほか) を写した。API の模擬 (`mockApi`・`makeInodes`・既定のシェル) は写していない。chat-ui の `examples/check.mjs`・管理画面の `e2e/checks.mjs`・最小の例の `check/check.mjs` は、こちらを読む。frontend-web の `lib.mjs` は模擬を足した版のまま残る。**ずれの恐れがある写し** (道具なので、片方の直しはもう片方にも入れる)。確かめた: chat-ui の `check:example` 8 件・最小の例の `check:example` 15 件が通る・eslint 0。管理画面の `e2e/checks.mjs` は、`import` が解決し構文が通ることまで (本物の `ai_router` と `dist/` を作っての実行は未)。
 
+### 1-f (1 回目). `ai-host-contract` を切った (呼び手の取り決め)
+
+利用者の決め (2026-11-02): A = (ii) (`fs` は `ai-harness` に頼らず、`ai-host-contract` と `ai-router-client` と `ai-contract` だけに頼る。ハーネスの枠組みは harness に残す)。
+
+`apps/backend-rs/host-contract/` (`ai-host-contract`、lib 名 `ai_host_contract`)。serde・async-trait・regex・tracing だけに頼る葉の crate。設定もモデルも読まない。
+
+| 何 | 元の場所 | 今の場所 |
+| --- | --- | --- |
+| 呼び手のツールの取り決め (`HostToolSpec`・`HostToolCall`・`HostToolOutcome`・`ApprovalCard`・`HostTools` ほか) | `harness/src/contract.rs` | `host-contract/src/contract.rs` |
+| ターンが画面に流す出来事 (`LoopEvent`・`CameraWords`・`UsageReading`) | `harness/src/wire.rs` | `host-contract/src/wire.rs` |
+| ツールの定義と結果 (`ToolDef`・`ToolResult`・`ToolPayload` と各ペイロード・`SimulationPayload`) | `harness/src/result.rs`・`simulation.rs` | `host-contract/src/result.rs` (`ChatSessionState` はループの状態なので harness に残る) |
+| ツールの失敗 (`ToolError`・`Failure`) | `harness/src/tool_spec.rs` | `host-contract/src/tool_error.rs` |
+| モデルのツール呼び出し・文脈の使用量 (`ToolCall`・`ContextUsage`) | `core/src/openai_compat.rs`・`llm.rs` | `host-contract/src/call.rs` (rag-core が再エクスポート) |
+| 小さな文字列 (`trim_text` ほか)・上限の定数・URL を消した失敗の文 | `harness/src/{text,lines,limits,error_text}.rs` | 同じ名前で `host-contract/src/` |
+
+harness は `pub use ai_host_contract::{contract, error_text, limits, lines, text, wire}` と `result` の再エクスポートで今のパスを保つ。`fs` はまだ `ai_harness::*` 経由で読んでいる (この後の段で、本番のコードを `ai_host_contract` に向け、`ai_harness` から外す)。確かめた: `cargo test --workspace` 2,466 件・clippy 0 件。
+
 ## 状態
 
 D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。

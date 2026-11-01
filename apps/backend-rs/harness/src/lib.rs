@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::path::Path as FsPath;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,14 +35,14 @@ use uuid::Uuid;
 use rag_core::llm::{AssistantReply, ContextUsage, ToolCall};
 use crate::text::{normalize_whitespace, trim_text};
 
+// What an app that calls a turn reads and writes lives in the host contract; the
+// paths stay.
+pub use ai_host_contract::{contract, error_text, limits, lines, text, wire};
+
 pub mod catalog;
 pub mod deployment;
-pub mod contract;
 pub mod language;
-pub mod limits;
-pub mod lines;
 pub mod ports;
-pub mod text;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod agent_step;
@@ -54,7 +54,6 @@ pub mod code_sandbox;
 #[cfg(test)]
 mod code_sandbox_tests;
 pub mod dispatch;
-pub mod error_text;
 pub mod followup;
 pub mod host_tools;
 pub mod http_request;
@@ -78,7 +77,6 @@ pub mod tool_spec;
 pub mod trace;
 pub mod turn_loop;
 pub mod turn_stop;
-pub mod wire;
 
 pub use catalog::*;
 pub use deployment::*;

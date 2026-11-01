@@ -38,15 +38,6 @@ pub fn create_simulation_tool_definition() -> ToolDef {
     )
 }
 
-/// What the screen is told of the page: where to fetch it and what to call it.
-#[derive(Debug, Clone, Default, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct SimulationPayload {
-    /// `id`, `title`, `size` of the page the conversation holds.
-    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
-    pub simulation: Value,
-}
-
 /// A note for the model about what the frame will refuse: an address in the
 /// page that is not the SVG namespace or a plain link in the text.
 pub fn external_use_note(html: &str) -> Option<&'static str> {
