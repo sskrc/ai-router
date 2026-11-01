@@ -78,9 +78,9 @@ AI_MODEL_BUNDLES = '[{"id":"gemma","label":"Gemma 4","members":["gemma-a","gemma
 
 どの行を使うかは用途で決まります。チャットは割り当て (`ai_assignments.chat`) の行を使い、チャット画面のヘッダで任意の LLM 行へ切り替えられます。選択はブラウザに残り、リクエストの `model_id` で送られます。チャットの優先制御 (下の「AI チャットの優先実行」) は、使う行のグループにかかります。キャプションは、キャプションに割り当てた行のうち、到達可能でビジョン対応、かつグループの空いている行をバッチごとに 1 つ選びます (ほかのサービスが少ないグループを先に選ぶ。下の「複数のエンドポイント」)。割り当てが `[]` なら、インデックスはキャプション無しで完了します。
 
-URL にはパス接頭辞を含められます。別ノードに `RAG_NODE_ROLE=ai` で立てた AI ゲートウェイ (1 ポート、`/ollama` `/yomitoku` `/face` `/clip` `/whisper` でサービスを振り分け、`AI_GATEWAY_API_KEYS` の鍵が必須) を使う場合は、`http://<AIノード>:28090/ollama` のように登録し、行の `api_key` に AI ノードの鍵を書きます。手順は [setup.md](setup.md#ai-専用ノード-ai-サービスの分離ホスティング) を参照してください。
+URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (`RAG_NODE_ROLE=ai`、トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
 
-バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のあるゲートウェイ経由の行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
+バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
 ### キューの同時実行制御
 
@@ -193,7 +193,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (バックエンド)・rag-index・caddy (AI ゲートウェイ) だけで、nftables が絞ります。別の機械から使うときは、ゲートウェイが鍵を確かめます ([architecture.md](architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (AI-Router・バックエンド)・rag-index だけで、nftables が絞ります。別の機械から使うときは、AI-Router がトークンを確かめます ([architecture.md](architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 

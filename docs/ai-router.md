@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R6 と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -24,6 +24,8 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
+- セットアップ (R7): `async-setup.sh` が AI-Router を入れる (ユニット `rag-ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン)。RAG-System と同じ機械に入れる形と、AI-Router だけのノード (`RAG_NODE_ROLE = "ai"`) がある ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))
+
 ## 組む・動かす
 
 `apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `rag-core` だけで、バックエンド (`fs`) は使いません。
@@ -34,11 +36,11 @@ cargo build --release -p ai-router            # target/release/ai_router
 ai_router --config /etc/rag-system/ai-router.toml serve
 ```
 
-セットアップのユニットと HTTPS は段 R7 で入ります。それまでの `serve` は、**同じ機械か信頼できる閉じた経路だけ**に向けてください。待ち受けは平文の HTTP です。
+セットアップは、ユニット・設定ファイル・最初の表・管理トークン・Caddy での公開 (TLS は前に置くプロキシで終端) まで入れます ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))。手で動かす `serve` は、**同じ機械か信頼できる閉じた経路だけ**に向けてください。待ち受けは平文の HTTP です。
 
 ## 設定ファイル (TOML)
 
-機械に属するものだけを書きます。`--config` で指さなければ `/etc/rag-system/ai-router.toml` を読みます。知らないキーはエラーです。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/rag-system/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`・`SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[turns]` の `code_sandbox` など、`[harness]` の `mcp_servers` など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
@@ -741,6 +743,4 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 ## 予定
 
-方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
-
-- R7: セットアップ (ユニット・HTTPS・最初のトークン)
+方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、RAG-System 側のつなぎ (段 C)・サーバー用の SDK (D1)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。

@@ -58,4 +58,6 @@ pub mod windows;
 #[cfg(test)]
 mod guards;
 #[cfg(test)]
+mod setup_files;
+#[cfg(test)]
 mod testing;
