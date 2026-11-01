@@ -6,9 +6,12 @@
 pub mod ai_services;
 pub mod byte_lines;
 pub mod engine;
+pub mod image_message;
 pub mod image_upscale;
 pub mod lease;
 pub mod music;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod thinking;
 pub mod tool_policy;
 pub mod transcription;

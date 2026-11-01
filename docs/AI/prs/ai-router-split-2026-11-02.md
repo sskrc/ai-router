@@ -66,6 +66,12 @@ rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`a
 
 harness は `pub use ai_host_contract::{contract, error_text, limits, lines, text, wire}` と `result` の再エクスポートで今のパスを保つ。`fs` はまだ `ai_harness::*` 経由で読んでいる (この後の段で、本番のコードを `ai_host_contract` に向け、`ai_harness` から外す)。確かめた: `cargo test --workspace` 2,466 件・clippy 0 件。
 
+### 1-d (一部). 画像のメッセージ部品と試験の材料を `ai-contract` へ
+
+- `data_url`・`image_part`・`guess_image_mime` (OpenAI の形の画像の部分) を `contract/src/image_message.rs` へ。索引のキャプションが AI-Router の互換 API へ送るメッセージに使う。rag-core の `openai_compat` が再エクスポート。
+- 試験の材料 `wav_bytes`・`png_bytes`・`SAMPLE_SCORE`・`yue2_music` を `contract/src/testing.rs` (`test-support` の feature) へ。`fs` の偽の AI-Router・偽のジョブが使う。`ai_service_client::mock` が再エクスポート。
+- 残り (決めた): `ai_backends::{AiAssignments, Purpose}` は RAG-System の設定の型で、rag-core に残す (AI-Router の写しでは `traits` の側だけが残る)。`RowLiveness` は `fs` の本番の読みを `&Liveness` に替えた (`separation_served`・`upscale_served`)。`impl RowLiveness for Liveness` は、`server_ports.rs` (ハーネスのループの試験専用の入口) が消えるまで残る。
+
 ## 状態
 
 D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。
