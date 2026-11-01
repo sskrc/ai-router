@@ -561,11 +561,6 @@ macro_rules! settings {
                 keys
             }
 
-            /// Every value, as a layer that sets them all.
-            pub fn to_layer(&self) -> SettingsLayer {
-                SettingsLayer { $( $key: Some(self.$key.clone()), )* }
-            }
-
             /// These, with the public rows as the public shell
             /// configuration shows them.
             fn public_values(&self) -> Settings {
@@ -775,13 +770,6 @@ impl Settings {
             }
         }
         errors
-    }
-
-    /// Whether upscaling is offered: switched on, and realesrgan-ncnn-vulkan
-    /// installed (image_upscale::installed). What offers it, takes it or
-    /// measures it asks this.
-    pub fn image_upscale_offered(&self) -> bool {
-        self.image_upscale_enabled && crate::image_upscale::installed()
     }
 
     /// The LLM rows, with what the assignments use each for. When the chat's

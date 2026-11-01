@@ -9,7 +9,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::time::Duration;
 
 use crate::arbiter::media::MediaJobClass;
 
@@ -156,19 +155,6 @@ pub fn moment_for_query_ms(transcription: &TranscriptionResult, query: &str) -> 
     best.and_then(|(_, start)| {
         (start.is_finite() && start >= 0.0).then(|| (start * 1000.0).round() as i64)
     })
-}
-
-/// Send one media file to the whisper service of a row
-/// (`AiService::for_row`, its key with it).
-pub async fn transcribe_via_whisper_service(
-    service: &crate::ai_service_client::AiService,
-    media_path: &Path,
-    filename: &str,
-) -> Result<TranscriptionResult, String> {
-    service
-        .transcribe(media_path, filename, Duration::from_secs(3600))
-        .await
-        .map_err(|error| format!("whisper service failed: {error}"))
 }
 
 /// Cut the audio out of `source` into a 16 kHz mono FLAC at `target`,
@@ -365,37 +351,5 @@ mod tests {
         let shifted = sample().shifted(60.0);
         assert_eq!(shifted.chunks[0].start, 60.0);
         assert_eq!(shifted.chunks[1].end, 63.0);
-    }
-}
-
-#[cfg(test)]
-mod se60_tests {
-    use super::*;
-    use crate::http::{endless_server, AI_RESPONSE_MAX_BYTES, ERROR_BODY_MAX_BYTES};
-
-    /// SE-60: the whisper service's reply, success or failure, is read up to
-    /// a limit; the wait for it is an hour, so the limit is the only stop.
-    #[tokio::test]
-    async fn an_endless_whisper_reply_is_cut_at_the_limit() {
-        let media = std::env::temp_dir().join(format!("se60-clip-{}.flac", std::process::id()));
-        std::fs::write(&media, b"audio").unwrap();
-        let service = |url: &str| crate::ai_service_client::AiService::new(reqwest::Client::new(), url, None);
-
-        let server = endless_server::serve().await;
-        let result = endless_server::within(transcribe_via_whisper_service(
-            &service(&server.url), &media, "clip.flac",
-        ))
-        .await;
-        assert!(result.unwrap_err().contains("larger than"));
-        server.assert_read_at_most(AI_RESPONSE_MAX_BYTES);
-
-        let server = endless_server::serve_with_status("500 Internal Server Error").await;
-        let result = endless_server::within(transcribe_via_whisper_service(
-            &service(&server.url), &media, "clip.flac",
-        ))
-        .await;
-        assert!(result.unwrap_err().starts_with("whisper service failed: HTTP 500"));
-        server.assert_read_at_most(ERROR_BODY_MAX_BYTES);
-        let _ = std::fs::remove_file(&media);
     }
 }

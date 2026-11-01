@@ -57,3 +57,19 @@
   - セットアップの表から 11 行 (上の行と `AI_INSTALLED_SERVICES`) と、誰も読まなくなった 8 行 (`AI_CHAT_TYPING_STANDBY_SECONDS`・`AI_CHAT_VIDEO_FRAMES_MAX` ほか・`RAG_STARTUP_BENCHMARKS`) を外し、`settings-registry-allow.txt` に運び役の行の理由を書き、`docs/settings-reference.toml` を作り直した。`scripts/check-settings-registry.sh` は (a)(b)(b2)(e)(f) OK、(c) は前からの 16 件。
 - **文書**: `ai-features.md` (入力中のスタンバイ・ベンチマーク)・`AI_Chat.md` (消えた設定の名前)・`rag-deploy.toml.example` (エンドポイントの表の例を消す) を直した。`setup.md` ほかは残り。
 - 試験: `cargo test --workspace` を流し、fs は 1520 件 (落ちるのは無し)。rag-core の `setup_script::the_tree_is_one_pnpm_workspace…` は、別の担当の `apps/ai-router-sdk-ts` (まだ追跡されておらず、`pnpm-lock.yaml` に入っていない) で落ちる。この段の外。
+
+## 続き (3 回目): ルート・setup・文書・記憶・rag-core の整理・dev
+
+- **ルート `/api/fs/ai/chat/activity`** を消した (F6d が画面の ping を外した後。`192ade50`)。
+- **loopback の番** (`setup/container/90-loopback-guard.sh`): AI のサービスの口と Ollama の口に繋げるのは root (AI-Router) だけにした。索引ワーカー (`rag-index`) は AI-Router の口 (8700) の客で、AI のサービスの客ではなくなったため。試験 (`only_the_callers_of_the_ai_services_may_connect_to_them`・`ollama_is_reached_for_inference_by_its_own_clients_only`) を合わせた。`converter_sandbox::Hidden` への AI-Router のデータの置き場は、C1 の `hide_data_dir_from_converters` を AI-Router が起動時に呼んでおり、済んでいた。
+- **メインノードの AI ワーカーの導入** (`INSTALL_AI_*`): 1 台に両方入れる既定のまま、導入の分岐は AI-Router のノードの役割 (`92-ai-router.sh`・`ai-services.sh`) が持つ形で、R7 から変わっていない。RAG-System のノードが書くのは `AI_ROUTER_URL`・`AI_ROUTER_TOKEN` だけ (`backend.env` から `AI_INSTALLED_SERVICES` と AI の表の行を外した)。AI のサービスの導入そのものを RAG-System のセットアップから切り離す (別リポジトリ化) のは D2。
+- **文書**: `docs/setup.md` (LLM の行は AI-Router の管理画面か `ai_router endpoints import`・RAG-System は割り当てだけ)・`docs/architecture.md` (GPU の調停は AI-Router・調停役は media の枠だけ・死活は office・qdrant・AI-Router・`/ai/status`)・`ai-features.md`・`AI_Chat.md`。
+- **記憶**: `ai-removed-from-rag-system.md` を足し、`MEMORY.md` の索引と、古くなった記憶 (`registry-driven-service-monitoring`・`chat-code-sandbox`・`llm-provider-openai-compat`・`task-queue-and-stage-batching`) の先頭に「11-01 に置換」と書いた (事実は消していない)。
+- **rag-core の整理**: 本番でも試験でも誰も呼ばない `transcribe_bytes`・`transcribe_via_whisper_service` (とその試験)・`LocalGpu`/`local_gpu`・`launcher_selection_from_env`・`selected_backend_label_from_env`・`default_chat_group`・`widest_row`・`ffprobe_in`・`image_upscale_native_model_name`・`image_upscale_offered`・`Settings::to_layer` を消した。試験だけが使うもの (`to_endpoint`・`use_endpoint`・`for_tool`・`active_pull`・`same_melody`・`is_configured` ほか) と、AI-Router が使うもの (`arbiter::gpu`・`gpu_group`・`llm*`・`ai_services`・`ai_service_client`・`ollama`・`thinking`・`tool_policy`・`row_choice`) は D2 まで残す。`GpuClient` と GPU の通信の型 (`arbiter/protocol.rs`) は fs からも索引ワーカーからも呼ばれないが、`GpuGroups` が実装している trait なので、D2 で AI-Router へ一緒に移す。
+- **dev** (`42a0f727`): HEAD を `git archive` で `clean-src` に展開し、`fs`・`rag_index_worker`・`ai_router`・`ai_router_image`・`rag_parse` を release で作り直した (3 分 28 秒)。`apply-config --dev` (loopback の番と env の変更を当てた) のあと `rag-ai-router`・`rag-backend`・`rag-index-worker` を再起動。`/api/fs/system/version` が `42a0f727`・`dirty: false`。実物で確かめた: `/ai/status` (chat のモデルは AI-Router の行・`voice_input`・`speech_output` が true・`tools` に files のツールと AI-Router の `tool_search`)・`/config/ai-backends` (`{purposes, models, pinned, router}`)・`/system/services` (office・qdrant・ai-router の 3 行)・チャットの 1 ターン (89 の出来事・`done`)。索引ワーカーのログに、古い版が出していた `ai_chat_ytdlp_enabled` の警告は、再起動のあとは無い。**未**: 設定の画面を dev の実ブラウザで開く・音楽と画像の生成・`./async-setup.sh --dev` の全体 (コンテナを作り直す道)・`60-builds.sh` の実際の組み立て。
+
+## 残り (4 回目に回す)
+
+- CLIP のモデル名 (`PHOTO_IMAGE_EMBEDDING_MODEL`) を AI-Router の答えで読む形に (AI-Router の `/v1/engines` に clip の欄を足し、`photo_embedding::model_id` の呼び手 8 か所を答えから読む。env を消す)。
+- 設定の `Settings` の運び役の行を、AI-Router へ移す (D2) まで残している (`Kind::Carried`)。
+- `./async-setup.sh --dev` の全体と、設定の画面の実ブラウザでの確かめ。

@@ -200,18 +200,6 @@ impl AiEndpoint {
     }
 }
 
-/// The generators' limits of `rows` taken together: the first row with each
-/// limit the largest any row has. What the chat says a generator can make
-/// and cuts a card to; the job then goes to a row that makes it whole
-/// (`user_jobs::generation`). `None` for no rows.
-pub fn widest_row(rows: &[AiEndpoint]) -> Option<AiEndpoint> {
-    let mut widest = rows.first()?.clone();
-    widest.max_images = rows.iter().map(AiEndpoint::image_count_limit).max();
-    widest.max_image_side = rows.iter().map(AiEndpoint::image_side_limit).max();
-    widest.max_duration = rows.iter().map(AiEndpoint::music_seconds_limit).max();
-    Some(widest)
-}
-
 /// Services whose rows are LLM model rows.
 pub fn is_llm_service(service: &str) -> bool {
     LlmProvider::of(service).is_some()
@@ -601,15 +589,6 @@ pub fn default_chat_model(models: &[LlmModel]) -> Option<&LlmModel> {
 /// Rows the RAG index captions are assigned to, in table order.
 pub fn caption_models(models: &[LlmModel]) -> Vec<&LlmModel> {
     models.iter().filter(|model| model.caption).collect()
-}
-
-/// Group of the default chat row, or the default group when the table has
-/// no LLM row (what the batch workers then assume as well).
-pub fn default_chat_group(endpoints: &[AiEndpoint], assignments: &crate::ai_backends::AiAssignments) -> String {
-    let models = llm_models(endpoints, assignments);
-    default_chat_model(&models)
-        .map(|row| row.group.clone())
-        .unwrap_or_else(|| DEFAULT_AI_ENDPOINT_GROUP.to_string())
 }
 
 pub fn find_llm_model<'a>(models: &'a [LlmModel], id: &str) -> Option<&'a LlmModel> {

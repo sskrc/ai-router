@@ -68,11 +68,6 @@ pub fn state_dir_from_env(primary: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub fn selected_backend_label_from_env(primary: &str) -> Option<String> {
-    let state_dir = state_dir_from_env(primary)?;
-    selected_backend_label_from_state_dir(&state_dir)
-}
-
 /// A single ggml run loads every backend it can (CPU is always loaded next to
 /// CUDA/Vulkan/...), so several `.selected` files usually share one run. The
 /// effective compute backend is the highest-priority one among the files of
@@ -120,11 +115,6 @@ pub fn write_launcher_selection(
 pub fn launcher_selection_from_state_dir(state_dir: &Path) -> Option<LauncherSelection> {
     let (raw, _) = read_state_file(&state_dir.join(LAUNCHER_SELECTION_FILE))?;
     serde_json::from_str(&raw).ok()
-}
-
-pub fn launcher_selection_from_env(primary: &str) -> Option<LauncherSelection> {
-    let state_dir = state_dir_from_env(primary)?;
-    launcher_selection_from_state_dir(&state_dir)
 }
 
 fn found_device_count(lowered: &str, backend_name: &str) -> Option<usize> {

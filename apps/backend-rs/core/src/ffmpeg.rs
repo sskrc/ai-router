@@ -157,13 +157,6 @@ pub fn ffmpeg_in(workspace: &std::sync::Arc<crate::converter::Workspace>) -> Con
     Converter::in_workspace("ffmpeg", workspace)
 }
 
-/// ffprobe in `workspace` (no network, the workspace's uid), for the caller
-/// to add the input to with [`Converter::ffmpeg_input_file`]: a file of that
-/// workspace, opened without following links.
-pub fn ffprobe_in(workspace: &std::sync::Arc<crate::converter::Workspace>) -> Converter {
-    Converter::in_workspace("ffprobe", workspace)
-}
-
 /// ffprobe reading `path`, through the converter launcher; the caller adds
 /// what to show. ffprobe takes one input, so a second one added later is an
 /// error rather than a way around the list.

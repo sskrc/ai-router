@@ -94,10 +94,6 @@ pub fn image_upscale_model_spec(model_id: &str) -> Option<&'static ImageUpscaleM
         .find(|spec| spec.id == normalized)
 }
 
-pub fn image_upscale_native_model_name(model_id: &str) -> Option<&'static str> {
-    image_upscale_model_spec(model_id).map(|spec| spec.native_model_name)
-}
-
 pub fn default_image_upscale_model_id() -> &'static str {
     if let Some(value) = crate::env::env_optional_string("AI_IMAGE_UPSCALE_MODEL_ID") {
         if let Some(spec) = image_upscale_model_spec(&value) {

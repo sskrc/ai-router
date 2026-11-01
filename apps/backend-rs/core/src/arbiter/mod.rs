@@ -92,49 +92,6 @@ pub fn local_group(endpoints: &[crate::config::AiEndpoint]) -> String {
 /// [`local_group`] when no AI service runs on this machine.
 pub const LOCAL_GROUP: &str = "local";
 
-/// This process's GPU groups, owned, for a worker that hands them to the
-/// tasks it spawns (the photo index's batches).
-pub fn local_gpu() -> std::sync::Arc<dyn GpuClient> {
-    std::sync::Arc::new(LocalGpu)
-}
-
-/// [`arbiter`]'s groups, as an owned [`GpuClient`].
-struct LocalGpu;
-
-#[async_trait::async_trait]
-impl GpuClient for LocalGpu {
-    async fn acquire_gpu(&self, request: &GpuRequest) -> ArbiterResult<Option<String>> {
-        arbiter().gpu.acquire_gpu(request).await
-    }
-    async fn renew_gpu(&self, group: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<bool> {
-        arbiter().gpu.renew_gpu(group, holder, lease_seconds).await
-    }
-    async fn release_gpu(&self, group: &str, holder: &str) -> ArbiterResult<()> {
-        arbiter().gpu.release_gpu(group, holder).await
-    }
-    async fn wait_free(&self, groups: &[String], wait_seconds: u64) -> ArbiterResult<bool> {
-        GpuClient::wait_free(&arbiter().gpu, groups, wait_seconds).await
-    }
-    async fn set_yielded(&self, group: &str, holder: &str, yielded: bool) -> ArbiterResult<()> {
-        GpuClient::set_yielded(&arbiter().gpu, group, holder, yielded).await
-    }
-    async fn wait_claims_over(&self, group: &str, wait_seconds: u64) -> ArbiterResult<bool> {
-        GpuClient::wait_claims_over(&arbiter().gpu, group, wait_seconds).await
-    }
-    async fn release_holder(&self, holder: &str) -> ArbiterResult<()> {
-        GpuClient::release_holder(&arbiter().gpu, holder).await
-    }
-    async fn acquire_model(&self, request: &ModelRequest) -> ArbiterResult<Option<String>> {
-        arbiter().gpu.acquire_model(request).await
-    }
-    async fn renew_model(&self, use_id: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<ModelRenewed> {
-        GpuClient::renew_model(&arbiter().gpu, use_id, holder, lease_seconds).await
-    }
-    async fn release_model(&self, use_id: &str, holder: &str) -> ArbiterResult<()> {
-        GpuClient::release_model(&arbiter().gpu, use_id, holder).await
-    }
-}
-
 fn wait(seconds: u64) -> Duration {
     Duration::from_secs(seconds.min(MAX_WAIT_SECONDS))
 }
