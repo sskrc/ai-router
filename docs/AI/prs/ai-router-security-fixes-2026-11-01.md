@@ -118,3 +118,7 @@
 ## RS-23 SDK の `reads` の既定
 
 - `defineHostTool` の `reads` を言わないツールは `true` (読む) として届ける。書くだけのツールが `reads: false` を言う。README と例 (`save_note`) を合わせた。
+
+## RS-25 例のサーバーの署名つきの身元と上限
+
+- cookie を HMAC で署名した (`apps/example-minimal-chat/src/identity.ts`)。鍵は初回に作って 0600 で残す。偽の・他人の署名の id は 401。上限は、利用者ごとの要求の回数・会話の数・メッセージの長さ・本文の大きさ・アドレスごとの新しい利用者の数。写される手本なので、ログインの代わりではないことをコメントに書いた。確かめは `pnpm check:example` の新しい 1 件。

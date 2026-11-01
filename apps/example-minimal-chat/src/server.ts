@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -15,6 +14,7 @@ import {
   type ScreenTurnRequest,
 } from '@rag-system/ai-router-sdk';
 import { Notes } from './notes.ts';
+import { cookieKey, identityOf, newIdentity, RateLimit } from './identity.ts';
 import { EXAMPLE_NARROWING } from './narrowing.ts';
 import { createTools } from './tools.ts';
 
@@ -78,7 +78,7 @@ const send = (res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(JSON.stringify(body));
 };
 
-const readJson = async (req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> => {
+const readJson = async (req: IncomingMessage, limit = 100_000): Promise<Record<string, unknown>> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -166,20 +166,31 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
   };
 
   /**
-   * The app's user. A real app has a login; this one gives each browser an id when it first opens the page and keeps
-   * it in a cookie. The page's own requests come with it: one that does not is not anybody's.
+   * The app's user. A real app has a login; this one gives each browser an id when it first opens the page, signs it
+   * (`identity.ts`) and keeps it in a cookie. The page's own requests come with it: one that does not, or whose id this
+   * server did not sign, is not anybody's.
    *
-   * That is all the identity there is: the cookie is not signed, anyone who can open the page gets one (and may make
-   * conversations, notes and short tokens as many as the disk takes: the example sets no limit), and `Lax` (not
-   * `Strict`, which a link from another site would not carry, and `GET /` would then make a new user of the reader,
-   * cut off from the conversations) is what lets the page be opened from a link. Put a login and limits in before
-   * the example is opened to anyone but its author (ai-router-security-review-2026-11-01.md RS-25).
+   * What it holds against, and what it does not: the id cannot be made up by a page or a person (the signature), the
+   * requests and the conversations of one user and the new users of one address are limited, and a message is no
+   * larger than the page's own limit. `Lax` (not `Strict`, which a link from another site would not carry, and `GET /`
+   * would then make a new user of the reader, cut off from the conversations) is what lets the page be opened from a
+   * link. It is not a login: whoever holds the cookie is the user. Put a real login in before the example is opened
+   * to anyone but its author (ai-router-security-review-2026-11-01.md RS-25).
    */
-  const userOf = (req: IncomingMessage): string | undefined => /(?:^|;\s*)example_user=([A-Za-z0-9-]{8,64})/.exec(req.headers.cookie ?? '')?.[1];
+  const key = cookieKey(join(config.dataDir, 'cookie.key'), process.env.EXAMPLE_COOKIE_SECRET);
+  const cookieValue = (req: IncomingMessage): string | undefined => /(?:^|;\s*)example_user=([A-Za-z0-9._-]{8,200})/.exec(req.headers.cookie ?? '')?.[1];
+  const userOf = (req: IncomingMessage): string | undefined => identityOf(key, cookieValue(req));
+  const perUser = new RateLimit(240, 60_000);
+  const newUsers = new RateLimit(20, 60_000);
   const signIn = (req: IncomingMessage, res: ServerResponse): void => {
     if (userOf(req)) return;
-    res.setHeader('set-cookie', `example_user=${randomUUID()}; Path=/; HttpOnly; SameSite=Lax${config.secureCookie ? '; Secure' : ''}`);
+    // A new identity for a request that has none: not more than a few a minute for one address.
+    if (!newUsers.allow(req.socket.remoteAddress ?? 'unknown')) throw new HttpError(429, 'rate_limited', 'too many new visitors from this address; try again in a minute');
+    res.setHeader('set-cookie', `example_user=${newIdentity(key)}; Path=/; HttpOnly; SameSite=Lax${config.secureCookie ? '; Secure' : ''}`);
   };
+  /** The most conversations one user keeps, and the longest message one turn takes. */
+  const MAX_CONVERSATIONS = 100;
+  const MAX_MESSAGE_CHARS = 20_000;
 
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL, owner: string): Promise<void> => {
     const method = req.method ?? 'GET';
@@ -210,7 +221,9 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
       return send(res, 200, { operation_result: { status: 'executed', content: ran.content, summary: ran.summary }, context: ran.summary ?? ran.content });
     }
     if (method === 'POST' && path === '/api/chat') {
-      const live = await backend.run(owner, screenRequest(await readJson(req)));
+      const turn = screenRequest(await readJson(req, 200_000));
+      if ((turn.text ?? '').length > MAX_MESSAGE_CHARS || (turn.modelText ?? '').length > MAX_MESSAGE_CHARS * 2) throw new HttpError(413, 'message_too_long', `a message is at most ${MAX_MESSAGE_CHARS} characters`);
+      const live = await backend.run(owner, turn);
       const response = live.response();
       res.writeHead(response.status, Object.fromEntries(response.headers));
       await pipe(response, res);
@@ -219,7 +232,10 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
 
     if (path === '/api/sessions') {
       if (method === 'GET') return send(res, 200, await conversations.list(owner, Number(url.searchParams.get('limit')) || 200));
-      if (method === 'POST') return send(res, 201, await conversations.create(owner, text((await readJson(req)).model_id) ?? null));
+      if (method === 'POST') {
+        if ((await conversations.list(owner, MAX_CONVERSATIONS + 1)).length >= MAX_CONVERSATIONS) throw new HttpError(429, 'too_many_conversations', `at most ${MAX_CONVERSATIONS} conversations: delete one first`);
+        return send(res, 201, await conversations.create(owner, text((await readJson(req)).model_id) ?? null));
+      }
       return notFound();
     }
     const session = /^\/api\/sessions\/([A-Za-z0-9-]+)(?:\/(stream|stop|truncate|messages\/([A-Za-z0-9-]+)\/details))?$/.exec(path);
@@ -290,6 +306,7 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
         if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, 'forbidden_origin');
         const owner = userOf(req);
         if (!owner) throw new HttpError(401, 'no_session', 'open the page first');
+        if (!perUser.allow(owner)) throw new HttpError(429, 'rate_limited', 'too many requests; wait a moment');
         await api(req, res, url, owner);
       } catch (error) {
         if (res.headersSent) return void res.end();

@@ -342,6 +342,30 @@ await check('a reply with a picture of this origin does not take the chat down (
   assert(!state.pictures.some((src) => src === '/x.png'), `a picture of this origin that is not the chat's own was drawn: ${JSON.stringify(state)}`);
 });
 
+await check('the identity is signed, and a stranger cannot make conversations or messages without end (RS-25)', async () => {
+  const cookieOf = async () => (await fetch(`${ORIGIN}/`)).headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
+  const mine = await cookieOf();
+  const value = mine.split('=')[1];
+  const [id, signature] = value.split('.');
+  assert(id && signature, `the cookie is not <id>.<signature>: ${mine}`);
+  const status = async (cookie, path = '/api/sessions') => (await fetch(`${ORIGIN}${path}`, { headers: { cookie } })).status;
+  assert((await status(mine)) === 200, 'the signed cookie is not taken');
+  // An id nobody signed, an id with another's signature, a changed signature: nobody.
+  const stranger = (await cookieOf()).split('=')[1];
+  for (const forged of [`example_user=${id}`, `example_user=${id}.${stranger.split('.')[1]}`, `example_user=${id}.${signature.slice(0, -2)}AA`, `example_user=${crypto.randomUUID()}.${signature}`]) {
+    assert((await status(forged)) === 401, `a forged cookie was taken: ${forged}`);
+  }
+  // A message is not longer than the page's limit, and a user keeps a number of conversations, not as many as the disk takes.
+  const post = (cookie, path, body) => fetch(`${ORIGIN}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const made = await (await post(mine, '/api/sessions', {})).json();
+  const long = await post(mine, '/api/chat', { session_id: made.id, text: 'x'.repeat(20_001), attachments: [] });
+  assert(long.status === 413, `a message of 20,001 characters was taken (${long.status})`);
+  let refused = 0;
+  const heavy = await cookieOf();
+  for (let at = 0; at < 102; at += 1) if ((await post(heavy, '/api/sessions', {})).status === 429) refused += 1;
+  assert(refused >= 1, `conversations without limit (${refused} refused of 102)`);
+});
+
 await check('one user\'s conversations are not another\'s', async () => {
   const browser = (await fetch(`${ORIGIN}/`)).headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
   const mine = await cdp.send('Network.getCookies', { urls: [ORIGIN] });
