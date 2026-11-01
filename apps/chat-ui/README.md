@@ -142,7 +142,7 @@ light DOM の代償として、次のことをページが受け入れる。
 | ファイル (`exports` の行) | 役目 |
 | --- | --- |
 | `@rag-system/chat-ui/assets/simulation-host.html` と `simulation-host.js` | カードが `<iframe>` で開くページ。枠 (`simulation-frame.html`) を持つだけで、動かすのはモデルのページではない |
-| `@rag-system/chat-ui/assets/simulation-frame.html` | モデルのページが動く、何にもつながらない枠 |
+| `@rag-system/chat-ui/assets/simulation-frame.html` | モデルのページが動く枠 (取得・XHR・WebSocket・画像・スクリプトの外への道は閉じてあります。WebRTC だけは、`webrtc 'block'` を実装したブラウザでしか閉じません) |
 
 3 つのファイルは**同じ場所**に置く (互いを相対の名前で呼ぶ)。
 

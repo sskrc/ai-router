@@ -5,7 +5,7 @@
   <!-- The frame the chat's simulations run in (create_simulation, SimulationCard.tsx),
        inside simulation-host.html (simulation-host.js).
        The page is written by the model: it runs inline scripts and styles and
-       nothing else. It loads nothing and connects nowhere (default-src 'none'),
+       nothing else. It loads nothing and opens no connection of the page's own kind (default-src 'none'), but for WebRTC, which only `webrtc 'block'` closes and not every browser has it (the policy file says),
        and it is a sandbox without allow-same-origin, so it has no session and
        no storage beyond the frame (see the script). The server sends this policy as a header, with the sandbox
        (deploy/content-security-policies.env SIMULATION_FRAME_CONTENT_SECURITY_POLICY);
@@ -15,7 +15,7 @@
        What no policy of this page can stop, a script sending the frame itself to
        an address with what it knows in the query, the host page's frame-src does:
        that is why the frame is not framed by the app directly. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; webrtc 'block'" />
   <script>
     (function () {
       // No storage in this sandbox: reading localStorage, sessionStorage or

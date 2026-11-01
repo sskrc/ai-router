@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { AudioLines, Bot, ChevronDown, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, Code2, ExternalLink, FilePen, FileText, FileVideo, FolderInput, Globe, Layers, ListChecks, Loader2, MessageCircleQuestion, Plug, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
 import GrowiMarkdownPreview from '@rag-system/ui-kit/markdown/GrowiMarkdownPreview';
 import { useChatPictures } from './chatImagePolicy';
+import { safeLink } from './safeLink';
 import { useChatTransport } from './chatTransport';
 import ZoomableImage from '@rag-system/ui-kit/components/ZoomableImage';
 import SimulationCard from './SimulationCard';
@@ -477,7 +478,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
                         return (
                             <a
                                 key={`${src}-${imageIndex}`}
-                                href={targetUrl}
+                                href={safeLink(targetUrl)}
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={title}

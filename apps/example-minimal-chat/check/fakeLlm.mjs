@@ -4,6 +4,7 @@
 //   - a message that asks to save a note: the model calls the app's `save_note`;
 //   - a message that asks what notes there are: it calls `list_notes`;
 //   - after a tool's result: a closing line that quotes the result;
+//   - a message that asks for a picture: a reply with a picture of this page's own origin, which the app does not serve;
 //   - any other message: "You said: <message>", a few words at a time.
 import { createServer } from 'node:http';
 
@@ -43,6 +44,7 @@ export const reply = (messages) => {
     return { kind: 'call', name: 'save_note', arguments: JSON.stringify(title) };
   }
   if (/what notes/i.test(said)) return { kind: 'call', name: 'list_notes', arguments: '{}' };
+  if (/show a picture/i.test(said)) return { kind: 'text', text: 'Here it is: ![a picture](/x.png) and the words after the picture.' };
   return { kind: 'text', text: `You said: ${said.split('\n').at(-1)}. This answer comes a few words at a time.` };
 };
 

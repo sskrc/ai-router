@@ -6,6 +6,7 @@ import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import katex from 'katex';
+import { normalizeLlmMathDelimiters } from './mathDelimiters';
 import type { HLJSApi } from 'highlight.js';
 import { Check, Copy, Info, Lightbulb, Maximize2, MessageSquareWarning, OctagonAlert, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -93,33 +94,6 @@ interface PlantUmlDiagramProps {
 
 /** `allowImageSrc` of the document being rendered, for the parts drawn below it. */
 const ImageSrcPolicyContext = React.createContext<((src: string) => boolean) | null>(null);
-
-// Code regions that math-delimiter rewriting must leave untouched. Unclosed
-// fences (mid-stream chunks) match to the end of the string so their contents
-// are never rewritten.
-const CODE_SEGMENT_PATTERN = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`/g;
-
-const convertMathDelimiters = (text: string): string => text
-    .replace(/\\\[([\s\S]+?)\\\]/g, (_match, expression: string) => `\n$$\n${expression.trim()}\n$$\n`)
-    .replace(/\\\(([^\n]+?)\\\)/g, (_match, expression: string) => `$${expression.trim()}$`);
-
-const normalizeLlmMathDelimiters = (content: string): string => {
-    if (!content.includes('\\(') && !content.includes('\\[')) {
-        return content;
-    }
-
-    CODE_SEGMENT_PATTERN.lastIndex = 0;
-    let result = '';
-    let cursor = 0;
-    let match: RegExpExecArray | null;
-    while ((match = CODE_SEGMENT_PATTERN.exec(content)) !== null) {
-        result += convertMathDelimiters(content.slice(cursor, match.index));
-        result += match[0];
-        cursor = match.index + match[0].length;
-    }
-    result += convertMathDelimiters(content.slice(cursor));
-    return result;
-};
 
 // GROWI fence info supports ```lang:filename.ext
 const parseCodeBlockMeta = (className?: string) => {
@@ -573,14 +547,22 @@ const PlantUmlDiagram: React.FC<PlantUmlDiagramProps> = ({ source, zoomable }) =
     );
 };
 
+/**
+ * What KaTeX is held to for an expression a model wrote: no box larger than `maxSize` em (default:
+ * none, so `\rule{1e9em}{1e9em}` or `\rule{}{}` makes a box of any size) and no more than `maxExpand`
+ * macro expansions (default 1000), and links and `\includegraphics` stay off (`trust: false`)
+ * (ai-router-security-review-2026-11-01.md U-2).
+ */
+const KATEX_LIMITS = { maxSize: 50, maxExpand: 500, trust: false } as const;
+
 const KatexBlock: React.FC<{ expression: string }> = ({ expression }) => {
     const rendered = useMemo(() => {
         try {
             return {
                 html: katex.renderToString(expression, {
+                    ...KATEX_LIMITS,
                     displayMode: true,
                     throwOnError: false,
-                    trust: false,
                 }),
                 error: null,
             };
@@ -801,7 +783,7 @@ const GrowiMarkdownPreview: React.FC<GrowiMarkdownPreviewProps> = ({ content, va
                 <ReactMarkdown
                     urlTransform={urlTransform}
                     remarkPlugins={GROWI_REMARK_PLUGINS}
-                    rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
+                    rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], [rehypeKatex, KATEX_LIMITS]]}
                     components={components}
                 >
                     {processedContent}

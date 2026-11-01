@@ -332,6 +332,16 @@ await check('nothing the browser is given holds the app\'s token, and the short 
   assert(forged.status === 403, `a request from another origin was taken (${forged.status})`);
 });
 
+await check('a reply with a picture of this origin does not take the chat down (RS-24)', async () => {
+  // The app serves no pictures of the chat's own (its transport has no `attachmentUrl`): the picture is not drawn, the words are.
+  await send('show a picture please');
+  await must('the answer to arrive', `document.querySelector('ai-chat')?.innerText.includes('and the words after the picture')`, 15000);
+  await idle();
+  const state = await evaluate(cdp, `({ chat: !!document.querySelector('ai-chat textarea'), failed: document.querySelector('ai-chat')?.innerText.includes('Something went wrong') ?? false, pictures: [...document.querySelectorAll('ai-chat img')].map((img) => img.getAttribute('src')) })`);
+  assert(state.chat && !state.failed, `the chat is gone or failed: ${JSON.stringify(state)}`);
+  assert(!state.pictures.some((src) => src === '/x.png'), `a picture of this origin that is not the chat's own was drawn: ${JSON.stringify(state)}`);
+});
+
 await check('one user\'s conversations are not another\'s', async () => {
   const browser = (await fetch(`${ORIGIN}/`)).headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
   const mine = await cdp.send('Network.getCookies', { urls: [ORIGIN] });

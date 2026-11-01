@@ -5,6 +5,7 @@ import type { ToolTraceItem } from '../chatTypes';
 import { isChatImageSrc } from '../chatImagePolicy';
 import { fakeChatTransport } from '../testing/fakeChatTransport';
 import { unsupportedTransport } from '../unsupportedTransport';
+import { safeLink } from '../safeLink';
 import { WithChatHost } from '../testing/WithChatHost';
 
 const ORIGIN = 'https://rag.example';
@@ -115,5 +116,37 @@ describe('the tool trace image grid', () => {
         expect(html).not.toContain('href="https://evil.example/page"');
         expect(html).toContain('href="https://evil.example/dog"');
         expect(html).toMatch(/<img[^>]+src="\/api\/fs\/ai\/chat\/attachments\/att-dog"/);
+    });
+
+    // U-3: the address of a link is what a search returned; only http(s) is a link.
+    it('links only to http and https', () => {
+        vi.stubGlobal('window', { location: { origin: ORIGIN } });
+        const named = (page: string, id: string) => ({ title: id, thumbnail_url: 'https://x.example/t.png', image_url: 'https://x.example/i.png', thumbnail_id: id, page_url: page });
+        const trace: ToolTraceItem = {
+            type: 'tool_result',
+            tool: 'web_search',
+            call_id: 'c1',
+            step: 1,
+            content: 'results',
+            images: [named('javascript:alert(1)', 'att-a'), named('data:text/html,<script>alert(1)</script>', 'att-b'), named(' JaVaScRiPt:alert(1)', 'att-c'), named('https://ok.example/page', 'att-d')],
+        };
+        const html = renderToStaticMarkup(
+            <WithChatHost>
+                <ToolTraceView traces={[trace]} isMobile={false} jobRows={{ rowFor: () => ({ kind: 'unknown' }) }} onExecuteOperation={async () => undefined} onRejectOperation={noop} onAnswerQuestion={noop} onAllowKindAlways={noop} onOpenVideoAt={noop} />
+            </WithChatHost>,
+        );
+        expect(html.toLowerCase()).not.toContain('javascript:');
+        expect(html).not.toContain('href="data:');
+        expect(html).toContain('href="https://ok.example/page"');
+    });
+});
+
+describe('safeLink', () => {
+    it('lets http and https through, and nothing else', () => {
+        expect(safeLink('https://example.com/a?b=1')).toBe('https://example.com/a?b=1');
+        expect(safeLink('http://example.com')).toBe('http://example.com/');
+        for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', ' javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'blob:https://x/y', 'file:///etc/passwd', '//evil.example', '/relative', '', undefined, null]) {
+            expect(safeLink(bad as string | null | undefined), String(bad)).toBeUndefined();
+        }
     });
 });

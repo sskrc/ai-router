@@ -10,8 +10,9 @@
 //! download.
 //!
 //! The screen runs it in `/simulation-frame.html`, a sandbox without
-//! `allow-same-origin` under a policy that loads nothing and connects nowhere
-//! (`SIMULATION_FRAME_CONTENT_SECURITY_POLICY`), and only when the user presses
+//! `allow-same-origin` under a policy that loads nothing and opens no connection of its own kind
+//! (`SIMULATION_FRAME_CONTENT_SECURITY_POLICY`; WebRTC is closed by `webrtc 'block'` only in the
+//! browsers that have the directive), and only when the user presses
 //! the button: the code is the model's, written from whatever it had read.
 
 use super::*;

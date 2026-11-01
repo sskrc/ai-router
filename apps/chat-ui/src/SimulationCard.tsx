@@ -21,7 +21,7 @@ interface SimulationCardProps {
  * The page is the model's, written from whatever it had read, so nothing
  * runs until the button is pressed. It runs in `simulation-frame.html`: a
  * sandbox with an opaque origin (no session, no storage) under a policy
- * that loads nothing and connects nowhere, held by `simulation-host.html`,
+ * that loads nothing and opens no connection of its own kind (WebRTC aside: the policy file says what holds there), held by `simulation-host.html`,
  * whose policy keeps the frame from being sent to another address. The two
  * pages are the package's (`assets/`) and the app serves them; where it does
  * is `ChatHost.simulationPage`, which has no default: without it the card says

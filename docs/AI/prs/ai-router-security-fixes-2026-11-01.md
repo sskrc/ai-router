@@ -69,3 +69,12 @@
 - RS-22: ターンの記録の既定の場所を `data_dir` の下にし、リンクは辿らない。
 - RS-24: `unsupportedTransport` の `attachmentUrl` は投げず、描画の例外はメッセージ行ごとに受ける (`MessageBoundary`)。
 - RS-27 の一部: `docs/setup.md` の口の表を実際の規則 (AI サービスは root だけ・Ollama は root と ollama) に合わせ、AI ノードの完了表示の `Admin screen` を `AI_ROUTER_ADMIN_PUBLIC` で分け、full ノードでも平文の警告を出す。
+
+## 確かめきれていなかった 3 件 (U-1〜3) を確かめた
+
+調査の文書 (`ai-router-security-review-2026-11-01.md`) に結果を書いた。3 件とも欠陥だった。
+
+- **U-1 → RS-28 (中)**: headless Chrome 139 で、枠と同じ方針の頁から `RTCPeerConnection` が UDP (STUN) を外へ出した。枠の方針の `default-src 'none'` も `sandbox` も止めない。直したのは、`webrtc 'block'` を足したこと (今の Chrome は無視する。実装したブラウザで効く) と、「何にもつながらない」の文の訂正。`about:blank` の iframe で realm を作り直せるので、頁の側で API を消す手は使わなかった。UI で初回にソースを開いて「実行」を出すかは、決めてほしいこととして方針の表に残した。
+- **U-2 → RS-29 (低)**: 数式の変換の正規表現が二乗の時間 (実測 80,000 字 0.36 秒)。1 回の走査に替え (`mathDelimiters.ts`)、元の正規表現と同じ出力であることを全部の短い文字列と乱数で試験した。KaTeX に `maxSize`・`maxExpand` を渡した。
+- **U-3 → RS-30 (低)**: 検索画像のリンクの `href` を `http(s)` だけ通す (`safeLink`)。React の備えに頼らない。
+- **RS-24 の実ブラウザ**: 例の `check.mjs` に確かめを足した。直す前のコードでは `ChatTransportError` が描画中に投げられて 2 件が落ち、直した後は全 14 件が通る。
