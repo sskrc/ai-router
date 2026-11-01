@@ -60,10 +60,11 @@ export interface ScreenTurnRequest {
 
 /**
  * What a user's short token keeps of the app's when `ChatBackend` is not told otherwise: the
- * language model, and none of the router's own tools or MCP servers. A chat whose assistant uses
- * the app's own tools (which run here, in the server) needs no more.
+ * language model, none of the router's own tools or MCP servers, and no skipping of confirmation
+ * (the user's "full access" and "always allow" are refused by the router). A chat whose assistant uses
+ * the app's own tools (which run here, in the server) and asks before it changes anything needs no more.
  */
-export const CHAT_NARROWING: Narrowing = { services: ['llm'], tools: [], mcp_servers: [] };
+export const CHAT_NARROWING: Narrowing = { services: ['llm'], tools: [], mcp_servers: [], skip_confirmation: false };
 
 /** What a turn is given beyond the user's message: the app's own say in it. */
 export type TurnExtras = Partial<Pick<TurnBody, 'instructions' | 'app_prompt' | 'builtin' | 'priority' | 'tools' | 'thinking' | 'thinking_level' | 'approval_mode'>>;

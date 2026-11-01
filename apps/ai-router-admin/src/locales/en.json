@@ -111,7 +111,7 @@
       "skip": {
         "label": "Skipping confirmation",
         "on": "The caller may have cards run without a click (approval_mode: full, always_allow)",
-        "hint": "The caller of a token with this on can run tools that send data out, change files or run code with no click. Give it only to the token of a caller you trust (your own server). A short token for a screen does not have it unless the app asks."
+        "hint": "The caller of a token with this on can run tools that send data out, change files or run code with no click. Give it only to the token of a caller you trust (your own server). A short token made from it has it too, unless the app narrows it to false."
       },
       "admin": {
         "label": "Admin rights",

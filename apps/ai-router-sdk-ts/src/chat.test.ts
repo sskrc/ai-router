@@ -89,7 +89,7 @@ describe('a turn', () => {
     const { router, turn } = await setup(answerWith('ok'));
     await turn({ text: 'hi' });
     expect(router.shortTokens[0]?.narrow).toEqual(CHAT_NARROWING);
-    expect(CHAT_NARROWING).toEqual({ services: ['llm'], tools: [], mcp_servers: [] });
+    expect(CHAT_NARROWING).toEqual({ services: ['llm'], tools: [], mcp_servers: [], skip_confirmation: false });
     const wider = await setup(answerWith('ok'), { sessionTokens: { narrow: { models: ['row-a'] } } });
     await wider.turn({ text: 'hi' });
     expect(wider.router.shortTokens[0]?.narrow).toEqual({ models: ['row-a'] });

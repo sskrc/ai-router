@@ -69,8 +69,9 @@ pub struct Narrowing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_per_minute: Option<u32>,
     /// Whether the short token's holder may skip confirmation (`full`,
-    /// `always_allow`). A short token is for a screen, and it does not, unless
-    /// it says `true` here and the token it stands on has it.
+    /// `always_allow`): the token's own unless `false` is said here (a short token
+    /// for a screen the app does not trust with it). `true` is never more than the
+    /// token has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_confirmation: Option<bool>,
 }
@@ -83,9 +84,8 @@ pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Pol
     // token never reads the router's own state.
     policy.cors_origins = Vec::new();
     policy.admin = false;
-    // A screen holds the short token: it skips confirmation only when the app
-    // asks for that for it, and its own token may.
-    policy.skip_confirmation = false;
+    // The token's own, which `false` narrows (the RAG-System's chat runs its users'
+    // turns under short tokens of the token that may skip confirmation: they skip too).
     if let Some(skip) = narrowing.skip_confirmation {
         if skip && !parent.skip_confirmation {
             return Err("skip_confirmation");

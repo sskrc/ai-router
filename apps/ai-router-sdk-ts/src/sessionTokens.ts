@@ -11,8 +11,8 @@ export interface SessionTokensOptions {
    * out is a choice and not what happens when nothing is said. `'inherit'` is the app's own width (what
    * the router calls an empty `narrow`): use it only where the user may have all that the app's token
    * has. Whatever this says, a short token never reads the router's own state, never has the origins of
-   * `cors_origins`, and does not skip confirmation unless `skip_confirmation: true` is said here and the
-   * app's token has it.
+   * `cors_origins`, and skips confirmation as the app's token does unless `skip_confirmation: false` is
+   * said here (say it for a token a screen holds).
    */
   narrow: Narrowing | 'inherit';
   /** The clock, in seconds since the epoch (tests). */

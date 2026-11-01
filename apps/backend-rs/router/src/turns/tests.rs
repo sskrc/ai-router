@@ -498,8 +498,8 @@ async fn what_is_refused_is_refused_by_code() {
 
 /// Skipping confirmation (`approval_mode: full`, `always_allow`) is for a token
 /// whose policy says so: a request for it from any other is refused by code, a
-/// plain one is not, and a short token does not have it unless it was made with
-/// it and its token has it (ai-router-security-review-2026-11-01.md RS-2).
+/// plain one is not, and a short token has it as its token does unless it was narrowed
+/// to `false` (ai-router-security-review-2026-11-01.md RS-2).
 #[tokio::test]
 async fn skipping_confirmation_is_for_the_token_that_may() {
     let (base, _) = model(vec![said("a"), said("b"), said("c"), said("d")]).await;
@@ -527,17 +527,19 @@ async fn skipping_confirmation_is_for_the_token_that_may() {
     assert_eq!(post(&plain, json!({"approval_mode": "ask"})).await.status, StatusCode::OK);
     assert_eq!(post(&trusted, json!({"approval_mode": "full", "always_allow": ["host:app:write_note"]})).await.status, StatusCode::OK);
 
-    // A short token is made for a screen: it skips only when it says so and the token may.
+    // A short token has the token's: it skips when its token may, unless the app narrowed it to `false`
+    // (a screen the app does not trust with it), and it is never given what its token lacks.
     let make = |token: &str, narrow: Value| {
         let token = token.to_string();
         let env = &env;
         async move { env.post_json(&token, "/v1/session-tokens", &[], json!({"end_user": "u", "narrow": narrow})).await }
     };
-    let plain_short = make(&plain, json!({})).await.json()["token"].as_str().unwrap().to_string();
-    let trusted_short = make(&trusted, json!({})).await.json()["token"].as_str().unwrap().to_string();
-    let trusted_opted = make(&trusted, json!({"skip_confirmation": true})).await.json()["token"].as_str().unwrap().to_string();
-    assert_eq!(code(post(&trusted_short, json!({"approval_mode": "full"})).await), refused, "a short token of a trusted token does not skip by itself");
-    assert_eq!(post(&trusted_opted, json!({"approval_mode": "full"})).await.status, StatusCode::OK);
+    let short = |answer: Answer| answer.json()["token"].as_str().unwrap().to_string();
+    let plain_short = short(make(&plain, json!({})).await);
+    let trusted_short = short(make(&trusted, json!({})).await);
+    let trusted_narrowed = short(make(&trusted, json!({"skip_confirmation": false})).await);
+    assert_eq!(post(&trusted_short, json!({"approval_mode": "full"})).await.status, StatusCode::OK, "the short token of a token that may skip");
+    assert_eq!(code(post(&trusted_narrowed, json!({"approval_mode": "full"})).await), refused, "narrowed to false for a screen");
     assert_eq!(code(post(&plain_short, json!({"approval_mode": "full"})).await), refused);
     assert_eq!(make(&plain, json!({"skip_confirmation": true})).await.status, StatusCode::BAD_REQUEST, "it cannot give what it does not have");
 }

@@ -15,7 +15,7 @@
 
 - 欠陥: `approval_mode: full` と `always_allow` は呼び手の言い分で、トークンの方針にも運用者の設定にも、禁じる手段が無かった (`turns/settings.rs` が `Settings::default()` で `ai_chat_full_access_enabled` を常に true にしていた)。
 - 直し: 方針に `skip_confirmation` (既定 false) を足した。`false` のトークンが `full` か `always_allow` を書くと、ターンを始めず 403 `approval_mode_not_allowed` (黙って `ask` にしない。`decisions` のターンも同じ)。`ask` は誰でも使える。
-- 短いトークン: 書かなければ `false`。`narrow.skip_confirmation: true` は、元のトークンが持つときだけ。方針の文書の「`false` にだけ狭められる」より固い。画面に渡す短いトークンが、元のトークンの信頼を既定で引き継がないようにした。
+- 短いトークン: 元のトークンの値を引き継ぎ、`narrow.skip_confirmation: false` にだけ狭められる (`true` は元が持つときだけ)。**最初は「書かなければ false」にしたが、dev の RAG-System のチャットが、利用者ごとに `narrow` なしで作る短いトークンで `permission_mode: full` を送り、403 になった**。RAG-System のバックエンドは信頼する呼び手 (サーバーの中だけで使い、画面に渡さない) なので、方針の文書のとおり引き継ぐ形に戻した。画面に短いトークンを渡すアプリは `false` を書く (SDK の `CHAT_NARROWING` は書いてある)。
 - 管理 API は方針をそのまま保存するので変更なし。管理画面にチェック欄とチップを足した。`docs/ai-router.md` の表・エラーの表・短いトークンの表を直した。
 - セットアップ: `rag-system` のトークンに `true`。既存のトークンの方針を当て直すため、CLI `ai_router token set-policy <id|名前> --policy <file>` を足し (秘密は変わらない)、`make_first_ai_router_tokens` が毎回、セットアップの書いた方針を当てる。
 - 例 (`apps/example-minimal-chat`): 画面から来る `auto_approve_kinds` を `always_allow` にしない。

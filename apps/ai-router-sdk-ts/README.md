@@ -62,7 +62,7 @@ chatStatus(await client.capabilities());                          // the models 
 
 - starts it under the **user's short token** (`POST /v1/session-tokens`, kept while it has time), so the user's files and
   cards are the user's. The token is as narrow as you say (`sessionTokens: { narrow }`); said nothing, it is `CHAT_NARROWING`:
-  the language model and none of the router's own tools or MCP servers. `{ narrow: 'inherit' }` is the app's own width. If the
+  the language model, none of the router's own tools or MCP servers, and no skipping of confirmation. `{ narrow: 'inherit' }` is the app's own width. If the
   router will not make a token that narrow, the turn fails: it does not run under the app's token;
 - relays the router's events in the shape `<ai-chat>` reads (`ScreenLedger`; the same differences as
   `ai_chat/router_screen.rs` of RAG-System): `content` is `draft_token` or `token`, `tool_end` is `tool_result` or
@@ -149,8 +149,9 @@ brings its server side along, about ninety packages (express, hono, jose, ajv, .
   (it is the app's width only with `'inherit'`). Hand it out only to a user your server has signed in: the holder can call the
   router with it, outside your server, for as long as it lives.
 - **Skipping confirmation** (`fullAccess`, `alwaysAllow`) is refused by the router (403 `approval_mode_not_allowed`) unless the
-  app's token has `skip_confirmation` in its policy, and a short token has it only if you write `skip_confirmation: true` in
-  `narrow`. A screen that may skip confirmation is a screen that can run what a card asks about with no click.
+  app's token has `skip_confirmation` in its policy, and a short token has what its token has unless you write
+  `skip_confirmation: false` in `narrow` (`CHAT_NARROWING` does). A screen that may skip confirmation is a screen that can run
+  what a card asks about with no click: write `false` for a token you give a screen.
 - **The router needs to be told what a tool reads.** A tool that brings what the user can see into the chat must say
   `reads: true`, and the `tool` messages of a turn must be sent back with the next one as they came (`transcript_append`):
   the router makes a web search or an outgoing request a card once the conversation has read something, and it knows that from
