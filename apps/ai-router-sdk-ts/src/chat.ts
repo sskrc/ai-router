@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse } from '@rag-system/ai-types/aiApi';
 import type { ThinkingLevel } from '@rag-system/ai-types/aiSettings';
-import type { FileObject, QuestionAnswer, TurnBody, TurnStreamEvent } from '@rag-system/ai-types/turn';
+import type { FileObject, Narrowing, QuestionAnswer, TurnBody, TurnStreamEvent } from '@rag-system/ai-types/turn';
 import { AiRouterClient, type TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
 import { AiRouterError, isAiRouterError } from './errors.js';
@@ -58,6 +58,13 @@ export interface ScreenTurnRequest {
   hidden?: boolean;
 }
 
+/**
+ * What a user's short token keeps of the app's when `ChatBackend` is not told otherwise: the
+ * language model, and none of the router's own tools or MCP servers. A chat whose assistant uses
+ * the app's own tools (which run here, in the server) needs no more.
+ */
+export const CHAT_NARROWING: Narrowing = { services: ['llm'], tools: [], mcp_servers: [] };
+
 /** What a turn is given beyond the user's message: the app's own say in it. */
 export type TurnExtras = Partial<Pick<TurnBody, 'instructions' | 'app_prompt' | 'builtin' | 'priority' | 'tools' | 'thinking' | 'thinking_level' | 'approval_mode'>>;
 
@@ -70,8 +77,12 @@ export interface ChatBackendOptions {
   tools?: HostTools | ReadonlyArray<AnyHostTool>;
   /**
    * The users' short tokens: a turn is run under the user's own, so the user's files and
-   * cards are the user's. `false` runs every turn under the app's token and names the
-   * user in the request (`end_user`). A router that will not make a short token is the same.
+   * cards are the user's. Not given: the narrowest a chat needs (`CHAT_NARROWING`: the
+   * language model, none of the router's own tools or MCP servers), so an app that wants its
+   * assistant to have more says so (`{ narrow: { … } }`, or `{ narrow: 'inherit' }` for the
+   * app's own width). `false` runs every turn under the app's token and names the user in
+   * the request (`end_user`). With a narrowing, a short token the router will not make is
+   * a failed turn, not a turn under the app's wider token.
    */
   sessionTokens?: SessionTokens | SessionTokensOptions | false;
   /** The model a turn asks for when neither the screen nor the conversation names one. */
@@ -155,7 +166,7 @@ export class ChatBackend {
   constructor(private readonly options: ChatBackendOptions) {
     this.conversations = new Conversations(options.store);
     this.tools = options.tools instanceof HostTools ? options.tools : new HostTools(options.tools ?? []);
-    this.sessionTokens = options.sessionTokens === false ? undefined : options.sessionTokens instanceof SessionTokens ? options.sessionTokens : new SessionTokens(options.client, options.sessionTokens);
+    this.sessionTokens = options.sessionTokens === false ? undefined : options.sessionTokens instanceof SessionTokens ? options.sessionTokens : new SessionTokens(options.client, options.sessionTokens ?? { narrow: CHAT_NARROWING });
   }
 
   private key(owner: string, sessionId: string): string {
@@ -293,6 +304,8 @@ export class ChatBackend {
       return { client: await this.sessionTokens.clientFor(owner), endUser: undefined };
     } catch (error) {
       if (isAiRouterError(error) && (error.unreachable || error.temporary)) throw error;
+      // A narrowing is a limit: a turn does not go on under the app's wider token because it could not be had.
+      if (this.sessionTokens.narrows) throw error;
       this.options.onError?.(error, 'the router would not make a short token: the turn goes under the app\'s token');
       return { client: this.options.client, endUser: owner };
     }

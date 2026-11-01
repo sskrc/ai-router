@@ -921,9 +921,9 @@ TOKEN=$(ai_router token create --name notes-app --policy policy.json)   # air_�
 
 ### 2. 短いトークンで利用者ごとに分ける
 
-`SessionTokens` が、利用者ごとの短いトークン (`POST /v1/session-tokens`) を作り、期限の前に作り直します。`ChatBackend` は、ターンをこの短いトークンで頼むので、仮置きのファイルと確認待ちのカードは**利用者のもの**になります (別の利用者・アプリ自身のトークンからは見えません)。
+`SessionTokens` が、利用者ごとの短いトークン (`POST /v1/session-tokens`) を作り、期限の前に作り直します。**`narrow` は必須です**: アプリのトークンよりどれだけ狭いかを、アプリが書きます。書かなければ広がる、ではなく、書かなければ作れません (アプリのトークンと同じ広さにするなら `narrow: 'inherit'` と書きます)。`ChatBackend` は、ターンをこの短いトークンで頼むので、仮置きのファイルと確認待ちのカードは**利用者のもの**になります (別の利用者・アプリ自身のトークンからは見えません)。`ChatBackend` に `sessionTokens` を書かなければ、チャットに要る最小の狭さ (`CHAT_NARROWING`: 言語モデルだけで、AI-Router 自身のツールも外部 MCP も無し) になります。アシスタントに組み込みのツールを使わせるアプリは、`sessionTokens: { narrow: { … } }` で広げます。狭いトークンを作れなかったときは、アプリの広いトークンでは動かさず、ターンが失敗します。
 
-ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。例の `GET /api/short-token` がその形です。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。
+ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。短いトークンの持ち主は、アプリのサーバーを通さず、AI-Router を直接呼べます。渡すのは、アプリのサーバーがログインを確かめた利用者にだけにして、渡す広さを `narrow` で決めます。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。確認の省略 (`approval_mode: full`・`always_allow`) も、`narrow.skip_confirmation: true` と書いたときだけ、元のトークンが許すときに限り通ります ([方針の欄](#方針-policy))。例 (`apps/example-minimal-chat`) の画面は、短いトークンを受け取りません (画面は例のサーバーだけに話します)。例のサーバーの `narrow` は `src/narrowing.ts` です。
 
 ### 3. ターンを中継する
 

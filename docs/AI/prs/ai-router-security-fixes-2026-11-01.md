@@ -20,3 +20,11 @@
 - セットアップ: `rag-system` のトークンに `true`。既存のトークンの方針を当て直すため、CLI `ai_router token set-policy <id|名前> --policy <file>` を足し (秘密は変わらない)、`make_first_ai_router_tokens` が毎回、セットアップの書いた方針を当てる。
 - 例 (`apps/example-minimal-chat`): 画面から来る `auto_approve_kinds` を `always_allow` にしない。
 - 確かめ: `skipping_confirmation_is_for_the_token_that_may` (full・大文字小文字・`always_allow`・決定のターンを断る・`ask` は通る・短いトークンの 4 通り)、`a_live_token_is_given_another_policy_and_keeps_its_secret`、`cargo test -p ai-router -p ai-harness -p ai-router-client`、clippy。RAG-System のチャットの実機 (dev) は、dev に反映してから確かめる (下の「dev」)。
+
+## RS-3 SDK の短いトークンの広さを、書かせるようにした
+
+- 欠陥: `SessionTokens` は `narrow` を書かないと、アプリのトークンと同じ広さの短いトークンを作った。例のサーバーはそれを `GET /api/short-token` で、署名の無い cookie の持ち主に配り、README と例のコメントは「絞ってある」と書いていた。
+- 直し: `narrow` を必須にした (型と実行時の検査。同じ広さは `'inherit'` と書く)。`ChatBackend` で `sessionTokens` を書かなかったときは、`CHAT_NARROWING` (`services: ['llm']`・組み込みのツールなし・MCP なし)。狭いトークンを作れなかったときに、アプリの広いトークンで動かす逃げ道は、狭めを書いたときは塞いだ。
+- 例: `src/narrowing.ts` に狭め (`CHAT_NARROWING` にファイルの容量と回数) を書き、`ChatBackend` に渡した。画面が使わない `GET /api/short-token` は消した (認証なしの cookie の持ち主に配る道が無くなる)。`check.mjs` の短いトークンの確かめは、SDK で作ったトークンがアプリのトークンより狭いこと・別のトークンを作れないこと・`approval_mode: full` を断られること・`/admin` を読めないことに替えた。
+- 文書: SDK の README と `docs/ai-router.md` の「絞ってある」の文を、実装のとおりに書いた (広さは書いたもの・渡すのはログインを確かめた利用者にだけ・確認の省略は別に許す)。
+- 確かめ: SDK の `vitest` 69 件 (`narrow` なしの拒否・既定の狭め・書いた広さ・逃げ道が無いこと)・`tsc`・`eslint`、`pnpm check:example` (本物の `ai_router` と headless Chrome。13 件通過)。

@@ -4,13 +4,14 @@ export type { AiRouterClientOptions, Capabilities, FileData, TurnStream } from '
 export { AiRouterError, isAiRouterError } from './errors.js';
 export { SessionTokens } from './sessionTokens.js';
 export type { SessionTokensOptions } from './sessionTokens.js';
+export type { Narrowing } from '@rag-system/ai-types/turn';
 export { defineHostTool, HostToolFailure, HostTools, specOf } from './hostTools.js';
 export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolResult } from './hostTools.js';
 export { JsonFileConversationStore, MemoryConversationStore } from './store.js';
 export type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
 export { autoTitle, Conversations } from './conversations.js';
 export type { CardOutcome, ConversationHit } from './conversations.js';
-export { ChatBackend, ChatError, describeRouterError } from './chat.js';
+export { CHAT_NARROWING, ChatBackend, ChatError, describeRouterError } from './chat.js';
 export type { ChatBackendOptions, ScreenTurnRequest, TurnExtras } from './chat.js';
 export { LiveTurn } from './liveTurn.js';
 export type { Execution } from './liveTurn.js';

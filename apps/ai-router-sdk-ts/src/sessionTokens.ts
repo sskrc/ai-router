@@ -6,8 +6,15 @@ export interface SessionTokensOptions {
   ttlSeconds?: number;
   /** A token with less than this left is made anew. Default 2 minutes. */
   renewBeforeSeconds?: number;
-  /** How much narrower than the app's own token a user's is. Left out: as wide as the app's. */
-  narrow?: Narrowing;
+  /**
+   * How much narrower than the app's own token a user's is: required, so that the width of what is given
+   * out is a choice and not what happens when nothing is said. `'inherit'` is the app's own width (what
+   * the router calls an empty `narrow`): use it only where the user may have all that the app's token
+   * has. Whatever this says, a short token never reads the router's own state, never has the origins of
+   * `cors_origins`, and does not skip confirmation unless `skip_confirmation: true` is said here and the
+   * app's token has it.
+   */
+  narrow: Narrowing | 'inherit';
   /** The clock, in seconds since the epoch (tests). */
   now?: () => number;
 }
@@ -27,11 +34,19 @@ export class SessionTokens {
 
   constructor(
     private readonly client: AiRouterClient,
-    private readonly options: SessionTokensOptions = {},
+    private readonly options: SessionTokensOptions,
   ) {
+    if (!options || (options.narrow !== 'inherit' && (typeof options.narrow !== 'object' || options.narrow === null))) {
+      throw new TypeError("SessionTokens needs `narrow`: how much narrower than the app's token a user's is, or 'inherit' for the same width");
+    }
     this.ttl = options.ttlSeconds ?? 1_800;
     this.renewBefore = options.renewBeforeSeconds ?? 120;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  }
+
+  /** Whether the tokens are narrower than the app's by choice (not `'inherit'`). */
+  get narrows(): boolean {
+    return this.options.narrow !== 'inherit';
   }
 
   /** The user's token: the one kept while it has more than `renewBeforeSeconds` left, else a new one. */
@@ -53,7 +68,7 @@ export class SessionTokens {
     const made = this.client.createSessionToken({
       end_user: endUser,
       ttl_seconds: this.ttl,
-      ...(this.options.narrow ? { narrow: this.options.narrow } : {}),
+      ...(this.options.narrow === 'inherit' ? {} : { narrow: this.options.narrow }),
     });
     this.held.set(endUser, made);
     // A failed call is not kept: the next one asks again.

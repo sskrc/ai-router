@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ScreenEvent } from '@rag-system/ai-types/turn';
-import { AiRouterClient, ChatBackend, ChatError, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
+import type { Narrowing, ScreenEvent } from '@rag-system/ai-types/turn';
+import { AiRouterClient, CHAT_NARROWING, ChatBackend, ChatError, SessionTokens, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
 import { FakeRouter, type FakeTurn } from './testing/fakeRouter.js';
 
 const OWNER = 'alice';
@@ -83,6 +83,36 @@ describe('a turn', () => {
     await turn({ text: 'hi' });
     expect(router.shortTokens.map((entry) => entry.end_user)).toEqual([OWNER]);
     expect(router.to('POST', '/v1/turns')[0]?.headers.authorization).toBe(`Bearer ${router.shortTokens[0]?.token}`);
+  });
+
+  it('gives the user\'s token the narrowest a chat needs unless told otherwise, and the width it is told', async () => {
+    const { router, turn } = await setup(answerWith('ok'));
+    await turn({ text: 'hi' });
+    expect(router.shortTokens[0]?.narrow).toEqual(CHAT_NARROWING);
+    expect(CHAT_NARROWING).toEqual({ services: ['llm'], tools: [], mcp_servers: [] });
+    const wider = await setup(answerWith('ok'), { sessionTokens: { narrow: { models: ['row-a'] } } });
+    await wider.turn({ text: 'hi' });
+    expect(wider.router.shortTokens[0]?.narrow).toEqual({ models: ['row-a'] });
+    const inherited = await setup(answerWith('ok'), { sessionTokens: { narrow: 'inherit' } });
+    await inherited.turn({ text: 'hi' });
+    expect(inherited.router.shortTokens[0]?.narrow).toBeUndefined();
+  });
+
+  it('does not run the turn under the app\'s wider token when a narrowed short token cannot be had', async () => {
+    // A short token cannot make a short token (the router's 403): the call fails the way a refusal does.
+    const refused = (narrow: Narrowing | 'inherit') => async () => {
+      const probe = await new FakeRouter().start();
+      open.push(probe);
+      return new SessionTokens(new AiRouterClient({ baseUrl: probe.url, token: 'airs_not_the_apps' }), { narrow });
+    };
+    const narrowed = await setup(answerWith('ok'), { sessionTokens: await refused({ services: ['llm'] })() });
+    const failed = await narrowed.turn({ text: 'hi' });
+    expect(JSON.stringify(failed)).toContain('(error:');
+    expect(narrowed.router.to('POST', '/v1/turns')).toHaveLength(0);
+    // The app's own width was asked for by name: that is the app's own token's.
+    const inherited = await setup(answerWith('ok'), { sessionTokens: await refused('inherit')() });
+    await inherited.turn({ text: 'hi' });
+    expect(inherited.router.to('POST', '/v1/turns')[0]).toMatchObject({ headers: { authorization: 'Bearer air_app' } });
   });
 
   it('goes under the app\'s token with the user named when the router will not make short tokens', async () => {

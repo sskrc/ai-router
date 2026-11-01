@@ -201,13 +201,30 @@ describe('SessionTokens', () => {
     }
   });
 
+  it('is told how wide a user\'s token is: it is not left to the router\'s plain default', async () => {
+    const router = await new FakeRouter().start();
+    try {
+      const client = new AiRouterClient({ baseUrl: router.url, token: 'air_app' });
+      // @ts-expect-error `narrow` is required
+      expect(() => new SessionTokens(client, {})).toThrow(/narrow/);
+      expect(() => new SessionTokens(client, { narrow: undefined as never })).toThrow(/narrow/);
+      // The app's own width is asked for by name, and sends nothing to narrow by.
+      await new SessionTokens(client, { narrow: 'inherit' }).get('alice');
+      expect(router.shortTokens[0]?.narrow).toBeUndefined();
+      await new SessionTokens(client, { narrow: { services: ['llm'] } }).get('bob');
+      expect(router.shortTokens[1]).toMatchObject({ narrow: { services: ['llm'] } });
+    } finally {
+      await router.close();
+    }
+  });
+
   it('does not keep a failed call, and a short token cannot make one', async () => {
     const router = await new FakeRouter({ tokens: ['air_app'] }).start();
     try {
       const client = new AiRouterClient({ baseUrl: router.url, token: 'air_app' });
-      const tokens = new SessionTokens(client);
+      const tokens = new SessionTokens(client, { narrow: 'inherit' });
       const short = await tokens.get('carol');
-      const second = new SessionTokens(client.withToken(short.token));
+      const second = new SessionTokens(client.withToken(short.token), { narrow: 'inherit' });
       expect(await second.get('carol').catch((reason: unknown) => reason)).toMatchObject({ status: 403, code: 'session_token_not_allowed' });
       expect(await second.get('carol').catch((reason: unknown) => reason)).toMatchObject({ status: 403 });
       expect(router.to('POST', '/v1/session-tokens')).toHaveLength(3);

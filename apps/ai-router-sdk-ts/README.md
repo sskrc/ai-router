@@ -61,7 +61,9 @@ chatStatus(await client.capabilities());                          // the models 
 `ChatBackend` does, for each turn:
 
 - starts it under the **user's short token** (`POST /v1/session-tokens`, kept while it has time), so the user's files and
-  cards are the user's;
+  cards are the user's. The token is as narrow as you say (`sessionTokens: { narrow }`); said nothing, it is `CHAT_NARROWING`:
+  the language model and none of the router's own tools or MCP servers. `{ narrow: 'inherit' }` is the app's own width. If the
+  router will not make a token that narrow, the turn fails: it does not run under the app's token;
 - relays the router's events in the shape `<ai-chat>` reads (`ScreenLedger`; the same differences as
   `ai_chat/router_screen.rs` of RAG-System): `content` is `draft_token` or `token`, `tool_end` is `tool_result` or
   `tool_error` with the card riding on it, and `session`, `metadata` and `done` are made here;
@@ -89,7 +91,7 @@ A card that needs a click ends the turn (`waiting_approval`). The user's answer 
 | --- | --- |
 | `AiRouterClient` | One method for each call: `capabilities`, `models`, `startTurn`, `followTurn`, `decide`, `answerHostCall`, `stopTurn`, `createSessionToken`, `uploadFile`/`getFile`/`deleteFile`/`fileContent`. A turn is an async iterable of `TurnStreamEvent`. `withToken(token)` is the same router under another token. |
 | `AiRouterError` | The router's `code` (`model_not_found`, `rows_busy`, `files_full`, ...) and `status`; `unreachable` (no answer), `temporary` (worth trying again), `retryAfterSeconds`, `invalidToken`. |
-| `SessionTokens` | A short token for each user, kept while it has time, made again before it ends. **This is what a browser may be given**, never the app's own token. `clientFor(user)` is the router under the user's token. |
+| `SessionTokens` | A short token for each user, kept while it has time, made again before it ends. **`narrow` is required**: how much less than the app's token a user's has (`'inherit'` for the same width; nothing narrows by itself). A browser may be given one, never the app's own token, but a short token is only as safe as the width you gave it. `clientFor(user)` is the router under the user's token. |
 | `defineHostTool`, `HostTools` | Your tools, by name. `preview` makes the card, `execute` does the work, `validate` reads the model's arguments. `HostToolFailure` is a failure the model reads (`retryable`). A call that is delivered twice runs once. |
 | `ChatBackend`, `LiveTurn` | The turn, as above (`run`, `execute`, `follow`, `stop`, `detail`). `LiveTurn.response()` is a `Response` of server-sent events; `read()` is the same as an async iterable. |
 | `Conversations`, `ConversationStore` | What a chat screen asks of the conversation store (list, a page, rename, pin, edit, search, details of a message). The store is yours: `MemoryConversationStore`, `JsonFileConversationStore` (one JSON file for each conversation, renamed into place), or your database. Every change goes through one lock for the conversation, so a turn writing and a rename do not lose each other. |
@@ -143,7 +145,16 @@ brings its server side along, about ninety packages (express, hono, jose, ajv, .
 ## What goes where
 
 - **The app's token (`air_…`) never reaches the browser.** The browser talks to your server; your server talks to the router.
-  A page that talks to the router itself is given `SessionTokens.get(user)`: short, for one user, narrower than the app's.
+  A page that talks to the router itself is given `SessionTokens.get(user)`: short, for one user, as narrow as the `narrow` you wrote
+  (it is the app's width only with `'inherit'`). Hand it out only to a user your server has signed in: the holder can call the
+  router with it, outside your server, for as long as it lives.
+- **Skipping confirmation** (`fullAccess`, `alwaysAllow`) is refused by the router (403 `approval_mode_not_allowed`) unless the
+  app's token has `skip_confirmation` in its policy, and a short token has it only if you write `skip_confirmation: true` in
+  `narrow`. A screen that may skip confirmation is a screen that can run what a card asks about with no click.
+- **The router needs to be told what a tool reads.** A tool that brings what the user can see into the chat must say
+  `reads: true`, and the `tool` messages of a turn must be sent back with the next one as they came (`transcript_append`):
+  the router makes a web search or an outgoing request a card once the conversation has read something, and it knows that from
+  these two.
 - **Every conversation has an owner**, the string you pass as `owner`/`user`. A store call for the wrong owner finds nothing.
 - **Use HTTPS** between the browser and your server (and mark the session cookie `Secure`), and between your server and
   the router unless they are on one machine. The router's own listener is plain HTTP; put a proxy in front.

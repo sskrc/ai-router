@@ -299,7 +299,7 @@ await check('the card that failed can be answered again, and runs this time', as
   assert(notes.length === 2 && notes[1].title === 'Third', `the notes on disk: ${JSON.stringify(notes)}`);
 });
 
-await check('nothing the browser is given holds the app\'s token, and a short token is not the app\'s', async () => {
+await check('nothing the browser is given holds the app\'s token, and the short token the turns run under is narrower than the app\'s', async () => {
   for (const path of ['/', '/main.js', '/chatTransport.js', '/page.css', '/chat-ui/ai-chat.bundle.js', '/chat-ui/ai-chat.bundle.css']) {
     const body = await (await fetch(`${ORIGIN}${path}`)).text();
     assert(!body.includes(ROUTER_TOKEN), `${path} holds the app's token`);
@@ -309,13 +309,24 @@ await check('nothing the browser is given holds the app\'s token, and a short to
     const body = await (await fetch(`${ORIGIN}${path}`, { headers: { cookie: jar } })).text();
     assert(!body.includes(ROUTER_TOKEN), `${path} holds the app's token`);
   }
-  const short = await (await fetch(`${ORIGIN}/api/short-token`, { headers: { cookie: jar } })).json();
+  // The short token the example's turns run under (`EXAMPLE_NARROWING`): it works at the router as a user's, is narrower
+  // than the app's own token, and cannot make another. (The page is never given it: there is no route that hands it out.)
+  const { AiRouterClient, SessionTokens } = await import('@rag-system/ai-router-sdk');
+  const { EXAMPLE_NARROWING } = await import('../src/narrowing.ts');
+  const asApp = new AiRouterClient({ baseUrl: ROUTER, token: ROUTER_TOKEN });
+  const short = await new SessionTokens(asApp, { narrow: EXAMPLE_NARROWING }).get('check-user');
   assert(/^airs_/.test(short.token) && short.token !== ROUTER_TOKEN, `the short token is ${short.token?.slice(0, 8)}`);
-  // The short token works at the router, as that user's, and only as far as the app's token goes.
-  const asUser = await fetch(`${ROUTER}/v1/capabilities`, { headers: { authorization: `Bearer ${short.token}` } });
-  assert(asUser.ok, `the short token is refused (${asUser.status})`);
+  const capsOf = async (token) => (await fetch(`${ROUTER}/v1/capabilities`, { headers: { authorization: `Bearer ${token}` } })).json();
+  const [appCaps, shortCaps] = [await capsOf(ROUTER_TOKEN), await capsOf(short.token)];
+  assert(shortCaps.token?.files_bytes === EXAMPLE_NARROWING.files_bytes && shortCaps.token.files_bytes < appCaps.token.files_bytes, `the short token's room for files is ${shortCaps.token?.files_bytes}, the app's ${appCaps.token?.files_bytes}`);
+  assert(shortCaps.token.rate_per_minute === EXAMPLE_NARROWING.rate_per_minute && shortCaps.token.rate_per_minute < appCaps.token.rate_per_minute, 'the short token is not given a rate narrower than the app\'s');
   const second = await fetch(`${ROUTER}/v1/session-tokens`, { method: 'POST', headers: { authorization: `Bearer ${short.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ end_user: 'x' }) });
   assert(second.status === 403, `a short token made a token (${second.status})`);
+  // It does not skip confirmation, whatever the app's token may do, and the router's own state is not its.
+  const full = await fetch(`${ROUTER}/v1/turns`, { method: 'POST', headers: { authorization: `Bearer ${short.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fake', approval_mode: 'full', input: { text: 'x' } }) });
+  assert(full.status === 403, `a short token was let skip confirmation (${full.status})`);
+  const admin = await fetch(`${ROUTER}/admin/tokens`, { headers: { authorization: `Bearer ${short.token}` } });
+  assert(admin.status === 403, `a short token read the router's own state (${admin.status})`);
   // A page of another site cannot make the browser change anything here.
   const forged = await fetch(`${ORIGIN}/api/sessions`, { method: 'POST', headers: { cookie: jar, origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' });
   assert(forged.status === 403, `a request from another origin was taken (${forged.status})`);

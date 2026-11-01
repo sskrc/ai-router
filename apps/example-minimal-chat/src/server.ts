@@ -15,6 +15,7 @@ import {
   type ScreenTurnRequest,
 } from '@rag-system/ai-router-sdk';
 import { Notes } from './notes.ts';
+import { EXAMPLE_NARROWING } from './narrowing.ts';
 import { createTools } from './tools.ts';
 
 /**
@@ -22,8 +23,9 @@ import { createTools } from './tools.ts';
  *
  * The browser's chat (`<ai-chat>`) talks only to this server, under this app's own login (here a cookie with a
  * random id: a real app has its own sessions). This server talks to AI-Router with the app's token, which never
- * reaches the browser, and for each user under a short token of the user's own. The app's tool runs here, when the
- * router asks for it over the stream this server opened; the conversations are kept here.
+ * reaches the browser, and for each user under a short token of the user's own, narrower than the app's
+ * (`EXAMPLE_NARROWING`). The app's tool runs here, when the router asks for it over the stream this server opened;
+ * the conversations are kept here.
  */
 export interface ExampleConfig {
   /** Where AI-Router is. */
@@ -140,6 +142,7 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
     client: router,
     store: new JsonFileConversationStore(join(config.dataDir, 'conversations')),
     tools: createTools(notes, { delayMs: config.saveDelayMs ?? 0 }),
+    sessionTokens: { narrow: EXAMPLE_NARROWING },
     ...(config.model ? { model: config.model } : {}),
     turn: ({ owner }) => ({
       // This app's say in the turn: who the assistant is, what it may use, what the user asked of it.
@@ -186,12 +189,6 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
       const value = text((await readJson(req)).custom_instructions) ?? '';
       instructions.set(owner, value.slice(0, 2000));
       return send(res, 200, preferences(instructions.get(owner) ?? ''));
-    }
-    // What a page that talks to AI-Router itself would be given: a token for this user, short-lived and narrowed, never the app's.
-    if (method === 'GET' && path === '/api/short-token') {
-      const made = await backend.sessionTokens?.get(owner);
-      if (!made) throw new HttpError(404, 'not_found');
-      return send(res, 200, { token: made.token, expires_at: made.expires_at });
     }
     if (method === 'GET' && path === '/api/search') return send(res, 200, await conversations.search(owner, url.searchParams.get('q') ?? ''));
     // The click on a card: approved, and answered with how the tool ran (its result, or why it failed) as soon as it has.
