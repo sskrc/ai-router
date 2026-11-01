@@ -755,7 +755,7 @@ mod stopped_card_tests {
     async fn an_automatic_run_ends_with_the_turn() {
         // A deployment with a web search (the machine says where it is).
         let deployment = FixedDeployment { search: SearchConfig { enabled: true, url: "http://127.0.0.1:1".to_string(), ..SearchConfig::default() }, ..FixedDeployment::default() };
-        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment }), ..test_chat().context };
+        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment, ..Default::default() }), ..test_chat().context };
         let pending = pending_operation(
             WEB_SEARCH_KIND,
             json!({"tool": "web_search", "arguments": {"query": "x"}}),

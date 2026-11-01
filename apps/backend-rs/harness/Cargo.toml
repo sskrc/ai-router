@@ -53,5 +53,6 @@ rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["clie
 
 [dev-dependencies]
 axum = "0.7.5"
+bytes = "1"
 rag-core = { path = "../core", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }

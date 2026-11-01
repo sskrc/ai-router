@@ -373,3 +373,514 @@ pub async fn analyze_image(
         .await
 }
 
+#[cfg(test)]
+pub mod test_server {
+    use super::*;
+
+    /// A chat completions endpoint that streams `t0` … `t49`, one every
+    /// 100 ms.
+    pub(crate) async fn slow_stream_server() -> String {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(|| async {
+                let chunks = futures::stream::unfold(0usize, |n| async move {
+                    if n > 50 {
+                        return None;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    let line = if n == 50 {
+                        "data: [DONE]\n\n".to_string()
+                    } else {
+                        format!("data: {}\n\n", json!({"choices": [{"delta": {"content": format!("t{n}")}}]}))
+                    };
+                    Some((Ok::<_, std::convert::Infallible>(bytes::Bytes::from(line)), n + 1))
+                });
+                axum::response::Response::builder()
+                    .header("Content-Type", "text/event-stream")
+                    .body(axum::body::Body::from_stream(chunks))
+                    .unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}/v1")
+    }
+
+    /// A chat completions endpoint that answers `status` with a body that
+    /// never ends: `piece` repeated for as long as the client reads.
+    pub(crate) async fn endless_body_server(status: u16, content_type: &'static str, piece: &'static str) -> String {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || async move {
+                let chunks = futures::stream::repeat_with(move || Ok::<_, std::convert::Infallible>(bytes::Bytes::from(piece.repeat(1024))));
+                axum::response::Response::builder()
+                    .status(status)
+                    .header("Content-Type", content_type)
+                    .body(axum::body::Body::from_stream(chunks))
+                    .unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}/v1")
+    }
+}
+
+
+#[cfg(test)]
+mod chat_once_tests {
+    use super::*;
+    use crate::testing::test_chat;
+    use rag_core::config::LlmModel;
+    use rag_core::thinking::ThinkingLevel;
+
+    fn openai_row(base_url: String) -> LlmModel {
+        let rows = rag_core::config::parse_ai_endpoints(
+            &json!([{"service": "openai", "url": base_url, "group": "cloud", "model": "m", "temperature": "", "context_length": 4096}]).to_string(),
+        );
+        rag_core::config::llm_models(&rows, &Default::default()).remove(0)
+    }
+
+    /// PA-194: a stop while the model streams ends the reply there, with
+    /// what streamed so far (what the screen shows), instead of reading the
+    /// rest of the answer.
+    #[tokio::test]
+    async fn a_stop_ends_the_reply_where_the_stream_is() {
+        let state = test_chat().context;
+        let client = client_for(&state, &openai_row(test_server::slow_stream_server().await));
+        let stop = tokio_util::sync::CancellationToken::new();
+        let (tx, mut rx) = mpsc::channel::<Value>(128);
+        let watcher = {
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                let mut seen = 0;
+                while let Some(event) = rx.recv().await {
+                    if event.get("type").and_then(Value::as_str) == Some("draft_token") {
+                        seen += 1;
+                        if seen == 3 {
+                            stop.cancel();
+                        }
+                    }
+                }
+                seen
+            })
+        };
+        let started = std::time::Instant::now();
+        let reply = run_turn_stoppable(stop, async { chat_once(&state, &client, TEST_UID, vec![], None, true, Some(&tx), Some(1)).await })
+            .await
+            .expect("a stopped reply is still a reply");
+        drop(tx);
+        let streamed = watcher.await.unwrap();
+        assert!(reply.content.starts_with("t0t1t2"), "{}", reply.content);
+        assert!(streamed <= 4, "at most the chunk already in flight: {streamed}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    /// The row's model is in use at the arbiter for the length of the call
+    /// and only for it.
+    #[tokio::test]
+    async fn a_call_uses_its_rows_model_until_it_ends() {
+        let state = test_chat().context;
+        let group = format!("use-test-{}", Uuid::new_v4().simple());
+        let base_url = test_server::slow_stream_server().await;
+        let rows = rag_core::config::parse_ai_endpoints(
+            &json!([{"service": "openai", "url": base_url, "group": group, "model": "used-model", "temperature": "", "context_length": 4096}]).to_string(),
+        );
+        let row = rag_core::config::llm_models(&rows, &Default::default()).remove(0);
+        let users = || {
+            rag_core::arbiter::arbiter()
+                .gpu
+                .snapshot()
+                .into_iter()
+                .find(|snapshot| snapshot.group == group)
+                .and_then(|snapshot| snapshot.models.into_iter().find(|model| model.model == "used-model").map(|model| model.users))
+        };
+        let client = client_for(&state, &row);
+        let call = tokio::spawn({
+            let state = state.clone();
+            async move { chat_once(&state, &client, TEST_UID, vec![], None, true, None, None).await }
+        });
+        let started = std::time::Instant::now();
+        while users() != Some(1) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the call never held its model: {:?}", users());
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        call.abort();
+        let _ = call.await;
+        assert_eq!(users(), Some(0), "the use is given back when the call ends, aborted or not");
+    }
+
+    /// SD-23: a server that streams one line that never ends, or a body that
+    /// never ends, is cut off with an error at the limit; before, both grew
+    /// in the backend's memory until the 600-second timeout.
+    #[tokio::test]
+    async fn an_endless_reply_is_cut_off_with_an_error() {
+        let state = test_chat().context;
+        let chat = |base: String, stream: bool| {
+            let client = client_for(&state, &openai_row(base));
+            let state = state.clone();
+            async move { chat_once(&state, &client, TEST_UID, vec![], None, stream, None, None).await }
+        };
+        let started = std::time::Instant::now();
+        // A streamed line with no newline.
+        let error = chat(test_server::endless_body_server(200, "text/event-stream", "x").await, true).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+        // A stream of events that never reaches [DONE].
+        let events = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
+        let error = chat(test_server::endless_body_server(200, "text/event-stream", events).await, true).await.unwrap_err();
+        assert!(error.contains("longer than"), "{error}");
+        // A non-stream body.
+        let error = chat(test_server::endless_body_server(200, "application/json", " ").await, false).await.unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+        // The body of a failed answer is read only for its message.
+        let error = chat(test_server::endless_body_server(500, "text/plain", "e").await, true).await.unwrap_err();
+        assert!(error.contains("HTTP 500"), "{error}");
+        assert!(error.len() < 2_000, "{}", error.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+    }
+
+    /// A row of one slot takes its calls one at a time, three tasks'
+    /// children included; a row of two takes two (chat-features-2026-10-22.md L).
+    #[tokio::test]
+    async fn a_row_takes_its_calls_up_to_its_limit() {
+        use axum::routing::post;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (seen_now, seen_most) = (now.clone(), most.clone());
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let (now, most) = (seen_now.clone(), seen_most.clone());
+                async move {
+                    let running = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(running, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    axum::Json(json!({"choices": [{"message": {"content": "ok"}}]}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = test_chat().context;
+        let run = |limit: u32| {
+            let state = state.clone();
+            let url = url.clone();
+            async move {
+                let rows = rag_core::config::parse_ai_endpoints(
+                    &json!([{"service": "openai", "url": url, "group": "gpu1", "model": format!("m{limit}"), "max_parallel": limit}]).to_string(),
+                );
+                let client = client_for(&state, &rag_core::config::llm_models(&rows, &Default::default())[0]);
+                let calls = (0..3).map(|_| chat_once(&state, &client, TEST_UID, vec![], None, false, None, None));
+                futures::future::join_all(calls).await.into_iter().for_each(|reply| assert_eq!(reply.unwrap().content, "ok"));
+            }
+        };
+        run(1).await;
+        assert_eq!(most.swap(0, Ordering::SeqCst), 1);
+        run(2).await;
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    /// The user's switch reaches the turn's row and a task's child on
+    /// another row, each at its own row's depth (chat-features-2026-10-22.md
+    /// T, decisions 5 and 11).
+    #[tokio::test]
+    async fn the_switch_reaches_the_turn_and_its_children() {
+        use axum::routing::post;
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let kept = bodies.clone();
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    kept.lock().unwrap().push(body);
+                    axum::Json(json!({"choices": [{"message": {"content": "ok"}}]}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let chat = test_chat();
+        chat.settings.edit(|layer| {
+            layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(
+                &json!([
+                    {"service": "openai", "url": url, "group": "cloud", "model": "a", "id": "a", "thinking": "toggle", "thinking_level": "high", "thinking_levels": ["low", "high"]},
+                    {"service": "openai", "url": url, "group": "cloud", "model": "b", "id": "b", "thinking": "toggle", "thinking_level": "low", "thinking_levels": ["medium", "high"]},
+                ])
+                .to_string(),
+            ));
+        });
+        let state = chat.context.clone();
+        let efforts = || bodies.lock().unwrap().drain(..).map(|body| body["reasoning_effort"].clone()).collect::<Vec<_>>();
+
+        let on = TurnModels::resolve(&state, None).unwrap();
+        chat_once(&state, on.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        let child = on.on(&state, &on.rows()[1]);
+        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        assert_eq!(efforts(), [json!("high"), json!("low")]);
+
+        let off = TurnModels::resolve(&state, None).unwrap().with_thinking(Some(false));
+        assert_eq!(off.thinking_switch(), Some(false));
+        chat_once(&state, off.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        let child = off.on(&state, &off.rows()[1]);
+        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        assert_eq!(efforts(), [json!("none"), json!("none")]);
+
+        // The depth the user chose: a row uses it where it offers it, and a
+        // task's child follows it by the same rule.
+        let medium = TurnModels::resolve(&state, None).unwrap().with_thinking_level(Some(ThinkingLevel::Medium));
+        assert_eq!(medium.thinking_level_chosen(), Some(ThinkingLevel::Medium));
+        chat_once(&state, medium.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        let child = medium.on(&state, &medium.rows()[1]);
+        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        assert_eq!(efforts(), [json!("high"), json!("medium")], "the first row does not offer medium; the second does");
+    }
+}
+
+#[cfg(test)]
+mod image_row_tests {
+    use super::*;
+    use crate::testing::{test_chat, TestChat};
+
+    fn chat_with_rows(rows: Value) -> TestChat {
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&rows.to_string())));
+        chat
+    }
+
+    fn state_with_rows(rows: Value) -> ChatContext {
+        chat_with_rows(rows).context
+    }
+
+    /// AR-65: a turn keeps the rows it started with. A row taken out of the
+    /// table in the middle of the turn is still the one its steps, cards and
+    /// pictures use; a turn that starts after it falls back to the default.
+    #[test]
+    fn a_turn_keeps_the_rows_it_started_with() {
+        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
+        let other = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu2", "model": "qwen", "id": "other", "confirm_reads": true});
+        let chat = chat_with_rows(json!([local.clone(), other]));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("other")).unwrap();
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([local]).to_string())));
+        assert_eq!(models.row().id, "other");
+        assert!(models.row().confirm_reads);
+        assert_eq!(models.rows().len(), 2);
+        assert_eq!(TurnModels::resolve(&state, Some("other")).unwrap().row().id, "local");
+    }
+
+    /// SC-54: when the chat's row takes no images, a picture is described
+    /// only by a row a task could go to. A hosted API the user did not choose
+    /// is not one; with nothing else, the description fails rather than
+    /// going there. A hosted chat row's own API may describe it.
+    #[tokio::test]
+    async fn an_image_goes_only_where_a_task_could() {
+        // The local row answers nothing (no images); the hosted one takes
+        // images by its row and is never reached (.invalid).
+        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
+        let hosted = json!({"service": "openai", "url": "https://api.example.invalid/v1", "group": "cloud", "model": "gpt-4o", "id": "hosted", "images": true});
+        let hosted_text = json!({"service": "openai", "url": "https://api.example.invalid/v1", "group": "cloud", "model": "gpt-text", "id": "hosted-text"});
+        let state = state_with_rows(json!([local, hosted, hosted_text]));
+        let refused = resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap_err();
+        assert!(refused.contains("no configured model accepts image input"), "{refused}");
+        assert!(!refused.contains("gpt-4o"), "{refused}");
+        let same_api = resolve_image_model(&state, &TurnModels::resolve(&state, Some("hosted-text")).unwrap()).await.unwrap();
+        assert_eq!(same_api.id, "hosted");
+    }
+
+    /// SD-68: a row that asks for each read to be confirmed is not where a
+    /// picture goes when the chat's row cannot take it. The same row without
+    /// the setting is.
+    #[tokio::test]
+    async fn an_image_does_not_go_to_a_row_that_confirms_reads() {
+        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
+        let vision = |confirm: bool| json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu2", "model": "gpt-4o", "id": "vision", "images": true, "confirm_reads": confirm});
+        let state = state_with_rows(json!([local.clone(), vision(true)]));
+        let refused = resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap_err();
+        assert!(refused.contains("no configured model accepts image input"), "{refused}");
+        assert!(!refused.contains("gpt-4o"), "{refused}");
+        let state = state_with_rows(json!([local, vision(false)]));
+        assert_eq!(resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap().id, "vision");
+        // The selected row is the user's own pick, whatever it asks.
+        let state = state_with_rows(json!([
+            {"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu2", "model": "gpt-4o", "id": "vision", "images": true, "confirm_reads": true}
+        ]));
+        assert_eq!(resolve_image_model(&state, &TurnModels::resolve(&state, Some("vision")).unwrap()).await.unwrap().id, "vision");
+    }
+
+    /// chat-features-2026-10-22.md B: a file being written goes out as its own
+    /// `tool_draft` event (not `tool_progress`, which is a tool's progress
+    /// line), without the text, and not on every token.
+    #[tokio::test]
+    async fn a_draft_is_its_own_event_and_is_thinned_out() {
+        use rag_core::tool_draft::ToolDraft;
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut sink = StepEvents { tx: Some(&tx), step: Some(2), drafts: Default::default() };
+        let draft = |lines: usize| ToolDraft { index: 1, tool: "write_file".into(), target: Some("/a.md".into()), lines, bytes: lines * 9 };
+        for lines in 0..10 {
+            sink.tool_draft(&draft(lines)).await;
+        }
+        drop(sink);
+        drop(tx);
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        assert!(events.len() <= 4, "{} events", events.len());
+        assert_eq!(events[0]["type"], "tool_draft");
+        assert_eq!(events[0]["target"], "/a.md");
+        assert_eq!((events[0]["step"].as_u64(), events[0]["index"].as_u64()), (Some(2), Some(1)));
+        assert!(events.iter().all(|event| event.get("content").is_none() && event.get("message").is_none()));
+    }
+}
+
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+    use crate::testing::{test_chat, TestChat};
+    use rag_core::llm_bundles::ModelBundle;
+
+    /// Three rows, `a`, `bb` and `ccc`, on groups of their own, and a bundle
+    /// `trio` of them in that order; the settings' chat default is the
+    /// bundle when `default_bundle`.
+    fn state_with_bundle(urls: [&str; 3], default_bundle: bool) -> TestChat {
+        let chat = test_chat();
+        let rows: Vec<Value> = [("a", urls[0]), ("bb", urls[1]), ("ccc", urls[2])]
+            .iter()
+            .map(|(id, url)| json!({"service": "openai", "url": url, "group": format!("bundle-{id}"), "model": format!("m-{id}"), "id": id, "temperature": ""}))
+            .collect();
+        chat.settings.edit(|layer| {
+            layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&Value::Array(rows).to_string()));
+            layer.ai_model_bundles = Some(vec![ModelBundle { id: "trio".to_string(), label: Some("Trio".to_string()), members: vec!["a".into(), "bb".into(), "ccc".into()] }]);
+            if default_bundle {
+                layer.ai_assignments = Some(rag_core::ai_backends::AiAssignments { chat: Some("trio".to_string()), ..Default::default() });
+            }
+        });
+        chat
+    }
+
+    const URLS: [&str; 3] = ["http://127.0.0.1:9001/v1", "http://127.0.0.1:9002/v1", "http://127.0.0.1:9003/v1"];
+
+    fn row_of(chat: &TestChat, model_id: Option<&str>, previous: Option<&str>) -> String {
+        TurnModels::resolve_for_turn(&chat.context, model_id, previous).unwrap().0.row().id.clone()
+    }
+
+    /// A model that names a bundle runs on one of its rows: the one that
+    /// answered before while it can, else a row that is up with a slot free;
+    /// a row named is that row; the assignments' bundle is the default.
+    #[tokio::test]
+    async fn a_turn_on_a_bundle_runs_on_the_member_that_can_take_it() {
+        let state = state_with_bundle(URLS, false);
+        let context = state.context.clone();
+        assert_eq!(row_of(&state, Some("trio"), None), "a", "the first member");
+        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "bb", "the row that answered before");
+        assert_eq!(row_of(&state, Some("bb"), Some("ccc")), "bb", "a row named is that row");
+        assert_eq!(row_of(&state, None, None), "a", "without a bundle in the assignments, the default row");
+
+        let row = |id: &str| context.settings.current().llm_models().into_iter().find(|row| row.id == id).unwrap();
+        let held = context.llm_slots.acquire(&row("bb"), "u", Duration::from_secs(5)).await.unwrap();
+        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "a", "its slot is held");
+        drop(held);
+
+        state.liveness.down("openai", URLS[1]);
+        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "a", "its server is down");
+        state.liveness.down("openai", URLS[0]);
+        assert_eq!(row_of(&state, Some("trio"), None), "ccc");
+
+        let default = state_with_bundle(URLS, true);
+        assert_eq!(row_of(&default, None, Some("ccc")), "ccc", "the assignments' bundle is the default");
+        assert_eq!(chat_group(&default.context, Some("trio")), "bundle-a");
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use crate::testing::test_chat;
+    use rag_core::config::LlmModel;
+
+    /// A row of one slot, its server somewhere nothing listens: a call that
+    /// gets the slot fails at the connection, one that does not fails at the
+    /// wait.
+    fn one_slot_row() -> LlmModel {
+        let rows = rag_core::config::parse_ai_endpoints(
+            &json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "slot-tests", "model": "m", "id": "slot-row", "temperature": ""}]).to_string(),
+        );
+        rag_core::config::llm_models(&rows, &Default::default()).remove(0)
+    }
+
+    fn state_waiting(seconds: u64) -> ChatContext {
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.ai_llm_slot_wait_seconds = Some(seconds));
+        chat.context
+    }
+
+    /// A step that waits for the row's slot says how many are ahead of it,
+    /// and past the limit of the wait it fails with the reason, and the
+    /// status goes back to what it was when the wait ends.
+    #[tokio::test]
+    async fn a_step_that_waits_for_its_rows_slot_says_so_and_gives_up() {
+        let state = state_waiting(3);
+        let row = one_slot_row();
+        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
+        let client = client_for(&state, &row);
+        let (tx, mut rx) = mpsc::channel::<Value>(16);
+        let started = std::time::Instant::now();
+        let error = chat_once(&state, &client, 8, vec![], None, true, Some(&tx), Some(1)).await.unwrap_err();
+        assert!(error.contains("busy"), "{error}");
+        assert!(started.elapsed() >= Duration::from_secs(3) && started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        drop(tx);
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        assert_eq!(events.len(), 1, "said once: {events:?}");
+        assert_eq!(events[0], json!({"type": "status", "stage": "slot_wait", "ahead": 0}));
+        drop(held);
+        assert_eq!(state.llm_slots.waiting(&row), 0, "the step that gave up is not left in the queue");
+    }
+
+    /// A step that waited and then got its slot puts the status back.
+    #[tokio::test]
+    async fn the_status_goes_back_when_the_wait_ends() {
+        let state = state_waiting(30);
+        let row = one_slot_row();
+        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
+        let client = client_for(&state, &row);
+        let (tx, mut rx) = mpsc::channel::<Value>(16);
+        let call = tokio::spawn({
+            let state = state.clone();
+            async move { chat_once(&state, &client, 8, vec![], None, true, Some(&tx), Some(1)).await }
+        });
+        let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the wait was said").unwrap();
+        assert_eq!((first["stage"].as_str(), first["ahead"].as_u64()), (Some("slot_wait"), Some(0)));
+        drop(held);
+        let second = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the end of the wait was said").unwrap();
+        assert_eq!(second["stage"], "inference");
+        // The call went on to the connection, and failed there.
+        let error = call.await.unwrap().unwrap_err();
+        assert!(!error.contains("busy"), "{error}");
+    }
+
+    /// A description of a picture takes a slot of its row, as a step does:
+    /// held, it waits and fails at the limit of the wait; free, it goes on.
+    #[tokio::test]
+    async fn a_picture_description_takes_a_slot() {
+        let state = state_waiting(1);
+        let row = one_slot_row();
+        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
+        let error = analyze_image(&state, &row, 8, b"x", "image/png", "q").await.unwrap_err();
+        assert!(error.contains("busy"), "while the slot is held: {error}");
+        drop(held);
+        let error = analyze_image(&state, &row, 8, b"x", "image/png", "q").await.unwrap_err();
+        assert!(!error.contains("busy"), "with the slot free it reaches the server: {error}");
+    }
+}

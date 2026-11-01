@@ -569,4 +569,88 @@ mod tests {
         assert_eq!(card["arguments"]["questions"][0]["question"], "保存先は？");
         assert_eq!(card["preview"]["summary"], "保存先は？");
     }
+
+    fn asks(id: &str, arguments: Value) -> Value {
+        json!({"tool_calls": [{"index": 0, "id": id, "function": {"name": ASK_USER_TOOL, "arguments": arguments.to_string()}}]})
+    }
+
+    fn chat_on(base: &str) -> crate::testing::TestChat {
+        let chat = crate::testing::test_chat_with_files();
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "cloud", "model": "m", "id": "row"}]).to_string())));
+        chat
+    }
+
+    /// chat-ask-user-2026-10-29.md: a question stops the turn even in full
+    /// access, and its card waits; the answer comes back as the call's result,
+    /// starts the user message the later turns read, and settles the card.
+    /// Asked again, the same question is refused. (How the conversation's record
+    /// keeps the card and the answer is the backend's, which its tests hold.)
+    #[tokio::test]
+    async fn a_question_waits_for_the_answer_and_the_answer_reaches_the_model() {
+        use crate::testing::{drive, recording_model, Turn};
+        let question = json!({"questions": [{"question": "どの形式にしますか？", "header": "形式", "options": ["mp4", "webm"]}]});
+        let (base, seen) = recording_model(vec![asks("c1", question.clone()), asks("c2", question.clone()), json!({"content": "webm にします"})]).await;
+        let chat = chat_on(&base);
+        let state = chat.context.clone();
+        let (events, _) = drive(&state, 1000, "row", Turn { text: "動画を変換して".into(), full_access: true, ..Default::default() }).await;
+        let card = events.iter().find_map(|event| event.get("pending_operation").filter(|pending| is_question(pending))).expect("the question's card").clone();
+        assert!(events.iter().all(|event| event.get("auto_approved").is_none()), "full access does not answer for the user");
+        let operation_id = field_str(&card, "operation_id").unwrap().to_string();
+        assert_eq!(seen.lock().unwrap().len(), 1, "the turn stopped at the question");
+
+        let mut followup = Turn {
+            text: "続けてください。".into(),
+            followup: Some(OperationFollowUpRequest {
+                operation_id: operation_id.clone(),
+                outcome: "answered".into(),
+                answers: vec![QuestionAnswer { selected: vec!["webm".into(), "avi".into()], ..Default::default() }],
+            }),
+            ..Default::default()
+        };
+        let (events, _) = drive(&state, 1000, "row", followup.clone()).await;
+        let sent = seen.lock().unwrap()[1]["messages"].clone();
+        let messages = sent.as_array().unwrap();
+        let call = messages.iter().find(|message| message.get("tool_calls").is_some()).expect("the call");
+        assert_eq!(call["tool_calls"][0]["function"]["name"], ASK_USER_TOOL);
+        let result = messages.iter().find(|message| message["role"] == "tool").expect("the result");
+        let answers: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        assert_eq!(answers, json!({"answers": [{"question": "どの形式にしますか？", "selected": ["webm"]}]}));
+        let user = messages.last().unwrap();
+        assert_eq!(user["role"], "user");
+        assert!(user["content"].as_str().unwrap().starts_with("[直前の質問への回答]\n1. 形式: webm"), "{user}");
+        let refused = events.iter().find(|event| event["type"] == "tool_error").expect("the same question again");
+        assert!(refused["error"].as_str().unwrap().contains("答えています"), "{refused}");
+
+        // Answered once: the card is gone, and a second answer is the user's
+        // words without the question.
+        followup.followup.as_mut().unwrap().answers = vec![QuestionAnswer { text: "やっぱり mp4".into(), ..Default::default() }];
+        assert!(execute_pending_operation(&state, 1000, &card).await.is_err(), "a question is not run");
+        let again = question_followup(&state, 1000, followup.followup.as_ref().unwrap(), language::Language::Ja, &|_, _| Err("no storage".to_string())).unwrap();
+        assert_eq!(again.exchange[0]["tool_calls"][0]["function"]["arguments"], json!({}));
+        assert!(again.text.contains("やっぱり mp4"), "{}", again.text);
+    }
+
+    /// A question right after a retryable failure is sent back once; asked
+    /// again, it is the card.
+    #[tokio::test]
+    async fn a_question_right_after_a_retryable_failure_is_sent_back_once() {
+        use crate::testing::{drive, files_hosts, recording_model, Turn};
+        let question = json!({"question": "どのファイルですか？"});
+        let (base, seen) = recording_model(vec![
+            json!({"tool_calls": [{"index": 0, "id": "r1", "function": {"name": "read_file", "arguments": "{\"target\": \"/no-such-file.txt\"}"}}]}),
+            asks("c1", question.clone()),
+            asks("c2", question),
+        ])
+        .await;
+        let chat = chat_on(&base);
+        let (events, _) = drive(&chat.context, 1000, "row", Turn { text: "要約して".into(), hosts: files_hosts(), ..Default::default() }).await;
+        let errors = events.iter().filter(|event| event["type"] == "tool_error").collect::<Vec<_>>();
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0]["tool"], "read_file");
+        assert_eq!(errors[0]["retryable"], true);
+        assert_eq!(errors[1]["tool"], ASK_USER_TOOL);
+        assert!(errors[1]["error"].as_str().unwrap().contains("retryable"), "{}", errors[1]);
+        assert!(events.iter().any(|event| event.get("pending_operation").is_some_and(is_question)), "the second ask is the card");
+        assert_eq!(seen.lock().unwrap().len(), 3);
+    }
 }

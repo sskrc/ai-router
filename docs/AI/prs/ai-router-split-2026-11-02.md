@@ -125,6 +125,15 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 | `prompt::the_admin_switch_takes_them_out` | fs の `ai_chat::persistence::custom_instructions_tests` (利用者の指示を持つのは fs のストア) |
 | `prompt::the_model_is_told_of_the_files_and_the_record_keeps_the_words` | fs の `ai_chat::attachments::request_message_tests` (要求の本文を作るのは fs) |
 
+| `host_tools::*` 10 件 | harness の `host_tools::tests` (同じ名前)。サーバーの駆動役の代わりに `testing::drive` (`turn_loop::run_turn` を入口に、方針・答えたカードのフォローアップ・呼び手のツールの登録・閉じの出来事を行う) と `testing::click_card` (カードの 1 回の実行・実行の記録・失敗時の戻し)。会話の「読んだ」の旗は `outcome.ctx.has_read` で確かめた |
+| `ask_user::a_question_waits_for_the_answer_and_the_answer_reaches_the_model`・`a_question_right_after_a_retryable_failure_is_sent_back_once` | harness の `ask_user::tests` (同じ名前)。`drive`・`FakeFiles` を使う。会話の記録に答えを残す確認 (`operation_status`・`question_answers`・履歴) は fs のストアの性質なので外した (`persistence` の試験が持つ) |
+| `ask_user::a_place_is_looked_up_again_as_the_user` | fs の `ai_chat::turn_context::place_tests` (`place_in_storage` は fs) |
+| `llm_calls::*` 13 件 (`chat_once_tests` 5・`image_row_tests` 4・`bundle_tests::a_turn_on_a_bundle_runs_on_the_member_that_can_take_it`・`slot_tests` 3) | harness の `llm_calls::*` (同じ名前)。`AllUp::down` で落ちた行を作る |
+| `llm_calls::a_turn_on_a_bundle_records_its_row_and_the_next_goes_on_with_it` | fs の `loop_tests/llm_calls.rs` に 1 件だけ残した (会話のストアの `last_answering_row`・メッセージの行を見る。fs の駆動役 `chat_stream_inner` を通る) |
+| `mcp::*` 24 件 (`status_tests`・`card_tests`・`stdio_env_tests`・`connection_tests` の 7 件ほか) | harness の `mcp::server_free_tests::*` (同じ名前)。python の試験用サーバーと `Probe` は `testing::probe` に出して fs の試験と分け合う |
+| `mcp::connection_tests` の 3 件 (`a_pictures_and_sounds_of_a_result_are_filed_in_the_conversation`・`a_card_that_is_run_files_the_result_under_its_message`・`a_picture_is_shown_to_a_row_that_takes_images`) | fs の `loop_tests/mcp.rs` に残した (ImageMagick の変換器と fs のプールを使う) |
+| `run_code::*` 2 件・`searxng::*` 2 件 | fs の `loop_tests/` に残した (変換器・ストレージ・プールが要る)。`ServerChat` の `ChatContext` を外すときに fs の持ち物の形に書き直す |
+
 harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 
 ### 1-c の続き. 管理画面の台本を本物で流した (2026-11-02)

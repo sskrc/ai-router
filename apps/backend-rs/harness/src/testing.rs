@@ -142,15 +142,23 @@ impl ChatFiles for MemoryFiles {
     }
 }
 
-/// Every server answers.
+/// Every server answers, but the ones a test says are down.
 #[derive(Default)]
 pub struct AllUp {
     pub deployment: FixedDeployment,
+    pub(crate) down: Mutex<Vec<(String, String)>>,
+}
+
+impl AllUp {
+    /// The server of `service` at `url` does not answer from now on.
+    pub fn down(&self, service: &str, url: &str) {
+        self.down.lock().unwrap().push((service.to_string(), url.to_string()));
+    }
 }
 
 impl rag_core::row_choice::RowLiveness for AllUp {
-    fn answers(&self, _: &str, _: &str) -> bool {
-        true
+    fn answers(&self, service: &str, url: &str) -> bool {
+        !self.down.lock().unwrap().iter().any(|(down, at)| down == service && at.trim_end_matches('/') == url.trim_end_matches('/'))
     }
 }
 
@@ -216,6 +224,7 @@ impl ImageCopies for NoApp {
 /// The settings it changes, and the maps it reads back, are given too.
 pub struct TestChat {
     pub context: ChatContext,
+    pub liveness: Arc<AllUp>,
     pub settings: Arc<MemorySettings>,
     pub pending: Arc<MemoryPending>,
     pub files: Arc<MemoryFiles>,
@@ -225,6 +234,7 @@ pub fn test_chat() -> TestChat {
     let settings = Arc::new(MemorySettings::new());
     let pending = Arc::new(MemoryPending::default());
     let files = Arc::new(MemoryFiles::default());
+    let liveness = Arc::new(AllUp::default());
     let context = ChatContext {
         chat: Default::default(),
         settings: settings.clone(),
@@ -232,14 +242,14 @@ pub fn test_chat() -> TestChat {
         llm_models: Default::default(),
         llm_slots: Default::default(),
         row_choice: Default::default(),
-        liveness: Arc::new(AllUp::default()),
+        liveness: liveness.clone(),
         pending: pending.clone(),
         chat_files: files.clone(),
         own: Arc::new(NoApp),
         code_files: Arc::new(NoApp),
         images: Arc::new(NoApp),
     };
-    TestChat { context, settings, pending, files }
+    TestChat { context, liveness, settings, pending, files }
 }
 
 /// The files' tools of an app of the process, made up for the loop's tests: the
@@ -298,10 +308,13 @@ impl HostTools for FakeFiles {
     }
 
     async fn call(&self, call: HostToolCall) -> HostToolOutcome {
+        let target = call.arguments.get("target").and_then(Value::as_str).unwrap_or("");
+        if call.name == "read_file" && target.contains("no-such") {
+            return HostToolOutcome::failed(format!("{target} が見つかりません。"), true);
+        }
         if FILE_READS.contains(&call.name.as_str()) {
             return HostToolOutcome::done(format!("{} の結果", call.name));
         }
-        let target = call.arguments.get("target").and_then(Value::as_str).unwrap_or("");
         if target.trim_matches('/').is_empty() {
             return HostToolOutcome::failed(format!("{target} はフォルダです。"), true);
         }
@@ -333,6 +346,10 @@ impl OwnHosts for FilesApp {
     }
 
     async fn run_named(&self, _: &ChatContext, _: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
+        let target = call.arguments.get("target").and_then(Value::as_str).unwrap_or("");
+        if call.name == "read_file" && target.contains("no-such") {
+            return Some(Err(ToolError::from(format!("{target} が見つかりません。"))));
+        }
         FILE_READS.contains(&call.name.as_str()).then(|| Ok(ToolResult::ok(&call.name, &call.id, step, format!("{} の結果", call.name))))
     }
 }
@@ -342,4 +359,265 @@ pub fn test_chat_with_files() -> TestChat {
     let mut chat = test_chat();
     chat.context.own = Arc::new(FilesApp);
     chat
+}
+
+/// A chat completions server that streams its replies in order, one a
+/// request, and keeps the bodies it was sent (the harness's own tests; they
+/// have axum).
+#[cfg(test)]
+pub async fn recording_model(replies: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    use axum::routing::post;
+    let replies = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let replies = replies.clone();
+            let kept = kept.clone();
+            async move {
+                kept.lock().unwrap().push(body);
+                let delta = replies.lock().unwrap().pop_front().unwrap_or_else(|| json!({"content": "(no more)"}));
+                let body = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": delta}]}));
+                axum::response::Response::builder().header("Content-Type", "text/event-stream").body(axum::body::Body::from(body)).unwrap()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}/v1"), seen)
+}
+
+/// What a test says of one turn it drives (`drive`).
+#[derive(Default, Clone)]
+pub struct Turn {
+    /// The app's tools of the turn.
+    pub hosts: HostToolSet,
+    /// What the user said.
+    pub text: String,
+    pub full_access: bool,
+    /// What "always allow" remembers.
+    pub auto_kinds: Vec<String>,
+    /// The card this turn answers.
+    pub followup: Option<OperationFollowUpRequest>,
+    /// The conversation held a read before this turn.
+    pub has_read: bool,
+}
+
+/// One turn of the loop, as a server drives it: the policy from what the user
+/// allowed, the answered card's follow-up, the app's tools kept for the clicks
+/// of their cards, the loop, and the closing events. The events the screen
+/// was sent, and how the turn ended.
+pub async fn drive(state: &ChatContext, uid: u32, row: &str, turn: Turn) -> (Vec<Value>, TurnOutcome) {
+    let models = TurnModels::resolve(state, Some(row)).expect("the row is in the settings");
+    let language = language::Language::Ja;
+    let approval = ApprovalPolicy { full_access: turn.full_access, auto_kinds: turn.auto_kinds.iter().cloned().collect() };
+    let followup = operation_followup(state, uid, turn.followup.as_ref(), &models, language, &|_, _| Err("no storage".to_string()));
+    // A question's answers are what the user sent: they start the user message.
+    let text = match followup.as_ref().and_then(|followup| followup.answer_note.as_deref()) {
+        Some(note) => format!("{note}\n\n{}", turn.text),
+        None => turn.text.clone(),
+    };
+    state.chat.hosts.keep(uid, &turn.hosts);
+    let record = TurnRecord { session_id: "s1".to_string(), assistant_message_id: "m1".to_string() };
+    let (tx, mut rx) = mpsc::channel(256);
+    let outcome = run_turn(
+        state,
+        TurnInput {
+            uid,
+            language,
+            models: &models,
+            approval: &approval,
+            hosts: turn.hosts.clone(),
+            conversation: Some(&record),
+            selected_parent_path: "/",
+            selected_note: None,
+            user_message: text,
+            has_read: turn.has_read || followup.as_ref().is_some_and(|followup| followup.reads),
+            followup,
+            previous: Vec::new(),
+            window: None,
+            instructions: None,
+            files_note: None,
+            note: RequestNote { session_id: Some("s1".to_string()), selected_file_uuid: None, text: turn.text },
+        },
+        &tx,
+    )
+    .await;
+    send_closing_events(&tx, &outcome).await;
+    drop(tx);
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
+    (events, outcome)
+}
+
+/// The click on a card the loop kept, as the server ran it: the card is taken
+/// (once), run, kept for the follow-up turn, and put back when it failed.
+pub async fn click_card(state: &ChatContext, uid: u32, operation_id: &str) -> Result<Value, String> {
+    let stored = take_pending_operation(state, operation_id, uid)?;
+    let result = execute_pending_operation_in(state, uid, &stored.operation, None).await;
+    let run = match &result {
+        Ok(outcome) => OperationRun::Executed {
+            operation: stored.operation.clone(),
+            context: outcome.get("context").and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_string).unwrap_or_else(|| serde_json::to_string(&outcome_for_model(outcome)).unwrap_or_else(|_| "{}".to_string())),
+        },
+        Err(error) => OperationRun::Failed { operation: stored.operation.clone(), error: shown_error(&error.message) },
+    };
+    state.chat.operation_runs.record(uid, operation_id, run);
+    if result.is_err() {
+        restore_pending_operation(state, stored, uid);
+    }
+    result.map_err(|error| shown_error(&error.message))
+}
+
+/// A server of MCP written in Python (stdlib only), started by the tests of the
+/// MCP host and by the backend's tests of what a result files in a
+/// conversation.
+pub mod probe {
+    use super::super::*;
+    use rag_core::tool_policy::ToolPolicy;
+
+    /// A server written in Python (stdlib only). `<dir>/log` gets a line for
+    /// each start (with its pid) and each request; `<dir>/delay` makes
+    /// `tools/list` answer late; `die` ends the process without answering.
+    pub const SERVER: &str = r#"
+import sys, json, os, time, base64, struct, zlib, io, wave
+
+d = sys.argv[1]
+
+def log(line):
+    with open(os.path.join(d, "log"), "a") as f:
+        f.write(line + "\n")
+
+log("start %d" % os.getpid())
+
+def png():
+    w = h = 8
+    raw = b"".join(b"\x00" + bytes([200, 50, 50]) * w for _ in range(h))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+def wav():
+    out = io.BytesIO()
+    w = wave.open(out, "wb")
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\x00\x00" * 800)
+    w.close()
+    return out.getvalue()
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+SCHEMA = {"type": "object", "properties": {}}
+TOOLS = [
+    {"name": "echo", "description": "says echo", "inputSchema": SCHEMA},
+    {"name": "snap", "description": "a picture and a sound", "inputSchema": SCHEMA, "annotations": {"readOnlyHint": True}},
+    {"name": "broken", "description": "a picture that is not one", "inputSchema": SCHEMA},
+    {"name": "die", "description": "ends the process", "inputSchema": SCHEMA},
+    {"name": "flaky", "description": "ends the process the first time it is asked", "inputSchema": SCHEMA, "annotations": {"readOnlyHint": True}},
+]
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    request = json.loads(line)
+    method, rid = request.get("method"), request.get("id")
+    if rid is None:
+        continue
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "probe", "version": "1"}}})
+    elif method == "ping":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "tools/list":
+        log("list")
+        delay = os.path.join(d, "delay")
+        if os.path.exists(delay):
+            time.sleep(float(open(delay).read()))
+        send({"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}})
+    elif method == "tools/call":
+        name = request["params"]["name"]
+        log("call:" + name)
+        if name == "die":
+            os._exit(1)
+        if name == "flaky" and not os.path.exists(os.path.join(d, "flaked")):
+            open(os.path.join(d, "flaked"), "w").close()
+            os._exit(1)
+        content = [{"type": "text", "text": name}]
+        if name == "snap":
+            content += [{"type": "image", "data": b64(png()), "mimeType": "image/png"}, {"type": "audio", "data": b64(wav()), "mimeType": "audio/wav"}]
+        if name == "broken":
+            content += [{"type": "image", "data": b64(b"not a picture at all"), "mimeType": "image/png"}]
+        send({"jsonrpc": "2.0", "id": rid, "result": {"content": content}})
+    else:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no such method"}})
+"#;
+
+    /// A directory with the server and its log.
+    pub struct Probe {
+        pub dir: std::path::PathBuf,
+    }
+
+    impl Default for Probe {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Probe {
+        pub fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("rag-mcp-probe-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("server.py"), SERVER).unwrap();
+            Self { dir }
+        }
+
+        /// The definitions of a server named `probe`; `ask` keeps the cards.
+        pub fn config(&self, ask: bool) -> Value {
+            self.named("probe", ask)
+        }
+
+        pub fn named(&self, name: &str, ask: bool) -> Value {
+            json!({"mcpServers": {name: {
+                "command": "python3",
+                "args": [self.dir.join("server.py").to_string_lossy(), self.dir.to_string_lossy()],
+                "requireApproval": ask,
+            }}})
+        }
+
+        pub fn lines(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("log")).unwrap_or_default().lines().map(str::to_string).collect()
+        }
+
+        pub fn count(&self, prefix: &str) -> usize {
+            self.lines().iter().filter(|line| line.starts_with(prefix)).count()
+        }
+
+        pub fn pids(&self) -> Vec<i32> {
+            self.lines().iter().filter_map(|line| line.strip_prefix("start ")?.parse().ok()).collect()
+        }
+    }
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    pub fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    pub async fn call(host: &Arc<McpHost>, tool: &str) -> Result<ToolResult, ToolError> {
+        host.call_tool(&ToolPolicy::default(), None, &format!("mcp__probe__{tool}"), json!({})).await
+    }
+
 }
