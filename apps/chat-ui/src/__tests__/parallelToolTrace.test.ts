@@ -29,6 +29,15 @@ describe('reads that ran together', () => {
             start('read_file', 'c1', '/a'), start('read_file', 'c2', '/b'), start('read_file', 'c3', '/c'),
             result('read_file', 'c1', '1 行'), result('read_file', 'c2', '2 行'),
         ]);
-        expect(drawn.map((trace) => `${trace?.call_id}:${trace?.type}`).sort()).toEqual(['c1:tool_result', 'c2:tool_result', 'c3:tool_start']);
+        // In the order of the calls, not the order they ended in: the one still running is not above the done ones.
+        expect(drawn.map((trace) => `${trace?.call_id}:${trace?.type}`)).toEqual(['c1:tool_result', 'c2:tool_result', 'c3:tool_start']);
+    });
+
+    it('keep the order of the calls when a later one ends first', () => {
+        const drawn = lines([
+            start('read_file', 'c1', '/a'), start('read_file', 'c2', '/b'),
+            result('read_file', 'c2', '2 行'),
+        ]);
+        expect(drawn.map((trace) => `${trace?.call_id}:${trace?.type}`)).toEqual(['c1:tool_start', 'c2:tool_result']);
     });
 });

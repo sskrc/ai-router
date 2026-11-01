@@ -32,14 +32,17 @@ const isCall = (trace: ToolTraceItem) => trace.type === 'tool_start' || settles(
 
 /**
  * The trace's items with each call as one line: its result once it has
- * one, its start while it runs. A `task` call whose sub-agents have cards
- * is drawn by those cards.
+ * one, its start while it runs, in the place its start had. A `task` call
+ * whose sub-agents have cards is drawn by those cards.
  */
 export const callEntries = (traces: ToolTraceItem[]): TimelineEntry[] => {
     const settled = new Set(traces.filter((trace) => trace.call_id && settles(trace)).map((trace) => trace.call_id));
     const delegated = new Set(traces.filter((trace) => trace.type === 'subagent' && trace.call_id).map((trace) => trace.call_id));
-    const starts = new Map<string, ToolTraceItem>();
-    const entries: TimelineEntry[] = [];
+    // A call that has settled keeps the place its start had, so the calls of
+    // one reply that ran together stay in the order they were made in while
+    // some of them are still running (ai-router-finishing-2026-11-01.md).
+    const starts = new Map<string, { trace: ToolTraceItem; slot: number }>();
+    const entries: (TimelineEntry | undefined)[] = [];
     traces.forEach((trace, index) => {
         if (!isCall(trace)) {
             entries.push({ kind: 'item', trace, index });
@@ -48,19 +51,22 @@ export const callEntries = (traces: ToolTraceItem[]): TimelineEntry[] => {
         const callId = trace.call_id;
         if (callId && delegated.has(callId)) return;
         if (trace.type === 'tool_start' && callId && settled.has(callId)) {
-            starts.set(callId, trace);
+            starts.set(callId, { trace, slot: entries.length });
+            entries.push(undefined);
             return;
         }
         const start = callId ? starts.get(callId) : undefined;
-        entries.push({
+        const entry: TimelineEntry = {
             kind: 'call',
             index,
             trace: start
-                ? { ...trace, label: trace.label || start.label, detail: trace.detail || start.detail, code: trace.code || start.code }
+                ? { ...trace, label: trace.label || start.trace.label, detail: trace.detail || start.trace.detail, code: trace.code || start.trace.code }
                 : trace,
-        });
+        };
+        if (start) entries[start.slot] = entry;
+        else entries.push(entry);
     });
-    return entries;
+    return entries.filter((entry): entry is TimelineEntry => entry !== undefined);
 };
 
 /**

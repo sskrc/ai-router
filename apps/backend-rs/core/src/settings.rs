@@ -729,8 +729,9 @@ settings! {
     /// The token the index workers ask AI-Router with (`air_...`): one of its own, that may use only what the
     /// indexing calls (the models, the embeddings, the captions, the OCR, the faces, the CLIP and Whisper) and none
     /// of the router's tools. A worker is a process of the least-trusted uid that reads the files; the token of
-    /// the chat is more than it needs (ai-router-security-review-2026-11-01.md RS-12). Empty: the workers use
-    /// `ai_router_token` as before.
+    /// the chat is more than it needs (ai-router-security-review-2026-11-01.md RS-12). Empty: the workers ask
+    /// no router, and the index waits; they never fall back to `ai_router_token`, which may use the chat's
+    /// tools and the MCP servers (ai-router-finishing-2026-11-01.md).
     ai_router_worker_token: String = String::new(), env("AI_ROUTER_WORKER_TOKEN"), [Secret];
     /// Whether `ai_router_url` may be an `http://` address of another machine. Not by
     /// default: the token (`air_...`) and what the users send the AI would cross the
@@ -805,13 +806,18 @@ impl Settings {
         errors
     }
 
-    /// The token a worker of the index asks AI-Router with: its own (`ai_router_worker_token`), else the app's.
+    /// The token a worker of the index asks AI-Router with: its own (`ai_router_worker_token`) and no other.
+    /// Empty when there is none: the app's token is wider than the indexing needs and is not a fallback
+    /// (ai-router-finishing-2026-11-01.md).
     pub fn worker_router_token(&self) -> &str {
-        if self.ai_router_worker_token.trim().is_empty() {
-            &self.ai_router_token
-        } else {
-            &self.ai_router_worker_token
-        }
+        self.ai_router_worker_token.trim()
+    }
+
+    /// The settings as the index worker is given them (`/api/v1/worker/config`): the app's own AI-Router
+    /// token is left out, since the worker is the least-trusted process that reads the files and asks with
+    /// the token of its own.
+    pub fn for_index_worker(&self) -> Self {
+        Self { ai_router_token: String::new(), ..self.clone() }
     }
 
     /// The LLM rows, with what the assignments use each for. When the chat's
@@ -1297,11 +1303,13 @@ mod tests {
             assert_eq!(with(fine), [], "{fine}");
         }
         assert!(!Settings::default().ai_router_allow_plaintext, "refused unless said");
-        // The index workers have a token of their own when there is one, else the app's (RS-12).
+        // The index workers have a token of their own, and no other: not the app's (RS-12, ai-router-finishing-2026-11-01.md).
         let both = Settings { ai_router_token: "air_app".into(), ai_router_worker_token: "air_worker".into(), ..Settings::default() };
         assert_eq!(both.worker_router_token(), "air_worker");
-        assert_eq!(Settings { ai_router_token: "air_app".into(), ..Settings::default() }.worker_router_token(), "air_app", "none of their own: the app's");
-        assert_eq!(Settings { ai_router_token: "air_app".into(), ai_router_worker_token: "  ".into(), ..Settings::default() }.worker_router_token(), "air_app");
+        assert_eq!(Settings { ai_router_token: "air_app".into(), ..Settings::default() }.worker_router_token(), "", "none of their own: none, never the app's");
+        assert_eq!(Settings { ai_router_token: "air_app".into(), ai_router_worker_token: "  ".into(), ..Settings::default() }.worker_router_token(), "");
+        let given = both.for_index_worker();
+        assert!(given.ai_router_token.is_empty() && given.worker_router_token() == "air_worker", "the worker is not given the app's token");
         assert!(both.configured_secrets().contains(&"ai_router_worker_token") && both.redacted().ai_router_worker_token.is_empty(), "a secret the settings page leaves out");
         let configured = Settings { ai_router_token: "air_secret".to_string(), ..Settings::default() };
         assert_eq!(configured.redacted().ai_router_token, "");

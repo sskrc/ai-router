@@ -473,7 +473,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 - 行範囲を行番号付きで読む。行頭の `番号|` は表示用でファイルの内容ではない (system prompt でモデルにも伝えている)。`grep_files` の `path:行番号` をそのまま `start_line` に使える
 - 音声/動画はバイト列を読まず、`open_original_file` と同じ概要 (長さ・チャプター・文字起こしの有無・フレームキャプション) と、`media_transcript` / `video_frames` への案内を返す
 - 対象がディレクトリならエラーを返す (`list_files` を使う)
-- PDF・Office・OpenDocument・RTF は、本文を取り出して返す。RAG のインデックスと同じ取り出し (`common/document_text.rs`、変換器の別の uid) で、チャットの添付 (`chat:<id>`) に効く。ストレージの文書は今もバイト列を UTF-8 として読める範囲で返す (取り出しは通らない)
+- PDF・Office・OpenDocument・RTF は、本文を取り出して返す。RAG のインデックスと同じ取り出し (`common/document_text.rs`、変換器の別の uid) で、チャットの添付 (`chat:<id>`) と、ストレージの文書 (`read_file`・`open_original_file`) に効く。取り出せなければ、バイト列は返さずにエラー (繰り返さない種類) を返す。読める大きさの上限 (`AI_READ_TOOL_MAX_FILE_BYTES`、既定 16 MiB) を超える文書も、切らずに断る
 - そのほかの非テキスト形式は、バイト列を UTF-8 として読める範囲で返す
 
 制限:
@@ -502,7 +502,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 - 音声/動画は概要を返す: 長さ・解像度・コーデック、チャプター、保存済み文字起こしの有無 (区間数・字数・冒頭)、インデックスのフレームキャプション (時刻付き、最大 12 件)、`media_transcript` / `video_frames` への案内。中身そのものはこの 2 つで読む
 - 対象がディレクトリならエラーを返す
 - 会話の文書の添付 (`chat:<id>`、PDF / Office / OpenDocument / RTF) は本文を取り出して返す。取り出せなければエラー (壊れている、または文字のない文書) を返し、バイト列は返さない
-- ストレージの PDF / Office を含むそのほかの形式は、バイト列を UTF-8 として読める範囲で返す。本文抽出はしない
+- ストレージの PDF / Office / OpenDocument / RTF も、同じ本文の取り出しで返す。文書でないそのほかの形式は、バイト列を UTF-8 として読める範囲で返す
 
 画像の直接添付の制御:
 
