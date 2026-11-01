@@ -5,6 +5,8 @@
 
 pub mod ai_services;
 pub mod byte_lines;
+pub mod chat_api;
+pub mod conversations;
 pub mod engine;
 pub mod image_message;
 pub mod image_upscale;
@@ -15,3 +17,7 @@ pub mod testing;
 pub mod thinking;
 pub mod tool_policy;
 pub mod transcription;
+pub mod user_jobs;
+
+#[cfg(test)]
+mod ts_tests;

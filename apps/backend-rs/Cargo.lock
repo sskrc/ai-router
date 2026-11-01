@@ -81,6 +81,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "futures",
  "hex",
@@ -1049,6 +1050,7 @@ dependencies = [
 name = "fs"
 version = "0.1.0"
 dependencies = [
+ "ai-contract",
  "ai-harness",
  "ai-router-client",
  "argon2",

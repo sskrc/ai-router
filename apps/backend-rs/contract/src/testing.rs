@@ -3,6 +3,28 @@
 //! engines that speak the protocols (fakes of the AI services) are rag-core's.
 
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Where the workspace package `apps/ai-types` keeps its generated TypeScript:
+/// the files the tests of the crates that own the AI's agreements write.
+pub fn ai_types_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ai-types/src")
+}
+
+/// A generated TypeScript file is what its test makes: with
+/// `RAG_WRITE_GENERATED` set the test writes it into `dir`, and either way it
+/// fails when the file on disk is not `text`. The one writer the crates that
+/// own a generated file share (rag-core's `settle_generated` calls it).
+// The scans of production code (rag-core's `source_scan`) skip what carries this attribute.
+#[cfg(any(test, feature = "test-support"))]
+pub fn settle_generated(dir: &Path, file: &str, text: &str) {
+    let path = dir.join(file);
+    if std::env::var_os("RAG_WRITE_GENERATED").is_some() {
+        std::fs::write(&path, text).unwrap();
+    }
+    let written = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(written == text, "{file} is not what its test makes: write it again with RAG_WRITE_GENERATED=1 and commit it");
+}
 
 /// What a YuE2 engine says it does (`GET /api/ai/music`): the length from
 /// the lyrics, scores in its ABC dialect, no instrumental of its own.

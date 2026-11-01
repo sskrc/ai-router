@@ -74,7 +74,24 @@ harness は `pub use ai_host_contract::{contract, error_text, limits, lines, tex
 
 ### 1-i (一部). `hostTools.generated.ts` を host-contract の試験が書く
 
-呼び手のツールの型は `ai-host-contract` の型なので、TypeScript を書く試験も crate の中に移した (`host-contract/src/contract.rs` の `ts_tests`。`RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts` で書く)。生成物の内容は同じで、先頭の「Made from」の行だけが変わった。`chatTools`・`aiApi`・`userJobs` は未。
+呼び手のツールの型は `ai-host-contract` の型なので、TypeScript を書く試験も crate の中に移した (`host-contract/src/contract.rs` の `ts_tests`。`RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts` で書く)。生成物の内容は同じで、先頭の「Made from」の行だけが変わった。`aiApi`・`userJobs` は下の「1-i (続き)」で済み。`chatTools` は未 (本線の担当)。
+
+### 1-i (続き). `aiApi.generated.ts` と `userJobs.generated.ts` を ai-contract の試験が書く
+
+型の持ち主は「その型を決める側」。`aiApi` と `userJobs` を読むのは、チャットの部品 (`chat-ui`)・サーバー用の SDK (`ai-router-sdk-ts`)・RAG-System の画面で、**チャットが「ホストのアプリはこう答える」と決めた形**がこの 2 つの中身。そこで型の定義を fs から `ai-contract` に移し、TypeScript を書く試験も `ai-contract` に移した。RAG-System だけが読む型は fs に残り、`apps/frontend-web/src/types/` に書く。
+
+| 型 | 前の定義・書き手 | 今 |
+| --- | --- | --- |
+| `AiStatus`・`AiModels`・`ChatModelState`・`ChatModelKind`・`ChatModelRow`・`CaptionModelState`・`CaptionModelRow`・`FeatureState`・`VoiceTranscript`・`ChatPreferences`・`ChatPreferencesUpdate` | fs の `ai_chat/{status_payload,provider,voice}.rs`・`api/ai_chat_preferences.rs`。書き手は fs の `api/response_types.rs` | `contract/src/chat_api.rs`。fs は `pub use` で今のパスを保つ |
+| `MessageRole`・`MessageStatus`・`ChatSession`・`ChatAttachmentRow`・`MessageView`・`SessionDetailResponse`・`MessageDetails` | fs の `stores/ai_chat_store.rs`・`api/ai_chat_view.rs` | `contract/src/conversations.rs`。同上 |
+| `JobKind`・`JobState`・`UserJob`・`JobOutput` | fs の `services/user_jobs/mod.rs`。書き手は同じ所の試験 | `contract/src/user_jobs.rs` |
+| `AiBackendsReport`・`AssignableModel`・`ModelKind`・`PurposeRows`・`PinnedSetting`・`AiRouterStatus`・`AiRouterServiceStatus`・`EmbeddingIndexStatus`・`Reach` | fs。`aiApi.generated.ts` に混ざっていた | **fs に残し、`frontend-web/src/types/api.generated.ts` へ** (書き手は fs の `response_types.rs` のまま) |
+
+- 書く試験は `contract/src/ts_tests.rs` (`the_frontend_types_are_generated_from_the_chat_host_answers`・`…_from_the_jobs`)。`RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` で作り直す。書く道具 (`settle_generated`・`ai_types_dir`) は `ai-contract` の `testing` (feature `test-support`) に置き、rag-core の `source_scan::settle_generated` もそれを呼ぶ向きにした (書き出しが 1 か所)。host-contract は自分の中の書き方のまま (葉の crate)。
+- 設定画面の側の型 (`AiBackendsReport` ほか) を fs に残した理由: 読むのは RAG-System の設定の画面だけで、`AiRouterStatus` は AI-Router の答えを写したものに、アプリが自分で持つ `embedding` (索引の記録) を足した形 (混ざる型を AI-Router の側に置くと、アプリの欄が AI-Router のリポジトリに入る)。`Reach` もそこでしか使われない。AI-Router の答えそのもの (`Capabilities` の `Reach` など) は `ai-router-client` にある。
+- 混ざっていた型は 1 つ: `ChatAttachmentRow` は、画面に出さない `router_file` (AI-Router がそのファイルを知る id) を `#[serde(skip)]` で抱えていた。契約の型からは外し、ストアが `StoredAttachment { row, router_file }` (`Deref` で行として読める) を返す形にした (`list_session_files`・`get_attachment`・`find_attachment`)。`ChatMessage` の中の添付は契約の `ChatAttachmentRow` のまま。
+- ほかの変更: `JobKind::source()` (ログの行の `Source`) は fs の自由関数 `source_of`。`MessageRole::from_str`・`MessageStatus::from_str` は契約の `from_name` (clippy の `should_implement_trait`)。fs は `ai-contract` を直に依存に持つ。`conversionAdvanced.generated.ts` を書く fs の試験は `…_from_the_advanced_conversion` に名前を替えた (ヘッダの 1 行だけ変わる)。`api.generated.ts` は `Reach` を自分で定義し、`Purpose` を `@rag-system/ai-types/aiSettings` から読む。画面は設定画面の 7 ファイルの import を機械的に付け替えた。
+- 生成物の中身: `aiApi.generated.ts` は設定画面の側の型が消えただけ (残った型の中身は同じ)、`userJobs.generated.ts` はヘッダだけ。確かめた: `cargo test --workspace` (fs 1,475・router 324・rag-core 512・contract 14 ほか)・frontend-web の tsc と `src/__tests__`・Config・services・RagSystemChat の vitest・eslint (`Config`・`types`)・chat-ui・ai-types・ai-router-sdk-ts・ui-kit の tsc。
 
 ### 1-e. 高解像度化のモデルは AI-Router が言う (RAG-System は表を読まない)
 

@@ -36,15 +36,11 @@ impl GeneratedHome {
 /// A generated TypeScript file is what its test makes: with
 /// `RAG_WRITE_GENERATED` set the test writes it, and either way it fails when
 /// the file on disk is not `text`. One place for the path, so a file is never
-/// written to a home that does not read it.
+/// written to a home that does not read it; the writing is the contract's
+/// (`ai_contract::testing`), which the crates that own the agreements call too.
 #[cfg(any(test, feature = "test-support"))]
 pub fn settle_generated(home: GeneratedHome, file: &str, text: &str) {
-    let path = home.dir().join(file);
-    if std::env::var_os("RAG_WRITE_GENERATED").is_some() {
-        std::fs::write(&path, text).unwrap();
-    }
-    let written = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(written == text, "{file} is not what its test makes: write it again with RAG_WRITE_GENERATED=1 and commit it");
+    ai_contract::testing::settle_generated(&home.dir(), file, text);
 }
 
 /// The attribute of what rag-core keeps for the tests of both crates: a scan

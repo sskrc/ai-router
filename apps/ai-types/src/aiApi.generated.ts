@@ -1,10 +1,8 @@
-// Made from the API's answer types (apps/backend-rs/src/api/response_types.rs)
-// by its test `the_frontend_types_are_generated_from_the_answers`. Not to be
-// edited: run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
+// Made from apps/backend-rs/contract/src/{chat_api,conversations}.rs by its test
+// `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: run
+// `RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
 
-import type { Purpose, ThinkingLevel, ThinkingSupport } from './aiSettings.generated';
-
-export type Reach = "unknown" | "up" | "down" | "disabled";
+import type { ThinkingLevel, ThinkingSupport } from './aiSettings.generated';
 
 export type ChatModelKind = "row" | "bundle";
 
@@ -130,135 +128,6 @@ prompt_section: string, };
 
 export type ChatPreferencesUpdate = { custom_instructions: string, };
 
-export type ModelKind = "row" | "bundle";
-
-export type AssignableModel = { 
-/**
- * What a request names: the row's id or the bundle's name.
- */
-id: string, label: string, kind: ModelKind, 
-/**
- * Whether it answers now. `unavailable` is never listed.
- */
-state: 'up' | 'down' | 'unknown' | 'unavailable', 
-/**
- * A row on a hosted API: what is sent to it leaves the network and is
- * billed. Not said of a bundle.
- */
-external: boolean, 
-/**
- * A row's model.
- */
-model?: string, 
-/**
- * Whether it takes images, as far as the router says.
- */
-images?: boolean, 
-/**
- * A bundle's rows the token may use, and how many of them answer.
- */
-rows?: number, up?: number, 
-/**
- * The uses it can serve: the captions need a model that is not said not to
- * read images.
- */
-purposes: Array<Purpose>, };
-
-export type PurposeRows = { purpose: Purpose, models: Array<string>, 
-/**
- * The admin assigned it; otherwise the models are its default.
- */
-assigned: boolean, };
-
-export type PinnedSetting = { key: string, env: string, };
-
-export type AiRouterServiceStatus = { 
-/**
- * `llm`, `embedding`, `whisper`, `ocr`, `faces`, `clip`, `tts`,
- * `separation`, `upscale`, `image-gen`, `music`.
- */
-kind: string, 
-/**
- * `unavailable`: the token may use no row of it.
- */
-state: 'up' | 'down' | 'unknown' | 'unavailable', rows: number, up: number, };
-
-export type EmbeddingIndexStatus = { 
-/**
- * `compatible`: the router's embedding is the index's. `unrecorded`: the
- * index holds no vectors yet. `changed`: it is another model, the index
- * and the search do not use it, and the administrator has to index again.
- */
-state: 'compatible' | 'unrecorded' | 'changed', 
-/**
- * The model of the vectors the index holds.
- */
-recorded_model?: string, 
-/**
- * The model the router's embedding answers with.
- */
-router_model?: string, };
-
-export type AiRouterStatus = { 
-/**
- * An address and a token are set. Without them nothing is offered.
- */
-configured: boolean, 
-/**
- * What the last round found: `up`, `down`, `unknown` (not asked yet) or
- * `disabled` (not set).
- */
-reach: Reach, 
-/**
- * Why it was not reached: no address of it, which is the operator's.
- */
-error?: string, 
-/**
- * When it was last asked (ms since the epoch).
- */
-checked_at?: number, version?: string, 
-/**
- * The name of the token the router knows this app by.
- */
-token_name?: string, 
-/**
- * Whether the token may use a hosted API (what is sent to it leaves the network).
- */
-external_providers?: boolean, 
-/**
- * What the token can use, by kind of work. Empty before the router first answered.
- */
-services: Array<AiRouterServiceStatus>, 
-/**
- * Whether the router's embedding is the model the index holds
- * (`services::index_router`). The handler of the screen sets it: it is
- * the backend's record, not the router's.
- */
-embedding?: EmbeddingIndexStatus, };
-
-export type AiBackendsReport = { 
-/**
- * Where each purpose goes now, the defaults applied: ids of `models`.
- */
-purposes: Array<PurposeRows>, 
-/**
- * What a purpose can be assigned: AI-Router's LLM rows and bundles, as the
- * token may use them and as the router last said (ai-router-2026-11-01.md
- * C5a). Empty until the router has answered, or when it cannot be reached
- * (`router`): the screen shows what is saved.
- */
-models: Array<AssignableModel>, 
-/**
- * The settings the environment sets: what the screen saves for them is
- * replaced by the environment's value at the next start.
- */
-pinned: Array<PinnedSetting>, 
-/**
- * AI-Router, and what its token can use: the AI the app offers is what
- * this says (ai-router-2026-11-01.md C1).
- */
-router: AiRouterStatus, };
-
 export type ChatSession = { id: string, title: string, title_overridden: boolean, model_id: string | null, pinned: boolean, last_prompt_tokens: number | null, last_context_length: number | null, created_at: number, updated_at: number, message_count: number, 
 /**
  * First line of the newest visible message, for the list's subtitle.
@@ -286,7 +155,7 @@ thinking_chars: number,
  */
 thinking_tail: string | null, 
 /**
- * The trace, its long strings cut (see [`abridge_trace`]).
+ * The trace, its long strings cut.
  */
 tool_trace: Array<Record<string, unknown>> | null, sources: Array<Record<string, unknown>> | null, presented_files: Array<Record<string, unknown>> | null, todos: Array<Record<string, unknown>> | null, status: MessageStatus, created_at: number, updated_at: number, 
 /**

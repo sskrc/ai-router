@@ -43,6 +43,9 @@ result_large_err = "allow"
 
 [dependencies]
 rag-core = { path = "core" }
+# The shapes the chat reads of an app that hosts it (the status, the conversations,
+# the jobs): this crate answers them (ai-router-split-2026-11-02.md).
+ai-contract = { path = "contract" }
 ai-harness = { path = "harness" }
 # What AI-Router answers and how it is asked (ai-router-2026-11-01.md C1).
 ai-router-client = { path = "router/client" }
