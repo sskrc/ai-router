@@ -544,6 +544,30 @@ async fn skipping_confirmation_is_for_the_token_that_may() {
     assert_eq!(make(&plain, json!({"skip_confirmation": true})).await.status, StatusCode::BAD_REQUEST, "it cannot give what it does not have");
 }
 
+/// The files of a turn are the files of the end user it is for (RS-21): an end user's turn does not
+/// find another end user's files, though they are the same token's, and what the app kept with its own
+/// token is there for the turns it asks for.
+#[tokio::test]
+async fn a_turn_for_an_end_user_finds_that_end_users_files_and_the_apps() {
+    let (base, _) = model(vec![said("a"), said("b"), said("c")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", &POLICY.replace("\"files_bytes\": 10485760", "\"files_bytes\": 10485760, \"files_ttl_seconds\": 3600"));
+    let wav = wav_bytes(1_000);
+    let short = |user: &'static str| {
+        let (env, token) = (&env, token.clone());
+        async move { env.post_json(&token, "/v1/session-tokens", &[], json!({"end_user": user, "narrow": {}})).await.json()["token"].as_str().unwrap().to_string() }
+    };
+    let (alice_token, bob_token) = (short("alice").await, short("bob").await);
+    let apps = env.upload(&token, "app.wav", &wav).await;
+    let alices = env.upload(&alice_token, "alice.wav", &wav_bytes(1_100)).await;
+    let ask = |end_user: &'static str, file: &str| env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "end_user": end_user, "input": {"text": "x", "files": [file]}}));
+    assert_eq!(ask("bob", &apps).await.status, StatusCode::OK, "what the app kept is for the turns it asks for");
+    assert_eq!(ask("alice", &alices).await.status, StatusCode::OK, "alice's turn finds alice's file");
+    let other = ask("bob", &alices).await;
+    assert_eq!((other.status, other.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"), "bob's turn does not find alice's");
+    let _ = bob_token;
+}
+
 /// The token's tools are what the model is offered, cut again by the request.
 #[tokio::test]
 async fn the_model_is_offered_what_the_policy_allows() {

@@ -80,6 +80,7 @@ pub fn user_message(text: &str, files: &[FileRow]) -> String {
 struct Held {
     _permit: Permit,
     _user: UserGuard,
+    _group: UserGuard,
     _row: rag_core::row_choice::RowUse,
 }
 
@@ -117,9 +118,11 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
 
     let owner = turn_owner(&token, body.end_user.as_deref());
     let user = turns.users.enter(&owner);
+    // The token as a holder of its own, for the cap on its runs of the model's code, whatever end users it names.
+    let group = turns.users.enter(&format!("group:{}", token.id));
     let id = new_turn_id();
 
-    let mut own = RouterOwn { tools: None, specs: super::media::specs(), rules: body.app_prompt.clone() };
+    let mut own = RouterOwn { tools: None, specs: super::media::specs(), rules: body.app_prompt.clone(), group: Some(group.uid()) };
     let cut = TurnPolicy { policy: &policy, builtin: body.builtin.as_deref(), servers: configured_servers(&turns), own: own.providers() };
     if !cut.unknown_entries().is_empty() {
         return Err(invalid("invalid_builtin"));
@@ -127,10 +130,15 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let tool_policy = cut.tool_policy();
     let settings = turn_settings(&turns.config, &policy, &rows, &bundles, tool_policy.clone());
 
-    let files = Arc::new(TurnFiles::new(state.files.clone(), crate::files::owner_of(&token), policy.clone(), id.clone()));
+    let files = Arc::new(TurnFiles::new(state.files.clone(), owner.clone(), policy.clone(), id.clone()));
     own.tools = Some(Arc::new(super::media::RouterMedia::new(state.clone(), token.clone(), files.clone(), tool_policy)));
     for file_id in &body.input.files {
-        let record = state.files.get(&files.holder, file_id).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?;
+        // The files this end user has, and, for a turn an app asks for one of its end users, what the app itself kept
+        // (what it uploaded with its own token to hand to the turn).
+        let record = match state.files.get(&files.holder, file_id).await {
+            Some(record) => record,
+            None => state.files.get(&crate::files::owner_of(&token), file_id).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?,
+        };
         files.give(&record);
     }
 
@@ -181,7 +189,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let stream = live.events(None);
     let run = Run { state: state.clone(), live: live.clone(), ctx, models, hosts, files, body, decision, uid: user.uid(), class, token_id: token.id.clone(), row_name: target.name().to_string() };
     tokio::spawn(async move {
-        let held = Held { _permit: permit, _user: user, _row: row_use };
+        let held = Held { _permit: permit, _user: user, _group: group, _row: row_use };
         run.go(receiver, events).await;
         drop(held);
     });

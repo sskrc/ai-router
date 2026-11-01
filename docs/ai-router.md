@@ -100,6 +100,7 @@ image = "rag-code-sandbox:1"
 timeout_seconds = 30
 memory_mb = 1024
 concurrent = 2
+concurrent_per_token = 1                         # 1 つのトークンが同時に動かせる数 (end_user を変え続けても、この数を超えられない)
 
 [harness.trace]                                     # ターンの全部の出来事の記録 (既定は無し)
 enabled = false
@@ -444,7 +445,7 @@ POST /v1/embeddings
 | `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`)。`full` と `always_allow` は、トークンの方針の `skip_confirmation` が `true` のときだけ。そうでなければ 403 `approval_mode_not_allowed` |
 | `app_prompt` | アプリの規則 `{identity, rules, cautions, child_rules}` (誰か・ツールの使い方・信頼できないデータへの注意)。ターンの規則の中、利用者の指示より上に入る。トークンの方針も `instructions` も、これを消せない。1 種類につき 32 行まで、1 行 2,000 文字まで (越えると 400 `invalid_app_prompt`) |
 | `instructions`・`language`・`thinking`・`thinking_level` | 利用者の指示 (規則より下の枠に入る)・答える言葉 (`ja`・`en`)・思考 |
-| `end_user` | 利用者を表す呼び手の文字列。確認待ちのカードと公平な順番を利用者ごとに分ける |
+| `end_user` | 利用者を表す呼び手の文字列。確認待ちのカード・公平な順番・**ターンが作る、そして読めるファイル**・`run_code` の同時数 (トークンごとの上限も別にある) を利用者ごとに分ける。アプリがトークンで預けたファイルは、どの利用者のターンにも渡せる |
 | `priority` | `interactive` (既定)・`user_job`。`batch` は 400 `batch_not_supported` |
 
 呼び手のツールの名前が組み込みのツールと重なれば、ターンを始めず 400 (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`) で断ります。

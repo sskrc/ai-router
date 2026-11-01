@@ -55,6 +55,8 @@ pub struct SandboxSettings {
     /// How many runs at once, in all and for one user.
     pub concurrent: usize,
     pub concurrent_per_user: usize,
+    /// How many runs at once for the users of one group (an app's token: `OwnHosts::sandbox_group`).
+    pub concurrent_per_group: usize,
     /// Whether what the code made may be saved into the user's storage.
     pub save_enabled: bool,
 }
@@ -76,6 +78,7 @@ impl Default for SandboxSettings {
             },
             concurrent: 2,
             concurrent_per_user: 1,
+            concurrent_per_group: 2,
             save_enabled: false,
         }
     }

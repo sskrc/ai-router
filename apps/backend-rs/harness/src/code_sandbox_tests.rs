@@ -317,6 +317,25 @@ except OSError as error:
         assert!(!exists(name).await, "the container outlived its run");
     }
 
+    /// The users of one group (a token that names a new end user for each run) share a cap of
+    /// their own: the second user of a full group waits and is refused, another group is not held
+    /// back, and the slot comes back when a run ends (RS-21).
+    #[tokio::test]
+    async fn the_users_of_a_group_share_its_cap() {
+        let gate = SandboxGate::with_groups(8, 1, 1);
+        let wait = Duration::from_millis(100);
+        let first = gate.acquire_in(Some(1), 10, wait).await.expect("the first run of the group");
+        // Another user number, the same group: past the cap, though each user has none running.
+        let refused = gate.acquire_in(Some(1), 11, wait).await.err().expect("refused");
+        assert!(refused.contains("1 つのトークン"), "{refused}");
+        // Another group, and a user with no group, are as they were.
+        let other = gate.acquire_in(Some(2), 12, wait).await.expect("another group");
+        let ungrouped = gate.acquire(13, wait).await.expect("no group, no group cap");
+        drop(first);
+        assert!(gate.acquire_in(Some(1), 14, wait).await.is_ok(), "the slot came back");
+        drop((other, ungrouped));
+    }
+
     #[test]
     fn svg_is_not_an_inline_image() {
         let svg = SandboxOutput {

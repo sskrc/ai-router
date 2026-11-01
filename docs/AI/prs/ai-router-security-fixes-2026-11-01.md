@@ -109,3 +109,8 @@
 ## RS-13 認証の前の絞りと失敗のログ
 
 - 認証結果の表は入れない (失効がすぐ効く)。`authenticate` の前に、アドレスごとの断られた数 (`Limits`) を見て、1 分に 30 回を超えたら 429 `auth_throttled`。アドレスは `ConnectInfo` の相手 (同じ機械なら `X-Forwarded-For` の最後)。ログは `tracing::warn` にアドレス・理由の種類・回数だけ。Caddy のルーターの口に `request_body max_size 2GB`。`read_header` は Caddy の global の書き方を変えるので、していない。
+
+## RS-21 `run_code` のトークンごとの上限と、ファイルの持ち主
+
+- `SandboxGate` に、グループ (トークンの番号) ごとの枠を足した。`[harness.sandbox] concurrent_per_token` (既定 1)。`OwnHosts::sandbox_group` が答える (RAG-System 本体の `src/` は、グループなしで今までと同じ)。
+- ターンのファイルの持ち主を `token/end_user` にした。`end_user` を名前で渡すターンは、その利用者のファイルとアプリが預けたファイルだけを見られる。アプリのトークンが利用者のファイルを読めないことは、変えていない (最初に読めるようにしたが、短いトークンの利用者のファイルが「アプリ自身のトークンからは見えない」という既存の取り決めと試験に反するので戻した)。

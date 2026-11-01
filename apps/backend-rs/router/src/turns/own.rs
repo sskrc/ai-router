@@ -21,6 +21,9 @@ pub struct RouterOwn {
     pub specs: Vec<ToolSpec>,
     /// The rules the caller gave the turn, put among the router's own.
     pub rules: Option<AppRules>,
+    /// The number of the turn's token among the holders (`Users`): the runs of the model's code of
+    /// all its end users are counted together (`[harness.sandbox] concurrent_per_token`).
+    pub group: Option<u32>,
 }
 
 impl RouterOwn {
@@ -74,6 +77,10 @@ impl OwnHosts for RouterOwn {
 
     fn index(&self) -> ToolIndex {
         ToolIndex::new(self.specs.clone())
+    }
+
+    fn sandbox_group(&self, _uid: u32) -> Option<u32> {
+        self.group
     }
 
     fn prompt(&self) -> AppPrompt {

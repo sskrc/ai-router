@@ -142,6 +142,13 @@ pub trait OwnHosts: Send + Sync {
     /// turn around it.
     fn index(&self) -> ToolIndex;
 
+    /// The group `uid` belongs to for the cap on the runs of the model's code (`run_code`): the users
+    /// of one group share a cap of their own, so a caller that names a new user for each run does not
+    /// get past it. The users of the app of this server are not grouped.
+    fn sandbox_group(&self, _uid: u32) -> Option<u32> {
+        None
+    }
+
     /// What the app says of itself in the prompt.
     fn prompt(&self) -> AppPrompt {
         AppPrompt::default()

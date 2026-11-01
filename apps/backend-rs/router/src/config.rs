@@ -69,6 +69,7 @@
 //! timeout_seconds = 30
 //! memory_mb = 1024
 //! concurrent = 2
+//! concurrent_per_token = 1   # runs at once for one token, whatever end users it names
 //!
 //! [harness.trace]                                 # every event of a turn, for finding faults (off)
 //! enabled = false
@@ -218,6 +219,10 @@ pub struct SandboxConfig {
     pub concurrent: usize,
     #[serde(default = "SandboxConfig::default_per_user")]
     pub concurrent_per_user: usize,
+    /// How many runs at once for one token, whatever users it names (`end_user`s): a caller that
+    /// names a new user for each run does not get past it (RS-21).
+    #[serde(default = "SandboxConfig::default_per_token")]
+    pub concurrent_per_token: usize,
 }
 
 impl SandboxConfig {
@@ -255,6 +260,9 @@ impl SandboxConfig {
         2
     }
     fn default_per_user() -> usize {
+        1
+    }
+    fn default_per_token() -> usize {
         1
     }
 }
@@ -377,6 +385,7 @@ impl HarnessConfig {
                 },
                 concurrent: sandbox.concurrent.max(1),
                 concurrent_per_user: sandbox.concurrent_per_user.max(1),
+                concurrent_per_group: sandbox.concurrent_per_token.max(1),
                 save_enabled: false,
             },
             direct_image_input: self.direct_image_input,

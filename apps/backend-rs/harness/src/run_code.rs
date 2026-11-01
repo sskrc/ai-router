@@ -366,7 +366,7 @@ pub async fn run_code_impl(
     preflight(&limits).await?;
     // The wait for a slot comes before the inputs are read, so that runs in
     // the queue hold no copies of files (security-review-2026-10-06.md SR-27).
-    let slot = sandbox_gate(sandbox.concurrent, sandbox.concurrent_per_user).acquire(uid, queue_wait(&limits)).await?;
+    let slot = sandbox_gate(sandbox.concurrent, sandbox.concurrent_per_user, sandbox.concurrent_per_group).acquire_in(state.own.sandbox_group(uid), uid, queue_wait(&limits)).await?;
 
     let targets = run_code_input_paths(&call.arguments);
     let (inputs, input_notes) = collect_inputs(state, uid, turn.map(|turn| turn.session_id.as_str()), &targets, &limits).await?;

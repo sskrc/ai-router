@@ -69,6 +69,11 @@ pub struct SandboxGate {
     pub total_limit: usize,
     pub per_user_limit: usize,
     pub users: std::sync::Mutex<HashMap<u32, Arc<Semaphore>>>,
+    /// The runs of a group of users (an app's token, whose users each have their own number):
+    /// a caller that names a new user for each run does not get past the cap of its token
+    /// (ai-router-security-review-2026-11-01.md RS-21). No group, no such cap.
+    pub per_group_limit: usize,
+    pub groups: std::sync::Mutex<HashMap<u32, Arc<Semaphore>>>,
 }
 
 /// The right to run one container. [`run_python`] takes it and gives it back
@@ -77,17 +82,25 @@ pub struct SandboxSlot {
     /// Names the run's directory and its container.
     pub run_id: String,
     pub _user: OwnedSemaphorePermit,
+    pub _group: Option<OwnedSemaphorePermit>,
     pub _total: OwnedSemaphorePermit,
 }
 
 impl SandboxGate {
     pub fn new(total: usize, per_user: usize) -> Self {
+        Self::with_groups(total, per_user, total)
+    }
+
+    /// [`Self::new`] with a cap for a group of users too.
+    pub fn with_groups(total: usize, per_user: usize, per_group: usize) -> Self {
         let total = total.max(1);
         Self {
             total: Arc::new(Semaphore::new(total)),
             total_limit: total,
             per_user_limit: per_user.max(1),
             users: std::sync::Mutex::new(HashMap::new()),
+            per_group_limit: per_group.max(1),
+            groups: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -96,6 +109,33 @@ impl SandboxGate {
     /// The user's own slot is taken first, so that one user's queue holds
     /// none of the server's slots while it waits.
     pub async fn acquire(&self, uid: u32, wait: Duration) -> Result<SandboxSlot, String> {
+        self.acquire_in(None, uid, wait).await
+    }
+
+    /// [`Self::acquire`] for a user of `group`: the group's slot is taken first of all, so that a
+    /// group's queue holds none of the user's or the server's while it waits.
+    pub async fn acquire_in(&self, group: Option<u32>, uid: u32, wait: Duration) -> Result<SandboxSlot, String> {
+        let deadline = tokio::time::Instant::now() + wait;
+        let group = match group {
+            None => None,
+            Some(group) => {
+                let semaphore = {
+                    let mut groups = self.groups.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    groups.retain(|_, semaphore| Arc::strong_count(semaphore) > 1);
+                    groups.entry(group).or_insert_with(|| Arc::new(Semaphore::new(self.per_group_limit))).clone()
+                };
+                match tokio::time::timeout_at(deadline, semaphore.acquire_owned()).await {
+                    Ok(Ok(permit)) => Some(permit),
+                    _ => {
+                        return Err(format!(
+                            "run_code は 1 つのトークンあたり同時に {} 件までです。{} 秒待っても前の実行が終わりませんでした。終わってからやり直してください",
+                            self.per_group_limit,
+                            wait.as_secs()
+                        ))
+                    }
+                }
+            }
+        };
         let user = {
             let mut users = self.users.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             // Users with nothing running or waiting hold no entry.
@@ -105,7 +145,6 @@ impl SandboxGate {
                 .or_insert_with(|| Arc::new(Semaphore::new(self.per_user_limit)))
                 .clone()
         };
-        let deadline = tokio::time::Instant::now() + wait;
         let user = match tokio::time::timeout_at(deadline, user.acquire_owned()).await {
             Ok(Ok(permit)) => permit,
             _ => {
@@ -130,15 +169,16 @@ impl SandboxGate {
         Ok(SandboxSlot {
             run_id: Uuid::new_v4().simple().to_string(),
             _user: user,
+            _group: group,
             _total: total,
         })
     }
 }
 
 /// The server's gate, sized when it is first used (by what the deployment says).
-pub fn sandbox_gate(concurrent: usize, per_user: usize) -> &'static SandboxGate {
+pub fn sandbox_gate(concurrent: usize, per_user: usize, per_group: usize) -> &'static SandboxGate {
     static GATE: OnceLock<SandboxGate> = OnceLock::new();
-    GATE.get_or_init(|| SandboxGate::new(concurrent, per_user))
+    GATE.get_or_init(|| SandboxGate::with_groups(concurrent, per_user, per_group))
 }
 
 /// How long a run waits for a slot: one run's time limit, and the margin it
