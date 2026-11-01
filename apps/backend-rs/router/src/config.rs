@@ -29,6 +29,7 @@
 //! helper         = "/opt/rag-system/bin/ai_router_image"            # default: beside the router's own program
 //! tile_sizes     = [128, 96, 64]   # tried in this order while an attempt fails for want of memory
 //! max_megapixels = 24              # the largest picture taken in (the output is up to 4 times a side)
+//! vram_mb        = 1536            # what it takes of its group's GPU while it runs (an estimate); the arbiter keeps this much from other models
 //!
 //! # The turn API (all optional; the values below are the defaults).
 //! [turns]
@@ -589,6 +590,23 @@ pub struct UpscaleConfig {
     /// The most pixels of a picture taken in, in millions. Default: 24.
     #[serde(default)]
     pub max_megapixels: Option<u32>,
+    /// What the upscaler takes of the GPU while it runs, in MiB: the size the
+    /// arbiter gives its model, which no server says (it is a program started
+    /// for one picture). Default: [`UpscaleConfig::DEFAULT_VRAM_MB`].
+    #[serde(default)]
+    pub vram_mb: Option<u64>,
+}
+
+impl UpscaleConfig {
+    /// An estimate, not a measurement: realesrgan-ncnn-vulkan with the 128 tile
+    /// the setup uses, loading one of the 4x models, holds about a gigabyte and
+    /// a half on the device. A machine that sees more says it in `vram_mb`.
+    pub const DEFAULT_VRAM_MB: u64 = 1536;
+
+    /// What the upscaler takes of its group's memory, in bytes.
+    pub fn vram_bytes(&self) -> u64 {
+        self.vram_mb.unwrap_or(Self::DEFAULT_VRAM_MB).saturating_mul(1 << 20)
+    }
 }
 
 /// The most megapixels the file may let in: the output is 4 times a side.
@@ -673,6 +691,9 @@ impl Config {
         if upscale.max_megapixels.is_some_and(|megapixels| megapixels == 0 || megapixels > UPSCALE_MEGAPIXELS_MAX) {
             return Err(format!("upscale: max_megapixels is 1 to {UPSCALE_MEGAPIXELS_MAX}"));
         }
+        if upscale.vram_mb == Some(0) {
+            return Err("upscale: vram_mb is more than 0 (the arbiter would take the upscaler for free)".to_string());
+        }
         for (group, device) in &config.groups {
             if group.trim().is_empty() || device.vram_mb == Some(0) {
                 return Err(format!("groups.{group}: a name, and a vram_mb that is more than 0"));
@@ -728,8 +749,10 @@ mod tests {
     fn the_upscalers_places_and_limits_are_read() {
         let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
         assert_eq!(bare.upscale, UpscaleConfig::default());
-        let text = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"/opt/r/realesrgan\"\nmodel_dir = \"/opt/r/models\"\nhelper = \"/opt/b/ai_router_image\"\ntile_sizes = [64, 32]\nmax_megapixels = 8\n";
+        let text = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"/opt/r/realesrgan\"\nmodel_dir = \"/opt/r/models\"\nhelper = \"/opt/b/ai_router_image\"\ntile_sizes = [64, 32]\nmax_megapixels = 8\nvram_mb = 2048\n";
         let set = Config::parse(text).unwrap().upscale;
+        assert_eq!((set.vram_mb, set.vram_bytes()), (Some(2048), 2048 << 20));
+        assert_eq!(bare.upscale.vram_bytes(), UpscaleConfig::DEFAULT_VRAM_MB << 20, "an estimate when the file says nothing");
         assert_eq!((set.binary.as_deref(), set.model_dir.as_deref(), set.helper.as_deref()), (Some(Path::new("/opt/r/realesrgan")), Some(Path::new("/opt/r/models")), Some(Path::new("/opt/b/ai_router_image"))));
         assert_eq!((set.tile_sizes, set.max_megapixels), (Some(vec![64, 32]), Some(8)));
     }
@@ -755,6 +778,7 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = [0]",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nmax_megapixels = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nmax_megapixels = 101",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nvram_mb = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ncpu = true",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");

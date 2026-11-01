@@ -60,6 +60,7 @@ model_dir      = "/usr/local/lib/realesrgan-ncnn-vulkan/models"                 
 helper         = "/opt/rag-system/bin/ai_router_image"                             # 既定は ai_router の隣
 tile_sizes     = [128, 96, 64]   # 大きい順。メモリ不足で失敗したら、次の小さいタイルでやり直す
 max_megapixels = 24              # 受ける画像の画素数の上限 (百万画素)。出力は 1 辺が最大 4 倍
+vram_mb        = 1536            # 動いている間に GPU から取る量 (MiB)。サーバーが言わないので、ここに書いた見積もり (測った値ではない) をアービターが使う
 
 # ターン API (任意。書いた値が既定です)。
 [turns]
@@ -150,7 +151,7 @@ ai_router [--config <file>] serve
 ai_router [--config <file>] token create --name <名前> --policy <JSON のファイル>
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
-ai_router [--config <file>] endpoints import <JSON のファイル>
+ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
 ai_router [--config <file>] bundles set <JSON のファイル>
 ```
 
@@ -210,6 +211,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
   {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3", "api_key": "…"}
   ```
   既定のポート 6900 は、`deploy/ai-services.json` の `embedding` の行 (セットアップの `LLAMA_CPP_EMBEDDING_SERVER_PORT` の既定もここから) です。RAG-System の既定の表には載せません (RAG-System が AI-Router 経由で埋め込むのは段 C2)。
+- `--if-empty` を付けると、表に行が 1 つでもあるときは何もしません (セットアップが最初の表を 1 回だけ入れるため。ファイルは読み、形が違えば断ります)。
 - 行の API キーは `router.db` に平文で入ります (AI-Router が行を呼ぶときに使う)。`capabilities` を含めて、API の答えには出しません。
 
 ### bundles set
@@ -521,6 +523,8 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
 - **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
   - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
   - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
+  - **サービスが言えないとき**: ai-worker のユニットは `PrivatePIDs=yes` で動き、その中のプロセスは、`nvidia-smi` が自分を呼ぶ番号を知らないので、`vram_bytes` が `null` です。この機械のサービス (行の URL がループバックで、サービスにユニットがあるもの) には、AI-Router が名前空間の外から測ります: ユニットの cgroup (`/sys/fs/cgroup/system.slice/<ユニット>.service/cgroup.procs`) のプロセスの番号を、`nvidia-smi --query-compute-apps` が挙げる番号と突き合わせて、合う行の合計を大きさにします。**AI-Router と `nvidia-smi` が同じ PID 名前空間にあるときだけ合います。LXD のコンテナの中 (セットアップの形) では、`nvidia-smi` はホストの番号で答えるので合わず、何も言いません** (大きさ不明のまま、モデルは 1 つずつ載ります)。
+  - **高解像度化の大きさ**: 高解像度化は表の行ではなく、プログラムを 1 枚ごとに起動するので、サーバーが大きさを言いません。`[upscale] vram_mb` (既定 1536、見積もり) を、表の「`upscaler`」の大きさとして渡します。表に、この機械の行が 1 つも無くても、高解像度化が使えるなら、この機械の GPU のグループ (`local`) の予算 (量 − 余白) を付けます。
   - 余白 (`margin_mb`、既定 512) は、どのグループの量からも引きます。
   - **予算より大きいモデル**は、締め出さず、1 つずつ載せます。
   - 埋め込みのモデルは**常駐**で、下ろしません。その大きさ (`embedding_mb`) は予算から引き、ほかのモデルが載るのを待たせません ([埋め込み](#post-v1embeddings))。

@@ -16,7 +16,8 @@ commands:
   token create --name <name> --policy <file> make a token; it is printed once, to stdout
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
-  endpoints import <file|->                  replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
+  endpoints import [--if-empty] <file|->     replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
+                                             (--if-empty: only when the table has no rows; the setup's first table)
   bundles set <file|->                       replace the bundles with a JSON array of {\"id\", \"label\", \"members\": [ids]}
 
 <file> may be - for standard input. The configuration file is /etc/rag-system/ai-router.toml
@@ -38,7 +39,7 @@ pub enum Admin {
     TokenCreate { name: String, policy: String },
     TokenList,
     TokenRevoke { which: String },
-    EndpointsImport { file: String },
+    EndpointsImport { file: String, if_empty: bool },
     BundlesSet { file: String },
 }
 
@@ -85,7 +86,8 @@ pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
         }
         ["token", "list"] => Command::Admin(Admin::TokenList),
         ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
-        ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string() }),
+        ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: false }),
+        ["endpoints", "import", "--if-empty", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: true }),
         ["bundles", "set", file] => Command::Admin(Admin::BundlesSet { file: file.to_string() }),
         other => return Err(format!("not a command: {}", other.join(" "))),
     };
@@ -169,8 +171,15 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             let record = tokens::revoke(&db, &which)?;
             writeln!(err, "token {:?} (id {}) revoked; the server refuses it from its next request.", record.name, record.id)?;
         }
-        Admin::EndpointsImport { file } => {
+        Admin::EndpointsImport { file, if_empty } => {
             let rows = endpoints::parse(&read_input(&file, stdin)?)?;
+            if if_empty {
+                let have = endpoints::load(&db)?.len();
+                if have > 0 {
+                    writeln!(err, "the table has {have} rows; it is left as it is.")?;
+                    return Ok(());
+                }
+            }
             let imported = endpoints::replace(&db, &rows)?;
             let per_service = imported.per_service.iter().map(|(service, count)| format!("{service} {count}")).collect::<Vec<_>>().join(", ");
             writeln!(err, "{} rows imported ({per_service}).", imported.rows)?;
@@ -206,7 +215,8 @@ mod tests {
         assert_eq!(one("token create --name chat --policy p.json").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "p.json".into() }));
         assert_eq!(one("token create --policy - --name chat").command, Command::Admin(Admin::TokenCreate { name: "chat".into(), policy: "-".into() }));
         assert_eq!(one("token revoke abc").command, Command::Admin(Admin::TokenRevoke { which: "abc".into() }));
-        assert_eq!(one("endpoints import -").command, Command::Admin(Admin::EndpointsImport { file: "-".into() }));
+        assert_eq!(one("endpoints import -").command, Command::Admin(Admin::EndpointsImport { file: "-".into(), if_empty: false }));
+        assert_eq!(one("endpoints import --if-empty t.json").command, Command::Admin(Admin::EndpointsImport { file: "t.json".into(), if_empty: true }));
         assert_eq!(one("bundles set b.json").command, Command::Admin(Admin::BundlesSet { file: "b.json".into() }));
         assert_eq!(one("--help").command, Command::Help);
         assert_eq!(one("").command, Command::Help);
@@ -298,7 +308,7 @@ mod tests {
             r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"},
                 {"service": "openai", "url": "https://x.example.com/v1", "model": "gemma4", "id": "cloud", "group": "cloud"}]"#,
         );
-        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: table });
+        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: table.clone(), if_empty: false });
         outcome.unwrap();
         assert!(err.contains("2 rows imported") && err.contains("ollama 1") && err.contains("openai 1"), "{err}");
 
@@ -310,9 +320,21 @@ mod tests {
         assert!(cli.run(Admin::BundlesSet { file: bad }).0.is_err());
 
         let smaller = cli.file("smaller.json", r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#);
-        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: smaller });
+        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: smaller.clone(), if_empty: false });
         outcome.unwrap();
         assert!(err.contains("warning") && err.contains("gemma4") && err.contains("cloud"), "{err}");
+
+        // The setup's first table is made once: a table that has rows is left as it is.
+        let (outcome, _, err) = cli.run(Admin::EndpointsImport { file: table, if_empty: true });
+        outcome.unwrap();
+        assert!(err.contains("the table has 1 rows") && !err.contains("imported"), "{err}");
+        let db = Db::open(&cli.config.data_dir).unwrap();
+        assert_eq!(endpoints::load(&db).unwrap().len(), 1, "the 2-row table did not replace it");
+        drop(db);
+        let empty_cli = Cli::new();
+        let (outcome, _, err) = empty_cli.run(Admin::EndpointsImport { file: smaller, if_empty: true });
+        outcome.unwrap();
+        assert!(err.contains("1 rows imported"), "an empty table takes the first one: {err}");
     }
 
     #[test]

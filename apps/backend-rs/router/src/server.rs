@@ -18,6 +18,7 @@ use std::sync::Arc;
 /// SIGTERM nothing handles (`PrivatePIDs`).
 pub async fn serve(config: Config) -> Result<()> {
     let db = Db::open(&config.data_dir)?;
+    prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
@@ -52,6 +53,28 @@ pub async fn serve(config: Config) -> Result<()> {
     sweeper.abort();
     tracing::info!("the AI-Router stopped");
     Ok(())
+}
+
+/// What the converters the router starts (ffmpeg, yt-dlp, the picture child, the
+/// upscaler) see and use, before the first one runs.
+///
+/// They are not to see the data directory (`router.db` holds the rows' API keys
+/// and the tokens' hashes, and the files are the callers'), and they run in a
+/// cgroup with a task and memory cap of its own when the unit delegates one
+/// (`Delegate=yes`), so that a converter taken over by a crafted file cannot
+/// fill the router's. `rag_core` takes the data directory from `RAG_DATA_DIR`
+/// (the router reads no variable itself): the setup writes it into the unit,
+/// from the same setting as `data_dir`. Told apart, the converters would see
+/// what is not the router's to show, so it is said loudly.
+fn prepare_converters(config: &Config) {
+    if rag_core::data_dir::configured().as_deref() != Some(config.data_dir.as_path()) {
+        tracing::warn!(
+            data_dir = %config.data_dir.display(),
+            "RAG_DATA_DIR is not the data_dir of the configuration (the setup writes both from AI_ROUTER_DATA_DIR): the converters are not kept from the router's database and files"
+        );
+    }
+    rag_core::converter_sandbox::hide_from_converters("", &[]);
+    rag_core::converter::prepare_cgroup();
 }
 
 /// What has expired in the file store is removed once a minute.
