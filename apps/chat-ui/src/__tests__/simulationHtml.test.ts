@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backendSource } from '@rag-system/ui-kit/testing/backendSource';
+import { routerSource } from '@rag-system/ui-kit/testing/routerSource';
 import { checkSimulationHtml, SIMULATION_MAX_CHARS } from '../useSimulationHtml';
 
 // The page a simulation runs is at most what the tool may write
@@ -9,7 +9,7 @@ import { checkSimulationHtml, SIMULATION_MAX_CHARS } from '../useSimulationHtml'
 
 describe('the simulation page', () => {
     it('is held to the tool\'s limit', () => {
-        expect(backendSource('harness/src/simulation.rs')).toContain(`SIMULATION_MAX_BYTES: usize = ${SIMULATION_MAX_CHARS / 1024} * 1024`);
+        expect(routerSource('harness/src/simulation.rs')).toContain(`SIMULATION_MAX_BYTES: usize = ${SIMULATION_MAX_CHARS / 1024} * 1024`);
     });
 });
 

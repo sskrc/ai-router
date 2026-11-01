@@ -1,8 +1,8 @@
 /**
  * The body of a Rust item (`pub enum ServiceKind {`) up to its closing brace
  * at the margin; the item moving away from the file fails the test by name.
- * `source` is a file read through the kit's `backendSource`, `path` its place
- * under `apps/backend-rs` for the message.
+ * `source` is a file read through the kit's `routerSource`, `path` its place
+ * under the router's `apps/backend-rs` for the message.
  */
 export const itemBody = (source: string, header: string, path: string): string => {
   const rest = source.split(header)[1]

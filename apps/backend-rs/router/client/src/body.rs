@@ -59,3 +59,57 @@ pub(crate) async fn read_json_as_capped<T: serde::de::DeserializeOwned>(response
 pub(crate) fn join_url(base: &str, path: &str) -> String {
     format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The capped read is written twice, here and in rag-core's `http.rs`
+    /// (the client does not build on rag-core, so the app that takes this crate
+    /// does not take rag-core with it). The two repositories cannot read each
+    /// other's file, so the same test, with the same cases, is in both: a read
+    /// that one keeps to and the other does not shows here first. When this
+    /// fails, make the same change to the other copy and to this test in both
+    /// (ai-router-split-2026-11-02.md, "ずれの恐れがある写し").
+    #[tokio::test]
+    async fn a_capped_read_keeps_to_its_limit_and_says_so() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = stream.read(&mut request).await;
+                    let body = br#"{"a":1}"#;
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let client = reqwest::Client::new();
+        let read = |limit: usize| {
+            let (client, url) = (client.clone(), url.clone());
+            async move { read_capped(client.get(url).send().await.unwrap(), limit).await.unwrap() }
+        };
+        let (whole, at_the_limit, cut, none) = (read(100).await, read(7).await, read(3).await, read(0).await);
+        assert_eq!((whole.bytes.as_slice(), whole.truncated), (br#"{"a":1}"#.as_slice(), false));
+        assert_eq!((at_the_limit.bytes.len(), at_the_limit.truncated), (7, false), "a body of exactly the limit is whole");
+        assert_eq!((cut.bytes.as_slice(), cut.truncated), (b"{\"a".as_slice(), true));
+        assert_eq!((none.bytes.len(), none.truncated), (0, true));
+
+        let json = |limit: usize| {
+            let (client, url) = (client.clone(), url.clone());
+            async move { read_json_as_capped::<serde_json::Value>(client.get(url).send().await.unwrap(), limit).await }
+        };
+        assert_eq!(json(100).await.unwrap()["a"], 1);
+        assert_eq!(json(3).await.unwrap_err(), "the response is larger than 3 bytes", "refused by its Content-Length, before it is read");
+        assert_eq!(body_too_large(5), "the response is larger than 5 bytes");
+
+        assert_eq!(join_url("http://a/", "/b"), "http://a/b");
+        assert_eq!(join_url("http://a", "b/c"), "http://a/b/c");
+        assert_eq!(join_url("http://a//", "//b"), "http://a/b");
+    }
+}

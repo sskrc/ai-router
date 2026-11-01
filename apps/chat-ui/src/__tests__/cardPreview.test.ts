@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backendSource } from '@rag-system/ui-kit/testing/backendSource';
+import { routerSource } from '@rag-system/ui-kit/testing/routerSource';
 import { SECRET_KEY_WORDS, cardKindOf, cardOf, diffLineCounts, isSecretKey, maskedJson } from '../cardPreview';
 
 const hidden = (count: number) => `[伏せ字: ${count} 文字]`;
@@ -89,7 +89,7 @@ describe('secret key words', () => {
     // The card of an MCP call hides the values of these keys on the server
     // (`is_secret_mcp_key` in the harness's mcp.rs); an app's card is hidden the same way here.
     it('are the server\'s', () => {
-        const source = backendSource('harness/src/mcp.rs');
+        const source = routerSource('harness/src/mcp.rs');
         const body = source.match(/fn is_secret_mcp_key\(key: &str\) -> bool \{[\s\S]*?\[([\s\S]*?)\]\s*\.iter\(\)/)?.[1] ?? '';
         const words = [...body.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
         expect(words.length).toBeGreaterThan(5);

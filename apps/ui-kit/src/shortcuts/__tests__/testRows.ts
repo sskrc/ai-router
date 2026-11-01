@@ -2,8 +2,8 @@ import { registerShortcuts } from '../registry';
 
 /**
  * The rows the kit's tests dispatch on. The kit's own table has the sheet's
- * key and Escape for a dialog; an app adds the rest (frontend-web's
- * `shortcuts/appShortcuts.ts`), so a test of the dispatcher brings a small
+ * key and Escape for a dialog; an app adds the rest (RAG-System's web
+ * app in its `shortcuts/appShortcuts.ts`), so a test of the dispatcher brings a small
  * table of its own with the shapes the rules turn on: a plain binding, one that
  * is read in every focus, one that is only documented.
  *

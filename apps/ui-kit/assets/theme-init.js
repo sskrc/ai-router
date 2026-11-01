@@ -1,17 +1,21 @@
 /*
  * Stamps the theme before first paint so a light-theme user never sees a
- * flash of the dark shell while the bundle loads. index.html loads this as a
- * plain (not module, not deferred) script in <head>, so it runs before the
- * body is parsed.
+ * flash of the dark shell while the bundle loads. An app's index.html loads
+ * this as a plain (not module, not deferred) script in <head>, so it runs
+ * before the body is parsed.
  *
  * It is a file rather than an inline script so the page's CSP can say
  * `script-src 'self'` (spa-csp-2026-10-05.md).
  *
+ * The one original is the kit's (`@rag-system/ui-kit/assets/theme-init.js`):
+ * each app's Vite config serves it in dev and emits it into its build next to
+ * the page (`themeInitPlugin`), so no app keeps a copy.
+ *
  * The THEMES table and the resolution rules below are a copy of
- * apps/ui-kit/src/theme/theme.ts, which cannot be imported here: this has to run before
+ * src/theme/theme.ts, which cannot be imported here: this has to run before
  * the module graph loads, which is the whole point of it. The copy is held to
- * the original by apps/frontend-web/src/__tests__/style/themeBootstrap.test.ts, so adding a
- * theme in theme.ts without adding it here fails the suite.
+ * the original by src/theme/__tests__/themeInit.test.ts, so adding a theme in
+ * theme.ts without adding it here fails the suite.
  */
 (function () {
   /* [theme id, the OS appearance it answers for], most-default first. */

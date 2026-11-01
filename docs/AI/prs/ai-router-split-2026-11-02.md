@@ -47,7 +47,7 @@ rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`a
 
 ### 1-c. 確認の台本が frontend-web の道具を借りなくなった (境界の参照 (5) の 1 つ)
 
-`apps/e2e-kit/chrome.mjs` (`package.json` を持たない共有の置き場。pnpm の workspace には入らない) に、`apps/frontend-web/e2e/lib.mjs` の**汎用の半分** (Chrome を起こして DevTools で動かす・`evaluate`・`waitFor`・`click`・`byText`・`byLabel`・`shot`・`stepper` ほか) を写した。API の模擬 (`mockApi`・`makeInodes`・既定のシェル) は写していない。chat-ui の `examples/check.mjs`・管理画面の `e2e/checks.mjs`・最小の例の `check/check.mjs` は、こちらを読む。frontend-web の `lib.mjs` は模擬を足した版のまま残る。**ずれの恐れがある写し** (道具なので、片方の直しはもう片方にも入れる)。確かめた: chat-ui の `check:example` 8 件・最小の例の `check:example` 15 件が通る・eslint 0。管理画面の `e2e/checks.mjs` は、`import` が解決し構文が通ることまで (本物の `ai_router` と `dist/` を作っての実行は未)。
+`apps/e2e-kit/chrome.mjs` (`package.json` を持たない共有の置き場。pnpm の workspace には入らない) に、`apps/frontend-web/e2e/lib.mjs` の**汎用の半分** (Chrome を起こして DevTools で動かす・`evaluate`・`waitFor`・`click`・`byText`・`byLabel`・`shot`・`stepper` ほか) を写した。API の模擬 (`mockApi`・`makeInodes`・既定のシェル) は写していない。chat-ui の `examples/check.mjs`・管理画面の `e2e/checks.mjs`・最小の例の `check/check.mjs` は、こちらを読む。frontend-web の `lib.mjs` は模擬を足した版のまま残る。**ずれの恐れがある写し** (道具なので、片方の直しはもう片方にも入れる)。確かめた: chat-ui の `check:example` 8 件・最小の例の `check:example` 15 件が通る・eslint 0。管理画面の `e2e/checks.mjs` は、次の「1-c の続き」で本物を使って流した。
 
 ### 1-f (1 回目). `ai-host-contract` を切った (呼び手の取り決め)
 
@@ -110,13 +110,70 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 
 harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 
+### 1-c の続き. 管理画面の台本を本物で流した (2026-11-02)
+
+使い捨ての `ai_router` (`target/debug/ai_router` の写しをスクラッチ領域の自分のディレクトリに置いた。データ置き場・`router.db`・ポートは台本が一時に作る。トークンは CLI でその `router.db` にだけ作る。終わりは自分の PID だけを止める) と、コンテナの中で `pnpm build` した `dist/` で、`apps/ai-router-admin/e2e/checks.mjs` を流した。**16 の場面が全部通る** (違うトークンと管理でないトークンを断る・サイン・トークンの作成と秘密の扱い・方針・取り消し・自分は取り消せない・表に鍵が出ない・鍵の保存の 3 通り・行の追加・断られる表・束・順番待ち・英語・暗い表示・スマホの幅 4 画面・サインアウト。全場面でページの例外とコンソールのエラーは無い)。後の変更 (theme-init の置き場所) のあとにもう一度流して、同じく通った。
+
+- 道具・台本・アプリの欠陥は見つからなかった。**落ちた 1 回は流し方の罠**: `TMPDIR` をスクラッチ領域の深い所にして流すと、Chrome が起動できない (`chrome did not start`、30 秒 × 3 回待つ)。Chrome が `TMPDIR` の下に作るソケットのパスが長すぎるためとみられる (`TMPDIR` を既定に戻すと通った)。管理画面の台本の README に書いた。
+- 同じ試し中に、**HEAD で落ちていた管理画面の試験 2 件**を見つけた: `contract.test.ts` の「サービスの系統」と「LeaseClass」が、1-a で `core/src/ai_services.rs` と `core/src/arbiter/gpu.rs` から `contract/src/` へ動いた型を、古い場所で探していた。読む先を `contract/src/ai_services.rs`・`contract/src/lease.rs` に直した (次の節で一緒に)。
+- 最小の例の `check:example` は 15 件で、1 回目に 2 件 (カードの後の再読み込み) が `did not happen in 10000 ms` で落ち、同じ条件で流し直すと 15 件が通った (cargo のビルドが並走していた間のゆらぎ。台本の `waitFor` の上限は 10 秒のまま)。
+
+### 画面側の境界 (「(5) 分けると切れる参照」のうち画面側の 3 件)
+
+**(a) `theme-init.js` の原本は ui-kit。** 画面の起動前に `data-theme` を打つ小さなスクリプトは、2 つのアプリが 1 字違わない写しを `public/` に持ち、管理画面の試験が「frontend-web の側と同じ」を見ていた (原本が別リポジトリの側になる)。原本を `apps/ui-kit/assets/theme-init.js` 1 つにして (`exports` に `./assets/theme-init.js`)、`public/` の 2 つの写しは消した。`apps/frontend-web/vite.config.ts` と `apps/ai-router-admin/vite.config.ts` に `themeInitPlugin` を足した (`chatSimulationPagesPlugin` と同じ流儀: パッケージの `exports` 越しに読み、ビルドでは束に `theme-init.js` を書き、dev ではサーバーが返す)。ページは今までどおり `/theme-init.js` (管理画面は `/ui/theme-init.js`) を普通の blocking の `<script src>` で読む。**インラインのスクリプトは足していない** (CSP は変えない)。
+
+- 管理画面の dev サーバーは、プラグインの middleware がベースを剥がす前の URL を見るので、`${config.base}theme-init.js` で照合する (最初に `/theme-init.js` で照合して、SPA の HTML が返った。実際に dev サーバーを起こして直した)。
+- 試験: 「スクリプトの表が `theme.ts` と同じ」は原本の持ち主の試験へ移した (`ui-kit/src/theme/__tests__/themeInit.test.ts`、5 件)。frontend-web の `themeBootstrap.test.ts` は、「ui-kit の原本を `exports` 越しに読む・`public/` に写しが無い・`index.html` が `<head>` で普通のスクリプトとして読む・インラインのスクリプトが無い」だけを見る (2 件)。管理画面の `shared.test.ts` は、同じ原本を読んでいること (`vite.config.ts` が同じ名前で解く・`public/` に写しが無い・`index.html` の読み方) を見る。
+- 確かめた: コンテナの `pnpm build` の `dist/theme-init.js` と、frontend-web の `e2e/build.sh WORKTREE` の `dist/theme-init.js` が、原本と同一 (`cmp`)。管理画面と frontend-web の dev サーバーを起こして `/ui/theme-init.js`・`/theme-init.js` が原本と同一で返る (どちらも自分の PID だけを止めた)。frontend-web の e2e `simulation` の台本 (束を配る道) が通る。
+
+**(b) Rust のソースを読む検査は、読む先のリポジトリに置く。** `backendSource` を使っていた 3 つの場所 (frontend-web・chat-ui・管理画面) を洗った (`grep -rn "backendSource\|backend-rs" apps/{chat-ui,ui-kit,ai-types,ai-router-admin,ai-router-sdk-ts,example-minimal-chat,e2e-kit}` と frontend-web)。
+
+| 検査 | 読む Rust | どちらのリポジトリのものか | 今の置き場 |
+| --- | --- | --- | --- |
+| chat-ui の `simulationHtml.test.ts` (`harness/src/simulation.rs`)・`cardPreview.test.ts` (`harness/src/mcp.rs`) | harness | AI-Router | ui-kit の `routerSource` (`AI_ROUTER_SOURCE_DIR`) |
+| 管理画面の `contract.test.ts` (`router/src/*`・`contract/src/ai_services.rs`・`contract/src/lease.rs`) | router・contract | AI-Router | 同じ `routerSource` |
+| frontend-web の `batchCopy.test.ts` (`src/api/files.rs`)・`serverThumbnailExtensions.test.ts` (`core/src/media_types.rs`)・`apiRoutes.contract.test.ts` (`src/` の全部) | fs・rag-core | RAG-System | frontend-web の `src/__tests__/backendSource.ts` の `backendSource`・`backendSources` (`RAG_BACKEND_SOURCE_DIR`) |
+
+- ui-kit の `testing/backendSource` は `testing/routerSource` (`routerSource`) に名前を変えた。「AI-Router の Rust だけを読む」ことが名前に出る。frontend-web が読んでいた 2 件は frontend-web の持ち物に動かし、`apiRoutes.contract.test.ts` が自分で持っていた `backend-rs/src` の位置も同じ 1 か所 (`backendSources('src')`) にまとめた。
+- **根は、どちらも「そのアプリのとなりの `apps/backend-rs`」が既定で、リポジトリを分けた後でも同じパスで通る**: AI-Router のリポジトリは `filter-repo` でパスを保つので `apps/ui-kit/../backend-rs` が AI-Router の workspace、RAG-System は `apps/frontend-web/../backend-rs` が RAG-System の workspace (AI-Router の部分が外れた後)。環境変数は別の場所に置くとき用に 1 つずつ (`AI_ROUTER_SOURCE_DIR`・`RAG_BACKEND_SOURCE_DIR`)。分ける前は 2 つが同じ木で同じ `apps/backend-rs` を指す。
+- ui-kit の `fileExtensions.ts` の `SERVER_THUMBNAIL_EXTENSIONS` は RAG-System の `media_types.rs` の写しで、それを見張る試験は frontend-web にある (ui-kit のパッケージの値を RAG-System の Rust と突き合わせる。パッケージ越しなので分けた後も通る)。コメントを「RAG-System の backend の `core/src/media_types.rs`」と正した。
+- **残る (この段では動かさない)**: chat-ui の `packageBoundary.test.ts` は Rust を読まず、`apps/` の下の ui-kit・chat-ui・ai-types のソースを読むだけで、AI-Router のリポジトリの中で完結する。frontend-web の試験のうち、**となりのパッケージのソースを相対パスで読むもの**が約 30 ある (`__tests__/sourceRoots.ts` の `kitDir`・`chatDir`・`cssModuleClasses`・`chatMount`・`aiTypesPackage`・`translationKeys`・`style/*` ほか)。分けた後は ui-kit・chat-ui・ai-types が `node_modules` のパッケージになるので、読む先が変わる。「パッケージの規約の検査は持ち主 (AI-Router) へ移す」か「`createRequire().resolve('@rag-system/ui-kit/package.json')` で位置を引く」かは、配り方 (決めること (4)) と一緒に決める。`apps/frontend-web/vite.config.ts` の `kitRoot` (`../ui-kit/`、Mermaid の枠の組み立て) も同じ。
+
+**(c) `frontend-web` を名指していた所。** 1 つずつ読んだ結果:
+
+| 場所 | 中身 | 直したこと |
+| --- | --- | --- |
+| `ui-kit/eslint-rules.js`・3 つの `eslint.config.js` (ui-kit・chat-ui・管理画面) | 「RAG-System の web app の規則に合わせた」という説明のコメントだけ (パス・別名・import は無い。`@rag-system/ui-kit/eslint-rules` は ui-kit のもの) | 文言を「RAG-System の web app の `eslint.config.js` にあるものと同じ規則。ここは何も import しない」に |
+| `ai-router-admin/public/theme-init.js` | 写し (上の (a)) | 消した |
+| `ai-router-admin/src/shared.test.ts` | 原本を frontend-web の `public/` で見ていた (上の (a)) | ui-kit の原本を見る形に |
+| `ai-router-admin/src/api/itemBody.ts` | メッセージの `apps/backend-rs/…` (AI-Router の workspace の道) | `routerSource` の道だと分かる文言に |
+| `ui-kit/src/shortcuts/registry.ts`・`shortcuts/__tests__/testRows.ts`・`styles/global.css` | 「frontend-web の `shortcuts/appShortcuts.ts`」「`apps/frontend-web/src/global.css`」の説明 | 「RAG-System の web app が `shortcuts/appShortcuts.ts` でそうしている」のような説明に (道は書かない) |
+| `ui-kit/src/utils/fileExtensions.ts` | `apps/backend-rs/core/src/media_types.rs` の道 (RAG-System の Rust) | RAG-System の backend のものと分かる文言に |
+| `chat-ui/README.md`・`example-minimal-chat` の README ほか | RAG-System の組み立て方の**例** (frontend-web の `vite.config.ts` の `chatSimulationPagesPlugin` ほか) | 説明の例としてそのまま (分けた後も「RAG-System の例」として読める) |
+
+### 1-k. ずれの恐れがある写しの洗い出しと、同じ内容であることを見る試験 (2026-11-02)
+
+全ファイルを 5 行の窓 (空白を畳み、コメントと `use`/`import` を除く) でハッシュし、AI-Router 側 (`router/`・`harness/`・`host-contract/`・`contract/`・`ai-router-admin`・`chat-ui`・`ui-kit`・`e2e-kit` ほか) と RAG-System 側 (`src/`・`core/`・`frontend-web`・`scripts/`・`setup/`) で同じ窓を持つファイルの組を数えた。出た組は次の表にした (`loop_tests/` の中の写しは、1-g の振り分けが済むと harness の側だけになるので表に入れない)。分けた後は 2 つのリポジトリが相手のファイルを読めないので、**同じ内容であることを見る試験を、両側に同じ形で足した** (相手のファイルを読まない。同じ事例・同じ指紋を両方の試験に書き、片方だけを変えると片方の試験が落ちる)。
+
 ## 状態
 
 D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。
 
 済み: 段 0・段 1 の 1-a〜1-c。残りの段 1 (1-d〜1-i) と、決めてほしいこと A・B・C は、[ai-router-remaining-2026-11-02.md](../plan/open/ai-router-remaining-2026-11-02.md) の「段 1 の進み具合」にある。段 2 以降の手順は同じ文書の「手順」のとおりで、ここまでで変わったのは次の点だけ: 移すものの一覧に `apps/backend-rs/contract/` と `apps/e2e-kit/` を足す・`music_score`・`gpu_inventory`・`text_tokens` は移さない (router が読まない)。
 
-## ずれの恐れがある写し (これまでに作ったもの)
+## ずれの恐れがある写し
 
-- `apps/backend-rs/router/client/src/body.rs`: rag-core の `http` の上限付きの読み取りの写し (約 50 行)。
-- `apps/e2e-kit/chrome.mjs`: `apps/frontend-web/e2e/lib.mjs` の汎用の半分の写し。
+片方を直したら、もう片方も直す。「試験」の列は、両側に足した、同じ内容であることを見る試験。
+
+| 片方 | もう片方 | 何の写しか | 試験 (両方に同じ形) |
+| --- | --- | --- | --- |
+| `apps/backend-rs/router/client/src/body.rs` (AI-Router。`ai-router-client` の一部で、RAG-System が git の依存で取る) | `apps/backend-rs/core/src/http.rs` の `read_capped`・`read_text_capped`・`read_json_as_capped`・`join_url`・`body_too_large` (rag-core。分けた後は AI-Router の rag-core の写しにもある) | 上限付きの本文の読み取り。クライアントは rag-core に頼らない (RAG-System が 2 つの `rag-core` を連れてこない) ための写し | `a_capped_read_keeps_to_its_limit_and_says_so` が両方の `mod tests` にある (上限の内・ちょうど・超え・0・JSON の Content-Length での断り・`join_url`) |
+| `apps/e2e-kit/chrome.mjs` (AI-Router。chat-ui・管理画面・最小の例の台本が読む) | `apps/frontend-web/e2e/lib.mjs` の汎用の半分 (`mockApi`・`makeInodes`・既定のシェルは frontend-web だけ) | headless Chrome を DevTools で動かす道具 (`launch`・`evaluate`・`waitFor`・`byText`・`click`・`stepper` ほか 25 個) | 25 個の宣言の文面の指紋 (`ff5345c40dea3a76`) を両方の試験に書く: `ai-router-admin/src/e2eKitCopy.test.ts`・`frontend-web/src/__tests__/e2eLibCopy.test.ts`。片方の宣言を変えると、その試験が落ちる。両方へ同じ変更を入れ、指紋を 2 か所で更新する |
+| `apps/chat-ui/src/__tests__/sourceGraph.ts` の `specifiersOfText` (AI-Router。パッケージの境界の試験が使う) | `apps/frontend-web/src/__tests__/sourceImports.ts` の `specifiersOfText` | TypeScript のソースが名指すモジュールの読み取り (`import`・`export … from`・`import()`・`require`・`import type`・`vi.mock` 系) | 同じ 12 形の入力と同じ答えの事例: `chat-ui/src/__tests__/sourceGraphCopy.test.ts`・`frontend-web/src/__tests__/sourceImportsCopy.test.ts` |
+| `apps/backend-rs/router/src/speech_text.rs` の `parse`・`seconds` (`join` と `pieces` はこちらだけ) | `apps/backend-rs/src/services/speech/wav.rs` の `parse`・`seconds` | PCM の WAV のヘッダーの読み取り (長さ・サンプルの取り出し) | 新しい試験は足していない。**同じ試験が両方に元からある** (`a_data_chunk_that_claims_more_than_there_is_gives_what_is_there`・長さと不正な WAV の断り)。RAG-System の側が `seconds` だけを使うので、本来は `ai-contract` か AI-Router の返答に長さを持たせて、この写しを消せる (持ち越し) |
+| `apps/backend-rs/router/src/db.rs` の `PRAGMAS` | `apps/backend-rs/src/stores/db.rs` の `CONNECTION_PRAGMAS` | SQLite の接続に必ず当てる PRAGMA (`foreign_keys`・`busy_timeout`・`synchronous`)。後者は `cache_size` が増える | 足していない (値が違ってよい。ここで同じにすると片方の事情を縛る)。**この PRAGMA の 3 行を変えるときは両方を見る**という注意だけ |
+
+値の写し (片方の表をもう片方の試験が相手の Rust と突き合わせるもの) は、持ち主の試験が見張っており、分けた後も通る形になっている: `ui-kit` の `theme-init.js` の表 (ui-kit の試験)・`SERVER_THUMBNAIL_EXTENSIONS` (frontend-web の試験が RAG-System の Rust と)・管理画面の `ROUTE_PATTERNS`・方針の欄・系統・`LeaseClass` (管理画面の試験が AI-Router の Rust と)・チャットの `SECRET_KEY_WORDS`・`SIMULATION_MAX_CHARS` (chat-ui の試験が harness の Rust と)・`apps/ai-types` の生成物 (Rust の試験が書く)。
+
+**これから生まれる写し** (段 2 以降。D2 の手順の決めること (3)): `rag-core` の基盤 (`env`・`http`・`process`・`scratch`・`converter*`・`ffmpeg`・`media_types`・`language`・`config` ほか) は、移したあと 2 つのリポジトリで別々に直される。上の `http` はその最初の例で、事例を両方の試験に持つ形にした。基盤を写すとき、ずれて困るもの (`converter`・`scratch`・`http`) は、同じ形の試験を 1 つずつ足すか、共通のクレートにする。
+

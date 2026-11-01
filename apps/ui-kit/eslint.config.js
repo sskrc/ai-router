@@ -6,9 +6,10 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 import { clipboardRule, historySelector, keyboardListenerRule } from './eslint-rules.js'
 
-// The web app's rules for the hooks and for what a component file may export
-// (apps/frontend-web/eslint.config.js) and for the pieces the kit owns, at their
-// strictest from the start: the kit moved out of the app with no `any` left.
+// The rules for the hooks and for what a component file may export, as
+// RAG-System's web app has them (its eslint.config.js), and for the pieces the
+// kit owns, at their strictest from the start: the kit moved out of the app
+// with no `any` left. Nothing here imports from that app.
 const historyRule = {
   selector: historySelector,
   message: 'Do not touch window.history or popstate: the page\'s place is the app\'s router, and the kit has no router.',

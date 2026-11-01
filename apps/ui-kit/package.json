@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./assets/theme-init.js": "./assets/theme-init.js",
     "./components/ConfirmDialog": "./src/components/ConfirmDialog.tsx",
     "./components/DrawerMenuButton": "./src/components/DrawerMenuButton.tsx",
     "./components/OverlayScrollbar": "./src/components/OverlayScrollbar.tsx",
@@ -42,7 +43,7 @@
     "./styles/global.css": "./src/styles/global.css",
     "./styles/index.css": "./src/styles/index.css",
     "./styles/shell.css": "./src/styles/shell.css",
-    "./testing/backendSource": "./src/testing/backendSource.ts",
+    "./testing/routerSource": "./src/testing/routerSource.ts",
     "./theme": "./src/theme/index.ts",
     "./theme/ThemeContext": "./src/theme/ThemeContext.ts",
     "./theme/breakpoints": "./src/theme/breakpoints.ts",

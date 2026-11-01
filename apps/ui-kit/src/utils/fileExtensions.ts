@@ -84,7 +84,7 @@ export const FILE_KIND_EXTENSIONS = {
         'psb', 'psd', 'raf', 'rw2', 'svg', 'tga', 'tif', 'tiff', 'webp', 'xbm', 'xcf', 'xpm',
     ],
     // Formats whose EXIF Orientation tag can be rewritten via exiftool — keep in sync
-    // with the rows marked `rotate()` in apps/backend-rs/core/src/media_types.rs.
+    // with the rows marked `rotate()` in RAG-System's backend (core/src/media_types.rs).
     exifRotatableImage: ['jpg', 'jpeg', 'tif', 'tiff', 'webp', 'png', 'heic', 'heif'],
     xbm: ['xbm'],
     xpm: ['xpm'],
@@ -291,15 +291,16 @@ export type FileKind = keyof typeof FILE_KIND_EXTENSIONS;
 export const FILE_KINDS = Object.keys(FILE_KIND_EXTENSIONS) as FileKind[];
 
 /**
- * Extensions the server may make a thumbnail for: `may_have_thumbnail` in the
- * backend's `common/media_types.rs`, the rows of its format table that are
+ * Extensions the server may make a thumbnail for: `may_have_thumbnail` in
+ * RAG-System's backend (`core/src/media_types.rs`), the rows of its format table that are
  * images, videos, audio, 3D models or Windows executables (and `.ts`, which
  * its first bytes can make a video). For anything else the thumbnail API
  * answers 415, so asking is a wasted request and a console error every time.
  *
  * A copy rather than a request, so the list and grid need not wait before
- * drawing, and shared pages behave the same. `serverThumbnailExtensions.test.ts`
- * reads the Rust source and fails when the two drift apart.
+ * drawing, and shared pages behave the same. RAG-System's web app holds the list
+ * to that Rust source (its `serverThumbnailExtensions.test.ts`) and fails when
+ * the two drift apart: the kit itself reads no Rust of RAG-System.
  */
 export const SERVER_THUMBNAIL_EXTENSIONS: ReadonlySet<string> = new Set([
     '264', '265', '3ds', '3g2', '3gp', '3gpp', '3mf', 'aa', 'aac', 'aax', 'ac3', 'aif', 'aifc',

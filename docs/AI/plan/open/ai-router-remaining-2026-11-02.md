@@ -57,10 +57,10 @@
 
 **(5) 分けると切れる、リポジトリの境界をまたぐ参照** (2026-11-02 の `grep -rn "frontend-web\|backend-rs\|@rag-web" apps/{chat-ui,ui-kit,ai-types,ai-router-admin,ai-router-sdk-ts,example-minimal-chat}` から):
 
-- `apps/chat-ui/examples/check.mjs`・`apps/ai-router-admin/e2e/checks.mjs`・`apps/example-minimal-chat/check/check.mjs` は、`apps/frontend-web/e2e/lib.mjs` (headless Chrome の道具) を読む。AI-Router 側へ道具を写すか、小さな共通のパッケージにする。
-- `apps/ui-kit/src/testing/backendSource.ts`・`apps/chat-ui/src/__tests__/packageBoundary.test.ts` は、`apps/backend-rs/` の Rust のソースを読んで、型や名前の食い違いを検査する。AI-Router の側の Rust (`router/`・`harness/`) だけを読む形にし、RAG-System の Rust を読む検査は RAG-System 側に残す。
+- `apps/chat-ui/examples/check.mjs`・`apps/ai-router-admin/e2e/checks.mjs`・`apps/example-minimal-chat/check/check.mjs` は、`apps/frontend-web/e2e/lib.mjs` (headless Chrome の道具) を読む。AI-Router 側へ道具を写すか、小さな共通のパッケージにする。 **済 (1-c・1-k)**: `apps/e2e-kit/chrome.mjs` に写し、同じ内容であることを見る試験を両側に置いた。
+- `apps/ui-kit/src/testing/backendSource.ts`・`apps/chat-ui/src/__tests__/packageBoundary.test.ts` は、`apps/backend-rs/` の Rust のソースを読んで、型や名前の食い違いを検査する。AI-Router の側の Rust (`router/`・`harness/`) だけを読む形にし、RAG-System の Rust を読む検査は RAG-System 側に残す。 **済 (1-j)**。
 - `apps/ai-types/src/*.generated.ts` は Rust の試験が書く。書き先は、AI の型は AI-Router の `ai-types`、RAG-System の `api.generated.ts` などは `apps/frontend-web/src/types/`。`RAG_WRITE_GENERATED=1` で流す試験が、どちらのリポジトリでも自分の生成物だけを書く。
-- 3 つの `eslint.config.js` と `apps/ai-router-admin/src/shared.test.ts`・`src/api/itemBody.ts`・`public/theme-init.js`、`apps/ui-kit/src/shortcuts/registry.ts`・`src/utils/fileExtensions.ts` は、`frontend-web` を名指している (どれも説明か、別名の設定。移すときに 1 つずつ読む)。
+- 3 つの `eslint.config.js` と `apps/ai-router-admin/src/shared.test.ts`・`src/api/itemBody.ts`・`public/theme-init.js`、`apps/ui-kit/src/shortcuts/registry.ts`・`src/utils/fileExtensions.ts` は、`frontend-web` を名指している (どれも説明か、別名の設定。移すときに 1 つずつ読む)。 **済 (1-j)**: 1 つずつ読み、`theme-init.js` は ui-kit の原本 1 つに、残りは文言を中立にした。
 
 ### 段 1 の進み具合 (2026-11-02)
 
@@ -70,13 +70,15 @@
 | --- | --- | --- |
 | 1-a | `ai-contract` を切る: `ai_services`・`thinking`・`byte_lines`・`LeaseClass`・`engine` (`EngineAbout`・`Voice`・`SeparationModel`・`OutputShape`・上限の定数・`EncodedTexts`)・`music` (`MusicCapabilities` ほか)・`transcription` (答えの型)・`tool_policy`・`image_upscale` (モデル表)。rag-core は再エクスポートで今のパスを保つ | ✅ |
 | 1-b | `ai-router-client` が rag-core を読まない (依存は `ai-contract` だけ。`RouterClient::of` は `reqwest::Client`) | ✅ |
-| 1-c | 確認の台本が `frontend-web/e2e/lib.mjs` を借りない (`apps/e2e-kit/chrome.mjs`) | ✅ (管理画面の台本の本物の実行は未) |
+| 1-c | 確認の台本が `frontend-web/e2e/lib.mjs` を借りない (`apps/e2e-kit/chrome.mjs`)。管理画面の台本は、使い捨ての `ai_router` と `dist/` で 16 場面が全部通った | ✅ |
 | 1-d | `fs` の本番が読む小さな型の持ち主を決めて動かす: `ToolCall`・`ContextUsage` (→ `ai-host-contract`)・画像のメッセージ部品・試験の材料 (→ `ai-contract`)・`RowLiveness` (`fs` の本番は `&Liveness`)・`ai_backends::{AiAssignments, Purpose}` (RAG-System の設定の型。rag-core に残す) | ✅ (`impl RowLiveness for Liveness` は 1-g まで残る) |
 | 1-e | 高解像度化: RAG-System が `GET /v1/engines` の `upscale` (モデル・上限) を読み、`image_upscale` の静的な表と env (`AI_IMAGE_UPSCALE_MODEL_ID`) を読まなくする (表は router の `upscale_models.rs` へ。記録は prs の 1-e) | ✅ |
 | 1-f | `ai-host-contract` を切る。**第 1 回 (済み)**: `contract`・`wire`・`text`・`lines`・`limits`・`error_text`・ツールの定義と結果 (`ToolDef`・`ToolResult`・ペイロード)・失敗 (`ToolError`・`Failure`)・`ToolCall`・`ContextUsage`。**残り**: `fs` の本番が読む、ほかのハーネスの型 (下の「1-f の残り」) を、host-contract に移すか `fs` の持ち物にするか決めて動かし、`fs` の道具の表を `ToolSpec` から `HostToolSpec` だけの形に直す | 第 1 回 ✅・残り 未 |
 | 1-g | `fs` の中のループの残り (`ServerChat` の `ChatContext`・`server_ports`・`deployment_env`) を消し、`ai_chat/loop_tests/` を B のとおりに振り分ける | **一部 ✅** (2026-11-02): `loop_tests/` は 124 件 (最初に 122 と数えたのは `#[tokio::test(flavor = …)]` の 2 件を落としていた) で、57 件を移した (harness へ 53・host-contract へ 1・fs の本来の置き場へ 3。台帳は prs の「試験の振り分け (B) の台帳」)。**残り 67 件**: `host_tools` 10・`mcp` 27・`llm_calls` 14・`tool_spec` 5・`schema` 4 (fs の `FsHost` の定義の試験)・`ask_user` 3 (fs の場所の引き当てと駆動役を通る)・`run_code` 2・`searxng` 2 (変換器とストレージが要る)。`ServerChat` の `ChatContext` と `server_ports`・`deployment_env`・駆動役 `loop_tests/driver.rs` は、この 67 件が済むまで残る |
 | 1-h | `Settings` の `Kind::Carried` 8 行と `ai_tool_policy` を、ハーネスが読む AI-Router の設定の型に移す (rag-core の `Settings` の AI の行を 0 に) | 未 (1-g の後) |
 | 1-i | `apps/ai-types` の生成物の持ち主 (C): `hostTools` は済み (host-contract の試験が書く)。`chatTools`・`aiApi`・`userJobs` は未 | 一部 ✅ |
+| 1-j | 画面側の境界 3 件: `theme-init.js` の原本を ui-kit 1 つに (写しを消し、2 つのアプリの Vite の `themeInitPlugin` が配る)・`backendSource` を持ち主の側に (ui-kit の `routerSource` は AI-Router の Rust だけ、frontend-web の `backendSource` は RAG-System の Rust だけ。管理画面の試験が古い場所を読んで HEAD で落ちていたのも直した)・`frontend-web` を名指す所の文言 | ✅ (記録は prs の「画面側の境界」)。**残り**: frontend-web の試験のうち、となりのパッケージ (ui-kit・chat-ui・ai-types) のソースを相対パスで読む約 30 件と `vite.config.ts` の `kitRoot` は、配り方 (決めること (4)) と一緒に決める |
+| 1-k | ずれの恐れがある写しを洗い出し、両側に同じ形の「同じ内容であることを見る試験」を足す (上限付きの読み取り・Chrome の道具・import の読み取り)。一覧は prs の「ずれの恐れがある写し」 | ✅ |
 
 **決まったこと (2026-11-02、調整役の答え)**
 

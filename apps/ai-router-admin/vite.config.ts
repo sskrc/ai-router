@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // The admin screen of the AI-Router (ai-router-admin-2026-11-01.md).
@@ -21,9 +23,40 @@ import react from '@vitejs/plugin-react'
 // two Reacts. Their folders are inside the workspace root, which Vite lets
 // the dev server read by default (`server.fs.allow`), so nothing is allowed
 // beyond that.
+// The script that stamps the theme before the first paint is the kit's
+// (apps/ui-kit/assets/theme-init.js), read through the package's `exports`
+// table and served next to the page (`/ui/theme-init.js`, where index.html asks
+// for it). No copy is kept in this app: the build writes it into `dist/`, the dev
+// server answers for it. It stays a file and not an inline script for the
+// router's policy (`script-src 'self'`).
+const themeInitPlugin = (): Plugin => {
+  const read = () => fs.readFileSync(createRequire(import.meta.url).resolve('@rag-system/ui-kit/assets/theme-init.js'))
+  let base = '/'
+  return {
+    name: 'theme-init',
+    configResolved(config) {
+      base = config.base
+    },
+    configureServer(server) {
+      // A plugin's middleware runs before the dev server takes the base off the URL.
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? '').split('?')[0] !== `${base}theme-init.js`) {
+          next()
+          return
+        }
+        res.setHeader('Content-Type', 'text/javascript')
+        res.end(read())
+      })
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'theme-init.js', source: read() })
+    },
+  }
+}
+
 export default defineConfig({
   base: '/ui/',
-  plugins: [react()],
+  plugins: [react(), themeInitPlugin()],
   resolve: {
     dedupe: ['react', 'react-dom', 'react-i18next', 'i18next', 'lucide-react'],
   },

@@ -9,6 +9,11 @@ import ts from 'typescript';
  * imports. Used by `packageBoundary.test.ts`. Imports are read with the
  * TypeScript parser, so a path in a comment or a string is not one.
  *
+ * The reading of what a source imports (`specifiersOfText`) is also kept by
+ * RAG-System's web app (`src/__tests__/sourceImports.ts`, a copy in another
+ * repository); `sourceGraphCopy.test.ts` holds this one to the cases that the
+ * web app's `sourceImportsCopy.test.ts` holds that one to.
+ *
  * Not a test file: the tests import it.
  */
 

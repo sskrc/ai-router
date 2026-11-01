@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backendSource } from '@rag-system/ui-kit/testing/backendSource'
+import { routerSource } from '@rag-system/ui-kit/testing/routerSource'
 import { itemBody } from './itemBody'
 import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'
@@ -11,7 +11,7 @@ import { emptyPolicy } from '../screens/tokens/policyForm'
  * other did not follow fails here, the way the web app's contract tests hold
  * its API table to the backend's `.route` lines.
  */
-const router = (file: string) => backendSource(`router/src/${file}`)
+const router = (file: string) => routerSource(`router/src/${file}`)
 
 /** The code of a file before its test module. */
 const production = (source: string) => source.split(/#\[cfg\(test\)\]\s*mod tests/)[0]
@@ -42,8 +42,8 @@ describe('the policy', () => {
   })
 
   it('has the kinds of service the screen offers', () => {
-    // The kinds are `rag-core`'s (ai_services.rs): the router's policy names them, and so does RAG-System's table.
-    const body = itemBody(backendSource('core/src/ai_services.rs'), 'pub enum ServiceKind {', 'core/src/ai_services.rs')
+    // The kinds are the contract's (`ai-contract`, ai_services.rs): the router's policy names them, and so does the app's table.
+    const body = itemBody(routerSource('contract/src/ai_services.rs'), 'pub enum ServiceKind {', 'contract/src/ai_services.rs')
     const kebab = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
     const kinds = [...body.matchAll(/^\s{4}(\w+),/gm)].map((match) => kebab(match[1]))
     expect([...SERVICE_KINDS]).toEqual(kinds)
@@ -55,7 +55,7 @@ describe('the policy', () => {
   })
 
   it('has the classes the arbiter has, most urgent first', () => {
-    const body = itemBody(backendSource('core/src/arbiter/gpu.rs'), 'pub enum LeaseClass {', 'core/src/arbiter/gpu.rs')
+    const body = itemBody(routerSource('contract/src/lease.rs'), 'pub enum LeaseClass {', 'contract/src/lease.rs')
     const snake = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
     expect([...CLASSES]).toEqual([...body.matchAll(/^\s{4}(\w+),/gm)].map((match) => snake(match[1])))
   })

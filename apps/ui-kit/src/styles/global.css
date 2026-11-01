@@ -1,6 +1,6 @@
 /* The kit's stylesheet for an app that has no stylesheet of its own: the
-   `global` layer (the one the web app puts its non-module CSS in, see
-   apps/frontend-web/src/global.css) holding the tokens, the vocabulary and
+   `global` layer (the one an app puts its non-module CSS in, as RAG-System's
+   web app does) holding the tokens, the vocabulary and
    the Markdown's rules. CSS Modules stay outside any layer and so win over
    what is here, as in the web app. */
 @layer global;

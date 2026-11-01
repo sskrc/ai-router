@@ -5,9 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
-// The web app's rules for the hooks and for what a component file may export
-// (apps/frontend-web/eslint.config.js), at their strictest from the start: this
-// app has no backlog.
+// The rules for the hooks and for what a component file may export, as
+// RAG-System's web app has them (its eslint.config.js), at their strictest from
+// the start: this app has no backlog. Nothing here imports from that app.
 export default defineConfig([
   globalIgnores(['dist', 'e2e/out']),
   {

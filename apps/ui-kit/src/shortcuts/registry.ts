@@ -5,7 +5,7 @@
 // `id`. The kit owns the keyboard (the dispatcher, the scopes) and the rows its
 // own pieces answer to: the shortcut sheet's key and Escape for a dialog or a
 // menu. An app adds its own scopes, groups and rows once, at start-up, with
-// `registerShortcuts` (frontend-web's `shortcuts/appShortcuts.ts`), before the
+// `registerShortcuts` (RAG-System's web app does it in `shortcuts/appShortcuts.ts`), before the
 // first component asks for a scope; adding a binding is a row in that call and
 // one `useShortcuts` entry in the component that owns the action.
 

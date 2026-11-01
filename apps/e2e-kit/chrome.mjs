@@ -3,7 +3,9 @@
 // protocol (Node 22's own WebSocket, no npm package) and the helpers a check
 // uses to act on the page. A copy of the generic half of the web app's
 // e2e/lib.mjs (that one adds the mock of the app's API, which these checks do
-// not use); a fix to one is made to the other (ai-router-split-2026-11-02.md).
+// not use); a fix to one is made to the other (ai-router-split-2026-11-02.md),
+// and the test e2eKitCopy.test.ts of the admin screen holds this half to the
+// fingerprint that RAG-System's e2eLibCopy.test.ts holds its half to.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, statSync, mkdirSync, rmSync } from 'node:fs';
 import { join, basename } from 'node:path';
