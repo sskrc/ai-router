@@ -2,7 +2,7 @@
 // `the_frontend_types_are_generated_from_the_jobs`. Not to be edited:
 // run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
 
-export type JobKind = "conversion" | "upscale" | "separation" | "image-generation" | "music-generation" | "dubbing";
+export type JobKind = "conversion" | "upscale" | "separation" | "dubbing";
 
 export type JobState = "pending" | "running" | "completed" | "failed" | "cancelled";
 

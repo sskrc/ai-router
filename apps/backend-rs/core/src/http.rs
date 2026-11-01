@@ -667,23 +667,16 @@ mod tests {
     // The files that talk to AI services (the AI worker, Ollama and the
     // gateway, whisper, the LLM endpoints) with the AI client.
     const AI_SERVICE_FILES: &[&str] = &[
-        "src/ai_chat/media.rs",
-        "src/benchmarks/mod.rs",
         "core/src/http.rs",
         "core/src/llm.rs",
         "src/search/photos.rs",
         "src/services/clip.rs",
         "src/services/liveness.rs",
         "src/ai_chat/voice.rs",
-        "src/benchmarks/heavy.rs",
         "src/services/speech/mod.rs",
         "src/services/user_jobs/dubbing.rs",
-        "src/services/user_jobs/generation.rs",
-        "src/services/user_jobs/music.rs",
         "src/services/user_jobs/separation.rs",
-        "src/services/user_jobs/remote_ai.rs",
         "src/workers/photo_index_worker.rs",
-        "src/workers/rag_index_worker/ai_services.rs",
         "src/workers/rag_index_worker/config.rs",
         "src/workers/rag_index_worker/mod.rs",
     ];
@@ -713,15 +706,12 @@ mod tests {
     /// an AI service.
     const BOUNDED_READ_FILES: &[&str] = &[
         "src/ai_chat/attachments.rs",
-        "src/ai_chat/media.rs",
         "src/ai_chat/provider.rs",
         "src/ai_chat/runtime.rs",
-        "src/benchmarks/mod.rs",
         "core/src/ai_service_client/mod.rs",
         "core/src/ai_service_client/heavy.rs",
         "core/src/ai_service_client/music.rs",
         "core/src/ai_service_client/yue2_turbo.rs",
-        "src/common/embedding_native.rs",
         "core/src/embedding_server.rs",
         "core/src/gpu_group.rs",
         "core/src/llm.rs",
@@ -729,8 +719,6 @@ mod tests {
         "core/src/openai_compat.rs",
         "core/src/transcription.rs",
         "src/services/clip.rs",
-        "src/services/user_jobs/generation.rs",
-        "src/services/user_jobs/music.rs",
         "src/workers/photo_index_worker.rs",
         "src/workers/rag_index_worker/backend.rs",
         "src/workers/rag_index_worker/captions.rs",
@@ -751,12 +739,9 @@ mod tests {
         "src/search/photos.rs",
         "src/services/liveness.rs",
         "src/ai_chat/voice.rs",
-        "src/benchmarks/heavy.rs",
         "src/services/speech/mod.rs",
         "src/services/user_jobs/dubbing.rs",
         "src/services/user_jobs/separation.rs",
-        "src/services/user_jobs/remote_ai.rs",
-        "src/workers/rag_index_worker/ai_services.rs",
         "src/workers/rag_index_worker/config.rs",
         "src/workers/rag_index_worker/mod.rs",
     ];
@@ -1027,8 +1012,9 @@ fn last() {
         assert!(!code.contains("response.text()"));
     }
 
-    /// SE-60: on the real files, the scan drops the tests and keeps what is
-    /// after them (it neither ends early nor eats the rest of the file).
+    /// SE-60: on the real files, the scan drops the tests. That it keeps what
+    /// is after them is held by `the_scan_for_direct_reads_covers_code_after_a_test_module`
+    /// (no real file has code after its tests any more).
     #[test]
     fn the_scan_keeps_the_code_after_the_tests_of_the_real_files() {
         let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
@@ -1038,16 +1024,6 @@ fn last() {
                 assert!(!code.contains(test_marker), "{relative} still has {test_marker} in its code");
             }
         }
-        let benchmarks = std::fs::read_to_string(root.join("src/benchmarks/mod.rs")).unwrap();
-        assert!(
-            benchmarks.find("#[cfg(test)]").unwrap() < benchmarks.find("fn spawn_startup_benchmarks").unwrap(),
-            "the code this test looks for is after the first test module"
-        );
-        let code = without_test_code(&benchmarks);
-        assert!(
-            code.contains("fn spawn_startup_benchmarks") && code.contains("fn build_resolved_benchmarks"),
-            "the code after the first test module of benchmarks/mod.rs was dropped"
-        );
     }
 
     /// security-review-fixes-2026-10-06.md SR-67: a 307 from an AI service is

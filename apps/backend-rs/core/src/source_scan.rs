@@ -50,9 +50,54 @@ pub fn settle_generated(home: GeneratedHome, file: &str, text: &str) {
 /// of production code skips it as it skips `#[cfg(test)]`.
 pub const TEST_SUPPORT: &str = "#[cfg(any(test, feature = \"test-support\"))]";
 
+/// Whether `path` is a module its parent declares under `#[cfg(test)]`
+/// (`#[cfg(test)] mod fake_turns;`), or inside one: code that only the tests
+/// build, which a scan of the production code does not read.
+fn only_for_tests(root: &Path, path: &Path) -> bool {
+    let mut file = path.to_path_buf();
+    loop {
+        let Some(name) = file.file_stem().and_then(|stem| stem.to_str()).map(str::to_string) else { return false };
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        // `a/mod.rs` is the module `a`, declared in the parent of `a`.
+        let (module, holder) = if name == "mod" {
+            let Some(module) = dir.file_name().and_then(|name| name.to_str()).map(str::to_string) else { return false };
+            (module, dir.parent().map(Path::to_path_buf).unwrap_or_default())
+        } else {
+            (name, dir)
+        };
+        if !holder.starts_with(root) || holder == root.join("..") {
+            return false;
+        }
+        // The file that declares it: `holder/mod.rs`, `holder.rs`, or the crate's root.
+        let declaring = [holder.join("mod.rs"), holder.with_extension("rs"), holder.join("lib.rs"), holder.join("main.rs")];
+        let Some(text) = declaring.iter().find_map(|candidate| std::fs::read_to_string(candidate).ok()) else { return false };
+        let lines: Vec<&str> = text.lines().collect();
+        let declared_for_tests = lines.iter().enumerate().any(|(at, line)| {
+            let line = line.trim();
+            let is_mod = line.strip_prefix("pub(crate) mod ").or_else(|| line.strip_prefix("pub mod ")).or_else(|| line.strip_prefix("mod ")).is_some_and(|rest| rest.trim_end_matches(';').trim() == module && line.ends_with(';'));
+            is_mod && at > 0 && lines[at - 1].trim() == "#[cfg(test)]"
+        });
+        if declared_for_tests {
+            return true;
+        }
+        // Declared in the open, but is its holder a test module?
+        let Some(up) = declaring.iter().find(|candidate| candidate.exists()).cloned() else { return false };
+        if up.file_stem().is_some_and(|stem| stem == "lib" || stem == "main") {
+            return false;
+        }
+        file = up;
+    }
+}
+
 /// Every `.rs` file of both crates, with its path relative to the backend's
-/// directory (`src/api/files.rs`, `core/src/env.rs`).
+/// directory (`src/api/files.rs`, `core/src/env.rs`), except the modules only
+/// the tests build ([`only_for_tests`]).
 pub fn rust_sources() -> Vec<(String, PathBuf)> {
+    rust_sources_all().into_iter().filter(|(_, path)| !only_for_tests(Path::new(BACKEND_DIR), path)).collect()
+}
+
+/// [`rust_sources`] with the test-only modules too.
+pub fn rust_sources_all() -> Vec<(String, PathBuf)> {
     let root = Path::new(BACKEND_DIR);
     let mut files = Vec::new();
     let mut stack = vec![root.join("src"), root.join("core/src")];

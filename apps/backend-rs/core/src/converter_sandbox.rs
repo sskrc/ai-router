@@ -793,7 +793,10 @@ mod tests {
             files: vec![],
             keep: vec!["/srv/data/tools/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan".into()],
         };
-        let plan = with_test_view(hidden, vec![], || MountPlan::for_workspace(workspace)).expect("a mount namespace here");
+        let Some(plan) = with_test_view(hidden, vec![], || MountPlan::for_workspace(workspace)) else {
+            crate::converter::skipped("no mount namespace can be made here (not root, or a container that forbids it)");
+            return;
+        };
         let covered: Vec<String> = plan.cover_dirs.iter().map(|dir| dir.to_string_lossy().to_string()).collect();
         assert_eq!(covered, vec!["/srv/other".to_string()]);
     }

@@ -51,6 +51,8 @@ pub mod args;
 pub mod ask_user;
 pub mod chat_lookup;
 pub mod code_sandbox;
+#[cfg(test)]
+mod code_sandbox_tests;
 pub mod dispatch;
 pub mod error_text;
 pub mod followup;

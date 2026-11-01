@@ -1626,7 +1626,8 @@ mod tests {
     }
 
     /// Only yt-dlp keeps the network: no other code starts a converter with
-    /// it (SC-13).
+    /// it (SC-13). yt-dlp is AI-Router's now (its own copy of this check is
+    /// `router/src/guards.rs`), so the backend starts none.
     #[test]
     fn only_yt_dlp_keeps_the_network() {
         use crate::source_scan::{production_lines, rust_sources};
@@ -1642,8 +1643,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("src/ai_chat/util.rs:"), "{found:?}");
+        assert!(found.is_empty(), "the backend keeps no network for a converter: {found:?}");
     }
 
     /// SC-12: converters of two workspaces run as two uids, so neither can
@@ -1903,8 +1903,6 @@ mod tests {
             ("core/src/bin/llama-native-launcher.rs", "llama-server, in the rag-ai unit; texts, not files"),
             ("core/src/gpu_memory.rs", "nvidia-smi, which reads the driver for the memory of a device and of a process: fixed arguments, no user file"),
             ("core/src/native_binaries.rs", "probes of the native binaries, ldconfig, vulkaninfo: fixed arguments, no user file"),
-            ("src/common/embedding_native.rs", "the llama-embedding CLI: texts, not files; its environment is emptied (SR-38)"),
-            ("src/common/code_sandbox.rs", "docker, for run_code's own sandbox (SR-27, SR-70)"),
             ("src/common/ai_unit_storage.rs", "the setup's own tool that writes the AI units' drop-ins (SD-54): fixed path, the settings' paths in its environment, no user file"),
             ("src/api/smb.rs", "smbpasswd / pdbedit: the Samba accounts, no user file"),
             ("src/ai_chat/mcp.rs", "setpriv, to kill what the MCP user left (SD-64): no file; the servers themselves start as rag-mcp through rust-mcp-transport"),

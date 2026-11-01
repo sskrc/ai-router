@@ -80,15 +80,9 @@ export type CaptionModelRow = { id: string, label: string, provider: string, mod
 
 export type CaptionModelState = { provider: string, model: string, base_url?: string, selected: Array<CaptionModelRow>, };
 
-export type NativeModelState = { provider: string, model: string, device?: string, binary?: string, };
-
-export type AiModels = { chat: ChatModelState, caption?: CaptionModelState, embedding?: NativeModelState, ocr?: NativeModelState, transcription?: NativeModelState, };
+export type AiModels = { chat: ChatModelState, caption?: CaptionModelState, };
 
 export type FeatureState = { status: string, };
-
-export type WebSearchState = { enabled: boolean, url: string, };
-
-export type ResourcePolicy = { runtime: string, backend: string, preferred_backends: Array<string>, note: string, };
 
 export type AiStatus = { 
 /**
@@ -112,7 +106,7 @@ speech_output: boolean,
  * sections of "what the chat can do" (an engine that does not answer
  * takes its tool off both).
  */
-tools: Array<string>, web_search?: WebSearchState, resource_policy?: ResourcePolicy, };
+tools: Array<string>, };
 
 export type VoiceTranscript = { text: string, 
 /**
