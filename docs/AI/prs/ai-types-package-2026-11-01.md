@@ -83,5 +83,5 @@
 
 ## コミットと dev
 
-- コミット: 本文書と同じコミット (`refactor(ai-types): 生成された型の置き場を …`)。
-- dev への反映: 本文書の末尾に書く。
+- コミット: `7311cd93` `refactor(ai-types): 生成された型の置き場を AI の取り決めのパッケージ apps/ai-types に分けた (段 F6g)` (本文書・進捗表と同じコミット)。
+- dev への反映: 済み。サーバーの挙動は変わらない (試験の書き先と文書コメントだけ) が、版を揃えるため、HEAD を `git archive` して dev の `clean-src` で `fs`・`rag_index_worker` の release を作り直し (2 分 24 秒)、`rag-backend`・`rag-index-worker` を入れ直した。`/api/fs/system/version` は `7311cd93…`・`dirty: false`。スキーマは変えていない。画面 (Vite) は作業ツリーのままで、`kinds.ts` の `@rag-system/ai-types/aiSettings` を 200 で返す。`apply-config --dev` は「設定は変わっていない」で、ユニットの `ReadWritePaths=` に `apps/ai-types/node_modules` が入っている。`apps/ai-types/node_modules` は、`prepare_dev_frontend` と同じ手順を手で流して (作って Vite の利用者に渡し、その利用者で `pnpm install --frozen-lockfile`) 作った。実機の操作は未。
