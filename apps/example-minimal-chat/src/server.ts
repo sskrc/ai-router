@@ -111,7 +111,7 @@ const screenRequest = (body: Record<string, unknown>): ScreenTurnRequest => {
     modelText: [message, ...words].filter(Boolean).join('\n\n'),
     modelId: text(body.model_id) ?? null,
     language: body.language === 'ja' ? 'ja' : 'en',
-    alwaysAllow: Array.isArray(body.auto_approve_kinds) ? body.auto_approve_kinds.filter((key): key is string => typeof key === 'string') : [],
+    // "Always allow" is not taken from the screen: a screen is not trusted to say which cards may run unasked (the router refuses it to a token that may not skip confirmation, ai-router-security-review-2026-11-01.md RS-2).
     ...(typeof body.thinking === 'boolean' ? { thinking: body.thinking } : {}),
     hidden: body.hidden_user_message === true,
     ...(followup && typeof followup.operation_id === 'string' && typeof followup.outcome === 'string'
@@ -202,7 +202,6 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
       const ran = await backend.execute(owner, execute[1] ?? '', {
         modelId: text(body.model_id) ?? null,
         language: body.language === 'ja' ? 'ja' : 'en',
-        alwaysAllow: Array.isArray(body.auto_approve_kinds) ? body.auto_approve_kinds.filter((key): key is string => typeof key === 'string') : [],
       });
       if (ran.status === 'failed') throw new HttpError(409, 'operation_failed', ran.error);
       return send(res, 200, { operation_result: { status: 'executed', content: ran.content, summary: ran.summary }, context: ran.summary ?? ran.content });

@@ -142,6 +142,8 @@ pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: &[AiEndpoint],
         ai_chat_max_parallel_reads: config.parallel_reads.clamp(1, 16),
         ai_chat_max_parallel_subagents: config.parallel_subagents.clamp(1, 8),
         ai_llm_slot_wait_seconds: config.slot_wait_seconds.max(1),
+        // What `ApprovalPolicy` reads for `approval_mode: full`: the token's.
+        ai_chat_full_access_enabled: policy.skip_confirmation,
         ..Settings::default()
     }
 }

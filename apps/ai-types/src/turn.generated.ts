@@ -306,7 +306,13 @@ concurrency?: { interactive?: number, user_job?: number, batch?: number },
 /**
  * The built-in providers it keeps (`builtin:web`); the others go.
  */
-tools?: Array<string>, mcp_servers?: Array<string>, files_bytes?: number, files_ttl_seconds?: number, rate_per_minute?: number, };
+tools?: Array<string>, mcp_servers?: Array<string>, files_bytes?: number, files_ttl_seconds?: number, rate_per_minute?: number, 
+/**
+ * Whether the short token's holder may skip confirmation (`full`,
+ * `always_allow`). A short token is for a screen, and it does not, unless
+ * it says `true` here and the token it stands on has it.
+ */
+skip_confirmation?: boolean, };
 
 export type SessionTokenRequest = { end_user: string, ttl_seconds?: number, narrow?: Narrowing, };
 

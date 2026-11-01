@@ -95,6 +95,13 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     if !policy.allows_service(ServiceKind::Llm) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
+    // A caller may have the turn run what asks first without a click only if the
+    // token says so: a request for it is refused, not run as if it were not made
+    // (RS-2).
+    let wants_full = body.approval_mode.as_deref().is_some_and(|mode| mode.trim().eq_ignore_ascii_case("full"));
+    if !policy.skip_confirmation && (wants_full || !body.always_allow.is_empty()) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "approval_mode_not_allowed"));
+    }
     let class = policy.class_for(body.priority.as_deref().and_then(parse_class));
     // A turn is for a person who waits: the background class is the windows'.
     if class == LeaseClass::Batch {

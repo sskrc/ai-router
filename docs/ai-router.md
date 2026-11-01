@@ -153,6 +153,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 ```
 ai_router [--config <file>] serve
 ai_router [--config <file>] token create --name <名前> --policy <JSON のファイル>
+ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
 ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
@@ -160,6 +161,10 @@ ai_router [--config <file>] bundles set <JSON のファイル>
 ```
 
 ファイルの代わりに `-` を書くと、標準入力から読みます。トークンの作成・取り消し・表と束の取り込みは、[管理の API](#管理の-api) と同じ関数で行います。どちらで変えても、もう一方の次の要求から見えます。
+
+### token set-policy
+
+生きているトークンに別の方針を当てます。秘密は変わりません (新しいトークンは作りません)。サーバーは、そのトークンの次の要求から新しい方針を読みます。セットアップは、`rag-system` のトークンにこれを毎回使い、セットアップの書いた方針に当て直します。
 
 ### token create
 
@@ -192,6 +197,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
 | `cors_origins` | 画面から直接つなぐときに許す出どころ (`https://host[:port]`、パスなし) | なし |
 | `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
+| `skip_confirmation` | 呼び手が、確認のカードを待たずに実行させてよいか (`approval_mode: full`・`always_allow`)。信頼できる呼び手 (自分のサーバー) のトークンにだけ付ける | `false` |
 
 `builtin:` の提供元は `files`・`photos`・`media`・`web`・`generate`・`code`・`agent` です。
 
@@ -200,6 +206,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
 - `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限)。
 - `admin`: `GET /admin/arbiter`。
+- `skip_confirmation`: ターン API の `approval_mode: full` と `always_allow`。`false` のトークンがどちらかを書くと、ターンを始めず 403 `approval_mode_not_allowed` で断ります (黙って `ask` にはしません。呼び手が知らないまま、確認が要る動作になるのを避けるため)。`approval_mode: ask` は、どのトークンも使えます。
 - `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
 - `tools`・`mcp_servers`: ターン API で使える組み込みツールと外部 MCP ([ターン API](#ターン-api))。
 - `cors_origins` は、まだ何も制御しません。
@@ -304,7 +311,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
-| 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
+| 403 | `class_not_allowed`・`admin_required`・`approval_mode_not_allowed` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ・`skip_confirmation` でないトークンが `approval_mode: full` か `always_allow` を書いた |
 | 400 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API: 方針・名前・表・束が使えない。理由は `error.detail` ([管理の API](#管理の-api)) |
 | 404 | `not_found` | 管理の API: 名指しした取り消していないトークンが無い |
 | 409 | `own_token` | 管理の API: 呼んでいるトークン自身を取り消す・自身から `admin` を外そうとした |
@@ -419,7 +426,7 @@ POST /v1/embeddings
 | `input` | `{"text", "files": [仮置きのファイルの id]}`。API の欄 (`input.files`・`files` の出来事) はファイルの id そのまま。モデルには `chat:<id>` で伝わり、ツールに渡す名前も `chat:<id>` (`file:<id>` も受ける) |
 | `tools` | 呼び手のツール。`name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads`・`preview`・`defer`・`display`・`target_args`・`family`。`target_args` (変えるものを指す引数の名前、先に有るもの) を書いたツールは、呼びが失敗したまま同じ場所で成功していない (同じ `family` のツールの成功でも済む) 間、ターンが答えで終わるのを一度だけ差し戻される |
 | `builtin` | 使う組み込みツール。提供元 (`builtin:web`・`mcp:<server>`) とツール名の一覧で、トークンの方針の内側でだけ狭める。無ければトークンが許す全部、`[]` なら無し |
-| `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`) |
+| `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`)。`full` と `always_allow` は、トークンの方針の `skip_confirmation` が `true` のときだけ。そうでなければ 403 `approval_mode_not_allowed` |
 | `app_prompt` | アプリの規則 `{identity, rules, cautions, child_rules}` (誰か・ツールの使い方・信頼できないデータへの注意)。ターンの規則の中、利用者の指示より上に入る。トークンの方針も `instructions` も、これを消せない。1 種類につき 32 行まで、1 行 2,000 文字まで (越えると 400 `invalid_app_prompt`) |
 | `instructions`・`language`・`thinking`・`thinking_level` | 利用者の指示 (規則より下の枠に入る)・答える言葉 (`ja`・`en`)・思考 |
 | `end_user` | 利用者を表す呼び手の文字列。確認待ちのカードと公平な順番を利用者ごとに分ける |
@@ -512,6 +519,7 @@ curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H '
   | --- | --- |
   | `models`・`services`・`mcp_servers` | 元のトークンが持つ名前のうちの一部 |
   | `external_providers` | `false` にだけできる |
+  | `skip_confirmation` | 短いトークンは、書かなければ `false`。`true` と書けるのは、元のトークンが `true` のときだけ。画面を持つ人に確認の省略を渡すかどうかは、アプリが決める |
   | `max_class` | 元と同じか、急がない方 |
   | `concurrency` | 欄ごとの小さい方 |
   | `tools` | 元が on にしている `builtin:<提供元>` のうちの一部 (それ以外は off) |

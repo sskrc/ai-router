@@ -27,6 +27,7 @@ export interface PolicyDraft {
   ratePerMinute: string
   corsOrigins: string
   admin: boolean
+  skipConfirmation: boolean
 }
 
 export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'defaultClass'
@@ -53,6 +54,7 @@ export const emptyPolicy = (): Policy => ({
   rate_per_minute: 600,
   cors_origins: [],
   admin: false,
+  skip_confirmation: false,
 })
 
 const lines = (list: string[]): string => list.join('\n')
@@ -85,6 +87,7 @@ export const draftOf = (policy: Policy): PolicyDraft => ({
   ratePerMinute: String(policy.rate_per_minute),
   corsOrigins: lines(policy.cors_origins),
   admin: policy.admin,
+  skipConfirmation: policy.skip_confirmation,
 })
 
 const whole = (text: string): number | null => (/^\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text)) ? Number(text) : null)
@@ -129,6 +132,7 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
       rate_per_minute: rate,
       cors_origins: listOf(draft.corsOrigins),
       admin: draft.admin,
+      skip_confirmation: draft.skipConfirmation,
     },
   }
 }

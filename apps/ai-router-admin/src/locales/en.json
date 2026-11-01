@@ -58,6 +58,7 @@
       "revokedAt": "Revoked {{when}}",
       "adminChip": "Admin",
       "externalChip": "May use hosted APIs",
+      "skipChip": "May skip confirmation",
       "classChip": "Most urgent: {{class}}",
       "edit": "Edit the policy of {{name}}",
       "revoke": "Revoke {{name}}",
@@ -106,6 +107,11 @@
         "label": "Hosted APIs",
         "on": "May use rows on hosted APIs such as OpenAI and Anthropic",
         "hint": "When on, what this token sends leaves the operator's network."
+      },
+      "skip": {
+        "label": "Skipping confirmation",
+        "on": "The caller may have cards run without a click (approval_mode: full, always_allow)",
+        "hint": "The caller of a token with this on can run tools that send data out, change files or run code with no click. Give it only to the token of a caller you trust (your own server). A short token for a screen does not have it unless the app asks."
       },
       "admin": {
         "label": "Admin rights",

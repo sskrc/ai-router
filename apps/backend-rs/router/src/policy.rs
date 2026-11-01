@@ -103,6 +103,13 @@ pub struct Policy {
     /// the arbiter holds, for the dashboard. Not for an app.
     #[serde(default)]
     pub admin: bool,
+    /// Whether the token's caller may have the turn run what asks first
+    /// without a click: `approval_mode: full`, and the keys of `always_allow`.
+    /// Not by default: whether to trust a caller with that is the operator's
+    /// choice for each token (ai-router-security-review-2026-11-01.md RS-2). A
+    /// request for it from a token without it is refused by code.
+    #[serde(default)]
+    pub skip_confirmation: bool,
 }
 
 impl Default for Policy {

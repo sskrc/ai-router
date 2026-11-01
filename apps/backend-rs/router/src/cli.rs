@@ -14,6 +14,7 @@ const USAGE: &str = "usage: ai_router [--config <file>] <command>
 commands:
   serve                                      run the server
   token create --name <name> --policy <file> make a token; it is printed once, to stdout
+  token set-policy <id|name> --policy <file> give a live token another policy (its secret stays)
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
   endpoints import [--if-empty] <file|->     replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
@@ -37,6 +38,7 @@ pub enum Command {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admin {
     TokenCreate { name: String, policy: String },
+    TokenSetPolicy { which: String, policy: String },
     TokenList,
     TokenRevoke { which: String },
     EndpointsImport { file: String, if_empty: bool },
@@ -84,6 +86,7 @@ pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
                 policy: policy.ok_or("token create needs --policy <file>")?,
             })
         }
+        ["token", "set-policy", which, "--policy", policy] => Command::Admin(Admin::TokenSetPolicy { which: which.to_string(), policy: policy.to_string() }),
         ["token", "list"] => Command::Admin(Admin::TokenList),
         ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
         ["endpoints", "import", file] => Command::Admin(Admin::EndpointsImport { file: file.to_string(), if_empty: false }),
@@ -158,6 +161,10 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             let (record, secret) = tokens::create(&db, &name, policy)?;
             writeln!(out, "{}", secret.expose())?;
             writeln!(err, "token {:?} made (id {}). The token is printed once, above; only its hash is kept.", record.name, record.id)?;
+        }
+        Admin::TokenSetPolicy { which, policy } => {
+            let record = tokens::set_policy_of(&db, &which, Policy::parse(&read_input(&policy, stdin)?)?)?;
+            writeln!(err, "token {:?} (id {}) has the policy it was given; the server reads it from the token's next request.", record.name, record.id)?;
         }
         Admin::TokenList => {
             writeln!(out, "{:<14}{:<24}{:<10}{:<22}SERVICES", "ID", "NAME", "STATE", "CREATED")?;
@@ -286,6 +293,29 @@ mod tests {
         let db = Db::open(&cli.config.data_dir).unwrap();
         assert!(tokens::authenticate(&db, token).unwrap().is_none());
         assert!(cli.run(Admin::TokenRevoke { which: "chat".into() }).0.is_err());
+    }
+
+    /// A live token is given another policy by its name, and keeps its secret: the
+    /// setup keeps the policy of the token it made as it says
+    /// (`skip_confirmation` was added to what that token has).
+    #[test]
+    fn a_live_token_is_given_another_policy_and_keeps_its_secret() {
+        let cli = Cli::new();
+        let first = cli.file("first.json", r#"{"models": ["*"], "services": ["llm"]}"#);
+        let (_, out, _) = cli.run(Admin::TokenCreate { name: "chat".into(), policy: first });
+        let token = out.trim_end().to_string();
+        let second = cli.file("second.json", r#"{"models": ["*"], "services": ["llm"], "skip_confirmation": true}"#);
+        let (outcome, out, err) = cli.run(Admin::TokenSetPolicy { which: "chat".into(), policy: second });
+        outcome.unwrap();
+        assert!(out.is_empty() && err.contains("policy"), "nothing on stdout: {out:?}");
+        let db = Db::open(&cli.config.data_dir).unwrap();
+        let found = tokens::authenticate(&db, &token).unwrap().expect("the same secret");
+        assert!(found.policy.skip_confirmation);
+        drop(db);
+        let bad = cli.file("bad.json", r#"{"typo": 1}"#);
+        assert!(cli.run(Admin::TokenSetPolicy { which: "chat".into(), policy: bad }).0.is_err(), "a policy that is not usable changes nothing");
+        assert!(cli.run(Admin::TokenSetPolicy { which: "nobody".into(), policy: "-".into() }).0.is_err());
+        assert_eq!(parse(&args("token set-policy chat --policy p.json")).unwrap().command, Command::Admin(Admin::TokenSetPolicy { which: "chat".into(), policy: "p.json".into() }));
     }
 
     #[test]

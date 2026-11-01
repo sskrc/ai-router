@@ -60,6 +60,12 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
               {t('admin.policy.external.on')}
             </label>
           </RowField>
+          <RowField wide label={t('admin.policy.skip.label')} hint={t('admin.policy.skip.hint')}>
+            <label className={styles.check}>
+              <input type="checkbox" checked={draft.skipConfirmation} onChange={(event) => set({ skipConfirmation: event.target.checked })} />
+              {t('admin.policy.skip.on')}
+            </label>
+          </RowField>
           <RowField wide label={t('admin.policy.admin.label')} hint={t('admin.policy.admin.hint')}>
             <label className={styles.check}>
               <input type="checkbox" checked={draft.admin} onChange={(event) => set({ admin: event.target.checked })} />

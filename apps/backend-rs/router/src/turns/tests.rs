@@ -496,6 +496,52 @@ async fn what_is_refused_is_refused_by_code() {
     assert!(fake.seen.lock().is_empty(), "no model was asked");
 }
 
+/// Skipping confirmation (`approval_mode: full`, `always_allow`) is for a token
+/// whose policy says so: a request for it from any other is refused by code, a
+/// plain one is not, and a short token does not have it unless it was made with
+/// it and its token has it (ai-router-security-review-2026-11-01.md RS-2).
+#[tokio::test]
+async fn skipping_confirmation_is_for_the_token_that_may() {
+    let (base, _) = model(vec![said("a"), said("b"), said("c"), said("d")]).await;
+    let env = env_on(&base);
+    let plain = env.token("plain", POLICY);
+    let trusted = env.token("trusted", &POLICY.replace(r#""files_bytes""#, r#""skip_confirmation": true, "files_bytes""#));
+    let code = |a: Answer| (a.status, a.code());
+    let refused = (StatusCode::FORBIDDEN, "approval_mode_not_allowed".to_string());
+    let post = |token: &str, extra: Value| {
+        let token = token.to_string();
+        let mut body = json!({"model": "row", "input": {"text": "x"}});
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            body[key] = value;
+        }
+        let env = &env;
+        async move { env.post_json(&token, "/v1/turns", &[], body).await }
+    };
+    assert_eq!(code(post(&plain, json!({"approval_mode": "full"})).await), refused);
+    assert_eq!(code(post(&plain, json!({"approval_mode": " FULL "})).await), refused, "however it is spelled");
+    assert_eq!(code(post(&plain, json!({"always_allow": ["host:app:write_note"]})).await), refused);
+    // The same for the turn that goes on after a card.
+    let decision = json!({"model": "row", "approval_mode": "full", "decision": {"operation_id": "op", "outcome": "skipped"}});
+    assert_eq!(code(env.post_json(&plain, "/v1/turns/turn_x/decisions", &[], decision).await), refused);
+    // Asking is always allowed, and a token that may skip is not refused.
+    assert_eq!(post(&plain, json!({"approval_mode": "ask"})).await.status, StatusCode::OK);
+    assert_eq!(post(&trusted, json!({"approval_mode": "full", "always_allow": ["host:app:write_note"]})).await.status, StatusCode::OK);
+
+    // A short token is made for a screen: it skips only when it says so and the token may.
+    let make = |token: &str, narrow: Value| {
+        let token = token.to_string();
+        let env = &env;
+        async move { env.post_json(&token, "/v1/session-tokens", &[], json!({"end_user": "u", "narrow": narrow})).await }
+    };
+    let plain_short = make(&plain, json!({})).await.json()["token"].as_str().unwrap().to_string();
+    let trusted_short = make(&trusted, json!({})).await.json()["token"].as_str().unwrap().to_string();
+    let trusted_opted = make(&trusted, json!({"skip_confirmation": true})).await.json()["token"].as_str().unwrap().to_string();
+    assert_eq!(code(post(&trusted_short, json!({"approval_mode": "full"})).await), refused, "a short token of a trusted token does not skip by itself");
+    assert_eq!(post(&trusted_opted, json!({"approval_mode": "full"})).await.status, StatusCode::OK);
+    assert_eq!(code(post(&plain_short, json!({"approval_mode": "full"})).await), refused);
+    assert_eq!(make(&plain, json!({"skip_confirmation": true})).await.status, StatusCode::BAD_REQUEST, "it cannot give what it does not have");
+}
+
 /// The token's tools are what the model is offered, cut again by the request.
 #[tokio::test]
 async fn the_model_is_offered_what_the_policy_allows() {
@@ -976,7 +1022,8 @@ async fn a_yt_dlp_download_is_a_card_unless_the_user_allowed_it() {
     let (base, fake) = model(vec![find(), download(), find(), download(), said("full"), find(), download(), said("always"), find(), call_of("c1", "yt_dlp_info", json!({"url": "http://127.0.0.1:6333/x"})), said("done")]).await;
     let rows = json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]);
     let env = Env::with_turns(rows, TurnsConfig { yt_dlp: true, yt_dlp_program: Some(program.clone()), ..Default::default() });
-    let token = env.token("app", WEB);
+    // A token that lets its caller skip confirmation: the operator's choice (RS-2).
+    let token = env.token("app", &WEB.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#));
     let ask = |extra: Value| {
         let mut body = json!({"model": "row", "input": {"text": "取ってきて"}});
         for (key, value) in extra.as_object().cloned().unwrap_or_default() {

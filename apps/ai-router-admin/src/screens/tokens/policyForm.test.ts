@@ -17,6 +17,7 @@ const wide = (): Policy => ({
   rate_per_minute: 120,
   cors_origins: ['https://app.example.com'],
   admin: true,
+  skip_confirmation: true,
 })
 
 describe('the policy form', () => {

@@ -48,9 +48,9 @@ export interface ScreenTurnRequest {
   /** A row's id or a bundle's name. Left out: the conversation's, else the backend's `model`. */
   modelId?: string | null;
   language?: 'ja' | 'en';
-  /** The user let tools that change things run without asking (`approval_mode: full`). */
+  /** The user let tools that change things run without asking (`approval_mode: full`). The router refuses it (403 `approval_mode_not_allowed`) unless the token's policy has `skip_confirmation`. */
   fullAccess?: boolean;
-  /** The approval keys the user answered "always allow" for. */
+  /** The approval keys the user answered "always allow" for. Refused, as `fullAccess` is, by a token that may not skip confirmation. */
   alwaysAllow?: string[];
   thinking?: boolean;
   thinkingLevel?: ThinkingLevel;

@@ -44,6 +44,7 @@ export interface Policy {
   rate_per_minute: number
   cors_origins: string[]
   admin: boolean
+  skip_confirmation: boolean
 }
 
 export interface TokenRow {

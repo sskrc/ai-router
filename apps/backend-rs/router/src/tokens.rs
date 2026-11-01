@@ -154,12 +154,23 @@ fn revoke_where(db: &Db, condition: &str, which: &str) -> Result<TokenRecord> {
 /// Give the live token `id` another policy. The token and its secret stay;
 /// the server reads the policy again on the token's next request.
 pub fn set_policy(db: &Db, id: &str, policy: Policy) -> Result<TokenRecord> {
+    set_policy_where(db, "id = ?1", id, policy)
+}
+
+/// [`set_policy`] for the live token whose id or name is `which` (the CLI's
+/// way, as `revoke`): the setup keeps the policy of the token it made for the
+/// RAG-System of the machine as it says, without making the token again.
+pub fn set_policy_of(db: &Db, which: &str, policy: Policy) -> Result<TokenRecord> {
+    set_policy_where(db, "(id = ?1 OR name = ?1)", which, policy)
+}
+
+fn set_policy_where(db: &Db, condition: &str, id: &str, policy: Policy) -> Result<TokenRecord> {
     policy.validate()?;
     let policy_json = serde_json::to_string(&policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let found = tx
-            .query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND id = ?1"), [id], record_of)
+            .query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE revoked_at IS NULL AND {condition}"), [id], record_of)
             .optional()?;
         let Some((mut record, _)) = found else {
             return Err(Error::NotFound(format!("a live token {id:?}")));

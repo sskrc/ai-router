@@ -68,6 +68,11 @@ pub struct Narrowing {
     pub files_ttl_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_per_minute: Option<u32>,
+    /// Whether the short token's holder may skip confirmation (`full`,
+    /// `always_allow`). A short token is for a screen, and it does not, unless
+    /// it says `true` here and the token it stands on has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_confirmation: Option<bool>,
 }
 
 /// `parent` made narrower by `narrowing`: `Err(field)` for the first field that
@@ -78,6 +83,15 @@ pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Pol
     // token never reads the router's own state.
     policy.cors_origins = Vec::new();
     policy.admin = false;
+    // A screen holds the short token: it skips confirmation only when the app
+    // asks for that for it, and its own token may.
+    policy.skip_confirmation = false;
+    if let Some(skip) = narrowing.skip_confirmation {
+        if skip && !parent.skip_confirmation {
+            return Err("skip_confirmation");
+        }
+        policy.skip_confirmation = skip;
+    }
     if let Some(models) = &narrowing.models {
         if models.iter().any(|name| !parent.lists(name)) {
             return Err("models");

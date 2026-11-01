@@ -89,6 +89,7 @@ const TokensScreen: React.FC = () => {
                   {token.policy.admin && (
                     <span className={`${styles.chip} ${styles.chipWarn}`}><ShieldAlert size={12} aria-hidden="true" /> {t('admin.tokens.adminChip')}</span>
                   )}
+                  {token.policy.skip_confirmation && <span className={`${styles.chip} ${styles.chipWarn}`}>{t('admin.tokens.skipChip')}</span>}
                   {token.policy.external_providers && <span className={`${styles.chip} ${styles.chipWarn}`}>{t('admin.tokens.externalChip')}</span>}
                   {token.policy.services.map((kind) => <span key={kind} className={styles.chip}>{t(`admin.policy.services.kinds.${kind}`)}</span>)}
                   <span className={styles.chip}>{t('admin.tokens.classChip', { class: t(`admin.policy.classes.${token.policy.max_class}.label`) })}</span>
