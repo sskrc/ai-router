@@ -94,7 +94,9 @@ pub struct HttpRequest {
 /// The headers the model may not set: whose the connection or the proxy
 /// owns, that frame the message, or that name someone else's identity.
 pub fn header_refused(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    // A name with a space around it is refused here as the name it is made into
+    // would be (ai-router-security-review-2026-11-01.md RS-16).
+    let name = name.trim().to_ascii_lowercase();
     name.starts_with("proxy-")
         || name.starts_with("x-forwarded-")
         || name.starts_with("x-internal-")
@@ -151,7 +153,7 @@ impl HttpRequest {
                     if value.len() > MAX_HEADER_VALUE_BYTES {
                         return Err(format!("見出し {name} の値が長すぎます ({MAX_HEADER_VALUE_BYTES} バイトまで)"));
                     }
-                    let header_name = HeaderName::from_bytes(name.trim().as_bytes())
+                    let header_name = HeaderName::from_bytes(name.as_bytes())
                         .map_err(|_| format!("見出しの名前 {name} が正しくありません"))?;
                     let header_value =
                         HeaderValue::from_str(value).map_err(|_| format!("見出し {name} の値に使えない文字があります"))?;
@@ -531,6 +533,13 @@ mod tests {
             let error = parse(json!({"url": "https://example.com/", "headers": {name: "x"}})).unwrap_err();
             assert!(error.contains(name), "{name}: {error}");
         }
+        // A space around a name does not get it past the table, and is not trimmed into a name
+        // that would have been refused (RS-16).
+        for name in [" Host", "Cookie ", " Transfer-Encoding", "\tX-Forwarded-For", " Proxy-Authorization"] {
+            assert!(parse(json!({"url": "https://example.com/", "headers": {name: "x"}})).is_err(), "{name:?}");
+        }
+        assert!(header_refused(" Host") && header_refused("Cookie ") && !header_refused(" Accept "));
+        assert!(parse(json!({"url": "https://example.com/", "headers": {" Accept": "x"}})).is_err(), "no name with a space is made into one");
         // Injection through a value or a name.
         assert!(parse(json!({"url": "https://example.com/", "headers": {"X-A": "a\r\nHost: evil"}})).is_err());
         assert!(parse(json!({"url": "https://example.com/", "headers": {"X A": "a"}})).is_err());

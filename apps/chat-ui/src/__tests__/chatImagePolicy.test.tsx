@@ -4,6 +4,7 @@ import ToolTraceView from '../ToolTraceView';
 import type { ToolTraceItem } from '../chatTypes';
 import { isChatImageSrc } from '../chatImagePolicy';
 import { fakeChatTransport } from '../testing/fakeChatTransport';
+import { unsupportedTransport } from '../unsupportedTransport';
 import { WithChatHost } from '../testing/WithChatHost';
 
 const ORIGIN = 'https://rag.example';
@@ -40,6 +41,25 @@ describe('isChatImageSrc', () => {
         ]) {
             expect(isChatImageSrc(src, attachmentUrl, ORIGIN), src).toBe(false);
         }
+    });
+});
+
+describe('a transport that serves no pictures of its own', () => {
+    // RS-24: the draw of a message with a same-origin picture threw for an app whose `attachmentUrl`
+    // refused, and the whole chat went with it.
+    it('has no picture of the chat\'s own, and a draw does not throw', () => {
+        const { attachmentUrl: none } = unsupportedTransport();
+        for (const src of ['/x.png', '/api/fs/ai/chat/attachments/abc', 'data:image/png;base64,AAAA', 'https://evil.example/p.png']) {
+            expect(() => isChatImageSrc(src, none, ORIGIN), src).not.toThrow();
+        }
+        expect(isChatImageSrc('/x.png', none, ORIGIN)).toBe(false);
+        expect(isChatImageSrc('/attachments/abc', none, ORIGIN)).toBe(false);
+        expect(isChatImageSrc('data:image/png;base64,AAAA', none, ORIGIN), 'a picture this page made is still the chat\'s').toBe(true);
+        // One whose `attachmentUrl` still throws (an app that wrote its own) does not take the draw down either.
+        const throwing = () => {
+            throw new Error('refused');
+        };
+        expect(isChatImageSrc('/x.png', throwing, ORIGIN)).toBe(false);
     });
 });
 

@@ -195,6 +195,7 @@
             "openInExplorer": "Open in Explorer"
         },
         "errors": {
+            "messageRender": "This message could not be shown. The others are as they were.",
             "failedToConnect": "Error: Failed to connect to AI service.",
             "turnInProgress": "This conversation is still writing its previous answer. Send again once it has finished.",
             "chatBusy": "The chat is busy and cannot start an answer now. Wait a moment and send again."

@@ -142,7 +142,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 | `agent_max_steps`・`subagent_max_steps` | ターンの段の上限 (0 は無し)・サブエージェントの段の上限 | 40・12 |
 | `direct_image_input`・`direct_image_max_bytes` | ツールが作った画像をそのままモデルに見せるか・その大きさの上限 | `true`・20 MiB |
 | `sandbox.*` | `run_code` の入れ物: `image`・`timeout_seconds` (最大 600)・`memory_mb`・`cpus`・`pids`・`tmpfs_mb`・`workspace_mb`・`max_output_files`・`max_output_bytes`・`max_input_bytes`・`concurrent`・`concurrent_per_user`。成果物をフォルダへ保存する道は、ルーターには無い | RAG-System と同じ |
-| `trace.*` | ターンの全部の出来事を書く記録: `enabled`・`include_text`・`preview_chars`・`path` (絶対パス)・`max_bytes` (超えたら 1 世代だけ残して回す) | 書かない |
+| `trace.*` | ターンの全部の出来事を書く記録: `enabled`・`include_text`・`preview_chars`・`path` (絶対パス。書かなければ `data_dir` の `chat-trace.log`。リンクは辿らない)・`max_bytes` (超えたら 1 世代だけ残して回す) | 書かない |
 
 - カードを押されるまで待つ長さは `[turns] card_ttl_seconds` です。
 - トークンが使える MCP サーバーは、方針の `mcp_servers` に挙げたものです。

@@ -69,12 +69,12 @@ fn the_extra_text_is_merged_over_the_tables_the_setup_writes() {
     assert!(config.upscale.binary.is_some(), "what the setup wrote of [upscale] stays");
 }
 
-/// A text that is not TOML stops the setup, rather than the unit's first start.
-#[test]
-fn an_extra_text_that_is_not_toml_stops_the_setup() {
-    let dir = std::env::temp_dir().join(format!("ai-router-setup-bad-{}", std::process::id()));
+/// What the setup says when it is given `settings` (the lines of `[deploy]`) and cannot render: its
+/// output, or `None` when it rendered.
+fn render_refusal(name: &str, settings: &str) -> Option<String> {
+    let dir = std::env::temp_dir().join(format!("ai-router-setup-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("bad.toml"), "[deploy]\nPUBLIC_BIND_ADDRESS = \"127.0.0.1\"\nAI_ROUTER_EXTRA_TOML = \"\"\"\n[turns\nyt_dlp = \n\"\"\"\n").unwrap();
+    std::fs::write(dir.join("bad.toml"), format!("[deploy]\nPUBLIC_BIND_ADDRESS = \"127.0.0.1\"\n{settings}\n")).unwrap();
     let setup = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../async-setup.sh");
     let output = std::process::Command::new("bash")
         .arg(&setup)
@@ -88,8 +88,40 @@ fn an_extra_text_that_is_not_toml_stops_the_setup() {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&output.stdout).to_string() + &String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success() && said.contains("ai-router.toml が TOML になりません"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
+    (!output.status.success()).then_some(said)
+}
+
+/// A text that is not TOML stops the setup, rather than the unit's first start.
+#[test]
+fn an_extra_text_that_is_not_toml_stops_the_setup() {
+    let said = render_refusal("toml", "AI_ROUTER_EXTRA_TOML = \"\"\"\n[turns\nyt_dlp = \n\"\"\"").expect("it stops");
+    assert!(said.contains("ai-router.toml が TOML になりません"), "{said}");
+}
+
+/// Where the router listens and keeps its data are the setup's, which it checks: an extra text that
+/// writes them again would be outside those checks (RS-14). The rest of the extra text is still merged.
+#[test]
+fn an_extra_text_cannot_move_the_listener_or_the_data() {
+    for (name, extra) in [("listen", "listen = \"0.0.0.0:8700\""), ("data", "data_dir = \"/\""), ("data2", "data_dir = \"/var/lib/ai-router-other\"")] {
+        let said = render_refusal(name, &format!("AI_ROUTER_EXTRA_TOML = \"\"\"\n{extra}\n\"\"\"")).unwrap_or_else(|| panic!("{extra} was taken"));
+        assert!(said.contains("AI_ROUTER_EXTRA_TOML は") && said.contains("書き換えられません"), "{extra}: {said}");
+    }
+    let config = config_of("AI_ROUTER_EXTRA_TOML = \"\"\"\nlisten = \"127.0.0.1:8700\"\n[turns]\nhttp_request = true\n\"\"\"");
+    assert!(config.turns.http_request, "a key that is not the setup's is merged; the same value for a fixed key is no change");
+}
+
+/// The data directory may not be a place the converters need or one that holds one: `/var/lib` would
+/// have its mode changed and could not be hidden (RS-15).
+#[test]
+fn the_data_directory_may_not_be_a_parent_of_what_the_converters_need() {
+    for dir in ["/", "/var", "/var/lib", "/opt", "/usr/share/ai", "/var/lib/rag-convert", "/opt/rag-system/data"] {
+        let said = render_refusal("dir", &format!("AI_ROUTER_DATA_DIR = \"{dir}\"")).unwrap_or_else(|| panic!("{dir} was taken"));
+        assert!(said.contains("AI_ROUTER_DATA_DIR") && said.contains("変換用の子から隠せない場所"), "{dir}: {said}");
+    }
+    for dir in ["/var/lib/ai-router", "/srv/ai-router", "/data/ai/router"] {
+        assert!(render_refusal("ok", &format!("AI_ROUTER_DATA_DIR = \"{dir}\"")).is_none(), "{dir} was refused");
+    }
 }
 
 /// The token the setup makes for the RAG-System of this machine: a policy the

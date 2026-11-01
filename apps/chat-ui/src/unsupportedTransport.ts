@@ -5,6 +5,8 @@ import { ChatTransportError, type ChatTransport } from './chatTransport';
 const unsupported = (): never => {
     throw new ChatTransportError({ message: 'this app does not offer that to the chat' });
 };
+/** Where a picture of the chat's own would be served by an app that serves none: nowhere any URL is, so no picture is the chat's own (and the draw does not throw: ai-router-security-review-2026-11-01.md RS-24). */
+const nowhere = (): string => 'data:,';
 const refused = () => Promise.reject(new ChatTransportError({ message: 'this app does not offer that to the chat' }));
 
 /**
@@ -37,7 +39,7 @@ export const unsupportedTransport = (overrides: Partial<ChatTransport> = {}): Ch
     followTurn: refused,
     stopTurn: refused,
     executeOperation: refused,
-    attachmentUrl: unsupported,
+    attachmentUrl: nowhere,
     fileUrl: unsupported,
     readUrl: refused,
     saveAttachment: refused,

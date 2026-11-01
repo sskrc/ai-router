@@ -32,7 +32,16 @@ export const isChatImageSrc = (
     // A `blob:` URL carries the origin that made it.
     if (url.protocol === 'blob:') return url.origin === origin;
     if (url.origin !== origin || url.search !== '' || url.hash !== '') return false;
-    const attachments = new URL(attachmentUrl('_'), `${origin}/`).pathname.slice(0, -1);
+    // A transport whose `attachmentUrl` throws (one that serves no pictures) serves none: not the chat's own
+    // (a throw here is a throw while a message is drawn, RS-24).
+    let attachments: string;
+    try {
+        attachments = new URL(attachmentUrl('_'), `${origin}/`).pathname.slice(0, -1);
+    } catch {
+        return false;
+    }
+    // `data:,` and the like name no place of this origin.
+    if (attachments === '') return false;
     const id = url.pathname.startsWith(attachments) ? url.pathname.slice(attachments.length) : '';
     return id !== '' && !id.includes('/');
 };

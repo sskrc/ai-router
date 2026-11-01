@@ -127,9 +127,12 @@ pub async fn open_trace_sink(path: std::path::PathBuf) -> Option<TraceSink> {
             let _ = fs::create_dir_all(parent).await;
         }
     }
+    // Not through a link: a file that stands where the trace goes is not opened for what
+    // it points to (ai-router-security-review-2026-11-01.md RS-22).
     let file = fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&path)
         .await
         .ok()?;
@@ -266,6 +269,22 @@ mod tests {
         let defaults = TraceSettings::default();
         assert!(!defaults.enabled, "the trace log must default to off");
         assert!(defaults.path.is_absolute(), "an unconfigured trace path must not be relative to the CWD: {:?}", defaults.path);
+    }
+
+    /// A link that stands where the trace goes is not followed (RS-22).
+    #[tokio::test]
+    async fn a_link_where_the_trace_goes_is_not_opened() {
+        let target = unique_trace_path();
+        std::fs::write(&target, "kept\n").unwrap();
+        let link = unique_trace_path();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(open_trace_sink(link.clone()).await.is_none(), "the link was followed");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept\n");
+        let own = unique_trace_path();
+        assert!(open_trace_sink(own.clone()).await.is_some(), "a plain path is opened");
+        for path in [target, link, own] {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[tokio::test]

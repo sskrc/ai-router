@@ -398,7 +398,7 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
                         .unwrap_or_default()
                 );
                 outcome.pending = Some(pending);
-                let _ = run.tx.send(tag_agent(result.into_event(), &agent_id, &spec.description)).await;
+                let _ = run.tx.send(tag_agent(card_for_screen(*result).into_event(), &agent_id, &spec.description)).await;
                 break;
             }
         }
@@ -708,10 +708,34 @@ pub async fn run_task_tool(
     Ok(result)
 }
 
+/// A child's card as the screen and the event log may hold it: the secret headers of its
+/// request hidden, as the parent's own card is (`pending_for_screen`). The server keeps
+/// the operation whole to run it (ai-router-security-review-2026-11-01.md RS-20).
+fn card_for_screen(mut result: ToolResult) -> ToolResult {
+    if let Some(pending) = result.pending_operation.take() {
+        result.pending_operation = Some(pending_for_screen(&pending));
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rag_core::config::LlmProvider;
+
+    /// A child that asks for a request with an `Authorization` header does not put the value
+    /// in the event the screen is sent (RS-20).
+    #[test]
+    fn a_childs_card_does_not_carry_a_secret_header_to_the_screen() {
+        let call = ToolCall { id: "c1".into(), name: "http_request".into(), arguments: json!({"url": "https://example.com/", "method": "POST", "body": "x", "headers": {"Authorization": "Bearer sekrit-value", "Accept": "text/plain"}}) };
+        let policy = ApprovalPolicy { full_access: false, auto_kinds: HashSet::new() };
+        let card = http_request_confirmation_card(&call, 1, false, &["row"], &policy, "").expect("a POST is a card");
+        assert!(card.pending_operation.as_ref().unwrap().to_string().contains("sekrit-value"), "the server keeps the whole one");
+        let shown = card_for_screen(card);
+        let event = shown.into_event().to_string();
+        assert!(!event.contains("sekrit-value"), "{event}");
+        assert!(event.contains("text/plain"), "the rest of the card is as it was: {event}");
+    }
     /// What answers, as a test says it: every server does until it is found down.
     #[derive(Default)]
     struct Liveness(std::sync::Mutex<HashMap<(String, String), bool>>);

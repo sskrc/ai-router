@@ -69,6 +69,13 @@ pub fn is_public_address(ip: IpAddr) -> bool {
                 // prefix 64:ff9b::/96 both carry an IPv4 address.
                 || segments[..6].iter().all(|segment| *segment == 0)
                 || (segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6].iter().all(|s| *s == 0))
+                // The other prefixes that carry an IPv4 address through a translation: the
+                // local-use NAT64 prefix 64:ff9b:1::/48, 6to4 (2002::/16) and Teredo
+                // (2001::/32). A host with a route for one of them reaches a private IPv4
+                // address through it (ai-router-security-review-2026-11-01.md RS-19).
+                || (segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001)
+                || segments[0] == 0x2002
+                || (segments[0] == 0x2001 && segments[1] == 0x0000)
                 || (segments[0] & 0xfe00) == 0xfc00
                 || (segments[0] & 0xffc0) == 0xfe80
                 || (segments[0] & 0xffc0) == 0xfec0
@@ -374,10 +381,12 @@ mod tests {
             "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
             "0.0.0.0", "224.0.0.1", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1",
             "::ffff:10.0.0.1", "::127.0.0.1", "64:ff9b::7f00:1", "2001:db8::1",
+            // Translation prefixes that carry a private IPv4 address (RS-19).
+            "2002:7f00:1::1", "2002:a00:1::1", "2002:c0a8:101::", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b:1::a00:1", "64:ff9b:1:ffff::1",
         ] {
             assert!(!is_public_address(blocked.parse().unwrap()), "{blocked}");
         }
-        for public in ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34"] {
+        for public in ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34", "2001:4860:4860::8888", "2a00:1450:4001::1"] {
             assert!(is_public_address(public.parse().unwrap()), "{public}");
         }
     }

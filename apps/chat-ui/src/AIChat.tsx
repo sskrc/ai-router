@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { MessageBoundary } from './MessageBoundary';
 import { useIsCompact } from '@rag-system/ui-kit/hooks/useIsCompact';
 import useTimedNotice from './useTimedNotice';
 import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
@@ -242,8 +243,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                     <>
                         <ChatThreadView messages={thread.messages} older={{ has: thread.hasOlder, load: thread.loadOlder }}>
                             {thread.messages.map((msg, i) => (
+                                <MessageBoundary key={msg.rowKey ?? i}>
                                 <ChatMessage
-                                    key={msg.rowKey ?? i}
                                     message={msg}
                                     index={i}
                                     isMobile={isMobile}
@@ -262,6 +263,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                                     onLoadDetails={thread.loadMessageDetails}
                                     onDeleteCameraWords={thread.loading ? undefined : thread.deleteCameraWords}
                                 />
+                                </MessageBoundary>
                             ))}
                         </ChatThreadView>
 

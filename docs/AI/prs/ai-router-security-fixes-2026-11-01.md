@@ -50,3 +50,22 @@
 - 直し: `ai_router_unit_sandbox_lines` を足した。付けたもの: `NoNewPrivileges`・`ProtectSystem=strict`・`ProtectHome`・`PrivateTmp`・`ProtectKernelTunables`/`Modules`/`Logs`・`ProtectClock`・`ProtectHostname`・`LockPersonality`・`RestrictRealtime`・`RestrictSUIDSGID`・`RestrictAddressFamilies` (UNIX・INET・INET6・NETLINK)・`SystemCallFilter=@system-service @mount @sandbox`・`CapabilityBoundingSet` (CAP_CHOWN・CAP_DAC_OVERRIDE・CAP_FOWNER・CAP_KILL・CAP_SETGID・CAP_SETUID・CAP_SYS_ADMIN)・`ReadWritePaths` (データ・変換用の作業場所・MCP のホーム・/run)・`LimitNOFILE`・`TasksMax`。付けないもの: `PrivateDevices` (高解像度化が GPU のノードを使う)・`ProtectControlGroups` (子の cgroup を delegate している)・`RestrictNamespaces` (MCP のサーバーが user namespace を使うことがある)。
 - 能力の決め方: dev の使い捨てのユニット (本物と同じ性質) で、15 個の候補から 1 つずつ外し、変換用の子 (yt-dlp の代役) と stdio MCP を動かして、落ちたものを残した。`CAP_KILL`・`CAP_FOWNER` は、この 2 つの流れでは落ちなかったが、止めるとき・作ったファイルを直すときにコードが使うので残した。
 - 確かめ: 露出 9.6 → 4.4 (`systemd-analyze security`、使い捨てのユニット)。試験 `the_router_unit_keeps_only_what_its_children_need`。実ユニットの dev 反映は、このあとの「dev」に書く。
+
+## dev での確かめ (RS-2・RS-6)
+
+- `rag-system-dev` で、HEAD から `ai_router` (release) を作り直し (`clean-src-rs`)、`./async-setup.sh apply-config --dev` を当てた。ユニット `rag-ai-router` は新しい封じ込めで起動し (`systemd-analyze security` 9.6 → 4.4)、`ai-router.toml` に `hide_paths = ["/srv/rag-data", "/mnt"]`、`rag_loopback_guard` に変換用の uid の規則が入った。
+- `GET /api/fs/ai/status` が online、チャットの 1 往復 (`POST /api/fs/ai/chat`、`session_id` なし) が答えた。
+- RS-2 の実機: `permission_mode: full` と `auto_approve_kinds` を付けたチャットが、最初は 403 `approval_mode_not_allowed` になった。原因は 2 つで、`rag-system` のトークンに方針を当て直していなかったことと、RAG-System のバックエンドが利用者ごとに `narrow` なしで作る短いトークンが、最初の私の実装では `skip_confirmation` を引き継がなかったこと。後者は実装を方針の文書のとおりに戻して直し (上の RS-2 の項)、前者は `apply-config` が方針を当て直すように直した (`apply_ai_router_app_policy`)。当てた後は、`full` と `always_allow` 付きのチャットが答えた。
+- 使い捨てのルーター (別のポート・別のデータ・`systemd-run` の使い捨てユニット。共有の `rag-ai-router` の DB には触れていない) で、封じ込めの能力を 1 つずつ外して確かめた。終わったら片付けた。
+
+## 低の項目 (RS-14・15・16・18・19・20・22・24)
+
+- RS-14: `AI_ROUTER_EXTRA_TOML` が `listen`・`data_dir` を書き換えるのを、セットアップの TOML の合成が断る。
+- RS-15: `AI_ROUTER_DATA_DIR` の検査 (`ai_router_data_dir_problem`) が、必要な場所の親も断る。
+- RS-16: `http_request` の見出しの拒否の表が、前後に空白のある名前も見る。
+- RS-18: MCP の子には、ルーターの環境の変数名を `env -u` で渡し、環境を継がせない (コメントが事実と違っていた)。
+- RS-19: `is_public_address` に 6to4・Teredo・`64:ff9b:1::/48` を足した (`rag-core` の 1 か所)。
+- RS-20: サブエージェントの確認待ちのイベントでも、秘密の見出しを伏せる。
+- RS-22: ターンの記録の既定の場所を `data_dir` の下にし、リンクは辿らない。
+- RS-24: `unsupportedTransport` の `attachmentUrl` は投げず、描画の例外はメッセージ行ごとに受ける (`MessageBoundary`)。
+- RS-27 の一部: `docs/setup.md` の口の表を実際の規則 (AI サービスは root だけ・Ollama は root と ollama) に合わせ、AI ノードの完了表示の `Admin screen` を `AI_ROUTER_ADMIN_PUBLIC` で分け、full ノードでも平文の警告を出す。

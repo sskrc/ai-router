@@ -275,7 +275,8 @@ pub struct TraceConfig {
     pub include_text: bool,
     #[serde(default = "TraceConfig::default_preview")]
     pub preview_chars: usize,
-    /// Where it is written (absolute); none: the system's temporary directory.
+    /// Where it is written (absolute); none: `chat-trace.log` in `data_dir` (a place of root's, 0700, not
+    /// the shared `/tmp`: what a turn says is in it, ai-router-security-review-2026-11-01.md RS-22).
     #[serde(default)]
     pub path: Option<PathBuf>,
     /// Rotated once it would pass this; 0 does not rotate.
@@ -386,10 +387,12 @@ impl HarnessConfig {
                 max_bytes: trace.max_bytes,
             },
             pending_ttl,
-            // The router starts no stdio MCP server with the secrets of its own
-            // environment by name: it has none to hide (it reads no variable), and
-            // the launcher empties the server's environment.
-            environment_names: Vec::new(),
+            // A stdio MCP server is started with the router's own environment taken out
+            // of its own, by name (`env -u`): the launcher does not empty it by itself.
+            // The router reads no variable for its configuration, but what the unit
+            // gives it (an `EnvironmentFile` an operator added a key to) is not for a
+            // server to find (RS-18).
+            environment_names: rag_core::env::environment_names(),
             hidden_places,
         }
     }
@@ -687,6 +690,9 @@ impl Config {
             }
             config.public_url = Some(public_url);
         }
+        if config.harness.trace.path.is_none() {
+            config.harness.trace.path = Some(config.data_dir.join("chat-trace.log"));
+        }
         let harness = &config.harness;
         if let Some(url) = &harness.searxng_url {
             let parsed = url::Url::parse(url.trim()).map_err(|error| format!("harness.searxng_url: {error}"))?;
@@ -760,6 +766,21 @@ mod tests {
 
     /// What else the converters and the MCP servers do not see is written as plain
     /// absolute paths; anything else stops the start (RS-4).
+    /// The turn's trace goes under the data directory unless the file says another place (not
+    /// the shared `/tmp`), and a stdio MCP server is started with the router's environment
+    /// taken out of its own (RS-18, RS-22).
+    #[test]
+    fn the_trace_is_kept_in_the_data_directory_and_the_environment_is_named() {
+        let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/var/lib/ai-router\"\n";
+        let config = Config::parse(head).unwrap();
+        assert_eq!(config.harness.trace.path.as_deref(), Some(Path::new("/var/lib/ai-router/chat-trace.log")));
+        let own = Config::parse(&format!("{head}[harness.trace]\npath = \"/srv/trace.log\"")).unwrap();
+        assert_eq!(own.harness.trace.path.as_deref(), Some(Path::new("/srv/trace.log")));
+        let deployment = config.harness.deployment(Duration::from_secs(60), Vec::new());
+        assert!(deployment.environment_names.iter().any(|name| name == "PATH"), "the process's variables are named, so that `env -u` takes them out: {:?}", deployment.environment_names);
+        assert_eq!(deployment.trace.path, Path::new("/var/lib/ai-router/chat-trace.log"));
+    }
+
     #[test]
     fn the_places_to_hide_are_plain_absolute_paths() {
         let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n";
