@@ -362,7 +362,8 @@
         },
         "simulation": {
             "size": "{{size}} KB",
-            "note": "Runs the code the model wrote inside a frame that cannot reach the network. Nothing runs until you press Run.",
+            "note": "Runs the code the model wrote inside a frame that cannot reach the app's data. Nothing runs until you press Run.",
+            "firstRun": "This is code the model wrote. Read it below, then press Run. Nothing runs until you do. The frame cannot reach the app's data, storage or sign-in, but some browsers let a page send data out with WebRTC, so do not run code you have not read.",
             "run": "Run",
             "stop": "Stop",
             "expand": "Enlarge",

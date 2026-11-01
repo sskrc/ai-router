@@ -8,6 +8,7 @@ import { useSimulationHtml } from './useSimulationHtml';
 import { useChatHost } from './chatHost';
 import { CodeBlock } from './CodeBlock';
 import { useModalLayer } from '@rag-system/ui-kit/hooks/useModalLayer';
+import { markRun, wasRun } from './simulationReviewed';
 import styles from './SimulationCard.module.css';
 
 interface SimulationCardProps {
@@ -19,14 +20,17 @@ interface SimulationCardProps {
  * runs it, and its source.
  *
  * The page is the model's, written from whatever it had read, so nothing
- * runs until the button is pressed. It runs in `simulation-frame.html`: a
- * sandbox with an opaque origin (no session, no storage) under a policy
- * that loads nothing and opens no connection of its own kind (WebRTC aside: the policy file says what holds there), held by `simulation-host.html`,
- * whose policy keeps the frame from being sent to another address. The two
- * pages are the package's (`assets/`) and the app serves them; where it does
- * is `ChatHost.simulationPage`, which has no default: without it the card says
- * the app cannot run simulations and still shows the source. The source is
- * one click away for whoever wants to read what is about to run
+ * runs until the button is pressed, and the first time it is shown, its code is
+ * open above the button (`simulationReviewed.ts`): the reader runs what they
+ * could read. It runs in `simulation-frame.html`: a sandbox with an opaque
+ * origin (no session, no storage of the app's) under a policy that loads
+ * nothing and opens no connection of its own kind, held by
+ * `simulation-host.html`, whose policy keeps the frame from being sent to
+ * another address. WebRTC is the one way out that policy does not close in
+ * every browser (the policy file says), which is why the code is shown first.
+ * The two pages are the package's (`assets/`) and the app serves them; where
+ * it does is `ChatHost.simulationPage`, which has no default: without it the
+ * card says the app cannot run simulations and still shows the source
  * (chat-features-2026-10-22.md M).
  */
 const SimulationCard: React.FC<SimulationCardProps> = ({ simulation }) => {
@@ -35,8 +39,10 @@ const SimulationCard: React.FC<SimulationCardProps> = ({ simulation }) => {
     const [expanded, setExpanded] = useState(false);
     const titleId = useId();
     const layerRef = useModalLayer<HTMLDivElement>('all', { onEscape: () => setExpanded(false) });
+    const [reviewed] = useState(() => wasRun(simulation.id));
     const [running, setRunning] = useState(false);
-    const [showSource, setShowSource] = useState(false);
+    // The code is open the first time: what is about to run is there to be read.
+    const [showSource, setShowSource] = useState(() => !reviewed);
     const page = useSimulationHtml(simulation.id, running || showSource);
     return (
         <div className={styles.card}>
@@ -44,14 +50,17 @@ const SimulationCard: React.FC<SimulationCardProps> = ({ simulation }) => {
                 <span className={styles.title}>{simulation.title}</span>
                 <span className={styles.size}>{t('chat.simulation.size', { size: (simulation.size / 1024).toFixed(1) })}</span>
             </div>
-            <p className={styles.note}>{simulationPage === undefined ? t('chat.simulation.unavailable') : t('chat.simulation.note')}</p>
+            <p className={styles.note}>{simulationPage === undefined ? t('chat.simulation.unavailable') : reviewed ? t('chat.simulation.note') : t('chat.simulation.firstRun')}</p>
             <div className={styles.actions}>
                 {simulationPage !== undefined && (
                     <button
                         type="button"
                         className={`ui-secondary-action ${styles.action}`}
                         aria-pressed={running}
-                        onClick={() => setRunning((on) => !on)}
+                        onClick={() => {
+                            if (!running) markRun(simulation.id);
+                            setRunning((on) => !on);
+                        }}
                     >
                         {running ? <Square size={13} /> : <Play size={13} />}
                         {running ? t('chat.simulation.stop') : t('chat.simulation.run')}

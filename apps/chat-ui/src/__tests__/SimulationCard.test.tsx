@@ -35,6 +35,7 @@ beforeEach(() => {
     document.body.appendChild(host);
     root = createRoot(host);
     api.readPage.mockReset();
+    window.sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -46,11 +47,42 @@ const simulation = { id: 'sim-1', title: '振り子', size: 2048 };
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find((b) => b.textContent === label)!;
 
 describe('SimulationCard', () => {
-    it('reads and runs nothing until it is asked to', async () => {
+    it('shows the code first, with a word of what it is, and runs nothing until it is asked to (RS-28)', async () => {
+        api.readPage.mockResolvedValue('<p id="src">x</p>');
         await act(async () => draw(<SimulationCard simulation={simulation} />));
         expect(host.textContent).toContain('振り子');
-        expect(api.readPage).not.toHaveBeenCalled();
+        expect(host.textContent).toContain('chat.simulation.firstRun');
+        expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
         expect(host.querySelector('iframe')).toBeNull();
+    });
+
+    it('is shown as before once the reader has run it: the code closed, nothing run by itself, in this tab', async () => {
+        api.readPage.mockResolvedValue('<canvas></canvas>');
+        await act(async () => draw(<SimulationCard simulation={simulation} />));
+        await act(async () => button('chat.simulation.run').click());
+        expect(host.querySelector('iframe')).not.toBeNull();
+        // The card drawn again (a reload of the conversation, another message): no first-run word, no code open, no frame.
+        act(() => root.unmount());
+        root = createRoot(host);
+        api.readPage.mockClear();
+        await act(async () => draw(<SimulationCard simulation={simulation} />));
+        expect(host.textContent).toContain('chat.simulation.note');
+        expect(host.textContent).not.toContain('chat.simulation.firstRun');
+        expect(host.querySelector('pre')).toBeNull();
+        expect(host.querySelector('iframe')).toBeNull();
+        expect(api.readPage).not.toHaveBeenCalled();
+        // Another simulation is another code: shown first again.
+        await act(async () => draw(<SimulationCard key="sim-2" simulation={{ ...simulation, id: 'sim-2' }} />));
+        expect(host.textContent).toContain('chat.simulation.firstRun');
+    });
+
+    it('does not mix with "always allow": it is kept apart from the grants', async () => {
+        api.readPage.mockResolvedValue('<canvas></canvas>');
+        await act(async () => draw(<SimulationCard simulation={simulation} />));
+        await act(async () => button('chat.simulation.run').click());
+        const keys = Object.keys(window.sessionStorage);
+        expect(keys).toEqual(['aiChat.simulationsRun']);
+        expect(keys.some((key) => key.startsWith('aiChat.alwaysAllow'))).toBe(false);
     });
 
     it('runs the page in the closed frame once the button is pressed', async () => {
@@ -82,6 +114,10 @@ describe('SimulationCard', () => {
     it('shows the source without running it', async () => {
         api.readPage.mockResolvedValue('<p id="src">x</p>');
         await act(async () => draw(<SimulationCard simulation={simulation} />));
+        // Open the first time; hidden and shown again by the button.
+        expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
+        await act(async () => button('chat.simulation.hideSource').click());
+        expect(host.querySelector('pre')).toBeNull();
         await act(async () => button('chat.simulation.showSource').click());
         expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
         expect(host.querySelector('iframe')).toBeNull();
@@ -100,7 +136,7 @@ describe('SimulationCard', () => {
         expect(button('chat.simulation.run')).toBeUndefined();
         expect(host.textContent).toContain('chat.simulation.unavailable');
         expect(host.textContent).not.toContain('chat.simulation.note');
-        await act(async () => button('chat.simulation.showSource').click());
+        expect(host.textContent).not.toContain('chat.simulation.firstRun');
         expect(host.querySelector('pre')?.textContent).toBe('<p id="src">x</p>');
         expect(host.querySelector('iframe')).toBeNull();
     });
