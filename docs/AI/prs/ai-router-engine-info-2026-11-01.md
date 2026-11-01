@@ -54,4 +54,14 @@ C4 でファイルのジョブの「エンジンを動かす所」は AI-Router 
 
 ## dev での確かめ
 
-(下に追記する)
+コミット `874f5a71` (`e63821b4` を含む。ほかの段の文書だけの差) を `git archive` で別名の clean-src に展開し、`fs`・`rag_index_worker`・`ai_router`・`ai_router_image` を `RAG_BUILD_*` を渡して release で作り直した (3 分 5 秒)。`rag-ai-router`・`rag-backend`・`rag-index-worker` を入れ直し、`/api/fs/system/version` が `874f5a71`・`dirty: false`。
+
+| 確かめ | 結果 |
+| --- | --- |
+| `GET /v1/engines` (rag-system のトークン) | 実のエンジンから出た: 分離 = `UVR-MDX-NET-Inst_HQ_3` (stem は vocals・instrumental)、読み上げ = kokoro (声 25・言語 8)、高解像度化 = 6 モデル・24 百万画素。`image-gen`・`music` は表に行が無いので、項目はあって中は空 (`max_side: 0`・`engines: []`)。`capabilities` の同じ系統は `unavailable` |
+| `GET /api/fs/jobs/separation/models`・`/ai/speech/engine` | 同じ形で、AI-Router の答えから (モデル 1 件・kokoro の自己紹介とクレジット) |
+| 読み上げ (行を名指ししない) | `POST /api/fs/ai/speech` が 200 (WAV 142,844 バイト、10.4 秒)。声が無いと 422。途中、別のセッションが kokoro を再起動した間 (行が `down`) は 503 (`model_down`) で、戻ると通った |
+| 分離 (行を名指ししない) | `voice.wav` (読み上げの音) が `completed`。`voice (ボーカル).flac`・`voice (伴奏).flac`。存在しないモデルは 400 (`The model nope is not one that may be used`) |
+| 片づけ | AI-Router の `jobs`・`files` は 0。試験のフォルダ (`r8-check`) と作業の写しは消した |
+
+**未**: 音楽・カバー・画像の生成 (dev の AI-Router に系統が無い。試験だけ)・画面 (ブラウザ) での選択肢の見え方・AI-Router が答えないときの縮退の実機 (試験だけ: `services::ai_router` の「遅い間は残る・ルートが無ければ空」と、`api::jobs`・`separation` の「選択肢が空なら出ない・`Disabled`」)。
