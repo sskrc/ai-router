@@ -29,6 +29,9 @@ pub struct TokenRecord {
     pub policy: Policy,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// The user a short token is for (`session_tokens`); none for a token an
+    /// admin made.
+    pub end_user: Option<String>,
 }
 
 /// A new token's secret, shown once. Its `Debug` says nothing, so it does not
@@ -70,7 +73,7 @@ fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<(TokenRecord, String)>
     let policy = serde_json::from_str::<Policy>(&policy)
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
     Ok((
-        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)? },
+        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)?, end_user: None },
         row.get(2)?,
     ))
 }
@@ -86,7 +89,7 @@ pub fn create(db: &Db, name: &str, policy: Policy) -> Result<(TokenRecord, Secre
     }
     policy.validate()?;
     let secret = generate();
-    let record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None };
+    let record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None, end_user: None };
     let policy_json = serde_json::to_string(&record.policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

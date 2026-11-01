@@ -107,3 +107,29 @@ CREATE TABLE jobs (
 ) WITHOUT ROWID;
 
 CREATE INDEX jobs_owner ON jobs(owner, created_at);
+
+-- A card waiting for a click (ai-router-2026-11-01.md section 7): what a turn
+-- asked the user to approve, which outlives the turn and a restart. `id` is the
+-- card's operation id; `owner` is the token (and the end user the caller
+-- named), and nobody else takes the card. The router runs what is stored
+-- here, never what a click carries.
+CREATE TABLE cards (
+    id         TEXT PRIMARY KEY,
+    owner      TEXT NOT NULL,
+    -- The turn that made it.
+    turn_id    TEXT,
+    -- The card as JSON.
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX cards_owner ON cards(owner, created_at);
+CREATE INDEX cards_expiry ON cards(expires_at);
+
+-- What only the router knows: the key that signs short tokens (section 5). It
+-- is made when the database is, and never leaves this file.
+CREATE TABLE secrets (
+    name  TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+) WITHOUT ROWID;

@@ -27,6 +27,10 @@ path = "src/bin/ai_router_image.rs"
 
 [dependencies]
 rag-core = { path = "../core" }
+# The chat's harness, which the turn API runs (ai-router-2026-11-01.md R6). It
+# builds on rag-core alone, as this crate does.
+ai-harness = { path = "../harness" }
+async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.31.0", features = ["bundled"] }
@@ -53,7 +57,7 @@ toml = { version = "1.1", default-features = false, features = ["std", "serde", 
 [dev-dependencies]
 # The engines that speak the protocols of the heavy services, for the tests.
 rag-core = { path = "../core", features = ["test-support"] }
-async-trait = "0.1"
+ai-harness = { path = "../harness", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 uuid = { version = "1.11.0", features = ["v4"] }

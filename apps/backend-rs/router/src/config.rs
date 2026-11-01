@@ -30,6 +30,15 @@
 //! tile_sizes     = [128, 96, 64]   # tried in this order while an attempt fails for want of memory
 //! max_megapixels = 24              # the largest picture taken in (the output is up to 4 times a side)
 //!
+//! # The turn API (all optional; the values below are the defaults).
+//! [turns]
+//! code_sandbox         = false   # `run_code`: the model's Python in a container (needs docker on this machine)
+//! http_request         = false   # `http_request`: the model's own requests to public sites
+//! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read (`*.example.com`)
+//! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
+//! card_ttl_seconds     = 21600   # how long a card waits for a click
+//! max_running          = 16      # turns running at once, all tokens together
+//!
 //! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
 //! # group on another machine, or one of several GPUs of this one). Without
 //! # either, the models of the group are loaded one at a time.
@@ -74,10 +83,64 @@ pub struct Config {
     pub files: FilesConfig,
     #[serde(default)]
     pub upscale: UpscaleConfig,
+    #[serde(default)]
+    pub turns: TurnsConfig,
     /// What the file says of a group's device, by the group's name in the
     /// endpoint table.
     #[serde(default)]
     pub groups: BTreeMap<String, GroupConfig>,
+}
+
+/// The turn API's switches and times (ai-router-2026-11-01.md section 7).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnsConfig {
+    /// `run_code`, which runs the model's Python in a container, is off until
+    /// the operator turns it on (as RAG-System's switch is).
+    #[serde(default)]
+    pub code_sandbox: bool,
+    /// `http_request`, off until the operator turns it on.
+    #[serde(default)]
+    pub http_request: bool,
+    /// The hosts a read by `http_request` may reach without a card after something
+    /// was read.
+    #[serde(default)]
+    pub http_allow_hosts: String,
+    /// How long a turn waits for the caller's tool to answer.
+    #[serde(default = "TurnsConfig::default_host_call")]
+    pub host_call_seconds: u64,
+    /// How long a card waits for a click.
+    #[serde(default = "TurnsConfig::default_card_ttl")]
+    pub card_ttl_seconds: u64,
+    /// How many turns run at once.
+    #[serde(default = "TurnsConfig::default_max_running")]
+    pub max_running: usize,
+}
+
+impl TurnsConfig {
+    fn default_host_call() -> u64 {
+        600
+    }
+    fn default_card_ttl() -> u64 {
+        6 * 60 * 60
+    }
+    fn default_max_running() -> usize {
+        16
+    }
+
+    pub fn host_call(&self) -> Duration {
+        Duration::from_secs(self.host_call_seconds.max(1))
+    }
+
+    pub fn card_ttl(&self) -> Duration {
+        Duration::from_secs(self.card_ttl_seconds.max(60))
+    }
+}
+
+impl Default for TurnsConfig {
+    fn default() -> Self {
+        Self { code_sandbox: false, http_request: false, http_allow_hosts: String::new(), host_call_seconds: Self::default_host_call(), card_ttl_seconds: Self::default_card_ttl(), max_running: Self::default_max_running() }
+    }
 }
 
 /// The arbiter's numbers (ai-router-2026-11-01.md sections 3 and 4).

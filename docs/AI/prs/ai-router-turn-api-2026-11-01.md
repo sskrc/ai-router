@@ -1,0 +1,58 @@
+# AI-Router: ターン API (段 R6、2026-11-01、途中)
+
+方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R6 (設計は §7)。
+前の段は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)・[ai-harness-crate-2026-11-01.md](ai-harness-crate-2026-11-01.md) (B5)。
+API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API」。
+
+**R6 はまだ ✅ ではない。** 段 (1) 骨組み・出来事・停止・つなぎ直し、(2) 呼び手のツールと確認待ち・期限・方針、(3) ハーネスの組み込みツール (ハーネスの 8 個と外部 MCP) が済み、(4) メディアのツール、(5) 短いトークン、(6) の残りの試験が残っている (下の「残したこと」)。
+
+## 何を変えたか
+
+`apps/backend-rs/router/src/turns/` に、`ai-harness` のループを動かすターン API を置いた。ルーターは `fs` に頼らず、ハーネスの口 (`ports`・`OwnHosts` ほか) を自分の表で答える。
+
+| 何 | どこ |
+| --- | --- |
+| 道 5 つ (`POST /v1/turns`・`GET …/stream?after=`・`POST …/stop`・`…/host-results`・`…/decisions`) | `turns/api.rs`・`api.rs` |
+| 要求の読み (知らない欄は断る)・`messages` から読む欄だけ残す | `turns/request.rs` |
+| 動いているターン: 出来事の記録 (番号つき)・読み手が戻る道・止める印・答えを待つ呼び出し | `turns/live.rs` |
+| 呼び手のツール `RemoteHost`: `host_tool_call` を流れに出し、`host-results` の POST を待つ | `turns/remote.rs` |
+| ターンの始まりの検査と、ループを回すタスク。出来事は 1 本の列を通って記録に入るので、呼び手のツールの呼び出しもループの出来事と順番が崩れない | `turns/run.rs` |
+| ハーネスの出来事をプランの名前に (`draft_token`→`content`、`tool_result`→`tool_end` ほか。カードは `approval_required`・`ask_user`) | `turns/events.rs` |
+| ハーネスが頼む口: 設定 (ターンごとに作る)・確認待ちのカード (`router.db` の `cards`)・ターンのファイル (仮置き)・死活 | `turns/ports.rs` |
+| トークンの方針と要求の `builtin` を、ハーネスの `ToolPolicy` に | `turns/settings.rs` |
+| 結果の返っていない呼び出しを `transcript_append` から外す | `turns/transcript.rs` |
+| ハーネスが「アプリ」に頼むもの (保存先のフォルダ・画像の写し) のルーター側の答え | `turns/own.rs` |
+| 保持者の番号 (ハーネスは `u32` で利用者を数える) | `turns/users.rs` |
+| 設定 `[turns]`・表 `cards`・`secrets`・`TokenRecord::end_user` | `config.rs`・`schema.sql`・`tokens.rs` |
+| `FileStore`: id を指定して作ったファイルを置く `adopt_output_as`・同期で 1 行読む `get_now`・`room_left` を本番で使えるように | `files.rs` |
+| ハーネス: 前のやり取りを丸ごと (呼び出し・結果・思考の署名) 受ける `run_turn_over` と、窓に合わせて削る `fit_messages`。`run_turn` は今までどおり | `harness/src/turn_loop.rs` |
+
+## 判断
+
+- **会話はルーターが持たない。** 呼び手が `transcript_append` を保存し、`messages` で送り返す。RAG-System の `TurnDriver` が `transcript_append` を行に書かなかった理由 (置き場所が無い) は、呼び手が持てば無くなる。
+- **`transcript_append` から、結果の無い呼び出しを外す。** 止められたターンと、カードで止まったターンは、段の途中で終わる。結果のない呼び出しが残ると、モデルの server が履歴を断る。外した呼び出しの思考の署名 (`wire_blocks`) も一緒に外す。カードの呼び出しは、答え (`decisions`) の続きが `splice_into` で戻す。
+- **`decisions` は新しいターンの流れを返す。** 承認ならカードを実行し (呼び手のツールは、この流れで `execute` を頼む。呼び手は答えを返す流れを新しく持つ)、`operation_followup` が結果をモデルに伝え、続きが答える。拒否・質問の答えも同じ道。
+- **カードの持ち主は `token + end_user`。** `end_user` を名乗る呼び手は、同じ名前で答える。短いトークンは、`end_user` がトークンに入る。ターンを読む・止める・答える権利は、トークンだけで決める (`end_user` を名乗り直しても、ほかのトークンのターンは見えない)。
+- **ターンごとにハーネスの状態 (`ChatState`) を作る。** MCP の接続だけを全体で共有する。呼び手のツールの記録 (`HostRegistry`) と、実行したカードの記録 (`OperationRuns`) をターンごとに作ると、終わったターンの分が残らない (登録を消す口がハーネスに無い)。
+- **使える行はターンの設定の表にだけ入れる。** トークンの `models`・`services`・`external_providers` で絞った表と束を、ハーネスの設定に渡す。サブエージェント (`task`)・画像の説明が、トークンの使えない行を選ばない。
+- **ツールの方針の写し方。** ハーネスの方針は「名前のない提供元は on」、トークンの方針は「off」。機械にある提供元 (組み込み 7 つと、MCP の設定にあるサーバー) を全部書いて渡す。MCP のサーバーは `mcp_servers` に挙げたものだけが on。要求の `builtin` は、トークンが許すものの中でだけ狭める (ツール名だけを書くと、提供元がトークンのものなら on)。
+- **ファイルは `chat:<id>` で名指す。** 方針は `file:<id>` と書いたが、ハーネスの参照の頭 (`chat:`) は定数で、`run_code` の `input_files` もこれを読む。API の欄 (`input.files`・`files` の出来事) はファイルの id そのままで、モデルに伝わる名前だけ `chat:<id>`。ハーネスの `find` は `file:<id>` も受ける。
+- **ツールが作ったファイルは、ターンの終わりに仮置きへ。** ハーネスが名前をつけてから書く (読んだ名前のまま保存する) ので、`adopt_output_as` で同じ id で置く。容量に入らないものは `files` の `not_kept` で知らせる。ターンの中では、まだ仮置きに入る前の一時のファイルが `chat:<id>` で読める。
+- **ターンは Ollama の足りないモデルを取りに行く。** `ChatContext` の型 (`ModelCatalog<Pulls>`) が固定で、互換 API (`NoPull`) のようには断れない。(決めてほしいこと。下)
+- **ハーネスの環境変数は、ルーターのプロセスの環境から読まれる。** MCP の設定 (`AI_MCP_CONFIG_PATH`・`AI_MCP_CONFIG_JSON`)・`SEARXNG_URL`・`AI_WEB_SEARCH_ENABLED` などは、ハーネスが `rag_core::env` で読む。ルーターの TOML は環境変数を読まない約束だが、ハーネスの側は変えていない。R7 がユニットに書く。(決めてほしいこと。下)
+
+## 確かめたこと
+
+- `cargo test -p ai-router`: 253 件通過 (新規 27 件)。
+  - 出来事の記録 2 (後から来た読み手に記録と続きが順に届く・`after` で飛ばす・答えは 1 回だけ届く)、保持者の番号 1、トークンの方針の写し 4 (名前のない提供元は off・要求は狭めるだけ・知らない名前・表の絞り込み)、出来事の名前 3、外す呼び出し 2。
+  - ターン 12 (偽のモデルと、HTTP で答える偽の呼び手): 答えて `transcript_append` を返し、それを `messages` に足すと次のターンのモデルが前を読む・seq に欠けがない / 呼び手のツールが流れに出て、`tool_start` → `host_tool_call` → `tool_end` の順で、答えをモデルが読む / 確認の要るツール: `preview` → カード → `waiting_approval` (外した呼び出しが残らない) → 承認 → `execute` が `operation_ref` 付きで出る → 続きのターンが結果を踏まえて答える・カードは 1 回で取られる / 拒否は何も実行しない / カードは持ち主 (`end_user`・トークン・ターン) のもので、期限が切れたら無い / 止める (流れが終わり `stopped`・ほかのトークンは止められない) / 読み手が戻って `after` の次から続きを受け取り、待っていた呼び出しに答えて最後まで行く・最初から全部も読める・ほかのトークンは読めない / 答えのない呼び出しは時間切れでモデルに返って続く / 待っていない答えとほかのトークンへの答えは断る / 要求の誤りをコードで断る (14 通り) / モデルに出すツールが方針と `builtin` で変わる / 組み込みの `todo_write` が動く。
+- `cargo test -p ai-harness`: 42 件 (新規 1: 呼び出しの途中で切らず、質問から始める `fit_messages`)。
+- `cargo clippy --workspace --all-targets -- -D warnings`: 前から落ちる `subtitle_translate.rs` の 1 件だけ。
+
+## 残したこと
+
+- (3) の残り: 外部 MCP は、ハーネスの経路 (`McpHost`) に乗せたが、試験の MCP サーバーを動かして方針で断るところまでは確かめていない。`web_search`・`http_request`・`run_code`・`task` の動きもハーネス自身の試験が通している。ルーターの上での確かめは、ターンの `todo_write` までにとどまる。
+- (4) メディアのツール (文字起こし・フレーム・高解像度化・分離・ffmpeg の変換・生成・音楽・yt-dlp): 未。`own.rs` の `RouterOwn` が呼び手の形 (`HostTools`) を受ける口として用意してある。
+- (5) 短いトークン (`POST /v1/session-tokens`): 未。`TokenRecord::end_user`・`secrets` の表は用意した。
+- 画像をモデルに見せる写し (`ImageCopies`): 未 (`NoPictures` が断る)。変換用の子 `ai_router_image` に写しを作る命令を足す。
+- 実機 (実際の LLM と実際の呼び手): 未。R7 まで dev には入れない。

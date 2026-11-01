@@ -264,7 +264,7 @@ mod tests {
     ]"#;
 
     fn token(policy: &str) -> TokenRecord {
-        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None }
+        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None, end_user: None }
     }
 
     fn built(policy: &str) -> serde_json::Value {

@@ -384,7 +384,6 @@ impl FileStore {
     }
 
     /// How much more the holder may keep.
-    #[cfg(test)]
     pub async fn room_left(&self, owner: &str, policy: &Policy) -> std::result::Result<u64, FileError> {
         let owner = owner.to_string();
         let used = self.db.run(move |db| db.with(|conn| used_by(conn, &owner, now_ms()))).await?;
@@ -396,7 +395,7 @@ impl FileStore {
     /// already has is that file again (with its time renewed).
     pub async fn commit_upload(&self, owner: &str, policy: &Policy, spooled: Spooled, name: &str) -> std::result::Result<FileRecord, FileError> {
         let sniffed = spooled.sniffed().ok_or(FileError::Unsupported)?;
-        self.commit(owner, policy, spooled, name, sniffed.kind, sniffed.mime, Origin::Upload, None).await
+        self.commit(owner, policy, spooled, name, sniffed.kind, sniffed.mime, Origin::Upload, None, None).await
     }
 
     /// Take a file a job made (at `path`, from [`Self::temp_path`]) in as the
@@ -404,6 +403,18 @@ impl FileStore {
     /// of the engine's reply by the shape the protocol says.
     #[allow(clippy::too_many_arguments)]
     pub async fn adopt_output(&self, owner: &str, policy: &Policy, path: PathBuf, name: &str, kind: Kind, mime: &str, job_id: Option<&str>) -> std::result::Result<FileRecord, FileError> {
+        self.adopt(owner, policy, path, name, kind, mime, job_id, None).await
+    }
+
+    /// [`Self::adopt_output`] under the id `id`: a turn's tool filed the file
+    /// under it, and the model has read it by that name.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn adopt_output_as(&self, id: &str, owner: &str, policy: &Policy, path: PathBuf, name: &str, kind: Kind, mime: &str) -> std::result::Result<FileRecord, FileError> {
+        self.adopt(owner, policy, path, name, kind, mime, None, Some(id.to_string())).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn adopt(&self, owner: &str, policy: &Policy, path: PathBuf, name: &str, kind: Kind, mime: &str, job_id: Option<&str>, id: Option<String>) -> std::result::Result<FileRecord, FileError> {
         let spooled = tokio::task::spawn_blocking(move || -> std::io::Result<Spooled> {
             use std::io::Read;
             let mut file = std::fs::File::open(&path)?;
@@ -427,11 +438,11 @@ impl FileStore {
         if spooled.bytes > self.config.max_file_bytes() {
             return Err(FileError::TooLarge);
         }
-        self.commit(owner, policy, spooled, name, kind, mime, Origin::Output, job_id).await
+        self.commit(owner, policy, spooled, name, kind, mime, Origin::Output, job_id, id).await
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn commit(&self, owner: &str, policy: &Policy, spooled: Spooled, name: &str, kind: Kind, mime: &str, origin: Origin, job_id: Option<&str>) -> std::result::Result<FileRecord, FileError> {
+    async fn commit(&self, owner: &str, policy: &Policy, spooled: Spooled, name: &str, kind: Kind, mime: &str, origin: Origin, job_id: Option<&str>, id: Option<String>) -> std::result::Result<FileRecord, FileError> {
         if policy.files_bytes == 0 {
             return Err(FileError::NotAllowed);
         }
@@ -445,6 +456,7 @@ impl FileStore {
             mime: mime.to_string(),
             origin,
             job_id: job_id.map(str::to_string),
+            id,
         };
         let outcome = self.db.run(move |db| db.with(|conn| store.commit_in(conn, spooled, incoming))).await;
         outcome?
@@ -507,7 +519,7 @@ impl FileStore {
             spooled.path = None;
         }
         let record = FileRecord {
-            id: new_id(),
+            id: incoming.id.unwrap_or_else(new_id),
             owner: incoming.owner,
             sha256: spooled.sha256.clone(),
             bytes: spooled.bytes,
@@ -590,6 +602,15 @@ impl FileStore {
             })
             .await;
         found.ok().flatten()
+    }
+
+    /// [`Self::get`] for a caller that cannot wait (the turn loop's file ports
+    /// are not async): a short read of one row.
+    pub fn get_now(&self, owner: &str, id: &str) -> Option<FileRecord> {
+        self.db
+            .with(|conn| Ok(conn.query_row(&format!("SELECT {COLUMNS} FROM files WHERE id = ?1 AND owner = ?2 AND expires_at > ?3"), params![id, owner, now_ms()], record_of).optional()?))
+            .ok()
+            .flatten()
     }
 
     /// Where the bytes of `record` are, for a caller that reads them.
@@ -751,6 +772,9 @@ struct Incoming {
     mime: String,
     origin: Origin,
     job_id: Option<String>,
+    /// The id the row is to have, when the caller already told it of the file
+    /// (a turn's tool named it in what the model read); none: a new one.
+    id: Option<String>,
 }
 
 /// The bytes the holder's rows hold (not counting the ones that ran out).

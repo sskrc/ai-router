@@ -75,7 +75,7 @@ impl PullModel for NoPull {
 pub struct Serving {
     pub http: LlmHttp,
     pub catalog: ModelCatalog<NoPull>,
-    pub slots: LlmSlots,
+    pub slots: Arc<LlmSlots>,
     pub choice: Arc<RowChoice>,
     pub limits: Arc<Limits>,
     pub slot_wait: Duration,
@@ -105,7 +105,7 @@ impl Serving {
         Self {
             http,
             catalog: ModelCatalog::new(NoPull),
-            slots: LlmSlots::default(),
+            slots: Arc::default(),
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
             slot_wait: SLOT_WAIT,
@@ -123,7 +123,7 @@ impl Serving {
         self.previous.lock().get(&(token.to_string(), bundle.to_string())).cloned()
     }
 
-    fn remember(&self, token: &str, bundle: &str, row: &str) {
+    pub(crate) fn remember(&self, token: &str, bundle: &str, row: &str) {
         let mut previous = self.previous.lock();
         if previous.len() >= MAX_REMEMBERED {
             previous.clear();

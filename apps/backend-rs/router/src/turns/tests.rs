@@ -1,0 +1,454 @@
+//! The turn API against a model made in the tests and a caller that answers by
+//! HTTP, as a real caller does: a turn that answers, a tool of the caller that
+//! reads, a card that is approved, a turn that is stopped, a reader that comes
+//! back, and what the token's policy and the request refuse.
+
+use crate::config::TurnsConfig;
+use crate::testing::{Answer, Env};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use futures::StreamExt;
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
+use tower::ServiceExt;
+
+// ------------------------------------------------------------- the model
+
+/// A chat completions server that streams its replies in order, one a request
+/// (a reply is the `delta` of the stream), and keeps the bodies it was sent.
+#[derive(Clone)]
+struct Model {
+    seen: Arc<Mutex<Vec<Value>>>,
+    delay: Duration,
+}
+
+async fn model(replies: Vec<Value>) -> (String, Model) {
+    model_slow(replies, Duration::ZERO).await
+}
+
+async fn model_slow(replies: Vec<Value>, delay: Duration) -> (String, Model) {
+    use axum::routing::post;
+    let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
+    let fake = Model { seen: Arc::default(), delay };
+    let (queue, kept) = (replies, fake.clone());
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let (queue, kept) = (queue.clone(), kept.clone());
+            async move {
+                kept.seen.lock().push(body);
+                let delta = queue.lock().pop_front().unwrap_or_else(|| json!({"content": "(no more)"}));
+                let first = format!("data: {}\n\n", json!({"choices": [{"delta": {"content": ""}}]}));
+                let rest = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": delta}]}));
+                // The answer starts at once and goes on after `delay`.
+                let delay = kept.delay;
+                let chunks = futures::stream::unfold(0, move |at| {
+                    let (first, rest) = (first.clone(), rest.clone());
+                    async move {
+                        match at {
+                            0 => Some((Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(first)), 1)),
+                            1 => {
+                                tokio::time::sleep(delay).await;
+                                Some((Ok(axum::body::Bytes::from(rest)), 2))
+                            }
+                            _ => None,
+                        }
+                    }
+                });
+                axum::response::Response::builder().header("Content-Type", "text/event-stream").body(Body::from_stream(chunks)).unwrap()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}/v1"), fake)
+}
+
+fn call_of(id: &str, name: &str, arguments: Value) -> Value {
+    json!({"tool_calls": [{"index": 0, "id": id, "function": {"name": name, "arguments": arguments.to_string()}}]})
+}
+
+fn said(text: &str) -> Value {
+    json!({"content": text})
+}
+
+// -------------------------------------------------------------- the caller
+
+const POLICY: &str = r#"{"models": ["*"], "services": ["llm"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 10485760, "tools": {"providers": {"builtin:agent": true}}}"#;
+
+fn env_on(base: &str) -> Env {
+    Env::new(json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]))
+}
+
+fn events_of(text: &str) -> Vec<Value> {
+    text.lines().filter_map(|line| line.strip_prefix("data: ")).filter_map(|data| serde_json::from_str(data).ok()).collect()
+}
+
+fn types(events: &[Value]) -> Vec<&str> {
+    events.iter().filter_map(|event| event["type"].as_str()).collect()
+}
+
+fn end_of(events: &[Value]) -> &Value {
+    events.iter().rev().find(|event| event["type"] == "turn_end").expect("the turn ended")
+}
+
+/// What the caller answers to an event: a call of its tool, by its `call_id`.
+type Reply = Box<dyn FnMut(&Value) -> Option<(String, Value)> + Send>;
+
+/// Opens the stream of `request`, reads it as it comes, and answers the calls
+/// of the caller's tools by `reply`, as a caller does by POST.
+async fn follow(env: &Env, token: &str, path: &str, body: Value, reply: Reply) -> (StatusCode, Vec<Value>, String) {
+    open(env, token, "POST", path, body, reply).await
+}
+
+async fn open(env: &Env, token: &str, method: &str, path: &str, body: Value, mut reply: Reply) -> (StatusCode, Vec<Value>, String) {
+    let request = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let response = env.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let turn_id = response.headers().get("x-turn-id").and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
+    if status != StatusCode::OK {
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        return (status, vec![serde_json::from_slice(&bytes).unwrap_or(Value::Null)], turn_id);
+    }
+    let mut stream = response.into_body().into_data_stream();
+    let (mut text, mut seen) = (String::new(), 0usize);
+    while let Some(chunk) = stream.next().await {
+        text.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        let events = events_of(&text);
+        for event in &events[seen..] {
+            if let Some((call_id, outcome)) = reply(event) {
+                let (app, token, path) = (env.app.clone(), token.to_string(), format!("/v1/turns/{turn_id}/host-results"));
+                let body = json!({"call_id": call_id, "outcome": outcome});
+                tokio::spawn(async move {
+                    let request = Request::builder().method("POST").uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+                    let _ = app.oneshot(request).await;
+                });
+            }
+        }
+        seen = events.len();
+    }
+    (status, events_of(&text), turn_id)
+}
+
+fn no_reply() -> Reply {
+    Box::new(|_| None)
+}
+
+/// A caller whose tool `name` answers `outcome` whatever it is asked.
+fn answering(name: &'static str, outcome: Value) -> Reply {
+    Box::new(move |event| (event["type"] == "host_tool_call" && event["name"] == name).then(|| (event["call_id"].as_str().unwrap().to_string(), outcome.clone())))
+}
+
+fn notes_tool() -> Value {
+    json!({"name": "find_note", "description": "メモを探す", "input_schema": {"type": "object"}, "reads": true})
+}
+
+fn write_tool() -> Value {
+    json!({"name": "write_note", "description": "メモを書く", "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}}, "approval": "always", "preview": true})
+}
+
+// ------------------------------------------------------------------ tests
+
+/// A turn answers, streams its answer, and hands back what it added; the
+/// router keeps no conversation, so the next turn is given that back.
+#[tokio::test]
+async fn a_turn_answers_and_the_caller_keeps_the_conversation() {
+    let (base, fake) = model(vec![said("はい、こんにちは"), said("英語では Hello です")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+
+    let (status, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "こんにちはと言って"}}), no_reply()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(turn_id.starts_with("turn_"));
+    assert_eq!(types(&events)[0], "turn_started");
+    assert!(events.iter().any(|event| event["type"] == "content" && event["content"] == "はい、こんにちは"));
+    let end = end_of(&events);
+    assert_eq!((end["status"].as_str(), end["answer"].as_str()), (Some("done"), Some("はい、こんにちは")));
+    let append = end["transcript_append"].as_array().unwrap().clone();
+    assert_eq!(append.iter().map(|message| message["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant"]);
+    assert!(append[0]["content"].as_str().unwrap().contains("こんにちはと言って"));
+
+    // The seqs run from 0 without a gap.
+    let seqs: Vec<u64> = events.iter().filter_map(|event| event["seq"].as_u64()).collect();
+    assert_eq!(seqs, (0..events.len() as u64).collect::<Vec<_>>());
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "messages": append, "input": {"text": "英語では?"}}), no_reply()).await;
+    assert_eq!(end_of(&events)["answer"], "英語では Hello です");
+    let sent = fake.seen.lock()[1]["messages"].to_string();
+    assert!(sent.contains("こんにちはと言って") && sent.contains("はい、こんにちは") && sent.contains("英語では?"), "the model read the turn before: {sent}");
+}
+
+/// The caller's tool is asked over the stream and answered by a POST, and the
+/// model reads what it answered.
+#[tokio::test]
+async fn a_tool_of_the_caller_is_asked_over_the_stream() {
+    let (base, fake) = model(vec![call_of("c1", "find_note", json!({"q": "買い物"})), said("買い物リストでした")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let found = json!({"status": "done", "content": "メモ: 牛乳と卵"});
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "メモを探して"}}), answering("find_note", found)).await;
+
+    let call = events.iter().find(|event| event["type"] == "host_tool_call").expect("the call went out");
+    assert_eq!((call["name"].as_str(), call["phase"].as_str(), call["arguments"]["q"].as_str()), (Some("find_note"), Some("execute"), Some("買い物")));
+    let order = types(&events);
+    let (start, call_at, end_at) = (order.iter().position(|t| *t == "tool_start").unwrap(), order.iter().position(|t| *t == "host_tool_call").unwrap(), order.iter().position(|t| *t == "tool_end").unwrap());
+    assert!(start < call_at && call_at < end_at, "in the order they happened: {order:?}");
+    let end = end_of(&events);
+    assert_eq!(end["status"], "done");
+    let roles: Vec<&str> = end["transcript_append"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, ["user", "assistant", "tool", "assistant"]);
+    assert!(end["transcript_append"][2]["content"].as_str().unwrap().contains("牛乳と卵"));
+    let second = fake.seen.lock()[1]["messages"].to_string();
+    assert!(second.contains("牛乳と卵"), "the model read the caller's answer");
+}
+
+/// A tool that asks first: the preview, the card, the turn that stops; then the
+/// answer to the card, the run, and the turn that goes on from it.
+#[tokio::test]
+async fn a_card_is_previewed_approved_run_and_the_turn_goes_on() {
+    let (base, fake) = model(vec![call_of("c1", "write_note", json!({"text": "牛乳"})), said("書きました")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let preview = json!({"status": "preview", "card": {"title": "メモを書く", "summary": "「牛乳」を書きます", "preview": {"format": "text", "body": "牛乳"}}, "operation_ref": "ref-1"});
+
+    let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [write_tool()], "input": {"text": "牛乳とメモして"}}), answering("write_note", preview)).await;
+
+    let call = events.iter().find(|event| event["type"] == "host_tool_call").unwrap();
+    assert_eq!(call["phase"], "preview");
+    let card = events.iter().find(|event| event["type"] == "approval_required").expect("the card");
+    assert_eq!((card["card"]["title"].as_str(), card["card"]["summary"].as_str()), (Some("メモを書く"), Some("「牛乳」を書きます")));
+    assert_eq!(card["approval_key"], "host:app:write_note");
+    let end = end_of(&events);
+    assert_eq!(end["status"], "waiting_approval");
+    assert_eq!(fake.seen.lock().len(), 1, "the turn stopped at the card");
+    let operation_id = card["operation_id"].as_str().unwrap().to_string();
+    assert_eq!(end["operations"], json!([operation_id]));
+    let append = end["transcript_append"].as_array().unwrap().clone();
+    assert!(append.iter().all(|message| message.get("tool_calls").is_none()), "the call the card stands for is not left without a result: {append:?}");
+
+    // The click: the card is run by the caller's tool (`execute`, with the
+    // reference the preview gave), and the turn goes on.
+    let done = json!({"status": "done", "content": "書き込みました"});
+    let decision = json!({"model": "row", "tools": [write_tool()], "messages": append, "decision": {"operation_id": operation_id, "outcome": "approved"}});
+    let (status, events, again) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), decision, answering("write_note", done)).await;
+    assert_eq!(status, StatusCode::OK, "{events:?}");
+    assert_ne!(again, turn_id, "a turn of its own");
+    let execute = events.iter().find(|event| event["type"] == "host_tool_call").expect("the run of the card");
+    assert_eq!((execute["phase"].as_str(), execute["operation_ref"].as_str(), execute["arguments"]["text"].as_str()), (Some("execute"), Some("ref-1"), Some("牛乳")));
+    assert!(events.iter().any(|event| event["type"] == "operation_done" && event["status"] == "executed"));
+    let end = end_of(&events);
+    assert_eq!((end["status"].as_str(), end["answer"].as_str()), (Some("done"), Some("書きました")));
+    let second = fake.seen.lock()[1]["messages"].to_string();
+    assert!(second.contains("書き込みました") && second.contains("write_note"), "the model read the call and what came of it: {second}");
+
+    // The card was taken by the click: it is not run twice.
+    let again = env.post_json(&token, &format!("/v1/turns/{turn_id}/decisions"), &[], json!({"model": "row", "decision": {"operation_id": operation_id, "outcome": "approved"}})).await;
+    assert_eq!((again.status, again.code().as_str()), (StatusCode::NOT_FOUND, "operation_not_found"));
+}
+
+/// A rejected card tells the model so, and runs nothing.
+#[tokio::test]
+async fn a_rejected_card_runs_nothing() {
+    let (base, fake) = model(vec![call_of("c1", "write_note", json!({"text": "x"})), said("やめておきます")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let preview = json!({"status": "preview", "card": {"title": "書く", "summary": "書きます"}, "operation_ref": "r"});
+    let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [write_tool()], "input": {"text": "書いて"}}), answering("write_note", preview)).await;
+    let card = events.iter().find(|event| event["type"] == "approval_required").unwrap();
+    let append = end_of(&events)["transcript_append"].clone();
+    let decision = json!({"model": "row", "tools": [write_tool()], "messages": append, "decision": {"operation_id": card["operation_id"], "outcome": "rejected"}});
+    let (_, events, _) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), decision, no_reply()).await;
+    assert!(events.iter().all(|event| event["type"] != "host_tool_call"), "nothing was run: {events:?}");
+    assert_eq!(end_of(&events)["answer"], "やめておきます");
+    assert!(fake.seen.lock()[1]["messages"].to_string().contains("拒否"));
+}
+
+/// The card is the token's: another end user, another token, and a card that ran
+/// out of time do not get it.
+#[tokio::test]
+async fn a_card_is_its_owners_and_runs_out() {
+    let (base, _) = model(vec![call_of("c1", "write_note", json!({"text": "x"}))]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let other = env.token("other", POLICY);
+    let preview = json!({"status": "preview", "card": {"title": "書く", "summary": "書きます"}});
+    let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "end_user": "alice", "tools": [write_tool()], "input": {"text": "書いて"}}), answering("write_note", preview)).await;
+    let operation_id = events.iter().find(|event| event["type"] == "approval_required").unwrap()["operation_id"].as_str().unwrap().to_string();
+    let path = format!("/v1/turns/{turn_id}/decisions");
+    let decide = |end_user: Option<&'static str>| {
+        let mut body = json!({"model": "row", "decision": {"operation_id": operation_id, "outcome": "approved"}});
+        if let Some(end_user) = end_user {
+            body["end_user"] = json!(end_user);
+        }
+        body
+    };
+    let answer = |a: Answer| (a.status, a.code());
+    assert_eq!(answer(env.post_json(&token, &path, &[], decide(Some("bob"))).await), (StatusCode::NOT_FOUND, "operation_not_found".to_string()), "another end user of the same token");
+    assert_eq!(answer(env.post_json(&token, &path, &[], decide(None)).await), (StatusCode::NOT_FOUND, "operation_not_found".to_string()), "the token's own, without the end user");
+    assert_eq!(answer(env.post_json(&other, &path, &[], decide(Some("alice"))).await), (StatusCode::NOT_FOUND, "operation_not_found".to_string()), "another token");
+    assert_eq!(answer(env.post_json(&token, "/v1/turns/turn_other/decisions", &[], decide(Some("alice"))).await), (StatusCode::NOT_FOUND, "operation_not_found".to_string()), "a card of another turn");
+
+    // Past its time the card is gone, whoever asks.
+    env.db.with(|conn| Ok(conn.execute("UPDATE cards SET expires_at = 1", [])?)).unwrap();
+    assert_eq!(answer(env.post_json(&token, &path, &[], decide(Some("alice"))).await), (StatusCode::NOT_FOUND, "operation_not_found".to_string()), "a card that ran out");
+}
+
+/// A stop ends a running turn, which says it was stopped.
+#[tokio::test]
+async fn a_turn_can_be_stopped() {
+    let (base, _) = model_slow(vec![said("ゆっくり答えます")], Duration::from_secs(30)).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "input": {"text": "答えて"}}).to_string())).unwrap();
+    let response = env.app.clone().oneshot(request).await.unwrap();
+    let turn_id = response.headers().get("x-turn-id").unwrap().to_str().unwrap().to_string();
+    let mut stream = response.into_body().into_data_stream();
+    let first = String::from_utf8_lossy(&stream.next().await.unwrap().unwrap()).to_string();
+    assert!(first.contains("turn_started"));
+    let stopped = env.post_json(&token, &format!("/v1/turns/{turn_id}/stop"), &[], json!({})).await;
+    assert_eq!((stopped.status, stopped.json()["stopped"].clone()), (StatusCode::OK, json!(true)));
+    let mut text = first;
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(10), stream.next()).await.expect("the stream ends after the stop") {
+        text.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+    }
+    assert_eq!(end_of(&events_of(&text))["status"], "stopped");
+    // Another token cannot stop it.
+    let other = env.token("other", POLICY);
+    assert_eq!(env.post_json(&other, &format!("/v1/turns/{turn_id}/stop"), &[], json!({})).await.status, StatusCode::NOT_FOUND);
+}
+
+/// A reader that goes away and comes back is given the rest, from the number it
+/// says, and the call that waits for the caller is still there to answer.
+#[tokio::test]
+async fn a_reader_that_comes_back_follows_the_turn() {
+    let (base, _) = model(vec![call_of("c1", "find_note", json!({})), said("見つけました")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "tools": [notes_tool()], "input": {"text": "探して"}}).to_string())).unwrap();
+    let response = env.app.clone().oneshot(request).await.unwrap();
+    let turn_id = response.headers().get("x-turn-id").unwrap().to_str().unwrap().to_string();
+    let mut stream = response.into_body().into_data_stream();
+    // Read until the call goes out, then walk away without answering it.
+    let mut text = String::new();
+    let seen_before_call = loop {
+        text.push_str(&String::from_utf8_lossy(&stream.next().await.unwrap().unwrap()));
+        let events = events_of(&text);
+        if let Some(call) = events.iter().find(|event| event["type"] == "host_tool_call") {
+            break call["seq"].as_u64().unwrap() - 1;
+        }
+    };
+    drop(stream);
+
+    // Back, from the event before the call: the call comes again and is answered,
+    // and the turn goes to its end.
+    let found = json!({"status": "done", "content": "メモ"});
+    let (status, events, _) = open(&env, &token, "GET", &format!("/v1/turns/{turn_id}/stream?after={seen_before_call}"), Value::Null, answering("find_note", found)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events[0]["type"], "host_tool_call", "from the number after `after`");
+    assert!(events.iter().all(|event| event["seq"].as_u64().unwrap() > seen_before_call));
+    assert_eq!(end_of(&events)["answer"], "見つけました");
+
+    // The whole turn, once more, from the start; and not for another token.
+    let (_, all, _) = open(&env, &token, "GET", &format!("/v1/turns/{turn_id}/stream"), Value::Null, no_reply()).await;
+    assert_eq!(all[0]["type"], "turn_started");
+    let other = env.token("other", POLICY);
+    assert_eq!(env.get(&other, &format!("/v1/turns/{turn_id}/stream")).await.status, StatusCode::NOT_FOUND);
+}
+
+/// A call the caller does not answer in time fails for the model, which goes on.
+#[tokio::test]
+async fn a_call_nobody_answers_ends_with_the_time() {
+    let (base, fake) = model(vec![call_of("c1", "find_note", json!({})), said("見つかりませんでした")]).await;
+    let env = Env::with_turns(json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]), TurnsConfig { host_call_seconds: 1, ..Default::default() });
+    let token = env.token("app", POLICY);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "探して"}}), no_reply()).await;
+    let ended = events.iter().find(|event| event["type"] == "tool_end").unwrap();
+    assert_eq!(ended["ok"], false);
+    assert!(ended["error"].as_str().unwrap().contains("答えませんでした"), "{ended}");
+    assert_eq!(end_of(&events)["status"], "done");
+    assert!(fake.seen.lock()[1]["messages"].to_string().contains("答えませんでした"), "the model was told");
+}
+
+/// An answer to a call nobody waits for is refused, and so is one for a turn
+/// that is another token's.
+#[tokio::test]
+async fn an_answer_nobody_waits_for_is_refused() {
+    let (base, _) = model(vec![said("はい")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let (_, _, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "こんにちは"}}), no_reply()).await;
+    let answer = env.post_json(&token, &format!("/v1/turns/{turn_id}/host-results"), &[], json!({"call_id": "nothing", "outcome": {"status": "done", "content": "x"}})).await;
+    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_FOUND, "call_not_waiting"));
+    let other = env.token("other", POLICY);
+    let answer = env.post_json(&other, &format!("/v1/turns/{turn_id}/host-results"), &[], json!({"call_id": "nothing", "outcome": {"status": "done", "content": "x"}})).await;
+    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_FOUND, "turn_not_found"));
+}
+
+/// What the token and the request refuse, by code, before a stream is opened.
+#[tokio::test]
+async fn what_is_refused_is_refused_by_code() {
+    let (base, fake) = model(vec![said("はい")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let post = |body: Value| env.post_json(&token, "/v1/turns", &[], body);
+    let code = |a: Answer| (a.status, a.code());
+
+    assert_eq!(code(post(json!({"input": {"text": "x"}})).await), (StatusCode::BAD_REQUEST, "model_missing".into()));
+    assert_eq!(code(post(json!({"model": "nobody", "input": {"text": "x"}})).await), (StatusCode::NOT_FOUND, "model_not_found".into()));
+    assert_eq!(code(post(json!({"model": "row", "approval_mode": "yolo"})).await), (StatusCode::BAD_REQUEST, "invalid_approval_mode".into()));
+    assert_eq!(code(post(json!({"model": "row", "approvall_mode": "ask"})).await), (StatusCode::BAD_REQUEST, "invalid_turn".into()), "a field nobody knows");
+    assert_eq!(code(post(json!({"model": "row", "priority": "batch"})).await), (StatusCode::BAD_REQUEST, "batch_not_supported".into()));
+    assert_eq!(code(post(json!({"model": "row", "builtin": ["builtin:nothing"]})).await), (StatusCode::BAD_REQUEST, "invalid_builtin".into()));
+    assert_eq!(code(post(json!({"model": "row", "messages": [{"role": "root", "content": "x"}]})).await), (StatusCode::BAD_REQUEST, "invalid_message".into()));
+    assert_eq!(code(post(json!({"model": "row", "input": {"files": ["file_nobody"]}})).await), (StatusCode::NOT_FOUND, "file_not_found".into()));
+    // A caller's tool that takes the name of a built-in one is refused, not
+    // dropped.
+    let taken = json!({"name": "todo_write", "description": "x", "input_schema": {"type": "object"}});
+    assert_eq!(code(post(json!({"model": "row", "tools": [taken]})).await), (StatusCode::BAD_REQUEST, "host_tool_name_taken".into()));
+    let twice = json!([notes_tool(), notes_tool()]);
+    assert_eq!(code(post(json!({"model": "row", "tools": twice})).await), (StatusCode::BAD_REQUEST, "host_tool_duplicate".into()));
+    // A token that may not call a language model.
+    let ocr_only = env.token("ocr", r#"{"models": ["*"], "services": ["ocr"]}"#);
+    assert_eq!(code(env.post_json(&ocr_only, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::FORBIDDEN, "service_not_allowed".into()));
+    assert!(fake.seen.lock().is_empty(), "no model was asked");
+}
+
+/// The token's tools are what the model is offered, cut again by the request.
+#[tokio::test]
+async fn the_model_is_offered_what_the_policy_allows() {
+    let (base, fake) = model(vec![said("a"), said("b"), said("c")]).await;
+    let env = env_on(&base);
+    let narrow = env.token("narrow", r#"{"models": ["*"], "services": ["llm"], "rate_per_minute": 1000}"#);
+    let wide = env.token("wide", POLICY);
+    let offered = |at: usize| -> Vec<String> {
+        fake.seen.lock()[at]["tools"].as_array().map(|tools| tools.iter().filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
+    follow(&env, &narrow, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "x"}}), no_reply()).await;
+    assert!(!offered(0).contains(&"todo_write".to_string()), "the token has no builtin:agent: {:?}", offered(0));
+    assert!(offered(0).contains(&"find_note".to_string()), "the caller's tools are the caller's: {:?}", offered(0));
+
+    follow(&env, &wide, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    assert!(offered(1).contains(&"todo_write".to_string()) && offered(1).contains(&"ask_user".to_string()), "{:?}", offered(1));
+
+    follow(&env, &wide, "/v1/turns", json!({"model": "row", "builtin": [], "input": {"text": "x"}}), no_reply()).await;
+    assert!(offered(2).is_empty(), "an empty `builtin` is none: {:?}", offered(2));
+}
+
+/// A built-in tool runs in the router, and its result is told to the caller and
+/// kept in what the turn added.
+#[tokio::test]
+async fn a_built_in_tool_runs_in_the_router() {
+    let todos = json!({"todos": [{"content": "買う", "status": "in_progress"}]});
+    let (base, _) = model(vec![call_of("c1", "todo_write", todos), said("リストを作りました")]).await;
+    let env = env_on(&base);
+    let token = env.token("app", POLICY);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "リストを作って"}}), no_reply()).await;
+    assert!(events.iter().any(|event| event["type"] == "todo"), "{:?}", types(&events));
+    assert_eq!(end_of(&events)["todos"][0]["content"], "買う");
+    assert!(events.iter().all(|event| event["type"] != "host_tool_call"));
+}

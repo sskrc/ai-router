@@ -129,6 +129,16 @@ pub fn append_of(followup: Option<&OperationFollowup>, user_message: &str, added
 
 /// One turn.
 pub async fn run_turn(state: &ChatContext, input: TurnInput<'_>, tx: &mpsc::Sender<Value>) -> TurnOutcome {
+    run_turn_over(state, input, None, tx).await
+}
+
+/// One turn over `earlier`: the messages of the turns before it kept whole (the
+/// model's calls and thoughts with their signatures, the tools' results), as a
+/// caller that keeps the conversation gives them back from the
+/// `transcript_append` of each turn (ai-router-2026-11-01.md section 7). They
+/// take the place of `input.previous`, which is text only; the window is kept
+/// the same way (`fit_messages`).
+pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: Option<Vec<Value>>, tx: &mpsc::Sender<Value>) -> TurnOutcome {
     let TurnInput {
         uid,
         language,
@@ -167,7 +177,11 @@ pub async fn run_turn(state: &ChatContext, input: TurnInput<'_>, tx: &mpsc::Send
         + estimate_tokens(&serde_json::to_string(&tool_schema).unwrap_or_default())
         + estimate_tokens(&user_message)
         + followup.as_ref().map_or(0, |followup| estimate_tokens(&followup.text));
-    let history = fit_previous(previous, window, fixed_tokens, conversation.map(|conversation| conversation.session_id.as_str()));
+    let session = conversation.map(|conversation| conversation.session_id.as_str());
+    let history = match earlier {
+        Some(earlier) => fit_messages(earlier, window, fixed_tokens, session),
+        None => fit_previous(previous, window, fixed_tokens, session),
+    };
     let normalized_history_count = history.len();
     messages.push(json!({
         "role": "system",
@@ -379,6 +393,41 @@ pub fn fit_previous(previous: Vec<Prior>, window: Option<u64>, fixed_tokens: usi
         tracing::debug!(session_id, read, kept = kept.len(), ?window, fixed_tokens, ?budget, "AI chat: history trimmed to the window");
     }
     kept.into_iter().map(|entry| json!({"role": entry.role, "content": entry.content})).collect()
+}
+
+/// What a whole message costs the window: its text, and the calls it makes.
+fn message_cost(message: &Value) -> usize {
+    let text = message.get("content").map(|content| content.as_str().map(str::to_string).unwrap_or_else(|| content.to_string())).unwrap_or_default();
+    let calls = message.get("tool_calls").map(|calls| calls.to_string()).unwrap_or_default();
+    estimate_tokens(&text) + estimate_tokens(&calls)
+}
+
+/// [`fit_previous`] for messages kept whole: the newest that fit what the
+/// window has left, starting on a user message, so that no result is left
+/// without the call it answers and no answer without its question.
+pub fn fit_messages(earlier: Vec<Value>, window: Option<u64>, fixed_tokens: usize, session_id: Option<&str>) -> Vec<Value> {
+    let read = earlier.len();
+    let Some(budget) = history_budget(window, fixed_tokens) else {
+        return earlier;
+    };
+    let mut kept = Vec::new();
+    let mut used = 0usize;
+    for message in earlier.into_iter().rev() {
+        let cost = message_cost(&message);
+        if used + cost > budget {
+            break;
+        }
+        used += cost;
+        kept.push(message);
+    }
+    kept.reverse();
+    while kept.first().is_some_and(|message| message.get("role").and_then(Value::as_str) != Some("user")) {
+        kept.remove(0);
+    }
+    if kept.len() < read {
+        tracing::debug!(session_id, read, kept = kept.len(), ?window, fixed_tokens, budget, "AI chat: earlier messages trimmed to the window");
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -628,6 +677,26 @@ mod tests {
         assert_eq!(fit_history(entries.clone(), None).len(), 4);
         // No room at all.
         assert!(fit_history(entries, Some(10)).is_empty());
+    }
+
+    #[test]
+    fn messages_kept_whole_are_cut_at_a_question_and_never_inside_a_call() {
+        let call = json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c", "function": {"name": "f", "arguments": "{}"}}]});
+        let result = json!({"role": "tool", "tool_call_id": "c", "content": "ok"});
+        let earlier = vec![
+            json!({"role": "user", "content": "あ".repeat(60)}),
+            call.clone(),
+            result.clone(),
+            json!({"role": "assistant", "content": "い".repeat(60)}),
+            json!({"role": "user", "content": "う".repeat(30)}),
+            json!({"role": "assistant", "content": "え".repeat(30)}),
+        ];
+        // Room for the last two turns' messages and the tail of the first: the
+        // result is left out, so the call before it is too.
+        let kept = fit_messages(earlier.clone(), Some(300), 40, None);
+        assert_eq!(kept.iter().filter_map(|message| message["role"].as_str()).collect::<Vec<_>>(), ["user", "assistant"]);
+        assert_eq!(fit_messages(earlier.clone(), None, 0, None).len(), 6);
+        assert!(fit_messages(earlier, Some(100), 40, None).is_empty());
     }
 
     #[test]

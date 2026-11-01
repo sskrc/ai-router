@@ -43,8 +43,9 @@ pub async fn serve(config: Config) -> Result<()> {
         tracing::warn!(unfinished, "jobs that were running when the router stopped are failed");
     }
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
-    let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone()));
-    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default() }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
+    let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone());
+    let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone(), turns.clone()));
+    let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), turns }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;
     round.abort();
     sizes.abort();
@@ -54,11 +55,12 @@ pub async fn serve(config: Config) -> Result<()> {
 }
 
 /// What has expired in the file store is removed once a minute.
-async fn sweep_files(files: FileStore, db: Db) {
+async fn sweep_files(files: FileStore, db: Db, turns: Arc<crate::turns::Turns>) {
     let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
     loop {
         every.tick().await;
         let jobs = crate::jobs::sweep(&db);
+        turns.sweep();
         let swept = files.sweep().await;
         if swept > 0 {
             tracing::info!(swept, jobs, "expired files were removed");

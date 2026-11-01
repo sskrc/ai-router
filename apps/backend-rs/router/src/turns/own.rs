@@ -1,0 +1,105 @@
+//! What the router lends the harness of its own: the tools that run in this
+//! process, the lines it says to the model, and the things the harness asks of
+//! "the app" that a router has no use for (a folder to save into).
+//!
+//! RAG-System's own tools are the files and the media; the router's are the
+//! media of the files kept for the token (`media`). The harness holds them as it
+//! holds the caller's tools.
+
+use ai_harness::*;
+use rag_core::llm::ToolCall;
+use serde_json::Value;
+use std::sync::Arc;
+
+/// The router's own tools, for one turn.
+#[derive(Clone, Default)]
+pub struct RouterOwn {
+    /// The files and the token's rights to the services, which the router's
+    /// own tools work with; none: no own tools.
+    pub tools: Option<Arc<dyn HostTools>>,
+    /// The rows of the own tools, by tool name (`ToolIndex`).
+    pub specs: Vec<ToolSpec>,
+}
+
+impl RouterOwn {
+    /// The turn's set: the router's own tools and the caller's.
+    pub fn build(&self, callers: &HostToolSet) -> Result<HostToolSet, HostToolError> {
+        match &self.tools {
+            Some(own) => callers.with_own(own.clone(), self.specs.clone()),
+            None => Ok(callers.clone()),
+        }
+    }
+
+    /// The providers of the own tools by name, for what the request names.
+    pub fn providers(&self) -> Vec<(String, String)> {
+        self.specs.iter().map(|spec| (spec.name.to_string(), spec.provider.key().to_string())).collect()
+    }
+}
+
+/// What the router says of itself in the prompt: who the assistant is is the
+/// harness's default; the rule is how the files kept for the token are named.
+pub fn app_prompt() -> AppPrompt {
+    AppPrompt {
+        rules: vec!["ユーザーのファイルは chat:<id> で名指されます。ツールには path の代わりに chat:<id> を渡せます。".to_string()],
+        user_agent: "ai-router/1".to_string(),
+        ..AppPrompt::default()
+    }
+}
+
+#[async_trait::async_trait]
+impl OwnHosts for RouterOwn {
+    fn set_for(&self, _state: &ChatContext, _turn: &HostTurn<'_>, callers: &HostToolSet) -> HostToolSet {
+        self.build(callers).unwrap_or_else(|_| callers.clone())
+    }
+
+    fn for_card(&self, _state: &ChatContext, _uid: u32, id: &str) -> Option<Arc<dyn HostTools>> {
+        self.tools.clone().filter(|own| own.id() == id)
+    }
+
+    fn index(&self) -> ToolIndex {
+        ToolIndex::new(self.specs.clone())
+    }
+
+    fn prompt(&self) -> AppPrompt {
+        app_prompt()
+    }
+
+    async fn run_named(&self, _state: &ChatContext, _turn: &HostTurn<'_>, _call: &ToolCall, _step: usize) -> Option<Result<ToolResult, ToolError>> {
+        None
+    }
+}
+
+/// The router has no storage of the user's for `run_code` to read or save to:
+/// the files are the ones kept for the token, which `chat:<id>` names.
+pub struct NoStorage;
+
+#[async_trait::async_trait]
+impl CodeFiles for NoStorage {
+    async fn open_input(&self, _: &ChatContext, _: u32, target: &str) -> Result<CodeInput, String> {
+        Err(format!("{target} は読めません。ファイルは chat:<id> で指してください"))
+    }
+
+    async fn check_save(&self, _: &ChatContext, _: u32, _: &str, _: &[String]) -> Result<(), String> {
+        Err("保存先のフォルダはありません。作ったファイルは会話のファイルとして返ります".to_string())
+    }
+
+    async fn save(&self, _: &ChatContext, _: u32, _: &str, _: &[Value]) -> Result<Vec<Value>, String> {
+        Err("保存先のフォルダはありません。作ったファイルは会話のファイルとして返ります".to_string())
+    }
+}
+
+/// The copy of a picture a model is shown is made by a converter
+/// (`ai_router_image`) that the router does not run for this yet: a picture is
+/// not shown to a model in a turn until it does.
+pub struct NoPictures;
+
+#[async_trait::async_trait]
+impl ImageCopies for NoPictures {
+    async fn copy_bytes(&self, _bytes: Vec<u8>, _mime: &str) -> Result<ImageCopy, String> {
+        Err("この AI-Router は、画像をモデルに見せるための写しをまだ作れません".to_string())
+    }
+
+    async fn copy_thumbnail(&self, _bytes: Vec<u8>, _coder: &'static str) -> Result<ImageCopy, String> {
+        Err("この AI-Router は、画像をモデルに見せるための写しをまだ作れません".to_string())
+    }
+}

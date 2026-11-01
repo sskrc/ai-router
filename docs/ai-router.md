@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R5 と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R5 と、R6 の途中と、管理画面の F7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -20,6 +20,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
+- ターン API (R6、途中): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
 ## 組む・動かす
@@ -58,6 +59,15 @@ model_dir      = "/usr/local/lib/realesrgan-ncnn-vulkan/models"                 
 helper         = "/opt/rag-system/bin/ai_router_image"                             # 既定は ai_router の隣
 tile_sizes     = [128, 96, 64]   # 大きい順。メモリ不足で失敗したら、次の小さいタイルでやり直す
 max_megapixels = 24              # 受ける画像の画素数の上限 (百万画素)。出力は 1 辺が最大 4 倍
+
+# ターン API (任意。書いた値が既定です)。
+[turns]
+code_sandbox      = false   # run_code: モデルが書いた Python をコンテナで動かす (この機械に docker が要る)
+http_request      = false   # http_request: モデル自身の、公開サイトへの要求
+http_allow_hosts  = ""      # 何かを読んだ後でも確認なしで読める host (`*.example.com`)
+host_call_seconds = 600     # 呼び手のツールの答えを待つ長さ
+card_ttl_seconds  = 21600   # 確認待ちのカードが押されるのを待つ長さ
+max_running       = 16      # 同時に動くターンの数 (全トークンの合計)
 
 # GPU の順番待ち。どれも任意で、書いた数が既定です。
 [arbiter]
@@ -133,7 +143,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限)。
 - `admin`: `GET /admin/arbiter`。
 - `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
-- `tools`・`mcp_servers`・`cors_origins` は、まだ何も制御しません。
+- `tools`・`mcp_servers`: ターン API で使える組み込みツールと外部 MCP ([ターン API](#ターン-api))。
+- `cors_origins` は、まだ何も制御しません。
 
 ### endpoints import
 
@@ -209,6 +220,10 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
 | 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`) がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
+| 400 | `invalid_turn`・`too_many_messages`・`too_many_files`・`input_too_long`・`too_many_tools`・`invalid_end_user`・`invalid_approval_mode`・`invalid_message`・`invalid_builtin`・`batch_not_supported`・`decision_missing`・`invalid_decision` | ターンの要求の形が違う ([ターン API](#ターン-api)) |
+| 400 | `host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate` | 呼び手のツールの定義が使えない (組み込みと名前が重なる、など) |
+| 404 | `turn_not_found`・`call_not_waiting`・`operation_not_found`・`file_not_found` | ターンが無い (ほかのトークンのものを含む)・答えを待つ呼び出しが無い・カードが無い (期限切れ、別の `end_user` のものを含む)・仮置きのファイルが無い |
+| 429 | `busy` | 動いているターンが `max_running` に達した |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
@@ -312,6 +327,86 @@ POST /v1/embeddings
 - `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。モデルは常駐なので、窓はすぐ出ます。
 
 **常駐**: 埋め込みのモデルは、順番待ちに常駐として載ります。下ろされず、グループの予算から**引かれます** (方針 §3 の規則 5)。サイズは、サーバーが言わないので、設定の `[arbiter] embedding_mb` (既定 1024) です。このホストで BGE-M3 (Q8_0・`-c 8192 -b 8192 -ub 8192`・全層 GPU) の llama-server が使った量は約 740 MiB でした。CPU で動かすなら 0 にします。同じグループに埋め込みの行は 1 つ (2 つあっても 1 つとして数えます)。行を表から外せば、次の巡回 (10 秒) で順番待ちからも外れます。使用 (呼び出しの間) は、画面 (`/admin/arbiter`) の使っている数に出ますが、常駐のモデルは待たされません。
+
+### ターン API
+
+ほかのアプリに組み込むための中心です ([方針](AI/plan/open/ai-router-2026-11-01.md) の §7)。アプリは、チャットのハーネス (ループ・サブエージェント・確認待ち・`ask_user`・`tool_search`・外部 MCP) を AI-Router に動かさせ、自分のツールだけを自分で動かします。
+
+- つなぐ向きは「呼び手 → AI-Router」だけです。呼び手のツールの呼び出しは、呼び手が開いた流れの出来事 `host_tool_call` で届き、結果は呼び手が POST で返します。NAT の後ろのアプリでも動きます。
+- **AI-Router は会話を保存しません。** ターンの終わり (`turn_end`) の `transcript_append` (ユーザーのメッセージ・モデルの呼び出しと思考 (署名つき)・ツールの結果・答え) を呼び手が保存し、次のターンの `messages` に足して送り返します。
+
+| 道 | 中身 |
+| --- | --- |
+| `POST /v1/turns` | ターンを動かし、出来事を流す (`text/event-stream`。ヘッダ `X-Turn-Id`) |
+| `GET /v1/turns/{id}/stream?after=<番号>` | 動いている (または終わって 10 分以内の) ターンの出来事を、番号 `after` の次から流す。`after` が無ければ最初から |
+| `POST /v1/turns/{id}/host-results` | 呼び手のツールの答え `{"call_id", "outcome"}`。待っていない呼び出しは 404 `call_not_waiting` |
+| `POST /v1/turns/{id}/decisions` | 確認待ちのカードへの答えを送り、続きのターンを流す (新しいターン。本文は下) |
+| `POST /v1/turns/{id}/stop` | ターンを止める |
+
+ターンは、流れを読む人がいなくても最後まで動きます (呼び手の答えを待つのは `host_call_seconds` まで)。ほかのトークンのターンは見えません (404 `turn_not_found`)。
+
+#### 要求
+
+知らない欄はエラーです (`invalid_turn`)。
+
+| 欄 | 中身 |
+| --- | --- |
+| `model` | 行の id か束の名前 (必須)。トークンが使えないものは 404 `model_not_found` |
+| `messages` | 前のターンまでの `transcript_append` を、順に足したもの |
+| `input` | `{"text", "files": [仮置きのファイルの id]}`。ファイルはモデルに `chat:<id>` で伝わる |
+| `tools` | 呼び手のツール。`name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads`・`preview`・`defer`・`display` |
+| `builtin` | 使う組み込みツール。提供元 (`builtin:web`・`mcp:<server>`) とツール名の一覧で、トークンの方針の内側でだけ狭める。無ければトークンが許す全部、`[]` なら無し |
+| `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`) |
+| `instructions`・`language`・`thinking`・`thinking_level` | アプリの指示・答える言葉 (`ja`・`en`)・思考 |
+| `end_user` | 利用者を表す呼び手の文字列。確認待ちのカードと公平な順番を利用者ごとに分ける |
+| `priority` | `interactive` (既定)・`user_job`。`batch` は 400 `batch_not_supported` |
+
+呼び手のツールの名前が組み込みのツールと重なれば、ターンを始めず 400 (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`) で断ります。
+
+#### 出来事
+
+`id:` (番号 `seq`) と `event:` (型) と `data:` (JSON。`type` と `seq` を持つ)。
+
+| 型 | 欄 |
+| --- | --- |
+| `turn_started` | `turn_id`・`model`・`row` (答える行)・`class` |
+| `content` | `content`・`step`。答えの文字。ツールを呼んだ段の文字は、あとで `assistant_text` が「答えではなかった」と言う |
+| `thinking`・`tool_draft`・`context`・`todo` | モデルの思考・書きかけの引数の進み・文脈の量・作業リスト |
+| `assistant_text` | `step`・`content`: その段の `content` は答えではなかった |
+| `tool_start`・`tool_end` | `tool`・`call_id`・`step`。`tool_end` は `ok`・`summary`・`error` |
+| `host_tool_call` | `call_id`・`name`・`arguments`・`phase` (`preview`・`execute`)・`operation_ref`。呼び手は `host-results` で答える |
+| `approval_required` | `operation_id`・`kind`・`approval_key`・`card` (`title`・`summary`・`preview` (`format`: `diff`・`markdown`・`json`・`text`)・`approval_key`・`kind`) |
+| `ask_user` | `operation_id`・`questions`・`card`。質問は、どの方針でも利用者が答える |
+| `operation_done` | `operation_id`・`status` (`executed`・`failed`)・`error`。`decisions` で承認されたカードの実行の結果 |
+| `files` | `files` (ツールが作り、仮置きに置いたファイル)・`not_kept` |
+| `status` | 順番待ちの様子 (`stage`: `slot_wait`・`inference`) |
+| `subagent_start`・`subagent_done` | サブエージェントの始まりと終わり |
+| `error` | `code`・`message` (ターンが失敗したとき) |
+| `turn_end` | `status` (`done`・`stopped`・`waiting_approval`・`waiting_answer`・`failed`)・`answer`・`thinking`・`transcript_append`・`operations` (答えを待つカード)・`sources`・`presented_files`・`todos`・`context_usage`・`row` |
+
+`transcript_append` の、結果の返っていない呼び出し (カードの呼び出し・止めて捨てた呼び出し) は、取り除いてあります。モデルの server は結果の無い呼び出しを断るためです。
+
+#### 確認待ち
+
+1. 確認の要る呼び手のツールが呼ばれると、`host_tool_call` が `phase: preview` で出ます。呼び手は `{"status": "preview", "card": …, "operation_ref": …}` を返します (`preview: false` のツールは、引数を JSON で見せるカードを AI-Router が作ります)。
+2. カードが `approval_required` で出て、ターンは `waiting_approval` で終わります。カードは `router.db` に、トークンと `end_user` を付けて `card_ttl_seconds` のあいだ残ります。
+3. 利用者の判断は `POST /v1/turns/{id}/decisions` で届きます。本文はターンの要求と同じで、`messages` に止まったターンまでを入れ、`decision` を足します。
+
+   ```json
+   {"model": "row", "tools": [ … ], "messages": [ … ], "decision": {"operation_id": "…", "outcome": "approved"}}
+   ```
+
+   `outcome` は `approved`・`rejected`・質問には `answered` (`answers`)・`skipped`。承認なら、保存してあるカードを実行し (呼び手のツールには `phase: execute` と `operation_ref`)、続きのターンが結果を踏まえて答えます。流れは新しいターンのものです。カードが無い・期限切れ・別のトークンか `end_user` のものは 404 `operation_not_found` です。実行に失敗したカードは戻り、もう一度答えられます。
+4. 組み込みのツールのカード (`web_search`・`http_request`・外部 MCP・サブエージェントへの委任) も同じ道です。「常に許可」の鍵は `approval_key` です。`approval_mode: full` では、確認を待たずに実行します (質問は除く)。
+
+#### 組み込みツールと方針
+
+組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツールとメディアのツールは、AI-Router にはまだありません (呼び手が自分のツールとして渡す。メディアは段 R6 の残り)。
+
+- 使えるのは、トークンの方針の `tools` が提供元を on にしたものだけです (名前のない提供元は off)。`false` にしたツールは使えません。要求の `builtin` は、その内側でさらに狭めます。
+- 外部 MCP のサーバーは、`mcp_servers` に挙げたものが使えます (`tools.providers` の `mcp:<server>` を `false` にすると止まる)。サーバーの設定はこの機械の環境変数 `AI_MCP_CONFIG_PATH`・`AI_MCP_CONFIG_JSON` から読みます (ハーネスの読み方のまま。R7 がユニットに書く)。
+- `run_code` と `http_request` は、設定 `[turns]` で入れるまで出ません。`web_search` は SearXNG の設定 (`SEARXNG_URL`) があるとき。
+- トークンが使えない行 (方針の `models`・`external_providers`) は、ターンの中の `task` などでも使えません。
 
 ### 順番待ち (GPU)
 
@@ -542,5 +637,5 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R6: ターン API (チャットのハーネス・組み込みツール・外部 MCP)
+- R6 の残り: メディアのツール・短いトークン (`POST /v1/session-tokens`)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

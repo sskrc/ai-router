@@ -63,13 +63,23 @@ impl Env {
     }
 
     pub fn configured(rows: Value, configure: impl FnOnce(&mut Serving)) -> Self {
+        Self::built(rows, Default::default(), configure)
+    }
+
+    /// A router whose turn API is held to `turns` (the operator's `[turns]`).
+    pub fn with_turns(rows: Value, turns: crate::config::TurnsConfig) -> Self {
+        Self::built(rows, turns, |_| {})
+    }
+
+    fn built(rows: Value, turns: crate::config::TurnsConfig, configure: impl FnOnce(&mut Serving)) -> Self {
         let db = Db::open_in_memory();
         if rows.as_array().is_some_and(|rows| !rows.is_empty()) {
             crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
         }
         let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
         configure(&mut serving);
-        let state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
+        let mut state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
+        state.turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), turns);
         Self { app: api::router(state.clone()), state, db }
     }
 
