@@ -11,15 +11,18 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/src/ai_chat/mod.rs`: リクエストとツール結果の型 (`ChatRequest` / `ToolResult`。共通の欄と、一部のツールだけが持つ `ToolPayload`)
-- `apps/backend-rs/src/ai_chat/tool_spec.rs`: 組み込みのツールの表。ツールごとに 1 行 (`ToolSpec`: 名前・分類・スイッチ・スキーマ・画面に出す引数・根拠の扱い・プロンプトの案内) を持ち、読み取りの一覧・確認待ちになるツールの一覧・サブエージェントに渡すツール・ループの番人の扱いはこの行から決まる。振り分けは `Tool` の列挙型で分けるので、行を足して振り分けを書き忘れるとコンパイルが通らない。画面は試験が書く `chatTools.generated.ts` で同じ表を読む
+- `apps/backend-rs/harness/` (クレート `ai-harness`、`rag-core` だけに頼る。段 B5 の途中で、ループ本体はまだ `fs` の `ai_chat/` にある): 呼び手との取り決め `contract.rs` (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)・ループが頼む口 `ports.rs` (設定・確認待ちのカードの店・会話のファイルの店)・`language.rs`・`lines.rs`・`text.rs`。`guards.rs` が、`fs` の型の名前と環境変数の直読みをソースから締め出す。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)
+- `apps/backend-rs/src/ai_chat/mod.rs` / `result.rs`: リクエストの型 (`ChatRequest`) と、ツール結果の型 (`ToolResult`。共通の欄と、一部のツールだけが持つ `ToolPayload`)・`ChatSessionState`
+- `apps/backend-rs/src/ai_chat/tool_spec.rs`: ハーネスが自分で走らせる組み込みのツール (`run_code`・`web_search`・`todo_write`・`ask_user`・`task`・`tool_search`・`http_request`・`create_simulation`) の表。ツールごとに 1 行 (`ToolSpec`: 名前・分類・スイッチ・スキーマ・画面に出す引数・根拠の扱い・プロンプトの案内) を持ち、読み取りの一覧・確認待ちになるツールの一覧・サブエージェントに渡すツール・ループの番人の扱いはこの行から決まる。呼び手のツール (ファイル・メディア) の行も同じ形 (`ToolSpec`) で、`fs_host.rs` の `FileTool` と `media_host.rs` の `MediaTool` に置く。画面は試験が書く `chatTools.generated.ts` で全部の表を読む
+- `apps/backend-rs/src/ai_chat/fs_host.rs` / `media_host.rs`: サーバー自身の呼び手 (`HostTools`、`in_process`)。ファイルのツール 17 個 (`FsHost`) と、メディアと生成のツール 13 個 (`MediaHost`: yt-dlp・変換・高解像度化・画像と音楽の生成・分離・文字起こし・フレーム)。ターンは呼び手のツールを、アプリのツールと同じに扱う
 - `apps/backend-rs/src/ai_chat/schema.rs`: ツール定義 (モデルに渡すスキーマ、表の行ごとに 1 つ)
 - `apps/backend-rs/src/ai_chat/mcp.rs`: MCP Host/Client。外部 MCP サーバーの `tools/list` と `tools/call` を担当
 - `apps/backend-rs/src/ai_chat/runtime.rs`: ターンの始まり (モデルの行の選択・順番待ち・ストリーミング)、確認待ちのカードの実行 (`run_operation`)
+- `apps/backend-rs/src/ai_chat/loop_support.rs` / `args.rs` / `pending.rs`: ステップの周りの手 (下書きの取り下げ・閉じる出来事・画面に出す結果の整え・促しの文)、引数を読む手とカードの作り方と URL の規則、確認待ちのカードの登録と取り出し
 - `apps/backend-rs/src/ai_chat/turn_loop.rs`: ターンのループ (`run_turn`)。前のやり取りを受け取り、出来事を流し、ターンの結果と `transcript_append` を返す。会話の保存は持たない (下の「ループとドライバー」)
 - `apps/backend-rs/src/ai_chat/turn_driver.rs` / `persistence.rs`: ターンの前に読み、後に書く側 (`TurnDriver`)
-- `apps/backend-rs/src/ai_chat/ports.rs` / `server_ports.rs`: ループが頼む 3 つの口 (設定・確認待ちのカードの店・会話のファイルの店) と、サーバーの実装 (SQLite とプール)
-- `apps/backend-rs/src/ai_chat/tools.rs`: ツール実行の振り分け (`dispatch_tool`) と、一般ファイルの検索/一覧/読み取り/編集/作成/移動/削除、yt-dlp、ffmpeg、写真系のツールの実行
+- `apps/backend-rs/src/ai_chat/server_ports.rs`: ループが頼む口 (`ports`) のサーバーの実装 (SQLite とプール)
+- `apps/backend-rs/src/ai_chat/tools.rs`: ツール実行の振り分け (`dispatch_tool`)。ハーネスの表のツールと MCP を走らせ、呼び手のツールは呼び手に頼む。写真系のツールの実行もここ
 - `apps/backend-rs/src/ai_chat/searxng.rs`: 公開 web 検索のツール (`web_search`)
 - `apps/backend-rs/src/ai_chat/operations.rs`: pending_operation の実行
 - `apps/backend-rs/src/ai_chat/prompt.rs`: system prompt とツールの使い方の指示、モデルに渡すツール結果の組み立て
@@ -27,7 +30,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 - `apps/backend-rs/src/ai_chat/edit_match.rs` / `text_diff.rs`: 編集の一致回復と差分プレビュー
 - `apps/backend-rs/src/ai_chat/grep_tool.rs` / `subagent.rs` / `todo_tool.rs`: 本文検索・サブエージェント・作業リスト
 - `apps/backend-rs/src/ai_chat/run_code.rs`: Python のサンドボックス実行 (`run_code`)
-- `apps/backend-rs/src/ai_chat/media.rs` / `uploads.rs`: 音声・動画の文字起こしとフレーム (`media_transcript` / `video_frames`)、チャットへの音声・動画の添付
+- `apps/backend-rs/src/ai_chat/media.rs` / `uploads.rs`: 音声・動画の文字起こしとフレームの実体 (`MediaHost` が呼ぶ)、チャットへの音声・動画の添付
 
 ## 実行フロー
 
@@ -40,7 +43,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は `AI_LLM_SLOT_WAIT_SECONDS` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
 
-**読み取り系ツールの並列** (`ai_chat/agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、会話のループが自分で走らせるメディアのツール `media_transcript`・`video_frames` を除く) は、まとめて同時に走ります。上限は設定 `AI_CHAT_MAX_PARALLEL_READS` (既定 4、1 で 1 つずつ)。
+**読み取り系ツールの並列** (`ai_chat/agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、進捗を出して長く待つ `media_transcript`・`video_frames` (`ToolSpec::heavy`) を除く) は、まとめて同時に走ります。上限は設定 `AI_CHAT_MAX_PARALLEL_READS` (既定 4、1 で 1 つずつ)。
 
 - 読み取り以外の呼び出し (編集・移動・`task`・`todo_write`・MCP のツールなど) が来たら、そこで区切ります。前の読み取りが全部終わってから、それを走らせ、その後ろの読み取りは次のまとまりになります。
 - 外部 MCP のツールが入るのは、サーバーが `readOnlyHint` で「読むだけ」と言い、かつ管理者が確認なしで動かすと決めたもの (`requireApproval: false` か `autoApprove`) だけです。確認待ちのカードになるツールと、`readOnlyHint` の無いツールは入りません。ヒントはサーバーの言い分なので、確認なしにする許可の代わりにはしません。

@@ -57,3 +57,29 @@ B5 は大きい。この文書は、済んだ所までの記録で、段階ご�
 - **進捗の出し先は、呼び手を作るときに渡す。** 会話の本線のターンは、ストリームの送り口を `MediaHost` に渡し、`media_transcript` と `video_frames` は実行中の行をカードに出す。タスクの子には渡さない (前と同じ: 子の道には進捗が無い)。呼び手の取り決め (`contract`) には進捗を足さなかった: 遠隔の呼び手には進捗の口が無い (R6 のターン API には無い)。
 - **ツールの並びが変わった: 表 (8 個) → MCP → ファイル → メディア → アプリ。** プロンプトの案内の文は、ファイル → メディア → 表の順になる (前は表の中に `run_code` がメディアの間にあった)。`chatTools.generated.ts` は `run_code` の行が 3 行下がっただけ。
 - **旧い形のカードは押せない。** B3b と同じ: `host_call` の無いメディアのカードは「unsupported operation kind」になる (カードの有効期限は 6 時間)。
+
+## 残り (次の段階)
+
+B5 はここまで。ループ本体はまだ `fs` の `ai_chat/` にあり、クレートに移ったのは、頼る先を持たない型 (段階 1) だけ。段階 2・3 は、移すための下ごしらえで、`fs` の中で済んでいる。残りは、移す作業と、移すために切る 6 つの糸。糸の調査 (どのファイルが何に頼るか) は済んでいて、次のとおり。
+
+1. **ツールの事実の引き方 (`spec_of`・`class_of`・`is_builtin_name`)**。`FileTool`・`MediaTool` の静的な表を直に引いている (承認・ループ守り・並列・プロンプト・サブエージェント・`runtime` の画面向けの整え)。クレートの側は、呼び手が名乗る事実 (`ToolSpec` から切った表) を引く形にする。案: 呼び手を作るとき `HostToolSet::with_own(host, specs)` で表を渡し、ターンの `ChatSessionState` が索引 (`ToolIndex`) を持つ。名前だけで引く関数 (`tool_reads`・`edits_storage`・`should_merge_sources` など 15 か所ほど) に索引を渡す。
+2. **ループ守りの台帳 `FileOperationLedger`**。ファイルの名前 (`FileTool::WriteFile` など) と、引数から行き先を出す関数 (`write_file_destination`・`directory_target`) を知っている。`ToolSpec` に「呼び出しの行き先を引数から出す関数」の欄を足し、台帳はそれだけを使う。
+3. **`ChatContext`・`ChatState`・`ChatRequest`**。ループの手 (設定・HTTP・モデルの状態と枠・行の選び方・カードの店・ファイルの店・MCP・読んだ印・トレース・止める印) をクレートの `ChatContext` に、サーバーの手 (`app`・アップロード・音声入力・開始時の測定・呼び手の覚え) を `fs` の側に分ける。`fs` の `ChatContext` はクレートのものに `Deref` する (欄はそのまま `state.settings` と読める)。`Liveness` は `Reachability` (入っている) で渡す。`provider.rs` の「モデルの選択肢の一覧」(`/ai/status` 用) は `fs` に残し、行の選び方と呼び出しをクレートへ。`ApprovalPolicy::from_request`・`request_message_content` (`ChatRequest` を読む) はドライバーの側へ。
+4. **呼び手を作る口 `OwnHosts`**。`own_hosts`・`local_host`・`run_in_process` (タスクの子の呼び手・カードを押したときの呼び手・承認された読みのカードの実行) を、クレートが頼む trait にし、`fs` が実装する。
+5. **`run_code` の入出力**。入力 (ストレージのファイル・会話のファイル) を読む所と、出力を保存するカード (`code_sandbox_save`、`FileOps`) を、呼び手の口にする。サンドボックス (`common/code_sandbox.rs`、docker) はクレートへ。
+6. **止める印 (`persistence.rs` の `TURN_STOP`・`run_turn_bound`・`until_turn_stopped`)** はループが使うので、クレートへ。
+
+移すときに要るもの (調査で分かった):
+
+- **試験の土台**。ループのファイルの試験は 150 件ほどが `api::test_support` (サーバーの全部の手) と `state.app.settings`・`state.app.ai_chat_store` を使っている。クレートの側に、メモリの設定 (`CurrentSettings`)・メモリの `PendingStore`・`ChatFiles` を持つ試験用の `ChatContext` (feature `test-support`) を作り、`state.app.settings.stored()/save()` の組 (35 か所) をそれに替える。`turn_loop` の試験が既に同じ形の偽物を持っている。
+- **`rag-core` の番人はクレートのソースを見ない** (段階 1 の判断)。`http.rs` (AI クライアントの一覧と、返事を読む所の上限)・`converter.rs` (外部プログラムの起動: `mcp.rs` の `setpriv`)・`logging.rs` (`println!`)・`fs` の `mutable_statics` (`mcp.rs` の `STDIO_RUNS`) の趣旨を、`harness/src/guards.rs` に写す。`rag-core` を変えない前提のまま。
+- ループが使う `fs` 側の共通部品: `common::code_sandbox`・`common::imagemagick`・`common::disk_floor` (`mcp.rs`)・`services::photo_derivatives`・`common::thumbnail` (`image_copy.rs`)・`common::document_text`。クレートへ移すか、口にするかを、ファイルごとに決める (`image_copy.rs` の HEIC の読みは `fs` の側の部品に頼る)。
+- 画面の型 `chatTools.generated.ts` を書く試験 (`tool_spec.rs`) は、呼び手の表も含むので `fs` に残る。
+
+## 確かめたこと
+
+- `cargo test -p ai-harness` 4 件 (番人 3・行の切り方 1)。
+- `cargo test -p fs --lib`: 1662 件通過・失敗 3 件は前から落ちるもの (`pdftotext_and_soffice…`・`a_job_reserves_the_disk_until_its_work_is_over`・`a_child_cannot_read_the_workers_environment`)。`ai_chat` の 411 件、番人 `loop_boundary`・`layering`・`duplicate_functions` を含む。
+- `cargo clippy -p ai-harness --all-targets -- -D warnings`: 0 件。`cargo clippy -p fs --all-targets -- -D warnings`: 前から落ちる `subtitle_translate.rs` の `await_holding_lock` 1 件だけ。
+- dev: コミット `bf1b7e61` の `git archive` を別名の clean-src (`clean-src-b5`) に展開し、`fs`・`rag_index_worker`・`rag_parse` を `RAG_BUILD_*` を渡して作り直した (3 分 49 秒)。`rag-backend` と `rag-index-worker` を入れ直し、`/api/fs/system/version` が `bf1b7e61`・`dirty: false`、2 つとも `active`。スキーマは変えていない。`/api/fs/ai/status` の `tools` は前と同じ 28 個 (メディアのツールがファイルのツールの後ろに並ぶ)。セッションなしのターンを実機のモデルで通し、`metadata`・`done` で閉じた。
+- **未**: e2e のチャットの台本 (画面は変えていない。F6 が同じ木で画面を書き換え中のため、前後の撮り直しは見送った)。dev でメディアのツールのカード (yt-dlp・変換・高解像度化・生成・分離) を実際に押す確かめ (dev への書き込みを避けて未。道は `media_host.rs` と `generation`・`separation`・`tools` の試験が通している)。
