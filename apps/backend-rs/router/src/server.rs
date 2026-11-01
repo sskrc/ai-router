@@ -43,7 +43,7 @@ pub async fn serve(config: Config) -> Result<()> {
         tracing::warn!(unfinished, "jobs that were running when the router stopped are failed");
     }
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
-    let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone());
+    let turns = crate::turns::Turns::new(clients.clone(), config.turns.clone(), &config.harness);
     let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone(), turns.clone()));
     let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default(), turns }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
     axum::serve(listener, app).with_graceful_shutdown(stopped()).await?;

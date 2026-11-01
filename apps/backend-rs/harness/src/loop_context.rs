@@ -20,6 +20,8 @@ pub struct ChatState {
     /// The apps that gave a turn tools, which run the cards of those tools
     /// when they are approved.
     pub hosts: HostRegistry,
+    /// How the web search is reached (`SearchConfig`).
+    pub search: SearchConfig,
 }
 
 /// What the loop is given. Cloned where a turn moves to a task of its own.
@@ -28,7 +30,8 @@ pub struct ChatContext {
     pub chat: Arc<ChatState>,
     pub settings: Arc<dyn CurrentSettings>,
     pub clients: rag_core::http::Clients,
-    pub llm_models: Arc<rag_core::llm::ModelCatalog<rag_core::ollama::Pulls>>,
+    /// The models' state, and whether a missing model is fetched (`ChatCatalog`).
+    pub llm_models: Arc<ChatCatalog>,
     pub llm_slots: Arc<rag_core::llm_slots::LlmSlots>,
     pub row_choice: Arc<rag_core::row_choice::RowChoice>,
     /// What answers now, as the loop asks it (`Reachability`).

@@ -42,8 +42,8 @@ pub async fn run_web_search(
     step: usize,
     turn: Option<&TurnRecord>,
 ) -> Result<ToolResult, String> {
-    if !web_search_enabled() {
-        return Err("web search is turned off (AI_WEB_SEARCH_ENABLED)".to_string());
+    if !state.chat.search.enabled {
+        return Err("web search is turned off".to_string());
     }
 
     let query = field_str(args, "query")
@@ -229,7 +229,7 @@ pub async fn searxng_search_payload(
     time_range: &str,
     safesearch: i64,
 ) -> Result<Value, String> {
-    let base_url = searxng_base_url();
+    let base_url = state.chat.search.url.clone();
     let search_url = format!("{}/search", base_url.trim_end_matches('/'));
     let mut params = vec![
         ("q".to_string(), clean_text(query, 512)),
@@ -252,10 +252,10 @@ pub async fn searxng_search_payload(
     let response = state
         .clients.support
         .get(&search_url)
-        .header(reqwest::header::USER_AGENT, searxng_user_agent())
+        .header(reqwest::header::USER_AGENT, state.chat.search.user_agent.clone())
         .header(reqwest::header::ACCEPT, "application/json")
         .query(&params)
-        .timeout(searxng_timeout())
+        .timeout(state.chat.search.timeout)
         .send()
         .await
         .map_err(|error| format!("SearXNG request failed: {error}"))?;
@@ -313,7 +313,7 @@ pub async fn attach_thumbnails(
         })
         .collect();
     let fetched: Vec<(usize, Result<ImageCopy, String>)> = futures::stream::iter(wanted)
-        .map(|(index, url)| async move { (index, fetch_thumbnail(state.images.as_ref(), egress, &url, check).await) })
+        .map(|(index, url)| async move { (index, fetch_thumbnail(state.images.as_ref(), egress, &url, check, &state.chat.search.user_agent).await) })
         .buffer_unordered(THUMBNAIL_FETCHES)
         .take_until(tokio::time::sleep(THUMBNAILS_WITHIN))
         .collect()
@@ -352,6 +352,7 @@ pub async fn fetch_thumbnail(
     egress: &rag_core::http::EgressClient,
     raw: &str,
     check: super::http_request::UrlCheck,
+    user_agent: &str,
 ) -> Result<ImageCopy, String> {
     let mut url = check(raw)?;
     for _ in 0..=THUMBNAIL_REDIRECTS {
@@ -359,7 +360,7 @@ pub async fn fetch_thumbnail(
             .client()
             .get(url.clone())
             .timeout(THUMBNAIL_TIMEOUT)
-            .header(reqwest::header::USER_AGENT, searxng_user_agent())
+            .header(reqwest::header::USER_AGENT, user_agent)
             .header(reqwest::header::ACCEPT, "image/webp,image/png,image/jpeg,image/gif")
             .send()
             .await
@@ -385,6 +386,31 @@ pub async fn fetch_thumbnail(
 /// of kilobytes, and a service that does not end its body cannot fill the
 /// backend's memory (open-research-priority-fixes-2026-10-26.md).
 pub const SEARXNG_RESPONSE_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// How the chat reaches its web search: whether it is offered, where the
+/// SearXNG is, how the requests introduce themselves and how long they take.
+/// RAG-System reads them from the environment (`from_env`, which is also the
+/// default); AI-Router is given them from its own file, so it reads no variable
+/// of the process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub user_agent: String,
+    pub timeout: Duration,
+}
+
+impl SearchConfig {
+    pub fn from_env() -> Self {
+        Self { enabled: web_search_enabled(), url: searxng_base_url(), user_agent: searxng_user_agent(), timeout: searxng_timeout() }
+    }
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
 
 pub fn searxng_base_url() -> String {
     env_url("SEARXNG_URL", "http://127.0.0.1:8080")

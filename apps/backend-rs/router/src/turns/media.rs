@@ -10,6 +10,7 @@
 //! The tools take a file by `chat:<id>`, the name the model has it by, and what
 //! they make is a file of the token's, named the same way.
 
+use super::own::RouterPictures;
 use super::ports::TurnFiles;
 use crate::api::{AppState, Principal};
 use crate::calls::{Call, Wanted};
@@ -42,6 +43,10 @@ const JOB_POLL: Duration = Duration::from_millis(700);
 const TRANSCRIPT_CHARS: usize = 16_000;
 
 pub const TRANSCRIPT: &str = "media_transcript";
+pub const VIEW: &str = "view_image";
+pub const IMAGE: &str = "generate_image";
+pub const CONVERT: &str = "ffmpeg_convert";
+pub const FRAMES: &str = "video_frames";
 pub const UPSCALE: &str = "image_upscale";
 pub const SEPARATE: &str = "separate_audio";
 pub const MUSIC: &str = "generate_music";
@@ -62,6 +67,64 @@ fn target_schema(extra: Value, required: &[&str]) -> Value {
 fn def_transcript(_: &Offer) -> ToolDef {
     tool_def(TRANSCRIPT, "音声や動画の文字起こしをします。時刻つきの本文を返します。target に chat:<id> を渡します。", target_schema(json!({}), &[]))
 }
+
+fn def_view(_: &Offer) -> ToolDef {
+    tool_def(VIEW, "画像を開いて、モデルに見せます (画像を読めるモデルだけ)。target に chat:<id> を渡します。", target_schema(json!({}), &[]))
+}
+
+fn def_image(_: &Offer) -> ToolDef {
+    tool_def(
+        IMAGE,
+        "画像を生成し、画像のファイルを作ります。作ったファイルは chat:<id> で返ります。",
+        object_schema(
+            json!({
+                "prompt": {"type": "string", "description": "作りたい画像の説明。"},
+                "negative_prompt": {"type": "string", "description": "入れたくないもの (省略可)。"},
+                "n": {"type": "integer", "description": "枚数 (省略すると 1)。"},
+                "size": {"type": "string", "description": "大きさ。`幅x高さ` (例: 1024x1024)。省略可。"},
+            }),
+            &["prompt"],
+        ),
+    )
+}
+
+fn def_convert(_: &Offer) -> ToolDef {
+    tool_def(
+        CONVERT,
+        "音声・動画・画像を別の形式に変換し、新しいファイルを作ります。作ったファイルは chat:<id> で返ります。",
+        target_schema(json!({"format": {"type": "string", "enum": CONVERT_FORMATS.iter().map(|(name, ..)| *name).collect::<Vec<_>>(), "description": "変換先の形式。"}}), &["format"]),
+    )
+}
+
+fn def_frames(_: &Offer) -> ToolDef {
+    tool_def(
+        FRAMES,
+        "動画の指定した時刻のフレームを画像として切り出し、モデルに見せます (画像を読めるモデルだけ)。画像のファイルも作ります。",
+        target_schema(json!({"times": {"type": "array", "items": {"type": "number"}, "description": "切り出す時刻 (秒)。最大 6 つ。"}}), &["times"]),
+    )
+}
+
+/// The formats a conversion makes: the name, the kind of file it is and its
+/// type (`ffmpeg::output_format_args` knows how to write each).
+const CONVERT_FORMATS: [(&str, Kind, &str); 12] = [
+    ("mp4", Kind::Video, "video/mp4"),
+    ("webm", Kind::Video, "video/webm"),
+    ("mkv", Kind::Video, "video/x-matroska"),
+    ("gif", Kind::Image, "image/gif"),
+    ("webp", Kind::Image, "image/webp"),
+    ("jpg", Kind::Image, "image/jpeg"),
+    ("png", Kind::Image, "image/png"),
+    ("mp3", Kind::Audio, "audio/mpeg"),
+    ("m4a", Kind::Audio, "audio/mp4"),
+    ("opus", Kind::Audio, "audio/ogg"),
+    ("wav", Kind::Audio, "audio/wav"),
+    ("flac", Kind::Audio, "audio/flac"),
+];
+
+/// How long ffmpeg may take on a file, and how many frames one call cuts.
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const FRAMES_MAX: usize = 6;
+const FRAME_EDGE: u32 = 1024;
 
 fn def_upscale(_: &Offer) -> ToolDef {
     tool_def(UPSCALE, "画像を高解像度化し、新しいファイルを作ります。作ったファイルは chat:<id> で返ります。", target_schema(json!({"upscale_model": {"type": "string", "description": "高解像度化のモデル (省略可)。"}}), &[]))
@@ -94,7 +157,9 @@ fn def_cover(_: &Offer) -> ToolDef {
 /// the token to be offered.
 struct Tool {
     spec: ToolSpec,
-    service: ServiceKind,
+    /// The service of the token it needs; none for what the router does itself
+    /// (a conversion by ffmpeg).
+    service: Option<ServiceKind>,
     /// The tool says what the files it makes are, and does not read the file.
     makes_files: bool,
 }
@@ -112,11 +177,15 @@ fn tools() -> Vec<Tool> {
         ..row(name, provider, ToolClass::Bookkeeping, Switch::ALWAYS, definition, Detail::Args(args), Sources::Dropped)
     };
     vec![
-        Tool { spec: read(TRANSCRIPT, P::Media, def_transcript, &["target"]), service: ServiceKind::Whisper, makes_files: false },
-        Tool { spec: make(UPSCALE, P::Media, def_upscale, &["target"]), service: ServiceKind::Upscale, makes_files: true },
-        Tool { spec: make(SEPARATE, P::Media, def_separate, &["target"]), service: ServiceKind::Separation, makes_files: true },
-        Tool { spec: make(MUSIC, P::Generate, def_music, &["tags"]), service: ServiceKind::Music, makes_files: true },
-        Tool { spec: make(COVER, P::Media, def_cover, &["target", "tags"]), service: ServiceKind::Music, makes_files: true },
+        Tool { spec: read(TRANSCRIPT, P::Media, def_transcript, &["target"]), service: Some(ServiceKind::Whisper), makes_files: false },
+        Tool { spec: read(VIEW, P::Media, def_view, &["target"]), service: Some(ServiceKind::Llm), makes_files: false },
+        Tool { spec: make(CONVERT, P::Media, def_convert, &["target", "format"]), service: None, makes_files: true },
+        Tool { spec: read(FRAMES, P::Media, def_frames, &["target"]), service: None, makes_files: true },
+        Tool { spec: make(IMAGE, P::Generate, def_image, &["prompt"]), service: Some(ServiceKind::ImageGen), makes_files: true },
+        Tool { spec: make(UPSCALE, P::Media, def_upscale, &["target"]), service: Some(ServiceKind::Upscale), makes_files: true },
+        Tool { spec: make(SEPARATE, P::Media, def_separate, &["target"]), service: Some(ServiceKind::Separation), makes_files: true },
+        Tool { spec: make(MUSIC, P::Generate, def_music, &["tags"]), service: Some(ServiceKind::Music), makes_files: true },
+        Tool { spec: make(COVER, P::Media, def_cover, &["target", "tags"]), service: Some(ServiceKind::Music), makes_files: true },
     ]
 }
 
@@ -145,9 +214,10 @@ impl RouterMedia {
     /// needs.
     fn offered(&self, tool: &Tool) -> bool {
         self.policy.allows(tool.spec.provider.key(), tool.spec.name)
-            && self.token.policy.allows_service(tool.service)
+            && tool.service.is_none_or(|service| self.token.policy.allows_service(service))
             && (!tool.makes_files || self.token.policy.files_bytes > 0)
             && (tool.spec.name != UPSCALE || self.state.serving.upscale.offered())
+            && (tool.spec.name != VIEW || self.state.serving.upscale.pictures_offered())
     }
 
     /// The file `target` names, as the token's file in the store.
@@ -186,6 +256,127 @@ impl RouterMedia {
         let lines: Vec<String> = made.chunks.iter().map(|chunk| format!("[{}] {}", clock(chunk.start), chunk.text.trim())).collect();
         let body = if lines.is_empty() { made.text.trim().to_string() } else { lines.join("\n") };
         Ok(ai_harness::text::trim_text(&body, TRANSCRIPT_CHARS))
+    }
+
+    /// One run of ffmpeg on the stored file `input`, into a new file of the
+    /// store's temporary directory: the converter launcher gives it the input and
+    /// the output as descriptors, a user of its own, and no network.
+    async fn ffmpeg(&self, input: &Input, before_input: &[String], after_input: &[String], format: &str, dest: &std::path::Path) -> Result<(), Failure> {
+        let fail = |what: &str| {
+            tracing::warn!(what, "ffmpeg did not make the file a tool asked for");
+            Failure::retryable("変換に失敗しました")
+        };
+        let Some(format_args) = rag_core::ffmpeg::output_format_args(format) else {
+            return Err(Failure::fatal("その形式には変換できません"));
+        };
+        let file = rag_core::converter::create_output(dest).map_err(|_| fail("create"))?;
+        let mut command = rag_core::ffmpeg::ffmpeg();
+        command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin"]);
+        command.args(before_input);
+        command.ffmpeg_input(&input.path);
+        command.args(after_input);
+        command.ffmpeg_output(&file, format_args);
+        let output = command.run_media(FFMPEG_TIMEOUT, rag_core::arbiter::media::MediaJobClass::ConvertMedia).await.map_err(|_| fail("run"))?;
+        if !output.status.success() || std::fs::metadata(dest).map(|meta| meta.len() == 0).unwrap_or(true) {
+            return Err(fail("exit"));
+        }
+        Ok(())
+    }
+
+    /// A file ffmpeg made, kept for the token and named to the model.
+    async fn keep(&self, path: std::path::PathBuf, name: &str, kind: Kind, mime: &str) -> Result<crate::files::FileRecord, Failure> {
+        match self.state.files.adopt_output(&self.files.holder, &self.token.policy, path.clone(), name, kind, mime, None).await {
+            Ok(record) => {
+                self.files.produced(&record.id);
+                Ok(record)
+            }
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                Err(Failure::retryable(format!("作ったファイルを置けませんでした ({})", error.code())))
+            }
+        }
+    }
+
+    async fn convert(&self, args: &Value) -> Result<String, Failure> {
+        let format = field_str(args, "format").unwrap_or_default().trim().to_ascii_lowercase();
+        let Some((_, kind, mime)) = CONVERT_FORMATS.iter().find(|(name, ..)| *name == format) else {
+            return Err(Failure::retryable(format!("形式は {} のどれかです", CONVERT_FORMATS.iter().map(|(name, ..)| *name).collect::<Vec<_>>().join(", "))));
+        };
+        let input = self.input_of(field_str(args, "target").unwrap_or_default(), &[Kind::Audio, Kind::Video, Kind::Image]).await?;
+        let dest = self.state.files.temp_path().map_err(|_| Failure::fatal("仮置きの場所がありません"))?;
+        // A sound from a video is its sound track; a still from a video is its first frame.
+        let after: Vec<String> = match kind {
+            Kind::Audio => ["-vn", "-sn", "-dn"].map(String::from).to_vec(),
+            Kind::Image => ["-frames:v", "1", "-an", "-sn", "-dn"].map(String::from).to_vec(),
+            _ => Vec::new(),
+        };
+        if let Err(failure) = self.ffmpeg(&input, &[], &after, &format, &dest).await {
+            let _ = tokio::fs::remove_file(&dest).await;
+            return Err(failure);
+        }
+        let stem = input.name.rsplit_once('.').map_or(input.name.as_str(), |(stem, _)| stem);
+        let record = self.keep(dest, &format!("{stem}.{format}"), *kind, mime).await?;
+        Ok(format!("作ったファイル:\n- {} ({}, {} bytes) {}", record.name, record.mime, record.bytes, reference(&record.id)))
+    }
+
+    /// Frames of a video at the times asked, as JPEG files of the token, and
+    /// the same pictures for the model to be shown.
+    async fn frames(&self, args: &Value) -> Result<(String, Vec<String>), Failure> {
+        use base64::Engine;
+        let times: Vec<f64> = args.get("times").and_then(Value::as_array).map(|times| times.iter().filter_map(Value::as_f64).filter(|time| time.is_finite() && *time >= 0.0).collect()).unwrap_or_default();
+        if times.is_empty() || times.len() > FRAMES_MAX {
+            return Err(Failure::retryable(format!("times は 0 秒以上の時刻を 1 から {FRAMES_MAX} 個")));
+        }
+        let input = self.input_of(field_str(args, "target").unwrap_or_default(), &[Kind::Video]).await?;
+        let (mut lines, mut shown) = (vec!["切り出したフレーム:".to_string()], Vec::new());
+        for time in times {
+            let dest = self.state.files.temp_path().map_err(|_| Failure::fatal("仮置きの場所がありません"))?;
+            let before = vec!["-ss".to_string(), format!("{time:.3}")];
+            let after = vec!["-frames:v".to_string(), "1".to_string(), "-an".to_string(), "-sn".to_string(), "-dn".to_string(), "-vf".to_string(), format!("scale='min({FRAME_EDGE},iw)':-2")];
+            if let Err(failure) = self.ffmpeg(&input, &before, &after, "jpg", &dest).await {
+                let _ = tokio::fs::remove_file(&dest).await;
+                return Err(failure);
+            }
+            let bytes = tokio::fs::read(&dest).await.map_err(|_| Failure::fatal("フレームを読めません"))?;
+            shown.push(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            let record = self.keep(dest, &format!("frame-{time:.1}s.jpg"), Kind::Image, "image/jpeg").await?;
+            lines.push(format!("- {time:.1} 秒 ({} bytes) {}", record.bytes, reference(&record.id)));
+        }
+        Ok((lines.join("\n"), shown))
+    }
+
+    /// A picture, opened for the model: the copy the child makes of it, upright
+    /// and no larger than the model is shown, in the answer's images.
+    async fn view(&self, args: &Value) -> Result<(String, Vec<String>), Failure> {
+        use base64::Engine;
+        let input = self.input_of(field_str(args, "target").unwrap_or_default(), &[Kind::Image]).await?;
+        let pictures = RouterPictures { pictures: Some((self.state.serving.upscale.clone(), self.state.files.clone())) };
+        let bytes = input.read(32 << 20).await.map_err(|_| Failure::fatal("画像が大きすぎます"))?;
+        let copy = ImageCopies::copy_bytes(&pictures, bytes, &input.mime).await.map_err(Failure::retryable)?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&copy.bytes);
+        Ok((format!("画像を開きました: {} ({}, {} bytes)", input.name, input.mime, input.bytes), vec![encoded]))
+    }
+
+    /// Pictures made as `POST /v1/images/generations` makes them, kept for the
+    /// token as files (`response_format: url`).
+    async fn pictures(&self, args: &Value) -> Result<String, Failure> {
+        let mut request = json!({"prompt": field_str(args, "prompt").unwrap_or_default(), "response_format": "url", "priority": "interactive"});
+        for (key, wire) in [("negative_prompt", "negative_prompt"), ("n", "n"), ("size", "size")] {
+            if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
+                request[wire] = value.clone();
+            }
+        }
+        let made = crate::image_api::generations(AxumState(self.state.clone()), Extension(Principal(self.token.clone())), HeaderMap::new(), Bytes::from(request.to_string())).await.map_err(Failure::of_api)?;
+        let bytes = axum::body::to_bytes(made.into_body(), 1 << 20).await.map_err(|_| Failure::fatal("画像を作れませんでした"))?;
+        let body: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::fatal("画像を作れませんでした"))?;
+        let mut lines = vec!["作ったファイル:".to_string()];
+        for entry in body["data"].as_array().into_iter().flatten() {
+            if let Some(id) = entry["file_id"].as_str() {
+                self.files.produced(id);
+                lines.push(format!("- 画像 (image/png) {}", reference(id)));
+            }
+        }
+        Ok(lines.join("\n"))
     }
 
     /// A job made as `POST /v1/jobs` makes it, waited for. The files it made
@@ -321,8 +512,22 @@ impl HostTools for RouterMedia {
         }
         let args = &call.arguments;
         let target = field_str(args, "target").unwrap_or_default().to_string();
+        if call.name == FRAMES {
+            return match self.frames(args).await {
+                Ok((content, images)) => HostToolOutcome::Done { content, summary: None, sources: Vec::new(), images, data: None },
+                Err(failure) => HostToolOutcome::failed(failure.message, failure.retryable),
+            };
+        }
+        if call.name == VIEW {
+            return match self.view(args).await {
+                Ok((content, images)) => HostToolOutcome::Done { content, summary: None, sources: Vec::new(), images, data: None },
+                Err(failure) => HostToolOutcome::failed(failure.message, failure.retryable),
+            };
+        }
         let ran = match call.name.as_str() {
             TRANSCRIPT => self.transcript(args).await,
+            IMAGE => self.pictures(args).await,
+            CONVERT => self.convert(args).await,
             UPSCALE => {
                 let params = json!({"upscale_model": field_str(args, "upscale_model")}).as_object().map(|fields| fields.iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key.clone(), value.clone())).collect()).unwrap_or_default();
                 self.job("upscale", Some(&target), Value::Object(params)).await

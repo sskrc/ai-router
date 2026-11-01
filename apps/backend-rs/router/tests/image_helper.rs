@@ -140,3 +140,32 @@ fn a_name_that_is_a_path_is_refused() {
     assert_eq!((ok, err.as_str()), (false, "failed"));
     assert!(!work.0.parent().unwrap().join("escaped.png").exists());
 }
+
+/// What a model is shown of a picture is a JPEG made again: upright, shrunk to
+/// the edge it was told and no more, the alpha dropped, and no file when the
+/// bytes are not a picture or the edge is not one.
+#[test]
+fn a_copy_for_a_model_is_a_jpeg_made_again_upright_and_no_larger_than_asked() {
+    let work = Work::new("copy");
+    // 6 wide and 2 high on disk, a quarter turn in the EXIF: upright it is 2 by 6, and past an edge of 3 it is shrunk to 1 by 3.
+    let jpeg = jpeg_with_orientation(&RgbImage::from_pixel(6, 2, Rgb([200, 30, 30])), 6);
+    let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "3", "--out", "copy.jpg"], &jpeg);
+    assert!(ok, "{err}");
+    assert_eq!(out, r#"{"width":1,"height":3}"#);
+    let bytes = std::fs::read(work.path("copy.jpg")).unwrap();
+    assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
+    assert_eq!(dimensions(&work.path("copy.jpg")), (1, 3));
+
+    // Smaller than the edge is not enlarged; a picture with an alpha is flattened.
+    let sprite = RgbaImage::from_pixel(4, 4, Rgba([9, 9, 9, 40]));
+    let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--out", "sprite.jpg"], &encoded(&DynamicImage::ImageRgba8(sprite), ImageFormat::Png));
+    assert!(ok, "{err}");
+    assert_eq!(out, r#"{"width":4,"height":4}"#);
+
+    let (ok, _, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--out", "never.jpg"], b"not a picture at all");
+    assert!((!ok, err.as_str()) == (true, "unreadable") && !work.path("never.jpg").exists());
+    let (ok, _, err) = work.run(&["copy", "--fd", "0", "--max-edge", "0", "--out", "zero.jpg"], &jpeg);
+    assert!((!ok, err.as_str()) == (true, "failed") && !work.path("zero.jpg").exists());
+    let (ok, _, _) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--out", "../escape.jpg"], &jpeg);
+    assert!(!ok, "a name that is a path");
+}

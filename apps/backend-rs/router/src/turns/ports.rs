@@ -35,15 +35,23 @@ impl CurrentSettings for TurnSettings {
 
 /// What answers: the round's findings. A row the round has not looked at is
 /// taken to answer, as the compatible API takes it.
-pub struct RouterReach(pub Arc<Liveness>);
+pub struct RouterReach {
+    pub liveness: Arc<Liveness>,
+    /// Whether the web search is offered: the router's file says.
+    pub web_search: bool,
+}
 
 impl rag_core::row_choice::RowLiveness for RouterReach {
     fn answers(&self, service: &str, url: &str) -> bool {
-        self.0.reach_of(service, url) != Reach::Down
+        self.liveness.reach_of(service, url) != Reach::Down
     }
 }
 
 impl Reachability for RouterReach {
+    fn web_search_enabled(&self) -> bool {
+        self.web_search
+    }
+
     fn music_capabilities(&self, _service: &str, _url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
         None
     }

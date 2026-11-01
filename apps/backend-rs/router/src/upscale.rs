@@ -49,6 +49,7 @@ const INPUT: &str = "input.png";
 const ALPHA: &str = "alpha.png";
 const OUTPUT: &str = "output.png";
 const FINAL: &str = "final.png";
+const COPY: &str = "copy.jpg";
 
 /// How long the child may take to look at a header, and to read or write a
 /// whole picture.
@@ -162,6 +163,32 @@ impl Upscaler {
     /// jobs that fail.
     pub fn offered(&self) -> bool {
         self.binary.is_file() && self.helper.is_file()
+    }
+
+    /// Whether the child that reads pictures is there: a picture can be shown to
+    /// a model (`copy`) without the upscaler's program.
+    pub fn pictures_offered(&self) -> bool {
+        self.helper.is_file()
+    }
+
+    /// A copy of the picture at `source` for a model to be shown, written to the
+    /// new file `dest` (at most `max_bytes`): decoded and encoded again by the
+    /// child, upright, no larger than `max_edge` on its longer side, as a JPEG.
+    pub async fn copy(&self, source: &Path, max_edge: u32, dest: &Path, max_bytes: u64) -> Result<(), ImageError> {
+        let workspace = Workspace::new().map_err(|error| {
+            tracing::error!(%error, "a workspace for a picture's copy could not be made");
+            ImageError::Failed
+        })?;
+        let mut child = Converter::in_workspace(&self.helper, &workspace);
+        let fd = child.input(source);
+        child.args(["copy", "--fd", &fd.to_string(), "--max-edge", &max_edge.to_string(), "--out", COPY]).limit_address_space(PREPARE_ADDRESS_SPACE);
+        self.ask(child, PICTURE_LIMIT).await?;
+        let copied = rag_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(COPY, &mut file, max_bytes));
+        copied.map(|_| ()).map_err(|error| {
+            let _ = std::fs::remove_file(dest);
+            tracing::warn!(%error, "a picture's copy could not be copied out");
+            ImageError::Failed
+        })
     }
 
     /// The sides of the picture at `source`, if it is one the child reads and

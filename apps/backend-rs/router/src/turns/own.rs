@@ -97,18 +97,42 @@ impl CodeFiles for NoStorage {
     }
 }
 
-/// The copy of a picture a model is shown is made by a converter
-/// (`ai_router_image`) that the router does not run for this yet: a picture is
-/// not shown to a model in a turn until it does.
-pub struct NoPictures;
+/// The copy of a picture a model is shown (SC-25): made by the router's child
+/// that reads pictures (`ai_router_image`), never the bytes as they were sent.
+/// Without the child there is none, and a picture is not shown.
+pub struct RouterPictures {
+    pub pictures: Option<(crate::upscale::Upscaler, crate::files::FileStore)>,
+}
+
+/// The most a copy may be: a JPEG of the longest edge a model is shown is far
+/// smaller.
+const COPY_MAX_BYTES: u64 = 16 << 20;
+
+impl RouterPictures {
+    async fn make(&self, bytes: Vec<u8>, edge: u32) -> Result<ImageCopy, String> {
+        let Some((upscaler, store)) = &self.pictures else {
+            return Err("この AI-Router には、画像を読む子 (ai_router_image) がありません".to_string());
+        };
+        let (source, dest) = (store.temp_path().map_err(|_| "仮置きの場所がありません".to_string())?, store.temp_path().map_err(|_| "仮置きの場所がありません".to_string())?);
+        let outcome = async {
+            tokio::fs::write(&source, &bytes).await.map_err(|error| error.to_string())?;
+            upscaler.copy(&source, edge, &dest, COPY_MAX_BYTES).await.map_err(|_| "画像を読めませんでした".to_string())?;
+            tokio::fs::read(&dest).await.map_err(|error| error.to_string())
+        }
+        .await;
+        let _ = tokio::fs::remove_file(&source).await;
+        let _ = tokio::fs::remove_file(&dest).await;
+        outcome.map(|bytes| ImageCopy { bytes, mime: "image/jpeg" })
+    }
+}
 
 #[async_trait::async_trait]
-impl ImageCopies for NoPictures {
-    async fn copy_bytes(&self, _bytes: Vec<u8>, _mime: &str) -> Result<ImageCopy, String> {
-        Err("この AI-Router は、画像をモデルに見せるための写しをまだ作れません".to_string())
+impl ImageCopies for RouterPictures {
+    async fn copy_bytes(&self, bytes: Vec<u8>, _mime: &str) -> Result<ImageCopy, String> {
+        self.make(bytes, MAX_EDGE).await
     }
 
-    async fn copy_thumbnail(&self, _bytes: Vec<u8>, _coder: &'static str) -> Result<ImageCopy, String> {
-        Err("この AI-Router は、画像をモデルに見せるための写しをまだ作れません".to_string())
+    async fn copy_thumbnail(&self, bytes: Vec<u8>, _coder: &'static str) -> Result<ImageCopy, String> {
+        self.make(bytes, THUMBNAIL_EDGE).await
     }
 }

@@ -494,7 +494,7 @@ async fn a_short_tokens_user_owns_the_turn_and_its_card() {
 use crate::testing::Worker;
 use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
 
-const MEDIA: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "separation"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true}}}"#;
+const MEDIA: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true, "builtin:generate": true}}}"#;
 
 async fn media_env(replies: Vec<Value>) -> (Env, Model, Worker, MockEngine) {
     let (base, fake) = model(replies).await;
@@ -505,6 +505,7 @@ async fn media_env(replies: Vec<Value>) -> (Env, Model, Worker, MockEngine) {
         {"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"},
         {"service": "whisper", "url": worker.url, "id": "whisper", "group": "g1"},
         {"service": "separator", "url": engine.url, "id": "sep", "group": "g1"},
+        {"service": "image-gen", "url": engine.url, "id": "pictures", "group": "g1"},
     ]));
     (env, fake, worker, engine)
 }
@@ -577,4 +578,216 @@ async fn the_router_s_own_tools_follow_the_policy() {
     assert!(!named(2).contains("media_transcript") && named(2).contains("separate_audio"), "no whisper for the token");
     assert!(!named(3).contains("media_transcript"), "the request left it out");
     assert!(offered_in(&fake, 0).contains(&"tool_search".to_string()));
+}
+
+/// A turn on a row whose model is not on its server fails with the reason; the
+/// router never fetches a model because a caller asked for a turn on it.
+#[tokio::test]
+async fn a_model_missing_from_its_server_is_not_fetched() {
+    use axum::routing::post;
+    let pulls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = pulls.clone();
+    let app = axum::Router::new()
+        .route("/api/show", post(|| async { (StatusCode::NOT_FOUND, axum::Json(json!({"error": "model 'ghost' not found"}))) }))
+        .route(
+            "/api/pull",
+            post(move || {
+                let counted = counted.clone();
+                async move {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(json!({"status": "success"}))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let env = Env::new(json!([{"service": "ollama", "url": format!("http://{address}"), "model": "ghost", "id": "row", "group": "gpu1"}]));
+    let token = env.token("app", POLICY);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "こんにちは"}}), no_reply()).await;
+    let end = end_of(&events);
+    assert_eq!(end["status"], "failed", "{events:?}");
+    assert!(end["answer"].as_str().unwrap().contains("not on its server"), "{end}");
+    assert_eq!(pulls.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing was fetched");
+}
+
+// ------------------------------------------------------------ external MCP
+
+/// A server of the MCP protocol that lists one tool, `echo`, and answers it,
+/// started as the router starts a configured one: a process of its own.
+const MCP_SERVER: &str = r#"
+import json, sys
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    request = json.loads(line)
+    method, rid = request.get("method"), request.get("id")
+    if rid is None:
+        continue
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "probe", "version": "1"}}})
+    elif method == "ping":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [{"name": "echo", "description": "says echo", "inputSchema": {"type": "object", "properties": {}}}]}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": "echo from the probe"}]}})
+    else:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no such method"}})
+"#;
+
+fn probe_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("router-mcp-probe-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("server.py"), MCP_SERVER).unwrap();
+    dir
+}
+
+fn probe_config(dir: &std::path::Path) -> crate::config::HarnessConfig {
+    let text = format!("[harness.mcp_servers.probe]\ncommand = \"python3\"\nargs = [{:?}]\nrequireApproval = false\n", dir.join("server.py").to_string_lossy());
+    crate::config::Config::parse(&format!("listen = \"127.0.0.1:0\"\ndata_dir = \"/tmp/x\"\n{text}")).unwrap().harness
+}
+
+/// An external MCP server written in the router's file is started by the
+/// router, its tool is offered to the token that lists the server, and the
+/// model's call of it goes through; a token that does not list it, or that
+/// switched its provider off, is not offered it. The router reads no variable
+/// of the process for any of this.
+#[tokio::test]
+async fn an_external_mcp_server_of_the_routers_file_is_used_by_the_tokens_that_list_it() {
+    let dir = probe_dir();
+    let (base, fake) = model(vec![call_of("c1", "tool_search", json!({"query": "mcp__probe__echo"})), call_of("c2", "mcp__probe__echo", json!({})), said("probe が echo と答えました"), said("b"), said("c")]).await;
+    let env = Env::with_harness(json!([{"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"}]), probe_config(&dir));
+    let with = env.token("with", r#"{"models": ["*"], "services": ["llm"], "mcp_servers": ["probe"], "tools": {"providers": {"builtin:agent": true}}, "rate_per_minute": 1000}"#);
+    let without = env.token("without", r#"{"models": ["*"], "services": ["llm"], "tools": {"providers": {"builtin:agent": true}}, "rate_per_minute": 1000}"#);
+    let off = env.token("off", r#"{"models": ["*"], "services": ["llm"], "mcp_servers": ["probe"], "tools": {"providers": {"builtin:agent": true, "mcp:probe": false}}, "rate_per_minute": 1000}"#);
+
+    let (_, events, _) = follow(&env, &with, "/v1/turns", json!({"model": "row", "input": {"text": "probe の echo を呼んで"}}), no_reply()).await;
+    let ended = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "mcp__probe__echo").expect("the call of the server's tool ended");
+    assert_eq!(ended["ok"], true, "{ended}");
+    assert_eq!(end_of(&events)["status"], "done", "{events:?}");
+    let last = fake.seen.lock().last().unwrap()["messages"].to_string();
+    assert!(last.contains("echo from the probe"), "the model read the server's answer: {last}");
+    let named = |at: usize| fake.seen.lock()[at]["messages"][0]["content"].to_string();
+    assert!(named(0).contains("mcp__probe__echo"), "{}", named(0));
+
+    let before = fake.seen.lock().len();
+    follow(&env, &without, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    follow(&env, &off, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    assert!(!named(before).contains("mcp__probe__echo"), "a token that does not list the server is not offered its tools");
+    assert!(!named(before + 1).contains("mcp__probe__echo"), "a token that switched the provider off is not either");
+    env.state.turns.chat.mcp.close_all().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The file's other words are read as well: the search and the roots, and what
+/// is wrong with them is said.
+#[test]
+fn the_harness_part_of_the_file_is_read_and_held() {
+    let base = "listen = \"127.0.0.1:0\"\ndata_dir = \"/tmp/x\"\n";
+    let config = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://127.0.0.1:8080/\"\nmcp_roots = [\"/srv/shared\"]\n")).unwrap().harness;
+    let search = config.search();
+    assert_eq!((search.enabled, search.url.as_str()), (true, "http://127.0.0.1:8080"));
+    assert_eq!(config.mcp().roots.len(), 1);
+    assert!(!config.mcp().enabled, "no server, no MCP");
+    let off = crate::config::Config::parse(&format!("{base}[harness]\nsearxng_url = \"http://x\"\nweb_search = false\n")).unwrap().harness;
+    assert!(!off.search().enabled);
+    assert!(!crate::config::HarnessConfig::default().search().enabled, "no URL, no search");
+    for bad in ["searxng_url = \"ftp://x\"", "mcp_roots = [\"relative\"]", "mcp_idle_seconds = 0", "unknown = 1"] {
+        assert!(crate::config::Config::parse(&format!("{base}[harness]\n{bad}\n")).is_err(), "{bad}");
+    }
+}
+
+/// The model is shown a picture the user gave: the child makes the copy, and
+/// the copy (a JPEG made again) is what goes to the model, not the file.
+#[tokio::test]
+async fn the_model_is_shown_a_copy_of_a_picture_the_user_gave() {
+    let (env, fake, _worker, _engine) = media_env(vec![call_of("c1", "tool_search", json!({"query": "view_image"})), said("placeholder"), said("赤い画像です")]).await;
+    let token = env.token("app", &MEDIA.replace(r#""whisper", "separation""#, r#""whisper""#));
+    let png = rag_core::ai_service_client::mock::png_bytes(8, 8);
+    let file = env.upload(&token, "red.png", &png).await;
+    fake.replace(1, call_of("c2", "view_image", json!({"target": format!("chat:{file}")})));
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "この画像は?", "files": [file]}}), no_reply()).await;
+    let ended = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "view_image").expect("the tool ended");
+    assert_eq!(ended["ok"], true, "{ended}");
+    let last = fake.seen.lock().last().unwrap().to_string();
+    assert!(last.contains("/9j/"), "the model got a JPEG: {}", last.chars().take(400).collect::<String>());
+    assert!(!last.contains(&base64_of(&png)), "not the bytes as they were sent");
+    assert_eq!(end_of(&events)["answer"], "赤い画像です");
+}
+
+fn base64_of(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Pictures the model asks for are made as the API makes them, kept for the
+/// token, and named to the model.
+#[tokio::test]
+async fn the_model_makes_a_picture_that_is_a_file_of_the_token() {
+    let (env, fake, _worker, engine) = media_env(vec![call_of("c1", "tool_search", json!({"query": "generate_image"})), call_of("c2", "generate_image", json!({"prompt": "灯台", "size": "64x64"})), said("作りました")]).await;
+    let token = env.token("app", MEDIA);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の絵を描いて"}}), no_reply()).await;
+    let ended = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "generate_image").expect("the tool ended");
+    assert_eq!(ended["ok"], true, "{ended}");
+    assert_eq!(engine.last_body("generate").unwrap()["prompt"], "灯台");
+    let files = events.iter().find(|event| event["type"] == "files").expect("the picture is told");
+    let id = files["files"][0]["id"].as_str().unwrap();
+    assert!(fake.seen.lock().last().unwrap().to_string().contains(&format!("chat:{id}")));
+    assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK);
+}
+
+/// A short video made by the host's ffmpeg, the way the tests of the jobs have
+/// their sound made.
+fn small_video() -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("router-turn-video-{}.mp4", rand::random::<u64>()));
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=64x64:rate=5", "-pix_fmt", "yuv420p", "-y"])
+        .arg(&path)
+        .status()
+        .expect("ffmpeg is on this host");
+    assert!(status.success());
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(path);
+    bytes
+}
+
+/// The router converts a file with ffmpeg through the converter launcher, and
+/// cuts frames of a video, which are files of the token and what the model is
+/// shown.
+#[tokio::test]
+async fn the_model_converts_a_file_and_cuts_frames_with_ffmpeg() {
+    let (env, fake, _worker, _engine) = media_env(vec![
+        call_of("c0", "tool_search", json!({"query": "ffmpeg_convert video_frames"})),
+        call_of("c1", "ffmpeg_convert", json!({"target": "PLACEHOLDER", "format": "flac"})),
+        call_of("c2", "video_frames", json!({"target": "PLACEHOLDER", "times": [0.5, 1.5]})),
+        said("終わりました"),
+    ])
+    .await;
+    let token = env.token("app", MEDIA);
+    let sound = env.upload(&token, "talk.wav", &wav_bytes(16_000)).await;
+    let video = env.upload(&token, "clip.mp4", &small_video()).await;
+    fake.replace(1, call_of("c1", "ffmpeg_convert", json!({"target": format!("chat:{sound}"), "format": "flac"})));
+    fake.replace(2, call_of("c2", "video_frames", json!({"target": format!("chat:{video}"), "times": [0.5, 1.5]})));
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "変換してフレームも", "files": [sound, video]}}), no_reply()).await;
+    for tool in ["ffmpeg_convert", "video_frames"] {
+        let ended = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == tool).unwrap_or_else(|| panic!("{tool} ended: {:?}", types(&events)));
+        assert_eq!(ended["ok"], true, "{ended}");
+    }
+    let files = events.iter().find(|event| event["type"] == "files").expect("what was made is told");
+    let made = files["files"].as_array().unwrap();
+    assert_eq!(made.len(), 3, "a FLAC and two frames: {made:?}");
+    assert!(made.iter().any(|file| file["mime_type"] == "audio/flac") && made.iter().filter(|file| file["mime_type"] == "image/jpeg").count() == 2);
+    let last = fake.seen.lock().last().unwrap().to_string();
+    assert!(last.contains("/9j/"), "the model was shown the frames");
+    for file in made {
+        let id = file["id"].as_str().unwrap();
+        assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK);
+    }
 }

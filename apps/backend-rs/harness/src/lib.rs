@@ -35,6 +35,7 @@ use uuid::Uuid;
 use rag_core::llm::{AssistantReply, ContextUsage, ToolCall};
 use crate::text::{normalize_whitespace, trim_text};
 
+pub mod catalog;
 pub mod contract;
 pub mod language;
 pub mod limits;
@@ -76,6 +77,7 @@ pub mod trace;
 pub mod turn_loop;
 pub mod turn_stop;
 
+pub use catalog::*;
 pub use contract::*;
 pub use language::*;
 pub use limits::*;

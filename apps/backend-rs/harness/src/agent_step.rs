@@ -293,7 +293,7 @@ impl<'a> AgentLoop<'a> {
         // (chat-ui-feedback-2026-10-29.md U2).
         let sent_bytes = if self.streams() { prompt_size(&self.messages, self.tools.schema()) } else { PromptSize::default() };
         if self.streams() && !self.models.client().says_prompt_first() {
-            if let Some(window) = self.models.client().window(&self.state.llm_models).await {
+            if let Some(window) = self.state.llm_models.window(self.models.client()).await {
                 let guess = ContextUsage { prompt_tokens: estimate_prompt(sent_bytes, self.measured), completion_tokens: 0, context_length: Some(window) };
                 self.send(context_event(Some(step), guess, true)).await;
             }

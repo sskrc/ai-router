@@ -262,7 +262,7 @@ pub async fn chat_once(
         held = rag_core::gpu_group::use_llm(client.row(), LeaseClass::Interactive, rag_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
         _ = until_turn_stopped() => return Ok(AssistantReply::default()),
     };
-    client.chat(&state.llm_models, messages, tools, stream, &mut sink, until_turn_stopped()).await
+    state.llm_models.chat(client, messages, tools, stream, &mut sink, until_turn_stopped()).await
 }
 
 /// The user the tests' calls are made for.
@@ -283,13 +283,13 @@ pub fn slot_wait(state: &ChatContext) -> Duration {
 /// server's facts, a missing Ollama model pulled in the chat's table, one
 /// pull per model at a time.
 pub async fn make_ready(state: &ChatContext, row: &LlmModel) -> Result<(), String> {
-    client_for(state, row).facts(&state.llm_models).await.map(|_| ())
+    state.llm_models.facts(&client_for(state, row)).await
 }
 
 /// Whether `row`'s model takes images (`LlmClient::image_capability`: its
 /// server, else the row).
 pub async fn model_supports_images(state: &ChatContext, row: &LlmModel) -> bool {
-    match client_for(state, row).image_capability(&state.llm_models).await {
+    match state.llm_models.image_capability(&client_for(state, row)).await {
         Ok(images) => images,
         Err(error) => {
             tracing::warn!(model = row.model, %error, "the vision check failed");
@@ -371,8 +371,9 @@ pub async fn analyze_image(
     let _model = rag_core::gpu_group::use_llm(row, LeaseClass::Interactive, rag_core::gpu_group::CHAT_MODEL_WAIT)
         .await
         .map_err(|busy| busy.to_string())?;
-    client_for(state, row)
-        .describe_image(&state.llm_models, prompt, bytes, Some(mime), rag_core::http::INFERENCE_REQUEST_TIMEOUT)
+    state
+        .llm_models
+        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), rag_core::http::INFERENCE_REQUEST_TIMEOUT)
         .await
 }
 

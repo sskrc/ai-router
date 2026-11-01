@@ -3,7 +3,7 @@
 //! writes its events into the turn's log.
 
 use super::live::LiveTurn;
-use super::own::{NoPictures, NoStorage, RouterOwn};
+use super::own::{NoStorage, RouterOwn, RouterPictures};
 use super::ports::{RouterPending, RouterReach, TurnFiles, TurnSettings};
 use super::remote::RemoteHost;
 use super::request::{Decision, TurnBody};
@@ -144,18 +144,18 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     hosts.timeout = turns.config.host_call();
 
     let ctx = ChatContext {
-        chat: Arc::new(ChatState { mcp: turns.chat.mcp.clone(), ..Default::default() }),
+        chat: Arc::new(ChatState { operation_runs: Default::default(), trace: Default::default(), mcp: turns.chat.mcp.clone(), hosts: Default::default(), search: turns.chat.search.clone() }),
         settings: Arc::new(TurnSettings(Arc::new(settings))),
         clients: turns.clients.clone(),
         llm_models: turns.models.clone(),
         llm_slots: serving.slots.clone(),
         row_choice: serving.choice.clone(),
-        liveness: Arc::new(RouterReach(state.liveness.clone())),
+        liveness: Arc::new(RouterReach { liveness: state.liveness.clone(), web_search: turns.chat.search.enabled }),
         pending,
         chat_files: files.clone(),
         own: Arc::new(own),
         code_files: Arc::new(NoStorage),
-        images: Arc::new(NoPictures),
+        images: Arc::new(RouterPictures { pictures: state.serving.upscale.pictures_offered().then(|| (state.serving.upscale.clone(), state.files.clone())) }),
     };
     let previous = match &target {
         Target::Bundle { bundle, .. } => serving.previous_row(&token.id, &bundle.id),
@@ -259,7 +259,7 @@ impl Run {
         };
         let earlier = body.earlier();
         let has_read = !given.is_empty() || earlier.iter().any(|message| message.get("role").and_then(Value::as_str) == Some("tool")) || followup.as_ref().is_some_and(|followup| followup.reads);
-        let window = models.client().window(&ctx.llm_models).await;
+        let window = ctx.llm_models.window(models.client()).await;
         let record = TurnRecord { session_id: live.id.clone(), assistant_message_id: format!("turn:{}", live.id) };
         let input = TurnInput {
             uid,

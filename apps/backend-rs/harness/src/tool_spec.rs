@@ -96,7 +96,7 @@ impl Switch {
     pub const ALWAYS: Switch = Switch::new(|_| true, disabled_error);
     /// The admin's switch for `run_code`.
     pub const CODE_SANDBOX: Switch = Switch::new(|offer| offer.settings.code_sandbox_enabled, disabled_error);
-    pub const WEB_SEARCH: Switch = Switch::new(|_| web_search_enabled(), disabled_error);
+    pub const WEB_SEARCH: Switch = Switch::new(|offer| offer.liveness.web_search_enabled(), disabled_error);
     /// The admin's switch for `http_request`, off by default.
     pub const HTTP_REQUEST: Switch = Switch::new(|offer| offer.settings.ai_chat_http_request_enabled, disabled_error);
     /// A second row a task can go to (`delegable_rows`).
@@ -126,10 +126,20 @@ pub fn disabled_error(tool: &str) -> ToolError {
 /// of a row may be given work (`RowLiveness`), and what a music engine said it
 /// makes, for the definition of the tool that asks it.
 pub trait Reachability: rag_core::row_choice::RowLiveness + Send + Sync {
+    /// Whether the web search is offered. The environment's say unless the
+    /// app that runs the loop answers otherwise (AI-Router, from its file).
+    fn web_search_enabled(&self) -> bool {
+        web_search_enabled()
+    }
+
     fn music_capabilities(&self, service: &str, url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities>;
 }
 
 impl<T: Reachability + ?Sized> Reachability for Arc<T> {
+    fn web_search_enabled(&self) -> bool {
+        (**self).web_search_enabled()
+    }
+
     fn music_capabilities(&self, service: &str, url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
         (**self).music_capabilities(service, url)
     }

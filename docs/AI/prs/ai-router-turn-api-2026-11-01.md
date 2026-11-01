@@ -1,10 +1,12 @@
 # AI-Router: ターン API (段 R6、2026-11-01、途中)
 
+**2026-11-01 の続き (2 回目)**: 利用者の決め 4 つ (足りないモデルを取りに行かない・環境変数を引数に・ファイルの参照名・メディアのカード無し) を入れ、画像をモデルに見せる道・`video_frames`・`ffmpeg_convert`・`generate_image`・外部 MCP の実際の試験を足し、まれに落ちる管理の試験を直した。残りは yt-dlp の 3 つだけ。下の「続きで足したもの」を先に読む。
+
 方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R6 (設計は §7)。
 前の段は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)・[ai-harness-crate-2026-11-01.md](ai-harness-crate-2026-11-01.md) (B5)。
 API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API」。
 
-**R6 はまだ ✅ ではない。** 段 (1) 骨組み・出来事・停止・つなぎ直し、(2) 呼び手のツールと確認待ち・期限・方針、(3) ハーネスの組み込みツール (ハーネスの 8 個と外部 MCP)、(4) メディアのツールの一部 (文字起こし・高解像度化・分離・曲の生成とカバー)、(5) 短いトークンが済み、(4) の残り (フレーム・ffmpeg の変換・画像の生成・yt-dlp・画像をモデルに見せる写し) と MCP の実際の確かめが残っている (下の「残したこと」)。
+**R6 はまだ ✅ ではない (yt-dlp が残る)。** 段 (1) 骨組み・出来事・停止・つなぎ直し、(2) 呼び手のツールと確認待ち・期限・方針、(3) ハーネスの組み込みツール (ハーネスの 8 個と外部 MCP)、(4) メディアのツールの一部 (文字起こし・高解像度化・分離・曲の生成とカバー)、(5) 短いトークンが済み、(4) の残り (フレーム・ffmpeg の変換・画像の生成・yt-dlp・画像をモデルに見せる写し) と MCP の実際の確かめが残っている (下の「残したこと」)。
 
 ## 何を変えたか
 
@@ -28,6 +30,38 @@ API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API�
 | 短いトークン `POST /v1/session-tokens`: 署名した主張 (元のトークン・利用者・期限・狭め方)。使うたびに署名・期限・元のトークンを確かめ、そのときの方針を狭め直す。ファイルとカードの持ち主は `token/end_user` | `session_tokens.rs`・`db.rs` (`session_key`)・`files.rs` (`owner_of`)・`api.rs` |
 | `FileStore`: id を指定して作ったファイルを置く `adopt_output_as`・同期で 1 行読む `get_now`・`room_left` を本番で使えるように | `files.rs` |
 | ハーネス: 前のやり取りを丸ごと (呼び出し・結果・思考の署名) 受ける `run_turn_over` と、窓に合わせて削る `fit_messages`。`run_turn` は今までどおり | `harness/src/turn_loop.rs` |
+
+## 続きで足したもの (2 回目)
+
+| 何 | どこ |
+| --- | --- |
+| **足りない Ollama モデルを取りに行かない**: `ChatContext::llm_models` を `ChatCatalog` (取りに行く `Pulling` / 断る `Refusing`) にした。ハーネスはこの型を通して呼ぶ (`chat`・`facts`・`window`・`image_capability`・`describe_image`)。RAG-System は `Pulling` に今までの共有の台帳を渡す (取りに行く挙動はそのまま)。ルーターは `Refusing`: モデルが無ければ、取りに行かずに理由つきで失敗する | `harness/src/catalog.rs`・`loop_context.rs`・`llm_calls.rs`・`agent_step.rs`・fs の `context.rs`・`runtime.rs`・`status_payload.rs` (3 行) |
+| **環境変数を引数に (Web 検索と外部 MCP)**: ハーネスに `SearchConfig` (有効・URL・名乗り・待ち) と `McpSettings` (有効・サーバー定義・root・使われないつなぎを閉じるまで) を足した。`ChatState::search`・`McpHost::settings` が持つ。どちらも既定は環境変数から読む (RAG-System は今までどおり、同じ口に環境から渡す)。ルーターは TOML の `[harness]` から渡す。`web_search` を出すかは `Reachability::web_search_enabled` (既定は環境) で、ルーターは設定ファイルの答えを返す。MCP の root は、つなぎを作る所まで引数で運ぶ | `harness/src/searxng.rs`・`mcp.rs`・`tool_spec.rs`・`loop_context.rs`、ルーターの `config.rs` (`HarnessConfig`)・`turns/mod.rs`・`turns/run.rs` |
+| 画像をモデルに見せる: 変換用の子 `ai_router_image` に `copy` (向きを直し、長辺を縮め、JPEG にし直す) を足し、`RouterPictures` が `ImageCopies` を答える (`NoPictures` は無くなった)。ツール `view_image` が `chat:<id>` の画像を写しにして、モデルに渡す。Web 検索のサムネイルと MCP の画像も同じ写しを通る | `bin/ai_router_image.rs`・`upscale.rs` (`copy`)・`turns/own.rs`・`turns/media.rs` |
+| メディアのツール 4 つ: `video_frames` (指定した時刻のフレームを JPEG にして、ファイルにして、モデルにも見せる)・`ffmpeg_convert` (形式の変換)・`generate_image` (`POST /v1/images/generations` を `response_format: url` で呼ぶ)・`view_image`。ffmpeg は `rag-core` の組み立て (`ffmpeg::ffmpeg`・`ffmpeg_input`・`ffmpeg_output`) と変換用の起動 (`run_media`) で動く | `turns/media.rs` |
+| 外部 MCP の試験: ルーターの TOML に書いたサーバー (python の stdio のサーバー) を、ルーターが起こし、そのサーバーを `mcp_servers` に挙げたトークンにだけツールが出て、モデルの呼び出しが通る。挙げないトークンと、提供元を切ったトークンには出ない | `turns/tests.rs` |
+| 管理の試験のまれな落ち: 同じミリ秒に作ったトークンの並びが乱数の id で決まっていた。作る時刻が前のトークンを越えるようにした (`tokens::create`) | `tokens.rs` |
+
+### 決めたことの理由 (2 回目)
+
+- **取りに行かない: 型を一般化した。** `rag-core` の `Pulls` を変えずに (変えられない)、ハーネスの側で 2 通りを持つ列挙にした。RAG-System の台帳 (`AppContext::llm_models`) は変えず、`ChatCatalog::Pulling` が同じ `Arc` を包むので、進み具合の表示 (`active_pull`) も、ベンチマークや字幕翻訳が共有する台帳も、今までどおり。fs は `state.llm_models` を直に使っていた 3 か所だけ `state.app.llm_models` にした。
+- **環境変数: 既定は環境のまま、引数があればそれを使う。** fs の側を書き換えず、同じ口に環境から読んだ値を渡す形と同じ結果にするため、`SearchConfig::default()` と `McpHost::new()` が今までの環境の読み方をそのまま持つ。ルーターは両方を引数で作るので、**検索と MCP のためには環境変数を読まない**。
+- **まだハーネスが環境から読むもの**: `AI_AGENT_MAX_STEPS`・`AI_SUBAGENT_MAX_STEPS`・`AI_MCP_TIMEOUT_SECONDS`・`AI_MCP_TOOL_CACHE_SECONDS`・`FS_CODE_SANDBOX_*`・`AI_CHAT_DIRECT_IMAGE_*`・`AI_CHAT_TRACE_*`・`AI_PENDING_OPERATION_TTL_SECS`。決めの外だったので、足していない (`docs/ai-router.md` に「まだ環境変数から読むもの」として書いた)。どれも未設定で既定の値になる。ルーターのターンが `run_code` を使うとき、コンテナの画像などは `FS_CODE_SANDBOX_IMAGE` の既定になる。
+- **メディアのツールにカードを出さない・`chat:<id>` と id の対応**: 利用者の決めのとおり、`docs/ai-router.md` に書いた。
+- **`video_frames` と `ffmpeg_convert` は、入力が保存済みのファイルのとき**: `input.files` で渡したファイルか、トークンの仮置きのファイル。同じターンの中で `run_code` などが作ったばかりのファイルは、まだ仮置きに入っていないので、ターンが終わってから (次のターンで) 使える。
+- **`view_image` の写しは JPEG (品質 85)・透明は黒に落とす。** モデルに見せるためだけの写しで、元は変えない。
+
+## 続きの確かめたこと
+
+- `cargo test -p ai-router`: 通過 (新規: 取りに行かない 1・外部 MCP 1・`[harness]` の読み 1・画像の写し 2 (子 1・ターン 1)・`generate_image` 1・変換とフレーム 1)。
+- `cargo test -p ai-harness`: 42 件通過。
+- `cargo test -p fs --lib`: 1629 件通過。落ちたのは、前から落ちる 3 件 (`pdftotext_and_soffice…`・`a_job_reserves_the_disk…`・`a_child_cannot_read_the_workers_environment`) と、全件のときだけ落ちた 2 件 (`delete_name_tests`・`public_upload_revalidation_tests` の各 1 件。単独では 3 回とも通る。流すたびに落ちる試験が入れ替わるので、負荷の揺れ)。fs の変更は `ChatCatalog` への載せ替え (4 か所)・`McpHost::config_signature` が値を取る形になった試験の呼び出し (`loop_tests/mcp.rs`)。
+- 本物の ffmpeg (このホスト) で、WAV の FLAC への変換と、動画 (ffmpeg の `testsrc` で作った 2 秒) の 2 つのフレームの切り出し。
+
+## 続きで残したこと
+
+- **yt-dlp の 3 つ (`yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download`)**: 未。ネットワークに出る子の起動 (`rag-core` の番人が名指すファイルの規則)・URL の検査 (ハーネスの `parse_http_url`・`refuse_non_public_url`)・ダウンロードの大きさの上限・作ったファイルの仮置きが要る。RAG-System の `util.rs` のものをそのまま持ってこず、ルーターの変換用の子としてまとめて作る。
+- 実機 (実際の LLM と呼び手・実際の whisper や画像のエンジン): R7 で dev に入れてから。
 
 ## 判断
 
@@ -64,8 +98,6 @@ API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API�
 
 ## 残したこと
 
-- (3) の残り: 外部 MCP は、ハーネスの経路 (`McpHost`) に乗せたが、試験の MCP サーバーを動かして方針で断るところまでは確かめていない。`web_search`・`http_request`・`run_code`・`task` の動きもハーネス自身の試験が通している。ルーターの上での確かめは、ターンの `todo_write` までにとどまる。
-- (4) のうち、`video_frames` (動画のフレーム)・`ffmpeg_convert`・`generate_image`・yt-dlp 3 つ: 未。変換は `rag-core` の `ffmpeg.rs` の組み立てとサンドボックスを使う作りで、`media.rs` に足す。画像の生成は `POST /v1/images/generations` の部品を使う。
-- (3) の MCP: 外部 MCP を動かした確かめは未。方針 (`mcp_servers`・提供元) の写しは `settings.rs` の試験が通している。MCP のサーバーを標準ライブラリだけで起こす試験は、`fs` の `loop_tests/mcp.rs` にあり、ルーターには写していない。
-- 画像をモデルに見せる写し (`ImageCopies`): 未 (`NoPictures` が断る)。変換用の子 `ai_router_image` に写しを作る命令を足す。
+- yt-dlp の 3 つ (`yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download`): 未 (上の「続きで残したこと」)。
 - 実機 (実際の LLM と実際の呼び手): 未。R7 まで dev には入れない。
+- 最初の回に残していた、フレーム・変換・画像の生成・画像の写し・外部 MCP の確かめは、2 回目に済んだ。

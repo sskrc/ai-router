@@ -39,6 +39,22 @@
 //! card_ttl_seconds     = 21600   # how long a card waits for a click
 //! max_running          = 16      # turns running at once, all tokens together
 //!
+//! # What the chat's harness reaches (all optional). The router reads no
+//! # environment variable for these: they are written here.
+//! [harness]
+//! searxng_url         = "http://127.0.0.1:8080"   # the web search (SearXNG); none: no web_search
+//! web_search          = true                      # false turns it off whatever the URL
+//! searxng_user_agent  = "ai-router-search/1"
+//! searxng_timeout_seconds = 20
+//! mcp_idle_seconds    = 300                       # a connection to an MCP server nobody uses is closed after this
+//! mcp_roots           = ["/srv/shared"]           # the roots the MCP servers are told of
+//!
+//! # The external MCP servers (a token may use the ones its policy lists). The
+//! # shape is a server of `mcpServers` in an MCP client's own file.
+//! [harness.mcp_servers.docs]
+//! command = "/usr/local/bin/docs-mcp"
+//! args    = ["--stdio"]
+//!
 //! # The memory of a group's device, when `nvidia-smi` cannot tell it (a
 //! # group on another machine, or one of several GPUs of this one). Without
 //! # either, the models of the group are loaded one at a time.
@@ -85,10 +101,88 @@ pub struct Config {
     pub upscale: UpscaleConfig,
     #[serde(default)]
     pub turns: TurnsConfig,
+    #[serde(default)]
+    pub harness: HarnessConfig,
     /// What the file says of a group's device, by the group's name in the
     /// endpoint table.
     #[serde(default)]
     pub groups: BTreeMap<String, GroupConfig>,
+}
+
+/// What the chat's harness reaches that is the machine's: the web search and
+/// the external MCP servers (ai-router-2026-11-01.md section 7). They are given
+/// to the harness, which reads no variable of the process for them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessConfig {
+    /// The SearXNG the web search asks. None: the tool is not offered.
+    #[serde(default)]
+    pub searxng_url: Option<String>,
+    #[serde(default = "HarnessConfig::default_true")]
+    pub web_search: bool,
+    #[serde(default = "HarnessConfig::default_agent")]
+    pub searxng_user_agent: String,
+    #[serde(default = "HarnessConfig::default_search_timeout")]
+    pub searxng_timeout_seconds: u64,
+    /// The external MCP servers by name, each as in an MCP client's own file.
+    #[serde(default)]
+    pub mcp_servers: BTreeMap<String, serde_json::Value>,
+    #[serde(default = "HarnessConfig::default_idle")]
+    pub mcp_idle_seconds: u64,
+    /// Directories (absolute) the MCP servers are told of as their roots.
+    #[serde(default)]
+    pub mcp_roots: Vec<PathBuf>,
+}
+
+impl HarnessConfig {
+    fn default_true() -> bool {
+        true
+    }
+    fn default_agent() -> String {
+        "ai-router-search/1".to_string()
+    }
+    fn default_search_timeout() -> u64 {
+        20
+    }
+    fn default_idle() -> u64 {
+        300
+    }
+}
+
+impl Default for HarnessConfig {
+    fn default() -> Self {
+        Self { searxng_url: None, web_search: true, searxng_user_agent: Self::default_agent(), searxng_timeout_seconds: Self::default_search_timeout(), mcp_servers: BTreeMap::new(), mcp_idle_seconds: Self::default_idle(), mcp_roots: Vec::new() }
+    }
+}
+
+impl HarnessConfig {
+    /// What the harness is given of the web search.
+    pub fn search(&self) -> ai_harness::SearchConfig {
+        ai_harness::SearchConfig {
+            enabled: self.web_search && self.searxng_url.is_some(),
+            url: self.searxng_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string(),
+            user_agent: self.searxng_user_agent.clone(),
+            timeout: Duration::from_secs(self.searxng_timeout_seconds),
+        }
+    }
+
+    /// What the harness is given of the MCP servers: on when there are any.
+    pub fn mcp(&self) -> ai_harness::McpSettings {
+        ai_harness::McpSettings {
+            enabled: !self.mcp_servers.is_empty(),
+            config: serde_json::json!({"mcpServers": self.mcp_servers}),
+            roots: self
+                .mcp_roots
+                .iter()
+                .filter_map(|root| {
+                    let uri = ai_harness::path_to_file_uri(&root.to_string_lossy())?;
+                    let name = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| uri.clone());
+                    Some(serde_json::json!({"uri": uri, "name": name}))
+                })
+                .collect(),
+            idle: Duration::from_secs(self.mcp_idle_seconds),
+        }
+    }
 }
 
 /// The turn API's switches and times (ai-router-2026-11-01.md section 7).
@@ -328,6 +422,22 @@ impl Config {
                 return Err("public_url must be an http or https URL".to_string());
             }
             config.public_url = Some(public_url);
+        }
+        let harness = &config.harness;
+        if let Some(url) = &harness.searxng_url {
+            let parsed = url::Url::parse(url.trim()).map_err(|error| format!("harness.searxng_url: {error}"))?;
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+                return Err("harness.searxng_url must be an http or https URL".to_string());
+            }
+        }
+        if harness.searxng_timeout_seconds == 0 || harness.mcp_idle_seconds == 0 {
+            return Err("harness: searxng_timeout_seconds and mcp_idle_seconds are more than 0".to_string());
+        }
+        if harness.mcp_roots.iter().any(|root| !root.is_absolute()) {
+            return Err("harness.mcp_roots are absolute paths".to_string());
+        }
+        if harness.mcp_servers.iter().any(|(name, spec)| name.trim().is_empty() || !spec.is_object()) {
+            return Err("harness.mcp_servers: each server is a table with a name".to_string());
         }
         let arbiter = &config.arbiter;
         if arbiter.min_hold_seconds > arbiter.max_hold_seconds {

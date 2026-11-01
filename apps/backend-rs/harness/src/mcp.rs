@@ -356,10 +356,10 @@ pub fn mcp_client_details(roots: &[Value]) -> InitializeRequestParams {
 
 pub fn create_mcp_client(
     spec: &McpServerSpec,
+    roots: &[Value],
 ) -> Result<Arc<rust_mcp_sdk::mcp_client::ClientRuntime>, String> {
-    let roots = load_roots();
-    let client_details = mcp_client_details(&roots);
-    let handler = AiChatMcpClientHandler::new(roots);
+    let client_details = mcp_client_details(roots);
+    let handler = AiChatMcpClientHandler::new(roots.to_vec());
     if spec.transport == "stdio" {
         let (command, args) = stdio_launch(spec)?;
         let transport = StdioTransport::create_with_server_launch(
@@ -1025,7 +1025,7 @@ pub fn mcp_arguments_for_card(arguments: &Value) -> String {
 
 /// `McpHost::status` over a snapshot: the public part, and for an admin the
 /// definitions and capabilities as well (security-review-2026-10-06.md SR-24).
-pub fn status_value(config: &HashMap<String, Value>, guard: &McpHostState, admin: bool) -> Value {
+pub fn status_value(config: &HashMap<String, Value>, guard: &McpHostState, admin: bool, enabled: bool, roots: usize) -> Value {
     let mut servers = config.keys().cloned().collect::<Vec<_>>();
     servers.sort();
     let errors = guard
@@ -1042,14 +1042,14 @@ pub fn status_value(config: &HashMap<String, Value>, guard: &McpHostState, admin
         })
         .collect::<Vec<_>>();
     let mut status = json!({
-        "enabled": mcp_enabled(),
+        "enabled": enabled,
         "configured": !config.is_empty(),
         "servers": servers,
         "tool_count": guard.tools.len(),
         "resource_count": guard.resources.values().map(|v| v.len()).sum::<usize>(),
         "resource_template_count": guard.resource_templates.values().map(|v| v.len()).sum::<usize>(),
         "prompt_count": guard.prompts.values().map(|v| v.len()).sum::<usize>(),
-        "root_count": root_count(),
+        "root_count": roots,
         "errors": errors,
     });
     if admin {
@@ -1078,6 +1078,18 @@ pub struct McpHostState {
     pub last_config: HashMap<String, Value>,
 }
 
+/// What the MCP servers are, when the app that runs the loop gives it them
+/// (AI-Router, from its file) and the loop does not read the environment:
+/// whether they are on, the definitions in the shape of `AI_MCP_CONFIG_JSON`,
+/// the roots a server is told of, and how long a connection nobody uses is kept.
+#[derive(Debug, Clone)]
+pub struct McpSettings {
+    pub enabled: bool,
+    pub config: Value,
+    pub roots: Vec<Value>,
+    pub idle: Duration,
+}
+
 /// The MCP servers' tools, resources and prompts as discovered, the sweep
 /// that discovers them, and the connections the sweep and the calls share
 /// (ai-router-2026-11-01.md A6). In the chat's state.
@@ -1089,6 +1101,9 @@ pub struct McpHost {
     /// A server is started once and kept: one connection per server, closed
     /// when nobody has used it for `AI_MCP_IDLE_SECONDS`.
     pub pool: McpPool,
+    /// What the app gave (`McpSettings`); none: the environment's, read when
+    /// it is asked (RAG-System).
+    pub settings: Option<McpSettings>,
     /// The tests' own definitions and idle time, so that they do not share
     /// the process's environment.
     #[cfg(any(test, feature = "test-support"))]
@@ -1109,6 +1124,7 @@ impl McpHost {
             state: tokio::sync::Mutex::new(McpHostState::default()),
             refresh_lock: tokio::sync::Mutex::new(()),
             pool: McpPool::default(),
+            settings: None,
             #[cfg(any(test, feature = "test-support"))]
             config_override: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -1123,18 +1139,41 @@ impl McpHost {
         Self { config_override: Some(raw), idle_override: Some(idle), ..Self::new() }
     }
 
+    /// A host that is given what it needs and reads no variable.
+    pub fn with_settings(settings: McpSettings) -> Self {
+        Self { settings: Some(settings), ..Self::new() }
+    }
+
+    /// The roots the servers are told of: the app's, or the environment's.
+    pub fn roots(&self) -> Vec<Value> {
+        match &self.settings {
+            Some(settings) => settings.roots.clone(),
+            None => load_roots(),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.settings.as_ref().map_or_else(mcp_enabled, |settings| settings.enabled)
+    }
+
     pub fn idle_timeout(&self) -> Duration {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(idle) = self.idle_override {
             return idle;
         }
-        mcp_idle_timeout()
+        match &self.settings {
+            Some(settings) => settings.idle,
+            None => mcp_idle_timeout(),
+        }
     }
 
     pub fn load_config(&self) -> HashMap<String, Value> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(raw) = &self.config_override {
             return extract_servers(raw);
+        }
+        if let Some(settings) = &self.settings {
+            return if settings.enabled { extract_servers(&settings.config) } else { HashMap::new() };
         }
         if !mcp_enabled() {
             return HashMap::new();
@@ -1163,11 +1202,11 @@ impl McpHost {
         // The configured set comes from the live config, so it is right even
         // before the first sweep lands; the counts come from the snapshot.
         let config = self.load_config();
-        if !self.cache_is_fresh(&Self::config_signature(&config)).await {
+        if !self.cache_is_fresh(&self.config_signature(&config)).await {
             self.spawn_refresh();
         }
         let guard = self.state.lock().await;
-        status_value(&config, &guard, admin)
+        status_value(&config, &guard, admin, self.enabled(), self.roots().len())
     }
 
     /// The tools to offer a turn. An old list is returned at once and a new
@@ -1205,10 +1244,10 @@ impl McpHost {
         })
     }
 
-    pub fn config_signature(config: &HashMap<String, Value>) -> String {
+    pub fn config_signature(&self, config: &HashMap<String, Value>) -> String {
         serde_json::to_string(&json!({
             "servers": config,
-            "roots": load_roots(),
+            "roots": self.roots(),
         }))
         .unwrap_or_default()
     }
@@ -1226,7 +1265,7 @@ impl McpHost {
     /// A list for the current definitions: waits for a sweep only when there
     /// is none, and starts one behind an old list.
     pub async fn listed(self: &Arc<Self>) {
-        let signature = Self::config_signature(&self.load_config());
+        let signature = self.config_signature(&self.load_config());
         let (fresh, known) = {
             let guard = self.state.lock().await;
             let known = guard.cache_signature == signature && guard.cache_expires_at.is_some();
@@ -1254,7 +1293,7 @@ impl McpHost {
     pub async fn refresh(&self) {
         let ttl = mcp_cache_ttl();
         let config = self.load_config();
-        let signature = Self::config_signature(&config);
+        let signature = self.config_signature(&config);
         if self.cache_is_fresh(&signature).await {
             return;
         }
@@ -1323,9 +1362,10 @@ impl McpHost {
         let spec = McpServerSpec::from_value(server_name, &spec)
             .ok_or_else(|| format!("MCP server {server_name} is disabled or invalid"))?;
         let listing = spec.clone();
+        let has_roots = !self.roots().is_empty();
         self.with_client(&spec, true, move |client| {
             let spec = listing.clone();
-            async move { list_server(&client, &spec).await }
+            async move { list_server(&client, &spec, has_roots).await }
         })
         .await
     }
@@ -1344,7 +1384,7 @@ impl McpHost {
     {
         let mut again = false;
         loop {
-            let (connection, _in_flight, was_used) = self.pool.acquire(spec, self.idle_timeout()).await?;
+            let (connection, _in_flight, was_used) = self.pool.acquire(spec, self.idle_timeout(), &self.roots()).await?;
             match op(connection.client.clone()).await {
                 Ok(value) => {
                     connection.served();
@@ -1683,10 +1723,10 @@ impl McpPool {
     /// The server's connection, opened when there is none, for a request to
     /// run on; and whether it had answered before (a request that fails on
     /// such a connection may be put to a new one).
-    pub async fn acquire(&self, spec: &McpServerSpec, idle: Duration) -> Result<(Arc<McpConnection>, InFlight, bool), String> {
+    pub async fn acquire(&self, spec: &McpServerSpec, idle: Duration, roots: &[Value]) -> Result<(Arc<McpConnection>, InFlight, bool), String> {
         let slot = self.slot(&spec.name);
         for _ in 0..2 {
-            let (connection, in_flight, was_used, idle_for) = Self::checkout(&slot, spec, idle).await?;
+            let (connection, in_flight, was_used, idle_for) = Self::checkout(&slot, spec, idle, roots).await?;
             if was_used && idle_for >= MCP_PING_AFTER && !connection.answers().await {
                 drop(in_flight);
                 self.discard(&spec.name, &connection).await;
@@ -1701,6 +1741,7 @@ impl McpPool {
         slot: &Arc<McpSlot>,
         spec: &McpServerSpec,
         idle: Duration,
+        roots: &[Value],
     ) -> Result<(Arc<McpConnection>, InFlight, bool, Duration), String> {
         let signature = spec.to_value().to_string();
         let mut live = slot.live.lock().await;
@@ -1713,7 +1754,7 @@ impl McpPool {
             *live = None;
             connection.close().await;
         }
-        let connection = connect(spec, signature).await?;
+        let connection = connect(spec, signature, roots).await?;
         let (in_flight, was_used, idle_for) = connection.begin();
         *live = Some(connection.clone());
         watch_idle(slot.clone(), &connection, idle);
@@ -1754,10 +1795,10 @@ impl McpPool {
 
 /// A new connection: the process started (or the session opened) and
 /// initialized.
-pub async fn connect(spec: &McpServerSpec, signature: String) -> Result<Arc<McpConnection>, String> {
+pub async fn connect(spec: &McpServerSpec, signature: String, roots: &[Value]) -> Result<Arc<McpConnection>, String> {
     // Before the client (dropped after it).
     let run = StdioRun::begin(spec);
-    let client = create_mcp_client(spec)?;
+    let client = create_mcp_client(spec, roots)?;
     client.clone().start().await.map_err(|error| error.to_string())?;
     Ok(Arc::new(McpConnection {
         client,
@@ -2005,6 +2046,7 @@ pub fn result_of_reply(mapping: &McpToolMapping, reply: McpReply) -> (ToolResult
 pub async fn list_server(
     client: &rust_mcp_sdk::mcp_client::ClientRuntime,
     spec: &McpServerSpec,
+    has_roots: bool,
 ) -> Result<DiscoveredServer, McpSdkError> {
     let server_name = spec.name.as_str();
     let mut tools = Vec::new();
@@ -2015,7 +2057,7 @@ pub async fn list_server(
         "tools": client.server_has_tools(),
         "resources": client.server_has_resources(),
         "prompts": client.server_has_prompts(),
-        "roots": !load_roots().is_empty(),
+        "roots": has_roots,
         "transport": spec.transport,
     });
     if client.server_has_tools().unwrap_or(false) {

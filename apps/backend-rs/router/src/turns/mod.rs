@@ -28,12 +28,10 @@ pub mod transcript;
 pub mod users;
 
 use crate::config::TurnsConfig;
-use ai_harness::ChatState;
+use ai_harness::{ChatCatalog, ChatState};
 use live::LiveTurn;
 use parking_lot::Mutex;
 use rag_core::http::Clients;
-use rag_core::llm::ModelCatalog;
-use rag_core::ollama::Pulls;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,14 +53,25 @@ pub struct Turns {
     /// The MCP servers' connections are shared; the rest of a turn's state
     /// (the runs of its cards, the caller's tools) is made for the turn.
     pub chat: Arc<ChatState>,
-    pub models: Arc<ModelCatalog<Pulls>>,
+    /// The models' state of the turns: a model missing from its server is never
+    /// fetched on a caller's request (`ChatCatalog::refusing`).
+    pub models: Arc<ChatCatalog>,
     pub users: Arc<users::Users>,
     live: Mutex<HashMap<String, Arc<LiveTurn>>>,
 }
 
 impl Turns {
-    pub fn new(clients: Clients, config: TurnsConfig) -> Arc<Self> {
-        Arc::new(Self { config, clients, chat: Arc::default(), models: Arc::default(), users: Arc::default(), live: Mutex::default() })
+    pub fn new(clients: Clients, config: TurnsConfig, harness: &crate::config::HarnessConfig) -> Arc<Self> {
+        // Made with every field given, so that nothing is read of the
+        // process's environment (`ChatState::default` would).
+        let chat = ChatState {
+            operation_runs: Default::default(),
+            trace: Default::default(),
+            mcp: Arc::new(ai_harness::McpHost::with_settings(harness.mcp())),
+            hosts: Default::default(),
+            search: harness.search(),
+        };
+        Arc::new(Self { config, clients, chat: Arc::new(chat), models: Arc::new(ChatCatalog::refusing()), users: Arc::default(), live: Mutex::default() })
     }
 
     pub fn insert(&self, turn: Arc<LiveTurn>) {
@@ -110,7 +119,7 @@ mod keeping_tests {
     /// ones stay.
     #[test]
     fn ended_turns_are_kept_to_a_number() {
-        let turns = Turns::new(Clients::new(None).unwrap(), Default::default());
+        let turns = Turns::new(Clients::new(None).unwrap(), Default::default(), &Default::default());
         let running = LiveTurn::new("running".into(), "h".into());
         turns.insert(running.clone());
         for at in 0..KEEP_ENDED + 5 {

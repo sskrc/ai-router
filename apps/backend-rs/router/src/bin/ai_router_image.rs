@@ -19,10 +19,14 @@
 //! ai_router_image prepare --fd N --max-pixels P --out input.png --alpha alpha.png
 //!     -> {"width": W, "height": H, "alpha": bool}   (the picture upright, as 8-bit RGB;
 //!                                                    its alpha, when it has one, as a grey PNG)
+//! ai_router_image copy    --fd N --max-edge E --out copy.jpg
+//!     -> {"width": W, "height": H}                 (the picture upright and no larger than E on its
+//!                                                    longer side, as a JPEG: what a model is shown)
 //! ai_router_image merge   --image output.png --alpha alpha.png --out final.png
 //!     -> {"width": W, "height": H}                 (the alpha put back on the model's output)
 //! ```
 
+use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
 use image::metadata::Orientation;
@@ -96,6 +100,7 @@ struct Asked {
     out: Option<String>,
     alpha: Option<String>,
     image: Option<String>,
+    max_edge: Option<u32>,
 }
 
 fn parse(args: &[String]) -> Result<Asked, String> {
@@ -110,6 +115,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--out" => asked.out = Some(value()?),
             "--alpha" => asked.alpha = Some(value()?),
             "--image" => asked.image = Some(value()?),
+            "--max-edge" => asked.max_edge = Some(value()?.parse().map_err(|_| "--max-edge is a number".to_string())?),
             other => return Err(format!("no such flag: {other}")),
         }
     }
@@ -208,6 +214,28 @@ fn merge(image_bytes: &[u8], alpha_bytes: &[u8], dir: &Path, out: &str) -> Resul
     Ok((width, height))
 }
 
+/// The picture upright, no larger than `max_edge` on its longer side, as a
+/// JPEG in a new file `out` of `dir`: what a model is shown of a picture,
+/// decoded and encoded again here so that what reaches the model is not what
+/// a stranger wrote. An alpha channel is dropped (what is transparent shows as
+/// black).
+fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str) -> Result<(u32, u32), Failure> {
+    if max_edge == 0 || max_edge > SIDE_MAX {
+        return Err(Failure::Failed);
+    }
+    let mut decoder = reader(bytes, limits(PREPARE_ALLOC_MAX, Some(SIDE_MAX)))?.into_decoder()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    if image.width().max(image.height()) > max_edge {
+        image = image.resize(max_edge, max_edge, FilterType::Triangle);
+    }
+    let rgb = image.to_rgb8();
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(local_name(out)?))?;
+    rgb.write_with_encoder(JpegEncoder::new_with_quality(BufWriter::new(file), 85))?;
+    Ok((rgb.width(), rgb.height()))
+}
+
 /// A file of `dir`, read whole (its size is the model's to bound; the decode
 /// of it is under [`MERGE_ALLOC_MAX`]).
 fn read_named(dir: &Path, name: &str) -> Result<Vec<u8>, Failure> {
@@ -229,6 +257,11 @@ fn run(asked: &Asked) -> Result<String, Failure> {
             let (out, alpha) = (asked.out.as_deref().ok_or(Failure::Failed)?, asked.alpha.as_deref().ok_or(Failure::Failed)?);
             let (width, height, has_alpha) = prepare(&read_input(fd?)?, max_pixels, here, out, alpha)?;
             Ok(format!("{{\"width\":{width},\"height\":{height},\"alpha\":{has_alpha}}}"))
+        }
+        "copy" => {
+            let (max_edge, out) = (asked.max_edge.ok_or(Failure::Failed)?, asked.out.as_deref().ok_or(Failure::Failed)?);
+            let (width, height) = copy(&read_input(fd?)?, max_edge, here, out)?;
+            Ok(format!("{{\"width\":{width},\"height\":{height}}}"))
         }
         "merge" => {
             let (image, alpha, out) = (asked.image.as_deref().ok_or(Failure::Failed)?, asked.alpha.as_deref().ok_or(Failure::Failed)?, asked.out.as_deref().ok_or(Failure::Failed)?);

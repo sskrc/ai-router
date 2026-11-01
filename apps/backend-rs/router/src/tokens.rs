@@ -89,7 +89,7 @@ pub fn create(db: &Db, name: &str, policy: Policy) -> Result<(TokenRecord, Secre
     }
     policy.validate()?;
     let secret = generate();
-    let record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None, end_user: None };
+    let mut record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None, end_user: None };
     let policy_json = serde_json::to_string(&record.policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -97,6 +97,10 @@ pub fn create(db: &Db, name: &str, policy: Policy) -> Result<(TokenRecord, Secre
         if taken {
             return Err(Error::Invalid(format!("a token named {:?} is in use; revoke it or name this one otherwise", record.name)));
         }
+        // Made one after another, tokens are listed in the order they were made
+        // even within one millisecond: the time never goes back or stands still.
+        let latest: i64 = tx.query_row("SELECT COALESCE(MAX(created_at), 0) FROM tokens", [], |row| row.get(0))?;
+        record.created_at = record.created_at.max(latest + 1);
         tx.execute(
             "INSERT INTO tokens (id, name, hash, policy, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![record.id, record.name, hash_of(secret.expose()), policy_json, record.created_at],
