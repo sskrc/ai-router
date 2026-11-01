@@ -42,6 +42,7 @@
     "./styles/global.css": "./src/styles/global.css",
     "./styles/index.css": "./src/styles/index.css",
     "./styles/shell.css": "./src/styles/shell.css",
+    "./testing/backendSource": "./src/testing/backendSource.ts",
     "./theme": "./src/theme/index.ts",
     "./theme/ThemeContext": "./src/theme/ThemeContext.ts",
     "./theme/breakpoints": "./src/theme/breakpoints.ts",

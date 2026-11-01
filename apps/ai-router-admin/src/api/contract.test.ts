@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { backendSource, itemBody } from './backendSource'
+import { backendSource } from '@rag-system/ui-kit/testing/backendSource'
+import { itemBody } from './itemBody'
 import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'
 import { emptyPolicy } from '../screens/tokens/policyForm'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backendSource } from './backendSource';
+import { backendSource } from '@rag-system/ui-kit/testing/backendSource';
 import { SECRET_KEY_WORDS, cardKindOf, cardOf, diffLineCounts, isSecretKey, maskedJson } from '../cardPreview';
 
 const hidden = (count: number) => `[伏せ字: ${count} 文字]`;

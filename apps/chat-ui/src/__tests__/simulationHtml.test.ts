@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backendSource } from './backendSource';
+import { backendSource } from '@rag-system/ui-kit/testing/backendSource';
 import { checkSimulationHtml, SIMULATION_MAX_CHARS } from '../useSimulationHtml';
 
 // The page a simulation runs is at most what the tool may write
