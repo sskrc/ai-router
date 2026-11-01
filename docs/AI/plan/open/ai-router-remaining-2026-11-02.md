@@ -53,6 +53,15 @@
 
 **(3) 写す基盤の扱い。** 両方に要る基盤 (`env`・`http`・`process`・`scratch`・`converter*`・`convert_broker`・`ffmpeg`・`media_types`・`language`・`config`・`logging`・`data_dir`・`egress_proxy`・`setup_constants`・`setup_script`・`source_scan`・`byte_lines`) は、AI-Router の `rag-core` の写しになり、2 つのリポジトリで別々に直される。ずれを許すか、RAG-System が使う `rag-core` を AI-Router のリポジトリのクレートにして一方向に読むか。**推奨**: まず写して分けて、ずれが出る基盤 (特に `converter`・`scratch`) を見てから、共通のクレートを切り出すか決める (分ける前に切るのは、依存の向きを 2 つ同時に変えるので、検証が難しくなる)。
 
+**(4) 画面のパッケージの配り方。** 下の手順 5 のとおり。
+
+**(5) 分けると切れる、リポジトリの境界をまたぐ参照** (2026-11-02 の `grep -rn "frontend-web\|backend-rs\|@rag-web" apps/{chat-ui,ui-kit,ai-types,ai-router-admin,ai-router-sdk-ts,example-minimal-chat}` から):
+
+- `apps/chat-ui/examples/check.mjs`・`apps/ai-router-admin/e2e/checks.mjs`・`apps/example-minimal-chat/check/check.mjs` は、`apps/frontend-web/e2e/lib.mjs` (headless Chrome の道具) を読む。AI-Router 側へ道具を写すか、小さな共通のパッケージにする。
+- `apps/ui-kit/src/testing/backendSource.ts`・`apps/chat-ui/src/__tests__/packageBoundary.test.ts` は、`apps/backend-rs/` の Rust のソースを読んで、型や名前の食い違いを検査する。AI-Router の側の Rust (`router/`・`harness/`) だけを読む形にし、RAG-System の Rust を読む検査は RAG-System 側に残す。
+- `apps/ai-types/src/*.generated.ts` は Rust の試験が書く。書き先は、AI の型は AI-Router の `ai-types`、RAG-System の `api.generated.ts` などは `apps/frontend-web/src/types/`。`RAG_WRITE_GENERATED=1` で流す試験が、どちらのリポジトリでも自分の生成物だけを書く。
+- 3 つの `eslint.config.js` と `apps/ai-router-admin/src/shared.test.ts`・`src/api/itemBody.ts`・`public/theme-init.js`、`apps/ui-kit/src/shortcuts/registry.ts`・`src/utils/fileExtensions.ts` は、`frontend-web` を名指している (どれも説明か、別名の設定。移すときに 1 つずつ読む)。
+
 ### 手順
 
 0. **始める前の状態を固定する。** ほかの列を止める。`git status --short` が空 (他のセッションの変更が無い) のを確かめ、`git tag pre-ai-router-split-2026-11-02` を打つ (この名前は例。許可を取ってから)。`cargo test --workspace`・`cargo clippy --workspace --all-targets -- -D warnings`・画面の tsc/ESLint/vitest・e2e の台本・`pnpm check:example` が全部通ることを先に確かめる (通らないものを分けない)。
