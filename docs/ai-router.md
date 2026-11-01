@@ -20,7 +20,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
-- ターン API (R6、途中): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
+- ターン API (R6、途中。メディアのツールは文字起こし・高解像度化・分離・曲の生成とカバー): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
@@ -406,7 +406,19 @@ POST /v1/embeddings
 
 #### 組み込みツールと方針
 
-組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツールとメディアのツールは、AI-Router にはまだありません (呼び手が自分のツールとして渡す。メディアは段 R6 の残り)。
+組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツール (RAG-System のファイル) は AI-Router にありません。呼び手が自分のツールとして渡します。
+
+AI-Router 自身のメディアのツールは、仮置きのファイル (`chat:<id>`。`input.files` で渡したファイルと、ツールが作ったファイル) を受けます。AI サービスの API (R5) と同じ道を通り、トークンの方針・クラス・同時実行数・容量・GPU の順番はそのままです。定義は `tool_search` で読み込まれます。
+
+| ツール | 提供元 | トークンに要るサービス | 中身 |
+| --- | --- | --- | --- |
+| `media_transcript` | `builtin:media` | `whisper` | 音声・動画の文字起こし (時刻つき。同じ中身は覚えていて作り直さない) |
+| `image_upscale` | `builtin:media` | `upscale` | 画像の高解像度化 (`POST /v1/jobs` の `upscale`) |
+| `separate_audio` | `builtin:media` | `separation` | 音源の分離 (`separation`)。取り出す音源は `stems` |
+| `cover_music` | `builtin:media` | `music` | 歌詞を替えたカバー (`cover`) |
+| `generate_music` | `builtin:generate` | `music` | 曲の生成 (`music`) |
+
+ジョブのツールが作ったファイルは、トークンのファイルとして残り、モデルに `chat:<id>` で伝わり、`files` の出来事で呼び手に伝わります。ターンを止めると、待っていたジョブも取り消します。ファイルの容量 (`files_bytes`) が 0 のトークンには、ファイルを作るツールは出ません。
 
 - 使えるのは、トークンの方針の `tools` が提供元を on にしたものだけです (名前のない提供元は off)。`false` にしたツールは使えません。要求の `builtin` は、その内側でさらに狭めます。
 - 外部 MCP のサーバーは、`mcp_servers` に挙げたものが使えます (`tools.providers` の `mcp:<server>` を `false` にすると止まる)。サーバーの設定はこの機械の環境変数 `AI_MCP_CONFIG_PATH`・`AI_MCP_CONFIG_JSON` から読みます (ハーネスの読み方のまま。R7 がユニットに書く)。
@@ -666,5 +678,5 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R6 の残り: メディアのツール
+- R6 の残り: メディアのツールのうち、フレームの切り出し・ffmpeg の変換・画像の生成・yt-dlp と、画像をモデルに見せること (`chat:<id>` の画像)
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

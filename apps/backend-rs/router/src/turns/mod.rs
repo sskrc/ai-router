@@ -17,6 +17,7 @@
 pub mod api;
 pub mod events;
 pub mod live;
+pub mod media;
 pub mod own;
 pub mod ports;
 pub mod remote;

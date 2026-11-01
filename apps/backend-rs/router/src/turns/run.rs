@@ -112,14 +112,16 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let user = turns.users.enter(&owner);
     let id = new_turn_id();
 
-    let own = RouterOwn::default();
+    let mut own = RouterOwn { tools: None, specs: super::media::specs() };
     let cut = TurnPolicy { policy: &policy, builtin: body.builtin.as_deref(), servers: configured_servers(&turns), own: own.providers() };
     if !cut.unknown_entries().is_empty() {
         return Err(invalid("invalid_builtin"));
     }
-    let settings = turn_settings(&turns.config, &policy, &rows, &bundles, cut.tool_policy());
+    let tool_policy = cut.tool_policy();
+    let settings = turn_settings(&turns.config, &policy, &rows, &bundles, tool_policy.clone());
 
     let files = Arc::new(TurnFiles::new(state.files.clone(), crate::files::owner_of(&token), policy.clone(), id.clone()));
+    own.tools = Some(Arc::new(super::media::RouterMedia::new(state.clone(), token.clone(), files.clone(), tool_policy)));
     for file_id in &body.input.files {
         let record = state.files.get(&files.holder, file_id).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?;
         files.give(&record);
@@ -282,7 +284,8 @@ impl Run {
 
         // What the tools made is kept for the token, under the names the model
         // read it by, and told.
-        let (kept, lost) = files.settle().await;
+        let (mut kept, lost) = files.settle().await;
+        kept.extend(files.produced_records());
         if !kept.is_empty() || !lost.is_empty() {
             say(json!({"type": "files", "files": kept.iter().map(|record| record.json()).collect::<Vec<_>>(), "not_kept": lost})).await;
         }

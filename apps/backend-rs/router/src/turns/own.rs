@@ -64,8 +64,17 @@ impl OwnHosts for RouterOwn {
         app_prompt()
     }
 
-    async fn run_named(&self, _state: &ChatContext, _turn: &HostTurn<'_>, _call: &ToolCall, _step: usize) -> Option<Result<ToolResult, ToolError>> {
-        None
+    async fn run_named(&self, _state: &ChatContext, _turn: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
+        let own = self.tools.as_ref()?;
+        if !self.specs.iter().any(|spec| spec.name == call.name) {
+            return None;
+        }
+        let asked = HostToolCall { call_id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(), phase: HostPhase::Execute, operation_ref: None };
+        Some(match own.call(asked).await {
+            HostToolOutcome::Done { content, summary, sources, images, data } => Ok(done(call, step, content, summary, sources, images, data)),
+            HostToolOutcome::Failed { message, retryable, .. } => Err(failure(message, retryable)),
+            HostToolOutcome::Preview { .. } => Err(ToolError::final_error(format!("{} には確認のカードがありません", call.name))),
+        })
     }
 }
 

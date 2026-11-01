@@ -155,6 +155,9 @@ pub struct TurnFiles {
     pub session: String,
     given: Mutex<Vec<(FileRow, PathBuf)>>,
     made: Mutex<HashMap<String, Made>>,
+    /// The ids of the files a job made for the turn, which are in the store
+    /// already.
+    produced: Mutex<Vec<String>>,
 }
 
 fn kind_of(kind: Kind) -> &'static str {
@@ -171,13 +174,25 @@ fn row_of(record: &crate::files::FileRecord) -> FileRow {
 
 impl TurnFiles {
     pub fn new(store: FileStore, holder: String, policy: Policy, session: String) -> Self {
-        Self { store, holder, policy, session, given: Mutex::default(), made: Mutex::default() }
+        Self { store, holder, policy, session, given: Mutex::default(), made: Mutex::default(), produced: Mutex::default() }
     }
 
     /// A file of the token that the user gave the turn.
     pub fn give(&self, record: &crate::files::FileRecord) {
         let path = self.store.path_of(record);
         self.given.lock().push((row_of(record), path));
+    }
+
+    /// A file a job made for the turn is in the store already: it is told with
+    /// the turn's files when the turn ends.
+    pub fn produced(&self, id: &str) {
+        self.produced.lock().push(id.to_string());
+    }
+
+    /// The files a job made for the turn, as the store has them.
+    pub fn produced_records(&self) -> Vec<crate::files::FileRecord> {
+        let ids = self.produced.lock().clone();
+        ids.iter().filter_map(|id| self.store.get_now(&self.holder, id)).collect()
     }
 
     /// The files the turn's tools made, as they are now.

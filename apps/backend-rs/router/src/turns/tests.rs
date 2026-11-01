@@ -23,6 +23,14 @@ use tower::ServiceExt;
 struct Model {
     seen: Arc<Mutex<Vec<Value>>>,
     delay: Duration,
+    queue: Arc<Mutex<VecDeque<Value>>>,
+}
+
+impl Model {
+    /// The reply still to come at `at` (counted from the next one) is `reply`.
+    fn replace(&self, at: usize, reply: Value) {
+        self.queue.lock()[at] = reply;
+    }
 }
 
 async fn model(replies: Vec<Value>) -> (String, Model) {
@@ -32,7 +40,7 @@ async fn model(replies: Vec<Value>) -> (String, Model) {
 async fn model_slow(replies: Vec<Value>, delay: Duration) -> (String, Model) {
     use axum::routing::post;
     let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
-    let fake = Model { seen: Arc::default(), delay };
+    let fake = Model { seen: Arc::default(), delay, queue: replies.clone() };
     let (queue, kept) = (replies, fake.clone());
     let app = axum::Router::new().route(
         "/v1/chat/completions",
@@ -479,4 +487,94 @@ async fn a_short_tokens_user_owns_the_turn_and_its_card() {
     let (status, events, _) = follow(&env, &alice, &path, body, answering("write_note", done)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(end_of(&events)["status"], "done");
+}
+
+// ------------------------------------------------- the router's own tools
+
+use crate::testing::Worker;
+use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+
+const MEDIA: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "separation"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true}}}"#;
+
+async fn media_env(replies: Vec<Value>) -> (Env, Model, Worker, MockEngine) {
+    let (base, fake) = model(replies).await;
+    let worker = Worker::start().await;
+    let engine = MockEngine::start().await;
+    engine.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
+    let env = Env::new(json!([
+        {"service": "openai", "url": base, "model": "m", "id": "row", "group": "cloud"},
+        {"service": "whisper", "url": worker.url, "id": "whisper", "group": "g1"},
+        {"service": "separator", "url": engine.url, "id": "sep", "group": "g1"},
+    ]));
+    (env, fake, worker, engine)
+}
+
+fn offered_in(fake: &Model, at: usize) -> Vec<String> {
+    fake.seen.lock()[at]["tools"].as_array().map(|tools| tools.iter().filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// The model hears a recording that the user gave the turn: the router's own
+/// tool reads it by the name the model has it by.
+#[tokio::test]
+async fn the_model_transcribes_a_file_the_user_gave() {
+    let (env, fake, worker, _engine) = media_env(vec![call_of("c1", "tool_search", json!({"query": "media_transcript"})), call_of("c2", "media_transcript", json!({"target": "PLACEHOLDER"})), said("こんにちはと言っています")]).await;
+    let token = env.token("app", MEDIA);
+    let file = env.upload(&token, "talk.wav", &wav_bytes(16_000)).await;
+    // The model names the file by what it was told: the id in the message.
+    let call = call_of("c2", "media_transcript", json!({"target": format!("chat:{file}")}));
+    fake.replace(1, call);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "何と言っている?", "files": [file]}}), no_reply()).await;
+
+    let told = fake.seen.lock()[0]["messages"].to_string();
+    assert!(told.contains(&format!("chat:{file}")) && told.contains("talk.wav"), "the model is told the file: {told}");
+    let ended: Vec<&Value> = events.iter().filter(|event| event["type"] == "tool_end" && event["tool"] == "media_transcript").collect();
+    assert_eq!(ended.len(), 1, "{:?}", types(&events));
+    assert_eq!(ended[0]["ok"], true, "{}", ended[0]);
+    assert_eq!(worker.count("transcribe"), 1);
+    let last = fake.seen.lock().last().unwrap()["messages"].to_string();
+    assert!(last.contains("[00:00] こんにちは") && last.contains("世界"), "the model read the transcript: {last}");
+    assert_eq!(end_of(&events)["status"], "done");
+}
+
+/// A job the model asks for is made as the API makes it: a file of the token,
+/// told to the model as `chat:<id>` and to the caller as an event.
+#[tokio::test]
+async fn a_job_the_model_asks_for_makes_a_file_of_the_token() {
+    let (env, fake, _worker, engine) = media_env(vec![call_of("c1", "tool_search", json!({"query": "separate_audio"})), said("placeholder"), said("分けました")]).await;
+    let token = env.token("app", MEDIA);
+    let file = env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
+    fake.replace(1, call_of("c2", "separate_audio", json!({"target": format!("chat:{file}")})));
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "音源を分けて", "files": [file]}}), no_reply()).await;
+
+    let ended = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "separate_audio").expect("the tool ended");
+    assert_eq!(ended["ok"], true, "{ended}");
+    assert!(engine.requests("separate") >= 1, "the engine was asked");
+    let files = events.iter().find(|event| event["type"] == "files").expect("the files the job made are told");
+    let made = files["files"].as_array().unwrap();
+    assert!(!made.is_empty());
+    let id = made[0]["id"].as_str().unwrap();
+    let told = fake.seen.lock().last().unwrap()["messages"].to_string();
+    assert!(told.contains(&format!("chat:{id}")), "the model has the name of what was made: {told}");
+    assert_eq!(env.get(&token, &format!("/v1/files/{id}")).await.status, StatusCode::OK, "a file of the token");
+}
+
+/// The tools of the router's own are the token's to have: its provider, its
+/// service, and the request's `builtin`.
+#[tokio::test]
+async fn the_router_s_own_tools_follow_the_policy() {
+    let (env, fake, _worker, _engine) = media_env(vec![said("a"), said("b"), said("c"), said("d")]).await;
+    let all = env.token("all", MEDIA);
+    let no_provider = env.token("no-provider", &MEDIA.replace(r#""builtin:media": true"#, r#""builtin:agent": true"#));
+    let no_service = env.token("no-service", &MEDIA.replace(r#""whisper", "separation""#, r#""separation""#));
+    follow(&env, &all, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    follow(&env, &no_provider, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    follow(&env, &no_service, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    follow(&env, &all, "/v1/turns", json!({"model": "row", "builtin": ["builtin:agent"], "input": {"text": "x"}}), no_reply()).await;
+    // The tools are deferred: named in the prompt, defined when searched for.
+    let named = |at: usize| fake.seen.lock()[at]["messages"][0]["content"].to_string();
+    assert!(named(0).contains("media_transcript") && named(0).contains("separate_audio"), "{}", named(0));
+    assert!(!named(1).contains("media_transcript") && !named(1).contains("separate_audio"), "no provider");
+    assert!(!named(2).contains("media_transcript") && named(2).contains("separate_audio"), "no whisper for the token");
+    assert!(!named(3).contains("media_transcript"), "the request left it out");
+    assert!(offered_in(&fake, 0).contains(&"tool_search".to_string()));
 }
