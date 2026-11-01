@@ -216,6 +216,48 @@ assigned: boolean, };
 
 export type PinnedSetting = { key: string, env: string, };
 
+export type AiRouterServiceStatus = { 
+/**
+ * `llm`, `embedding`, `whisper`, `ocr`, `faces`, `clip`, `tts`,
+ * `separation`, `upscale`, `image-gen`, `music`.
+ */
+kind: string, 
+/**
+ * `unavailable`: the token may use no row of it.
+ */
+state: 'up' | 'down' | 'unknown' | 'unavailable', rows: number, up: number, };
+
+export type AiRouterStatus = { 
+/**
+ * An address and a token are set. Without them nothing is offered.
+ */
+configured: boolean, 
+/**
+ * What the last round found: `up`, `down`, `unknown` (not asked yet) or
+ * `disabled` (not set).
+ */
+reach: Reach, 
+/**
+ * Why it was not reached: no address of it, which is the operator's.
+ */
+error?: string, 
+/**
+ * When it was last asked (ms since the epoch).
+ */
+checked_at?: number, version?: string, 
+/**
+ * The name of the token the router knows this app by.
+ */
+token_name?: string, 
+/**
+ * Whether the token may use a hosted API (what is sent to it leaves the network).
+ */
+external_providers?: boolean, 
+/**
+ * What the token can use, by kind of work. Empty before the router first answered.
+ */
+services: Array<AiRouterServiceStatus>, };
+
 export type AiBackendsReport = { 
 /**
  * Each row of the endpoint table, in its order.
@@ -229,7 +271,12 @@ purposes: Array<PurposeRows>,
  * The settings the environment sets: what the screen saves for them is
  * replaced by the environment's value at the next start.
  */
-pinned: Array<PinnedSetting>, };
+pinned: Array<PinnedSetting>, 
+/**
+ * AI-Router, and what its token can use: the AI the app offers is what
+ * this says (ai-router-2026-11-01.md C1).
+ */
+router: AiRouterStatus, };
 
 export type ChatSession = { id: string, title: string, title_overridden: boolean, model_id: string | null, pinned: boolean, last_prompt_tokens: number | null, last_context_length: number | null, created_at: number, updated_at: number, message_count: number, 
 /**

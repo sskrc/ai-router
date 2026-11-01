@@ -62,18 +62,11 @@ pub async fn serve(config: Config) -> Result<()> {
 /// and the tokens' hashes, and the files are the callers'), and they run in a
 /// cgroup with a task and memory cap of its own when the unit delegates one
 /// (`Delegate=yes`), so that a converter taken over by a crafted file cannot
-/// fill the router's. `rag_core` takes the data directory from `RAG_DATA_DIR`
-/// (the router reads no variable itself): the setup writes it into the unit,
-/// from the same setting as `data_dir`. Told apart, the converters would see
-/// what is not the router's to show, so it is said loudly.
+/// fill the router's. The data directory is the configuration's `data_dir`,
+/// passed to `rag_core`, not a second value of the environment's that could
+/// differ (ai-router-client-and-capabilities-2026-11-01.md).
 fn prepare_converters(config: &Config) {
-    if rag_core::data_dir::configured().as_deref() != Some(config.data_dir.as_path()) {
-        tracing::warn!(
-            data_dir = %config.data_dir.display(),
-            "RAG_DATA_DIR is not the data_dir of the configuration (the setup writes both from AI_ROUTER_DATA_DIR): the converters are not kept from the router's database and files"
-        );
-    }
-    rag_core::converter_sandbox::hide_from_converters("", &[]);
+    rag_core::converter_sandbox::hide_data_dir_from_converters(&config.data_dir);
     rag_core::converter::prepare_cgroup();
 }
 

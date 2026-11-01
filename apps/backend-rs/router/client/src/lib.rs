@@ -1,0 +1,38 @@
+//! The typed client of AI-Router's API (ai-router-2026-11-01.md, step C1).
+//!
+//! One [`RouterClient`] is a router (its URL) and a token. It speaks the routes an
+//! app that embeds the AI features needs: what the token can use
+//! (`capabilities`), the windows a background caller works under, the
+//! temporary files, the calls of the AI services (embeddings, transcription,
+//! speech, pictures, OCR, faces, CLIP), the long jobs, the turns of the
+//! chat's harness, and the short tokens a screen is given. What a call
+//! answers is read into a type here, so an app does not write the wire's
+//! spellings (`X-AI-Window`, `window_required`) itself.
+//!
+//! It builds on `rag-core` alone and makes no HTTP client of its own: it takes
+//! the `ai` one of the caller's `rag_core::http::Clients` (which follows no
+//! redirect, so the token never goes where a 3xx points). A call sets its own
+//! timeout, since that client has none.
+//!
+//! What the answers look like is the router's, and `ai_router`'s own tests run
+//! this client against the real router. The types both read (`capabilities`,
+//! `ServiceKind`, `Reach`) are defined once, here or in `rag-core`.
+
+pub mod capabilities;
+mod client;
+mod error;
+pub mod files;
+pub mod jobs;
+pub mod services;
+pub mod session_tokens;
+pub mod turns;
+pub mod windows;
+
+pub use capabilities::{Availability, Capabilities, Concurrency, Reach};
+pub use client::{CallOptions, RouterClient};
+pub use error::{Error, Result};
+pub use rag_core::arbiter::gpu::LeaseClass;
+pub use rag_core::ai_services::ServiceKind;
+
+#[cfg(test)]
+mod guards;

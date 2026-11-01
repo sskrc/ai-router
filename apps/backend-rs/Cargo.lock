@@ -99,6 +99,7 @@ name = "ai-router"
 version = "0.1.0"
 dependencies = [
  "ai-harness",
+ "ai-router-client",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -123,6 +124,20 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "ai-router-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "rag-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1012,6 +1027,7 @@ name = "fs"
 version = "0.1.0"
 dependencies = [
  "ai-harness",
+ "ai-router-client",
  "argon2",
  "async-trait",
  "axum",

@@ -56,6 +56,8 @@ pub mod window_api;
 pub mod windows;
 
 #[cfg(test)]
+mod client_tests;
+#[cfg(test)]
 mod guards;
 #[cfg(test)]
 mod setup_files;

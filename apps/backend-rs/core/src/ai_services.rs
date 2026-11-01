@@ -52,6 +52,112 @@ pub enum Family {
     Embedding,
 }
 
+/// The kinds of work an app is given: what a token of the AI-Router lists
+/// (`services` of its policy) and what `GET /v1/capabilities` answers by. The
+/// endpoint table names a service by its engine (`yomitoku`, `face`,
+/// `kokoro`); a caller asks for a kind of work, and the router picks the row
+/// (ai-router-2026-11-01.md section 5). One list for the router, its client
+/// and the app, so that a name is spelled in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServiceKind {
+    Llm,
+    Embedding,
+    Whisper,
+    Ocr,
+    Faces,
+    Clip,
+    Tts,
+    Separation,
+    Upscale,
+    ImageGen,
+    Music,
+}
+
+impl ServiceKind {
+    pub const ALL: [ServiceKind; 11] = [
+        ServiceKind::Llm,
+        ServiceKind::Embedding,
+        ServiceKind::Whisper,
+        ServiceKind::Ocr,
+        ServiceKind::Faces,
+        ServiceKind::Clip,
+        ServiceKind::Tts,
+        ServiceKind::Separation,
+        ServiceKind::Upscale,
+        ServiceKind::ImageGen,
+        ServiceKind::Music,
+    ];
+
+    /// The kind of work an endpoint table's service does, from the protocol
+    /// it speaks (`Family`). `None` for a name this build does not know.
+    ///
+    /// There is no row for `Upscale`: the upscaler is a program of the
+    /// machine, not a service of the table.
+    pub fn of_service(service: &str) -> Option<Self> {
+        Some(match family_of(service)? {
+            Family::Llm => ServiceKind::Llm,
+            Family::Embedding => ServiceKind::Embedding,
+            Family::Whisper => ServiceKind::Whisper,
+            Family::Tts => ServiceKind::Tts,
+            Family::Separation => ServiceKind::Separation,
+            Family::ImageGen => ServiceKind::ImageGen,
+            Family::MusicGen | Family::Yue2Turbo => ServiceKind::Music,
+            // One protocol, three engines: the OCR, the faces and the image vectors.
+            Family::AiWorker => match service {
+                "yomitoku" => ServiceKind::Ocr,
+                "face" => ServiceKind::Faces,
+                "clip" => ServiceKind::Clip,
+                _ => return None,
+            },
+        })
+    }
+
+    /// The name a policy and an answer give it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServiceKind::Llm => "llm",
+            ServiceKind::Embedding => "embedding",
+            ServiceKind::Whisper => "whisper",
+            ServiceKind::Ocr => "ocr",
+            ServiceKind::Faces => "faces",
+            ServiceKind::Clip => "clip",
+            ServiceKind::Tts => "tts",
+            ServiceKind::Separation => "separation",
+            ServiceKind::Upscale => "upscale",
+            ServiceKind::ImageGen => "image-gen",
+            ServiceKind::Music => "music",
+        }
+    }
+}
+
+/// The kinds of work the AI-Router's answer lets an app give out: the ones the
+/// token may use a row of (`GET /v1/capabilities`). A kind that is not here
+/// takes no work: the settings' switches for it are off (`Settings::in_effect`)
+/// and the index plans no stage for it. Whether a kind that is here answers
+/// now is another question, asked of the liveness round.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Offered(std::collections::BTreeSet<ServiceKind>);
+
+impl Offered {
+    pub fn of(kinds: impl IntoIterator<Item = ServiceKind>) -> Self {
+        Self(kinds.into_iter().collect())
+    }
+
+    /// Every kind (a test's, and a node that has no router to ask is not one).
+    pub fn all() -> Self {
+        Self::of(ServiceKind::ALL)
+    }
+
+    pub fn has(&self, kind: ServiceKind) -> bool {
+        self.0.contains(&kind)
+    }
+
+    pub fn kinds(&self) -> impl Iterator<Item = ServiceKind> + '_ {
+        self.0.iter().copied()
+    }
+}
+
 /// The program this repository runs a service with. A service without one
 /// is an engine hosted elsewhere, named by a row's URL: the setup installs
 /// nothing for it.
@@ -133,6 +239,31 @@ pub fn family_of(name: &str) -> Option<Family> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every service of the list is a kind of work the router's token can list
+    /// (`ServiceKind`), and each kind but the upscaler (a program of the router's
+    /// machine, not a service) has a service; the names read back as spelled.
+    #[test]
+    fn every_service_is_a_kind_of_work() {
+        for service in services() {
+            assert!(ServiceKind::of_service(&service.name).is_some(), "{} has no kind of work", service.name);
+        }
+        for kind in ServiceKind::ALL {
+            let served = services().iter().any(|service| ServiceKind::of_service(&service.name) == Some(kind));
+            assert_eq!(served, kind != ServiceKind::Upscale, "{kind:?}");
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str(), "the policy's spelling is the answer's");
+        }
+        assert_eq!(ServiceKind::of_service("unknown"), None);
+    }
+
+    #[test]
+    fn the_kinds_offered_are_a_set() {
+        let some = Offered::of([ServiceKind::Ocr, ServiceKind::Ocr, ServiceKind::Clip]);
+        assert!(some.has(ServiceKind::Ocr) && some.has(ServiceKind::Clip) && !some.has(ServiceKind::Whisper));
+        assert_eq!(some.kinds().collect::<Vec<_>>(), [ServiceKind::Ocr, ServiceKind::Clip]);
+        assert!(!Offered::default().has(ServiceKind::Llm));
+        assert!(ServiceKind::ALL.into_iter().all(|kind| Offered::all().has(kind)));
+    }
 
     /// A service this repository runs has a unit and a port, and a setting
     /// that installs it unless it comes with the backend (the embedding

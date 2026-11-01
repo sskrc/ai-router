@@ -367,6 +367,17 @@ fn required(value: &str) -> Result<(), Invalid> {
     }
 }
 
+/// Empty, or an `http://` or `https://` address.
+fn http_url_or_empty(value: &str) -> Result<(), Invalid> {
+    let value = value.trim();
+    let scheme_is = |scheme: &str| value.len() > scheme.len() && value[..scheme.len()].eq_ignore_ascii_case(scheme);
+    if value.is_empty() || scheme_is("http://") || scheme_is("https://") {
+        Ok(())
+    } else {
+        Err(Invalid::Malformed)
+    }
+}
+
 fn absolute(value: &str) -> Result<(), Invalid> {
     required(value)?;
     if value.starts_with('/') {
@@ -685,6 +696,15 @@ settings! {
     /// An AI service is there to take work when the table has a row for it
     /// (AR-40): an empty table is a deployment with none.
     ai_endpoints: Vec<AiEndpoint> = crate::config::default_ai_endpoints(), env("AI_ENDPOINTS"), [Secret];
+    /// Where AI-Router is, the server the AI features are asked of
+    /// (ai-router-2026-11-01.md C1): empty is none. What the app offers of the
+    /// AI follows the router's answer to what its token may use
+    /// (`GET /v1/capabilities`): with none set, or none that answers, the
+    /// files go on and the AI features are not offered.
+    ai_router_url: String = String::new(), env("AI_ROUTER_URL"), [], check(|value| http_url_or_empty(value));
+    /// The token the app asks AI-Router with (`air_...`). What the token may
+    /// use is the router's to say, and to change.
+    ai_router_token: String = String::new(), env("AI_ROUTER_TOKEN"), [Secret];
     /// The services the setup installed that the admin took out of the table
     /// on purpose. A saved table lists the rows of the services installed
     /// when it was saved; a service installed later has no row in it, and is
@@ -794,24 +814,18 @@ impl Settings {
         crate::config::endpoints_for_family(&self.ai_endpoints, family)
     }
 
-    /// Whether the endpoint table has a row for `service`: whether that AI
-    /// service is there to take work at all.
-    pub fn has_service(&self, service: &str) -> bool {
-        self.ai_endpoints.iter().any(|endpoint| endpoint.service == service)
-    }
-
-    /// These, with each AI switch off where the endpoint table has no row
-    /// for its service: a service that was not installed takes no work,
-    /// whatever its switch says (architecture-review-install-switches-2026-10-17.md).
-    /// For the code that hands out work; the settings screen shows the
-    /// switches as saved.
-    pub fn in_effect(&self) -> Settings {
+    /// These, with each AI switch off where AI-Router's answer does not offer
+    /// the kind of work it asks for: a service the token may not use takes no
+    /// work, whatever its switch says (ai-router-2026-11-01.md C1). For the
+    /// code that hands out work; the settings screen shows the switches as saved.
+    pub fn in_effect(&self, offered: &crate::ai_services::Offered) -> Settings {
+        use crate::ai_services::ServiceKind;
         let mut effective = self.clone();
-        effective.yomitoku_ocr_enabled &= self.has_service("yomitoku");
-        effective.whisper_transcription_enabled &= self.has_service("whisper");
-        effective.photo_face_detection_enabled &= self.has_service("face");
-        effective.photo_semantic_search_enabled &= self.has_service("clip");
-        effective.photo_similarity_detection_enabled &= self.has_service("clip");
+        effective.yomitoku_ocr_enabled &= offered.has(ServiceKind::Ocr);
+        effective.whisper_transcription_enabled &= offered.has(ServiceKind::Whisper);
+        effective.photo_face_detection_enabled &= offered.has(ServiceKind::Faces);
+        effective.photo_semantic_search_enabled &= offered.has(ServiceKind::Clip);
+        effective.photo_similarity_detection_enabled &= offered.has(ServiceKind::Clip);
         effective
     }
 
@@ -1094,16 +1108,18 @@ mod tests {
         .unwrap();
         let configured = Settings {
             oidc_client_secret: "oidc".into(),
+            ai_router_token: "air_configured".into(),
             backends: vec![drive.clone()],
             ai_endpoints: vec![cloud.clone()],
             ..Settings::default()
         };
         let shown = configured.redacted();
         assert_eq!(shown.oidc_client_secret, "");
+        assert_eq!(shown.ai_router_token, "");
         assert_eq!(shown.backends[0].google_client_secret, None);
         assert_eq!(shown.backends[0].google_refresh_token, None);
         assert_eq!(shown.ai_endpoints[0].api_key.as_deref(), Some(""));
-        assert_eq!(configured.configured_secrets(), ["ai_endpoints", "oidc_client_secret", "backends"]);
+        assert_eq!(configured.configured_secrets(), ["ai_endpoints", "ai_router_token", "oidc_client_secret", "backends"]);
         let mut blank = drive.clone();
         blank.google_client_secret = Some(" ".into());
         blank.google_refresh_token = None;
@@ -1112,12 +1128,14 @@ mod tests {
         new_row.api_key = None;
         let form = SettingsLayer {
             oidc_client_secret: Some(String::new()),
+            ai_router_token: Some(String::new()),
             backends: Some(vec![blank]),
             ai_endpoints: Some(vec![AiEndpoint { api_key: Some(String::new()), ..cloud }, new_row]),
             ..Default::default()
         };
         let kept = form.or_configured(&configured);
         assert_eq!(kept.oidc_client_secret.as_deref(), Some("oidc"));
+        assert_eq!(kept.ai_router_token.as_deref(), Some("air_configured"));
         assert_eq!(kept.backends.unwrap()[0].google_refresh_token.as_deref(), Some("refresh"));
         let endpoints = kept.ai_endpoints.unwrap();
         assert_eq!(endpoints[0].api_key.as_deref(), Some("sk-configured"));
@@ -1222,26 +1240,41 @@ mod tests {
         assert_eq!(errors["ai_tool_policy.providers.builtin:network"], Invalid::Malformed);
     }
 
-    /// AR-40: a service with no row in the endpoint table takes no work,
-    /// whatever its switch says; the switches as saved are what the screen
-    /// shows.
+    /// A kind of work AI-Router's answer does not offer takes no work, whatever
+    /// its switch says; the switches as saved are what the screen shows.
     #[test]
-    fn a_service_without_a_row_takes_no_work() {
-        let only_ocr = Settings {
-            ai_endpoints: crate::config::default_ai_endpoints()
-                .into_iter()
-                .filter(|row| row.service == "yomitoku")
-                .collect(),
-            ..Settings::default()
-        };
-        let effective = only_ocr.in_effect();
-        assert!(effective.yomitoku_ocr_enabled);
-        assert!(!effective.whisper_transcription_enabled && !effective.photo_face_detection_enabled);
-        assert!(!effective.photo_semantic_search_enabled && !effective.photo_similarity_detection_enabled);
-        assert!(only_ocr.photo_face_detection_enabled, "the saved switch is left as it is");
-        assert_eq!(Settings::default().in_effect(), Settings::default(), "the default table has every service");
+    fn a_kind_the_router_does_not_offer_takes_no_work() {
+        use crate::ai_services::{Offered, ServiceKind};
+        let settings = Settings::default();
+        let only_ocr = settings.in_effect(&Offered::of([ServiceKind::Ocr]));
+        assert!(only_ocr.yomitoku_ocr_enabled);
+        assert!(!only_ocr.whisper_transcription_enabled && !only_ocr.photo_face_detection_enabled);
+        assert!(!only_ocr.photo_semantic_search_enabled && !only_ocr.photo_similarity_detection_enabled);
+        assert!(settings.photo_face_detection_enabled, "the saved switch is left as it is");
+        assert_eq!(settings.in_effect(&Offered::all()), settings, "a router that offers every kind takes none away");
+        let clip = settings.in_effect(&Offered::of([ServiceKind::Clip]));
+        assert!(clip.photo_semantic_search_enabled && clip.photo_similarity_detection_enabled && !clip.yomitoku_ocr_enabled);
+        assert!(!settings.in_effect(&Offered::default()).whisper_transcription_enabled, "a router that offers nothing is no AI");
         let none = Settings { ai_endpoints: Vec::new(), ..Settings::default() };
         assert_eq!(none.validate(), [], "a deployment without AI services is one the settings take");
+    }
+
+    /// The router's address is an `http(s)` URL or nothing, and its token is a
+    /// secret the setup page leaves out and a blank one keeps.
+    #[test]
+    fn the_router_rows_are_a_url_and_a_secret() {
+        let with = |url: &str| Settings { ai_router_url: url.to_string(), ..Settings::default() }.validate();
+        assert_eq!(with(""), []);
+        assert_eq!(with("http://127.0.0.1:8700"), []);
+        assert_eq!(with(" HTTPS://ai.example.com/"), []);
+        for wrong in ["127.0.0.1:8700", "ftp://x", "http://", "ai"] {
+            assert_eq!(with(wrong).iter().map(|error| error.field.as_str()).collect::<Vec<_>>(), ["ai_router_url"], "{wrong}");
+        }
+        let configured = Settings { ai_router_token: "air_secret".to_string(), ..Settings::default() };
+        assert_eq!(configured.redacted().ai_router_token, "");
+        assert!(configured.configured_secrets().contains(&"ai_router_token"));
+        assert_eq!(Settings::default().ai_router_token, "");
+        assert_eq!(Settings::default().ai_router_url, "", "no router unless one is named");
     }
 
     /// A saved table lists the services installed when it was saved. A

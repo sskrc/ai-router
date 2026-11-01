@@ -4,131 +4,14 @@
 //! bundles and the last liveness round, and shows nothing a token may not use:
 //! not the rows its policy leaves out, and never a URL, a group or a key.
 
-use crate::liveness::{Reach, Snapshot};
-use crate::policy::{Concurrency, ServiceKind};
+// The answer's types are the client's: the router writes them, the app reads them.
+pub use ai_router_client::capabilities::{Availability, BundleInfo, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo, ToolsInfo};
+use ai_router_client::Reach;
+use crate::liveness::Snapshot;
+use crate::policy::ServiceKind;
 use crate::tokens::TokenRecord;
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::config::{llm_models, row_reach, AiEndpoint, RowReach, ThinkingLevel, ThinkingSupport};
+use rag_core::config::{llm_models, row_reach, AiEndpoint, RowReach};
 use rag_core::llm_bundles::ModelBundle;
-use serde::Serialize;
-use std::collections::BTreeMap;
-
-/// What a kind of service, or a bundle, is doing as a whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Availability {
-    /// At least one row answers.
-    Up,
-    /// Every row is down.
-    Down,
-    /// None answers and some are not asked yet.
-    Unknown,
-    /// The token may use no row of it (none in the table, or none its policy
-    /// reaches).
-    Unavailable,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Capabilities {
-    pub router: RouterInfo,
-    pub token: TokenInfo,
-    pub services: Vec<ServiceInfo>,
-    pub rows: Vec<RowInfo>,
-    pub bundles: Vec<BundleInfo>,
-    pub tools: ToolsInfo,
-    pub mcp_servers: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RouterInfo {
-    pub version: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub public_url: Option<String>,
-    /// When the last liveness round ended (ms since the epoch); none before the first.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checked_at: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct TokenInfo {
-    pub id: String,
-    pub name: String,
-    pub default_class: LeaseClass,
-    pub max_class: LeaseClass,
-    /// The classes it may ask for, most urgent first.
-    pub classes: Vec<LeaseClass>,
-    pub concurrency: Concurrency,
-    pub rate_per_minute: u32,
-    pub external_providers: bool,
-    pub files_bytes: u64,
-    pub files_ttl_seconds: u64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ServiceInfo {
-    pub kind: ServiceKind,
-    pub state: Availability,
-    /// The rows of the kind the token may use, and how many answer.
-    pub rows: usize,
-    pub up: usize,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RowInfo {
-    pub id: String,
-    pub service: String,
-    pub kind: ServiceKind,
-    pub state: Reach,
-    /// On a hosted API: what is sent to it leaves the operator's network.
-    pub external: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latency_ms: Option<u64>,
-    /// An LLM row: its model, name and abilities (what the admin set; what a
-    /// server says of its own model is the compatible API's to add).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub context_length: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub images: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<ThinkingSupport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_levels: Option<Vec<ThinkingLevel>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_parallel: Option<u32>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct BundleInfo {
-    pub name: String,
-    /// What a menu shows: the bundle's label, else its name.
-    pub label: String,
-    pub state: Availability,
-    /// The rows of the bundle the token may use, and how many answer.
-    pub rows: usize,
-    pub up: usize,
-    /// What the bundle offers: the least of its usable rows' (`models::bundle_abilities`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub context_length: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub images: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<ThinkingSupport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_levels: Option<Vec<ThinkingLevel>>,
-}
-
-/// The token's tool policy as it stands. The built-in tools themselves come
-/// with the turn API (step R6): until then this says which providers the token
-/// may use, and which tools it has switched off.
-#[derive(Debug, Serialize)]
-pub struct ToolsInfo {
-    pub providers: BTreeMap<String, bool>,
-    pub off: Vec<String>,
-}
 
 fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
     match (rows, up, unknown) {
@@ -226,7 +109,7 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
     };
 
     Capabilities {
-        router: RouterInfo { version: env!("CARGO_PKG_VERSION"), public_url: public_url.map(str::to_string), checked_at: liveness.checked_at },
+        router: RouterInfo { version: env!("CARGO_PKG_VERSION").to_string(), public_url: public_url.map(str::to_string), checked_at: liveness.checked_at },
         token: TokenInfo {
             id: token.id.clone(),
             name: token.name.clone(),

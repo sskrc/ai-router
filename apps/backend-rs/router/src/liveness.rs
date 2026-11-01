@@ -15,7 +15,6 @@ use rag_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome
 use rag_core::config::AiEndpoint;
 use rag_core::embedding_server::EmbeddingServer;
 use rag_core::llm::{LlmHttp, LlmServer, ServerState};
-use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,15 +24,9 @@ pub const INTERVAL: Duration = Duration::from_secs(15);
 /// What one probe waits, well inside the interval.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// What the last round found of a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reach {
-    /// Not asked yet: the first round after a start, or a row just imported.
-    Unknown,
-    Up,
-    Down,
-}
+/// What the last round found of a server: the client's type, which the
+/// capabilities answer carries.
+pub use ai_router_client::Reach;
 
 /// One server (a service at a URL) as the last round found it.
 #[derive(Debug, Clone, PartialEq)]

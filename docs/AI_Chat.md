@@ -18,7 +18,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
   - `approval.rs` / `loop_guard.rs` / `followup.rs` / `turn_stop.rs`: 確認待ちの判定・ループ守りと未完了の台帳・承認の続き・止める印
   - `prompt.rs` / `tool_set.rs` / `tool_spec.rs` / `schema.rs` / `dispatch.rs`: プロンプト、ツールの定義の組み立てと `tool_search`、ハーネスの表の 8 個 (`run_code`・`web_search`・`todo_write`・`ask_user`・`task`・`tool_search`・`http_request`・`create_simulation`) の行と定義、道具の振り分けとカードの実行
   - `mcp.rs` / `searxng.rs` / `http_request.rs` / `run_code.rs` / `code_sandbox.rs` / `subagent.rs` / `todo_tool.rs` / `ask_user.rs` / `simulation.rs`: 外部 MCP、`web_search`、`http_request`、Python のサンドボックス、サブエージェント、作業リスト、質問、シミュレーション
-  - `trace.rs` / `events.rs` / `result.rs` / `loop_support.rs` / `args.rs` / `pending.rs` / `testing.rs`: トレース、出来事、ツール結果の型、ステップの周りの手、引数とカードの作り方、確認待ちの登録、試験用の文脈 (feature `test-support`)
+  - `trace.rs` / `wire.rs` / `result.rs` / `loop_support.rs` / `args.rs` / `pending.rs` / `testing.rs`: トレース、ループの出来事の型 (`LoopEvent`。画面へ流す出来事と AI-Router の出来事のもと)、ツール結果の型、ステップの周りの手、引数とカードの作り方、確認待ちの登録、試験用の文脈 (feature `test-support`)
   - `AppPrompt` (`loop_context.rs`): アプリが言うことば (誰か・規則・警告・子の規則・案内の語の差し替え・`User-Agent`)。ハーネスの文はアプリの名前・ツールの名前を持たない
   - `guards.rs`: `fs` の型の名前・環境変数の直読み・変わる static・外のプログラムの起動・返事の直読み・印字・アプリの言葉 (ツール名・「ストレージ」・RAG-System) を、ソースから締め出す番人
 - `apps/backend-rs/src/ai_chat/` (サーバーの側): `context.rs` (`ServerChat` は `ChatContext` に `Deref`、`ServerState` は `ChatState` に `Deref`)・`server_ports.rs` / `code_files.rs` (ループの口のサーバーの実装: SQLite とプール・呼び手・ストレージ・画像の変換)・`fs_host.rs` / `media_host.rs` (サーバー自身の呼び手: ファイルのツール 17 個 `FsHost` と、メディアと生成のツール 13 個 `MediaHost`)・`host_schema.rs` (その定義)・`turn_driver.rs` / `persistence.rs` (ターンの前に読み、後に書く側 `TurnDriver`)・`runtime.rs` (ターンの始まり、確認待ちのカードの実行 `run_operation`)・`operations.rs` / `tools.rs` (カードの実行と写真系のツールの実行)・`provider.rs` (モデルの選択肢の一覧)・`media.rs` / `uploads.rs` / `voice.rs` ほか。ループのファイルにあった、サーバーが要る試験は `loop_tests/`
@@ -195,6 +195,8 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 2 回目の回答はそのまま受け取ります。最大ステップの最後の 1 手では差し戻しません。
 
 回答はモデルが書くそばから回答欄に流れます (`draft_token`)。SSE の粒度は、モデルのストリームの 1 チャンクが 1 イベントです (分け直さない)。
+
+画面へ流す出来事の型は、サーバーの Rust (`apps/backend-rs/harness/src/wire.rs` の `LoopEvent` と、ツールの結果 `ToolResult`) から試験が書き出します (`apps/ai-types/src/turn.generated.ts` の `ScreenEvent`、`@rag-system/ai-types/turn`)。チャットは、この型で出来事を読みます (`components/AIChat/chatStreamEvents.ts`)。AI-Router の流れの出来事 (`TurnStreamEvent`) とは、ループが作る出来事 (`thinking`・`tool_draft`・`tool_start`・`assistant_text`・`context`・`todo`・`status`・`subagent_*`) の型が同じで、名前と形が違うのは次の 3 つです。`draft_token`・`token` は AI-Router では `content`。`tool_result`・`tool_error` は `tool_end` (`ok` つき) で、カード (`pending_operation`) は `approval_required`・`ask_user` の別の出来事になります。会話の行を書くサーバーが言う `session`・`tool_progress`・`metadata`・`done` は、AI-Router は流しません (`turn_started`・`files`・`error`・`turn_end`・`operation_done`・`host_tool_call` は AI-Router だけの出来事です)。
 そのステップがツールを呼んだとき、または上の差し戻しに当たったときは、流した文章を回答欄から外してトレースに移します (`assistant_text`)。差し戻したものは点線の枠に理由を添えて表示し、読み込み直しても残ります。
 この流し方を変える設定はありません。
 
@@ -1068,7 +1070,7 @@ Whisper を動かすときは、インデックスのバッチと同じ GPU の�
 
 音楽の 3 つ (yue2-music-backends-2026-10-29.md):
 
-- 送り先のエンジンで道具が分かれます。`generate_music` は `music-gen` の行 (YuE2 単体の層など、`docs/ai-service-protocols.md` の取り決め)、`generate_music_turbo` と `cover_music` は `yue2-turbo` の行 (YuE2-Turbo)。それぞれのエンジンの死活で出し分け、両方が出ているときはモデルが選びます。
+- 送り先のエンジンで道具が分かれます。`generate_music` は `music-gen` の行 (YuE2 単体の層など、`docs/ai-service-protocols.md` の取り決め)、`generate_music_turbo` と `cover_music` は `yue2-turbo` の行 (YuE2-Turbo)。それぞれのエンジンの死活 (と、AI-Router がそのエンジンを使えると答えていること) で出し分け、両方が出ているときはモデルが選びます。
 - 欄はエンジンの能力 (`GET /api/ai/music`) で変わります。YuE2 では `duration` が無く (長さは歌詞の量で決まり、約 6 分まで)、`plan` (full・melody・off)・`score`・`score_path`・`based_on` があります。`only_score` (楽譜だけ) は単体だけ、`candidates` (2 本) は Turbo だけです。
 - 結果には、作った楽譜 (`.abc`) の要約 (小節・調・拍子・テンポ・区切り・和音) と全文が入ります。楽譜の頭には、作ったときの要求 (`% rag-music ...`) が書かれます。
 - 手直し: 楽譜を書き換えて `score` に入れ、`based_on` に元の `.abc` の path かチャット欄のファイルの id を渡します。省いた `tags`・`lyrics`・`seed` は元の記録から引き継ぎます。楽譜は送る前に方言の解析器で確かめ、読めなければ理由 (行・声部・小節) を返して送りません。カードと結果に元との違いが出ます。

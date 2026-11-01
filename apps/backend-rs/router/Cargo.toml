@@ -27,6 +27,9 @@ path = "src/bin/ai_router_image.rs"
 
 [dependencies]
 rag-core = { path = "../core" }
+# The types of the router's answers that its callers read (`GET /v1/capabilities`):
+# written once, in the client (ai-router-2026-11-01.md C1).
+ai-router-client = { path = "client" }
 # The chat's harness, which the turn API runs (ai-router-2026-11-01.md R6). It
 # builds on rag-core alone, as this crate does.
 ai-harness = { path = "../harness" }

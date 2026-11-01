@@ -245,19 +245,34 @@ pub(crate) fn hidden_for(
 
 /// Cover the mount and the storage of `backends` from the converters from
 /// now on: called when the backend has its configuration, and again whenever
-/// the admin saves it.
+/// the admin saves it. The data directory is the environment's
+/// (`RAG_DATA_DIR`, [`crate::data_dir`]).
 pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
     let data_dir = crate::data_dir::configured();
     let databases = [
         crate::data_dir::system_config_db_path(),
         crate::data_dir::metadata_db_path(),
     ];
-    let mut hidden = hidden_for(
+    install(hidden_for(
         mount_point,
         data_dir.as_deref(),
         backends,
         &databases,
-    );
+    ));
+}
+
+/// Cover `data_dir` from the converters from now on, for a process that has
+/// no mount and no pools and is told where it keeps its data by its own
+/// configuration (AI-Router's `data_dir`), not by the environment. The caller
+/// passes the place; it is not read from `RAG_DATA_DIR`, so the two cannot
+/// differ (ai-router-client-and-capabilities-2026-11-01.md).
+pub fn hide_data_dir_from_converters(data_dir: &Path) {
+    install(hidden_for("", Some(data_dir), &[], &[]));
+}
+
+/// What is covered from now on. A converter's own program, which the setup
+/// puts outside the data directory, stays visible.
+fn install(mut hidden: Hidden) {
     hidden.keep = ["AI_IMAGE_UPSCALE_BINARY", "AI_IMAGE_UPSCALE_MODEL_DIR"]
         .into_iter()
         .filter_map(crate::env::env_path)
@@ -752,6 +767,20 @@ mod tests {
             assert!(files.contains(&expected), "{expected} in {files:?}");
         }
         assert!(!files.iter().any(|file| file.starts_with("relative")), "{files:?}");
+    }
+
+    /// A process that is told where its data is by its own configuration (AI-Router)
+    /// covers that directory and nothing else: no mount, no pool, no database
+    /// of the backend's, and not what `RAG_DATA_DIR` says.
+    #[test]
+    fn a_data_directory_given_by_the_caller_is_the_only_one_covered() {
+        hide_data_dir_from_converters(Path::new("/srv/ai-router"));
+        let hidden = HIDDEN.read().unwrap().clone();
+        assert_eq!(hidden.dirs, vec![PathBuf::from("/srv/ai-router")]);
+        assert!(hidden.files.is_empty(), "{:?}", hidden.files);
+        hide_data_dir_from_converters(Path::new("/usr/lib/not-covered"));
+        assert!(HIDDEN.read().unwrap().dirs.is_empty(), "a place the converters need is not covered (may_cover)");
+        *HIDDEN.write().unwrap() = Hidden::default();
     }
 
     /// A directory that holds a program a converter is set to run (the

@@ -1,11 +1,13 @@
-# Four crates: rag-core (core/: what a node runs without the backend, and what
+# Five crates: rag-core (core/: what a node runs without the backend, and what
 # the backend builds on), this one, the backend (architecture-review-workspace-2026-10-19.md),
 # ai-router (router/: the server the AI features move to, which builds on
-# rag-core and never on the backend; ai-router-2026-11-01.md) and ai-harness
+# rag-core and never on the backend; ai-router-2026-11-01.md), ai-router-client
+# (router/client/: the typed client of its API, which the backend and the router
+# both build on) and ai-harness
 # (harness/: the chat's loop and the tools it runs itself, which builds on
 # rag-core alone and which the backend uses; ai-router-2026-11-01.md B5).
 [workspace]
-members = [".", "core", "router", "harness"]
+members = [".", "core", "router", "router/client", "harness"]
 
 [workspace.package]
 # The system's version, which the sidebar shows with the commit build.rs reads
@@ -42,6 +44,8 @@ result_large_err = "allow"
 [dependencies]
 rag-core = { path = "core" }
 ai-harness = { path = "harness" }
+# What AI-Router answers and how it is asked (ai-router-2026-11-01.md C1).
+ai-router-client = { path = "router/client" }
 fuser = { version = "0.14", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }

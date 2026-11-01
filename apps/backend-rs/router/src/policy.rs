@@ -13,115 +13,13 @@ use rag_core::config::{row_reach, AiEndpoint, RowReach};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The kinds of service a policy lists (`Policy::services`). The endpoint
-/// table names a service by its engine (`yomitoku`, `face`, `kokoro`);
-/// a token is given a kind of work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ServiceKind {
-    Llm,
-    Embedding,
-    Whisper,
-    Ocr,
-    Faces,
-    Clip,
-    Tts,
-    Separation,
-    Upscale,
-    ImageGen,
-    Music,
-}
+/// The kinds of service a policy lists (`Policy::services`): `rag_core`'s, which
+/// the client and the app read too.
+pub use rag_core::ai_services::ServiceKind;
 
-impl ServiceKind {
-    pub const ALL: [ServiceKind; 11] = [
-        ServiceKind::Llm,
-        ServiceKind::Embedding,
-        ServiceKind::Whisper,
-        ServiceKind::Ocr,
-        ServiceKind::Faces,
-        ServiceKind::Clip,
-        ServiceKind::Tts,
-        ServiceKind::Separation,
-        ServiceKind::Upscale,
-        ServiceKind::ImageGen,
-        ServiceKind::Music,
-    ];
-
-    /// The kind of work an endpoint table's service does. `None` for a name
-    /// this build does not know (`rag_core::ai_services`).
-    ///
-    /// There is no row for `Upscale` yet: the upscaler is a program of the machine, not a service of the table (the jobs of kind `upscale` are not served: ai-router-services-api-2026-11-01.md).
-    pub fn of_service(service: &str) -> Option<Self> {
-        Some(match service {
-            "ollama" | "openai" | "anthropic" => ServiceKind::Llm,
-            "embedding" => ServiceKind::Embedding,
-            "whisper" => ServiceKind::Whisper,
-            "yomitoku" => ServiceKind::Ocr,
-            "face" => ServiceKind::Faces,
-            "clip" => ServiceKind::Clip,
-            "kokoro" => ServiceKind::Tts,
-            "separator" => ServiceKind::Separation,
-            "image-gen" => ServiceKind::ImageGen,
-            "music-gen" | "yue2-turbo" => ServiceKind::Music,
-            _ => return None,
-        })
-    }
-
-    /// The name a policy and an answer give it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ServiceKind::Llm => "llm",
-            ServiceKind::Embedding => "embedding",
-            ServiceKind::Whisper => "whisper",
-            ServiceKind::Ocr => "ocr",
-            ServiceKind::Faces => "faces",
-            ServiceKind::Clip => "clip",
-            ServiceKind::Tts => "tts",
-            ServiceKind::Separation => "separation",
-            ServiceKind::Upscale => "upscale",
-            ServiceKind::ImageGen => "image-gen",
-            ServiceKind::Music => "music",
-        }
-    }
-}
-
-/// How many calls of each class the token may have running at once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Concurrency {
-    #[serde(default = "Concurrency::default_interactive")]
-    pub interactive: u32,
-    #[serde(default = "Concurrency::default_user_job")]
-    pub user_job: u32,
-    #[serde(default = "Concurrency::default_batch")]
-    pub batch: u32,
-}
-
-impl Concurrency {
-    fn default_interactive() -> u32 {
-        4
-    }
-    fn default_user_job() -> u32 {
-        2
-    }
-    fn default_batch() -> u32 {
-        2
-    }
-
-    pub fn of(&self, class: LeaseClass) -> u32 {
-        match class {
-            LeaseClass::Interactive => self.interactive,
-            LeaseClass::UserJob => self.user_job,
-            LeaseClass::Batch => self.batch,
-        }
-    }
-}
-
-impl Default for Concurrency {
-    fn default() -> Self {
-        Self { interactive: Self::default_interactive(), user_job: Self::default_user_job(), batch: Self::default_batch() }
-    }
-}
+/// How many calls of each class the token may have running at once: the client's
+/// type, which the capabilities answer carries.
+pub use ai_router_client::Concurrency;
 
 /// The built-in tools' providers (`builtin:<name>`), as the plan names them
 /// (section 7). An external MCP server is `mcp:<server>`.
