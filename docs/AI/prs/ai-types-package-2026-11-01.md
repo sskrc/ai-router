@@ -1,6 +1,6 @@
 # 生成された型の置き場を、AI の取り決めのパッケージ `apps/ai-types/` に分けた (段 F6g、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の F6g。見つけたのは [ui-kit-package-2026-11-01.md](ui-kit-package-2026-11-01.md) (F6b) の「残り」。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の F6g。見つけたのは [ui-kit-package-2026-11-01.md](ui-kit-package-2026-11-01.md) (F6b) の「残り」。
 前の段は [pnpm-workspace-2026-11-01.md](pnpm-workspace-2026-11-01.md) (F6w)・[chat-closure-cut-2026-11-01.md](chat-closure-cut-2026-11-01.md) (F6a)。
 
 **サーバーの挙動は変えていない。** 変わったのは、Rust の試験が型を書き出す先と、その型を TS が読む道。

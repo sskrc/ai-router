@@ -1,6 +1,6 @@
 # ファイルのジョブを AI-Router に (段 C4、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C4 (設計は §4・§6 ジョブとサービス・§8 仮置き)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md)・[ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md) (R5)・[ai-router-job-cancel-race-2026-11-01.md](ai-router-job-cancel-race-2026-11-01.md)・[yue2-turbo-cancel-race-2026-11-01.md](yue2-turbo-cancel-race-2026-11-01.md) (取り消しの競合)・[chat-jobs-beside-turn-2026-11-01.md](chat-jobs-beside-turn-2026-11-01.md) (A1)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「ファイルのジョブ」と [docs/ai-features.md](../../ai-features.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の C4 (設計は §4・§6 ジョブとサービス・§8 仮置き)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md)・[ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md) (R5)・[ai-router-job-cancel-race-2026-11-01.md](ai-router-job-cancel-race-2026-11-01.md)・[yue2-turbo-cancel-race-2026-11-01.md](yue2-turbo-cancel-race-2026-11-01.md) (取り消しの競合)・[chat-jobs-beside-turn-2026-11-01.md](chat-jobs-beside-turn-2026-11-01.md) (A1)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「ファイルのジョブ」と [docs/ai-features.md](../../ai-features.md)。
 
 ## 何が起きていたか
 

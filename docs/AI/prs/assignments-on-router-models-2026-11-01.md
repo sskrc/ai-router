@@ -1,6 +1,6 @@
 # 用途の割り当てを AI-Router のモデルの id に (段 C5a、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C5a。前の段は [index-on-ai-router-2026-11-01.md](index-on-ai-router-2026-11-01.md) (C2。「残り」の最後の項目)・[chat-on-ai-router-2026-11-01.md](chat-on-ai-router-2026-11-01.md) (C3)・[ai-router-engine-info-2026-11-01.md](ai-router-engine-info-2026-11-01.md) (R8。「決めてほしいこと 1」)。束は [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2)・[chat-bundles-in-menu-2026-11-01.md](chat-bundles-in-menu-2026-11-01.md) (F5)。使い方は [docs/ai-features.md](../../ai-features.md) の「LLM の束」の前の節。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の C5a。前の段は [index-on-ai-router-2026-11-01.md](index-on-ai-router-2026-11-01.md) (C2。「残り」の最後の項目)・[chat-on-ai-router-2026-11-01.md](chat-on-ai-router-2026-11-01.md) (C3)・[ai-router-engine-info-2026-11-01.md](ai-router-engine-info-2026-11-01.md) (R8。「決めてほしいこと 1」)。束は [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2)・[chat-bundles-in-menu-2026-11-01.md](chat-bundles-in-menu-2026-11-01.md) (F5)。使い方は [docs/ai-features.md](../../ai-features.md) の「LLM の束」の前の節。
 
 ## 何が起きていたか
 

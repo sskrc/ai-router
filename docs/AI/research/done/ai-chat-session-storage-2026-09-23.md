@@ -22,10 +22,10 @@
 - 何を残すかを決めているのは `AIChat/chatHistoryPersistence.ts` (398 行。bf42d9f2 でブラウザ保存をやめたときに消えた)。
   メッセージ・tool trace・添付を切り詰める純関数の束で、`aggressive` の 2 段構え。
 - 書き出しは 120ms デバウンス、読み込みはマウント時の 1 回
-  ([`AIChat.tsx`](../../../../apps/frontend-web/src/components/AIChat/AIChat.tsx#L302))。
+  (`AIChat.tsx`)。
 - サーバーが履歴に触るのは [`runtime.rs`](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L36) の
   `.rev().take(8).rev()` だけ。フロント側も送る前に `.slice(-8)` している
-  ([`AIChat.tsx`](../../../../apps/frontend-web/src/components/AIChat/AIChat.tsx#L1506))。
+  (`AIChat.tsx`)。
 
 ## ここから出ていること
 
@@ -42,7 +42,7 @@
    [chat-prompt-fixed-overhead-2026-09-22.md](chat-prompt-fixed-overhead-2026-09-22.md) の実測で固定費が 5,951 トークンなので、
    32k の窓に対して履歴 8 件という上限は「窓が狭いから」ではなく、単に送る材料が手元にないから。
 5. **添付の実体がブラウザに溜まる**。data URL のまま 1 件 20MB・合計 64MB まで保存する
-   ([`chatAttachments.ts:55`](../../../../apps/frontend-web/src/components/AIChat/chatAttachments.ts#L55))。
+   (`chatAttachments.ts:55`)。
    溢れたら古いメッセージから捨て、それでも入らなければ payload を落として metadata だけにする。
    復元のたびに全部 JSON.parse してメモリに載る。
 6. **生成中に閉じると答えが消える**。`chat` は `tokio::spawn` で回っていて `let _ = tx.send(..)` なので、

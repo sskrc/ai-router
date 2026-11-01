@@ -1,6 +1,6 @@
 # AI-Router の骨組み (段 R1、2026-11-01)
 
-方針: [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R1。設計は §5・§6・§10。調査: [ai-router-current-state-2026-11-01.md](../research/open/ai-router-current-state-2026-11-01.md)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
+方針: [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R1。設計は §5・§6・§10。調査: [ai-router-current-state-2026-11-01.md](../research/done/ai-router-current-state-2026-11-01.md)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何を変えたか
 

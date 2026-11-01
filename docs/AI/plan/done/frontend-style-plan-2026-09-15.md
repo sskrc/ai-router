@@ -130,8 +130,8 @@
 
 ### 段 2. 検査を `className` の外へ
 
-[`focusVisible.test.ts`](../../../../apps/frontend-web/src/theme/__tests__/focusVisible.test.ts) (新規) と
-[`styleConventions.test.ts`](../../../../apps/frontend-web/src/theme/__tests__/styleConventions.test.ts) に 3 つ。
+`focusVisible.test.ts` (新規) と
+`styleConventions.test.ts` に 3 つ。
 
 1. 要素セレクタの `:focus-visible` ルールが index.css に在ること。
    **消しても他に何も落ちない**種類の変更なので、ここで固定する
@@ -166,7 +166,7 @@
   `--code-bg` を流用しなかったのは、コードテーマを触った瞬間に両者がずれるため。
   ビューアはまだ `data-theme="dark"` の中なので**今日の見た目は変わらず**、
   33 のダーク解除時にルール 1 本で追従する
-- [`components/common/StatusPane.tsx`](../../../../apps/frontend-web/src/components/common/StatusPane.tsx) を新設。
+- `components/common/StatusPane.tsx` を新設。
   `tone="loading"` / `tone="error"` がアイコンと修飾子ごと畳む。42 箇所が使用
 
 ```tsx
@@ -233,7 +233,7 @@ lead     1 1.2 1.5 1.7
 これらの値の **96% はインラインに書かれている**ので、トークンにしても
 `var()` の間接参照が増えるだけで、階調を守らせる力にはならない。
 守っているのは
-[`dimensionScale.test.ts`](../../../../apps/frontend-web/src/theme/__tests__/dimensionScale.test.ts) で、
+`dimensionScale.test.ts` で、
 **階調そのものがこのテストの仕様**である。`.tsx` と `.css` の両方を見る。
 
 **逃げ道**: 他から導かれた値 (行の寸法から計算した見出しの字下げなど) は段ではないので、
@@ -333,17 +333,17 @@ lead     1 1.2 1.5 1.7
 結果: 影 72 種 → **34 種** (生の elevation は 40 種 → **1 種**、白グローのみ)。
 時間 17 種 → **0**。`PhotoMap` のマーカー影だけは remaining.md の
 「固定色のまま残す」に従って `off-scale:` で除外した。
-[`motionAndElevation.test.ts`](../../../../apps/frontend-web/src/theme/__tests__/motionAndElevation.test.ts) が固定する。
+`motionAndElevation.test.ts` が固定する。
 
 ### 段 8. ブレークポイント・コントラスト・ホバー (計画外)
 
 **ブレークポイント 3 → 2**。768 (役割トークン・スワイプ) / 900 (`SharedView`) /
 1024 (エクスプローラ・写真) に割れていて、**768〜1024 の幅ではアプリが自分と矛盾**していた
 (`--pad-section` は狭い側に落ちているのに `FileExplorer` はまだモバイル扱い)。
-[`theme/breakpoints.ts`](../../../../apps/frontend-web/src/theme/breakpoints.ts) に
+`theme/breakpoints.ts` に
 `COMPACT=768` / `WIDE=1024` を置いて意味で分けた。`@media` は custom property を
 読めないので数字は 2 箇所に存在する ——
-[`breakpoints.test.ts`](../../../../apps/frontend-web/src/theme/__tests__/breakpoints.test.ts) が
+`breakpoints.test.ts` が
 両者の一致を固定する。epub 本文 (サンドボックス iframe 内の読書レイアウト) は別コンテキストなので除外。
 
 **コントラスト: ダークの塗りつぶし 5 色が AA 未達だった**。

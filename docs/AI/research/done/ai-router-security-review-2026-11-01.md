@@ -1,6 +1,6 @@
 # AI-Router の、インターネットに開く前のセキュリティの見直し (2026-11-01)
 
-方針 [ai-router-2026-11-01.md](../../plan/open/ai-router-2026-11-01.md) の段 D3 の調査。直し方は別の文書 [ai-router-security-fixes-2026-11-01.md](../../plan/done/ai-router-security-fixes-2026-11-01.md) にある。この文書は事実だけを書く。
+方針 [ai-router-2026-11-01.md](../../plan/done/ai-router-2026-11-01.md) の段 D3 の調査。直し方は別の文書 [ai-router-security-fixes-2026-11-01.md](../../plan/done/ai-router-security-fixes-2026-11-01.md) にある。この文書は事実だけを書く。
 
 ## 結論
 

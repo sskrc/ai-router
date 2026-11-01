@@ -82,7 +82,7 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 
 ## AI-Router で動くターン
 
-設計は [ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §7、記録は [chat-on-ai-router-2026-11-01.md](AI/prs/chat-on-ai-router-2026-11-01.md)。API は [ai-router.md](ai-router.md) の「ターン API」。
+設計は [ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §7、記録は [chat-on-ai-router-2026-11-01.md](AI/prs/chat-on-ai-router-2026-11-01.md)。API は [ai-router.md](ai-router.md) の「ターン API」。
 
 ```
 画面 ──POST /ai/chat──▶ backend (router_turn.rs) ──POST /v1/turns──▶ AI-Router (ハーネス・組み込みツール・MCP)

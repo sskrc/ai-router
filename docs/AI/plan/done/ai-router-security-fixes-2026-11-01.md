@@ -1,6 +1,6 @@
 # AI-Router のセキュリティの見直しの直し (2026-11-01)
 
-元の調査: [ai-router-security-review-2026-11-01.md](../../research/done/ai-router-security-review-2026-11-01.md) (RS-1〜27・U-1〜3)。全体の方針: [ai-router-2026-11-01.md](../open/ai-router-2026-11-01.md) の段 D3。
+元の調査: [ai-router-security-review-2026-11-01.md](../../research/done/ai-router-security-review-2026-11-01.md) (RS-1〜27・U-1〜3)。全体の方針: [ai-router-2026-11-01.md](ai-router-2026-11-01.md) の段 D3。
 
 結論: **RS-1・RS-2・RS-3 は、AI-Router をインターネットに開く前に直す。** ほかは段の順に直す。高は見つからなかったので、公開を止める項目は無いが、この 3 つは「方針とカード」という明示した制御が効かない道なので、先に直す。
 

@@ -1,6 +1,6 @@
 # チャットを AI-Router のターンに載せ替える (段 C3、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C3 (設計は §7)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[turn-loop-and-driver-2026-11-01.md](turn-loop-and-driver-2026-11-01.md) (B4)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md) (F6h)。使い方は [docs/AI_Chat.md](../../AI_Chat.md) の「AI-Router で動くターン」。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の C3 (設計は §7)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[turn-loop-and-driver-2026-11-01.md](turn-loop-and-driver-2026-11-01.md) (B4)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md) (F6h)。使い方は [docs/AI_Chat.md](../../AI_Chat.md) の「AI-Router で動くターン」。
 
 **状態: 実装は済み、実機の確かめの一部が未。** 載せ替え本体 (1 回目)・決めたことに沿った続き (2 回目: 利用者ごとの公平さ・画像の説明・`app_prompt`・メディアの道具の削除・未完了の差し戻し・拒否のあとの文) は入って、試験が通り、dev の実の Ollama で確かめた。未は、AI-Router 自身のツール (メディア・`ask_user`・Web・MCP) の実機と、実画面・e2e。進捗表の C3 は ✅ にしていない。「残したこと」の古い項目は、2 回目で済んだものが多い (下の「続き」を先に読む)。
 

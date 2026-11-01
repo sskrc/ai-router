@@ -1,6 +1,6 @@
 # AI-Router のジョブの取り消しの競合 (段 R5 の小さな修正、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R5。前の記録は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) と [ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md)。進捗表の行は増やしていない。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R5。前の記録は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) と [ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md)。進捗表の行は増やしていない。
 
 ## 何が起きていたか
 

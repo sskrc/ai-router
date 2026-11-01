@@ -1,6 +1,6 @@
 # エンジン情報の API と、ジョブの系統指定 (段 R8、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R8。前の段は [file-jobs-on-ai-router-2026-11-01.md](file-jobs-on-ai-router-2026-11-01.md) (C4。「残したこと」と「決めてほしいこと」1・2 を解く)。API は [docs/ai-router.md](../../ai-router.md) の「GET /v1/engines」、利用者向けの説明は [docs/ai-features.md](../../ai-features.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R8。前の段は [file-jobs-on-ai-router-2026-11-01.md](file-jobs-on-ai-router-2026-11-01.md) (C4。「残したこと」と「決めてほしいこと」1・2 を解く)。API は [docs/ai-router.md](../../ai-router.md) の「GET /v1/engines」、利用者向けの説明は [docs/ai-features.md](../../ai-features.md)。
 
 ## 何が起きていたか
 

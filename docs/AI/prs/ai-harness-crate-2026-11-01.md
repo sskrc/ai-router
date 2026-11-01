@@ -1,6 +1,6 @@
 # クレート `ai-harness`: ハーネスを `fs` から分ける (段 B5、2026-11-01、途中)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の B5 (設計は §10 のリポジトリ)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の B5 (設計は §10 のリポジトリ)。
 前の段は [turn-loop-and-driver-2026-11-01.md](turn-loop-and-driver-2026-11-01.md) (B4、ループから保存を外す)・
 [files-as-host-2026-11-01.md](files-as-host-2026-11-01.md) (B3b、ファイルのツールを `FsHost` に)・
 [host-tools-contract-2026-11-01.md](host-tools-contract-2026-11-01.md) (B3a、呼び手のツールの取り決め)。

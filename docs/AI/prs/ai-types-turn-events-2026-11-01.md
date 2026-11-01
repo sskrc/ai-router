@@ -1,6 +1,6 @@
 # ターンの出来事と呼び手の本文の型を TS に生成し、チャットの手書きの読みを替えた (段 F6h、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の F6h。見つけたのは [ai-types-package-2026-11-01.md](ai-types-package-2026-11-01.md) (F6g) の「残り」。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の F6h。見つけたのは [ai-types-package-2026-11-01.md](ai-types-package-2026-11-01.md) (F6g) の「残り」。
 前の段は F6g と、R6 の [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md)。API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API」。
 
 **サーバーの挙動は、AI-Router の `host_tool_call` の 1 点を除いて変えていない。** 出来事を `json!` で組んでいた所を、型を作って JSON にする形に替えた。JSON はこれまでと同じ (下の「判断」の 1 点を除く)。

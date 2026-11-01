@@ -1,6 +1,6 @@
 # AI-Router の高解像度化ジョブ (段 R5 の残り、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R5。設計は §6 (API)・§8 (ファイルの仮置き)。前の記録は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) で、そこが「残したこと」に挙げた高解像度化 (`POST /v1/jobs` の `kind: upscale`) をここで入れた。これで R5 は全部済み。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R5。設計は §6 (API)・§8 (ファイルの仮置き)。前の記録は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) で、そこが「残したこと」に挙げた高解像度化 (`POST /v1/jobs` の `kind: upscale`) をここで入れた。これで R5 は全部済み。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何が起きていたか
 

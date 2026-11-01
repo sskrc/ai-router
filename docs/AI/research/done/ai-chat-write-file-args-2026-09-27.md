@@ -47,7 +47,7 @@
 
 ### 1. `write_file` の `target` はファイルの完全な path だが、スキーマからはそれが読めない
 
-スキーマ ([schema.rs:160](../../../../apps/backend-rs/src/ai_chat/schema.rs#L160)):
+スキーマ (`schema.rs:160`):
 
 ```
 write_file: 新規ファイル作成の確認待ち操作を作成します。…
@@ -110,7 +110,7 @@ dev に残っている全会話の `write_file` を引数の形で数えた (`to
 ### 4. 同じ失敗の繰り返しを止めるガードが、本文の違いで外れる
 
 - ガード ([runtime.rs:306](../../../../apps/backend-rs/src/ai_chat/runtime.rs#L306)) は「同じ署名の失敗が 2 回」で
-  実行を拒む。署名は `call_signature` ([prompt.rs:226](../../../../apps/backend-rs/src/ai_chat/prompt.rs#L226)) で、
+  実行を拒む。署名は `call_signature` (`prompt.rs:226`) で、
   ツール名 + **引数 JSON 全体**。`write_file` では数 KB の `content` が署名に入る。
 - GemmaTest の会話では detail が同じ呼び出しが 5 回失敗したが、ガードは一度も働いていない。3 回目以降も実行
   されているので、毎回 `content` が少しずつ違っていたことになる (モデルは呼ぶたびに HTML を書き直す)。
@@ -140,7 +140,7 @@ dev に残っている全会話の `write_file` を引数の形で数えた (`to
 
 ## 同じ形の定義 (参考)
 
-`base_tool_definitions` ([schema.rs](../../../../apps/backend-rs/src/ai_chat/schema.rs)) の他のツールにも、
+`base_tool_definitions` (`schema.rs`) の他のツールにも、
 今回の 1・2 と同じ形がある。今回の失敗には関わっていないが、事実として:
 
 - 引数に `description` が 1 つも無いツール: `search_rag` / `search_files` / `list_files` / `open_original_file` /

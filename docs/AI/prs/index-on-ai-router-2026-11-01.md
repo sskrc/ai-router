@@ -1,6 +1,6 @@
 # インデックスを AI-Router の窓と API に載せ替える (段 C2、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C2 (設計は §4 窓・§9 埋め込み)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1: 「使える機能」を AI-Router の答えに)、AI-Router の側は [ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3: 窓)・[ai-router-embeddings-2026-11-01.md](ai-router-embeddings-2026-11-01.md) (R4)・[ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「インデックスと検索 (段 C2)」と [docs/ai-features.md](../../ai-features.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の C2 (設計は §4 窓・§9 埋め込み)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1: 「使える機能」を AI-Router の答えに)、AI-Router の側は [ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3: 窓)・[ai-router-embeddings-2026-11-01.md](ai-router-embeddings-2026-11-01.md) (R4)・[ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「インデックスと検索 (段 C2)」と [docs/ai-features.md](../../ai-features.md)。
 
 ## 何が起きていたか
 

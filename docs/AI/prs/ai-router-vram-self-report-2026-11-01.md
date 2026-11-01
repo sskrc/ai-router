@@ -1,6 +1,6 @@
 # ai-worker の VRAM の自己申告と、管理画面の公開の既定 (段 R7b、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R7 の続き。前の段は [ai-router-setup-2026-11-01.md](ai-router-setup-2026-11-01.md) (R7)・[ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)・[docs/setup.md](../../setup.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R7 の続き。前の段は [ai-router-setup-2026-11-01.md](ai-router-setup-2026-11-01.md) (R7)・[ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)・[docs/setup.md](../../setup.md)。
 
 ## 何が起きていたか
 

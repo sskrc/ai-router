@@ -1,6 +1,6 @@
 # AI-Router の互換 API (段 R2、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R2。設計は §2・§6。前の段は [ai-router-skeleton-2026-11-01.md](ai-router-skeleton-2026-11-01.md) (R1)。束と行の枠は [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2) と [chat-turn-limits-and-fair-slots-2026-11-01.md](chat-turn-limits-and-fair-slots-2026-11-01.md) (A3) で `rag-core` に入っている。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R2。設計は §2・§6。前の段は [ai-router-skeleton-2026-11-01.md](ai-router-skeleton-2026-11-01.md) (R1)。束と行の枠は [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2) と [chat-turn-limits-and-fair-slots-2026-11-01.md](chat-turn-limits-and-fair-slots-2026-11-01.md) (A3) で `rag-core` に入っている。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何を変えたか
 

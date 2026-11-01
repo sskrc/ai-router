@@ -2,7 +2,7 @@
 
 **R6 はこれで済んだ。** 1 回目 (骨組み・呼び手のツール・確認待ち・つなぎ直し・方針・短いトークン・メディアのツールの一部)、2 回目 (取りに行かない・検索と MCP の引数化・画像の写し・フレーム・変換・生成・MCP の試験)、3 回目 (残りの環境変数の引数化と番人・yt-dlp) の記録で、下の「3 回目で足したもの」を最後に読む。
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R6 (設計は §7)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R6 (設計は §7)。
 前の段は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)・[ai-harness-crate-2026-11-01.md](ai-harness-crate-2026-11-01.md) (B5)。
 API の使い方は [docs/ai-router.md](../../ai-router.md) の「ターン API」。
 

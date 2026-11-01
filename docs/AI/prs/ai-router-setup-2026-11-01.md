@@ -1,6 +1,6 @@
 # AI-Router のセットアップ (段 R7、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R7。設計は §10 (別のノードで動かすとき)・§5 (トークン)。前の段は [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[ai-router-admin-2026-11-01.md](ai-router-admin-2026-11-01.md) (F7)・[ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md)・[ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3)。利用者向けの文書は [docs/setup.md](../../setup.md) (「AI-Router」の節) と [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R7。設計は §10 (別のノードで動かすとき)・§5 (トークン)。前の段は [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[ai-router-admin-2026-11-01.md](ai-router-admin-2026-11-01.md) (F7)・[ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md)・[ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3)。利用者向けの文書は [docs/setup.md](../../setup.md) (「AI-Router」の節) と [docs/ai-router.md](../../ai-router.md)。
 
 ## 何が起きていたか
 

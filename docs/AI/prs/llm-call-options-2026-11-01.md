@@ -1,6 +1,6 @@
 # LLM を呼ぶときの欄 `CallOptions` と返事の終わり方 (段 B2b、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の B2b。理由は §6 の「互換 API が読む欄」。前の段は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md) (R2) と [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の B2b。理由は §6 の「互換 API が読む欄」。前の段は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md) (R2) と [llm-bundles-2026-11-01.md](llm-bundles-2026-11-01.md) (B2)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何を変えたか
 

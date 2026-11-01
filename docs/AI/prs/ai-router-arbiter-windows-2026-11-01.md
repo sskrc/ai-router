@@ -1,6 +1,6 @@
 # AI-Router の順番待ちと窓 (段 R3、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の R3。設計は §3 (モデルの出し入れ)・§4 (待ち行列と窓)。前の段は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md) (R2)。モデルの表と呼び手の載せ替えは [model-table-in-arbiter-2026-11-01.md](model-table-in-arbiter-2026-11-01.md) (A2a)・[gpu-callers-on-use-model-2026-11-01.md](gpu-callers-on-use-model-2026-11-01.md) (A2b)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の R3。設計は §3 (モデルの出し入れ)・§4 (待ち行列と窓)。前の段は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md) (R2)。モデルの表と呼び手の載せ替えは [model-table-in-arbiter-2026-11-01.md](model-table-in-arbiter-2026-11-01.md) (A2a)・[gpu-callers-on-use-model-2026-11-01.md](gpu-callers-on-use-model-2026-11-01.md) (A2b)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何が起きていたか
 

@@ -90,9 +90,9 @@ Scratch (エディター / プレイヤー + 保存) の帯は 390 幅で 75px �
 
 ## 4. AI チャットの図を拡大できない
 
-チャットの本文は [GrowiMarkdownPreview.tsx](../../../../apps/frontend-web/src/components/Markdown/GrowiMarkdownPreview.tsx)
-で描く ([AIChat.tsx](../../../../apps/frontend-web/src/components/AIChat/AIChat.tsx)、
-[ToolTraceView.tsx](../../../../apps/frontend-web/src/components/AIChat/ToolTraceView.tsx) の 2 か所)。
+チャットの本文は `GrowiMarkdownPreview.tsx`
+で描く (`AIChat.tsx`、
+`ToolTraceView.tsx` の 2 か所)。
 
 - Mermaid は `MermaidDiagram` が SVG を `.growi-md-mermaid` に入れるだけ。幅に合わせて縮むので、
   スマホでは文字が読めない。タップしても何も起きない。

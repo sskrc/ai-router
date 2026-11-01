@@ -37,9 +37,9 @@
 - `options.temperature` / `options.num_ctx` (OpenAI 形式に `num_ctx` は無い。llama-server は起動時 `-c` で固定)
 - `keep_alive` (アンロード制御)、`think` (ベンチマークのみ)
 - メッセージの `images: [base64]`。**`role: "user"` だけでなく `role: "tool"` にも付けている**
-  ([`tool_result_message`](../../../../apps/backend-rs/src/ai_chat/prompt.rs#L203))。OpenAI 形式は tool メッセージに画像を持てない
+  (`tool_result_message`)。OpenAI 形式は tool メッセージに画像を持てない
 - `assistant` 履歴の `tool_calls[].function.arguments` を**オブジェクト**で入れている
-  ([`assistant_message_from_reply`](../../../../apps/backend-rs/src/ai_chat/prompt.rs#L50))。OpenAI 形式は JSON **文字列**
+  (`assistant_message_from_reply`)。OpenAI 形式は JSON **文字列**
 
 **レスポンス側**
 
@@ -48,8 +48,8 @@
 
 **既に OpenAI 形式と同じもの**
 
-- ツール定義 [`native_tool_schema`](../../../../apps/backend-rs/src/ai_chat/schema.rs#L394) は `{"type":"function","function":{name,description,parameters}}`
-- tool メッセージ [`tool_message`](../../../../apps/backend-rs/src/ai_chat/prompt.rs#L77) は `tool_call_id` を持つ (`tool_name` / `name` も併記)
+- ツール定義 `native_tool_schema` は `{"type":"function","function":{name,description,parameters}}`
+- tool メッセージ `tool_message` は `tool_call_id` を持つ (`tool_name` / `name` も併記)
 - `parse_tool_call` は `arguments` がオブジェクトでも文字列でも受ける
 
 つまりエージェントループの**会話部分は 9 割 OpenAI 形**で、Ollama 固有なのはモデル管理 (show / pull / ps / keep_alive) と
@@ -94,12 +94,12 @@ GPU を使わない外部 API をこの表に**そのまま**入れたときに�
 
 ## 4. 埋め込みは既に OpenAI 互換で動いている
 
-[`run_llama_embedding_server`](../../../../apps/backend-rs/src/common/embedding_native.rs#L275) は常駐 `llama-server` の
+`run_llama_embedding_server` は常駐 `llama-server` の
 `POST {url}/v1/embeddings` に `{input, encoding_format: "float", embd_normalize: 2}` を送る (`embd_normalize` は llama.cpp 拡張)。
-応答パーサ [`parse_json_embedding_vectors`](../../../../apps/backend-rs/src/common/embedding_native.rs#L26) は
+応答パーサ `parse_json_embedding_vectors` は
 OpenAI 形 (`data[].embedding`)、Ollama 形 (`embeddings`)、単数形 (`embedding`) の 3 つを受ける。
 サーバが無ければ `llama-embedding` バイナリを直接起動する。専用クライアント
-([`llama_embedding_http_client`](../../../../apps/backend-rs/src/common/embedding_native.rs#L194)) で、内部トークンは付けない。
+(`llama_embedding_http_client`) で、内部トークンは付けない。
 
 したがって「OpenAI 互換」はこのリポジトリにとって新しい話ではなく、チャットとキャプションだけが Ollama ネイティブに残っている。
 なお埋め込みモデルの差し替え (クラウド埋め込み等) は Qdrant のコレクション (次元 `AI_VECTOR_SIZE`=1024、bge-m3) の作り直しを伴うので、
@@ -135,7 +135,7 @@ OpenAI 形 (`data[].embedding`)、Ollama 形 (`embeddings`)、単数形 (`embedd
 | [`UnifiedConfigForm.tsx:669-704`](../../../../apps/frontend-web/src/components/Config/UnifiedConfigForm.tsx#L669) | 「Ollama Runtime」節: `ollama_chat_model` / `ollama_vision_model` |
 | [`UnifiedConfigForm.tsx:924`](../../../../apps/frontend-web/src/components/Config/UnifiedConfigForm.tsx#L924) / 938 | エンドポイント表の新規行は `service: 'ollama'` 固定。ヒント文「Chat always uses the first ollama entry」 |
 | `BenchmarkCard.tsx:158` / `benchmarkPerformance.ts:55` / `Dashboard.tsx:671` | ベンチ項目 `case 'ollama'` |
-| [`AIChat.tsx:2735`](../../../../apps/frontend-web/src/components/AIChat/AIChat.tsx#L2735) | SSE の `status.stage` (`queue_wait` / `model_loading`) の表示。プロバイダには依存しない |
+| `AIChat.tsx:2735` | SSE の `status.stage` (`queue_wait` / `model_loading`) の表示。プロバイダには依存しない |
 | i18n | `dashboard.services.ollama`、`dashboard.benchmarks.items.ollama`、`ai.ollama*` |
 
 ## 8. 外部 API 側の仕様 (2026-09-19 に一次ソースで確認)

@@ -1,6 +1,6 @@
 # RAG-System を AI-Router につなぐ: クライアントと設定と「使える機能」(段 C1、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C1 (設計は §5・§10)。前の段は [ai-router-setup-2026-11-01.md](ai-router-setup-2026-11-01.md) (R7: トークンの置き場と `AI_ROUTER_URL`・`AI_ROUTER_TOKEN` の設定の置き場)・[ai-router-vram-self-report-2026-11-01.md](ai-router-vram-self-report-2026-11-01.md) (R7b)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「RAG-System からつなぐ」と [docs/setup.md](../../setup.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の C1 (設計は §5・§10)。前の段は [ai-router-setup-2026-11-01.md](ai-router-setup-2026-11-01.md) (R7: トークンの置き場と `AI_ROUTER_URL`・`AI_ROUTER_TOKEN` の設定の置き場)・[ai-router-vram-self-report-2026-11-01.md](ai-router-vram-self-report-2026-11-01.md) (R7b)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)。利用者向けの文書は [docs/ai-router.md](../../ai-router.md) の「RAG-System からつなぐ」と [docs/setup.md](../../setup.md)。
 
 ## 何が起きていたか
 

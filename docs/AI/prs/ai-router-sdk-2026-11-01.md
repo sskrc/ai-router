@@ -1,6 +1,6 @@
 # サーバー用の SDK と最小の例、1 ファイルのチャットの束 (段 D1、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の D1 (設計は §7 のサーバー用の SDK)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の D1 (設計は §7 のサーバー用の SDK)。
 前の段は R6 の [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md)、F6d の [chat-ui-custom-element-2026-11-01.md](chat-ui-custom-element-2026-11-01.md)、F6h の [ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md)。
 手本にした呼び手は C3 の [chat-on-ai-router-2026-11-01.md](chat-on-ai-router-2026-11-01.md) (RAG-System の `ai_chat/router_turn.rs`・`router_screen.rs`・`router_cards.rs`)。
 使い方は [docs/ai-router.md](../../ai-router.md) の「組み込み: ほかのアプリに置く」と、各パッケージの README。

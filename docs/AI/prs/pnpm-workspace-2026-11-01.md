@@ -1,6 +1,6 @@
 # pnpm の workspace にした (段 F6w、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の F6w。出発点の測定は [chat-ui-package-scope-2026-11-01.md](../research/open/chat-ui-package-scope-2026-11-01.md) の §5。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の F6w。出発点の測定は [chat-ui-package-scope-2026-11-01.md](../research/open/chat-ui-package-scope-2026-11-01.md) の §5。
 前の段は [chat-closure-cut-2026-11-01.md](chat-closure-cut-2026-11-01.md) (F6a)。管理画面が別の lockfile を持っていた理由は [ai-router-admin-2026-11-01.md](ai-router-admin-2026-11-01.md) (F7)。
 
 **コードは動かしていない。** 変わったのは、依存を入れる場所と、それを読む道具だけ。依存の版・`packageManager` の版とハッシュのピンは同じ値のまま。

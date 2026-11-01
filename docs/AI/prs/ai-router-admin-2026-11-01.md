@@ -1,6 +1,6 @@
 # AI-Router の管理画面 (段 F7、2026-11-01)
 
-方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の F7。設計は §5 (トークンと方針)・§6 (API の `/admin/...`)。前の段は [ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3、順番待ちの様子 `GET /admin/arbiter`) と [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)。API と作り方は [docs/ai-router.md](../../ai-router.md)。
+方針は [ai-router-2026-11-01.md](../plan/done/ai-router-2026-11-01.md) の F7。設計は §5 (トークンと方針)・§6 (API の `/admin/...`)。前の段は [ai-router-arbiter-windows-2026-11-01.md](ai-router-arbiter-windows-2026-11-01.md) (R3、順番待ちの様子 `GET /admin/arbiter`) と [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) (R5)。API と作り方は [docs/ai-router.md](../../ai-router.md)。
 
 ## 何が起きていたか
 

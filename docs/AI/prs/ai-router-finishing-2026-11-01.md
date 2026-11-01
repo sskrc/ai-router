@@ -66,3 +66,19 @@
 ### 直さずに一覧にしたもの
 
 設計の判断や実機が要るので、直していない。まとめは [ai-router-remaining-2026-11-02.md](../plan/open/ai-router-remaining-2026-11-02.md) の「ほかの持ち越し」。
+
+## 4. 文書の整理
+
+CLAUDE.md の「一部だけ済んだら分ける」に従った。方針は、D2 (許可待ち)・C3 と C5 の実機の確かめ・段 S の残りが済んでいない、一部だけ済んだ文書だった。
+
+| 文書 | 行き先 | 理由 |
+| --- | --- | --- |
+| `plan/open/ai-router-2026-11-01.md` | 元の名前のまま `plan/done/` | 設計と、済んだ段 (A・B・R・C・F・D1・D3) の記録。コードのコメントが指すのは、この設計 |
+| 残り | `plan/open/ai-router-remaining-2026-11-02.md` (新規) | D2 (許可待ち。手順を今のツリーのパスで具体的に書いた)・C3 と C5 の実機・段 S は別の文書への案内・設計の判断が要る持ち越しと、実機が要るものの一覧 |
+| `plan/open/ai-router-sonnet-prompts-2026-11-01.md` | 元の名前のまま `plan/done/` | 方針の補助。D2 の手順は残りの文書に移した |
+| `research/open/ai-router-current-state-2026-11-01.md` | 元の名前のまま `research/done/` (`-remaining` は作らない) | 事実だけの調査。そこから出た修正は全部入り、残るのは調査の事実でなく修正の仕事 (D2・実機) で、方針の残りが持つ。先頭に理由を書いた |
+
+- 段 S の文書 (`ai-router-security-fixes-remaining-2026-11-02.md`・`ai-router-security-review-remaining-2026-11-02.md`) は、別の担当が分け済みなので、内容は触っていない。
+- `docs/AI/README.md` の索引を直し、動かした 3 つの文書へのリンク (`prs/`・`docs/`・`research/` の約 55 文書。パスの `open` を `done` に直しただけ) を直した。方針の中の、元の `../open/` (動いた先の `done/`) と段 S の残りへのリンクも直した。
+- **`scripts/check-doc-links.py` が、前から 34 件のリンク切れを出していた** (1 件は今回の移動、32 件はこの計画より前の移動や削除。`AIChat/` を `apps/chat-ui/` へ移した F6c などで、古い文書が指す `apps/frontend-web/src/components/AIChat/…`・`schema.rs`・`prompt.rs`・`embedding_native.rs` などが無くなった)。古い文書の、存在しないソースへのリンク 31 件はリンクを外して `コード` の書き方にし、`docs/ai-router.md` の見出し `高解像度化 (`upscale`)` は、リンクの検査の切り方に合わせて `高解像度化 (upscale)` にした。0 件になった。
+- `scripts/check-code-doc-refs.py` は、この計画の外の 2 件を出す (`webvensimEmbed.ts` が指す `docs/EMBEDDING.md` は、別のリポジトリ (WebVensim) の文書。`sqlite_preview.rs` が指す `PA-12` は `security-review-2026-10-07.md` に無い)。どちらも前からで、直していない。
