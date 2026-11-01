@@ -44,6 +44,17 @@ pub fn lists(listed: &[String], origin: &str) -> bool {
     listed.iter().any(|entry| entry.eq_ignore_ascii_case(origin))
 }
 
+/// Whether `origin` is the router's own: the page of the origin it is asked at (`Host`), as the admin screen it
+/// serves is. A browser sends `Origin` on a same-origin write too, so without this the admin screen's writes were
+/// refused. Another site's page never has the router's own `Host` as its origin.
+pub fn is_own_origin(headers: &HeaderMap, origin: &str) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let authority = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+    authority.is_some_and(|authority| !host.is_empty() && authority.eq_ignore_ascii_case(host))
+}
+
 /// A preflight, which carries no token: answered here, or `None` for a request that is not one.
 pub async fn preflight(state: &AppState, method: &Method, headers: &HeaderMap) -> Option<Response> {
     if method != Method::OPTIONS {
@@ -155,6 +166,23 @@ mod tests {
         assert_eq!(none.status, StatusCode::FORBIDDEN);
         crate::tokens::revoke(&env.db, "app").unwrap();
         assert_eq!(preflight(&env, APP, "authorization").await.status(), StatusCode::FORBIDDEN, "no live token lists it");
+    }
+
+    /// The router's own pages (the admin screen it serves) call it from its own origin, and a browser sends `Origin` on a
+    /// same-origin write: that is not another origin, whatever the token lists, and gets no CORS header. A page of another
+    /// origin is still refused, with the router's own `Host` on the request (ai-router-finishing-2026-11-01.md).
+    #[tokio::test]
+    async fn the_routers_own_origin_is_not_another_origin() {
+        let env = Env::new(rows());
+        let plain = env.token("plain", r#"{"models": ["*"], "services": ["llm"]}"#);
+        let own = env.send(&plain, "GET", "/v1/capabilities", &[("host", "router.example:8700"), ("origin", "https://router.example:8700")], None, Vec::new()).await;
+        assert_eq!((own.status, own.header("access-control-allow-origin")), (StatusCode::OK, None), "its own origin: let in, no header");
+        let plain_http = env.send(&plain, "GET", "/v1/capabilities", &[("host", "127.0.0.1:8700"), ("origin", "http://127.0.0.1:8700")], None, Vec::new()).await;
+        assert_eq!(plain_http.status, StatusCode::OK);
+        for origin in ["https://evil.example", "https://router.example.evil.example", "null"] {
+            let other = env.send(&plain, "GET", "/v1/capabilities", &[("host", "router.example:8700"), ("origin", origin)], None, Vec::new()).await;
+            assert_eq!((other.status, other.code().as_str()), (StatusCode::FORBIDDEN, "origin_not_allowed"), "{origin}");
+        }
     }
 
     /// A short token of a token that lists an origin has it, unless it is narrowed to fewer, and cannot name one the token lacks.

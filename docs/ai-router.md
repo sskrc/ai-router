@@ -160,6 +160,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 - 許す出どころは、トークンの方針の `cors_origins` (`https://host[:port]`。パスなし・`*` なし・`null` は不可) だけです。短いトークンは、元のトークンのものを引き継ぎ、`narrow.cors_origins` で一部に絞れます (元に無いものは `narrowing_widens`)。
 - **事前確認 (`OPTIONS` と `Access-Control-Request-Method`)** は、ブラウザがトークンを付けないので、トークンの前に答えます。どれかの生きたトークンが挙げている出どころなら、`204` と `Access-Control-Allow-Origin` (その出どころそのもの。`*` は返しません)・`Allow-Methods`・`Allow-Headers` (`authorization`・`content-type`・`x-api-key`・`anthropic-version`・`last-event-id`・`idempotency-key`)・`Max-Age` を返します。ルーターが読まない見出しを求める、または誰も挙げていない出どころなら 403 `origin_not_allowed` です。
 - **本物の要求**は、トークンを読んだあとで、要求の `Origin` をそのトークン (短いトークンならその狭めた一覧) と照らし、挙げていなければ 403 `origin_not_allowed` (実行しません)。挙げていれば、答えに `Access-Control-Allow-Origin` (その出どころ)・`Access-Control-Expose-Headers` (`x-turn-id`・`retry-after`・`content-disposition`) を付けます。`Origin` の無い要求 (サーバーから) は、今までどおりです。
+  - **AI-Router 自身の出どころは別の出どころではありません**。AI-Router が配る管理画面は、自分の出どころ (`Origin` が要求の `Host` と同じ。スキームは見ない) から書き込むので、挙げていなくても通ります (このとき `Access-Control-Allow-Origin` は付けません)。`Host` を書き換えて中継するプロキシの後ろでは、画面の出どころが `Host` と合わないので、その出どころをトークンの `cors_origins` に挙げます。
 - どの答えにも `Vary: Origin` を付けます。`Access-Control-Allow-Credentials` は付けません (cookie を使わず、トークンは `Authorization` です)。
 
 ## 管理の CLI

@@ -225,8 +225,10 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         Ok(Some(record)) => {
             // A page of another origin is served only if the token lists it (cors_origins); a request with no Origin is a server's.
             let origin = crate::cors::origin_of(request.headers()).map(str::to_string);
-            let allowed = origin.as_deref().map(|origin| crate::cors::lists(&record.policy.cors_origins, origin));
-            if allowed == Some(false) {
+            // The router's own pages (the admin screen it serves) are of its own origin, which is nobody else's to name.
+            let own = origin.as_deref().is_some_and(|origin| crate::cors::is_own_origin(request.headers(), origin));
+            let listed = origin.as_deref().map(|origin| crate::cors::lists(&record.policy.cors_origins, origin));
+            if listed == Some(false) && !own {
                 let mut refused = ApiError::new(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
                 refused.headers_mut().insert(header::VARY, HeaderValue::from_static("Origin"));
                 return refused;
@@ -234,7 +236,7 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
             request.extensions_mut().insert(Principal(record));
             let mut response = next.run(request).await;
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            if let Some(origin) = origin {
+            if let Some(origin) = origin.filter(|_| listed == Some(true)) {
                 crate::cors::allow(response.headers_mut(), &origin);
             }
             response.headers_mut().append(header::VARY, HeaderValue::from_static("Origin"));
