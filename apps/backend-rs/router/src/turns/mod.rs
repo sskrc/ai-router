@@ -42,6 +42,10 @@ use std::time::Duration;
 /// back.
 pub const RETAIN: Duration = Duration::from_secs(10 * 60);
 
+/// How many ended turns are kept at most, whatever their age: each holds its
+/// events, which a token that runs turns fast could pile up in ten minutes.
+pub const KEEP_ENDED: usize = 1_000;
+
 /// What the turns share: the harness's state that outlives a turn (the MCP
 /// servers' connections), the HTTP clients, the numbers the harness knows the
 /// holders by, and the turns themselves.
@@ -62,7 +66,18 @@ impl Turns {
     }
 
     pub fn insert(&self, turn: Arc<LiveTurn>) {
-        self.live.lock().insert(turn.id.clone(), turn);
+        let mut live = self.live.lock();
+        live.insert(turn.id.clone(), turn);
+        // Past the limit, the turns that ended longest ago go (a running turn
+        // is never dropped: it is counted by `max_running`).
+        let ended = live.values().filter(|turn| turn.ended_at().is_some()).count();
+        if ended > KEEP_ENDED {
+            let mut by_age: Vec<(std::time::Instant, String)> = live.values().filter_map(|turn| turn.ended_at().map(|at| (at, turn.id.clone()))).collect();
+            by_age.sort();
+            for (_, id) in by_age.into_iter().take(ended - KEEP_ENDED) {
+                live.remove(&id);
+            }
+        }
     }
 
     /// The turn `id`, if it is `holder`'s (the token's) and is still kept.
@@ -86,3 +101,27 @@ impl Turns {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod keeping_tests {
+    use super::*;
+
+    /// Turns that ended are kept to a number, the oldest going first; running
+    /// ones stay.
+    #[test]
+    fn ended_turns_are_kept_to_a_number() {
+        let turns = Turns::new(Clients::new(None).unwrap(), Default::default());
+        let running = LiveTurn::new("running".into(), "h".into());
+        turns.insert(running.clone());
+        for at in 0..KEEP_ENDED + 5 {
+            let turn = LiveTurn::new(format!("t{at}"), "h".into());
+            turn.end();
+            turns.insert(turn);
+        }
+        assert!(turns.get("running", "h").is_some());
+        assert!(turns.get("t0", "h").is_none(), "the oldest went");
+        assert!(turns.get(&format!("t{}", KEEP_ENDED + 4), "h").is_some());
+        assert_eq!(turns.running(), 1);
+        assert!(turns.live.lock().len() <= KEEP_ENDED + 1);
+    }
+}
