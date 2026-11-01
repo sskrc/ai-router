@@ -42,23 +42,40 @@ fn the_configuration_the_setup_renders_is_one_the_router_takes() {
     assert!(node.harness.mcp_servers.contains_key("docs"));
 }
 
-/// The setup refuses a table written twice, rather than the unit at its first
-/// start: `[turns]` of AI_ROUTER_YT_DLP and the extra one are the same table.
+/// The extra text is merged over what the setup writes, table by table: a
+/// table both have keeps the keys of each, and the extra text wins where they
+/// say the same key (the setup's [harness] searxng_url and the extra text's
+/// [harness] keys are one table); the values and the nested tables come through
+/// the merge as they were written.
 #[test]
-fn a_table_written_by_the_setup_and_again_by_the_extra_text_stops_the_setup() {
-    let dir = std::env::temp_dir().join(format!("ai-router-setup-twice-{}", std::process::id()));
+fn the_extra_text_is_merged_over_the_tables_the_setup_writes() {
+    let config = config_of(
+        "AI_ROUTER_YT_DLP = \"true\"\nAI_ROUTER_EXTRA_TOML = \"\"\"\n[harness]\nsearxng_url = \"http://search.internal:8888\"\nmcp_timeout_seconds = 45\nmcp_roots = [\"/srv/shared\"]\n\
+         [harness.mcp_servers.docs]\ncommand = \"/usr/local/bin/docs-mcp\"\nargs = [\"--stdio\", \"日本語\"]\n[harness.mcp_servers.docs.env]\nTOKEN_FILE = \"/etc/x\"\n\
+         [turns]\nhttp_request = true\n[upscale]\nvram_mb = 2048\n\"\"\"",
+    );
+    assert_eq!(config.harness.searxng_url.as_deref(), Some("http://search.internal:8888"), "the extra text wins");
+    assert_eq!(config.harness.mcp_timeout_seconds, 45);
+    let docs = &config.harness.mcp_servers["docs"];
+    assert_eq!(docs["args"], serde_json::json!(["--stdio", "日本語"]));
+    assert_eq!(docs["env"]["TOKEN_FILE"], "/etc/x");
+    assert!(config.turns.yt_dlp && config.turns.http_request, "the setup's key and the extra text's one are in the same table");
+    assert_eq!(config.upscale.vram_mb, Some(2048));
+    assert!(config.upscale.binary.is_some(), "what the setup wrote of [upscale] stays");
+}
+
+/// A text that is not TOML stops the setup, rather than the unit's first start.
+#[test]
+fn an_extra_text_that_is_not_toml_stops_the_setup() {
+    let dir = std::env::temp_dir().join(format!("ai-router-setup-bad-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("twice.toml"),
-        "[deploy]\nPUBLIC_BIND_ADDRESS = \"127.0.0.1\"\nAI_ROUTER_YT_DLP = \"true\"\nAI_ROUTER_EXTRA_TOML = \"\"\"\n[turns]\nhttp_request = true\n\"\"\"\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("bad.toml"), "[deploy]\nPUBLIC_BIND_ADDRESS = \"127.0.0.1\"\nAI_ROUTER_EXTRA_TOML = \"\"\"\n[turns\nyt_dlp = \n\"\"\"\n").unwrap();
     let setup = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../async-setup.sh");
     let output = std::process::Command::new("bash")
         .arg(&setup)
         .arg("render")
         .arg(dir.join("out"))
-        .arg("twice.toml")
+        .arg("bad.toml")
         .current_dir(&dir)
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")

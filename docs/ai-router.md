@@ -718,7 +718,7 @@ cd apps/ai-router-admin
 node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 ```
 
-設定ファイルの `admin_ui_dir` に `dist/` を指すと、AI-Router が **`/ui/`** で配ります (`/` は `/ui/` へ移す)。`admin_ui_dir` が無ければ、画面は出ません。
+設定ファイルの `admin_ui_dir` に `dist/` を指すと、AI-Router が **`/ui/`** で配ります (`/` は `/ui/` へ移す)。`admin_ui_dir` が無ければ、画面は出ません。 `admin_ui_dir` がリンクなら、要求ごとにその先を見るので、新しいビルドへリンクを付け替えれば、再起動なしで次の要求から新しい画面になります (セットアップはそうして置きます)。
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。

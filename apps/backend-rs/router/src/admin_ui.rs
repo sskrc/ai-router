@@ -32,12 +32,13 @@ pub fn routes(dir: Option<PathBuf>) -> Router {
     let Some(dir) = dir else {
         return Router::new();
     };
-    // The directory as it is now: a link inside it that leads out is found by
-    // comparing with this (`resolve`).
-    let root = Arc::new(std::fs::canonicalize(&dir).unwrap_or(dir));
-    if !root.join("index.html").is_file() {
-        tracing::warn!(dir = %root.display(), "admin_ui_dir has no index.html: /ui/ will answer not found until the screen is built there");
+    // The directory as the file names it: the setup publishes a new build by
+    // pointing a link (`current`) at a new directory, so each request looks at
+    // where it leads now (`serve`), and the router need not be restarted.
+    if !dir.join("index.html").is_file() {
+        tracing::warn!(dir = %dir.display(), "admin_ui_dir has no index.html: /ui/ will answer not found until the screen is built there");
     }
+    let root = Arc::new(dir);
     Router::new()
         .route("/", get(|| async { Redirect::temporary("/ui/") }))
         .route("/ui", get(|| async { Redirect::temporary("/ui/") }))
@@ -79,6 +80,9 @@ fn resolve(root: &std::path::Path, relative: &str) -> Option<PathBuf> {
 async fn serve(root: &Arc<PathBuf>, relative: &str) -> Response {
     let (root, relative) = (root.clone(), relative.to_string());
     let found = tokio::task::spawn_blocking(move || {
+        // The directory as it is now: a link inside it that leads out is found by
+        // comparing with this (`resolve`).
+        let root = std::fs::canonicalize(&*root).ok()?;
         let path = resolve(&root, &relative)?;
         let size = std::fs::metadata(&path).ok()?.len();
         (size <= MAX_FILE_BYTES).then(|| std::fs::read(&path).ok().map(|bytes| (path, bytes)))?
@@ -214,6 +218,33 @@ mod tests {
         }
         assert!(screen.outside.is_file());
         assert_eq!(screen.get("/ui/link.txt").await.0, StatusCode::NOT_FOUND, "a link that leaves the directory is not followed");
+    }
+
+    /// The setup publishes a new build by pointing a link at a new directory and
+    /// removing the old one: the next request is served from the new one, with
+    /// the router running as it was.
+    #[tokio::test]
+    async fn a_build_published_by_moving_a_link_is_served_without_a_restart() {
+        let dir = std::env::temp_dir().join(format!("ai-router-ui-link-{}", uuid::Uuid::new_v4()));
+        for (name, text) in [("site.one", "first"), ("site.two", "second")] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("index.html"), format!("<title>{text}</title>")).unwrap();
+        }
+        let current = dir.join("current");
+        std::os::unix::fs::symlink(dir.join("site.one"), &current).unwrap();
+        let env = Env::new(serde_json::json!([]));
+        let app = crate::api::router(env.state.clone()).merge(routes(Some(current.clone())));
+        let get = |app: Router| async move {
+            let response = app.oneshot(Request::builder().uri("/ui/").body(Body::empty()).unwrap()).await.unwrap();
+            let status = response.status();
+            (status, String::from_utf8_lossy(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).into_owned())
+        };
+        assert_eq!(get(app.clone()).await, (StatusCode::OK, "<title>first</title>".to_string()));
+        std::os::unix::fs::symlink(dir.join("site.two"), dir.join("current.new")).unwrap();
+        std::fs::rename(dir.join("current.new"), &current).unwrap();
+        std::fs::remove_dir_all(dir.join("site.one")).unwrap();
+        assert_eq!(get(app).await, (StatusCode::OK, "<title>second</title>".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The files are public; what the router holds is not, and with no
