@@ -68,8 +68,24 @@
 
 これらのほかに、前から落ちる 3 件 (`pdftotext_and_soffice…`・`a_job_reserves_the_disk…`・`a_child_cannot_read_the_workers_environment`) が落ちる。
 
+## dev での確かめ
+
+`7739abec` の `git archive` を dev の `clean-src-c5a` でビルドし (`--workspace --bins`、3 分 24 秒)、`rag-ai-router`・`rag-backend`・`rag-index-worker` を入れ直した (`/system/version` が `7739abec`・`dirty: false`)。スキーマの変更は無い。本物の Ollama (`gemma4:e4b`)・本物の `rag-ai-router` で確かめた。
+
+| 確かめたこと | 結果 |
+| --- | --- |
+| 設定の報告 `GET /config/ai-backends` | `models` に AI-Router の行 1 つ。束を足すと (`ai_router bundles set`) 行の後ろに `kind: bundle` で出る (`rows: 1`・`up: 1`)。`purposes[].models` が AI-Router の id になった (前は RAG-System の表の行の id) |
+| 割り当てを束で保存 (`PATCH /config`) | `chat`・`caption`・`subtitle_translation` に束 `c5a-pair`。`/ai/status` の既定が束になり、報告の `purposes` も束 |
+| チャット | モデルを選ばず会話に送ると、束で動き、答えたメッセージの `row_id` は束が選んだ行 |
+| 字幕の翻訳 | 束を割り当てた翻訳が通った (前の形では、束は RAG-System の表に無いので動かなかった) |
+| キャプション | 束を割り当て、新しい画像を 1 枚上げると、インデックスのキャプションが付いた (`gemma4:e4b`)。前の形では、窓の行を表の id で探して束は見つからず、待つだけだった |
+| 旧い値 | 束を消し、割り当てを AI-Router に無い id (`old-row-id`) にすると、報告・チャットの既定・翻訳が既定の行に戻り、翻訳は通った |
+| AI-Router を止めて、バックエンドを起こし直す | `router.reach: down`・`models: []`・`purposes[].models: []`・`assigned: true`、`GET /config` は保存した値を返す。字幕の翻訳は 503 `unavailable`。起こし直すと戻る |
+
+後片付け: 割り当てを `{}` に、束を `[]` に戻し、上げた画像 (`c5a-caption-test.png`) を消した。キャプションの試験のために、写真 `青い髪の少女-アニメ風.png` の `rag_index_state`・キャプションの行を消したが、reconcile が状態を `ok` で採り直しただけで、**この写真のキャプションは dev で無いまま** (再インデックスで戻る。dev のデータ)。
+
 ## 残したこと
 
-- dev の実物での確かめ (下の「dev での確かめ」。この文書の最初のコミットの時点では未)。
-- 設定の画面を実際のブラウザで開いての確かめ (e2e の模擬では確かめた。dev の実物の画面は未)。
+- 設定の画面を dev の実ブラウザで開いての確かめ (e2e の模擬では確かめた。ホストから dev の Caddy の口 (コンテナの eth0) に届かず、headless Chrome が開けなかった)。
+- AI-Router に届かないときの字幕の翻訳の 503 の文は「モデルが無い」のまま (届かないと言う文にもできる)。
 - C5 に回すもの: 上の「C5 に回す」。`ai_model_bundles` の設定の行は D2 まで残る。
