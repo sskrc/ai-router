@@ -1,4 +1,4 @@
-//! The calls of the AI services (ai-router-2026-11-01.md section 6): embeddings,
+//! The calls of the AI services (ai-router-2026-11-01.md section 6): embeddings, chat,
 //! transcription, speech, pictures, OCR, faces and CLIP. Each goes through the
 //! token's policy, class and window; a background call is made under
 //! [`CallOptions::in_window`].
@@ -120,6 +120,36 @@ impl RouterClient {
             return Err(Error::Unreadable(rag_core::http::body_too_large(JSON_MAX_BYTES)));
         }
         Ok(body.bytes)
+    }
+
+    // ------------------------------------------------------------------- chat
+
+    /// One reply of the row or bundle `model` to `messages` (OpenAI's chat form, no tools, no
+    /// stream): its text. `thinking` false asks the model not to think where it can stop.
+    /// The class is the call's (`options`): a task a user waits for is `user_job`.
+    pub async fn chat(&self, model: &str, messages: &[Value], thinking: bool, temperature: Option<f64>, options: &CallOptions) -> Result<String> {
+        let mut body = json!({"model": model, "messages": messages, "stream": false});
+        if !thinking {
+            body["reasoning_effort"] = json!("none");
+        }
+        if let Some(temperature) = temperature {
+            body["temperature"] = json!(temperature);
+        }
+        #[derive(Deserialize)]
+        struct Answer {
+            choices: Vec<Choice>,
+        }
+        #[derive(Deserialize)]
+        struct Choice {
+            message: Message,
+        }
+        #[derive(Deserialize)]
+        struct Message {
+            #[serde(default)]
+            content: Option<String>,
+        }
+        let answer: Answer = self.call(options.apply(self.request(Method::POST, "/v1/chat/completions").json(&body)), WORK_TIMEOUT).await?;
+        answer.choices.into_iter().next().and_then(|choice| choice.message.content).ok_or_else(|| Error::Unreadable("a reply without text".to_string()))
     }
 
     // --------------------------------------------------------------- pictures

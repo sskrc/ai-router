@@ -40,6 +40,13 @@ impl RouterClient {
         self.call(self.request(Method::POST, "/v1/files").multipart(Form::new().part("file", part)), WORK_TIMEOUT).await
     }
 
+    /// Put a file in the store from a body the caller streams (a recording or a
+    /// picture too large to hold in memory). `length` is the body's size in bytes.
+    pub async fn upload_file_body(&self, name: &str, length: u64, body: reqwest::Body) -> Result<StoredFile> {
+        let part = Part::stream_with_length(body, length).file_name(name.to_string());
+        self.call(self.request(Method::POST, "/v1/files").multipart(Form::new().part("file", part)), WORK_TIMEOUT).await
+    }
+
     pub async fn file(&self, id: &str) -> Result<StoredFile> {
         self.call(self.request(Method::GET, &format!("/v1/files/{id}")), CONTROL_TIMEOUT).await
     }
@@ -61,6 +68,12 @@ impl RouterClient {
             return Err(Error::Unreadable(rag_core::http::body_too_large(max_bytes)));
         }
         Ok(body.bytes)
+    }
+
+    /// The answer to a file's content, its status checked, for the caller to read in
+    /// pieces (a job's output that goes to a file of the caller's, not into memory).
+    pub async fn file_content_response(&self, id: &str) -> Result<reqwest::Response> {
+        self.send(self.request(Method::GET, &format!("/v1/files/{id}/content")), WORK_TIMEOUT).await
     }
 
     /// Remove a file. One the router does not have is an error (`file_not_found`).
