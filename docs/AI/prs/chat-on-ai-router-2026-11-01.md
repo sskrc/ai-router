@@ -2,7 +2,7 @@
 
 方針は [ai-router-2026-11-01.md](../plan/open/ai-router-2026-11-01.md) の C3 (設計は §7)。前の段は [ai-router-client-and-capabilities-2026-11-01.md](ai-router-client-and-capabilities-2026-11-01.md) (C1)・[ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md) (R6)・[turn-loop-and-driver-2026-11-01.md](turn-loop-and-driver-2026-11-01.md) (B4)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md) (F6h)。使い方は [docs/AI_Chat.md](../../AI_Chat.md) の「AI-Router で動くターン」。
 
-**状態: 途中。** 載せ替え本体 (中継・ファイルのツールの往復・カード・保存と次のターン・添付とファイル・判断と停止とつなぎ直し・モデルの一覧) は入って、試験が通る。残りは「`MediaHost` と、ループを RAG-System の中で動かす部品の削除」(下の「残したこと」)。進捗表の C3 は ✅ にしていない。
+**状態: 実装は済み、実機の確かめの一部が未。** 載せ替え本体 (1 回目)・決めたことに沿った続き (2 回目: 利用者ごとの公平さ・画像の説明・`app_prompt`・メディアの道具の削除・未完了の差し戻し・拒否のあとの文) は入って、試験が通り、dev の実の Ollama で確かめた。未は、AI-Router 自身のツール (メディア・`ask_user`・Web・MCP) の実機と、実画面・e2e。進捗表の C3 は ✅ にしていない。「残したこと」の古い項目は、2 回目で済んだものが多い (下の「続き」を先に読む)。
 
 ## 何が変わったか
 
@@ -99,7 +99,7 @@ C5 の行に書き足す: RAG-System の設定のうち、上の最後の行の�
 
 ### 続きの判断
 
-1. **公平さは利用者ごと。** `end_user` を会話ごとにすると、1 人が 3 つの会話を動かせば AI-Router の中で 3 人分の順番を取れる。RAG-System の `ai_chat_max_turns_per_user` が 1 人の同時ターンを抑えているが、抑えの外に出る分が無いほうが筋が通る。ファイルの id の衝突 (同じ中身を同じ利用者が 2 つの会話に付ける) は AI-Router の側の仕様なので、RAG-System が自分の id を持ち、AI-Router の id との対応を持つ形で避ける。代わりに、ファイルの id が 2 つあり、`FsHost` の引き方 (`find_attachment`) が、自分の id → 同じ会話の router_file → 新しい行、の順で引く。同じ id が 2 つの会話にあっても、`find_in` が呼びの会話のものを先に返す。
+1. **公平さは利用者ごと。** `end_user` を会話ごとにすると、1 人が 3 つの会話を動かせば AI-Router の中で 3 人分の順番を取れる。RAG-System の `ai_chat_max_turns_per_user` が 1 人の同時ターンを抑えているが、抑えの外に出る分が無いほうが筋が通る。ファイルの id の衝突 (同じ中身を同じ利用者が 2 つの会話に付ける) は AI-Router の側の仕様なので、RAG-System が自分の id を持ち、AI-Router の id との対応を持つ形で避ける。代わりに、1 つのファイルに id が 2 つ (自分のと AI-Router の) ある。`FsHost` は、どちらの id でも引く (`find_attachment`: 自分の id に合う行、無ければ router_file が合う行、同じ会話のものを先に)。同じ AI-Router の id が 2 つの会話のファイルにあっても、`find_in` が呼びの会話のものを先に返す。**利用者ごとの上限が AI-Router の公平な枠に合わさる**: RAG-System が `ai_chat_max_turns_per_user` で頼む前に同時ターンを抑え、AI-Router は同じ利用者の中で 1 つの持ち主として順番を回すので、抑えの中の同時ターンは、他の利用者と公平に順番を待つ。
 2. **画像の説明は AI-Router の互換のチャット。** RAG-System の LLM の行 (`LlmClient`) は、チャットからはもう使わない (C5 で消せる)。説明の呼びは、`rag-core` の `ModelCatalog` の通り道 (枠・GPU の順番待ち) ではなく、AI-Router の順番待ちに乗る。代わりに、画像を読む行が無ければ「画像を読めるモデルが AI-Router にありません」で、カメラの 1 枚と `open_original_file` が失敗する (前は RAG-System の別の行を探した)。
 3. **`app_prompt` は規則の枠。** アプリ (トークンを持つ呼び手) は、規則・注意・子の規則・誰かを足せるが、`User-Agent` や案内の語の差し替え・確認の前の確かめの文は足せない (AI-Router 自身の値のまま)。利用者の指示 (`instructions`) は閉じ札を取り除いたうえで `<user_instructions>` の中に入り、規則より下と書かれる。試験: `the_apps_rules_stand_above_the_users_instructions`。トークンの方針は、ツールと行を絞るだけで、規則には触れない。
 4. **`target_args` は HostToolSpec の欄。** ファイルの名前を知らない台帳にするため、ツール名ではなく、呼び手が「どの引数が変える場所か」と「互いに代わる仲間」を言う形にした。AI-Router のメディアのツール (ルーターの行) は今までどおり行の `target` 関数。
@@ -139,3 +139,39 @@ HEAD (`9c61818a`) を `git archive` して dev の `clean-src-c3` で作り (3 �
 - 実画面 (CDP) での会話・カード・添付。画面のコードは変えておらず、出来事の形は試験が `LoopEvent` として読んで確かめている。e2e の台本も流していない。
 - 上の修正 (札・空のメッセージ・表示名) は dev (`b6861a0e`) に入れて、会話の記憶と拒否のカードの記録 (札が 1 つ) を確かめた。方針の `tools` は未 (上)。
 - **拒否のあと、実の `gemma4:e4b` は「確認待ちの状態です」と答えた** (記録には「拒否されました」の system メッセージがあるのに)。R6 の続きの文 (`followup.rs`) の言い方と、モデルの読み方の問題で、C3 の中継の外。同じ文は AI-Router のハーネスの試験が通している。気づいた範囲外の不具合として残す。
+
+## 実機 (dev、2 回目)
+
+HEAD (`f073aa29`) を `git archive` して dev の `clean-src-c3` で `fs`・`rag_index_worker`・`ai_router` を作り (3 分)、`ai_router` (app_prompt を読む版) と `rag-backend`・`rag-index-worker` を入れ直した。**スキーマが変わった** (`ai_chat_attachments.router_file`) ので、DB をもう一度作り直して行を写した (54 表、行数の差 0、旧い DB は `metadata.db.bak-c3b-2026-11-01`)。
+
+| 確かめ | 結果 |
+| --- | --- |
+| 会話・記憶 | 「太郎」を覚えて、次のターンで答えた。`app_prompt` を送っても AI-Router が受けた (`deny_unknown_fields` の版に入れた後) |
+| 拒否のあとの答え | 実の `gemma4:e4b` が「フォルダの作成は拒否されましたので、`/c3-probe-dir` は作成されていません」と答えた (前は「確認待ちの状態です」)。記録の tool の結果に「ユーザーがこの操作を拒否しました。実行されていません。…もう確認待ちではありません」、system の文に同じ意味 |
+| 画像の説明 | 添付の PNG を `open_original_file` で開かせると、画像を読める行を AI-Router の互換のチャットで選び、「真っ赤な単色の画像」と答えた。**実機で見つけて直した**: AI-Router の行の `images` が空 (管理者が書かなかった。Ollama は聞かれたときに言う) と、説明する行が見つからなかった。言われていない行も、読めると言われた行の次の候補にした |
+| 添付の id | 行のファイルの id は自分のもの (uuid)。AI-Router の id は対応表に残る (試験で確かめた) |
+| ファイルのツール・カードの承認・停止・つなぎ直し | 1 回目と同じ。再確認は拒否・会話・画像だけ |
+
+**未** (実機で確かめていない):
+
+- AI-Router のメディアのツール (`media_transcript`・`view_image` ほか)・`ask_user`・Web 検索・MCP。dev の `rag-system` トークンの方針に `tools` が無い (`/v1/capabilities` の `tools.providers` が全部 `false`)。直すには、管理者のトークンを作る操作が要るが、自動の権限の確認で断られたので、迂回していない。**ユーザーに頼むコマンド** (dev のコンテナで root):
+
+  ```bash
+  # 1. 管理者のトークンを作って方針を直す (または管理画面の「トークン」で rag-system の方針の tools に 5 つを足す)
+  echo '{"admin": true}' > /root/c3-admin.json
+  A=$(ai_router --config /etc/rag-system/ai-router.toml token create --name c3-admin --policy /root/c3-admin.json)
+  # rag-system のトークンの id (token list) に、tools.providers の agent・media・web・generate・code を true にした方針を PUT
+  #   curl -X PUT -H "Authorization: Bearer $A" -H 'content-type: application/json' -d @policy.json http://127.0.0.1:8700/admin/tokens/<id>/policy
+  ai_router --config /etc/rag-system/ai-router.toml token revoke c3-admin; rm /root/c3-admin.json
+  # 2. または、セットアップを流し直して新しい方針 (setup/lib/ai-services.sh) で作り直す: ./async-setup.sh --dev (トークンを作り直し、apply-config が backend.env に当てる)
+  ```
+
+  `./async-setup.sh apply-config --dev` だけでは、既にあるトークンの方針は変わらない (backend.env と設定を当てるだけ)。入れた後は、`python3 -P /root/c3_probe.py attach` (録音の文字起こしと `view_image`) で確かめる。
+- 実画面 (CDP) と e2e: 画面は F6c が `AIChat/` を `apps/chat-ui/` へ移している最中 (作業ツリーに未コミットの移動がある) で、HEAD の画面は 2 つのフォルダの間にある。バックエンドが流す出来事の形は変えておらず、試験が `LoopEvent` として読んで確かめている。画面の台本は、F6c が済んでから流す。
+
+## 残したこと (2 回目の後)
+
+- `services/user_jobs/generation.rs`・`music.rs` の、チャットが使っていた分 (`#![allow(dead_code)]` で残した)。`beside_turn` も同じ。C4 の範囲の続きとして消す。
+- `ServerHosts` と `ChatContext` の `own`・`code_files`・`images` は、ループ (試験のときだけ動く `loop_tests/driver.rs`) のための口。C5 で `ChatContext` を試験のものにできれば、本番の側から消える。
+- 管理画面の `contract.test.ts` の `has the kinds of service…` は、C1 の `ServiceKind` の移動で落ちたまま (範囲外)。
+- `apps/ai-types/src/hostTools.generated.ts`・`chatTools.generated.ts` は、`cargo test -p fs` が書く先が (共有の `CARGO_TARGET_DIR` の都合で) 他のセッションの作業用の写しの木に向くことがあり、手で写した。C3 の差は `hostTools` の `target_args`・`family` だけ。
