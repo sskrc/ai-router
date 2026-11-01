@@ -227,6 +227,22 @@ kind: string,
  */
 state: 'up' | 'down' | 'unknown' | 'unavailable', rows: number, up: number, };
 
+export type EmbeddingIndexStatus = { 
+/**
+ * `compatible`: the router's embedding is the index's. `unrecorded`: the
+ * index holds no vectors yet. `changed`: it is another model, the index
+ * and the search do not use it, and the administrator has to index again.
+ */
+state: 'compatible' | 'unrecorded' | 'changed', 
+/**
+ * The model of the vectors the index holds.
+ */
+recorded_model?: string, 
+/**
+ * The model the router's embedding answers with.
+ */
+router_model?: string, };
+
 export type AiRouterStatus = { 
 /**
  * An address and a token are set. Without them nothing is offered.
@@ -256,7 +272,13 @@ external_providers?: boolean,
 /**
  * What the token can use, by kind of work. Empty before the router first answered.
  */
-services: Array<AiRouterServiceStatus>, };
+services: Array<AiRouterServiceStatus>, 
+/**
+ * Whether the router's embedding is the model the index holds
+ * (`services::index_router`). The handler of the screen sets it: it is
+ * the backend's record, not the router's.
+ */
+embedding?: EmbeddingIndexStatus, };
 
 export type AiBackendsReport = { 
 /**
