@@ -5,6 +5,7 @@
 use crate::client::{class_name, RouterClient, CONTROL_TIMEOUT};
 use crate::error::Result;
 use reqwest::Method;
+use rag_core::ai_services::Family;
 use rag_core::arbiter::gpu::LeaseClass;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,15 +41,19 @@ pub struct JobRequest {
     pub kind: JobKind,
     /// The file a separation, a cover or an upscale reads.
     pub input_file_id: Option<String>,
-    /// A row's id or model name; none takes the first usable one.
+    /// A row's id or model name; none lets the router pick a row of the kind.
     pub model: Option<String>,
+    /// The family of engine that makes a song (`music-gen`, `yue2-turbo`):
+    /// none takes any the token may use (a cover is YuE2-Turbo's alone). The
+    /// router picks the row among those of the family, one that takes what is asked.
+    pub engine: Option<Family>,
     pub params: Value,
     pub class: Option<LeaseClass>,
 }
 
 impl JobRequest {
     pub fn new(kind: JobKind) -> Self {
-        Self { kind, input_file_id: None, model: None, params: Value::Object(Default::default()), class: None }
+        Self { kind, input_file_id: None, model: None, engine: None, params: Value::Object(Default::default()), class: None }
     }
 
     fn body(&self) -> Value {
@@ -58,6 +63,9 @@ impl JobRequest {
         }
         if let Some(model) = &self.model {
             body["model"] = json!(model);
+        }
+        if let Some(engine) = self.engine {
+            body["engine"] = json!(engine);
         }
         if let Some(class) = self.class {
             body["priority"] = json!(class_name(class));

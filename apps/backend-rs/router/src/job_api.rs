@@ -25,6 +25,7 @@ use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::completion::requested_class;
+use crate::engine_info::Need;
 use crate::files::{owner_of, FileError};
 use crate::inputs::Input;
 use crate::job_runner::{self, Work};
@@ -61,6 +62,10 @@ struct Request {
     input: Option<InputRef>,
     #[serde(default)]
     model: Option<String>,
+    /// The family of engine (`music-gen`, `yue2-turbo`) that makes a song or a
+    /// cover, for a caller that names no row.
+    #[serde(default)]
+    engine: Option<String>,
     #[serde(default)]
     params: Option<Value>,
     #[serde(default)]
@@ -124,6 +129,18 @@ fn upscale_model(params: UpscaleParams) -> Result<&'static ImageUpscaleModelSpec
     match params.upscale_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {
         Some(wanted) => IMAGE_UPSCALE_MODELS.iter().find(|spec| spec.id == wanted).ok_or_else(|| invalid("unknown_upscale_model")),
         None => Ok(&IMAGE_UPSCALE_MODELS[0]),
+    }
+}
+
+/// What the row of a job must be able to do, read from the params before they
+/// are checked (a misspelt one is refused later, by its own code): the
+/// separation model named, the length of a song asked.
+fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
+    let params = params?;
+    match kind {
+        Kind::Separation => params.get("separation_model")?.as_str().map(str::trim).filter(|model| !model.is_empty()).map(Need::SeparationModel),
+        Kind::Music => params.get("duration")?.as_u64().and_then(|seconds| u32::try_from(seconds).ok()).map(|seconds| Need::Song { seconds }),
+        Kind::Cover | Kind::Upscale => None,
     }
 }
 
@@ -234,6 +251,14 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let request: Request = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
     drop(body);
     let kind = Kind::parse(request.kind.trim()).ok_or_else(|| invalid("invalid_kind"))?;
+    // A cover is made by YuE2-Turbo alone; a song by the family the caller names, or any.
+    let engine = request.engine.as_deref().map(|name| serde_json::from_value::<Family>(Value::String(name.trim().to_string())).map_err(|_| invalid("invalid_engine"))).transpose()?;
+    let family = match (kind, engine) {
+        (Kind::Cover, None | Some(Family::Yue2Turbo)) => Some(Family::Yue2Turbo),
+        (Kind::Music, Some(family @ (Family::MusicGen | Family::Yue2Turbo))) => Some(family),
+        (_, None) => None,
+        _ => return Err(invalid("invalid_engine")),
+    };
     if !token.policy.allows_service(service_of(kind)) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
@@ -263,10 +288,10 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     // A job is something a person waits for: the class of its own, unless the
     // request says one.
     let priority = request.priority.or_else(|| requested_class(&headers).ok().flatten().is_none().then(|| "user_job".to_string()));
-    let family = (kind == Kind::Cover).then_some(Family::Yue2Turbo);
+    let need = need_of(kind, request.params.as_ref());
     let call = match kind {
         Kind::Upscale => Call::begin_builtin(&state, &token, &headers, ServiceKind::Upscale, priority.as_deref()).await?,
-        _ => Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, ..Wanted::of(service_of(kind)) }).await?,
+        _ => Call::begin(&state, &token, &headers, Wanted { model: request.model.as_deref(), priority: priority.as_deref(), family, need, ..Wanted::of(service_of(kind)) }).await?,
     };
     let work = match kind {
         Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },

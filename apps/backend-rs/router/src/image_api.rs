@@ -8,7 +8,8 @@
 //! picture's `GET /v1/files/{id}/content`, which wants the same token).
 //!
 //! The sizes are the row's: its `max_images` and `max_image_side`, which the
-//! admin sets, bound `n` and `size`. A side is 64 to 4096 in steps of 16 (the
+//! admin sets, bound `n` and `size`; with no row named, the call goes to one that
+//! takes the size and the count whole. A side is 64 to 4096 in steps of 16 (the
 //! protocol's). What OpenAI's models take that the engine does not
 //! (`quality`, `style`, ...) is read and left out, and said in `X-AI-Ignored`;
 //! `negative_prompt`, `seed` and `steps` are the engine's own, as fields of the
@@ -17,6 +18,7 @@
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
+use crate::engine_info::Need;
 use crate::engine_jobs;
 use crate::files::FileError;
 use crate::policy::ServiceKind;
@@ -104,7 +106,7 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
     let asked = parse(&body)?;
     let ignored: Vec<&str> = serde_json::from_slice::<Value>(&body).map(|value| LEFT_OUT.into_iter().filter(|field| value.get(field).is_some_and(|value| !value.is_null())).collect()).unwrap_or_default();
     drop(body);
-    let call = Call::begin(&state, &token, &headers, Wanted { model: asked.model.as_deref(), priority: asked.priority.as_deref(), ..Wanted::of(ServiceKind::ImageGen) }).await?;
+    let call = Call::begin(&state, &token, &headers, Wanted { model: asked.model.as_deref(), priority: asked.priority.as_deref(), need: Some(Need::Picture { side: asked.size.map_or(0, |(width, height)| width.max(height)), count: asked.count.unwrap_or(1) }), ..Wanted::of(ServiceKind::ImageGen) }).await?;
     // The row's own bounds, which the admin set.
     let (limit_count, limit_side) = (call.row.image_count_limit(), call.row.image_side_limit());
     let count = asked.count.unwrap_or(1);

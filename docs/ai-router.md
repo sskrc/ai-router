@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/open/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -12,7 +12,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - エンドポイントの表と束の取り込み (管理の CLI と、管理の API・管理画面)
 - 管理画面: `/ui/` (トークン・エンドポイントの表・束・順番待ち。ビルドしたファイルを AI-Router が配る)
 - 表の死活の巡回 (15 秒ごと)
-- `GET /healthz` と `GET /v1/capabilities`
+- `GET /healthz` と `GET /v1/capabilities`・`GET /v1/engines` (エンジンが何をできるか、R8)
 - 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・利用者 (トークン) ごとに公平な行の枠・クラスとトークンごとの同時実行数・429
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
@@ -667,7 +667,7 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | `cover` | `input.file_id`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にして YuE2-Turbo へ渡す (40 MiB まで) | `tags`・`lyrics` (どちらも必須)・`seed` | `music-1.flac` と楽譜 |
 | `upscale` | `input.file_id`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
 
-- **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
+- **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。書かなければ、AI-Router が系統の行を選びます ([行の選び方](#get-v1engines))。`engine` は曲 (`music`) の系統 (`music-gen`・`yue2-turbo`。カバーは `yue2-turbo` だけ。ほかは `400 invalid_engine`) で、行を名指ししない呼び手が、どちらのエンジンで作るかを言います。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
 - **頼むときに確かめること**: 入力の種類と持ち主 (ほかのトークンのファイルは `file_not_found`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
 - **順番**: ジョブはトークンとクラスごとの同時実行数に数え (待っている間も。超えると `429 too_many_running`)、そのあと行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、同じエンジンへの 2 件目は、エンジンに 409 で断られずに、ここで `queued` のまま待ち、1 件目が終わると進みます。待つのは最長 30 分で、過ぎると `failed` (`model_busy`)。
 - **取り消し**: `DELETE` は、走っているジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、記録と、作ったファイルを消します。順番を待っているジョブも消せて、エンジンには届きません。完了したジョブの `DELETE` は、記録と出力のファイルを消します。
@@ -744,6 +744,25 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 行が見えるのは、系統が `services` にあり、id (または `*`) が `models` にあり、公開 API の行なら `external_providers` が `true` のときです。束は名前が `models` にあり、中に使える行が 1 つ以上あるときに見えます (束の中の行は、公開 API かどうかだけを調べ、行の id では数えません)。
 
+### GET /v1/engines
+
+エンジンが何をできるかの答えです (段 R8)。呼び手は「系統」を頼み、表の行は指しません。そのために、利用者に出す選択肢 (分離のモデル・読み上げの声) と、頼みを切る上限 (曲の長さ・絵の大きさ) を、ここから読みます。トークンの方針で絞り、URL・グループ・API キーは出しません。
+
+AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エンジンに尋ねて**持っています (`engine_info`)。要求のたびにエンジンへは尋ねません。答えない行 (落ちている行・尋ねても答えない行) は載せません。まだ尋ねていない (起動の直後) ときと、どの行も答えないときは、トークンの系統の項目はあって、中は空です (`checked_at` は最初の巡回まで無い)。呼び手は何も出さず、ジョブは AI-Router が断ります。
+
+| 欄 | 中身 |
+| --- | --- |
+| `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
+| `separation` | `models`: 使える行のエンジンが持ち、行の `allowed_models` が許すモデル (許す一覧が無い行は、エンジンの先頭だけ)。`id`・`label`・`stems`。全部の行の和で、同じ id は 1 つ。stem が 16 を超えるモデルは載せない |
+| `tts` | `voices` (`id`・`name`・`lang`。全部の行の和) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
+| `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
+| `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大 |
+| `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
+
+方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
+
+**行の選び方**: ジョブや呼び出しが行を名指ししないとき、AI-Router は「頼みに応えられる行」を選びます。分離は、頼んだ `separation_model` を持つ行。読み上げは、`voice` を持つ行。画像は、`size` と `n` が行の上限に収まる行。曲は、`duration` が行の上限に収まる行。尋ねた結果が無い行 (まだ尋ねていない) は外しません。落ちていて答えない行は、それしか無くても選びません。どの行も応えられなければ、いつもの選び方になり、その行のエンジンが断ります (`unknown_separation_model`・`unknown_voice`・`size_over_limit` ほか)。行の id か `model` を書けば、その行です。
+
 ## RAG-System からつなぐ (ai-router-client)
 
 RAG-System (バックエンド `fs`) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。AI サービスを呼ぶ所は、段 C2〜C4 で順に AI-Router の API に載せ替えます。いま替わっているのは、**何が使えるか**だけです。
@@ -760,6 +779,7 @@ let answer = router.capabilities().await?;                                     /
 | 呼び出し | 道 |
 | --- | --- |
 | `capabilities()` | `GET /v1/capabilities` |
+| `engines()` | `GET /v1/engines` (`Engines`: `separation`・`tts`・`music`・`image-gen`・`upscale`) |
 | `embed(model, inputs, &CallOptions)` | `POST /v1/embeddings` (base64 で受け、`Embedded {model, vectors, prompt_tokens}`) |
 | `open_window`・`renew_window`・`close_window` | 窓 (`Demand {pending, oldest_age_seconds}`。更新で窓が無いのは `None`) |
 | `upload_file`・`file`・`files`・`file_content`・`delete_file` | ファイルの仮置き |
@@ -833,7 +853,7 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 - **入力は仮置きへ、出力はフォルダへ**: 入力は `POST /v1/files` に流して送り (メモリに全部は載せない)、出力は `GET /v1/files/{id}/content` から、大きさと中身の種類を確かめながらジョブの作業場所に取ります。フォルダへの保存は今までどおり RAG-System の `FileOps` です。仕事が終わったら (失敗・取り消しでも)、入力のファイルとジョブ (出力も) を AI-Router から消します。
 - **進み具合と取り消し**: ジョブの `progress` と `stage` を 1 秒ごとに読み、画面のジョブに写します。取り消しは AI-Router の `DELETE /v1/jobs/{id}` で、エンジンの仕事が止まります。ジョブを作る要求の途中で取り消されたときは、答え (ジョブの id) を待ってから消します。RAG-System が再起動したときは、前の run が頼んだジョブを AI-Router から消します (表がメモリにあり、出力を受け取る者がいないため)。
 - **クラス**: 画面の前で待つ吹き替え・読み上げ・チャットが待つジョブ (`beside_turn`) は `interactive`、それ以外は `user_job`。RAG-System は GPU のグループを持たなくなったので、チャットのターンが同じグループを確保していても、ジョブはその確保に止められません (段 A1 の目的)。順番は AI-Router が決めます。
-- **エンジンの情報はまだ RAG-System の行から読みます**: 分離のモデルと stem の一覧・読み上げの声・音楽の能力 (長さ・楽譜)・画像の上限は、エンドポイントの表の行のエンジンに尋ね、AI-Router は頼まれたときに確かめ直します (合わなければ 400)。AI-Router が表のこれらを答える API を出したら (段 C5 の前)、RAG-System の表は要らなくなります。
+- **エンジンの情報は AI-Router の答えで読みます** (段 R8): 分離のモデルと stem・読み上げの声と自己紹介・音楽の能力と長さの上限・画像の上限は、`GET /v1/engines` の答えです。RAG-System は、AI-Router の巡回のたびに (`capabilities` と一緒に) これを読んで持ち (`RouterState`)、画面の選択肢 (`/ai/speech/engine`・`/jobs/separation/models`・`/jobs/capabilities`) と、頼みの切り方に使います。ジョブは**行を名指ししません**: 分離はモデル、読み上げは声、曲は `engine` の系統、画像は大きさと枚数を言い、行は AI-Router が選びます。AI-Router がまだ言っていない・どのエンジンも答えないときは、選択肢が空で、その機能は出ません (ジョブは `Disabled`)。そのため、AI-Router の表と RAG-System の表が同じ id の行を持つ必要は、ファイルのジョブにはありません。
 - **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`files_full`・`image_too_large` ほか) は、ジョブの失敗の文にします。
 
 ### チャット (段 C3)

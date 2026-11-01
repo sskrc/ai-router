@@ -165,6 +165,11 @@ impl Upscaler {
         self.binary.is_file() && self.helper.is_file()
     }
 
+    /// The most pixels a picture may have, in millions (`GET /v1/engines`).
+    pub fn max_megapixels(&self) -> u32 {
+        (self.max_pixels / 1_000_000) as u32
+    }
+
     /// Whether the child that reads pictures is there: a picture can be shown to
     /// a model (`copy`) without the upscaler's program.
     pub fn pictures_offered(&self) -> bool {

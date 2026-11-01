@@ -14,11 +14,13 @@
 //!
 //! **Speech.** `input` is cut at the ends of sentences into pieces the engine
 //! takes, read piece by piece, and joined into one WAV. `voice` is one of the
-//! engine's; the answer is PCM WAV (`response_format` may be `wav` only).
+//! engine's, and with none named a row whose engine has the voice is the one
+//! that reads (`engine_info`); the answer is PCM WAV (`response_format` may be `wav` only).
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
+use crate::engine_info::Need;
 use crate::inputs::{read_form, FormLimits, Input};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind;
@@ -159,7 +161,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let token = principal.0;
     let reading = parse_reading(&body)?;
     drop(body);
-    let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), ..Wanted::of(ServiceKind::Tts) }).await?;
+    let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), need: reading.voice.as_deref().map(Need::Voice), ..Wanted::of(ServiceKind::Tts) }).await?;
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
     let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;

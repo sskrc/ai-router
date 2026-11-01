@@ -143,6 +143,30 @@ async fn the_capabilities_are_read_and_follow_what_the_router_found() {
 
 /// A window is asked for with the demand, renewed, and given back; one that is
 /// gone says so by `None`, not by an error.
+/// What the engines can do is read as the router writes it: the models and voices of
+/// the rows that answered, the bounds of a picture; a kind the token lacks has no entry.
+#[tokio::test]
+async fn what_the_engines_can_do_is_read_in_the_clients_types() {
+    let r = rig().await;
+    let token = r.env.token("rag-system", POLICY);
+    let client = serve(&r.env, &token).await;
+    let before = client.engines().await.unwrap();
+    assert!(before.checked_at.is_none() && before.separation.as_ref().is_some_and(|separation| separation.models.is_empty()), "nothing was asked yet: a kind the token has is there, empty");
+
+    r.env.learn().await;
+    let answer = client.engines().await.unwrap();
+    assert!(answer.checked_at.is_some());
+    assert_eq!(answer.separation.unwrap().models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["two-stems"], "the engine's first, until the admin lists more");
+    let speech = answer.tts.unwrap();
+    assert_eq!((speech.about.map(|about| about.engine), speech.voices.len()), (Some("mock".to_string()), 2));
+    assert!(answer.image_gen.is_some_and(|image| image.max_side >= 64 && image.max_count >= 1));
+    assert!(answer.music.is_none() && answer.upscale.is_none(), "kinds the policy does not list have no entry");
+
+    let narrow = r.env.token("narrow", r#"{"models": ["*"], "services": ["tts"]}"#);
+    let narrow = serve(&r.env, &narrow).await.engines().await.unwrap();
+    assert!(narrow.tts.is_some() && narrow.separation.is_none() && narrow.image_gen.is_none());
+}
+
 #[tokio::test]
 async fn a_window_is_opened_renewed_and_given_back() {
     let r = rig().await;

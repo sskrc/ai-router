@@ -1,0 +1,234 @@
+//! `GET /v1/engines` and the choice of a row by what a request needs, against
+//! engines made in the tests.
+
+use super::*;
+use crate::testing::{Env, WIDE_FILES};
+use axum::http::StatusCode;
+use rag_core::ai_service_client::mock::{timed_music, wav_bytes, Behavior, MockEngine};
+use rag_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
+use serde_json::{json, Value};
+
+const KEY: &str = "a-key-of-sixteen-chars";
+
+struct Rig {
+    env: Env,
+    separator: MockEngine,
+    second_separator: MockEngine,
+    turbo: MockTurbo,
+}
+
+/// A table of two separation rows (each allowing a model of its own), a speech row,
+/// a YuE2 row and a YuE2-Turbo row, a picture row, and a row whose server is not there.
+async fn rig() -> Rig {
+    let separator = MockEngine::start().await;
+    let second_separator = MockEngine::start().await;
+    let turbo = MockTurbo::start(KEY).await;
+    separator.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
+    second_separator.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
+    turbo.set(TurboBehavior { polls_to_finish: 1, ..TurboBehavior::default() });
+    let env = Env::new(json!([
+        {"service": "separator", "url": separator.url, "id": "sep-two", "group": "g1", "allowed_models": ["two-stems"]},
+        {"service": "separator", "url": second_separator.url, "id": "sep-four", "group": "g1b", "allowed_models": ["four-stems"]},
+        {"service": "kokoro", "url": separator.url, "id": "voice", "group": "g2"},
+        {"service": "music-gen", "url": separator.url, "id": "music", "group": "g3", "max_duration": 120},
+        {"service": "yue2-turbo", "url": turbo.url, "id": "turbo", "group": "g4", "api_key": KEY},
+        {"service": "image-gen", "url": separator.url, "id": "paint", "group": "g5", "max_image_side": 768, "max_images": 2},
+        {"service": "image-gen", "url": separator.url, "id": "paint-big", "group": "g6", "max_image_side": 2048, "max_images": 1},
+        {"service": "separator", "url": "http://127.0.0.1:9", "id": "sep-gone", "group": "g7"}
+    ]));
+    Rig { env, separator, second_separator, turbo }
+}
+
+async fn engines(r: &Rig, token: &str) -> Value {
+    let answer = r.env.get(token, "/v1/engines").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    answer.json()
+}
+
+fn ids(models: &Value) -> Vec<&str> {
+    models.as_array().unwrap().iter().map(|model| model["id"].as_str().unwrap()).collect()
+}
+
+/// What each kind of the token says, once the round has asked the engines: the
+/// models and voices are those of the rows that answered (a row whose server is
+/// not there is not in it), cut to what the admin allowed, and a family of music
+/// engines is one entry with the longest the rows make.
+#[tokio::test]
+async fn the_engines_say_what_they_can_do() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    r.env.learn().await;
+    let answer = engines(&r, &token).await;
+    assert!(answer["checked_at"].as_i64().unwrap() > 0);
+    assert_eq!(ids(&answer["separation"]["models"]), ["two-stems", "four-stems"], "each row's allowed model, each once, in the table's order");
+    assert_eq!(answer["separation"]["models"][1]["stems"], json!(["vocals", "drums", "bass", "other"]));
+    assert_eq!(answer["tts"]["about"]["engine"], "mock");
+    assert_eq!(answer["tts"]["voices"], json!([{"id": "jf_alpha", "name": "Alpha", "lang": "ja"}, {"id": "af_heart", "name": "Heart", "lang": "en"}]), "a voice outside the protocol is not offered");
+    let music = answer["music"]["engines"].as_array().unwrap();
+    assert_eq!(music.iter().map(|engine| engine["family"].as_str().unwrap()).collect::<Vec<_>>(), ["music-gen", "yue2-turbo"]);
+    assert_eq!((music[0]["limit_seconds"].as_u64(), music[0]["capabilities"]["length"].as_str()), (Some(120), Some("lyrics")), "the row's bound cuts the engine's 360");
+    assert_eq!((music[1]["limit_seconds"].as_u64(), music[1]["capabilities"]["instrumental"].as_bool()), (Some(120), Some(false)), "the engine's own 360 cut to the default of a row");
+    assert_eq!(answer["image-gen"], json!({"max_side": 2048, "max_count": 2}), "the largest of each bound");
+    assert!(answer["upscale"]["models"].as_array().is_some_and(|models| !models.is_empty() || !r.env.state.serving.upscale.offered()));
+    let text = answer.to_string();
+    for secret in ["127.0.0.1", KEY, "\"group\"", "api_key", "g1"] {
+        assert!(!text.contains(secret), "{secret} is in the answer: {text}");
+    }
+}
+
+/// The answer is the token's: a kind its policy lacks has no entry, and a row
+/// its policy does not list does not count.
+#[tokio::test]
+async fn the_answer_is_cut_to_the_tokens_policy() {
+    let r = rig().await;
+    r.env.learn().await;
+    let only_separation = r.env.token("one", r#"{"models": ["*"], "services": ["separation", "llm"]}"#);
+    let answer = engines(&r, &only_separation).await;
+    let keys: Vec<&String> = answer.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["checked_at", "separation"], "no kind of the token's lacks no entry, and no other has one");
+    let one_row = r.env.token("two", r#"{"models": ["sep-four", "voice"], "services": ["separation", "tts"]}"#);
+    let answer = engines(&r, &one_row).await;
+    assert_eq!(ids(&answer["separation"]["models"]), ["four-stems"], "the other separation row is not the token's");
+    assert_eq!(answer["tts"]["voices"].as_array().unwrap().len(), 2);
+    let nothing = r.env.token("three", r#"{"models": ["*"], "services": ["llm"]}"#);
+    assert_eq!(engines(&r, &nothing).await.as_object().unwrap().keys().collect::<Vec<_>>(), ["checked_at"]);
+    assert_eq!(r.env.send("air_nope", "GET", "/v1/engines", &[], None, Vec::new()).await.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Before the first round has asked, and when the engines do not answer, a kind
+/// the token has is there with nothing in it: a caller offers nothing.
+#[tokio::test]
+async fn an_engine_that_is_not_asked_or_does_not_answer_offers_nothing() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let before = engines(&r, &token).await;
+    assert!(before.get("checked_at").is_none(), "nothing was asked yet");
+    assert_eq!((before["separation"]["models"].as_array().unwrap().len(), before["tts"]["voices"].as_array().unwrap().len()), (0, 0));
+    assert_eq!(before["music"]["engines"], json!([]));
+    assert_eq!(before["image-gen"], json!({"max_side": 0, "max_count": 0}));
+
+    // Engines that are up in the round but refuse the router's key say nothing.
+    let keyed = MockEngine::start_with_key("not-the-routers").await;
+    let env = Env::new(json!([
+        {"service": "separator", "url": keyed.url, "id": "sep", "group": "g1"},
+        {"service": "kokoro", "url": keyed.url, "id": "voice", "group": "g2"},
+        {"service": "music-gen", "url": keyed.url, "id": "music", "group": "g3"}
+    ]));
+    let token = env.token("app", WIDE_FILES);
+    env.learn().await;
+    let after = env.get(&token, "/v1/engines").await.json();
+    assert_eq!(after["separation"]["models"], json!([]));
+    assert_eq!(after["tts"], json!({"voices": []}));
+    assert_eq!(after["music"]["engines"], json!([]), "an engine that does not answer is not there");
+    assert!(after["checked_at"].as_i64().unwrap() > 0, "the round did ask");
+}
+
+/// A row that is down in the round is not asked, and not offered.
+#[tokio::test]
+async fn a_row_found_down_is_not_in_the_answer() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let rows = crate::endpoints::load(&r.env.db).unwrap();
+    let clients = rag_core::http::Clients::new(None).unwrap();
+    let probes = crate::liveness::Probes { llm: rag_core::llm::LlmHttp::of(&clients), ai: clients.ai.clone() };
+    let register = warm(&probes, &rows, |row| if row.id.as_deref() == Some("sep-four") { Reach::Down } else { Reach::Up }, 5).await;
+    r.env.state.liveness.learned(register);
+    let answer = engines(&r, &token).await;
+    assert_eq!(ids(&answer["separation"]["models"]), ["two-stems"]);
+}
+
+/// A separation of a model goes to a row that has it, though the first row of the
+/// kind does not, when the call names no row.
+#[tokio::test]
+async fn a_separation_goes_to_a_row_that_has_the_model() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    r.env.learn().await;
+    r.env.found("separator", "http://127.0.0.1:9", Reach::Down);
+    for (model, engine, other) in [("four-stems", &r.second_separator, &r.separator), ("two-stems", &r.separator, &r.second_separator)] {
+        let file = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
+        let started = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "input": {"file_id": file}, "params": {"separation_model": model}})).await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+        let id = started.json()["id"].as_str().unwrap().to_string();
+        for _ in 0..400 {
+            if r.env.get(&token, &format!("/v1/jobs/{id}")).await.json()["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(engine.last_body("separate").unwrap()["model"], model, "the row that has {model} did it");
+        assert!(other.last_body("separate").is_none_or(|body| body["model"] != model));
+    }
+    // A model no row has is the engine's refusal, as before.
+    let file = r.env.upload(&token, "song.wav", &wav_bytes(24_000)).await;
+    let refused = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "input": {"file_id": file}, "params": {"separation_model": "no-such"}})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_separation_model"));
+}
+
+/// A song is made by the family the caller names, with no row named; a cover by
+/// YuE2-Turbo alone; and what is not a family of a song is refused.
+#[tokio::test]
+async fn a_song_goes_to_the_family_named() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    r.env.learn().await;
+    let turbo = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "yue2-turbo", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}})).await;
+    assert_eq!(turbo.status, StatusCode::ACCEPTED, "{}", turbo.text());
+    let gen = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "music-gen", "params": {"tags": "pop", "lyrics": "[verse]\nla la"}})).await;
+    assert_eq!(gen.status, StatusCode::ACCEPTED, "{}", gen.text());
+    for (engine, answer) in [("yue2-turbo", &turbo), ("music-gen", &gen)] {
+        let id = answer.json()["id"].as_str().unwrap().to_string();
+        for _ in 0..400 {
+            if r.env.get(&token, &format!("/v1/jobs/{id}")).await.json()["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let ran = if engine == "yue2-turbo" { r.turbo.requests("submit") > 0 } else { r.separator.last_body("generate").is_some() };
+        assert!(ran, "{engine} made the song");
+    }
+    let wrong = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "music", "engine": "kokoro", "params": {"tags": "pop"}})).await;
+    assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
+    let separation = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "separation", "engine": "music-gen", "input": {"file_id": "file_x"}})).await;
+    assert_eq!(separation.code(), "invalid_engine", "an engine is a song's family");
+}
+
+/// A reading in a voice goes to the row whose engine has it; a picture to a row
+/// that takes its size whole.
+#[test]
+fn what_a_request_needs_is_what_the_register_checks() {
+    let voices = |ids: &[&str]| Known::Speech { about: EngineAbout { engine: "e".to_string(), version: None, model: None, license: None, credits: Vec::new() }, voices: ids.iter().map(|id| Voice { id: id.to_string(), name: id.to_string(), lang: "ja".to_string() }).collect() };
+    let row = |id: &str, service: &str| {
+        let mut row = AiEndpoint::new(service, "http://127.0.0.1:1", "g");
+        row.id = Some(id.to_string());
+        row
+    };
+    let register = Register::with(1, [("a".to_string(), voices(&["jf_alpha"])), ("b".to_string(), voices(&["af_heart"]))]);
+    assert!(register.takes(&row("a", "kokoro"), Need::Voice("jf_alpha")) && !register.takes(&row("a", "kokoro"), Need::Voice("af_heart")));
+    assert!(register.takes(&row("b", "kokoro"), Need::Voice("af_heart")));
+    assert!(register.takes(&row("c", "kokoro"), Need::Voice("anything")), "a row not asked is not ruled out");
+    let mut small = row("p", "image-gen");
+    small.max_image_side = Some(512);
+    small.max_images = Some(1);
+    assert!(register.takes(&small, Need::Picture { side: 512, count: 1 }));
+    assert!(!register.takes(&small, Need::Picture { side: 528, count: 1 }) && !register.takes(&small, Need::Picture { side: 64, count: 2 }));
+    let timed: MusicCapabilities = serde_json::from_value(timed_music()).unwrap();
+    let music = Register::with(1, [("m".to_string(), Known::Music { family: Family::MusicGen, capabilities: timed })]);
+    let mut short = row("m", "music-gen");
+    short.max_duration = Some(90);
+    assert!(music.takes(&short, Need::Song { seconds: 90 }) && !music.takes(&short, Need::Song { seconds: 91 }));
+}
+
+/// A picture goes to a row that takes its size and count whole, with no row named.
+#[tokio::test]
+async fn a_picture_goes_to_a_row_that_takes_it_whole() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    r.env.learn().await;
+    r.env.found("separator", "http://127.0.0.1:9", Reach::Down);
+    for (size, count, row) in [("1536x1536", 1, "paint-big"), ("512x512", 2, "paint"), ("1024x768", 1, "paint-big")] {
+        let answer = r.env.post_json(&token, "/v1/images/generations", &[], json!({"prompt": "a lighthouse", "size": size, "n": count})).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+        assert_eq!(answer.header("x-ai-row").as_deref(), Some(row), "{size} x{count}");
+    }
+}

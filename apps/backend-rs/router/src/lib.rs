@@ -28,6 +28,7 @@ pub mod config;
 pub mod db;
 pub mod embeddings;
 pub mod endpoints;
+pub mod engine_info;
 pub mod engine_jobs;
 pub mod error;
 pub mod file_api;

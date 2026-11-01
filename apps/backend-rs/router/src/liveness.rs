@@ -76,6 +76,9 @@ pub struct Snapshot {
 #[derive(Default)]
 pub struct Liveness {
     snapshot: RwLock<Arc<Snapshot>>,
+    /// What the engines of the rows that answered said they can do
+    /// (`engine_info`), found in the same round.
+    engines: RwLock<Arc<crate::engine_info::Register>>,
 }
 
 /// The choice among a bundle's rows (`rag_core::llm_bundles::choose_member`)
@@ -93,6 +96,17 @@ fn same_url(a: &str, b: &str) -> bool {
 impl Liveness {
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.snapshot.read().clone()
+    }
+
+    /// What the engines said they can do in the last round.
+    pub fn engines(&self) -> Arc<crate::engine_info::Register> {
+        self.engines.read().clone()
+    }
+
+    /// The tests' round: the engines said `register`.
+    #[cfg(test)]
+    pub fn learned(&self, register: crate::engine_info::Register) {
+        *self.engines.write() = Arc::new(register);
     }
 
     /// What the last round found of the server `service` at `url`.
@@ -193,6 +207,10 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
         liveness.publish(asked, now_ms(), false);
         let found = futures::future::join_all(servers.iter().map(|row| probe(&probes, row))).await;
         liveness.publish(found, now_ms(), true);
+        // The engines that answered are asked what they can do: after the round is
+        // published, so a slow engine does not hold the states back.
+        let register = crate::engine_info::warm(&probes, &rows, |row| liveness.reach_of(&row.service, &row.url), now_ms()).await;
+        *liveness.engines.write() = Arc::new(register);
         tokio::time::sleep(INTERVAL).await;
     }
 }

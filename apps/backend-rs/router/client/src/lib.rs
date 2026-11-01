@@ -20,6 +20,7 @@
 
 pub mod capabilities;
 mod client;
+pub mod engines;
 mod error;
 pub mod files;
 pub mod jobs;
@@ -30,6 +31,7 @@ pub mod windows;
 
 pub use capabilities::{Availability, Capabilities, Concurrency, Reach};
 pub use client::{CallOptions, RouterClient};
+pub use engines::Engines;
 pub use error::{Error, Result};
 pub use rag_core::arbiter::gpu::LeaseClass;
 pub use rag_core::ai_services::ServiceKind;

@@ -21,6 +21,7 @@ use crate::api::{ApiError, AppState};
 use crate::chat_request::invalid;
 use crate::completion::{class_name, parse_class, refused, requested_class};
 use crate::embeddings::queue_key;
+use crate::engine_info::Need;
 use crate::liveness::Reach;
 use crate::limits::Permit;
 use crate::policy::ServiceKind;
@@ -46,11 +47,15 @@ pub struct Wanted<'a> {
     pub priority: Option<&'a str>,
     /// Only the rows of this family (a cover is made by YuE2-Turbo alone).
     pub family: Option<Family>,
+    /// What the row must be able to do, when no row is named: the rows whose engine
+    /// said it can are preferred (`engine_info`), and when none did the choice is as
+    /// if nothing were needed, the call's own check then saying no.
+    pub need: Option<Need<'a>>,
 }
 
 impl<'a> Wanted<'a> {
     pub fn of(kind: ServiceKind) -> Self {
-        Self { kind, model: None, priority: None, family: None }
+        Self { kind, model: None, priority: None, family: None, need: None }
     }
 }
 
@@ -93,6 +98,20 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
         };
         return by_id.or_else(by_model).ok_or_else(not_found);
     }
+    // The rows that can do what is needed; if none says so, all of them.
+    let usable = match wanted.need {
+        Some(need) => {
+            let register = state.liveness.engines();
+            // A row that is down says nothing of itself, and is not the one to try for what no row has.
+            let able: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| register.takes(row, need) && (register.is_known(row) || state.liveness.reach_of(&row.service, &row.url) != Reach::Down)).collect();
+            if able.is_empty() {
+                usable
+            } else {
+                able
+            }
+        }
+        None => usable,
+    };
     let rank = |row: &&AiEndpoint| match state.liveness.reach_of(&row.service, &row.url) {
         Reach::Up => 0,
         Reach::Unknown => 1,

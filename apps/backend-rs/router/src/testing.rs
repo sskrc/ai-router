@@ -93,6 +93,16 @@ impl Env {
         tokens::create(&self.db, name, Policy::parse(policy).unwrap()).unwrap().1.expose().to_string()
     }
 
+    /// What the round learns of the engines of the table: every row found up, each
+    /// asked what it can do (`engine_info::warm`).
+    pub async fn learn(&self) {
+        let rows = crate::endpoints::load(&self.db).unwrap();
+        let clients = rag_core::http::Clients::new(None).unwrap();
+        let probes = crate::liveness::Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
+        let register = crate::engine_info::warm(&probes, &rows, |_| Reach::Up, crate::util::now_ms()).await;
+        self.state.liveness.learned(register);
+    }
+
     /// The round's finding for a row of the table.
     pub fn found(&self, service: &str, url: &str, reach: Reach) {
         self.state.liveness.found(service, url, reach);

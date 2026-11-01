@@ -1,0 +1,229 @@
+//! What the engines of the rows can do, found by the liveness round and read by
+//! `GET /v1/engines` and by the choice of a row (ai-router-2026-11-01.md section 6,
+//! step R8).
+//!
+//! A caller asks for a kind of work and names no row: it must still know what
+//! to offer a person (the models of a separation, the voices of a reading) and
+//! what to cut a request to (the longest song, the largest picture), and the
+//! router must give the call to a row whose engine can do what was asked. Both
+//! are answered from what the engines said of themselves in the last round, so
+//! a request never waits for an engine to say it (the way a row's state is read,
+//! `liveness`). A row that did not answer is not in it.
+//!
+//! The row's own table says what an engine cannot: the models its admin allows
+//! (`allowed_models`), the bounds of a picture and of a song. What is listed is
+//! what a call is then let through with, so the answer and the refusal agree.
+
+use crate::api::AppState;
+use crate::liveness::{Probes, Reach};
+use crate::policy::{Policy, ServiceKind};
+use ai_router_client::engines::{Engines, ImageEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel};
+use rag_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
+use rag_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
+use rag_core::ai_service_client::AiService;
+use rag_core::ai_services::{family_of, Family};
+use rag_core::config::AiEndpoint;
+use rag_core::image_upscale::IMAGE_UPSCALE_MODELS;
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// How long an engine may take to say what it can do: a round waits for the
+/// slowest, and a busy engine says it at once.
+const ASK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What one row's engine said it can do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Known {
+    /// The models of the row (those its admin allows and the engine has, with
+    /// stems a job can write).
+    Separation(Vec<SeparationModel>),
+    Speech { about: EngineAbout, voices: Vec<Voice> },
+    Music { family: Family, capabilities: MusicCapabilities },
+    /// A picture engine says nothing of itself: the row's bounds are its.
+    Picture,
+}
+
+/// What the last round found, by row id: the rows of the kinds that have
+/// something to say, which answered.
+#[derive(Debug, Default, Clone)]
+pub struct Register {
+    /// When the round ended (ms since the epoch); none before the first.
+    pub checked_at: Option<i64>,
+    rows: HashMap<String, Known>,
+}
+
+/// What a request needs of the row it goes to, when it names none.
+#[derive(Debug, Clone, Copy)]
+pub enum Need<'a> {
+    /// A separation of this model.
+    SeparationModel(&'a str),
+    /// A reading in this voice.
+    Voice(&'a str),
+    /// Pictures of this longest side, this many.
+    Picture { side: u32, count: u32 },
+    /// A song of this many seconds (an engine that makes the length it is asked).
+    Song { seconds: u32 },
+}
+
+impl Register {
+    #[cfg(test)]
+    pub fn with(checked_at: i64, rows: impl IntoIterator<Item = (String, Known)>) -> Self {
+        Self { checked_at: Some(checked_at), rows: rows.into_iter().collect() }
+    }
+
+    /// Whether the last round asked the row's engine and it answered.
+    pub fn is_known(&self, row: &AiEndpoint) -> bool {
+        self.known(row).is_some()
+    }
+
+    fn known(&self, row: &AiEndpoint) -> Option<&Known> {
+        self.rows.get(row.id.as_deref()?)
+    }
+
+    /// Whether `row` can do what `need` says. A row not found in the last round
+    /// (not asked yet, or not answering) is not ruled out here: the call asks its
+    /// engine, which says no with the code the caller reads.
+    pub fn takes(&self, row: &AiEndpoint, need: Need<'_>) -> bool {
+        match (need, self.known(row)) {
+            (Need::Picture { side, count }, _) => row.image_side_limit() >= side && row.image_count_limit() >= count,
+            (Need::SeparationModel(wanted), Some(Known::Separation(models))) => models.iter().any(|model| model.id == wanted),
+            (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted),
+            (Need::Song { seconds }, Some(Known::Music { capabilities, .. })) => seconds <= capabilities.max_seconds.min(row.music_seconds_limit()),
+            _ => true,
+        }
+    }
+}
+
+/// Whether the engines of `kind` have anything to say.
+fn is_asked(kind: ServiceKind) -> bool {
+    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen)
+}
+
+/// Ask the engine of `row` what it can do.
+async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
+    let kind = ServiceKind::of_service(&row.service)?;
+    match kind {
+        ServiceKind::Separation => {
+            let listed = AiService::for_row(probes.ai.clone(), row).separation_models(ASK_TIMEOUT).await.ok()?;
+            let usable = row.permitted_models(&listed, |model| &model.id).into_iter().filter(|model| !model.stems.is_empty() && model.stems.len() <= JOB_OUTPUTS_MAX);
+            Some(Known::Separation(usable.cloned().collect()))
+        }
+        ServiceKind::Tts => {
+            let service = AiService::for_row(probes.ai.clone(), row);
+            let (about, voices) = tokio::join!(service.about(ASK_TIMEOUT), service.voices(ASK_TIMEOUT));
+            match (about, voices) {
+                (Ok(about), Ok(voices)) => Some(Known::Speech { about, voices }),
+                _ => None,
+            }
+        }
+        ServiceKind::Music => {
+            let engine = MusicClient::for_row(probes.ai.clone(), row)?;
+            let capabilities = engine.capabilities(ASK_TIMEOUT).await.ok()?;
+            Some(Known::Music { family: family_of(&row.service)?, capabilities })
+        }
+        ServiceKind::ImageGen => Some(Known::Picture),
+        _ => None,
+    }
+}
+
+/// Ask the engines of the rows that answer, side by side: the register of a round.
+/// `reach` says whether a server answered the round's probe.
+pub async fn warm(probes: &Probes, rows: &[AiEndpoint], reach: impl Fn(&AiEndpoint) -> Reach, now: i64) -> Register {
+    let asked: Vec<&AiEndpoint> = rows.iter().filter(|row| row.id.is_some() && ServiceKind::of_service(&row.service).is_some_and(is_asked) && reach(row) == Reach::Up).collect();
+    let found = futures::future::join_all(asked.iter().map(|row| ask(probes, row))).await;
+    let rows = asked.iter().zip(found).filter_map(|(row, known)| Some((row.id.clone()?, known?))).collect();
+    Register { checked_at: Some(now), rows }
+}
+
+/// What the token may use of the engines: the rows its policy lets through,
+/// that answered the last round, folded into one answer per kind.
+pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale: Option<u32>) -> Engines {
+    let mut answer = Engines { checked_at: register.checked_at, ..Default::default() };
+    let known = |kind: ServiceKind| {
+        rows.iter().filter(move |row| ServiceKind::of_service(&row.service) == Some(kind) && policy.allows_row(row)).filter_map(|row| Some((row, register.known(row)?)))
+    };
+    if policy.allows_service(ServiceKind::Separation) {
+        let mut models: Vec<SeparationModel> = Vec::new();
+        for (_, known) in known(ServiceKind::Separation) {
+            if let Known::Separation(offered) = known {
+                for model in offered {
+                    if !models.iter().any(|seen| seen.id == model.id) {
+                        models.push(model.clone());
+                    }
+                }
+            }
+        }
+        answer.separation = Some(SeparationEngines { models });
+    }
+    if policy.allows_service(ServiceKind::Tts) {
+        let mut speech = SpeechEngines::default();
+        for (_, known) in known(ServiceKind::Tts) {
+            if let Known::Speech { about, voices } = known {
+                if speech.about.is_none() {
+                    speech.about = Some(about.clone());
+                }
+                for voice in voices {
+                    if !speech.voices.iter().any(|seen| seen.id == voice.id) {
+                        speech.voices.push(voice.clone());
+                    }
+                }
+            }
+        }
+        answer.tts = Some(speech);
+    }
+    if policy.allows_service(ServiceKind::Music) {
+        let mut engines: Vec<MusicEngine> = Vec::new();
+        for (row, known) in known(ServiceKind::Music) {
+            let Known::Music { family, capabilities } = known else {
+                continue;
+            };
+            let limit = capabilities.max_seconds.min(row.music_seconds_limit());
+            match engines.iter_mut().find(|engine| engine.family == *family) {
+                // Another row of the family: the engine that goes furthest says what the family does.
+                Some(engine) if engine.limit_seconds >= limit => {}
+                Some(engine) => *engine = MusicEngine { family: *family, capabilities: capabilities.clone(), limit_seconds: limit },
+                None => engines.push(MusicEngine { family: *family, capabilities: capabilities.clone(), limit_seconds: limit }),
+            }
+        }
+        engines.sort_by_key(|engine| engine.family != Family::MusicGen);
+        answer.music = Some(MusicEngines { engines });
+    }
+    if policy.allows_service(ServiceKind::ImageGen) {
+        let answering: Vec<&AiEndpoint> = known(ServiceKind::ImageGen).map(|(row, _)| row).collect();
+        // The bounds are each row's own; the largest of each is what a request is cut to
+        // (a call then goes to a row that takes it whole, `Need::Picture`).
+        answer.image_gen = Some(ImageEngines {
+            max_side: answering.iter().map(|row| row.image_side_limit()).max().unwrap_or(0),
+            max_count: answering.iter().map(|row| row.image_count_limit()).max().unwrap_or(0),
+        });
+    }
+    if policy.allows_service(ServiceKind::Upscale) {
+        if let Some(max_megapixels) = upscale {
+            let models = IMAGE_UPSCALE_MODELS
+                .iter()
+                .map(|spec| UpscaleModel { id: spec.id.to_string(), scale: spec.scale, label: spec.label.to_string(), description: spec.description.to_string() })
+                .collect();
+            answer.upscale = Some(UpscaleEngines { models, max_megapixels });
+        } else {
+            // The upscaler is not on this machine: nothing to offer, and no jobs.
+            answer.upscale = Some(UpscaleEngines { models: Vec::new(), max_megapixels: 0 });
+        }
+    }
+    answer
+}
+
+/// `GET /v1/engines`.
+pub async fn engines(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::Extension(crate::api::Principal(token)): axum::Extension<crate::api::Principal>,
+) -> Result<axum::Json<Engines>, crate::api::ApiError> {
+    let rows = state.db.run(crate::endpoints::load).await.map_err(|error| {
+        tracing::error!(%error, "the endpoint table could not be read");
+        crate::api::ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    })?;
+    let upscale = state.serving.upscale.offered().then(|| state.serving.upscale.max_megapixels());
+    Ok(axum::Json(build(&token.policy, &rows, &state.liveness.engines(), upscale)))
+}
+
+#[cfg(test)]
+mod tests;

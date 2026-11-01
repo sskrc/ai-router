@@ -123,6 +123,7 @@ impl IntoResponse for ApiError {
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/v1/capabilities", get(capabilities))
+        .route("/v1/engines", get(crate::engine_info::engines))
         .route("/v1/models", get(completion::list_models))
         .route("/v1/models/:id", get(completion::model))
         .route("/v1/chat/completions", post(completion::chat_completions).layer(DefaultBodyLimit::max(completion::MAX_BODY_BYTES)))
