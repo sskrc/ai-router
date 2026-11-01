@@ -167,6 +167,12 @@ pub fn set_policy(db: &Db, id: &str, policy: Policy) -> Result<TokenRecord> {
     })
 }
 
+/// The live token `id`, if there is one: what a short token stands on
+/// (`session_tokens`).
+pub fn live_by_id(db: &Db, id: &str) -> Result<Option<TokenRecord>> {
+    Ok(db.with(|conn| all(conn))?.into_iter().map(|(record, _)| record).find(|record| record.id == id && record.revoked_at.is_none()))
+}
+
 /// The live token `presented` is, if it is one. The presented token is hashed
 /// and compared with every stored hash, none skipped on the way, so how long
 /// the answer takes does not say how much of a guess was right. A revoked

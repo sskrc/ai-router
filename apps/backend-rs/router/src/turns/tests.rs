@@ -452,3 +452,31 @@ async fn a_built_in_tool_runs_in_the_router() {
     assert_eq!(end_of(&events)["todos"][0]["content"], "買う");
     assert!(events.iter().all(|event| event["type"] != "host_tool_call"));
 }
+
+/// A short token's user is the owner of the turn and of its card: another user
+/// of the same app can neither follow the turn nor answer the card.
+#[tokio::test]
+async fn a_short_tokens_user_owns_the_turn_and_its_card() {
+    let (base, _) = model(vec![call_of("c1", "write_note", json!({"text": "x"})), said("書きました")]).await;
+    let env = env_on(&base);
+    let app = env.token("app", POLICY);
+    let mint = |user: &'static str| {
+        let (env, app) = (&env, &app);
+        async move { env.post_json(app, "/v1/session-tokens", &[], json!({"end_user": user})).await.json()["token"].as_str().unwrap().to_string() }
+    };
+    let (alice, bob) = (mint("alice").await, mint("bob").await);
+    let preview = json!({"status": "preview", "card": {"title": "書く", "summary": "書きます"}, "operation_ref": "r"});
+    let (_, events, turn_id) = follow(&env, &alice, "/v1/turns", json!({"model": "row", "tools": [write_tool()], "input": {"text": "書いて"}}), answering("write_note", preview)).await;
+    let card = events.iter().find(|event| event["type"] == "approval_required").unwrap();
+    let operation_id = card["operation_id"].as_str().unwrap().to_string();
+    let append = end_of(&events)["transcript_append"].clone();
+
+    assert_eq!(env.get(&bob, &format!("/v1/turns/{turn_id}/stream")).await.status, StatusCode::NOT_FOUND, "another user cannot follow the turn");
+    let body = json!({"model": "row", "tools": [write_tool()], "messages": append, "decision": {"operation_id": operation_id, "outcome": "approved"}});
+    let path = format!("/v1/turns/{turn_id}/decisions");
+    assert_eq!(env.post_json(&bob, &path, &[], body.clone()).await.code(), "operation_not_found");
+    let done = json!({"status": "done", "content": "書き込みました"});
+    let (status, events, _) = follow(&env, &alice, &path, body, answering("write_note", done)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(end_of(&events)["status"], "done");
+}

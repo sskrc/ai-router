@@ -21,6 +21,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 - ターン API (R6、途中): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
+- 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
 ## 組む・動かす
@@ -192,6 +193,8 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | `POST /v1/ocr`・`POST /v1/faces`・`POST /v1/clip/image`・`POST /v1/clip/text` | 必要 | AI ワーカーの読み取り (独自) |
 | `POST /v1/jobs`・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}` | 必要 | 長い仕事 ([ジョブ](#ジョブ)) |
 | `POST /v1/files`・`GET /v1/files`・`GET`/`DELETE /v1/files/{id}`・`GET /v1/files/{id}/content` | 必要 | ファイルの仮置き ([仮置きのファイル](#仮置きのファイル)) |
+| `POST /v1/session-tokens` | 必要 | 短いトークンを作る ([短いトークン](#短いトークン)) |
+| `POST /v1/turns`・`GET /v1/turns/{id}/stream`・`POST /v1/turns/{id}/stop`・`…/host-results`・`…/decisions` | 必要 | ターン ([ターン API](#ターン-api)) |
 | `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
 | `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
 
@@ -223,6 +226,8 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 | 400 | `invalid_turn`・`too_many_messages`・`too_many_files`・`input_too_long`・`too_many_tools`・`invalid_end_user`・`invalid_approval_mode`・`invalid_message`・`invalid_builtin`・`batch_not_supported`・`decision_missing`・`invalid_decision` | ターンの要求の形が違う ([ターン API](#ターン-api)) |
 | 400 | `host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate` | 呼び手のツールの定義が使えない (組み込みと名前が重なる、など) |
 | 404 | `turn_not_found`・`call_not_waiting`・`operation_not_found`・`file_not_found` | ターンが無い (ほかのトークンのものを含む)・答えを待つ呼び出しが無い・カードが無い (期限切れ、別の `end_user` のものを含む)・仮置きのファイルが無い |
+| 400 | `invalid_session_token_request`・`invalid_ttl`・`narrowing_widens` | 短いトークンの要求が使えない (形・期限・元のトークンより広い) |
+| 403 | `session_token_not_allowed` | 短いトークンで、短いトークンを作ろうとした |
 | 429 | `busy` | 動いているターンが `max_running` に達した |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
@@ -408,6 +413,30 @@ POST /v1/embeddings
 - `run_code` と `http_request` は、設定 `[turns]` で入れるまで出ません。`web_search` は SearXNG の設定 (`SEARXNG_URL`) があるとき。
 - トークンが使えない行 (方針の `models`・`external_providers`) は、ターンの中の `task` などでも使えません。
 
+### 短いトークン
+
+アプリのサーバーが、画面に渡すためのトークンを作ります。アプリ自身のトークン (`air_…`) が画面に出ずに済みます。作れるのは管理者が作ったトークンだけで、短いトークンは短いトークンを作れません (403 `session_token_not_allowed`)。
+
+```bash
+curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"end_user": "alice", "ttl_seconds": 1800, "narrow": {"models": ["gemma4"], "tools": ["builtin:agent"], "files_bytes": 1048576}}'
+# {"token": "airs_…", "end_user": "alice", "expires_at": 1793506425, "ttl_seconds": 1800}
+```
+
+- `end_user` (必須): 利用者を表すアプリの文字列 (128 文字まで、`/` と制御文字は不可)。仮置きのファイル・ターンの確認待ちのカードは、この利用者のものになります。同じアプリのほかの利用者と、アプリ自身のトークンからは見えません。
+- `ttl_seconds`: 1 から 86400 (既定 3600)。
+- `narrow`: 作ったトークンが、元のトークンより狭いところ。書かなかった欄は元のトークンのまま。元のトークンより広いものを書くと 400 `narrowing_widens` です。
+  | 欄 | 狭め方 |
+  | --- | --- |
+  | `models`・`services`・`mcp_servers` | 元のトークンが持つ名前のうちの一部 |
+  | `external_providers` | `false` にだけできる |
+  | `max_class` | 元と同じか、急がない方 |
+  | `concurrency` | 欄ごとの小さい方 |
+  | `tools` | 元が on にしている `builtin:<提供元>` のうちの一部 (それ以外は off) |
+  | `files_bytes`・`files_ttl_seconds`・`rate_per_minute` | 元の値以下 |
+- 短いトークンは、AI-Router の秘密の鍵 (`router.db` の `secrets`) で署名した、主張 (元のトークンの id・利用者・期限・狭め方) です。AI-Router は保存せず、使われるたびに、署名・期限・元のトークンが取り消されていないことを確かめ、**そのときの**元のトークンの方針を狭め直します。元のトークンを取り消せば、短いトークンも使えなくなります。
+- 同時実行数と要求の回数は、元のトークンと分け合います。`GET /v1/capabilities` は、狭めた方針を返します。
+
 ### 順番待ち (GPU)
 
 LLM の呼び出しは、行の枠を取ったあと、**その行のモデルの使用**を `rag_core` の順番待ち (`arbiter`) から取り、呼び出しの間だけ持ちます (ストリームが終わるまで)。規則は方針 §3 のとおりです。
@@ -474,7 +503,7 @@ GET    /v1/files/{id}/content    →  中身 (attachment、`nosniff`、種類は
 DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "deleted": true}
 ```
 
-- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。短いトークン (段 R6) では、その `end_user` に絞ります。持ち主を決めるのは `files::owner_of` の 1 か所です。
+- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。短いトークンでは、その `end_user` に絞ります。持ち主を決めるのは `files::owner_of` の 1 か所です。
 - **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
 - **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。
 - **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
@@ -614,7 +643,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
-- 画面は、AI-Router の「エンドポイントの表」の行の編集を、RAG-System の画面の部品 (`apps/frontend-web/src/components/Config/AiBackends`) から借りています。RAG-System の側からは段 C5 で消えるので、そのときに部品を管理画面へ移します。借りるものの一覧は `apps/ai-router-admin/vite.config.ts` と `tsconfig.app.json` にあります。
+- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@rag-system/ui-kit`) から読みます。AI-Router の「エンドポイントの表」の行の編集だけは、RAG-System の画面の部品 (`apps/frontend-web/src/components/Config/AiBackends`) と、Rust の試験が `apps/frontend-web/src/types/` に書く生成された型から借りています。RAG-System の側からは段 C5 で消えるので、そのときに部品を管理画面へ移します。借りるものの一覧は `apps/ai-router-admin/vite.config.ts` と `tsconfig.app.json` にあります。
 - 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities
@@ -637,5 +666,5 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 方針の段 ([ai-router-2026-11-01.md](AI/plan/open/ai-router-2026-11-01.md) の §11) のとおりに足します。
 
-- R6 の残り: メディアのツール・短いトークン (`POST /v1/session-tokens`)
+- R6 の残り: メディアのツール
 - R7: セットアップ (ユニット・HTTPS・最初のトークン)

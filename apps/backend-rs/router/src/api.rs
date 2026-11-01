@@ -7,7 +7,7 @@
 use crate::completion;
 use crate::db::Db;
 use crate::liveness::Liveness;
-use crate::tokens::{self, TokenRecord, MAX_TOKEN_CHARS};
+use crate::tokens::{self, TokenRecord};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -140,6 +140,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/clip/text", post(crate::vision_api::clip_text).layer(DefaultBodyLimit::max(crate::vision_api::TEXT_BODY_MAX_BYTES)))
         .route("/v1/jobs", post(crate::job_api::create).get(crate::job_api::list))
         .route("/v1/jobs/:id", get(crate::job_api::show).delete(crate::job_api::delete))
+        .route("/v1/session-tokens", post(crate::session_tokens::create).layer(DefaultBodyLimit::max(1 << 16)))
         .route("/v1/turns", post(crate::turns::api::create).layer(DefaultBodyLimit::max(crate::turns::api::MAX_BODY_BYTES)))
         .route("/v1/turns/:id/stream", get(crate::turns::api::stream))
         .route("/v1/turns/:id/stop", post(crate::turns::api::stop))
@@ -172,14 +173,19 @@ fn presented_token(headers: &HeaderMap) -> Option<String> {
         Some(_) => bearer,
         None => headers.get("x-api-key").and_then(|value| value.to_str().ok()).map(|value| value.trim().to_string()),
     };
-    token.filter(|token| !token.is_empty() && token.len() <= MAX_TOKEN_CHARS)
+    // A short token carries its claims, so it may be longer than an admin's.
+    token.filter(|token| !token.is_empty() && token.len() <= crate::session_tokens::MAX_CHARS)
 }
 
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let Some(token) = presented_token(request.headers()) else {
         return ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token").into_response();
     };
-    match state.db.run(move |db| tokens::authenticate(db, &token)).await {
+    let found = state
+        .db
+        .run(move |db| if token.starts_with(crate::session_tokens::PREFIX) { crate::session_tokens::verify(db, &token) } else { tokens::authenticate(db, &token) })
+        .await;
+    match found {
         // One answer for a token that is not one, one revoked and one
         // mistyped: what is wrong with it is the admin's to look up.
         Ok(None) => ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token").into_response(),

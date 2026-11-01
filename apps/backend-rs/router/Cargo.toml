@@ -42,6 +42,7 @@ tokio-util = { version = "0.7.13", features = ["io"] }
 # Only to name `Clients::ai`; the features are the ones the workspace builds it with.
 reqwest = { version = "0.12", default-features = false }
 sha2 = "0.10"
+hmac = "0.12"
 hex = "0.4.3"
 subtle = "2"
 rand = "0.8"

@@ -43,11 +43,14 @@ pub const LIST_MAX: usize = 200;
 /// The largest note of what was made from a file (a transcript of hours).
 const MEMO_MAX_BYTES: usize = 4 << 20;
 
-/// Who holds files: the token. A short token's end user is added to it when
-/// short tokens exist (step R6), so that two users of one app do not read
-/// each other's files; the one place that names the holder is this one.
+/// Who holds files: the token, and for a short token its end user too, so
+/// that two users of one app do not read each other's files; the one place that
+/// names the holder is this one.
 pub fn owner_of(token: &TokenRecord) -> String {
-    token.id.clone()
+    match &token.end_user {
+        Some(end_user) => format!("{}/{}", token.id, end_user),
+        None => token.id.clone(),
+    }
 }
 
 /// Where a file came from.

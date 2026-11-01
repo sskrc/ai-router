@@ -7,7 +7,7 @@
 
 use crate::error::{Error, Result};
 use parking_lot::Mutex;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -56,6 +56,22 @@ impl Db {
     /// Run `work` on the connection.
     pub fn with<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         work(&mut self.conn.lock())
+    }
+
+    /// The key short tokens are signed with: made when it is first asked for,
+    /// and kept in this file (`secrets`).
+    pub fn session_key(&self) -> Result<Vec<u8>> {
+        use rand::RngCore;
+        self.with(|conn| {
+            if let Some(key) = conn.query_row("SELECT value FROM secrets WHERE name = 'session_key'", [], |row| row.get::<_, Vec<u8>>(0)).optional()? {
+                return Ok(key);
+            }
+            let mut key = vec![0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut key);
+            // Two processes may make one at the same moment: the first wins.
+            conn.execute("INSERT OR IGNORE INTO secrets (name, value) VALUES ('session_key', ?1)", [&key])?;
+            Ok(conn.query_row("SELECT value FROM secrets WHERE name = 'session_key'", [], |row| row.get::<_, Vec<u8>>(0))?)
+        })
     }
 
     /// `work` off the async runtime's threads, for a handler: the stores'
