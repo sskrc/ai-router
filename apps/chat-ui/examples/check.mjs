@@ -14,16 +14,15 @@
 //     that leaves the page takes its chat, its dialogs and its keyboard
 //     listeners with it (counted by the browser, not by the element).
 //
-// Needs Node 22 and google-chrome. It runs the e2e harness's browser helper
-// (apps/frontend-web/e2e/lib.mjs); D2 decides where that lives once the
-// repository is split (chat-ui-custom-element-2026-11-01.md). Exit 1 on a
+// Needs Node 22 and google-chrome. It runs the browser helper of the checks
+// (apps/e2e-kit/chrome.mjs, ai-router-split-2026-11-02.md). Exit 1 on a
 // failure. Output goes to examples/out/<label>/ (git ignored).
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync, rmSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../frontend-web/e2e/lib.mjs';
+import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../e2e-kit/chrome.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PACKAGE = join(HERE, '..');

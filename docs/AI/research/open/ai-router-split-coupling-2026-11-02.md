@@ -43,3 +43,25 @@ D2 (リポジトリを分ける) の段 1 を始めて測ったこと。**事実
 
 - アプリが `ai-router-client` を git の依存で取ると、その依存の rag-core も連れてくる。RAG-System 自身も `rag-core` を持つので、**同じ名前の別の crate が 1 つのビルドに 2 つ入る**。`RouterClient::of` が `rag_core::http::Clients` を受けていたので、型も食い違った (段 1-b で `reqwest::Client` にして切った)。
 - `ai_services.rs` が `include_str!("../../../../deploy/ai-services.json")` で、リポジトリ直下の `deploy/` を読む。分けた後は、この JSON は AI-Router のリポジトリのもの。RAG-System がこの JSON を読む所は `scripts/build-info.sh` の `sources` (版の印) と、`setup/` の表との照合の試験。
+
+## 7. `apps/ai-types` の生成物の 4 つは、書くのが fs の試験
+
+`apps/ai-types/src/` の `*.generated.ts` 7 つのうち、書くテストの置き場は次のとおり (`settle_generated(GeneratedHome::AiTypes, …)` の呼び出し元):
+
+| ファイル | 書くテスト | 型の定義の場所 |
+| --- | --- | --- |
+| `turn.generated.ts` | `router/src/turns/wire.rs` | harness の `wire`・router (AI-Router の側) |
+| `arbiter.generated.ts` | `core/src/arbiter/mod.rs` | rag-core (GPU・メディアの枠の型。AI-Router の側と RAG-System の側が両方読む) |
+| `aiSettings.generated.ts` | `core/src/settings.rs` | rag-core の `Settings` (AI の行) |
+| **`aiApi.generated.ts`** | **fs** `src/api/response_types.rs` | fs の `/ai/status` ほか API の答えの型 |
+| **`userJobs.generated.ts`** | **fs** `src/services/user_jobs/mod.rs` | fs のジョブ API の型 |
+| **`chatTools.generated.ts`** | **fs** `src/ai_chat/loop_tests/tool_spec.rs` (試験専用) | harness の道具の表 (`ai_chat::tool_spec`) |
+| **`hostTools.generated.ts`** | **fs** `src/ai_chat/loop_tests/host_tools.rs` (試験専用) | harness の `host_tools` |
+
+チャットの部品 (`chat-ui`) は、この 7 つすべてを読む。**AI-Router の側にしか Rust が無い 3 つ以外は、書き手の試験が fs にある**ので、リポジトリを分けると「AI-Router のパッケージが読む型を、もう一方のリポジトリの試験が書く」形になる。後ろの 2 つは `loop_tests/` (節 3) の中にあり、`loop_tests/` を動かせないとこの 2 つの書き手が無くなる。`aiApi`・`userJobs` は、チャットの部品がアプリの API に期待する形 (アプリの側が満たす取り決め) で、その型の持ち主が決まっていない。
+
+## 8. 分けるときに切れる、画面の側の境界
+
+- `apps/ai-router-admin/src/shared.test.ts` は、`public/theme-init.js` が `apps/frontend-web/public/theme-init.js` と同じ中身であることを見る (原本が frontend-web の側)。
+- `apps/ui-kit/src/testing/backendSource.ts` は `../../../backend-rs/` (環境変数 `RAG_BACKEND_SOURCE_DIR` で変えられる) の Rust のソースを読んで、画面の名前とサーバーのを突き合わせる。`ai-router-admin/src/api/itemBody.ts` も同じ読み方。
+- 3 つの確認の台本 (chat-ui の `examples/check.mjs`・管理画面の `e2e/checks.mjs`・最小の例の `check/check.mjs`) が読んでいた `apps/frontend-web/e2e/lib.mjs` は、段 1 で `apps/e2e-kit/chrome.mjs` (汎用の半分の写し) に替えた。frontend-web の `e2e/lib.mjs` は、API の模擬 (`mockApi`) を足した版として残る。

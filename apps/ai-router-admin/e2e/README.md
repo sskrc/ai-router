@@ -1,7 +1,7 @@
 # 管理画面の台本 (e2e)
 
 本物の AI-Router を一時のデータ置き場で起動し、ビルドした管理画面を本物のブラウザ (headless Chrome) で動かして確かめる道具。
-`apps/frontend-web/e2e/lib.mjs` の Chrome の操作を借りる。要るのは Node 22 と `google-chrome`、ビルドした `ai_router` と `dist/`。
+`apps/e2e-kit/chrome.mjs` の Chrome の操作を借りる。要るのは Node 22 と `google-chrome`、ビルドした `ai_router` と `dist/`。
 模擬の API は使わない。管理 API の答えを、画面が正しく描き、正しく送ることを見る。
 
 ```sh

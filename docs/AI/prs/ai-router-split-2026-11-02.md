@@ -45,6 +45,10 @@ rag-core は `pub use ai_contract::{ai_services, byte_lines, thinking}` と、`a
 
 `cargo test --workspace` 2,466 件・clippy 0 件。ビルドの版を数える `build_version` の番人は、`include_str!` が `contract/` から `deploy/ai-services.json` を読むため、`core/src/source_scan.rs` の走査に `contract/src` を足して通した。
 
+### 1-c. 確認の台本が frontend-web の道具を借りなくなった (境界の参照 (5) の 1 つ)
+
+`apps/e2e-kit/chrome.mjs` (`package.json` を持たない共有の置き場。pnpm の workspace には入らない) に、`apps/frontend-web/e2e/lib.mjs` の**汎用の半分** (Chrome を起こして DevTools で動かす・`evaluate`・`waitFor`・`click`・`byText`・`byLabel`・`shot`・`stepper` ほか) を写した。API の模擬 (`mockApi`・`makeInodes`・既定のシェル) は写していない。chat-ui の `examples/check.mjs`・管理画面の `e2e/checks.mjs`・最小の例の `check/check.mjs` は、こちらを読む。frontend-web の `lib.mjs` は模擬を足した版のまま残る。**ずれの恐れがある写し** (道具なので、片方の直しはもう片方にも入れる)。確かめた: chat-ui の `check:example` 8 件・最小の例の `check:example` 15 件が通る・eslint 0。管理画面の `e2e/checks.mjs` は、`import` が解決し構文が通ることまで (本物の `ai_router` と `dist/` を作っての実行は未)。
+
 ## 状態
 
 D2 は**途中**。段 1 の残りは、次のとおり (事実は [ai-router-split-coupling-2026-11-02.md](../research/open/ai-router-split-coupling-2026-11-02.md))。

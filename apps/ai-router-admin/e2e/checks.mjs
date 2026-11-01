@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byLabel, byText, click, evaluate, launch, shot, sleep, stepper, text, waitFor } from '../../frontend-web/e2e/lib.mjs';
+import { byLabel, byText, click, evaluate, launch, shot, sleep, stepper, text, waitFor } from '../../e2e-kit/chrome.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const dist = resolve(here, '../dist');

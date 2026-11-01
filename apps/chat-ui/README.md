@@ -169,5 +169,5 @@ light DOM の代償として、次のことをページが受け入れる。
 ## 試験の道具
 
 - `@rag-system/chat-ui/testing/fakeChatHost`・`WithChatHost` は、アプリの試験が使う。
-- `examples/check.mjs` は、アプリの e2e の道具 (`apps/frontend-web/e2e/lib.mjs`) を借りて Chrome を動かす。
+- `examples/check.mjs` は、`apps/e2e-kit/chrome.mjs` (Chrome を DevTools で動かす道具。管理画面の e2e と最小の例の確認も同じものを使う) で Chrome を動かす。
   リポジトリを分けたあとの置き場は D2 で決める。
