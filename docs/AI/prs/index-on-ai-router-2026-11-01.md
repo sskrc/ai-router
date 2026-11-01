@@ -76,7 +76,18 @@ C1 で「出すか」は AI-Router の答えで決まるようになったが、
 
 ## dev での確かめ
 
-(下に書く)
+`2bd8928c` の `git archive` を dev の `clean-src` でビルドし (`fs`・`rag_index_worker`、release、`--locked`)、`rag-backend`・`rag-index-worker` を入れ直した。本物の `rag-ai-router` (同じ機械、127.0.0.1:8700) とつないで確かめた。スキーマの変更は無い。
+
+| 確かめたこと | 結果 |
+| --- | --- |
+| 文書・画像・音声のインデックス | RAG の reconcile が積んだ仕事が、キャプション・OCR・文字起こしの順に窓をもらって進んだ (`running a batch stage=caption row=… max_in_flight=1`・`stage=ocr`・`stage=transcription`)。画像 (`samune.png`) のキャプションは gemma で 24 秒 (`provider=ai-router`)、OCR は yomitoku (cuda) で 7 秒 (19 字)、別のセッションの音声 (`voice.wav`) の文字起こしは 6 秒 (`provider=ai-router`)。最後の埋め込みと Qdrant への登録まで通った (`embedding_provider=ai-router embedding_model=bge-m3`、3 点) |
+| 埋め込みの記録 | 最初のベクトルで `rag_embedding_record` が `{"model":"bge-m3","dimension":1024}` になった |
+| 写真のインデックス | 2 枚の写真の CLIP・顔の分析を消して再起動すると、バックエンドの写真ワーカーが `stage=face` の窓をもらい、2 枚とも `ready`・`image_embedding_model` が付いて戻った |
+| 検索が答える | 写真の検索 (`POST /photos/search`) の `search_meta.retrievers` が `clip: 16`・`text: 1`・`lexical`。AI-Router の `rag-ai-router` を止めると、`clip` と `text` が `degraded` になり、字句のインデックスだけで答えた (語「samune」は 1 件)。起こし直すと戻った。設定の API (`/config/ai-backends`) の `router.embedding.state` は `compatible` |
+| 埋め込みのモデルの食い違い | 記録を `old-model` に書き換えると、`router.embedding.state` が `changed` になり、検索の `text` が `degraded`、ワーカーが「the embedding or Qdrant does not answer; the files wait in the queue」と言ってインデックスの親タスクを取らなくなった |
+| 再インデックス | `POST /api/fs/ai/embedding/reindex` が `{"dimension":1024,"files":83,"model":"bge-m3"}` を返し、記録が `bge-m3` に戻り、reconcile が 82 件を積み、約 2 分で `ok` 80・`partial` 2 (音声の無い動画 2 本の文字起こしの失敗。前から) に戻った |
+
+後始末: 試験のために消した `rag_index_state` の行・画像のキャプション・文字起こしの記録は、再インデックスで作り直された。写真 2 枚の分析も戻った。ほかに dev に残した試験の資料は無い。**設定画面の警告とボタンを実際のブラウザで開いての確かめは未** (型・文言・試験までで、API は上のとおり確かめた)。窓の `yield` の本物の AI-Router との通し (チャットが割り込んで窓が返る) も未で、偽の AI-Router の試験で確かめた。
 
 ## 残したこと・範囲外・決めてほしいこと
 
