@@ -2,8 +2,9 @@ import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import en from './locales/en.json'
 import ja from './locales/ja.json'
-import { common as jaCommon, settings as jaSettings, setup as jaSetup } from '@rag-web/locales/ja/translation.json'
-import { common as enCommon, settings as enSettings, setup as enSetup } from '@rag-web/locales/en/translation.json'
+import { resources as uiKit } from '@rag-system/ui-kit/locales'
+import { settings as jaSettings, setup as jaSetup } from '@rag-web/locales/ja/translation.json'
+import { settings as enSettings, setup as enSetup } from '@rag-web/locales/en/translation.json'
 
 /** The languages the screen is written in. */
 export const LANGUAGES = ['ja', 'en'] as const
@@ -45,16 +46,15 @@ export const setOwnLanguage = (language: Language): void => {
  * (`OPENAI_API_KEY` as the key of an empty row), which the router does not
  * read: this screen's own (`admin.reusedText`) take their place.
  */
-const reused = (settings: typeof jaSettings, setup: typeof jaSetup, common: typeof jaCommon, own: typeof ja.admin.reusedText) => ({
+const reused = (settings: typeof jaSettings, setup: typeof jaSetup, own: typeof ja.admin.reusedText) => ({
   settings: { aiBackends: { ...settings.aiBackends, apiKey: { ...settings.aiBackends.apiKey, ...own.apiKey } } },
   setup: { fields: { secretConfigured: setup.fields.secretConfigured } },
-  common: { close: common.close },
 })
 
 void i18n.use(initReactI18next).init({
   resources: {
-    ja: { translation: { ...ja, ...reused(jaSettings, jaSetup, jaCommon, ja.admin.reusedText) } },
-    en: { translation: { ...en, ...reused(enSettings, enSetup, enCommon, en.admin.reusedText) } },
+    ja: { translation: { ...uiKit.ja, ...ja, ...reused(jaSettings, jaSetup, ja.admin.reusedText) } },
+    en: { translation: { ...uiKit.en, ...en, ...reused(enSettings, enSetup, en.admin.reusedText) } },
   },
   lng: pickLanguage(ownLanguage(), typeof navigator === 'undefined' ? null : navigator.language),
   fallbackLng: 'en',

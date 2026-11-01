@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@rag-web/global.css'
+import '@rag-system/ui-kit/styles/global.css'
 import './i18n'
 import App from './App'
 

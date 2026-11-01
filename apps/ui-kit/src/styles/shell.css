@@ -1,0 +1,30 @@
+/* The page as a fixed, full-viewport shell: the page itself does not scroll,
+   and the app's root fills the visual viewport (the `--app-viewport-*`
+   tokens, which an app with a mobile keyboard keeps up to date and which
+   default to the whole window). Both apps of the repository are laid out
+   inside one; the kit's face rules (font, ground, ink) are in base.css. */
+
+html {
+  height: var(--app-viewport-height);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* The page's face (font, ground, ink) is the kit's (ui-kit styles/base.css);
+   what makes the app a fixed full-viewport shell is here. */
+body {
+  overflow: hidden;
+  height: var(--app-viewport-height);
+  overscroll-behavior: none;
+}
+
+#root {
+  position: fixed;
+  top: var(--app-viewport-top);
+  left: var(--app-viewport-left);
+  width: var(--app-viewport-width);
+  height: var(--app-viewport-height);
+  display: flex;
+  overflow: hidden;
+  overscroll-behavior: none;
+}

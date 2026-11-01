@@ -8,9 +8,9 @@
  * `script-src 'self'` (spa-csp-2026-10-05.md).
  *
  * The THEMES table and the resolution rules below are a copy of
- * src/theme/theme.ts, which cannot be imported here: this has to run before
+ * apps/ui-kit/src/theme/theme.ts, which cannot be imported here: this has to run before
  * the module graph loads, which is the whole point of it. The copy is held to
- * the original by src/theme/__tests__/themeBootstrap.test.ts, so adding a
+ * the original by apps/frontend-web/src/__tests__/style/themeBootstrap.test.ts, so adding a
  * theme in theme.ts without adding it here fails the suite.
  */
 (function () {

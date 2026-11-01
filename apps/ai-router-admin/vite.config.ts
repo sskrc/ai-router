@@ -9,11 +9,15 @@ import { fileURLToPath, URL } from 'node:url'
 // build writes no inline script (the page is the one index.html and its
 // files).
 //
-// Until the AI-Router's endpoint screen is taken out of the web app (step C5),
-// the screen reuses that source where it stands (`@rag-web`; the files it
-// takes are the imports of `src/` that start with it). A file there asks for `react` and the rest of the
-// libraries the two apps both have, from its own node_modules: `dedupe` makes
-// both ask this app's, or the page would have two Reacts.
+// The shared pieces (the dropdown, the dialog layer, the shortcut and theme
+// providers, the stylesheet, the words) come from `@rag-system/ui-kit`. What is
+// still read from the web app's source (`@rag-web`) is what the web app owns
+// until step C5 takes the endpoint screen out of it: the row editor
+// (`components/Config/AiBackends`), the generated types the Rust tests write
+// into `src/types/` (ui-kit-package-2026-11-01.md says why they cannot move
+// yet), and the words of that editor. A file there asks for `react` and the
+// rest of the libraries the two apps both have, from its own node_modules:
+// `dedupe` makes both ask this app's, or the page would have two Reacts.
 const ragWeb = fileURLToPath(new URL('../frontend-web/src', import.meta.url))
 
 export default defineConfig({

@@ -1,0 +1,616 @@
+/* No webfont @import: this ships as a self-hosted product and often runs on a
+   LAN with no route to fonts.googleapis.com, where the request just stalls and
+   blocks first paint. Inter is still preferred when the machine has it; the
+   rest of the stack are the system UI faces it was chosen to resemble. */
+
+
+/* ---------------------------------------------------------------------------
+   Design tokens.
+
+   Non-color tokens live on :root. Every color is defined twice - once for each
+   theme - and NEVER only inside an attribute block, so a token always resolves.
+   `[data-theme]` is matched at any depth (not just :root) on purpose: a subtree
+   can pin itself to one theme by carrying the attribute, which is how the file
+   viewers stay dark while the app chrome follows the user's choice.
+
+   ThemeProvider resolves the "system" preference in JS and always stamps an
+   explicit data-theme on <html>, so CSS never has to guess. The bare :root
+   values below are the dark palette, which is what a no-JS first paint gets.
+   --------------------------------------------------------------------------- */
+
+
+:root {
+  --glass-blur: blur(16px);
+  --transition-smooth: all var(--duration-slow) var(--ease-standard);
+
+  /* ---------------------------------------------------------------------
+     Motion.
+
+     Durations were 17 values over 165 transitions -- 90 / 100 / 120 / 140 /
+     150 / 160 / 180ms all in use, and written in two units (`120ms` next to
+     `0.12s`). Nothing in that spread is perceptible as a *difference*; it is
+     the 11 / 12 / 13px problem in the time domain.
+
+     Three steps, by what the motion is for: `fast` acknowledges a pointer,
+     `base` moves a control, `slow` moves a surface. `linear` stays where it
+     is written on purpose (progress fills, spinners) -- a constant rate is a
+     meaning, not a default.
+     --------------------------------------------------------------------- */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* ---------------------------------------------------------------------
+     The dimension scale.
+
+     Names are POSITIONS, not sizes: `--space-5` is the fifth step, and what
+     it measures is decided here. That is the whole point -- these tokens are
+     read from 5,100-odd call sites, almost all of them inline `style`
+     objects, so this block is the only place the proportions of the UI can be
+     changed at all. Before it, retuning meant a codemod over every file.
+
+     The steps are the ones `dimensionScale.test.ts` enforces; that test is
+     also what stops a raw `12px` from creeping back into a call site.
+     Type steps sit at least 2px apart on purpose: 11 / 12 / 13px, which is
+     what this codebase had (at 178 / 297 / 219 sites), does not read as a
+     hierarchy -- it reads as three people guessing.
+
+     A media query or a `[data-density]` attribute can now shift the whole UI
+     by redeclaring this block; per-component responsive exceptions belong in
+     the semantic aliases below instead.
+     --------------------------------------------------------------------- */
+
+  /* Spacing: gaps, padding, margins. Quarter steps at the bottom because
+     6px and 2px are load-bearing in dense rows. */
+  --space-0: 0;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+  --space-10: 40px;
+  --space-11: 48px;
+  --space-12: 64px;
+
+  /* Type. `--text-2` is the dense body size (badges, table cells),
+     `--text-3` ordinary body text. */
+  --text-1: 10px;
+  --text-2: 12px;
+  --text-3: 14px;
+  --text-4: 16px;
+  --text-5: 20px;
+  --text-6: 24px;
+  --text-7: 32px;
+
+  /* Corners. `--radius-pill` is the idiom, not a measurement: it stays a
+     large constant so a capsule stays a capsule at any height. */
+  --radius-0: 0;
+  --radius-1: 4px;
+  --radius-2: 8px;
+  --radius-3: 12px;
+  --radius-4: 16px;
+  --radius-5: 24px;
+  --radius-pill: 999px;
+
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --leading-none: 1;
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+  --leading-loose: 1.7;
+
+  /* ---------------------------------------------------------------------
+     Roles that change with the viewport.
+
+     These are the only dimensions that are not the same everywhere, and they
+     were written out as `isMobile ? ... : ...` at every call site -- 130 of
+     them, each re-deciding the same thing, and each forcing its component to
+     subscribe to `useIsMobile` (a resize listener, and a re-render per resize
+     event) for what is purely a paint concern.
+
+     A role can move with the breakpoint because it names a job, not a size.
+     A raw step cannot: `--space-8` is 24px in a section's padding AND in 41
+     other places that should not shrink with the window.
+
+     `useIsMobile()` is `width <= 768`, so the query below is the same
+     boundary. Keep them in step if either moves.
+     --------------------------------------------------------------------- */
+  --pad-section: var(--space-8);
+  --pad-panel: var(--space-6);
+  --pad-card: var(--space-6);
+  --gap-section: var(--space-6);
+  --radius-card: var(--radius-3);
+  --text-page-title: var(--text-6);
+  --text-title: var(--text-5);
+  --text-label: var(--text-4);
+  --app-viewport-height: 100vh;
+  --app-viewport-width: 100vw;
+  --app-viewport-top: 0px;
+  --app-viewport-left: 0px;
+
+  /* Stacking order.
+
+     Overlays used to pick "one more than whatever was already there", which
+     is how two unrelated fixed elements - the album share dialog and the job
+     monitor - both ended up on 9000, with nothing but portal order deciding
+     which one the user sees. The numbers below are the ones already in use,
+     so nothing moves; what the tokens add is a name for the next overlay to
+     pick instead of a bigger number.
+
+     Backdrop and panel are separate tokens because the two are siblings, not
+     parent and child: a panel nested inside its own backdrop can never be
+     raised above it, so every dialog here renders the two side by side. */
+  --z-scrollbar: 700;            /* the overlay scrollbar, over content and under everything that floats */
+  --z-floating-toolbar: 800;     /* selection action bars pinned to the bottom edge; under any drawer */
+  --z-drawer-backdrop: 900;      /* the mobile sidebar's scrim */
+  --z-drawer: 950;               /* the mobile sidebar; the viewer portals to <body> and clears it */
+  --z-viewer: 1000;              /* the file preview overlay */
+  --z-widget: 9000;              /* persistent corner UI, below any dialog */
+  --z-overlay-backdrop: 9999;
+  --z-overlay: 10000;
+  --z-overlay-stacked: 10020;    /* a dialog opened from inside a dialog */
+
+  /* The preview overlay portals to <body> and opens its own menus the same
+     way, so anything that has to appear over it cannot just sit one above
+     --z-overlay - it has to clear the whole band the viewer occupies. That
+     is what the 12000s are, ordered the way they stack on screen. */
+  --z-over-viewer: 12000;        /* e.g. "add to album" from inside a photo */
+  --z-over-viewer-backdrop: 12040;
+  --z-over-viewer-menu: 12041;
+  --z-over-viewer-sheet: 12050;
+  --z-help-backdrop: 12400;      /* the shortcut sheet outranks everything */
+  --z-help: 12401;
+}
+
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces, from the page floor upward */
+  --bg-color: #05060a;
+  --bg-elevated: #0d0f16;
+  --bg-inset: #03040a;
+  --surface-color: rgba(255, 255, 255, 0.03);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.1);
+  --overlay-scrim: rgba(4, 6, 15, 0.72);
+  --code-bg: #1e1e2e;
+  /* Flat backdrop of a file viewer: what `.status-pane--filled` paints over a
+     half-drawn canvas. Same value as `--code-bg` in dark, but a separate token
+     because the two drift apart the moment the code theme is touched. The
+     viewers still sit inside `data-theme="dark"` (frontend-structure-leftovers-2026-10-13.md), so the
+     light value only starts to matter as they come out of it. */
+  --viewer-canvas: #1e1e2e;
+
+  /* Translucent chrome that sits over the app with a backdrop blur: modal
+     panels, bottom sheets. Kept translucent (not --bg-elevated) so the glass
+     effect survives the theme switch. */
+  --panel-bg: rgba(20, 20, 30, 0.85);
+  --panel-strong: rgba(21, 24, 35, 0.96);
+  /* Selected pill inside a segmented control. Needs its own value: a plain
+     surface tint reads as almost nothing against --bg-inset in either theme. */
+  --segment-active: rgba(255, 255, 255, 0.16);
+  /* Fill of the sidebar's current tab. Identical to --surface-color here, and
+     that is the point: in this theme the tab was painted with --surface-color
+     ON the sidebar's own --surface-color, and the two 3% washes stack into a
+     visible step. In the light theme they do not stack at all (measured
+     0.55% apart on 2026-09-17), so the two roles have to part company. */
+  --nav-active: rgba(255, 255, 255, 0.03);
+  --sheet-top: rgba(21, 24, 35, 0.98);
+  --sheet-bottom: rgba(13, 16, 24, 0.98);
+
+  --border-color: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  /* Separator between rows of a dense list. Deliberately far weaker than
+     --border-color: drawn once per row, full strength reads as banding rather
+     than as structure. */
+  --border-hairline: rgba(255, 255, 255, 0.05);
+  /* Inner ring on the row/card holding keyboard focus. */
+  --focus-ring: rgba(255, 255, 255, 0.16);
+  /* Bar pinned above a scrolling list (column headers, table heads). The job
+     is to separate the bar from what it sits on; which DIRECTION does that
+     depends on the ground, despite the name. Here the page is already #05060a,
+     so 28% black had nowhere to go - the explorer's column header measured
+     0.8% off its own backdrop, i.e. invisible - and the bar lifts instead. */
+  --bar-sunken: rgba(255, 255, 255, 0.04);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  /* Lightened from #64748b (slate-500) on 2026-09-17. "Muted" is not the same
+     as "incidental": these 395 call sites include measured figures and path
+     explanations at 12px and 10px, and slate-500 cleared only 3.46 - 4.26:1
+     against the four grounds this app actually composites - under AA on all of
+     them, including the bare page. Which ground a call site lands on is decided
+     by its ancestors, not by the call site, so the token is the only single
+     point that can fix it.
+     The value is `--syntax-comment`'s, deliberately: quiet text on a dark
+     ground is the same job, and picking a near-miss instead would only hide
+     that. `#72829a` was the nearer step and still missed the two-surface
+     ground at 4.36. `contrast.test.ts` holds it now. */
+  --text-muted: #7d8ba3;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #818cf8;
+  --accent-secondary: #c084fc;
+  --accent-soft: rgba(129, 140, 248, 0.16);
+  --accent-border: rgba(129, 140, 248, 0.4);
+  /* The secondary accent's own wash and hairline. Without them a violet chip
+     had to borrow the indigo --accent-soft, so its fill and its label were
+     different hues - which is what the Google Drive backend chips did. */
+  --accent-secondary-soft: rgba(192, 132, 252, 0.16);
+  --accent-secondary-border: rgba(192, 132, 252, 0.4);
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.35);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --warning-border: rgba(251, 191, 36, 0.35);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-border: rgba(52, 211, 153, 0.35);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --info-border: rgba(96, 165, 250, 0.35);
+
+  /* Solid fills. Kept dark enough for white text in BOTH themes, because a
+     filled button cannot borrow the page background the way tinted status
+     text can. --on-solid is the label color that goes on any of them. */
+  /* Darkened 2026-09-16 so white labels reach WCAG AA (4.5:1). These were the
+     Tailwind 500 shades, which are the *light* theme's choice: dark measured
+     4.47 / 3.76 / 3.19 / 2.54 / 3.68 against `--on-solid`, and the light theme
+     already used the 600-700 shades and passed. Each new value also keeps
+     4.3:1 or better against `--bg-color`, so the fill still reads as a button
+     rather than sinking into the page. */
+  --accent-solid: #6164ec;
+  --danger-solid: #d53d3d;
+  --warning-solid: #b06005;
+  --success-solid: #0c855d;
+  --info-solid: #3472d8;
+  --on-solid: #ffffff;
+  /* Hover states for the solid fills. Without these, the tokenization pass
+     left several buttons setting the same color on enter and leave, i.e. with
+     no hover feedback at all. The accent button is not here on purpose: it
+     hovers with filter: brightness() off --accent-primary, so a paired
+     --accent-solid-hover would only look like it was wired up. */
+  /* One clear step darker than the fill above (1.37:1 between the two), so the
+     hover is still visible now that the resting colours have moved down. */
+  --danger-solid-hover: #af3232;
+  --warning-solid-hover: #904f04;
+
+
+  /* ---------------------------------------------------------------------
+     On the file's own pixels.
+
+     The colors of anything drawn OVER user content: a badge on a photo, a
+     video transport, a coordinate readout on a schematic canvas. Declared
+     with the SAME values in every theme on purpose -- what is behind them is
+     the file, which does not lighten because the app chrome did.
+     `tokens.test.ts` holds them identical across themes so the intent
+     survives the next palette sweep.
+
+     Reaching for --text-primary here is the mistake they exist to prevent: it
+     inverts to near-black in light and makes every media label unreadable
+     against the picture it is sitting on. --media-ground is the neutral floor
+     the pixels themselves sit on, which is fixed for the same reason a
+     lightbox is: an image is judged against a constant, not against the
+     chrome of the week.
+     --------------------------------------------------------------------- */
+  --media-ground: #0b0b10;
+  --checker-a: #222222;
+  --checker-b: #1a1a1a;
+  --on-media-plate: rgba(0, 0, 0, 0.5);
+  --on-media-plate-strong: rgba(16, 16, 24, 0.96);
+  --on-media-text: rgba(255, 255, 255, 0.92);
+  --on-media-text-muted: rgba(255, 255, 255, 0.55);
+  --on-media-border: rgba(255, 255, 255, 0.12);
+  --on-media-scrim: rgba(0, 0, 0, 0.8);
+  --on-media-track: rgba(255, 255, 255, 0.2);
+  /* The "this control is on" accent for a plate. --accent-primary cannot do
+     this job: it inverts to #4f46e5 in light, which on a near-black plate is
+     dark-on-dark. Caught in the light theme by the class gallery, where the
+     selected speed in the video player's menu became unreadable. */
+  --on-media-accent: #a5b4fc;
+  /* The backdrop of the full-screen preview: a lightbox, so it is near-black
+     in every theme. Not `--overlay-scrim`, which is a 40% slate wash in light
+     and would leave the app legible behind the photograph instead of getting
+     out of its way. */
+  --viewer-backdrop: rgba(0, 0, 0, 0.85);
+  /* Status ON a plate. The chrome --danger / --warning invert to a dark red
+     and a dark brown, which a near-black plate swallows; these are the tints
+     that stay readable on one. Fixed across themes like the rest of the
+     family. */
+  --on-media-danger: #ffb3b3;
+  --on-media-warning: #ffd9a3;
+  /* A wash that DIMS the frame without hiding it (a "loading the original"
+     state). --on-media-scrim is 0.8 and exists to make glyphs legible; this
+     one has to leave the picture visible. */
+  --on-media-dim: rgba(0, 0, 0, 0.35);
+  /* The mirror image: a wash over somebody else's WHITE page, for a document
+     that is re-rendering. --overlay-scrim would black the page out. */
+  --paper-scrim: rgba(255, 255, 255, 0.72);
+
+  /* Viewer chrome the app shell has no equivalent for. --viewer-bar is the
+     strip lifted one step off --viewer-canvas; it cannot borrow --code-bg
+     (the same value as the canvas, so the bar would vanish) nor --bar-sunken
+     (which sinks, the wrong direction for a bar that sits on top). */
+  --viewer-bar: #252533;
+  --row-stripe: rgba(255, 255, 255, 0.02);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.05);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.1);
+  /* Label on an --accent-soft wash. --accent-primary reads dim inside its own
+     tint, and --text-on-accent is for solid fills; neither covers this. */
+  --accent-on-soft: #c7d2fe;
+
+  /* ---------------------------------------------------------------------
+     Syntax.
+
+     One palette for both the markdown viewer's highlight.js rules and the
+     structured-data trees the code viewers draw (JSON / YAML / plist / XML /
+     Unity assets). There were two: this indigo-violet set, which echoes the
+     app accent, and VS Code Dark+ hardcoded across eight viewer files.
+
+     Neither had a light half, and that -- not the chrome -- is what kept the
+     code viewers pinned dark: #9cdcfe on a light code ground measures 1.9:1.
+
+     Syntax is CONTENT. It describes the file, so it does not move when the
+     app's accent does; it needs a value per theme only because it has to stay
+     legible on whichever ground --code-bg resolves to.
+     --------------------------------------------------------------------- */
+  --syntax-plain: #e2e8f0;
+  --syntax-comment: #7d8ba3;
+  --syntax-keyword: #c4b5fd;
+  --syntax-string: #9ece6a;
+  --syntax-function: #93c5fd;
+  --syntax-type: #5eead4;
+  --syntax-number: #fdba74;
+  --syntax-attr: #e2b8ff;
+  --syntax-deleted: #fda4af;
+
+  /* Unified diff. Content for the same reason: added/removed is what the file
+     says, not a status the app is reporting, so it does not borrow
+     --success-soft / --danger-soft, which move for unrelated reasons. The
+     dark washes are byte-identical to those two today, which is exactly how
+     the borrowing started. */
+  --diff-add-bg: rgba(74, 222, 128, 0.14);
+  --diff-add-fg: #bbf7d0;
+  --diff-del-bg: rgba(248, 113, 113, 0.14);
+  --diff-del-fg: #fecaca;
+  --diff-hunk-bg: rgba(56, 189, 248, 0.12);
+  --diff-hunk-fg: #bae6fd;
+  --diff-meta-bg: rgba(99, 102, 241, 0.12);
+  --diff-meta-fg: #c7d2fe;
+
+  /* A four-step ramp, worst to best. Data, like the syntax and diff palettes
+     above: it grades a measurement, so it does not move when the app's accent
+     does, but it needs a value per theme to stay legible on whichever ground
+     it is plotted on. The benchmark bars are the only reader.
+     `--success` cannot do this job - it is one colour, and this scale has two
+     steps that both mean "good". */
+  --perf-1: #f87171;
+  --perf-2: #f59e0b;
+  --perf-3: #84cc16;
+  --perf-4: #22c55e;
+
+
+  /* No offset: a soft halo under a floating surface (a viewer overlay, a
+     lifted sheet) rather than a cast shadow. 40 sites wrote their own. */
+  --shadow-ambient: 0 0 40px rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6);
+  /* The resting lift of an ordinary card (`.glass`), as opposed to the three
+     steps above, which are what a *floating* thing casts.
+     `none` here on purpose: this theme lifts a surface by adding white to it,
+     and at 3% over a near-black page that already reads. The light theme
+     cannot do the same -- see its copy of this token. */
+  --shadow-card: none;
+}
+
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Elevation in a light theme runs UP toward white, not down toward grey: a
+     card tinted darker than the page reads as a hole punched in it. So the
+     resting fill whitens, while the pointer states stay darkening tints -
+     which is what a hover has to do to register on top of a white card.
+
+     What that rule alone could not do - measured on the running app on
+     2026-09-17, once the no-auth mode made the real screens reachable - is
+     carry a SECOND step. Adding white to a page that is already 96% white
+     saturates: the card came out 1.03:1 against the page, and a surface
+     inside a surface (the sidebar's current tab, a log row, a card inside a
+     card) landed within 0.55% of its own backdrop. The dark theme never shows
+     this because 3% white over #05060a has somewhere to go.
+
+     So the page drops far enough for white to read as lifted, and the lift
+     itself moves into `--shadow-card`. The surface is opaque for the same
+     reason: at 0.72 it was also picking up whatever sat behind it, which
+     turned the preview card grey (178,178,179) over the lightbox backdrop. */
+  --bg-color: #eef1f7;
+  --bg-elevated: #ffffff;
+  --bg-inset: #e4e8f2;
+  --surface-color: #ffffff;
+  --surface-hover: rgba(15, 23, 42, 0.06);
+  --surface-active: rgba(15, 23, 42, 0.1);
+  --overlay-scrim: rgba(15, 23, 42, 0.4);
+  --code-bg: #f1f3f9;
+  --viewer-canvas: #f1f3f9;
+
+  --panel-bg: rgba(255, 255, 255, 0.9);
+  --panel-strong: rgba(255, 255, 255, 0.97);
+  --segment-active: #ffffff;
+  /* Nothing whiter than the white sidebar is available, so the current tab is
+     said with hue instead of value - which is what the tab's icon and its
+     trailing dot already do. */
+  --nav-active: rgba(79, 70, 229, 0.12);
+  --sheet-top: rgba(255, 255, 255, 0.98);
+  --sheet-bottom: rgba(246, 247, 251, 0.98);
+
+  --border-color: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.26);
+  --border-hairline: rgba(15, 23, 42, 0.07);
+  --focus-ring: rgba(15, 23, 42, 0.22);
+  /* Sinks here, where there is room below the page. See the dark block. */
+  --bar-sunken: rgba(15, 23, 42, 0.04);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #5b6473;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #4f46e5;
+  --accent-secondary: #9333ea;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.32);
+  /* The secondary accent's own wash and hairline. Without them a violet chip
+     had to borrow the indigo --accent-soft, so its fill and its label were
+     different hues - which is what the Google Drive backend chips did. */
+  --accent-secondary-soft: rgba(147, 51, 234, 0.1);
+  --accent-secondary-border: rgba(147, 51, 234, 0.32);
+
+  /* Darkened 2026-09-17. A status colour is nearly always printed ON its own
+     `-soft` wash (a chip), and at the Tailwind 600 shades that pair measured
+     4.14:1 (danger) and 4.38:1 (warning) - under AA, while the dark theme's
+     equivalents sit at 5.9 and 8.9 because a light ink on a dark wash has far
+     more room. `contrast.test.ts` holds the pair now, and it composites the
+     wash over `--bg-color` rather than over white, which is the stricter of
+     the two grounds a chip actually lands on. Success moved for the same
+     reason (4.24 measured that way); info already cleared it. */
+  --danger: #b91c1c;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger-border: rgba(220, 38, 38, 0.3);
+  --warning: #9a4a06;
+  --warning-soft: rgba(180, 83, 9, 0.1);
+  --warning-border: rgba(180, 83, 9, 0.3);
+  --success: #046b4e;
+  --success-soft: rgba(4, 120, 87, 0.1);
+  --success-border: rgba(4, 120, 87, 0.3);
+  --info: #1d4ed8;
+  --info-soft: rgba(29, 78, 216, 0.1);
+  --info-border: rgba(29, 78, 216, 0.3);
+
+  --accent-solid: #4f46e5;
+  --danger-solid: #dc2626;
+  --warning-solid: #b45309;
+  --success-solid: #047857;
+  --info-solid: #2563eb;
+  --on-solid: #ffffff;
+  --danger-solid-hover: #b91c1c;
+  --warning-solid-hover: #92400e;
+
+
+  /* Fixed across themes -- see the dark block for why. */
+  --media-ground: #0b0b10;
+  --checker-a: #222222;
+  --checker-b: #1a1a1a;
+  --on-media-plate: rgba(0, 0, 0, 0.5);
+  --on-media-plate-strong: rgba(16, 16, 24, 0.96);
+  --on-media-text: rgba(255, 255, 255, 0.92);
+  --on-media-text-muted: rgba(255, 255, 255, 0.55);
+  --on-media-border: rgba(255, 255, 255, 0.12);
+  --on-media-scrim: rgba(0, 0, 0, 0.8);
+  --on-media-track: rgba(255, 255, 255, 0.2);
+  --on-media-accent: #a5b4fc;
+  /* The backdrop of the full-screen preview: a lightbox, so it is near-black
+     in every theme. Not `--overlay-scrim`, which is a 40% slate wash in light
+     and would leave the app legible behind the photograph instead of getting
+     out of its way. */
+  --viewer-backdrop: rgba(0, 0, 0, 0.85);
+  /* Status ON a plate. The chrome --danger / --warning invert to a dark red
+     and a dark brown, which a near-black plate swallows; these are the tints
+     that stay readable on one. Fixed across themes like the rest of the
+     family. */
+  --on-media-danger: #ffb3b3;
+  --on-media-warning: #ffd9a3;
+  /* A wash that DIMS the frame without hiding it (a "loading the original"
+     state). --on-media-scrim is 0.8 and exists to make glyphs legible; this
+     one has to leave the picture visible. */
+  --on-media-dim: rgba(0, 0, 0, 0.35);
+  /* The mirror image: a wash over somebody else's WHITE page, for a document
+     that is re-rendering. --overlay-scrim would black the page out. */
+  --paper-scrim: rgba(255, 255, 255, 0.72);
+
+  /* White, because elevation in this theme runs up toward white: a bar tinted
+     darker than the canvas reads as a hole rather than as a bar. */
+  --viewer-bar: #ffffff;
+  --row-stripe: rgba(15, 23, 42, 0.03);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.14);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.26);
+  --accent-on-soft: #3730a3;
+
+  /* The light half of the syntax palette. Hues are held to the dark set's
+     roles (violet keyword, green string, blue function, teal type, amber
+     number, magenta attribute) and darkened until each clears 4.5:1 on
+     --code-bg; `contrast.test.ts` is what keeps them there. */
+  --syntax-plain: #1f2937;
+  --syntax-comment: #68707b;
+  --syntax-keyword: #7c3aed;
+  --syntax-string: #116329;
+  --syntax-function: #1d4ed8;
+  --syntax-type: #0e7490;
+  --syntax-number: #b45309;
+  --syntax-attr: #9333ea;
+  --syntax-deleted: #b91c1c;
+
+  --diff-add-bg: rgba(46, 160, 67, 0.12);
+  --diff-add-fg: #0f5323;
+  --diff-del-bg: rgba(207, 34, 46, 0.12);
+  --diff-del-fg: #82071e;
+  --diff-hunk-bg: rgba(9, 105, 218, 0.1);
+  --diff-hunk-fg: #0550ae;
+  --diff-meta-bg: rgba(79, 70, 229, 0.08);
+  --diff-meta-fg: #3730a3;
+
+  /* The light half of the ramp. The dark set's lime and green are Tailwind's
+     400/500 shades, which glow on a white track; these are the 600/700s, held
+     to the same four hues so a filled step still reads as the same grade. */
+  --perf-1: #dc2626;
+  --perf-2: #d97706;
+  --perf-3: #4d7c0f;
+  --perf-4: #15803d;
+
+
+  --shadow-ambient: 0 0 40px rgba(15, 23, 42, 0.12);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.1);
+  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.16);
+  /* This theme's substitute for "add white": two very low-alpha layers, the
+     tight one for the edge and the loose one for the seat. It is what makes a
+     white card read against a white-ish page, and what puts a step between a
+     card and the card inside it - neither of which a fill can do here. */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+
+@media (max-width: 768px) {
+  :root {
+    --pad-section: var(--space-5);
+    --pad-panel: var(--space-5);
+    --pad-card: var(--space-5);
+    --gap-section: var(--space-5);
+    --radius-card: var(--radius-2);
+    --text-page-title: var(--text-5);
+    --text-title: var(--text-4);
+    --text-label: var(--text-3);
+  }
+}
+
+
+@supports (height: 100dvh) {
+  :root {
+    --app-viewport-height: 100dvh;
+  }
+}
+

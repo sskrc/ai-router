@@ -379,8 +379,8 @@ const CodeBlockCopyButton: React.FC<{ code: string }> = ({ code }) => {
             type="button"
             onClick={() => void handleCopy()}
             className="growi-md-code-copy"
-            aria-label={t('chat.copyCode')}
-            title={t('chat.copyCode')}
+            aria-label={t('preview.markdown.copyCode')}
+            title={t('preview.markdown.copyCode')}
         >
             {copied ? <Check size={12} /> : <Copy size={12} />}
         </button>

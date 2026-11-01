@@ -1,0 +1,2019 @@
+/* Utility Classes */
+
+
+.flex {
+  display: flex;
+}
+
+
+.flex-col {
+  display: flex;
+  flex-direction: column;
+}
+
+
+.items-center {
+  align-items: center;
+}
+
+
+.justify-center {
+  justify-content: center;
+}
+
+
+.text-center {
+  text-align: center;
+}
+
+
+.justify-between {
+  justify-content: space-between;
+}
+
+
+.flex-1 {
+  flex: 1;
+}
+
+
+.h-full {
+  height: 100%;
+}
+
+
+.w-full {
+  width: 100%;
+}
+
+
+.overflow-hidden {
+  overflow: hidden;
+}
+
+
+.overflow-auto {
+  overflow: auto;
+}
+
+
+/* The note a lazy route or a slow config load shows while it waits. Ten
+   copies of `p-6 text-muted` before this had a name. */
+
+
+.ui-loading-note {
+  padding: var(--space-8);
+  color: var(--text-muted);
+}
+
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+
+.text-primary {
+  color: var(--text-primary);
+}
+
+
+.bg-surface {
+  background: var(--surface-color);
+}
+
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', 'Inter var', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', Meiryo, sans-serif;
+  background-color: var(--bg-color);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+
+/**
+ * Keyboard focus, for every control rather than only the ones that carry a
+ * class from the shared vocabulary.
+ *
+ * The ~28 `:focus-visible` rules further down all hang off a `ui-*` class and
+ * express focus as a background change. 412 `<button>`s exist and 228 of them
+ * carry none of those classes (2026-09-15), so their only indicator was
+ * Chrome's own `outline: auto 1px` — measured, present, but undesigned: it
+ * hugs the border at offset 0, so on the app's dark surfaces it lands on a
+ * near-black button edge, and it looks nothing like the designed states.
+ * This gives all of them the same ring in a theme token.
+ *
+ * `:focus-visible`, not `:focus`: a pointer click must not draw it.
+ * `outline` rather than a background, so it composes with the class rules
+ * instead of fighting them, and works regardless of what the element inlines.
+ */
+button:focus-visible,
+summary:focus-visible,
+a[href]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role='button']:focus-visible,
+[role='tab']:focus-visible,
+[role='option']:focus-visible,
+[tabindex]:not([tabindex='-1']):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+
+/**
+ * Range inputs are the one control the rule above cannot serve.
+ *
+ * A ring around the whole control outlines a 4px-tall track the width of the
+ * viewer, which reads as a border on the slider rather than as focus. The ring
+ * belongs on the thumb, and a thumb is only reachable through a vendor
+ * pseudo-element - which cannot share a selector list with another vendor's,
+ * because an engine that does not recognise one drops the entire rule. Hence
+ * the two near-identical blocks.
+ *
+ * Three sliders were suppressing focus outright for want of this (the
+ * `no-outline: range input` markers `focusVisible.test.ts` counts).
+ */
+
+
+input[type='range']:focus-visible {
+  outline: none;
+}
+
+
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+
+input[type='range']:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+
+/**
+ * A dialog's own container takes focus only so that focus is inside the
+ * dialog when it opens (useModalLayer gives it `tabindex="-1"`). It is not a
+ * control, and the rule above already leaves it alone; this takes away the
+ * browser's own ring too, which after a key press framed the whole screen
+ * around the preview.
+ */
+
+
+:where([role='dialog'], [role='alertdialog'])[tabindex='-1']:focus {
+  outline: none;
+}
+
+
+.glass {
+  background: var(--surface-color);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-4);
+  /* `none` in dark, where the fill already does the lifting. */
+  box-shadow: var(--shadow-card);
+}
+
+
+.gradient-text {
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+
+/* Animations */
+
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+
+/* No fill-mode on purpose. The `to` keyframe equals the element's natural
+   state, so `forwards` changed nothing visible - but it kept
+   `transform: translateY(0)` applied after the animation, and any transform
+   other than `none` makes the element a containing block and a stacking
+   context. FileExplorer's root carries this class, so its position:fixed
+   descendants (the mobile action toolbar, the mobile details sheet, the touch
+   drag ghost, the conflict / ACL dialogs) were anchored to the explorer box
+   instead of the viewport, and their z-index never left that box. */
+
+
+.animate-fade {
+  animation: fadeIn 0.5s ease;
+}
+
+
+/* A row in a dropdown or context menu. The explorer's "new" and "upload" menus
+   wrote the same row inline eight times (with a 16px side padding and no
+   radius); they use this class since 2026-09-19. The sidebar's action menu
+   keeps `.ui-menu-row`, which is the smaller, secondary-text variant. */
+
+
+.file-context-menu-item {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-3);
+  font-weight: var(--weight-medium);
+  text-align: left;
+}
+
+
+.file-context-menu-item:hover,
+.file-context-menu-item:focus-visible {
+  background: var(--surface-active);
+  outline: none;
+}
+
+
+.file-context-menu-item-danger {
+  color: var(--danger);
+}
+
+
+.file-context-menu-item-danger:hover,
+.file-context-menu-item-danger:focus-visible {
+  background: var(--danger-soft);
+}
+
+
+.file-context-menu-item-separated {
+  margin-top: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-color);
+  border-radius: 0 0 var(--radius-2) var(--radius-2);
+}
+
+
+/* A viewer's full-surface status panel: loading, error, or "nothing to show".
+   34 of these were written inline across 30-odd viewers in 11 near-identical
+   spellings. Collecting them matters less for the duplication than for the
+   hardcoded ground: viewers are still dark-fixed, so `#1e1e2e` appears in ~55
+   places, and this is the one that the staged theme migration has to revisit
+   rather than 34. */
+
+
+/**
+ * The "this pane is loading / failed / has nothing to show" panel.
+ *
+ * Was `.viewer-status`, which named only half its callers: the same shape
+ * (full height, centred, muted text) is the photo views' empty state, the
+ * error boundary and the shared-link pages. Renamed with the aggregation so
+ * the name matches where it is used; `StatusPane` in `components/common/`
+ * renders the two canonical shapes (see that file).
+ *
+ * The base carries no background: `--filled` is what covers an already-drawn
+ * viewer canvas, and app chrome wants the page to show through. Before the
+ * aggregation these existed as 68 separate inline blocks with 13 different
+ * background values.
+ */
+
+
+.status-pane {
+  /* `width` matters only where the pane is itself a flex item — the cover slot
+     of a photo card, where the element is a <span>. A block-level flex box in
+     normal flow fills its container either way, so this is a no-op for the
+     rest. */
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  color: var(--text-muted);
+}
+
+
+/* Hides whatever the viewer has already drawn underneath. */
+
+
+.status-pane--filled {
+  background: var(--viewer-canvas);
+}
+
+
+/* Icon above the message rather than beside it. */
+
+
+.status-pane--stacked {
+  flex-direction: column;
+}
+
+
+/* For messages long enough to wrap (an error string, a "format unsupported"). */
+
+
+.status-pane--padded {
+  padding: var(--space-8);
+  text-align: center;
+}
+
+
+/* Covers a viewer that has already rendered, instead of replacing it. */
+
+
+.status-pane--overlay {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+
+
+/* A failure rather than a wait. The call sites reached for eight different
+   reds (#c00, #888-ish greys, #fca5a5, #fecaca, #ff4b2b, ...) before this. */
+
+
+.status-pane--error {
+  color: var(--danger);
+}
+
+
+/**
+ * The same pane, but covering a MEDIA STAGE rather than app chrome.
+ *
+ * `--filled` paints `--viewer-canvas`, which follows the theme - correct over
+ * a document or a table, and wrong over a 3D viewport, an image or an emulated
+ * screen, whose ground is `--media-ground` and fixed in every theme. Without
+ * this modifier a model loading in the light theme flashed a near-white panel
+ * across a near-black stage and back. Six viewers reported it independently.
+ *
+ * `--error` still wins for the ink, because it comes later in the file; a
+ * `--danger` red is legible on this ground in both themes.
+ */
+
+
+.status-pane--on-media {
+  background: var(--media-ground);
+  color: var(--on-media-text-muted);
+}
+
+
+.status-pane--on-media.status-pane--error {
+  color: var(--on-media-danger);
+}
+
+
+.mobile-only-flex {
+  display: none;
+}
+
+
+/* Shared UI primitives */
+
+
+.ui-stack-fill {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+
+.ui-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: 0 var(--space-4);
+}
+
+
+.ui-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+
+/* ---------------------------------------------------------------------------
+   Form fields.
+
+   Thirty block labels sat above an input, written in ELEVEN spellings across
+   the settings form and four modals. The spread was not a hierarchy: inside
+   the AI settings section alone, seven labels said `--text-2` + semibold and
+   four said the same plus `--text-muted`, at the same nesting depth, for the
+   same kind of field. Two spellings differed only in the order of the keys.
+
+   Two levels survive the reading, and only two:
+
+     `.ui-field-label`        a field's own name.
+     `.ui-field-label--sub`   a field nested inside a card that already has a
+                              name -- the per-backend block's Client ID, Client
+                              Secret, Cache Directory. Six of the seven were
+                              already written this way.
+
+   `.ui-field-hint` is the sentence under an input. It had two spellings that
+   differed by one step of margin (`--space-3` nine times, `--space-2` five).
+   --------------------------------------------------------------------------- */
+
+
+.ui-field-label {
+  display: block;
+  font-size: var(--text-2);
+  font-weight: var(--weight-semibold);
+  margin-bottom: var(--space-3);
+}
+
+
+.ui-field-label--sub {
+  font-weight: var(--weight-normal);
+  color: var(--text-muted);
+}
+
+
+.ui-field-hint {
+  margin-top: var(--space-3);
+  font-size: var(--text-2);
+  color: var(--text-muted);
+  line-height: var(--leading-normal);
+}
+
+
+/* ---------------------------------------------------------------------------
+   Dropdown (`components/common/SelectMenu.tsx`).
+
+   The settings form asked "which one of these?" twice, a row apart, and drew
+   it two ways: a styled plate for the index device policy, and a native
+   `<select>` wearing `.glass-input` for the endpoint service -- which reads as
+   a text field with the platform's arrow wedged into one corner, and opens the
+   OS list over the glass.
+
+   The trigger keeps `.glass-input`'s shape, because in the endpoint table it
+   sits in a grid next to real text fields and has to line up with them. The
+   rows are `.file-context-menu-item`, the same row the explorer's context menu
+   and the chat model switcher use; what is added here is the second line under
+   a label, the mark on the current value, and the plate itself.
+   --------------------------------------------------------------------------- */
+
+
+.ui-select {
+  position: relative;
+  width: 100%;
+}
+
+
+.ui-select.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+
+.ui-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 42px;
+  padding: 0 var(--space-6);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-2);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-3);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+
+/* A cell in a grid rather than a field of its own: matches the height and the
+   dense type of the `.glass-input`s in the same endpoint row. */
+
+
+.ui-select-trigger--compact {
+  min-height: 35px;
+  padding: 0 var(--space-4);
+  font-size: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+
+
+.ui-select-trigger:hover {
+  background: var(--surface-active);
+}
+
+
+/* Open carries the same ring a focused field does, so the plate reads as
+   belonging to the control it came out of. */
+
+
+.ui-select-trigger.is-open {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+
+.ui-select-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+
+.ui-select-icon {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+
+.ui-select-chevron {
+  flex-shrink: 0;
+  opacity: 0.5;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+
+.ui-select-trigger.is-open .ui-select-chevron {
+  transform: rotate(180deg);
+}
+
+
+.ui-select-menu {
+  position: absolute;
+  top: calc(100% + var(--space-3));
+  left: 0;
+  /* Wider than the cell it hangs off -- the rows carry a second line - and
+     anchored left, so it grows over the fields to its right instead of off
+     the edge of the window. */
+  min-width: 100%;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  /* Six two-line rows, which is what the endpoint service list holds; a longer
+     list scrolls. */
+  max-height: 400px;
+  overflow: auto;
+  /* Clears its own static siblings in the form and nothing else: every band in
+     the stacking order block is far above this. */
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-3);
+  background: var(--panel-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg);
+}
+
+
+/* Flipped when the field sits low in a long settings page. */
+
+
+.ui-select-menu--above {
+  top: auto;
+  bottom: calc(100% + var(--space-3));
+}
+
+
+/* The current value says so in ink and with a check, not with a fill: a filled
+   row would then have to out-argue `.file-context-menu-item:hover`. */
+
+
+.ui-select-option.is-selected {
+  color: var(--accent-primary);
+}
+
+
+.ui-select-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+
+.ui-select-option-meta {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-2);
+  font-weight: var(--weight-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.ui-select-option-mark {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+
+/* The button that opens the navigation drawer, in a page header.
+   Six headers wrote these six declarations out -- the explorer, the photo
+   view, the dashboard, the chat, the settings and the log viewer. Five agreed
+   on every value; the photo view had drifted to `--radius-3`'s neighbour.
+
+   It deliberately does NOT set `display`: `.mobile-only-flex` decides when the
+   button exists at all, and a `display: flex` here would show it on desktop.
+   The alignment is set anyway, for when that class turns it on.
+
+   It sits after `.glass`, whose background this pairs with and whose border
+   and radius it overrides. */
+
+
+.ui-drawer-button {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  border: none;
+  border-radius: var(--radius-3);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+
+/* Fill, so `--accent-solid` and not `--accent-primary`. The two are the same
+   value in light; in dark `--accent-primary` is the INK for a dark ground
+   (#818cf8, 5.26:1 on the page) and a white label on it measured 2.98:1 - the
+   app's main button, under AA, for as long as both themes have existed.
+   `contrast.test.ts` had the pair at min 2, which is what let it stand. */
+
+
+.ui-primary-action {
+  padding: var(--space-4) var(--space-8);
+  border: none;
+  border-radius: var(--radius-2);
+  background: var(--accent-solid);
+  color: var(--text-on-accent);
+  font-size: var(--text-3);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  box-shadow: 0 4px 12px var(--accent-border);
+  transition: var(--transition-smooth);
+}
+
+
+.ui-primary-action:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+
+.ui-primary-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+
+.ui-primary-action-block {
+  width: 100%;
+}
+
+
+/* The fill is a seam. A call site whose background *states* something -- the
+   preview header's save button says whether the document is dirty -- sets
+   `--action-bg` rather than an inline `background`, which would outrank the
+   :hover below and leave the button unresponsive. */
+
+
+.ui-secondary-action {
+  padding: var(--space-4) var(--space-7);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-color);
+  background: var(--action-bg, var(--surface-hover));
+  color: var(--text-primary);
+  font-size: var(--text-3);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  transition: var(--transition-smooth);
+}
+
+
+.ui-secondary-action:hover:not(:disabled) {
+  /* A site that states its own fill keeps it under the pointer -- otherwise
+     hovering the save button would replace "unsaved" with the neutral
+     surface. Such a site pairs this with `.ui-brighten-hover` for the
+     affordance. */
+  background: var(--action-bg, var(--surface-active));
+}
+
+
+.ui-secondary-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+
+/* Segmented choice, worn on whichever of the two action classes is active:
+   the expiry pickers in the share and publish sidebars carried these five
+   declarations three times over. It is deliberately only a size -- the fill
+   still comes from `.ui-primary-action` / `.ui-secondary-action`. */
+
+
+.ui-action-segment {
+  flex: 1;
+  min-width: 45px;
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-1);
+  font-size: var(--text-2);
+}
+
+
+.ui-list-panel {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+
+.ui-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+}
+
+
+.ui-list-header {
+  font-size: var(--text-2);
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+
+.ui-list-row {
+  font-size: var(--text-3);
+  align-items: center;
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: var(--radius-2);
+  user-select: none;
+  -webkit-user-select: none;
+  /* Long-press enters touch selection mode; keep iOS from showing the
+     text-selection callout instead. */
+  -webkit-touch-callout: none;
+}
+
+
+.ui-tab-group {
+  display: flex;
+  margin-left: auto;
+  background: var(--bg-inset);
+  border-radius: var(--radius-1);
+  padding: var(--space-1);
+}
+
+
+.ui-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-2);
+  border: none;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+
+.ui-tab-btn.is-active {
+  background: var(--segment-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+
+/* A row in the sidebar's tab list. Sidebar.tsx wrote these twenty
+   declarations out twice - once for the top group, once for the bottom - and
+   the active fill was `--surface-color` sitting on the sidebar's own
+   `--surface-color`. In dark the two washes stack; in light they resolve to
+   the same white, which left the current tab marked only by its icon colour,
+   its weight and a 4px dot. The fill is `--nav-active` for that reason. */
+
+
+.ui-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-2);
+  border: none;
+  border-radius: var(--radius-3);
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+}
+
+
+.ui-nav-item.is-active {
+  background: var(--nav-active);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+
+.ui-tab-group.is-stretch {
+  margin-left: 0;
+  width: 100%;
+}
+
+
+.ui-tab-group.is-stretch .ui-tab-btn {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+
+/* A fill too - see `.ui-primary-action`. The glyph on it is a non-text control,
+   which WCAG puts at 3:1; `--accent-primary` gave it 2.98. */
+
+
+.ui-playback-toggle {
+  border: none;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  color: var(--text-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1;
+  box-shadow: 0 4px 12px var(--accent-border);
+  transition: var(--transition-smooth);
+}
+
+
+.ui-playback-toggle:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+
+.ui-playback-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+
+.ui-text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* Scrollbar.
+
+   This is a *classic* scrollbar: 6px of layout width, taken from every scroll
+   container whether or not anything is scrolling. Styling it at all is what
+   makes it classic -- it overrides the platform's overlay bar -- so it is
+   styled for a mouse only. On a touch screen every nested scroller (modals,
+   viewers, textareas) keeps the platform's overlay bar, which takes no width.
+   The app's main content areas opt out on every device
+   with `.ui-oscroll` below and get a draggable overlay bar drawn over the
+   content instead. */
+
+
+@media (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: var(--radius-2);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
+}
+
+
+/* A scroll container whose scrollbar is drawn by `OverlayScrollbar` instead.
+   Hiding the native one is the whole point: it is what gives the 6px back to
+   the content. See the component for why CSS alone cannot do this. */
+
+
+.ui-oscroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+
+.ui-oscroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+
+/* The thumb is `position: fixed`, placed by the component from the
+   container's rect. The box is 14px so it can be grabbed; the bar inside it
+   is the 6px the old scrollbar drew. `translateX(-100%)` hangs it inside the
+   container's right edge, which is the `left` the component passes. The bar
+   sits at the box's right edge, not its middle: centred, it hung 6px in from
+   the list's edge and read as a bar drawn inside the list. */
+
+
+.ui-oscroll-thumb {
+  position: fixed;
+  z-index: var(--z-scrollbar);
+  width: 14px;
+  transform: translateX(-100%);
+  display: flex;
+  justify-content: flex-end;
+  opacity: 0;
+  /* No pointer events while invisible: an idle scrollbar must not swallow a
+     click meant for the row underneath it. */
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+
+
+.ui-oscroll-thumb.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+
+/* No fade on the way in while dragging -- the thumb has to track the pointer
+   from the first frame. */
+
+
+.ui-oscroll-thumb.is-dragging {
+  transition: none;
+}
+
+
+.ui-oscroll-thumb-bar {
+  width: 6px;
+  height: 100%;
+  border-radius: var(--radius-2);
+  background: var(--scrollbar-thumb);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+
+.ui-oscroll-thumb.is-dragging .ui-oscroll-thumb-bar {
+  background: var(--scrollbar-thumb-hover);
+}
+
+
+@media (hover: hover) {
+  .ui-oscroll-thumb:hover .ui-oscroll-thumb-bar {
+    background: var(--scrollbar-thumb-hover);
+  }
+}
+
+
+/* ---------------------------------------------------------------------------
+   Dialogs.
+
+   `.modal-backdrop` and `.modal-content` were on 18 and 12 files with no rule
+   behind either name: the look was restated inline at every site, and the
+   restatements had drifted apart -- three scrim alphas, three blur radii and
+   two surface tokens for what is one dialog.
+
+   Two of the drifts were theme bugs. `rgba(0,0,0,0.6)` and
+   `0 25px 50px -12px rgba(0,0,0,0.5)` are dark-theme values, so the twelve
+   dialogs carrying them came up markedly heavier in light mode than the seven
+   that used `--overlay-scrim` and `--shadow-lg`.
+   --------------------------------------------------------------------------- */
+
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay-backdrop);
+  background: var(--overlay-scrim);
+  /* Per-dialog seam rather than a fixed radius: the photo sheets blur harder
+     to settle busy imagery behind them. */
+  backdrop-filter: blur(var(--backdrop-blur, 4px));
+  -webkit-backdrop-filter: blur(var(--backdrop-blur, 4px));
+}
+
+
+/* Backdrop nested in a visualViewport-measured wrapper (the dialogs that have
+   to dodge the mobile keyboard). The wrapper is already fixed and already owns
+   the stacking layer. */
+
+
+.modal-backdrop--nested {
+  position: absolute;
+  z-index: auto;
+}
+
+
+/* Backdrop that is also the centering layer for its own dialog. */
+
+
+.modal-backdrop--center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+
+/* The padded card shape: a confirm dialog or a short form. `--panel-bg` is
+   translucent, so this carries the blur that `.glass` used to supply at every
+   call site (where it was then half overridden inline). */
+
+
+.modal-content {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--space-8);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-4);
+  background: var(--panel-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+}
+
+
+/* The other dialog shape: a scroll container with its own header, body and
+   footer, so the padding belongs to those and not to the frame. */
+
+
+.modal-sheet {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-4);
+  background: var(--panel-strong);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+}
+
+
+/* Above its own backdrop, inside the wrapper. Both dialog shapes need it, so
+   each carries the modifier under its own base rather than borrowing the
+   other's. */
+
+
+.modal-content--nested,
+.modal-sheet--nested {
+  position: relative;
+  z-index: 1;
+}
+
+
+/* Centred by translating itself rather than by a flex parent: the confirm
+   dialogs animate x/y, so they cannot be flex children. */
+
+
+.modal-content--fixed {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: var(--z-overlay);
+  max-width: 90vw;
+}
+
+
+/* A picture that opens in the lightbox: the button is only the hit area. */
+
+
+.ui-zoom-trigger {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: zoom-in;
+}
+
+
+.ui-zoom-trigger--block {
+  display: block;
+  width: 100%;
+}
+
+
+/* The round tone badge above a confirm dialog's question. Three dialogs wrote
+   these eight declarations out; `components/common/ConfirmDialog.tsx` is the
+   only writer now. Destructive is the only tone it has, because that is the
+   only kind of question anything asks this way. */
+
+
+.confirm-dialog-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+
+.glass-input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-color);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  transition: var(--transition-smooth);
+}
+
+
+.glass-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+
+/* ---------------------------------------------------------------------------
+   Placeholder for a viewer whose third-party host is turned off or missing.
+   Rendered by components/common/ExternalServiceUnavailable.tsx.
+   --------------------------------------------------------------------------- */
+
+
+.external-service-unavailable {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-5);
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    padding: var(--space-8);
+    text-align: center;
+    color: var(--text-secondary);
+    background: var(--surface-color);
+}
+
+
+.external-service-unavailable.is-compact {
+    min-height: 96px;
+    gap: var(--space-4);
+    padding: var(--space-5);
+}
+
+
+.external-service-unavailable svg {
+    color: var(--warning);
+}
+
+
+.external-service-unavailable-title {
+    color: var(--text-primary);
+    font-weight: var(--weight-semibold);
+}
+
+
+.external-service-unavailable-body {
+    max-width: 440px;
+    font-size: var(--text-3);
+    line-height: var(--leading-normal);
+}
+
+
+.external-service-unavailable.is-compact .external-service-unavailable-body {
+    font-size: var(--text-2);
+}
+
+
+.external-service-unavailable-detail {
+    max-width: 440px;
+    font-size: var(--text-2);
+    line-height: var(--leading-normal);
+    color: var(--text-muted);
+}
+
+
+/**
+ * A `button` that looks like what it holds: no frame, no fill, no padding,
+ * the surrounding type. For controls that were clickable `div`s and `span`s -
+ * a sort header, a breadcrumb, a chip, a tree toggle - and had to become
+ * buttons to be reached from the keyboard (keyboard-unreachable-controls-2026-10-14.md).
+ * The component's own class then gives it its shape. `:where()` keeps this
+ * at zero specificity, so it loses to every other class - in a module, and
+ * in this layer too, where it comes late and would otherwise undo rules like
+ * the list header's column padding. No hover of its own: the element-level
+ * hover tint above reaches it like any other button.
+ */
+
+
+:where(.ui-plain-button) {
+    appearance: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+}
+
+
+/* ---------------------------------------------------------------------------
+   Hover utilities.
+
+   These replace `onMouseEnter`/`onMouseLeave` handlers that wrote to
+   `element.style` — 47 of them, which existed only because an inline
+   `style={{}}` cannot express `:hover`. Besides the noise, the JS version
+   cannot be keyboard-focused, does not fire on touch, and left several
+   buttons with no hover at all when both handlers wrote the same value.
+   --------------------------------------------------------------------------- */
+
+
+/** Icon-only button (modal close, row actions): muted until pointed at. */
+
+
+.ui-icon-button {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: var(--space-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-2);
+    transition: color var(--duration-fast), background var(--duration-fast);
+}
+
+
+.ui-icon-button:hover,
+.ui-icon-button:focus-visible {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+}
+
+
+/* A destructive row action (delete the selection) tints toward danger instead
+   of firming up to the body color. Without this the only way to make the icon
+   red was an inline `color`, which then also outranked the hover above. */
+
+
+/**
+ * Disabled: the pager at the end of a book, the zoom at its limit. Three call
+ * sites were writing these two properties inline for want of a rule, which is
+ * also two more chances to disagree about what "disabled" looks like.
+ */
+
+
+.ui-icon-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+
+/**
+ * A toggle that stays lit. Without it the only way to hold an icon button "on"
+ * was an inline `background`, which outranks the hover above and left the
+ * button unresponsive for as long as it was on -- five viewers did exactly
+ * that (transcript, EQ, subtitles, the two image BG switches).
+ */
+
+
+.ui-icon-button.is-active {
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+}
+
+
+.ui-icon-button--danger {
+    color: var(--danger);
+}
+
+
+.ui-icon-button--danger:hover,
+.ui-icon-button--danger:focus-visible {
+    color: var(--danger);
+    background: var(--danger-soft);
+}
+
+
+/* Same button with an outline, for when it sits next to text rather than
+   among other icons (the sidebar's "other options" menu trigger). */
+
+
+.ui-icon-button--bordered {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-1);
+    padding: var(--space-3) var(--space-2);
+}
+
+
+/**
+ * Framed close button in a panel header.
+ *
+ * The same control appeared at 34px in the settings sheets, 30px in the
+ * shortcut sheet and 32px in the preview, with radii of 8px and 999px -- and
+ * none of them reacted to the pointer, because the whole look was inline.
+ * One size here; `--round` keeps the two that are circles by design.
+ */
+
+
+.ui-icon-button--framed {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    flex-shrink: 0;
+    border: 1px solid var(--border-color);
+    background: var(--surface-color);
+    color: var(--text-secondary);
+    backdrop-filter: var(--glass-blur);
+}
+
+
+.ui-icon-button--framed:hover,
+.ui-icon-button--framed:focus-visible {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+
+/* Circular, and resting on a surface rather than on nothing, so it firms up
+   under the pointer instead of appearing. */
+
+
+.ui-icon-button--round {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    flex-shrink: 0;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+
+.ui-icon-button--round:hover,
+.ui-icon-button--round:focus-visible {
+    background: var(--surface-active);
+    color: var(--text-primary);
+}
+
+
+/** Filled destructive action. */
+
+
+.ui-danger-solid {
+    background: var(--danger-solid);
+    color: var(--on-solid);
+    border: none;
+    cursor: pointer;
+    transition: background var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+
+.ui-danger-solid:hover,
+.ui-danger-solid:focus-visible {
+    background: var(--danger-solid-hover);
+}
+
+
+.ui-danger-solid:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+
+/** Tinted destructive action (secondary "delete" inside a sheet). */
+
+
+.ui-danger-soft {
+    background: var(--danger-soft);
+    color: var(--danger);
+    cursor: pointer;
+    transition: background var(--duration-fast);
+}
+
+
+.ui-danger-soft:hover,
+.ui-danger-soft:focus-visible {
+    background: var(--danger-border);
+}
+
+
+/** Neutral secondary action on a panel. */
+
+
+.ui-neutral-action {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background var(--duration-fast);
+}
+
+
+.ui-neutral-action:hover,
+.ui-neutral-action:focus-visible {
+    background: var(--surface-active);
+}
+
+
+/** For a filled control whose only hover affordance is getting brighter. */
+
+
+.ui-brighten-hover {
+    transition: filter var(--duration-fast);
+}
+
+
+.ui-brighten-hover:hover,
+.ui-brighten-hover:focus-visible {
+    filter: brightness(1.1);
+}
+
+
+/**
+ * Menu row inside a dropdown: transparent until pointed at.
+ *
+ * The resting look is here rather than inline because all six rows of the
+ * sidebar's action menu declared the same twelve properties -- and one of
+ * them was `background: transparent`, which outranked the hover below.
+ */
+
+
+.ui-menu-row {
+    width: 100%;
+    padding: var(--space-4) var(--space-5);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-1);
+    color: var(--text-secondary);
+    font-size: var(--text-2);
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    transition: background var(--duration-fast);
+}
+
+
+.ui-menu-row:disabled {
+    color: var(--text-muted);
+    cursor: not-allowed;
+}
+
+
+.ui-menu-row:hover,
+.ui-menu-row:focus-visible {
+    background: var(--surface-hover);
+}
+
+
+/**
+ * Bordered secondary button that firms up on hover.
+ *
+ * As with `.ui-menu-row`, the resting look moved here: the three call sites
+ * paired this class with `.glass` and then overrode `.glass`'s background,
+ * border and radius inline -- so `.glass` contributed only its blur, and the
+ * inline background defeated the hover.
+ */
+
+
+.ui-outline-action {
+    padding: var(--space-4) var(--space-6);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-2);
+    background: var(--surface-hover);
+    backdrop-filter: var(--glass-blur);
+    color: var(--text-primary);
+    font-size: var(--text-3);
+    font-weight: var(--weight-medium);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+
+.ui-outline-action:disabled {
+    color: var(--text-muted);
+    cursor: not-allowed;
+}
+
+
+.ui-outline-action:hover:not(:disabled),
+.ui-outline-action:focus-visible {
+    background: var(--surface-active);
+    border-color: var(--border-strong);
+}
+
+
+/** Same, but resting and hovering toward the accent. */
+
+
+.ui-outline-accent {
+    padding: var(--space-4) var(--space-6);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-2);
+    background: var(--accent-soft);
+    backdrop-filter: var(--glass-blur);
+    color: var(--text-primary);
+    font-size: var(--text-3);
+    font-weight: var(--weight-medium);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+
+.ui-outline-accent:hover:not(:disabled),
+.ui-outline-accent:focus-visible {
+    /* Not `--accent-soft` / `--accent-border`: those are now the resting
+       values, and a hover that repeats them is the collapsed enter/leave pair
+       this file has been bitten by before. Measured with a real pointer, not
+       CSS.forcePseudoState -- that reports `:hover` as matching without
+       feeding getComputedStyle, so a dead hover looks alive. */
+    background: var(--accent-border);
+    border-color: var(--accent-primary);
+}
+
+
+/**
+ * Selectable row (folder picker, option list): hovers only while unselected,
+ * because the selected state already owns the background.
+ *
+ * The `is-selected` class replaces an `onMouseEnter` that re-checked the
+ * selection in JS on every pointer move.
+ */
+
+
+.ui-selectable-row {
+    background: transparent;
+    transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+
+.ui-selectable-row:not(.is-selected):hover,
+.ui-selectable-row:not(.is-selected):focus-visible {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+}
+
+
+/**
+ * Card-shaped variant (the upscale model picker): it rests on a surface with
+ * a border instead of on the panel itself. Both states live here so the
+ * hover above is not outranked by an inline fill.
+ */
+
+
+.ui-selectable-row--card {
+    background: var(--surface-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-4);
+}
+
+
+.ui-selectable-row--card.is-selected {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    box-shadow: 0 12px 30px var(--accent-border);
+}
+
+
+/**
+ * Row action pills: the open / copy / delete triple that trails a share or a
+ * published page.
+ *
+ * Four files carried the same twelve declarations, differing only in `height`
+ * -- 20px, 18px and 16px twice -- which is what a copied block drifts into
+ * rather than something anyone chose. One height now, and a hover: none of
+ * the fifteen had one.
+ */
+
+
+.ui-pill-action {
+    width: 22px;
+    height: 18px;
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-1);
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+    text-decoration: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
+}
+
+
+.ui-pill-action:hover,
+.ui-pill-action:focus-visible {
+    background: var(--accent-border);
+}
+
+
+/* Copy landed: the icon flips to a check, so the color says so too. */
+
+
+.ui-pill-action.is-done {
+    color: var(--success);
+}
+
+
+.ui-pill-action--danger {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+
+.ui-pill-action--danger:hover,
+.ui-pill-action--danger:focus-visible {
+    background: var(--danger-border);
+}
+
+
+/** Destructive menu row (sign out): tints red only under the pointer. */
+
+
+.ui-danger-row {
+    background: transparent;
+    color: var(--danger);
+    transition: background var(--duration-fast);
+}
+
+
+.ui-danger-row:hover,
+.ui-danger-row:focus-visible {
+    background: var(--danger-soft);
+}
+
+
+/**
+ * Filled warning action.
+ *
+ * The mouseleave handler this replaces restored `#f97316`, which stopped
+ * being the button's own color when the fills were tokenized — so pointing at
+ * the overwrite button and leaving changed its color permanently.
+ */
+
+
+.ui-warning-solid {
+    background: var(--warning-solid);
+    color: var(--on-solid);
+    border: none;
+    cursor: pointer;
+    transition: background var(--duration-fast);
+}
+
+
+.ui-warning-solid:hover,
+.ui-warning-solid:focus-visible {
+    background: var(--warning-solid-hover);
+}
+
+
+/** Text button that firms up from secondary to primary. */
+
+
+.ui-quiet-action {
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: color var(--duration-fast);
+}
+
+
+.ui-quiet-action:hover,
+.ui-quiet-action:focus-visible {
+    color: var(--text-primary);
+}
+
+
+/* ---------------------------------------------------------------------------
+   Pointer states for rows and cells that carry no fill of their own.
+
+   These began as `.ui-dark-*`, written in white-on-black because the viewers
+   they served were pinned to `data-theme="dark"`. The alphas are now surface
+   tokens, so the same row reads correctly in either theme and the names no
+   longer claim a palette they do not own. A menu floating on media is a
+   different thing and lives in viewers.css as `.vw-media-menu-row`.
+   --------------------------------------------------------------------------- */
+
+
+.ui-hover-soft {
+    transition: background var(--duration-fast);
+}
+
+
+.ui-hover-soft:hover,
+.ui-hover-soft:focus-visible {
+    background: var(--surface-hover);
+}
+
+
+/** Suppresses the hover while the element is the active/last one. */
+
+
+.ui-hover-soft.is-inert:hover {
+    background: inherit;
+}
+
+
+/**
+ * Row whose resting background is state-driven (selected layer, expanded
+ * entry, current breadcrumb) and which also has a hover.
+ *
+ * The two backgrounds come in as custom properties rather than being fixed
+ * here, because each list picked its own alpha and this began as a hover
+ * cleanup, not a restyle. An inline `--row-base` is fine: what an inline
+ * style cannot express is `:hover`, which is the whole reason these were JS
+ * handlers. The defaults are surface tokens now, so a caller that passes
+ * neither reads correctly in either theme.
+ *
+ * `is-inert` marks the row that should not react — the current breadcrumb,
+ * an already-expanded entry, an unplayable track.
+ */
+
+
+.ui-state-row {
+    --row-base: transparent;
+    --row-hover: var(--surface-active);
+    background: var(--row-base);
+    transition: background var(--duration-fast);
+}
+
+
+.ui-state-row:not(.is-inert):hover,
+.ui-state-row:not(.is-inert):focus-visible {
+    background: var(--row-hover);
+}
+
+/* The toggle switch (a checkbox in a `.switch` with a `.slider.round` after it). */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  min-width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--surface-active);
+  transition: var(--duration-slow);
+  border: 1px solid var(--border-color);
+}
+
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 2px;
+  bottom: 2px;
+  /* The knob rides a filled track when the switch is on, so it is the label
+     colour of a solid fill rather than a surface. `white` here was the last
+     raw colour left in the component layer. */
+  background-color: var(--on-solid);
+  transition: var(--duration-slow);
+}
+
+input:checked+.slider {
+  background-color: var(--accent-primary);
+}
+
+input:focus+.slider {
+  box-shadow: 0 0 1px var(--accent-primary);
+}
+
+input:checked+.slider:before {
+  transform: translateX(20px);
+}
+
+.slider.round {
+  border-radius: var(--radius-5);
+}
+
+.slider.round:before {
+  border-radius: 50%;
+}
+
+/* A diagram or picture over the whole screen, to pinch and drag
+   (`components/common/MediaLightbox.tsx`). In the band above the file viewer:
+   the chat that opens it also runs inside the preview overlay.
+
+   The ground follows the theme, not the media ground the viewers use. A
+   Mermaid chart is drawn in the app theme's palette - dark ink in light
+   mode - and would vanish on a fixed dark stage. */
+.media-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-over-viewer);
+  display: flex;
+  background: var(--viewer-canvas);
+  color: var(--text-primary);
+}
+
+.media-lightbox-stage {
+  flex: 1 1 auto;
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.media-lightbox-stage:active {
+  cursor: grabbing;
+}
+
+/* Clear of the notch and the home bar on a phone. */
+.media-lightbox-bar {
+  position: absolute;
+  top: max(var(--space-5), env(safe-area-inset-top));
+  right: max(var(--space-5), env(safe-area-inset-right));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-3);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* The wrapper carries the diagram's own size; the SVG fills it. Mermaid
+   writes `width="100%"` and a `max-width` equal to that size on the element. */
+.media-lightbox-svg > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.media-lightbox-image {
+  display: block;
+  max-width: none;
+}
+
+/* Markdown Content Styling */
+.markdown-content {
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+
+.markdown-content p {
+  margin-bottom: var(--space-5);
+}
+
+.markdown-content p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  margin-bottom: var(--space-5);
+  padding-left: var(--space-7);
+}
+
+.markdown-content li {
+  margin-bottom: var(--space-2);
+}
+
+.markdown-content code {
+  font-family: var(--font-mono);
+  background: var(--surface-active);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-1);
+  font-size: 0.9em;
+}
+
+.markdown-content pre {
+  background: var(--code-bg);
+  padding: var(--space-5);
+  border-radius: var(--radius-2);
+  overflow-x: auto;
+  margin-bottom: var(--space-5);
+  border: 1px solid var(--border-color);
+}
+
+.markdown-content pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3,
+.markdown-content h4,
+.markdown-content h5,
+.markdown-content h6 {
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-4);
+  font-weight: var(--weight-semibold);
+  color: var(--accent-primary);
+}
+
+/**
+ * A stage that takes fingers itself (`useStagePanZoom`): one finger moves the
+ * content and two pinch it, so the browser must neither scroll nor zoom the
+ * page under them, and a drag must not select text or lift an image out.
+ */
+.vw-stage--gesture {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/**
+ * The element `useStagePanZoom` moves. Its centre sits on the stage's centre;
+ * the hook writes the offset and the scale into `transform`, which is why no
+ * transform is declared here or inline.
+ */
+.vw-stage-content {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 50%;
+}

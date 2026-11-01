@@ -1,0 +1,100 @@
+{
+    "shortcuts": {
+        "title": "Keyboard shortcuts",
+        "subtitle": "Which keys are live depends on what is on screen -- an open preview takes precedence over the file list.",
+        "editorNote": "While a text editor is open, its VS Code compatible bindings apply instead (Ctrl+K Ctrl+S lists them).",
+        "groups": {
+            "global": "Global",
+            "explorerNav": "Moving around the file list",
+            "explorerAction": "File actions",
+            "explorerView": "View",
+            "preview": "Preview",
+            "player": "Media playback"
+        },
+        "keys": {
+            "shortcutHelp": "Show keyboard shortcuts",
+            "modalClose": "Close the dialog",
+            "explorerFocusSearch": "Search by file name (takes over from find-in-page)",
+            "explorerViewGrid": "Grid view",
+            "explorerViewList": "List view",
+            "explorerGoUp": "Go to the parent folder",
+            "explorerHistoryBack": "Back",
+            "explorerHistoryForward": "Forward",
+            "explorerDetails": "Show details",
+            "explorerRename": "Rename",
+            "explorerQuickPreview": "Open the preview (adds to the selection if there is nothing to preview)",
+            "explorerMove": "Move the selection",
+            "explorerExtendSelection": "Extend the selection",
+            "explorerMoveFocusOnly": "Move focus without changing the selection",
+            "explorerEdges": "Jump to the first / last item",
+            "explorerOpen": "Open",
+            "explorerSelectAll": "Select all",
+            "explorerCopy": "Copy the selection",
+            "explorerCut": "Cut the selection",
+            "explorerPaste": "Paste (files from the OS take priority)",
+            "explorerDelete": "Move to trash",
+            "explorerDeleteImmediately": "Delete permanently",
+            "previewClose": "Close the preview (leaves fullscreen first)",
+            "previewPrevFile": "Previous file",
+            "previewStepFile": "Previous / next file (works from inside a player)",
+            "previewPrev": "Previous file",
+            "previewStepFileArrows": "Previous / next file (works while media is playing; turns the page in the comic viewer)",
+            "previewTogglePlay": "Play / pause",
+            "previewSave": "Save (text / drawio)",
+            "previewToggleAiChat": "Toggle the AI chat panel",
+            "playerTogglePlay": "Play / pause",
+            "playerJump": "Back / forward 10 seconds (the arrows step between files instead)",
+            "playerVolume": "Volume up / down",
+            "playerMute": "Mute",
+            "playerFullscreen": "Fullscreen",
+            "playerSubtitles": "Toggle subtitles",
+            "playerFrameStep": "Step one frame back / forward",
+            "playerPlaybackRate": "Slower / faster playback",
+            "playerSeekFraction": "Jump to 0-90% of the duration",
+            "playerEdges": "Jump to the start / end",
+            "previewZoomIn": "Zoom in",
+            "previewZoom": "Zoom in / out",
+            "previewZoomFit": "Fit to the screen",
+            "previewRotateRight": "Rotate right",
+            "previewRotate": "Rotate right / left (rewrites the EXIF tag too)",
+            "previewToggleInfo": "Toggle the media info panel",
+            "previewDownload": "Download",
+            "playerTranscript": "Toggle the transcript panel"
+        }
+    },
+    "common": {
+        "close": "Close",
+        "openMenu": "Open menu",
+        "delete": "Delete",
+        "cancel": "Cancel"
+    },
+    "preview": {
+        "markdown": {
+            "mermaidError": "Mermaid render error",
+            "mermaidLoading": "Rendering Mermaid diagram...",
+            "plantUmlError": "PlantUML render error",
+            "openPlantUml": "Open PlantUML diagram",
+            "plantUmlExternal": "Not sent to the external PlantUML server until opened",
+            "plantUmlAlt": "PlantUML diagram",
+            "enlarge": "Enlarge",
+            "externalImage": "External image, not loaded until opened: {{url}}",
+            "mermaidAlt": "Mermaid diagram",
+            "copyCode": "Copy code"
+        },
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "fitToScreen": "Fit to screen",
+        "openInNewTab": "Open in New Tab",
+        "play": "Play",
+        "pause": "Pause",
+        "loadingPreview": "Loading preview..."
+    },
+    "externalServices": {
+        "unavailableTitle": "Cannot reach {{service}}",
+        "disabledBody": "This feature needs a host outside this system, and your administrator has turned external service access off.",
+        "unconfiguredBody": "No URL is configured for the external service this feature uses. Set one under \"External services\" in Settings.",
+        "services": {
+            "plantuml": "a PlantUML rendering server"
+        }
+    }
+}
