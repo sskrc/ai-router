@@ -309,8 +309,9 @@ concurrency?: { interactive?: number, user_job?: number, batch?: number },
 tools?: Array<string>, mcp_servers?: Array<string>, files_bytes?: number, files_ttl_seconds?: number, rate_per_minute?: number, 
 /**
  * Whether the short token's holder may skip confirmation (`full`,
- * `always_allow`). A short token is for a screen, and it does not, unless
- * it says `true` here and the token it stands on has it.
+ * `always_allow`): the token's own unless `false` is said here (a short token
+ * for a screen the app does not trust with it). `true` is never more than the
+ * token has.
  */
 skip_confirmation?: boolean, };
 

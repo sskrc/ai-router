@@ -529,10 +529,14 @@ impl FileStore {
             return Ok(Err(FileError::Full));
         }
         while held_bytes(&tx)?.saturating_add(new_bytes) > total {
-            // The oldest file goes, but not one that holds the copy this
-            // one shares: that would free nothing.
+            // The holder's own oldest file goes, and no one else's: a holder that fills
+            // its share of the store makes room in its own files, and cannot put the
+            // files and the outputs of another holder out before they run out
+            // (ai-router-security-review-2026-11-01.md RS-7). What is left to it is
+            // `Full`. Not a file that holds the copy this one shares: that would free
+            // nothing.
             let oldest: Option<String> = tx
-                .query_row("SELECT id FROM files WHERE sha256 != ?1 ORDER BY created_at, id LIMIT 1", [&spooled.sha256], |row| row.get(0))
+                .query_row("SELECT id FROM files WHERE owner = ?2 AND sha256 != ?1 ORDER BY created_at, id LIMIT 1", params![spooled.sha256, incoming.owner], |row| row.get(0))
                 .optional()?;
             let Some(oldest) = oldest else {
                 return Ok(Err(FileError::Full));

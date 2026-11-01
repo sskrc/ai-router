@@ -168,11 +168,17 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
   /**
    * The app's user. A real app has a login; this one gives each browser an id when it first opens the page and keeps
    * it in a cookie. The page's own requests come with it: one that does not is not anybody's.
+   *
+   * That is all the identity there is: the cookie is not signed, anyone who can open the page gets one (and may make
+   * conversations, notes and short tokens as many as the disk takes: the example sets no limit), and `Lax` (not
+   * `Strict`, which a link from another site would not carry, and `GET /` would then make a new user of the reader,
+   * cut off from the conversations) is what lets the page be opened from a link. Put a login and limits in before
+   * the example is opened to anyone but its author (ai-router-security-review-2026-11-01.md RS-25).
    */
   const userOf = (req: IncomingMessage): string | undefined => /(?:^|;\s*)example_user=([A-Za-z0-9-]{8,64})/.exec(req.headers.cookie ?? '')?.[1];
   const signIn = (req: IncomingMessage, res: ServerResponse): void => {
     if (userOf(req)) return;
-    res.setHeader('set-cookie', `example_user=${randomUUID()}; Path=/; HttpOnly; SameSite=Strict${config.secureCookie ? '; Secure' : ''}`);
+    res.setHeader('set-cookie', `example_user=${randomUUID()}; Path=/; HttpOnly; SameSite=Lax${config.secureCookie ? '; Secure' : ''}`);
   };
 
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL, owner: string): Promise<void> => {

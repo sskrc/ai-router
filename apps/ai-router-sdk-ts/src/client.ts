@@ -47,17 +47,27 @@ type Json = Record<string, unknown> | unknown[];
  */
 export class AiRouterClient {
   readonly baseUrl: string;
-  private readonly token: string;
+  /** A `#` field, not a TypeScript `private`: the latter is an ordinary property at run time, which `console.log`, `util.inspect`, `JSON.stringify` and an error reporter's serializer would show (ai-router-security-review-2026-11-01.md RS-26). */
+  readonly #token: string;
   private readonly fetcher: typeof fetch;
   private readonly timeoutMs: number;
 
   constructor(options: AiRouterClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.token = options.token;
+    this.#token = options.token;
     this.fetcher = options.fetch ?? ((input, init) => fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? 30_000;
     if (!this.baseUrl) throw new Error('AiRouterClient needs the router\'s baseUrl');
-    if (!this.token) throw new Error('AiRouterClient needs a token');
+    if (!this.#token) throw new Error('AiRouterClient needs a token');
+  }
+
+  /** What a serializer or `console.log` shows of the client: where it is, never the token. */
+  toJSON(): { baseUrl: string } {
+    return { baseUrl: this.baseUrl };
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return `AiRouterClient { baseUrl: '${this.baseUrl}' }`;
   }
 
   /** The same router under another token (a short one made for a user). */
@@ -154,7 +164,7 @@ export class AiRouterClient {
   // ---- The wire.
 
   private headers(body: unknown): Record<string, string> {
-    const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, accept: 'application/json' };
+    const headers: Record<string, string> = { authorization: `Bearer ${this.#token}`, accept: 'application/json' };
     if (body !== undefined && !(body instanceof FormData)) headers['content-type'] = 'application/json';
     return headers;
   }

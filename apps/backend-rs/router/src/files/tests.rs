@@ -167,21 +167,33 @@ async fn a_file_expires_and_is_swept() {
     assert!(f.store.get("t1", &kept.id).await.is_some());
 }
 
-/// Past the whole store's limit, the oldest files go, whoever holds them.
+/// Past the whole store's limit, the holder's own oldest files go, and no one else's: a holder
+/// that fills the store makes room in its own files and cannot put another holder's out before
+/// they run out (RS-7); one that has none of its own to give up is told the store is full.
 #[tokio::test]
-async fn past_the_stores_limit_the_oldest_go() {
-    // The store holds about two of these.
-    let a = wav_bytes(300_000);
+async fn past_the_stores_limit_the_holders_own_oldest_go() {
+    // The store holds about three of these.
     let config = FilesConfig { total_mb: 1, max_file_mb: 1, memo_mb: 1 };
     let f = fixture_with(config);
     let policy = policy(10 << 20, 3600);
-    let first = upload(&f, "t1", &policy, "1.wav", &a).await.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let second = upload(&f, "t2", &policy, "2.wav", &wav_bytes(299_000)).await.unwrap();
-    assert!(f.store.get("t1", &first.id).await.is_none(), "the oldest was removed to make room");
-    assert!(f.store.get("t2", &second.id).await.is_some());
+    let nap = || tokio::time::sleep(std::time::Duration::from_millis(5));
+    let t1_old = upload(&f, "t1", &policy, "1.wav", &wav_bytes(150_000)).await.unwrap();
+    nap().await;
+    let t2_only = upload(&f, "t2", &policy, "2.wav", &wav_bytes(149_000)).await.unwrap();
+    nap().await;
+    let t1_new = upload(&f, "t1", &policy, "3.wav", &wav_bytes(150_500)).await.unwrap();
+    nap().await;
+    // t1 fills the store again: its own oldest goes, t2's older file stays.
+    let t1_third = upload(&f, "t1", &policy, "4.wav", &wav_bytes(151_000)).await.unwrap();
+    assert!(f.store.get("t1", &t1_old.id).await.is_none(), "the holder's own oldest was removed to make room");
+    assert!(f.store.get("t2", &t2_only.id).await.is_some(), "another holder's file stays, though it is older than the holder's others");
+    assert!(f.store.get("t1", &t1_new.id).await.is_some() && f.store.get("t1", &t1_third.id).await.is_some());
     assert!(f.store.held().await <= 1 << 20);
-    assert_eq!(copies(&f), 1);
+    // A holder with nothing of its own to give up has no room: the store says so, and removes nothing.
+    nap().await;
+    let refused = upload(&f, "t3", &policy, "5.wav", &wav_bytes(152_000)).await;
+    assert!(matches!(refused, Err(FileError::Full)), "{refused:?}");
+    assert!(f.store.get("t2", &t2_only.id).await.is_some() && f.store.get("t1", &t1_new.id).await.is_some());
 }
 
 /// A job's output is kept like an upload (its kind is the job's), with the

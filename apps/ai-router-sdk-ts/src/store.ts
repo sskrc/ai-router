@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatAttachmentRow, MessageRole, MessageStatus } from '@rag-system/ai-types/aiApi';
@@ -107,7 +108,7 @@ const safe = (value: string, what: string): string => {
 };
 
 /**
- * Conversations as JSON files in one directory: `<owner>/<id>.json`, one file
+ * Conversations as JSON files in one directory: `<hash of the owner>/<id>.json`, one file
  * for each. A write goes to a temporary file and is renamed over the old one, so
  * a crash leaves the old conversation or the new one, never half of either. The
  * simplest thing that survives a restart; an app with many users or much
@@ -117,9 +118,10 @@ export class JsonFileConversationStore implements ConversationStore {
   constructor(private readonly directory: string) {}
 
   private place(owner: string, id?: string): string {
-    // The owner is the app's own string (an email, a number); it is turned into a name a directory can carry.
-    const name = SAFE.test(owner) ? owner : `u-${Buffer.from(owner).toString('hex')}`;
-    return id === undefined ? join(this.directory, safe(name, 'owner')) : join(this.directory, safe(name, 'owner'), `${safe(id, 'conversation id')}.json`);
+    // The owner is the app's own string (an email, a number, anything): its directory is named by a hash of it, so that two
+    // owners never share one (a name made of the owner could be another owner's, and one of any length is a name a file can carry).
+    const name = createHash('sha256').update(owner).digest('hex').slice(0, 40);
+    return id === undefined ? join(this.directory, name) : join(this.directory, name, `${safe(id, 'conversation id')}.json`);
   }
 
   async list(owner: string): Promise<StoredConversation[]> {
@@ -164,6 +166,8 @@ export class JsonFileConversationStore implements ConversationStore {
 
   async remove(owner: string, id: string): Promise<void> {
     if (!SAFE.test(id)) return;
+    // The owner's directory is the owner's alone, but a file moved in from another is not removed as theirs: what `load` does not give, `remove` does not take.
+    if (!(await this.load(owner, id))) return;
     await rm(this.place(owner, id), { force: true });
   }
 }

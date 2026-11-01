@@ -172,6 +172,30 @@ describe('AiRouterClient', () => {
   });
 });
 
+describe('the tokens the SDK holds', () => {
+  // RS-26: a TypeScript `private` is an ordinary property at run time; `console.log`, `util.inspect` and `JSON.stringify` (an error reporter's) must not show a token.
+  it('are in no property a serializer or an inspector reads', async () => {
+    const { inspect } = await import('node:util');
+    const router = await new FakeRouter({ tokens: ['air_secret_app_token'] }).start();
+    try {
+      const client = new AiRouterClient({ baseUrl: router.url, token: 'air_secret_app_token' });
+      const tokens = new SessionTokens(client, { narrow: 'inherit' });
+      const short = await tokens.get('alice');
+      for (const thing of [client, tokens]) {
+        for (const shown of [JSON.stringify(thing), inspect(thing, { depth: 6, showHidden: true }), String(Object.getOwnPropertyNames(thing)), JSON.stringify(Object.entries(thing))]) {
+          expect(shown).not.toContain('air_secret_app_token');
+          expect(shown).not.toContain(short.token);
+        }
+      }
+      // They still work.
+      expect((await tokens.clientFor('alice')) instanceof AiRouterClient).toBe(true);
+      expect(await client.capabilities()).toBeDefined();
+    } finally {
+      await router.close();
+    }
+  });
+});
+
 describe('SessionTokens', () => {
   it('makes one token for a user, keeps it while it has time, and makes a new one when it is nearly out', async () => {
     const router = await new FakeRouter().start();

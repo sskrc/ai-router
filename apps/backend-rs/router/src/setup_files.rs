@@ -139,6 +139,10 @@ fn the_policy_of_the_rag_system_token_is_one_the_router_takes() {
     assert!(output.status.success());
     let policy = Policy::parse(&String::from_utf8(output.stdout).unwrap()).expect("the policy is one the router takes");
     assert!(!policy.admin, "the app's token is not the admin's");
+    // Its room for files is no more than half of the router's whole store, so that it cannot fill it alone (RS-7).
+    let total = crate::config::FilesConfig::default().total_bytes();
+    assert!(policy.files_bytes > 0 && policy.files_bytes * 2 <= total, "{} of {total}", policy.files_bytes);
+    assert!(policy.skip_confirmation, "the chat of RAG-System skips confirmation as its setting says");
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
     for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");

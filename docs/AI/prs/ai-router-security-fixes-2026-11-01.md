@@ -78,3 +78,11 @@
 - **U-2 → RS-29 (低)**: 数式の変換の正規表現が二乗の時間 (実測 80,000 字 0.36 秒)。1 回の走査に替え (`mathDelimiters.ts`)、元の正規表現と同じ出力であることを全部の短い文字列と乱数で試験した。KaTeX に `maxSize`・`maxExpand` を渡した。
 - **U-3 → RS-30 (低)**: 検索画像のリンクの `href` を `http(s)` だけ通す (`safeLink`)。React の備えに頼らない。
 - **RS-24 の実ブラウザ**: 例の `check.mjs` に確かめを足した。直す前のコードでは `ChatTransportError` が描画中に投げられて 2 件が落ち、直した後は全 14 件が通る。
+
+## RS-7・23・25・26 と、RS-8・27 の文書
+
+- RS-7: 仮置きの全体の上限を超えるとき、入れる持ち主自身の最古から消し、ほかの持ち主のものは消さない (`files.rs` の `commit_in`)。自分の分で足りなければ `507 files_full`。セットアップの `rag-system` のトークンの `files_bytes` を、全体 (既定 20 GiB) の半分の 10 GiB にした。
+- RS-26: `JsonFileConversationStore` のディレクトリ名は持ち主の SHA-256 (名前が持ち主の文字列から作られ、別の持ち主と同じになることも、長すぎて作れないことも無くなる)。`remove` は `load` が返すものだけを消す。`AiRouterClient`・`SessionTokens` のトークンは `#` の項目で、`toJSON`・`util.inspect` に出ない。
+- RS-25: 例のサーバーの cookie を `SameSite=Lax` にし (別のサイトからのリンクで開くと、新しい身元になって以前の会話に届かなくなる)、`.gitignore` に `data/`、コメントに「ログインと上限を足してから公開する」。署名つきの身元と上限は、決めてほしいこととして残した。
+- RS-23: `docs/ai-router.md` に、`tool` のメッセージをそのまま返すこと・読むツールは `reads: true` を書くことを足した (SDK の README は RS-3 の時に書いた)。
+- RS-8・27: `docs/ai-router.md` に、ツールが作った出力の種類はツールの言うままで、再配信するアプリが `Content-Type` を決めることを書いた。

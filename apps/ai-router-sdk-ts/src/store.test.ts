@@ -72,7 +72,27 @@ describe('JsonFileConversationStore', () => {
     await expect(store.save(conversation('alice', 'a/b'))).rejects.toThrow(/not a name/);
     await store.save(conversation('alice@example.com', 'c1'));
     expect((await store.load('alice@example.com', 'c1'))?.owner).toBe('alice@example.com');
-    expect((await readdir(directory))[0]).toMatch(/^u-[0-9a-f]+$/);
+    expect((await readdir(directory))[0]).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('keeps two owners apart whatever their strings, and takes an owner of any length (RS-26)', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'sdk-store-'));
+    directories.push(directory);
+    const store = new JsonFileConversationStore(directory);
+    // The name `u-<hex of alice>` was made of 'alice' as well, and a plain owner of that name shared the directory.
+    const plain = 'u-616c696365';
+    await store.save(conversation('alice', 'c1'));
+    await store.save(conversation(plain, 'c1', { title: 'the other one' }));
+    expect((await readdir(directory)).length).toBe(2);
+    expect((await store.load('alice', 'c1'))?.title).toBe('T');
+    expect((await store.load(plain, 'c1'))?.title).toBe('the other one');
+    await store.remove(plain, 'c1');
+    expect(await store.load(plain, 'c1')).toBeUndefined();
+    expect((await store.load('alice', 'c1'))?.title).toBe('T');
+    // An owner of any length and any characters is a name too (a long one made the old name too long for a file).
+    const long = 'user-' + 'é'.repeat(300);
+    await store.save(conversation(long, 'c1'));
+    expect((await store.load(long, 'c1'))?.owner).toBe(long);
   });
 
   it('leaves no half-written file behind, and does not give a file moved from another owner', async () => {
@@ -80,9 +100,13 @@ describe('JsonFileConversationStore', () => {
     directories.push(directory);
     const store = new JsonFileConversationStore(directory);
     await store.save(conversation('alice', 'c1'));
-    expect(await readdir(join(directory, 'alice'))).toEqual(['c1.json']);
+    const own = (await readdir(directory))[0] as string;
+    expect(await readdir(join(directory, own))).toEqual(['c1.json']);
     await store.save(conversation('bob', 'c2'));
-    await writeFile(join(directory, 'alice', 'c2.json'), JSON.stringify(conversation('bob', 'c2')));
+    await writeFile(join(directory, own, 'c2.json'), JSON.stringify(conversation('bob', 'c2')));
+    // What `load` does not give, `remove` does not take either.
+    await store.remove('alice', 'c2');
+    expect(await readdir(join(directory, own))).toContain('c2.json');
     expect(await store.load('alice', 'c2')).toBeUndefined();
     expect((await store.list('alice')).map((item) => item.id)).toEqual(['c1']);
   });

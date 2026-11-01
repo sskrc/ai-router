@@ -27,7 +27,8 @@ export interface SessionTokensOptions {
  * the user, so the user's files and cards are the user's.
  */
 export class SessionTokens {
-  private readonly held = new Map<string, Promise<SessionTokenResponse>>();
+  // `#`, not `private`: the tokens are in it, and a TypeScript `private` is an ordinary property at run time (RS-26).
+  readonly #held = new Map<string, Promise<SessionTokenResponse>>();
   private readonly ttl: number;
   private readonly renewBefore: number;
   private readonly now: () => number;
@@ -44,6 +45,15 @@ export class SessionTokens {
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
+  /** What a serializer or `console.log` shows: how many users hold a token, never one. */
+  toJSON(): { users: number } {
+    return { users: this.#held.size };
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return `SessionTokens { users: ${this.#held.size} }`;
+  }
+
   /** Whether the tokens are narrower than the app's by choice (not `'inherit'`). */
   get narrows(): boolean {
     return this.options.narrow !== 'inherit';
@@ -51,7 +61,7 @@ export class SessionTokens {
 
   /** The user's token: the one kept while it has more than `renewBeforeSeconds` left, else a new one. */
   get(endUser: string): Promise<SessionTokenResponse> {
-    const held = this.held.get(endUser);
+    const held = this.#held.get(endUser);
     if (held) {
       const reused = held.then((token) => (token.expires_at - this.now() > this.renewBefore ? token : undefined));
       return reused.then((token) => token ?? this.make(endUser));
@@ -70,20 +80,20 @@ export class SessionTokens {
       ttl_seconds: this.ttl,
       ...(this.options.narrow === 'inherit' ? {} : { narrow: this.options.narrow }),
     });
-    this.held.set(endUser, made);
+    this.#held.set(endUser, made);
     // A failed call is not kept: the next one asks again.
     made.catch(() => {
-      if (this.held.get(endUser) === made) this.held.delete(endUser);
+      if (this.#held.get(endUser) === made) this.#held.delete(endUser);
     });
     // The tokens of users who have gone are not kept for ever.
-    if (this.held.size > 1_000) void this.prune();
+    if (this.#held.size > 1_000) void this.prune();
     return made;
   }
 
   private async prune(): Promise<void> {
-    for (const [user, token] of [...this.held]) {
+    for (const [user, token] of [...this.#held]) {
       const made = await token.catch(() => undefined);
-      if (!made || made.expires_at <= this.now()) this.held.delete(user);
+      if (!made || made.expires_at <= this.now()) this.#held.delete(user);
     }
   }
 }
