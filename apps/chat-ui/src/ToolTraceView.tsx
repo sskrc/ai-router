@@ -35,7 +35,7 @@ import { CardTarget, DiffPreview } from './CardBlocks';
 import { useOpenPanels } from './openPanels';
 import type { ToolClass, ToolJob } from '@rag-system/ai-types/chatTools';
 import { StreamedThinking } from './ThinkingPanel';
-import { awaitsUser, callEntries, durationText, foldRuns, operationStatus, runSummary, toolInfo, toolNameKey, type TimelineEntry } from './traceTimeline';
+import { awaitsUser, callEntries, durationText, foldRuns, operationStatus, runSummary, toolInfo, toolLabel, type TimelineEntry } from './traceTimeline';
 import { useChatHost, type ChatTools } from './chatHost';
 import styles from './ToolTraceView.module.css';
 
@@ -157,7 +157,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     onLoadWhole,
     live = false,
 }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     // Thinking, calls, folded runs, diffs and arguments (collapsed until
     // asked for) and sub-agents.
     const panels = useOpenPanels();
@@ -167,8 +167,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     if (!traces || traces.length === 0) return null;
 
     const toolName = (trace: ToolTraceItem) => {
-        const key = toolNameKey(trace.tool, tools);
-        return key ? t(key) : (trace.label || trace.tool);
+        return toolLabel(trace.tool, tools, i18n.language, t) ?? (trace.label || trace.tool);
     };
     const duration = (ms: number) => {
         const { key, value } = durationText(ms);

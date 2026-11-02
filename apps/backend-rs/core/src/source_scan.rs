@@ -97,7 +97,9 @@ pub fn rust_sources() -> Vec<(String, PathBuf)> {
 pub fn rust_sources_all() -> Vec<(String, PathBuf)> {
     let root = Path::new(BACKEND_DIR);
     let mut files = Vec::new();
-    let mut stack = vec![root.join("src"), root.join("core/src"), root.join("contract/src")];
+    // The crates this tree has: a repository that holds some of them (AI-Router's
+    // has no backend) scans those.
+    let mut stack: Vec<PathBuf> = ["src", "core/src", "contract/src"].iter().map(|dir| root.join(dir)).filter(|dir| dir.is_dir()).collect();
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

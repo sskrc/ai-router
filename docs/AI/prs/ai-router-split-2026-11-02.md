@@ -271,6 +271,16 @@ harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (�
 
 全ファイルを 5 行の窓 (空白を畳み、コメントと `use`/`import` を除く) でハッシュし、AI-Router 側 (`router/`・`harness/`・`host-contract/`・`contract/`・`ai-router-admin`・`chat-ui`・`ui-kit`・`e2e-kit` ほか) と RAG-System 側 (`src/`・`core/`・`frontend-web`・`scripts/`・`setup/`) で同じ窓を持つファイルの組を数えた。出た組は次の表にした (`loop_tests/` の中の写しは、1-g の振り分けが済むと harness の側だけになるので表に入れない)。分けた後は 2 つのリポジトリが相手のファイルを読めないので、**同じ内容であることを見る試験を、両側に同じ形で足した** (相手のファイルを読まない。同じ事例・同じ指紋を両方の試験に書き、片方だけを変えると片方の試験が落ちる)。
 
+### 1-l. `chat.tools.*` の 17 本の訳を frontend-web へ (2026-11-02)
+
+RAG-System のファイル道具 17 本 (`read_file`・`edit_file`・`move_file` ほか) の表示名は、chat-ui の `locales` にあった。chat-ui は AI-Router のリポジトリへ移るので、RAG-System の道具の名前を持たせない。
+
+- `ChatHost.tools` の各行 (`ChatHostTool`) が `labels` (`ja`・`en`) を持てる形にした。chat-ui は `toolLabel(tool, tools, language, t)` で引く。呼び手の表に行があればその `labels`、無ければ AI-Router 自身の道具 (`CHAT_TOOLS`) の訳 `chat.tools.<名前>`、どちらも無ければ `null` (呼び元は `trace.label` か道具の名前に落とす)。
+- 17 本の訳は frontend-web の `RagSystemChat/fileToolLabels.ts` (`FILE_TOOL_LABELS`・`RAG_CHAT_TOOLS`) に移し、`useRagChatHost` が `tools: RAG_CHAT_TOOLS` で渡す。chat-ui の `ja.json`・`en.json` からは 17 本を消した。
+- 試験: chat-ui の `traceTimeline.test.ts` (`toolLabel`)・frontend-web の `fileTools.test.ts` (2 言語の訳・`RAG_CHAT_TOOLS` が訳を運ぶ・`CHAT_TOOLS` と重ならない)。
+- 見た目は変えない。確かめ: chat-ui の vitest 310・frontend-web の vitest 1,814・tsc (chat-ui・frontend-web・ui-kit)・chat-ui の ESLint・`pnpm check:example` (chat-ui 8/8・最小の例 15/15)・frontend-web の e2e `checks.mjs` の chat (`give-back` は 1 回だけ落ちて、再実行で前後とも通った。待ちの揺れ)・`screens.mjs` の `ch-*` 23 場面 (暗い配色) の前後比較 (HEAD の build と作業ツリーの build) は、全要素の計算済みスタイルが一致した。差が出たのは `ch-embedded`・`ch-question-mobile` の独自スクロールバーのつまみ (`ui-oscroll-thumb`) の位置だけで、同じ build を 2 回撮った間 (before と before2) にも同じ差が出るので、撮るたびの揺れである。
+- あわせて `rag-core` の `source_scan.rs` の `rust_sources_all` を、あるディレクトリ (`src`・`core/src`・`contract/src`) だけ歩く形にした。`fs` の無い AI-Router のリポジトリで、`rag-core` の番人が通るため。
+
 ## 状態
 
 D2 は**途中**。リポジトリ (`ai-router`) は**まだ作っていない・何も push していない** (段 1 が済むまで 2 以降に進まないと決めたため)。このリポジトリの main は壊れておらず、段 1 の各コミットは `cargo test --workspace`・clippy が通る。

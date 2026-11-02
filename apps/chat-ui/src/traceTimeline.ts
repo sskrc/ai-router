@@ -156,8 +156,16 @@ export const runSummary = (entries: TimelineEntry[]) => {
     };
 };
 
-/** The translation key of a known tool's name (the app's or AI-Router's); other tools (MCP) go by the name the server sent. */
-export const toolNameKey = (tool: string, tools: ChatTools = {}): string | null => (toolInfo(tool, tools) ? `chat.tools.${tool}` : null);
+/**
+ * The name a known tool is shown by: the app's own words for its tool (`ChatHost.tools`
+ * `labels`, in the language of the screen), else the chat's translation for a tool of
+ * AI-Router. Null for the others (an MCP server's), which go by the name the server sent.
+ */
+export const toolLabel = (tool: string, tools: ChatTools, language: string, t: (key: string) => string): string | null => {
+    const own = Object.hasOwn(tools, tool) ? tools[tool] : undefined;
+    if (own) return own.labels?.[language.toLowerCase().startsWith('ja') ? 'ja' : 'en'] ?? null;
+    return Object.hasOwn(CHAT_TOOLS, tool) ? t(`chat.tools.${tool}`) : null;
+};
 
 /** A call's time: milliseconds under a second, then seconds to one place. */
 export const durationText = (ms: number): { key: 'chat.toolTrace.durationMs' | 'chat.toolTrace.durationSeconds'; value: string } => (

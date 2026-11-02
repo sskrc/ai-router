@@ -117,12 +117,20 @@ export interface ChatCardBodyProps {
 export type ChatCardKinds = Readonly<Record<string, ComponentType<ChatCardBodyProps>>>;
 
 /**
- * What an app says of its own tools, by the name the model calls them: what
- * each does and who provides it (the icon of a call, the name it is shown by).
- * AI-Router's own tools are known to the chat (`CHAT_TOOLS`), so an app lists
- * only the tools it offers a turn (`HostToolSpec`).
+ * What an app says of one of its own tools: what it does and who provides it
+ * (the icon of a call), and the name it is shown by in each language the app
+ * speaks (`labels`). A tool with no label of the language is shown by the name
+ * the router sent (its `label`, else the name the model calls it by).
  */
-export type ChatTools = Readonly<Record<string, ChatToolInfo>>;
+export type ChatHostTool = ChatToolInfo & { labels?: Readonly<Partial<Record<'ja' | 'en', string>>> };
+
+/**
+ * What an app says of its own tools, by the name the model calls them.
+ * AI-Router's own tools are known to the chat (`CHAT_TOOLS`, named by the
+ * chat's own words), so an app lists only the tools it offers a turn
+ * (`HostToolSpec`), with its own words for them.
+ */
+export type ChatTools = Readonly<Record<string, ChatHostTool>>;
 
 export interface ChatHost {
     user: ChatHostUser | null;

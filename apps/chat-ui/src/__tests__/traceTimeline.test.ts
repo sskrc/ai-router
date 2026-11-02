@@ -5,7 +5,7 @@ import { CHAT_TOOLS } from '@rag-system/ai-types/chatTools';
 import type { ToolTraceItem } from '../chatTypes';
 import { chatPictures } from '../chatImagePolicy';
 import { fakeChatTransport } from '../testing/fakeChatTransport';
-import { awaitsUser, callEntries, durationText, foldRuns, isPlainLine, operationStatus, runSummary, toolNameKey, type TimelineEntry } from '../traceTimeline';
+import { awaitsUser, callEntries, durationText, foldRuns, isPlainLine, operationStatus, runSummary, toolLabel, type TimelineEntry } from '../traceTimeline';
 
 const pictures = chatPictures(fakeChatTransport().attachmentUrl);
 
@@ -132,12 +132,17 @@ describe('operations', () => {
 });
 
 describe('names and times', () => {
-    it('names a built-in tool by its translation and leaves the others to the server', () => {
-        expect(toolNameKey('run_code')).toBe('chat.tools.run_code');
-        // A tool of the app the chat sits in is named by the translation too (`ChatHost.tools`).
-        expect(toolNameKey('read_file')).toBeNull();
-        expect(toolNameKey('read_file', { read_file: { class: 'read', provider: 'builtin:files' } })).toBe('chat.tools.read_file');
-        expect(toolNameKey('mcp__mail__send')).toBeNull();
+    it('names a tool of AI-Router by the chat\'s translation, a tool of the app by the app\'s words, and leaves the others to the server', () => {
+        const t = (key: string) => `t:${key}`;
+        expect(toolLabel('run_code', {}, 'ja', t)).toBe('t:chat.tools.run_code');
+        // A tool of the app the chat sits in is named by the app's words in the language of the screen (`ChatHost.tools`).
+        const tools = { read_file: { class: 'read', provider: 'builtin:files', labels: { ja: 'ファイルを読む', en: 'Read a file' } } } as const;
+        expect(toolLabel('read_file', {}, 'ja', t)).toBeNull();
+        expect(toolLabel('read_file', tools, 'ja', t)).toBe('ファイルを読む');
+        expect(toolLabel('read_file', tools, 'ja-JP', t)).toBe('ファイルを読む');
+        expect(toolLabel('read_file', tools, 'en', t)).toBe('Read a file');
+        expect(toolLabel('read_file', { read_file: { class: 'read', provider: 'builtin:files' } }, 'en', t)).toBeNull();
+        expect(toolLabel('mcp__mail__send', {}, 'en', t)).toBeNull();
     });
 
     // The key is made from the tool's name, so the catalogs' own check of
