@@ -168,6 +168,10 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 - 生成物: `frontend-web/src/types/settings.generated.ts` は、消えた行の型を持たなくなり、読み込む型 (`AiEndpoint`・`ModelBundle`) も外した。
 - 試験: `bundles_are_a_setting_the_chat_default_may_name` を harness の `turn_settings::tests` へ (`TurnSettings` で)。`the_parallel_limits_of_the_chat_are_checked` と `a_carried_row_is_not_read_from_the_environment` は、行が無くなったので消した (数の範囲は router の `the_turns_numbers_reach_the_harness_inside_its_limits` が持つ)。`secrets_are_not_shown…` は AI の行の部分だけ外した。
 
+### `router_turn::spawn_call` の「ターンを始めたサインインが残っているか」の確認
+
+調整役の決め (2026-11-02): 採る。確かめたこと: 見ているのは `bind_turn_to_session` の `alive` で、ターンを始めたときの**サインイン** (`TurnBinding::Session` は利用者のログインの一つ、`NoAuth` はサインインなしの運用) が今も有効かどうか。SSE の読み手 (`live_turns` の relay) は見ていない。試験 `runtime::session_hold_tests::the_turn_is_held_by_the_sign_in_and_not_by_the_stream` を足した (読み手が登録されていなくても `alive()` は真のまま、サインインなしの運用が終わると偽)。**dev の実物** (使い捨ての会話で、途中で接続を切って `stream?after=` でつなぎ直す) での確認は**未**。
+
 ### 試験の振り分け (B) の台帳
 
 `apps/backend-rs/src/ai_chat/loop_tests/` は始点で 16 ファイル・5,185 行・試験 122 件。1 件ずつ振り分けた結果をここに積む (旧い試験名 → 新しい場所、または重複で消した理由)。
