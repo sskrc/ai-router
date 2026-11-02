@@ -55,3 +55,4 @@ viewer/dist/
 
 # Claude Code agent worktrees (created by parallel subagents)
 .claude/worktrees/
+dist-packages/

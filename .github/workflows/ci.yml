@@ -1,0 +1,201 @@
+# AI-Router の CI。RAG-System の CI から、AI-Router の分だけを持ってきた (ai-router-split-2026-11-02.md)。
+# - backend    : cargo test --workspace / cargo check --workspace --bins / cargo clippy -D warnings。
+#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・ai-harness・ai-router・rag-core。
+# - frontend   : 直下の pnpm の workspace を入れて、ui-kit・chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く
+#                組み込みの例の headless Chrome での確かめ)・ai-types (typecheck)・管理画面・SDK・最小の例。
+# - router-e2e : 本物の ai_router を使い捨ての DB で起こし、最小の例と管理画面を headless Chrome で通す。
+# - ai-worker  : apps/ai-worker/tests (モデル無しで動く。torch・yomitoku が要る試験は飛ぶ)
+# - audit      : cargo audit / pnpm audit --prod / pip-audit。どれも失敗扱い。修正版の無いものだけ理由付きで除外する
+# - tools      : Python のロックとハッシュ付きの一覧の突き合わせ、scripts/ の道具の試験、文書のリンクとコードが名指す文書
+# cargo fmt --check は載せていない (RAG-System と同じ)。
+# 注意: このリポジトリの Actions は、課金の都合で動かせない間は走らない。手元では README の「組む・試す」と同じコマンドを流す。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  backend:
+    name: backend (cargo)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/backend-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/backend-rs
+      - name: ffmpeg・exiftool・ImageMagick (テストが見本の音声・動画を作り、変換器の試験が使う)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libimage-exiftool-perl imagemagick
+      - name: cargo test --workspace --lib
+        run: cargo test --workspace --lib --locked
+      - name: cargo check --workspace --bins
+        run: cargo check --workspace --bins --locked
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings
+
+  frontend:
+    name: frontend (pnpm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        # pnpm のバージョンは直下の package.json の packageManager から取る
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: ui-kit (eslint / tsc / vitest)
+        working-directory: apps/ui-kit
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+      - name: chat-ui (eslint / tsc / vitest と、パッケージ単独のビルド・1 ファイルの束)
+        working-directory: apps/chat-ui
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          pnpm build:bundle
+      - name: chat-ui の組み込みの例 (素の HTML に <ai-chat> を置き、headless Chrome で送信・応答・承認カードまで動かす。google-chrome が要る)
+        working-directory: apps/chat-ui
+        run: pnpm check:example
+      - name: ai-types (Rust の試験が書き出した型が単独で通ること)
+        working-directory: apps/ai-types
+        run: pnpm typecheck
+      - name: 管理画面 (eslint / tsc / vitest / build)
+        working-directory: apps/ai-router-admin
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+      - name: SDK (eslint / tsc / vitest / build)
+        working-directory: apps/ai-router-sdk-ts
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+      - name: 最小の例 (eslint / tsc)
+        working-directory: apps/example-minimal-chat
+        run: |
+          pnpm lint
+          pnpm typecheck
+
+  router-e2e:
+    name: ai_router に本物でつなぐ確かめ (最小の例・管理画面)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/backend-rs
+      - name: ai_router (本物のルーター。確かめが使い捨ての DB で起こす)
+        run: cargo build -p ai-router --bin ai_router --locked
+        working-directory: apps/backend-rs
+      - name: 管理画面の dist
+        working-directory: apps/ai-router-admin
+        run: pnpm build
+      - name: 例を本物のルーターにつないで動かす (headless Chrome で往復・カードの承認と拒否・利用者の分離)
+        working-directory: apps/example-minimal-chat
+        env:
+          AI_ROUTER_BIN: ${{ github.workspace }}/apps/backend-rs/target/debug/ai_router
+        run: pnpm check:example
+      - name: 管理画面の確かめ (本物の ai_router と dist/)
+        working-directory: apps/ai-router-admin
+        run: node e2e/checks.mjs ../backend-rs/target/debug/ai_router
+
+  ai-worker:
+    name: ai-worker (unittest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/ai-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # ai-worker の venv と同じ版 (apps/ai-worker/pyproject.toml の requires-python)
+          python-version: "3.14"
+      - name: 試験の依存 (ハッシュ付きの一覧、wheel だけ)
+        run: |
+          python -m venv /tmp/ai-worker-test
+          /tmp/ai-worker-test/bin/pip install --require-hashes --no-deps -r requirements-test.txt
+      - name: python -m unittest
+        run: /tmp/ai-worker-test/bin/python -m unittest discover -s tests -p "test_*.py"
+
+  tools:
+    name: scripts と文書
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: scripts/ の道具の試験 (gpu_probe.py)
+        run: python3 -m unittest discover -s scripts/tests
+      - name: Python のロックとハッシュ付きの一覧 (uv.lock が pyproject.toml に合い、一覧が uv.lock の書き出しと同じ)
+        run: |
+          python3 -m venv /tmp/uv
+          /tmp/uv/bin/pip install uv==0.13.1
+          scripts/hashed-locks.py --uv /tmp/uv/bin/uv check
+      - name: 文書のリンク切れ (docs/AI の写しは元のリポジトリの文書へのリンクを持つので、見ない)
+        run: scripts/check-doc-links.py
+      - name: コードが名指す文書と番号
+        run: scripts/check-code-doc-refs.py
+
+  audit:
+    name: audit (cargo audit / pnpm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        working-directory: apps/backend-rs
+        run: cargo audit
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: pnpm audit --prod
+        run: pnpm audit --prod --audit-level high
+      - name: pip-audit (ハッシュ付きの一覧。scripts/audit-deps.sh python と同じ)
+        run: |
+          python3 -m venv /tmp/pip-audit
+          /tmp/pip-audit/bin/pip install pip-audit==2.10.1
+          PIP_AUDIT=/tmp/pip-audit/bin/pip-audit scripts/audit-deps.sh python

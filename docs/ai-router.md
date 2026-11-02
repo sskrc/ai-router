@@ -26,7 +26,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 
 - 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
-- セットアップ (R7): `async-setup.sh` が AI-Router を入れる (ユニット `rag-ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン)。RAG-System と同じ機械に入れる形と、AI-Router だけのノード (`RAG_NODE_ROLE = "ai"`) がある ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))
+- セットアップ (R7): `async-setup.sh` が AI-Router を入れる (ユニット `rag-ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン)。RAG-System と同じ機械に入れる形と、AI-Router だけのノード (`RAG_NODE_ROLE = "ai"`) がある ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))
 
 ## 組む・動かす
 
@@ -38,7 +38,7 @@ cargo build --release -p ai-router            # target/release/ai_router
 ai_router --config /etc/rag-system/ai-router.toml serve
 ```
 
-セットアップは、ユニット・設定ファイル・最初の表・管理トークン・Caddy での公開 (TLS は前に置くプロキシで終端) まで入れます ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))。手で動かす `serve` は、**同じ機械か信頼できる閉じた経路だけ**に向けてください。待ち受けは平文の HTTP です。
+セットアップは、ユニット・設定ファイル・最初の表・管理トークン・Caddy での公開 (TLS は前に置くプロキシで終端) まで入れます ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))。手で動かす `serve` は、**同じ機械か信頼できる閉じた経路だけ**に向けてください。待ち受けは平文の HTTP です。
 
 ## 設定ファイル (TOML)
 
@@ -767,7 +767,7 @@ cd apps/ai-router-admin
 node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 ```
 
-設定ファイルの `admin_ui_dir` に `dist/` を指すと、AI-Router が **`/ui/`** で配ります (`/` は `/ui/` へ移す)。`admin_ui_dir` が無ければ、画面は出ません。AI-Router を外に開いていても (`AI_ROUTER_PUBLIC`)、`/ui/` と `/admin/` は、セットアップでは既定で外に出しません (`AI_ROUTER_ADMIN_PUBLIC = false`。コンテナの中の 127.0.0.1 からだけ。外から使うなら `true`。[セットアップ](setup.md))。 `admin_ui_dir` がリンクなら、要求ごとにその先を見るので、新しいビルドへリンクを付け替えれば、再起動なしで次の要求から新しい画面になります (セットアップはそうして置きます)。
+設定ファイルの `admin_ui_dir` に `dist/` を指すと、AI-Router が **`/ui/`** で配ります (`/` は `/ui/` へ移す)。`admin_ui_dir` が無ければ、画面は出ません。AI-Router を外に開いていても (`AI_ROUTER_PUBLIC`)、`/ui/` と `/admin/` は、セットアップでは既定で外に出しません (`AI_ROUTER_ADMIN_PUBLIC = false`。コンテナの中の 127.0.0.1 からだけ。外から使うなら `true`。[セットアップ](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md))。 `admin_ui_dir` がリンクなら、要求ごとにその先を見るので、新しいビルドへリンクを付け替えれば、再起動なしで次の要求から新しい画面になります (セットアップはそうして置きます)。
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
@@ -848,7 +848,7 @@ let answer = router.capabilities().await?;                                     /
 | `ai_router_url` (環境 `AI_ROUTER_URL`) | AI-Router の URL。空なら AI の機能は出ません |
 | `ai_router_token` (環境 `AI_ROUTER_TOKEN`、秘密) | AI-Router に出すトークン。設定画面と `/api/setup/defaults` は中身を出さず、空欄で保存すると設定済みのものが残ります |
 
-セットアップは、`AI_ROUTER_URL` を (同じ機械に AI-Router を入れるなら) `http://127.0.0.1:<AI_ROUTER_LISTEN_PORT>` に、`AI_ROUTER_TOKEN` を (書かなければ) 自分が作った `rag-system` のトークンにして `backend.env` に書きます ([setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))。設定画面で変えれば、すぐ次の巡回から使います。
+セットアップは、`AI_ROUTER_URL` を (同じ機械に AI-Router を入れるなら) `http://127.0.0.1:<AI_ROUTER_LISTEN_PORT>` に、`AI_ROUTER_TOKEN` を (書かなければ) 自分が作った `rag-system` のトークンにして `backend.env` に書きます ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード))。設定画面で変えれば、すぐ次の巡回から使います。
 
 ### 使える機能は AI-Router の答え
 

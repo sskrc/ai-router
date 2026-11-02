@@ -67,3 +67,12 @@ docs/AI/
 
 文書は、それが説明している修正と**同じコミット**に入れて push する。
 `docs/AI/` を後回しにしない。
+
+## このリポジトリについて
+
+AI-Router は、2026-11-02 に RAG-System (`sskrc/RAG-System-2`) から分けたリポジトリである。分けた経緯と、元のリポジトリに残したものは [docs/AI/prs/repo-split-2026-11-02.md](docs/AI/prs/repo-split-2026-11-02.md) にある。
+
+- 分ける前の記録のうち、このリポジトリのコードや文書が名指すものは `docs/AI/` に**写して**ある。一覧は `docs/AI/imported-from-rag-system.txt`。写しは分けた時点のもので、元のリポジトリの文書とは別に変わる。写しの中の他の文書へのリンクは、元のリポジトリにあるものを指すので、`scripts/check-doc-links.py` は写しを読まない。ここで新しく書いた記録は読む。
+- 分けた後の作業の記録は、このリポジトリの `docs/AI/` に書く。RAG-System の側の作業は、そちらの `docs/AI/` に書く。両方に関わる話は、それぞれに書いて互いの文書名を言う (パスでなくファイル名だけ)。
+- `apps/backend-rs/core/` (`rag-core`) は RAG-System の `rag-core` の写しで、このあと別々に直される。ずれて困るものは、同じ内容であることを見る試験を両方に置く (一覧は repo-split の記録の「ずれの恐れがある写し」)。片方を直したらもう片方も見る。
+- インストーラ (`async-setup.sh`・`setup/`) はこの最初の切り出しでは RAG-System に残っている。このリポジトリの `setup/constants.json` と `scripts/setup/gpu_probe.py` は、`rag-core` が読むために置いてある写しである。

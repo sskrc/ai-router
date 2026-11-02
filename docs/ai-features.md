@@ -71,7 +71,7 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 
 どのモデルを使うかは用途で決まります。チャットは割り当て (`ai_assignments.chat`) の AI-Router のモデルを使い、チャット画面のヘッダで任意のモデル (行か束) へ切り替えられます。選択はブラウザに残り、リクエストの `model_id` で送られます。キャプションは、キャプションに割り当てたモデルのうち、AI-Router が落ちていないと答え、画像を読めるものを、バッチごとに 1 つ選び、窓の頼みごとの `model` にその `id` のまま入れます。どのグループのどの行を載せるかは AI-Router が決めます。割り当てが `[]` なら、インデックスはキャプション無しで完了します。
 
-URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (`RAG_NODE_ROLE=ai`、トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
+URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (`RAG_NODE_ROLE=ai`、トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
 
 バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
@@ -189,7 +189,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (AI-Router・バックエンド)・rag-index だけで、nftables が絞ります。別の機械から使うときは、AI-Router がトークンを確かめます ([architecture.md](architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (AI-Router・バックエンド)・rag-index だけで、nftables が絞ります。別の機械から使うときは、AI-Router がトークンを確かめます ([architecture.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
@@ -309,7 +309,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 | Yomitoku OCR | auto (既定。空きメモリの多い GPU) / cuda:N / cpu (`AI_OCR_DEVICE`。管理画面の「RAG インデックス設定」の「OCR のデバイス」でも変えられ、次の OCR から変わる。CUDA が無いときとロード失敗時は CPU に自動フォールバック) |
 | Real-ESRGAN | Vulkan |
 
-どの GPU があるかは、セットアップがコンテナの中で 1 回調べて `/etc/rag-system/gpu.json` に書いたもので決まります ([setup.md](setup.md) の「GPU 対応」)。
+どの GPU があるかは、セットアップがコンテナの中で 1 回調べて `/etc/rag-system/gpu.json` に書いたもので決まります ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md) の「GPU 対応」)。
 
 ## 起動時ベンチマーク
 

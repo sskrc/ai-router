@@ -80,11 +80,24 @@ def committable_paths():
     return paths
 
 
+def imported_records():
+    """The records copied from RAG-System when this repository was split off
+    (docs/AI/imported-from-rag-system.txt, one path per line). They link to
+    documents that stayed there, so they are not read; a record written here is."""
+    listing = os.path.join(ROOT, 'docs', 'AI', 'imported-from-rag-system.txt')
+    if not os.path.exists(listing):
+        return set()
+    with open(listing, encoding='utf-8') as source:
+        return {os.path.join(ROOT, line.strip()) for line in source if line.strip()}
+
+
 def main():
     committable = committable_paths()
+    imported = imported_records()
     files = [os.path.join(ROOT, 'README.md')]
     for directory, _, names in os.walk(os.path.join(ROOT, 'docs')):
-        files += [os.path.join(directory, name) for name in names if name.endswith('.md')]
+        files += [os.path.join(directory, name) for name in names
+                  if name.endswith('.md') and os.path.join(directory, name) not in imported]
     broken = []
     for path in sorted(files):
         for number, line in prose_lines(path):
