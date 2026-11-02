@@ -317,3 +317,34 @@ pub fn is_generic_help_reply(content: &str) -> bool {
         || text.contains("how can i help")
         || text.contains("what would you like")
 }
+
+#[cfg(test)]
+mod reply_language_tests {
+    use super::*;
+
+    /// AR-35: in an English turn, no nudge asks for the answer in Japanese,
+    /// and each one carries the English reply instruction; so does the image
+    /// description the vision model is asked for.
+    #[test]
+    fn an_english_turn_is_not_nudged_into_japanese() {
+        let en = crate::language::Language::En;
+        let ctx = ChatSessionState {
+            language: en,
+            ..Default::default()
+        };
+        let mut ledger = FileOperationLedger::default();
+        ledger.record(&crate::testing::files_hosts().index(), "write_file", &json!({"target": "/a.txt"}), Some("denied"));
+        let nudges = [
+            generic_tool_result_reprompt(en).to_string(),
+            retryable_tool_error_reprompt(&ctx).to_string(),
+            unfinished_work_reprompt(&ledger, &[], en).unwrap().to_string(),
+        ];
+        for nudge in &nudges {
+            assert!(!nudge.contains("日本語で"), "{nudge}");
+            assert!(nudge.contains("Reply in natural English"), "{nudge}");
+        }
+        let prompt = en.image_description_prompt("what is this?");
+        assert!(!prompt.contains("日本語"), "{prompt}");
+        assert!(prompt.contains("in English"), "{prompt}");
+    }
+}

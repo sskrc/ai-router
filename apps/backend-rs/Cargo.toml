@@ -46,7 +46,6 @@ rag-core = { path = "core" }
 # The shapes the chat reads of an app that hosts it (the status, the conversations,
 # the jobs): this crate answers them (ai-router-split-2026-11-02.md).
 ai-contract = { path = "contract" }
-ai-harness = { path = "harness" }
 # What an app that calls a turn reads and writes: its tools, the events, how a tool
 # fails. The files' tools are written with it alone (ai-router-split-2026-11-02.md).
 ai-host-contract = { path = "host-contract" }
@@ -152,7 +151,6 @@ strip = "debuginfo"
 [dev-dependencies]
 # The setup's shell and the source scans of rag-core's test support.
 rag-core = { path = "core", features = ["test-support"] }
-ai-harness = { path = "harness", features = ["ts", "test-support"] }
 # The TypeScript types of the settings, written into the web app by a test
 # of `common::settings` (architecture-review-settings-2026-10-17.md).
 ts-rs = "12.0.1"

@@ -100,3 +100,108 @@ pub async fn unless_turn_stopped<T>(
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pid_alive(pid: i32) -> bool {
+        // A zombie is gone for this purpose: its program has been killed.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'))
+            .unwrap_or(false)
+    }
+
+    /// CS1: a program that never ends by itself is killed, with its group, by
+    /// the stop of the turn, and the call says it was stopped.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_kills_the_program_a_call_waits_on() {
+        let dir = std::env::temp_dir().join(format!("chat-stop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("pid");
+        let child_file = dir.join("child");
+        let stop = tokio_util::sync::CancellationToken::new();
+        let script = format!("echo $$ > {}; sleep 300 & echo $! > {}; wait", pid_file.display(), child_file.display());
+        let work = run_turn_stoppable(stop.clone(), async move {
+            unless_turn_stopped(async {
+                let mut command = tokio::process::Command::new("sh");
+                command.args(["-c", &script]);
+                rag_core::process::run_capped(command, std::time::Duration::from_secs(300), 1024)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| ToolError::from(error.to_string()))
+            })
+            .await
+        });
+        let task = tokio::spawn(work);
+        let read_pid = |file: &std::path::Path| {
+            std::fs::read_to_string(file).ok().and_then(|text| text.trim().parse::<i32>().ok())
+        };
+        let (mut leader, mut grandchild) = (None, None);
+        for _ in 0..100 {
+            (leader, grandchild) = (read_pid(&pid_file), read_pid(&child_file));
+            if leader.is_some() && grandchild.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let (leader, grandchild) = (leader.expect("the program started"), grandchild.expect("and its child"));
+        assert!(pid_alive(leader) && pid_alive(grandchild));
+        stop.cancel();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the call ended at the stop")
+            .unwrap();
+        assert_eq!(outcome.unwrap_err().message, crate::turn_stop::stopped_error().message);
+        for _ in 0..100 {
+            if !pid_alive(leader) && !pid_alive(grandchild) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!pid_alive(leader), "the program was killed");
+        assert!(!pid_alive(grandchild), "and what it started");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// CS1: a call that comes after the stop does not start.
+    #[tokio::test]
+    async fn a_call_after_the_stop_does_not_start() {
+        let stop = tokio_util::sync::CancellationToken::new();
+        stop.cancel();
+        let started = std::sync::atomic::AtomicBool::new(false);
+        let outcome = run_turn_stoppable(stop, unless_turn_stopped(async {
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }))
+        .await;
+        assert!(outcome.is_err() && !started.load(std::sync::atomic::Ordering::SeqCst));
+        // Outside a turn nothing is stopped.
+        assert!(unless_turn_stopped(async { Ok(1) }).await.is_ok());
+    }
+
+    /// SD-42: a turn started from a session is stopped the moment the session
+    /// is not one any more, even if nobody called stop.
+    #[tokio::test]
+    async fn a_turn_stops_when_its_session_ends() {
+        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let session_alive: SessionAlive = {
+            let alive = alive.clone();
+            Arc::new(move || alive.load(std::sync::atomic::Ordering::SeqCst))
+        };
+        let stop = tokio_util::sync::CancellationToken::new();
+        run_turn_bound(stop.clone(), Some(session_alive), async {
+            assert!(!turn_stopped(), "the session holds");
+            alive.store(false, std::sync::atomic::Ordering::SeqCst);
+            assert!(turn_stopped(), "the session ended: the next step is not taken");
+            tokio::time::timeout(std::time::Duration::from_secs(1), until_turn_stopped())
+                .await
+                .expect("a tool that is running is let go of");
+        })
+        .await;
+        assert!(stop.is_cancelled());
+        // No session to look at: only the stop flag counts.
+        let plain = tokio_util::sync::CancellationToken::new();
+        assert!(!run_turn_bound(plain, None, async { turn_stopped() }).await);
+    }
+}

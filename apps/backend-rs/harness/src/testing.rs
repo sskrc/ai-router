@@ -76,11 +76,43 @@ pub struct MemoryFiles {
     lists: std::sync::atomic::AtomicUsize,
     rows: Mutex<Vec<KeptFile>>,
     bytes: Mutex<HashMap<(String, String), Vec<u8>>>,
+    /// Where the bytes are also kept as files, for the tools that read a path.
+    dir: Mutex<Option<PathBuf>>,
+}
+
+impl Drop for MemoryFiles {
+    fn drop(&mut self) {
+        if let Some(dir) = self.dir.lock().unwrap().take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 
 impl MemoryFiles {
+    /// The path the bytes filed under `id` are kept at, made when asked.
+    fn place(&self, session_id: &str, id: &str) -> PathBuf {
+        let mut dir = self.dir.lock().unwrap();
+        let root = dir.get_or_insert_with(|| {
+            let root = std::env::temp_dir().join(format!("rag-memory-files-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&root).expect("a directory for the files");
+            root
+        });
+        let folder = root.join(session_id);
+        std::fs::create_dir_all(&folder).expect("a directory for the conversation");
+        folder.join(id)
+    }
+
+    /// A file a tool made in the conversation `session_id`, for `uid`.
+    pub fn make(&self, uid: u32, session_id: &str, id: &str, name: &str, mime: &str, bytes: &[u8]) {
+        let row = FileRow { id: id.to_string(), name: name.to_string(), mime: mime.to_string(), kind: if mime.starts_with("image/") { "image" } else { "document" }.to_string(), size: bytes.len() as i64 };
+        self.rows.lock().unwrap().push((session_id.to_string(), String::new(), uid, row, Maker::Assistant));
+        self.bytes.lock().unwrap().insert((session_id.to_string(), id.to_string()), bytes.to_vec());
+        let _ = std::fs::write(self.place(session_id, id), bytes);
+    }
+
     /// A file the user attached to the conversation `session_id`.
     pub fn attach(&self, uid: u32, session_id: &str, id: &str, name: &str, mime: &str, bytes: &[u8]) {
+        let _ = std::fs::write(self.place(session_id, id), bytes);
         let row = FileRow { id: id.to_string(), name: name.to_string(), mime: mime.to_string(), kind: "document".to_string(), size: bytes.len() as i64 };
         self.rows.lock().unwrap().push((session_id.to_string(), String::new(), uid, row, Maker::User));
         self.bytes.lock().unwrap().insert((session_id.to_string(), id.to_string()), bytes.to_vec());
@@ -121,8 +153,9 @@ impl ChatFiles for MemoryFiles {
             .collect())
     }
 
-    fn path_of(&self, _: &str, _: &str) -> Option<PathBuf> {
-        None
+    fn path_of(&self, session_id: &str, id: &str) -> Option<PathBuf> {
+        let path = self.place(session_id, id);
+        path.is_file().then_some(path)
     }
 
     fn staged(&self, _: u32, _: &str) -> Option<StagedFile> {
@@ -131,6 +164,7 @@ impl ChatFiles for MemoryFiles {
 
     async fn write_bytes(&self, session_id: &str, id: &str, bytes: &[u8]) -> bool {
         self.bytes.lock().unwrap().insert((session_id.to_string(), id.to_string()), bytes.to_vec());
+        let _ = std::fs::write(self.place(session_id, id), bytes);
         true
     }
 
@@ -213,6 +247,27 @@ impl CodeFiles for NoApp {
 impl ImageCopies for NoApp {
     async fn copy_bytes(&self, bytes: Vec<u8>, _: &str) -> Result<ImageCopy, String> {
         Ok(ImageCopy { bytes, mime: "image/jpeg" })
+    }
+
+    async fn copy_thumbnail(&self, bytes: Vec<u8>, _: &'static str) -> Result<ImageCopy, String> {
+        Ok(ImageCopy { bytes, mime: "image/webp" })
+    }
+}
+
+/// A converter that has no program: a picture (it starts as a PNG does) comes
+/// back as a "JPEG" (the marks of one in front of its bytes), and what is not a
+/// picture is refused, as the real converter refuses it.
+pub struct FakeImages;
+
+#[async_trait::async_trait]
+impl ImageCopies for FakeImages {
+    async fn copy_bytes(&self, bytes: Vec<u8>, _: &str) -> Result<ImageCopy, String> {
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || !bytes.windows(4).any(|window| window == b"IHDR") {
+            return Err("not a picture".to_string());
+        }
+        let mut copy = vec![0xFF, 0xD8, 0xFF];
+        copy.extend(bytes);
+        Ok(ImageCopy { bytes: copy, mime: "image/jpeg" })
     }
 
     async fn copy_thumbnail(&self, bytes: Vec<u8>, _: &'static str) -> Result<ImageCopy, String> {
@@ -345,6 +400,14 @@ impl OwnHosts for FilesApp {
         ToolIndex::new(files_rows())
     }
 
+    fn prompt(&self) -> AppPrompt {
+        AppPrompt {
+            filed_sound_hint: "文字にするなら media_transcript に {reference} を渡します。".to_string(),
+            filed_image_hint: "画像の中身を見るには、上の chat:<id> を open_original_file に渡します。".to_string(),
+            ..AppPrompt::default()
+        }
+    }
+
     async fn run_named(&self, _: &ChatContext, _: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
         let target = call.arguments.get("target").and_then(Value::as_str).unwrap_or("");
         if call.name == "read_file" && target.contains("no-such") {
@@ -352,6 +415,14 @@ impl OwnHosts for FilesApp {
         }
         FILE_READS.contains(&call.name.as_str()).then(|| Ok(ToolResult::ok(&call.name, &call.id, step, format!("{} の結果", call.name))))
     }
+}
+
+/// `test_chat` whose pictures go through `FakeImages`.
+pub fn test_chat_with_images() -> TestChat {
+    let mut chat = test_chat();
+    chat.context.images = Arc::new(FakeImages);
+    chat.context.own = Arc::new(FilesApp);
+    chat
 }
 
 /// `test_chat` with the app of `FakeFiles` as the app that runs the loop.

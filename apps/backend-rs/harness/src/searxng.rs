@@ -743,3 +743,111 @@ pub fn searxng_summary(
 
     lines.join("\n").trim().to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{test_chat_with_images, AllUp};
+
+    /// A SearXNG that answers every search with one result, on an ephemeral
+    /// port. It serves under `/hidden/search`, the path the test puts in
+    /// SEARXNG_URL.
+    async fn searxng_stub() -> String {
+        let app = axum::Router::new().route(
+            "/hidden/search",
+            axum::routing::get(|| async {
+                axum::Json(json!({"results": [{
+                    "title": "公開ページ",
+                    "url": "https://example.com/page",
+                    "content": "本文"
+                }]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        address.to_string()
+    }
+
+    /// SE-76: a successful search wrote "Search URL: <SEARXNG_URL>/search"
+    /// into its summary, and the same value into its structured results. The
+    /// summary is the tool message the model gets (and its provider), and,
+    /// for an approved card, the context in the response a non-admin user
+    /// receives. An admin who put credentials, a secret path or an internal
+    /// host name in SEARXNG_URL had it handed to every user and the model,
+    /// where SR-24 and SC-50 keep it from them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_successful_search_does_not_hand_out_the_searxng_address() {
+        let address = searxng_stub().await;
+        // The machine says where the search is: with credentials and a secret path.
+        let deployment = FixedDeployment { search: SearchConfig { enabled: true, url: format!("http://u:p@{address}/hidden"), ..SearchConfig::default() }, ..FixedDeployment::default() };
+        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment, ..Default::default() }), ..crate::testing::test_chat().context };
+        let args = json!({"query": "q"});
+        let result = run_web_search(&state, &args, "call-1", 0, None).await;
+        let card = crate::approval::execute_web_search_operation(
+            &state,
+            &json!({"kind": "web_search", "arguments": {"tool": "web_search", "arguments": args}}),
+        )
+        .await;
+
+        let result = result.unwrap();
+        assert!(result.content.contains("https://example.com/page"), "{}", result.content);
+        let message = crate::prompt::tool_result_message(&result, &ChatSessionState::default());
+        let card = card.unwrap();
+        for (what, text) in [
+            ("content", result.content.clone()),
+            ("tool message", message.to_string()),
+            ("raw", result.raw.clone().unwrap().to_string()),
+            ("operation_result", result.operation_result.clone().unwrap().to_string()),
+            ("card response", card.to_string()),
+        ] {
+            for secret in ["u:p@", "/hidden", "127.0.0.1", "Search URL", "search_url"] {
+                assert!(!text.contains(secret), "{what} has {secret}: {text}");
+            }
+        }
+    }
+
+    /// chat-ui-feedback-2026-10-29.md U7: a thumbnail is fetched (following
+    /// a redirect), made again as WebP and filed under the turn's message;
+    /// one that is not a picture, or has no URL, gets no `thumbnail_id`.
+    #[tokio::test]
+    async fn the_thumbnails_are_fetched_made_again_and_filed() {
+        use axum::routing::get;
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR a picture".to_vec();
+        let app = axum::Router::new()
+            .route("/a.png", get(move || async move { ([("Content-Type", "text/html")], png) }))
+            .route("/r", get(|| async { (axum::http::StatusCode::FOUND, [("Location", "/a.png")]) }))
+            .route("/x", get(|| async { ([("Content-Type", "image/png")], "<html>not a picture</html>") }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = format!("http://{address}");
+
+        let chat = test_chat_with_images();
+        let state = chat.context.clone();
+        let turn = TurnRecord { session_id: "s1".to_string(), assistant_message_id: "m1".to_string() };
+        let egress = state
+            .clients
+            .egress_with(rag_core::egress_proxy::EgressPolicy::custom(vec![address.port()], |ip| ip.is_loopback()))
+            .await
+            .unwrap();
+        fn any_url(raw: &str) -> Result<url::Url, String> {
+            url::Url::parse(raw).map_err(|error| error.to_string())
+        }
+        let mut images = vec![
+            json!({"title": "a", "thumbnail_url": format!("{base}/a.png")}),
+            json!({"title": "moved", "image_url": format!("{base}/r"), "thumbnail_url": ""}),
+            json!({"title": "html", "thumbnail_url": format!("{base}/x")}),
+            json!({"title": "none"}),
+        ];
+        attach_thumbnails(&state, &turn, &mut images, &egress, any_url).await;
+
+        for image in &images[..2] {
+            let id = image["thumbnail_id"].as_str().unwrap_or_else(|| panic!("{image}"));
+            // Filed under the turn's message, as what the converter made.
+            assert!(chat.files.bytes_of("s1", id).is_some(), "{image}");
+        }
+        assert!(images[2].get("thumbnail_id").is_none(), "{}", images[2]);
+        assert!(images[3].get("thumbnail_id").is_none());
+    }
+}

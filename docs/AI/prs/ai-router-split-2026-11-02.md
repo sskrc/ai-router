@@ -104,6 +104,13 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 - 移したもの: モデルの表 (`ImageUpscaleModelSpec`・`IMAGE_UPSCALE_MODELS`、`native_model_name` を持つ) とプログラムの既定の場所 (`DEFAULT_BINARY`) は、AI-Router だけが読むので `router/src/upscale_models.rs` に。`ai-contract` の `image_upscale` には、RAG-System も読む出力の形式 (`IMAGE_UPSCALE_OUTPUT_FORMAT`) だけが残り、rag-core の `image_upscale` は、その再エクスポートと、渡せる拡張子 (形式の表の `upscale_in`) だけになった。
 - 試験: `an_upscale_is_offered_with_the_models_the_router_lists` (AI-Router の答えを変えると、選択肢・既定が変わる。モデルが空・`upscale` が無いときは出さない)・`the_model_is_one_the_router_lists` (`choose_model`)・`the_engines_are_asked_with_the_capabilities_and_kept_while_the_router_is_slow` に `upscale` を足した (偽の AI-Router の HTTP で、届いた答えが残る・404 で空になる)・`an_upscale_is_offered_while_the_router_has_an_upscaler_that_answers` に「モデルが空」「engines を言わない」を足した。確かめた: `cargo test` (fs 1,504・router 324・rag-core 511 ほか)・clippy 0 件・`scripts/check-settings-registry.sh`。
 
+### 1-g (済み). `fs` はハーネスに頼らない
+
+- `fs` の `Cargo.toml` から `ai-harness` を外した (dependency も dev-dependency も 0。`cargo tree -p fs | grep ai-harness` は空)。
+- 消したもの: `ai_chat/loop_tests/` (全部)・`ai_chat/loop_entry.rs`・`ServerChat` の試験用の `core`・`Deref`・`ServerHosts`・`NoCodeFiles`・`ServerImages`・`impl Reachability for Liveness`・`ChatRequest::host_tools`・`ServerState` の試験用の `core`・`deployment_env.rs` の `EnvDeployment` (ハーネスのターンの設定を環境から読んでいた。残したのは、カードの期限・直接の画像の許可と上限の 3 つの環境変数の読みだけ)・モデルの題付けの試験専用のコード。
+- 件数: `cargo test --workspace` 2,473 件 (基準 2,466 件)。fs の試験が減った分は harness へ移り (台帳)、モデルの題付けの試験 2 件と `a_turn_on_a_bundle_records…` の 1 件は、仕組みが本番に無かったので仕組みごと消した。
+- 最終の台帳は上の表。`loop_tests/` に 124 件あった試験は、harness へ 100 件ほど・host-contract へ 1 件・fs の本来の置き場へ書き直し・消したものは理由つき、のどれかになっている。
+
 ### 1-g (一部). `ServerChat` の本番は `ChatContext` を持たない
 
 - 本番の `ServerChat` は、設定 (`settings`)・カードの置き場 (`pending`: `SqlitePending`)・会話のファイルの置き場 (`chat_files`: `PoolChatFiles`)・`liveness`・`app`・`chat` を直に持つ。ハーネスのループを `fs` で動かす入口の `ChatContext` (`core`)・`Deref`・`with_core`・`over`・`core()` と、それを作るための `ServerHosts`・`NoCodeFiles`・`ServerImages`・`impl CurrentSettings for SettingsStore` は、**`#[cfg(test)]` だけ**にした (残っている `fs_host` の試験が、ループを通して `FsHost` を確かめているため。1-f の担当が `HostTools` の口を直に呼ぶ形に書き直したら消す)。
@@ -189,6 +196,20 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 | `tool_spec::the_prompt_guides_the_tools_offered` | harness の `prompt::tests::the_prompt_guides_the_tools_offered` (組み込みの `todo_write`・遅延の `run_code` の案内。出したものだけ)・fs の `fs_host::tests::the_rules_guide_the_tools_offered` (ターンに渡す `app_rules` に、出しているファイルのツールの案内だけが載る) |
 
 件数: `ai_chat/` の試験は 196 → 198 (消した 9 = `schema` 4 + `tool_spec` 5、足した 11 = `host_schema` 4・`fs_host` 5・`loop_entry` 2)、harness は 169 → 173、router は 347 → 348 (`chatTools` の生成)。`fs_host`・`fs_helpers`・`operations`・`safety`・`edit_match`・`grep_tool`・`tools`・`text_diff` の試験は 1 件も減っていない。
+
+| `fs_host::tests` の既存 5 件 (ハーネスのループを通っていたもの) | **fs に残し、`HostTools::call` の `Preview`/`Execute` を直に呼ぶ形に書き直した**: `the_app_offers_the_files_tools_with_the_facts_of_the_rows` (「子のツールの選び」の確認は、`reads`・`approval` の事実の確認に替え、子の選び自体は harness の `subagent` の側)・`a_card_of_the_files_is_the_card_the_screen_knows`・`the_apps_answers_carry_what_the_tools_said` は同じ名前で書き直し、`a_child_is_given_the_files_tools_by_what_they_do` は最初の試験に併せ、`a_turn_changes_the_files_through_the_app` は `a_change_of_the_files_is_a_card_and_the_click_makes_it` に (カードが止める・「常に許可」・ターンの続きはループの振る舞いで、harness の `host_tools::tests` (`full_access_and_always_allow_run_the_card_inside_the_turn` ほか) が持つ)。`FileTool` の名前が harness の組み込みの名前と重ならない確認は、fs から harness を読めないので外した (呼び手のツールが組み込みの名前を取ると AI-Router がターンの始まりで断る: harness の `HostToolError::TakenByBuiltin` の試験) |
+| `mcp::filing_tests` 4 件 (`a_pictures_and_sounds_of_a_result_are_filed_in_the_conversation`・`a_card_that_is_run_files_the_result_under_its_message`・`a_picture_is_shown_to_a_row_that_takes_images`・`a_sound_is_known_by_its_bytes`) | harness の `mcp::server_free_tests::filing_tests` (同じ名前)。ImageMagick とプールの代わりに `testing::FakeImages` (PNG の見出しを持つものだけを「JPEG」に直し、他は断る) と `MemoryFiles` (バイトを一時のファイルにも置く) |
+| `run_code::*` 2 件 | harness の `run_code::figure_tests`・`chat_file_tests` (同じ名前)。`MemoryFiles::make` が会話の中で作られたファイルを持つ |
+| `searxng::*` 2 件 | harness の `searxng::tests` (同じ名前)。環境変数 `SEARXNG_URL` の代わりに `FixedDeployment` の検索の欄。サムネイルは `FakeImages` で (WebP の 320x240 への縮小の確認は変換器の性質なので外し、「取って・つなぎ直して・会話に置いた」ことまでを確かめる) |
+| `llm_calls::a_turn_on_a_bundle_records_its_row_and_the_next_goes_on_with_it` | **消した**。次のターンが前に答えた行を続ける動作はハーネスのループを fs で動かす駆動役にだけあり、本番 (AI-Router のターン) は行を AI-Router が選ぶ。読み手の無くなった `AiChatStore::last_answering_row` も消した (行を書く `set_message_row` は残る) |
+| `persistence::a_model_title_loses_its_quotes_prefix_and_full_stop`・`a_reply_that_is_not_a_title_keeps_the_automatic_one` | **消した**。モデルに会話の題を付けさせる仕組み (`name_first_turn`・`clean_llm_title` ほか) は試験専用のコードで、本番は最初の発言の 1 行目から付ける `auto_title` だけだった。仕組みごと消した |
+| `persistence::a_stop_kills_the_program_a_call_waits_on`・`a_call_after_the_stop_does_not_start`・`a_turn_stops_when_its_session_ends` | harness の `turn_stop::tests` (同じ名前)。`only_the_owner_stops_a_turn` は fs に残し、ハーネスの停止を読む 2 行だけ外した |
+| `runtime::an_english_turn_is_not_nudged_into_japanese` | harness の `loop_support::reply_language_tests` (同じ名前) |
+| `attachments::an_endless_ollama_vision_reply_is_cut_at_the_limit` | harness の `llm_calls::slot_tests::an_endless_ollama_vision_reply_is_cut_at_the_limit` |
+| `safety::pending_store_round_trip_enforces_uid_and_consumes`・`unknown_pending_operation_is_rejected` | fs に残し、ストアの口 (`state.pending.put`/`take`) を直に呼ぶ形に書き直した |
+| `turn_context::a_place_is_looked_up_again_as_the_user` | `place_in_storage` を直に呼ぶ形に書き直した (質問の組み立ては harness の `ask_user` の試験) |
+| `fs_helpers::a_file_over_the_cap_is_refused_before_it_is_read` | fs に残し、`rag_core::util::read_capped_path` を呼ぶ形に |
+| `operations::*` の 12 か所ほか (ファイルのツールの安全の試験) | fs に残し、ハーネスの `dispatch_tool` の代わりに、ファイルの道具を直に走らせる試験用の入口 `fs_host::run_file_tool` と `execute_card` を呼ぶ形に |
 
 harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 

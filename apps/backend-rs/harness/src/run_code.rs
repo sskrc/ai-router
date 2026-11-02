@@ -481,3 +481,68 @@ pub async fn run_code_impl(
 
     Ok(result)
 }
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+    use crate::code_sandbox::SandboxOutput;
+    use crate::testing::test_chat_with_images;
+
+    fn output(name: &str, mime: &str, bytes: Vec<u8>) -> SandboxOutput {
+        SandboxOutput { name: name.to_string(), mime: mime.to_string(), bytes }
+    }
+
+    /// SD-22: a figure the model's own code wrote is not handed on as it
+    /// is. What is not an image, whatever its name and type say, is left
+    /// on the screen; what is one goes as the converter's JPEG, not as the
+    /// bytes the sandbox wrote. An SVG is not a figure for the model. (The
+    /// converter is made up here: it takes what starts as a PNG with a header.)
+    #[tokio::test]
+    async fn the_model_is_shown_a_converted_copy_of_a_figure() {
+        let chat = test_chat_with_images();
+        let fake = output("chart.png", "image/png", b"\x89PNG\r\n\x1a\nnot really a picture".to_vec());
+        let svg = output("chart.svg", "image/svg+xml", b"<svg/>".to_vec());
+        let text = output("note.txt", "text/plain", b"hello".to_vec());
+        let (images, skipped) = figure_copies_for_model(&chat.context, &[fake, svg, text]).await;
+        assert!(images.is_empty(), "{images:?}");
+        assert_eq!(skipped, 1);
+
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR a picture".to_vec();
+        let (images, skipped) = figure_copies_for_model(&chat.context, &[output("chart.png", "image/png", png.clone())]).await;
+        assert_eq!(skipped, 0);
+        let copy = BASE64_STANDARD.decode(&images[0]).unwrap();
+        assert!(copy.starts_with(&[0xff, 0xd8]), "a JPEG the converter wrote");
+        assert_ne!(copy, png);
+    }
+}
+
+#[cfg(test)]
+mod chat_file_tests {
+    use super::*;
+    use crate::testing::test_chat;
+
+    const USER: u32 = 2000;
+
+    /// A file of the conversation is an input to the code as a path of the
+    /// storage is: copied into the sandbox's directory under its name. Only
+    /// the conversation's own: another conversation's, another user's and a
+    /// call outside any conversation are refused.
+    #[tokio::test]
+    async fn a_file_of_the_conversation_is_an_input_of_the_code() {
+        let chat = test_chat();
+        let state = chat.context.clone();
+        chat.files.attach(USER, "s1", "sent", "売上.csv", "text/csv", b"a,b\n1,2\n");
+        chat.files.make(USER, "s1", "made", "chart.png", "image/png", b"png");
+        chat.files.attach(USER, "s2", "other", "other.csv", "text/csv", b"x");
+        let limits = Deployment::sandbox(&FixedDeployment::default()).limits;
+        let session = Some("s1");
+        let (inputs, notes) = collect_inputs(&state, USER, session, &[reference("sent"), reference("made")], &limits).await.unwrap();
+        assert_eq!(inputs.iter().map(|input| input.name.as_str()).collect::<Vec<_>>(), ["売上.csv", "chart.png"]);
+        assert_eq!(inputs[0].bytes, b"a,b\n1,2\n");
+        assert_eq!(notes.len(), 2);
+        let error = collect_inputs(&state, USER, session, &[reference("other")], &limits).await.err().expect("refused");
+        assert!(error.contains("この会話のファイルではありません"), "{error}");
+        assert!(collect_inputs(&state, 3000, session, &[reference("sent")], &limits).await.is_err(), "another user's");
+        assert!(collect_inputs(&state, USER, None, &[reference("sent")], &limits).await.is_err(), "no conversation");
+    }
+}

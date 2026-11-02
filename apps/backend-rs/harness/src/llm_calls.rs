@@ -883,4 +883,22 @@ mod slot_tests {
         let error = analyze_image(&state, &row, 8, b"x", "image/png", "q").await.unwrap_err();
         assert!(!error.contains("busy"), "with the slot free it reaches the server: {error}");
     }
+
+    use rag_core::http::{endless_server, AI_RESPONSE_MAX_BYTES};
+
+    /// SE-60: the reply to a vision request is read up to a limit, as the
+    /// OpenAI-compatible side is; an Ollama that never ends the body does not
+    /// fill the root backend's memory.
+    #[tokio::test]
+    async fn an_endless_ollama_vision_reply_is_cut_at_the_limit() {
+        let state = test_chat().context;
+        let server = endless_server::serve().await;
+        let rows = rag_core::config::parse_ai_endpoints(
+            &json!([{"service": "ollama", "url": server.url, "group": "gpu1", "model": "m"}]).to_string(),
+        );
+        let row = rag_core::config::llm_models(&rows, &Default::default()).remove(0);
+        let result = endless_server::within(analyze_image(&state, &row, 1000, b"x", "image/png", "q")).await;
+        assert!(result.unwrap_err().contains("larger than"));
+        server.assert_read_at_most(AI_RESPONSE_MAX_BYTES);
+    }
 }
