@@ -70,29 +70,4 @@ pub fn get() -> &'static SetupConstants {
 
 #[cfg(test)]
 mod tests {
-    /// Every value is in the container's installer as the setup's variable of
-    /// the same name, from the same file: the installer is what makes the
-    /// users and writes the units.
-    #[test]
-    fn the_installer_carries_the_constants() {
-        let constants = super::get();
-        assert_eq!(constants.converter_user, "rag-convert");
-        let bundle = std::process::Command::new("bash")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../setup/bundle-container.sh"))
-            .output()
-            .expect("bash");
-        assert!(bundle.status.success(), "{}", String::from_utf8_lossy(&bundle.stderr));
-        let bundle = String::from_utf8(bundle.stdout).unwrap();
-        let file: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(include_str!("../../../../setup/constants.json")).unwrap();
-        for (name, value) in file {
-            let value = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
-            assert!(bundle.contains(&format!("\n{name}={value}\n")), "{name} is not {value} in the installer");
-        }
-        // And no file of the setup sets one of them again.
-        let sources = crate::setup_script::setup_sources();
-        for name in ["RAG_CONVERT_USER", "RAG_CONVERT_WORKSPACES", "RAG_CONVERT_CLIENTS_GROUP", "RAG_MCP_USER", "RAG_MCP_HOME", "CADDY_PROXY_PORT_APP"] {
-            assert!(!sources.contains(&format!("\n{name}=")), "{name} is set in the setup's shell too");
-        }
-    }
 }

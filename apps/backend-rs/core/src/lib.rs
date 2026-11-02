@@ -61,8 +61,6 @@ pub mod xml_depth;
 pub mod xml_text;
 pub mod zip_open;
 
-// What the tests of both crates read: the setup's shell and the sources.
-#[cfg(any(test, feature = "test-support"))]
-pub mod setup_script;
+// What the tests of both crates read: the sources.
 #[cfg(any(test, feature = "test-support"))]
 pub mod source_scan;

@@ -1,161 +1,38 @@
-# Five crates: rag-core (core/: what a node runs without the backend, and what
-# the backend builds on), this one, the backend (architecture-review-workspace-2026-10-19.md),
-# ai-router (router/: the server the AI features move to, which builds on
-# rag-core and never on the backend; ai-router-2026-11-01.md), ai-router-client
-# (router/client/: the typed client of its API, which the backend and the router
-# both build on) and ai-harness
-# (harness/: the chat's loop and the tools it runs itself, which builds on
-# rag-core alone and which the backend uses; ai-router-2026-11-01.md B5).
+# AI-Router's crates. The workspace has no package of its own at the root.
+#
+# - contract (ai-contract): what AI-Router answers and how it is asked, as plain
+#   types. The app that calls it and the server both build on it.
+# - host-contract (ai-host-contract): what an app that hosts a turn reads and
+#   writes (its tools, the events, how a tool fails).
+# - router/client (ai-router-client): the typed client of the API.
+# - harness (ai-harness): the chat's loop and the tools it runs itself.
+# - router (ai-router): the server.
+# - core (rag-core): the foundations the server and the harness build on. A copy
+#   of RAG-System's, kept apart from it (ai-router-split-2026-11-02.md).
 [workspace]
-members = [".", "core", "contract", "host-contract", "router", "router/client", "harness"]
+members = ["core", "contract", "host-contract", "router", "router/client", "harness"]
+resolver = "2"
 
 [workspace.package]
-# The system's version, which the sidebar shows with the commit build.rs reads
-# (build-version-2026-10-29.md). Raised by hand; run `cargo update -w` with it,
-# or the setup's `cargo build --locked` stops on the old one in Cargo.lock.
+# The version of the crates, which the router answers with and which CI checks in
+# Cargo.lock. Raised by hand with the release tag (`cargo update -w`).
 version = "0.1.0"
 # The oldest rustc the locked dependencies build with (sevenz-rust2 0.22 needs
-# 1.93). Cargo stops on an older toolchain with this package's name in the
-# message, the setup's install_rust checks it, and clippy flags std APIs
-# newer than this (PA-314).
+# 1.93). Cargo stops on an older toolchain with the package's name in the message.
 rust-version = "1.93"
 
-[package]
-name = "fs"
-version.workspace = true
-edition = "2021"
-rust-version.workspace = true
-
-[lints]
-workspace = true
-
-# CI runs clippy with -D warnings; these two are off on
-# purpose rather than silenced one by one.
+# CI runs clippy with -D warnings; these two are off on purpose rather than
+# silenced one by one.
 [workspace.lints.clippy]
-# 41 functions: 7 are fuser `Filesystem` methods whose signatures the trait
-# fixes, the rest thread state pieces through handlers and workers. A struct
-# made only to get under 7 would not make those calls clearer.
+# Functions that thread state pieces through handlers and workers. A struct made
+# only to get under 7 would not make those calls clearer.
 too_many_arguments = "allow"
-# The Err is an axum `Response` that the handler returns straight away
-# (`Result<_, Response>` guards such as `ensure_internal_request`). Boxing it
+# The Err is an axum `Response` that the handler returns straight away. Boxing it
 # would touch every caller to save a copy on the error path.
 result_large_err = "allow"
 
-[dependencies]
-rag-core = { path = "core" }
-# The shapes the chat reads of an app that hosts it (the status, the conversations,
-# the jobs): this crate answers them (ai-router-split-2026-11-02.md).
-ai-contract = { path = "contract" }
-# What an app that calls a turn reads and writes: its tools, the events, how a tool
-# fails. The files' tools are written with it alone (ai-router-split-2026-11-02.md).
-ai-host-contract = { path = "host-contract" }
-# What AI-Router answers and how it is asked (ai-router-2026-11-01.md C1).
-ai-router-client = { path = "router/client" }
-fuser = { version = "0.14", default-features = false }
-libc = "0.2"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-bytes = "1"
-base64 = "0.22"
-uuid = { version = "1.11.0", features = ["v4", "v5"] }
-xattr = "1.4.0"
-sha2 = "0.10"
-sha1 = "0.10"
-chrono = "0.4"
-users = "0.11"
-hex = "0.4.3"
-argon2 = "0.5"
-hmac = "0.12"
-subtle = "2"
-rusqlite = { version = "0.31.0", features = ["bundled", "limits"] }
-# Non-poisoning locks: a panic while holding a std Mutex poisons it and every
-# later lock().unwrap() panics too.
-parking_lot = "0.12"
-encoding_rs = "0.8"
-regex = "1"
-# API and Task Queue
-axum = { version = "0.7.5", features = ["multipart", "ws"] }
-tokio = { version = "1.42.0", features = ["full"] }
-tokio-util = { version = "0.7.13", features = ["io"] }
-tower-http = { version = "0.6.2", features = ["fs", "cors"] }
-futures = "0.3"
-tokio-stream = { version = "0.1", features = ["sync"] }
-# Only the decoders the thumbnail / preview paths actually reach. The default
-# feature set also compiled the AV1 encoder (rav1e — one of the slowest crates
-# to build), OpenEXR and rayon, none of which are used
-# (efficiency-fixes-2026-09-19.md 段 7).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tga", "tiff", "ico", "hdr", "dds", "gif", "bmp", "pnm", "qoi", "ff"] }
-# Every default except `aes-crypto`: nothing here decrypts (no `*_decrypt`
-# call), and an encrypted entry is refused the same way without it. It was
-# the only thing on RustCrypto's next generation (sha1 0.11 / hmac 0.13 /
-# digest 0.11 / pbkdf2 0.13 / aes 0.9), which the rest of the tree does not
-# use, so each of those was compiled twice.
-zip = { version = "8.0.0", default-features = false, features = ["bzip2", "deflate64", "deflate", "lzma", "ppmd", "time", "zstd", "xz"] }
-tar = "0.4"
-flate2 = "1.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
-delharc = "0.6"
-unrar = "0.5.4"
-# sevenz-rust 0.6 is unmaintained and carries RUSTSEC-2026-0245 (path traversal
-# in its extract-to-disk helper). We only ever read entries into memory, so the
-# vulnerable call was never reachable, but the maintained fork is where fixes
-# land now.
-sevenz-rust2 = { version = "0.22", default-features = false }
-# The decoder sevenz-rust2 unpacks a 7z header with, at the version it is
-# locked to: common/sevenz_open.rs unpacks the encoded header itself, to read
-# the counts it declares before the crate allocates by them (SE-65). The
-# features are the ones sevenz-rust2 asks for, so it is the same build.
-lzma-rust2 = { version = "0.20", default-features = false, features = ["std", "optimization"] }
-icns = "0.4.0"
-bzip2 = "0.6"
-cab = "0.5"
-rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
-openidconnect = { version = "4.0.1", features = ["reqwest"] }
-jsonwebtoken = { version = "10.3.0", features = ["rust_crypto"] }
-url = "2.5.8"
-# rustls like reqwest, instead of the default native-tls → openssl (the only
-# reason build hosts needed libssl-dev + pkg-config).
-ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
-axum-extra = { version = "0.9.3", features = ["cookie", "cookie-private"] }
-mime_guess = "2.0.5"
-rand = "0.8"
-walkdir = "2.5"
-tracing = { version = "0.1", features = ["attributes"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-roxmltree = "0.21"
-async-trait = "0.1"
-# CRDT for the shared editor. Decoded with the patched copy in vendor/yrs
-# (see [patch.crates-io] below): a count read from the input is checked against
-# what is left of the input before memory is reserved for it, and the work of
-# integrating one is limited (yrs::work_limit, used by api/editor_collab.rs).
-yrs = "0.24"
-
-# yrs 0.24.0 reserves memory for the number of items an update *claims*
-# (a delete-set range count of u32::MAX asks for ~32 GiB), so one short update
-# from a user could abort the whole backend where the allocation is refused. The
-# vendored copy checks every such count against the rest of the input first.
-# Re-apply after changing the version:  see scripts/patches/yrs-bounded-decode.patch
-# (security-review-2026-10-12.md SE-63). It also caps the blocks a decoder reads and
-# the siblings a conflict scan steps over, for a caller that asks (SE-64): 80 KB of
-# siblings took thirty seconds to integrate. Drop this when upstream has the fixes.
-[patch.crates-io]
-yrs = { path = "vendor/yrs" }
-
 [profile.release]
 # Cross-crate inlining and a smaller binary; `codegen-units` stays at the
-# default so incremental dev release builds keep their speed
-# (efficiency-fixes-2026-09-19.md 段 7).
+# default so incremental release builds keep their speed.
 lto = "thin"
 strip = "debuginfo"
-
-[dev-dependencies]
-# The setup's shell and the source scans of rag-core's test support.
-rag-core = { path = "core", features = ["test-support"] }
-# The TypeScript types of the settings, written into the web app by a test
-# of `common::settings` (architecture-review-settings-2026-10-17.md).
-ts-rs = "12.0.1"
-# `ServiceExt::oneshot` for driving a Router through its middleware in tests.
-tower = { version = "0.5", features = ["util"] }
-# A paused clock (`start_paused`) for the tests whose assertions are about
-# gaps of tens of milliseconds, which a loaded machine stretches.
-tokio = { version = "1.42.0", features = ["test-util"] }

@@ -11,7 +11,7 @@
 //! marks, and the upscaler's own semaphore, which no other user knew of.
 //!
 //! How work is handed out, and which mechanism takes what, is the table in
-//! docs/architecture.md.
+//! architecture.md of RAG-System (its repository has the whole picture).
 
 pub mod gpu;
 pub mod media;

@@ -4,7 +4,7 @@
 # scripts/hashed-locks.py writes from it the hashed requirements.txt the setup
 # installs into its venv with pip (install_yt_dlp;
 # architecture-review-uv-lock-2026-10-19.md). Raising the version is in
-# docs/setup.md (固定した版とハッシュの更新).
+# setup.md of RAG-System (固定した版とハッシュの更新).
 [project]
 name = "rag-yt-dlp"
 version = "0"

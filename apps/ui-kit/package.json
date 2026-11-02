@@ -1,7 +1,7 @@
 {
   "name": "@rag-system/ui-kit",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "exports": {
     "./assets/theme-init.js": "./assets/theme-init.js",

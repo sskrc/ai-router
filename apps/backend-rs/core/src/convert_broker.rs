@@ -1027,99 +1027,6 @@ mod tests {
         assert!(written.starts_with(b"RIFF") && written.len() > 16000, "{} bytes", written.len());
     }
 
-    /// The setup's socket is the one named here, a unit per connection, and
-    /// each run has a dynamic uid (not the backend's converter user, which
-    /// systemd would take over it), a PID namespace of its own and no
-    /// network; the index worker and the Whisper service wait for it.
-    #[test]
-    fn the_setup_makes_the_broker_named_here() {
-        let setup = crate::setup_script::setup_sources();
-        let constants = crate::setup_constants::get();
-        let socket = crate::setup_script::rendered_file("", "/etc/systemd/system/rag-convert.socket");
-        assert!(socket.contains(&format!("\nListenStream={}\n", constants.converter_socket)), "{socket}");
-        assert!(socket.contains("\nAccept=yes\n"), "{socket}");
-        // Not open to every local user: the clients' group, 0660 (SD-16).
-        assert!(socket.contains(&format!("\nSocketGroup={}\n", constants.converter_clients_group)), "{socket}");
-        assert!(socket.contains("\nSocketMode=0660\n") && !socket.contains("0666"), "{socket}");
-        let run = crate::setup_script::rendered_file("", "/etc/systemd/system/rag-convert@.service");
-        for line in [
-            "\nExecStart=/var/lib/rag-system/backend-target/release/rag_convert_run --clients rag-index,rag-ai\n",
-            "\nStandardInput=socket\n",
-            "\nStandardOutput=journal\n",
-            "\nDynamicUser=yes\n",
-            "\nUser=rag-convert-run\n",
-            "\nPrivatePIDs=yes\n",
-            "\nPrivateNetwork=yes\n",
-            "\nProtectSystem=strict\n",
-            "\nTemporaryFileSystem=/srv/rag-data:ro\n",
-            // SD-61: the system calls of a service, and no new namespace.
-            "\nSystemCallFilter=@system-service\n",
-            "\nSystemCallErrorNumber=EPERM\n",
-            "\nRestrictNamespaces=yes\n",
-        ] {
-            assert!(run.contains(line), "the run unit lacks {line:?}");
-        }
-        // The same for the units of the index worker and the AI services,
-        // which share one list of sandbox lines.
-        let sandbox = setup.split("\nai_unit_sandbox_lines() {").nth(1).expect("ai_unit_sandbox_lines");
-        let sandbox = &sandbox[..sandbox.find("\n}\n").unwrap()];
-        for word in ["SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM", "SystemCallArchitectures=native", "RestrictNamespaces=yes"] {
-            assert!(sandbox.contains(word), "the AI units lack {word}");
-        }
-        // The binary is this crate's, in the profile's target (the dev and
-        // the production place are BACKEND_TARGET_DIR's two values).
-        assert_eq!(setup.matches("convert_run_exec=\"$BACKEND_TARGET_DIR/release/rag_convert_run\"\n").count(), 1, "convert_run_exec");
-        assert!(!setup.contains("\nRAG_CONVERT_USER=rag-convert-run\n"), "the run's user is not the converter user");
-        assert!(setup.contains("rag_index_wants=\"rag-backend.service rag-llama-embedding.service rag-convert.socket "), "the index worker");
-        assert!(setup.contains("Wants=rag-convert.socket network-online.target"), "the Whisper service");
-    }
-
-    /// SE-38: the embedding server and the parsers of uploaded files share
-    /// the user rag-ai, and ProtectProc=invisible hides nothing between
-    /// processes of one uid: a taken-over parser could signal llama-server,
-    /// and take 127.0.0.1:6900 before systemd started it again. Every unit
-    /// of the user has a PID namespace of its own, so none sees another;
-    /// Ollama (a user of its own, installed before the setup checks the
-    /// systemd version) is the one that keeps the host's.
-    #[test]
-    fn the_units_of_rag_ai_do_not_see_each_other_in_proc() {
-        let setup = crate::setup_script::setup_sources();
-        let sandbox = setup.split("\nai_unit_sandbox_lines() {").nth(1).expect("ai_unit_sandbox_lines");
-        let sandbox = &sandbox[..sandbox.find("\n}\n").unwrap()];
-        let function = format!("ai_unit_sandbox_lines() {{{sandbox}\n}}\n");
-        let render = |arguments: &str| -> String {
-            let script = format!("RAG_CONTAINER_DATA_DIR=/data\n{function}ai_unit_sandbox_lines {arguments}");
-            let output = std::process::Command::new("bash").arg("-c").arg(script).output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            String::from_utf8(output.stdout).unwrap()
-        };
-        // Private by default; only a caller that names keep-pids shares them.
-        let private = render("/var/lib/rag-ai '' ''");
-        assert!(private.lines().any(|line| line == "PrivatePIDs=yes"), "{private}");
-        let kept = render("/usr/share/ollama /models '' keep-pids");
-        assert!(!kept.contains("PrivatePIDs"), "{kept}");
-        // Each unit written with ${ai_user_lines} (User=rag-ai) calls it so.
-        let services = setup.split("\nwrite_app_units() {").nth(1).expect("write_app_units");
-        let services = &services[..services.find("\n}\n").unwrap()];
-        let units: Vec<&str> = services.split("<<EOF\n").skip(1).map(|unit| &unit[..unit.find("\nEOF\n").unwrap()]).collect();
-        let of_rag_ai: Vec<&&str> = units.iter().filter(|unit| unit.contains("\n${ai_user_lines}\n")).collect();
-        // The embedding server, the three AI services (one template) and Whisper.
-        assert_eq!(of_rag_ai.len(), 3, "the units of rag-ai: {of_rag_ai:?}");
-        assert!(of_rag_ai.iter().any(|unit| unit.contains("llama-native-launcher") || unit.contains("${llama_embedding_exec}")), "the embedding server");
-        for unit in of_rag_ai {
-            assert!(unit.contains("\n$(ai_unit_sandbox_lines \"$RAG_AI_HOME\" "), "{unit}");
-            assert!(!unit.contains("keep-pids"), "a unit of rag-ai shares the host's PID namespace: {unit}");
-        }
-        // Nothing else keeps the host's, but Ollama's drop-in.
-        let keepers: Vec<&str> = setup.lines().filter(|line| line.starts_with("$(ai_unit_sandbox_lines") && line.contains("keep-pids")).collect();
-        assert_eq!(keepers.len(), 1, "who passes keep-pids: {keepers:?}");
-        let ollama = setup.split("sandbox.conf 0644 <<EOF").nth(1).expect("Ollama's drop-in");
-        assert!(ollama[..ollama.find("\nEOF\n").unwrap()].contains("keep-pids"), "Ollama");
-        // The setup stops on a systemd without the setting.
-        let install = setup.split("\nwrite_systemd_services() {").nth(1).expect("write_systemd_services");
-        assert!(install[..install.find("\n}\n").unwrap()].contains("require_private_pids"));
-    }
-
     /// SD-62: a run that is not the first process of its own PID namespace
     /// is refused, and the client is told why; the unit asks for the
     /// namespace and `rag_convert_run` checks it.
@@ -1138,13 +1045,10 @@ mod tests {
         let mut body = vec![0u8; u32::from_le_bytes(head) as usize];
         reader.read_exact(&mut body).unwrap();
         assert_eq!(serde_json::from_slice::<Reply>(&body).unwrap(), Reply::Refused { reason: problem });
-        // The binary asks before it serves, and the setup checks the version.
+        // The binary asks before it serves. (RAG-System's installer checks systemd's
+        // version; that check is held by the installer's own tests.)
         let main = std::fs::read_to_string(Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin/rag_convert_run.rs")).unwrap();
         assert!(main.contains("isolation_problem(") && main.find("isolation_problem(") < main.find("serve("), "the run checks before it serves");
-        let setup = crate::setup_script::setup_sources();
-        let services = setup.split("\nwrite_systemd_services() {").nth(1).expect("write_systemd_services");
-        let services = &services[..services.find("\n}\n").unwrap()];
-        assert!(services.contains("require_private_pids"), "the setup does not check systemd's version");
     }
 
     #[test]

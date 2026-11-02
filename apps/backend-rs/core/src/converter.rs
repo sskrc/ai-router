@@ -1880,16 +1880,6 @@ mod tests {
         assert!(workspace.path().exists() && !base.join("elsewhere").exists() && !base.join("planted").exists());
     }
 
-    /// The setup makes the user and the workspaces' directory under the
-    /// names this module uses, on every full node.
-    #[test]
-    fn the_setup_makes_the_user_named_here() {
-        let setup = crate::setup_script::setup_sources();
-        let services = setup.split("\nwrite_systemd_services() {").nth(1).expect("write_systemd_services");
-        let services = &services[..services.find("\n}\n").unwrap()];
-        assert!(services.contains("ensure_converter_user"), "the services are written without the user");
-    }
-
     /// Every program this crate starts is a converter started here, or one
     /// of the known others below, each for its reason. A new external
     /// program anywhere else fails this test, so that a converter cannot be

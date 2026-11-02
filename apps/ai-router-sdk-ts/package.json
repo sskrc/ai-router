@@ -1,7 +1,7 @@
 {
   "name": "@rag-system/ai-router-sdk",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A server's way into AI-Router: relay a turn to the chat, run the app's own tools, keep the conversation.",
   "type": "module",
   "engines": {

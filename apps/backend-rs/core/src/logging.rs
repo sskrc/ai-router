@@ -90,38 +90,21 @@ mod tests {
     /// them are inside `#[cfg(test)]`, where printing is a test harness's job
     /// and never reaches a running service:
     ///
-    /// - `src/common/pe_icon.rs`: the manual icon-extraction harness prints
-    ///   what it decoded for each sample.
-    /// - `src/api/files.rs`: a 7z test skips itself out loud when `7z` is not
-    ///   installed.
-    /// - `src/ai_chat/fs_helpers.rs`: not log calls at all — the macro appears
-    ///   inside the sample Rust source a search-hint test matches against.
-    /// - `src/ai_chat/edit_match.rs`: likewise sample Rust source, the file
-    ///   the SEARCH/REPLACE matching tests run their strategies over.
-    /// - `core/src/setup_script.rs`: the test that runs a real Caddy says so
-    ///   when there is none on the PATH.
-    /// - `core/src/converter.rs`: likewise the tests that need root to see
-    ///   the converter become another user (one helper).
-    /// - `src/api/editor_collab.rs`: the test that measures how many blocks
-    ///   and how much memory a saved state of replaced words takes prints the
-    ///   measurement, which is where the limit's comment gets its numbers.
+    /// - `core/src/converter.rs`: the tests that need root to see the converter
+    ///   become another user skip themselves out loud (one helper).
+    ///
+    /// (RAG-System's copy of this test also pins the files of its backend, `src/`;
+    /// this repository has none.)
     #[test]
     fn source_tree_logs_through_tracing_not_the_console() {
         // Built at runtime so this file's own allowlist does not match.
         let needle = format!("{}{}", "print", "ln!");
         let expected: &[(&str, usize)] = &[
             ("core/src/converter.rs", 1),
-            ("core/src/setup_script.rs", 1),
-            ("src/ai_chat/edit_match.rs", 5),
-            ("src/ai_chat/fs_helpers.rs", 2),
-            ("src/api/editor_collab.rs", 1),
-            ("src/common/archive.rs", 1),
-            ("src/common/pe_icon.rs", 2),
         ];
 
         let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
         let mut found: Vec<(String, usize)> = Vec::new();
-        walk(root, &root.join("src"), &needle, &mut found);
         walk(root, &root.join("core/src"), &needle, &mut found);
         found.sort();
 

@@ -2825,15 +2825,6 @@ mod server_free_tests {
     mod stdio_env_tests {
         use super::*;
 
-        /// The user and home the setup makes are the ones named here (SC-60).
-        #[test]
-        fn the_setup_makes_the_mcp_user_named_here() {
-            let setup = rag_core::setup_script::setup_sources();
-            let services = setup.split("\nwrite_systemd_services() {").nth(1).expect("write_systemd_services");
-            let services = &services[..services.find("\n}\n").unwrap()];
-            assert!(services.contains("ensure_mcp_user"), "the services are written without the user");
-        }
-
         /// SC-60: as root, a stdio server runs as the MCP user (here `nobody`,
         /// the tests' stand-in), with no other groups and no new privileges,
         /// in its own home, and with no descriptor of the backend's; root's
