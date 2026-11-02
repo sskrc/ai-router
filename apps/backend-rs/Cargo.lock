@@ -1053,7 +1053,6 @@ name = "fs"
 version = "0.1.0"
 dependencies = [
  "ai-contract",
- "ai-harness",
  "ai-host-contract",
  "ai-router-client",
  "argon2",
