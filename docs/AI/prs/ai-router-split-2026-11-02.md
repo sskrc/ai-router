@@ -159,6 +159,15 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 - 訳 (`chat.tools.read_file` ほか、ファイルのツール 17 本の ja/en) は今は chat-ui の `locales` にある。chat-ui の試験は AI-Router のツールの訳だけを見て、**ファイルのツールの訳は frontend-web の `fileTools.test.ts` が見る** (`FILE_TOOLS` の全部が両言語に訳を持つ)。訳の置き場そのものを RAG-System の側へ動かすのは、画面の配り方 (決めること (4)) と一緒に決める (**残り**)。
 - `aiTypesPackage.test.ts` は変えていない (`exports` は同じ 7 つ。`fileTools.generated.ts` は `ai-types` の生成物と同じ名前を持たないので、写しの検査に触れない)。
 
+### 1-h. ハーネスの設定は harness の型 (`TurnSettings`)、rag-core の `Settings` に AI-Router の行は無い
+
+- harness に `turn_settings.rs` を足した: `TurnSettings` (モデルの行の表・束・割り当て・ツールの方針・フルアクセスの可否・コードの実行と HTTP リクエストの可否・許す先・枠の待ち秒数・並列の数) と、試験の道具の `TurnSettingsLayer` (欄ごとの `Option`)。`llm_models()`・`chat_default_bundle()`・`family_rows()`・`validate()` は `rag_core::settings::Settings` から移した。`CurrentSettings`・`Offer`・`testing::MemorySettings` はこの型を読む。router の `turns::settings::turn_settings` が `[turns]`・表・トークンの方針から作る (今までは `Settings` に詰めていた)。router の `TurnSettings` (今の設定を持つ入れ物) は `RunSettings` に改名した。
+- rag-core の `Settings` から 8 行を消した: `ai_endpoints`・`ai_model_bundles`・`code_sandbox_enabled`・`ai_chat_http_request_enabled`・`ai_chat_http_allow_hosts`・`ai_llm_slot_wait_seconds`・`ai_chat_max_parallel_reads`・`ai_chat_max_parallel_subagents`。`Kind::Carried` もなくした (行が無い)。`ai_assignments` (用途 → モデル id)・`ai_tool_policy`・`ai_chat_full_access_enabled` は RAG-System の設定そのものなので残る (RAG-System が `FsHost` の拒否と、AI-Router のターンの `builtin` の絞り込みに読む)。
+- fs: `api/dub.rs` の試験・`api/config.rs` の `changed("ai_endpoints")` を消した。
+- セットアップの表: ハーネスの設定を環境から読んでいた 30 行 (`AI_AGENT_MAX_STEPS`・`AI_CHAT_TRACE_*`・`AI_MCP_*`・`AI_WEB_SEARCH_ENABLED`・`FS_CODE_SANDBOX_*`・`SEARXNG_TIMEOUT_SECONDS`・`SEARXNG_USER_AGENT`・`AI_CHAT_LLM_TITLES`・`AI_SUBAGENT_MAX_STEPS`) を `setup/host/10-settings.sh` から消した (`EnvDeployment` が消えて、RAG-System はどれも読まない)。許可リストの運び役の 8 名も消した。`docs/settings-reference.toml` は `./async-setup.sh settings --toml` で作り直し、`docs/AI_Chat.md`・`ai-features.md`・`ai-router.md` の名前は AI-Router の設定ファイルのキー (`[harness]`・`[turns]`・`[harness.sandbox]`) か「AI-Router の行・束の表」に言い換えた。
+- 生成物: `frontend-web/src/types/settings.generated.ts` は、消えた行の型を持たなくなり、読み込む型 (`AiEndpoint`・`ModelBundle`) も外した。
+- 試験: `bundles_are_a_setting_the_chat_default_may_name` を harness の `turn_settings::tests` へ (`TurnSettings` で)。`the_parallel_limits_of_the_chat_are_checked` と `a_carried_row_is_not_read_from_the_environment` は、行が無くなったので消した (数の範囲は router の `the_turns_numbers_reach_the_harness_inside_its_limits` が持つ)。`secrets_are_not_shown…` は AI の行の部分だけ外した。
+
 ### 試験の振り分け (B) の台帳
 
 `apps/backend-rs/src/ai_chat/loop_tests/` は始点で 16 ファイル・5,185 行・試験 122 件。1 件ずつ振り分けた結果をここに積む (旧い試験名 → 新しい場所、または重複で消した理由)。

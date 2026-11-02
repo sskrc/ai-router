@@ -234,7 +234,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ### endpoints import
 
-RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で、表を**まるごと置き換えます**。行の形・欄・サービス名は RAG-System と同じ (`apps/backend-rs/core/src/config.rs` の `AiEndpoint`、サービスは [deploy/ai-services.json](../deploy/ai-services.json))。
+行の表と同じ形の JSON (行の配列) で、表を**まるごと置き換えます**。行の形・欄・サービス名は (`apps/backend-rs/core/src/config.rs` の `AiEndpoint`、サービスは [deploy/ai-services.json](../deploy/ai-services.json))。
 
 - RAG-System は、読めない行を黙って落としますが、取り込みは厳密です。形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
 - id の無い行には、RAG-System と同じ規則で id を付けます。
@@ -248,7 +248,7 @@ RAG-System の `AI_ENDPOINTS` の設定と同じ形の JSON (行の配列) で�
 
 ### bundles set
 
-同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `rag_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 `AI_MODEL_BUNDLES` はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
+同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `rag_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 AI-Router の束の表 はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
 
 ```json
 [ { "id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"] } ]

@@ -7,7 +7,6 @@ use crate::config::TurnsConfig;
 use crate::policy::{Policy, ServiceKind};
 use rag_core::config::{llm_models, AiEndpoint};
 use rag_core::llm_bundles::ModelBundle;
-use rag_core::settings::Settings;
 use rag_core::tool_policy::{mcp_provider, ToolPolicy, ToolProvider};
 use std::collections::HashSet;
 
@@ -130,9 +129,9 @@ pub fn rows_for(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle]) -
 }
 
 /// The settings of a turn.
-pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], tool_policy: ToolPolicy) -> Settings {
+pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], tool_policy: ToolPolicy) -> ai_harness::TurnSettings {
     let (rows, bundles) = rows_for(policy, rows, bundles);
-    Settings {
+    ai_harness::TurnSettings {
         ai_endpoints: rows,
         ai_model_bundles: bundles,
         ai_tool_policy: tool_policy,
@@ -144,7 +143,7 @@ pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: &[AiEndpoint],
         ai_llm_slot_wait_seconds: config.slot_wait_seconds.max(1),
         // What `ApprovalPolicy` reads for `approval_mode: full`: the token's.
         ai_chat_full_access_enabled: policy.skip_confirmation,
-        ..Settings::default()
+        ..ai_harness::TurnSettings::default()
     }
 }
 

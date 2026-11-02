@@ -16,7 +16,6 @@
 use super::*;
 use rag_core::ai_services::Family;
 use rag_core::config::LlmModel;
-use rag_core::settings::Settings;
 use rag_core::tool_policy::{ToolPolicy, ToolProvider as P};
 
 // A tool's failure is the contract's: the app's tools answer with it too.
@@ -150,7 +149,7 @@ impl<T: Reachability + ?Sized> Reachability for Arc<T> {
 /// settings, whether the engines of the table answer, the rows a task
 /// may go to, and the policy that takes tools out by provider and by name.
 pub struct Offer<'a> {
-    pub settings: &'a Settings,
+    pub settings: &'a TurnSettings,
     pub liveness: &'a dyn Reachability,
     pub delegable: &'a [LlmModel],
     /// The settings' own (`ai_tool_policy`) unless the caller narrows it
@@ -160,7 +159,7 @@ pub struct Offer<'a> {
 
 impl<'a> Offer<'a> {
     /// The offer of the settings, with their policy.
-    pub fn new(settings: &'a Settings, liveness: &'a dyn Reachability, delegable: &'a [LlmModel]) -> Self {
+    pub fn new(settings: &'a TurnSettings, liveness: &'a dyn Reachability, delegable: &'a [LlmModel]) -> Self {
         Self { settings, liveness, delegable, policy: &settings.ai_tool_policy }
     }
 
@@ -349,7 +348,7 @@ mod tests {
 
     /// The offer the settings make, with the switches `change` turns and a policy
     /// of the token's.
-    fn offer_of(change: impl Fn(&mut Settings), policy: &str) -> (Settings, crate::testing::TestChat, Vec<LlmModel>) {
+    fn offer_of(change: impl Fn(&mut TurnSettings), policy: &str) -> (TurnSettings, crate::testing::TestChat, Vec<LlmModel>) {
         let chat = test_chat();
         let mut settings = (*chat.settings.current()).clone();
         settings.code_sandbox_enabled = true;
@@ -360,7 +359,7 @@ mod tests {
         (settings, chat, rows)
     }
 
-    fn offered_with(change: impl Fn(&mut Settings), policy: &str) -> Vec<&'static str> {
+    fn offered_with(change: impl Fn(&mut TurnSettings), policy: &str) -> Vec<&'static str> {
         let (settings, chat, rows) = offer_of(change, policy);
         offered_tools(&Offer::new(&settings, &*chat.liveness, &rows)).into_iter().map(Tool::name).collect()
     }

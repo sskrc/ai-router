@@ -946,7 +946,7 @@ mod tests {
         assert!(def.description.contains("最大 6 件"), "{}", def.description);
         assert_eq!(def.parameters["properties"]["tasks"]["maxItems"], 6, "{}", def.parameters);
 
-        let settings = rag_core::settings::Settings::default();
+        let settings = crate::turn_settings::TurnSettings::default();
         assert_eq!(settings.ai_chat_max_parallel_subagents, 4);
     }
 }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use rag_core::settings::Settings;
+use super::turn_settings::TurnSettings;
 
 // ---------------------------------------------------------------------------
 // The settings now
@@ -22,7 +22,7 @@ use rag_core::settings::Settings;
 /// The settings as they are now. The loop looks again at each step and tool,
 /// so a switch the admin turns while a turn runs is seen by it.
 pub trait CurrentSettings: Send + Sync {
-    fn current(&self) -> Arc<Settings>;
+    fn current(&self) -> Arc<TurnSettings>;
 }
 
 // ---------------------------------------------------------------------------

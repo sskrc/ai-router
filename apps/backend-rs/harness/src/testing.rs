@@ -5,22 +5,20 @@
 //! loop without its server.
 
 use super::*;
-use rag_core::settings::{Environment, Settings, SettingsLayer};
 use std::sync::Mutex;
 
 /// The settings now, held in memory and changed by a test.
 pub struct MemorySettings {
-    environment: Environment,
-    layer: Mutex<SettingsLayer>,
+    layer: Mutex<TurnSettingsLayer>,
 }
 
 impl MemorySettings {
     pub fn new() -> Self {
-        Self { environment: Environment::default(), layer: Mutex::new(SettingsLayer::default()) }
+        Self { layer: Mutex::new(TurnSettingsLayer::default()) }
     }
 
     /// Changes what is saved, as the admin saving the settings does.
-    pub fn edit(&self, change: impl FnOnce(&mut SettingsLayer)) {
+    pub fn edit(&self, change: impl FnOnce(&mut TurnSettingsLayer)) {
         change(&mut self.layer.lock().unwrap());
     }
 }
@@ -32,8 +30,8 @@ impl Default for MemorySettings {
 }
 
 impl CurrentSettings for MemorySettings {
-    fn current(&self) -> Arc<Settings> {
-        Arc::new(self.environment.resolve(&self.layer.lock().unwrap()))
+    fn current(&self) -> Arc<TurnSettings> {
+        Arc::new(self.layer.lock().unwrap().resolve())
     }
 }
 

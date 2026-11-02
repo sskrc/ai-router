@@ -88,15 +88,6 @@ pub enum Kind {
     /// Read when the server starts: the setup sets it, the settings screen
     /// does not.
     Boot,
-    /// A row of AI-Router's, which the harness reads through `Settings`
-    /// because it takes the value there (`router/src/turns/settings.rs` fills
-    /// them from the router's own `[turns]` and its tables). This app never
-    /// sets one: the environment is not read for it, the setup has no
-    /// variable for it, the screens do not show it. (A test of the harness's
-    /// loop in this crate sets them through a layer, as the router's turns
-    /// do.)
-    /// It moves out with the harness (ai-router-2026-11-01.md D2).
-    Carried,
     /// A value of the environment that does not read stops the start, where
     /// for the others it is a warning: a typo in the authentication switch
     /// must not be read as "no authentication" (PA-15).
@@ -520,9 +511,7 @@ macro_rules! settings {
             fn read_env(read: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
                 let mut layer = Self::default();
                 $(
-                    if Setting::named(stringify!($key)).is_some_and(|setting| setting.is(Kind::Carried)) {
-                        // Not this app's to set.
-                    } else if let Some(text) = read($env).filter(|text| !text.trim().is_empty()) {
+                    if let Some(text) = read($env).filter(|text| !text.trim().is_empty()) {
                         match <$ty as SettingValue>::from_env_text(&text) {
                             Ok(value) => {
                                 let check: fn(&$ty) -> Result<(), Invalid> = settings!(@check $($check)?);
@@ -653,20 +642,9 @@ settings! {
     /// Whether users may switch the chat composer to "full access"
     /// (chat-agent-upgrade-2026-09-20.md).
     ai_chat_full_access_enabled: bool = true, env("FS_AI_CHAT_FULL_ACCESS_ENABLED"), [Public];
-    /// `run_code`: model-written Python in a throwaway container
-    /// (chat-code-execution-2026-09-24.md). Off unless an admin turns it on.
-    code_sandbox_enabled: bool = false, env("FS_CODE_SANDBOX_ENABLED"), [Carried];
     /// Each user's own instructions to the chat, put into every turn's
     /// system prompt below the rules (chat-features-2026-10-22.md D).
     ai_chat_custom_instructions_enabled: bool = true, env("FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED"), [];
-    /// The chat's `http_request` (chat-features-2026-10-22.md O): off until
-    /// an admin turns it on. Anything but a plain read, and a read after the
-    /// conversation has read something, waits for a click.
-    ai_chat_http_request_enabled: bool = false, env("FS_AI_CHAT_HTTP_REQUEST_ENABLED"), [Carried];
-    /// The hosts a read by `http_request` may go to without a click after
-    /// the conversation has read something (names separated by commas or
-    /// spaces; `*.example.com` for the names below it).
-    ai_chat_http_allow_hosts: String = String::new(), env("FS_AI_CHAT_HTTP_ALLOW_HOSTS"), [Carried];
     ai_processing_enabled: bool = true, env("FS_AI_PROCESSING_ENABLED"), [Public];
     image_ai_processing_enabled: bool = true, env("FS_IMAGE_AI_PROCESSING_ENABLED"), [];
     yomitoku_ocr_enabled: bool = true, env("FS_YOMITOKU_OCR_ENABLED"), [];
@@ -694,29 +672,10 @@ settings! {
     /// How many chat turns one user runs at once (refused with `chat_busy`
     /// past it). 0 turns the limit off.
     ai_chat_max_turns_per_user: u64 = 3, env("AI_CHAT_MAX_TURNS_PER_USER"), [];
-    /// How long a call waits for a free slot of a model row (the row's
-    /// `max_parallel`) before it fails. The slots go to the users in turn
-    /// (`llm_slots`), so a user with many calls does not hold up the rest.
-    ai_llm_slot_wait_seconds: u64 = 600, env("AI_LLM_SLOT_WAIT_SECONDS"), [Carried], check(|value| at_least(*value, 1));
-    /// How many read tools one reply of the model runs at once (ai-router-2026-11-01.md
-    /// A4): the calls that come in a row and only read (the tools of the
-    /// class `Read`, not the media tools) start together and their results
-    /// reach the model in the order they were called. Any other call ends
-    /// the run, and one that asks for a click is not in it. 1 runs them one
-    /// by one.
-    ai_chat_max_parallel_reads: u64 = 4, env("AI_CHAT_MAX_PARALLEL_READS"), [Carried], check(|value| between(*value, 1, 16));
-    /// How many sub-agents one `task` call runs at once, and so how many
-    /// `tasks` it may name.
-    ai_chat_max_parallel_subagents: u64 = 4, env("AI_CHAT_MAX_PARALLEL_SUBAGENTS"), [Carried], check(|value| between(*value, 1, 8));
     /// What one user's jobs may hold for download at once: the outputs of the
     /// ones that finished and the room the running ones were admitted for.
     /// They go when downloaded or after a day. 0 turns the limit off.
     user_job_downloads_max_bytes_per_user: u64 = 10 * 1024 * 1024 * 1024, env("USER_JOB_DOWNLOADS_MAX_BYTES_PER_USER"), [];
-    /// The AI services: where each listens and which resource (group) it
-    /// occupies; a model row per model of the chat and the captions.
-    /// An AI service is there to take work when the table has a row for it
-    /// (AR-40): an empty table is a deployment with none.
-    ai_endpoints: Vec<AiEndpoint> = Vec::new(), env("AI_ENDPOINTS"), [Carried, Secret];
     /// Where AI-Router is, the server the AI features are asked of
     /// (ai-router-2026-11-01.md C1): empty is none. What the app offers of the
     /// AI follows the router's answer to what its token may use
@@ -742,11 +701,6 @@ settings! {
     /// chat's default, the captions, the subtitles' translation. Unset uses
     /// take their default row (`ai_backends::AiAssignments`).
     ai_assignments: AiAssignments = AiAssignments::default(), env("AI_ASSIGNMENTS"), [];
-    /// Rows of `ai_endpoints` the admin declares to be one model, each under
-    /// a name (`llm_bundles`): the chat's model menu and the assignments'
-    /// chat can name a bundle where they name a row, and a turn runs on the
-    /// member that is up and has a free slot. A bundle's id is not a row's.
-    ai_model_bundles: Vec<ModelBundle> = Vec::new(), env("AI_MODEL_BUNDLES"), [Carried];
     /// Which tools the chat may offer, by provider (`builtin:files`,
     /// `builtin:web`, `mcp:<server>`) and by tool; the tool's own switch
     /// beats its provider's (`tool_policy`). Not named = on. It only takes
@@ -785,8 +739,6 @@ impl Settings {
         let mut errors = Vec::new();
         self.check_rows(&mut errors);
         check_backends(&self.backends, &mut errors);
-        crate::config::check_ai_endpoints(&self.ai_endpoints, &mut errors);
-        crate::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
         crate::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
         self.external_services.check("external_services", &mut errors);
         if router_url_is_plaintext_off_machine(&self.ai_router_url) && !self.ai_router_allow_plaintext {
@@ -818,37 +770,6 @@ impl Settings {
     /// the token of its own.
     pub fn for_index_worker(&self) -> Self {
         Self { ai_router_token: String::new(), ..self.clone() }
-    }
-
-    /// The LLM rows, with what the assignments use each for. When the chat's
-    /// default is a bundle (`chat_default_bundle`), no row is the default.
-    pub fn llm_models(&self) -> Vec<crate::config::LlmModel> {
-        let mut models = crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
-        if self.chat_default_bundle().is_some() {
-            for model in &mut models {
-                model.chat_default = false;
-            }
-        }
-        models
-    }
-
-    /// The bundle the chat opens on, when the assignments' chat names one:
-    /// an id no row has, of a bundle that still has a row.
-    pub fn chat_default_bundle(&self) -> Option<&ModelBundle> {
-        let id = self.ai_assignments.chat.as_deref()?;
-        if self.ai_endpoints.iter().any(|row| row.id.as_deref() == Some(id)) {
-            return None;
-        }
-        let models = crate::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
-        self.ai_model_bundles.iter().find(|bundle| bundle.id == id && !bundle.rows(&models).is_empty())
-    }
-
-    /// The rows of `family`, in the table's order: a service that is not
-    /// assigned (speech, separation, the generators) runs on any of them
-    /// (`row_choice` picks), and is off when there are none
-    /// (ai-purpose-assignments-2026-10-26.md).
-    pub fn family_rows(&self, family: crate::ai_services::Family) -> Vec<crate::config::AiEndpoint> {
-        crate::config::endpoints_for_family(&self.ai_endpoints, family)
     }
 
     /// These, with each AI switch off where AI-Router's answer does not offer
@@ -1123,16 +1044,10 @@ mod tests {
         drive.backend_type = BackendType::Gdrive;
         drive.google_client_secret = Some("client-secret".into());
         drive.google_refresh_token = Some("refresh".into());
-        let cloud: AiEndpoint = serde_json::from_value(serde_json::json!({
-            "service": "openai", "url": "https://api.example.org/v1", "group": "cloud",
-            "model": "m", "id": "llm-cloud", "api_key": "sk-configured"
-        }))
-        .unwrap();
         let configured = Settings {
             oidc_client_secret: "oidc".into(),
             ai_router_token: "air_configured".into(),
             backends: vec![drive.clone()],
-            ai_endpoints: vec![cloud.clone()],
             ..Settings::default()
         };
         let shown = configured.redacted();
@@ -1140,28 +1055,20 @@ mod tests {
         assert_eq!(shown.ai_router_token, "");
         assert_eq!(shown.backends[0].google_client_secret, None);
         assert_eq!(shown.backends[0].google_refresh_token, None);
-        assert_eq!(shown.ai_endpoints[0].api_key.as_deref(), Some(""));
-        assert_eq!(configured.configured_secrets(), ["ai_endpoints", "ai_router_token", "oidc_client_secret", "backends"]);
+        assert_eq!(configured.configured_secrets(), ["ai_router_token", "oidc_client_secret", "backends"]);
         let mut blank = drive.clone();
         blank.google_client_secret = Some(" ".into());
         blank.google_refresh_token = None;
-        let mut new_row = cloud.clone();
-        new_row.id = Some("llm-other".into());
-        new_row.api_key = None;
         let form = SettingsLayer {
             oidc_client_secret: Some(String::new()),
             ai_router_token: Some(String::new()),
             backends: Some(vec![blank]),
-            ai_endpoints: Some(vec![AiEndpoint { api_key: Some(String::new()), ..cloud }, new_row]),
             ..Default::default()
         };
         let kept = form.or_configured(&configured);
         assert_eq!(kept.oidc_client_secret.as_deref(), Some("oidc"));
         assert_eq!(kept.ai_router_token.as_deref(), Some("air_configured"));
         assert_eq!(kept.backends.unwrap()[0].google_refresh_token.as_deref(), Some("refresh"));
-        let endpoints = kept.ai_endpoints.unwrap();
-        assert_eq!(endpoints[0].api_key.as_deref(), Some("sk-configured"));
-        assert_eq!(endpoints[1].api_key, None);
     }
 
     #[test]
@@ -1191,57 +1098,6 @@ mod tests {
         assert_eq!(errors["backends.1.storage_pools.0.group"], Invalid::Required);
         let json = serde_json::to_value(SettingError::new("ai_index_batch_size", Invalid::AtLeast { min: 1 })).unwrap();
         assert_eq!(json, serde_json::json!({"field": "ai_index_batch_size", "code": "at_least", "min": 1}));
-    }
-
-    /// ai-router-2026-11-01.md A4: how many reads and how many sub-agents run
-    /// at once start at 4, and stay between 1 and what the loop holds.
-    #[test]
-    fn the_parallel_limits_of_the_chat_are_checked() {
-        let defaults = Settings::default();
-        assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents), (4, 4));
-        let wrong = Settings { ai_chat_max_parallel_reads: 17, ai_chat_max_parallel_subagents: 9, ..Settings::default() };
-        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
-        assert_eq!(errors["ai_chat_max_parallel_reads"], Invalid::Between { min: 1, max: 16 });
-        assert_eq!(errors["ai_chat_max_parallel_subagents"], Invalid::Between { min: 1, max: 8 });
-        let none = Settings { ai_chat_max_parallel_reads: 0, ai_chat_max_parallel_subagents: 0, ..Settings::default() };
-        assert_eq!(none.validate().len(), 2);
-        let edges = Settings { ai_chat_max_parallel_reads: 1, ai_chat_max_parallel_subagents: 8, ..Settings::default() };
-        assert_eq!(edges.validate(), []);
-    }
-
-    /// The bundles are a setting of their own (`AI_MODEL_BUNDLES`): read from
-    /// JSON, checked against the table, and a chat default that names one
-    /// leaves every row without the default flag.
-    #[test]
-    fn bundles_are_a_setting_the_chat_default_may_name() {
-        use crate::llm_bundles::ModelBundle;
-        let row = |id: &str| AiEndpoint { id: Some(id.to_string()), model: Some("gemma".to_string()), ..AiEndpoint::new("ollama", &format!("http://127.0.0.1:{}", 11000 + id.len()), "gpu1") };
-        let bundle = |id: &str, members: &[&str]| ModelBundle { id: id.to_string(), label: None, members: members.iter().map(|member| member.to_string()).collect() };
-        let settings = Settings {
-            ai_endpoints: vec![row("a"), row("bb")],
-            ai_model_bundles: vec![bundle("gemma", &["a", "bb"])],
-            ..Settings::default()
-        };
-        assert_eq!(settings.validate(), []);
-        assert!(settings.chat_default_bundle().is_none(), "the assignments name none");
-        assert!(settings.llm_models().iter().any(|model| model.chat_default));
-
-        let named = Settings { ai_assignments: AiAssignments { chat: Some("gemma".to_string()), ..Default::default() }, ..settings.clone() };
-        assert_eq!(named.chat_default_bundle().map(|bundle| bundle.id.as_str()), Some("gemma"));
-        assert!(named.llm_models().iter().all(|model| !model.chat_default), "the default is the bundle, not a row");
-        let row_named = Settings { ai_assignments: AiAssignments { chat: Some("bb".to_string()), ..Default::default() }, ..settings.clone() };
-        assert!(row_named.chat_default_bundle().is_none());
-        assert_eq!(row_named.llm_models().iter().filter(|model| model.chat_default).count(), 1);
-        let gone = Settings { ai_model_bundles: vec![bundle("gemma", &["lost"])], ..named.clone() };
-        assert!(gone.chat_default_bundle().is_none(), "a bundle with no row left is not a default");
-
-        let wrong = Settings { ai_model_bundles: vec![bundle("a", &["bb"]), bundle("empty", &[])], ..settings };
-        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
-        assert_eq!(errors["ai_model_bundles.0.id"], Invalid::IdTaken);
-        assert_eq!(errors["ai_model_bundles.1.members"], Invalid::Required);
-
-        assert_eq!(Vec::<ModelBundle>::from_env_text(r#"[{"id": " g ", "members": ["a", "a"]}]"#).map(SettingValue::normalized), Ok(vec![bundle("g", &["a"])]));
-        assert!(Vec::<ModelBundle>::from_env_text("gemma").is_err());
     }
 
     /// The tool policy is a setting of its own (`AI_TOOL_POLICY`): empty by
@@ -1277,8 +1133,7 @@ mod tests {
         let clip = settings.in_effect(&Offered::of([ServiceKind::Clip]));
         assert!(clip.photo_semantic_search_enabled && clip.photo_similarity_detection_enabled && !clip.yomitoku_ocr_enabled);
         assert!(!settings.in_effect(&Offered::default()).whisper_transcription_enabled, "a router that offers nothing is no AI");
-        let none = Settings { ai_endpoints: Vec::new(), ..Settings::default() };
-        assert_eq!(none.validate(), [], "a deployment without AI services is one the settings take");
+        assert_eq!(settings.validate(), [], "a deployment without AI services is one the settings take");
     }
 
     /// The router's address is an `http(s)` URL or nothing, and its token is a
@@ -1316,22 +1171,6 @@ mod tests {
         assert!(configured.configured_secrets().contains(&"ai_router_token"));
         assert_eq!(Settings::default().ai_router_token, "");
         assert_eq!(Settings::default().ai_router_url, "", "no router unless one is named");
-    }
-
-    /// A row of AI-Router's (`Kind::Carried`) is not this app's to set: the
-    /// environment says nothing of it, though a row of the app's own is read.
-    #[test]
-    fn a_carried_row_is_not_read_from_the_environment() {
-        let env = |name: &str| match name {
-            "FS_AI_CHAT_HTTP_ALLOW_HOSTS" => Some("a.example.com".to_string()),
-            "AI_ENDPOINTS" => Some(r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "m"}]"#.to_string()),
-            "FS_AI_PROCESSING_ENABLED" => Some("false".to_string()),
-            _ => None,
-        };
-        let layer = SettingsLayer::read_env(&env).unwrap();
-        assert_eq!((layer.ai_chat_http_allow_hosts, layer.ai_endpoints), (None, None));
-        assert_eq!(layer.ai_processing_enabled, Some(false));
-        assert!(SETTINGS.iter().filter(|setting| setting.is(Kind::Carried)).all(|setting| !setting.is(Kind::Public)), "a carried row is not shown to anyone");
     }
 
     /// The public shell configuration is the public rows, and no secret is
@@ -1438,7 +1277,7 @@ mod tests {
             "// Made from apps/backend-rs/core/src/settings.rs by its test\n\
              // `the_frontend_types_are_generated_from_the_settings`. Not to be edited:\n\
              // run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.\n\n\
-             import type { AiAssignments, AiEndpoint, ModelBundle, ToolPolicy } from '@rag-system/ai-types/aiSettings';\n\n",
+             import type { AiAssignments, ToolPolicy } from '@rag-system/ai-types/aiSettings';\n\n",
         );
         for declaration in [
             Language::decl(&cfg),
@@ -1508,11 +1347,6 @@ mod tests {
         let mut missing = Vec::new();
         let mut mismatches = Vec::new();
         for setting in SETTINGS {
-            // AI-Router's rows have no variable in this app's setup.
-            if setting.is(Kind::Carried) {
-                assert!(!table.contains_key(setting.env), "{} is AI-Router's: the setup table does not list it", setting.env);
-                continue;
-            }
             let Some(default) = table.get(setting.env) else {
                 missing.push(setting.env);
                 continue;

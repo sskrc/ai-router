@@ -14,7 +14,6 @@ use crate::turns::users::Users;
 use crate::util::now_ms;
 use ai_harness::{CurrentSettings, FileRow, ListedFile, Maker, PendingStore, PendingTake, Reachability, StagedFile};
 use parking_lot::Mutex;
-use rag_core::settings::Settings;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -25,10 +24,10 @@ use std::time::Duration;
 /// The settings a turn runs with: what was made of the token's table and policy
 /// when it began. A change of the table in the middle of a turn is the next
 /// turn's.
-pub struct TurnSettings(pub Arc<Settings>);
+pub struct RunSettings(pub Arc<ai_harness::TurnSettings>);
 
-impl CurrentSettings for TurnSettings {
-    fn current(&self) -> Arc<Settings> {
+impl CurrentSettings for RunSettings {
+    fn current(&self) -> Arc<ai_harness::TurnSettings> {
         self.0.clone()
     }
 }

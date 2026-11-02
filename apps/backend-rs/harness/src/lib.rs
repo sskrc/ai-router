@@ -77,6 +77,7 @@ pub mod tool_set;
 pub mod tool_spec;
 pub mod trace;
 pub mod turn_loop;
+pub mod turn_settings;
 pub mod turn_stop;
 
 pub use catalog::*;
@@ -114,6 +115,7 @@ pub use tool_set::*;
 pub use tool_spec::*;
 pub use trace::*;
 pub use turn_loop::*;
+pub use turn_settings::*;
 pub use turn_stop::*;
 pub use wire::*;
 

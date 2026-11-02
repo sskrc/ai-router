@@ -4,7 +4,7 @@
 
 use super::live::LiveTurn;
 use super::own::{NoStorage, RouterOwn, RouterPictures};
-use super::ports::{RouterPending, RouterReach, TurnFiles, TurnSettings};
+use super::ports::{RouterPending, RouterReach, RunSettings, TurnFiles};
 use super::remote::RemoteHost;
 use super::request::{Decision, TurnBody};
 use super::settings::{turn_settings, TurnPolicy};
@@ -160,7 +160,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
 
     let ctx = ChatContext {
         chat: Arc::new(ChatState::with_mcp(turns.deployment.clone(), turns.chat.mcp.clone())),
-        settings: Arc::new(TurnSettings(Arc::new(settings))),
+        settings: Arc::new(RunSettings(Arc::new(settings))),
         clients: turns.clients.clone(),
         llm_models: turns.models.clone(),
         llm_slots: serving.slots.clone(),

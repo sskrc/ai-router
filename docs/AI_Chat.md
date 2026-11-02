@@ -35,9 +35,9 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 使う LLM は、AI-Router の `GET /v1/models` の行か束です (リクエストの `model_id`、指定が無ければ割り当て (`ai_assignments.chat`、AI-Router のモデルの `id`))。`model` にその `id` をそのまま入れて AI-Router に頼み、行・束の解決は AI-Router が `ai-harness` の `llm_calls.rs` でします (ワイヤ形式は `common/openai_compat.rs`)。この backend は LLM の行を自分で選びません。
 
-同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は `AI_LLM_SLOT_WAIT_SECONDS` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
+同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は AI-Router の設定ファイルの `[turns] slot_wait_seconds` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
 
-**読み取り系ツールの並列** (`ai-harness` の `agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、進捗を出して長く待つ `media_transcript`・`video_frames` (`ToolSpec::heavy`) を除く) は、まとめて同時に走ります。上限は設定 `AI_CHAT_MAX_PARALLEL_READS` (既定 4、1 で 1 つずつ)。
+**読み取り系ツールの並列** (`ai-harness` の `agent_step.rs`、ai-router-2026-11-01.md A4): モデルが 1 回の返事で返した呼び出しは、前から順に 1 つずつ走ります。ただし、続いて並ぶ読み取り系 (`ToolSpec` の分類が `Read` のうち、進捗を出して長く待つ `media_transcript`・`video_frames` (`ToolSpec::heavy`) を除く) は、まとめて同時に走ります。上限は設定 AI-Router の設定ファイルの `[turns] parallel_reads` (既定 4、1 で 1 つずつ)。
 
 - 読み取り以外の呼び出し (編集・移動・`task`・`todo_write`・MCP のツールなど) が来たら、そこで区切ります。前の読み取りが全部終わってから、それを走らせ、その後ろの読み取りは次のまとまりになります。
 - 外部 MCP のツールが入るのは、サーバーが `readOnlyHint` で「読むだけ」と言い、かつ管理者が確認なしで動かすと決めたもの (`requireApproval: false` か `autoApprove`) だけです。確認待ちのカードになるツールと、`readOnlyHint` の無いツールは入りません。ヒントはサーバーの言い分なので、確認なしにする許可の代わりにはしません。
@@ -76,8 +76,8 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 
 上限:
 
-- 最大ステップ数: `AI_AGENT_MAX_STEPS`、既定値 `40` (`0` 以下で無制限)
-- 1 ステップあたりのツール呼び出し数: 上限なし (確認待ちが出たところで打ち切り)。続いて並ぶ読み取り系ツールは、`AI_CHAT_MAX_PARALLEL_READS` (既定 4、1〜16) 本まで同時に走る (下の「読み取り系ツールの並列」)
+- 最大ステップ数: AI-Router の設定ファイルの `[harness] agent_max_steps`、既定値 `40` (`0` 以下で無制限)
+- 1 ステップあたりのツール呼び出し数: 上限なし (確認待ちが出たところで打ち切り)。続いて並ぶ読み取り系ツールは、AI-Router の設定ファイルの `[turns] parallel_reads` (既定 4、1〜16) 本まで同時に走る (下の「読み取り系ツールの並列」)
 - LLM に返すツール結果の長さ: `content` は 24,000 文字、`error` / `hint` は各 4,000 文字で切り詰める (固定。設定は無い)
 
 ## AI-Router で動くターン
@@ -116,23 +116,23 @@ LLM の応答 (Ollama / OpenAI 互換の応答から読み取った形):
 チャットのバックエンドは MCP Host として、外部の MCP サーバーに接続できます。
 `transport` は `stdio`、`streamable_http`、旧式の `sse` に対応します。
 設定された MCP サーバーに対して `tools/list` を実行し、見つかったツールを `mcp__server__tool` という名前で LLM に公開します。
-一覧の取り直しでターンを待たせません (ai-router-2026-11-01.md A6)。前の一覧があれば、期限が切れていてもそれをすぐ返し、裏で取り直します。一覧がまだ無いとき (起動後の最初のターン、定義を変えた直後) だけ待ちますが、そのときもサーバーは同時に問い合わせ、合計で `AI_MCP_TIMEOUT_SECONDS` までです。答えなかったサーバーは `errors` に載ります。
+一覧の取り直しでターンを待たせません (ai-router-2026-11-01.md A6)。前の一覧があれば、期限が切れていてもそれをすぐ返し、裏で取り直します。一覧がまだ無いとき (起動後の最初のターン、定義を変えた直後) だけ待ちますが、そのときもサーバーは同時に問い合わせ、合計で `[harness] mcp_timeout_seconds` までです。答えなかったサーバーは `errors` に載ります。
 呼び出されたら `tools/call` を実行し、結果を通常のツール結果としてエージェントループに返します。
-サーバーにはつなぎっぱなしにします。サーバーごとにクライアントを 1 つ持ち、一覧の取得も呼び出しも同じつなぎを使うので、`stdio` のプロセスは最初に 1 回だけ起動します。`AI_MCP_IDLE_SECONDS` (既定 300) のあいだ使われなかったつなぎは閉じ、次の呼び出しで開き直します。定義 (コマンド・引数・env・URL・見出し) を変えると、次の使用で新しい定義につなぎ直し、定義から外したサーバーは次の取り直しで閉じます。10 秒以上使われていないつなぎは、使う前に `ping` で生きているか確かめます。つなぎが切れていた (サーバーが死んだ・セッションが切れた) ときは、閉じて 1 回だけつなぎ直します。つなぎ直して送るのは、サーバーに届かなかったと言える失敗 (書き込みの失敗・セッション切れ) と、何度やっても同じ読み取り (一覧・`resources/read`・`prompts/get`・`readOnlyHint` のあるツール) だけです。届いたかもしれない呼び出し (実行中にサーバーが死んだ書き込みのツールなど) は、起きたとおりにエラーで返し、送り直しません。1 つのつなぎの上の同時の呼び出しは、SDK が要求の id で返事を結び付けるので、サーバーごとに順に流しません。
+サーバーにはつなぎっぱなしにします。サーバーごとにクライアントを 1 つ持ち、一覧の取得も呼び出しも同じつなぎを使うので、`stdio` のプロセスは最初に 1 回だけ起動します。`[harness] mcp_idle_seconds` (既定 300) のあいだ使われなかったつなぎは閉じ、次の呼び出しで開き直します。定義 (コマンド・引数・env・URL・見出し) を変えると、次の使用で新しい定義につなぎ直し、定義から外したサーバーは次の取り直しで閉じます。10 秒以上使われていないつなぎは、使う前に `ping` で生きているか確かめます。つなぎが切れていた (サーバーが死んだ・セッションが切れた) ときは、閉じて 1 回だけつなぎ直します。つなぎ直して送るのは、サーバーに届かなかったと言える失敗 (書き込みの失敗・セッション切れ) と、何度やっても同じ読み取り (一覧・`resources/read`・`prompts/get`・`readOnlyHint` のあるツール) だけです。届いたかもしれない呼び出し (実行中にサーバーが死んだ書き込みのツールなど) は、起きたとおりにエラーで返し、送り直しません。1 つのつなぎの上の同時の呼び出しは、SDK が要求の id で返事を結び付けるので、サーバーごとに順に流しません。
 `resources/list` / `resources/read` と `prompts/list` / `prompts/get` も、サーバーごとのメタツールとして公開します。
-サーバーがクライアントの roots を求めてきたときは、`AI_MCP_ROOTS_JSON` で明示した root だけを返します。
+サーバーがクライアントの roots を求めてきたときは、AI-Router の設定ファイルの `[harness] mcp_roots` で明示した root だけを返します。
 `stdio` のサーバーは、バックエンドの環境を引き継がずに起動します (security-review-2026-10-06.md SR-69)。渡すのは `PATH`・`HOME`・`LANG` と、定義の `env` に書いた変数だけです。バックエンドの環境には `FS_INTERNAL_API_TOKEN` などの秘密があるためです。サーバーが要る変数 (API キーなど) は、定義の `env` に書いてください。
 バックエンドが root で動くときは、`stdio` のサーバーを専用の利用者 `rag-mcp` で起動します (security-review-2026-10-07.md SC-60)。`setpriv` でほかのグループを外し、新しい権限を取れなくして、作業ディレクトリと `HOME` を `/var/lib/rag-mcp` にします。利用者とその home はセットアップが作ります。環境を空にするのは、利用者を替える前です (root の `env` が先に環境を空にして、`setpriv` を起こします)。替えた後に空にすると、その間だけ `rag-mcp` のプロセスにバックエンドの鍵が見えます (security-review-2026-10-10.md SD-64)。つなぎを閉じて、動いている `stdio` のサーバーがなくなったら、`rag-mcp` の残りのプロセスはすべて止めます (前は呼び出しごとに起動して終えていたので、毎回この掃除が走りました。今はつなぎが開いている間は走りません。サーバーは同じ利用者を共有するので、つなぎっぱなしの間は、別のサーバーとその環境を `/proc` で読める範囲が、同時に動いていた間と同じだけ長くなります)。バックエンドが落ちたときは、`stdio` のサーバーの標準入力が閉じて終わるのが普通で、残ったものは次に最後のつなぎを閉じたときの掃除で止まります。利用者が無ければ、サーバーを root で動かさずに起動を断ります。バックエンド自身は起動直後に dump 不可にするので、同じ利用者の子からも `/proc` の environ は読めません。サーバーが読むファイルは、`rag-mcp` が読める場所に置いてください。
 
 設定:
 
-- `AI_MCP_ENABLED`: 既定値 `true`
-- `AI_MCP_CONFIG_JSON`: `{"mcpServers":{"name":{"command":"...","args":[],"env":{}}}}`、または `{"mcpServers":{"name":{"transport":"streamable_http","url":"http://127.0.0.1:8000/mcp"}}}` 形式
-- `AI_MCP_CONFIG_PATH`: 同じ形式の JSON ファイルパス
-- `AI_MCP_ROOTS_JSON`: `[{"uri":"file:///srv/project","name":"project"}]` または `[{"path":"/srv/project","name":"project"}]`
-- `AI_MCP_TOOL_CACHE_SECONDS`: `tools/list` 結果のキャッシュ秒数。既定値 `60`
-- `AI_MCP_TIMEOUT_SECONDS`: MCP 操作のタイムアウト秒数。既定値 `20`。一覧の取得は、サーバーを同時に問い合わせて、全体でもこの秒数までです
-- `AI_MCP_IDLE_SECONDS`: つなぎっぱなしのサーバーを、使われないまま何秒で閉じるか。既定値 `300`
+- AI-Router の設定ファイルの `[harness.mcp_servers]` (空なら MCP は使いません): 既定値 `true`
+- AI-Router の設定ファイルの `[harness.mcp_servers]`: `{"mcpServers":{"name":{"command":"...","args":[],"env":{}}}}`、または `{"mcpServers":{"name":{"transport":"streamable_http","url":"http://127.0.0.1:8000/mcp"}}}` 形式
+- AI-Router の設定ファイルの `[harness.mcp_servers]` (別ファイルにしたものを読み込ませる場合): 同じ形式の JSON ファイルパス
+- AI-Router の設定ファイルの `[harness] mcp_roots`: `[{"uri":"file:///srv/project","name":"project"}]` または `[{"path":"/srv/project","name":"project"}]`
+- `[harness] mcp_cache_seconds`: `tools/list` 結果のキャッシュ秒数。既定値 `60`
+- `[harness] mcp_timeout_seconds`: MCP 操作のタイムアウト秒数。既定値 `20`。一覧の取得は、サーバーを同時に問い合わせて、全体でもこの秒数までです
+- `[harness] mcp_idle_seconds`: つなぎっぱなしのサーバーを、使われないまま何秒で閉じるか。既定値 `300`
 
 ツールの結果の画像と音声のブロックは、会話のファイルとして取り込みます。
 画像は、サーバーが送った形のままではなく、変換用の利用者の ImageMagick が作り直した JPEG (長辺 1536px まで・メタデータなし) を、ターンの assistant の行の添付 (`mcp-image-<n>.jpg`) として置きます (security-review-2026-10-07.md SC-25 と同じく、モデルのサーバーとブラウザが読むのは、こちらのエンコーダーが書いた形だけです)。ターンの行が画像を読めるときは、その JPEG をモデルに画像として渡します (`open_original_file` の画像と同じ渡し方)。読めない行には、`chat:<id>` を `open_original_file` に渡すよう伝えます。変換できなかった画像・大きすぎる画像 (変換後 `AI_CHAT_DIRECT_IMAGE_MAX_BYTES`)・9 件目からの分は、取り込まずに理由を結果に書きます。
@@ -151,17 +151,17 @@ MCP のカードの「常に許可」は、そのサーバーのそのツール�
 `async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、backend がこれを組み込みのツール `web_search` として公開します。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
 検索語は SearXNG が問い合わせる外部の検索エンジンへ届きます。そのため、会話がファイル・検索の結果・MCP の結果・添付を読んだ後の `web_search` は、確認待ちの操作 (`kind` が `web_search`) になります (security-review-2026-10-07.md SC-51)。カードに送る検索語が出ます。読んだ中身の指示で、その中身が検索語に入るのを止めるためです。何も読んでいない間の検索は、利用者が書いたことしか入らないので、確認なしで動きます。前のターンで読んだものも数えます (応答の `sources`・ツールのトレース・承認した操作の結果)。「常に許可」と `full` では確認しません。
-`AI_WEB_SEARCH_ENABLED` を切ると、`web_search` は公開しません (`AI_MCP_ENABLED` とは別のスイッチです)。
+AI-Router の設定ファイルの `[harness] web_search` を切ると、`web_search` は公開しません (AI-Router の設定ファイルの `[harness.mcp_servers]` (空なら MCP は使いません) とは別のスイッチです)。
 ### `http_request`
 
-公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/harness/src/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(`FS_AI_CHAT_HTTP_REQUEST_ENABLED`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
+公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/harness/src/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(AI-Router の設定ファイルの `[turns] http_request`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
 
 - 引数: `url` (必須)・`method` (GET・HEAD・POST・PUT・PATCH・DELETE、既定 GET)・`headers` (名前: 値、20 個まで)・`body` (256 KB まで。GET と HEAD には付けられない)・`max_bytes` (応答を読む上限、既定と最大は 1 MB)。
 - 行き先: `http`・`https` の完全な URL で、ポートは 80/443、認証情報なし、プライベート・ループバック・リンクローカルのアドレスを書いたものは不可 (`2130706433` や `0x7f.1` のような別の書き方も、URL の解釈で `127.0.0.1` になるので不可)。yt-dlp の `AI_YTDLP_ALLOW_PRIVATE_URLS` は、このツールには効きません。
 - 通信は要求ごとに専用の `EgressProxy` (`common::egress_proxy`、`Clients::egress`) を通します。プロキシが名前を解決して、公開でないアドレスが 1 つでもあれば断り、検査したアドレスへつなぎます。名前の再解決はしないので、再束縛でも別のアドレスへは行けません。
 - リダイレクトは GET と HEAD だけ、5 回まで追い、行き先ごとに URL の検査をやり直します。本体のある要求は、行き先へ送り直しません (カードに出た 1 か所にだけ送るため)。`Authorization` など秘密になりうる見出しは、元のオリジンにだけ付けます。
 - モデルが付けられない見出し: `Host`・`Cookie`・`Proxy-*`・`X-Forwarded-*`・`X-Internal-*`・`Content-Length`・`Transfer-Encoding`・`Connection` など。断ります (黙って外しません)。
-- 確認待ち: GET と HEAD 以外は 1 回ずつ。GET と HEAD も、会話が何かを読んだ後は確認待ち (クエリ文字列で、読んだ中身を外へ出せるため。`web_search` の SC-51 と同じ)。管理者が「確認なしで読めるホスト」(`FS_AI_CHAT_HTTP_ALLOW_HOSTS`、`*.example.com` は下の名前) に書いたホストへの GET と HEAD は、読んだ後でも確認なしです。変える要求は、書いても確認待ちのままです。「常に許可」は、行・method・ホストごとに効きます (`approval_key` = `http_request:<行の id>:<METHOD>:<ホスト>`)。
+- 確認待ち: GET と HEAD 以外は 1 回ずつ。GET と HEAD も、会話が何かを読んだ後は確認待ち (クエリ文字列で、読んだ中身を外へ出せるため。`web_search` の SC-51 と同じ)。管理者が「確認なしで読めるホスト」(AI-Router の設定ファイルの `[turns] http_allow_hosts`、`*.example.com` は下の名前) に書いたホストへの GET と HEAD は、読んだ後でも確認なしです。変える要求は、書いても確認待ちのままです。「常に許可」は、行・method・ホストごとに効きます (`approval_key` = `http_request:<行の id>:<METHOD>:<ホスト>`)。
 - 秘密: 名前に `auth`・`key`・`token`・`secret`・`password`・`cookie`・`session` などを含む見出しの値は、カードの `preview.arguments`、画面に流す `pending_operation`、保存するトレースで `***` になります。実行するのはサーバーが登録した元の操作です。カードの詳細 (`tool_start`) には URL と method だけを出します。
 - 応答: 1 MB まで読みます。テキスト (`text/*`・JSON・XML など) だけを本文としてモデルに渡し (16,000 字まで)、それ以外は種類と大きさだけです。先頭に「外部サイトの応答。信頼できないデータ」と付けます。呼んだ会話は「読んだ」ことになり、後の `web_search` と GET は確認待ちになります。
 - `explore` のサブエージェントには出しません (`general` には出ます)。
@@ -269,8 +269,8 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 | `todo_write` | エージェント | 作業リストを作り、進捗を UI のチェックリストに見せる |
 | `ask_user` | エージェント | ユーザーに 1〜3 個の問いを出し、答えを待つ (選択肢・自由記述・フォルダかファイルの選択) |
 | `task` | エージェント | 別の LLM 行でサブエージェントを回す (委任できる LLM 行が 2 本以上のときだけ公開) |
-| `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開)。同時に走るのはサーバー全体と 1 人あたりの上限 (`FS_CODE_SANDBOX_MAX_CONCURRENT`・`FS_CODE_SANDBOX_MAX_CONCURRENT_PER_USER`) までで、超えた分は待ってから断る |
-| `http_request` | 外部への要求 | 公開ウェブへ HTTP 要求を送り、応答のテキストを読む (`FS_AI_CHAT_HTTP_REQUEST_ENABLED` のときだけ公開。下の「`http_request`」) |
+| `run_code` | コード実行 | Python を使い捨てコンテナで実行し、標準出力と図を返す (`code_sandbox_enabled` のときだけ公開)。同時に走るのはサーバー全体と 1 人あたりの上限 (AI-Router の設定ファイルの `[harness.sandbox] concurrent`・AI-Router の設定ファイルの `[harness.sandbox] concurrent_per_user`) までで、超えた分は待ってから断る |
+| `http_request` | 外部への要求 | 公開ウェブへ HTTP 要求を送り、応答のテキストを読む (AI-Router の設定ファイルの `[turns] http_request` のときだけ公開。下の「`http_request`」) |
 | `tool_search` | エージェント | 定義を省いたツールを、名前かしたいことの語で読み込む (省いたツールがあるときだけ公開) |
 
 ### 定義を省くツール (`tool_search`)
@@ -813,12 +813,12 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 | `description` | No | UI に出る短い見出し |
 | `agent` | No | `explore` (既定・読み取り専用: 検索 / 一覧 / 読み取り / grep / web 検索) または `general` (編集を含む全ツール。`task` / `todo_write` / `present_files` は除く) |
 | `model_id` | No | 使う LLM 行の id。委任できる行の中から選ぶ。省略時は親と別グループの行 → 親以外の行 → 親の行の順で選ぶ |
-| `tasks` | No | 上の 4 項目を持つオブジェクトの配列。最大 `AI_CHAT_MAX_PARALLEL_SUBAGENTS` (既定 4、1〜8) 件を並列に実行する |
+| `tasks` | No | 上の 4 項目を持つオブジェクトの配列。最大 AI-Router の設定ファイルの `[turns] parallel_subagents` (既定 4、1〜8) 件を並列に実行する |
 
 振る舞い:
 
 - 子はその行のグループに GPU 優先クレーム (`ChatGpuPriorityGuard`) を立てるので、別グループの行なら親と同時に走る
-- 子のステップ上限は `AI_SUBAGENT_MAX_STEPS` (既定 12)
+- 子のステップ上限は AI-Router の設定ファイルの `[harness] subagent_max_steps` (既定 12)
 - 子の破壊的なツールは親と同じ権限モードに従う。`full` なら即実行、`ask` なら**最初の確認待ちで子を止め**、その `pending_operation` を親のツール結果 (`task` の確認待ち) として持ち上げる。ユーザーが「実行」を押すと、いつもの流れで親が再開する
 - 子のツールのイベントは親と同じ SSE に `agent_id` / `agent_label` 付きで流れ、`subagent_start` / `subagent_done` で囲まれる。UI はこれを 1 枚のカードに畳む
 - 親への戻り値は task ごとの「見出し — モデル [グループ] (agent, steps, tool calls, ms)」と報告本文。全件失敗のときだけ `tool_error`

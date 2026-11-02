@@ -540,7 +540,7 @@ impl HostTools for RouterMedia {
     }
 
     fn tools(&self) -> Vec<HostToolSpec> {
-        let settings = rag_core::settings::Settings::default();
+        let settings = ai_harness::TurnSettings::default();
         tools()
             .into_iter()
             .filter(|tool| self.offered(tool))
