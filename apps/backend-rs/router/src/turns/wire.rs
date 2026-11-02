@@ -352,4 +352,78 @@ mod tests {
         let out = out.trim_end().to_string() + "\n";
         rag_core::source_scan::settle_generated(rag_core::source_scan::GeneratedHome::AiTypes, "turn.generated.ts", &out);
     }
+
+    /// What the screen knows of each tool of AI-Router: what it does, who provides
+    /// it, and the job its card starts (the icon of a call, the bar of a job, the
+    /// name it is shown by). The harness's rows are the table; the tools the router
+    /// runs itself are listed here. The tools of the app that calls the turn (the
+    /// files' of RAG-System) are the app's to say (`ChatHost::tools`). Made by this
+    /// test.
+    #[test]
+    fn the_frontend_table_of_the_chat_tools_is_generated() {
+        use ai_harness::{Tool, ToolClass, ToolJob};
+        use rag_core::tool_policy::ToolProvider as P;
+        let class = |class: ToolClass| match class {
+            ToolClass::Read => "read",
+            ToolClass::EditText => "edit_text",
+            ToolClass::ChangeFiles => "change_files",
+            ToolClass::Outbound => "outbound",
+            ToolClass::WebSearch => "web_search",
+            ToolClass::HttpRequest => "http_request",
+            ToolClass::Code => "code",
+            ToolClass::Delegate => "delegate",
+            ToolClass::Bookkeeping => "bookkeeping",
+            ToolClass::Ask => "ask",
+        };
+        let job = |job: ToolJob| match job {
+            ToolJob::YtDlp => "yt_dlp",
+            ToolJob::Conversion => "conversion",
+            ToolJob::Upscale => "upscale",
+            ToolJob::Generation => "generation",
+            ToolJob::Separation => "separation",
+        };
+        let mut out = String::from(
+            "// Made from apps/backend-rs/router/src/turns/wire.rs by its test\n\
+             // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited:\n\
+             // run `RAG_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
+             export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';\n\n\
+             export type ToolJob = 'yt_dlp' | 'conversion' | 'upscale' | 'generation' | 'separation';\n\n\
+             /** What a tool is for, as a tool policy names it (`mcp:<server>` is an MCP server's). */\n\
+             export type ToolProvider = {PROVIDERS};\n\n\
+             export interface ChatToolInfo {\n    class: ToolClass;\n    provider: ToolProvider;\n    job?: ToolJob;\n}\n\n\
+             /** AI-Router's tools: what each does, who provides it, and the job its card starts. The tools of the app that calls the turn are the app's (`ChatHost.tools`). */\n\
+             export const CHAT_TOOLS: Readonly<Record<string, ChatToolInfo>> = {\n",
+        )
+        .replace("{PROVIDERS}", &P::ALL.iter().map(|provider| format!("'{}'", provider.key())).collect::<Vec<_>>().join(" | "));
+        // The tools the router runs itself (its media and generation tools, and
+        // yt-dlp) are not rows of the harness's table.
+        let routers: [(&str, &str, &str, Option<&str>); 13] = [
+            ("yt_dlp_search", "outbound", "builtin:web", Some("yt_dlp")),
+            ("yt_dlp_info", "outbound", "builtin:web", Some("yt_dlp")),
+            ("yt_dlp_download", "outbound", "builtin:web", Some("yt_dlp")),
+            ("yt_dlp_download_search", "outbound", "builtin:web", Some("yt_dlp")),
+            ("ffmpeg_convert", "outbound", "builtin:media", Some("conversion")),
+            ("image_upscale", "outbound", "builtin:media", Some("upscale")),
+            ("generate_image", "outbound", "builtin:generate", Some("generation")),
+            ("generate_music", "outbound", "builtin:generate", Some("generation")),
+            ("generate_music_turbo", "outbound", "builtin:generate", Some("generation")),
+            ("cover_music", "outbound", "builtin:generate", Some("generation")),
+            ("separate_audio", "outbound", "builtin:media", Some("separation")),
+            ("media_transcript", "read", "builtin:media", None),
+            ("video_frames", "read", "builtin:media", None),
+        ];
+        let line = |name: &str, class: &str, provider: &str, job: Option<&str>| match job {
+            Some(job) => format!("    {name}: {{ class: '{class}', provider: '{provider}', job: '{job}' }},\n"),
+            None => format!("    {name}: {{ class: '{class}', provider: '{provider}' }},\n"),
+        };
+        for (name, class, provider, job) in routers {
+            out.push_str(&line(name, class, provider, job));
+        }
+        for tool in Tool::ALL {
+            let spec = tool.spec();
+            out.push_str(&line(spec.name, class(spec.class), spec.provider.key(), spec.job.map(job)));
+        }
+        out.push_str("};\n");
+        rag_core::source_scan::settle_generated(rag_core::source_scan::GeneratedHome::AiTypes, "chatTools.generated.ts", &out);
+    }
 }

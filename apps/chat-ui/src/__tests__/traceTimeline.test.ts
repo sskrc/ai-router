@@ -133,13 +133,17 @@ describe('operations', () => {
 
 describe('names and times', () => {
     it('names a built-in tool by its translation and leaves the others to the server', () => {
-        expect(toolNameKey('read_file')).toBe('chat.tools.read_file');
+        expect(toolNameKey('run_code')).toBe('chat.tools.run_code');
+        // A tool of the app the chat sits in is named by the translation too (`ChatHost.tools`).
+        expect(toolNameKey('read_file')).toBeNull();
+        expect(toolNameKey('read_file', { read_file: { class: 'read', provider: 'builtin:files' } })).toBe('chat.tools.read_file');
         expect(toolNameKey('mcp__mail__send')).toBeNull();
     });
 
     // The key is made from the tool's name, so the catalogs' own check of
-    // `t()` calls cannot see a tool added to the backend's table.
-    it('has a name for every tool of the backend in both languages', () => {
+    // `t()` calls cannot see a tool added to AI-Router's table. The app's own
+    // tools are named by the app's own test (RAG-System's files' tools).
+    it('has a name for every tool of AI-Router in both languages', () => {
         const missing = Object.keys(CHAT_TOOLS).flatMap((tool) => [
             ...((ja.chat.tools as Record<string, string>)[tool] ? [] : [`ja:${tool}`]),
             ...((en.chat.tools as Record<string, string>)[tool] ? [] : [`en:${tool}`]),

@@ -9,6 +9,7 @@ import type { ChatHost } from './chatHost';
  * piece by piece (`host`: `FilePreview`, `PathPicker`, `PresentedFiles` … are
  * React components, so an app that draws them has React).
  *
+ * No tools of its own (a call of a tool the chat does not know is drawn plainly).
  * No `simulationPage` (the chat does not offer to run a simulation, says so,
  * and shows the source) and no card kinds of its own (every card is drawn
  * generically).
@@ -26,4 +27,5 @@ export const standaloneChatHost: ChatHost = {
     BackLayer: ({ children }) => children(() => {}),
     openInExplorer: () => {},
     cardKinds: {},
+    tools: {},
 };

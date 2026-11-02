@@ -1,6 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
 import type { JobKind, UserJob } from '@rag-system/ai-types/userJobs';
 import type { ApprovalCard } from '@rag-system/ai-types/hostTools';
+import type { ChatToolInfo } from '@rag-system/ai-types/chatTools';
 import type { OpenPanels } from './openPanels';
 import type { ChatFileRecord } from './chatTransport';
 import type { PendingOperation, PresentedFileItem, ToolTraceItem } from './chatTypes';
@@ -115,6 +116,14 @@ export interface ChatCardBodyProps {
  */
 export type ChatCardKinds = Readonly<Record<string, ComponentType<ChatCardBodyProps>>>;
 
+/**
+ * What an app says of its own tools, by the name the model calls them: what
+ * each does and who provides it (the icon of a call, the name it is shown by).
+ * AI-Router's own tools are known to the chat (`CHAT_TOOLS`), so an app lists
+ * only the tools it offers a turn (`HostToolSpec`).
+ */
+export type ChatTools = Readonly<Record<string, ChatToolInfo>>;
+
 export interface ChatHost {
     user: ChatHostUser | null;
     /** Whether the app lets a turn run with full access (an administrator can take it away). */
@@ -136,6 +145,8 @@ export interface ChatHost {
     openInExplorer: (file: PresentedFileItem) => void;
     /** How the app draws its own kinds of approval card; every other kind is drawn generically. */
     cardKinds: ChatCardKinds;
+    /** The app's own tools, which the chat draws a call of by what each does. */
+    tools: ChatTools;
     /**
      * Where the app serves the page a simulation runs in: the address of the
      * package's `simulation-host.html` (`@rag-system/chat-ui/assets/…`), which

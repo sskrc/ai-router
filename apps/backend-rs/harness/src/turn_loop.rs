@@ -19,13 +19,9 @@
 
 use super::*;
 
-/// The conversation a turn runs in, as the loop needs to know it: whose
-/// files these are, and the assistant's message the files it makes go under.
-#[derive(Debug, Clone)]
-pub struct TurnRecord {
-    pub session_id: String,
-    pub assistant_message_id: String,
-}
+// The conversation a turn runs in, as the loop needs to know it, is the contract's
+// (the backend files into it too); the path stays.
+pub use ai_host_contract::chat_files::TurnRecord;
 
 /// A message of the turns before this one, as the server kept it.
 #[derive(Debug, Clone)]

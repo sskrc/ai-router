@@ -8,10 +8,19 @@
  * is not drawn.
  */
 
-import { CHAT_TOOLS } from '@rag-system/ai-types/chatTools';
+import { CHAT_TOOLS, type ChatToolInfo } from '@rag-system/ai-types/chatTools';
+import type { ChatTools } from './chatHost';
 import type { ToolTraceItem } from './chatTypes';
 import { drawnSearchImages, generatedFilesOf } from './chatMessages';
 import type { ChatPictures } from './chatImagePolicy';
+
+/**
+ * What the chat knows of a tool: the app's own (`ChatHost.tools`), else
+ * AI-Router's (`CHAT_TOOLS`). Undefined for a tool of neither (an MCP server's).
+ */
+export const toolInfo = (name: string, tools: ChatTools = {}): ChatToolInfo | undefined => (
+    (Object.hasOwn(tools, name) ? tools[name] : undefined) ?? (Object.hasOwn(CHAT_TOOLS, name) ? CHAT_TOOLS[name] : undefined)
+);
 
 /** What the trace draws: an item as it is, a call's line, or a run of lines folded into one. */
 export type TimelineEntry =
@@ -94,11 +103,11 @@ export const awaitsUser = (status: OperationStatus | undefined): boolean => stat
  * operation that ran is one; one waiting, refused or failed says so under
  * its line.
  */
-export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures): boolean => {
+export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures, tools: ChatTools = {}): boolean => {
     if (entry.kind === 'run') return false;
     const { trace } = entry;
     if (entry.kind === 'item') return trace.type === 'thinking' && Boolean(trace.content?.trim());
-    if (trace.type === 'tool_start' || CHAT_TOOLS[trace.tool]?.job) return false;
+    if (trace.type === 'tool_start' || toolInfo(trace.tool, tools)?.job) return false;
     const operation = operationStatus(trace);
     return !(trace.figures?.length || drawnSearchImages(trace, pictures).length > 0 || trace.jobs?.length || trace.simulation
         || generatedFilesOf(trace).length > 0
@@ -110,7 +119,7 @@ export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures): boole
  * While the turn streams, the run at the end stays open: it is what the
  * model is doing now.
  */
-export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: ChatPictures): TimelineEntry[] => {
+export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: ChatPictures, tools: ChatTools = {}): TimelineEntry[] => {
     const out: TimelineEntry[] = [];
     let run: TimelineEntry[] = [];
     const flush = (atEnd: boolean) => {
@@ -122,7 +131,7 @@ export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: Chat
         run = [];
     };
     for (const entry of entries) {
-        if (isPlainLine(entry, pictures)) {
+        if (isPlainLine(entry, pictures, tools)) {
             run.push(entry);
             continue;
         }
@@ -147,8 +156,8 @@ export const runSummary = (entries: TimelineEntry[]) => {
     };
 };
 
-/** The translation key of a built-in tool's name; other tools (MCP) go by the name the server sent. */
-export const toolNameKey = (tool: string): string | null => (tool in CHAT_TOOLS ? `chat.tools.${tool}` : null);
+/** The translation key of a known tool's name (the app's or AI-Router's); other tools (MCP) go by the name the server sent. */
+export const toolNameKey = (tool: string, tools: ChatTools = {}): string | null => (toolInfo(tool, tools) ? `chat.tools.${tool}` : null);
 
 /** A call's time: milliseconds under a second, then seconds to one place. */
 export const durationText = (ms: number): { key: 'chat.toolTrace.durationMs' | 'chat.toolTrace.durationSeconds'; value: string } => (

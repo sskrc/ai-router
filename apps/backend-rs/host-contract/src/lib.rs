@@ -8,20 +8,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
+pub mod answers;
+pub mod args;
 pub mod call;
+pub mod chat_files;
 pub mod contract;
 pub mod error_text;
 pub mod limits;
 pub mod lines;
 pub mod result;
+pub mod schema;
 pub mod text;
 pub mod tool_error;
 pub mod wire;
 
+pub use answers::*;
+pub use args::*;
 pub use call::*;
+pub use chat_files::*;
 pub use contract::*;
 pub use error_text::*;
 pub use limits::*;
 pub use result::*;
+pub use schema::*;
 pub use tool_error::*;
 pub use wire::*;

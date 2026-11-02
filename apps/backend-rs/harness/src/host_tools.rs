@@ -39,10 +39,6 @@ use std::time::Duration;
 /// (§7).
 pub const HOST_CALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// The kind of the card a call of an app's tool becomes. The app's own kind
-/// of card is `card.kind`, inside it.
-pub const HOST_TOOL_KIND: &str = "host_tool";
-
 /// Why a set of tools cannot start a turn. Nothing builds a set yet: the
 /// files' tools (B3b) and the turn API (R6) are its first users, so until
 /// then only the tests do (`dead_code` is allowed for what only a set's
@@ -259,20 +255,6 @@ impl HostRegistry {
     }
 }
 
-/// The failure of a call, for the model.
-pub fn failure(message: String, retryable: bool) -> ToolError {
-    if retryable {
-        ToolError::from(message)
-    } else {
-        ToolError::final_error(message)
-    }
-}
-
-/// An app's answer that is not the kind the call asked for.
-pub fn broke_the_contract(host: &str, tool: &str, phase: HostPhase) -> ToolError {
-    ToolError::final_error(format!("{tool}: {host} の答えが {phase:?} への答えの形ではありません"))
-}
-
 /// A failure the app reported, as the loop takes it: an error to the model, or
 /// (for one that quotes the user's files, and has the same text without them)
 /// a failed result that carries both (`ToolResult::error_for_model` picks by
@@ -465,16 +447,6 @@ impl<'a> AgentLoop<'a> {
     }
 }
 
-/// Where a card of an app that runs in this process says what runs on the
-/// click: `{host, tool, call_id, operation_ref}`. It is top level, beside the
-/// card's own fields, which are the ones the screen has always read.
-pub const HOST_CALL_FIELD: &str = "host_call";
-
-/// Where a card of an app that runs in this process keeps what the card's
-/// event carries beyond the card (`{summary, payload}`): the app puts it there
-/// in its `Preview`, and the turn takes it off before the card is kept.
-pub const EVENT_FIELDS: &str = "event_fields";
-
 /// The card as the screen is shown it: without the mark that pins the
 /// operation on the app's side (`operation_ref`), which is the server's.
 pub fn without_operation_ref(pending: &mut Value) {
@@ -530,27 +502,6 @@ pub async fn execute_own_operation(state: &ChatContext, uid: u32, operation: &Va
         operation_ref: field_str(call, "operation_ref").map(str::to_string),
     };
     approved_outcome(host_id, tool, host.call(call).await)
-}
-
-/// What an approved card's `Execute` came to, as the card's result.
-pub fn approved_outcome(host_id: &str, tool: &str, outcome: HostToolOutcome) -> Result<Value, ToolError> {
-    match outcome {
-        // An app that says what it did in its own fields gives the card's
-        // result as it is.
-        HostToolOutcome::Done { data: Some(Value::Object(mut data)), .. } => {
-            data.entry("status").or_insert_with(|| json!("executed"));
-            data.entry("action").or_insert_with(|| json!(tool));
-            Ok(Value::Object(data))
-        }
-        HostToolOutcome::Done { content, summary, .. } => Ok(json!({
-            "status": "executed",
-            "action": tool,
-            "context": content,
-            "summary": summary,
-        })),
-        HostToolOutcome::Failed { message, retryable, .. } => Err(failure(message, retryable)),
-        HostToolOutcome::Preview { .. } => Err(broke_the_contract(host_id, tool, HostPhase::Execute)),
-    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,6 @@
 //! three. The server's own implementations are in `server_ports.rs`: SQLite
 //! and the pools. Nothing here names a store or a pool.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -68,123 +67,10 @@ pub trait PendingStore: Send + Sync {
 // The files of a conversation
 // ---------------------------------------------------------------------------
 
-/// The MIME type of the marker a shared camera frame leaves in a
-/// conversation's row in place of the picture. The frontend says the same
-/// (`cameraCapture.ts`).
-pub const CAMERA_FRAME_MIME: &str = "application/x-camera-frame";
-
-/// The head of the name a tool is given in place of a path.
-pub const PREFIX: &str = "chat:";
-
-/// The name the pictures of a web search's results are filed under; they are
-/// the search's own thumbnails, not files of the conversation.
-pub const SEARCH_THUMBNAIL_PREFIX: &str = "search-thumbnail-";
-
-/// How a tool names the file `id` of a conversation, as the model is told.
-pub fn reference(id: &str) -> String {
-    format!("{PREFIX}{id}")
-}
-
-/// Whose a file of the conversation is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Maker {
-    /// The user attached it.
-    User,
-    /// A tool made it for the conversation.
-    Assistant,
-}
-
-impl Maker {
-    /// How the model is told whose the file is.
-    pub fn label(self) -> &'static str {
-        match self {
-            Maker::User => "利用者の添付",
-            Maker::Assistant => "AI が作成",
-        }
-    }
-}
-
-/// A file of a conversation, as the conversation stores it.
-#[derive(Debug, Clone)]
-pub struct FileRow {
-    pub id: String,
-    pub name: String,
-    pub mime: String,
-    /// `image`, `text` or `document`.
-    pub kind: String,
-    pub size: i64,
-}
-
-/// A file of a conversation and whose it is.
-#[derive(Debug, Clone)]
-pub struct ListedFile {
-    pub row: FileRow,
-    pub made_by: Maker,
-}
-
-/// A recording sent ahead of the message that carries it: no conversation
-/// holds it yet.
-#[derive(Debug, Clone)]
-pub struct StagedFile {
-    pub path: PathBuf,
-    pub name: String,
-    pub mime: String,
-    pub size: u64,
-}
-
-/// The files of the conversations: what the user attached and what the tools
-/// made. Every lookup is of the files the user owns.
-#[async_trait::async_trait]
-pub trait ChatFiles: Send + Sync {
-    /// The file `id` among every conversation `uid` owns, and the
-    /// conversation it is in.
-    fn find(&self, uid: u32, id: &str) -> Result<Option<(String, FileRow)>, String>;
-
-    /// [`Self::find`] for a call that runs in the conversation `session`: a
-    /// store that holds one file for the same bytes in several conversations
-    /// finds the one of this conversation first.
-    fn find_in(&self, uid: u32, _session: Option<&str>, id: &str) -> Result<Option<(String, FileRow)>, String> {
-        self.find(uid, id)
-    }
-
-    /// The files of the conversation `session_id`, newest first.
-    fn list(&self, uid: u32, session_id: &str) -> Result<Vec<ListedFile>, String>;
-
-    /// Where the bytes of the file `id` of the conversation lie, when they
-    /// are still there.
-    fn path_of(&self, session_id: &str, id: &str) -> Option<PathBuf>;
-
-    /// The recording `uid` sent that no message carries yet.
-    fn staged(&self, uid: u32, id: &str) -> Option<StagedFile>;
-
-    /// Puts the bytes of a file where `path_of` finds them. `false` when they
-    /// went nowhere (no room, no pool); the caller then files no row, or
-    /// takes the one it made back, as it did when it wrote them itself.
-    async fn write_bytes(&self, session_id: &str, id: &str, bytes: &[u8]) -> bool;
-
-    /// Files a row for a file of the assistant's message `message_id`, under
-    /// `id` when one is given (the bytes were written under it first).
-    /// Returns the file's id.
-    fn append(&self, message_id: &str, id: Option<&str>, kind: &str, name: &str, mime: &str, size: i64) -> Result<String, String>;
-}
-
-// ---------------------------------------------------------------------------
-// A copy of a picture
-// ---------------------------------------------------------------------------
-
-/// The longer edge of the copy a model is shown: what the photo analysis sends
-/// too, and more than a vision model looks at.
-pub const MAX_EDGE: u32 = 1536;
-
-/// The longer edge of a web search result's thumbnail as the chat files it: a
-/// tile of the result grid, sharp at twice its size.
-pub const THUMBNAIL_EDGE: u32 = 320;
-
-/// The copy, and its type.
-pub struct ImageCopy {
-    pub bytes: Vec<u8>,
-    pub mime: &'static str,
-}
+// What a file of a conversation is, how a tool names it and the trait of the app
+// that holds them are the contract's (the backend's own tools name them the same
+// way); the paths stay.
+pub use ai_host_contract::chat_files::{reference, ChatFiles, FileRow, ImageCopy, ListedFile, Maker, StagedFile, MAX_EDGE, PREFIX, SEARCH_THUMBNAIL_PREFIX, THUMBNAIL_EDGE};
 
 /// The coder of a picture fetched from the web, read off its first bytes:
 /// JPEG, PNG, GIF and WebP only, whatever the server said it was.

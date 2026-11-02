@@ -49,15 +49,7 @@ impl ChatPhrases for Language {
     /// the video frames and both API families used to carry their own
     /// Japanese copy of it (AR-35).
     fn image_description_prompt(self, context: &str) -> String {
-        let context = crate::text::trim_text(context, 400);
-        match self {
-            Self::Ja => format!(
-                "この画像を日本語で簡潔に説明してください。必要なら画像内テキストもできるだけ抽出してください。質問の文脈: {context}"
-            ),
-            Self::En => format!(
-                "Describe this image concisely in English. If it contains text, extract as much of it as you can. Context of the question: {context}"
-            ),
-        }
+        crate::text::image_description_prompt(self == Self::En, context)
     }
 
     /// The whole of `direct_system_prompt`'s language clause.

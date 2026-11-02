@@ -341,3 +341,91 @@ pub fn row(
 pub fn offered_tools(offer: &Offer) -> Vec<Tool> {
     Tool::ALL.iter().copied().filter(|tool| tool.refusal(offer).is_none()).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::test_chat;
+
+    /// The offer the settings make, with the switches `change` turns and a policy
+    /// of the token's.
+    fn offer_of(change: impl Fn(&mut Settings), policy: &str) -> (Settings, crate::testing::TestChat, Vec<LlmModel>) {
+        let chat = test_chat();
+        let mut settings = (*chat.settings.current()).clone();
+        settings.code_sandbox_enabled = true;
+        settings.ai_chat_http_request_enabled = true;
+        change(&mut settings);
+        settings.ai_tool_policy = serde_json::from_str(policy).unwrap();
+        let rows = TurnModels::for_test(&chat.context).rows().to_vec();
+        (settings, chat, rows)
+    }
+
+    fn offered_with(change: impl Fn(&mut Settings), policy: &str) -> Vec<&'static str> {
+        let (settings, chat, rows) = offer_of(change, policy);
+        offered_tools(&Offer::new(&settings, &*chat.liveness, &rows)).into_iter().map(Tool::name).collect()
+    }
+
+    /// Every argument a card shows is one the tool offers; the body arguments the
+    /// loop guard leaves out are the edit tools' and the generators' own; a card
+    /// that starts a job says which.
+    #[test]
+    fn the_shown_arguments_are_in_the_schema() {
+        let (settings, chat, rows) = offer_of(|_| {}, "{}");
+        let offer = Offer::new(&settings, &*chat.liveness, &rows);
+        for tool in Tool::ALL {
+            let spec = tool.spec();
+            let definition = (spec.definition)(&offer);
+            let properties = definition.parameters["properties"].as_object().unwrap_or_else(|| panic!("{} has no properties", spec.name));
+            if let Detail::Args(shown) = spec.detail {
+                for arg in shown {
+                    assert!(properties.contains_key(*arg), "{}: {arg} is shown but not offered", spec.name);
+                }
+            }
+            if !spec.body.is_empty() {
+                assert!(matches!(spec.class, ToolClass::EditText | ToolClass::Outbound), "{}", spec.name);
+            }
+            assert_eq!(spec.job.is_some(), spec.class == ToolClass::Outbound, "{}: a card that starts a job says which", spec.name);
+            assert_eq!(definition.name, spec.name);
+        }
+    }
+
+    /// A provider that is off takes its tools and only its tools; one tool off
+    /// takes that tool; a tool's own word beats its provider's.
+    #[test]
+    fn the_policy_takes_a_provider_or_a_tool_out_of_the_offer() {
+        let all = offered_with(|_| {}, "{}");
+        for name in ["run_code", "http_request", "task", "todo_write"] {
+            assert!(all.contains(&name), "{name} is offered by default: {all:?}");
+        }
+        let without = |names: &[&str]| all.iter().copied().filter(|name| !names.contains(name)).collect::<Vec<_>>();
+        let web = ["web_search", "http_request"];
+        assert_eq!(offered_with(|_| {}, r#"{"providers": {"builtin:web": false}}"#), without(&web));
+        assert_eq!(offered_with(|_| {}, r#"{"providers": {"builtin:code": false}}"#), without(&["run_code"]));
+        assert_eq!(offered_with(|_| {}, r#"{"tools": {"run_code": false}}"#), without(&["run_code"]));
+        let one_kept = offered_with(|_| {}, r#"{"providers": {"builtin:web": false}, "tools": {"http_request": true}}"#);
+        assert_eq!(one_kept, without(&web.iter().copied().filter(|name| *name != "http_request").collect::<Vec<_>>()));
+        // A provider the policy does not name, and one that is not the table's, change nothing.
+        assert_eq!(offered_with(|_| {}, r#"{"providers": {"mcp:mail": false}, "tools": {"nothing": false}}"#), all);
+    }
+
+    /// The setting's switch is decided first: the policy only takes tools out,
+    /// so a tool the switch has taken out is not offered because the policy says
+    /// on, and `tool_search` is the one tool the policy cannot take out.
+    #[test]
+    fn the_switch_comes_before_the_policy() {
+        let off = offered_with(|settings| settings.code_sandbox_enabled = false, r#"{"providers": {"builtin:code": true}, "tools": {"run_code": true}}"#);
+        assert!(!off.contains(&"run_code"));
+        let on = offered_with(|_| {}, r#"{"providers": {"builtin:code": true}}"#);
+        assert!(on.contains(&"run_code"));
+        // `task` is the agent's, and with the agent off the search stays: it loads what was offered.
+        let agent = offered_with(|_| {}, r#"{"providers": {"builtin:agent": false}}"#);
+        assert_eq!(agent.iter().filter(|name| ["task", TODO_TOOL_NAME, ASK_USER_TOOL].contains(name)).count(), 0);
+        assert!(agent.contains(&TOOL_SEARCH_TOOL));
+        let named = offered_with(|_| {}, r#"{"tools": {"tool_search": false}}"#);
+        assert!(named.contains(&TOOL_SEARCH_TOOL));
+        // What a call that arrives after the switch is told.
+        let (settings, chat, rows) = offer_of(|settings| settings.code_sandbox_enabled = false, "{}");
+        let refusal = Tool::RunCode.refusal(&Offer::new(&settings, &*chat.liveness, &rows)).unwrap();
+        assert_eq!(refusal.message, "run_code は管理者が無効にしています");
+    }
+}

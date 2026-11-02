@@ -11,3 +11,8 @@ pub const DEFAULT_MAX_READ_CHARS: usize = 16_000;
 pub const DEFAULT_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
 pub const DEFAULT_MAX_ATTACHMENT_TEXT_CHARS: usize = 12_000;
 pub const DEFAULT_MAX_ATTACHMENT_TOTAL_TEXT_CHARS: usize = 32_000;
+
+/// Cards one user may have waiting at once. Counted per user, so one user's
+/// cards never push out anyone else's (security-review-fixes-2026-10-06.md SR-65);
+/// past it, the user's own oldest go.
+pub const MAX_PENDING_OPERATIONS_PER_USER: i64 = 200;

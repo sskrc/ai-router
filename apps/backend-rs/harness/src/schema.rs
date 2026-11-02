@@ -1,22 +1,6 @@
 use super::*;
 
-pub fn tool_def(name: &str, description: &str, parameters: Value) -> ToolDef {
-    ToolDef {
-        name: name.to_string(),
-        description: description.to_string(),
-        parameters,
-        defer: None,
-    }
-}
-
-pub fn object_schema(properties: Value, required: &[&str]) -> Value {
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false,
-    })
-}
+pub use ai_host_contract::schema::{object_schema, tool_def};
 
 /// The built-in tools' definitions, one function a row (`Tool::spec`).
 pub mod defs {

@@ -175,6 +175,11 @@ pub enum LoopEvent {
     Done,
 }
 
+/// The MIME type of the marker a shared camera frame leaves in a
+/// conversation's row in place of the picture. The frontend says the same
+/// (`cameraCapture.ts`).
+pub const CAMERA_FRAME_MIME: &str = "application/x-camera-frame";
+
 /// The words a camera frame showed, under the id of its marker in the
 /// conversation (`Session::camera`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

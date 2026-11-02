@@ -21,7 +21,6 @@ use rust_mcp_sdk::{
     RequestOptions, StdioTransport, StreamableTransportOptions, ToMcpClientHandler,
     TransportOptions,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,7 +28,9 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(test)]
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 use rag_core::llm::{AssistantReply, ContextUsage, ToolCall};

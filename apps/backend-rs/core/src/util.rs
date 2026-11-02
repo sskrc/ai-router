@@ -210,6 +210,31 @@ pub fn unix_now_secs_i64() -> i64 {
     i64::try_from(unix_now_secs()).unwrap_or(i64::MAX)
 }
 
+/// A whole file that is at most `cap` bytes, or `Err` naming its size. The
+/// length is checked on the open handle before any allocation, and the read
+/// itself stops at `cap + 1`, so a file that is larger than it says -- or
+/// still growing -- cannot make the backend allocate more than the cap.
+/// (Reading first and comparing afterwards is how a single video handed to
+/// `run_code` could take the whole process down.)
+pub async fn read_capped_path(path: &std::path::Path, cap: u64) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt as _;
+    let file = tokio::fs::File::open(path).await.map_err(|e| e.to_string())?;
+    let len = file.metadata().await.map_err(|e| e.to_string())?.len();
+    let too_large = |size: u64| format!("ファイルが大きすぎます ({size} bytes、上限 {cap} bytes)");
+    if len > cap {
+        return Err(too_large(len));
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > cap {
+        return Err(too_large(bytes.len() as u64));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

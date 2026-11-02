@@ -33,9 +33,10 @@ import { QuestionCard, QuestionOutcome } from './QuestionCard';
 import ApprovalCardView from './ApprovalCard';
 import { CardTarget, DiffPreview } from './CardBlocks';
 import { useOpenPanels } from './openPanels';
-import { CHAT_TOOLS, type ToolClass, type ToolJob } from '@rag-system/ai-types/chatTools';
+import type { ToolClass, ToolJob } from '@rag-system/ai-types/chatTools';
 import { StreamedThinking } from './ThinkingPanel';
-import { awaitsUser, callEntries, durationText, foldRuns, operationStatus, runSummary, toolNameKey, type TimelineEntry } from './traceTimeline';
+import { awaitsUser, callEntries, durationText, foldRuns, operationStatus, runSummary, toolInfo, toolNameKey, type TimelineEntry } from './traceTimeline';
+import { useChatHost, type ChatTools } from './chatHost';
 import styles from './ToolTraceView.module.css';
 
 /** An approval card's operation, as the server sent it. */
@@ -76,12 +77,12 @@ const JOB_ICONS: Record<string, LucideIcon> = {
 const baseName = (path: string) => path.split('/').filter(Boolean).pop() || path;
 
 /** A call's icon: turning while it runs, a cross when it failed, else the kind of tool. */
-const CallIcon: React.FC<{ trace: ToolTraceItem }> = ({ trace }) => {
+const CallIcon: React.FC<{ trace: ToolTraceItem; tools: ChatTools }> = ({ trace, tools }) => {
     if (trace.type === 'tool_start') return <Loader2 size={14} className={`animate-spin ${styles.lineIcon}`} />;
     if (trace.type === 'tool_error' || operationStatus(trace) === 'error') {
         return <CircleX size={14} className={`${styles.lineIcon} ${styles.lineIconFailed}`} />;
     }
-    const toolClass = CHAT_TOOLS[trace.tool]?.class;
+    const toolClass = toolInfo(trace.tool, tools)?.class;
     const Icon = toolClass ? CLASS_ICONS[toolClass] : Plug;
     return <Icon size={14} className={styles.lineIcon} />;
 };
@@ -162,10 +163,11 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     const panels = useOpenPanels();
     const transport = useChatTransport();
     const pictures = useChatPictures();
+    const { tools } = useChatHost();
     if (!traces || traces.length === 0) return null;
 
     const toolName = (trace: ToolTraceItem) => {
-        const key = toolNameKey(trace.tool);
+        const key = toolNameKey(trace.tool, tools);
         return key ? t(key) : (trace.label || trace.tool);
     };
     const duration = (ms: number) => {
@@ -207,7 +209,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // While a call that starts a job runs (a generation kept in the chat
     // waits for its job): a moving bar and what it is doing.
     const renderInlineProgress = (trace: ToolTraceItem) => {
-        const job = CHAT_TOOLS[trace.tool]?.job;
+        const job = toolInfo(trace.tool, tools)?.job;
         if (!job || trace.type !== 'tool_start') return null;
         return (
             <div className={styles.inlineProgress}>
@@ -332,7 +334,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // usually the chart, and the code is there for whoever wants to check
     // the arithmetic.
     const renderCodeRun = (trace: ToolTraceItem) => {
-        if (CHAT_TOOLS[trace.tool]?.class !== 'code') return null;
+        if (toolInfo(trace.tool, tools)?.class !== 'code') return null;
         const output = trace.type === 'tool_start' ? undefined : trace.content;
         if (!trace.code && !output) return null;
         return (
@@ -357,7 +359,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // screen; a modified click still opens it in a new tab, as the link
     // always did.
     const renderCodeFigures = (trace: ToolTraceItem) => {
-        if (CHAT_TOOLS[trace.tool]?.class !== 'code' || !trace.figures || trace.figures.length === 0) return null;
+        if (toolInfo(trace.tool, tools)?.class !== 'code' || !trace.figures || trace.figures.length === 0) return null;
         return (
             <div className={styles.codeFigures}>
                 {trace.figures.map((figure) => (
@@ -379,7 +381,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
 
     // Where a conversion, a download or an upscale reads and writes, behind the line's toggle.
     const renderJobDetails = (trace: ToolTraceItem) => {
-        const upscale = CHAT_TOOLS[trace.tool]?.job === 'upscale' && (trace.job_id || trace.model_id || trace.scale || trace.output_filename);
+        const upscale = toolInfo(trace.tool, tools)?.job === 'upscale' && (trace.job_id || trace.model_id || trace.scale || trace.output_filename);
         if (!(upscale || trace.source_path || trace.source_label || trace.target_format || typeof trace.save_to_storage === 'boolean')) return null;
         return (
             <div className={styles.jobDetails}>
@@ -425,7 +427,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // its moment. A still from a stored video opens the video there.
     const renderVideoFrames = (trace: ToolTraceItem) => {
         // Frames a read tool took (a code run's pictures are in its own block).
-        if (CHAT_TOOLS[trace.tool]?.class !== 'read' || !trace.figures || trace.figures.length === 0) return null;
+        if (toolInfo(trace.tool, tools)?.class !== 'read' || !trace.figures || trace.figures.length === 0) return null;
         return (
             <div className={styles.frameGrid}>
                 {trace.figures.map((figure) => {
@@ -588,7 +590,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
         const opens = hasBody || Boolean(error);
         const head = (
             <>
-                <CallIcon trace={trace} />
+                <CallIcon trace={trace} tools={tools} />
                 <span className={`ui-text-ellipsis ${styles.lineName}`}>{toolName(trace)}</span>
                 {trace.detail && <span className={`ui-text-ellipsis ${styles.lineDetail}`}>{trace.detail}</span>}
                 <span className={styles.lineEnd}>
@@ -692,7 +694,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
 
     return (
         <div className={styles.traceList}>
-            {foldRuns(callEntries(traces), live, pictures).map((entry) => renderEntry(entry, false, live ? traces.length - 1 : -1))}
+            {foldRuns(callEntries(traces), live, pictures, tools).map((entry) => renderEntry(entry, false, live ? traces.length - 1 : -1))}
         </div>
     );
 };

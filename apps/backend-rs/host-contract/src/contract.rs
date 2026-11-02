@@ -6,8 +6,9 @@
 //! What the loop makes of them (the set a turn holds, the card, the run of an
 //! approved card) is `host_tools`.
 
+use crate::tool_error::ToolError;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 /// When a call of a tool is a card the user answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -293,6 +294,55 @@ pub trait HostTools: Send + Sync {
     /// Runs one call. Never returns while it waits for a person: the user's
     /// click is the turn's, not the app's.
     async fn call(&self, call: HostToolCall) -> HostToolOutcome;
+}
+
+/// The kind of the card a call of an app's tool becomes. The app's own kind
+/// of card is `card.kind`, inside it.
+pub const HOST_TOOL_KIND: &str = "host_tool";
+
+/// Where a card of an app that runs in this process says what runs on the
+/// click: `{host, tool, call_id, operation_ref}`. It is top level, beside the
+/// card's own fields, which are the ones the screen has always read.
+pub const HOST_CALL_FIELD: &str = "host_call";
+
+/// Where a card of an app that runs in this process keeps what the card's
+/// event carries beyond the card (`{summary, payload}`): the app puts it there
+/// in its `Preview`, and the turn takes it off before the card is kept.
+pub const EVENT_FIELDS: &str = "event_fields";
+
+/// The failure of a call, for the model.
+pub fn failure(message: String, retryable: bool) -> ToolError {
+    if retryable {
+        ToolError::from(message)
+    } else {
+        ToolError::final_error(message)
+    }
+}
+
+/// An app's answer that is not the kind the call asked for.
+pub fn broke_the_contract(host: &str, tool: &str, phase: HostPhase) -> ToolError {
+    ToolError::final_error(format!("{tool}: {host} の答えが {phase:?} への答えの形ではありません"))
+}
+
+/// What an approved card's `Execute` came to, as the card's result.
+pub fn approved_outcome(host_id: &str, tool: &str, outcome: HostToolOutcome) -> Result<Value, ToolError> {
+    match outcome {
+        // An app that says what it did in its own fields gives the card's
+        // result as it is.
+        HostToolOutcome::Done { data: Some(Value::Object(mut data)), .. } => {
+            data.entry("status").or_insert_with(|| json!("executed"));
+            data.entry("action").or_insert_with(|| json!(tool));
+            Ok(Value::Object(data))
+        }
+        HostToolOutcome::Done { content, summary, .. } => Ok(json!({
+            "status": "executed",
+            "action": tool,
+            "context": content,
+            "summary": summary,
+        })),
+        HostToolOutcome::Failed { message, retryable, .. } => Err(failure(message, retryable)),
+        HostToolOutcome::Preview { .. } => Err(broke_the_contract(host_id, tool, HostPhase::Execute)),
+    }
 }
 
 #[cfg(all(test, feature = "ts"))]

@@ -1,6 +1,6 @@
-// Made from apps/backend-rs/src/ai_chat/tool_spec.rs by its test
-// `the_frontend_types_are_generated_from_the_tools`. Not to be edited:
-// run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
+// Made from apps/backend-rs/router/src/turns/wire.rs by its test
+// `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited:
+// run `RAG_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.
 
 export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';
 
@@ -15,25 +15,8 @@ export interface ChatToolInfo {
     job?: ToolJob;
 }
 
-/** The chat's built-in tools: what each does, who provides it, and the job its card starts. */
+/** AI-Router's tools: what each does, who provides it, and the job its card starts. The tools of the app that calls the turn are the app's (`ChatHost.tools`). */
 export const CHAT_TOOLS: Readonly<Record<string, ChatToolInfo>> = {
-    search_rag: { class: 'read', provider: 'builtin:files' },
-    search_files: { class: 'read', provider: 'builtin:files' },
-    list_files: { class: 'read', provider: 'builtin:files' },
-    list_chat_files: { class: 'read', provider: 'builtin:files' },
-    read_file: { class: 'read', provider: 'builtin:files' },
-    open_original_file: { class: 'read', provider: 'builtin:files' },
-    inspect_file: { class: 'read', provider: 'builtin:files' },
-    grep_files: { class: 'read', provider: 'builtin:files' },
-    edit_file_replace: { class: 'edit_text', provider: 'builtin:files' },
-    edit_file_lines: { class: 'edit_text', provider: 'builtin:files' },
-    write_file: { class: 'edit_text', provider: 'builtin:files' },
-    move_file: { class: 'change_files', provider: 'builtin:files' },
-    delete_file: { class: 'change_files', provider: 'builtin:files' },
-    create_directory: { class: 'change_files', provider: 'builtin:files' },
-    photo_search: { class: 'read', provider: 'builtin:photos' },
-    save_chat_files: { class: 'change_files', provider: 'builtin:files' },
-    present_files: { class: 'bookkeeping', provider: 'builtin:files' },
     yt_dlp_search: { class: 'outbound', provider: 'builtin:web', job: 'yt_dlp' },
     yt_dlp_info: { class: 'outbound', provider: 'builtin:web', job: 'yt_dlp' },
     yt_dlp_download: { class: 'outbound', provider: 'builtin:web', job: 'yt_dlp' },

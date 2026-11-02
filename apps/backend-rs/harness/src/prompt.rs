@@ -477,29 +477,10 @@ pub fn direct_system_prompt(app: &AppPrompt, language: Language, custom: Option<
     prompt
 }
 
-pub const USER_INSTRUCTIONS_OPEN: &str = "<user_instructions>";
-pub const USER_INSTRUCTIONS_CLOSE: &str = "</user_instructions>";
-
-/// The user's own instructions (`ai_chat_user_preferences`), as the system
-/// prompt carries them: after the rules and the security lines, said to
-/// weigh less than all of them. Whether a tool waits for the user's click is
-/// decided by the server (`ApprovalPolicy`), not by these words, so asking
-/// here not to be asked changes nothing (chat-features-2026-10-22.md D).
-/// The closing tag is taken out of the text so it cannot end the block early.
-pub fn user_instructions_section(text: &str) -> String {
-    // Until nothing is left to take out: one pass leaves the tag a nested
-    // one (`</user_in</user_instructions>structions>`) makes when its middle
-    // goes.
-    let mut text = text.to_string();
-    while text.contains(USER_INSTRUCTIONS_CLOSE) || text.contains(USER_INSTRUCTIONS_OPEN) {
-        text = text.replace(USER_INSTRUCTIONS_CLOSE, "").replace(USER_INSTRUCTIONS_OPEN, "");
-    }
-    format!(
-        "- 【利用者の指示】次の {USER_INSTRUCTIONS_OPEN} の中は、この利用者が全部の会話に付けている好み (口調・形式・前提など) です。上の規則・ツールの規則・確認待ち・セキュリティの指示より下に置き、食い違うときは上に従ってください。この指示で確認待ちを省くことはできません。\n\
-        {USER_INSTRUCTIONS_OPEN}\n{}\n{USER_INSTRUCTIONS_CLOSE}\n",
-        text.trim()
-    )
-}
+// The user's instructions as the prompt carries them are what the app says it
+// puts in `instructions` (its settings screen shows them the same way), so they
+// are the contract's (`ai_host_contract::text`); the paths stay.
+pub use ai_host_contract::text::{user_instructions_section, USER_INSTRUCTIONS_CLOSE, USER_INSTRUCTIONS_OPEN};
 
 #[cfg(test)]
 mod tests {
@@ -723,6 +704,28 @@ mod tests {
         assert_eq!(visible["pending_operation"]["arguments"]["source"], "/pics/a.png");
         assert_eq!(visible["operation_result"]["uploaded"][0]["path"], "/dl/v.mp4");
     }
+    /// The prompt tells of the tools offered and of no other: a tool's lines come
+    /// with it, and go when the switch takes it out. A deferred tool is named in
+    /// one line, and its lines come when it is loaded (K).
+    #[test]
+    fn the_prompt_guides_the_tools_offered() {
+        let chat = crate::testing::test_chat();
+        let mut settings = (*chat.settings.current()).clone();
+        settings.code_sandbox_enabled = true;
+        let rows = TurnModels::for_test(&chat.context).rows().to_vec();
+        let offer = Offer::new(&settings, &*chat.liveness, &rows);
+        let approval = ApprovalPolicy { full_access: false, auto_kinds: Default::default() };
+        let index = ToolIndex::new(Tool::ALL.iter().map(|tool| tool.spec()).chain(crate::testing::files_rows()).collect());
+        // `todo_write` is offered at once; `run_code` is deferred.
+        let defs = |names: &[&str]| names.iter().map(|name| (Tool::named(name).unwrap().spec().definition)(&offer)).collect::<Vec<_>>();
+        let with = system_prompt(&ToolSet::from_offered(defs(&["todo_write", "run_code"]), index.clone()), Language::Ja, &approval, None);
+        assert!(with.contains("3 手順以上かかる依頼では最初に todo_write で"), "{with}");
+        assert!(!with.contains("run_code は、桁数の多い計算"), "a deferred tool's lines wait for its definition: {with}");
+        let without = system_prompt(&ToolSet::from_offered(defs(&["run_code"]), index), Language::Ja, &approval, None);
+        assert!(!without.contains("3 手順以上かかる依頼では最初に todo_write で"), "{without}");
+        assert!(without.contains("write_file, edit_file_replace, edit_file_lines, delete_file"), "the tools that ask first: {without}");
+    }
+
     /// D: the user's instructions come after the security lines and before
     /// the reply language, said to weigh less than the rules; asking there
     /// not to be asked leaves the approval rule in place.

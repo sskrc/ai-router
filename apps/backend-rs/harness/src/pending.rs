@@ -12,11 +12,6 @@ use super::*;
 // ようにするための仕組み。
 // ---------------------------------------------------------------------------
 
-/// Cards one user may have waiting at once. Counted per user, so one user's
-/// cards never push out anyone else's (security-review-fixes-2026-10-06.md SR-65);
-/// past it, the user's own oldest go.
-pub const MAX_PENDING_OPERATIONS_PER_USER: i64 = 200;
-
 /// 確認待ち操作を登録する。SQLite の `ai_chat_pending_operations` に置くので、
 /// バックエンドを再起動しても、開き直した会話のカードから実行できる
 /// (ai-chat-session-storage-remaining-2026-09-28.md)。

@@ -16,17 +16,9 @@ use super::*;
 use rag_core::config::{default_chat_model, find_llm_model};
 use std::sync::Mutex;
 
-/// How an answered card turned out, as the client says it.
-#[derive(Debug, Clone, Deserialize)]
-pub struct OperationFollowUpRequest {
-    pub operation_id: String,
-    /// `approved`, `rejected` or `error`; for a question (`ask_user`),
-    /// `answered` or `skipped` (a message sent past it).
-    pub outcome: String,
-    /// A question's answers, one for each of its questions, in order.
-    #[serde(default)]
-    pub answers: Vec<QuestionAnswer>,
-}
+// How an answered card turned out, as the client says it, is the contract's
+// (`ai_host_contract::answers`); the path stays.
+pub use ai_host_contract::answers::OperationFollowUpRequest;
 
 /// What `POST /ai/operations/execute` did with a card, kept for the
 /// follow-up turn that tells the model.

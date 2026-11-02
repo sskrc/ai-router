@@ -111,6 +111,47 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 - harness に、ループの外から使える入口を足した: `chat_lookup::resolve_in(&dyn ChatFiles, …)`・`pending::take_pending_in(&dyn PendingStore, ttl, …)` (今までの `resolve`・`take_pending_operation` はこれに任せる)。`fs` の本番 (`fs_host`・`router_cards`) はこちらを呼ぶ。
 - 残っている本番の読み (`Offer`・`Reachability`・`ENV_DEPLOYMENT`) は、`fs_host`・`status_payload` が `ToolSpec` の枠組みを読むからで、1-f の担当が道具の表を `HostToolSpec` だけの形にしたあとで消せる (`deployment_env.rs` の `EnvDeployment` と `server_ports.rs` の `impl Reachability for Liveness`・`liveness.rs` の `impl RowLiveness for Liveness`)。
 
+### 1-f (2 回目). `fs` の本番が `ai_harness` を読まなくなった
+
+`grep -rn "ai_harness" apps/backend-rs/src | grep -v "loop_tests\|#\[cfg(test)\]"` が挙げるのは `ai_chat/deployment_env.rs` (1-g の持ち物。ループを fs で動かす試験の入口の `EnvDeployment`) だけになった。`ai_chat/mod.rs` の `use ai_harness::*` は `#[cfg(test)]` の 1 行だけで、本番は `ai_host_contract` を読む (`Cargo.toml` の `ai-harness` を外すのは `deployment_env.rs` が消えてから)。
+
+**型の持ち主** (基準: RAG-System が画面や保存で読むもの・呼び手の取り決め → `ai-host-contract`。ループの内部 → harness。読む理由が無いものは消した)。harness は `pub use` で今のパスを保つ。
+
+| 何 | 元 | 今 | 理由 |
+| --- | --- | --- | --- |
+| `HOST_CALL_FIELD`・`EVENT_FIELDS`・`HOST_TOOL_KIND`・`approved_outcome` (+`failure`・`broke_the_contract`) | `harness/host_tools.rs` | `host-contract/contract.rs` | カードの `fields` に載る名前と、`Execute` の答えをカードの結果にする読み方。呼び手とターンが同じに言う |
+| `args` の読み取り (`field_str`・`as_usize`・`parse_string_list` ほか)・カードの操作の組み立て (`pending_operation`・`set_pending_*`) | `harness/args.rs` | `host-contract/args.rs` | ツールを書く側の道具。`ToolResult::pending` に渡す形 |
+| `tool_def`・`object_schema` | `harness/schema.rs` | `host-contract/schema.rs` | 同じ |
+| `Question`・`QuestionOption`・`Pick`・`QuestionAnswer`・`OperationFollowUpRequest` | `harness/ask_user.rs`・`followup.rs` | `host-contract/answers.rs` | 画面が送り、アプリが保つ形 (`turn.generated.ts` に出る) |
+| `PREFIX`・`reference`・`ChatFile`・`bare_id`・`reference_id`・`is_file`・`resolve_chat_file`・`FileRow`・`ListedFile`・`Maker`・`StagedFile`・`ImageCopy`・`TurnRecord`・`ChatFiles` (trait) | `harness/ports.rs`・`chat_lookup.rs`・`turn_loop.rs` | `host-contract/chat_files.rs` | 会話のファイルの名前の付け方と行。呼び手のツールも AI-Router のツールも同じに名指す。`resolve` は `&dyn ChatFiles` を受けるので、どちらの側も同じ 1 つ |
+| `CAMERA_FRAME_MIME` | `harness/ports.rs` | `host-contract/wire.rs` (`CameraWords` のとなり) | 会話の行に残る印の MIME |
+| `MAX_PENDING_OPERATIONS_PER_USER` | `harness/pending.rs` | `host-contract/limits.rs` | カードを保つ側の上限の既定 |
+| `user_instructions_section`・`USER_INSTRUCTIONS_OPEN/CLOSE`・`image_description_prompt` | `harness/prompt.rs`・`language.rs` | `host-contract/text.rs` | 設定の画面が見せる文と、アプリが視覚モデルに聞く文。ターンに載る文と同じ 1 つ (`ChatPhrases::image_description_prompt` はここを呼ぶ) |
+| `read_capped` (ファイルを上限付きで読む) | `harness/args.rs` | `rag_core::util::read_capped_path` | 基盤。harness の `args::read_capped` は別名 |
+
+**消したもの・置き換えたもの** (fs の本番が読む理由が無かった):
+
+- `run_turn_bound` と `SessionAlive` (harness): ループの外でこれを読む所は fs に無く、task-local を包むだけだった。`SessionAlive` は `runtime.rs` の型になり、**呼び手のツールの呼び出しごとに「ターンを始めた session がまだあるか」を見る** (`router_turn::spawn_call`。無ければ止める印を立てて答えない)。以前は包むだけで誰も読まなかった見張り (SD-42: 失効は誰にも知らされない) が、ここで初めて効く。**挙動の変更**: 呼び出しごとの確認が増えた。
+- `ServerState` の `operation_runs` (ハーネスの `OperationRuns`): 本番が読むのは「クリックで実行が失敗した」文だけなので、`FailedClicks` (`router_cards.rs`。1 時間・1 人 200 件) にした。ハーネスの `operation_runs` は試験の `ChatState` の中にだけ残る。
+- `take_pending_operation`・`state.pending` の `PendingStore`: `SqlitePending` の `put`/`take` を fs の普通のメソッドにし、ハーネスの `PendingStore` の実装は試験専用に (`server_ports.rs`)。`router_cards` は `state.pending` を直に呼ぶ。
+- `ChatSessionState` (ターンが会話に残すもの): `TurnResult` (`persistence.rs`) を fs が持つ。試験では `From<&ChatSessionState>`。
+- `Reachability` の `Liveness` への実装 (`server_ports.rs`) は試験専用に。
+
+**道具の表を `HostToolSpec` だけの形に** (`fs_host.rs`・`host_schema.rs`): `ToolSpec`・`Offer`・`Switch`・`Detail`・`Sources`・`row(...)` を使うのをやめた。
+
+- 道具ごとの事実は `FileToolFacts` (名前・provider・`Role` (`Reads`/`EditsText`/`ChangesFiles`/`Shows`)・設定のスイッチ・`defer`・`tracked`・プロンプトの案内)。`FileTool::host_spec()` が `HostToolSpec` (approval・reads・preview・defer・`target_args`・`family`) を作り、`FileTool::refusal(&Settings)` が「管理者が切った」「方針で使えない」を言う (文は同じ)。定義 (`host_defs`) は `&Offer` を受けなくなった (どの定義も読んでいなかった)。
+- ターンに渡すアプリの規則は `router_turn::app_rules` が `base_rules()` と、出している道具の案内で作る (`AppRules`。`AppPrompt` のうちループだけが読む欄は `loop_entry` へ)。
+- **ループを fs で動かす試験の入口** (`own_hosts`・`own_specs`・`own_index`・`run_in_process`・`local_host`・`app_prompt`、道具の「カードの説明の引数・ソースの扱い・ガードが外す引数・変える場所」というループだけの事実) は `loop_entry.rs` に出した。`#[cfg(test)]` の中で、`ServerChat` の `ChatContext` と一緒に消える。
+- `FsHost` の振る舞い (preview/execute・確認待ち・読む強制・バックアップ・`edit_match`・`write_file_destination`・`operation_ref`・カードの `kind`/`body`/`guide`) は触っていない。
+
+**`chatTools` の持ち主の分け方** (chat-ui の使い方を読んで決めた): 画面が `CHAT_TOOLS` を読むのは、`ToolTraceView` (呼び出しの行のアイコン = `class`、進み具合の棒 = `job`、コードの出力 = `class === 'code'`、動画のコマ = `class === 'read'`)・`traceTimeline` (`job` のある行は畳まない・`chat.tools.<名前>` の訳の鍵) と、frontend-web の `ragCardKinds` (操作のカードの種類 = ツール名の一覧)。
+
+- AI-Router の側 (`apps/ai-types/src/chatTools.generated.ts`) は、型 (`ToolClass`・`ToolJob`・`ToolProvider`・`ChatToolInfo`) と、**AI-Router のツール (ハーネスの組み込み 8 つと、ルーターが動かす 13) だけ**。書く試験は `router/src/turns/wire.rs` の `the_frontend_table_of_the_chat_tools_is_generated` (ハーネスの `Tool::ALL` の行と、ルーターのツールの手書きの表)。
+- RAG-System の側 (`apps/frontend-web/src/types/fileTools.generated.ts`、`FILE_TOOLS`) は、ファイルのツール 17 本の `class`・`provider`。書く試験は fs の `fs_host::tests::the_frontend_table_of_the_files_tools_is_generated`。`ChatToolInfo` の型は ai-types のものを読む。
+- chat-ui は **`ChatHost.tools` (アプリが出すツールの表)** で受ける (F1 の `ChatHost`)。`toolInfo(name, tools)` が「アプリのツール、無ければ AI-Router の `CHAT_TOOLS`」を引く。`standaloneChatHost` は `tools: {}`、frontend-web は `useRagChatHost` が `FILE_TOOLS` を渡す。画面の見た目と振る舞いは変わらない (frontend-web の vitest・chat-ui の vitest が通る)。
+- 訳 (`chat.tools.read_file` ほか、ファイルのツール 17 本の ja/en) は今は chat-ui の `locales` にある。chat-ui の試験は AI-Router のツールの訳だけを見て、**ファイルのツールの訳は frontend-web の `fileTools.test.ts` が見る** (`FILE_TOOLS` の全部が両言語に訳を持つ)。訳の置き場そのものを RAG-System の側へ動かすのは、画面の配り方 (決めること (4)) と一緒に決める (**残り**)。
+- `aiTypesPackage.test.ts` は変えていない (`exports` は同じ 7 つ。`fileTools.generated.ts` は `ai-types` の生成物と同じ名前を持たないので、写しの検査に触れない)。
+
 ### 試験の振り分け (B) の台帳
 
 `apps/backend-rs/src/ai_chat/loop_tests/` は始点で 16 ファイル・5,185 行・試験 122 件。1 件ずつ振り分けた結果をここに積む (旧い試験名 → 新しい場所、または重複で消した理由)。
@@ -140,6 +181,14 @@ RAG-System (`fs`) が高解像度化のモデルを知る道は、`GET /v1/engin
 | `mcp::*` 24 件 (`status_tests`・`card_tests`・`stdio_env_tests`・`connection_tests` の 7 件ほか) | harness の `mcp::server_free_tests::*` (同じ名前)。python の試験用サーバーと `Probe` は `testing::probe` に出して fs の試験と分け合う |
 | `mcp::connection_tests` の 3 件 (`a_pictures_and_sounds_of_a_result_are_filed_in_the_conversation`・`a_card_that_is_run_files_the_result_under_its_message`・`a_picture_is_shown_to_a_row_that_takes_images`) | fs の `loop_tests/mcp.rs` に残した (ImageMagick の変換器と fs のプールを使う) |
 | `run_code::*` 2 件・`searxng::*` 2 件 | fs の `loop_tests/` に残した (変換器・ストレージ・プールが要る)。`ServerChat` の `ChatContext` を外すときに fs の持ち物の形に書き直す |
+
+| `schema::*` 4 件 (`photo_search_offers_one_name_per_filter`・`write_file_offers_one_location_argument`・`save_and_present_tools_offer_one_location_argument`・`edit_tool_aliases_say_what_they_alias`) | fs の `host_schema::tests` (同じ名前)。`all_definitions(state)` の代わりに `FileTool::definition()` を並べる |
+| `tool_spec::the_shown_arguments_are_in_the_schema` | 3 つに割った: harness の `tool_spec::tests` (同じ名前。組み込みの 8 ツール)・fs の `loop_entry::tests` (同じ名前。ループ専用の事実 = カードの説明の引数がスキーマにある)・fs の `fs_host::tests::every_tool_is_offered_with_a_schema_that_holds_what_it_asks` (`HostToolSpec` の `required`・`target_args` がスキーマにある) |
+| `tool_spec::the_policy_takes_a_provider_or_a_tool_out_of_the_offer`・`the_switch_comes_before_the_policy` | harness の `tool_spec::tests` (同じ名前。`run_code`・`http_request`・`task`・`tool_search` ほか組み込み) と fs の `fs_host::tests` (同じ名前。`builtin:files`・`builtin:photos`・`photo_search` のスイッチ) に割った |
+| `tool_spec::the_frontend_types_are_generated_from_the_tools` | 2 つに割った: router の `turns::wire::tests::the_frontend_table_of_the_chat_tools_is_generated` (`chatTools.generated.ts` = AI-Router のツール)・fs の `fs_host::tests::the_frontend_table_of_the_files_tools_is_generated` (`fileTools.generated.ts` = ファイルのツール) |
+| `tool_spec::the_prompt_guides_the_tools_offered` | harness の `prompt::tests::the_prompt_guides_the_tools_offered` (組み込みの `todo_write`・遅延の `run_code` の案内。出したものだけ)・fs の `fs_host::tests::the_rules_guide_the_tools_offered` (ターンに渡す `app_rules` に、出しているファイルのツールの案内だけが載る) |
+
+件数: `ai_chat/` の試験は 196 → 198 (消した 9 = `schema` 4 + `tool_spec` 5、足した 11 = `host_schema` 4・`fs_host` 5・`loop_entry` 2)、harness は 169 → 173、router は 347 → 348 (`chatTools` の生成)。`fs_host`・`fs_helpers`・`operations`・`safety`・`edit_match`・`grep_tool`・`tools`・`text_diff` の試験は 1 件も減っていない。
 
 harness の `guards::the_harness_says_nothing_of_the_app` は、`testing.rs` (試験の作り物の「アプリ」。ファイルの道具の名前を持つ) を走査から外した。
 
