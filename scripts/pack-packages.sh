@@ -9,7 +9,10 @@
 # turns the `workspace:*` between them into the version, so an app that takes
 # chat-ui must also map @rag-system/ui-kit and @rag-system/ai-types to their
 # tarballs (pnpm.overrides in its package.json). Run it from a clean checkout
-# of the tag: it packs what is in the directories, including a `dist/`.
+# of the tag after `pnpm install --frozen-lockfile` (pnpm pack needs the
+# workspace linked to resolve `workspace:*`): it packs what is in the
+# directories, including a `dist/` if one was built. The tarballs of one tag
+# are the same bytes each time, so SHA256SUMS can be checked against a rerun.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" && pwd)"
