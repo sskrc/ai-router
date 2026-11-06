@@ -148,7 +148,7 @@ MCP のツールは、既定で全部が確認待ちです (`requireApproval` �
 カードの `preview.arguments` には、送る引数を字下げした JSON で入れ、カードに「送る引数」として出します (security-review-2026-10-06.md SR-26)。長いものは 8 行か 800 文字で畳み、「全部表示」で開きます。`token` や `password` のような秘密らしいキーの値は「[伏せ字: N 文字]」にしますが、長さは見せます。そのキーの下に読んだファイルの中身を入れられても、長さで気づけるようにするためです。20,000 文字を超えた分はカードに出さず、残りの文字数を書きます。
 MCP のカードの「常に許可」は、そのサーバーのそのツールだけに効きます (`approval_key` = `mcp_call:<サーバー>/<ツール>`、SR-66)。
 
-`async-setup.sh` は既定でローカルの SearXNG を Docker で起動し、backend がこれを組み込みのツール `web_search` として公開します。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
+AI-Router は、設定 `AI_ROUTER_SEARXNG_URL` (または `[harness] searxng_url`) に SearXNG の URL があれば、これを組み込みのツール `web_search` として公開します (このリポジトリのセットアップは SearXNG を入れません)。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
 検索語は SearXNG が問い合わせる外部の検索エンジンへ届きます。そのため、会話がファイル・検索の結果・MCP の結果・添付を読んだ後の `web_search` は、確認待ちの操作 (`kind` が `web_search`) になります (security-review-2026-10-07.md SC-51)。カードに送る検索語が出ます。読んだ中身の指示で、その中身が検索語に入るのを止めるためです。何も読んでいない間の検索は、利用者が書いたことしか入らないので、確認なしで動きます。前のターンで読んだものも数えます (応答の `sources`・ツールのトレース・承認した操作の結果)。「常に許可」と `full` では確認しません。
 AI-Router の設定ファイルの `[harness] web_search` を切ると、`web_search` は公開しません (AI-Router の設定ファイルの `[harness.mcp_servers]` (空なら MCP は使いません) とは別のスイッチです)。
@@ -928,8 +928,8 @@ URL のメディア情報を取得します。
 
 制限:
 
-- `yt-dlp` は backend が動くノードの PATH 上に必要。`async-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/rag-system/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
-- 版は依存まで `deploy/yt-dlp/requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root のバックエンドが実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#固定した版とハッシュの更新))
+- `yt-dlp` は AI-Router が動く機械の PATH 上に必要。`ai-router-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/ai-router-state/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
+- 版は依存まで `deploy/yt-dlp/requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root の AI-Router が実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](setup.md))
 - 情報取得・検索・ダウンロードに時間の上限は無い (yt-dlp の終了を待つ)。ダウンロードは「実行」のリクエストとは別のタスクで走り、タブを閉じても止まらない
 - 最大ファイルサイズは、トークンのファイルの置き場の上限 (`files_bytes`) です
 - `save_to_storage=false` のような使い方は不可。保存前提

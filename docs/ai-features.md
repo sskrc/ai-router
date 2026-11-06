@@ -13,15 +13,15 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 
 キューはタスクの種類ごとに 1 つで、名前は種類から決まります (`workers/task_kind.rs`)。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (常駐 Web API サービス) で動きます。
 
-AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper・llama-server) はこのリポジトリがそのサービスを動かす方法です。埋め込みサーバー (`embedding`、系統も `embedding`、runtime は llama-server) は OpenAI の `POST /v1/embeddings` で話し、ユニット `rag-llama-embedding` はバックエンドと一緒に入る (入れる設定は無く、既定の表にも載らない) ので、一覧にはユニットとポートだけがあります。AI-Router はこれを表の行として出します ([ai-router.md](ai-router.md))。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
+AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper・llama-server) はこのリポジトリがそのサービスを動かす方法です。埋め込みサーバー (`embedding`、系統も `embedding`、runtime は llama-server) は OpenAI の `POST /v1/embeddings` で話し、ユニット `ai-embedding` はバックエンドと一緒に入る (入れる設定は無く、既定の表にも載らない) ので、一覧にはユニットとポートだけがあります。AI-Router はこれを表の行として出します ([ai-router.md](ai-router.md))。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
 
 | キュー | サービス | 内容 |
 | --- | --- | --- |
 | `tasks:caption` | 用途の割り当て (`ai_assignments`) でキャプションに割り当てた AI-Router のモデル (割り当てが無ければチャットのモデルと同じ行。公開 API の行は既定にしない) | 画像キャプション / 動画フレームキャプション |
-| `tasks:ocr` | rag-yomitoku | OCR |
-| `tasks:face` | rag-face | 顔検出 (InsightFace) |
-| `tasks:clip` | rag-clip | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
-| `tasks:transcription` | rag-whisper | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
+| `tasks:ocr` | ai-yomitoku | OCR |
+| `tasks:face` | ai-face | 顔検出 (InsightFace) |
+| `tasks:clip` | ai-clip | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
+| `tasks:transcription` | ai-whisper | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
 | `tasks:rag_index` | — (rag_index_worker) | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (窓は埋め込み用だけ。埋め込みは AI-Router の常駐の埋め込み) |
 | `tasks:rag_delete` / `tasks:rag_repath` | — (rag_index_worker) | インデックスからの削除と、改名・移動での名前とパスの書き換え (モデルを使わず、インデックス作成のタスクより先に処理する) |
 | `tasks:photo_index` | — (バックエンド内) | 写真解析のコーディネータ/仕上げ (GPU 不使用) |
@@ -71,7 +71,7 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 
 どのモデルを使うかは用途で決まります。チャットは割り当て (`ai_assignments.chat`) の AI-Router のモデルを使い、チャット画面のヘッダで任意のモデル (行か束) へ切り替えられます。選択はブラウザに残り、リクエストの `model_id` で送られます。キャプションは、キャプションに割り当てたモデルのうち、AI-Router が落ちていないと答え、画像を読めるものを、バッチごとに 1 つ選び、窓の頼みごとの `model` にその `id` のまま入れます。どのグループのどの行を載せるかは AI-Router が決めます。割り当てが `[]` なら、インデックスはキャプション無しで完了します。
 
-URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (`RAG_NODE_ROLE=ai`、トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md#ai-router-ai-の機能の窓口と-ai-専用ノード) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
+URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
 
 バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
@@ -151,7 +151,7 @@ Ollama の行でモデルがサーバーに無いときは自動で pull が走�
 | テキスト | そのまま読み取り |
 | PDF | `pdftotext` |
 | Office 文書 | `soffice` (LibreOffice) で変換して抽出 |
-| 音声 | whisper.cpp (rag-whisper がバッチの間 `whisper-server` を子プロセスとして常駐させる。モデル `ggml-large-v3-turbo`、16 kHz にリサンプル) で文字起こし。サーバーが失敗したり同じ句を繰り返したりしたときだけ `whisper-cli` で起こし直す |
+| 音声 | whisper.cpp (ai-whisper がバッチの間 `whisper-server` を子プロセスとして常駐させる。モデル `ggml-large-v3-turbo`、16 kHz にリサンプル) で文字起こし。サーバーが失敗したり同じ句を繰り返したりしたときだけ `whisper-cli` で起こし直す |
 | 動画 | 文字起こし (テキストの字幕トラックがあればそれ、無ければ whisper.cpp) + フレームのキャプション (「RAG index (キャプション) に使う」を付けたビジョン対応の行。Ollama でも OpenAI 互換でもよい。下の段落) |
 | 画像 | 「RAG index (キャプション) に使う」を付けたビジョンモデル (既定はチャットと同じ `gemma4:e4b` の行) によるキャプション + ai-worker の OCR |
 
@@ -173,7 +173,7 @@ Ollama の行でモデルがサーバーに無いときは自動で pull が走�
 
 ### 3. 埋め込みとベクトル登録
 
-- 埋め込みは常駐の llama.cpp の埋め込みサーバー (`rag-llama-embedding.service`。`llama-server --embedding --pooling cls` を既定ポート 6900 で動かし、`/v1/embeddings` を使う) で生成します。サーバーが失敗したときだけ `llama-embedding` の CLI で作り直します。既定モデルは BGE-M3 (Q8_0 GGUF) で、ベクトル次元は 1024 です。
+- 埋め込みは常駐の llama.cpp の埋め込みサーバー (`ai-embedding.service`。`llama-server --embedding --pooling cls` を既定ポート 6900 で動かし、`/v1/embeddings` を使う) で生成します。サーバーが失敗したときだけ `llama-embedding` の CLI で作り直します。既定モデルは BGE-M3 (Q8_0 GGUF) で、ベクトル次元は 1024 です。
 - ベクトルは Qdrant (既定 `http://127.0.0.1:6333`) のコレクション `rag_units_v3` に登録されます。
 
 ### 検索
@@ -189,7 +189,7 @@ AI チャットの `search_rag` ツールが同じ埋め込みモデルでクエ
 
 ## ai-worker (Python)
 
-[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (rag-yomitoku / rag-face / rag-clip / rag-kokoro / rag-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (AI-Router・バックエンド)・rag-index だけで、nftables が絞ります。別の機械から使うときは、AI-Router がトークンを確かめます ([architecture.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
+[apps/ai-worker/](../apps/ai-worker/) は FastAPI のサービスで、`AI_WORKER_MODE` ごとに別のプロセス (ai-yomitoku / ai-face / ai-clip / ai-kokoro / ai-separator) として動きます。kokoro (読み上げ) と separator (音源の分離) は、重い AI サービスの約束 ([ai-service-protocols.md](ai-service-protocols.md)) で話すエンジンで、後ろのほうで述べます。モードとポートは [deploy/ai-services.json](../deploy/ai-services.json) の `runtime` が `ai-worker` の行で、プロセスは自分の系統のポートで待ち受けます。1 つのプロセスは 1 つのモデル群のアプリ (`main.create_app(family)`) で、そのモデル群のエンドポイントだけを持ちます。モデルは `ocr_worker.py`・`face_worker.py`・`clip_worker.py` に 1 つずつです。プロセスは鍵を確かめず、127.0.0.1 でだけ待ち受けます。繋げるのは root (AI-Router・バックエンド)・rag-index だけで、nftables が絞ります。別の機械から使うときは、AI-Router がトークンを確かめます ([architecture.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/architecture.md))。要求の本文だけを読み、パスを受け取ってファイルを読むことはしません。画像は multipart/form-data だけで受けます (base64 の JSON は受けません)。バックエンドの側のクライアントは `common::ai_service_client` の 1 つです。
 
 OCR・顔検出・類似判定・意味検索の有効/無効はバックエンドだけが持ち、off の機能は呼びません (管理画面で変えると再起動なしで効きます)。OCR のデバイスは呼ぶたびに送ります。モデルなどそのほかの設定は `ai-worker.env` から読むので、変えたらサービスの再起動が要ります。
 
@@ -309,7 +309,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 | Yomitoku OCR | auto (既定。空きメモリの多い GPU) / cuda:N / cpu (`AI_OCR_DEVICE`。管理画面の「RAG インデックス設定」の「OCR のデバイス」でも変えられ、次の OCR から変わる。CUDA が無いときとロード失敗時は CPU に自動フォールバック) |
 | Real-ESRGAN | Vulkan |
 
-どの GPU があるかは、セットアップがコンテナの中で 1 回調べて `/etc/rag-system/gpu.json` に書いたもので決まります ([setup.md](https://github.com/sskrc/RAG-System-2/blob/main/docs/setup.md) の「GPU 対応」)。
+どの GPU があるかは、セットアップがコンテナの中で 1 回調べて `/etc/ai-router/gpu.json` に書いたもので決まります ([setup.md](setup.md) の「GPU 対応」)。
 
 ## 起動時ベンチマーク
 

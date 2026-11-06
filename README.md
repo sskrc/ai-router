@@ -25,6 +25,8 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離など) |
 | `apps/e2e-kit/` | headless Chrome の道具 (画面の確かめの台本が使う) |
 | `deploy/` | AI サービスの一覧 (`ai-services.json`)・コードの実行環境・yt-dlp |
+| `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスを入れる ([docs/setup.md](docs/setup.md)) |
+| `native-stack.manifest.json`・`scripts/assets-dist.py` | llama.cpp・whisper.cpp の束 (このリポジトリの Release) の一覧と、取る道具 |
 
 ## 組む・試す
 
@@ -44,24 +46,34 @@ pnpm install --frozen-lockfile
 for p in ui-kit chat-ui; do pnpm --dir apps/$p lint && pnpm --dir apps/$p typecheck && pnpm --dir apps/$p test; done
 pnpm --dir apps/chat-ui build && pnpm --dir apps/chat-ui build:bundle
 pnpm --dir apps/ai-types typecheck
-pnpm --dir apps/ai-router-admin build         # dist/ を AI-Router が配る (コンテナの中で作ると root の持ち物になる)
+pnpm --dir apps/ai-router-admin build         # dist/ を AI-Router が配る (インストーラが作る)
 pnpm --dir apps/chat-ui check:example         # headless Chrome (google-chrome) が要る
 AI_ROUTER_BIN=$PWD/apps/backend-rs/target/debug/ai_router pnpm --dir apps/example-minimal-chat check:example
 ```
 
 Python: `python3 -m unittest discover -s scripts/tests`、`apps/ai-worker/tests` は `apps/ai-worker/requirements-test.txt` を入れた Python 3.14 で `python -m unittest discover -s tests -p "test_*.py"`。
 
+## 入れる
+
+AI-Router は、**単独で入れるサーバー**です。ホストの LXD に専用のコンテナを作ります (RAG-System のコンテナとは別)。
+
+```bash
+cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS を書く
+./ai-router-setup.sh                                       # コンテナ ai-router を作って入れる
+./ai-router-setup.sh --dev                                 # 開発用: コンテナ ai-router-dev に、この作業ツリーをマウントして入れる
+```
+
+手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、RAG-System とのつなぎ方 (URL とトークン) は [docs/connect-rag-system.md](docs/connect-rag-system.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
+
 ## RAG-System から使われる形
 
-RAG-System は、このリポジトリのタグ (`v0.1.0` ほか) から次を取ります。
+RAG-System は、AI の動作を一切持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼びます。
 
-- Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を Cargo の git 依存で。
-- 画面: `@rag-system/ui-kit`・`@rag-system/chat-ui`・`@rag-system/ai-types` を、Release の資産の tarball で (sha256 を固定する)。
+- Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。
+- 画面: `@rag-system/ui-kit`・`@rag-system/chat-ui`・`@rag-system/ai-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。
 
-## セットアップ
-
-インストーラ (`async-setup.sh`・`setup/`) は、この最初の切り出しでは RAG-System のリポジトリに残っています。AI-Router を入れるときは、そちらの `INSTALL_AI_ROUTER` の道を使います。インストーラをこのリポジトリへ移すのは持ち越しです (記録の「持ち越し」)。
+Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh` が、画面の tarball と crate の tarball と `SHA256SUMS` を `dist-packages/` に作ります。タグを打って `gh release create vX.Y.Z --target main dist-packages/*` で上げます。
 
 ## 作業記録
 
-`docs/AI/` に調査・方針・修正内容を置きます (規約は [CLAUDE.md](CLAUDE.md))。分ける前の記録のうち、このリポジトリのコードのコメントが名指すものは、元のリポジトリからの写しとして `docs/AI/` に入っています。
+`docs/AI/` に調査・方針・修正内容を置きます (規約は [CLAUDE.md](CLAUDE.md))。分ける前の記録のうち、このリポジトリのコードのコメントが名指すものは、元のリポジトリからの写しとして `docs/AI/` に入っています。インストーラを持ってきた記録は [docs/AI/prs/installer-2026-11-07.md](docs/AI/prs/installer-2026-11-07.md) です。

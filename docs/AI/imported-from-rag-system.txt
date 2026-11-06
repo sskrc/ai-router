@@ -90,6 +90,7 @@ docs/AI/prs/architecture-review-ai-node-settings-2026-10-17.md
 docs/AI/prs/architecture-review-ai-services-2026-10-18.md
 docs/AI/prs/architecture-review-ai-worker-2026-10-18.md
 docs/AI/prs/architecture-review-arbiter-2026-10-17.md
+docs/AI/prs/architecture-review-assets-dist-2026-10-18.md
 docs/AI/prs/architecture-review-clients-2026-10-17.md
 docs/AI/prs/architecture-review-dev-profile-2026-10-19.md
 docs/AI/prs/architecture-review-ext-info-2026-10-18.md
@@ -106,6 +107,7 @@ docs/AI/prs/architecture-review-setup-split-2026-10-18.md
 docs/AI/prs/architecture-review-setup-verify-2026-10-19.md
 docs/AI/prs/architecture-review-shortcuts-2026-10-18.md
 docs/AI/prs/architecture-review-stage-hooks-2026-10-18.md
+docs/AI/prs/architecture-review-support-table-2026-10-19.md
 docs/AI/prs/architecture-review-tool-spec-2026-10-18.md
 docs/AI/prs/architecture-review-turn-context-2026-10-18.md
 docs/AI/prs/architecture-review-uv-lock-2026-10-19.md
@@ -114,6 +116,7 @@ docs/AI/prs/architecture-review-web-search-2026-10-18.md
 docs/AI/prs/architecture-review-workspace-2026-10-19.md
 docs/AI/prs/assignments-on-router-models-2026-11-01.md
 docs/AI/prs/build-version-2026-10-29.md
+docs/AI/prs/bundle-zero-mtime-stale-cache-2026-10-29.md
 docs/AI/prs/chat-agent-upgrade-2026-09-20.md
 docs/AI/prs/chat-answer-unboxed-thinking-ticker-2026-10-29.md
 docs/AI/prs/chat-ask-user-2026-10-29.md
@@ -165,6 +168,7 @@ docs/AI/research/done/ai-router-security-review-2026-11-01.md
 docs/AI/research/done/anthropic-thinking-signature-tool-search-2026-10-28.md
 docs/AI/research/done/architecture-review-2026-10-10.md
 docs/AI/research/done/build-version-2026-10-29.md
+docs/AI/research/done/bundle-zero-mtime-stale-cache-2026-10-29.md
 docs/AI/research/done/chat-agent-upgrade-2026-09-20.md
 docs/AI/research/done/chat-ask-user-2026-10-29.md
 docs/AI/research/done/chat-composer-narrow-bar-2026-10-29.md

@@ -1,0 +1,195 @@
+# セットアップ
+
+AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤・Docker などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-rag-system.md](connect-rag-system.md))。同じ機械に両方を置くときも、コンテナは別です。
+
+## 使い方
+
+```bash
+git clone https://github.com/sskrc/ai-router.git && cd ai-router
+
+# 設定ファイルを作る (無ければひな形から写して止まる)
+./ai-router-setup.sh                      # ai-router-deploy.toml ができる。PUBLIC_BIND_ADDRESS を書く
+$EDITOR ai-router-deploy.toml
+./ai-router-setup.sh                      # 本番: コンテナ ai-router に入れる
+
+# 開発モード: コンテナ ai-router-dev に、ホストのこのリポジトリをマウントして入れる
+DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-router-dev.toml (本番の設定から作る)
+
+# 設定ファイルを明示する (TOML)
+./ai-router-setup.sh my-config.toml
+
+# 全設定の一覧と説明
+./ai-router-setup.sh settings
+./ai-router-setup.sh settings --toml      # コメント付きの TOML リファレンス
+
+# 設定を書き換えたあと、設定だけを当て直す (入れ直さない。変わったファイルを読むものだけ再起動)
+./ai-router-setup.sh apply-config [--dev] [設定ファイル]
+
+# コンテナに書く設定ファイルを、LXD を使わずにディレクトリへ書き出す (中身の確認に)
+./ai-router-setup.sh render /tmp/out [--dev] [設定ファイル]
+
+# RAG-System に渡すトークンを表示する (docs/connect-rag-system.md)
+./ai-router-setup.sh tokens --env [--dev]
+```
+
+設定ファイル (`ai-router-deploy.toml`・`ai-router-dev.toml`) は git に入れません。置くのは、リポジトリ直下だけです。流すのは **git の作業ツリー**で、コンテナに送るのは git が追うファイルだけです (`git ls-files`)。
+
+`apply-config` は、入れるもの (`INSTALL_*`) が変わっていれば止まります。そのときは、`./ai-router-setup.sh` を流し直します。
+
+## 対応する環境
+
+ホストには LXD (snap でも apt でもよい) と、`python3`・`curl`・`tar`・`git` が要ります。コンテナの中では、次のものが動きます。値を固定している場所は、右の列のとおり部品ごとにあります (版とハッシュは下の「固定した版とハッシュの更新」)。
+
+| 部品 | x86_64 | aarch64 | 決めているところ |
+| --- | --- | --- | --- |
+| コンテナ | Ubuntu (`LXD_IMAGE` は `ubuntu:X.Y`)。apt のリポジトリが Ubuntu 向けで、systemd 257 以上が要る (`ai-convert@` の `PrivatePIDs=`)。確かめたのは 26.04 | 同じ | `setup/host/40-lxd.sh`・`setup/container/95-units.sh` |
+| AI ワーカー・yt-dlp の Python | プロジェクトの `requires-python` (3.14) を、版を固定した uv が入れる。ディストリビューションの python3 には依らない | 同じ | `apps/ai-worker/pyproject.toml`・`deploy/yt-dlp/pyproject.toml`・`setup/container/10-packages.sh` (`UV_SHA256`) |
+| AI ワーカーの torch・onnxruntime | `cuda`・`cu126`・`cpu` | `cuda`・`cpu` (`cu126` は x86_64 だけ) | `apps/ai-worker/pyproject.toml` の extra |
+| llama.cpp・whisper.cpp | CPU・CUDA・ROCm・OpenVINO・Vulkan | CPU・Vulkan | `native-stack.manifest.json` |
+| Ollama | amd64 (AMD の GPU があれば ROCm の runner も) | arm64 | `PINNED_OLLAMA_SHA256` |
+| 高解像度化 (Real-ESRGAN) | 入る | 入らない (リリースに版が無い)。高解像度化は出ない | `REALESRGAN_MACHINES` |
+| rustup | 入る | 入る | `RUSTUP_INIT_SHA256` |
+
+入れない・動かないものがあります。**Docker を入れないので、`run_code` (コードの実行環境の像 `deploy/code-sandbox/`) は、そのままでは使えません** (`[turns] code_sandbox` を `AI_ROUTER_EXTRA_TOML` に書き、Docker を自分で入れた機械でだけ)。Office の文書を PDF にする LibreOffice も入れません。
+
+## セットアップの流れ
+
+### ホスト側
+
+1. 設定を読み、検査する (`PUBLIC_BIND_ADDRESS` は必須。ポート・URL・データの場所)
+2. LXD のコンテナ (`ai-router`、dev は `ai-router-dev`) を起こすか、あるものを使う。GPU (`ENABLE_GPU = auto`) を CDI のデバイスとして渡す。起動できない GPU があれば、GPU 無しで起動し直す
+3. コンテナの GPU を **1 回だけ**調べて `/etc/ai-router/gpu.json` に書く ([gpu_probe.py](../scripts/setup/gpu_probe.py))。以降の選びは、すべてこのファイルを読む
+4. native-stack の束 (llama.cpp・whisper.cpp のプレビルドとソース) のうち、この機械の GPU に合うものを、このリポジトリの Release から取る (`.assets-cache/`。`AI_ROUTER_ASSETS_CACHE` で場所を変えられる)
+5. データのマウント (`AI_DATA_DIR` を書いたとき)、秘密 (埋め込みサーバーの鍵) の用意、LXD の proxy デバイス (`PUBLIC_BIND_ADDRESS:AI_ROUTER_PORT` → コンテナの Caddy)
+6. コンテナのインストーラ (`setup/bundle-container.sh` が 1 つに束ねる) と、git が追うファイルの tar を送り、コンテナの中で `--phase bootstrap`・`--phase workers` を流す
+
+### コンテナの中
+
+- `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。apt-fast を入れて並列で取る)、ImageMagick の方針、yt-dlp (ハッシュ付きの一覧で専用の venv に)、データのディレクトリ
+- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`rag_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`
+- 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、Caddy の設定、systemd のユニット、サービスの起動
+- `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
+
+ホスト側の `main` を最後まで流すと、最初の管理トークン (完了の表示に 1 回だけ) と、RAG-System 用のトークンが作られます。
+
+### 入るもの
+
+| ユニット | 何か |
+| --- | --- |
+| `ai-router` | AI-Router (root。`ai_router --config /etc/ai-router/ai-router.toml serve`) |
+| `caddy` | 1 つのサイト (`AI_ROUTER_PORT`) だけを開く。トークンの検査は AI-Router で、Caddy は鍵を持たない |
+| `ai-embedding` | llama.cpp の埋め込みサーバー (bge-m3。AI-Router の表の 1 行として出る) |
+| `ollama` | LLM (`INSTALL_OLLAMA`) |
+| `ai-whisper` | 文字起こし (`INSTALL_AI_WHISPER`) |
+| `ai-yomitoku`・`ai-face`・`ai-clip`・`ai-kokoro`・`ai-separator` | OCR・顔・画像埋め込み・読み上げ・音源の分離 (ai-worker の各モード。`INSTALL_AI_*`) |
+| `ai-convert.socket` / `ai-convert@.service` | 変換の仲介 (Whisper の ffmpeg が使う。接続ごとに空の環境で動く) |
+| `ai-loopback-guard` | ループバックで、どの利用者がどのポートに入れるかの規則 (nftables) |
+
+AI サービスの一覧 (名前・系統・ユニット・ポート・入れる設定) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。
+
+### 利用者とデータ
+
+- `ai-service`: AI サービスと埋め込みサーバーと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
+- `ai-convert`・`ai-mcp`: AI-Router が root から変換器と MCP サーバーを動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)
+- データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`。root の 0700) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
+
+### ホストのデータディレクトリ (AI_DATA_DIR)
+
+ホストのディレクトリは、コンテナの root だけが入れるようになります (`claim_data_mount_root`)。マウントの上の階層に、root と自分以外が書けるディレクトリがあると止まります (書ける人が、データのディレクトリを別のものに差し替えられるため)。
+
+## 設定ファイル (ai-router-deploy.toml / ai-router-dev.toml)
+
+TOML のキー名がそのまま設定名で、セクションは整理用です (どこに書いてもよい)。ひな形は [ai-router-deploy.toml.example](../ai-router-deploy.toml.example)、全部の設定は `./ai-router-setup.sh settings` で出ます。表に無い環境変数は `[env]` に書くと、コンテナと各サービスの env ファイルへそのまま渡ります。
+
+主な設定:
+
+| 設定 | 何か |
+| --- | --- |
+| `PUBLIC_BIND_ADDRESS` | LXD の proxy がホストで待ち受けるアドレス (必須。既定は無い) |
+| `AI_ROUTER_PORT` | ホストの公開ポート (既定 28090。dev は 28190) |
+| `AI_ROUTER_PUBLIC_URL` | 呼び手が使う URL (https のプロキシの前に置くなら、その https:// の URL) |
+| `AI_ROUTER_ADMIN_PUBLIC` | 管理画面と管理の API を外に出すか (既定 false) |
+| `AI_ROUTER_RAG_TOKENS` | RAG-System 用のトークンを作るか (既定 true) |
+| `AI_ROUTER_EXTRA_TOML` | `ai-router.toml` に足す TOML (GPU の量・MCP・`[turns]`・`hide_paths` など。[docs/ai-router.md](ai-router.md)) |
+| `INSTALL_OLLAMA`・`INSTALL_AI_WORKER`・`INSTALL_AI_*` | 何を入れるか |
+| `ENABLE_GPU` | GPU のパススルー (`auto`・`none`・GPU の UUID・JSON) |
+| `AI_DATA_DIR` | ホストのデータディレクトリ |
+
+AI-Router の設定ファイル (`/etc/ai-router/ai-router.toml`) は、この設定から書き出されます。AI-Router のトークン・エンドポイントの表・束はデータベースにあり、ここには無い ([docs/ai-router.md](ai-router.md))。
+
+### 秘密
+
+自動で作る秘密は 1 つで、埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) です。最初のセットアップで `<設定名>.secrets.env` に書き、コンテナのデータにも写しを置きます (ホストのファイルを無くしても、次のセットアップが読み戻す)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。
+
+## トークン
+
+- **管理トークン** (`{"admin": true}`): 完了の表示に 1 回だけ出ます (ハッシュだけが残る)。無くしたら、コンテナの中で作り直します: `echo '{"admin": true}' | lxc exec -T <コンテナ> -- ai_router token create --name <名前> --policy -`
+- **RAG-System 用** (`rag-system`・`rag-index`): 作ってコンテナの `/etc/ai-router/tokens/` に置きます (root の 0600)。取り出し方と使い方は [docs/connect-rag-system.md](connect-rag-system.md)
+
+## TLS で公開する
+
+既定の `AI_ROUTER_PUBLIC_URL` は平文の http です。トークンも、AI に送る内容も暗号化されずに流れるので、インターネットや信頼できない経路に出す前に、TLS を終端するプロキシをホストの前に置きます (コンテナの Caddy は平文の HTTP だけを話します)。中継先は `PUBLIC_BIND_ADDRESS:AI_ROUTER_PORT` です。Tailscale なら、たとえば次のようにします。
+
+```bash
+tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
+```
+
+そして `AI_ROUTER_PUBLIC_URL` をそのプロキシの `https://` の URL にして、`./ai-router-setup.sh apply-config` を流します (Caddy は HSTS のヘッダも送ります)。
+
+## GPU 対応
+
+- LXD — NVIDIA / AMD / Intel GPU を検出して CDI デバイスとしてパススルー (`ENABLE_GPU`)。デバイスの mode は 0666 で、AI サービスは root でない利用者で動きます
+- GPU を調べるのは 1 回 — コンテナが GPU 付きで起動した直後に、[gpu_probe.py](../scripts/setup/gpu_probe.py) がコンテナの中の GPU (NVIDIA は名前と compute capability、AMD は gfx、Intel は GPU と NPU) を `/etc/ai-router/gpu.json` に書きます。起動できずに外した GPU は載りません。下の選び方は、どれもこのファイルを読みます。GPU を足したり外したりしたら、セットアップを流し直してください
+- ネイティブスタック — 送る束 (NVIDIA は CUDA、AMD は ROCm、Intel は OpenVINO、GPU があれば Vulkan も) と、llama.cpp / whisper.cpp の候補 (CUDA → ROCm か OpenVINO → Vulkan → CPU)。どの候補も使う前に試しに動かし、CUDA 13 の版は compute capability 7.5 未満の GPU では使いません (Pascal の GPU は Vulkan に落ちる)
+- ai-worker — [install_worker_requirements.py](../apps/ai-worker/install_worker_requirements.py) が、NVIDIA の GPU の compute capability から torch の wheel (7.5 未満は cu126) と onnxruntime (NVIDIA があれば CUDA 版、無ければ CPU 版) を選びます。AMD と Intel の GPU では CPU で動きます
+- Ollama — AMD の GPU があれば ROCm の runner も入れます
+- Real-ESRGAN — プレビルドの `realesrgan-ncnn-vulkan` を使用 (Vulkan)
+
+## 固定した版とハッシュの更新
+
+セットアップが root で取得して実行するものは、版と sha256 を固定しています (apt のリポジトリは鍵の指紋)。上流の配布元が書き換えられても、固定した値と合わなければ、セットアップはそこで止まります。版を上げるときは、値を取り直してコミットし、セットアップを流し直します。値は公式の配布元から取り、できれば 2 か所 (GitHub のリリースの digest と `sha256sum.txt` など) で突き合わせます。
+
+| 対象 | 固定している場所 | 値の取り方 |
+| --- | --- | --- |
+| Ollama | `setup/container/60-builds.sh` の `PINNED_OLLAMA_VERSION` と `PINNED_OLLAMA_SHA256` (amd64・arm64・amd64-rocm の 3 つ) | リリースの `sha256sum.txt` (`https://github.com/ollama/ollama/releases/download/v<版>/sha256sum.txt`) の `ollama-linux-<名前>.tar.zst` の行 |
+| uv | `setup/container/10-packages.sh` の `UV_VERSION` と `UV_SHA256` (x86_64・aarch64) | 上流のリリースの `uv-<target>.tar.gz.sha256` |
+| rustup | `setup/container/10-packages.sh` の `RUSTUP_INIT_VERSION` と `RUSTUP_INIT_SHA256` (x86_64・aarch64) | `https://static.rust-lang.org/rustup/archive/<版>/<target>/rustup-init.sha256` |
+| apt のリポジトリの鍵 | `setup/container/10-packages.sh` の `CADDY_REPO_KEY_FINGERPRINT` `APT_FAST_REPO_KEY_FINGERPRINT` | 配布元の文書に載る指紋と、取った鍵の `gpg --show-keys <鍵のファイル>` の指紋が同じこと。鍵のファイルには、その鍵 1 つだけが入っていなければならない |
+| Real-ESRGAN | `setup/container/60-builds.sh` の `REALESRGAN_ZIP_SHA256` ほか | リリースの zip の sha256 |
+| native-stack の束 | `native-stack.manifest.json` (束ごとの sha256・大きさ。リリースは `release_tag`) | 下の「native-stack の束」 |
+| AI ワーカーの venv・yt-dlp | `apps/ai-worker/pyproject.toml`・`deploy/yt-dlp/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
+| pnpm | リポジトリ直下の `package.json` の `packageManager` (`pnpm@<版>+sha512.<16 進>`) | `npm pack pnpm@<版>` で取った tarball の `sha512sum` |
+
+Python の一覧 (AI ワーカーの venv、pip・setuptools・wheel、run_code の像、yt-dlp) は、uv のプロジェクト 3 つ (`apps/ai-worker`・`deploy/code-sandbox`・`deploy/yt-dlp`) の `uv.lock` から、[scripts/hashed-locks.py](../scripts/hashed-locks.py) が書き出します。人が書くのは `pyproject.toml` だけで、`uv.lock` と一覧 (`.txt`) は手で書きません。AI ワーカーの一覧は、インストーラが GPU に合わせて選ぶ 3 つです: `cuda` (NVIDIA の compute capability 7.5 以上)・`cu126` (7.5 未満。x86_64 だけ)・`cpu`。`AI_WORKER_LOCK` で選び方を固定できます。
+
+```bash
+python3 -m venv /tmp/uv && /tmp/uv/bin/pip install uv
+# pyproject.toml を書き換えてから (版を上げる、依存を足す)
+scripts/hashed-locks.py --uv /tmp/uv/bin/uv lock
+# 1 つだけ最新に: lock --upgrade-package yt-dlp、全部を最新に: lock --upgrade
+```
+
+一覧が変わると、次のセットアップが venv を作り直します。CI が `scripts/hashed-locks.py check` で、`uv.lock` と一覧が合っていることを見ます。
+
+### native-stack の束
+
+llama.cpp と whisper.cpp のプレビルド (CPU・CUDA・ROCm・OpenVINO・Vulkan・arm64) とソースは、**このリポジトリの Release** (`native-stack-<日付>`) に束ごとの tar.gz として置きます。モデル (bge-m3・Whisper の large-v3-turbo) は Hugging Face から取り、sha256 を確かめます。道具は [scripts/assets-dist.py](../scripts/assets-dist.py) です。
+
+```bash
+scripts/assets-dist.py fetch native-stack.manifest.json --select machine=x86_64 backend=cpu,cuda component=llama,whisper,source --cache .assets-cache
+scripts/assets-dist.py pack native-stack.manifest.json --tag native-stack-<日付>     # 束の dir を固めて manifest の sha256 を更新
+scripts/assets-dist.py upload native-stack.manifest.json                               # Release に上げる (gh が要る)
+```
+
+束を変えたら、`pack`・`upload` のあと manifest をコミットします。非公開のリポジトリは `gh` が入っていればそれで、無ければ `GITHUB_TOKEN`・`GH_TOKEN` で読みます (ファイルは 0600 で、コマンドラインには載せません)。
+
+## 更新・作り直し・消し方
+
+- 更新: リポジトリを更新して `./ai-router-setup.sh` を流し直す。変わった部分だけがビルドされ、データは残る
+- 作り直し: 設定の `RECREATE_CONTAINER = true` で、既存のコンテナを消して作る (`AI_DATA_DIR` を使っていればデータは残る)
+- 消す: `lxc delete --force <コンテナ>`。`AI_DATA_DIR` のディレクトリは自分で消す
+- 開発用のコンテナ `ai-router-dev` は、本番のコンテナ `ai-router` と別です。1 台に両方を置いてもポート (28090 と 28190) は重なりません
+
+## RAG-System のインストーラとの関係
+
+RAG-System のリポジトリのインストーラは、RAG-System だけを入れます (AI のサービスも GPU の判別も持ちません)。AI-Router は、このリポジトリのインストーラで別に入れます。2 つを同時に流す仕組みは持ちません。必要なら、2 つのコマンドを並べるシェルスクリプトで足ります。

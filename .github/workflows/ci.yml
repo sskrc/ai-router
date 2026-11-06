@@ -6,7 +6,9 @@
 # - router-e2e : 本物の ai_router を使い捨ての DB で起こし、最小の例と管理画面を headless Chrome で通す。
 # - ai-worker  : apps/ai-worker/tests (モデル無しで動く。torch・yomitoku が要る試験は飛ぶ)
 # - audit      : cargo audit / pnpm audit --prod / pip-audit。どれも失敗扱い。修正版の無いものだけ理由付きで除外する
-# - tools      : Python のロックとハッシュ付きの一覧の突き合わせ、scripts/ の道具の試験、文書のリンクとコードが名指す文書
+# - tools      : Python のロックとハッシュ付きの一覧の突き合わせ、scripts/ の道具の試験、文書のリンクとコードが名指す文書、
+#                crate の tarball が独立して組めること
+# - setup      : インストーラ (ai-router-setup.sh と setup/) の shellcheck と、設定の書き出し (backend の cargo test が読む)
 # cargo fmt --check は載せていない (RAG-System と同じ)。
 # 注意: このリポジトリの Actions は、課金の都合で動かせない間は走らない。手元では README の「組む・試す」と同じコマンドを流す。
 name: CI
@@ -162,7 +164,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: scripts/ の道具の試験 (gpu_probe.py)
+      - name: scripts/ の道具の試験 (gpu_probe.py・assets-dist.py)
         run: python3 -m unittest discover -s scripts/tests
       - name: Python のロックとハッシュ付きの一覧 (uv.lock が pyproject.toml に合い、一覧が uv.lock の書き出しと同じ)
         run: |
@@ -173,6 +175,24 @@ jobs:
         run: scripts/check-doc-links.py
       - name: コードが名指す文書と番号
         run: scripts/check-code-doc-refs.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: crate の tarball (RAG-System が path 依存で取る形) を作り、外側の workspace の下に置いても組めること
+        run: scripts/check-pack-crates.sh
+
+  setup:
+    name: インストーラ (shellcheck・設定の書き出し)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck
+          scripts/check-shell.sh
+      - name: 設定の表と書き出し (render が通り、ひな形が表に載っているキーだけを持つ)
+        run: |
+          printf '[deploy]\nPUBLIC_BIND_ADDRESS = "127.0.0.1"\n' > /tmp/render-test.toml
+          ./ai-router-setup.sh render /tmp/render-out /tmp/render-test.toml
+          python3 scripts/check-settings-example.py
 
   audit:
     name: audit (cargo audit / pnpm audit)
