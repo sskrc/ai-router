@@ -1,8 +1,8 @@
 //! One converter run for the index worker or the Whisper service
 //! (`common::convert_broker`, security-review-2026-10-07.md SC-18).
 //!
-//! systemd starts it for each connection to rag-convert.socket
-//! (`rag-convert@.service`, `Accept=yes`), as a uid of the run's own, with
+//! systemd starts it for each connection to ai-convert.socket
+//! (`ai-convert@.service`, `Accept=yes`), as a uid of the run's own, with
 //! the connection as stdin. `--clients rag-index,rag-ai` names the users that
 //! may connect.
 

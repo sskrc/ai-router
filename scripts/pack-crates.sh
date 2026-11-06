@@ -61,7 +61,7 @@ PY
 
 cp "$crates/Cargo.lock" "$top/Cargo.lock"
 # cargo drops what the three crates do not need and keeps the versions of the rest.
-(cd "$top" && cargo metadata --format-version 1 >/dev/null 2>&1 || cargo metadata --format-version 1 --offline >/dev/null)
+(cd "$top" && { cargo metadata --format-version 1 >/dev/null 2>&1 || cargo metadata --format-version 1 --offline >/dev/null; })
 (cd "$top" && cargo metadata --format-version 1 --locked >/dev/null)
 
 name="ai-router-crates-v$version.tar.gz"

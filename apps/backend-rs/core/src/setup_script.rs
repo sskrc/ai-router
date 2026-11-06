@@ -1,0 +1,622 @@
+//! Guards of the setup script: tests that read ai-router-setup.sh and the files
+//! it runs (setup/), and hold them to what the security reviews decided.
+//! The configuration the installer writes for AI-Router is held to what the
+//! router reads in `ai-router`'s `setup_files`.
+
+/// The setup's shell, as one text: ai-router-setup.sh and every file of setup/
+/// (the libraries, the host's steps, the container's installer), each directory
+/// in the order of its names. Tests read a function or a line wherever the
+/// split put it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn setup_sources() -> String {
+    let root = std::path::Path::new(crate::source_scan::BACKEND_DIR).join("../..");
+    let mut text = std::fs::read_to_string(root.join("ai-router-setup.sh")).expect("ai-router-setup.sh");
+    for dir in ["setup/lib", "setup/host", "setup/container"] {
+        let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
+            .unwrap_or_else(|error| panic!("{dir}: {error}"))
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "sh"))
+            .collect();
+        files.sort();
+        for file in files {
+            text.push('\n');
+            text.push_str(&std::fs::read_to_string(&file).unwrap());
+        }
+    }
+    text.push('\n');
+    text.push_str(&std::fs::read_to_string(root.join("setup/bundle-container.sh")).unwrap());
+    text
+}
+
+/// What `./ai-router-setup.sh render` writes for a node that listens on the
+/// loopback, with the TOML lines of `extra` on top (a line `--dev` renders the
+/// dev mode): the directory the files are under. Each set of settings is
+/// rendered once in a test run. The tests read what the setup writes, rather
+/// than the shell that writes it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn rendered(extra: &str) -> std::path::PathBuf {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static RENDERS: OnceLock<Mutex<HashMap<String, std::path::PathBuf>>> = OnceLock::new();
+    let mut renders = RENDERS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(root) = renders.get(extra) {
+        return root.clone();
+    }
+    let dir = std::env::temp_dir().join(format!("ai-router-setup-render-{}-{}", std::process::id(), renders.len()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dev = extra.lines().any(|line| line.trim() == "--dev");
+    let settings: Vec<&str> = extra.lines().filter(|line| line.trim() != "--dev").collect();
+    std::fs::write(
+        dir.join("render-test.toml"),
+        format!("[deploy]\nPUBLIC_BIND_ADDRESS = \"127.0.0.1\"\n{}\n", settings.join("\n")),
+    )
+    .unwrap();
+    let mut command = std::process::Command::new("bash");
+    command.arg(std::path::Path::new(crate::source_scan::BACKEND_DIR).join("../../ai-router-setup.sh")).arg("render").arg(dir.join("out"));
+    if dev {
+        command.arg("--dev");
+    }
+    let output = command
+        .arg("render-test.toml")
+        .current_dir(&dir)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", &dir)
+        .env("LANG", "C.UTF-8")
+        .output()
+        .expect("bash");
+    assert!(
+        output.status.success(),
+        "render failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let root = dir.join("out");
+    renders.insert(extra.to_string(), root.clone());
+    root
+}
+
+/// One file of a render (see `rendered`), by its path in the container.
+#[cfg(any(test, feature = "test-support"))]
+pub fn rendered_file(extra: &str, path: &str) -> String {
+    let file = rendered(extra).join(path.trim_start_matches('/'));
+    std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{path} was not rendered: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rendered, rendered_file};
+
+    fn repo_file(relative: &str) -> String {
+        let path = std::path::Path::new(crate::source_scan::BACKEND_DIR).join(relative);
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    }
+
+    /// The text of one function of the setup (from `name() {` to the `}` in
+    /// column 0 that is not the end of a heredoc's text, as in an nft table).
+    fn setup_function_text(name: &str) -> String {
+        let script = super::setup_sources();
+        let from = script.find(&format!("\n{name}() {{\n")).unwrap_or_else(|| panic!("{name} is not in the setup"));
+        let mut at = from + 1;
+        let to = loop {
+            at += script[at..].find("\n}\n").expect("its end") + 3;
+            if !script[at..].starts_with("EOF\n") && !script[at..].starts_with("EOT\n") {
+                break at;
+            }
+        };
+        script[from..to].to_string()
+    }
+
+    /// Runs functions of the setup in bash after `prelude` (stubs, variables)
+    /// and gives (succeeded, stdout, stderr) of `call`.
+    fn run_setup_functions(names: &[&str], prelude: &str, call: &str) -> (bool, String, String) {
+        let functions: String = names.iter().map(|name| setup_function_text(name)).collect();
+        let output = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("set -u\n{prelude}\n{functions}\n{call}\n"))
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    /// A file the setup writes a secret into (a key, a token) is made private
+    /// before the secret goes in: `cat >file <<EOF` under root's umask makes a
+    /// new file 0644, readable until a chmod after it (security-review-2026-10-07.md
+    /// SC-74). Every file goes through emit_file, which sets the mode before
+    /// anything is in it; the render holds the stand-in secrets
+    /// ("rendered-<name>"), so the files that carry one are known.
+    #[test]
+    fn a_setup_file_holding_a_secret_is_made_private_before_it_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = rendered("");
+        let mut files = vec![root.clone()];
+        let mut secret_files = Vec::new();
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+            } else if std::fs::read_to_string(&path).unwrap_or_default().contains("rendered-") {
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode & 0o007, 0, "{} holds a secret and is {mode:o}", path.display());
+                secret_files.push(path.strip_prefix(&root).unwrap().to_string_lossy().into_owned());
+            }
+        }
+        secret_files.sort();
+        assert_eq!(secret_files, ["etc/ai-router/embedding.env"], "the embedding server's key is the only secret of the setup");
+        // The configuration (what render_config writes) goes through emit_file,
+        // not a redirection to its path.
+        let script = super::setup_sources();
+        let redirect = regex::Regex::new(r#"(cat|printf|echo)[^\n|]*>\s*"?/etc/(ai-router|systemd|caddy|tmpfiles\.d|ImageMagick)"#).unwrap();
+        let found: Vec<&str> = script.lines().filter(|line| redirect.is_match(line)).collect();
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    /// The installer carries the values of setup/constants.json: the names
+    /// the router reads (the converters' user and workspaces, the MCP servers'
+    /// user and home, the GPU inventory's file) are the names the setup makes
+    /// users, directories and units with, since both take them from the file.
+    #[test]
+    fn the_installer_carries_the_constants() {
+        let constants = crate::setup_constants::get();
+        let script = super::setup_sources();
+        let bundle = repo_file("../../setup/bundle-container.sh");
+        assert!(bundle.contains("setup_constant_lines \"$here/constants.json\""), "{bundle}");
+        let ai_main = repo_file("../../ai-router-setup.sh");
+        assert!(ai_main.contains("eval \"$(setup_constant_lines \"$SCRIPT_DIR/setup/constants.json\")\""));
+        // A definition in the shell would shadow the file's value.
+        for name in ["RAG_CONVERT_USER", "RAG_CONVERT_WORKSPACES", "RAG_CONVERT_SOCKET", "RAG_CONVERT_CLIENTS_GROUP", "RAG_MCP_USER", "RAG_MCP_HOME", "CADDY_PROXY_PORT_AI", "RAG_GPU_FILE"] {
+            assert!(!script.lines().any(|line| line.starts_with(&format!("{name}="))), "{name} is defined in the shell");
+            assert!(script.contains(&format!("${name}")) || script.contains(&format!("${{{name}")), "{name} is not used by the setup");
+        }
+        // The unit of the broker is made with its names.
+        let socket = rendered_file("", "/etc/systemd/system/ai-convert.socket");
+        assert!(socket.contains(&format!("ListenStream={}\n", constants.converter_socket)), "{socket}");
+        assert!(socket.contains(&format!("SocketGroup={}\n", constants.converter_clients_group)), "{socket}");
+        let router = rendered_file("", "/etc/systemd/system/ai-router.service");
+        assert!(router.contains(&constants.converter_workspaces) && router.contains(&constants.mcp_home), "{router}");
+    }
+
+    /// Ollama runs in the AI units' sandbox (security-review-2026-10-07.md SC-25):
+    /// its home and the models are what it writes, and the data directory is
+    /// hidden.
+    #[test]
+    fn ollama_runs_in_the_ai_units_sandbox() {
+        let script = super::setup_sources();
+        let sandbox = rendered_file("", "/etc/systemd/system/ollama.service.d/sandbox.conf");
+        assert!(sandbox.starts_with("[Service]\n"), "{sandbox}");
+        for line in ["\nProtectSystem=strict\n", "\nNoNewPrivileges=yes\n", "\nReadWritePaths=/usr/share/ollama\n", "\nTemporaryFileSystem=/srv/ai-data:ro\n", "\nBindPaths=/srv/ai-data/cache/ollama/models\n"] {
+            assert!(sandbox.contains(line), "{line} in\n{sandbox}");
+        }
+        let install = script.split("\ninstall_ollama() {\n").nth(1).expect("install_ollama");
+        let install = &install[..install.find("\n}\n").unwrap()];
+        assert!(install.find("  write_ollama_units\n").unwrap() < install.find("systemctl restart ollama").unwrap());
+    }
+
+    /// Ollama asks for no key: on the node only the users that talk to it may
+    /// connect (security-review-2026-10-07.md SC-24): its client is AI-Router
+    /// (root) and Ollama's own runners.
+    #[test]
+    fn ollama_is_reached_for_inference_by_its_own_clients_only() {
+        let script = super::setup_sources();
+        let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).expect("the guard");
+        assert!(guard.contains("tcp dport ${port} fib daddr type local meta skuid != { ${uids} } reject with tcp reset"));
+        assert!(guard.contains("uids=\"$(guard_uid_list ollama)\""));
+        let services = script.split("\nwrite_systemd_services() {\n").nth(1).unwrap();
+        assert!(services.contains("\n  write_loopback_guard\n  start_loopback_guard\n"));
+    }
+
+    /// The guard's tables are read by nft on the host's kernel, which may be
+    /// older than the one `destroy table` needs (6.3), and a file that is
+    /// refused loads nothing. The setup loads the tables in three statements,
+    /// looks at them afterwards and stops if they are not there, and the
+    /// services need the unit that loads them (security-review-2026-10-10.md
+    /// SD-92).
+    #[test]
+    fn the_loopback_guard_loads_on_old_kernels_and_is_checked_after() {
+        let script = super::setup_sources();
+        assert!(script.lines().all(|line| !line.trim_start().starts_with("destroy ")), "an nft statement that an older kernel refuses");
+        let table = script.split("\nguard_service_table() {").nth(1).expect("the service table");
+        assert!(table.contains("add table inet ${table}\ndelete table inet ${table}\ntable inet ${table} {"));
+        let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).expect("the guard");
+        let guard = &guard[..guard.find("\nstart_loopback_guard() {\n").expect("the loader")];
+        assert!(guard.contains("add table inet ai_loopback_guard\ndelete table inet ai_loopback_guard\ntable inet ai_loopback_guard {"));
+        assert!(guard.contains("ExecStop=-/usr/sbin/nft delete table inet ai_loopback_guard"));
+        // Ollama and Caddy do not start without it, and not before it.
+        assert!(guard.contains("ollama.service.d/guard.conf") && guard.contains("caddy.service.d/loopback-guard.conf"));
+        assert!(guard.matches("Requires=ai-loopback-guard.service\nAfter=ai-loopback-guard.service").count() >= 2);
+        let loader = script.split("\nstart_loopback_guard() {\n").nth(1).expect("the loader");
+        let loader = &loader[..loader.find("\n}\n").unwrap()];
+        assert!(loader.contains("systemctl reload-or-restart ai-loopback-guard ||\n    die "));
+        assert!(loader.contains("guard_table_has ai_loopback_guard 'reject with tcp reset' ||\n    die "));
+        assert!(loader.contains("guard_table_has \"$table\" 'socket cgroupv2' ||\n      die "));
+        // Not `nft list ... | grep -q`: under pipefail grep leaves at the first
+        // match, nft dies of SIGPIPE and the table looks empty (seen on dev).
+        let has = script.split("\nguard_table_has() {").nth(1).expect("the check");
+        let has = &has[..has.find("\n}\n").unwrap()];
+        assert!(has.contains("listing=\"$(nft list table inet \"$1\" 2>/dev/null)\" || return 1"), "{has}");
+        assert!(!has.contains("| grep"), "{has}");
+        // On a first setup Ollama is started by install_ollama, ahead of
+        // write_systemd_services: the guard goes in before that start.
+        let install = script.split("\ninstall_ollama() {\n").nth(1).expect("install_ollama");
+        let install = &install[..install.find("\n}\n").unwrap()];
+        let guarded = install.find("  write_loopback_guard\n  start_loopback_guard\n").expect("the guard in install_ollama");
+        assert!(guarded < install.find("systemctl restart ollama").unwrap());
+        // ... and Caddy's port opens only after it has been written.
+        let workers = script.split("\nworkers_container() {\n").nth(1).unwrap();
+        assert!(workers.find("write_loopback_guard_early").unwrap() < workers.find("run_timed_step \"Writing Caddy configuration\"").unwrap());
+    }
+
+    /// What each guarded service lets through (security-review-2026-10-10.md
+    /// SD-91, SD-17, SD-89): the cgroup of the service is named for every port
+    /// of its sockets, the Whisper service's own port is left out of
+    /// whisper-server's rule, and the services start with their table loaded.
+    #[test]
+    fn the_loopback_guard_covers_every_port_of_the_services_it_guards() {
+        let script = super::setup_sources();
+        let rules = script.split("\nguard_cgroup_rules() {").nth(1).expect("the cgroup rules");
+        let rules = &rules[..rules.find("\n}\n").unwrap()];
+        assert!(rules.contains("socket cgroupv2 level %s \"%s\" reject with tcp reset"));
+        assert!(rules.contains("tcp flags & (syn | ack) == syn meta mark & %s != 0"));
+        let tables = script.split("\nguard_service_table() {").nth(1).unwrap();
+        assert!(tables.contains("tcp flags & (syn | ack) == syn meta skuid != { ${uids} } meta mark set meta mark | ${mark}"));
+        let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).unwrap();
+        // Ollama: root and Ollama; every port of its cgroup.
+        assert!(guard.contains("ai_guard_ollama \"$LOOPBACK_GUARD_MARK_OLLAMA\" system.slice/ollama.service \"$uids\""));
+        assert!(guard.contains("ExecStartPre=+/usr/sbin/nft -f ${dir}/ollama.nft"));
+        // whisper-server: the ai service user and root, the service's own port
+        // (the list's, which the service reads too) excepted.
+        assert!(guard.contains("system.slice/ai-whisper.service \\\n      \"$(guard_uid_list \"$AI_SERVICE_USER\")\" \"$(ai_service_port whisper)\""));
+        assert!(script.contains("ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/whisper.nft"));
+        // Whose listener may take an AI service's port: each unit loads its
+        // own table at every start, as its cgroup is new each time, and the
+        // table lets only a socket in that cgroup through.
+        let owner = script.split("\nguard_owner_table() {").nth(1).expect("the owner table");
+        let owner = &owner[..owner.find("\n}\n").unwrap()];
+        assert!(owner.contains("socket cgroupv2 level %s \"%s\" meta mark set meta mark | %s"));
+        assert!(owner.contains("meta mark & %s == 0 reject with tcp reset"));
+        for unit_file in [
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-whisper.nft",
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-embedding.nft",
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-router.nft",
+            "ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-${ai_service}.nft",
+        ] {
+            assert!(script.contains(unit_file), "{unit_file}");
+        }
+        assert!(!script.contains("WHISPER_SERVICE_PORT"), "the port is the list's, not a setting");
+        // AI-Router's port on the loopback: root and Caddy (the opened port).
+        assert!(guard.contains("tcp dport ${AI_ROUTER_LISTEN_PORT} fib daddr type local meta skuid != { $(guard_uid_list caddy) } reject with tcp reset"));
+        // Caddy's port for the proxy device: root only.
+        assert!(guard.contains("tcp dport { $(guard_caddy_proxy_ports) } meta skuid != 0 reject with tcp reset"));
+        // A converter's uid sends nothing out of the machine.
+        assert!(guard.contains("meta skuid ${CONVERTER_UID_FIRST}-${CONVERTER_UID_LAST} oifname != \\\"lo\\\" drop"));
+    }
+
+    /// The AI services ask for no key: only root (AI-Router) may connect to
+    /// their ports, and they listen on the loopback whatever the deployment.
+    #[test]
+    fn only_the_callers_of_the_ai_services_may_connect_to_them() {
+        let table = rendered_file("", "/etc/ai-router/loopback-guard/static.nft");
+        let ports: Vec<String> = crate::ai_services::services()
+            .iter()
+            .filter(|service| matches!(service.runtime, Some(crate::ai_services::Runtime::AiWorker | crate::ai_services::Runtime::Whisper)))
+            .filter_map(|service| service.port.map(|port| port.to_string()))
+            .collect();
+        let rule = table
+            .lines()
+            .find(|line| line.contains(&format!("tcp dport {{ {} }}", ports.join(", "))))
+            .unwrap_or_else(|| panic!("no rule for the AI services' ports {ports:?}:\n{table}"));
+        assert!(rule.contains("fib daddr type local meta skuid != { 0 } reject with tcp reset") && rule.ends_with("reject with tcp reset"), "root alone: {rule}");
+        assert_eq!(rule.matches(", ").count(), ports.len() - 1, "{rule}");
+        let script = super::setup_sources();
+        let guard = script.split("\nwrite_loopback_guard() {\n").nth(1).unwrap();
+        assert!(guard.contains("skuid != { $(guard_uid_list) } reject with tcp reset"));
+        assert!(!script.contains("AI_WORKER_HOST") && !script.contains("WHISPER_SERVICE_HOST"));
+        let worker = repo_file("../ai-worker/main.py");
+        assert!(worker.contains("host=\"127.0.0.1\",") && !worker.contains("x_internal_token"));
+    }
+
+    /// AI-Router is opened by one Caddy site that goes to it on the loopback and
+    /// keeps no key (the token is checked by the router, on every path but
+    /// /healthz and the screen); a stream is not held back, an https public URL
+    /// is kept to, and the screen and the admin API can be left off the opened
+    /// port. The node has no other site.
+    #[test]
+    fn ai_router_is_opened_by_one_site_that_keeps_no_key() {
+        let script = super::setup_sources();
+        let site_of = |extra: &str| -> String {
+            let caddyfile = rendered_file(extra, "/etc/caddy/Caddyfile");
+            caddyfile.split("http://:28090, ").nth(1).unwrap_or_else(|| panic!("the site in\n{caddyfile}")).to_string()
+        };
+        let site = site_of("");
+        assert!(site.contains("reverse_proxy 127.0.0.1:8700 {\n        flush_interval -1\n"), "{site}");
+        assert!(!site.contains("Authorization") && !site.contains("@unauthorized"), "no key in Caddy: {site}");
+        assert!(!site.contains("Strict-Transport-Security"), "plain http: {site}");
+        assert!(site.contains("@admin path /ui /ui/* /admin /admin/*"), "the screen is off the opened port unless the operator opens it: {site}");
+        let open = site_of("AI_ROUTER_ADMIN_PUBLIC = \"true\"");
+        assert!(!open.contains("@admin"), "the screen open: {open}");
+        let https = site_of("AI_ROUTER_PUBLIC_URL = \"https://ai.example.com\"");
+        assert!(https.contains("Strict-Transport-Security"), "{https}");
+        assert!(https.contains("@admin path /ui /ui/* /admin /admin/*\n    respond @admin \"not served on this port\" 404"), "{https}");
+        let caddyfile = rendered_file("", "/etc/caddy/Caddyfile");
+        assert_eq!(caddyfile.matches("\nhttp://:").count(), 1, "one site and no other: {caddyfile}");
+        // The only secret of the node is the embedding server's key.
+        let roles = script.split("\nrole_secret_names() {\n").nth(1).unwrap();
+        let roles = &roles[..roles.find("\n}\n").unwrap()];
+        assert!(roles.contains("settings_secret_names"), "{roles}");
+        let secrets = run_setup_functions(&["settings_table", "settings_secret_names"], "", "settings_secret_names");
+        assert_eq!(secrets.1, "LLAMA_CPP_EMBEDDING_SERVER_API_KEY\n", "{secrets:?}");
+    }
+
+    /// An LXD proxy device sends its PROXY header to a port of Caddy's own that
+    /// only root reaches, not to the public one, where 127.0.0.1 is any local
+    /// user (security-review-2026-10-10.md SD-89). The number is
+    /// setup/constants.json's, for the host's device and the container's Caddy.
+    #[test]
+    fn the_proxy_device_connects_to_a_caddy_port_that_only_root_reaches() {
+        let script = super::setup_sources();
+        let port = crate::setup_constants::get().caddy_proxy_port_ai;
+        assert!(![28090, 28190, 8700].contains(&port), "{port}");
+        // The rendered Caddyfile reads the header on that port only, from 127.0.0.1.
+        let caddyfile = rendered_file("", "/etc/caddy/Caddyfile");
+        assert!(caddyfile.contains(&format!("    servers :{port} {{\n        listener_wrappers {{\n            proxy_protocol {{\n                allow 127.0.0.1/32\n")), "{caddyfile}");
+        assert!(caddyfile.contains(&format!("http://:28090, http://:{port} {{")), "{caddyfile}");
+        let options = script.split("\ncaddy_global_options() {\n").nth(1).expect("the global options");
+        let options = &options[..options.find("\n}\n").unwrap()];
+        assert!(options.contains("servers :%s {"), "the wrapper is per port, not global");
+        assert!(options.contains("allow 127.0.0.1/32"));
+        assert!(!options.contains("    servers {"), "a wrapper on every server would read a header on the public port");
+        assert_eq!(script.matches("http://:${AI_ROUTER_PORT}, http://:${CADDY_PROXY_PORT_AI} {").count(), 1);
+        let devices = script.split("\nconfigure_lxd_proxies() {\n").nth(1).expect("the device");
+        let devices = &devices[..devices.find("\n}\n").unwrap()];
+        assert!(devices.contains("\"$ai_connect\"") && devices.contains("ai_connect=\"$CADDY_PROXY_PORT_AI\""), "{devices}");
+        // Whether the Caddyfile has it: a port-specific servers block.
+        assert!(script.contains("grep -Eqs '^    servers :[0-9]+ \\{' /etc/caddy/Caddyfile"));
+        // Only the guard lets root connect to it.
+        assert!(rendered_file("", "/etc/ai-router/loopback-guard/static.nft").contains(&format!("tcp dport {{ {port} }} meta skuid != 0 reject with tcp reset")));
+    }
+
+    /// `apply-config` restarts what reads a file that changed and leaves the
+    /// rest running: under errexit and pipefail, diff's answer for "they
+    /// differ" (1) does not end the phase before anything is restarted, and the
+    /// files of a run that stopped after writing them are taken up by the next
+    /// run, which finds them as it writes them.
+    #[test]
+    fn apply_config_restarts_what_reads_a_changed_file_even_after_a_run_that_stopped() {
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-apply-config").unwrap();
+        let d = dir.path().display().to_string();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let prelude = format!(
+            r#"set -eo pipefail
+APPLY_BEFORE={d}/apply-config.before
+APPLY_PENDING={d}/apply-config.pending
+STATE=before
+render_config() {{ STATE=after; [ "${{DIE_WRITING:-}}" != 1 ] || exit 1; }}
+config_checksums() {{ cat "{d}/$STATE"; }}
+config_reader() {{ [ "$1" = /etc/ai-router/whisper.env ] && echo "unit ai-whisper"; return 0; }}
+systemctl() {{ echo "systemctl $*" >>"{d}/calls"; [ "${{FAIL_RESTART:-}}" != 1 ] || [ "$1" != restart ]; }}
+log() {{ :; }}"#
+        );
+        let run = |call: &str| run_setup_functions(&["apply_config", "config_changes", "keep_pending"], &prelude, call);
+        let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+        // A changed env file, and a restart that fails: the run stops, the file is pending.
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        write("before", &format!("{a}  /etc/ai-router/whisper.env\n"));
+        write("after", &format!("{b}  /etc/ai-router/whisper.env\n"));
+        let (ok, _, error) = run("FAIL_RESTART=1 apply_config");
+        assert!(!ok, "the failed restart ends the phase");
+        assert!(calls().contains("systemctl restart ai-whisper"), "{} {error}", calls());
+        assert_eq!(std::fs::read_to_string(dir.path().join("apply-config.pending")).unwrap(), "/etc/ai-router/whisper.env\n");
+        // The next run finds the file as it writes it, and restarts its reader all the same.
+        write("before", &format!("{b}  /etc/ai-router/whisper.env\n"));
+        std::fs::remove_file(dir.path().join("calls")).unwrap();
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(calls().contains("systemctl restart ai-whisper"), "{}", calls());
+        assert!(!dir.path().join("apply-config.pending").exists());
+        // Nothing changed and nothing pending: nothing restarts.
+        std::fs::remove_file(dir.path().join("calls")).unwrap();
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(!calls().contains("restart"), "{}", calls());
+        // A writer that dies after writing (die exits the installer): what it
+        // wrote is pending, and the next run restarts its reader.
+        write("before", &format!("{a}  /etc/ai-router/whisper.env\n"));
+        let (ok, _, _) = run("DIE_WRITING=1 apply_config");
+        assert!(!ok);
+        assert_eq!(std::fs::read_to_string(dir.path().join("apply-config.pending")).unwrap(), "/etc/ai-router/whisper.env\n");
+        write("before", &format!("{b}  /etc/ai-router/whisper.env\n"));
+        let (ok, _, error) = run("apply_config");
+        assert!(ok, "{error}");
+        assert!(calls().contains("systemctl restart ai-whisper"), "{}", calls());
+    }
+
+    #[test]
+    fn apply_config_knows_what_reads_each_file() {
+        let prelude = format!("AI_SERVICES_MANIFEST={}/../../deploy/ai-services.json", crate::source_scan::BACKEND_DIR);
+        let reader = |file: &str| -> String {
+            let (ok, out, err) = run_setup_functions(&["ai_services", "guard_owner_unit", "config_reader"], &prelude, &format!("config_reader '{file}'"));
+            assert!(ok, "{err}");
+            out
+        };
+        assert_eq!(reader("/etc/ai-router/whisper.env"), "unit ai-whisper\n");
+        // Every mode of the ai-worker, whatever protocol it speaks: Kokoro and
+        // the separator were left running on the old file.
+        let ai = reader("/etc/ai-router/ai-worker.env");
+        let modes: Vec<String> = crate::ai_services::services()
+            .iter()
+            .filter(|service| service.runtime == Some(crate::ai_services::Runtime::AiWorker))
+            .filter_map(|service| service.unit.clone())
+            .collect();
+        assert!(modes.contains(&"ai-kokoro".to_string()) && modes.contains(&"ai-separator".to_string()), "{modes:?}");
+        for unit in modes {
+            assert!(ai.contains(&format!("unit {unit}\n")), "{ai}");
+        }
+        assert!(!ai.contains("ai-whisper"), "{ai}");
+        assert_eq!(reader("/etc/caddy/Caddyfile"), "caddy\n");
+        assert_eq!(reader("/etc/systemd/system/ai-convert@.service"), "unit ai-convert.socket\n");
+        assert_eq!(reader("/etc/ai-router/loopback-guard/static.nft"), "unit ai-loopback-guard\n");
+        // AI-Router reads its file and its environment at its start, and its
+        // port's owner table is its unit's (not a service of the list's).
+        assert_eq!(reader("/etc/ai-router/ai-router.toml"), "unit ai-router\n");
+        assert_eq!(reader("/etc/ai-router/ai-router.env"), "unit ai-router\n");
+        assert_eq!(reader("/etc/ai-router/loopback-guard/owner-router.nft"), "unit ai-router\n");
+        assert_eq!(reader("/etc/ai-router/loopback-guard/owner-embedding.nft"), "unit ai-embedding\n");
+        let root = rendered("");
+        let mut files = vec![root.clone()];
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            let file = format!("/{}", path.strip_prefix(&root).unwrap().display());
+            if !file.ends_with("/policy.xml") {
+                assert!(!reader(&file).is_empty(), "nothing reads {file} again");
+            }
+        }
+    }
+
+    /// The services the setup installed are one list (`installed_ai_services`),
+    /// which AI-Router's first table is made from.
+    #[test]
+    fn the_setup_lists_what_it_installed_for_the_routers_table() {
+        let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\nINSTALL_AI_CLIP=false", list_prelude()), "installed_ai_services");
+        assert!(ok, "{error}");
+        assert_eq!(out, "ollama whisper yomitoku face kokoro separator");
+    }
+
+    /// The app's own units, one list the installer starts and a dev setup's
+    /// host stops before it mounts the tree again.
+    #[test]
+    fn the_app_units_are_one_list() {
+        let (ok, out, error) = run_setup_functions(&["app_units"], "", "app_units");
+        assert!(ok, "{error}");
+        assert_eq!(out.lines().collect::<Vec<_>>(), ["ai-convert.socket", "ai-embedding", "ai-router"]);
+        let script = super::setup_sources();
+        let start = script.split("\nstart_app_units() {\n").nth(1).expect("start_app_units");
+        assert!(start[..start.find("\n}\n").unwrap()].contains("done < <(app_units)"));
+        let stop = script.split("\nstop_dev_units() {\n").nth(1).expect("stop_dev_units");
+        assert!(stop[..stop.find("\n}\n").unwrap()].contains("< <(app_units; ai_service_units)"));
+    }
+
+    /// The setup's functions that read deploy/ai-services.json, and the list
+    /// they read here.
+    const LIST_FUNCTIONS: [&str; 6] = [
+        "ai_services",
+        "ai_service_installed",
+        "ai_service_port",
+        "ai_service_units",
+        "installed_ai_services",
+        "ai_router_default_endpoints",
+    ];
+
+    fn list_prelude() -> String {
+        format!("AI_SERVICES_MANIFEST={}/../../deploy/ai-services.json", crate::source_scan::BACKEND_DIR)
+    }
+
+    /// The AI services are the list's (deploy/ai-services.json), which the
+    /// router reads too. The units, the loopback guard's ports and the Whisper
+    /// service's port come from it; the container's install script gets the
+    /// host's functions written into it, not a copy kept by hand.
+    #[test]
+    fn the_setup_reads_the_ai_services_from_the_list() {
+        use crate::ai_services::{services, Runtime};
+        let run = |prelude: &str, call: &str| {
+            let (ok, out, error) = run_setup_functions(&LIST_FUNCTIONS, &format!("{}\n{prelude}", list_prelude()), call);
+            assert!(ok, "{error}");
+            out
+        };
+        // The units are of what this repository runs (Ollama's own setup aside),
+        // chosen by the runtime, whatever protocol each speaks.
+        let units: Vec<String> = services()
+            .iter()
+            .filter(|service| matches!(service.runtime, Some(Runtime::AiWorker | Runtime::Whisper)))
+            .filter_map(|service| service.unit.clone())
+            .collect();
+        assert_eq!(run("", "ai_service_units").lines().collect::<Vec<_>>(), units);
+        // AI-Router's first table has a row for each service this repository
+        // runs (and the embedding server, which AI-Router serves), on the
+        // loopback at the list's port.
+        let table: Vec<serde_json::Value> = serde_json::from_str(&run("", "ai_router_default_endpoints")).expect("the table is JSON");
+        for service in services() {
+            let row = table.iter().find(|row| row["service"] == service.name.as_str());
+            let Some(runtime) = service.runtime else {
+                assert!(row.is_none(), "an engine hosted elsewhere has no row of the setup's: {}", service.name);
+                continue;
+            };
+            let row = row.unwrap_or_else(|| panic!("{} has no row in {table:?}", service.name));
+            let expected = if runtime == Runtime::Ollama { "http://127.0.0.1:11434".to_string() } else { format!("http://127.0.0.1:{}", service.port.unwrap()) };
+            assert_eq!(row["url"], expected.as_str(), "{}", service.name);
+            assert_eq!(row["group"], "gpu1", "{}", service.name);
+        }
+        let embedding = table.iter().find(|row| row["service"] == "embedding").expect("the embedding row");
+        assert_eq!(embedding["model"], "bge-m3");
+        assert!(embedding.get("api_key").is_none(), "no key unless the setup hands it in");
+        let keyed = run("AI_ROUTER_EMBEDDING_KEY=sekrit; export AI_ROUTER_EMBEDDING_KEY", "ai_router_default_endpoints");
+        assert!(keyed.contains("\"api_key\": \"sekrit\""), "the key comes in through the environment: {keyed}");
+        // What the node did not install has no row.
+        let fewer: Vec<serde_json::Value> = serde_json::from_str(&run("INSTALL_AI_FACE=false\nINSTALL_OLLAMA=false", "ai_router_default_endpoints")).unwrap();
+        assert!(fewer.iter().all(|row| row["service"] != "face" && row["service"] != "ollama") && fewer.iter().any(|row| row["service"] == "embedding"));
+        assert_eq!(run("", "ai_service_port whisper"), crate::ai_services::port("whisper").unwrap().to_string());
+        // The embedding server's port is the list's too: the setting's default
+        // is read from it, and the setup writes no copy.
+        assert_eq!(run("", "ai_service_port embedding"), crate::ai_services::port("embedding").unwrap().to_string());
+        assert!(!run("", "ai_service_units").lines().any(|unit| unit == "ai-embedding"), "the embedding unit is an app unit, not an AI service's");
+        let port = crate::ai_services::port("embedding").unwrap();
+        let guard = rendered_file("", "/etc/ai-router/loopback-guard/owner-embedding.nft");
+        assert!(guard.contains(&format!("tcp dport {port} ")), "the owner guard names the list's port:\n{guard}");
+        let unit = rendered_file("", "/etc/systemd/system/ai-embedding.service");
+        assert!(unit.contains(&format!("--port {port} ")), "the unit uses the list's port:\n{unit}");
+
+        let script = super::setup_sources();
+        assert_eq!(script.matches("\nai_router_default_endpoints() {\n").count(), 1, "one definition, written into the container's script");
+        // The container's installer takes the same file (setup/bundle-container.sh),
+        // reading the list from the unpacked tree.
+        let bundle = repo_file("../../setup/bundle-container.sh");
+        assert!(bundle.contains(r#"for part in "$here"/lib/common.sh "$here"/lib/ai-services.sh"#), "{bundle}");
+        assert!(bundle.contains("printf 'AI_SERVICES_MANIFEST=\"${AI_ROUTER_TREE:-/opt/ai-router}/deploy/ai-services.json\"\\n'\n"), "{bundle}");
+        for port in services().iter().filter_map(|service| service.port).filter(|port| *port != 11434) {
+            assert!(!script.contains(&port.to_string()), "port {port} written in the setup");
+        }
+    }
+
+    /// The units that run what files of strangers reach (the AI services, the
+    /// whisper service and the embedding server) share one user, so each has a
+    /// PID namespace of its own and sees no other unit's process
+    /// (security-review-2026-10-12.md SE-38); Ollama, with a user of its own,
+    /// keeps the host's. The converter broker's runs share a dynamic user and
+    /// each is alone in its namespace too.
+    #[test]
+    fn units_that_share_a_user_do_not_see_each_other_in_proc() {
+        let units = ["ai-embedding", "ai-whisper", "ai-yomitoku", "ai-face", "ai-clip", "ai-kokoro", "ai-separator"];
+        for unit in units {
+            let text = rendered_file("", &format!("/etc/systemd/system/{unit}.service"));
+            assert!(text.contains("\nPrivatePIDs=yes\n"), "{unit}:\n{text}");
+            assert!(text.contains("\nUser=ai-service\n"), "{unit}:\n{text}");
+        }
+        let ollama = rendered_file("", "/etc/systemd/system/ollama.service.d/sandbox.conf");
+        assert!(!ollama.contains("PrivatePIDs"), "{ollama}");
+        let run = rendered_file("", "/etc/systemd/system/ai-convert@.service");
+        assert!(run.contains("\nPrivatePIDs=yes\n") && run.contains("\nDynamicUser=yes\n") && run.contains("\nUser=ai-convert-run\n"), "{run}");
+        // The setup stops before it comes to an older systemd's "Unknown key name".
+        assert!(super::setup_sources().contains("require_private_pids"));
+    }
+
+    /// The router's unit: root with only the capabilities its children need, an
+    /// address of the loopback only, and the owner table loaded at every start.
+    #[test]
+    fn the_router_unit_is_confined_to_what_it_needs() {
+        let unit = rendered_file("", "/etc/systemd/system/ai-router.service");
+        for line in ["\nNoNewPrivileges=yes\n", "\nProtectSystem=strict\n", "\nUMask=0077\n", "\nDelegate=yes\n", "\nRequires=ai-loopback-guard.service\n"] {
+            assert!(unit.contains(line), "{line} in\n{unit}");
+        }
+        assert!(unit.contains("ExecStartPre=+/usr/sbin/nft -f /etc/ai-router/loopback-guard/owner-router.nft\n"), "{unit}");
+        assert!(unit.contains("ExecStart=/var/lib/ai-router-state/rust-target/release/ai_router --config /etc/ai-router/ai-router.toml serve\n"), "{unit}");
+        assert!(unit.contains("ReadWritePaths=/srv/ai-data/router "), "{unit}");
+        let config = rendered_file("", "/etc/ai-router/ai-router.toml");
+        assert!(config.contains("listen = \"127.0.0.1:8700\"\n"), "{config}");
+    }
+}

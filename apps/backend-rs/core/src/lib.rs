@@ -64,3 +64,6 @@ pub mod zip_open;
 // What the tests of both crates read: the sources.
 #[cfg(any(test, feature = "test-support"))]
 pub mod source_scan;
+// The setup (ai-router-setup.sh, setup/) held to what it decided, and the helpers that render it.
+#[cfg(any(test, feature = "test-support"))]
+pub mod setup_script;

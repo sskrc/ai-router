@@ -63,4 +63,6 @@ mod client_tests;
 #[cfg(test)]
 mod guards;
 #[cfg(test)]
+mod setup_files;
+#[cfg(test)]
 mod testing;

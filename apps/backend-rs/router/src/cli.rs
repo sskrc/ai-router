@@ -22,7 +22,7 @@ commands:
                                              (--if-empty: only when the table has no rows; the setup's first table)
   bundles set <file|->                       replace the bundles with a JSON array of {\"id\", \"label\", \"members\": [ids]}
 
-<file> may be - for standard input. The configuration file is /etc/rag-system/ai-router.toml
+<file> may be - for standard input. The configuration file is /etc/ai-router/ai-router.toml
 unless --config says another (see docs/ai-router.md).";
 
 /// The most a file given to a command may be: far above any policy, table or

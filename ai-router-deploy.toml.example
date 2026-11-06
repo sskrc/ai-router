@@ -1,0 +1,55 @@
+# =============================================================================
+# AI-Router デプロイ設定 (TOML)
+#
+# - ここに書くのは「変えたい値」だけ。書かなければ全てデフォルトで動く。
+# - キー名がそのまま設定名。セクション ([deploy] 等) は整理用で意味を持たない。
+# - 全設定の一覧と説明:  ./ai-router-setup.sh settings
+#   コメント付きリファレンス: ./ai-router-setup.sh settings --toml
+# - 埋め込みサーバーの鍵は自動生成され <このファイル名>.secrets.env に保存される
+#   (コンテナのデータディレクトリにも写しを置き、ホストの側が無くなったら読み戻す)。
+# =============================================================================
+
+[deploy]
+## LXD proxy がホスト側で LISTEN するアドレス (必須。例: "127.0.0.1"、LAN や Tailscale のアドレス)
+PUBLIC_BIND_ADDRESS = ""
+## コンテナのタイムゾーン
+#CONTAINER_TIMEZONE = "Asia/Tokyo"
+## ホスト側データディレクトリ (空 = LXD ストレージに保存)
+#AI_DATA_DIR = "/data/ai-router"
+## GPU パススルー (auto / none / GPU UUID / JSON)
+#ENABLE_GPU = "auto"
+
+[router]
+## AI-Router のホスト公開ポートと、呼び手が使う URL (既定は http://<PUBLIC_BIND_ADDRESS>:<ポート>)。
+## 前に TLS を終端するプロキシを置くなら、その https:// の URL にする
+#AI_ROUTER_PORT = "28090"
+#AI_ROUTER_PUBLIC_URL = "https://ai.example.com"
+## 既定の false では管理画面 (/ui/) と管理の API (/admin/) は外から 404。true で外にも出す
+#AI_ROUTER_ADMIN_PUBLIC = false
+## RAG-System 用のトークン (rag-system・rag-index) を作るか。./ai-router-setup.sh tokens で取り出す
+#AI_ROUTER_RAG_TOKENS = true
+## ai-router.toml に足す TOML (docs/ai-router.md): GPU の量・MCP サーバー・run_code など
+#AI_ROUTER_EXTRA_TOML = """
+#[groups.gpu1]
+#vram_mb = 12288
+#"""
+
+[install]
+## 何を入れるか。AI サービスは個別のプロセスなので個別に切り替えられる
+#INSTALL_OLLAMA = true
+## INSTALL_AI_WORKER は AI サービス個別スイッチの一括既定値
+#INSTALL_AI_WORKER = true
+#INSTALL_AI_YOMITOKU = true    # OCR (ai-yomitoku, 8601)
+#INSTALL_AI_FACE = true        # 顔認識 (ai-face, 8602)
+#INSTALL_AI_CLIP = true        # CLIP 埋め込み (ai-clip, 8603)
+#INSTALL_AI_WHISPER = true     # 文字起こし (ai-whisper, 8604)
+#INSTALL_AI_KOKORO = true      # 読み上げ (ai-kokoro, 8605。約 1.1GB を取る)
+#INSTALL_AI_SEPARATOR = true   # 音源の分離 (ai-separator, 8606。約 70MB を取る)
+
+# -----------------------------------------------------------------------------
+# [env] だけは特別: 設定表に無い環境変数を自由に定義して
+# コンテナと、各サービスの env ファイル (ai-worker.env・whisper.env・
+# embedding.env) のすべてへそのまま伝搬できる (逃げ道)。
+# -----------------------------------------------------------------------------
+#[env]
+#RAG_NATIVE_BACKEND = "vulkan"

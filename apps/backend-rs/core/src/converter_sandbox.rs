@@ -18,7 +18,7 @@
 //! So a converter starts in a mount namespace of its own ([`MountPlan`]): the
 //! mounts stay private, the places above are covered by an empty read-only
 //! tmpfs (a file, by `/dev/null`), and `/tmp`, `/var/tmp` and `/dev/shm` are
-//! its workspace, which is removed when it is done. `rag-convert@.service`
+//! its workspace, which is removed when it is done. `ai-convert@.service`
 //! does the same with `TemporaryFileSystem=` and `PrivateTmp=`; this is the
 //! backend's half of it.
 //!
@@ -96,7 +96,7 @@ const WORLD_WRITABLE_ROOTS: [&str; 2] = ["/run", "/dev"];
 /// that holds one: the programs and their libraries, the workspaces, the
 /// devices.
 const NEEDED: &[&str] = &[
-    "/opt/rag-system",
+    "/opt/ai-router",
     "/usr",
     "/etc",
     "/bin",
@@ -111,7 +111,7 @@ const NEEDED: &[&str] = &[
     "/run",
     "/tmp",
     "/var/tmp",
-    "/var/lib/rag-convert",
+    "/var/lib/ai-convert",
 ];
 
 /// Whether `path` may be covered: a plain absolute path that is not `/` and
@@ -574,7 +574,7 @@ impl MountPlan {
 /// network stack's setup calls), io_uring and bpf and perf are a large and
 /// recently buggy surface, userfaultfd and the key ring have been used to win
 /// races. A converter reads a file and writes a file; it needs none of them.
-/// `rag-convert@.service` has the same by `RestrictNamespaces=` and
+/// `ai-convert@.service` has the same by `RestrictNamespaces=` and
 /// `SystemCallFilter=`; this is the backend's half.
 ///
 /// Two ways to refuse: `EPERM` for what a converter has no use for, and
@@ -822,7 +822,7 @@ mod tests {
     /// upscaler) is left visible.
     #[test]
     fn a_directory_holding_the_converters_own_program_is_not_covered() {
-        let workspace = Path::new("/var/lib/rag-convert/w");
+        let workspace = Path::new("/var/lib/ai-convert/w");
         let hidden = Hidden {
             dirs: vec!["/srv/data".into(), "/srv/other".into()],
             files: vec![],
@@ -886,7 +886,7 @@ mod tests {
     fn the_world_writable_directories_are_found_but_not_the_ones_with_their_own_treatment() {
         use std::os::unix::fs::MetadataExt;
         let places = scratch_places();
-        let found = world_writable_dirs(Path::new("/var/lib/rag-convert/w"), &places);
+        let found = world_writable_dirs(Path::new("/var/lib/ai-convert/w"), &places);
         for dir in &found {
             assert!(dir.starts_with("/run") || dir.starts_with("/dev"), "{}", dir.display());
             assert!(!places.iter().any(|place| dir.starts_with(place)) && dir != Path::new("/dev/mqueue"), "{}", dir.display());
@@ -907,9 +907,9 @@ mod tests {
     /// The workspace's own directory is never covered, whatever is asked.
     #[test]
     fn the_workspace_is_never_covered() {
-        assert!(!may_cover(Path::new("/var/lib"), Some(Path::new("/var/lib/rag-convert/rag-convert-1"))));
-        assert!(!may_cover(Path::new("/var/lib/rag-convert"), Some(Path::new("/var/lib/rag-convert/rag-convert-1"))));
-        assert!(may_cover(Path::new("/srv/data"), Some(Path::new("/var/lib/rag-convert/rag-convert-1"))));
+        assert!(!may_cover(Path::new("/var/lib"), Some(Path::new("/var/lib/ai-convert/ai-convert-1"))));
+        assert!(!may_cover(Path::new("/var/lib/ai-convert"), Some(Path::new("/var/lib/ai-convert/ai-convert-1"))));
+        assert!(may_cover(Path::new("/srv/data"), Some(Path::new("/var/lib/ai-convert/ai-convert-1"))));
         assert!(!may_cover(Path::new("/srv/../usr"), None));
         assert!(!may_cover(Path::new("/"), None));
     }

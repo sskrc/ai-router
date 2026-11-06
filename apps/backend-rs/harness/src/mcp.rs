@@ -477,7 +477,7 @@ pub fn mcp_identity() -> Result<Option<(u32, u32)>, String> {
 /// over the container's. The setup attaches the GPU with its nodes open to
 /// every uid (`/dev/dri`, `/dev/nvidia*`, `/dev/kfd`), which the lack of groups
 /// (`--clear-groups`) does not close, and the GPU is the AI services' too. This
-/// is `PrivateDevices=yes` of rag-convert@ and the converters' own `/dev`
+/// is `PrivateDevices=yes` of ai-convert@ and the converters' own `/dev`
 /// (converter_sandbox.rs, SE-40); `exec "$@"` is the `setpriv` that follows.
 /// A failure of any step ends the shell (`set -e`): the server does not start
 /// in the container's `/dev`.
@@ -2876,7 +2876,7 @@ mod server_free_tests {
         /// makes world-writable and that the user's lack of groups does not
         /// close, nor the rest of the container's; and it is in mount and IPC
         /// namespaces of its own, which go with it. (As `PrivateDevices=yes` of
-        /// rag-convert@.)
+        /// ai-convert@.)
         #[test]
         fn a_stdio_server_has_a_dev_of_its_own() {
             // SAFETY: no arguments.

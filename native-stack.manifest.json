@@ -1,0 +1,176 @@
+{
+  "version": 2,
+  "repo": "sskrc/ai-router",
+  "release_tag": "native-stack-20261107",
+  "root": "native-stack",
+  "bundles": [
+    {
+      "name": "native-src.tar.gz",
+      "dir": "native",
+      "component": "source",
+      "size": 45218806,
+      "sha256": "ec4288b6cdfa502d96d69aa91441b594897a26a200d4684245d4f4105bf33f5f",
+      "parts": [],
+      "exclude": [
+        "llama.cpp/models/bge-m3-q8_0.gguf",
+        "whisper.cpp/models/ggml-large-v3-turbo.bin"
+      ]
+    },
+    {
+      "name": "llama.cpp-b10087-cpu.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/cpu",
+      "component": "llama",
+      "machine": "x86_64",
+      "backend": "cpu",
+      "size": 16086062,
+      "sha256": "4acdb58f71bbb44f969839d56cd6382f5d4258d340bb4f4d5ee290c972e06e5d",
+      "parts": []
+    },
+    {
+      "name": "llama.cpp-b10087-cpu-arm64.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/cpu-arm64",
+      "component": "llama",
+      "machine": "aarch64",
+      "backend": "cpu",
+      "size": 12359607,
+      "sha256": "590824e00d729d3e7f2edd827ca5d30faba3096efad67b8d5251b2a770531cbb",
+      "parts": []
+    },
+    {
+      "name": "llama.cpp-b10087-cuda13.2.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/cuda13.2",
+      "component": "llama",
+      "machine": "x86_64",
+      "backend": "cuda",
+      "size": 715332526,
+      "sha256": "558f2beceaca459250d6313d1d26a42b9dafe80101fd404467f44c6b1a1e365b",
+      "parts": []
+    },
+    {
+      "name": "llama.cpp-b10087-openvino.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/openvino",
+      "component": "llama",
+      "machine": "x86_64",
+      "backend": "openvino",
+      "size": 101330517,
+      "sha256": "d9d2abcff1a4569be5c429ba830558dece219b627a8c23c5b86ecb395737dbf7",
+      "parts": []
+    },
+    {
+      "name": "llama.cpp-b10087-vulkan.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/vulkan",
+      "component": "llama",
+      "machine": "x86_64",
+      "backend": "vulkan",
+      "size": 32034982,
+      "sha256": "ef14674caa4a9f4a63362b99081da1fb043bb484fdb23349ee2d5f7c40cb1c3f",
+      "parts": []
+    },
+    {
+      "name": "llama.cpp-b10087-vulkan-arm64.tar.gz",
+      "dir": "prebuilt-binaries/llama.cpp/b10087/vulkan-arm64",
+      "component": "llama",
+      "machine": "aarch64",
+      "backend": "vulkan",
+      "size": 26118535,
+      "sha256": "c54e0ed6eef290985af5abfe540d2bc525271dce7ccc2009564ef377dc964dab",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-v1.9.1-cpu.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp/v1.9.1/cpu",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "cpu",
+      "size": 9387229,
+      "sha256": "1481d769c5a90d82a7a0e7d63311f044df4ea64a65e7e87526988bf69fce8ff2",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-v1.9.1-cpu-arm64.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp/v1.9.1/cpu-arm64",
+      "component": "whisper",
+      "machine": "aarch64",
+      "backend": "cpu",
+      "size": 6255057,
+      "sha256": "12e6656008c204f55b02addd16a28fcb41aa327a7ff278c3169c20e73de8de55",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-cuda13.2.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp/cuda13.2",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "cuda",
+      "size": 712282021,
+      "sha256": "e616fe940ee22235862400474b53e3a234d2d2752afb52ba87d15d0971048804",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-rocm-v1.8.4-rocm-gfx110X.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx110X",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "rocm",
+      "size": 164890048,
+      "sha256": "8e33d7d928d1dc7094d77cf9e67ac5850b744f1bf22048f5078c59f6f71c7d5a",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-rocm-v1.8.4-rocm-gfx1150.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx1150",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "rocm",
+      "size": 96656946,
+      "sha256": "5be8293493bca2350256fd960e502fdb751a7373a76ea3de133398684c2c1920",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-rocm-v1.8.4-rocm-gfx1151.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx1151",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "rocm",
+      "size": 98015271,
+      "sha256": "ce11b3901e6a0f2bebc3b7fd2cb4627dfd1a60501d5634928cc08eaa082b6ce4",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-rocm-v1.8.4-rocm-gfx120X.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx120X",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "rocm",
+      "size": 484749491,
+      "sha256": "e00e53a820a896c128ad02a93b1de7a51482a5e53fd1c1f069bd926e6ab64abc",
+      "parts": []
+    },
+    {
+      "name": "whisper.cpp-rocm-v1.8.4-vulkan.tar.gz",
+      "dir": "prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan",
+      "component": "whisper",
+      "machine": "x86_64",
+      "backend": "vulkan",
+      "size": 17492976,
+      "sha256": "659a97e5e093b065ca40ea01a232020854065146efd2d92d703ce18ec64ad9f1",
+      "parts": []
+    }
+  ],
+  "files": [
+    {
+      "path": "native/whisper.cpp/models/ggml-large-v3-turbo.bin",
+      "component": "whisper",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
+      "size": 1624555275,
+      "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+    },
+    {
+      "path": "native/llama.cpp/models/bge-m3-q8_0.gguf",
+      "component": "llama",
+      "url": "https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf",
+      "size": 634553760,
+      "sha256": "aa473d51f451a22f0fcf39ba3330c14bed38a385712b1113440f69df4047a173"
+    }
+  ]
+}

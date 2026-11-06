@@ -8,7 +8,7 @@
 //! its scratch directory, and one that a crafted file took over stayed there
 //! for the documents indexed after it. Giving the worker CAP_SETUID would let
 //! it become root as well. So the uid comes from systemd:
-//! `rag-convert.socket` (`Accept=yes`) starts one `rag-convert@.service` per
+//! `ai-convert.socket` (`Accept=yes`) starts one `ai-convert@.service` per
 //! connection, as a dynamic user (`DynamicUser=yes`) in a PID namespace of
 //! its own, with no network, a /tmp of its own, the data directory out of
 //! sight and nothing it can write that outlives it, and takes all of it away
@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
-// Where rag-convert.socket listens, and the group that may connect to it
+// Where ai-convert.socket listens, and the group that may connect to it
 // (SocketGroup=, mode 0660: open to every local user, it let any of them hold
 // the broker's 32 connections and stop every other user's conversions,
 // security-review-2026-10-10.md SD-16): setup/constants.json's.
@@ -571,7 +571,7 @@ pub struct Job {
 fn broker_error(socket: &Path, error: io::Error) -> RunError {
     RunError::Spawn(io::Error::new(
         error.kind(),
-        format!("the converter broker ({}, rag-convert.socket, which the setup makes): {error}", socket.display()),
+        format!("the converter broker ({}, ai-convert.socket, which the setup makes): {error}", socket.display()),
     ))
 }
 
@@ -1055,6 +1055,6 @@ mod tests {
     fn a_broker_that_is_not_there_starts_nothing() {
         let error = shell("true").run_blocking(Path::new("/nonexistent/broker.sock"), None, LIMIT, MAX, None).unwrap_err();
         assert!(matches!(error, RunError::Spawn(_)), "{error}");
-        assert!(error.to_string().contains("rag-convert.socket"), "{error}");
+        assert!(error.to_string().contains("ai-convert.socket"), "{error}");
     }
 }

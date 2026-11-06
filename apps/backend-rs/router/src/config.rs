@@ -6,8 +6,8 @@
 //! listen     = "127.0.0.1:8700"
 //! data_dir   = "/var/lib/ai-router"
 //! public_url = "https://ai.example.com"   # optional
-//! admin_ui_dir = "/opt/rag-system/apps/ai-router-admin/dist"   # optional: the admin screen's built files, served under /ui/
-//! hide_paths = ["/var/lib/rag-system", "/mnt"]   # optional: what else the converters and the MCP servers do not see (the RAG-System beside this router)
+//! admin_ui_dir = "/opt/ai-router/apps/ai-router-admin/dist"   # optional: the admin screen's built files, served under /ui/
+//! hide_paths = ["/var/lib/ai-router-state", "/mnt"]   # optional: what else the converters and the MCP servers do not see (the RAG-System beside this router)
 //!
 //! # The GPU arbiter (all optional; the numbers below are the defaults).
 //! [arbiter]
@@ -29,7 +29,7 @@
 //! [upscale]
 //! binary         = "/usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan"
 //! model_dir      = "/usr/local/lib/realesrgan-ncnn-vulkan/models"   # default: `models/` beside the binary
-//! helper         = "/opt/rag-system/bin/ai_router_image"            # default: beside the router's own program
+//! helper         = "/opt/ai-router/bin/ai_router_image"            # default: beside the router's own program
 //! tile_sizes     = [128, 96, 64]   # tried in this order while an attempt fails for want of memory
 //! max_megapixels = 24              # the largest picture taken in (the output is up to 4 times a side)
 //! vram_mb        = 1536            # what it takes of its group's GPU while it runs (an estimate); the arbiter keeps this much from other models
@@ -100,7 +100,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Where the file is looked for when the CLI is not told.
-pub const DEFAULT_PATH: &str = "/etc/rag-system/ai-router.toml";
+pub const DEFAULT_PATH: &str = "/etc/ai-router/ai-router.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -832,8 +832,8 @@ mod tests {
     #[test]
     fn the_places_to_hide_are_plain_absolute_paths() {
         let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n";
-        let config = Config::parse(&format!("{head}hide_paths = [\"/var/lib/rag-system\", \"/mnt\"]")).unwrap();
-        assert_eq!(config.hide_paths, [Path::new("/var/lib/rag-system"), Path::new("/mnt")]);
+        let config = Config::parse(&format!("{head}hide_paths = [\"/var/lib/ai-router-state\", \"/mnt\"]")).unwrap();
+        assert_eq!(config.hide_paths, [Path::new("/var/lib/ai-router-state"), Path::new("/mnt")]);
         assert!(Config::parse(head).unwrap().hide_paths.is_empty());
         for bad in ["\"relative\"", "\"/a/../b\"", "\"/a/./b\"", "\"/a\\nb\""] {
             let error = Config::parse(&format!("{head}hide_paths = [{bad}]")).unwrap_err();

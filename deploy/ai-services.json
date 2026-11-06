@@ -4,15 +4,15 @@
     { "name": "ollama", "family": "llm", "runtime": "ollama", "unit": "ollama", "install": "INSTALL_OLLAMA", "port": 11434, "model": "gemma4:e4b" },
     { "name": "openai", "family": "llm" },
     { "name": "anthropic", "family": "llm" },
-    { "name": "whisper", "family": "whisper", "runtime": "whisper", "unit": "rag-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
-    { "name": "yomitoku", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
-    { "name": "face", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-face", "install": "INSTALL_AI_FACE", "port": 8602 },
-    { "name": "clip", "family": "ai-worker", "runtime": "ai-worker", "unit": "rag-clip", "install": "INSTALL_AI_CLIP", "port": 8603 },
-    { "name": "kokoro", "family": "tts", "runtime": "ai-worker", "unit": "rag-kokoro", "install": "INSTALL_AI_KOKORO", "port": 8605 },
-    { "name": "separator", "family": "separation", "runtime": "ai-worker", "unit": "rag-separator", "install": "INSTALL_AI_SEPARATOR", "port": 8606 },
+    { "name": "whisper", "family": "whisper", "runtime": "whisper", "unit": "ai-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
+    { "name": "yomitoku", "family": "ai-worker", "runtime": "ai-worker", "unit": "ai-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
+    { "name": "face", "family": "ai-worker", "runtime": "ai-worker", "unit": "ai-face", "install": "INSTALL_AI_FACE", "port": 8602 },
+    { "name": "clip", "family": "ai-worker", "runtime": "ai-worker", "unit": "ai-clip", "install": "INSTALL_AI_CLIP", "port": 8603 },
+    { "name": "kokoro", "family": "tts", "runtime": "ai-worker", "unit": "ai-kokoro", "install": "INSTALL_AI_KOKORO", "port": 8605 },
+    { "name": "separator", "family": "separation", "runtime": "ai-worker", "unit": "ai-separator", "install": "INSTALL_AI_SEPARATOR", "port": 8606 },
     { "name": "image-gen", "family": "image-gen" },
     { "name": "music-gen", "family": "music-gen" },
     { "name": "yue2-turbo", "family": "yue2-turbo" },
-    { "name": "embedding", "family": "embedding", "runtime": "llama-server", "unit": "rag-llama-embedding", "port": 6900 }
+    { "name": "embedding", "family": "embedding", "runtime": "llama-server", "unit": "ai-embedding", "port": 6900 }
   ]
 }
