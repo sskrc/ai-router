@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "ai-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "ai-harness"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ai-host-contract",
  "async-trait",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "ai-host-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "ai-router"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ai-harness",
  "ai-router-client",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "ai-router-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ai-contract",
  "base64",
@@ -1532,7 +1532,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rag-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ai-contract",
  "ai-host-contract",

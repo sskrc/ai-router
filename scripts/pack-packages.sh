@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Packs the packages that other repositories take from a Release of this one
-# (ui-kit, chat-ui, ai-types, ai-router-sdk) into tarballs and writes SHA256SUMS.
+# Packs what other repositories take from a Release of this one: the screen
+# packages (ui-kit, chat-ui, ai-types, ai-router-sdk) as tarballs, and the crates
+# (scripts/pack-crates.sh), and writes SHA256SUMS over all of them.
 #
 #   scripts/pack-packages.sh [OUT_DIR]       (default: dist-packages/)
 #
@@ -19,4 +20,5 @@ out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" &&
 for package in ui-kit chat-ui ai-types ai-router-sdk-ts; do
   (cd "$root/apps/$package" && corepack pnpm pack --pack-destination "$out" >/dev/null)
 done
-(cd "$out" && sha256sum ./*.tgz | sed 's#\./##' > SHA256SUMS && cat SHA256SUMS)
+"$root/scripts/pack-crates.sh" "$out" >/dev/null
+(cd "$out" && sha256sum ./*.tgz ./*.tar.gz | sed 's#\./##' > SHA256SUMS && cat SHA256SUMS)
