@@ -52,8 +52,10 @@ build_rust() {
 # AI-Router's admin screen, published for the router to serve at /ui/. The tree
 # is one pnpm workspace (pnpm-workspace.yaml, one pnpm-lock.yaml at its root):
 # the install is narrowed to the admin screen and what it uses
-# (`--filter ai-router-admin...`: the app and the workspace packages it depends
-# on, ui-kit and ai-types).
+# (`--filter ai-router-admin...`: the app and the workspace package it depends
+# on, ai-types). The kit (@sskrc/ui-kit) is its Release's tarball in vendor/
+# (ui-kit-assets.manifest.json, which pins its sha256; unpack_assets puts it
+# there, the host for a dev tree), which pnpm.overrides names.
 #
 # A production tree is root's, and root builds it in place, skipping the build
 # when nothing that feeds it changed (the hash is the content of everything the
@@ -65,9 +67,8 @@ build_rust() {
 admin_sources_hash() {
   (cd /opt/ai-router && find apps/ai-router-admin/src apps/ai-router-admin/index.html \
     apps/ai-router-admin/vite.config.ts apps/ai-router-admin/package.json apps/ai-router-admin/tsconfig*.json \
-    apps/ui-kit/src apps/ui-kit/package.json apps/ui-kit/tsconfig*.json \
     apps/ai-types/src apps/ai-types/package.json apps/ai-types/tsconfig*.json \
-    package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc \
+    package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ui-kit-assets.manifest.json \
     -type f -print0 2>/dev/null | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
 }
 
@@ -94,9 +95,10 @@ build_admin_ui() {
   install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0755 "$BUILD_STATE_DIR/pnpm-store" "$AI_ROUTER_ADMIN_STATE_DIR"
   rm -rf "$src"
   install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0755 "$src"
-  # The workspace without the Rust and Python parts, as the build user's own copy.
+  # The workspace without the Rust and Python parts, as the build user's own
+  # copy, with the kit's tarball where pnpm.overrides names it.
   (cd /opt/ai-router && tar --exclude=node_modules --exclude=apps/backend-rs --exclude=apps/ai-worker \
-    -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc apps) |
+    -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc apps vendor/ui-kit) |
     as_build_user tar -C "$src" --no-same-owner -xf -
   # shellcheck disable=SC2016 # $1 is for the shell that sh -c starts
   as_build_user sh -c 'cd "$1" && CI=true pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --store-dir "$2" --filter "ai-router-admin..." && cd apps/ai-router-admin && pnpm build' \

@@ -3,7 +3,7 @@ import { builtinModules } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { chainTo, closureOf, readFromDisk, requestsMadeIn, specifiersOf, walk, workspaceFile, type ReadSource } from './sourceGraph';
+import { chainTo, closureOf, packageSources, readFromDisk, requestsMadeIn, specifiersOf, walk, workspaceFile, type ReadSource } from './sourceGraph';
 
 /**
  * What the chat reaches, and what it carries with it (ai-router-2026-11-01.md
@@ -15,12 +15,13 @@ import { chainTo, closureOf, readFromDisk, requestsMadeIn, specifiersOf, walk, w
  * (`chatTransport.ts`). It is a package of its own, so the rule is the
  * package's, and it is held three ways:
  *
- *   1. What `package.json` says: the only packages of this repository it
- *      depends on are the kit and the AI types, and no package that makes a
- *      request. The direction is one way: the app depends on the chat, the chat
- *      does not know the app.
+ *   1. What `package.json` says: the only packages of ours (`@sskrc/`) it
+ *      depends on are the kit (a repository of its own, installed from its
+ *      Release) and the AI types, and no package that makes a request. The
+ *      direction is one way: the app depends on the chat, the chat does not
+ *      know the app.
  *   2. What every file imports: a path inside `src/`, a package it declares
- *      (the two of this repository through their `exports` tables), or a Node
+ *      (the kit and the AI types through their `exports` tables), or a Node
  *      built-in in a test. A relative path that leaves `src/` is how a chat
  *      file would read the app's own source, which the old tests listed place
  *      by place (the explorer, the router, the contexts, `lib/api`).
@@ -47,14 +48,14 @@ const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8
     devDependencies: Record<string, string>;
 };
 
-/** The packages of this repository the chat may depend on. */
+/** The packages of ours (`@sskrc/`) the chat may depend on. */
 const REPOSITORY_PACKAGES = ['@sskrc/ai-router-types', '@sskrc/ui-kit'];
 
 /** Packages that make a request: the transport makes them for the chat. */
 const REQUEST_PACKAGES = ['axios'];
 
-/** Where the chat may carry files from: its own source, the kit's and the AI types'. */
-const CARRIED = ['chat-ui', 'ui-kit', 'ai-types'].map((name) => join(appsDir, name, 'src') + sep);
+/** Where the chat may carry files from: its own source, the kit's (where it is installed) and the AI types'. */
+const CARRIED = [srcDir + sep, ...packageSources];
 
 const isTest = (path: string) => /(^|\/)__tests__\//.test(path) || /\.test\.tsx?$/.test(path);
 const declared = (): Set<string> => new Set([...Object.keys(manifest.dependencies), ...Object.keys(manifest.peerDependencies), ...Object.keys(manifest.devDependencies)]);
@@ -89,11 +90,11 @@ const strayImports = (file: string, specifiers: string[], names: Set<string>): s
 };
 
 /** What the closure reaches that it may not: a file outside the three sources, a request, a package that makes one. */
-const leaksOf = (roots: string[], read: ReadSource, resolveBare?: (specifier: string) => string | undefined): string[] => {
+const leaksOf = (roots: string[], read: ReadSource, resolveBare?: (specifier: string) => string | undefined, carried: string[] = CARRIED): string[] => {
     const closure = closureOf(roots, read, undefined, resolveBare);
     const leaks: string[] = [];
     for (const file of closure.files.keys()) {
-        if (!CARRIED.some((dir) => file.startsWith(dir))) leaks.push(`reaches ${relative(appsDir, file)}: ${chainTo(closure, file, appsDir)}`);
+        if (!carried.some((dir) => file.startsWith(dir))) leaks.push(`reaches ${relative(appsDir, file)}: ${chainTo(closure, file, appsDir)}`);
         for (const request of requestsMadeIn(read(file) ?? '')) leaks.push(`${relative(appsDir, file)} calls ${request}`);
     }
     for (const name of REQUEST_PACKAGES) {
@@ -168,8 +169,10 @@ describe('the chat is a package that does not know the app', () => {
     });
 
     describe('sees a leak', () => {
-        // A tiny repository: the roots are chat files, and the rest stand where the apps' files stand.
+        // A tiny repository: the roots are chat files, and the rest stand where the apps' files stand,
+        // the kit's and the AI types' sources among them.
         const at = (path: string) => join(appsDir, path);
+        const carried = ['chat-ui', 'ui-kit', 'ai-types'].map((name) => join(appsDir, name, 'src') + sep);
         const repo = (files: Record<string, string>): ReadSource => (path) => files[relative(appsDir, path).split(sep).join('/')];
         const roots = [at('chat-ui/src/Thing.tsx')];
 
@@ -180,7 +183,7 @@ describe('the chat is a package that does not know the app', () => {
                 'ui-kit/src/utils/b.ts': 'export const b = 1;',
             });
             const bare = (specifier: string) => (specifier === '@sskrc/ui-kit/utils/b' ? at('ui-kit/src/utils/b.ts') : undefined);
-            expect(leaksOf(roots, read, bare)).toEqual([]);
+            expect(leaksOf(roots, read, bare, carried)).toEqual([]);
         });
 
         it('names the chain to a file of the app that is two steps away', () => {
@@ -189,7 +192,7 @@ describe('the chat is a package that does not know the app', () => {
                 'chat-ui/src/useA.ts': "import { api } from '../../frontend-web/src/lib/api';",
                 'frontend-web/src/lib/api/index.ts': "import axios from 'axios';",
             });
-            expect(leaksOf(roots, read)).toEqual([
+            expect(leaksOf(roots, read, undefined, carried)).toEqual([
                 'reaches frontend-web/src/lib/api/index.ts: frontend-web/src/lib/api/index.ts <- chat-ui/src/useA.ts <- chat-ui/src/Thing.tsx',
                 'reaches axios: frontend-web/src/lib/api/index.ts <- chat-ui/src/useA.ts <- chat-ui/src/Thing.tsx',
             ]);
@@ -202,7 +205,7 @@ describe('the chat is a package that does not know the app', () => {
                 "const later = () => import('../../frontend-web/src/services/UserJobService');",
             ]) {
                 const read = repo({ 'chat-ui/src/Thing.tsx': line, 'frontend-web/src/services/UserJobService.ts': '' });
-                expect(leaksOf(roots, read), line).toEqual([
+                expect(leaksOf(roots, read, undefined, carried), line).toEqual([
                     'reaches frontend-web/src/services/UserJobService.ts: frontend-web/src/services/UserJobService.ts <- chat-ui/src/Thing.tsx',
                 ]);
             }
@@ -214,7 +217,7 @@ describe('the chat is a package that does not know the app', () => {
                 'ui-kit/src/utils/load.ts': "import axios from 'axios'; export const load = () => fetch('/x');",
             });
             const bare = (specifier: string) => (specifier === '@sskrc/ui-kit/utils/load' ? at('ui-kit/src/utils/load.ts') : undefined);
-            expect(leaksOf(roots, read, bare)).toEqual([
+            expect(leaksOf(roots, read, bare, carried)).toEqual([
                 'ui-kit/src/utils/load.ts calls fetch',
                 'reaches axios: ui-kit/src/utils/load.ts <- chat-ui/src/Thing.tsx',
             ]);
@@ -225,7 +228,7 @@ describe('the chat is a package that does not know the app', () => {
                 'chat-ui/src/Thing.tsx': "import { a } from '../../ui-kit-like/src/a';",
                 'ui-kit-like/src/a.ts': '',
             });
-            expect(leaksOf(roots, read)).toEqual(['reaches ui-kit-like/src/a.ts: ui-kit-like/src/a.ts <- chat-ui/src/Thing.tsx']);
+            expect(leaksOf(roots, read, undefined, carried)).toEqual(['reaches ui-kit-like/src/a.ts: ui-kit-like/src/a.ts <- chat-ui/src/Thing.tsx']);
         });
     });
 

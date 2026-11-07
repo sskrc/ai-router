@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { routerSource } from '@sskrc/ui-kit/testing/routerSource';
+import { routerSource } from '@sskrc/ai-router-types/testing/routerSource';
 import { checkSimulationHtml, SIMULATION_MAX_CHARS } from '../useSimulationHtml';
 
 // The page a simulation runs is at most what the tool may write

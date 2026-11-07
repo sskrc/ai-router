@@ -18,7 +18,21 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true
+    "noUncheckedSideEffectImports": true,
+    /* The kit is installed from its Release's tarball and read as source; it
+       asks for the libraries this package has too. Each one is this package's
+       copy, or the kit's JSX would take React's types from another copy in
+       the workspace's store, and the two Reacts' types would not be one (the
+       admin screen's tsconfig.app.json says the same). */
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "react-i18next": ["./node_modules/react-i18next"],
+      "i18next": ["./node_modules/i18next"],
+      "lucide-react": ["./node_modules/lucide-react"]
+    }
   },
   "include": ["src"]
 }

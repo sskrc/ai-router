@@ -1,15 +1,20 @@
 # shellcheck shell=bash
-# What goes to the container: the native-stack bundles, the settings, the
-# installer (setup/bundle-container.sh) and the tree, and the two phases of the
-# install.
+# What goes to the container: the native-stack bundles and the kit's tarball,
+# the settings, the installer (setup/bundle-container.sh) and the tree, and the
+# two phases of the install.
 
-# The assets git does not hold come as bundles (scripts/assets-dist.py): the
-# native stack's (llama.cpp / whisper.cpp builds, their sources, the models).
-# The host downloads the ones this node takes into its cache, push_assets puts
-# in the container's cache the ones it does not have, and the container unpacks
-# them (unpack_assets).
+# The assets git does not hold come as bundles and files (scripts/assets-dist.py):
+# the native stack's (llama.cpp / whisper.cpp builds, their sources, the
+# models), and the kit's tarball (@sskrc/ui-kit, from its own repository's
+# Release), which the admin screen's build reads from vendor/. The host
+# downloads the ones this node takes into its cache (the only place that reads
+# a token: the container reads no private repository), push_assets puts in the
+# container's cache the ones it does not have, and the container unpacks them
+# (unpack_assets).
 ASSETS_HOST_CACHE="${AI_ROUTER_ASSETS_CACHE:-$SCRIPT_DIR/.assets-cache}"
 ASSETS_CONTAINER_CACHE=/var/lib/ai-router-state/assets-cache
+# The kit's tarball, pinned by its sha256 (docs/setup.md says how a new version is taken).
+UI_KIT_MANIFEST=ui-kit-assets.manifest.json
 
 # The native bundles this node takes, as assets-dist.py selectors: its machine,
 # the backends of the GPUs the container has (probe_container_gpus; CPU
@@ -50,15 +55,32 @@ ensure_native_stack_assets() {
     "${select[@]}" --cache "$ASSETS_HOST_CACHE" >/dev/null
 }
 
+# The kit's tarball, into the host's cache. A dev container builds the admin
+# screen from the host's tree, so there it is also put in that tree's vendor/.
+ensure_ui_kit_assets() {
+  python3 "$SCRIPT_DIR/scripts/assets-dist.py" fetch "$SCRIPT_DIR/$UI_KIT_MANIFEST" \
+    --cache "$ASSETS_HOST_CACHE" >/dev/null || return 1
+  if [[ "$DEV_MODE" == "true" ]]; then
+    python3 "$SCRIPT_DIR/scripts/assets-dist.py" unpack "$SCRIPT_DIR/$UI_KIT_MANIFEST" \
+      --cache "$ASSETS_HOST_CACHE" --into "$SCRIPT_DIR"
+  fi
+}
+
 # The cached bundles this node takes, into the container's cache: only the
 # ones it does not have (a file there is named by its sha256), so a setup
-# after the first moves only what changed.
+# after the first moves only what changed. The kit's tarball goes to a
+# production container only: a dev one builds from the host's tree, which has
+# it (ensure_ui_kit_assets).
 push_assets() {
   local -a select archives=()
   local archive have name
   mapfile -t select < <(native_select_args)
   mapfile -t archives < <(python3 "$SCRIPT_DIR/scripts/assets-dist.py" fetch \
     "$SCRIPT_DIR/native-stack.manifest.json" "${select[@]}" --cache "$ASSETS_HOST_CACHE")
+  if [[ "$DEV_MODE" != "true" ]]; then
+    mapfile -t -O "${#archives[@]}" archives < <(python3 "$SCRIPT_DIR/scripts/assets-dist.py" fetch \
+      "$SCRIPT_DIR/$UI_KIT_MANIFEST" --cache "$ASSETS_HOST_CACHE")
+  fi
   lxc exec "$LXD_CONTAINER_NAME" -- install -d -m 0700 "$ASSETS_CONTAINER_CACHE"
   have="$(lxc exec "$LXD_CONTAINER_NAME" -- ls -1 "$ASSETS_CONTAINER_CACHE")"
   for archive in "${archives[@]}"; do
@@ -113,8 +135,9 @@ push_payload_support_files() {
 # The tree the container builds and runs from: the files git tracks, as they
 # are in the working tree, and nothing else. What a person or a tool left in
 # the tree, the settings and their secrets (the container gets the values
-# through /root/ai-router-settings.env), native-stack (bundles of their own,
-# push_assets), node_modules and the build outputs are not tracked. The entries
+# through /root/ai-router-settings.env), native-stack and vendor/ (bundles and
+# files of their own, push_assets), node_modules and the build outputs are not
+# tracked. The entries
 # are root's; unpack_repo refuses the owners too.
 build_and_push_payload_archive() {
   local tmpdir archive

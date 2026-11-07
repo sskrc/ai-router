@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """The assets that are not in git, from GitHub Releases (and Hugging Face for
 the models): the native stack (llama.cpp / whisper.cpp builds, their sources,
-the models). A manifest (native-stack.manifest.json) lists them; its release is
-this repository's own (architecture-review-assets-dist-2026-10-18.md has the
-design this tool came from).
+the models; native-stack.manifest.json, whose release is this repository's
+own), and the screen package another repository releases for the admin screen
+and the chat to build on (ui-kit-assets.manifest.json: @sskrc/ui-kit from
+sskrc/ui-kit). One tool and one manifest format for both
+(architecture-review-assets-dist-2026-10-18.md has the design this tool came
+from; docs/setup.md how a new version of the package is taken).
 
 A manifest lists bundles (a directory, archived on its own, tagged with the
-component, machine and backend it is for) and files (a model fetched from its
-URL). A node takes only the bundles its selection names: an x86_64 machine
-without a GPU takes the CPU builds, not the CUDA, ROCm and arm64 ones.
+component, machine and backend it is for) and files (one file, fetched from
+its URL, or one asset of a release as it is: an npm package's tarball that pnpm
+reads as `file:`). A node takes only the bundles its selection names: an x86_64
+machine without a GPU takes the CPU builds, not the CUDA, ROCm and arm64 ones.
 
   assets-dist.py fetch  <manifest> [--select key=v1,v2 ...] --cache DIR
       download the selected bundles and files into DIR (named by sha256)
@@ -25,8 +29,9 @@ without a GPU takes the CPU builds, not the CUDA, ROCm and arm64 ones.
 
 A bundle with its own `repo` and `release_tag` comes from that repository's
 release, not the manifest's: a component built and released by another
-project. `pack` and `upload` leave it alone; `pin` moves it to another of its
-releases.
+project. A file with an `asset` is one asset of a release (the manifest's
+`repo` and `release_tag`, or its own). `pack` and `upload` leave both alone;
+`pin` moves either to another of its releases.
 
 A private repository is read with `gh` when it is signed in, else with
 GITHUB_TOKEN / GH_TOKEN, which goes to curl in a 0600 header file, never on
@@ -182,15 +187,19 @@ def fetch_bundle(data, bundle, cache):
     return target
 
 
-def fetch_file(entry, cache):
+def fetch_file(data, entry, cache):
     target = cached(cache, entry, "")
     if target.exists():
         return target
     partial = target.with_name(target.name + ".partial")
-    download_url(entry["url"], partial)
+    if "asset" in entry:
+        repo, tag = release_of(data, entry)
+        download_release_asset(repo, tag, entry["asset"], partial)
+    else:
+        download_url(entry["url"], partial)
     if sha256_of(partial) != entry["sha256"]:
         partial.unlink()
-        die(f"sha256 が合いません: {entry['url']}")
+        die(f"sha256 が合いません: {entry.get('asset') or entry['url']}")
     partial.rename(target)
     return target
 
@@ -202,7 +211,7 @@ def cmd_fetch(args):
     for bundle in selected(data["bundles"], selection):
         print(fetch_bundle(data, bundle, args.cache))
     for entry in selected(data.get("files", []), selection):
-        print(fetch_file(entry, args.cache))
+        print(fetch_file(data, entry, args.cache))
 
 
 # ------------------------------------------------------------------- unpack
@@ -357,6 +366,9 @@ def cmd_pack(args):
                     index += 1
             archive.unlink()
     for entry in data.get("files", []):
+        if "asset" in entry:
+            # released by its own project: pin moves it
+            continue
         local = root / entry["path"]
         if local.exists():
             entry["size"] = local.stat().st_size
@@ -387,20 +399,24 @@ def cmd_upload(args):
 
 def cmd_pin(args):
     path, data = load(args.manifest)
-    bundle = next((b for b in data["bundles"] if b["name"] == args.name), None)
-    if bundle is None:
+    entry = next((b for b in data["bundles"] if b["name"] == args.name), None)
+    if entry is None:
+        entry = next((f for f in data.get("files", []) if f.get("asset") == args.name), None)
+    if entry is None:
         die(f"{path} に束 {args.name} がありません")
-    if "repo" not in bundle:
+    if "repo" not in entry and "asset" not in entry:
         die(f"{args.name} はこの manifest のリリースの束です (pack で作る)。pin は別のリポジトリの束だけ")
+    repo, _ = release_of(data, entry)
     with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / bundle["name"]
-        download_release_asset(bundle["repo"], args.tag, bundle["name"], archive)
-        bundle["release_tag"] = args.tag
-        bundle["size"] = archive.stat().st_size
-        bundle["sha256"] = sha256_of(archive)
-        bundle["parts"] = []
+        archive = Path(tmp) / args.name
+        download_release_asset(repo, args.tag, args.name, archive)
+        entry["release_tag"] = args.tag
+        entry["size"] = archive.stat().st_size
+        entry["sha256"] = sha256_of(archive)
+        if "parts" in entry:
+            entry["parts"] = []
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    log(f"{path}: {args.name} を {bundle['repo']} の {args.tag} にしました (sha256 {bundle['sha256']})")
+    log(f"{path}: {args.name} を {repo} の {args.tag} にしました (sha256 {entry['sha256']})")
 
 
 def main():

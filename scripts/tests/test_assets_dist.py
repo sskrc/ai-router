@@ -1,5 +1,7 @@
-"""scripts/assets-dist.py: which bundles a node takes, and an unpack that
-leaves a bundle whose marker has its sha256 (architecture-review-assets-dist-2026-10-18.md).
+"""scripts/assets-dist.py: which bundles a node takes, an unpack that leaves a
+bundle whose marker has its sha256 (architecture-review-assets-dist-2026-10-18.md),
+and a file that is one asset of another repository's release, as the ui-kit's
+tarball is (docs/setup.md).
 
     python3 -m unittest discover -s scripts/tests
 """
@@ -118,6 +120,50 @@ class OtherRepository(unittest.TestCase):
             ]}))
             with self.assertRaises(SystemExit):
                 assets_dist.cmd_pin(type("Args", (), {"manifest": str(path), "name": "y.tar.gz", "tag": "v2"})())
+
+    def test_a_file_that_is_an_asset_of_a_release_is_fetched_from_it_whole(self):
+        payload = b"package tarball"
+        self.fake_download(payload)
+        data = {"repo": "other/lib", "release_tag": "v2", "bundles": []}
+        entry = {"path": "vendor/p/a.tgz", "asset": "a.tgz", "sha256": hashlib.sha256(payload).hexdigest()}
+        with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryDirectory() as root:
+            source = assets_dist.fetch_file(data, entry, cache)
+            self.assertTrue(assets_dist.place_file(entry, source, root))
+            self.assertEqual((Path(root) / entry["path"]).read_bytes(), payload)
+        self.assertEqual(self.calls, [("other/lib", "v2", "a.tgz")])
+
+    def test_a_released_file_with_another_digest_is_refused(self):
+        self.fake_download(b"changed")
+        data = {"repo": "other/lib", "release_tag": "v2", "bundles": []}
+        entry = {"path": "vendor/p/a.tgz", "asset": "a.tgz", "sha256": hashlib.sha256(b"pinned").hexdigest()}
+        with tempfile.TemporaryDirectory() as cache:
+            with self.assertRaises(SystemExit):
+                assets_dist.fetch_file(data, entry, cache)
+
+    def test_pin_moves_a_released_file_and_pack_leaves_it_alone(self):
+        payload = b"release two"
+        self.fake_download(payload)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.json"
+            path.write_text(json.dumps({"version": 2, "repo": "other/lib", "release_tag": "v1", "bundles": [], "files": [
+                {"path": "vendor/p/a.tgz", "asset": "a.tgz", "size": 1, "sha256": "0" * 64},
+            ]}))
+            assets_dist.cmd_pin(type("Args", (), {"manifest": str(path), "name": "a.tgz", "tag": "v2"})())
+            entry = json.loads(path.read_text())["files"][0]
+            self.assertEqual((entry["release_tag"], entry["size"], entry["sha256"]),
+                             ("v2", len(payload), hashlib.sha256(payload).hexdigest()))
+            assets_dist.cmd_pack(type("Args", (), {"manifest": str(path), "tag": "x"})())
+            self.assertEqual(json.loads(path.read_text())["files"][0]["sha256"], hashlib.sha256(payload).hexdigest())
+
+    def test_the_ui_kit_is_a_release_of_its_repository(self):
+        manifest = json.loads((ROOT / "ui-kit-assets.manifest.json").read_text())
+        self.assertEqual((manifest["version"], manifest["repo"], manifest["bundles"]), (2, "sskrc/ui-kit", []))
+        self.assertRegex(manifest["release_tag"], r"^v\d+\.\d+\.\d+$")
+        # What pnpm's `file:` names is where the manifest puts it (scripts/vendor-packages.py holds package.json to it).
+        for entry in manifest["files"]:
+            self.assertRegex(entry["asset"], r"^sskrc-[a-z-]+-\d+\.\d+\.\d+\.tgz$")
+            self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(entry["path"], f"vendor/ui-kit/{entry['asset']}")
 
 
 class Unpack(unittest.TestCase):

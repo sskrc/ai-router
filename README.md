@@ -19,7 +19,6 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/ai-router-admin/` | 管理画面 (`/ui/`) |
 | `apps/ai-router-sdk-ts/` | サーバー用の SDK (TypeScript) |
 | `apps/chat-ui/` | チャットの部品 (`<ai-chat>`) |
-| `apps/ui-kit/` | 共通の部品 |
 | `apps/ai-types/` | 取り決めの型 (Rust の試験が書く) |
 | `apps/example-minimal-chat/` | 組み込みの最小の例 |
 | `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離など) |
@@ -27,6 +26,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `deploy/` | AI サービスの一覧 (`ai-services.json`)・コードの実行環境・yt-dlp |
 | `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスを入れる ([docs/setup.md](docs/setup.md)) |
 | `native-stack.manifest.json`・`scripts/assets-dist.py` | llama.cpp・whisper.cpp の束 (このリポジトリの Release) の一覧と、取る道具 |
+| `ui-kit-assets.manifest.json`・`scripts/vendor-packages.py` | 共通の部品 `@sskrc/ui-kit` (別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball) の固定と、`package.json` をそれに合わせる道具。tarball は `vendor/ui-kit/` に置く (git に載せない) |
 
 ## 組む・試す
 
@@ -39,11 +39,12 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings
 ```
 
-画面 (Node 22、pnpm は直下の `package.json` の `packageManager`):
+画面 (Node 22、pnpm は直下の `package.json` の `packageManager`)。共通の部品は、先に Release の tarball を `vendor/` に置きます (非公開のリポジトリなので、`gh` の認証か `GITHUB_TOKEN`・`GH_TOKEN` が要る):
 
 ```bash
+python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json   # vendor/ui-kit/ に置き、sha256 を確かめる
 pnpm install --frozen-lockfile
-for p in ui-kit chat-ui; do pnpm --dir apps/$p lint && pnpm --dir apps/$p typecheck && pnpm --dir apps/$p test; done
+for p in chat-ui ai-router-admin ai-router-sdk-ts; do pnpm --dir apps/$p lint && pnpm --dir apps/$p typecheck && pnpm --dir apps/$p test; done
 pnpm --dir apps/chat-ui build && pnpm --dir apps/chat-ui build:bundle
 pnpm --dir apps/ai-types typecheck
 pnpm --dir apps/ai-router-admin build         # dist/ を AI-Router が配る (インストーラが作る)
@@ -70,7 +71,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 RAG-System は、AI の動作を一切持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼びます。
 
 - Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。
-- 画面: `@sskrc/ui-kit`・`@rag-system/chat-ui`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。
+- 画面: `@rag-system/chat-ui`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る (chat-ui はそれを版で名指すので、取る側は `pnpm.overrides` で同じ tarball に向ける)。
 
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh` が、画面の tarball と crate の tarball と `SHA256SUMS` を `dist-packages/` に作ります。タグを打って `gh release create vX.Y.Z --target main dist-packages/*` で上げます。
 

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -130,20 +131,25 @@ export const chainTo = (closure: Closure, file: string, srcDir: string): string 
 };
 
 /**
- * The source of the workspace's packages (apps/ui-kit, apps/ai-types) by the
+ * The source of the packages the chat uses (the kit, the AI types) by the
  * specifier an app writes (`@sskrc/ui-kit/components/SelectMenu`,
  * `@sskrc/ai-router-types/chatTools`), through each package's own `exports`
  * table: what a package of the chat carries is those files, and they have to
- * stay as free of requests as the chat's own.
+ * stay as free of requests as the chat's own. The kit is a repository of its
+ * own and comes installed from its Release's tarball (ai-router-rag-remnants-rn9-2026-11-07.md):
+ * its source is where this package resolves it, through its `./package.json`
+ * row. The AI types are this workspace's `apps/ai-types`.
  */
+const installed = createRequire(import.meta.url);
 const PACKAGES = [
-    { name: 'ui-kit', directory: 'ui-kit' },
-    { name: 'ai-router-types', directory: 'ai-types' },
-].map(({ name, directory }) => {
-    const root = fileURLToPath(new URL(`../../../${directory}/`, import.meta.url));
+    { name: 'ui-kit', root: dirname(installed.resolve('@sskrc/ui-kit/package.json')) },
+    { name: 'ai-router-types', root: fileURLToPath(new URL('../../../ai-types/', import.meta.url)) },
+].map(({ name, root }) => {
     const exports = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, string> }).exports;
     return { prefix: `@sskrc/${name}/`, root, exports };
 });
+/** Each of those packages' `src/`, where the chat may carry files from besides its own. */
+export const packageSources = PACKAGES.map(({ root }) => join(root, 'src') + sep);
 export const workspaceFile = (specifier: string): string | undefined => {
     const owner = PACKAGES.find(({ prefix }) => specifier.startsWith(prefix));
     const target = owner?.exports[`./${specifier.slice(owner.prefix.length)}`];

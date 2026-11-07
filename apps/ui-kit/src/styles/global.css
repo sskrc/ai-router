@@ -1,8 +1,0 @@
-/* The kit's stylesheet for an app that has no stylesheet of its own: the
-   `global` layer (the one an app puts its non-module CSS in, as RAG-System's
-   web app does) holding the tokens, the vocabulary and
-   the Markdown's rules. CSS Modules stay outside any layer and so win over
-   what is here, as in the web app. */
-@layer global;
-@import "./index.css" layer(global);
-@import "./shell.css" layer(global);

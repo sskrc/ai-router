@@ -10,12 +10,14 @@
     "./chatTools": "./src/chatTools.generated.ts",
     "./hostTools": "./src/hostTools.generated.ts",
     "./turn": "./src/turn.generated.ts",
-    "./userJobs": "./src/userJobs.generated.ts"
+    "./userJobs": "./src/userJobs.generated.ts",
+    "./testing/routerSource": "./src/testing/routerSource.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "@types/node": "^24.12.0",
     "typescript": "~5.9.3"
   }
 }

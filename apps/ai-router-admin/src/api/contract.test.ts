@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { routerSource } from '@sskrc/ui-kit/testing/routerSource'
+import { routerSource } from '@sskrc/ai-router-types/testing/routerSource'
 import { itemBody } from './itemBody'
 import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'

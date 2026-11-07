@@ -59,7 +59,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 1. 設定を読み、検査する (`PUBLIC_BIND_ADDRESS` は必須。ポート・URL・データの場所)
 2. LXD のコンテナ (`ai-router`、dev は `ai-router-dev`) を起こすか、あるものを使う。GPU (`ENABLE_GPU = auto`) を CDI のデバイスとして渡す。起動できない GPU があれば、GPU 無しで起動し直す
 3. コンテナの GPU を **1 回だけ**調べて `/etc/ai-router/gpu.json` に書く ([gpu_probe.py](../scripts/setup/gpu_probe.py))。以降の選びは、すべてこのファイルを読む
-4. native-stack の束 (llama.cpp・whisper.cpp のプレビルドとソース) のうち、この機械の GPU に合うものを、このリポジトリの Release から取る (`.assets-cache/`。`AI_ROUTER_ASSETS_CACHE` で場所を変えられる)
+4. native-stack の束 (llama.cpp・whisper.cpp のプレビルドとソース) のうち、この機械の GPU に合うものを、このリポジトリの Release から取る (`.assets-cache/`。`AI_ROUTER_ASSETS_CACHE` で場所を変えられる)。管理画面が使う共通の部品 (`@sskrc/ui-kit`) の tarball も、[sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る (`--dev` では、この作業ツリーの `vendor/ui-kit/` にも置く)。どちらも非公開のリポジトリなので、ホストに `gh` の認証か `GITHUB_TOKEN`・`GH_TOKEN` が要る。コンテナはトークンを持たず、ホストが送ったものを使う
 5. データのマウント (`AI_DATA_DIR` を書いたとき)、秘密 (埋め込みサーバーの鍵) の用意、LXD の proxy デバイス (`PUBLIC_BIND_ADDRESS:AI_ROUTER_PORT` → コンテナの Caddy)
 6. コンテナのインストーラ (`setup/bundle-container.sh` が 1 つに束ねる) と、git が追うファイルの tar を送り、コンテナの中で `--phase bootstrap`・`--phase workers` を流す
 
@@ -157,6 +157,7 @@ tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
 | apt のリポジトリの鍵 | `setup/container/10-packages.sh` の `CADDY_REPO_KEY_FINGERPRINT` `APT_FAST_REPO_KEY_FINGERPRINT` | 配布元の文書に載る指紋と、取った鍵の `gpg --show-keys <鍵のファイル>` の指紋が同じこと。鍵のファイルには、その鍵 1 つだけが入っていなければならない |
 | Real-ESRGAN | `setup/container/60-builds.sh` の `REALESRGAN_ZIP_SHA256` ほか | リリースの zip の sha256 |
 | native-stack の束 | `native-stack.manifest.json` (束ごとの sha256・大きさ。リリースは `release_tag`) | 下の「native-stack の束」 |
+| 共通の部品 (`@sskrc/ui-kit`) | `ui-kit-assets.manifest.json` (tarball の sha256・大きさ。リリースは `sskrc/ui-kit` の `release_tag`)。`pnpm-lock.yaml` が同じ tarball の sha512 を持つ | 下の「共通の部品 (ui-kit)」 |
 | AI ワーカーの venv・yt-dlp | `apps/ai-worker/pyproject.toml`・`deploy/yt-dlp/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
 | pnpm | リポジトリ直下の `package.json` の `packageManager` (`pnpm@<版>+sha512.<16 進>`) | `npm pack pnpm@<版>` で取った tarball の `sha512sum` |
 
@@ -182,6 +183,22 @@ scripts/assets-dist.py upload native-stack.manifest.json                        
 ```
 
 束を変えたら、`pack`・`upload` のあと manifest をコミットします。非公開のリポジトリは `gh` が入っていればそれで、無ければ `GITHUB_TOKEN`・`GH_TOKEN` で読みます (ファイルは 0600 で、コマンドラインには載せません)。
+
+### 共通の部品 (ui-kit)
+
+管理画面と chat-ui が使う共通の部品 `@sskrc/ui-kit` は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) (非公開) の Release の tarball (`sskrc-ui-kit-<版>.tgz`) です。[ui-kit-assets.manifest.json](../ui-kit-assets.manifest.json) が sha256 で固定し、`scripts/assets-dist.py` が `vendor/ui-kit/` に置きます。直下の `package.json` の `pnpm.overrides` がその tarball を `file:` で名指し、管理画面と chat-ui は版で依存します (`"@sskrc/ui-kit": "0.2.0"`)。この 2 つは [scripts/vendor-packages.py](../scripts/vendor-packages.py) が表から書き、`check` が表とずれていないことを見ます。
+
+新しい版を取るとき (ui-kit の側で Release を作ったあと):
+
+```bash
+# ui-kit-assets.manifest.json の行の path と asset を新しい名前 (sskrc-ui-kit-<版>.tgz) にしてから
+scripts/assets-dist.py pin ui-kit-assets.manifest.json sskrc-ui-kit-<版>.tgz --tag v<タグ>   # 大きさ・sha256・タグを書く
+scripts/vendor-packages.py write                                                          # overrides と依存の版
+scripts/assets-dist.py ensure ui-kit-assets.manifest.json                                 # vendor/ に置く
+pnpm install                                                                              # ロックの sha512 が新しい tarball のものになる
+```
+
+画面の検査 (ESLint・tsc・vitest・build) を流して、manifest・`package.json`・`pnpm-lock.yaml` を 1 つのコミットにします。ui-kit の側の手順は、そのリポジトリの `README.md` にあります。
 
 ## 更新・作り直し・消し方
 

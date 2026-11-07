@@ -13,10 +13,13 @@ __pycache__/
 *.log
 apps/ai-worker/venv/
 apps/ai-worker/.pycache-root-owned/
-# What a pack writes (scripts/pack-packages.sh) and the download cache of the native stack
+# What a pack writes (scripts/pack-packages.sh), the download cache of the
+# assets (scripts/assets-dist.py), the native stack, and the screen package
+# taken from another repository's Release (ui-kit-assets.manifest.json)
 dist-packages/
 .assets-cache/
 native-stack/
+/vendor/
 
 # A settings file at the top may have any name (docs/setup.md: --dev
 # my-config.toml) and holds addresses and keys; only the examples are tracked

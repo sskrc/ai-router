@@ -1,9 +1,0 @@
-/* The kit's stylesheet: the tokens of both themes (tokens.css) and the shared
-   vocabulary of classes (base.css), the second of which every component of the
-   kit and of the chat is written against (`.ui-*`, `.modal-*`, `.glass`,
-   `.status-pane`, the focus ring, the utilities). It sits in whatever layer
-   the app imports it into (the web app: `global`, global.css). */
-
-@import "../markdown/markdown.css";
-@import "./tokens.css";
-@import "./base.css";

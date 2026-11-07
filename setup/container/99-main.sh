@@ -17,7 +17,7 @@ bootstrap_container() {
 }
 
 workers_container() {
-  run_timed_step "Unpacking the native stack" unpack_assets
+  run_timed_step "Unpacking the native stack and the kit" unpack_assets
   run_timed_step "Running parallel setup phase" run_parallel_setup_phase
   run_timed_step "Writing the service environments" write_service_envs
   run_timed_step "Writing the AI worker environment" write_ai_env

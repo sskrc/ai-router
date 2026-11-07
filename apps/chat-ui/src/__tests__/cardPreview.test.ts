@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { routerSource } from '@sskrc/ui-kit/testing/routerSource';
+import { routerSource } from '@sskrc/ai-router-types/testing/routerSource';
 import { SECRET_KEY_WORDS, cardKindOf, cardOf, diffLineCounts, isSecretKey, maskedJson } from '../cardPreview';
 
 const hidden = (count: number) => `[伏せ字: ${count} 文字]`;
