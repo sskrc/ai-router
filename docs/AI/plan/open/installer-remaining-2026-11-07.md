@@ -8,4 +8,4 @@
 | I-2 | `apply-config` を実機で流す (設定を変えて、読み手のユニットだけが再起動する) | 未 |
 | I-3 | arm64 の確かめ (qemu か実機)。束の選びは試験済みだが、インストーラは x86_64 でしか流していない | 未 |
 | I-4 | RAG-System 側が Release の crate の tarball を読む形に切り替えたあと、RAG-System のコンテナから `tokens --env` の値で `/v1/capabilities` を呼ぶ往復 | 未 |
-| I-5 | Docker の無い `run_code`。[turns] code_sandbox を使いたい人のために、Docker を入れる任意のスイッチ (`INSTALL_DOCKER`) を足すか決める | 未 |
+| I-5 | Docker の無い `run_code`。[turns] code_sandbox を使いたい人のために、Docker を入れる任意のスイッチ (`INSTALL_DOCKER`) を足すか決める | 未。run_code はチャットサーバーへ移る。[chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) の段 I1 で決める |
