@@ -2,6 +2,7 @@
 
 元の調査: [rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) の §2。
 チャットの側の名残は、チャットを分ける方針 [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) の段 G が持つ。
+実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](ai-chat-split-prompts-2026-11-07.md)。
 
 ## 前提 (2026-11-07、利用者)
 

@@ -2,6 +2,7 @@
 
 元の調査: [web-search-for-callers-2026-11-07.md](../../research/open/web-search-for-callers-2026-11-07.md)。
 関係する方針: [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) (ai-chat の `web_search` はこのサービスを呼ぶ)・[ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) (名前の段)。
+実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](ai-chat-split-prompts-2026-11-07.md)。
 
 ## 決めたこと (2026-11-07、利用者)
 

@@ -2,6 +2,7 @@
 
 元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)・[rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) (§1 がチャットの側)。
 AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が、Web 検索のサービスは [ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md) が持つ。
+実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](ai-chat-split-prompts-2026-11-07.md)。
 前の方針: [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。この文書は、そのうち次を覆す。§1 の表 (AI-Router がハーネスを持つ)・§5 のトークンの方針の `tools` と `mcp_servers`・§7 (ターン API を AI-Router が出す)・段 F と D1 (チャットの部品と SDK を AI-Router が配る)。覆すのは置き場所だけで、§7 の呼び手のツールの仕組みは ai-chat に引き継ぐ (§1 の「アプリ固有のツール」)。
 
 ## 決めたこと (2026-11-07、利用者)
