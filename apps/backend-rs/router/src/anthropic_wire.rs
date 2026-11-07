@@ -29,9 +29,10 @@
 //! made: the row's signature holds for the conversation before it.
 
 use crate::api::ApiError;
+use ai_router_client::extensions::WAIT_EVENT;
 use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format, usage_of,
-    wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
+    wait_data, ChatRequest, StreamWriter,
 };
 use crate::web_search;
 use llm_wire::llm::{AssistantReply, ToolCall};

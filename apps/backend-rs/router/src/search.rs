@@ -24,12 +24,13 @@
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::admit_rowless;
 use crate::chat_request::invalid;
-use crate::completion::{class_name, refused};
+use crate::completion::refused;
 use crate::config::SearchConfig;
 use crate::liveness::Reach;
 use crate::policy::ServiceKind;
 use crate::tokens::TokenRecord;
 use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_client::extensions::{self, class_name};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -378,7 +379,7 @@ pub async fn search(State(state): State<AppState>, Extension(principal): Extensi
     let request: SearchRequest = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
     let (class, results) = search_for(&state, &token, &headers, &request).await?;
     let mut response = Json(SearchAnswer { results }).into_response();
-    response.headers_mut().insert("x-ai-class", HeaderValue::from_static(class_name(class)));
+    response.headers_mut().insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
     Ok(response)
 }
 

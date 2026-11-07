@@ -19,7 +19,7 @@
 
 use crate::api::{ApiError, AppState};
 use crate::chat_request::invalid;
-use crate::completion::{class_name, parse_class, refused, requested_class};
+use crate::completion::{refused, requested_class};
 use crate::embeddings::queue_key;
 use crate::engine_info::Need;
 use crate::liveness::Reach;
@@ -28,6 +28,7 @@ use crate::policy::ServiceKind;
 use crate::tokens::TokenRecord;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowPermit};
+use ai_router_client::extensions::{self, class_name, class_of};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use ai_router_core::ai_services::{family_of, Family};
@@ -123,7 +124,7 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
 /// The class a call asks for: its body's `priority`, else `X-AI-Priority`.
 fn asked_class(headers: &HeaderMap, priority: Option<&str>) -> Result<Option<LeaseClass>, ApiError> {
     match priority.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => Ok(Some(parse_class(text).ok_or_else(|| invalid("invalid_priority"))?)),
+        Some(text) => Ok(Some(class_of(text).ok_or_else(|| invalid("invalid_priority"))?)),
         None => requested_class(headers),
     }
 }
@@ -136,7 +137,7 @@ fn rowless_class(token: &TokenRecord, headers: &HeaderMap, kind: ServiceKind, pr
     if !token.policy.allows_service(kind) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
-    if headers.contains_key("x-ai-window") {
+    if headers.contains_key(extensions::WINDOW) {
         return Err(invalid("window_not_supported"));
     }
     Ok(token.policy.class_for(asked_class(headers, priority)?))
@@ -185,7 +186,7 @@ impl Call {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
         }
         let requested = asked_class(headers, wanted.priority)?;
-        let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+        let window = headers.get(extensions::WINDOW).and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
         // Background work (`batch`) is taken under a window only (section 4).
         let class = match &window {
             Some(_) => window_class(requested)?,
@@ -238,13 +239,13 @@ impl Call {
         let headers = response.headers_mut();
         if !ignored.is_empty() {
             if let Ok(value) = HeaderValue::from_str(&ignored.join(",")) {
-                headers.insert("x-ai-ignored", value);
+                headers.insert(extensions::IGNORED, value);
             }
         }
         if let Ok(value) = HeaderValue::from_str(&self.row_id) {
-            headers.insert("x-ai-row", value);
+            headers.insert(extensions::ROW, value);
         }
-        headers.insert("x-ai-class", HeaderValue::from_static(class_name(self.class)));
+        headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(self.class)));
         response
     }
 }

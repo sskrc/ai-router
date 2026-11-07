@@ -26,11 +26,12 @@
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::chat_request::invalid;
-use crate::completion::{class_name, refused, requested_class};
+use crate::completion::{refused, requested_class};
 use crate::liveness::Reach;
 use crate::policy::{Policy, ServiceKind};
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::Refusal;
+use ai_router_client::extensions::{self, class_name};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode};
@@ -180,7 +181,7 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
     let requested = requested_class(&headers)?;
-    let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let window = headers.get(extensions::WINDOW).and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
     // Background work (`batch`) is taken under a window only (section 4).
     let class = match &window {
         Some(_) => window_class(requested)?,
@@ -243,9 +244,9 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
     let mut response = Json(Answer { object: "list", data, model: shown_model, usage: Usage { prompt_tokens: tokens, total_tokens: tokens } }).into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&row_id) {
-        headers.insert("x-ai-row", value);
+        headers.insert(extensions::ROW, value);
     }
-    headers.insert("x-ai-class", HeaderValue::from_static(class_name(class)));
+    headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
     Ok(response)
 }
 

@@ -31,6 +31,7 @@ use crate::chat_request::{invalid, ChatRequest, Dialect, StreamWriter};
 use crate::limits::{Limits, Permit, Refused};
 use crate::models::{self, Target};
 use crate::policy::ServiceKind;
+use ai_router_client::extensions::{self, class_name, class_of};
 use crate::openai_wire;
 use crate::tokens::{end_user_name, TokenRecord};
 use crate::web_search;
@@ -227,7 +228,7 @@ impl Serving {
 /// decides only whose turn a call takes within the token's share
 /// (`llm_slots::Caller`) and which row a bundle keeps it on.
 fn end_user_of(headers: &HeaderMap, request: &ChatRequest, token: &TokenRecord) -> Result<Option<String>, ApiError> {
-    let named = match headers.get("x-ai-end-user") {
+    let named = match headers.get(extensions::END_USER) {
         // The header is the extension's own: a name it cannot take is refused.
         Some(value) => Some(value.to_str().ok().and_then(end_user_name).ok_or_else(|| invalid("invalid_end_user"))?),
         None => request.end_user.clone(),
@@ -240,14 +241,14 @@ fn end_user_of(headers: &HeaderMap, request: &ChatRequest, token: &TokenRecord) 
 /// back. Whether the token may use such a row is the choice's to find; the
 /// header is only read here.
 fn preferred_row(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
-    let Some(value) = headers.get("x-ai-prefer-row") else { return Ok(None) };
+    let Some(value) = headers.get(extensions::PREFER_ROW) else { return Ok(None) };
     value.to_str().ok().map(str::trim).filter(|id| !id.is_empty()).map(|id| Some(id.to_string())).ok_or_else(|| invalid("invalid_prefer_row"))
 }
 
 /// `X-AI-Wait-Events`: `1` to be told in the stream of the wait for a slot
 /// (`StreamWriter::wait`), `0` not to, as without the header.
 fn wants_wait_events(headers: &HeaderMap) -> Result<bool, ApiError> {
-    match headers.get("x-ai-wait-events").map(|value| value.to_str().map(str::trim)) {
+    match headers.get(extensions::WAIT_EVENTS).map(|value| value.to_str().map(str::trim)) {
         None | Some(Ok("0")) => Ok(false),
         Some(Ok("1")) => Ok(true),
         Some(_) => Err(invalid("invalid_wait_events")),
@@ -258,31 +259,12 @@ pub(crate) fn refused(refused: Refused) -> ApiError {
     ApiError::new(StatusCode::TOO_MANY_REQUESTS, refused.code).retry_after(refused.retry_after_seconds)
 }
 
-pub(crate) fn class_name(class: LeaseClass) -> &'static str {
-    match class {
-        LeaseClass::Interactive => "interactive",
-        LeaseClass::UserJob => "user_job",
-        LeaseClass::Batch => "batch",
-    }
-}
-
 /// `X-AI-Priority`: the class a request asks for.
 pub(crate) fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>, ApiError> {
-    let Some(value) = headers.get("x-ai-priority") else {
+    let Some(value) = headers.get(extensions::PRIORITY) else {
         return Ok(None);
     };
-    value.to_str().ok().and_then(parse_class).map(Some).ok_or_else(|| invalid("invalid_priority"))
-}
-
-/// A class as a caller spells it (`interactive`, `user_job`, `user-job`,
-/// `batch`).
-pub(crate) fn parse_class(text: &str) -> Option<LeaseClass> {
-    match text.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "interactive" => Some(LeaseClass::Interactive),
-        "user_job" => Some(LeaseClass::UserJob),
-        "batch" => Some(LeaseClass::Batch),
-        _ => None,
-    }
+    value.to_str().ok().and_then(class_of).map(Some).ok_or_else(|| invalid("invalid_priority"))
 }
 
 /// What the router tells of how it served a request, in headers: the row that
@@ -296,13 +278,13 @@ fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass, ignored:
     if !ignored.is_empty() {
         let names: Vec<&str> = ignored.iter().map(|field| field.as_str()).collect();
         if let Ok(value) = HeaderValue::from_str(&names.join(",")) {
-            headers.insert("x-ai-ignored", value);
+            headers.insert(extensions::IGNORED, value);
         }
     }
     if let Ok(value) = HeaderValue::from_str(&row.id) {
-        headers.insert("x-ai-row", value);
+        headers.insert(extensions::ROW, value);
     }
-    headers.insert("x-ai-class", HeaderValue::from_static(class_name(class)));
+    headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
     response
 }
 
@@ -422,7 +404,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     // A reply given whole has no stream to tell the wait in.
     let wait_events = wants_wait_events(&headers)? && request.stream;
     let asked = requested_class(&headers)?.or(request.tier);
-    let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let window = headers.get(extensions::WINDOW).and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
     // Background work (`batch`) is taken under a window only: what reaches the
     // router is then what it was told it may process (section 4). A request
     // under a window is background work whatever it says.

@@ -169,7 +169,7 @@ impl TurnBody {
             }
         }
         if let Some(priority) = &self.priority {
-            if crate::completion::parse_class(priority).is_none() {
+            if ai_router_client::extensions::class_of(priority).is_none() {
                 return Err(invalid("invalid_priority"));
             }
         }

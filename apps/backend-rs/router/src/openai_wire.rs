@@ -11,9 +11,10 @@
 //! `stop`, `tool_calls` or `length`.
 
 use crate::api::ApiError;
+use ai_router_client::extensions::WAIT_EVENT;
 use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format,
-    unix_seconds, usage_of, wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
+    unix_seconds, usage_of, wait_data, ChatRequest, StreamWriter,
 };
 use ai_router_core::arbiter::gpu::LeaseClass;
 use llm_wire::llm::AssistantReply;

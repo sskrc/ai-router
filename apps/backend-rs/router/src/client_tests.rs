@@ -433,12 +433,13 @@ async fn a_search_is_asked_and_its_results_read() {
     assert!(!client.capabilities().await.unwrap().offers(ServiceKind::Search), "a machine without a SearXNG offers no search");
 }
 
-/// The compatible API's extensions, spelled for a caller in one place
-/// (`ai_router_client::extensions`) and in the router's own code: what a caller
-/// asks in the client's spellings is what the router does, and what the router
-/// says back is read in them. A spelling that drifts on either side fails here
-/// (chat-product-split-l2a-2026-11-08.md; until the router reads the client's
-/// constants, L2c).
+/// The compatible API's extensions, spelled in one place
+/// (`ai_router_client::extensions`, which the router reads too: the guard
+/// `the_router_spells_no_extension_of_its_own`): what a caller asks in the
+/// client's spellings is what the router does, and what the router says back is
+/// read in them. What this shows is the behavior (the row named, the class
+/// said, the wait told in the stream), not the spelling
+/// (chat-product-split-l2a-2026-11-08.md, chat-product-split-l2c-2026-11-08.md).
 #[tokio::test]
 async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
     use ai_router_client::extensions::{self, Extensions, Wait};

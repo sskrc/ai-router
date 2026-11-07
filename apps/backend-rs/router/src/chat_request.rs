@@ -6,6 +6,7 @@
 //! out (ai-router-2026-11-01.md section 6).
 
 use crate::api::ApiError;
+use ai_router_client::extensions;
 use axum::http::StatusCode;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use llm_wire::llm_call::{CallOptions, ResponseFormat, ToolChoice};
@@ -200,11 +201,8 @@ pub fn usage_of(reply: &llm_wire::llm::AssistantReply) -> (u64, u64) {
 /// `ahead` is how many calls go before it (0: it is next); the last, `done`,
 /// says the slot is given and the row is being called.
 pub fn wait_data(ahead: usize, done: bool) -> Value {
-    serde_json::json!({"type": WAIT_EVENT, "ahead": ahead, "done": done})
+    serde_json::json!({"type": extensions::WAIT_EVENT, "ahead": ahead, "done": done})
 }
-
-/// The name of the event [`wait_data`] is sent as.
-pub const WAIT_EVENT: &str = "ai_router_wait";
 
 /// What a streamed reply is written as: the pieces of a family's event
 /// stream, each ready to send. Nothing is sent before the first piece

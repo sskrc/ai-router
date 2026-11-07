@@ -8,6 +8,7 @@
 //! default.
 
 use crate::error::{Error, Result};
+use ai_router_client::extensions::class_name;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::{row_reach, AiEndpoint, RowReach};
 use serde::{Deserialize, Serialize};
@@ -250,14 +251,6 @@ fn check_names(field: &str, entries: &[String], problems: &mut Vec<String>) {
         if entry.trim().is_empty() || entry.chars().count() > MAX_NAME_CHARS || entry.chars().any(char::is_control) {
             problems.push(format!("{field}: {entry:?} is not a name"));
         }
-    }
-}
-
-fn class_name(class: LeaseClass) -> &'static str {
-    match class {
-        LeaseClass::Interactive => "interactive",
-        LeaseClass::UserJob => "user_job",
-        LeaseClass::Batch => "batch",
     }
 }
 

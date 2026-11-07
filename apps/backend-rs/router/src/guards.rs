@@ -89,6 +89,42 @@ fn only_yt_dlp_keeps_the_network() {
     }
 }
 
+/// The spellings of the compatible API's extensions (`X-AI-Priority`,
+/// `X-AI-Window`, `X-AI-Row`, `X-AI-Class`, `ai_router_wait`, ...) are written
+/// once, in `ai_router_client::extensions`, which a caller reads and the router
+/// reads too (chat-product-split-l2c-2026-11-08.md). No code of the router
+/// spells one out: a header or an event is named by that module's constant, so
+/// the two sides cannot drift. Tests, comments and documents say them freely;
+/// a test that asks in the spelling is what shows a drift
+/// (`client_tests.rs`).
+#[test]
+fn the_router_spells_no_extension_of_its_own() {
+    fn is_test_file(path: &Path) -> bool {
+        let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+        path.components().any(|part| part.as_os_str() == "tests") || stem == "tests" || stem == "testing" || stem == "guards" || stem.ends_with("_tests")
+    }
+    let (mut read, mut reading) = (0, std::collections::BTreeSet::new());
+    for (path, text) in sources() {
+        if is_test_file(&path) {
+            continue;
+        }
+        read += 1;
+        for line in code_lines(&text) {
+            let lower = line.to_ascii_lowercase();
+            assert!(!lower.contains("x-ai-") && !lower.contains("ai_router_wait"), "{} spells an extension of the API itself (read `ai_router_client::extensions`): {line}", path.display());
+            if line.contains("extensions::") {
+                reading.insert(path.file_name().unwrap().to_string_lossy().to_string());
+            }
+        }
+    }
+    // The test must have looked at the code that reads the headers, or it
+    // passes on nothing: these are the files that do.
+    assert!(read > 40, "this test read only {read} files of the router's code: the way it finds them is wrong");
+    for file in ["completion.rs", "calls.rs", "embeddings.rs", "search.rs", "chat_request.rs", "anthropic_wire.rs", "openai_wire.rs"] {
+        assert!(reading.contains(file), "{file} does not read `ai_router_client::extensions`, or this test did not read it");
+    }
+}
+
 /// The code, the configuration and the installer of AI-Router say nothing of
 /// the app that calls it: not its name, not its prefixes (`rag-`, `RAG_`), not
 /// the crate it was (`rag_core`). An app is one of the callers, named in the

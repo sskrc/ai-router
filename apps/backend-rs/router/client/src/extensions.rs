@@ -27,6 +27,9 @@ pub const WAIT_EVENTS: &str = "x-ai-wait-events";
 pub const ROW: &str = "x-ai-row";
 /// The answer's: the class it was served in.
 pub const CLASS: &str = "x-ai-class";
+/// The answer's: the fields of the request that were read and left out, named
+/// as a comma-separated list.
+pub const IGNORED: &str = "x-ai-ignored";
 /// The event (Anthropic's form) and the comment (OpenAI's) that tells a wait,
 /// before the answer's first piece ([`Wait`]).
 pub const WAIT_EVENT: &str = "ai_router_wait";
@@ -37,6 +40,17 @@ pub fn class_name(class: LeaseClass) -> &'static str {
         LeaseClass::Interactive => "interactive",
         LeaseClass::UserJob => "user_job",
         LeaseClass::Batch => "batch",
+    }
+}
+
+/// A class as a caller spells it: [`class_name`]'s names, in any case, with
+/// `-` for `_` (`user-job`). None for any other text.
+pub fn class_of(text: &str) -> Option<LeaseClass> {
+    match text.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "interactive" => Some(LeaseClass::Interactive),
+        "user_job" => Some(LeaseClass::UserJob),
+        "batch" => Some(LeaseClass::Batch),
+        _ => None,
     }
 }
 
@@ -119,6 +133,10 @@ mod tests {
             assert_eq!(asked[PRIORITY], "interactive");
         }
         assert_eq!([LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch].map(class_name), ["interactive", "user_job", "batch"]);
+        for class in [LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch] {
+            assert_eq!(class_of(class_name(class)), Some(class));
+        }
+        assert_eq!((class_of(" User-Job "), class_of("urgent"), class_of("")), (Some(LeaseClass::UserJob), None, None));
     }
 
     #[test]

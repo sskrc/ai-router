@@ -12,7 +12,8 @@ use super::transcript::settle_dangling;
 use super::users::UserGuard;
 use super::wire::{OperationStatus, TurnEvent, TurnStatus};
 use crate::api::{ApiError, AppState};
-use crate::completion::{load_tables, parse_class, refused};
+use crate::completion::{load_tables, refused};
+use ai_router_client::extensions::class_of;
 use crate::limits::Permit;
 use crate::models::{self, Target};
 use crate::policy::ServiceKind;
@@ -100,7 +101,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     if !policy.skip_confirmation && (wants_full || !body.always_allow.is_empty()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "approval_mode_not_allowed"));
     }
-    let class = policy.class_for(body.priority.as_deref().and_then(parse_class));
+    let class = policy.class_for(body.priority.as_deref().and_then(class_of));
     // A turn is for a person who waits: the background class is the windows'.
     if class == LeaseClass::Batch {
         return Err(invalid("batch_not_supported"));
