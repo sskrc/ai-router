@@ -883,7 +883,7 @@ impl Environment {
         let mut defaulted_layer = SettingsLayer::read_env(&|name| read(name).filter(|_| defaulted.contains(name)))?;
         // The data directory names the native store when nothing else does.
         if explicit.backends.is_none() && defaulted_layer.backends.is_none() {
-            if let Some(dir) = read("RAG_DATA_DIR").map(|dir| dir.trim().trim_end_matches('/').to_string()).filter(|dir| !dir.is_empty()) {
+            if let Some(dir) = read("AI_ROUTER_DATA_DIR").map(|dir| dir.trim().trim_end_matches('/').to_string()).filter(|dir| !dir.is_empty()) {
                 defaulted_layer.backends = Some(vec![BackendConfig::native(&format!("{dir}/files"))]);
             }
         }
@@ -1008,7 +1008,7 @@ mod tests {
 
     #[test]
     fn the_data_directory_names_the_native_store_when_no_backend_is_set() {
-        let env = environment(&[("RAG_DATA_DIR", "/srv/rag-data/"), ("FS_MOUNT_POINT", "/mnt/rag"), ("FS_API_PORT", "3000")], &[]).unwrap();
+        let env = environment(&[("AI_ROUTER_DATA_DIR", "/srv/rag-data/"), ("FS_MOUNT_POINT", "/mnt/rag"), ("FS_API_PORT", "3000")], &[]).unwrap();
         let backends = env.all().backends.unwrap();
         assert_eq!(backends.len(), 1);
         assert_eq!(backends[0].storage_pools.as_ref().unwrap()[0].path, "/srv/rag-data/files");

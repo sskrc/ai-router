@@ -1,6 +1,6 @@
 // Made from apps/backend-rs/contract/src/{chat_api,conversations}.rs by its test
 // `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: run
-// `RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
+// `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
 
 import type { ThinkingLevel, ThinkingSupport } from './aiSettings.generated';
 

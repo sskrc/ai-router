@@ -1,11 +1,11 @@
 //! The GPUs this machine was given, from the inventory the setup wrote
-//! (`RAG_GPU_FILE` in setup/constants.json, by scripts/setup/gpu_probe.py).
+//! (`AI_ROUTER_GPU_FILE` in setup/constants.json, by scripts/setup/gpu_probe.py).
 //! The native binaries' candidates (CUDA by compute capability, ROCm by gfx
 //! target, OpenVINO beside an Intel accelerator) and ffmpeg's VAAPI device go
 //! by it, as the ai-worker installer and Ollama's install do; nothing here
 //! looks at the devices itself (architecture-review-gpu-probe-2026-10-19.md).
 //! A process on a machine without the file (started outside the setup) sees
-//! no GPU, and an explicit backend (`RAG_NATIVE_BACKEND`, `RAG_FFMPEG_HWACCEL`)
+//! no GPU, and an explicit backend (`AI_ROUTER_NATIVE_BACKEND`, `AI_ROUTER_FFMPEG_HWACCEL`)
 //! still picks one.
 
 use std::sync::LazyLock;

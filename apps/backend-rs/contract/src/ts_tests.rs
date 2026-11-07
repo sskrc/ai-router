@@ -25,7 +25,7 @@ fn file(header: &str, declarations: Vec<String>) -> String {
     out.trim_end().to_string() + "\n"
 }
 
-/// `aiApi.generated.ts`: with `RAG_WRITE_GENERATED` set this test writes it,
+/// `aiApi.generated.ts`: with `AI_ROUTER_WRITE_GENERATED` set this test writes it,
 /// and either way it fails when the file on disk is not what the types say.
 #[test]
 fn the_frontend_types_are_generated_from_the_chat_host_answers() {
@@ -33,7 +33,7 @@ fn the_frontend_types_are_generated_from_the_chat_host_answers() {
     let text = file(
         "// Made from apps/backend-rs/contract/src/{chat_api,conversations}.rs by its test\n\
          // `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: run\n\
-         // `RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.\n\n\
+         // `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.\n\n\
          import type { ThinkingLevel, ThinkingSupport } from './aiSettings.generated';\n\n",
         vec![
             // The AI status (the chat's model menu, the dashboard).
@@ -69,7 +69,7 @@ fn the_frontend_types_are_generated_from_the_jobs() {
     let text = file(
         "// Made from apps/backend-rs/contract/src/user_jobs.rs by its test\n\
          // `the_frontend_types_are_generated_from_the_jobs`. Not to be edited: run\n\
-         // `RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.\n\n",
+         // `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.\n\n",
         vec![JobKind::decl(&cfg), JobState::decl(&cfg), UserJob::decl(&cfg), JobOutput::decl(&cfg)],
     );
     settle_generated(&ai_types_dir(), "userJobs.generated.ts", &text);

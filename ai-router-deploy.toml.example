@@ -53,4 +53,4 @@ PUBLIC_BIND_ADDRESS = ""
 # embedding.env) のすべてへそのまま伝搬できる (逃げ道)。
 # -----------------------------------------------------------------------------
 #[env]
-#RAG_NATIVE_BACKEND = "vulkan"
+#AI_ROUTER_NATIVE_BACKEND = "vulkan"

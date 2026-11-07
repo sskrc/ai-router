@@ -357,7 +357,7 @@ mod ts_tests {
     }
 
     /// The TypeScript of the wire between a turn and the app that calls it
-    /// (`apps/ai-types/src/hostTools.generated.ts`): with `RAG_WRITE_GENERATED`
+    /// (`apps/ai-types/src/hostTools.generated.ts`): with `AI_ROUTER_WRITE_GENERATED`
     /// set this test writes it, and either way it fails when the file on disk
     /// is not what the types say.
     #[test]
@@ -370,7 +370,7 @@ mod ts_tests {
         let mut out = String::from(
             "// Made from apps/backend-rs/host-contract/src/contract.rs by its test\n\
              // `the_frontend_types_are_generated_from_the_card`. Not to be edited:\n\
-             // run `RAG_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
+             // run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
         );
         for declaration in [
             CardFormat::decl(&cfg),
@@ -386,10 +386,10 @@ mod ts_tests {
         }
         let out = out.trim_end().to_string() + "\n";
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ai-types/src/hostTools.generated.ts");
-        if std::env::var_os("RAG_WRITE_GENERATED").is_some() {
+        if std::env::var_os("AI_ROUTER_WRITE_GENERATED").is_some() {
             std::fs::write(&path, &out).unwrap();
         }
         let written = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(written == out, "hostTools.generated.ts is not what its test makes: write it again with RAG_WRITE_GENERATED=1 and commit it");
+        assert!(written == out, "hostTools.generated.ts is not what its test makes: write it again with AI_ROUTER_WRITE_GENERATED=1 and commit it");
     }
 }

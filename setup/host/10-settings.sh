@@ -64,13 +64,13 @@ PHOTO_AI_DEVICE_POLICY|ca|auto|画像系サービス (face/clip) のデバイス
 PHOTO_IMAGE_EMBEDDING_MODEL|ca|google/siglip2-base-patch16-256|画像埋め込みモデル (ai-clip が読み込むモデル。多言語。呼ぶアプリは AI-Router の答え (`/v1/engines` の clip) でこのモデル名を知る)
 PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE|ca|false|画像埋め込みモデルの読み込みで trust_remote_code を許すか
 PHOTO_FACE_DET_SIZE|ca|640|顔検出の入力解像度
-RAG_NATIVE_STACK_ROOT|cwl|/var/lib/ai-router-state/native-stack|native-stack (プレビルドバイナリ+モデル) のルート。コンテナの木の外で、セットアップは要る束だけを置く (木は毎回入れ替わる)
-RAG_NATIVE_SOURCE_ROOT|cwl|$RAG_NATIVE_STACK_ROOT/native|native ソースツリーの場所
-RAG_NATIVE_BINARY_ROOT|cwl|$RAG_NATIVE_STACK_ROOT/prebuilt-binaries|プレビルドバイナリのルート
-RAG_NATIVE_BACKEND|cwl|auto|native バイナリ (whisper.cpp / llama.cpp) の計算バックエンド既定 (auto/cuda/hip/vulkan/openvino/cpu。WHISPER_CPP_BACKEND / LLAMA_CPP_BACKEND が優先)
-RAG_NATIVE_PROBE|cwl|true|native バイナリを起動前に実プローブして使えるバックエンドを選ぶ (false で候補順のまま使う)
-WHISPER_CPP_BIN|cwl|$RAG_NATIVE_BINARY_ROOT|whisper-cli の探索ルートまたはバイナリパス
-WHISPER_CPP_MODEL|cw|$RAG_NATIVE_SOURCE_ROOT/whisper.cpp/models/ggml-large-v3-turbo.bin|Whisper モデルファイル
+AI_ROUTER_NATIVE_STACK_ROOT|cwl|/var/lib/ai-router-state/native-stack|native-stack (プレビルドバイナリ+モデル) のルート。コンテナの木の外で、セットアップは要る束だけを置く (木は毎回入れ替わる)
+AI_ROUTER_NATIVE_SOURCE_ROOT|cwl|$AI_ROUTER_NATIVE_STACK_ROOT/native|native ソースツリーの場所
+AI_ROUTER_NATIVE_BINARY_ROOT|cwl|$AI_ROUTER_NATIVE_STACK_ROOT/prebuilt-binaries|プレビルドバイナリのルート
+AI_ROUTER_NATIVE_BACKEND|cwl|auto|native バイナリ (whisper.cpp / llama.cpp) の計算バックエンド既定 (auto/cuda/hip/vulkan/openvino/cpu。WHISPER_CPP_BACKEND / LLAMA_CPP_BACKEND が優先)
+AI_ROUTER_NATIVE_PROBE|cwl|true|native バイナリを起動前に実プローブして使えるバックエンドを選ぶ (false で候補順のまま使う)
+WHISPER_CPP_BIN|cwl|$AI_ROUTER_NATIVE_BINARY_ROOT|whisper-cli の探索ルートまたはバイナリパス
+WHISPER_CPP_MODEL|cw|$AI_ROUTER_NATIVE_SOURCE_ROOT/whisper.cpp/models/ggml-large-v3-turbo.bin|Whisper モデルファイル
 WHISPER_CPP_THREADS|cw|4|Whisper のスレッド数
 WHISPER_CPP_MAX_LEN|cw|0|セグメント最大長 (0=無制限)
 WHISPER_CPP_NO_GPU|cwl|false|true で Whisper を CPU 強制
@@ -79,14 +79,14 @@ WHISPER_CPP_BACKEND|cwl|auto|whisper.cpp の計算バックエンド固定 (auto
 AI_IMAGE_UPSCALE_BINARY|c|/usr/local/lib/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan|realesrgan バイナリのパス (root だけが書ける場所。データディレクトリの中は不可)
 AI_IMAGE_UPSCALE_MODEL_DIR|c|/usr/local/lib/realesrgan-ncnn-vulkan/models|realesrgan モデルディレクトリ (root だけが書ける場所。データディレクトリの中は不可)
 AI_IMAGE_UPSCALE_TILE_SIZES|c|128,96,64|アップスケールのタイルサイズ候補
-LLAMA_CPP_BIN|cwl|$RAG_NATIVE_BINARY_ROOT|llama.cpp バイナリの探索ルート
+LLAMA_CPP_BIN|cwl|$AI_ROUTER_NATIVE_BINARY_ROOT|llama.cpp バイナリの探索ルート
 LLAMA_CPP_BACKEND|cwl|auto|llama.cpp の計算バックエンド固定 (auto/cuda/hip/vulkan/openvino/cpu)
 AI_EMBEDDING_NATIVE_BIN|cwl||llama-embedding バイナリの明示パス (空=自動探索)
 LLAMA_CPP_LIBRARY_PATH|cwl||llama.cpp 共有ライブラリの明示パス (空=自動)
 LLAMA_CPP_EMBEDDING_SERVER_HOST|c|127.0.0.1|埋め込みサーバのバインドアドレス
 LLAMA_CPP_EMBEDDING_SERVER_PORT|c|$(ai_service_port embedding)|埋め込みサーバのポート (既定は deploy/ai-services.json の embedding)
 LLAMA_CPP_EMBEDDING_SERVER_API_KEY|c|!secret:36|埋め込みサーバ (llama-server) の API キー (自動生成。埋め込みサーバには embedding.env の LLAMA_API_KEY で渡し、AI-Router の行の鍵に入れる。/health と /v1/models だけはキー無しで通る)
-AI_EMBEDDING_NATIVE_MODEL|c|$RAG_NATIVE_SOURCE_ROOT/llama.cpp/models/bge-m3-q8_0.gguf|埋め込みモデル (native-stack の llama の束と一緒に置く bge-m3)
+AI_EMBEDDING_NATIVE_MODEL|c|$AI_ROUTER_NATIVE_SOURCE_ROOT/llama.cpp/models/bge-m3-q8_0.gguf|埋め込みモデル (native-stack の llama の束と一緒に置く bge-m3)
 AI_EMBEDDING_NATIVE_THREADS|c|4|埋め込みサーバのスレッド数
 AI_EMBEDDING_NATIVE_CONTEXT|c|8192|埋め込みのコンテキスト長
 AI_EMBEDDING_NATIVE_BATCH|c|8192|埋め込みのバッチサイズ

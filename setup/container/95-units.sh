@@ -171,10 +171,10 @@ EOF
 Description=AI-Router converter broker (whisper)
 
 [Socket]
-ListenStream=${RAG_CONVERT_SOCKET}
+ListenStream=${AI_ROUTER_CONVERT_SOCKET}
 Accept=yes
 SocketUser=root
-SocketGroup=${RAG_CONVERT_CLIENTS_GROUP}
+SocketGroup=${AI_ROUTER_CONVERT_CLIENTS_GROUP}
 SocketMode=0660
 MaxConnections=32
 MaxConnectionsPerSource=24

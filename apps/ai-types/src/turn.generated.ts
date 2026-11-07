@@ -1,6 +1,6 @@
 // Made from apps/backend-rs/harness/src/wire.rs and router/src/turns/wire.rs by the test
 // `the_frontend_types_are_generated_from_the_turn_wire`. Not to be edited:
-// run `RAG_WRITE_GENERATED=1 cargo test -p ai-router -- the_frontend_types` and commit it.
+// run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-router -- the_frontend_types` and commit it.
 
 import type { LeaseClass } from './arbiter.generated';
 import type { ApprovalCard, HostToolCall, HostToolOutcome, HostToolSpec } from './hostTools.generated';

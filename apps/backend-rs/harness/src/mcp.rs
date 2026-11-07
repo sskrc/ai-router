@@ -2967,7 +2967,7 @@ mod server_free_tests {
             // The backend's environment holds a key: it is on the command's
             // environment here, and its name in the list of what is taken out,
             // not in this process's, which the other tests share.
-            const KEY: &str = "RAG_TEST_SD64_INTERNAL_TOKEN";
+            const KEY: &str = "AI_ROUTER_TEST_SD64_INTERNAL_TOKEN";
             let spec = McpServerSpec::from_value("probe", &json!({"command": "/bin/true", "env": {"MCP_SERVER_KEY": "its-own-key"}})).unwrap();
             let mut names = ai_router_core::env::environment_names();
             names.push(KEY.to_string());
@@ -2980,7 +2980,7 @@ mod server_free_tests {
             let output = std::process::Command::new(&command).envs(&spec.env).env(KEY, "sd64-key-value").args(&args).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
-            assert!(!seen.contains("sd64-key-value") && !seen.contains("RAG_TEST_SD64"), "the process that changes the user held the key: {seen}");
+            assert!(!seen.contains("sd64-key-value") && !seen.contains("AI_ROUTER_TEST_SD64"), "the process that changes the user held the key: {seen}");
             assert!(seen.contains("MCP_SERVER_KEY=its-own-key") && seen.contains(&format!("HOME={}", mcp_home())), "{seen}");
         }
 
@@ -3050,7 +3050,7 @@ mod server_free_tests {
         /// the inherited environment, then the arguments.
         #[test]
         fn a_stdio_server_starts_without_the_backends_environment() {
-            ai_router_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
+            ai_router_core::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
             let spec = McpServerSpec::from_value(
                 "probe",
                 &json!({
@@ -3068,7 +3068,7 @@ mod server_free_tests {
                 .args(&args)
                 .output()
                 .unwrap();
-            ai_router_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", None);
+            ai_router_core::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", None);
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
             let names = seen

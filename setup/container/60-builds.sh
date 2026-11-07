@@ -126,7 +126,7 @@ install_ai_worker() {
     /opt/ai-router/apps/ai-worker/requirements-bootstrap.txt \
     /opt/ai-router/apps/ai-worker/install_worker_requirements.py \
     /opt/ai-router/apps/ai-worker/locks/*.txt \
-    "$RAG_GPU_FILE"; printf '%s %s\n' "${AI_WORKER_LOCK:-auto}" "$python_version"; } | sha256sum | awk '{print $1}')"
+    "$AI_ROUTER_GPU_FILE"; printf '%s %s\n' "${AI_WORKER_LOCK:-auto}" "$python_version"; } | sha256sum | awk '{print $1}')"
   # The venv and its marker are outside the source tree (PA-168), so a new
   # tree with the same requirements keeps the venv.
   marker=$BUILD_STATE_DIR/ai-worker-requirements.sha256
@@ -143,7 +143,7 @@ install_ai_worker() {
     -r /opt/ai-router/apps/ai-worker/requirements-bootstrap.txt
   as_build_user "$venv/bin/python" /opt/ai-router/apps/ai-worker/install_worker_requirements.py \
     --python "$venv/bin/python" \
-    --gpu-file "$RAG_GPU_FILE" \
+    --gpu-file "$AI_ROUTER_GPU_FILE" \
     --locks /opt/ai-router/apps/ai-worker/locks \
     --lock "${AI_WORKER_LOCK:-auto}"
   printf '%s\n' "$req_hash" >"$marker"
@@ -297,7 +297,7 @@ declare -A PINNED_OLLAMA_SHA256=(
 # GPU inventory the setup wrote (probe_container_gpus).
 gpu_kind_present() {
   # grep reads to the end (not -q): under pipefail an early exit fails the writer.
-  python3 /opt/ai-router/scripts/setup/gpu_probe.py kinds "$RAG_GPU_FILE" | grep -xF -- "$1" >/dev/null
+  python3 /opt/ai-router/scripts/setup/gpu_probe.py kinds "$AI_ROUTER_GPU_FILE" | grep -xF -- "$1" >/dev/null
 }
 
 # Download, check and unpack the tarballs ($2...) of version $1 into

@@ -1,4 +1,4 @@
-//! The data directory (`RAG_DATA_DIR`): the databases, the caches, the logs
+//! The data directory (`AI_ROUTER_DATA_DIR`): the databases, the caches, the logs
 //! and the work space live under it, beside the settings and outside every
 //! pool, so adding, emptying or losing a pool never takes them with it.
 //! `async-setup.sh` sets it; without it (a bare `cargo run`) the user's state
@@ -7,13 +7,13 @@
 
 use std::path::PathBuf;
 
-/// `RAG_DATA_DIR`, when it is set.
+/// `AI_ROUTER_DATA_DIR`, when it is set.
 pub fn configured() -> Option<PathBuf> {
-    crate::env::env_optional_string("RAG_DATA_DIR")
+    crate::env::env_optional_string("AI_ROUTER_DATA_DIR")
         .map(|dir| PathBuf::from(dir.trim_end_matches('/')))
 }
 
-/// The data directory: `RAG_DATA_DIR`, or the user's state directory.
+/// The data directory: `AI_ROUTER_DATA_DIR`, or the user's state directory.
 pub fn root() -> PathBuf {
     configured().unwrap_or_else(default_state_dir)
 }
@@ -66,7 +66,7 @@ mod tests {
         use crate::env::set_for_test;
         let home = std::env::temp_dir().join(format!("rag-w19-{}", uuid::Uuid::new_v4()));
         set_for_test("FS_SYSTEM_CONFIG_DB", None);
-        set_for_test("RAG_DATA_DIR", None);
+        set_for_test("AI_ROUTER_DATA_DIR", None);
         set_for_test("XDG_DATA_HOME", home.to_str());
 
         let path = system_config_db_path();
@@ -77,7 +77,7 @@ mod tests {
         );
 
         // Both explicit settings still win, in the documented order.
-        set_for_test("RAG_DATA_DIR", Some("/srv/rag-data/"));
+        set_for_test("AI_ROUTER_DATA_DIR", Some("/srv/rag-data/"));
         assert_eq!(
             system_config_db_path(),
             PathBuf::from("/srv/rag-data/system/system_config.db")
@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(system_config_db_path(), PathBuf::from("/tmp/explicit.db"));
 
         set_for_test("FS_SYSTEM_CONFIG_DB", None);
-        set_for_test("RAG_DATA_DIR", None);
+        set_for_test("AI_ROUTER_DATA_DIR", None);
         set_for_test("XDG_DATA_HOME", None);
     }
 }

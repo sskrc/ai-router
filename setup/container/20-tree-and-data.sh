@@ -86,18 +86,18 @@ unpack_repo() {
 
 # The bundles the host pushed (by sha256, only the ones the container did not
 # have), unpacked where they are used: the native stack outside the tree
-# (RAG_NATIVE_STACK_ROOT), where it stays from one setup to the next. A bundle
+# (AI_ROUTER_NATIVE_STACK_ROOT), where it stays from one setup to the next. A bundle
 # whose marker has its sha256 is left as it is (scripts/assets-dist.py).
 ASSETS_CACHE=$AI_STATE_DIR/assets-cache
 
 unpack_assets() {
   local -a native=() selector
-  for selector in ${RAG_NATIVE_SELECT:-}; do
+  for selector in ${AI_ROUTER_NATIVE_SELECT:-}; do
     native+=(--select "$selector")
   done
   if (( ${#native[@]} > 0 )); then
     python3 /opt/ai-router/scripts/assets-dist.py unpack /opt/ai-router/native-stack.manifest.json \
-      "${native[@]}" --cache "$ASSETS_CACHE" --into "$RAG_NATIVE_STACK_ROOT" || return 1
+      "${native[@]}" --cache "$ASSETS_CACHE" --into "$AI_ROUTER_NATIVE_STACK_ROOT" || return 1
   fi
 }
 

@@ -246,7 +246,7 @@ pub(crate) fn hidden_for(
 /// Cover the mount and the storage of `backends` from the converters from
 /// now on: called when the backend has its configuration, and again whenever
 /// the admin saves it. The data directory is the environment's
-/// (`RAG_DATA_DIR`, [`crate::data_dir`]).
+/// (`AI_ROUTER_DATA_DIR`, [`crate::data_dir`]).
 pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
     let data_dir = crate::data_dir::configured();
     let databases = [
@@ -265,7 +265,7 @@ pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
 /// that has no mount and no pools and is told where it keeps its data, and what
 /// else on the machine is not for a converter to see, by its own configuration
 /// (AI-Router's `data_dir` and `hide_paths`), not by the environment. The caller
-/// passes the places; they are not read from `RAG_DATA_DIR`, so the two cannot
+/// passes the places; they are not read from `AI_ROUTER_DATA_DIR`, so the two cannot
 /// differ (ai-router-client-and-capabilities-2026-11-01.md). `also` is for the
 /// storage of another program on the machine (the RAG-System that lives beside
 /// AI-Router: its data, its FUSE mount, its pools), which a converter of this
@@ -794,7 +794,7 @@ mod tests {
 
     /// A process that is told where its data is by its own configuration (AI-Router)
     /// covers that directory and nothing else: no mount, no pool, no database
-    /// of the backend's, and not what `RAG_DATA_DIR` says.
+    /// of the backend's, and not what `AI_ROUTER_DATA_DIR` says.
     #[test]
     fn a_data_directory_given_by_the_caller_is_the_only_one_covered() {
         let covered = hide_data_dir_from_converters(Path::new("/srv/ai-router"), &[]);

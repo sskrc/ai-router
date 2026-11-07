@@ -168,7 +168,7 @@ mod tests {
         let ai_main = repo_file("../../ai-router-setup.sh");
         assert!(ai_main.contains("eval \"$(setup_constant_lines \"$SCRIPT_DIR/setup/constants.json\")\""));
         // A definition in the shell would shadow the file's value.
-        for name in ["RAG_CONVERT_USER", "RAG_CONVERT_WORKSPACES", "RAG_CONVERT_SOCKET", "RAG_CONVERT_CLIENTS_GROUP", "RAG_MCP_USER", "RAG_MCP_HOME", "CADDY_PROXY_PORT_AI", "RAG_GPU_FILE"] {
+        for name in ["AI_ROUTER_CONVERT_USER", "AI_ROUTER_CONVERT_WORKSPACES", "AI_ROUTER_CONVERT_SOCKET", "AI_ROUTER_CONVERT_CLIENTS_GROUP", "RAG_MCP_USER", "RAG_MCP_HOME", "CADDY_PROXY_PORT_AI", "AI_ROUTER_GPU_FILE"] {
             assert!(!script.lines().any(|line| line.starts_with(&format!("{name}="))), "{name} is defined in the shell");
             assert!(script.contains(&format!("${name}")) || script.contains(&format!("${{{name}")), "{name} is not used by the setup");
         }

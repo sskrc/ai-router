@@ -1,6 +1,6 @@
 // Made from apps/backend-rs/router/src/turns/wire.rs by its test
 // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited:
-// run `RAG_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.
+// run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.
 
 export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';
 

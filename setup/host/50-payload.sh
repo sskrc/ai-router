@@ -33,17 +33,17 @@ native_selection() {
     "$(printf '%s\n' "${backends[@]}" | awk '!seen[$0]++' | paste -sd,)" "${components[*]}"
 }
 
-# assets-dist.py's --select arguments for RAG_NATIVE_SELECT.
+# assets-dist.py's --select arguments for AI_ROUTER_NATIVE_SELECT.
 native_select_args() {
   local selector
-  for selector in ${RAG_NATIVE_SELECT:-}; do
+  for selector in ${AI_ROUTER_NATIVE_SELECT:-}; do
     printf '%s\n' --select "$selector"
   done
 }
 
 ensure_native_stack_assets() {
-  RAG_NATIVE_SELECT="$(native_selection)"
-  log "Native-stack bundles for this node: $RAG_NATIVE_SELECT"
+  AI_ROUTER_NATIVE_SELECT="$(native_selection)"
+  log "Native-stack bundles for this node: $AI_ROUTER_NATIVE_SELECT"
   local -a select
   mapfile -t select < <(native_select_args)
   python3 "$SCRIPT_DIR/scripts/assets-dist.py" fetch "$SCRIPT_DIR/native-stack.manifest.json" \
@@ -92,7 +92,7 @@ write_settings_env() {  # <file>
     # コンテナ側に秘密の写しを残す名前 (write_setup_secrets_copy)
     printf 'SECRET_NAMES=%q\n' "${SECRET_NAMES:-}"
     # The native bundles the host pushed for this node (unpack_assets).
-    printf 'RAG_NATIVE_SELECT=%q\n' "${RAG_NATIVE_SELECT:-}"
+    printf 'AI_ROUTER_NATIVE_SELECT=%q\n' "${AI_ROUTER_NATIVE_SELECT:-}"
   } >"$1"
 }
 

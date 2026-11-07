@@ -270,7 +270,7 @@ async fn transcribe(
     }
 }
 
-/// The working directory for received media (`$RAG_DATA_DIR/tmp/whisper`).
+/// The working directory for received media (`$AI_ROUTER_DATA_DIR/tmp/whisper`).
 const WORK_KIND: &str = "whisper";
 
 fn router(state: Arc<ServiceState>) -> Router {

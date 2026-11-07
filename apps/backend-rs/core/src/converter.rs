@@ -1708,7 +1708,7 @@ mod tests {
     /// workspace.
     #[test]
     fn a_converter_starts_with_an_emptied_environment() {
-        const SECRET: &str = "RAG_SR44_PROBE_INTERNAL_TOKEN";
+        const SECRET: &str = "AI_ROUTER_SR44_PROBE_INTERNAL_TOKEN";
         crate::env::set_for_test(SECRET, Some("full-token-value"));
         let command = Converter::new("env");
         let workspace = command.workspace().unwrap().path().to_path_buf();

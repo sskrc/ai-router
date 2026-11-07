@@ -139,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--gpu-file",
         required=True,
-        help="The GPU inventory the setup wrote (RAG_GPU_FILE, scripts/setup/gpu_probe.py)",
+        help="The GPU inventory the setup wrote (AI_ROUTER_GPU_FILE, scripts/setup/gpu_probe.py)",
     )
     parser.add_argument("--locks", required=True, help="The directory of the lists (apps/ai-worker/locks)")
     parser.add_argument(

@@ -233,39 +233,39 @@ mod tests {
         // The distinction this module exists to make legible: a typo turns an
         // opt-in switch off and leaves an opt-out switch on.
         for unset_or_typo in [None, Some(""), Some("ture")] {
-            with_env_var("RAG_TEST_FLAG", unset_or_typo, || {
-                assert!(!env_opt_in("RAG_TEST_FLAG"), "{unset_or_typo:?}");
-                assert!(env_opt_out("RAG_TEST_FLAG"), "{unset_or_typo:?}");
+            with_env_var("AI_ROUTER_TEST_FLAG", unset_or_typo, || {
+                assert!(!env_opt_in("AI_ROUTER_TEST_FLAG"), "{unset_or_typo:?}");
+                assert!(env_opt_out("AI_ROUTER_TEST_FLAG"), "{unset_or_typo:?}");
             });
         }
-        with_env_var("RAG_TEST_FLAG", Some(" ON "), || {
-            assert!(env_opt_in("RAG_TEST_FLAG"));
+        with_env_var("AI_ROUTER_TEST_FLAG", Some(" ON "), || {
+            assert!(env_opt_in("AI_ROUTER_TEST_FLAG"));
         });
-        with_env_var("RAG_TEST_FLAG", Some("off"), || {
-            assert!(!env_opt_out("RAG_TEST_FLAG"));
+        with_env_var("AI_ROUTER_TEST_FLAG", Some("off"), || {
+            assert!(!env_opt_out("AI_ROUTER_TEST_FLAG"));
         });
     }
 
     #[test]
     fn blank_counts_as_unset_and_values_are_trimmed() {
-        with_env_var("RAG_TEST_STR", Some("   "), || {
-            assert_eq!(env_optional_string("RAG_TEST_STR"), None);
-            assert_eq!(env_string("RAG_TEST_STR", "fallback"), "fallback");
+        with_env_var("AI_ROUTER_TEST_STR", Some("   "), || {
+            assert_eq!(env_optional_string("AI_ROUTER_TEST_STR"), None);
+            assert_eq!(env_string("AI_ROUTER_TEST_STR", "fallback"), "fallback");
         });
-        with_env_var("RAG_TEST_STR", Some("  http://x/  "), || {
-            assert_eq!(env_url("RAG_TEST_STR", "d"), "http://x");
+        with_env_var("AI_ROUTER_TEST_STR", Some("  http://x/  "), || {
+            assert_eq!(env_url("AI_ROUTER_TEST_STR", "d"), "http://x");
         });
     }
 
     #[test]
     fn zero_is_a_value_for_usize_but_not_for_positive_usize() {
-        with_env_var("RAG_TEST_NUM", Some("0"), || {
-            assert_eq!(env_usize("RAG_TEST_NUM", 7), 0);
-            assert_eq!(env_positive_usize("RAG_TEST_NUM", 7), 7);
+        with_env_var("AI_ROUTER_TEST_NUM", Some("0"), || {
+            assert_eq!(env_usize("AI_ROUTER_TEST_NUM", 7), 0);
+            assert_eq!(env_positive_usize("AI_ROUTER_TEST_NUM", 7), 7);
         });
-        with_env_var("RAG_TEST_NUM", Some("not a number"), || {
-            assert_eq!(env_usize("RAG_TEST_NUM", 7), 7);
-            assert_eq!(env_u64("RAG_TEST_NUM", 7), 7);
+        with_env_var("AI_ROUTER_TEST_NUM", Some("not a number"), || {
+            assert_eq!(env_usize("AI_ROUTER_TEST_NUM", 7), 7);
+            assert_eq!(env_u64("AI_ROUTER_TEST_NUM", 7), 7);
         });
     }
 
@@ -321,21 +321,21 @@ mod tests {
 
     #[test]
     fn a_value_is_read_from_the_environment_once() {
-        with_env_var("RAG_TEST_CACHED", Some("first"), || {
+        with_env_var("AI_ROUTER_TEST_CACHED", Some("first"), || {
             assert_eq!(
-                env_optional_string("RAG_TEST_CACHED").as_deref(),
+                env_optional_string("AI_ROUTER_TEST_CACHED").as_deref(),
                 Some("first")
             );
             // Changing the variable behind the cache's back is exactly what a
             // running process never does, and what tests must reset for.
-            std::env::set_var("RAG_TEST_CACHED", "second");
+            std::env::set_var("AI_ROUTER_TEST_CACHED", "second");
             assert_eq!(
-                env_optional_string("RAG_TEST_CACHED").as_deref(),
+                env_optional_string("AI_ROUTER_TEST_CACHED").as_deref(),
                 Some("first")
             );
             reset_cache();
             assert_eq!(
-                env_optional_string("RAG_TEST_CACHED").as_deref(),
+                env_optional_string("AI_ROUTER_TEST_CACHED").as_deref(),
                 Some("second")
             );
         });

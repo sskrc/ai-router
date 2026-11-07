@@ -129,7 +129,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
 - スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。
-- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `RAG_DATA_DIR` の別の値と食い違うことはありません。ユニットの `RAG_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
+- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## チャットのハーネスの設定
 

@@ -13,16 +13,16 @@ use std::sync::LazyLock;
 #[serde(deny_unknown_fields)]
 pub struct SetupConstants {
     /// The user converters run as when this process is root.
-    #[serde(rename = "RAG_CONVERT_USER")]
+    #[serde(rename = "AI_ROUTER_CONVERT_USER")]
     pub converter_user: String,
     /// Where the converters' workspaces go when this process is root.
-    #[serde(rename = "RAG_CONVERT_WORKSPACES")]
+    #[serde(rename = "AI_ROUTER_CONVERT_WORKSPACES")]
     pub converter_workspaces: String,
     /// Where ai-convert.socket listens.
-    #[serde(rename = "RAG_CONVERT_SOCKET")]
+    #[serde(rename = "AI_ROUTER_CONVERT_SOCKET")]
     pub converter_socket: String,
     /// The group the socket belongs to (`SocketGroup=`, mode 0660).
-    #[serde(rename = "RAG_CONVERT_CLIENTS_GROUP")]
+    #[serde(rename = "AI_ROUTER_CONVERT_CLIENTS_GROUP")]
     pub converter_clients_group: String,
     /// The user stdio MCP servers run as, and its home.
     #[serde(rename = "RAG_MCP_USER")]
@@ -34,7 +34,7 @@ pub struct SetupConstants {
     pub caddy_proxy_port_ai: u16,
     /// The GPUs the setup found in the container (scripts/setup/gpu_probe.py,
     /// common::gpu_inventory).
-    #[serde(rename = "RAG_GPU_FILE")]
+    #[serde(rename = "AI_ROUTER_GPU_FILE")]
     pub gpu_file: String,
 }
 

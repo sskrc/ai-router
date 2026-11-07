@@ -1,10 +1,10 @@
 {
-  "RAG_CONVERT_USER": "ai-convert",
-  "RAG_CONVERT_WORKSPACES": "/var/lib/ai-convert",
-  "RAG_CONVERT_SOCKET": "/run/ai-convert.sock",
-  "RAG_CONVERT_CLIENTS_GROUP": "ai-convert-clients",
+  "AI_ROUTER_CONVERT_USER": "ai-convert",
+  "AI_ROUTER_CONVERT_WORKSPACES": "/var/lib/ai-convert",
+  "AI_ROUTER_CONVERT_SOCKET": "/run/ai-convert.sock",
+  "AI_ROUTER_CONVERT_CLIENTS_GROUP": "ai-convert-clients",
   "RAG_MCP_USER": "ai-mcp",
   "RAG_MCP_HOME": "/var/lib/ai-mcp",
   "CADDY_PROXY_PORT_AI": 18403,
-  "RAG_GPU_FILE": "/etc/ai-router/gpu.json"
+  "AI_ROUTER_GPU_FILE": "/etc/ai-router/gpu.json"
 }

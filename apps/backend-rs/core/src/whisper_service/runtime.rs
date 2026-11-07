@@ -291,7 +291,7 @@ impl WhisperRuntime {
     }
 
     /// A scratch directory `<prefix>-<uuid>` in the service's own work
-    /// directory (`$RAG_DATA_DIR/tmp/whisper`, emptied when it starts, not
+    /// directory (`$AI_ROUTER_DATA_DIR/tmp/whisper`, emptied when it starts, not
     /// when another process does, PA-330), gone when dropped.
     fn workspace(&self, prefix: &str) -> crate::scratch::ScratchPath {
         let dir = crate::scratch::work_dir(WORK_KIND)

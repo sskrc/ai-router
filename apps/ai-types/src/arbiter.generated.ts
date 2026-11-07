@@ -1,6 +1,6 @@
 // Made from apps/backend-rs/core/src/arbiter/mod.rs by its test
 // `the_frontend_types_are_generated_from_the_snapshot`. Not to be edited:
-// run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
+// run `AI_ROUTER_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
 
 export type LeaseClass = "interactive" | "user_job" | "batch";
 

@@ -209,15 +209,15 @@ launch_container() {
 # The GPUs the container ended up with (a GPU it would not start with is left
 # out, start_lxd_container_with_fallback), found once in it by
 # scripts/setup/gpu_probe.py, piped in (the tree is not there yet), and
-# written to $RAG_GPU_FILE there. In the container the installer, Ollama's
+# written to $AI_ROUTER_GPU_FILE there. In the container the installer, Ollama's
 # install, the native binaries and ffmpeg read that file; the host picks the
 # native bundles from it (native_selection)
 # (architecture-review-gpu-probe-2026-10-19.md).
 probe_container_gpus() {
   wait_for_lxd_container_ready || return 1
-  lxc exec "$LXD_CONTAINER_NAME" -- python3 -I - write "$RAG_GPU_FILE" \
+  lxc exec "$LXD_CONTAINER_NAME" -- python3 -I - write "$AI_ROUTER_GPU_FILE" \
     <"$SCRIPT_DIR/scripts/setup/gpu_probe.py" || return 1
-  GPU_KINDS="$(lxc exec "$LXD_CONTAINER_NAME" -- cat "$RAG_GPU_FILE" |
+  GPU_KINDS="$(lxc exec "$LXD_CONTAINER_NAME" -- cat "$AI_ROUTER_GPU_FILE" |
     python3 "$SCRIPT_DIR/scripts/setup/gpu_probe.py" kinds /dev/stdin | paste -sd' ')" || return 1
   log "GPUs in the container: ${GPU_KINDS:-none}"
 }

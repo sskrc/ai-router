@@ -1,6 +1,6 @@
 // Made from apps/backend-rs/contract/src/user_jobs.rs by its test
 // `the_frontend_types_are_generated_from_the_jobs`. Not to be edited: run
-// `RAG_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
+// `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
 
 export type JobKind = "conversion" | "upscale" | "separation" | "dubbing";
 

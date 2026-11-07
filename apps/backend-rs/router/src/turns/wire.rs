@@ -283,7 +283,7 @@ mod tests {
         let mut out = String::from(
             "// Made from apps/backend-rs/harness/src/wire.rs and router/src/turns/wire.rs by the test\n\
              // `the_frontend_types_are_generated_from_the_turn_wire`. Not to be edited:\n\
-             // run `RAG_WRITE_GENERATED=1 cargo test -p ai-router -- the_frontend_types` and commit it.\n\n\
+             // run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-router -- the_frontend_types` and commit it.\n\n\
              import type { LeaseClass } from './arbiter.generated';\n\
              import type { ApprovalCard, HostToolCall, HostToolOutcome, HostToolSpec } from './hostTools.generated';\n\
              import type { ThinkingLevel } from './aiSettings.generated';\n\n\
@@ -385,7 +385,7 @@ mod tests {
         let mut out = String::from(
             "// Made from apps/backend-rs/router/src/turns/wire.rs by its test\n\
              // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited:\n\
-             // run `RAG_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
+             // run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-router --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
              export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';\n\n\
              export type ToolJob = 'yt_dlp' | 'conversion' | 'upscale' | 'generation' | 'separation';\n\n\
              /** What a tool is for, as a tool policy names it (`mcp:<server>` is an MCP server's). */\n\

@@ -178,7 +178,7 @@ mod tests {
         let mut out = String::from(
             "// Made from apps/backend-rs/core/src/arbiter/mod.rs by its test\n\
              // `the_frontend_types_are_generated_from_the_snapshot`. Not to be edited:\n\
-             // run `RAG_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.\n\n",
+             // run `AI_ROUTER_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.\n\n",
         );
         for declaration in [
             gpu::LeaseClass::decl(&cfg),

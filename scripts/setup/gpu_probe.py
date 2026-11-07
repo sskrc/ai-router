@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The GPUs a machine was given, found once and written to one file
-(RAG_GPU_FILE in setup/constants.json) that everything picking a build or a
+(AI_ROUTER_GPU_FILE in setup/constants.json) that everything picking a build or a
 device by GPU reads: the native bundles the host sends (native_selection),
 the ai-worker installer (the torch wheel and the onnxruntime build),
 Ollama's ROCm runner, the native binaries' candidates (CUDA by compute

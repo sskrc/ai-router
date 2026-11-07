@@ -34,7 +34,7 @@ impl GeneratedHome {
 }
 
 /// A generated TypeScript file is what its test makes: with
-/// `RAG_WRITE_GENERATED` set the test writes it, and either way it fails when
+/// `AI_ROUTER_WRITE_GENERATED` set the test writes it, and either way it fails when
 /// the file on disk is not `text`. One place for the path, so a file is never
 /// written to a home that does not read it; the writing is the contract's
 /// (`ai_contract::testing`), which the crates that own the agreements call too.

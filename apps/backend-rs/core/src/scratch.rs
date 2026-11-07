@@ -99,12 +99,12 @@ pub fn prepare_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// The working directory for scratch files of one `kind`
-/// (`$RAG_DATA_DIR/tmp/<kind>`), created on first use.
+/// (`$AI_ROUTER_DATA_DIR/tmp/<kind>`), created on first use.
 ///
 /// On the data disk, not in `/tmp`: that is a RAM-backed tmpfs in the
 /// containers setup creates, where a large video's conversion, a whisper
 /// upload or an upscale's tiles held memory until they were deleted (PA-103).
-/// Without `RAG_DATA_DIR` (tests, bare runs) it falls back to the temp dir.
+/// Without `AI_ROUTER_DATA_DIR` (tests, bare runs) it falls back to the temp dir.
 pub fn work_dir(kind: &str) -> PathBuf {
     let root = crate::data_dir::configured()
         .map(|data| data.join("tmp"))

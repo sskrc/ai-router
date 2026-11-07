@@ -23,20 +23,20 @@ ensure_service_user() {  # <user> <home>
 # whatever a caller sent. As this user they cannot open the data directory
 # (root's, 0700) and are handed the files as descriptors. No login and no
 # home: a converter's HOME is its workspace, a directory the router makes
-# under RAG_CONVERT_WORKSPACES (root's 0711) and gives this user (0700).
+# under AI_ROUTER_CONVERT_WORKSPACES (root's 0711) and gives this user (0700).
 # video / render for a GPU whose device nodes are not 0666 (the LXD ones are,
-# ensure_lxd_gpu_device). The name and the place (RAG_CONVERT_USER,
-# RAG_CONVERT_WORKSPACES) are setup/constants.json's, which the router reads too.
+# ensure_lxd_gpu_device). The name and the place (AI_ROUTER_CONVERT_USER,
+# AI_ROUTER_CONVERT_WORKSPACES) are setup/constants.json's, which the router reads too.
 
 # The group that may connect to the converter broker's socket (ai-convert.socket,
 # mode 0660): the ai service user, which calls it for the Whisper service's
 # ffmpeg. Open to every local user, the socket let any of them hold its 32
 # connections and stop every conversion (security-review-2026-10-10.md SD-16).
-# The name (RAG_CONVERT_CLIENTS_GROUP) is setup/constants.json's.
+# The name (AI_ROUTER_CONVERT_CLIENTS_GROUP) is setup/constants.json's.
 
 ensure_convert_clients_group() {
-  getent group "$RAG_CONVERT_CLIENTS_GROUP" >/dev/null 2>&1 || groupadd --system "$RAG_CONVERT_CLIENTS_GROUP"
-  usermod -a -G "$RAG_CONVERT_CLIENTS_GROUP" "$AI_SERVICE_USER"
+  getent group "$AI_ROUTER_CONVERT_CLIENTS_GROUP" >/dev/null 2>&1 || groupadd --system "$AI_ROUTER_CONVERT_CLIENTS_GROUP"
+  usermod -a -G "$AI_ROUTER_CONVERT_CLIENTS_GROUP" "$AI_SERVICE_USER"
 }
 
 # The user stdio MCP servers run as (security-review-2026-10-07.md SC-60): the
@@ -69,15 +69,15 @@ ensure_dev_build_user() {
 
 ensure_converter_user() {
   local group
-  if ! id "$RAG_CONVERT_USER" >/dev/null 2>&1; then
-    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$RAG_CONVERT_USER"
+  if ! id "$AI_ROUTER_CONVERT_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$AI_ROUTER_CONVERT_USER"
   fi
   for group in video render; do
     if getent group "$group" >/dev/null 2>&1; then
-      usermod -a -G "$group" "$RAG_CONVERT_USER"
+      usermod -a -G "$group" "$AI_ROUTER_CONVERT_USER"
     fi
   done
-  install -d -o root -g root -m 0711 "$RAG_CONVERT_WORKSPACES"
+  install -d -o root -g root -m 0711 "$AI_ROUTER_CONVERT_WORKSPACES"
 }
 
 # A directory of the ai service user under the data directory: 0700 and its

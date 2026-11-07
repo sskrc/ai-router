@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-const PREBUILT_ROOT_ENV: &str = "RAG_NATIVE_BINARY_ROOT";
-const STACK_ROOT_ENV: &str = "RAG_NATIVE_STACK_ROOT";
-const SOURCE_ROOT_ENV: &str = "RAG_NATIVE_SOURCE_ROOT";
-const RAG_BACKEND_ENV: &str = "RAG_NATIVE_BACKEND";
+const PREBUILT_ROOT_ENV: &str = "AI_ROUTER_NATIVE_BINARY_ROOT";
+const STACK_ROOT_ENV: &str = "AI_ROUTER_NATIVE_STACK_ROOT";
+const SOURCE_ROOT_ENV: &str = "AI_ROUTER_NATIVE_SOURCE_ROOT";
+const NATIVE_BACKEND_ENV: &str = "AI_ROUTER_NATIVE_BACKEND";
 const WHISPER_BIN_ENV: &str = "WHISPER_CPP_BIN";
 const WHISPER_BACKEND_ENV: &str = "WHISPER_CPP_BACKEND";
 const LLAMA_BIN_ENV: &str = "LLAMA_CPP_BIN";
@@ -363,7 +363,7 @@ impl NativeBinaryKind {
         };
         env_optional_string(primary)
             .and_then(|value| normalize_backend(&value))
-            .or_else(|| env_optional_string(RAG_BACKEND_ENV).and_then(|value| normalize_backend(&value)))
+            .or_else(|| env_optional_string(NATIVE_BACKEND_ENV).and_then(|value| normalize_backend(&value)))
     }
 
     fn candidate_dirs(self, explicit_backend: Option<&str>, force_cpu: bool) -> Vec<&'static str> {
@@ -589,7 +589,7 @@ pub struct ProbeResult {
 }
 
 fn probe_enabled() -> bool {
-    match env_optional_string("RAG_NATIVE_PROBE") {
+    match env_optional_string("AI_ROUTER_NATIVE_PROBE") {
         Some(value) => !matches!(
             value.to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
@@ -1015,10 +1015,10 @@ mod tests {
     /// backend's keys, the GPU runtimes' variables and the locale kept.
     #[test]
     fn a_probe_starts_with_an_emptied_environment() {
-        const SECRET: &str = "RAG_SD44_PROBE_INTERNAL_TOKEN";
+        const SECRET: &str = "AI_ROUTER_SD44_PROBE_INTERNAL_TOKEN";
         crate::env::set_for_test(SECRET, Some("a-full-token"));
         crate::env::set_for_test("CUDA_VISIBLE_DEVICES", Some("1"));
-        let output = probe_command("sh").args(["-c", "echo \"[${RAG_SD44_PROBE_INTERNAL_TOKEN-unset}][${CUDA_VISIBLE_DEVICES-unset}]\""]).output().unwrap();
+        let output = probe_command("sh").args(["-c", "echo \"[${AI_ROUTER_SD44_PROBE_INTERNAL_TOKEN-unset}][${CUDA_VISIBLE_DEVICES-unset}]\""]).output().unwrap();
         crate::env::set_for_test(SECRET, None);
         crate::env::set_for_test("CUDA_VISIBLE_DEVICES", None);
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[unset][1]");
@@ -1092,11 +1092,11 @@ mod tests {
         let empty_root_string = empty_root.to_string_lossy().to_string();
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_BIN", Some(llama_root_string.as_str())),
-                ("RAG_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
+                ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
                 ("LLAMA_CPP_BACKEND", None),
-                ("RAG_NATIVE_BACKEND", None),
+                ("AI_ROUTER_NATIVE_BACKEND", None),
                 ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
@@ -1124,11 +1124,11 @@ mod tests {
 
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_BIN", Some(llama_root_string.as_str())),
-                ("RAG_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
+                ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
                 ("LLAMA_CPP_BACKEND", None),
-                ("RAG_NATIVE_BACKEND", None),
+                ("AI_ROUTER_NATIVE_BACKEND", None),
                 ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
@@ -1155,13 +1155,13 @@ mod tests {
 
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_BIN", Some(llama_root_string.as_str())),
-                ("RAG_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
+                ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
                 // The OpenVINO directory is only searched automatically when
                 // an Intel accelerator is present; request it explicitly.
                 ("LLAMA_CPP_BACKEND", Some("openvino")),
-                ("RAG_NATIVE_BACKEND", None),
+                ("AI_ROUTER_NATIVE_BACKEND", None),
                 ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
@@ -1190,10 +1190,10 @@ mod tests {
 
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_LIBRARY_PATH", Some(env_root_string.as_str())),
                 ("LLAMA_CPP_BIN", Some(llama_root_string.as_str())),
-                ("RAG_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
+                ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
             ],
             || {
                 let selection = resolve_llama_embedding_binary().expect("selection");
@@ -1221,11 +1221,11 @@ mod tests {
 
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_LIBRARY_PATH", None),
                 ("LLAMA_CPP_BIN", Some(build_root.to_string_lossy().as_ref())),
                 (
-                    "RAG_NATIVE_BINARY_ROOT",
+                    "AI_ROUTER_NATIVE_BINARY_ROOT",
                     Some(prebuilt_root.to_string_lossy().as_ref()),
                 ),
             ],
@@ -1253,11 +1253,11 @@ mod tests {
 
         with_env(
             &[
-                ("RAG_NATIVE_PROBE", Some("0")),
+                ("AI_ROUTER_NATIVE_PROBE", Some("0")),
                 ("LLAMA_CPP_LIBRARY_PATH", None),
                 ("LLAMA_CPP_BIN", Some(llama_root.to_string_lossy().as_ref())),
                 (
-                    "RAG_NATIVE_BINARY_ROOT",
+                    "AI_ROUTER_NATIVE_BINARY_ROOT",
                     Some(empty_root.to_string_lossy().as_ref()),
                 ),
             ],
