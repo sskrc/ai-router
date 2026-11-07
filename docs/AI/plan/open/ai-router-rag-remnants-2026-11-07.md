@@ -74,7 +74,7 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
-| RN1 | インストーラが RAG-System を知らないようにする (§2)。`docs/connect-rag-system.md` を RAG-System へ移し、「アプリをつなぐ」の一般の文書を置く | | |
+| RN1 | インストーラが RAG-System を知らないようにする (§2)。`docs/connect-rag-system.md` を RAG-System へ移し、「アプリをつなぐ」の一般の文書を置く | | ✅ 2026-11-07。`cargo test --workspace --locked` 全部通過・`scripts/check-shell.sh` OK (shellcheck 0.11)・`unittest` 16 件 OK・`check-settings-example.py` OK・`check-doc-links.py` 0 broken・`check-code-doc-refs.py` OK。実機 (LXD での作成) は RN11。RAG-System 側へ移す元は [ai-router-rag-remnants-rn1-2026-11-07.md](../../prs/ai-router-rag-remnants-rn1-2026-11-07.md) |
 | RN2 | クレート `rag-core` → `ai-router-core` | | |
 | RN3 | 使われていない写しと、RAG-System の本体を指すコードを消す (§3) | RN2 | |
 | RN4 | 環境変数 `RAG_*` → `AI_ROUTER_*` (試験だけの名前も。チャットに移るものは除く) | RN3 | |

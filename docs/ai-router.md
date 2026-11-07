@@ -26,7 +26,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 
 - 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
-- セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・RAG-System 用のトークン)。RAG-System とは別のコンテナ ([setup.md](setup.md)、RAG-System からの使い方は [connect-rag-system.md](connect-rag-system.md))
+- セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・RAG-System 用のトークン)。RAG-System とは別のコンテナ ([setup.md](setup.md)、アプリからの使い方は [connect-apps.md](connect-apps.md))
 
 ## 組む・動かす
 
@@ -848,7 +848,7 @@ let answer = router.capabilities().await?;                                     /
 | `ai_router_url` (環境 `AI_ROUTER_URL`) | AI-Router の URL。空なら AI の機能は出ません |
 | `ai_router_token` (環境 `AI_ROUTER_TOKEN`、秘密) | AI-Router に出すトークン。設定画面と `/api/setup/defaults` は中身を出さず、空欄で保存すると設定済みのものが残ります |
 
-AI-Router のセットアップは、`rag-system` と `rag-index` のトークンを作り、`./ai-router-setup.sh tokens --env` で RAG-System の設定に書ける形で取り出せます ([connect-rag-system.md](connect-rag-system.md))。設定画面で変えれば、すぐ次の巡回から使います。
+AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前と型のトークンを作り、`./ai-router-setup.sh tokens <名前>` で取り出せます ([connect-apps.md](connect-apps.md))。設定画面で変えれば、すぐ次の巡回から使います。
 
 ### 使える機能は AI-Router の答え
 

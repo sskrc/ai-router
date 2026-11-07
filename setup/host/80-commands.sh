@@ -4,7 +4,7 @@
 #                  <dir> on this host, with no LXD (to read it, and for tests)
 #   apply-config   the settings again onto the container: the configuration is
 #                  written again and what reads a changed file is restarted
-#   tokens         the tokens made for a RAG-System (65-tokens.sh)
+#   tokens         the tokens made for the apps (65-tokens.sh)
 
 # The secrets of a render: the host's copy of the generated ones where there
 # is one (load_config_file read it), else stand-ins. A render asks no
@@ -69,7 +69,7 @@ cmd_apply_config() {
   run_timed_step "Pushing the settings and the installer" push_payload_support_files
   run_timed_step "Applying the configuration in the container" \
     lxc exec -t "$LXD_CONTAINER_NAME" -- bash /root/ai-router-install.sh --phase config
-  run_timed_step "Giving the RAG-System's tokens the setup's policy" ensure_rag_system_tokens
+  run_timed_step "Giving the apps' tokens the setup's policy" ensure_app_tokens
   run_timed_step "Configuring the LXD proxy device" configure_lxd_proxies
   log "Applied $CONFIG_FILE to $LXD_CONTAINER_NAME"
 }

@@ -44,7 +44,7 @@ AI_ROUTER_DATA_DIR|c|$AI_CONTAINER_DATA_DIR/router|AI-Router のデータの場�
 AI_ROUTER_SEARXNG_URL|c||AI-Router のチャットの Web 検索 (web_search) が使う SearXNG の URL。空なら Web 検索なし
 AI_ROUTER_YT_DLP|c|false|AI-Router のターンに yt-dlp のツール (yt_dlp_info / yt_dlp_search / yt_dlp_download) を出すか。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く
 AI_ROUTER_EXTRA_TOML|c||ai-router.toml の末尾にそのまま足す TOML ([groups.gpu1] の vram_mb、[harness] の mcp_servers・mcp_roots・mcp_timeout_seconds、[turns] の code_sandbox・http_request、[arbiter] など。docs/ai-router.md)
-AI_ROUTER_RAG_TOKENS|c|true|RAG-System 用の短い範囲のトークン (rag-system と rag-index) を作るか。作ったトークンはコンテナの /etc/ai-router/tokens/ に (root の 0600)、RAG-System へは ./ai-router-setup.sh tokens で渡す (docs/connect-rag-system.md)
+AI_ROUTER_APP_TOKENS|c||セットアップが作るアプリのトークン。<名前>:<型> をカンマで区切る (名前は運用者が付ける。型は app = アプリが自分の仕事で呼ぶ、index = アプリの背景のワーカーが呼ぶ短い範囲。例 my-app:app,my-app-index:index)。作ったトークンはコンテナの /etc/ai-router/tokens/ に (root の 0600)、アプリへは ./ai-router-setup.sh tokens <名前> で渡す (docs/connect-apps.md)
 INSTALL_AI_WORKER|c|true|AI サービス個別スイッチ (INSTALL_AI_*) の一括既定値
 INSTALL_AI_YOMITOKU|c|$INSTALL_AI_WORKER|OCR サービス ai-yomitoku を有効化 (ポートは deploy/ai-services.json)
 INSTALL_AI_FACE|c|$INSTALL_AI_WORKER|顔認識サービス ai-face を有効化 (ポートは deploy/ai-services.json)

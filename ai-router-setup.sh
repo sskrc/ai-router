@@ -5,12 +5,11 @@ set -Eeuo pipefail
 #   settings [--toml]                       設定リファレンスの表示 (セットアップは実行しない)
 #   render <dir> [--dev] [設定ファイル]      コンテナに書く設定を <dir> に書き出す (LXD を使わない)
 #   apply-config [--dev] [設定ファイル]      設定だけを当て直す (変わったファイルを読むものだけ再起動)
-#   tokens [rag-system|rag-index|--env] [--dev] [設定ファイル]
-#                                           RAG-System 用に作ったトークンを表示する (docs/connect-rag-system.md)
+#   tokens [<名前>] [--dev] [設定ファイル]    アプリ用に作ったトークンを表示する (名前が無ければ名前の一覧。docs/connect-apps.md)
 COMMAND=setup
 SETTINGS_ARGS=()
 RENDER_DIR=""
-TOKENS_ARG=rag-system
+TOKENS_ARG=
 case "${1:-}" in
   settings)
     COMMAND=settings
@@ -31,7 +30,7 @@ case "${1:-}" in
   tokens)
     COMMAND=tokens
     shift
-    if [[ "${1:-}" == rag-system || "${1:-}" == rag-index || "${1:-}" == --env ]]; then
+    if [[ -n "${1:-}" && "$1" != --dev && "$1" != *.toml ]]; then
       TOKENS_ARG="$1"
       shift
     fi

@@ -63,7 +63,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 ./ai-router-setup.sh --dev                                 # 開発用: コンテナ ai-router-dev に、この作業ツリーをマウントして入れる
 ```
 
-手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、RAG-System とのつなぎ方 (URL とトークン) は [docs/connect-rag-system.md](docs/connect-rag-system.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
+手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、アプリとのつなぎ方 (URL とトークン) は [docs/connect-apps.md](docs/connect-apps.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
 
 ## RAG-System から使われる形
 

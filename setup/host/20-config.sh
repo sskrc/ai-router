@@ -120,7 +120,7 @@ source_config() {
   apply_setting_defaults
 
   validate_bool AI_ROUTER_ADMIN_PUBLIC
-  validate_bool AI_ROUTER_RAG_TOKENS
+  validate_app_tokens
   validate_bool AI_ROUTER_YT_DLP
   local install
   for install in INSTALL_OLLAMA INSTALL_AI_WORKER INSTALL_AI_YOMITOKU INSTALL_AI_FACE INSTALL_AI_CLIP \

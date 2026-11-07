@@ -1,6 +1,6 @@
 # セットアップ
 
-AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤・Docker などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-rag-system.md](connect-rag-system.md))。同じ機械に両方を置くときも、コンテナは別です。
+AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤・Docker などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-apps.md](connect-apps.md))。同じ機械に両方を置くときも、コンテナは別です。
 
 ## 使い方
 
@@ -28,8 +28,8 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 # コンテナに書く設定ファイルを、LXD を使わずにディレクトリへ書き出す (中身の確認に)
 ./ai-router-setup.sh render /tmp/out [--dev] [設定ファイル]
 
-# RAG-System に渡すトークンを表示する (docs/connect-rag-system.md)
-./ai-router-setup.sh tokens --env [--dev]
+# アプリ用に作ったトークンの名前の一覧と、1 つの表示 (docs/connect-apps.md)
+./ai-router-setup.sh tokens [<名前>] [--dev]
 ```
 
 設定ファイル (`ai-router-deploy.toml`・`ai-router-dev.toml`) は git に入れません。置くのは、リポジトリ直下だけです。流すのは **git の作業ツリー**で、コンテナに送るのは git が追うファイルだけです (`git ls-files`)。
@@ -70,7 +70,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 - 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、Caddy の設定、systemd のユニット、サービスの起動
 - `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
 
-ホスト側の `main` を最後まで流すと、最初の管理トークン (完了の表示に 1 回だけ) と、RAG-System 用のトークンが作られます。
+ホスト側の `main` を最後まで流すと、最初の管理トークン (完了の表示に 1 回だけ) と、`AI_ROUTER_APP_TOKENS` に書いたアプリのトークンが作られます。
 
 ### 入るもの
 
@@ -109,7 +109,7 @@ TOML のキー名がそのまま設定名で、セクションは整理用です
 | `AI_ROUTER_PORT` | ホストの公開ポート (既定 28090。dev は 28190) |
 | `AI_ROUTER_PUBLIC_URL` | 呼び手が使う URL (https のプロキシの前に置くなら、その https:// の URL) |
 | `AI_ROUTER_ADMIN_PUBLIC` | 管理画面と管理の API を外に出すか (既定 false) |
-| `AI_ROUTER_RAG_TOKENS` | RAG-System 用のトークンを作るか (既定 true) |
+| `AI_ROUTER_APP_TOKENS` | アプリのトークンを作る。`<名前>:<型>` をカンマで区切る (型は `app`・`index`。既定は空) |
 | `AI_ROUTER_EXTRA_TOML` | `ai-router.toml` に足す TOML (GPU の量・MCP・`[turns]`・`hide_paths` など。[docs/ai-router.md](ai-router.md)) |
 | `INSTALL_OLLAMA`・`INSTALL_AI_WORKER`・`INSTALL_AI_*` | 何を入れるか |
 | `ENABLE_GPU` | GPU のパススルー (`auto`・`none`・GPU の UUID・JSON) |
@@ -124,7 +124,7 @@ AI-Router の設定ファイル (`/etc/ai-router/ai-router.toml`) は、この�
 ## トークン
 
 - **管理トークン** (`{"admin": true}`): 完了の表示に 1 回だけ出ます (ハッシュだけが残る)。無くしたら、コンテナの中で作り直します: `echo '{"admin": true}' | lxc exec -T <コンテナ> -- ai_router token create --name <名前> --policy -`
-- **RAG-System 用** (`rag-system`・`rag-index`): 作ってコンテナの `/etc/ai-router/tokens/` に置きます (root の 0600)。取り出し方と使い方は [docs/connect-rag-system.md](connect-rag-system.md)
+- **アプリ用** (`AI_ROUTER_APP_TOKENS` の名前): 作ってコンテナの `/etc/ai-router/tokens/` に置きます (root の 0600)。取り出し方と使い方は [docs/connect-apps.md](connect-apps.md)
 
 ## TLS で公開する
 

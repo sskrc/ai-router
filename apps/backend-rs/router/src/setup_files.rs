@@ -118,10 +118,10 @@ fn the_data_directory_may_not_be_a_parent_of_what_the_converters_need() {
     }
 }
 
-/// The token the setup makes for the RAG-System: a policy the router takes, with every kind of
+/// The token of type `app` the setup makes for an app: a policy the router takes, with every kind of
 /// service, and not the admin's.
 #[test]
-fn the_policy_of_the_rag_system_token_is_one_the_router_takes() {
+fn the_policy_of_the_app_token_is_one_the_router_takes() {
     let script = setup_sources();
     assert!(script.contains("\nai_router_app_policy() {\n"));
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deploy/ai-services.json");
@@ -217,7 +217,7 @@ fn the_site_that_opens_the_router_limits_the_body() {
     assert!(site.contains("request_body") && site.contains("max_size 2GB"), "{site}");
 }
 
-/// The token of the RAG-System's index workers (RS-12): a policy the router takes, for the models the indexing calls and nothing of the
+/// The token of an app's index workers, type `index` (RS-12): a policy the router takes, for the models the indexing calls and nothing of the
 /// router's tools or files, and not the chat's.
 #[test]
 fn the_policy_of_the_index_token_is_only_what_the_indexing_calls() {
@@ -231,8 +231,8 @@ fn the_policy_of_the_index_token_is_only_what_the_indexing_calls() {
     assert!(policy.tools.providers.is_empty() && policy.mcp_servers.is_empty(), "none of the router's tools");
     assert_eq!(policy.files_bytes, 0, "no room for files");
     assert!(!policy.skip_confirmation && !policy.admin && !policy.external_providers);
-    // The two tokens are made, kept in a file each and handed over by `tokens`.
-    assert!(script.contains("RAG_SYSTEM_TOKEN_NAMES=(rag-system rag-index)") && script.contains("rag-index) ai_router_index_policy ;;"));
+    // The type `index` of an app's token (AI_ROUTER_APP_TOKENS) takes this policy.
+    assert!(script.contains("index) ai_router_index_policy ;;"));
 }
 
 /// Ollama's port has an owner table like the others': loaded by Ollama's own start (so it is in place before Ollama listens, and

@@ -30,12 +30,21 @@ Useful commands:
   ./ai-router-setup.sh apply-config$([[ "$DEV_MODE" == "true" ]] && printf ' --dev')   # after editing $CONFIG_FILE
 
 EOT
-  if [[ "${AI_ROUTER_RAG_TOKENS:-true}" == "true" ]]; then
+  if [[ -n "${AI_ROUTER_APP_TOKENS:-}" ]]; then
     cat <<EOT
-To connect a RAG-System (docs/connect-rag-system.md): its AI_ROUTER_URL is
-$router_url, and its tokens are made for it. They are secrets, so they are not
-printed here. To print them (to a terminal or a file you choose):
-  ./ai-router-setup.sh tokens --env$([[ "$DEV_MODE" == "true" ]] && printf ' --dev')   # AI_ROUTER_URL, AI_ROUTER_TOKEN, AI_ROUTER_WORKER_TOKEN
+To connect an app (docs/connect-apps.md): its AI-Router URL is $router_url, and
+the tokens in AI_ROUTER_APP_TOKENS are made for it. They are secrets, so they
+are not printed here. To list their names, and to print one (to a terminal or a
+file you choose):
+  ./ai-router-setup.sh tokens$([[ "$DEV_MODE" == "true" ]] && printf ' --dev')
+  ./ai-router-setup.sh tokens <name>$([[ "$DEV_MODE" == "true" ]] && printf ' --dev')
+
+EOT
+  else
+    cat <<EOT
+To connect an app (docs/connect-apps.md): make it a token, either with
+AI_ROUTER_APP_TOKENS in $CONFIG_FILE (name:type, then ./ai-router-setup.sh apply-config) or
+by hand in the container (ai_router token create --name <name> --policy <file>).
 
 EOT
   fi
