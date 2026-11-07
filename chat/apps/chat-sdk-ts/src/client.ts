@@ -1,4 +1,6 @@
-import type { FileObject, HostResult, HostResultAnswer, SessionTokenRequest, SessionTokenResponse, StopAnswer, TurnBody, TurnStreamEvent } from '@sskrc/ai-router-types/turn';
+// The short tokens are AI-Router's until the chat server makes them (C5, P2 of chat-product-split-2026-11-07.md): their types are the AI types'.
+import type { SessionTokenRequest, SessionTokenResponse } from '@sskrc/ai-router-types/turn';
+import type { FileObject, HostResult, HostResultAnswer, StopAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
 import { AiRouterError, errorFromResponse, unreachable } from './errors.js';
 import { readSse } from './sse.js';
 
@@ -42,7 +44,7 @@ type Json = Record<string, unknown> | unknown[];
 /**
  * AI-Router's HTTP API, one method for each call a server makes. It speaks
  * what the router speaks (docs/ai-router.md) and adds nothing: the bodies and the
- * events are the types of `@sskrc/ai-router-types/turn`, and a mistake is an
+ * events are the types of `@sskrc/chat-types/turn`, and a mistake is an
  * `AiRouterError` that keeps the router's `code`.
  */
 export class AiRouterClient {

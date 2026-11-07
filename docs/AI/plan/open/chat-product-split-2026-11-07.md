@@ -335,6 +335,8 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 
 **`ai-types` は持ち主で分ける。** `turn`・`hostTools`・`chatTools` はチャットのリポジトリ、`arbiter`・`aiSettings` は AI-Router が持つ。`aiApi`・`userJobs` は `contract` が生成している。行き先は P1 で決める (`userJobs` は §7 の G2 も見る)。
 
+実装で決めたこと (P1・G2・P4・G4、[chat-product-split-p-2026-11-08.md](../../prs/chat-product-split-p-2026-11-08.md)): チャットの型の置き場は `chat/apps/chat-types` (`@sskrc/chat-types`。`turn`・`hostTools`・`chatTools`・`chatApi`・`chatJobs`)。`aiApi` は `ChatModelRow` ごと `chatApi` へ移した (`AiStatus` が `ChatModelRow` を持つので、一部だけ動かすと AI-Router の型がチャットの型に頼る逆向きになる。Rust の `chat_api.rs`・`conversations.rs` も `ai-contract` から `ai-host-contract` へ)。`ThinkingLevel`・`ThinkingSupport` は Rust の定義を `ai-contract` に残し (`llm-wire`・`ai-router-client`・`core` が使う)、チャットの TS には同じ型から宣言を書く。`userJobs` は AI-Router (`ai-contract`) に残り (RAG-System が使う)、チャットのジョブの行は同じ形の新しい型 `ChatJob` ほか (`host-contract/src/jobs.rs`)。ターンの型 (`turn`・`chatTools`) を書く試験は、チャットサーバーの `turns/ts_tests.rs` (サーバーの型に試験でだけ `TS` を付ける)。**短いトークンの 3 つの型 (`Narrowing` ほか) はチャットの型に無い**: AI-Router の形はチャットの形 (§3) と違い、形は C5 が決めるので、SDK だけが当面 `@sskrc/ai-router-types/turn` から読む (番人の例外、C5・P2 で外れる)。AI-Router の `apps/ai-types` の `turn`・`chatTools`・`hostTools` は、`router/src/turns/wire.rs` の試験が書くので A1 まで凍った写しで残る。`e2e-kit` の写しの指紋の試験は chat-ui に置いた。
+
 ## 7. RAG-System の名残を取る (チャットの側)
 
 調査 [rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) の §1 の名残を、分ける作業の中で取る。分ける作業で同じファイルを触るからである。
@@ -398,13 +400,13 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | C6 | チャットサーバーの `/v1/capabilities` (出す道具・接続の先のモデル・上限・死活)。`tools` は、トークンでも短いトークンでも、狭めた後の組を返す | C2 | |
 | C7 | 試験: `router/src/turns/tests.rs` (1,076 行) を写し、互換 API の模擬のサーバーで流す。ハーネスの試験はそのまま | C2〜C6 | |
 | B1 | 基盤を `chat/apps/backend-rs/base` に写し、`rag-core` への path 依存を外す。ずれて困るものには同じ形の試験を置く。C1 の注記: チャットサーバー自身のコードは環境変数を読まないが、使っている core の部品が読む (`logging::init` の `RUST_LOG`・`FS_LOG_FORMAT`、変換の子の `FS_CONVERTER_*`、Ollama の窓の `AI_OLLAMA_NUM_CTX_*` ほか)。写すときに、チャットの読む所を 1 つにする | C2 | |
-| P1 | `ai-types` を持ち主で分ける (チャットの型は `chat/apps/chat-types`)。生成の試験を合わせる | C0 | |
+| P1 | `ai-types` を持ち主で分ける (チャットの型は `chat/apps/chat-types`)。生成の試験を合わせる | C0 | ✅ 2026-11-08。`chat/apps/chat-types` (`@sskrc/chat-types`: `turn`・`hostTools`・`chatTools`・`chatApi`・`chatJobs`)。生成はチャットの側の試験 (`host-contract` と `server/src/turns/ts_tests.rs`) が `chat/apps/chat-types/src/` に書き、作り直した結果は前の `ai-types` と同じ (見出しと import だけ違う)。番人の例外 2 つ (`hostTools` の書き出し先・chat-ui の `link:`) を外した。残るのは SDK の短いトークンの型だけ (C5・P2)。AI-Router の `apps/ai-types` の `turn`・`chatTools`・`hostTools` は凍った写しで A1 まで。chat 4 つのパッケージの tsc・ESLint・vitest (chat-ui 315・SDK 71)・build、`cargo test --workspace --all-features` (harness 187・host-contract 6・server 80)・clippy 警告 0、`pack-packages.sh`。記録 [chat-product-split-p-2026-11-08.md](../../prs/chat-product-split-p-2026-11-08.md) |
 | P2 | SDK をチャットサーバーに向け、名前を `@sskrc/chat-sdk` にする。`example-minimal-chat`・chat-ui の文書も。C1 の注記: SDK は `files` の出来事の `event.files` しか読まず、`not_kept` を捨てている (`chat-sdk-ts/src/chat.ts`)。チャットサーバーは、C4 までターンのファイルを `not_kept` で知らせる。C1 の新しいコード (`router_not_configured` 500・`router_token_missing` 403・`router_token_refused` 424・`router_unavailable` 503・`not_yet` 501) を SDK の誤りの読み方 (`errors.ts` の `temporary`) と文書に入れる | C5・C6 | |
-| P4 | `e2e-kit` を `chat/apps/e2e-kit` に写す | C0 | |
+| P4 | `e2e-kit` を `chat/apps/e2e-kit` に写す | C0 | ✅ 2026-11-08。写しを chat-ui の `examples/check.mjs` と最小の例の `check/check.mjs` が読む。番人の例外 (`apps/e2e-kit/chrome.mjs`) を外した。ずれは同じ指紋の試験 (`e2eKitCopy.test.ts`)。chat-ui の `check:example` 8 件・最小の例 15 件。記録は P1 と同じ |
 | G1 | chat-ui の文から RAG-System の道具と概念を外す。「できること」は capabilities とアプリが渡す項目から組み立てる (§7) | C6 | |
-| G2 | chat-ui が `userJobs` を読むのをやめ、道具の進みをチャットの型にする。`ChatModelRow`・`ThinkingLevel` もチャットの型へ | P1 | |
+| G2 | chat-ui が `userJobs` を読むのをやめ、道具の進みをチャットの型にする。`ChatModelRow`・`ThinkingLevel` もチャットの型へ | P1 | ✅ 2026-11-08。道具の進みは `ChatJob` ほか (`host-contract/src/jobs.rs`、`userJobs` と同じ形)。`ChatModelRow` は `AiStatus` の中の型なので `aiApi` ごと `chatApi` へ (Rust の `chat_api.rs`・`conversations.rs` も `ai-contract` から `host-contract` へ)。`ThinkingLevel` は `chatApi` に宣言。chat-ui は `@sskrc/ai-router-types` を読まない。記録は P1 と同じ |
 | G3 | chat-ui の番人を置く。ハーネスの番人に小文字の `rag-system` と `RAG_` を足す | G1・G2・G4・G5 | |
-| G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | |
+| G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | ✅ 2026-11-08。`/api/app/chat/attachments/<id>`・`/api/app/files/<uuid>`、起点は `https://app.example`。chat-ui の `src/` に `/api/fs` は無い。chat-ui vitest 315 件。記録は P1 と同じ |
 | G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を ai-chat の名前 (`AI_CHAT_*`・`ai-chat-*`) に。C1 の注記: チャットサーバーが core を通して読む環境変数 (ログの `FS_LOG_FORMAT`、`FS_CONVERTER_*` ほか、B1 の注記) も `AI_CHAT_*` にする。サンドボックスの像の既定の名前は、C1 から `ai-chat-code-sandbox:1` | B1 | |
 | D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・K2・G1〜G5・G9〜G11・RN9・N-2 の確認 | |
 | G6 | chat-ui が求める CSS 変数を取り決めとして文書にし、違う色のアプリで確かめる | D1 | |

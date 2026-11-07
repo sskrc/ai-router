@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
-import type { JobKind, UserJob } from '@sskrc/ai-router-types/userJobs';
-import type { ApprovalCard } from '@sskrc/ai-router-types/hostTools';
-import type { ChatToolInfo } from '@sskrc/ai-router-types/chatTools';
+import type { ChatJobKind, ChatJob } from '@sskrc/chat-types/chatJobs';
+import type { ApprovalCard } from '@sskrc/chat-types/hostTools';
+import type { ChatToolInfo } from '@sskrc/chat-types/chatTools';
 import type { OpenPanels } from './openPanels';
 import type { ChatFileRecord } from './chatTransport';
 import type { PendingOperation, PresentedFileItem, ToolTraceItem } from './chatTypes';
@@ -27,19 +27,23 @@ export interface ChatHostUser {
 }
 
 /** A job the chat started, as the app learns of it before the server says more. */
-export type JobSeed = Partial<UserJob> & { id: string; kind: JobKind };
+export type JobSeed = Partial<ChatJob> & { id: string; kind: ChatJobKind };
 
-/** The jobs the app follows; the chat starts none itself, it hands them over and reads how far they got. */
+/**
+ * The jobs the app follows; the chat starts none itself, it hands them over and reads how far they got.
+ * A row is the chat's own `ChatJob` (`@sskrc/chat-types/chatJobs`): an app whose jobs have a type of its
+ * own hands over rows of that shape, and the chat reads no type of the app's.
+ */
 export interface ChatHostJobs {
     /** The jobs the app follows now. */
-    list: readonly UserJob[];
+    list: readonly ChatJob[];
     /** Follow a job the chat started. `downloaded`: never fetch its output here (a job of a conversation opened again). */
     track: (seed: JobSeed, options?: { downloaded?: boolean }) => void;
     /**
      * The server's record of a job: `gone` when it has none (it restarted, or
      * the job expired). Rejects when the server cannot be reached; ask again later.
      */
-    look: (id: string) => Promise<UserJob | 'gone'>;
+    look: (id: string) => Promise<ChatJob | 'gone'>;
 }
 
 /** The file viewer, laid over the chat. */
@@ -157,7 +161,7 @@ export interface ChatHost {
     tools: ChatTools;
     /**
      * Where the app serves the page a simulation runs in: the address of the
-     * package's `simulation-host.html` (`@rag-system/chat-ui/assets/…`), which
+     * package's `simulation-host.html` (`@sskrc/chat-ui/assets/…`), which
      * the app puts out with its two files and the policies they need
      * (README.md of the package). **No default**: an app that does not serve
      * them gives none, and the chat does not offer to run a simulation (it

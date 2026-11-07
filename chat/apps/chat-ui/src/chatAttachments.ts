@@ -1,5 +1,5 @@
 import type { ChatAttachment, ChatAttachmentPayload } from './chatTypes';
-import type { JobOutput } from '@sskrc/ai-router-types/userJobs';
+import type { ChatJobOutput } from '@sskrc/chat-types/chatJobs';
 import type { ChatTransport } from './chatTransport';
 import { randomUUID } from '@sskrc/ui-kit/utils/randomId';
 import { CAMERA_FRAME_MIME, CAMERA_FRAME_NAME } from './cameraCapture';
@@ -488,7 +488,7 @@ export const isScoreAttachment = (attachment: Pick<ChatAttachment, 'mime' | 'nam
  * user's storage, read by their id; the size is not known here, so none is
  * shown.
  */
-export const jobOutputAttachments = (outputs: JobOutput[], fileUrl: ChatTransport['fileUrl']): ChatAttachment[] => outputs.flatMap((output): ChatAttachment[] => {
+export const jobOutputAttachments = (outputs: ChatJobOutput[], fileUrl: ChatTransport['fileUrl']): ChatAttachment[] => outputs.flatMap((output): ChatAttachment[] => {
     if (!output.uuid) return [];
     const ext = fileExtension(output.name);
     const previewUrl = fileUrl(output.uuid);

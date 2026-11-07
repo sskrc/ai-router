@@ -229,7 +229,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 回答はモデルが書くそばから回答欄に流れます (`draft_token`)。SSE の粒度は、モデルのストリームの 1 チャンクが 1 イベントです (分け直さない)。
 
-画面へ流す出来事の型は、サーバーの Rust (`chat/apps/backend-rs/harness/src/wire.rs` の `LoopEvent` と、ツールの結果 `ToolResult`) から試験が書き出します (`apps/ai-types/src/turn.generated.ts` の `ScreenEvent`、`@sskrc/ai-router-types/turn`)。チャットは、この型で出来事を読みます (`chat/apps/chat-ui/src/chatStreamEvents.ts`)。AI-Router の流れの出来事 (`TurnStreamEvent`) とは、ループが作る出来事 (`thinking`・`tool_draft`・`tool_start`・`assistant_text`・`context`・`todo`・`status`・`subagent_*`) の型が同じで、名前と形が違うのは次の 3 つです。`draft_token`・`token` は AI-Router では `content`。`tool_result`・`tool_error` は `tool_end` (`ok` つき) で、カード (`pending_operation`) は `approval_required`・`ask_user` の別の出来事になります。会話の行を書くサーバーが言う `session`・`tool_progress`・`metadata`・`done` は、AI-Router は流しません (`turn_started`・`files`・`error`・`turn_end`・`operation_done`・`host_tool_call` は AI-Router だけの出来事です)。
+画面へ流す出来事の型は、サーバーの Rust (`chat/apps/backend-rs/harness/src/wire.rs` の `LoopEvent` と、ツールの結果 `ToolResult`) から試験が書き出します (`chat/apps/chat-types/src/turn.generated.ts` の `ScreenEvent`、`@sskrc/chat-types/turn`。書く試験はチャットサーバーの `turns/ts_tests.rs`)。チャットは、この型で出来事を読みます (`chat/apps/chat-ui/src/chatStreamEvents.ts`)。AI-Router の流れの出来事 (`TurnStreamEvent`) とは、ループが作る出来事 (`thinking`・`tool_draft`・`tool_start`・`assistant_text`・`context`・`todo`・`status`・`subagent_*`) の型が同じで、名前と形が違うのは次の 3 つです。`draft_token`・`token` は AI-Router では `content`。`tool_result`・`tool_error` は `tool_end` (`ok` つき) で、カード (`pending_operation`) は `approval_required`・`ask_user` の別の出来事になります。会話の行を書くサーバーが言う `session`・`tool_progress`・`metadata`・`done` は、AI-Router は流しません (`turn_started`・`files`・`error`・`turn_end`・`operation_done`・`host_tool_call` は AI-Router だけの出来事です)。
 そのステップがツールを呼んだとき、または上の差し戻しに当たったときは、流した文章を回答欄から外してトレースに移します (`assistant_text`)。差し戻したものは点線の枠に理由を添えて表示し、読み込み直しても残ります。
 この流し方を変える設定はありません。
 
@@ -331,7 +331,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 確認が要らないときは、すぐ `phase: execute` で呼びます。呼び手が 10 分以内に答えなければ、モデルに「答えませんでした」と返して続けます。
 - 「常に許可」の鍵は `host:<呼び手の id>:<カードの approval_key>` です (カードに書かれている。`approval_key` が無ければツールの名前)。呼び手が組み込みのツールの鍵と同じ綴りを書いても、通りません。
 - カードのクリックは、ターンとは別のリクエストです。ターンが始まるとき、そのターンの呼び手を (利用者, 呼び手の id) で覚え、カードを承認すると、その呼び手に `execute` を頼みます。再起動すると呼び手のつながりは消えるので、再起動の前に作ったカードは「つながっていません」で断り、カードは残ります。
-- 型 (`ApprovalCard` ほか) は `apps/ai-types/src/hostTools.generated.ts` (`@sskrc/ai-router-types`) に、試験が書き出します。
+- 型 (`ApprovalCard` ほか) は `chat/apps/chat-types/src/hostTools.generated.ts` (`@sskrc/chat-types/hostTools`) に、`ai-host-contract` の試験が書き出します。
 - 画面は、カードを次のように描きます (ai-router-2026-11-01.md F4、`chat/apps/chat-ui/src/ApprovalCard.tsx`)。見出し (「実行確認が必要です」) と「実行」「常に許可」「却下」のボタンはチャットのもので、どのカードも同じです。その間の本文は、`ChatHost.cardKinds` (種類 → 描く部品) に登録された描き方で描きます。引く名前は、アプリのカード (`host_tool`) ではそのアプリが付けた `ApprovalCard::kind`、サーバー自身の確認待ち (編集・移動・MCP など) ではその操作の `kind` です。登録の無い種類は、汎用の描き方で `title`・`summary`・`preview` を描きます。`preview` は `format` で描き分け、`diff` は差分 (+/− の行数つき)、`markdown` は返事と同じ Markdown (画像は、チャットが読み込んでよい所のものだけ)、`json` は送る引数、`text` はそのままの文字です。長い中身は 8 行か 800 文字から先を畳みます。`json` は、キーの名前に `secret`・`token`・`password`・`api_key`・`authorization`・`cookie`・`session`・`credential` などを含む値を `[伏せ字: N 文字]` に伏せます (MCP のカードと同じ決まり)。RAG-System は、自分の操作の種類 (ファイルのツール・MCP・生成など) を `components/RagSystemChat/ragCardKinds.ts` で登録しています。
 - 呼び手の答えには、ほかに次の欄があります。`done` の `sources` (答えの根拠として画面に並べるもの)・`images` (モデルに見せる画像、base64)・`data` (結果のほかの欄。画面のイベントにそのまま出る)、`failed` の `message_without_content` (読みを確認する行へは、ファイルの中身を引いた文)、カードの `fields` (呼び手が自分の描き方を登録した `kind` の、描くための欄)。`preview` への `done` は「承認するものが無い」(フォルダが既にある、など) で、カードは作りません。
 - この段では、タスクの子 (`task`) には、サーバー自身の呼び手 (ファイル) のツールだけを渡し、アプリが渡したツールは渡しません。
@@ -359,9 +359,9 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### チャットの画面を組み込む (カスタム要素 `<ai-chat>`)
 
-チャットの画面は `chat/apps/chat-ui` (`@rag-system/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `chat/apps/chat-ui/README.md`)。
+チャットの画面は `chat/apps/chat-ui` (`@sskrc/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `chat/apps/chat-ui/README.md`)。
 
-- 要素は light DOM に描き、`import '@rag-system/chat-ui/register'` で登録します。属性 (`theme`・`locale`・`embedded`・`autofocus`・`selected-file-uuid`) と、プロパティ `transport` (`ChatTransport`。必須)・`host` (`ChatHost` のうちアプリが持つ分。残りは何も描かない既定)・`colors` (`--chat-*` の変数) を受けます。
+- 要素は light DOM に描き、`import '@sskrc/chat-ui/register'` で登録します。属性 (`theme`・`locale`・`embedded`・`autofocus`・`selected-file-uuid`) と、プロパティ `transport` (`ChatTransport`。必須)・`host` (`ChatHost` のうちアプリが持つ分。残りは何も描かない既定)・`colors` (`--chat-*` の変数) を受けます。
 - 訳は要素が自分の i18next の実体で持つので、ページに i18next が無くても動きます。RAG-System のように React でチャットを持つアプリは、ui-kit とチャットの訳の束を自分の i18next に足します。
 - シミュレーションのページは、パッケージが配ります (次の `create_simulation` の節)。場所は `ChatHost.simulationPage` で渡し、既定はありません。
 - 要素が `<body>` から外れると、React の root・ダイアログ・キーボードの listener を全部片づけます。複数の要素は互いに独立です。
@@ -837,7 +837,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 1. アプリが枠に入れるのは `simulation-host.html` (サンドボックス、opaque origin。RAG-System では `/simulation-host.html`)。ここは、中の枠 (`simulation-frame.html`) を作って文書を渡す自分の小さなスクリプトだけを動かし、`frame-src 'self'` を持つ。ページが自分の枠を別のアドレスへ送る (`location.href = 'https://…?d=読んだ中身'`) のは、CSP の指示では止められず、**その枠を持つページの `frame-src` だけが止める** (試験で確かめた。Navigation API は、サンドボックスの枠の cross-origin の移動では発火しないので使えない)。そのためにアプリが直接ではなく、このページを挟む。
 2. その中の `simulation-frame.html` が、モデルの書いたページを書き込まれて動く。サンドボックスに `allow-same-origin` が無く (セッションもストレージも親の文書も読めない)、ポップアップ・フォーム・上の画面の移動も無い。CSP は `default-src 'none'` で、インラインのスクリプトとスタイルと、`data:`・`blob:` の画像・音・フォントだけを許す。`fetch`・XHR・WebSocket・EventSource・ビーコン・画像・スクリプト・スタイルシート・フレーム・ワーカー・フォームの送信は、どれも外へ出ない。
 
-2 つのページ (とホストページの `simulation-host.js`) は**チャットのパッケージが配ります** (`chat/apps/chat-ui/assets/`、`@rag-system/chat-ui/assets/…` の `exports`)。置き場所は組み込む側が `ChatHost.simulationPage` (ホストページの URL) で渡し、**既定はありません**。渡さないアプリのカードは「このアプリでは使えません」と言い、ソースの表示だけが残ります。RAG-System は `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、パッケージの `exports` 越しにこの 3 つのファイルを束 (dev ではサーバーの応答) に入れ、ルートに置きます。リポジトリに写しはありません。方針はアプリの持ち物で、組み込む側がこのページを配って満たすことは `chat/apps/chat-ui/README.md` にあります。
+2 つのページ (とホストページの `simulation-host.js`) は**チャットのパッケージが配ります** (`chat/apps/chat-ui/assets/`、`@sskrc/chat-ui/assets/…` の `exports`)。置き場所は組み込む側が `ChatHost.simulationPage` (ホストページの URL) で渡し、**既定はありません**。渡さないアプリのカードは「このアプリでは使えません」と言い、ソースの表示だけが残ります。RAG-System は `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、パッケージの `exports` 越しにこの 3 つのファイルを束 (dev ではサーバーの応答) に入れ、ルートに置きます。リポジトリに写しはありません。方針はアプリの持ち物で、組み込む側がこのページを配って満たすことは `chat/apps/chat-ui/README.md` にあります。
 
 両方の方針は `deploy/content-security-policies.env` の `SIMULATION_HOST_CONTENT_SECURITY_POLICY`・`SIMULATION_FRAME_CONTENT_SECURITY_POLICY` に 1 つずつあり、Caddy (`80-caddy.sh` の `FRONTEND_OWN_POLICY_FILES`) が 2 つのページに付けます。DNS の先読みと `Referer` も止めるため、`X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` を付けます。vite の開発サーバーはヘッダーを送らないので、各ページが同じ方針を `<meta>` にも持ち、試験が 2 つを突き合わせています。
 

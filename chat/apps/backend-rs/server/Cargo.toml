@@ -57,4 +57,10 @@ toml = { version = "1.1", default-features = false, features = ["std", "serde", 
 
 [dev-dependencies]
 tokio = { version = "1.42.0", features = ["test-util"] }
+# The tests write the TypeScript of the turn API into `chat/apps/chat-types`
+# (`turns::ts_tests`): the wire types derive `TS` in tests, and the harness's and
+# the host contract's do with their feature.
+ts-rs = "12.0.1"
+ai-harness = { path = "../harness", features = ["test-support", "ts"] }
+ai-host-contract = { path = "../host-contract", features = ["ts"] }
 tower = { version = "0.5", features = ["util"] }

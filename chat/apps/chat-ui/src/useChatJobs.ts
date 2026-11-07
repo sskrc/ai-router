@@ -1,12 +1,12 @@
 import { useRef } from 'react';
 import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
-import type { JobKind } from '@sskrc/ai-router-types/userJobs';
+import type { ChatJobKind } from '@sskrc/chat-types/chatJobs';
 import { useChatHost, type JobSeed } from './chatHost';
 
 type JobFields = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
-const KINDS: readonly JobKind[] = ['conversion', 'upscale', 'separation', 'dubbing'];
-const kindOf = (value: unknown): JobKind => KINDS.find((kind) => kind === value) ?? 'conversion';
+const KINDS: readonly ChatJobKind[] = ['conversion', 'upscale', 'separation', 'dubbing'];
+const kindOf = (value: unknown): ChatJobKind => KINDS.find((kind) => kind === value) ?? 'conversion';
 
 /** A job's id. */
 export const chatJobId = (job: JobFields) => String(job.job_id || '').trim();

@@ -29,6 +29,7 @@ version = "0.2.0"
 dependencies = [
  "ai-contract",
  "ai-harness",
+ "ai-host-contract",
  "ai-router-client",
  "ai-router-core",
  "async-trait",
@@ -51,6 +52,7 @@ dependencies = [
  "toml",
  "tower",
  "tracing",
+ "ts-rs",
  "url",
 ]
 

@@ -1,12 +1,12 @@
-import type { ScreenEvent, TurnStreamEvent } from '@sskrc/ai-router-types/turn';
+import type { ScreenEvent, TurnStreamEvent } from '@sskrc/chat-types/turn';
 
 /**
- * What the chat screen (`<ai-chat>`, `@rag-system/chat-ui`) is sent of what
+ * What the chat screen (`<ai-chat>`, `@sskrc/chat-ui`) is sent of what
  * AI-Router streams of a turn.
  *
  * The screen reads the events the harness's loop makes (`ScreenEvent`);
  * AI-Router says the same events with three differences
- * (`@sskrc/ai-router-types/turn`), taken up here and nowhere else:
+ * (`@sskrc/chat-types/turn`), taken up here and nowhere else:
  *
  * - `content` is `draft_token` (a step's text, which `step` says) or `token`
  *   (an error told as the answer, a limit reached);

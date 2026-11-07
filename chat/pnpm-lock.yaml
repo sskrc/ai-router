@@ -18,6 +18,9 @@ importers:
       '@sskrc/ai-router-types':
         specifier: link:../../../apps/ai-types
         version: link:../../../apps/ai-types
+      '@sskrc/chat-types':
+        specifier: workspace:*
+        version: link:../chat-types
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.1
@@ -41,11 +44,20 @@ importers:
         specifier: ^5.0.3
         version: 5.0.5(@types/node@24.19.2)(jsdom@26.1.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(vite@7.3.7(@types/node@24.19.2)(terser@5.46.0))
 
+  apps/chat-types:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.12.0
+        version: 24.19.2
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
   apps/chat-ui:
     dependencies:
-      '@sskrc/ai-router-types':
-        specifier: link:../../../apps/ai-types
-        version: link:../../../apps/ai-types
+      '@sskrc/chat-types':
+        specifier: workspace:*
+        version: link:../chat-types
       '@sskrc/ui-kit':
         specifier: file:../../../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz
         version: file:../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz(@types/mdast@4.0.4)(@types/react@19.2.14)(i18next@25.8.18(typescript@5.9.3))(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.4(react@19.2.4))(react-i18next@16.5.8(i18next@25.8.18(typescript@5.9.3))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3))(react@19.2.4)(unified@11.0.5)
@@ -110,7 +122,7 @@ importers:
       '@rag-system/ai-router-sdk':
         specifier: workspace:*
         version: link:../chat-sdk-ts
-      '@rag-system/chat-ui':
+      '@sskrc/chat-ui':
         specifier: workspace:*
         version: link:../chat-ui
     devDependencies:

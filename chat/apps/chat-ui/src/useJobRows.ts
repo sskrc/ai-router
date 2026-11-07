@@ -16,7 +16,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { isActiveState } from './jobState';
-import type { JobKind, JobOutput, JobState, UserJob } from '@sskrc/ai-router-types/userJobs';
+import type { ChatJobKind, ChatJobOutput, ChatJobState, ChatJob } from '@sskrc/chat-types/chatJobs';
 import { useChatHost } from './chatHost';
 import type { Message } from './chatTypes';
 
@@ -24,12 +24,12 @@ import type { Message } from './chatTypes';
 export type JobRow =
     | {
         kind: 'known';
-        state: JobState;
+        state: ChatJobState;
         progress: number;
         stage: string | null;
-        jobKind: JobKind;
+        jobKind: ChatJobKind;
         sourceName: string | null;
-        outputs: JobOutput[];
+        outputs: ChatJobOutput[];
         error: string | null;
     }
     | { kind: 'gone' }
@@ -50,7 +50,7 @@ export const jobIdsIn = (messages: Message[]): string[] => {
 };
 
 /** The row for a job from what is known of it: followed by the widget, or last seen finished. */
-const jobRow = (job: UserJob | 'gone' | undefined): JobRow => {
+const jobRow = (job: ChatJob | 'gone' | undefined): JobRow => {
     if (job === 'gone') return { kind: 'gone' };
     if (!job) return { kind: 'unknown' };
     const progress = job.state === 'completed' ? 100 : Math.max(0, Math.min(100, job.progress ?? 0));
@@ -68,7 +68,7 @@ const jobRow = (job: UserJob | 'gone' | undefined): JobRow => {
 
 export const useJobRows = () => {
     const { list: jobs, track, look } = useChatHost().jobs;
-    const [finished, setFinished] = useState<Record<string, UserJob | 'gone'>>({});
+    const [finished, setFinished] = useState<Record<string, ChatJob | 'gone'>>({});
     // The widget's list as of the last render: a job that finished in it is
     // remembered before the widget lets it go.
     const [seenJobs, setSeenJobs] = useState(jobs);

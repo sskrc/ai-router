@@ -8,7 +8,7 @@
  * `ChatTransport`'s (chatTransport.ts, ai-router-2026-11-01.md F3).
  */
 
-import type { MessageView, SessionDetailResponse } from '@sskrc/ai-router-types/aiApi';
+import type { MessageView, SessionDetailResponse } from '@sskrc/chat-types/chatApi';
 import { readChatEvents } from './chatStream';
 import { mergePresentedFiles, presentedFilesFromUploaded } from './chatMessages';
 import { chatErrorStatus, isChatTransportError, type ChatTransport } from './chatTransport';
@@ -31,7 +31,7 @@ export interface ChatSessionSummary {
 }
 
 /**
- * A message as a conversation opens (aiApi.generated.ts): the thinking is its
+ * A message as a conversation opens (chatApi.generated.ts): the thinking is its
  * length and last line, and the trace's long strings are cut
  * (chat-history-light-2026-10-23.md). Only what the thread shows comes back.
  */

@@ -357,7 +357,7 @@ mod ts_tests {
     }
 
     /// The TypeScript of the wire between a turn and the app that calls it
-    /// (`apps/ai-types/src/hostTools.generated.ts`): with `AI_ROUTER_WRITE_GENERATED`
+    /// (`chat/apps/chat-types/src/hostTools.generated.ts`): with `AI_ROUTER_WRITE_GENERATED`
     /// set this test writes it, and either way it fails when the file on disk
     /// is not what the types say.
     #[test]
@@ -385,11 +385,6 @@ mod ts_tests {
             out.push_str(&exported(declaration));
         }
         let out = out.trim_end().to_string() + "\n";
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../apps/ai-types/src/hostTools.generated.ts");
-        if std::env::var_os("AI_ROUTER_WRITE_GENERATED").is_some() {
-            std::fs::write(&path, &out).unwrap();
-        }
-        let written = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(written == out, "hostTools.generated.ts is not what its test makes: write it again with AI_ROUTER_WRITE_GENERATED=1 and commit it");
+        crate::testing::settle_generated(&crate::testing::chat_types_dir(), "hostTools.generated.ts", &out);
     }
 }

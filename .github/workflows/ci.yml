@@ -5,7 +5,7 @@
 #                (chat-product-split-2026-11-07.md C0)。
 # - frontend   : 共通の部品 (@sskrc/ui-kit) を別のリポジトリ sskrc/ui-kit の Release から vendor/ に置き
 #                (ui-kit-assets.manifest.json の sha256。package.json がそれに合うことも見る)、pnpm の workspace を 2 つ (直下と chat/) 入れて、
-#                直下: ai-types (typecheck)・管理画面。chat/: chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く組み込みの例の
+#                直下: ai-types (typecheck)・管理画面。chat/: chat-types (typecheck)・chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く組み込みの例の
 #                headless Chrome での確かめ)・SDK・最小の例。
 # - router-e2e : 本物の ai_router を使い捨ての DB で起こし、最小の例と管理画面を headless Chrome で通す。
 # - ai-worker  : apps/ai-worker/tests (モデル無しで動く。torch・yomitoku が要る試験は飛ぶ)
@@ -87,7 +87,7 @@ jobs:
           python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json
           python3 scripts/vendor-packages.py check
       - run: pnpm install --frozen-lockfile
-      - name: chat/ の pnpm の workspace (chat-ui・SDK・最小の例。ui-kit は上の vendor/、ai-types は直下の apps/ai-types を読む)
+      - name: chat/ の pnpm の workspace (chat-types・chat-ui・SDK・最小の例。ui-kit は上の vendor/、SDK が短いトークンの型だけ直下の apps/ai-types を読む)
         run: pnpm install --frozen-lockfile
         working-directory: chat
       - name: chat-ui (eslint / tsc / vitest と、パッケージ単独のビルド・1 ファイルの束)
@@ -103,6 +103,9 @@ jobs:
         run: pnpm check:example
       - name: ai-types (Rust の試験が書き出した型が単独で通ること)
         working-directory: apps/ai-types
+        run: pnpm typecheck
+      - name: chat-types (チャットの側の Rust の試験が書き出した型が単独で通ること)
+        working-directory: chat/apps/chat-types
         run: pnpm typecheck
       - name: 管理画面 (eslint / tsc / vitest / build)
         working-directory: apps/ai-router-admin

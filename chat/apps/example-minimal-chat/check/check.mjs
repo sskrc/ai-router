@@ -16,14 +16,14 @@
 //
 // Needs Node 22 and google-chrome, and the router's binary: AI_ROUTER_BIN, else target/release/ai_router or
 // target/debug/ai_router of AI-Router's apps/backend-rs (`cargo build -p ai-router`, in the tree above `chat/`). It runs the e2e
-// harness's browser helper (apps/e2e-kit/chrome.mjs of that tree, until P4 of chat-product-split-2026-11-07.md copies it
-// here). Only the processes it started are stopped. Exit 1 on a failure. Output goes to check/out/<label>/ (git ignored).
+// harness's browser helper (apps/e2e-kit/chrome.mjs of the chat's tree, a copy of AI-Router's: chat-product-split-2026-11-07.md
+// P4). Only the processes it started are stopped. Exit 1 on a failure. Output goes to check/out/<label>/ (git ignored).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../../../apps/e2e-kit/chrome.mjs';
+import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../e2e-kit/chrome.mjs';
 import { startFakeLlm } from './fakeLlm.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));

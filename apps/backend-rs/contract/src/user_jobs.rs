@@ -1,8 +1,8 @@
-//! A job as the chat lists and follows it (`ChatHost.jobs` of `chat/apps/chat-ui`):
-//! what kind of work, how far it is, what it made. An app that hosts the chat
-//! answers it for the jobs it runs (its conversions, upscales,
-//! separations and dubs); the TypeScript is written by this crate's test, so
-//! the chat's side owns the shape.
+//! A job as an app lists and follows it: what kind of work, how far it is, what
+//! it made (the app's conversions, upscales, separations and dubs). The
+//! TypeScript is written by this crate's test. The chat does not read it: the
+//! rows of the jobs it follows are `ChatJob` of `ai-host-contract`, of the same
+//! shape, so an app hands over its own rows as they are.
 
 use serde::{Deserialize, Serialize};
 

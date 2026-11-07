@@ -7,8 +7,6 @@
 pub mod ai_services;
 pub mod byte_lines;
 pub mod call;
-pub mod chat_api;
-pub mod conversations;
 pub mod engine;
 pub mod image_message;
 pub mod image_upscale;

@@ -1,8 +1,11 @@
-// Made from apps/backend-rs/contract/src/{chat_api,conversations}.rs by its test
-// `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: run
-// `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-contract -- the_frontend_types` and commit it.
+// Made from chat/apps/backend-rs/host-contract/src/{chat_api,conversations}.rs and
+// apps/backend-rs/contract/src/thinking.rs by the test
+// `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: in
+// chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.
 
-import type { ThinkingLevel, ThinkingSupport } from './aiSettings.generated';
+export type ThinkingSupport = "toggle" | "always" | "none";
+
+export type ThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type ChatModelKind = "row" | "bundle";
 

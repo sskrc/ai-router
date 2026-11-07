@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ScreenEvent } from '@sskrc/ai-router-types/turn';
+import type { ScreenEvent } from '@sskrc/chat-types/turn';
 import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import useFrameBatchedState from './useFrameBatchedState';
 import { randomUUID } from '@sskrc/ui-kit/utils/randomId';

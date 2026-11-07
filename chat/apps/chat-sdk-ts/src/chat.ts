@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse } from '@sskrc/ai-router-types/aiApi';
-import type { ThinkingLevel } from '@sskrc/ai-router-types/aiSettings';
-import type { FileObject, Narrowing, QuestionAnswer, TurnBody, TurnStreamEvent } from '@sskrc/ai-router-types/turn';
+import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse, ThinkingLevel } from '@sskrc/chat-types/chatApi';
+import type { Narrowing } from '@sskrc/ai-router-types/turn';
+import type { FileObject, QuestionAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
 import { AiRouterClient, type TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
 import { AiRouterError, isAiRouterError } from './errors.js';
 import { HostTools, type AnyHostTool } from './hostTools.js';
 import { LiveTurn, type Execution } from './liveTurn.js';
-import type { HostToolOutcome } from '@sskrc/ai-router-types/hostTools';
+import type { HostToolOutcome } from '@sskrc/chat-types/hostTools';
 import { pendingOperation, ScreenLedger, type CardSeen } from './screen.js';
 import { SessionTokens, type SessionTokensOptions } from './sessionTokens.js';
 import type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';

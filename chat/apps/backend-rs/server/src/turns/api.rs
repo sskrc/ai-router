@@ -66,6 +66,7 @@ pub async fn stop(State(state): State<AppState>, Extension(principal): Extension
 
 /// The body of `POST /v1/turns/{id}/host-results`.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct HostResult {
     call_id: String,
@@ -74,6 +75,7 @@ pub struct HostResult {
 
 /// What `host-results` answers.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct HostResultAnswer {
     turn_id: String,
     call_id: String,
@@ -83,6 +85,7 @@ pub struct HostResultAnswer {
 
 /// What `stop` answers.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StopAnswer {
     turn_id: String,
     /// Whether the turn was running (it had ended already when not).

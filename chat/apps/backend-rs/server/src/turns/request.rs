@@ -26,30 +26,40 @@ pub const MAX_ALWAYS_ALLOW: usize = 256;
 /// What the user sent: their words, and the chat's files kept for the token
 /// that they refer to (C4).
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<String>"))]
     pub text: String,
     /// Ids of the chat's files kept for the token (`/v1/files`, C4).
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
     pub files: Vec<String>,
 }
 
 /// How the user answered a card (the body of a decision).
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
     pub operation_id: String,
     /// `approved`, `rejected`, `answered` or `skipped`.
+    #[cfg_attr(test, ts(type = "'approved' | 'rejected' | 'answered' | 'skipped'"))]
     pub outcome: String,
     /// A question's answers, one for each of its questions.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<ai_harness::QuestionAnswer>>"))]
     pub answers: Vec<ai_harness::QuestionAnswer>,
 }
 
 /// The body of `POST /v1/turns`, and of `POST /v1/turns/{id}/decisions` (with
 /// `decision`).
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct TurnBody {
     /// The model to call: a row's id or a bundle's name of AI-Router's.
@@ -58,11 +68,14 @@ pub struct TurnBody {
     /// What the turns before this one added (`transcript_append`), in order,
     /// as the caller kept them. Sent back as they came.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "Array<unknown>"))]
     pub messages: Vec<Value>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Input>"))]
     pub input: Input,
     /// The caller's tools.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<HostToolSpec>>"))]
     pub tools: Vec<HostToolSpec>,
     /// Which built-in tools this turn may use, within what the token allows:
     /// providers (`builtin:web`, `mcp:<server>`) and tool names. Not given: all
@@ -71,9 +84,11 @@ pub struct TurnBody {
     pub builtin: Option<Vec<String>>,
     /// `ask` (the default) or `full`.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "'ask' | 'full'"))]
     pub approval_mode: Option<String>,
     /// The approval keys the user answered "always allow" for.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
     pub always_allow: Vec<String>,
     /// The app's instructions to the model: they stand where the user's own
     /// instructions do, below the rules.
@@ -88,9 +103,11 @@ pub struct TurnBody {
     #[serde(default)]
     pub end_user: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "'ja' | 'en'"))]
     pub language: Option<Language>,
     /// The class: `interactive` or `user_job` (`batch` is refused).
     #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "'interactive' | 'user_job'"))]
     pub priority: Option<String>,
     #[serde(default)]
     pub thinking: Option<bool>,

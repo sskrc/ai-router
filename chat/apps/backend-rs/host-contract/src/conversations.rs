@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum MessageRole {
     User,
@@ -40,7 +40,7 @@ impl MessageRole {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum MessageStatus {
     Complete,
@@ -71,7 +71,7 @@ impl MessageStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatSession {
     pub id: String,
     pub title: String,
@@ -88,7 +88,7 @@ pub struct ChatSession {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatAttachmentRow {
     pub id: String,
     pub position: i64,
@@ -103,7 +103,7 @@ pub struct ChatAttachmentRow {
 
 /// A message as the thread draws it before anything in it is opened.
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct MessageView {
     pub id: String,
     pub seq: i64,
@@ -115,13 +115,13 @@ pub struct MessageView {
     /// The thinking's last line, for the folded card.
     pub thinking_tail: Option<String>,
     /// The trace, its long strings cut.
-    #[cfg_attr(any(test, feature = "test-support"), ts(type = "Array<Record<string, unknown>> | null"))]
+    #[cfg_attr(feature = "ts", ts(type = "Array<Record<string, unknown>> | null"))]
     pub tool_trace: Option<Value>,
-    #[cfg_attr(any(test, feature = "test-support"), ts(type = "Array<Record<string, unknown>> | null"))]
+    #[cfg_attr(feature = "ts", ts(type = "Array<Record<string, unknown>> | null"))]
     pub sources: Option<Value>,
-    #[cfg_attr(any(test, feature = "test-support"), ts(type = "Array<Record<string, unknown>> | null"))]
+    #[cfg_attr(feature = "ts", ts(type = "Array<Record<string, unknown>> | null"))]
     pub presented_files: Option<Value>,
-    #[cfg_attr(any(test, feature = "test-support"), ts(type = "Array<Record<string, unknown>> | null"))]
+    #[cfg_attr(feature = "ts", ts(type = "Array<Record<string, unknown>> | null"))]
     pub todos: Option<Value>,
     pub status: MessageStatus,
     pub created_at: i64,
@@ -129,14 +129,14 @@ pub struct MessageView {
     /// The endpoint-table row that answered (an assistant message); under a
     /// bundle, the member that took the turn.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "test-support"), ts(optional))]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub row_id: Option<String>,
     pub attachments: Vec<ChatAttachmentRow>,
 }
 
 /// `GET /ai/chat/sessions/:id`: the conversation and one page of what it shows.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SessionDetailResponse {
     #[serde(flatten)]
     pub session: ChatSession,
@@ -148,14 +148,14 @@ pub struct SessionDetailResponse {
 
 /// `GET /ai/chat/sessions/:id/messages/:message_id/details?part=`.
 #[derive(Debug, Default, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct MessageDetails {
     /// `part=thinking`: the first `MAX_THINKING_CHARS` the server kept;
     /// `thinking_chars` says how long it was in all.
     pub thinking: Option<String>,
     pub thinking_chars: Option<i64>,
     /// `part=trace`.
-    #[cfg_attr(any(test, feature = "test-support"), ts(type = "Array<Record<string, unknown>>"))]
+    #[cfg_attr(feature = "ts", ts(type = "Array<Record<string, unknown>>"))]
     pub tool_trace: Option<Value>,
 }

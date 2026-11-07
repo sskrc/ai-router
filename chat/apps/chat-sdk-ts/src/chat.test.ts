@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Narrowing, ScreenEvent } from '@sskrc/ai-router-types/turn';
+import type { Narrowing } from '@sskrc/ai-router-types/turn';
+import type { ScreenEvent } from '@sskrc/chat-types/turn';
 import { AiRouterClient, CHAT_NARROWING, ChatBackend, ChatError, SessionTokens, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
 import { FakeRouter, type FakeTurn } from './testing/fakeRouter.js';
 

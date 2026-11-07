@@ -1,4 +1,4 @@
-import type { AiStatus, ChatModelRow } from '@sskrc/ai-router-types/aiApi';
+import type { AiStatus, ChatModelRow } from '@sskrc/chat-types/chatApi';
 import type { Capabilities } from './client.js';
 
 /**

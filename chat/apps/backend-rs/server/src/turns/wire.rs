@@ -4,9 +4,9 @@
 //! API, `events.rs`).
 //!
 //! They are the same JSON as AI-Router's turn API (`router/src/turns/wire.rs`
-//! until A1), which writes the TypeScript the SDK and the screen's parts read
-//! (`turn.generated.ts`); the chat's own types take that over with P1. The
-//! tests below hold the JSON to it.
+//! until A1). The TypeScript the SDK and the screen's parts read is written from
+//! these types by `ts_tests.rs` (`turn.generated.ts` of `chat/apps/chat-types`).
+//! The tests below hold the JSON to AI-Router's.
 
 use ai_contract::lease::LeaseClass;
 use ai_harness::{ApprovalCard, HostToolCall, Question, UsageReading};
@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 /// How a turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStatus {
     Done,
@@ -28,6 +29,7 @@ pub enum TurnStatus {
 
 /// What came of the card the user approved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum OperationStatus {
     Executed,
@@ -38,15 +40,18 @@ pub enum OperationStatus {
 /// for a token (`/v1/files`), which the chat's store makes (C4). Until it does,
 /// a turn keeps none and names what its tools made in `not_kept`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FileObject {
     pub id: String,
     /// Always `file`.
+    #[cfg_attr(test, ts(type = "\"file\""))]
     pub object: String,
     pub bytes: u64,
     pub created_at: i64,
     pub expires_at: i64,
     pub filename: String,
     /// `input` (the caller's upload) or `output` (what a tool made).
+    #[cfg_attr(test, ts(type = "\"input\" | \"output\""))]
     pub purpose: String,
     pub mime_type: String,
     /// `audio`, `video`, `image` or `text`.
@@ -59,6 +64,8 @@ pub struct FileObject {
 /// names, and a tool's end (`tool_end`: `events::to_wire`). Every event on the
 /// stream also has its number, `seq`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TurnEvent {
     /// The first event: the model the turn asked for, the row that answers and
@@ -100,12 +107,17 @@ pub enum TurnEvent {
         /// What this turn adds to what the model reads next time, in the order
         /// it read it (user message, calls with their thinking signatures,
         /// results, the answer). Kept and sent back as it is.
+        #[cfg_attr(test, ts(type = "Array<unknown>"))]
         transcript_append: Vec<Value>,
         /// The cards that wait for an answer.
         operations: Vec<String>,
+        #[cfg_attr(test, ts(type = "Array<unknown>"))]
         sources: Vec<Value>,
+        #[cfg_attr(test, ts(type = "Array<unknown>"))]
         presented_files: Vec<Value>,
+        #[cfg_attr(test, ts(type = "Array<unknown>"))]
         todos: Vec<Value>,
+        #[cfg_attr(test, ts(optional = false))]
         context_usage: Option<UsageReading>,
         /// The row that answered.
         row: String,
@@ -114,6 +126,7 @@ pub enum TurnEvent {
 
 /// The `type` of a tool's end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolEndKind {
     ToolEnd,
@@ -129,6 +142,8 @@ pub enum ToolEndKind {
 /// result gets that this does not have fails it, instead of being dropped from
 /// the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields, rename = "ToolEndFields"))]
 pub struct ToolEnd {
     #[serde(rename = "type")]
     pub event_type: ToolEndKind,
@@ -146,6 +161,7 @@ pub struct ToolEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_count: Option<usize>,
@@ -156,14 +172,18 @@ pub struct ToolEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(type = "Array<unknown>"))]
     pub sources: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(type = "Array<unknown>"))]
     pub images: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_approved: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
     pub operation_result: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
     pub raw: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
@@ -171,6 +191,7 @@ pub struct ToolEnd {
     pub agent_label: Option<String>,
     /// The fields of the payload the tool's result carried, as they were.
     #[serde(flatten)]
+    #[cfg_attr(test, ts(skip))]
     pub payload: serde_json::Map<String, Value>,
 }
 

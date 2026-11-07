@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packs what other repositories take from a Release of this one: the screen
-# packages (chat-ui, ai-types, ai-router-sdk) as tarballs, and the crates
+# packages (chat-ui, chat-types, ai-types, ai-router-sdk) as tarballs, and the crates
 # (scripts/pack-crates.sh), and writes SHA256SUMS over all of them. The kit
 # (@sskrc/ui-kit) is not one of them: it is released by its own repository
 # (sskrc/ui-kit), and this one takes it as the apps do (ui-kit-assets.manifest.json).
@@ -11,7 +11,8 @@
 # so the app that takes them compiles them with its own bundler. `pnpm pack`
 # turns the `workspace:*` between them into the version, and chat-ui names the
 # kit by its version, so an app that takes chat-ui must also map @sskrc/ui-kit
-# and @sskrc/ai-router-types to their tarballs (pnpm.overrides in its
+# and @sskrc/ai-router-types (which the SDK still reads, for the short tokens) to
+# their tarballs (pnpm.overrides in its
 # package.json; the kit's from sskrc/ui-kit's Release). Run it from a clean checkout
 # of the tag after `pnpm install --frozen-lockfile` (pnpm pack needs the
 # workspace linked to resolve `workspace:*`; chat/ too, for its own): it packs what is in the
@@ -20,9 +21,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" && pwd)"
-# chat-ui and the SDK are in chat/ (a pnpm workspace of its own: chat-product-split-2026-11-07.md
-# C0), the types in the one above it; each is packed in the workspace that holds it.
-for package in chat/apps/chat-ui apps/ai-types chat/apps/chat-sdk-ts; do
+# chat-ui, the chat's types and the SDK are in chat/ (a pnpm workspace of its own:
+# chat-product-split-2026-11-07.md C0, P1), AI-Router's types in the one above it; each
+# is packed in the workspace that holds it.
+for package in chat/apps/chat-ui chat/apps/chat-types apps/ai-types chat/apps/chat-sdk-ts; do
   (cd "$root/$package" && corepack pnpm pack --pack-destination "$out" >/dev/null)
 done
 "$root/scripts/pack-crates.sh" "$out" >/dev/null

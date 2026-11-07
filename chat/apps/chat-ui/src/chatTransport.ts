@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { AiStatus, ChatPreferences, MessageDetails, VoiceTranscript } from '@sskrc/ai-router-types/aiApi';
-import type { ThinkingLevel } from '@sskrc/ai-router-types/aiSettings';
+import type { AiStatus, ChatPreferences, MessageDetails, ThinkingLevel, VoiceTranscript } from '@sskrc/chat-types/chatApi';
 import type { SpeechSource } from '@sskrc/ui-kit/speech/speechSource';
 import type {
     ChatMediaUpload,

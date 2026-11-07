@@ -189,3 +189,5 @@ mod keeping_tests {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ts_tests;

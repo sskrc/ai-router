@@ -11,16 +11,18 @@ chat/
       harness/               ai-harness: ループ・確認待ち・ask_user・サブエージェント・run_code・http_request・MCP
       host-contract/         ai-host-contract: 呼び手が読み書くもの (道具・出来事・失敗)
       server/                ai-chat-server (バイナリ ai_chat): チャットサーバー。ターン API・チャットのトークン・管理の CLI
-    chat-ui/                 画面の部品 (<ai-chat>。パッケージ名 @rag-system/chat-ui)
+    chat-types/              ts-rs の型 (パッケージ名 @sskrc/chat-types。ターンの出来事・呼び手のツール・組み込みツールの表・チャットが呼び手から読む答え・ジョブの行。Rust の試験が書く)
+    chat-ui/                 画面の部品 (<ai-chat>。パッケージ名 @sskrc/chat-ui)
     chat-sdk-ts/             サーバー用の TypeScript の SDK (パッケージ名 @rag-system/ai-router-sdk)
     example-minimal-chat/    組み込みの最小の例
+    e2e-kit/                 台本の Chrome の道具 (apps/e2e-kit の写し。chat-ui と最小の例の確認が読む)
   deploy/
     code-sandbox/            run_code の像 (Dockerfile・uv のプロジェクト)
     yt-dlp/                  yt-dlp の版 (uv のプロジェクト)
   package.json・pnpm-workspace.yaml・pnpm-lock.yaml   pnpm の workspace (apps/*)
 ```
 
-これから増えるもの (`client/`・`base/`・`chat-types/`・`chat-admin/`・`e2e-kit/`・`setup/`) は、方針の段 (B1・P1・P3・P4・I1 ほか) で置きます。名前 (`@rag-system/…` ほか) は P1・P2・G5 が替えます。
+これから増えるもの (`client/`・`base/`・`chat-admin/`・`setup/`) は、方針の段 (B1・P3・I1 ほか) で置きます。名前 (`@rag-system/ai-router-sdk`・`@rag-system/example-minimal-chat`) は P2、G5 が替えます。
 
 ## チャットサーバー (`ai-chat-server`、バイナリ `ai_chat`)
 
@@ -124,8 +126,8 @@ ai_chat serve
 
 一時の例外は、外れる段の名前つきで番人の試験に並べてあります。
 
-- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は C2・B1 で、`apps/ai-types` への書き出しは P1 で外れる)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
-- 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (`@sskrc/ai-router-types` は `link:../apps/ai-types` で P1 まで、`apps/e2e-kit/chrome.mjs` は P4 まで)。
+- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は C2・B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
+- 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (`@sskrc/ai-router-types` は SDK だけが短いトークンの型のために `link:../apps/ai-types` で読み、C5・P2 で外れる。`chat/` の外へ出る相対 import は無い)。
 
 ## 組む・試す
 

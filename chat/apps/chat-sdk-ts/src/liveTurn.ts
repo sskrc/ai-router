@@ -1,4 +1,4 @@
-import type { ScreenEvent } from '@sskrc/ai-router-types/turn';
+import type { ScreenEvent } from '@sskrc/chat-types/turn';
 
 /** How the card the user approved ran, as the app's tool or the router said. */
 export type Execution =

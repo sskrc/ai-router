@@ -7,7 +7,7 @@ import { WithChatHost } from '../testing/WithChatHost';
 import { fakeChatHost } from '../testing/fakeChatHost';
 import type { ChatCardBodyProps, ChatCardKinds } from '../chatHost';
 import type { ToolTraceItem } from '../chatTypes';
-import type { ApprovalCard } from '@sskrc/ai-router-types/hostTools';
+import type { ApprovalCard } from '@sskrc/chat-types/hostTools';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

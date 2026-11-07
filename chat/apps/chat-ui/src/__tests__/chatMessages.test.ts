@@ -124,7 +124,7 @@ describe('drawnSearchImages', () => {
         } as ToolTraceItem;
         const drawn = drawnSearchImages(trace, { attachmentUrl: fakeChatTransport().attachmentUrl, mayLoad: (src) => src.startsWith('data:') });
         expect(drawn.map(({ image, src }) => [image.title, src])).toEqual([
-            ['filed', '/api/fs/ai/chat/attachments/att-1'],
+            ['filed', '/api/app/chat/attachments/att-1'],
             ['inline', 'data:image/png;base64,AAAA'],
         ]);
         // Drawn by the grid, not again as the answer's attachment.

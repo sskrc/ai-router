@@ -46,8 +46,8 @@ export interface ExampleConfig {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(HERE, '..', 'public');
-/** The chat's one-file build, as the package gives it (`pnpm --filter @rag-system/chat-ui build:bundle`). */
-const bundle = (name: 'bundle' | 'bundle.css'): string => fileURLToPath(import.meta.resolve(`@rag-system/chat-ui/${name}`));
+/** The chat's one-file build, as the package gives it (`pnpm --filter @sskrc/chat-ui build:bundle`). */
+const bundle = (name: 'bundle' | 'bundle.css'): string => fileURLToPath(import.meta.resolve(`@sskrc/chat-ui/${name}`));
 
 /** The page's policy: scripts and styles from this server only, none inline. The chat needs nothing more. */
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

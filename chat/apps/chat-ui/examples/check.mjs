@@ -15,15 +15,15 @@
 //     listeners with it (counted by the browser, not by the element).
 //
 // Needs Node 22 and google-chrome. It runs the browser helper of the checks
-// (apps/e2e-kit/chrome.mjs of AI-Router's tree until P4 of chat-product-split-2026-11-07.md copies it
-// here, ai-router-split-2026-11-02.md). Exit 1 on a
+// (apps/e2e-kit/chrome.mjs of the chat's tree, a copy of AI-Router's:
+// chat-product-split-2026-11-07.md P4). Exit 1 on a
 // failure. Output goes to examples/out/<label>/ (git ignored).
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync, rmSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../../../apps/e2e-kit/chrome.mjs';
+import { evaluate, launch, mkdirSync, save, shot, sleep, waitFor, writeFileSync } from '../../e2e-kit/chrome.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const PACKAGE = join(HERE, '..');

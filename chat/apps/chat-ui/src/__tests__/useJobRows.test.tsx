@@ -2,7 +2,7 @@
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JobState, UserJob } from '@sskrc/ai-router-types/userJobs';
+import type { ChatJobState, ChatJob } from '@sskrc/chat-types/chatJobs';
 import { jobIdsIn, useJobRows } from '../useJobRows';
 import type { JobRow } from '../useJobRows';
 import { fakeChatHost } from '../testing/fakeChatHost';
@@ -10,9 +10,9 @@ import { WithChatHost } from '../testing/WithChatHost';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const look = vi.fn<(id: string) => Promise<UserJob | 'gone'>>();
+const look = vi.fn<(id: string) => Promise<ChatJob | 'gone'>>();
 
-const job = (id: string, state: JobState, progress = 0): UserJob => ({
+const job = (id: string, state: ChatJobState, progress = 0): ChatJob => ({
     id,
     kind: 'conversion',
     state,
@@ -43,7 +43,7 @@ const mount = () => {
     };
     const host = document.createElement('div');
     const root = createRoot(host);
-    const render = (jobs: UserJob[]) => act(() => root.render(
+    const render = (jobs: ChatJob[]) => act(() => root.render(
         <WithChatHost host={fakeChatHost({ jobs: { list: jobs, track, look } })}>
             <Probe />
         </WithChatHost>,

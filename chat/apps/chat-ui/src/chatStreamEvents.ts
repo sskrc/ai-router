@@ -1,4 +1,4 @@
-import type { CameraWords, LoopEvent, ToolResult } from '@sskrc/ai-router-types/turn';
+import type { CameraWords, LoopEvent, ToolResult } from '@sskrc/chat-types/turn';
 import { CAMERA_FRAME_MIME } from './cameraCapture';
 import type { Message, PresentedFileItem, RunCodeFigure, SearchImageItem, SimulationRef, SourceItem, ToolTraceItem } from './chatTypes';
 import {
@@ -13,7 +13,7 @@ import {
  * the message being answered (and the event) to the next one. The screen
  * applies them to the last assistant message; the tests drive them directly.
  *
- * The events are the server's own types (`@sskrc/ai-router-types/turn`, made
+ * The events are the server's own types (`@sskrc/chat-types/turn`, made
  * from the loop's Rust), so a field is read as what it is. What the server
  * leaves open (`unknown`: a card, a job's row, a figure) is narrowed here, to
  * the shape the screen draws it by.

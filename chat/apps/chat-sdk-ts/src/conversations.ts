@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatSession, MessageDetails, MessageView, SessionDetailResponse } from '@sskrc/ai-router-types/aiApi';
+import type { ChatSession, MessageDetails, MessageView, SessionDetailResponse } from '@sskrc/chat-types/chatApi';
 import type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
 
 /** A search hit: the conversation, and the message that matched. */
@@ -30,7 +30,7 @@ const visible = (message: StoredMessage): boolean => !message.hidden && message.
 /**
  * The conversations of an app, over its store: what a chat screen asks of the
  * conversation store (the list, a page of messages, a rename, an edit that
- * cuts it) in the shapes `@sskrc/ai-router-types/aiApi` gives them, and what a
+ * cuts it) in the shapes `@sskrc/chat-types/chatApi` gives them, and what a
  * turn writes (`update`).
  *
  * Every change goes through `update`, which holds one conversation at a time:

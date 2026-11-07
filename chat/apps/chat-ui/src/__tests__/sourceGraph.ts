@@ -100,7 +100,7 @@ export const closureOf = (
     roots: string[],
     read: ReadSource = readFromDisk,
     specifiers: (file: string, text: string) => string[] = specifiersOfText,
-    /** The file a package specifier names, for a package of this repository whose source is part of what is carried (the kit, the AI types). */
+    /** The file a package specifier names, for a package of this repository whose source is part of what is carried (the kit, the chat's types). */
     resolveBare: (specifier: string) => string | undefined = () => undefined,
 ): Closure => {
     const files = new Map<string, string | undefined>(roots.map((root) => [root, undefined]));
@@ -131,21 +131,20 @@ export const chainTo = (closure: Closure, file: string, srcDir: string): string 
 };
 
 /**
- * The source of the packages the chat uses (the kit, the AI types) by the
+ * The source of the packages the chat uses (the kit, the chat's types) by the
  * specifier an app writes (`@sskrc/ui-kit/components/SelectMenu`,
- * `@sskrc/ai-router-types/chatTools`), through each package's own `exports`
+ * `@sskrc/chat-types/chatTools`), through each package's own `exports`
  * table: what a package of the chat carries is those files, and they have to
  * stay as free of requests as the chat's own. The kit is a repository of its
  * own and comes installed from its Release's tarball (ai-router-rag-remnants-rn9-2026-11-07.md):
  * its source is where this package resolves it, through its `./package.json`
- * row. The AI types are AI-Router's `apps/ai-types`, which this workspace links
- * (`pnpm.overrides` of `chat/package.json`) until P1 of chat-product-split-2026-11-07.md
- * splits them by owner.
+ * row. The chat's types are `chat/apps/chat-types`, a package of this workspace
+ * (P1 of chat-product-split-2026-11-07.md).
  */
 const installed = createRequire(import.meta.url);
 const PACKAGES = [
     { name: 'ui-kit', root: dirname(installed.resolve('@sskrc/ui-kit/package.json')) },
-    { name: 'ai-router-types', root: fileURLToPath(new URL('../../../../../apps/ai-types/', import.meta.url)) },
+    { name: 'chat-types', root: fileURLToPath(new URL('../../../chat-types/', import.meta.url)) },
 ].map(({ name, root }) => {
     const exports = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, string> }).exports;
     return { prefix: `@sskrc/${name}/`, root, exports };

@@ -1,6 +1,4 @@
-import type { ChatModelRow } from '@sskrc/ai-router-types/aiApi';
-import type { ThinkingLevel } from '@sskrc/ai-router-types/aiSettings';
-
+import type { ChatModelRow, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 
 /**
  * The shapes the chat passes around: a message and everything hanging off it
@@ -158,7 +156,7 @@ export interface Message {
  */
 export type PermissionMode = 'ask' | 'full';
 
-/** One row of `/ai/status` `models.chat.available` (an endpoint-table LLM row; aiApi.generated.ts). */
+/** One row of `/ai/status` `models.chat.available` (an endpoint-table LLM row; chatApi.generated.ts). */
 export type ChatModelOption = ChatModelRow;
 
 /**

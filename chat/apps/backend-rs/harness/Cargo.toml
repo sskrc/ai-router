@@ -18,8 +18,8 @@ path = "src/lib.rs"
 
 [features]
 # The TypeScript types of the wire (the app's tools, the loop's events), written
-# into `apps/ai-types` by the tests of the backend (`host_tools`) and of
-# AI-Router (`turns::wire`).
+# into `chat/apps/chat-types` by the tests of the host contract
+# (`ai-host-contract`) and of the chat server (`turns::ts_tests`).
 ts = ["dep:ts-rs", "ai-host-contract/ts"]
 # The helpers the backend's tests of the loop use (a loop of a test's own, the
 # MCP server of a test, the tools of a test).

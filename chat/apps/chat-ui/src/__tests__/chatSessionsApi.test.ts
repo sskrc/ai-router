@@ -57,7 +57,7 @@ describe('hydrateStoredMessage', () => {
             'stopped',
             attachmentUrl,
         );
-        expect(message.attachments?.[0].previewUrl).toBe('/api/fs/ai/chat/attachments/att-1');
+        expect(message.attachments?.[0].previewUrl).toBe('/api/app/chat/attachments/att-1');
         // Nothing base64 comes back with the conversation any more.
         expect(message.attachments?.[0].dataUrl).toBeUndefined();
     });

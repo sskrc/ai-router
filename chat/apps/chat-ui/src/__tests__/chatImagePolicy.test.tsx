@@ -8,7 +8,7 @@ import { unsupportedTransport } from '../unsupportedTransport';
 import { safeLink } from '../safeLink';
 import { WithChatHost } from '../testing/WithChatHost';
 
-const ORIGIN = 'https://rag.example';
+const ORIGIN = 'https://app.example';
 const { attachmentUrl } = fakeChatTransport();
 
 describe('isChatImageSrc', () => {
@@ -16,8 +16,8 @@ describe('isChatImageSrc', () => {
     // only; another URL of this origin is a cookie-carrying GET.
     it('takes the chat attachments, data: and blob: from this origin', () => {
         for (const src of [
-            '/api/fs/ai/chat/attachments/abc123',
-            `${ORIGIN}/api/fs/ai/chat/attachments/abc123`,
+            '/api/app/chat/attachments/abc123',
+            `${ORIGIN}/api/app/chat/attachments/abc123`,
             'data:image/png;base64,AAAA',
             `blob:${ORIGIN}/0b3c7d1e-0000-4000-8000-000000000000`,
         ]) {
@@ -29,12 +29,12 @@ describe('isChatImageSrc', () => {
         for (const src of [
             '/api/auth/logout',
             '/api/auth/frontchannel-logout?sid=x',
-            '/api/fs/files/abc/thumbnail',
-            '/api/fs/ai/chat/attachments/',
-            '/api/fs/ai/chat/attachments/a/b',
-            '/api/fs/ai/chat/attachments/../../../auth/logout',
-            '/api/fs/ai/chat/attachments/%2e%2e/%2e%2e/%2e%2e/auth/logout',
-            '/api/fs/ai/chat/attachments/abc?x=1',
+            '/api/app/files/abc/thumbnail',
+            '/api/app/chat/attachments/',
+            '/api/app/chat/attachments/a/b',
+            '/api/app/chat/attachments/../../../auth/logout',
+            '/api/app/chat/attachments/%2e%2e/%2e%2e/%2e%2e/auth/logout',
+            '/api/app/chat/attachments/abc?x=1',
             'images/a.png',
             'https://evil.example/p.png?q=secret',
             '//evil.example/p.png',
@@ -50,7 +50,7 @@ describe('a transport that serves no pictures of its own', () => {
     // refused, and the whole chat went with it.
     it('has no picture of the chat\'s own, and a draw does not throw', () => {
         const { attachmentUrl: none } = unsupportedTransport();
-        for (const src of ['/x.png', '/api/fs/ai/chat/attachments/abc', 'data:image/png;base64,AAAA', 'https://evil.example/p.png']) {
+        for (const src of ['/x.png', '/api/app/chat/attachments/abc', 'data:image/png;base64,AAAA', 'https://evil.example/p.png']) {
             expect(() => isChatImageSrc(src, none, ORIGIN), src).not.toThrow();
         }
         expect(isChatImageSrc('/x.png', none, ORIGIN)).toBe(false);
@@ -115,7 +115,7 @@ describe('the tool trace image grid', () => {
         // A picture it cannot draw is left out, not drawn as an empty frame.
         expect(html).not.toContain('href="https://evil.example/page"');
         expect(html).toContain('href="https://evil.example/dog"');
-        expect(html).toMatch(/<img[^>]+src="\/api\/fs\/ai\/chat\/attachments\/att-dog"/);
+        expect(html).toMatch(/<img[^>]+src="\/api\/app\/chat\/attachments\/att-dog"/);
     });
 
     // U-3: the address of a link is what a search returned; only http(s) is a link.

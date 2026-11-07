@@ -17,16 +17,16 @@ import { chainTo, closureOf, packageSources, readFromDisk, requestsMadeIn, speci
  *
  *   1. What `package.json` says: the only packages of ours (`@sskrc/`) it
  *      depends on are the kit (a repository of its own, installed from its
- *      Release) and the AI types, and no package that makes a request. The
+ *      Release) and the chat's types, and no package that makes a request. The
  *      direction is one way: the app depends on the chat, the chat does not
  *      know the app.
  *   2. What every file imports: a path inside `src/`, a package it declares
- *      (the kit and the AI types through their `exports` tables), or a Node
+ *      (the kit and the chat's types through their `exports` tables), or a Node
  *      built-in in a test. A relative path that leaves `src/` is how a chat
  *      file would read the app's own source, which the old tests listed place
  *      by place (the explorer, the router, the contexts, `lib/api`).
  *   3. What it carries: the files it reaches through those imports, the kit's
- *      and the AI types' included, make no request and name no package that
+ *      and the chat's types' included, make no request and name no package that
  *      makes one. How the chat asks a server is the transport's, and what a
  *      shared piece (Markdown, the speech player) needs of the app is handed
  *      in (`PlantUmlServerContext`, `SpeechSource`).
@@ -49,12 +49,12 @@ const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8
 };
 
 /** The packages of ours (`@sskrc/`) the chat may depend on. */
-const REPOSITORY_PACKAGES = ['@sskrc/ai-router-types', '@sskrc/ui-kit'];
+const REPOSITORY_PACKAGES = ['@sskrc/chat-types', '@sskrc/ui-kit'];
 
 /** Packages that make a request: the transport makes them for the chat. */
 const REQUEST_PACKAGES = ['axios'];
 
-/** Where the chat may carry files from: its own source, the kit's (where it is installed) and the AI types'. */
+/** Where the chat may carry files from: its own source, the kit's (where it is installed) and the chat's types'. */
 const CARRIED = [srcDir + sep, ...packageSources];
 
 const isTest = (path: string) => /(^|\/)__tests__\//.test(path) || /\.test\.tsx?$/.test(path);
@@ -104,7 +104,7 @@ const leaksOf = (roots: string[], read: ReadSource, resolveBare?: (specifier: st
 };
 
 describe('the chat is a package that does not know the app', () => {
-    it('depends on the kit and the AI types and on no package that makes requests', () => {
+    it('depends on the kit and the chat\'s types and on no package that makes requests', () => {
         const repository = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.devDependencies }).filter((name) => name.startsWith('@sskrc/'));
         expect(repository.sort()).toEqual(REPOSITORY_PACKAGES);
         expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(REPOSITORY_PACKAGES));
@@ -125,20 +125,20 @@ describe('the chat is a package that does not know the app', () => {
         expect(made).toEqual([]);
     });
 
-    it('carries only its own files, the kit and the AI types, and none of them makes a request', () => {
+    it('carries only its own files, the kit and the chat\'s types, and none of them makes a request', () => {
         const roots = walk(srcDir).filter((file) => !isTest(relative(srcDir, file)));
         expect(roots.length).toBeGreaterThan(50);
-        // The kit's and the AI types' files are followed through those packages' exports, and they may leak no more than the chat's own.
+        // The kit's and the chat's types' files are followed through those packages' exports, and they may leak no more than the chat's own.
         expect(leaksOf(roots, readFromDisk, workspaceFile)).toEqual([]);
     });
 
     describe('sees a stray import', () => {
         const file = join(srcDir, 'Thing.tsx');
-        const names = new Set(['react', 'framer-motion', '@sskrc/ui-kit', '@sskrc/ai-router-types', 'vitest']);
+        const names = new Set(['react', 'framer-motion', '@sskrc/ui-kit', '@sskrc/chat-types', 'vitest']);
         const strays = (...specifiers: string[]) => strayImports(file, specifiers, names);
 
         it('lets a path inside src/, a declared package and the kit through', () => {
-            expect(strays('./chatHost', './sub/../chatHost', 'react', 'react/jsx-runtime', 'framer-motion', '@sskrc/ui-kit/components/SelectMenu', '@sskrc/ai-router-types/turn')).toEqual([]);
+            expect(strays('./chatHost', './sub/../chatHost', 'react', 'react/jsx-runtime', 'framer-motion', '@sskrc/ui-kit/components/SelectMenu', '@sskrc/chat-types/turn')).toEqual([]);
         });
 
         it('sees the app\'s source read by a path', () => {
@@ -154,7 +154,7 @@ describe('the chat is a package that does not know the app', () => {
         });
 
         it('sees a package of the repository the chat does not use, and a way past the exports table', () => {
-            const more = new Set([...names, '@rag-system/chat-ui', '@sskrc/other']);
+            const more = new Set([...names, '@sskrc/chat-ui', '@sskrc/other']);
             expect(strayImports(file, ['@sskrc/other/x'], more)).toEqual(['imports @sskrc/other/x, a package of the repository the chat does not use']);
             expect(strayImports(file, ['@sskrc/ui-kit/styles/tokens.css', '@sskrc/ui-kit/src/utils/ime'], names)).toEqual([
                 "imports @sskrc/ui-kit/styles/tokens.css, which the package's exports table does not have",
@@ -170,9 +170,9 @@ describe('the chat is a package that does not know the app', () => {
 
     describe('sees a leak', () => {
         // A tiny repository: the roots are chat files, and the rest stand where the apps' files stand,
-        // the kit's and the AI types' sources among them.
+        // the kit's and the chat's types' sources among them.
         const at = (path: string) => join(appsDir, path);
-        const carried = ['chat-ui', 'ui-kit', 'ai-types'].map((name) => join(appsDir, name, 'src') + sep);
+        const carried = ['chat-ui', 'ui-kit', 'chat-types'].map((name) => join(appsDir, name, 'src') + sep);
         const repo = (files: Record<string, string>): ReadSource => (path) => files[relative(appsDir, path).split(sep).join('/')];
         const roots = [at('chat-ui/src/Thing.tsx')];
 

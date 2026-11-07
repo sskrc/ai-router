@@ -7,12 +7,12 @@
  * parsing lives here once.
  */
 
-import type { ScreenEvent } from '@sskrc/ai-router-types/turn';
+import type { ScreenEvent } from '@sskrc/chat-types/turn';
 
 /**
  * Read `body` until the `done` event or the end of the stream, handing each
  * other event to `onEvent`. The events are the server's types
- * (`ai-types/turn`, made from the harness's Rust). Returns whether `done` arrived — a stream that
+ * (`chat-types/turn`, made from the harness's Rust). Returns whether `done` arrived — a stream that
  * ends without it was cut off, and what it drew may be incomplete.
  */
 export const readChatEvents = async (

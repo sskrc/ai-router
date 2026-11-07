@@ -33,7 +33,7 @@ import { QuestionCard, QuestionOutcome } from './QuestionCard';
 import ApprovalCardView from './ApprovalCard';
 import { CardTarget, DiffPreview } from './CardBlocks';
 import { useOpenPanels } from './openPanels';
-import type { ToolClass, ToolJob } from '@sskrc/ai-router-types/chatTools';
+import type { ToolClass, ToolJob } from '@sskrc/chat-types/chatTools';
 import { StreamedThinking } from './ThinkingPanel';
 import { awaitsUser, callEntries, durationText, foldRuns, operationStatus, runSummary, toolInfo, toolLabel, type TimelineEntry } from './traceTimeline';
 import { useChatHost, type ChatTools } from './chatHost';

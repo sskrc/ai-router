@@ -5,7 +5,7 @@
 // Importing it registers `<ai-chat>`. React, the kit and the types are inside.
 // What the page's own script needs to give the element is exported from here
 // (a page cannot reach the package's other modules: there is no resolver to
-// read `@rag-system/chat-ui/...` with).
+// read `@sskrc/chat-ui/...` with).
 import './register';
 
 export { defineAiChatElement } from './aiChatElement';

@@ -10,15 +10,22 @@ use std::sync::OnceLock;
 
 pub mod answers;
 pub mod args;
+pub mod chat_api;
 pub mod chat_files;
 pub mod contract;
+pub mod conversations;
 pub mod error_text;
+pub mod jobs;
 pub mod limits;
 pub mod lines;
 pub mod result;
 pub mod schema;
 pub mod text;
 pub mod tool_error;
+#[cfg(feature = "ts")]
+pub mod testing;
+#[cfg(all(test, feature = "ts"))]
+mod ts_tests;
 pub mod wire;
 
 pub use answers::*;

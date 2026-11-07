@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@rag-system/ai-router-sdk": "workspace:*",
-    "@rag-system/chat-ui": "workspace:*"
+    "@sskrc/chat-ui": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

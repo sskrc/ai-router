@@ -1,4 +1,4 @@
-# @rag-system/chat-ui
+# @sskrc/chat-ui
 
 AI のチャットの画面。会話の一覧・スレッド・入力欄・承認のカード・音声の会話までを描く。
 どのサーバーにもアプリのファイルにも触らない。サーバーとの通信は `ChatTransport`、アプリの部品は
@@ -8,7 +8,7 @@ AI のチャットの画面。会話の一覧・スレッド・入力欄・承�
 
 | 組み込み先 | 使うもの |
 | --- | --- |
-| React のアプリ | `@rag-system/chat-ui/AIChat` を `ChatHostContext`・`ChatTransportContext` の中に置く (RAG-System の `RagSystemChat/` がその例) |
+| React のアプリ | `@sskrc/chat-ui/AIChat` を `ChatHostContext`・`ChatTransportContext` の中に置く (RAG-System の `RagSystemChat/` がその例) |
 | React を使わないページ | カスタム要素 `<ai-chat>` (下) |
 
 ## 素の HTML のページに置く
@@ -22,12 +22,12 @@ AI のチャットの画面。会話の一覧・スレッド・入力欄・承�
 
 ```js
 // main.js
-import '@rag-system/chat-ui/register';          // <ai-chat> を登録する (import 1 つ)
+import '@sskrc/chat-ui/register';          // <ai-chat> を登録する (import 1 つ)
 const chat = document.getElementById('chat');
 chat.transport = myTransport();                  // 通信は必ず渡す。渡すまで何も描かない
 ```
 
-名前や登録の時期を選びたいときは `import { defineAiChatElement } from '@rag-system/chat-ui/element'` を呼ぶ
+名前や登録の時期を選びたいときは `import { defineAiChatElement } from '@sskrc/chat-ui/element'` を呼ぶ
 (`defineAiChatElement('my-chat')`。同じ名前なら何度呼んでもよい。別のものが使っている名前なら名指しで落ちる)。
 
 動く最小の例が `examples/plain-html/` にある。サーバーの代わりに台本で答える `ChatTransport`
@@ -81,8 +81,8 @@ React・ui-kit・型・`<ai-chat>` の登録まで入った自己完結の ES �
 
 | ファイル (`exports` の行) | 中身 |
 | --- | --- |
-| `@rag-system/chat-ui/bundle` (`dist/ai-chat.bundle.js`) | 読み込むと `<ai-chat>` が登録される。ページのスクリプトに要るもの (`defineAiChatElement`・`ChatTransportError`・`unsupportedTransport`・`noSpeech`) をここから export する |
-| `@rag-system/chat-ui/bundle.css` (`dist/ai-chat.bundle.css`) | ui-kit の基本の CSS・チャットの CSS Modules・スキン。数式の字体は `data:` の URL で入っている (ページの `font-src` に `data:` を許す) |
+| `@sskrc/chat-ui/bundle` (`dist/ai-chat.bundle.js`) | 読み込むと `<ai-chat>` が登録される。ページのスクリプトに要るもの (`defineAiChatElement`・`ChatTransportError`・`unsupportedTransport`・`noSpeech`) をここから export する |
+| `@sskrc/chat-ui/bundle.css` (`dist/ai-chat.bundle.css`) | ui-kit の基本の CSS・チャットの CSS Modules・スキン。数式の字体は `data:` の URL で入っている (ページの `font-src` に `data:` を許す) |
 
 ```html
 <link rel="stylesheet" href="/chat-ui/ai-chat.bundle.css" />
@@ -103,7 +103,7 @@ React・ui-kit・型・`<ai-chat>` の登録まで入った自己完結の ES �
 (アプリ自身の種類のカードが言葉を持つなら、そのカードがアプリの言葉で書く)。
 
 React のアプリは、要素を使わずに ui-kit の束 (`@sskrc/ui-kit/locales`) とチャットの束
-(`@rag-system/chat-ui/locales` の `resources`) を、自分の i18next に `addResourceBundle` で足す
+(`@sskrc/chat-ui/locales` の `resources`) を、自分の i18next に `addResourceBundle` で足す
 (RAG-System の `i18n.ts`)。
 
 ## CSS
@@ -111,12 +111,12 @@ React のアプリは、要素を使わずに ui-kit の束 (`@sskrc/ui-kit/loca
 要素は **light DOM** に描く (shadow DOM は使わない)。CSS Modules の名前は hash なのでページと衝突せず、
 ダイアログは `<body>` に出るので shadow の外に届く。見た目は `--chat-*` の変数で渡す。
 
-- **ソースを読むバンドラ** (RAG-System の frontend-web がそう。`exports` はソースの TS を指す): `@rag-system/chat-ui/element`
+- **ソースを読むバンドラ** (RAG-System の frontend-web がそう。`exports` はソースの TS を指す): `@sskrc/chat-ui/element`
   (か `register`) を import すれば、チャットの CSS と ui-kit の基本の CSS (`@layer global`) が付いてくる。
   ページの層なしの CSS が勝つ。
 - **`dist/` を読むバンドラ** (`examples/plain-html`): `pnpm build` が書く `dist/chat-ui.css` (ui-kit の基本の CSS・チャットの
   CSS Modules・スキンを 1 つにしたもの) を `<link>` で読む。インラインの `<style>` は足さない。`dist/` の JS は ui-kit・
-  ai-types・react を外の依存として import するので、これも束ねるバンドラが要る。バンドラの無いページは、依存まで束ねた
+  chat-types・react を外の依存として import するので、これも束ねるバンドラが要る。バンドラの無いページは、依存まで束ねた
   1 ファイルを読む (次の「バンドラの無いページ」)。
 - 要素は `display: block; height: 100%` (層の中)。大きさはページが決める (`ai-chat { height: 600px }`)。
 
@@ -141,8 +141,8 @@ light DOM の代償として、次のことをページが受け入れる。
 
 | ファイル (`exports` の行) | 役目 |
 | --- | --- |
-| `@rag-system/chat-ui/assets/simulation-host.html` と `simulation-host.js` | カードが `<iframe>` で開くページ。枠 (`simulation-frame.html`) を持つだけで、動かすのはモデルのページではない |
-| `@rag-system/chat-ui/assets/simulation-frame.html` | モデルのページが動く枠 (取得・XHR・WebSocket・画像・スクリプトの外への道は閉じてあります。WebRTC だけは、`webrtc 'block'` を実装したブラウザでしか閉じません) |
+| `@sskrc/chat-ui/assets/simulation-host.html` と `simulation-host.js` | カードが `<iframe>` で開くページ。枠 (`simulation-frame.html`) を持つだけで、動かすのはモデルのページではない |
+| `@sskrc/chat-ui/assets/simulation-frame.html` | モデルのページが動く枠 (取得・XHR・WebSocket・画像・スクリプトの外への道は閉じてあります。WebRTC だけは、`webrtc 'block'` を実装したブラウザでしか閉じません) |
 
 3 つのファイルは**同じ場所**に置く (互いを相対の名前で呼ぶ)。
 
@@ -168,6 +168,6 @@ light DOM の代償として、次のことをページが受け入れる。
 
 ## 試験の道具
 
-- `@rag-system/chat-ui/testing/fakeChatHost`・`WithChatHost` は、アプリの試験が使う。
-- `examples/check.mjs` は、AI-Router の木の `apps/e2e-kit/chrome.mjs` (P4 で `chat/apps/e2e-kit` に写す。Chrome を DevTools で動かす道具。管理画面の e2e と最小の例の確認も同じものを使う) で Chrome を動かす。
-  リポジトリを分けたあとの置き場は D2 で決める。
+- `@sskrc/chat-ui/testing/fakeChatHost`・`WithChatHost` は、アプリの試験が使う。
+- `examples/check.mjs` は、`chat/apps/e2e-kit/chrome.mjs` (AI-Router の `apps/e2e-kit/chrome.mjs` の写し。Chrome を DevTools で動かす道具。最小の例の確認も同じものを使う) で Chrome を動かす。
+  2 つの写しがずれないように、同じ指紋を `src/__tests__/e2eKitCopy.test.ts` が見る。

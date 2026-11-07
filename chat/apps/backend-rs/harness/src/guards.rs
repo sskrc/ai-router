@@ -219,8 +219,6 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
         // loop what it asks for of them (the rows, `Clients`, the converters' cover); the
         // chat does not read them from AI-Router in the end.
         ("apps/backend-rs/core", "ai-router-core: the loop's foundations (`converter`, `http`, `env`, the rows' queue), and the server's for the loop", Some("C2 (the queue and the rows) and B1 (the foundations are copied to `base`)")),
-        // The TypeScript the tests write: `ai-types` is split by owner in P1.
-        ("apps/ai-types/src/hostTools.generated.ts", "the types the tools' wire is written to", Some("P1 (`chat/apps/chat-types`)")),
     ];
 
     /// `a/b/../c` as `a/c`, with no file system (a path that is not there is a finding, not a panic).

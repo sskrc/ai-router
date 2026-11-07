@@ -4,7 +4,6 @@
   "version": "0.2.0",
   "type": "module",
   "exports": {
-    "./aiApi": "./src/aiApi.generated.ts",
     "./aiSettings": "./src/aiSettings.generated.ts",
     "./arbiter": "./src/arbiter.generated.ts",
     "./chatTools": "./src/chatTools.generated.ts",

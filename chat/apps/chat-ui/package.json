@@ -1,5 +1,5 @@
 {
-  "name": "@rag-system/chat-ui",
+  "name": "@sskrc/chat-ui",
   "private": true,
   "version": "0.2.0",
   "type": "module",
@@ -40,7 +40,7 @@
     "react-i18next": "^16.5.4"
   },
   "dependencies": {
-    "@sskrc/ai-router-types": "0.2.0",
+    "@sskrc/chat-types": "workspace:*",
     "@sskrc/ui-kit": "0.2.0",
     "framer-motion": "^12.34.0",
     "lucide-react": "^0.564.0"

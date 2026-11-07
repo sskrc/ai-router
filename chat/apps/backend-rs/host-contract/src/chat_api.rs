@@ -2,15 +2,16 @@
 //! (`conversations`): the model menu and the status behind it, the user's own
 //! instructions, and the words a recording became. The chat (`chat/apps/chat-ui`)
 //! and the SDK that serves it for another app (`chat/apps/chat-sdk-ts`) read
-//! these; the TypeScript is written by this crate's test, so the AI side owns
-//! the shape and an app that hosts the chat answers it.
+//! these; the TypeScript is written by this crate's test (`chatApi.generated.ts`
+//! of `chat/apps/chat-types`), so the chat owns the shape and an app that hosts
+//! the chat answers it.
 
-use crate::thinking::{ThinkingLevel, ThinkingSupport};
+use ai_contract::thinking::{ThinkingLevel, ThinkingSupport};
 use serde::{Deserialize, Serialize};
 
 /// What a menu entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChatModelKind {
     /// A row of AI-Router's table.
@@ -22,7 +23,7 @@ pub enum ChatModelKind {
 /// One LLM row, or one bundle of rows, as the chat's model menu (and the
 /// dashboard) reads it from `/ai/status`.
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatModelRow {
     pub id: String,
     pub label: String,
@@ -64,16 +65,16 @@ pub struct ChatModelRow {
     pub context_length: Option<u64>,
     /// Where the row's server is: an admin's only (SR-51).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "test-support"), ts(optional))]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub url: Option<String>,
 }
 
 /// `/ai/status`: the chat's model rows for everyone; the services behind
 /// them, the benchmarks and the search for an admin (`None` otherwise).
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 // Every `Option` here is the admin's, left out for anyone else.
-#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct AiStatus {
     /// `online`.
     pub status: &'static str,
@@ -94,8 +95,8 @@ pub struct AiStatus {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct AiModels {
     pub chat: ChatModelState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,8 +106,8 @@ pub struct AiModels {
 /// The chat's default row (`disabled` / `none` without one), and every row
 /// the model menu offers.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct ChatModelState {
     pub provider: String,
     pub model: String,
@@ -125,8 +126,8 @@ pub struct ChatModelState {
 /// The rows checked for the RAG index's captions; the first is the one
 /// reported (`disabled` / `none` without any).
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "test-support"), ts(optional_fields))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct CaptionModelState {
     pub provider: &'static str,
     pub model: String,
@@ -136,7 +137,7 @@ pub struct CaptionModelState {
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CaptionModelRow {
     pub id: String,
     pub label: String,
@@ -148,14 +149,14 @@ pub struct CaptionModelRow {
 
 /// `enabled` or `disabled`.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FeatureState {
     pub status: &'static str,
 }
 
 /// What the box gets.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct VoiceTranscript {
     pub text: String,
     /// The language whisper heard, as it names it (`ja`, `en`); empty when it did not say.
@@ -164,7 +165,7 @@ pub struct VoiceTranscript {
 
 /// The caller's instructions as the settings page shows them.
 #[derive(Debug, Serialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatPreferences {
     /// Empty: none.
     pub custom_instructions: String,
@@ -176,7 +177,7 @@ pub struct ChatPreferences {
 }
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatPreferencesUpdate {
     pub custom_instructions: String,
 }

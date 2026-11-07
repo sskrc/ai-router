@@ -16,7 +16,7 @@ const score: ChatAttachment = {
     name: 'song.abc',
     mime: 'text/vnd.abc',
     size: 812,
-    previewUrl: '/api/fs/ai/chat/attachments/a-1',
+    previewUrl: '/api/app/chat/attachments/a-1',
 };
 const notes: ChatAttachment = { ...score, id: 'a-2', name: 'notes.pdf', mime: 'application/pdf' };
 
@@ -53,7 +53,7 @@ describe('MessageAttachments', () => {
     });
 
     it("shows no size for a job's file, which comes by its id alone", () => {
-        const filed: ChatAttachment = { ...score, id: 'u-score', size: 0, fileUuid: 'u-score', previewUrl: '/api/fs/files/u-score' };
+        const filed: ChatAttachment = { ...score, id: 'u-score', size: 0, fileUuid: 'u-score', previewUrl: '/api/app/files/u-score' };
         show(<MessageAttachments items={[filed]} onOpenScore={() => undefined} />);
         expect(container.textContent).not.toContain('0 B');
         expect(scoreButtons()).toHaveLength(1);
@@ -65,11 +65,11 @@ describe('MessageAttachments', () => {
     const saveButtons = () => Array.from(container.querySelectorAll('button')).filter((button) => button.getAttribute('aria-label')?.includes('chat.attachments.saveToFolder'));
 
     it('offers "save to folder" on each file the server holds, and only on those', () => {
-        const picture: ChatAttachment = { ...score, id: 'p-1', kind: 'image', name: 'chart.png', mime: 'image/png', previewUrl: '/api/fs/ai/chat/attachments/p-1' };
-        const filed: ChatAttachment = { ...score, id: 'u-score', fileUuid: 'u-score', previewUrl: '/api/fs/files/u-score' };
+        const picture: ChatAttachment = { ...score, id: 'p-1', kind: 'image', name: 'chart.png', mime: 'image/png', previewUrl: '/api/app/chat/attachments/p-1' };
+        const filed: ChatAttachment = { ...score, id: 'u-score', fileUuid: 'u-score', previewUrl: '/api/app/files/u-score' };
         const composing: ChatAttachment = { ...notes, id: 'local-1', previewUrl: undefined };
-        const marker: ChatAttachment = { id: 'm-1', kind: 'text', name: 'camera-frame', mime: 'application/x-camera-frame', size: 0, previewUrl: '/api/fs/ai/chat/attachments/m-1' };
-        const held: ChatAttachment = { ...notes, previewUrl: '/api/fs/ai/chat/attachments/a-2' };
+        const marker: ChatAttachment = { id: 'm-1', kind: 'text', name: 'camera-frame', mime: 'application/x-camera-frame', size: 0, previewUrl: '/api/app/chat/attachments/m-1' };
+        const held: ChatAttachment = { ...notes, previewUrl: '/api/app/chat/attachments/a-2' };
         show(<MessageAttachments items={[picture, score, held, filed, composing, marker]} />);
         expect(saveButtons()).toHaveLength(3);
         show(<MessageAttachments items={[filed, composing, marker]} />);

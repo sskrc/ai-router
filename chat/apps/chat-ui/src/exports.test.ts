@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * The package's public face is the `exports` table of package.json, and only
- * that: an app imports `@rag-system/chat-ui/AIChat`, not a path
+ * that: an app imports `@sskrc/chat-ui/AIChat`, not a path
  * into `src/`. The table is held to the files in both directions: every row
  * names a source file (not a test), and every source file is either a row or
  * reached from one, so a module nobody can import cannot sit here unnoticed.

@@ -6,8 +6,7 @@ import { readAlwaysAllow, readChatPreference, writeAlwaysAllow, writeChatPrefere
 import { cameraOffered as chatCameraOffered } from './chatImagePolicy';
 import { isRowScopedKey, keysInScope, type AlwaysAllowGrant } from './operationFollowUp';
 import type { PermissionMode, ThinkingChoice, ThinkingEffort } from './chatTypes';
-import type { AiStatus } from '@sskrc/ai-router-types/aiApi';
-import type { ThinkingLevel } from '@sskrc/ai-router-types/aiSettings';
+import type { AiStatus, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 
 /** How long a read of `/ai/status` may take. */
 const STATUS_TIMEOUT_MS = 3000;

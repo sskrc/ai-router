@@ -89,7 +89,7 @@ describe('SimulationCard', () => {
         api.readPage.mockResolvedValue('<canvas></canvas>');
         await act(async () => draw(<SimulationCard simulation={simulation} />));
         await act(async () => button('chat.simulation.run').click());
-        expect(api.readPage).toHaveBeenCalledWith('/api/fs/ai/chat/attachments/sim-1');
+        expect(api.readPage).toHaveBeenCalledWith('/api/app/chat/attachments/sim-1');
         const frame = host.querySelector('iframe')!;
         expect(frame.getAttribute('src')).toBe('/simulation-host.html');
         expect(frame.getAttribute('sandbox')).toBe('allow-scripts');

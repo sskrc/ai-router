@@ -1,3 +1,4 @@
+// The short tokens are AI-Router's until the chat server makes them (C5, P2 of chat-product-split-2026-11-07.md): their types are the AI types'.
 import type { Narrowing, SessionTokenResponse } from '@sskrc/ai-router-types/turn';
 import type { AiRouterClient } from './client.js';
 

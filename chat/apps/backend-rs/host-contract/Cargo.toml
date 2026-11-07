@@ -18,9 +18,11 @@ name = "ai_host_contract"
 path = "src/lib.rs"
 
 [features]
-# The TypeScript types of the events and of the tools' wire, written by the
-# tests of the crate that asks for the feature.
-ts = ["dep:ts-rs"]
+# The TypeScript types of the events, of the tools' wire and of what the chat's
+# screen reads of its host, written into `chat/apps/chat-types` by the tests of
+# the crates that ask for the feature (`ai-contract`'s `test-support` is the
+# one writer of a generated file, and the words of how a model thinks).
+ts = ["dep:ts-rs", "ai-contract/test-support"]
 
 [dependencies]
 # What a step read (`ContextUsage`), which the gauge's event carries: the LLM's

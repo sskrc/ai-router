@@ -4,7 +4,7 @@
  * preview that are not shown.
  */
 
-import type { ApprovalCard, CardFormat, CardPreview } from '@sskrc/ai-router-types/hostTools';
+import type { ApprovalCard, CardFormat, CardPreview } from '@sskrc/chat-types/hostTools';
 import type { PendingOperation } from './chatTypes';
 
 type Json = Record<string, unknown>;
