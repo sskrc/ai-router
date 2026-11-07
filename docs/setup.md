@@ -14,6 +14,7 @@ $EDITOR ai-router-deploy.toml
 
 # 開発モード: コンテナ ai-router-dev に、ホストのこのリポジトリをマウントして入れる
 DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-router-dev.toml (本番の設定から作る)
+# 同じホストの別のコンテナ (アプリの dev) から使うなら、127.0.0.1 でなく LXD のブリッジのゲートウェイ (lxdbr0 の 10.x.x.1) にする
 
 # 設定ファイルを明示する (TOML)
 ./ai-router-setup.sh my-config.toml
@@ -206,6 +207,7 @@ pnpm install                                                                    
 - 作り直し: 設定の `RECREATE_CONTAINER = true` で、既存のコンテナを消して作る (`AI_DATA_DIR` を使っていればデータは残る)
 - 消す: `lxc delete --force <コンテナ>`。`AI_DATA_DIR` のディレクトリは自分で消す
 - 開発用のコンテナ `ai-router-dev` は、本番のコンテナ `ai-router` と別です。1 台に両方を置いてもポート (28090 と 28190) は重なりません
+- 開発用のコンテナを作り直すとき (名前や置き場が変わったときなど) は、上書きせずに `lxc delete --force ai-router-dev` してから `--dev` を流します。コンテナを作ったら、ビルドでホストのメモリを使い切らないように、すぐ上限を付けます: `lxc config set ai-router-dev limits.memory 12GiB`・`limits.memory.swap false`・`limits.cpu 6` (1 つずつ)
 
 ## RAG-System のインストーラとの関係
 
