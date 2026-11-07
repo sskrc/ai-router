@@ -120,7 +120,7 @@ start_tmux_dashboard() {
     ASYNC_JOB_PANES+=("$pane_id")
   done
 
-  tmux set-option -t "$ASYNC_TMUX_SESSION" status-left ' rag async ' >/dev/null || true
+  tmux set-option -t "$ASYNC_TMUX_SESSION" status-left ' ai-router async ' >/dev/null || true
   tmux set-option -t "$ASYNC_TMUX_SESSION" status-right ' %H:%M ' >/dev/null || true
   (
     declare -A seen_panes=()
