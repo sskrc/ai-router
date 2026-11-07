@@ -63,6 +63,12 @@ curl -fsS -H "Authorization: Bearer <トークン>" <URL>/v1/capabilities     # 
 
 `/v1/capabilities` が、このトークンで使えるモデル・サービス・ツールを答えます。アプリはこれを読んで、AI の機能を答えのとおりに出せます。AI-Router が止まっている間は、アプリの AI の機能が使えないだけで、ほかの機能は動き続けます。
 
+## エージェントの CLI をつなぐ
+
+Claude Code などのエージェントの CLI は、アプリの設定ではなく、環境変数で AI-Router に向けます。`ANTHROPIC_BASE_URL` に AI-Router の URL、`ANTHROPIC_AUTH_TOKEN` にアプリのトークン、`ANTHROPIC_MODEL` と `ANTHROPIC_SMALL_FAST_MODEL` に `GET /v1/models` の `id` を書きます。CLI の WebSearch は、AI-Router のサーバー側の `web_search` が受けます。その条件 (トークンの方針の `services` に `search`、ツールを呼べる行、SearXNG) と、確かめたこと・確かめていないこと、Open Design の位置づけは、[docs/ai-router.md の「エージェントの CLI を向ける」](ai-router.md#エージェントの-cli-を向ける)にあります。
+
+**いまの制約**: Claude Code 2.1.319 は、最初の要求の `messages` に `role: "system"` のメッセージを入れ、AI-Router は `400 invalid_message` で断ります。AI-Router の側が直るまで、Claude Code は AI-Router につながりません。
+
 ## 方針を変える・作り直す・無くしたとき
 
 - 方針を変える: `ai_router_app_policy` / `ai_router_index_policy` を書き換えて `./ai-router-setup.sh apply-config` を流すと、`AI_ROUTER_APP_TOKENS` のトークンに (秘密はそのまま) 当て直します

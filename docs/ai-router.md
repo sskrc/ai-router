@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -14,7 +14,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`・`GET /v1/engines` (エンジンが何をできるか、R8)
 - 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429
-- サーバー側の `web_search` (W2): Anthropic の形の要求が標準の形で宣言した Web 検索を、AI-Router が動かす。Claude Code などのエージェントを向けても検索できる ([サーバー側の `web_search`](#サーバー側の-web_search))
+- サーバー側の `web_search` (W2): Anthropic の形の要求が標準の形で宣言した Web 検索を、AI-Router が動かす。エージェントの CLI を向けたときの WebSearch も受ける。ただし Claude Code 2.1.319 は、いまは最初の要求が `400 invalid_message` で通らない ([サーバー側の `web_search`](#サーバー側の-web_search)・[エージェントの CLI を向ける](#エージェントの-cli-を向ける))
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
@@ -480,7 +480,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 #### サーバー側の web_search
 
-Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の Web 検索のツールを標準の形で宣言すると、AI-Router が検索を動かします (段 W2。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §2、記録は [ai-router-web-search-w2-2026-11-07.md](AI/prs/ai-router-web-search-w2-2026-11-07.md))。Claude Code などのエージェントを AI-Router に向けたときも、Web 検索が使えます。宣言しない要求は今までどおりです。OpenAI の形 (`/v1/chat/completions`) には、標準のサーバー側の検索の道具が無いので、ありません。
+Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の Web 検索のツールを標準の形で宣言すると、AI-Router が検索を動かします (段 W2。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §2、記録は [ai-router-web-search-w2-2026-11-07.md](AI/prs/ai-router-web-search-w2-2026-11-07.md))。Claude Code などのエージェントの CLI は、この宣言を出します ([エージェントの CLI を向ける](#エージェントの-cli-を向ける))。宣言しない要求は今までどおりです。OpenAI の形 (`/v1/chat/completions`) には、標準のサーバー側の検索の道具が無いので、ありません。
 
 ```json
 "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}]
@@ -539,6 +539,41 @@ Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の We
 - ドメインの `*` (Anthropic はパスの中に許す) は断ります。`user_location` は国だけを使います。
 
 `/v1/models` の `capabilities.server_tools.web_search.supported` と、`capabilities` の行と束の `web_search` が、そのトークンでこの道具が動くかを言います ([GET /v1/models](#get-v1models))。
+
+#### エージェントの CLI を向ける
+
+Claude Code などのエージェントの CLI は、`ANTHROPIC_BASE_URL` の先を Anthropic の API として扱います。AI-Router の URL に向けると、モデルの呼び出しも、WebSearch (Anthropic のサーバー側の `web_search`) も AI-Router が受けます。次は 2026-11-08 に dev (`ai-router-dev`、Claude Code 2.1.319、モデルは Ollama の `qwen3:1.7b`) で確かめたことと、確かめていないことです (記録は [ai-router-web-search-w5-2026-11-08.md](AI/prs/ai-router-web-search-w5-2026-11-08.md))。
+
+**いまの状態: Claude Code 2.1.319 は、そのままでは AI-Router に通りません。** 最初の要求の `messages` に `role: "system"` のメッセージが入っていて、AI-Router は `400 invalid_message` で断ります (`router/src/anthropic_wire.rs` の `parse`。試験 `anthropic_wire` もこの形を断ると決めています)。CLI は、同じ要求を繰り返して `API Error: 400 invalid_message` で止まります。これは AI-Router の側の未対応で、直るまで、Claude Code は AI-Router につながりません。確かめた形は次のとおりです。
+
+- 要求は `POST /v1/messages?beta=true` (ストリーム)。本文に `thinking`・`output_config`・`metadata`・`context_management`・`tools` (12 から 21 個) があり、`messages` は `user` のあとに `role: "system"` が続く。`anthropic-beta` に `claude-code-20250219`・`interleaved-thinking-2025-05-14`・`context-management-2025-06-27`・`mid-conversation-tool-changes-2026-07-01` ほかが入る。
+- `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` を付けると、`anthropic-beta` と `context_management` は減りますが、`role: "system"` のメッセージは残り、同じく 400 です。
+- 自分の通り道 (要求の `role: "system"` のメッセージを、最上位の `system` に移すだけの小さい中継) を挟むと、すべての要求が 200 で通り、WebSearch も動きました (次の「WebSearch」)。AI-Router の直し方は、ここでは決めていません。
+
+**向け方** (AI-Router の直しが入ったあとに使う形。ここまでは確かめました)
+
+```bash
+export ANTHROPIC_BASE_URL=http://<AI-Router の URL>        # 末尾に /v1 を付けない
+export ANTHROPIC_AUTH_TOKEN=<アプリのトークン>               # Authorization: Bearer で送られ、AI-Router が受ける
+export ANTHROPIC_MODEL=<行の id か束の名前>                  # GET /v1/models の id
+export ANTHROPIC_SMALL_FAST_MODEL=<同じ名前でよい>           # 小さい要求 (題の生成など) に使われる
+claude
+```
+
+- トークンは、方針の `models` で、その行 (束) が許されたものです。モデルの名前は `GET /v1/models` の `id` を、そのまま書きます。Claude Code は、知らないモデルの名前に「窓を 200k と見なす」という 1 行を最初に出します (動作は変わりません)。行の窓が小さいときは、Claude Code の側で窓を直します (Claude Code の文書の「gateway or custom model」)。
+- `ANTHROPIC_AUTH_TOKEN` (Bearer) で確かめました。`ANTHROPIC_API_KEY` (`x-api-key`) は CLI では確かめていません (標準の SDK の `api_key` は `x-api-key` で通ります)。
+- Claude Code の指示は長いので、窓の小さい行や、ツールをうまく呼べない小さなモデルでは、動かないことがあります (下の「WebSearch」)。
+
+**WebSearch** (中継で `role: "system"` を移した形で確かめた)
+
+- Claude Code の WebSearch は、本体の会話とは別の 1 つの要求を出します。`tools` は `{"type": "web_search_20250305", "name": "web_search"}` の 1 つだけ (`tool_choice` は `auto`、`thinking` なし)。AI-Router はこれを受けて、サーバー側の `web_search` を動かし (`server_tool_use` と `web_search_tool_result` を返す)、その結果で Claude Code の本体の会話が続きました。`400 unsupported_tool_version` などの断りは出ませんでした。
+- 動く条件は、[サーバー側の `web_search`](#サーバー側の-web_search) と同じです: トークンの方針の `services` に `search`、行がツールを呼べる (`/v1/models` の `tools` が `true`)、`[search] searxng_url` があって SearXNG が上。
+- `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` を付けて 3 回流し、3 回とも WebSearch が 1 回動いて答えが返りました。付けずに 2 回流すと、WebSearch の要求は出ず (本体の要求の `tools` が 12 個)、モデルは検索せずに答えました (1 回は空の答え)。モデルの力か、`advanced-tool-use` で道具が遅れて出る形のせいかは、切り分けていません。
+- 小さなモデル (`qwen3:1.7b`) の答えは正確でない (版の数字や日付を作る) ことがあります。AI-Router の検索の結果が、モデルに届いていることとは別の話です。
+
+Anthropic の WebSearch と違うところは、前の節の「Anthropic と違うところ」のとおりです: どの版も直に呼ぶ (`allowed_callers` は `direct` として扱う)・`response_inclusion` は読んで捨てる・引用 (`citations`) は付けない・`encrypted_content` は AI-Router の鍵で封じたもので Anthropic と持ち運べない。
+
+**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/open/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router の組み込み先 ([組み込み](#組み込み-ほかのアプリに置く)) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/open/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
 
 ### POST /v1/embeddings
 
