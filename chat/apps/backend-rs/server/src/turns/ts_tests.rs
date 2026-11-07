@@ -108,7 +108,7 @@ fn the_frontend_types_are_generated_from_the_turn_wire() {
 #[test]
 fn the_frontend_table_of_the_chat_tools_is_generated() {
     use ai_harness::{Tool, ToolClass, ToolJob};
-    use ai_contract::tool_policy::ToolProvider as P;
+    use ai_harness::tool_policy::ToolProvider as P;
     let class = |class: ToolClass| match class {
         ToolClass::Read => "read",
         ToolClass::EditText => "edit_text",

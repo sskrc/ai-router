@@ -12,7 +12,7 @@ pub struct McpToolMapping {
     /// The server's `readOnlyHint` for the tool (a meta-tool of the host is not).
     pub read_only: bool,
 }
-use ai_contract::tool_policy::{mcp_provider, ToolPolicy};
+use ai_host_contract::tool_policy::{mcp_provider, McpToolOf, ToolPolicy};
 use rust_mcp_sdk::error::McpSdkError;
 use rust_mcp_sdk::TransportError;
 use sha1::{Digest, Sha1};
@@ -1416,6 +1416,33 @@ impl McpHost {
         Ok(self.execute_named_tool(&mapping, arguments, sink).await?)
     }
 
+    /// Which configured server the public name of an MCP tool is a tool of, for
+    /// a turn's `builtin` that names the tool alone (section 3, step 4 of
+    /// chat-product-split-2026-11-07.md): the name in the table the servers'
+    /// lists made, else the one configured server whose name reads as the name's
+    /// server part (one that has not answered yet). Two configured names may
+    /// read the same (`メール` and `server` are both `server`, and the one that
+    /// does not own the plain names has a suffix on its tools' names): a name
+    /// the table does not hold is then of no one server.
+    pub async fn tool_of(self: &Arc<Self>, exposed_name: &str) -> McpToolOf {
+        self.listed().await;
+        if let Some(mapping) = self.state.lock().await.tool_map.get(exposed_name) {
+            return McpToolOf::Server(mapping.server.clone());
+        }
+        let Some((part, tool)) = exposed_name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) else {
+            return McpToolOf::Unknown;
+        };
+        if tool.is_empty() {
+            return McpToolOf::Unknown;
+        }
+        let servers: Vec<String> = self.load_config().into_keys().filter(|server| safe_name_with_fallback(server, "server") == part).collect();
+        match servers.as_slice() {
+            [] => McpToolOf::Unknown,
+            [one] => McpToolOf::Server(one.clone()),
+            _ => McpToolOf::Undecided,
+        }
+    }
+
     pub async fn mapping_for_exposed_name(self: &Arc<Self>, exposed_name: &str) -> Result<McpToolMapping, String> {
         self.listed().await;
         let guard = self.state.lock().await;
@@ -2552,7 +2579,7 @@ mod launch_tests {
 #[cfg(test)]
 mod server_free_tests {
     use super::*;
-    use ai_contract::tool_policy::ToolPolicy;
+    use ai_host_contract::tool_policy::ToolPolicy;
 
     #[cfg(test)]
     mod status_tests {
@@ -2694,6 +2721,33 @@ mod server_free_tests {
                     .collect();
             }
             host
+        }
+
+        /// A turn's `builtin` that names an MCP tool alone reads it as the machine
+        /// does (C2b): by the table of names the servers' lists made, else by
+        /// the one configured server whose name reads as the name's server part.
+        /// `server` and `メール` both read as `server`: a name the table does not
+        /// hold is of neither, and `メール`'s suffixed name is `メール`'s; `My Docs`
+        /// is found by its safe form; a name nobody has is unknown.
+        #[tokio::test]
+        async fn a_tools_public_name_is_read_as_the_machine_has_it() {
+            let spec = json!({"command": "/bin/true"});
+            let host = Arc::new(McpHost::with_config(json!({"mcpServers": {"server": spec, "メール": spec, "My Docs": spec}}), Duration::from_secs(60)));
+            {
+                let mut state = host.state.lock().await;
+                state.cache_signature = host.config_signature(&host.load_config());
+                state.cache_expires_at = Some(Instant::now() + Duration::from_secs(3600));
+                for (name, server) in [("mcp__server__send", "server"), ("mcp__server__send__a1b2c3d4", "メール")] {
+                    state.tool_map.insert(name.to_string(), McpToolMapping { exposed_name: name.to_string(), server: server.to_string(), tool: "send".to_string(), kind: "tool".to_string(), require_approval: true, read_only: false });
+                }
+            }
+            assert_eq!(host.tool_of("mcp__server__send").await, McpToolOf::Server("server".to_string()));
+            assert_eq!(host.tool_of("mcp__server__send__a1b2c3d4").await, McpToolOf::Server("メール".to_string()));
+            assert_eq!(host.tool_of("mcp__server__other").await, McpToolOf::Undecided, "server and メール both read as server");
+            assert_eq!(host.tool_of("mcp__My_Docs__find").await, McpToolOf::Server("My Docs".to_string()));
+            for unknown in ["mcp__nobody__x", "mcp__My_Docs__", "mcp____x", "mcp__docs", "find"] {
+                assert_eq!(host.tool_of(unknown).await, McpToolOf::Unknown, "{unknown}");
+            }
         }
 
         /// security-review-fixes-2026-10-12.md SE-32: the card names a server and a

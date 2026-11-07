@@ -3,110 +3,53 @@
 //! turn out of what it holds (the rows of the connection the turn calls, the
 //! token's policy, the operator's `[turns]` and the request).
 //!
-//! The built-in tools are cut in the steps of section 3 of
-//! chat-product-split-2026-11-07.md: the machine (`[turns]`, `[harness]`), the
-//! token (`tools`, `mcp_servers`), the request (`builtin`); a lower step only
-//! narrows what the one above it allowed. The short token's step comes with C5.
+//! The built-in tools are cut in the four steps of section 3 of
+//! chat-product-split-2026-11-07.md, each only within what the one above it
+//! left (`ai_host_contract::tool_policy`): the machine (`[turns]`, `[harness]`,
+//! the MCP servers it has, AI-Router's services: the switches of the harness's
+//! rows), the token (`tools`, `mcp_servers`), the short token that narrows it
+//! (C5), the request (`builtin`).
 
 use crate::config::TurnsConfig;
 use crate::policy::Policy;
-use ai_contract::tool_policy::{mcp_provider, ToolPolicy, ToolProvider};
-use ai_harness::ModelRow;
-use std::collections::HashSet;
+use ai_harness::tool_policy::{McpToolNames, McpToolOf, ToolAccess, ToolPolicy, ToolProvider, TurnTools};
+use ai_harness::{McpHost, ModelRow, Tool, ToolSpec};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-/// What a turn is cut to by its token and its request.
-pub struct TurnPolicy<'a> {
-    pub policy: &'a Policy,
-    /// The request's `builtin`: the providers (and tool names) it uses.
-    pub builtin: Option<&'a [String]>,
-    /// The MCP servers the machine has (their names in its configuration).
-    pub servers: Vec<String>,
-    /// The providers of the server's own tools, by tool name, for a name in
-    /// `builtin` (C3's media and generation tools).
-    pub own: Vec<(String, String)>,
+/// The built-in tools a turn's `builtin` may name, each with its provider: the
+/// harness's table and the server's own tools (C3's media and generation tools).
+pub fn known_tools(own: &[ToolSpec]) -> Vec<(&'static str, ToolProvider)> {
+    let table = Tool::ALL.iter().map(|tool| tool.spec()).map(|spec| (spec.name, spec.provider));
+    table.chain(own.iter().map(|spec| (spec.name, spec.provider))).collect()
 }
 
-fn is_provider_key(entry: &str) -> bool {
-    entry.starts_with("builtin:") || entry.starts_with("mcp:")
+/// Which server of the machine each MCP tool the request's `builtin` names alone
+/// is a tool of, as the machine's MCP host reads the name (`McpHost::tool_of`):
+/// a name's server part is not its server's configured name.
+pub async fn mcp_tool_names(mcp: &Arc<McpHost>, builtin: Option<&[String]>) -> HashMap<String, McpToolOf> {
+    let mut names = HashMap::new();
+    for entry in builtin.into_iter().flatten().map(|entry| entry.trim()).filter(|entry| entry.starts_with("mcp__")) {
+        let of = mcp.tool_of(entry).await;
+        names.insert(entry.to_string(), of);
+    }
+    names
 }
 
-/// The provider a tool name belongs to: the built-in's, the server's own, or the
-/// MCP server in `mcp__<server>__<tool>`.
-fn provider_of(name: &str, own: &[(String, String)]) -> Option<String> {
-    if let Some(tool) = ai_harness::Tool::named(name) {
-        return Some(tool.spec().provider.key().to_string());
-    }
-    if let Some((_, provider)) = own.iter().find(|(own, _)| own == name) {
-        return Some(provider.clone());
-    }
-    let rest = name.strip_prefix("mcp__")?;
-    let (server, _) = rest.split_once("__")?;
-    Some(mcp_provider(server))
-}
-
-impl TurnPolicy<'_> {
-    /// The harness's tool policy: what the token allows, cut to what the
-    /// request names.
-    ///
-    /// The harness's reads "not named is on", the token's "not named is off", so
-    /// every provider the machine has is named here. A server of the machine is
-    /// on for a token that lists it in `mcp_servers` (and has not switched the
-    /// provider off); a tool is on when its provider is and the token has not
-    /// switched it off.
-    pub fn tool_policy(&self) -> ToolPolicy {
-        let named: Option<HashSet<&str>> = self.builtin.map(|list| list.iter().map(|entry| entry.trim()).collect());
-        let narrowed_in = |provider: &str| named.as_ref().is_none_or(|named| named.contains(provider));
-        let mut out = ToolPolicy::default();
-        let token = &self.policy.tools;
-        for provider in ToolProvider::ALL {
-            let key = provider.key();
-            out.providers.insert(key.to_string(), token.provider_allowed(key) && narrowed_in(key));
-        }
-        for server in &self.servers {
-            let key = mcp_provider(server);
-            let listed = self.policy.mcp_servers.iter().any(|name| name == server);
-            let allowed = listed && token.providers.get(&key).copied().unwrap_or(true);
-            let on = allowed && narrowed_in(&key);
-            out.providers.insert(key, on);
-        }
-        // What the token switched off stays off.
-        for (name, on) in &token.tools {
-            if !on {
-                out.tools.insert(name.clone(), false);
-            }
-        }
-        // A tool the request names alone is on when its provider is the token's.
-        if let Some(named) = &named {
-            for entry in named.iter().filter(|entry| !is_provider_key(entry)) {
-                let Some(provider) = provider_of(entry, &self.own) else { continue };
-                let allowed = match provider.strip_prefix("mcp:") {
-                    Some(server) => self.policy.mcp_servers.iter().any(|name| name == server) && token.providers.get(&provider).copied().unwrap_or(true),
-                    None => token.provider_allowed(&provider),
-                };
-                if allowed && token.tools.get(*entry).copied().unwrap_or(true) {
-                    out.tools.insert((*entry).to_string(), true);
-                }
-            }
-        }
-        out
-    }
-
-    /// What `builtin` names that is neither a provider the server has nor a
-    /// tool it knows (an MCP tool is known by its server's name).
-    pub fn unknown_entries(&self) -> Vec<String> {
-        let Some(list) = self.builtin else { return Vec::new() };
-        list.iter()
-            .map(|entry| entry.trim())
-            .filter(|entry| {
-                if is_provider_key(entry) {
-                    let known = ToolProvider::from_key(entry).is_some() || entry.strip_prefix("mcp:").is_some_and(|server| !server.is_empty());
-                    !known
-                } else {
-                    provider_of(entry, &self.own).is_none()
-                }
-            })
-            .map(str::to_string)
-            .collect()
+/// The tool policy of a turn: what the token's step left (`access`, or a short
+/// token's narrowing of it), cut to the request's `builtin`, over the MCP servers
+/// the machine has (`servers`, and `mcp_tools` for an MCP tool named alone) and
+/// the tools the server knows. `Err` with what `builtin` names that the server
+/// has no word for: the turn is refused (`invalid_builtin`), not run with
+/// something narrower.
+pub fn tool_policy(access: &ToolAccess, builtin: Option<&[String]>, servers: &[String], own: &[ToolSpec], mcp_tools: &dyn McpToolNames) -> Result<ToolPolicy, Vec<String>> {
+    let known = known_tools(own);
+    let turn = TurnTools { access, builtin, servers, known: &known, mcp_tools };
+    let unknown = turn.unknown_entries();
+    if unknown.is_empty() {
+        Ok(turn.policy())
+    } else {
+        Err(unknown)
     }
 }
 
@@ -130,64 +73,71 @@ pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: Vec<ModelRow>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ai_harness::{row, tool_def, Detail, Sources, Switch, ToolClass};
+    use serde_json::json;
 
     fn policy(text: &str) -> Policy {
         Policy::parse(text).unwrap()
     }
 
-    fn allows(tool_policy: &ToolPolicy, provider: &str, tool: &str) -> bool {
-        tool_policy.allows(provider, tool)
+    /// A machine that has no MCP tool by any name.
+    fn no_mcp() -> HashMap<String, McpToolOf> {
+        HashMap::new()
     }
 
-    /// A provider the token does not name is off for the harness too, which
-    /// would otherwise read "not named" as on: a token just made has no
-    /// built-in tool.
-    #[test]
-    fn what_the_token_does_not_name_is_off() {
-        let token = policy(r#"{"tools": {"providers": {"builtin:web": true}, "tools": {"http_request": false}}, "mcp_servers": ["docs"]}"#);
-        let cut = TurnPolicy { policy: &token, builtin: None, servers: vec!["docs".into(), "other".into()], own: vec![] }.tool_policy();
-        assert!(allows(&cut, "builtin:web", "web_search"));
-        assert!(!allows(&cut, "builtin:web", "http_request"), "a tool the token switched off");
-        assert!(!allows(&cut, "builtin:code", "run_code"));
-        assert!(allows(&cut, "mcp:docs", "mcp__docs__find"), "a server the token lists");
-        assert!(!allows(&cut, "mcp:other", "mcp__other__x"), "a server of the machine the token does not list");
-        let fresh = TurnPolicy { policy: &Policy::default(), builtin: None, servers: vec!["docs".into()], own: vec![] }.tool_policy();
-        for provider in ToolProvider::ALL {
-            assert!(!fresh.providers[provider.key()], "{} is on for a token just made", provider.key());
+    /// The names of the MCP tools a request names alone are read by the
+    /// machine's MCP host, and only those: a name its server part reads as a
+    /// server the token does not list is that server's, whatever the part says.
+    #[tokio::test]
+    async fn the_mcp_tools_a_request_names_are_read_by_the_machine() {
+        let spec = json!({"command": "/bin/true"});
+        let mcp = Arc::new(McpHost::with_config(json!({"mcpServers": {"server": spec, "My Docs": spec}}), std::time::Duration::from_secs(60)));
+        {
+            // A list that has settled: no server is started.
+            let mut state = mcp.state.lock().await;
+            state.cache_signature = mcp.config_signature(&mcp.load_config());
+            state.cache_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
         }
-        assert!(!fresh.providers["mcp:docs"]);
+        mcp.seed_for_test("mcp__server__send", ai_harness::McpToolMapping { exposed_name: String::new(), server: "server".into(), tool: "send".into(), kind: "tool".into(), require_approval: true, read_only: false }).await;
+        let builtin = vec![" mcp__My_Docs__find".to_string(), "mcp__server__send".to_string(), "builtin:web".to_string(), "todo_write".to_string(), "mcp__nobody__x".to_string()];
+        let names = mcp_tool_names(&mcp, Some(&builtin)).await;
+        assert_eq!(names.len(), 3, "only the MCP tools, trimmed: {names:?}");
+        assert_eq!(names["mcp__My_Docs__find"], McpToolOf::Server("My Docs".to_string()));
+        assert_eq!(names["mcp__server__send"], McpToolOf::Server("server".to_string()));
+        assert_eq!(names["mcp__nobody__x"], McpToolOf::Unknown);
+        assert!(mcp_tool_names(&mcp, None).await.is_empty());
     }
 
-    /// The request only narrows: a provider it names that the token does not
-    /// have stays off, and a tool it names alone is on only under the token's
-    /// providers.
+    /// What a turn's `builtin` may name is the harness's table, every tool of it
+    /// with its provider, and the server's own tools (none until C3).
     #[test]
-    fn a_request_narrows_and_never_widens() {
-        let token = policy(r#"{"tools": {"providers": {"builtin:web": true, "builtin:agent": true}}, "mcp_servers": ["docs"]}"#);
-        let only_agent = vec!["builtin:agent".to_string(), "builtin:code".to_string()];
-        let cut = TurnPolicy { policy: &token, builtin: Some(&only_agent), servers: vec!["docs".into()], own: vec![] }.tool_policy();
-        assert!(allows(&cut, "builtin:agent", "todo_write"));
-        assert!(!allows(&cut, "builtin:web", "web_search"), "narrowed out");
-        assert!(!allows(&cut, "builtin:code", "run_code"), "the token has not got it");
-        assert!(!allows(&cut, "mcp:docs", "mcp__docs__find"));
-
-        let one_tool = vec!["web_search".to_string(), "run_code".to_string()];
-        let cut = TurnPolicy { policy: &token, builtin: Some(&one_tool), servers: vec![], own: vec![] }.tool_policy();
-        assert!(allows(&cut, "builtin:web", "web_search"), "a tool named alone, under a provider of the token's");
-        assert!(!allows(&cut, "builtin:web", "http_request"));
-        assert!(!allows(&cut, "builtin:code", "run_code"), "the token has not got its provider");
-
-        let none: Vec<String> = Vec::new();
-        let cut = TurnPolicy { policy: &token, builtin: Some(&none), servers: vec![], own: vec![] }.tool_policy();
-        assert!(!allows(&cut, "builtin:web", "web_search") && !allows(&cut, "builtin:agent", "todo_write"), "an empty list is none");
+    fn a_turn_names_the_harness_table_and_the_servers_own_tools() {
+        let known = known_tools(&[]);
+        assert_eq!(known.len(), Tool::ALL.len());
+        for tool in Tool::ALL {
+            assert!(known.contains(&(tool.name(), tool.spec().provider)), "{}", tool.name());
+        }
+        let transcript = row("media_transcript", ToolProvider::Media, ToolClass::Read, Switch::ALWAYS, |_| tool_def("media_transcript", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped);
+        let token = policy(r#"{"tools": {"providers": {"builtin:media": true, "builtin:agent": true}}}"#);
+        let named = vec!["media_transcript".to_string()];
+        assert_eq!(tool_policy(&token.access(), Some(&named), &[], &[], &no_mcp()), Err(named.clone()), "a tool the server does not run is no word of it");
+        let cut = tool_policy(&token.access(), Some(&named), &[], &[transcript], &no_mcp()).unwrap();
+        assert!(cut.allows("builtin:media", "media_transcript") && !cut.allows("builtin:media", "ffmpeg_convert"), "one of the server's own, named alone");
+        assert!(!cut.allows("builtin:agent", "todo_write"));
     }
 
+    /// The token's step and the request's: a token just made has nothing, and
+    /// the request is refused for an entry the server has no word for.
     #[test]
-    fn entries_nobody_has_are_found() {
-        let token = Policy::default();
-        let list = vec!["builtin:web".to_string(), "builtin:nothing".to_string(), "web_search".to_string(), "no_such_tool".to_string(), "mcp__docs__find".to_string()];
-        let unknown = TurnPolicy { policy: &token, builtin: Some(&list), servers: vec![], own: vec![] }.unknown_entries();
-        assert_eq!(unknown, ["builtin:nothing", "no_such_tool"]);
+    fn a_turns_policy_is_the_tokens_cut_by_the_request() {
+        let fresh = tool_policy(&Policy::default().access(), None, &["docs".to_string()], &[], &no_mcp()).unwrap();
+        assert!(fresh.providers.values().all(|on| !on), "{fresh:?}");
+        let token = policy(r#"{"tools": {"providers": {"builtin:web": true}}, "mcp_servers": ["docs"]}"#);
+        let cut = tool_policy(&token.access(), None, &["docs".to_string()], &[], &no_mcp()).unwrap();
+        assert!(cut.allows("builtin:web", "web_search") && cut.allows("mcp:docs", "mcp__docs__find") && !cut.allows("builtin:code", "run_code"));
+        let docs: HashMap<String, McpToolOf> = [("mcp__docs__find".to_string(), McpToolOf::Server("docs".to_string()))].into();
+        let wrong = vec!["builtin:files".to_string(), "web_search".to_string(), "mcp__docs__find".to_string(), "mcp__gone__x".to_string(), "nothing".to_string()];
+        assert_eq!(tool_policy(&token.access(), Some(&wrong), &[], &[], &docs), Err(vec!["builtin:files".to_string(), "mcp__gone__x".to_string(), "nothing".to_string()]));
     }
 
     /// What the operator wrote under `[turns]` is what the harness reads: the

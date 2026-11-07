@@ -43,7 +43,7 @@ pub async fn dispatch_tool(
     // The switch of the tool's row and the policy, now: a tool the admin took
     // out while the turn ran does not run (the dispatch used to look again in
     // some arms).
-    let delegable = delegable_rows(models.rows(), Some(models.row()));
+    let delegable = delegable_rows(models.rows(), Some(&models.steps_row()));
     if let Some(refused) = tool.refusal(&Offer::new(&settings, &state.liveness, &delegable)) {
         return Err(refused);
     }

@@ -36,6 +36,14 @@ impl ApprovalPolicy {
         }
     }
 
+    /// The same policy without what "always allow" remembers: full access stays
+    /// (the operator's and the app's word for every row), each kind asks. For a
+    /// read on a turn whose next step may go to another row than the one the key
+    /// names (`TurnModels::may_move`, SE-33).
+    pub fn without_always(&self) -> Self {
+        Self { full_access: self.full_access, auto_kinds: HashSet::new() }
+    }
+
     /// Why `kind` may run now, or `None` to ask the user.
     pub fn auto_reason(&self, kind: &str) -> Option<&'static str> {
         if self.full_access {
@@ -130,9 +138,33 @@ pub async fn settle_pending_result(
 /// (security-review-fixes-2026-10-06.md SR-25).
 pub const READ_TOOL_KIND: &str = "read_tool";
 
+/// Whether a card hands what its call reads to the model when it runs: a read's
+/// card on a row that confirms reads (`READ_TOOL_KIND`), or the card of an app's
+/// tool that reads (`HostToolSpec::reads`). On a turn whose next step may go to
+/// another row, "always allow" lets neither through
+/// (`AgentLoop::approval_for_reads`, SE-33).
+pub fn hands_on_a_read(pending: &Value) -> bool {
+    match field_str(pending, "kind") {
+        Some(READ_TOOL_KIND) => true,
+        Some(HOST_TOOL_KIND) => pending.pointer("/arguments/reads").and_then(Value::as_bool).unwrap_or(false),
+        _ => false,
+    }
+}
+
 /// The kind of the card a web search becomes once the conversation has read
 /// something (security-review-2026-10-07.md SC-51).
 pub const WEB_SEARCH_KIND: &str = "web_search";
+
+/// What a read whose result would wait for a click is told on a turn whose next
+/// step may go to another row (`AgentLoop::rows_may_move`, SE-33): the click
+/// could hand the result to no row, so the read is not made a card. The model
+/// passes on what the operator can do.
+pub const UNHELD_READ: &str = "この会話のモデルは、公開 API の行を含みうる AI-Router の束で、次にどの行が答えるかが決まっていません。確認しても読み取りの結果を渡せる行が無いので、読み取りは使えません。運用者が束の行を AI-Router のトークンの models に挙げる (答えた行にターンを固定できるようにする) か、接続の confirm_reads を切ると使えます。ユーザーにそう伝えてください。";
+
+/// What "always allow" for an app's reading tool starts with: the rows that see
+/// what it read come next, then the app and its key
+/// (`HostEntry::pending_operation`).
+pub const HOST_READ_KEY: &str = "host_read";
 
 /// What "always allow" is remembered by for a card that hands a result to a
 /// model row: the kind and the rows that see the result, so a click for one
@@ -557,7 +589,7 @@ mod read_confirmation_tests {
 
     /// The card row of a row `id` whose connection confirms reads.
     fn card_row(id: &str, label: &str, confirm_reads: bool) -> CardRow {
-        CardRow { id: id.to_string(), label: label.to_string(), confirm_reads }
+        CardRow { id: id.to_string(), label: label.to_string(), confirm_reads, fixed: true }
     }
 
     fn state_with_row(confirm_reads: bool) -> ChatContext {
@@ -612,6 +644,22 @@ mod read_confirmation_tests {
         let always = ApprovalPolicy { full_access: false, auto_kinds: ["read_tool:row:read_file".to_string()].into() };
         assert!(read_confirmation_card(&row, true, &call("read_file", json!({"target": "/a"})), 1, "/", &always, language::Language::Ja).is_none());
         assert!(read_confirmation_card(&row, true, &call("grep_files", json!({"pattern": "a"})), 1, "/", &always, language::Language::Ja).is_some());
+    }
+
+    /// SE-33 (C2b): the cards that hand what was read to the model are a read's
+    /// card and an app's reading tool's; the policy for them on a turn that may
+    /// move keeps full access and forgets "always allow".
+    #[test]
+    fn a_card_that_hands_on_a_read_is_known_and_always_allow_can_be_set_aside() {
+        assert!(hands_on_a_read(&json!({"kind": READ_TOOL_KIND})));
+        assert!(hands_on_a_read(&json!({"kind": HOST_TOOL_KIND, "arguments": {"reads": true}})));
+        for other in [json!({"kind": HOST_TOOL_KIND, "arguments": {"reads": false}}), json!({"kind": HOST_TOOL_KIND}), json!({"kind": WEB_SEARCH_KIND}), json!({"kind": "task_delegate"}), json!({})] {
+            assert!(!hands_on_a_read(&other), "{other}");
+        }
+        let always = ApprovalPolicy { full_access: false, auto_kinds: ["read_tool:row:read_file".to_string()].into() };
+        assert_eq!(always.without_always().auto_reason("read_tool:row:read_file"), None);
+        let full = ApprovalPolicy { full_access: true, auto_kinds: ["k".to_string()].into() };
+        assert_eq!(full.without_always().auto_reason("anything"), Some("full_access"));
     }
 
     /// SE-34: the handler takes its input files from `input_files`, `inputs`

@@ -305,10 +305,12 @@ impl HostEntry {
     /// A call of the tool, as the loop makes it: a card or the app's answer
     /// now (`HostToolSpec::needs_card`). `confirm_reads` does not make a card
     /// of an app's own reading tool: the loop's read card did already, by its
-    /// own key (`AgentLoop::read_card`).
-    pub async fn run(&self, timeout: Duration, call: &ToolCall, step: usize, has_read: bool, confirm_reads: bool) -> Result<ToolResult, ToolError> {
+    /// own key (`AgentLoop::read_card`). `seen_by` are the model rows that see
+    /// what the call returns (`AgentLoop::viewers`), which the card of a reading
+    /// tool is allowed for (`pending_operation`).
+    pub async fn run(&self, timeout: Duration, call: &ToolCall, step: usize, has_read: bool, confirm_reads: bool, seen_by: &[&str]) -> Result<ToolResult, ToolError> {
         if self.spec.needs_card(has_read, confirm_reads && !self.host.in_process()) {
-            self.propose(timeout, call, step).await
+            self.propose(timeout, call, step, seen_by).await
         } else {
             self.execute(timeout, call, step).await
         }
@@ -332,7 +334,7 @@ impl HostEntry {
     /// A call that is a card: what the user is shown (the app's, or one of
     /// the arguments), as a result that holds the card for the user. An app
     /// that finds nothing to approve says `Done`, and the call is over.
-    pub async fn propose(&self, timeout: Duration, call: &ToolCall, step: usize) -> Result<ToolResult, ToolError> {
+    pub async fn propose(&self, timeout: Duration, call: &ToolCall, step: usize, seen_by: &[&str]) -> Result<ToolResult, ToolError> {
         let (card, operation_ref) = if self.spec.preview {
             let outcome = self
                 .ask(
@@ -353,7 +355,7 @@ impl HostEntry {
                 return Ok(result);
             }
         }
-        let pending = self.pending_operation(call, card, operation_ref);
+        let pending = self.pending_operation(call, card, operation_ref, seen_by);
         let summary = pending["preview"]["summary"].as_str().unwrap_or("").to_string();
         Ok(ToolResult::pending(
             &call.name,
@@ -407,10 +409,19 @@ impl HostEntry {
     /// The operation the card is registered as. What "always allow" is
     /// remembered by is the app's key under the app's id (a key written to
     /// match a built-in tool's would otherwise let that one through), and
-    /// the tool when the app gives none.
-    pub fn pending_operation(&self, call: &ToolCall, mut card: ApprovalCard, operation_ref: Option<String>) -> Value {
+    /// the tool when the app gives none. A reading tool's key names the model
+    /// rows that see what it read (`seen_by`, `host_read:<rows>:<app>:<key>`):
+    /// a click for one row lets nothing through for another, as a built-in
+    /// read's does (security-review-fixes-2026-10-10.md SD-73). The other tools'
+    /// keys are the app's action, which is the same whichever row asks for it
+    /// (`host:<app>:<key>`, as a built-in write's and an MCP call's are).
+    pub fn pending_operation(&self, call: &ToolCall, mut card: ApprovalCard, operation_ref: Option<String>, seen_by: &[&str]) -> Value {
         let key = card.approval_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).unwrap_or(&self.spec.name);
-        let key = format!("host:{}:{}", self.host.id(), key);
+        let key = if self.spec.reads {
+            row_approval_key(HOST_READ_KEY, seen_by, Some(&format!("{}:{}", self.host.id(), key)))
+        } else {
+            format!("host:{}:{}", self.host.id(), key)
+        };
         card.approval_key = Some(key.clone());
         let summary = trim_text(&card.summary, 400);
         let mut pending = pending_operation(
@@ -443,7 +454,15 @@ impl<'a> AgentLoop<'a> {
     /// `had_read` is whether the conversation had read before this call: a
     /// reading tool is not made a card by its own read.
     pub async fn run_host_call(&mut self, entry: &HostEntry, call: &ToolCall, step: usize, had_read: bool) -> Result<ToolResult, ToolError> {
-        entry.run(self.hosts.timeout, call, step, had_read, self.ctx.confirm_reads).await
+        // A reading tool's card where the rows may move would hand its result to
+        // no row: refused, as a built-in read is (`AgentLoop::read_card`).
+        let carded = entry.spec.needs_card(had_read, self.ctx.confirm_reads && !entry.host.in_process());
+        if entry.spec.reads && carded && self.rows_may_move() && !self.approval.full_access {
+            return Err(ToolError::final_error(UNHELD_READ));
+        }
+        let (_, seen_by) = self.viewers();
+        let seen_by: Vec<&str> = seen_by.iter().map(String::as_str).collect();
+        entry.run(self.hosts.timeout, call, step, had_read, self.ctx.confirm_reads, &seen_by).await
     }
 }
 
@@ -906,6 +925,7 @@ mod tests {
         assert_eq!(host.log(), Vec::<String>::new(), "the app was not asked: nothing was read yet");
         assert_eq!((card["kind"].as_str(), card["arguments"]["reads"].as_bool()), (Some(HOST_TOOL_KIND), Some(true)));
         assert_eq!(card[CARD_ROW_FIELD], "test/row", "the row the turn ran on, with its connection");
+        assert_eq!(card["approval_key"], "host_read:test/row:notes:find_note", "allowed for the row that sees the result");
         assert_eq!(seen.lock().unwrap().len(), 1);
 
         let operation_id = field_str(&card, "operation_id").unwrap().to_string();
@@ -915,6 +935,37 @@ mod tests {
         run_turn(&state, followup("row")).await;
         let told = seen.lock().unwrap()[1]["messages"].to_string();
         assert!(told.contains("メモ: 買い物リスト"), "the row the card named sees the result: {told}");
+    }
+
+    /// SD-73 for an app's reading tool: "always allow" names the rows that see
+    /// what it read, so the click given on one row lets the read through there
+    /// and asks again on another (the user switched the model to another
+    /// connection's row), as a built-in read does. A tool that does not read
+    /// keeps a key of the app's action alone.
+    #[tokio::test]
+    async fn always_allow_for_an_apps_read_is_for_the_row_it_was_given_on() {
+        let host = Arc::new(NoteHost::default());
+        let hosts = set_of(&host);
+        let allowed = Req { auto_approve_kinds: vec!["host_read:test/row:notes:find_note".to_string()], ..request(&hosts) };
+        for (row, carded) in [("row", false), ("other", true)] {
+            let (base, _) = recording_model(vec![calls("c1", "find_note", json!({})), json!({"content": "x"})]).await;
+            let state = test_chat();
+            let rows = json!([
+                {"service": "openai", "url": base, "model": "m", "id": "row", "confirm_reads": true},
+                {"service": "openai", "url": base, "model": "m", "id": "other", "connection": "cloud", "confirm_reads": true},
+            ]);
+            state.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(rows)));
+            let (events, _) = drive(&state.context, 1000, row, turn_of(allowed.clone())).await;
+            let card = events.iter().find_map(|event| event.get("pending_operation").filter(|pending| !pending.is_null()).cloned());
+            assert_eq!(card.is_some(), carded, "on {row}: {card:?}");
+            if let Some(card) = card {
+                assert_eq!(card["approval_key"], "host_read:cloud/other:notes:find_note");
+            }
+        }
+        let save = HostEntry { host: host.clone(), spec: host.tools().into_iter().find(|spec| spec.name == "save_note").unwrap() };
+        let card = ApprovalCard { title: "t".into(), summary: "s".into(), preview: None, approval_key: Some("save".into()), kind: None, fields: None };
+        let call = ToolCall { id: "c1".into(), name: "save_note".into(), arguments: json!({}) };
+        assert_eq!(save.pending_operation(&call, card, None, &["test/row"])["approval_key"], "host:notes:save", "the app's action is the same on every row");
     }
 
     /// An app that does not answer what was asked, that fails, or that does not

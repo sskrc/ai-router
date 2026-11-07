@@ -142,6 +142,10 @@ pub struct CardRow {
     pub id: String,
     pub label: String,
     pub confirm_reads: bool,
+    /// Whether the turn's later steps go to that row: not on a bundle that may
+    /// reach a hosted API the turn is not held to (`TurnModels::may_move`), where
+    /// "always allow" lets no read through.
+    pub fixed: bool,
 }
 
 /// The row whose key is `id` (`ModelRow::key`), if the turn's rows have it:

@@ -7,7 +7,7 @@
 //! (`testing::MemorySettings`).
 
 use crate::rows::ModelRow;
-use ai_contract::tool_policy::ToolPolicy;
+use ai_host_contract::tool_policy::ToolPolicy;
 
 /// The settings of one turn.
 #[derive(Debug, Clone)]

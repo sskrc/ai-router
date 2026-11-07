@@ -121,12 +121,15 @@ export interface ChatCardBodyProps {
 export type ChatCardKinds = Readonly<Record<string, ComponentType<ChatCardBodyProps>>>;
 
 /**
- * What an app says of one of its own tools: what it does and who provides it
- * (the icon of a call), and the name it is shown by in each language the app
- * speaks (`labels`). A tool with no label of the language is shown by the name
- * the router sent (its `label`, else the name the model calls it by).
+ * What an app says of one of its own tools: what it does and the job its card
+ * starts (the icon of a call, the bar of a job), and the name it is shown by in
+ * each language the app speaks (`labels`). A tool with no label of the language
+ * is shown by the name the router sent (its `label`, else the name the model
+ * calls it by). It has no provider: the providers are the chat's built-in
+ * tools' (`ToolProvider`), and an app's own tool is none of them (the app gives
+ * it or not; it is outside the tool policy's steps).
  */
-export type ChatHostTool = ChatToolInfo & { labels?: Readonly<Partial<Record<'ja' | 'en', string>>> };
+export type ChatHostTool = Omit<ChatToolInfo, 'provider'> & { labels?: Readonly<Partial<Record<'ja' | 'en', string>>> };
 
 /**
  * What an app says of its own tools, by the name the model calls them.

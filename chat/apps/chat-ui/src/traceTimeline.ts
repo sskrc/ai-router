@@ -8,8 +8,8 @@
  * is not drawn.
  */
 
-import { CHAT_TOOLS, type ChatToolInfo } from '@sskrc/chat-types/chatTools';
-import type { ChatTools } from './chatHost';
+import { CHAT_TOOLS } from '@sskrc/chat-types/chatTools';
+import type { ChatHostTool, ChatTools } from './chatHost';
 import type { ToolTraceItem } from './chatTypes';
 import { drawnSearchImages, generatedFilesOf } from './chatMessages';
 import type { ChatPictures } from './chatImagePolicy';
@@ -18,7 +18,7 @@ import type { ChatPictures } from './chatImagePolicy';
  * What the chat knows of a tool: the app's own (`ChatHost.tools`), else
  * AI-Router's (`CHAT_TOOLS`). Undefined for a tool of neither (an MCP server's).
  */
-export const toolInfo = (name: string, tools: ChatTools = {}): ChatToolInfo | undefined => (
+export const toolInfo = (name: string, tools: ChatTools = {}): ChatHostTool | undefined => (
     (Object.hasOwn(tools, name) ? tools[name] : undefined) ?? (Object.hasOwn(CHAT_TOOLS, name) ? CHAT_TOOLS[name] : undefined)
 );
 

@@ -76,6 +76,8 @@ AI-Router への要求に足すもの (取り決めは AI-Router の `docs/ai-ro
 
 - ターンの行: `turn_started.row` は、ターンが動く行として分かっているもの (束なら束の名前、確認待ちのカードの続きならカードの行)、`turn_end.row` は最後に答えた行 (`X-AI-Row`) です。
 - 確認待ちのカードは、結果を渡してよい行を名指します (SE-33): 行はその行、運用者のネットワークの中だけの束は束 (どの行が答えても外に出ない)、公開 API の行を含みうる束は答えた行。続きのターンは名指した行で動きます (結び付けたトークンがその行を名前で呼べるなら、名前で呼んで固定する)。固定できないときは、結果を渡さず、もう一度頼むようモデルに伝えます。公開 API の行を含みうる束で、答えた行が分からない (AI-Router が `X-AI-Row` を言わなかった) ときは、カードはどの行も名指さず、結果はどこにも渡りません。公開 API の行を含みうる束では、トークンが行を名前で呼べるなら、最初に答えた行にターンを固定します。
+- **公開 API の行を含みうる束で、ターンを固定できない (トークンが答えた行を名前で呼べない) ときは、確認の要る読み取りが使えません。** 次のステップが束の別の行に回りうるので、利用者が行ごとに許した「常に許可」は効かせません。カードを出しても、押した後の続きのターンは答えた行に移れず、結果を渡せません (もう一度頼むよう伝えるだけで、同じカードを繰り返す)。そこで、組み込みの読み取り (`run_code` の入力も) とアプリの読むツール (`reads: true`) は、カードにせずに道具の誤り (運用者ができることを書いた文) で断り、モデルがそれを利用者に伝えます。運用者の手段は 2 つです: 束の行を AI-Router のトークンの `models` に挙げる (答えた行にターンを固定できるようになり、読み取りのカードと「常に許可」が効く)・接続の `confirm_reads` を切る (読み取りを確認しない。運用者の判断)。全部を許す (`approval_mode: full`) は運用者とアプリのどの行にも向けた判断なので、そのまま読みます。固定したターンのサブエージェントは、固定した行と運用者のネットワークの中の行にだけ委任でき、束には委任できません。
+- アプリの読むツール (`reads: true`) の「常に許可」の鍵は、結果を見る行を含みます (`host_read:<行>:<アプリ>:<鍵>`。子のカードは親と子の行を `+` でつなぐ)。組み込みの読み取り (`read_tool:<行>:<ツール>`) と同じく、ある行に許した読み取りは、ほかの行 (別の接続の行) ではもう一度聞きます。読まないツールの鍵はアプリの操作そのもので、行によらない (`host:<アプリ>:<鍵>`) ままです。chat-ui は `host_read:` の鍵を、許した会話とモデルの間だけ送ります。
 - 同時数: チャットのトークンの `concurrency` (既定 4) を超えるターンは、始めに `429 too_many_running` で断ります。AI-Router は結び付けたトークンの呼び出しを同時に `concurrency` (受けたクラスの分) までしか受けないので、チャットサーバーはその数の席を AI-Router のトークンごとに持ち、呼び出しは席を待ってから送ります (待つ間はターンの `status` が `slot_wait`。ターンを止めると待ちもやめ、AI-Router には何も送らない)。これで、このチャットサーバーの呼び出しが AI-Router の数を超えて途中で断られることは無くなります。ただし、同じ AI-Router のトークンをほかの所 (別のチャットサーバー・AI-Router を直に呼ぶアプリ) でも使うと、AI-Router の数はそちらと分けるので、途中で `429` になりえます。
 
 ターンを始める前に断るコード:
@@ -135,14 +137,28 @@ context_length = 200000        # 任意: 窓・画像・思考と深さ (API の
 | --- | --- | --- |
 | `connections` | 無い | 使ってよい接続 (`[[connections]] name`)。ターンの `model` はこの順に探す。書いていないトークンはモデルを呼べない。外部の API の接続は、ここに書かない限り使えない。設定に無い接続を書いた方針は、CLI (`token create`・`set-policy`) が断る |
 | `concurrency` | 4 | 同時に走るターンの数 (続きのターンも)。超えると始めに `429 too_many_running`。AI-Router への呼び出しの数ではない: 1 つのターンもサブエージェントで同時に何本も呼び、同じ AI-Router のトークンを結び付けたほかのチャットのトークンとも席を分ける。席が足りなければ呼び出しは席を待つ (上の「同時数」) |
-| `tools` | 何も無い | `providers` (`builtin:web`・`mcp:<サーバー>` ほか) の on/off と、`tools` のツールごとの off。書いていない提供元は off なので、作ったばかりのトークンは組み込みツールを使えない |
-| `mcp_servers` | 無い | 使ってよい `[harness.mcp_servers]` のサーバー |
+| `tools` | 何も無い | `providers` (`builtin:web`・`builtin:media`・`builtin:generate`・`builtin:code`・`builtin:agent`・`mcp:<サーバー>`) の on/off と、`tools` のツールごとの off。書いていない組み込みの提供元は off なので、作ったばかりのトークンは組み込みツールを使えない。ほかの名前 (`builtin:files` など) を書いた方針は断る |
+| `mcp_servers` | 無い | 使ってよい `[harness.mcp_servers]` のサーバー (`tools.providers` で `mcp:<サーバー>` を `false` にすると外れる) |
 | `skip_confirmation` | `false` | `approval_mode: full` と `always_allow` を許すか (RS-2) |
 | `rate_per_minute` | 600 | 1 分に始められるターンの数 |
 | `cors_origins` | 無い | 画面から直に呼んでよいオリジン |
 | `session_tokens_per_user` | 32 | 短いトークン (C5) |
 | `files_bytes`・`files_ttl_seconds` | 0・3600 | チャットのファイル (C4)。C1 では、ターンの道具が作ったファイルをターンの間だけ置ける量 |
 | `admin` | `false` | 管理の API と画面 (P3) |
+
+#### 組み込みツールの 4 段
+
+組み込みツールは 4 段で絞ります (方針の §3)。下の段は、上の段が許した中でだけ狭めます。広げることはできません。型と関数は `ai-host-contract` の `tool_policy` にあります (AI-Router の `ai-contract` の `tool_policy` は読みません。番人 `the_chat_reads_the_tool_policy_of_its_own_contract`)。
+
+| 段 | 置き場 | 中身 |
+| --- | --- | --- |
+| 1. 機械 | 設定 | `[turns] code_sandbox` (`run_code`)・`http_request`・`[harness] searxng_url` と `web_search` (`web_search`)・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (メディアと生成、C3) は、結び付けた AI-Router のトークンがそのサービスを使えて上のときだけ出す。それを聞く口 (`Reachability::router_service`) は今「分からない」と答えるので、その道具は出ない (C6 が `capabilities` から埋める) |
+| 2. アプリ | チャットのトークンの `tools`・`mcp_servers` | 上の表 |
+| 3. 利用者 | 短いトークンの `narrow.tools`・`narrow.mcp_servers` (C5) | トークンと同じ形。両方が持つものだけが残る。トークンが持たないものを on にした要求は断る (`ToolAccess::narrow`) |
+| 4. ターン | 要求の `builtin` | 提供元 (`builtin:web`・`mcp:<サーバー>`) かツールの名前の一覧。書かなければ上の段の全部、空の一覧は何も無し。ツールの名前だけを書くと、その提供元のほかのツールは出ない。MCP のツールの名前 (`mcp__<サーバー>__<ツール>`) は、機械の MCP の層の名前の表で、どのサーバーのツールかを読む (名前の中のサーバーの部分は設定の名前を安全な形にしたもので、2 つのサーバーが同じ形になりうるため。表に無く、どのサーバーとも決まらない名前は出さない)。知らない名前 (提供元の形でない・表に無いツール・`builtin:files` など・この機械のどのサーバーにも無い MCP のツール) は、ターンを始める前に `400 invalid_builtin` で断る |
+
+- アプリのツール (ターンの `tools`) は 4 段の外です。アプリが渡すかどうかで決まります。
+- `tool_search` は、出した道具の定義を読み込むだけの道具なので、方針では外れません (後で読み込む道具が無ければ出ません)。
 
 結び付ける AI-Router のトークンは秘密です。`chat.db` にそのまま置き (送るため)、一覧にもログにも出しません。
 
@@ -173,7 +189,7 @@ ai_chat serve
 
 一時の例外は、外れる段の名前つきで番人の試験に並べてあります。
 
-- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-router-core` のうち名指してよいのは基盤の部品だけで、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない。部品ごとに外れる段つき)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
+- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-contract` の `tool_policy` は名指さない (組み込みツールの方針はチャットの `ai-host-contract` の `tool_policy`、同じファイルの `the_chat_reads_the_tool_policy_of_its_own_contract`)。`ai-router-core` のうち名指してよいのは基盤の部品だけで、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない。部品ごとに外れる段つき)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
 - 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (`@sskrc/ai-router-types` は SDK だけが短いトークンの型のために `link:../apps/ai-types` で読み、C5・P2 で外れる。`chat/` の外へ出る相対 import は無い)。
 
 ## 組む・試す

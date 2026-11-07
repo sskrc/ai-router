@@ -30,8 +30,8 @@ describe('row-scoped always-allow keys', () => {
     // allowed for one model row are not still allowed after the conversation
     // or its model changes; the other kinds stay for the tab.
     it('counts a row key only where it was given, and the rest everywhere', () => {
-        expect(['read_tool:parent+child:read_file', 'web_search:parent', 'task_delegate:a+b'].every(isRowScopedKey)).toBe(true);
-        expect(['mcp_call:mail/send', 'write_file'].some(isRowScopedKey)).toBe(false);
+        expect(['read_tool:parent+child:read_file', 'web_search:parent', 'task_delegate:a+b', 'host_read:router/a:notes:find_note'].every(isRowScopedKey)).toBe(true);
+        expect(['mcp_call:mail/send', 'write_file', 'host:notes:save'].some(isRowScopedKey)).toBe(false);
         const grants = [
             { key: 'read_tool:parent:read_file', scope: 's1|parent' },
             { key: 'web_search:other', scope: 's2|other' },
@@ -44,5 +44,17 @@ describe('row-scoped always-allow keys', () => {
 
     it('takes the approval key a card carries, row and all', () => {
         expect(alwaysAllowKey({ kind: 'read_tool', approval_key: 'read_tool:row:read_file' })).toBe('read_tool:row:read_file');
+        expect(alwaysAllowKey({ kind: 'host_tool', approval_key: 'host_read:router/a:notes:find_note' })).toBe('host_read:router/a:notes:find_note');
+    });
+
+    // An app's reading tool allowed on one model row asks again on the next, as a
+    // built-in read does; the app's other tools are its action, kept for the tab.
+    it('counts an app\'s read only on the row it was allowed on', () => {
+        const grants = [
+            { key: 'host_read:router/a:notes:find_note', scope: 's1|router-a' },
+            { key: 'host:notes:save', scope: null },
+        ];
+        expect(keysInScope(grants, 's1|router-a')).toEqual(['host_read:router/a:notes:find_note', 'host:notes:save']);
+        expect(keysInScope(grants, 's1|cloud-b')).toEqual(['host:notes:save']);
     });
 });

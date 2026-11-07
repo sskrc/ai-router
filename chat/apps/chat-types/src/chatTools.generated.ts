@@ -7,7 +7,7 @@ export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'we
 export type ToolJob = 'yt_dlp' | 'conversion' | 'upscale' | 'generation' | 'separation';
 
 /** What a tool is for, as a tool policy names it (`mcp:<server>` is an MCP server's). */
-export type ToolProvider = 'builtin:files' | 'builtin:photos' | 'builtin:media' | 'builtin:web' | 'builtin:generate' | 'builtin:code' | 'builtin:agent';
+export type ToolProvider = 'builtin:media' | 'builtin:web' | 'builtin:generate' | 'builtin:code' | 'builtin:agent';
 
 export interface ChatToolInfo {
     class: ToolClass;

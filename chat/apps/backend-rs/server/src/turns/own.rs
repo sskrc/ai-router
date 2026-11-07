@@ -5,7 +5,11 @@
 //! The server's own tools are the media and generation tools that call
 //! AI-Router's services (`media_transcript`, `generate_image`, ...), which C3
 //! brings; until then a turn has none (`ChatOwn::tools` is `None`), and the
-//! harness holds the caller's tools alone.
+//! harness holds the caller's tools alone. They are built-in tools of the four
+//! steps of section 3 of chat-product-split-2026-11-07.md: a turn's `builtin` may
+//! name them (`settings::known_tools`), and C3 offers one only when its row's
+//! switch (`router_offers` for the service it calls) and the turn's policy let
+//! it (`ToolSpec::refusal`).
 
 use ai_harness::*;
 use llm_wire::llm::ToolCall;
@@ -33,11 +37,6 @@ impl ChatOwn {
             Some(own) => callers.with_own(own.clone(), self.specs.clone()),
             None => Ok(callers.clone()),
         }
-    }
-
-    /// The providers of the own tools by name, for what the request names.
-    pub fn providers(&self) -> Vec<(String, String)> {
-        self.specs.iter().map(|spec| (spec.name.to_string(), spec.provider.key().to_string())).collect()
     }
 }
 

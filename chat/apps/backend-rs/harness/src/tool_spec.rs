@@ -14,7 +14,8 @@
 //! argument shown is in the tool's schema.
 
 use super::*;
-use ai_contract::tool_policy::{ToolPolicy, ToolProvider as P};
+use ai_contract::ai_services::ServiceKind;
+use ai_host_contract::tool_policy::{ToolPolicy, ToolProvider as P};
 
 // A tool's failure is the contract's: the app's tools answer with it too.
 pub use ai_host_contract::tool_error::{Failure, ToolError};
@@ -122,20 +123,43 @@ pub fn disabled_error(tool: &str) -> ToolError {
     ToolError::final_error(format!("{tool} は管理者が無効にしています"))
 }
 
-/// What the harness asks of the machine it runs on when it offers its tools:
-/// the deployment's answers (the web search, the sandbox). Whether a model may
-/// be given work is the row's own (`ModelRow::up`, from the connection); the
-/// services of AI-Router a tool needs come with the tools that call them (C3).
+/// What the harness asks of the machine it runs on when it offers its tools
+/// (step 1 of section 3 of chat-product-split-2026-11-07.md): the deployment's
+/// answers (the web search, the sandbox), and what AI-Router says of the
+/// services a tool calls. Whether a model may be given work is the row's own
+/// (`ModelRow::up`, from the connection).
 pub trait Reachability: Send + Sync {
     /// What the machine says (the web search, the sandbox): the answers the
     /// definitions and the switches of the tools are made by.
     fn deployment(&self) -> &dyn Deployment;
+
+    /// What AI-Router says of its service `kind` for the turn's AI-Router token:
+    /// `Some(true)` when the token may use it and it is up, `Some(false)` when
+    /// not. A tool that calls the service (the media and generation tools, and the
+    /// web search through AI-Router's `search`: C3) is offered only on
+    /// `Some(true)` ([`router_offers`]); not known (`None`, the default) is not
+    /// offered. The chat server answers from AI-Router's `/v1/capabilities` once
+    /// C6 reads it there.
+    fn router_service(&self, _kind: ServiceKind) -> Option<bool> {
+        None
+    }
 }
 
 impl<T: Reachability + ?Sized> Reachability for Arc<T> {
     fn deployment(&self) -> &dyn Deployment {
         (**self).deployment()
     }
+
+    fn router_service(&self, kind: ServiceKind) -> Option<bool> {
+        (**self).router_service(kind)
+    }
+}
+
+/// Whether a tool that calls AI-Router's service `kind` may be offered: AI-Router
+/// said the turn's token may use it and it is up. The switch of such a tool's
+/// row is made of it (`Switch::new(|offer| router_offers(offer, ServiceKind::ImageGen), ...)`).
+pub fn router_offers(offer: &Offer, kind: ServiceKind) -> bool {
+    offer.liveness.router_service(kind) == Some(true)
 }
 
 /// What decides whether a tool is offered and how it is described: the
@@ -194,7 +218,7 @@ pub enum Detail {
 #[derive(Clone)]
 pub struct ToolSpec {
     pub name: &'static str,
-    /// What the tool is for, as the policy names it (`builtin:files`, ...).
+    /// What the tool is for, as the policy names it (`builtin:web`, ...).
     pub provider: P,
     pub class: ToolClass,
     pub switch: Switch,
@@ -393,6 +417,36 @@ mod tests {
         assert_eq!(one_kept, without(&web.iter().copied().filter(|name| *name != "http_request").collect::<Vec<_>>()));
         // A provider the policy does not name, and one that is not the table's, change nothing.
         assert_eq!(offered_with(|_| {}, r#"{"providers": {"mcp:mail": false}, "tools": {"nothing": false}}"#), all);
+    }
+
+    /// Step 1 for a tool that calls a service of AI-Router (C3's media and
+    /// generation tools): offered only when AI-Router says the turn's token may
+    /// use the service and it is up, never while that is not known; and then
+    /// still cut by the policy (steps 2 to 4).
+    #[test]
+    fn a_tool_of_ai_routers_service_is_offered_only_when_ai_router_says_so() {
+        struct Says(FixedDeployment, Option<bool>);
+        impl Reachability for Says {
+            fn deployment(&self) -> &dyn Deployment {
+                &self.0
+            }
+            fn router_service(&self, kind: ServiceKind) -> Option<bool> {
+                self.1.filter(|_| kind == ServiceKind::ImageGen)
+            }
+        }
+        let image = Switch::new(|offer| router_offers(offer, ServiceKind::ImageGen), disabled_error);
+        let spec = row("generate_image", P::Generate, ToolClass::Outbound, image, |_| tool_def("generate_image", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped);
+        let settings = TurnSettings::default();
+        let generate_off: ToolPolicy = serde_json::from_str(r#"{"providers": {"builtin:generate": false}}"#).unwrap();
+        for (says, policy, offered) in [(None, ToolPolicy::default(), false), (Some(false), ToolPolicy::default(), false), (Some(true), ToolPolicy::default(), true), (Some(true), generate_off, false)] {
+            let reach = Says(FixedDeployment::default(), says);
+            let offer = Offer { settings: &settings, liveness: &reach, delegable: &[], policy: &policy };
+            assert_eq!(spec.refusal(&offer, true).is_none(), offered, "AI-Router says {says:?}, the policy {policy:?}");
+        }
+        let elsewhere = Says(FixedDeployment::default(), Some(true));
+        assert_eq!(elsewhere.router_service(ServiceKind::Whisper), None, "what it says of one service is not another's");
+        // The machine of the tests, and the chat server until C6, say nothing of AI-Router's services.
+        assert_eq!(crate::testing::AllUp::default().router_service(ServiceKind::ImageGen), None);
     }
 
     /// The setting's switch is decided first: the policy only takes tools out,

@@ -24,7 +24,8 @@ path = "src/main.rs"
 
 [dependencies]
 ai-harness = { path = "../harness" }
-# The lease classes and the tool policy's words, which AI-Router's callers read too.
+# The lease classes and how a model thinks, which AI-Router's callers read too.
+# The tool policy is the chat's own (`ai-host-contract`, through the harness).
 ai-contract = { path = "../../../../apps/backend-rs/contract" }
 # AI-Router's HTTP client: what the AI-Router token bound to a chat token may use.
 ai-router-client = { path = "../../../../apps/backend-rs/router/client" }

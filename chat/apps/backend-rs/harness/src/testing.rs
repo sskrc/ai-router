@@ -348,13 +348,16 @@ pub struct FakeFiles;
 
 const FILE_READS: [&str; 5] = ["list_files", "search_files", "read_file", "grep_files", "search_rag"];
 
-/// The rows of `FakeFiles`' tools, reads first.
+/// The rows of `FakeFiles`' tools, reads first. They are filed under
+/// `builtin:media`, the provider of the server's own tools that read the files a
+/// user has (`media_transcript`): the chat has no provider of an app's files
+/// (G10 of chat-product-split-2026-11-07.md), and the loop's tests do not read it.
 pub fn files_rows() -> Vec<ToolSpec> {
-    use ai_contract::tool_policy::ToolProvider as P;
+    const FILED_UNDER: ai_host_contract::tool_policy::ToolProvider = ai_host_contract::tool_policy::ToolProvider::Media;
     fn target_of(args: &Value) -> Option<String> {
         ["target", "path"].iter().find_map(|key| args.get(key).and_then(Value::as_str)).map(str::to_string)
     }
-    let read = |name: &'static str, definition: fn(&Offer) -> ToolDef| row(name, P::Files, ToolClass::Read, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped);
+    let read = |name: &'static str, definition: fn(&Offer) -> ToolDef| row(name, FILED_UNDER, ToolClass::Read, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped);
     let mut rows = vec![
         read("list_files", |_| tool_def("list_files", "d", json!({"type": "object", "properties": {}}))),
         read("search_files", |_| tool_def("search_files", "d", json!({"type": "object", "properties": {}}))),
@@ -368,9 +371,9 @@ pub fn files_rows() -> Vec<ToolSpec> {
             "edit_file_replace" => |_| tool_def("edit_file_replace", "d", json!({"type": "object", "properties": {}})),
             _ => |_| tool_def("edit_file_lines", "d", json!({"type": "object", "properties": {}})),
         };
-        rows.push(ToolSpec { target: Some(target_of), body: &["content", "replace"], ..row(name, P::Files, ToolClass::EditText, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped) });
+        rows.push(ToolSpec { target: Some(target_of), body: &["content", "replace"], ..row(name, FILED_UNDER, ToolClass::EditText, Switch::ALWAYS, definition, Detail::Args(&[]), Sources::Dropped) });
     }
-    rows.push(ToolSpec { target: Some(target_of), ..row("delete_file", P::Files, ToolClass::ChangeFiles, Switch::ALWAYS, |_| tool_def("delete_file", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped) });
+    rows.push(ToolSpec { target: Some(target_of), ..row("delete_file", FILED_UNDER, ToolClass::ChangeFiles, Switch::ALWAYS, |_| tool_def("delete_file", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped) });
     rows
 }
 
@@ -790,7 +793,7 @@ pub async fn click_card(state: &ChatContext, uid: u32, operation_id: &str) -> Re
 /// conversation.
 pub mod probe {
     use super::super::*;
-    use ai_contract::tool_policy::ToolPolicy;
+    use ai_host_contract::tool_policy::ToolPolicy;
 
     /// A server written in Python (stdlib only). `<dir>/log` gets a line for
     /// each start (with its pid) and each request; `<dir>/delay` makes

@@ -200,6 +200,38 @@ impl TurnModels {
         row.id.clone()
     }
 
+    /// Whether the turn's next step may go to another row than the one a card of
+    /// it names (SE-33): on a bundle of AI-Router's that may reach a hosted API,
+    /// which the turn is not held to (the bound token may not name the row that
+    /// answered), AI-Router chooses the row of every step, and `X-AI-Prefer-Row`
+    /// only asks. "Always allow" names a row, so it lets no read through on such
+    /// a turn (`AgentLoop::read_card`).
+    pub fn may_move(&self) -> bool {
+        let row = self.call.row();
+        row.on_router() && row.bundle && row.external && self.call.route.lock().held.is_none()
+    }
+
+    /// The row the turn's steps go to, as a row of its connection: the one it is
+    /// held to (a row of a bundle that may reach a hosted API, once the bound token
+    /// may name the row that answered), else the one it names. What a task's child
+    /// may be sent is decided by it (`delegable_rows`): a turn held to `cloud-a`
+    /// sends to `cloud-a`, so its child may go to `cloud-a` and not to the whole
+    /// bundle, whose other rows may be other hosted APIs.
+    pub fn steps_row(&self) -> ModelRow {
+        let row = self.call.row();
+        let Some(held) = self.call.route.lock().held.clone() else { return row.clone() };
+        let key = ModelRow::key(&row.connection, &held);
+        // The token may name the row it is held to, so the connection's rows have
+        // it; were they not to, the row stands alone, never as the bundle: it is
+        // called by its own name.
+        find_row(&self.rows, &key).cloned().unwrap_or_else(|| {
+            let mut wire = row.wire.clone();
+            wire.id = key.clone();
+            wire.model = held.clone();
+            ModelRow { id: key, name: held.clone(), label: held, wire, bundle: false, ..row.clone() }
+        })
+    }
+
     /// The row a turn's events report (`turn_started.row`, `turn_end.row`), by
     /// its connection's name of it: the one that answered, else the one the turn
     /// is to run on.
@@ -221,7 +253,7 @@ impl TurnModels {
                 _ => format!("{} (答えた行が分からない)", row.label),
             }
         };
-        CardRow { id, label, confirm_reads: row.confirm_reads }
+        CardRow { id, label, confirm_reads: row.confirm_reads, fixed: !self.may_move() }
     }
 
     /// The turn that tells the model of an answered card goes to the row the
@@ -755,6 +787,126 @@ mod router_tests {
         assert_eq!(statuses, [("slot_wait".to_string(), Some(2)), ("slot_wait".to_string(), Some(0)), ("inference".to_string(), None)]);
         let first_draft = events.iter().position(|event| event["type"] == "draft_token").unwrap();
         assert!(events.iter().rposition(|event| event["type"] == "status").unwrap() < first_draft, "the waits come before the answer");
+    }
+
+    /// SE-33 (C2b): "always allow" names the row a read's result goes to. On a
+    /// bundle that may reach a hosted API that the turn is held to (the token may
+    /// name the row that answered), the read runs; on one it cannot be held to,
+    /// the next step may go to another row, "always allow" is not taken, and the
+    /// card that would follow could hand the result to no row: the read is
+    /// refused with what the operator can do. Full access stays the operator's
+    /// and the app's word for every row.
+    #[tokio::test]
+    async fn always_allow_lets_a_read_through_only_to_a_row_that_stays() {
+        let read = ToolCall { id: "c1".into(), name: "read_file".into(), arguments: json!({"target": "/a"}) };
+        for (named, answered, carded) in [(&["cloud-a"][..], "cloud-a", false), (&[][..], "cloud-b", true)] {
+            let router = FakeRouter::start().await;
+            router.answer_with_row(answered);
+            let chat = crate::testing::test_chat_with_files();
+            chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true), ("cloud-a", false, true)], None, LeaseClass::Interactive, 4, named)));
+            let state = chat.context.clone();
+            let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+            step(&state, &models).await.0.unwrap();
+            let always = ApprovalPolicy { full_access: false, auto_kinds: [format!("read_tool:router/{answered}:read_file")].into() };
+            let full = ApprovalPolicy { full_access: true, auto_kinds: HashSet::new() };
+            for (policy, card) in [(&always, carded), (&full, false)] {
+                let tools = ToolSet::for_turn_with(&state, Some(&models), &crate::testing::files_hosts()).await;
+                let (tx, _rx) = mpsc::channel(16);
+                let ctx = ChatSessionState { confirm_reads: true, ..Default::default() };
+                let agent = AgentLoop::new(&state, TEST_UID, &models, policy, None, "/", tools, &tx, AgentRole::Conversation, 0, Vec::new(), ctx).with_hosts(crate::testing::files_hosts());
+                assert_eq!(agent.rows_may_move(), carded, "{answered}");
+                let made = agent.read_card(&read, 1);
+                assert_eq!(made.is_some(), card, "{answered}, full access {}", policy.full_access);
+                if let Some(refused) = made {
+                    assert!(refused.pending_operation.is_none() && refused.error.as_deref() == Some(UNHELD_READ), "no card that lets nothing through: {refused:?}");
+                }
+            }
+        }
+    }
+
+    /// SE-33 (C2b): a turn on a bundle that may reach a hosted API, once held to
+    /// the row that answered, sends its children no wider than that row: a task
+    /// may go to it and to the rows on the operator's network, not to the bundle,
+    /// whose next row may be another hosted API; and its cards say that the row
+    /// stays. A turn the token cannot hold may move (its reads take no "always
+    /// allow"), and its children may go to the bundle it is on.
+    #[tokio::test]
+    async fn a_turn_held_to_a_row_sends_its_children_no_wider_than_that_row() {
+        let names = |rows: Vec<ModelRow>| rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
+        let router = FakeRouter::start().await;
+        router.answer_with_row("cloud-a");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true), ("cloud-a", false, true), ("local", false, false)], None, LeaseClass::Interactive, 4, &["cloud-a", "local"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        assert!(models.may_move() && !models.card_row().fixed, "nothing has answered yet");
+        assert_eq!(names(delegable_rows(models.rows(), Some(&models.steps_row()))), ["mixed", "local"], "not held yet: the bundle it is on");
+        step(&state, &models).await.0.unwrap();
+        assert!(!models.may_move() && models.card_row().fixed);
+        assert_eq!(models.steps_row().id, "router/cloud-a");
+        assert_eq!(names(delegable_rows(models.rows(), Some(&models.steps_row()))), ["cloud-a", "local"], "held: the row, not the bundle");
+        let asked = pick_subagent_row(models.rows(), Some(&models.steps_row()), Some("mixed"), 0).unwrap_err();
+        assert!(asked.contains("外部の API の行"), "{asked}");
+        assert_eq!(pick_subagent_row(models.rows(), Some(&models.steps_row()), None, 0).unwrap().name, "local");
+
+        // The token may not name the row that answers: not held, and the turn may move.
+        let router = FakeRouter::start().await;
+        router.answer_with_row("cloud-b");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true), ("local", false, false)], None, LeaseClass::Interactive, 4, &["local"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        step(&state, &models).await.0.unwrap();
+        assert!(models.may_move() && !models.card_row().fixed);
+        assert_eq!(models.steps_row().id, "router/mixed");
+        let local = TurnModels::resolve(&state, Some("local")).unwrap();
+        assert!(!local.may_move() && local.card_row().fixed, "a row is itself");
+
+        // Held to a row the turn's rows do not hold: the row stands alone, called by its own name.
+        let router = FakeRouter::start().await;
+        router.answer_with_row("cloud-a");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true)], None, LeaseClass::Interactive, 4, &["cloud-a"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        step(&state, &models).await.0.unwrap();
+        let alone = models.steps_row();
+        assert_eq!((alone.id.as_str(), alone.name.as_str(), alone.wire.model.as_str(), alone.wire.id.as_str(), alone.bundle), ("router/cloud-a", "cloud-a", "cloud-a", "router/cloud-a", false));
+        assert_eq!(names(delegable_rows(models.rows(), Some(&alone))), Vec::<String>::new(), "not the bundle");
+    }
+
+    /// SE-33 (C2b), a task's child: its read goes to the parent's row too, so
+    /// "always allow" for the two rows lets nothing through while the parent's
+    /// turn may move, though the child's own row (one on the operator's network
+    /// that confirms reads) stays: the read is refused; once the parent is held,
+    /// "always allow" lets it through.
+    #[tokio::test]
+    async fn a_childs_read_takes_no_always_allow_while_its_parent_may_move() {
+        let read = ToolCall { id: "c1".into(), name: "read_file".into(), arguments: json!({"target": "/a"}) };
+        for (named, answered, carded) in [(&[][..], "cloud-b", true), (&["cloud-a"][..], "cloud-a", false)] {
+            let router = FakeRouter::start().await;
+            router.answer_with_row(answered);
+            let chat = crate::testing::test_chat_with_files();
+            chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true), ("cloud-a", false, true), ("local", false, false)], None, LeaseClass::Interactive, 4, named)));
+            let state = chat.context.clone();
+            let parent = TurnModels::resolve(&state, Some("mixed")).unwrap();
+            step(&state, &parent).await.0.unwrap();
+            let receiver = parent.card_row();
+            let child = parent.on(&state, &find_named(parent.rows(), "local").unwrap().clone());
+            assert!(!child.may_move() && child.row().confirm_reads);
+            let key = row_approval_key(READ_TOOL_KIND, &[receiver.id.as_str(), child.served().as_str()], Some("read_file"));
+            assert_eq!(key, format!("read_tool:router/{answered}+router/local:read_file"));
+            let always = ApprovalPolicy { full_access: false, auto_kinds: [key].into() };
+            let tools = ToolSet::for_turn_with(&state, None, &crate::testing::files_hosts()).await;
+            let (tx, _rx) = mpsc::channel(16);
+            let ctx = ChatSessionState { confirm_reads: true, ..Default::default() };
+            let role = AgentRole::Task { agent_id: "a1", description: "調べる", receiver: &receiver };
+            let agent = AgentLoop::new(&state, TEST_UID, &child, &always, None, "/", tools, &tx, role, 0, Vec::new(), ctx).with_hosts(crate::testing::files_hosts());
+            assert_eq!(agent.rows_may_move(), carded);
+            let made = agent.read_card(&read, 1);
+            assert_eq!(made.is_some(), carded, "the parent answered on {answered}");
+            assert!(made.is_none_or(|refused| refused.error.as_deref() == Some(UNHELD_READ)));
+        }
     }
 
     /// SE-33: a bundle that may reach a hosted API is held to the row that

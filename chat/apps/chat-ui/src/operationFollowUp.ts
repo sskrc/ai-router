@@ -42,11 +42,13 @@ export const alwaysAllowKey = (operation: Record<string, unknown> | undefined): 
 
 /**
  * The kinds whose "always allow" key has a model row in it (`read_tool:<rows>:<tool>`,
- * `web_search:<rows>`, `task_delegate:<rows>`): a read, a search and a delegation
- * are the user's to allow for the row that gets the result
- * (security-review-fixes-2026-10-10.md SD-73).
+ * `web_search:<rows>`, `task_delegate:<rows>`, and an app's reading tool's
+ * `host_read:<rows>:<app>:<key>`): a read, a search and a delegation are the
+ * user's to allow for the row that gets the result
+ * (security-review-fixes-2026-10-10.md SD-73). An app's other tools
+ * (`host:<app>:<key>`) are its action, the same on every row.
  */
-const ROW_SCOPED_KEY_PREFIXES = ['read_tool:', 'web_search:', 'task_delegate:'];
+const ROW_SCOPED_KEY_PREFIXES = ['read_tool:', 'web_search:', 'task_delegate:', 'host_read:'];
 
 /**
  * Whether `key` is for a row: it counts only in the conversation and on the

@@ -234,6 +234,14 @@ describe('useChatAgentSettings', () => {
         expect(settings.current().autoApproveKinds).toEqual(['write_file', 'read_tool:a:read_file']);
         act(() => settings.selectModel('b'));
         expect(settings.current().autoApproveKinds).toEqual(['write_file']);
+        // An app's reading tool is allowed for a row too; the app's other tools are its action, for the tab.
+        act(() => {
+            settings.allowKindAlways('host:notes:save');
+            settings.allowKindAlways('host_read:router/b:notes:find_note');
+        });
+        expect(settings.current().autoApproveKinds).toEqual(['write_file', 'host:notes:save', 'host_read:router/b:notes:find_note']);
+        act(() => settings.selectModel('a'));
+        expect(settings.current().autoApproveKinds).toEqual(['write_file', 'read_tool:a:read_file', 'host:notes:save']);
         expect(window.localStorage.getItem('aiChat.alwaysAllow.1000')).toBeNull();
     });
 

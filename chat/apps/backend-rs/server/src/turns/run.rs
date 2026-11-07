@@ -7,7 +7,7 @@ use super::own::{ChatOwn, NoPictures, NoStorage};
 use super::ports::{ChatReach, DbPending, RunSettings, TurnFiles};
 use super::remote::RemoteHost;
 use super::request::{parse_class, Decision, TurnBody};
-use super::settings::{turn_settings, TurnPolicy};
+use super::settings::{tool_policy, turn_settings};
 use super::transcript::settle_dangling;
 use super::users::UserGuard;
 use super::wire::{OperationStatus, TurnEvent, TurnStatus};
@@ -109,11 +109,11 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let id = new_turn_id();
 
     let own = ChatOwn { tools: None, specs: Vec::new(), rules: body.app_prompt.clone(), group: Some(group.uid()) };
-    let cut = TurnPolicy { policy: &policy, builtin: body.builtin.as_deref(), servers: configured_servers(&turns), own: own.providers() };
-    if !cut.unknown_entries().is_empty() {
-        return Err(invalid("invalid_builtin"));
-    }
-    let tool_policy = cut.tool_policy();
+    // The built-in tools (section 3): the token's step (a short token's narrowing
+    // of it comes with C5), cut to the request's `builtin`, over the MCP servers of
+    // the machine; the machine's switches are the harness's rows'.
+    let mcp_tools = super::settings::mcp_tool_names(&turns.chat.mcp, body.builtin.as_deref()).await;
+    let tool_policy = tool_policy(&policy.access(), body.builtin.as_deref(), &configured_servers(&turns), &own.specs, &mcp_tools).map_err(|_| invalid("invalid_builtin"))?;
 
     let pending = Arc::new(DbPending { db: state.db.clone(), users: turns.users.clone(), ttl: turns.config.card_ttl() });
     // The card the decision answers, whose row the turn is to run on.

@@ -32,7 +32,8 @@ test-support = []
 # the chat's own `base` (guards.rs: ALLOWED, and the parts of it the sources may name).
 ai-router-core = { path = "../../../../apps/backend-rs/core" }
 # The words AI-Router's API and the chat share: the classes, how a model thinks,
-# the tool policy's words.
+# the services. The tool policy is the chat's own (`ai-host-contract`), never
+# `ai-contract`'s (guards.rs).
 ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-host-contract = { path = "../host-contract" }
 # The wire of the LLM APIs: the rows are called through it.

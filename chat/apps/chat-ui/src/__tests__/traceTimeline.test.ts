@@ -136,12 +136,12 @@ describe('names and times', () => {
         const t = (key: string) => `t:${key}`;
         expect(toolLabel('run_code', {}, 'ja', t)).toBe('t:chat.tools.run_code');
         // A tool of the app the chat sits in is named by the app's words in the language of the screen (`ChatHost.tools`).
-        const tools = { read_file: { class: 'read', provider: 'builtin:files', labels: { ja: 'ファイルを読む', en: 'Read a file' } } } as const;
+        const tools = { read_file: { class: 'read', labels: { ja: 'ファイルを読む', en: 'Read a file' } } } as const;
         expect(toolLabel('read_file', {}, 'ja', t)).toBeNull();
         expect(toolLabel('read_file', tools, 'ja', t)).toBe('ファイルを読む');
         expect(toolLabel('read_file', tools, 'ja-JP', t)).toBe('ファイルを読む');
         expect(toolLabel('read_file', tools, 'en', t)).toBe('Read a file');
-        expect(toolLabel('read_file', { read_file: { class: 'read', provider: 'builtin:files' } }, 'en', t)).toBeNull();
+        expect(toolLabel('read_file', { read_file: { class: 'read' } }, 'en', t)).toBeNull();
         expect(toolLabel('mcp__mail__send', {}, 'en', t)).toBeNull();
     });
 

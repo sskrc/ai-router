@@ -301,46 +301,167 @@ fn chat_members() -> Vec<String> {
     members
 }
 
-/// The names `ai-router-core` goes by in a source: its own, and each alias
-/// (`use ai_router_core as core;`, `extern crate ai_router_core as c;`). An alias
-/// may be made in one file and used in another (`crate::core::config`), so the
-/// guard gathers them from every file before it reads any. `Err`: the source is
-/// not Rust's tokens.
-fn core_aliases(source: &str) -> Result<HashSet<String>, String> {
-    use proc_macro2::{TokenStream, TokenTree};
-    use std::str::FromStr;
-    fn flat(stream: TokenStream, out: &mut Vec<TokenTree>) {
-        for token in stream {
-            if let TokenTree::Group(group) = &token {
-                flat(group.stream(), out);
-            }
-            out.push(token);
-        }
-    }
-    let mut tokens = Vec::new();
-    flat(TokenStream::from_str(source).map_err(|error| error.to_string())?, &mut tokens);
-    let mut names = HashSet::from(["ai_router_core".to_string()]);
-    for (at, token) in tokens.iter().enumerate() {
-        if matches!(token, TokenTree::Ident(ident) if *ident == "ai_router_core") && matches!(tokens.get(at + 1), Some(TokenTree::Ident(word)) if *word == "as") {
-            if let Some(TokenTree::Ident(alias)) = tokens.get(at + 2) {
-                names.insert(alias.to_string());
+/// Every Rust source of the chat's crates (every member of its workspace, its
+/// tests too), but the guards'.
+fn chat_sources() -> Vec<(PathBuf, String)> {
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut sources = Vec::new();
+    for member in chat_members() {
+        let mut stack = vec![chat.join(&member).join("src")];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap_or_else(|error| panic!("{} is read and is not there: {error}", at.display())) {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") && !path.ends_with("guards.rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    sources.push((path, source));
+                }
             }
         }
     }
-    Ok(names)
+    sources
 }
 
-/// The parts of `ai-router-core` a source names by one of `names`
-/// (`core_aliases`), read off its Rust tokens: a string or a comment names
-/// nothing, and a `use` group (`ai_router_core::{config::X, http::Y}`), an alias's
-/// path (`core::config::X`) and a path in a macro's body do. A glob is the part
-/// `*`. `Err`: the source is not Rust's tokens.
-fn core_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, String> {
+/// A word of a source as Rust reads it: a raw identifier (`r#tool_policy`) is
+/// the word it escapes.
+fn word(ident: &proc_macro2::Ident) -> String {
+    let text = ident.to_string();
+    text.strip_prefix("r#").map(str::to_string).unwrap_or(text)
+}
+
+fn is_punct(token: Option<&proc_macro2::TokenTree>, c: char) -> bool {
+    matches!(token, Some(proc_macro2::TokenTree::Punct(punct)) if punct.as_char() == c)
+}
+
+fn ident_at(tokens: &[proc_macro2::TokenTree], at: usize) -> Option<String> {
+    match tokens.get(at) {
+        Some(proc_macro2::TokenTree::Ident(ident)) => Some(word(ident)),
+        _ => None,
+    }
+}
+
+/// The aliases a source's `use` and `extern crate` items make, each with what
+/// it names: `(a, b)` for `a as b`, and for `a::{self as b}`. Read off the
+/// source's Rust tokens, in a macro's body too. `Err`: the source is not Rust's
+/// tokens.
+fn alias_pairs(source: &str) -> Result<Vec<(String, String)>, String> {
     use proc_macro2::{Delimiter, TokenStream, TokenTree};
     use std::str::FromStr;
-    fn is_punct(token: Option<&TokenTree>, c: char) -> bool {
-        matches!(token, Some(TokenTree::Punct(punct)) if punct.as_char() == c)
+    /// `in_use`: the stream is a `use` item's group; `prefix`: the path the group is under.
+    fn walk(stream: TokenStream, in_use: bool, prefix: Option<String>, out: &mut Vec<(String, String)>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut in_item = in_use;
+        for (at, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Ident(ident) => {
+                    let named = word(ident);
+                    if !in_item && (named == "use" || (named == "extern" && ident_at(&tokens, at + 1).as_deref() == Some("crate"))) {
+                        in_item = true;
+                    } else if in_item && ident_at(&tokens, at + 1).as_deref() == Some("as") {
+                        let named = if named == "self" { prefix.clone() } else { Some(named) };
+                        if let (Some(named), Some(alias)) = (named, ident_at(&tokens, at + 2)) {
+                            out.push((named, alias));
+                        }
+                    }
+                }
+                TokenTree::Punct(punct) if punct.as_char() == ';' && !in_use => in_item = false,
+                TokenTree::Group(group) if in_item && group.delimiter() == Delimiter::Brace => {
+                    let prefix = (at >= 3 && is_punct(tokens.get(at - 1), ':') && is_punct(tokens.get(at - 2), ':')).then(|| ident_at(&tokens, at - 3)).flatten();
+                    walk(group.stream(), true, prefix, out);
+                }
+                TokenTree::Group(group) => walk(group.stream(), false, None, out),
+                _ => {}
+            }
+        }
     }
+    let mut pairs = Vec::new();
+    walk(TokenStream::from_str(source).map_err(|error| error.to_string())?, false, None, &mut pairs);
+    Ok(pairs)
+}
+
+/// The names `start` go by once every alias of `pairs` is followed: an alias
+/// of an alias is one too (`use ai_contract as c; use c as d;`).
+fn followed(start: HashSet<String>, pairs: &[(String, String)]) -> HashSet<String> {
+    let mut names = start;
+    loop {
+        let before = names.len();
+        for (named, alias) in pairs {
+            if names.contains(named) {
+                names.insert(alias.clone());
+            }
+        }
+        if names.len() == before {
+            return names;
+        }
+    }
+}
+
+/// The names a manifest gives the package `package` (`ai-contract`): its own
+/// (`ai_contract`), and the key of a dependency that names it by
+/// `package = "…"`, inline or as a table of its own. A renamed dependency is
+/// otherwise a name no path of the manifest and no word of the sources gives
+/// away.
+fn manifest_names(manifest: &str, package: &str) -> HashSet<String> {
+    let mut names = HashSet::from([package.replace('-', "_")]);
+    let table = regex::Regex::new(r"^\s*\[(?:.*\.)?(?:dependencies|dev-dependencies|build-dependencies)\.([A-Za-z0-9_-]+)\]\s*$").unwrap();
+    let inline = regex::Regex::new(r"^\s*([A-Za-z0-9_-]+)\s*=\s*\{(.*)\}\s*$").unwrap();
+    let renamed = regex::Regex::new(r#"\bpackage\s*=\s*"([^"]+)""#).unwrap();
+    let names_it = |text: &str| renamed.captures(text).is_some_and(|found| &found[1] == package);
+    let mut in_table: Option<String> = None;
+    for line in manifest.lines() {
+        if line.trim_start().starts_with('[') {
+            in_table = table.captures(line).map(|found| found[1].to_string());
+            continue;
+        }
+        match (&in_table, inline.captures(line)) {
+            (Some(key), _) if names_it(line) => {
+                names.insert(key.replace('-', "_"));
+            }
+            (None, Some(found)) if names_it(&found[2]) => {
+                names.insert(found[1].replace('-', "_"));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// What the package `package` goes by in the chat's crates: its names in the
+/// members' manifests (`manifest_names`), and every alias the sources make of
+/// them (`alias_pairs`), in any file (an alias may be made in one file and used
+/// in another: `crate::core::config`). A source that is not Rust's tokens is a
+/// finding.
+fn crate_names(package: &str, sources: &[(PathBuf, String)], found: &mut Vec<String>) -> HashSet<String> {
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names = HashSet::new();
+    for member in chat_members() {
+        let manifest = std::fs::read_to_string(chat.join(&member).join("Cargo.toml")).unwrap_or_else(|error| panic!("{member}/Cargo.toml cannot be read: {error}"));
+        names.extend(manifest_names(&manifest, package));
+    }
+    let mut pairs = Vec::new();
+    for (path, source) in sources {
+        match alias_pairs(source) {
+            Ok(found_pairs) => pairs.extend(found_pairs),
+            Err(error) => found.push(format!("{}: is not Rust's tokens: {error}", path.display())),
+        }
+    }
+    followed(names, &pairs)
+}
+
+/// The names `krate` goes by in one source (a guard's test of a sample).
+fn names_in(source: &str, krate: &str) -> HashSet<String> {
+    followed(HashSet::from([krate.to_string()]), &alias_pairs(source).expect("a sample is Rust's tokens"))
+}
+
+/// The parts of a crate a source names by one of `names` (`crate_names`),
+/// read off its Rust tokens: a string or a comment names nothing, and a `use`
+/// group (`ai_router_core::{config::X, http::Y}`), an alias's path
+/// (`core::config::X`), a raw identifier (`r#config`) and a path in a macro's
+/// body do. A glob is the part `*`. `Err`: the source is not Rust's tokens.
+fn crate_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, String> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+    use std::str::FromStr;
     /// The first name of each item of a `use` group: `{a::X, b, *}` is `a`, `b`, `*`.
     fn heads(stream: TokenStream) -> Vec<String> {
         let mut found = Vec::new();
@@ -350,8 +471,8 @@ fn core_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, Stri
                 TokenTree::Punct(punct) if punct.as_char() == ',' => first = true,
                 TokenTree::Ident(ident) if first => {
                     first = false;
-                    if *ident != "self" {
-                        found.push(ident.to_string());
+                    if word(ident) != "self" {
+                        found.push(word(ident));
                     }
                 }
                 TokenTree::Punct(punct) if first && punct.as_char() == '*' => {
@@ -368,8 +489,8 @@ fn core_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, Stri
         for (at, token) in tokens.iter().enumerate() {
             match token {
                 TokenTree::Group(group) => walk(group.stream(), names, parts),
-                TokenTree::Ident(ident) if names.contains(&ident.to_string()) && is_punct(tokens.get(at + 1), ':') && is_punct(tokens.get(at + 2), ':') => match tokens.get(at + 3) {
-                    Some(TokenTree::Ident(part)) => parts.push(part.to_string()),
+                TokenTree::Ident(ident) if names.contains(&word(ident)) && is_punct(tokens.get(at + 1), ':') && is_punct(tokens.get(at + 2), ':') => match tokens.get(at + 3) {
+                    Some(TokenTree::Ident(part)) => parts.push(word(part)),
                     Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => parts.extend(heads(group.stream())),
                     Some(TokenTree::Punct(punct)) if punct.as_char() == '*' => parts.push("*".to_string()),
                     _ => {}
@@ -384,14 +505,70 @@ fn core_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, Stri
     Ok(parts)
 }
 
+/// What of a source's macros could make a path of the crate `names` stand for
+/// that `crate_parts` does not read as one: the crate given to a macro as a
+/// word of its own (`m!(ai_contract)`, which the macro may put before `::`), a
+/// path whose part is a macro's fragment (`ai_contract::$part`), and, in a
+/// macro's rules, a fragment put before a guarded part (`$krate::tool_policy`;
+/// `$crate` is the chat's own). `Err`: the source is not Rust's tokens.
+fn macro_findings(source: &str, names: &HashSet<String>, guarded: &[&str]) -> Result<Vec<String>, String> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+    use std::str::FromStr;
+    fn walk(stream: TokenStream, in_macro: bool, in_rules: bool, names: &HashSet<String>, guarded: &[&str], out: &mut Vec<String>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        for (at, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => {
+                    // `name!( … )`: a macro's call; `macro_rules! name { … }`: a macro's rules.
+                    let call = at >= 2 && is_punct(tokens.get(at - 1), '!') && ident_at(&tokens, at - 2).is_some();
+                    let rules = at >= 3 && ident_at(&tokens, at - 1).is_some() && is_punct(tokens.get(at - 2), '!') && ident_at(&tokens, at - 3).as_deref() == Some("macro_rules");
+                    walk(group.stream(), in_macro || call || rules, in_rules || rules, names, guarded, out);
+                }
+                TokenTree::Ident(ident) if in_macro && names.contains(&word(ident)) => {
+                    if !(is_punct(tokens.get(at + 1), ':') && is_punct(tokens.get(at + 2), ':')) {
+                        out.push(format!("gives `{}` to a macro as a word of its own, which the macro may make a path of", word(ident)));
+                    } else if is_punct(tokens.get(at + 3), '$') {
+                        out.push(format!("makes a path of `{}` and a macro's fragment", word(ident)));
+                    }
+                }
+                TokenTree::Punct(punct) if in_rules && punct.as_char() == '$' => {
+                    let Some(fragment) = ident_at(&tokens, at + 1).filter(|fragment| fragment != "crate") else { continue };
+                    if !(is_punct(tokens.get(at + 2), ':') && is_punct(tokens.get(at + 3), ':')) {
+                        continue;
+                    }
+                    let parts = match tokens.get(at + 4) {
+                        Some(TokenTree::Ident(part)) => vec![word(part)],
+                        Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => group.stream().into_iter().filter_map(|token| match token {
+                            TokenTree::Ident(part) => Some(word(&part)),
+                            _ => None,
+                        }).collect(),
+                        _ => Vec::new(),
+                    };
+                    for part in parts.iter().filter(|part| guarded.contains(&part.as_str())) {
+                        out.push(format!("makes a path of the macro's fragment `${fragment}` and `{part}`"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(TokenStream::from_str(source).map_err(|error| error.to_string())?, false, false, names, guarded, &mut found);
+    Ok(found)
+}
+
 /// What of a source breaks the rule of `the_chat_names_none_of_ai_routers_queue`,
-/// `names` being what `ai-router-core` goes by (`core_aliases`).
+/// `names` being what `ai-router-core` goes by (`crate_names`).
 fn queue_findings(source: &str, names: &HashSet<String>, foundations: &[&str]) -> (Vec<String>, Vec<String>) {
     // The queue's parts and the endpoint table's.
     const QUEUE: &[&str] = &["arbiter", "llm_slots", "row_choice", "gpu_group", "ai_backends", "llm_bundles", "ai_service_client", "config"];
     let mut found = Vec::new();
     let mut used = Vec::new();
-    match core_parts(source, names) {
+    match macro_findings(source, names, QUEUE) {
+        Err(error) => found.push(format!("is not Rust's tokens: {error}")),
+        Ok(problems) => found.extend(problems),
+    }
+    match crate_parts(source, names) {
         Err(error) => found.push(format!("is not Rust's tokens: {error}")),
         Ok(parts) => {
             for part in parts {
@@ -414,7 +591,7 @@ fn queue_findings(source: &str, names: &HashSet<String>, foundations: &[&str]) -
 /// No source of the chat's crates (every member of its workspace, their tests
 /// too) names AI-Router's queue or its endpoint table; of `ai-router-core` they
 /// name only the foundations listed here, each until the step that copies it
-/// (B1). The names are read off the sources' tokens (`core_parts`), so a `use`
+/// (B1). The names are read off the sources' tokens (`crate_parts`), so a `use`
 /// group, an alias, a macro's body and a line with a URL in a string are read as
 /// what they are. An entry nothing names any more is taken out.
 #[test]
@@ -435,31 +612,10 @@ fn the_chat_names_none_of_ai_routers_queue() {
         ("logging", "the log's setup", "B1"),
     ];
     let foundations: Vec<&str> = FOUNDATIONS.iter().map(|(name, _, _)| *name).collect();
-    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut sources = Vec::new();
-    for member in chat_members() {
-        let mut stack = vec![chat.join(&member).join("src")];
-        while let Some(at) = stack.pop() {
-            for entry in std::fs::read_dir(&at).unwrap_or_else(|error| panic!("{} is read and is not there: {error}", at.display())) {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|extension| extension == "rs") && !path.ends_with("guards.rs") {
-                    let source = std::fs::read_to_string(&path).unwrap();
-                    sources.push((path, source));
-                }
-            }
-        }
-    }
+    let sources = chat_sources();
     let files = sources.len();
     let mut found = Vec::new();
-    let mut names = HashSet::new();
-    for (path, source) in &sources {
-        match core_aliases(source) {
-            Ok(aliases) => names.extend(aliases),
-            Err(error) => found.push(format!("{}: is not Rust's tokens: {error}", path.display())),
-        }
-    }
+    let names = crate_names("ai-router-core", &sources, &mut found);
     let mut used = std::collections::BTreeSet::new();
     for (path, source) in &sources {
         let (problems, parts) = queue_findings(source, &names, &foundations);
@@ -473,12 +629,14 @@ fn the_chat_names_none_of_ai_routers_queue() {
 }
 
 /// The guard above reads names as Rust does: a `use` group, an alias (made in
-/// the file or in another), a glob and a macro's body are found, and a line with a
-/// URL in a string still is; a string, a raw string and a comment name nothing.
+/// the file or in another, `{self as c}`, an alias of an alias), a raw
+/// identifier, a glob and a macro's body are found, and a line with a URL in a
+/// string still is; so is the crate given to a macro as a word of its own; a
+/// string, a raw string and a comment name nothing.
 #[test]
 fn the_queues_guard_finds_what_it_looks_for() {
     let foundations = ["http"];
-    let finds = |source: &str| queue_findings(source, &core_aliases(source).unwrap(), &foundations).0;
+    let finds = |source: &str| queue_findings(source, &names_in(source, "ai_router_core"), &foundations).0;
     for source in [
         "use ai_router_core::{config::LlmModel, http::Clients};",
         "use ai_router_core as core;\nfn row() -> core::config::LlmModel { todo!() }",
@@ -488,15 +646,103 @@ fn the_queues_guard_finds_what_it_looks_for() {
         "use ai_router_core::*;",
         "use ai_router_core::{self, row_choice::RowUse};",
         "fn f() { ai_router_core::tool_policy::check(); }",
+        "use ai_router_core::{self as c};\nfn f() { c::arbiter::arbiter(); }",
+        "use ai_router_core as c;\nuse c as d;\nfn f() { d::config::load(); }",
+        "fn f() { ai_router_core::r#config::load(); }",
+        "fn f() { m!(ai_router_core); }",
+        "macro_rules! m { ($krate:ident) => { $krate::arbiter::arbiter() }; }",
     ] {
-        assert_eq!(finds(source).len(), 1, "{source:?} got past: {:?}", core_parts(source, &core_aliases(source).unwrap()));
+        assert_eq!(finds(source).len(), 1, "{source:?} got past: {:?}", finds(source));
     }
-    let quiet = "// ai_router_core::arbiter\nfn f() { let a = \"ai_router_core::gpu_group\"; let b = r#\"ai_router_core::row_choice\"#; let c = ai_router_core::http::Clients::new(None); }";
+    let quiet = "// ai_router_core::arbiter\nfn f() { let a = \"ai_router_core::gpu_group\"; let b = r#\"ai_router_core::row_choice\"#; let c = ai_router_core::http::Clients::new(None); assert!(ai_router_core::http::ok()); }";
     assert_eq!(finds(quiet), Vec::<String>::new());
-    assert_eq!(queue_findings(quiet, &core_aliases(quiet).unwrap(), &foundations).1, ["http"]);
+    assert_eq!(queue_findings(quiet, &names_in(quiet, "ai_router_core"), &foundations).1, ["http", "http"]);
     let plain = "use std::fmt; fn f() { core::mem::drop(1) }";
-    assert_eq!(core_parts(plain, &core_aliases(plain).unwrap()).unwrap(), Vec::<String>::new(), "`core` is no name of ai-router-core without the alias");
+    assert_eq!(crate_parts(plain, &names_in(plain, "ai_router_core")).unwrap(), Vec::<String>::new(), "`core` is no name of ai-router-core without the alias");
     // An alias made in lib.rs, used in another file.
-    let made = core_aliases("pub use ai_router_core as base;").unwrap();
+    let made = names_in("pub use ai_router_core as base;", "ai_router_core");
     assert_eq!(queue_findings("fn f() { crate::base::config::load(); }", &made, &foundations).0.len(), 1);
+}
+
+/// What of a source names AI-Router's tool policy, `names` being what
+/// `ai-contract` goes by (`crate_names`): the module, a glob that brings it, or a
+/// macro that could make a path to it (`macro_findings`).
+fn tool_policy_findings(source: &str, names: &HashSet<String>) -> Vec<String> {
+    let (Ok(parts), Ok(macros)) = (crate_parts(source, names), macro_findings(source, names, &["tool_policy"])) else {
+        return vec!["is not Rust's tokens".to_string()];
+    };
+    parts
+        .into_iter()
+        .filter(|part| part == "tool_policy" || part == "*")
+        .map(|part| format!("names `ai_contract::{part}`: the chat's tool policy is `ai_host_contract::tool_policy`"))
+        .chain(macros)
+        .collect()
+}
+
+/// Which built-in tools a turn may have is the chat's (section 3 and C2b of
+/// chat-product-split-2026-11-07.md): its providers, a token's grant, a short
+/// token's narrowing and a turn's policy are `ai_host_contract::tool_policy`.
+/// AI-Router's `ai-contract` keeps a `tool_policy` of its own, with the providers
+/// of an app's own tools (`builtin:files`, `builtin:photos`, G10) among them,
+/// which its router and that app read until A1 takes it out. No source of the chat's crates
+/// (every member of its workspace, their tests too) names it, however
+/// `ai_contract` is aliased; the names are read off the tokens, as
+/// `the_chat_names_none_of_ai_routers_queue` reads them.
+#[test]
+fn the_chat_reads_the_tool_policy_of_its_own_contract() {
+    let sources = chat_sources();
+    assert!(sources.len() > 60, "this test read only {} source files of the chat's crates: it finds them wrongly", sources.len());
+    let mut found = Vec::new();
+    let names = crate_names("ai-contract", &sources, &mut found);
+    for (path, source) in &sources {
+        found.extend(tool_policy_findings(source, &names).into_iter().map(|problem| format!("{}: {problem}", path.display())));
+    }
+    assert!(found.is_empty(), "the chat reads AI-Router's tool policy:\n{}", found.join("\n"));
+    let providers: Vec<&str> = ai_host_contract::tool_policy::ToolProvider::ALL.iter().map(|provider| provider.key()).collect();
+    assert!(!providers.contains(&"builtin:files") && !providers.contains(&"builtin:photos"), "the chat's providers are its own tools' (G10): {providers:?}");
+}
+
+/// The guard above finds `ai_contract::tool_policy` in a `use` group, by an
+/// alias (`{self as c}`, an alias of an alias, a dependency renamed in a
+/// manifest), as a raw identifier, behind a glob and through a macro (the crate
+/// given to one, a fragment for its part, a fragment before it), and not in a
+/// comment, a string, another part of the crate or a macro that only uses a path.
+#[test]
+fn the_tool_policy_guard_finds_what_it_looks_for() {
+    let finds = |source: &str| tool_policy_findings(source, &names_in(source, "ai_contract"));
+    for source in [
+        "use ai_contract::tool_policy::ToolPolicy;",
+        "use ai_contract::{lease::LeaseClass, tool_policy::{mcp_provider, ToolProvider}};",
+        "use ai_contract as contract;\nfn f() -> contract::tool_policy::ToolProvider { todo!() }",
+        "use ai_contract::*;",
+        "fn f() { let provider = ai_contract::tool_policy::mcp_provider(\"x\"); }",
+        "use ai_contract::{self as c};\nfn f() -> c::tool_policy::ToolProvider { todo!() }",
+        "use ai_contract as c;\nuse c as d;\nfn f() -> d::tool_policy::ToolProvider { todo!() }",
+        "use ai_contract::r#tool_policy::ToolPolicy;",
+        "fn f() { m!(ai_contract); }",
+        "macro_rules! m { ($part:ident) => { use ai_contract::$part::ToolPolicy; }; }",
+        "macro_rules! m { ($krate:ident) => { use $krate::tool_policy::ToolPolicy; }; }",
+        "macro_rules! m { ($krate:ident) => { use $krate::{lease, tool_policy}; }; }",
+    ] {
+        assert_eq!(finds(source).len(), 1, "{source:?}: {:?}", finds(source));
+    }
+    for quiet in [
+        "use ai_contract::lease::LeaseClass;",
+        "use ai_host_contract::tool_policy::ToolPolicy;",
+        "// ai_contract::tool_policy\nfn f() { let text = \"ai_contract::tool_policy\"; }",
+        "fn f() { assert_eq!(x, ai_contract::lease::LeaseClass::Interactive); }",
+        "macro_rules! tools { ($($tool:ident),*) => { const ALL: &[Tool] = &[$(Tool::$tool),*]; }; }",
+        "macro_rules! m { () => { $crate::tool_policy::ToolPolicy::default() }; }",
+        "fn f() { if !(ready) { use_lease(); } }",
+    ] {
+        assert_eq!(finds(quiet), Vec::<String>::new(), "{quiet:?} was found");
+    }
+    // A dependency renamed in a manifest, inline or as a table of its own, is a name of the crate.
+    let manifest = "[dependencies]\ncontract2 = { package = \"ai-contract\", path = \"../c\" }\nserde = \"1\"\n[dev-dependencies.contract3]\npackage = \"ai-contract\"\npath = \"../c\"\n[features]\nts = []\n";
+    let renamed = manifest_names(manifest, "ai-contract");
+    assert_eq!(renamed, HashSet::from(["ai_contract".to_string(), "contract2".to_string(), "contract3".to_string()]));
+    for source in ["use contract2::tool_policy::ToolPolicy;", "fn f() { contract3::tool_policy::mcp_provider(\"x\"); }"] {
+        assert_eq!(tool_policy_findings(source, &renamed).len(), 1, "{source:?}");
+    }
+    assert_eq!(manifest_names("[dependencies]\nai-contract = { path = \"../c\" }\n", "ai-contract"), HashSet::from(["ai_contract".to_string()]));
 }

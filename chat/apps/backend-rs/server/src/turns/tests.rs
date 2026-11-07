@@ -773,6 +773,112 @@ async fn the_model_is_offered_what_the_policy_allows() {
     assert!(offered(2).is_empty(), "an empty `builtin` is none: {:?}", offered(2));
 }
 
+/// The names of the tools `at`-th step was offered (the deferred ones are not
+/// given in full: `tool_search` stands for them).
+fn offered_at(fake: &FakeRouter, at: usize) -> Vec<String> {
+    fake.seen.lock()[at]["tools"].as_array().map(|tools| tools.iter().filter_map(|tool| tool["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+/// Section 3: a lower step only narrows what the one above it left. The machine
+/// that has no sandbox, no `http_request` and no web search offers none of them
+/// though the token and the request name them; the request does not give what
+/// the token switched off or has not got; and a token just made has no built-in
+/// tool whatever the request names.
+#[tokio::test]
+async fn a_lower_step_never_widens_the_one_above() {
+    let (base, fake) = router(vec![said("a"), said("b"), said("c")]).await;
+    let env = Env::with_router(&base);
+    let wide = env.bound_token("wide", r#"{"connections": ["router"], "tools": {"providers": {"builtin:web": true, "builtin:code": true, "builtin:agent": true}, "tools": {"ask_user": false}}}"#, BOUND);
+    let everything = json!(["builtin:web", "builtin:code", "builtin:agent", "builtin:media", "builtin:generate", "web_search", "http_request", "run_code", "ask_user", "todo_write", "task"]);
+    follow(&env, &wide, "/v1/turns", json!({"model": "row", "builtin": everything, "input": {"text": "x"}}), no_reply()).await;
+    let offered = offered_at(&fake, 0);
+    assert!(!offered.iter().any(|name| ["run_code", "http_request", "web_search"].contains(&name.as_str())), "the machine has none of them: {offered:?}");
+    assert!(!offered.contains(&"ask_user".to_string()), "the token switched it off: {offered:?}");
+    assert!(offered.contains(&"todo_write".to_string()), "{offered:?}");
+
+    let agent_only = env.bound_token("agent-only", r#"{"connections": ["router"], "tools": {"providers": {"builtin:agent": true}}}"#, BOUND);
+    follow(&env, &agent_only, "/v1/turns", json!({"model": "row", "builtin": ["builtin:web", "builtin:code", "run_code"], "input": {"text": "x"}}), no_reply()).await;
+    assert!(offered_at(&fake, 1).is_empty(), "what the token has not got is not had for naming it: {:?}", offered_at(&fake, 1));
+
+    let fresh = env.bound_token("fresh", r#"{"connections": ["router"]}"#, BOUND);
+    follow(&env, &fresh, "/v1/turns", json!({"model": "row", "builtin": everything, "tools": [notes_tool()], "input": {"text": "x"}}), no_reply()).await;
+    assert_eq!(offered_at(&fake, 2), ["find_note"], "a token just made has no built-in tool whatever the request names; the caller's tools are the caller's");
+}
+
+/// Section 3, step 4: a tool the request names alone is offered without the
+/// other tools of its provider; its provider named brings them all.
+#[tokio::test]
+async fn a_tool_named_alone_leaves_the_rest_of_its_provider_out() {
+    let (base, fake) = router(vec![said("a"), said("b")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", POLICY, BOUND);
+    follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": ["todo_write"], "input": {"text": "x"}}), no_reply()).await;
+    assert_eq!(offered_at(&fake, 0), ["todo_write"]);
+    follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": ["builtin:agent"], "input": {"text": "x"}}), no_reply()).await;
+    let whole = offered_at(&fake, 1);
+    assert!(whole.contains(&"todo_write".to_string()) && whole.contains(&"ask_user".to_string()) && whole.contains(&"tool_search".to_string()), "the provider's tools, `task` deferred: {whole:?}");
+}
+
+/// Section 3, step 4: an entry of `builtin` the server has no word for refuses
+/// the turn before anything is asked (an app's providers of its own tools among
+/// them: G10), rather than running it with less than the caller meant; a
+/// provider or a tool it knows, had or not, is taken.
+#[tokio::test]
+async fn an_entry_the_server_has_no_word_for_is_refused() {
+    let (base, fake) = router(vec![said("a"), said("b"), said("c")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", POLICY, BOUND);
+    // An MCP tool is known when a server of the machine may have it: this machine has none.
+    for unknown in [json!(["builtin:files"]), json!(["builtin:photos"]), json!(["no_such_tool"]), json!(["mcp:"]), json!(["web_search", "mcp__docs"]), json!(["mcp__docs__find"])] {
+        let answer = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "builtin": unknown, "input": {"text": "x"}})).await;
+        assert_eq!((answer.status, answer.code()), (StatusCode::BAD_REQUEST, "invalid_builtin".to_string()), "{unknown}");
+    }
+    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    for known in [json!(["builtin:media"]), json!(["mcp:docs"]), json!(["web_search", "run_code"])] {
+        let (status, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": known, "input": {"text": "x"}}), no_reply()).await;
+        assert_eq!(status, StatusCode::OK, "{known}: {events:?}");
+    }
+}
+
+/// SE-33 (C2b): "always allow" for the caller's reading tool was given for the
+/// row the turn was on. On a bundle that may reach a hosted API, a turn the
+/// bound token cannot hold to the row that answered may have its next step on
+/// another row of the bundle, and what was read with it, so "always allow" is
+/// not taken; a card would hand the result to no row after the click, so the
+/// read is refused with what the operator can do. When the token may name the
+/// row, the turn is held to it and the read runs without a click.
+#[tokio::test]
+async fn always_allow_lets_no_read_through_on_a_bundle_the_turn_is_not_held_to() {
+    for nameable in [true, false] {
+        let (base, fake) = router(vec![call_of("c1", "read_note", json!({"path": "/a"})), said("読みました")]).await;
+        let mut caps = capabilities();
+        caps["bundles"] = json!([{"name": "mixed", "label": "Mixed", "state": "up", "rows": 2, "up": 2, "external": true}]);
+        if nameable {
+            caps["rows"].as_array_mut().unwrap().push(json!({"id": "cloud-a", "service": "anthropic", "kind": "llm", "state": "up", "external": true, "model": "claude"}));
+        }
+        fake.set_capabilities(caps);
+        fake.member("mixed", "cloud-a");
+        let env = Env::with_router(&base);
+        let token = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 100000, "skip_confirmation": true}"#, BOUND);
+        let read = json!({"status": "done", "content": "SECRET-NOTE"});
+        let turn = json!({"model": "mixed", "tools": [reading_tool()], "always_allow": ["host_read:router/cloud-a:app:read_note"], "input": {"text": "読んで"}});
+        let (_, events, _) = follow(&env, &token, "/v1/turns", turn, answering("read_note", read)).await;
+        let carded = events.iter().any(|event| event["type"] == "approval_required");
+        let ran = events.iter().any(|event| event["type"] == "host_tool_call" && event["phase"] == "execute");
+        if nameable {
+            assert!(!carded && ran, "held to cloud-a, where \"always allow\" was given: {:?}", types(&events));
+            assert!(fake.seen.lock()[1]["messages"].to_string().contains("SECRET-NOTE"));
+        } else {
+            assert!(!carded && !ran, "not held: no card, and nothing read: {:?}", types(&events));
+            let refused = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "read_note").expect("the read ended");
+            assert_eq!((refused["ok"].as_bool(), refused["error"].as_str()), (Some(false), Some(ai_harness::UNHELD_READ)));
+            assert_eq!(end_of(&events)["status"], "done");
+            let told = fake.seen.lock()[1]["messages"].to_string();
+            assert!(!told.contains("SECRET-NOTE") && told.contains("confirm_reads"), "the model is told what the operator can do: {told}");
+        }
+    }
+}
+
 /// A built-in tool runs in the server, and its result is told to the caller and
 /// kept in what the turn added.
 #[tokio::test]
@@ -990,7 +1096,8 @@ async fn a_turn_on_ai_router_carries_the_extensions_and_says_the_row_that_answer
 /// SE-33: on a bundle that may reach a hosted API, a card names the row that
 /// answered, and the turn that tells the model of it runs on that row, held to it
 /// by its name. When the bound token may not name the row, nothing holds the turn
-/// to it: the result is withheld, and the model asks for the read again.
+/// to it: a card would let nothing through, so the read is refused at once (C2b)
+/// with what the operator can do, and nothing read goes to the bundle.
 #[tokio::test]
 async fn a_read_on_a_bundle_that_reaches_out_goes_only_to_the_row_that_asked() {
     for nameable in [true, false] {
@@ -1006,22 +1113,25 @@ async fn a_read_on_a_bundle_that_reaches_out_goes_only_to_the_row_that_asked() {
         let token = env.bound_token("app", POLICY, BOUND);
         let read = json!({"status": "done", "content": "SECRET-NOTE"});
         let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "mixed", "tools": [reading_tool()], "input": {"text": "読んで"}}), answering("read_note", read.clone())).await;
-        let card = events.iter().find(|event| event["type"] == "approval_required").expect("the read is a card");
         let end = end_of(&events);
         assert_eq!(end["row"], "cloud-a");
+        if !nameable {
+            assert!(events.iter().all(|event| event["type"] != "approval_required" && event["type"] != "host_tool_call"), "no card, nothing read: {:?}", types(&events));
+            let refused = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "read_note").expect("the read ended");
+            assert_eq!(refused["error"].as_str(), Some(ai_harness::UNHELD_READ));
+            let sent = fake.seen.lock()[1].clone();
+            assert_eq!(sent["model"], "mixed", "not held");
+            assert!(!sent["messages"].to_string().contains("SECRET-NOTE") && sent["messages"].to_string().contains("confirm_reads"), "{sent}");
+            continue;
+        }
+        let card = events.iter().find(|event| event["type"] == "approval_required").expect("the read is a card");
         let decision = json!({"model": "mixed", "tools": [reading_tool()], "messages": end["transcript_append"], "decision": {"operation_id": card["operation_id"], "outcome": "approved"}});
         let (status, events, _) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), decision, answering("read_note", read)).await;
         assert_eq!(status, StatusCode::OK, "{events:?}");
         let sent = fake.seen.lock()[1].clone();
-        if nameable {
-            assert_eq!((sent["model"].as_str(), fake.head(1, "x-ai-prefer-row").as_deref()), (Some("cloud-a"), Some("cloud-a")), "held to the row by its name");
-            assert_eq!(events[0]["row"], "cloud-a", "the turn starts on it");
-            assert!(sent["messages"].to_string().contains("SECRET-NOTE"), "the row that asked reads it");
-        } else {
-            assert_eq!(sent["model"], "mixed");
-            assert!(!sent["messages"].to_string().contains("SECRET-NOTE"), "withheld: no row of the bundle can be held to");
-            assert!(sent["messages"].to_string().contains("別のモデル宛て"), "{sent}");
-        }
+        assert_eq!((sent["model"].as_str(), fake.head(1, "x-ai-prefer-row").as_deref()), (Some("cloud-a"), Some("cloud-a")), "held to the row by its name");
+        assert_eq!(events[0]["row"], "cloud-a", "the turn starts on it");
+        assert!(sent["messages"].to_string().contains("SECRET-NOTE"), "the row that asked reads it");
     }
 }
 

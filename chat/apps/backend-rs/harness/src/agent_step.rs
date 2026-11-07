@@ -437,11 +437,38 @@ impl<'a> AgentLoop<'a> {
         }
     }
 
-    /// The card a read becomes on a row that confirms reads (SR-25).
+    /// Whether the next step of this loop, or of its parent's, may go to another
+    /// row than the one a card names: a bundle that may reach a hosted API that
+    /// the turn is not held to (`TurnModels::may_move`, SE-33).
+    pub fn rows_may_move(&self) -> bool {
+        self.models.may_move() || matches!(&self.role, AgentRole::Task { receiver, .. } if !receiver.fixed)
+    }
+
+    /// The policy a card that hands what was read to the model is settled by
+    /// (`hands_on_a_read`): the turn's, but without "always allow" where the rows
+    /// may move. "Always allow" was given for a row (a read's key names it) or
+    /// for an app's tool on the row the turn was on; the next step there may go
+    /// to another row of the bundle, and the result with it, so the read is a
+    /// card every time. Full access is the operator's and the app's word for
+    /// every row, and stays.
+    pub fn approval_for_reads(&self) -> std::borrow::Cow<'_, ApprovalPolicy> {
+        if self.rows_may_move() {
+            std::borrow::Cow::Owned(self.approval.without_always())
+        } else {
+            std::borrow::Cow::Borrowed(self.approval)
+        }
+    }
+
+    /// The card a read becomes on a row that confirms reads (SR-25), settled by
+    /// [`Self::approval_for_reads`]. Where the rows may move, the click could
+    /// hand the result to no row (the turn that goes on after it cannot be held
+    /// to the row that answered: `TurnModels::follow_on`), so the read is
+    /// refused with what the operator can do ([`UNHELD_READ`]) rather than made
+    /// a card that lets nothing through.
     pub fn read_card(&self, call: &ToolCall, step: usize) -> Option<ToolResult> {
         let (receiver, seen_by) = self.viewers();
         let seen_by: Vec<&str> = seen_by.iter().map(String::as_str).collect();
-        read_confirmation_card_seen_by(
+        let card = read_confirmation_card_seen_by(
             &self.ctx.tools,
             &receiver,
             &seen_by,
@@ -449,9 +476,13 @@ impl<'a> AgentLoop<'a> {
             call,
             step,
             self.selected_parent_path,
-            self.approval,
+            &self.approval_for_reads(),
             self.ctx.language,
-        )
+        )?;
+        if self.rows_may_move() {
+            return Some(ToolResult::err(&call.name, &call.id, step, ToolError::final_error(UNHELD_READ)));
+        }
+        Some(card)
     }
 
     /// A reply with no tool call: the answer, or, once in a while, sent back.
@@ -575,7 +606,13 @@ impl<'a> AgentLoop<'a> {
                 // stopping the loop (chat-agent-upgrade-2026-09-20.md).
                 let settled = Instant::now();
                 let file_to = self.turn.map(FileTo::of_turn);
-                let (mut result, still_pending) = settle_pending_result(self.state, self.uid, self.approval, file_to.as_ref(), result).await;
+                let (mut result, still_pending) = {
+                    let approval = match &result.pending_operation {
+                        Some(pending) if hands_on_a_read(pending) => self.approval_for_reads(),
+                        _ => std::borrow::Cow::Borrowed(self.approval),
+                    };
+                    settle_pending_result(self.state, self.uid, &approval, file_to.as_ref(), result).await
+                };
                 if let Some(pending) = still_pending {
                     return Some(StepEnd::Pending { result: Box::new(result), pending });
                 }

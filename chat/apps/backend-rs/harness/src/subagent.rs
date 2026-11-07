@@ -577,7 +577,10 @@ pub async fn run_task_tool(
     turn: Option<&TurnRecord>,
     parent_has_read: bool,
 ) -> Result<ToolResult, String> {
-    let parent = models.row();
+    // What the children may be sent is what the turn's steps are: a turn held to
+    // a row of a bundle that may reach a hosted API sends to that row, so a child
+    // may go to it, not to the bundle (`TurnModels::steps_row`).
+    let parent = &models.steps_row();
     // The card names the row the turn is on, not the id the client sent: an
     // id the connection no longer has runs on the first row, and a card that
     // pinned the vanished one would never match the row its report is for

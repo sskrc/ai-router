@@ -12,35 +12,8 @@
 //! (`session_tokens_per_user`: C5) and the admin's screen (`admin`: P3).
 
 use crate::error::{Error, Result};
-use ai_contract::tool_policy::ToolProvider;
+use ai_harness::tool_policy::{ToolAccess, ToolGrant};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-
-/// Which built-in tools a token may have, in two steps: a provider is on or
-/// off, and a tool of an enabled provider can then be switched off. A provider
-/// the policy does not name is off, so a token just made has no built-in tool
-/// at all (section 3, step 2); a tool it does not name follows its provider.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ToolPolicy {
-    /// `builtin:web`, `mcp:<server>`: on or off.
-    #[serde(default)]
-    pub providers: BTreeMap<String, bool>,
-    /// A tool's name: `false` switches it off under an enabled provider. A
-    /// `true` does not switch a tool on under a provider that is off.
-    #[serde(default)]
-    pub tools: BTreeMap<String, bool>,
-}
-
-impl ToolPolicy {
-    pub fn provider_allowed(&self, provider: &str) -> bool {
-        self.providers.get(provider).copied().unwrap_or(false)
-    }
-
-    pub fn tool_allowed(&self, provider: &str, tool: &str) -> bool {
-        self.provider_allowed(provider) && self.tools.get(tool).copied().unwrap_or(true)
-    }
-}
 
 /// A token's policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,9 +33,10 @@ pub struct Policy {
     /// call at once too, and wait for a place among the token's calls).
     #[serde(default = "Policy::default_concurrency")]
     pub concurrency: u32,
-    /// The built-in tools the token's turns may have.
+    /// The built-in tools the token's turns may have (step 2 of section 3): a
+    /// built-in provider it does not name is off, so a token just made has none.
     #[serde(default)]
-    pub tools: ToolPolicy,
+    pub tools: ToolGrant,
     /// The MCP servers of this machine (`[harness.mcp_servers]`) the token's
     /// turns may use.
     #[serde(default)]
@@ -139,17 +113,7 @@ impl Policy {
         if self.concurrency == 0 {
             problems.push("concurrency: 0 would refuse every turn".to_string());
         }
-        for provider in self.tools.providers.keys() {
-            if !is_provider_name(provider) {
-                let builtins = ToolProvider::ALL.iter().map(|provider| provider.key()).collect::<Vec<_>>().join(", ");
-                problems.push(format!("tools.providers: {provider:?} is neither one of {builtins} nor mcp:<server>"));
-            }
-        }
-        for tool in self.tools.tools.keys() {
-            if tool.trim().is_empty() || tool.chars().count() > MAX_NAME_CHARS || tool.chars().any(char::is_control) {
-                problems.push(format!("tools.tools: {tool:?} is not a name"));
-            }
-        }
+        problems.extend(self.tools.problems("tools"));
         if self.files_bytes > 0 && self.files_ttl_seconds == 0 {
             problems.push("files_ttl_seconds: a room for files without a time to keep them".to_string());
         }
@@ -173,6 +137,13 @@ impl Policy {
             Err(Error::Invalid(format!("the policy is not usable: {}", problems.join("; "))))
         }
     }
+
+    /// What the token's step leaves of the built-in tools and the MCP servers
+    /// (step 2 of section 3), which a short token narrows (step 3, C5) and a
+    /// turn's `builtin` cuts (step 4).
+    pub fn access(&self) -> ToolAccess {
+        ToolAccess { tools: self.tools.clone(), mcp_servers: self.mcp_servers.clone() }
+    }
 }
 
 fn check_names(field: &str, entries: &[String], problems: &mut Vec<String>) {
@@ -184,15 +155,6 @@ fn check_names(field: &str, entries: &[String], problems: &mut Vec<String>) {
             problems.push(format!("{field}: {entry:?} is not a name"));
         }
     }
-}
-
-/// A built-in provider (the contract's list, one place for the harness and the
-/// tokens) or `mcp:<server>`.
-fn is_provider_name(name: &str) -> bool {
-    if ToolProvider::from_key(name).is_some() {
-        return true;
-    }
-    name.strip_prefix("mcp:").is_some_and(|server| !server.trim().is_empty() && server.chars().count() <= MAX_NAME_CHARS && !server.chars().any(char::is_control))
 }
 
 /// `scheme://host[:port]`, http or https, nothing after it.
@@ -261,17 +223,30 @@ mod tests {
         assert!(Policy::parse(r#"{"cors_origins": ["https://app.example.com:8443"]}"#).is_ok());
     }
 
-    /// The providers are the contract's list (the harness's own), and an MCP
-    /// server's.
+    /// The providers are the chat's own list (`ai_host_contract::tool_policy`, the
+    /// harness's table's), and an MCP server's; the token's step is its `tools`
+    /// and `mcp_servers` together.
     #[test]
     fn a_tool_follows_its_provider_and_can_be_switched_off_under_it() {
-        let policy = Policy::parse(r#"{"tools": {"providers": {"builtin:web": true, "mcp:docs": false}, "tools": {"http_request": false, "run_code": true}}}"#).unwrap();
+        let policy = Policy::parse(r#"{"tools": {"providers": {"builtin:web": true, "mcp:docs": false}, "tools": {"http_request": false, "run_code": true}}, "mcp_servers": ["docs", "mail"]}"#).unwrap();
         assert!(policy.tools.tool_allowed("builtin:web", "web_search"));
         assert!(!policy.tools.tool_allowed("builtin:web", "http_request"));
         assert!(!policy.tools.tool_allowed("builtin:code", "run_code"), "a tool is not switched on under a provider that is off");
-        assert!(!policy.tools.provider_allowed("mcp:docs"));
-        for provider in ToolProvider::ALL {
+        let access = policy.access();
+        assert!(!access.has_provider("mcp:docs") && access.has_provider("mcp:mail"), "a server it lists, unless its provider is off");
+        for provider in ai_harness::tool_policy::ToolProvider::ALL {
             assert!(Policy::parse(&format!(r#"{{"tools": {{"providers": {{"{}": true}}}}}}"#, provider.key())).is_ok(), "{}", provider.key());
+        }
+    }
+
+    /// G10: the files and the photos of an app are no provider of the chat's (an
+    /// app's tools are its own, outside the steps), so a policy that names them
+    /// is refused, not read as naming nothing.
+    #[test]
+    fn an_apps_provider_is_not_the_chats() {
+        for gone in ["builtin:files", "builtin:photos"] {
+            let error = Policy::parse(&format!(r#"{{"tools": {{"providers": {{"{gone}": true}}}}}}"#)).unwrap_err().to_string();
+            assert!(error.contains(gone) && error.contains("builtin:web"), "{error}");
         }
     }
 }

@@ -30,6 +30,9 @@ impl CurrentSettings for RunSettings {
 
 /// What the machine offers a turn's tools: the server's file. Whether a model
 /// answers is its row's (`upstream`: what AI-Router said when the turn began).
+/// What AI-Router says of its other services for the bound token is not known
+/// yet (`Reachability::router_service`'s default: a tool that calls one is not
+/// offered): C6 reads it off AI-Router's `/v1/capabilities`, for C3's tools.
 pub struct ChatReach {
     /// What the machine says to the harness: the server's file.
     pub deployment: Arc<ai_harness::FixedDeployment>,
