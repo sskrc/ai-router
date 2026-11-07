@@ -12,9 +12,20 @@
 //!   "forbidden", so its id says nothing.
 //! - What a file is, is looked at in its bytes ([`crate::sniff`]); what a
 //!   caller calls it is not believed.
-//! - The bytes are named by their SHA-256 in the store's directory. Two holders
-//!   of the same content share one copy, and each holds a row for it that
-//!   counts in his own room.
+//! - The bytes are named by the holder and their content together
+//!   (`blob_of`): the same content of one holder is one copy, and that of two
+//!   holders is two copies. A holder cannot learn by the room, the store's limit
+//!   or the time an upload takes that someone else has the same bytes
+//!   (chat-product-split-v1a-2026-11-08.md).
+//! - What the copies hold, each and in all, is kept with them (`blobs`,
+//!   `files_held`) and changed in the transaction that changes the rows, so a
+//!   write does not count every file of the store. A copy that no row holds any
+//!   more is removed once that transaction is committed, never before: one that
+//!   is given up keeps its rows and their copies.
+//! - An upload to keep takes its place among the token's before anything of its
+//!   request is read ([`FileStore::begin_upload`]): the token's uploads at once,
+//!   the bytes they hold in the temporary directory (no more than the token's
+//!   room) and the bytes of all the files being received are each bounded.
 //! - What was made from a file's content (a transcript) is remembered by the
 //!   content's hash ([`FileStore::memo_get`]), for the holder who had it made, so
 //!   the same file is not worked on twice.
@@ -83,6 +94,8 @@ impl Origin {
 pub struct FileRecord {
     pub id: String,
     pub owner: String,
+    /// The name its bytes are kept under (`blob_of`).
+    blob: String,
     pub sha256: String,
     pub bytes: u64,
     pub name: String,
@@ -208,11 +221,13 @@ pub struct FileStore {
 
 /// The files being received and not yet kept, by token and in all: a caller cannot make the temporary
 /// directory grow by sending many at once (`[files] uploads_per_token`, `spool_mb`;
-/// ai-router-security-review-2026-11-01.md RS-8). A file is counted from the moment it starts to come
-/// until it is kept or dropped (`Hold`).
+/// ai-router-security-review-2026-11-01.md RS-8), nor one token's uploads to keep take the room of
+/// every other's (the token's own room). A file is counted from the moment its request is taken until
+/// it is kept or dropped (`Hold`).
 #[derive(Default)]
 struct Intake {
-    per_token: parking_lot::Mutex<std::collections::HashMap<String, usize>>,
+    /// By token: its requests receiving files, and the bytes its uploads to keep hold.
+    per_token: parking_lot::Mutex<std::collections::HashMap<String, (usize, u64)>>,
     bytes: std::sync::atomic::AtomicU64,
 }
 
@@ -221,15 +236,26 @@ struct Intake {
 pub struct Hold {
     intake: Arc<Intake>,
     token: String,
+    /// What the token's uploads to keep may hold together (its room, `files_bytes`); none for what a
+    /// request brings to work on, which is held to the room in all and to its form's own limit.
+    token_room: Option<u64>,
     bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Hold {
-    /// `more` bytes written, if the room in all has them.
+    /// `more` bytes written, if the token's uploads to keep and the room in all have them.
     fn grow(&self, more: u64, room: u64) -> std::result::Result<(), FileError> {
         use std::sync::atomic::Ordering::SeqCst;
-        let after = self.intake.bytes.fetch_add(more, SeqCst).saturating_add(more);
+        if let Some(token_room) = self.token_room {
+            let mut tokens = self.intake.per_token.lock();
+            let entry = tokens.entry(self.token.clone()).or_insert((0, 0));
+            if entry.1.saturating_add(more) > token_room {
+                return Err(FileError::Busy);
+            }
+            entry.1 += more;
+        }
         self.bytes.fetch_add(more, SeqCst);
+        let after = self.intake.bytes.fetch_add(more, SeqCst).saturating_add(more);
         if after > room {
             return Err(FileError::Busy);
         }
@@ -239,11 +265,16 @@ impl Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        self.intake.bytes.fetch_sub(self.bytes.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+        use std::sync::atomic::Ordering::SeqCst;
+        let bytes = self.bytes.load(SeqCst);
+        self.intake.bytes.fetch_sub(bytes, SeqCst);
         let mut tokens = self.intake.per_token.lock();
-        if let Some(count) = tokens.get_mut(&self.token) {
-            *count -= 1;
-            if *count == 0 {
+        if let Some(entry) = tokens.get_mut(&self.token) {
+            entry.0 -= 1;
+            if self.token_room.is_some() {
+                entry.1 = entry.1.saturating_sub(bytes);
+            }
+            if entry.0 == 0 {
                 tokens.remove(&self.token);
             }
         }
@@ -362,25 +393,38 @@ fn new_id() -> String {
     format!("file_{}", hex::encode(bytes))
 }
 
+/// The name the bytes of `owner`'s content `sha256` are kept under: of the holder
+/// and the content together, so the same content of two holders is two copies,
+/// and a name says neither whose nor what.
+fn blob_of(owner: &str, sha256: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ai-router file\0");
+    hasher.update(owner.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(sha256.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRecord> {
-    let kind: String = row.get(6)?;
-    let origin: String = row.get(7)?;
+    let kind: String = row.get(7)?;
+    let origin: String = row.get(8)?;
     Ok(FileRecord {
         id: row.get(0)?,
         owner: row.get(1)?,
-        sha256: row.get(2)?,
-        bytes: row.get::<_, i64>(3)?.max(0) as u64,
-        name: row.get(4)?,
-        mime: row.get(5)?,
+        blob: row.get(2)?,
+        sha256: row.get(3)?,
+        bytes: row.get::<_, i64>(4)?.max(0) as u64,
+        name: row.get(5)?,
+        mime: row.get(6)?,
         kind: Kind::parse(&kind).unwrap_or(Kind::Audio),
         origin: if origin == "output" { Origin::Output } else { Origin::Upload },
-        job_id: row.get(8)?,
-        created_at: row.get(9)?,
-        expires_at: row.get(10)?,
+        job_id: row.get(9)?,
+        created_at: row.get(10)?,
+        expires_at: row.get(11)?,
     })
 }
 
-const COLUMNS: &str = "id, owner, sha256, bytes, name, mime, kind, origin, job_id, created_at, expires_at";
+const COLUMNS: &str = "id, owner, blob, sha256, bytes, name, mime, kind, origin, job_id, created_at, expires_at";
 
 impl FileStore {
     /// A store in `root`, whose directories are made when they are first
@@ -390,8 +434,9 @@ impl FileStore {
     }
 
     /// [`Self::new`] for the server: the directories made now, private to the
-    /// user, the temporary files of a run that was killed removed, and the
-    /// copies no row holds (a crash between the two) removed.
+    /// user, the temporary files of a run that was killed removed, the copies no
+    /// row holds and the rows whose copy is gone removed (a crash between the
+    /// two), and what the copies hold counted again.
     pub fn open(db: Db, root: PathBuf, config: FilesConfig) -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         for dir in [root.clone(), root.join("blobs"), root.join("tmp")] {
@@ -401,7 +446,10 @@ impl FileStore {
         for entry in std::fs::read_dir(store.tmp_dir())? {
             let _ = std::fs::remove_file(entry?.path());
         }
-        store.remove_unheld_blobs()?;
+        let (rows, copies) = store.reconcile()?;
+        if rows + copies > 0 {
+            tracing::warn!(rows, copies, "files whose rows and copies did not match were removed");
+        }
         Ok(store)
     }
 
@@ -419,28 +467,48 @@ impl FileStore {
         self.root.join("tmp")
     }
 
-    fn blob_path(&self, sha256: &str) -> PathBuf {
-        self.root.join("blobs").join(&sha256[..2.min(sha256.len())]).join(sha256)
+    fn blob_path(&self, blob: &str) -> PathBuf {
+        self.root.join("blobs").join(&blob[..2.min(blob.len())]).join(blob)
     }
 
-    fn remove_unheld_blobs(&self) -> Result<()> {
-        let blobs = self.root.join("blobs");
-        let Ok(shards) = std::fs::read_dir(&blobs) else {
-            return Ok(());
-        };
-        for shard in shards.flatten() {
-            let Ok(entries) = std::fs::read_dir(shard.path()) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let sha = entry.file_name().to_string_lossy().to_string();
-                let held = self.db.with(|conn| Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE sha256 = ?1)", [&sha], |row| row.get::<_, bool>(0))?))?;
-                if !held {
-                    let _ = std::fs::remove_file(entry.path());
+    /// The copies no row holds and the rows whose copy is gone, removed: how many
+    /// of each. What the copies hold is counted again from the rows (the one time
+    /// it is).
+    fn reconcile(&self) -> Result<(usize, usize)> {
+        let held: std::collections::HashSet<String> =
+            self.db.with(|conn| Ok(conn.prepare("SELECT DISTINCT blob FROM files")?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?))?;
+        let mut on_disk = std::collections::HashSet::new();
+        let mut copies = 0;
+        if let Ok(shards) = std::fs::read_dir(self.root.join("blobs")) {
+            for shard in shards.flatten() {
+                let Ok(entries) = std::fs::read_dir(shard.path()) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if held.contains(&name) {
+                        on_disk.insert(name);
+                    } else {
+                        let _ = std::fs::remove_file(entry.path());
+                        copies += 1;
+                    }
                 }
             }
         }
-        Ok(())
+        let gone: Vec<&String> = held.iter().filter(|blob| !on_disk.contains(*blob)).collect();
+        let rows = self.db.with(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let mut removed = 0;
+            for blob in &gone {
+                removed += tx.execute("DELETE FROM files WHERE blob = ?1", [blob])?;
+            }
+            tx.execute("DELETE FROM blobs", [])?;
+            tx.execute("INSERT INTO blobs (blob, owner, bytes, refs) SELECT blob, MIN(owner), MAX(bytes), COUNT(*) FROM files GROUP BY blob", [])?;
+            tx.execute("INSERT OR REPLACE INTO files_held (one, bytes) VALUES (1, (SELECT COALESCE(SUM(bytes), 0) FROM blobs))", [])?;
+            tx.commit()?;
+            Ok(removed)
+        })?;
+        Ok((rows, copies))
     }
 
     /// A new temporary path in the store's own directory, for a job to write
@@ -467,28 +535,41 @@ impl FileStore {
         Ok(Spool { path: Some(path), file: Some(file), hasher: Sha256::new(), bytes: 0, head: Vec::new(), max_file: self.config.max_file_bytes(), room, hold: None, spool_room: self.config.spool_bytes() })
     }
 
-    /// [`Self::spool`] for what `token` sends: counted among the files being received, so that
-    /// one token cannot have more than `uploads_per_token` of them at once and all the callers
-    /// together cannot have more than `spool_mb` of them in the temporary directory
-    /// (`FileError::Busy`, 429).
-    pub async fn spool_for(&self, token: &str, room: u64) -> std::result::Result<Spool, FileError> {
-        let place = self.begin(token)?;
-        self.spool_under(&place, room).await
+    /// A request's place among the files being received, for what it brings to
+    /// work on and does not keep (a recording to transcribe, `inputs::read_form`):
+    /// counted for `token` until the last of its files is dropped, so that one
+    /// token cannot have more than `uploads_per_token` requests receiving at once,
+    /// and all the callers together cannot have more than `spool_mb` in the
+    /// temporary directory (`FileError::Busy`, 429).
+    pub fn begin(&self, token: &str) -> std::result::Result<Arc<Hold>, FileError> {
+        self.take_place(token, None)
     }
 
-    /// A request's place among the files being received: counted for `token` until the last of
-    /// its files is kept or dropped.
-    pub fn begin(&self, token: &str) -> std::result::Result<Arc<Hold>, FileError> {
+    /// An upload's place among the files being received, for a file to keep
+    /// (`POST /v1/files`), taken before anything of its request is read: refused
+    /// at once when the policy gives the token no room for files, and when the
+    /// token has `uploads_per_token` requests receiving already. The token's
+    /// uploads to keep hold no more than its room (`files_bytes`) together, so it
+    /// cannot take the room of every other token's; the room in all is held
+    /// besides.
+    pub fn begin_upload(&self, token: &str, policy: &Policy) -> std::result::Result<Arc<Hold>, FileError> {
+        if policy.files_bytes == 0 {
+            return Err(FileError::NotAllowed);
+        }
+        self.take_place(token, Some(policy.files_bytes))
+    }
+
+    fn take_place(&self, token: &str, token_room: Option<u64>) -> std::result::Result<Arc<Hold>, FileError> {
         let mut tokens = self.intake.per_token.lock();
-        let count = tokens.entry(token.to_string()).or_insert(0);
-        if *count >= self.config.uploads_per_token {
-            if *count == 0 {
+        let entry = tokens.entry(token.to_string()).or_insert((0, 0));
+        if entry.0 >= self.config.uploads_per_token {
+            if entry.0 == 0 {
                 tokens.remove(token);
             }
             return Err(FileError::Busy);
         }
-        *count += 1;
-        Ok(Arc::new(Hold { intake: self.intake.clone(), token: token.to_string(), bytes: Default::default() }))
+        entry.0 += 1;
+        Ok(Arc::new(Hold { intake: self.intake.clone(), token: token.to_string(), token_room, bytes: Default::default() }))
     }
 
     /// [`Self::spool`] for a file of the request that holds `place`.
@@ -498,16 +579,16 @@ impl FileStore {
         Ok(spool)
     }
 
-    /// Start receiving a file for the holder: refused at once when his policy
-    /// gives him no room for files, and when it grows past the whole of that
-    /// room. What he has already kept is counted when the file is taken in
-    /// ([`Self::commit_upload`]), not while it comes: the content may be one
-    /// he holds, which takes no more room.
-    pub async fn receive(&self, token: &str, policy: &Policy) -> std::result::Result<Spool, FileError> {
+    /// Start receiving the upload that holds `place` ([`Self::begin_upload`]) for
+    /// a holder of `policy`: refused when the policy gives him no room for files,
+    /// and ended when it grows past the whole of that room. What he has already
+    /// kept is counted when the file is taken in ([`Self::commit_upload`]), not
+    /// while it comes: the content may be one he holds, which takes no more room.
+    pub async fn receive(&self, place: &Arc<Hold>, policy: &Policy) -> std::result::Result<Spool, FileError> {
         if policy.files_bytes == 0 {
             return Err(FileError::NotAllowed);
         }
-        self.spool_for(token, policy.files_bytes).await
+        self.spool_under(place, policy.files_bytes).await
     }
 
     /// How much more the holder may keep.
@@ -589,12 +670,17 @@ impl FileStore {
         outcome?
     }
 
+    /// The room taken and the file recorded, in one transaction: the holder's
+    /// room and the whole store's limit are read and written with nothing in
+    /// between. The copies the rows that went no longer hold are removed once it
+    /// is committed, never before (a transaction that is given up keeps its rows
+    /// and their copies).
     fn commit_in(&self, conn: &mut Connection, mut spooled: Spooled, incoming: Incoming) -> Result<std::result::Result<FileRecord, FileError>> {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = now_ms();
         let expires_at = now.saturating_add(incoming.ttl_ms);
         // What has run out frees its room first.
-        self.sweep_in(&tx, now)?;
+        let (_, mut dropped) = expired_in(&tx, now)?;
         if incoming.origin == Origin::Upload {
             let held: Option<FileRecord> = tx
                 .query_row(
@@ -606,6 +692,7 @@ impl FileStore {
             if let Some(mut held) = held {
                 tx.execute("UPDATE files SET expires_at = ?2 WHERE id = ?1", params![held.id, expires_at])?;
                 tx.commit()?;
+                self.let_go(conn, dropped)?;
                 held.expires_at = expires_at;
                 return Ok(Ok(held));
             }
@@ -614,44 +701,48 @@ impl FileStore {
         if used.saturating_add(spooled.bytes) > incoming.quota {
             return Ok(Err(FileError::Full));
         }
-        let blob = self.blob_path(&spooled.sha256);
-        // The copy a row of someone else already holds is shared, and takes
-        // no room of the store's.
-        let shared = blob.exists();
-        let new_bytes = if shared { 0 } else { spooled.bytes };
+        let blob = blob_of(&incoming.owner, &spooled.sha256);
+        // The holder's own copy of the same content takes no more room of the store's.
+        let shared: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM blobs WHERE blob = ?1)", [&blob], |row| row.get(0))?;
+        let adds = if shared { 0 } else { spooled.bytes };
         let total = self.config.total_bytes();
-        if new_bytes > total {
+        if adds > total {
             return Ok(Err(FileError::Full));
         }
-        while held_bytes(&tx)?.saturating_add(new_bytes) > total {
+        while held_bytes(&tx)?.saturating_add(adds) > total {
             // The holder's own oldest file goes, and no one else's: a holder that fills
             // its share of the store makes room in its own files, and cannot put the
             // files and the outputs of another holder out before they run out
             // (ai-router-security-review-2026-11-01.md RS-7). What is left to it is
             // `Full`. Not a file that holds the copy this one shares: that would free
             // nothing.
-            let oldest: Option<String> = tx
-                .query_row("SELECT id FROM files WHERE owner = ?2 AND sha256 != ?1 ORDER BY created_at, id LIMIT 1", params![spooled.sha256, incoming.owner], |row| row.get(0))
-                .optional()?;
+            let oldest: Option<String> =
+                tx.query_row("SELECT id FROM files WHERE owner = ?1 AND blob != ?2 ORDER BY created_at, id LIMIT 1", params![incoming.owner, blob], |row| row.get(0)).optional()?;
             let Some(oldest) = oldest else {
                 return Ok(Err(FileError::Full));
             };
-            self.remove_row(&tx, &oldest)?;
+            dropped.extend(remove_row(&tx, &oldest)?);
         }
-        if !shared {
-            let Some(parent) = blob.parent() else {
+        if shared {
+            tx.execute("UPDATE blobs SET refs = refs + 1 WHERE blob = ?1", [&blob])?;
+        } else {
+            let path = self.blob_path(&blob);
+            let Some(parent) = path.parent() else {
                 return Ok(Err(FileError::Failed("the copy has no directory".to_string())));
             };
             {
                 use std::os::unix::fs::DirBuilderExt;
                 std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
             }
-            std::fs::rename(spooled.path(), &blob)?;
+            std::fs::rename(spooled.path(), &path)?;
             spooled.path = None;
+            tx.execute("INSERT INTO blobs (blob, owner, bytes, refs) VALUES (?1, ?2, ?3, 1)", params![blob, incoming.owner, spooled.bytes as i64])?;
+            tx.execute("UPDATE files_held SET bytes = bytes + ?1 WHERE one = 1", [spooled.bytes as i64])?;
         }
         let record = FileRecord {
             id: incoming.id.unwrap_or_else(new_id),
             owner: incoming.owner,
+            blob,
             sha256: spooled.sha256.clone(),
             bytes: spooled.bytes,
             name: incoming.name,
@@ -663,10 +754,11 @@ impl FileStore {
             expires_at,
         };
         tx.execute(
-            &format!("INSERT INTO files ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+            &format!("INSERT INTO files ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
             params![
                 record.id,
                 record.owner,
+                record.blob,
                 record.sha256,
                 record.bytes as i64,
                 record.name,
@@ -679,40 +771,37 @@ impl FileStore {
             ],
         )?;
         tx.commit()?;
+        self.let_go(conn, dropped)?;
         Ok(Ok(record))
     }
 
-    /// The row `id` removed, and its copy with it when no other row holds it.
-    fn remove_row(&self, conn: &Connection, id: &str) -> Result<()> {
-        let sha: Option<String> = conn.query_row("SELECT sha256 FROM files WHERE id = ?1", [id], |row| row.get(0)).optional()?;
-        conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
-        if let Some(sha) = sha {
-            let held: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE sha256 = ?1)", [&sha], |row| row.get(0))?;
+    /// The copies of `blobs` that no row holds now, removed (after the rows that
+    /// held them were committed away).
+    fn let_go(&self, conn: &Connection, blobs: Vec<String>) -> Result<()> {
+        for blob in blobs {
+            let held: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM blobs WHERE blob = ?1)", [&blob], |row| row.get(0))?;
             if !held {
-                let _ = std::fs::remove_file(self.blob_path(&sha));
+                let _ = std::fs::remove_file(self.blob_path(&blob));
             }
         }
         Ok(())
     }
 
-    /// What has expired, removed. How many files went.
-    fn sweep_in(&self, conn: &Connection, now: i64) -> Result<usize> {
-        let ids: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT id FROM files WHERE expires_at <= ?1")?;
-            let rows = stmt.query_map([now], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-            rows
-        };
-        for id in &ids {
-            self.remove_row(conn, id)?;
-        }
-        conn.execute("DELETE FROM memos WHERE expires_at <= ?1", [now])?;
-        Ok(ids.len())
-    }
-
     /// Remove what has expired (files and notes). How many files went.
     pub async fn sweep(&self) -> usize {
         let store = self.clone();
-        let swept = self.db.run(move |db| db.with(|conn| store.sweep_in(conn, now_ms()))).await;
+        let swept = self
+            .db
+            .run(move |db| {
+                db.with(|conn| {
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    let (count, blobs) = expired_in(&tx, now_ms())?;
+                    tx.commit()?;
+                    store.let_go(conn, blobs)?;
+                    Ok(count)
+                })
+            })
+            .await;
         swept.unwrap_or_else(|error| {
             tracing::warn!(%error, "the file store could not be swept");
             0
@@ -746,7 +835,7 @@ impl FileStore {
 
     /// Where the bytes of `record` are, for a caller that reads them.
     pub fn path_of(&self, record: &FileRecord) -> PathBuf {
-        self.blob_path(&record.sha256)
+        self.blob_path(&record.blob)
     }
 
     /// The bytes of `record`, when they are no more than `max`.
@@ -782,10 +871,9 @@ impl FileStore {
                 db.with(|conn| {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                     let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE id = ?1 AND owner = ?2)", params![id, owner], |row| row.get(0))?;
-                    if held {
-                        store.remove_row(&tx, &id)?;
-                    }
+                    let blobs = if held { remove_row(&tx, &id)? } else { Vec::new() };
                     tx.commit()?;
+                    store.let_go(conn, blobs)?;
                     Ok(held)
                 })
             })
@@ -806,10 +894,12 @@ impl FileStore {
                         let rows = stmt.query_map(params![owner, job_id], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
                         rows
                     };
+                    let mut blobs = Vec::new();
                     for id in ids {
-                        store.remove_row(&tx, &id)?;
+                        blobs.extend(remove_row(&tx, &id)?);
                     }
                     tx.commit()?;
+                    store.let_go(conn, blobs)?;
                     Ok(())
                 })
             })
@@ -879,10 +969,26 @@ impl FileStore {
             .await;
     }
 
-    /// What all the rows hold, a copy once.
+    /// What the copies hold in all, as the store keeps it.
     #[cfg(test)]
     pub async fn held(&self) -> u64 {
-        self.db.run(|db| db.with(|conn| held_bytes(conn))).await.unwrap_or(0)
+        self.db.run(|db| db.with(|conn| Ok(held_bytes(conn)?))).await.unwrap_or(0)
+    }
+
+    /// What the store keeps of its copies, beside what the rows say it would be
+    /// (the tests', to hold `files_held` and `blobs` to).
+    #[cfg(test)]
+    pub fn recounted(&self) -> Recount {
+        self.db
+            .with(|conn| {
+                let counted: i64 = conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM (SELECT blob, MAX(bytes) AS bytes FROM files GROUP BY blob)", [], |row| row.get(0))?;
+                let rows: Vec<(String, String, i64)> =
+                    conn.prepare("SELECT blob, MIN(owner), COUNT(*) FROM files GROUP BY blob ORDER BY blob")?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+                let refs: Vec<(String, String, i64)> = conn.prepare("SELECT blob, owner, refs FROM blobs ORDER BY blob")?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+                let owners: i64 = conn.query_row("SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(DISTINCT owner) AS n FROM files GROUP BY blob)", [], |row| row.get(0))?;
+                Ok(Recount { counted: counted.max(0) as u64, held: held_bytes(conn)?, rows, refs, owners_of_one_copy: owners.max(0) as u64 })
+            })
+            .unwrap()
     }
 
     /// Make a file's time run out now (what time does in a test).
@@ -914,10 +1020,56 @@ fn used_by(conn: &Connection, owner: &str, now: i64) -> Result<u64> {
     Ok(used.max(0) as u64)
 }
 
-/// The bytes on the store's disk: each copy once, however many rows hold it.
-fn held_bytes(conn: &Connection) -> Result<u64> {
-    let held: i64 = conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM (SELECT DISTINCT sha256, bytes FROM files)", [], |row| row.get(0))?;
-    Ok(held.max(0) as u64)
+/// The row `id` removed, and its copy's count with it: the copy, when no row
+/// holds it any more, to let go of once committed (and what it held is no longer
+/// the store's).
+fn remove_row(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
+    let blob: Option<String> = conn.query_row("SELECT blob FROM files WHERE id = ?1", [id], |row| row.get(0)).optional()?;
+    conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
+    let Some(blob) = blob else {
+        return Ok(Vec::new());
+    };
+    conn.execute("UPDATE blobs SET refs = refs - 1 WHERE blob = ?1", [&blob])?;
+    let left: Option<(i64, i64)> = conn.query_row("SELECT refs, bytes FROM blobs WHERE blob = ?1", [&blob], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+    match left {
+        Some((refs, bytes)) if refs <= 0 => {
+            conn.execute("DELETE FROM blobs WHERE blob = ?1", [&blob])?;
+            conn.execute("UPDATE files_held SET bytes = bytes - ?1 WHERE one = 1", [bytes])?;
+            Ok(vec![blob])
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The files that ran out by `now` taken out, and the notes: how many files, and
+/// the copies no row holds any more (to let go of once committed).
+fn expired_in(conn: &Connection, now: i64) -> rusqlite::Result<(usize, Vec<String>)> {
+    let ids: Vec<String> = conn.prepare("SELECT id FROM files WHERE expires_at <= ?1")?.query_map([now], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut blobs = Vec::new();
+    for id in &ids {
+        blobs.extend(remove_row(conn, id)?);
+    }
+    conn.execute("DELETE FROM memos WHERE expires_at <= ?1", [now])?;
+    Ok((ids.len(), blobs))
+}
+
+/// The bytes on the store's disk: each copy once, however many rows hold it, as
+/// kept with the copies (`files_held`).
+fn held_bytes(conn: &Connection) -> rusqlite::Result<u64> {
+    let held: Option<i64> = conn.query_row("SELECT bytes FROM files_held WHERE one = 1", [], |row| row.get(0)).optional()?;
+    Ok(held.unwrap_or(0).max(0) as u64)
+}
+
+/// What the store keeps of its copies (`held`; `refs`: each copy's owner and
+/// count of rows), beside what its rows say it would be (`counted`, `rows`), and
+/// the most holders whose rows share one copy: the tests'.
+#[cfg(test)]
+pub struct Recount {
+    pub counted: u64,
+    pub held: u64,
+    pub rows: Vec<(String, String, i64)>,
+    pub refs: Vec<(String, String, i64)>,
+    pub owners_of_one_copy: u64,
 }
 
 #[cfg(test)]

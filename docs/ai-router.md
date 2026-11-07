@@ -72,7 +72,8 @@ total_mb    = 20480   # 仮置き全体。超えると古いファイルから�
 max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
 memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
 uploads_per_token = 4 # 1 つのトークンが同時に受け取り中にできるファイルの数 (超えると 429 `uploads_busy`)
-spool_mb    = 4096    # 受け取り中で、まだ預かっていないファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)
+spool_mb    = 4096    # 受け取り中で、まだ預かっていないファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの files_bytes まで
+upload_idle_seconds = 60 # 預ける途中で、この秒数なにも来ないと終える (408 `upload_idle`。席と一時の領域を返す)
 
 # 高解像度化 (任意)。realesrgan-ncnn-vulkan はこの機械のプログラムで、表の行ではない。
 # プログラムと、画像を読む子 (ai_router_image) の両方があるときだけ、`upscale` が使える。
@@ -349,7 +350,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
 | 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった (待ちを知らせたストリームでは、200 のあとの誤りの出来事。[拡張の見出し](#拡張の見出し)) |
 | 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった。埋め込みでは、サーバーの枠を 1 バッチ分、待つ上限 (600 秒) まで待っても取れなかった |
-| 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない) |
+| 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない。`POST /v1/files` では、部分の見出しが 1 MiB を超えても終わらない、も) |
+| 408 | `upload_idle` | `POST /v1/files` の要求が、`[files] upload_idle_seconds` (既定 60 秒) の間なにも送らない (見出しを待つ・次の部分を待つ・部分の続きを待つ、のどれでも)。席と一時の領域は返る |
 | 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
 | 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ)) |
 | 400 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない: モデルを知らない・画像として読めない・`max_megapixels` を超える・`batch` か窓の下で頼んだ ([高解像度化](#高解像度化-upscale)) |
@@ -364,7 +366,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 403 | `origin_not_allowed` | `Origin` を付けた要求 (ブラウザ) の出どころを、トークンが `cors_origins` に挙げていない・事前確認 (`OPTIONS`) の出どころをどの生きたトークンも挙げていない |
 | 429 | `auth_throttled` | 同じアドレスから、トークンを断られた要求が 1 分に 30 回を超えた (その分の残りは、トークンを見ずに断る。`Retry-After` は分の終わりまで) |
 | 429 | `too_many_session_tokens` | 同じ利用者が、期限の来ていない短いトークンを `session_tokens_per_user` 持っている |
-| 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`) か、一時の領域の合計 (`spool_mb`) の上限に達している (`Retry-After` 5 秒) |
+| 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`)・一時の領域の合計 (`spool_mb`)・トークンの預ける途中のものの合計 (`files_bytes`) の上限に達している (`Retry-After` 5 秒) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`) か、仮置き全体の上限に収まらない |
 | 403 | `class_not_allowed`・`admin_required`・`approval_mode_not_allowed` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ・`skip_confirmation` でないトークンが `approval_mode: full` か `always_allow` を書いた |
 | 400 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API: 方針・名前・表・束が使えない。理由は `error.detail` ([管理の API](#管理の-api)) |
@@ -828,8 +830,10 @@ DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "dele
 - **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
 - **ツールが作った出力 (`run_code` の図など) の種類は、ツールの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
 - **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。
-- **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
-- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full`)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップが作る型 `app` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。
+- **受けている途中**: 要求の席 (`uploads_per_token`) は、本文を読む前に取ります (`files_bytes` が 0 なら、本文を読まずに `403 files_not_allowed`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの `files_bytes` までです (1 つのトークンが一時の領域を全部取って、ほかのトークンを止めることはありません)。全体の `spool_mb` は別に見ます。どちらも超えると `429 uploads_busy`。`upload_idle_seconds` (既定 60 秒) の間なにも送らない要求は `408 upload_idle` で終え、席と一時の領域を返します。multipart の部分は、`file` 以外も受けるそばから読んで捨てます。部分の見出しは 1 MiB までしか持たず、それを超えても終わらない本文は `400 invalid_multipart` です (本文の上限まで、メモリに積みません)。
+- **同じ中身は持ち主の中で 1 つ**。同じ持ち主が同じ中身を預けると、同じ `id` が返り、容量は 1 回分です (ジョブの出力が同じ中身なら、別の `id` で同じ実体を持ちます)。**持ち主が違えば、同じ中身でも実体は別**で、仮置き全体の量にもそれぞれ数えます。ほかの持ち主が同じ中身を持っているかは、容量・全体の上限・かかる時間のどれからも分かりません。実体は `SHA-256("ai-router file\0" + 持ち主 + "\0" + 中身の SHA-256)` の名前で `<data_dir>/files/blobs/` に置き、その持ち主の行が 1 つも無くなれば消えます。
+- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full` で、そのときは何も消しません)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップが作る型 `app` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。全体の量は、実体の表 (`router.db` の `blobs`) と合計の 1 行 (`files_held`) に、行を変えるのと同じトランザクションで足し引きします (書くたびに全部の行を数え直しません)。実体のファイルを消すのは、そのトランザクションが確定した後です。再起動のとき、受け取りの途中で残った一時ファイル・行の無い実体・実体の無い行を消し、全体の量を行から数え直します。
+- **`router.db` の形** (2026-11-08、[chat-product-split-v1a-2026-11-08.md](AI/prs/chat-product-split-v1a-2026-11-08.md)): `files` に `blob` の列が増え、`blobs`・`files_held` の表が増えたので、スキーマが替わっています。前の形の `router.db` は開くときに止まります。ファイル (と `-wal`・`-shm`) を消して作り直してください (移すコードはありません。トークン・表・束も作り直しになります)。前の `<data_dir>/files/blobs/` の実体は、次に起動したとき、行が無いので消えます。
 - **中身から作ったものの覚え書き** (段 R5 の文字起こしなど) は、中身のハッシュで引き、同じファイルでは作り直しません。持ち主ごとに別で、期限はトークンのファイルの期限、全体は `memo_mb`。`files_bytes` が 0 のトークンは覚えません。
 - ジョブ ([ジョブ](#ジョブ)) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
 - 中身はログに出しません。

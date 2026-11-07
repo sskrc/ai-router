@@ -1,9 +1,12 @@
 //! The file store over HTTP: upload, read, list, delete, and what is refused.
 
-use crate::testing::{Env, Part, WIDE_FILES};
-use axum::http::StatusCode;
+use crate::testing::{Answer, Env, Part, WIDE_FILES};
 use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes};
+use axum::http::StatusCode;
 use serde_json::{json, Value};
+use sha2::Digest;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 fn env() -> Env {
     Env::new(json!([]))
@@ -98,4 +101,125 @@ async fn the_files_need_a_token() {
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::UNAUTHORIZED, "invalid_token"));
     let list: Value = env.send("air_wrong", "GET", "/v1/files", &[], None, Vec::new()).await.json();
     assert_eq!(list["error"]["code"], "invalid_token");
+}
+
+/// A router whose file store is held to `files` (the operator's `[files]`).
+fn env_with(files: crate::config::FilesConfig) -> Env {
+    let mut env = env();
+    let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
+    env.state.files = crate::files::FileStore::new(env.db.clone(), root, files);
+    env.app = crate::api::router(env.state.clone());
+    env
+}
+
+/// A body handed to the server as it comes: `pieces` of it, then nothing more
+/// (`hang`: the request stays open), counting what the server has taken.
+fn trickle(pieces: Vec<Vec<u8>>, taken: Arc<AtomicUsize>, hang: bool) -> axum::body::Body {
+    let stream = futures::stream::iter(pieces.into_iter().map(move |piece| {
+        taken.fetch_add(piece.len(), Ordering::SeqCst);
+        Ok::<_, std::io::Error>(axum::body::Bytes::from(piece))
+    }));
+    if hang {
+        axum::body::Body::from_stream(futures::StreamExt::chain(stream, futures::stream::pending()))
+    } else {
+        axum::body::Body::from_stream(stream)
+    }
+}
+
+/// `POST /v1/files` of `body` (a multipart body with the boundary `b`).
+async fn send_body(app: axum::Router, token: &str, body: axum::body::Body) -> Answer {
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/v1/files")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(body)
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    Answer { status: parts.status, headers: parts.headers, body: axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec() }
+}
+
+/// The parts of a multipart body with the boundary `b`: a file part `file` of
+/// `bytes`, after the text parts `texts`.
+fn form(texts: &[(&str, &[u8])], name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (field, value) in texts {
+        body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n").as_bytes());
+        body.extend_from_slice(value);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").as_bytes());
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n--b--\r\n");
+    body
+}
+
+/// A part's head that never ends is not held up to the route's limit: the
+/// upload is ended once what the multipart reader holds runs past a little, and
+/// the rest of the body is never taken. A large part that is not the file is
+/// read through and dropped, and does not end the upload.
+#[tokio::test]
+async fn a_head_that_never_ends_is_not_held() {
+    let env = env_with(crate::config::FilesConfig { max_file_mb: 64, ..Default::default() });
+    let token = env.token("app", WIDE_FILES);
+    let taken = Arc::new(AtomicUsize::new(0));
+    let mut pieces = vec![b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\r\nX-Long: ".to_vec()];
+    pieces.extend((0..512).map(|_| vec![b'a'; 64 << 10]));
+    let answer = send_body(env.app.clone(), &token, trickle(pieces, taken.clone(), false)).await;
+    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_multipart"));
+    let taken = taken.load(Ordering::SeqCst);
+    assert!(taken < 3 << 20, "the server took {taken} bytes of a 32 MiB head");
+
+    let png = png_bytes(8, 8);
+    let body = form(&[("purpose", &vec![b'p'; 3 << 20][..])], "a.png", &png);
+    let answer = send_body(env.app.clone(), &token, body.into()).await;
+    assert_eq!((answer.status, answer.json()["bytes"].as_u64()), (StatusCode::OK, Some(png.len() as u64)), "{}", answer.text());
+}
+
+/// A large upload that is read as it comes is not cut short by the bound on
+/// what the reader holds: whole, in one frame or in frames larger than the
+/// pieces the reader is handed.
+#[tokio::test]
+async fn a_large_upload_is_kept_whole() {
+    let env = env_with(crate::config::FilesConfig { max_file_mb: 64, ..Default::default() });
+    let token = env.token("app", WIDE_FILES);
+    for (samples, frame) in [(12_000_000u32, None), (12_000_001, Some(3 << 20))] {
+        let sound = wav_bytes(samples);
+        let body = form(&[], "long.wav", &sound);
+        let body = match frame {
+            None => axum::body::Body::from(body),
+            Some(frame) => trickle(body.chunks(frame).map(<[u8]>::to_vec).collect(), Arc::default(), false),
+        };
+        let answer = send_body(env.app.clone(), &token, body).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+        let file = answer.json();
+        assert_eq!((file["bytes"].as_u64(), file["sha256"].as_str()), (Some(sound.len() as u64), Some(hex::encode(sha2::Sha256::digest(&sound)).as_str())));
+    }
+}
+
+/// An upload takes its place among the token's before anything of it is read:
+/// one that has sent nothing yet holds it. One that sends nothing for
+/// `upload_idle_seconds` is ended (`408 upload_idle`) and gives it back.
+#[tokio::test]
+async fn an_upload_holds_its_place_from_the_start_and_not_for_ever() {
+    let env = env_with(crate::config::FilesConfig { uploads_per_token: 1, upload_idle_seconds: 1, ..Default::default() });
+    let token = env.token("app", WIDE_FILES);
+    let first = {
+        let (app, token) = (env.app.clone(), token.clone());
+        tokio::spawn(async move { send_body(app, &token, trickle(vec![b"--b\r\n".to_vec()], Arc::default(), true)).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let busy = env.post_form(&token, "/v1/files", &[], &[Part::File("file", "b.png", &png_bytes(8, 8))]).await;
+    assert_eq!((busy.status, busy.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "uploads_busy"), "the first holds the place though it sent no file yet");
+    let first = first.await.unwrap();
+    assert_eq!((first.status, first.code().as_str()), (StatusCode::REQUEST_TIMEOUT, "upload_idle"));
+    // One that stops in the middle of its file is ended too, and leaves nothing behind.
+    let mut started = form(&[], "c.png", &png_bytes(9, 9));
+    started.truncate(started.len() / 2);
+    let stopped = send_body(env.app.clone(), &token, trickle(vec![started], Arc::default(), true)).await;
+    assert_eq!((stopped.status, stopped.code().as_str()), (StatusCode::REQUEST_TIMEOUT, "upload_idle"));
+    assert_eq!(std::fs::read_dir(env.state.files.root().join("tmp")).map(|dir| dir.count()).unwrap_or(0), 0, "nothing of it is left");
+    assert_eq!(env.post_form(&token, "/v1/files", &[], &[Part::File("file", "d.png", &png_bytes(8, 8))]).await.status, StatusCode::OK, "it gave its place back");
 }

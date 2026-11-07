@@ -24,6 +24,7 @@
 //! memo_mb     = 64      # what is remembered of what was made from a file's content
 //! uploads_per_token = 4 # files one token may be receiving at once (429 `uploads_busy` past it)
 //! spool_mb    = 4096    # the room, in all, for what is being received and not yet kept (default: 4 x max_file_mb)
+//! upload_idle_seconds = 60 # an upload to keep that sends nothing this long is ended (408 `upload_idle`)
 //!
 //! # The upscaler: realesrgan-ncnn-vulkan, a program of this machine (all optional).
 //! [upscale]
@@ -592,13 +593,27 @@ pub struct FilesConfig {
     /// The room, in all, for the files being received and not yet kept: the temporary directory is
     /// no larger than this for what comes in, however many callers there are. Default: four files
     /// of the largest size (`max_file_mb`), so the temporary directory is a few times one file.
+    /// One token's uploads to keep (`POST /v1/files`) hold no more of it than the token's room
+    /// (`files_bytes`) together.
     #[serde(default)]
     pub spool_mb: Option<u64>,
+    /// How long an upload to keep may send nothing before it is ended (`408 upload_idle`): one that
+    /// stops short gives back its place and its room.
+    #[serde(default = "FilesConfig::default_upload_idle_seconds")]
+    pub upload_idle_seconds: u64,
 }
 
 impl FilesConfig {
     fn default_uploads_per_token() -> usize {
         4
+    }
+
+    fn default_upload_idle_seconds() -> u64 {
+        60
+    }
+
+    pub fn upload_idle(&self) -> Duration {
+        Duration::from_secs(self.upload_idle_seconds.max(1))
     }
 
     pub fn spool_bytes(&self) -> u64 {
@@ -633,7 +648,14 @@ impl FilesConfig {
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { total_mb: Self::default_total_mb(), max_file_mb: Self::default_max_file_mb(), memo_mb: Self::default_memo_mb(), uploads_per_token: Self::default_uploads_per_token(), spool_mb: None }
+        Self {
+            total_mb: Self::default_total_mb(),
+            max_file_mb: Self::default_max_file_mb(),
+            memo_mb: Self::default_memo_mb(),
+            uploads_per_token: Self::default_uploads_per_token(),
+            spool_mb: None,
+            upload_idle_seconds: Self::default_upload_idle_seconds(),
+        }
     }
 }
 
@@ -802,6 +824,9 @@ impl Config {
         if files.uploads_per_token == 0 || files.spool_bytes() < files.max_file_bytes() {
             return Err("files: uploads_per_token is more than 0, and spool_mb is at least max_file_mb (one file must fit)".to_string());
         }
+        if files.upload_idle_seconds == 0 {
+            return Err("files: upload_idle_seconds is more than 0".to_string());
+        }
         let upscale = &config.upscale;
         for path in [&upscale.binary, &upscale.model_dir, &upscale.helper].into_iter().flatten() {
             if !path.is_absolute() {
@@ -916,8 +941,9 @@ mod tests {
         let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
         assert_eq!(bare.files, FilesConfig::default());
         assert_eq!((bare.files.total_bytes(), bare.files.max_file_bytes(), bare.files.memo_bytes()), (20 << 30, 1 << 30, 64 << 20));
-        let set = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\ntotal_mb = 100\nmax_file_mb = 10\n").unwrap();
-        assert_eq!((set.files.total_mb, set.files.max_file_mb, set.files.memo_mb), (100, 10, 64));
+        assert_eq!(bare.files.upload_idle(), Duration::from_secs(60));
+        let set = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\ntotal_mb = 100\nmax_file_mb = 10\nupload_idle_seconds = 5\n").unwrap();
+        assert_eq!((set.files.total_mb, set.files.max_file_mb, set.files.memo_mb, set.files.upload_idle()), (100, 10, 64, Duration::from_secs(5)));
     }
 
     #[test]
@@ -967,6 +993,7 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 100\ntotal_mb = 10",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmemo_mb = 0",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nupload_idle_seconds = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"relative/realesrgan\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = []",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = [0]",
