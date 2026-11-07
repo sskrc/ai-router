@@ -183,8 +183,11 @@ pub struct RowInfo {
     pub external: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
-    /// An LLM row: its model, name and abilities (what the admin set; what a
-    /// server says of its own model is the compatible API's to add).
+    /// An LLM row: its model, name and abilities. The abilities are what its
+    /// calls go by, the same as its entry of `/v1/models`: what its server said
+    /// of its model in the last liveness round, with what the admin set on the
+    /// row (`row_facts`); the row's alone when the round did not hear the
+    /// server. Absent: not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,6 +200,9 @@ pub struct RowInfo {
     pub thinking: Option<ThinkingSupport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
+    /// Whether the model calls tools, as its server says (no row says it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel: Option<u32>,
 }
@@ -223,6 +229,8 @@ pub struct BundleInfo {
     pub thinking: Option<ThinkingSupport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
 }
 
 /// The token's tool policy as it stands: which providers the token may use,

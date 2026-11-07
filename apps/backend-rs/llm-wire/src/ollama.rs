@@ -379,6 +379,14 @@ pub fn supports_thinking(show: &Value) -> bool {
         .is_some_and(|capabilities| capabilities.iter().any(|value| value.as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("thinking"))))
 }
 
+/// Whether an `/api/show` answer is of a model that calls tools: the `tools`
+/// capability (an Ollama refuses a chat that carries tools to a model
+/// without it). `None`: the answer lists no capabilities, so it says nothing.
+pub fn supports_tools(show: &Value) -> Option<bool> {
+    let capabilities = show.get("capabilities")?.as_array()?;
+    Some(capabilities.iter().any(|value| value.as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("tools"))))
+}
+
 /// The model's own context length from an `/api/show` answer: Ollama
 /// reports it under an architecture-prefixed key (`qwen2.context_length`).
 pub fn context_length(show: &Value) -> Option<usize> {
@@ -722,6 +730,16 @@ mod tests {
         assert!(!supports_images(&json!({"capabilities": ["completion"], "model_info": {"qwen2.block_count": 28}})));
         assert_eq!(context_length(&json!({"model_info": {"qwen2.context_length": 32768}})), Some(32768));
         assert_eq!(context_length(&json!({})), None);
+    }
+
+    /// The `tools` capability says a model calls tools; an answer with no
+    /// capabilities says nothing either way.
+    #[test]
+    fn tool_calling_is_read_from_show() {
+        assert_eq!(supports_tools(&json!({"capabilities": ["completion", "tools", "thinking"]})), Some(true));
+        assert_eq!(supports_tools(&json!({"capabilities": ["completion", "vision"]})), Some(false));
+        assert_eq!(supports_tools(&json!({"model_info": {"qwen2.block_count": 28}})), None);
+        assert_eq!(supports_tools(&json!({"capabilities": "tools"})), None, "not a list");
     }
 
     struct CountingPull(std::sync::atomic::AtomicUsize);

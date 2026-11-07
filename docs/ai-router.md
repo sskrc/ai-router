@@ -48,7 +48,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | `ai-contract` | `contract/` | AI-Router の答えと問いの型。サービスとジョブ・思考の深さ・モデルの道具の呼び出しと 1 歩で読んだ量 (`call`) |
 | `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#rag-system-からつなぐ-ai-router-client)) |
 | `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗)。ソースは `chat/apps/backend-rs/host-contract/` で、tarball の中ではここに置く (チャットのリポジトリが自分の Release を持つまで) |
-| `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
+| `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
@@ -374,12 +374,31 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 {"object": "list", "has_more": false, "first_id": "local", "last_id": "gemma",
  "data": [{"id": "gemma", "object": "model", "type": "model", "created": 0, "created_at": "1970-01-01T00:00:00Z",
            "owned_by": "ai-router", "display_name": "Gemma 4", "kind": "bundle", "state": "up", "external": false,
-           "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"]}]}
+           "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"], "tools": true}]}
 ```
 
-`kind` は `row` か `bundle`。`state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。**束の能力は、中の使える行の最小**です: 画像は全部が読めるときだけ・思考の切り替えは全部が持つときだけ・深さは共通のもの・窓は一番短いもの。`capabilities` の `bundles` にも同じ欄が出ます。
+`kind` は `row` か `bundle`。`state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。
 
-サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・公開 API か (`external`)。**ツールを呼べるかは、どこにも出ません** (表に欄が無く、サーバーにも尋ねていない。ルーターはどの行にも `tools` を渡し、取れないモデルの行は `502 upstream_error` になります)。窓は表の `context_length` だけで、行のサーバーが言う窓は出ません。
+行の能力 (`context_length`・`images`・`thinking`・`thinking_levels`・`tools`) は、**その行の呼び出しが従うものと同じ**です。死活の巡回が、上と答えた LLM の行のサーバーに、モデルについて尋ねたもの (Ollama の `/api/show`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`。モデルを引き込まず、読み込みもさせない) を、表の行と、欄ごとの決まりで合わせます。決まりは `llm-wire` の `LlmClient::abilities_of` の 1 か所で、互換 API の呼び出し (送る思考と深さ・使用量の窓) も同じ決まりで読みます。画像の付いた要求をその行 (束なら、受けた行) が断るか (`400 images_not_supported`) も、ここの `images` で決めます: `false` なら断り、無ければ試します。
+
+| 欄 | 決まり |
+| --- | --- |
+| `context_length` (窓) | Ollama: 表の値、無ければモデルの窓を `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` (既定 8192〜32768) に収めたもの (モデルが言わなければ上限。呼び出しが `num_ctx` に送るもの)。llama-server: `/props` の `n_ctx`、無ければ表の値。Anthropic: 表の値、無ければモデルの `max_input_tokens`。ほかの OpenAI 互換: 表の値 |
+| `images` | サーバーの答え (Ollama の能力・llama-server の `modalities.vision`・Anthropic の `image_input`)、無ければ表の値 |
+| `thinking` | 表の値、無ければサーバーの答え (Ollama の能力 `thinking`・llama-server の雛形が `enable_thinking` を取るか・Anthropic は `always`) |
+| `thinking_levels` | 表が出す深さのうち、モデルが考えて (`thinking` が `toggle` か `always`)、呼び出しが運べる (llama-server の雛形の切り替えは深さを運ばない) もの。このプロセスでサーバーが断った深さは除く |
+| `tools` | サーバーの答えだけ (表に欄は無い)。Ollama: `/api/show` の `capabilities` に `tools` があるか。llama-server: `/props` の `chat_template_caps` の `supports_tools` (雛形がツールを並べる) と `supports_tool_calls` (呼び出しを書き戻す) が両方 `true` なら `true`、両方 `false` なら `false`、片方だけなら無し (LFM2・LFM2.5 の雛形はツールを並べて呼び出しを書かないが、llama-server が専用の読み方で呼び出しを返すので、この組だけでは決まらない)。OpenAI・Anthropic などの公開 API は何も言わないので無し |
+
+- **無い欄は「分からない」です** (偽ではありません)。たとえば `tools` が無い行は、試してみるまで分かりません。ただし `thinking_levels` が無いのは「選べる深さが無い」です。
+- **モデルの無い LLM の行**は、能力の欄を出しません (呼べない行で、`/v1/models` にも出ません。`capabilities` の `rows` には出ます)。
+- **巡回で更新されます。** 値は最後の巡回で聞いたもので、次の巡回 (15 秒ごと) が終わると替わります。サーバーの答えは 1 分持つので、古くて 1 分あまり。要求の中ではサーバーに尋ねません (答えが遅いサーバーに待たされず、落ちたサーバーにも答えます)。
+- **巡回が聞けなかった行は、表の値だけ**です: 巡回の前・サーバーが落ちている・Ollama にモデルが無い・5 秒で答えない。前の巡回の答えは持ち越しません。サーバーが上なのに答えなかった行 (モデルが無い・答えない) は、1 分は尋ね直しません。表の行のサーバー・鍵・モデル・窓を書き換えた後も、次の巡回が聞くまでは表の値だけです (温度・思考の書き換えは、すぐに表の値で読みます)。
+- **尋ねる先は行の URL の相手だけ**です。OpenAI 互換の行には、行の鍵を付けて `GET <行の URL から /v1 を除いた根>/props` を尋ねます。公開 API (OpenAI など) の行も、使われていなくても 1 分に 1 回尋ね、404 が返ります。リダイレクトはたどりません。
+- **束の能力は、中の使える行の最小**です: 画像とツールは全部ができるときだけ (どれかが「分からない」なら分からない)・思考の切り替えは全部が持つときだけ・深さは共通のもの・窓は一番短いもの。
+
+`capabilities` の `rows` (LLM の行) と `bundles` にも、同じ欄が同じ値で出ます (同じ関数から取ります)。
+
+サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・ツール・公開 API か (`external`)。ルーターはどの行にも要求の `tools` を渡します。`tools` が `false` の行に渡すと、Ollama は断り (`502 upstream_error`)、llama-server は受けますが、雛形がツールを扱わないので呼び出しは期待できません。
 
 ### POST /v1/chat/completions・POST /v1/messages
 
@@ -868,8 +887,8 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
-| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel`。埋め込みの行は `model` |
-| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
+| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない)。埋め込みの行は `model` |
+| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
 | `mcp_servers` | 方針のとおり |
 

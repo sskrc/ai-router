@@ -96,10 +96,27 @@ impl Env {
     /// asked what it can do (`engine_info::warm`).
     pub async fn learn(&self) {
         let rows = crate::endpoints::load(&self.db).unwrap();
-        let clients = ai_router_core::http::Clients::new(None).unwrap();
-        let probes = crate::liveness::Probes { llm: clients.llm(), ai: clients.ai.clone(), search: None };
-        let register = crate::engine_info::warm(&probes, &rows, |_| Reach::Up, crate::util::now_ms()).await;
+        let register = crate::engine_info::warm(&self.probes(), &rows, |_| Reach::Up, crate::util::now_ms()).await;
         self.state.liveness.learned(register);
+    }
+
+    /// What the round hears of the LLM rows' servers: each row's server found
+    /// as `reach` says of the row (by its id; rows on one server are to say the
+    /// same), and those up asked what their models are (`row_facts::warm`),
+    /// through the calls' catalog as the server's round asks them.
+    pub async fn hear(&self, reach: impl Fn(&str) -> Reach) {
+        let rows = crate::endpoints::load(&self.db).unwrap();
+        for row in rows.iter().filter(|row| row.is_llm()) {
+            self.found(&row.service, &row.url, reach(row.id.as_deref().unwrap_or_default()));
+        }
+        let register = crate::row_facts::warm(&self.probes(), &rows, |row| reach(&row.id), &self.state.liveness.row_facts()).await;
+        self.state.liveness.heard(register);
+    }
+
+    /// The clients a round of this router uses.
+    fn probes(&self) -> crate::liveness::Probes {
+        let clients = ai_router_core::http::Clients::new(None).unwrap();
+        crate::liveness::Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: self.state.serving.catalog.clone(), search: None }
     }
 
     /// The round's finding for a row of the table.

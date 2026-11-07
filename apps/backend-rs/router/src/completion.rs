@@ -123,7 +123,9 @@ impl PullModel for NoPull {
 /// What serving a chat request holds across requests.
 pub struct Serving {
     pub http: LlmHttp,
-    pub catalog: ModelCatalog<NoPull>,
+    /// What the rows' servers said in the last minute: the calls' and the
+    /// liveness round's (`row_facts`), so the round's asking serves the calls.
+    pub catalog: Arc<ModelCatalog<NoPull>>,
     pub slots: Arc<LlmSlots>,
     pub choice: Arc<RowChoice>,
     pub limits: Arc<Limits>,
@@ -161,7 +163,7 @@ impl Serving {
     pub fn new(http: LlmHttp, gpu: &'static GpuGroups, windows: WindowConfig) -> Self {
         Self {
             http,
-            catalog: ModelCatalog::new(NoPull).with_ollama_window(ai_router_core::config::ollama_window()),
+            catalog: Arc::new(ModelCatalog::new(NoPull).with_ollama_window(ai_router_core::config::ollama_window())),
             slots: Arc::default(),
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
@@ -425,7 +427,10 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     }
     let picked = pick(&state, &token.id, end_user.as_deref(), &target, preferred.as_deref())?;
     let row = picked.row.clone();
-    if request.has_images && row.images == Some(false) {
+    // Whether the row takes images is what `/v1/models` says of it: what its
+    // server said in the last round, else its row (`row_facts`). Not known is
+    // tried.
+    if request.has_images && crate::row_facts::Heard::of(&state).abilities(&row).images == Some(false) {
         return Err(invalid("images_not_supported"));
     }
     // A field the row's family cannot take as asked is refused by code; one its
@@ -653,7 +658,7 @@ struct Events {
 /// together.
 pub async fn list_models(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
     let (rows, bundles) = load_tables(&state).await?;
-    let listed = models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot());
+    let listed = models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state));
     let first = listed.first().map(|entry| entry.id.clone());
     let last = listed.last().map(|entry| entry.id.clone());
     Ok(Json(json!({"object": "list", "data": listed, "has_more": false, "first_id": first, "last_id": last})))
@@ -662,7 +667,7 @@ pub async fn list_models(State(state): State<AppState>, Extension(principal): Ex
 /// `GET /v1/models/{id}`.
 pub async fn model(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     let (rows, bundles) = load_tables(&state).await?;
-    models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot())
+    models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state))
         .into_iter()
         .find(|entry| entry.id == id)
         .map(|entry| Json(json!(entry)))

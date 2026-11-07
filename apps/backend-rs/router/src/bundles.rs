@@ -3,7 +3,7 @@
 //! `ai_router_core::llm_bundles::ModelBundle`, the type an app's chat uses;
 //! which row of it takes a request is `llm_bundles::choose_member`, called by
 //! the compatible API (`completion`), and the bundle's abilities are the least
-//! of its rows' (`llm_bundles::Capabilities::least`).
+//! of its rows' (`llm_bundles::least`).
 
 use crate::db::Db;
 use crate::error::{Error, Result};

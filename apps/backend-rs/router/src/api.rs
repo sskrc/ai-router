@@ -262,7 +262,8 @@ async fn capabilities(State(state): State<AppState>, Extension(Principal(token))
     let (rows, bundles) = tables;
     let names = crate::turns::offered_tool_names(&state, &token, &rows, &bundles);
     let search = state.serving.search.as_ref().map(|_| state.liveness.search_reach());
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered(), search, names)))
+    let heard = crate::row_facts::Heard::of(&state);
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), &heard, state.public_url.as_deref(), state.serving.upscale.offered(), search, names)))
 }
 
 #[cfg(test)]

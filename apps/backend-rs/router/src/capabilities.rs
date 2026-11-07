@@ -1,14 +1,17 @@
 //! `GET /v1/capabilities`: what the calling token can use, so a caller (an app that
 //! hosts the chat, or any other) changes what it offers by the answer (ai-router-2026-11-01.md
 //! section 5). It is built from the token's policy, the endpoint table, the
-//! bundles and the last liveness round, and shows nothing a token may not use:
-//! not the rows its policy leaves out, and never a URL, a group or a key.
+//! bundles and the last liveness round (the states, and what the LLM rows'
+//! servers said of their models, read as `/v1/models` reads it), and shows
+//! nothing a token may not use: not the rows its policy leaves out, and never
+//! a URL, a group or a key.
 
 // The answer's types are the client's: the router writes them, the app reads them.
 pub use ai_router_client::capabilities::{Availability, BundleInfo, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo, ToolsInfo};
 use ai_router_client::Reach;
 use crate::liveness::Snapshot;
 use crate::policy::ServiceKind;
+use crate::row_facts::Heard;
 use crate::tokens::TokenRecord;
 use ai_router_core::config::{llm_models, row_reach, AiEndpoint, RowReach};
 use ai_router_core::llm_bundles::ModelBundle;
@@ -23,10 +26,10 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 }
 
 /// What the token `token` can use, from the table `rows`, the `bundles` and
-/// the last round `liveness`, and the machine's own: whether the upscaler is
-/// installed, and what the round found of the SearXNG (`search`, none when the
-/// machine has none).
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>, tool_names: Vec<String>) -> Capabilities {
+/// the last round (`liveness`, `heard`), and the machine's own: whether the
+/// upscaler is installed, and what the round found of the SearXNG (`search`,
+/// none when the machine has none).
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>, tool_names: Vec<String>) -> Capabilities {
     let policy = &token.policy;
     let health_of = |service: &str, url: &str| {
         liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
@@ -45,6 +48,8 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         let kind = ServiceKind::of_service(&row.service).expect("a row the policy allows has a kind");
         let (state, latency_ms) = reach(row);
         let llm = row.is_llm();
+        // An LLM row with a model offers what `/v1/models` says it does.
+        let offered = llm_models(std::slice::from_ref(row), &Default::default()).first().map(|model| heard.abilities(model));
         listed.push((
             kind,
             state,
@@ -57,10 +62,11 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
                 latency_ms,
                 model: row.model.clone().filter(|_| llm || kind == ServiceKind::Embedding),
                 label: row.label.clone().filter(|_| llm),
-                context_length: row.context_length.filter(|_| llm),
-                images: row.images.filter(|_| llm),
-                thinking: row.thinking.filter(|_| llm),
-                thinking_levels: row.thinking_levels.clone().filter(|_| llm),
+                context_length: offered.as_ref().and_then(|offered| offered.window),
+                images: offered.as_ref().and_then(|offered| offered.images),
+                thinking: offered.as_ref().and_then(|offered| offered.thinking),
+                tools: offered.as_ref().and_then(|offered| offered.tools),
+                thinking_levels: offered.map(|offered| offered.thinking_levels).filter(|levels| !levels.is_empty()),
                 max_parallel: llm.then(|| row.max_parallel.unwrap_or(1)),
             },
         ));
@@ -93,7 +99,7 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
                 let usable: Vec<_> = bundle.rows(&models).into_iter().filter(|row| policy.allows_url(&row.url)).collect();
                 let states: Vec<Reach> = usable.iter().map(|row| health_of(row.provider.as_str(), &row.url).map_or(Reach::Unknown, |health| health.state)).collect();
                 let (count, up, unknown) = count(&states);
-                let least = crate::models::bundle_abilities(&usable);
+                let least = crate::models::bundle_abilities(&usable, heard);
                 BundleInfo {
                     name: bundle.id.clone(),
                     label: bundle.display_label().to_string(),
@@ -101,9 +107,10 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
                     rows: count,
                     up,
                     external: crate::models::reaches_out(&usable),
-                    context_length: least.as_ref().and_then(|least| least.context_length),
+                    context_length: least.as_ref().and_then(|least| least.window),
                     images: least.as_ref().and_then(|least| least.images),
                     thinking: least.as_ref().and_then(|least| least.thinking),
+                    tools: least.as_ref().and_then(|least| least.tools),
                     thinking_levels: least.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
                 }
             })
@@ -163,7 +170,7 @@ mod tests {
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);
         liveness.found("yomitoku", "http://127.0.0.1:8601", Reach::Down);
-        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), Some("https://ai.example.com"), false, None, vec!["todo_write".to_string()])).unwrap()
+        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), &Heard::testing(Default::default()), Some("https://ai.example.com"), false, None, vec!["todo_write".to_string()])).unwrap()
     }
 
     fn ids(answer: &serde_json::Value) -> Vec<&str> {
@@ -223,7 +230,7 @@ mod tests {
     fn the_search_is_the_machines_searxng() {
         let rows = crate::endpoints::parse(TABLE).unwrap();
         let state = |policy: &str, search: Option<Reach>| {
-            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), None, false, search, Vec::new())).unwrap();
+            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), &Heard::testing(Default::default()), None, false, search, Vec::new())).unwrap();
             answer["services"].as_array().unwrap().iter().find(|service| service["kind"] == "search").map(|service| (service["state"].as_str().unwrap().to_string(), service["rows"].as_u64().unwrap(), service["up"].as_u64().unwrap()))
         };
         let with = r#"{"services": ["search"]}"#;

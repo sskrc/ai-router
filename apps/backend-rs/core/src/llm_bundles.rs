@@ -19,8 +19,8 @@
 //!   (`ai_chat::subagent::pick_subagent_row`), and a bundle's name is not
 //!   one it takes.
 //! - **What it can do.** A bundle offers what every member does
-//!   ([`Capabilities::least`]): images only if all take them, the depths all
-//!   offer, the shortest window.
+//!   ([`least`]): images only if all take them, tool calls
+//!   only if all make them, the depths all offer, the shortest window.
 //! - **Thinking across rows.** A thought of an Anthropic row is bound to
 //!   the row that made it; when a conversation goes on under another row,
 //!   it is left out (`anthropic_compat::bind_blocks`).
@@ -29,7 +29,8 @@ use crate::config::{find_llm_model, default_chat_model, AiEndpoint, LlmModel};
 use crate::llm_slots::LlmSlots;
 use crate::row_choice::{RowChoice, RowLiveness, RowUse};
 use crate::settings::{Invalid, SettingError};
-use crate::thinking::{ThinkingLevel, ThinkingSupport};
+use crate::thinking::ThinkingSupport;
+use llm_wire::llm::Abilities;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -160,43 +161,30 @@ pub fn choose_member<'a, L: RowLiveness + ?Sized>(
     Some((members[at], used))
 }
 
-/// What a row offers the chat, as far as is known (a server not asked yet
-/// is `None`).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Capabilities {
-    /// Whether the model takes images.
-    pub images: Option<bool>,
-    /// How the model thinks.
-    pub thinking: Option<ThinkingSupport>,
-    /// The depths the user may choose from, shallow to deep.
-    pub thinking_levels: Vec<ThinkingLevel>,
-    /// The window in tokens, as the row says.
-    pub context_length: Option<u64>,
-}
-
-impl Capabilities {
-    /// What every one of `of` offers: images only if all take them (one
-    /// that does not, or is not known to, leaves it not offered or not
-    /// known), the switch only if all have it (`Toggle`, else `Always`,
-    /// else `Unsupported`), the depths all offer, the shortest window (not
-    /// known when one is not). `None` for no rows.
-    pub fn least(of: impl IntoIterator<Item = Capabilities>) -> Option<Capabilities> {
-        let mut all = of.into_iter();
-        let first = all.next()?;
-        Some(all.fold(first, |least, next| Capabilities {
-            images: match (least.images, next.images) {
-                (Some(false), _) | (_, Some(false)) => Some(false),
-                (Some(true), Some(true)) => Some(true),
-                _ => None,
-            },
-            thinking: match (least.thinking, next.thinking) {
-                (Some(a), Some(b)) => Some(if rank(a) <= rank(b) { a } else { b }),
-                _ => None,
-            },
-            thinking_levels: least.thinking_levels.into_iter().filter(|level| next.thinking_levels.contains(level)).collect(),
-            context_length: least.context_length.zip(next.context_length).map(|(a, b)| a.min(b)),
-        }))
-    }
+/// What every one of `of` (a bundle's rows, each as `LlmClient::abilities_of`
+/// reads it) offers: images only if all take them (one that does not, or is
+/// not known to, leaves it not offered or not known), tool calls the same
+/// way, the switch only if all have it (`Toggle`, else `Always`, else
+/// `Unsupported`), the depths all offer, the shortest window (not known when
+/// one is not). `None` for no rows.
+pub fn least(of: impl IntoIterator<Item = Abilities>) -> Option<Abilities> {
+    let all_of = |a: Option<bool>, b: Option<bool>| match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    };
+    let mut all = of.into_iter();
+    let first = all.next()?;
+    Some(all.fold(first, |least, next| Abilities {
+        window: least.window.zip(next.window).map(|(a, b)| a.min(b)),
+        images: all_of(least.images, next.images),
+        thinking: match (least.thinking, next.thinking) {
+            (Some(a), Some(b)) => Some(if rank(a) <= rank(b) { a } else { b }),
+            _ => None,
+        },
+        thinking_levels: least.thinking_levels.into_iter().filter(|level| next.thinking_levels.contains(level)).collect(),
+        tools: all_of(least.tools, next.tools),
+    }))
 }
 
 /// How much of the user's control over thinking a row gives: none, then
@@ -212,6 +200,7 @@ fn rank(support: ThinkingSupport) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::thinking::ThinkingLevel;
     use crate::config::{llm_models, parse_ai_endpoints};
 
     fn spec(id: &str, group: &str, extra: serde_json::Value) -> serde_json::Value {
@@ -399,8 +388,8 @@ mod tests {
         assert_eq!(picked(choose_member(&choice, &slots, &up(), &members, None)), "a");
     }
 
-    fn offers(images: Option<bool>, thinking: Option<ThinkingSupport>, levels: &[ThinkingLevel], context: Option<u64>) -> Capabilities {
-        Capabilities { images, thinking, thinking_levels: levels.to_vec(), context_length: context }
+    fn offers(images: Option<bool>, thinking: Option<ThinkingSupport>, levels: &[ThinkingLevel], context: Option<u64>) -> Abilities {
+        Abilities { window: context, images, thinking, thinking_levels: levels.to_vec(), tools: None }
     }
 
     /// A bundle offers what every member does: images only if all take
@@ -410,26 +399,32 @@ mod tests {
     fn a_bundle_offers_the_least_of_its_members() {
         use ThinkingLevel::{High, Low, Medium};
         use ThinkingSupport::{Always, Toggle, Unsupported};
-        let least = |rows: Vec<Capabilities>| Capabilities::least(rows).unwrap();
+        let least_of = |rows: Vec<Abilities>| least(rows).unwrap();
 
-        let both = least(vec![
+        let both = least_of(vec![
             offers(Some(true), Some(Toggle), &[Low, Medium, High], Some(32_768)),
             offers(Some(true), Some(Toggle), &[Medium, High], Some(8_192)),
         ]);
         assert_eq!(both, offers(Some(true), Some(Toggle), &[Medium, High], Some(8_192)));
 
-        assert_eq!(least(vec![offers(Some(true), None, &[], None), offers(Some(false), None, &[], None)]).images, Some(false));
-        assert_eq!(least(vec![offers(Some(true), None, &[], None), offers(None, None, &[], None)]).images, None, "one not asked yet");
-        assert_eq!(least(vec![offers(None, None, &[], None), offers(Some(false), None, &[], None)]).images, Some(false));
+        assert_eq!(least_of(vec![offers(Some(true), None, &[], None), offers(Some(false), None, &[], None)]).images, Some(false));
+        assert_eq!(least_of(vec![offers(Some(true), None, &[], None), offers(None, None, &[], None)]).images, None, "one not asked yet");
+        assert_eq!(least_of(vec![offers(None, None, &[], None), offers(Some(false), None, &[], None)]).images, Some(false));
 
-        let thinks = |a, b| least(vec![offers(None, a, &[], None), offers(None, b, &[], None)]).thinking;
+        let thinks = |a, b| least_of(vec![offers(None, a, &[], None), offers(None, b, &[], None)]).thinking;
         assert_eq!(thinks(Some(Toggle), Some(Always)), Some(Always), "one cannot be switched off");
         assert_eq!(thinks(Some(Always), Some(Unsupported)), Some(Unsupported));
         assert_eq!(thinks(Some(Toggle), Some(Toggle)), Some(Toggle));
         assert_eq!(thinks(Some(Toggle), None), None);
 
-        assert_eq!(least(vec![offers(None, None, &[], Some(4096)), offers(None, None, &[], None)]).context_length, None, "a window not known");
-        assert_eq!(least(vec![offers(None, None, &[], Some(4096))]), offers(None, None, &[], Some(4096)), "one member: its own");
-        assert!(Capabilities::least(Vec::new()).is_none());
+        let calls = |a, b| least_of(vec![Abilities { tools: a, ..Abilities::default() }, Abilities { tools: b, ..Abilities::default() }]).tools;
+        assert_eq!(calls(Some(true), Some(true)), Some(true));
+        assert_eq!(calls(Some(true), Some(false)), Some(false), "one that calls none");
+        assert_eq!(calls(None, Some(false)), Some(false));
+        assert_eq!(calls(Some(true), None), None, "one whose server does not say");
+
+        assert_eq!(least_of(vec![offers(None, None, &[], Some(4096)), offers(None, None, &[], None)]).window, None, "a window not known");
+        assert_eq!(least_of(vec![offers(None, None, &[], Some(4096))]), offers(None, None, &[], Some(4096)), "one member: its own");
+        assert!(least(Vec::new()).is_none());
     }
 }

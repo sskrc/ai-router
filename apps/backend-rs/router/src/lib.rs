@@ -44,6 +44,7 @@ pub mod liveness;
 pub mod models;
 pub mod openai_wire;
 pub mod policy;
+pub mod row_facts;
 pub mod search;
 pub mod server;
 pub mod session_tokens;

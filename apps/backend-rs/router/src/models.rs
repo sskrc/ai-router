@@ -2,13 +2,18 @@
 //! (ai-router-2026-11-01.md sections 5 and 6). `GET /v1/models` shows them, and
 //! a request's `model` is resolved to one of them here, by the same rule as
 //! `capabilities`: a row by its id, a bundle by its name, a row on a hosted API
-//! only for a token that may reach one.
+//! only for a token that may reach one. What a row offers (its window, images,
+//! thinking, tools) is what its server said in the last liveness round, read
+//! with its row of the table as its calls read it (`row_facts`); a bundle offers
+//! the least of its rows'.
 
 use crate::capabilities::Availability;
 use crate::liveness::{Reach, Snapshot};
 use crate::policy::{Policy, ServiceKind};
+use crate::row_facts::Heard;
 use ai_router_core::config::{llm_models, AiEndpoint, LlmModel, RowReach, ThinkingLevel, ThinkingSupport};
-use ai_router_core::llm_bundles::{Capabilities as Abilities, ModelBundle};
+use ai_router_core::llm_bundles::ModelBundle;
+use llm_wire::llm::Abilities;
 use serde::Serialize;
 
 /// What a request's `model` came to.
@@ -38,15 +43,10 @@ impl Target {
     }
 }
 
-/// What a row offers, as far as its row of the table says.
-fn abilities_of(row: &LlmModel) -> Abilities {
-    Abilities { images: row.images, thinking: row.thinking, thinking_levels: row.thinking_levels.clone(), context_length: row.context_length }
-}
-
-/// What a bundle offers: the least of its rows' (`Capabilities::least`).
-/// `None` for no rows.
-pub fn bundle_abilities(rows: &[&LlmModel]) -> Option<Abilities> {
-    Abilities::least(rows.iter().map(|row| abilities_of(row)))
+/// What a bundle offers: the least of what its rows do (`Heard::abilities`,
+/// `llm_bundles::least`). `None` for no rows.
+pub fn bundle_abilities(rows: &[&LlmModel], heard: &Heard) -> Option<Abilities> {
+    ai_router_core::llm_bundles::least(rows.iter().map(|row| heard.abilities(row)))
 }
 
 /// Whether what is sent to `rows` (a row, or a bundle's rows the token may
@@ -107,6 +107,8 @@ pub struct ModelEntry {
     pub thinking: Option<ThinkingSupport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
 }
 
 fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, rows: &[&LlmModel], abilities: Option<Abilities>) -> ModelEntry {
@@ -121,9 +123,10 @@ fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, 
         kind,
         state,
         external: reaches_out(rows),
-        context_length: abilities.as_ref().and_then(|least| least.context_length),
+        context_length: abilities.as_ref().and_then(|least| least.window),
         images: abilities.as_ref().and_then(|least| least.images),
         thinking: abilities.as_ref().and_then(|least| least.thinking),
+        tools: abilities.as_ref().and_then(|least| least.tools),
         thinking_levels: abilities.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
     }
 }
@@ -148,8 +151,8 @@ fn reach(liveness: &Snapshot, row: &LlmModel) -> Reach {
 }
 
 /// The models the token can name: the rows, then the bundles, as the policy
-/// lists them.
-pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot) -> Vec<ModelEntry> {
+/// lists them, with what the last round found of them (`liveness`, `heard`).
+pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard) -> Vec<ModelEntry> {
     if !policy.allows_service(ServiceKind::Llm) {
         return Vec::new();
     }
@@ -157,7 +160,7 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
     let mut listed: Vec<ModelEntry> = models
         .iter()
         .filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url))
-        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), &[row], Some(abilities_of(row))))
+        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), &[row], Some(heard.abilities(row))))
         .collect();
     for bundle in bundles {
         let Some(Target::Bundle { members, .. }) = bundle_target(policy, &models, bundles, &bundle.id) else {
@@ -165,7 +168,7 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
         };
         let members: Vec<&LlmModel> = members.iter().collect();
         let states: Vec<Reach> = members.iter().map(|row| reach(liveness, row)).collect();
-        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), &members, bundle_abilities(&members)));
+        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), &members, bundle_abilities(&members, heard)));
     }
     listed
 }
@@ -227,7 +230,7 @@ mod tests {
     #[test]
     fn a_bundle_offers_the_least_of_its_rows() {
         let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
-        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default());
+        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()));
         assert_eq!(ids(&listed), ["local", "cloud", "gemma"]);
         let gemma = listed.last().unwrap();
         assert_eq!((gemma.kind, gemma.display_name.as_str()), ("bundle", "Gemma 4"));
@@ -238,11 +241,29 @@ mod tests {
         assert_eq!(listed[0].kind, "row");
         assert!(!listed[0].external && listed[1].external);
         let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
-        let listed = listing(&local, &table(), &bundles(), &Snapshot::default());
+        let listed = listing(&local, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()));
         assert!(!listed.last().unwrap().external, "the hosted row is not the token's, nor is it the bundle's for it");
 
         let json = serde_json::to_value(gemma).unwrap();
         assert_eq!((json["object"].as_str(), json["type"].as_str()), (Some("model"), Some("model")));
         assert_eq!(json["state"], "unknown", "not asked yet");
+        assert!(json.get("tools").is_none(), "no server was heard, and a row says nothing of it");
+    }
+
+    /// A bundle calls tools only if every row of it does, as its rows' servers
+    /// said in the last round; one whose server said nothing leaves it unknown.
+    #[test]
+    fn a_bundle_calls_tools_if_all_its_rows_do() {
+        use llm_wire::llm::ModelFacts;
+        let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
+        let rows = llm_models(&table(), &Default::default());
+        let said = |tools: [Option<bool>; 2]| {
+            let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
+            let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)));
+            listed.iter().map(|entry| entry.tools).collect::<Vec<_>>()
+        };
+        assert_eq!(said([Some(true), Some(true)]), [Some(true), Some(true), Some(true)]);
+        assert_eq!(said([Some(true), Some(false)]), [Some(true), Some(false), Some(false)]);
+        assert_eq!(said([Some(true), None]), [Some(true), None, None]);
     }
 }

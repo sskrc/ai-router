@@ -7,7 +7,9 @@
 //! The table is read again at the start of every round, so what the admin CLI
 //! imports is probed without restarting the server; a row not probed yet is
 //! `unknown` until then. The machine's SearXNG (`[search]`), which no row
-//! stands for, is asked in the same round (`search`).
+//! stands for, is asked in the same round (`search`). Once the states are
+//! out, the round asks the servers that answered what they have: the engines
+//! (`engine_info`) and the LLM rows' models (`row_facts`).
 
 use crate::db::Db;
 use crate::util::now_ms;
@@ -15,7 +17,7 @@ use parking_lot::RwLock;
 use ai_router_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome, StatusProbe};
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::embedding_server::EmbeddingServer;
-use llm_wire::llm::{LlmHttp, ServerState};
+use llm_wire::llm::{LlmHttp, ModelCatalog, ServerState};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -80,6 +82,9 @@ pub struct Liveness {
     /// What the engines of the rows that answered said they can do
     /// (`engine_info`), found in the same round.
     engines: RwLock<Arc<crate::engine_info::Register>>,
+    /// What the servers of the LLM rows that answered said of their models
+    /// (`row_facts`), found in the same round.
+    row_facts: RwLock<Arc<crate::row_facts::Register>>,
 }
 
 /// The choice among a bundle's rows (`ai_router_core::llm_bundles::choose_member`)
@@ -108,6 +113,17 @@ impl Liveness {
     #[cfg(test)]
     pub fn learned(&self, register: crate::engine_info::Register) {
         *self.engines.write() = Arc::new(register);
+    }
+
+    /// What the LLM rows' servers said of their models in the last round.
+    pub fn row_facts(&self) -> Arc<crate::row_facts::Register> {
+        self.row_facts.read().clone()
+    }
+
+    /// The tests' round: the LLM rows' servers said `register`.
+    #[cfg(test)]
+    pub fn heard(&self, register: crate::row_facts::Register) {
+        *self.row_facts.write() = Arc::new(register);
     }
 
     /// What the last round found of the server `service` at `url`.
@@ -174,11 +190,13 @@ fn targets(rows: &[AiEndpoint]) -> Vec<AiEndpoint> {
 }
 
 /// The clients a probe uses: those of the rows' calls (`ai_router_core::http`),
-/// and the machine's SearXNG when there is one.
+/// the catalog the calls keep the LLM servers' answers in, and the machine's
+/// SearXNG when there is one.
 #[derive(Clone)]
 pub struct Probes {
     pub llm: LlmHttp,
     pub ai: reqwest::Client,
+    pub catalog: Arc<ModelCatalog<crate::completion::NoPull>>,
     pub search: Option<crate::search::Search>,
 }
 
@@ -216,10 +234,15 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
         let (mut found, searched) = tokio::join!(futures::future::join_all(servers.iter().map(|row| probe(&probes, row))), probe_search(search));
         found.extend(searched);
         liveness.publish(found, now_ms(), true);
-        // The engines that answered are asked what they can do: after the round is
-        // published, so a slow engine does not hold the states back.
-        let register = crate::engine_info::warm(&probes, &rows, |row| liveness.reach_of(&row.service, &row.url), now_ms()).await;
-        *liveness.engines.write() = Arc::new(register);
+        // The engines and the LLM servers that answered are asked what they have:
+        // after the round is published, so a slow one does not hold the states back.
+        let previous = liveness.row_facts();
+        let (engines, row_facts) = tokio::join!(
+            crate::engine_info::warm(&probes, &rows, |row| liveness.reach_of(&row.service, &row.url), now_ms()),
+            crate::row_facts::warm(&probes, &rows, |row| liveness.reach_of(row.provider.as_str(), &row.url), &previous),
+        );
+        *liveness.engines.write() = Arc::new(engines);
+        *liveness.row_facts.write() = Arc::new(row_facts);
         tokio::time::sleep(INTERVAL).await;
     }
 }
@@ -355,7 +378,7 @@ mod tests {
         crate::endpoints::replace(&db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
         let clients = Clients::new(None).unwrap();
         let liveness = Arc::new(Liveness::default());
-        tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone(), search: None }));
+        tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None }));
         let found = loop {
             let snapshot = liveness.snapshot();
             if snapshot.checked_at.is_some() {
@@ -385,7 +408,7 @@ mod tests {
 
         let liveness = Arc::new(Liveness::default());
         assert_eq!(liveness.search_reach(), Reach::Unknown, "not asked yet");
-        tokio::spawn(run(liveness.clone(), Db::open_in_memory(), Probes { llm: clients.llm(), ai: clients.ai.clone(), search: search(&url) }));
+        tokio::spawn(run(liveness.clone(), Db::open_in_memory(), Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: search(&url) }));
         while liveness.snapshot().checked_at.is_none() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -422,7 +445,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let clients = Clients::new(None).unwrap();
-        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), search: None };
+        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
         let row = row("embedding", &url, None);
         let up = probe(&probes, &row).await;
         assert_eq!((up.state, up.error), (Reach::Up, None));

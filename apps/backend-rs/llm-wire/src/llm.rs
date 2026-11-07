@@ -493,6 +493,30 @@ pub struct ModelFacts {
     /// capability, llama-server's template taking `enable_thinking`, and
     /// always for Anthropic's models. Nothing from another hosted API.
     pub thinking: ThinkingFacts,
+    /// Whether the model calls tools: Ollama's `tools` capability,
+    /// llama-server's template (`openai_compat::props_tool_calls`). Nothing
+    /// from a hosted API, Anthropic's included: its models route says
+    /// nothing of it.
+    pub tools: Option<bool>,
+}
+
+/// What a row offers a caller, field by field as its calls take it
+/// ([`LlmClient::abilities_of`]): what a caller that names the row (a chat
+/// server choosing a row for a task, the menu of a chat) reads before it
+/// calls. `None` is not known: neither the server nor the row says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Abilities {
+    /// The window a step's usage is counted against ([`LlmClient::window`]).
+    pub window: Option<u64>,
+    /// Whether the model takes images.
+    pub images: Option<bool>,
+    /// How the model thinks.
+    pub thinking: Option<ThinkingSupport>,
+    /// The depths a call may choose from, shallow to deep; empty = the
+    /// caller does not choose.
+    pub thinking_levels: Vec<ThinkingLevel>,
+    /// Whether the model calls tools.
+    pub tools: Option<bool>,
 }
 
 pub use ai_contract::call::ContextUsage;
@@ -615,6 +639,18 @@ pub struct LlmRow {
     pub thinking_wire: Option<ThinkingWire>,
 }
 
+impl LlmRow {
+    /// Whether what a server says of this row ([`LlmClient::facts`]) holds
+    /// for `other` too: the same family, server, key and model, and the same
+    /// window, which the facts of an OpenAI-compatible or Anthropic row fold
+    /// in. A caller that keeps a server's answer reads it for a row as the row
+    /// now stands only while this holds; the row's other fields (its
+    /// temperature, how it thinks) are read afresh ([`LlmClient::abilities_of`]).
+    pub fn same_facts_as(&self, other: &LlmRow) -> bool {
+        self.provider == other.provider && self.url == other.url && self.api_key == other.api_key && self.model == other.model && self.context_length == other.context_length
+    }
+}
+
 impl std::fmt::Debug for LlmRow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { id, provider, url, api_key, model, temperature, context_length, images, thinking, thinking_level, thinking_levels, thinking_wire } = self;
@@ -717,14 +753,13 @@ impl LlmClient {
     /// A depth goes only where the call can carry it (`levels_on`) and the
     /// server has not refused it: the user's, if offered, else the row's own.
     fn thinking<P: PullModel>(&self, catalog: &ModelCatalog<P>, facts: &ModelFacts, ask: ThinkingAsk) -> (ThinkingMode, Option<ThinkingWire>) {
-        let wire = self.row.thinking_wire.or(facts.thinking.wire).or_else(|| self.row.provider.thinking_wires().first().copied());
+        let wire = self.thinking_wire(Some(facts));
         let mode = if catalog.refuses_thinking(&self.row.id) {
             ThinkingMode::Unsent
         } else {
             let refused = catalog.refused_levels(&self.row.id);
             let sendable = self.row.provider.levels_on(wire);
-            let support = self.row.thinking.or(facts.thinking.support);
-            let offered = ai_contract::thinking::choosable_levels(support, sendable, &self.row.thinking_levels, &refused);
+            let offered = self.abilities_of(Some(facts), catalog).thinking_levels;
             let own = self.row.thinking_level.filter(|level| sendable.contains(level) && !refused.contains(level));
             let level = ai_contract::thinking::pick_level(self.level, &offered, own);
             ai_contract::thinking::resolve(self.row.thinking, facts.thinking.support, level, ask)
@@ -790,6 +825,7 @@ impl LlmClient {
                         support: Some(if thinks { ThinkingSupport::Toggle } else { ThinkingSupport::Unsupported }),
                         wire: None,
                     },
+                    tools: crate::ollama::supports_tools(&show),
                 })
             }
             Wire::OpenAi { http, endpoint } => {
@@ -807,6 +843,7 @@ impl LlmClient {
                         },
                         None => ThinkingFacts::default(),
                     },
+                    tools: props.as_ref().and_then(oai::props_tool_calls),
                 })
             }
             Wire::Anthropic { http, endpoint } => {
@@ -817,6 +854,7 @@ impl LlmClient {
                     context_length: self.row.context_length.or_else(|| info.as_ref().and_then(ant::info_context_length)),
                     // Today's models think by default; one that can stop is the admin's `toggle`.
                     thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None },
+                    tools: None,
                 })
             }
         }
@@ -830,7 +868,7 @@ impl LlmClient {
     /// down, or a pull that failed).
     pub async fn image_capability<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<bool, String> {
         let facts = self.facts(catalog).await?;
-        Ok(facts.images.or(self.row.images).unwrap_or(false))
+        Ok(self.abilities_of(Some(&facts), catalog).images.unwrap_or(false))
     }
 
     /// The window a step's usage names ([`ContextUsage::context_length`]):
@@ -838,10 +876,60 @@ impl LlmClient {
     /// or the row says. Nothing is pulled to find out.
     pub async fn window<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Option<u64> {
         let facts = self.facts_without_pull(catalog).await.ok()?;
-        match &self.server.wire {
-            Wire::Ollama(_) => Some(self.ollama_num_ctx(catalog.ollama_window, &facts)),
-            Wire::OpenAi { .. } | Wire::Anthropic { .. } => facts.context_length,
+        self.abilities_of(Some(&facts), catalog).window
+    }
+
+    /// What the row offers a caller ([`abilities_of`](Self::abilities_of)),
+    /// its server asked as the liveness round asks it: no model is pulled,
+    /// and none is loaded (Ollama's `/api/show`, llama-server's `/props`,
+    /// Anthropic's models route). `Err`: the server could not be asked, or
+    /// an Ollama does not have the model.
+    pub async fn abilities<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<Abilities, String> {
+        let facts = self.facts_without_pull(catalog).await?;
+        Ok(self.abilities_of(Some(&facts), catalog))
+    }
+
+    /// What the row offers, from what its server said (`facts`; `None`: it
+    /// was not heard) and the row: the one rule each field is read by, which
+    /// the calls follow too ([`image_capability`](Self::image_capability),
+    /// [`window`](Self::window), the thinking a call sends). It asks nothing.
+    ///
+    /// - The window: an Ollama's `num_ctx` (the row's, else the model's own
+    ///   inside the catalog's bounds); llama-server's `/props` before the
+    ///   row; an Anthropic row before the model's (what [`facts`](Self::facts)
+    ///   folds in). Not heard: the row's.
+    /// - Images: what the server says, else the row (`LlmRow::images`).
+    /// - Thinking: the row's own setting, else what the server says (the
+    ///   order `thinking::resolve` takes them in).
+    /// - The depths: those the row offers that a call can carry and the
+    ///   server has not refused (`thinking::choosable_levels`); none once the
+    ///   server refused the thinking field in this process.
+    /// - Tools: what the server says. A row has nothing to say of it.
+    pub fn abilities_of<P: PullModel>(&self, facts: Option<&ModelFacts>, catalog: &ModelCatalog<P>) -> Abilities {
+        let thinking = self.row.thinking.or(facts.and_then(|facts| facts.thinking.support));
+        let thinking_levels = if catalog.refuses_thinking(&self.row.id) {
+            Vec::new()
+        } else {
+            let sendable = self.row.provider.levels_on(self.thinking_wire(facts));
+            ai_contract::thinking::choosable_levels(thinking, sendable, &self.row.thinking_levels, &catalog.refused_levels(&self.row.id))
+        };
+        Abilities {
+            window: match (facts, &self.server.wire) {
+                (None, _) => self.row.context_length,
+                (Some(facts), Wire::Ollama(_)) => Some(self.ollama_num_ctx(catalog.ollama_window, facts)),
+                (Some(facts), Wire::OpenAi { .. } | Wire::Anthropic { .. }) => facts.context_length,
+            },
+            images: facts.and_then(|facts| facts.images).or(self.row.images),
+            thinking,
+            thinking_levels,
+            tools: facts.and_then(|facts| facts.tools),
         }
+    }
+
+    /// How a call says whether to think: the row's way, else the one its
+    /// server shows, else the family's first.
+    fn thinking_wire(&self, facts: Option<&ModelFacts>) -> Option<ThinkingWire> {
+        self.row.thinking_wire.or(facts.and_then(|facts| facts.thinking.wire)).or_else(|| self.row.provider.thinking_wires().first().copied())
     }
 
     /// Whether the server says what a step read before it answers
@@ -1530,7 +1618,7 @@ mod tests {
         assert_eq!(body["messages"][0]["images"].as_array().map(Vec::len), Some(1));
 
         let facts = auto.facts(&catalog).await.unwrap();
-        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384), thinking: ThinkingFacts { support: Some(ThinkingSupport::Unsupported), wire: None } });
+        assert_eq!(facts, ModelFacts { images: Some(true), context_length: Some(16384), thinking: ThinkingFacts { support: Some(ThinkingSupport::Unsupported), wire: None }, tools: Some(false) });
     }
 
     /// A row's temperature goes to an OpenAI-compatible server the same way,
@@ -1605,7 +1693,7 @@ mod tests {
         assert!(body["max_tokens"].as_u64().is_some_and(|tokens| tokens > 0));
         assert_eq!(
             client.facts(&catalog).await,
-            Ok(ModelFacts { images: Some(true), context_length: Some(200000), thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None } })
+            Ok(ModelFacts { images: Some(true), context_length: Some(200000), thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None }, tools: None })
         );
         assert_eq!(client.image_capability(&catalog).await, Ok(true));
         assert_eq!(client.residency().await, Residency::Loaded);
@@ -1783,6 +1871,181 @@ mod tests {
         assert_eq!(hosted(None).image_capability(&catalog).await, Ok(false));
     }
 
+    /// What a row offers is read field by field by one rule
+    /// (chat-product-split-2026-11-07.md R5): images the server's before the
+    /// row's, thinking the row's before the server's, the window by family,
+    /// tools the server's alone, and the depths those a call can carry. A
+    /// server not heard leaves each to the row.
+    #[test]
+    fn what_a_row_offers_is_read_field_by_field() {
+        use ThinkingLevel::{High, Low};
+        use ThinkingSupport::{Toggle, Unsupported};
+        let catalog = ModelCatalog::new(NoPull);
+        let client = |spec: Value| LlmClient::new(&row(spec), &http());
+        let said = |images: Option<bool>, tokens: Option<u64>, support: Option<ThinkingSupport>, wire: Option<ThinkingWire>, tools: Option<bool>| ModelFacts {
+            images,
+            context_length: tokens,
+            thinking: ThinkingFacts { support, wire },
+            tools,
+        };
+        let nothing = said(None, None, None, None, None);
+
+        // Images: the server's, then the row's.
+        let ollama = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "images": true}));
+        assert_eq!(ollama.abilities_of(Some(&said(Some(false), None, None, None, None)), &catalog).images, Some(false));
+        assert_eq!(ollama.abilities_of(Some(&nothing), &catalog).images, Some(true));
+        assert_eq!(ollama.abilities_of(None, &catalog).images, Some(true), "not heard: the row's");
+        let silent = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x"}));
+        assert_eq!(silent.abilities_of(Some(&nothing), &catalog), Abilities::default(), "neither says: nothing is known");
+
+        // Thinking: the row's, then the server's.
+        let plain = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "thinking": "none"}));
+        assert_eq!(plain.abilities_of(Some(&said(None, None, Some(Toggle), None, None)), &catalog).thinking, Some(Unsupported));
+        assert_eq!(ollama.abilities_of(Some(&said(None, None, Some(Toggle), None, None)), &catalog).thinking, Some(Toggle));
+        assert_eq!(ollama.abilities_of(None, &catalog).thinking, None);
+
+        // The window: an Ollama's num_ctx, the model's own inside the bounds or the row's.
+        assert_eq!(ollama.abilities_of(Some(&said(None, Some(16384), None, None, None)), &catalog).window, Some(16384));
+        assert_eq!(ollama.abilities_of(Some(&said(None, Some(131072), None, None, None)), &catalog).window, Some(32768));
+        assert_eq!(ollama.abilities_of(Some(&nothing), &catalog).window, Some(32768), "the ceiling, as a call asks for it");
+        assert_eq!(ollama.abilities_of(None, &catalog).window, None, "not heard, and the row states none");
+        let stated = client(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "context_length": 4096}));
+        assert_eq!(stated.abilities_of(Some(&said(None, Some(131072), None, None, None)), &catalog).window, Some(4096));
+        assert_eq!(stated.abilities_of(None, &catalog).window, Some(4096));
+        // Another family: what its facts say (they fold in the row), else the row's.
+        let llama = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "q", "context_length": 1000}));
+        assert_eq!(llama.abilities_of(Some(&said(None, Some(8192), None, None, None)), &catalog).window, Some(8192));
+        assert_eq!(llama.abilities_of(None, &catalog).window, Some(1000));
+
+        // Tools: the server's alone.
+        assert_eq!(ollama.abilities_of(Some(&said(None, None, None, None, Some(true))), &catalog).tools, Some(true));
+        assert_eq!(ollama.abilities_of(Some(&said(None, None, None, None, Some(false))), &catalog).tools, Some(false));
+        assert_eq!(ollama.abilities_of(None, &catalog).tools, None);
+
+        // The depths: offered where the model thinks and the call can carry them.
+        let offering = |service: &str, url: &str, thinking: Option<&str>| {
+            let mut spec = json!({"service": service, "url": url, "model": "m", "id": format!("{service}-{thinking:?}"), "thinking_levels": ["low", "high"]});
+            if let Some(thinking) = thinking {
+                spec["thinking"] = json!(thinking);
+            }
+            client(spec)
+        };
+        let toggled = offering("ollama", "http://127.0.0.1:9", Some("toggle"));
+        assert_eq!(toggled.abilities_of(None, &catalog).thinking_levels, [Low, High]);
+        let auto = offering("ollama", "http://127.0.0.1:9", None);
+        assert!(auto.abilities_of(None, &catalog).thinking_levels.is_empty(), "not known to think");
+        assert_eq!(auto.abilities_of(Some(&said(None, None, Some(Toggle), None, None)), &catalog).thinking_levels, [Low, High]);
+        assert!(auto.abilities_of(Some(&said(None, None, Some(Unsupported), None, None)), &catalog).thinking_levels.is_empty());
+        let llama = offering("openai", "http://127.0.0.1:9/v1", Some("toggle"));
+        assert_eq!(llama.abilities_of(Some(&nothing), &catalog).thinking_levels, [Low, High], "reasoning_effort carries a depth");
+        let template = said(None, None, Some(Toggle), Some(ThinkingWire::ChatTemplateKwargs), None);
+        assert!(llama.abilities_of(Some(&template), &catalog).thinking_levels.is_empty(), "a template's switch carries none");
+        catalog.refuse_level(&toggled.row().id, High);
+        assert_eq!(toggled.abilities_of(None, &catalog).thinking_levels, [Low], "less what the server refused");
+        catalog.refuse_thinking(&toggled.row().id);
+        assert!(toggled.abilities_of(None, &catalog).thinking_levels.is_empty(), "the field is not sent at all");
+        assert_eq!(toggled.abilities_of(None, &catalog).thinking, Some(Toggle), "the model still thinks");
+    }
+
+    /// A llama-server in router mode answers `/props` asked of no model with a
+    /// window of 0: no window, so the row's stands (it used to be the window,
+    /// and a step's usage was counted against 0 tokens).
+    #[tokio::test]
+    async fn a_zero_window_from_props_is_none() {
+        use axum::routing::get;
+        let props = json!({"default_generation_settings": {"n_ctx": 0}, "modalities": {"vision": false}});
+        let app = axum::Router::new().route("/props", get(move || { let props = props.clone(); async move { axum::Json(props) } }));
+        let url = format!("{}/v1", serve(app).await);
+        let catalog = ModelCatalog::new(NoPull);
+        let stated = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "q", "context_length": 4096})), &http());
+        assert_eq!(stated.window(&catalog).await, Some(4096));
+        let unstated = LlmClient::new(&row(json!({"service": "openai", "url": url, "model": "q", "id": "unstated"})), &http());
+        assert_eq!(unstated.window(&catalog).await, None);
+        assert_eq!(unstated.abilities(&catalog).await.unwrap().window, None);
+    }
+
+    /// What a server said of a row holds for the row while its server, key,
+    /// model and window stay; another temperature or way of thinking is read
+    /// afresh, and a temperature that is no number does not stop it holding.
+    #[test]
+    fn a_servers_word_holds_while_what_it_was_asked_of_stays() {
+        let asked = row(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "q", "id": "r", "context_length": 1000, "api_key": "k"}));
+        let unlike = |change: fn(&mut LlmRow)| {
+            let mut now = asked.clone();
+            change(&mut now);
+            !asked.same_facts_as(&now)
+        };
+        assert!(asked.same_facts_as(&asked.clone()));
+        assert!(!unlike(|row| row.temperature = Some(f64::NAN)));
+        assert!(!unlike(|row| row.thinking = Some(ThinkingSupport::Toggle)));
+        assert!(!unlike(|row| row.images = Some(true)));
+        assert!(unlike(|row| row.model = "other".into()));
+        assert!(unlike(|row| row.url = "http://127.0.0.1:10/v1".into()));
+        assert!(unlike(|row| row.api_key = Some("other".into())));
+        assert!(unlike(|row| row.context_length = Some(2000)));
+        assert!(unlike(|row| row.provider = LlmProvider::Anthropic));
+    }
+
+    /// Each family's server, asked as the liveness round asks it: what it
+    /// says of the window, images, thinking and tools comes back by the
+    /// rule, nothing is pulled and no model is loaded, and a model the
+    /// Ollama lacks is an error.
+    #[tokio::test]
+    async fn a_rows_server_says_what_it_offers_without_a_model_loaded() {
+        use std::sync::{Arc, Mutex};
+        /// A server that answers `answers` by path and notes every request.
+        async fn noting(answers: Vec<(&'static str, Value)>) -> (String, Arc<Mutex<Vec<String>>>) {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let noted = asked.clone();
+            let app = axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
+                let (noted, answers) = (noted.clone(), answers.clone());
+                async move {
+                    noted.lock().unwrap().push(format!("{method} {}", uri.path()));
+                    match answers.iter().find(|(path, _)| *path == uri.path()) {
+                        Some((_, answer)) => (axum::http::StatusCode::OK, axum::Json(answer.clone())),
+                        None => (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({"error": "model 'm' not found"}))),
+                    }
+                }
+            });
+            (serve(app).await, asked)
+        }
+        let catalog = ModelCatalog::new(NoPull);
+        let client = |spec: Value| LlmClient::new(&row(spec), &http());
+
+        let show = json!({"model_info": {"llama.context_length": 16384}, "capabilities": ["completion", "tools", "vision"]});
+        let (url, asked) = noting(vec![("/api/show", show)]).await;
+        let ollama = client(json!({"service": "ollama", "url": url, "model": "m", "images": false}));
+        let offered = ollama.abilities(&catalog).await.unwrap();
+        assert_eq!(offered, Abilities { window: Some(16384), images: Some(true), thinking: Some(ThinkingSupport::Unsupported), thinking_levels: Vec::new(), tools: Some(true) });
+        let (lacking, lacking_asked) = noting(Vec::new()).await;
+        assert!(client(json!({"service": "ollama", "url": lacking, "model": "m"})).abilities(&catalog).await.is_err());
+        assert_eq!(*asked.lock().unwrap(), ["POST /api/show"]);
+        assert_eq!(*lacking_asked.lock().unwrap(), ["POST /api/show"], "the missing model is not pulled");
+
+        let props = json!({
+            "default_generation_settings": {"n_ctx": 8192},
+            "modalities": {"vision": false},
+            "chat_template": "{%- if enable_thinking -%}",
+            "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true},
+        });
+        let (llama, llama_asked) = noting(vec![("/props", props)]).await;
+        let llama = client(json!({"service": "openai", "url": format!("{llama}/v1"), "model": "q", "context_length": 1000, "images": true}));
+        let offered = llama.abilities(&catalog).await.unwrap();
+        assert_eq!(offered, Abilities { window: Some(8192), images: Some(false), thinking: Some(ThinkingSupport::Toggle), thinking_levels: Vec::new(), tools: Some(true) });
+        assert_eq!(*llama_asked.lock().unwrap(), ["GET /props"]);
+
+        let info = json!({"id": "claude-x", "max_input_tokens": 200000, "capabilities": {"image_input": {"supported": true}}});
+        let (anthropic, anthropic_asked) = noting(vec![("/v1/models/claude-x", info)]).await;
+        let own = client(json!({"service": "anthropic", "url": anthropic, "model": "claude-x"})).abilities(&catalog).await.unwrap();
+        assert_eq!(own, Abilities { window: Some(200000), images: Some(true), thinking: Some(ThinkingSupport::Always), thinking_levels: Vec::new(), tools: None });
+        let stated = client(json!({"service": "anthropic", "url": anthropic, "model": "claude-x", "id": "stated", "context_length": 1000}));
+        assert_eq!(stated.abilities(&catalog).await.unwrap().window, Some(1000), "the row before the model");
+        assert!(anthropic_asked.lock().unwrap().iter().all(|asked| asked == "GET /v1/models/claude-x"));
+
+        let hosted = client(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "context_length": 4096}));
+        assert_eq!(hosted.abilities(&catalog).await.unwrap(), Abilities { window: Some(4096), ..Abilities::default() }, "a server that says nothing");
+    }
+
     /// The pieces of a streamed Ollama reply reach the sink as they come.
     #[tokio::test]
     async fn a_streamed_reply_reaches_the_sink() {
@@ -1887,7 +2150,7 @@ mod tests {
     #[test]
     fn an_ollama_window_follows_the_row_then_the_model() {
         let auto = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m"})), &http());
-        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default() };
+        let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default(), tools: None };
         let bounds = OllamaWindow::default();
         assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(16384))), 16384);
         assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(4096))), 8192);

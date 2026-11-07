@@ -815,12 +815,36 @@ pub fn props_thinking_switch(props: &Value) -> Option<bool> {
     props.get("chat_template").and_then(Value::as_str).map(|template| template.contains("enable_thinking"))
 }
 
-/// The model's context size from a `/props` payload.
+/// Whether the model calls tools, from what a `/props` payload says of its
+/// chat template (`chat_template_caps`): `true` when the template both lists
+/// the tools and writes the model's calls back, `false` when it does
+/// neither. Anything else says nothing: a template that does one of the two
+/// is found among those that call tools and those that do not (llama-server
+/// reads some templates with a parser of their own whatever the caps say: an
+/// LFM2 or LFM2.5 template lists the tools and writes no calls, and its calls
+/// come back, `common_chat_params_init_lfm2` in llama.cpp's `common/chat.cpp`),
+/// and an older llama-server has no `chat_template_caps`. It is the
+/// template's word: a server started with `--no-jinja` refuses tools whatever
+/// its template takes.
+pub fn props_tool_calls(props: &Value) -> Option<bool> {
+    let caps = props.get("chat_template_caps")?;
+    let says = |name: &str| caps.get(name).and_then(Value::as_bool);
+    match (says("supports_tools"), says("supports_tool_calls")) {
+        (Some(true), Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
+/// The model's context size from a `/props` payload. `None` for a zero: a
+/// llama-server in router mode answers `/props` asked of no model with
+/// `n_ctx: 0`, which is no window.
 pub fn props_context_length(props: &Value) -> Option<u64> {
     props
         .get("default_generation_settings")
         .and_then(|settings| settings.get("n_ctx"))
         .and_then(Value::as_u64)
+        .filter(|tokens| *tokens > 0)
 }
 
 /// llama-server's `GET /health`: 503 while the model loads, 200 when ready.
@@ -1267,8 +1291,33 @@ mod tests {
             "model_path": "/models/bonsai.gguf"
         });
         assert_eq!(props_context_length(&props), Some(32768));
+        // A llama-server in router mode, asked of no model.
+        assert_eq!(props_context_length(&json!({"default_generation_settings": {"n_ctx": 0}})), None);
         assert_eq!(props_supports_vision(&props), Some(true));
         assert_eq!(props_supports_vision(&json!({})), None);
+    }
+
+    /// What `/props` says of tool calls (`chat_template_caps`, in the shape a
+    /// llama-server of 2026 answers): yes only when the template both lists
+    /// the tools and writes the calls, no when it writes none, and nothing
+    /// from a payload without it.
+    #[test]
+    fn props_say_whether_a_template_calls_tools() {
+        let caps = |tools: bool, calls: bool| {
+            json!({
+                "default_generation_settings": {"n_ctx": 8192},
+                "chat_template_caps": {
+                    "supports_object_arguments": false, "supports_parallel_tool_calls": calls, "supports_preserve_reasoning": false,
+                    "supports_string_content": true, "supports_system_role": true, "supports_tool_calls": calls,
+                    "supports_tools": tools, "supports_typed_content": false
+                }
+            })
+        };
+        assert_eq!(props_tool_calls(&caps(true, true)), Some(true));
+        assert_eq!(props_tool_calls(&caps(false, false)), Some(false), "a plain ChatML template");
+        assert_eq!(props_tool_calls(&caps(true, false)), None, "an LFM2 template, whose calls a parser of its own reads, is one of these");
+        assert_eq!(props_tool_calls(&caps(false, true)), None, "llama-server's own way of telling the tools");
+        assert_eq!(props_tool_calls(&json!({"default_generation_settings": {"n_ctx": 8192}})), None, "an older llama-server");
     }
 
     /// SD-23: a stream that goes on without end is cut off at a limit and
