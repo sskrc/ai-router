@@ -15,6 +15,7 @@ use ai_router_core::config::{llm_models, AiEndpoint, LlmModel, RowReach, Thinkin
 use ai_router_core::llm_bundles::ModelBundle;
 use llm_wire::llm::Abilities;
 use serde::Serialize;
+use serde_json::{json, Value};
 
 /// What a request's `model` came to.
 #[derive(Debug, Clone)]
@@ -109,9 +110,28 @@ pub struct ModelEntry {
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
+    /// The server tools the compatible API runs for it, in the form of
+    /// Anthropic's Models API: `{"server_tools": {"supported", "web_search":
+    /// {"supported"}, "code_execution": {"supported": false}}}`.
+    pub capabilities: Value,
 }
 
-fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, rows: &[&LlmModel], abilities: Option<Abilities>) -> ModelEntry {
+/// Whether the compatible API runs the server tool `web_search` for a row or a
+/// bundle that offers `abilities`, for a token of `policy` on a machine that
+/// has a SearXNG (`searxng`): the policy lists `search`, and the model calls
+/// tools, or is not known not to. A row whose model calls none is refused it
+/// (`web_search_not_supported`). What `/v1/models` and `capabilities` say.
+pub fn runs_web_search(policy: &Policy, searxng: bool, abilities: Option<&Abilities>) -> bool {
+    policy.allows_service(ServiceKind::Search) && searxng && abilities.is_some_and(|abilities| abilities.tools != Some(false))
+}
+
+/// `capabilities` of an entry: the server tools, as Anthropic's Models API
+/// says them. The router runs no code, so `code_execution` is never there.
+fn capabilities_of(web_search: bool) -> Value {
+    json!({"server_tools": {"supported": web_search, "web_search": {"supported": web_search}, "code_execution": {"supported": false}}})
+}
+
+fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, rows: &[&LlmModel], abilities: Option<Abilities>, web_search: bool) -> ModelEntry {
     ModelEntry {
         id: id.to_string(),
         object: "model",
@@ -128,6 +148,7 @@ fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, 
         thinking: abilities.as_ref().and_then(|least| least.thinking),
         tools: abilities.as_ref().and_then(|least| least.tools),
         thinking_levels: abilities.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
+        capabilities: capabilities_of(web_search),
     }
 }
 
@@ -152,7 +173,8 @@ fn reach(liveness: &Snapshot, row: &LlmModel) -> Reach {
 
 /// The models the token can name: the rows, then the bundles, as the policy
 /// lists them, with what the last round found of them (`liveness`, `heard`).
-pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard) -> Vec<ModelEntry> {
+/// `searxng`: the machine has a SearXNG.
+pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, searxng: bool) -> Vec<ModelEntry> {
     if !policy.allows_service(ServiceKind::Llm) {
         return Vec::new();
     }
@@ -160,7 +182,11 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
     let mut listed: Vec<ModelEntry> = models
         .iter()
         .filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url))
-        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), &[row], Some(heard.abilities(row))))
+        .map(|row| {
+            let abilities = heard.abilities(row);
+            let web_search = runs_web_search(policy, searxng, Some(&abilities));
+            entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), &[row], Some(abilities), web_search)
+        })
         .collect();
     for bundle in bundles {
         let Some(Target::Bundle { members, .. }) = bundle_target(policy, &models, bundles, &bundle.id) else {
@@ -168,7 +194,9 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
         };
         let members: Vec<&LlmModel> = members.iter().collect();
         let states: Vec<Reach> = members.iter().map(|row| reach(liveness, row)).collect();
-        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), &members, bundle_abilities(&members, heard)));
+        let abilities = bundle_abilities(&members, heard);
+        let web_search = runs_web_search(policy, searxng, abilities.as_ref());
+        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), &members, abilities, web_search));
     }
     listed
 }
@@ -230,7 +258,7 @@ mod tests {
     #[test]
     fn a_bundle_offers_the_least_of_its_rows() {
         let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
-        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()));
+        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), false);
         assert_eq!(ids(&listed), ["local", "cloud", "gemma"]);
         let gemma = listed.last().unwrap();
         assert_eq!((gemma.kind, gemma.display_name.as_str()), ("bundle", "Gemma 4"));
@@ -241,7 +269,7 @@ mod tests {
         assert_eq!(listed[0].kind, "row");
         assert!(!listed[0].external && listed[1].external);
         let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
-        let listed = listing(&local, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()));
+        let listed = listing(&local, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), false);
         assert!(!listed.last().unwrap().external, "the hosted row is not the token's, nor is it the bundle's for it");
 
         let json = serde_json::to_value(gemma).unwrap();
@@ -259,10 +287,22 @@ mod tests {
         let rows = llm_models(&table(), &Default::default());
         let said = |tools: [Option<bool>; 2]| {
             let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
-            let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)));
+            let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), false);
             listed.iter().map(|entry| entry.tools).collect::<Vec<_>>()
         };
         assert_eq!(said([Some(true), Some(true)]), [Some(true), Some(true), Some(true)]);
+        // The server tool runs for a model that calls tools or may, for a token that searches.
+        let searcher = Policy::parse(r#"{"models": ["*"], "services": ["llm", "search"], "external_providers": true}"#).unwrap();
+        let searching = |tools: [Option<bool>; 2], searxng: bool| {
+            let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
+            let listed = listing(&searcher, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), searxng);
+            listed.iter().map(|entry| entry.capabilities["server_tools"]["web_search"]["supported"].as_bool().unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(searching([Some(true), None], true), [true, true, true]);
+        assert_eq!(searching([Some(true), Some(false)], true), [true, false, false], "a bundle with a row that calls no tools");
+        assert_eq!(searching([Some(true), Some(true)], false), [false, false, false], "no SearXNG on the machine");
+        let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(Default::default()), true);
+        assert!(listed.iter().all(|entry| entry.capabilities["server_tools"]["web_search"]["supported"] == false), "a token whose policy does not list search");
         assert_eq!(said([Some(true), Some(false)]), [Some(true), Some(false), Some(false)]);
         assert_eq!(said([Some(true), None]), [Some(true), None, None]);
     }

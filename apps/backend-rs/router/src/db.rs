@@ -61,16 +61,32 @@ impl Db {
     /// The key short tokens are signed with: made when it is first asked for,
     /// and kept in this file (`secrets`).
     pub fn session_key(&self) -> Result<Vec<u8>> {
+        self.secret("session_key")
+    }
+
+    /// The key of what the router gives a caller sealed, to be read back only
+    /// by the router (the results of the compatible API's `web_search`): made
+    /// when it is first asked for, kept in this file (`secrets`), never the key
+    /// that signs short tokens. Each use derives its own key from it
+    /// (`web_search::sealed`). It lives as long as the database: nothing
+    /// rotates it, so a sealed thing is read back for as long as the file is the
+    /// same one.
+    pub fn content_key(&self) -> Result<Vec<u8>> {
+        self.secret("content_key")
+    }
+
+    /// The secret `name`, 32 random bytes made when it is first asked for.
+    fn secret(&self, name: &str) -> Result<Vec<u8>> {
         use rand::RngCore;
         self.with(|conn| {
-            if let Some(key) = conn.query_row("SELECT value FROM secrets WHERE name = 'session_key'", [], |row| row.get::<_, Vec<u8>>(0)).optional()? {
+            if let Some(key) = conn.query_row("SELECT value FROM secrets WHERE name = ?1", [name], |row| row.get::<_, Vec<u8>>(0)).optional()? {
                 return Ok(key);
             }
             let mut key = vec![0u8; 32];
             rand::rngs::OsRng.fill_bytes(&mut key);
             // Two processes may make one at the same moment: the first wins.
-            conn.execute("INSERT OR IGNORE INTO secrets (name, value) VALUES ('session_key', ?1)", [&key])?;
-            Ok(conn.query_row("SELECT value FROM secrets WHERE name = 'session_key'", [], |row| row.get::<_, Vec<u8>>(0))?)
+            conn.execute("INSERT OR IGNORE INTO secrets (name, value) VALUES (?1, ?2)", rusqlite::params![name, key])?;
+            Ok(conn.query_row("SELECT value FROM secrets WHERE name = ?1", [name], |row| row.get::<_, Vec<u8>>(0))?)
         })
     }
 

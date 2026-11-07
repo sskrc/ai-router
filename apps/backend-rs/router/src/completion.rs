@@ -11,8 +11,12 @@
 //! the row with `LlmClient`, whichever family the row speaks. A request of the
 //! `batch` class is taken only under a window (`X-AI-Window`, `windows`), which
 //! holds the model for it. The reply is written back
-//! in the family the request came in by. The router runs no tool: the
-//! caller's tools go to the model and its calls come back.
+//! in the family the request came in by. The router runs none of the
+//! caller's tools: they go to the model and its calls come back. The one tool
+//! it runs is the server tool `web_search` that an Anthropic request declares
+//! the standard way (`web_search`, ai-router-web-search-2026-11-07.md section
+//! 2): the request is then a loop of steps on its row, the router searching
+//! between them.
 //!
 //! Three headers extend the API for a caller that runs conversations for many
 //! users, and change nothing for one that sends none
@@ -29,6 +33,7 @@ use crate::models::{self, Target};
 use crate::policy::ServiceKind;
 use crate::openai_wire;
 use crate::tokens::{end_user_name, TokenRecord};
+use crate::web_search;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
 use ai_router_core::arbiter::gpu::GpuGroups;
@@ -43,7 +48,7 @@ use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::LlmModel;
 use llm_wire::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, LlmProvider, ModelCatalog, ReplySink, WIRE_BLOCKS};
 use ai_router_core::llm_bundles::choose_member;
-use llm_wire::llm_call::CallField;
+use llm_wire::llm_call::{CallField, CallOptions, ToolChoice};
 use ai_router_core::llm_slots::{Caller, LlmSlot, LlmSlots, Patience, NOTICE_AFTER};
 use llm_wire::ollama::{Ollama, PullModel};
 use ai_router_core::row_choice::{RowChoice, RowUse};
@@ -150,6 +155,10 @@ pub struct Serving {
     pub upscale: crate::upscale::Upscaler,
     /// The machine's SearXNG, which `POST /v1/search` asks (`search`); none: no search.
     pub search: Option<crate::search::Search>,
+    /// What seals the search results the compatible API gives a caller to send
+    /// back, made from the database's key when it is first needed
+    /// (`web_search::sealer`).
+    pub sealer: tokio::sync::OnceCell<Arc<web_search::Sealer>>,
     /// By token, the row that answered the last request of each of its end
     /// users (none: the token's own) to a bundle: the bundle's next request
     /// keeps to it while it is free (a request is the router's turn; a
@@ -176,6 +185,7 @@ impl Serving {
             embedding_bytes: crate::config::ArbiterConfig::default().embedding_bytes(),
             upscale: Default::default(),
             search: None,
+            sealer: tokio::sync::OnceCell::new(),
             previous: Mutex::new(HashMap::new()),
         }
     }
@@ -396,6 +406,17 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if !policy.allows_service(ServiceKind::Llm) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
+    // A request that declares the server tool and may not search is refused
+    // rather than answered without searching, which the caller would not see.
+    if request.web_search.is_some() && !policy.allows_service(ServiceKind::Search) {
+        return Err(invalid("web_search_not_allowed"));
+    }
+    // The results the conversation holds sealed are read back first: one that
+    // is not this token's, or was changed, refuses the request.
+    let sealer = if request.web_search.is_some() || request.searches.holds_sealed() { Some(web_search::sealer(&state).await?) } else { None };
+    if let Some(sealer) = &sealer {
+        web_search::open(&mut request.messages, &request.searches, sealer, &token.id)?;
+    }
     let end_user = end_user_of(&headers, &request, &token)?;
     let preferred = preferred_row(&headers)?;
     // A reply given whole has no stream to tell the wait in.
@@ -430,8 +451,14 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     // Whether the row takes images is what `/v1/models` says of it: what its
     // server said in the last round, else its row (`row_facts`). Not known is
     // tried.
-    if request.has_images && crate::row_facts::Heard::of(&state).abilities(&row).images == Some(false) {
+    let abilities = crate::row_facts::Heard::of(&state).abilities(&row);
+    if request.has_images && abilities.images == Some(false) {
         return Err(invalid("images_not_supported"));
+    }
+    // The server tool is a tool the model calls: a row whose model calls none
+    // cannot search (`/v1/models` says so of it).
+    if request.web_search.is_some() && abilities.tools == Some(false) {
+        return Err(invalid("web_search_not_supported"));
     }
     // A field the row's family cannot take as asked is refused by code; one its
     // models refuse is left out and named in `X-AI-Ignored`.
@@ -452,6 +479,14 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let client = LlmClient::new(&row.wire(), &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
     let held = Held { _permit: permit, _picked: picked, _window: under_window };
+    // The server tool's part of the request: its searches run between the
+    // model's steps, all on this row (`web_search`). None: one step, as ever.
+    let pending = std::mem::take(&mut request.searches.pending);
+    let turn = match (request.web_search.take(), &sealer) {
+        (Some(declared), Some(sealer)) => Some(web_search::Turn::new(state.clone(), token.clone(), declared, sealer.clone(), request.searches.turn_calls)),
+        _ => None,
+    };
+    let searching = turn.is_some();
     let shown_model = target.name().to_string();
     // What the row is remembered for once it has answered: the end user's
     // conversation on the bundle.
@@ -466,83 +501,155 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     };
 
     if !request.stream {
-        let slot = serving.take_slot(&row, caller, |_| {}).await?;
-        let model = serving.take_model(&row, class, windowed).await?;
-        let reply = client
-            .chat(&serving.catalog, std::mem::take(&mut request.messages), tools, false, &mut (), std::future::pending())
-            .await
-            .map_err(|error| upstream_failed(&row, &error))?;
-        drop((held, slot, model));
+        let (mut messages, mut tools, mut client, mut turn) = (std::mem::take(&mut request.messages), tools, client, turn);
+        // The blocks of the steps before the last: the searches the last
+        // request left (its `pause_turn`, or a tool of the caller's beside
+        // them) first, then each step and the results of its searches.
+        let mut before = match turn.as_mut() {
+            Some(turn) => turn.run_pending(pending, &mut messages).await,
+            None => Vec::new(),
+        };
+        let reply = loop {
+            // A step holds the row's slot and model for its call alone, not while
+            // its searches run.
+            let slot = serving.take_slot(&row, caller.clone(), |_| {}).await?;
+            let model = serving.take_model(&row, class, windowed).await?;
+            let (sent, sent_tools) = step_input(&mut messages, &mut tools, searching);
+            let reply = client.chat(&serving.catalog, sent, sent_tools, false, &mut (), std::future::pending()).await.map_err(|error| upstream_failed(&row, &error))?;
+            drop((slot, model));
+            let Some(turn) = turn.as_mut() else { break reply };
+            match turn.plan(reply) {
+                web_search::Step::Last(shown) => break turn.finish(shown),
+                web_search::Step::Search { shown, reply, calls } => {
+                    before.extend(anthropic_wire::blocks_of(&shown, request.wants_thinking, true));
+                    let mut results = Vec::with_capacity(calls.len());
+                    for call in &calls {
+                        let searched = turn.search(call).await;
+                        before.push(searched.block);
+                        results.push(searched.message);
+                    }
+                    turn.go_on(&mut messages, reply, &calls, results);
+                    client = after_search(client, &request.options);
+                }
+            }
+        };
+        drop(held);
         answered(&serving, &row.id);
         let value = match dialect {
             Dialect::OpenAi => openai_wire::render(&shown_model, &reply),
-            Dialect::Anthropic => anthropic_wire::render(&shown_model, &reply, request.wants_thinking),
+            Dialect::Anthropic => anthropic_wire::render_turn(&shown_model, before, &reply, request.wants_thinking, searching),
         };
         return Ok(served_by(Json(value).into_response(), &row, class, &check.ignored));
     }
 
     let writer: Box<dyn StreamWriter> = match dialect {
         Dialect::OpenAi => Box::new(openai_wire::Stream::new(&shown_model, request.include_usage)),
-        Dialect::Anthropic => Box::new(anthropic_wire::Stream::new(&shown_model, row.provider == LlmProvider::Anthropic, request.wants_thinking)),
+        Dialect::Anthropic => Box::new(anthropic_wire::Stream::new(&shown_model, row.provider == LlmProvider::Anthropic, request.wants_thinking).searching(searching)),
     };
     let (sender, mut receiver) = mpsc::channel::<Piece>(64);
-    let messages = std::mem::take(&mut request.messages);
+    let (mut messages, mut tools, mut client, mut turn) = (std::mem::take(&mut request.messages), tools, client, turn);
+    let options = request.options.clone();
     let task_row = row.clone();
     tokio::spawn(async move {
-        // The slot and the model are waited for here, so that a caller who
-        // asked is told of the wait in the stream; a caller who goes away
-        // while it waits leaves the queue.
-        let told = AtomicBool::new(false);
-        let slot = tokio::select! {
-            slot = serving.take_slot(&task_row, caller, |ahead| {
-                if wait_events {
-                    told.store(true, Ordering::Relaxed);
-                    let _ = sender.try_send(Piece::Wait(ahead));
-                }
-            }) => slot,
-            _ = sender.closed() => return,
-        };
-        let slot = match slot {
-            Ok(slot) => slot,
-            Err(refused) => {
-                let _ = sender.send(Piece::Refused(refused)).await;
-                return;
-            }
-        };
-        if told.load(Ordering::Relaxed) {
-            let _ = sender.send(Piece::Waited).await;
-        }
-        let model = tokio::select! {
-            model = serving.take_model(&task_row, class, windowed) => model,
-            _ = sender.closed() => return,
-        };
-        let model = match model {
-            Ok(model) => model,
-            Err(refused) => {
-                let _ = sender.send(Piece::Refused(refused)).await;
-                return;
-            }
-        };
         // The request's holds last as long as the reply is being made.
-        let _held = (held, slot, model);
-        let stop = {
-            let sender = sender.clone();
-            async move { sender.closed().await }
+        let _held = held;
+        // The searches the last request left run first, holding no slot. Their
+        // results go out once the slot is given: before the model's words, and
+        // after a wait the caller is told of.
+        let mut first_blocks = match turn.as_mut() {
+            Some(turn) => tokio::select! {
+                blocks = turn.run_pending(pending, &mut messages) => blocks,
+                _ = sender.closed() => return,
+            },
+            None => Vec::new(),
         };
-        let mut sink = Forward { sender: sender.clone() };
-        let finished = client.chat(&serving.catalog, messages, tools, true, &mut sink, stop).await;
-        let last = match finished {
-            Ok(reply) => {
+        let mut first = true;
+        loop {
+            // The slot and the model are waited for here, so that a caller who
+            // asked is told of the wait in the stream (before anything else is
+            // sent: a later step's wait is not told); a caller who goes away
+            // while it waits leaves the queue.
+            let told = AtomicBool::new(false);
+            let tells = wait_events && first;
+            let slot = tokio::select! {
+                slot = serving.take_slot(&task_row, caller.clone(), |ahead| {
+                    if tells {
+                        told.store(true, Ordering::Relaxed);
+                        let _ = sender.try_send(Piece::Wait(ahead));
+                    }
+                }) => slot,
+                _ = sender.closed() => return,
+            };
+            let slot = match slot {
+                Ok(slot) => slot,
+                Err(refused) => {
+                    let _ = sender.send(Piece::Refused(refused)).await;
+                    return;
+                }
+            };
+            if told.load(Ordering::Relaxed) {
+                let _ = sender.send(Piece::Waited).await;
+            }
+            let model = tokio::select! {
+                model = serving.take_model(&task_row, class, windowed) => model,
+                _ = sender.closed() => return,
+            };
+            let model = match model {
+                Ok(model) => model,
+                Err(refused) => {
+                    let _ = sender.send(Piece::Refused(refused)).await;
+                    return;
+                }
+            };
+            for block in std::mem::take(&mut first_blocks) {
+                let _ = sender.send(Piece::Block(block)).await;
+            }
+            first = false;
+            let stop = {
+                let sender = sender.clone();
+                async move { sender.closed().await }
+            };
+            let mut sink = Forward { sender: sender.clone() };
+            let (sent, sent_tools) = step_input(&mut messages, &mut tools, searching);
+            let finished = client.chat(&serving.catalog, sent, sent_tools, true, &mut sink, stop).await;
+            drop((slot, model));
+            let reply = match finished {
+                Ok(reply) => reply,
+                Err(error) => {
+                    let said: String = error.chars().take(200).collect();
+                    tracing::warn!(row = %task_row.id, error = %said, "a row failed a chat request");
+                    let _ = sender.send(Piece::Failed).await;
+                    return;
+                }
+            };
+            let Some(turn) = turn.as_mut() else {
                 answered(&serving, &task_row.id);
-                Piece::Done(reply)
+                let _ = sender.send(Piece::Done(reply)).await;
+                return;
+            };
+            match turn.plan(reply) {
+                web_search::Step::Last(shown) => {
+                    answered(&serving, &task_row.id);
+                    let _ = sender.send(Piece::Done(turn.finish(shown))).await;
+                    return;
+                }
+                web_search::Step::Search { shown, reply, calls } => {
+                    let _ = sender.send(Piece::Step(shown)).await;
+                    let mut results = Vec::with_capacity(calls.len());
+                    for call in &calls {
+                        // A caller who goes away stops the search, and with it the request.
+                        let searched = tokio::select! {
+                            searched = turn.search(call) => searched,
+                            _ = sender.closed() => return,
+                        };
+                        let _ = sender.send(Piece::Block(searched.block)).await;
+                        results.push(searched.message);
+                    }
+                    turn.go_on(&mut messages, reply, &calls, results);
+                    client = after_search(client, &options);
+                }
             }
-            Err(error) => {
-                let said: String = error.chars().take(200).collect();
-                tracing::warn!(row = %task_row.id, error = %said, "a row failed a chat request");
-                Piece::Failed
-            }
-        };
-        let _ = sender.send(last).await;
+        }
     });
 
     // The first piece decides the status: a request that fails at once is an
@@ -571,6 +678,8 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                 Some(Piece::Waited) => events.writer.wait(0, true),
                 Some(Piece::Content(text)) => events.writer.content(&text),
                 Some(Piece::Thinking(text)) => events.writer.thinking(&text),
+                Some(Piece::Step(reply)) => events.writer.step(&reply),
+                Some(Piece::Block(block)) => events.writer.block(&block),
                 Some(Piece::Prompt(tokens)) => {
                     events.writer.prompt_read(tokens);
                     Vec::new()
@@ -624,8 +733,35 @@ enum Piece {
     Content(String),
     Thinking(String),
     Prompt(u64),
+    /// A step the reply goes on from, as the caller is shown it: the router
+    /// runs its searches (`web_search`).
+    Step(AssistantReply),
+    /// A block the router made: a search's results.
+    Block(Value),
     Done(AssistantReply),
     Failed,
+}
+
+/// What a step is sent: the conversation and the tools, taken whole for a
+/// request of one step, copied for one that may go on (`goes_on`: the server
+/// tool's steps add to them).
+fn step_input(messages: &mut Vec<Value>, tools: &mut Option<Vec<Value>>, goes_on: bool) -> (Vec<Value>, Option<Vec<Value>>) {
+    if goes_on {
+        (messages.clone(), tools.clone())
+    } else {
+        (std::mem::take(messages), tools.take())
+    }
+}
+
+/// The client of the steps after one that searched. A tool the request forced
+/// (`tool_choice` `any`, or `web_search` by name) has been called: the model
+/// goes on free to answer, as it would otherwise be made to search at every
+/// step.
+fn after_search(client: LlmClient, options: &CallOptions) -> LlmClient {
+    match options.tool_choice {
+        ToolChoice::Auto => client,
+        _ => client.with_options(CallOptions { tool_choice: ToolChoice::Auto, ..options.clone() }),
+    }
 }
 
 struct Forward {
@@ -658,7 +794,7 @@ struct Events {
 /// together.
 pub async fn list_models(State(state): State<AppState>, Extension(principal): Extension<Principal>) -> Result<Json<Value>, ApiError> {
     let (rows, bundles) = load_tables(&state).await?;
-    let listed = models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state));
+    let listed = models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some());
     let first = listed.first().map(|entry| entry.id.clone());
     let last = listed.last().map(|entry| entry.id.clone());
     Ok(Json(json!({"object": "list", "data": listed, "has_more": false, "first_id": first, "last_id": last})))
@@ -667,7 +803,7 @@ pub async fn list_models(State(state): State<AppState>, Extension(principal): Ex
 /// `GET /v1/models/{id}`.
 pub async fn model(State(state): State<AppState>, Extension(principal): Extension<Principal>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
     let (rows, bundles) = load_tables(&state).await?;
-    models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state))
+    models::listing(&principal.0.policy, &rows, &bundles, &state.liveness.snapshot(), &crate::row_facts::Heard::of(&state), state.serving.search.is_some())
         .into_iter()
         .find(|entry| entry.id == id)
         .map(|entry| Json(json!(entry)))

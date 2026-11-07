@@ -1,7 +1,7 @@
 //! The web search (`search`, ai-router-web-search-2026-11-07.md section 1):
 //! `POST /v1/search`, the router's own API, and [`search_for`], which the
-//! route and the router's other searches (the compatible API's `web_search`)
-//! call.
+//! route calls, and [`search_in_chat`], which the compatible API's server tool
+//! `web_search` calls (`web_search`, section 2).
 //!
 //! The router passes the words to the SearXNG of the configuration
 //! (`[search] searxng_url`) and answers what it found: a title, an address, a
@@ -24,7 +24,7 @@
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::admit_rowless;
 use crate::chat_request::invalid;
-use crate::completion::class_name;
+use crate::completion::{class_name, refused};
 use crate::config::SearchConfig;
 use crate::liveness::Reach;
 use crate::policy::ServiceKind;
@@ -265,6 +265,21 @@ fn domains_of(entries: Option<&Vec<String>>) -> Result<Option<Vec<Domain>>, &'st
     entries.iter().map(|entry| Domain::parse(entry).ok_or("invalid_domains")).collect::<Result<Vec<_>, _>>().map(Some)
 }
 
+impl Domains {
+    /// The domains a search keeps to, from its two lists (`allowed_domains`,
+    /// `blocked_domains`), or the code of what is wrong with them: one that is no
+    /// domain (`invalid_domains`), both lists (`conflicting_domains`). The search's
+    /// own check, and the compatible API's for a `web_search` it is told of.
+    pub fn of(allowed: Option<&Vec<String>>, blocked: Option<&Vec<String>>) -> Result<Self, &'static str> {
+        Ok(match (domains_of(allowed)?, domains_of(blocked)?) {
+            (Some(_), Some(_)) => return Err("conflicting_domains"),
+            (Some(only), None) => Domains::Only(only),
+            (None, Some(not)) => Domains::Not(not),
+            (None, None) => Domains::Any,
+        })
+    }
+}
+
 impl Query {
     /// The search `request` asks for, or the code of what is wrong with it
     /// (the caller answers it as a 400).
@@ -300,12 +315,7 @@ impl Query {
             Some(text) => Some(TIME_RANGES.into_iter().find(|range| range.eq_ignore_ascii_case(text)).ok_or("invalid_time_range")?),
             None => None,
         };
-        let domains = match (domains_of(request.allowed_domains.as_ref())?, domains_of(request.blocked_domains.as_ref())?) {
-            (Some(_), Some(_)) => return Err("conflicting_domains"),
-            (Some(only), None) => Domains::Only(only),
-            (None, Some(not)) => Domains::Not(not),
-            (None, None) => Domains::Any,
-        };
+        let domains = Domains::of(request.allowed_domains.as_ref(), request.blocked_domains.as_ref())?;
         Ok(Self { words, count, language, categories, time_range, domains })
     }
 }
@@ -315,8 +325,9 @@ fn unavailable() -> ApiError {
 }
 
 /// A search of the token's, from the policy to the results: what `POST /v1/search`
-/// answers, and what another search of the router (the compatible API's
-/// `web_search`) calls. The class it was served in comes back with the results.
+/// answers, as a call of its own (the compatible API's server tool searches
+/// inside its chat, [`search_in_chat`]). The class it was served in comes back
+/// with the results.
 ///
 /// In order: the token's policy lists `search` (403 `service_not_allowed`), this
 /// machine has a SearXNG (503 `not_configured`), the request is one the router
@@ -327,11 +338,28 @@ pub async fn search_for(state: &AppState, token: &TokenRecord, headers: &HeaderM
     let search = offered(state, token)?;
     let query = Query::of(request).map_err(invalid)?;
     let (class, _permit) = admit_rowless(state, token, headers, ServiceKind::Search, request.priority.as_deref())?;
+    Ok((class, run_unless_down(state, search, &query).await?))
+}
+
+/// A search a request of the compatible API makes for its model (the server
+/// tool it declared, `web_search`): as [`search_for`], but the request is a chat
+/// the token already has running in its class, so the search takes no second
+/// place among them (a token allowed one at a time could never search). It is
+/// counted against the token's minute, and its class and window are the chat's:
+/// `priority` and the request's headers are not read.
+pub async fn search_in_chat(state: &AppState, token: &TokenRecord, request: &SearchRequest) -> Result<Vec<SearchResult>, ApiError> {
+    let search = offered(state, token)?;
+    let query = Query::of(request).map_err(invalid)?;
+    state.serving.limits.check_rate(&token.id, token.policy.rate_per_minute).map_err(refused)?;
+    run_unless_down(state, search, &query).await
+}
+
+/// `query` asked of SearXNG, unless the liveness round found it down.
+async fn run_unless_down(state: &AppState, search: &Search, query: &Query) -> Result<Vec<SearchResult>, ApiError> {
     if state.liveness.search_reach() == Reach::Down {
         return Err(unavailable());
     }
-    let results = search.run(&query).await.map_err(|Unavailable| unavailable())?;
-    Ok((class, results))
+    search.run(query).await.map_err(|Unavailable| unavailable())
 }
 
 /// The machine's search, when the token may use it: what does not depend on the request.

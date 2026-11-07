@@ -1,102 +1,15 @@
 //! The web search over HTTP, against a SearXNG made in the tests.
 
-use super::{Search, LIVENESS_NAME};
-use crate::config::SearchConfig;
+use super::LIVENESS_NAME;
 use crate::liveness::Reach;
-use crate::testing::{Answer, Env, Logs};
-use axum::extract::{Query, State};
-use axum::http::{StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use axum::Json;
-use parking_lot::Mutex;
+use crate::testing::{search_at, Answer, Env, Logs, Searxng};
+use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
 /// A token that may search, with room to.
 const SEARCHER: &str = r#"{"services": ["search"], "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000}"#;
-
-/// What the fake SearXNG was asked, and what it is made to answer.
-#[derive(Default)]
-struct Seen {
-    /// The query of each `/search`, in order.
-    searches: Mutex<Vec<HashMap<String, String>>>,
-    /// The paths asked that are not SearXNG's: an address of a result, which the router must not go to.
-    elsewhere: Mutex<Vec<String>>,
-    /// The answer of each page, the first first; a page past them has no results.
-    pages: Mutex<Vec<Value>>,
-    /// A status and a body that `/search` answers instead, from the page `refuse_from` on (1 if 0).
-    refuse: Mutex<Option<(u16, String)>>,
-    refuse_from: Mutex<usize>,
-    /// While it has no permit, a search is held after it is noted.
-    gate: Mutex<Option<Arc<Semaphore>>>,
-}
-
-/// A SearXNG: `/search` (as `format=json` answers), `/healthz`, and every other
-/// path noted.
-struct Searxng {
-    url: String,
-    seen: Arc<Seen>,
-}
-
-impl Searxng {
-    async fn start() -> Self {
-        let seen = Arc::new(Seen::default());
-        let app = axum::Router::new().route("/search", get(search_page)).route("/healthz", get(|| async { "OK" })).fallback(elsewhere).with_state(seen.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url: format!("http://{address}"), seen }
-    }
-
-    fn answers(&self, pages: Vec<Value>) {
-        *self.seen.pages.lock() = pages;
-    }
-
-    fn refuses(&self, status: u16, body: &str, from_page: usize) {
-        *self.seen.refuse.lock() = Some((status, body.to_string()));
-        *self.seen.refuse_from.lock() = from_page;
-    }
-
-    fn asked(&self) -> Vec<HashMap<String, String>> {
-        self.seen.searches.lock().clone()
-    }
-
-    /// Hold every search until the returned semaphore is given permits.
-    fn gate(&self) -> Arc<Semaphore> {
-        let gate = Arc::new(Semaphore::new(0));
-        *self.seen.gate.lock() = Some(gate.clone());
-        gate
-    }
-}
-
-async fn search_page(State(seen): State<Arc<Seen>>, Query(query): Query<HashMap<String, String>>) -> Response {
-    seen.searches.lock().push(query.clone());
-    let gate = seen.gate.lock().clone();
-    if let Some(gate) = gate {
-        gate.acquire().await.unwrap().forget();
-    }
-    let page: usize = query.get("pageno").and_then(|page| page.parse().ok()).unwrap_or(1);
-    let refused = seen.refuse.lock().clone().filter(|_| page >= (*seen.refuse_from.lock()).max(1));
-    if let Some((status, body)) = refused {
-        return (StatusCode::from_u16(status).unwrap(), body).into_response();
-    }
-    let answer = seen.pages.lock().get(page - 1).cloned().unwrap_or_else(|| json!({"results": []}));
-    Json(answer).into_response()
-}
-
-async fn elsewhere(State(seen): State<Arc<Seen>>, uri: Uri) -> &'static str {
-    seen.elsewhere.lock().push(uri.to_string());
-    "a page"
-}
-
-/// The search of a machine whose SearXNG is at `url`.
-fn search_at(url: &str) -> Option<Search> {
-    Search::of(&SearchConfig { searxng_url: Some(url.to_string()), timeout_seconds: 5 }, ai_router_core::http::Clients::new(None).unwrap().support)
-}
 
 fn env_with(url: &str) -> Env {
     let search = search_at(url);

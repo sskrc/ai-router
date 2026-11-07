@@ -10,13 +10,23 @@
 //! thoughts as a `thinking` block with an empty signature, which is shown but
 //! not sent back: a block with no signature is left out of what a caller
 //! returns.
+//!
+//! The server tool `web_search` (`web_search`). A request may declare it in
+//! `tools`; the model is shown a tool of its own in its place. A reply then
+//! holds the router's calls (`server_tool_use`) and their results
+//! (`web_search_tool_result`) among the model's blocks, and an assistant
+//! message sent back with them is read as the steps the model made: an
+//! assistant message up to each run of results, a tool message for each
+//! result (its text read back from `encrypted_content` before the call,
+//! `web_search::open`).
 
 use crate::api::ApiError;
 use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format, usage_of,
     wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
 };
-use llm_wire::llm::AssistantReply;
+use crate::web_search;
+use llm_wire::llm::{AssistantReply, ToolCall};
 use llm_wire::llm_call::ToolChoice;
 use ai_router_core::thinking::ThinkingAsk;
 use serde_json::{json, Value};
@@ -84,12 +94,20 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     }
 
     let mut names: HashMap<String, String> = HashMap::new();
-    for message in messages {
+    let mut last_assistant = None;
+    for (at, message) in messages.iter().enumerate() {
         let role = message.get("role").and_then(Value::as_str).ok_or_else(|| invalid("invalid_message"))?;
         let content = message.get("content").unwrap_or(&Value::Null);
         match role {
-            "user" => read_user(content, &names, &mut request)?,
-            "assistant" => read_assistant(content, &mut names, &mut request)?,
+            "user" => {
+                // A message of the caller's own starts a turn; one of only tool results goes on with it.
+                request.searches.user(at, only_tool_results(content))?;
+                read_user(content, &names, &mut request)?
+            }
+            "assistant" => {
+                last_assistant = Some(at);
+                read_assistant(content, at, &mut names, &mut request)?
+            }
             _ => return Err(invalid("invalid_message")),
         }
     }
@@ -97,8 +115,16 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     if let Some(tools) = body.get("tools").and_then(Value::as_array) {
         let mut defined = Vec::new();
         for tool in tools {
-            // A tool Anthropic runs for the caller (`bash_20250124`, web search ...) has
-            // no schema here; the router runs none.
+            // The server tool the router runs: the model is shown a tool of its own in its place.
+            if let Some(declared) = web_search::Declared::read(tool)? {
+                if request.web_search.replace(declared).is_some() {
+                    return Err(invalid("invalid_web_search_tool"));
+                }
+                defined.push(web_search::function_tool());
+                continue;
+            }
+            // Another tool Anthropic runs for the caller (`bash_20250124`, code
+            // execution ...) has no schema here; the router runs none of them.
             let name = tool.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).ok_or_else(|| invalid("invalid_tool"))?;
             let schema = tool.get("input_schema").filter(|schema| schema.is_object()).ok_or_else(|| invalid("unsupported_tool"))?;
             let mut function = json!({"name": name, "parameters": schema});
@@ -107,10 +133,17 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
             }
             defined.push(json!({"type": "function", "function": function}));
         }
+        // A tool of the caller's may not take the server tool's name: the model's calls would be both.
+        let named_search = defined.iter().filter(|tool| tool["function"]["name"] == web_search::NAME).count();
+        if request.web_search.is_some() && named_search > 1 {
+            return Err(invalid("invalid_web_search_tool"));
+        }
         if body.get("tool_choice").and_then(|choice| choice.get("type")).and_then(Value::as_str) != Some("none") {
             request.tools = defined;
         }
     }
+    let then_results = messages.last().is_some_and(|message| message.get("role").and_then(Value::as_str) == Some("user") && only_tool_results(message.get("content").unwrap_or(&Value::Null)));
+    request.searches.check_end(last_assistant, messages.len(), then_results, request.web_search.is_some())?;
 
     read_options(body, &mut request)?;
 
@@ -212,18 +245,71 @@ fn read_user(content: &Value, names: &HashMap<String, String>, request: &mut Cha
     Ok(())
 }
 
-fn read_assistant(content: &Value, names: &mut HashMap<String, String>, request: &mut ChatRequest) -> Result<(), ApiError> {
+/// Whether a user message is only the results of tool calls: it goes on with
+/// the turn of the assistant message before it.
+fn only_tool_results(content: &Value) -> bool {
+    content.as_array().is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(|block| block.get("type").and_then(Value::as_str) == Some("tool_result")))
+}
+
+/// What an assistant message says up to a search's results (or its end): one
+/// assistant message for the model, its calls the router's and the caller's.
+#[derive(Default)]
+struct Said {
+    text: String,
+    calls: Vec<Value>,
+    /// Its blocks as the model made them (the router's calls as `tool_use`
+    /// again), for a row that reads its thoughts back.
+    blocks: Vec<Value>,
+}
+
+impl Said {
+    fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.calls.is_empty() && self.blocks.is_empty()
+    }
+
+    fn push_to(self, request: &mut ChatRequest) {
+        let mut assistant = json!({"role": "assistant", "content": self.text});
+        if !self.calls.is_empty() {
+            assistant["tool_calls"] = json!(self.calls);
+        }
+        // The blocks go back whole, in their order, with the thinking among them,
+        // when the caller kept thoughts it can return.
+        if self.blocks.iter().any(is_returnable_thinking) {
+            let kept: Vec<Value> = self.blocks.into_iter().filter(|block| !is_thinking(block) || is_returnable_thinking(block)).collect();
+            request.thinking_blocks.push((request.messages.len(), kept));
+        }
+        request.messages.push(assistant);
+    }
+}
+
+/// An assistant message (the one at `message` of the body). A message with the
+/// router's searches in it (`server_tool_use`, then `web_search_tool_result`)
+/// is what the model said over several steps: it is read back as those steps,
+/// an assistant message up to each run of results and a tool message for each
+/// result, as the router sent them to the model (`web_search`).
+fn read_assistant(content: &Value, message: usize, names: &mut HashMap<String, String>, request: &mut ChatRequest) -> Result<(), ApiError> {
     let Value::Array(blocks) = content else {
         let mut images = Vec::new();
         let text = read_blocks(content, &mut images)?;
+        request.searches.block(message, web_search::Kind::Said)?;
         request.messages.push(json!({"role": "assistant", "content": text}));
-        return Ok(());
+        return request.searches.ended(message);
     };
-    let mut text = String::new();
-    let mut calls = Vec::new();
+    let mut said = Said::default();
+    let mut answered = false;
     for block in blocks {
+        let kind = match block.get("type").and_then(Value::as_str) {
+            Some("tool_use") => web_search::Kind::Call,
+            Some("server_tool_use") => web_search::Kind::Search,
+            Some("web_search_tool_result") => web_search::Kind::Result,
+            _ => web_search::Kind::Said,
+        };
+        request.searches.block(message, kind)?;
         match block.get("type").and_then(Value::as_str) {
-            Some("text") => text.push_str(block.get("text").and_then(Value::as_str).unwrap_or("")),
+            Some("text") => {
+                said.text.push_str(block.get("text").and_then(Value::as_str).unwrap_or(""));
+                said.blocks.push(block.clone());
+            }
             Some("tool_use") => {
                 let name = block.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).ok_or_else(|| invalid("invalid_tool_call"))?;
                 let id = call_id(block.get("id").and_then(Value::as_str).unwrap_or(""), "toolu");
@@ -232,34 +318,62 @@ fn read_assistant(content: &Value, names: &mut HashMap<String, String>, request:
                     _ => json!({}),
                 };
                 names.insert(id.clone(), name.to_string());
-                calls.push(json!({"id": id, "function": {"name": name, "arguments": input}}));
+                said.calls.push(json!({"id": id, "function": {"name": name, "arguments": input}}));
+                said.blocks.push(block.clone());
             }
-            Some("thinking" | "redacted_thinking") => {}
+            Some("thinking" | "redacted_thinking") => said.blocks.push(block.clone()),
+            Some("server_tool_use") => {
+                let (server_id, input) = web_search::call_of(block)?;
+                let id = web_search::row_id_of(&server_id);
+                names.insert(id.clone(), web_search::NAME.to_string());
+                said.calls.push(json!({"id": id, "function": {"name": web_search::NAME, "arguments": input}}));
+                said.blocks.push(json!({"type": "tool_use", "id": id, "name": web_search::NAME, "input": input}));
+                request.searches.called(server_id, input, message)?;
+            }
+            Some("web_search_tool_result") => {
+                let (server_id, held) = web_search::result_of(block)?;
+                if !said.is_empty() {
+                    std::mem::take(&mut said).push_to(request);
+                }
+                request.searches.answered(&server_id, &held, request.messages.len())?;
+                let text = match held {
+                    // Read back from `encrypted_content` before the model is called (`web_search::open`).
+                    web_search::Held::Sealed(_) => String::new(),
+                    web_search::Held::Failed(code) => web_search::error_text(code),
+                };
+                request.messages.push(json!({"role": "tool", "tool_call_id": web_search::row_id_of(&server_id), "tool_name": web_search::NAME, "content": text}));
+                answered = true;
+            }
             _ => return Err(invalid("unsupported_content")),
         }
     }
-    let mut assistant = json!({"role": "assistant", "content": text});
-    if !calls.is_empty() {
-        assistant["tool_calls"] = json!(calls);
+    if !said.is_empty() || !answered {
+        said.push_to(request);
     }
-    // The blocks go back whole, in their order, with the thinking among them,
-    // when the caller kept thoughts it can return.
-    if blocks.iter().any(is_returnable_thinking) {
-        let kept: Vec<Value> = blocks.iter().filter(|block| !is_thinking(block) || is_returnable_thinking(block)).cloned().collect();
-        request.thinking_blocks.push((request.messages.len(), kept));
-    }
-    request.messages.push(assistant);
-    Ok(())
+    request.searches.ended(message)
 }
 
-fn stop_reason(reply: &AssistantReply) -> &'static str {
-    reply.finish_reason().anthropic_name()
+/// How a reply ended. With the server tool (`searching`), a reply that ends
+/// with its calls not run says why (`web_search::stop_reason`).
+fn stop_reason(reply: &AssistantReply, searching: bool) -> &'static str {
+    searching.then(|| web_search::stop_reason(reply)).flatten().unwrap_or_else(|| reply.finish_reason().anthropic_name())
+}
+
+/// A call of the model as a block: the router's own call of the server tool
+/// (`searching`) is a `server_tool_use`, its id already the router's
+/// (`web_search::Turn::plan`).
+fn call_block(call: &ToolCall, searching: bool, input: Value) -> Value {
+    if searching && call.name == web_search::NAME {
+        json!({"type": "server_tool_use", "id": call.id, "name": call.name, "input": input})
+    } else {
+        json!({"type": "tool_use", "id": call_id(&call.id, "toolu"), "name": call.name, "input": input})
+    }
 }
 
 /// The blocks of a reply: an Anthropic row's as they came, else what the model
 /// said as blocks. `shows_thoughts`: a reply that cannot be signed shows its
 /// thoughts only to a caller that asked for them.
-fn blocks_of(reply: &AssistantReply, shows_thoughts: bool) -> Vec<Value> {
+pub fn blocks_of(reply: &AssistantReply, shows_thoughts: bool, searching: bool) -> Vec<Value> {
     if let Some(content) = reply.wire_blocks.as_ref().and_then(|kept| kept.get("content")).and_then(Value::as_array) {
         return content.clone();
     }
@@ -271,23 +385,37 @@ fn blocks_of(reply: &AssistantReply, shows_thoughts: bool) -> Vec<Value> {
         blocks.push(json!({"type": "text", "text": reply.content}));
     }
     for call in &reply.tool_calls {
-        blocks.push(json!({"type": "tool_use", "id": call_id(&call.id, "toolu"), "name": call.name, "input": call.arguments}));
+        blocks.push(call_block(call, searching, call.arguments.clone()));
     }
     blocks
 }
 
 /// A whole reply as a message.
 pub fn render(model: &str, reply: &AssistantReply, shows_thoughts: bool) -> Value {
+    render_turn(model, Vec::new(), reply, shows_thoughts, false)
+}
+
+/// A whole reply of a request that declared the server tool (`searching`) as a
+/// message: the blocks of its steps before the last (`before`: what the model
+/// said, the router's calls and their results), then the last step's. `usage`
+/// says the searches that ran.
+pub fn render_turn(model: &str, before: Vec<Value>, reply: &AssistantReply, shows_thoughts: bool, searching: bool) -> Value {
     let (prompt, completion) = usage_of(reply);
+    let mut usage = json!({"input_tokens": prompt, "output_tokens": completion});
+    if searching {
+        usage["server_tool_use"] = json!({"web_search_requests": before.iter().filter(|block| web_search::ran(block)).count()});
+    }
+    let mut content = before;
+    content.extend(blocks_of(reply, shows_thoughts, searching));
     json!({
         "id": format!("msg_{}", random_hex(12)),
         "type": "message",
         "role": "assistant",
         "model": model,
-        "content": blocks_of(reply, shows_thoughts),
-        "stop_reason": stop_reason(reply),
+        "content": content,
+        "stop_reason": stop_reason(reply, searching),
         "stop_sequence": null,
-        "usage": {"input_tokens": prompt, "output_tokens": completion},
+        "usage": usage,
     })
 }
 
@@ -317,6 +445,10 @@ pub struct Stream {
     held: String,
     signs: bool,
     shows_thoughts: bool,
+    /// The request declared the server tool: its calls are the router's, and
+    /// the usage says the searches that ran (`searched`).
+    searching: bool,
+    searched: usize,
 }
 
 impl Stream {
@@ -331,6 +463,43 @@ impl Stream {
             held: String::new(),
             signs,
             shows_thoughts,
+            searching: false,
+            searched: 0,
+        }
+    }
+
+    /// The stream of a request that declared the server tool `web_search`.
+    pub fn searching(mut self, searching: bool) -> Self {
+        self.searching = searching;
+        self
+    }
+
+    /// Close what a step left open: its thought with its signature (a row that
+    /// signs tells it only with the step's whole reply), then the text held back
+    /// for it.
+    fn close_step(&mut self, reply: &AssistantReply, out: &mut Vec<String>) {
+        if let Some((index, Kind::Thinking)) = self.open {
+            if let Some(signature) = signature_of(reply) {
+                out.push(event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": signature}})));
+            }
+            self.close(out);
+        }
+        if !self.held.is_empty() {
+            let held = std::mem::take(&mut self.held);
+            self.text_delta(&held, out);
+        }
+        self.close(out);
+    }
+
+    /// The step's calls, each a block whose input comes as one piece of JSON.
+    fn calls(&mut self, reply: &AssistantReply, out: &mut Vec<String>) {
+        for call in &reply.tool_calls {
+            let index = self.next_index;
+            self.next_index += 1;
+            out.push(event("content_block_start", json!({"type": "content_block_start", "index": index, "content_block": call_block(call, self.searching, json!({}))})));
+            let arguments = serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".to_string());
+            out.push(event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": arguments}})));
+            out.push(event("content_block_stop", json!({"type": "content_block_stop", "index": index})));
         }
     }
 
@@ -437,34 +606,43 @@ impl StreamWriter for Stream {
         out
     }
 
+    /// A step the router goes on from: what it said, closed, and its calls (the
+    /// router's, `server_tool_use`). The search's results follow ([`Self::block`]).
+    fn step(&mut self, reply: &AssistantReply) -> Vec<String> {
+        let mut out = Vec::new();
+        self.start(&mut out);
+        self.close_step(reply, &mut out);
+        self.calls(reply, &mut out);
+        out
+    }
+
+    /// A block the router made (`web_search_tool_result`): whole in its
+    /// `content_block_start`, as Anthropic's API sends a result.
+    fn block(&mut self, block: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        self.start(&mut out);
+        self.close(&mut out);
+        let index = self.next_index;
+        self.next_index += 1;
+        out.push(event("content_block_start", json!({"type": "content_block_start", "index": index, "content_block": block})));
+        out.push(event("content_block_stop", json!({"type": "content_block_stop", "index": index})));
+        if web_search::ran(block) {
+            self.searched += 1;
+        }
+        out
+    }
+
     fn finish(&mut self, reply: &AssistantReply) -> Vec<String> {
         let mut out = Vec::new();
         self.start(&mut out);
-        if let Some((index, Kind::Thinking)) = self.open {
-            if let Some(signature) = signature_of(reply) {
-                out.push(event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": signature}})));
-            }
-            self.close(&mut out);
-        }
-        if !self.held.is_empty() {
-            let held = std::mem::take(&mut self.held);
-            self.text_delta(&held, &mut out);
-        }
-        self.close(&mut out);
-        for call in &reply.tool_calls {
-            let index = self.next_index;
-            self.next_index += 1;
-            let block = json!({"type": "tool_use", "id": call_id(&call.id, "toolu"), "name": call.name, "input": {}});
-            out.push(event("content_block_start", json!({"type": "content_block_start", "index": index, "content_block": block})));
-            let arguments = serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".to_string());
-            out.push(event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": arguments}})));
-            out.push(event("content_block_stop", json!({"type": "content_block_stop", "index": index})));
-        }
+        self.close_step(reply, &mut out);
+        self.calls(reply, &mut out);
         let (prompt, completion) = usage_of(reply);
-        out.push(event(
-            "message_delta",
-            json!({"type": "message_delta", "delta": {"stop_reason": stop_reason(reply), "stop_sequence": null}, "usage": {"input_tokens": prompt, "output_tokens": completion}}),
-        ));
+        let mut usage = json!({"input_tokens": prompt, "output_tokens": completion});
+        if self.searching {
+            usage["server_tool_use"] = json!({"web_search_requests": self.searched});
+        }
+        out.push(event("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": stop_reason(reply, self.searching), "stop_sequence": null}, "usage": usage})));
         out.push(event("message_stop", json!({"type": "message_stop"})));
         out
     }

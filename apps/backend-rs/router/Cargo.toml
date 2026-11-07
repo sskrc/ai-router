@@ -50,6 +50,10 @@ tokio-util = { version = "0.7.13", features = ["io"] }
 reqwest = { version = "0.12", default-features = false }
 sha2 = "0.10"
 hmac = "0.12"
+# The sealing of the web search results the compatible API gives a caller to send
+# back (`web_search::sealed`): ChaCha20-Poly1305 and HKDF. The workspace builds it
+# already, for rustls.
+ring = { version = "0.17", default-features = false }
 hex = "0.4.3"
 subtle = "2"
 rand = "0.8"

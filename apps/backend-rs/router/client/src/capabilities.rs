@@ -203,6 +203,13 @@ pub struct RowInfo {
     /// Whether the model calls tools, as its server says (no row says it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
+    /// An LLM row: whether the compatible API runs the server tool
+    /// `web_search` a request declares for it (the token may search, the
+    /// machine has a SearXNG, and its model calls tools or is not known not
+    /// to): the same as its entry of `/v1/models`
+    /// (`capabilities.server_tools.web_search.supported`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_search: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel: Option<u32>,
 }
@@ -231,6 +238,10 @@ pub struct BundleInfo {
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
+    /// Whether the compatible API runs the server tool `web_search` for the
+    /// bundle, as for a row ([`RowInfo::web_search`]), by what the bundle offers.
+    #[serde(default)]
+    pub web_search: bool,
 }
 
 /// The token's tool policy as it stands: which providers the token may use,

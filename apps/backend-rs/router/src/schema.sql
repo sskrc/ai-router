@@ -127,8 +127,10 @@ CREATE TABLE cards (
 CREATE INDEX cards_owner ON cards(owner, created_at);
 CREATE INDEX cards_expiry ON cards(expires_at);
 
--- What only the router knows: the key that signs short tokens (section 5). It
--- is made when the database is, and never leaves this file.
+-- What only the router knows: the key that signs short tokens (section 5,
+-- `session_key`), and the one that seals what a caller holds for the router to
+-- read back (`content_key`: the compatible API's web search results). Each is
+-- made when it is first asked for, and never leaves this file.
 CREATE TABLE secrets (
     name  TEXT PRIMARY KEY,
     value BLOB NOT NULL

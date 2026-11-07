@@ -47,6 +47,21 @@
 - **モデルの一覧:** `/v1/models` の行に、`web_search` を使えるか (ツールの呼び出しができる行か) を出す。Anthropic の Models API の `capabilities.server_tools.web_search.supported` に合わせる。
 - **OpenAI 互換:** Chat Completions には、標準のサーバー側の検索の道具が無い。そのため、今は作らない。Responses API (Codex などが使う) を作るときに、別の方針で `web_search` も考える。
 
+### W2 で決めたこと・上の文と違うところ (2026-11-08)
+
+実装の記録は [ai-router-web-search-w2-2026-11-07.md](../../prs/ai-router-web-search-w2-2026-11-07.md)。利用者向けの取り決めは [docs/ai-router.md](../../../ai-router.md) の「サーバー側の web_search」。
+
+- **使えないトークンは `400 web_search_not_allowed`。** 方針の `services` に `search` が無いトークンの宣言を、無視も `unavailable` の失敗もせずに断る。無視すると、呼び手は検索されないことに気づかずに答えを受け取る。`unavailable` は「いま使えない」の意味で、方針で決まった不可と混ざる。Anthropic も、組織が Web 検索を切っていれば 400 で断る。`[search]` の無い機械は、上の「失敗」のとおり `unavailable` のブロックにする (運用の状態で、`/v1/models` は偽を言う)。
+- **ツールを呼べない行は `400 web_search_not_supported`。** 巡回で `tools` が `false` と分かっている行 (`/v1/models` が偽を言う行)。Ollama は道具つきの要求をそもそも断る。
+- **`max_uses` の既定は 10。** Anthropic は既定を持たない。行のモデルが検索を繰り返し、SearXNG と外の検索エンジンに負担をかけるのを止めるため。
+- **1 つの要求でモデルを呼ぶのは 10 歩まで。** 10 歩目がまだ検索を頼んだら、検索を動かさずに `pause_turn` で返す (Anthropic の文書: 止めた返事は、まだ動いていない `server_tool_use` で終わりうる)。`max_uses` を超えた呼び出しと入力の悪い呼び出しは、1 分の回数を使わないので、この上限だけで縛る。
+- **検索は 1 分の回数に数え、同時実行の席は取らない。** チャットの要求の中の検索なので、チャットの要求の席で足りる。席を取ると、同時に 1 件のトークンは検索できなくなる。1 分の回数が尽きて検索が `too_many_requests` になったら、次の歩をその要求の最後にする (その歩の検索は動かさずに `pause_turn`。続きの要求は 1 分の回数で `429` になる)。検索の道具をその歩だけ外すことはしない: Anthropic の行の思考の署名は送った `tools` に結び付き、外すと前の歩の思考を送れなくなるため。
+- **引用は付けない。** 宣言の `citations` は読んで捨てる (上の「引用」のとおり)。
+- **`user_location` は `country` だけを使う。** SearXNG の言語と地域 (ロケール、`ja-JP` など。SearXNG の `sxng_locales` にある地域つきのもの) に写す。SearXNG には場所から探す口が無いので、`city`・`region`・`timezone` は形だけを確かめる。
+- **`encrypted_content` の形。** URL に使える base64 で、版の 1 バイト・12 バイトの nonce・ChaCha20-Poly1305 で封じた結果 (タグ 16 バイトつき)。鍵は `router.db` の新しい秘密 `content_key` から、この用途だけのために HKDF-SHA256 で作る (短いトークンの鍵は使わない。短いトークンの鍵を回すと、会話の検索の結果まで読めなくなるため)。タグが守る値 (AAD) は、版・トークンの id・`server_tool_use` の id。署名はこのタグで足りるので、別の HMAC は付けない。鍵を回す手段は置かない (`router.db` と同じだけ生きる)。
+- **持ち込める範囲。** 別のトークンの結果と、別の呼び出しの下に移した結果は開かない (400)。同じトークンの別の会話には持ち込める (Anthropic も同じ)。短いトークンは元のトークンの id で封じるので、同じアプリのトークンの利用者の間でも同じ。持ち込めるのは自分が受け取った公開の検索結果だけなので、これ以上は結び付けない (利用者の名は呼び手が名乗るもので、変わると会話が壊れる)。
+- **送り返されたブロックの順は、Anthropic の API が守る順に限る。** 結果の無い呼び出しが残ったままの新しいターン・同じ id の呼び出し・次の返事の最初に無い結果・呼び手のツールに答えないまま終わる要求は `400 invalid_web_search_block`。コードの実行から呼ばれたブロックは、AI-Router にコードの実行が無いので `400 unsupported_content`。
+
 ## 3. ai-chat の側 (chat-product-split の段 C3 で)
 
 - `web_search` は、結び付けた AI-Router のトークンで `/v1/search` を呼ぶ。そのトークンが `search` を使えて、死活が上のときだけ出す (組み込みツールの 4 段の「機械」)。
@@ -77,8 +92,8 @@ AI-Router のインストーラが、SearXNG を入れて設定まで済ませ�
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
 | W1 | サービス `search`: `ServiceKind`・方針・`capabilities`・`POST /v1/search`。SearXNG の問い合わせの部品を写す。結果の URL を取りに行かない。語と結果をログに残さない | RN1〜RN7 | ✅ 模擬の SearXNG で `search::tests` 8 件 (ログに語と結果が出ないことも)・`cargo test --workspace --locked`・clippy・管理画面の ESLint・tsc・vitest・build ([ai-router-web-search-w1-2026-11-07.md](../../prs/ai-router-web-search-w1-2026-11-07.md)) |
-| W2 | Anthropic 互換 API のサーバー側の `web_search` (§2): 3 つの版・ループ・呼び手のツールとの同時・`max_uses`・ドメイン・失敗のブロック・`encrypted_content`・使用量・ストリーム・`/v1/models` の印 | W1 | |
+| W2 | Anthropic 互換 API のサーバー側の `web_search` (§2): 3 つの版・ループ・呼び手のツールとの同時・`max_uses`・ドメイン・失敗のブロック・`encrypted_content`・使用量・ストリーム・`/v1/models` の印 | W1 | ✅ `web_search::tests` 20 件・`sealed` 2 件 (ストリームあり・なし、3 系統の行、送り返しの読み戻し・順の誤りと書き換えの 400・1 分の回数が尽きた後の最後の歩)・`cargo test --workspace --locked`・clippy・`check-pack-crates.sh`・chat の `cargo check`。読むだけの子のレビューの指摘を直した ([ai-router-web-search-w2-2026-11-07.md](../../prs/ai-router-web-search-w2-2026-11-07.md)) |
 | W3 | インストーラ: Docker・SearXNG と Valkey (ダイジェストの固定)・`settings.yml`・`[search] searxng_url`・nftables の持ち主の表・スイッチと外の URL | W1 | |
-| W4 | 試験: 標準の SDK (Anthropic) で `web_search` を宣言した要求が、ストリームありとなしで通る。送り返したブロックで続きの会話が通り、書き換えたら 400。`max_uses`。宣言しない要求は今までどおり | W2 | |
+| W4 | 試験: 標準の SDK (Anthropic) で `web_search` を宣言した要求が、ストリームありとなしで通る。送り返したブロックで続きの会話が通り、書き換えたら 400。`max_uses`。宣言しない要求は今までどおり | W2 | ✅ 公式の Python の SDK (`anthropic` 0.125.0) で、本物の `ai_router serve` を模擬の SearXNG と模擬の行に向けて 29 件 (ストリームあり・なし・送り返し・書き換えと別のトークンの 400・呼び手のツールとの同時・`pause_turn`・`max_uses`・順の誤りの 400・1 分の回数・`models.list()`・宣言なし) ([ai-router-web-search-w2-2026-11-07.md](../../prs/ai-router-web-search-w2-2026-11-07.md)) |
 | W5 | 実機: `ai-router-dev` を作り直し、入れた直後に `/v1/search` が動く。Claude Code を `ANTHROPIC_BASE_URL` で AI-Router に向け、WebSearch が動く。ai-chat の `web_search` (ai-chat の方針の I2) | W3・W4 | |
 | W6 | 文書: `docs/ai-router.md` に検索のサービスとサーバー側の `web_search` (Anthropic と違うところ: 直に呼ぶ・引用なし) を書く。アプリをつなぐ文書に、エージェントの CLI を向ける手順 (Open Design の例) を書く | W5 | |

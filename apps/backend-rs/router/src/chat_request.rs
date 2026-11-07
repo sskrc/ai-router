@@ -55,6 +55,12 @@ pub struct ChatRequest {
     /// The end user the body names (OpenAI's `user`, Anthropic's
     /// `metadata.user_id`); the header `X-AI-End-User` is the handler's.
     pub end_user: Option<String>,
+    /// Anthropic: the server tool `web_search` the request declared (the
+    /// router runs its searches, `web_search`). Its place in `tools` holds the
+    /// tool the model is shown (`web_search::function_tool`).
+    pub web_search: Option<crate::web_search::Declared>,
+    /// Anthropic: what the messages hold of the server tool's calls and results.
+    pub searches: crate::web_search::History,
 }
 
 impl ChatRequest {
@@ -73,6 +79,8 @@ impl ChatRequest {
             has_images: false,
             options: CallOptions::default(),
             end_user: None,
+            web_search: None,
+            searches: Default::default(),
         }
     }
 }
@@ -212,6 +220,16 @@ pub trait StreamWriter: Send {
     fn prompt_read(&mut self, _tokens: u64) {}
     fn thinking(&mut self, text: &str) -> Vec<String>;
     fn content(&mut self, text: &str) -> Vec<String>;
+    /// A step the reply goes on from, the router having run its calls of the
+    /// server tool (`web_search`, the Anthropic family's alone): close what is
+    /// open and give the step's calls.
+    fn step(&mut self, _reply: &llm_wire::llm::AssistantReply) -> Vec<String> {
+        Vec::new()
+    }
+    /// A block the router made, sent whole (a search's results).
+    fn block(&mut self, _block: &Value) -> Vec<String> {
+        Vec::new()
+    }
     /// The reply is whole: close what is open and say how it ended.
     fn finish(&mut self, reply: &llm_wire::llm::AssistantReply) -> Vec<String>;
     /// The reply broke off: say so with `code`.

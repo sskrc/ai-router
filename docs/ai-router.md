@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -14,6 +14,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`・`GET /v1/engines` (エンジンが何をできるか、R8)
 - 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429
+- サーバー側の `web_search` (W2): Anthropic の形の要求が標準の形で宣言した Web 検索を、AI-Router が動かす。Claude Code などのエージェントを向けても検索できる ([サーバー側の `web_search`](#サーバー側の-web_search))
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
@@ -291,7 +292,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `GET /v1/capabilities` | 必要 | そのトークンで使えるもの |
 | `GET /v1/models`・`GET /v1/models/{id}` | 必要 | トークンが使える束と行 |
 | `POST /v1/chat/completions` | 必要 | OpenAI 互換のチャット (ストリームあり・なし) |
-| `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし) |
+| `POST /v1/messages` | 必要 | Anthropic 互換のチャット (ストリームあり・なし。宣言したサーバー側の `web_search` を動かす) |
 | `POST /v1/embeddings` | 必要 | OpenAI 互換の埋め込み ([埋め込み](#post-v1embeddings)) |
 | `POST /v1/audio/transcriptions`・`POST /v1/audio/speech` | 必要 | OpenAI 互換の文字起こしと読み上げ ([AI サービスの API](#ai-サービスの-api)) |
 | `POST /v1/images/generations` | 必要 | OpenAI 互換の画像の生成 |
@@ -323,7 +324,10 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 400 | `window_is_batch`・`window_model_mismatch` | 窓の下の要求が `batch` でないクラスを言った・窓の行と違うモデルを呼んだ |
 | 400 | `invalid_json`・`model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | 要求の形が違う |
 | 400 | `invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events` | チャットの拡張の見出しの値が使えない (`X-AI-End-User` の名が空・257 文字以上・制御文字を含む・ASCII でない、`X-AI-Prefer-Row` が空・文字として読めない、`X-AI-Wait-Events` が `0`・`1` でない。[拡張の見出し](#拡張の見出し))。本文の `user`・`metadata.user_id` は断らない。ターン API と短いトークンの `invalid_end_user` は下の行 |
-| 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、Anthropic が動かすツール、`n` が 2 以上) |
+| 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、`web_search` のほかの Anthropic が動かすツールとそのブロック、`n` が 2 以上) |
+| 400 | `unsupported_tool_version`・`invalid_web_search_tool`・`invalid_user_location`・`invalid_domains`・`conflicting_domains` | サーバー側の `web_search` の宣言が使えない: 知らない版・名前が `web_search` でない・2 つある・呼び手のツールと名前が重なる・`max_uses` が 1 以上の整数でない、`user_location` の形、ドメイン ([サーバー側の `web_search`](#サーバー側の-web_search)) |
+| 400 | `invalid_web_search_block`・`invalid_encrypted_content`・`web_search_not_declared` | 送り返したサーバー側の `web_search` のブロックが合わない: 呼び出しと結果の組・順が合わない (Anthropic の API が断る順。[サーバー側の `web_search`](#サーバー側の-web_search) の「送り返し」)、`encrypted_content` が欠けている・書き換えられた・ほかのトークンのもの、結果の無い呼び出しを送ったのに宣言が無い。コードの実行から呼ばれた (`caller` が `direct` でない) ブロックは `unsupported_content` |
+| 400 | `web_search_not_allowed`・`web_search_not_supported` | サーバー側の `web_search` を宣言したトークンが `search` を使えない・行のモデルがツールを呼べない (`/v1/models` の `tools` が `false`) |
 | 400 | `images_not_supported` | 画像を、画像を読めない行に送った |
 | 400 | `invalid_max_tokens`・`invalid_temperature`・`invalid_top_p`・`invalid_stop` | 呼び出しの欄の値が読めない (`max_tokens` は 1 以上の整数、`temperature` は 0 から 2 (Anthropic の形は 1)、`top_p` は 0 から 1、`stop` は空でない文字列の 16 個まで) |
 | 400 | `unsupported_response_format`・`unsupported_tool_choice` | 読めない `response_format` (`text`・`json_object`・`json_schema` のほか。Anthropic の形は `json_schema` だけ)・`tool_choice` (`none`・`auto`・`required`・名指しのほか) |
@@ -374,7 +378,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 {"object": "list", "has_more": false, "first_id": "local", "last_id": "gemma",
  "data": [{"id": "gemma", "object": "model", "type": "model", "created": 0, "created_at": "1970-01-01T00:00:00Z",
            "owned_by": "ai-router", "display_name": "Gemma 4", "kind": "bundle", "state": "up", "external": false,
-           "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"], "tools": true}]}
+           "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"], "tools": true,
+           "capabilities": {"server_tools": {"supported": true, "web_search": {"supported": true}, "code_execution": {"supported": false}}}}]}
 ```
 
 `kind` は `row` か `bundle`。`state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。
@@ -396,7 +401,9 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - **尋ねる先は行の URL の相手だけ**です。OpenAI 互換の行には、行の鍵を付けて `GET <行の URL から /v1 を除いた根>/props` を尋ねます。公開 API (OpenAI など) の行も、使われていなくても 1 分に 1 回尋ね、404 が返ります。リダイレクトはたどりません。
 - **束の能力は、中の使える行の最小**です: 画像とツールは全部ができるときだけ (どれかが「分からない」なら分からない)・思考の切り替えは全部が持つときだけ・深さは共通のもの・窓は一番短いもの。
 
-`capabilities` の `rows` (LLM の行) と `bundles` にも、同じ欄が同じ値で出ます (同じ関数から取ります)。
+`capabilities` は、AI-Router が動かすサーバー側の道具を、Anthropic の Models API の形 (`capabilities.server_tools.web_search.supported`) で言います。`web_search` は、トークンの方針の `services` に `search` があり、この機械に SearXNG があり (`[search] searxng_url`)、行 (束なら中の行の最小) の `tools` が `false` でないとき `true` です (`tools` が分からない行は試すので `true`)。SearXNG の死活は見ません (落ちていれば、検索の結果が `unavailable` の失敗のブロックになります)。`server_tools.supported` は `web_search` と同じで、`code_execution` はいつも `false` です (AI-Router はコードを動かさない)。ほかの Anthropic の能力の欄 (`image_input` など) は出しません (上の `images` などが同じことを言います)。
+
+`capabilities` の `rows` (LLM の行) と `bundles` にも、同じ欄が同じ値で出ます (同じ関数から取ります。サーバー側の道具は `web_search` の真偽)。
 
 サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・ツール・公開 API か (`external`)。ルーターはどの行にも要求の `tools` を渡します。`tools` が `false` の行に渡すと、Ollama は断り (`502 upstream_error`)、llama-server は受けますが、雛形がツールを扱わないので呼び出しは期待できません。
 
@@ -404,7 +411,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `model` に行の id か束の名前を書きます。受けた形をルーターの中の形 (`LlmClient` が取る形) に読み、選んだ行の API (Ollama・OpenAI 互換・Anthropic) で送り、返事を、受けた形に書き直します。OpenAI で受けて Anthropic の行へ、Anthropic で受けて Ollama の行へ、どの組み合わせも通ります。
 
-- **ツール**: `tools` の定義はそのままモデルに渡し、モデルの呼び出し (`tool_calls`・`tool_use`) はそのまま返します。ルーターはツールを動かしません。結果は呼び手が次の要求で返します。
+- **ツール**: `tools` の定義はそのままモデルに渡し、モデルの呼び出し (`tool_calls`・`tool_use`) はそのまま返します。ルーターは呼び手のツールを動かしません。結果は呼び手が次の要求で返します。動かすのは、Anthropic の形の要求が宣言したサーバー側の `web_search` だけです ([サーバー側の `web_search`](#サーバー側の-web_search))。
 - **画像**: `data:` の URL (OpenAI の `image_url`)・base64 (Anthropic の `image` ブロック)。ルーターは、呼び手が指した別の URL を取りに行きません。
 - **ストリーム**: OpenAI は `chat.completion.chunk` と `data: [DONE]` (`stream_options.include_usage` を付けると、最後に使用量)。Anthropic は `message_start` から `message_stop`。道具の呼び出しは、引数が全部そろってから、本文のあとに 1 つずつ出ます (引数の途中は流れません。Ollama の行は呼び出しを丸ごと 1 回で渡すので流しようがなく、OpenAI 互換・Anthropic の行の引数の断片は `LlmClient` が溜めて 1 つにしてから渡します。見送った理由は [llm-call-options-2026-11-01.md](AI/prs/llm-call-options-2026-11-01.md))。呼び手が切れると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - **思考**: OpenAI で受けたときは `reasoning_content` に出します。`reasoning_effort` は `none` で切り、ほかは深さにします。Anthropic では `thinking` が `enabled`・`adaptive` のときだけ思考を頼み (`disabled` と無指定は切る。ただし切れない行は考える)、`output_config.effort` を深さにします。
@@ -465,9 +472,72 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 - 要求のクラスは、ヘッダ `X-AI-Priority` (`interactive`・`user_job`・`batch`)、OpenAI 互換の `service_tier: "flex"` (`batch`)・`"priority"` (`interactive`) の順に読みます。無ければ、トークンの `default_class`。トークンの `max_class` より急なものは、`max_class` に下げて受けます (断らない。受けたクラスは `X-AI-Class`)。
 - トークンごと・クラスごとの**同時に走る要求の数** (`concurrency`) を超えると `429 too_many_running` (`Retry-After: 1`)。数えるのは、行の枠を待っている間も含みます。
-- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`、チャットの要求だけ) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。
+- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`、チャットの要求だけ) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。サーバー側の `web_search` の検索も 1 回ずつ数えます (超えた検索は `too_many_requests` の失敗のブロックで、その次の歩がその要求の最後)。
+- サーバー側の `web_search` を宣言した要求は、**1 つでモデルを最大 10 回呼びます** (検索の間の歩)。1 分の回数は、要求の始めの 1 回と検索の回数だけを数え、歩の数は数えません。`max_uses` を超えた呼び出しと入力の悪い呼び出しは、検索をせず 1 分の回数も使わないので、この 10 歩の上限だけで縛ります。
 - 数はプロセスの中にあり、再起動で 0 に戻ります。
 - `batch` の要求は、窓の外では受けません (`429 window_required`、`Retry-After: 5`)。窓の下では、同時実行の数の上限と、窓の同時件数の両方に収まる分だけ受けます。
+
+#### サーバー側の web_search
+
+Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の Web 検索のツールを標準の形で宣言すると、AI-Router が検索を動かします (段 W2。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §2、記録は [ai-router-web-search-w2-2026-11-07.md](AI/prs/ai-router-web-search-w2-2026-11-07.md))。Claude Code などのエージェントを AI-Router に向けたときも、Web 検索が使えます。宣言しない要求は今までどおりです。OpenAI の形 (`/v1/chat/completions`) には、標準のサーバー側の検索の道具が無いので、ありません。
+
+```json
+"tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}]
+```
+
+宣言の欄 (`null` は書かないのと同じ):
+
+| 欄 | 読み方 |
+| --- | --- |
+| `type` | `web_search_20250305`・`web_search_20260209`・`web_search_20260318`。どれも同じに動く。ほかの `web_search_…` (`web_search_20990101` など) と `web_search` は `400 unsupported_tool_version` |
+| `name` | `web_search` だけ。ほかは `400 invalid_web_search_tool`。宣言を 2 つ書く・呼び手のツールに同じ名前を付けるのも同じ |
+| `max_uses` | 1 つのターンの検索の数の上限。1 以上の整数。書かなければ 10 |
+| `allowed_domains`・`blocked_domains` | 結果をドメインで絞る。読み方は [Web 検索](#web-検索-post-v1search) と同じ。両方は `400 conflicting_domains`、ドメインでないもの (スキーム・ポート・`*` を含む) は `400 invalid_domains` |
+| `user_location` | `type: "approximate"` と、`city`・`region`・`country`・`timezone` の 1 つ以上 (文字列)。使うのは `country` (2 字) だけで、SearXNG の言語と地域にする (`JP` は `ja-JP`、`US` は `en-US`、`CH` は `de-CH`。SearXNG に地域の無い国は SearXNG の既定)。形が違えば `400 invalid_user_location` |
+| `allowed_callers` | 読んで、どの値でも `["direct"]` として扱う。文字列の配列でなければ `400 invalid_web_search_tool` |
+| `response_inclusion` | `full`・`excluded` を読み、効く相手は無い。ほかの値は `400 invalid_web_search_tool` |
+| `cache_control`・`defer_loading`・`strict`・`citations` ほか | 読まない |
+
+**動き**
+
+- モデル (行) には、`web_search` を、`query` を 1 つ取る普通のツールとして、宣言の場所に見せます。モデルが呼ぶと、AI-Router がこの機械の SearXNG で検索し (`POST /v1/search` と同じ検索。結果は 10 件まで)、結果をその呼び出しの結果としてモデルに渡し、続きを作らせます。行は要求の間で替えません。行の枠とモデルは、モデルを呼ぶ 1 歩ごとに取り、検索の間は放します。
+- 呼び手には、Anthropic の形のブロックで、起きた順に返します: モデルの文と思考、呼び出しは `server_tool_use` (`id` は `srvtoolu_…`、`input.query`)、結果は `web_search_tool_result` (`tool_use_id`、`content` は `web_search_result` (`url`・`title`・`page_age`・`encrypted_content`) の並び)、次の歩の文…。
+- `usage.server_tool_use.web_search_requests` は、この要求で SearXNG が答えた検索の数です (失敗は数えない)。`input_tokens`・`output_tokens` は、この要求の全部の歩の和です。
+- **1 つの要求は、モデルを 10 回まで呼びます。** 10 回目の歩がまだ検索を頼んだら、その検索を動かさずに `stop_reason: "pause_turn"` で返します (最後のブロックが、結果の無い `server_tool_use`)。返事をそのまま、同じ `tools` で送り返すと、その検索から続きます。
+- **トークンの 1 分の回数が尽きたとき**: 検索が `too_many_requests` で断られたら、モデルにそれを伝え (「検索せずに答える」よう添えます)、次の歩をその要求の最後にします。その歩がまた検索を頼んだら、動かさずに `pause_turn` で返します。送り返した続きの要求は、それ自身が 1 分の回数に数えられるので、回数が戻るまでは、モデルを呼ぶ前に `429 rate_limited` で断られます。回数が尽きたあとに、1 つの要求が行を呼び続けることはありません。検索の道具をその歩だけ外すことはしません: Anthropic の行の思考の署名は送った `tools` に結び付くので、外すと前の歩の思考を送れなくなります。
+- **呼び手のツールと同時に呼ばれたとき**は、検索を動かさずに `stop_reason: "tool_use"` で返します (結果の無い `server_tool_use` と、呼び手の `tool_use`)。呼び手のツールの結果だけのメッセージを付けて送り返すと、その要求の最初に検索を動かし、返事の最初のブロックがその結果です (Anthropic と同じ)。
+- **`max_uses`** は、1 つのターンの検索を数えます。ターンは、呼び手の最後のメッセージ (ツールの結果だけのものを除く) から始まり、`pause_turn` の続きと、呼び手のツールの結果の要求は、送り返された前の要求の `server_tool_use` も数えます。超えた呼び出しは検索せず、`max_uses_exceeded` の失敗のブロックにします。失敗した検索も 1 回に数えます。
+- **`tool_choice`** で `web_search` (か `any`) を強いた要求は、最初の歩だけ強います。検索のあとの歩は自由に答えます (強い続けると、歩のたびに検索するため)。
+- **失敗**は、応答は 200 のまま、結果のブロックの `content` を `{"type": "web_search_tool_result_error", "error_code": …}` にし、モデルにも失敗を伝えます。SearXNG が答えない・この機械に SearXNG が無い (`unavailable`)、トークンの 1 分の回数を超えた (`too_many_requests`)、語が 512 字を超える (`query_too_long`)、モデルの入力に `query` が無い・空 (`invalid_tool_input`)、`max_uses` を超えた (`max_uses_exceeded`)。`request_too_large` は返しません。
+- **使えないトークン・行**: 方針の `services` に `search` が無いトークンが宣言すると、`400 web_search_not_allowed` で断ります (呼び手が気づかないまま、検索なしで答えるのを避けるため)。行のモデルがツールを呼べない (`/v1/models` の `tools` が `false`) ときは `400 web_search_not_supported`。
+- **数え方**: 検索は、トークンの 1 分の回数 (`rate_per_minute`) に 1 回ずつ数えます。同時実行の数は、チャットの要求の分だけで、検索を別に数えません (同時に 1 件のトークンでも検索できるように)。クラスと窓はチャットの要求のもので、窓 (`X-AI-Window`) の下の要求も検索できます。
+- **ストリーム**: `server_tool_use` は、`content_block_start` (`input: {}`)・`input_json_delta` (引数を 1 つにまとめて)・`content_block_stop`。検索の間は止まり、結果は `content_block_start` に丸ごと入れて `content_block_stop`。`index` は通しの番号です。`message_delta` の `usage` (要求の全部の歩の和) に `server_tool_use` が入ります。`message_start` の `input_tokens` は、行が返事の前に読んだ量を言ったときだけ 1 歩目のその値で (Anthropic の行)、ほかは 0 です。残った検索の結果がモデルより先に出る続きの要求でも 0 です。正しい値は `message_delta` のほうです。待ちの知らせ (`X-AI-Wait-Events`) は最初の中身より前だけで、検索のあとの歩の枠の待ちは知らせません。呼び手が切れると、検索もモデルの呼び出しも止め、同時実行の数と枠を返します。
+- **思考**: Anthropic の行の思考は、歩をまたいでも、署名ごと来たとおりに行へ渡します。モデルに見せるツールは宣言の中身によらず同じで、要求をまたいでも並びが変わらないので、思考の署名が結び付く `tools` は変わりません。送り返された返事は、検索の結果ごとに、モデルが作った歩に分けて読み戻します (思考も、その歩に付けて返します)。
+- **検索の語は外へ出ます。** モデルが作る検索の語は、この機械の SearXNG を通って、外の検索エンジンに送られます。会話の中の秘密 (ファイルの中身・鍵) が、会話に入れられた指示 (読ませたページ・文書) によって検索の語に入ることもありえます。運用者は、トークンの方針の `services` に `search` を足すかを、この点も含めて決めてください。検索が動くのは、方針が `search` を許し、さらに呼び手が要求ごとに道具を宣言したときだけです (2 段の同意)。
+
+**送り返し (`encrypted_content`)**
+
+続きの会話では、呼び手は受け取ったブロックを、`encrypted_content` を含めてそのまま送り返します (Anthropic と同じ)。AI-Router はそれを読み戻し、モデルが検索したときに読んだのと同じ文 (題・URL・公開日・抜粋) を、その呼び出しの結果としてモデルに戻します。平文の `url`・`title`・`page_age` は読みません。
+
+- `encrypted_content` が欠けている・書き換えられている・ほかのトークンのもの・別の呼び出しの結果に移したものは、モデルを呼ぶ前に `400 invalid_encrypted_content` で断ります。結果の無い `server_tool_use` を送ったのに宣言が無いと `400 web_search_not_declared`。失敗のブロック (`web_search_tool_result_error`) は封じていないので、宣言の無い要求でも読み戻します。
+- **ブロックの順** (Anthropic の API が守る順。違えば、モデルを呼ぶ前に `400 invalid_web_search_block`):
+  - 呼び出しと結果は id で組になります。結果は、呼び出しと同じ返事の中にあるか、結果の無いまま残った呼び出し (呼び手のツールと同時・`pause_turn`) なら、次の返事の最初のブロックです。
+  - 結果の無いまま残る呼び出しは、その返事の最後の呼び出しの並びの中にあります (後ろに文や結果が無い)。そのあとに来てよいのは、呼び手のツールの結果だけの user のメッセージ 1 つだけです (文を足すと、呼び出しが答えられないままターンが終わったことになる)。呼び手のツールと同時に残った呼び出しで、要求が終わってはいけません (呼び手のツールに答えが無い)。
+  - 1 つの id は 1 つの呼び出しです。同じ id の呼び出しが 2 つあれば断ります。結果の無い呼び出し・同じ呼び出しの 2 つ目の結果も断ります。
+  - 同じ返事の中では、呼び出しとその結果の間に文があっても受けます (id で組にするため)。
+- コードの実行から呼ばれたブロック (`caller` が `{"type": "direct"}` でないもの) は、AI-Router にコードの実行が無いので `400 unsupported_content` で断ります。
+- 形: URL に使える base64 (詰め物なし) で、版の 1 バイト (`1`)・12 バイトの乱数 (nonce)・ChaCha20-Poly1305 で封じた結果 (タグ 16 バイトを含む)。鍵は `router.db` の秘密 `content_key` (はじめて要るときに作る 32 バイト) から、この用途だけのために HKDF-SHA256 で作ります (短いトークンの署名の鍵とは別)。トークンの id と `server_tool_use` の id は、暗号文に書かずにタグが守る値 (AAD) に入れます。短いトークンは、元のトークンの id で封じます。
+- 鍵は `router.db` と同じだけ生きます。回す手段はありません。データベースを作り直すと、前の結果は読めなくなり、その会話は 400 になります (トークンも作り直しです)。
+
+**Anthropic と違うところ**
+
+- どの版も**直に**呼びます。AI-Router はコードを動かさないので、動的な絞り込み (検索をコードの実行の中から呼ぶ) はありません。`allowed_callers` は `["direct"]` として扱い、`response_inclusion` は効く相手がありません。
+- **引用 (`citations`) を付けません。** 行のモデルは Anthropic の引用のブロックを作れないためです。文のブロックに `citations` は無く、宣言の `citations` も読みません。
+- `encrypted_content` は AI-Router の鍵で封じたもので、Anthropic の API との間で持ち運べません。
+- `max_uses` の既定は 10 (Anthropic は無し)。1 つの要求のモデルの呼び出しは 10 回まで (超えると `pause_turn`)。
+- ドメインの `*` (Anthropic はパスの中に許す) は断ります。`user_location` は国だけを使います。
+
+`/v1/models` の `capabilities.server_tools.web_search.supported` と、`capabilities` の行と束の `web_search` が、そのトークンでこの道具が動くかを言います ([GET /v1/models](#get-v1models))。
 
 ### POST /v1/embeddings
 
@@ -788,11 +858,12 @@ POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",
 - **足りない分**: SearXNG の 1 ページで `count` に足りないとき (ドメインで絞ったあとも含む) は、次のページを読んで埋めます。読むのは 3 ページまでで、同じ URL は 1 回だけ返します。2 ページ目以降が失敗したら、それまでに見つかった分を返します。
 - **結果の URL には取りに行きません。** AI-Router がつなぐのは SearXNG だけで、ページもサムネイルも取りに行きません。サムネイルを見せる呼び手は、自分で取ります。
 - **語と結果はログに残しません。** 失敗は種類 (届かない・時間切れ・状態の番号・読めない) だけをログに書きます。SearXNG の答えの本文も書きません。死活の記録・応答・エラーにも、SearXNG の URL を出しません。
+- **語は外へ出ます。** AI-Router はログに残しませんが、語はこの機械の SearXNG を通って外の検索エンジンに送られます。サーバー側の `web_search` では、語を作るのはモデルで、会話の中の秘密が、会話に入れられた指示によって語に入ることもありえます。トークンに `search` を許すかは、この点も含めて決めてください ([サーバー側の `web_search`](#サーバー側の-web_search))。
 - **上限**: トークンの 1 分あたりの回数 (`rate_per_minute`、`429 rate_limited`) と、クラスごとの同時実行数 (`concurrency`、`429 too_many_running`) に数えます。順番待ちが無いので、`batch` も窓なしで受けます。窓 (`X-AI-Window`) は表の行のためのもので、書くと `400 window_not_supported`。
 - **失敗**: この機械に SearXNG が無い (`[search] searxng_url` が無い) ときは `503 not_configured` (`Retry-After` なし)。SearXNG に届かない・時間切れ (`timeout_seconds`)・誤りの状態を返した・答えが JSON でない・何も見つからず、エンジンの一部が答えていない (`unresponsive_engines`) ときは `503 unavailable` (`Retry-After: 5`)。死活の巡回が SearXNG を `down` と見ていれば、問い合わせずに `unavailable` です。SearXNG が `403` を返すのは、たいてい設定 `settings.yml` の `search.formats` に `json` が無いときで、ログにそう書きます。
 - **使えるか**: `GET /v1/capabilities` の `services` の `search` が、`[search] searxng_url` があれば `rows: 1` で、巡回の結果 (`up`・`down`・`unknown`)、無ければ `unavailable` です。
 
-Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、この検索を使います。SearXNG をインストーラで入れること (段 W3) は、まだです。今は運用者が SearXNG を用意して `[search] searxng_url` に書きます。ターン API のハーネスの `web_search` は、これとは別に `[harness] searxng_url` を読みます (ターン API とともに段 A1 で消えます)。
+Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、同じ検索を使います ([サーバー側の `web_search`](#サーバー側の-web_search))。チャットの要求の中の検索なので、`priority`・`X-AI-Priority`・窓は読まず、同時実行の数にも別に数えません (1 分の回数には数えます)。SearXNG をインストーラで入れること (段 W3) は、まだです。今は運用者が SearXNG を用意して `[search] searxng_url` に書きます。ターン API のハーネスの `web_search` は、これとは別に `[harness] searxng_url` を読みます (ターン API とともに段 A1 で消えます)。
 
 ### ジョブ
 
@@ -887,8 +958,8 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
-| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない)。埋め込みの行は `model` |
-| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小) |
+| `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない。`web_search` は互換 API がサーバー側の `web_search` を動かすか)。埋め込みの行は `model` |
+| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小)・`web_search` (行と同じ決まり) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
 | `mcp_servers` | 方針のとおり |
 

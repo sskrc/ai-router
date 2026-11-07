@@ -57,6 +57,7 @@ pub mod upscale_models;
 pub mod util;
 pub mod vision_api;
 pub mod vram;
+pub mod web_search;
 pub mod window_api;
 pub mod windows;
 

@@ -394,3 +394,84 @@ async fn encode_text(AxumState(seen): AxumState<Arc<Seen>>, Json(body): Json<Val
     seen.texts.lock().push(texts.clone());
     Json(json!({"model": "clip-fake", "vectors": texts.iter().map(|text| Some(vec![text.chars().count() as f32, 1.0])).collect::<Vec<_>>()})).into_response()
 }
+
+// ------------------------------------------------------------ the SearXNG
+
+/// What the fake SearXNG was asked, and what it is made to answer.
+#[derive(Default)]
+pub struct SearxngSeen {
+    /// The query of each `/search`, in order.
+    pub searches: Mutex<Vec<HashMap<String, String>>>,
+    /// The paths asked that are not SearXNG's: an address of a result, which the router must not go to.
+    pub elsewhere: Mutex<Vec<String>>,
+    /// The answer of each page, the first first; a page past them has no results.
+    pub pages: Mutex<Vec<Value>>,
+    /// A status and a body that `/search` answers instead, from the page `refuse_from` on (1 if 0).
+    pub refuse: Mutex<Option<(u16, String)>>,
+    pub refuse_from: Mutex<usize>,
+    /// While it has no permit, a search is held after it is noted.
+    pub gate: Mutex<Option<Arc<Semaphore>>>,
+}
+
+/// A SearXNG: `/search` (as `format=json` answers), `/healthz`, and every other
+/// path noted.
+pub struct Searxng {
+    pub url: String,
+    pub seen: Arc<SearxngSeen>,
+}
+
+impl Searxng {
+    pub async fn start() -> Self {
+        let seen = Arc::new(SearxngSeen::default());
+        let app = axum::Router::new().route("/search", get(searxng_page)).route("/healthz", get(|| async { "OK" })).fallback(searxng_elsewhere).with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { url: format!("http://{address}"), seen }
+    }
+
+    pub fn answers(&self, pages: Vec<Value>) {
+        *self.seen.pages.lock() = pages;
+    }
+
+    pub fn refuses(&self, status: u16, body: &str, from_page: usize) {
+        *self.seen.refuse.lock() = Some((status, body.to_string()));
+        *self.seen.refuse_from.lock() = from_page;
+    }
+
+    pub fn asked(&self) -> Vec<HashMap<String, String>> {
+        self.seen.searches.lock().clone()
+    }
+
+    /// Hold every search until the returned semaphore is given permits.
+    pub fn gate(&self) -> Arc<Semaphore> {
+        let gate = Arc::new(Semaphore::new(0));
+        *self.seen.gate.lock() = Some(gate.clone());
+        gate
+    }
+}
+
+async fn searxng_page(AxumState(seen): AxumState<Arc<SearxngSeen>>, Query(query): Query<HashMap<String, String>>) -> axum::response::Response {
+    seen.searches.lock().push(query.clone());
+    let gate = seen.gate.lock().clone();
+    if let Some(gate) = gate {
+        gate.acquire().await.unwrap().forget();
+    }
+    let page: usize = query.get("pageno").and_then(|page| page.parse().ok()).unwrap_or(1);
+    let refused = seen.refuse.lock().clone().filter(|_| page >= (*seen.refuse_from.lock()).max(1));
+    if let Some((status, body)) = refused {
+        return (StatusCode::from_u16(status).unwrap(), body).into_response();
+    }
+    let answer = seen.pages.lock().get(page - 1).cloned().unwrap_or_else(|| json!({"results": []}));
+    Json(answer).into_response()
+}
+
+async fn searxng_elsewhere(AxumState(seen): AxumState<Arc<SearxngSeen>>, uri: axum::http::Uri) -> &'static str {
+    seen.elsewhere.lock().push(uri.to_string());
+    "a page"
+}
+
+/// The search of a machine whose SearXNG is at `url`.
+pub fn search_at(url: &str) -> Option<crate::search::Search> {
+    crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url.to_string()), timeout_seconds: 5 }, ai_router_core::http::Clients::new(None).unwrap().support)
+}
