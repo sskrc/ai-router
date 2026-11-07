@@ -65,7 +65,7 @@ pub async fn serve(config: Config) -> Result<()> {
 /// fill the router's. The data directory is the configuration's `data_dir`,
 /// passed to `ai_router_core`, not a second value of the environment's that could
 /// differ (ai-router-client-and-capabilities-2026-11-01.md). What else the
-/// configuration says to hide (`hide_paths`: the storage of the RAG-System beside
+/// configuration says to hide (`hide_paths`: the storage of the app beside
 /// this router) is hidden from them too, and the places covered are returned for
 /// the stdio MCP servers, which are started in a mount namespace of their own
 /// and get the same cover (ai-router-security-review-2026-11-01.md RS-4).

@@ -1,6 +1,6 @@
 //! A job as the chat lists and follows it (`ChatHost.jobs` of `apps/chat-ui`):
 //! what kind of work, how far it is, what it made. An app that hosts the chat
-//! answers it for the jobs it runs (RAG-System's conversions, upscales,
+//! answers it for the jobs it runs (its conversions, upscales,
 //! separations and dubs); the TypeScript is written by this crate's test, so
 //! the chat's side owns the shape.
 

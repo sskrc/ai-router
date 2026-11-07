@@ -1045,7 +1045,7 @@ mod tests {
         let mut body = vec![0u8; u32::from_le_bytes(head) as usize];
         reader.read_exact(&mut body).unwrap();
         assert_eq!(serde_json::from_slice::<Reply>(&body).unwrap(), Reply::Refused { reason: problem });
-        // The binary asks before it serves. (RAG-System's installer checks systemd's
+        // The binary asks before it serves. (The installer checks systemd's
         // version; that check is held by the installer's own tests.)
         let main = std::fs::read_to_string(Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin/ai_convert_run.rs")).unwrap();
         assert!(main.contains("isolation_problem(") && main.find("isolation_problem(") < main.find("serve("), "the run checks before it serves");

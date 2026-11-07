@@ -1,4 +1,4 @@
-# AI-Router: the server that takes the AI features of RAG-System apart from it
+# AI-Router: the server that takes the AI features apart from the app that first had them
 # (ai-router-2026-11-01.md). It builds on ai-router-core and never on fs; Cargo keeps
 # that direction, and a test of `guards` keeps it from being written back in.
 [package]

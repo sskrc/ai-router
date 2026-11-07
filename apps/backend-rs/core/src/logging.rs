@@ -93,8 +93,8 @@ mod tests {
     /// - `core/src/converter.rs`: the tests that need root to see the converter
     ///   become another user skip themselves out loud (one helper).
     ///
-    /// (RAG-System's copy of this test also pins the files of its backend, `src/`;
-    /// this repository has none.)
+    /// (The copy of this test in the app that calls AI-Router also pins the files of
+    /// its backend, `src/`; this repository has none.)
     #[test]
     fn source_tree_logs_through_tracing_not_the_console() {
         // Built at runtime so this file's own allowlist does not match.

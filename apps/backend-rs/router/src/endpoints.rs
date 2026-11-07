@@ -1,5 +1,5 @@
 //! The endpoint table: `ai_router_core::config::AiEndpoint` rows, the very shape
-//! RAG-System keeps in its `AI_ENDPOINTS` setting, so an admin moves a table
+//! a calling app keeps in its `AI_ENDPOINTS` setting, so an admin moves a table
 //! across by importing it.
 
 use crate::db::Db;
@@ -20,7 +20,7 @@ pub struct Imported {
 
 /// Read a table as JSON (an array of rows) strictly: a row that is not a row,
 /// a service this build does not know, a URL missing or an id used twice is an
-/// error that names the row, and nothing is kept. (RAG-System's own reader drops
+/// error that names the row, and nothing is kept. (a calling app's own reader drops
 /// such rows and says so; an import is the admin's one chance to see it.)
 pub fn parse(spec: &str) -> Result<Vec<AiEndpoint>> {
     let rows: Vec<serde_json::Value> =
@@ -118,7 +118,7 @@ mod tests {
         let loaded = load(&db).unwrap();
         assert_eq!(loaded.len(), 3);
         assert_eq!(loaded[0].id.as_deref(), Some("gemma"));
-        assert_eq!(loaded[0].url, "http://127.0.0.1:11434", "the table is normalised as RAG-System reads it");
+        assert_eq!(loaded[0].url, "http://127.0.0.1:11434", "the table is normalised as a calling app reads it");
         assert_eq!(loaded[0].api_key.as_deref(), Some("secret-key"), "the row's key is kept: the router calls the row with it");
         assert_eq!(loaded[1].service, "yomitoku");
         assert!(loaded[2].id.is_some(), "a row without an id gets the derived one");

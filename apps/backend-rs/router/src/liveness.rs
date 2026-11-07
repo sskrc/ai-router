@@ -1,6 +1,6 @@
 //! Whether each server of the endpoint table answers, found by one background
 //! round every [`INTERVAL`] and read by the requests, which never ask a server
-//! themselves. The same way RAG-System's `services::liveness` does it
+//! themselves. The same way a calling app's liveness round does it
 //! (ai-liveness-polling-2026-10-18.md): a request that waited for the slowest
 //! server's answer was how one unreachable row took a model switcher away.
 //!

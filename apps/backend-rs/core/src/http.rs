@@ -755,7 +755,7 @@ mod tests {
     /// (SE-60). The index worker's files that call an AI service are here too
     /// (SE-62). The vector store (`common::qdrant`), on the same node, is not
     /// an AI service.
-    // (This repository has no `src/`, the backend of RAG-System: the entries under it are
+    // (This repository has no `src/`, the backend of the app that calls it: the entries under it are
     // listed for the day the copies are made one, and the tests below read the ones that exist.)
     const BOUNDED_READ_FILES: &[&str] = &[
         "src/ai_chat/attachments.rs",

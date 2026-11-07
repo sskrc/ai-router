@@ -38,7 +38,7 @@ use std::path::Path;
 /// The largest file read whole into memory to decode.
 const FILE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// The most a side of the picture may be, and the most the decoder may
-/// allocate for it (the limits RAG-System's own decode runs under).
+/// allocate for it (the limits the calling app's own decode runs under).
 const SIDE_MAX: u32 = 32 * 1024;
 const PREPARE_ALLOC_MAX: u64 = 2 * 1024 * 1024 * 1024;
 /// What the model's output may take to be read again: it is up to 4 times a

@@ -1,6 +1,6 @@
 //! Bundles: LLM rows the admin declares to be the same model, shown to a
 //! caller under one name (ai-router-2026-11-01.md section 6). A bundle is
-//! `ai_router_core::llm_bundles::ModelBundle`, the type RAG-System's chat uses;
+//! `ai_router_core::llm_bundles::ModelBundle`, the type an app's chat uses;
 //! which row of it takes a request is `llm_bundles::choose_member`, called by
 //! the compatible API (`completion`), and the bundle's abilities are the least
 //! of its rows' (`llm_bundles::Capabilities::least`).
@@ -17,7 +17,7 @@ const MAX_BUNDLES: usize = 128;
 /// [ids]}` (`label` may be left out), checked against the endpoint table
 /// `endpoints`. An id is a name no row has as its id and no other bundle has
 /// (a policy lists rows and bundles by one kind of name), and each member is
-/// an LLM row with a model (`check_model_bundles`, the check RAG-System's
+/// an LLM row with a model (`check_model_bundles`, the check an app's
 /// settings make). A member named twice is kept once.
 pub fn parse(spec: &str, endpoints: &[AiEndpoint]) -> Result<Vec<ModelBundle>> {
     let bundles: Vec<ModelBundle> = serde_json::from_str(spec)

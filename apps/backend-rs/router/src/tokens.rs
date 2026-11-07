@@ -159,7 +159,7 @@ pub fn set_policy(db: &Db, id: &str, policy: Policy) -> Result<TokenRecord> {
 
 /// [`set_policy`] for the live token whose id or name is `which` (the CLI's
 /// way, as `revoke`): the setup keeps the policy of the token it made for the
-/// RAG-System of the machine as it says, without making the token again.
+/// app of the machine as it says, without making the token again.
 pub fn set_policy_of(db: &Db, which: &str, policy: Policy) -> Result<TokenRecord> {
     set_policy_where(db, "(id = ?1 OR name = ?1)", which, policy)
 }

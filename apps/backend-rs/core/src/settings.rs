@@ -716,7 +716,7 @@ settings! {
     /// blurrier.
     photo_preview_video_crf: u8 = 63, env("PHOTO_PREVIEW_VIDEO_CRF"), [], check(|value| between(u64::from(*value), 0, 63));
     default_language: Language = Language::Ja, env("FS_DEFAULT_LANGUAGE"), [Public];
-    instance_name: String = "RAG-System".to_string(), env("FS_INSTANCE_NAME"), [Public], check(|value| required(value));
+    instance_name: String = "AI-Router".to_string(), env("FS_INSTANCE_NAME"), [Public], check(|value| required(value));
     /// Empty = not configured (the OIDC rows).
     oidc_issuer_url: String = String::new(), env("FS_OIDC_ISSUER_URL"), [];
     oidc_client_id: String = String::new(), env("FS_OIDC_CLIENT_ID"), [];

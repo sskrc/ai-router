@@ -12,7 +12,7 @@ AI エージェントとの作業記録。運用規約はリポジトリ直下�
 
 ## 元のリポジトリからの写し
 
-2026-11-02 に RAG-System から分けたとき、このリポジトリのコードの注釈と文書が名指す記録 (`ai-router*` を全部と、注釈が指すもの) を、同じ場所に写した。一覧は [imported-from-rag-system.txt](imported-from-rag-system.txt)。
+2026-11-02 に RAG-System から分けたとき、このリポジトリのコードの注釈と文書が名指す記録 (`ai-router*` を全部と、注釈が指すもの) を、同じ場所に写した。一覧は [imported-from-origin.txt](imported-from-origin.txt)。
 
 - 写しは分けた時点のもので、元のリポジトリの記録は別に変わる。**生きている残りの項目** (`plan/open/ai-router-remaining-2026-11-02.md` の D2 以外の行、`plan/open/ai-router-security-fixes-remaining-2026-11-02.md`、`research/open/ai-router-security-review-remaining-2026-11-02.md`) は、元のリポジトリの記録が正で、移すときにここへ動かす。
 - 写しの中のリンクは、元のリポジトリにあって、ここには無いものを指すことがある。`scripts/check-doc-links.py` は写しを読まない。

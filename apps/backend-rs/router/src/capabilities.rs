@@ -1,5 +1,5 @@
-//! `GET /v1/capabilities`: what the calling token can use, so a caller (RAG-System,
-//! another app) changes what it offers by the answer (ai-router-2026-11-01.md
+//! `GET /v1/capabilities`: what the calling token can use, so a caller (an app that
+//! hosts the chat, or any other) changes what it offers by the answer (ai-router-2026-11-01.md
 //! section 5). It is built from the token's policy, the endpoint table, the
 //! bundles and the last liveness round, and shows nothing a token may not use:
 //! not the rows its policy leaves out, and never a URL, a group or a key.

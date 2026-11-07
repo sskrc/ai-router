@@ -7,11 +7,11 @@
 //! data_dir   = "/var/lib/ai-router"
 //! public_url = "https://ai.example.com"   # optional
 //! admin_ui_dir = "/opt/ai-router/apps/ai-router-admin/dist"   # optional: the admin screen's built files, served under /ui/
-//! hide_paths = ["/var/lib/ai-router-state", "/mnt"]   # optional: what else the converters and the MCP servers do not see (the RAG-System beside this router)
+//! hide_paths = ["/var/lib/ai-router-state", "/mnt"]   # optional: what else the converters and the MCP servers do not see (the app beside this router)
 //!
 //! # The GPU arbiter (all optional; the numbers below are the defaults).
 //! [arbiter]
-//! margin_mb        = 512    # kept free for the rest of the machine (NVENC of RAG-System)
+//! margin_mb        = 512    # kept free for the rest of the machine (NVENC of another app)
 //! min_hold_seconds = 180    # a window is kept this long before another model may displace it
 //! max_hold_seconds = 1200   # ... and at most this long while another model waits
 //! lease_seconds    = 60     # a window not renewed for this long is gone
@@ -120,7 +120,7 @@ pub struct Config {
     #[serde(default)]
     pub admin_ui_dir: Option<PathBuf>,
     /// Directories (absolute) the converters and the stdio MCP servers do not see,
-    /// besides `data_dir`: the data, the mount and the pools of the RAG-System that
+    /// besides `data_dir`: the data, the mount and the pools of the app that
     /// lives on the same machine, which this router knows nothing of. The setup
     /// writes them. A place those children need (their programs, their
     /// workspaces) is not covered and is said in the log.
@@ -414,7 +414,7 @@ impl HarnessConfig {
 #[serde(deny_unknown_fields)]
 pub struct TurnsConfig {
     /// `run_code`, which runs the model's Python in a container, is off until
-    /// the operator turns it on (as RAG-System's switch is).
+    /// the operator turns it on (as a calling app's switch is).
     #[serde(default)]
     pub code_sandbox: bool,
     /// `http_request`, off until the operator turns it on.
@@ -492,7 +492,7 @@ impl Default for TurnsConfig {
 #[serde(deny_unknown_fields)]
 pub struct ArbiterConfig {
     /// What is kept free of every group's memory for the rest of the machine:
-    /// an NVENC encode of RAG-System on the same GPU takes some.
+    /// an NVENC encode of another app on the same GPU takes some.
     #[serde(default = "ArbiterConfig::default_margin_mb")]
     pub margin_mb: u64,
     /// Once a model is loaded for a window, no other model displaces it for

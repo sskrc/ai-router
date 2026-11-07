@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs the crates (scripts/pack-crates.sh), unpacks them under a workspace that
 # is not theirs and builds a crate that depends on the three by path, as
-# RAG-System does: the tarball has to stand on its own (its own workspace root,
+# an app that takes them does: the tarball has to stand on its own (its own workspace root,
 # no `workspace = true`, deploy/ai-services.json beside the crates).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

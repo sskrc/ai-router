@@ -81,10 +81,10 @@ def committable_paths():
 
 
 def imported_records():
-    """The records copied from RAG-System when this repository was split off
-    (docs/AI/imported-from-rag-system.txt, one path per line). They link to
+    """The records copied from the first repository when this repository was split off
+    (docs/AI/imported-from-origin.txt, one path per line). They link to
     documents that stayed there, so they are not read; a record written here is."""
-    listing = os.path.join(ROOT, 'docs', 'AI', 'imported-from-rag-system.txt')
+    listing = os.path.join(ROOT, 'docs', 'AI', 'imported-from-origin.txt')
     if not os.path.exists(listing):
         return set()
     with open(listing, encoding='utf-8') as source:

@@ -1,6 +1,6 @@
 //! What the setup writes for this crate (`ai-router-setup.sh`, setup/container/92-ai-router.sh,
 //! setup/host/65-tokens.sh), read by the crate that reads it: the configuration the setup renders
-//! is a file `Config` takes, the policies of the tokens it makes for a RAG-System are ones `Policy`
+//! is a file `Config` takes, the policies of the tokens it makes for a calling app are ones `Policy`
 //! takes, and the first table is rows `endpoints::parse` takes.
 
 use crate::config::Config;
@@ -136,7 +136,7 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     // Its room for files is no more than half of the router's whole store, so that it cannot fill it alone (RS-7).
     let total = crate::config::FilesConfig::default().total_bytes();
     assert!(policy.files_bytes > 0 && policy.files_bytes * 2 <= total, "{} of {total}", policy.files_bytes);
-    assert!(policy.skip_confirmation, "the chat of RAG-System skips confirmation as its setting says");
+    assert!(policy.skip_confirmation, "the chat of the calling app skips confirmation as its setting says");
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
     for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");

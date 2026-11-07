@@ -86,7 +86,7 @@ pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Pol
     let mut policy = parent.clone();
     // A short token never reads the router's own state.
     policy.admin = false;
-    // The token's own, which `false` narrows (the RAG-System's chat runs its users'
+    // The token's own, which `false` narrows (an app's chat runs its users'
     // turns under short tokens of the token that may skip confirmation: they skip too).
     if let Some(skip) = narrowing.skip_confirmation {
         if skip && !parent.skip_confirmation {

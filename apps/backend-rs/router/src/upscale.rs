@@ -3,7 +3,7 @@
 //!
 //! It is not a row of the endpoint table. The table names servers; this is a
 //! program started for one picture at a time, so what names it is the file
-//! (`[upscale]`), and the arbiter is told of it the way RAG-System's own upscale
+//! (`[upscale]`), and the arbiter is told of it the way a calling app's own upscale
 //! tells it: a model `upscaler`, with no model name, in the group of this
 //! machine's GPU (`row`). A job waits for the class and the tokens' turns at the
 //! row's slot, and for the model on the group, like any call.
@@ -37,7 +37,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// The name the upscaler goes by in the table of the arbiter and in the row
-/// that stands for it. RAG-System's own upscale takes the same name.
+/// that stands for it. A calling app's own upscale takes the same name.
 pub const SERVICE: &str = "upscaler";
 /// The id a job's `model` may name it by.
 pub const ROW_ID: &str = "upscale";
@@ -418,7 +418,7 @@ fn parse_progress_percent(line: &str) -> Option<f32> {
 }
 
 /// Whether what the attempt said is a want of memory, for which a smaller tile
-/// is tried (RAG-System's own upscale reads it the same way).
+/// is tried (a calling app's own upscale reads it the same way).
 fn retry_with_smaller_tile(error: &str) -> bool {
     let lowered = error.to_ascii_lowercase();
     ["out of memory", "cannot allocate", "memory", "vk", "tile"].iter().any(|word| lowered.contains(word))

@@ -123,7 +123,7 @@ struct UpscaleParams {
     upscale_model: Option<String>,
 }
 
-/// The model of an upscale: the one named, else the first (which RAG-System's own
+/// The model of an upscale: the one named, else the first (which a calling app's own
 /// upscale takes by default too).
 fn upscale_model(params: UpscaleParams) -> Result<&'static ImageUpscaleModelSpec, ApiError> {
     match params.upscale_model.as_deref().map(str::trim).filter(|model| !model.is_empty()) {

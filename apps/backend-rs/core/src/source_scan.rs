@@ -17,7 +17,7 @@ pub const BACKEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 /// read; what only the web app reads stays in its own `src/types/`.
 #[derive(Clone, Copy, Debug)]
 pub enum GeneratedHome {
-    /// `apps/frontend-web/src/types/`: RAG-System's own answers and settings.
+    /// `apps/frontend-web/src/types/`: the calling app's own answers and settings.
     Web,
     /// `apps/ai-types/src/` (`@rag-system/ai-types`).
     AiTypes,

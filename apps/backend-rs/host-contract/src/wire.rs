@@ -1,6 +1,6 @@
 //! The events a turn's loop makes, as serde types that go to JSON as they are
 //! (ai-types-turn-events-2026-11-01.md). An app's screen reads them as they
-//! come (RAG-System's chat), and AI-Router carries them over its stream under
+//! come (an app's chat), and AI-Router carries them over its stream under
 //! the names of its plan (`router/src/turns/events.rs`). The TypeScript types
 //! are made from these by the router's test (`ts` feature), so the screen, the
 //! SDK and the loop say the same.

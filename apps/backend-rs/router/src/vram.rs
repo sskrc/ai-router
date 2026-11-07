@@ -31,7 +31,7 @@
 //!   never unloaded (section 3, rule 5).
 //!
 //! The margin of the machine (512 MB by default) is taken from every group's
-//! memory, for the NVENC encode of a RAG-System on the same GPU.
+//! memory, for the NVENC encode of another app on the same GPU.
 
 use crate::config::{Config, GroupConfig};
 use crate::db::Db;

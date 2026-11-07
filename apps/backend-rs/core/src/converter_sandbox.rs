@@ -267,7 +267,7 @@ pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
 /// (AI-Router's `data_dir` and `hide_paths`), not by the environment. The caller
 /// passes the places; they are not read from `AI_ROUTER_DATA_DIR`, so the two cannot
 /// differ (ai-router-client-and-capabilities-2026-11-01.md). `also` is for the
-/// storage of another program on the machine (the RAG-System that lives beside
+/// storage of another program on the machine (the app that lives beside
 /// AI-Router: its data, its FUSE mount, its pools), which a converter of this
 /// process would otherwise see (ai-router-security-review-2026-11-01.md RS-4).
 ///
@@ -806,7 +806,7 @@ mod tests {
         assert!(HIDDEN.read().unwrap().dirs.is_empty(), "a place the converters need is not covered (may_cover)");
 
         // The places the configuration adds are covered with the data directory (the
-        // storage of the RAG-System beside AI-Router), the ones a converter needs or
+        // storage of the app beside AI-Router), the ones a converter needs or
         // that are not plain paths are not, and what is covered is what is returned.
         // (In this test: the covering is the process's, which tests run side by side.)
         let also = vec![PathBuf::from("/mnt"), PathBuf::from("/srv/app-data"), PathBuf::from("/usr/share"), PathBuf::from("relative/dir"), PathBuf::from("/srv/../etc"), PathBuf::from("/srv/app-data")];

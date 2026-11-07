@@ -5,25 +5,24 @@ the table's rows marked `a` are the one place a default is written. A test
 that needs the worker's settings takes them from here, so the tests and the
 setup agree on what an unset setting is.
 
-The table is RAG-System's (setup/host/10-settings.sh in its repository), which
-has the installer. This repository holds a copy of the rows marked `a`
-(worker-settings-rows.txt, one row per line, as the table has them);
-test_worker_settings_rows_copy.py and RAG-System's scripts/tests/
-test_worker_rows_copy.py hold the same fingerprint of them, so a row changed
-on one side fails the other side's test."""
+The table is the installer's (setup/host/10-settings.sh): the rows marked `a`
+are what the setup writes to ai-worker.env, and they are read from the file
+itself, so no copy of them can drift."""
 
 import re
 from pathlib import Path
 from typing import Dict
 
-TABLE = Path(__file__).resolve().parent / "worker-settings-rows.txt"
+TABLE = Path(__file__).resolve().parents[3] / "setup" / "host" / "10-settings.sh"
 ROW = re.compile(r"^([A-Z][A-Z0-9_]*)\|([a-z]+)\|([^|]*)\|")
 
 
 def table_rows() -> Dict[str, tuple]:
     """Every row of the table: name -> (write targets, default)."""
     rows = {}
-    for line in TABLE.read_text(encoding="utf-8").splitlines():
+    text = TABLE.read_text(encoding="utf-8")
+    body = text.split("cat <<'TABLE'\n", 1)[1].split("\nTABLE\n", 1)[0]
+    for line in body.splitlines():
         match = ROW.match(line)
         if match:
             rows[match.group(1)] = (match.group(2), match.group(3))

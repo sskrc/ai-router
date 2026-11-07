@@ -18,7 +18,7 @@ commands:
   token rotate-session-key                   a new key for the short tokens: every short token made before is refused
   token list                                 the tokens and their state
   token revoke <id|name>                     revoke a token
-  endpoints import [--if-empty] <file|->     replace the endpoint table with a RAG-System AI_ENDPOINTS JSON
+  endpoints import [--if-empty] <file|->     replace the endpoint table with an AI_ENDPOINTS JSON (an app's setting)
                                              (--if-empty: only when the table has no rows; the setup's first table)
   bundles set <file|->                       replace the bundles with a JSON array of {\"id\", \"label\", \"members\": [ids]}
 

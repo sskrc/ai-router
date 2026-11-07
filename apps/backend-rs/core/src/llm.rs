@@ -761,7 +761,7 @@ impl LlmClient {
     /// `context_length` when it states one; else the model's own length
     /// inside `AI_OLLAMA_NUM_CTX_MIN`..`AI_OLLAMA_NUM_CTX_MAX`, and the
     /// ceiling when the model does not say. A small model is not asked for a
-    /// window it does not have (rag-score-threshold-2026-10-13.md), and every
+    /// window it does not have, and every
     /// call of a row asks for the same one, so a caption after a chat turn
     /// does not make Ollama load the model again.
     /// The window a step's usage names ([`ContextUsage::context_length`]):

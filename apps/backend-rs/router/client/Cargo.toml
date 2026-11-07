@@ -1,4 +1,4 @@
-# The typed client of AI-Router's API: what RAG-System, and any app that embeds
+# The typed client of AI-Router's API: what the apps that call it, and any app that embeds
 # the AI features, calls it by (ai-router-2026-11-01.md section 10, step C1).
 #
 # It builds on ai-contract alone (ai-router-core is each side's own), and the router

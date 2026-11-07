@@ -3,7 +3,7 @@
 //! instructions, and the words a recording became. The chat (`apps/chat-ui`)
 //! and the SDK that serves it for another app (`apps/ai-router-sdk-ts`) read
 //! these; the TypeScript is written by this crate's test, so the AI side owns
-//! the shape and an app that hosts the chat (RAG-System) answers it.
+//! the shape and an app that hosts the chat answers it.
 
 use crate::thinking::{ThinkingLevel, ThinkingSupport};
 use serde::{Deserialize, Serialize};

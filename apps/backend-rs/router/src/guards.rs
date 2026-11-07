@@ -88,3 +88,110 @@ fn only_yt_dlp_keeps_the_network() {
         }
     }
 }
+
+/// The code, the configuration and the installer of AI-Router say nothing of
+/// the app that calls it: not its name, not its prefixes (`rag-`, `RAG_`), not
+/// the crate it was (`rag_core`). An app is one of the callers, named in the
+/// documents (`docs/`, which this does not read) and by nobody else
+/// (ai-router-rag-remnants-2026-11-07.md section 4).
+///
+/// Comments and strings are read too, and so is test code: what is looked for
+/// is a place that knows the app, not one that runs it. A word is allowed only
+/// where `ALLOWED` says so, with the reason and the day it goes; anything else
+/// is said another way.
+#[test]
+fn ai_router_says_nothing_of_the_app_that_calls_it() {
+    // What is read of the repository, and what is left out of it: the
+    // chat's harness and turns move to the chat product (G5, A1 of
+    // chat-product-split-2026-11-07.md), and what is generated is not written.
+    const ROOTS: &[&str] = &["apps/backend-rs", "apps/ai-worker", "setup", "deploy", "scripts", "ai-router-setup.sh", "ai-router-deploy.toml.example"];
+    const LEFT_OUT: &[&str] = &[
+        // The chat moves out with these (A1/C0); until then they carry its names.
+        "apps/backend-rs/harness",
+        "apps/backend-rs/router/src/turns",
+        "apps/backend-rs/chat",
+        // The chat's own images (G5).
+        "deploy/code-sandbox",
+        "deploy/yt-dlp",
+        // Generated: the lists the lock tool writes, and the build's output.
+        "apps/ai-worker/locks",
+        "apps/ai-worker/uv.lock",
+        "apps/backend-rs/target",
+        "apps/backend-rs/Cargo.lock",
+    ];
+    const SKIPPED_NAMES: &[&str] = &["__pycache__", ".venv", "node_modules", ".pytest_cache"];
+    // Where a word is allowed: (the file, the text on the line that is allowed).
+    // Each is temporary: `until` says what takes it away. Nothing else is added
+    // here to get a test through; the line is written another way.
+    const ALLOWED: &[(&str, &str, &str)] = &[
+        // The chat's MCP user and its home (G5 of chat-product-split-2026-11-07.md
+        // renames them with the chat's installer).
+        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_USER", "G5"),
+        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_HOME", "G5"),
+        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_USER", "G5"),
+        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_HOME", "G5"),
+        ("setup/constants.json", "RAG_MCP_USER", "G5"),
+        ("setup/constants.json", "RAG_MCP_HOME", "G5"),
+        ("setup/container/85-users-and-storage.sh", "RAG_MCP_USER", "G5"),
+        ("setup/container/85-users-and-storage.sh", "RAG_MCP_HOME", "G5"),
+        ("setup/container/92-ai-router.sh", "RAG_MCP_HOME", "G5"),
+        // The MCP servers' user, and the code sandbox's image, which are the
+        // chat's (A1 moves the turns, and these with them).
+        ("apps/backend-rs/core/src/converter.rs", "rag-mcp", "A1"),
+        ("apps/backend-rs/router/src/config.rs", "rag-code-sandbox", "A1"),
+        // The scope of the packages, which RN8 of ai-router-rag-remnants-2026-11-07.md
+        // changes to `@sskrc`.
+        ("apps/backend-rs/core/src/source_scan.rs", "@rag-system/", "RN8"),
+        ("scripts/pack-packages.sh", "@rag-system/", "RN8"),
+    ];
+
+    fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
+        let relative = |path: &Path| path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        if LEFT_OUT.contains(&relative(dir).as_str()) {
+            return;
+        }
+        if dir.is_file() {
+            // A file that is not text (a picture, a model) has nothing to say.
+            if let Ok(text) = std::fs::read_to_string(dir) {
+                found.push((relative(dir), text));
+            }
+            return;
+        }
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if SKIPPED_NAMES.contains(&path.file_name().unwrap().to_string_lossy().as_ref()) {
+                continue;
+            }
+            walk(root, &path, found);
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+    let words = ["RAG-System", "rag-system", "rag-", "RAG_", "rag_core"];
+    let mut files = Vec::new();
+    for entry in ROOTS {
+        let path = root.join(entry);
+        assert!(path.exists(), "{entry} is not in the repository: change the ranges of this test");
+        walk(&root, &path, &mut files);
+    }
+    assert!(files.len() > 100, "this test read only {} files: the ranges are wrong", files.len());
+    let mut found = Vec::new();
+    for (file, text) in &files {
+        // This test's own words are the patterns above.
+        if file == "apps/backend-rs/router/src/guards.rs" {
+            continue;
+        }
+        for (n, line) in text.lines().enumerate() {
+            let mut rest = line.to_string();
+            for (allowed_file, allowed, _until) in ALLOWED {
+                if allowed_file == file {
+                    rest = rest.replace(allowed, "");
+                }
+            }
+            if let Some(hit) = words.iter().find(|word| rest.contains(**word)) {
+                found.push(format!("{file}:{}: `{hit}`", n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "AI-Router names the app that calls it (say \"the app\", or the caller; an allowance goes in ALLOWED with its reason):\n{}", found.join("\n"));
+}
