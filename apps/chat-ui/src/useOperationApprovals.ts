@@ -1,5 +1,5 @@
 import { useChatTransport } from './chatTransport';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import type { SourceItem, ToolTraceItem } from './chatTypes';
 import { mergePresentedFiles, mergeSources, presentedFilesFromUploaded } from './chatMessages';
 import { filesOf } from './chatStreamEvents';

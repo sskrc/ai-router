@@ -2,7 +2,7 @@
 
 A server's way into AI-Router: run the chat's turns for your users, run **your own tools** when the model
 calls them, keep the conversations. TypeScript, Node 18 or later, no dependency but the types of
-`@rag-system/ai-types`.
+`@sskrc/ai-router-types`.
 
 AI-Router runs the harness (the model, the built-in tools, the sub-agents, the cards that ask for a click). Your app
 keeps what is yours: the conversations, the tools, its users. The calls go one way only, from your server to

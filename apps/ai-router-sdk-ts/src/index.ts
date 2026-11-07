@@ -4,7 +4,7 @@ export type { AiRouterClientOptions, Capabilities, FileData, TurnStream } from '
 export { AiRouterError, isAiRouterError } from './errors.js';
 export { SessionTokens } from './sessionTokens.js';
 export type { SessionTokensOptions } from './sessionTokens.js';
-export type { Narrowing } from '@rag-system/ai-types/turn';
+export type { Narrowing } from '@sskrc/ai-router-types/turn';
 export { defineHostTool, HostToolFailure, HostTools, specOf } from './hostTools.js';
 export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolResult } from './hostTools.js';
 export { JsonFileConversationStore, MemoryConversationStore } from './store.js';

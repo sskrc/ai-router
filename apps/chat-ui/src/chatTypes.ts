@@ -1,5 +1,5 @@
-import type { ChatModelRow } from '@rag-system/ai-types/aiApi';
-import type { ThinkingLevel } from '@rag-system/ai-types/aiSettings';
+import type { ChatModelRow } from '@sskrc/ai-router-types/aiApi';
+import type { ThinkingLevel } from '@sskrc/ai-router-types/aiSettings';
 
 
 /**

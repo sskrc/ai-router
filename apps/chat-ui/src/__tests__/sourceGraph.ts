@@ -131,15 +131,18 @@ export const chainTo = (closure: Closure, file: string, srcDir: string): string 
 
 /**
  * The source of the workspace's packages (apps/ui-kit, apps/ai-types) by the
- * specifier an app writes (`@rag-system/ui-kit/components/SelectMenu`,
- * `@rag-system/ai-types/chatTools`), through each package's own `exports`
+ * specifier an app writes (`@sskrc/ui-kit/components/SelectMenu`,
+ * `@sskrc/ai-router-types/chatTools`), through each package's own `exports`
  * table: what a package of the chat carries is those files, and they have to
  * stay as free of requests as the chat's own.
  */
-const PACKAGES = ['ui-kit', 'ai-types'].map((name) => {
-    const root = fileURLToPath(new URL(`../../../${name}/`, import.meta.url));
+const PACKAGES = [
+    { name: 'ui-kit', directory: 'ui-kit' },
+    { name: 'ai-router-types', directory: 'ai-types' },
+].map(({ name, directory }) => {
+    const root = fileURLToPath(new URL(`../../../${directory}/`, import.meta.url));
     const exports = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, string> }).exports;
-    return { prefix: `@rag-system/${name}/`, root, exports };
+    return { prefix: `@sskrc/${name}/`, root, exports };
 });
 export const workspaceFile = (specifier: string): string | undefined => {
     const owner = PACKAGES.find(({ prefix }) => specifier.startsWith(prefix));

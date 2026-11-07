@@ -8,7 +8,7 @@
  * `ChatTransport`'s (chatTransport.ts, ai-router-2026-11-01.md F3).
  */
 
-import type { MessageView, SessionDetailResponse } from '@rag-system/ai-types/aiApi';
+import type { MessageView, SessionDetailResponse } from '@sskrc/ai-router-types/aiApi';
 import { readChatEvents } from './chatStream';
 import { mergePresentedFiles, presentedFilesFromUploaded } from './chatMessages';
 import { chatErrorStatus, isChatTransportError, type ChatTransport } from './chatTransport';

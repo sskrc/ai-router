@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
-import type { JobKind, UserJob } from '@rag-system/ai-types/userJobs';
-import type { ApprovalCard } from '@rag-system/ai-types/hostTools';
-import type { ChatToolInfo } from '@rag-system/ai-types/chatTools';
+import type { JobKind, UserJob } from '@sskrc/ai-router-types/userJobs';
+import type { ApprovalCard } from '@sskrc/ai-router-types/hostTools';
+import type { ChatToolInfo } from '@sskrc/ai-router-types/chatTools';
 import type { OpenPanels } from './openPanels';
 import type { ChatFileRecord } from './chatTransport';
 import type { PendingOperation, PresentedFileItem, ToolTraceItem } from './chatTypes';

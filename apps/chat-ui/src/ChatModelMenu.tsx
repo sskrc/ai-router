@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { motion } from 'framer-motion';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
-import { ShortcutModalScope } from '@rag-system/ui-kit/shortcuts';
+import { ShortcutModalScope } from '@sskrc/ui-kit/shortcuts';
 import ThinkingEffortSlider from './ThinkingEffortSlider';
 import type { ChatModelOption, ThinkingChoice, ThinkingEffort } from './chatTypes';
 import { bundleCapabilities, splitModels, windowLabel } from './chatModels';

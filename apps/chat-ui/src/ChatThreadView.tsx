@@ -1,8 +1,8 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot } from 'lucide-react';
-import OverlayScrollbar from '@rag-system/ui-kit/components/OverlayScrollbar';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
+import OverlayScrollbar from '@sskrc/ui-kit/components/OverlayScrollbar';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import type { Message } from './chatTypes';
 import { useStickToBottom } from './useStickToBottom';
 import styles from './ChatThreadView.module.css';

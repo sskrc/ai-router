@@ -1,10 +1,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import SelectMenu from '@rag-system/ui-kit/components/SelectMenu';
-import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu';
+import SelectMenu from '@sskrc/ui-kit/components/SelectMenu';
+import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu';
 import RowField from '../../../components/RowField';
 import { hasField } from './kinds';
-import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@rag-system/ai-types/aiSettings';
+import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings';
 import { triOptions, triState } from './rowEditor';
 import type { RowEditorProps } from './rowEditor';
 import styles from './LlmFields.module.css';

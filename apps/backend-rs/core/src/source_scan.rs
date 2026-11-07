@@ -19,7 +19,7 @@ pub const BACKEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 pub enum GeneratedHome {
     /// `apps/frontend-web/src/types/`: the calling app's own answers and settings.
     Web,
-    /// `apps/ai-types/src/` (`@rag-system/ai-types`).
+    /// `apps/ai-types/src/` (`@sskrc/ai-router-types`).
     AiTypes,
 }
 

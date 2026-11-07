@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import useTimedNotice from './useTimedNotice';
 import type { ChatAttachment } from './chatTypes';
 import { attachmentsBackInComposer, readAttachmentFiles, revokeAttachmentPreviewUrl } from './chatAttachments';

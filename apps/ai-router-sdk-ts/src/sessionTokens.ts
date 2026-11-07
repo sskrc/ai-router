@@ -1,4 +1,4 @@
-import type { Narrowing, SessionTokenResponse } from '@rag-system/ai-types/turn';
+import type { Narrowing, SessionTokenResponse } from '@sskrc/ai-router-types/turn';
 import type { AiRouterClient } from './client.js';
 
 export interface SessionTokensOptions {

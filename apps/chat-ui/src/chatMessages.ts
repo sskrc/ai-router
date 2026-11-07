@@ -1,6 +1,6 @@
 import type { ChatPictures } from './chatImagePolicy';
 import type { ChatFileRecord, ChatTransport } from './chatTransport';
-import { isImageFile, isVideoFile } from '@rag-system/ui-kit/utils/fileUtils';
+import { isImageFile, isVideoFile } from '@sskrc/ui-kit/utils/fileUtils';
 import type { ContextUsage, Message, PresentedFileItem, RunCodeFigure, SearchImageItem, SourceItem, TodoItem, TodoStatus, ToolTraceItem } from './chatTypes';
 
 /**

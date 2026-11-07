@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Layers, Plus } from 'lucide-react';
-import SelectMenu from '@rag-system/ui-kit/components/SelectMenu';
-import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu';
+import SelectMenu from '@sskrc/ui-kit/components/SelectMenu';
+import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu';
 import styles from './GroupPicker.module.css';
 
 const NEW_GROUP = '\u0000new';

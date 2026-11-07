@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import type { ReactElement } from 'react';
 import { AudioLines, AudioWaveform, Binary, Cloud, ImagePlus, Images, Music, ScanFace, ScanText, Server, Volume2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { Family } from '@rag-system/ai-types/aiSettings';
+import type { Family } from '@sskrc/ai-router-types/aiSettings';
 
 /** The icon of a row, by what it does (a service the table does not know gets the server's). */
 const FAMILY_ICON: Record<Family, LucideIcon> = {

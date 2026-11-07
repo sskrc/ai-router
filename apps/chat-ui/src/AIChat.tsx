@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MessageBoundary } from './MessageBoundary';
-import { useIsCompact } from '@rag-system/ui-kit/hooks/useIsCompact';
+import { useIsCompact } from '@sskrc/ui-kit/hooks/useIsCompact';
 import useTimedNotice from './useTimedNotice';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
-import { copyTextToClipboard } from '@rag-system/ui-kit/utils/clipboard';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
+import { copyTextToClipboard } from '@sskrc/ui-kit/utils/clipboard';
 import type { Message } from './chatTypes';
 import { mediaKindOfAttachment, restoreAttachmentsForEditing } from './chatAttachments';
 import { fetchAttachmentDataUrl, fetchAttachmentText } from './chatSessionsApi';

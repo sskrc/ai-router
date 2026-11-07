@@ -12,8 +12,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Volume2, VolumeX } from 'lucide-react';
-import PlaybackToggleButton from '@rag-system/ui-kit/components/PlaybackToggleButton';
-import { useOwnedAudioContext } from '@rag-system/ui-kit/hooks/useOwnedAudioContext';
+import PlaybackToggleButton from '@sskrc/ui-kit/components/PlaybackToggleButton';
+import { useOwnedAudioContext } from '@sskrc/ui-kit/hooks/useOwnedAudioContext';
 import { formatDuration } from './chatAttachments';
 import styles from './MiniAudioPlayer.module.css';
 

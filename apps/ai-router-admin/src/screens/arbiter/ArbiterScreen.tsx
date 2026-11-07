@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Cpu, Gauge } from 'lucide-react'
-import type { GpuGroupSnapshot } from '@rag-system/ai-types/arbiter'
+import type { GpuGroupSnapshot } from '@sskrc/ai-router-types/arbiter'
 import type { ArbiterAnswer, TokensAnswer } from '../../api/types'
 import ErrorNote from '../../components/ErrorNote'
 import { useLoad } from '../../components/useLoad'

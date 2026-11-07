@@ -4,7 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
-import { clipboardRule, historySelector, keyboardListenerRule } from '@rag-system/ui-kit/eslint-rules'
+import { clipboardRule, historySelector, keyboardListenerRule } from '@sskrc/ui-kit/eslint-rules'
 
 // The rules for the hooks and for what a component file may export, as
 // RAG-System's web app has them (its eslint.config.js), and for the pieces the

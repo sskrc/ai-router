@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { HostApproval } from '@rag-system/ai-types/hostTools';
+import type { HostApproval } from '@sskrc/ai-router-types/hostTools';
 import { defineHostTool, HostToolFailure, type AnyHostTool, type HostToolResult } from './hostTools.js';
 
 /**

@@ -8,10 +8,10 @@ describe('what the screen shares with the kit', () => {
   it('stamps the theme with the kit\'s own script, which the build serves (it has to run before the modules load)', () => {
     // One original: the kit's file (held to the kit's theme table by the kit's test). This app keeps no copy of it, and its Vite
     // config reads the file through the kit's exports table, the way it is resolved here.
-    const original = createRequire(import.meta.url).resolve('@rag-system/ui-kit/assets/theme-init.js')
+    const original = createRequire(import.meta.url).resolve('@sskrc/ui-kit/assets/theme-init.js')
     expect(readFileSync(original, 'utf8')).toContain('document.documentElement.dataset.theme')
     expect(existsSync(new URL('../public/theme-init.js', import.meta.url))).toBe(false)
-    expect(read('../vite.config.ts')).toContain("resolve('@rag-system/ui-kit/assets/theme-init.js')")
+    expect(read('../vite.config.ts')).toContain("resolve('@sskrc/ui-kit/assets/theme-init.js')")
     const page = read('../index.html')
     expect(page.slice(0, page.indexOf('</head>'))).toMatch(/<script src="\/ui\/theme-init\.js"><\/script>/)
   })

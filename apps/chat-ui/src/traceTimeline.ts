@@ -8,7 +8,7 @@
  * is not drawn.
  */
 
-import { CHAT_TOOLS, type ChatToolInfo } from '@rag-system/ai-types/chatTools';
+import { CHAT_TOOLS, type ChatToolInfo } from '@sskrc/ai-router-types/chatTools';
 import type { ChatTools } from './chatHost';
 import type { ToolTraceItem } from './chatTypes';
 import { drawnSearchImages, generatedFilesOf } from './chatMessages';

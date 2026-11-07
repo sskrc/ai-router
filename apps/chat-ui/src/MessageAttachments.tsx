@@ -18,7 +18,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Film, Image as ImageIcon, Music } from 'lucide-react';
-import ZoomableImage from '@rag-system/ui-kit/components/ZoomableImage';
+import ZoomableImage from '@sskrc/ui-kit/components/ZoomableImage';
 import MiniAudioPlayer from './MiniAudioPlayer';
 import AttachmentActions from './AttachmentActions';
 import CameraWordsCard from './CameraWordsCard';

@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, Info, MessageSquarePlus, Sparkles } from 'lucide-react';
-import DrawerMenuButton from '@rag-system/ui-kit/components/DrawerMenuButton';
-import OverlayScrollbar from '@rag-system/ui-kit/components/OverlayScrollbar';
+import DrawerMenuButton from '@sskrc/ui-kit/components/DrawerMenuButton';
+import OverlayScrollbar from '@sskrc/ui-kit/components/OverlayScrollbar';
 import styles from './ChatHeader.module.css';
 
 interface ChatHeaderProps {

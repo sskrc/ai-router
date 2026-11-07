@@ -1,5 +1,5 @@
-import type { GpuGroupSnapshot, LeaseClass } from '@rag-system/ai-types/arbiter'
-import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
+import type { GpuGroupSnapshot, LeaseClass } from '@sskrc/ai-router-types/arbiter'
+import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 
 /**
  * What the admin API says (router/src/admin.rs). The policy is

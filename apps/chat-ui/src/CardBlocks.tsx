@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import GrowiMarkdownPreview from '@rag-system/ui-kit/markdown/GrowiMarkdownPreview';
+import GrowiMarkdownPreview from '@sskrc/ui-kit/markdown/GrowiMarkdownPreview';
 import { useChatPictures } from './chatImagePolicy';
 import { CodeBlock, DiffBlock } from './CodeBlock';
 import { collapsedArguments } from './operationFollowUp';

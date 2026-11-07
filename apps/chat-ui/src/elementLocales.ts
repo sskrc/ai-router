@@ -1,4 +1,4 @@
-import { resources as kit } from '@rag-system/ui-kit/locales';
+import { resources as kit } from '@sskrc/ui-kit/locales';
 import { resources as chat } from './locales';
 
 /** Two trees of words as one: a key both name is the second's (the bundles share none, `locales.test.ts`). */

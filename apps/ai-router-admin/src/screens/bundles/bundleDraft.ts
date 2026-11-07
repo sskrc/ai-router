@@ -1,5 +1,5 @@
-import { AI_SERVICE_TRAITS } from '@rag-system/ai-types/aiSettings'
-import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
+import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings'
+import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import type { Bundle } from '../../api/types'
 
 /**

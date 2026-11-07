@@ -7,7 +7,7 @@
  * It is a file rather than an inline script so the page's CSP can say
  * `script-src 'self'` (spa-csp-2026-10-05.md).
  *
- * The one original is the kit's (`@rag-system/ui-kit/assets/theme-init.js`):
+ * The one original is the kit's (`@sskrc/ui-kit/assets/theme-init.js`):
  * each app's Vite config serves it in dev and emits it into its build next to
  * the page (`themeInitPlugin`), so no app keeps a copy.
  *

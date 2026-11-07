@@ -1,9 +1,9 @@
 import { createInstance, type i18n as I18n } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { createRoot, type Root } from 'react-dom/client';
-import { ShortcutProvider } from '@rag-system/ui-kit/shortcuts';
-import { ThemeContext, type ThemeContextValue } from '@rag-system/ui-kit/theme/ThemeContext';
-import { DEFAULT_THEME, isResolvedTheme, type ResolvedTheme } from '@rag-system/ui-kit/theme/theme';
+import { ShortcutProvider } from '@sskrc/ui-kit/shortcuts';
+import { ThemeContext, type ThemeContextValue } from '@sskrc/ui-kit/theme/ThemeContext';
+import { DEFAULT_THEME, isResolvedTheme, type ResolvedTheme } from '@sskrc/ui-kit/theme/theme';
 import AIChat from './AIChat';
 import { ChatHostContext, type ChatHost } from './chatHost';
 import { ChatTransportContext, type ChatTransport } from './chatTransport';

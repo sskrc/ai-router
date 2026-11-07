@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Camera, RefreshCw, X } from 'lucide-react';
-import { useModalLayer } from '@rag-system/ui-kit/hooks/useModalLayer';
+import { useModalLayer } from '@sskrc/ui-kit/hooks/useModalLayer';
 import { captureFrame } from './cameraCapture';
 import styles from './CameraCaptureDialog.module.css';
 

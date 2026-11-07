@@ -13,10 +13,10 @@ importers:
 
   apps/ai-router-admin:
     dependencies:
-      '@rag-system/ai-types':
+      '@sskrc/ai-router-types':
         specifier: workspace:*
         version: link:../ai-types
-      '@rag-system/ui-kit':
+      '@sskrc/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
       i18next:
@@ -77,7 +77,7 @@ importers:
 
   apps/ai-router-sdk-ts:
     dependencies:
-      '@rag-system/ai-types':
+      '@sskrc/ai-router-types':
         specifier: workspace:*
         version: link:../ai-types
     devDependencies:
@@ -111,10 +111,10 @@ importers:
 
   apps/chat-ui:
     dependencies:
-      '@rag-system/ai-types':
+      '@sskrc/ai-router-types':
         specifier: workspace:*
         version: link:../ai-types
-      '@rag-system/ui-kit':
+      '@sskrc/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
       framer-motion:

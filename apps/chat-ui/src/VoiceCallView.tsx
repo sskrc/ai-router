@@ -2,14 +2,14 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { MonitorUp, PhoneOff, Video } from 'lucide-react';
 import { useMediaAvailability } from './useMediaAvailability';
-import { speakable } from '@rag-system/ui-kit/speech/speechText';
+import { speakable } from '@sskrc/ui-kit/speech/speechText';
 import type { ChatModelOption, Message, ThinkingChoice } from './chatTypes';
 import type { LiveShare, ShareSource } from './useLiveShare';
 import { SHARE_FRAME_INTERVAL_MS } from './useLiveShare';
 import type { VoiceConversation } from './useVoiceConversation';
 import ChatModelMenu from './ChatModelMenu';
 import { ComposerBar, ComposerFrame, ComposerNotice, ComposerShell, ComposerSpacer } from './ComposerFrame';
-import SelectMenu from '@rag-system/ui-kit/components/SelectMenu';
+import SelectMenu from '@sskrc/ui-kit/components/SelectMenu';
 import styles from './VoiceCallView.module.css';
 
 interface VoiceCallViewProps {

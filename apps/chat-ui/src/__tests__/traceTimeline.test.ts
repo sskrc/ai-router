@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import en from '../locales/en.json';
 import ja from '../locales/ja.json';
-import { CHAT_TOOLS } from '@rag-system/ai-types/chatTools';
+import { CHAT_TOOLS } from '@sskrc/ai-router-types/chatTools';
 import type { ToolTraceItem } from '../chatTypes';
 import { chatPictures } from '../chatImagePolicy';
 import { fakeChatTransport } from '../testing/fakeChatTransport';

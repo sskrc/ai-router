@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import { chatErrorStatus, useChatTransport } from './chatTransport';
 import { MAX_VOICE_SECONDS, pickRecordingType, recordingFileName } from './voiceRecording';
 

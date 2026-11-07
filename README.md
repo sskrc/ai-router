@@ -70,7 +70,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 RAG-System は、AI の動作を一切持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼びます。
 
 - Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。
-- 画面: `@rag-system/ui-kit`・`@rag-system/chat-ui`・`@rag-system/ai-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。
+- 画面: `@sskrc/ui-kit`・`@rag-system/chat-ui`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。
 
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh` が、画面の tarball と crate の tarball と `SHA256SUMS` を `dist-packages/` に作ります。タグを打って `gh release create vX.Y.Z --target main dist-packages/*` で上げます。
 

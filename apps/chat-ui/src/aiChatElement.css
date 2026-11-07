@@ -6,7 +6,7 @@
    the box the page gives it (`ai-chat { height: 600px }`), as a layered rule
    so the page can say otherwise. */
 @layer global;
-@import "@rag-system/ui-kit/styles/index.css" layer(global);
+@import "@sskrc/ui-kit/styles/index.css" layer(global);
 
 @layer global {
   ai-chat {

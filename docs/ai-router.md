@@ -467,7 +467,7 @@ POST /v1/embeddings
 
 `id:` (番号 `seq`) と `event:` (型) と `data:` (JSON。`type` と `seq` を持つ)。
 
-**型 (TypeScript)**: 要求・答え・出来事の型は、サーバーの Rust から試験が書き出します (`apps/ai-types/src/turn.generated.ts`、`@rag-system/ai-types/turn`)。流れの出来事は `TurnStreamEvent` (`type` で絞れる。`seq` つき)、要求は `TurnBody` (`/decisions` は `decision` つき)、`host-results` の本文は `HostResult`、短いトークンは `SessionTokenRequest`・`SessionTokenResponse` です。Rust の側は `router/src/turns/wire.rs` (ルーターの出来事) と `harness/src/wire.rs` (ループの出来事 `LoopEvent`・ツールの結果 `ToolResult`) で、ハンドラはその型を JSON にして送ります。SDK と画面は、この型から読みます。
+**型 (TypeScript)**: 要求・答え・出来事の型は、サーバーの Rust から試験が書き出します (`apps/ai-types/src/turn.generated.ts`、`@sskrc/ai-router-types/turn`)。流れの出来事は `TurnStreamEvent` (`type` で絞れる。`seq` つき)、要求は `TurnBody` (`/decisions` は `decision` つき)、`host-results` の本文は `HostResult`、短いトークンは `SessionTokenRequest`・`SessionTokenResponse` です。Rust の側は `router/src/turns/wire.rs` (ルーターの出来事) と `harness/src/wire.rs` (ループの出来事 `LoopEvent`・ツールの結果 `ToolResult`) で、ハンドラはその型を JSON にして送ります。SDK と画面は、この型から読みます。
 
 | 型 | 欄 |
 | --- | --- |
@@ -771,7 +771,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
-- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@rag-system/ui-kit`) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は frontend-web の中身を読みません (`@rag-web` の別名は段 C5 で廃止しました)。型は Rust の試験が書く `apps/ai-types` から読みます。
+- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@sskrc/ui-kit`) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は frontend-web の中身を読みません (`@rag-web` の別名は段 C5 で廃止しました)。型は Rust の試験が書く `apps/ai-types` から読みます。
 - 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities

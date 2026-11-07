@@ -11,9 +11,9 @@ import react from '@vitejs/plugin-react'
 // files).
 //
 // The shared pieces (the dropdown, the dialog layer, the shortcut and theme
-// providers, the stylesheet, the words) come from `@rag-system/ui-kit`, and
+// providers, the stylesheet, the words) come from `@sskrc/ui-kit`, and
 // the types the Rust tests write (the endpoint rows, the arbiter's snapshot,
-// the AI settings) from `@rag-system/ai-types`. The row editor and its words
+// the AI settings) from `@sskrc/ai-router-types`. The row editor and its words
 // are this app's own (`src/screens/endpoints/editor`, `src/locales`): it reads
 // no file of the web app.
 //
@@ -30,7 +30,7 @@ import react from '@vitejs/plugin-react'
 // server answers for it. It stays a file and not an inline script for the
 // router's policy (`script-src 'self'`).
 const themeInitPlugin = (): Plugin => {
-  const read = () => fs.readFileSync(createRequire(import.meta.url).resolve('@rag-system/ui-kit/assets/theme-init.js'))
+  const read = () => fs.readFileSync(createRequire(import.meta.url).resolve('@sskrc/ui-kit/assets/theme-init.js'))
   let base = '/'
   return {
     name: 'theme-init',

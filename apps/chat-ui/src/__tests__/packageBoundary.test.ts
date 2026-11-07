@@ -48,7 +48,7 @@ const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8
 };
 
 /** The packages of this repository the chat may depend on. */
-const REPOSITORY_PACKAGES = ['@rag-system/ai-types', '@rag-system/ui-kit'];
+const REPOSITORY_PACKAGES = ['@sskrc/ai-router-types', '@sskrc/ui-kit'];
 
 /** Packages that make a request: the transport makes them for the chat. */
 const REQUEST_PACKAGES = ['axios'];
@@ -59,7 +59,7 @@ const CARRIED = ['chat-ui', 'ui-kit', 'ai-types'].map((name) => join(appsDir, na
 const isTest = (path: string) => /(^|\/)__tests__\//.test(path) || /\.test\.tsx?$/.test(path);
 const declared = (): Set<string> => new Set([...Object.keys(manifest.dependencies), ...Object.keys(manifest.peerDependencies), ...Object.keys(manifest.devDependencies)]);
 
-/** `react-dom/client` is the package `react-dom`; `@rag-system/ui-kit/hooks/x` is `@rag-system/ui-kit`. */
+/** `react-dom/client` is the package `react-dom`; `@sskrc/ui-kit/hooks/x` is `@sskrc/ui-kit`. */
 const packageOf = (specifier: string): string => {
     const parts = specifier.split('/');
     return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
@@ -80,7 +80,7 @@ const strayImports = (file: string, specifiers: string[], names: Set<string>): s
             if (!isTest(relative(srcDir, file))) stray.push(`imports ${specifier}, a Node built-in, in a file that ships`);
         } else if (!names.has(packageOf(specifier))) {
             stray.push(`imports ${specifier}, which package.json does not declare`);
-        } else if (packageOf(specifier).startsWith('@rag-system/')) {
+        } else if (packageOf(specifier).startsWith('@sskrc/')) {
             if (!REPOSITORY_PACKAGES.includes(packageOf(specifier))) stray.push(`imports ${specifier}, a package of the repository the chat does not use`);
             else if (workspaceFile(specifier) === undefined) stray.push(`imports ${specifier}, which the package's exports table does not have`);
         }
@@ -104,7 +104,7 @@ const leaksOf = (roots: string[], read: ReadSource, resolveBare?: (specifier: st
 
 describe('the chat is a package that does not know the app', () => {
     it('depends on the kit and the AI types and on no package that makes requests', () => {
-        const repository = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.devDependencies }).filter((name) => name.startsWith('@rag-system/'));
+        const repository = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.devDependencies }).filter((name) => name.startsWith('@sskrc/'));
         expect(repository.sort()).toEqual(REPOSITORY_PACKAGES);
         expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(REPOSITORY_PACKAGES));
         expect([...declared()].filter((name) => REQUEST_PACKAGES.includes(name) || name === 'web_ui')).toEqual([]);
@@ -133,11 +133,11 @@ describe('the chat is a package that does not know the app', () => {
 
     describe('sees a stray import', () => {
         const file = join(srcDir, 'Thing.tsx');
-        const names = new Set(['react', 'framer-motion', '@rag-system/ui-kit', '@rag-system/ai-types', 'vitest']);
+        const names = new Set(['react', 'framer-motion', '@sskrc/ui-kit', '@sskrc/ai-router-types', 'vitest']);
         const strays = (...specifiers: string[]) => strayImports(file, specifiers, names);
 
         it('lets a path inside src/, a declared package and the kit through', () => {
-            expect(strays('./chatHost', './sub/../chatHost', 'react', 'react/jsx-runtime', 'framer-motion', '@rag-system/ui-kit/components/SelectMenu', '@rag-system/ai-types/turn')).toEqual([]);
+            expect(strays('./chatHost', './sub/../chatHost', 'react', 'react/jsx-runtime', 'framer-motion', '@sskrc/ui-kit/components/SelectMenu', '@sskrc/ai-router-types/turn')).toEqual([]);
         });
 
         it('sees the app\'s source read by a path', () => {
@@ -153,11 +153,11 @@ describe('the chat is a package that does not know the app', () => {
         });
 
         it('sees a package of the repository the chat does not use, and a way past the exports table', () => {
-            const more = new Set([...names, '@rag-system/chat-ui', '@rag-system/other']);
-            expect(strayImports(file, ['@rag-system/other/x'], more)).toEqual(['imports @rag-system/other/x, a package of the repository the chat does not use']);
-            expect(strayImports(file, ['@rag-system/ui-kit/styles/tokens.css', '@rag-system/ui-kit/src/utils/ime'], names)).toEqual([
-                "imports @rag-system/ui-kit/styles/tokens.css, which the package's exports table does not have",
-                "imports @rag-system/ui-kit/src/utils/ime, which the package's exports table does not have",
+            const more = new Set([...names, '@rag-system/chat-ui', '@sskrc/other']);
+            expect(strayImports(file, ['@sskrc/other/x'], more)).toEqual(['imports @sskrc/other/x, a package of the repository the chat does not use']);
+            expect(strayImports(file, ['@sskrc/ui-kit/styles/tokens.css', '@sskrc/ui-kit/src/utils/ime'], names)).toEqual([
+                "imports @sskrc/ui-kit/styles/tokens.css, which the package's exports table does not have",
+                "imports @sskrc/ui-kit/src/utils/ime, which the package's exports table does not have",
             ]);
         });
 
@@ -175,11 +175,11 @@ describe('the chat is a package that does not know the app', () => {
 
         it('passes a closure of the chat\'s own files and the kit\'s', () => {
             const read = repo({
-                'chat-ui/src/Thing.tsx': "import { a } from './useA'; import { b } from '@rag-system/ui-kit/utils/b';",
+                'chat-ui/src/Thing.tsx': "import { a } from './useA'; import { b } from '@sskrc/ui-kit/utils/b';",
                 'chat-ui/src/useA.ts': "import React from 'react'; export const a = 1;",
                 'ui-kit/src/utils/b.ts': 'export const b = 1;',
             });
-            const bare = (specifier: string) => (specifier === '@rag-system/ui-kit/utils/b' ? at('ui-kit/src/utils/b.ts') : undefined);
+            const bare = (specifier: string) => (specifier === '@sskrc/ui-kit/utils/b' ? at('ui-kit/src/utils/b.ts') : undefined);
             expect(leaksOf(roots, read, bare)).toEqual([]);
         });
 
@@ -210,10 +210,10 @@ describe('the chat is a package that does not know the app', () => {
 
         it('sees a request made in a shared piece, and axios named there', () => {
             const read = repo({
-                'chat-ui/src/Thing.tsx': "import { load } from '@rag-system/ui-kit/utils/load';",
+                'chat-ui/src/Thing.tsx': "import { load } from '@sskrc/ui-kit/utils/load';",
                 'ui-kit/src/utils/load.ts': "import axios from 'axios'; export const load = () => fetch('/x');",
             });
-            const bare = (specifier: string) => (specifier === '@rag-system/ui-kit/utils/load' ? at('ui-kit/src/utils/load.ts') : undefined);
+            const bare = (specifier: string) => (specifier === '@sskrc/ui-kit/utils/load' ? at('ui-kit/src/utils/load.ts') : undefined);
             expect(leaksOf(roots, read, bare)).toEqual([
                 'ui-kit/src/utils/load.ts calls fetch',
                 'reaches axios: ui-kit/src/utils/load.ts <- chat-ui/src/Thing.tsx',

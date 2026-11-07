@@ -1,7 +1,7 @@
 import type { ChatAttachment, ChatAttachmentPayload } from './chatTypes';
-import type { JobOutput } from '@rag-system/ai-types/userJobs';
+import type { JobOutput } from '@sskrc/ai-router-types/userJobs';
 import type { ChatTransport } from './chatTransport';
-import { randomUUID } from '@rag-system/ui-kit/utils/randomId';
+import { randomUUID } from '@sskrc/ui-kit/utils/randomId';
 import { CAMERA_FRAME_MIME, CAMERA_FRAME_NAME } from './cameraCapture';
 
 /**

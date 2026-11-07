@@ -1,6 +1,6 @@
 import { useRef } from 'react';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
-import type { JobKind } from '@rag-system/ai-types/userJobs';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
+import type { JobKind } from '@sskrc/ai-router-types/userJobs';
 import { useChatHost, type JobSeed } from './chatHost';
 
 type JobFields = Record<string, unknown>;

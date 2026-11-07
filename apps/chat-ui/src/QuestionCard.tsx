@@ -7,7 +7,7 @@
 import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Circle, CircleDot, FolderOpen, MessageCircleQuestion, Send, Square, SquareCheck } from 'lucide-react';
-import { isImeComposing } from '@rag-system/ui-kit/utils/ime';
+import { isImeComposing } from '@sskrc/ui-kit/utils/ime';
 import { useChatHost } from './chatHost';
 import type { PendingOperation, QuestionAnswerRecord } from './chatTypes';
 import type { QuestionAnswer } from './operationFollowUp';

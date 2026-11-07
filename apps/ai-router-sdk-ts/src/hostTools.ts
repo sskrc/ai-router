@@ -1,4 +1,4 @@
-import type { ApprovalCard, HostApproval, HostToolCall, HostToolOutcome, HostToolSpec } from '@rag-system/ai-types/hostTools';
+import type { ApprovalCard, HostApproval, HostToolCall, HostToolOutcome, HostToolSpec } from '@sskrc/ai-router-types/hostTools';
 
 /** What a tool knows of the call it answers. */
 export interface HostToolContext {

@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { isImeComposing } from '@rag-system/ui-kit/utils/ime';
+import { isImeComposing } from '@sskrc/ui-kit/utils/ime';
 import type { ChatModelOption, ContextUsage, PermissionMode, ThinkingChoice } from './chatTypes';
 import type { ChatComposerState } from './useChatComposer';
 import ComposerAttachments from './ComposerAttachments';

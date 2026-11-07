@@ -40,8 +40,8 @@
     "react-i18next": "^16.5.4"
   },
   "dependencies": {
-    "@rag-system/ai-types": "workspace:*",
-    "@rag-system/ui-kit": "workspace:*",
+    "@sskrc/ai-router-types": "workspace:*",
+    "@sskrc/ui-kit": "workspace:*",
     "framer-motion": "^12.34.0",
     "lucide-react": "^0.564.0"
   },

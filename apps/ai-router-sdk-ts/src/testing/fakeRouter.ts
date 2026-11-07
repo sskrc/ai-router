@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { HostToolOutcome } from '@rag-system/ai-types/hostTools';
+import type { HostToolOutcome } from '@sskrc/ai-router-types/hostTools';
 
 /**
  * AI-Router's turn API, played by a small HTTP server: what the SDK's tests

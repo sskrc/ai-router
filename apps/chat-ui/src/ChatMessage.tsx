@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { useChatHost } from './chatHost';
 import { Bot, Copy, Crown, Loader2, Pencil, User } from 'lucide-react';
-import GrowiMarkdownPreview from '@rag-system/ui-kit/markdown/GrowiMarkdownPreview';
-import { formatSize } from '@rag-system/ui-kit/utils/fileUtils';
+import GrowiMarkdownPreview from '@sskrc/ui-kit/markdown/GrowiMarkdownPreview';
+import { formatSize } from '@sskrc/ui-kit/utils/fileUtils';
 import { useChatPictures } from './chatImagePolicy';
 import type { ChatAttachment, Message, PresentedFileItem, ToolTraceItem } from './chatTypes';
 import {

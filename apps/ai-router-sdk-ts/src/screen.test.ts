@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TurnStreamEvent } from '@rag-system/ai-types/turn';
+import type { TurnStreamEvent } from '@sskrc/ai-router-types/turn';
 import { ScreenLedger } from './index.js';
 import { builtinOperation, cardSeen, pendingOperation } from './screen.js';
 

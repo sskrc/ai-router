@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Info, Trash2, Undo2 } from 'lucide-react';
-import type { SelectMenuOption } from '@rag-system/ui-kit/components/SelectMenu';
+import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu';
 import ConnectionFields from './ConnectionFields';
 import LimitFields from './LimitFields';
 import { ModelFields, ThinkingFields } from './LlmFields';

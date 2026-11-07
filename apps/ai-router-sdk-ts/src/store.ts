@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatAttachmentRow, MessageRole, MessageStatus } from '@rag-system/ai-types/aiApi';
+import type { ChatAttachmentRow, MessageRole, MessageStatus } from '@sskrc/ai-router-types/aiApi';
 
 /**
  * What an app keeps of a conversation (AI-Router keeps none): the rows the

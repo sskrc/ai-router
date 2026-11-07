@@ -102,7 +102,7 @@ React・ui-kit・型・`<ai-chat>` の登録まで入った自己完結の ES �
 その言語や訳を変えない (グローバルの実体に触らない)。ページの言葉は要素の束に入らない
 (アプリ自身の種類のカードが言葉を持つなら、そのカードがアプリの言葉で書く)。
 
-React のアプリは、要素を使わずに ui-kit の束 (`@rag-system/ui-kit/locales`) とチャットの束
+React のアプリは、要素を使わずに ui-kit の束 (`@sskrc/ui-kit/locales`) とチャットの束
 (`@rag-system/chat-ui/locales` の `resources`) を、自分の i18next に `addResourceBundle` で足す
 (RAG-System の `i18n.ts`)。
 

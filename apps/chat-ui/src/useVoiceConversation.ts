@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
-import { pickVoice, useSpeech } from '@rag-system/ui-kit/speech/useSpeech';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
+import { pickVoice, useSpeech } from '@sskrc/ui-kit/speech/useSpeech';
 import { useChatHost } from './chatHost';
-import { speechSegments } from '@rag-system/ui-kit/speech/speechText';
+import { speechSegments } from '@sskrc/ui-kit/speech/speechText';
 import { chatReadingOwner } from './chatMessages';
 import { spokenQuestions } from './askUser';
 import { readChatPreference, writeChatPreference } from './chatPreferences';

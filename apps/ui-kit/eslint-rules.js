@@ -1,6 +1,6 @@
 // The rules about what the kit owns, shared by this package's own ESLint
 // configuration and by every app that uses the kit (RAG-System's web app imports them
-// as `@rag-system/ui-kit/eslint-rules`), so that one sentence of each is
+// as `@sskrc/ui-kit/eslint-rules`), so that one sentence of each is
 // written once.
 
 /**

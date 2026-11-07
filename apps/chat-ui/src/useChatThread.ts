@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ScreenEvent } from '@rag-system/ai-types/turn';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
+import type { ScreenEvent } from '@sskrc/ai-router-types/turn';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import useFrameBatchedState from './useFrameBatchedState';
-import { randomUUID } from '@rag-system/ui-kit/utils/randomId';
+import { randomUUID } from '@sskrc/ui-kit/utils/randomId';
 import type { ChatAttachment, ChatAttachmentPayload, ContextUsage, Message, ToolTraceItem } from './chatTypes';
 import { attachmentPayloads, sentAttachments } from './chatAttachments';
 import {

@@ -11,8 +11,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { chatErrorStatus, useChatTransport } from './chatTransport';
-import { useModalLayer } from '@rag-system/ui-kit/hooks/useModalLayer';
-import type { ChatPreferences } from '@rag-system/ai-types/aiApi';
+import { useModalLayer } from '@sskrc/ui-kit/hooks/useModalLayer';
+import type { ChatPreferences } from '@sskrc/ai-router-types/aiApi';
 import styles from './ChatInstructionsDialog.module.css';
 
 type Status = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };

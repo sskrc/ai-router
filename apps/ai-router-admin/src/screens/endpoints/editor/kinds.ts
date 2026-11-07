@@ -1,10 +1,10 @@
-import { AI_SERVICE_TRAITS } from '@rag-system/ai-types/aiSettings';
-import type { AiEndpoint, RowField, ServiceTraits } from '@rag-system/ai-types/aiSettings';
+import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings';
+import type { AiEndpoint, RowField, ServiceTraits } from '@sskrc/ai-router-types/aiSettings';
 
 /**
  * What each service of an endpoint row is: which fields its row carries and
  * which uses it can serve. The table is the backend's (`common::ai_backends`,
- * written into `aiSettings.generated.ts`, `@rag-system/ai-types`), so the screen never looks at a
+ * written into `aiSettings.generated.ts`, `@sskrc/ai-router-types`), so the screen never looks at a
  * service's name to decide what to draw; it reads the row of this table.
  */
 

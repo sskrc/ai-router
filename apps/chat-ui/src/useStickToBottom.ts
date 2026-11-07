@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import useEventCallback from '@rag-system/ui-kit/hooks/useEventCallback';
-import { READER_SCROLL_EVENT } from '@rag-system/ui-kit/components/readerScroll';
+import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
+import { READER_SCROLL_EVENT } from '@sskrc/ui-kit/components/readerScroll';
 import type { Message } from './chatTypes';
 
 const NEAR_BOTTOM_PX = 96;

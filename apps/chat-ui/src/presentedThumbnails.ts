@@ -1,4 +1,4 @@
-import { hasServerThumbnail } from '@rag-system/ui-kit/utils/fileUtils';
+import { hasServerThumbnail } from '@sskrc/ui-kit/utils/fileUtils';
 import type { Message } from './chatTypes';
 
 /**

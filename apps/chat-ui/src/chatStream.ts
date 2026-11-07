@@ -7,7 +7,7 @@
  * parsing lives here once.
  */
 
-import type { ScreenEvent } from '@rag-system/ai-types/turn';
+import type { ScreenEvent } from '@sskrc/ai-router-types/turn';
 
 /**
  * Read `body` until the `done` event or the end of the stream, handing each

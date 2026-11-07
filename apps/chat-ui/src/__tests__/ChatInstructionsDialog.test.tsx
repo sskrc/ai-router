@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatPreferences } from '@rag-system/ai-types/aiApi';
+import type { ChatPreferences } from '@sskrc/ai-router-types/aiApi';
 
 import ChatInstructionsDialog from '../ChatInstructionsDialog';
 import { fakeChatTransport } from '../testing/fakeChatTransport';

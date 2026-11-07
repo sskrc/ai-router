@@ -1,4 +1,4 @@
-import type { FileObject, HostResult, HostResultAnswer, SessionTokenRequest, SessionTokenResponse, StopAnswer, TurnBody, TurnStreamEvent } from '@rag-system/ai-types/turn';
+import type { FileObject, HostResult, HostResultAnswer, SessionTokenRequest, SessionTokenResponse, StopAnswer, TurnBody, TurnStreamEvent } from '@sskrc/ai-router-types/turn';
 import { AiRouterError, errorFromResponse, unreachable } from './errors.js';
 import { readSse } from './sse.js';
 
@@ -42,7 +42,7 @@ type Json = Record<string, unknown> | unknown[];
 /**
  * AI-Router's HTTP API, one method for each call a server makes. It speaks
  * what the router speaks (docs/ai-router.md) and adds nothing: the bodies and the
- * events are the types of `@rag-system/ai-types/turn`, and a mistake is an
+ * events are the types of `@sskrc/ai-router-types/turn`, and a mistake is an
  * `AiRouterError` that keeps the router's `code`.
  */
 export class AiRouterClient {

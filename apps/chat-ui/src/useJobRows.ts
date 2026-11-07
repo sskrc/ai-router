@@ -16,7 +16,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { isActiveState } from './jobState';
-import type { JobKind, JobOutput, JobState, UserJob } from '@rag-system/ai-types/userJobs';
+import type { JobKind, JobOutput, JobState, UserJob } from '@sskrc/ai-router-types/userJobs';
 import { useChatHost } from './chatHost';
 import type { Message } from './chatTypes';
 

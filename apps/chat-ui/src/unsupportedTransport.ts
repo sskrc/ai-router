@@ -1,5 +1,5 @@
-import { AudioPlayer, browserOpen } from '@rag-system/ui-kit/speech/audioPlayer';
-import type { SpeechSource } from '@rag-system/ui-kit/speech/speechSource';
+import { AudioPlayer, browserOpen } from '@sskrc/ui-kit/speech/audioPlayer';
+import type { SpeechSource } from '@sskrc/ui-kit/speech/speechSource';
 import { ChatTransportError, type ChatTransport } from './chatTransport';
 
 const unsupported = (): never => {

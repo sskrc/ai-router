@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AI_SERVICE_TRAITS } from '@rag-system/ai-types/aiSettings'
+import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings'
 import { ERROR_CODES } from '../components/errorText'
 import en from './en.json'
 import ja from './ja.json'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LoopEvent, ToolResult } from '@rag-system/ai-types/turn';
+import type { LoopEvent, ToolResult } from '@sskrc/ai-router-types/turn';
 import type { Message } from '../chatTypes';
 import {
     appendChildTrace,

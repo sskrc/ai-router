@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AiEndpoint } from '@rag-system/ai-types/aiSettings'
+import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 import { bundleRows, bundlesOf, draftsOf, isChanged, problemsOf } from './bundleDraft'
 
 const row = (id: string, service: string, model?: string): AiEndpoint => ({ id, service, url: `http://127.0.0.1/${id}`, group: 'gpu1', ...(model ? { model } : {}) })

@@ -10,9 +10,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, MessageSquare, Pencil, Pin, PinOff, Plus, Search, Settings, Trash2, X } from 'lucide-react';
-import ConfirmDialog from '@rag-system/ui-kit/components/ConfirmDialog';
-import { useIsMobile } from '@rag-system/ui-kit/hooks/useIsMobile';
-import { useModalLayer } from '@rag-system/ui-kit/hooks/useModalLayer';
+import ConfirmDialog from '@sskrc/ui-kit/components/ConfirmDialog';
+import { useIsMobile } from '@sskrc/ui-kit/hooks/useIsMobile';
+import { useModalLayer } from '@sskrc/ui-kit/hooks/useModalLayer';
 import ChatInstructionsDialog from './ChatInstructionsDialog';
 import { useChatTransport } from './chatTransport';
 import type { ChatSearchHit, ChatSessionSummary } from './chatSessionsApi';

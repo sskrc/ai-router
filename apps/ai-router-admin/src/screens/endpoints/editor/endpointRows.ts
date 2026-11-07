@@ -1,4 +1,4 @@
-import { randomUUID } from '@rag-system/ui-kit/utils/randomId';
+import { randomUUID } from '@sskrc/ui-kit/utils/randomId';
 import { hasField, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow, RowField } from './kinds';
 

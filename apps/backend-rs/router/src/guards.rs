@@ -139,10 +139,6 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
         // chat's (A1 moves the turns, and these with them).
         ("apps/backend-rs/core/src/converter.rs", "rag-mcp", "A1"),
         ("apps/backend-rs/router/src/config.rs", "rag-code-sandbox", "A1"),
-        // The scope of the packages, which RN8 of ai-router-rag-remnants-2026-11-07.md
-        // changes to `@sskrc`.
-        ("apps/backend-rs/core/src/source_scan.rs", "@rag-system/", "RN8"),
-        ("scripts/pack-packages.sh", "@rag-system/", "RN8"),
     ];
 
     fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
