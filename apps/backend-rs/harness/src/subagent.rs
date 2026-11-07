@@ -721,7 +721,7 @@ fn card_for_screen(mut result: ToolResult) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_router_core::config::LlmProvider;
+    use llm_wire::llm::LlmProvider;
 
     /// A child that asks for a request with an `Authorization` header does not put the value
     /// in the event the screen is sent (RS-20).

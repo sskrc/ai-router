@@ -28,6 +28,8 @@ test-support = []
 [dependencies]
 ai-router-core = { path = "../core" }
 ai-host-contract = { path = "../host-contract" }
+# The wire of the LLM APIs: the rows are called through it.
+llm-wire = { path = "../llm-wire" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 async-trait = "0.1"

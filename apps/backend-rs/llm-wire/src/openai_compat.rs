@@ -1,8 +1,8 @@
-//! OpenAI-compatible chat completions: the wire layer shared by AI chat and
-//! the index worker (openai-compatible-chat-provider-2026-09-19.md).
+//! OpenAI-compatible chat completions: the wire layer of the `openai` LLM
+//! rows (openai-compatible-chat-provider-2026-09-19.md).
 //!
 //! One copy, on purpose: this module is the only place that knows the
-//! OpenAI wire format, as `common::ollama` is for Ollama's native one. The pure parts (message
+//! OpenAI wire format, as `ollama` is for Ollama's native one. The pure parts (message
 //! conversion, SSE parsing, error text) are tested against captured payloads
 //! from OpenAI, llama-server and Gemini's compatibility layer.
 //!
@@ -11,29 +11,28 @@
 //! object); [`convert_messages`] turns that into OpenAI content parts and
 //! string arguments at send time, so the loop itself stays provider-neutral.
 
-use crate::thinking::{ThinkingMode, ThinkingWire};
-use crate::config::AiEndpoint;
+use ai_contract::thinking::{ThinkingMode, ThinkingWire};
 use reqwest::StatusCode;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Where a request goes: the SDK `base_url` convention (version segment
-/// included, no trailing slash) plus the bearer key for that row.
-#[derive(Debug, Clone, PartialEq)]
+/// included, no trailing slash) plus the bearer key for that row. Its `Debug`
+/// leaves the key out, as [`crate::llm::LlmRow`]'s does.
+#[derive(Clone, PartialEq)]
 pub struct Endpoint {
     pub base_url: String,
     pub api_key: Option<String>,
 }
 
-impl Endpoint {
-    pub fn from_ai_endpoint(endpoint: &AiEndpoint) -> Self {
-        Self {
-            base_url: endpoint.url.trim().trim_end_matches('/').to_string(),
-            api_key: endpoint.api_key_to_send(),
-        }
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint").field("base_url", &self.base_url).field("api_key", &crate::llm::redacted(&self.api_key)).finish()
     }
+}
 
+impl Endpoint {
     pub fn is_configured(&self) -> bool {
         !self.base_url.is_empty()
     }
@@ -290,7 +289,7 @@ fn stringify_tool_call_arguments(call: &Value) -> Value {
 
 // ----------------------------------------------------------------- replies
 
-pub use ai_host_contract::call::ToolCall;
+pub use ai_contract::call::ToolCall;
 
 #[derive(Debug, Clone, Default)]
 pub struct ChatReply {
@@ -451,7 +450,7 @@ struct PartialToolCall {
 /// `index`) until [`finish`](Self::finish).
 #[derive(Debug)]
 pub struct StreamAccumulator {
-    buffer: crate::byte_lines::ByteLineBuffer,
+    buffer: ai_contract::byte_lines::ByteLineBuffer,
     /// Bytes taken in so far, against [`AI_STREAM_MAX_BYTES`].
     received: usize,
     /// Why the stream was cut off at a limit; the reply's `error` after that.
@@ -470,7 +469,7 @@ const MAX_EVENT_LINES: usize = 1024;
 impl Default for StreamAccumulator {
     fn default() -> Self {
         Self {
-            buffer: crate::byte_lines::ByteLineBuffer::with_max_line(
+            buffer: ai_contract::byte_lines::ByteLineBuffer::with_max_line(
                 crate::http::AI_STREAM_LINE_MAX_BYTES,
             ),
             received: 0,
@@ -879,8 +878,8 @@ pub async fn chat_completion(
     parse_non_stream(&payload)
 }
 
-/// One image + prompt → caption text, non-stream. Shared by chat-side image
-/// analysis and the index worker's caption batches so the two cannot drift.
+/// One image + prompt → caption text, non-stream. One call for every
+/// description of an image (a chat's, a caption's), so they cannot drift.
 /// Falls back to `reasoning_content` when a thinking model put everything in
 /// its thoughts and left `content` empty.
 pub async fn caption_image(
@@ -1058,7 +1057,7 @@ mod tests {
             "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Let me \"},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"check.\"},\"finish_reason\":null}]}\n\n",
-            "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_abc\",\"type\":\"function\",\"function\":{\"name\":\"search_rag\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_abc\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"query\\\": \\\"仙台\"}}]},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\" 旅行\\\", \\\"top_k\"}}]},\"finish_reason\":null}]}\n\n",
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\": 5}\"}}]},\"finish_reason\":null}]}\n\n",
@@ -1091,7 +1090,7 @@ mod tests {
         assert_eq!(reply.completion_tokens(), Some(7));
         assert_eq!(reply.tool_calls.len(), 2);
         assert_eq!(reply.tool_calls[0].id, "call_abc");
-        assert_eq!(reply.tool_calls[0].name, "search_rag");
+        assert_eq!(reply.tool_calls[0].name, "lookup");
         assert_eq!(
             reply.tool_calls[0].arguments,
             json!({"query": "仙台 旅行", "top_k": 5})
@@ -1206,7 +1205,7 @@ mod tests {
                     "content": null,
                     "tool_calls": [{
                         "id": "call_1", "type": "function",
-                        "function": {"name": "photo_search", "arguments": "{\"people\":[\"太郎\"]}"}
+                        "function": {"name": "find", "arguments": "{\"tags\":[\"旅行\"]}"}
                     }]
                 },
                 "finish_reason": "tool_calls"
@@ -1218,7 +1217,7 @@ mod tests {
         assert!(reply.content_chunks.is_empty());
         assert_eq!(reply.tool_calls.len(), 1);
         assert_eq!(reply.tool_calls[0].id, "call_1");
-        assert_eq!(reply.tool_calls[0].arguments, json!({"people": ["太郎"]}));
+        assert_eq!(reply.tool_calls[0].arguments, json!({"tags": ["旅行"]}));
         assert_eq!(reply.finish_reason.as_deref(), Some("tool_calls"));
         assert_eq!(reply.completion_tokens(), Some(12));
         // Ollama-style object arguments and a missing id are tolerated too.
@@ -1311,54 +1310,5 @@ mod tests {
         assert!(acc.is_done());
         let reply = acc.finish();
         assert_eq!((reply.content.as_str(), reply.error.is_none(), reply.raw_chunk_count), ("a", true, 1));
-    }
-
-    /// SD-72: a 3xx from the row's server is the answer, not a way to the
-    /// main node's loopback. The inner server must see no request at all.
-    #[tokio::test]
-    async fn the_client_does_not_follow_a_redirect() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        async fn server(response: String) -> (u16, Arc<AtomicUsize>) {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let hits = Arc::new(AtomicUsize::new(0));
-            let counted = hits.clone();
-            tokio::spawn(async move {
-                while let Ok((mut stream, _)) = listener.accept().await {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    let response = response.clone();
-                    tokio::spawn(async move {
-                        let mut buffer = [0u8; 4096];
-                        let _ = stream.read(&mut buffer).await;
-                        let _ = stream.write_all(response.as_bytes()).await;
-                        let _ = stream.shutdown().await;
-                    });
-                }
-            });
-            (port, hits)
-        }
-
-        let (inner, inner_hits) = server(
-            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
-        )
-        .await;
-        let (outer, _) = server(format!(
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{inner}/api/chat\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        ))
-        .await;
-        let endpoint = Endpoint { base_url: format!("http://127.0.0.1:{outer}/v1"), api_key: None };
-        let error = chat_completion(
-            &crate::http::Clients::new(None).unwrap().external,
-            &endpoint,
-            &json!({"model": "m", "messages": []}),
-            Duration::from_secs(10),
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("307"), "{error}");
-        assert_eq!(inner_hits.load(Ordering::SeqCst), 0);
     }
 }

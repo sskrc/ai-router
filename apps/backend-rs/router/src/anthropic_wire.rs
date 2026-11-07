@@ -16,8 +16,8 @@ use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format, usage_of,
     wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
 };
-use ai_router_core::llm::AssistantReply;
-use ai_router_core::llm_call::ToolChoice;
+use llm_wire::llm::AssistantReply;
+use llm_wire::llm_call::ToolChoice;
 use ai_router_core::thinking::ThinkingAsk;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -477,7 +477,7 @@ impl StreamWriter for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_router_core::llm::{ContextUsage, ToolCall};
+    use llm_wire::llm::{ContextUsage, ToolCall};
 
     fn parsed(body: Value) -> ChatRequest {
         parse(&body).unwrap_or_else(|error| panic!("{}", error.code()))

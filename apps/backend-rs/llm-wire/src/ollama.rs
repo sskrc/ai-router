@@ -2,14 +2,14 @@
 //! AR-54): chat, show, pull, ps, version and the unload, the reading of what
 //! it answers, and whether a model takes images.
 //!
-//! The OpenAI-compatible side had its owner (`common::openai_compat`); the
-//! native one had seven callers that each built their URL, their JSON and
-//! their reading of the answer, and they had drifted: the chat took a 404 or
-//! "not found / pull it" in the body for a missing model, the RAG index only
-//! the 404; the vision check, the context length and the `/api/show` cache
-//! were copies down to their doc comments, and the index pulled with
-//! `stream: false` past the chat's progress table. A pull is the backend's
-//! only ([`PullModel`]): the index worker asks it.
+//! The OpenAI-compatible side had its owner (`openai_compat`); the native one
+//! had seven callers that each built their URL, their JSON and their reading
+//! of the answer, and they had drifted: the chat took a 404 or "not found /
+//! pull it" in the body for a missing model, an index only the 404; the
+//! vision check, the context length and the `/api/show` cache were copies
+//! down to their doc comments, and an index pulled with `stream: false` past
+//! the chat's progress table. Who pulls a missing model is the caller's
+//! ([`PullModel`]).
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -28,7 +28,7 @@ const PULL_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// digest and two counters are a few hundred bytes (SE-61).
 const PULL_LINE_MAX_BYTES: usize = 64 * 1024;
 /// How long an `/api/show` answer is used again (efficiency-fixes-2026-09-19.md
-/// 段 6): the chat asked it on every agent step, the index once per image.
+/// 段 6): a chat asks it on every agent step, a caption once per image.
 const SHOW_TTL: Duration = Duration::from_secs(60);
 
 /// Why an Ollama call did not answer.
@@ -58,26 +58,44 @@ pub struct PullProgress {
     pub completed: Option<u64>,
 }
 
-/// The Ollama at `base_url`, asked through `client` (`Clients::ai`, which
+/// The Ollama at `base_url`, asked through `client` (the caller's, which
 /// follows no redirect), with the row's key as a bearer when it has one: an
-/// Ollama itself asks for none, an AI node's gateway in front of it does.
-#[derive(Debug, Clone)]
+/// Ollama itself asks for none, a node's gateway in front of it does. Its
+/// `Debug` leaves the key out, as [`crate::llm::LlmRow`]'s does.
+#[derive(Clone)]
 pub struct Ollama {
-    server: crate::http::RowServer,
+    client: reqwest::Client,
+    base_url: String,
+    api_key: Option<String>,
+}
+
+impl std::fmt::Debug for Ollama {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ollama").field("base_url", &self.base_url).field("api_key", &crate::llm::redacted(&self.api_key)).finish()
+    }
 }
 
 impl Ollama {
     pub fn new(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
-        Self { server: crate::http::RowServer::new(client, base_url, api_key) }
+        Self {
+            client,
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            api_key: api_key.map(str::trim).filter(|key| !key.is_empty()).map(str::to_string),
+        }
     }
 
     pub fn base_url(&self) -> &str {
-        self.server.base_url()
+        &self.base_url
+    }
+
+    /// A request to `path` of the server, with the row's key.
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        crate::http::with_api_key(self.client.request(method, crate::http::join_url(&self.base_url, path)), self.api_key.as_deref())
     }
 
     /// `GET /api/version`.
     pub async fn version(&self, timeout: Duration) -> Result<Value, String> {
-        let response = self.server.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let response = self.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
@@ -85,15 +103,15 @@ impl Ollama {
         crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await
     }
 
-    /// `GET /api/version` for the health screens: what it answered, and how
+    /// `GET /api/version` for a liveness probe: what it answered, and how
     /// long it took.
-    pub async fn probe(&self, timeout: Duration) -> crate::http::StatusProbe {
-        crate::http::probe_status(self.server.request(reqwest::Method::GET, "api/version").timeout(timeout)).await
+    pub(crate) async fn probe(&self, timeout: Duration) -> crate::http::StatusProbe {
+        crate::http::probe_status(self.request(reqwest::Method::GET, "api/version").timeout(timeout)).await
     }
 
     /// Whether it answers at all.
     pub async fn reachable(&self, timeout: Duration) -> bool {
-        self.server.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.is_ok()
+        self.request(reqwest::Method::GET, "api/version").timeout(timeout).send().await.is_ok()
     }
 
     /// `POST /api/show`: the model's details, or [`OllamaError::Missing`].
@@ -106,7 +124,6 @@ impl Ollama {
             return Err(OllamaError::Failed("Ollama model name is empty".to_string()));
         }
         let response = self
-            .server
             .request(reqwest::Method::POST, "api/show")
             .json(&json!({ "model": model, "verbose": false }))
             .timeout(timeout)
@@ -136,7 +153,7 @@ impl Ollama {
     }
 
     async fn post_chat(&self, body: &Value, timeout: Duration) -> Result<reqwest::Response, OllamaError> {
-        self.server.request(reqwest::Method::POST, "api/chat")
+        self.request(reqwest::Method::POST, "api/chat")
             .json(body)
             .timeout(timeout)
             .send()
@@ -152,7 +169,7 @@ impl Ollama {
     /// The models resident now, with what each takes on the device
     /// (`GET /api/ps`: `size_vram`, the part of it that is in video memory).
     pub async fn loaded(&self, timeout: Duration) -> Result<Vec<LoadedModel>, String> {
-        let response = self.server.request(reqwest::Method::GET, "api/ps").timeout(timeout).send().await.map_err(|error| error.to_string())?;
+        let response = self.request(reqwest::Method::GET, "api/ps").timeout(timeout).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
@@ -187,12 +204,12 @@ impl Ollama {
     }
 
     /// `POST /api/pull` with `stream: true`, handing each progress line to
-    /// `progress`. `Ok` once Ollama reports `success`. Only the backend
-    /// pulls ([`PullModel`]).
+    /// `progress`. `Ok` once Ollama reports `success`. Whether a call pulls
+    /// is the caller's ([`PullModel`]).
     pub async fn pull(&self, model: &str, mut progress: impl FnMut(PullProgress)) -> Result<(), String> {
         use futures::StreamExt;
         let failed = |detail: String| format!("ollama pull failed for {model}: {detail}");
-        let request = self.server.request(reqwest::Method::POST, "api/pull").json(&json!({ "model": model, "stream": true })).send();
+        let request = self.request(reqwest::Method::POST, "api/pull").json(&json!({ "model": model, "stream": true })).send();
         let response = match tokio::time::timeout(PULL_CONNECT_TIMEOUT, request).await {
             Err(_) => return Err(failed(format!("no answer from {} within {}s", self.base_url(), PULL_CONNECT_TIMEOUT.as_secs()))),
             Ok(Err(error)) => return Err(failed(error.to_string())),
@@ -204,7 +221,7 @@ impl Ollama {
             return Err(failed(if detail.is_empty() { format!("HTTP {status}") } else { format!("HTTP {status}: {detail}") }));
         }
         let mut body = response.bytes_stream();
-        let mut buffer = crate::byte_lines::ByteLineBuffer::with_max_line(PULL_LINE_MAX_BYTES);
+        let mut buffer = ai_contract::byte_lines::ByteLineBuffer::with_max_line(PULL_LINE_MAX_BYTES);
         let mut apply = |line: &str| -> Result<bool, String> {
             match parse_pull_line(line.trim()) {
                 PullLine::Error(message) => Err(failed(message)),
@@ -344,8 +361,8 @@ pub fn supports_images(show: &Value) -> bool {
 /// Say in `body` whether the model thinks (chat-features-2026-10-22.md T,
 /// decision 7): Ollama's top-level `think`, `false` for off, the depth as
 /// its name or `true` without one.
-pub fn apply_thinking(body: &mut Value, mode: crate::thinking::ThinkingMode) {
-    use crate::thinking::ThinkingMode;
+pub fn apply_thinking(body: &mut Value, mode: ai_contract::thinking::ThinkingMode) {
+    use ai_contract::thinking::ThinkingMode;
     match mode {
         ThinkingMode::Unsent => {}
         ThinkingMode::Off => body["think"] = json!(false),
@@ -412,7 +429,7 @@ fn parse_pull_line(line: &str) -> PullLine {
 }
 
 /// The answers of `/api/show` of the last minute, by (Ollama, model). Each
-/// owner has its own (the chat's state, the index worker's services).
+/// catalog has its own (`llm::ModelCatalog`).
 #[derive(Default)]
 pub struct ShowCache {
     entries: std::sync::Mutex<HashMap<(String, String), (Instant, Value)>>,
@@ -446,9 +463,9 @@ impl ShowCache {
     }
 }
 
-/// How a missing model is pulled: by the backend itself (with the chat's
-/// progress table, one pull per model at a time), or by asking the backend
-/// (the index worker).
+/// How a missing model is pulled: by the caller itself (with a progress
+/// table, one pull per model at a time: [`Pulls`]), by asking another process
+/// that pulls, or not at all.
 pub trait PullModel {
     fn pull(&self, ollama: &Ollama, model: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
 }
@@ -505,8 +522,8 @@ pub fn active_pull(pulls: &PullRegistry, base_url: &str, model: &str) -> Option<
         .and_then(|pulls| pulls.get(&pull_key(base_url, model)).cloned())
 }
 
-/// Registry entry for one pull; removed when dropped, so a cancelled chat
-/// request (future dropped) or an error leaves nothing behind.
+/// Registry entry for one pull; removed when dropped, so a cancelled request
+/// (future dropped) or an error leaves nothing behind.
 struct PullRegistration<'a> {
     pulls: &'a PullRegistry,
     key: (String, String),
@@ -544,13 +561,12 @@ impl Drop for PullRegistration<'_> {
     }
 }
 
-/// The backend's pulls of Ollama models: the progress table, which the chat's
+/// A process's pulls of Ollama models: the progress table, which a chat's
 /// status poller reads (`model_downloading` with the bytes, not "loading" for
 /// the whole pull; ollama-pull-progress-in-chat-2026-09-20.md), and the turn
 /// of each (Ollama, model), so a second asker waits for the first pull
-/// instead of starting another. The chat, the benchmark and the index worker
-/// (which asks the backend, `api::ai_chat`) pull through the one table, in
-/// the backend's model catalog (`AppContext::llm_models`).
+/// instead of starting another. Every caller of the process pulls through
+/// the one table, in its model catalog (`llm::ModelCatalog`).
 #[derive(Default)]
 pub struct Pulls {
     pub progress: PullRegistry,
@@ -783,7 +799,7 @@ mod tests {
     }
 
     /// SE-61: a pull whose progress line never ends is cut off at the line
-    /// limit, instead of piling the line up until the backend runs out of
+    /// limit, instead of piling the line up until the process runs out of
     /// memory.
     #[tokio::test]
     async fn an_endless_progress_line_is_cut_off_with_an_error() {
@@ -828,27 +844,5 @@ mod tests {
         let ollama = Ollama::new(reqwest::Client::new(), &server.url, None);
         assert!(endless_server::within(ollama.ps(Duration::from_secs(10))).await.is_err());
         server.assert_read_at_most(AI_STATUS_MAX_BYTES);
-    }
-
-    /// Ollama's native paths are written here only: a caller that builds its
-    /// own request is an eighth client again.
-    #[test]
-    fn ollamas_paths_are_written_here_only() {
-        use crate::source_scan::{production_lines, rust_sources};
-        let paths = ["api/chat\"", "api/show\"", "api/pull\"", "api/ps\"", "api/version\"", "api/generate\"", "\"keep_alive\""];
-        let mut found = Vec::new();
-        for (rel, file) in rust_sources() {
-            if rel == "core/src/ollama.rs" {
-                continue;
-            }
-            let text = std::fs::read_to_string(&file).unwrap();
-            for (n, line) in production_lines(&text) {
-                let code = line.split("//").next().unwrap_or_default();
-                if paths.iter().any(|path| code.contains(path)) {
-                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
-                }
-            }
-        }
-        assert!(found.is_empty(), "ask Ollama through common::ollama:\n{}", found.join("\n"));
     }
 }

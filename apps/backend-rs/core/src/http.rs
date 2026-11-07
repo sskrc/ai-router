@@ -1,5 +1,8 @@
 //! The HTTP clients, one per kind of destination ([`Clients`]), and the
-//! bounded reads of what the AI services answer.
+//! bounded reads of what the AI services answer. An LLM row's server is asked
+//! through the LLM wire (`llm-wire`), which keeps its own copy of the key and
+//! of the bounded reads (its `http.rs`); its clients are made here
+//! ([`Clients::llm`]).
 //!
 //! An AI endpoint (Ollama, yomitoku, face, clip, whisper, ...) may sit behind
 //! the AI gateway of another node, which asks for the key its admin gave the
@@ -13,12 +16,6 @@
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::time::Duration;
 
-/// Upper bound for one non-streaming inference call. Generation can take
-/// minutes, so this is deliberately generous — the point is only that a
-/// wedged service eventually releases the caller instead of pinning the
-/// request (and its runtime task) forever.
-pub const INFERENCE_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
-
 /// `FS_INTERNAL_API_TOKEN` from the environment, trimmed; `None` when unset
 /// or blank.
 pub fn internal_api_token_from_env() -> Option<String> {
@@ -31,9 +28,9 @@ pub fn internal_api_token_from_env() -> Option<String> {
 pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
 
 /// `builder` with an endpoint row's key as `Authorization: Bearer`; as it
-/// was when the row has none. Every request to an AI service, an Ollama and
-/// an OpenAI-compatible server takes its key here, from its own row, so a
-/// key goes to its row's URL only.
+/// was when the row has none. Every request to an AI service takes its key
+/// here, from its own row, so a key goes to its row's URL only (an LLM row's
+/// request takes it in the same way in the LLM wire's copy).
 pub fn with_api_key(builder: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
     match api_key.map(str::trim).filter(|key| !key.is_empty()) {
         Some(key) => builder.bearer_auth(key),
@@ -43,7 +40,7 @@ pub fn with_api_key(builder: reqwest::RequestBuilder, api_key: Option<&str>) -> 
 
 /// The server of an endpoint row: where it is, the client that reaches it,
 /// and the row's key, which every request to it carries ([`with_api_key`]).
-/// What the AI services' client and the Ollama client stand on.
+/// What the AI services' client stands on.
 #[derive(Debug, Clone)]
 pub struct RowServer {
     client: reqwest::Client,
@@ -166,6 +163,12 @@ impl Clients {
     pub fn from_env() -> Result<Self, String> {
         Self::new(internal_api_token_from_env().as_deref())
     }
+
+    /// The clients an LLM row is called through (`llm_wire::llm::LlmHttp`):
+    /// the AI client for a server of ours, the external one for a provider.
+    pub fn llm(&self) -> llm_wire::llm::LlmHttp {
+        llm_wire::llm::LlmHttp { ai: self.ai.clone(), external: self.external.clone() }
+    }
 }
 
 /// The blocking client of a Google Drive mount, which runs off the runtime:
@@ -207,25 +210,19 @@ fn internal_token_headers(internal_token: Option<&str>) -> HeaderMap {
 // `response.text()`, `.json()` and `.bytes()` read a body of any size into the
 // process, and the only thing that ends a server that never stops is the
 // request's own timeout: ten minutes for an inference call. A compromised AI
-// node or an LLM provider that answers with an endless body could use up the
-// memory of the backend, which runs as root and serves every user's files
-// (security-review-2026-10-10.md SD-23, SD-28). Every read of what such a
-// server sends goes through here.
+// node that answers with an endless body could use up the memory of the
+// process that asked (security-review-2026-10-10.md SD-23, SD-28). Every read
+// of what such a server sends goes through here; what an LLM row's server
+// sends goes through the LLM wire's copy, with the same limits.
 
-/// One non-streaming LLM or AI-service body: JSON of a chat reply, a list of
-/// models, a caption. Replies are text; this is far above any of them.
+/// One non-streaming AI-service body: JSON of a reply, a list of models or
+/// voices, a transcription. Replies are text; this is far above any of them.
 pub const AI_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// A status answer: `/api/ps`, `/api/version`, the AI worker's `/api/ai/status`.
-/// A few hundred bytes in practice; these are asked every half second or from a
-/// page of the admin screen, so the limit is low.
+/// A status answer: the AI worker's `/api/ai/status`, an embedding server's
+/// health. A few hundred bytes in practice; these are asked every half second
+/// or from a page of the admin screen, so the limit is low.
 pub const AI_STATUS_MAX_BYTES: usize = 1024 * 1024;
-
-/// A streamed LLM reply in all (SSE or NDJSON), counted in bytes on the wire.
-pub const AI_STREAM_MAX_BYTES: usize = 32 * 1024 * 1024;
-
-/// One line of such a stream.
-pub const AI_STREAM_LINE_MAX_BYTES: usize = crate::byte_lines::DEFAULT_MAX_LINE_BYTES;
 
 /// The body of a failed response, which is only read for the message in it.
 pub const ERROR_BODY_MAX_BYTES: usize = 64 * 1024;
@@ -585,13 +582,14 @@ mod tests {
         assert_eq!(parse_byte_range(Some("bytes=-3"), 0), NotSatisfiable);
     }
 
-    /// The capped read is written twice, here and in the AI-Router client's
-    /// `body.rs` (the client does not build on ai-router-core, so the app that takes
-    /// that crate does not take ai-router-core with it). The two repositories cannot
-    /// read each other's file, so the same test, with the same cases, is in
-    /// both: a read that one keeps to and the other does not shows here first.
-    /// When this fails, make the same change to the other copy and to this test
-    /// in both
+    /// The capped read is written three times: here, in the AI-Router
+    /// client's `body.rs` and in the LLM wire's `http.rs` (neither of those
+    /// crates builds on ai-router-core, so the app or the chat server that takes
+    /// one does not take ai-router-core with it). A repository that takes a copy
+    /// cannot read this file, so the same test, with the same cases, is in
+    /// each: a read that one keeps to and another does not shows here first.
+    /// When this fails, make the same change to the other copies and to this
+    /// test in each
     /// (ai-router-split-2026-11-02.md, "ずれの恐れがある写し").
     #[tokio::test]
     async fn a_capped_read_keeps_to_its_limit_and_says_so() {
@@ -633,6 +631,29 @@ mod tests {
         assert_eq!(join_url("http://a/", "/b"), "http://a/b");
         assert_eq!(join_url("http://a", "b/c"), "http://a/b/c");
         assert_eq!(join_url("http://a//", "//b"), "http://a/b");
+    }
+
+    /// The copies of the capped read in this repository (here, the client's
+    /// `body.rs`, the LLM wire's `http.rs`) keep one test with the same cases:
+    /// the bodies of `a_capped_read_keeps_to_its_limit_and_says_so` are the
+    /// same, line by line, leading and trailing spaces and blank lines aside.
+    /// A case added to one copy and not the others fails here
+    /// (ai-router-split-2026-11-02.md, "ずれの恐れがある写し"). The copy in
+    /// the app's repository is kept the same by hand.
+    #[test]
+    fn the_copies_of_the_capped_read_keep_one_test() {
+        let body = |relative: &str| {
+            let text = std::fs::read_to_string(std::path::Path::new(crate::source_scan::BACKEND_DIR).join(relative))
+                .unwrap_or_else(|error| panic!("{relative} cannot be read: {error}"));
+            let start = text.find("async fn a_capped_read_keeps_to_its_limit_and_says_so()").unwrap_or_else(|| panic!("{relative} has no copy of the test"));
+            let end = start + text[start..].find("\n    }\n").unwrap_or_else(|| panic!("{relative}: the test's end is not found"));
+            text[start..end].lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+        };
+        let here = body("core/src/http.rs");
+        assert!(here.lines().count() > 20, "the test was not read whole:\n{here}");
+        for copy in ["router/client/src/body.rs", "llm-wire/src/http.rs"] {
+            assert_eq!(body(copy), here, "{copy}'s test of the capped read is not this file's: make the same change in every copy");
+        }
     }
 
     /// AR-34: a client is made here only, and the token header's name is
@@ -718,7 +739,6 @@ mod tests {
     // gateway, whisper, the LLM endpoints) with the AI client.
     const AI_SERVICE_FILES: &[&str] = &[
         "core/src/http.rs",
-        "core/src/llm.rs",
         "src/search/photos.rs",
         "src/services/ai_router.rs",
         "src/services/clip.rs",
@@ -768,9 +788,10 @@ mod tests {
         "core/src/ai_service_client/yue2_turbo.rs",
         "core/src/embedding_server.rs",
         "core/src/gpu_group.rs",
-        "core/src/llm.rs",
-        "core/src/ollama.rs",
-        "core/src/openai_compat.rs",
+        "llm-wire/src/llm.rs",
+        "llm-wire/src/ollama.rs",
+        "llm-wire/src/openai_compat.rs",
+        "llm-wire/src/anthropic_compat.rs",
         "core/src/transcription.rs",
         "src/services/clip.rs",
         "src/workers/photo_index_worker.rs",
@@ -944,6 +965,12 @@ mod tests {
         const FILE_DOWNLOADS: &[&str] = &["src/workers/rag_index_worker/backend.rs"];
         let direct_read = direct_read_pattern();
         let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
+        // The files of this repository's crates are there: a file listed that
+        // moved away would let its reads through without a word. (The app's
+        // backend, `src/`, is not in this repository.)
+        for relative in BOUNDED_READ_FILES.iter().filter(|relative| !relative.starts_with("src/")) {
+            assert!(root.join(relative).is_file(), "{relative} is in BOUNDED_READ_FILES but is not there: list where it is now");
+        }
         for relative in BOUNDED_READ_FILES.iter().filter(|relative| root.join(relative).exists()) {
             let text = std::fs::read_to_string(root.join(relative))
                 .unwrap_or_else(|error| panic!("{relative} is listed but cannot be read: {error}"));
@@ -952,7 +979,7 @@ mod tests {
             if let Some(found) = direct_read.find(&code) {
                 let line = code[..found.start()].matches('\n').count() + 1;
                 panic!(
-                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: the reply of an AI service goes through read_capped, read_text_capped, read_json_capped, read_json_as_capped, read_status_json or read_error_body in common/http.rs",
+                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: the reply of an AI service goes through read_capped, read_text_capped, read_json_capped, read_json_as_capped, read_status_json or read_error_body in common/http.rs (the LLM wire: its own http.rs)",
                     found.as_str().trim_end_matches(".await").trim()
                 );
             }
@@ -1004,7 +1031,7 @@ mod tests {
                 let at = found.get(0).unwrap().start();
                 let line = code[..at].matches('\n').count() + 1;
                 panic!(
-                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: it goes through read_capped, read_text_capped, read_json_capped or read_json_as_capped in common/http.rs, with a limit named for what it reads",
+                    "{relative} (line {line} of its code) reads a reply with reqwest's {}: it goes through read_capped, read_text_capped, read_json_capped or read_json_as_capped in common/http.rs (the LLM wire: its own http.rs), with a limit named for what it reads",
                     found[0].trim().trim_end_matches(".await").trim()
                 );
             }
@@ -1124,6 +1151,56 @@ fn last() {
             .await
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(inner_hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// SD-72: a 3xx from an OpenAI-compatible row's server, asked through the
+    /// external client (`Clients::llm`), is the answer, not a way to the main
+    /// node's loopback. The inner server must see no request at all.
+    #[tokio::test]
+    async fn the_external_client_does_not_follow_a_rows_redirect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn server(response: String) -> (u16, Arc<AtomicUsize>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let hits = Arc::new(AtomicUsize::new(0));
+            let counted = hits.clone();
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let response = response.clone();
+                    tokio::spawn(async move {
+                        let mut buffer = [0u8; 4096];
+                        let _ = stream.read(&mut buffer).await;
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+            (port, hits)
+        }
+
+        let (inner, inner_hits) = server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+        )
+        .await;
+        let (outer, _) = server(format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{inner}/api/chat\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ))
+        .await;
+        let endpoint = llm_wire::openai_compat::Endpoint { base_url: format!("http://127.0.0.1:{outer}/v1"), api_key: None };
+        let error = llm_wire::openai_compat::chat_completion(
+            &Clients::new(None).unwrap().llm().external,
+            &endpoint,
+            &serde_json::json!({"model": "m", "messages": []}),
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("307"), "{error}");
         assert_eq!(inner_hits.load(Ordering::SeqCst), 0);
     }
 

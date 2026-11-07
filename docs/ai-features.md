@@ -73,7 +73,7 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 
 URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
 
-バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (`common::http::RowServer`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `common::llm::LlmClient` を通して呼びます。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
+バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (AI サービスは `ai_router_core::http::RowServer`、Ollama は `llm_wire::ollama::Ollama`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `llm_wire::llm::LlmClient` を通して呼びます (クレート `llm-wire`。[ai-router.md の「Release の crate」](ai-router.md#release-の-crate))。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
 ### キューの同時実行制御
 

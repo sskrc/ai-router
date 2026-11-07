@@ -1,6 +1,6 @@
 # AI-Router の CI。RAG-System の CI から、AI-Router の分だけを持ってきた (ai-router-split-2026-11-02.md)。
 # - backend    : cargo test --workspace / cargo check --workspace --bins / cargo clippy -D warnings。
-#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・ai-harness・ai-router・ai-router-core。
+#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・llm-wire・ai-harness・ai-router・ai-router-core。
 # - frontend   : 共通の部品 (@sskrc/ui-kit) を別のリポジトリ sskrc/ui-kit の Release から vendor/ に置き
 #                (ui-kit-assets.manifest.json の sha256。package.json がそれに合うことも見る)、直下の pnpm の workspace を入れて、
 #                chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く組み込みの例の headless Chrome での確かめ)・

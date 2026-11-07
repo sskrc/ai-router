@@ -14,7 +14,7 @@ use parking_lot::RwLock;
 use ai_router_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome, StatusProbe};
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::embedding_server::EmbeddingServer;
-use ai_router_core::llm::{LlmHttp, LlmServer, ServerState};
+use llm_wire::llm::{LlmHttp, ServerState};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -219,7 +219,7 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
     let mut health = Health::new(&row.service, &row.url);
     health.checked_at = Some(now_ms());
     let started = Instant::now();
-    let (state, error) = match LlmServer::for_endpoint(row, &probes.llm) {
+    let (state, error) = match row.llm_server(&probes.llm) {
         Some(server) => {
             let probe = server.probe(PROBE_TIMEOUT).await;
             health.latency_ms = Some(probe.latency_ms);
@@ -335,7 +335,7 @@ mod tests {
         crate::endpoints::replace(&db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
         let clients = Clients::new(None).unwrap();
         let liveness = Arc::new(Liveness::default());
-        tokio::spawn(run(liveness.clone(), db, Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() }));
+        tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone() }));
         let found = loop {
             let snapshot = liveness.snapshot();
             if snapshot.checked_at.is_some() {
@@ -374,7 +374,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let clients = Clients::new(None).unwrap();
-        let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
+        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone() };
         let row = row("embedding", &url, None);
         let up = probe(&probes, &row).await;
         assert_eq!((up.state, up.error), (Reach::Up, None));

@@ -18,7 +18,7 @@ use std::time::Duration;
 use crate::arbiter::gpu::{GpuGroups, LeaseClass};
 use crate::arbiter::models::{Evictor, ModelKey, ModelUse};
 use crate::config::{AiEndpoint, LlmModel, RowReach};
-use crate::llm::{LlmHttp, LlmServer};
+use llm_wire::llm::LlmHttp;
 
 /// How long a tool of a chat turn (a transcription, a reading aloud) waits
 /// for the models in front of it.
@@ -114,7 +114,7 @@ pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {
 pub async fn evict_model(http: &LlmHttp, endpoints: &[AiEndpoint], key: &ModelKey) {
     let mut seen: HashSet<String> = HashSet::new();
     for endpoint in endpoints.iter().filter(|endpoint| endpoint.group == key.group && endpoint.service.trim() == key.service) {
-        match LlmServer::for_endpoint(endpoint, http) {
+        match endpoint.llm_server(http) {
             Some(server) => {
                 if endpoint.model.as_deref().map(str::trim) == Some(key.model.as_str()) && seen.insert(endpoint.url.clone()) {
                     server.release_model(&key.model).await;

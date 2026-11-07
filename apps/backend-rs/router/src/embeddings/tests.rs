@@ -17,7 +17,6 @@ use axum::routing::{get, post};
 use axum::Router;
 use parking_lot::Mutex;
 use ai_router_core::arbiter::models::Evictor;
-use ai_router_core::llm::LlmHttp;
 use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -119,7 +118,7 @@ fn env_in(rows: Value, policy: &str, gpu: &'static GpuGroups, configure: impl Fn
     let db = Db::open_in_memory();
     crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
     let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
-    let mut serving = Serving::new(LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap()), gpu, Default::default());
+    let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), gpu, Default::default());
     configure(&mut serving);
     let state = AppState::testing(db, Arc::new(Liveness::default()), Arc::new(serving));
     Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }

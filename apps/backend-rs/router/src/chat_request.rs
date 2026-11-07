@@ -1,5 +1,5 @@
 //! A chat request as the router holds it, whichever API family it came in by:
-//! the shape `ai_router_core::llm::LlmClient` takes (Ollama-shaped messages, tools in
+//! the shape `llm_wire::llm::LlmClient` takes (Ollama-shaped messages, tools in
 //! OpenAI's `function` form), and what the router decides by (the model, the
 //! class asked for, the thinking asked for). `openai_wire` and
 //! `anthropic_wire` read a family's request into it and write the reply back
@@ -8,7 +8,7 @@
 use crate::api::ApiError;
 use axum::http::StatusCode;
 use ai_router_core::arbiter::gpu::LeaseClass;
-use ai_router_core::llm_call::{CallOptions, ResponseFormat, ToolChoice};
+use llm_wire::llm_call::{CallOptions, ResponseFormat, ToolChoice};
 use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
 use rand::RngCore;
 use serde_json::Value;
@@ -182,7 +182,7 @@ pub fn call_id(given: &str, prefix: &str) -> String {
 }
 
 /// How the `usage` of a reply reads: what was read and what was written.
-pub fn usage_of(reply: &ai_router_core::llm::AssistantReply) -> (u64, u64) {
+pub fn usage_of(reply: &llm_wire::llm::AssistantReply) -> (u64, u64) {
     reply.usage.map_or((0, 0), |usage| (usage.prompt_tokens, usage.completion_tokens))
 }
 
@@ -213,7 +213,7 @@ pub trait StreamWriter: Send {
     fn thinking(&mut self, text: &str) -> Vec<String>;
     fn content(&mut self, text: &str) -> Vec<String>;
     /// The reply is whole: close what is open and say how it ended.
-    fn finish(&mut self, reply: &ai_router_core::llm::AssistantReply) -> Vec<String>;
+    fn finish(&mut self, reply: &llm_wire::llm::AssistantReply) -> Vec<String>;
     /// The reply broke off: say so with `code`.
     fn fail(&mut self, code: &str) -> Vec<String>;
 }

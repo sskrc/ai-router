@@ -37,7 +37,7 @@ RAG-System (`sskrc/RAG-System-2`、非公開) の `main` の `1ee600dc87b69d1a10
 
 | こちら | あちら (RAG-System) | 何の写しか | 試験 |
 | --- | --- | --- | --- |
-| `apps/backend-rs/router/client/src/body.rs`・`core/src/http.rs` の上限付きの読み取り | 同じファイル (`rag-core` の `http.rs`) | 上限付きの本文の読み取り | `a_capped_read_keeps_to_its_limit_and_says_so` が両方の `mod tests` に |
+| `apps/backend-rs/router/client/src/body.rs`・`core/src/http.rs`・`llm-wire/src/http.rs` (L1 で足した) の上限付きの読み取り | 同じファイル (`rag-core` の `http.rs`) | 上限付きの本文の読み取り | `a_capped_read_keeps_to_its_limit_and_says_so` がどれの `mod tests` にも |
 | `apps/e2e-kit/chrome.mjs` | `apps/frontend-web/e2e/lib.mjs` の汎用の半分 | headless Chrome の道具 | 25 個の宣言の指紋 (`ff5345c40dea3a76`): `ai-router-admin/src/e2eKitCopy.test.ts` と、向こうの `e2eLibCopy.test.ts` |
 | `apps/chat-ui/src/__tests__/sourceGraph.ts` の `specifiersOfText` | `apps/frontend-web/src/__tests__/sourceImports.ts` | import の読み取り | 同じ 12 形の事例: `sourceGraphCopy.test.ts` と向こうの `sourceImportsCopy.test.ts` |
 | `apps/backend-rs/router/src/speech_text.rs` の `parse`・`seconds` | `src/services/speech/wav.rs` (RAG-System) | PCM の WAV のヘッダー | 同じ試験が両方に元からある。向こうが `seconds` だけを使うので、AI-Router の返答に長さを持たせて向こうの写しを消せる (持ち越し) |

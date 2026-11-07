@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 /// (gpu1, remote1, ...); endpoints sharing a group never run concurrently.
 pub const DEFAULT_AI_ENDPOINT_GROUP: &str = "gpu1";
 /// Group an `openai` or `anthropic` row gets when the operator leaves it blank
-/// (`LlmProvider::default_group`).
+/// ([`default_llm_group`]).
 pub const DEFAULT_OPENAI_ENDPOINT_GROUP: &str = "cloud";
 /// The most calls a row may be set to take at once (`AiEndpoint::max_parallel`).
 pub const MAX_PARALLEL_CALLS: u32 = 64;
@@ -12,8 +12,32 @@ pub const MAX_PARALLEL_CALLS: u32 = 64;
 /// (some reasoning models reject the field).
 pub const DEFAULT_LLM_TEMPERATURE: &str = "0.2";
 
-pub use crate::llm::LlmProvider;
 pub use crate::thinking::{ThinkingLevel, ThinkingSupport, ThinkingWire};
+use llm_wire::llm::{LlmHttp, LlmProvider, LlmRow, LlmServer, OllamaWindow};
+
+/// The group of an LLM row whose operator left it blank. A hosted API
+/// (`LlmProvider::hosted_by_default`) occupies no local GPU, so it must not
+/// share `gpu1` with the local models: every chat turn would evict the batch
+/// models for nothing. A local llama-server that does sit on the GPU is put in
+/// `gpu1` explicitly.
+pub fn default_llm_group(provider: LlmProvider) -> &'static str {
+    if provider.hosted_by_default() {
+        DEFAULT_OPENAI_ENDPOINT_GROUP
+    } else {
+        DEFAULT_AI_ENDPOINT_GROUP
+    }
+}
+
+/// The window an Ollama is asked for when its row states none
+/// (`llm_wire::llm::OllamaWindow`): the model's own inside
+/// `AI_OLLAMA_NUM_CTX_MIN`..`AI_OLLAMA_NUM_CTX_MAX`, the wire's bounds where
+/// either is unset. Every catalog of the process takes this one, so every call
+/// of a row asks for the same window.
+pub fn ollama_window() -> OllamaWindow {
+    let default = OllamaWindow::default();
+    let bound = |name: &str| crate::env::env_optional_usize(name).map(|tokens| tokens as u64);
+    OllamaWindow::new(bound("AI_OLLAMA_NUM_CTX_MIN").unwrap_or(default.min()), bound("AI_OLLAMA_NUM_CTX_MAX").unwrap_or(default.max()))
+}
 
 /// One AI service endpoint: which model service it is, where it listens,
 /// and which physical resource (group) it occupies while working.
@@ -67,7 +91,7 @@ pub struct AiEndpoint {
     /// LLM rows: whether the model takes images, for a server that cannot be
     /// asked (a hosted API). Absent = what the server says; a server that
     /// says nothing takes images on a row checked for captions only
-    /// (`LlmClient::image_capability`).
+    /// (`LlmModel::wire`, `LlmClient::image_capability`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
     /// LLM rows: whether what the chat's read tools return waits for the
@@ -263,6 +287,13 @@ impl AiEndpoint {
         let own = self.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
         own.or_else(|| LlmProvider::of(&self.service)?.api_key_env().and_then(crate::env::env_optional_string))
     }
+
+    /// The LLM server of the row, asked with the row's key; `None` when the
+    /// row is not an LLM (whisper, OCR, faces, CLIP).
+    pub fn llm_server(&self, http: &LlmHttp) -> Option<LlmServer> {
+        let provider = LlmProvider::of(&self.service)?;
+        Some(LlmServer::new(provider, &self.url, self.api_key_to_send(), http))
+    }
 }
 
 /// Whether a row can be used: a service this build knows, and a URL.
@@ -382,7 +413,9 @@ pub fn check_ai_endpoints(rows: &[AiEndpoint], errors: &mut Vec<crate::settings:
 
 /// An LLM row as the chat and caption code use it: the row's own model,
 /// resolved id and label, and the parsed temperature. It is called through
-/// `common::llm::LlmClient`.
+/// `llm_wire::llm::LlmClient`, as what of it a call reads ([`Self::wire`]);
+/// the rest (its group, its slots, what it is assigned to) is the queue's
+/// here, which the wire does not know.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LlmModel {
     pub id: String,
@@ -464,6 +497,26 @@ impl LlmModel {
             thinking_wire: endpoint.thinking_wire.filter(|wire| provider.thinking_wires().contains(wire)),
             max_parallel: endpoint.max_parallel.map_or(1, |limit| limit.clamp(1, MAX_PARALLEL_CALLS) as usize),
         })
+    }
+
+    /// What a call of the row reads (`llm_wire::llm::LlmClient::new`). A row
+    /// the captions are assigned to is taken to see images when neither its
+    /// server nor its `images` says: the admin chose it for pictures.
+    pub fn wire(&self) -> LlmRow {
+        LlmRow {
+            id: self.id.clone(),
+            provider: self.provider,
+            url: self.url.clone(),
+            api_key: self.api_key.clone(),
+            model: self.model.clone(),
+            temperature: self.temperature,
+            context_length: self.context_length,
+            images: self.images.or(self.caption.then_some(true)),
+            thinking: self.thinking,
+            thinking_level: self.thinking_level,
+            thinking_levels: self.thinking_levels.clone(),
+            thinking_wire: self.thinking_wire,
+        }
     }
 
     /// The row as an endpoint again (for code that still takes `AiEndpoint`).
@@ -610,6 +663,23 @@ pub fn default_ai_endpoints() -> Vec<AiEndpoint> {
     installed_ai_endpoints(crate::env::env_optional_string("AI_INSTALLED_SERVICES").as_deref())
 }
 
+/// Where a service the setup installs on this host listens, its list's `port`
+/// given: Ollama's bind is the setup's `OLLAMA_HOST` (an address of all
+/// interfaces is reached on the loopback).
+#[cfg(test)]
+fn local_url(service: &str, port: u16) -> String {
+    let bind = (service == "ollama").then(|| crate::env::env_optional_string("OLLAMA_HOST")).flatten();
+    let host_port = bind
+        .map(|bind| bind.trim().trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string())
+        .filter(|bind| !bind.is_empty())
+        .map(|bind| match bind.strip_prefix("0.0.0.0:") {
+            Some(port) => format!("127.0.0.1:{port}"),
+            None => bind,
+        })
+        .unwrap_or_else(|| format!("127.0.0.1:{port}"));
+    format!("http://{host_port}")
+}
+
 /// [`default_ai_endpoints`] for the services `installed` names (space
 /// separated); `None` = every service the list installs.
 #[cfg(test)]
@@ -620,10 +690,7 @@ fn installed_ai_endpoints(installed: Option<&str>) -> Vec<AiEndpoint> {
         .filter(|service| service.install.is_some() && installed(&service.name))
         .filter_map(|service| {
             let port = service.port?;
-            let url = match LlmProvider::of(&service.name) {
-                Some(provider) => provider.local_url(port),
-                None => format!("http://127.0.0.1:{port}"),
-            };
+            let url = local_url(&service.name, port);
             let mut row = AiEndpoint::new(&service.name, &url, DEFAULT_AI_ENDPOINT_GROUP);
             row.model = service.model.clone();
             Some(row)
@@ -903,11 +970,12 @@ mod ai_endpoint_tests {
         assert_eq!(services(Some("whisper yomitoku clip")), ["whisper", "yomitoku", "clip"]);
         assert!(services(Some("")).is_empty());
         assert_eq!(installed_ai_endpoints(Some("whisper"))[0].url, "http://127.0.0.1:8604");
-        assert_eq!(LlmProvider::Ollama.local_url(11434), "http://127.0.0.1:11434");
+        assert_eq!(local_url("ollama", 11434), "http://127.0.0.1:11434");
         crate::env::set_for_test("OLLAMA_HOST", Some("0.0.0.0:11500"));
-        assert_eq!(LlmProvider::Ollama.local_url(11434), "http://127.0.0.1:11500");
+        assert_eq!(local_url("ollama", 11434), "http://127.0.0.1:11500");
+        assert_eq!(local_url("whisper", 8604), "http://127.0.0.1:8604", "the bind is Ollama's alone");
         crate::env::set_for_test("OLLAMA_HOST", Some("http://10.0.0.3:11434"));
-        assert_eq!(LlmProvider::Ollama.local_url(11434), "http://10.0.0.3:11434");
+        assert_eq!(local_url("ollama", 11434), "http://10.0.0.3:11434");
         crate::env::set_for_test("OLLAMA_HOST", None);
     }
 
@@ -1000,6 +1068,76 @@ mod ai_endpoint_tests {
         let saved = serde_json::to_value(&rows[3]).unwrap();
         assert_eq!((saved["thinking"].as_str(), saved["thinking_wire"].as_str()), (Some("none"), Some("between_tools")));
         assert!(serde_json::to_value(&rows[2]).unwrap().get("thinking").is_none(), "auto is not written back");
+    }
+
+    /// A row keeps only the depths its family sends (thinking-levels-all-2026-10-24.md):
+    /// what the user may choose and the row's own depth alike.
+    #[test]
+    fn a_row_keeps_only_the_depths_its_family_sends() {
+        use ThinkingLevel::*;
+        let all = r#"["minimal","low","medium","high","xhigh","max"]"#;
+        let rows = parse_ai_endpoints(&format!(
+            r#"[{{"group":"","service":"openai","url":"http://x/v1","model":"g","thinking_level":"max","thinking_levels":{all}}},
+                {{"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking_level":"minimal","thinking_levels":{all}}},
+                {{"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking_level":"high","thinking_levels":{all}}}]"#
+        ));
+        let models = llm_models(&rows, &Default::default());
+        let depths = |row: &LlmModel| (row.thinking_level, row.thinking_levels.clone());
+        assert_eq!(depths(&models[0]), (None, vec![Minimal, Low, Medium, High, Xhigh]), "max is not OpenAI's");
+        assert_eq!(depths(&models[1]), (None, vec![Low, Medium, High, Xhigh, Max]), "minimal is not Anthropic's");
+        assert_eq!(depths(&models[2]), (Some(High), vec![Low, Medium, High]));
+    }
+
+    /// What a call of a row reads is the row's (`LlmModel::wire`), and a row
+    /// the captions are assigned to sees images unless its `images` says no.
+    #[test]
+    fn a_call_reads_the_rows_own_and_a_caption_row_sees_images() {
+        use crate::ai_backends::AiAssignments;
+        let rows = parse_ai_endpoints(
+            r#"[{"group":"","service":"openai","url":"https://x/v1","model":"a","id":"a","api_key":"k","temperature":"0.4","context_length":9000,"thinking":"toggle","thinking_level":"low","thinking_levels":["high","low"],"thinking_wire":"chat_template_kwargs"},
+                {"group":"","service":"openai","url":"https://x/v1","model":"b","id":"b","images":false},
+                {"group":"","service":"openai","url":"https://x/v1","model":"c","id":"c"}]"#,
+        );
+        let wire = |caption: &[&str]| {
+            let assignments = AiAssignments { caption: Some(caption.iter().map(|id| id.to_string()).collect()), ..Default::default() };
+            llm_models(&rows, &assignments).iter().map(LlmModel::wire).collect::<Vec<_>>()
+        };
+        let plain = wire(&[]);
+        let a = &plain[0];
+        assert_eq!((a.id.as_str(), a.provider, a.url.as_str(), a.api_key.as_deref(), a.model.as_str()), ("a", LlmProvider::OpenAi, "https://x/v1", Some("k"), "a"));
+        assert_eq!((a.temperature, a.context_length, a.thinking, a.thinking_level), (Some(0.4), Some(9000), Some(ThinkingSupport::Toggle), Some(ThinkingLevel::Low)));
+        assert_eq!((a.thinking_levels.clone(), a.thinking_wire), (vec![ThinkingLevel::Low, ThinkingLevel::High], Some(ThinkingWire::ChatTemplateKwargs)));
+        assert_eq!(plain.iter().map(|row| row.images).collect::<Vec<_>>(), [None, Some(false), None]);
+        let captioned = wire(&["a", "b", "c"]);
+        assert_eq!(captioned.iter().map(|row| row.images).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)], "the row's own no stands");
+    }
+
+    /// Only an LLM row has an LLM server, asked with the row's key.
+    #[test]
+    fn only_an_llm_row_has_an_llm_server() {
+        let http = crate::http::Clients::new(None).unwrap().llm();
+        assert!(AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1").llm_server(&http).is_none());
+        let ollama = AiEndpoint::new("ollama", "http://127.0.0.1:11434/", "gpu1").llm_server(&http).unwrap();
+        assert_eq!(ollama.base_url(), "http://127.0.0.1:11434");
+        assert!(AiEndpoint::new("anthropic", "https://api.anthropic.com", "cloud").llm_server(&http).is_some());
+    }
+
+    /// The window an Ollama is asked for is the environment's where it says
+    /// one, the wire's bounds where it does not.
+    #[test]
+    fn the_ollama_window_is_the_environments() {
+        let window = |min: Option<&str>, max: Option<&str>| {
+            crate::env::set_for_test("AI_OLLAMA_NUM_CTX_MIN", min);
+            crate::env::set_for_test("AI_OLLAMA_NUM_CTX_MAX", max);
+            let window = ollama_window();
+            crate::env::set_for_test("AI_OLLAMA_NUM_CTX_MIN", None);
+            crate::env::set_for_test("AI_OLLAMA_NUM_CTX_MAX", None);
+            (window.min(), window.max())
+        };
+        assert_eq!(window(None, None), (8192, 32768));
+        assert_eq!(window(Some("4096"), None), (4096, 32768));
+        assert_eq!(window(None, Some("65536")), (8192, 65536));
+        assert_eq!(window(Some("16384"), Some("4096")), (16384, 16384), "a ceiling below the floor is the floor");
     }
 
     /// A row takes one call at a time unless the admin says more; a value

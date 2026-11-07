@@ -14,7 +14,7 @@
 //! is asked the plain OpenAI call, which takes no such field.
 
 use crate::config::{row_reach, AiEndpoint, RowReach};
-use crate::llm::LlmHttp;
+use llm_wire::llm::LlmHttp;
 use serde_json::{json, Value};
 use std::time::Duration;
 

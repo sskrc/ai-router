@@ -64,12 +64,13 @@ pub(crate) fn join_url(base: &str, path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The capped read is written twice, here and in ai-router-core's `http.rs`
-    /// (the client does not build on ai-router-core, so the app that takes this crate
-    /// does not take ai-router-core with it). The two repositories cannot read each
-    /// other's file, so the same test, with the same cases, is in both: a read
-    /// that one keeps to and the other does not shows here first. When this
-    /// fails, make the same change to the other copy and to this test in both
+    /// The capped read is written three times: here, in ai-router-core's
+    /// `http.rs` and in the LLM wire's `http.rs` (the client builds on neither,
+    /// so the app that takes this crate does not take them with it). A
+    /// repository that takes a copy cannot read the others' files, so the same
+    /// test, with the same cases, is in each: a read that one keeps to and
+    /// another does not shows here first. When this fails, make the same change
+    /// to the other copies and to this test in each
     /// (ai-router-split-2026-11-02.md, "ずれの恐れがある写し").
     #[tokio::test]
     async fn a_capped_read_keeps_to_its_limit_and_says_so() {

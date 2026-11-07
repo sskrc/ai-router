@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// The backend's directory (apps/backend-rs), which holds the crates: the
 /// backend's sources in `src/`, ai-router-core's in `core/src/`, the contract's in
-/// `contract/src/`
+/// `contract/src/`, the LLM wire's in `llm-wire/src/`
 /// (architecture-review-workspace-2026-10-19.md).
 pub const BACKEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 
@@ -86,7 +86,7 @@ fn only_for_tests(root: &Path, path: &Path) -> bool {
     }
 }
 
-/// Every `.rs` file of the three crates, with its path relative to the backend's
+/// Every `.rs` file of those crates, with its path relative to the backend's
 /// directory (`src/api/files.rs`, `core/src/env.rs`), except the modules only
 /// the tests build ([`only_for_tests`]).
 pub fn rust_sources() -> Vec<(String, PathBuf)> {
@@ -98,8 +98,9 @@ pub fn rust_sources_all() -> Vec<(String, PathBuf)> {
     let root = Path::new(BACKEND_DIR);
     let mut files = Vec::new();
     // The crates this tree has: a repository that holds some of them (AI-Router's
-    // has no backend) scans those.
-    let mut stack: Vec<PathBuf> = ["src", "core/src", "contract/src"].iter().map(|dir| root.join(dir)).filter(|dir| dir.is_dir()).collect();
+    // has no backend) scans those. The wire of the LLM APIs (`llm-wire`) is
+    // ai-router-core's pieces taken out, held to the same rules.
+    let mut stack: Vec<PathBuf> = ["src", "core/src", "contract/src", "llm-wire/src"].iter().map(|dir| root.join(dir)).filter(|dir| dir.is_dir()).collect();
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

@@ -11,7 +11,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/harness/` (クレート `ai-harness`、`ai-router-core` だけに頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
+- `apps/backend-rs/harness/` (クレート `ai-harness`、`ai-router-core` と LLM の API の口 `llm-wire` に頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
   - `contract.rs` / `host_tools.rs` / `tool_index.rs`: 呼び手との取り決め (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)、ターンが持つ呼び手の組 (`HostToolSet`)、名前でツールの事実を引く索引 (`ToolIndex`)
   - `ports.rs` / `loop_context.rs`: ループが頼む口 (設定・確認待ちのカードの店・会話のファイルの店・呼び手を作る口 `OwnHosts`・`run_code` の入出力 `CodeFiles`・画像の写し `ImageCopies`・死活 `Reachability`) と、ループの文脈 (`ChatContext`・`ChatState`)
   - `turn_loop.rs` / `agent_step.rs` / `llm_calls.rs`: ターンのループ (`run_turn`)、1 段、行の選び方と呼び出し
@@ -33,7 +33,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 ツールは毎回、API の `tools` パラメータとして渡し (native tool calling)、呼ぶかどうかはモデルが決めます。
 これは Ollama (`/api/chat`) でも OpenAI 互換 API (`chat/completions`) でも同じで、JSON プロンプト方式への切り替えやフォールバックは無く、その設定もありません。
 
-使う LLM は、AI-Router の `GET /v1/models` の行か束です (リクエストの `model_id`、指定が無ければ割り当て (`ai_assignments.chat`、AI-Router のモデルの `id`))。`model` にその `id` をそのまま入れて AI-Router に頼み、行・束の解決は AI-Router が `ai-harness` の `llm_calls.rs` でします (ワイヤ形式は `common/openai_compat.rs`)。この backend は LLM の行を自分で選びません。
+使う LLM は、AI-Router の `GET /v1/models` の行か束です (リクエストの `model_id`、指定が無ければ割り当て (`ai_assignments.chat`、AI-Router のモデルの `id`))。`model` にその `id` をそのまま入れて AI-Router に頼み、行・束の解決は AI-Router が `ai-harness` の `llm_calls.rs` でします (ワイヤ形式は `llm-wire` の `openai_compat.rs`・`anthropic_compat.rs`・`ollama.rs`)。この backend は LLM の行を自分で選びません。
 
 同時に走るターンは、全体で `AI_CHAT_MAX_TURNS` (既定 16)・1 人で `AI_CHAT_MAX_TURNS_PER_USER` (既定 3) までです。超えて始めるターンは、書き込む前に `429` と `{"error":"chat_busy"}` で断ります (0 でその上限を使いません)。LLM の行の枠 (`max_parallel`) は利用者ごとの順番で渡し、枠を待つ上限は AI-Router の設定ファイルの `[turns] slot_wait_seconds` (既定 600 秒)、2 秒を超えて待つと状態の出来事 `slot_wait` で「順番待ち (前に N 件)」を出します。詳しくは [ai-features.md](ai-features.md) の「LLM の行の枠と、ターンの上限」。
 

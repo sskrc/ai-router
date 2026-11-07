@@ -4,13 +4,17 @@
 //! transcription and the Whisper service. The backend (the fs crate) re-exports
 //! these modules as `fs::common::*`; an AI node builds this crate alone
 //! (architecture-review-workspace-2026-10-19.md).
+//!
+//! The wire of the LLM APIs (a row ready to call, each family's wire, a call's
+//! options) is a crate of its own, `llm-wire`, which this crate builds on and
+//! which knows nothing of the queue here (the slots, the bundles, the GPU
+//! groups; chat-product-split-2026-11-07.md section 6, step L1).
 
 // What AI-Router answers, in the contract crate; the old paths stay.
 pub use ai_contract::{ai_services, byte_lines, thinking};
 
 pub mod ai_backends;
 pub mod ai_service_client;
-pub mod anthropic_compat;
 pub mod arbiter;
 pub mod audit;
 pub mod backend_runtime;
@@ -29,24 +33,18 @@ pub mod gpu_memory;
 pub mod gpu_inventory;
 pub mod http;
 pub mod inode;
-pub mod keyed_locks;
 pub mod language;
-pub mod llm;
-pub mod llm_call;
 pub mod llm_bundles;
 pub mod llm_slots;
 pub mod logging;
 pub mod loopback_owner;
 pub mod native_binaries;
-pub mod ollama;
-pub mod openai_compat;
 pub mod process;
 pub mod row_choice;
 pub mod scratch;
 pub mod settings;
 pub mod setup_constants;
 pub mod text_tokens;
-pub mod tool_draft;
 pub mod tool_policy;
 pub mod transcription;
 pub mod util;
@@ -59,3 +57,6 @@ pub mod source_scan;
 // The setup (ai-router-setup.sh, setup/) held to what it decided, and the helpers that render it.
 #[cfg(any(test, feature = "test-support"))]
 pub mod setup_script;
+// The rules of the workspace's callers of the LLM wire (`llm-wire`).
+#[cfg(test)]
+mod llm_wire_callers;

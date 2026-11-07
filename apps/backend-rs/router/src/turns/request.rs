@@ -128,7 +128,7 @@ const ROLES: [&str; 4] = ["user", "assistant", "tool", "system"];
 /// The keys of a message the loop reads: the rest is dropped, so a caller does
 /// not make a message the router never wrote say what it likes in a field the
 /// model's server reads.
-const MESSAGE_KEYS: [&str; 5] = ["role", "content", "tool_calls", "tool_call_id", ai_router_core::llm::WIRE_BLOCKS];
+const MESSAGE_KEYS: [&str; 5] = ["role", "content", "tool_calls", "tool_call_id", llm_wire::llm::WIRE_BLOCKS];
 
 impl TurnBody {
     pub fn parse(bytes: &[u8]) -> Result<Self, ApiError> {

@@ -10,6 +10,7 @@
 //! (`metadata`, `done`) are the caller's to send, once the turn is over.
 
 use super::*;
+use ai_contract::call::ContextUsage;
 
 /// An event of the loop, but a tool's result (`ToolResult`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

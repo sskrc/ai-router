@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 
 pub mod answers;
 pub mod args;
-pub mod call;
 pub mod chat_files;
 pub mod contract;
 pub mod error_text;
@@ -24,7 +23,6 @@ pub mod wire;
 
 pub use answers::*;
 pub use args::*;
-pub use call::*;
 pub use chat_files::*;
 pub use contract::*;
 pub use error_text::*;

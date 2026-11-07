@@ -229,7 +229,7 @@ fn env_with(rows: Value, bundles: Value, policy: &str, configure: impl FnOnce(&m
     crate::endpoints::replace(&db, &table).unwrap();
     crate::bundles::replace(&db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
     let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
-    let mut serving = Serving::new(LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
+    let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default());
     configure(&mut serving);
     let state = AppState::testing(db, Arc::new(Liveness::default()), Arc::new(serving));
     Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }
@@ -1069,7 +1069,7 @@ async fn a_request_without_options_sends_none() {
         assert_eq!(o["options"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["num_ctx"], "{o}");
         assert!(o.get("format").is_none());
         // The Anthropic API's own `max_tokens` of the request is not the row's default.
-        assert_eq!(c["max_tokens"], json!(ai_router_core::anthropic_compat::DEFAULT_MAX_TOKENS));
+        assert_eq!(c["max_tokens"], json!(llm_wire::anthropic_compat::DEFAULT_MAX_TOKENS));
         for key in ["stop_sequences", "tool_choice"] {
             assert!(c.get(key).is_none(), "{key} in {c}");
         }

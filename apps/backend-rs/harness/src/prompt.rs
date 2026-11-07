@@ -75,7 +75,7 @@ pub fn assistant_message_from_reply(reply: &AssistantReply) -> Value {
     // What the family needs back within the turn (an Anthropic reply's
     // thinking blocks); never stored, so a later turn sends none.
     if let Some(blocks) = &reply.wire_blocks {
-        map.insert(ai_router_core::llm::WIRE_BLOCKS.to_string(), blocks.clone());
+        map.insert(llm_wire::llm::WIRE_BLOCKS.to_string(), blocks.clone());
     }
     Value::Object(map)
 }

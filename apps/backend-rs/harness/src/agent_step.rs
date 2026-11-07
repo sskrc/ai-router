@@ -301,7 +301,7 @@ impl<'a> AgentLoop<'a> {
         let events = self.streams().then_some(self.tx);
         let reply = match chat_once(
             self.state,
-            self.models.client(),
+            self.models.call(),
             self.uid,
             self.messages.clone(),
             tools_offered.then(|| self.tools.schema().to_vec()),
@@ -725,7 +725,7 @@ mod tests {
     use super::*;
     use crate::testing::{files_hosts, test_chat};
     use ai_router_core::config::parse_ai_endpoints;
-    use ai_router_core::llm::ContextUsage;
+    use llm_wire::llm::ContextUsage;
 
     /// A chat completions server that streams its replies in order, one a
     /// request.

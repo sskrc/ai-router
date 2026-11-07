@@ -5,12 +5,14 @@
 # - host-contract (ai-host-contract): what an app that hosts a turn reads and
 #   writes (its tools, the events, how a tool fails).
 # - router/client (ai-router-client): the typed client of the API.
+# - llm-wire (llm-wire): the wire of the LLM APIs (a row ready to call, each
+#   family's wire), which knows no queue; a chat server takes it too.
 # - harness (ai-harness): the chat's loop and the tools it runs itself.
 # - router (ai-router): the server.
 # - core (ai-router-core): the foundations the server and the harness build on. A copy
 #   of the first app's foundations, kept apart from it (ai-router-split-2026-11-02.md).
 [workspace]
-members = ["core", "contract", "host-contract", "router", "router/client", "harness"]
+members = ["core", "contract", "host-contract", "llm-wire", "router", "router/client", "harness"]
 resolver = "2"
 
 [workspace.package]

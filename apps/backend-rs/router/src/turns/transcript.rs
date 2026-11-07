@@ -34,7 +34,7 @@ pub fn settle_dangling(append: &mut [Value]) {
         if calls.is_empty() {
             message.remove("tool_calls");
         }
-        message.remove(ai_router_core::llm::WIRE_BLOCKS);
+        message.remove(llm_wire::llm::WIRE_BLOCKS);
     }
 }
 

@@ -1,30 +1,32 @@
 //! One LLM row, ready to call, whichever API family serves it
 //! (architecture-review-llm-client-2026-10-18.md AR-58).
 //!
-//! The endpoint table's LLM rows are served by three families: Ollama's native
-//! API (`common::ollama`), an OpenAI-compatible `/chat/completions`
-//! (`common::openai_compat`: llama-server, OpenAI, the compatibility layer of
-//! Gemini) and Anthropic's Messages API (`common::anthropic_compat`,
-//! anthropic-llm-provider-2026-10-22.md). This file is the one place that asks which. The
-//! chat's turns, the description of an image, the index's captions, what a
-//! model takes (images, its window), the chat's loading line, the liveness
-//! probes, emptying a group's GPU and the benchmark call [`LlmClient`] (a
-//! row) or [`LlmServer`] (an endpoint), whose family is private. A fourth
-//! family is a variant here and nowhere else; the test at the bottom fails
-//! when a family is told apart outside this file.
+//! An LLM row is served by one of three families: Ollama's native API
+//! (`ollama`), an OpenAI-compatible `/chat/completions` (`openai_compat`:
+//! llama-server, OpenAI, the compatibility layer of Gemini) and Anthropic's
+//! Messages API (`anthropic_compat`, anthropic-llm-provider-2026-10-22.md).
+//! This file is the one place that asks which. A chat's steps, the description
+//! of an image, what a model takes (images, its window), a loading line, a
+//! liveness probe, letting go of a model and a benchmark call [`LlmClient`] (a
+//! row) or [`LlmServer`] (a server), whose family is private. A fourth family
+//! is a variant here and nowhere else; a test of the workspace that takes this
+//! crate (ai-router-core's `llm_wire_callers.rs`) fails when a family is told
+//! apart outside this file.
+//!
+//! Which row a call goes to, whose turn a row's slots are and which model a
+//! device holds are the caller's: a row comes in as an [`LlmRow`], and the
+//! wire knows nothing of the queue in front of it.
 //!
 //! Messages are built in the shape the agent loop has always used (Ollama's:
 //! `images: [b64]` on a message, tool-call arguments as an object); the
 //! OpenAI and Anthropic sides convert them when they send
 //! (`openai_compat::convert_messages`, `anthropic_compat::convert_messages`).
 
-use crate::ai_backends::RowField;
 use crate::anthropic_compat as ant;
-use crate::config::{AiEndpoint, LlmModel, DEFAULT_AI_ENDPOINT_GROUP, DEFAULT_OPENAI_ENDPOINT_GROUP};
 use crate::llm_call::{self, CallCheck, CallField, CallOptions, FinishReason};
 use crate::ollama::{Ollama, OllamaError, PullModel, ShowCache};
 use crate::openai_compat as oai;
-use crate::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingLevel, ThinkingMode, ThinkingSupport, ThinkingWire};
+use ai_contract::thinking::{refusal_names_thinking, ThinkingAsk, ThinkingFacts, ThinkingLevel, ThinkingMode, ThinkingSupport, ThinkingWire};
 use base64::Engine as _;
 use futures::StreamExt;
 use reqwest::StatusCode;
@@ -65,19 +67,16 @@ impl LlmProvider {
         }
     }
 
-    /// The group of a row whose operator left it blank. A cloud API occupies
-    /// no local GPU, so it must not share `gpu1` with the local models:
-    /// every chat turn would evict the batch models for nothing. A local
-    /// llama-server that does sit on the GPU is put in `gpu1` explicitly.
-    pub fn default_group(self) -> &'static str {
-        match self {
-            Self::Ollama => DEFAULT_AI_ENDPOINT_GROUP,
-            Self::OpenAi | Self::Anthropic => DEFAULT_OPENAI_ENDPOINT_GROUP,
-        }
+    /// Whether a row of the family is, unless its operator says otherwise, a
+    /// hosted API, which holds no device of the caller's: an OpenAI-compatible
+    /// or an Anthropic server may be a cloud's, an Ollama is the caller's own.
+    /// A local llama-server that does sit on a GPU is the operator's to say.
+    pub fn hosted_by_default(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Anthropic)
     }
 
     /// The ways a row of the family may say whether its model thinks
-    /// (`AiEndpoint::thinking_wire`), the default first; empty for a family
+    /// ([`LlmRow::thinking_wire`]), the default first; empty for a family
     /// that has one way (Ollama's `think`).
     pub fn thinking_wires(self) -> &'static [ThinkingWire] {
         match self {
@@ -110,22 +109,19 @@ impl LlmProvider {
         self.thinking_levels()
     }
 
-    /// The fields a row of the family takes (`ai_backends::traits`): the
-    /// images switch where
-    /// the server cannot be asked (Ollama's `/api/show` answers it); no
-    /// temperature for Anthropic, whose current models refuse sampling
-    /// values with a 400.
-    pub fn row_fields(self) -> &'static [RowField] {
-        use RowField::*;
-        match self {
-            Self::Ollama => &[Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark],
-            Self::OpenAi => &[
-                Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark,
-            ],
-            Self::Anthropic => {
-                &[Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]
-            }
-        }
+    /// Whether the family's server always says whether its model takes
+    /// images (Ollama's `/api/show`), so a row has nothing to say of it
+    /// ([`LlmRow::images`]).
+    pub fn server_says_images(self) -> bool {
+        matches!(self, Self::Ollama)
+    }
+
+    /// Whether the family's models take the sampling fields (`temperature`,
+    /// `top_p`): Anthropic's current models refuse them with a 400
+    /// (chat-features-2026-10-22.md T, decision 9), so a row of it has no
+    /// temperature and a call's are left out ([`Self::check_call`]).
+    pub fn takes_sampling(self) -> bool {
+        !matches!(self, Self::Anthropic)
     }
 
     /// What a call's options (`CallOptions`) mean to the family: the fields
@@ -136,8 +132,7 @@ impl LlmProvider {
         let mut check = CallCheck::default();
         for field in options.fields_set() {
             match (self, field) {
-                // Anthropic's current models refuse the sampling fields with a 400.
-                (Self::Anthropic, CallField::Temperature | CallField::TopP) => check.ignored.push(field),
+                (_, CallField::Temperature | CallField::TopP) if !self.takes_sampling() => check.ignored.push(field),
                 // Ollama has no way to force a tool.
                 (Self::Ollama, CallField::ToolChoice) => check.unsupported.push(field),
                 // Anthropic takes a schema, not "any JSON object".
@@ -150,28 +145,8 @@ impl LlmProvider {
         check
     }
 
-    /// Where a server of the family that the setup installs on this host
-    /// listens, its list's `port` given: Ollama's bind is the setup's
-    /// `OLLAMA_HOST` (an address of all interfaces is reached on the
-    /// loopback).
-    pub fn local_url(self, port: u16) -> String {
-        let bind = match self {
-            Self::Ollama => crate::env::env_optional_string("OLLAMA_HOST"),
-            Self::OpenAi | Self::Anthropic => None,
-        };
-        let host_port = bind
-            .map(|bind| bind.trim().trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string())
-            .filter(|bind| !bind.is_empty())
-            .map(|bind| match bind.strip_prefix("0.0.0.0:") {
-                Some(port) => format!("127.0.0.1:{port}"),
-                None => bind,
-            })
-            .unwrap_or_else(|| format!("127.0.0.1:{port}"));
-        format!("http://{host_port}")
-    }
-
-    /// What a new row's URL looks like (the settings screen's example): the
-    /// list's port on this host where the setup installs the family.
+    /// What a new row's URL looks like (a settings screen's example): `port`
+    /// on this host for a family a host runs itself.
     pub fn url_example(self, port: Option<u16>) -> String {
         match self {
             Self::Ollama => format!("http://127.0.0.1:{}", port.unwrap_or(11434)),
@@ -199,9 +174,10 @@ impl LlmProvider {
         matches!(self, Self::Ollama)
     }
 
-    /// The environment variable a row of the family takes its key from when
-    /// the row has none (`AiEndpoint::api_key_to_send`); `None` for a family
-    /// whose rows have no fallback (an Ollama's key is its row's only).
+    /// The environment variable the family's own SDKs take a key from, which
+    /// a caller may take a row's key from when the row has none; `None` for a
+    /// family whose rows have no fallback (an Ollama's key is its row's only).
+    /// The wire itself reads no environment.
     pub fn api_key_env(self) -> Option<&'static str> {
         match self {
             Self::Ollama => None,
@@ -211,21 +187,15 @@ impl LlmProvider {
     }
 }
 
-/// The clients a row is called through: the AI client (`Clients::ai`) for an
-/// Ollama, on this node or behind an AI node's gateway, and the external one
-/// (`Clients::external`) for an OpenAI-compatible or an Anthropic server,
-/// which may be a third party. Neither carries a credential: each request
-/// carries its row's key (`AiEndpoint::api_key_to_send`).
+/// The clients a row is called through, the caller's: `ai` for an Ollama,
+/// on the caller's host or behind a node's gateway of its own, and
+/// `external` for an OpenAI-compatible or an Anthropic server, which may be a
+/// third party. Neither may follow a redirect or carry a credential: each
+/// request carries its row's key ([`LlmRow::api_key`]), to the row's URL only.
 #[derive(Clone)]
 pub struct LlmHttp {
     pub ai: reqwest::Client,
     pub external: reqwest::Client,
-}
-
-impl LlmHttp {
-    pub fn of(clients: &crate::http::Clients) -> Self {
-        Self { ai: clients.ai.clone(), external: clients.external.clone() }
-    }
 }
 
 // ----------------------------------------------------------------- servers
@@ -262,13 +232,9 @@ pub enum ServerState {
 }
 
 impl LlmServer {
-    /// The server of an endpoint row; `None` when the row is not an LLM.
-    pub fn for_endpoint(endpoint: &AiEndpoint, http: &LlmHttp) -> Option<Self> {
-        let provider = LlmProvider::of(&endpoint.service)?;
-        Some(Self::new(provider, &endpoint.url, endpoint.api_key_to_send(), http))
-    }
-
-    fn new(provider: LlmProvider, url: &str, api_key: Option<String>, http: &LlmHttp) -> Self {
+    /// The server of the `provider` family at `url` (the SDK's `base_url`),
+    /// asked with `api_key`.
+    pub fn new(provider: LlmProvider, url: &str, api_key: Option<String>, http: &LlmHttp) -> Self {
         let wire = match provider {
             LlmProvider::Ollama => Wire::Ollama(Ollama::new(http.ai.clone(), url, api_key.as_deref())),
             LlmProvider::OpenAi => Wire::OpenAi {
@@ -308,7 +274,7 @@ impl LlmServer {
                         models_listed: None,
                         resident: ollama.ps(timeout).await.ok(),
                     },
-                    ProbeOutcome::Unreadable(_) => ServerState::Up { version: None, models_listed: None, resident: None },
+                    ProbeOutcome::Unreadable => ServerState::Up { version: None, models_listed: None, resident: None },
                     ProbeOutcome::Refused(status, body) => {
                         ServerState::Refused { status, message: crate::ollama::error_text(&body) }
                     }
@@ -365,8 +331,8 @@ impl LlmServer {
     }
 
     /// Unload one model of the server and wait until it has gone (Ollama,
-    /// `keep_alive: 0`); an OpenAI-compatible server keeps its model. The
-    /// arbiter's eviction of a model (`arbiter::models::Evictor`).
+    /// `keep_alive: 0`); an OpenAI-compatible server keeps its model. What a
+    /// caller that makes room on a device asks.
     pub async fn release_model(&self, model: &str) {
         match &self.wire {
             Wire::Ollama(ollama) => ollama.unload_and_wait(model).await,
@@ -381,14 +347,49 @@ impl LlmServer {
 /// on every agent step (efficiency-fixes-2026-09-19.md 段 6).
 const FACTS_TTL: Duration = Duration::from_secs(60);
 
+/// The window an Ollama is asked for (`num_ctx`) when its row states none:
+/// the model's own length inside `min..=max`, and `max` when the model does
+/// not say. A small model is not asked for a window it does not have. The
+/// caller's to set, once for its process ([`ModelCatalog::with_ollama_window`]):
+/// every call of a row asks for the same window, so a call of another kind
+/// after a chat step (a caption) does not make Ollama load the model again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OllamaWindow {
+    min: u64,
+    max: u64,
+}
+
+impl OllamaWindow {
+    /// `max` below `min` is taken as `min`.
+    pub fn new(min: u64, max: u64) -> Self {
+        Self { min, max: max.max(min) }
+    }
+
+    pub fn min(self) -> u64 {
+        self.min
+    }
+
+    pub fn max(self) -> u64 {
+        self.max
+    }
+}
+
+impl Default for OllamaWindow {
+    fn default() -> Self {
+        Self::new(8192, 32768)
+    }
+}
+
 /// What a process learned of its LLM servers in the last minute (Ollama's
-/// `/api/show`, llama-server's `/props`, Anthropic's `/v1/models/{model}`), and who pulls a missing Ollama
-/// model: the backend itself, with its progress table (`common::ollama::Pulls`,
-/// in `AppContext::llm_models`), or the backend asked by the index worker.
+/// `/api/show`, llama-server's `/props`, Anthropic's `/v1/models/{model}`),
+/// who pulls a missing Ollama model (`P`: one that pulls with a progress
+/// table, `ollama::Pulls`, or one that refuses), and the window an Ollama is
+/// asked for.
 pub struct ModelCatalog<P> {
     shows: ShowCache,
     props: std::sync::Mutex<HashMap<String, (Instant, Option<Value>)>>,
     puller: P,
+    ollama_window: OllamaWindow,
     /// The rows whose server refused the thinking field once: they are sent
     /// none for the rest of this process (chat-features-2026-10-22.md T,
     /// decision 10).
@@ -400,7 +401,20 @@ pub struct ModelCatalog<P> {
 
 impl<P: PullModel> ModelCatalog<P> {
     pub fn new(puller: P) -> Self {
-        Self { shows: ShowCache::default(), props: Default::default(), puller, refused_thinking: Default::default(), refused_levels: Default::default() }
+        Self {
+            shows: ShowCache::default(),
+            props: Default::default(),
+            puller,
+            ollama_window: OllamaWindow::default(),
+            refused_thinking: Default::default(),
+            refused_levels: Default::default(),
+        }
+    }
+
+    /// The catalog, asking an Ollama for `window` where its row states none.
+    pub fn with_ollama_window(mut self, window: OllamaWindow) -> Self {
+        self.ollama_window = window;
+        self
     }
 
     /// Whether the row's server refused the thinking field in this process.
@@ -481,7 +495,7 @@ pub struct ModelFacts {
     pub thinking: ThinkingFacts,
 }
 
-pub use ai_host_contract::call::ContextUsage;
+pub use ai_contract::call::ContextUsage;
 
 pub use oai::ToolCall;
 
@@ -555,7 +569,7 @@ pub enum Residency {
     Loading,
 }
 
-/// One short generation, timed (the dashboard's benchmark).
+/// One short generation, timed (a benchmark of the row).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measurement {
     pub duration_ms: u64,
@@ -563,11 +577,74 @@ pub struct Measurement {
     pub tokens_per_second: Option<f64>,
 }
 
+/// One LLM row as a call needs it: where its server is and in which family,
+/// the model, and what its operator said of it. Which row a call goes to, and
+/// when, is the caller's. Its `Debug` leaves the key out (`[redacted]`): a
+/// row is logged, and the crate is other apps' as well.
+#[derive(Clone, PartialEq)]
+pub struct LlmRow {
+    /// The row's id. A thought goes back only to the row that made it
+    /// (`anthropic_compat::bind_blocks`), and what a server refused is not
+    /// sent to the row again ([`ModelCatalog`]).
+    pub id: String,
+    pub provider: LlmProvider,
+    /// The SDK's `base_url` (an OpenAI-compatible one with its `/v1`).
+    pub url: String,
+    /// The key the row's requests carry, to its URL only.
+    pub api_key: Option<String>,
+    pub model: String,
+    /// `None`: no `temperature` is sent.
+    pub temperature: Option<f64>,
+    /// The window in tokens: what an Ollama is asked for, and what a hosted
+    /// API's usage is counted against (llama-server's `/props` wins when it
+    /// answers). `None`: the model's own, an Ollama's inside [`OllamaWindow`].
+    pub context_length: Option<u64>,
+    /// Whether the model takes images, for a server that does not say (a
+    /// hosted API). `None`: taken as no.
+    pub images: Option<bool>,
+    /// How the model thinks; `None` = what its server says.
+    pub thinking: Option<ThinkingSupport>,
+    /// How deeply it thinks when the user has not chosen; `None` = the
+    /// server's default. A depth the family does not take is not sent.
+    pub thinking_level: Option<ThinkingLevel>,
+    /// The depths the user may choose from, shallow to deep
+    /// (`thinking::offered_levels`); empty = the user does not choose.
+    pub thinking_levels: Vec<ThinkingLevel>,
+    /// How the family is told (`LlmProvider::thinking_wires`); `None` = what
+    /// the server shows, else the family's first.
+    pub thinking_wire: Option<ThinkingWire>,
+}
+
+impl std::fmt::Debug for LlmRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { id, provider, url, api_key, model, temperature, context_length, images, thinking, thinking_level, thinking_levels, thinking_wire } = self;
+        f.debug_struct("LlmRow")
+            .field("id", id)
+            .field("provider", provider)
+            .field("url", url)
+            .field("api_key", &redacted(api_key))
+            .field("model", model)
+            .field("temperature", temperature)
+            .field("context_length", context_length)
+            .field("images", images)
+            .field("thinking", thinking)
+            .field("thinking_level", thinking_level)
+            .field("thinking_levels", thinking_levels)
+            .field("thinking_wire", thinking_wire)
+            .finish()
+    }
+}
+
+/// A key as a `Debug` shows it: whether there is one, never what it is.
+pub(crate) fn redacted(key: &Option<String>) -> Option<&'static str> {
+    key.as_ref().map(|_| "[redacted]")
+}
+
 /// One LLM row, ready to call.
 #[derive(Debug, Clone)]
 pub struct LlmClient {
     server: LlmServer,
-    row: LlmModel,
+    row: LlmRow,
     /// What the caller asks of the model's thinking.
     ask: ThinkingAsk,
     /// The depth the user chose; used only when the row offers it.
@@ -588,7 +665,7 @@ struct ChatCall<'a> {
 }
 
 impl LlmClient {
-    pub fn new(row: &LlmModel, http: &LlmHttp) -> Self {
+    pub fn new(row: &LlmRow, http: &LlmHttp) -> Self {
         Self {
             server: LlmServer::new(row.provider, &row.url, row.api_key.clone(), http),
             row: row.clone(),
@@ -615,8 +692,8 @@ impl LlmClient {
         self
     }
 
-    /// The depth the user chose (`ChatRequest::thinking_level`). It counts
-    /// only if the row offers it (`thinking::pick_level`).
+    /// The depth the user chose for the call. It counts only if the row
+    /// offers it ([`LlmRow::thinking_levels`], `thinking::pick_level`).
     pub fn with_thinking_level(mut self, level: Option<ThinkingLevel>) -> Self {
         self.level = level;
         self
@@ -647,10 +724,10 @@ impl LlmClient {
             let refused = catalog.refused_levels(&self.row.id);
             let sendable = self.row.provider.levels_on(wire);
             let support = self.row.thinking.or(facts.thinking.support);
-            let offered = crate::thinking::choosable_levels(support, sendable, &self.row.thinking_levels, &refused);
+            let offered = ai_contract::thinking::choosable_levels(support, sendable, &self.row.thinking_levels, &refused);
             let own = self.row.thinking_level.filter(|level| sendable.contains(level) && !refused.contains(level));
-            let level = crate::thinking::pick_level(self.level, &offered, own);
-            crate::thinking::resolve(self.row.thinking, facts.thinking.support, level, ask)
+            let level = ai_contract::thinking::pick_level(self.level, &offered, own);
+            ai_contract::thinking::resolve(self.row.thinking, facts.thinking.support, level, ask)
         };
         (mode, wire)
     }
@@ -663,7 +740,7 @@ impl LlmClient {
         ThinkingMode::On(own)
     }
 
-    pub fn row(&self) -> &LlmModel {
+    pub fn row(&self) -> &LlmRow {
         &self.row
     }
 
@@ -747,30 +824,22 @@ impl LlmClient {
 
     /// Whether the model takes images: what its server says (Ollama's
     /// `/api/show`, llama-server's `/props`); for a server that says nothing
-    /// (a hosted API), what the row says (`images`); and without that, yes
-    /// for a row the admin checked for captions and no otherwise. A model
-    /// that turns out to refuse images fails its call, which says so. `Err`:
-    /// the server could not be asked (an Ollama that is down, or a pull that
-    /// failed).
+    /// (a hosted API), what the row says ([`LlmRow::images`]), and no
+    /// without that. A model that turns out to refuse images fails its call,
+    /// which says so. `Err`: the server could not be asked (an Ollama that is
+    /// down, or a pull that failed).
     pub async fn image_capability<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Result<bool, String> {
         let facts = self.facts(catalog).await?;
-        Ok(facts.images.or(self.row.images).unwrap_or(self.row.caption))
+        Ok(facts.images.or(self.row.images).unwrap_or(false))
     }
 
-    /// The window an Ollama is asked for (`num_ctx`): the row's
-    /// `context_length` when it states one; else the model's own length
-    /// inside `AI_OLLAMA_NUM_CTX_MIN`..`AI_OLLAMA_NUM_CTX_MAX`, and the
-    /// ceiling when the model does not say. A small model is not asked for a
-    /// window it does not have, and every
-    /// call of a row asks for the same one, so a caption after a chat turn
-    /// does not make Ollama load the model again.
     /// The window a step's usage names ([`ContextUsage::context_length`]):
     /// Ollama's `num_ctx`, which it runs the model in, else what the server
     /// or the row says. Nothing is pulled to find out.
     pub async fn window<P: PullModel>(&self, catalog: &ModelCatalog<P>) -> Option<u64> {
         let facts = self.facts_without_pull(catalog).await.ok()?;
         match &self.server.wire {
-            Wire::Ollama(_) => Some(self.ollama_num_ctx(&facts)),
+            Wire::Ollama(_) => Some(self.ollama_num_ctx(catalog.ollama_window, &facts)),
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => facts.context_length,
         }
     }
@@ -781,18 +850,19 @@ impl LlmClient {
         matches!(self.server.wire, Wire::Anthropic { .. })
     }
 
-    fn ollama_num_ctx(&self, facts: &ModelFacts) -> u64 {
+    /// The window an Ollama is asked for (`num_ctx`): the row's
+    /// `context_length` when it states one, else the model's own inside
+    /// `window` ([`OllamaWindow`]).
+    fn ollama_num_ctx(&self, window: OllamaWindow, facts: &ModelFacts) -> u64 {
         if let Some(tokens) = self.row.context_length {
             return tokens;
         }
-        let min = crate::env::env_optional_usize("AI_OLLAMA_NUM_CTX_MIN").unwrap_or(8192) as u64;
-        let max = (crate::env::env_optional_usize("AI_OLLAMA_NUM_CTX_MAX").unwrap_or(32768) as u64).max(min);
-        facts.context_length.map_or(max, |tokens| tokens.clamp(min, max))
+        facts.context_length.map_or(window.max, |tokens| tokens.clamp(window.min, window.max))
     }
 
     /// `options` of an Ollama chat: the row's temperature and the window.
-    fn ollama_options(&self, facts: &ModelFacts) -> Value {
-        let mut options = json!({ "num_ctx": self.ollama_num_ctx(facts) });
+    fn ollama_options(&self, window: OllamaWindow, facts: &ModelFacts) -> Value {
+        let mut options = json!({ "num_ctx": self.ollama_num_ctx(window, facts) });
         if let Some(temperature) = self.row.temperature {
             options["temperature"] = json!(temperature);
         }
@@ -863,7 +933,7 @@ impl LlmClient {
         tokio::pin!(stop);
         match &self.server.wire {
             Wire::Ollama(ollama) => {
-                let num_ctx = self.ollama_num_ctx(facts);
+                let num_ctx = self.ollama_num_ctx(catalog.ollama_window, facts);
                 // What only the Anthropic side reads stays here.
                 let messages: Vec<Value> = messages
                     .iter()
@@ -879,7 +949,7 @@ impl LlmClient {
                     "model": model,
                     "messages": messages,
                     "stream": stream,
-                    "options": self.ollama_options(facts),
+                    "options": self.ollama_options(catalog.ollama_window, facts),
                 });
                 if let Some(tools) = tools {
                     body["tools"] = Value::Array(tools.to_vec());
@@ -937,8 +1007,8 @@ impl LlmClient {
         }
     }
 
-    /// One image and a prompt, the model's text back (the chat's image
-    /// description, the index's caption). `mime` `None`: read off the bytes.
+    /// One image and a prompt, the model's text back (a chat's image
+    /// description, a caption). `mime` `None`: read off the bytes.
     /// A thinking model that left its answer empty gives its thoughts.
     pub async fn describe_image<P: PullModel>(
         &self,
@@ -957,7 +1027,7 @@ impl LlmClient {
                     "model": model,
                     "messages": [{ "role": "user", "content": prompt, "images": [image_b64] }],
                     "stream": false,
-                    "options": self.ollama_options(&facts),
+                    "options": self.ollama_options(catalog.ollama_window, &facts),
                 });
                 let payload =
                     ollama.chat(&body, timeout).await.map_err(|error| format!("ollama vision request failed: {error}"))?;
@@ -1037,7 +1107,7 @@ impl LlmClient {
                     "model": model,
                     "messages": messages,
                     "stream": false,
-                    "options": self.ollama_options(&facts),
+                    "options": self.ollama_options(catalog.ollama_window, &facts),
                 });
                 crate::ollama::apply_thinking(&mut body, thinking);
                 let payload = ollama.chat(&body, timeout).await.map_err(|error| error.to_string())?;
@@ -1188,7 +1258,7 @@ async fn read_ollama_reply(
         });
     }
     let mut body = response.bytes_stream();
-    let mut buffer = crate::byte_lines::ByteLineBuffer::with_max_line(crate::http::AI_STREAM_LINE_MAX_BYTES);
+    let mut buffer = ai_contract::byte_lines::ByteLineBuffer::with_max_line(crate::http::AI_STREAM_LINE_MAX_BYTES);
     let mut received = 0usize;
     let mut reply = AssistantReply::default();
     // Only the count and the last chunk are used; keeping every chunk made a
@@ -1370,7 +1440,6 @@ fn assistant_reply_from(reply: oai::ChatReply, context_length: Option<u64>) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::llm_models;
 
     /// Pulls nothing: the stand-in servers have every model.
     struct NoPull;
@@ -1385,9 +1454,27 @@ mod tests {
         LlmHttp { ai: reqwest::Client::new(), external: reqwest::Client::new() }
     }
 
-    fn row(mut spec: Value) -> LlmModel {
-        spec["group"] = json!("gpu1");
-        llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string()), &Default::default()).remove(0)
+    /// A row as a caller makes it, from the fields an endpoint row writes:
+    /// what `spec` does not say is left unsaid (no temperature, no window),
+    /// and the depths offered are kept shallow to deep, as a caller keeps them.
+    fn row(spec: Value) -> LlmRow {
+        let text = |key: &str| spec.get(key).and_then(Value::as_str).map(str::to_string);
+        let parsed = |key: &str| spec.get(key).cloned();
+        let (url, model) = (text("url").unwrap(), text("model").unwrap());
+        LlmRow {
+            id: text("id").unwrap_or_else(|| format!("{url} {model}")),
+            provider: LlmProvider::of(&text("service").unwrap()).unwrap(),
+            api_key: text("api_key"),
+            temperature: text("temperature").and_then(|value| value.trim().parse().ok()),
+            context_length: spec.get("context_length").and_then(Value::as_u64),
+            images: spec.get("images").and_then(Value::as_bool),
+            thinking: parsed("thinking").map(|value| serde_json::from_value(value).unwrap()),
+            thinking_level: parsed("thinking_level").map(|value| serde_json::from_value(value).unwrap()),
+            thinking_levels: ai_contract::thinking::offered_levels(parsed("thinking_levels").map(|value| serde_json::from_value(value).unwrap()).unwrap_or_default()),
+            thinking_wire: parsed("thinking_wire").map(|value| serde_json::from_value(value).unwrap()),
+            url,
+            model,
+        }
     }
 
     async fn serve(app: axum::Router) -> String {
@@ -1676,7 +1763,8 @@ mod tests {
     }
 
     /// What the server says wins; a server that says nothing leaves it to the
-    /// row: its `images`, else whether the captions are assigned to it.
+    /// row's `images`, and no without it. (What a caller puts there when its
+    /// operator said nothing is its own: ai-router-core's `LlmModel::wire`.)
     #[tokio::test]
     async fn whether_a_model_takes_images_is_the_server_then_the_row() {
         let (url, _) = ollama_keeping_bodies(json!({"capabilities": ["completion"]}), json!({})).await;
@@ -1686,17 +1774,13 @@ mod tests {
         let ollama = told(json!({"service": "ollama", "url": url, "model": "m", "images": true}));
         assert_eq!(ollama.image_capability(&catalog).await, Ok(false));
         // A server with no `/props` (nothing listens there): the row decides.
-        let hosted = |extra: Value, caption: bool| {
-            let mut spec = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "group": "gpu1", "id": "r"});
-            spec.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            let assignments = crate::ai_backends::AiAssignments { caption: Some(if caption { vec!["r".into()] } else { Vec::new() }), ..Default::default() };
-            let rows = llm_models(&crate::config::parse_ai_endpoints(&json!([spec]).to_string()), &assignments);
-            LlmClient::new(&rows[0], &http())
+        let hosted = |images: Option<bool>| {
+            let row = LlmRow { images, ..row(json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "gpt-x", "id": "r"})) };
+            LlmClient::new(&row, &http())
         };
-        assert_eq!(hosted(json!({"images": true}), false).image_capability(&catalog).await, Ok(true));
-        assert_eq!(hosted(json!({"images": false}), true).image_capability(&catalog).await, Ok(false));
-        assert_eq!(hosted(json!({}), true).image_capability(&catalog).await, Ok(true));
-        assert_eq!(hosted(json!({}), false).image_capability(&catalog).await, Ok(false));
+        assert_eq!(hosted(Some(true)).image_capability(&catalog).await, Ok(true));
+        assert_eq!(hosted(Some(false)).image_capability(&catalog).await, Ok(false));
+        assert_eq!(hosted(None).image_capability(&catalog).await, Ok(false));
     }
 
     /// The pieces of a streamed Ollama reply reach the sink as they come.
@@ -1797,18 +1881,36 @@ mod tests {
     }
 
     /// Without a window on the row, an Ollama is asked for the model's own,
-    /// inside the bounds (defaults 8192..32768), and for the ceiling when
-    /// the model does not say; a stated window is asked for as it is.
+    /// inside the bounds (defaults 8192..32768, or the caller's), and for the
+    /// ceiling when the model does not say; a stated window is asked for as
+    /// it is.
     #[test]
     fn an_ollama_window_follows_the_row_then_the_model() {
         let auto = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m"})), &http());
         let facts = |tokens: Option<u64>| ModelFacts { images: None, context_length: tokens, thinking: ThinkingFacts::default() };
-        assert_eq!(auto.ollama_num_ctx(&facts(Some(16384))), 16384);
-        assert_eq!(auto.ollama_num_ctx(&facts(Some(4096))), 8192);
-        assert_eq!(auto.ollama_num_ctx(&facts(Some(131072))), 32768);
-        assert_eq!(auto.ollama_num_ctx(&facts(None)), 32768);
+        let bounds = OllamaWindow::default();
+        assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(16384))), 16384);
+        assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(4096))), 8192);
+        assert_eq!(auto.ollama_num_ctx(bounds, &facts(Some(131072))), 32768);
+        assert_eq!(auto.ollama_num_ctx(bounds, &facts(None)), 32768);
         let stated = LlmClient::new(&row(json!({"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "context_length": 4096})), &http());
-        assert_eq!(stated.ollama_num_ctx(&facts(Some(131072))), 4096);
+        assert_eq!(stated.ollama_num_ctx(bounds, &facts(Some(131072))), 4096);
+        // The caller's bounds; a ceiling below the floor is the floor.
+        assert_eq!(auto.ollama_num_ctx(OllamaWindow::new(2048, 65536), &facts(Some(4096))), 4096);
+        assert_eq!(auto.ollama_num_ctx(OllamaWindow::new(2048, 65536), &facts(None)), 65536);
+        assert_eq!(OllamaWindow::new(16384, 4096), OllamaWindow::new(16384, 16384));
+    }
+
+    /// The catalog's window is the one every Ollama call of a row asks for.
+    #[tokio::test]
+    async fn an_ollama_is_asked_for_the_catalogs_window() {
+        let (url, bodies) = ollama_keeping_bodies(json!({"model_info": {"llama.context_length": 4096}}), json!({"message": {"content": "hi"}, "done": true})).await;
+        let catalog = ModelCatalog::new(NoPull).with_ollama_window(OllamaWindow::new(2048, 65536));
+        let client = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m"})), &http());
+        client.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
+        assert_eq!(bodies.lock().unwrap().pop().unwrap()["options"]["num_ctx"], json!(4096));
+        assert_eq!(client.window(&catalog).await, Some(4096));
+        assert_eq!(client.window(&ModelCatalog::new(NoPull)).await, Some(8192), "the defaults' floor");
     }
 
     /// A server that reports no usage does not get one invented; one with no
@@ -1839,8 +1941,34 @@ mod tests {
         assert_eq!(LlmProvider::of("openai"), Some(LlmProvider::OpenAi));
         assert_eq!(LlmProvider::of("anthropic"), Some(LlmProvider::Anthropic));
         assert_eq!(LlmProvider::of("whisper"), None);
-        assert!(LlmServer::for_endpoint(&AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1"), &http()).is_none());
-        assert!(LlmServer::for_endpoint(&AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1"), &http()).is_some());
+        for provider in [LlmProvider::Ollama, LlmProvider::OpenAi, LlmProvider::Anthropic] {
+            assert_eq!(LlmProvider::of(provider.as_str()), Some(provider));
+        }
+    }
+
+    /// A row's key is not in its `Debug`, nor in its client's (the server's
+    /// endpoint), whichever family; that there is one is.
+    #[test]
+    fn a_rows_key_is_not_in_its_debug() {
+        for service in ["ollama", "openai", "anthropic"] {
+            let row = row(json!({"service": service, "url": "http://127.0.0.1:9", "model": "m", "api_key": "sk-secret-1"}));
+            for shown in [format!("{row:?}"), format!("{:?}", LlmClient::new(&row, &http()))] {
+                assert!(!shown.contains("sk-secret-1") && shown.contains("[redacted]"), "{service}: {shown}");
+            }
+            let keyless = LlmRow { api_key: None, ..row };
+            assert!(format!("{keyless:?}").contains("api_key: None"));
+        }
+    }
+
+    /// What a caller reads off a family to build its rows: a hosted API by
+    /// default, a server that says whether its model takes images, a family
+    /// whose models take no sampling fields.
+    #[test]
+    fn a_family_says_what_its_rows_are() {
+        assert!(!LlmProvider::Ollama.hosted_by_default() && LlmProvider::OpenAi.hosted_by_default() && LlmProvider::Anthropic.hosted_by_default());
+        assert!(LlmProvider::Ollama.server_says_images() && !LlmProvider::OpenAi.server_says_images() && !LlmProvider::Anthropic.server_says_images());
+        assert!(LlmProvider::Ollama.takes_sampling() && LlmProvider::OpenAi.takes_sampling() && !LlmProvider::Anthropic.takes_sampling());
+        assert!(LlmProvider::Ollama.thinking_wires().is_empty() && LlmProvider::Anthropic.thinking_wires().len() == 2);
     }
 
     /// A stand-in OpenAI-compatible or Anthropic server that keeps each body
@@ -1949,7 +2077,6 @@ mod tests {
             &row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "medium", "thinking_levels": ["high", "low", "high"]})),
             &http(),
         );
-        assert_eq!(offers.row().thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High], "kept in order, without repeats");
         chat(offers.clone().with_thinking_level(high)).await;
         assert_eq!(sent(&bodies)["reasoning_effort"], json!("high"));
         chat(offers.clone().with_thinking_level(Some(ThinkingLevel::Medium))).await;
@@ -1976,8 +2103,10 @@ mod tests {
         assert_eq!(sent(&bodies)["output_config"], json!({"effort": "low"}));
     }
 
-    /// Every depth a family's API takes goes as its own value, and a depth
-    /// it does not take is dropped from the row (thinking-levels-all-2026-10-24.md).
+    /// Every depth a family's API takes goes as its own value, and a depth it
+    /// does not take is not sent, chosen or the row's own
+    /// (thinking-levels-all-2026-10-24.md). (A caller drops such a depth from
+    /// its row too: ai-router-core's `normalize_ai_endpoints`.)
     #[tokio::test]
     async fn every_depth_of_a_family_is_sent_and_no_other() {
         use ThinkingLevel::*;
@@ -1988,26 +2117,29 @@ mod tests {
         let completion = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]});
         let (url, bodies) = hosted_keeping_bodies("/v1/chat/completions", None, completion).await;
         let openai = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "g", "thinking": "toggle", "thinking_level": "max", "thinking_levels": all})), &http());
-        assert_eq!(openai.row().thinking_levels, vec![Minimal, Low, Medium, High, Xhigh]);
-        assert_eq!(openai.row().thinking_level, None, "max is not OpenAI's");
         for level in [Minimal, Low, Medium, High, Xhigh] {
             chat(openai.clone().with_thinking_level(Some(level))).await;
             assert_eq!(sent(&bodies)["reasoning_effort"], json!(level.as_str()));
+        }
+        for asked in [None, Some(Max)] {
+            chat(openai.clone().with_thinking_level(asked)).await;
+            assert!(sent(&bodies).get("reasoning_effort").is_none(), "max is not OpenAI's: {asked:?}");
         }
 
         let message = json!({"type": "message", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}});
         let (url, bodies) = hosted_keeping_bodies("/v1/messages", None, message).await;
         let claude = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c", "thinking": "always", "thinking_level": "minimal", "thinking_levels": all})), &http());
-        assert_eq!(claude.row().thinking_levels, vec![Low, Medium, High, Xhigh, Max]);
-        assert_eq!(claude.row().thinking_level, None, "minimal is not Anthropic's");
         for level in [Low, Medium, High, Xhigh, Max] {
             chat(claude.clone().with_thinking_level(Some(level))).await;
             assert_eq!(sent(&bodies)["output_config"], json!({"effort": level.as_str()}));
         }
+        for asked in [None, Some(Minimal)] {
+            chat(claude.clone().with_thinking_level(asked)).await;
+            assert!(sent(&bodies).get("output_config").is_none(), "minimal is not Anthropic's: {asked:?}");
+        }
 
         let (url, bodies) = ollama_keeping_bodies(json!({"capabilities": ["completion", "thinking"]}), json!({"message": {"content": "ok"}, "done": true})).await;
         let ollama = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking_levels": all})), &http());
-        assert_eq!(ollama.row().thinking_levels, vec![Low, Medium, High]);
         for level in [Low, Medium, High] {
             chat(ollama.clone().with_thinking_level(Some(level))).await;
             assert_eq!(sent(&bodies)["think"], json!(level.as_str()));
@@ -2056,7 +2188,7 @@ mod tests {
         assert_eq!(efforts(&bodies), [Some("medium".into())], "not sent again");
 
         // The row's own refused too: no depth.
-        let own_refused = LlmClient::new(&LlmModel { thinking_level: Some(ThinkingLevel::Minimal), id: "pickier".into(), ..row.clone() }, &http());
+        let own_refused = LlmClient::new(&LlmRow { thinking_level: Some(ThinkingLevel::Minimal), id: "pickier".into(), ..row.clone() }, &http());
         own_refused.chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(efforts(&bodies), [Some("minimal".into()), None]);
         assert_eq!(catalog.refused_levels("pickier"), vec![ThinkingLevel::Minimal]);
@@ -2169,8 +2301,8 @@ mod tests {
         let grown = vec![tool("read_file"), tool("task")];
         claude.chat(&catalog, turn.clone(), Some(grown), false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(first_block(&sent), "tool_use");
-        // Under another row, even of the same server, it stays out too: the
-        // rows of a bundle (`llm_bundles`) do not share a thought.
+        // Under another row, even of the same server, it stays out too: rows
+        // a caller takes as one model do not share a thought.
         let other = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "c2"})), &http());
         other.chat(&catalog, turn, Some(core.clone()), false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(first_block(&sent), "tool_use");
@@ -2357,40 +2489,5 @@ mod tests {
         assert_eq!(with_call.finish_reason(), FinishReason::ToolCalls);
         assert_eq!(AssistantReply { finish: Some(FinishReason::Length), ..with_call }.finish_reason(), FinishReason::Length);
         assert_eq!(AssistantReply::default().finish_reason(), FinishReason::Stop);
-    }
-
-    /// The families are told apart here only: a caller that matches on one
-    /// is a second place to teach a third family.
-    #[test]
-    fn families_are_told_apart_here_only() {
-        use crate::source_scan::{production_lines, rust_sources};
-        let marks = [
-            "LlmProvider::Ollama",
-            "LlmProvider::OpenAi",
-            "LlmProvider::Anthropic",
-            "== \"ollama\"",
-            "!= \"ollama\"",
-            "== \"openai\"",
-            "!= \"openai\"",
-            "\"ollama\" =>",
-            "\"openai\" =>",
-            "== \"anthropic\"",
-            "!= \"anthropic\"",
-            "\"anthropic\" =>",
-        ];
-        let mut found = Vec::new();
-        for (rel, file) in rust_sources() {
-            if rel == "core/src/llm.rs" {
-                continue;
-            }
-            let text = std::fs::read_to_string(&file).unwrap();
-            for (n, line) in production_lines(&text) {
-                let code = line.split("//").next().unwrap_or_default();
-                if marks.iter().any(|mark| code.contains(mark)) {
-                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
-                }
-            }
-        }
-        assert!(found.is_empty(), "call the row through common::llm:\n{}", found.join("\n"));
     }
 }

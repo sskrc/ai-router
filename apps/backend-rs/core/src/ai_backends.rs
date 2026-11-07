@@ -7,7 +7,8 @@
 //! which rows are measured). [`traits`] is the one table: the screen draws a
 //! row from it, [`crate::config::normalize_ai_endpoints`] keeps the fields it
 //! names, and the benchmark asks it what a row is measured by default. A
-//! field added to the rows is a [`RowField`] and a line in the family's list.
+//! field added to the rows is a [`RowField`] and a line in the family's list
+//! ([`llm_row_fields`] for the LLM families).
 //!
 //! What an LLM row is for (the chat's default, the captions, the subtitles'
 //! translation) is not a flag on the row but [`AiAssignments`], one setting:
@@ -18,7 +19,7 @@
 
 use crate::ai_services::{self, Family};
 use crate::config::{row_reach, AiEndpoint, RowReach, DEFAULT_AI_ENDPOINT_GROUP};
-use crate::llm::LlmProvider;
+use llm_wire::llm::LlmProvider;
 use serde::{Deserialize, Serialize};
 
 /// A field an endpoint row may carry besides its service, URL, group, key
@@ -141,12 +142,12 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
             ServiceTraits {
                 service: spec.name.clone(),
                 family: spec.family,
-                fields: provider.row_fields().to_vec(),
+                fields: llm_row_fields(provider),
                 can_pull: provider.pulls_models(),
                 can_unload: provider.unloads(),
                 benchmark_by_default: true,
                 purposes: vec![Purpose::Chat, Purpose::Caption, Purpose::SubtitleTranslation],
-                default_group: provider.default_group().to_string(),
+                default_group: crate::config::default_llm_group(provider).to_string(),
                 thinking_wires: provider.thinking_wires().to_vec(),
                 thinking_levels: provider.thinking_levels().to_vec(),
                 url_example: provider.url_example(spec.port),
@@ -192,6 +193,30 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
         }
     };
     Some(traits)
+}
+
+/// The fields a row of an LLM family takes, from what the wire says of the
+/// family: the images switch where the server cannot be asked
+/// (`LlmProvider::server_says_images`: Ollama's `/api/show` answers it); no
+/// temperature where the models refuse the sampling fields
+/// (`LlmProvider::takes_sampling`: Anthropic's, with a 400); the way of saying
+/// it thinks where there is more than one (`LlmProvider::thinking_wires`).
+fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
+    use RowField::*;
+    let mut fields = vec![Model, Label];
+    if provider.takes_sampling() {
+        fields.push(Temperature);
+    }
+    fields.push(ContextLength);
+    if !provider.server_says_images() {
+        fields.push(Images);
+    }
+    fields.extend([ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels]);
+    if !provider.thinking_wires().is_empty() {
+        fields.push(ThinkingWire);
+    }
+    fields.extend([MaxParallel, Benchmark]);
+    fields
 }
 
 /// Every service's line, in the list's order.
@@ -349,6 +374,18 @@ mod tests {
         assert!(line("kokoro").purposes.is_empty() && line("kokoro").benchmark_by_default, "a service of the protocols is used, not assigned");
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 2);
+    }
+
+    /// An LLM family's fields, in the order the screen draws them, are made
+    /// from what the wire says of the family (`llm_row_fields`).
+    #[test]
+    fn the_llm_families_take_their_fields_in_order() {
+        use RowField::*;
+        let fields = |service: &str| traits(service).unwrap().fields;
+        assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark]);
+        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]);
+        assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]);
+        assert_eq!((traits("ollama").unwrap().default_group, traits("openai").unwrap().default_group), ("gpu1".to_string(), "cloud".to_string()));
     }
 
     /// An embedding row names its model and the calls its server takes at

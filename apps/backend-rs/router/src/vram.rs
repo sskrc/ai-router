@@ -39,8 +39,8 @@ use ai_router_core::arbiter::gpu::GpuGroups;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::gpu_group::{endpoint_key, takes_gpu};
 use ai_router_core::gpu_memory::{self, GpuMemory};
-use ai_router_core::llm::LlmHttp;
-use ai_router_core::ollama::{same_model, Ollama};
+use llm_wire::llm::LlmHttp;
+use llm_wire::ollama::{same_model, Ollama};
 use ai_router_core::ai_service_client::AiService;
 use ai_router_core::arbiter::models::ModelKey;
 use std::collections::{BTreeSet, HashSet};
@@ -265,7 +265,7 @@ mod tests {
             {"service": "whisper", "url": service, "id": "whisper", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        let http = LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap());
+        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
         let config = Config::parse("listen = \"127.0.0.1:1\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 12288\n").unwrap();
         apply_budgets(gpu, &config, &rows, &[], false);
 
@@ -297,7 +297,7 @@ mod tests {
             {"service": "yomitoku", "url": no_size, "id": "no-size", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap())).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
         for row in &rows {
             let held = gpu.use_model(&endpoint_key(row), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
             assert!(gpu.snapshot()[0].models.iter().all(|model| model.size.is_none()), "{}: no size", row.id.as_deref().unwrap());
@@ -353,7 +353,7 @@ mod tests {
         let url = serve(app).await;
         let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1"}]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap())).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
         assert!(asked.lock().is_empty(), "asked {:?}", asked.lock());
         assert!(gpu.snapshot().is_empty());
     }

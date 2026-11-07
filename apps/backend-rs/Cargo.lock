@@ -52,6 +52,7 @@ dependencies = [
  "futures",
  "hex",
  "libc",
+ "llm-wire",
  "parking_lot",
  "regex",
  "reqwest",
@@ -74,6 +75,7 @@ dependencies = [
 name = "ai-host-contract"
 version = "0.2.0"
 dependencies = [
+ "ai-contract",
  "async-trait",
  "chrono",
  "regex",
@@ -99,6 +101,7 @@ dependencies = [
  "hex",
  "hmac",
  "image",
+ "llm-wire",
  "parking_lot",
  "rand 0.8.6",
  "reqwest",
@@ -136,7 +139,6 @@ name = "ai-router-core"
 version = "0.2.0"
 dependencies = [
  "ai-contract",
- "ai-host-contract",
  "argon2",
  "async-trait",
  "axum",
@@ -147,6 +149,7 @@ dependencies = [
  "hex",
  "hmac",
  "libc",
+ "llm-wire",
  "parking_lot",
  "rand 0.8.6",
  "regex",
@@ -1145,6 +1148,26 @@ name = "litrs"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
+
+[[package]]
+name = "llm-wire"
+version = "0.2.0"
+dependencies = [
+ "ai-contract",
+ "axum",
+ "base64",
+ "bytes",
+ "futures",
+ "parking_lot",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "lock_api"

@@ -1,0 +1,44 @@
+# The wire of the LLM APIs: one LLM row, ready to call, whichever API family
+# serves it (Ollama's native API, an OpenAI-compatible `/chat/completions`,
+# Anthropic's Messages API), what a call asks besides its messages, and how a
+# reply is read. It knows no queue: not a row's slots, not a bundle, not a GPU
+# group. What it needs of its caller (the HTTP clients, the row, the window an
+# Ollama is asked for) comes in as values. ai-router-core and the router build
+# on it; a chat server that calls AI-Router, or a provider, takes it from
+# AI-Router's Release (chat-product-split-2026-11-07.md section 6, step L1).
+[package]
+name = "llm-wire"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "llm_wire"
+path = "src/lib.rs"
+
+[dependencies]
+# How a model thinks, a tool call and what a step read, an image in a message,
+# a stream cut into lines: the words both sides of AI-Router read.
+ai-contract = { path = "../contract" }
+serde = "1"
+serde_json = "1"
+# The clients come from the caller (they follow no redirect); only the request
+# builder and the body are used here.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+futures = "0.3"
+tokio = { version = "1.42.0", features = ["macros", "sync", "time"] }
+tracing = "0.1"
+base64 = "0.22"
+uuid = { version = "1.11.0", features = ["v4"] }
+sha2 = "0.10"
+parking_lot = "0.12"
+
+[dev-dependencies]
+axum = "0.7.5"
+bytes = "1"
+tokio = { version = "1.42.0", features = ["full", "test-util"] }
+# The crate's own manifest, read whole by its guards (`guards.rs`).
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }

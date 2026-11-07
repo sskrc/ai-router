@@ -130,7 +130,7 @@ async fn a_row_found_down_is_not_in_the_answer() {
     let token = r.env.token("app", WIDE_FILES);
     let rows = crate::endpoints::load(&r.env.db).unwrap();
     let clients = ai_router_core::http::Clients::new(None).unwrap();
-    let probes = crate::liveness::Probes { llm: ai_router_core::llm::LlmHttp::of(&clients), ai: clients.ai.clone() };
+    let probes = crate::liveness::Probes { llm: clients.llm(), ai: clients.ai.clone() };
     let register = warm(&probes, &rows, |row| if row.id.as_deref() == Some("sep-four") { Reach::Down } else { Reach::Up }, 5).await;
     r.env.state.liveness.learned(register);
     let answer = engines(&r, &token).await;

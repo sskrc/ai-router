@@ -1,19 +1,19 @@
 //! Anthropic's Messages API (`POST /v1/messages`): the wire layer of the
 //! `anthropic` LLM rows (anthropic-llm-provider-2026-10-22.md).
 //!
-//! The one place that knows this wire format, as `common::openai_compat` is
-//! for the OpenAI one and `common::ollama` for Ollama's. Callers keep building
+//! The one place that knows this wire format, as `openai_compat` is for the
+//! OpenAI one and `ollama` for Ollama's. Callers keep building
 //! messages in the Ollama shape the agent loop has always used (`images: [b64]`
 //! on a message, tool-call `arguments` as an object); [`convert_messages`]
 //! turns that into Anthropic content blocks at send time.
 //!
 //! A reply comes back as the same [`ChatReply`] the OpenAI side produces (its
 //! `usage` normalised to `prompt_tokens` / `completion_tokens`), so
-//! `common::llm` reads both the same way.
+//! `llm` reads both the same way.
 
 use crate::openai_compat::{arguments_from_str, guess_image_mime, ChatReply, Endpoint, StreamEvent, ToolCall};
 use crate::llm::WIRE_BLOCKS;
-use crate::thinking::{ThinkingMode, ThinkingWire};
+use ai_contract::thinking::{ThinkingMode, ThinkingWire};
 use reqwest::StatusCode;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -190,7 +190,8 @@ fn binding_mark(tools: Option<&Value>, row: &str) -> String {
 /// with, and the turn's set grows when the model loads one
 /// (anthropic-thinking-signature-tool-search-2026-10-28.md). It holds only
 /// for the row that made it too: a conversation that goes on under another
-/// row of a bundle (`llm_bundles`) sends the earlier thoughts no more.
+/// row (another member of a caller's bundle, say) sends the earlier thoughts
+/// no more.
 pub fn bind_blocks(reply: &mut ChatReply, body: &Value, row: &str) {
     if let Some(content) = reply.wire_blocks.take() {
         reply.wire_blocks = Some(json!({ "mark": binding_mark(body.get("tools"), row), "content": content }));
@@ -433,7 +434,7 @@ struct PartialToolUse {
 /// [`finish`](Self::finish).
 #[derive(Debug)]
 pub struct StreamAccumulator {
-    buffer: crate::byte_lines::ByteLineBuffer,
+    buffer: ai_contract::byte_lines::ByteLineBuffer,
     received: usize,
     limit_error: Option<String>,
     reply: ChatReply,
@@ -449,7 +450,7 @@ pub struct StreamAccumulator {
 impl Default for StreamAccumulator {
     fn default() -> Self {
         Self {
-            buffer: crate::byte_lines::ByteLineBuffer::with_max_line(crate::http::AI_STREAM_LINE_MAX_BYTES),
+            buffer: ai_contract::byte_lines::ByteLineBuffer::with_max_line(crate::http::AI_STREAM_LINE_MAX_BYTES),
             received: 0,
             limit_error: None,
             reply: ChatReply::default(),
@@ -724,8 +725,8 @@ pub async fn chat_message(client: &reqwest::Client, endpoint: &Endpoint, body: &
     parse_non_stream(&payload).map_err(|error| format!("anthropic chat failed for {model}: {error}"))
 }
 
-/// One image + prompt → caption text, non-stream (the chat's image analysis
-/// and the index worker's captions).
+/// One image + prompt → caption text, non-stream (a chat's description of an
+/// image, a caption).
 pub async fn caption_image(
     client: &reqwest::Client,
     endpoint: &Endpoint,
@@ -949,7 +950,7 @@ mod tests {
     /// as the effort, and the row's way of stopping.
     #[test]
     fn thinking_is_adaptive_with_its_summary_and_off_is_the_rows_way() {
-        use crate::thinking::ThinkingLevel;
+        use ai_contract::thinking::ThinkingLevel;
         let body = |mode, wire| {
             let mut body = json!({});
             apply_thinking(&mut body, mode, wire);
@@ -1078,9 +1079,9 @@ mod tests {
     }
 
     /// A thought goes back only to the row that made it: a conversation that
-    /// goes on under another row of a bundle (`llm_bundles`) sends the text
-    /// and the calls as they came, without the earlier thoughts, whose
-    /// signatures that row would refuse.
+    /// goes on under another row (one a caller takes as the same model, say)
+    /// sends the text and the calls as they came, without the earlier
+    /// thoughts, whose signatures that row would refuse.
     #[test]
     fn a_thought_goes_back_only_to_the_row_that_made_it() {
         let tools = [tool("read_file")];
@@ -1107,7 +1108,7 @@ mod tests {
                 {"type": "text", "text": "reading"},
                 {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "/a"}},
             ]),
-            "another row of the bundle"
+            "another row"
         );
         assert_eq!(other[2]["content"][0]["tool_use_id"], "toolu_1", "the result still names its call");
     }

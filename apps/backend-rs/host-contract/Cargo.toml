@@ -1,8 +1,9 @@
 # What an app that calls a turn of AI-Router reads and writes: its tools, the
-# events of a turn, how a tool fails. A leaf crate (serde and the async trait
-# only): the loop (ai-harness), the router and the typed client read it, and so
-# does the backend, which takes it by a tag once AI-Router has a repository of
-# its own (ai-router-split-2026-11-02.md).
+# events of a turn, how a tool fails. No I/O of its own: it builds on serde, the
+# async trait and `ai-contract` (a tool call and what a step read), and on no
+# other crate of AI-Router. The loop (ai-harness), the router and the typed
+# client read it, and so does the backend, which takes it by a tag once
+# AI-Router has a repository of its own (ai-router-split-2026-11-02.md).
 [package]
 name = "ai-host-contract"
 version.workspace = true
@@ -22,6 +23,9 @@ path = "src/lib.rs"
 ts = ["dep:ts-rs"]
 
 [dependencies]
+# What a step read (`ContextUsage`), which the gauge's event carries: the LLM's
+# words, which the wire (llm-wire) reads too.
+ai-contract = { path = "../contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-trait = "0.1"

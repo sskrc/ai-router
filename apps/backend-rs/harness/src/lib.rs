@@ -33,7 +33,7 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-use ai_router_core::llm::{AssistantReply, ContextUsage, ToolCall};
+use llm_wire::llm::{AssistantReply, ContextUsage, ToolCall};
 use crate::text::{normalize_whitespace, trim_text};
 
 // What an app that calls a turn reads and writes lives in the host contract; the

@@ -290,7 +290,7 @@ mod tests {
         .unwrap();
         let liveness = Arc::new(Liveness::default());
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
-        let serving = Arc::new(completion::Serving::new(ai_router_core::llm::LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default()));
+        let serving = Arc::new(completion::Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default()));
         let app = router(AppState::testing(db.clone(), liveness.clone(), serving));
         Fixture { app, db, liveness }
     }

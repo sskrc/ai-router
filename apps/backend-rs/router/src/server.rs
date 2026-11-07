@@ -10,7 +10,6 @@ use crate::liveness::{self, Liveness, Probes};
 use crate::vram;
 use crate::windows::WindowConfig;
 use ai_router_core::http::Clients;
-use ai_router_core::llm::LlmHttp;
 use std::sync::Arc;
 
 /// Serve until SIGINT or SIGTERM. The signals are handled here because a
@@ -21,12 +20,12 @@ pub async fn serve(config: Config) -> Result<()> {
     let hidden = prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
-    let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
+    let probes = Probes { llm: clients.llm(), ai: clients.ai.clone() };
     // The arbiter of this process: the groups' models, and who may use them.
     let gpu: &'static ai_router_core::arbiter::gpu::GpuGroups = &ai_router_core::arbiter::arbiter().gpu;
     let evictor_rows = db.clone();
-    ai_router_core::arbiter::arbiter().set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
-    let mut serving = Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter));
+    ai_router_core::arbiter::arbiter().set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(clients.llm(), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
+    let mut serving = Serving::new(clients.llm(), gpu, WindowConfig::of(&config.arbiter));
     serving.embedding_bytes = config.arbiter.embedding_bytes();
     serving.upscale = crate::upscale::Upscaler::from_config(&config.upscale);
     if !serving.upscale.offered() {
@@ -34,7 +33,7 @@ pub async fn serve(config: Config) -> Result<()> {
     }
     let serving = Arc::new(serving);
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
-    let sizes = tokio::spawn(vram::run(gpu, db.clone(), LlmHttp::of(&clients), config.clone()));
+    let sizes = tokio::spawn(vram::run(gpu, db.clone(), clients.llm(), config.clone()));
 
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the AI-Router is up");

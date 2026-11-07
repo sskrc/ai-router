@@ -171,6 +171,10 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
         walk(&root, &path, &mut files);
     }
     assert!(files.len() > 100, "this test read only {} files: the ranges are wrong", files.len());
+    // The wire of the LLM APIs is read with the rest: it goes to other apps in
+    // AI-Router's Release, and names none of them (step L1 of
+    // chat-product-split-2026-11-07.md). It is not one to leave out.
+    assert!(files.iter().any(|(file, _)| file.starts_with("apps/backend-rs/llm-wire/src/")), "the LLM wire's sources are not read: change the ranges of this test");
     let mut found = Vec::new();
     for (file, text) in &files {
         // This test's own words are the patterns above.

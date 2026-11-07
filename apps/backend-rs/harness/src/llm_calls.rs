@@ -2,9 +2,10 @@
 //!
 //! The endpoint table holds one row per (endpoint, model). The chat turn
 //! names a row by `model_id`, or falls back to the `chat_default` row; the
-//! row is called through `common::llm::LlmClient`, which alone knows its API
+//! row is called through `llm_wire::llm::LlmClient`, which alone knows its API
 //! family (architecture-review-llm-client-2026-10-18.md), so the agent loop
-//! never asks which.
+//! never asks which. The row's slots and its group's model are the queue's
+//! (ai-router-core), which the wire does not know: a call takes both here.
 //!
 //! `model_id` may also name a bundle of rows the admin declared to be one
 //! model (`common::llm_bundles`): the turn then runs on the member that is up
@@ -20,7 +21,7 @@ use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::llm_bundles::{choose_member, chat_target, ChatTarget};
 use ai_router_core::llm_slots::Patience;
 use ai_router_core::row_choice::RowUse;
-use ai_router_core::llm::{LlmClient, LlmHttp, ReplySink};
+use llm_wire::llm::{LlmClient, ReplySink};
 use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
 
 /// The row a turn runs on, and the use of its group the turn holds while it
@@ -44,9 +45,46 @@ pub fn pick_turn_row(state: &ChatContext, model_id: Option<&str>, previous: Opti
     Some((row, rows, used))
 }
 
-/// `row`, ready to call.
-pub fn client_for(state: &ChatContext, row: &LlmModel) -> LlmClient {
-    LlmClient::new(row, &LlmHttp::of(&state.clients))
+/// `row`'s client: what of the row a call reads (`LlmModel::wire`). A step
+/// goes through a [`RowClient`], which keeps the row with it; this is for the
+/// calls here that take the row's queue themselves, or none.
+fn client_for(state: &ChatContext, row: &LlmModel) -> LlmClient {
+    LlmClient::new(&row.wire(), &state.clients.llm())
+}
+
+/// A row and its client, made together and only together. A step takes the
+/// row's slot and the use of its group's model (the queue, ai-router-core's),
+/// and then calls through the client (the wire, `llm-wire`, which knows no
+/// queue): holding them as one, a step cannot take the slot of one row and
+/// call another.
+#[derive(Debug, Clone)]
+pub struct RowClient {
+    row: LlmModel,
+    client: LlmClient,
+}
+
+impl RowClient {
+    pub fn new(state: &ChatContext, row: &LlmModel) -> Self {
+        Self { row: row.clone(), client: client_for(state, row) }
+    }
+
+    pub fn row(&self) -> &LlmModel {
+        &self.row
+    }
+
+    pub fn client(&self) -> &LlmClient {
+        &self.client
+    }
+
+    /// The same row, asking `ask` of the model's thinking.
+    fn with_thinking(self, ask: ThinkingAsk) -> Self {
+        Self { client: self.client.with_thinking(ask), ..self }
+    }
+
+    /// The same row, at the depth the user chose.
+    fn with_thinking_level(self, level: Option<ThinkingLevel>) -> Self {
+        Self { client: self.client.with_thinking_level(level), ..self }
+    }
 }
 
 pub fn no_chat_model_error() -> String {
@@ -64,13 +102,14 @@ pub fn no_chat_model_error() -> String {
 /// longer has falls back to the default row once, not at each place.
 #[derive(Debug, Clone)]
 pub struct TurnModels {
-    pub rows: Arc<Vec<LlmModel>>,
-    pub client: LlmClient,
+    rows: Arc<Vec<LlmModel>>,
+    /// The row the turn runs on, with its client.
+    call: RowClient,
     /// The user's thinking switch for the turn; a task's child follows it.
-    pub thinking: Option<bool>,
+    thinking: Option<bool>,
     /// The depth the user chose; a task's child follows it where its row
     /// offers it.
-    pub thinking_level: Option<ThinkingLevel>,
+    thinking_level: Option<ThinkingLevel>,
 }
 
 impl TurnModels {
@@ -90,12 +129,12 @@ impl TurnModels {
     /// on while it can.
     pub fn resolve_for_turn(state: &ChatContext, model_id: Option<&str>, previous: Option<&str>) -> Result<(Self, RowUse), String> {
         let (row, rows, used) = pick_turn_row(state, model_id, previous).ok_or_else(no_chat_model_error)?;
-        Ok((Self { client: client_for(state, &row), rows: Arc::new(rows), thinking: None, thinking_level: None }, used))
+        Ok((Self { call: RowClient::new(state, &row), rows: Arc::new(rows), thinking: None, thinking_level: None }, used))
     }
 
     /// The turn as the user's thinking switch says (`ChatRequest::thinking`).
     pub fn with_thinking(mut self, thinking: Option<bool>) -> Self {
-        self.client = self.client.with_thinking(ThinkingAsk::from_switch(thinking));
+        self.call = self.call.with_thinking(ThinkingAsk::from_switch(thinking));
         self.thinking = thinking;
         self
     }
@@ -103,7 +142,7 @@ impl TurnModels {
     /// The turn at the depth the user chose (`ChatRequest::thinking_level`);
     /// the row decides whether it is offered (`thinking::pick_level`).
     pub fn with_thinking_level(mut self, level: Option<ThinkingLevel>) -> Self {
-        self.client = self.client.with_thinking_level(level);
+        self.call = self.call.with_thinking_level(level);
         self.thinking_level = level;
         self
     }
@@ -122,7 +161,9 @@ impl TurnModels {
     /// Another row of the same table: a task's child, which thinks as the
     /// turn does, at its own row's depth.
     pub fn on(&self, state: &ChatContext, row: &LlmModel) -> Self {
-        Self { rows: self.rows.clone(), client: client_for(state, row).with_thinking(self.client.thinking_ask()).with_thinking_level(self.thinking_level),
+        Self {
+            rows: self.rows.clone(),
+            call: RowClient::new(state, row).with_thinking(self.call.client.thinking_ask()).with_thinking_level(self.thinking_level),
             thinking: self.thinking,
             thinking_level: self.thinking_level,
         }
@@ -130,11 +171,17 @@ impl TurnModels {
 
     /// The row the turn runs on.
     pub fn row(&self) -> &LlmModel {
-        self.client.row()
+        self.call.row()
     }
 
     pub fn client(&self) -> &LlmClient {
-        &self.client
+        self.call.client()
+    }
+
+    /// The row the turn runs on with its client, as a step takes it
+    /// ([`chat_once`]).
+    pub fn call(&self) -> &RowClient {
+        &self.call
     }
 
     /// The table's LLM rows as the turn found them.
@@ -149,7 +196,7 @@ impl TurnModels {
         let rows = ai_router_core::config::llm_models(&ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "m", "id": "test-row"}]).to_string(),
         ), &Default::default());
-        Self { client: client_for(state, &rows[0]), rows: Arc::new(rows), thinking: None, thinking_level: None }
+        Self { call: RowClient::new(state, &rows[0]), rows: Arc::new(rows), thinking: None, thinking_level: None }
     }
 }
 
@@ -167,7 +214,7 @@ pub struct StepEvents<'a> {
     pub tx: Option<&'a mpsc::Sender<Value>>,
     pub step: Option<usize>,
     /// Which drafts of a file being written go out (`tool_draft`).
-    pub drafts: ai_router_core::tool_draft::DraftThrottle,
+    pub drafts: llm_wire::tool_draft::DraftThrottle,
 }
 
 impl ReplySink for StepEvents<'_> {
@@ -193,7 +240,7 @@ impl ReplySink for StepEvents<'_> {
 
     /// A file being written: which file, how many lines so far, never the
     /// text. Its own event: `tool_progress` is a tool's progress line.
-    async fn tool_draft(&mut self, draft: &ai_router_core::tool_draft::ToolDraft) {
+    async fn tool_draft(&mut self, draft: &llm_wire::tool_draft::ToolDraft) {
         let Some(tx) = self.tx else { return };
         if !self.drafts.allows(draft, std::time::Instant::now()) {
             return;
@@ -210,12 +257,12 @@ impl ReplySink for StepEvents<'_> {
     }
 }
 
-/// One model step of the agent loop, for `uid`. While streaming, the pieces
-/// go to `events` (`StepEvents`), and a stop of the turn ends the reply where
-/// it is (PA-194).
+/// One model step of the agent loop on `call`'s row, for `uid`. While
+/// streaming, the pieces go to `events` (`StepEvents`), and a stop of the turn
+/// ends the reply where it is (PA-194).
 pub async fn chat_once(
     state: &ChatContext,
-    client: &LlmClient,
+    call: &RowClient,
     uid: u32,
     messages: Vec<Value>,
     tools: Option<Vec<Value>>,
@@ -232,7 +279,7 @@ pub async fn chat_once(
     let user = slot_user(uid);
     let slot = tokio::select! {
         slot = state.llm_slots.acquire_noting(
-            client.row(),
+            call.row(),
             &user,
             Patience::up_to(slot_wait(state)),
             |ahead| {
@@ -255,10 +302,10 @@ pub async fn chat_once(
     // and nobody unloads the model while it answers
     // (ai-router-2026-11-01.md section 3). A hosted API has none to keep.
     let _model = tokio::select! {
-        held = ai_router_core::gpu_group::use_llm(client.row(), LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
+        held = ai_router_core::gpu_group::use_llm(call.row(), LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
         _ = until_turn_stopped() => return Ok(AssistantReply::default()),
     };
-    state.llm_models.chat(client, messages, tools, stream, &mut sink, until_turn_stopped()).await
+    state.llm_models.chat(call.client(), messages, tools, stream, &mut sink, until_turn_stopped()).await
 }
 
 /// The user the tests' calls are made for.
@@ -283,7 +330,8 @@ pub async fn make_ready(state: &ChatContext, row: &LlmModel) -> Result<(), Strin
 }
 
 /// Whether `row`'s model takes images (`LlmClient::image_capability`: its
-/// server, else the row).
+/// server, else the row, else whether the captions are assigned to it,
+/// `LlmModel::wire`).
 pub async fn model_supports_images(state: &ChatContext, row: &LlmModel) -> bool {
     match state.llm_models.image_capability(&client_for(state, row)).await {
         Ok(images) => images,
@@ -369,7 +417,7 @@ pub async fn analyze_image(
         .map_err(|busy| busy.to_string())?;
     state
         .llm_models
-        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), ai_router_core::http::INFERENCE_REQUEST_TIMEOUT)
+        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), llm_wire::http::INFERENCE_REQUEST_TIMEOUT)
         .await
 }
 
@@ -451,7 +499,7 @@ mod chat_once_tests {
     #[tokio::test]
     async fn a_stop_ends_the_reply_where_the_stream_is() {
         let state = test_chat().context;
-        let client = client_for(&state, &openai_row(test_server::slow_stream_server().await));
+        let call = RowClient::new(&state, &openai_row(test_server::slow_stream_server().await));
         let stop = tokio_util::sync::CancellationToken::new();
         let (tx, mut rx) = mpsc::channel::<Value>(128);
         let watcher = {
@@ -470,7 +518,7 @@ mod chat_once_tests {
             })
         };
         let started = std::time::Instant::now();
-        let reply = run_turn_stoppable(stop, async { chat_once(&state, &client, TEST_UID, vec![], None, true, Some(&tx), Some(1)).await })
+        let reply = run_turn_stoppable(stop, async { chat_once(&state, &call, TEST_UID, vec![], None, true, Some(&tx), Some(1)).await })
             .await
             .expect("a stopped reply is still a reply");
         drop(tx);
@@ -499,10 +547,10 @@ mod chat_once_tests {
                 .find(|snapshot| snapshot.group == group)
                 .and_then(|snapshot| snapshot.models.into_iter().find(|model| model.model == "used-model").map(|model| model.users))
         };
-        let client = client_for(&state, &row);
+        let row_call = RowClient::new(&state, &row);
         let call = tokio::spawn({
             let state = state.clone();
-            async move { chat_once(&state, &client, TEST_UID, vec![], None, true, None, None).await }
+            async move { chat_once(&state, &row_call, TEST_UID, vec![], None, true, None, None).await }
         });
         let started = std::time::Instant::now();
         while users() != Some(1) {
@@ -521,9 +569,9 @@ mod chat_once_tests {
     async fn an_endless_reply_is_cut_off_with_an_error() {
         let state = test_chat().context;
         let chat = |base: String, stream: bool| {
-            let client = client_for(&state, &openai_row(base));
+            let call = RowClient::new(&state, &openai_row(base));
             let state = state.clone();
-            async move { chat_once(&state, &client, TEST_UID, vec![], None, stream, None, None).await }
+            async move { chat_once(&state, &call, TEST_UID, vec![], None, stream, None, None).await }
         };
         let started = std::time::Instant::now();
         // A streamed line with no newline.
@@ -575,8 +623,8 @@ mod chat_once_tests {
                 let rows = ai_router_core::config::parse_ai_endpoints(
                     &json!([{"service": "openai", "url": url, "group": "gpu1", "model": format!("m{limit}"), "max_parallel": limit}]).to_string(),
                 );
-                let client = client_for(&state, &ai_router_core::config::llm_models(&rows, &Default::default())[0]);
-                let calls = (0..3).map(|_| chat_once(&state, &client, TEST_UID, vec![], None, false, None, None));
+                let call = RowClient::new(&state, &ai_router_core::config::llm_models(&rows, &Default::default())[0]);
+                let calls = (0..3).map(|_| chat_once(&state, &call, TEST_UID, vec![], None, false, None, None));
                 futures::future::join_all(calls).await.into_iter().for_each(|reply| assert_eq!(reply.unwrap().content, "ok"));
             }
         };
@@ -621,25 +669,25 @@ mod chat_once_tests {
         let efforts = || bodies.lock().unwrap().drain(..).map(|body| body["reasoning_effort"].clone()).collect::<Vec<_>>();
 
         let on = TurnModels::resolve(&state, None).unwrap();
-        chat_once(&state, on.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, on.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         let child = on.on(&state, &on.rows()[1]);
-        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("low")]);
 
         let off = TurnModels::resolve(&state, None).unwrap().with_thinking(Some(false));
         assert_eq!(off.thinking_switch(), Some(false));
-        chat_once(&state, off.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, off.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         let child = off.on(&state, &off.rows()[1]);
-        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("none"), json!("none")]);
 
         // The depth the user chose: a row uses it where it offers it, and a
         // task's child follows it by the same rule.
         let medium = TurnModels::resolve(&state, None).unwrap().with_thinking_level(Some(ThinkingLevel::Medium));
         assert_eq!(medium.thinking_level_chosen(), Some(ThinkingLevel::Medium));
-        chat_once(&state, medium.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, medium.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         let child = medium.on(&state, &medium.rows()[1]);
-        chat_once(&state, child.client(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("medium")], "the first row does not offer medium; the second does");
     }
 }
@@ -720,7 +768,7 @@ mod image_row_tests {
     /// line), without the text, and not on every token.
     #[tokio::test]
     async fn a_draft_is_its_own_event_and_is_thinned_out() {
-        use ai_router_core::tool_draft::ToolDraft;
+        use llm_wire::tool_draft::ToolDraft;
         let (tx, mut rx) = mpsc::channel(64);
         let mut sink = StepEvents { tx: Some(&tx), step: Some(2), drafts: Default::default() };
         let draft = |lines: usize| ToolDraft { index: 1, tool: "write_file".into(), target: Some("/a.md".into()), lines, bytes: lines * 9 };
@@ -831,10 +879,10 @@ mod slot_tests {
         let state = state_waiting(3);
         let row = one_slot_row();
         let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
-        let client = client_for(&state, &row);
+        let call = RowClient::new(&state, &row);
         let (tx, mut rx) = mpsc::channel::<Value>(16);
         let started = std::time::Instant::now();
-        let error = chat_once(&state, &client, 8, vec![], None, true, Some(&tx), Some(1)).await.unwrap_err();
+        let error = chat_once(&state, &call, 8, vec![], None, true, Some(&tx), Some(1)).await.unwrap_err();
         assert!(error.contains("busy"), "{error}");
         assert!(started.elapsed() >= Duration::from_secs(3) && started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
         drop(tx);
@@ -854,11 +902,11 @@ mod slot_tests {
         let state = state_waiting(30);
         let row = one_slot_row();
         let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
-        let client = client_for(&state, &row);
+        let row_call = RowClient::new(&state, &row);
         let (tx, mut rx) = mpsc::channel::<Value>(16);
         let call = tokio::spawn({
             let state = state.clone();
-            async move { chat_once(&state, &client, 8, vec![], None, true, Some(&tx), Some(1)).await }
+            async move { chat_once(&state, &row_call, 8, vec![], None, true, Some(&tx), Some(1)).await }
         });
         let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the wait was said").unwrap();
         assert_eq!((first["stage"].as_str(), first["ahead"].as_u64()), (Some("slot_wait"), Some(0)));
@@ -884,7 +932,8 @@ mod slot_tests {
         assert!(!error.contains("busy"), "with the slot free it reaches the server: {error}");
     }
 
-    use ai_router_core::http::{endless_server, AI_RESPONSE_MAX_BYTES};
+    use ai_router_core::http::endless_server;
+    use llm_wire::http::AI_RESPONSE_MAX_BYTES;
 
     /// SE-60: the reply to a vision request is read up to a limit, as the
     /// OpenAI-compatible side is; an Ollama that never ends the body does not

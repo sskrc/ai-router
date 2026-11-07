@@ -40,14 +40,14 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use parking_lot::Mutex;
 use ai_router_core::arbiter::gpu::LeaseClass;
-use ai_router_core::config::{LlmModel, LlmProvider};
-use ai_router_core::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, ModelCatalog, ReplySink, WIRE_BLOCKS};
+use ai_router_core::config::LlmModel;
+use llm_wire::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, LlmProvider, ModelCatalog, ReplySink, WIRE_BLOCKS};
 use ai_router_core::llm_bundles::choose_member;
-use ai_router_core::llm_call::CallField;
+use llm_wire::llm_call::CallField;
 use ai_router_core::llm_slots::{Caller, LlmSlot, LlmSlots, Patience, NOTICE_AFTER};
-use ai_router_core::ollama::{Ollama, PullModel};
+use llm_wire::ollama::{Ollama, PullModel};
 use ai_router_core::row_choice::{RowChoice, RowUse};
-use ai_router_core::{anthropic_compat as ant, openai_compat as oai};
+use llm_wire::{anthropic_compat as ant, openai_compat as oai};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -159,7 +159,7 @@ impl Serving {
     pub fn new(http: LlmHttp, gpu: &'static GpuGroups, windows: WindowConfig) -> Self {
         Self {
             http,
-            catalog: ModelCatalog::new(NoPull),
+            catalog: ModelCatalog::new(NoPull).with_ollama_window(ai_router_core::config::ollama_window()),
             slots: Arc::default(),
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
@@ -441,7 +441,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let windowed = under_window.is_some();
 
     attach_thinking(&mut request, &row, picked.keeps_thinking);
-    let client = LlmClient::new(&row, &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
+    let client = LlmClient::new(&row.wire(), &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
     let held = Held { _permit: permit, _picked: picked, _window: under_window };
     let shown_model = target.name().to_string();

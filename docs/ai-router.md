@@ -30,13 +30,26 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` だけで、バックエンド (`fs`) は使いません。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) で、バックエンド (`fs`) は使いません。
 
 ```bash
 cd apps/backend-rs
 cargo build --release -p ai-router            # target/release/ai_router
 ai_router --config /etc/ai-router/ai-router.toml serve
 ```
+
+### Release の crate
+
+アプリやチャットサーバーが取る Rust の crate は、Release の `ai-router-crates-vX.Y.Z.tar.gz` にまとめて入っています。`scripts/pack-crates.sh` が作り、`scripts/check-pack-crates.sh` が、別の workspace の下で組めることと、`llm-wire` の試験が tarball の中だけで通ることを確かめます。展開すると `ai-router/apps/backend-rs/…` で、独自の workspace の根を持ちます。取る側は path 依存で読みます (`vendor/` に置く)。
+
+| crate | 場所 | 中身 |
+| --- | --- | --- |
+| `ai-contract` | `contract/` | AI-Router の答えと問いの型。サービスとジョブ・思考の深さ・モデルの道具の呼び出しと 1 歩で読んだ量 (`call`) |
+| `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#rag-system-からつなぐ-ai-router-client)) |
+| `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗) |
+| `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
+
+`llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
 セットアップは、ユニット・設定ファイル・最初の表・管理トークン・Caddy での公開 (TLS は前に置くプロキシで終端) まで入れます ([setup.md](setup.md))。手で動かす `serve` は、**同じ機械か信頼できる閉じた経路だけ**に向けてください。待ち受けは平文の HTTP です。
 
@@ -370,7 +383,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
   - Anthropic の行の思考は、署名ごと、来たとおりに返します。呼び手がそれを次の要求に付けて返すと、同じ行に署名のまま届きます。ストリームでは、署名が全体のあとに分かるので、思考のあとの本文は署名まで待たせて出します (思考の本文は流れます)。
   - 思考を作った行と別の行が要求を受けるときは、前の思考を外して送ります (行ごとに結び付く署名なので)。作った行は、呼び手が `X-AI-Prefer-Row` で言った行です。言わないときは、束の前の行で、ルーターがトークンの利用者 (`X-AI-End-User`。無ければトークン) と束ごとに、行が答えたあとで覚えています (再起動で忘れます。件数でも忘れます: トークンごとに 1024 件までで、超えるとそのトークンの中で一番長く使われていないものから。ほかのトークンの分は消えません。忘れたときは思考を送ります)。行を名前で呼んで `X-AI-Prefer-Row` に別の行を書くと、思考は外れます。
   - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
-- **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`ai_router_core::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata` は `user_id` (利用者の名。[拡張の見出し](#拡張の見出し)) だけを読み、`n` は 2 以上を断ります。ほかの欄は読みません。
+- **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`llm_wire::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata` は `user_id` (利用者の名。[拡張の見出し](#拡張の見出し)) だけを読み、`n` は 2 以上を断ります。ほかの欄は読みません。
   - 行の系統ごとの場所と、取れない欄は次のとおりです。取れない形の欄は、答え方を変えずに、要求を**コードで断ります** (400、上の表)。Anthropic の現在のモデルは `temperature`・`top_p` を 400 で断るので、Anthropic の行には**送らず**、応答のヘッダ `X-AI-Ignored` (`temperature,top_p` のように、読んだが送らなかった欄) で知らせます。
 
     | 欄 | OpenAI 互換の行 | Ollama の行 | Anthropic の行 |

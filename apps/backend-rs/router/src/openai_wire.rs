@@ -16,9 +16,9 @@ use crate::chat_request::{
     unix_seconds, usage_of, wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
 };
 use ai_router_core::arbiter::gpu::LeaseClass;
-use ai_router_core::llm::AssistantReply;
-use ai_router_core::llm_call::{ResponseFormat, ToolChoice};
-use ai_router_core::openai_compat::arguments_from_str;
+use llm_wire::llm::AssistantReply;
+use llm_wire::llm_call::{ResponseFormat, ToolChoice};
+use llm_wire::openai_compat::arguments_from_str;
 use ai_router_core::thinking::ThinkingAsk;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -187,7 +187,7 @@ fn read_options(body: &Value, request: &mut ChatRequest) -> Result<(), ApiError>
     check_tool_choice(request)
 }
 
-fn tool_call_json(call: &ai_router_core::llm::ToolCall, index: Option<usize>) -> Value {
+fn tool_call_json(call: &llm_wire::llm::ToolCall, index: Option<usize>) -> Value {
     let mut out = json!({
         "id": call_id(&call.id, "call"),
         "type": "function",
@@ -314,7 +314,7 @@ impl StreamWriter for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_router_core::llm::{ContextUsage, ToolCall};
+    use llm_wire::llm::{ContextUsage, ToolCall};
 
     fn parsed(body: Value) -> ChatRequest {
         parse(&body).unwrap_or_else(|error| panic!("{}", error.code()))

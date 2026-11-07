@@ -1,7 +1,7 @@
 //! One async lock per key, made when it is first asked for and dropped once
 //! nobody holds or waits for it, so the map stays as small as what is being
-//! worked on. Whoever owns the work owns the locks (an album's sharing, a
-//! derivative's output path, a file's probe).
+//! worked on. Whoever owns the work owns the locks (a model's pull,
+//! `ollama::Pulls`).
 
 use std::collections::HashMap;
 use std::hash::Hash;

@@ -8,8 +8,8 @@
 //! as the compatible API does.
 
 use super::*;
-use ai_router_core::llm::{LlmClient, ModelCatalog, ReplySink};
-use ai_router_core::ollama::{Ollama, PullModel, Pulls};
+use llm_wire::llm::{LlmClient, ModelCatalog, ReplySink};
+use llm_wire::ollama::{Ollama, PullModel, Pulls};
 use std::future::Future;
 
 /// A server that is never asked to fetch a model.
@@ -29,16 +29,18 @@ pub enum ChatCatalog {
     Refusing(Box<ModelCatalog<RefusePull>>),
 }
 
+/// Every catalog asks an Ollama for the process's window
+/// (`config::ollama_window`), so each call of a row asks for the same one.
 impl Default for ChatCatalog {
     fn default() -> Self {
-        Self::Pulling(Arc::default())
+        Self::Pulling(Arc::new(ModelCatalog::new(Pulls::default()).with_ollama_window(ai_router_core::config::ollama_window())))
     }
 }
 
 impl ChatCatalog {
     /// A catalog that fetches nothing.
     pub fn refusing() -> Self {
-        Self::Refusing(Box::new(ModelCatalog::new(RefusePull)))
+        Self::Refusing(Box::new(ModelCatalog::new(RefusePull).with_ollama_window(ai_router_core::config::ollama_window())))
     }
 
     /// The pulls running now, when this catalog fetches models.

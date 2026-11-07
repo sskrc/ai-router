@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Packs the crates that an app takes by a path dependency (ai-contract,
-# ai-host-contract, ai-router-client) into one tarball, ai-router-crates-vX.Y.Z.tar.gz.
+# ai-host-contract, ai-router-client, llm-wire) into one tarball,
+# ai-router-crates-vX.Y.Z.tar.gz.
 #
 #   scripts/pack-crates.sh [OUT_DIR]       (default: dist-packages/)
 #
@@ -11,11 +12,14 @@
 #                                           the app does not claim the crates:
 #                                           cargo stops looking for a root here)
 #   ai-router/apps/backend-rs/Cargo.lock    the versions this tag locks, pruned
-#                                           to what the three crates need
+#                                           to what the four crates need
 #   ai-router/apps/backend-rs/contract/         ai-contract
-#   ai-router/apps/backend-rs/host-contract/    ai-host-contract
+#   ai-router/apps/backend-rs/host-contract/    ai-host-contract (path dependency
+#                                               on ../contract)
 #   ai-router/apps/backend-rs/router/client/    ai-router-client (path dependency
 #                                               on ../../contract)
+#   ai-router/apps/backend-rs/llm-wire/         llm-wire, the wire of the LLM APIs
+#                                               (path dependency on ../contract)
 #   ai-router/deploy/ai-services.json       the table of the AI services
 #
 # The members' `version.workspace` / `lints.workspace` are written out, so each
@@ -33,7 +37,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 top="$stage/ai-router/apps/backend-rs"
 mkdir -p "$top/router" "$stage/ai-router/deploy"
-for member in contract host-contract router/client; do
+for member in contract host-contract router/client llm-wire; do
   mkdir -p "$top/$member"
   cp -r "$crates/$member/Cargo.toml" "$crates/$member/src" "$top/$member/"
 done
@@ -42,7 +46,7 @@ cp "$root/deploy/ai-services.json" "$stage/ai-router/deploy/"
 python3 -I - "$top" "$version" "$rust_version" <<'PY'
 import pathlib, re, sys
 root, version, rust_version = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-for member in ("contract", "host-contract", "router/client"):
+for member in ("contract", "host-contract", "router/client", "llm-wire"):
     path = root / member / "Cargo.toml"
     text = path.read_text()
     text = text.replace("rust-version.workspace = true", f'rust-version = "{rust_version}"')
@@ -54,13 +58,13 @@ for member in ("contract", "host-contract", "router/client"):
     "# The crates of AI-Router that an app takes by a path dependency. Its own\n"
     "# workspace, so that a workspace around the app does not claim them.\n"
     "[workspace]\n"
-    'members = ["contract", "host-contract", "router/client"]\n'
+    'members = ["contract", "host-contract", "router/client", "llm-wire"]\n'
     'resolver = "2"\n'
 )
 PY
 
 cp "$crates/Cargo.lock" "$top/Cargo.lock"
-# cargo drops what the three crates do not need and keeps the versions of the rest.
+# cargo drops what the four crates do not need and keeps the versions of the rest.
 (cd "$top" && { cargo metadata --format-version 1 >/dev/null 2>&1 || cargo metadata --format-version 1 --offline >/dev/null; })
 (cd "$top" && cargo metadata --format-version 1 --locked >/dev/null)
 

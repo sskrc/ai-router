@@ -7,7 +7,7 @@
 //! holds the caller's tools.
 
 use ai_harness::*;
-use ai_router_core::llm::ToolCall;
+use llm_wire::llm::ToolCall;
 use serde_json::Value;
 use std::sync::Arc;
 
