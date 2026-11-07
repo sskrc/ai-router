@@ -381,7 +381,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | G10 | 提供元の一覧から `builtin:files`・`builtin:photos` を消す。RAG-System の側は S3 で、自分のツールの分類を自分で持ち、`builtin_of` の除外をやめる | C2 | |
 | P3 | チャットのリポジトリの管理画面 (トークンと方針・MCP のサーバー) | D1 | |
 | I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config`。§5 の表のもの (Docker と gVisor と `run_code` のイメージと仲立ち・yt-dlp・Node と uv・画像と変換の子) を入れて設定まで済ませる | D1・K2 | |
-| K1 | 試し: gVisor (`runsc`) が LXD のコンテナ (`ai-router-dev`) の中で、今の制限 (ネットワーク無し・tmpfs・資源の上限) と一緒に動くか。起動の遅れ、numpy などの数値計算、matplotlib の日本語の図も見る。動かなければ、ここで隔離の層の選び直しを方針に書く | | |
+| K1 | 試し: gVisor (`runsc`) が LXD のコンテナ (`ai-router-dev`) の中で、今の制限 (ネットワーク無し・tmpfs・資源の上限) と一緒に動くか。起動の遅れ、numpy などの数値計算、matplotlib の日本語の図も見る。動かなければ、ここで隔離の層の選び直しを方針に書く | | ✅ 2026-11-07。動いた (runsc release-20261102.0・systrap。LXD の設定は変えていない)。`ai-router-dev` に docker-ce と runsc を入れ、`run_python` と同じ `docker run` に `--runtime=runsc` を付けて、ネットワーク・作業場所の外への書き込み・作業場所と `/tmp` の大きさ・メモリを超えるものが、どれも失敗することを見た。Docker の既定を runsc にして `code_sandbox_tests` 20 件が通る。起動の遅れは無い (`print` だけで中央値 157 ms、runc は 176 ms)。日本語の図は runc と同じ PNG で、0.33 秒遅い。runc と違う 2 点 (`--pids-limit` を超える `fork` で入れ物ごと落ちる・64 KiB を超える 1 回の書き込みが `PYTHONUNBUFFERED=1` の下で切れる) は K2 で扱う。事実は [gvisor-in-lxd-2026-11-07.md](../../research/open/gvisor-in-lxd-2026-11-07.md) |
 | K2 | `run_code` の隔離の層を gVisor と仲立ちにする (チャットサーバーは docker の socket に触れない)。`code_sandbox_tests.rs` を `runsc` で通す | K1・C0 | |
 | I2 | dev: `ai-chat-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ。入れた直後に、何も足さずに `web_search` (`ai-router-dev` の検索のサービス経由)・`run_code`・`yt_dlp_info` が動くこと | I1・W3 (ai-router-web-search) | |
 | S1 | RAG-System: 設定 `ai_chat_url`・`ai_chat_token` (秘密。`ai_router_url`・`ai_router_token` と対)・インストーラ・セットアップの画面 | D1 | |
