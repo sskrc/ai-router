@@ -4,10 +4,11 @@
 //! (security-review-2026-10-06.md SR-44), and the index worker's pdftotext
 //! and soffice (security-review-2026-10-07.md SC-18).
 //!
-//! The backend runs as root, and an upload is enough to start these on the
-//! uploaded bytes. A converter that fell to a crafted file had everything
-//! root has: every user's files, metadata.db, the keys in backend.env. So
-//! each one starts here, and runs
+//! The router runs as root, and a request is enough to start these on the
+//! bytes it sent. A converter that fell to a crafted file had everything
+//! root has: the files the callers sent, the router's database (the
+//! endpoints' keys), the tokens under /etc/ai-router. So each one starts
+//! here, and runs
 //!
 //! - as the converter user ([`CONVERTER_USER`], made by the setup), with that
 //!   user's groups (video / render for the GPU) and `no_new_privs`; the
@@ -440,7 +441,7 @@ fn converters_cgroup() -> Option<RawFd> {
 static CONVERTERS_CGROUP: OnceLock<Option<File>> = OnceLock::new();
 
 /// Under a unit that delegates its cgroup (`Delegate=yes`, as the setup
-/// writes rag-backend's), split it: this process into `main`, and a
+/// writes ai-router's), split it: this process into `main`, and a
 /// `converters` cgroup capped at `FS_CONVERTER_TASKS_MAX` tasks and
 /// `FS_CONVERTER_MEMORY_MAX` of memory, which every converter joins. A
 /// converter that a crafted file took over filled the backend's own cgroup

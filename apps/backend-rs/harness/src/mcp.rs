@@ -419,8 +419,8 @@ pub const STDIO_KEPT_ENV: &[&str] = &["PATH", "HOME", "LANG"];
 
 /// The user a stdio MCP server runs as when the backend is root, and its
 /// home (made by the setup, `ensure_mcp_user`). As root, a server (or a
-/// package npx fetched for it) that was taken over had the backend's keys in
-/// backend.env and /proc, the data directory and the whole host; emptying
+/// package npx fetched for it) that was taken over had the backend's keys
+/// (its configuration and /proc), the data directory and the whole host; emptying
 /// its environment (SR-69) did not stop that (security-review-2026-10-07.md
 /// SC-60).
 /// (The user and its home are setup/constants.json's, common::setup_constants.)
@@ -541,8 +541,8 @@ exec "$@""#;
 /// The command line that starts a stdio MCP server with only
 /// `STDIO_KEPT_ENV` and the definition's own `env`
 /// (security-review-fixes-2026-10-06.md SR-69). rust-mcp-transport adds the `env`
-/// to the backend's whole environment, which holds FS_INTERNAL_API_TOKEN and
-/// the other secrets of backend.env, and has no way to clear it. So the
+/// to the backend's whole environment, which may hold the backend's
+/// secrets, and has no way to clear it. So the
 /// server is started through `env -u NAME ...` for every other variable. Only
 /// names go on the command line: the definition's values still travel in the
 /// environment, out of `ps`.

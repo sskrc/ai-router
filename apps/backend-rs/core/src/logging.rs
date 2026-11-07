@@ -15,7 +15,7 @@
 //! `FS_LOG_FORMAT=json` selects the `tracing-subscriber` JSON formatter;
 //! anything else (including unset) selects the human-readable one.
 //! Human-readable is the default because every consumer we actually have is a
-//! human: `journalctl -u rag-backend.service`, a `cargo run` in the dev
+//! human: `journalctl -u ai-router.service`, a `cargo run` in the dev
 //! container, `lxc exec ... -- tail`. Nothing in this repository parses the
 //! backend's log stream, so defaulting to JSON would trade legibility for a
 //! machine reader that does not exist yet. The flag is there so that the day a

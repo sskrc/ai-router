@@ -36,6 +36,12 @@ AI-Router は多くの呼び手が使う基盤であり、RAG-System はその�
 
 確かめ方: 消してから、`cargo build --workspace`・`cargo test --workspace`・clippy を通す。調査の一覧はまとめた import を拾っていないので、一覧だけを見て消さない。
 
+コードを読み直して分かった違い (RN3、2026-11-07):
+
+- `RAG_BACKEND_ENV` (`core/src/native_binaries.rs`) は RAG-System の本体ではない。中身は `RAG_NATIVE_BACKEND` で、native バイナリの計算バックエンド (cuda・vulkan ほか) の既定を読む。セットアップの設定の表にある、AI-Router の変数である。消さずに、RN4 で名前を替える。
+- `core/src/backend_runtime.rs` の `rag-backend-runtime-` は、試験の一時的なディレクトリの名前 (`backend_runtime` の前に `rag-`) で、RAG-System の本体を指していない。
+- 調査の候補のうち `audit`・`external_services`・`text_tokens`・`loopback_owner` は、一覧に無い RAG-System の部品 (設定の表 `settings!` の行・`transcription::moment_for_query_ms`・`arbiter::media::RemoteGate`) か、AI-Router が使う部品 (`loopback_owner::is_loopback_url` を読む `arbiter::local_group`) が読むので残した。`inode` は大半を消して、`config::BackendConfig::acl` が読む `Permission` だけを残した。何が残ったかは [ai-router-rag-remnants-rn3-2026-11-07.md](../../prs/ai-router-rag-remnants-rn3-2026-11-07.md) の「残したこと」で、持ち越しは RN13。
+
 ## 4. 番人
 
 AI-Router のコード・設定・インストーラが、アプリの名前を言わないことを試験で守る。ハーネスの `the_harness_says_nothing_of_the_app` (`harness/src/guards.rs:168`) と同じ形にする。
@@ -76,7 +82,7 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 | --- | --- | --- | --- |
 | RN1 | インストーラが RAG-System を知らないようにする (§2)。`docs/connect-rag-system.md` を RAG-System へ移し、「アプリをつなぐ」の一般の文書を置く | | ✅ 2026-11-07。`cargo test --workspace --locked` 全部通過・`scripts/check-shell.sh` OK (shellcheck 0.11)・`unittest` 16 件 OK・`check-settings-example.py` OK・`check-doc-links.py` 0 broken・`check-code-doc-refs.py` OK。実機 (LXD での作成) は RN11。RAG-System 側へ移す元は [ai-router-rag-remnants-rn1-2026-11-07.md](../../prs/ai-router-rag-remnants-rn1-2026-11-07.md) |
 | RN2 | クレート `rag-core` → `ai-router-core` | | ✅ 2026-11-07。`cargo test --workspace --locked` 全部通過・clippy (`-D warnings`) 警告 0・`check-pack-crates.sh` OK・`check-shell.sh` OK・`unittest` 16 件 OK・`check-doc-links.py` 0 broken・`check-code-doc-refs.py` OK。記録は [ai-router-rag-remnants-rn2-2026-11-07.md](../../prs/ai-router-rag-remnants-rn2-2026-11-07.md) |
-| RN3 | 使われていない写しと、RAG-System の本体を指すコードを消す (§3) | RN2 | |
+| RN3 | 使われていない写しと、RAG-System の本体を指すコードを消す (§3) | RN2 | ✅ 2026-11-07。`cargo build --workspace --locked` OK・`cargo test --workspace --locked` 全部通過・clippy (`-D warnings`) 警告 0・`check-pack-crates.sh` OK・`check-shell.sh` OK (shellcheck 0.11)・`check-doc-links.py` 0 broken・`check-code-doc-refs.py` OK。残したものは RN13。記録は [ai-router-rag-remnants-rn3-2026-11-07.md](../../prs/ai-router-rag-remnants-rn3-2026-11-07.md) |
 | RN4 | 環境変数 `RAG_*` → `AI_ROUTER_*` (試験だけの名前も。チャットに移るものは除く) | RN3 | |
 | RN5 | 置き場のパスを `ai-router` の名前にする | RN3 | |
 | RN6 | 利用者・グループ・Python のプロジェクトの名前。書き出した一覧 (`locks/*.txt`)・nftables の持ち主の表も | RN5 | |
@@ -86,3 +92,4 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 | RN10 | 文書: `README.md`・`docs/ai-router.md`・`setup.md`・`ai-features.md`・`ai-service-protocols.md` で、RAG-System を「つなぐアプリの例」にとどめる。`docs/AI_Chat.md` はチャットのリポジトリへ (チャットの方針の V2) | RN1〜RN9 | |
 | RN11 | dev: `ai-router-dev` を作り直して確かめる (名前が変わるので、上書きでなく作り直す)。RAG-System の dev から `/v1/capabilities`・埋め込み・窓が通ること | RN4〜RN6 | |
 | RN12 | RAG-System: `ui-kit`・`ai-types` の import を `@sskrc` の scope に替え、資産の表を合わせる (チャットの方針の S2 と一緒に) | RN8・RN9 | |
+| RN13 | RN3 で残したものの持ち越し。どれも AI-Router が読まないか、RAG-System の道だけが読む (詳しくは [RN3 の記録](../../prs/ai-router-rag-remnants-rn3-2026-11-07.md) の「残したこと」)。① `core/src/settings.rs` の設定の表 (`Settings`・`SettingsLayer`・`SETTINGS`・`Environment`) の `FS_*` の RAG-System の行と、それだけが読む `audit`・`external_services` ② `config::BackendConfig` (保存先の設定) と、それだけが読む `inode::Permission` (`BackendConfig` を消すと `inode.rs` も消える) ③ 呼ぶ所の無い `converter_sandbox::hide_from_converters` と、それだけが読む `data_dir::system_config_db_path`・`metadata_db_path` ④ `arbiter::media::use_backend_gate`・`RemoteGate` と、それだけが読む `loopback_owner::require_listener_owner` ⑤ `transcription` の 4 関数 (`moment_for_query_ms`・`media_transcription_payload`・`transcription_from_stored`・`extract_audio_for_transcription`) と、それだけが読む `text_tokens` ⑥ `http.rs` の `internal_api_token_from_env`・`Clients::from_env`・`INTERNAL_TOKEN_HEADER`・`Clients::backend`・`Clients::office` と、番人の一覧 `AI_SERVICE_FILES` (RAG-System の `src/…`) ⑦ AI-Router のコードが読む `FS_` の環境変数 (`FS_CONVERTER_TASKS_MAX`・`FS_CONVERTER_MEMORY_MAX`・`FS_LOG_FORMAT`・`FS_MEDIA_JOB_SLOTS`。RN4 の `RAG_*` の対象外) と、RAG-System の `FS_` を読むコード (`FS_COLLABORA_ACCEPT_INVALID_CERTS`・`FS_SHARE_COOKIE_SECRET` の `util::cookie_signing_secret`・`FS_SYSTEM_CONFIG_DB`) ⑧ `ffmpeg::output_format_args` を表にし、試験がその表を回して、router の `CONVERT_FORMATS` (12 形式) と 1 か所にする案 (今は試験に 9 形式の写しがある) ⑨ 注の中の `rag-index` (`converter.rs`・`convert_broker.rs`・`bin/rag_convert_run.rs`。RN6 が見る) と、`arbiter/models.rs` の試験の持ち主の名前 `rag-index-worker` ⑩ `core/src/lib.rs` と `core/Cargo.toml` の冒頭の注の「fs のクレートが `common` で読み直す」。RN7 の番人の語 (`RAG-System`・`rag-system`・`rag-`・`RAG_`・`rag_core`) では、`FS_*`・`use_backend_gate`・`X-Internal-Token` を捕まえられない。実行する段は親が決める | RN3 | |

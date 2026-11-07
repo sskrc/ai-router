@@ -38,17 +38,11 @@ tokio-util = { version = "0.7.13", features = ["io"] }
 futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "blocking", "multipart"] }
 url = "2.5.8"
-mime_guess = "2.0.5"
 rand = "0.8"
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 async-trait = "0.1"
 ts-rs = { version = "12.0.1", optional = true }
-# A user's MusicXML (.musicxml, .xml, and .mxl, a zip) made a score to cover
-# (music_score::import); its tests read the score's MusicXML back. zip as
-# the backend has it, so the workspace builds it once.
-roxmltree = "0.21"
-zip = { version = "8.0.0", default-features = false, features = ["bzip2", "deflate64", "deflate", "lzma", "ppmd", "time", "zstd", "xz"] }
 
 [dev-dependencies]
 # Its own tests write generated TypeScript through the contract's writer.

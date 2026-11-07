@@ -313,9 +313,6 @@ mod tests {
     /// SR-44).
     #[test]
     fn every_conversion_target_is_written_through_a_descriptor() {
-        use crate::media_types::{
-            CONVERSION_AUDIO_TARGET_FORMATS, CONVERSION_IMAGE_TARGET_FORMATS, CONVERSION_VIDEO_TARGET_FORMATS,
-        };
         let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-ffmpeg-out").unwrap();
         let source = dir.path().join("source");
         let made = std::process::Command::new("ffmpeg")
@@ -327,15 +324,8 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        let mut formats: Vec<&str> = CONVERSION_AUDIO_TARGET_FORMATS
-            .iter()
-            .chain(CONVERSION_VIDEO_TARGET_FORMATS)
-            .chain(CONVERSION_IMAGE_TARGET_FORMATS)
-            .copied()
-            .collect();
-        formats.sort_unstable();
-        formats.dedup();
-        for format in formats {
+        // The targets of a conversion: video, audio and stills.
+        for format in ["flac", "gif", "jpg", "mp3", "mp4", "png", "wav", "webm", "webp"] {
             let args = output_format_args(format).unwrap_or_else(|| panic!("{format} has no output arguments"));
             let target = dir.path().join(format!("out.{format}"));
             let file = crate::converter::create_output(&target).unwrap();

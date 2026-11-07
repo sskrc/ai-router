@@ -15,9 +15,6 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// The uid the backend runs as (rag-backend.service has no `User=`).
-pub const BACKEND_UID: u32 = 0;
-
 /// `Ok` when `url` is not on the loopback, or when every socket of this
 /// machine that listens where the URL points belongs to `owner`. An error
 /// when none listens (nothing to send to), when one belongs to another uid,
@@ -158,6 +155,9 @@ mod tests {
         table
     }
 
+    /// The owner the listener is asked to have: root.
+    const ROOT: u32 = 0;
+
     /// 127.0.0.1:3000 and the wildcard, as /proc/net/tcp prints them.
     const LOOPBACK_3000: &str = "0100007F:0BB8";
     const WILDCARD_3000: &str = "00000000:0BB8";
@@ -175,16 +175,16 @@ mod tests {
     fn a_listener_of_another_uid_is_not_the_backend() {
         let root = v4(&[(LOOPBACK_3000, "0A", 0), ("0100007F:1F90", "0A", 993)]);
         assert_eq!(owners(&root, "", "http://127.0.0.1:3000/api/v1/worker"), vec![0]);
-        assert_eq!(check_owners(&[0], BACKEND_UID, 3000), Ok(()));
+        assert_eq!(check_owners(&[0], ROOT, 3000), Ok(()));
 
         let squatted = v4(&[(LOOPBACK_3000, "0A", 993)]);
         let found = owners(&squatted, "", "http://127.0.0.1:3000");
         assert_eq!(found, vec![993]);
-        assert!(check_owners(&found, BACKEND_UID, 3000).unwrap_err().contains("uid 993"));
+        assert!(check_owners(&found, ROOT, 3000).unwrap_err().contains("uid 993"));
         // Nothing there: nothing to send to, and said so.
-        assert!(check_owners(&[], BACKEND_UID, 3000).unwrap_err().contains("nothing listens"));
+        assert!(check_owners(&[], ROOT, 3000).unwrap_err().contains("nothing listens"));
         // One honest listener does not cover another that is not.
-        assert!(check_owners(&[0, 993], BACKEND_UID, 3000).is_err());
+        assert!(check_owners(&[0, 993], ROOT, 3000).is_err());
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
     fn only_a_loopback_url_is_checked() {
         for url in ["http://10.0.0.5:3000", "http://backend.internal:3000", "http://203.0.113.9", "not a url"] {
             assert!(loopback_target(url).is_none(), "{url}");
-            assert_eq!(require_listener_owner(url, BACKEND_UID), Ok(()), "{url}");
+            assert_eq!(require_listener_owner(url, ROOT), Ok(()), "{url}");
         }
         for url in ["http://127.0.0.1:3000", "http://127.5.5.5:3000/x", "http://[::1]:3000", "http://LocalHost:3000"] {
             assert!(loopback_target(url).is_some(), "{url}");

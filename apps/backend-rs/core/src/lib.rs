@@ -28,7 +28,6 @@ pub mod gpu_group;
 pub mod gpu_memory;
 pub mod gpu_inventory;
 pub mod http;
-pub mod image_upscale;
 pub mod inode;
 pub mod keyed_locks;
 pub mod language;
@@ -38,10 +37,6 @@ pub mod llm_bundles;
 pub mod llm_slots;
 pub mod logging;
 pub mod loopback_owner;
-pub mod media_types;
-pub mod metadata;
-pub mod music_score;
-pub mod names;
 pub mod native_binaries;
 pub mod ollama;
 pub mod openai_compat;
@@ -57,9 +52,6 @@ pub mod transcription;
 pub mod util;
 pub mod whisper_cpp;
 pub mod whisper_service;
-pub mod xml_depth;
-pub mod xml_text;
-pub mod zip_open;
 
 // What the tests of both crates read: the sources.
 #[cfg(any(test, feature = "test-support"))]

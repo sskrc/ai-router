@@ -116,7 +116,7 @@ mod tests {
         let code = r#"
 import os
 os.symlink('/etc/hostname', 'hostname.txt')
-os.symlink('/etc/rag-system/backend.env', 'backend.txt')
+os.symlink('/etc/shadow', 'shadow.txt')
 open('ok.txt', 'w').write('fine')
 "#;
         let run = run_python(code, &[], &limits, slot().await).await.expect("run");
@@ -417,8 +417,8 @@ except OSError as error:
         let root = std::env::temp_dir().join(format!("sandbox-collect-{}", uuid::Uuid::new_v4()));
         let work = root.join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let host_secret = root.join("backend.env");
-        std::fs::write(&host_secret, b"FS_INTERNAL_API_TOKEN=secret").unwrap();
+        let host_secret = root.join("secret.env");
+        std::fs::write(&host_secret, b"API_KEY=secret").unwrap();
 
         std::os::unix::fs::symlink(&host_secret, work.join("out.txt")).unwrap();
         std::os::unix::fs::symlink("/etc/hostname", work.join("abs.txt")).unwrap();
@@ -432,7 +432,7 @@ except OSError as error:
         let (outputs, dropped) = collect_outputs(&work, &[], &limits);
         let names: Vec<_> = outputs.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, vec!["chart.png"]);
-        assert!(outputs.iter().all(|o| !o.bytes.starts_with(b"FS_INTERNAL")));
+        assert!(outputs.iter().all(|o| !o.bytes.starts_with(b"API_KEY")));
         // huge.bin is over the byte budget; the links and the FIFO are not
         // regular files and are not even candidates.
         assert_eq!(dropped, 1);
