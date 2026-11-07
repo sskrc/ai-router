@@ -185,9 +185,12 @@ impl ReadRun<'_> {
         if let Some(hook) = &self.hook {
             return hook(call.clone()).await;
         }
-        // An app's tool: the app runs it (the files' reads, which run together).
+        // An app's tool: the app runs it (the files' reads, which run together), and
+        // the files it hands are made the conversation's as on the road of one call.
         if let Some(entry) = self.hosts.find(&call.name) {
-            return entry.execute(self.hosts.timeout(), call, self.step).await;
+            let mut result = entry.execute(self.hosts.timeout(), call, self.step).await?;
+            hand_over_files(self.state, self.uid, &mut result);
+            return Ok(result);
         }
         dispatch_tool(self.state, self.uid, call, self.step, self.selected_parent_path, self.models, self.turn, self.language).await
     }
@@ -617,9 +620,10 @@ impl<'a> AgentLoop<'a> {
                     return Some(StepEnd::Pending { result: Box::new(result), pending });
                 }
                 result.duration_ms = Some((took + settled.elapsed()).as_millis());
-                // What an app's reading tool brought in is in the conversation
-                // (the built-in reads are marked on the way to their tool).
-                if self.hosts.reads(&call.name) && result.error.is_none() {
+                // What an app's reading tool brought in is in the conversation, and so
+                // are the names of the files any tool handed it (the built-in reads are
+                // marked on the way to their tool).
+                if (self.hosts.reads(&call.name) || result.brings_files) && result.error.is_none() {
                     self.ctx.has_read = true;
                 }
                 result
@@ -1216,5 +1220,63 @@ mod tests {
         assert_eq!(answered_ids(&agent), ["c1", "c2", "c3"]);
         let stopped = crate::turn_stop::run_turn_stoppable(stop, async { agent.step(2).await }).await;
         assert!(matches!(stopped, StepEnd::Stopped(None)));
+    }
+
+    /// An app whose tool hands the conversation the file `file_a` (G11), and
+    /// says it reads or not.
+    struct Handing(bool);
+
+    #[async_trait::async_trait]
+    impl HostTools for Handing {
+        fn id(&self) -> &str {
+            "app"
+        }
+
+        fn tools(&self) -> Vec<HostToolSpec> {
+            vec![HostToolSpec { reads: self.0, ..HostToolSpec::new("find_doc", "d", json!({"type": "object"})) }]
+        }
+
+        async fn call(&self, call: HostToolCall) -> HostToolOutcome {
+            let files = if call.arguments["none"] == true { Vec::new() } else { vec![call.arguments["file"].as_str().unwrap_or("file_a").to_string()] };
+            HostToolOutcome::Done { content: "found".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files }
+        }
+    }
+
+    /// A chat with the file `file_a` of the user 1000, and its rows.
+    fn handing_chat() -> (crate::testing::TestChat, TurnModels) {
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "m", "id": "row"}]))));
+        chat.files.attach(1000, "s1", "file_a", "a.csv", "text/csv", b"1,2");
+        let models = TurnModels::resolve(&chat.context, Some("row")).unwrap();
+        (chat, models)
+    }
+
+    /// G11: a read that runs beside others (`ReadRun`) hands its files over as a
+    /// single call does: the model is told them and the screen given them.
+    #[tokio::test]
+    async fn a_read_run_together_hands_its_files_over() {
+        let (chat, models) = handing_chat();
+        let hosts = HostToolSet::new(vec![Arc::new(Handing(true))]).unwrap();
+        let run = ReadRun { state: &chat.context, hosts, uid: 1000, models: &models, turn: None, selected_parent_path: "/", language: Default::default(), step: 1, hook: None };
+        let result = run.dispatch(&ToolCall { id: "c1".into(), name: "find_doc".into(), arguments: json!({}) }).await.unwrap();
+        assert!(result.content.contains("chat:file_a") && result.brings_files && result.given_files.is_empty(), "{}", result.content);
+        assert_eq!(result.into_event()["generated"][0]["id"], "file_a");
+    }
+
+    /// G11: a result that hands the conversation files is read, whatever the tool
+    /// says of itself: the files' names are in what the model reads (SC-51). One
+    /// that hands none, or only files that are not the conversation's, is not.
+    #[tokio::test]
+    async fn a_result_that_hands_files_is_read() {
+        let (chat, models) = handing_chat();
+        let hosts = HostToolSet::new(vec![Arc::new(Handing(false))]).unwrap();
+        for (arguments, read) in [(json!({"none": true}), false), (json!({"file": "file_nobodys"}), false), (json!({}), true)] {
+            let tools = ToolSet::for_turn_with(&chat.context, None, &hosts).await;
+            let (tx, _rx) = mpsc::channel(256);
+            let policy = ApprovalPolicy::default();
+            let mut agent = AgentLoop::new(&chat.context, 1000, &models, &policy, None, "/", tools, &tx, AgentRole::Conversation, 10, vec![], ChatSessionState::default()).with_hosts(hosts.clone());
+            agent.run_call(ToolCall { id: "c1".into(), name: "find_doc".into(), arguments: arguments.clone() }, 1).await;
+            assert_eq!(agent.ctx.has_read, read, "{arguments}");
+        }
     }
 }

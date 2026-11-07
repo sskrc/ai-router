@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defineHostTool, HostToolFailure, HostTools } from './index.js';
+import { defineHostTool, HostToolFailure, HostTools, type HostToolFiles } from './index.js';
 
-const context = { owner: 'alice', turnId: 't1', signal: new AbortController().signal };
+const noFiles: HostToolFiles = { upload: async () => Promise.reject(new Error('no files in this test')) };
+const context = { owner: 'alice', turnId: 't1', signal: new AbortController().signal, files: noFiles };
 
 const saveNote = (execute = vi.fn(async () => 'saved')) =>
   defineHostTool<{ title: string }>({
@@ -92,5 +93,24 @@ describe('HostTools', () => {
     tools.forget('t1');
     await tools.answer(call, context);
     expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('hands the conversation the files a tool kept for the turn\'s user, by their ids', async () => {
+    const upload = vi.fn(async (_data: unknown, options: { filename: string }) => ({ id: 'file_kept', object: 'file' as const, bytes: 5, created_at: 1, expires_at: 2, filename: options.filename, purpose: 'input' as const, mime_type: 'text/csv', kind: 'text' as const, sha256: 'x' }));
+    const tools = new HostTools([
+      defineHostTool({
+        name: 'export_table',
+        description: 'Give the table to the conversation',
+        inputSchema: { type: 'object' },
+        execute: async (_args, call) => {
+          const kept = await call.files.upload(new TextEncoder().encode('a,b\n'), { filename: 'table.csv' });
+          return { content: 'here it is', files: [kept, 'file_earlier'] };
+        },
+      }),
+      defineHostTool({ name: 'plain', description: '', inputSchema: { type: 'object' }, execute: () => ({ content: 'none', files: [] }) }),
+    ]);
+    expect(await tools.answer({ call_id: 'c1', name: 'export_table', arguments: {}, phase: 'execute' }, { ...context, files: { upload } })).toEqual({ status: 'done', content: 'here it is', images: [], files: ['file_kept', 'file_earlier'] });
+    expect(upload).toHaveBeenCalledWith(expect.any(Uint8Array), { filename: 'table.csv' });
+    expect(await tools.answer({ call_id: 'c2', name: 'plain', arguments: {}, phase: 'execute' }, context)).toEqual({ status: 'done', content: 'none', images: [] });
   });
 });

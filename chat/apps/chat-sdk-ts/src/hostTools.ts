@@ -1,4 +1,22 @@
 import type { ApprovalCard, HostApproval, HostToolCall, HostToolOutcome, HostToolSpec } from '@sskrc/chat-types/hostTools';
+import type { FileObject } from '@sskrc/chat-types/turn';
+import type { AiRouterClient, FileData } from './client.js';
+
+/**
+ * The chat's files of the turn's user, as a tool hands one to the conversation: what it keeps here is the
+ * user's (under the turn's token and end user), and its id goes in the result's `files`. Which of the app's
+ * files the user may have is the tool's to check before it keeps one; the chat checks only that a file it is
+ * handed is the turn's user's.
+ */
+export interface HostToolFiles {
+  /** Keep `data` as a file of the turn's user; its `id` is what the result's `files` names. */
+  upload(data: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal }): Promise<FileObject>;
+}
+
+/** The chat's files of `endUser` of `client`'s token (none: the token's own, or a short token's user), as a tool keeps them. */
+export const filesOf = (client: AiRouterClient, endUser?: string): HostToolFiles => ({
+  upload: (data, options) => client.uploadFile(data, { ...options, ...(endUser !== undefined ? { endUser } : {}) }),
+});
 
 /** What a tool knows of the call it answers. */
 export interface HostToolContext {
@@ -11,6 +29,8 @@ export interface HostToolContext {
   readonly signal: AbortSignal;
   /** What `preview` answered with, given back to the `execute` of the card that was approved. */
   readonly operationRef: string | undefined;
+  /** The chat's files of the turn's user: a tool keeps a file here to hand it to the conversation (the result's `files`). */
+  readonly files: HostToolFiles;
 }
 
 /** What `preview` says of what a call would do: the card the user answers, and a mark that pins the operation. */
@@ -38,6 +58,11 @@ export type HostToolResult =
       images?: string[];
       /** The result's other fields: they go to the screen's event as they are. */
       data?: unknown;
+      /**
+       * Files handed to the conversation: the chat's files of the turn's user (`context.files.upload`, or their
+       * ids). The model is told them as `chat:<id>` and can give them to its tools; the screen shows them.
+       */
+      files?: ReadonlyArray<string | Pick<FileObject, 'id'>>;
     };
 
 /** A tool failed in a way the model should read, not a mistake of the app. */
@@ -204,6 +229,7 @@ export class HostTools {
         ...(done.summary !== undefined ? { summary: done.summary } : {}),
         ...(done.sources !== undefined ? { sources: done.sources } : {}),
         ...(done.data !== undefined ? { data: done.data } : {}),
+        ...(done.files && done.files.length > 0 ? { files: done.files.map((file) => (typeof file === 'string' ? file : file.id)) } : {}),
       };
     } catch (error) {
       if (error instanceof HostToolFailure) {

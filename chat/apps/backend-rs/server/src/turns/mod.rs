@@ -54,10 +54,6 @@ pub const RETAIN: Duration = Duration::from_secs(10 * 60);
 /// events, which a token that runs turns fast could pile up in ten minutes.
 pub const KEEP_ENDED: usize = 1_000;
 
-/// The directory of the data directory the turns' files are written in while
-/// the turns run (`ports::TurnFiles`).
-pub const SCRATCH_DIR: &str = "turn-files";
-
 /// What the turns share: the harness's state that outlives a turn (the MCP
 /// servers' connections), the HTTP clients, the numbers the harness knows the
 /// holders by, and the turns themselves.
@@ -80,8 +76,10 @@ pub struct Turns {
     pub users: Arc<users::Users>,
     /// What AI-Router refused lately (`upstream`).
     pub upstream: upstream::Upstream,
-    /// Where the turns' files are written while they run.
-    pub scratch: PathBuf,
+    /// What makes the copy of a picture a model is shown (SC-25): a child that reads
+    /// pictures, which the installer brings (I1). Until then `own::NoPictures`, and a
+    /// picture a caller gives a turn is not shown to the model.
+    pub pictures: Arc<dyn ai_harness::ImageCopies>,
     /// The places of the calls of each AI-Router token, by its fingerprint and the
     /// class AI-Router serves them in: as many as AI-Router lets the token have at
     /// once (`router_places`).
@@ -104,8 +102,9 @@ pub enum Full {
 
 impl Turns {
     /// `hidden`: the places the stdio MCP servers do not see (what the configuration
-    /// hides from the converters).
-    pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>) -> Arc<Self> {
+    /// hides from the converters). `pictures`: what makes the copy of a picture a
+    /// model is shown.
+    pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>, pictures: Arc<dyn ai_harness::ImageCopies>) -> Arc<Self> {
         // What the machine says, from the file; the harness reads no variable.
         let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(config.harness.deployment(config.turns.card_ttl(), hidden));
         let chat = ChatState::new(deployment.clone());
@@ -119,7 +118,7 @@ impl Turns {
             models: Arc::default(),
             users: Arc::default(),
             upstream: upstream::Upstream::default(),
-            scratch: config.server.data_dir.join(SCRATCH_DIR),
+            pictures,
             router_places: Mutex::default(),
             live: Mutex::default(),
         })
@@ -201,7 +200,7 @@ mod keeping_tests {
     /// ones stay.
     fn turns_of(config: &str) -> Arc<Turns> {
         let config = Config::parse(config).unwrap();
-        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new())
+        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new(), Arc::new(own::NoPictures))
     }
 
     #[test]

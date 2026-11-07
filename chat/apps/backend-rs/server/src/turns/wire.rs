@@ -36,9 +36,9 @@ pub enum OperationStatus {
     Failed,
 }
 
-/// A file of the chat's, as an answer shows it: the shape of the files kept
-/// for a token (`/v1/files`), which the chat's store makes (C4). Until it does,
-/// a turn keeps none and names what its tools made in `not_kept`.
+/// A file of the chat's, as an answer shows it (`/v1/files`, and the files a
+/// turn's tools made in its `files` event): OpenAI's file object with the chat's
+/// fields, the shape of AI-Router's (`files::FileRecord::object`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FileObject {
@@ -53,9 +53,13 @@ pub struct FileObject {
     /// `input` (the caller's upload) or `output` (what a tool made).
     #[cfg_attr(test, ts(type = "\"input\" | \"output\""))]
     pub purpose: String,
+    /// The type found in the bytes (an upload's), or the one the tool gave, held
+    /// to one type.
     pub mime_type: String,
-    /// `audio`, `video`, `image` or `text`.
+    /// `image`, `audio`, `video`, `text` or `document`.
+    #[cfg_attr(test, ts(type = "\"image\" | \"audio\" | \"video\" | \"text\" | \"document\""))]
     pub kind: String,
+    /// The SHA-256 of the content, in hex.
     pub sha256: String,
 }
 
@@ -93,8 +97,9 @@ pub enum TurnEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// The files the tools made and the chat kept for the token, and the names
-    /// of the ones it did not keep.
+    /// The files the turn's tools made, which the chat keeps for the turn's
+    /// holder until they run out (`chat:<id>`, `GET /v1/files/{id}/content`), and
+    /// the names of the ones whose bytes never landed (no room, a write that failed).
     Files { files: Vec<FileObject>, not_kept: Vec<String> },
     /// The turn failed (`turn_end` follows with `failed`).
     Error { code: String, message: String },

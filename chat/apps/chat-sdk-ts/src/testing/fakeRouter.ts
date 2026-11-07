@@ -59,7 +59,8 @@ interface TurnState {
 export class FakeRouter {
   readonly requests: RecordedRequest[] = [];
   readonly shortTokens: Array<{ token: string; end_user: string; narrow?: unknown }> = [];
-  readonly files: Array<{ id: string; filename: string; bytes: number; token: string }> = [];
+  /** The files kept, with the token and the end user (`X-AI-End-User`, decoded) they were kept under. */
+  readonly files: Array<{ id: string; filename: string; bytes: number; token: string; endUser: string | undefined }> = [];
   private readonly server: Server;
   private readonly turns = new Map<string, TurnState>();
   private next = 1;
@@ -120,13 +121,27 @@ export class FakeRouter {
       this.shortTokens.push({ token, end_user: request.end_user, narrow: request.narrow });
       return json(res, { token, end_user: request.end_user, expires_at: Math.floor(Date.now() / 1000) + (request.ttl_seconds ?? 3600), ttl_seconds: request.ttl_seconds ?? 3600 });
     }
+    const named = req.headers['x-ai-end-user'];
+    const endUser = typeof named === 'string' ? decodeURIComponent(named) : undefined;
     if (method === 'POST' && path === '/v1/files') {
       const text = rawBody.toString('latin1');
       const filename = /filename="([^"]*)"/.exec(text)?.[1];
       if (!filename) return FakeRouter.error(res, 400, 'file_missing');
       const id = `file_${this.files.length + 1}`;
-      this.files.push({ id, filename, bytes: rawBody.length, token: bearer });
+      this.files.push({ id, filename, bytes: rawBody.length, token: bearer, endUser });
       return json(res, { id, object: 'file', bytes: rawBody.length, created_at: 1, expires_at: 2, filename, purpose: 'input', mime_type: 'text/plain', kind: 'text', sha256: 'x' });
+    }
+    if (method === 'GET' && path === '/v1/files') {
+      const data = this.files.filter((kept) => kept.token === bearer && kept.endUser === endUser).map((kept) => ({ id: kept.id, object: 'file', filename: kept.filename, bytes: kept.bytes }));
+      return json(res, { object: 'list', data, has_more: false });
+    }
+    const content = /^\/v1\/files\/([^/]+)\/content$/.exec(path);
+    if (method === 'GET' && content) {
+      // A file is its holder's: the token and the end user it was kept under.
+      const file = this.files.find((kept) => kept.id === decodeURIComponent(content[1] ?? '') && kept.token === bearer && kept.endUser === endUser);
+      if (!file) return FakeRouter.error(res, 404, 'file_not_found');
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' });
+      return void res.end(`the bytes of ${file.filename}`);
     }
     const turnPath = /^\/v1\/turns(?:\/([^/]+)(?:\/(stream|stop|host-results|decisions))?)?$/.exec(path);
     if (turnPath) return this.turnRoute(method, turnPath[1], turnPath[2], url, body, bearer, res);

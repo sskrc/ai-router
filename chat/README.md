@@ -42,9 +42,30 @@ C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写
 | `POST /v1/turns/{id}/stop` | 走っているターンを止める |
 | `GET /v1/capabilities`・`GET /v1/models` | まだ無い (C6)。`501 not_yet` |
 | `POST /v1/session-tokens` | まだ無い (C5)。`501 not_yet` |
-| `/v1/files`・`/v1/files/{id}`・`/v1/files/{id}/content` | まだ無い (C4)。`501 not_yet`。ターンの `input.files` も `501 not_yet` |
+| `POST /v1/files` | チャットのファイルを置く (multipart の `file`)。答えの `id` を、ターンの `input.files` とアプリのツールの結果の `files` に書く |
+| `GET /v1/files`・`GET /v1/files/{id}` | 持ち主のファイルの一覧 (新しい順、200 件まで。それより多ければ `has_more: true`)・1 つ |
+| `GET /v1/files/{id}/content` | 中身。`Range: bytes=…` (1 つ) なら `206` |
+| `DELETE /v1/files/{id}` | 消す |
 
 `/healthz` のほかは、`Authorization: Bearer <チャットのトークン>` が要ります。AI-Router のトークンでは通りません。
+
+### チャットのファイル (C4)
+
+添付の写し・道具が作ったファイル・アプリのツールが会話に渡したファイルを、期限つきで置きます (方針の §4)。モデルは `chat:<id>` で名指し、`run_code` などの道具に渡せます。会話の正本は持たないので、残したいファイルはアプリが自分の置き場に写します。形と返し方は AI-Router の `/v1/files` と同じです (SDK はどちらも同じに読む)。
+
+- **持ち主。** トークンと、要求が名指した利用者です。ファイルの道は見出し `X-AI-End-User` (名前を UTF-8 で percent-encode したもの。`encodeURIComponent`。`%` の無い ASCII の名前はそのまま)、ターンは本文の `end_user` で名指します。名前の決まりはターンと同じです (前後の空白を除いて 1〜256 文字・制御文字なし)。読めない名前は `400 invalid_end_user`。別のトークン・別の利用者・名指さない要求 (アプリ自身) のファイルは、見る・読む・消すのどれでも、無い id と同じ答え (`404 file_not_found`) です。短いトークン (C5) は自分の利用者のものになります。画面から直に呼ぶページは見出しを送れません (CORS で許していない)。
+- **容量と期限。** トークンの方針の `files_bytes` が、**トークンの利用者全部を合わせた量**です (利用者を名指し替えても増えない)。1 人の利用者は `files_bytes_per_user` まで (書かなければ `files_bytes`。C5 の短いトークンは、その利用者の分をさらに狭められる)。量と数 (`[files] files_per_token`) は、ファイルを記録するのと同じトランザクションで数えるので、同時に置いても超えません。置き場全体の量は、中身の写しの表 (`blobs`) と合計の行 (`files_held`) を同じトランザクションで足し引きして持ちます (書くたびに全部を数え直さない。起動のときに数え直す)。期限は `files_ttl_seconds` (置いたときから)。期限の切れたファイルは誰も読めず、`[files] sweep_seconds` ごとに消します。置き場全体 (`total_mb`) を超えると、置こうとした持ち主自身の古いファイルから消し、ほかの持ち主のものは消しません。
+- **送られている途中。** アップロードは、本文を読む前にトークンの席 (`uploads_per_token`) を取ります。multipart の読み手には本文を 64 KiB ずつ渡し、アップロードが読んだ量より 1 MiB 以上先には渡しません (読み手は、パートの見出しの終わりや境界が見つかるまで受けたものを持つので、終わらない見出しで本文の上限まで溜めないため)。パートを読んでいる間は読むまで待ち、見出しを探している間に超えたら `400 invalid_multipart` で終えます。`file` 以外のパートも読んで捨てます。1 つのトークンの送られている途中のものは、合わせてそのトークンの `files_bytes` まで、全部で `spool_mb` までです (超えると `429 uploads_busy`)。`upload_idle_seconds` (既定 60) の間なにも来ないアップロードは `408 upload_idle` で終え、席と量を返します。
+- **同じ中身。** 1 人の持ち主の同じ中身は 1 つだけ置き、量も 1 回だけ数えます。持ち主が違えば、同じ中身でも別に置きます (量・置き場の上限・時間から、ほかの持ち主が同じ中身を持っているかを知られないため)。
+- **種類と名前。** 種類は中身の先頭で決めます (画像・音・動画・PDF・文字・そのほか)。送られた `Content-Type` は信じず、名前の拡張子は文字のときにどの文字 (`text/csv` など) かを決めるだけです (HTML や SVG は `text/plain`)。名前は表示のためだけで、最後の部分・制御文字と向きを変える文字を除く・200 文字までにします。中身は持ち主と中身のハッシュの名前で置き、名前を道にしません。
+- **返し方。** 中身はいつもダウンロード (`Content-Disposition: attachment`、名前は `filename*` で UTF-8) で、`X-Content-Type-Options: nosniff` と `Content-Security-Policy: sandbox` を付けます (開いても何も動かない)。
+- **id。** `file_` と 128 ビットの乱数。道具が作ったファイルは、道具が付けた id (UUID など) のままです。
+- **上限で断るコード。** `files_not_allowed` (403、`files_bytes` が 0)・`files_full` (507)・`file_too_large` (413、`max_file_mb`。送ると言った長さは信じず、超えた所で切る)・`uploads_busy` (429、`uploads_per_token`・`spool_mb`)。
+- **ターンの `input.files`。** 持ち主のファイルの id (`chat:<id>` でもよい)。ほかの持ち主のものは、何も始める前に `404 file_not_found`。ユーザーのメッセージに `chat:<id>` で並べます。画像は、モデルが画像を読めて `[harness] direct_image_input` が真のとき、画像を作り直す子 (`ImageCopies`、SC-25) が作った写しだけをメッセージに付けます。送られたバイトのままは見せません。この子はインストーラが入れるまで無い (I1) ので、今は見せず、モデルには道具で `chat:<id>` を読むよう伝えます。
+- **道具が作ったファイル。** バイトが来たときに持ち主のファイルとして置くので、`turn_end.presented_files` や検索のサムネイルが指す id は、ターンが終わっても期限まで読めます。ターンの終わりの `files` の出来事が、作ったファイル (`files`) と、置けなかったファイルの名前 (`not_kept`) を言います。道具は、このターンが作っていない持ち主のファイルを上書きできません。
+- **アプリのツールが渡すファイル (G11)。** アプリのツールは、結果 (`HostToolOutcome::Done`) の `files` に、ターンの持ち主のファイルの id を書けます。アプリは、利用者がそのファイルを持ってよいかを確かめてから、ターンの利用者で置きます (SDK の `context.files.upload`)。チャットサーバーは、持ち主のファイルであることだけを確かめます。モデルには `1. "名前" (型, 大きさ bytes) chat:<id>` の行 (名前は JSON の文字列) で伝え、画面には道具の結果の `generated` で渡します。持ち主のものでない id は渡さず、その数をモデルに伝えます。ファイルを渡した結果は、道具が `reads` でなくても「読んだ」と数えます (名前は第三者が付けたものでありうるので、続く Web 検索などは確認を求める)。承認したカードの `Execute` が渡したファイルは、モデルには伝えますが、画面の `generated` には出ません (`operation_done` は状態だけ)。
+- **ファイルの置き場の印。** `[files] dir` には `.ai-chat-files` の印のファイルを置きます。中身があって印の無いディレクトリ (運用者の既存のディレクトリを書き間違えたもの) は、何も変えずに起動を断ります。
+- **`X-AI-End-User` の綴り。** AI-Router の互換 API の見出しは ASCII の名前をそのまま読み、チャットサーバーのファイルの道は percent-encode を解いて読みます (`a%41` はチャットサーバーでは `aA`、AI-Router では `a%41`)。
 
 ### つなぎ先 (接続、C2)
 
@@ -125,6 +146,16 @@ context_length = 200000        # 任意: 窓・画像・思考と深さ (API の
 
 [turns]                        # code_sandbox・http_request・host_call_seconds・card_ttl_seconds・max_running ほか
 [harness]                      # searxng_url・mcp_servers・sandbox・trace ほか (AI-Router の [harness] と同じ形)
+
+[files]                        # チャットのファイル (どれも任意。下は既定)
+dir = "/var/lib/ai-chat/files" # 既定は data_dir の files
+total_mb = 10240               # 置き場全体
+max_file_mb = 512              # 1 つのファイル
+files_per_token = 10000        # 1 つのトークンのファイルの数 (利用者全部で)
+uploads_per_token = 4          # 1 つのトークンが同時に送れる数
+# spool_mb = 2048              # 送られている途中のもの全部 (既定は max_file_mb の 4 つ分)
+upload_idle_seconds = 60       # なにも来ないアップロードを終えるまで
+sweep_seconds = 60             # 期限の切れたものを消す間隔
 ```
 
 外部 API の鍵のファイル (`api_key_file`) は、起動のときに次を満たさなければ起動を断ります: 通常のファイル (ディレクトリ・FIFO・デバイスは断る)・**持ち主以外が読めるファイルは断る** (グループもほかの人も読み書きできない、`chmod 600`)・持ち主がサーバーの実行利用者か root・64 KiB 以下 (読む前に見る)・中身は印字できる ASCII の鍵 1 つ。シンボリックリンクはたどり、たどった先のファイルを確かめます (開いた 1 つのファイルを確かめて読むので、確かめた後に差し替えられない)。
@@ -143,7 +174,8 @@ context_length = 200000        # 任意: 窓・画像・思考と深さ (API の
 | `rate_per_minute` | 600 | 1 分に始められるターンの数 |
 | `cors_origins` | 無い | 画面から直に呼んでよいオリジン |
 | `session_tokens_per_user` | 32 | 短いトークン (C5) |
-| `files_bytes`・`files_ttl_seconds` | 0・3600 | チャットのファイル (C4)。C1 では、ターンの道具が作ったファイルをターンの間だけ置ける量 |
+| `files_bytes`・`files_ttl_seconds` | 0・3600 | チャットのファイル (上の「チャットのファイル」)。量はトークンの利用者全部を合わせたもの。0 は置かない (アップロードは `403 files_not_allowed`、道具の作ったファイルは `not_kept`) |
+| `files_bytes_per_user` | `files_bytes` | 名指した 1 人の利用者が置ける量。`files_bytes` 以下 (超える方針は断る)。トークン自身 (利用者を名指さない要求) は `files_bytes` |
 | `admin` | `false` | 管理の API と画面 (P3) |
 
 #### 組み込みツールの 4 段
@@ -162,7 +194,7 @@ context_length = 200000        # 任意: 窓・画像・思考と深さ (API の
 
 結び付ける AI-Router のトークンは秘密です。`chat.db` にそのまま置き (送るため)、一覧にもログにも出しません。
 
-データの置き場は 0700、`chat.db` (と `-wal`・`-shm`) は 0600、ターンの道具が作るファイルの置き場 `turn-files/` は 0700 で中のファイルは 0600 です。起動のとき (と CLI がデータベースを開くとき) に合わせ直します。広い mode で作られていれば狭め、ほかの利用者の持ち物なら起動を断ります。期限の切れた確認待ちのカードは、1 分ごとに `chat.db` から消します。
+データの置き場は 0700、`chat.db` (と `-wal`・`-shm`) は 0600、チャットのファイルの置き場 (`[files] dir`) とその中のディレクトリは 0700 で中のファイルは 0600 です。起動のとき (と CLI がデータベースを開くとき) に合わせ直します。広い mode で作られていれば狭め、ほかの利用者の持ち物なら起動を断ります。ファイルの置き場は、起動のときに、途中で止まったアップロードの一時ファイル・行の無い中身・中身の無い行を消します。変換の子と MCP の子からは、データの置き場とファイルの置き場を隠します。期限の切れた確認待ちのカードは、1 分ごとに `chat.db` から消します。
 
 ### 管理の CLI
 
@@ -171,7 +203,7 @@ ai_chat --config /etc/ai-chat/ai-chat.toml token create --name app --policy poli
                                                      # 標準出力にトークンだけを 1 回出す
 ai_chat token set-policy <id|名前> --policy policy.json
 ai_chat token set-router-token <id|名前> router-token.txt   # 結び付ける AI-Router のトークンを替える
-ai_chat token list                                   # 状態・結び付けの有無・接続・on の提供元
+ai_chat token list                                   # 状態・結び付けの有無・接続・ファイルの量 (全部/1 人)・on の提供元
 ai_chat token revoke <id|名前>                        # 次の要求から断る。走っているターンも止まる
 ai_chat serve
 ```

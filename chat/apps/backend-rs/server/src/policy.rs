@@ -8,8 +8,8 @@
 //! no files, no origin), except the numbers, which have a plain default.
 //!
 //! Every field of the section is here, the ones a later step reads included:
-//! the files (`files_bytes`, `files_ttl_seconds`: C4), the short tokens
-//! (`session_tokens_per_user`: C5) and the admin's screen (`admin`: P3).
+//! the short tokens (`session_tokens_per_user`: C5) and the admin's screen
+//! (`admin`: P3).
 
 use crate::error::{Error, Result};
 use ai_harness::tool_policy::{ToolAccess, ToolGrant};
@@ -59,11 +59,17 @@ pub struct Policy {
     /// How many turns the token may start in a minute (a decision's turn too).
     #[serde(default = "Policy::default_rate")]
     pub rate_per_minute: u32,
-    /// How much the token may keep in the chat's files, in bytes; 0 is none.
-    /// The chat's files come with C4.
+    /// How much the token may keep in the chat's files (`files`), in bytes, all its
+    /// end users together; 0 is none.
     #[serde(default)]
     pub files_bytes: u64,
-    /// How long a file of the chat is kept.
+    /// How much one end user the caller names may keep of that, in bytes: no
+    /// more than `files_bytes`. Not written: as much as the token (one user may
+    /// use up the token's room). A short token's narrowing makes it smaller for
+    /// its user (C5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_bytes_per_user: Option<u64>,
+    /// How long a file of the chat is kept, from when it was kept.
     #[serde(default = "Policy::default_files_ttl")]
     pub files_ttl_seconds: u64,
     /// Whether the token may read and change what the chat server holds (the
@@ -116,6 +122,9 @@ impl Policy {
         problems.extend(self.tools.problems("tools"));
         if self.files_bytes > 0 && self.files_ttl_seconds == 0 {
             problems.push("files_ttl_seconds: a room for files without a time to keep them".to_string());
+        }
+        if self.files_bytes_per_user.is_some_and(|per_user| per_user > self.files_bytes) {
+            problems.push("files_bytes_per_user: more than the token's files_bytes, which all its end users share".to_string());
         }
         if self.rate_per_minute == 0 {
             problems.push("rate_per_minute: 0 would refuse every turn".to_string());
@@ -191,7 +200,7 @@ mod tests {
         assert!(Policy::parse(r#"{"connections": [""]}"#).is_err());
         assert!(!policy.tools.provider_allowed("builtin:agent"), "a provider not named is off");
         assert!(!policy.skip_confirmation && !policy.admin);
-        assert_eq!((policy.files_bytes, policy.files_ttl_seconds), (0, 3600));
+        assert_eq!((policy.files_bytes, policy.files_ttl_seconds, policy.files_bytes_per_user), (0, 3600, None));
         assert_eq!((policy.rate_per_minute, policy.session_tokens_per_user), (600, 32));
     }
 
@@ -212,11 +221,11 @@ mod tests {
             r#"{"rate_per_minute": 0, "session_tokens_per_user": 0,
                 "cors_origins": ["https://app.example.com/path", "ftp://x"],
                 "tools": {"providers": {"builtin:nope": true, "web": true, "mcp:": true}},
-                "files_bytes": 10, "files_ttl_seconds": 0, "mcp_servers": [""]}"#,
+                "files_bytes": 10, "files_ttl_seconds": 0, "files_bytes_per_user": 11, "mcp_servers": [""]}"#,
         )
         .unwrap_err()
         .to_string();
-        for part in ["rate_per_minute", "session_tokens_per_user", "cors_origins", "builtin:nope", "\"web\"", "\"mcp:\"", "files_ttl_seconds", "mcp_servers"] {
+        for part in ["rate_per_minute", "session_tokens_per_user", "cors_origins", "builtin:nope", "\"web\"", "\"mcp:\"", "files_ttl_seconds", "files_bytes_per_user", "mcp_servers"] {
             assert!(error.contains(part), "{part} missing from: {error}");
         }
         assert!(Policy::parse(r#"{"mcp_server": []}"#).is_err(), "a field it does not know is refused");

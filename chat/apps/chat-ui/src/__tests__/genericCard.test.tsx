@@ -204,3 +204,25 @@ describe('an operation the server made, with no way to draw its kind registered'
         unmount();
     });
 });
+
+describe('the files an app\'s tool handed the conversation', () => {
+    // G11: the result's `generated`, as the chat server gives the files a tool handed; the app serves their bytes.
+    it('are drawn as the files a tool filed in the conversation, from the app\'s own address', () => {
+        const trace: ToolTraceItem = {
+            type: 'tool_result',
+            tool: 'export_table',
+            call_id: 'c2',
+            step: 1,
+            content: '表を渡しました',
+            generated: [
+                { id: 'file_table', name: 'table.csv', mime: 'text/csv', size: 12, kind: 'document' },
+                { id: 'file_plot', name: 'plot.png', mime: 'image/png', size: 3, kind: 'image' },
+            ],
+        };
+        const { host, unmount } = mount(trace);
+        expect(host.textContent).toContain('table.csv');
+        const addresses = [...host.querySelectorAll('img, a')].map((element) => element.getAttribute('src') ?? element.getAttribute('href'));
+        expect(addresses).toContain('/api/app/chat/attachments/file_plot');
+        unmount();
+    });
+});

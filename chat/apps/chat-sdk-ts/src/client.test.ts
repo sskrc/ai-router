@@ -170,6 +170,21 @@ describe('AiRouterClient', () => {
     expect(String(request?.headers['content-type'])).toMatch(/^multipart\/form-data; boundary=/);
     expect(request?.rawBody.toString()).toContain('hello');
   });
+
+  it('names a file\'s end user in its header, percent-encoded, and passes a range on', async () => {
+    const client = await connect();
+    const file = await client.uploadFile(new TextEncoder().encode('hers'), { filename: 'a.txt', endUser: 'さくら/team' });
+    expect(router?.to('POST', '/v1/files')[0]?.headers['x-ai-end-user']).toBe('%E3%81%95%E3%81%8F%E3%82%89%2Fteam');
+    expect(router?.files[0]).toMatchObject({ id: file.id, endUser: 'さくら/team' });
+    const content = await client.fileContent(file.id, { endUser: 'さくら/team', range: 'bytes=0-1' });
+    expect(await content.text()).toBe('the bytes of a.txt');
+    expect(router?.to('GET', `/v1/files/${file.id}/content`)[0]?.headers).toMatchObject({ range: 'bytes=0-1', 'x-ai-end-user': '%E3%81%95%E3%81%8F%E3%82%89%2Fteam' });
+    expect(await client.fileContent(file.id).catch((reason: unknown) => reason)).toMatchObject({ status: 404, code: 'file_not_found' });
+    expect(await client.listFiles({ endUser: 'さくら/team' })).toMatchObject([{ id: file.id }]);
+    expect(await client.listFiles()).toEqual([]);
+    const lists = router?.requests.filter((request) => request.method === 'GET' && request.path === '/v1/files') ?? [];
+    expect(lists.map((request) => request.headers['x-ai-end-user'])).toEqual(['%E3%81%95%E3%81%8F%E3%82%89%2Fteam', undefined]);
+  });
 });
 
 describe('the tokens the SDK holds', () => {

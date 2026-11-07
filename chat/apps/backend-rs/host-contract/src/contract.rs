@@ -203,6 +203,16 @@ pub enum HostToolOutcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(type = "unknown"))]
         data: Option<Value>,
+        /// Files the tool hands the conversation: ids of the chat's files
+        /// (`chat:<id>`, or the bare id) the app kept for the turn's holder
+        /// (`POST /v1/files` under the turn's token and end user) after it checked
+        /// the user may have them. The model is told them and can give them to
+        /// its tools (`run_code`, the media tools), and the screen shows them.
+        /// One that is not the turn's holder's is not handed (the model is told
+        /// how many were not).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+        files: Vec<String>,
     },
     /// The tool failed. `retryable`: other arguments may do it.
     Failed {
@@ -220,7 +230,7 @@ pub enum HostToolOutcome {
 impl HostToolOutcome {
     /// A result that is the text alone.
         pub fn done(content: impl Into<String>) -> Self {
-        Self::Done { content: content.into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None }
+        Self::Done { content: content.into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() }
     }
 
     /// A failure that is the message alone.

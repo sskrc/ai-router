@@ -1,6 +1,6 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
-//! the token layer: the turn API (`turns::api`) and the places the later steps
-//! fill, which answer `501 not_yet` until they do.
+//! the token layer: the turn API (`turns::api`), the chat's files (`file_api`)
+//! and the places the later steps fill, which answer `501 not_yet` until they do.
 //!
 //! The URLs, the bodies, the events and the codes of the turn API are AI-Router's
 //! (`router/src/turns` until A1), so the SDK and the screen's parts keep working
@@ -25,6 +25,8 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// The turns (`turns`).
     pub turns: Arc<crate::turns::Turns>,
+    /// The chat's files (`files`).
+    pub files: crate::files::Files,
 }
 
 /// The token a request carried, found by the token layer: what a handler asks
@@ -91,8 +93,7 @@ impl IntoResponse for ApiError {
 }
 
 /// A place of the API a later step of chat-product-split-2026-11-07.md fills:
-/// the capabilities and the models (C6), the short tokens (C5) and the chat's
-/// files (C4). It is there, behind the token layer, so a caller pointed at the
+/// the capabilities and the models (C6) and the short tokens (C5). It is there, behind the token layer, so a caller pointed at the
 /// chat server is told what is not there yet rather than a 404 it would take
 /// for a wrong URL.
 async fn not_yet() -> ApiError {
@@ -110,9 +111,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/capabilities", get(not_yet))
         .route("/v1/models", get(not_yet))
         .route("/v1/session-tokens", post(not_yet))
-        .route("/v1/files", get(not_yet).post(not_yet))
-        .route("/v1/files/:id", get(not_yet).delete(not_yet))
-        .route("/v1/files/:id/content", get(not_yet))
+        // The body of an upload is read as it comes, to one file's limit and a little
+        // for the parts around it (`files::Spool` counts the bytes themselves).
+        .route("/v1/files", post(crate::file_api::upload).layer(DefaultBodyLimit::max(usize::try_from(state.files.config().max_file_bytes().saturating_add(1 << 20)).unwrap_or(usize::MAX))).get(crate::file_api::list))
+        .route("/v1/files/:id", get(crate::file_api::show).delete(crate::file_api::delete))
+        .route("/v1/files/:id/content", get(crate::file_api::content))
         // A path that is not the server's answers 401 to a caller without a
         // token too, so the paths are not found out by asking.
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "not_found") })
@@ -247,7 +250,7 @@ mod tests {
     async fn the_places_of_the_later_steps_say_not_yet() {
         let env = Env::alone();
         let token = env.token("app", "{}");
-        for (method, path) in [("GET", "/v1/capabilities"), ("GET", "/v1/models"), ("POST", "/v1/session-tokens"), ("GET", "/v1/files"), ("POST", "/v1/files"), ("GET", "/v1/files/file_x"), ("DELETE", "/v1/files/file_x"), ("GET", "/v1/files/file_x/content")] {
+        for (method, path) in [("GET", "/v1/capabilities"), ("GET", "/v1/models"), ("POST", "/v1/session-tokens")] {
             assert_eq!(env.send_raw(method, path, &[]).await.status, StatusCode::UNAUTHORIZED, "{method} {path} without a token");
             let answer = env.send(&token, method, path, &[], None, Vec::new()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_IMPLEMENTED, "not_yet"), "{method} {path}");

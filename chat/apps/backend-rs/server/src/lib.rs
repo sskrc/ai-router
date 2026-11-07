@@ -10,12 +10,14 @@
 //! - `db`, `tokens`, `policy`: `chat.db`, the chat's tokens and what each may
 //!   do (section 3 of the plan), with the AI-Router token bound to each.
 //! - `api`, `cors`, `limits`: the HTTP side, `GET /healthz` and the token layer.
+//! - `files`, `file_api`: the chat's files (`chat:<id>`), kept for a while for a
+//!   token and its end users, and `/v1/files` (C4).
 //! - `turns`: the turn API, copied from AI-Router's and made the chat's.
 //!
 //! The steps after this one fill what is still missing, and until they do the
 //! place each fills answers that it is not there yet (`api::not_yet`): the
-//! media and generation tools (C3), the chat's files (C4), the short tokens
-//! (C5) and the capabilities (C6).
+//! media and generation tools (C3), the short tokens (C5) and the capabilities
+//! (C6).
 
 pub mod api;
 pub mod cli;
@@ -24,6 +26,8 @@ pub mod connections;
 pub mod cors;
 pub mod db;
 pub mod error;
+pub mod file_api;
+pub mod files;
 pub mod limits;
 pub mod policy;
 pub mod server;

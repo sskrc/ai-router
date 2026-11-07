@@ -198,6 +198,33 @@ describe('the app\'s own tools', () => {
     expect(router.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'it is noon', images: [], summary: 'time' } });
   });
 
+  it('a tool keeps a file for the turn\'s user and hands it; what the turn made and did not keep reach the app', async () => {
+    const onFiles = vi.fn();
+    const made = { id: 'file_made', object: 'file', bytes: 3, created_at: 1, expires_at: 2, filename: 'plot.png', purpose: 'output', mime_type: 'image/png', kind: 'image', sha256: 'x' };
+    for (const sessionTokens of [undefined, false] as const) {
+      const { router, backend, turn } = await setup(async (t) => {
+        const outcome = await t.call({ call_id: 'c1', name: 'export_table', arguments: {}, phase: 'execute' });
+        t.emit({ type: 'files', files: [made], not_kept: ['lost.csv'] });
+        t.end({ answer: outcome.status === 'done' ? (outcome.files ?? []).join(',') : 'failed' });
+      }, {
+        onFiles,
+        ...(sessionTokens === false ? { sessionTokens } : {}),
+        tools: [defineHostTool({ name: 'export_table', description: '', inputSchema: { type: 'object' }, reads: false, execute: async (_args, call) => ({ content: 'kept', files: [await call.files.upload(new TextEncoder().encode('a,b'), { filename: 'table.csv' })] }) })],
+      });
+      await turn({ text: 'export' });
+      const kept = router.files[0];
+      // Under the user's short token, or under the app's with the user named: the user's either way.
+      expect(sessionTokens === false ? [kept?.token, kept?.endUser] : [kept?.token.startsWith('airs_'), kept?.endUser]).toEqual(sessionTokens === false ? ['air_app', OWNER] : [true, undefined]);
+      expect(router.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'kept', images: [], files: [kept?.id] } });
+      expect(onFiles).toHaveBeenLastCalledWith([made], expect.objectContaining({ owner: OWNER, notKept: ['lost.csv'] }));
+      const content = await backend.fileContent(OWNER, kept?.id ?? '');
+      expect(await content.text()).toBe('the bytes of table.csv');
+      expect(await backend.fileContent('mallory', kept?.id ?? '').catch((reason: unknown) => reason)).toMatchObject({ status: 404, code: 'file_not_found' });
+      const uploaded = await backend.uploadFile(OWNER, new TextEncoder().encode('x'), { filename: 'b.txt' });
+      expect(router.files.find((file) => file.id === uploaded.id)).toMatchObject({ endUser: sessionTokens === false ? OWNER : undefined });
+    }
+  });
+
   it('a tool that fails is the model\'s to read, and the turn goes on', async () => {
     const { turn } = await setup(async (t) => {
       const outcome = await t.call({ call_id: 'c1', name: 'boom', arguments: {}, phase: 'execute' });

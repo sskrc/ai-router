@@ -3,7 +3,7 @@
 //! its events into the turn's log.
 
 use super::live::LiveTurn;
-use super::own::{ChatOwn, NoPictures, NoStorage};
+use super::own::{ChatOwn, NoStorage};
 use super::ports::{ChatReach, DbPending, RunSettings, TurnFiles};
 use super::remote::RemoteHost;
 use super::request::{parse_class, Decision, TurnBody};
@@ -12,6 +12,7 @@ use super::transcript::settle_dangling;
 use super::users::UserGuard;
 use super::wire::{OperationStatus, TurnEvent, TurnStatus};
 use crate::api::{ApiError, AppState};
+use crate::files::{FileRecord, Holder, Kind};
 use crate::tokens::TokenRecord;
 use ai_contract::lease::LeaseClass;
 use ai_harness::*;
@@ -37,21 +38,28 @@ fn invalid(code: &'static str) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, code)
 }
 
-/// The user's message as the model reads it: the files they gave, then their
-/// words (the label tells the model where the user's own words begin, so a
-/// file that says "User request:" is not taken for them).
-pub fn user_message(text: &str, files: &[FileRow]) -> String {
+/// The user's message as the model reads it: the files they gave (and what
+/// became of their pictures, `pictures`), then their words (the label tells the
+/// model where the user's own words begin, so a file that says "User request:"
+/// is not taken for them).
+pub fn user_message(text: &str, files: &[FileRow], pictures: Option<&str>) -> String {
     let mut parts = Vec::new();
     if !files.is_empty() {
         let listed: Vec<String> = files
             .iter()
             .enumerate()
-            .map(|(at, row)| format!("{}. {} ({}, {} bytes) {}", at + 1, row.name.trim(), if row.mime.is_empty() { "unknown" } else { &row.mime }, row.size, reference(&row.id)))
+            // The name as a JSON string: what someone called a file is told apart from an instruction.
+            .map(|(at, row)| format!("{}. {} ({}, {} bytes) {}", at + 1, Value::from(row.name.trim()), if row.mime.is_empty() { "unknown" } else { &row.mime }, row.size, reference(&row.id)))
             .collect();
-        parts.push(format!(
+        let mut attached = format!(
             "添付ファイルがあります。ユーザーが「この画像」「このファイル」「これ」と言う場合は、次の添付ファイルを指します。ツールには、path の代わりに各行の chat:<id> を渡せます。\n{}",
             listed.join("\n")
-        ));
+        );
+        if let Some(pictures) = pictures {
+            attached.push('\n');
+            attached.push_str(pictures);
+        }
+        parts.push(attached);
     }
     let text = text.trim();
     if !text.is_empty() {
@@ -97,9 +105,16 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     if policy.connections.is_empty() {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "connection_not_allowed"));
     }
-    // The files a caller gives a turn are the chat's store's (C4).
-    if !body.input.files.is_empty() {
-        return Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "not_yet"));
+    // The files a caller gives a turn are its holder's in the chat's store (the
+    // token's, or the end user's it names): another's is not found, refused before
+    // anything is asked of anyone.
+    let holder = Holder::of(&token, body.end_user.as_deref());
+    let mut given: Vec<FileRecord> = Vec::with_capacity(body.input.files.len());
+    for file_id in &body.input.files {
+        let record = state.files.get(&holder.key, bare_id(file_id)).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?;
+        if !given.iter().any(|kept| kept.id == record.id) {
+            given.push(record);
+        }
     }
 
     let owner = turn_owner(&token, body.end_user.as_deref());
@@ -137,7 +152,10 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let ask = super::upstream::TurnAsk { token: &token, end_user: body.end_user.as_deref(), class };
     let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model).await?;
     let settings = turn_settings(&turns.config, &policy, rows, tool_policy);
-    let files = Arc::new(TurnFiles::new(turns.scratch.join(&id), policy.files_bytes, id.clone()));
+    let files = Arc::new(TurnFiles::new(state.files.clone(), holder, id.clone()));
+    for record in given {
+        files.give(record);
+    }
 
     let ctx = ChatContext {
         chat: Arc::new(ChatState::with_mcp(turns.deployment.clone(), turns.chat.mcp.clone())),
@@ -149,7 +167,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         chat_files: files.clone(),
         own: Arc::new(own),
         code_files: Arc::new(NoStorage),
-        images: Arc::new(NoPictures),
+        images: turns.pictures.clone(),
     };
     let mut models = TurnModels::resolve(&ctx, Some(&model)).map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.with_thinking(body.thinking).with_thinking_level(body.thinking_level);
     // The turn that tells the model of an answered card runs on the row the card
@@ -230,7 +248,7 @@ impl Run {
     }
 
     async fn run(self, events: &mpsc::Sender<Value>) {
-        let Run { live, ctx, models, hosts, files, body, decision, uid, class, .. } = self;
+        let Run { state, live, ctx, models, hosts, files, body, decision, uid, class, .. } = self;
         let say = |event: Value| async { let _ = events.send(event).await; };
         // The row the turn is to run on: AI-Router says which answered at the first
         // step, and the turn's end says the last (`X-AI-Row`).
@@ -249,11 +267,11 @@ impl Run {
         }
         let place = |path: &str, _pick: Option<Pick>| -> Result<String, String> { Ok(path.to_string()) };
         let followup = operation_followup(&ctx, uid, followup_request.as_ref(), &models, language, &place);
-        let given = files.list(uid, &live.id).unwrap_or_default();
-        let given: Vec<FileRow> = given.into_iter().filter(|listed| listed.made_by == Maker::User).map(|listed| listed.row).collect();
+        let given: Vec<FileRow> = files.given().iter().map(FileRecord::row).collect();
+        let (user_images, pictures) = pictures_for_the_model(&ctx, &models, &state.turns.deployment, &files).await;
         let text = match (&decision, followup.as_ref().and_then(|followup| followup.answer_note.as_deref())) {
-            (_, Some(note)) => format!("{note}\n\n{}", user_message(&body.input.text, &given)),
-            _ => user_message(&body.input.text, &given),
+            (_, Some(note)) => format!("{note}\n\n{}", user_message(&body.input.text, &given, pictures.as_deref())),
+            _ => user_message(&body.input.text, &given, pictures.as_deref()),
         };
         let earlier = body.earlier();
         let has_read = !given.is_empty() || earlier.iter().any(|message| message.get("role").and_then(Value::as_str) == Some("tool")) || followup.as_ref().is_some_and(|followup| followup.reads);
@@ -269,6 +287,7 @@ impl Run {
             selected_parent_path: "",
             selected_note: None,
             user_message: text,
+            user_images,
             followup,
             previous: Vec::new(),
             window,
@@ -280,11 +299,11 @@ impl Run {
         let mut outcome = run_turn_over(&ctx, input, Some(earlier), events).await;
         settle_dangling(&mut outcome.transcript_append);
 
-        // What the tools made goes with the turn, named: the chat keeps no file
-        // for the token until it has its store (C4).
-        let not_kept = files.settle();
-        if !not_kept.is_empty() {
-            say(TurnEvent::Files { files: Vec::new(), not_kept }.into_value()).await;
+        // What the tools made is kept for the holder (it was as it came), and named
+        // with what was said of a file whose bytes never came.
+        let (kept, not_kept) = files.settle();
+        if !kept.is_empty() || !not_kept.is_empty() {
+            say(TurnEvent::Files { files: kept, not_kept }.into_value()).await;
         }
         let status = match outcome.end {
             TurnEnd::Answered => TurnStatus::Done,
@@ -317,6 +336,42 @@ impl Run {
         .await;
         live.abandon_calls();
     }
+}
+
+/// The most pictures a caller gives one turn that the model is shown.
+const MAX_SHOWN_PICTURES: usize = 8;
+
+/// The pictures the caller gave the turn, as the model is shown them with the
+/// user's message (base64), and what it is told of them. A picture is shown only
+/// as the copy the picture child makes (`ImageCopies`, SC-25), never as the bytes
+/// the caller sent, and only to a model that reads pictures when the machine lets
+/// them be shown (`[harness] direct_image_input`, `direct_image_max_bytes`). One
+/// that is not shown stays a file of the turn's, which a tool reads by `chat:<id>`.
+async fn pictures_for_the_model(ctx: &ChatContext, models: &TurnModels, deployment: &FixedDeployment, files: &TurnFiles) -> (Vec<String>, Option<String>) {
+    use base64::Engine;
+    let pictures: Vec<FileRecord> = files.given().into_iter().filter(|record| record.kind == Kind::Image).collect();
+    if pictures.is_empty() {
+        return (Vec::new(), None);
+    }
+    let mut shown = Vec::new();
+    if deployment.direct_image_input && turn_takes_images(ctx, models).await {
+        for record in pictures.iter().take(MAX_SHOWN_PICTURES) {
+            let Some(bytes) = files.read_given(record, deployment.direct_image_max_bytes as u64).await else { continue };
+            match ctx.images.copy_bytes(bytes, &record.mime).await {
+                Ok(copy) => shown.push(base64::engine::general_purpose::STANDARD.encode(&copy.bytes)),
+                Err(error) => tracing::debug!(%error, "a picture of the turn's was not copied for the model"),
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    if !shown.is_empty() {
+        lines.push(format!("添付の画像 {} 件は、縮小したコピーをこのメッセージに直接添付しました。座標や大きさは元の画像のものではないので、言うときは比率で言ってください。", shown.len()));
+    }
+    let left = pictures.len() - shown.len();
+    if left > 0 {
+        lines.push(format!("添付の画像 {left} 件は、モデルに直接は見せていません。中身が要るときは、ツールに chat:<id> を渡してください。"));
+    }
+    (shown, Some(lines.join("\n")))
 }
 
 /// Runs the card the user approved, from what was stored for it, and keeps what

@@ -267,12 +267,15 @@ pub fn failed(call: &ToolCall, step: usize, message: String, retryable: bool, wi
 }
 
 /// An app's finished call as a result: the text, and the fields it says the
-/// screen reads (`HostToolOutcome::Done`).
-pub fn done(call: &ToolCall, step: usize, content: String, summary: Option<String>, sources: Vec<Value>, images: Vec<String>, data: Option<Value>) -> ToolResult {
+/// screen reads (`HostToolOutcome::Done`). The files it hands the conversation
+/// ride on it until the loop makes them the conversation's (`hand_over_files`).
+#[allow(clippy::too_many_arguments)]
+pub fn done(call: &ToolCall, step: usize, content: String, summary: Option<String>, sources: Vec<Value>, images: Vec<String>, data: Option<Value>, files: Vec<String>) -> ToolResult {
     let mut result = ToolResult::ok(&call.name, &call.id, step, content);
     result.summary = summary;
     result.sources = sources;
     result.llm_images = images;
+    result.given_files = files;
     if let Some(Value::Object(mut fields)) = data {
         let count = |fields: &mut Map<String, Value>, key: &str| fields.remove(key).and_then(|value| value.as_u64()).map(|count| count as usize);
         result.source_count = count(&mut fields, "source_count");
@@ -325,7 +328,7 @@ impl HostEntry {
             )
             .await?;
         match outcome {
-            HostToolOutcome::Done { content, summary, sources, images, data } => Ok(done(call, step, content, summary, sources, images, data)),
+            HostToolOutcome::Done { content, summary, sources, images, data, files } => Ok(done(call, step, content, summary, sources, images, data, files)),
             HostToolOutcome::Failed { message, retryable, message_without_content } => failed(call, step, message, retryable, message_without_content),
             HostToolOutcome::Preview { .. } => Err(broke_the_contract(self.host.id(), &call.name, HostPhase::Execute)),
         }
@@ -344,7 +347,7 @@ impl HostEntry {
                 .await?;
             match outcome {
                 HostToolOutcome::Preview { card, operation_ref } => (card, operation_ref),
-                HostToolOutcome::Done { content, summary, sources, images, data } => return Ok(done(call, step, content, summary, sources, images, data)),
+                HostToolOutcome::Done { content, summary, sources, images, data, files } => return Ok(done(call, step, content, summary, sources, images, data, files)),
                 HostToolOutcome::Failed { message, retryable, message_without_content } => return failed(call, step, message, retryable, message_without_content),
             }
         } else {
@@ -462,8 +465,128 @@ impl<'a> AgentLoop<'a> {
         }
         let (_, seen_by) = self.viewers();
         let seen_by: Vec<&str> = seen_by.iter().map(String::as_str).collect();
-        entry.run(self.hosts.timeout, call, step, had_read, self.ctx.confirm_reads, &seen_by).await
+        let mut result = entry.run(self.hosts.timeout, call, step, had_read, self.ctx.confirm_reads, &seen_by).await?;
+        hand_over_files(self.state, self.uid, &mut result);
+        Ok(result)
     }
+}
+
+/// The most files one result of an app's tool hands the conversation.
+pub const MAX_HANDED_FILES: usize = 32;
+
+/// The files an app's tool handed the conversation, as the conversation's files
+/// have them: the rows the screen draws (`id`, `name`, `mime`, `size`, `kind`), and
+/// how many were not handed.
+#[derive(Debug, Default)]
+pub struct HandedFiles {
+    pub rows: Vec<Value>,
+    pub refused: usize,
+}
+
+impl HandedFiles {
+    /// What the model reads of them, after the tool's own words.
+    pub fn note(&self) -> Option<String> {
+        let mut lines = Vec::new();
+        if !self.rows.is_empty() {
+            lines.push("アプリがこの会話にファイルを渡しました。ツールには path の代わりに各行の chat:<id> を渡せます。".to_string());
+            for (at, row) in self.rows.iter().enumerate() {
+                // The name as a JSON string: what a third party called a file is told apart from an instruction.
+                lines.push(format!(
+                    "{}. {} ({}, {} bytes) {}",
+                    at + 1,
+                    Value::from(row["name"].as_str().unwrap_or_default()),
+                    row["mime"].as_str().unwrap_or_default(),
+                    row["size"].as_u64().unwrap_or_default(),
+                    reference(row["id"].as_str().unwrap_or_default())
+                ));
+            }
+        }
+        if self.refused > 0 {
+            lines.push(format!("渡されたファイルのうち {} 件は、この会話のファイルではないので渡していません。", self.refused));
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+}
+
+/// The files `ids` an app's tool handed, as the conversation's: each one must be a
+/// file of the conversation's holder that is there (`ChatFiles::find`, which finds
+/// nothing of another holder's), not a search's thumbnail, and is handed once.
+/// Which files the user may have is the app's to have checked; that a file is the
+/// turn's own is the loop's.
+pub fn handed_files(state: &ChatContext, uid: u32, ids: &[String]) -> HandedFiles {
+    let mut handed = HandedFiles::default();
+    let mut seen = HashSet::new();
+    for id in ids.iter().take(MAX_HANDED_FILES) {
+        let id = bare_id(id);
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        match state.chat_files.find(uid, id) {
+            Ok(Some((session, row))) if is_file(&row) && state.chat_files.path_of(&session, &row.id).is_some() => {
+                handed.rows.push(json!({"id": row.id, "name": row.name, "mime": row.mime, "size": row.size.max(0), "kind": row.kind}));
+            }
+            _ => handed.refused += 1,
+        }
+    }
+    handed.refused += ids.len().saturating_sub(MAX_HANDED_FILES);
+    handed
+}
+
+/// The files an app's tool handed (`ToolResult::given_files`) made the
+/// conversation's: the model is told them after the tool's words, and the screen
+/// is given their rows as it is given the files a tool filed in the conversation
+/// (`generated`, which it draws whatever the tool).
+pub fn hand_over_files(state: &ChatContext, uid: u32, result: &mut ToolResult) {
+    let ids = std::mem::take(&mut result.given_files);
+    if ids.is_empty() {
+        return;
+    }
+    let handed = handed_files(state, uid, &ids);
+    if let Some(note) = handed.note() {
+        result.content = if result.content.trim().is_empty() { note } else { format!("{}\n\n{note}", result.content) };
+    }
+    if handed.rows.is_empty() {
+        return;
+    }
+    result.brings_files = true;
+    let rows = Value::Array(handed.rows);
+    result.payload = match std::mem::take(&mut result.payload) {
+        ToolPayload::Plain => ToolPayload::Generated(GeneratedPayload { generated: rows.as_array().cloned().unwrap_or_default() }),
+        ToolPayload::Fields(mut fields) => {
+            fields.insert("generated".to_string(), rows);
+            ToolPayload::Fields(fields)
+        }
+        ToolPayload::Presented(presented) => {
+            let mut fields = Map::new();
+            fields.insert("presented_files".to_string(), Value::Array(presented.presented_files));
+            fields.insert("generated".to_string(), rows);
+            ToolPayload::Fields(fields)
+        }
+        // An app's result carries no payload of a built-in tool's.
+        other => other,
+    };
+}
+
+/// An approved card's answer with the files it handed made the conversation's:
+/// the model reads them with what the card did (`approved_outcome`), in the card's
+/// own words or, when the app said what it did in its own fields, among them.
+pub fn with_handed_files(state: &ChatContext, uid: u32, outcome: HostToolOutcome) -> HostToolOutcome {
+    let HostToolOutcome::Done { mut content, summary, sources, images, mut data, files } = outcome else {
+        return outcome;
+    };
+    if files.is_empty() {
+        return HostToolOutcome::Done { content, summary, sources, images, data, files };
+    }
+    let handed = handed_files(state, uid, &files);
+    if let Some(note) = handed.note() {
+        match data.as_mut().and_then(Value::as_object_mut) {
+            Some(fields) => {
+                fields.insert("handed_files".to_string(), json!(note));
+            }
+            None => content = if content.trim().is_empty() { note } else { format!("{content}\n\n{note}") },
+        }
+    }
+    HostToolOutcome::Done { content, summary, sources, images, data, files: Vec::new() }
 }
 
 /// The card as the screen is shown it: without the mark that pins the
@@ -498,7 +621,7 @@ pub async fn execute_host_operation(state: &ChatContext, uid: u32, operation: &V
     let outcome = tokio::time::timeout(HOST_CALL_TIMEOUT, host.call(call))
         .await
         .map_err(|_| ToolError::final_error(format!("{tool}: {host_id} が {} 秒以内に答えませんでした", HOST_CALL_TIMEOUT.as_secs())))?;
-    approved_outcome(host_id, tool, outcome)
+    approved_outcome(host_id, tool, with_handed_files(state, uid, outcome))
 }
 
 /// An approved card of an app that runs in this process, run (`host_call`).
@@ -520,7 +643,7 @@ pub async fn execute_own_operation(state: &ChatContext, uid: u32, operation: &Va
         phase: HostPhase::Execute,
         operation_ref: field_str(call, "operation_ref").map(str::to_string),
     };
-    approved_outcome(host_id, tool, host.call(call).await)
+    approved_outcome(host_id, tool, with_handed_files(state, uid, host.call(call).await))
 }
 
 #[cfg(test)]
@@ -579,7 +702,7 @@ mod tests {
                 return HostToolOutcome::Preview { card, operation_ref: None };
             }
             match (call.name.as_str(), call.phase) {
-                ("find_note", HostPhase::Execute) => HostToolOutcome::Done { content: "メモ: 買い物リスト".into(), summary: Some("1 件見つかりました".into()), sources: Vec::new(), images: Vec::new(), data: None },
+                ("find_note", HostPhase::Execute) => HostToolOutcome::Done { content: "メモ: 買い物リスト".into(), summary: Some("1 件見つかりました".into()), sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() },
                 ("save_note", HostPhase::Preview) if self.preview_fails.load(Ordering::SeqCst) => {
                     HostToolOutcome::Failed { message: "title is required".into(), retryable: true, message_without_content: None }
                 }
@@ -598,10 +721,10 @@ mod tests {
                     HostToolOutcome::Failed { message: "disk full".into(), retryable: false, message_without_content: None }
                 }
                 ("save_note", HostPhase::Execute) if call.operation_ref.as_deref() == Some("ref-1") => {
-                    HostToolOutcome::Done { content: format!("saved:{}", call.arguments["title"].as_str().unwrap_or("")), summary: None, sources: Vec::new(), images: Vec::new(), data: None }
+                    HostToolOutcome::Done { content: format!("saved:{}", call.arguments["title"].as_str().unwrap_or("")), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() }
                 }
-                ("rename_note", HostPhase::Execute) => HostToolOutcome::Done { content: "renamed".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None },
-                ("trash_note", HostPhase::Execute) => HostToolOutcome::Done { content: "trashed".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None },
+                ("rename_note", HostPhase::Execute) => HostToolOutcome::Done { content: "renamed".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() },
+                ("trash_note", HostPhase::Execute) => HostToolOutcome::Done { content: "trashed".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() },
                 (name, phase) => HostToolOutcome::Failed { message: format!("{name} cannot {phase:?} here"), retryable: false, message_without_content: None },
             }
         }
@@ -682,7 +805,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&executing).unwrap()["operation_ref"], "r");
 
         let outcomes = [
-            (json!({"status": "done", "content": "ok"}), HostToolOutcome::Done { content: "ok".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None }),
+            (json!({"status": "done", "content": "ok"}), HostToolOutcome::Done { content: "ok".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() }),
             (json!({"status": "failed", "message": "no"}), HostToolOutcome::Failed { message: "no".into(), retryable: true, message_without_content: None }),
             (
                 json!({"status": "preview", "card": {"title": "t", "summary": "s", "preview": {"format": "markdown", "body": "b"}}, "operation_ref": "r"}),
@@ -703,6 +826,11 @@ mod tests {
             assert_eq!(serde_json::from_value::<HostToolOutcome>(json.clone()).unwrap(), outcome);
             assert_eq!(serde_json::to_value(&outcome).unwrap()["status"], json["status"]);
         }
+        // G11: the files a result hands the conversation, by id; none is no field.
+        let handing = HostToolOutcome::Done { content: "ok".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: vec!["chat:file_a".into()] };
+        assert_eq!(serde_json::from_value::<HostToolOutcome>(json!({"status": "done", "content": "ok", "files": ["chat:file_a"]})).unwrap(), handing);
+        assert_eq!(serde_json::to_value(&handing).unwrap()["files"], json!(["chat:file_a"]));
+        assert!(serde_json::to_value(HostToolOutcome::done("ok")).unwrap().get("files").is_none());
     }
 
     /// Whether a call is a card is the tool's own facts: `approval`, and
@@ -737,7 +865,7 @@ mod tests {
                 vec![HostToolSpec::new(self.1.clone(), "d", self.2.clone())]
             }
             async fn call(&self, _: HostToolCall) -> HostToolOutcome {
-                HostToolOutcome::Done { content: String::new(), summary: None, sources: Vec::new(), images: Vec::new(), data: None }
+                HostToolOutcome::Done { content: String::new(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() }
             }
         }
         let object = json!({"type": "object"});
@@ -1037,4 +1165,40 @@ mod tests {
         assert!(error.message.contains("つながっていません"), "another user's tools are not this user's: {error}");
     }
 
+    /// G11: the files an app's tool hands (`HostToolOutcome::Done::files`) are made
+    /// the conversation's: the user's own that are there are told to the model as
+    /// `chat:<id>` and given to the screen (`generated`), once each; another user's,
+    /// one that is not there and a search's thumbnail are not handed, and are
+    /// counted. An approved card's answer tells them in its words, or among the
+    /// fields the app gave.
+    #[test]
+    fn the_files_an_apps_tool_hands_are_the_users_own() {
+        let chat = test_chat();
+        chat.files.attach(1000, "s1", "file_a", "a.csv", "text/csv", b"1,2");
+        chat.files.attach(1001, "s1", "file_b", "b.csv", "text/csv", b"3,4");
+        chat.files.make(1000, "s1", "thumb", &format!("{SEARCH_THUMBNAIL_PREFIX}1.webp"), "image/webp", b"RIFF");
+        let call = ToolCall { id: "c1".into(), name: "find_note".into(), arguments: json!({}) };
+        let handed = vec!["chat:file_a".to_string(), "file_b".into(), "thumb".into(), "file_gone".into(), "file_a".into()];
+        let mut result = done(&call, 1, "見つけました".into(), None, Vec::new(), Vec::new(), Some(json!({"presented_files": [{"path": "/x"}]})), handed.clone());
+        hand_over_files(&chat.context, 1000, &mut result);
+        assert!(result.given_files.is_empty());
+        assert!(result.content.starts_with("見つけました\n\n") && result.content.contains("1. \"a.csv\" (text/csv, 3 bytes) chat:file_a") && result.content.contains("3 件"), "{}", result.content);
+        assert!(result.brings_files, "what it brings in is read");
+        assert!(!result.content.contains("file_b") && !result.content.contains("2. "), "{}", result.content);
+        assert_eq!(result.presented_files().len(), 1, "what the app presented stays");
+        let event = result.into_event();
+        assert_eq!(event["generated"], json!([{"id": "file_a", "name": "a.csv", "mime": "text/csv", "size": 3, "kind": "document"}]), "{event}");
+        assert_eq!(event["presented_files"], json!([{"path": "/x"}]));
+
+        let too_many: Vec<String> = (0..MAX_HANDED_FILES + 3).map(|at| format!("file_{at}")).collect();
+        assert_eq!(handed_files(&chat.context, 1000, &too_many).refused, MAX_HANDED_FILES + 3);
+
+        let outcome = |data: Option<Value>, files: Vec<String>| HostToolOutcome::Done { content: "保存しました".into(), summary: None, sources: Vec::new(), images: Vec::new(), data, files };
+        let HostToolOutcome::Done { content, files, .. } = with_handed_files(&chat.context, 1000, outcome(None, handed.clone())) else { panic!("done") };
+        assert!(content.contains("chat:file_a") && files.is_empty(), "{content}");
+        let HostToolOutcome::Done { content, data, .. } = with_handed_files(&chat.context, 1000, outcome(Some(json!({"saved": 1})), handed)) else { panic!("done") };
+        assert_eq!(content, "保存しました");
+        assert!(data.unwrap()["handed_files"].as_str().unwrap().contains("chat:file_a"));
+        assert_eq!(with_handed_files(&chat.context, 1000, outcome(None, Vec::new())), outcome(None, Vec::new()), "no files: the answer as it was");
+    }
 }

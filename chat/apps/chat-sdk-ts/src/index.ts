@@ -1,12 +1,13 @@
 // A server's way into AI-Router (ai-router-sdk-2026-11-01.md). The MCP relay is `@rag-system/ai-router-sdk/mcp`.
 export { AiRouterClient } from './client.js';
-export type { AiRouterClientOptions, Capabilities, FileData, TurnStream } from './client.js';
+export { END_USER_HEADER } from './client.js';
+export type { AiRouterClientOptions, Capabilities, FileData, FileOwner, TurnStream } from './client.js';
 export { AiRouterError, isAiRouterError } from './errors.js';
 export { SessionTokens } from './sessionTokens.js';
 export type { SessionTokensOptions } from './sessionTokens.js';
 export type { Narrowing } from '@sskrc/ai-router-types/turn';
-export { defineHostTool, HostToolFailure, HostTools, specOf } from './hostTools.js';
-export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolResult } from './hostTools.js';
+export { defineHostTool, filesOf, HostToolFailure, HostTools, specOf } from './hostTools.js';
+export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolFiles, HostToolResult } from './hostTools.js';
 export { JsonFileConversationStore, MemoryConversationStore } from './store.js';
 export type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
 export { autoTitle, Conversations } from './conversations.js';

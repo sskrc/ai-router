@@ -180,6 +180,10 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             if record.policy.connections.is_empty() {
                 writeln!(err, "its policy names no connection (`connections`): its turns call no model until it does.")?;
             }
+            let policy = &record.policy;
+            if policy.files_bytes > 0 {
+                writeln!(err, "its files: {} bytes in all its end users, {} for one of them, each kept {} s.", policy.files_bytes, files_per_user(policy), policy.files_ttl_seconds)?;
+            }
             if !bound {
                 writeln!(err, "it is bound to no AI-Router token: its turns on AI-Router are refused until `ai_chat token set-router-token {} <file>`.", record.id)?;
             }
@@ -194,13 +198,14 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             writeln!(err, "token {:?} (id {}) is bound to the AI-Router token it was given; its next turn calls AI-Router with it.", record.name, record.id)?;
         }
         Admin::TokenList => {
-            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER", "CONNECTIONS")?;
+            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<24}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER", "CONNECTIONS", "FILES (ALL/USER)")?;
             for token in tokens::list(&db)? {
                 let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
                 let router = if token.router_token.is_some() { "bound" } else { "-" };
                 let connections = if token.policy.connections.is_empty() { "-".to_string() } else { token.policy.connections.join(",") };
                 let providers = token.policy.tools.providers.iter().filter(|(_, on)| **on).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
-                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, providers)?;
+                let files = if token.policy.files_bytes == 0 { "-".to_string() } else { format!("{}/{}", token.policy.files_bytes, files_per_user(&token.policy)) };
+                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, files, providers)?;
             }
         }
         Admin::TokenRevoke { which } => {
@@ -209,6 +214,11 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
         }
     }
     Ok(())
+}
+
+/// What one end user of a token may keep of its files (`files::Holder::of`).
+fn files_per_user(policy: &crate::policy::Policy) -> u64 {
+    policy.files_bytes_per_user.unwrap_or(policy.files_bytes).min(policy.files_bytes)
 }
 
 #[cfg(test)]
@@ -299,15 +309,16 @@ mod tests {
     #[test]
     fn a_token_is_made_listed_and_revoked() {
         let cli = Cli::new();
-        let policy = cli.file("policy.json", r#"{"connections": ["router", "cloud"], "tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
+        let policy = cli.file("policy.json", r#"{"connections": ["router", "cloud"], "files_bytes": 1000, "files_bytes_per_user": 100, "tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
         let (outcome, out, err) = cli.run_with(Admin::TokenCreate { name: "chat".into(), policy, router_token: Some("-".into()) }, "air_bound-secret\n");
         outcome.unwrap();
         let token = out.trim_end();
         assert!(token.starts_with("aic_") && !token.contains(char::is_whitespace), "stdout is the token alone: {out:?}");
         assert!(err.contains("printed once") && !err.contains(token) && !err.contains("bound-secret"));
+        assert!(err.contains("1000 bytes in all its end users, 100 for one of them"), "{err}");
 
         let (_, listing, _) = cli.run(Admin::TokenList);
-        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("router,cloud") && listing.contains("builtin:agent"), "{listing}");
+        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("router,cloud") && listing.contains("1000/100") && listing.contains("builtin:agent"), "{listing}");
         assert!(!listing.contains("builtin:web"), "a provider switched off is not listed as on: {listing}");
         assert!(!err.contains("names no connection"), "{err}");
         assert!(!listing.contains(token) && !listing.contains("bound-secret"), "{listing}");

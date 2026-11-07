@@ -52,7 +52,7 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-const context = { owner: 'alice', turnId: 't', signal: new AbortController().signal };
+const context = { owner: 'alice', turnId: 't', signal: new AbortController().signal, files: { upload: async () => Promise.reject(new Error('no files in this test')) } };
 
 describe('McpStdioClient', () => {
   it('shakes hands, reads every page of tools, and calls them; the server\'s log lines and own requests are no trouble', async () => {

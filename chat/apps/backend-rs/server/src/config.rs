@@ -83,10 +83,22 @@
 //! [harness.mcp_servers.docs]
 //! command = "/usr/local/bin/docs-mcp"
 //! args    = ["--stdio"]
+//!
+//! # The chat's files (all optional; the values below are the defaults). How much
+//! # a token keeps and for how long is its policy's (`files_bytes`,
+//! # `files_ttl_seconds`); these are the machine's limits around them.
+//! [files]
+//! dir             = "/var/lib/ai-chat/files"  # default: `files` in data_dir
+//! total_mb        = 10240   # the whole store: past it a holder's own oldest files go
+//! max_file_mb     = 512     # one file
+//! files_per_token = 10000   # files one token keeps, all its end users together
+//! uploads_per_token = 4     # uploads of one token coming in at once
+//! # spool_mb      = 2048    # uploads coming in, all tokens together (default: four of max_file_mb)
+//! upload_idle_seconds = 60  # an upload that sends nothing this long is ended
+//! sweep_seconds   = 60      # how often what ran out is removed
 //! ```
 //!
-//! The steps after C2 add their own tables: yt-dlp (C3, under `[turns]`) and the
-//! chat's files (C4).
+//! The steps after C4 add their own tables: yt-dlp (C3, under `[turns]`).
 //!
 //! A key the file does not know is an error: a misspelt `listen` would
 //! otherwise be a server on the wrong address.
@@ -118,6 +130,104 @@ pub struct Config {
     pub turns: TurnsConfig,
     #[serde(default)]
     pub harness: HarnessConfig,
+    /// The chat's files (`files`).
+    #[serde(default)]
+    pub files: FilesConfig,
+}
+
+/// The machine's limits of the chat's files (`files::Files`): where they are,
+/// how much the store holds in all, one file, a token's count, the uploads
+/// coming in, and how often what ran out goes. What one token keeps and for
+/// how long is its policy's (`files_bytes`, `files_ttl_seconds`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilesConfig {
+    /// The store's directory; none: `files` in `[server] data_dir` (set when the
+    /// file is read, so it is never none after `Config::parse`).
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+    /// What the whole store may hold, in MiB: past it a holder's own oldest files go.
+    #[serde(default = "FilesConfig::default_total_mb")]
+    pub total_mb: u64,
+    /// The largest file, in MiB.
+    #[serde(default = "FilesConfig::default_max_file_mb")]
+    pub max_file_mb: u64,
+    /// How many files one token keeps, all its end users together: a content is
+    /// counted once for each holder, so a count is what keeps the rows of one
+    /// content from piling up.
+    #[serde(default = "FilesConfig::default_files_per_token")]
+    pub files_per_token: u64,
+    /// How many files one token may be sending at once.
+    #[serde(default = "FilesConfig::default_uploads_per_token")]
+    pub uploads_per_token: usize,
+    /// The room, in all, for the files coming in and not yet kept: the temporary
+    /// directory is no larger than this for them, however many callers send.
+    /// Default: four files of the largest size. One token's uploads coming in hold
+    /// no more than its own room (`files_bytes`).
+    #[serde(default)]
+    pub spool_mb: Option<u64>,
+    /// How long an upload may send nothing before it is ended: one that stops
+    /// short gives back its place and its room.
+    #[serde(default = "FilesConfig::default_upload_idle_seconds")]
+    pub upload_idle_seconds: u64,
+    /// How often what ran out is removed.
+    #[serde(default = "FilesConfig::default_sweep_seconds")]
+    pub sweep_seconds: u64,
+}
+
+impl FilesConfig {
+    fn default_total_mb() -> u64 {
+        10 * 1024
+    }
+    fn default_max_file_mb() -> u64 {
+        512
+    }
+    fn default_files_per_token() -> u64 {
+        10_000
+    }
+    fn default_uploads_per_token() -> usize {
+        4
+    }
+    fn default_sweep_seconds() -> u64 {
+        60
+    }
+    fn default_upload_idle_seconds() -> u64 {
+        60
+    }
+
+    pub fn upload_idle(&self) -> Duration {
+        Duration::from_secs(self.upload_idle_seconds.max(1))
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.total_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn max_file_bytes(&self) -> u64 {
+        self.max_file_mb.saturating_mul(1 << 20)
+    }
+
+    pub fn spool_bytes(&self) -> u64 {
+        match self.spool_mb {
+            Some(mb) => mb.saturating_mul(1 << 20),
+            None => self.max_file_bytes().saturating_mul(4),
+        }
+    }
+
+    /// The store's directory (`dir`, which `Config::parse` fills).
+    pub fn place(&self) -> PathBuf {
+        self.dir.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR).join("files"))
+    }
+
+    pub fn sweep_every(&self) -> Duration {
+        Duration::from_secs(self.sweep_seconds.max(1))
+    }
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        toml::from_str("").expect("every key has a default")
+    }
 }
 
 /// Where the server listens and keeps what it keeps.
@@ -670,6 +780,15 @@ impl Config {
         if config.turns.max_running == 0 {
             return Err("turns.max_running: 0 would refuse every turn".to_string());
         }
+        let files = &mut config.files;
+        let place = files.dir.clone().unwrap_or_else(|| config.server.data_dir.join("files"));
+        if !plain_absolute(&place) {
+            return Err("files.dir must be a plain absolute path".to_string());
+        }
+        files.dir = Some(place);
+        if files.total_mb == 0 || files.max_file_mb == 0 || files.files_per_token == 0 || files.uploads_per_token == 0 || files.sweep_seconds == 0 || files.upload_idle_seconds == 0 || files.spool_mb == Some(0) {
+            return Err("files: total_mb, max_file_mb, files_per_token, uploads_per_token, spool_mb, upload_idle_seconds and sweep_seconds are more than 0".to_string());
+        }
         Ok(config)
     }
 }
@@ -693,8 +812,14 @@ mod tests {
         assert_eq!(bare.harness.sandbox.image, "ai-chat-code-sandbox:1");
         assert_eq!(bare.harness.searxng_user_agent, "ai-chat-search/1");
 
+        assert_eq!(bare.files.place(), Path::new(DEFAULT_DATA_DIR).join("files"), "the files are in the data directory unless said otherwise");
+        assert_eq!((bare.files.max_file_bytes(), bare.files.spool_bytes(), bare.files.files_per_token, bare.files.sweep_every(), bare.files.upload_idle()), (512 << 20, 2048 << 20, 10_000, Duration::from_secs(60), Duration::from_secs(60)));
+
         let full = Config::parse(&format!("{HEAD}data_dir = \"/srv/chat\"\nhide_paths = [\"/srv/app\"]\n[router]\nurl = \"http://10.0.0.5:8700/\"\n[turns]\ncode_sandbox = true\nmax_running = 4\n")).unwrap();
         assert_eq!(full.server.data_dir, Path::new("/srv/chat"));
+        assert_eq!(full.files.place(), Path::new("/srv/chat/files"), "under the data directory the file names");
+        let own = Config::parse(&format!("{HEAD}[files]\ndir = \"/srv/files\"\nmax_file_mb = 8\nspool_mb = 16\n")).unwrap();
+        assert_eq!((own.files.place(), own.files.max_file_bytes(), own.files.spool_bytes()), (PathBuf::from("/srv/files"), 8 << 20, 16 << 20));
         assert_eq!(full.router.unwrap().url, "http://10.0.0.5:8700", "the URL without its last /");
         assert!(full.turns.code_sandbox);
         assert_eq!(full.turns.max_running, 4);
@@ -745,7 +870,10 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_roots = [\"relative\"]",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmax_running = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp = true",
-            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ntotal_mb = 1",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ntotal = 1",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ndir = \"files\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\nmax_file_mb = 0",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\nsweep_seconds = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nslot_wait_seconds = 600",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");

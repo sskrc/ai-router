@@ -692,8 +692,8 @@ async fn what_is_refused_is_refused_by_code() {
     let taken = json!({"name": "todo_write", "description": "x", "input_schema": {"type": "object"}});
     assert_eq!(code(post(json!({"model": "row", "tools": [taken]})).await), (StatusCode::BAD_REQUEST, "host_tool_name_taken".into()));
     assert_eq!(code(post(json!({"model": "row", "tools": [notes_tool(), notes_tool()]})).await), (StatusCode::BAD_REQUEST, "host_tool_duplicate".into()));
-    // The chat's files come with C4.
-    assert_eq!(code(post(json!({"model": "row", "input": {"files": ["file_nobody"]}})).await), (StatusCode::NOT_IMPLEMENTED, "not_yet".into()));
+    // A file the token's holder does not have (none, here) is not found.
+    assert_eq!(code(post(json!({"model": "row", "input": {"files": ["file_nobody"]}})).await), (StatusCode::NOT_FOUND, "file_not_found".into()));
     assert!(fake.keys.lock().is_empty(), "AI-Router was not asked for any of these");
 
     // What AI-Router says the bound token may use: a model it does not have, a
@@ -1275,4 +1275,161 @@ async fn a_task_runs_on_another_row_of_the_connection() {
     assert_eq!(end_of(&events)["answer"], "まとめました");
     let models: Vec<String> = fake.seen.lock().iter().map(|body| body["model"].as_str().unwrap().to_string()).collect();
     assert_eq!(models, ["row", "row", "row2", "row"]);
+}
+
+// ------------------------------------------------------------- the files
+
+/// A policy that keeps files and lets the generation tools run (`create_simulation`
+/// files the page it makes).
+const FILES_POLICY: &str = r#"{"connections": ["router"], "rate_per_minute": 100000, "files_bytes": 1048576, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:agent": true, "builtin:generate": true}}}"#;
+
+/// The words of the user's message the model was sent at the step `at`: the last
+/// message of the user's whose text is not a tool's result.
+fn users_words(fake: &FakeRouter, at: usize) -> String {
+    let sent = fake.seen.lock()[at].clone();
+    sent["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "user").map(text_of).collect::<Vec<_>>().join("\n")
+}
+
+/// A turn reads the files its caller gave it, which are its end user's (another
+/// end user's is not found, before anything is asked of anyone); what its tools
+/// make is kept for that end user and read after the turn ends, and nobody
+/// else reads it.
+#[tokio::test]
+async fn a_turn_reads_the_files_it_is_given_and_keeps_what_its_tools_made() {
+    let html = "<p>振り子のシミュレーション</p>";
+    // The tool's definition is loaded by its first call (it is deferred), and it runs at the second.
+    let simulate = json!({"title": "振り子", "html": html});
+    let (base, fake) = router(vec![call_of("c0", "create_simulation", simulate.clone()), call_of("c1", "create_simulation", simulate), said("出しました")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let table = env.upload(&token, Some("alice"), "data.csv", b"t,x\n0,1\n").await;
+
+    let refused = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "end_user": "bob", "input": {"text": "x", "files": [table]}})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"), "another end user's file");
+    let app_own = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "input": {"text": "x", "files": [table]}})).await;
+    assert_eq!(app_own.code(), "file_not_found", "nor the app's own turn's");
+    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+
+    let body = json!({"model": "row", "end_user": "alice", "input": {"text": "グラフにして", "files": [format!("chat:{table}"), table]}});
+    let (status, events, _) = follow(&env, &token, "/v1/turns", body, no_reply()).await;
+    assert_eq!(status, StatusCode::OK);
+    let words = users_words(&fake, 0);
+    assert!(words.contains(&format!("1. \"data.csv\" (text/csv, 8 bytes) chat:{table}")) && !words.contains("2. "), "the file once, as the model names it: {words}");
+    let made = events.iter().find(|event| event["type"] == "files").expect("the files the tools made");
+    assert_eq!(made["not_kept"], json!([]));
+    let page = made["files"][0].clone();
+    assert_eq!((page["filename"].as_str(), page["mime_type"].as_str(), page["purpose"].as_str()), (Some("simulation.html"), Some("text/html"), Some("output")));
+    assert_eq!(end_of(&events)["status"], "done");
+
+    // After the turn: the end user's, until it runs out.
+    let id = page["id"].as_str().unwrap();
+    let content = env.send(&token, "GET", &format!("/v1/files/{id}/content"), &[("x-ai-end-user", "alice")], None, Vec::new()).await;
+    assert_eq!((content.status, content.text().as_str()), (StatusCode::OK, html));
+    assert_eq!((content.header("content-security-policy").as_deref(), content.header("x-content-type-options").as_deref()), (Some("sandbox"), Some("nosniff")), "a tool's page runs nothing");
+    for headers in [&[("x-ai-end-user", "bob")][..], &[][..]] {
+        assert_eq!(env.send(&token, "GET", &format!("/v1/files/{id}"), headers, None, Vec::new()).await.code(), "file_not_found", "{headers:?}");
+    }
+    env.state.files.age(id);
+    assert_eq!(env.send(&token, "GET", &format!("/v1/files/{id}/content"), &[("x-ai-end-user", "alice")], None, Vec::new()).await.code(), "file_not_found", "once it ran out");
+}
+
+/// A turn for an end user is not given a file of the app's own (one the token
+/// kept naming no end user): the files a turn reads are its holder's alone, where
+/// AI-Router's turns looked in the app's own files too. Refused before AI-Router
+/// is asked anything.
+#[tokio::test]
+async fn a_users_turn_is_not_given_the_apps_own_files() {
+    let (base, fake) = router(vec![said("はい")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let apps = env.upload(&token, None, "app.csv", b"a,b\n").await;
+    let refused = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "end_user": "alice", "input": {"text": "x", "files": [apps]}})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
+    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    let (status, _, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x", "files": [apps]}}), no_reply()).await;
+    assert_eq!(status, StatusCode::OK, "the app's own turn is given it");
+}
+
+/// A token with no room for files: its tools keep nothing, and the turn names
+/// what was not kept.
+#[tokio::test]
+async fn a_tool_of_a_token_without_room_keeps_nothing_and_says_so() {
+    let simulate = json!({"title": "t", "html": "<p>x</p>"});
+    let (base, _fake) = router(vec![call_of("c0", "create_simulation", simulate.clone()), call_of("c1", "create_simulation", simulate), said("だめでした")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", &FILES_POLICY.replace("1048576", "0"), BOUND);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
+    let end = events.iter().find(|event| event["type"] == "tool_end" && event["call_id"] == "c1").unwrap();
+    assert_eq!(end["ok"], false, "{end}");
+    let files = events.iter().find(|event| event["type"] == "files").expect("the turn says what was not kept");
+    assert_eq!((files["files"].clone(), files["not_kept"].clone()), (json!([]), json!(["simulation.html"])));
+}
+
+/// G11: an app's tool hands the conversation files it kept for the turn's end
+/// user. The model is told them as `chat:<id>` and the screen is given them
+/// (`generated`); one of another end user's, and one that is not there, are not
+/// handed, and the model is told how many were not.
+#[tokio::test]
+async fn an_apps_tool_hands_the_conversation_its_users_files() {
+    let (base, fake) = router(vec![call_of("c1", "find_note", json!({})), said("読みました")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let hers = env.upload(&token, Some("alice"), "report.pdf", b"%PDF-1.7\n").await;
+    let his = env.upload(&token, Some("bob"), "secret.txt", b"bob's").await;
+    let outcome = json!({"status": "done", "content": "見つけました", "files": [format!("chat:{hers}"), his, "file_nope", hers]});
+    let body = json!({"model": "row", "end_user": "alice", "tools": [notes_tool()], "input": {"text": "報告書を探して"}});
+    let (_, events, _) = follow(&env, &token, "/v1/turns", body, answering("find_note", outcome)).await;
+    let end = events.iter().find(|event| event["type"] == "tool_end" && event["tool"] == "find_note").unwrap();
+    assert_eq!(end["generated"], json!([{"id": hers, "name": "report.pdf", "mime": "application/pdf", "size": 9, "kind": "document"}]), "{end}");
+    let content = end["content"].as_str().unwrap();
+    assert!(content.starts_with("見つけました") && content.contains(&format!("1. \"report.pdf\" (application/pdf, 9 bytes) chat:{hers}")) && content.contains("2 件") && !content.contains(&his), "{content}");
+    let told = fake.seen.lock()[1]["messages"].to_string();
+    assert!(told.contains(&format!("chat:{hers}")) && !told.contains(&his), "the model reads hers, not his: {told}");
+    assert_eq!(end_of(&events)["answer"], "読みました");
+}
+
+/// What makes the copy of a picture a model is shown, in the tests: it answers
+/// a JPEG of its own, never the bytes it was given.
+struct CopyMaker;
+
+#[async_trait::async_trait]
+impl ai_harness::ImageCopies for CopyMaker {
+    async fn copy_bytes(&self, _bytes: Vec<u8>, _mime: &str) -> Result<ai_harness::ImageCopy, String> {
+        Ok(ai_harness::ImageCopy { bytes: b"\xFF\xD8\xFFcopy".to_vec(), mime: "image/jpeg" })
+    }
+
+    async fn copy_thumbnail(&self, _bytes: Vec<u8>, _coder: &'static str) -> Result<ai_harness::ImageCopy, String> {
+        Err("no thumbnails here".to_string())
+    }
+}
+
+/// A picture the caller gave is shown to a model that reads pictures as the copy
+/// the picture child made, never as the bytes the caller sent; with no such child
+/// (the chat server's until its installer brings one) it is not shown, and the
+/// model is told to read it with a tool.
+#[tokio::test]
+async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
+    use base64::Engine;
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR the picture";
+    for (pictures, shown) in [(Arc::new(CopyMaker) as Arc<dyn ai_harness::ImageCopies>, true), (Arc::new(crate::turns::own::NoPictures), false)] {
+        let (base, fake) = router(vec![said("見ました")]).await;
+        let mut caps = capabilities();
+        caps["rows"][0]["images"] = json!(true);
+        fake.set_capabilities(caps);
+        let env = Env::seeing(&Env::router_config(&base), pictures);
+        let token = env.bound_token("app", FILES_POLICY, BOUND);
+        let picture = env.upload(&token, None, "photo.png", png).await;
+        let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "何が写ってる?", "files": [picture]}}), no_reply()).await;
+        assert_eq!(end_of(&events)["status"], "done");
+        let sent = fake.seen.lock()[0]["messages"].to_string();
+        let copy = base64::engine::general_purpose::STANDARD.encode(b"\xFF\xD8\xFFcopy");
+        let original = base64::engine::general_purpose::STANDARD.encode(png);
+        assert_eq!(sent.contains(&copy), shown, "{sent}");
+        assert!(!sent.contains(&original), "never the bytes the caller sent");
+        let words = users_words(&fake, 0);
+        assert_eq!(words.contains("縮小したコピー"), shown, "{words}");
+        assert_eq!(words.contains("直接は見せていません"), !shown, "{words}");
+        // What the turn hands back to be kept is the words, not the picture.
+        assert!(!end_of(&events)["transcript_append"].to_string().contains(&copy));
+    }
 }

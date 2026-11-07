@@ -85,6 +85,16 @@ pub struct ToolResult {
     /// Not sent.
     #[serde(skip)]
     pub repeated: bool,
+    /// The chat's files an app's tool handed the conversation
+    /// (`HostToolOutcome::Done::files`), until the loop makes them the
+    /// conversation's (`hand_over_files`). Not sent.
+    #[serde(skip)]
+    pub given_files: Vec<String>,
+    /// The result handed the conversation files: what they are called (which a
+    /// third party may have named) is in what the model reads, so the loop counts
+    /// it as read whether or not the tool says it reads (SC-51). Not sent.
+    #[serde(skip)]
+    pub brings_files: bool,
     /// A sub-agent's call carries the sub-agent's id and name (`tag_agent`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
@@ -229,14 +239,18 @@ impl ToolResult {
             raw: None,
             file_free_error: None,
             repeated: false,
+            given_files: Vec::new(),
+            brings_files: false,
             payload: ToolPayload::Plain,
         }
     }
 
-    /// The files the result shows (`present_files`).
+    /// The files the result shows (`present_files`, or an app's tool's
+    /// `presented_files` among its other fields).
     pub fn presented_files(&self) -> &[Value] {
         match &self.payload {
             ToolPayload::Presented(presented) => &presented.presented_files,
+            ToolPayload::Fields(fields) => fields.get("presented_files").and_then(Value::as_array).map_or(&[], Vec::as_slice),
             _ => &[],
         }
     }

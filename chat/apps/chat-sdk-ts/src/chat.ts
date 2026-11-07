@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 import type { Narrowing } from '@sskrc/ai-router-types/turn';
 import type { FileObject, QuestionAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
-import { AiRouterClient, type TurnStream } from './client.js';
+import { AiRouterClient, type FileData, type TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
 import { AiRouterError, isAiRouterError } from './errors.js';
-import { HostTools, type AnyHostTool } from './hostTools.js';
+import { filesOf, HostTools, type AnyHostTool } from './hostTools.js';
 import { LiveTurn, type Execution } from './liveTurn.js';
 import type { HostToolOutcome } from '@sskrc/chat-types/hostTools';
 import { pendingOperation, ScreenLedger, type CardSeen } from './screen.js';
@@ -32,7 +32,7 @@ export interface ScreenTurnRequest {
   text?: string;
   /** What the model reads instead of `text` (the text with an attachment's words in it, say). */
   modelText?: string;
-  /** Ids of files kept for the token (`AiRouterClient.uploadFile`): `input.files`. */
+  /** Ids of the user's files the chat keeps (`ChatBackend.uploadFile`): `input.files`. */
   files?: string[];
   /** What the conversation shows of the message's attachments. */
   attachments?: ChatAttachmentRow[];
@@ -92,8 +92,12 @@ export interface ChatBackendOptions {
   turn?: (info: { owner: string; request: ScreenTurnRequest; conversation: StoredConversation }) => TurnExtras | Promise<TurnExtras>;
   /** What is said to the screen of a call the router refused. Default `describeRouterError`. */
   describeError?: (error: AiRouterError) => string;
-  /** Files the router's tools made, which the app may keep (they are the token's for a while only). */
-  onFiles?: (files: FileObject[], info: { owner: string; sessionId: string }) => void | Promise<void>;
+  /**
+   * The files the turn's tools made, which the app may keep (the chat keeps them for the user for a while only),
+   * and the names of the ones it did not keep (no room, a write that failed): what the screen was shown of
+   * those points at nothing.
+   */
+  onFiles?: (files: FileObject[], info: { owner: string; sessionId: string; notKept: string[] }) => void | Promise<void>;
   /** Something went wrong that nobody is waiting for (an answer the router did not take, a conversation that could not be written). */
   onError?: (error: unknown, what: string) => void;
   /** How the stream is taken up again when the connection to the router breaks while a turn runs. */
@@ -254,6 +258,25 @@ export class ChatBackend {
     throw new ChatError('card_not_found', 404, 'That card is gone: it was answered, or it ran out of time.');
   }
 
+  /**
+   * Keep `data` as a file of the user's (under the user's short token, or the app's with the user named):
+   * its id is what a turn's `files` (`ScreenTurnRequest.files`) and a tool's result's `files` name.
+   */
+  async uploadFile(owner: string, data: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal }): Promise<FileObject> {
+    const line = await this.lineFor(owner);
+    return line.client.uploadFile(data, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) });
+  }
+
+  /**
+   * A file of the user's (`chat:<id>`: an upload, a tool's file, one a tool handed), for the app's own route the
+   * screen fetches it from (`transport.attachmentUrl`): the server's response, a download that runs nothing,
+   * which the app passes on as it is. `range` is the screen's `Range`. Another user's file is `file_not_found`.
+   */
+  async fileContent(owner: string, id: string, options?: { range?: string; signal?: AbortSignal }): Promise<Response> {
+    const line = await this.lineFor(owner);
+    return line.client.fileContent(id, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) });
+  }
+
   /** The screen joins the turn the conversation is running: its events from the start. A response, or `undefined` when none is running. */
   follow(owner: string, sessionId: string): Response | undefined {
     return this.running(owner, sessionId)?.response();
@@ -357,7 +380,7 @@ export class ChatBackend {
 
     if (asked && !live.claimedFor) await this.conversations.update(owner, sessionId, (stored) => Conversations.settleCard(stored, asked.decision.operationId, asked.decision.outcome, asked.decision.answers));
 
-    const reading = new Reading({ options: this.options, tools: this.tools, conversations: this.conversations }, live, request, asked !== undefined, line.client, abort);
+    const reading = new Reading({ options: this.options, tools: this.tools, conversations: this.conversations }, live, request, asked !== undefined, line.client, line.endUser, abort);
     live.turnId = stream.turnId;
     if (live.stopRequested) await this.sendStop(live);
     await reading.read(stream);
@@ -389,6 +412,7 @@ class Reading {
   private opened: { userSeq?: number; assistantSeq: number; messageId: string } | undefined;
   private readonly cards: StoredCard[] = [];
   private readonly files: FileObject[] = [];
+  private readonly notKept: string[] = [];
   private readonly calls = new Set<Promise<void>>();
   private readonly toolAbort = new AbortController();
   private errorText = '';
@@ -400,6 +424,8 @@ class Reading {
     private readonly request: ScreenTurnRequest,
     private readonly continuing: boolean,
     private readonly client: AiRouterClient,
+    /** The user the line names in each request (the app's token), or none (the user's short token). */
+    private readonly endUser: string | undefined,
     private readonly abort: AbortController,
   ) {
     this.ledger = new ScreenLedger();
@@ -465,6 +491,7 @@ class Reading {
         return false;
       case 'files':
         this.files.push(...event.files);
+        this.notKept.push(...event.not_kept);
         return false;
       case 'operation_done':
         if (this.live.claimedFor === event.operation_id) await this.cardRan(event.status === 'executed', event.error);
@@ -503,7 +530,8 @@ class Reading {
   private answerCall(call: Parameters<HostTools['answer']>[0]): void {
     const turnId = this.live.turnId ?? '';
     const task = (async () => {
-      const outcome = await this.kit.tools.answer(call, { owner: this.live.owner, turnId, signal: this.toolAbort.signal });
+      // What a tool keeps to hand the conversation is the turn's user's, as the turn is.
+      const outcome = await this.kit.tools.answer(call, { owner: this.live.owner, turnId, signal: this.toolAbort.signal, files: filesOf(this.client, this.endUser) });
       // What the tool said of the card the user approved (`ChatBackend.execute` gives it back as soon as the router says the card ran).
       if (call.phase === 'execute') this.executed = outcome;
       try {
@@ -596,9 +624,9 @@ class Reading {
       // The stream ended and the router has nothing more to say of it: a turn that was not stopped has failed, and says so.
       this.live.push({ type: 'token', content: '(error: the connection to AI-Router was lost)' });
     }
-    if (this.files.length > 0) {
+    if (this.files.length > 0 || this.notKept.length > 0) {
       try {
-        await this.kit.options.onFiles?.(this.files, { owner, sessionId });
+        await this.kit.options.onFiles?.(this.files, { owner, sessionId, notKept: this.notKept });
       } catch (error) {
         this.kit.options.onError?.(error, 'keeping the files the router made failed');
       }

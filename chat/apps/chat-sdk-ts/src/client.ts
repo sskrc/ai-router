@@ -39,6 +39,18 @@ export interface TurnStream extends AsyncIterable<TurnStreamEvent> {
 /** A body of bytes, as `uploadFile` takes it. */
 export type FileData = Blob | ArrayBuffer | ArrayBufferView;
 
+/**
+ * Whose files a call reads and writes: the token's own, or, with `endUser`, the
+ * end user's of the app's token (`X-AI-End-User`), whose turns (`end_user`) read
+ * them. A short token's files are its user's whatever it says.
+ */
+export interface FileOwner {
+  endUser?: string;
+}
+
+/** The header a file's call names its end user by: the name percent-encoded, so a name of any script fits in a header. */
+export const END_USER_HEADER = 'x-ai-end-user';
+
 type Json = Record<string, unknown> | unknown[];
 
 /**
@@ -135,44 +147,53 @@ export class AiRouterClient {
     return this.json('POST', '/v1/session-tokens', request, options?.signal);
   }
 
-  // ---- Files kept for the token (`/v1/files`).
+  // ---- The chat's files (`/v1/files`): kept for a while for the token or its end user, named `chat:<id>`.
 
-  /** Keep a file for the token; the answer's `id` is what a turn's `input.files` names. */
-  async uploadFile(file: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal }): Promise<FileObject> {
+  /**
+   * Keep a file for the token, or for `endUser` of it; the answer's `id` is what a
+   * turn's `input.files` and a tool's result's `files` name. What it is, is read off
+   * its bytes (the `contentType` is the part's, not believed).
+   */
+  async uploadFile(file: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal } & FileOwner): Promise<FileObject> {
     const part = file instanceof Blob || file instanceof ArrayBuffer ? file : new Uint8Array(file.buffer as ArrayBuffer, file.byteOffset, file.byteLength);
     const blob = file instanceof Blob ? file : new Blob([part], options.contentType ? { type: options.contentType } : {});
     const form = new FormData();
     form.append('file', blob, options.filename);
-    return this.json('POST', '/v1/files', form, options.signal);
+    return this.json('POST', '/v1/files', form, options.signal, ownerHeaders(options));
   }
 
-  getFile(id: string, options?: { signal?: AbortSignal }): Promise<FileObject> {
-    return this.json('GET', `/v1/files/${encodeURIComponent(id)}`, undefined, options?.signal);
+  getFile(id: string, options?: { signal?: AbortSignal } & FileOwner): Promise<FileObject> {
+    return this.json('GET', `/v1/files/${encodeURIComponent(id)}`, undefined, options?.signal, ownerHeaders(options));
   }
 
-  async listFiles(options?: { signal?: AbortSignal }): Promise<FileObject[]> {
-    return (await this.json<{ data: FileObject[] }>('GET', '/v1/files', undefined, options?.signal)).data;
+  async listFiles(options?: { signal?: AbortSignal } & FileOwner): Promise<FileObject[]> {
+    return (await this.json<{ data: FileObject[] }>('GET', '/v1/files', undefined, options?.signal, ownerHeaders(options))).data;
   }
 
-  deleteFile(id: string, options?: { signal?: AbortSignal }): Promise<{ id: string; object: 'file'; deleted: boolean }> {
-    return this.json('DELETE', `/v1/files/${encodeURIComponent(id)}`, undefined, options?.signal);
+  deleteFile(id: string, options?: { signal?: AbortSignal } & FileOwner): Promise<{ id: string; object: 'file'; deleted: boolean }> {
+    return this.json('DELETE', `/v1/files/${encodeURIComponent(id)}`, undefined, options?.signal, ownerHeaders(options));
   }
 
-  /** A file's bytes, as the router's response (a stream; the caller reads it or passes it on). */
-  async fileContent(id: string, options?: { signal?: AbortSignal }): Promise<Response> {
-    return this.send('GET', `/v1/files/${encodeURIComponent(id)}/content`, undefined, options?.signal, this.timeoutMs);
+  /**
+   * A file's bytes, as the server's response (a stream; the caller reads it or passes it on): a download of
+   * the type found in it, which runs nothing (`nosniff`, a sandbox). `range` is the screen's `Range`, passed on.
+   */
+  async fileContent(id: string, options?: { signal?: AbortSignal; range?: string } & FileOwner): Promise<Response> {
+    const headers = ownerHeaders(options);
+    if (options?.range) headers.range = options.range;
+    return this.send('GET', `/v1/files/${encodeURIComponent(id)}/content`, undefined, options?.signal, this.timeoutMs, headers);
   }
 
   // ---- The wire.
 
-  private headers(body: unknown): Record<string, string> {
-    const headers: Record<string, string> = { authorization: `Bearer ${this.#token}`, accept: 'application/json' };
+  private headers(body: unknown, extra: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = { ...extra, authorization: `Bearer ${this.#token}`, accept: 'application/json' };
     if (body !== undefined && !(body instanceof FormData)) headers['content-type'] = 'application/json';
     return headers;
   }
 
   /** One request. A response that is not a success is an `AiRouterError`; no answer at all is `unreachable`. */
-  private async send(method: string, path: string, body: Json | FormData | undefined, signal: AbortSignal | undefined, timeoutMs: number | null): Promise<Response> {
+  private async send(method: string, path: string, body: Json | FormData | undefined, signal: AbortSignal | undefined, timeoutMs: number | null, extra: Record<string, string> = {}): Promise<Response> {
     // A stream has no deadline: the caller's signal goes straight to `fetch` and
     // keeps ending the reading after the headers came. A call with a deadline
     // gets a signal of its own that the caller's signal and the timer both end.
@@ -187,7 +208,7 @@ export class AiRouterClient {
     try {
       response = await this.fetcher(`${this.baseUrl}${path}`, {
         method,
-        headers: this.headers(body),
+        headers: this.headers(body, extra),
         body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
         signal: control?.signal ?? signal,
       });
@@ -203,8 +224,8 @@ export class AiRouterClient {
     return response;
   }
 
-  private async json<T>(method: string, path: string, body: Json | FormData | undefined, signal: AbortSignal | undefined): Promise<T> {
-    const response = await this.send(method, path, body, signal, this.timeoutMs);
+  private async json<T>(method: string, path: string, body: Json | FormData | undefined, signal: AbortSignal | undefined, extra: Record<string, string> = {}): Promise<T> {
+    const response = await this.send(method, path, body, signal, this.timeoutMs, extra);
     try {
       return (await response.json()) as T;
     } catch (error) {
@@ -220,6 +241,9 @@ export class AiRouterClient {
     return new RouterTurnStream(response.headers.get('x-turn-id') ?? undefined, response.body);
   }
 }
+
+/** The header that names whose files a call is of, when it names an end user. */
+const ownerHeaders = (owner: FileOwner | undefined): Record<string, string> => (owner?.endUser ? { [END_USER_HEADER]: encodeURIComponent(owner.endUser) } : {});
 
 class RouterTurnStream implements TurnStream {
   constructor(

@@ -12,13 +12,14 @@ use std::sync::Arc;
 /// SIGTERM nothing handles (`PrivatePIDs`).
 pub async fn serve(config: Config) -> Result<()> {
     let db = Db::open(&config.server.data_dir)?;
+    // The rows of what ran out stay until the first sweep; what a killed run left half-written goes now.
+    let files = crate::files::Files::open(db.clone(), config.files.clone())?;
     let hidden = prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     // The external APIs' keys are read now, from files of the server's user's alone.
     let connections = crate::connections::Connections::load(&config.connections)?;
-    let turns = crate::turns::Turns::new(clients, &config, connections, hidden);
-    // What the turns of the last run were writing went with them; the place is the server's user's alone.
-    crate::turns::ports::TurnFiles::prepare_place(&turns.scratch)?;
+    // A picture a caller gives a turn is not shown to the model until the installer brings the child that copies it (I1).
+    let turns = crate::turns::Turns::new(clients, &config, connections, hidden, Arc::new(crate::turns::own::NoPictures));
     let names: Vec<&str> = turns.connections.names().collect();
     if names.is_empty() {
         tracing::warn!("the configuration names no connection ([[connections]]): every turn is refused");
@@ -28,9 +29,11 @@ pub async fn serve(config: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(config.server.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the chat server is up");
     let sweeper = tokio::spawn(sweep(turns.clone(), db.clone()));
-    let app = api::router(AppState { db, limits: Arc::default(), turns });
+    let file_sweeper = tokio::spawn(sweep_files(files.clone()));
+    let app = api::router(AppState { db, limits: Arc::default(), turns, files });
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stopped()).await?;
     sweeper.abort();
+    file_sweeper.abort();
     tracing::info!("the chat server stopped");
     Ok(())
 }
@@ -39,14 +42,19 @@ pub async fn serve(config: Config) -> Result<()> {
 /// use, before the first one runs.
 ///
 /// They are not to see the data directory (`chat.db` holds the AI-Router tokens
-/// bound to the chat's, and the turns' files are the callers'), and they run in
+/// bound to the chat's) or the chat's files (the callers'), and they run in
 /// a cgroup with a task and memory cap of its own when the unit delegates one
 /// (`Delegate=yes`). What else the configuration says to hide (`hide_paths`) is
 /// hidden from them too, and the places covered are returned for the stdio MCP
 /// servers, which are started in a mount namespace of their own and get the
 /// same cover (ai-router-security-review-2026-11-01.md RS-4).
 fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
-    let covered = ai_router_core::converter_sandbox::hide_data_dir_from_converters(&config.server.data_dir, &config.server.hide_paths);
+    let mut hide = config.server.hide_paths.clone();
+    let files = config.files.place();
+    if !files.starts_with(&config.server.data_dir) {
+        hide.push(files);
+    }
+    let covered = ai_router_core::converter_sandbox::hide_data_dir_from_converters(&config.server.data_dir, &hide);
     ai_router_core::converter::prepare_cgroup();
     covered
 }
@@ -62,6 +70,20 @@ async fn sweep(turns: Arc<crate::turns::Turns>, db: Db) {
             Ok(0) => {}
             Ok(swept) => tracing::info!(swept, "cards that ran out were removed"),
             Err(error) => tracing::warn!(%error, "the cards that ran out could not be removed"),
+        }
+    }
+}
+
+/// Every `[files] sweep_seconds`, the chat's files that ran out are removed, rows
+/// and bytes: what ran out is never read again in the meantime (every read asks
+/// for a file that has not), so the sweep only frees the room and the disk.
+async fn sweep_files(files: crate::files::Files) {
+    let mut every = tokio::time::interval(files.config().sweep_every());
+    loop {
+        every.tick().await;
+        let swept = files.sweep().await;
+        if swept > 0 {
+            tracing::info!(swept, "files of the chat's that ran out were removed");
         }
     }
 }

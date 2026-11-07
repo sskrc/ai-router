@@ -59,6 +59,10 @@ pub struct TurnInput<'a> {
     pub selected_note: Option<String>,
     /// The user's message as the model reads it: the attachments are in it.
     pub user_message: String,
+    /// Pictures the model is shown with the user's message (base64 of the copies
+    /// the app made, `ImageCopies`): this turn's only, never in what the turn
+    /// hands back to be kept (`transcript_append` keeps the words).
+    pub user_images: Vec<String>,
     /// The card this turn answers, and what the model is told of it.
     pub followup: Option<OperationFollowup>,
     /// The turns before this one, oldest first: all the server read, which
@@ -145,6 +149,7 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
         selected_parent_path,
         selected_note,
         user_message,
+        user_images,
         followup,
         previous,
         window,
@@ -197,7 +202,11 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
     if let Some(note) = &selected_note {
         messages.push(json!({"role": "user", "content": note}));
     }
-    messages.push(json!({"role": "user", "content": user_message}));
+    if user_images.is_empty() {
+        messages.push(json!({"role": "user", "content": user_message}));
+    } else {
+        messages.push(json!({"role": "user", "content": user_message, "images": user_images}));
+    }
     // What the steps add starts after the user's message.
     let added_from = messages.len();
     let ctx = ChatSessionState {
@@ -473,6 +482,7 @@ mod tests {
             selected_parent_path: "/",
             selected_note: None,
             user_message: message.to_string(),
+            user_images: Vec::new(),
             followup: None,
             previous,
             window: None,
@@ -509,7 +519,7 @@ mod tests {
         }
 
         async fn call(&self, _: HostToolCall) -> HostToolOutcome {
-            HostToolOutcome::Done { content: "メモ: 買い物リスト".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None }
+            HostToolOutcome::Done { content: "メモ: 買い物リスト".into(), summary: None, sources: Vec::new(), images: Vec::new(), data: None, files: Vec::new() }
         }
     }
 

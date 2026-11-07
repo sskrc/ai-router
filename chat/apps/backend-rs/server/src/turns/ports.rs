@@ -6,7 +6,9 @@
 //! them with its own tables.
 
 use crate::db::Db;
+use crate::files::{FileRecord, Files, Holder, Kind};
 use crate::turns::users::Users;
+use crate::turns::wire::FileObject;
 use crate::util::now_ms;
 use ai_harness::{CurrentSettings, FileRow, ListedFile, Maker, PendingStore, PendingTake, Reachability, StagedFile};
 use parking_lot::Mutex;
@@ -135,88 +137,91 @@ pub fn sweep_cards(db: &Db, now: i64) -> crate::error::Result<usize> {
     db.with(|conn| Ok(conn.execute("DELETE FROM cards WHERE expires_at <= ?1", [now])?))
 }
 
-/// The longest name of a file a tool made, in characters.
-const NAME_MAX_CHARS: usize = 200;
-
-/// A file's name as it is shown: its last part, no control characters, not
-/// empty and not `.` or `..`.
-fn clean_name(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = last.chars().filter(|ch| !ch.is_control()).take(NAME_MAX_CHARS).collect();
-    let cleaned = cleaned.trim().to_string();
-    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "file".to_string()
-    } else {
-        cleaned
-    }
-}
-
-/// A file a tool made in the turn: its bytes are in a file of the turn's
-/// directory, and its row says what it is.
+/// A file a tool of the turn said it makes (`append`), and whether its bytes
+/// landed in the store (`write_bytes`). The two come in either order.
 struct Made {
-    path: Option<PathBuf>,
     row: FileRow,
+    stored: bool,
 }
 
-/// The files of a turn: what its tools made, which the tools of the same turn
-/// read by `chat:<id>`. They live in a directory of the turn's own and go with
-/// it: keeping them for the token, and the files a caller gives a turn
-/// (`input.files`), are the chat's store's (C4). Until it comes, a turn names
-/// what its tools made in `not_kept` (`settle`).
-///
-/// The directories are the server's user's alone (0700) and the files too
-/// (0600): what a tool made of a user's turn is that user's.
+/// The files of a turn: what the caller gave it (`input.files`), what its tools
+/// make, and every other file of the turn's holder (an earlier turn's, an app's
+/// tool's), which the model may name by `chat:<id>`. They are the holder's files
+/// in the chat's store (`files::Files`): a tool's file is kept there as its bytes
+/// come, under the id the model reads it by, so what a turn presents and the
+/// thumbnails of a search are read after it ends, until they run out. Nothing of
+/// another holder's is found here.
 pub struct TurnFiles {
-    /// Where the turn's files are written (made when the first is).
-    dir: PathBuf,
-    /// The most the turn's files may take at once: the token's room for files
-    /// (`files_bytes`; 0 is none).
-    room: u64,
+    store: Files,
+    holder: Holder,
     /// What stands for the conversation: the turn.
     pub session: String,
+    /// The files the caller gave the turn, in its order.
+    given: Mutex<Vec<FileRecord>>,
+    /// The ids the turn's tools were given or gave, and what they said of each.
     made: Mutex<HashMap<String, Made>>,
 }
 
 impl TurnFiles {
-    pub fn new(dir: PathBuf, room: u64, session: String) -> Self {
-        Self { dir, room, session, made: Mutex::default() }
+    pub fn new(store: Files, holder: Holder, session: String) -> Self {
+        Self { store, holder, session, given: Mutex::default(), made: Mutex::default() }
     }
 
-    /// The place of the turns' directories (`turns::SCRATCH_DIR`), as the server
-    /// starts: what the turns of the last run left is gone, and the place is
-    /// the server's user's alone.
-    pub fn prepare_place(place: &std::path::Path) -> crate::error::Result<()> {
-        match std::fs::remove_dir_all(place) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+    /// Whose files these are.
+    pub fn holder(&self) -> &Holder {
+        &self.holder
+    }
+
+    /// A file of the holder's that the caller gave the turn.
+    pub fn give(&self, record: FileRecord) {
+        self.given.lock().push(record);
+    }
+
+    /// The files the caller gave the turn, in its order.
+    pub fn given(&self) -> Vec<FileRecord> {
+        self.given.lock().clone()
+    }
+
+    /// The store's bytes of a file the caller gave, for the copy the model is
+    /// shown (no more than `max`).
+    pub async fn read_given(&self, record: &FileRecord, max: u64) -> Option<Vec<u8>> {
+        self.store.read(&self.holder.key, &record.id, max).await.ok().map(|(_, bytes)| bytes)
+    }
+
+    /// What the turn's tools made, as the store keeps it (not a search's
+    /// thumbnail: those are the search's own pictures), and the names of the ones
+    /// whose bytes never landed.
+    pub fn settle(&self) -> (Vec<FileObject>, Vec<String>) {
+        let made: Vec<(String, Made)> = self.made.lock().drain().collect();
+        let (mut kept, mut lost) = (Vec::new(), Vec::new());
+        for (id, made) in made {
+            if !ai_harness::is_file(&made.row) {
+                continue;
+            }
+            match made.stored.then(|| self.store.get_now(&self.holder.key, &id)).flatten() {
+                Some(record) => kept.push(record),
+                None => lost.push(made.row.name),
+            }
         }
-        crate::db::make_private_dir(place)
+        kept.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        (kept.iter().map(FileRecord::object).collect(), lost)
     }
 
-    /// What the turn's tools made goes with the turn: the names of the files,
-    /// none of which is kept until the chat has its store (C4).
-    pub fn settle(&self) -> Vec<String> {
-        let made: Vec<Made> = self.made.lock().drain().map(|(_, made)| made).collect();
-        let _ = std::fs::remove_dir_all(&self.dir);
-        made.into_iter().map(|made| made.row.name).collect()
-    }
-
-    fn held(&self) -> u64 {
-        self.made.lock().values().map(|made| made.row.size.max(0) as u64).sum()
-    }
-}
-
-impl Drop for TurnFiles {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+    /// Whether `id` may be written by this turn's tool: one it made, or one nobody
+    /// has (not the holder's other files, not another holder's).
+    fn writable(&self, id: &str) -> bool {
+        self.made.lock().contains_key(id) || self.store.is_free(id)
     }
 }
 
 #[async_trait::async_trait]
 impl ai_harness::ChatFiles for TurnFiles {
     fn find(&self, _uid: u32, id: &str) -> Result<Option<(String, FileRow)>, String> {
-        let id = id.trim().strip_prefix("file:").unwrap_or(id.trim());
+        let id = ai_harness::bare_id(id);
+        if let Some(record) = self.store.get_now(&self.holder.key, id) {
+            return Ok(Some((self.session.clone(), record.row())));
+        }
+        // Said and not written yet: found, and its bytes are not there.
         Ok(self.made.lock().get(id).map(|made| (self.session.clone(), made.row.clone())))
     }
 
@@ -224,54 +229,77 @@ impl ai_harness::ChatFiles for TurnFiles {
         if session_id != self.session {
             return Ok(Vec::new());
         }
-        Ok(self.made.lock().values().map(|made| ListedFile { row: made.row.clone(), made_by: Maker::Assistant }).collect())
+        let made: Vec<String> = self.made.lock().iter().filter(|(_, made)| made.stored).map(|(id, _)| id.clone()).collect();
+        let mut listed: Vec<ListedFile> = made.iter().filter_map(|id| self.store.get_now(&self.holder.key, id)).map(|record| ListedFile { row: record.row(), made_by: Maker::Assistant }).collect();
+        listed.extend(self.given.lock().iter().rev().map(|record| ListedFile { row: record.row(), made_by: Maker::User }));
+        Ok(listed)
     }
 
     fn path_of(&self, session_id: &str, id: &str) -> Option<PathBuf> {
         if session_id != self.session {
             return None;
         }
-        self.made.lock().get(id).and_then(|made| made.path.clone())
+        self.store.get_now(&self.holder.key, id).map(|record| self.store.path_of(&record))
     }
 
     fn staged(&self, _uid: u32, _id: &str) -> Option<StagedFile> {
         None
     }
 
+    /// The bytes kept in the store as the holder's file `id`, with what the tool
+    /// said of it (`append`) when it said it first. The room is the holder's and
+    /// the token's (`files_bytes`), taken in the transaction that records the
+    /// file: tools that write at once never pass it together, and one that finds
+    /// no room keeps nothing. An id of the holder's this turn did not make is
+    /// not written over.
     async fn write_bytes(&self, _session_id: &str, id: &str, bytes: &[u8]) -> bool {
-        let replaced = self.made.lock().get(id).map_or(0, |made| made.row.size.max(0) as u64);
-        if self.held().saturating_sub(replaced).saturating_add(bytes.len() as u64) > self.room {
+        if !self.writable(id) {
             return false;
         }
-        if tokio::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).await.is_err() {
-            return false;
-        }
-        let path = self.dir.join(format!("{}.bin", crate::util::random_hex(12)));
-        let written = async {
-            use tokio::io::AsyncWriteExt;
-            let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).await?;
-            file.write_all(bytes).await?;
-            file.flush().await
+        let told = self.made.lock().get(id).map(|made| made.row.clone());
+        let (name, mime, kind) = match &told {
+            Some(row) => (row.name.clone(), row.mime.clone(), told_kind(&row.kind, &row.mime)),
+            None => (id.to_string(), "application/octet-stream".to_string(), Kind::Document),
         };
-        if written.await.is_err() {
-            let _ = tokio::fs::remove_file(&path).await;
-            return false;
+        match self.store.put(&self.holder, Some(id), bytes, &name, &mime, kind).await {
+            Ok(record) => {
+                let mut made = self.made.lock();
+                let entry = made.entry(id.to_string()).or_insert_with(|| Made { row: record.row(), stored: false });
+                entry.stored = true;
+                entry.row.size = record.bytes as i64;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(code = error.code(), "a tool's file was not kept");
+                false
+            }
         }
-        let mut made = self.made.lock();
-        let entry = made.entry(id.to_string()).or_insert_with(|| Made { path: None, row: FileRow { id: id.to_string(), name: id.to_string(), mime: "application/octet-stream".to_string(), kind: "document".to_string(), size: 0 } });
-        entry.row.size = bytes.len() as i64;
-        if let Some(old) = entry.path.replace(path) {
-            let _ = std::fs::remove_file(old);
-        }
-        true
     }
 
     fn append(&self, _message_id: &str, id: Option<&str>, kind: &str, name: &str, mime: &str, size: i64) -> Result<String, String> {
-        let id = id.map(str::to_string).unwrap_or_else(|| format!("file_{}", crate::util::random_hex(12)));
+        let id = id.map(str::to_string).unwrap_or_else(crate::files::new_id);
+        if !self.writable(&id) {
+            return Err("その id のファイルは、このターンのものではありません".to_string());
+        }
+        let row = FileRow { id: id.clone(), name: crate::files::clean_name(name), mime: crate::files::sniff::clean_mime(mime), kind: kind.to_string(), size };
         let mut made = self.made.lock();
-        let entry = made.entry(id.clone()).or_insert_with(|| Made { path: None, row: FileRow { id: id.clone(), name: String::new(), mime: String::new(), kind: String::new(), size: 0 } });
-        entry.row = FileRow { id: id.clone(), name: clean_name(name), mime: mime.to_string(), kind: kind.to_string(), size: if size > 0 { size } else { entry.row.size } };
+        let stored = made.get(&id).is_some_and(|made| made.stored);
+        if stored {
+            self.store.describe(&self.holder.key, &id, &row.name, &row.mime, told_kind(kind, &row.mime));
+        }
+        let size = made.get(&id).filter(|made| made.stored).map_or(size, |made| made.row.size);
+        made.insert(id.clone(), Made { row: FileRow { size, ..row }, stored });
         Ok(id)
+    }
+}
+
+/// The store's kind of what a tool said (`image`, `text`, `document`), with its
+/// type for the sound and the video the loop calls documents.
+fn told_kind(kind: &str, mime: &str) -> Kind {
+    match Kind::parse(kind).unwrap_or(Kind::Document) {
+        Kind::Document if mime.starts_with("audio/") => Kind::Audio,
+        Kind::Document if mime.starts_with("video/") => Kind::Video,
+        kind => kind,
     }
 }
 
@@ -280,48 +308,101 @@ mod tests {
     use super::*;
     use ai_harness::ChatFiles;
 
-    /// What a tool makes is read back in the turn by its id, within the token's
-    /// room; it goes with the turn, its name told as not kept.
-    #[tokio::test]
-    async fn a_turns_files_are_its_own_and_go_with_it() {
-        let root = crate::db::test_dir();
-        let files = TurnFiles::new(root.join("turn_a"), 10, "turn_a".into());
-        assert!(files.write_bytes("turn_a", "f1", b"12345678").await);
-        files.append("m", Some("f1"), "image", "../plot.png", "image/png", 0).unwrap();
-        let path = files.path_of("turn_a", "f1").expect("its bytes are on disk");
-        assert_eq!(std::fs::read(&path).unwrap(), b"12345678");
-        assert_eq!(files.find(0, "f1").unwrap().unwrap().1.name, "plot.png", "the name's last part only");
-        assert_eq!(files.list(0, "turn_a").unwrap().len(), 1);
-        assert!(files.list(0, "turn_b").unwrap().is_empty() && files.path_of("turn_b", "f1").is_none(), "another turn's are not found");
-        assert!(!files.write_bytes("turn_a", "f2", b"abc").await, "past the token's room");
-        assert!(files.write_bytes("turn_a", "f1", b"0123456789").await, "a file written again counts once");
-        assert_eq!(files.settle(), ["plot.png"]);
-        assert!(!root.join("turn_a").exists() && files.list(0, "turn_a").unwrap().is_empty());
-        let none = TurnFiles::new(root.join("turn_c"), 0, "turn_c".into());
-        assert!(!none.write_bytes("turn_c", "f", b"x").await, "a token with no room keeps nothing");
-        std::fs::remove_dir_all(root).unwrap();
+    /// The store of a test's own, over `room` bytes for the holder `token/alice`.
+    fn turn_files(room: u64) -> (TurnFiles, Files, std::path::PathBuf) {
+        let dir = crate::db::test_dir();
+        let config = crate::config::Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n", dir.display())).unwrap();
+        let store = Files::open(Db::open_in_memory(), config.files).unwrap();
+        let holder = Holder { token: "token".into(), key: "token/alice".into(), room, token_room: room, ttl_ms: 60_000 };
+        (TurnFiles::new(store.clone(), holder, "turn_a".into()), store, dir)
     }
 
-    /// The turns' place and their files are the server's user's alone; the place
-    /// is emptied and narrowed as the server starts.
+    /// What a tool makes is kept in the store as the holder's, under the id the
+    /// model reads it by, as its bytes come: read back by the turn, listed as the
+    /// assistant's, kept after the turn (`settle` names it), within the room.
     #[tokio::test]
-    async fn the_turns_files_are_the_servers_users_alone() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = crate::db::test_dir();
-        let place = root.join("turn-files");
-        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
-        let files = TurnFiles::new(place.join("turn_a"), 100, "turn_a".into());
-        assert!(files.write_bytes("turn_a", "f1", b"x").await);
-        assert_eq!((mode(&place), mode(&place.join("turn_a")), mode(&files.path_of("turn_a", "f1").unwrap())), (0o700, 0o700, 0o600));
-        drop(files);
+    async fn a_tools_file_is_the_holders_in_the_store_from_its_bytes_on() {
+        let (files, store, dir) = turn_files(10);
+        let id = files.append("m", None, "image", "../plot.png", "image/png", 8).unwrap();
+        assert!(id.starts_with("file_") && id.len() == 37, "{id}");
+        assert!(files.write_bytes("turn_a", &id, b"12345678").await);
+        let path = files.path_of("turn_a", &id).expect("its bytes are in the store");
+        assert_eq!(std::fs::read(&path).unwrap(), b"12345678");
+        assert_eq!(files.find(0, &format!("chat:{id}")).unwrap().unwrap().1.name, "plot.png", "the name's last part only");
+        assert_eq!(files.list(0, "turn_a").unwrap().len(), 1);
+        assert!(files.list(0, "turn_b").unwrap().is_empty() && files.path_of("turn_b", &id).is_none(), "another turn's are not found");
+        assert!(!files.write_bytes("turn_a", "f2", b"abc").await, "past the holder's room");
+        assert!(files.write_bytes("turn_a", &id, b"0123456789").await, "a file written again counts once");
+        // The bytes first, then what they are (a search's way, an MCP tool's).
+        assert!(!files.write_bytes("turn_a", "later", b"x").await, "no room left");
+        let (kept, lost) = files.settle();
+        assert_eq!((kept.len(), kept[0].id.as_str(), kept[0].bytes, kept[0].filename.as_str(), kept[0].purpose.as_str()), (1, id.as_str(), 10, "plot.png", "output"));
+        assert!(lost.is_empty());
+        assert!(store.get_now("token/alice", &id).is_some(), "kept after the turn, until it runs out");
+        assert!(store.get_now("token/bob", &id).is_none(), "the holder's alone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
-        std::fs::create_dir_all(place.join("left")).unwrap();
-        std::fs::write(place.join("left/file"), b"x").unwrap();
-        std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o755)).unwrap();
-        TurnFiles::prepare_place(&place).unwrap();
-        assert_eq!(mode(&place), 0o700);
-        assert_eq!(std::fs::read_dir(&place).unwrap().count(), 0, "what the last run left is gone");
-        std::fs::remove_dir_all(root).unwrap();
+    /// The bytes may come before what the tool says of them; a file said and never
+    /// written is named as not kept; a search's thumbnails are kept and not named.
+    #[tokio::test]
+    async fn the_bytes_and_the_row_come_in_either_order() {
+        let (files, store, dir) = turn_files(1 << 20);
+        let id = "7d6a1f2e-0000-4000-8000-000000000001";
+        assert!(files.write_bytes("turn_a", id, b"%PDF-1.7").await);
+        assert_eq!(store.get_now("token/alice", id).unwrap().name, id, "a name till the tool says one");
+        files.append("m", Some(id), "document", "report.pdf", "application/pdf", 8).unwrap();
+        let record = store.get_now("token/alice", id).unwrap();
+        assert_eq!((record.name.as_str(), record.mime.as_str(), record.bytes), ("report.pdf", "application/pdf", 8));
+        files.append("m", None, "image", "never.png", "image/png", 3).unwrap();
+        let thumb = "7d6a1f2e-0000-4000-8000-000000000002";
+        assert!(files.write_bytes("turn_a", thumb, b"\x89PNG").await);
+        files.append("m", Some(thumb), "image", &format!("{}1.webp", ai_harness::SEARCH_THUMBNAIL_PREFIX), "image/webp", 4).unwrap();
+        let (kept, lost) = files.settle();
+        assert_eq!(kept.iter().map(|file| file.id.as_str()).collect::<Vec<_>>(), [id]);
+        assert_eq!(lost, ["never.png"]);
+        assert!(store.get_now("token/alice", thumb).is_some(), "the thumbnail is read by its id after the turn");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file of the holder's that this turn did not make is not written over,
+    /// whatever id a tool gives; another holder's id is not taken either.
+    #[tokio::test]
+    async fn a_tool_writes_over_no_file_it_did_not_make() {
+        let (files, store, dir) = turn_files(1 << 20);
+        let theirs = Holder { token: "token".into(), key: "token/bob".into(), room: 1 << 20, token_room: 1 << 20, ttl_ms: 60_000 };
+        let bobs = store.put(&theirs, None, b"bob's", "bob.txt", "text/plain", Kind::Text).await.unwrap();
+        let mine = store.put(files.holder(), None, b"mine", "mine.txt", "text/plain", Kind::Text).await.unwrap();
+        for id in [&mine.id, &bobs.id] {
+            assert!(!files.write_bytes("turn_a", id, b"over").await, "{id}");
+            assert!(files.append("m", Some(id), "text", "x", "text/plain", 4).is_err(), "{id}");
+        }
+        assert_eq!(store.read("token/alice", &mine.id, 100).await.unwrap().1, b"mine");
+        assert_eq!(store.read("token/bob", &bobs.id, 100).await.unwrap().1, b"bob's");
+        assert!(files.find(0, &bobs.id).unwrap().is_none(), "another holder's is not found");
+        assert!(files.find(0, &mine.id).unwrap().is_some(), "the holder's own is, for the model to name");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Tools of one turn that write at once never pass the room together: it is
+    /// taken in the transaction that records each file.
+    #[tokio::test]
+    async fn tools_that_write_at_once_keep_to_the_room() {
+        let (files, store, dir) = turn_files(100);
+        let files = Arc::new(files);
+        let writes: Vec<_> = (0..16)
+            .map(|at| {
+                let files = files.clone();
+                tokio::spawn(async move { files.write_bytes("turn_a", &format!("file_{at:032x}"), &[at as u8; 30]).await })
+            })
+            .collect();
+        let mut kept = 0;
+        for write in writes {
+            kept += usize::from(write.await.unwrap());
+        }
+        assert_eq!(kept, 3, "30 bytes each in a room of 100");
+        assert_eq!(store.held(), 90);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A card that ran out is taken out of `chat.db` by the sweep, though no new

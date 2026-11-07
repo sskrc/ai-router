@@ -86,14 +86,18 @@ impl OwnHosts for ChatOwn {
         app_prompt_with(self.rules.as_ref())
     }
 
-    async fn run_named(&self, _state: &ChatContext, _turn: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
+    async fn run_named(&self, state: &ChatContext, turn: &HostTurn<'_>, call: &ToolCall, step: usize) -> Option<Result<ToolResult, ToolError>> {
         let own = self.tools.as_ref()?;
         if !self.specs.iter().any(|spec| spec.name == call.name) {
             return None;
         }
         let asked = HostToolCall { call_id: call.id.clone(), name: call.name.clone(), arguments: call.arguments.clone(), phase: HostPhase::Execute, operation_ref: None };
         Some(match own.call(asked).await {
-            HostToolOutcome::Done { content, summary, sources, images, data } => Ok(done(call, step, content, summary, sources, images, data)),
+            HostToolOutcome::Done { content, summary, sources, images, data, files } => {
+                let mut result = done(call, step, content, summary, sources, images, data, files);
+                hand_over_files(state, turn.uid, &mut result);
+                Ok(result)
+            }
             HostToolOutcome::Failed { message, retryable, .. } => Err(failure(message, retryable)),
             HostToolOutcome::Preview { .. } => Err(ToolError::final_error(format!("{} には確認のカードがありません", call.name))),
         })
@@ -121,7 +125,8 @@ impl CodeFiles for NoStorage {
 
 /// The copy of a picture a model is shown (SC-25) is made by a child that reads
 /// pictures, never from the bytes as they were sent. The chat server has no
-/// such child yet (its installer brings one, I1), so a picture is not shown.
+/// such child yet (its installer brings one, I1), so a picture is not shown: a
+/// picture a caller gives a turn stays a file the tools read (`run::pictures_for_the_model`).
 pub struct NoPictures;
 
 const NO_CHILD: &str = "このチャットサーバーには、画像を読む子がありません";

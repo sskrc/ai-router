@@ -66,12 +66,18 @@ impl Env {
     /// A server of the file `[server]` and then `rest` say, over a data
     /// directory of its own.
     pub fn configured(rest: &str) -> Self {
+        Self::seeing(rest, Arc::new(crate::turns::own::NoPictures))
+    }
+
+    /// [`Self::configured`] with what makes the copy of a picture a model is shown.
+    pub fn seeing(rest: &str, pictures: Arc<dyn ai_harness::ImageCopies>) -> Self {
         let dir = crate::db::test_dir();
         let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n{rest}", dir.display())).unwrap();
         let db = Db::open_in_memory();
         let connections = crate::connections::Connections::load(&config.connections).unwrap();
-        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, Vec::new());
-        let state = AppState { db: db.clone(), limits: Arc::default(), turns };
+        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, Vec::new(), pictures);
+        let files = crate::files::Files::open(db.clone(), config.files.clone()).unwrap();
+        let state = AppState { db: db.clone(), limits: Arc::default(), turns, files };
         Self { app: api::router(state.clone()), state, db, dir }
     }
 
@@ -118,6 +124,19 @@ impl Env {
 
     pub async fn post_json(&self, token: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Answer {
         self.send(token, "POST", path, headers, Some("application/json"), body.to_string().into_bytes()).await
+    }
+
+    /// `bytes` kept as the file `name` (`POST /v1/files`) for `end_user` of the
+    /// token (none: the token's own); the file's id.
+    pub async fn upload(&self, token: &str, end_user: Option<&str>, name: &str, bytes: &[u8]) -> String {
+        let boundary = "chat-test-boundary";
+        let mut body = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let named: Vec<(&str, &str)> = end_user.map(|user| ("x-ai-end-user", user)).into_iter().collect();
+        let answer = self.send(token, "POST", "/v1/files", &named, Some(&format!("multipart/form-data; boundary={boundary}")), body).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+        answer.json()["id"].as_str().unwrap().to_string()
     }
 }
 

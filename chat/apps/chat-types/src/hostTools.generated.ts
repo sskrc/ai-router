@@ -95,7 +95,17 @@ images: Array<string>,
  * `unit_count`, `raw`, `presented_files`). To an approved card's
  * `Execute`, what the app says of what it did.
  */
-data?: unknown, } | { "status": "failed", message: string, retryable: boolean, 
+data?: unknown, 
+/**
+ * Files the tool hands the conversation: ids of the chat's files
+ * (`chat:<id>`, or the bare id) the app kept for the turn's holder
+ * (`POST /v1/files` under the turn's token and end user) after it checked
+ * the user may have them. The model is told them and can give them to
+ * its tools (`run_code`, the media tools), and the screen shows them.
+ * One that is not the turn's holder's is not handed (the model is told
+ * how many were not).
+ */
+files?: Array<string>, } | { "status": "failed", message: string, retryable: boolean, 
 /**
  * `message` without what it quotes of the user's files, for a
  * row whose reads wait for a click (what an edit that did not

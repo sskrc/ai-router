@@ -749,6 +749,7 @@ pub async fn drive(state: &ChatContext, uid: u32, row: &str, turn: Turn) -> (Vec
             selected_parent_path: "/",
             selected_note: None,
             user_message: text,
+            user_images: Vec::new(),
             has_read: turn.has_read || followup.as_ref().is_some_and(|followup| followup.reads),
             followup,
             previous: Vec::new(),

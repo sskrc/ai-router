@@ -156,11 +156,20 @@ object: "file", bytes: number, created_at: number, expires_at: number, filename:
 /**
  * `input` (the caller's upload) or `output` (what a tool made).
  */
-purpose: "input" | "output", mime_type: string, 
+purpose: "input" | "output", 
 /**
- * `audio`, `video`, `image` or `text`.
+ * The type found in the bytes (an upload's), or the one the tool gave, held
+ * to one type.
  */
-kind: string, sha256: string, };
+mime_type: string, 
+/**
+ * `image`, `audio`, `video`, `text` or `document`.
+ */
+kind: "image" | "audio" | "video" | "text" | "document", 
+/**
+ * The SHA-256 of the content, in hex.
+ */
+sha256: string, };
 
 export type TurnStatus = "done" | "stopped" | "waiting_approval" | "waiting_answer" | "failed";
 
