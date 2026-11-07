@@ -619,4 +619,27 @@ log() {{ :; }}"#
         let config = rendered_file("", "/etc/ai-router/ai-router.toml");
         assert!(config.contains("listen = \"127.0.0.1:8700\"\n"), "{config}");
     }
+
+    /// A setting that goes to a service's env file (a, w, l) reaches the
+    /// container first (c): the container's installer reads only what the host
+    /// sends it, so a row with an env-file letter and no `c` writes an empty
+    /// value (the image embedding model was empty on the first dev setup).
+    #[test]
+    fn a_setting_for_an_env_file_is_sent_to_the_container() {
+        let settings = repo_file("../../setup/host/10-settings.sh");
+        let table = settings.split("settings_table() {\n  cat <<'TABLE'\n").nth(1).expect("the table").split("\nTABLE\n").next().unwrap();
+        let mut checked = 0;
+        for line in table.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let mut fields = line.splitn(4, '|');
+            let (name, dests) = (fields.next().unwrap(), fields.next().unwrap());
+            if dests.contains('x') {
+                continue;
+            }
+            if dests.contains(['a', 'w', 'l']) {
+                assert!(dests.contains('c'), "{name} has {dests}: the value never reaches the env file");
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "{checked}");
+    }
 }

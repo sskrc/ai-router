@@ -61,7 +61,7 @@ AI_WORKER_MAX_IDLE_RSS_MB|ca|2048|アンロード後の RSS がこの MB を超�
 AI_WORKER_DROP_FILE_CACHE|ca|true|アンロード後にモデルファイルのページキャッシュを落とす
 AI_WORKER_MODEL_CACHE_DIRS|ca||モデルキャッシュのディレクトリ (os.pathsep 区切り。空=~/.cache 配下の既定)
 PHOTO_AI_DEVICE_POLICY|ca|auto|画像系サービス (face/clip) のデバイス選択ポリシー
-PHOTO_IMAGE_EMBEDDING_MODEL|a|google/siglip2-base-patch16-256|画像埋め込みモデル (ai-clip が読み込むモデル。多言語。呼ぶアプリは AI-Router の答え (`/v1/engines` の clip) でこのモデル名を知る)
+PHOTO_IMAGE_EMBEDDING_MODEL|ca|google/siglip2-base-patch16-256|画像埋め込みモデル (ai-clip が読み込むモデル。多言語。呼ぶアプリは AI-Router の答え (`/v1/engines` の clip) でこのモデル名を知る)
 PHOTO_IMAGE_EMBEDDING_TRUST_REMOTE_CODE|ca|false|画像埋め込みモデルの読み込みで trust_remote_code を許すか
 PHOTO_FACE_DET_SIZE|ca|640|顔検出の入力解像度
 RAG_NATIVE_STACK_ROOT|cwl|/var/lib/ai-router-state/native-stack|native-stack (プレビルドバイナリ+モデル) のルート。コンテナの木の外で、セットアップは要る束だけを置く (木は毎回入れ替わる)
