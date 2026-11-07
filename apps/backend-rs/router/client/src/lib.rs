@@ -7,7 +7,9 @@
 //! speech, pictures, OCR, faces, CLIP), the web search, the long jobs, the
 //! turns of the chat's harness, and the short tokens a screen is given. What
 //! a call answers is read into a type here, so an app does not write the
-//! wire's spellings (`X-AI-Window`, `window_required`) itself.
+//! wire's spellings (`X-AI-Window`, `window_required`) itself. The spellings of
+//! the compatible API's extensions are here too (`extensions`), for a caller
+//! that sends its messages through a wire of its own.
 //!
 //! It builds on `ai-contract` alone and makes no HTTP client of its own: it
 //! takes the caller's `ai` one (which follows no redirect, so the token never
@@ -24,6 +26,7 @@ mod body;
 mod client;
 pub mod engines;
 mod error;
+pub mod extensions;
 pub mod files;
 pub mod jobs;
 pub mod search;

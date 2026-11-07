@@ -1,6 +1,7 @@
 //! The client: a router's URL and a token, and the one way a call is made.
 
 use crate::capabilities::Capabilities;
+use crate::extensions;
 use crate::error::{code_of, Error, Result};
 use crate::body::{join_url, read_capped, ERROR_BODY_MAX_BYTES};
 use ai_contract::lease::LeaseClass;
@@ -55,21 +56,13 @@ impl CallOptions {
 
     pub(crate) fn apply(&self, request: RequestBuilder) -> RequestBuilder {
         let request = match self.class {
-            Some(class) => request.header("X-AI-Priority", class_name(class)),
+            Some(class) => request.header(extensions::PRIORITY, extensions::class_name(class)),
             None => request,
         };
         match self.window.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
-            Some(window) => request.header("X-AI-Window", window),
+            Some(window) => request.header(extensions::WINDOW, window),
             None => request,
         }
-    }
-}
-
-pub(crate) fn class_name(class: LeaseClass) -> &'static str {
-    match class {
-        LeaseClass::Interactive => "interactive",
-        LeaseClass::UserJob => "user_job",
-        LeaseClass::Batch => "batch",
     }
 }
 

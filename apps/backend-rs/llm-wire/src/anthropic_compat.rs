@@ -10,13 +10,24 @@
 //! A reply comes back as the same [`ChatReply`] the OpenAI side produces (its
 //! `usage` normalised to `prompt_tokens` / `completion_tokens`), so
 //! `llm` reads both the same way.
+//!
+//! [`send_message`] is the one reader of this API's answers. `LlmClient` calls
+//! a row through it; a caller that talks to a server with more than
+//! Anthropic's own (AI-Router's compatible API and its extensions) calls it
+//! directly, with headers of its own ([`MessageCall`]), and reads what the
+//! server adds (the answer's head, the stream's events of its own) itself. The
+//! wire names none of a server's extensions (`guards.rs`).
 
+use crate::llm::{ContextUsage, ReplySink, WIRE_BLOCKS};
 use crate::openai_compat::{arguments_from_str, guess_image_mime, ChatReply, Endpoint, StreamEvent, ToolCall};
-use crate::llm::WIRE_BLOCKS;
+use crate::tool_draft::Drafted;
 use ai_contract::thinking::{ThinkingMode, ThinkingWire};
+use futures::StreamExt;
+use reqwest::header::HeaderMap;
 use reqwest::StatusCode;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
+use std::future::Future;
 use std::time::Duration;
 
 /// The `anthropic-version` header: the Messages API's only stable version.
@@ -66,14 +77,16 @@ pub struct ChatBody<'a> {
 /// decision 7). On is adaptive thinking with its summary shown (without
 /// `display`, today's models send the thoughts empty), the depth as
 /// `output_config.effort`; off is the row's way of stopping it
-/// (`disabled`, or `between_tools` for a model that stops so).
+/// (`disabled`, or `between_tools` for a model that stops so). A body that is
+/// not an object is no request of this API, and is left as it is.
 pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    let Some(body) = body.as_object_mut() else { return };
     match mode {
         ThinkingMode::Unsent => {}
         ThinkingMode::On(level) => {
-            body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+            body.insert("thinking".to_string(), json!({ "type": "adaptive", "display": "summarized" }));
             if let Some(level) = level {
-                body["output_config"] = json!({ "effort": level.as_str() });
+                body.insert("output_config".to_string(), json!({ "effort": level.as_str() }));
             }
         }
         ThinkingMode::Off => {
@@ -81,13 +94,37 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
                 Some(ThinkingWire::BetweenTools) => "between_tools",
                 _ => "disabled",
             };
-            body["thinking"] = json!({ "type": kind });
+            body.insert("thinking".to_string(), json!({ "type": kind }));
         }
     }
 }
 
+/// Say in `body` who the request is for: Anthropic's `metadata.user_id`, an id
+/// of the caller's own for one of its users, by which a server can tell them
+/// apart. The caller keeps to the server's rules for it (Anthropic's: at most
+/// 256 characters); none leaves the body as it was. A `metadata` that is not an
+/// object (which the API refuses) is replaced by one; a body that is not an
+/// object is no request of this API, and is left as it is.
+pub fn apply_user(body: &mut Value, user_id: Option<&str>) {
+    let (Some(user_id), Some(body)) = (user_id, body.as_object_mut()) else { return };
+    let metadata = body.entry("metadata").or_insert_with(|| json!({}));
+    if !metadata.is_object() {
+        *metadata = json!({});
+    }
+    metadata["user_id"] = json!(user_id);
+}
+
+/// The body, its tools drafting the harness's file-writing tools
+/// (`Drafted::harness_files`, until its callers name their own:
+/// [`build_chat_body_with`]).
 pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
-    let tools = body.tools.filter(|tools| !tools.is_empty()).map(|tools| Value::Array(convert_tools(tools)));
+    build_chat_body_with(body, &Drafted::harness_files())
+}
+
+/// The body, the tools `drafted` names asked to stream their arguments
+/// ([`convert_tools_with`]).
+pub fn build_chat_body_with(body: &ChatBody<'_>, drafted: &Drafted) -> Value {
+    let tools = body.tools.filter(|tools| !tools.is_empty()).map(|tools| Value::Array(convert_tools_with(tools, drafted)));
     let (system, messages) = convert_messages(body.messages, &binding_mark(tools.as_ref(), body.row));
     let mut map = Map::new();
     map.insert("model".to_string(), json!(body.model));
@@ -317,9 +354,16 @@ pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<
     (system, out.into_iter().map(|(role, blocks)| json!({ "role": role, "content": blocks })).collect())
 }
 
+/// [`convert_tools_with`] the harness's file-writing tools
+/// (`Drafted::harness_files`), until its callers name their own.
+pub fn convert_tools(tools: &[Value]) -> Vec<Value> {
+    convert_tools_with(tools, &Drafted::harness_files())
+}
+
 /// Tool definitions from the OpenAI shape (`function.parameters`) to
 /// Anthropic's (`input_schema`); one already in Anthropic's passes through.
-pub fn convert_tools(tools: &[Value]) -> Vec<Value> {
+/// The tools `drafted` names are asked to stream their arguments.
+pub fn convert_tools_with(tools: &[Value], drafted: &Drafted) -> Vec<Value> {
     tools
         .iter()
         .filter_map(|tool| {
@@ -337,7 +381,7 @@ pub fn convert_tools(tools: &[Value]) -> Vec<Value> {
             // are complete, and the card for a file being written has nothing
             // to show. The arguments are then ours to check: the reply reader
             // already turns an unparseable one into a tool error.
-            if crate::tool_draft::is_drafted(name) {
+            if drafted.contains(name) {
                 converted["eager_input_streaming"] = json!(true);
             }
             if let Some(description) = function.get("description").and_then(Value::as_str).filter(|text| !text.is_empty()) {
@@ -428,6 +472,14 @@ struct PartialToolUse {
     scan: crate::tool_draft::DraftScan,
 }
 
+/// What a line of the stream said: an event this wire reads, or one it does not
+/// (a server's own, as an extension of the API), as its JSON.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamItem {
+    Event(StreamEvent),
+    Unread(Value),
+}
+
 /// Incremental SSE parser for `stream: true`. Feed it bytes as they arrive;
 /// it returns the deltas worth forwarding and keeps the `tool_use` input
 /// (`input_json_delta` fragments, keyed by block index) until
@@ -444,7 +496,14 @@ pub struct StreamAccumulator {
     kept: BTreeMap<u64, Value>,
     input_tokens: Option<Value>,
     output_tokens: Option<u64>,
+    /// What `message_delta` said was read, when it said more than 0.
+    read_at_end: Option<u64>,
+    /// The `error` object of an `error` event, as it came
+    /// ([`finish_with_failure`](Self::finish_with_failure)).
+    failure: Option<Value>,
     done: bool,
+    /// The calls that get a draft as their input comes in.
+    drafted: Drafted,
 }
 
 impl Default for StreamAccumulator {
@@ -458,14 +517,24 @@ impl Default for StreamAccumulator {
             kept: BTreeMap::new(),
             input_tokens: None,
             output_tokens: None,
+            read_at_end: None,
+            failure: None,
             done: false,
+            drafted: Drafted::harness_files(),
         }
     }
 }
 
 impl StreamAccumulator {
+    /// A reader that drafts the harness's file-writing tools
+    /// (`Drafted::harness_files`).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A reader that drafts the calls of the tools `drafted` names.
+    pub fn drafting(drafted: Drafted) -> Self {
+        Self { drafted, ..Self::default() }
     }
 
     /// The stream has ended, or was cut off at a limit: stop reading it.
@@ -473,30 +542,43 @@ impl StreamAccumulator {
         self.done || self.limit_error.is_some()
     }
 
+    /// The events of `bytes` this wire reads.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<StreamEvent> {
-        let mut events = Vec::new();
+        self.read(bytes)
+            .into_iter()
+            .filter_map(|item| match item {
+                StreamItem::Event(event) => Some(event),
+                StreamItem::Unread(_) => None,
+            })
+            .collect()
+    }
+
+    /// Every event of `bytes`, in the order they came: those this wire reads,
+    /// and those it does not.
+    pub fn read(&mut self, bytes: &[u8]) -> Vec<StreamItem> {
+        let mut items = Vec::new();
         if self.limit_error.is_some() {
-            return events;
+            return items;
         }
         self.received = self.received.saturating_add(bytes.len());
         if self.received > crate::http::AI_STREAM_MAX_BYTES {
             self.limit_error = Some(format!("the stream is longer than {} bytes", crate::http::AI_STREAM_MAX_BYTES));
-            return events;
+            return items;
         }
         match self.buffer.push(bytes) {
             Ok(lines) => {
                 for line in lines {
-                    self.push_line(&line, &mut events);
+                    self.push_line(&line, &mut items);
                 }
             }
             Err(error) => self.limit_error = Some(error.to_string()),
         }
-        events
+        items
     }
 
     /// Every event of this API is one `data:` line holding the whole JSON
     /// object (its `type` repeats the `event:` line), so a line is an event.
-    fn push_line(&mut self, line: &str, events: &mut Vec<StreamEvent>) {
+    fn push_line(&mut self, line: &str, items: &mut Vec<StreamItem>) {
         let Some(data) = line.strip_prefix("data:").map(str::trim).filter(|data| !data.is_empty()) else {
             return;
         };
@@ -505,12 +587,14 @@ impl StreamAccumulator {
         let Ok(event) = serde_json::from_str::<Value>(data) else {
             return;
         };
+        let mut events = Vec::new();
         match event.get("type").and_then(Value::as_str) {
             Some("message_start") => {
                 self.input_tokens = event.get("message").and_then(|message| message.get("usage")).and_then(normalised_usage);
                 // The gauge has it now, not when the answer is done
-                // (chat-ui-feedback-2026-10-29.md U2).
-                if let Some(tokens) = self.input_tokens.as_ref().and_then(|usage| usage.get("prompt_tokens")).and_then(Value::as_u64) {
+                // (chat-ui-feedback-2026-10-29.md U2). A server that counts
+                // only at the end says 0 here, which is not what was read.
+                if let Some(tokens) = self.input_tokens.as_ref().and_then(|usage| usage.get("prompt_tokens")).and_then(Value::as_u64).filter(|tokens| *tokens > 0) {
                     events.push(StreamEvent::PromptRead(tokens));
                 }
             }
@@ -569,7 +653,7 @@ impl StreamAccumulator {
                         if let (Some(tool), Some(fragment)) = (self.tools.get_mut(&index), delta.get("partial_json").and_then(Value::as_str)) {
                             tool.input.push_str(fragment);
                             tool.scan.push(fragment);
-                            if crate::tool_draft::is_drafted(&tool.name) {
+                            if self.drafted.contains(&tool.name) {
                                 events.push(StreamEvent::ToolDraft(crate::tool_draft::ToolDraft {
                                     index,
                                     tool: tool.name.clone(),
@@ -587,8 +671,12 @@ impl StreamAccumulator {
                 if let Some(reason) = event.get("delta").and_then(|delta| delta.get("stop_reason")).and_then(Value::as_str) {
                     self.reply.finish_reason = Some(reason.to_string());
                 }
-                if let Some(tokens) = event.get("usage").and_then(|usage| usage.get("output_tokens")).and_then(Value::as_u64) {
+                let usage = event.get("usage");
+                if let Some(tokens) = usage.and_then(|usage| usage.get("output_tokens")).and_then(Value::as_u64) {
                     self.output_tokens = Some(tokens);
+                }
+                if let Some(read) = usage.and_then(normalised_usage).and_then(|usage| usage.get("prompt_tokens").and_then(Value::as_u64)).filter(|read| *read > 0) {
+                    self.read_at_end = Some(read);
                 }
             }
             Some("message_stop") => {
@@ -599,10 +687,18 @@ impl StreamAccumulator {
             }
             Some("error") => {
                 self.reply.error = Some(event.get("error").map_or_else(|| event.to_string(), error_value_message));
+                self.failure = Some(event.get("error").cloned().unwrap_or_else(|| Value::String(event.to_string())));
                 self.done = true;
             }
-            _ => {} // ping, content_block_stop
+            Some("ping" | "content_block_stop") => {}
+            // A server's own (the API adds types, and its SDKs pass over a
+            // name they do not know): the caller's to read.
+            _ => {
+                items.push(StreamItem::Unread(event));
+                return;
+            }
         }
+        items.extend(events.into_iter().map(StreamItem::Event));
     }
 
     /// Add `piece` to the field `key` of the kept block the event is about.
@@ -614,15 +710,26 @@ impl StreamAccumulator {
     }
 
     /// Fold the buffered tail and the tool inputs into the reply.
-    pub fn finish(mut self) -> ChatReply {
+    pub fn finish(self) -> ChatReply {
+        self.finish_with_failure().0
+    }
+
+    /// [`finish`](Self::finish), and the `error` object of the stream's
+    /// `error` event as it came, for a caller that says the failure in words of
+    /// its own (its code, not a message that may name what was asked). The
+    /// reply's `error` says it in this wire's words.
+    pub fn finish_with_failure(mut self) -> (ChatReply, Option<Value>) {
         if let Some(error) = self.limit_error.take() {
             // Cut off: what came in so far is not a reply to use.
             self.reply.error = Some(error);
-            return self.reply;
+            return (self.reply, self.failure);
         }
         if let Some(tail) = self.buffer.finish().filter(|tail| !tail.trim().is_empty()) {
-            let mut events = Vec::new();
-            self.push_line(&tail, &mut events);
+            // A last line without its newline: an event this wire does not
+            // read is not handed on from here (a server's own come before the
+            // reply: AI-Router's waits).
+            let mut items = Vec::new();
+            self.push_line(&tail, &mut items);
         }
         let thought = self.kept.values().any(is_thinking_block);
         for (index, tool) in std::mem::take(&mut self.tools) {
@@ -642,14 +749,25 @@ impl StreamAccumulator {
         if thought {
             self.reply.wire_blocks = Some(Value::Array(std::mem::take(&mut self.kept).into_values().collect()));
         }
-        if let Some(mut usage) = self.input_tokens.take() {
-            // `message_start` knows what was read; `message_delta` what was written.
+        // `message_start` knows what was read; `message_delta` what was
+        // written. A server that counts what was read only at the end (one in
+        // front of rows of other families) says 0 at the start and the count in
+        // `message_delta`, which is then taken. Anthropic's own says the count
+        // at the start, and that stays.
+        let mut usage = self.input_tokens.take();
+        if let Some(read) = self.read_at_end {
+            let usage = usage.get_or_insert_with(|| json!({ "prompt_tokens": 0, "completion_tokens": 0 }));
+            if usage.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0) == 0 {
+                usage["prompt_tokens"] = json!(read);
+            }
+        }
+        if let Some(mut usage) = usage {
             if let Some(tokens) = self.output_tokens {
                 usage["completion_tokens"] = json!(tokens);
             }
             self.reply.usage = Some(usage);
         }
-        self.reply
+        (self.reply, self.failure)
     }
 }
 
@@ -679,6 +797,233 @@ pub fn error_text(status: StatusCode, body: &str, model: &str) -> String {
     text
 }
 
+// -------------------------------------------------------------------- calls
+
+/// What a call to `POST /v1/messages` carries besides its body
+/// ([`send_message`]). [`Default`]: nothing more, no limits, no window, no
+/// drafts. Its `Debug` names the headers, never their values (a caller's may
+/// carry a key).
+#[derive(Clone, Default)]
+pub struct MessageCall {
+    /// Headers of the caller's (a server's extension, which this wire does not
+    /// name). Those the wire and the HTTP client set ([`WIRE_OWN_HEADERS`]) are
+    /// not sent from here.
+    pub headers: HeaderMap,
+    /// How long the call may go without a byte from the server: before the
+    /// answer's head, between the bytes of a stream (a ping, an event of the
+    /// server's own), and over the whole body of a refusal or of an answer that
+    /// is not streamed, which are read at once. In a stream each byte starts it
+    /// again, so a long answer, or a long wait the server tells of as it goes,
+    /// is not cut. None: no such limit.
+    pub idle: Option<Duration>,
+    /// How long the whole call may take, its stream too. None: no limit.
+    pub timeout: Option<Duration>,
+    /// The window what a step read is counted against
+    /// (`ReplySink::prompt_read`).
+    pub window: Option<u64>,
+    /// The tools whose calls get a draft as their input streams in.
+    pub drafted: Drafted,
+}
+
+impl std::fmt::Debug for MessageCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { headers, idle, timeout, window, drafted } = self;
+        let headers: Vec<(&str, &str)> = headers.keys().map(|name| (name.as_str(), "[redacted]")).collect();
+        f.debug_struct("MessageCall")
+            .field("headers", &headers)
+            .field("idle", idle)
+            .field("timeout", timeout)
+            .field("window", window)
+            .field("drafted", drafted)
+            .finish()
+    }
+}
+
+/// The headers a call's own ([`MessageCall::headers`]) do not take the place
+/// of: the key and the API version, which the wire sets ([`request`]), and
+/// those that frame the request on the wire (its length and how it is sent,
+/// its body's type and encoding, the connection), which the HTTP client sets.
+/// reqwest's `headers` replaces a name it is given: a caller's `x-api-key`
+/// would take the row's key's place, a `content-length` cut the body short, a
+/// `content-type` change its type.
+pub const WIRE_OWN_HEADERS: [&str; 13] = [
+    "x-api-key",
+    "anthropic-version",
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "content-type",
+    "content-encoding",
+    "accept-encoding",
+];
+
+/// A message's answer: the reply, and the head it came with (where a server's
+/// extension can say more, as which of its rows answered).
+#[derive(Debug, Default)]
+pub struct MessageAnswer {
+    pub reply: ChatReply,
+    /// Empty when the call was stopped before the head came.
+    pub headers: HeaderMap,
+}
+
+/// Why a message got no answer ([`send_message`]), apart, so that a caller can
+/// say it in words of its own: what reqwest says of a connection names its
+/// URL, and what a server says of its refusal may name what was asked.
+/// [`text`](Self::text) says it in this wire's words.
+#[derive(Debug)]
+pub enum MessageError {
+    /// The request reached no server, or got no head.
+    Unreached(reqwest::Error),
+    /// Nothing came for the call's `idle`.
+    Silent(Duration),
+    /// The server answered with a status that is not a success, and its body
+    /// (at most `http::ERROR_BODY_MAX_BYTES` of it; empty when it did not come
+    /// within the call's `idle`, or the call was stopped first).
+    Refused { status: StatusCode, body: String },
+    /// The stream broke off while it was read.
+    BrokeOff(reqwest::Error),
+    /// The server said in its answer that it failed: the `error` object of a
+    /// stream's `error` event, or of an answer of the type `error`, as it came.
+    Failed(Value),
+    /// The answer could not be read (too long, not JSON, not a message): why,
+    /// which can be reqwest's words (with the URL) for a body that broke off.
+    Unreadable(String),
+}
+
+impl MessageError {
+    /// One line the chat UI can show for a call of `model`: the server's
+    /// message and what to check ([`error_text`]), and reqwest's text.
+    pub fn text(&self, model: &str) -> String {
+        match self {
+            Self::Unreached(error) => format!("anthropic chat request failed for {model}: {error}"),
+            Self::Silent(idle) => format!("anthropic chat failed for {model}: nothing came for {}", span(*idle)),
+            Self::Refused { status, body } => error_text(*status, body, model),
+            Self::BrokeOff(error) => format!("anthropic chat failed for {model}: {error}"),
+            Self::Failed(error) => format!("anthropic chat failed for {model}: {}", error_value_message(error)),
+            Self::Unreadable(why) => format!("anthropic chat failed for {model}: {why}"),
+        }
+    }
+}
+
+/// A length of time as a line says it: seconds, or milliseconds under one.
+fn span(time: Duration) -> String {
+    if time < Duration::from_secs(1) {
+        format!("{} ms", time.as_millis())
+    } else {
+        format!("{} s", time.as_secs())
+    }
+}
+
+/// `future`, given up after `idle` when there is one.
+async fn within<T>(idle: Option<Duration>, future: impl Future<Output = T>) -> Result<T, MessageError> {
+    match idle {
+        Some(idle) => tokio::time::timeout(idle, future).await.map_err(|_| MessageError::Silent(idle)),
+        None => Ok(future.await),
+    }
+}
+
+/// One `POST /v1/messages` of `body` as it is ([`build_chat_body_with`]),
+/// streamed when it says `"stream": true`. While streaming, the pieces go to
+/// `sink` as they come, and the events this wire does not read (a server's
+/// own) go to `ReplySink::other_event` in their place among them. `stop` ends
+/// the call where it is, closing the connection so that the server stops:
+/// before the head, an empty answer; while a whole answer is read, an empty
+/// reply with its head; while a refusal is read, the refusal without its body;
+/// in a stream, the reply so far. The reply's thoughts are not bound to a row
+/// yet: the caller knows which row made them ([`bind_blocks`]).
+pub async fn send_message(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    body: &Value,
+    call: &MessageCall,
+    sink: &mut impl ReplySink,
+    stop: impl Future<Output = ()>,
+) -> Result<MessageAnswer, MessageError> {
+    tokio::pin!(stop);
+    let mut headers = call.headers.clone();
+    for name in WIRE_OWN_HEADERS {
+        headers.remove(name);
+    }
+    let mut request = request(http, reqwest::Method::POST, endpoint, "messages").headers(headers).json(body);
+    if let Some(timeout) = call.timeout {
+        request = request.timeout(timeout);
+    }
+    let response = tokio::select! {
+        sent = within(call.idle, request.send()) => sent?.map_err(MessageError::Unreached)?,
+        _ = &mut stop => return Ok(MessageAnswer::default()),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        // The status says it; the body, read at once, says more when it comes.
+        let body = tokio::select! {
+            body = within(call.idle, crate::http::read_error_body(response)) => body.unwrap_or_default(),
+            _ = &mut stop => String::new(),
+        };
+        return Err(MessageError::Refused { status, body });
+    }
+    let headers = response.headers().clone();
+    if body.get("stream").and_then(Value::as_bool) != Some(true) {
+        let text = tokio::select! {
+            text = within(call.idle, crate::http::read_text_capped(response, crate::http::AI_RESPONSE_MAX_BYTES)) => text?.map_err(MessageError::Unreadable)?,
+            _ = &mut stop => return Ok(MessageAnswer { reply: ChatReply::default(), headers }),
+        };
+        let payload: Value = serde_json::from_str(&text).map_err(|error| MessageError::Unreadable(format!("invalid JSON: {error}")))?;
+        if payload.get("type").and_then(Value::as_str) == Some("error") {
+            return Err(MessageError::Failed(payload.get("error").cloned().unwrap_or_else(|| Value::String(payload.to_string()))));
+        }
+        let reply = parse_non_stream(&payload).map_err(MessageError::Unreadable)?;
+        return Ok(MessageAnswer { reply, headers });
+    }
+    let mut accumulator = StreamAccumulator::drafting(call.drafted.clone());
+    let mut bytes = response.bytes_stream();
+    let mut sent_content_len = 0usize;
+    loop {
+        let item = tokio::select! {
+            item = within(call.idle, bytes.next()) => item?,
+            _ = &mut stop => None,
+        };
+        let Some(item) = item else { break };
+        let chunk = item.map_err(MessageError::BrokeOff)?;
+        for item in accumulator.read(&chunk) {
+            match item {
+                StreamItem::Event(StreamEvent::Content(text)) => {
+                    sent_content_len += text.len();
+                    sink.content(&text).await;
+                }
+                StreamItem::Event(StreamEvent::Reasoning(text)) => sink.thinking(&text).await,
+                StreamItem::Event(StreamEvent::ToolDraft(draft)) => sink.tool_draft(&draft).await,
+                StreamItem::Event(StreamEvent::PromptRead(prompt_tokens)) => {
+                    sink.prompt_read(ContextUsage { prompt_tokens, completion_tokens: 0, context_length: call.window }).await
+                }
+                StreamItem::Event(StreamEvent::Done) => {}
+                StreamItem::Unread(event) => sink.other_event(&event).await,
+            }
+        }
+        if accumulator.is_done() {
+            break;
+        }
+    }
+    let (mut reply, failure) = accumulator.finish_with_failure();
+    if let Some(error) = reply.error.take() {
+        // An error event, or a stream cut off at a limit.
+        return Err(match failure {
+            Some(failure) => MessageError::Failed(failure),
+            None => MessageError::Unreadable(error),
+        });
+    }
+    // A last line cut off before its newline is applied by `finish` without
+    // its delta being handed back; the tail must not be lost on screen.
+    if let Some(tail) = reply.content.get(sent_content_len..).filter(|tail| !tail.is_empty()) {
+        sink.content(tail).await;
+    }
+    Ok(MessageAnswer { reply, headers })
+}
+
 // ------------------------------------------------------------------ probes
 
 /// `GET /v1/models/{model}`: `max_input_tokens` and
@@ -706,23 +1051,12 @@ pub fn info_supports_images(info: &Value) -> Option<bool> {
 /// Non-stream `POST /v1/messages`. Returns the parsed reply or the one-line
 /// error text.
 pub async fn chat_message(client: &reqwest::Client, endpoint: &Endpoint, body: &Value, timeout: Duration) -> Result<ChatReply, String> {
-    let model = body.get("model").and_then(Value::as_str).unwrap_or("").to_string();
-    let response = request(client, reqwest::Method::POST, endpoint, "messages")
-        .json(body)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|error| format!("anthropic chat request failed for {model}: {error}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        let text = crate::http::read_error_body(response).await;
-        return Err(error_text(status, &text, &model));
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let call = MessageCall { timeout: Some(timeout), ..Default::default() };
+    match send_message(client, endpoint, body, &call, &mut (), std::future::pending()).await {
+        Ok(answer) => Ok(answer.reply),
+        Err(error) => Err(error.text(model)),
     }
-    let text = crate::http::read_text_capped(response, crate::http::AI_RESPONSE_MAX_BYTES)
-        .await
-        .map_err(|error| format!("anthropic chat failed for {model}: {error}"))?;
-    let payload: Value = serde_json::from_str(&text).map_err(|error| format!("anthropic chat returned invalid JSON: {error}"))?;
-    parse_non_stream(&payload).map_err(|error| format!("anthropic chat failed for {model}: {error}"))
 }
 
 /// One image + prompt → caption text, non-stream (a chat's description of an
@@ -1111,5 +1445,346 @@ mod tests {
             "another row"
         );
         assert_eq!(other[2]["content"][0]["tool_use_id"], "toolu_1", "the result still names its call");
+    }
+
+    /// The tools drafted are the caller's: its own get a draft as their input
+    /// streams in and are asked to stream it; the harness's are not, unless
+    /// named. The calls that take no set draft the harness's, as before.
+    #[test]
+    fn a_caller_names_the_tools_it_drafts() {
+        let line = |value: Value| format!("data: {value}\n\n");
+        let drafts = |mut accumulator: StreamAccumulator| {
+            let mut tools = Vec::new();
+            for (index, name) in [(0, "save_note"), (1, "write_file")] {
+                accumulator.push(line(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": format!("t{index}"), "name": name}})).as_bytes());
+                for event in accumulator.push(line(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": "{\"content\":\"a\\nb\"}"}})).as_bytes()) {
+                    if let StreamEvent::ToolDraft(draft) = event {
+                        tools.push(draft.tool);
+                    }
+                }
+            }
+            assert_eq!(accumulator.finish().tool_calls.len(), 2, "the calls are read the same");
+            tools
+        };
+        assert_eq!(drafts(StreamAccumulator::drafting(Drafted::of(["save_note"]))), ["save_note"]);
+        assert!(drafts(StreamAccumulator::drafting(Drafted::default())).is_empty());
+        assert_eq!(drafts(StreamAccumulator::new()), ["write_file"]);
+
+        let tools = [tool("save_note"), tool("write_file")];
+        let eager = |converted: Vec<Value>| converted.iter().filter(|tool| tool.get("eager_input_streaming").is_some()).map(|tool| tool["name"].clone()).collect::<Vec<_>>();
+        assert_eq!(eager(convert_tools_with(&tools, &Drafted::of(["save_note"]))), [json!("save_note")]);
+        assert_eq!(eager(convert_tools(&tools)), [json!("write_file")]);
+        let body = |drafted: &Drafted| build_chat_body_with(&ChatBody { model: "m", row: "r", messages: &[], tools: Some(&tools), max_tokens: None, stream: true }, drafted);
+        assert_eq!(eager(body(&Drafted::of(["save_note"]))["tools"].as_array().unwrap().clone()), [json!("save_note")]);
+        assert_eq!(body(&Drafted::harness_files()), build_chat_body(&ChatBody { model: "m", row: "r", messages: &[], tools: Some(&tools), max_tokens: None, stream: true }));
+    }
+
+    /// What a step read: `message_start`'s, as Anthropic's API says it (its
+    /// count in `message_delta` too changes nothing); else, from a server that
+    /// says 0 at the start and counts at the end, `message_delta`'s, with what
+    /// the cache served. Only a count is told before the reply.
+    #[test]
+    fn what_was_read_is_the_starts_else_the_ends() {
+        let read = |start: Option<Value>, end: Value| {
+            let mut accumulator = StreamAccumulator::new();
+            let mut events = Vec::new();
+            if let Some(usage) = start {
+                events.extend(accumulator.push(format!("data: {}\n\n", json!({"type": "message_start", "message": {"usage": usage}})).as_bytes()));
+            }
+            events.extend(accumulator.push(format!("data: {}\n\n", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": end})).as_bytes()));
+            let told: Vec<_> = events.into_iter().filter(|event| matches!(event, StreamEvent::PromptRead(_))).collect();
+            (told, accumulator.finish().usage)
+        };
+        assert_eq!(read(Some(json!({"input_tokens": 25, "output_tokens": 1})), json!({"input_tokens": 30, "output_tokens": 42})), (vec![StreamEvent::PromptRead(25)], Some(json!({"prompt_tokens": 25, "completion_tokens": 42}))));
+        assert_eq!(read(Some(json!({"input_tokens": 25})), json!({"output_tokens": 42})), (vec![StreamEvent::PromptRead(25)], Some(json!({"prompt_tokens": 25, "completion_tokens": 42}))));
+        assert_eq!(read(Some(json!({"input_tokens": 0, "output_tokens": 1})), json!({"input_tokens": 40, "cache_read_input_tokens": 2, "output_tokens": 3})), (vec![], Some(json!({"prompt_tokens": 42, "completion_tokens": 3}))));
+        assert_eq!(read(None, json!({"input_tokens": 7, "output_tokens": 3})), (vec![], Some(json!({"prompt_tokens": 7, "completion_tokens": 3}))));
+        assert_eq!(read(Some(json!({"input_tokens": 0, "output_tokens": 1})), json!({"output_tokens": 3})), (vec![], Some(json!({"prompt_tokens": 0, "completion_tokens": 3}))), "0 when nothing says more");
+        assert_eq!(read(None, json!({"output_tokens": 3})), (vec![], None), "no count is made up");
+    }
+
+    /// What a test's server keeps of a request: its headers and its body.
+    type Seen = std::sync::Arc<std::sync::Mutex<Vec<(axum::http::HeaderMap, Value)>>>;
+
+    /// A server of `POST /v1/messages` that keeps what it is sent and answers
+    /// `status`, with `head` and the body in `pieces` (each after its pause).
+    async fn answering(status: u16, head: &'static [(&'static str, &'static str)], pieces: Vec<(u64, String)>) -> (String, Seen) {
+        let seen = Seen::default();
+        let kept = seen.clone();
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            axum::routing::post(move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let (kept, pieces) = (kept.clone(), pieces.clone());
+                async move {
+                    kept.lock().unwrap().push((headers, body));
+                    let pieces = futures::stream::iter(pieces).then(|(pause, piece)| async move {
+                        tokio::time::sleep(Duration::from_millis(pause)).await;
+                        Ok::<_, std::convert::Infallible>(bytes::Bytes::from(piece))
+                    });
+                    let mut response = axum::response::Response::builder().status(status);
+                    for (name, value) in head {
+                        response = response.header(*name, *value);
+                    }
+                    response.body(axum::body::Body::from_stream(pieces)).unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    /// What reaches a sink, in order.
+    #[derive(Default)]
+    struct Heard(Vec<String>);
+
+    impl ReplySink for Heard {
+        async fn content(&mut self, text: &str) {
+            self.0.push(format!("text {text}"));
+        }
+        async fn thinking(&mut self, text: &str) {
+            self.0.push(format!("thought {text}"));
+        }
+        async fn tool_draft(&mut self, draft: &crate::tool_draft::ToolDraft) {
+            self.0.push(format!("draft {} {}", draft.tool, draft.lines));
+        }
+        async fn prompt_read(&mut self, usage: ContextUsage) {
+            self.0.push(format!("read {} of {:?}", usage.prompt_tokens, usage.context_length));
+        }
+        async fn other_event(&mut self, event: &Value) {
+            self.0.push(format!("event {event}"));
+        }
+    }
+
+    fn event(name: &str, data: Value) -> String {
+        format!("event: {name}\ndata: {data}\n\n")
+    }
+
+    /// A stream as AI-Router answers it (the harness's `FakeRouter`,
+    /// chat-product-split-c2a-2026-11-08.md): its waits before the first piece,
+    /// 0 read at the start and the count in `message_delta`. `start`: what
+    /// `message_start` says was read (Anthropic's own says the count).
+    fn routers_stream(start: u64) -> Vec<String> {
+        vec![
+            event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": 1, "done": false})),
+            event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": 0, "done": true})),
+            [
+                event("message_start", json!({"type": "message_start", "message": {"usage": {"input_tokens": start, "output_tokens": 1}}})),
+                event("ping", json!({"type": "ping"})),
+                event("content_block_start", json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})),
+                event("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "考える"}})),
+                event("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}})),
+                event("content_block_stop", json!({"type": "content_block_stop", "index": 0})),
+                event("content_block_start", json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}})),
+                event("content_block_delta", json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "書きます"}})),
+                event("content_block_stop", json!({"type": "content_block_stop", "index": 1})),
+                event("content_block_start", json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "save_note", "input": {}}})),
+                event("content_block_delta", json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"path\": \"a.md\", \"content\": \"x\\ny\"}"}})),
+                event("content_block_stop", json!({"type": "content_block_stop", "index": 2})),
+                event("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"input_tokens": 42, "output_tokens": 2}})),
+                event("message_stop", json!({"type": "message_stop"})),
+            ]
+            .concat(),
+        ]
+    }
+
+    /// A caller with headers of its own (AI-Router's extensions, which the
+    /// wire does not name) is sent with them and its user's id, the key and the
+    /// version staying the wire's; it reads what the server adds (the row that
+    /// answered, in the head; the waits, as events among the pieces), and what
+    /// was read from `message_delta`.
+    #[tokio::test]
+    async fn a_message_goes_with_the_callers_headers_and_comes_back_whole() {
+        let (url, seen) = answering(200, &[("content-type", "text/event-stream"), ("x-ai-row", "gemma-b")], routers_stream(0).into_iter().map(|piece| (0, piece)).collect()).await;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ai-priority", "user_job".parse().unwrap());
+        headers.insert("x-ai-wait-events", "1".parse().unwrap());
+        headers.insert("x-api-key", "not-the-rows".parse().unwrap());
+        headers.insert("anthropic-version", "1999-01-01".parse().unwrap());
+        // What frames the request is the client's: a body of another type, or cut at 3 bytes, is not sent.
+        headers.insert("content-type", "text/plain".parse().unwrap());
+        headers.insert("content-length", "3".parse().unwrap());
+        let call = MessageCall { headers, window: Some(8192), drafted: Drafted::of(["save_note"]), ..Default::default() };
+        let shown = format!("{call:?}");
+        assert!(shown.contains("x-ai-priority") && shown.contains("[redacted]") && !shown.contains("not-the-rows") && !shown.contains("user_job"), "{shown}");
+        let tools = [tool("save_note")];
+        let mut body = build_chat_body_with(&ChatBody { model: "gemma", row: "gemma-a", messages: &[json!({"role": "user", "content": "x"})], tools: Some(&tools), max_tokens: None, stream: true }, &call.drafted);
+        apply_user(&mut body, Some("さくら"));
+        let mut heard = Heard::default();
+        let answer = send_message(&reqwest::Client::new(), &endpoint(&url), &body, &call, &mut heard, std::future::pending()).await.unwrap();
+
+        let (sent_headers, sent) = seen.lock().unwrap().pop().unwrap();
+        assert_eq!((&sent_headers["x-ai-priority"], &sent_headers["x-ai-wait-events"]), (&"user_job".parse::<axum::http::HeaderValue>().unwrap(), &"1".parse::<axum::http::HeaderValue>().unwrap()));
+        assert_eq!(sent_headers.get_all("x-api-key").iter().collect::<Vec<_>>(), ["k"], "the row's key alone");
+        assert_eq!(sent_headers.get_all("anthropic-version").iter().collect::<Vec<_>>(), [API_VERSION]);
+        assert_eq!(sent_headers["content-type"], "application/json");
+        assert_eq!(sent["metadata"], json!({"user_id": "さくら"}), "the whole body came, as JSON");
+        assert_eq!(sent["tools"][0]["eager_input_streaming"], true);
+
+        assert_eq!(answer.headers["x-ai-row"], "gemma-b");
+        assert_eq!(
+            heard.0,
+            [
+                r#"event {"ahead":1,"done":false,"type":"ai_router_wait"}"#,
+                r#"event {"ahead":0,"done":true,"type":"ai_router_wait"}"#,
+                "thought 考える",
+                "text 書きます",
+                "draft save_note 1",
+            ],
+            "the waits in their place, no count of 0 before the reply, no ping"
+        );
+        let reply = crate::llm::AssistantReply::from_wire(answer.reply, call.window);
+        assert_eq!(reply.usage, Some(ContextUsage { prompt_tokens: 42, completion_tokens: 2, context_length: Some(8192) }));
+        assert_eq!((reply.content.as_str(), reply.thinking.as_str(), reply.tool_calls[0].name.as_str()), ("書きます", "考える", "save_note"));
+
+        // Anthropic's own form, the same stream with the count at the start: the
+        // same reply, and the count told before it.
+        let (url, _) = answering(200, &[("content-type", "text/event-stream")], routers_stream(42).split_off(2).into_iter().map(|piece| (0, piece)).collect()).await;
+        let mut heard = Heard::default();
+        let answer = send_message(&reqwest::Client::new(), &endpoint(&url), &body, &call, &mut heard, std::future::pending()).await.unwrap();
+        assert_eq!(heard.0, ["read 42 of Some(8192)", "thought 考える", "text 書きます", "draft save_note 1"]);
+        assert!(answer.headers.get("x-ai-row").is_none());
+        // (The waits are lines of the stream: they count among its chunks.)
+        let own = crate::llm::AssistantReply { raw_chunk_count: reply.raw_chunk_count, ..crate::llm::AssistantReply::from_wire(answer.reply, call.window) };
+        assert_eq!(format!("{own:?}"), format!("{reply:?}"));
+
+        // No user: no `metadata`.
+        let mut plain = json!({"model": "m"});
+        apply_user(&mut plain, None);
+        assert_eq!(plain, json!({"model": "m"}));
+    }
+
+    /// A server may wait long while it says something (a wait told every 100
+    /// ms for 600 ms, under an idle of 300 ms), and not while it says nothing:
+    /// before the head, or between the pieces. A stop before the head ends the
+    /// call with nothing.
+    #[tokio::test]
+    async fn a_call_waits_while_the_server_says_something_and_not_longer() {
+        let idle = Duration::from_millis(300);
+        let call = MessageCall { idle: Some(idle), ..Default::default() };
+        let body = json!({"model": "m", "messages": [], "stream": true});
+        let send = |url: String, stop: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>| {
+            let call = call.clone();
+            let body = body.clone();
+            async move { send_message(&reqwest::Client::new(), &endpoint(&url), &body, &call, &mut Heard::default(), stop).await }
+        };
+        let stream = routers_stream(0);
+        let mut waiting: Vec<(u64, String)> = (0..6).map(|ahead| (100, event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": 6 - ahead, "done": false})))).collect();
+        waiting.push((100, stream[2].clone()));
+        let (url, _) = answering(200, &[("content-type", "text/event-stream")], waiting).await;
+        let answer = send(url, Box::pin(std::future::pending())).await.unwrap();
+        assert_eq!(answer.reply.content, "書きます");
+
+        let (url, _) = answering(200, &[("content-type", "text/event-stream")], vec![(0, stream[0].clone()), (800, stream[2].clone())]).await;
+        assert!(matches!(send(url, Box::pin(std::future::pending())).await, Err(MessageError::Silent(after)) if after == idle), "silent between the pieces");
+
+        let slow_head = axum::Router::new().route(
+            "/v1/messages",
+            axum::routing::post(|| async {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                "{}"
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, slow_head).await.unwrap() });
+        assert!(matches!(send(url.clone(), Box::pin(std::future::pending())).await, Err(MessageError::Silent(_))), "silent before the head");
+        let stopped = send(url, Box::pin(tokio::time::sleep(Duration::from_millis(50)))).await.unwrap();
+        assert!(stopped.reply.content.is_empty() && stopped.headers.is_empty(), "a stop before the head");
+        assert_eq!(MessageError::Silent(idle).text("m"), "anthropic chat failed for m: nothing came for 300 ms");
+        assert_eq!(MessageError::Silent(Duration::from_secs(900)).text("m"), "anthropic chat failed for m: nothing came for 900 s");
+    }
+
+    /// The body of a refusal, and of an answer that is not streamed, is read
+    /// at once, under the call's `idle` and its stop: a server that sends the
+    /// head and then holds the body back (3 s here) keeps the call no longer.
+    /// A refusal is still said, without its body.
+    #[tokio::test]
+    async fn a_body_held_back_keeps_the_call_no_longer_than_its_idle_or_its_stop() {
+        let refusal = r#"{"type":"error","error":{"type":"overloaded_error","code":"rows_busy"}}"#.to_string();
+        let whole = json!({"type": "message", "content": [{"type": "text", "text": "late"}], "usage": {"input_tokens": 1, "output_tokens": 1}}).to_string();
+        let (refusing, _) = answering(503, &[("content-type", "application/json")], vec![(3000, refusal)]).await;
+        let (answering_late, _) = answering(200, &[("content-type", "application/json"), ("x-ai-row", "gemma-a")], vec![(3000, whole)]).await;
+        let body = json!({"model": "m", "messages": []});
+        let send = |url: &str, idle: Option<Duration>, stop: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>| {
+            let (url, body) = (url.to_string(), body.clone());
+            async move {
+                let started = std::time::Instant::now();
+                let call = MessageCall { idle, ..Default::default() };
+                let sent = send_message(&reqwest::Client::new(), &endpoint(&url), &body, &call, &mut (), stop).await;
+                assert!(started.elapsed() < Duration::from_millis(1500), "the call waited {:?}", started.elapsed());
+                sent
+            }
+        };
+        let idle = Some(Duration::from_millis(300));
+        let soon = || Box::pin(tokio::time::sleep(Duration::from_millis(300))) as std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+        let never = || Box::pin(std::future::pending()) as std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+        for refused in [send(&refusing, idle, never()).await, send(&refusing, None, soon()).await] {
+            assert!(matches!(&refused, Err(MessageError::Refused { status, body }) if *status == StatusCode::SERVICE_UNAVAILABLE && body.is_empty()), "{refused:?}");
+        }
+        assert!(matches!(send(&answering_late, idle, never()).await, Err(MessageError::Silent(_))));
+        let stopped = send(&answering_late, None, soon()).await.unwrap();
+        assert!(stopped.reply.content.is_empty() && stopped.headers.contains_key("x-ai-row"), "a stop while the answer is read: nothing of it, and its head");
+    }
+
+    /// A body of another shape than this API's is left as it is, and does not
+    /// stop the process: a `metadata` that is not an object is replaced, a
+    /// body that is not an object is not a request.
+    #[test]
+    fn a_body_of_another_shape_is_left_alone() {
+        let mut odd = json!({"model": "m", "metadata": "x"});
+        apply_user(&mut odd, Some("u"));
+        assert_eq!(odd["metadata"], json!({"user_id": "u"}));
+        let mut kept = json!({"metadata": {"other": 1}});
+        apply_user(&mut kept, Some("u"));
+        assert_eq!(kept["metadata"], json!({"other": 1, "user_id": "u"}));
+        for mut not_a_request in [json!("text"), json!([1]), Value::Null] {
+            let before = not_a_request.clone();
+            apply_user(&mut not_a_request, Some("u"));
+            apply_thinking(&mut not_a_request, ThinkingMode::On(Some(ai_contract::thinking::ThinkingLevel::High)), None);
+            apply_thinking(&mut not_a_request, ThinkingMode::Off, None);
+            crate::openai_compat::apply_thinking(&mut not_a_request, ThinkingMode::Off, None);
+            crate::openai_compat::apply_thinking(&mut not_a_request, ThinkingMode::On(None), Some(ThinkingWire::ChatTemplateKwargs));
+            assert_eq!(not_a_request, before);
+        }
+    }
+
+    /// Why a call failed comes apart, so that a caller can say it in words of
+    /// its own (a code, without an address or the server's message): the
+    /// refusal's status and body, the error event's or answer's `error` as it
+    /// came, a server nowhere. The wire's own line says what it always said.
+    #[tokio::test]
+    async fn a_failure_comes_apart() {
+        let client = reqwest::Client::new();
+        let stream = json!({"model": "m", "messages": [], "stream": true});
+        let whole = json!({"model": "m", "messages": []});
+        let send = |url: String, body: Value| {
+            let client = client.clone();
+            async move { send_message(&client, &endpoint(&url), &body, &MessageCall::default(), &mut (), std::future::pending()).await.unwrap_err() }
+        };
+
+        let refusal = r#"{"type":"error","error":{"type":"rate_limit_error","code":"too_many_running","message":"at http://10.0.0.1/"}}"#;
+        let (url, _) = answering(429, &[("content-type", "application/json")], vec![(0, refusal.to_string())]).await;
+        let error = send(url, stream.clone()).await;
+        assert!(matches!(&error, MessageError::Refused { status, body } if *status == StatusCode::TOO_MANY_REQUESTS && body == refusal), "{error:?}");
+        assert_eq!(error.text("m"), error_text(StatusCode::TOO_MANY_REQUESTS, refusal, "m"));
+
+        let failed = json!({"type": "error", "error": {"type": "overloaded_error", "code": "rows_busy", "message": "busy"}});
+        let (url, _) = answering(200, &[("content-type", "text/event-stream")], vec![(0, routers_stream(0)[0].clone()), (0, event("error", failed.clone()))]).await;
+        let error = send(url, stream.clone()).await;
+        assert!(matches!(&error, MessageError::Failed(said) if *said == failed["error"]), "{error:?}");
+        assert_eq!(error.text("m"), "anthropic chat failed for m: busy");
+
+        let (url, _) = answering(200, &[("content-type", "application/json")], vec![(0, failed.to_string())]).await;
+        assert!(matches!(send(url, whole.clone()).await, MessageError::Failed(said) if said == failed["error"]));
+
+        let (url, _) = answering(200, &[("content-type", "application/json")], vec![(0, "not json".to_string())]).await;
+        assert!(matches!(send(url, whole).await, MessageError::Unreadable(_)));
+
+        let nowhere = send("http://127.0.0.1:9".to_string(), stream).await;
+        assert!(matches!(&nowhere, MessageError::Unreached(_)), "{nowhere:?}");
+        assert!(nowhere.text("m").starts_with("anthropic chat request failed for m: "));
     }
 }

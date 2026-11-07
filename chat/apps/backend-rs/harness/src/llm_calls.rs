@@ -1268,6 +1268,7 @@ mod router_tests {
     /// what AI-Router says was read in `message_delta`, which `llm-wire` does not
     /// read yet (when this part fails, L2 has come, and the copy goes).
     #[tokio::test]
+    #[ignore = "L2b: router_call の写しを消すときに反転する (chat-product-split-l2a-2026-11-08.md)"]
     async fn the_readers_of_the_stream_agree() {
         let said = Arc::new(parking_lot::Mutex::new(String::new()));
         let url = one_stream(said.clone(), "test/anthropic").await;

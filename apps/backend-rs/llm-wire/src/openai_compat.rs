@@ -108,13 +108,19 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
 /// off, nothing for on without a depth) or the template's
 /// `enable_thinking` (llama-server, vLLM; it has no depth).
 pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    // A body that is not an object is no request of this API, and is left as it is.
+    let Some(body) = body.as_object_mut() else { return };
     match (wire, mode) {
         (_, ThinkingMode::Unsent) => {}
         (Some(ThinkingWire::ChatTemplateKwargs), mode) => {
-            body["chat_template_kwargs"] = json!({ "enable_thinking": mode != ThinkingMode::Off });
+            body.insert("chat_template_kwargs".to_string(), json!({ "enable_thinking": mode != ThinkingMode::Off }));
         }
-        (_, ThinkingMode::Off) => body["reasoning_effort"] = json!("none"),
-        (_, ThinkingMode::On(Some(level))) => body["reasoning_effort"] = json!(level.as_str()),
+        (_, ThinkingMode::Off) => {
+            body.insert("reasoning_effort".to_string(), json!("none"));
+        }
+        (_, ThinkingMode::On(Some(level))) => {
+            body.insert("reasoning_effort".to_string(), json!(level.as_str()));
+        }
         (_, ThinkingMode::On(None)) => {}
     }
 }
@@ -460,6 +466,8 @@ pub struct StreamAccumulator {
     partial_tool_calls: BTreeMap<u64, PartialToolCall>,
     next_index: u64,
     done: bool,
+    /// The calls that get a draft as their arguments come in.
+    drafted: crate::tool_draft::Drafted,
 }
 
 /// Most `data:` lines one event may gather before its blank line. A real
@@ -479,13 +487,21 @@ impl Default for StreamAccumulator {
             partial_tool_calls: BTreeMap::new(),
             next_index: 0,
             done: false,
+            drafted: crate::tool_draft::Drafted::harness_files(),
         }
     }
 }
 
 impl StreamAccumulator {
+    /// A reader that drafts the harness's file-writing tools
+    /// (`Drafted::harness_files`).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A reader that drafts the calls of the tools `drafted` names.
+    pub fn drafting(drafted: crate::tool_draft::Drafted) -> Self {
+        Self { drafted, ..Self::default() }
     }
 
     /// The stream has ended, or was cut off at a limit: stop reading it.
@@ -654,7 +670,7 @@ impl StreamAccumulator {
                 Some(Value::String(fragment)) => {
                     partial.arguments.push_str(fragment);
                     partial.scan.push(fragment);
-                    if crate::tool_draft::is_drafted(&partial.name) {
+                    if self.drafted.contains(&partial.name) {
                         events.push(StreamEvent::ToolDraft(crate::tool_draft::ToolDraft {
                             index,
                             tool: partial.name.clone(),
@@ -1185,25 +1201,31 @@ mod tests {
             };
             format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": index, "id": format!("c{index}"), "function": function}]}}]}))
         };
-        let mut acc = StreamAccumulator::new();
-        let mut drafts = Vec::new();
-        for text in [
-            chunk(0, Some("write_file"), "{\"target\":\"/a/note.md\",\"content\":\"one\\ntw"),
-            chunk(0, None, "o\\nthree"),
-            chunk(1, Some("read_file"), "{\"path\":\"/x\"}"),
-        ] {
-            for event in acc.push(text.as_bytes()) {
-                if let StreamEvent::ToolDraft(draft) = event {
-                    drafts.push(draft);
+        let read = |mut acc: StreamAccumulator| {
+            let mut drafts = Vec::new();
+            for text in [
+                chunk(0, Some("write_file"), "{\"target\":\"/a/note.md\",\"content\":\"one\\ntw"),
+                chunk(0, None, "o\\nthree"),
+                chunk(1, Some("read_file"), "{\"path\":\"/x\"}"),
+            ] {
+                for event in acc.push(text.as_bytes()) {
+                    if let StreamEvent::ToolDraft(draft) = event {
+                        drafts.push(draft);
+                    }
                 }
             }
-        }
+            // The calls themselves are read as before.
+            assert_eq!(acc.finish().tool_calls.len(), 2);
+            drafts
+        };
+        let drafts = read(StreamAccumulator::new());
         assert_eq!(drafts.len(), 2, "no draft for read_file: {drafts:?}");
         assert_eq!((drafts[0].index, drafts[0].lines, drafts[0].target.as_deref()), (0, 1, Some("/a/note.md")));
         assert_eq!((drafts[1].lines, drafts[1].target.as_deref()), (2, Some("/a/note.md")));
-        // The call itself is read as before.
-        let reply = acc.finish();
-        assert_eq!(reply.tool_calls.len(), 2);
+        // A caller that names its own tools gets drafts of those only.
+        let drafts = read(StreamAccumulator::drafting(crate::tool_draft::Drafted::of(["read_file"])));
+        assert_eq!(drafts.iter().map(|draft| (draft.index, draft.tool.as_str())).collect::<Vec<_>>(), [(1, "read_file")]);
+        assert!(read(StreamAccumulator::drafting(Default::default())).is_empty(), "the default drafts nothing");
     }
 
     /// An error object mid-stream (rate limit after the headers went out).

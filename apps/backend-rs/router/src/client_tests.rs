@@ -432,3 +432,56 @@ async fn a_search_is_asked_and_its_results_read() {
     assert_eq!(client.search(&SearchRequest::new("rust"), &CallOptions::default()).await.unwrap_err().code(), Some("not_configured"));
     assert!(!client.capabilities().await.unwrap().offers(ServiceKind::Search), "a machine without a SearXNG offers no search");
 }
+
+/// The compatible API's extensions, spelled for a caller in one place
+/// (`ai_router_client::extensions`) and in the router's own code: what a caller
+/// asks in the client's spellings is what the router does, and what the router
+/// says back is read in them. A spelling that drifts on either side fails here
+/// (chat-product-split-l2a-2026-11-08.md; until the router reads the client's
+/// constants, L2c).
+#[tokio::test]
+async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
+    use ai_router_client::extensions::{self, Extensions, Wait};
+    let (first, second) = (chat_server().await, chat_server().await);
+    let env = Env::configured(
+        json!([
+            {"service": "openai", "url": first, "id": "a", "model": "m", "group": "g1"},
+            {"service": "openai", "url": second, "id": "b", "model": "m", "group": "g2"}
+        ]),
+        |serving| serving.slot_notice = Duration::from_millis(50),
+    );
+    let table = crate::endpoints::load(&env.db).unwrap();
+    crate::bundles::replace(&env.db, &crate::bundles::parse(&json!([{"id": "pair", "members": ["a", "b"]}]).to_string(), &table).unwrap()).unwrap();
+    let token = env.token("app", POLICY);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+    let app = env.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = reqwest::Client::new();
+    let ask = |model: &str, asked: Extensions| {
+        http.post(&url).bearer_auth(&token).headers(asked.headers()).json(&json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "stream": true}))
+    };
+
+    // The row a caller would like and its class, and the head that says them.
+    let answer = ask("pair", Extensions { class: Some(LeaseClass::UserJob), prefer_row: Some("b".to_string()), wait_events: false }).send().await.unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(extensions::answered_row(answer.headers()).as_deref(), Some("b"), "named, though the bundle starts with a");
+    assert_eq!(answer.headers()[extensions::CLASS], extensions::class_name(LeaseClass::UserJob));
+    answer.text().await.unwrap();
+
+    // The wait for a slot, told in the stream when asked.
+    let row = ai_router_core::config::llm_models(&table, &Default::default()).into_iter().find(|row| row.id == "a").unwrap();
+    let held = env.state.serving.slots.acquire(&row, "someone", Duration::from_secs(5)).await.unwrap();
+    let waiting = tokio::spawn(ask("a", Extensions { wait_events: true, ..Default::default() }).send());
+    let started = std::time::Instant::now();
+    while env.state.serving.slots.waiting(&row) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(10), "the request did not wait");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(held);
+    let text = waiting.await.unwrap().unwrap().text().await.unwrap();
+    let told: Vec<Wait> = text.lines().filter_map(|line| line.strip_prefix("data:")).filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok()).filter_map(|event| Wait::of(&event)).collect();
+    assert_eq!((told.first(), told.last()), (Some(&Wait { ahead: 0, done: false }), Some(&Wait { ahead: 0, done: true })), "{text}");
+    assert!(text.contains(&format!("event: {}", extensions::WAIT_EVENT)), "{text}");
+}

@@ -59,6 +59,24 @@ fn the_wire_builds_on_the_contract_alone() {
     assert_eq!(paths, ["../contract"], "the wire's path dependencies");
 }
 
+/// The wire is any caller's, of any server of the three families: what a
+/// server adds to an API (AI-Router's headers, the events it adds to a stream)
+/// is that server's to name, in its own client (`ai-router-client`'s
+/// `extensions`). The wire sends the headers a caller gives and hands the
+/// events it does not read to the caller, as they came
+/// (chat-product-split-l2a-2026-11-08.md).
+#[test]
+fn the_wire_names_no_extension_of_a_server() {
+    for (path, text) in sources() {
+        for line in code_lines(&text) {
+            let line = line.to_ascii_lowercase();
+            for spelling in ["x-ai-", "ai_router_wait"] {
+                assert!(!line.contains(spelling), "{} names {spelling}: the caller gives it (ai-router-client's extensions)", path.display());
+            }
+        }
+    }
+}
+
 /// The caller gives the HTTP clients (its own, which follow no redirect) and
 /// whatever its settings say (the window an Ollama is asked for): a library
 /// that read its own environment or made its own client would decide those

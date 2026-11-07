@@ -2,7 +2,8 @@
 //! cover, an upscale. Asked for with the files they read by id; the state is
 //! asked again until it is `done`, and the outputs are files of the store.
 
-use crate::client::{class_name, RouterClient, CONTROL_TIMEOUT};
+use crate::client::{RouterClient, CONTROL_TIMEOUT};
+use crate::extensions::class_name;
 use crate::error::Result;
 use reqwest::Method;
 use ai_contract::ai_services::Family;
