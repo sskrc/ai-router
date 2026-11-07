@@ -45,25 +45,27 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 
 ## 5. 画面のパッケージ
 
-- **`ui-kit` の置き場 (U-1)。** `ui-kit` は AI-Router のプロダクトではない。RAG-System の画面 (213 ファイル)・chat-ui・チャットの管理画面・AI-Router の管理画面の 4 つが使う、部品の集まりである。AI-Router のリポジトリに置くと、RAG-System とチャットは、見た目を直すたびに GPU の基盤の Release を待つことになる。チャットのハーネスを AI-Router から出したのと同じ理由で、**推奨は独立のリポジトリ**にすることである。
-- **パッケージの scope (U-2)。** 今の `@rag-system` は、ui-kit・chat-ui・ai-types・SDK のすべてに付いている。どのプロダクトにも合わない。プロダクトの一族に共通の scope を 1 つ決め、3 つのリポジトリのパッケージをそろえる。チャットの名前 (チャットの方針の N-1) と一緒に決める。
+- **`ui-kit` の置き場 (U-1)。** `ui-kit` は AI-Router のプロダクトではない。RAG-System の画面 (213 ファイル)・chat-ui・チャットの管理画面・AI-Router の管理画面の 4 つが使う、部品の集まりである。AI-Router のリポジトリに置くと、RAG-System とチャットは、見た目を直すたびに GPU の基盤の Release を待つことになる。チャットのハーネスを AI-Router から出したのと同じ理由で、**独立のリポジトリ `sskrc/ui-kit` (非公開) に移す** (U-1)。手元は `~/Desktop/ui-kit`。
+- **パッケージの scope (U-2)。** 今の `@rag-system` は、ui-kit・chat-ui・ai-types・SDK のすべてに付いている。どのプロダクトにも合わない。scope は **`@sskrc`** にそろえる (U-2)。3 つのリポジトリの持ち主の名前で、どのプロダクトにも偏らない。パッケージは npm に出さず Release の tarball で配るので、持ち主の名前で足りる。名前は `@sskrc/ui-kit`・`@sskrc/ai-router-types` (今の ai-types のうち AI-Router の分)・`@sskrc/chat-ui`・`@sskrc/chat-sdk`・`@sskrc/chat-types` になる。
 
 ## 6. 順番
 
 チャットを分ける方針とは、同じファイルを触る。そこで、**名前の段 (RN1〜RN7) を、チャットの方針の C0 より前に済ませる**。理由は 3 つある。
 
 1. チャットの分割では基盤を写す (チャットの方針の B1)。先に名前を変えておけば、写すものが最後の名前になる。
-2. RAG-System の切り替え (scope の import・資産の表) が、チャットの切り替え (チャットの方針の S2) と一緒に 1 回で済む。そのため、U-1 と U-2 はチャットの方針の D1 より前に決める。
+2. RAG-System の切り替え (scope の import・資産の表) が、チャットの切り替え (チャットの方針の S2) と一緒に 1 回で済む。そのため、`ui-kit` を移す段 (RN9) は、チャットの方針の D1 より前に済ませる。
 3. 分割の作業と名前の変更が、同じファイルを同時に変えない。
 
 チャットの方針の R1〜R4 (互換 API の拡張) は、名前の段と並べて進めてよい。L1 (`llm-wire` を切る) は RN2 の後にする。
 
-## 7. 決めてほしいこと
+## 7. 決めたこと (2026-11-07、推奨のとおり)
 
-| 番号 | 内容 | いつまでに |
+利用者が「推奨で良い」とした。リポジトリを作ることだけは、実行の直前に改めて確かめる。
+
+| 番号 | 決めたこと | 実行の前に確かめること |
 | --- | --- | --- |
-| U-1 | `ui-kit` の置き場。推奨は独立のリポジトリ (利用者 `sskrc` の下に非公開)。リポジトリを作るのは外に見える操作なので、作る時点で改めて確かめる | チャットの方針の D1 の前 |
-| U-2 | パッケージの scope。プロダクトの一族に共通の 1 つ。チャットの名前 (N-1) と一緒に決める | チャットの方針の C0 の前 |
+| U-1 | `ui-kit` は独立のリポジトリ `sskrc/ui-kit` (非公開) に移す。手元は `~/Desktop/ui-kit` | リポジトリを作ることと push (RN9 の直前) |
+| U-2 | パッケージの scope は `@sskrc` (チャットの方針の N-1 の名前 ai-chat と合わせて決めた) | なし |
 
 ## 8. 段と進捗
 
@@ -78,8 +80,8 @@ AI-Router のコード・設定・インストーラが、アプリの名前を�
 | RN5 | 置き場のパスを `ai-router` の名前にする | RN3 | |
 | RN6 | 利用者・グループ・Python のプロジェクトの名前。書き出した一覧 (`locks/*.txt`)・nftables の持ち主の表も | RN5 | |
 | RN7 | 番人 (§4) | RN1・RN4〜RN6 | |
-| RN8 | パッケージの scope を U-2 に替える (AI-Router が出すパッケージと管理画面) | U-2 | |
-| RN9 | `ui-kit` を U-1 の置き場へ移す | U-1・RN8 | |
+| RN8 | パッケージの scope を `@sskrc` に替える (`@sskrc/ui-kit`・`@sskrc/ai-router-types`。管理画面の import も) | | |
+| RN9 | `ui-kit` を独立のリポジトリ `sskrc/ui-kit` へ移す (`filter-repo` で履歴ごと。作る前に利用者に確かめる)。v0.1.0 の Release を出し、AI-Router の管理画面はその Release から読む | RN8 | |
 | RN10 | 文書: `README.md`・`docs/ai-router.md`・`setup.md`・`ai-features.md`・`ai-service-protocols.md` で、RAG-System を「つなぐアプリの例」にとどめる。`docs/AI_Chat.md` はチャットのリポジトリへ (チャットの方針の V2) | RN1〜RN9 | |
 | RN11 | dev: `ai-router-dev` を作り直して確かめる (名前が変わるので、上書きでなく作り直す)。RAG-System の dev から `/v1/capabilities`・埋め込み・窓が通ること | RN4〜RN6 | |
-| RN12 | RAG-System: `ui-kit`・`ai-types` の import を U-2 の scope に替え、資産の表を合わせる (チャットの方針の S2 と一緒に) | RN8・RN9 | |
+| RN12 | RAG-System: `ui-kit`・`ai-types` の import を `@sskrc` の scope に替え、資産の表を合わせる (チャットの方針の S2 と一緒に) | RN8・RN9 | |
