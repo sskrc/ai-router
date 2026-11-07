@@ -30,7 +30,7 @@ from typing import Optional
 from ai_worker_common import log_error, log_info, pick_cuda_device, release_torch_memory
 from heavy_protocol import ProtocolError
 
-MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/rag-system/ai-models"))
+MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/ai-router/ai-models"))
 KOKORO_DIR = MODEL_DIR / "kokoro"
 UNIDIC_DIR = MODEL_DIR / "unidic"
 SPACY_DIR = MODEL_DIR / "spacy" / "en_core_web_sm"

@@ -470,7 +470,7 @@ def _model_cache_dirs() -> List[str]:
     home = os.path.expanduser("~")
     xdg_cache = os.getenv("XDG_CACHE_HOME") or os.path.join(home, ".cache")
     hf_home = os.getenv("HF_HOME") or os.path.join(xdg_cache, "huggingface")
-    model_dir = os.getenv("AI_MODEL_DIR", "/var/lib/rag-system/ai-models")
+    model_dir = os.getenv("AI_MODEL_DIR", "/var/lib/ai-router/ai-models")
     by_mode = {
         "clip": [os.getenv("HUGGINGFACE_HUB_CACHE") or os.path.join(hf_home, "hub")],
         "face": [os.path.join(home, ".insightface")],

@@ -1276,7 +1276,7 @@ mod tests {
     #[test]
     fn backend_from_path_prefers_vulkan_over_rocm_hint() {
         let path = Path::new(
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/whisper-cli",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/whisper-cli",
         );
         assert_eq!(backend_from_path(path), "vulkan");
     }
@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn backend_from_path_recognizes_rocm_hip_bundle() {
         let path = Path::new(
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx120X/whisper-cli",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/rocm-gfx120X/whisper-cli",
         );
         assert_eq!(backend_from_path(path), "hip");
     }
@@ -1293,7 +1293,7 @@ mod tests {
     fn cuda_bundle_min_compute_cap_matches_toolkit_generations() {
         assert_eq!(
             cuda_bundle_min_compute_cap(
-                "/opt/rag-system/native-stack/prebuilt-binaries/llama.cpp/b10087/cuda13.2/llama-server"
+                "/opt/ai-router/native-stack/prebuilt-binaries/llama.cpp/b10087/cuda13.2/llama-server"
             ),
             Some((7, 5))
         );

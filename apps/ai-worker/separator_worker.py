@@ -30,7 +30,7 @@ from typing import Optional
 from ai_worker_common import log_error, log_info, pick_cuda_device
 from heavy_protocol import ProtocolError
 
-MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/rag-system/ai-models")) / "separator"
+MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/ai-router/ai-models")) / "separator"
 # Where jobs keep their input and stems (the unit's own private /tmp).
 JOBS_DIR = Path(os.getenv("AI_WORKER_JOBS_DIR") or tempfile.gettempdir()) / "rag-separator-jobs"
 # The WAV the backend sends: 30 minutes of 44.1 kHz stereo 16 bit is 318 MB.

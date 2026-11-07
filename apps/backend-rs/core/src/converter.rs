@@ -142,7 +142,7 @@ struct UidLease(u32, #[allow(dead_code)] Option<File>);
 /// other process, with SIGKILL (the flake of the probe of the GPU in
 /// `common::hwaccel`).
 fn uid_claim_dir() -> &'static Path {
-    Path::new("/run/rag-system/converter-uids")
+    Path::new("/run/ai-router/converter-uids")
 }
 
 /// `uid` claimed, or `Ok(None)` where it is held by another process; `Ok(Some(None))`

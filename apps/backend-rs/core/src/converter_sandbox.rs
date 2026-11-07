@@ -809,9 +809,9 @@ mod tests {
         // storage of the RAG-System beside AI-Router), the ones a converter needs or
         // that are not plain paths are not, and what is covered is what is returned.
         // (In this test: the covering is the process's, which tests run side by side.)
-        let also = vec![PathBuf::from("/mnt"), PathBuf::from("/var/lib/rag-system"), PathBuf::from("/usr/share"), PathBuf::from("relative/dir"), PathBuf::from("/srv/../etc"), PathBuf::from("/var/lib/rag-system")];
+        let also = vec![PathBuf::from("/mnt"), PathBuf::from("/srv/app-data"), PathBuf::from("/usr/share"), PathBuf::from("relative/dir"), PathBuf::from("/srv/../etc"), PathBuf::from("/srv/app-data")];
         let covered = hide_data_dir_from_converters(Path::new("/var/lib/ai-router"), &also);
-        let expected: std::collections::BTreeSet<PathBuf> = ["/mnt", "/var/lib/ai-router", "/var/lib/rag-system"].iter().map(PathBuf::from).collect();
+        let expected: std::collections::BTreeSet<PathBuf> = ["/mnt", "/srv/app-data", "/var/lib/ai-router"].iter().map(PathBuf::from).collect();
         assert_eq!(covered.iter().cloned().collect::<std::collections::BTreeSet<_>>(), expected, "{covered:?}");
         assert_eq!(covered.len(), 3, "a place named twice is covered once: {covered:?}");
         assert_eq!(HIDDEN.read().unwrap().dirs, covered);

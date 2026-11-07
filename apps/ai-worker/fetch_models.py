@@ -2,7 +2,7 @@
 """Fetch a set of models.json into the model directory, each file checked
 against its pinned size and sha256 (chat-features-2026-10-22.md F1).
 
-    fetch_models.py --set kokoro [--set separator ...] --dest /var/lib/rag-system/ai-models
+    fetch_models.py --set kokoro [--set separator ...] --dest /var/lib/ai-router/ai-models
 
 The setup runs it as root before the AI units start; the services read the
 files from the directory (AI_MODEL_DIR) and fetch nothing themselves. A file

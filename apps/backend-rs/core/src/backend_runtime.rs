@@ -220,7 +220,7 @@ mod tests {
         let temp_dir = temp_state_dir();
         fs::write(
             temp_dir.join("openvino.selected"),
-            "/opt/rag-system/native-stack/prebuilt-binaries/llama.cpp/b10087/openvino/libggml-openvino.so",
+            "/opt/ai-router/native-stack/prebuilt-binaries/llama.cpp/b10087/openvino/libggml-openvino.so",
         )
             .expect("write openvino backend state");
 
@@ -239,12 +239,12 @@ mod tests {
         // effective compute backend is Vulkan even when cpu.selected is newer.
         fs::write(
             temp_dir.join("vulkan.selected"),
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/libggml-vulkan.so",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/libggml-vulkan.so",
         )
         .expect("write vulkan backend state");
         fs::write(
             temp_dir.join("cpu.selected"),
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp/v1.9.1/cpu/libggml-cpu.so",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp/v1.9.1/cpu/libggml-cpu.so",
         )
         .expect("write cpu backend state");
 
@@ -297,7 +297,7 @@ mod tests {
         let vulkan_file = temp_dir.join("vulkan.selected");
         fs::write(
             &vulkan_file,
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/libggml-vulkan.so",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/libggml-vulkan.so",
         )
         .expect("write vulkan backend state");
         // Age the vulkan state file beyond the same-run window.
@@ -309,7 +309,7 @@ mod tests {
             .expect("age vulkan state file");
         fs::write(
             temp_dir.join("cpu.selected"),
-            "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp/v1.9.1/cpu/libggml-cpu.so",
+            "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp/v1.9.1/cpu/libggml-cpu.so",
         )
         .expect("write cpu backend state");
 

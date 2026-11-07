@@ -976,8 +976,8 @@ mod tests {
     /// the prebuilt whisper.cpp and the tiny test model are (rag-system-dev).
     #[tokio::test]
     async fn a_whisper_server_answers_only_under_its_own_path() {
-        let bin = "/opt/rag-system/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/whisper-cli";
-        let model = "/opt/rag-system/native-stack/native/whisper.cpp/models/for-tests-ggml-tiny.en.bin";
+        let bin = "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/whisper-cli";
+        let model = "/opt/ai-router/native-stack/native/whisper.cpp/models/for-tests-ggml-tiny.en.bin";
         if !Path::new(bin).is_file() || !Path::new(model).is_file() {
             crate::converter::skipped("no prebuilt whisper.cpp here");
             return;

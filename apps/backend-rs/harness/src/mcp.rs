@@ -2503,13 +2503,13 @@ mod launch_tests {
     /// a PID namespace of its own that dies with its `unshare` (RS-4, RS-5).
     #[test]
     fn the_launch_names_the_hidden_places_and_a_pid_namespace_of_its_own() {
-        let hidden = [std::path::PathBuf::from("/var/lib/rag-system"), std::path::PathBuf::from("/mnt"), std::path::PathBuf::from("relative"), std::path::PathBuf::from("/with\nbreak")];
+        let hidden = [std::path::PathBuf::from("/var/lib/ai-router"), std::path::PathBuf::from("/mnt"), std::path::PathBuf::from("relative"), std::path::PathBuf::from("/with\nbreak")];
         let (_, args) = stdio_launch(&probe("true"), Vec::new(), &hidden).unwrap();
         if !is_root() {
             assert!(!args.iter().any(|arg| arg.starts_with("RAG_MCP_HIDE=")), "nobody to become, and no mount namespace to cover in: {args:?}");
             return;
         }
-        assert!(args.iter().any(|arg| arg == "RAG_MCP_HIDE=/var/lib/rag-system\n/mnt"), "only plain absolute paths, one to a line: {args:?}");
+        assert!(args.iter().any(|arg| arg == "RAG_MCP_HIDE=/var/lib/ai-router\n/mnt"), "only plain absolute paths, one to a line: {args:?}");
         for flag in ["--pid", "--fork", "--kill-child", "--mount-proc"] {
             assert!(args.iter().any(|arg| arg == flag), "{flag} in {args:?}");
         }
