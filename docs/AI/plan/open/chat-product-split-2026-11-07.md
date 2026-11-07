@@ -1,6 +1,7 @@
 # チャットを AI-Router から別のプロダクトに分ける (2026-11-07)
 
-元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)。
+元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)・[rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) (§1 がチャットの側)。
+AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が持つ。
 前の方針: [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。この文書は、そのうち次を覆す。§1 の表 (AI-Router がハーネスを持つ)・§5 のトークンの方針の `tools` と `mcp_servers`・§7 (ターン API を AI-Router が出す)・段 F と D1 (チャットの部品と SDK を AI-Router が配る)。
 
 ## 決めたこと (2026-11-07、利用者)
@@ -12,6 +13,8 @@
 | AI-Router | 互換 API で、少ない GPU を複数の呼び手に公平に分ける。エージェントは持たない | 運用者・互換のクライアントすべて |
 | チャット (名前は N-1 で決める) | ハーネスのサーバー・chat-ui・SDK。アプリはツールと会話の保存だけを出す。AI-Router にも外部 API にもつなげる | アプリの開発者 |
 | RAG-System | ファイル共有。チャットは、それを組み込んだアプリの 1 つ | 利用者 |
+
+チャットは RAG-System 専用ではなく、外のプロジェクトに組み込むためのものである。RAG-System は、AI を使うシステムの 1 つに過ぎない (同じ日の利用者の確認)。そこで、チャットのコード・文・型・試験は、特定のアプリを知らないことにする (§7)。
 
 この文書では、チャットのサーバーを「チャットサーバー」、チャットの新しいリポジトリを「チャットのリポジトリ」と呼ぶ。
 
@@ -169,7 +172,7 @@ CLAUDE.md                作業記録の規約 (ai-router のものを写す)
 | `ai-contract` | サービスとジョブの型 |
 | `ai-router-client` | AI-Router の HTTP のクライアント |
 | `llm-wire` (新しく切る、L1) | LLM の API の口。`rag-core` の `llm`・`openai_compat`・`anthropic_compat`・`tool_draft` を、順番待ちの部品に頼らない形で切り出す |
-| `ui-kit` | chat-ui と管理画面が使う。RAG-System も同じく AI-Router の Release から読む |
+| `ui-kit` | chat-ui と管理画面が使う。置き場は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) の U-1 で決める (推奨は独立のリポジトリ)。決まるまでは、RAG-System と同じく AI-Router の Release から読む |
 
 LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364・`anthropic_compat` 1,114・`tool_draft` 267) あり、写すと、提供元の形が変わるたびに 2 か所を直すことになる。口の持ち主は、モデルの API を話すのが仕事の AI-Router にする。
 
@@ -182,7 +185,7 @@ LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364�
 D2 の手順に倣う。分ける前に、依存の向きを同じリポジトリの中で切っておく。そうすると、試験を 1 か所で流せて、確かめやすい。
 
 1. **ai-router の中で `chat/` の木に集める (C0)。** `chat/` の中身は、上の木の形のとおりにする。自分の Cargo と pnpm の workspace を持たせる。`chat/` が `apps/` から読んでよいのは、`ai-contract`・`ai-router-client`・`llm-wire`・`ui-kit` だけにする (番人)。移したハーネスは、AI-Router の `turns` が A1 まで path で読む。
-2. **`chat/` で C1〜C7・B1・P1・P2・P4 を済ませ、試験を通す。**
+2. **`chat/` で C1〜C7・B1・P1・P2・P4・G1〜G5 を済ませ、試験を通す。**
 3. **チャットのリポジトリを作る (D1)。** N-2 を確かめてから作る。`git filter-repo` で、`chat/` (と、移す前の古いパス) を履歴ごと写して push する。AI-Router の crate と package への path 依存は、Release の資産 (`vendor/`) に替える。v0.1.0 の Release を出す。
 4. **この後、チャットの正はチャットのリポジトリになる。** ai-router の `chat/` は凍らせ、AI-Router の `turns` を A1 まで動かすためだけに残す。
 5. **RAG-System が移って実機を確かめたら (S4)、A1 で ai-router から `turns` と `chat/` を消す。** 通常のコミットで消し、履歴は書き換えない。
@@ -191,26 +194,44 @@ D2 の手順に倣う。分ける前に、依存の向きを同じリポジト�
 
 | リポジトリ | Release の資産 |
 | --- | --- |
-| ai-router | `ai-contract`・`ai-router-client`・`llm-wire` (新)・`ui-kit`・AI-Router の型 |
+| ai-router | `ai-contract`・`ai-router-client`・`llm-wire` (新)・`ui-kit` (U-1 が決まるまで)・AI-Router の型 |
 | チャットのリポジトリ | `ai-host-contract`・チャットのクライアント・chat-ui・SDK・チャットの型 |
 
 RAG-System は、2 つのリポジトリの Release を読む。資産の表を 2 つにする (S2)。
 
-**`ai-types` は持ち主で分ける。** `turn`・`hostTools`・`chatTools` はチャットのリポジトリ、`arbiter`・`aiSettings` は AI-Router が持つ。`aiApi`・`userJobs` は `contract` が生成している。行き先は P1 で決める。
+**`ai-types` は持ち主で分ける。** `turn`・`hostTools`・`chatTools` はチャットのリポジトリ、`arbiter`・`aiSettings` は AI-Router が持つ。`aiApi`・`userJobs` は `contract` が生成している。行き先は P1 で決める (`userJobs` は §7 の G2 も見る)。
 
-## 7. 決めてほしいこと
+## 7. RAG-System の名残を取る (チャットの側)
+
+調査 [rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) の §1 の名残を、分ける作業の中で取る。分ける作業で同じファイルを触るからである。
+
+- **G1 文:** chat-ui の文から、RAG-System の道具と概念 (RAG の検索・ファイルの操作・フォルダ) を外す。
+  - 「できること」の一覧 (`chat.capabilities.sections`) は、チャットサーバーの capabilities (出す組み込みツール) と、アプリが渡す項目から組み立てる。
+  - 保存の操作 (`saveToFolder`・`saveTitle`) の名前は、アプリが渡す。
+  - 確認の文 (`permission.askHint`・`operations.deleteWarning`・`instructions.hint`) は、どのアプリにも当てはまる文にするか、アプリが渡す。
+- **G2 型:** chat-ui が RAG-System のジョブの型 `userJobs` を読むのをやめる。チャットの道具の進み (ジョブの行) は、チャットの型として持つ。RAG-System の「利用者が待つジョブ」と転送のウィジェットは、RAG-System に残す。`aiApi` の `ChatModelRow` と、`aiSettings` の `ThinkingLevel` も、チャットの型へ移す。
+- **G3 番人:** chat-ui に、ハーネスの `the_harness_says_nothing_of_the_app` と同じ番人を置く。本番のコードと文が、アプリの名前・道具の名前・`/api/fs`・「フォルダ」を言わないことを見る。ハーネスの番人の語に、小文字の `rag-system` と `RAG_` も足す。
+- **G4 試験の模擬:** chat-ui の試験の模擬 (`testing/fakeChatTransport.ts` と試験 5 つ) の `/api/fs` を、作り物のアプリの道に替える。
+- **G5 名前:** チャットに移る名前を、N-1 のチャットの名前に替える。対象は `CONTAINER_LABEL` (`rag-system.run-code=1`)・`RAG_MCP_*`・利用者 `rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・`/var/lib/rag-mcp`、それに B1 で写した基盤の名前。
+- **G6 見た目:** chat-ui がアプリに求める CSS 変数を、取り決めとして文書にする。RAG-System と違う色のアプリに組み込んで、`ui-kit` の見た目が混ざらないことを確かめる。
+- **G7 SDK:** ターン API と呼び手のツールの取り決めを、仕様の文書にする。そのうえで、TypeScript のほかの言語の SDK を出す (N-3)。
+- **G8 2 つ目の組み込み先:** RAG-System と `example-minimal-chat` のほかに、実のプロジェクト 1 つにチャットを組み込んで、最後まで通す (N-4)。これを完成の条件にする。
+
+## 8. 決めてほしいこと
 
 | 番号 | 内容 | いつまでに |
 | --- | --- | --- |
-| N-1 | チャットのプロダクトの名前。リポジトリ・手元のディレクトリ・クレート・バイナリ・ユニット・パッケージ・タグに使う。今のパッケージの scope `@rag-system` を続けるかも含む | C0 の前 |
+| N-1 | チャットのプロダクトの名前。リポジトリ・手元のディレクトリ・クレート・バイナリ・ユニット・パッケージ・タグに使う。パッケージの scope は、[ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) の U-2 と一緒に決める | C0 の前 |
 | N-2 | チャットのリポジトリの置き場と公開の範囲。推奨は ai-router と同じく、利用者 `sskrc` の下に非公開で置くこと。リポジトリを作ることと push は外に見える操作なので、D1 の時点で改めて確かめる | D1 の前 |
+| N-3 | TypeScript のほかに出す SDK の言語。手元のほかのプロジェクトに Python のものがあるので、推奨は Python | G7 の前 |
+| N-4 | 2 つ目の組み込み先にする実のプロジェクト | G8 の前 |
 
-## 8. 段と進捗
+## 9. 段と進捗
 
 ✅ は、検証が通ってから付ける。
 
-- C0〜P4 は ai-router の `chat/` で行う。
-- D1 から後のチャットの段 (P3・I1・I2) は、チャットのリポジトリで行う。
+- C0〜P4 と G1〜G5 は、ai-router の `chat/` で行う。
+- D1 から後のチャットの段 (P3・I1・I2・G6〜G8) は、チャットのリポジトリで行う。
 - RAG-System の段 (S1〜S4) は RAG-System のリポジトリで行い、記録はそちらの `prs/` に書く。
 
 | 番号 | 内容 | 先に要る | 状態 |
@@ -220,7 +241,7 @@ RAG-System は、2 つのリポジトリの Release を読む。資産の表を 
 | R3 | 互換 API: 待ちの知らせ (`X-AI-Wait-Events`) を、両方の形で | | |
 | R4 | `/v1/models`・`/v1/capabilities` が、サブエージェントの行選びに要るもの (能力・死活) を返すか確かめ、足りなければ足す | | |
 | L1 | AI-Router: `rag-core` から LLM の口を `llm-wire` に切り出す (順番待ちの部品に頼らない形)。Release の資産に入れる | | |
-| C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example を移す。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | N-1 | |
+| C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example を移す。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | N-1・U-2・AI-Router の名前の段 (ai-router-rag-remnants の RN1〜RN7) | |
 | C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | |
 | C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品をチャットの側へ移す | R1〜R4・L1・C1 | |
 | C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。yt-dlp を移す | C1 | |
@@ -232,7 +253,14 @@ RAG-System は、2 つのリポジトリの Release を読む。資産の表を 
 | P1 | `ai-types` を持ち主で分ける (チャットの型は `chat/apps/chat-types`)。生成の試験を合わせる | C0 | |
 | P2 | SDK をチャットサーバーに向け、名前を N-1 に合わせる。`example-minimal-chat`・chat-ui の文書も | C5・C6 | |
 | P4 | `e2e-kit` を `chat/apps/e2e-kit` に写す | C0 | |
-| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/<名前>` | C7・B1・P1・P2・P4・N-2 | |
+| G1 | chat-ui の文から RAG-System の道具と概念を外す。「できること」は capabilities とアプリが渡す項目から組み立てる (§7) | C6 | |
+| G2 | chat-ui が `userJobs` を読むのをやめ、道具の進みをチャットの型にする。`ChatModelRow`・`ThinkingLevel` もチャットの型へ | P1 | |
+| G3 | chat-ui の番人を置く。ハーネスの番人に小文字の `rag-system` と `RAG_` を足す | G1・G2・G4・G5 | |
+| G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | |
+| G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を N-1 の名前に | B1 | |
+| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/<名前>` | C7・B1・P1・P2・P4・G1〜G5・N-2・U-1 | |
+| G6 | chat-ui が求める CSS 変数を取り決めとして文書にし、違う色のアプリで確かめる | D1 | |
+| G7 | ターン API と呼び手のツールの仕様の文書。N-3 の言語の SDK | D1・N-3 | |
 | P3 | チャットのリポジトリの管理画面 (トークンと方針・MCP のサーバー) | D1 | |
 | I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config` | D1 | |
 | I2 | dev: `<名前>-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ | I1 | |
@@ -243,12 +271,14 @@ RAG-System は、2 つのリポジトリの Release を読む。資産の表を 
 | A1 | AI-Router から外す: `turns`・`ai-harness` への依存・`[turns]`・`[harness]`・方針の移った欄・capabilities の `tools`・短いトークン・`chat/` の木 | S4 | |
 | A2 | AI-Router の管理画面のトークンの編集から、移った欄を外す | A1 | |
 | A3 | AI-Router のユニットの封じ込めを締め直す (MCP・yt-dlp・run_code の子が居なくなった分) | A1 | |
+| G8 | 2 つ目の組み込み先 (N-4) にチャットを組み込み、最後まで通す | I2・G6・G7・N-4 | |
 | V1 | セキュリティの見直しを、両方のプロダクトで回し直す (セキュリティの残りの関門-4 はここで行う) | A3・I1 | |
 | V2 | 文書: リポジトリごとの README。`docs/ai-router.md` のチャットの節を、チャットのリポジトリへ移す | A1 | |
 
-## 9. 確かめ方
+## 10. 確かめ方
 
 - R・L1: AI-Router の試験に加え、標準の SDK (OpenAI・Anthropic) で、拡張の見出しが無い要求が今までどおり通ること。
 - C・B1: ハーネスの試験 (`testing::drive` ほか) と、写したターンの試験を、互換 API の模擬のサーバーに向けて流す。番人の試験で、`chat/` が `apps/` から決めた 4 つしか読まないことを見る。
 - D1: チャットのリポジトリだけを取ってきた手元の写しで、`cargo test`・clippy・画面のパッケージ・example の検査・文書の検査が通ること (CI は動かないので手元で流す)。
 - S4・I2: 実の LLM で、RAG-System のチャットを最後まで通す。枠が 1 の行に 2 人が同時に送り、順番が交互になること (R1 の実機)。
+- G8: RAG-System でないアプリで、組み込み・アプリのツール・確認待ちのカード・会話の保存・見た目を通す。RAG-System だけで確かめたものを、完成とは呼ばない。
