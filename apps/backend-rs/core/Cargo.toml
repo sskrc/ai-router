@@ -2,7 +2,7 @@
 # (src/lib.rs). An AI node builds this crate alone, for the Whisper service and
 # the converter broker's run (architecture-review-workspace-2026-10-19.md).
 [package]
-name = "rag-core"
+name = "ai-router-core"
 version.workspace = true
 edition = "2021"
 rust-version.workspace = true

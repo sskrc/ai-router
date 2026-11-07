@@ -1,7 +1,7 @@
 //! What the harness may not become: the plan puts it in a repository with
-//! AI-Router (ai-router-2026-11-01.md section 10), so it builds on `rag-core`
+//! AI-Router (ai-router-2026-11-01.md section 10), so it builds on `ai-router-core`
 //! and never on the backend, it names none of the backend's types, and it reads
-//! no environment variable but through `rag_core::env`.
+//! no environment variable but through `ai_router_core::env`.
 
 use std::path::{Path, PathBuf};
 
@@ -69,7 +69,7 @@ fn the_harness_reads_no_environment_variable_itself() {
             continue;
         }
         for line in code_lines(&text) {
-            let reads = ["env::var", "env::vars", "var_os", "rag_core::env", "environment_names()"].iter().any(|pattern| line.contains(pattern));
+            let reads = ["env::var", "env::vars", "var_os", "ai_router_core::env", "environment_names()"].iter().any(|pattern| line.contains(pattern));
             // `Deployment` names the question (`fn environment_names`); the app that
             // runs the harness answers it.
             let asks = path.ends_with("deployment.rs") || line.contains("deployment.environment_names()");
@@ -114,7 +114,7 @@ fn a_static_that_changes_is_the_process_s_and_listed() {
     assert!(found.is_empty(), "a static that changes; put the state in its owner or list it with why:\n{}", found.join("\n"));
 }
 
-/// A program is started through `rag_core::converter` (a uid of its own, no
+/// A program is started through `ai_router_core::converter` (a uid of its own, no
 /// network), except the two the harness starts itself: docker, for the sandbox
 /// of `run_code`, and `setpriv`, to kill what the MCP user left.
 #[test]
@@ -132,7 +132,7 @@ fn a_program_is_started_through_the_converter() {
 }
 
 /// What an AI service or a site answers is read through the bounded readers of
-/// `rag_core::http`: reqwest's `.json()`, `.text()` and `.bytes()` collect a body
+/// `ai_router_core::http`: reqwest's `.json()`, `.text()` and `.bytes()` collect a body
 /// of any size.
 #[test]
 fn replies_are_read_through_the_bounded_readers() {

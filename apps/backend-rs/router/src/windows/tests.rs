@@ -3,7 +3,7 @@
 //! a window is told to yield, and when it lapses.
 
 use super::*;
-use rag_core::arbiter::models::Evictor;
+use ai_router_core::arbiter::models::Evictor;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const GB: u64 = 1 << 30;

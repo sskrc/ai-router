@@ -10,7 +10,7 @@
 
 use crate::files::FileObject;
 use ai_harness::{ApprovalCard, HostToolCall, Question, UsageReading};
-use rag_core::arbiter::gpu::LeaseClass;
+use ai_router_core::arbiter::gpu::LeaseClass;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -350,7 +350,7 @@ mod tests {
             out.push_str(&exported(declaration));
         }
         let out = out.trim_end().to_string() + "\n";
-        rag_core::source_scan::settle_generated(rag_core::source_scan::GeneratedHome::AiTypes, "turn.generated.ts", &out);
+        ai_router_core::source_scan::settle_generated(ai_router_core::source_scan::GeneratedHome::AiTypes, "turn.generated.ts", &out);
     }
 
     /// What the screen knows of each tool of AI-Router: what it does, who provides
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn the_frontend_table_of_the_chat_tools_is_generated() {
         use ai_harness::{Tool, ToolClass, ToolJob};
-        use rag_core::tool_policy::ToolProvider as P;
+        use ai_router_core::tool_policy::ToolProvider as P;
         let class = |class: ToolClass| match class {
             ToolClass::Read => "read",
             ToolClass::EditText => "edit_text",
@@ -424,6 +424,6 @@ mod tests {
             out.push_str(&line(spec.name, class(spec.class), spec.provider.key(), spec.job.map(job)));
         }
         out.push_str("};\n");
-        rag_core::source_scan::settle_generated(rag_core::source_scan::GeneratedHome::AiTypes, "chatTools.generated.ts", &out);
+        ai_router_core::source_scan::settle_generated(ai_router_core::source_scan::GeneratedHome::AiTypes, "chatTools.generated.ts", &out);
     }
 }

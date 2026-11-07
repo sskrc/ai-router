@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::config::UpscaleConfig;
-use rag_core::ai_service_client::mock::png_bytes;
+use ai_router_core::ai_service_client::mock::png_bytes;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicUsize;
 
@@ -188,8 +188,8 @@ fn the_models_are_found_beside_the_program_or_where_the_file_says() {
 #[test]
 fn the_row_that_stands_for_it_is_the_model_upscaler_of_the_group() {
     let row = row("gpu1");
-    assert_eq!(rag_core::gpu_group::endpoint_key(&row), rag_core::arbiter::models::ModelKey::new("gpu1", "upscaler", ""), "the key RAG-System's own upscale takes");
-    assert!(rag_core::gpu_group::takes_gpu(&row.url), "the arbiter keeps its model on the group");
+    assert_eq!(ai_router_core::gpu_group::endpoint_key(&row), ai_router_core::arbiter::models::ModelKey::new("gpu1", "upscaler", ""), "the key RAG-System's own upscale takes");
+    assert!(ai_router_core::gpu_group::takes_gpu(&row.url), "the arbiter keeps its model on the group");
 }
 
 #[test]

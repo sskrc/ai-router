@@ -526,7 +526,7 @@ mod tests {
 
     fn chat_on(base: &str) -> crate::testing::TestChat {
         let chat = crate::testing::test_chat_with_files();
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "cloud", "model": "m", "id": "row"}]).to_string())));
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "cloud", "model": "m", "id": "row"}]).to_string())));
         chat
     }
 

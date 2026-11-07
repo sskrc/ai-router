@@ -34,8 +34,8 @@
 
 use crate::config::ArbiterConfig;
 use parking_lot::Mutex;
-use rag_core::arbiter::gpu::{GpuGroups, LeaseClass};
-use rag_core::arbiter::models::{ModelKey, ModelRenewed};
+use ai_router_core::arbiter::gpu::{GpuGroups, LeaseClass};
+use ai_router_core::arbiter::models::{ModelKey, ModelRenewed};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

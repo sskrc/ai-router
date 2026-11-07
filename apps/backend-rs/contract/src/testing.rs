@@ -1,6 +1,6 @@
 //! The few materials the tests of the callers make by: a silent WAV, a grey
 //! PNG, a score in YuE2's dialect and what a YuE2 engine says it does. The
-//! engines that speak the protocols (fakes of the AI services) are rag-core's.
+//! engines that speak the protocols (fakes of the AI services) are ai-router-core's.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -14,8 +14,8 @@ pub fn ai_types_dir() -> PathBuf {
 /// A generated TypeScript file is what its test makes: with
 /// `RAG_WRITE_GENERATED` set the test writes it into `dir`, and either way it
 /// fails when the file on disk is not `text`. The one writer the crates that
-/// own a generated file share (rag-core's `settle_generated` calls it).
-// The scans of production code (rag-core's `source_scan`) skip what carries this attribute.
+/// own a generated file share (ai-router-core's `settle_generated` calls it).
+// The scans of production code (ai-router-core's `source_scan`) skip what carries this attribute.
 #[cfg(any(test, feature = "test-support"))]
 pub fn settle_generated(dir: &Path, file: &str, text: &str) {
     let path = dir.join(file);

@@ -2,7 +2,7 @@
 
 use crate::testing::{Env, Part, Worker, WIDE_FILES};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::png_bytes;
+use ai_router_core::ai_service_client::mock::png_bytes;
 use serde_json::json;
 
 async fn rig() -> (Env, Worker) {
@@ -45,7 +45,7 @@ async fn a_picture_is_read_and_remembered_for_its_token() {
 async fn what_is_not_a_picture_or_a_device_is_refused() {
     let (env, worker) = rig().await;
     let token = env.token("app", WIDE_FILES);
-    let sound = rag_core::ai_service_client::mock::wav_bytes(100);
+    let sound = ai_router_core::ai_service_client::mock::wav_bytes(100);
     for (parts, code) in [
         (vec![Part::File("image", "page.png", &sound)], "unsupported_media"),
         (vec![Part::File("image", "page.png", b"%PDF-1.7\n")], "unsupported_media"),

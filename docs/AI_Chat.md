@@ -11,7 +11,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/harness/` (クレート `ai-harness`、`rag-core` だけに頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
+- `apps/backend-rs/harness/` (クレート `ai-harness`、`ai-router-core` だけに頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
   - `contract.rs` / `host_tools.rs` / `tool_index.rs`: 呼び手との取り決め (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)、ターンが持つ呼び手の組 (`HostToolSet`)、名前でツールの事実を引く索引 (`ToolIndex`)
   - `ports.rs` / `loop_context.rs`: ループが頼む口 (設定・確認待ちのカードの店・会話のファイルの店・呼び手を作る口 `OwnHosts`・`run_code` の入出力 `CodeFiles`・画像の写し `ImageCopies`・死活 `Reachability`) と、ループの文脈 (`ChatContext`・`ChatState`)
   - `turn_loop.rs` / `agent_step.rs` / `llm_calls.rs`: ターンのループ (`run_turn`)、1 段、行の選び方と呼び出し

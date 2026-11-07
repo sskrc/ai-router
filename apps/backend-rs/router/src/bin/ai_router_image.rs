@@ -2,7 +2,7 @@
 //! (ai-router-upscale-job-2026-11-01.md).
 //!
 //! The router never decodes an image itself: a crafted file is read here, by
-//! a program the router starts as a converter (`rag_core::converter`: the
+//! a program the router starts as a converter (`ai_router_core::converter`: the
 //! converter user, an emptied environment, no network, a workspace of its
 //! own), the way RAG-System's backend hands its pictures to `rag_parse`. This
 //! is the only place of the crate that uses the `image` crate; a test of

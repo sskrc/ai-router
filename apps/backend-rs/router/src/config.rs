@@ -403,7 +403,7 @@ impl HarnessConfig {
             // The router reads no variable for its configuration, but what the unit
             // gives it (an `EnvironmentFile` an operator added a key to) is not for a
             // server to find (RS-18).
-            environment_names: rag_core::env::environment_names(),
+            environment_names: ai_router_core::env::environment_names(),
             hidden_places,
         }
     }

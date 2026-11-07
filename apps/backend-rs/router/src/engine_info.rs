@@ -18,11 +18,11 @@ use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
 use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel};
-use rag_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
-use rag_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
-use rag_core::ai_service_client::AiService;
-use rag_core::ai_services::{family_of, Family};
-use rag_core::config::AiEndpoint;
+use ai_router_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
+use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
+use ai_router_core::ai_service_client::AiService;
+use ai_router_core::ai_services::{family_of, Family};
+use ai_router_core::config::AiEndpoint;
 use crate::upscale_models::IMAGE_UPSCALE_MODELS;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -125,7 +125,7 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
         }
         ServiceKind::ImageGen => Some(Known::Picture),
         ServiceKind::Clip => match AiService::for_row(probes.ai.clone(), row).probe(ASK_TIMEOUT).await.outcome {
-            rag_core::http::ProbeOutcome::Answered(status) => {
+            ai_router_core::http::ProbeOutcome::Answered(status) => {
                 let model = status.pointer("/image_embedding/model").and_then(serde_json::Value::as_str).map(str::trim).filter(|model| !model.is_empty())?;
                 Some(Known::Clip { model: model.to_string() })
             }

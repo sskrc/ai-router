@@ -7,8 +7,8 @@
 use crate::capabilities::Availability;
 use crate::liveness::{Reach, Snapshot};
 use crate::policy::{Policy, ServiceKind};
-use rag_core::config::{llm_models, AiEndpoint, LlmModel, ThinkingLevel, ThinkingSupport};
-use rag_core::llm_bundles::{Capabilities as Abilities, ModelBundle};
+use ai_router_core::config::{llm_models, AiEndpoint, LlmModel, ThinkingLevel, ThinkingSupport};
+use ai_router_core::llm_bundles::{Capabilities as Abilities, ModelBundle};
 use serde::Serialize;
 
 /// What a request's `model` came to.

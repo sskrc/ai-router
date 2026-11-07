@@ -15,7 +15,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/backend-rs/contract/` | AI-Router の答えと問いの型 (`ai-contract`) |
 | `apps/backend-rs/host-contract/` | チャットのターンを呼ぶ側が読み書くもの: ツール・出来事・失敗 (`ai-host-contract`) |
 | `apps/backend-rs/harness/` | チャットのループと、AI-Router が自分で動かすツール (`ai-harness`) |
-| `apps/backend-rs/core/` | 基盤 (`rag-core`)。RAG-System の `rag-core` の写しで、このあと別々に直される |
+| `apps/backend-rs/core/` | 基盤 (`ai-router-core`)。RAG-System の `rag-core` の写しで、このあと別々に直される |
 | `apps/ai-router-admin/` | 管理画面 (`/ui/`) |
 | `apps/ai-router-sdk-ts/` | サーバー用の SDK (TypeScript) |
 | `apps/chat-ui/` | チャットの部品 (`<ai-chat>`) |

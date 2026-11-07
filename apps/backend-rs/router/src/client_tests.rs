@@ -17,7 +17,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::Json;
 use parking_lot::Mutex;
-use rag_core::ai_service_client::mock::{png_bytes, wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes, Behavior, MockEngine};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +28,7 @@ async fn serve(env: &Env, token: &str) -> RouterClient {
     let address = listener.local_addr().unwrap();
     let app = env.app.clone();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let clients = rag_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new(None).unwrap();
     RouterClient::of(&clients.ai, &format!("http://{address}/"), token).expect("an address and a token")
 }
 
@@ -131,7 +131,7 @@ async fn the_capabilities_are_read_and_follow_what_the_router_found() {
     assert_eq!(narrow.offered().collect::<Vec<_>>(), [ServiceKind::Ocr]);
 
     // A token the router does not know is a 401, and an address nothing answers at is not.
-    let clients = rag_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new(None).unwrap();
     let url = serve(&r.env, &token).await.base_url().to_string();
     let wrong = RouterClient::of(&clients.ai, &url, "air_not_a_token").unwrap().capabilities().await.unwrap_err();
     assert!(wrong.is_invalid_token() && !wrong.is_unreachable() && !wrong.is_temporary(), "{wrong}");
@@ -387,7 +387,7 @@ async fn a_short_token_is_made_and_it_is_narrower() {
         .unwrap();
     assert!(made.token.starts_with("airs_") && made.end_user == "alice" && made.ttl_seconds == 600);
     assert!(!format!("{made:?}").contains(&made.token), "the token is not printed");
-    let clients = rag_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new(None).unwrap();
     let short = RouterClient::of(&clients.ai, client.base_url(), &made.token).unwrap();
     assert_eq!(short.capabilities().await.unwrap().offered().collect::<Vec<_>>(), [ServiceKind::Ocr]);
     let widened = client

@@ -1,7 +1,7 @@
 # The typed client of AI-Router's API: what RAG-System, and any app that embeds
 # the AI features, calls it by (ai-router-2026-11-01.md section 10, step C1).
 #
-# It builds on ai-contract alone (rag-core is each side's own), and the router
+# It builds on ai-contract alone (ai-router-core is each side's own), and the router
 # builds on it for the types both sides read (`GET /v1/capabilities`): the
 # direction is client -> contract, router -> client, so nothing circles. When
 # the router moves to a repository of its own (step D2), this is the crate the

@@ -175,7 +175,7 @@ mod split_tests {
 #[cfg(test)]
 mod wav_tests {
     use super::*;
-    use rag_core::ai_service_client::mock::wav_bytes;
+    use ai_router_core::ai_service_client::mock::wav_bytes;
 
     #[test]
     fn pieces_join_into_one_wav_of_their_total_length() {

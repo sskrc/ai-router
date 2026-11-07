@@ -5,9 +5,9 @@
 
 use crate::config::TurnsConfig;
 use crate::policy::{Policy, ServiceKind};
-use rag_core::config::{llm_models, AiEndpoint};
-use rag_core::llm_bundles::ModelBundle;
-use rag_core::tool_policy::{mcp_provider, ToolPolicy, ToolProvider};
+use ai_router_core::config::{llm_models, AiEndpoint};
+use ai_router_core::llm_bundles::ModelBundle;
+use ai_router_core::tool_policy::{mcp_provider, ToolPolicy, ToolProvider};
 use std::collections::HashSet;
 
 /// What a turn is cut to by its token and its request.
@@ -209,7 +209,7 @@ mod tests {
     /// that may reach one, and a row it does not list not at all.
     #[test]
     fn the_table_is_cut_to_the_token() {
-        let rows = rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::parse_ai_endpoints(
             r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "a", "id": "local", "group": "gpu1"},
                 {"service": "ollama", "url": "http://127.0.0.1:11434", "model": "b", "id": "unlisted", "group": "gpu1"},
                 {"service": "openai", "url": "https://api.openai.com/v1", "model": "gpt", "id": "cloud", "group": "cloud"}]"#,

@@ -12,16 +12,16 @@
 //! the message (ai-router-2026-11-01.md section 6).
 
 use super::*;
-use rag_core::config::{
+use ai_router_core::config::{
     caption_models,
     LlmModel, DEFAULT_AI_ENDPOINT_GROUP,
 };
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::llm_bundles::{choose_member, chat_target, ChatTarget};
-use rag_core::llm_slots::Patience;
-use rag_core::row_choice::RowUse;
-use rag_core::llm::{LlmClient, LlmHttp, ReplySink};
-use rag_core::thinking::{ThinkingAsk, ThinkingLevel};
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::llm_bundles::{choose_member, chat_target, ChatTarget};
+use ai_router_core::llm_slots::Patience;
+use ai_router_core::row_choice::RowUse;
+use ai_router_core::llm::{LlmClient, LlmHttp, ReplySink};
+use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
 
 /// The row a turn runs on, and the use of its group the turn holds while it
 /// runs. `model_id` names a row, or a bundle (the member that takes the turn
@@ -146,7 +146,7 @@ impl TurnModels {
     /// tools.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(state: &ChatContext) -> Self {
-        let rows = rag_core::config::llm_models(&rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::llm_models(&ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "m", "id": "test-row"}]).to_string(),
         ), &Default::default());
         Self { client: client_for(state, &rows[0]), rows: Arc::new(rows), thinking: None, thinking_level: None }
@@ -167,7 +167,7 @@ pub struct StepEvents<'a> {
     pub tx: Option<&'a mpsc::Sender<Value>>,
     pub step: Option<usize>,
     /// Which drafts of a file being written go out (`tool_draft`).
-    pub drafts: rag_core::tool_draft::DraftThrottle,
+    pub drafts: ai_router_core::tool_draft::DraftThrottle,
 }
 
 impl ReplySink for StepEvents<'_> {
@@ -193,7 +193,7 @@ impl ReplySink for StepEvents<'_> {
 
     /// A file being written: which file, how many lines so far, never the
     /// text. Its own event: `tool_progress` is a tool's progress line.
-    async fn tool_draft(&mut self, draft: &rag_core::tool_draft::ToolDraft) {
+    async fn tool_draft(&mut self, draft: &ai_router_core::tool_draft::ToolDraft) {
         let Some(tx) = self.tx else { return };
         if !self.drafts.allows(draft, std::time::Instant::now()) {
             return;
@@ -255,7 +255,7 @@ pub async fn chat_once(
     // and nobody unloads the model while it answers
     // (ai-router-2026-11-01.md section 3). A hosted API has none to keep.
     let _model = tokio::select! {
-        held = rag_core::gpu_group::use_llm(client.row(), LeaseClass::Interactive, rag_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
+        held = ai_router_core::gpu_group::use_llm(client.row(), LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
         _ = until_turn_stopped() => return Ok(AssistantReply::default()),
     };
     state.llm_models.chat(client, messages, tools, stream, &mut sink, until_turn_stopped()).await
@@ -267,7 +267,7 @@ pub const TEST_UID: u32 = 1000;
 
 /// The user a call of `uid`'s is, for the order the row's slots are given in.
 pub fn slot_user(uid: u32) -> String {
-    rag_core::llm_slots::user_of_uid(uid)
+    ai_router_core::llm_slots::user_of_uid(uid)
 }
 
 /// How long a call waits for a slot of a row, as the settings say.
@@ -364,12 +364,12 @@ pub async fn analyze_image(
         .acquire(row, &slot_user(uid), slot_wait(state))
         .await
         .map_err(|timeout| timeout.to_string())?;
-    let _model = rag_core::gpu_group::use_llm(row, LeaseClass::Interactive, rag_core::gpu_group::CHAT_MODEL_WAIT)
+    let _model = ai_router_core::gpu_group::use_llm(row, LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT)
         .await
         .map_err(|busy| busy.to_string())?;
     state
         .llm_models
-        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), rag_core::http::INFERENCE_REQUEST_TIMEOUT)
+        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), ai_router_core::http::INFERENCE_REQUEST_TIMEOUT)
         .await
 }
 
@@ -435,14 +435,14 @@ pub mod test_server {
 mod chat_once_tests {
     use super::*;
     use crate::testing::test_chat;
-    use rag_core::config::LlmModel;
-    use rag_core::thinking::ThinkingLevel;
+    use ai_router_core::config::LlmModel;
+    use ai_router_core::thinking::ThinkingLevel;
 
     fn openai_row(base_url: String) -> LlmModel {
-        let rows = rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "openai", "url": base_url, "group": "cloud", "model": "m", "temperature": "", "context_length": 4096}]).to_string(),
         );
-        rag_core::config::llm_models(&rows, &Default::default()).remove(0)
+        ai_router_core::config::llm_models(&rows, &Default::default()).remove(0)
     }
 
     /// PA-194: a stop while the model streams ends the reply there, with
@@ -487,12 +487,12 @@ mod chat_once_tests {
         let state = test_chat().context;
         let group = format!("use-test-{}", Uuid::new_v4().simple());
         let base_url = test_server::slow_stream_server().await;
-        let rows = rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "openai", "url": base_url, "group": group, "model": "used-model", "temperature": "", "context_length": 4096}]).to_string(),
         );
-        let row = rag_core::config::llm_models(&rows, &Default::default()).remove(0);
+        let row = ai_router_core::config::llm_models(&rows, &Default::default()).remove(0);
         let users = || {
-            rag_core::arbiter::arbiter()
+            ai_router_core::arbiter::arbiter()
                 .gpu
                 .snapshot()
                 .into_iter()
@@ -572,10 +572,10 @@ mod chat_once_tests {
             let state = state.clone();
             let url = url.clone();
             async move {
-                let rows = rag_core::config::parse_ai_endpoints(
+                let rows = ai_router_core::config::parse_ai_endpoints(
                     &json!([{"service": "openai", "url": url, "group": "gpu1", "model": format!("m{limit}"), "max_parallel": limit}]).to_string(),
                 );
-                let client = client_for(&state, &rag_core::config::llm_models(&rows, &Default::default())[0]);
+                let client = client_for(&state, &ai_router_core::config::llm_models(&rows, &Default::default())[0]);
                 let calls = (0..3).map(|_| chat_once(&state, &client, TEST_UID, vec![], None, false, None, None));
                 futures::future::join_all(calls).await.into_iter().for_each(|reply| assert_eq!(reply.unwrap().content, "ok"));
             }
@@ -609,7 +609,7 @@ mod chat_once_tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(
+            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(
                 &json!([
                     {"service": "openai", "url": url, "group": "cloud", "model": "a", "id": "a", "thinking": "toggle", "thinking_level": "high", "thinking_levels": ["low", "high"]},
                     {"service": "openai", "url": url, "group": "cloud", "model": "b", "id": "b", "thinking": "toggle", "thinking_level": "low", "thinking_levels": ["medium", "high"]},
@@ -651,7 +651,7 @@ mod image_row_tests {
 
     fn chat_with_rows(rows: Value) -> TestChat {
         let chat = test_chat();
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&rows.to_string())));
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&rows.to_string())));
         chat
     }
 
@@ -669,7 +669,7 @@ mod image_row_tests {
         let chat = chat_with_rows(json!([local.clone(), other]));
         let state = chat.context.clone();
         let models = TurnModels::resolve(&state, Some("other")).unwrap();
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([local]).to_string())));
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([local]).to_string())));
         assert_eq!(models.row().id, "other");
         assert!(models.row().confirm_reads);
         assert_eq!(models.rows().len(), 2);
@@ -720,7 +720,7 @@ mod image_row_tests {
     /// line), without the text, and not on every token.
     #[tokio::test]
     async fn a_draft_is_its_own_event_and_is_thinned_out() {
-        use rag_core::tool_draft::ToolDraft;
+        use ai_router_core::tool_draft::ToolDraft;
         let (tx, mut rx) = mpsc::channel(64);
         let mut sink = StepEvents { tx: Some(&tx), step: Some(2), drafts: Default::default() };
         let draft = |lines: usize| ToolDraft { index: 1, tool: "write_file".into(), target: Some("/a.md".into()), lines, bytes: lines * 9 };
@@ -746,7 +746,7 @@ mod image_row_tests {
 mod bundle_tests {
     use super::*;
     use crate::testing::{test_chat, TestChat};
-    use rag_core::llm_bundles::ModelBundle;
+    use ai_router_core::llm_bundles::ModelBundle;
 
     /// Three rows, `a`, `bb` and `ccc`, on groups of their own, and a bundle
     /// `trio` of them in that order; the settings' chat default is the
@@ -758,10 +758,10 @@ mod bundle_tests {
             .map(|(id, url)| json!({"service": "openai", "url": url, "group": format!("bundle-{id}"), "model": format!("m-{id}"), "id": id, "temperature": ""}))
             .collect();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&Value::Array(rows).to_string()));
+            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&Value::Array(rows).to_string()));
             layer.ai_model_bundles = Some(vec![ModelBundle { id: "trio".to_string(), label: Some("Trio".to_string()), members: vec!["a".into(), "bb".into(), "ccc".into()] }]);
             if default_bundle {
-                layer.ai_assignments = Some(rag_core::ai_backends::AiAssignments { chat: Some("trio".to_string()), ..Default::default() });
+                layer.ai_assignments = Some(ai_router_core::ai_backends::AiAssignments { chat: Some("trio".to_string()), ..Default::default() });
             }
         });
         chat
@@ -805,16 +805,16 @@ mod bundle_tests {
 mod slot_tests {
     use super::*;
     use crate::testing::test_chat;
-    use rag_core::config::LlmModel;
+    use ai_router_core::config::LlmModel;
 
     /// A row of one slot, its server somewhere nothing listens: a call that
     /// gets the slot fails at the connection, one that does not fails at the
     /// wait.
     fn one_slot_row() -> LlmModel {
-        let rows = rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "slot-tests", "model": "m", "id": "slot-row", "temperature": ""}]).to_string(),
         );
-        rag_core::config::llm_models(&rows, &Default::default()).remove(0)
+        ai_router_core::config::llm_models(&rows, &Default::default()).remove(0)
     }
 
     fn state_waiting(seconds: u64) -> ChatContext {
@@ -884,7 +884,7 @@ mod slot_tests {
         assert!(!error.contains("busy"), "with the slot free it reaches the server: {error}");
     }
 
-    use rag_core::http::{endless_server, AI_RESPONSE_MAX_BYTES};
+    use ai_router_core::http::{endless_server, AI_RESPONSE_MAX_BYTES};
 
     /// SE-60: the reply to a vision request is read up to a limit, as the
     /// OpenAI-compatible side is; an Ollama that never ends the body does not
@@ -893,10 +893,10 @@ mod slot_tests {
     async fn an_endless_ollama_vision_reply_is_cut_at_the_limit() {
         let state = test_chat().context;
         let server = endless_server::serve().await;
-        let rows = rag_core::config::parse_ai_endpoints(
+        let rows = ai_router_core::config::parse_ai_endpoints(
             &json!([{"service": "ollama", "url": server.url, "group": "gpu1", "model": "m"}]).to_string(),
         );
-        let row = rag_core::config::llm_models(&rows, &Default::default()).remove(0);
+        let row = ai_router_core::config::llm_models(&rows, &Default::default()).remove(0);
         let result = endless_server::within(analyze_image(&state, &row, 1000, b"x", "image/png", "q")).await;
         assert!(result.unwrap_err().contains("larger than"));
         server.assert_read_at_most(AI_RESPONSE_MAX_BYTES);

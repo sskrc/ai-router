@@ -10,7 +10,7 @@
 //!
 //! The router never reads the picture itself. Everything that decodes or
 //! encodes a stranger's bytes is `ai_router_image`, a child started as a
-//! converter (`rag_core::converter`) in a workspace shared by the child, the
+//! converter (`ai_router_core::converter`) in a workspace shared by the child, the
 //! upscaler and the child again:
 //!
 //! 1. `prepare`: the picture upright, as 8-bit RGB `input.png`; its alpha, when
@@ -24,10 +24,10 @@
 //! the result (its sides) and the file, copied out without following links.
 
 use crate::config::UpscaleConfig;
-use rag_core::config::AiEndpoint;
-use rag_core::converter::{Converter, Workspace};
+use ai_router_core::config::AiEndpoint;
+use ai_router_core::converter::{Converter, Workspace};
 use crate::upscale_models::{ImageUpscaleModelSpec, DEFAULT_BINARY};
-use rag_core::process::{for_each_line, GroupedChild};
+use ai_router_core::process::{for_each_line, GroupedChild};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -188,7 +188,7 @@ impl Upscaler {
         let fd = child.input(source);
         child.args(["copy", "--fd", &fd.to_string(), "--max-edge", &max_edge.to_string(), "--out", COPY]).limit_address_space(PREPARE_ADDRESS_SPACE);
         self.ask(child, PICTURE_LIMIT).await?;
-        let copied = rag_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(COPY, &mut file, max_bytes));
+        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(COPY, &mut file, max_bytes));
         copied.map(|_| ()).map_err(|error| {
             let _ = std::fs::remove_file(dest);
             tracing::warn!(%error, "a picture's copy could not be copied out");
@@ -383,7 +383,7 @@ impl Upscaler {
             return Err(Failure::Cancelled);
         }
         report(0.98, "saving");
-        let copied = rag_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(made, &mut file, max_bytes));
+        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(made, &mut file, max_bytes));
         match copied {
             Ok(_) => Ok(()),
             Err(error) => {

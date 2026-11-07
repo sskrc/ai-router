@@ -8,8 +8,8 @@
 //! as the compatible API does.
 
 use super::*;
-use rag_core::llm::{LlmClient, ModelCatalog, ReplySink};
-use rag_core::ollama::{Ollama, PullModel, Pulls};
+use ai_router_core::llm::{LlmClient, ModelCatalog, ReplySink};
+use ai_router_core::ollama::{Ollama, PullModel, Pulls};
 use std::future::Future;
 
 /// A server that is never asked to fetch a model.

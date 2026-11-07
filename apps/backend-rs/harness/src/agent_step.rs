@@ -19,7 +19,7 @@
 //! they were called (`Batch`, ai-router-2026-11-01.md A4).
 
 use super::*;
-use rag_core::config::LlmModel;
+use ai_router_core::config::LlmModel;
 
 /// Who runs the loop.
 pub enum AgentRole<'a> {
@@ -724,8 +724,8 @@ impl<'a> AgentLoop<'a> {
 mod tests {
     use super::*;
     use crate::testing::{files_hosts, test_chat};
-    use rag_core::config::parse_ai_endpoints;
-    use rag_core::llm::ContextUsage;
+    use ai_router_core::config::parse_ai_endpoints;
+    use ai_router_core::llm::ContextUsage;
 
     /// A chat completions server that streams its replies in order, one a
     /// request.

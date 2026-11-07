@@ -271,7 +271,7 @@ pub fn reads_storage(index: &ToolIndex, name: &str, arguments: &Value) -> bool {
 /// child's own model reads the result (SD-73).
 pub fn read_confirmation_card_seen_by(
     index: &ToolIndex,
-    row: &rag_core::config::LlmModel,
+    row: &ai_router_core::config::LlmModel,
     seen_by: &[&str],
     confirm: bool,
     call: &ToolCall,
@@ -541,7 +541,7 @@ mod tests {
 mod read_confirmation_tests {
     use super::*;
     use crate::testing::{files_hosts, test_chat_with_files as test_chat};
-    use rag_core::config::{llm_models, parse_ai_endpoints, RowReach};
+    use ai_router_core::config::{llm_models, parse_ai_endpoints, RowReach};
 
     fn call(name: &str, arguments: Value) -> ToolCall {
         ToolCall {
@@ -552,7 +552,7 @@ mod read_confirmation_tests {
     }
 
     /// What `read_confirmation_card_seen_by` makes for a row that sees its result alone.
-    fn read_confirmation_card(row: &rag_core::config::LlmModel, confirm: bool, call: &ToolCall, step: usize, selected_parent_path: &str, policy: &ApprovalPolicy, language: language::Language) -> Option<ToolResult> {
+    fn read_confirmation_card(row: &ai_router_core::config::LlmModel, confirm: bool, call: &ToolCall, step: usize, selected_parent_path: &str, policy: &ApprovalPolicy, language: language::Language) -> Option<ToolResult> {
         read_confirmation_card_seen_by(&files_hosts().index(), row, &[row.id.as_str()], confirm, call, step, selected_parent_path, policy, language)
     }
 
@@ -695,7 +695,7 @@ mod read_confirmation_tests {
         assert_eq!(pending["approval_key"], "read_tool:child+parent:read_file");
 
         let allowed = ApprovalPolicy { full_access: false, auto_kinds: ["read_tool:child+parent:read_file".to_string()].into() };
-        let card_for = |row: &rag_core::config::LlmModel, seen: &[&str], policy: &ApprovalPolicy| {
+        let card_for = |row: &ai_router_core::config::LlmModel, seen: &[&str], policy: &ApprovalPolicy| {
             read_confirmation_card_seen_by(&files_hosts().index(), row, seen, true, &read, 1, "/", policy, language::Language::Ja)
         };
         assert!(card_for(parent, &["parent", "child"], &allowed).is_none());

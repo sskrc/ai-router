@@ -24,11 +24,11 @@ use crate::files::FileError;
 use crate::inputs::Input;
 use crate::jobs::{self, Output};
 use crate::sniff::Kind;
-use rag_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
-use rag_core::ai_service_client::music::{MusicAskWire, MusicEngine};
-use rag_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
-use rag_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
-use rag_core::arbiter::media::MediaJobClass;
+use ai_router_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
+use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine};
+use ai_router_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
+use ai_router_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
+use ai_router_core::arbiter::media::MediaJobClass;
 use crate::upscale_models::ImageUpscaleModelSpec;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -177,7 +177,7 @@ async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, option
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
     stage(state, id, None, "extracting");
     let wav = Temp::new(state)?;
-    rag_core::transcription::extract_audio_section_wav(&input.path, wav.path(), 0.0, SEPARATION_MAX_SECONDS, MediaJobClass::ConvertMedia).await.map_err(|error| {
+    ai_router_core::transcription::extract_audio_section_wav(&input.path, wav.path(), 0.0, SEPARATION_MAX_SECONDS, MediaJobClass::ConvertMedia).await.map_err(|error| {
         let said: String = error.chars().take(200).collect();
         tracing::warn!(row = call.row_id, error = %said, "a recording could not be made into the engine's WAV");
         Failure::Code("conversion_failed")
@@ -192,7 +192,7 @@ async fn separate(state: &AppState, call: &Call, id: &str, input: &Input, option
     // seen by `finish`, which deletes the engine's job by that id.
     let started = service.separate(wav.path(), options, START_TIMEOUT).await.map_err(|error| engine_failed(call, &error))?;
     let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), Some("separating"));
-    let shape = |_: &rag_core::ai_service_client::RemoteOutput| Some((OutputShape::Audio, separation_stem_max_bytes(wav_bytes)));
+    let shape = |_: &ai_router_core::ai_service_client::RemoteOutput| Some((OutputShape::Audio, separation_stem_max_bytes(wav_bytes)));
     let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
     drop(wav);
     stage(state, id, Some(1.0), "receiving");
@@ -219,12 +219,12 @@ async fn cover_flac(call: &Call, source: &Path, dest: &Path) -> Result<(), Failu
         tracing::warn!(row = call.row_id, what, "a recording could not be made into the cover's FLAC");
         Failure::Code("conversion_failed")
     };
-    let file = rag_core::converter::create_output(dest).map_err(|_| failed("create"))?;
-    let mut command = rag_core::ffmpeg::ffmpeg();
+    let file = ai_router_core::converter::create_output(dest).map_err(|_| failed("create"))?;
+    let mut command = ai_router_core::ffmpeg::ffmpeg();
     command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin"]);
     command.ffmpeg_input(source);
     command.args(["-t", &format!("{COVER_MAX_SECONDS:.3}"), "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", &COVER_RATE.to_string(), "-c:a", "flac"]);
-    let format = rag_core::ffmpeg::output_format_args("flac").ok_or_else(|| failed("format"))?;
+    let format = ai_router_core::ffmpeg::output_format_args("flac").ok_or_else(|| failed("format"))?;
     command.ffmpeg_output(&file, format);
     let output = command.run_media(CONVERT_TIMEOUT, MediaJobClass::ConvertMedia).await.map_err(|_| failed("run"))?;
     if !output.status.success() {

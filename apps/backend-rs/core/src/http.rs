@@ -586,8 +586,8 @@ mod tests {
     }
 
     /// The capped read is written twice, here and in the AI-Router client's
-    /// `body.rs` (the client does not build on rag-core, so the app that takes
-    /// that crate does not take rag-core with it). The two repositories cannot
+    /// `body.rs` (the client does not build on ai-router-core, so the app that takes
+    /// that crate does not take ai-router-core with it). The two repositories cannot
     /// read each other's file, so the same test, with the same cases, is in
     /// both: a read that one keeps to and the other does not shows here first.
     /// When this fails, make the same change to the other copy and to this test
@@ -900,7 +900,7 @@ mod tests {
             panic!("an item under #[cfg(test)] has no end");
         }
 
-        // What rag-core keeps for the tests of both crates is test code too.
+        // What ai-router-core keeps for the tests of both crates is test code too.
         let text = &text.replace(crate::source_scan::TEST_SUPPORT, "#[cfg(test)]");
         let mut out = String::new();
         let mut rest = text.as_str();

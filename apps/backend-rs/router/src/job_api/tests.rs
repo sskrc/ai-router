@@ -4,8 +4,8 @@
 
 use crate::testing::{Answer, Env, WIDE_FILES};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::{png_bytes, timed_music, wav_bytes, Behavior, MockEngine};
-use rag_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
+use ai_router_core::ai_service_client::mock::{png_bytes, timed_music, wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 use std::time::Duration;
 

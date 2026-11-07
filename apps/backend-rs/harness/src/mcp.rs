@@ -12,7 +12,7 @@ pub struct McpToolMapping {
     /// The server's `readOnlyHint` for the tool (a meta-tool of the host is not).
     pub read_only: bool,
 }
-use rag_core::tool_policy::{mcp_provider, ToolPolicy};
+use ai_router_core::tool_policy::{mcp_provider, ToolPolicy};
 use rust_mcp_sdk::error::McpSdkError;
 use rust_mcp_sdk::TransportError;
 use sha1::{Digest, Sha1};
@@ -426,11 +426,11 @@ pub const STDIO_KEPT_ENV: &[&str] = &["PATH", "HOME", "LANG"];
 /// (The user and its home are setup/constants.json's, common::setup_constants.)
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn mcp_user() -> &'static str {
-    rag_core::setup_constants::get().mcp_user.as_str()
+    ai_router_core::setup_constants::get().mcp_user.as_str()
 }
 
 pub fn mcp_home() -> &'static str {
-    rag_core::setup_constants::get().mcp_home.as_str()
+    ai_router_core::setup_constants::get().mcp_home.as_str()
 }
 
 /// The user the tests become when they run as root, and where they start:
@@ -687,7 +687,7 @@ pub fn sweep_processes_of(uid: u32, gid: u32) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let _ = rag_core::process::run_blocking(command, Duration::from_secs(10));
+    let _ = ai_router_core::process::run_blocking(command, Duration::from_secs(10));
 }
 
 pub fn mcp_transport_options(timeout: Duration) -> TransportOptions {
@@ -784,12 +784,12 @@ pub fn path_to_file_uri(path: &str) -> Option<String> {
 
 pub fn expand_user_path(path: &str) -> std::path::PathBuf {
     if path == "~" {
-        if let Some(home) = rag_core::data_dir::home() {
+        if let Some(home) = ai_router_core::data_dir::home() {
             return home;
         }
     }
     if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = rag_core::data_dir::home() {
+        if let Some(home) = ai_router_core::data_dir::home() {
             return home.join(rest);
         }
     }
@@ -2552,7 +2552,7 @@ mod launch_tests {
 #[cfg(test)]
 mod server_free_tests {
     use super::*;
-    use rag_core::tool_policy::ToolPolicy;
+    use ai_router_core::tool_policy::ToolPolicy;
 
     #[cfg(test)]
     mod status_tests {
@@ -2679,10 +2679,10 @@ mod server_free_tests {
         /// A refresh that had settled, the way `execute_operation` finds it: the
         /// cache is fresh, so no server is started.
         async fn host_with(tool_map: Vec<(&str, McpToolMapping)>) -> Arc<McpHost> {
-            rag_core::env::set_for_test("AI_MCP_ENABLED", None);
-            rag_core::env::set_for_test("AI_MCP_CONFIG_PATH", None);
-            rag_core::env::set_for_test("AI_MCP_ROOTS_JSON", None);
-            rag_core::env::set_for_test("AI_MCP_CONFIG_JSON", Some("{}"));
+            ai_router_core::env::set_for_test("AI_MCP_ENABLED", None);
+            ai_router_core::env::set_for_test("AI_MCP_CONFIG_PATH", None);
+            ai_router_core::env::set_for_test("AI_MCP_ROOTS_JSON", None);
+            ai_router_core::env::set_for_test("AI_MCP_CONFIG_JSON", Some("{}"));
             let host = Arc::new(McpHost::default());
             {
                 let mut state = host.state.lock().await;
@@ -2836,7 +2836,7 @@ mod server_free_tests {
                 &json!({"command": "/bin/sh", "args": ["-c", "id -u; id -G; echo $HOME; grep NoNewPrivs /proc/self/status; pwd; ls /proc/$$/fd | tr '\\n' ' '"]}),
             )
             .unwrap();
-            let (command, args) = stdio_launch_taking_out(&spec, rag_core::env::environment_names()).unwrap();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
             // `env` first, whoever this is (SD-64); `setpriv` after it as root.
             assert!(command.ends_with("env"), "{command}");
             // SAFETY: no arguments.
@@ -2909,7 +2909,7 @@ mod server_free_tests {
                 )]}),
             )
             .unwrap();
-            let (command, args) = stdio_launch_taking_out(&spec, rag_core::env::environment_names()).unwrap();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
             let output = std::process::Command::new(&command).args(&args).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let printed = String::from_utf8_lossy(&output.stdout).to_string();
@@ -2969,7 +2969,7 @@ mod server_free_tests {
             // not in this process's, which the other tests share.
             const KEY: &str = "RAG_TEST_SD64_INTERNAL_TOKEN";
             let spec = McpServerSpec::from_value("probe", &json!({"command": "/bin/true", "env": {"MCP_SERVER_KEY": "its-own-key"}})).unwrap();
-            let mut names = rag_core::env::environment_names();
+            let mut names = ai_router_core::env::environment_names();
             names.push(KEY.to_string());
             let (command, mut args) = stdio_launch_taking_out(&spec, names).unwrap();
             let at = args.iter().position(|arg| arg.ends_with("setpriv")).expect("setpriv is in the launch");
@@ -3050,7 +3050,7 @@ mod server_free_tests {
         /// the inherited environment, then the arguments.
         #[test]
         fn a_stdio_server_starts_without_the_backends_environment() {
-            rag_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
+            ai_router_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
             let spec = McpServerSpec::from_value(
                 "probe",
                 &json!({
@@ -3060,15 +3060,15 @@ mod server_free_tests {
                 }),
             )
             .unwrap();
-            let before = rag_core::env::environment_names();
-            let (command, args) = stdio_launch_taking_out(&spec, rag_core::env::environment_names()).unwrap();
+            let before = ai_router_core::env::environment_names();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
             assert!(!args.iter().any(|arg| arg.contains("its-own-key")), "values stay off the command line: {args:?}");
             let output = std::process::Command::new(&command)
                 .envs(&spec.env)
                 .args(&args)
                 .output()
                 .unwrap();
-            rag_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", None);
+            ai_router_core::env::set_for_test("RAG_TEST_SR69_INTERNAL_TOKEN", None);
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
             let names = seen
@@ -3418,7 +3418,7 @@ mod server_free_tests {
             let chat = test_chat_with_images();
             let state = chat.context.clone();
             let row = |id: &str, images: bool| json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu1", "model": "m", "id": id, "images": images});
-            chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([row("sees", true), row("blind", false)]).to_string())));
+            chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([row("sees", true), row("blind", false)]).to_string())));
             let turn = TurnRecord { session_id: "s1".to_string(), assistant_message_id: "m1".to_string() };
             let probe = Probe::new();
             let host = Arc::new(McpHost::with_config(probe.config(false), Duration::from_secs(60)));

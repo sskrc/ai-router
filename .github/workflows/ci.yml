@@ -1,6 +1,6 @@
 # AI-Router の CI。RAG-System の CI から、AI-Router の分だけを持ってきた (ai-router-split-2026-11-02.md)。
 # - backend    : cargo test --workspace / cargo check --workspace --bins / cargo clippy -D warnings。
-#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・ai-harness・ai-router・rag-core。
+#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・ai-harness・ai-router・ai-router-core。
 # - frontend   : 直下の pnpm の workspace を入れて、ui-kit・chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く
 #                組み込みの例の headless Chrome での確かめ)・ai-types (typecheck)・管理画面・SDK・最小の例。
 # - router-e2e : 本物の ai_router を使い捨ての DB で起こし、最小の例と管理画面を headless Chrome で通す。

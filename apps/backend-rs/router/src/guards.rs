@@ -1,5 +1,5 @@
 //! What the crate may not become: the plan puts it in a repository of its own
-//! (ai-router-2026-11-01.md section 10), so it builds on `rag-core` and never
+//! (ai-router-2026-11-01.md section 10), so it builds on `ai-router-core` and never
 //! on the backend, and it reads its settings from the file and the database,
 //! not from the environment.
 
@@ -75,7 +75,7 @@ fn the_router_does_not_decode_pictures_itself() {
 
 /// Only yt-dlp keeps the network: no other code of the crate starts a converter
 /// with it, and that one goes through the proxy of public addresses (the
-/// backend's own rule, `rag-core`'s `only_yt_dlp_keeps_the_network`, for the
+/// backend's own rule, `ai-router-core`'s `only_yt_dlp_keeps_the_network`, for the
 /// files that crate does not scan).
 #[test]
 fn only_yt_dlp_keeps_the_network() {

@@ -3,13 +3,13 @@
 //! HTTP request), and how many calls run at once. The harness's own type
 //! (ai-router-split-2026-11-02.md 1-h): the router makes it from its file and the
 //! token's policy (`router::turns::settings`), a test makes it in memory
-//! (`testing::MemorySettings`). The backend's settings (`rag_core::settings`)
+//! (`testing::MemorySettings`). The backend's settings (`ai_router_core::settings`)
 //! have none of these rows.
 
-use rag_core::ai_backends::AiAssignments;
-use rag_core::config::{AiEndpoint, LlmModel};
-use rag_core::llm_bundles::ModelBundle;
-use rag_core::tool_policy::ToolPolicy;
+use ai_router_core::ai_backends::AiAssignments;
+use ai_router_core::config::{AiEndpoint, LlmModel};
+use ai_router_core::llm_bundles::ModelBundle;
+use ai_router_core::tool_policy::ToolPolicy;
 
 /// The settings of one turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,7 +56,7 @@ impl TurnSettings {
     /// The LLM rows, with what the assignments use each for. When the chat's
     /// default is a bundle (`chat_default_bundle`), no row is the default.
     pub fn llm_models(&self) -> Vec<LlmModel> {
-        let mut models = rag_core::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
+        let mut models = ai_router_core::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
         if self.chat_default_bundle().is_some() {
             for model in &mut models {
                 model.chat_default = false;
@@ -72,22 +72,22 @@ impl TurnSettings {
         if self.ai_endpoints.iter().any(|row| row.id.as_deref() == Some(id)) {
             return None;
         }
-        let models = rag_core::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
+        let models = ai_router_core::config::llm_models(&self.ai_endpoints, &self.ai_assignments);
         self.ai_model_bundles.iter().find(|bundle| bundle.id == id && !bundle.rows(&models).is_empty())
     }
 
     /// The rows of `family`, in the table's order.
-    pub fn family_rows(&self, family: rag_core::ai_services::Family) -> Vec<AiEndpoint> {
-        rag_core::config::endpoints_for_family(&self.ai_endpoints, family)
+    pub fn family_rows(&self, family: ai_router_core::ai_services::Family) -> Vec<AiEndpoint> {
+        ai_router_core::config::endpoints_for_family(&self.ai_endpoints, family)
     }
 
     /// What is wrong with these, as the router's file and the admin's saving
     /// say it: each row, and the bundles together with the rows.
-    pub fn validate(&self) -> Vec<rag_core::settings::SettingError> {
+    pub fn validate(&self) -> Vec<ai_router_core::settings::SettingError> {
         let mut errors = Vec::new();
-        rag_core::config::check_ai_endpoints(&self.ai_endpoints, &mut errors);
-        rag_core::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
-        rag_core::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
+        ai_router_core::config::check_ai_endpoints(&self.ai_endpoints, &mut errors);
+        ai_router_core::llm_bundles::check_model_bundles(&self.ai_model_bundles, &self.ai_endpoints, &mut errors);
+        ai_router_core::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
         errors
     }
 }
@@ -132,7 +132,7 @@ impl TurnSettingsLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rag_core::settings::{Invalid, SettingValue};
+    use ai_router_core::settings::{Invalid, SettingValue};
     use std::collections::BTreeMap;
 
     /// The bundles are a setting of their own: read from JSON, checked against

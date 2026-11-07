@@ -43,6 +43,7 @@ name = "ai-harness"
 version = "0.2.0"
 dependencies = [
  "ai-host-contract",
+ "ai-router-core",
  "async-trait",
  "axum",
  "base64",
@@ -52,7 +53,6 @@ dependencies = [
  "hex",
  "libc",
  "parking_lot",
- "rag-core",
  "regex",
  "reqwest",
  "rust-mcp-sdk",
@@ -90,6 +90,7 @@ version = "0.2.0"
 dependencies = [
  "ai-harness",
  "ai-router-client",
+ "ai-router-core",
  "async-trait",
  "axum",
  "base64",
@@ -99,7 +100,6 @@ dependencies = [
  "hmac",
  "image",
  "parking_lot",
- "rag-core",
  "rand 0.8.6",
  "reqwest",
  "rusqlite",
@@ -129,6 +129,44 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "ai-router-core"
+version = "0.2.0"
+dependencies = [
+ "ai-contract",
+ "ai-host-contract",
+ "argon2",
+ "async-trait",
+ "axum",
+ "base64",
+ "bytes",
+ "chrono",
+ "futures",
+ "hex",
+ "hmac",
+ "libc",
+ "mime_guess",
+ "parking_lot",
+ "rand 0.8.6",
+ "regex",
+ "reqwest",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "url",
+ "users",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -1529,44 +1567,6 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
-
-[[package]]
-name = "rag-core"
-version = "0.2.0"
-dependencies = [
- "ai-contract",
- "ai-host-contract",
- "argon2",
- "async-trait",
- "axum",
- "base64",
- "bytes",
- "chrono",
- "futures",
- "hex",
- "hmac",
- "libc",
- "mime_guess",
- "parking_lot",
- "rand 0.8.6",
- "regex",
- "reqwest",
- "roxmltree",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
- "tracing-subscriber",
- "ts-rs",
- "url",
- "users",
- "uuid",
- "zip",
-]
 
 [[package]]
 name = "rand"

@@ -11,7 +11,7 @@ use crate::tokens;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
-use rag_core::llm::LlmHttp;
+use ai_router_core::llm::LlmHttp;
 use serde_json::Value;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -81,10 +81,10 @@ impl Env {
         if rows.as_array().is_some_and(|rows| !rows.is_empty()) {
             crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
         }
-        let mut serving = Serving::new(LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
+        let mut serving = Serving::new(LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default());
         configure(&mut serving);
         let mut state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
-        state.turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), turns, &harness, Vec::new());
+        state.turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), turns, &harness, Vec::new());
         Self { app: api::router(state.clone()), state, db }
     }
 
@@ -97,7 +97,7 @@ impl Env {
     /// asked what it can do (`engine_info::warm`).
     pub async fn learn(&self) {
         let rows = crate::endpoints::load(&self.db).unwrap();
-        let clients = rag_core::http::Clients::new(None).unwrap();
+        let clients = ai_router_core::http::Clients::new(None).unwrap();
         let probes = crate::liveness::Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
         let register = crate::engine_info::warm(&probes, &rows, |_| Reach::Up, crate::util::now_ms()).await;
         self.state.liveness.learned(register);

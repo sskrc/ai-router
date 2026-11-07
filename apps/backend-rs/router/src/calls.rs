@@ -30,11 +30,11 @@ use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowPermit};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
-use rag_core::ai_services::{family_of, Family};
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::config::AiEndpoint;
-use rag_core::gpu_group::{endpoint_key, takes_gpu, use_key_in, ModelHeld};
-use rag_core::llm_slots::{LlmSlot, Patience};
+use ai_router_core::ai_services::{family_of, Family};
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::config::AiEndpoint;
+use ai_router_core::gpu_group::{endpoint_key, takes_gpu, use_key_in, ModelHeld};
+use ai_router_core::llm_slots::{LlmSlot, Patience};
 use std::time::Duration;
 
 /// What a call asks for.
@@ -155,7 +155,7 @@ impl Call {
             tracing::error!(%error, "the endpoint table could not be read");
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         })?;
-        let row = crate::upscale::row(&rag_core::arbiter::local_group(&rows));
+        let row = crate::upscale::row(&ai_router_core::arbiter::local_group(&rows));
         let row_id = row.id.clone().unwrap_or_default();
         Ok(Call { token: token.clone(), owner: crate::files::owner_of(token), class, row, row_id, window: None, _permit: permit })
     }

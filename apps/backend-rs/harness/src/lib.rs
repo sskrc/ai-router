@@ -1,7 +1,7 @@
 //! The chat's harness: the loop of a turn and the tools it runs itself
 //! (ai-router-2026-11-01.md B5).
 //!
-//! The harness builds on `rag-core` alone, never on `fs` (the backend): the
+//! The harness builds on `ai-router-core` alone, never on `fs` (the backend): the
 //! two are to live in different repositories (section 10 of the plan), and
 //! `guards` keeps the direction. What the loop needs of the app that runs it
 //! it is given: the settings now, the cards waiting for a click and the files
@@ -33,7 +33,7 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-use rag_core::llm::{AssistantReply, ContextUsage, ToolCall};
+use ai_router_core::llm::{AssistantReply, ContextUsage, ToolCall};
 use crate::text::{normalize_whitespace, trim_text};
 
 // What an app that calls a turn reads and writes lives in the host contract; the

@@ -29,8 +29,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine as _;
-use rag_core::ai_service_client::heavy::IMAGE_OUTPUT_MAX_BYTES;
-use rag_core::ai_service_client::{AiService, ImageRequest, OutputShape};
+use ai_router_core::ai_service_client::heavy::IMAGE_OUTPUT_MAX_BYTES;
+use ai_router_core::ai_service_client::{AiService, ImageRequest, OutputShape};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -127,7 +127,7 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
     let cancel = CancellationToken::new();
     let _ends_with_the_call = cancel.clone().drop_guard();
     let started = service.generate_image(&request, START_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
-    let shape = |output: &rag_core::ai_service_client::RemoteOutput| output.name.starts_with("image-").then_some((OutputShape::Png, IMAGE_OUTPUT_MAX_BYTES));
+    let shape = |output: &ai_router_core::ai_service_client::RemoteOutput| output.name.starts_with("image-").then_some((OutputShape::Png, IMAGE_OUTPUT_MAX_BYTES));
     let mut finished = engine_jobs::finish(&service, &started, &cancel, &state.files, shape, |_| {}).await.map_err(|error| upstream_failed(&call.row, &error))?;
     if finished.made.len() != count as usize {
         return Err(upstream_failed(&call.row, "the engine made another number of pictures than asked"));

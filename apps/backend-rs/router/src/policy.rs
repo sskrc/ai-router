@@ -8,14 +8,14 @@
 //! default.
 
 use crate::error::{Error, Result};
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::config::{row_reach, AiEndpoint, RowReach};
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::config::{row_reach, AiEndpoint, RowReach};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The kinds of service a policy lists (`Policy::services`): `rag_core`'s, which
+/// The kinds of service a policy lists (`Policy::services`): `ai_router_core`'s, which
 /// the client and the app read too.
-pub use rag_core::ai_services::ServiceKind;
+pub use ai_router_core::ai_services::ServiceKind;
 
 /// How many calls of each class the token may have running at once: the client's
 /// type, which the capabilities answer carries.
@@ -298,7 +298,7 @@ mod tests {
     /// to `deploy/ai-services.json` is not left without a place in the policy.
     #[test]
     fn every_service_of_the_list_has_a_kind() {
-        for name in rag_core::ai_services::names() {
+        for name in ai_router_core::ai_services::names() {
             assert!(ServiceKind::of_service(name).is_some(), "{name} has no ServiceKind");
         }
         for kind in ServiceKind::ALL {

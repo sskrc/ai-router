@@ -13,7 +13,7 @@
 //! (security-review-fixes-2026-10-10.md SD-70).
 
 use super::*;
-use rag_core::config::{default_chat_model, find_llm_model};
+use ai_router_core::config::{default_chat_model, find_llm_model};
 use std::sync::Mutex;
 
 // How an answered card turned out, as the client says it, is the contract's
@@ -564,7 +564,7 @@ mod tests {
     /// Two rows of the table, `row-x` (the default) and `row-y`.
     fn two_rows(chat: &crate::testing::TestChat) {
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(
+            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(
                 &json!([
                     {"service": "openai", "url": "http://127.0.0.1:1", "group": "g0", "model": "m", "id": "row-x", "confirm_reads": true},
                     {"service": "openai", "url": "http://127.0.0.1:2", "group": "g1", "model": "m", "id": "row-y", "confirm_reads": true},

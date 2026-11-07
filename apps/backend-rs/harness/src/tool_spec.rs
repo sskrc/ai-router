@@ -14,9 +14,9 @@
 //! argument shown is in the tool's schema.
 
 use super::*;
-use rag_core::ai_services::Family;
-use rag_core::config::LlmModel;
-use rag_core::tool_policy::{ToolPolicy, ToolProvider as P};
+use ai_router_core::ai_services::Family;
+use ai_router_core::config::LlmModel;
+use ai_router_core::tool_policy::{ToolPolicy, ToolProvider as P};
 
 // A tool's failure is the contract's: the app's tools answer with it too.
 pub use ai_host_contract::tool_error::{Failure, ToolError};
@@ -127,12 +127,12 @@ pub fn disabled_error(tool: &str) -> ToolError {
 /// What the harness asks of the register of what answers: whether the server
 /// of a row may be given work (`RowLiveness`), and what a music engine said it
 /// makes, for the definition of the tool that asks it.
-pub trait Reachability: rag_core::row_choice::RowLiveness + Send + Sync {
+pub trait Reachability: ai_router_core::row_choice::RowLiveness + Send + Sync {
     /// What the machine says (the web search, the sandbox): the answers the
     /// definitions and the switches of the tools are made by.
     fn deployment(&self) -> &dyn Deployment;
 
-    fn music_capabilities(&self, service: &str, url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities>;
+    fn music_capabilities(&self, service: &str, url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities>;
 }
 
 impl<T: Reachability + ?Sized> Reachability for Arc<T> {
@@ -140,7 +140,7 @@ impl<T: Reachability + ?Sized> Reachability for Arc<T> {
         (**self).deployment()
     }
 
-    fn music_capabilities(&self, service: &str, url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+    fn music_capabilities(&self, service: &str, url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
         (**self).music_capabilities(service, url)
     }
 }

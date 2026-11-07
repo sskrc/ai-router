@@ -1,10 +1,10 @@
-//! The endpoint table: `rag_core::config::AiEndpoint` rows, the very shape
+//! The endpoint table: `ai_router_core::config::AiEndpoint` rows, the very shape
 //! RAG-System keeps in its `AI_ENDPOINTS` setting, so an admin moves a table
 //! across by importing it.
 
 use crate::db::Db;
 use crate::error::{Error, Result};
-use rag_core::config::{check_ai_endpoints, normalize_ai_endpoints, AiEndpoint};
+use ai_router_core::config::{check_ai_endpoints, normalize_ai_endpoints, AiEndpoint};
 use std::collections::BTreeMap;
 
 /// The longest endpoint table the router takes: far above what a deployment

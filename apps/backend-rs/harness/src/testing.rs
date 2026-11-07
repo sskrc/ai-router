@@ -188,7 +188,7 @@ impl AllUp {
     }
 }
 
-impl rag_core::row_choice::RowLiveness for AllUp {
+impl ai_router_core::row_choice::RowLiveness for AllUp {
     fn answers(&self, service: &str, url: &str) -> bool {
         !self.down.lock().unwrap().iter().any(|(down, at)| down == service && at.trim_end_matches('/') == url.trim_end_matches('/'))
     }
@@ -199,7 +199,7 @@ impl Reachability for AllUp {
         &self.deployment
     }
 
-    fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+    fn music_capabilities(&self, _: &str, _: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
         None
     }
 }
@@ -291,7 +291,7 @@ pub fn test_chat() -> TestChat {
     let context = ChatContext {
         chat: Default::default(),
         settings: settings.clone(),
-        clients: rag_core::http::Clients::new(None).unwrap(),
+        clients: ai_router_core::http::Clients::new(None).unwrap(),
         llm_models: Default::default(),
         llm_slots: Default::default(),
         row_choice: Default::default(),
@@ -316,7 +316,7 @@ const FILE_READS: [&str; 5] = ["list_files", "search_files", "read_file", "grep_
 
 /// The rows of `FakeFiles`' tools, reads first.
 pub fn files_rows() -> Vec<ToolSpec> {
-    use rag_core::tool_policy::ToolProvider as P;
+    use ai_router_core::tool_policy::ToolProvider as P;
     fn target_of(args: &Value) -> Option<String> {
         ["target", "path"].iter().find_map(|key| args.get(key).and_then(Value::as_str)).map(str::to_string)
     }
@@ -547,7 +547,7 @@ pub async fn click_card(state: &ChatContext, uid: u32, operation_id: &str) -> Re
 /// conversation.
 pub mod probe {
     use super::super::*;
-    use rag_core::tool_policy::ToolPolicy;
+    use ai_router_core::tool_policy::ToolPolicy;
 
     /// A server written in Python (stdlib only). `<dir>/log` gets a line for
     /// each start (with its pid) and each request; `<dir>/delay` makes

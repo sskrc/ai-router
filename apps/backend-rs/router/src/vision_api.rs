@@ -33,7 +33,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use rag_core::ai_service_client::{AiService, ImageInput};
+use ai_router_core::ai_service_client::{AiService, ImageInput};
 use serde_json::{json, Value};
 use std::time::Duration;
 

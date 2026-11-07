@@ -173,7 +173,7 @@ guard_caddy_proxy_ports() {
 }
 
 # The uids a converter runs as: `CONVERTER_UID_BASE` and the `CONVERTER_UID_COUNT - 1`
-# above it, which rag_core::converter hands out (a test holds these two numbers to
+# above it, which ai_router_core::converter hands out (a test holds these two numbers to
 # its constants).
 # shellcheck disable=SC2034 # used by write_loopback_guard
 CONVERTER_UID_FIRST=3000000

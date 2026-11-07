@@ -7,7 +7,7 @@
 # - router/client (ai-router-client): the typed client of the API.
 # - harness (ai-harness): the chat's loop and the tools it runs itself.
 # - router (ai-router): the server.
-# - core (rag-core): the foundations the server and the harness build on. A copy
+# - core (ai-router-core): the foundations the server and the harness build on. A copy
 #   of RAG-System's, kept apart from it (ai-router-split-2026-11-02.md).
 [workspace]
 members = ["core", "contract", "host-contract", "router", "router/client", "harness"]

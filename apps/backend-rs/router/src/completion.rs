@@ -22,23 +22,23 @@ use crate::policy::ServiceKind;
 use crate::openai_wire;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
-use rag_core::arbiter::gpu::GpuGroups;
-use rag_core::gpu_group::{use_llm_in, ModelHeld};
+use ai_router_core::arbiter::gpu::GpuGroups;
+use ai_router_core::gpu_group::{use_llm_in, ModelHeld};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use parking_lot::Mutex;
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::config::{LlmModel, LlmProvider};
-use rag_core::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, ModelCatalog, ReplySink, WIRE_BLOCKS};
-use rag_core::llm_bundles::choose_member;
-use rag_core::llm_call::CallField;
-use rag_core::llm_slots::LlmSlots;
-use rag_core::ollama::{Ollama, PullModel};
-use rag_core::row_choice::{RowChoice, RowUse};
-use rag_core::{anthropic_compat as ant, openai_compat as oai};
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::config::{LlmModel, LlmProvider};
+use ai_router_core::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, ModelCatalog, ReplySink, WIRE_BLOCKS};
+use ai_router_core::llm_bundles::choose_member;
+use ai_router_core::llm_call::CallField;
+use ai_router_core::llm_slots::LlmSlots;
+use ai_router_core::ollama::{Ollama, PullModel};
+use ai_router_core::row_choice::{RowChoice, RowUse};
+use ai_router_core::{anthropic_compat as ant, openai_compat as oai};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -233,7 +233,7 @@ fn pick(state: &AppState, token_id: &str, target: &Target) -> Result<Picked, Api
     Ok(Picked { row, _used: used, keeps_thinking })
 }
 
-pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<rag_core::config::AiEndpoint>, Vec<rag_core::llm_bundles::ModelBundle>), ApiError> {
+pub(crate) async fn load_tables(state: &AppState) -> Result<(Vec<ai_router_core::config::AiEndpoint>, Vec<ai_router_core::llm_bundles::ModelBundle>), ApiError> {
     state.db.run(|db| Ok((crate::endpoints::load(db)?, crate::bundles::load(db)?))).await.map_err(|error| {
         tracing::error!(%error, "the endpoint table could not be read");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
@@ -420,7 +420,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
 /// requests, its slot of the row, and its row's share of the group's tally.
 struct Held {
     _permit: Permit,
-    _slot: rag_core::llm_slots::LlmSlot,
+    _slot: ai_router_core::llm_slots::LlmSlot,
     _picked: Picked,
     /// The row's model on its group, when no window holds it.
     _model: Option<ModelHeld>,

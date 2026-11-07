@@ -40,7 +40,7 @@ pub struct RouterReach {
     pub deployment: Arc<ai_harness::FixedDeployment>,
 }
 
-impl rag_core::row_choice::RowLiveness for RouterReach {
+impl ai_router_core::row_choice::RowLiveness for RouterReach {
     fn answers(&self, service: &str, url: &str) -> bool {
         self.liveness.reach_of(service, url) != Reach::Down
     }
@@ -51,7 +51,7 @@ impl Reachability for RouterReach {
         self.deployment.as_ref()
     }
 
-    fn music_capabilities(&self, _service: &str, _url: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+    fn music_capabilities(&self, _service: &str, _url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
         None
     }
 }

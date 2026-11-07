@@ -3,7 +3,7 @@
 
 use crate::testing::{Env, Part, Worker, WIDE_FILES};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
 use serde_json::json;
 
 struct Rig {
@@ -84,7 +84,7 @@ async fn a_kept_file_is_transcribed_by_its_id_and_only_by_its_token() {
     assert_eq!((ok.status, ok.text().as_str()), (StatusCode::OK, "こんにちは 世界"));
     let other = r.env.post_form(&theirs, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id)]).await;
     assert_eq!((other.status, other.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
-    let picture = r.env.upload(&mine, "a.png", &rag_core::ai_service_client::mock::png_bytes(8, 8)).await;
+    let picture = r.env.upload(&mine, "a.png", &ai_router_core::ai_service_client::mock::png_bytes(8, 8)).await;
     let wrong = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &picture)]).await;
     assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"), "a picture is not a recording");
     let both = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id), Part::File("file", "a.wav", &recording())]).await;

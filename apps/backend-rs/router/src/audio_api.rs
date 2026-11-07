@@ -31,9 +31,9 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use rag_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
-use rag_core::ai_service_client::{AiService, SpeechRequest};
-use rag_core::transcription::TranscriptionResult;
+use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
+use ai_router_core::ai_service_client::{AiService, SpeechRequest};
+use ai_router_core::transcription::TranscriptionResult;
 use serde_json::{json, Value};
 use std::time::Duration;
 

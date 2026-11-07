@@ -607,7 +607,7 @@ mod tests {
         if confirm_reads {
             row["confirm_reads"] = json!(true);
         }
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(rag_core::config::parse_ai_endpoints(&json!([row]).to_string())));
+        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([row]).to_string())));
         chat
     }
 

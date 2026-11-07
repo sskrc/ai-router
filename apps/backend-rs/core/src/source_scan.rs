@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 /// The backend's directory (apps/backend-rs), which holds the crates: the
-/// backend's sources in `src/`, rag-core's in `core/src/`, the contract's in
+/// backend's sources in `src/`, ai-router-core's in `core/src/`, the contract's in
 /// `contract/src/`
 /// (architecture-review-workspace-2026-10-19.md).
 pub const BACKEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
@@ -43,7 +43,7 @@ pub fn settle_generated(home: GeneratedHome, file: &str, text: &str) {
     ai_contract::testing::settle_generated(&home.dir(), file, text);
 }
 
-/// The attribute of what rag-core keeps for the tests of both crates: a scan
+/// The attribute of what ai-router-core keeps for the tests of both crates: a scan
 /// of production code skips it as it skips `#[cfg(test)]`.
 pub const TEST_SUPPORT: &str = "#[cfg(any(test, feature = \"test-support\"))]";
 

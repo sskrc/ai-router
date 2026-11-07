@@ -9,8 +9,8 @@ use crate::files::FileStore;
 use crate::liveness::{self, Liveness, Probes};
 use crate::vram;
 use crate::windows::WindowConfig;
-use rag_core::http::Clients;
-use rag_core::llm::LlmHttp;
+use ai_router_core::http::Clients;
+use ai_router_core::llm::LlmHttp;
 use std::sync::Arc;
 
 /// Serve until SIGINT or SIGTERM. The signals are handled here because a
@@ -23,9 +23,9 @@ pub async fn serve(config: Config) -> Result<()> {
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: LlmHttp::of(&clients), ai: clients.ai.clone() };
     // The arbiter of this process: the groups' models, and who may use them.
-    let gpu: &'static rag_core::arbiter::gpu::GpuGroups = &rag_core::arbiter::arbiter().gpu;
+    let gpu: &'static ai_router_core::arbiter::gpu::GpuGroups = &ai_router_core::arbiter::arbiter().gpu;
     let evictor_rows = db.clone();
-    rag_core::arbiter::arbiter().set_evictor(rag_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
+    ai_router_core::arbiter::arbiter().set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(LlmHttp::of(&clients), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
     let mut serving = Serving::new(LlmHttp::of(&clients), gpu, WindowConfig::of(&config.arbiter));
     serving.embedding_bytes = config.arbiter.embedding_bytes();
     serving.upscale = crate::upscale::Upscaler::from_config(&config.upscale);
@@ -63,15 +63,15 @@ pub async fn serve(config: Config) -> Result<()> {
 /// cgroup with a task and memory cap of its own when the unit delegates one
 /// (`Delegate=yes`), so that a converter taken over by a crafted file cannot
 /// fill the router's. The data directory is the configuration's `data_dir`,
-/// passed to `rag_core`, not a second value of the environment's that could
+/// passed to `ai_router_core`, not a second value of the environment's that could
 /// differ (ai-router-client-and-capabilities-2026-11-01.md). What else the
 /// configuration says to hide (`hide_paths`: the storage of the RAG-System beside
 /// this router) is hidden from them too, and the places covered are returned for
 /// the stdio MCP servers, which are started in a mount namespace of their own
 /// and get the same cover (ai-router-security-review-2026-11-01.md RS-4).
 fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
-    let covered = rag_core::converter_sandbox::hide_data_dir_from_converters(&config.data_dir, &config.hide_paths);
-    rag_core::converter::prepare_cgroup();
+    let covered = ai_router_core::converter_sandbox::hide_data_dir_from_converters(&config.data_dir, &config.hide_paths);
+    ai_router_core::converter::prepare_cgroup();
     covered
 }
 

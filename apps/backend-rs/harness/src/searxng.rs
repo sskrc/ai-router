@@ -255,7 +255,7 @@ pub async fn searxng_search_payload(
 
     let status = response.status();
     if !status.is_success() {
-        let message = clean_text(&rag_core::http::read_error_body(response).await, 240);
+        let message = clean_text(&ai_router_core::http::read_error_body(response).await, 240);
         if status.as_u16() == 403 && message.to_ascii_lowercase().contains("format") {
             return Err(
                 "SearXNG rejected JSON output. Enable json in search.formats inside settings.yml."
@@ -265,7 +265,7 @@ pub async fn searxng_search_payload(
         return Err(format!("SearXNG search failed: HTTP {status}: {message}"));
     }
 
-    let payload = rag_core::http::read_json_capped(response, SEARXNG_RESPONSE_MAX_BYTES)
+    let payload = ai_router_core::http::read_json_capped(response, SEARXNG_RESPONSE_MAX_BYTES)
         .await
         .map_err(|error| format!("SearXNG returned non-JSON output: {error}"))?;
     if !payload.is_object() {
@@ -293,7 +293,7 @@ pub async fn attach_thumbnails(
     state: &ChatContext,
     turn: &TurnRecord,
     images: &mut [Value],
-    egress: &rag_core::http::EgressClient,
+    egress: &ai_router_core::http::EgressClient,
     check: super::http_request::UrlCheck,
 ) {
     use futures::StreamExt;
@@ -342,7 +342,7 @@ pub async fn attach_thumbnails(
 /// One thumbnail, as the chat's own small copy.
 pub async fn fetch_thumbnail(
     images: &dyn ImageCopies,
-    egress: &rag_core::http::EgressClient,
+    egress: &ai_router_core::http::EgressClient,
     raw: &str,
     check: super::http_request::UrlCheck,
     user_agent: &str,
@@ -365,7 +365,7 @@ pub async fn fetch_thumbnail(
         if !response.status().is_success() {
             return Err(format!("the thumbnail answered HTTP {}", response.status()));
         }
-        let body = rag_core::http::read_capped(response, THUMBNAIL_MAX_BYTES).await?;
+        let body = ai_router_core::http::read_capped(response, THUMBNAIL_MAX_BYTES).await?;
         if body.truncated {
             return Err("the thumbnail is too large".to_string());
         }
@@ -828,7 +828,7 @@ mod tests {
         let turn = TurnRecord { session_id: "s1".to_string(), assistant_message_id: "m1".to_string() };
         let egress = state
             .clients
-            .egress_with(rag_core::egress_proxy::EgressPolicy::custom(vec![address.port()], |ip| ip.is_loopback()))
+            .egress_with(ai_router_core::egress_proxy::EgressPolicy::custom(vec![address.port()], |ip| ip.is_loopback()))
             .await
             .unwrap();
         fn any_url(raw: &str) -> Result<url::Url, String> {

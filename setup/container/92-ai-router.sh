@@ -133,9 +133,9 @@ write_ai_router_config() {
 }
 
 # What the router's process reads from the environment: it reads none for its
-# own configuration (the file above), but rag-core's code under it keeps its
+# own configuration (the file above), but ai-router-core's code under it keeps its
 # scratch files under RAG_DATA_DIR (`scratch::work_dir`). The place the
-# converters are kept from is the file's `data_dir`, passed to rag-core, not
+# converters are kept from is the file's `data_dir`, passed to ai-router-core, not
 # this (ai-router-client-and-capabilities-2026-11-01.md).
 write_ai_router_env() {
   {
@@ -175,11 +175,11 @@ ai_router_unit_sandbox_lines() {
 
 # The unit. Root: the converters it starts (ffmpeg, yt-dlp,
 # the picture child, the upscaler) and the stdio MCP servers become their own
-# users from root (rag_core::converter, harness::mcp), and the upscaler keeps
+# users from root (ai_router_core::converter, harness::mcp), and the upscaler keeps
 # the GPU's nodes; the broker (ai-convert@) does none of that. So the unit
 # is root's, with UMask=0077 (what it writes is root's), Delegate=yes
 # (its converters get a cgroup of their own with a task and memory cap:
-# rag_core::converter::prepare_cgroup), no PID namespace of its own (it reads
+# ai_router_core::converter::prepare_cgroup), no PID namespace of its own (it reads
 # the AI services' cgroups from outside to measure their memory,
 # router/src/vram.rs). The port is turned away from any other listener
 # (owner-router.nft, loaded at every start: 41).

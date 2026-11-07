@@ -27,7 +27,7 @@
 //! redirect points: the card showed one place.
 
 use super::*;
-use rag_core::http::{read_capped, EgressClient};
+use ai_router_core::http::{read_capped, EgressClient};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, StatusCode};
 
@@ -510,7 +510,7 @@ pub async fn execute_http_request_operation(state: &ChatContext, operation: &Val
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rag_core::egress_proxy::EgressPolicy;
+    use ai_router_core::egress_proxy::EgressPolicy;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn args(value: Value) -> Value {

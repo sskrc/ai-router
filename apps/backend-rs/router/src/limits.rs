@@ -3,14 +3,14 @@
 //! make in a minute, and how many it may have running at once in each class.
 //! A request over either is refused with a 429 and a `Retry-After`; none of
 //! them waits here, because what waits for a row waits in its queue
-//! (`rag_core::llm_slots`), under a limit of its own.
+//! (`ai_router_core::llm_slots`), under a limit of its own.
 //!
 //! The counts are in the process: a restart forgets them, which only lets a
 //! token start over.
 
 use crate::policy::Policy;
 use parking_lot::Mutex;
-use rag_core::arbiter::gpu::LeaseClass;
+use ai_router_core::arbiter::gpu::LeaseClass;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;

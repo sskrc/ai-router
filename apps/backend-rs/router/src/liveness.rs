@@ -11,10 +11,10 @@
 use crate::db::Db;
 use crate::util::now_ms;
 use parking_lot::RwLock;
-use rag_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome, StatusProbe};
-use rag_core::config::AiEndpoint;
-use rag_core::embedding_server::EmbeddingServer;
-use rag_core::llm::{LlmHttp, LlmServer, ServerState};
+use ai_router_core::ai_service_client::{yue2_turbo::Yue2Turbo, AiService, ProbeOutcome, StatusProbe};
+use ai_router_core::config::AiEndpoint;
+use ai_router_core::embedding_server::EmbeddingServer;
+use ai_router_core::llm::{LlmHttp, LlmServer, ServerState};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -81,9 +81,9 @@ pub struct Liveness {
     engines: RwLock<Arc<crate::engine_info::Register>>,
 }
 
-/// The choice among a bundle's rows (`rag_core::llm_bundles::choose_member`)
+/// The choice among a bundle's rows (`ai_router_core::llm_bundles::choose_member`)
 /// reads the register as it is: a server not asked yet counts as up.
-impl rag_core::row_choice::RowLiveness for Liveness {
+impl ai_router_core::row_choice::RowLiveness for Liveness {
     fn answers(&self, service: &str, url: &str) -> bool {
         self.reach_of(service, url) != Reach::Down
     }
@@ -166,7 +166,7 @@ fn targets(rows: &[AiEndpoint]) -> Vec<AiEndpoint> {
     servers
 }
 
-/// The clients a probe uses: those of the rows' calls (`rag_core::http`).
+/// The clients a probe uses: those of the rows' calls (`ai_router_core::http`).
 #[derive(Clone)]
 pub struct Probes {
     pub llm: LlmHttp,
@@ -245,7 +245,7 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
                 Err(error) => (Reach::Down, Some(error)),
             }
         }
-        None if rag_core::ai_services::family_of(&row.service) == Some(rag_core::ai_services::Family::Embedding) => match EmbeddingServer::for_endpoint(row, &probes.llm) {
+        None if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) => match EmbeddingServer::for_endpoint(row, &probes.llm) {
             Some(server) => ai_service_state(&mut health, server.probe(PROBE_TIMEOUT).await),
             None => (Reach::Down, Some("not an embedding row".to_string())),
         },
@@ -278,7 +278,7 @@ fn ai_service_state(health: &mut Health, probe: StatusProbe) -> (Reach, Option<S
 mod tests {
     use super::*;
     use axum::response::IntoResponse;
-    use rag_core::http::Clients;
+    use ai_router_core::http::Clients;
 
     fn row(service: &str, url: &str, model: Option<&str>) -> AiEndpoint {
         let mut row = AiEndpoint::new(service, url, "gpu1");

@@ -1,7 +1,7 @@
 //! A response read up to a limit. The caller's answer, or the router's, is
-//! never read past what it may be (the same reading as rag-core's `http`, which
+//! never read past what it may be (the same reading as ai-router-core's `http`, which
 //! the client does not build on: the app that takes this crate does not take
-//! rag-core with it).
+//! ai-router-core with it).
 
 /// The body of a failed response, which is only read for the message in it.
 pub(crate) const ERROR_BODY_MAX_BYTES: usize = 64 * 1024;
@@ -64,9 +64,9 @@ pub(crate) fn join_url(base: &str, path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The capped read is written twice, here and in rag-core's `http.rs`
-    /// (the client does not build on rag-core, so the app that takes this crate
-    /// does not take rag-core with it). The two repositories cannot read each
+    /// The capped read is written twice, here and in ai-router-core's `http.rs`
+    /// (the client does not build on ai-router-core, so the app that takes this crate
+    /// does not take ai-router-core with it). The two repositories cannot read each
     /// other's file, so the same test, with the same cases, is in both: a read
     /// that one keeps to and the other does not shows here first. When this
     /// fails, make the same change to the other copy and to this test in both

@@ -1,5 +1,5 @@
 # The chat's harness: the loop of a turn and the tools it runs itself
-# (ai-router-2026-11-01.md B5). It builds on rag-core alone, never on fs (the
+# (ai-router-2026-11-01.md B5). It builds on ai-router-core alone, never on fs (the
 # backend); Cargo keeps that direction, and a test of `guards` keeps the
 # backend's names out of the source. The backend uses it through the traits the
 # loop is given (`ports`, `host_tools`), and AI-Router will carry it (step R6).
@@ -26,7 +26,7 @@ ts = ["dep:ts-rs", "ai-host-contract/ts"]
 test-support = []
 
 [dependencies]
-rag-core = { path = "../core" }
+ai-router-core = { path = "../core" }
 ai-host-contract = { path = "../host-contract" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -54,5 +54,5 @@ rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["clie
 [dev-dependencies]
 axum = "0.7.5"
 bytes = "1"
-rag-core = { path = "../core", features = ["test-support"] }
+ai-router-core = { path = "../core", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }

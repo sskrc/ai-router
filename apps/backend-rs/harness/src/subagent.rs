@@ -19,7 +19,7 @@
 //! the UI can fold them under one task card.
 
 use super::*;
-use rag_core::config::{find_llm_model, LlmModel, RowReach};
+use ai_router_core::config::{find_llm_model, LlmModel, RowReach};
 
 pub const TASK_TOOL_NAME: &str = "task";
 pub const DEFAULT_SUBAGENT_MAX_STEPS: usize = 12;
@@ -47,7 +47,7 @@ pub fn subagents_available(models: &[LlmModel]) -> bool {
 pub fn delegable_rows(
     models: &[LlmModel],
     parent: Option<&LlmModel>,
-    liveness: &dyn rag_core::row_choice::RowLiveness,
+    liveness: &dyn ai_router_core::row_choice::RowLiveness,
 ) -> Vec<LlmModel> {
     models
         .iter()
@@ -155,7 +155,7 @@ pub fn pick_subagent_row(
     parent: Option<&LlmModel>,
     requested: Option<&str>,
     index: usize,
-    liveness: &dyn rag_core::row_choice::RowLiveness,
+    liveness: &dyn ai_router_core::row_choice::RowLiveness,
 ) -> Result<LlmModel, String> {
     let models = &delegable_rows(all_models, parent, liveness)[..];
     let usable = || {
@@ -333,7 +333,7 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
     let receiver = run.parent.row();
     // The sub-agent's model is on its row's group: the same claim a turn
     // raises, let go when the run ends.
-    let lease = rag_core::arbiter::gpu::InteractiveLease::for_turn(&row.group, "ai-chat-subagent");
+    let lease = ai_router_core::arbiter::gpu::InteractiveLease::for_turn(&row.group, "ai-chat-subagent");
     let models = run.parent.on(run.state, &row);
     // The files' tools, with the child's row (a picture is shown to the row
     // that reads it) and the parent's message and folder.
@@ -721,7 +721,7 @@ fn card_for_screen(mut result: ToolResult) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rag_core::config::LlmProvider;
+    use ai_router_core::config::LlmProvider;
 
     /// A child that asks for a request with an `Authorization` header does not put the value
     /// in the event the screen is sent (RS-20).
@@ -746,7 +746,7 @@ mod tests {
         }
     }
 
-    impl rag_core::row_choice::RowLiveness for Liveness {
+    impl ai_router_core::row_choice::RowLiveness for Liveness {
         fn answers(&self, service: &str, url: &str) -> bool {
             self.0.lock().unwrap().get(&(service.to_string(), url.to_string())).copied().unwrap_or(true)
         }

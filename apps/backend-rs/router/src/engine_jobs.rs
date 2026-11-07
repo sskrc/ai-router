@@ -10,8 +10,8 @@
 //! the job go.
 
 use crate::files::FileStore;
-use rag_core::ai_service_client::heavy::{JOB_MAX_WAIT, JOB_OUTPUTS_MAX};
-use rag_core::ai_service_client::{AiService, OutputShape, RemoteJob, RemoteOutput};
+use ai_router_core::ai_service_client::heavy::{JOB_MAX_WAIT, JOB_OUTPUTS_MAX};
+use ai_router_core::ai_service_client::{AiService, OutputShape, RemoteJob, RemoteOutput};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;

@@ -1,14 +1,14 @@
 //! Bundles: LLM rows the admin declares to be the same model, shown to a
 //! caller under one name (ai-router-2026-11-01.md section 6). A bundle is
-//! `rag_core::llm_bundles::ModelBundle`, the type RAG-System's chat uses;
+//! `ai_router_core::llm_bundles::ModelBundle`, the type RAG-System's chat uses;
 //! which row of it takes a request is `llm_bundles::choose_member`, called by
 //! the compatible API (`completion`), and the bundle's abilities are the least
 //! of its rows' (`llm_bundles::Capabilities::least`).
 
 use crate::db::Db;
 use crate::error::{Error, Result};
-use rag_core::config::AiEndpoint;
-use rag_core::llm_bundles::{check_model_bundles, normalize_model_bundles, ModelBundle};
+use ai_router_core::config::AiEndpoint;
+use ai_router_core::llm_bundles::{check_model_bundles, normalize_model_bundles, ModelBundle};
 
 const MAX_NAME_CHARS: usize = 64;
 const MAX_BUNDLES: usize = 128;

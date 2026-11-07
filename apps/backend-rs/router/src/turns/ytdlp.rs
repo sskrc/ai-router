@@ -19,8 +19,8 @@
 use super::media::{Failure, RouterMedia};
 use crate::sniff::Kind;
 use ai_harness::{field_str, parse_http_url, reference, refuse_non_public_url};
-use rag_core::converter::{Converter, Workspace};
-use rag_core::egress_proxy::{EgressPolicy, EgressProxy};
+use ai_router_core::converter::{Converter, Workspace};
+use ai_router_core::egress_proxy::{EgressPolicy, EgressProxy};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +57,7 @@ async fn run(program: Option<&std::path::Path>, args: &[String], workspace: Opti
         child.args(["--proxy".to_string(), proxy.url()]);
         child.args(args);
         let (child, _workspace) = child.into_command().map_err(|error| format!("yt-dlp を起動できませんでした: {error}"))?;
-        match rag_core::process::run_capped(tokio::process::Command::from(child), limit, STDOUT_MAX).await {
+        match ai_router_core::process::run_capped(tokio::process::Command::from(child), limit, STDOUT_MAX).await {
             Ok(output) if output.status.success() => return Ok(output),
             Ok(output) => {
                 let said = String::from_utf8_lossy(if output.stderr.is_empty() { &output.stdout } else { &output.stderr }).to_string();
@@ -68,7 +68,7 @@ async fn run(program: Option<&std::path::Path>, args: &[String], workspace: Opti
                     return Err(last);
                 }
             }
-            Err(rag_core::process::RunError::Spawn(error)) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => last = error.to_string(),
+            Err(ai_router_core::process::RunError::Spawn(error)) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => last = error.to_string(),
             Err(error) => return Err(format!("yt-dlp: {error}")),
         }
     }
@@ -173,7 +173,7 @@ impl RouterMedia {
             _ => return Err(Failure::retryable("yt-dlp が作ったのは、音声でも動画でもないファイルでした")),
         };
         let dest = self.state.files.temp_path().map_err(|_| Failure::fatal("仮置きの場所がありません"))?;
-        let copied = rag_core::converter::create_output(&dest).and_then(|mut file| workspace.copy_out(&name, &mut file, cap));
+        let copied = ai_router_core::converter::create_output(&dest).and_then(|mut file| workspace.copy_out(&name, &mut file, cap));
         if let Err(error) = copied {
             let _ = std::fs::remove_file(&dest);
             tracing::warn!(%error, "what yt-dlp made could not be copied out");

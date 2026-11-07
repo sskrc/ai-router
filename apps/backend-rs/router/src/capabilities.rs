@@ -10,8 +10,8 @@ use ai_router_client::Reach;
 use crate::liveness::Snapshot;
 use crate::policy::ServiceKind;
 use crate::tokens::TokenRecord;
-use rag_core::config::{llm_models, row_reach, AiEndpoint, RowReach};
-use rag_core::llm_bundles::ModelBundle;
+use ai_router_core::config::{llm_models, row_reach, AiEndpoint, RowReach};
+use ai_router_core::llm_bundles::ModelBundle;
 
 fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
     match (rows, up, unknown) {

@@ -10,7 +10,7 @@
 //! follow an explicit output-language directive regardless of the language the
 //! surrounding instructions are written in.
 
-pub use rag_core::language::Language;
+pub use ai_router_core::language::Language;
 
 /// What the chat asks of a model in each language.
 pub trait ChatPhrases {

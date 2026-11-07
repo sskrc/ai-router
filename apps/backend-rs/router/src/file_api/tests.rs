@@ -2,7 +2,7 @@
 
 use crate::testing::{Env, Part, WIDE_FILES};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::{png_bytes, wav_bytes};
+use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes};
 use serde_json::{json, Value};
 
 fn env() -> Env {

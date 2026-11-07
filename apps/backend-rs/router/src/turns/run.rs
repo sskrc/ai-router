@@ -21,7 +21,7 @@ use ai_harness::*;
 use axum::body::Body;
 use axum::http::{header, StatusCode};
 use axum::response::Response;
-use rag_core::arbiter::gpu::LeaseClass;
+use ai_router_core::arbiter::gpu::LeaseClass;
 use rand::RngCore;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -81,7 +81,7 @@ struct Held {
     _permit: Permit,
     _user: UserGuard,
     _group: UserGuard,
-    _row: rag_core::row_choice::RowUse,
+    _row: ai_router_core::row_choice::RowUse,
 }
 
 /// The start of a turn, or of the turn that goes on after a card was answered

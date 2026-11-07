@@ -459,7 +459,7 @@ pub struct Workspace {
     pub input_names: Vec<String>,
     pub mounted: bool,
     /// Removes the run directory; a field, so it goes after `drop` unmounts.
-    pub _guard: rag_core::scratch::ScratchPath,
+    pub _guard: ai_router_core::scratch::ScratchPath,
 }
 
 impl Drop for Workspace {
@@ -507,7 +507,7 @@ pub fn prepare_workspace(
     let dir = root.join("workspace");
     // Not `create_dir_all`: the name is fresh, and one already there is not ours.
     create_private_dir(&root).map_err(|e| format!("作業ディレクトリを作れません: {e}"))?;
-    let guard = rag_core::scratch::ScratchPath::new(root);
+    let guard = ai_router_core::scratch::ScratchPath::new(root);
     std::fs::create_dir(&dir).map_err(|e| format!("作業ディレクトリを作れません: {e}"))?;
     let mut workspace = Workspace {
         dir,

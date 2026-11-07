@@ -634,7 +634,7 @@ async fn a_short_tokens_user_owns_the_turn_and_its_card() {
 // ------------------------------------------------- the router's own tools
 
 use crate::testing::Worker;
-use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
 
 const MEDIA: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true, "builtin:generate": true}}}"#;
 
@@ -854,7 +854,7 @@ fn the_harness_part_of_the_file_is_read_and_held() {
 async fn the_model_is_shown_a_copy_of_a_picture_the_user_gave() {
     let (env, fake, _worker, _engine) = media_env(vec![call_of("c1", "tool_search", json!({"query": "view_image"})), said("placeholder"), said("赤い画像です")]).await;
     let token = env.token("app", &MEDIA.replace(r#""whisper", "separation""#, r#""whisper""#));
-    let png = rag_core::ai_service_client::mock::png_bytes(8, 8);
+    let png = ai_router_core::ai_service_client::mock::png_bytes(8, 8);
     let file = env.upload(&token, "red.png", &png).await;
     fake.replace(1, call_of("c2", "view_image", json!({"target": format!("chat:{file}")})));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "この画像は?", "files": [file]}}), no_reply()).await;

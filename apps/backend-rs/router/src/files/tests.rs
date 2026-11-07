@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::db::test_dir;
-use rag_core::ai_service_client::mock::{png_bytes, wav_bytes};
+use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes};
 
 struct Fixture {
     store: FileStore,

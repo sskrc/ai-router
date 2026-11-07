@@ -11,8 +11,8 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
-use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
-use rag_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
+use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl Gate {
     async fn start(upstream: &str) -> (Arc<Self>, String) {
         let gate = Arc::new(Self {
             upstream: upstream.to_string(),
-            client: rag_core::http::Clients::new(None).expect("the AI client").ai,
+            client: ai_router_core::http::Clients::new(None).expect("the AI client").ai,
             held: AtomicUsize::new(0),
             permits: Semaphore::new(0),
         });

@@ -7,7 +7,7 @@
 //! first: a model in use is never unloaded, a different one waits its turn,
 //! and unloading is [`EndpointEvictor`]'s alone.
 //!
-//! It is here, in `rag-core`, for both of its users: the backend, and the
+//! It is here, in `ai-router-core`, for both of its users: the backend, and the
 //! AI-Router (ai-router-2026-11-01.md section 3), whose rows are the same
 //! endpoint table.
 

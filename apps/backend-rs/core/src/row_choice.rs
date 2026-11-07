@@ -22,7 +22,7 @@
 //! The index's captions do not ask here: their batches go to a free group
 //! through the stage runner (`workers::stage_batch`).
 //!
-//! The choice lives in `rag-core` so the AI-Router makes it the same way
+//! The choice lives in `ai-router-core` so the AI-Router makes it the same way
 //! (ai-router-2026-11-01.md section 6): the liveness it reads is a trait
 //! ([`RowLiveness`]) that each process answers from its own register.
 

@@ -13,12 +13,12 @@
 //!   not describe stays unknown.
 //! - What a model takes: an Ollama's `/api/ps` says `size_vram` of each model it
 //!   holds; an AI service's status says `vram_bytes` while its model is loaded
-//!   (`apps/ai-worker/main.py`, `rag_core::whisper_service`). A size is kept
+//!   (`apps/ai-worker/main.py`, `ai_router_core::whisper_service`). A size is kept
 //!   after the model is unloaded, as what it will take the next time.
 //!
 //!   An AI service finds the number the driver lists its process by from what
 //!   changes around a load (`ai_worker_common.VramMeter`, the same way
-//!   `rag_core::whisper_service` does it for its child), so it can say its size
+//!   `ai_router_core::whisper_service` does it for its child), so it can say its size
 //!   inside a PID namespace of its own (a `PrivatePIDs` unit, an LXD container)
 //!   (ai-router-vram-self-report-2026-11-01.md). A service that cannot say (no
 //!   `nvidia-smi`, or two processes joined the driver's list in the same moment)
@@ -35,14 +35,14 @@
 
 use crate::config::{Config, GroupConfig};
 use crate::db::Db;
-use rag_core::arbiter::gpu::GpuGroups;
-use rag_core::config::AiEndpoint;
-use rag_core::gpu_group::{endpoint_key, takes_gpu};
-use rag_core::gpu_memory::{self, GpuMemory};
-use rag_core::llm::LlmHttp;
-use rag_core::ollama::{same_model, Ollama};
-use rag_core::ai_service_client::AiService;
-use rag_core::arbiter::models::ModelKey;
+use ai_router_core::arbiter::gpu::GpuGroups;
+use ai_router_core::config::AiEndpoint;
+use ai_router_core::gpu_group::{endpoint_key, takes_gpu};
+use ai_router_core::gpu_memory::{self, GpuMemory};
+use ai_router_core::llm::LlmHttp;
+use ai_router_core::ollama::{same_model, Ollama};
+use ai_router_core::ai_service_client::AiService;
+use ai_router_core::arbiter::models::ModelKey;
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -83,7 +83,7 @@ fn device_groups(rows: &[AiEndpoint]) -> BTreeSet<String> {
 /// machine's GPU whatever the table says), and the upscaler's model has the
 /// size the file says (`[upscale] vram_mb`): no server says it.
 pub fn apply_budgets(gpu: &GpuGroups, config: &Config, rows: &[AiEndpoint], totals: &[GpuMemory], upscaler: bool) {
-    let local = rag_core::arbiter::local_group(rows);
+    let local = ai_router_core::arbiter::local_group(rows);
     let mut groups = device_groups(rows);
     if upscaler {
         groups.insert(local.clone());
@@ -140,7 +140,7 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
                     }
                 }
             }
-        } else if rag_core::ai_services::family_of(&row.service) == Some(rag_core::ai_services::Family::Embedding) {
+        } else if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) {
             // Its size is the file's: it does not say.
             continue;
         } else {
@@ -193,8 +193,8 @@ mod tests {
     use crate::endpoints;
     use axum::routing::get;
     use axum::{Json, Router};
-    use rag_core::arbiter::gpu::LeaseClass;
-    use rag_core::arbiter::models::ModelKey;
+    use ai_router_core::arbiter::gpu::LeaseClass;
+    use ai_router_core::arbiter::models::ModelKey;
     use serde_json::{json, Value};
 
     const GB: u64 = 1 << 30;
@@ -265,7 +265,7 @@ mod tests {
             {"service": "whisper", "url": service, "id": "whisper", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        let http = LlmHttp::of(&rag_core::http::Clients::new(None).unwrap());
+        let http = LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap());
         let config = Config::parse("listen = \"127.0.0.1:1\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 12288\n").unwrap();
         apply_budgets(gpu, &config, &rows, &[], false);
 
@@ -297,7 +297,7 @@ mod tests {
             {"service": "yomitoku", "url": no_size, "id": "no-size", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &LlmHttp::of(&rag_core::http::Clients::new(None).unwrap())).await;
+        measure(gpu, &rows, &LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap())).await;
         for row in &rows {
             let held = gpu.use_model(&endpoint_key(row), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
             assert!(gpu.snapshot()[0].models.iter().all(|model| model.size.is_none()), "{}: no size", row.id.as_deref().unwrap());
@@ -353,7 +353,7 @@ mod tests {
         let url = serve(app).await;
         let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1"}]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &LlmHttp::of(&rag_core::http::Clients::new(None).unwrap())).await;
+        measure(gpu, &rows, &LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap())).await;
         assert!(asked.lock().is_empty(), "asked {:?}", asked.lock());
         assert!(gpu.snapshot().is_empty());
     }

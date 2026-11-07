@@ -3,7 +3,7 @@
 use crate::testing::{Env, WIDE_FILES};
 use axum::http::StatusCode;
 use base64::Engine as _;
-use rag_core::ai_service_client::mock::{png_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{png_bytes, Behavior, MockEngine};
 use serde_json::{json, Value};
 
 struct Rig {

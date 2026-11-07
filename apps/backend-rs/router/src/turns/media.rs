@@ -24,9 +24,9 @@ use axum::body::Bytes;
 use axum::extract::State as AxumState;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Extension;
-use rag_core::ai_service_client::AiService;
-use rag_core::tool_policy::{ToolPolicy, ToolProvider as P};
-use rag_core::transcription::TranscriptionResult;
+use ai_router_core::ai_service_client::AiService;
+use ai_router_core::tool_policy::{ToolPolicy, ToolProvider as P};
+use ai_router_core::transcription::TranscriptionResult;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -315,17 +315,17 @@ impl RouterMedia {
             tracing::warn!(what, "ffmpeg did not make the file a tool asked for");
             Failure::retryable("変換に失敗しました")
         };
-        let Some(format_args) = rag_core::ffmpeg::output_format_args(format) else {
+        let Some(format_args) = ai_router_core::ffmpeg::output_format_args(format) else {
             return Err(Failure::fatal("その形式には変換できません"));
         };
-        let file = rag_core::converter::create_output(dest).map_err(|_| fail("create"))?;
-        let mut command = rag_core::ffmpeg::ffmpeg();
+        let file = ai_router_core::converter::create_output(dest).map_err(|_| fail("create"))?;
+        let mut command = ai_router_core::ffmpeg::ffmpeg();
         command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin"]);
         command.args(before_input);
         command.ffmpeg_input(&input.path);
         command.args(after_input);
         command.ffmpeg_output(&file, format_args);
-        let output = command.run_media(FFMPEG_TIMEOUT, rag_core::arbiter::media::MediaJobClass::ConvertMedia).await.map_err(|_| fail("run"))?;
+        let output = command.run_media(FFMPEG_TIMEOUT, ai_router_core::arbiter::media::MediaJobClass::ConvertMedia).await.map_err(|_| fail("run"))?;
         if !output.status.success() || std::fs::metadata(dest).map(|meta| meta.len() == 0).unwrap_or(true) {
             return Err(fail("exit"));
         }
@@ -681,7 +681,7 @@ fn outbound_card(call: &HostToolCall) -> HostToolOutcome {
 /// A register of what answers for the definitions, which say nothing of it.
 struct NoLiveness<'a>(&'a ai_harness::FixedDeployment);
 
-impl rag_core::row_choice::RowLiveness for NoLiveness<'_> {
+impl ai_router_core::row_choice::RowLiveness for NoLiveness<'_> {
     fn answers(&self, _: &str, _: &str) -> bool {
         true
     }
@@ -692,7 +692,7 @@ impl Reachability for NoLiveness<'_> {
         self.0
     }
 
-    fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+    fn music_capabilities(&self, _: &str, _: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
         None
     }
 }

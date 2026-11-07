@@ -5,7 +5,7 @@
 
 use crate::config::Config;
 use crate::policy::Policy;
-use rag_core::setup_script::{rendered_file, setup_sources};
+use ai_router_core::setup_script::{rendered_file, setup_sources};
 
 fn config_of(extra: &str) -> Config {
     let text = rendered_file(extra, "/etc/ai-router/ai-router.toml");
@@ -154,10 +154,10 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
 
 /// No converter's uid sends anything out of the machine: yt-dlp keeps the host's network and is
 /// held to the router's proxy by nothing but its own `--proxy`, so the kernel holds the uids to the
-/// loopback (RS-5). The range is the pool `rag_core::converter` hands out.
+/// loopback (RS-5). The range is the pool `ai_router_core::converter` hands out.
 #[test]
 fn a_converters_uid_may_use_the_loopback_only() {
-    use rag_core::converter::{CONVERTER_UID_BASE, CONVERTER_UID_COUNT};
+    use ai_router_core::converter::{CONVERTER_UID_BASE, CONVERTER_UID_COUNT};
     let rules = rendered_file("", "/etc/ai-router/loopback-guard/static.nft");
     let (first, last) = (CONVERTER_UID_BASE, CONVERTER_UID_BASE + CONVERTER_UID_COUNT - 1);
     let rule = format!("meta skuid {first}-{last} oifname != \"lo\" drop");

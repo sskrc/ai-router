@@ -126,7 +126,7 @@ mod tests {
             unless_turn_stopped(async {
                 let mut command = tokio::process::Command::new("sh");
                 command.args(["-c", &script]);
-                rag_core::process::run_capped(command, std::time::Duration::from_secs(300), 1024)
+                ai_router_core::process::run_capped(command, std::time::Duration::from_secs(300), 1024)
                     .await
                     .map(|_| ())
                     .map_err(|error| ToolError::from(error.to_string()))

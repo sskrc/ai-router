@@ -39,7 +39,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        let turns = crate::turns::Turns::new(rag_core::http::Clients::new(None).unwrap(), Default::default(), &Default::default(), Vec::new());
+        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), Default::default(), &Default::default(), Vec::new());
         Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), turns }
     }
 }
@@ -290,7 +290,7 @@ mod tests {
         .unwrap();
         let liveness = Arc::new(Liveness::default());
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
-        let serving = Arc::new(completion::Serving::new(rag_core::llm::LlmHttp::of(&rag_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default()));
+        let serving = Arc::new(completion::Serving::new(ai_router_core::llm::LlmHttp::of(&ai_router_core::http::Clients::new(None).unwrap()), crate::windows::test_groups(), Default::default()));
         let app = router(AppState::testing(db.clone(), liveness.clone(), serving));
         Fixture { app, db, liveness }
     }

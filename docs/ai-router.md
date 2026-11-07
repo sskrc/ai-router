@@ -30,7 +30,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `rag-core` だけで、バックエンド (`fs`) は使いません。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` だけで、バックエンド (`fs`) は使いません。
 
 ```bash
 cd apps/backend-rs
@@ -129,7 +129,7 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
 - スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。
-- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `rag_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `RAG_DATA_DIR` の別の値と食い違うことはありません。ユニットの `RAG_DATA_DIR` は、`rag-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
+- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `RAG_DATA_DIR` の別の値と食い違うことはありません。ユニットの `RAG_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## チャットのハーネスの設定
 
@@ -248,7 +248,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ### bundles set
 
-同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `rag_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 AI-Router の束の表 はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
+同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `ai_router_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 AI-Router の束の表 はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
 
 ```json
 [ { "id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"] } ]
@@ -367,7 +367,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
   - Anthropic の行の思考は、署名ごと、来たとおりに返します。呼び手がそれを次の要求に付けて返すと、同じ行に署名のまま届きます。ストリームでは、署名が全体のあとに分かるので、思考のあとの本文は署名まで待たせて出します (思考の本文は流れます)。
   - 束が前と別の行に替えたときは、前の思考を外して送ります (行ごとに結び付く署名なので)。前の行は、トークンと束ごとに、ルーターが覚えています (再起動で忘れ、そのときは思考を送ります)。
   - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
-- **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`rag_core::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata`・`n` (2 以上は断る) などは読みません。
+- **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`ai_router_core::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata`・`n` (2 以上は断る) などは読みません。
   - 行の系統ごとの場所と、取れない欄は次のとおりです。取れない形の欄は、答え方を変えずに、要求を**コードで断ります** (400、上の表)。Anthropic の現在のモデルは `temperature`・`top_p` を 400 で断るので、Anthropic の行には**送らず**、応答のヘッダ `X-AI-Ignored` (`temperature,top_p` のように、読んだが送らなかった欄) で知らせます。
 
     | 欄 | OpenAI 互換の行 | Ollama の行 | Anthropic の行 |
@@ -386,7 +386,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 #### 束と行の選び方
 
 - 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**前にそのトークンが同じ束で使った行の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
-- **行の枠** (`max_parallel`) は、`rag_core::llm_slots` が配ります。**トークンを「利用者」として**、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。同じトークンの中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。
+- **行の枠** (`max_parallel`) は、`ai_router_core::llm_slots` が配ります。**トークンを「利用者」として**、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。同じトークンの中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。
 - 1 つの行で待てるのは 32 件までで、超えると `429 queue_full`。待つのは最長 600 秒で、過ぎると `503 rows_busy`。
 
 #### クラスと上限
@@ -418,7 +418,7 @@ POST /v1/embeddings
 
 **順番**: llama-server は `--parallel 1` で、届いた順にしか処理しません。1 回に何千件も送ると、検索の 1 件の問い合わせが全部の後ろに並びます。AI-Router は手前に、サーバーごとの待ち列を置きます (行の URL ごと。同じサーバーを指す行は 1 つの列を分けます)。
 
-- 件数の多い要求は、**16 件ずつ**に切ってサーバーへ送り、1 バッチごとに列の枠を取り直します。枠は、急なクラス (`interactive` → `user_job` → `batch`) が先で、同じクラスの中はトークンが順に回ります (`rag_core::llm_slots`、チャットの行の枠と同じ列です)。そのため、`batch` の大きな要求の途中に来た `interactive` の問い合わせは、いま走っているバッチの終わりに走り、大きな要求の残りはその後に続きます。
+- 件数の多い要求は、**16 件ずつ**に切ってサーバーへ送り、1 バッチごとに列の枠を取り直します。枠は、急なクラス (`interactive` → `user_job` → `batch`) が先で、同じクラスの中はトークンが順に回ります (`ai_router_core::llm_slots`、チャットの行の枠と同じ列です)。そのため、`batch` の大きな要求の途中に来た `interactive` の問い合わせは、いま走っているバッチの終わりに走り、大きな要求の残りはその後に続きます。
 - 同時に走る呼び出しの数は、行の `max_parallel` (既定 1。サーバーを `--parallel` で動かすなら、同じ数)。
 - 1 バッチの枠を待つのは最長 600 秒で、過ぎると `503 model_busy`。
 - `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。モデルは常駐なので、窓はすぐ出ます。
@@ -563,12 +563,12 @@ curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H '
 
 ### 順番待ち (GPU)
 
-LLM の呼び出しは、行の枠を取ったあと、**その行のモデルの使用**を `rag_core` の順番待ち (`arbiter`) から取り、呼び出しの間だけ持ちます (ストリームが終わるまで)。規則は方針 §3 のとおりです。
+LLM の呼び出しは、行の枠を取ったあと、**その行のモデルの使用**を `ai_router_core` の順番待ち (`arbiter`) から取り、呼び出しの間だけ持ちます (ストリームが終わるまで)。規則は方針 §3 のとおりです。
 
 - 載っているモデルはすぐ使えます。別のグループのモデルとは待ち合いません。
 - 使っている呼び出しがあるモデルは、ほかのために下ろしません。同じグループの別のモデルが要るときは、空くまで、クラスの順 (同じクラスは到着順) で待ちます。待つのは最長 600 秒で、過ぎると `503 model_busy` です。
 - 公開 API の行 (OpenAI・Anthropic など) は GPU を使わないので、使用を取りません。
-- 下ろすのは、順番待ちが持ち主として渡された操作 (`rag_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`。
+- 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`。
 - **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
   - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
   - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
@@ -816,7 +816,7 @@ RAG-System (バックエンド `fs`) は、AI-Router の URL とトークンだ�
 
 ### クライアント
 
-クレート `ai-router-client` (`apps/backend-rs/router/client/`) は、AI-Router の API の型つきのクライアントです。`rag-core` だけに頼り、HTTP のクライアントは自分で作らずに、呼び手の `Clients` の `ai` を使います (リダイレクトを辿らないので、トークンは 3xx の先へ行きません)。`ai-router` が答えの型を共有するため (`GET /v1/capabilities` の `Capabilities`・`Reach`・`Concurrency`・`ServiceKind`)、`ai-router` もこのクレートに頼ります (向きは `ai-router` → `ai-router-client` → `rag-core`)。
+クレート `ai-router-client` (`apps/backend-rs/router/client/`) は、AI-Router の API の型つきのクライアントです。`ai-router-core` だけに頼り、HTTP のクライアントは自分で作らずに、呼び手の `Clients` の `ai` を使います (リダイレクトを辿らないので、トークンは 3xx の先へ行きません)。`ai-router` が答えの型を共有するため (`GET /v1/capabilities` の `Capabilities`・`Reach`・`Concurrency`・`ServiceKind`)、`ai-router` もこのクレートに頼ります (向きは `ai-router` → `ai-router-client` → `ai-router-core`)。
 
 ```rust
 let router = RouterClient::of(&clients, "http://127.0.0.1:8700", "air_…");   // どちらかが空なら None (AI-Router を使わない)

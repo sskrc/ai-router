@@ -1,5 +1,5 @@
 # AI-Router: the server that takes the AI features of RAG-System apart from it
-# (ai-router-2026-11-01.md). It builds on rag-core and never on fs; Cargo keeps
+# (ai-router-2026-11-01.md). It builds on ai-router-core and never on fs; Cargo keeps
 # that direction, and a test of `guards` keeps it from being written back in.
 [package]
 name = "ai-router"
@@ -19,19 +19,19 @@ name = "ai_router"
 path = "src/main.rs"
 
 # The child that reads a stranger's picture for the upscale job, started as a
-# converter (rag-core's `converter`). The only place of this crate that uses
+# converter (ai-router-core's `converter`). The only place of this crate that uses
 # `image`; `guards` keeps it so.
 [[bin]]
 name = "ai_router_image"
 path = "src/bin/ai_router_image.rs"
 
 [dependencies]
-rag-core = { path = "../core" }
+ai-router-core = { path = "../core" }
 # The types of the router's answers that its callers read (`GET /v1/capabilities`):
 # written once, in the client (ai-router-2026-11-01.md C1).
 ai-router-client = { path = "client" }
 # The chat's harness, which the turn API runs (ai-router-2026-11-01.md R6). It
-# builds on rag-core alone, as this crate does.
+# builds on ai-router-core alone, as this crate does.
 ai-harness = { path = "../harness" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
@@ -60,7 +60,7 @@ toml = { version = "1.1", default-features = false, features = ["std", "serde", 
 
 [dev-dependencies]
 # The engines that speak the protocols of the heavy services, for the tests.
-rag-core = { path = "../core", features = ["test-support"] }
+ai-router-core = { path = "../core", features = ["test-support"] }
 ai-harness = { path = "../harness", features = ["test-support", "ts"] }
 # The TypeScript types of the turn API, written into `apps/ai-types` by a test of
 # `turns::wire` (ai-types-turn-events-2026-11-01.md).

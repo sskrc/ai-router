@@ -4,8 +4,8 @@
 use super::*;
 use crate::testing::{Env, WIDE_FILES};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::{timed_music, wav_bytes, Behavior, MockEngine};
-use rag_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
+use ai_router_core::ai_service_client::mock::{timed_music, wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock_turbo::{MockTurbo, TurboBehavior};
 use serde_json::{json, Value};
 
 const KEY: &str = "a-key-of-sixteen-chars";
@@ -129,8 +129,8 @@ async fn a_row_found_down_is_not_in_the_answer() {
     let r = rig().await;
     let token = r.env.token("app", WIDE_FILES);
     let rows = crate::endpoints::load(&r.env.db).unwrap();
-    let clients = rag_core::http::Clients::new(None).unwrap();
-    let probes = crate::liveness::Probes { llm: rag_core::llm::LlmHttp::of(&clients), ai: clients.ai.clone() };
+    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let probes = crate::liveness::Probes { llm: ai_router_core::llm::LlmHttp::of(&clients), ai: clients.ai.clone() };
     let register = warm(&probes, &rows, |row| if row.id.as_deref() == Some("sep-four") { Reach::Down } else { Reach::Up }, 5).await;
     r.env.state.liveness.learned(register);
     let answer = engines(&r, &token).await;

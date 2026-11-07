@@ -15,11 +15,11 @@ use crate::chat_request::{
     call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_max_tokens, read_sampling, read_stop, schema_format, unix_seconds, usage_of,
     ChatRequest, StreamWriter,
 };
-use rag_core::arbiter::gpu::LeaseClass;
-use rag_core::llm::AssistantReply;
-use rag_core::llm_call::{ResponseFormat, ToolChoice};
-use rag_core::openai_compat::arguments_from_str;
-use rag_core::thinking::ThinkingAsk;
+use ai_router_core::arbiter::gpu::LeaseClass;
+use ai_router_core::llm::AssistantReply;
+use ai_router_core::llm_call::{ResponseFormat, ToolChoice};
+use ai_router_core::openai_compat::arguments_from_str;
+use ai_router_core::thinking::ThinkingAsk;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -186,7 +186,7 @@ fn read_options(body: &Value, request: &mut ChatRequest) -> Result<(), ApiError>
     check_tool_choice(request)
 }
 
-fn tool_call_json(call: &rag_core::llm::ToolCall, index: Option<usize>) -> Value {
+fn tool_call_json(call: &ai_router_core::llm::ToolCall, index: Option<usize>) -> Value {
     let mut out = json!({
         "id": call_id(&call.id, "call"),
         "type": "function",
@@ -305,7 +305,7 @@ impl StreamWriter for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rag_core::llm::{ContextUsage, ToolCall};
+    use ai_router_core::llm::{ContextUsage, ToolCall};
 
     fn parsed(body: Value) -> ChatRequest {
         parse(&body).unwrap_or_else(|error| panic!("{}", error.code()))

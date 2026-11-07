@@ -6,7 +6,7 @@
 use crate::testing::{Answer, Env, WIDE_FILES};
 use crate::upscale::tests::{color_type_of, picture, sides_of, Child, Fakes, Model};
 use axum::http::StatusCode;
-use rag_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
+use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
 use serde_json::{json, Value};
 use std::time::Duration;
 

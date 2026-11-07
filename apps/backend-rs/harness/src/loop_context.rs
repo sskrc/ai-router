@@ -49,11 +49,11 @@ impl Default for ChatState {
 pub struct ChatContext {
     pub chat: Arc<ChatState>,
     pub settings: Arc<dyn CurrentSettings>,
-    pub clients: rag_core::http::Clients,
+    pub clients: ai_router_core::http::Clients,
     /// The models' state, and whether a missing model is fetched (`ChatCatalog`).
     pub llm_models: Arc<ChatCatalog>,
-    pub llm_slots: Arc<rag_core::llm_slots::LlmSlots>,
-    pub row_choice: Arc<rag_core::row_choice::RowChoice>,
+    pub llm_slots: Arc<ai_router_core::llm_slots::LlmSlots>,
+    pub row_choice: Arc<ai_router_core::row_choice::RowChoice>,
     /// What answers now, as the loop asks it (`Reachability`).
     pub liveness: Arc<dyn Reachability>,
     /// The cards waiting for a click (`PendingStore`).

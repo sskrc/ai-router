@@ -112,7 +112,7 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    rag_core::logging::init();
+    ai_router_core::logging::init();
     let path = invocation.config.unwrap_or_else(|| PathBuf::from(config::DEFAULT_PATH));
     let outcome = Config::load(&path).and_then(|config| match invocation.command {
         Command::Serve => run_server(config),
@@ -131,7 +131,7 @@ pub fn main(args: &[String]) -> ExitCode {
 fn run_server(config: Config) -> Result<()> {
     // First thing of the server: what it holds in memory (the rows' keys) is
     // not to be read from `/proc` by another process of the same user.
-    rag_core::process::forbid_inspection()?;
+    ai_router_core::process::forbid_inspection()?;
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(crate::server::serve(config))
 }
 

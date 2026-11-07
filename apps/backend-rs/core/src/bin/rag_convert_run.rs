@@ -32,7 +32,7 @@ fn clients() -> Vec<u32> {
 }
 
 fn main() {
-    rag_core::logging::init();
+    ai_router_core::logging::init();
     // The connection, off stdin: the converter's stdin is the one it is
     // handed, and nothing else of this process's reaches it.
     // SAFETY: systemd hands the connection over as descriptor 0.
@@ -52,13 +52,13 @@ fn main() {
     // (they share a uid), and an older systemd starts the run without it
     // (security-review-fixes-2026-10-10.md SD-62).
     // SAFETY: getpid takes no arguments.
-    if let Some(problem) = rag_core::convert_broker::isolation_problem(unsafe { libc::getpid() }) {
+    if let Some(problem) = ai_router_core::convert_broker::isolation_problem(unsafe { libc::getpid() }) {
         tracing::error!(%problem, "a converter run was refused");
-        let _ = rag_core::convert_broker::refuse_run(&connection, problem);
+        let _ = ai_router_core::convert_broker::refuse_run(&connection, problem);
         std::process::exit(1);
     }
     let base = std::env::temp_dir();
-    if let Err(error) = rag_core::convert_broker::serve(connection, &clients(), &base) {
+    if let Err(error) = ai_router_core::convert_broker::serve(connection, &clients(), &base) {
         tracing::error!(%error, "a converter run ended in an error");
         std::process::exit(1);
     }

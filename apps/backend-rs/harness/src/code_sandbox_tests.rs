@@ -25,7 +25,7 @@ mod tests {
     /// process's, `rag-code-*`) is removed; anything else there is not.
     #[test]
     fn a_run_directory_left_behind_is_swept_at_the_start() {
-        let base = rag_core::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sc49").unwrap();
+        let base = ai_router_core::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sc49").unwrap();
         let left = base.path().join("rag-code-left");
         std::fs::create_dir_all(left.join("workspace")).unwrap();
         std::fs::write(left.join("workspace/main.py"), b"print(1)").unwrap();

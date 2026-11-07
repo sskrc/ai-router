@@ -33,7 +33,7 @@ use crate::config::TurnsConfig;
 use ai_harness::{ChatCatalog, ChatState};
 use live::LiveTurn;
 use parking_lot::Mutex;
-use rag_core::http::Clients;
+use ai_router_core::http::Clients;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,10 +115,10 @@ impl Turns {
 /// (`media`) by the token's services and the machine. A caller's tools are
 /// not here: they come with the turn. What `GET /v1/capabilities` says of the
 /// tools (`tools.names`), so an app does not offer what the turn would refuse.
-pub fn offered_tool_names(state: &crate::api::AppState, token: &crate::tokens::TokenRecord, rows: &[rag_core::config::AiEndpoint], bundles: &[rag_core::llm_bundles::ModelBundle]) -> Vec<String> {
+pub fn offered_tool_names(state: &crate::api::AppState, token: &crate::tokens::TokenRecord, rows: &[ai_router_core::config::AiEndpoint], bundles: &[ai_router_core::llm_bundles::ModelBundle]) -> Vec<String> {
     use ai_harness::{offered_tools, Deployment, Offer, Reachability};
     struct Everything<'a>(&'a ai_harness::FixedDeployment);
-    impl rag_core::row_choice::RowLiveness for Everything<'_> {
+    impl ai_router_core::row_choice::RowLiveness for Everything<'_> {
         fn answers(&self, _: &str, _: &str) -> bool {
             true
         }
@@ -127,7 +127,7 @@ pub fn offered_tool_names(state: &crate::api::AppState, token: &crate::tokens::T
         fn deployment(&self) -> &dyn Deployment {
             self.0
         }
-        fn music_capabilities(&self, _: &str, _: &str) -> Option<rag_core::ai_service_client::music::MusicCapabilities> {
+        fn music_capabilities(&self, _: &str, _: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
             None
         }
     }
@@ -136,7 +136,7 @@ pub fn offered_tool_names(state: &crate::api::AppState, token: &crate::tokens::T
     let servers = state.turns.chat.mcp.load_config().into_keys().collect();
     let tool_policy = settings::TurnPolicy { policy, builtin: None, servers, own }.tool_policy();
     let turn_settings = settings::turn_settings(&state.turns.config, policy, rows, bundles, tool_policy.clone());
-    let models = rag_core::config::llm_models(&turn_settings.ai_endpoints, &Default::default());
+    let models = ai_router_core::config::llm_models(&turn_settings.ai_endpoints, &Default::default());
     let liveness = Everything(state.turns.deployment.as_ref());
     let offer = Offer::new(&turn_settings, &liveness, &models);
     let mut names: Vec<String> = offered_tools(&offer).into_iter().map(|tool| tool.name().to_string()).collect();
