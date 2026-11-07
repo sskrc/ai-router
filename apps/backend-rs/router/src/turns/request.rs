@@ -21,8 +21,6 @@ pub const MAX_TEXT_BYTES: usize = 1 << 20;
 /// The most tools a caller defines, and the most `always_allow` keys.
 pub const MAX_HOST_TOOLS: usize = 128;
 pub const MAX_ALWAYS_ALLOW: usize = 256;
-/// The longest name of an end user.
-pub const MAX_END_USER_CHARS: usize = 128;
 
 /// What the user sent: their words, and the files kept for the token that they
 /// refer to.
@@ -134,11 +132,15 @@ const MESSAGE_KEYS: [&str; 5] = ["role", "content", "tool_calls", "tool_call_id"
 
 impl TurnBody {
     pub fn parse(bytes: &[u8]) -> Result<Self, ApiError> {
-        let body: TurnBody = serde_json::from_slice(bytes).map_err(|error| {
+        let mut body: TurnBody = serde_json::from_slice(bytes).map_err(|error| {
             tracing::debug!(%error, "a turn request that does not read");
             invalid("invalid_turn")
         })?;
         body.check()?;
+        // The name in the one form every place keeps it in (`tokens::end_user_name`).
+        if let Some(named) = body.end_user.take() {
+            body.end_user = Some(crate::tokens::end_user_name(&named).ok_or_else(|| invalid("invalid_end_user"))?);
+        }
         Ok(body)
     }
 
@@ -157,11 +159,6 @@ impl TurnBody {
         }
         if self.tools.len() > MAX_HOST_TOOLS || self.always_allow.len() > MAX_ALWAYS_ALLOW {
             return Err(invalid("too_many_tools"));
-        }
-        if let Some(end_user) = &self.end_user {
-            if end_user.trim().is_empty() || end_user.chars().count() > MAX_END_USER_CHARS || end_user.chars().any(char::is_control) {
-                return Err(invalid("invalid_end_user"));
-            }
         }
         if self.app_prompt.as_ref().is_some_and(|rules| !rules.within_limits()) {
             return Err(invalid("invalid_app_prompt"));

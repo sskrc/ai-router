@@ -210,6 +210,10 @@ pub struct BundleInfo {
     /// The rows of the bundle the token may use, and how many answer.
     pub rows: usize,
     pub up: usize,
+    /// One of those rows is on a hosted API: what is sent to the bundle may
+    /// leave the operator's network (a caller that hands a task on chooses by
+    /// it, as by a row's `external`).
+    pub external: bool,
     /// What the bundle offers: the least of its usable rows' (`models::bundle_abilities`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,

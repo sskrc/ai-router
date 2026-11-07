@@ -52,6 +52,9 @@ pub struct ChatRequest {
     /// `response_format`, `tool_choice` ...), for the row's call
     /// (llm-call-options-2026-11-01.md).
     pub options: CallOptions,
+    /// The end user the body names (OpenAI's `user`, Anthropic's
+    /// `metadata.user_id`); the header `X-AI-End-User` is the handler's.
+    pub end_user: Option<String>,
 }
 
 impl ChatRequest {
@@ -69,8 +72,18 @@ impl ChatRequest {
             thinking_blocks: Vec::new(),
             has_images: false,
             options: CallOptions::default(),
+            end_user: None,
         }
     }
+}
+
+/// A body's field that names the end user (OpenAI's `user`, Anthropic's
+/// `metadata.user_id`): a name in the form `tokens::end_user_name` keeps, else
+/// none. A value that is no such name (empty, too long, not a string) is
+/// passed over, as these fields always were: a client that fills them its own
+/// way is served as before. The header `X-AI-End-User` is the strict one.
+pub fn read_end_user(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).and_then(crate::tokens::end_user_name)
 }
 
 /// A request the router cannot take, with the code a caller decides by.
@@ -173,11 +186,28 @@ pub fn usage_of(reply: &ai_router_core::llm::AssistantReply) -> (u64, u64) {
     reply.usage.map_or((0, 0), |usage| (usage.prompt_tokens, usage.completion_tokens))
 }
 
+/// What a request that asked for the wait (`X-AI-Wait-Events: 1`) is told
+/// while it waits for a slot of its row (chat-product-split-2026-11-07.md R3):
+/// the data of the event `ai_router_wait`, the same in both families.
+/// `ahead` is how many calls go before it (0: it is next); the last, `done`,
+/// says the slot is given and the row is being called.
+pub fn wait_data(ahead: usize, done: bool) -> Value {
+    serde_json::json!({"type": WAIT_EVENT, "ahead": ahead, "done": done})
+}
+
+/// The name of the event [`wait_data`] is sent as.
+pub const WAIT_EVENT: &str = "ai_router_wait";
+
 /// What a streamed reply is written as: the pieces of a family's event
 /// stream, each ready to send. Nothing is sent before the first piece
 /// arrives, so a request that fails at once is an HTTP error and not an
-/// event.
+/// event. A wait the caller asked to hear of is such a piece
+/// ([`StreamWriter::wait`]): what fails after it is an event.
 pub trait StreamWriter: Send {
+    /// The request still waits for a slot of its row, `ahead` calls before it,
+    /// or (`done`) no longer: [`wait_data`] in a form the family's clients pass
+    /// over.
+    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String>;
     /// What the step read, when the row says it before the reply.
     fn prompt_read(&mut self, _tokens: u64) {}
     fn thinking(&mut self, text: &str) -> Vec<String>;

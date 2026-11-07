@@ -7,7 +7,7 @@
 use crate::capabilities::Availability;
 use crate::liveness::{Reach, Snapshot};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_core::config::{llm_models, AiEndpoint, LlmModel, ThinkingLevel, ThinkingSupport};
+use ai_router_core::config::{llm_models, AiEndpoint, LlmModel, RowReach, ThinkingLevel, ThinkingSupport};
 use ai_router_core::llm_bundles::{Capabilities as Abilities, ModelBundle};
 use serde::Serialize;
 
@@ -47,6 +47,13 @@ fn abilities_of(row: &LlmModel) -> Abilities {
 /// `None` for no rows.
 pub fn bundle_abilities(rows: &[&LlmModel]) -> Option<Abilities> {
     Abilities::least(rows.iter().map(|row| abilities_of(row)))
+}
+
+/// Whether what is sent to `rows` (a row, or a bundle's rows the token may
+/// use) may leave the operator's network: one of them is on a hosted API.
+/// `external` in `/v1/models` and in `capabilities`' bundles.
+pub fn reaches_out(rows: &[&LlmModel]) -> bool {
+    rows.iter().any(|row| row.reach() == RowReach::HostedApi)
 }
 
 /// The bundle `name` and its usable rows, if the policy lists it and any row
@@ -89,6 +96,9 @@ pub struct ModelEntry {
     pub kind: &'static str,
     /// Whether it answers now (`up`, `down`, `unknown`, `unavailable`).
     pub state: Availability,
+    /// On a hosted API (a bundle: one of its rows): what is sent to it may
+    /// leave the operator's network.
+    pub external: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,7 +109,7 @@ pub struct ModelEntry {
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
 }
 
-fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, abilities: Option<Abilities>) -> ModelEntry {
+fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, rows: &[&LlmModel], abilities: Option<Abilities>) -> ModelEntry {
     ModelEntry {
         id: id.to_string(),
         object: "model",
@@ -110,6 +120,7 @@ fn entry(id: &str, display_name: &str, kind: &'static str, state: Availability, 
         display_name: display_name.to_string(),
         kind,
         state,
+        external: reaches_out(rows),
         context_length: abilities.as_ref().and_then(|least| least.context_length),
         images: abilities.as_ref().and_then(|least| least.images),
         thinking: abilities.as_ref().and_then(|least| least.thinking),
@@ -146,7 +157,7 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
     let mut listed: Vec<ModelEntry> = models
         .iter()
         .filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url))
-        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), Some(abilities_of(row))))
+        .map(|row| entry(&row.id, &row.label, "row", availability_of(&[reach(liveness, row)]), &[row], Some(abilities_of(row))))
         .collect();
     for bundle in bundles {
         let Some(Target::Bundle { members, .. }) = bundle_target(policy, &models, bundles, &bundle.id) else {
@@ -154,7 +165,7 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
         };
         let members: Vec<&LlmModel> = members.iter().collect();
         let states: Vec<Reach> = members.iter().map(|row| reach(liveness, row)).collect();
-        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), bundle_abilities(&members)));
+        listed.push(entry(&bundle.id, bundle.display_label(), "bundle", availability_of(&states), &members, bundle_abilities(&members)));
     }
     listed
 }
@@ -222,8 +233,13 @@ mod tests {
         assert_eq!((gemma.kind, gemma.display_name.as_str()), ("bundle", "Gemma 4"));
         assert_eq!(gemma.context_length, Some(8192), "the shortest window");
         assert_eq!(gemma.images, Some(false), "a row that takes no images takes them from the bundle");
+        assert!(gemma.external, "one of its rows is a hosted API");
         assert_eq!(listed[0].context_length, Some(32768));
         assert_eq!(listed[0].kind, "row");
+        assert!(!listed[0].external && listed[1].external);
+        let local = Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap();
+        let listed = listing(&local, &table(), &bundles(), &Snapshot::default());
+        assert!(!listed.last().unwrap().external, "the hosted row is not the token's, nor is it the bundle's for it");
 
         let json = serde_json::to_value(gemma).unwrap();
         assert_eq!((json["object"].as_str(), json["type"].as_str()), (Some("model"), Some("model")));

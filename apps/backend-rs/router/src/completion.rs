@@ -5,13 +5,21 @@
 //! A request is read into a [`ChatRequest`] (`openai_wire`, `anthropic_wire`),
 //! counted against its token's limits (`limits`), resolved to a row or a bundle
 //! by the token's policy (`models`), given a row (`llm_bundles::choose_member`)
-//! and a slot of it (`llm_slots`, the token as the user), given its row's model
+//! and a slot of it (`llm_slots`: the token's turn, and within it its end
+//! user's), given its row's model
 //! on the GPU (the arbiter's `use_model`, for the length of the call), and sent to
 //! the row with `LlmClient`, whichever family the row speaks. A request of the
 //! `batch` class is taken only under a window (`X-AI-Window`, `windows`), which
 //! holds the model for it. The reply is written back
 //! in the family the request came in by. The router runs no tool: the
 //! caller's tools go to the model and its calls come back.
+//!
+//! Three headers extend the API for a caller that runs conversations for many
+//! users, and change nothing for one that sends none
+//! (chat-product-split-2026-11-07.md section 2): `X-AI-End-User` (the user's
+//! turn within the token's), `X-AI-Prefer-Row` (the row of a bundle to keep a
+//! conversation on, answered with `X-AI-Row`) and `X-AI-Wait-Events` (the
+//! wait for a slot told in the stream).
 
 use crate::anthropic_wire;
 use crate::api::{ApiError, AppState, Principal};
@@ -20,6 +28,7 @@ use crate::limits::{Limits, Permit, Refused};
 use crate::models::{self, Target};
 use crate::policy::ServiceKind;
 use crate::openai_wire;
+use crate::tokens::{end_user_name, TokenRecord};
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
 use ai_router_core::arbiter::gpu::GpuGroups;
@@ -35,13 +44,14 @@ use ai_router_core::config::{LlmModel, LlmProvider};
 use ai_router_core::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, ModelCatalog, ReplySink, WIRE_BLOCKS};
 use ai_router_core::llm_bundles::choose_member;
 use ai_router_core::llm_call::CallField;
-use ai_router_core::llm_slots::LlmSlots;
+use ai_router_core::llm_slots::{Caller, LlmSlot, LlmSlots, Patience, NOTICE_AFTER};
 use ai_router_core::ollama::{Ollama, PullModel};
 use ai_router_core::row_choice::{RowChoice, RowUse};
 use ai_router_core::{anthropic_compat as ant, openai_compat as oai};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -56,9 +66,48 @@ pub const MODEL_WAIT: Duration = Duration::from_secs(600);
 pub const MAX_WAITING_PER_ROW: usize = 32;
 /// The largest request body: an image goes in as base64.
 pub const MAX_BODY_BYTES: usize = 64 << 20;
-/// The bundles a token has used lately that are remembered for the row they
-/// were answered by.
-const MAX_REMEMBERED: usize = 4096;
+/// How many conversations of one token (its end users on the bundles they
+/// use) the row that answered is remembered for. Past it, the token's own
+/// least recently used one is forgotten, never another token's. 1024 holds an
+/// app whose users chat at once in the hundreds on a few bundles; a caller that
+/// runs more names the row itself (`X-AI-Prefer-Row`) and needs no memory. A
+/// token that names a new user at every request holds no more than this (a
+/// name is up to 256 characters: a MiB or so for a token at the most).
+const REMEMBERED_PER_TOKEN: usize = 1024;
+
+/// A conversation of a token: its end user (none: the token's own) and the
+/// bundle.
+type Conversation = (Option<String>, String);
+
+/// The rows a token's conversations were last answered by. Bounded by
+/// [`REMEMBERED_PER_TOKEN`], the least recently used forgotten first: what a
+/// caller names for its end users fills its own token's memory and no other.
+#[derive(Default)]
+struct Recent {
+    rows: HashMap<Conversation, (u64, String)>,
+    uses: u64,
+}
+
+impl Recent {
+    fn get(&mut self, conversation: &Conversation) -> Option<String> {
+        self.uses += 1;
+        let uses = self.uses;
+        self.rows.get_mut(conversation).map(|(used, row)| {
+            *used = uses;
+            row.clone()
+        })
+    }
+
+    fn put(&mut self, conversation: Conversation, row: String) {
+        self.uses += 1;
+        self.rows.insert(conversation, (self.uses, row));
+        if self.rows.len() > REMEMBERED_PER_TOKEN {
+            if let Some(oldest) = self.rows.iter().min_by_key(|(_, (used, _))| *used).map(|(conversation, _)| conversation.clone()) {
+                self.rows.remove(&oldest);
+            }
+        }
+    }
+}
 
 /// A server that has no pull: the router never downloads a model (the
 /// admin does, on the server).
@@ -79,6 +128,9 @@ pub struct Serving {
     pub choice: Arc<RowChoice>,
     pub limits: Arc<Limits>,
     pub slot_wait: Duration,
+    /// How long a request waits for a slot before it is told how many are
+    /// ahead (`X-AI-Wait-Events`).
+    pub slot_notice: Duration,
     pub model_wait: Duration,
     /// The GPU groups the models are used in: the process's arbiter's.
     pub gpu: &'static GpuGroups,
@@ -94,10 +146,13 @@ pub struct Serving {
     /// The upscaler, a program of this machine that jobs of kind `upscale` run
     /// (`upscale`).
     pub upscale: crate::upscale::Upscaler,
-    /// The row that answered a token's last request to a bundle: the bundle's
-    /// next request keeps to it while it is free (a request is the router's
-    /// turn; a conversation stays on its row).
-    previous: Mutex<HashMap<(String, String), String>>,
+    /// By token, the row that answered the last request of each of its end
+    /// users (none: the token's own) to a bundle: the bundle's next request
+    /// keeps to it while it is free (a request is the router's turn; a
+    /// conversation stays on its row), unless the caller names the row
+    /// (`X-AI-Prefer-Row`). The tokens are the admin's, so their number is
+    /// the table's; each token's memory is bounded on its own ([`Recent`]).
+    previous: Mutex<HashMap<String, Recent>>,
 }
 
 impl Serving {
@@ -109,6 +164,7 @@ impl Serving {
             choice: Arc::new(RowChoice::default()),
             limits: Arc::new(Limits::default()),
             slot_wait: SLOT_WAIT,
+            slot_notice: NOTICE_AFTER,
             model_wait: MODEL_WAIT,
             gpu,
             windows: Windows::new(gpu, windows),
@@ -119,16 +175,67 @@ impl Serving {
         }
     }
 
-    pub(crate) fn previous_row(&self, token: &str, bundle: &str) -> Option<String> {
-        self.previous.lock().get(&(token.to_string(), bundle.to_string())).cloned()
+    pub(crate) fn previous_row(&self, token: &str, end_user: Option<&str>, bundle: &str) -> Option<String> {
+        self.previous.lock().get_mut(token)?.get(&(end_user.map(str::to_string), bundle.to_string()))
     }
 
-    pub(crate) fn remember(&self, token: &str, bundle: &str, row: &str) {
-        let mut previous = self.previous.lock();
-        if previous.len() >= MAX_REMEMBERED {
-            previous.clear();
+    /// `row` answered the conversation: kept for its next request. Said only
+    /// once the row has answered, so a request refused before the call (400,
+    /// 429, 503) adds nothing.
+    pub(crate) fn remember(&self, token: &str, end_user: Option<&str>, bundle: &str, row: &str) {
+        self.previous.lock().entry(token.to_string()).or_default().put((end_user.map(str::to_string), bundle.to_string()), row.to_string());
+    }
+
+    /// A slot of `row` for `caller`, waited for up to `slot_wait`; `on_wait`
+    /// hears how many calls are ahead once the wait is past `slot_notice`,
+    /// and again when the number changes.
+    async fn take_slot(&self, row: &LlmModel, caller: Caller, on_wait: impl FnMut(usize)) -> Result<LlmSlot, ApiError> {
+        let patience = Patience { give_up_after: self.slot_wait, notice_after: self.slot_notice };
+        self.slots.acquire_noting(row, caller, patience, on_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))
+    }
+
+    /// The row's model, for this call and no longer: another call of the same
+    /// model goes on beside it, a different one on the group waits its turn,
+    /// and nobody unloads it while it answers. Under a window (`windowed`),
+    /// the window holds it.
+    async fn take_model(&self, row: &LlmModel, class: LeaseClass, windowed: bool) -> Result<Option<ModelHeld>, ApiError> {
+        if windowed {
+            return Ok(None);
         }
-        previous.insert((token.to_string(), bundle.to_string()), row.to_string());
+        use_llm_in(self.gpu, row, class, self.model_wait).await.map(Some).map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))
+    }
+}
+
+/// Who within its token a request is for: `X-AI-End-User`, else the body's
+/// (OpenAI's `user`, Anthropic's `metadata.user_id`). A short token stands for
+/// one end user, and that is its user whatever the request names. The name
+/// decides only whose turn a call takes within the token's share
+/// (`llm_slots::Caller`) and which row a bundle keeps it on.
+fn end_user_of(headers: &HeaderMap, request: &ChatRequest, token: &TokenRecord) -> Result<Option<String>, ApiError> {
+    let named = match headers.get("x-ai-end-user") {
+        // The header is the extension's own: a name it cannot take is refused.
+        Some(value) => Some(value.to_str().ok().and_then(end_user_name).ok_or_else(|| invalid("invalid_end_user"))?),
+        None => request.end_user.clone(),
+    };
+    Ok(token.end_user_for(named.as_deref()).map(str::to_string))
+}
+
+/// `X-AI-Prefer-Row`: the row a caller would have its bundle's request go to,
+/// the row that answered it before (`X-AI-Row`) and made the thoughts it sends
+/// back. Whether the token may use such a row is the choice's to find; the
+/// header is only read here.
+fn preferred_row(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+    let Some(value) = headers.get("x-ai-prefer-row") else { return Ok(None) };
+    value.to_str().ok().map(str::trim).filter(|id| !id.is_empty()).map(|id| Some(id.to_string())).ok_or_else(|| invalid("invalid_prefer_row"))
+}
+
+/// `X-AI-Wait-Events`: `1` to be told in the stream of the wait for a slot
+/// (`StreamWriter::wait`), `0` not to, as without the header.
+fn wants_wait_events(headers: &HeaderMap) -> Result<bool, ApiError> {
+    match headers.get("x-ai-wait-events").map(|value| value.to_str().map(str::trim)) {
+        None | Some(Ok("0")) => Ok(false),
+        Some(Ok("1")) => Ok(true),
+        Some(_) => Err(invalid("invalid_wait_events")),
     }
 }
 
@@ -187,7 +294,7 @@ fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass, ignored:
 /// Give the thoughts a caller sent back to the row that will read them. Only an
 /// Anthropic row reads them, and only if they were made by this row
 /// (`bind_blocks` marks them with the row and the tools): `keep` is false for a
-/// bundle's request that a different row than the last one takes, and the
+/// request that a different row takes than the one that made them, and the
 /// thoughts are then left out (what `llm_bundles` says of thinking across rows).
 fn attach_thinking(request: &mut ChatRequest, row: &LlmModel, keep: bool) {
     if !keep || row.provider != LlmProvider::Anthropic {
@@ -213,20 +320,36 @@ struct Picked {
     keeps_thinking: bool,
 }
 
-fn pick(state: &AppState, token_id: &str, target: &Target) -> Result<Picked, ApiError> {
+/// The row that takes a request, and whether the thoughts it sends back go
+/// with it. `preferred` (`X-AI-Prefer-Row`) is the row the caller says
+/// answered it before and made its thoughts; without it, a bundle's request
+/// keeps to the row that answered the token's end user last
+/// (`Serving::remember`, said once the row has answered). A bundle gives the
+/// request to that row while it is up and a slot is free, else to another of
+/// its rows. The thoughts go only when the row that takes the request is the
+/// one named (or remembered), or nothing is.
+///
+/// A name that is none of the bundle's rows for the token (not in it, not the
+/// token's to use, not in the table at all) is still the name: the remembered
+/// row is not looked at, the bundle chooses as for a first request, and the
+/// thoughts never go. A row that exists and one that does not take the same
+/// way, so the answer tells nothing of which it was.
+fn pick(state: &AppState, token_id: &str, end_user: Option<&str>, target: &Target, preferred: Option<&str>) -> Result<Picked, ApiError> {
     let serving = &state.serving;
-    let (row, used, keeps_thinking) = match target {
-        Target::Row(row) => (row.clone(), serving.choice.use_row(row), true),
+    let (row, used, made_by) = match target {
+        Target::Row(row) => (row.clone(), serving.choice.use_row(row), preferred.map(str::to_string)),
         Target::Bundle { bundle, members } => {
             let members: Vec<&LlmModel> = members.iter().collect();
-            let previous = serving.previous_row(token_id, &bundle.id);
-            let (row, used) = choose_member(&serving.choice, &serving.slots, &state.liveness, &members, previous.as_deref())
+            let made_by = match preferred {
+                Some(row) => Some(row.to_string()),
+                None => serving.previous_row(token_id, end_user, &bundle.id),
+            };
+            let (row, used) = choose_member(&serving.choice, &serving.slots, &state.liveness, &members, made_by.as_deref())
                 .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
-            let keeps = previous.as_deref().is_none_or(|previous| previous == row.id);
-            serving.remember(token_id, &bundle.id, &row.id);
-            (row.clone(), used, keeps)
+            (row.clone(), used, made_by)
         }
     };
+    let keeps_thinking = made_by.is_none_or(|made_by| made_by == row.id);
     if state.liveness.reach_of(row.provider.as_str(), &row.url) == crate::liveness::Reach::Down {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
     }
@@ -268,6 +391,10 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if !policy.allows_service(ServiceKind::Llm) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
+    let end_user = end_user_of(&headers, &request, &token)?;
+    let preferred = preferred_row(&headers)?;
+    // A reply given whole has no stream to tell the wait in.
+    let wait_events = wants_wait_events(&headers)? && request.stream;
     let asked = requested_class(&headers)?.or(request.tier);
     let window = headers.get("x-ai-window").and_then(|value| value.to_str().ok()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
     // Background work (`batch`) is taken under a window only: what reaches the
@@ -293,7 +420,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         under_window = Some(serving.windows.enter(&token.id, id, &[&row.id]).map_err(window_refused)?);
         target = Target::Row(row);
     }
-    let picked = pick(&state, &token.id, &target)?;
+    let picked = pick(&state, &token.id, end_user.as_deref(), &target, preferred.as_deref())?;
     let row = picked.row.clone();
     if request.has_images && row.images == Some(false) {
         return Err(invalid("images_not_supported"));
@@ -307,34 +434,38 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if serving.slots.waiting(&row) >= MAX_WAITING_PER_ROW {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "queue_full").retry_after(5));
     }
-    // The token is the user of the slots: what the row has is given round the
-    // tokens that wait for it, not to the one that asks most.
-    let slot = serving
-        .slots
-        .acquire(&row, &token.id, serving.slot_wait)
-        .await
-        .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))?;
-
-    // The row's model, for this call and no longer: another call of the same
-    // model goes on beside it, a different one on the group waits its turn, and
-    // nobody unloads it while it answers. Under a window, the window holds it.
-    let model = match under_window {
-        Some(_) => None,
-        None => Some(use_llm_in(serving.gpu, &row, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
-    };
+    // The slots are given round the tokens that wait for the row, and a
+    // token's turn round its end users: not to the one that asks most, and
+    // what a token says of its users does not reach another token's share.
+    let caller = Caller::of(&token.id, end_user.as_deref());
+    let windowed = under_window.is_some();
 
     attach_thinking(&mut request, &row, picked.keeps_thinking);
     let client = LlmClient::new(&row, &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
-    let held = Held { _permit: permit, _slot: slot, _picked: picked, _model: model, _window: under_window };
+    let held = Held { _permit: permit, _picked: picked, _window: under_window };
     let shown_model = target.name().to_string();
+    // What the row is remembered for once it has answered: the end user's
+    // conversation on the bundle.
+    let conversation = match &target {
+        Target::Bundle { bundle, .. } => Some((token.id.clone(), end_user.clone(), bundle.id.clone())),
+        Target::Row(_) => None,
+    };
+    let answered = move |serving: &Serving, row: &str| {
+        if let Some((token, end_user, bundle)) = &conversation {
+            serving.remember(token, end_user.as_deref(), bundle, row);
+        }
+    };
 
     if !request.stream {
+        let slot = serving.take_slot(&row, caller, |_| {}).await?;
+        let model = serving.take_model(&row, class, windowed).await?;
         let reply = client
             .chat(&serving.catalog, std::mem::take(&mut request.messages), tools, false, &mut (), std::future::pending())
             .await
             .map_err(|error| upstream_failed(&row, &error))?;
-        drop(held);
+        drop((held, slot, model));
+        answered(&serving, &row.id);
         let value = match dialect {
             Dialect::OpenAi => openai_wire::render(&shown_model, &reply),
             Dialect::Anthropic => anthropic_wire::render(&shown_model, &reply, request.wants_thinking),
@@ -350,8 +481,42 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let messages = std::mem::take(&mut request.messages);
     let task_row = row.clone();
     tokio::spawn(async move {
+        // The slot and the model are waited for here, so that a caller who
+        // asked is told of the wait in the stream; a caller who goes away
+        // while it waits leaves the queue.
+        let told = AtomicBool::new(false);
+        let slot = tokio::select! {
+            slot = serving.take_slot(&task_row, caller, |ahead| {
+                if wait_events {
+                    told.store(true, Ordering::Relaxed);
+                    let _ = sender.try_send(Piece::Wait(ahead));
+                }
+            }) => slot,
+            _ = sender.closed() => return,
+        };
+        let slot = match slot {
+            Ok(slot) => slot,
+            Err(refused) => {
+                let _ = sender.send(Piece::Refused(refused)).await;
+                return;
+            }
+        };
+        if told.load(Ordering::Relaxed) {
+            let _ = sender.send(Piece::Waited).await;
+        }
+        let model = tokio::select! {
+            model = serving.take_model(&task_row, class, windowed) => model,
+            _ = sender.closed() => return,
+        };
+        let model = match model {
+            Ok(model) => model,
+            Err(refused) => {
+                let _ = sender.send(Piece::Refused(refused)).await;
+                return;
+            }
+        };
         // The request's holds last as long as the reply is being made.
-        let _held = held;
+        let _held = (held, slot, model);
         let stop = {
             let sender = sender.clone();
             async move { sender.closed().await }
@@ -359,7 +524,10 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         let mut sink = Forward { sender: sender.clone() };
         let finished = client.chat(&serving.catalog, messages, tools, true, &mut sink, stop).await;
         let last = match finished {
-            Ok(reply) => Piece::Done(reply),
+            Ok(reply) => {
+                answered(&serving, &task_row.id);
+                Piece::Done(reply)
+            }
             Err(error) => {
                 let said: String = error.chars().take(200).collect();
                 tracing::warn!(row = %task_row.id, error = %said, "a row failed a chat request");
@@ -370,10 +538,13 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     });
 
     // The first piece decides the status: a request that fails at once is an
-    // HTTP error, not an event in a stream that already said 200.
+    // HTTP error, not an event in a stream that already said 200. A wait the
+    // caller asked to be told of is a piece: what fails after it is an event.
     let first = receiver.recv().await.ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-    if matches!(first, Piece::Failed) {
-        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"));
+    match first {
+        Piece::Failed => return Err(ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")),
+        Piece::Refused(refused) => return Err(refused),
+        _ => {}
     }
     let events = futures::stream::unfold(Events { receiver, writer, queue: VecDeque::new(), first: Some(first), finished: false }, |mut events| async move {
         loop {
@@ -388,6 +559,8 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                 None => events.receiver.recv().await,
             };
             let out = match piece {
+                Some(Piece::Wait(ahead)) => events.writer.wait(ahead, false),
+                Some(Piece::Waited) => events.writer.wait(0, true),
                 Some(Piece::Content(text)) => events.writer.content(&text),
                 Some(Piece::Thinking(text)) => events.writer.thinking(&text),
                 Some(Piece::Prompt(tokens)) => {
@@ -397,6 +570,11 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
                 Some(Piece::Done(reply)) => {
                     events.finished = true;
                     events.writer.finish(&reply)
+                }
+                // The slot or the model not given after a wait the caller was told of.
+                Some(Piece::Refused(refused)) => {
+                    events.finished = true;
+                    events.writer.fail(refused.code())
                 }
                 // A reply that broke off, or a task that is gone without saying.
                 Some(Piece::Failed) | None => {
@@ -416,19 +594,25 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     Ok(served_by(response, &row, class, &check.ignored))
 }
 
-/// What a request holds while it runs: its place among the token's running
-/// requests, its slot of the row, and its row's share of the group's tally.
+/// What a request holds from the moment it is taken: its place among the
+/// token's running requests (a request that waits for a slot is counted), its
+/// row's share of the group's tally, and its window. The slot of the row and
+/// the row's model are held beside it once given (`Serving::take_slot`,
+/// `Serving::take_model`).
 struct Held {
     _permit: Permit,
-    _slot: ai_router_core::llm_slots::LlmSlot,
     _picked: Picked,
-    /// The row's model on its group, when no window holds it.
-    _model: Option<ModelHeld>,
     _window: Option<WindowPermit>,
 }
 
 /// A piece of a streamed reply, from the task that makes it to the response.
 enum Piece {
+    /// Still waiting for a slot, this many calls ahead (`X-AI-Wait-Events`).
+    Wait(usize),
+    /// The slot is given after a wait the caller was told of.
+    Waited,
+    /// The slot or the model was not given.
+    Refused(ApiError),
     Content(String),
     Thinking(String),
     Prompt(u64),

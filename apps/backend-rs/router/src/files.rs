@@ -49,9 +49,16 @@ const MEMO_MAX_BYTES: usize = 4 << 20;
 /// that two users of one app do not read each other's files; the one place that
 /// names the holder is this one.
 pub fn owner_of(token: &TokenRecord) -> String {
-    match &token.end_user {
-        Some(end_user) => format!("{}/{}", token.id, end_user),
-        None => token.id.clone(),
+    holder_of(&token.id, token.end_user.as_deref())
+}
+
+/// The holder of `end_user` of the token `token_id` (none: the token's own).
+/// The id has no `/` in it, so the first `/` of the key always ends it
+/// (`tokens::end_user_name`).
+pub fn holder_of(token_id: &str, end_user: Option<&str>) -> String {
+    match end_user {
+        Some(end_user) => format!("{token_id}/{end_user}"),
+        None => token_id.to_string(),
     }
 }
 

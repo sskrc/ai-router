@@ -133,7 +133,8 @@ async fn what_is_asked_for_is_checked() {
     let token = env.token("app", PARENT);
     for (body, code) in [
         (json!({"end_user": ""}), "invalid_end_user"),
-        (json!({"end_user": "a/b"}), "invalid_end_user"),
+        (json!({"end_user": "a\u{0}b"}), "invalid_end_user"),
+        (json!({"end_user": "x".repeat(crate::tokens::MAX_END_USER_CHARS + 1)}), "invalid_end_user"),
         (json!({"end_user": "alice", "ttl_seconds": 0}), "invalid_ttl"),
         (json!({"end_user": "alice", "ttl_seconds": 999999}), "invalid_ttl"),
         (json!({"end_user": "alice", "extra": 1}), "invalid_session_token_request"),
@@ -142,6 +143,9 @@ async fn what_is_asked_for_is_checked() {
         let (status, answer) = mint(&env, &token, body.clone()).await;
         assert_eq!((status.as_u16(), answer["error"]["code"].as_str()), (400, Some(code)), "{body}");
     }
+    // The one rule of a name (`tokens::end_user_name`): trimmed, and a `/` is taken.
+    let (status, answer) = mint(&env, &token, json!({"end_user": " team/alice "})).await;
+    assert_eq!((status.as_u16(), answer["end_user"].as_str()), (200, Some("team/alice")));
 }
 
 /// Two users of one app do not read each other's files, nor the app's own.

@@ -33,8 +33,6 @@ pub const MAX_CHARS: usize = 4096;
 /// The longest a short token may last, and how long it does when it is not told.
 pub const MAX_TTL_SECONDS: u64 = 24 * 60 * 60;
 pub const DEFAULT_TTL_SECONDS: u64 = 60 * 60;
-/// The longest name of an end user (the turn API's).
-const MAX_END_USER_CHARS: usize = super::turns::request::MAX_END_USER_CHARS;
 
 /// How a short token is narrower than the token it stands on. What it does not
 /// say is the token's own. Every entry has to be inside what the token has.
@@ -261,10 +259,7 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
         return Err(refused(StatusCode::FORBIDDEN, "session_token_not_allowed"));
     }
     let request: Request = serde_json::from_slice(&body).map_err(|_| refused(StatusCode::BAD_REQUEST, "invalid_session_token_request"))?;
-    let end_user = request.end_user.trim().to_string();
-    if end_user.is_empty() || end_user.chars().count() > MAX_END_USER_CHARS || end_user.chars().any(|c| c.is_control() || c == '/') {
-        return Err(refused(StatusCode::BAD_REQUEST, "invalid_end_user"));
-    }
+    let end_user = crate::tokens::end_user_name(&request.end_user).ok_or_else(|| refused(StatusCode::BAD_REQUEST, "invalid_end_user"))?;
     let ttl = request.ttl_seconds.unwrap_or(DEFAULT_TTL_SECONDS);
     if ttl == 0 || ttl > MAX_TTL_SECONDS {
         return Err(refused(StatusCode::BAD_REQUEST, "invalid_ttl"));

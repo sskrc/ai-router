@@ -138,7 +138,11 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 | 行の指定 | 応答の見出し `X-AI-Row` (答えた行) と、要求の見出し `X-AI-Prefer-Row`。指定の行が空いていて生きていればその行、そうでなければ束の別の行。行が替わったら、AI-Router が前の思考を外す | `choose_member(…, previous)` (`llm_calls.rs:40`) |
 | 待ちの知らせ | 要求に `X-AI-Wait-Events: 1` があるときだけ、流れの最初の中身の前に出来事 `ai_router_wait` (`ahead`) を出す。標準の SDK を壊さないよう、既定では出さない | `slot_wait` (`llm_calls.rs:241`) |
 
-**サブエージェントに渡す行**は、`GET /v1/models` と `/v1/capabilities` (行の能力と死活) から選ぶ。足りない欄があれば R4 で足す。
+実装で決めたこと (R1〜R3、[chat-product-split-r-2026-11-07.md](../../prs/chat-product-split-r-2026-11-07.md)): 待ちの知らせには、枠を得たときの終わり (`done`) も足した (ハーネスが枠を得ると `inference` に戻すのに当たる)。OpenAI の形では名前の付いた出来事が SDK を壊すので、SSE のコメント行にした。利用者の名は、見出し・本文の欄・ターン API・短いトークンの全部で 1 つの決まり (`tokens::end_user_name`: 前後の空白を除いて 1〜256 文字・制御文字なし・`/` は使える) で、短いトークンでは短いトークンの利用者に決まる。本文の欄 (`user`・`metadata.user_id`) の使えない値は、断らずに名乗り無しとして読む。束の前の行の覚えは、トークンごとに 1,024 件まで (超えたらそのトークンの中の古いものから忘れる)。
+
+**列の席は行ごと。** R1 の公平さは、行の枠を待つ列の中の順番にだけ効く。列に入れるかの上限 `MAX_WAITING_PER_ROW` (32) は行ごとで、トークンごとではない。同時数を高くしたチャットサーバーのトークンが席を埋めると、ほかのトークンは `429 queue_full` になる。C2 で、チャットサーバーに結び付ける AI-Router のトークンの同時数 (`concurrency`) と合わせて見る。
+
+**サブエージェントに渡す行**は、`GET /v1/models` と `/v1/capabilities` (行の能力と死活) から選ぶ。足りない欄があれば R4 で足す。行のサーバーの答え (窓・画像・思考・ツールの呼び出し) は R5 で足す。R4 では、束が公開 API の行を含むか (`external`) を足した。ハーネスは、画像・思考・窓・ツールの呼び出しを、行のサーバーの答えを先に、表の値をあとに使うが、`/v1/models`・`/v1/capabilities` は表の値だけを返す。これは R5 で足す。同じ公開 API の行を示す不透明な印 (SR-45 の「親と同じ公開 API の行にだけ子を渡す」) は、R5 に入れない。それまでチャットサーバーは、公開 API の子を親と同じ行 (か束) に限る。サブエージェントを別の公開 API のモデルに任せたくなったら足す。
 
 **メディアの道具**は、今も HTTP API と同じ道を通っている (`turns/media.rs` の冒頭)。それを `ai-router-client` の呼び出しに替える。**`web_search`** も、AI-Router の `/v1/search` を呼ぶ形にする。
 
@@ -351,14 +355,15 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
-| R1 | 互換 API: 利用者ごとの公平さ (`X-AI-End-User`・`user`・`metadata.user_id`) | | |
-| R2 | 互換 API: 行の指定 (`X-AI-Row`・`X-AI-Prefer-Row`)。行が替わったら思考を外す | | |
-| R3 | 互換 API: 待ちの知らせ (`X-AI-Wait-Events`) を、両方の形で | | |
-| R4 | `/v1/models`・`/v1/capabilities` が、サブエージェントの行選びに要るもの (能力・死活) を返すか確かめ、足りなければ足す | | |
+| R1 | 互換 API: 利用者ごとの公平さ (`X-AI-End-User`・`user`・`metadata.user_id`) | | ✅ 2026-11-07。行の枠をトークンの間・トークンの中では利用者の間の 2 段で回す (`llm_slots::Caller`)。試験: 同じトークンの 2 人が枠 1 の行で交互 (`a1, b1, a2, b2, a3`)・3 人を名乗るトークンと名乗らないトークンで取り分が分かれる (`x1, y1, x2, y2, x3`)・名の決まりは 1 つ (`tokens::end_user_name`。見出しは 400、本文の欄は読み飛ばす)・短いトークンは自分の利用者。記録 [chat-product-split-r-2026-11-07.md](../../prs/chat-product-split-r-2026-11-07.md) |
+| R2 | 互換 API: 行の指定 (`X-AI-Row`・`X-AI-Prefer-Row`)。行が替わったら思考を外す | | ✅ 2026-11-07。試験: 名指しの行が空いていればその行・枠が埋まる/落ちると別の行で思考は外れる・行を名前で呼んで別の行を書くと思考が外れる・使えない行と無い行が同じ答え・利用者ごとの前の行・断られた要求は覚えない・トークンの覚えはほかのトークンの名乗りで消えない |
+| R3 | 互換 API: 待ちの知らせ (`X-AI-Wait-Events`) を、両方の形で | | ✅ 2026-11-07。OpenAI はコメント行、Anthropic は `event: ai_router_wait`。試験: 頼まなければ出ない・待たなければ出ない・SDK の読み方で返事が同じ・`ahead` が `1, 0, done`・待ちきれないと誤りの出来事・待つ間に切れると列を出る。公式の Python の SDK (`openai` 2.48・`anthropic` 0.125) で手でも確かめた |
+| R4 | `/v1/models`・`/v1/capabilities` が、サブエージェントの行選びに要るもの (能力・死活) を返すか確かめ、足りなければ足す | | ✅ 2026-11-07。束と `/v1/models` に `external` を足した (`models::reaches_out`)。試験 `models.rs`・`capabilities.rs`。サーバーの答え (窓・画像・思考・ツール) は出ておらず、残りは R5 |
+| R5 | `/v1/models`・`/v1/capabilities` が、ハーネスが使っているサーバーの答え (窓・画像・思考・ツールの呼び出し) を、表の値と同じ合わせ方 (サーバーの答えを先、表で上書き。規則は `LlmClient` の中の 1 か所) で出す。死活の巡回 (`liveness.rs`、`engine_info::warm` と同じ形) で、答えた LLM の行について `facts_without_pull`・`window`・`image_capability` を呼んで 1 か所に持ち、`models.rs`・`capabilities.rs` はそれを読む。ツールは Ollama の `/api/show` の `capabilities` の `"tools"`、llama-server は `/props` で確かめられる欄を調べる。サーバーが何も言わない行は null。管理画面は変えない | R4 | |
 | L1 | AI-Router: `rag-core` から LLM の口を `llm-wire` に切り出す (順番待ちの部品に頼らない形)。Release の資産に入れる | | |
 | C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example・`deploy/code-sandbox`・`deploy/yt-dlp` を移す (`scripts/hashed-locks.py` の `PROJECTS` も)。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | AI-Router の名前の段 (ai-router-rag-remnants の RN1〜RN7) | |
 | C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | |
-| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も | R1〜R4・L1・C1 | |
+| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も | R1〜R5・L1・C1 | |
 | C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。`web_search` を AI-Router の `/v1/search` に向ける (サムネイルの取得と `searxng_url` の道は残す)。yt-dlp を移す | C1・W1 (ai-router-web-search) | |
 | C4 | チャットのファイルの置き場 (`router/src/files.rs` から写して、チャットのものとして直す) | C1 | |
 | C5 | 短いトークンを移す (RS-9 の残りもここで見る) | C1 | |

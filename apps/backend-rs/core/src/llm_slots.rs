@@ -18,6 +18,16 @@
 //! the order they came. A user who has four waiting and one who has one take
 //! the next slots in turn: theirs, the other's, theirs, theirs, theirs.
 //!
+//! The turns are taken at two levels ([`Caller`]): a slot goes round the
+//! parties that wait, and a party's own turn goes round its users. The
+//! AI-Router's compatible API makes its token the party and the end user its
+//! caller names the user (chat-product-split-2026-11-07.md R1): a token that
+//! names many users takes no more of the row than one that names none, so
+//! what a caller says of its users divides the token's own share and never
+//! reaches another token's. A plain name is a party of one user: the chat's
+//! own calls (`user_of_uid`, a uid for each end user of a turn) are parties
+//! of their own, as before.
+//!
 //! The class of a call goes before the users' turns: a call of a more urgent
 //! class (`LeaseClass`) is given a slot before any of a less urgent one, and
 //! the turns of the users are taken within a class. The chat's calls are all
@@ -94,6 +104,34 @@ pub fn user_of_uid(uid: u32) -> String {
     format!("uid:{uid}")
 }
 
+/// Whose turn a call takes: the party whose share of the row it uses, and the
+/// user within the party. A plain name is a party of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Caller {
+    party: Arc<str>,
+    /// Empty for a call that names nobody within its party.
+    user: Arc<str>,
+}
+
+impl Caller {
+    /// `user` of `party`; `None` for a call that names nobody within it.
+    pub fn of(party: &str, user: Option<&str>) -> Self {
+        Self { party: Arc::from(party), user: Arc::from(user.unwrap_or("")) }
+    }
+}
+
+impl From<&str> for Caller {
+    fn from(party: &str) -> Self {
+        Self::of(party, None)
+    }
+}
+
+impl From<&String> for Caller {
+    fn from(party: &String) -> Self {
+        Self::of(party, None)
+    }
+}
+
 type Rows = Arc<Mutex<HashMap<String, Queue>>>;
 
 /// The slots, by row id.
@@ -110,8 +148,10 @@ struct Queue {
     held: usize,
     /// In the order they came.
     waiting: Vec<Waiter>,
-    /// The number of the grant each user was last given, for who is next.
+    /// The number of the grant each party, and each user of a party, was
+    /// last given, for who is next.
     served: HashMap<Arc<str>, u64>,
+    served_users: HashMap<Caller, u64>,
     grants: u64,
     arrivals: u64,
 }
@@ -119,8 +159,31 @@ struct Queue {
 struct Waiter {
     ticket: u64,
     class: LeaseClass,
-    user: Arc<str>,
+    caller: Caller,
     wake: oneshot::Sender<LlmSlot>,
+}
+
+/// `waiting` (in the order the calls came) in groups by `key`, the groups in
+/// turn order: the one `served` longest ago first (one never served before
+/// any), then the one whose first call came first. Each group keeps the order
+/// its calls came in.
+fn grouped<'a>(waiting: Vec<&'a Waiter>, key: impl Fn(&'a Waiter) -> &'a str, served: impl Fn(&'a Waiter) -> u64) -> Vec<Vec<&'a Waiter>> {
+    let mut groups: Vec<(u64, u64, &str, Vec<&Waiter>)> = Vec::new();
+    for waiter in waiting {
+        let name = key(waiter);
+        match groups.iter_mut().find(|group| group.2 == name) {
+            Some(group) => group.3.push(waiter),
+            None => groups.push((served(waiter), waiter.ticket, name, vec![waiter])),
+        }
+    }
+    groups.sort_by_key(|(served, first, ..)| (*served, *first));
+    groups.into_iter().map(|(.., calls)| calls).collect()
+}
+
+/// The first of each line in turn, then the second of each, and so on.
+fn interleave<T: Copy>(lines: Vec<Vec<T>>) -> Vec<T> {
+    let longest = lines.iter().map(Vec::len).max().unwrap_or(0);
+    (0..longest).flat_map(|pass| lines.iter().filter_map(move |line| line.get(pass).copied())).collect()
 }
 
 /// One of a row's slots, given back when dropped.
@@ -135,10 +198,11 @@ impl Queue {
     }
 
     /// The waiting calls in the order they will be given a slot: the more
-    /// urgent class first, and within a class the users in the order of their
-    /// last grant (never given one first, those by who came first), and each
-    /// pass takes one call of each user. A user given a slot goes to the back
-    /// of the next pass, so the order of the users holds from one pass to the
+    /// urgent class first, and within a class the parties in the order of
+    /// their last grant (never given one first, those by who came first), and
+    /// each pass takes one call of each party. A party's calls go in its
+    /// users' turns, ordered the same way. A party or user given a slot goes
+    /// to the back of the next pass, so the order holds from one pass to the
     /// next.
     fn order(&self) -> Vec<u64> {
         let mut order = Vec::with_capacity(self.waiting.len());
@@ -150,26 +214,12 @@ impl Queue {
 
     fn order_in(&self, class: LeaseClass) -> Vec<u64> {
         let waiting: Vec<&Waiter> = self.waiting.iter().filter(|waiter| waiter.class == class).collect();
-        let mut users: Vec<(u64, u64, &Arc<str>)> = Vec::new();
-        for waiter in &waiting {
-            let name: &str = &waiter.user;
-            if users.iter().any(|entry| &**entry.2 == name) {
-                continue;
-            }
-            users.push((self.served.get(&waiter.user).copied().unwrap_or(0), waiter.ticket, &waiter.user));
-        }
-        users.sort_by_key(|(served, first, _)| (*served, *first));
-        let mut order = Vec::with_capacity(waiting.len());
-        let mut pass = 0;
-        while order.len() < waiting.len() {
-            for (_, _, user) in &users {
-                if let Some(waiter) = waiting.iter().filter(|waiter| waiter.user == **user).nth(pass) {
-                    order.push(waiter.ticket);
-                }
-            }
-            pass += 1;
-        }
-        order
+        let parties = grouped(waiting, |waiter| &*waiter.caller.party, |waiter| self.served.get(&waiter.caller.party).copied().unwrap_or(0));
+        let lines = parties
+            .into_iter()
+            .map(|calls| interleave(grouped(calls, |waiter| &*waiter.caller.user, |waiter| self.served_users.get(&waiter.caller).copied().unwrap_or(0))))
+            .collect();
+        interleave(lines).into_iter().map(|waiter| waiter.ticket).collect()
     }
 
     /// Gives the free slots to the waiting calls, in their order. The slots
@@ -183,12 +233,14 @@ impl Queue {
             let waiter = self.waiting.remove(at);
             self.held += 1;
             self.grants += 1;
-            self.served.insert(waiter.user, self.grants);
+            self.served.insert(waiter.caller.party.clone(), self.grants);
+            self.served_users.insert(waiter.caller, self.grants);
             granted.push((waiter.wake, LlmSlot { rows: rows.clone(), row: row.to_string() }));
         }
-        if self.served.len() > 64 {
+        if self.served.len() > 64 || self.served_users.len() > 64 {
             let floor = self.grants.saturating_sub(REMEMBERED_GRANTS);
             self.served.retain(|_, grant| *grant > floor);
+            self.served_users.retain(|_, grant| *grant > floor);
         }
         granted
     }
@@ -255,7 +307,7 @@ impl Drop for Place<'_> {
 impl LlmSlots {
     /// One of `row`'s slots for `user`, waited for up to `wait`; let go when
     /// dropped.
-    pub async fn acquire(&self, row: &LlmModel, user: &str, wait: Duration) -> Result<LlmSlot, SlotTimeout> {
+    pub async fn acquire(&self, row: &LlmModel, user: impl Into<Caller>, wait: Duration) -> Result<LlmSlot, SlotTimeout> {
         self.acquire_noting(row, user, Patience::up_to(wait), |_| {}).await
     }
 
@@ -264,7 +316,7 @@ impl LlmSlots {
     pub async fn acquire_noting(
         &self,
         row: &LlmModel,
-        user: &str,
+        user: impl Into<Caller>,
         patience: Patience,
         on_wait: impl FnMut(usize),
     ) -> Result<LlmSlot, SlotTimeout> {
@@ -279,11 +331,12 @@ impl LlmSlots {
         &self,
         key: &str,
         limit: usize,
-        user: &str,
+        user: impl Into<Caller>,
         class: LeaseClass,
         patience: Patience,
         mut on_wait: impl FnMut(usize),
     ) -> Result<LlmSlot, SlotTimeout> {
+        let caller = user.into();
         let (wake, mut slot) = oneshot::channel();
         let ticket = {
             let mut rows = self.rows.lock();
@@ -291,7 +344,7 @@ impl LlmSlots {
             queue.limit = limit.max(1);
             queue.arrivals += 1;
             let ticket = queue.arrivals;
-            queue.waiting.push(Waiter { ticket, class, user: Arc::from(user), wake });
+            queue.waiting.push(Waiter { ticket, class, caller, wake });
             ticket
         };
         // Every call goes through the queue, so that the slots are given in
@@ -376,14 +429,20 @@ mod tests {
     /// holds, each recording its label when it is given the slot and letting
     /// go at once. Returns the labels in the order the slots were given.
     async fn given_in_order(slots: &Arc<LlmSlots>, row: &LlmModel, holder: &str, waiting: &[(&str, &str)]) -> Vec<String> {
+        let waiting: Vec<(Caller, &str)> = waiting.iter().map(|(user, label)| (Caller::from(*user), *label)).collect();
+        given_in_order_to(slots, row, holder, &waiting).await
+    }
+
+    /// [`given_in_order`] for callers named by party and user.
+    async fn given_in_order_to(slots: &Arc<LlmSlots>, row: &LlmModel, holder: &str, waiting: &[(Caller, &str)]) -> Vec<String> {
         let held = slots.acquire(row, holder, LONG).await.unwrap();
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut tasks = Vec::new();
-        for (index, (user, label)) in waiting.iter().enumerate() {
+        for (index, (caller, label)) in waiting.iter().enumerate() {
             let (queue, called, order) = (slots.clone(), row.clone(), order.clone());
-            let (user, label) = (user.to_string(), label.to_string());
+            let (user, label) = (caller.clone(), label.to_string());
             tasks.push(tokio::spawn(async move {
-                let slot = queue.acquire(&called, &user, LONG).await.unwrap();
+                let slot = queue.acquire(&called, user, LONG).await.unwrap();
                 order.lock().push(label);
                 drop(slot);
             }));
@@ -457,6 +516,32 @@ mod tests {
         let slots = Arc::new(LlmSlots::default());
         let order = given_in_order(&slots, &row("a", None), "A", &[("A", "a1"), ("B", "b1"), ("A", "a2"), ("C", "c1"), ("B", "b2")]).await;
         assert_eq!(order, ["b1", "c1", "a1", "b2", "a2"]);
+    }
+
+    /// The turns go round the parties, and within a party round its users:
+    /// two users of one party take turns, a party of many users takes no more
+    /// than a party that names none, and a party served last waits behind
+    /// the others.
+    #[tokio::test]
+    async fn parties_take_turns_and_their_users_take_turns_within_them() {
+        let slots = Arc::new(LlmSlots::default());
+        let of = |party: &str, user: &str| Caller::of(party, Some(user));
+        let order = given_in_order_to(
+            &slots,
+            &row("a", None),
+            "holder",
+            &[(of("T", "alice"), "alice1"), (of("T", "alice"), "alice2"), (of("T", "bob"), "bob1"), (Caller::from("U"), "u1"), (Caller::from("U"), "u2")],
+        )
+        .await;
+        assert_eq!(order, ["alice1", "u1", "bob1", "u2", "alice2"], "the users of T alternate, and T and U alternate");
+
+        let many: Vec<(Caller, &str)> = ["1", "2", "3"].iter().map(|user| (of("T", user), "t")).chain((0..3).map(|_| (Caller::from("U"), "u"))).collect();
+        let order = given_in_order_to(&slots, &row("b", None), "holder", &many).await;
+        assert_eq!(order, ["t", "u", "t", "u", "t", "u"], "naming three users does not make three shares");
+
+        // T holds the slot: a user of T who has not been served waits behind U, which came later.
+        let order = given_in_order_to(&slots, &row("c", None), "T", &[(of("T", "alice"), "alice1"), (Caller::from("U"), "u1")]).await;
+        assert_eq!(order, ["u1", "alice1"], "the party was served last, whichever of its users was");
     }
 
     /// The class goes before the users' turns: an interactive call that comes

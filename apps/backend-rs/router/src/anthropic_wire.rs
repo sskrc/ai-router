@@ -13,8 +13,8 @@
 
 use crate::api::ApiError;
 use crate::chat_request::{
-    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_max_tokens, read_sampling, read_stop, schema_format, usage_of, ChatRequest,
-    StreamWriter,
+    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format, usage_of,
+    wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
 };
 use ai_router_core::llm::AssistantReply;
 use ai_router_core::llm_call::ToolChoice;
@@ -121,6 +121,7 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     request.wants_thinking = matches!(thinking, Some("enabled" | "adaptive"));
     request.ask = if request.wants_thinking { ThinkingAsk::On } else { ThinkingAsk::Off };
     request.level = body.get("output_config").and_then(|config| config.get("effort")).and_then(Value::as_str).and_then(level_named);
+    request.end_user = read_end_user(body.get("metadata").and_then(|metadata| metadata.get("user_id")));
     Ok(request)
 }
 
@@ -393,6 +394,12 @@ fn signature_of(reply: &AssistantReply) -> Option<String> {
 }
 
 impl StreamWriter for Stream {
+    /// An event of its own name: Anthropic's API may add event types, and its
+    /// SDKs pass over a name they do not know.
+    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String> {
+        vec![event(WAIT_EVENT, wait_data(ahead, done))]
+    }
+
     fn prompt_read(&mut self, tokens: u64) {
         if !self.started {
             self.prompt_tokens = tokens;

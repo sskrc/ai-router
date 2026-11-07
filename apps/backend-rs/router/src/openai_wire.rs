@@ -12,8 +12,8 @@
 
 use crate::api::ApiError;
 use crate::chat_request::{
-    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_max_tokens, read_sampling, read_stop, schema_format, unix_seconds, usage_of,
-    ChatRequest, StreamWriter,
+    call_id, check_tool_choice, given, image_of_data_url, invalid, level_named, random_hex, read_end_user, read_max_tokens, read_sampling, read_stop, schema_format,
+    unix_seconds, usage_of, wait_data, ChatRequest, StreamWriter, WAIT_EVENT,
 };
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::llm::AssistantReply;
@@ -139,6 +139,7 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
         Some("priority") => Some(LeaseClass::Interactive),
         _ => None,
     };
+    request.end_user = read_end_user(body.get("user"));
     Ok(request)
 }
 
@@ -264,6 +265,14 @@ impl Stream {
 }
 
 impl StreamWriter for Stream {
+    /// A comment line of the event stream (`: ai_router_wait {...}`): OpenAI's
+    /// stream is `data:` lines that are each a chunk, and its SDKs read an
+    /// event with a name or a `data:` of another shape as a chunk. A comment
+    /// is passed over by every SSE reader.
+    fn wait(&mut self, ahead: usize, done: bool) -> Vec<String> {
+        vec![format!(": {WAIT_EVENT} {}\n\n", wait_data(ahead, done))]
+    }
+
     fn thinking(&mut self, text: &str) -> Vec<String> {
         let mut out = Vec::new();
         self.start(&mut out);

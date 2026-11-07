@@ -21,6 +21,24 @@ pub const MAX_TOKEN_CHARS: usize = 256;
 /// The longest name an admin gives a token.
 const MAX_NAME_CHARS: usize = 64;
 
+/// The longest name of an end user, in characters, wherever it is given: room
+/// for an app's opaque id (Anthropic's `metadata.user_id` takes up to 256).
+pub const MAX_END_USER_CHARS: usize = 256;
+
+/// An end user's name as a caller gives it, wherever it is given (a short
+/// token's, a turn's, the compatible API's header and fields), made the one
+/// form all of them keep: trimmed, 1 to [`MAX_END_USER_CHARS`] characters, no
+/// control character. `None`: not a name.
+///
+/// A `/` is taken. A name is joined to its token's id with a `/` into a key
+/// (`files::holder_of`), and the id is hex with no `/` in it, so the first `/`
+/// always ends the id: `token/a/b` is only ever the user `a/b` of `token`. The
+/// key is compared whole and never split, nor made a path.
+pub fn end_user_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    (!name.is_empty() && name.chars().count() <= MAX_END_USER_CHARS && !name.chars().any(char::is_control)).then(|| name.to_string())
+}
+
 /// A token as the database holds it: no secret in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokenRecord {
@@ -32,6 +50,15 @@ pub struct TokenRecord {
     /// The user a short token is for (`session_tokens`); none for a token an
     /// admin made.
     pub end_user: Option<String>,
+}
+
+impl TokenRecord {
+    /// Who within the token a request is for: a short token's own end user,
+    /// whatever the request names (a page holding it cannot take another
+    /// user's turn, files or cards); else the one the request names.
+    pub fn end_user_for<'a>(&'a self, named: Option<&'a str>) -> Option<&'a str> {
+        self.end_user.as_deref().or(named)
+    }
 }
 
 /// A new token's secret, shown once. Its `Debug` says nothing, so it does not

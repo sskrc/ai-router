@@ -1364,3 +1364,5 @@ async fn the_arbiters_state_is_for_an_admin_token() {
     assert_eq!((shown["windows"][0]["row"].as_str(), shown["windows"][0]["pending"].as_u64()), (Some("oa"), Some(4)));
     assert!(shown["demands"].as_array().unwrap().is_empty(), "the demand was answered by the window");
 }
+
+mod extensions;

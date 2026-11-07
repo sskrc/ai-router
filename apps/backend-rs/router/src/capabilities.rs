@@ -96,6 +96,7 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
                     state: availability(count, up, unknown),
                     rows: count,
                     up,
+                    external: crate::models::reaches_out(&usable),
                     context_length: least.as_ref().and_then(|least| least.context_length),
                     images: least.as_ref().and_then(|least| least.images),
                     thinking: least.as_ref().and_then(|least| least.thinking),
@@ -175,10 +176,12 @@ mod tests {
         assert_eq!(everything["bundles"][0]["rows"], 2);
         assert_eq!(everything["bundles"][0]["up"], 1);
         assert_eq!(everything["bundles"][0]["state"], "up");
+        assert_eq!(everything["bundles"][0]["external"], true, "one of its rows is a hosted API");
 
         let local = built(r#"{"models": ["*"], "services": ["llm"]}"#);
         assert_eq!(ids(&local), ["local"], "no hosted API without external_providers, no OCR without the kind");
         assert_eq!(local["bundles"][0]["rows"], 1, "the bundle's hosted row is left out of it too");
+        assert_eq!(local["bundles"][0]["external"], false, "and with it what could leave the network");
 
         let by_id = built(r#"{"models": ["ocr"], "services": ["llm", "ocr"]}"#);
         assert_eq!(ids(&by_id), ["ocr"]);

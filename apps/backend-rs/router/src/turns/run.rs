@@ -28,13 +28,10 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 /// Who a turn runs for: the token, and the end user the caller named. A short
-/// token has its end user in its own holder (`files::owner_of`).
+/// token's is its own (`TokenRecord::end_user_for`), the holder of its files
+/// (`files::owner_of`).
 pub fn turn_owner(token: &TokenRecord, end_user: Option<&str>) -> String {
-    let holder = crate::files::owner_of(token);
-    match (token.end_user.is_some(), end_user) {
-        (false, Some(end_user)) => format!("{holder}/{end_user}"),
-        _ => holder,
-    }
+    crate::files::holder_of(&token.id, token.end_user_for(end_user))
 }
 
 fn new_turn_id() -> String {
@@ -172,17 +169,19 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         code_files: Arc::new(NoStorage),
         images: Arc::new(RouterPictures { pictures: state.serving.upscale.pictures_offered().then(|| (state.serving.upscale.clone(), state.files.clone())) }),
     };
+    // The end user the turn is for, as the compatible API keeps a bundle's row for it.
+    let end_user = token.end_user_for(body.end_user.as_deref());
     let previous = match &target {
-        Target::Bundle { bundle, .. } => serving.previous_row(&token.id, &bundle.id),
+        Target::Bundle { bundle, .. } => serving.previous_row(&token.id, end_user, &bundle.id),
         Target::Row(_) => None,
     };
     let (models, row_use) = TurnModels::resolve_for_turn(&ctx, Some(target.name()), previous.as_deref()).map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     let models = models.with_thinking(body.thinking).with_thinking_level(body.thinking_level);
-    if let Target::Bundle { bundle, .. } = &target {
-        serving.remember(&token.id, &bundle.id, &models.row().id);
-    }
     if state.liveness.reach_of(models.row().provider.as_str(), &models.row().url) == crate::liveness::Reach::Down {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
+    }
+    if let Target::Bundle { bundle, .. } = &target {
+        serving.remember(&token.id, end_user, &bundle.id, &models.row().id);
     }
 
     turns.insert(live.clone());
