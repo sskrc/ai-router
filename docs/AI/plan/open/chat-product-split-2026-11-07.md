@@ -127,6 +127,35 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 - RS-2 (確認の省略を禁じる手段が無い) の直しの `skip_confirmation` も、チャットのトークンへ移る。
 - AI-Router の `external_providers` が止めるのは、AI-Router の外部 API の行だけである。チャットサーバーが外部 API を直につなぐ道は、チャットのトークンの `connections` が止める。
 
+### 組み込みツールの有効と無効
+
+組み込む先のアプリは、どの組み込みツールを使うかを自分で決められる。仕組みは今の AI-Router の実装 (`router/src/turns/settings.rs` の `TurnPolicy`・`router/src/policy.rs` の `ToolPolicy`) にあり、そのままチャットサーバーへ移す。RAG-System も、管理者の設定 `ai_tool_policy` から、ターンごとの `builtin` を組み立てて使っている (RAG-System の `apps/backend-rs/src/ai_chat/router_turn.rs` の `builtin_of`)。
+
+絞る段は 4 つある。下の段は、上の段が許した中でだけ狭める。広げることはできない。
+
+| 段 | 決める人 | 置き場 | 中身 |
+| --- | --- | --- | --- |
+| 1. 機械 | 運用者 | チャットサーバーの設定 | その機械に有るか。`searxng_url` (無ければ `web_search` を出さない)・`[turns] code_sandbox` (`run_code`)・`[turns] yt_dlp` (`yt_dlp_*`)・`http_allow_hosts` (`http_request`)・MCP のサーバーの定義と `allowTools`・`denyTools`。生成とメディアの道具は、結び付けた AI-Router のトークンがそのサービスを使えて、死活が上のときだけ出す |
+| 2. アプリ | 運用者 (アプリごと) | チャットのトークンの `tools`・`mcp_servers` | 提供元ごとの on/off と、ツールごとの off。**書いていない提供元は off** なので、作ったばかりのトークンは組み込みツールを 1 つも使えない |
+| 3. 利用者 | アプリのサーバー | 短いトークンの `narrow.tools`・`narrow.mcp_servers` | 利用者ごとに、さらに狭める |
+| 4. ターン | アプリのサーバー | ターンの要求の `builtin` (TypeScript の SDK は `TurnExtras.builtin`、Python の SDK も同じ欄) | 提供元 (`builtin:web`・`mcp:<サーバー>`) か、ツールの名前の一覧。ツールの名前だけを挙げると、その提供元のほかのツールは出ない。知らない名前は `invalid_builtin` で断る |
+
+提供元と、その下の組み込みツール (今の `ai-types` の `chatTools` の表から):
+
+| 提供元 | 組み込みツール |
+| --- | --- |
+| `builtin:web` | `web_search`・`http_request`・`yt_dlp_search`・`yt_dlp_info`・`yt_dlp_download`・`yt_dlp_download_search` |
+| `builtin:media` | `media_transcript`・`video_frames`・`ffmpeg_convert`・`image_upscale`・`separate_audio` |
+| `builtin:generate` | `generate_image`・`generate_music`・`generate_music_turbo`・`cover_music`・`create_simulation` |
+| `builtin:code` | `run_code` |
+| `builtin:agent` | `task`・`todo_write`・`ask_user`・`tool_search` |
+| `mcp:<サーバー>` | そのサーバーのツール |
+
+- 今の一覧 (`ai-contract` の `ToolProvider`・`router/src/policy.rs` の `BUILTIN_PROVIDERS`) には、`builtin:files`・`builtin:photos` もある。これは RAG-System のファイルと写真のツールの分類で、その下に組み込みツールは無い (RAG-System のツールは呼び手のツールである)。チャットの一覧から消し、RAG-System は自分のツールの分類を自分のコードに持つ (G10)。
+- アプリのツール (呼び手のツール) は、この 4 段の外にある。アプリが渡すかどうかで決まる (§1 の「アプリ固有のツール」)。
+- アプリと chat-ui は、効いている組を `/v1/capabilities` の `tools` (`providers`・`off`・`names`) で知る。トークンでも短いトークンでも、狭めた後の組を返す (C6)。chat-ui の「できること」の一覧も、これから組み立てる (G1)。
+- 方針の型 (`ToolProvider`・`ToolPolicy`) は、今は `ai-contract` にある。組み込みツールはチャットのものなので、チャットの側 (`ai-host-contract`) へ移す (C2)。
+
 ## 4. データの持ち主
 
 **原則: 会話の正本は、アプリだけが持つ。** チャットサーバーと AI-Router が持つのは、設定と、処理の途中のもの (期限つき) だけである。どちらが落ちても、会話は失われない。
@@ -216,7 +245,7 @@ LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364�
 D2 の手順に倣う。分ける前に、依存の向きを同じリポジトリの中で切っておく。そうすると、試験を 1 か所で流せて、確かめやすい。
 
 1. **ai-router の中で `chat/` の木に集める (C0)。** `chat/` の中身は、上の木の形のとおりにする。自分の Cargo と pnpm の workspace を持たせる。`chat/` が `apps/` から読んでよいのは、`ai-contract`・`ai-router-client`・`llm-wire`・`ui-kit` だけにする (番人)。移したハーネスは、AI-Router の `turns` が A1 まで path で読む。
-2. **`chat/` で C1〜C7・B1・P1・P2・P4・G1〜G5・G9 を済ませ、試験を通す。**
+2. **`chat/` で C1〜C7・B1・P1・P2・P4・G1〜G5・G9・G10 を済ませ、試験を通す。**
 3. **チャットのリポジトリを作る (D1)。** 作る前に、`sskrc/ai-chat` を非公開で作ってよいかを利用者に確かめる (N-2)。`git filter-repo` で、`chat/` (と、移す前の古いパス) を履歴ごと写して push する。AI-Router の crate と package への path 依存は、Release の資産 (`vendor/`) に替える。v0.1.0 の Release を出す。
 4. **この後、チャットの正はチャットのリポジトリになる。** ai-router の `chat/` は凍らせ、AI-Router の `turns` を A1 まで動かすためだけに残す。
 5. **RAG-System が移って実機を確かめたら (S4)、A1 で ai-router から `turns` と `chat/` を消す。** 通常のコミットで消し、履歴は書き換えない。
@@ -256,6 +285,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
   - ファイルのプレビュー・場所の選択・一覧で開く・サムネイル・ジョブは、持っているアプリだけが渡す任意の口にする。渡さなければ、chat-ui はその操作を出さない。
   - ファイルの指し方は、inode の番号 (`inos`) でなく、アプリが決める id・名前・種類にする。
   - 楽譜の表示 (`ScoreViewer`) は chat-ui に入れる。楽譜は ai-chat の組み込みツール `generate_music` の出力だからである。
+- **G10 提供元の一覧:** 組み込みツールの提供元の一覧から、RAG-System の分類 `builtin:files`・`builtin:photos` を消す (§3 の「組み込みツールの有効と無効」)。RAG-System は、自分のツールの分類と管理者の設定 (`ai_tool_policy`) を自分のコードに持ち、`builtin_of` の中の `builtin:files`・`builtin:photos` の除外もやめる。
 
 ## 8. 決めたこと (2026-11-07、推奨のとおり)
 
@@ -273,7 +303,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 
 ✅ は、検証が通ってから付ける。
 
-- C0〜P4 と G1〜G5・G9 は、ai-router の `chat/` で行う。
+- C0〜P4 と G1〜G5・G9・G10 は、ai-router の `chat/` で行う。
 - D1 から後のチャットの段 (P3・I1・I2・G6〜G8) は、チャットのリポジトリで行う。
 - RAG-System の段 (S1〜S4) は RAG-System のリポジトリで行い、記録はそちらの `prs/` に書く。
 
@@ -286,11 +316,11 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | L1 | AI-Router: `rag-core` から LLM の口を `llm-wire` に切り出す (順番待ちの部品に頼らない形)。Release の資産に入れる | | |
 | C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example を移す。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | AI-Router の名前の段 (ai-router-rag-remnants の RN1〜RN7) | |
 | C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | |
-| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品をチャットの側へ移す | R1〜R4・L1・C1 | |
+| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も | R1〜R4・L1・C1 | |
 | C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。yt-dlp を移す | C1 | |
 | C4 | チャットのファイルの置き場 (`router/src/files.rs` から写して、チャットのものとして直す) | C1 | |
 | C5 | 短いトークンを移す (RS-9 の残りもここで見る) | C1 | |
-| C6 | チャットサーバーの `/v1/capabilities` (出す道具・接続の先のモデル・上限・死活) | C2 | |
+| C6 | チャットサーバーの `/v1/capabilities` (出す道具・接続の先のモデル・上限・死活)。`tools` は、トークンでも短いトークンでも、狭めた後の組を返す | C2 | |
 | C7 | 試験: `router/src/turns/tests.rs` (1,076 行) を写し、互換 API の模擬のサーバーで流す。ハーネスの試験はそのまま | C2〜C6 | |
 | B1 | 基盤を `chat/apps/backend-rs/base` に写し、`rag-core` への path 依存を外す。ずれて困るものには同じ形の試験を置く | C2 | |
 | P1 | `ai-types` を持ち主で分ける (チャットの型は `chat/apps/chat-types`)。生成の試験を合わせる | C0 | |
@@ -301,10 +331,11 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | G3 | chat-ui の番人を置く。ハーネスの番人に小文字の `rag-system` と `RAG_` を足す | G1・G2・G4・G5 | |
 | G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | |
 | G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を ai-chat の名前 (`AI_CHAT_*`・`ai-chat-*`) に | B1 | |
-| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・G1〜G5・G9・RN9・N-2 の確認 | |
+| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・G1〜G5・G9・G10・RN9・N-2 の確認 | |
 | G6 | chat-ui が求める CSS 変数を取り決めとして文書にし、違う色のアプリで確かめる | D1 | |
 | G7 | ターン API と呼び手のツールの仕様の文書。Python の SDK (`apps/chat-sdk-py`)。口は TypeScript と同じ (ツールの登録・MCP の中継・会話の保存・短いトークン・試験の模擬) | D1 | |
 | G9 | `ChatHost` を任意の口にし、ファイルの指し方をアプリが決める id にする。`ScoreViewer` を chat-ui に入れる。RAG-System の画面の側も合わせる (S3 で) | C0 | |
+| G10 | 提供元の一覧から `builtin:files`・`builtin:photos` を消す。RAG-System の側は S3 で、自分のツールの分類を自分で持ち、`builtin_of` の除外をやめる | C2 | |
 | P3 | チャットのリポジトリの管理画面 (トークンと方針・MCP のサーバー) | D1 | |
 | I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config` | D1 | |
 | I2 | dev: `ai-chat-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ | I1 | |
@@ -327,3 +358,4 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 - S4・I2: 実の LLM で、RAG-System のチャットを最後まで通す。枠が 1 の行に 2 人が同時に送り、順番が交互になること (R1 の実機)。
 - G8: RAG-System でないアプリで、組み込み・アプリのツール (Python の関数と MCP の中継の両方)・確認待ちのカード・会話の保存・見た目を通す。RAG-System だけで確かめたものを、完成とは呼ばない。
 - G9: `ChatHost` の任意の口を 1 つも渡さないアプリで、chat-ui が落ちずに動き、渡されない操作を出さないこと (chat-ui の試験)。
+- 組み込みツールの 4 段 (C2・C6): 下の段が上の段を広げられないこと・作ったばかりのトークンが組み込みツールを出さないこと・ツールの名前だけの `builtin`・知らない名前の `invalid_builtin`・短いトークンの `capabilities` が狭めた組を返すことを、チャットサーバーの試験で見る。G8 では、DiscordMCP が `builtin` で使う組み込みツールを選んで、選ばなかったものが出ないことを実機で見る。

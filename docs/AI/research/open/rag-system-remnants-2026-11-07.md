@@ -56,6 +56,10 @@ RAG-System の道具と概念 (フォルダ・ファイルの操作・RAG の検
 
 ハーネスの番人の語は大文字の `RAG-System` で、小文字の `rag-system` と `RAG_` は拾わない。
 
+### 組み込みツールの提供元の一覧
+
+`ai-contract` の `ToolProvider` (`contract/src/tool_policy.rs:30`、`ALL` は `:52`) と `router/src/policy.rs:26` の `BUILTIN_PROVIDERS` は、7 つの提供元を持つ: `files`・`photos`・`media`・`web`・`generate`・`code`・`agent`。`ai-types` の `chatTools` の表で組み込みツールを持つのは `media`・`web`・`generate`・`code`・`agent` の 5 つで、`files`・`photos` の下には 1 つも無い。`files`・`photos` は、RAG-System が自分の呼び手のツール (`search_rag` ほか) に付ける分類である (RAG-System の `apps/backend-rs/src/ai_chat/fs_host.rs` の `FileTool::facts`)。RAG-System がターンの `builtin` を組み立てるときは、この 2 つを除いている (同じく `router_turn.rs` の `builtin_of`)。
+
 ### 見た目と SDK
 
 - chat-ui は `@rag-system/ui-kit` を 34 種類の道で読む (hooks 23・utils 13・components 13・speech 6 ほか)。`ui-kit` は、RAG-System の画面の部品の集まりである。RAG-System の `apps/frontend-web/src` は 213 ファイルが `ui-kit` を読む。
