@@ -11,6 +11,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | 場所 | 何か |
 | --- | --- |
 | `apps/backend-rs/router/` | サーバー (`ai-router`、バイナリは `ai_router`) |
+| `apps/backend-rs/router/turns-frozen/` | `turns` が読むハーネスと host-contract の凍結の写し。A1 で `turns` と一緒に消す。直さない ([README](apps/backend-rs/router/turns-frozen/README.md)) |
 | `apps/backend-rs/router/client/` | 型つきのクライアント (`ai-router-client`)。呼ぶ側の Rust が使う |
 | `apps/backend-rs/contract/` | AI-Router の答えと問いの型 (`ai-contract`) |
 | `apps/backend-rs/llm-wire/` | LLM の API の口 (`llm-wire`)。行を 1 つ呼ぶ `LlmClient`・Ollama・OpenAI 互換・Anthropic の口。順番待ちを知らない |

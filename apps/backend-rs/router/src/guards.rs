@@ -109,6 +109,10 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
     const LEFT_OUT: &[&str] = &[
         // The turns move to the chat with A1; until then they carry its names.
         "apps/backend-rs/router/src/turns",
+        // The frozen copy of the harness and the host contract the turns build on
+        // (router/turns-frozen/README.md): it goes with the turns in A1, and
+        // the chat's names and RAG-System's words can still be in it.
+        "apps/backend-rs/router/turns-frozen",
         // Generated: the lists the lock tool writes, and the build's output.
         "apps/ai-worker/locks",
         "apps/ai-worker/uv.lock",

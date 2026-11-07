@@ -305,7 +305,7 @@ LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364�
 
 D2 の手順に倣う。分ける前に、依存の向きを同じリポジトリの中で切っておく。そうすると、試験を 1 か所で流せて、確かめやすい。
 
-1. **ai-router の中で `chat/` の木に集める (C0)。** `chat/` の中身は、上の木の形のとおりにする。自分の Cargo と pnpm の workspace を持たせる。`chat/` が `apps/` から読んでよいのは、`ai-contract`・`ai-router-client`・`llm-wire`・`ui-kit` だけにする (番人)。移したハーネスは、AI-Router の `turns` が A1 まで path で読む。
+1. **ai-router の中で `chat/` の木に集める (C0)。** `chat/` の中身は、上の木の形のとおりにする。自分の Cargo と pnpm の workspace を持たせる。`chat/` が `apps/` から読んでよいのは、`ai-contract`・`ai-router-client`・`llm-wire`・`ui-kit` だけにする (番人)。移したハーネスは、AI-Router の `turns` が A1 まで読む (C2 より前に、凍結の写し `router/turns-frozen/` に向けた。下の「実装で決めたこと (凍結)」)。
 2. **`chat/` で C1〜C7・B1・P1・P2・P4・K2・G1〜G5・G9〜G11 を済ませ、試験を通す。**
 3. **チャットのリポジトリを作る (D1)。** 作る前に、`sskrc/ai-chat` を非公開で作ってよいかを利用者に確かめる (N-2)。`git filter-repo` で、`chat/` (と、移す前の古いパス) を履歴ごと写して push する。AI-Router の crate と package への path 依存は、Release の資産 (`vendor/`) に替える。v0.1.0 の Release を出す。
 4. **この後、チャットの正はチャットのリポジトリになる。** ai-router の `chat/` は凍らせ、AI-Router の `turns` を A1 まで動かすためだけに残す。
@@ -336,6 +336,8 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 **`ai-types` は持ち主で分ける。** `turn`・`hostTools`・`chatTools` はチャットのリポジトリ、`arbiter`・`aiSettings` は AI-Router が持つ。`aiApi`・`userJobs` は `contract` が生成している。行き先は P1 で決める (`userJobs` は §7 の G2 も見る)。
 
 実装で決めたこと (P1・G2・P4・G4、[chat-product-split-p-2026-11-08.md](../../prs/chat-product-split-p-2026-11-08.md)): チャットの型の置き場は `chat/apps/chat-types` (`@sskrc/chat-types`。`turn`・`hostTools`・`chatTools`・`chatApi`・`chatJobs`)。`aiApi` は `ChatModelRow` ごと `chatApi` へ移した (`AiStatus` が `ChatModelRow` を持つので、一部だけ動かすと AI-Router の型がチャットの型に頼る逆向きになる。Rust の `chat_api.rs`・`conversations.rs` も `ai-contract` から `ai-host-contract` へ)。`ThinkingLevel`・`ThinkingSupport` は Rust の定義を `ai-contract` に残し (`llm-wire`・`ai-router-client`・`core` が使う)、チャットの TS には同じ型から宣言を書く。`userJobs` は AI-Router (`ai-contract`) に残り (RAG-System が使う)、チャットのジョブの行は同じ形の新しい型 `ChatJob` ほか (`host-contract/src/jobs.rs`)。ターンの型 (`turn`・`chatTools`) を書く試験は、チャットサーバーの `turns/ts_tests.rs` (サーバーの型に試験でだけ `TS` を付ける)。**短いトークンの 3 つの型 (`Narrowing` ほか) はチャットの型に無い**: AI-Router の形はチャットの形 (§3) と違い、形は C5 が決めるので、SDK だけが当面 `@sskrc/ai-router-types/turn` から読む (番人の例外、C5・P2 で外れる)。AI-Router の `apps/ai-types` の `turn`・`chatTools`・`hostTools` は、`router/src/turns/wire.rs` の試験が書くので A1 まで凍った写しで残る。`e2e-kit` の写しの指紋の試験は chat-ui に置いた。
+
+実装で決めたこと (凍結、[chat-product-split-freeze-2026-11-08.md](../../prs/chat-product-split-freeze-2026-11-08.md)): `chat/` の C2 より前に、`turns` が読むハーネスと host-contract を `apps/backend-rs/router/turns-frozen/{harness,host-contract}` に凍結した (a14c801 の写し。パッケージ名はそのまま)。`router` の `ai-harness` はこの写しを読み、ai-router の workspace の members になる (workspace の中の path 依存は自動で members になる) ので、`cargo test --workspace`・clippy が写しも流す。写しの中では、`chat/` の木と `chat/apps/chat-types` を前提にする試験 (harness の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router`、host-contract の型の書き出し 3 件と `testing.rs`) を削った。生きた側にある。番人 `ai_router_says_nothing_of_the_app_that_calls_it` の `LEFT_OUT` に写しを足した。**写しは直さない。A1 で `turns` と一緒に消す。** C0 の「ai-router の側は harness と host-contract を members から外して `router` が `chat/` を path 依存で読む」はこれで置き換わった。`chat/` の側の凍結 (D1 の後、手順 4) は、リポジトリを分けるときの残りの扱いで、このことと別である。
 
 ## 7. RAG-System の名残を取る (チャットの側)
 
@@ -423,7 +425,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | S2 | RAG-System: 資産の表を 3 つ (ai-router・ai-chat・ui-kit) にする。`ai-host-contract`・`ai-chat-client`・`@sskrc/chat-ui` は ai-chat の Release から取る。scope の替えは ai-router-rag-remnants の RN12 と一緒に。`ToolCall`・`ContextUsage` は L1 で `ai-host-contract` から `ai_contract::call` へ移ったので、RAG-System の `src/ai_chat` の読み方を替える (v0.2.0 の写しを読む間は壊れない。新しい Release を取るときに要る) | D1・RN9 | |
 | S3 | RAG-System: `router_turn.rs`・`router_files.rs`・`router_cards.rs` をチャットサーバーへ向ける。`/ai/status` の道具は、チャットサーバーの capabilities から読む。置き場のファイルを、アクセス権を確かめて会話のファイルにする呼び手のツールを足す (G11 の口を使う。RAG-System のときの `run_code` のパス入力の代わり) | S1・S2・G11 | |
 | S4 | RAG-System の dev の実機: ファイルの道具・確認待ちのカード・ask_user・メディアの道具・つなぎ直し・止める。置き場の CSV を会話のファイルにして `run_code` で図にし、その図をフォルダに保存する。`web_search` | I2・S3 | |
-| A1 | AI-Router から外す: `turns`・`ai-harness` への依存・`[turns]`・`[harness]`・方針の移った欄・capabilities の `tools`・短いトークン・`chat/` の木 | S4 | |
+| A1 | AI-Router から外す: `turns`・`ai-harness` への依存・`router/turns-frozen/` (凍結の写し)・`[turns]`・`[harness]`・方針の移った欄・capabilities の `tools`・短いトークン・`chat/` の木 | S4 | |
 | A2 | AI-Router の管理画面のトークンの編集から、移った欄を外す | A1 | |
 | A3 | AI-Router のユニットの封じ込めを締め直す (MCP・yt-dlp・run_code の子が居なくなった分) | A1 | |
 | G8 | DiscordMCP (`sskrc/DiscordTranscription`) の自前のループ・確認・質問を ai-chat に置き換える。Discord のツールは MCP の中継で、文字起こしのツールは Python の関数で呼び手のツールにする。`vc_scribe` の Web UI に chat-ui を組み込む (N-4) | I2・G6・G7・G9・N-4 の確認 | |
