@@ -51,8 +51,8 @@ pub mod defs {
         )
     }
 
-    pub fn web_search(_: &Offer) -> ToolDef {
-        web_search_tool_definition()
+    pub fn web_search(offer: &Offer) -> ToolDef {
+        web_search_definition_for(offer)
     }
 
     pub fn todo_write(_: &Offer) -> ToolDef {

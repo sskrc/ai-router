@@ -110,6 +110,15 @@ fn unreached(error: &reqwest::Error) -> String {
     }
 }
 
+/// AI-Router's code of why not, when it is one: lower-case letters, digits and
+/// `_`, 1 to 64 of them (`files_full`, `rate_limited`). What a tool of AI-Router's
+/// services tells the model and the logs is this or a word of the chat's own
+/// (`http_<status>`, `job_failed`): an AI-Router that is broken or not to be
+/// trusted could put an address or a sentence where the code goes.
+pub fn plain_code(code: &str) -> Option<&str> {
+    (!code.is_empty() && code.len() <= 64 && code.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')).then_some(code)
+}
+
 /// The code of AI-Router's error (`{"type": "error", "error": {"code", ...}}`),
 /// else its type: never its message, which may say what the step named.
 fn code_in(error: &Value) -> Option<String> {
@@ -331,6 +340,16 @@ pub async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_said_only_when_it_is_one() {
+        for code in ["files_full", "rate_limited", "job_failed", "http_429", "a"] {
+            assert_eq!(plain_code(code), Some(code));
+        }
+        for not in ["", "Rate_limited", "rate limited", "rate_limited http://127.0.0.1:1/x", "x\u{7}", "コード", &"a".repeat(65)] {
+            assert_eq!(plain_code(not), None, "{not:?}");
+        }
+    }
 
     #[test]
     fn a_refusal_says_its_code_and_nothing_else() {

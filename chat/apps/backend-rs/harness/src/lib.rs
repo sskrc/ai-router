@@ -109,7 +109,7 @@ pub use mcp::*;
 pub use pending::*;
 pub use prompt::*;
 pub use result::*;
-pub use router_call::{RouterAnswer, RouterAsk, RouterSink, ROUTER_IDLE};
+pub use router_call::{plain_code, RouterAnswer, RouterAsk, RouterSink, ROUTER_IDLE};
 pub use rows::*;
 pub use run_code::*;
 pub use schema::*;

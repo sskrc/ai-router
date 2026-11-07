@@ -247,3 +247,32 @@ fn the_server_prints_only_in_its_command_line() {
         }
     }
 }
+
+/// ffmpeg reads what it is given through the converters' input guard
+/// (`Converter::ffmpeg_input`: the demuxers that open no other file or address,
+/// and the `fd` protocol alone), as AI-Router's tree holds it
+/// (`no_media_command_bypasses_the_input_guard`): the server names the program in
+/// one place, `run_ffmpeg` of `turns/media.rs`, which hands its input through the
+/// guard, and writes no `-i` of its own anywhere. The tests, which make media with
+/// the host's ffmpeg, are not read.
+#[test]
+fn ffmpeg_starts_in_one_place_through_the_input_guard() {
+    let mut found = Vec::new();
+    for (path, text) in sources() {
+        let at = path.strip_prefix(root()).unwrap().to_string_lossy().to_string();
+        if at.contains("/tests/") || at.ends_with("tests.rs") {
+            continue;
+        }
+        for line in code_lines(&text) {
+            if line.contains("\"ffmpeg\"") || line.contains("\"ffprobe\"") || line.contains("\"-i\"") {
+                found.push(format!("{at}: {}", line.trim()));
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "ffmpeg is started in one place, through the input guard:\n{}", found.join("\n"));
+    assert!(found[0].starts_with("src/turns/media.rs: ") && found[0].contains("Converter::new(\"ffmpeg\")"), "{}", found[0]);
+    let media = std::fs::read_to_string(root().join("src/turns/media.rs")).unwrap();
+    let production = code_lines(&media).join("\n");
+    let run = production.split("pub async fn run_ffmpeg").nth(1).and_then(|rest| rest.split("\n}\n").next()).expect("run_ffmpeg is there");
+    assert!(run.contains("Converter::new(\"ffmpeg\")") && run.contains(".ffmpeg_input(input)"), "run_ffmpeg hands its input through the guard:\n{run}");
+}

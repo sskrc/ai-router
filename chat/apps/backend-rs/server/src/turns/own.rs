@@ -3,13 +3,12 @@
 //! asks of "the app" that the server has no use for (a folder to save into).
 //!
 //! The server's own tools are the media and generation tools that call
-//! AI-Router's services (`media_transcript`, `generate_image`, ...), which C3
-//! brings; until then a turn has none (`ChatOwn::tools` is `None`), and the
-//! harness holds the caller's tools alone. They are built-in tools of the four
-//! steps of section 3 of chat-product-split-2026-11-07.md: a turn's `builtin` may
-//! name them (`settings::known_tools`), and C3 offers one only when its row's
-//! switch (`router_offers` for the service it calls) and the turn's policy let
-//! it (`ToolSpec::refusal`).
+//! AI-Router's services (`media_transcript`, `generate_image`, ...), ffmpeg's
+//! and yt-dlp's (`media`, `ytdlp`). They are built-in tools of the four steps of
+//! section 3 of chat-product-split-2026-11-07.md: a turn's `builtin` may name them
+//! (`settings::known_tools`), and one is offered only when its row's switch
+//! (`router_offers` for the service it calls), what the machine has for it, and
+//! the turn's policy let it (`ToolSpec::refusal`, `media::ChatMedia::refusal`).
 
 use ai_harness::*;
 use llm_wire::llm::ToolCall;
@@ -19,7 +18,7 @@ use std::sync::Arc;
 /// The server's own tools, for one turn.
 #[derive(Clone, Default)]
 pub struct ChatOwn {
-    /// The tools the server runs itself (C3); none: no own tools.
+    /// The tools the server runs itself (`media::ChatMedia`); none: no own tools.
     pub tools: Option<Arc<dyn HostTools>>,
     /// The rows of the own tools, by tool name (`ToolIndex`).
     pub specs: Vec<ToolSpec>,
@@ -31,10 +30,15 @@ pub struct ChatOwn {
 }
 
 impl ChatOwn {
-    /// The turn's set: the server's own tools and the caller's.
+    /// The turn's set: the server's own tools and the caller's. The rows the loop
+    /// is given are the offered tools' alone: the prompt names what asks first by
+    /// them, and a tool the turn is not offered is no tool of it.
     pub fn build(&self, callers: &HostToolSet) -> Result<HostToolSet, HostToolError> {
         match &self.tools {
-            Some(own) => callers.with_own(own.clone(), self.specs.clone()),
+            Some(own) => {
+                let offered: Vec<String> = own.tools().into_iter().map(|spec| spec.name).collect();
+                callers.with_own(own.clone(), self.specs.iter().filter(|spec| offered.iter().any(|name| name == spec.name)).cloned().collect())
+            }
             None => Ok(callers.clone()),
         }
     }

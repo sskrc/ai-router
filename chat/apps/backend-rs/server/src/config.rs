@@ -50,12 +50,19 @@
 //! parallel_reads       = 4       # read tools one reply of the model runs at once (1 to 16)
 //! parallel_subagents   = 4       # sub-agents one `task` call runs at once (1 to 8)
 //! max_running          = 16      # turns running at once, all tokens together
+//! yt_dlp               = false   # `yt_dlp_*`: yt-dlp as a converter of its own, through a proxy of public addresses
+//! yt_dlp_program       = "/opt/ai-chat/yt-dlp/bin/yt-dlp"   # default: yt-dlp, then python3 -m yt_dlp
+//! media_runs           = 2       # runs of ffmpeg and yt-dlp at once on this machine ...
+//! media_runs_per_token = 1       # ... and for one token, whatever end users it names
 //!
 //! # What the chat's harness reaches (all optional). The server reads no
 //! # environment variable for these: they are written here.
 //! [harness]
-//! searxng_url         = "http://127.0.0.1:8080"   # the web search (SearXNG); none: no web_search
-//! web_search          = true                      # false turns it off whatever the URL
+//! # The machine's own SearXNG, for a chat server that does not use AI-Router's
+//! # search; none: web_search goes through AI-Router (`POST /v1/search`) when the
+//! # AI-Router token bound to the chat token may use `search`.
+//! searxng_url         = "http://127.0.0.1:8080"
+//! web_search          = true                      # false: no web_search at all, neither the SearXNG of the URL nor AI-Router's
 //! searxng_user_agent  = "ai-chat-search/1"
 //! searxng_timeout_seconds = 20
 //! mcp_idle_seconds    = 300                       # a connection to an MCP server nobody uses is closed after this
@@ -97,8 +104,6 @@
 //! upload_idle_seconds = 60  # an upload that sends nothing this long is ended
 //! sweep_seconds   = 60      # how often what ran out is removed
 //! ```
-//!
-//! The steps after C4 add their own tables: yt-dlp (C3, under `[turns]`).
 //!
 //! A key the file does not know is an error: a misspelt `listen` would
 //! otherwise be a server on the wrong address.
@@ -393,9 +398,13 @@ fn check_connections(config: &mut Config) -> std::result::Result<(), String> {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessConfig {
-    /// The SearXNG the web search asks. None: the tool is not offered.
+    /// The machine's own SearXNG, which the web search asks when it is named. None:
+    /// the web search goes through AI-Router's (`POST /v1/search`), offered when
+    /// the AI-Router token bound to the turn's chat token may use `search`.
     #[serde(default)]
     pub searxng_url: Option<String>,
+    /// The operator's switch of the web search: false, there is none, whichever
+    /// way it would go (this SearXNG or AI-Router's).
     #[serde(default = "HarnessConfig::default_true")]
     pub web_search: bool,
     #[serde(default = "HarnessConfig::default_agent")]
@@ -602,7 +611,8 @@ impl HarnessConfig {
         let trace = &self.trace;
         ai_harness::FixedDeployment {
             search: ai_harness::SearchConfig {
-                enabled: self.web_search && self.searxng_url.is_some(),
+                // The switch alone: the URL is one way to search, AI-Router's another.
+                enabled: self.web_search,
                 url: self.searxng_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string(),
                 user_agent: self.searxng_user_agent.clone(),
                 timeout: Duration::from_secs(self.searxng_timeout_seconds),
@@ -683,9 +693,30 @@ pub struct TurnsConfig {
     /// How many sub-agents one `task` call runs at once.
     #[serde(default = "TurnsConfig::default_parallel_subagents")]
     pub parallel_subagents: u64,
+    /// yt-dlp for the model (`yt_dlp_info`, `yt_dlp_search`, `yt_dlp_download`,
+    /// `yt_dlp_download_search`), off until the operator turns it on: a call
+    /// sends a request to a site the model picked.
+    #[serde(default)]
+    pub yt_dlp: bool,
+    /// The program that runs it (absolute); none: `yt-dlp`, then `python3 -m yt_dlp`.
+    #[serde(default)]
+    pub yt_dlp_program: Option<PathBuf>,
+    /// How many runs of the media programs (ffmpeg's conversions and frames,
+    /// yt-dlp) go at once on this machine, and for one token, whatever end users
+    /// it names: a run waits for its place.
+    #[serde(default = "TurnsConfig::default_media_runs")]
+    pub media_runs: usize,
+    #[serde(default = "TurnsConfig::default_media_runs_per_token")]
+    pub media_runs_per_token: usize,
 }
 
 impl TurnsConfig {
+    fn default_media_runs() -> usize {
+        2
+    }
+    fn default_media_runs_per_token() -> usize {
+        1
+    }
     fn default_host_call() -> u64 {
         600
     }
@@ -780,6 +811,12 @@ impl Config {
         if config.turns.max_running == 0 {
             return Err("turns.max_running: 0 would refuse every turn".to_string());
         }
+        if config.turns.yt_dlp_program.as_ref().is_some_and(|program| !plain_absolute(program)) {
+            return Err("turns.yt_dlp_program must be a plain absolute path".to_string());
+        }
+        if config.turns.media_runs == 0 || config.turns.media_runs_per_token == 0 {
+            return Err("turns: media_runs and media_runs_per_token are more than 0".to_string());
+        }
         let files = &mut config.files;
         let place = files.dir.clone().unwrap_or_else(|| config.server.data_dir.join("files"));
         if !plain_absolute(&place) {
@@ -837,7 +874,10 @@ mod tests {
         let deployment = config.harness.deployment(Duration::from_secs(60), Vec::new());
         assert!(deployment.environment_names.iter().any(|name| name == "PATH"), "the process's variables are named, so that `env -u` takes them out: {:?}", deployment.environment_names);
         assert_eq!(deployment.trace.path, Path::new("/var/lib/chat/chat-trace.log"));
-        assert!(!deployment.search.enabled && !deployment.mcp_enabled && !deployment.sandbox.save_enabled);
+        assert!(!deployment.search.asks_searxng() && !deployment.mcp_enabled && !deployment.sandbox.save_enabled);
+        assert!(deployment.search.enabled, "the web search is on (through AI-Router's) unless the operator switches it off");
+        let off = Config::parse(&format!("{HEAD}[harness]\nsearxng_url = \"http://127.0.0.1:8080\"\nweb_search = false\n")).unwrap().harness.deployment(Duration::from_secs(60), Vec::new());
+        assert!(!off.search.enabled && !off.search.asks_searxng(), "switched off whatever the URL");
     }
 
     /// The hosts a read may reach unasked are names and `*.` names of two labels or more; one that would be every site
@@ -869,7 +909,10 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_timeout_seconds = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_roots = [\"relative\"]",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmax_running = 0",
-            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp = true",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp_program = \"yt-dlp\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp_program = \"/opt/../yt-dlp\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmedia_runs = 0",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmedia_runs_per_token = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ntotal = 1",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ndir = \"files\"",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\nmax_file_mb = 0",
@@ -878,6 +921,17 @@ mod tests {
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
         }
+    }
+
+    /// yt-dlp is off, and the media programs run two at once and one for a token,
+    /// unless the file says otherwise.
+    #[test]
+    fn the_media_programs_are_the_files_to_switch_and_bound() {
+        let turns = Config::parse(HEAD).unwrap().turns;
+        assert_eq!((turns.yt_dlp, turns.yt_dlp_program.is_none(), turns.media_runs, turns.media_runs_per_token), (false, true, 2, 1));
+        let turns = Config::parse(&format!("{HEAD}[turns]\nyt_dlp = true\nyt_dlp_program = \"/opt/ai-chat/yt-dlp/bin/yt-dlp\"\nmedia_runs = 4\nmedia_runs_per_token = 2\n")).unwrap().turns;
+        assert_eq!((turns.yt_dlp, turns.media_runs, turns.media_runs_per_token), (true, 4, 2));
+        assert_eq!(turns.yt_dlp_program.as_deref(), Some(Path::new("/opt/ai-chat/yt-dlp/bin/yt-dlp")));
     }
 
     /// The connections: AI-Router's is `[router]` with the chat token's key, is one,

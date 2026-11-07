@@ -36,6 +36,9 @@ ai-router-core = { path = "../../../../apps/backend-rs/core" }
 # `ai-contract`'s (guards.rs).
 ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-host-contract = { path = "../host-contract" }
+# What AI-Router's web search is asked and answers (`POST /v1/search`): the
+# types of the search the chat server makes for the turn (`searxng::RouterSearch`).
+ai-router-client = { path = "../../../../apps/backend-rs/router/client" }
 # The wire of the LLM APIs: the rows are called through it.
 llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
 serde = { version = "1", features = ["derive", "rc"] }

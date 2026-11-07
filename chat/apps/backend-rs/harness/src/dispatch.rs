@@ -83,9 +83,11 @@ pub async fn execute_pending_operation_in(
     operation: &Value,
     file_to: Option<&FileTo>,
 ) -> Result<Value, ToolError> {
-    // A card of an app that runs in this process: its click is the app's.
+    // A card of an app that runs in this process: its click is the app's. Its
+    // tools may run long (a download, a job): a stop of the turn drops the run,
+    // as it drops an app's that is only talked to.
     if operation.get(HOST_CALL_FIELD).is_some() {
-        return execute_own_operation(state, uid, operation).await;
+        return unless_turn_stopped(execute_own_operation(state, uid, operation)).await;
     }
     let kind = field_str(operation, "kind").ok_or_else(|| "kind is required".to_string())?;
     if let Some(tool) = Tool::named(kind) {
@@ -111,7 +113,8 @@ pub async fn execute_pending_operation_in(
     match kind {
         "mcp_call" => unless_turn_stopped(execute_mcp_operation(state, operation, file_to)).await,
         HOST_TOOL_KIND => unless_turn_stopped(execute_host_operation(state, uid, operation)).await,
-        READ_TOOL_KIND => execute_read_tool_operation(state, uid, operation).await,
+        // A read the click let through runs as any tool does: dropped at a stop.
+        READ_TOOL_KIND => unless_turn_stopped(execute_read_tool_operation(state, uid, operation)).await,
         TASK_DELEGATE_KIND => Ok(execute_task_delegate_operation(state, uid, operation).await?),
         "code_sandbox_save" => Ok(execute_code_sandbox_save(state, uid, operation).await?),
         _ => Err(ToolError::final_error(format!("unsupported operation kind: {kind}"))),

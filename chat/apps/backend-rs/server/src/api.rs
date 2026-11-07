@@ -39,6 +39,7 @@ pub struct Principal(pub TokenRecord);
 ///
 /// The body is AI-Router's, `{"type": "error", "error": {"type", "code", "message"}}`,
 /// so a caller reads the chat server's errors as it reads AI-Router's.
+#[derive(Clone)]
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,

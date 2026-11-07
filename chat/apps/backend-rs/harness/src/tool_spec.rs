@@ -97,7 +97,17 @@ impl Switch {
     pub const ALWAYS: Switch = Switch::new(|_| true, disabled_error);
     /// The admin's switch for `run_code`.
     pub const CODE_SANDBOX: Switch = Switch::new(|offer| offer.settings.code_sandbox_enabled, disabled_error);
-    pub const WEB_SEARCH: Switch = Switch::new(|offer| offer.liveness.deployment().search().enabled, disabled_error);
+    /// The operator's switch (`[harness] web_search`) first; then a way to search:
+    /// the machine's own SearXNG (`[harness] searxng_url`), or AI-Router's search
+    /// when AI-Router says the turn's token may use it and it answers
+    /// (`searxng::search_way`).
+    pub const WEB_SEARCH: Switch = Switch::new(
+        |offer| {
+            let search = offer.liveness.deployment().search();
+            search.enabled && (search.asks_searxng() || router_offers(offer, ServiceKind::Search))
+        },
+        disabled_error,
+    );
     /// The admin's switch for `http_request`, off by default.
     pub const HTTP_REQUEST: Switch = Switch::new(|offer| offer.settings.ai_chat_http_request_enabled, disabled_error);
     /// A second row a task can go to (`delegable_rows`).
@@ -134,12 +144,12 @@ pub trait Reachability: Send + Sync {
     fn deployment(&self) -> &dyn Deployment;
 
     /// What AI-Router says of its service `kind` for the turn's AI-Router token:
-    /// `Some(true)` when the token may use it and it is up, `Some(false)` when
-    /// not. A tool that calls the service (the media and generation tools, and the
-    /// web search through AI-Router's `search`: C3) is offered only on
+    /// `Some(true)` when the token may use it and it answers, `Some(false)` when
+    /// not. A tool that calls the service (the app's media and generation tools,
+    /// and the web search through AI-Router's `search`, C3) is offered only on
     /// `Some(true)` ([`router_offers`]); not known (`None`, the default) is not
-    /// offered. The chat server answers from AI-Router's `/v1/capabilities` once
-    /// C6 reads it there.
+    /// offered. The chat server answers from AI-Router's `/v1/capabilities`, read
+    /// for the turn's AI-Router token when the turn begins.
     fn router_service(&self, _kind: ServiceKind) -> Option<bool> {
         None
     }
@@ -252,6 +262,12 @@ pub struct ToolSpec {
     /// shown, what a download made. A summary would leave the user with
     /// "completed" and nothing to read.
     pub shown_whole: bool,
+    /// The arguments that name the conversation's files a call reads
+    /// (`chat:<id>`) though its class is not a read: a call that names one counts
+    /// as a read (`tool_reads`), as `run_code` with its inputs does, so the web
+    /// search and the request after it are cards (SC-51). What it makes of the
+    /// file may carry the file's name and more.
+    pub reads_args: &'static [&'static str],
 }
 
 impl ToolSpec {
@@ -345,7 +361,7 @@ pub fn row(
     detail: Detail,
     sources: Sources,
 ) -> ToolSpec {
-    ToolSpec { name, provider, class, switch: switch.into(), definition, detail, sources, body: &[], guide: &[], job: None, defer: false, heavy: false, target: None, shown_whole: false }
+    ToolSpec { name, provider, class, switch: switch.into(), definition, detail, sources, body: &[], guide: &[], job: None, defer: false, heavy: false, target: None, shown_whole: false, reads_args: &[] }
 }
 
 /// The built-in tools `offer` offers, in table order.

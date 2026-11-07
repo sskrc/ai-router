@@ -12,18 +12,31 @@ use super::*;
 use crate::code_sandbox::SandboxLimits;
 use std::path::PathBuf;
 
-/// How the chat reaches its web search: whether it is offered, where the
-/// SearXNG is, how the requests introduce themselves and how long they take.
+/// How the chat reaches its web search: whether the operator lets it be offered
+/// at all, the machine's own SearXNG (when it has one), how the requests
+/// introduce themselves and how long they take.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchConfig {
+    /// The operator's switch (`[harness] web_search`): off, there is no web
+    /// search, whichever way it would go (the machine's SearXNG or AI-Router's
+    /// search). Step 1 of section 3 of chat-product-split-2026-11-07.md.
     pub enabled: bool,
+    /// The machine's own SearXNG (`[harness] searxng_url`); empty when it has none,
+    /// and the search goes through AI-Router's when AI-Router says so.
     pub url: String,
     pub user_agent: String,
     pub timeout: Duration,
 }
 
+impl SearchConfig {
+    /// Whether the search asks the machine's own SearXNG: switched on, and named.
+    pub fn asks_searxng(&self) -> bool {
+        self.enabled && !self.url.trim().is_empty()
+    }
+}
+
 impl Default for SearchConfig {
-    /// Off: a web search is there when the deployment says where it is.
+    /// Off: a web search is there when the deployment turns it on.
     fn default() -> Self {
         Self { enabled: false, url: String::new(), user_agent: "ai-chat-search/1".to_string(), timeout: Duration::from_secs(20) }
     }

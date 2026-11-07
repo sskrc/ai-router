@@ -335,6 +335,7 @@ pub fn test_chat() -> TestChat {
         own: Arc::new(NoApp),
         code_files: Arc::new(NoApp),
         images: Arc::new(NoApp),
+        router_search: None,
     };
     TestChat { context, liveness, settings, pending, files }
 }

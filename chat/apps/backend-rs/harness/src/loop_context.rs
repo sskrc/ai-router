@@ -64,6 +64,10 @@ pub struct ChatContext {
     pub code_files: Arc<dyn CodeFiles>,
     /// The copy of a picture a model is shown (`ImageCopies`).
     pub images: Arc<dyn ImageCopies>,
+    /// AI-Router's web search for the turn's AI-Router token (`RouterSearch`):
+    /// none where the app calls no AI-Router for it. Asked only when AI-Router
+    /// said the token may use it (`search_way`).
+    pub router_search: Option<Arc<dyn RouterSearch>>,
 }
 
 /// What the app that runs the loop says of itself in the prompt: who the

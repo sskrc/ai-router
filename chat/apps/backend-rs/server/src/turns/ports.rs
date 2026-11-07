@@ -6,10 +6,12 @@
 //! them with its own tables.
 
 use crate::db::Db;
-use crate::files::{FileRecord, Files, Holder, Kind};
+use crate::files::{FileError, FileRecord, Files, Holder, Kind};
+use crate::turns::services::RouterSide;
 use crate::turns::users::Users;
 use crate::turns::wire::FileObject;
 use crate::util::now_ms;
+use ai_contract::ai_services::ServiceKind;
 use ai_harness::{CurrentSettings, FileRow, ListedFile, Maker, PendingStore, PendingTake, Reachability, StagedFile};
 use parking_lot::Mutex;
 use rusqlite::{params, OptionalExtension};
@@ -30,19 +32,27 @@ impl CurrentSettings for RunSettings {
     }
 }
 
-/// What the machine offers a turn's tools: the server's file. Whether a model
-/// answers is its row's (`upstream`: what AI-Router said when the turn began).
-/// What AI-Router says of its other services for the bound token is not known
-/// yet (`Reachability::router_service`'s default: a tool that calls one is not
-/// offered): C6 reads it off AI-Router's `/v1/capabilities`, for C3's tools.
+/// What the machine offers a turn's tools: the server's file, and what AI-Router
+/// said of its services for the turn's AI-Router token when the turn began
+/// (`GET /v1/capabilities`, `upstream::router_for`). Whether a model answers is its
+/// row's. C6 keeps what AI-Router says by a round of its own instead of asking at
+/// each turn.
 pub struct ChatReach {
     /// What the machine says to the harness: the server's file.
     pub deployment: Arc<ai_harness::FixedDeployment>,
+    /// AI-Router, for the AI-Router token bound to the turn's chat token; none
+    /// when the token is bound to none, the machine has no `[router]`, or AI-Router
+    /// did not answer: then no tool of its services is offered.
+    pub router: Option<Arc<RouterSide>>,
 }
 
 impl Reachability for ChatReach {
     fn deployment(&self) -> &dyn ai_harness::Deployment {
         self.deployment.as_ref()
+    }
+
+    fn router_service(&self, kind: ServiceKind) -> Option<bool> {
+        self.router.as_ref().map(|router| router.answers(kind))
     }
 }
 
@@ -211,6 +221,100 @@ impl TurnFiles {
     /// has (not the holder's other files, not another holder's).
     fn writable(&self, id: &str) -> bool {
         self.made.lock().contains_key(id) || self.store.is_free(id)
+    }
+
+    // ------------------------------------------------- the server's own tools (C3)
+
+    /// The holder's file `id` (`chat:<id>` or the bare id) a tool works on, and
+    /// where its bytes are: the one way a tool of the server's finds its input, so
+    /// another holder's file (another token's, another end user's) is never found,
+    /// as by `Files::read`.
+    pub fn input(&self, id: &str) -> Option<(FileRecord, PathBuf)> {
+        let record = self.store.get_now(&self.holder.key, ai_harness::bare_id(id))?;
+        let path = self.store.path_of(&record);
+        Some((record, path))
+    }
+
+    /// The holder's file `id` and its bytes, when they are no more than `max`
+    /// (`Files::read`): a picture a tool shows the model.
+    pub async fn read_input(&self, id: &str, max: u64) -> Result<(FileRecord, Vec<u8>), FileError> {
+        self.store.read(&self.holder.key, ai_harness::bare_id(id), max).await
+    }
+
+    /// The most one file a tool makes may hold: the holder's room, the token's and
+    /// one file's limit. What it holds already is counted when the file is taken in.
+    pub fn room_for_one(&self) -> u64 {
+        self.holder.room.min(self.holder.token_room).min(self.store.config().max_file_bytes())
+    }
+
+    /// A place in the store's temporary directory for a file a tool makes (a
+    /// conversion, a frame, a job's output fetched from AI-Router, a download),
+    /// held to [`Self::room_for_one`]. It is outside the uploads' spool and its
+    /// limit, so the writer keeps to the cap, and it is removed when dropped unless
+    /// it was taken in ([`Self::keep`]): a tool that fails, or a turn that is
+    /// stopped, leaves nothing there.
+    pub fn scratch(&self) -> Result<Scratch, FileError> {
+        Ok(Scratch { path: Some(self.store.temp_path()?), cap: self.room_for_one() })
+    }
+
+    /// What a tool wrote into `scratch` taken in as a file the turn made (by a
+    /// rename: it is never read into memory), named `name`: the holder's in the
+    /// store, under a new id, told in the turn's `files` as what the tools made.
+    /// More than the scratch's cap, or than the holder's room, is refused and
+    /// removed.
+    pub async fn keep(&self, mut scratch: Scratch, name: &str, mime: &str, kind: Kind) -> Result<FileRecord, FileError> {
+        let path = scratch.path.take().ok_or_else(|| FileError::Failed("the scratch was taken in already".to_string()))?;
+        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(u64::MAX);
+        if bytes > scratch.cap {
+            let _ = std::fs::remove_file(&path);
+            return Err(FileError::TooLarge);
+        }
+        let id = crate::files::new_id();
+        match self.store.adopt(&self.holder, Some(&id), path.clone(), name, mime, kind).await {
+            Ok(record) => {
+                self.made.lock().insert(record.id.clone(), Made { row: record.row(), stored: true });
+                Ok(record)
+            }
+            Err(error) => {
+                // What `adopt` did not move or remove.
+                let _ = std::fs::remove_file(&path);
+                Err(error)
+            }
+        }
+    }
+
+    /// `bytes` a tool has in hand (a generated picture, which AI-Router answers in
+    /// its JSON) kept as a file the turn made, as [`Self::keep`] keeps a written one.
+    pub async fn keep_bytes(&self, bytes: &[u8], name: &str, mime: &str, kind: Kind) -> Result<FileRecord, FileError> {
+        let record = self.store.put(&self.holder, Some(&crate::files::new_id()), bytes, name, mime, kind).await?;
+        self.made.lock().insert(record.id.clone(), Made { row: record.row(), stored: true });
+        Ok(record)
+    }
+}
+
+/// A file of the store's temporary directory a tool writes what it makes into
+/// (`TurnFiles::scratch`): removed when dropped, unless taken in.
+pub struct Scratch {
+    path: Option<PathBuf>,
+    cap: u64,
+}
+
+impl Scratch {
+    pub fn path(&self) -> &std::path::Path {
+        self.path.as_deref().expect("a scratch is a path until it is taken in")
+    }
+
+    /// The most it may hold.
+    pub fn cap(&self) -> u64 {
+        self.cap
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -403,6 +507,71 @@ mod tests {
         assert_eq!(kept, 3, "30 bytes each in a room of 100");
         assert_eq!(store.held(), 90);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a tool writes for the turn (C3): a scratch dropped leaves nothing; one
+    /// past its cap is refused and removed; one kept is the holder's file, moved
+    /// rather than copied, told as the turn's; a tool's input is the holder's file
+    /// alone.
+    #[tokio::test]
+    async fn a_tools_scratch_is_kept_whole_or_not_at_all() {
+        let (files, store, dir) = turn_files(100);
+        let scratch = files.scratch().unwrap();
+        std::fs::write(scratch.path(), b"x").unwrap();
+        let path = scratch.path().to_path_buf();
+        drop(scratch);
+        assert!(!path.exists(), "a scratch nobody kept is gone");
+
+        let scratch = files.scratch().unwrap();
+        assert_eq!(scratch.cap(), 100, "the holder's room");
+        std::fs::write(scratch.path(), [0u8; 101]).unwrap();
+        let path = scratch.path().to_path_buf();
+        assert!(matches!(files.keep(scratch, "big.bin", "application/octet-stream", Kind::Document).await, Err(FileError::TooLarge)));
+        assert!(!path.exists(), "what was past the cap is removed");
+
+        let scratch = files.scratch().unwrap();
+        std::fs::write(scratch.path(), b"hello").unwrap();
+        let path = scratch.path().to_path_buf();
+        let record = files.keep(scratch, "../made.txt", "text/plain", Kind::Text).await.unwrap();
+        assert_eq!((record.name.as_str(), record.bytes), ("made.txt", 5));
+        assert!(!path.exists(), "taken in by a rename");
+        assert_eq!(store.read("token/alice", &record.id, 100).await.unwrap().1, b"hello");
+        let pictured = files.keep_bytes(b"\x89PNG", "p.png", "image/png", Kind::Image).await.unwrap();
+        let (kept, lost) = files.settle();
+        assert_eq!((kept.len(), lost.len()), (2, 0), "told as what the turn made");
+        assert!(kept.iter().any(|file| file.id == pictured.id));
+
+        assert_eq!(files.input(&format!("chat:{}", record.id)).map(|(found, _)| found.id), Some(record.id.clone()));
+        let bob = Holder { token: "token".into(), key: "token/bob".into(), room: 100, token_room: 100, ttl_ms: 60_000 };
+        let bobs = store.put(&bob, None, b"bob's", "bob.txt", "text/plain", Kind::Text).await.unwrap();
+        assert!(files.input(&bobs.id).is_none(), "another holder's file is not a tool's input");
+        assert!(files.read_input(&bobs.id, 100).await.is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What the machine says of AI-Router's services is what AI-Router said for the
+    /// turn's token: a service it may use that answers, or not; nothing known
+    /// without AI-Router.
+    #[test]
+    fn ai_routers_services_are_what_it_said() {
+        let capabilities: ai_router_client::Capabilities = serde_json::from_value(serde_json::json!({
+            "router": {"version": "0.2.0"},
+            "token": {"id": "t", "name": "chat", "default_class": "interactive", "max_class": "interactive", "classes": ["interactive"],
+                      "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 60, "external_providers": false, "files_bytes": 0, "files_ttl_seconds": 60},
+            "services": [{"kind": "whisper", "state": "up", "rows": 1, "up": 1}, {"kind": "music", "state": "down", "rows": 1, "up": 0}, {"kind": "search", "state": "unknown", "rows": 0, "up": 0}],
+            "rows": [], "bundles": [], "tools": {"providers": {}}
+        }))
+        .unwrap();
+        let client = ai_router_client::RouterClient::of(&reqwest::Client::new(), "http://127.0.0.1:1", "air_x").unwrap();
+        let router = RouterSide::new(client, capabilities, Arc::new(tokio::sync::Semaphore::new(1)), ai_contract::lease::LeaseClass::Interactive);
+        assert!(!router.keeps_files());
+        let reach = ChatReach { deployment: Arc::default(), router: Some(Arc::new(router)) };
+        assert_eq!(reach.router_service(ServiceKind::Whisper), Some(true));
+        assert_eq!(reach.router_service(ServiceKind::Search), Some(true), "not asked yet is not found down");
+        assert_eq!(reach.router_service(ServiceKind::Music), Some(false), "found down");
+        assert_eq!(reach.router_service(ServiceKind::ImageGen), Some(false), "not the token's");
+        let alone = ChatReach { deployment: Arc::default(), router: None };
+        assert_eq!(alone.router_service(ServiceKind::Whisper), None);
     }
 
     /// A card that ran out is taken out of `chat.db` by the sweep, though no new

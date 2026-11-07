@@ -19,6 +19,7 @@
 //! the calls of every turn of that AI-Router token take a place here first
 //! (`Turns::router_places`), so none is refused in the middle of a turn.
 
+use super::services::RouterSide;
 use super::Turns;
 use crate::api::ApiError;
 use crate::connections::{Connection, Reach as ConnectionReach};
@@ -102,6 +103,39 @@ pub struct TurnAsk<'a> {
     pub class: LeaseClass,
 }
 
+/// AI-Router for the turn, asked once when it begins: what the AI-Router token
+/// bound to the chat token may use (`GET /v1/capabilities`) and the places of its
+/// calls in the class AI-Router serves the turn in. The turn's AI-Router rows are
+/// made of it ([`rows_for`]), and its tools of AI-Router's services ask it
+/// (`services::RouterSide`). `Err` with the code a turn on AI-Router's rows is
+/// refused with: the machine has no `[router]`, the chat token is bound to none,
+/// AI-Router refused the binding (remembered, `REFUSED_BINDING_REMEMBERED`), or it
+/// did not answer. A turn on another connection goes on without AI-Router's tools.
+pub async fn router_for(turns: &Turns, ask: &TurnAsk<'_>) -> Result<Arc<RouterSide>, ApiError> {
+    let router_url = turns.router.as_deref().ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "connection_not_configured"))?;
+    let token = ask.token.router_token.as_ref().ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "router_token_missing"))?;
+    let print = fingerprint(token);
+    if turns.upstream.refused_lately(&ask.token.id, &print, Instant::now()) {
+        return Err(refused_binding());
+    }
+    let router = RouterClient::of(&turns.clients.ai, router_url, token.expose()).ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "router_token_missing"))?;
+    let capabilities = router.capabilities().await.map_err(|error| {
+        // The code AI-Router gave and the status, never the token or the URL.
+        tracing::warn!(status = error.status(), code = error.code(), unreachable = error.is_unreachable(), "AI-Router did not say what the chat token's AI-Router token may use");
+        if error.is_invalid_token() {
+            turns.upstream.remember_refused(&ask.token.id, print.clone(), Instant::now());
+            refused_binding()
+        } else {
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "router_unavailable").retry_after(5)
+        }
+    })?;
+    // AI-Router serves a call no more urgently than the token's `max_class`, and
+    // counts it among that class's calls.
+    let served = ask.class.max(capabilities.token.max_class);
+    let places = turns.router_places(&print, served, capabilities.token.concurrency.of(served));
+    Ok(Arc::new(RouterSide::new(router, capabilities, places, ask.class)))
+}
+
 /// The rows of the connection that has `model` (the first of the token's
 /// connections, in the order its policy names them, that has it), and the key of
 /// the row the turn names (`ModelRow::id`); or why the turn is refused.
@@ -110,7 +144,9 @@ pub struct TurnAsk<'a> {
 /// token, or the chat token is bound to none) does not stop the others: its rows
 /// are passed over, and its failure is the answer only when no connection has
 /// the model (it may be the one that had it).
-pub async fn rows_for(turns: &Turns, ask: &TurnAsk<'_>, model: &str) -> Result<(Vec<ModelRow>, String), ApiError> {
+/// `router` is what [`router_for`] answered, when AI-Router was asked (it is,
+/// whenever a connection of the token's is AI-Router's).
+pub async fn rows_for(turns: &Turns, ask: &TurnAsk<'_>, model: &str, router: Option<&Result<Arc<RouterSide>, ApiError>>) -> Result<(Vec<ModelRow>, String), ApiError> {
     let policy = &ask.token.policy;
     // A token just made calls no model: the operator names its connections.
     if policy.connections.is_empty() {
@@ -137,10 +173,16 @@ pub async fn rows_for(turns: &Turns, ask: &TurnAsk<'_>, model: &str) -> Result<(
     let mut failed: Option<ApiError> = None;
     for connection in connections {
         let rows = match &connection.reach {
-            ConnectionReach::Router => match router_rows(turns, connection, ask).await {
-                Ok(rows) => rows,
-                Err(error) => {
-                    failed.get_or_insert(error);
+            ConnectionReach::Router => match (router, turns.router.as_deref(), ask.token.router_token.as_ref()) {
+                (Some(Ok(side)), Some(router_url), Some(token)) => rows_of_capabilities(side.capabilities(), connection, router_url, token, ask, side.places()),
+                (Some(Err(error)), ..) => {
+                    failed.get_or_insert(error.clone());
+                    continue;
+                }
+                // Not asked, or asked of no `[router]` or binding: `router_for` answers
+                // for both, and is asked whenever a connection is AI-Router's.
+                _ => {
+                    failed.get_or_insert(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "router_unavailable").retry_after(5));
                     continue;
                 }
             },
@@ -155,33 +197,6 @@ pub async fn rows_for(turns: &Turns, ask: &TurnAsk<'_>, model: &str) -> Result<(
         }
     }
     Err(failed.unwrap_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found")))
-}
-
-/// What the bound AI-Router token may use of AI-Router, as the turn's rows.
-async fn router_rows(turns: &Turns, connection: &Connection, ask: &TurnAsk<'_>) -> Result<Vec<ModelRow>, ApiError> {
-    // `[router]` is there for a connection to AI-Router (`Config::parse`).
-    let router_url = turns.router.as_deref().ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "connection_not_configured"))?;
-    let token = ask.token.router_token.as_ref().ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "router_token_missing"))?;
-    let print = fingerprint(token);
-    if turns.upstream.refused_lately(&ask.token.id, &print, Instant::now()) {
-        return Err(refused_binding());
-    }
-    let router = RouterClient::of(&turns.clients.ai, router_url, token.expose()).ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "router_token_missing"))?;
-    let capabilities = router.capabilities().await.map_err(|error| {
-        // The code AI-Router gave and the status, never the token or the URL.
-        tracing::warn!(status = error.status(), code = error.code(), unreachable = error.is_unreachable(), "AI-Router did not say what the chat token's AI-Router token may use");
-        if error.is_invalid_token() {
-            turns.upstream.remember_refused(&ask.token.id, print.clone(), Instant::now());
-            refused_binding()
-        } else {
-            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "router_unavailable").retry_after(5)
-        }
-    })?;
-    // AI-Router serves a call no more urgently than the token's `max_class`, and
-    // counts it among that class's calls.
-    let served = ask.class.max(capabilities.token.max_class);
-    let places = turns.router_places(&print, served, capabilities.token.concurrency.of(served));
-    Ok(rows_of_capabilities(&capabilities, connection, router_url, token, ask, places))
 }
 
 /// What AI-Router says a row or a bundle offers (`/v1/capabilities`, R5).

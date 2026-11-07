@@ -22,16 +22,19 @@
 pub mod api;
 pub mod events;
 pub mod live;
+pub mod media;
 pub mod own;
 pub mod ports;
 pub mod remote;
 pub mod request;
 pub mod run;
+pub mod services;
 pub mod settings;
 pub mod transcript;
 pub mod upstream;
 pub mod users;
 pub mod wire;
+pub mod ytdlp;
 
 use crate::config::{Config, TurnsConfig};
 use crate::connections::Connections;
@@ -80,11 +83,30 @@ pub struct Turns {
     /// pictures, which the installer brings (I1). Until then `own::NoPictures`, and a
     /// picture a caller gives a turn is not shown to the model.
     pub pictures: Arc<dyn ai_harness::ImageCopies>,
+    /// Whether there is such a child (`view_image` is offered only then).
+    pub sees_pictures: bool,
+    /// Whether the media programs (ffmpeg, yt-dlp) run confined: as a converter's
+    /// user of its own, with no network of the server's, out of reach of the
+    /// server's data. Only a server that runs as root can make them so
+    /// (`ai_router_core::converter`); one that does not would run them as itself,
+    /// and their tools are not offered.
+    pub confines_children: bool,
     /// The places of the calls of each AI-Router token, by its fingerprint and the
     /// class AI-Router serves them in: as many as AI-Router lets the token have at
     /// once (`router_places`).
     router_places: Mutex<Places>,
+    /// The runs of the media programs (ffmpeg, yt-dlp) at once: the machine's
+    /// (`[turns] media_runs`) and each token's (`media_runs_per_token`).
+    media_runs: Arc<Semaphore>,
+    media_runs_of: Mutex<HashMap<String, Arc<Semaphore>>>,
     live: Mutex<HashMap<String, Arc<LiveTurn>>>,
+}
+
+/// A run of a media program's place: the token's and the machine's, held until it
+/// is dropped.
+pub struct MediaRun {
+    _token: tokio::sync::OwnedSemaphorePermit,
+    _machine: tokio::sync::OwnedSemaphorePermit,
 }
 
 /// The places of the AI-Router tokens' calls: by the token's fingerprint and the
@@ -103,8 +125,21 @@ pub enum Full {
 impl Turns {
     /// `hidden`: the places the stdio MCP servers do not see (what the configuration
     /// hides from the converters). `pictures`: what makes the copy of a picture a
-    /// model is shown.
-    pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>, pictures: Arc<dyn ai_harness::ImageCopies>) -> Arc<Self> {
+    /// model is shown, when the machine has it.
+    pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>, pictures: Option<Arc<dyn ai_harness::ImageCopies>>) -> Arc<Self> {
+        // SAFETY: no arguments.
+        let root = unsafe { libc::geteuid() } == 0;
+        Self::made(clients, config, connections, hidden, pictures, root)
+    }
+
+    /// [`Self::new`] for the tests, which do not run as root: whether the media
+    /// programs are taken to be confined is the test's to say.
+    #[cfg(test)]
+    pub fn for_tests(clients: Clients, config: &Config, connections: Connections, pictures: Option<Arc<dyn ai_harness::ImageCopies>>, confines_children: bool) -> Arc<Self> {
+        Self::made(clients, config, connections, Vec::new(), pictures, confines_children)
+    }
+
+    fn made(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>, pictures: Option<Arc<dyn ai_harness::ImageCopies>>, confines_children: bool) -> Arc<Self> {
         // What the machine says, from the file; the harness reads no variable.
         let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(config.harness.deployment(config.turns.card_ttl(), hidden));
         let chat = ChatState::new(deployment.clone());
@@ -118,10 +153,32 @@ impl Turns {
             models: Arc::default(),
             users: Arc::default(),
             upstream: upstream::Upstream::default(),
-            pictures,
+            sees_pictures: pictures.is_some(),
+            confines_children,
+            pictures: pictures.unwrap_or_else(|| Arc::new(own::NoPictures)),
             router_places: Mutex::default(),
+            media_runs: Arc::new(Semaphore::new(config.turns.media_runs.max(1))),
+            media_runs_of: Mutex::default(),
             live: Mutex::default(),
         })
+    }
+
+    /// A place for a run of a media program of the token `token`'s, waited for: the
+    /// token's first, so one token's runs never hold the machine's places while
+    /// they wait for their own. A turn stopped meanwhile drops the wait.
+    pub async fn media_run(&self, token: &str) -> MediaRun {
+        let mine = {
+            let mut places = self.media_runs_of.lock();
+            // A handful of the operator's tokens; past a thousand, those no run holds go.
+            if places.len() >= 1024 {
+                places.retain(|_, held| Arc::strong_count(held) > 1);
+            }
+            places.entry(token.to_string()).or_insert_with(|| Arc::new(Semaphore::new(self.config.media_runs_per_token.max(1)))).clone()
+        };
+        // Neither semaphore is ever closed.
+        let token = mine.acquire_owned().await.expect("a token's media places are never closed");
+        let machine = self.media_runs.clone().acquire_owned().await.expect("the machine's media places are never closed");
+        MediaRun { _token: token, _machine: machine }
     }
 
     /// The places of the calls of the AI-Router token `binding` (its fingerprint)
@@ -200,7 +257,7 @@ mod keeping_tests {
     /// ones stay.
     fn turns_of(config: &str) -> Arc<Turns> {
         let config = Config::parse(config).unwrap();
-        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new(), Arc::new(own::NoPictures))
+        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new(), None)
     }
 
     #[test]

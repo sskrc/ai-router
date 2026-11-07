@@ -3,6 +3,7 @@
 //! its events into the turn's log.
 
 use super::live::LiveTurn;
+use super::media::ChatMedia;
 use super::own::{ChatOwn, NoStorage};
 use super::ports::{ChatReach, DbPending, RunSettings, TurnFiles};
 use super::remote::RemoteHost;
@@ -123,10 +124,17 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let group = turns.users.enter(&format!("group:{}", token.id));
     let id = new_turn_id();
 
-    let own = ChatOwn { tools: None, specs: Vec::new(), rules: body.app_prompt.clone(), group: Some(group.uid()) };
+    // A caller's tool may not take the name of one of the server's own, whether or
+    // not this turn offers it: the same name would mean two tools from one turn to
+    // the next.
+    if body.tools.iter().any(|tool| super::media::is_own(&tool.name)) {
+        return Err(invalid("host_tool_name_taken"));
+    }
+    let mut own = ChatOwn { tools: None, specs: super::media::specs(), rules: body.app_prompt.clone(), group: Some(group.uid()) };
     // The built-in tools (section 3): the token's step (a short token's narrowing
     // of it comes with C5), cut to the request's `builtin`, over the MCP servers of
-    // the machine; the machine's switches are the harness's rows'.
+    // the machine; the machine's switches are the harness's rows' and the
+    // server's own tools' (`media`).
     let mcp_tools = super::settings::mcp_tool_names(&turns.chat.mcp, body.builtin.as_deref()).await;
     let tool_policy = tool_policy(&policy.access(), body.builtin.as_deref(), &configured_servers(&turns), &own.specs, &mcp_tools).map_err(|_| invalid("invalid_builtin"))?;
 
@@ -145,24 +153,34 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let (events, receiver) = mpsc::channel::<Value>(256);
     let remote = Arc::new(RemoteHost::new(body.tools.clone(), live.clone(), events.clone()));
     let callers = HostToolSet::new(vec![remote]).map_err(|error| invalid(error.code()))?;
-    let mut hosts = own.build(&callers).map_err(|error| invalid(error.code()))?;
-    hosts.timeout = turns.config.host_call();
 
-    // The rows of the connection that has the model, last: the checks above ask nobody.
+    // AI-Router (what the bound token may use) and the rows of the connection that
+    // has the model, last: the checks above ask nobody. AI-Router is asked only
+    // when the turn may use it; a turn whose model is on another connection goes
+    // on when AI-Router does not answer, without its tools.
     let ask = super::upstream::TurnAsk { token: &token, end_user: body.end_user.as_deref(), class };
-    let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model).await?;
-    let settings = turn_settings(&turns.config, &policy, rows, tool_policy);
+    let router = match uses_router(&turns, &policy, &tool_policy) {
+        true => Some(super::upstream::router_for(&turns, &ask).await),
+        false => None,
+    };
+    let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model, router.as_ref()).await?;
+    let settings = Arc::new(turn_settings(&turns.config, &policy, rows, tool_policy));
     let files = Arc::new(TurnFiles::new(state.files.clone(), holder, id.clone()));
     for record in given {
         files.give(record);
     }
+    let reach = Arc::new(ChatReach { deployment: turns.deployment.clone(), router: router.and_then(Result::ok) });
+    own.tools = Some(Arc::new(ChatMedia::new(turns.clone(), files.clone(), reach.clone(), settings.clone())));
+    let mut hosts = own.build(&callers).map_err(|error| invalid(error.code()))?;
+    hosts.timeout = turns.config.host_call();
 
     let ctx = ChatContext {
         chat: Arc::new(ChatState::with_mcp(turns.deployment.clone(), turns.chat.mcp.clone())),
-        settings: Arc::new(RunSettings(Arc::new(settings))),
+        settings: Arc::new(RunSettings(settings)),
         clients: turns.clients.clone(),
         llm_models: turns.models.clone(),
-        liveness: Arc::new(ChatReach { deployment: turns.deployment.clone() }),
+        router_search: reach.router.clone().map(|router| router as Arc<dyn RouterSearch>),
+        liveness: reach,
         pending,
         chat_files: files.clone(),
         own: Arc::new(own),
@@ -199,6 +217,19 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         .header("x-turn-id", id)
         .body(Body::from_stream(stream))
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))
+}
+
+/// Whether a turn of `policy`, with the built-in tools `tools` leaves it, may use
+/// AI-Router: its model may be on AI-Router's connection, a tool of the server's
+/// calls one of AI-Router's services, or the web search goes through AI-Router's
+/// (the operator switched it on and named no SearXNG of the machine's). Otherwise
+/// AI-Router is not asked what the bound token may use: a turn on an external API
+/// that has none of its tools does not wait on it.
+fn uses_router(turns: &super::Turns, policy: &crate::policy::Policy, tools: &ai_harness::tool_policy::ToolPolicy) -> bool {
+    let connection = policy.connections.iter().any(|name| turns.connections.get(name).is_some_and(|connection| matches!(connection.reach, crate::connections::Reach::Router)));
+    let search = turns.deployment.search();
+    let web = Tool::WebSearch.spec();
+    connection || super::media::asks_router(tools) || (search.enabled && !search.asks_searxng() && tools.allows(web.provider.key(), web.name))
 }
 
 /// The MCP servers of this machine, by the names its configuration gives them.

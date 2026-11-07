@@ -102,8 +102,8 @@ fn the_frontend_types_are_generated_from_the_turn_wire() {
 
 /// What the screen knows of each tool of the chat: what it does, who provides
 /// it, and the job its card starts (the icon of a call, the bar of a job, the
-/// name it is shown by). The harness's rows are the table; the tools the server
-/// runs itself are listed here. The tools of the app that calls the turn are the
+/// name it is shown by). The rows are the server's own tools' (`media::table`)
+/// and the harness's table. The tools of the app that calls the turn are the
 /// app's to say (`ChatHost.tools`). Made by this test.
 #[test]
 fn the_frontend_table_of_the_chat_tools_is_generated() {
@@ -129,7 +129,7 @@ fn the_frontend_table_of_the_chat_tools_is_generated() {
         ToolJob::Separation => "separation",
     };
     let mut out = String::from(
-        "// Made from chat/apps/backend-rs/harness/src/tool_spec.rs and chat/apps/backend-rs/server/src/turns/ts_tests.rs by the test\n\
+        "// Made from chat/apps/backend-rs/server/src/turns/media.rs and chat/apps/backend-rs/harness/src/tool_spec.rs by the test\n\
          // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited: in\n\
          // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
          export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';\n\n\
@@ -141,32 +141,13 @@ fn the_frontend_table_of_the_chat_tools_is_generated() {
          export const CHAT_TOOLS: Readonly<Record<string, ChatToolInfo>> = {\n",
     )
     .replace("{PROVIDERS}", &P::ALL.iter().map(|provider| format!("'{}'", provider.key())).collect::<Vec<_>>().join(" | "));
-    // The tools the server runs itself (its media and generation tools, and
-    // yt-dlp) are not rows of the harness's table.
-    let server_tools: [(&str, &str, &str, Option<&str>); 13] = [
-        ("yt_dlp_search", "outbound", "builtin:web", Some("yt_dlp")),
-        ("yt_dlp_info", "outbound", "builtin:web", Some("yt_dlp")),
-        ("yt_dlp_download", "outbound", "builtin:web", Some("yt_dlp")),
-        ("yt_dlp_download_search", "outbound", "builtin:web", Some("yt_dlp")),
-        ("ffmpeg_convert", "outbound", "builtin:media", Some("conversion")),
-        ("image_upscale", "outbound", "builtin:media", Some("upscale")),
-        ("generate_image", "outbound", "builtin:generate", Some("generation")),
-        ("generate_music", "outbound", "builtin:generate", Some("generation")),
-        ("generate_music_turbo", "outbound", "builtin:generate", Some("generation")),
-        ("cover_music", "outbound", "builtin:generate", Some("generation")),
-        ("separate_audio", "outbound", "builtin:media", Some("separation")),
-        ("media_transcript", "read", "builtin:media", None),
-        ("video_frames", "read", "builtin:media", None),
-    ];
     let line = |name: &str, class: &str, provider: &str, job: Option<&str>| match job {
         Some(job) => format!("    {name}: {{ class: '{class}', provider: '{provider}', job: '{job}' }},\n"),
         None => format!("    {name}: {{ class: '{class}', provider: '{provider}' }},\n"),
     };
-    for (name, class, provider, job) in server_tools {
-        out.push_str(&line(name, class, provider, job));
-    }
-    for tool in Tool::ALL {
-        let spec = tool.spec();
+    // The tools the server runs itself (its media and generation tools, and
+    // yt-dlp), then the harness's.
+    for spec in super::media::specs().into_iter().chain(Tool::ALL.iter().map(|tool| tool.spec())) {
         out.push_str(&line(spec.name, class(spec.class), spec.provider.key(), spec.job.map(job)));
     }
     out.push_str("};\n");

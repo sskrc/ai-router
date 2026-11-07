@@ -234,6 +234,7 @@
             "separate_audio": "Separate audio",
             "run_code": "Run code",
             "media_transcript": "Transcribe",
+            "view_image": "View an image",
             "video_frames": "Look at video frames",
             "web_search": "Web search",
             "todo_write": "Update the task list",

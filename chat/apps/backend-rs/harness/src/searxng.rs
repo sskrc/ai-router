@@ -1,13 +1,88 @@
 use super::*;
+use ai_contract::ai_services::ServiceKind;
+use ai_router_client::search::{SearchRequest, SearchResult};
 
-/// The chat's own web search, through the deployment's SearXNG
-/// (architecture-review-web-search-2026-10-18.md): a built-in tool, not an
-/// MCP server's, so a real MCP server named "searxng" is its own.
+/// The chat's own web search (architecture-review-web-search-2026-10-18.md): a
+/// built-in tool, not an MCP server's, so a real MCP server named "searxng" is
+/// its own. It asks the machine's SearXNG when the operator names one, and
+/// AI-Router's search otherwise ([`search_way`]).
 pub const WEB_SEARCH_TOOL: &str = "web_search";
 
 /// The tests that set SEARXNG_URL (the process's environment) take turns.
 #[cfg(any(test, feature = "test-support"))]
 pub static SEARXNG_ENV_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// AI-Router's web search, for the turn's AI-Router token (`POST /v1/search`,
+/// ai-router-web-search-2026-11-07.md): the app that runs the loop answers it
+/// with the token it calls AI-Router with (the chat server: `ai-router-client`
+/// and the AI-Router token bound to the chat token), and says through
+/// `Reachability::router_service(ServiceKind::Search)` whether the token may use
+/// it. AI-Router asks the SearXNG of its machine and goes to no address of the
+/// results; a thumbnail is fetched here, through the egress proxy
+/// (`attach_thumbnails`).
+#[async_trait::async_trait]
+pub trait RouterSearch: Send + Sync {
+    /// The results; `Err` with AI-Router's code of why not (`rate_limited`,
+    /// `unavailable`, `invalid_categories`, ...): never its message, nor an
+    /// address.
+    async fn search(&self, request: &SearchRequest) -> Result<Vec<SearchResult>, String>;
+}
+
+/// Where a turn's web search goes (step 1 of section 3 of
+/// chat-product-split-2026-11-07.md).
+pub enum SearchWay<'a> {
+    /// The machine's own SearXNG (`[harness] searxng_url`): a machine that does
+    /// not use AI-Router's search, or whose operator chose its own.
+    Searxng,
+    /// AI-Router's search, which AI-Router said the turn's token may use.
+    Router(&'a dyn RouterSearch),
+}
+
+/// The way a search goes now: none when the operator switched the web search off
+/// (`[harness] web_search`), whatever else there is; the machine's SearXNG when the
+/// operator named one; else AI-Router's search when AI-Router said the turn's
+/// AI-Router token may use it and it answers (`router_offers`). None: no search
+/// (the tool is not offered, `Switch::WEB_SEARCH`, and a card made before says it
+/// is off).
+pub fn search_way(state: &ChatContext) -> Option<SearchWay<'_>> {
+    let search = state.chat.deployment.search();
+    if !search.enabled {
+        return None;
+    }
+    if search.asks_searxng() {
+        return Some(SearchWay::Searxng);
+    }
+    let router = state.router_search.as_deref()?;
+    (state.liveness.router_service(ServiceKind::Search) == Some(true)).then_some(SearchWay::Router(router))
+}
+
+/// The definition as the way the search goes takes it: AI-Router's search has
+/// no page and no safe-search of its own (SearXNG's defaults).
+pub fn web_search_definition_for(offer: &Offer) -> ToolDef {
+    if offer.liveness.deployment().search().asks_searxng() {
+        web_search_tool_definition()
+    } else {
+        router_web_search_tool_definition()
+    }
+}
+
+/// The definition of a search through AI-Router.
+pub fn router_web_search_tool_definition() -> ToolDef {
+    tool_def(
+        WEB_SEARCH_TOOL,
+        "Search the public web.",
+        object_schema(
+            json!({
+                "query": {"type": "string", "description": "Search query."},
+                "categories": {"type": "string", "description": "Comma-separated SearXNG categories such as general, news, images."},
+                "language": {"type": "string", "description": "Optional language code such as en, ja, or en-US."},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 10},
+                "time_range": {"type": "string", "enum": ["", "day", "month", "year"]}
+            }),
+            &["query"],
+        ),
+    )
+}
 
 pub fn web_search_tool_definition() -> ToolDef {
     tool_def(
@@ -35,30 +110,28 @@ pub async fn run_web_search(
     step: usize,
     turn: Option<&TurnRecord>,
 ) -> Result<ToolResult, String> {
-    if !state.chat.deployment.search().enabled {
+    let Some(way) = search_way(state) else {
         return Err("web search is turned off".to_string());
-    }
+    };
 
     let query = field_str(args, "query")
         .or_else(|| field_str(args, "q"))
         .ok_or_else(|| "query is required".to_string())?;
-    let categories = normalize_categories(field_str(args, "categories").unwrap_or("general"));
+    let asked_categories = field_str(args, "categories").unwrap_or("general");
+    let categories = normalize_categories(asked_categories);
     let language = clean_text(field_str(args, "language").unwrap_or(""), 32);
-    let page = as_i64(args.get("page"), 1).clamp(1, 50);
+    // AI-Router's search reads one list of results: no page, and SearXNG's own safe-search.
+    let (page, safesearch) = match way {
+        SearchWay::Searxng => (as_i64(args.get("page"), 1).clamp(1, 50), as_i64(args.get("safesearch"), -1).clamp(-1, 2)),
+        SearchWay::Router(_) => (1, -1),
+    };
     let max_results = as_usize(args.get("max_results"), 5).clamp(1, 10);
     let time_range = normalize_time_range(field_str(args, "time_range").unwrap_or(""));
-    let safesearch = as_i64(args.get("safesearch"), -1).clamp(-1, 2);
 
-    let payload = searxng_search_payload(
-        state,
-        query,
-        &categories,
-        &language,
-        page,
-        &time_range,
-        safesearch,
-    )
-    .await?;
+    let payload = match way {
+        SearchWay::Searxng => searxng_search_payload(state, query, &categories, &language, page, &time_range, safesearch).await?,
+        SearchWay::Router(router) => router_search_payload(router, query, &router_categories(asked_categories), &language, &time_range, max_results).await?,
+    };
 
     let results = payload
         .get("results")
@@ -107,17 +180,11 @@ pub async fn run_web_search(
         .collect::<HashSet<_>>();
 
     if image_results.len() < 12 && !category_set.contains("images") {
-        if let Ok(image_payload) = searxng_search_payload(
-            state,
-            query,
-            "images",
-            &language,
-            page,
-            &time_range,
-            safesearch,
-        )
-        .await
-        {
+        let images = match way {
+            SearchWay::Searxng => searxng_search_payload(state, query, "images", &language, page, &time_range, safesearch).await,
+            SearchWay::Router(router) => router_search_payload(router, query, &["images".to_string()], &language, &time_range, 12).await,
+        };
+        if let Ok(image_payload) = images {
             let image_search_results = image_payload
                 .get("results")
                 .and_then(Value::as_array)
@@ -251,7 +318,9 @@ pub async fn searxng_search_payload(
         .timeout(state.chat.deployment.search().timeout)
         .send()
         .await
-        .map_err(|error| format!("SearXNG request failed: {error}"))?;
+        // Without the URL: the operator's SearXNG may carry a password or a
+        // secret path, and the model reads this (SE-76).
+        .map_err(|error| format!("SearXNG request failed: {}", error.without_url()))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -272,6 +341,56 @@ pub async fn searxng_search_payload(
         return Err("SearXNG returned an unexpected response shape".to_string());
     }
     Ok(payload)
+}
+
+/// The categories the model asked for, as AI-Router's search takes them: one
+/// name each (`social media` keeps its space), none empty; `general` when none.
+pub fn router_categories(asked: &str) -> Vec<String> {
+    let mut categories: Vec<String> = Vec::new();
+    for category in asked.split(',').map(|part| normalize_whitespace(&clean_text(part, 40)).to_ascii_lowercase()).filter(|part| !part.is_empty()) {
+        if !categories.contains(&category) {
+            categories.push(category);
+        }
+    }
+    if categories.is_empty() {
+        categories.push("general".to_string());
+    }
+    categories
+}
+
+/// One search through AI-Router, its results in SearXNG's own shape, so the
+/// summary, the pictures and the thumbnails are made of them as of SearXNG's
+/// answer. AI-Router answers the results alone: what SearXNG says besides them
+/// (its answers, infoboxes, suggestions, corrections, the engines that did not
+/// answer) is not there, and the summary says none.
+pub async fn router_search_payload(router: &dyn RouterSearch, query: &str, categories: &[String], language: &str, time_range: &str, count: usize) -> Result<Value, String> {
+    // The words as they were written (AI-Router takes 512 characters, and no control characters).
+    let words: String = normalize_whitespace(&query.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>()).chars().take(512).collect();
+    let request = SearchRequest {
+        query: words,
+        count: Some(count.clamp(1, 20) as u32),
+        language: Some(language.to_string()).filter(|language| !language.is_empty()),
+        categories: categories.to_vec(),
+        time_range: Some(time_range.to_string()).filter(|range| !range.is_empty()),
+        ..SearchRequest::default()
+    };
+    // AI-Router's code alone, when it is one: neither its message nor an address reaches the model.
+    let results = router.search(&request).await.map_err(|code| format!("web search failed: AI-Router answered {}", plain_code(&code).unwrap_or("an error")))?;
+    let results: Vec<Value> = results
+        .into_iter()
+        .map(|result| {
+            json!({
+                "title": result.title,
+                "url": result.url,
+                "content": result.snippet,
+                "engine": result.engine,
+                "publishedDate": result.published,
+                "thumbnail_src": result.thumbnail_url,
+                "img_src": result.image_url,
+            })
+        })
+        .collect();
+    Ok(json!({"results": results}))
 }
 
 /// How many thumbnails are fetched at once, the most one may weigh, how long
@@ -442,9 +561,12 @@ pub fn parse_result(item: &Value) -> Option<Value> {
     let obj = item.as_object()?;
     let engines = engine_text(obj);
     let image_url = field_clean_any(obj, &["img_src", "image_url"], 500);
+    // SearXNG names an image result's small picture `thumbnail_src`, which was
+    // not read: an image search had no thumbnail but the full picture
+    // (ai-router-web-search-w1-2026-11-07.md). AI-Router's search reads it so too.
     let thumbnail_url = field_clean_any(
         obj,
-        &["thumbnail", "thumbnail_url", "img_src", "image_url"],
+        &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"],
         500,
     );
     Some(json!({
@@ -464,13 +586,13 @@ pub fn parse_image_result(item: &Value) -> Option<Value> {
     let obj = item.as_object()?;
     let image_url = field_clean_any(
         obj,
-        &["img_src", "image_url", "thumbnail", "thumbnail_url"],
+        &["img_src", "image_url", "thumbnail_src", "thumbnail", "thumbnail_url"],
         500,
     );
     let page_url = field_clean_any(obj, &["url", "page_url"], 500);
     let thumbnail_url = field_clean_any(
         obj,
-        &["thumbnail", "thumbnail_url", "img_src", "image_url"],
+        &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"],
         500,
     );
     if image_url.is_empty() && thumbnail_url.is_empty() {
@@ -748,6 +870,127 @@ pub fn searxng_summary(
 mod tests {
     use super::*;
     use crate::testing::{test_chat_with_images, AllUp};
+
+    /// SearXNG's answer, read as both copies read it (this test is the same in
+    /// AI-Router's `router/src/search/searxng.rs`): the markup taken out of the text
+    /// and its entities read, the spaces made single, the engines joined, the date as
+    /// it came, each field cut to its length, a missing or null field empty.
+    #[test]
+    fn a_searxng_answer_is_read_and_tidied() {
+        let answer = json!({"results": [
+            {"title": "<b>Rust</b> &amp; Cargo", "url": "https://doc.example.com/a?b=1&c=2", "content": "line\n  two &lt;3 <em>kept</em>",
+             "engines": ["google", "<i>bing</i>", ""], "engine": "google", "publishedDate": "2026-11-01T00:00:00", "score": 2.5},
+            {"title": null, "url": "https://example.org/", "snippet": "from the snippet", "engine": "wikipedia", "published_date": null},
+            {"title": "x".repeat(200), "url": "https://example.net/", "content": "&quot;q&quot; &#39;s&#39; &apos;a&apos;&nbsp;b"}
+        ]});
+        let results: Vec<&Map<String, Value>> = answer["results"].as_array().unwrap().iter().map(|item| item.as_object().unwrap()).collect();
+        assert_eq!(field_clean_any(results[0], &["title", "url"], 160), "Rust & Cargo");
+        assert_eq!(field_clean_any(results[0], &["url"], 500), "https://doc.example.com/a?b=1&c=2");
+        assert_eq!(field_clean_any(results[0], &["content", "snippet"], 360), "line two <3 kept");
+        assert_eq!(engine_text(results[0]), "google, bing");
+        assert_eq!(field_clean_any(results[0], &["publishedDate", "published_date"], 40), "2026-11-01T00:00:00");
+        assert_eq!(field_clean_any(results[1], &["title", "url"], 160), "https://example.org/", "a null title falls back");
+        assert_eq!(field_clean_any(results[1], &["content", "snippet"], 360), "from the snippet");
+        assert_eq!(engine_text(results[1]), "wikipedia");
+        assert_eq!(field_clean_any(results[1], &["publishedDate", "published_date"], 40), "");
+        assert_eq!(field_clean_any(results[2], &["title", "url"], 160).chars().count(), 160);
+        assert_eq!(field_clean_any(results[2], &["content", "snippet"], 360), "\"q\" 's' 'a' b");
+        assert_eq!(clean_text_value(&json!(12), 10), "12");
+        assert_eq!(clean_text("  a <script>x</script>  b  ", 100), "a x b");
+    }
+
+    /// An image result's small picture is SearXNG's `thumbnail_src`: read first,
+    /// so the thumbnail fetched is the small one, not the full picture.
+    #[test]
+    fn an_image_results_small_picture_is_its_thumbnail() {
+        let image = json!({"title": "a cat", "url": "https://pics.example.com/page", "img_src": "https://pics.example.com/cat.jpg", "thumbnail_src": "https://thumbs.example.com/cat.jpg"});
+        assert_eq!(parse_result(&image).unwrap()["thumbnail_url"], "https://thumbs.example.com/cat.jpg");
+        let read = parse_image_result(&image).unwrap();
+        assert_eq!((read["thumbnail_url"].as_str(), read["image_url"].as_str()), (Some("https://thumbs.example.com/cat.jpg"), Some("https://pics.example.com/cat.jpg")));
+    }
+
+    /// AI-Router's search, as the turn's app answers it: what it was asked, and
+    /// what it says.
+    #[derive(Default)]
+    struct FakeSearch {
+        asked: std::sync::Mutex<Vec<SearchRequest>>,
+        refusal: Option<&'static str>,
+    }
+
+    #[async_trait::async_trait]
+    impl RouterSearch for FakeSearch {
+        async fn search(&self, request: &SearchRequest) -> Result<Vec<SearchResult>, String> {
+            self.asked.lock().unwrap().push(request.clone());
+            match self.refusal {
+                Some(code) => Err(code.to_string()),
+                None => Ok(vec![SearchResult { title: "灯台".into(), url: "https://example.com/a".into(), snippet: "海の".into(), engine: "google".into(), thumbnail_url: Some("https://example.com/t.jpg".into()), ..SearchResult::default() }]),
+            }
+        }
+    }
+
+    /// The machine whose AI-Router says `search` of the turn's token.
+    struct RouterSays(FixedDeployment, Option<bool>);
+
+    impl Reachability for RouterSays {
+        fn deployment(&self) -> &dyn Deployment {
+            &self.0
+        }
+        fn router_service(&self, kind: ServiceKind) -> Option<bool> {
+            self.1.filter(|_| kind == ServiceKind::Search)
+        }
+    }
+
+    /// A turn whose machine has no SearXNG of its own, the web search switched on
+    /// (`switched`) or off, and AI-Router saying `says` of its search.
+    fn through_switched(router: Arc<FakeSearch>, says: Option<bool>, switched: bool) -> ChatContext {
+        let deployment = FixedDeployment { search: SearchConfig { enabled: switched, ..SearchConfig::default() }, ..FixedDeployment::default() };
+        ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(RouterSays(deployment, says)), router_search: Some(router), ..crate::testing::test_chat().context }
+    }
+
+    fn through(router: Arc<FakeSearch>, says: Option<bool>) -> ChatContext {
+        through_switched(router, says, true)
+    }
+
+    /// Without a SearXNG of the machine's, the search goes through AI-Router when
+    /// AI-Router says the turn's token may use it: the model's words as one line,
+    /// the count, the categories one name each, the time; the page and the
+    /// safe-search are not AI-Router's. What AI-Router refuses is its code alone.
+    /// Where AI-Router says no, there is no search, and the tool is not offered.
+    #[tokio::test]
+    async fn a_search_goes_through_ai_router_when_it_says_so() {
+        let router = Arc::new(FakeSearch::default());
+        let state = through(router.clone(), Some(true));
+        let args = json!({"query": "灯台\n の歴史", "categories": "general, images", "max_results": 2, "time_range": "day", "page": 3, "safesearch": 2});
+        let result = run_web_search(&state, &args, "c1", 0, None).await.unwrap();
+        assert!(result.content.contains("https://example.com/a") && result.content.contains("灯台"), "{}", result.content);
+        let asked = router.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "the pictures were asked for already: {asked:?}");
+        assert_eq!(asked[0], SearchRequest { query: "灯台 の歴史".into(), count: Some(2), categories: vec!["general".into(), "images".into()], time_range: Some("day".into()), ..SearchRequest::default() });
+        assert_eq!(result.raw.unwrap()["images"][0]["thumbnail_url"], "https://example.com/t.jpg");
+
+        let refused = Arc::new(FakeSearch { refusal: Some("rate_limited"), ..FakeSearch::default() });
+        let error = run_web_search(&through(refused, Some(true)), &json!({"query": "q"}), "c1", 0, None).await.unwrap_err();
+        assert_eq!(error, "web search failed: AI-Router answered rate_limited");
+
+        for says in [None, Some(false)] {
+            let state = through(Arc::new(FakeSearch::default()), says);
+            assert_eq!(run_web_search(&state, &json!({"query": "q"}), "c1", 0, None).await.unwrap_err(), "web search is turned off");
+            let settings = TurnSettings::default();
+            assert!(Tool::WebSearch.refusal(&Offer::new(&settings, state.liveness.as_ref(), &[])).is_some(), "{says:?}: not offered");
+        }
+        // The operator's switch off: no search, though AI-Router would.
+        let switched_off = through_switched(Arc::new(FakeSearch::default()), Some(true), false);
+        assert_eq!(run_web_search(&switched_off, &json!({"query": "q"}), "c1", 0, None).await.unwrap_err(), "web search is turned off");
+        let settings = TurnSettings::default();
+        assert!(Tool::WebSearch.refusal(&Offer::new(&settings, switched_off.liveness.as_ref(), &[])).is_some(), "switched off: not offered");
+        let offer = Offer::new(&settings, state.liveness.as_ref(), &[]);
+        assert!(Tool::WebSearch.refusal(&offer).is_none());
+        let definition = (Tool::WebSearch.spec().definition)(&offer);
+        assert!(definition.parameters["properties"].get("page").is_none() && definition.parameters["properties"].get("safesearch").is_none());
+        let direct = AllUp { deployment: FixedDeployment { search: SearchConfig { enabled: true, url: "http://127.0.0.1:1".into(), ..SearchConfig::default() }, ..FixedDeployment::default() } };
+        let definition = (Tool::WebSearch.spec().definition)(&Offer::new(&settings, &direct, &[]));
+        assert!(definition.parameters["properties"].get("page").is_some(), "the machine's SearXNG reads pages");
+    }
 
     /// A SearXNG that answers every search with one result, on an ephemeral
     /// port. It serves under `/hidden/search`, the path the test puts in

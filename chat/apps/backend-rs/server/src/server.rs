@@ -19,7 +19,7 @@ pub async fn serve(config: Config) -> Result<()> {
     // The external APIs' keys are read now, from files of the server's user's alone.
     let connections = crate::connections::Connections::load(&config.connections)?;
     // A picture a caller gives a turn is not shown to the model until the installer brings the child that copies it (I1).
-    let turns = crate::turns::Turns::new(clients, &config, connections, hidden, Arc::new(crate::turns::own::NoPictures));
+    let turns = crate::turns::Turns::new(clients, &config, connections, hidden, None);
     let names: Vec<&str> = turns.connections.names().collect();
     if names.is_empty() {
         tracing::warn!("the configuration names no connection ([[connections]]): every turn is refused");

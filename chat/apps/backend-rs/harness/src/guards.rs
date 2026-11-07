@@ -609,6 +609,10 @@ fn the_chat_names_none_of_ai_routers_queue() {
         ("env", "the variables a stdio MCP server is started without", "B1"),
         ("converter", "the converters' cgroup", "B1"),
         ("converter_sandbox", "what the converters do not see", "B1"),
+        // The input guard of ffmpeg comes with the converter's methods
+        // (`Converter::ffmpeg_input`), which no path names: the server's tests name
+        // the module for the concat list it is tested against.
+        ("ffmpeg", "the input guard of ffmpeg (`Converter::ffmpeg_input`, the demuxers) and a test's concat list", "B1"),
         ("logging", "the log's setup", "B1"),
     ];
     let foundations: Vec<&str> = FOUNDATIONS.iter().map(|(name, _, _)| *name).collect();

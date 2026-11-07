@@ -54,7 +54,26 @@ struct FakeRouter {
     waits: Arc<Mutex<Vec<u64>>>,
     /// A status and code every step is refused with.
     refusal: Arc<Mutex<Option<(u16, String)>>>,
+    /// AI-Router's services besides the model (C3, `media`): what was put in its
+    /// store and made by its jobs, by id; its jobs; and every call of them, with
+    /// what it said (the method and the path, then the body of JSON or the fields
+    /// of a form).
+    stored: Arc<Mutex<Stored>>,
+    jobs: Arc<Mutex<std::collections::HashMap<String, Value>>>,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The jobs never end; a job fails with this code; the search answers these
+    /// results, or is refused with a status and a code.
+    jobs_hold: Arc<std::sync::atomic::AtomicBool>,
+    job_fails: Arc<Mutex<Option<String>>>,
+    /// The transcriptions never answer; the jobs' outputs are served as `media::Outputs` says.
+    transcriptions_hold: Arc<std::sync::atomic::AtomicBool>,
+    outputs: Arc<Mutex<media::Outputs>>,
+    results: Arc<Mutex<Value>>,
+    search_refusal: Arc<Mutex<Option<(u16, String)>>>,
 }
+
+/// The files of the tests' AI-Router's store, by id: a name and the bytes.
+type Stored = std::collections::HashMap<String, (String, Vec<u8>)>;
 
 /// An answer being streamed, counted until it is dropped: when it ends, or when
 /// the caller goes away.
@@ -179,9 +198,18 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
         members: Arc::default(),
         waits: Arc::default(),
         refusal: Arc::default(),
+        stored: Arc::default(),
+        jobs: Arc::default(),
+        calls: Arc::default(),
+        jobs_hold: Arc::default(),
+        job_fails: Arc::default(),
+        transcriptions_hold: Arc::default(),
+        outputs: Arc::new(Mutex::new(media::Outputs::AsMade)),
+        results: Arc::new(Mutex::new(json!([]))),
+        search_refusal: Arc::default(),
     };
     let (asked, kept, other) = (fake.clone(), fake.clone(), fake.clone());
-    let app = axum::Router::new()
+    let app = media::services(axum::Router::new(), &fake)
         .route(
             "/v1/capabilities",
             get(move |headers: HeaderMap| {
@@ -1433,3 +1461,5 @@ async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
         assert!(!end_of(&events)["transcript_append"].to_string().contains(&copy));
     }
 }
+
+mod media;

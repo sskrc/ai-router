@@ -66,16 +66,28 @@ impl Env {
     /// A server of the file `[server]` and then `rest` say, over a data
     /// directory of its own.
     pub fn configured(rest: &str) -> Self {
-        Self::seeing(rest, Arc::new(crate::turns::own::NoPictures))
+        Self::made(rest, None, true)
+    }
+
+    /// [`Self::configured`] on a machine where the media programs could not be
+    /// confined (a server that does not run as root).
+    pub fn unconfined(rest: &str) -> Self {
+        Self::made(rest, None, false)
     }
 
     /// [`Self::configured`] with what makes the copy of a picture a model is shown.
     pub fn seeing(rest: &str, pictures: Arc<dyn ai_harness::ImageCopies>) -> Self {
+        Self::made(rest, Some(pictures), true)
+    }
+
+    /// A server of the file; the media programs taken to be confined
+    /// (`confines_children`) or not: the tests do not run as root.
+    fn made(rest: &str, pictures: Option<Arc<dyn ai_harness::ImageCopies>>, confines_children: bool) -> Self {
         let dir = crate::db::test_dir();
         let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n{rest}", dir.display())).unwrap();
         let db = Db::open_in_memory();
         let connections = crate::connections::Connections::load(&config.connections).unwrap();
-        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, Vec::new(), pictures);
+        let turns = crate::turns::Turns::for_tests(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, pictures, confines_children);
         let files = crate::files::Files::open(db.clone(), config.files.clone()).unwrap();
         let state = AppState { db: db.clone(), limits: Arc::default(), turns, files };
         Self { app: api::router(state.clone()), state, db, dir }

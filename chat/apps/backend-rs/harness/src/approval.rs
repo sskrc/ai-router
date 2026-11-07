@@ -197,12 +197,14 @@ pub fn edits_storage(index: &ToolIndex, name: &str) -> bool {
 
 /// Whether a call of `name` brings what the user can see into the
 /// conversation: a read tool, an edit tool (whose miss can quote the file),
-/// a task (its children read), or an MCP tool.
+/// a task (its children read), an MCP tool, or a tool given one of the
+/// conversation's files to work on (`ToolSpec::reads_args`).
 pub fn tool_reads(index: &ToolIndex, name: &str, arguments: &Value) -> bool {
     reads_storage(index, name, arguments)
         || edits_storage(index, name)
         || matches!(index.class(name), Some(ToolClass::Delegate | ToolClass::HttpRequest))
         || name.starts_with("mcp__")
+        || index.spec(name).is_some_and(|spec| spec.reads_args.iter().any(|key| !parse_source_values(arguments.get(*key)).is_empty()))
 }
 
 /// For a conversation that has read files, search results or MCP results,
@@ -853,5 +855,27 @@ mod web_search_card_tests {
         ] {
             assert_eq!(tool_reads(&files_hosts().index(), name, &json!({})), reads, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reads_args_tests {
+    use super::*;
+
+    /// A tool of an app's own given one of the conversation's files to work on
+    /// (`ToolSpec::reads_args`) reads it, as `run_code` with its inputs does: the
+    /// call counts as a read (SC-51), but not a call that names none, and it is no
+    /// read of the user's storage that waits for a click on a row that confirms
+    /// reads (what the model gets is a new file, not the file's content).
+    #[test]
+    fn a_tool_given_a_file_reads_it() {
+        let convert = ToolSpec { reads_args: &["target"], ..row("convert_it", ai_host_contract::tool_policy::ToolProvider::Media, ToolClass::Bookkeeping, Switch::ALWAYS, |_| tool_def("convert_it", "d", json!({"type": "object", "properties": {}})), Detail::Args(&[]), Sources::Dropped) };
+        let index = ToolIndex::new(vec![convert]);
+        assert!(tool_reads(&index, "convert_it", &json!({"target": "chat:file_a"})));
+        assert!(tool_reads(&index, "convert_it", &json!({"target": ["chat:file_a"]})));
+        for none in [json!({}), json!({"target": ""}), json!({"target": "  "}), json!({"format": "flac"})] {
+            assert!(!tool_reads(&index, "convert_it", &none), "{none}");
+        }
+        assert!(!reads_storage(&index, "convert_it", &json!({"target": "chat:file_a"})), "no read card");
     }
 }

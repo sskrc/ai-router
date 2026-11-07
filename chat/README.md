@@ -145,7 +145,11 @@ model = "claude-sonnet-4-5"    # API の名前
 context_length = 200000        # 任意: 窓・画像・思考と深さ (API のサーバーが言わないとき)
 
 [turns]                        # code_sandbox・http_request・host_call_seconds・card_ttl_seconds・max_running ほか
-[harness]                      # searxng_url・mcp_servers・sandbox・trace ほか (AI-Router の [harness] と同じ形)
+yt_dlp = false                 # yt_dlp_* (下の「サーバー自身の道具」)
+# yt_dlp_program = "/opt/ai-chat/yt-dlp/bin/yt-dlp"   # 既定: yt-dlp、次に python3 -m yt_dlp
+media_runs = 2                 # ffmpeg と yt-dlp を同時に動かす数 (この機械で)
+media_runs_per_token = 1       # 1 つのトークン (利用者全部) で
+[harness]                      # searxng_url (書くと web_search はこの SearXNG を直に呼ぶ)・mcp_servers・sandbox・trace ほか
 
 [files]                        # チャットのファイル (どれも任意。下は既定)
 dir = "/var/lib/ai-chat/files" # 既定は data_dir の files
@@ -184,7 +188,7 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 
 | 段 | 置き場 | 中身 |
 | --- | --- | --- |
-| 1. 機械 | 設定 | `[turns] code_sandbox` (`run_code`)・`http_request`・`[harness] searxng_url` と `web_search` (`web_search`)・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (メディアと生成、C3) は、結び付けた AI-Router のトークンがそのサービスを使えて上のときだけ出す。それを聞く口 (`Reachability::router_service`) は今「分からない」と答えるので、その道具は出ない (C6 が `capabilities` から埋める) |
+| 1. 機械 | 設定と AI-Router | `[turns] code_sandbox` (`run_code`)・`http_request`・`yt_dlp` (`yt_dlp_*`)・`[harness] web_search` (`web_search` のスイッチ。切ればどの道も無い) と `searxng_url`・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (下の「サーバー自身の道具」と、AI-Router を通す `web_search`) は、結び付けた AI-Router のトークンがそのサービスを使えて、答えるとき (落ちていない) だけ出す。ターンの初めに読んだ `GET /v1/capabilities` で決める (`Reachability::router_service`) |
 | 2. アプリ | チャットのトークンの `tools`・`mcp_servers` | 上の表 |
 | 3. 利用者 | 短いトークンの `narrow.tools`・`narrow.mcp_servers` (C5) | トークンと同じ形。両方が持つものだけが残る。トークンが持たないものを on にした要求は断る (`ToolAccess::narrow`) |
 | 4. ターン | 要求の `builtin` | 提供元 (`builtin:web`・`mcp:<サーバー>`) かツールの名前の一覧。書かなければ上の段の全部、空の一覧は何も無し。ツールの名前だけを書くと、その提供元のほかのツールは出ない。MCP のツールの名前 (`mcp__<サーバー>__<ツール>`) は、機械の MCP の層の名前の表で、どのサーバーのツールかを読む (名前の中のサーバーの部分は設定の名前を安全な形にしたもので、2 つのサーバーが同じ形になりうるため。表に無く、どのサーバーとも決まらない名前は出さない)。知らない名前 (提供元の形でない・表に無いツール・`builtin:files` など・この機械のどのサーバーにも無い MCP のツール) は、ターンを始める前に `400 invalid_builtin` で断る |
@@ -195,6 +199,36 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 結び付ける AI-Router のトークンは秘密です。`chat.db` にそのまま置き (送るため)、一覧にもログにも出しません。
 
 データの置き場は 0700、`chat.db` (と `-wal`・`-shm`) は 0600、チャットのファイルの置き場 (`[files] dir`) とその中のディレクトリは 0700 で中のファイルは 0600 です。起動のとき (と CLI がデータベースを開くとき) に合わせ直します。広い mode で作られていれば狭め、ほかの利用者の持ち物なら起動を断ります。ファイルの置き場は、起動のときに、途中で止まったアップロードの一時ファイル・行の無い中身・中身の無い行を消します。変換の子と MCP の子からは、データの置き場とファイルの置き場を隠します。期限の切れた確認待ちのカードは、1 分ごとに `chat.db` から消します。
+
+### サーバー自身の道具 (メディア・生成・yt-dlp、C3)
+
+チャットサーバーが自分で動かす組み込みツールです (方針の §3 の提供元の表)。モデルと GPU の仕事は AI-Router のもので、道具は AI-Router の公開の API (`ai-router-client`) を、チャットのトークンに結び付けた AI-Router のトークンで呼びます。変換とフレームはこの機械の ffmpeg、`yt_dlp_*` はこの機械の yt-dlp です。どれも定義を省いた道具で、`tool_search` で読み込まれます。
+
+| 道具 | 提供元 | 出す条件 (機械の段) | 中身 |
+| --- | --- | --- | --- |
+| `media_transcript` | `builtin:media` | AI-Router の `whisper`・AI-Router の仮置きの量 | 文字起こし (時刻つき)。`POST /v1/audio/transcriptions` |
+| `view_image` | `builtin:media` | 画像を作り直す子 (I1 まで無い) | 画像の写しをモデルに見せる (SC-25) |
+| `video_frames` | `builtin:media` | ffmpeg を封じ込めて動かせること (下) | 動画の時刻 (最大 6) のフレームを JPEG のファイルにし、モデルにも見せる |
+| `ffmpeg_convert` | `builtin:media` | 同上 | 音声・動画・画像の形式の変換 |
+| `image_upscale` | `builtin:media` | AI-Router の `upscale`・仮置きの量 | 高解像度化 (`POST /v1/jobs` の `upscale`) |
+| `separate_audio` | `builtin:media` | AI-Router の `separation`・仮置きの量 | 音源の分離 (`separation`) |
+| `generate_image` | `builtin:generate` | AI-Router の `image-gen` | 画像の生成 (`POST /v1/images/generations`。画像は答えの中で返り、AI-Router の仮置きを使わない) |
+| `generate_music` | `builtin:generate` | AI-Router の `music` の `music-gen` の行・仮置きの量 | 曲 (と楽譜) の生成 (`music`、`engine: music-gen`) |
+| `generate_music_turbo` | `builtin:generate` | AI-Router の `music` の `yue2-turbo` の行・仮置きの量 | YuE2-Turbo の曲 (2 本も)。`engine: yue2-turbo` |
+| `cover_music` | `builtin:generate` | AI-Router の `music` の `yue2-turbo` の行・仮置きの量 | カバー (`cover`) |
+| `yt_dlp_info`・`yt_dlp_search` | `builtin:web` | `[turns] yt_dlp`・yt-dlp を封じ込めて動かせること | 動画のページを調べる・動画サイトを検索する。会話が何かを読んだ後は確認のカード (結果は外のデータで、カードの行にだけ渡る) |
+| `yt_dlp_download`・`yt_dlp_download_search` | `builtin:web` | 同上 | 動画か音声をダウンロードしてファイルにする (URL で・検索の最初の 1 本で)。いつも確認のカード |
+
+- **出す条件。** 上の機械の段に加え、ファイルを作る道具は持ち主の量 (`files_bytes`) が 0 なら出しません。「仮置きの量」は、結び付けた AI-Router のトークンの `files_bytes` が 0 でないこと (入力と出力が AI-Router の仮置きを通るため)。そのうえでトークン・短いトークン・要求の `builtin` が絞ります (4 段)。出すときと呼ぶとき (クリックしたカードを動かすときも) に同じことを確かめるので、AI-Router のサービスが落ちている間にクリックしたカードは動かず、もう一度押せます。アプリのツールは、サーバー自身の道具の名前を、出しているかどうかによらず使えません (`400 host_tool_name_taken`)。
+- **ファイル。** 道具の入力は会話のファイル `chat:<id>` で、ターンの持ち主のものだけを見つけます (別のトークン・別の利用者のものは「見つかりません」で、AI-Router には何も送らない)。AI-Router を呼ぶ直前に AI-Router の仮置き (`POST /v1/files`) にディスクから流して上げ、結果は持ち主のファイルとして置き場に取り込み、AI-Router の分 (上げたファイル・ジョブとその出力) を消します。ターンを止めたとき (確認のカードから動いている道具も、止めると落とす) も消します。消し損ねたものは、AI-Router のトークンの期限で消えます。作ったファイルはモデルに `chat:<id>` で伝え、道具の行の `generated` で画面に出し、ターンの `files` で言います。会話のファイルを入力にした道具 (変換・高解像度化・分離・カバー) の呼び出しは「読んだ」と数えます (続く Web 検索は確認を求める、SC-51)。
+- **上限。** 道具が作るファイルは、書いている間から持ち主の量と 1 つのファイルの上限 (`[files] max_file_mb`) までです。ffmpeg には `-fs` で伝え、超えて書けば止めます。AI-Router から取る出力は、届くそばから数えて超えたら断ります。ffmpeg と yt-dlp は `media_runs`・`media_runs_per_token` の数まで同時に動かし、ffmpeg は 30 分、yt-dlp は 1 時間 (調べる・検索するは 2 分) で止めます。ジョブは 1 時間まで待ちます。AI-Router を呼ぶ道具は、ターンのモデルの呼び出しと同じ AI-Router のトークンの席を取ります (ジョブは終わるまで。AI-Router は走っているジョブもトークンの同時数に数える)。
+- **ffmpeg と yt-dlp の子。** どちらも変換の子として、自分の利用者・空の環境・自分の作業場所で動きます。ffmpeg はネットワークを持たず、入力と出力は記述子で受けます。入力は変換の子の入力の守り (`Converter::ffmpeg_input`: ほかのファイルやアドレスを開く demuxer (concat・HLS ほか) を使わず、`fd` の protocol だけ) を通すので、ほかのファイルを名指すファイルは、名指したものを読みません。サーバーが ffmpeg を名指すのは `run_ffmpeg` の 1 か所だけです (番人 `ffmpeg_starts_in_one_place_through_the_input_guard`)。**この封じ込め (専用の利用者・空のネットワークの名前空間・データの置き場が見えない) が効くのは、チャットサーバーが root で動くときだけです** (root でなければ、子はサーバー自身の利用者のまま動き、`chat.db` も見える)。そこで、root でないチャットサーバーは ffmpeg と yt-dlp の道具 (`video_frames`・`ffmpeg_convert`・`yt_dlp_*`) を出しません。yt-dlp は、公開アドレスの 80/443 だけを通す中継 (egress proxy) を通してだけ外へ出ます。URL は先に公開の http/https かを確かめ、モデルの URL と検索語は `--` の後の 1 つの引数で渡し (オプションにならず、シェルも読まない)、ダウンロードは yt-dlp が自分で HTTP(S) か HLS で取る形式だけにします。
+- **伝えること。** モデルには AI-Router のコードだけを伝えます (`AI-Router でできませんでした (files_full)`)。コードとして受けるのは、小文字・数字・`_` の 64 文字までのものだけで、ほかは状態 (`http_429`) かチャットの言葉 (`job_failed`) にします (壊れた AI-Router がアドレスや文を入れても渡さない)。ジョブの `warnings` の文は渡さず、件数だけを伝えます。AI-Router の `message`・アドレス・ファイルの名前と中身・URL・検索語は、ログにも出しません。
+- **AI-Router に聞くとき。** 結び付けた AI-Router のトークンが使えるものは、そのターンが AI-Router を使いうるとき (モデルが AI-Router の接続にありうる・AI-Router のサービスを呼ぶ道具が出うる・Web 検索が AI-Router を通る) だけ、ターンの初めに 1 回読みます。外部 API のターンで、AI-Router の道具を 1 つも出せないトークンは、AI-Router を待ちません。
+
+#### Web 検索 (`web_search`)
+
+運用者のスイッチ `[harness] web_search` (既定 `true`) を切れば、どの道の Web 検索も出さず、呼ばれても動きません。入っていれば、`[harness] searxng_url` を書いた機械は、いつもその SearXNG を直に呼びます (AI-Router を使わない構成)。書いていなければ、結び付けた AI-Router のトークンが `search` を使えて答えるとき、AI-Router の `POST /v1/search` を通します (ページと SafeSearch の欄は無く、SearXNG の既定)。どちらでも、結果の画像のサムネイルはチャットサーバーが egress proxy (公開アドレスだけ) を通して取ります (AI-Router は結果の URL に取りに行かない)。AI-Router を通すと、SearXNG の答えのうち結果の並びだけが返り、`answers`・`infoboxes`・`suggestions`・`corrections`・答えなかったエンジンは要約に出ません。
 
 ### 管理の CLI
 

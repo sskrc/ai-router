@@ -42,6 +42,7 @@ dependencies = [
  "llm-wire",
  "parking_lot",
  "rand 0.8.6",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -71,6 +72,7 @@ version = "0.2.0"
 dependencies = [
  "ai-contract",
  "ai-host-contract",
+ "ai-router-client",
  "ai-router-core",
  "async-trait",
  "axum",
