@@ -15,7 +15,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/backend-rs/router/client/` | 型つきのクライアント (`ai-router-client`)。呼ぶ側の Rust が使う |
 | `apps/backend-rs/contract/` | AI-Router の答えと問いの型 (`ai-contract`) |
 | `apps/backend-rs/llm-wire/` | LLM の API の口 (`llm-wire`)。行を 1 つ呼ぶ `LlmClient`・Ollama・OpenAI 互換・Anthropic の口。順番待ちを知らない |
-| `apps/backend-rs/core/` | 基盤 (`ai-router-core`)。RAG-System の `rag-core` の写しで、このあと別々に直される |
+| `apps/backend-rs/core/` | 基盤 (`ai-router-core`)。サーバーとハーネスとワーカーが共有する部品 (GPU の順番待ち・AI サービスのクライアント・変換の子など) |
 | `apps/ai-router-admin/` | 管理画面 (`/ui/`) |
 | `apps/ai-types/` | AI-Router の取り決めの型 (設定・順番待ち・ジョブ。Rust の試験が書く。チャットの型は `chat/apps/chat-types`) |
 | `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離など) |
@@ -62,7 +62,7 @@ Python: `python3 -m unittest discover -s scripts/tests`、`apps/ai-worker/tests`
 
 ## 入れる
 
-AI-Router は、**単独で入れるサーバー**です。ホストの LXD に専用のコンテナを作ります (RAG-System のコンテナとは別)。
+AI-Router は、**単独で入れるサーバー**です。ホストの LXD に専用のコンテナを作ります (呼び手のアプリのコンテナとは別)。
 
 ```bash
 cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS を書く
@@ -72,12 +72,12 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、アプリとのつなぎ方 (URL とトークン) は [docs/connect-apps.md](docs/connect-apps.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
 
-## RAG-System から使われる形
+## 呼び手のアプリが取るもの
 
-RAG-System は、AI の動作を一切持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼びます。
+AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/connect-apps.md)) は、AI の動作を持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼べます。
 
 - Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。同じ tarball に LLM の API の口 `llm-wire` も入る (チャットサーバーが取る。[docs/ai-router.md の「Release の crate」](docs/ai-router.md#release-の-crate))。
-- 画面: `@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る (chat-ui はそれを版で名指すので、取る側は `pnpm.overrides` で同じ tarball に向ける)。
+- 画面: `@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` (SDK のいまの名前。チャットの側の段 P2 が替えます) を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る (chat-ui はそれを版で名指すので、取る側は `pnpm.overrides` で同じ tarball に向ける)。
 
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh` が、画面の tarball と crate の tarball と `SHA256SUMS` を `dist-packages/` に作ります。タグを打って `gh release create vX.Y.Z --target main dist-packages/*` で上げます。
 

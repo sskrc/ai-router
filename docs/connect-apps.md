@@ -69,6 +69,17 @@ Claude Code などのエージェントの CLI は、アプリの設定ではな
 
 **確かめた範囲** (2026-11-08、dev、Claude Code 2.1.319・Ollama の `qwen3:1.7b` の行): Claude Code は、最初の要求の `messages` に `role: "system"` のメッセージを入れます。AI-Router はこれを受け (段 W7。前は `400 invalid_message` で断っていた)、中継なしで、ファイルを読む道具を使う会話と、WebSearch を使う会話が、答えまで続きました。既定の betas のままでは、この小さなモデルは WebSearch を呼びませんでした (`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` では呼んだ)。ほかのモデルの行・ほかの CLI は確かめていません。
 
+## つなぐアプリの例
+
+[RAG-System](https://github.com/sskrc/RAG-System-2) (ファイル共有と、その中身の検索・AI チャット) は、このつなぎ方の例です。設定のキー・トークンの置き場・画面は、RAG-System の文書が正です (つなぐ側の文書は、つなぐ側のリポジトリが持ちます)。AI-Router の側から見ると、次の形です。
+
+- トークンは 2 つ作ります。サーバー用に型 `app`、インデックスを作る背景のワーカー (ファイルを読む、信頼の低いプロセス) 用に型 `index` です (`AI_ROUTER_APP_TOKENS = "<名前>:app,<名前>:index"`)。2 つは別のもので、ワーカーにはアプリのトークンを渡しません。
+- `GET /v1/capabilities` を読んで、AI の機能を答えのとおりに出します。
+- インデックスのワーカーは、キャプション・OCR・文字起こし・顔・画像のベクトル・埋め込みを、窓 (`batch`) の下で頼みます。検索の問い合わせの埋め込みは `interactive` です。
+- ファイルのジョブ (高解像度化・音源の分離・読み上げ・画像と音楽の生成) はジョブの API で、チャットはターン API で頼みます。
+
+呼び手の側の作り方 (何をどのクラスで頼むか・届かないときの扱い) は、[docs/ai-router.md の「アプリからつなぐ」](ai-router.md#アプリからつなぐ-ai-router-client) にあります。
+
 ## 方針を変える・作り直す・無くしたとき
 
 - 方針を変える: `ai_router_app_policy` / `ai_router_index_policy` を書き換えて `./ai-router-setup.sh apply-config` を流すと、`AI_ROUTER_APP_TOKENS` のトークンに (秘密はそのまま) 当て直します

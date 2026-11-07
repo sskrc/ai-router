@@ -1,6 +1,6 @@
 # セットアップ
 
-AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Web 検索の SearXNG (Docker の compose)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-apps.md](connect-apps.md))。同じ機械に両方を置くときも、コンテナは別です。
+AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Web 検索の SearXNG (Docker の compose)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。つなぐアプリのファイル共有・認証基盤などは入りません。アプリは別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-apps.md](connect-apps.md))。同じ機械に両方を置くときも、コンテナは別です。
 
 ## 使い方
 
@@ -95,7 +95,7 @@ AI サービスの一覧 (名前・系統・ユニット・ポート・入れる
 - `ai-service`: AI サービスと埋め込みサーバーと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
 - `ai-convert`・`ai-mcp`: AI-Router が root から変換器と MCP サーバーを動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)
 - `ai-searxng`: Web 検索の SearXNG のコンテナが動く利用者 (`INSTALL_SEARXNG`。ログインもホームも無い。SearXNG の設定の持ち主)
-- データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`。root の 0700) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
+- データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。中の `router`・`system`・`logs`・`tmp` は root の 0700。トップは、ホストのマウント (`AI_DATA_DIR`) があるときは root だけが入れるようにし (`claim_data_mount_root`)、マウントの無い dev では 0755 のまま。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
 
 ### ホストのデータディレクトリ (AI_DATA_DIR)
 
@@ -157,7 +157,7 @@ AI-Router の Web 検索 (`POST /v1/search`・互換 API のサーバー側の `
 - **入るもの**: Docker (`docker-ce`・`docker-ce-cli`・`containerd.io`・`docker-compose-plugin`。Docker の apt のリポジトリから。鍵は指紋で確かめる) と、SearXNG のイメージ (ダイジェストで固定。[固定した版とハッシュの更新](#固定した版とハッシュの更新))。Docker の compose のプロジェクト `ai-searxng` (`/etc/ai-router/searxng/compose.yml`) を、ユニット `ai-searxng` が起こし、見張り、止めます。Docker は SearXNG を自分では起こしません (`restart: "no"`)。SearXNG が止まればユニットが起こし直し (`Restart=always`)、Docker が起き直せば、ユニットも起き直します (`PartOf=docker.service`)。Docker の設定 (`/etc/docker/daemon.json`) は書きません。apt のリポジトリの 2 つのファイル (`/etc/apt/keyrings/docker.asc`・`/etc/apt/sources.list.d/docker.sources`) は Docker の文書のとおりなので、同じ機械に Docker を入れるほかのインストーラと重なっても壊れません。
 - **SearXNG の設定** (`/etc/ai-router/searxng/config/settings.yml`。0600 で、持ち主は SearXNG を動かす利用者 `ai-searxng`): SearXNG の既定 (検索エンジン・`safe_search`・`autocomplete`・外への通信 `outgoing`) に、`secret_key` (最初に作り、次のセットアップは保つ)・`limiter: false` (呼び手は AI-Router だけで、回数はトークンの方針が数える)・`search.formats` の `json` を足したものです。Valkey は入れません。limiter を切った SearXNG が Valkey を読むのは、HTML の画面が読む `/client<token>.css` だけで、それは 500 になります (JSON の API は Valkey を読まない)。手で書き換えても、次のセットアップが書き直します。
 - **AI-Router の設定**: `ai-router.toml` の `[search] searxng_url` を `http://127.0.0.1:<SEARXNG_PORT>` にします。`POST /v1/search` とサーバー側の `web_search` を使えるのは、方針の `services` に `search` があるトークンです。型 `app` のトークンの方針には `search` が入ります (`index` には入りません)。手で作るトークンは、方針の `services` に `search` を書きます。
-- **ターン API の `web_search`** (段 A1 まで): ターン API のハーネスが読む `[harness] searxng_url` にも同じ URL を書くので、ターンの組み込みのツール `web_search` も既定で出ます (分ける前の RAG-System と同じ振る舞い)。これを使えるのは、トークンの方針の `tools` で `builtin:web` が許されたトークン (型 `app` のトークン) で、`services` の `search` では絞られません。また、このツールは画像の結果のサムネイルを取りに行きます (`router/turns-frozen/harness/src/searxng.rs`。外への通信の中継を通り、公開アドレスだけ)。`POST /v1/search` の「結果の URL には取りに行かない」とは違います。ターン API とともに段 A1 で消えます。
+- **ターン API の `web_search`** (段 A1 まで): ターン API のハーネスが読む `[harness] searxng_url` にも同じ URL を書くので、ターンの組み込みのツール `web_search` も既定で出ます (分ける前と同じ振る舞い)。これを使えるのは、トークンの方針の `tools` で `builtin:web` が許されたトークン (型 `app` のトークン) で、`services` の `search` では絞られません。また、このツールは画像の結果のサムネイルを取りに行きます (`router/turns-frozen/harness/src/searxng.rs`。外への通信の中継を通り、公開アドレスだけ)。`POST /v1/search` の「結果の URL には取りに行かない」とは違います。ターン API とともに段 A1 で消えます。
 - **待ち受け**: SearXNG の口は、コンテナの `127.0.0.1:<SEARXNG_PORT>` (既定 8790) だけです (Docker が公開する。SearXNG 自身はコンテナの中の 8080 で待つ)。外には開きません。
 - **ループバックの番**: その口につなげるのは root (AI-Router) だけです。規則は output の hook の priority raw の鎖にあり、Docker の nat (Docker の proxy を切った Docker は、宛先をコンテナのアドレスに書き換える) より先に見ます。Docker の proxy を通らずにコンテナのアドレスへ行く道 (SearXNG の Docker のブリッジ `ai-searxng`) も、root だけが使えます (output と postrouting の鎖)。ポートで待ち受けられるのは Docker の proxy (`docker.service`) だけで (`owner-searxng.nft`。`ai-searxng` が起動のたびに読む)、SearXNG が止まっている間に、ほかの利用者がポートを取って AI-Router の検索を受けることはできません。SearXNG のコンテナから、この機械 (Caddy のポートなど) へ新しくつなぐことはできません。
 - **封じ込め**: SearXNG は、このためだけのシステムの利用者 `ai-searxng` (ログインもホームも無い) で動きます (イメージの利用者 977 は使わない。この機械では、ほかのシステムの利用者の番号でありうる)。ケーパビリティを全部落とし (`cap_drop: ALL`)、増やせません (`no-new-privileges`)。ファイルシステムは読むだけで、書けるのは小さい tmpfs 2 つ (`/tmp`・`/var/cache/searxng`) だけです。タスクは 256、メモリは 1 GiB までです。Docker のネットワークは SearXNG だけのものです。
@@ -248,6 +248,6 @@ pnpm install                                                                    
 - 開発用のコンテナ `ai-router-dev` は、本番のコンテナ `ai-router` と別です。1 台に両方を置いてもポート (28090 と 28190) は重なりません
 - 開発用のコンテナを作り直すとき (名前や置き場が変わったときなど) は、上書きせずに `lxc delete --force ai-router-dev` してから `--dev` を流します。コンテナを作ったら、ビルドでホストのメモリを使い切らないように、すぐ上限を付けます: `lxc config set ai-router-dev limits.memory 12GiB`・`limits.memory.swap false`・`limits.cpu 6` (1 つずつ)
 
-## RAG-System のインストーラとの関係
+## つなぐアプリのインストーラとの関係
 
-RAG-System のリポジトリのインストーラは、RAG-System だけを入れます (AI のサービスも GPU の判別も持ちません)。AI-Router は、このリポジトリのインストーラで別に入れます。2 つを同時に流す仕組みは持ちません。必要なら、2 つのコマンドを並べるシェルスクリプトで足ります。
+このリポジトリのインストーラは、AI-Router だけを入れます。つなぐアプリのインストーラは、そのアプリだけを入れればよく、AI のサービスも GPU の判別も持つ必要がありません。2 つを同時に流す仕組みは持ちません。必要なら、2 つのコマンドを並べるシェルスクリプトで足ります。

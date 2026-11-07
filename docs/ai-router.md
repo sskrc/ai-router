@@ -1,10 +1,10 @@
 # AI-Router
 
-AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チャット) を RAG-System から分けて、別のサーバーとして出す計画です。
-RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
+AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チャット・ジョブ・Web 検索) を、アプリケーションから分けて出すサーバーです。
+もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。チャット (ターン API・ハーネス) は、別のチャットサーバー (`chat/`。`sskrc/ai-chat` に分ける途中) へ移しています ([chat/README.md](../chat/README.md))。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -26,13 +26,13 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
-- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
-- クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
-- セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・RAG-System 用のトークン)。RAG-System とは別のコンテナ ([setup.md](setup.md)、アプリからの使い方は [connect-apps.md](connect-apps.md))
+- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@sskrc/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
+- クライアント (C1): クレート `ai-router-client` (型つきのクライアント)。呼び手のアプリは `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([アプリからつなぐ](#アプリからつなぐ-ai-router-client))
+- セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・アプリ用のトークン)。呼び手のアプリとは別のコンテナ ([setup.md](setup.md)、アプリからの使い方は [connect-apps.md](connect-apps.md))
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) で、バックエンド (`fs`) は使いません。ハーネス (`ai-harness`) と `ai-host-contract` は `chat/apps/backend-rs` (チャットの Cargo の workspace) にあり、`ai-router` は A1 までハーネスを path 依存で読みます ([chat/README.md](../chat/README.md))。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) です。ハーネス (`ai-harness`) と `ai-host-contract` の生きた木は `chat/apps/backend-rs` (チャットの Cargo の workspace) にあります ([chat/README.md](../chat/README.md))。`ai-router` が読むのは、ターン API (`router/src/turns`) のための凍結の写し `router/turns-frozen/` (パッケージの名前は同じ。直さない。[README](../apps/backend-rs/router/turns-frozen/README.md)) で、ターン API と一緒に A1 で消えます。
 
 ```bash
 cd apps/backend-rs
@@ -47,9 +47,9 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | crate | 場所 | 中身 |
 | --- | --- | --- |
 | `ai-contract` | `contract/` | AI-Router の答えと問いの型。サービスとジョブ・思考の深さ・モデルの道具の呼び出しと 1 歩で読んだ量 (`call`) |
-| `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#rag-system-からつなぐ-ai-router-client)) |
+| `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#アプリからつなぐ-ai-router-client)) |
 | `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗)。ソースは `chat/apps/backend-rs/host-contract/` で、tarball の中ではここに置く (チャットのリポジトリが自分の Release を持つまで) |
-| `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
+| `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・AI-Router の互換 API (`POST /v1/messages`) を 1 回呼んで読む `anthropic_compat::send_message` (見出しを足す口・答えの頭を返す口・知らない出来事を渡す口。見出しの綴りは持たず、呼び手が `ai_router_client::extensions` から渡す)・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
@@ -64,7 +64,7 @@ listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (�
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
 admin_ui_dir = "/opt/ai-router/apps/ai-router-admin/dist"  # 任意。絶対パス。管理画面のビルドを /ui/ で配る。無ければ画面は出さない
-hide_paths = ["/srv/rag-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子と MCP サーバーに見せない場所 (同じ機械の RAG-System のデータ・マウント・保管場所。セットアップが書く)
+hide_paths = ["/srv/app-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子と MCP サーバーに見せない場所 (同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かない。`AI_ROUTER_EXTRA_TOML` に書く)
 
 # 仮置きのファイル (任意。書いた数が既定です)。
 [files]
@@ -133,7 +133,7 @@ args    = ["--stdio"]
 
 # GPU の順番待ち。どれも任意で、書いた数が既定です。
 [arbiter]
-margin_mb        = 512    # どのグループの VRAM からも引く余白 (同じ機械の RAG-System の NVENC など)
+margin_mb        = 512    # どのグループの VRAM からも引く余白 (同じ機械のほかのアプリの NVENC など)
 min_hold_seconds = 180    # 載せた窓は、この間はほかのモデルに替えられない
 max_hold_seconds = 1200   # ほかのモデルが待っているとき、窓はこの時間で終わる
 lease_seconds    = 60     # 更新が無いまま、窓がこの時間たつと消える (5〜3600)
@@ -150,11 +150,11 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
 - スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。
-- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の RAG-System のデータ・マウント・保管場所をセットアップが書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
+- ルーター自身は、環境変数を読みません。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かず、`AI_ROUTER_EXTRA_TOML` に書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## チャットのハーネスの設定
 
-ターン API が動かすハーネス (`ai-harness`) が、この機械について決めてもらうものです。ハーネスは環境変数を読みません (番人 `harness/src/guards.rs` が見張る)。RAG-System は環境変数から読んだ値を、AI-Router は設定ファイルの `[harness]` から読んだ値を、同じ口 (`Deployment`) に渡します。
+ターン API が動かすハーネス (`ai-harness`) が、この機械について決めてもらうものです。ハーネスは環境変数を読みません (番人 `harness/src/guards.rs` が見張る)。ハーネスを組み込むサーバーは自分の設定から読んだ値を、AI-Router は設定ファイルの `[harness]` から読んだ値を、同じ口 (`Deployment`) に渡します。
 
 | キー | 中身 | 既定 |
 | --- | --- | --- |
@@ -165,13 +165,13 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 | `mcp_timeout_seconds`・`mcp_cache_seconds` | MCP サーバーへの 1 要求の長さ・ツールの一覧を覚えておく長さ | 20・60 |
 | `agent_max_steps`・`subagent_max_steps` | ターンの段の上限 (0 は無し)・サブエージェントの段の上限 | 40・12 |
 | `direct_image_input`・`direct_image_max_bytes` | ツールが作った画像をそのままモデルに見せるか・その大きさの上限 | `true`・20 MiB |
-| `sandbox.*` | `run_code` の入れ物: `image`・`timeout_seconds` (最大 600)・`memory_mb`・`cpus`・`pids`・`tmpfs_mb`・`workspace_mb`・`max_output_files`・`max_output_bytes`・`max_input_bytes`・`concurrent`・`concurrent_per_user`。成果物をフォルダへ保存する道は、ルーターには無い | RAG-System と同じ |
+| `sandbox.*` | `run_code` の入れ物: `image`・`timeout_seconds` (最大 600)・`memory_mb`・`cpus`・`pids`・`tmpfs_mb`・`workspace_mb`・`max_output_files`・`max_output_bytes`・`max_input_bytes`・`concurrent`・`concurrent_per_user`。成果物をフォルダへ保存する道は、ルーターには無い | ハーネスの既定 |
 | `trace.*` | ターンの全部の出来事を書く記録: `enabled`・`include_text`・`preview_chars`・`path` (絶対パス。書かなければ `data_dir` の `chat-trace.log`。リンクは辿らない)・`max_bytes` (超えたら 1 世代だけ残して回す) | 書かない |
 
 - カードを押されるまで待つ長さは `[turns] card_ttl_seconds` です。
 - トークンが使える MCP サーバーは、方針の `mcp_servers` に挙げたものです。
 - stdio の MCP サーバーは、root のルーターから専用の利用者 (`rag-mcp`) になって起こされ、サーバーごとに mount・IPC・**PID の名前空間**と自分の `/proc` を持ちます (別のサーバーのプロセスと環境は見えません)。`data_dir` と `hide_paths` の場所は空に見えます。ただし**利用者 (uid) とネットワークは全部のサーバーで共有**で、ホーム (`/var/lib/rag-mcp`) も 1 つです。`env` に別々の秘密を置いたサーバーを並べても、1 つが乗っ取られれば、同じ uid で読める範囲 (ホームのファイル) は、ほかにも及びます。信頼の違うサーバーは、別の AI-Router (別のトークンの口) に分けてください。
-- 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。RAG-System は今までどおり取りに行きます。
+- 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。
 - ルーターは環境変数を読みません。ハーネスの調整は、すべてこの節の項目です。
 
 ## CORS
@@ -201,7 +201,7 @@ ai_router [--config <file>] bundles set <JSON のファイル>
 
 ### token set-policy
 
-生きているトークンに別の方針を当てます。秘密は変わりません (新しいトークンは作りません)。サーバーは、そのトークンの次の要求から新しい方針を読みます。セットアップは、`rag-system` のトークンにこれを毎回使い、セットアップの書いた方針に当て直します。
+生きているトークンに別の方針を当てます。秘密は変わりません (新しいトークンは作りません)。サーバーは、そのトークンの次の要求から新しい方針を読みます。セットアップは、`AI_ROUTER_APP_TOKENS` のトークンにこれを毎回使い、セットアップの書いた方針に当て直します。
 
 ### token rotate-session-key
 
@@ -246,7 +246,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 **今の段で効く欄**:
 
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
-- `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限)。
+- `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API・埋め込み・AI サービスの API・ジョブ・Web 検索の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限。窓を開く要求は `rate_per_minute` にも数える)。
 - `admin`: `GET /admin/arbiter`。
 - `skip_confirmation`: ターン API の `approval_mode: full` と `always_allow`。`false` のトークンがどちらかを書くと、ターンを始めず 403 `approval_mode_not_allowed` で断ります (黙って `ask` にはしません。呼び手が知らないまま、確認が要る動作になるのを避けるため)。`approval_mode: ask` は、どのトークンも使えます。
 - `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
@@ -257,19 +257,19 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 行の表と同じ形の JSON (行の配列) で、表を**まるごと置き換えます**。行の形・欄・サービス名は (`apps/backend-rs/core/src/config.rs` の `AiEndpoint`、サービスは [deploy/ai-services.json](../deploy/ai-services.json))。
 
-- RAG-System は、読めない行を黙って落としますが、取り込みは厳密です。形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
-- id の無い行には、RAG-System と同じ規則で id を付けます。
+- 取り込みは厳密です: 形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
+- id の無い行には、`service`・`url`・`model` から決まる id を付けます (同じ入力なら同じ id)。
 - 埋め込みサーバーの行は、サービス `embedding` です。URL はサーバーの根 (`http://127.0.0.1:6900`。呼び出しは `/v1/embeddings`)、持てる欄は `model` (応答に出すモデルの名前)・`max_parallel`・鍵 (サーバーを `--api-key` で動かすなら) です。
   ```json
   {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3", "api_key": "…"}
   ```
-  既定のポート 6900 は、`deploy/ai-services.json` の `embedding` の行 (セットアップの `LLAMA_CPP_EMBEDDING_SERVER_PORT` の既定もここから) です。RAG-System の既定の表には載せません (RAG-System が AI-Router 経由で埋め込むのは段 C2)。
+  既定のポート 6900 は、`deploy/ai-services.json` の `embedding` の行 (セットアップの `LLAMA_CPP_EMBEDDING_SERVER_PORT` の既定もここから) です。
 - `--if-empty` を付けると、表に行が 1 つでもあるときは何もしません (セットアップが最初の表を 1 回だけ入れるため。ファイルは読み、形が違えば断ります)。
 - 行の API キーは `router.db` に平文で入ります (AI-Router が行を呼ぶときに使う)。`capabilities` を含めて、API の答えには出しません。
 
 ### bundles set
 
-同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `ai_router_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。RAG-System の設定 AI-Router の束の表 はもう読まず、RAG-System の設定画面は、AI-Router の束を「選ぶ」だけです (用途の割り当ての値は、束の名前でも書けます)。
+同じモデルとして束ねる行の組を、**まるごと置き換えます**。形は `ai_router_core::llm_bundles::ModelBundle` です。**束を持つのは AI-Router だけ**で (`router.db` の `bundles`)、ここと管理画面が編集の入口です。呼び手は束を編集せず、名前で「選ぶ」だけです (呼び手の用途の割り当ての値は、束の名前でも書けます)。
 
 ```json
 [ { "id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"] } ]
@@ -277,11 +277,11 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `label` は省けます (メニューに出す名前。省くと `id`)。`id` は、行の id や別の束の id と重ならないこと (方針の `models` は行と束を同じ名前の空間で数えるため)。`members` は、表にある、`model` を持つ LLM の行です。同じ行を 2 回書くと 1 回にします。`[]` で束をなくします。表を取り込み直して束の行が消えたときは、取り込みのときに警告を出し、`capabilities` ではその行を数えません。
 
-`ai_router bundles set` は R1 では `{"name", "rows"}` の形でした。R2 で RAG-System と同じ型に合わせたので、スキーマ (`bundles` の表) も替わっています。R1 で作った `router.db` は開くときに止まります。消して作り直してください。
+`ai_router bundles set` は R1 では `{"name", "rows"}` の形でした。R2 で型を替えたので、スキーマ (`bundles` の表) も替わっています。R1 で作った `router.db` は開くときに止まります。消して作り直してください。
 
 ## 死活
 
-表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です (RAG-System の `services::liveness` と同じ)。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
+表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
 
 ## API
 
@@ -461,7 +461,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 #### 拡張の見出し
 
-多くの利用者の会話を 1 つのトークンで中継する呼び手 (チャットサーバー) のための、3 つの見出しです ([chat-product-split-r-2026-11-07.md](AI/prs/chat-product-split-r-2026-11-07.md))。どれも任意で、無い要求は今までどおりに扱います。標準の SDK は、見出しを足すだけで使えます (OpenAI は `extra_headers`、Anthropic も `extra_headers`)。
+多くの利用者の会話を 1 つのトークンで中継する呼び手 (チャットサーバー) のための、3 つの見出しです ([chat-product-split-r-2026-11-07.md](AI/prs/chat-product-split-r-2026-11-07.md))。どれも任意で、無い要求は今までどおりに扱います。標準の SDK は、見出しを足すだけで使えます (OpenAI は `extra_headers`、Anthropic も `extra_headers`)。Rust の呼び手は、見出しの綴りと組み立てを `ai_router_client::extensions` (綴りの定数・`Extensions { class, prefer_row, wait_events }.headers()`・応答の `answered_row`・待ちの知らせを読む `Wait::of`・クラスの綴り `class_name`/`class_of`) から読み、Anthropic の形の互換 API を呼ぶときは `llm_wire::anthropic_compat::send_message` に `MessageCall` の見出しとして渡します (`llm-wire` は AI-Router の見出しの綴りを持ちません)。AI-Router 自身も、綴りをこの `extensions` から読みます (番人 `the_router_spells_no_extension_of_its_own`)。
 
 | 見出し | 値 | 既定 | 中身 |
 | --- | --- | --- | --- |
@@ -490,7 +490,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 - 要求のクラスは、ヘッダ `X-AI-Priority` (`interactive`・`user_job`・`batch`)、OpenAI 互換の `service_tier: "flex"` (`batch`)・`"priority"` (`interactive`) の順に読みます。無ければ、トークンの `default_class`。トークンの `max_class` より急なものは、`max_class` に下げて受けます (断らない。受けたクラスは `X-AI-Class`)。
 - トークンごと・クラスごとの**同時に走る要求の数** (`concurrency`) を超えると `429 too_many_running` (`Retry-After: 1`)。数えるのは、行の枠を待っている間も含みます。
-- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`、チャットの要求だけ) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。サーバー側の `web_search` の検索も 1 回ずつ数えます (超えた検索は `too_many_requests` の失敗のブロックで、その次の歩がその要求の最後)。
+- トークンごとの**1 分あたりの要求の数** (`rate_per_minute`) を超えると `429 rate_limited` (`Retry-After` は次の 1 分までの秒)。数えるのは、互換のチャット API・埋め込み・AI サービスの API (文字起こし・読み上げ・画像の生成・OCR・顔・CLIP)・ジョブの作成 (`POST /v1/jobs`)・`POST /v1/search`・窓を開く要求 (`POST /v1/windows`) の 1 回ずつです。窓の更新と返却・ファイルの仮置きは数えません。サーバー側の `web_search` の検索も 1 回ずつ数えます (超えた検索は `too_many_requests` の失敗のブロックで、その次の歩がその要求の最後)。
 - サーバー側の `web_search` を宣言した要求は、**1 つでモデルを最大 10 回呼びます** (検索の間の歩)。1 分の回数は、要求の始めの 1 回と検索の回数だけを数え、歩の数は数えません。`max_uses` を超えた呼び出しと入力の悪い呼び出しは、検索をせず 1 分の回数も使わないので、この 10 歩の上限だけで縛ります。
 - 数はプロセスの中にあり、再起動で 0 に戻ります。
 - `batch` の要求は、窓の外では受けません (`429 window_required`、`Retry-After: 5`)。窓の下では、同時実行の数の上限と、窓の同時件数の両方に収まる分だけ受けます。
@@ -607,8 +607,8 @@ POST /v1/embeddings
 - **`input`**: 文字列か、文字列の配列 (2048 件まで、本文は 16 MiB まで)。空の文字列・トークンの配列 (`[[1, 2]]`) は断ります。
 - **`encoding_format`**: `float` (既定) か `base64` (リトルエンディアンの `f32` を base64 にしたもの。OpenAI の SDK は既定でこれを頼んで自分で戻す)。
 - **`dimensions`** は断ります (`dimensions_not_supported`)。モデルの次元は 1 つで、短くした写しは別のモデルのベクトルとして扱えないためです。
-- **応答の `model`** は、行の `model`。行に無ければ、サーバーが言ったモデル、それも無ければ行の id です。呼び手 (RAG-System) はこれをベクトルと一緒に記録し、AI-Router が答えるモデルが記録と違ったら、検索の密ベクトルを止めて再インデックスを求めます。**行には `model` を書いてください** (サーバーが言う名前は、読み込んだファイルの名前になることがある)。
-- ベクトルは、サーバーに L2 正規化 (`embd_normalize: 2`) を頼みます。RAG-System の検索のしきい値 (`embedding_profile`) はこれを前提にしています。公開 API の行 (OpenAI の本物) には、その欄を含まない素の呼び出しをします。
+- **応答の `model`** は、行の `model`。行に無ければ、サーバーが言ったモデル、それも無ければ行の id です。呼び手 (インデックスを作るアプリ) はこれをベクトルと一緒に記録し、AI-Router が答えるモデルが記録と違ったら、検索のベクトルを止めて再インデックスを求めます ([インデックスと検索](#インデックスと検索-段-c2))。**行には `model` を書いてください** (サーバーが言う名前は、読み込んだファイルの名前になることがある)。
+- ベクトルは、サーバーに L2 正規化 (`embd_normalize: 2`) を頼みます。検索のアプリが cosine のしきい値を決めるときは、この正規化を前提にできます。公開 API の行 (OpenAI の本物) には、その欄を含まない素の呼び出しをします。
 - 応答のヘッダ `X-AI-Row`・`X-AI-Class` は、チャットと同じです。
 
 **順番**: llama-server は `--parallel 1` で、届いた順にしか処理しません。1 回に何千件も送ると、検索の 1 件の問い合わせが全部の後ろに並びます。AI-Router は手前に、サーバーごとの待ち列を置きます (行の URL ごと。同じサーバーを指す行は 1 つの列を分けます)。
@@ -662,7 +662,7 @@ POST /v1/embeddings
 
 `id:` (番号 `seq`) と `event:` (型) と `data:` (JSON。`type` と `seq` を持つ)。
 
-**型 (TypeScript)**: 要求・答え・出来事の型は、サーバーの Rust から試験が書き出します (`apps/ai-types/src/turn.generated.ts`、`@sskrc/ai-router-types/turn`)。流れの出来事は `TurnStreamEvent` (`type` で絞れる。`seq` つき)、要求は `TurnBody` (`/decisions` は `decision` つき)、`host-results` の本文は `HostResult`、短いトークンは `SessionTokenRequest`・`SessionTokenResponse` です。Rust の側は `router/src/turns/wire.rs` (ルーターの出来事) と `harness/src/wire.rs` (ループの出来事 `LoopEvent`・ツールの結果 `ToolResult`) で、ハンドラはその型を JSON にして送ります。SDK と画面は、この型から読みます。
+**型 (TypeScript)**: 要求・答え・出来事の型は、サーバーの Rust から試験が書き出します (`apps/ai-types/src/turn.generated.ts`、`@sskrc/ai-router-types/turn`)。チャットサーバー (`chat/`) の側の同じ形の型は、`chat/apps/chat-types/src/turn.generated.ts` (`@sskrc/chat-types/turn`) で、`chat/` の試験が書きます。AI-Router のターン API は A1 で消え、そのあとはこちらだけが残ります。流れの出来事は `TurnStreamEvent` (`type` で絞れる。`seq` つき)、要求は `TurnBody` (`/decisions` は `decision` つき)、`host-results` の本文は `HostResult`、短いトークンは `SessionTokenRequest`・`SessionTokenResponse` です。Rust の側は `router/src/turns/wire.rs` (ルーターの出来事) と `harness/src/wire.rs` (ループの出来事 `LoopEvent`・ツールの結果 `ToolResult`) で、ハンドラはその型を JSON にして送ります。SDK と画面は、この型から読みます。
 
 | 型 | 欄 |
 | --- | --- |
@@ -698,7 +698,7 @@ POST /v1/embeddings
 
 #### 組み込みツールと方針
 
-組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツール (RAG-System のファイル) は AI-Router にありません。呼び手が自分のツールとして渡します。
+組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツール (アプリのファイルを読み書くもの) は AI-Router にありません。呼び手が自分のツールとして渡します。
 
 **`http_request` の読み取りの許可 (`[turns] http_allow_hosts`)**: 名前の完全一致か、明示した `*.name` (ラベルの境目。`*.example.com` は `a.example.com` を許し、`example.com` と `badexample.com` は許さない) だけです。公開サフィックスの一覧は持たないので、多くの人が共有する接尾辞 (`*.github.io` など) を書けば、その全部を許すことになります。**書かないでください**。読み取りのリダイレクトは、最初のサイト・その `www.` の兄弟・許可したホストにだけたどり、ほかへは、たどらずに理由を返します (モデルがその URL を直接指定すれば、後で読むカードの規則に入ります)。
 
@@ -717,7 +717,7 @@ AI-Router 自身のメディアのツールは、仮置きのファイル (`chat
 | `cover_music` | `builtin:media` | `music` | 歌詞を替えたカバー (`cover`) |
 | `generate_music` | `builtin:generate` | `music` | 曲の生成 (`music`) |
 
-メディアのツール (ffmpeg の変換・文字起こし・画像・高解像度化・音源の分離・曲) は、確認のカードを出しません。RAG-System では重いジョブをカードで確認しますが、AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。外のサイトへ、モデルの選んだ URL や検索語を送る yt-dlp の 3 つだけは別で、上の表のとおりカードを通ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
+メディアのツール (ffmpeg の変換・文字起こし・画像・高解像度化・音源の分離・曲) は、確認のカードを出しません。AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。外のサイトへ、モデルの選んだ URL や検索語を送る yt-dlp の 3 つだけは別で、上の表のとおりカードを通ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
 
 ジョブのツールが作ったファイルは、トークンのファイルとして残り、モデルに `chat:<id>` で伝わり、`files` の出来事で呼び手に伝わります。ターンを止めると、待っていたジョブも取り消します。ファイルの容量 (`files_bytes`) が 0 のトークンには、ファイルを作るツールは出ません。
 
@@ -829,7 +829,7 @@ DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "dele
 - **ツールが作った出力 (`run_code` の図など) の種類は、ツールの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
 - **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。
 - **同じ中身は 1 つ**。同じトークンが同じ中身を預けると、同じ `id` が返り、容量は 1 回分です。別のトークンが同じ中身を預けると、実体は 1 つを共有し、行 (と容量) はそれぞれが持ちます。実体は SHA-256 の名前で `<data_dir>/files/blobs/` に置き、行が 1 つも無くなれば消えます。
-- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full`)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップの `rag-system` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。
+- **掃除**: 1 分ごとに、期限の切れたファイルと覚え書きを消します。仮置き全体 (`total_mb`) を超えるときは、新しいファイルを入れる前に、**入れる持ち主自身の**古いものから消します (ほかの持ち主のファイルは、期限が来るまで消しません。自分の分を消しても足りなければ `507 files_full`)。1 つのトークンが全体を埋めて、ほかのトークンのファイルを追い出すことはありません。セットアップが作る型 `app` のトークンの `files_bytes` は、全体 (既定 20 GiB) の半分の 10 GiB です。再起動のとき、受け取りの途中で残った一時ファイルと、行の無い実体も消します。
 - **中身から作ったものの覚え書き** (段 R5 の文字起こしなど) は、中身のハッシュで引き、同じファイルでは作り直しません。持ち主ごとに別で、期限はトークンのファイルの期限、全体は `memo_mb`。`files_bytes` が 0 のトークンは覚えません。
 - ジョブ ([ジョブ](#ジョブ)) が作るファイルも同じ仮置きに置き、同じ容量に数えます。
 - 中身はログに出しません。
@@ -955,11 +955,11 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 
 エンドポイントの表の行ではなく、AI-Router が動かすこの機械のプログラム (realesrgan-ncnn-vulkan) です。`model` は書かないか `upscale` だけ (ほかは `404 model_not_found`)。
 
-- **モデル**: `params.upscale_model` は、RAG-System の高解像度化と同じ id です。2 倍は `caidas/swin2SR-lightweight-x2-64` (先頭・既定)・`caidas/swin2SR-classical-sr-x2-64`、4 倍は `caidas/swin2SR-classical-sr-x4-64`・`caidas/swin2SR-compressed-sr-x4-48`・`caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr`・`xinntao/RealESRGAN_x4plus_anime_6B`。知らない id は `400 unknown_upscale_model`。
+- **モデル**: `params.upscale_model` は、`GET /v1/engines` の `upscale.models` の `id` です。2 倍は `caidas/swin2SR-lightweight-x2-64` (先頭・既定)・`caidas/swin2SR-classical-sr-x2-64`、4 倍は `caidas/swin2SR-classical-sr-x4-64`・`caidas/swin2SR-compressed-sr-x4-48`・`caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr`・`xinntao/RealESRGAN_x4plus_anime_6B`。知らない id は `400 unknown_upscale_model`。
 - **画像は子が読む**: AI-Router の本体は、他人の画像を読みません。変換用の子 `ai_router_image` (変換用の利用者・空の環境・ネットワークなし・専用の作業場所で動く) が、頼むときに画像の大きさを見て、動かすときに向きを直した 8 ビット RGB の PNG とアルファに分け、モデルのあとでアルファを戻します。モデルが作った PNG は、ヘッダ (署名と大きさ) を見て、元の 1〜4 倍に収まらなければ `engine_failed` にします。
 - **頼むときに確かめること**: 画像として読めるか (`400 unreadable_image`)・画素数が `max_megapixels` (既定 24 百万画素) 以下か (`400 image_too_large`)・プログラムと子が入っているか (入っていなければ `503 model_down`。`GET /v1/capabilities` の `services` の `upscale` は `unavailable`)。
 - **クラス**: `interactive` か `user_job` (既定)。`batch` と窓 (`X-AI-Window`) は受けません (窓は表の行のためのもの): `400 batch_not_supported`・`400 window_not_supported`。
-- **順番**: GPU の順番待ちには、この機械のグループ (ループバックの AI サービスの行のグループ、無ければ `local`) の、サービス `upscaler`・モデル名なしの 1 つのモデルとして載ります (RAG-System の高解像度化と同じ鍵)。モデルの枠は 1 つで、2 件目は `queued` のまま待ちます。同じグループのほかのモデル (分離・読み上げなど) は、高解像度化が使っている間は載らず、終われば進みます。
+- **順番**: GPU の順番待ちには、この機械のグループ (ループバックの AI サービスの行のグループ、無ければ `local`) の、サービス `upscaler`・モデル名なしの 1 つのモデルとして載ります 。モデルの枠は 1 つで、2 件目は `queued` のまま待ちます。同じグループのほかのモデル (分離・読み上げなど) は、高解像度化が使っている間は載らず、終われば進みます。
 - **やり直し**: メモリ不足らしい失敗 (`out of memory`・`vk`・`tile` を含む言葉) のときは、`tile_sizes` の次の小さいタイルでやり直します。ほかの失敗はそこで終わります。CPU への切り替えはありません。
 - **進み具合**: `stage` は `reading`・`upscaling`・`retrying with smaller tiles`・`finishing` (アルファを戻す)・`saving`。`progress` は、モデルが出す百分率を 0.15〜0.93 に写したものです。
 
@@ -1001,12 +1001,12 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
-- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は `apps/ui-kit` (`@sskrc/ui-kit`) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は frontend-web の中身を読みません (`@rag-web` の別名は段 C5 で廃止しました)。型は Rust の試験が書く `apps/ai-types` から読みます。
+- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball (`@sskrc/ui-kit`。`vendor/ui-kit/` に置く。[setup.md](setup.md#共通の部品-ui-kit)) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は、ほかのリポジトリの画面のコードを読みません。型は Rust の試験が書く `apps/ai-types` から読みます。
 - 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities
 
-そのトークンの方針で絞った答えです。RAG-System などの呼び手は、これを見て自分の動作を変えます。URL・グループ・API キーは出しません。
+そのトークンの方針で絞った答えです。呼び手のアプリは、これを見て自分の動作を変えます。URL・グループ・API キーは出しません。
 
 | 欄 | 中身 |
 | --- | --- |
@@ -1033,16 +1033,16 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | `tts` | `voices` (`id`・`name`・`lang`。全部の行の和) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大 |
-| `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つ側が、これと記録を突き合わせる (RAG-System は、変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える) |
+| `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
 
 方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
 
 **行の選び方**: ジョブや呼び出しが行を名指ししないとき、AI-Router は「頼みに応えられる行」を選びます。分離は、頼んだ `separation_model` を持つ行。読み上げは、`voice` を持つ行。画像は、`size` と `n` が行の上限に収まる行。曲は、`duration` が行の上限に収まる行。尋ねた結果が無い行 (まだ尋ねていない) は外しません。落ちていて答えない行は、それしか無くても選びません。どの行も応えられなければ、いつもの選び方になり、その行のエンジンが断ります (`unknown_separation_model`・`unknown_voice`・`size_over_limit` ほか)。行の id か `model` を書けば、その行です。
 
-## RAG-System からつなぐ (ai-router-client)
+## アプリからつなぐ (ai-router-client)
 
-RAG-System (バックエンド `fs`) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。AI サービスを呼ぶ所は、段 C2〜C4 で順に AI-Router の API に載せ替えます。いま替わっているのは、**何が使えるか**だけです。
+アプリ (AI-Router の API を呼ぶサーバー) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。ここには、ファイルやデータを持つアプリのサーバーが AI サービスを呼ぶ側の使い方を、Rust のクライアント `ai-router-client` を中心に書きます。チャットを置く手順は [組み込み](#組み込み-ほかのアプリに置く)、トークンの作り方と、つなぐアプリの例は [connect-apps.md](connect-apps.md) です。
 
 ### クライアント
 
@@ -1069,33 +1069,32 @@ let answer = router.capabilities().await?;                                     /
 - 呼び出しごとの指定は `CallOptions`: `class` (`X-AI-Priority`) と `window` (`X-AI-Window`)。裏の処理は `CallOptions::in_window(id)`。
 - 失敗は `Error`: `Unreachable` (届かない)・`Status {status, code, retry_after_seconds}` (AI-Router が断った。`code` は上の表のコード)・`Unreadable` (答えが読めない)。`is_temporary()` は待てば通るもの (届かない・429・502・503)、`is_invalid_token()` はトークンを AI-Router が知らないとき。接続の失敗の文に、AI-Router の URL は入りません。
 - ターンの本文と出来事は、ハーネスの JSON のまま渡します (`impl Serialize` と `serde_json::Value`)。型に読むのは、ハーネスを使う側です。
+- 拡張の見出しの綴りと組み立て (`Extensions`・`answered_row`・`Wait::of`) は、`ai_router_client::extensions` にあります ([拡張の見出し](#拡張の見出し))。
 - クライアントが答えを読めることは、本物の `ai_router` に対する試験 (`router/src/client_tests.rs`) が確かめます。
 
-### 設定
+### 呼び手の設定
+
+呼び手のアプリが AI-Router のために持つ設定は、2 つです。
 
 | 設定 | 中身 |
 | --- | --- |
-| `ai_router_url` (環境 `AI_ROUTER_URL`) | AI-Router の URL。空なら AI の機能は出ません |
-| `ai_router_token` (環境 `AI_ROUTER_TOKEN`、秘密) | AI-Router に出すトークン。設定画面と `/api/setup/defaults` は中身を出さず、空欄で保存すると設定済みのものが残ります |
+| AI-Router の URL | 空なら AI の機能は出しません (`RouterClient::of` が `None`) |
+| AI-Router のトークン (秘密) | AI-Router に出すトークン。画面とログには出さず、設定の画面は空欄で保存すると設定済みのものを残すようにします |
 
-AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前と型のトークンを作り、`./ai-router-setup.sh tokens <名前>` で取り出せます ([connect-apps.md](connect-apps.md))。設定画面で変えれば、すぐ次の巡回から使います。
+AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前と型のトークンを作り、`./ai-router-setup.sh tokens <名前>` で取り出せます ([connect-apps.md](connect-apps.md))。
 
 ### 使える機能は AI-Router の答え
 
-死活の巡回 (`services::liveness`、15 秒ごと) が、ほかの対象と一緒に `GET /v1/capabilities` を読み、答えを `RouterState` として持ちます (`services::ai_router`)。AI の機能は、2 つの問いでこの答えを読みます。
+呼び手は、`GET /v1/capabilities` を一定の間隔で (15 秒ごとなど、要求の中ではなく裏の巡回で) 読んで答えを持ち、AI の機能は 2 つの問いでこの答えから決めます。
 
-1. **出すか** (トークンが系統の行を使ってよいか): `Settings::in_effect(&Offered)` と、インデックスが組む段 (`rag_stages`)。トークンが使えない系統のスイッチは、設定が入っていても切れます (`ocr`・`whisper`・`faces`・`clip`。キャプションは `llm`)。設定画面が出すスイッチは、保存したままです。AI-Router に届かない間も、前の答えのとおりに「出す」ままなので、インデックスの仕事は待ち行列で待ちます。答えが前になかった系統を足したときは、その系統の分を飛ばしたファイルとその写真を拾い直します。
-2. **今使えるか** (`Liveness::answers`): ツールの出し分け・読み上げ・文字起こしのマイク・音源の分離・画像と音楽の生成・チャットのモデルの一覧。AI-Router が最後の巡回で届き、そのエンジンを使えると答え (系統が `up` か `unknown`、そのエンジンの行が落ちていない。LLM の行は系統だけを見る: チャットのモデルの一覧は C3 まで RAG-System の表のもので、AI-Router の表に無い外部 API の行も、系統が使えるあいだは消えません)、行自身のサーバーも落ちていないときだけ「使える」です。AI-Router に届かない間は、どれも出ません。
+1. **出すか** (トークンが系統の行を使ってよいか): 答えの `services` に系統があるか (`offers`)。使えない系統の機能は、呼び手の設定が有効でも出しません (`ocr`・`whisper`・`faces`・`clip` はその系統、キャプションは `llm`)。AI-Router に届かない間は、前の答えのとおりに「出す」ままにして、インデックスの仕事はキューで待たせます。答えに新しく加わった系統があれば、その系統の分を飛ばしたファイルを拾い直します。
+2. **今使えるか**: ツールの出し分け・読み上げ・文字起こしのマイク・音源の分離・画像と音楽の生成・チャットのモデルの一覧は、AI-Router が最後の巡回で届き、系統が `up` か `unknown` で、使う行が落ちていない (`rows` の `state`) ときだけ出します。AI-Router に届かない間は、どれも出しません。
 
-どちらも、AI-Router の URL かトークンが無ければ「何も出さない」です。届かない・遅いときも、巡回はほかの対象を待たせず (AI-Router への問い合わせは 2 秒で切ります)、ファイルの機能は何も止まりません。トークンを AI-Router が知らない (401) ときは、前の答えを残さず、何も出しません。
-
-画面は、設定の AI の節の先頭 (「AI-Router」) に、URL とトークンの欄と、答えを系統ごと (使えます・落ちています・確認中・使えません) に出します。ダッシュボードの「サービス」にも、AI-Router の 1 行が出ます。答えは、管理者の `GET /api/fs/config/ai-backends` の `router` と、`GET /api/fs/system/services` の `ai-router` の `detail` で読めます。
-
-**いまの境目**: 出す・出さないは AI-Router の答えで決まります。ファイルのジョブ (高解像度化・音源の分離・読み上げ・吹き替え・字幕の翻訳・音楽と画像の生成) は、段 C4 から AI-Router に頼みます ([ファイルのジョブ](#ファイルのジョブ-段-c4))。インデックスと検索の問い合わせは、段 C2 から AI-Router に頼みます ([インデックスと検索](#インデックスと検索-段-c2))。チャットは段 C3 まで RAG-System のエンドポイントの表の行を直に呼びます。そのため、AI-Router の表とこちらの表が違うと、「出ているのに呼べない」ことがありえます。
+どちらも、URL かトークンが無ければ「何も出さない」です。届かない・遅いときも、巡回はほかの対象を待たせず (AI-Router への問い合わせは 2 秒で切るとよい)、ファイルの機能は止めません。トークンを AI-Router が知らない (401) ときは、前の答えを残さず、何も出しません。
 
 ### インデックスと検索 (段 C2)
 
-RAG の文書と写真のインデックス、検索の問い合わせの埋め込みは、AI-Router の API で動きます。AI-Router を設定していなければ、インデックスの仕事はキューで待ち、検索は字句だけで答えます。
+インデックスを作るアプリは、文書と写真のインデックス・検索の問い合わせの埋め込みを、AI-Router の API で動かせます。AI-Router を設定していなければ、インデックスの仕事はキューで待ち、検索は字句だけで答える作りにできます。
 
 | 仕事 | クラス | 頼み方 |
 | --- | --- | --- |
@@ -1105,21 +1104,21 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 | 本文・キャプション・OCR の埋め込み | `batch` | 埋め込みの行の窓 (すぐ出る) の下で `POST /v1/embeddings`、16 件ずつ |
 | 検索の問い合わせ (BGE-M3・CLIP) | `interactive` | `POST /v1/embeddings`・`/v1/clip/text` |
 
-**窓**: ステージごとに、キューの件数と一番古い 1 件の待った秒を添えて窓を頼みます。順番が来なければ (204) 何も claim せず、3 秒ごとに頼み直します。窓をもらってから `AI_INDEX_BATCH_SIZE` 件まで claim し、窓の下で 1 項目ずつ送ります (1 回に 1 つの要求だけを送るので、窓の同時件数を超えません)。窓は 20 秒ごとに更新して、残りの件数と古さを伝えます。更新が `yield` を返したら、手元の 1 項目を終え、始めていない項目を試行回数を使わずにキューへ返し、窓を返します。窓が無い (404・期限切れ) ときも同じに止まります。キューが空になれば窓を返します。
+**窓**: インデックスの段 (キャプション・OCR・文字起こしなど) ごとに、キューの件数と一番古い 1 件の待った秒を添えて窓を頼みます。順番が来なければ (204) 何も取り出さず、3 秒ごとに頼み直します。窓をもらってから 1 バッチ分 (件数は呼び手が決める) を取り出し、窓の下で 1 項目ずつ送ります (1 回に 1 つの要求だけを送るので、窓の同時件数を超えません)。窓は 20 秒ごとに更新して、残りの件数と古さを伝えます。更新が `yield` を返したら、手元の 1 項目を終え、始めていない項目を試行回数を使わずにキューへ返し、窓を返します。窓が無い (404・期限切れ) ときも同じに止まります。キューが空になれば窓を返します。
 
-**AI-Router に届かないとき**: AI-Router が落ちている間は、インデックスの親タスクも段のタスクもキューで待ち (試行回数を使わず、60 秒ごとに見直す)、検索は字句だけで答えます (次の「字句の索引」)。写真の検索は、写真の字句 (FTS5 の BM25) だけで答え、`search_meta.degraded` に落ちた retriever (`clip`・`text`) が出ます。
+**AI-Router に届かないとき**: AI-Router が落ちている間は、インデックスの親タスクも段のタスクもキューで待ち (試行回数を使わず、60 秒ごとに見直す)、検索は字句だけで答える作りにします (次の「字句の索引」)。
 
-**字句の索引 (段 C2b)**: RAG の文書の検索も、ベクトルが無くても答えます。インデックスのワーカーは、Qdrant に点を書いたあと、同じ単位 (チャンク・キャプション・OCR・文字起こし・名前の単位) の文字を、バックエンドの `POST /api/v1/worker/files/:uuid/lexical` に送ります (500 単位ずつ。最初の 1 回が、そのファイルの前の単位を置き換える)。バックエンドは `rag_unit_texts` と FTS5 の `rag_units_fts` に置きます (写真の検索の字句と同じ作り: 2 文字ずつの `grams` と、漢字 1 字の `kanji`)。ファイルの削除 (`rag_delete`)・inode の削除 (外部キー)・インデックスのやり直しで消え、名前の変更は名前の単位だけを書き直します。検索は、ベクトルの候補に、字句の候補 (BM25 の上位。写真の検索の単位は除く: 写真には自分の字句の retriever がある) を足し、字句だけの単位の中身 (と、見てよい人か) は Qdrant から点の id で読みます。両方が見つけた単位は 1 つで、ベクトルの得点で数えます。今の点の付け方 (ベクトルの得点と字句の重なりの重み付き和) をそのまま使うので、ベクトルが無いときは、字句の重なりの順で答えます。結果の `stats.degraded` に、ベクトルを得られなかったとき `dense` が出ます (写真の検索の `degraded` と同じ形)。
+**字句の索引 (段 C2b)**: ベクトルが得られない間も検索が答えるよう、呼び手は、ベクトルの索引に書いたのと同じ単位 (チャンク・キャプション・OCR・文字起こし・名前の単位) の文字を、自分の字句の索引 (全文検索) にも置けます。字句の索引は AI-Router の仕事ではありません。検索は、ベクトルの候補に字句の候補を足し、両方が見つけた単位は 1 つにして、ベクトルが無いときは字句の重なりの順で答えます。
 
-**埋め込みのモデルの記録**: RAG のコレクションの最初のベクトルを作ったとき、モデルの名前 (行の `model`) と次元を記録します。AI-Router の埋め込みがそれと違うと (`capabilities` の行の `model`、`/v1/embeddings` の `model` と次元)、インデックスはベクトルを作らず、検索は問い合わせの埋め込みを頼みません。設定画面の AI-Router の欄に警告と「再インデックスを始める」ボタンが出ます。ボタンは `POST /api/fs/ai/embedding/reindex` (管理者のみ): 埋め込みを 1 回頼んで次元を知り、RAG のコレクションを作り直し、全ファイルのインデックスの状態と字句の索引を消し、記録を新しいモデルにします。**行には `model` を書いてください** (書かないと、記録との照合は答えのモデルと次元だけで行います)。
+**埋め込みのモデルの記録**: ベクトルの索引に入るのは、1 つのモデルのベクトルだけです。呼び手は、最初のベクトルを作ったとき、モデルの名前 (行の `model`) と次元を記録します。AI-Router の埋め込みがそれと違うと (`capabilities` の行の `model`、`/v1/embeddings` の `model` と次元)、ベクトルを作らず、検索は問い合わせの埋め込みを頼みません。索引を新しい次元で作り直す操作は、運用者が押す形にします (モデルが読み取った結果のキャプション・OCR・文字起こしは残っているので、文を埋め込み直すだけです)。**行には `model` を書いてください** (書かないと、記録との照合は答えのモデルと次元だけで行います)。
 
-**決めたこと**: キャプションのモデルは、RAG-System の割り当て (`ai_assignments.caption`。値は AI-Router の `/v1/models` の `id`。行でも束でもよい。段 C5a) の最初の、落ちていないと AI-Router が答え、画像を読めるものです。OCR・文字起こし・顔・CLIP は、AI-Router のその系統で落ちていない最初の行です。AI-Router の顔の API は動画のフレームの時刻 (`frame_ms`) を受け取らないので、呼び手が付け直します (`photo_index_worker` の `restore_frame_times`)。
+**決めること**: キャプションのモデルは、呼び手が持つ用途の割り当て (値は AI-Router の `/v1/models` の `id`。行でも束でもよい。段 C5a) の最初の、落ちていないと AI-Router が答え、画像を読めるものです。OCR・文字起こし・顔・CLIP は、AI-Router のその系統で落ちていない最初の行です。AI-Router の顔の API は動画のフレームの時刻 (`frame_ms`) を受け取らないので、呼び手が付け直します。
 
 ### ファイルのジョブ (段 C4)
 
-エクスプローラとチャットのジョブは、RAG-System のジョブの表 (`user_jobs`)・画面の進み具合・一覧・取り消し・フォルダへの保存をそのままに、**エンジンを動かす所**を AI-Router に替えました。AI-Router を設定していなければ、これらのジョブは出ません。動画の変換 (ffmpeg・NVENC) と AI を使わない変換は、RAG-System のままです。
+アプリが利用者に出すジョブ (エクスプローラやチャットのジョブ) は、ジョブの表・画面の進み具合・一覧・取り消し・フォルダへの保存をアプリが持ち、**エンジンを動かす所**だけを AI-Router に頼めます。AI-Router を設定していなければ、これらのジョブは出ません。動画の変換 (ffmpeg・NVENC) と AI を使わない変換は、AI-Router に頼まず、アプリが自分で行います。
 
-| ジョブ | RAG-System がすること | AI-Router に頼むこと |
+| ジョブ | 呼び手がすること | AI-Router に頼むこと |
 | --- | --- | --- |
 | 高解像度化 | 元の画像を読んで PNG に直す (HEIC・AVIF など AI-Router が読めない形も、アルファも保つ) | `POST /v1/jobs` の `upscale`。出力の PNG を取る |
 | 音源の分離 | ffmpeg で最初の音声トラックを FLAC (44.1 kHz・ステレオ・16 bit) に切り出す。出力の stem を選んだ形式 (flac・wav・mp3) で保存する | `separation` (モデルと stem)。入力は FLAC (WAV の半分ほど) |
@@ -1129,36 +1128,34 @@ RAG の文書と写真のインデックス、検索の問い合わせの埋め�
 | 読み上げ | 声と長さの確認 | `POST /v1/audio/speech` (`interactive`)。長い文は AI-Router が切って 1 つの WAV に繋ぐ |
 | 字幕の翻訳・吹き替えの訳 | 文の単位への組み立て・番号の読み取り・メモリの写し | `POST /v1/chat/completions` (`user_job`、`reasoning_effort: none`) |
 
-- **入力は仮置きへ、出力はフォルダへ**: 入力は `POST /v1/files` に流して送り (メモリに全部は載せない)、出力は `GET /v1/files/{id}/content` から、大きさと中身の種類を確かめながらジョブの作業場所に取ります。フォルダへの保存は今までどおり RAG-System の `FileOps` です。仕事が終わったら (失敗・取り消しでも)、入力のファイルとジョブ (出力も) を AI-Router から消します。
-- **進み具合と取り消し**: ジョブの `progress` と `stage` を 1 秒ごとに読み、画面のジョブに写します。取り消しは AI-Router の `DELETE /v1/jobs/{id}` で、エンジンの仕事が止まります。ジョブを作る要求の途中で取り消されたときは、答え (ジョブの id) を待ってから消します。RAG-System が再起動したときは、前の run が頼んだジョブを AI-Router から消します (表がメモリにあり、出力を受け取る者がいないため)。
-- **クラス**: 画面の前で待つ吹き替え・読み上げ・チャットが待つジョブ (`beside_turn`) は `interactive`、それ以外は `user_job`。RAG-System は GPU のグループを持たなくなったので、チャットのターンが同じグループを確保していても、ジョブはその確保に止められません (段 A1 の目的)。順番は AI-Router が決めます。
-- **エンジンの情報は AI-Router の答えで読みます** (段 R8): 分離のモデルと stem・読み上げの声と自己紹介・音楽の能力と長さの上限・画像の上限は、`GET /v1/engines` の答えです。RAG-System は、AI-Router の巡回のたびに (`capabilities` と一緒に) これを読んで持ち (`RouterState`)、画面の選択肢 (`/ai/speech/engine`・`/jobs/separation/models`・`/jobs/capabilities`) と、頼みの切り方に使います。ジョブは**行を名指ししません**: 分離はモデル、読み上げは声、曲は `engine` の系統、画像は大きさと枚数を言い、行は AI-Router が選びます。AI-Router がまだ言っていない・どのエンジンも答えないときは、選択肢が空で、その機能は出ません (ジョブは `Disabled`)。そのため、AI-Router の表と RAG-System の表が同じ id の行を持つ必要は、ファイルのジョブにはありません。
+- **入力は仮置きへ、出力はフォルダへ**: 入力は `POST /v1/files` に流して送り (メモリに全部は載せない)、出力は `GET /v1/files/{id}/content` から、大きさと中身の種類を確かめながらジョブの作業場所に取ります。フォルダへの保存は呼び手がします。仕事が終わったら (失敗・取り消しでも)、入力のファイルとジョブ (出力も) を AI-Router から消します。
+- **進み具合と取り消し**: ジョブの `progress` と `stage` を 1 秒ごとに読み、画面のジョブに写します。取り消しは AI-Router の `DELETE /v1/jobs/{id}` で、エンジンの仕事が止まります。ジョブを作る要求の途中で取り消されたときは、答え (ジョブの id) を待ってから消します。ジョブの表をメモリに持つ呼び手は、再起動のときに、前の run が頼んだジョブを AI-Router から消します (出力を受け取る者がいないため)。
+- **クラス**: 画面の前で待つ吹き替え・読み上げ・チャットが待つジョブは `interactive`、それ以外は `user_job`。呼び手は GPU のグループを持たないので、チャットのターンが同じグループを確保していても、ジョブはその確保に止められません。順番は AI-Router が決めます。
+- **エンジンの情報は AI-Router の答えで読みます** (段 R8): 分離のモデルと stem・読み上げの声と自己紹介・音楽の能力と長さの上限・画像の上限は、`GET /v1/engines` の答えです。呼び手は、AI-Router の巡回のたびに (`capabilities` と一緒に) これを読んで持ち、画面の選択肢と、頼みの切り方に使います。ジョブは**行を名指ししません**: 分離はモデル、読み上げは声、曲は `engine` の系統、画像は大きさと枚数を言い、行は AI-Router が選びます。AI-Router がまだ言っていない・どのエンジンも答えないときは、選択肢が空で、その機能は出しません。そのため、AI-Router の表と呼び手の表が同じ id の行を持つ必要は、ファイルのジョブにはありません。
 - **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`files_full`・`image_too_large` ほか) は、ジョブの失敗の文にします。
 
 ### チャット (段 C3)
 
-RAG-System のチャットは、このターン API の呼び手です。
+チャットを持つアプリは、ターン API の呼び手です。
 
-- 画面の `POST /api/fs/ai/chat` を受けた backend が、利用者ごとの短いトークン (`end_user` = 利用者の id。公平な順番・ファイル・カードは利用者のもの) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。アプリ自身の規則 (誰か・ファイルのツールの使い方) は `app_prompt` で、利用者の好みだけを `instructions` で送ります。ファイルのツール (`FsHost`) は呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたら backend の中で走らせて `host-results` に返します。
-- 会話は backend が持ちます。`turn_end` の `transcript_append` を、そのターンのアシスタントの行 (`ai_chat_messages.transcript`) に保存し、次のターンの `messages` にそのまま足して送ります。
-- カードの決定 (`approved`・`rejected`・`answered`・`skipped`) は、カードを作ったターンの `decisions` に送ります。ファイルのカードは、画面のクリックで backend が実行し、その結果を覚えておいて、`decisions` が頼む `phase: execute` に同じ結果を返します (ファイルを 2 回変えない)。
-- 画像と先に上げた録音は仮置きに置き (`input.files`)、会話のファイルは自分の id を持ち続けて、AI-Router が付けた id を対応表 (`ai_chat_attachments.router_file`) に残します。モデルには AI-Router の id が `chat:<id>` として伝わり、ファイルのツールはどちらの id でも引きます。同じ中身は AI-Router が 1 つにまとめるので、同じ id が 2 つの会話のファイルに付いても、会話ごとに自分のものを引きます。AI-Router のツールが作ったファイル (`files`) は、自分の新しい id で会話のファイルに取り込み、AI-Router の id を対応表に残します。
+- 画面の要求を受けたアプリのサーバーが、利用者ごとの短いトークン (`end_user` = 利用者の id。公平な順番・ファイル・カードは利用者のもの) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。アプリ自身の規則 (誰か・ファイルのツールの使い方) は `app_prompt` で、利用者の好みだけを `instructions` で送ります。アプリのファイルのツールは呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたらアプリのサーバーの中で走らせて `host-results` に返します。
+- 会話はアプリが持ちます。`turn_end` の `transcript_append` を、そのターンのアシスタントの行に保存し、次のターンの `messages` にそのまま足して送ります。
+- カードの決定 (`approved`・`rejected`・`answered`・`skipped`) は、カードを作ったターンの `decisions` に送ります。ファイルのカードは、画面のクリックでアプリのサーバーが実行し、その結果を覚えておいて、`decisions` が頼む `phase: execute` に同じ結果を返します (ファイルを 2 回変えない)。
+- 画像と先に上げた録音は仮置きに置き (`input.files`)、会話のファイルは自分の id を持ち続けて、AI-Router が付けた id を対応表に残します。モデルには AI-Router の id が `chat:<id>` として伝わり、ファイルのツールはどちらの id でも引きます。同じ中身は AI-Router が 1 つにまとめるので、同じ id が 2 つの会話のファイルに付いても、会話ごとに自分のものを引きます。AI-Router のツールが作ったファイル (`files`) は、自分の新しい id で会話のファイルに取り込み、AI-Router の id を対応表に残します。
 - モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。画像の説明 (カメラの 1 枚・`open_original_file`) は、画像を読める行を選んで、互換のチャット (`/v1/chat/completions`、クラス `interactive`) で作ります。
 - 詳しくは [AI_Chat.md](AI_Chat.md) の「AI-Router で動くターン」と、[記録](AI/prs/chat-on-ai-router-2026-11-01.md)。
 
 ### 用途の割り当て (段 C5a)
 
-RAG-System の設定 `ai_assignments` (`chat`・`caption`・`subtitle_translation`) は、**AI-Router の `GET /v1/models` の `id`** (行の `id` か、束の名前) を持ちます。RAG-System の `ai_endpoints` の表の `id` は割り当てに使いません。
+アプリが持つ用途の割り当て (チャット・キャプション・字幕の翻訳など) は、**AI-Router の `GET /v1/models` の `id`** (行の `id` か、束の名前) を持ちます。アプリが自分の行の表を持っていても、その表の `id` は割り当てに使いません。
 
-- 要求は `model` に、保存した `id` をそのまま入れます。行・束の解決は AI-Router (束なら、その `row_choice`) で、RAG-System は束の中を知りません。窓 (キャプション) の `work.model` も同じです。
-- 選択肢は、RAG-System のバックエンドが `capabilities` (巡回で持っている答え) から作り、`GET /api/fs/config/ai-backends` の `models` に載せます (行・束の順。落ちている行も載せ、用途を受けられるかを `purposes` で言う)。`purposes[].models` は、いまの用途の行き先 (既定をあてはめたもの) です。設定の画面は、束も同じ一覧から選びます。
-- 既定: チャットは、答えている最初の束、無ければ最初の行。キャプションと字幕の翻訳は、チャットのモデルが公開 API でない行ならそれ、そうでなければ公開 API でない最初の行 (束は書いたときだけ)。キャプションは画像を読めないモデルを使いません。
-- AI-Router に無い `id` (前の形の値・行が外れた) は飛ばし、残りが無ければ既定に戻ります。書き換える移行はしません。AI-Router に届かない間は、保存した値を表示し (画面が「届かない」と言う)、キャプションと字幕の翻訳は、答えが来るまで始めません (インデックスは待ち行列で待つ)。
-- 1 か所で決めます: `services::assignments` (`models`・`chat_default`・`effective`・`first_answering`)。設定の画面の報告・チャットの既定・インデックスのキャプション・字幕の翻訳・吹き替えの訳が、みなここを読みます。
+- 要求は `model` に、保存した `id` をそのまま入れます。行・束の解決は AI-Router (束なら、その `row_choice`) で、呼び手は束の中を知りません。窓 (キャプション) の `work.model` も同じです。
+- 選択肢は、呼び手が `capabilities` (巡回で持っている答え) から作ります (行・束の順。落ちている行も載せ、用途を受けられるかを言うとよい)。
+- AI-Router に無い `id` (外れた行) を飛ばして既定に戻す、AI-Router に届かない間は保存した値を見せる、といった扱いは、呼び手が決めます。書き換える移行はしません。
 
 ## 組み込み: ほかのアプリに置く
 
-ほかのアプリにチャットを置く手順です (段 D1)。例は `chat/apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `chat/apps/chat-sdk-ts/` (`@rag-system/ai-router-sdk`。API は [README](../chat/apps/chat-sdk-ts/README.md))、画面は `chat/apps/chat-ui/` の `<ai-chat>` ([README](../chat/apps/chat-ui/README.md)) です。
+ほかのアプリにチャットを置く手順です (段 D1)。例は `chat/apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `chat/apps/chat-sdk-ts/` (いまのパッケージ名は `@rag-system/ai-router-sdk` で、チャットの側の段 P2 が替えます。API は [README](../chat/apps/chat-sdk-ts/README.md))、画面は `chat/apps/chat-ui/` の `<ai-chat>` ([README](../chat/apps/chat-ui/README.md)) です。
 
 ```
 利用者のブラウザ             アプリのサーバー (SDK)                AI-Router
@@ -1199,7 +1196,7 @@ const live = await backend.run(利用者, { sessionId, text });          // 会�
 return live.response();                                              // 画面が読む出来事 (text/event-stream)
 ```
 
-- 画面が読む出来事の形に直すのは SDK です (`content` は `draft_token` か `token`、`tool_end` は `tool_result` か `tool_error` でカードはその結果に載る、`session`・`metadata`・`done` は呼び手が作る)。RAG-System の `ai_chat/router_screen.rs` と同じ規則です。
+- 画面が読む出来事の形に直すのは SDK です (`content` は `draft_token` か `token`、`tool_end` は `tool_result` か `tool_error` でカードはその結果に載る、`session`・`metadata`・`done` は呼び手が作る)。
 - 流れが途中で切れたら、最後の番号の次から `GET /v1/turns/{id}/stream?after=` で取り直します。画面が離れても、ターンは最後まで動き、会話に書かれます。戻ってきた画面は `backend.follow()` で最初から読み直せます。
 - 止める: `backend.stop(利用者, sessionId)` (AI-Router の `…/stop` を呼ぶ)。AI-Router の誤りは `AiRouterError` で、`code` を保ちます。
 
@@ -1231,7 +1228,7 @@ defineHostTool({
 
 ### 6. チャットの部品を置く
 
-バンドラの無いページには、1 ファイルの束を使います (`pnpm --filter @rag-system/chat-ui build:bundle`)。アプリのサーバーが、パッケージの `exports` (`@rag-system/chat-ui/bundle`・`bundle.css`) から 2 ファイルを返します。
+バンドラの無いページには、1 ファイルの束を使います (`pnpm --filter @sskrc/chat-ui build:bundle`)。アプリのサーバーが、パッケージの `exports` (`@sskrc/chat-ui/bundle`・`bundle.css`) から 2 ファイルを返します。
 
 ```html
 <link rel="stylesheet" href="/chat-ui/ai-chat.bundle.css" />
@@ -1259,4 +1256,4 @@ defineHostTool({
 
 ## 予定
 
-方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、RAG-System 側のつなぎ (段 C。C1 は済み、C4 でファイルのジョブを載せ替えた。C2・C3 でインデックスとチャットを載せ替える)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。サーバー用の SDK (D1) は [組み込み](#組み込み-ほかのアプリに置く) に書きました。
+方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、呼び手のつなぎ (段 C。C1・C2・C3・C4 は済み)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。サーバー用の SDK (D1) は [組み込み](#組み込み-ほかのアプリに置く) に書きました。
