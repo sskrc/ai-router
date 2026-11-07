@@ -1,7 +1,7 @@
 //! What a chat host answers to the chat's screen, besides the conversations
 //! (`conversations`): the model menu and the status behind it, the user's own
-//! instructions, and the words a recording became. The chat (`apps/chat-ui`)
-//! and the SDK that serves it for another app (`apps/ai-router-sdk-ts`) read
+//! instructions, and the words a recording became. The chat (`chat/apps/chat-ui`)
+//! and the SDK that serves it for another app (`chat/apps/chat-sdk-ts`) read
 //! these; the TypeScript is written by this crate's test, so the AI side owns
 //! the shape and an app that hosts the chat answers it.
 

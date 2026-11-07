@@ -101,18 +101,14 @@ fn only_yt_dlp_keeps_the_network() {
 /// is said another way.
 #[test]
 fn ai_router_says_nothing_of_the_app_that_calls_it() {
-    // What is read of the repository, and what is left out of it: the
-    // chat's harness and turns move to the chat product (G5, A1 of
-    // chat-product-split-2026-11-07.md), and what is generated is not written.
+    // What is read of the repository, and what is left out of it: the chat's
+    // harness, its images and its screens are in `chat/`, which is none of the
+    // ROOTS (its own words are the chat's: C0 of chat-product-split-2026-11-07.md),
+    // the turns move there too (A1), and what is generated is not written.
     const ROOTS: &[&str] = &["apps/backend-rs", "apps/ai-worker", "setup", "deploy", "scripts", "ai-router-setup.sh", "ai-router-deploy.toml.example"];
     const LEFT_OUT: &[&str] = &[
-        // The chat moves out with these (A1/C0); until then they carry its names.
-        "apps/backend-rs/harness",
+        // The turns move to the chat with A1; until then they carry its names.
         "apps/backend-rs/router/src/turns",
-        "apps/backend-rs/chat",
-        // The chat's own images (G5).
-        "deploy/code-sandbox",
-        "deploy/yt-dlp",
         // Generated: the lists the lock tool writes, and the build's output.
         "apps/ai-worker/locks",
         "apps/ai-worker/uv.lock",
@@ -169,6 +165,12 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
         let path = root.join(entry);
         assert!(path.exists(), "{entry} is not in the repository: change the ranges of this test");
         walk(&root, &path, &mut files);
+    }
+    // The chat's tree is left out by not being a range; it has to be there, or a
+    // path that was left out by name has moved (the harness and the images were
+    // read under `apps/` and `deploy/` before C0).
+    for moved in ["chat/apps/backend-rs/harness", "chat/deploy/code-sandbox", "chat/deploy/yt-dlp"] {
+        assert!(root.join(moved).exists(), "{moved} is not there: the chat's tree is left out of this test by being outside its ranges");
     }
     assert!(files.len() > 100, "this test read only {} files: the ranges are wrong", files.len());
     // The wire of the LLM APIs is read with the rest: it goes to other apps in

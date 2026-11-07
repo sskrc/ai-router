@@ -1,6 +1,6 @@
-// Made from apps/backend-rs/host-contract/src/contract.rs by its test
+// Made from chat/apps/backend-rs/host-contract/src/contract.rs by its test
 // `the_frontend_types_are_generated_from_the_card`. Not to be edited:
-// run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.
+// in chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.
 
 export type CardFormat = "diff" | "markdown" | "json" | "text";
 

@@ -44,14 +44,14 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | 部品 | x86_64 | aarch64 | 決めているところ |
 | --- | --- | --- | --- |
 | コンテナ | Ubuntu (`LXD_IMAGE` は `ubuntu:X.Y`)。apt のリポジトリが Ubuntu 向けで、systemd 257 以上が要る (`ai-convert@` の `PrivatePIDs=`)。確かめたのは 26.04 | 同じ | `setup/host/40-lxd.sh`・`setup/container/95-units.sh` |
-| AI ワーカー・yt-dlp の Python | プロジェクトの `requires-python` (3.14) を、版を固定した uv が入れる。ディストリビューションの python3 には依らない | 同じ | `apps/ai-worker/pyproject.toml`・`deploy/yt-dlp/pyproject.toml`・`setup/container/10-packages.sh` (`UV_SHA256`) |
+| AI ワーカー・yt-dlp の Python | プロジェクトの `requires-python` (3.14) を、版を固定した uv が入れる。ディストリビューションの python3 には依らない | 同じ | `apps/ai-worker/pyproject.toml`・`chat/deploy/yt-dlp/pyproject.toml`・`setup/container/10-packages.sh` (`UV_SHA256`) |
 | AI ワーカーの torch・onnxruntime | `cuda`・`cu126`・`cpu` | `cuda`・`cpu` (`cu126` は x86_64 だけ) | `apps/ai-worker/pyproject.toml` の extra |
 | llama.cpp・whisper.cpp | CPU・CUDA・ROCm・OpenVINO・Vulkan | CPU・Vulkan | `native-stack.manifest.json` |
 | Ollama | amd64 (AMD の GPU があれば ROCm の runner も) | arm64 | `PINNED_OLLAMA_SHA256` |
 | 高解像度化 (Real-ESRGAN) | 入る | 入らない (リリースに版が無い)。高解像度化は出ない | `REALESRGAN_MACHINES` |
 | rustup | 入る | 入る | `RUSTUP_INIT_SHA256` |
 
-入れない・動かないものがあります。**Docker を入れないので、`run_code` (コードの実行環境の像 `deploy/code-sandbox/`) は、そのままでは使えません** (`[turns] code_sandbox` を `AI_ROUTER_EXTRA_TOML` に書き、Docker を自分で入れた機械でだけ)。Office の文書を PDF にする LibreOffice も入れません。
+入れない・動かないものがあります。**Docker を入れないので、`run_code` (コードの実行環境の像 `chat/deploy/code-sandbox/`) は、そのままでは使えません** (`[turns] code_sandbox` を `AI_ROUTER_EXTRA_TOML` に書き、Docker を自分で入れた機械でだけ)。Office の文書を PDF にする LibreOffice も入れません。
 
 ## セットアップの流れ
 
@@ -159,10 +159,10 @@ tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
 | Real-ESRGAN | `setup/container/60-builds.sh` の `REALESRGAN_ZIP_SHA256` ほか | リリースの zip の sha256 |
 | native-stack の束 | `native-stack.manifest.json` (束ごとの sha256・大きさ。リリースは `release_tag`) | 下の「native-stack の束」 |
 | 共通の部品 (`@sskrc/ui-kit`) | `ui-kit-assets.manifest.json` (tarball の sha256・大きさ。リリースは `sskrc/ui-kit` の `release_tag`)。`pnpm-lock.yaml` が同じ tarball の sha512 を持つ | 下の「共通の部品 (ui-kit)」 |
-| AI ワーカーの venv・yt-dlp | `apps/ai-worker/pyproject.toml`・`deploy/yt-dlp/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
+| AI ワーカーの venv・yt-dlp | `apps/ai-worker/pyproject.toml`・`chat/deploy/yt-dlp/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
 | pnpm | リポジトリ直下の `package.json` の `packageManager` (`pnpm@<版>+sha512.<16 進>`) | `npm pack pnpm@<版>` で取った tarball の `sha512sum` |
 
-Python の一覧 (AI ワーカーの venv、pip・setuptools・wheel、run_code の像、yt-dlp) は、uv のプロジェクト 3 つ (`apps/ai-worker`・`deploy/code-sandbox`・`deploy/yt-dlp`) の `uv.lock` から、[scripts/hashed-locks.py](../scripts/hashed-locks.py) が書き出します。人が書くのは `pyproject.toml` だけで、`uv.lock` と一覧 (`.txt`) は手で書きません。AI ワーカーの一覧は、インストーラが GPU に合わせて選ぶ 3 つです: `cuda` (NVIDIA の compute capability 7.5 以上)・`cu126` (7.5 未満。x86_64 だけ)・`cpu`。`AI_WORKER_LOCK` で選び方を固定できます。
+Python の一覧 (AI ワーカーの venv、pip・setuptools・wheel、run_code の像、yt-dlp) は、uv のプロジェクト 3 つ (`apps/ai-worker`・`chat/deploy/code-sandbox`・`chat/deploy/yt-dlp`) の `uv.lock` から、[scripts/hashed-locks.py](../scripts/hashed-locks.py) が書き出します。人が書くのは `pyproject.toml` だけで、`uv.lock` と一覧 (`.txt`) は手で書きません。AI ワーカーの一覧は、インストーラが GPU に合わせて選ぶ 3 つです: `cuda` (NVIDIA の compute capability 7.5 以上)・`cu126` (7.5 未満。x86_64 だけ)・`cpu`。`AI_WORKER_LOCK` で選び方を固定できます。
 
 ```bash
 python3 -m venv /tmp/uv && /tmp/uv/bin/pip install uv
@@ -187,7 +187,7 @@ scripts/assets-dist.py upload native-stack.manifest.json                        
 
 ### 共通の部品 (ui-kit)
 
-管理画面と chat-ui が使う共通の部品 `@sskrc/ui-kit` は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) (非公開) の Release の tarball (`sskrc-ui-kit-<版>.tgz`) です。[ui-kit-assets.manifest.json](../ui-kit-assets.manifest.json) が sha256 で固定し、`scripts/assets-dist.py` が `vendor/ui-kit/` に置きます。直下の `package.json` の `pnpm.overrides` がその tarball を `file:` で名指し、管理画面と chat-ui は版で依存します (`"@sskrc/ui-kit": "0.2.0"`)。この 2 つは [scripts/vendor-packages.py](../scripts/vendor-packages.py) が表から書き、`check` が表とずれていないことを見ます。
+管理画面と chat-ui が使う共通の部品 `@sskrc/ui-kit` は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) (非公開) の Release の tarball (`sskrc-ui-kit-<版>.tgz`) です。[ui-kit-assets.manifest.json](../ui-kit-assets.manifest.json) が sha256 で固定し、`scripts/assets-dist.py` が `vendor/ui-kit/` に置きます。直下の `package.json` と `chat/package.json` (チャットの pnpm の workspace。こちらは `file:../vendor/…`) の `pnpm.overrides` がその tarball を `file:` で名指し、管理画面と chat-ui は版で依存します (`"@sskrc/ui-kit": "0.2.0"`)。この 2 つは [scripts/vendor-packages.py](../scripts/vendor-packages.py) が表から書き、`check` が表とずれていないことを見ます。
 
 新しい版を取るとき (ui-kit の側で Release を作ったあと):
 

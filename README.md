@@ -13,18 +13,14 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/backend-rs/router/` | サーバー (`ai-router`、バイナリは `ai_router`) |
 | `apps/backend-rs/router/client/` | 型つきのクライアント (`ai-router-client`)。呼ぶ側の Rust が使う |
 | `apps/backend-rs/contract/` | AI-Router の答えと問いの型 (`ai-contract`) |
-| `apps/backend-rs/host-contract/` | チャットのターンを呼ぶ側が読み書くもの: ツール・出来事・失敗 (`ai-host-contract`) |
 | `apps/backend-rs/llm-wire/` | LLM の API の口 (`llm-wire`)。行を 1 つ呼ぶ `LlmClient`・Ollama・OpenAI 互換・Anthropic の口。順番待ちを知らない |
-| `apps/backend-rs/harness/` | チャットのループと、AI-Router が自分で動かすツール (`ai-harness`) |
 | `apps/backend-rs/core/` | 基盤 (`ai-router-core`)。RAG-System の `rag-core` の写しで、このあと別々に直される |
 | `apps/ai-router-admin/` | 管理画面 (`/ui/`) |
-| `apps/ai-router-sdk-ts/` | サーバー用の SDK (TypeScript) |
-| `apps/chat-ui/` | チャットの部品 (`<ai-chat>`) |
 | `apps/ai-types/` | 取り決めの型 (Rust の試験が書く) |
-| `apps/example-minimal-chat/` | 組み込みの最小の例 |
 | `apps/ai-worker/` | Python の AI ワーカー (OCR・顔・CLIP・音源分離など) |
 | `apps/e2e-kit/` | headless Chrome の道具 (画面の確かめの台本が使う) |
-| `deploy/` | AI サービスの一覧 (`ai-services.json`)・コードの実行環境・yt-dlp |
+| `deploy/` | AI サービスの一覧 (`ai-services.json`) |
+| `chat/` | チャット (ハーネス・呼び手の取り決め・画面の部品・SDK・最小の例・コードの実行環境・yt-dlp)。**別のリポジトリ (`sskrc/ai-chat`) に分ける途中**で、いまは AI-Router の中に、自分の Cargo と pnpm の workspace を持って置いてある。中身は [chat/README.md](chat/README.md) |
 | `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスを入れる ([docs/setup.md](docs/setup.md)) |
 | `native-stack.manifest.json`・`scripts/assets-dist.py` | llama.cpp・whisper.cpp の束 (このリポジトリの Release) の一覧と、取る道具 |
 | `ui-kit-assets.manifest.json`・`scripts/vendor-packages.py` | 共通の部品 `@sskrc/ui-kit` (別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball) の固定と、`package.json` をそれに合わせる道具。tarball は `vendor/ui-kit/` に置く (git に載せない) |
@@ -38,19 +34,26 @@ cd apps/backend-rs
 cargo build --release -p ai-router      # target/release/ai_router
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings
+# チャットの workspace (ハーネスと呼び手の取り決め。サーバーは harness を path で読む)
+cd ../../chat/apps/backend-rs
+cargo test --workspace --locked --all-features      # host-contract の型の書き出しの試験は feature ts の下
+cargo clippy --workspace --all-targets --all-features --no-deps --locked -- -D warnings
 ```
 
 画面 (Node 22、pnpm は直下の `package.json` の `packageManager`)。共通の部品は、先に Release の tarball を `vendor/` に置きます (非公開のリポジトリなので、`gh` の認証か `GITHUB_TOKEN`・`GH_TOKEN` が要る):
 
 ```bash
 python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json   # vendor/ui-kit/ に置き、sha256 を確かめる
-pnpm install --frozen-lockfile
-for p in chat-ui ai-router-admin ai-router-sdk-ts; do pnpm --dir apps/$p lint && pnpm --dir apps/$p typecheck && pnpm --dir apps/$p test; done
-pnpm --dir apps/chat-ui build && pnpm --dir apps/chat-ui build:bundle
+pnpm install --frozen-lockfile                 # 直下の workspace (apps/*: 管理画面・ai-types)
+pnpm --dir apps/ai-router-admin lint && pnpm --dir apps/ai-router-admin typecheck && pnpm --dir apps/ai-router-admin test
 pnpm --dir apps/ai-types typecheck
 pnpm --dir apps/ai-router-admin build         # dist/ を AI-Router が配る (インストーラが作る)
-pnpm --dir apps/chat-ui check:example         # headless Chrome (google-chrome) が要る
-AI_ROUTER_BIN=$PWD/apps/backend-rs/target/debug/ai_router pnpm --dir apps/example-minimal-chat check:example
+pnpm --dir chat install --frozen-lockfile     # chat/ の workspace (chat/apps/*: chat-ui・SDK・最小の例)
+for p in chat-ui chat-sdk-ts; do pnpm --dir chat/apps/$p lint && pnpm --dir chat/apps/$p typecheck && pnpm --dir chat/apps/$p test; done
+pnpm --dir chat/apps/chat-ui build && pnpm --dir chat/apps/chat-ui build:bundle
+pnpm --dir chat/apps/example-minimal-chat lint && pnpm --dir chat/apps/example-minimal-chat typecheck
+pnpm --dir chat/apps/chat-ui check:example    # headless Chrome (google-chrome) が要る
+AI_ROUTER_BIN=$PWD/apps/backend-rs/target/debug/ai_router pnpm --dir chat/apps/example-minimal-chat check:example
 ```
 
 Python: `python3 -m unittest discover -s scripts/tests`、`apps/ai-worker/tests` は `apps/ai-worker/requirements-test.txt` を入れた Python 3.14 で `python -m unittest discover -s tests -p "test_*.py"`。

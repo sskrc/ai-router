@@ -30,7 +30,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECTS = ["apps/ai-worker", "deploy/code-sandbox", "deploy/yt-dlp"]
+# The code sandbox's image and yt-dlp are the chat's (`chat/`: chat-product-split-2026-11-07.md C0).
+PROJECTS = ["apps/ai-worker", "chat/deploy/code-sandbox", "chat/deploy/yt-dlp"]
 PYPI = "https://pypi.org/simple"
 
 

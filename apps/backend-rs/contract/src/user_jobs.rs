@@ -1,4 +1,4 @@
-//! A job as the chat lists and follows it (`ChatHost.jobs` of `apps/chat-ui`):
+//! A job as the chat lists and follows it (`ChatHost.jobs` of `chat/apps/chat-ui`):
 //! what kind of work, how far it is, what it made. An app that hosts the chat
 //! answers it for the jobs it runs (its conversions, upscales,
 //! separations and dubs); the TypeScript is written by this crate's test, so

@@ -1,0 +1,61 @@
+# The chat's harness: the loop of a turn and the tools it runs itself
+# (ai-router-2026-11-01.md B5). It builds on ai-router-core alone, never on fs (the
+# backend); Cargo keeps that direction, and a test of `guards` keeps the
+# backend's names out of the source. The backend uses it through the traits the
+# loop is given (`ports`, `host_tools`), and AI-Router will carry it (step R6).
+[package]
+name = "ai-harness"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "ai_harness"
+path = "src/lib.rs"
+
+[features]
+# The TypeScript types of the wire (the app's tools, the loop's events), written
+# into `apps/ai-types` by the tests of the backend (`host_tools`) and of
+# AI-Router (`turns::wire`).
+ts = ["dep:ts-rs", "ai-host-contract/ts"]
+# The helpers the backend's tests of the loop use (a loop of a test's own, the
+# MCP server of a test, the tools of a test).
+test-support = []
+
+[dependencies]
+# Read from AI-Router's tree until C2 and B1 take them away (guards.rs: ALLOWED).
+ai-router-core = { path = "../../../../apps/backend-rs/core" }
+ai-host-contract = { path = "../host-contract" }
+# The wire of the LLM APIs: the rows are called through it.
+llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+async-trait = "0.1"
+tokio = { version = "1.42.0", features = ["full"] }
+tokio-util = { version = "0.7.13", features = ["io"] }
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+base64 = "0.22"
+uuid = { version = "1.11.0", features = ["v4", "v5"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+url = "2.5.8"
+tracing = { version = "0.1", features = ["attributes"] }
+chrono = "0.4"
+parking_lot = "0.12"
+ts-rs = { version = "12.0.1", optional = true }
+sha2 = "0.10"
+hex = "0.4.3"
+libc = "0.2"
+users = "0.11"
+sha1 = "0.10"
+rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
+
+[dev-dependencies]
+axum = "0.7.5"
+bytes = "1"
+ai-router-core = { path = "../../../../apps/backend-rs/core", features = ["test-support"] }
+tokio = { version = "1.42.0", features = ["test-util"] }

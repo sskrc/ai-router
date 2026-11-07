@@ -281,7 +281,7 @@ mod tests {
             .map(str::to_string)
             .collect();
         let mut out = String::from(
-            "// Made from apps/backend-rs/harness/src/wire.rs and router/src/turns/wire.rs by the test\n\
+            "// Made from chat/apps/backend-rs/harness/src/wire.rs and apps/backend-rs/router/src/turns/wire.rs by the test\n\
              // `the_frontend_types_are_generated_from_the_turn_wire`. Not to be edited:\n\
              // run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-router -- the_frontend_types` and commit it.\n\n\
              import type { LeaseClass } from './arbiter.generated';\n\

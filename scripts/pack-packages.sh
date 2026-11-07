@@ -14,14 +14,16 @@
 # and @sskrc/ai-router-types to their tarballs (pnpm.overrides in its
 # package.json; the kit's from sskrc/ui-kit's Release). Run it from a clean checkout
 # of the tag after `pnpm install --frozen-lockfile` (pnpm pack needs the
-# workspace linked to resolve `workspace:*`): it packs what is in the
+# workspace linked to resolve `workspace:*`; chat/ too, for its own): it packs what is in the
 # directories, including a `dist/` if one was built. The tarballs of one tag
 # are the same bytes each time, so SHA256SUMS can be checked against a rerun.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" && pwd)"
-for package in chat-ui ai-types ai-router-sdk-ts; do
-  (cd "$root/apps/$package" && corepack pnpm pack --pack-destination "$out" >/dev/null)
+# chat-ui and the SDK are in chat/ (a pnpm workspace of its own: chat-product-split-2026-11-07.md
+# C0), the types in the one above it; each is packed in the workspace that holds it.
+for package in chat/apps/chat-ui apps/ai-types chat/apps/chat-sdk-ts; do
+  (cd "$root/$package" && corepack pnpm pack --pack-destination "$out" >/dev/null)
 done
 "$root/scripts/pack-crates.sh" "$out" >/dev/null
 (cd "$out" && sha256sum ./*.tgz ./*.tar.gz | sed 's#\./##' > SHA256SUMS && cat SHA256SUMS)

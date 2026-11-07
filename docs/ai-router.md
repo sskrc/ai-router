@@ -24,13 +24,13 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 
-- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
+- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
 - セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・RAG-System 用のトークン)。RAG-System とは別のコンテナ ([setup.md](setup.md)、アプリからの使い方は [connect-apps.md](connect-apps.md))
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) で、バックエンド (`fs`) は使いません。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) で、バックエンド (`fs`) は使いません。ハーネス (`ai-harness`) と `ai-host-contract` は `chat/apps/backend-rs` (チャットの Cargo の workspace) にあり、`ai-router` は A1 までハーネスを path 依存で読みます ([chat/README.md](../chat/README.md))。
 
 ```bash
 cd apps/backend-rs
@@ -46,7 +46,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | --- | --- | --- |
 | `ai-contract` | `contract/` | AI-Router の答えと問いの型。サービスとジョブ・思考の深さ・モデルの道具の呼び出しと 1 歩で読んだ量 (`call`) |
 | `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#rag-system-からつなぐ-ai-router-client)) |
-| `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗) |
+| `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗)。ソースは `chat/apps/backend-rs/host-contract/` で、tarball の中ではここに置く (チャットのリポジトリが自分の Release を持つまで) |
 | `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
@@ -972,7 +972,7 @@ RAG-System の設定 `ai_assignments` (`chat`・`caption`・`subtitle_translatio
 
 ## 組み込み: ほかのアプリに置く
 
-ほかのアプリにチャットを置く手順です (段 D1)。例は `apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `apps/ai-router-sdk-ts/` (`@rag-system/ai-router-sdk`。API は [README](../apps/ai-router-sdk-ts/README.md))、画面は `apps/chat-ui/` の `<ai-chat>` ([README](../apps/chat-ui/README.md)) です。
+ほかのアプリにチャットを置く手順です (段 D1)。例は `chat/apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `chat/apps/chat-sdk-ts/` (`@rag-system/ai-router-sdk`。API は [README](../chat/apps/chat-sdk-ts/README.md))、画面は `chat/apps/chat-ui/` の `<ai-chat>` ([README](../chat/apps/chat-ui/README.md)) です。
 
 ```
 利用者のブラウザ             アプリのサーバー (SDK)                AI-Router
@@ -1003,7 +1003,7 @@ TOKEN=$(ai_router token create --name notes-app --policy policy.json)   # air_�
 
 `SessionTokens` が、利用者ごとの短いトークン (`POST /v1/session-tokens`) を作り、期限の前に作り直します。**`narrow` は必須です**: アプリのトークンよりどれだけ狭いかを、アプリが書きます。書かなければ広がる、ではなく、書かなければ作れません (アプリのトークンと同じ広さにするなら `narrow: 'inherit'` と書きます)。`ChatBackend` は、ターンをこの短いトークンで頼むので、仮置きのファイルと確認待ちのカードは**利用者のもの**になります (別の利用者・アプリ自身のトークンからは見えません)。`ChatBackend` に `sessionTokens` を書かなければ、チャットに要る最小の狭さ (`CHAT_NARROWING`: 言語モデルだけで、AI-Router 自身のツールも外部 MCP も確認の省略も無し) になります。アシスタントに組み込みのツールを使わせるアプリは、`sessionTokens: { narrow: { … } }` で広げます。狭いトークンを作れなかったときは、アプリの広いトークンでは動かさず、ターンが失敗します。
 
-ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。短いトークンの持ち主は、アプリのサーバーを通さず、AI-Router を直接呼べます。渡すのは、アプリのサーバーがログインを確かめた利用者にだけにして、渡す広さを `narrow` で決めます。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。確認の省略 (`approval_mode: full`・`always_allow`) は、元のトークンの `skip_confirmation` が `true` なら短いトークンにも通るので、画面に渡す短いトークンには `narrow.skip_confirmation: false` を書きます ([方針の欄](#方針-policy)。`ChatBackend` の既定の狭め `CHAT_NARROWING` は `false` を書いてあります)。例 (`apps/example-minimal-chat`) の画面は、短いトークンを受け取りません (画面は例のサーバーだけに話します)。例のサーバーの `narrow` は `src/narrowing.ts` です。
+ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。短いトークンの持ち主は、アプリのサーバーを通さず、AI-Router を直接呼べます。渡すのは、アプリのサーバーがログインを確かめた利用者にだけにして、渡す広さを `narrow` で決めます。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。確認の省略 (`approval_mode: full`・`always_allow`) は、元のトークンの `skip_confirmation` が `true` なら短いトークンにも通るので、画面に渡す短いトークンには `narrow.skip_confirmation: false` を書きます ([方針の欄](#方針-policy)。`ChatBackend` の既定の狭め `CHAT_NARROWING` は `false` を書いてあります)。例 (`chat/apps/example-minimal-chat`) の画面は、短いトークンを受け取りません (画面は例のサーバーだけに話します)。例のサーバーの `narrow` は `src/narrowing.ts` です。
 
 ### 3. ターンを中継する
 
@@ -1056,7 +1056,7 @@ defineHostTool({
 チャットは、サーバーとの通信を `ChatTransport` (会話の一覧・ターン・止める・設定ほか) としてアプリから受けます。例の `public/chatTransport.js` は、アプリのサーバーの道に合わせた 1 つで、使わない呼び出し (添付の録音・読み上げ) は `unsupportedTransport` に任せます。カードの「実行」(`executeOperation`) は、例では `POST /api/operations/{id}/execute` で、ツールの結果が出るまで答えません。画面はそのあいだ「実行中」と描きます。
 
 - ページの CSP は `script-src 'self'; style-src 'self'; font-src 'self' data:; connect-src 'self'` で足ります (インラインのスクリプト・スタイルは足さない)。例のサーバーがヘッダで送り、確かめが破れていないことを見ています。
-- 数式 (KaTeX) の出力は `style` 属性を使うので、`style-src 'unsafe-inline'` を許さないページでは数式の寸法が崩れます ([chat-ui の README](../apps/chat-ui/README.md))。
+- 数式 (KaTeX) の出力は `style` 属性を使うので、`style-src 'unsafe-inline'` を許さないページでは数式の寸法が崩れます ([chat-ui の README](../chat/apps/chat-ui/README.md))。
 
 ### 7. 注意
 
@@ -1068,8 +1068,8 @@ defineHostTool({
 
 ### 8. 確かめる
 
-- `apps/ai-router-sdk-ts` の `pnpm test`: 偽の AI-Router (R6 の API を話す小さな HTTP サーバー) に対して、ターン・呼び手のツールの往復・カード (承認で 1 回だけ実行・拒否で何も実行しない)・`transcript_append` の送り返し・停止・つなぎ直し・遅れて来た読み手・短いトークン・アップロード・stdio の MCP を確かめます。
-- `apps/example-minimal-chat` の `pnpm check:example`: 本物の `ai_router` を使い捨ての DB と別のポートで起こし (モデルだけ台本の偽物)、例のサーバーをつないで、headless Chrome でチャットの往復・読むツール・確認のカードの承認と拒否・再読み込み・利用者の分離を通します (`AI_ROUTER_BIN` か `cargo build -p ai-router` が要ります)。
+- `chat/apps/chat-sdk-ts` の `pnpm test`: 偽の AI-Router (R6 の API を話す小さな HTTP サーバー) に対して、ターン・呼び手のツールの往復・カード (承認で 1 回だけ実行・拒否で何も実行しない)・`transcript_append` の送り返し・停止・つなぎ直し・遅れて来た読み手・短いトークン・アップロード・stdio の MCP を確かめます。
+- `chat/apps/example-minimal-chat` の `pnpm check:example`: 本物の `ai_router` を使い捨ての DB と別のポートで起こし (モデルだけ台本の偽物)、例のサーバーをつないで、headless Chrome でチャットの往復・読むツール・確認のカードの承認と拒否・再読み込み・利用者の分離を通します (`AI_ROUTER_BIN` か `cargo build -p ai-router` が要ります)。
 
 ## 予定
 

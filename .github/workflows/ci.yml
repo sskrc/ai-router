@@ -1,10 +1,12 @@
 # AI-Router の CI。RAG-System の CI から、AI-Router の分だけを持ってきた (ai-router-split-2026-11-02.md)。
 # - backend    : cargo test --workspace / cargo check --workspace --bins / cargo clippy -D warnings。
-#                ワークスペースは ai-contract・ai-host-contract・ai-router-client・llm-wire・ai-harness・ai-router・ai-router-core。
+#                ワークスペースは 2 つ。AI-Router の apps/backend-rs (ai-contract・ai-router-client・llm-wire・ai-router・ai-router-core) と、
+#                チャットの chat/apps/backend-rs (ai-harness・ai-host-contract)。router が harness を path で読むので、チャットの側も流す
+#                (chat-product-split-2026-11-07.md C0)。
 # - frontend   : 共通の部品 (@sskrc/ui-kit) を別のリポジトリ sskrc/ui-kit の Release から vendor/ に置き
-#                (ui-kit-assets.manifest.json の sha256。package.json がそれに合うことも見る)、直下の pnpm の workspace を入れて、
-#                chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く組み込みの例の headless Chrome での確かめ)・
-#                ai-types (typecheck)・管理画面・SDK・最小の例。
+#                (ui-kit-assets.manifest.json の sha256。package.json がそれに合うことも見る)、pnpm の workspace を 2 つ (直下と chat/) 入れて、
+#                直下: ai-types (typecheck)・管理画面。chat/: chat-ui (単独のビルド・1 ファイルの束・素の HTML に置く組み込みの例の
+#                headless Chrome での確かめ)・SDK・最小の例。
 # - router-e2e : 本物の ai_router を使い捨ての DB で起こし、最小の例と管理画面を headless Chrome で通す。
 # - ai-worker  : apps/ai-worker/tests (モデル無しで動く。torch・yomitoku が要る試験は飛ぶ)
 # - audit      : cargo audit / pnpm audit --prod / pip-audit。どれも失敗扱い。修正版の無いものだけ理由付きで除外する
@@ -44,7 +46,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/backend-rs
+          workspaces: |
+            apps/backend-rs
+            chat/apps/backend-rs
       - name: ffmpeg・exiftool・ImageMagick (テストが見本の音声・動画を作り、変換器の試験が使う)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libimage-exiftool-perl imagemagick
       - name: cargo test --workspace --lib
@@ -53,6 +57,12 @@ jobs:
         run: cargo check --workspace --bins --locked
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings
+      - name: チャットの workspace (chat/apps/backend-rs): cargo test --workspace --lib (feature ts の下の型の書き出しの試験も)
+        working-directory: chat/apps/backend-rs
+        run: cargo test --workspace --lib --locked --all-features
+      - name: チャットの workspace: cargo clippy
+        working-directory: chat/apps/backend-rs
+        run: cargo clippy --workspace --all-targets --all-features --no-deps --locked -- -D warnings
 
   frontend:
     name: frontend (pnpm)
@@ -67,7 +77,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            chat/pnpm-lock.yaml
       - name: 共通の部品の tarball (sskrc/ui-kit の Release。ui-kit-assets.manifest.json)
         env:
           GH_TOKEN: ${{ secrets.UI_KIT_ASSETS_TOKEN }}
@@ -75,8 +87,11 @@ jobs:
           python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json
           python3 scripts/vendor-packages.py check
       - run: pnpm install --frozen-lockfile
+      - name: chat/ の pnpm の workspace (chat-ui・SDK・最小の例。ui-kit は上の vendor/、ai-types は直下の apps/ai-types を読む)
+        run: pnpm install --frozen-lockfile
+        working-directory: chat
       - name: chat-ui (eslint / tsc / vitest と、パッケージ単独のビルド・1 ファイルの束)
-        working-directory: apps/chat-ui
+        working-directory: chat/apps/chat-ui
         run: |
           pnpm lint
           pnpm typecheck
@@ -84,7 +99,7 @@ jobs:
           pnpm build
           pnpm build:bundle
       - name: chat-ui の組み込みの例 (素の HTML に <ai-chat> を置き、headless Chrome で送信・応答・承認カードまで動かす。google-chrome が要る)
-        working-directory: apps/chat-ui
+        working-directory: chat/apps/chat-ui
         run: pnpm check:example
       - name: ai-types (Rust の試験が書き出した型が単独で通ること)
         working-directory: apps/ai-types
@@ -97,14 +112,14 @@ jobs:
           pnpm test
           pnpm build
       - name: SDK (eslint / tsc / vitest / build)
-        working-directory: apps/ai-router-sdk-ts
+        working-directory: chat/apps/chat-sdk-ts
         run: |
           pnpm lint
           pnpm typecheck
           pnpm test
           pnpm build
       - name: 最小の例 (eslint / tsc)
-        working-directory: apps/example-minimal-chat
+        working-directory: chat/apps/example-minimal-chat
         run: |
           pnpm lint
           pnpm typecheck
@@ -121,12 +136,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            chat/pnpm-lock.yaml
       - name: 共通の部品の tarball (sskrc/ui-kit の Release。ui-kit-assets.manifest.json)
         env:
           GH_TOKEN: ${{ secrets.UI_KIT_ASSETS_TOKEN }}
         run: python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json
       - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: chat
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -138,7 +157,7 @@ jobs:
         working-directory: apps/ai-router-admin
         run: pnpm build
       - name: 例を本物のルーターにつないで動かす (headless Chrome で往復・カードの承認と拒否・利用者の分離)
-        working-directory: apps/example-minimal-chat
+        working-directory: chat/apps/example-minimal-chat
         env:
           AI_ROUTER_BIN: ${{ github.workspace }}/apps/backend-rs/target/debug/ai_router
         run: pnpm check:example
@@ -212,6 +231,9 @@ jobs:
       - name: cargo audit
         working-directory: apps/backend-rs
         run: cargo audit
+      - name: cargo audit (チャットの workspace)
+        working-directory: chat/apps/backend-rs
+        run: cargo audit
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: package.json
@@ -220,6 +242,9 @@ jobs:
           node-version: 22
       - name: pnpm audit --prod
         run: pnpm audit --prod --audit-level high
+      - name: pnpm audit --prod (チャットの workspace)
+        run: pnpm audit --prod --audit-level high
+        working-directory: chat
       - name: pip-audit (ハッシュ付きの一覧。scripts/audit-deps.sh python と同じ)
         run: |
           python3 -m venv /tmp/pip-audit

@@ -6,7 +6,11 @@
 #   scripts/pack-crates.sh [OUT_DIR]       (default: dist-packages/)
 #
 # The tarball unpacks to ai-router/, laid out as this repository is (ai-contract
-# reads deploy/ai-services.json by a relative path), and is its own workspace:
+# reads deploy/ai-services.json by a relative path), and is its own workspace.
+# ai-host-contract is the chat's crate (chat/apps/backend-rs/host-contract, a workspace
+# of its own since C0 of chat-product-split-2026-11-07.md); it is packed here until the
+# chat's repository (D1) has its own Release, and goes where it was, next to the
+# crate it builds on:
 #
 #   ai-router/apps/backend-rs/Cargo.toml    workspace root (so a workspace around
 #                                           the app does not claim the crates:
@@ -28,6 +32,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 crates="$root/apps/backend-rs"
+chat_crates="$root/chat/apps/backend-rs"
 out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$crates/Cargo.toml" | head -1)"
 rust_version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' "$crates/Cargo.toml" | head -1)"
@@ -39,7 +44,9 @@ top="$stage/ai-router/apps/backend-rs"
 mkdir -p "$top/router" "$stage/ai-router/deploy"
 for member in contract host-contract router/client llm-wire; do
   mkdir -p "$top/$member"
-  cp -r "$crates/$member/Cargo.toml" "$crates/$member/src" "$top/$member/"
+  from="$crates"
+  [ "$member" != host-contract ] || from="$chat_crates"
+  cp -r "$from/$member/Cargo.toml" "$from/$member/src" "$top/$member/"
 done
 cp "$root/deploy/ai-services.json" "$stage/ai-router/deploy/"
 
@@ -49,6 +56,8 @@ root, version, rust_version = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3
 for member in ("contract", "host-contract", "router/client", "llm-wire"):
     path = root / member / "Cargo.toml"
     text = path.read_text()
+    # host-contract reads ai-contract from AI-Router's tree by a path that leaves chat/; here it is the neighbour.
+    text = text.replace('path = "../../../../apps/backend-rs/contract"', 'path = "../contract"')
     text = text.replace("rust-version.workspace = true", f'rust-version = "{rust_version}"')
     text = text.replace("\nversion.workspace = true", f'\nversion = "{version}"')
     text = text.replace("[lints]\nworkspace = true\n", "[lints.clippy]\ntoo_many_arguments = \"allow\"\nresult_large_err = \"allow\"\n")

@@ -2,17 +2,20 @@
 #
 # - contract (ai-contract): what AI-Router answers and how it is asked, as plain
 #   types. The app that calls it and the server both build on it.
-# - host-contract (ai-host-contract): what an app that hosts a turn reads and
-#   writes (its tools, the events, how a tool fails).
 # - router/client (ai-router-client): the typed client of the API.
 # - llm-wire (llm-wire): the wire of the LLM APIs (a row ready to call, each
 #   family's wire), which knows no queue; a chat server takes it too.
-# - harness (ai-harness): the chat's loop and the tools it runs itself.
 # - router (ai-router): the server.
 # - core (ai-router-core): the foundations the server and the harness build on. A copy
 #   of the first app's foundations, kept apart from it (ai-router-split-2026-11-02.md).
+#
+# Not members: the chat's loop (ai-harness) and what an app that hosts a turn reads
+# and writes (ai-host-contract). They are in `chat/apps/backend-rs`, a workspace of
+# its own (chat-product-split-2026-11-07.md C0). The router reads the harness by a
+# path dependency until A1, and `chat/` is not under this directory, so this
+# workspace does not claim them.
 [workspace]
-members = ["core", "contract", "host-contract", "llm-wire", "router", "router/client", "harness"]
+members = ["core", "contract", "llm-wire", "router", "router/client"]
 resolver = "2"
 
 [workspace.package]

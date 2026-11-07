@@ -31,8 +31,9 @@ ai-router-core = { path = "../core" }
 # written once, in the client (ai-router-2026-11-01.md C1).
 ai-router-client = { path = "client" }
 # The chat's harness, which the turn API runs (ai-router-2026-11-01.md R6). It
-# builds on ai-router-core alone, as this crate does.
-ai-harness = { path = "../harness" }
+# lives in `chat/` (its own workspace) since C0 of chat-product-split-2026-11-07.md;
+# this path goes when A1 takes `turns` out.
+ai-harness = { path = "../../../chat/apps/backend-rs/harness" }
 # The wire of the LLM APIs, which knows no queue: the compatible API calls the
 # rows through it, the queue here in front of it.
 llm-wire = { path = "../llm-wire" }
@@ -64,7 +65,7 @@ toml = { version = "1.1", default-features = false, features = ["std", "serde", 
 [dev-dependencies]
 # The engines that speak the protocols of the heavy services, for the tests.
 ai-router-core = { path = "../core", features = ["test-support"] }
-ai-harness = { path = "../harness", features = ["test-support", "ts"] }
+ai-harness = { path = "../../../chat/apps/backend-rs/harness", features = ["test-support", "ts"] }
 # The TypeScript types of the turn API, written into `apps/ai-types` by a test of
 # `turns::wire` (ai-types-turn-events-2026-11-01.md).
 ts-rs = "12.0.1"

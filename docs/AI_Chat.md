@@ -11,7 +11,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 実装の主な参照先:
 
-- `apps/backend-rs/harness/` (クレート `ai-harness`、`ai-router-core` と LLM の API の口 `llm-wire` に頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
+- `chat/apps/backend-rs/harness/` (クレート `ai-harness`、`ai-router-core` と LLM の API の口 `llm-wire` に頼る。ループと、ハーネスが自分で走らせるツールは全部ここ。経緯は [ai-harness-crate-2026-11-01.md](AI/prs/ai-harness-crate-2026-11-01.md)):
   - `contract.rs` / `host_tools.rs` / `tool_index.rs`: 呼び手との取り決め (`HostToolSpec`・`HostToolOutcome`・`ApprovalCard`・trait `HostTools`)、ターンが持つ呼び手の組 (`HostToolSet`)、名前でツールの事実を引く索引 (`ToolIndex`)
   - `ports.rs` / `loop_context.rs`: ループが頼む口 (設定・確認待ちのカードの店・会話のファイルの店・呼び手を作る口 `OwnHosts`・`run_code` の入出力 `CodeFiles`・画像の写し `ImageCopies`・死活 `Reachability`) と、ループの文脈 (`ChatContext`・`ChatState`)
   - `turn_loop.rs` / `agent_step.rs` / `llm_calls.rs`: ターンのループ (`run_turn`)、1 段、行の選び方と呼び出し
@@ -26,7 +26,7 @@ AI 機能全体 (RAG インデックス・OCR・文字起こし・写真 AI) の
 
 ## 実行フロー
 
-エージェントループ (モデルに聞き、ツールを走らせる往復) は AI-Router で動きます (段 C3)。この backend は、ターンを AI-Router の `POST /v1/turns` で頼み、流れを画面へ中継し、ファイルのツール (`FsHost`) を AI-Router の頼みで走らせ、会話を保存する「呼び手」です。詳しくは次の「AI-Router で動くターン」。以下のループの説明 (ツールの並列・束・方針など) は、AI-Router の中のハーネス (`apps/backend-rs/harness/`) のことで、設定は AI-Router の TOML (`[harness]`・`[turns]`) にあります。
+エージェントループ (モデルに聞き、ツールを走らせる往復) は AI-Router で動きます (段 C3)。この backend は、ターンを AI-Router の `POST /v1/turns` で頼み、流れを画面へ中継し、ファイルのツール (`FsHost`) を AI-Router の頼みで走らせ、会話を保存する「呼び手」です。詳しくは次の「AI-Router で動くターン」。以下のループの説明 (ツールの並列・束・方針など) は、AI-Router の中のハーネス (`chat/apps/backend-rs/harness/`) のことで、設定は AI-Router の TOML (`[harness]`・`[turns]`) にあります。
 
 モデルの応答にツール呼び出しがある限り、ツールを実行して結果を返すことを繰り返します。
 
@@ -154,7 +154,7 @@ AI-Router は、設定 `AI_ROUTER_SEARXNG_URL` (または `[harness] searxng_url
 AI-Router の設定ファイルの `[harness] web_search` を切ると、`web_search` は公開しません (AI-Router の設定ファイルの `[harness.mcp_servers]` (空なら MCP は使いません) とは別のスイッチです)。
 ### `http_request`
 
-公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`apps/backend-rs/harness/src/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(AI-Router の設定ファイルの `[turns] http_request`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
+公開ウェブへ HTTP 要求を送るツールです (`curl` のようなもの。`chat/apps/backend-rs/harness/src/http_request.rs`)。管理者が設定「AI チャット › チャットに http_request を使わせる」(AI-Router の設定ファイルの `[turns] http_request`) を入れるまでは出ません。定義は省く側 (`tool_search` で読み込む) です。
 
 - 引数: `url` (必須)・`method` (GET・HEAD・POST・PUT・PATCH・DELETE、既定 GET)・`headers` (名前: 値、20 個まで)・`body` (256 KB まで。GET と HEAD には付けられない)・`max_bytes` (応答を読む上限、既定と最大は 1 MB)。
 - 行き先: `http`・`https` の完全な URL で、ポートは 80/443、認証情報なし、プライベート・ループバック・リンクローカルのアドレスを書いたものは不可 (`2130706433` や `0x7f.1` のような別の書き方も、URL の解釈で `127.0.0.1` になるので不可)。yt-dlp の `AI_YTDLP_ALLOW_PRIVATE_URLS` は、このツールには効きません。
@@ -179,7 +179,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 サブエージェントには渡しません。子の報告を読むのは親のモデルで、利用者の口調の好みは報告を曲げるだけだからです。
 管理者は設定「AI チャット › 利用者ごとの指示を使う」(`FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED`、既定 true) で機能ごと切れます。切ると、誰の指示もターンに入らず、設定の欄も消えます。
 
-チャットの画面が自分で読み込む画像は、チャットの添付と図 (`/api/fs/ai/chat/attachments/<id>`)、このページが作った `data:`・`blob:` だけです (security-review-2026-10-07.md SC-52・SC-53。`apps/chat-ui/src/chatImagePolicy.ts`)。回答・サブエージェントの報告・ツールのトレースの画像の格子 (`web_search` と MCP の画像の結果) は、それ以外を画像として読みません。`web_search` のサムネイルは、サーバーが公開の Web だけに出る取得 (`Clients::egress`) で取り、変換用の利用者の ImageMagick で長辺 320px の WebP に作り直して、ターンの assistant の行の添付にします (`thumbnail_id`、同時 6・1 枚 2 MiB・全体 6 秒まで)。格子はその添付だけを描き、押すと元のページを開きます。取れなかった結果は描きません (chat-ui-feedback-2026-10-29.md U7。前は外部の URL を読まないので、全部が空の枠でした)。モデルが書いた画像やツールが返した URL は、クリック無しに読み込まれます。外部の URL なら読んだ内容を外へ送れ、同じオリジンの `/api/` なら Cookie 付きの GET になるためです。
+チャットの画面が自分で読み込む画像は、チャットの添付と図 (`/api/fs/ai/chat/attachments/<id>`)、このページが作った `data:`・`blob:` だけです (security-review-2026-10-07.md SC-52・SC-53。`chat/apps/chat-ui/src/chatImagePolicy.ts`)。回答・サブエージェントの報告・ツールのトレースの画像の格子 (`web_search` と MCP の画像の結果) は、それ以外を画像として読みません。`web_search` のサムネイルは、サーバーが公開の Web だけに出る取得 (`Clients::egress`) で取り、変換用の利用者の ImageMagick で長辺 320px の WebP に作り直して、ターンの assistant の行の添付にします (`thumbnail_id`、同時 6・1 枚 2 MiB・全体 6 秒まで)。格子はその添付だけを描き、押すと元のページを開きます。取れなかった結果は描きません (chat-ui-feedback-2026-10-29.md U7。前は外部の URL を読まないので、全部が空の枠でした)。モデルが書いた画像やツールが返した URL は、クリック無しに読み込まれます。外部の URL なら読んだ内容を外へ送れ、同じオリジンの `/api/` なら Cookie 付きの GET になるためです。
 
 ## 共通仕様
 
@@ -229,7 +229,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 回答はモデルが書くそばから回答欄に流れます (`draft_token`)。SSE の粒度は、モデルのストリームの 1 チャンクが 1 イベントです (分け直さない)。
 
-画面へ流す出来事の型は、サーバーの Rust (`apps/backend-rs/harness/src/wire.rs` の `LoopEvent` と、ツールの結果 `ToolResult`) から試験が書き出します (`apps/ai-types/src/turn.generated.ts` の `ScreenEvent`、`@sskrc/ai-router-types/turn`)。チャットは、この型で出来事を読みます (`apps/chat-ui/src/chatStreamEvents.ts`)。AI-Router の流れの出来事 (`TurnStreamEvent`) とは、ループが作る出来事 (`thinking`・`tool_draft`・`tool_start`・`assistant_text`・`context`・`todo`・`status`・`subagent_*`) の型が同じで、名前と形が違うのは次の 3 つです。`draft_token`・`token` は AI-Router では `content`。`tool_result`・`tool_error` は `tool_end` (`ok` つき) で、カード (`pending_operation`) は `approval_required`・`ask_user` の別の出来事になります。会話の行を書くサーバーが言う `session`・`tool_progress`・`metadata`・`done` は、AI-Router は流しません (`turn_started`・`files`・`error`・`turn_end`・`operation_done`・`host_tool_call` は AI-Router だけの出来事です)。
+画面へ流す出来事の型は、サーバーの Rust (`chat/apps/backend-rs/harness/src/wire.rs` の `LoopEvent` と、ツールの結果 `ToolResult`) から試験が書き出します (`apps/ai-types/src/turn.generated.ts` の `ScreenEvent`、`@sskrc/ai-router-types/turn`)。チャットは、この型で出来事を読みます (`chat/apps/chat-ui/src/chatStreamEvents.ts`)。AI-Router の流れの出来事 (`TurnStreamEvent`) とは、ループが作る出来事 (`thinking`・`tool_draft`・`tool_start`・`assistant_text`・`context`・`todo`・`status`・`subagent_*`) の型が同じで、名前と形が違うのは次の 3 つです。`draft_token`・`token` は AI-Router では `content`。`tool_result`・`tool_error` は `tool_end` (`ok` つき) で、カード (`pending_operation`) は `approval_required`・`ask_user` の別の出来事になります。会話の行を書くサーバーが言う `session`・`tool_progress`・`metadata`・`done` は、AI-Router は流しません (`turn_started`・`files`・`error`・`turn_end`・`operation_done`・`host_tool_call` は AI-Router だけの出来事です)。
 そのステップがツールを呼んだとき、または上の差し戻しに当たったときは、流した文章を回答欄から外してトレースに移します (`assistant_text`)。差し戻したものは点線の枠に理由を添えて表示し、読み込み直しても残ります。
 この流し方を変える設定はありません。
 
@@ -322,7 +322,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### 呼び手のツール
 
-チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`apps/backend-rs/harness/src/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、AI-Router のターン API の `tools` です (RAG-System も `FsHost` をこの道で渡します)。画面や RAG-System の API からは、アプリのツールは渡せません。
+チャットを呼ぶアプリは、組み込みのツールのほかに、自分のツールをターンに渡せます (ai-router-2026-11-01.md B3a、`chat/apps/backend-rs/harness/src/host_tools.rs`)。ファイルのツール (`search_rag`・`read_file`・`edit_file_*`・`write_file`・`move_file`・`delete_file`・`create_directory`・`photo_search`・`save_chat_files`・`present_files` など 17 個) も、この形で渡しています (B3b、サーバー自身の呼び手 `FsHost`、`apps/backend-rs/src/ai_chat/fs_host.rs`。下の「ファイルのツールは `FsHost`」)。アプリが渡す道は、AI-Router のターン API の `tools` です (RAG-System も `FsHost` をこの道で渡します)。画面や RAG-System の API からは、アプリのツールは渡せません。
 
 - ツール 1 つは `HostToolSpec`: `name`・`description`・`input_schema` に、`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (確認待ちのカードの中身を呼び手が作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (画面での名前) を持ちます。
 - 名前が組み込みのツール・MCP のツール (`mcp__…`)・`tool_search` とぶつかる、呼び手の間で重なる、モデルが呼べない綴り (`[A-Za-z0-9_-]` で 64 文字まで) の場合、`HostToolSet::new` が断り、ターンは始まりません (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate`)。
@@ -332,7 +332,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 - 「常に許可」の鍵は `host:<呼び手の id>:<カードの approval_key>` です (カードに書かれている。`approval_key` が無ければツールの名前)。呼び手が組み込みのツールの鍵と同じ綴りを書いても、通りません。
 - カードのクリックは、ターンとは別のリクエストです。ターンが始まるとき、そのターンの呼び手を (利用者, 呼び手の id) で覚え、カードを承認すると、その呼び手に `execute` を頼みます。再起動すると呼び手のつながりは消えるので、再起動の前に作ったカードは「つながっていません」で断り、カードは残ります。
 - 型 (`ApprovalCard` ほか) は `apps/ai-types/src/hostTools.generated.ts` (`@sskrc/ai-router-types`) に、試験が書き出します。
-- 画面は、カードを次のように描きます (ai-router-2026-11-01.md F4、`apps/chat-ui/src/ApprovalCard.tsx`)。見出し (「実行確認が必要です」) と「実行」「常に許可」「却下」のボタンはチャットのもので、どのカードも同じです。その間の本文は、`ChatHost.cardKinds` (種類 → 描く部品) に登録された描き方で描きます。引く名前は、アプリのカード (`host_tool`) ではそのアプリが付けた `ApprovalCard::kind`、サーバー自身の確認待ち (編集・移動・MCP など) ではその操作の `kind` です。登録の無い種類は、汎用の描き方で `title`・`summary`・`preview` を描きます。`preview` は `format` で描き分け、`diff` は差分 (+/− の行数つき)、`markdown` は返事と同じ Markdown (画像は、チャットが読み込んでよい所のものだけ)、`json` は送る引数、`text` はそのままの文字です。長い中身は 8 行か 800 文字から先を畳みます。`json` は、キーの名前に `secret`・`token`・`password`・`api_key`・`authorization`・`cookie`・`session`・`credential` などを含む値を `[伏せ字: N 文字]` に伏せます (MCP のカードと同じ決まり)。RAG-System は、自分の操作の種類 (ファイルのツール・MCP・生成など) を `components/RagSystemChat/ragCardKinds.ts` で登録しています。
+- 画面は、カードを次のように描きます (ai-router-2026-11-01.md F4、`chat/apps/chat-ui/src/ApprovalCard.tsx`)。見出し (「実行確認が必要です」) と「実行」「常に許可」「却下」のボタンはチャットのもので、どのカードも同じです。その間の本文は、`ChatHost.cardKinds` (種類 → 描く部品) に登録された描き方で描きます。引く名前は、アプリのカード (`host_tool`) ではそのアプリが付けた `ApprovalCard::kind`、サーバー自身の確認待ち (編集・移動・MCP など) ではその操作の `kind` です。登録の無い種類は、汎用の描き方で `title`・`summary`・`preview` を描きます。`preview` は `format` で描き分け、`diff` は差分 (+/− の行数つき)、`markdown` は返事と同じ Markdown (画像は、チャットが読み込んでよい所のものだけ)、`json` は送る引数、`text` はそのままの文字です。長い中身は 8 行か 800 文字から先を畳みます。`json` は、キーの名前に `secret`・`token`・`password`・`api_key`・`authorization`・`cookie`・`session`・`credential` などを含む値を `[伏せ字: N 文字]` に伏せます (MCP のカードと同じ決まり)。RAG-System は、自分の操作の種類 (ファイルのツール・MCP・生成など) を `components/RagSystemChat/ragCardKinds.ts` で登録しています。
 - 呼び手の答えには、ほかに次の欄があります。`done` の `sources` (答えの根拠として画面に並べるもの)・`images` (モデルに見せる画像、base64)・`data` (結果のほかの欄。画面のイベントにそのまま出る)、`failed` の `message_without_content` (読みを確認する行へは、ファイルの中身を引いた文)、カードの `fields` (呼び手が自分の描き方を登録した `kind` の、描くための欄)。`preview` への `done` は「承認するものが無い」(フォルダが既にある、など) で、カードは作りません。
 - この段では、タスクの子 (`task`) には、サーバー自身の呼び手 (ファイル) のツールだけを渡し、アプリが渡したツールは渡しません。
 
@@ -359,13 +359,13 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 
 ### チャットの画面を組み込む (カスタム要素 `<ai-chat>`)
 
-チャットの画面は `apps/chat-ui` (`@rag-system/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `apps/chat-ui/README.md`)。
+チャットの画面は `chat/apps/chat-ui` (`@rag-system/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `chat/apps/chat-ui/README.md`)。
 
 - 要素は light DOM に描き、`import '@rag-system/chat-ui/register'` で登録します。属性 (`theme`・`locale`・`embedded`・`autofocus`・`selected-file-uuid`) と、プロパティ `transport` (`ChatTransport`。必須)・`host` (`ChatHost` のうちアプリが持つ分。残りは何も描かない既定)・`colors` (`--chat-*` の変数) を受けます。
 - 訳は要素が自分の i18next の実体で持つので、ページに i18next が無くても動きます。RAG-System のように React でチャットを持つアプリは、ui-kit とチャットの訳の束を自分の i18next に足します。
 - シミュレーションのページは、パッケージが配ります (次の `create_simulation` の節)。場所は `ChatHost.simulationPage` で渡し、既定はありません。
 - 要素が `<body>` から外れると、React の root・ダイアログ・キーボードの listener を全部片づけます。複数の要素は互いに独立です。
-- `apps/chat-ui/examples/plain-html/` が、台本で答える `ChatTransport` で素の HTML のページにチャットを置いた最小の例で、`pnpm check:example` が headless Chrome で、送信・応答・承認カード・インラインの script と style が無いことまで確かめます。
+- `chat/apps/chat-ui/examples/plain-html/` が、台本で答える `ChatTransport` で素の HTML のページにチャットを置いた最小の例で、`pnpm check:example` が headless Chrome で、送信・応答・承認カード・インラインの script と style が無いことまで確かめます。
 
 ## RAG 検索ツール
 
@@ -574,7 +574,7 @@ UUID、inode、`file_uuid`、`source_uuid`、`job_id`、確認待ちの `operati
 
 ### 確認の 2 段 (ask / full) と「常に許可」
 
-入力欄のチップで権限モードを切り替えます (`ChatRequest.permission_mode`。実装は `apps/backend-rs/harness/src/approval.rs`)。
+入力欄のチップで権限モードを切り替えます (`ChatRequest.permission_mode`。実装は `chat/apps/backend-rs/harness/src/approval.rs`)。
 
 | モード | 破壊的なツールの振る舞い |
 | --- | --- |
@@ -769,11 +769,11 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 複数手順の依頼で、モデル自身が作業リストを持つためのツールです (OpenCode の `todowrite` に倣う)。毎回リスト全体を送り (差分ではない)、サーバーはそのターンの `ChatSessionState.todos` を置き換えて `{"type":"todo","items":[...]}` を SSE で流します。UI は吹き出しの上にチェックリストとして表示し、以後のツール結果の `workflow_state.todos` にも入ります。
 
-引数: `todos` — `{id?, content, status: pending|in_progress|completed|cancelled, priority?}` の配列 (最大 30 件)。実装は `apps/backend-rs/harness/src/todo_tool.rs`。
+引数: `todos` — `{id?, content, status: pending|in_progress|completed|cancelled, priority?}` の配列 (最大 30 件)。実装は `chat/apps/backend-rs/harness/src/todo_tool.rs`。
 
 ### `ask_user`
 
-モデルが作業の途中でユーザーに質問し、答えを待つためのツールです (chat-ask-user-2026-10-29.md)。実装は `apps/backend-rs/harness/src/ask_user.rs`、画面は `QuestionCard.tsx`。
+モデルが作業の途中でユーザーに質問し、答えを待つためのツールです (chat-ask-user-2026-10-29.md)。実装は `chat/apps/backend-rs/harness/src/ask_user.rs`、画面は `QuestionCard.tsx`。
 依頼の解釈で結果が変わる分かれ目があり、ツールで調べても決められないときだけ使うよう、プロンプトで案内します (調べれば分かることを聞かない・確認待ちになる操作の前に「実行してよいか」を聞かない・秘密を聞かない)。
 
 引数: `questions` — 1〜3 個の問いの配列。
@@ -801,7 +801,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 ### `task` (サブエージェント)
 
-委任できる LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループなど) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `apps/backend-rs/harness/src/subagent.rs`。
+委任できる LLM 行が 2 本以上あるときだけ公開されます。別の行 (別 GPU グループなど) で独立した文脈のループを回し、最終報告だけが親のツール結果として返ります (OpenCode の `task` と `explore` / `general` エージェントに倣う)。実装は `chat/apps/backend-rs/harness/src/subagent.rs`。
 
 委任できる行は、会話のモデルの行で決まります (`delegable_rows`、security-review-2026-10-06.md SR-45)。この機械の行と、ほかのノードの行 (私設のアドレスや、ドットの無い名前・`.local`・`.lan`・`.internal`・`.ts.net` などの名前) には、いつでも委任できます。外部の API の行 (公開のアドレスやドット付きの名前) へは、会話のモデルが同じ API (スキーム・ホスト・ポートが同じ) の行のときだけ委任できます。子は利用者のファイルを読み、読んだ内容をその行へ送ります。会話に選んだのと別の提供元へ、それを持ち出させないためです。外部の API へ委任したいときは、チャットのモデルにその行を選びます。モデルが `model_id` で外部の API の行を名指ししても、エラーを返します。
 
@@ -825,7 +825,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 
 ### `create_simulation`
 
-動かして見せるページ (物理・アルゴリズム・グラフなど) を、会話の中に出すツールです (`apps/backend-rs/harness/src/simulation.rs`)。定義は省く側 (`tool_search` で読み込む) です。
+動かして見せるページ (物理・アルゴリズム・グラフなど) を、会話の中に出すツールです (`chat/apps/backend-rs/harness/src/simulation.rs`)。定義は省く側 (`tool_search` で読み込む) です。
 
 - 引数: `title` (80 字まで)・`html` (JS と CSS を中に書いた 1 つの HTML、200 KB まで。超えると断り、短くするよう返す)。外のファイル・CDN・`fetch`・フォームの送信は使えないとモデルに伝え、それらしい書き方があれば結果に注意を添える。
 - 保存: ページは会話のメッセージの添付 (`kind=document`、`text/html`) として置き、トレースには id・題・大きさだけを入れる (`run_code` の図と同じ。トレースの列は 512K 字を超えると列ごと消えるため)。ファイルとしては書かない (確認待ちもない)。会話を消すと一緒に消える。保存されていない会話では出せない。
@@ -837,7 +837,7 @@ SEARCH/REPLACE 形式、または `search` / `replace` で部分置換します�
 1. アプリが枠に入れるのは `simulation-host.html` (サンドボックス、opaque origin。RAG-System では `/simulation-host.html`)。ここは、中の枠 (`simulation-frame.html`) を作って文書を渡す自分の小さなスクリプトだけを動かし、`frame-src 'self'` を持つ。ページが自分の枠を別のアドレスへ送る (`location.href = 'https://…?d=読んだ中身'`) のは、CSP の指示では止められず、**その枠を持つページの `frame-src` だけが止める** (試験で確かめた。Navigation API は、サンドボックスの枠の cross-origin の移動では発火しないので使えない)。そのためにアプリが直接ではなく、このページを挟む。
 2. その中の `simulation-frame.html` が、モデルの書いたページを書き込まれて動く。サンドボックスに `allow-same-origin` が無く (セッションもストレージも親の文書も読めない)、ポップアップ・フォーム・上の画面の移動も無い。CSP は `default-src 'none'` で、インラインのスクリプトとスタイルと、`data:`・`blob:` の画像・音・フォントだけを許す。`fetch`・XHR・WebSocket・EventSource・ビーコン・画像・スクリプト・スタイルシート・フレーム・ワーカー・フォームの送信は、どれも外へ出ない。
 
-2 つのページ (とホストページの `simulation-host.js`) は**チャットのパッケージが配ります** (`apps/chat-ui/assets/`、`@rag-system/chat-ui/assets/…` の `exports`)。置き場所は組み込む側が `ChatHost.simulationPage` (ホストページの URL) で渡し、**既定はありません**。渡さないアプリのカードは「このアプリでは使えません」と言い、ソースの表示だけが残ります。RAG-System は `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、パッケージの `exports` 越しにこの 3 つのファイルを束 (dev ではサーバーの応答) に入れ、ルートに置きます。リポジトリに写しはありません。方針はアプリの持ち物で、組み込む側がこのページを配って満たすことは `apps/chat-ui/README.md` にあります。
+2 つのページ (とホストページの `simulation-host.js`) は**チャットのパッケージが配ります** (`chat/apps/chat-ui/assets/`、`@rag-system/chat-ui/assets/…` の `exports`)。置き場所は組み込む側が `ChatHost.simulationPage` (ホストページの URL) で渡し、**既定はありません**。渡さないアプリのカードは「このアプリでは使えません」と言い、ソースの表示だけが残ります。RAG-System は `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、パッケージの `exports` 越しにこの 3 つのファイルを束 (dev ではサーバーの応答) に入れ、ルートに置きます。リポジトリに写しはありません。方針はアプリの持ち物で、組み込む側がこのページを配って満たすことは `chat/apps/chat-ui/README.md` にあります。
 
 両方の方針は `deploy/content-security-policies.env` の `SIMULATION_HOST_CONTENT_SECURITY_POLICY`・`SIMULATION_FRAME_CONTENT_SECURITY_POLICY` に 1 つずつあり、Caddy (`80-caddy.sh` の `FRONTEND_OWN_POLICY_FILES`) が 2 つのページに付けます。DNS の先読みと `Referer` も止めるため、`X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` を付けます。vite の開発サーバーはヘッダーを送らないので、各ページが同じ方針を `<meta>` にも持ち、試験が 2 つを突き合わせています。
 
@@ -929,7 +929,7 @@ URL のメディア情報を取得します。
 制限:
 
 - `yt-dlp` は AI-Router が動く機械の PATH 上に必要。`ai-router-setup.sh` が apt ではなく pip で専用 venv (`/var/lib/ai-router-state/yt-dlp-venv`) に入れ、`/usr/local/bin/yt-dlp` へリンクする
-- 版は依存まで `deploy/yt-dlp/requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root の AI-Router が実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](setup.md))
+- 版は依存まで `chat/deploy/yt-dlp/requirements.txt` にハッシュ付きで固定する (毎日の自動更新は 2026-10-07 にやめた。root の AI-Router が実行するものを、確かめずに PyPI から上げていたため)。サイトの仕様変更で動かなくなったら、一覧を作り直してセットアップを流す ([setup.md](setup.md))
 - 情報取得・検索・ダウンロードに時間の上限は無い (yt-dlp の終了を待つ)。ダウンロードは「実行」のリクエストとは別のタスクで走り、タブを閉じても止まらない
 - 最大ファイルサイズは、トークンのファイルの置き場の上限 (`files_bytes`) です
 - `save_to_storage=false` のような使い方は不可。保存前提

@@ -1,0 +1,15 @@
+# cargo-audit configuration (the same rule as AI-Router's apps/backend-rs/.cargo/audit.toml).
+#
+# Only advisories with **no fixed release** belong here, each with the reason
+# it cannot be acted on and what makes it survivable. Anything that can be
+# upgraded must be upgraded instead, so `cargo audit` stays a signal rather
+# than a wall of known noise.
+
+[advisories]
+ignore = [
+    # users 0.11.0 — `get_user_groups` appends `root` to every listing. No fixed
+    # release (the crate is unmaintained). The harness looks a user up by name
+    # only (`get_user_by_name`, harness/src/mcp.rs) and starts the child with
+    # `setpriv --clear-groups`, so the listing is never read.
+    "RUSTSEC-2025-0040",
+]

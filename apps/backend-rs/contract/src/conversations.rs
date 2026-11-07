@@ -1,8 +1,8 @@
 //! A conversation as the chat's screen reads it: the list's rows, a message as
 //! the thread draws it, the page that opens one, and the folded parts fetched
 //! when a message's panel is opened (chat-history-light-2026-10-23.md). The
-//! chat (`apps/chat-ui`) reads these from the app that hosts it, and the SDK
-//! (`apps/ai-router-sdk-ts`) writes them for an app that has none; the
+//! chat (`chat/apps/chat-ui`) reads these from the app that hosts it, and the SDK
+//! (`chat/apps/chat-sdk-ts`) writes them for an app that has none; the
 //! TypeScript is written by this crate's test.
 //!
 //! What the app keeps beside them (the id AI-Router knows an attachment by,

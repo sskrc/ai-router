@@ -1,0 +1,36 @@
+# The chat's crates: the loop of a turn and the tools it runs itself (harness),
+# and what an app that hosts a turn reads and writes (host-contract). Its own
+# Cargo workspace, because `chat/` is the tree of a repository of its own (D1 of
+# chat-product-split-2026-11-07.md); the server, the client and the foundation
+# (`server`, `client`, `base`) join the members as the steps C1 and B1 write them.
+#
+# Until then the harness reads three crates of AI-Router by a path that leaves
+# `chat/`: `ai-contract`, `llm-wire` (the two the chat is to read) and
+# `ai-router-core`, which C2 and B1 take away. `guards.rs` of the harness
+# lists them, with the step that ends each.
+#
+# AI-Router's workspace (`apps/backend-rs`) does not hold these two: its router
+# (`turns`) reads the harness by a path dependency until A1 takes `turns` out.
+# A package is claimed by the nearest `[workspace]` above it, and `chat/` is not
+# under `apps/backend-rs`, so the two workspaces do not meet.
+[workspace]
+members = ["harness", "host-contract"]
+resolver = "2"
+
+[workspace.package]
+# The same as AI-Router's (apps/backend-rs/Cargo.toml): the crates are moved, not
+# renamed, and the harness and the router are built in one tree until A1. The
+# tarball of the crates (scripts/pack-crates.sh) writes the version of
+# AI-Router's workspace into host-contract too.
+version = "0.2.0"
+rust-version = "1.93"
+
+# CI runs clippy with -D warnings; these two are off on purpose rather than
+# silenced one by one (the same two as AI-Router's).
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+result_large_err = "allow"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
