@@ -1,7 +1,7 @@
 # チャットを AI-Router から別のプロダクトに分ける (2026-11-07)
 
 元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)・[rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) (§1 がチャットの側)。
-AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が持つ。
+AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が、Web 検索のサービスは [ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md) が持つ。
 前の方針: [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。この文書は、そのうち次を覆す。§1 の表 (AI-Router がハーネスを持つ)・§5 のトークンの方針の `tools` と `mcp_servers`・§7 (ターン API を AI-Router が出す)・段 F と D1 (チャットの部品と SDK を AI-Router が配る)。覆すのは置き場所だけで、§7 の呼び手のツールの仕組みは ai-chat に引き継ぐ (§1 の「アプリ固有のツール」)。
 
 ## 決めたこと (2026-11-07、利用者)
@@ -41,7 +41,7 @@ RAG-System は 2 か所につなぐ。チャットはチャットサーバーへ
 | `turns/media.rs` (メディアの道具) | チャットサーバー。AI-Router の HTTP API (`/v1/audio/transcriptions`・`/v1/jobs`・`/v1/files`) を呼ぶ形にする |
 | `turns/ytdlp.rs` (yt-dlp) | チャットサーバー |
 | 生成の道具 `generate_image`・`generate_music`・`cover_music` (`turns/media.rs`) | チャットサーバー。**生成そのもの** (モデル・GPU・`/v1/images/generations`・`/v1/jobs` の music と cover) は AI-Router に残り、道具はそれを HTTP で呼ぶ |
-| Web 検索の道具 `web_search` (`harness/src/searxng.rs`) と設定 `[harness] searxng_url` | チャットサーバー。SearXNG 本体も、ai-chat のインストーラが入れて設定する (§5) |
+| Web 検索の道具 `web_search` (`harness/src/searxng.rs`) | チャットサーバー。ただし検索そのものは AI-Router のサービス `search` (`POST /v1/search`) を呼ぶ。SearXNG は AI-Router のインストーラが入れる ([ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md))。結果の画像のサムネイルを外から取る処理 (`attach_thumbnails`) は ai-chat に残す。AI-Router を使わない構成のために、SearXNG の URL を直に渡す道 (`searxng_url`) も残す |
 | 外部 MCP のサーバーの定義 (`[harness.mcp_servers]`) とつながり | チャットサーバー |
 | 短いトークン (`session_tokens`) | チャットサーバー |
 | トークンの方針の `tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins` | チャットサーバーのトークン |
@@ -139,7 +139,7 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 
 **サブエージェントに渡す行**は、`GET /v1/models` と `/v1/capabilities` (行の能力と死活) から選ぶ。足りない欄があれば R4 で足す。
 
-**メディアの道具**は、今も HTTP API と同じ道を通っている (`turns/media.rs` の冒頭)。それを `ai-router-client` の呼び出しに替える。
+**メディアの道具**は、今も HTTP API と同じ道を通っている (`turns/media.rs` の冒頭)。それを `ai-router-client` の呼び出しに替える。**`web_search`** も、AI-Router の `/v1/search` を呼ぶ形にする。
 
 **AI-Router のどのトークンで呼ぶか。** チャットのトークンごとに、運用者が AI-Router のトークンを 1 つ結び付ける。こうすると、AI-Router の方針 (使えるモデル・外部 API・クラス・同時数) がアプリごとに効く。利用者は `X-AI-End-User` で分かる。
 
@@ -166,7 +166,7 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 
 | 段 | 決める人 | 置き場 | 中身 |
 | --- | --- | --- | --- |
-| 1. 機械 | 運用者 | チャットサーバーの設定 | その機械に有るか。`searxng_url` (無ければ `web_search` を出さない)・`[turns] code_sandbox` (`run_code`)・`[turns] yt_dlp` (`yt_dlp_*`)・`http_allow_hosts` (`http_request`)・MCP のサーバーの定義と `allowTools`・`denyTools`。生成とメディアの道具は、結び付けた AI-Router のトークンがそのサービスを使えて、死活が上のときだけ出す |
+| 1. 機械 | 運用者 | チャットサーバーの設定 | その機械に有るか。`web_search` は、結び付けた AI-Router のトークンが `search` を使えて死活が上のときだけ出す (AI-Router を使わない構成では `searxng_url` があるとき)・`[turns] code_sandbox` (`run_code`)・`[turns] yt_dlp` (`yt_dlp_*`)・`http_allow_hosts` (`http_request`)・MCP のサーバーの定義と `allowTools`・`denyTools`。生成とメディアの道具は、結び付けた AI-Router のトークンがそのサービスを使えて、死活が上のときだけ出す |
 | 2. アプリ | 運用者 (アプリごと) | チャットのトークンの `tools`・`mcp_servers` | 提供元ごとの on/off と、ツールごとの off。**書いていない提供元は off** なので、作ったばかりのトークンは組み込みツールを 1 つも使えない |
 | 3. 利用者 | アプリのサーバー | 短いトークンの `narrow.tools`・`narrow.mcp_servers` | 利用者ごとに、さらに狭める |
 | 4. ターン | アプリのサーバー | ターンの要求の `builtin` (TypeScript の SDK は `TurnExtras.builtin`、Python の SDK も同じ欄) | 提供元 (`builtin:web`・`mcp:<サーバー>`) か、ツールの名前の一覧。ツールの名前だけを挙げると、その提供元のほかのツールは出ない。知らない名前は `invalid_builtin` で断る |
@@ -207,7 +207,7 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 | AI-Router のトークン・方針・エンドポイントの表・束 | AI-Router (DB) | 取り消すまで |
 | 載っているモデル・順番待ち・GPU の状態 | AI-Router (メモリ) | 動いている間 |
 
-- 外に出るデータ: `web_search` の問い合わせは、SearXNG を通って外の検索エンジンへ出る (トークンの方針の `builtin:web` で止まる)。外部 API へ出る道は 2 つあり、AI-Router の行は `external_providers`、チャットサーバーの直の接続は `connections` が止める (§3)。
+- 外に出るデータ: `web_search` の問い合わせは、AI-Router の SearXNG を通って外の検索エンジンへ出る (チャットのトークンの `builtin:web` と、AI-Router のトークンの `services` の `search` で止まる)。外部 API へ出る道は 2 つあり、AI-Router の行は `external_providers`、チャットサーバーの直の接続は `connections` が止める (§3)。
 - 中身はログに残さない (前の方針の §8 のまま)。両方に当てはまる。
 
 ### チャットのファイル
@@ -228,7 +228,7 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 
   | 入れるもの | 中身 | 今どこにあるか |
   | --- | --- | --- |
-  | SearXNG (`web_search`) | Docker の compose で、SearXNG と Valkey を動かす。イメージはダイジェストで固定する。設定 (`settings.yml`) はインストーラが書く: `secret_key` は作って 0600・`limiter` は切る・`json` の形を許す・127.0.0.1 だけで待つ。チャットサーバーの `searxng_url` も書く。運用者が自分の SearXNG を持っていれば、その URL を渡して入れないこともできる | RAG-System のインストーラが D2 の段 5 (acebccb9) まで入れていた (`setup/container/30-support-services.sh`)。段 5 で外し、ai-router には引き継がなかった |
+  | (SearXNG は入れない) | Web 検索は AI-Router のサービス `search` で、SearXNG は AI-Router のインストーラが入れる ([ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md) の W3)。AI-Router を使わない構成では、運用者が `searxng_url` を渡す | — |
   | `run_code` の入れ物 | Docker と gVisor (`runsc`) を入れ、`deploy/code-sandbox` からイメージを作る (名前は `ai-chat-code-sandbox`、G5)。入れ物を起こす仲立ちのユニットを置く。`[turns] code_sandbox` は既定で入れる | イメージを作る手順は、RAG-System のインストーラが段 5 まで持っていた。ai-router のインストーラには無い。Docker も入れていない (I-5) |
   | yt-dlp (`yt_dlp_*`) | 専用の venv に、`deploy/yt-dlp` の固定した版で入れる | ai-router のインストーラ (`setup/container/10-packages.sh`) にある。そのまま移す |
   | stdio の MCP サーバーを動かす道具 | Node・npm・uv。MCP の子の利用者 | ai-router のインストーラにある。そのまま移す |
@@ -358,7 +358,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example・`deploy/code-sandbox`・`deploy/yt-dlp` を移す (`scripts/hashed-locks.py` の `PROJECTS` も)。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | AI-Router の名前の段 (ai-router-rag-remnants の RN1〜RN7) | |
 | C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | |
 | C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も | R1〜R4・L1・C1 | |
-| C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。yt-dlp を移す | C1 | |
+| C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。`web_search` を AI-Router の `/v1/search` に向ける (サムネイルの取得と `searxng_url` の道は残す)。yt-dlp を移す | C1・W1 (ai-router-web-search) | |
 | C4 | チャットのファイルの置き場 (`router/src/files.rs` から写して、チャットのものとして直す) | C1 | |
 | C5 | 短いトークンを移す (RS-9 の残りもここで見る) | C1 | |
 | C6 | チャットサーバーの `/v1/capabilities` (出す道具・接続の先のモデル・上限・死活)。`tools` は、トークンでも短いトークンでも、狭めた後の組を返す | C2 | |
@@ -379,10 +379,10 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | G11 | アプリのツールが会話にファイルを渡す口 (`HostToolOutcome::Done.files`・SDK の補助・chat-ui の表示) | C4 | |
 | G10 | 提供元の一覧から `builtin:files`・`builtin:photos` を消す。RAG-System の側は S3 で、自分のツールの分類を自分で持ち、`builtin_of` の除外をやめる | C2 | |
 | P3 | チャットのリポジトリの管理画面 (トークンと方針・MCP のサーバー) | D1 | |
-| I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config`。§5 の表のもの (SearXNG と Valkey・Docker と gVisor と `run_code` のイメージと仲立ち・yt-dlp・Node と uv・画像と変換の子) を入れて設定まで済ませる | D1・K2 | |
+| I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config`。§5 の表のもの (Docker と gVisor と `run_code` のイメージと仲立ち・yt-dlp・Node と uv・画像と変換の子) を入れて設定まで済ませる | D1・K2 | |
 | K1 | 試し: gVisor (`runsc`) が LXD のコンテナ (`ai-router-dev`) の中で、今の制限 (ネットワーク無し・tmpfs・資源の上限) と一緒に動くか。起動の遅れ、numpy などの数値計算、matplotlib の日本語の図も見る。動かなければ、ここで隔離の層の選び直しを方針に書く | | |
 | K2 | `run_code` の隔離の層を gVisor と仲立ちにする (チャットサーバーは docker の socket に触れない)。`code_sandbox_tests.rs` を `runsc` で通す | K1・C0 | |
-| I2 | dev: `ai-chat-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ。入れた直後に、何も足さずに `web_search`・`run_code`・`yt_dlp_info` が動くこと | I1 | |
+| I2 | dev: `ai-chat-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ。入れた直後に、何も足さずに `web_search` (`ai-router-dev` の検索のサービス経由)・`run_code`・`yt_dlp_info` が動くこと | I1・W3 (ai-router-web-search) | |
 | S1 | RAG-System: 設定 `ai_chat_url`・`ai_chat_token` (秘密。`ai_router_url`・`ai_router_token` と対)・インストーラ・セットアップの画面 | D1 | |
 | S2 | RAG-System: 資産の表を 3 つ (ai-router・ai-chat・ui-kit) にする。`ai-host-contract`・`ai-chat-client`・`@sskrc/chat-ui` は ai-chat の Release から取る。scope の替えは ai-router-rag-remnants の RN12 と一緒に | D1・RN9 | |
 | S3 | RAG-System: `router_turn.rs`・`router_files.rs`・`router_cards.rs` をチャットサーバーへ向ける。`/ai/status` の道具は、チャットサーバーの capabilities から読む。置き場のファイルを、アクセス権を確かめて会話のファイルにする呼び手のツールを足す (G11 の口を使う。RAG-System のときの `run_code` のパス入力の代わり) | S1・S2・G11 | |
@@ -401,7 +401,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 - D1: チャットのリポジトリだけを取ってきた手元の写しで、`cargo test`・clippy・画面のパッケージ・example の検査・文書の検査が通ること (CI は動かないので手元で流す)。
 - S4・I2: 実の LLM で、RAG-System のチャットを最後まで通す。枠が 1 の行に 2 人が同時に送り、順番が交互になること (R1 の実機)。
 - K1・K2: `run_code` の中から、ネットワーク・作業場所の外への書き込み・上限を超える出力が、どれも失敗すること。チャットサーバーのユニットが `docker` のグループに居ないこと。
-- I2: まっさらなコンテナに入れた直後に、`web_search` (SearXNG)・`run_code`・`yt_dlp_info` が、設定を足さずに動くこと。
+- I2: まっさらなコンテナに入れた直後に、`web_search` (AI-Router の検索のサービス経由)・`run_code`・`yt_dlp_info` が、設定を足さずに動くこと。
 - G8: RAG-System でないアプリで、組み込み・アプリのツール (Python の関数と MCP の中継の両方)・確認待ちのカード・会話の保存・見た目を通す。RAG-System だけで確かめたものを、完成とは呼ばない。
 - G9: `ChatHost` の任意の口を 1 つも渡さないアプリで、chat-ui が落ちずに動き、渡されない操作を出さないこと (chat-ui の試験)。
 - 組み込みツールの 4 段 (C2・C6): 下の段が上の段を広げられないこと・作ったばかりのトークンが組み込みツールを出さないこと・ツールの名前だけの `builtin`・知らない名前の `invalid_builtin`・短いトークンの `capabilities` が狭めた組を返すことを、チャットサーバーの試験で見る。G8 では、DiscordMCP が `builtin` で使う組み込みツールを選んで、選ばなかったものが出ないことを実機で見る。
