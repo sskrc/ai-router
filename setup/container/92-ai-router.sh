@@ -230,6 +230,9 @@ ai_router_first_table() {
 publish_ai_router_admin() {  # <dist>
   local dist="$1" site
   as_build_user mkdir -p "$AI_ROUTER_ADMIN_STATE_DIR"
+  # The build user may not enter the directory the caller is in (/root): find
+  # says so and fails.
+  cd "$AI_ROUTER_ADMIN_STATE_DIR"
   site="$(as_build_user mktemp -d "$AI_ROUTER_ADMIN_STATE_DIR/site.XXXXXX")"
   as_build_user chmod 0755 "$site"
   as_build_user cp -a "$dist/." "$site/"
