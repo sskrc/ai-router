@@ -80,6 +80,17 @@ AI-Router のインストーラが、SearXNG を入れて設定まで済ませ�
 - スイッチで止められる。止めると `search` は `capabilities` に出ない。運用者が自分の SearXNG を持っていれば、その URL を渡して入れないこともできる。
 - Docker は、今の ai-router のインストーラには無い。この段で入れる。
 
+### W3 で決めたこと・上の文と違うところ (2026-11-08)
+
+実装の記録は [ai-router-web-search-w3-2026-11-08.md](../../prs/ai-router-web-search-w3-2026-11-08.md)。利用者向けは [docs/setup.md](../../../setup.md) の「Web 検索 (SearXNG)」。
+
+- **Valkey は入れない。** limiter を切った SearXNG は、検索に Valkey を使わない。SearXNG (固定した版) で Valkey を使うのは、limiter と bot の判定 (`searx/limiter.py` の `initialize`。`limiter` と `public_instance` が偽なら、その道は動かない)・HTML の画面が読む `/client<token>.css` (Valkey が無いと 500 になる。JSON の API は読まない)・Valkey の中を検索するエンジンだけである。入れると、使われない常駐と、固定するイメージが 1 つ増える。
+- **固定の一覧はインストーラの定数と `docs/setup.md` の表。** イメージは `SEARXNG_IMAGE` (タグとダイジェスト) で、`docs/setup.md` の「固定した版とハッシュの更新」に載せ、`scripts/tests/test_setup_pins.py` が形と表への記載を見る。`scripts/assets-dist.py` は GitHub の Release の束の道具で、イメージを扱わないので使わない。
+- **Docker の版は apt で固定しない。** 固定するのは apt のリポジトリの鍵の指紋で、版はリポジトリの最新 (Caddy と同じ)。チャットのインストーラ (I1) も同じ機械に Docker を入れるので、両方が版を固定すると、流すたびに互いに上げ下げし合う。
+- **「127.0.0.1 だけで待つ」は compose の公開のポート (`127.0.0.1:<SEARXNG_PORT>:8080`) で行う。** イメージのサーバー (granian) は `settings.yml` の `server.bind_address`・`port` を読まない (読むのは SearXNG の開発用のサーバーだけ) ので、書かない。
+- **持ち主の表 (`owner-searxng.nft`) は Docker の cgroup を名指す。** 公開のポートで待ち受けるのは Docker の proxy (`docker.service` の cgroup) である。表は、SearXNG を起こすユニット `ai-searxng` が起動のたびに読み、`PartOf=docker.service` で Docker の再起動に合わせて読み直す。つなげるのは root (AI-Router) だけで、その規則は Docker の nat より先 (output の hook の priority raw) に置く。
+- **W3 の残り: SearXNG の外向きを公開アドレスに限る** (forward の鎖で、DNS の上流を除くプライベートの範囲を断る)。今は、乗っ取られた SearXNG が LAN と隣のコンテナに届く (この機械には届かない)。呼び手から SSRF に使える道は見つかっていない。
+
 ## 5. 順番
 
 - AI-Router の名前の段 ([ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) の RN1〜RN7) の後に始める。同じファイルを同時に変えないためである。
@@ -93,7 +104,7 @@ AI-Router のインストーラが、SearXNG を入れて設定まで済ませ�
 | --- | --- | --- | --- |
 | W1 | サービス `search`: `ServiceKind`・方針・`capabilities`・`POST /v1/search`。SearXNG の問い合わせの部品を写す。結果の URL を取りに行かない。語と結果をログに残さない | RN1〜RN7 | ✅ 模擬の SearXNG で `search::tests` 8 件 (ログに語と結果が出ないことも)・`cargo test --workspace --locked`・clippy・管理画面の ESLint・tsc・vitest・build ([ai-router-web-search-w1-2026-11-07.md](../../prs/ai-router-web-search-w1-2026-11-07.md)) |
 | W2 | Anthropic 互換 API のサーバー側の `web_search` (§2): 3 つの版・ループ・呼び手のツールとの同時・`max_uses`・ドメイン・失敗のブロック・`encrypted_content`・使用量・ストリーム・`/v1/models` の印 | W1 | ✅ `web_search::tests` 20 件・`sealed` 2 件 (ストリームあり・なし、3 系統の行、送り返しの読み戻し・順の誤りと書き換えの 400・1 分の回数が尽きた後の最後の歩)・`cargo test --workspace --locked`・clippy・`check-pack-crates.sh`・chat の `cargo check`。読むだけの子のレビューの指摘を直した ([ai-router-web-search-w2-2026-11-07.md](../../prs/ai-router-web-search-w2-2026-11-07.md)) |
-| W3 | インストーラ: Docker・SearXNG と Valkey (ダイジェストの固定)・`settings.yml`・`[search] searxng_url`・nftables の持ち主の表・スイッチと外の URL | W1 | |
+| W3 | インストーラ: Docker・SearXNG と Valkey (ダイジェストの固定)・`settings.yml`・`[search] searxng_url`・nftables の持ち主の表・スイッチと外の URL | W1 | ✅ 使い捨ての LXD 2 つでインストーラの関数を流し、`format=json` が 200・`nobody` は口にもコンテナにも届かない (`userland-proxy: false` の nat を手で作っても)・持ち主の表・利用者 `ai-searxng`・AI-Router のユニットから Docker が見えない・Docker の再起動と dockerd の落ちとコンテナの落ちから戻る・スイッチ・`apply-config`・AI-Router の `/v1/search` が 200。`setup_script` の新しい 3 件・`setup_files` の新しい 1 件・`scripts/tests` の `test_setup_pins.py`・`cargo test --workspace --locked`・clippy・`check-shell.sh`。Valkey は入れない (上の「W3 で決めたこと」)。読むだけの子のレビューの指摘を直した ([ai-router-web-search-w3-2026-11-08.md](../../prs/ai-router-web-search-w3-2026-11-08.md)) |
 | W4 | 試験: 標準の SDK (Anthropic) で `web_search` を宣言した要求が、ストリームありとなしで通る。送り返したブロックで続きの会話が通り、書き換えたら 400。`max_uses`。宣言しない要求は今までどおり | W2 | ✅ 公式の Python の SDK (`anthropic` 0.125.0) で、本物の `ai_router serve` を模擬の SearXNG と模擬の行に向けて 29 件 (ストリームあり・なし・送り返し・書き換えと別のトークンの 400・呼び手のツールとの同時・`pause_turn`・`max_uses`・順の誤りの 400・1 分の回数・`models.list()`・宣言なし) ([ai-router-web-search-w2-2026-11-07.md](../../prs/ai-router-web-search-w2-2026-11-07.md)) |
 | W5 | 実機: `ai-router-dev` を作り直し、入れた直後に `/v1/search` が動く。Claude Code を `ANTHROPIC_BASE_URL` で AI-Router に向け、WebSearch が動く。ai-chat の `web_search` (ai-chat の方針の I2) | W3・W4 | |
 | W6 | 文書: `docs/ai-router.md` に検索のサービスとサーバー側の `web_search` (Anthropic と違うところ: 直に呼ぶ・引用なし) を書く。アプリをつなぐ文書に、エージェントの CLI を向ける手順 (Open Design の例) を書く | W5 | |

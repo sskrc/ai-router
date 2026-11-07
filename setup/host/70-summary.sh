@@ -15,6 +15,7 @@ AI-Router is installed in the LXD container $LXD_CONTAINER_NAME$([[ "$DEV_MODE" 
 
 AI-Router:     $router_url   (upstream $PUBLIC_BIND_ADDRESS:$AI_ROUTER_PORT; GET /healthz is open; everything else needs a token)
 Admin screen:  $([[ "${AI_ROUTER_ADMIN_PUBLIC:-false}" == "true" ]] && printf '%s/ui/   (the admin token below)' "$router_url" || printf 'not opened (AI_ROUTER_ADMIN_PUBLIC); reach it from the container (the admin token below)')
+Web search:    $(search_summary)
 $data_summary
 
 EOT
@@ -26,7 +27,7 @@ Check:
 
 Useful commands:
   lxc exec $LXD_CONTAINER_NAME -- ai_router token list
-  lxc exec $LXD_CONTAINER_NAME -- systemctl status caddy ai-router ollama $(ai_service_units | tr '\n' ' ')
+  lxc exec $LXD_CONTAINER_NAME -- systemctl status caddy ai-router ollama $(ai_service_units | tr '\n' ' ')$([[ "$INSTALL_SEARXNG" == "true" ]] && printf 'ai-searxng')
   ./ai-router-setup.sh apply-config$([[ "$DEV_MODE" == "true" ]] && printf ' --dev')   # after editing $CONFIG_FILE
 
 EOT
@@ -54,6 +55,17 @@ Generated secrets (the embedding server's key) are in $(host_secrets_file) (host
 $(container_secrets_file) in the container.
 
 EOT
+}
+
+# Where the Web search goes (INSTALL_SEARXNG, AI_ROUTER_SEARXNG_URL), on one line.
+search_summary() {
+  if [[ "$INSTALL_SEARXNG" == "true" ]]; then
+    printf 'SearXNG in Docker in the container (127.0.0.1:%s; a token needs "search" in its services)' "$SEARXNG_PORT"
+  elif [[ -n "${AI_ROUTER_SEARXNG_URL:-}" ]]; then
+    printf '%s (your SearXNG)' "$AI_ROUTER_SEARXNG_URL"
+  else
+    printf 'off (INSTALL_SEARXNG = false)'
+  fi
 }
 
 # The admin's first token, once: it is not kept anywhere, and the router keeps

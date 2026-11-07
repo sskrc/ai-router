@@ -24,7 +24,9 @@ fn the_configuration_the_setup_renders_is_one_the_router_takes() {
     assert_eq!(config.upscale.tile_sizes, Some(vec![128, 96, 64]));
     assert!(config.upscale.helper.as_deref().is_some_and(|helper| helper.ends_with("release/ai_router_image")), "the picture child is beside the router");
     assert!(config.upscale.binary.is_some() && config.upscale.model_dir.is_some());
-    assert_eq!(config.harness.searxng_url, None, "no Web search unless the operator names a SearXNG");
+    // The setup's own SearXNG, on the loopback; the turn API's harness reads the same until A1.
+    assert_eq!(config.search.searxng_url.as_deref(), Some("http://127.0.0.1:8790"), "the Web search is this machine's SearXNG");
+    assert_eq!(config.harness.searxng_url, config.search.searxng_url);
     assert!(!config.turns.yt_dlp);
     assert!(config.hide_paths.is_empty(), "the data directory hides itself; the rest is the operator's: {:?}", config.hide_paths);
 
@@ -34,11 +36,38 @@ fn the_configuration_the_setup_renders_is_one_the_router_takes() {
     );
     assert_eq!(node.listen.to_string(), "127.0.0.1:8701");
     assert_eq!(node.public_url.as_deref(), Some("https://ai.example.com"), "the opened router says its URL");
+    assert_eq!(node.search.searxng_url.as_deref(), Some("http://search.internal:8888"), "the operator's SearXNG");
     assert_eq!(node.harness.searxng_url.as_deref(), Some("http://search.internal:8888"));
     assert!(node.turns.yt_dlp);
     assert_eq!(node.groups["gpu1"].vram_mb, Some(12288));
     assert_eq!(node.arbiter.embedding_mb, 0);
     assert!(node.harness.mcp_servers.contains_key("docs"));
+
+    // The switch off: no Web search, and `capabilities` says `search` is unavailable.
+    let off = config_of("INSTALL_SEARXNG = false");
+    assert_eq!((off.search.searxng_url, off.harness.searxng_url), (None, None));
+    // Another port for this machine's SearXNG.
+    assert_eq!(config_of("SEARXNG_PORT = \"8791\"").search.searxng_url.as_deref(), Some("http://127.0.0.1:8791"));
+}
+
+/// The Web search's settings that cannot be: the operator's SearXNG and this machine's at once, a URL
+/// the router would refuse at its start, a port that is another's.
+#[test]
+fn impossible_web_search_settings_stop_the_setup() {
+    let both = render_refusal("sx-both", "AI_ROUTER_SEARXNG_URL = \"http://search.internal:8888\"\nINSTALL_SEARXNG = true").expect("it stops");
+    assert!(both.contains("INSTALL_SEARXNG = true は一緒に書けません"), "{both}");
+    for (name, url) in [("sx-scheme", "ftp://search.internal"), ("sx-query", "http://search.internal/?q=1"), ("sx-bare", "search.internal:8888")] {
+        assert!(render_refusal(name, &format!("AI_ROUTER_SEARXNG_URL = \"{url}\"")).is_some(), "{url} was taken");
+    }
+    for (name, port) in [("sx-listen", "8700"), ("sx-proxy", "18403"), ("sx-ollama", "11434"), ("sx-service", "8601"), ("sx-zero", "0")] {
+        let said = render_refusal(name, &format!("SEARXNG_PORT = \"{port}\"")).unwrap_or_else(|| panic!("{port} was taken"));
+        assert!(said.contains("SEARXNG_PORT"), "{port}: {said}");
+    }
+    assert!(render_refusal("sx-off", "AI_ROUTER_SEARXNG_URL = \"http://search.internal:8888\"\nINSTALL_SEARXNG = false").is_none());
+    // The embedding server's port is the setting's, not the list's default.
+    let moved = "LLAMA_CPP_EMBEDDING_SERVER_PORT = \"6950\"";
+    assert!(render_refusal("sx-embedding", &format!("{moved}\nSEARXNG_PORT = \"6950\"")).is_some_and(|said| said.contains("SEARXNG_PORT")));
+    assert!(render_refusal("sx-embedding-free", &format!("{moved}\nSEARXNG_PORT = \"6900\"")).is_none(), "the list's default is free when the setting moved it");
 }
 
 /// The extra text is merged over what the setup writes, table by table: a
@@ -138,7 +167,7 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     assert!(policy.files_bytes > 0 && policy.files_bytes * 2 <= total, "{} of {total}", policy.files_bytes);
     assert!(policy.skip_confirmation, "the chat of the calling app skips confirmation as its setting says");
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
-    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music"] {
+    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music", "search"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
     }
     assert!(policy.concurrency.batch > 0, "it asks for windows for its background work");

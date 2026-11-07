@@ -59,6 +59,31 @@ print(dict(flat(tomllib.load(open(sys.argv[1], "rb")))).get("PUBLIC_BIND_ADDRESS
   log "Created dev config $CONFIG_FILE from $base_config"
 }
 
+# The Web search's settings: the operator's SearXNG or this machine's, not both,
+# and this machine's on a port of its own (docs/setup.md「Web 検索 (SearXNG)」).
+validate_searxng_settings() {
+  local port
+  local -a taken=()
+  if [[ -n "$AI_ROUTER_SEARXNG_URL" ]]; then
+    validate_public_url AI_ROUTER_SEARXNG_URL "$AI_ROUTER_SEARXNG_URL"
+    [[ "$AI_ROUTER_SEARXNG_URL" != *[?#]* ]] ||
+      die "AI_ROUTER_SEARXNG_URL にクエリ (?) と # は書けません (前置きのパスまで): $AI_ROUTER_SEARXNG_URL"
+    [[ "$INSTALL_SEARXNG" == "false" ]] ||
+      die "AI_ROUTER_SEARXNG_URL (自分の SearXNG) と INSTALL_SEARXNG = true は一緒に書けません。自分の SearXNG を使うなら INSTALL_SEARXNG を消すか false に、この機械に入れるなら AI_ROUTER_SEARXNG_URL を消してください"
+  fi
+  [[ "$INSTALL_SEARXNG" == "true" ]] || return 0
+  validate_port SEARXNG_PORT "$SEARXNG_PORT"
+  # The other listeners of the container's loopback: the settings' (the
+  # embedding server's port is a setting, whose default is the list's) and the
+  # list's for the AI services, which have no setting of their own.
+  taken=("$AI_ROUTER_PORT" "$AI_ROUTER_LISTEN_PORT" "$CADDY_PROXY_PORT_AI" "${OLLAMA_HOST##*:}" "$LLAMA_CPP_EMBEDDING_SERVER_PORT")
+  mapfile -t -O "${#taken[@]}" taken < <(ai_services | awk '($7 == "ai-worker" || $7 == "whisper") && $5 != "-" { print $5 }')
+  for port in "${taken[@]}"; do
+    [[ "$SEARXNG_PORT" != "$port" ]] ||
+      die "SEARXNG_PORT ($SEARXNG_PORT) は、ほかの口 (AI-Router・Caddy・Ollama・埋め込みサーバー・AI サービス) と同じです。別の値にしてください"
+  done
+}
+
 ensure_config() {
   [[ -f "$CONFIG_FILE" ]] && return 0
   if [[ "$DEV_MODE" == "true" ]]; then
@@ -118,15 +143,24 @@ source_config() {
 
   # 表のデフォルトを一括適用 (デフォルト値の定義は settings_table に一元化)
   apply_setting_defaults
+  # Web 検索の SearXNG は、運用者が自分のもの (AI_ROUTER_SEARXNG_URL) を書かなければ、この機械に入れる
+  if [[ -z "${INSTALL_SEARXNG:-}" ]]; then
+    if [[ -n "$AI_ROUTER_SEARXNG_URL" ]]; then
+      INSTALL_SEARXNG=false
+    else
+      INSTALL_SEARXNG=true
+    fi
+  fi
 
   validate_bool AI_ROUTER_ADMIN_PUBLIC
   validate_app_tokens
   validate_bool AI_ROUTER_YT_DLP
   local install
   for install in INSTALL_OLLAMA INSTALL_AI_WORKER INSTALL_AI_YOMITOKU INSTALL_AI_FACE INSTALL_AI_CLIP \
-    INSTALL_AI_KOKORO INSTALL_AI_SEPARATOR INSTALL_AI_WHISPER; do
+    INSTALL_AI_KOKORO INSTALL_AI_SEPARATOR INSTALL_AI_WHISPER INSTALL_SEARXNG; do
     validate_bool "$install"
   done
+  validate_searxng_settings
   validate_port AI_ROUTER_PORT "$AI_ROUTER_PORT"
   validate_port AI_ROUTER_LISTEN_PORT "$AI_ROUTER_LISTEN_PORT"
   validate_public_url AI_ROUTER_PUBLIC_URL "$AI_ROUTER_PUBLIC_URL"

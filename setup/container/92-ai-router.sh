@@ -101,12 +101,14 @@ print("\n".join(out))
 
 # /etc/ai-router/ai-router.toml: what is of this machine (docs/ai-router.md).
 # The tokens, the table and the bundles are in AI-Router's database, not here.
-# The setup writes [upscale], the SearXNG URL of [harness] and the yt-dlp
-# switch of [turns]; AI_ROUTER_EXTRA_TOML is merged over them
-# (ai_router_merged_toml). The places to hide from the converters besides the data
-# directory (`hide_paths`) are the extra text's.
+# The setup writes [upscale], the SearXNG URL of [search] (this machine's
+# SearXNG or the operator's, searxng_url) and the yt-dlp switch of [turns];
+# AI_ROUTER_EXTRA_TOML is merged over them (ai_router_merged_toml). The places
+# to hide from the converters besides the data directory (`hide_paths`) are the
+# extra text's.
 write_ai_router_config() {
-  local searxng="${AI_ROUTER_SEARXNG_URL:-}" sizes="" size text
+  local searxng sizes="" size text
+  searxng="$(searxng_url)"
   for size in ${AI_IMAGE_UPSCALE_TILE_SIZES//,/ }; do
     [[ "$size" =~ ^[0-9]+$ ]] || die "AI_IMAGE_UPSCALE_TILE_SIZES は数のカンマ区切りで書いてください: $AI_IMAGE_UPSCALE_TILE_SIZES"
     sizes+="${sizes:+, }$size"
@@ -121,6 +123,10 @@ write_ai_router_config() {
       "$(toml_string "$RUST_TARGET_DIR/release/ai_router_image")"
     [[ -z "$sizes" ]] || printf 'tile_sizes = [%s]\n' "$sizes"
     if [[ -n "$searxng" ]]; then
+      printf '\n[search]\nsearxng_url = %s\n' "$(toml_string "$searxng")"
+      # The same URL for the turn API's harness, which reads its own until A1
+      # takes the turn API away; the [harness] line goes with it
+      # (ai-router-web-search-w3-2026-11-08.md).
       printf '\n[harness]\nsearxng_url = %s\n' "$(toml_string "$searxng")"
     fi
     if [[ "${AI_ROUTER_YT_DLP:-false}" == "true" ]]; then
@@ -173,6 +179,20 @@ ai_router_unit_sandbox_lines() {
     LimitNOFILE=65536 TasksMax=16384
 }
 
+# Whether the turn API's run_code is on: `[turns] code_sandbox = true` in
+# AI_ROUTER_EXTRA_TOML (the setup writes no code_sandbox of its own). run_code
+# runs its containers through Docker, from the router.
+ai_router_runs_code() {
+  python3 -c '
+import os, sys, tomllib
+try:
+    turns = tomllib.loads(os.environ.get("AI_ROUTER_EXTRA_TOML", "")).get("turns", {})
+except tomllib.TOMLDecodeError:
+    sys.exit(1)
+sys.exit(0 if isinstance(turns, dict) and turns.get("code_sandbox") is True else 1)
+'
+}
+
 # The unit. Root: the converters it starts (ffmpeg, yt-dlp,
 # the picture child, the upscaler) and the stdio MCP servers become their own
 # users from root (ai_router_core::converter, harness::mcp), and the upscaler keeps
@@ -183,12 +203,27 @@ ai_router_unit_sandbox_lines() {
 # the AI services' cgroups from outside to measure their memory,
 # router/src/vram.rs). The port is turned away from any other listener
 # (owner-router.nft, loaded at every start: 41).
+#
+# Docker's socket and containerd's are hidden from it: the router is root, the
+# owner of /run/docker.sock (root:docker 0660), so it reaches Docker whatever
+# its groups are, and Docker runs any container as root. Only the turn API's
+# run_code needs Docker, and only when the operator turned it on
+# (ai_router_runs_code); it leaves with the turn API at A1. The router starts
+# after the units that make the two (an InaccessiblePaths= with "-" skips a path
+# that is not there yet). docker.socket keeps /run/docker.sock across dockerd's
+# restarts (dockerd -H fd://); a new socket file (the socket unit restarted by
+# an upgrade) is hidden at the router's next start
+# (ai-router-web-search-w3-2026-11-08.md).
 write_ai_router_unit() {
-  local wants="network-online.target" after="network-online.target ai-loopback-guard.service ai-embedding.service"
+  local wants="network-online.target" after="network-online.target ai-loopback-guard.service ai-embedding.service" hide=""
   # The units it calls, when this node has them: it starts after them, and does
   # not need them (its own round says which are up).
   [[ "${INSTALL_OLLAMA:-true}" == "true" ]] && after+=" ollama.service"
   [[ "${INSTALL_AI_WHISPER:-true}" == "true" ]] && after+=" ai-whisper.service"
+  if ! ai_router_runs_code; then
+    hide="InaccessiblePaths=-/run/docker.sock -/run/containerd"
+    after+=" docker.socket containerd.service"
+  fi
   emit_file /etc/systemd/system/ai-router.service 0644 <<EOF
 [Unit]
 Description=AI-Router
@@ -208,6 +243,7 @@ RestartSec=5
 Delegate=yes
 LimitCORE=0
 $(ai_router_unit_sandbox_lines)
+${hide}
 
 [Install]
 WantedBy=multi-user.target

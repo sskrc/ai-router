@@ -7,6 +7,9 @@ bootstrap_container() {
   (run_timed_step "Unpacking repository" unpack_repo) &
   repo_unpack_pid="$!"
   run_timed_step "Installing base packages" install_base_packages
+  if searxng_local; then
+    run_timed_step "Checking Docker (for SearXNG)" check_docker
+  fi
   run_timed_step "Hardening the ImageMagick policy" write_imagemagick_policy
   run_timed_step "Configuring timezone" configure_timezone
   wait "$repo_unpack_pid"
@@ -22,6 +25,9 @@ workers_container() {
   run_timed_step "Writing the service environments" write_service_envs
   run_timed_step "Writing the AI worker environment" write_ai_env
   run_timed_step "Writing the loopback guard" write_loopback_guard_early
+  # After the guard, whose rules keep SearXNG's port to root; before AI-Router,
+  # which asks it.
+  run_timed_step "Setting up SearXNG (the Web search)" setup_searxng
   run_timed_step "Writing Caddy configuration" install_caddy_config
   run_timed_step "Writing systemd services" write_systemd_services
   run_timed_step "Narrowing the services' data directories" secure_data_work_dirs
@@ -53,20 +59,24 @@ render_config() {
   write_caddyfile || return 1
   write_ollama_units
   write_app_units
+  write_searxng_config
   write_loopback_guard
 }
 
-# The files render_config may write, with their sha256, one per line.
+# The files render_config may write, with their sha256, one per line. Only the
+# places that are there go to find: one that is not (Ollama's unit where
+# INSTALL_OLLAMA is false) made find answer 1, and errexit with pipefail ended
+# apply-config before it wrote anything (ai-router-web-search-w3-2026-11-08.md).
 config_checksums() {
-  local -a paths=(/etc/ai-router /etc/caddy/Caddyfile
-    /etc/tmpfiles.d/ai-router.conf /etc/systemd/system/ollama.service /etc/systemd/system/ollama.service.d
-    /etc/systemd/system/caddy.service.d)
+  local -a paths=()
   local path
-  for path in /etc/systemd/system/ai-*; do
-    paths+=("$path")
+  for path in /etc/ai-router /etc/caddy/Caddyfile /etc/tmpfiles.d/ai-router.conf \
+    /etc/systemd/system/ollama.service /etc/systemd/system/ollama.service.d \
+    /etc/systemd/system/caddy.service.d /etc/systemd/system/ai-*; do
+    [[ -e "$path" ]] && paths+=("$path")
   done
-  find "${paths[@]}" -type f -exec sha256sum {} + 2>/dev/null | sort -k2
-  return 0
+  (( ${#paths[@]} > 0 )) || return 0
+  { find "${paths[@]}" -type f -exec sha256sum {} + 2>/dev/null || true; } | sort -k2
 }
 
 # What reads <file>, as the action that makes it read the file again:
@@ -87,6 +97,8 @@ config_reader() {
     /etc/ai-router/loopback-guard/ollama.nft) printf 'unit ollama\n' ;;
     /etc/ai-router/loopback-guard/whisper.nft) printf 'unit ai-whisper\n' ;;
     /etc/ai-router/loopback-guard/owner-*.nft) printf 'unit %s\n' "$(guard_owner_unit "${file##*/owner-}")" ;;
+    # SearXNG's settings and compose file: its unit takes the project down and up.
+    /etc/ai-router/searxng/*) printf 'unit ai-searxng\n' ;;
     # The router's token files are read when a token is asked for.
     /etc/ai-router/tokens/*) ;;
     /etc/caddy/Caddyfile) printf 'caddy\n' ;;

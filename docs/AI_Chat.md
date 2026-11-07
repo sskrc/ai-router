@@ -148,7 +148,7 @@ MCP のツールは、既定で全部が確認待ちです (`requireApproval` �
 カードの `preview.arguments` には、送る引数を字下げした JSON で入れ、カードに「送る引数」として出します (security-review-2026-10-06.md SR-26)。長いものは 8 行か 800 文字で畳み、「全部表示」で開きます。`token` や `password` のような秘密らしいキーの値は「[伏せ字: N 文字]」にしますが、長さは見せます。そのキーの下に読んだファイルの中身を入れられても、長さで気づけるようにするためです。20,000 文字を超えた分はカードに出さず、残りの文字数を書きます。
 MCP のカードの「常に許可」は、そのサーバーのそのツールだけに効きます (`approval_key` = `mcp_call:<サーバー>/<ツール>`、SR-66)。
 
-AI-Router は、設定 `AI_ROUTER_SEARXNG_URL` (または `[harness] searxng_url`) に SearXNG の URL があれば、これを組み込みのツール `web_search` として公開します (このリポジトリのセットアップは SearXNG を入れません)。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
+AI-Router は、`ai-router.toml` の `[harness] searxng_url` に SearXNG の URL があれば、これを組み込みのツール `web_search` として公開します。AI-Router のインストーラは、既定でこの機械に SearXNG を入れ、`[search] searxng_url` と同じ URL をここにも書きます (`INSTALL_SEARXNG`。運用者の SearXNG なら `AI_ROUTER_SEARXNG_URL`。[docs/setup.md の「Web 検索 (SearXNG)」](setup.md#web-検索-searxng))。このツールを使えるのは、トークンの方針の `tools` で `builtin:web` が許されたトークンです (方針の `services` の `search` ではない)。MCP のツールではないので、`searxng` という名前の MCP サーバーを登録しても、そのツールは MCP のツールとして扱われます。
 これにより、チャットから最新の情報を含む一般の web 検索ができます。
 検索語は SearXNG が問い合わせる外部の検索エンジンへ届きます。そのため、会話がファイル・検索の結果・MCP の結果・添付を読んだ後の `web_search` は、確認待ちの操作 (`kind` が `web_search`) になります (security-review-2026-10-07.md SC-51)。カードに送る検索語が出ます。読んだ中身の指示で、その中身が検索語に入るのを止めるためです。何も読んでいない間の検索は、利用者が書いたことしか入らないので、確認なしで動きます。前のターンで読んだものも数えます (応答の `sources`・ツールのトレース・承認した操作の結果)。「常に許可」と `full` では確認しません。
 AI-Router の設定ファイルの `[harness] web_search` を切ると、`web_search` は公開しません (AI-Router の設定ファイルの `[harness.mcp_servers]` (空なら MCP は使いません) とは別のスイッチです)。

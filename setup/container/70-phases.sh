@@ -14,6 +14,7 @@ declare -A CONTAINER_JOBS=(
   [rust]=build_rust
   [admin-ui]=admin_ui_async_job
   [ai-worker]=install_ai_worker
+  [searxng]=pull_searxng_image
 )
 # The jobs that build from the tree: in the workers phase for a production
 # tree, in the dev phase for the host's tree mounted after it (dev_container).
@@ -46,6 +47,9 @@ run_container_jobs() {
 
 run_parallel_setup_phase() {
   local -a jobs=(realesrgan ollama)
+  if searxng_local; then
+    jobs+=(searxng)
+  fi
   [[ "${DEV_MODE:-false}" == "true" ]] || jobs+=("${BUILD_JOBS[@]}")
   run_container_jobs "${jobs[@]}"
 }

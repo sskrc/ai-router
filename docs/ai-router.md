@@ -57,7 +57,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 
 ## 設定ファイル (TOML)
 
-機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[turns]` の `code_sandbox` など、`[harness]` の `mcp_servers` など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[turns]` の `code_sandbox` など、`[harness]` の `mcp_servers` など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
@@ -85,8 +85,9 @@ max_megapixels = 24              # 受ける画像の画素数の上限 (百万�
 vram_mb        = 1536            # 動いている間に GPU から取る量 (MiB)。サーバーが言わないので、ここに書いた見積もり (測った値ではない) をアービターが使う
 
 # Web 検索 (任意)。SearXNG は表の行ではなく、この機械のもの。無ければ `search` は使えない (`not_configured`)。
+# セットアップは、入れた SearXNG (127.0.0.1 の SEARXNG_PORT) か、運用者の SearXNG (AI_ROUTER_SEARXNG_URL) を書く。
 [search]
-searxng_url     = "http://127.0.0.1:8080"   # http か https。パスは付けてよい (前置きの下の SearXNG)。クエリは付けない
+searxng_url     = "http://127.0.0.1:8790"   # http か https。パスは付けてよい (前置きの下の SearXNG)。クエリは付けない
 timeout_seconds = 20                        # 1 回の検索 (読むページ全部) にかけてよい長さ (1〜120)
 
 # ターン API (任意。書いた値が既定です)。
@@ -102,7 +103,7 @@ max_running       = 16      # 同時に動くターンの数 (全トークンの
 
 # チャットのハーネスが使う、この機械のもの (任意)。環境変数ではここに書く。
 [harness]
-searxng_url             = "http://127.0.0.1:8080"   # Web 検索 (SearXNG)。無ければ web_search は出ない
+searxng_url             = "http://127.0.0.1:8790"   # Web 検索 (SearXNG)。無ければ web_search は出ない。セットアップは [search] と同じ URL を書く (A1 まで)
 web_search              = true                      # false なら URL があっても出ない
 searxng_user_agent      = "ai-router-search/1"
 searxng_timeout_seconds = 20
@@ -857,13 +858,15 @@ POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",
 - **応答**: `results` は見つかった順です。`title`・`url` (`http` か `https` の絶対 URL)・`snippet`・`engine` (見つけたエンジン。`, ` でつなぐ)。あれば `published` (SearXNG が言う公開日。ISO 8601)・`thumbnail_url`・`image_url` (分類 `images` の結果、ほかに動画やニュースの一部)。文の HTML のタグは除き、実体参照は読み戻します。題は 160 字、抜粋は 360 字まで。URL の無い結果、2,048 字を超える URL は返しません。見つからなければ `{"results": []}`。受けたクラスは `X-AI-Class` で返します。
 - **足りない分**: SearXNG の 1 ページで `count` に足りないとき (ドメインで絞ったあとも含む) は、次のページを読んで埋めます。読むのは 3 ページまでで、同じ URL は 1 回だけ返します。2 ページ目以降が失敗したら、それまでに見つかった分を返します。
 - **結果の URL には取りに行きません。** AI-Router がつなぐのは SearXNG だけで、ページもサムネイルも取りに行きません。サムネイルを見せる呼び手は、自分で取ります。
-- **語と結果はログに残しません。** 失敗は種類 (届かない・時間切れ・状態の番号・読めない) だけをログに書きます。SearXNG の答えの本文も書きません。死活の記録・応答・エラーにも、SearXNG の URL を出しません。
+- **語と結果はログに残しません。** 失敗は種類 (届かない・時間切れ・状態の番号・読めない) だけをログに書きます。SearXNG の答えの本文も書きません。死活の記録・応答・エラーにも、SearXNG の URL を出しません。インストーラが入れる SearXNG も、コンテナのログを残しません (運用者の SearXNG のログは、その運用者の設定しだいです)。
 - **語は外へ出ます。** AI-Router はログに残しませんが、語はこの機械の SearXNG を通って外の検索エンジンに送られます。サーバー側の `web_search` では、語を作るのはモデルで、会話の中の秘密が、会話に入れられた指示によって語に入ることもありえます。トークンに `search` を許すかは、この点も含めて決めてください ([サーバー側の `web_search`](#サーバー側の-web_search))。
 - **上限**: トークンの 1 分あたりの回数 (`rate_per_minute`、`429 rate_limited`) と、クラスごとの同時実行数 (`concurrency`、`429 too_many_running`) に数えます。順番待ちが無いので、`batch` も窓なしで受けます。窓 (`X-AI-Window`) は表の行のためのもので、書くと `400 window_not_supported`。
 - **失敗**: この機械に SearXNG が無い (`[search] searxng_url` が無い) ときは `503 not_configured` (`Retry-After` なし)。SearXNG に届かない・時間切れ (`timeout_seconds`)・誤りの状態を返した・答えが JSON でない・何も見つからず、エンジンの一部が答えていない (`unresponsive_engines`) ときは `503 unavailable` (`Retry-After: 5`)。死活の巡回が SearXNG を `down` と見ていれば、問い合わせずに `unavailable` です。SearXNG が `403` を返すのは、たいてい設定 `settings.yml` の `search.formats` に `json` が無いときで、ログにそう書きます。
 - **使えるか**: `GET /v1/capabilities` の `services` の `search` が、`[search] searxng_url` があれば `rows: 1` で、巡回の結果 (`up`・`down`・`unknown`)、無ければ `unavailable` です。
 
-Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、同じ検索を使います ([サーバー側の `web_search`](#サーバー側の-web_search))。チャットの要求の中の検索なので、`priority`・`X-AI-Priority`・窓は読まず、同時実行の数にも別に数えません (1 分の回数には数えます)。SearXNG をインストーラで入れること (段 W3) は、まだです。今は運用者が SearXNG を用意して `[search] searxng_url` に書きます。ターン API のハーネスの `web_search` は、これとは別に `[harness] searxng_url` を読みます (ターン API とともに段 A1 で消えます)。
+Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、同じ検索を使います ([サーバー側の `web_search`](#サーバー側の-web_search))。チャットの要求の中の検索なので、`priority`・`X-AI-Priority`・窓は読まず、同時実行の数にも別に数えません (1 分の回数には数えます)。
+
+**SearXNG はインストーラが入れます** (段 W3。[docs/setup.md の「Web 検索 (SearXNG)」](setup.md#web-検索-searxng))。既定では、コンテナの中に Docker の compose で SearXNG を起こし (127.0.0.1 の `SEARXNG_PORT`、既定 8790)、`[search] searxng_url` をそこに向けます。設定 `INSTALL_SEARXNG = false` で入れず (Web 検索なし)、`AI_ROUTER_SEARXNG_URL` に運用者の SearXNG を書けば、それを使います (Docker も SearXNG も入れない)。型 `app` のトークンの方針には `search` が入ります (`index` には入りません)。入れた SearXNG は、コンテナのログを残しません (エンジンが失敗したときの行に、検索の語が入るため)。ターン API のハーネスの `web_search` は、これとは別に `[harness] searxng_url` を読みます。セットアップは同じ URL をそこにも書くので、このツールも既定で出ます。使えるのはトークンの `tools` の `builtin:web` で許されたトークンで (`services` の `search` ではない)、画像の結果のサムネイルを取りに行きます (公開アドレスだけ。`/v1/search` は取りに行かない)。ターン API とともに段 A1 で消えます。
 
 ### ジョブ
 

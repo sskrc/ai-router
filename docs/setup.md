@@ -1,6 +1,6 @@
 # セットアップ
 
-AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤・Docker などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-apps.md](connect-apps.md))。同じ機械に両方を置くときも、コンテナは別です。
+AI-Router を 1 台の機械に入れる手順です。インストーラ `ai-router-setup.sh` は、**AI-Router だけ**を入れます。ホストで LXD のコンテナを作り、その中に AI-Router・AI サービス (Ollama・埋め込みサーバー・Whisper・OCR・顔・CLIP・読み上げ・音源の分離)・Web 検索の SearXNG (Docker の compose)・Caddy・ループバックの番を入れて、1 つのポートだけを外に開きます。RAG-System のファイル共有・認証基盤などは入りません。RAG-System は別の機械 (別のコンテナ) に入れ、URL とトークンで AI-Router につなぎます ([docs/connect-apps.md](connect-apps.md))。同じ機械に両方を置くときも、コンテナは別です。
 
 ## 使い方
 
@@ -50,8 +50,9 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | Ollama | amd64 (AMD の GPU があれば ROCm の runner も) | arm64 | `PINNED_OLLAMA_SHA256` |
 | 高解像度化 (Real-ESRGAN) | 入る | 入らない (リリースに版が無い)。高解像度化は出ない | `REALESRGAN_MACHINES` |
 | rustup | 入る | 入る | `RUSTUP_INIT_SHA256` |
+| Web 検索の SearXNG | Docker (Docker の apt のリポジトリ) の compose。イメージは各アーキテクチャの像を束ねた索引のダイジェストで固定 | 同じ | `setup/container/93-searxng.sh` (`SEARXNG_IMAGE`)・`setup/container/10-packages.sh` (`DOCKER_REPO_KEY_FINGERPRINT`) |
 
-入れない・動かないものがあります。**Docker を入れないので、`run_code` (コードの実行環境の像 `chat/deploy/code-sandbox/`) は、そのままでは使えません** (`[turns] code_sandbox` を `AI_ROUTER_EXTRA_TOML` に書き、Docker を自分で入れた機械でだけ)。Office の文書を PDF にする LibreOffice も入れません。
+入れない・動かないものがあります。**`run_code` (コードの実行環境の像 `chat/deploy/code-sandbox/`) は入れません。** Docker は Web 検索の SearXNG のために入りますが (`INSTALL_SEARXNG`)、`run_code` の像は作らないので、`[turns] code_sandbox` は像を自分で作った機械でだけ使えます。Office の文書を PDF にする LibreOffice も入れません。
 
 ## セットアップの流れ
 
@@ -66,9 +67,9 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 
 ### コンテナの中
 
-- `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。apt-fast を入れて並列で取る)、ImageMagick の方針、yt-dlp (ハッシュ付きの一覧で専用の venv に)、データのディレクトリ
-- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`ai_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`
-- 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、Caddy の設定、systemd のユニット、サービスの起動
+- `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。`INSTALL_SEARXNG` なら Docker も。apt-fast を入れて並列で取る)、ImageMagick の方針、yt-dlp (ハッシュ付きの一覧で専用の venv に)、データのディレクトリ
+- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`ai_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`、`searxng` (SearXNG のイメージの pull)
+- 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、SearXNG の起動 (番を読み込んだ後、AI-Router より前)、Caddy の設定、systemd のユニット、サービスの起動
 - `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
 
 ホスト側の `main` を最後まで流すと、最初の管理トークン (完了の表示に 1 回だけ) と、`AI_ROUTER_APP_TOKENS` に書いたアプリのトークンが作られます。
@@ -85,6 +86,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | `ai-yomitoku`・`ai-face`・`ai-clip`・`ai-kokoro`・`ai-separator` | OCR・顔・画像埋め込み・読み上げ・音源の分離 (ai-worker の各モード。`INSTALL_AI_*`) |
 | `ai-convert.socket` / `ai-convert@.service` | 変換の仲介 (Whisper の ffmpeg が使う。接続ごとに空の環境で動く) |
 | `ai-loopback-guard` | ループバックで、どの利用者がどのポートに入れるかの規則 (nftables) |
+| `ai-searxng` (と `docker`) | Web 検索の SearXNG (`INSTALL_SEARXNG`)。Docker の compose のプロジェクト `ai-searxng` を起こし・止める ([Web 検索 (SearXNG)](#web-検索-searxng)) |
 
 AI サービスの一覧 (名前・系統・ユニット・ポート・入れる設定) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。
 
@@ -92,6 +94,7 @@ AI サービスの一覧 (名前・系統・ユニット・ポート・入れる
 
 - `ai-service`: AI サービスと埋め込みサーバーと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
 - `ai-convert`・`ai-mcp`: AI-Router が root から変換器と MCP サーバーを動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)
+- `ai-searxng`: Web 検索の SearXNG のコンテナが動く利用者 (`INSTALL_SEARXNG`。ログインもホームも無い。SearXNG の設定の持ち主)
 - データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`。root の 0700) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
 
 ### ホストのデータディレクトリ (AI_DATA_DIR)
@@ -113,6 +116,7 @@ TOML のキー名がそのまま設定名で、セクションは整理用です
 | `AI_ROUTER_APP_TOKENS` | アプリのトークンを作る。`<名前>:<型>` をカンマで区切る (型は `app`・`index`。既定は空) |
 | `AI_ROUTER_EXTRA_TOML` | `ai-router.toml` に足す TOML (GPU の量・MCP・`[turns]`・`hide_paths` など。[docs/ai-router.md](ai-router.md)) |
 | `INSTALL_OLLAMA`・`INSTALL_AI_WORKER`・`INSTALL_AI_*` | 何を入れるか |
+| `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL` | Web 検索の SearXNG を入れるか (既定は入れる)・コンテナの 127.0.0.1 のポート (既定 8790)・入れずに使う運用者の SearXNG ([Web 検索 (SearXNG)](#web-検索-searxng)) |
 | `ENABLE_GPU` | GPU のパススルー (`auto`・`none`・GPU の UUID・JSON) |
 | `AI_DATA_DIR` | ホストのデータディレクトリ |
 
@@ -120,7 +124,7 @@ AI-Router の設定ファイル (`/etc/ai-router/ai-router.toml`) は、この�
 
 ### 秘密
 
-自動で作る秘密は 1 つで、埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) です。最初のセットアップで `<設定名>.secrets.env` に書き、コンテナのデータにも写しを置きます (ホストのファイルを無くしても、次のセットアップが読み戻す)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。
+自動で作る秘密は 1 つで、埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) です。最初のセットアップで `<設定名>.secrets.env` に書き、コンテナのデータにも写しを置きます (ホストのファイルを無くしても、次のセットアップが読み戻す)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。SearXNG の `secret_key` は、コンテナの中のインストーラが作り、SearXNG の設定 (`/etc/ai-router/searxng/config/settings.yml`、0600) にだけ置きます (次のセットアップはそれを保つ。コンテナを作り直すと新しく作るが、失うものは無い)。
 
 ## トークン
 
@@ -146,6 +150,23 @@ tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
 - Ollama — AMD の GPU があれば ROCm の runner も入れます
 - Real-ESRGAN — プレビルドの `realesrgan-ncnn-vulkan` を使用 (Vulkan)
 
+## Web 検索 (SearXNG)
+
+AI-Router の Web 検索 (`POST /v1/search`・互換 API のサーバー側の `web_search`・ターンの `web_search`。[docs/ai-router.md](ai-router.md#web-検索-post-v1search)) は、SearXNG に語を渡します。インストーラは、既定でコンテナの中に SearXNG を入れ、設定まで済ませます。
+
+- **入るもの**: Docker (`docker-ce`・`docker-ce-cli`・`containerd.io`・`docker-compose-plugin`。Docker の apt のリポジトリから。鍵は指紋で確かめる) と、SearXNG のイメージ (ダイジェストで固定。[固定した版とハッシュの更新](#固定した版とハッシュの更新))。Docker の compose のプロジェクト `ai-searxng` (`/etc/ai-router/searxng/compose.yml`) を、ユニット `ai-searxng` が起こし、見張り、止めます。Docker は SearXNG を自分では起こしません (`restart: "no"`)。SearXNG が止まればユニットが起こし直し (`Restart=always`)、Docker が起き直せば、ユニットも起き直します (`PartOf=docker.service`)。Docker の設定 (`/etc/docker/daemon.json`) は書きません。apt のリポジトリの 2 つのファイル (`/etc/apt/keyrings/docker.asc`・`/etc/apt/sources.list.d/docker.sources`) は Docker の文書のとおりなので、同じ機械に Docker を入れるほかのインストーラと重なっても壊れません。
+- **SearXNG の設定** (`/etc/ai-router/searxng/config/settings.yml`。0600 で、持ち主は SearXNG を動かす利用者 `ai-searxng`): SearXNG の既定 (検索エンジン・`safe_search`・`autocomplete`・外への通信 `outgoing`) に、`secret_key` (最初に作り、次のセットアップは保つ)・`limiter: false` (呼び手は AI-Router だけで、回数はトークンの方針が数える)・`search.formats` の `json` を足したものです。Valkey は入れません。limiter を切った SearXNG が Valkey を読むのは、HTML の画面が読む `/client<token>.css` だけで、それは 500 になります (JSON の API は Valkey を読まない)。手で書き換えても、次のセットアップが書き直します。
+- **AI-Router の設定**: `ai-router.toml` の `[search] searxng_url` を `http://127.0.0.1:<SEARXNG_PORT>` にします。`POST /v1/search` とサーバー側の `web_search` を使えるのは、方針の `services` に `search` があるトークンです。型 `app` のトークンの方針には `search` が入ります (`index` には入りません)。手で作るトークンは、方針の `services` に `search` を書きます。
+- **ターン API の `web_search`** (段 A1 まで): ターン API のハーネスが読む `[harness] searxng_url` にも同じ URL を書くので、ターンの組み込みのツール `web_search` も既定で出ます (分ける前の RAG-System と同じ振る舞い)。これを使えるのは、トークンの方針の `tools` で `builtin:web` が許されたトークン (型 `app` のトークン) で、`services` の `search` では絞られません。また、このツールは画像の結果のサムネイルを取りに行きます (`router/turns-frozen/harness/src/searxng.rs`。外への通信の中継を通り、公開アドレスだけ)。`POST /v1/search` の「結果の URL には取りに行かない」とは違います。ターン API とともに段 A1 で消えます。
+- **待ち受け**: SearXNG の口は、コンテナの `127.0.0.1:<SEARXNG_PORT>` (既定 8790) だけです (Docker が公開する。SearXNG 自身はコンテナの中の 8080 で待つ)。外には開きません。
+- **ループバックの番**: その口につなげるのは root (AI-Router) だけです。規則は output の hook の priority raw の鎖にあり、Docker の nat (Docker の proxy を切った Docker は、宛先をコンテナのアドレスに書き換える) より先に見ます。Docker の proxy を通らずにコンテナのアドレスへ行く道 (SearXNG の Docker のブリッジ `ai-searxng`) も、root だけが使えます (output と postrouting の鎖)。ポートで待ち受けられるのは Docker の proxy (`docker.service`) だけで (`owner-searxng.nft`。`ai-searxng` が起動のたびに読む)、SearXNG が止まっている間に、ほかの利用者がポートを取って AI-Router の検索を受けることはできません。SearXNG のコンテナから、この機械 (Caddy のポートなど) へ新しくつなぐことはできません。
+- **封じ込め**: SearXNG は、このためだけのシステムの利用者 `ai-searxng` (ログインもホームも無い) で動きます (イメージの利用者 977 は使わない。この機械では、ほかのシステムの利用者の番号でありうる)。ケーパビリティを全部落とし (`cap_drop: ALL`)、増やせません (`no-new-privileges`)。ファイルシステムは読むだけで、書けるのは小さい tmpfs 2 つ (`/tmp`・`/var/cache/searxng`) だけです。タスクは 256、メモリは 1 GiB までです。Docker のネットワークは SearXNG だけのものです。
+- **docker のグループ**: どの利用者も `docker` のグループに入れません。compose を動かすのはインストーラ (root) とユニット `ai-searxng` (root) です。AI-Router のユニットは root (uid 0) なので、Docker の socket (root の 0660) にはグループと関係なく届きます。そこで、AI-Router のユニットからは Docker と containerd の socket を隠します (`InaccessiblePaths=-/run/docker.sock -/run/containerd`)。ターン API の `run_code` を使う (`AI_ROUTER_EXTRA_TOML` に `[turns] code_sandbox = true` を書いた) ときだけ、隠しません (`run_code` は AI-Router から Docker でコンテナを動かす)。Docker の socket は `docker.socket` が持ち、dockerd の起き直しでは作り直されません。パッケージの更新で作り直されたときは、AI-Router の次の起動から隠れます。
+- **ログ**: SearXNG は、検索エンジンが失敗したときに、検索の語を含む URL をログに書きます。そこで、コンテナのログは残しません (compose の `logging: driver: none`。`docker logs` は何も返さない)。エンジンの失敗の数と種類は、SearXNG のメモリにあり、`lxc exec <コンテナ> -- curl -s http://127.0.0.1:8790/stats/errors` で見られます。起動しないときに SearXNG の出力を見るには、ユニットを止め、compose を前に出して起こします (出力は端末に出るだけで、残りません): `systemctl stop ai-searxng` → `docker compose -p ai-searxng -f /etc/ai-router/searxng/compose.yml up` → Ctrl-C → `docker compose -p ai-searxng -f /etc/ai-router/searxng/compose.yml down` → `systemctl start ai-searxng`。
+- **スイッチ**: `INSTALL_SEARXNG = false` で入れません。Web 検索は無くなり、`capabilities` の `search` は `unavailable` です。前のセットアップが入れた SearXNG は止めて消します (Docker と、取ったイメージは残す)。自分の SearXNG があれば、`AI_ROUTER_SEARXNG_URL` にその URL を書きます (Docker も SearXNG も入れない。`search.formats` に `json` が要る)。どれも入れるものが変わるので、`apply-config` ではなく `./ai-router-setup.sh` を流し直します。
+- **Docker が動かないとき**: Docker は LXD のコンテナの中で入れ子で動きます (インストーラがコンテナに `security.nesting` を付ける)。動かなければ、セットアップは理由を書いて止まります。Web 検索を入れないなら `INSTALL_SEARXNG = false`、自分の SearXNG を使うなら `AI_ROUTER_SEARXNG_URL` を書いて流し直します。
+- **検索の語は外へ出ます**: 語は SearXNG から外の検索エンジンに送られます。トークンに `search` を許すかは、この点も含めて決めます ([docs/ai-router.md の「サーバー側の web_search」](ai-router.md#サーバー側の-web_search))。
+
 ## 固定した版とハッシュの更新
 
 セットアップが root で取得して実行するものは、版と sha256 を固定しています (apt のリポジトリは鍵の指紋)。上流の配布元が書き換えられても、固定した値と合わなければ、セットアップはそこで止まります。版を上げるときは、値を取り直してコミットし、セットアップを流し直します。値は公式の配布元から取り、できれば 2 か所 (GitHub のリリースの digest と `sha256sum.txt` など) で突き合わせます。
@@ -155,7 +176,9 @@ tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
 | Ollama | `setup/container/60-builds.sh` の `PINNED_OLLAMA_VERSION` と `PINNED_OLLAMA_SHA256` (amd64・arm64・amd64-rocm の 3 つ) | リリースの `sha256sum.txt` (`https://github.com/ollama/ollama/releases/download/v<版>/sha256sum.txt`) の `ollama-linux-<名前>.tar.zst` の行 |
 | uv | `setup/container/10-packages.sh` の `UV_VERSION` と `UV_SHA256` (x86_64・aarch64) | 上流のリリースの `uv-<target>.tar.gz.sha256` |
 | rustup | `setup/container/10-packages.sh` の `RUSTUP_INIT_VERSION` と `RUSTUP_INIT_SHA256` (x86_64・aarch64) | `https://static.rust-lang.org/rustup/archive/<版>/<target>/rustup-init.sha256` |
-| apt のリポジトリの鍵 | `setup/container/10-packages.sh` の `CADDY_REPO_KEY_FINGERPRINT` `APT_FAST_REPO_KEY_FINGERPRINT` | 配布元の文書に載る指紋と、取った鍵の `gpg --show-keys <鍵のファイル>` の指紋が同じこと。鍵のファイルには、その鍵 1 つだけが入っていなければならない |
+| apt のリポジトリの鍵 | `setup/container/10-packages.sh` の `CADDY_REPO_KEY_FINGERPRINT` `APT_FAST_REPO_KEY_FINGERPRINT` `DOCKER_REPO_KEY_FINGERPRINT` | 配布元の文書に載る指紋と、取った鍵の `gpg --show-keys <鍵のファイル>` の指紋が同じこと。鍵のファイルには、その鍵 1 つだけが入っていなければならない |
+| Docker (`docker-ce`・`docker-ce-cli`・`containerd.io`・`docker-compose-plugin`) | 版は固定しない。apt のリポジトリの鍵の指紋 (上の行) だけ。リポジトリの最新が入る (Caddy と同じ)。同じ機械に Docker を入れるほかのインストーラと、版を上げ下げし合わないため。2026-11-08 に確かめた版は docker-ce 29.9.3・containerd.io 2.4.2・docker-compose-plugin 5.7.0 | — |
+| SearXNG のイメージ | `setup/container/93-searxng.sh` の `SEARXNG_IMAGE` (`docker.io/searxng/searxng:<タグ>@sha256:<ダイジェスト>`) | 下の「SearXNG のイメージ」 |
 | Real-ESRGAN | `setup/container/60-builds.sh` の `REALESRGAN_ZIP_SHA256` ほか | リリースの zip の sha256 |
 | native-stack の束 | `native-stack.manifest.json` (束ごとの sha256・大きさ。リリースは `release_tag`) | 下の「native-stack の束」 |
 | 共通の部品 (`@sskrc/ui-kit`) | `ui-kit-assets.manifest.json` (tarball の sha256・大きさ。リリースは `sskrc/ui-kit` の `release_tag`)。`pnpm-lock.yaml` が同じ tarball の sha512 を持つ | 下の「共通の部品 (ui-kit)」 |
@@ -172,6 +195,20 @@ scripts/hashed-locks.py --uv /tmp/uv/bin/uv lock
 ```
 
 一覧が変わると、次のセットアップが venv を作り直します。CI が `scripts/hashed-locks.py check` で、`uv.lock` と一覧が合っていることを見ます。
+
+### SearXNG のイメージ
+
+SearXNG は安定版の系列を持たず、main のビルドがそのまま日付とコミットのタグ (`2026.11.6-ac11e14c5`) になります。`latest` の指すものが最新です。検索エンジンは外のサイトの変更で壊れ、新しいビルドで直るので、ときどき上げます。値は、タグの**索引** (amd64・arm64・arm/v7 の像を束ねたもの) のダイジェストで、2 か所で突き合わせます。
+
+```bash
+docker buildx imagetools inspect docker.io/searxng/searxng:<タグ>     # Digest: の行
+# レジストリの API でも (Docker-Content-Digest)
+tok=$(curl -fsS 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:searxng/searxng:pull' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -fsSI -H "Authorization: Bearer $tok" -H 'Accept: application/vnd.oci.image.index.v1+json' \
+  https://registry-1.docker.io/v2/searxng/searxng/manifests/<タグ> | grep -i docker-content-digest
+```
+
+`SEARXNG_IMAGE` を `docker.io/searxng/searxng:<タグ>@sha256:<ダイジェスト>` にして、`./ai-router-setup.sh` を流し直します。新しいイメージでは、像のファイルがほかの利用者にも読めるか (コンテナは利用者 `ai-searxng` で動く。上流の `container/Dockerfile` は 977:977 で入れる)、`/healthz` と `format=json` の検索が答えるかを確かめます。`scripts/tests/test_setup_pins.py` が、イメージがダイジェストで固定されていることと、この表に載っていることを見ます。
 
 ### native-stack の束
 

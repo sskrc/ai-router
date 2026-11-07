@@ -51,6 +51,20 @@ ensure_mcp_user() {
   install -d -o "$RAG_MCP_USER" -g "$RAG_MCP_USER" -m 0700 "$RAG_MCP_HOME"
 }
 
+# The user SearXNG's container runs as (93-searxng.sh): a system user of its own,
+# whose uid and gid own SearXNG's settings and nothing else. Not the image's
+# own user (977 in its Dockerfile): that number is whatever system user this
+# machine gave it to (on a new container, ai-mcp's group was 977), and the owner
+# of the settings could point SearXNG's outgoing proxy at itself and read every
+# search.
+SEARXNG_USER=ai-searxng
+
+ensure_searxng_user() {
+  if ! id "$SEARXNG_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$SEARXNG_USER"
+  fi
+}
+
 # dev only: BUILD_USER, the user that builds what the tree holds (the Python
 # environment of the AI workers, the Rust programs with cargo, the admin
 # screen) in place of root (as_build_user). It owns the build outputs and its

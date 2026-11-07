@@ -18,6 +18,8 @@
 #   own port is left out, AI-Router calls it.
 # - Caddy's port for the LXD proxy device (SD-89): root only. It reads a PROXY
 #   header from 127.0.0.1, and whoever writes one names the client.
+# - SearXNG's port and its Docker bridge (93-searxng.sh): root (AI-Router) only,
+#   the port checked ahead of Docker's nat (write_loopback_guard).
 #
 # A packet's sender (its uid) is known going out, the receiving socket (its
 # cgroup) coming in. So the output chain marks the first packet of a
@@ -130,6 +132,12 @@ guard_owner_unit() {
     printf '%s\n' ollama
     return 0
   fi
+  # SearXNG's table names Docker's cgroup (its port's listener is Docker's) and
+  # is loaded by the unit that starts SearXNG (owner-searxng.nft, 93-searxng.sh).
+  if [[ "$name" == "searxng" ]]; then
+    printf '%s\n' ai-searxng
+    return 0
+  fi
   ai_services | awk -v name="$name" '$1 == name { print $3 }'
 }
 
@@ -158,6 +166,15 @@ write_owner_guards() {  # <dir>
       emit_file "$dir/owner-ollama.nft" 0644
   else
     drop_file "$dir/owner-ollama.nft"
+  fi
+  # SearXNG's port, which Docker's proxy (docker-proxy, in docker.service's
+  # cgroup) listens on: while Docker or SearXNG is down, a local user that took
+  # the port would be sent AI-Router's searches (93-searxng.sh).
+  if searxng_local; then
+    guard_owner_table ai_own_searxng system.slice/docker.service "$SEARXNG_PORT" |
+      emit_file "$dir/owner-searxng.nft" 0644
+  else
+    drop_file "$dir/owner-searxng.nft"
   fi
 }
 
@@ -239,20 +256,60 @@ write_loopback_guard() {
 
   rules+="    tcp dport { $(guard_caddy_proxy_ports) } meta skuid != 0 reject with tcp reset
 "
+
+  # SearXNG (93-searxng.sh) asks for no key, and its one caller is AI-Router
+  # (root): no other uid may reach it, by its port or past it.
+  # - Its port on 127.0.0.1, in the output hook at priority raw (-300), ahead
+  #   of every nat chain (Docker's is at -100). Docker publishes the port
+  #   through its proxy (docker-proxy, root) by default and leaves the
+  #   connection as it is; a Docker without the proxy (userland-proxy false)
+  #   rewrites 127.0.0.1:<port> to the container's address in its nat output
+  #   chain, after which the port is not there to match. A reject here is
+  #   final: Docker's rules are in tables of their own, and an accept there
+  #   does not undo it.
+  # - The container's address, past the port: a connection to it goes out
+  #   through SearXNG's bridge from its first route, which the output chain
+  #   turns away for other uids. The output hook keeps the device of that
+  #   first route for every chain (lo, for a connection that nat later sends
+  #   to the container), so the postrouting chain, which sees where it really
+  #   leaves, drops it too.
+  # - SearXNG reads what the search engines answer; one that took it over may
+  #   not open a connection to this machine (its gateway, Caddy's ports), which
+  #   it never needs: the input chain turns away what starts on its bridge.
+  local early="" post="" input=""
+  if searxng_local; then
+    early+="    tcp dport ${SEARXNG_PORT} fib daddr type local meta skuid != { $(guard_uid_list) } reject with tcp reset
+"
+    rules+="    oifname \"${SEARXNG_BRIDGE}\" meta skuid != { $(guard_uid_list) } reject
+"
+    post+="    oifname \"${SEARXNG_BRIDGE}\" meta skuid != { $(guard_uid_list) } drop
+"
+    input+="    iifname \"${SEARXNG_BRIDGE}\" ct state new reject
+"
+  fi
   write_owner_guards "$dir"
   emit_file "$dir/static.nft" 0644 <<EOT
 add table inet ai_loopback_guard
 delete table inet ai_loopback_guard
 table inet ai_loopback_guard {
+  chain output_before_nat {
+    type filter hook output priority raw; policy accept;
+${early}  }
   chain output {
     type filter hook output priority filter; policy accept;
 ${rules}  }
+  chain postrouting {
+    type filter hook postrouting priority filter; policy accept;
+${post}  }
+  chain input {
+    type filter hook input priority filter; policy accept;
+${input}  }
 }
 EOT
   emit_file /etc/systemd/system/ai-loopback-guard.service 0644 <<EOT
 [Unit]
 Description=AI-Router: who may connect to the services on the loopback
-Before=ollama.service ai-whisper.service ai-router.service caddy.service
+Before=ollama.service ai-whisper.service ai-router.service ai-searxng.service caddy.service
 
 [Service]
 Type=oneshot

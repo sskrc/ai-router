@@ -146,7 +146,11 @@ mod tests {
             }
         }
         secret_files.sort();
-        assert_eq!(secret_files, ["etc/ai-router/embedding.env"], "the embedding server's key is the only secret of the setup");
+        assert_eq!(
+            secret_files,
+            ["etc/ai-router/embedding.env", "etc/ai-router/searxng/config/settings.yml"],
+            "the embedding server's key and SearXNG's secret_key are the setup's secrets"
+        );
         // The configuration (what render_config writes) goes through emit_file,
         // not a redirection to its path.
         let script = super::setup_sources();
@@ -465,6 +469,11 @@ log() {{ :; }}"#
         assert_eq!(reader("/etc/ai-router/ai-router.env"), "unit ai-router\n");
         assert_eq!(reader("/etc/ai-router/loopback-guard/owner-router.nft"), "unit ai-router\n");
         assert_eq!(reader("/etc/ai-router/loopback-guard/owner-embedding.nft"), "unit ai-embedding\n");
+        // SearXNG's files and its port's owner table are its unit's, which takes
+        // the compose project down and up (not Docker's, which other users share).
+        for file in ["/etc/ai-router/searxng/compose.yml", "/etc/ai-router/searxng/config/settings.yml", "/etc/ai-router/loopback-guard/owner-searxng.nft", "/etc/systemd/system/ai-searxng.service"] {
+            assert_eq!(reader(file), "unit ai-searxng\n", "{file}");
+        }
         let root = rendered("");
         let mut files = vec![root.clone()];
         while let Some(path) = files.pop() {
@@ -618,6 +627,131 @@ log() {{ :; }}"#
         assert!(unit.contains("ReadWritePaths=/srv/ai-data/router "), "{unit}");
         let config = rendered_file("", "/etc/ai-router/ai-router.toml");
         assert!(config.contains("listen = \"127.0.0.1:8700\"\n"), "{config}");
+    }
+
+    /// The Web search's SearXNG (ai-router-web-search-w3-2026-11-08.md): a pinned image, run
+    /// confined as a user of its own, published on 127.0.0.1 only, keeping no log (the words of a
+    /// search are in it), with the JSON answer and no limiter, started by its unit alone (never by
+    /// Docker); its port and its bridge are root's (AI-Router's) alone, the port checked ahead of
+    /// Docker's nat, its container opens nothing to this machine, and its port's listener is
+    /// Docker's.
+    #[test]
+    fn searxng_runs_confined_for_the_router_alone() {
+        let compose = rendered_file("", "/etc/ai-router/searxng/compose.yml");
+        let image = compose.lines().find_map(|line| line.trim().strip_prefix("image: ")).expect("the image");
+        let digest = image.split_once("@sha256:").map(|(_, digest)| digest).unwrap_or_else(|| panic!("{image} is not pinned by digest"));
+        assert!(image.starts_with("docker.io/searxng/searxng:") && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{image}");
+        for line in [
+            "    restart: \"no\"\n",
+            "    cap_drop:\n      - ALL\n",
+            "      - \"no-new-privileges:true\"\n",
+            "    read_only: true\n",
+            "      - /etc/ai-router/searxng/config:/etc/searxng:ro\n",
+            "    pids_limit: 256\n",
+            "    mem_limit: 1g\n",
+            "    memswap_limit: 1g\n",
+            "    ports:\n      - \"127.0.0.1:8790:8080\"\n    networks:\n",
+            "    logging:\n      driver: none\n",
+            "      com.docker.network.bridge.name: ai-searxng\n",
+        ] {
+            assert!(compose.contains(line), "{line} in\n{compose}");
+        }
+        // Its user is the setup's own system user (a stand-in uid in a render), not the image's
+        // 977, which another system user of the machine may have.
+        let user = compose.lines().find_map(|line| line.trim().strip_prefix("user: ")).expect("the user").trim_matches('"');
+        let (uid, gid) = user.split_once(':').expect("uid:gid");
+        assert!(uid.parse::<u32>().is_ok() && gid.parse::<u32>().is_ok() && uid != "977", "{user}");
+        assert!(!compose.contains("977"), "{compose}");
+        assert!(super::setup_sources().contains("SEARXNG_USER=ai-searxng\n"));
+        // Its two writable places are small tmpfs of its own user, where nothing runs.
+        for place in ["/tmp", "/var/cache/searxng"] {
+            let line = compose.lines().find(|line| line.trim_start().starts_with(&format!("- {place}:"))).unwrap_or_else(|| panic!("{place} in\n{compose}"));
+            assert!(line.contains(&format!("uid={uid},gid={gid},noexec,nosuid,nodev")) && line.contains("mode=0700"), "{line}");
+        }
+        assert!(!compose.contains("valkey") && !compose.contains("privileged") && !compose.contains("cap_add"), "{compose}");
+        let settings = rendered_file("", "/etc/ai-router/searxng/config/settings.yml");
+        for line in ["use_default_settings: true\n", "  secret_key: \"rendered-searxng-secret-key\"\n", "  limiter: false\n", "  formats:\n    - html\n    - json\n"] {
+            assert!(settings.contains(line), "{line} in\n{settings}");
+        }
+        assert!(!settings.contains("valkey") && !settings.contains("bind_address"), "{settings}");
+        // Only root (AI-Router) connects to the port, before any nat could send it to the
+        // container; only root sends out through the bridge, before nat and after it; the
+        // container starts nothing toward this machine.
+        let guard = rendered_file("", "/etc/ai-router/loopback-guard/static.nft");
+        let chain = |name: &str| -> String {
+            guard.split(&format!("chain {name} {{\n")).nth(1).and_then(|rest| rest.split("\n  }").next()).unwrap_or_else(|| panic!("the chain {name} in\n{guard}")).to_string()
+        };
+        let early = chain("output_before_nat");
+        assert!(early.contains("type filter hook output priority raw;"), "{guard}");
+        assert!(early.contains("tcp dport 8790 fib daddr type local meta skuid != { 0 } reject with tcp reset"), "{guard}");
+        assert!(!chain("output").contains("8790"), "the port is checked before nat only:\n{guard}");
+        assert!(chain("output").contains("oifname \"ai-searxng\" meta skuid != { 0 } reject"), "{guard}");
+        let post = chain("postrouting");
+        assert!(post.contains("type filter hook postrouting priority filter;") && post.contains("oifname \"ai-searxng\" meta skuid != { 0 } drop"), "{guard}");
+        assert!(chain("input").contains("iifname \"ai-searxng\" ct state new reject"), "{guard}");
+        // The port's listener is Docker's proxy: no other may take it while SearXNG is down.
+        let owner = rendered_file("", "/etc/ai-router/loopback-guard/owner-searxng.nft");
+        assert!(owner.contains("tcp dport 8790 socket cgroupv2 level") && owner.contains("\"system.slice/docker.service\"") && owner.contains("reject with tcp reset"), "{owner}");
+        // The unit starts the container, waits on it (Restart= starts a SearXNG that died again,
+        // as a restart policy of Docker's would, but after the guard), and follows Docker.
+        let unit = rendered_file("", "/etc/systemd/system/ai-searxng.service");
+        for line in [
+            "Requires=docker.service ai-loopback-guard.service\n",
+            "PartOf=docker.service\n",
+            "Type=simple\n",
+            "Restart=always\n",
+            "ExecStartPre=+/usr/sbin/nft -f /etc/ai-router/loopback-guard/owner-searxng.nft\n",
+            "ExecStart=/bin/sh -c '/usr/bin/docker compose --project-name ai-searxng --file /etc/ai-router/searxng/compose.yml up --detach --wait --remove-orphans && exec /usr/bin/docker compose --project-name ai-searxng --file /etc/ai-router/searxng/compose.yml wait searxng'\n",
+            // Not while Docker is down: its restart waits for this stop (93-searxng.sh).
+            "ExecStop=-/bin/sh -c 'systemctl is-active --quiet docker.service || exit 0; exec /usr/bin/docker compose --project-name ai-searxng --file /etc/ai-router/searxng/compose.yml down'\n",
+        ] {
+            assert!(unit.contains(line), "{line} in\n{unit}");
+        }
+        // No user is put in the docker group, the router's unit included.
+        let router = rendered_file("", "/etc/systemd/system/ai-router.service");
+        assert!(!router.lines().any(|line| (line.starts_with("SupplementaryGroups=") || line.starts_with("Group=")) && line.contains("docker")), "{router}");
+        assert!(!super::setup_sources().contains("-G docker"), "no user is put in the docker group");
+
+        // Off, or the operator's own SearXNG: none of it is written.
+        for settings in ["INSTALL_SEARXNG = false", "AI_ROUTER_SEARXNG_URL = \"https://search.example.com/sx\""] {
+            let root = rendered(settings);
+            for file in ["etc/ai-router/searxng/compose.yml", "etc/ai-router/searxng/config/settings.yml", "etc/ai-router/loopback-guard/owner-searxng.nft", "etc/systemd/system/ai-searxng.service"] {
+                assert!(!root.join(file).exists(), "{settings}: {file}");
+            }
+            let guard = std::fs::read_to_string(root.join("etc/ai-router/loopback-guard/static.nft")).unwrap();
+            assert!(!guard.contains("8790") && !guard.contains("ai-searxng"), "{settings}:\n{guard}");
+        }
+    }
+
+    /// The router (root, the owner of Docker's socket whatever its groups) does not see Docker's
+    /// socket or containerd's, unless the turn API's run_code, which runs through Docker, is on
+    /// (`[turns] code_sandbox` in AI_ROUTER_EXTRA_TOML). It starts after the units that make them.
+    #[test]
+    fn the_router_does_not_see_docker_unless_run_code_is_on() {
+        let hidden = "InaccessiblePaths=-/run/docker.sock -/run/containerd\n";
+        let router = rendered_file("", "/etc/systemd/system/ai-router.service");
+        assert!(router.contains(hidden), "{router}");
+        let after = router.lines().find_map(|line| line.strip_prefix("After=")).expect("After=");
+        assert!(after.split(' ').any(|unit| unit == "docker.socket") && after.split(' ').any(|unit| unit == "containerd.service"), "{after}");
+        let runs_code = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[turns]\ncode_sandbox = true\n\"\"\"", "/etc/systemd/system/ai-router.service");
+        assert!(!runs_code.contains("InaccessiblePaths="), "{runs_code}");
+        let off = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[turns]\ncode_sandbox = false\nhttp_request = true\n\"\"\"", "/etc/systemd/system/ai-router.service");
+        assert!(off.contains(hidden), "{off}");
+    }
+
+    /// apply-config's list of the files it may write leaves out a place that is not there (Ollama's
+    /// unit where INSTALL_OLLAMA is false) rather than end the phase under errexit and pipefail: find
+    /// answers 1 for a path that is missing (ai-router-web-search-w3-2026-11-08.md).
+    #[test]
+    fn the_checksums_of_the_configuration_leave_out_what_is_not_there() {
+        let missing = ["/etc/ai-router", "/etc/systemd/system/ollama.service"].iter().any(|path| !std::path::Path::new(path).exists());
+        let (ok, out, error) = run_setup_functions(&["config_checksums"], "set -Eeuo pipefail", "config_checksums >/dev/null\necho listed");
+        assert!(ok && out == "listed\n", "{out}{error}");
+        // The machine the test runs on lacks one of them, or there is nothing to show.
+        if missing {
+            let find = std::process::Command::new("find").args(["/etc/systemd/system/ollama.service", "/etc/ai-router", "-type", "f"]).output().unwrap();
+            assert!(!find.status.success(), "find answers 1 for a missing path, as the old list made it do");
+        }
     }
 
     /// A setting that goes to a service's env file (a, w, l) reaches the

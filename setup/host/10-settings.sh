@@ -41,7 +41,7 @@ AI_ROUTER_PUBLIC_URL|c|http://$PUBLIC_BIND_ADDRESS:$AI_ROUTER_PORT|AI-Router の
 AI_ROUTER_ADMIN_PUBLIC|c|false|管理画面 (/ui/) と管理の API (/admin/) も外に出すか。既定の false では外からは 404 (管理は、コンテナの中の 127.0.0.1 から)。外から管理するなら true。どちらも管理のトークンが要る
 AI_ROUTER_LISTEN_PORT|c|8700|AI-Router がコンテナの 127.0.0.1 で待ち受けるポート (Caddy と、コンテナの中の管理コマンドが使う。ループバックの番が root と Caddy だけに絞る)
 AI_ROUTER_DATA_DIR|c|$AI_CONTAINER_DATA_DIR/router|AI-Router のデータの場所 (router.db とファイルの仮置き。絶対パス。変換用の子からは見えなくする)
-AI_ROUTER_SEARXNG_URL|c||AI-Router のチャットの Web 検索 (web_search) が使う SearXNG の URL。空なら Web 検索なし
+AI_ROUTER_SEARXNG_URL|c||運用者が自分で用意した SearXNG の URL (http・https。JSON の答え search.formats の json が要る)。書くと、この機械に Docker と SearXNG を入れず (INSTALL_SEARXNG の既定が false になる)、AI-Router の Web 検索 (search・サーバー側の web_search・ターンの web_search) がこれを使う。空なら INSTALL_SEARXNG が入れる SearXNG
 AI_ROUTER_YT_DLP|c|false|AI-Router のターンに yt-dlp のツール (yt_dlp_info / yt_dlp_search / yt_dlp_download) を出すか。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く
 AI_ROUTER_EXTRA_TOML|c||ai-router.toml の末尾にそのまま足す TOML ([groups.gpu1] の vram_mb、[harness] の mcp_servers・mcp_roots・mcp_timeout_seconds、[turns] の code_sandbox・http_request、[arbiter] など。docs/ai-router.md)
 AI_ROUTER_APP_TOKENS|c||セットアップが作るアプリのトークン。<名前>:<型> をカンマで区切る (名前は運用者が付ける。型は app = アプリが自分の仕事で呼ぶ、index = アプリの背景のワーカーが呼ぶ短い範囲。例 my-app:app,my-app-index:index)。作ったトークンはコンテナの /etc/ai-router/tokens/ に (root の 0600)、アプリへは ./ai-router-setup.sh tokens <名前> で渡す (docs/connect-apps.md)
@@ -53,6 +53,8 @@ INSTALL_AI_KOKORO|c|$INSTALL_AI_WORKER|読み上げサービス ai-kokoro (Kokor
 INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
 INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 ai_convert_run を単体ビルドする)
 INSTALL_OLLAMA|c|true|Ollama (チャット/キャプション LLM) をインストールするか
+INSTALL_SEARXNG|c|!code|Web 検索の SearXNG を、この機械に Docker (公式の apt のリポジトリ) の compose で入れ、AI-Router の Web 検索 (search) に使うか (既定は、AI_ROUTER_SEARXNG_URL が空なら true)。false なら Web 検索なし (capabilities の search は unavailable)。POST /v1/search とサーバー側の web_search を使えるのは、方針の services に search があるトークン (型 app のトークンにはある)。ターン API の web_search (A1 まで) は、トークンの tools の builtin:web で決まる。docs/setup.md の「Web 検索 (SearXNG)」
+SEARXNG_PORT|c|8790|SearXNG がコンテナの 127.0.0.1 で待ち受けるポート (Docker が公開する。ループバックの番が root (AI-Router) だけに絞る)
 AI_WORKER_LOCK|c|auto|AI ワーカーの venv に入れる一覧 (apps/ai-worker/locks)。auto は GPU から: NVIDIA の compute capability 7.5 以上は cuda、未満は cu126 (x86_64 だけ)、NVIDIA が無ければ cpu (AMD・Intel 向けの torch と onnxruntime も cpu の一覧)。cuda / cu126 / cpu で固定もできる
 AI_WORKER_MAX_INFERENCE_BATCH|ca|16|AI サービスが 1 回の推論でまとめる最大件数
 AI_WORKER_IDLE_RESTART_SECONDS|ca|600|完全アイドルがこの秒数続いたら自己再起動してメモリを OS へ返す (0 以下=無効)

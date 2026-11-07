@@ -22,7 +22,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チ
 | `apps/e2e-kit/` | headless Chrome の道具 (管理画面の確かめの台本が使う。`chat/apps/e2e-kit` に写しがある) |
 | `deploy/` | AI サービスの一覧 (`ai-services.json`) |
 | `chat/` | チャット (ハーネス・呼び手の取り決め・画面の部品・SDK・最小の例・コードの実行環境・yt-dlp)。**別のリポジトリ (`sskrc/ai-chat`) に分ける途中**で、いまは AI-Router の中に、自分の Cargo と pnpm の workspace を持って置いてある。中身は [chat/README.md](chat/README.md) |
-| `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスを入れる ([docs/setup.md](docs/setup.md)) |
+| `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスと、Web 検索の SearXNG (Docker の compose) を入れる ([docs/setup.md](docs/setup.md)) |
 | `native-stack.manifest.json`・`scripts/assets-dist.py` | llama.cpp・whisper.cpp の束 (このリポジトリの Release) の一覧と、取る道具 |
 | `ui-kit-assets.manifest.json`・`scripts/vendor-packages.py` | 共通の部品 `@sskrc/ui-kit` (別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball) の固定と、`package.json` をそれに合わせる道具。tarball は `vendor/ui-kit/` に置く (git に載せない) |
 

@@ -70,7 +70,7 @@ ai_service_units() {
 }
 
 # The policy of an app token of type `app`, the token an app that calls this AI-Router for its own work uses: every model and
-# service, the classes from the most urgent down (it asks for windows for its
+# service (the Web search too: its chat's web_search, ai-router-web-search-2026-11-07.md), the classes from the most urgent down (it asks for windows for its
 # background work), a place for the files it hands over. The router's own tools
 # of the turn are on but the files' and the photos' (those are the app's, which
 # it hands to the turn itself): the app narrows them per turn (`builtin`, from its
@@ -81,12 +81,12 @@ ai_service_units() {
 # (ai_chat_full_access_enabled), and the router refuses it to any token without
 # it (ai-router-security-review-2026-11-01.md RS-2). Not the admin's.
 ai_router_app_policy() {
-  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music"], "tools": {"providers": {"builtin:agent": true, "builtin:media": true, "builtin:web": true, "builtin:generate": true, "builtin:code": true}}, "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "files_bytes": 10737418240, "files_ttl_seconds": 3600, "rate_per_minute": 6000, "skip_confirmation": true}'
+  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music", "search"], "tools": {"providers": {"builtin:agent": true, "builtin:media": true, "builtin:web": true, "builtin:generate": true, "builtin:code": true}}, "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "files_bytes": 10737418240, "files_ttl_seconds": 3600, "rate_per_minute": 6000, "skip_confirmation": true}'
 }
 
 # The policy of an app token of type `index`, the token an app's background workers use: only
 # what the indexing calls, the models (the captions), the embeddings, the OCR, the
-# faces, CLIP and Whisper, and none of the router's tools or files, and no skipping
+# faces, CLIP and Whisper (not the Web search), and none of the router's tools or files, and no skipping
 # of confirmation. A worker is a process of the least trusted uid that reads the
 # files, so it does not hold the chat's token (ai-router-security-review-2026-11-01.md
 # RS-12).

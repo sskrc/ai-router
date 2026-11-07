@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Packages and toolchains: apt and its keys, ImageMagick's policy, yt-dlp,
-# uv, Rust, pnpm.
+# Packages and toolchains: apt and its keys (Docker's among them), ImageMagick's
+# policy, yt-dlp, uv, Rust, pnpm.
 
 url_hostport() {
   python3 - "$1" <<'PY'
@@ -146,12 +146,43 @@ ensure_caddy_repo() {
   printf 'deb [signed-by=%s] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main\n' "$keyring" >"$list"
 }
 
+# Docker comes from Docker's own apt repository, as Docker's install guide
+# for Ubuntu writes it (the key at /etc/apt/keyrings/docker.asc, the source in
+# /etc/apt/sources.list.d/docker.sources), so another installer that follows
+# the guide on this machine (the chat's, for run_code) writes the same two
+# files. Its signing key is checked against the primary key fingerprint. Only
+# the SearXNG of the Web search needs it here (INSTALL_SEARXNG, 93-searxng.sh).
+# The packages are not held to a version: like Caddy's they are the
+# repository's newest, so two installers on one machine never take Docker back
+# and forth between their pins (ai-router-web-search-w3-2026-11-08.md).
+DOCKER_REPO_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+DOCKER_PACKAGES=(docker-ce docker-ce-cli containerd.io docker-compose-plugin)
+
+ensure_docker_repo() {
+  local keyring=/etc/apt/keyrings/docker.asc list=/etc/apt/sources.list.d/docker.sources codename
+  # shellcheck source=/dev/null
+  codename="$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-$VERSION_CODENAME}")"
+  if [[ -s "$keyring" ]]; then
+    check_installed_apt_key "$keyring" "$DOCKER_REPO_KEY_FINGERPRINT" Docker
+  else
+    log "Adding Docker's apt repository"
+    install_apt_key https://download.docker.com/linux/ubuntu/gpg "$DOCKER_REPO_KEY_FINGERPRINT" "$keyring" Docker
+  fi
+  printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: %s\n' \
+    "$codename" "$(dpkg --print-architecture)" "$keyring" >"$list"
+}
+
 # python3 is the setup's own scripts' (the standard library and requests).
 # The venvs run the Python uv installs (managed_python), not this one.
 install_base_packages() {
+  local -a docker=()
   log "Installing base packages with apt-fast"
   ensure_apt_fast || true
   ensure_caddy_repo
+  if searxng_local; then
+    ensure_docker_repo
+    docker=("${DOCKER_PACKAGES[@]}")
+  fi
   apt_fast_update
   apt_fast_install \
     ca-certificates curl gnupg lsb-release jq python3 python3-requests \
@@ -161,7 +192,8 @@ install_base_packages() {
     libespeak-ng1 \
     va-driver-all vainfo \
     caddy tmux acl zstd nftables \
-    libgl1 libglib2.0-0 libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools glslc spirv-headers libgomp1 tzdata
+    libgl1 libglib2.0-0 libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools glslc spirv-headers libgomp1 tzdata \
+    "${docker[@]}"
 }
 
 # ImageMagick のポリシー (PA-154)。サムネイル・プレビュー・高解像度化は、利用者が
