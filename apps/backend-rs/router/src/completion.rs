@@ -481,7 +481,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let held = Held { _permit: permit, _picked: picked, _window: under_window };
     // The server tool's part of the request: its searches run between the
     // model's steps, all on this row (`web_search`). None: one step, as ever.
-    let pending = std::mem::take(&mut request.searches.pending);
+    let pending = request.searches.take_pending();
     let turn = match (request.web_search.take(), &sealer) {
         (Some(declared), Some(sealer)) => Some(web_search::Turn::new(state.clone(), token.clone(), declared, sealer.clone(), request.searches.turn_calls)),
         _ => None,

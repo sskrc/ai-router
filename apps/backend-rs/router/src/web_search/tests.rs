@@ -788,6 +788,161 @@ async fn an_anthropic_rows_signed_thoughts_go_on_through_the_searches() {
     }
 }
 
+/// A system message among the messages (Anthropic's mid-conversation system
+/// messages) keeps its place through the searches: the model reads it before
+/// its steps, and the blocks sent back with system messages after them read
+/// back as they were, request after request. While a call has no result
+/// (`pause_turn`, a tool of the caller's beside it) a system message that says
+/// something is refused: the call's result begins the next reply, and the
+/// system message would stand between the call and its result, then and in
+/// every request after. One that says nothing may stand there.
+#[tokio::test]
+async fn system_messages_keep_their_place_through_the_searches() {
+    let searxng = searxng_finding("docs.example.org", &["a"]).await;
+    let roles = |messages: &Value| messages.as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Each result follows the call it answers, with nothing but other results between.
+    let results_follow_calls = |messages: &Value| roles(messages).windows(2).all(|pair| pair[1] != "tool" || pair[0] == "assistant" || pair[0] == "tool");
+    let note = |text: &str| json!({"role": "system", "content": text});
+    let effort_only = json!({"role": "system", "content": [], "output_config": {"effort": "low"}});
+    let refused = |answer: Answer| (answer.status, answer.code());
+    for stream in [false, true] {
+        let model = Model::scripted(vec![searches("rust"), says("Rust is new."), says("And then."), says("At last.")]);
+        let env = router("openai", &model.clone().start().await, Some(&searxng.url));
+        let token = env.token("app", SEARCHING);
+        let mut body = asking(stream, json!([declared()]));
+        body["messages"] = json!([{"role": "user", "content": "what is new"}, note("cite the pages")]);
+        let first = message_of(&messages(&env, &token, body.clone()).await, stream);
+        assert_eq!(kinds(&first), ["server_tool_use", "web_search_tool_result", "text"], "{first}");
+        let read_then = sent(&model, 2)["messages"].clone();
+        assert_eq!(roles(&read_then), ["user", "system", "assistant", "tool"]);
+        assert_eq!(read_then[1]["content"], "cite the pages");
+
+        // Sent back, with a system message after the caller's next: read back as it was.
+        let mut conversation = vec![json!({"role": "user", "content": "what is new"}), note("cite the pages"), json!({"role": "assistant", "content": first["content"]}), json!({"role": "user", "content": "more"}), note("be brief")];
+        body["messages"] = json!(conversation);
+        let second = message_of(&messages(&env, &token, body.clone()).await, stream);
+        let read_now = sent(&model, 3)["messages"].clone();
+        assert_eq!(read_now.as_array().unwrap()[..4], read_then.as_array().unwrap()[..4], "the model reads the turn as it did");
+        assert_eq!(roles(&read_now)[4..], ["assistant", "user", "system"]);
+
+        // And the request after that: the same again, with the next reply and system message after it.
+        conversation.extend([json!({"role": "assistant", "content": second["content"]}), json!({"role": "user", "content": "again"}), note("shorter")]);
+        body["messages"] = json!(conversation);
+        assert_eq!(message_of(&messages(&env, &token, body).await, stream)["content"][0]["text"], "At last.");
+        let read_after = sent(&model, 4)["messages"].clone();
+        assert_eq!(read_after.as_array().unwrap()[..7], read_now.as_array().unwrap()[..7]);
+        assert_eq!(roles(&read_after)[7..], ["assistant", "user", "system"]);
+    }
+
+    // A turn paused with its call not run. A system message after it is refused, alone or with the
+    // reply that would begin with the call's result; one that says nothing goes on.
+    let mut script: Vec<Said> = (0..STEPS_PER_REQUEST).map(|_| searches("again")).collect();
+    script.push(says("At last."));
+    let model = Model::scripted(script);
+    let env = router("openai", &model.clone().start().await, Some(&searxng.url));
+    let token = env.token("app", SEARCHING);
+    let tool = json!({"type": "web_search_20250305", "name": "web_search", "max_uses": 50});
+    let mut body = asking(false, json!([tool]));
+    let paused = messages(&env, &token, body.clone()).await.json();
+    assert_eq!(paused["stop_reason"], "pause_turn");
+    let pending = blocks_of_kind(&paused, "server_tool_use").last().unwrap()["id"].clone();
+    let failed = json!({"type": "web_search_tool_result", "tool_use_id": pending, "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}});
+    let paused_turn = vec![json!({"role": "user", "content": "what is new"}), json!({"role": "assistant", "content": paused["content"]})];
+    let asked = model.requests().len();
+    for after in [vec![note("answer now")], vec![note("answer now"), json!({"role": "assistant", "content": [failed, {"type": "text", "text": "so"}]}), json!({"role": "user", "content": "more"})]] {
+        let mut conversation = paused_turn.clone();
+        conversation.extend(after);
+        body["messages"] = json!(conversation);
+        assert_eq!(refused(messages(&env, &token, body.clone()).await), (StatusCode::BAD_REQUEST, "invalid_message".to_string()));
+    }
+    assert_eq!(model.requests().len(), asked, "the model was not called");
+    let mut conversation = paused_turn.clone();
+    conversation.push(effort_only.clone());
+    body["messages"] = json!(conversation);
+    let went_on = messages(&env, &token, body.clone()).await;
+    assert_eq!(went_on.status, StatusCode::OK, "{}", went_on.text());
+    assert_eq!(kinds(&went_on.json()), ["web_search_tool_result", "text"]);
+    conversation.extend([json!({"role": "assistant", "content": went_on.json()["content"]}), json!({"role": "user", "content": "more"}), note("be brief")]);
+    body["messages"] = json!(conversation);
+    assert_eq!(messages(&env, &token, body).await.status, StatusCode::OK);
+    let read = sent(&model, model.requests().len())["messages"].clone();
+    assert!(results_follow_calls(&read), "{:?}", roles(&read));
+    assert_eq!(roles(&read)[read.as_array().unwrap().len() - 5..], ["assistant", "tool", "assistant", "user", "system"]);
+
+    // A tool of the caller's beside a search: a system message after the caller's results is refused
+    // (the search's result begins the next reply); one that says nothing goes before them or after.
+    let model = Model::scripted(vec![calls(vec![(NAME, json!({"query": "rust"})), ("look", json!({}))]), says("Here.")]);
+    let env = router("openai", &model.clone().start().await, Some(&searxng.url));
+    let token = env.token("app", SEARCHING);
+    let mut body = asking(false, json!([declared(), {"name": "look", "input_schema": {"type": "object"}}]));
+    let first = messages(&env, &token, body.clone()).await.json();
+    assert_eq!(first["stop_reason"], "tool_use");
+    let look = blocks_of_kind(&first, "tool_use")[0]["id"].clone();
+    let search = blocks_of_kind(&first, "server_tool_use")[0]["id"].clone();
+    let looked = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": look, "content": "seen"}]});
+    let called = json!({"role": "assistant", "content": first["content"]});
+    let user = json!({"role": "user", "content": "what is new"});
+    let failed = json!({"type": "web_search_tool_result", "tool_use_id": search, "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}});
+    for conversation in [
+        json!([user, called, looked, note("answer now")]),
+        json!([user, called, looked, note("answer now"), {"role": "assistant", "content": [failed, {"type": "text", "text": "so"}]}, {"role": "user", "content": "more"}]),
+        json!([user, called, note("answer now"), looked]),
+    ] {
+        body["messages"] = conversation.clone();
+        assert_eq!(refused(messages(&env, &token, body.clone()).await), (StatusCode::BAD_REQUEST, "invalid_message".to_string()), "{conversation}");
+    }
+    assert_eq!(model.requests().len(), 1, "the model was not called");
+    body["messages"] = json!([user, called, effort_only, looked, effort_only]);
+    let second = messages(&env, &token, body).await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.text());
+    assert_eq!(kinds(&second.json()), ["web_search_tool_result", "text"]);
+    let mut body = asking(false, json!([declared(), {"name": "look", "input_schema": {"type": "object"}}]));
+    body["messages"] = json!([user, called, looked, {"role": "assistant", "content": second.json()["content"]}, {"role": "user", "content": "more"}, note("be brief")]);
+    assert_eq!(messages(&env, &token, body).await.status, StatusCode::OK);
+    let read = sent(&model, 3)["messages"].clone();
+    assert_eq!(roles(&read), ["user", "assistant", "tool", "tool", "assistant", "user", "system"]);
+    assert!(results_follow_calls(&read));
+    assert_eq!((read[2]["content"].as_str(), read[6]["content"].as_str()), (Some("seen"), Some("be brief")));
+}
+
+/// An Anthropic row's signed thoughts go on through the searches under a system
+/// message said before them; sent back with a system message said after them,
+/// they are left out (the row has the system messages joined to its `system`,
+/// which the thoughts are bound to), and the calls and results stay.
+#[tokio::test]
+async fn an_anthropic_rows_thoughts_and_the_system_messages() {
+    let searxng = searxng_finding("docs.example.org", &["a"]).await;
+    let model = Model { signature: Some("SIG"), ..Model::scripted(vec![searches("rust"), says("Rust is new."), says("More."), says("Again.")]) };
+    let env = router("anthropic", &model.clone().start().await, Some(&searxng.url));
+    let token = env.token("app", SEARCHING);
+    let note = |text: &str| json!({"role": "system", "content": text});
+    let mut body = asking(false, json!([declared()]));
+    body["thinking"] = json!({"type": "adaptive"});
+    body["messages"] = json!([{"role": "user", "content": "what is new"}, note("cite the pages")]);
+    let message = messages(&env, &token, body.clone()).await.json();
+    assert_eq!(kinds(&message), ["thinking", "server_tool_use", "web_search_tool_result", "thinking", "text"], "{message}");
+    let second = sent(&model, 2);
+    assert_eq!(second["system"], "cite the pages");
+    assert_eq!(second["messages"][1]["content"][0], json!({"type": "thinking", "thinking": "thought 1", "signature": "SIG1"}), "the thought goes on in the loop");
+
+    body["messages"] = json!([{"role": "user", "content": "what is new"}, note("cite the pages"), {"role": "assistant", "content": message["content"]}, {"role": "user", "content": "more"}]);
+    assert_eq!(messages(&env, &token, body.clone()).await.status, StatusCode::OK);
+    let third = sent(&model, 3);
+    assert_eq!(third["system"], second["system"]);
+    assert_eq!(third["messages"][1], second["messages"][1], "said before the thoughts: they go back");
+
+    let mut later = body["messages"].as_array().unwrap().clone();
+    later.push(note("be brief"));
+    body["messages"] = json!(later);
+    let answer = messages(&env, &token, body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let fourth = sent(&model, 4);
+    assert_eq!(fourth["system"], "cite the pages\n\nbe brief");
+    assert!(!fourth["messages"].to_string().contains("\"thinking\""), "said after the thoughts: left out: {}", fourth["messages"]);
+    assert_eq!(fourth["messages"][1]["content"][0], json!({"type": "tool_use", "id": "toolu_1x0", "name": "web_search", "input": {"query": "rust"}}));
+    assert_eq!(fourth["messages"][2]["content"][0]["tool_use_id"], "toolu_1x0", "the result read back under its call");
+}
+
 /// Blocks of the server tool that do not fit are refused: a result for no
 /// call, a call left without a result where no result can follow, a call with
 /// no result and no declaration, another server tool.

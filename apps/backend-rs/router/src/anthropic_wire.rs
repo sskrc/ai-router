@@ -19,6 +19,14 @@
 //! assistant message up to each run of results, a tool message for each
 //! result (its text read back from `encrypted_content` before the call,
 //! `web_search::open`).
+//!
+//! System messages. A message of role `system` among `messages` (Anthropic's
+//! mid-conversation system messages) is said from its place on ([`Notes`]):
+//! a row of OpenAI's family or Ollama's is sent it at that place, and an
+//! Anthropic row has it joined to its `system` (`llm_wire::anthropic_compat`),
+//! which every server of that family takes. A thought goes back to an
+//! Anthropic row only while that `system` is what it was when the thought was
+//! made: the row's signature holds for the conversation before it.
 
 use crate::api::ApiError;
 use crate::chat_request::{
@@ -28,9 +36,9 @@ use crate::chat_request::{
 use crate::web_search;
 use llm_wire::llm::{AssistantReply, ToolCall};
 use llm_wire::llm_call::ToolChoice;
-use ai_router_core::thinking::ThinkingAsk;
+use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// The text of a block list (or string): its `text` blocks joined, and its
 /// images as bare base64.
@@ -93,20 +101,38 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
         request.messages.push(json!({"role": "system", "content": system}));
     }
 
+    let mut notes = Notes::read(messages)?;
+    // System messages alone are no conversation to answer.
+    if !messages.iter().any(|message| matches!(role_of(message), Some("user" | "assistant"))) {
+        return Err(invalid("messages_missing"));
+    }
     let mut names: HashMap<String, String> = HashMap::new();
     let mut last_assistant = None;
+    // The server tool's blocks keep their order among the messages that are
+    // not system ones (`web_search::History`): `turn` counts those.
+    let mut turn = 0;
     for (at, message) in messages.iter().enumerate() {
-        let role = message.get("role").and_then(Value::as_str).ok_or_else(|| invalid("invalid_message"))?;
+        let role = role_of(message).ok_or_else(|| invalid("invalid_message"))?;
         let content = message.get("content").unwrap_or(&Value::Null);
         match role {
             "user" => {
                 // A message of the caller's own starts a turn; one of only tool results goes on with it.
-                request.searches.user(at, only_tool_results(content))?;
-                read_user(content, &names, &mut request)?
+                let results = only_tool_results(content);
+                request.searches.user(turn, results)?;
+                read_user(content, &names, &mut request)?;
+                notes.user(results);
+                turn += 1;
             }
             "assistant" => {
-                last_assistant = Some(at);
-                read_assistant(content, at, &mut names, &mut request)?
+                last_assistant = Some(turn);
+                read_assistant(content, turn, notes.keeps_thoughts(at), &mut names, &mut request)?;
+                notes.assistant(calls_tools(content));
+                turn += 1;
+            }
+            "system" => {
+                if let Some(text) = notes.system(request.searches.waits_for_results())? {
+                    request.messages.push(json!({"role": "system", "content": text}));
+                }
             }
             _ => return Err(invalid("invalid_message")),
         }
@@ -142,8 +168,12 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
             request.tools = defined;
         }
     }
-    let then_results = messages.last().is_some_and(|message| message.get("role").and_then(Value::as_str) == Some("user") && only_tool_results(message.get("content").unwrap_or(&Value::Null)));
-    request.searches.check_end(last_assistant, messages.len(), then_results, request.web_search.is_some())?;
+    // The conversation ends at its last message that is not a system one: one
+    // after it that says nothing is no turn, and one that says something is
+    // refused while a call has no result (`Notes::system`).
+    let last = messages.iter().rev().find(|message| role_of(message) != Some("system"));
+    let then_results = last.is_some_and(|message| role_of(message) == Some("user") && only_tool_results(message.get("content").unwrap_or(&Value::Null)));
+    request.searches.check_end(last_assistant, turn, then_results, request.web_search.is_some())?;
 
     read_options(body, &mut request)?;
 
@@ -153,7 +183,8 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
     let thinking = body.get("thinking").and_then(|thinking| thinking.get("type")).and_then(Value::as_str);
     request.wants_thinking = matches!(thinking, Some("enabled" | "adaptive"));
     request.ask = if request.wants_thinking { ThinkingAsk::On } else { ThinkingAsk::Off };
-    request.level = body.get("output_config").and_then(|config| config.get("effort")).and_then(Value::as_str).and_then(level_named);
+    // A system message's effort, once in effect, holds over the request's own.
+    request.level = notes.level.or_else(|| body.get("output_config").and_then(|config| config.get("effort")).and_then(Value::as_str).and_then(level_named));
     request.end_user = read_end_user(body.get("metadata").and_then(|metadata| metadata.get("user_id")));
     Ok(request)
 }
@@ -251,6 +282,174 @@ fn only_tool_results(content: &Value) -> bool {
     content.as_array().is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(|block| block.get("type").and_then(Value::as_str) == Some("tool_result")))
 }
 
+fn role_of(message: &Value) -> Option<&str> {
+    message.get("role").and_then(Value::as_str)
+}
+
+/// Whether an assistant message calls a tool of the caller's: the caller's
+/// results come next.
+fn calls_tools(content: &Value) -> bool {
+    content.as_array().is_some_and(|blocks| blocks.iter().any(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")))
+}
+
+/// A system message of the conversation, read.
+struct Note {
+    at: usize,
+    /// What it says; empty: nothing (a message that only sets the effort).
+    text: String,
+    /// `clear_at: "next_user_message"`: said only while no user message
+    /// follows it.
+    turn_scoped: bool,
+    /// `output_config.effort`: the depth from the turn it applies to.
+    effort: Option<ThinkingLevel>,
+}
+
+impl Note {
+    /// `content` is a string or text blocks, as the request's `system` is.
+    fn read(at: usize, message: &Value) -> Result<Self, ApiError> {
+        let mut images = Vec::new();
+        let text = read_blocks(message.get("content").unwrap_or(&Value::Null), &mut images)?;
+        if !images.is_empty() {
+            return Err(invalid("unsupported_content"));
+        }
+        let turn_scoped = match given(message, "clear_at").map(Value::as_str) {
+            None | Some(Some("never")) => false,
+            Some(Some("next_user_message")) => true,
+            Some(_) => return Err(invalid("invalid_message")),
+        };
+        // A depth the router does not know is passed over, as the request's own is.
+        let effort = message.get("output_config").and_then(|config| config.get("effort")).and_then(Value::as_str).and_then(level_named);
+        let text = if text.trim().is_empty() { String::new() } else { text };
+        Ok(Self { at, text, turn_scoped, effort })
+    }
+
+    /// Whether a user message follows it (`last_user`, the conversation's
+    /// last), so that it is said no more.
+    fn cleared_by(&self, last_user: Option<usize>) -> bool {
+        self.turn_scoped && last_user.is_some_and(|user| user > self.at)
+    }
+
+    /// Whether this request says it.
+    fn said(&self, last_user: Option<usize>) -> bool {
+        !(self.text.is_empty() || self.cleared_by(last_user))
+    }
+}
+
+/// What came last before a system message, of the messages that are not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Before {
+    Nothing,
+    /// A user message with new input (more than tool results).
+    Input,
+    /// A user message of tool results alone.
+    Results,
+    Assistant,
+    /// An assistant message that calls a tool of the caller's.
+    Calls,
+}
+
+/// The system messages of a conversation and what they change, as Anthropic's
+/// document of mid-conversation system messages has them. A message is said
+/// from its place on; one that is `turn_scoped` stops being said once a user
+/// message follows it; one that sets the effort sets it for the reply to the
+/// user message it follows, else from the next user message with new input,
+/// and the depth holds until another changes it.
+///
+/// Where one may stand is looser than Anthropic's API, which takes a message
+/// that says something only after a user message and before an assistant one
+/// (or at the end): the router takes one first, after an assistant message
+/// and before a user one, which mean the same to a row. It refuses one between
+/// an assistant's calls and the caller's results (`invalid_message`), as the
+/// API does: no row could be sent a turn in that order. So too while a call
+/// of the server tool has no result (`pause_turn`, or a tool of the caller's
+/// beside it, before the caller's results or after them): its result begins
+/// the next assistant message, and the system message would stand between the
+/// call and its result there, and between the model's call and the result
+/// it reads. A turn that paused ends with the call, not with a result.
+///
+/// An Anthropic row has the system messages joined to its `system`, so what it
+/// is sent before a thought is that `system` and the messages before the
+/// thought. A thought goes back only while that is what it was when the
+/// thought was made (`keeps_thoughts`): when a message is said after it, or
+/// a turn-scoped one said then is said no more, the thought is left out, as
+/// one made under other tools is (`bind_blocks`).
+struct Notes {
+    notes: VecDeque<Note>,
+    /// The conversation's last user message.
+    last_user: Option<usize>,
+    /// The last system message that is said in this request.
+    last_said: Option<usize>,
+    before: Before,
+    /// A turn-scoped message that says something since the last user message.
+    scoped: bool,
+    /// The depth a system message set, in effect.
+    level: Option<ThinkingLevel>,
+    /// The depth a system message set from the next user message with new input.
+    waiting: Option<ThinkingLevel>,
+}
+
+impl Notes {
+    fn read(messages: &[Value]) -> Result<Self, ApiError> {
+        let mut notes = VecDeque::new();
+        let mut last_user = None;
+        for (at, message) in messages.iter().enumerate() {
+            match role_of(message) {
+                Some("system") => notes.push_back(Note::read(at, message)?),
+                Some("user") => last_user = Some(at),
+                _ => {}
+            }
+        }
+        let last_said = notes.iter().rev().find(|note| note.said(last_user)).map(|note| note.at);
+        Ok(Self { notes, last_user, last_said, before: Before::Nothing, scoped: false, level: None, waiting: None })
+    }
+
+    fn user(&mut self, results: bool) {
+        self.scoped = false;
+        if results {
+            self.before = Before::Results;
+        } else {
+            self.before = Before::Input;
+            if let Some(level) = self.waiting.take() {
+                self.level = Some(level);
+            }
+        }
+    }
+
+    fn assistant(&mut self, calls: bool) {
+        self.before = if calls { Before::Calls } else { Before::Assistant };
+    }
+
+    /// Whether the thoughts of the assistant message at `at` go back.
+    fn keeps_thoughts(&self, at: usize) -> bool {
+        let said_after = self.last_said.is_some_and(|said| said > at);
+        let cleared_since = self.scoped && self.last_user.is_some_and(|user| user > at);
+        !said_after && !cleared_since
+    }
+
+    /// The next system message: its text if it is said in this request.
+    /// `waits_for_results`: a call of the server tool read so far has no
+    /// result yet (`web_search::History`).
+    fn system(&mut self, waits_for_results: bool) -> Result<Option<String>, ApiError> {
+        // Read in the same order as the messages (`Notes::read`).
+        let note = self.notes.pop_front().ok_or_else(|| invalid("invalid_message"))?;
+        let says = !note.text.is_empty();
+        if says && (self.before == Before::Calls || waits_for_results) {
+            return Err(invalid("invalid_message"));
+        }
+        if let Some(level) = note.effort {
+            if self.before == Before::Input {
+                self.level = Some(level);
+            } else {
+                self.waiting = Some(level);
+            }
+        }
+        // A turn-scoped message was said to what followed it up to the next
+        // user message, whether or not this request says it.
+        self.scoped |= says && note.turn_scoped;
+        Ok(note.said(self.last_user).then_some(note.text))
+    }
+}
+
 /// What an assistant message says up to a search's results (or its end): one
 /// assistant message for the model, its calls the router's and the caller's.
 #[derive(Default)]
@@ -267,14 +466,16 @@ impl Said {
         self.text.is_empty() && self.calls.is_empty() && self.blocks.is_empty()
     }
 
-    fn push_to(self, request: &mut ChatRequest) {
+    /// `keeps_thoughts`: the thoughts are still good for the conversation
+    /// before them (`Notes::keeps_thoughts`).
+    fn push_to(self, request: &mut ChatRequest, keeps_thoughts: bool) {
         let mut assistant = json!({"role": "assistant", "content": self.text});
         if !self.calls.is_empty() {
             assistant["tool_calls"] = json!(self.calls);
         }
         // The blocks go back whole, in their order, with the thinking among them,
         // when the caller kept thoughts it can return.
-        if self.blocks.iter().any(is_returnable_thinking) {
+        if keeps_thoughts && self.blocks.iter().any(is_returnable_thinking) {
             let kept: Vec<Value> = self.blocks.into_iter().filter(|block| !is_thinking(block) || is_returnable_thinking(block)).collect();
             request.thinking_blocks.push((request.messages.len(), kept));
         }
@@ -282,12 +483,14 @@ impl Said {
     }
 }
 
-/// An assistant message (the one at `message` of the body). A message with the
+/// An assistant message (the one at `message` of the body's messages that are
+/// not system ones, `web_search::History`). A message with the
 /// router's searches in it (`server_tool_use`, then `web_search_tool_result`)
 /// is what the model said over several steps: it is read back as those steps,
 /// an assistant message up to each run of results and a tool message for each
-/// result, as the router sent them to the model (`web_search`).
-fn read_assistant(content: &Value, message: usize, names: &mut HashMap<String, String>, request: &mut ChatRequest) -> Result<(), ApiError> {
+/// result, as the router sent them to the model (`web_search`). Its thoughts
+/// go back only when `keeps_thoughts` (`Notes::keeps_thoughts`).
+fn read_assistant(content: &Value, message: usize, keeps_thoughts: bool, names: &mut HashMap<String, String>, request: &mut ChatRequest) -> Result<(), ApiError> {
     let Value::Array(blocks) = content else {
         let mut images = Vec::new();
         let text = read_blocks(content, &mut images)?;
@@ -333,7 +536,7 @@ fn read_assistant(content: &Value, message: usize, names: &mut HashMap<String, S
             Some("web_search_tool_result") => {
                 let (server_id, held) = web_search::result_of(block)?;
                 if !said.is_empty() {
-                    std::mem::take(&mut said).push_to(request);
+                    std::mem::take(&mut said).push_to(request, keeps_thoughts);
                 }
                 request.searches.answered(&server_id, &held, request.messages.len())?;
                 let text = match held {
@@ -348,7 +551,7 @@ fn read_assistant(content: &Value, message: usize, names: &mut HashMap<String, S
         }
     }
     if !said.is_empty() || !answered {
-        said.push_to(request);
+        said.push_to(request, keeps_thoughts);
     }
     request.searches.ended(message)
 }
@@ -728,7 +931,197 @@ mod tests {
         assert_eq!(code(json!({"model": "m", "messages": [{"role": "user", "content": [{"type": "document"}]}]})), Some("unsupported_content"));
         assert_eq!(code(json!({"model": "m", "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "url", "url": "https://x.example.com/a.png"}}]}]})), Some("unsupported_image_url"));
         assert_eq!(code(json!({"model": "m", "messages": user, "tools": [{"type": "bash_20250124", "name": "bash"}]})), Some("unsupported_tool"));
-        assert_eq!(code(json!({"model": "m", "messages": [{"role": "system", "content": "x"}]})), Some("invalid_message"));
+        // A role Anthropic's API has not, or none. (`system` it has: `system_messages_are_said_at_their_place`.)
+        for role in [json!("developer"), json!("tool"), json!(null)] {
+            assert_eq!(code(json!({"model": "m", "messages": [{"role": "user", "content": "x"}, {"role": role, "content": "y"}]})), Some("invalid_message"), "{role}");
+        }
+    }
+
+    fn says_at(request: &ChatRequest) -> Vec<(String, String)> {
+        request.messages.iter().map(|message| (message["role"].as_str().unwrap().to_string(), message["content"].as_str().unwrap_or("").to_string())).collect()
+    }
+
+    fn pairs(said: &[(&str, &str)]) -> Vec<(String, String)> {
+        said.iter().map(|(role, text)| (role.to_string(), text.to_string())).collect()
+    }
+
+    /// A system message among `messages` (Anthropic's mid-conversation system
+    /// messages) is said at its place, its content a string or text blocks:
+    /// after a user message, after an assistant one, first, several of them.
+    /// One that says nothing is not said.
+    #[test]
+    fn system_messages_are_said_at_their_place() {
+        let read = |messages: Value| says_at(&parsed(json!({"model": "m", "max_tokens": 10, "system": "top", "messages": messages})));
+        let block = |text: &str| json!([{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]);
+        assert_eq!(read(json!([{"role": "user", "content": "q"}, {"role": "system", "content": block("now")}])), pairs(&[("system", "top"), ("user", "q"), ("system", "now")]));
+        assert_eq!(read(json!([{"role": "user", "content": "q"}, {"role": "system", "content": "now"}])), read(json!([{"role": "user", "content": "q"}, {"role": "system", "content": block("now")}])), "a string and a block say the same");
+        assert_eq!(
+            read(json!([{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}, {"role": "system", "content": "now"}, {"role": "user", "content": "r"}])),
+            pairs(&[("system", "top"), ("user", "q"), ("assistant", "a"), ("system", "now"), ("user", "r")])
+        );
+        assert_eq!(read(json!([{"role": "system", "content": "first"}, {"role": "user", "content": "q"}])), pairs(&[("system", "top"), ("system", "first"), ("user", "q")]));
+        assert_eq!(
+            read(json!([{"role": "user", "content": "q"}, {"role": "system", "content": "one"}, {"role": "system", "content": [{"type": "text", "text": "two"}, {"type": "text", "text": "three"}]}, {"role": "assistant", "content": "a"}, {"role": "user", "content": "r"}, {"role": "system", "content": "four"}])),
+            pairs(&[("system", "top"), ("user", "q"), ("system", "one"), ("system", "two\nthree"), ("assistant", "a"), ("user", "r"), ("system", "four")])
+        );
+        for nothing in [json!(""), json!("  "), json!([]), json!(null), json!([{"type": "text", "text": ""}])] {
+            assert_eq!(read(json!([{"role": "user", "content": "q"}, {"role": "system", "content": nothing}])), pairs(&[("system", "top"), ("user", "q")]), "{nothing}");
+        }
+        // `clear_at`: a turn-scoped message is said until a user message follows it.
+        let scoped = json!({"role": "system", "content": "this turn", "clear_at": "next_user_message"});
+        assert_eq!(read(json!([{"role": "user", "content": "q"}, scoped.clone()])), pairs(&[("system", "top"), ("user", "q"), ("system", "this turn")]));
+        assert_eq!(read(json!([{"role": "user", "content": "q"}, scoped.clone(), {"role": "assistant", "content": "a"}])).len(), 4, "an assistant message clears nothing");
+        assert_eq!(read(json!([{"role": "user", "content": "q"}, scoped, {"role": "assistant", "content": "a"}, {"role": "user", "content": "r"}])), pairs(&[("system", "top"), ("user", "q"), ("assistant", "a"), ("user", "r")]));
+        let never = json!([{"role": "user", "content": "q"}, {"role": "system", "content": "always", "clear_at": "never"}, {"role": "user", "content": "r"}]);
+        assert_eq!(read(never).len(), 4);
+    }
+
+    /// What a system message may not be, refused as the request's other
+    /// messages are: a content that is no text, a `clear_at` it has not, a place
+    /// between an assistant's calls and the caller's results. System messages
+    /// alone are no conversation.
+    #[test]
+    fn a_system_message_that_cannot_be_said_is_refused() {
+        let code = |messages: Value| parse(&json!({"model": "m", "max_tokens": 10, "messages": messages})).err().map(|error| error.code());
+        let user = json!({"role": "user", "content": "q"});
+        let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}});
+        for (content, said) in [
+            (json!(42), "a number"),
+            (json!({"type": "text", "text": "x"}), "a block not in a list"),
+            (json!([image]), "an image"),
+            (json!([{"type": "tool_addition", "tool": {"type": "tool_reference", "name": "look"}}]), "a tool added"),
+            (json!([{"type": "document"}]), "a document"),
+        ] {
+            assert_eq!(code(json!([user.clone(), {"role": "system", "content": content}])), Some("unsupported_content"), "{said}");
+        }
+        for clear_at in [json!("later"), json!(1), json!(true)] {
+            assert_eq!(code(json!([user.clone(), {"role": "system", "content": "x", "clear_at": clear_at}])), Some("invalid_message"), "{clear_at}");
+        }
+        let called = json!({"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}]});
+        let results = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]});
+        assert_eq!(code(json!([user.clone(), called.clone(), {"role": "system", "content": "x"}, results.clone()])), Some("invalid_message"), "between a call and its result");
+        assert_eq!(code(json!([user.clone(), called.clone(), {"role": "system", "content": "x"}])), Some("invalid_message"), "after a call nothing answers");
+        // After the results it is said; one that says nothing may stand anywhere.
+        assert_eq!(code(json!([user.clone(), called.clone(), results.clone(), {"role": "system", "content": "x"}])), None);
+        assert_eq!(code(json!([user.clone(), called, {"role": "system", "content": [], "output_config": {"effort": "low"}}, results])), None);
+        assert_eq!(code(json!([{"role": "system", "content": "x"}])), Some("messages_missing"));
+        assert_eq!(code(json!([{"role": "system", "content": "x"}, {"role": "system", "content": "y"}])), Some("messages_missing"));
+    }
+
+    /// While a call of the server tool has no result, a system message that
+    /// says something is refused, its result beginning the next reply: after
+    /// a turn that paused, and after the caller's results to a tool of its
+    /// beside the call. One that says nothing stands anywhere.
+    #[test]
+    fn a_system_message_waits_for_the_results_of_the_server_tool() {
+        let code = |messages: Value| {
+            parse(&json!({"model": "m", "max_tokens": 10, "messages": messages, "tools": [{"type": "web_search_20250305", "name": "web_search"}, {"name": "look", "input_schema": {"type": "object"}}]})).err().map(|error| error.code())
+        };
+        let user = json!({"role": "user", "content": "q"});
+        let search = json!({"type": "server_tool_use", "id": "srvtoolu_a", "name": "web_search", "input": {"query": "q"}});
+        let paused = json!({"role": "assistant", "content": [search]});
+        let beside = json!({"role": "assistant", "content": [search, {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}]});
+        let looked = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]});
+        let result = json!({"role": "assistant", "content": [{"type": "web_search_tool_result", "tool_use_id": "srvtoolu_a", "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}}, {"type": "text", "text": "so"}]});
+        let note = json!({"role": "system", "content": "x"});
+        let nothing = json!({"role": "system", "content": [], "output_config": {"effort": "low"}});
+        for messages in [
+            json!([user, paused, note]),
+            json!([user, paused, note, result, user]),
+            json!([user, beside, looked, note]),
+            json!([user, beside, looked, note, result, user]),
+        ] {
+            assert_eq!(code(messages.clone()), Some("invalid_message"), "{messages}");
+        }
+        for messages in [
+            json!([user, paused]),
+            json!([user, paused, nothing]),
+            json!([user, paused, nothing, result, user, note]),
+            json!([user, beside, nothing, looked]),
+            json!([user, beside, looked, nothing, result, user, note]),
+        ] {
+            assert_eq!(code(messages.clone()), None, "{messages}");
+        }
+    }
+
+    /// Reading a conversation takes time in its length, whatever it holds:
+    /// many calls of the server tool and their results in one message, many
+    /// system messages, many calls left without a result. The time for eight
+    /// times as much is near eight times the time (it was the square).
+    #[test]
+    fn a_long_conversation_is_read_in_its_length() {
+        let body = |calls: usize| {
+            let call = |id: &str| json!({"type": "server_tool_use", "id": id, "name": "web_search", "input": {"query": "q"}});
+            let answered: Vec<String> = (0..calls).map(|at| format!("srvtoolu_a{at}")).collect();
+            let mut said: Vec<Value> = answered.iter().map(|id| call(id)).collect();
+            said.extend(answered.iter().map(|id| json!({"type": "web_search_tool_result", "tool_use_id": id, "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}})));
+            let paused: Vec<Value> = (0..calls).map(|at| call(&format!("srvtoolu_p{at}"))).collect();
+            let mut messages = vec![json!({"role": "user", "content": "q"}), json!({"role": "assistant", "content": said}), json!({"role": "user", "content": "more"})];
+            messages.extend((0..calls).map(|at| json!({"role": "system", "content": format!("note {at}")})));
+            messages.push(json!({"role": "assistant", "content": paused}));
+            json!({"model": "m", "max_tokens": 10, "messages": messages, "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 1_000_000}]})
+        };
+        let fastest = |body: &Value| {
+            (0..3)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let request = parse(body).unwrap_or_else(|error| panic!("{}", error.code()));
+                    let took = started.elapsed();
+                    assert!(request.searches.waits_for_results());
+                    took
+                })
+                .min()
+                .unwrap()
+        };
+        let (small, large) = (body(4_000), body(32_000));
+        let (small, large) = (fastest(&small), fastest(&large));
+        assert!(large < small * 24, "4,000 of each: {small:?}; 32,000: {large:?} (the square would be 64 times)");
+        assert!(large < std::time::Duration::from_secs(20), "{large:?}");
+    }
+
+    /// A system message that sets the effort sets it for the reply to the user
+    /// message it follows; after anything else, from the next user message with
+    /// new input (not one of tool results alone). The depth holds until another
+    /// changes it, over the request's own.
+    #[test]
+    fn a_system_messages_effort_holds_from_its_turn() {
+        let level = |messages: Value| parsed(json!({"model": "m", "max_tokens": 10, "output_config": {"effort": "high"}, "messages": messages})).level.map(|level| level.as_str());
+        let low = json!({"role": "system", "content": [], "output_config": {"effort": "low"}});
+        let user = json!({"role": "user", "content": "q"});
+        let assistant = json!({"role": "assistant", "content": "a"});
+        assert_eq!(level(json!([user.clone(), low.clone()])), Some("low"), "the reply to its turn");
+        assert_eq!(level(json!([user.clone(), assistant.clone(), low.clone()])), Some("high"), "not yet");
+        assert_eq!(level(json!([user.clone(), assistant.clone(), low.clone(), user.clone()])), Some("low"), "from the next user message");
+        assert_eq!(level(json!([low.clone(), user.clone(), assistant.clone(), user.clone()])), Some("low"), "and on");
+        let called = json!({"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}]});
+        let results = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]});
+        assert_eq!(level(json!([user.clone(), called, results.clone(), low.clone(), {"role": "assistant", "content": "b"}])), Some("high"), "tool results are no new input");
+        let max = json!({"role": "system", "content": "be thorough", "output_config": {"effort": "max"}});
+        assert_eq!(level(json!([user.clone(), low, assistant, user.clone(), max])), Some("max"), "a later one changes it");
+        assert_eq!(level(json!([user, {"role": "system", "content": "x", "output_config": {"effort": "loud"}}])), Some("high"), "a depth it does not know is passed over");
+    }
+
+    /// An Anthropic row has the system messages joined to its `system`: a
+    /// thought goes back only while that is what it was when the thought was
+    /// made. A system message said after the thought, or a turn-scoped one said
+    /// then and cleared since, leaves it out; its text and calls stay.
+    #[test]
+    fn a_thought_goes_back_only_under_the_system_messages_it_was_made_with() {
+        let thought = json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "hm", "signature": "SIG"}, {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}]});
+        let results = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]});
+        let user = json!({"role": "user", "content": "q"});
+        let note = |text: &str| json!({"role": "system", "content": text});
+        let scoped = json!({"role": "system", "content": "this turn", "clear_at": "next_user_message"});
+        let kept = |messages: Value| parsed(json!({"model": "m", "max_tokens": 10, "messages": messages})).thinking_blocks.len();
+        assert_eq!(kept(json!([user.clone(), note("before"), thought.clone(), results.clone()])), 1, "said before the thought");
+        assert_eq!(kept(json!([user.clone(), thought.clone(), results.clone(), note("after")])), 0, "said after it");
+        assert_eq!(kept(json!([user.clone(), thought.clone(), results.clone(), {"role": "system", "content": [], "output_config": {"effort": "low"}}])), 1, "saying nothing changes nothing");
+        assert_eq!(kept(json!([user.clone(), scoped.clone(), thought.clone()])), 1, "a turn-scoped one still said");
+        assert_eq!(kept(json!([user.clone(), scoped.clone(), thought.clone(), results.clone()])), 0, "cleared since the thought");
+        assert_eq!(kept(json!([user.clone(), scoped.clone(), {"role": "assistant", "content": "a"}, user.clone(), thought.clone(), results.clone()])), 1, "cleared before the thought");
+        assert_eq!(kept(json!([user.clone(), thought.clone(), results.clone(), {"role": "system", "content": "later", "clear_at": "next_user_message"}, user.clone()])), 1, "said after it and cleared");
+        let request = parsed(json!({"model": "m", "max_tokens": 10, "messages": [user, thought, results, note("after")]}));
+        assert_eq!(request.messages[1]["tool_calls"][0]["id"], "toolu_1", "the call goes back without the thought");
     }
 
     fn reply() -> AssistantReply {

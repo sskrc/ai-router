@@ -67,7 +67,7 @@ curl -fsS -H "Authorization: Bearer <トークン>" <URL>/v1/capabilities     # 
 
 Claude Code などのエージェントの CLI は、アプリの設定ではなく、環境変数で AI-Router に向けます。`ANTHROPIC_BASE_URL` に AI-Router の URL、`ANTHROPIC_AUTH_TOKEN` にアプリのトークン、`ANTHROPIC_MODEL` と `ANTHROPIC_SMALL_FAST_MODEL` に `GET /v1/models` の `id` を書きます。CLI の WebSearch は、AI-Router のサーバー側の `web_search` が受けます。その条件 (トークンの方針の `services` に `search`、ツールを呼べる行、SearXNG) と、確かめたこと・確かめていないこと、Open Design の位置づけは、[docs/ai-router.md の「エージェントの CLI を向ける」](ai-router.md#エージェントの-cli-を向ける)にあります。
 
-**いまの制約**: Claude Code 2.1.319 は、最初の要求の `messages` に `role: "system"` のメッセージを入れ、AI-Router は `400 invalid_message` で断ります。AI-Router の側が直るまで、Claude Code は AI-Router につながりません。
+**確かめた範囲** (2026-11-08、dev、Claude Code 2.1.319・Ollama の `qwen3:1.7b` の行): Claude Code は、最初の要求の `messages` に `role: "system"` のメッセージを入れます。AI-Router はこれを受け (段 W7。前は `400 invalid_message` で断っていた)、中継なしで、ファイルを読む道具を使う会話と、WebSearch を使う会話が、答えまで続きました。既定の betas のままでは、この小さなモデルは WebSearch を呼びませんでした (`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` では呼んだ)。ほかのモデルの行・ほかの CLI は確かめていません。
 
 ## 方針を変える・作り直す・無くしたとき
 

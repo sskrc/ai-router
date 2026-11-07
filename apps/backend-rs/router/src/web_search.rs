@@ -279,8 +279,6 @@ pub struct Pending {
     pub input: Value,
     /// Its number among the turn's calls.
     pub ordinal: u32,
-    /// The place of its assistant message among the request's messages.
-    message: usize,
 }
 
 /// The results of a call that the messages hold sealed, read back before the
@@ -322,6 +320,13 @@ pub enum Kind {
 /// that comes while a call has no result, a call the request ends with beside
 /// a tool of the caller's that nothing answers. The model would be sent a
 /// conversation out of order.
+///
+/// The places are counted among the messages that are not system ones
+/// (`anthropic_wire::Notes`): a system message that says nothing may stand
+/// anywhere, and one that says something does not stand among these (it is
+/// refused while a call has no result). The calls with no result are always
+/// one message's: a later message may only begin with their results. Each
+/// block is checked at once, whatever the number of calls.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct History {
     /// The router's calls in the turn the messages end in: since the caller's
@@ -329,15 +334,19 @@ pub struct History {
     /// A request that goes on with a turn (after `pause_turn`, or with the
     /// results of the caller's tools) counts them against `max_uses`.
     pub turn_calls: u32,
-    /// The calls with no result yet.
-    pub pending: Vec<Pending>,
+    /// The calls with no result yet, in the order they were made (one answered
+    /// since is `None`), and where each is.
+    calls: Vec<Option<Pending>>,
+    open: HashMap<String, usize>,
+    /// The message the calls with no result are of.
+    open_message: usize,
     sealed: Vec<SealedAt>,
     /// Every call's id read so far.
     ids: HashSet<String>,
-    /// The router's calls at the end of the message being read (after its
+    /// How many of the router's calls end the message being read (after its
     /// last block that is not a call), and whether a call of the caller's is
     /// among them.
-    trailing: Vec<String>,
+    trailing: usize,
     trailing_callers: bool,
     /// The calls without a result had a call of the caller's beside them.
     beside_callers: bool,
@@ -352,8 +361,7 @@ impl History {
     /// results of its tools alone) starts a turn. While a call has no result,
     /// only the caller's results may come, right after the call's message.
     pub fn user(&mut self, at: usize, results: bool) -> Result<(), ApiError> {
-        let answers_them = results && self.pending.iter().all(|pending| pending.message + 1 == at);
-        if !self.pending.is_empty() && !answers_them {
+        if self.waits_for_results() && !(results && self.open_message + 1 == at) {
             return Err(broken());
         }
         if !results {
@@ -365,14 +373,14 @@ impl History {
     /// A block of `kind` of the assistant message at `message`, in its order:
     /// the calls an earlier message left without a result are answered first.
     pub fn block(&mut self, message: usize, kind: Kind) -> Result<(), ApiError> {
-        if kind != Kind::Result && self.pending.iter().any(|pending| pending.message < message) {
+        if kind != Kind::Result && self.waits_for_results() && self.open_message < message {
             return Err(broken());
         }
         match kind {
             Kind::Call => self.trailing_callers = true,
             Kind::Search => {}
             Kind::Said | Kind::Result => {
-                self.trailing.clear();
+                self.trailing = 0;
                 self.trailing_callers = false;
             }
         }
@@ -385,8 +393,10 @@ impl History {
             return Err(broken());
         }
         self.turn_calls += 1;
-        self.trailing.push(server_id.clone());
-        self.pending.push(Pending { server_id, input, ordinal: self.turn_calls, message });
+        self.trailing += 1;
+        self.open.insert(server_id.clone(), self.calls.len());
+        self.open_message = message;
+        self.calls.push(Some(Pending { server_id, input, ordinal: self.turn_calls }));
         Ok(())
     }
 
@@ -394,8 +404,11 @@ impl History {
     /// the content of the tool message at `at`: a call made before and not
     /// answered yet.
     pub fn answered(&mut self, server_id: &str, held: &Held, at: usize) -> Result<(), ApiError> {
-        let found = self.pending.iter().position(|pending| pending.server_id == server_id).ok_or_else(broken)?;
-        self.pending.remove(found);
+        let found = self.open.remove(server_id).ok_or_else(broken)?;
+        self.calls[found] = None;
+        if self.open.is_empty() {
+            self.calls.clear();
+        }
         if let Held::Sealed(sealed) = held {
             self.sealed.push(SealedAt { at, server_id: server_id.to_string(), sealed: sealed.clone() });
         }
@@ -403,15 +416,27 @@ impl History {
     }
 
     /// The end of the assistant message at `message`: a call of it left without
-    /// a result is among its last calls.
+    /// a result is among its last calls (no result follows the trailing ones,
+    /// so a call without one is among them only if there are as many).
     pub fn ended(&mut self, message: usize) -> Result<(), ApiError> {
-        if self.pending.iter().any(|pending| pending.message == message && !self.trailing.contains(&pending.server_id)) {
+        if self.waits_for_results() && self.open_message == message && self.open.len() > self.trailing {
             return Err(broken());
         }
         self.beside_callers = self.trailing_callers;
-        self.trailing.clear();
+        self.trailing = 0;
         self.trailing_callers = false;
         Ok(())
+    }
+
+    /// Whether a call read so far has no result yet.
+    pub fn waits_for_results(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    /// The calls with no result, in the order they were made, to run first.
+    pub fn take_pending(&mut self) -> Vec<Pending> {
+        self.open.clear();
+        std::mem::take(&mut self.calls).into_iter().flatten().collect()
     }
 
     /// Whether the messages hold results to read back.
@@ -425,12 +450,10 @@ impl History {
     /// answers) or is followed by the caller's results alone (`then_results`);
     /// the request declares the tool to run them.
     pub fn check_end(&self, last: Option<usize>, count: usize, then_results: bool, declared: bool) -> Result<(), ApiError> {
-        if self.pending.is_empty() {
+        if !self.waits_for_results() {
             return Ok(());
         }
-        let at_the_end = last.is_some_and(|last| {
-            self.pending.iter().all(|pending| pending.message == last) && ((last + 1 == count && !self.beside_callers) || (last + 2 == count && then_results))
-        });
+        let at_the_end = last.is_some_and(|last| self.open_message == last && ((last + 1 == count && !self.beside_callers) || (last + 2 == count && then_results)));
         if !at_the_end {
             return Err(broken());
         }
@@ -582,7 +605,10 @@ impl Turn {
     }
 
     /// Run the calls the messages left without a result; their blocks come
-    /// first in the reply, their messages go after the request's.
+    /// first in the reply, their messages go after the request's. Those end
+    /// with the calls' message or the caller's results after it: no system
+    /// message that says something stands after a call without a result
+    /// (`anthropic_wire::Notes`), so each result follows its call.
     pub async fn run_pending(&mut self, pending: Vec<Pending>, messages: &mut Vec<Value>) -> Vec<Value> {
         let mut blocks = Vec::with_capacity(pending.len());
         for pending in pending {

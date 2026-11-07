@@ -489,6 +489,101 @@ async fn a_tool_result_goes_to_each_family_in_its_own_form() {
     }
 }
 
+/// A system message among an Anthropic request's messages (Anthropic's
+/// mid-conversation system messages) reaches each family, whole and streamed:
+/// a row of OpenAI's form or Ollama's is sent it at its place, an Anthropic row
+/// has it joined to its `system` (what every server of that family takes).
+#[tokio::test]
+async fn a_system_message_amid_the_conversation_reaches_each_family() {
+    let (openai, ollama, anthropic) = (Fake::new(), Fake::new(), Fake::new());
+    let rows = json!([
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g1", json!({})),
+        row("ollama", &ollama_upstream(ollama.clone()).await, "ol", "g2", json!({})),
+        row("anthropic", &anthropic_upstream(anthropic.clone()).await, "an", "g3", json!({})),
+    ]);
+    let env = env(rows, json!([]), WIDE);
+    let body = |model: &str, stream: bool| {
+        json!({"model": model, "max_tokens": 10, "stream": stream, "system": "top", "messages": [
+            {"role": "user", "content": "look"},
+            {"role": "system", "content": "first"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_9", "name": "look", "input": {"x": 2}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_9", "content": "seen"}]},
+            {"role": "system", "content": [{"type": "text", "text": "now be brief", "cache_control": {"type": "ephemeral"}}]}
+        ], "tools": [{"name": "look", "input_schema": tool_schema()}]})
+    };
+    for stream in [false, true] {
+        for (row_id, upstream) in [("oa", &openai), ("ol", &ollama), ("an", &anthropic)] {
+            let before = upstream.requests().len();
+            let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], body(row_id, stream)).await;
+            assert_eq!(status, StatusCode::OK, "{row_id} stream={stream}: {text}");
+            assert_eq!(answer_of(Dialect::Anthropic, stream, &text).0, "hello");
+            let sent = &upstream.requests()[before];
+            let messages = sent["messages"].as_array().unwrap();
+            let said: Vec<(&str, &str)> = messages.iter().map(|message| (message["role"].as_str().unwrap(), message["content"].as_str().unwrap_or(""))).collect();
+            match row_id {
+                "oa" | "ol" => {
+                    assert_eq!(said[..2], [("system", "top"), ("user", "look")], "{row_id}");
+                    assert_eq!(said[2], ("system", "first"), "{row_id}");
+                    assert_eq!((said[3].0, said[4].0), ("assistant", "tool"), "{row_id}");
+                    assert_eq!(said[5], ("system", "now be brief"), "{row_id}");
+                    assert_eq!(said.len(), 6);
+                }
+                _ => {
+                    assert_eq!(sent["system"], "top\n\nfirst\n\nnow be brief");
+                    assert_eq!(said.iter().map(|(role, _)| *role).collect::<Vec<_>>(), ["user", "assistant", "user"]);
+                }
+            }
+        }
+    }
+}
+
+/// An Anthropic row has the system messages joined to its `system`: the
+/// thoughts a caller sends back reach it while that is what it was when they
+/// were made, and are left out (their call kept) once a system message is said
+/// after them. The row a bundle gives the request still decides first (a
+/// thought goes only to the row that made it).
+#[tokio::test]
+async fn a_system_message_said_after_a_thought_leaves_it_out() {
+    let (first, second) = (Fake::signing("SIG-1"), Fake::signing("SIG-2"));
+    let rows = json!([
+        row("anthropic", &anthropic_upstream(first.clone()).await, "an1", "g1", json!({})),
+        row("anthropic", &anthropic_upstream(second.clone()).await, "an2", "g2", json!({})),
+    ]);
+    let env = env(rows, json!([{"id": "claude", "members": ["an1", "an2"]}]), WIDE);
+    let ask = |messages: Value| {
+        let mut body = request_in(Dialect::Anthropic, "claude", false);
+        body["thinking"] = json!({"type": "adaptive"});
+        body["messages"] = messages;
+        body
+    };
+    let thought = json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "hm", "signature": "SIG-1"}, {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {"x": 1}}]});
+    let results = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]});
+    let user = json!({"role": "user", "content": "look"});
+    let note = |text: &str| json!({"role": "system", "content": text});
+    let first_block = |fake: &Fake| fake.requests().last().unwrap()["messages"][1]["content"][0].clone();
+
+    // Said before the thought: it goes back, the system as it was.
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user.clone(), note("now"), thought.clone(), results.clone()]))).await;
+    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "an1"), "{body}");
+    assert_eq!(first_block(&first), json!({"type": "thinking", "thinking": "hm", "signature": "SIG-1"}));
+    assert_eq!(first.requests().last().unwrap()["system"], "now");
+
+    // Said after it: the system the thought was made under is gone, and the thought with it.
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user.clone(), note("now"), thought.clone(), results.clone(), note("then")]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(first_block(&first), json!({"type": "tool_use", "id": "toolu_1", "name": "look", "input": {"x": 1}}));
+    assert_eq!(first.requests().last().unwrap()["system"], "now\n\nthen");
+
+    // The row that made it is busy and the bundle gives the request to the other: left out whatever the system messages.
+    let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap(), &Default::default()).remove(0);
+    let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
+    let (status, headers, _) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user, note("now"), thought, results]))).await;
+    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "an2"));
+    assert_eq!(first_block(&second)["type"], "tool_use");
+    assert_eq!(second.requests().last().unwrap()["system"], "now");
+    drop(busy);
+}
+
 /// An image goes to each family as it takes one.
 #[tokio::test]
 async fn an_image_goes_to_each_family_as_it_takes_one() {
