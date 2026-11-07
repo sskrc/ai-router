@@ -1,7 +1,7 @@
 //! What a call to one of the AI services has at its start and its end,
 //! whichever service it is (ai-router-2026-11-01.md sections 2, 3 and 6):
 //! the transcription, the reading aloud, the picture made, the OCR, the faces,
-//! the CLIP vectors and the jobs.
+//! the CLIP vectors and the jobs, and the start of the web search's.
 //!
 //! The same things happen to each: the token's policy lets it use the kind of
 //! service; the class is read (`priority` of the body, or `X-AI-Priority`) and
@@ -128,6 +128,30 @@ fn asked_class(headers: &HeaderMap, priority: Option<&str>) -> Result<Option<Lea
     }
 }
 
+/// The first checks of a call that no row of the table serves (the upscaler, the
+/// web search): the token's policy lets it use the kind, it names no window (a
+/// window is for a row of the table), and its class is read and brought down to
+/// the token's most urgent.
+fn rowless_class(token: &TokenRecord, headers: &HeaderMap, kind: ServiceKind, priority: Option<&str>) -> Result<LeaseClass, ApiError> {
+    if !token.policy.allows_service(kind) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
+    }
+    if headers.contains_key("x-ai-window") {
+        return Err(invalid("window_not_supported"));
+    }
+    Ok(token.policy.class_for(asked_class(headers, priority)?))
+}
+
+/// Admit a call of `kind` that no row serves and no GPU does (the web search):
+/// the checks of [`rowless_class`], then the token's minute and its running calls
+/// of the class. The call is counted among them until the permit is dropped.
+/// Nothing of the arbiter is waited for, so a `batch` call needs no window.
+pub fn admit_rowless(state: &AppState, token: &TokenRecord, headers: &HeaderMap, kind: ServiceKind, priority: Option<&str>) -> Result<(LeaseClass, Permit), ApiError> {
+    let class = rowless_class(token, headers, kind, priority)?;
+    let permit = state.serving.limits.admit(&token.id, &token.policy, class).map_err(refused)?;
+    Ok((class, permit))
+}
+
 impl Call {
     /// Admit a call for work the router does with a program of its own (the
     /// upscaler), which no row of the table stands for: the policy, the class and
@@ -140,13 +164,7 @@ impl Call {
     /// window lets in, and a window is for a row of the table.
     pub async fn begin_builtin(state: &AppState, token: &TokenRecord, headers: &HeaderMap, kind: ServiceKind, priority: Option<&str>) -> Result<Call, ApiError> {
         let policy = &token.policy;
-        if !policy.allows_service(kind) {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
-        }
-        if headers.contains_key("x-ai-window") {
-            return Err(invalid("window_not_supported"));
-        }
-        let class = policy.class_for(asked_class(headers, priority)?);
+        let class = rowless_class(token, headers, kind, priority)?;
         if class == LeaseClass::Batch {
             return Err(invalid("batch_not_supported"));
         }

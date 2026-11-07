@@ -20,7 +20,12 @@ pub async fn serve(config: Config) -> Result<()> {
     let hidden = prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
-    let probes = Probes { llm: clients.llm(), ai: clients.ai.clone() };
+    // The web search's SearXNG, asked through the client of the services that are not AI services.
+    let search = crate::search::Search::of(&config.search, clients.support.clone());
+    if search.is_none() {
+        tracing::info!("no SearXNG in [search]: no web search");
+    }
+    let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), search: search.clone() };
     // The arbiter of this process: the groups' models, and who may use them.
     let gpu: &'static ai_router_core::arbiter::gpu::GpuGroups = &ai_router_core::arbiter::arbiter().gpu;
     let evictor_rows = db.clone();
@@ -31,6 +36,7 @@ pub async fn serve(config: Config) -> Result<()> {
     if !serving.upscale.offered() {
         tracing::info!("the upscaler (realesrgan-ncnn-vulkan and ai_router_image) is not installed: no upscale jobs");
     }
+    serving.search = search;
     let serving = Arc::new(serving);
     let round = tokio::spawn(liveness::run(liveness.clone(), db.clone(), probes));
     let sizes = tokio::spawn(vram::run(gpu, db.clone(), clients.llm(), config.clone()));

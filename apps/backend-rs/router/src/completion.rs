@@ -146,6 +146,8 @@ pub struct Serving {
     /// The upscaler, a program of this machine that jobs of kind `upscale` run
     /// (`upscale`).
     pub upscale: crate::upscale::Upscaler,
+    /// The machine's SearXNG, which `POST /v1/search` asks (`search`); none: no search.
+    pub search: Option<crate::search::Search>,
     /// By token, the row that answered the last request of each of its end
     /// users (none: the token's own) to a bundle: the bundle's next request
     /// keeps to it while it is free (a request is the router's turn; a
@@ -171,6 +173,7 @@ impl Serving {
             engines: LlmSlots::default(),
             embedding_bytes: crate::config::ArbiterConfig::default().embedding_bytes(),
             upscale: Default::default(),
+            search: None,
             previous: Mutex::new(HashMap::new()),
         }
     }

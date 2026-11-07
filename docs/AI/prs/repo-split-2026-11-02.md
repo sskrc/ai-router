@@ -44,6 +44,7 @@ RAG-System (`sskrc/RAG-System-2`、非公開) の `main` の `1ee600dc87b69d1a10
 | `apps/backend-rs/router/src/db.rs` の `PRAGMAS` | `src/stores/db.rs` の `CONNECTION_PRAGMAS` | SQLite の接続の PRAGMA | 足していない (値が違ってよい)。3 行を変えるときは両方を見る |
 | `apps/ai-worker/tests/worker-settings-rows.txt` | `setup/host/10-settings.sh` の `a` の印の 10 行 | ワーカーの env の既定値の表 | 指紋 `e3e6f44971488e91`: `tests/test_worker_settings_rows_copy.py` と、向こうの `scripts/tests/test_worker_rows_copy.py` |
 | `setup/constants.json`・`scripts/setup/gpu_probe.py` | 同じパス (インストーラの原本) | `rag-core` が `include_str!` で読む値と GPU の検出 | 足していない。インストーラを移すまで、向こうが原本で、ここは写し。向こうで変えたらここへも |
+| `apps/backend-rs/router/src/search/searxng.rs` (W1 で足した、[ai-router-web-search-w1-2026-11-07.md](ai-router-web-search-w1-2026-11-07.md)) | RAG-System でなく、チャットのハーネスの `chat/apps/backend-rs/harness/src/searxng.rs` (D1 で ai-chat のリポジトリへ。AI-Router を使わないチャットサーバーのために残る) | SearXNG の JSON の読み方と、文の整え (`clean_text`・`engine_text`・`field_clean_any`) | `a_searxng_answer_is_read_and_tidied` は、今はこちらにだけ。ハーネスの側に同じ試験を足すのは、`chat/` を触る段 (C3) |
 | `apps/backend-rs/core/` の基盤 (`env`・`http`・`process`・`scratch`・`converter*`・`ffmpeg`・`language`・`config` ほか。RN3 で消した写しは [ai-router-rag-remnants-rn3-2026-11-07.md](ai-router-rag-remnants-rn3-2026-11-07.md)) | 同じ `rag-core` | 2 つのリポジトリで別々に直される基盤 | 上の `http` が最初の例。ずれて困るもの (`converter`・`scratch`・`http`) は、同じ形の試験を 1 つずつ足すか、共通のクレートにする (持ち越し) |
 
 ## 確かめたこと (2026-11-02、分けた直後の `main`)

@@ -76,7 +76,7 @@ AI-Router のインストーラが、SearXNG を入れて設定まで済ませ�
 
 | 番号 | 内容 | 先に要る | 状態 |
 | --- | --- | --- | --- |
-| W1 | サービス `search`: `ServiceKind`・方針・`capabilities`・`POST /v1/search`。SearXNG の問い合わせの部品を写す。結果の URL を取りに行かない。語と結果をログに残さない | RN1〜RN7 | |
+| W1 | サービス `search`: `ServiceKind`・方針・`capabilities`・`POST /v1/search`。SearXNG の問い合わせの部品を写す。結果の URL を取りに行かない。語と結果をログに残さない | RN1〜RN7 | ✅ 模擬の SearXNG で `search::tests` 8 件 (ログに語と結果が出ないことも)・`cargo test --workspace --locked`・clippy・管理画面の ESLint・tsc・vitest・build ([ai-router-web-search-w1-2026-11-07.md](../../prs/ai-router-web-search-w1-2026-11-07.md)) |
 | W2 | Anthropic 互換 API のサーバー側の `web_search` (§2): 3 つの版・ループ・呼び手のツールとの同時・`max_uses`・ドメイン・失敗のブロック・`encrypted_content`・使用量・ストリーム・`/v1/models` の印 | W1 | |
 | W3 | インストーラ: Docker・SearXNG と Valkey (ダイジェストの固定)・`settings.yml`・`[search] searxng_url`・nftables の持ち主の表・スイッチと外の URL | W1 | |
 | W4 | 試験: 標準の SDK (Anthropic) で `web_search` を宣言した要求が、ストリームありとなしで通る。送り返したブロックで続きの会話が通り、書き換えたら 400。`max_uses`。宣言しない要求は今までどおり | W2 | |

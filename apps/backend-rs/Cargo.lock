@@ -113,6 +113,7 @@ dependencies = [
  "toml",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
  "url",
  "uuid",

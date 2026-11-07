@@ -72,10 +72,14 @@ pub enum ServiceKind {
     Upscale,
     ImageGen,
     Music,
+    /// The web search: the machine's SearXNG, which the router asks for the
+    /// caller (ai-router-web-search-2026-11-07.md). Like the upscaler, it is not
+    /// a row of the table, and it uses no GPU.
+    Search,
 }
 
 impl ServiceKind {
-    pub const ALL: [ServiceKind; 11] = [
+    pub const ALL: [ServiceKind; 12] = [
         ServiceKind::Llm,
         ServiceKind::Embedding,
         ServiceKind::Whisper,
@@ -87,13 +91,14 @@ impl ServiceKind {
         ServiceKind::Upscale,
         ServiceKind::ImageGen,
         ServiceKind::Music,
+        ServiceKind::Search,
     ];
 
     /// The kind of work an endpoint table's service does, from the protocol
     /// it speaks (`Family`). `None` for a name this build does not know.
     ///
-    /// There is no row for `Upscale`: the upscaler is a program of the
-    /// machine, not a service of the table.
+    /// There is no row for `Upscale` or `Search`: the upscaler is a program of
+    /// the machine and the search its SearXNG, not services of the table.
     pub fn of_service(service: &str) -> Option<Self> {
         Some(match family_of(service)? {
             Family::Llm => ServiceKind::Llm,
@@ -127,6 +132,7 @@ impl ServiceKind {
             ServiceKind::Upscale => "upscale",
             ServiceKind::ImageGen => "image-gen",
             ServiceKind::Music => "music",
+            ServiceKind::Search => "search",
         }
     }
 }
@@ -241,8 +247,9 @@ mod tests {
     use super::*;
 
     /// Every service of the list is a kind of work the router's token can list
-    /// (`ServiceKind`), and each kind but the upscaler (a program of the router's
-    /// machine, not a service) has a service; the names read back as spelled.
+    /// (`ServiceKind`), and each kind but the upscaler and the search (the router's
+    /// machine's program and SearXNG, not services) has a service; the names read
+    /// back as spelled.
     #[test]
     fn every_service_is_a_kind_of_work() {
         for service in services() {
@@ -250,7 +257,7 @@ mod tests {
         }
         for kind in ServiceKind::ALL {
             let served = services().iter().any(|service| ServiceKind::of_service(&service.name) == Some(kind));
-            assert_eq!(served, kind != ServiceKind::Upscale, "{kind:?}");
+            assert_eq!(served, !matches!(kind, ServiceKind::Upscale | ServiceKind::Search), "{kind:?}");
             assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str(), "the policy's spelling is the answer's");
         }
         assert_eq!(ServiceKind::of_service("unknown"), None);

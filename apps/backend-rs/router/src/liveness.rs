@@ -6,7 +6,8 @@
 //!
 //! The table is read again at the start of every round, so what the admin CLI
 //! imports is probed without restarting the server; a row not probed yet is
-//! `unknown` until then.
+//! `unknown` until then. The machine's SearXNG (`[search]`), which no row
+//! stands for, is asked in the same round (`search`).
 
 use crate::db::Db;
 use crate::util::now_ms;
@@ -118,6 +119,12 @@ impl Liveness {
         self.snapshot.read().servers.iter().find(|health| health.service == service && same_url(&health.url, url)).cloned()
     }
 
+    /// What the last round found of the machine's SearXNG (`unknown` before it
+    /// was asked, and on a machine without one).
+    pub fn search_reach(&self) -> Reach {
+        self.snapshot.read().servers.iter().find(|health| health.service == crate::search::LIVENESS_NAME).map_or(Reach::Unknown, |health| health.state)
+    }
+
     /// Take a round's results (`round_ended`), or the list of what the next
     /// round will ask. A server whose state did not change keeps the time it
     /// changed.
@@ -166,11 +173,13 @@ fn targets(rows: &[AiEndpoint]) -> Vec<AiEndpoint> {
     servers
 }
 
-/// The clients a probe uses: those of the rows' calls (`ai_router_core::http`).
+/// The clients a probe uses: those of the rows' calls (`ai_router_core::http`),
+/// and the machine's SearXNG when there is one.
 #[derive(Clone)]
 pub struct Probes {
     pub llm: LlmHttp,
     pub ai: reqwest::Client,
+    pub search: Option<crate::search::Search>,
 }
 
 /// Probe every server every [`INTERVAL`]. Rounds do not overlap: the next
@@ -195,17 +204,17 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
             }
         };
         let servers = targets(&rows);
+        let search = probes.search.as_ref();
         // What there is to ask, before anything answered: a row just imported
         // is `unknown`, not missing.
         let asked: Vec<Health> = {
             let previous = liveness.snapshot();
-            servers
-                .iter()
-                .map(|row| previous.servers.iter().find(|old| old.service == row.service && same_url(&old.url, &row.url)).cloned().unwrap_or_else(|| Health::new(&row.service, &row.url)))
-                .collect()
+            let kept = |service: &str, url: &str| previous.servers.iter().find(|old| old.service == service && same_url(&old.url, url)).cloned().unwrap_or_else(|| Health::new(service, url));
+            servers.iter().map(|row| kept(&row.service, &row.url)).chain(search.map(|search| kept(crate::search::LIVENESS_NAME, search.url()))).collect()
         };
         liveness.publish(asked, now_ms(), false);
-        let found = futures::future::join_all(servers.iter().map(|row| probe(&probes, row))).await;
+        let (mut found, searched) = tokio::join!(futures::future::join_all(servers.iter().map(|row| probe(&probes, row))), probe_search(search));
+        found.extend(searched);
         liveness.publish(found, now_ms(), true);
         // The engines that answered are asked what they can do: after the round is
         // published, so a slow engine does not hold the states back.
@@ -255,6 +264,17 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
     health.state = state;
     health.error = error;
     health
+}
+
+/// The machine's SearXNG, asked at its `/healthz`; nothing on a machine without one.
+async fn probe_search(search: Option<&crate::search::Search>) -> Option<Health> {
+    let search = search?;
+    let mut health = Health::new(crate::search::LIVENESS_NAME, search.url());
+    health.checked_at = Some(now_ms());
+    let started = Instant::now();
+    (health.state, health.error) = search.probe(PROBE_TIMEOUT).await;
+    health.latency_ms = Some(started.elapsed().as_millis() as u64);
+    Some(health)
 }
 
 /// What an AI service's status probe says of it: up when it answered,
@@ -335,7 +355,7 @@ mod tests {
         crate::endpoints::replace(&db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
         let clients = Clients::new(None).unwrap();
         let liveness = Arc::new(Liveness::default());
-        tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone() }));
+        tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone(), search: None }));
         let found = loop {
             let snapshot = liveness.snapshot();
             if snapshot.checked_at.is_some() {
@@ -349,6 +369,34 @@ mod tests {
         assert_eq!(liveness.reach_of("face", "http://127.0.0.1:9"), Reach::Down);
         assert_eq!(liveness.reach_of("ollama", "http://127.0.0.1:9"), Reach::Down);
         assert!(liveness.health_of("face", "http://127.0.0.1:9").unwrap().error.is_some());
+    }
+
+    /// The machine's SearXNG is asked in the same round, at its `/healthz`, though no row
+    /// stands for it: up when it says OK, down when it does not answer, and the reason
+    /// does not carry its address (which may hold a password).
+    #[tokio::test]
+    async fn the_machines_searxng_is_asked_in_the_round() {
+        let app = axum::Router::new().route("/searx/healthz", axum::routing::get(|| async { "OK" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/searx", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let clients = Clients::new(None).unwrap();
+        let search = |url: &str| crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url.to_string()), ..Default::default() }, clients.support.clone());
+
+        let liveness = Arc::new(Liveness::default());
+        assert_eq!(liveness.search_reach(), Reach::Unknown, "not asked yet");
+        tokio::spawn(run(liveness.clone(), Db::open_in_memory(), Probes { llm: clients.llm(), ai: clients.ai.clone(), search: search(&url) }));
+        while liveness.snapshot().checked_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(liveness.search_reach(), Reach::Up);
+        assert_eq!(liveness.snapshot().servers.len(), 1, "the SearXNG and no row");
+
+        let (state, error) = search("http://user:password@127.0.0.1:9").unwrap().probe(PROBE_TIMEOUT).await;
+        assert_eq!(state, Reach::Down);
+        assert!(error.as_deref().is_some_and(|error| !error.contains("password") && !error.contains("127.0.0.1")), "{error:?}");
+        let (state, error) = search(&format!("{url}/missing")).unwrap().probe(PROBE_TIMEOUT).await;
+        assert_eq!((state, error.as_deref()), (Reach::Down, Some("HTTP 404 Not Found")));
     }
 
     /// An embedding server is probed at its `/health`, which asks no key: up
@@ -374,7 +422,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let clients = Clients::new(None).unwrap();
-        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone() };
+        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), search: None };
         let row = row("embedding", &url, None);
         let up = probe(&probes, &row).await;
         assert_eq!((up.state, up.error), (Reach::Up, None));

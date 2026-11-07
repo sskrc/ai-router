@@ -1,8 +1,8 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
 //! the token layer: `GET /v1/capabilities`, the compatible API
-//! (`completion`), the embeddings (`embeddings`) and the windows
-//! (`window_api`). The AI services and the turns come in the steps after this one
-//! (ai-router-2026-11-01.md section 6).
+//! (`completion`), the embeddings (`embeddings`), the windows
+//! (`window_api`), the AI services, the web search (`search`), the jobs and
+//! the turns (ai-router-2026-11-01.md section 6).
 
 use crate::completion;
 use crate::db::Db;
@@ -139,6 +139,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/faces", post(crate::vision_api::faces).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/image", post(crate::vision_api::clip_image).layer(DefaultBodyLimit::max(crate::vision_api::BATCH_MAX_BYTES as usize + (1 << 20))))
         .route("/v1/clip/text", post(crate::vision_api::clip_text).layer(DefaultBodyLimit::max(crate::vision_api::TEXT_BODY_MAX_BYTES)))
+        .route("/v1/search", post(crate::search::search).layer(DefaultBodyLimit::max(crate::search::MAX_BODY_BYTES)))
         .route("/v1/jobs", post(crate::job_api::create).get(crate::job_api::list))
         .route("/v1/jobs/:id", get(crate::job_api::show).delete(crate::job_api::delete))
         .route("/v1/session-tokens", post(crate::session_tokens::create).layer(DefaultBodyLimit::max(1 << 16)))
@@ -260,7 +261,8 @@ async fn capabilities(State(state): State<AppState>, Extension(Principal(token))
         })?;
     let (rows, bundles) = tables;
     let names = crate::turns::offered_tool_names(&state, &token, &rows, &bundles);
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered(), names)))
+    let search = state.serving.search.as_ref().map(|_| state.liveness.search_reach());
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), state.public_url.as_deref(), state.serving.upscale.offered(), search, names)))
 }
 
 #[cfg(test)]

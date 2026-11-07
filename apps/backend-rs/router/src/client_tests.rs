@@ -8,6 +8,7 @@ use crate::liveness::Reach;
 use crate::testing::{Env, Worker, WIDE_FILES};
 use ai_router_client::files::StoredFile;
 use ai_router_client::jobs::{JobKind, JobRequest, JobState};
+use ai_router_client::search::{SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, SpeechRequest, Upload};
 use ai_router_client::session_tokens::SessionTokenRequest;
 use ai_router_client::windows::{Demand, Renew, WindowWork};
@@ -397,4 +398,37 @@ async fn a_short_token_is_made_and_it_is_narrower() {
     assert_eq!(widened.code(), Some("narrowing_widens"));
     let nested = short.create_session_token(&SessionTokenRequest { end_user: "carol".to_string(), ..Default::default() }).await.unwrap_err();
     assert_eq!(nested.code(), Some("session_token_not_allowed"));
+}
+
+/// The web search, read into the client's types: the request the client writes is the one
+/// the router reads, and its answers and refusals come back as such.
+#[tokio::test]
+async fn a_search_is_asked_and_its_results_read() {
+    let searxng = axum::Router::new()
+        .route(
+            "/search",
+            get(|axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                let found = json!([{"title": "Rust", "url": "https://www.rust-lang.org/learn", "content": "The book", "engine": "google"},
+                                   {"title": "Other", "url": "https://other.example.org/", "content": "else", "engine": "bing"}]);
+                Json(json!({"query": query["q"], "results": found}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, searxng).await.unwrap() });
+    let search = crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url), ..Default::default() }, ai_router_core::http::Clients::new(None).unwrap().support);
+    let env = Env::configured(json!([]), move |serving| serving.search = search);
+    let client = serve(&env, &env.token("app", r#"{"services": ["search"]}"#)).await;
+    let mut request = SearchRequest::new("rust");
+    request.allowed_domains = Some(vec!["rust-lang.org".to_string()]);
+    let results = client.search(&request, &CallOptions::default()).await.unwrap();
+    assert_eq!(results, [SearchResult { title: "Rust".to_string(), url: "https://www.rust-lang.org/learn".to_string(), snippet: "The book".to_string(), engine: "google".to_string(), ..Default::default() }]);
+    request.blocked_domains = Some(vec!["example.org".to_string()]);
+    assert_eq!(client.search(&request, &CallOptions::default()).await.unwrap_err().code(), Some("conflicting_domains"));
+    assert_eq!(client.search(&SearchRequest::new("rust"), &CallOptions::in_window("win_1")).await.unwrap_err().code(), Some("window_not_supported"));
+
+    let bare = Env::new(json!([]));
+    let client = serve(&bare, &bare.token("app", r#"{"services": ["search"]}"#)).await;
+    assert_eq!(client.search(&SearchRequest::new("rust"), &CallOptions::default()).await.unwrap_err().code(), Some("not_configured"));
+    assert!(!client.capabilities().await.unwrap().offers(ServiceKind::Search), "a machine without a SearXNG offers no search");
 }

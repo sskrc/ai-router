@@ -34,6 +34,11 @@
 //! max_megapixels = 24              # the largest picture taken in (the output is up to 4 times a side)
 //! vram_mb        = 1536            # what it takes of its group's GPU while it runs (an estimate); the arbiter keeps this much from other models
 //!
+//! # The web search (`search`, `POST /v1/search`): the SearXNG the router asks. None: no search.
+//! [search]
+//! searxng_url     = "http://127.0.0.1:8080"
+//! timeout_seconds = 20   # what one search may take, all its pages together
+//!
 //! # The turn API (all optional; the values below are the defaults).
 //! [turns]
 //! code_sandbox         = false   # `run_code`: the model's Python in a container (needs docker on this machine)
@@ -132,6 +137,8 @@ pub struct Config {
     pub files: FilesConfig,
     #[serde(default)]
     pub upscale: UpscaleConfig,
+    #[serde(default)]
+    pub search: SearchConfig,
     #[serde(default)]
     pub turns: TurnsConfig,
     #[serde(default)]
@@ -672,6 +679,42 @@ impl UpscaleConfig {
     }
 }
 
+/// The web search's SearXNG (ai-router-web-search-2026-11-07.md section 1). Not
+/// a row of the endpoint table: it is the machine's, one for every token, and
+/// uses no GPU. The setup puts one on this machine; an operator with a SearXNG
+/// of their own names that one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchConfig {
+    /// Where SearXNG answers (`http://127.0.0.1:8080`): an http or https URL,
+    /// which may have a path. None: no search (`not_configured`).
+    #[serde(default)]
+    pub searxng_url: Option<String>,
+    /// What one search may take, the pages it fills its count from together.
+    #[serde(default = "SearchConfig::default_timeout")]
+    pub timeout_seconds: u64,
+}
+
+impl SearchConfig {
+    fn default_timeout() -> u64 {
+        20
+    }
+
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_seconds)
+    }
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self { searxng_url: None, timeout_seconds: Self::default_timeout() }
+    }
+}
+
+/// The longest a search may be given: past it, the caller waits for a SearXNG
+/// that has stopped answering.
+const SEARCH_TIMEOUT_MAX: u64 = 120;
+
 /// The most megapixels the file may let in: the output is 4 times a side.
 const UPSCALE_MEGAPIXELS_MAX: u32 = 100;
 const UPSCALE_TILE_MAX: u32 = 1024;
@@ -773,6 +816,17 @@ impl Config {
         }
         if upscale.vram_mb == Some(0) {
             return Err("upscale: vram_mb is more than 0 (the arbiter would take the upscaler for free)".to_string());
+        }
+        if let Some(url) = config.search.searxng_url.take().map(|url| url.trim().trim_end_matches('/').to_string()).filter(|url| !url.is_empty()) {
+            let parsed = url::Url::parse(&url).map_err(|error| format!("search.searxng_url: {error}"))?;
+            // The router adds `/search` and the words as the query: the URL is where SearXNG's paths start.
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() || parsed.query().is_some() || parsed.fragment().is_some() {
+                return Err("search.searxng_url must be an http or https URL without a query".to_string());
+            }
+            config.search.searxng_url = Some(url);
+        }
+        if !(1..=SEARCH_TIMEOUT_MAX).contains(&config.search.timeout_seconds) {
+            return Err(format!("search: timeout_seconds is 1 to {SEARCH_TIMEOUT_MAX}"));
         }
         for (group, device) in &config.groups {
             if group.trim().is_empty() || device.vram_mb == Some(0) {
@@ -876,6 +930,25 @@ mod tests {
         assert_eq!(bare.upscale.vram_bytes(), UpscaleConfig::DEFAULT_VRAM_MB << 20, "an estimate when the file says nothing");
         assert_eq!((set.binary.as_deref(), set.model_dir.as_deref(), set.helper.as_deref()), (Some(Path::new("/opt/r/realesrgan")), Some(Path::new("/opt/r/models")), Some(Path::new("/opt/b/ai_router_image"))));
         assert_eq!((set.tile_sizes, set.max_megapixels), (Some(vec![64, 32]), Some(8)));
+    }
+
+    /// The search's SearXNG: none unless the file names one, tidied of its last `/`, an http or
+    /// https URL that may have a path (an operator's own SearXNG behind a prefix) and no query.
+    #[test]
+    fn the_searchs_searxng_is_read() {
+        let head = "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n";
+        let bare = Config::parse(head).unwrap();
+        assert_eq!(bare.search, SearchConfig::default());
+        assert_eq!((bare.search.searxng_url.as_deref(), bare.search.timeout()), (None, Duration::from_secs(20)));
+        let set = Config::parse(&format!("{head}[search]\nsearxng_url = \" http://127.0.0.1:8080/ \"\ntimeout_seconds = 5\n")).unwrap().search;
+        assert_eq!((set.searxng_url.as_deref(), set.timeout_seconds), (Some("http://127.0.0.1:8080"), 5));
+        let prefixed = Config::parse(&format!("{head}[search]\nsearxng_url = \"https://search.example.com/searx/\"\n")).unwrap().search;
+        assert_eq!(prefixed.searxng_url.as_deref(), Some("https://search.example.com/searx"));
+        assert_eq!(Config::parse(&format!("{head}[search]\nsearxng_url = \"\"\n")).unwrap().search.searxng_url, None, "a blank URL is none");
+        for bad in ["searxng_url = \"ftp://x\"", "searxng_url = \"127.0.0.1:8080\"", "searxng_url = \"http://x/?q=1\"", "searxng_url = \"http://x/#a\"", "timeout_seconds = 0", "timeout_seconds = 121", "url = \"http://x\""] {
+            let error = Config::parse(&format!("{head}[search]\n{bad}\n")).unwrap_err();
+            assert!(error.contains("search") || error.contains("unknown field"), "{bad}: {error}");
+        }
     }
 
     #[test]

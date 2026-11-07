@@ -23,8 +23,10 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 }
 
 /// What the token `token` can use, from the table `rows`, the `bundles` and
-/// the last round `liveness`.
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>, upscale_offered: bool, tool_names: Vec<String>) -> Capabilities {
+/// the last round `liveness`, and the machine's own: whether the upscaler is
+/// installed, and what the round found of the SearXNG (`search`, none when the
+/// machine has none).
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>, tool_names: Vec<String>) -> Capabilities {
     let policy = &token.policy;
     let health_of = |service: &str, url: &str| {
         liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
@@ -68,9 +70,11 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         .into_iter()
         .filter(|kind| policy.allows_service(*kind))
         .map(|kind| {
-            // The upscaler is a program of this machine, not a row: there when it is installed.
+            // The upscaler is a program of this machine, not a row: there when it is installed. The
+            // search is its SearXNG: there when the configuration names one, as the round found it.
             let states: Vec<Reach> = match kind {
                 ServiceKind::Upscale if upscale_offered => vec![Reach::Up],
+                ServiceKind::Search => search.into_iter().collect(),
                 _ => listed.iter().filter(|(of, _, _)| *of == kind).map(|(_, state, _)| *state).collect(),
             };
             let (rows, up, unknown) = count(&states);
@@ -159,7 +163,7 @@ mod tests {
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);
         liveness.found("yomitoku", "http://127.0.0.1:8601", Reach::Down);
-        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), Some("https://ai.example.com"), false, vec!["todo_write".to_string()])).unwrap()
+        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), Some("https://ai.example.com"), false, None, vec!["todo_write".to_string()])).unwrap()
     }
 
     fn ids(answer: &serde_json::Value) -> Vec<&str> {
@@ -210,6 +214,24 @@ mod tests {
         assert_eq!(rows[0]["max_parallel"], 1);
         assert_eq!(rows[0]["external"], false);
         assert!(rows[2].get("model").is_none(), "an OCR row has no model fields");
+    }
+
+    /// The search is the machine's SearXNG: one place, there as the round found it when the
+    /// configuration names one, `unavailable` when it does not, and not the token's when its
+    /// policy does not list `search`.
+    #[test]
+    fn the_search_is_the_machines_searxng() {
+        let rows = crate::endpoints::parse(TABLE).unwrap();
+        let state = |policy: &str, search: Option<Reach>| {
+            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), None, false, search, Vec::new())).unwrap();
+            answer["services"].as_array().unwrap().iter().find(|service| service["kind"] == "search").map(|service| (service["state"].as_str().unwrap().to_string(), service["rows"].as_u64().unwrap(), service["up"].as_u64().unwrap()))
+        };
+        let with = r#"{"services": ["search"]}"#;
+        assert_eq!(state(with, Some(Reach::Up)), Some(("up".to_string(), 1, 1)));
+        assert_eq!(state(with, Some(Reach::Unknown)), Some(("unknown".to_string(), 1, 0)), "not asked yet");
+        assert_eq!(state(with, Some(Reach::Down)), Some(("down".to_string(), 1, 0)));
+        assert_eq!(state(with, None), Some(("unavailable".to_string(), 0, 0)), "no SearXNG on this machine");
+        assert_eq!(state(r#"{"services": ["llm"]}"#, Some(Reach::Up)), None, "a token whose policy does not list it");
     }
 
     /// The answer carries the token's limits and nothing of the table's

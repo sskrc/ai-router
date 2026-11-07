@@ -100,7 +100,8 @@
           "separation": "音源の分離",
           "upscale": "高解像度化",
           "image-gen": "画像の生成",
-          "music": "音楽"
+          "music": "音楽",
+          "search": "Web 検索"
         }
       },
       "external": {

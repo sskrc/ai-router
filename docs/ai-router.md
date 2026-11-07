@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 RAG-System には AI-Router の URL とアクセストークンだけを設定し、ほかのアプリケーションも同じトークンの仕組みで使えるようにします。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、RAG-System の側のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -23,6 +23,7 @@ RAG-System には AI-Router の URL とアクセストークンだけを設定�
 - ターン API (R6): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
+- Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
 - 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@rag-system/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント) と、RAG-System の `ai_router_url`・`ai_router_token`。RAG-System は `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([RAG-System からつなぐ](#rag-system-からつなぐ-ai-router-client))
@@ -81,6 +82,11 @@ helper         = "/opt/ai-router/bin/ai_router_image"                           
 tile_sizes     = [128, 96, 64]   # 大きい順。メモリ不足で失敗したら、次の小さいタイルでやり直す
 max_megapixels = 24              # 受ける画像の画素数の上限 (百万画素)。出力は 1 辺が最大 4 倍
 vram_mb        = 1536            # 動いている間に GPU から取る量 (MiB)。サーバーが言わないので、ここに書いた見積もり (測った値ではない) をアービターが使う
+
+# Web 検索 (任意)。SearXNG は表の行ではなく、この機械のもの。無ければ `search` は使えない (`not_configured`)。
+[search]
+searxng_url     = "http://127.0.0.1:8080"   # http か https。パスは付けてよい (前置きの下の SearXNG)。クエリは付けない
+timeout_seconds = 20                        # 1 回の検索 (読むページ全部) にかけてよい長さ (1〜120)
 
 # ターン API (任意。書いた値が既定です)。
 [turns]
@@ -219,7 +225,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`music` | なし |
+| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`music`・`search` | なし |
 | `external_providers` | 公開 API の行 (OpenAI・Anthropic・公開のホスト) を使ってよいか。利用者のデータが外へ出る | `false` |
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |
@@ -273,7 +279,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ## 死活
 
-表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です (RAG-System の `services::liveness` と同じ)。
+表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です (RAG-System の `services::liveness` と同じ)。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
 
 ## API
 
@@ -290,6 +296,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `POST /v1/audio/transcriptions`・`POST /v1/audio/speech` | 必要 | OpenAI 互換の文字起こしと読み上げ ([AI サービスの API](#ai-サービスの-api)) |
 | `POST /v1/images/generations` | 必要 | OpenAI 互換の画像の生成 |
 | `POST /v1/ocr`・`POST /v1/faces`・`POST /v1/clip/image`・`POST /v1/clip/text` | 必要 | AI ワーカーの読み取り (独自) |
+| `POST /v1/search` | 必要 | Web 検索 (独自。[Web 検索](#web-検索-post-v1search)) |
 | `POST /v1/jobs`・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}` | 必要 | 長い仕事 ([ジョブ](#ジョブ)) |
 | `POST /v1/files`・`GET /v1/files`・`GET`/`DELETE /v1/files/{id}`・`GET /v1/files/{id}/content` | 必要 | ファイルの仮置き ([仮置きのファイル](#仮置きのファイル)) |
 | `POST /v1/session-tokens` | 必要 | 短いトークンを作る ([短いトークン](#短いトークン)) |
@@ -323,7 +330,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 400 | `tool_choice_needs_tools`・`unknown_tool_choice` | 道具を強いる `tool_choice` に道具が無い・名指した道具が `tools` に無い |
 | 400 | `max_tokens_not_supported`・`temperature_not_supported`・`top_p_not_supported`・`stop_not_supported`・`response_format_not_supported`・`tool_choice_not_supported` | 選んだ行の系統が、その形の欄を持たない (下の表) |
 | 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
-| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`) がない |
+| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`・`search` ほか) がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 400 | `invalid_turn`・`too_many_messages`・`too_many_files`・`input_too_long`・`too_many_tools`・`invalid_end_user`・`invalid_approval_mode`・`invalid_message`・`invalid_builtin`・`batch_not_supported`・`decision_missing`・`invalid_decision` | ターンの要求の形が違う ([ターン API](#ターン-api)) |
 | 400 | `host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate` | 呼び手のツールの定義が使えない (組み込みと名前が重なる、など) |
@@ -341,6 +348,8 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
 | 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ)) |
 | 400 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない: モデルを知らない・画像として読めない・`max_megapixels` を超える・`batch` か窓の下で頼んだ ([高解像度化](#高解像度化-upscale)) |
+| 400 | `invalid_query`・`query_too_long`・`invalid_count`・`invalid_language`・`invalid_categories`・`invalid_time_range`・`invalid_domains`・`conflicting_domains`・`window_not_supported` | Web 検索の要求が使えない ([Web 検索](#web-検索-post-v1search)) |
+| 503 | `not_configured`・`unavailable` | Web 検索: この機械に SearXNG が無い (`Retry-After` なし)・SearXNG が答えない (`Retry-After: 5`) |
 | 400 | `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration` | 音楽・カバーの欄が、行のエンジンの取れないもの |
 | 403 | `files_not_allowed` | トークンの `files_bytes` が 0 (ファイルを預けられず、ジョブも頼めない) |
 | 404 | `job_not_found` | ジョブが無い・期限が切れた・ほかのトークンのもの |
@@ -734,6 +743,38 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 - 画像は PNG・JPEG・GIF・WebP・BMP・TIFF で、中身を見て確かめます (ほかは `415`)。1 枚 64 MiB まで。
 - OCR は、同じ画像・行・`device` を同じトークンが頼むと、前の結果で答えます。
 
+### Web 検索 (POST /v1/search)
+
+この機械の SearXNG (`[search] searxng_url`) で Web を検索します (段 W1。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §1)。独自の API です。SearXNG は表の行ではなく、GPU も使わないので、順番待ちを通りません。トークンの方針の `services` に `search` があるトークンだけが使えます。
+
+```
+POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",
+                 "categories": ["general"], "time_range": "year", "allowed_domains": ["docs.rs"]}
+→ 200 {"results": [{"title": "…", "url": "https://docs.rs/…", "snippet": "…", "engine": "google, bing",
+                    "published": "2026-10-01T00:00:00"}, …]}
+```
+
+| 欄 | 中身 | 断るとき |
+| --- | --- | --- |
+| `query` | 必須。検索の語。空白は 1 つにまとめて送る。512 字まで | 空・制御文字を含む `invalid_query`。512 字を超える `query_too_long` |
+| `count` | 結果の数。1〜20、既定 10 | `invalid_count` |
+| `language` | SearXNG の言語。`all`・`auto`・`ja`・`en-US` の形 (2〜3 字と、2 字の地域) | `invalid_language` |
+| `categories` | SearXNG の分類の配列: `general`・`images`・`videos`・`news`・`map`・`music`・`it`・`science`・`files`・`social media`。書かなければ SearXNG の既定 | `invalid_categories` |
+| `time_range` | `day`・`month`・`year`。書かなければ期間なし | `invalid_time_range` |
+| `allowed_domains` | このドメインの結果だけを返す。`example.com` はそのサブドメインも含む。`example.com/blog` は、そのパスの下のページ (`/blogger` は含まない)。64 個まで。スキーム・ポート・`*` は書かない。空の配列は書かないのと同じ | `invalid_domains` |
+| `blocked_domains` | このドメインの結果を返さない (読み方は同じ) | `invalid_domains`。`allowed_domains` と両方あれば `conflicting_domains` |
+| `priority` | クラス (無ければ `X-AI-Priority`、トークンの既定) | `invalid_priority` |
+
+- **応答**: `results` は見つかった順です。`title`・`url` (`http` か `https` の絶対 URL)・`snippet`・`engine` (見つけたエンジン。`, ` でつなぐ)。あれば `published` (SearXNG が言う公開日。ISO 8601)・`thumbnail_url`・`image_url` (分類 `images` の結果、ほかに動画やニュースの一部)。文の HTML のタグは除き、実体参照は読み戻します。題は 160 字、抜粋は 360 字まで。URL の無い結果、2,048 字を超える URL は返しません。見つからなければ `{"results": []}`。受けたクラスは `X-AI-Class` で返します。
+- **足りない分**: SearXNG の 1 ページで `count` に足りないとき (ドメインで絞ったあとも含む) は、次のページを読んで埋めます。読むのは 3 ページまでで、同じ URL は 1 回だけ返します。2 ページ目以降が失敗したら、それまでに見つかった分を返します。
+- **結果の URL には取りに行きません。** AI-Router がつなぐのは SearXNG だけで、ページもサムネイルも取りに行きません。サムネイルを見せる呼び手は、自分で取ります。
+- **語と結果はログに残しません。** 失敗は種類 (届かない・時間切れ・状態の番号・読めない) だけをログに書きます。SearXNG の答えの本文も書きません。死活の記録・応答・エラーにも、SearXNG の URL を出しません。
+- **上限**: トークンの 1 分あたりの回数 (`rate_per_minute`、`429 rate_limited`) と、クラスごとの同時実行数 (`concurrency`、`429 too_many_running`) に数えます。順番待ちが無いので、`batch` も窓なしで受けます。窓 (`X-AI-Window`) は表の行のためのもので、書くと `400 window_not_supported`。
+- **失敗**: この機械に SearXNG が無い (`[search] searxng_url` が無い) ときは `503 not_configured` (`Retry-After` なし)。SearXNG に届かない・時間切れ (`timeout_seconds`)・誤りの状態を返した・答えが JSON でない・何も見つからず、エンジンの一部が答えていない (`unresponsive_engines`) ときは `503 unavailable` (`Retry-After: 5`)。死活の巡回が SearXNG を `down` と見ていれば、問い合わせずに `unavailable` です。SearXNG が `403` を返すのは、たいてい設定 `settings.yml` の `search.formats` に `json` が無いときで、ログにそう書きます。
+- **使えるか**: `GET /v1/capabilities` の `services` の `search` が、`[search] searxng_url` があれば `rows: 1` で、巡回の結果 (`up`・`down`・`unknown`)、無ければ `unavailable` です。
+
+Anthropic 互換 API のサーバー側の `web_search` (段 W2) は、この検索を使います。SearXNG をインストーラで入れること (段 W3) は、まだです。今は運用者が SearXNG を用意して `[search] searxng_url` に書きます。ターン API のハーネスの `web_search` は、これとは別に `[harness] searxng_url` を読みます (ターン API とともに段 A1 で消えます)。
+
 ### ジョブ
 
 エンジンの長い仕事 (数分かかる分離・曲の生成) は、ジョブで頼みます。頼む・様子を聞く・取り消すの 3 つで、出力は仮置きのファイルです ([仮置きのファイル](#仮置きのファイル))。
@@ -826,7 +867,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | --- | --- |
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
-| `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable` |
+| `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`max_parallel`。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels` (中の使える行の最小) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
