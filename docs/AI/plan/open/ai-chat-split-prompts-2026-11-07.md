@@ -232,7 +232,7 @@ flock /tmp/claude-heavy.lock systemd-run --user --scope -q -p MemoryMax=9G -p Me
 
 - AI-Router の dev は `ai-router-dev` (`./ai-router-setup.sh --dev`。手順は `docs/setup.md`)。RAG-System の dev は `rag-system-dev` (RAG-System の記憶 `dev-env-drift-on-deploy.md`)。
 - サーバーを変えて push したら、dev の release を作り直してから実機で確かめる。画面だけ新しくなって中が古い、ということが前にあった。
-- 新しいコンテナを作ったら、すぐに `lxc config set <名前> limits.memory 12GiB limits.memory.swap false limits.cpu 6` を付ける。
+- 新しいコンテナを作ったら、すぐに 次の 3 つを付ける (このホストの LXD 5.21 は 1 つずつしか受けない): `lxc config set <名前> limits.memory 12GiB`・`lxc config set <名前> limits.memory.swap false`・`lxc config set <名前> limits.cpu 6`。
 
 ## セキュリティに関わる文書の書き方
 
