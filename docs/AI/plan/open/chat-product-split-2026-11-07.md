@@ -2,7 +2,7 @@
 
 元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)・[rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) (§1 がチャットの側)。
 AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が持つ。
-前の方針: [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。この文書は、そのうち次を覆す。§1 の表 (AI-Router がハーネスを持つ)・§5 のトークンの方針の `tools` と `mcp_servers`・§7 (ターン API を AI-Router が出す)・段 F と D1 (チャットの部品と SDK を AI-Router が配る)。
+前の方針: [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。この文書は、そのうち次を覆す。§1 の表 (AI-Router がハーネスを持つ)・§5 のトークンの方針の `tools` と `mcp_servers`・§7 (ターン API を AI-Router が出す)・段 F と D1 (チャットの部品と SDK を AI-Router が配る)。覆すのは置き場所だけで、§7 の呼び手のツールの仕組みは ai-chat に引き継ぐ (§1 の「アプリ固有のツール」)。
 
 ## 決めたこと (2026-11-07、利用者)
 
@@ -59,6 +59,36 @@ AI-Router に残るもの:
 組み込みツールは、MCP の形 (JSON-RPC) に作り直さない。11-01 の判断のままである (前の方針の §7: 差分のカード・ファイルの固定・進捗・GPU の確保が失われる)。チャットに移ってもこれは変わらない。生成と検索も、MCP でなく組み込みツールのまま移す。
 
 古い形を残す互換の層は作らない。順番で切り替える。RAG-System が S3 でチャットサーバーへ移り、S4 で実機を確かめてから、A1 で AI-Router から消す。
+
+### アプリ固有のツール (呼び手のツール)
+
+ai-chat の中心は、組み込む先のアプリが**自分のツール**をチャットに渡せることである。仕組みは前の方針の §7 のまま引き継ぐ。この方針が変えるのは、それを動かす場所 (AI-Router からチャットサーバーへ) だけである。
+
+**今ある仕組み (引き継ぐ):**
+
+- アプリは、ターンごとにツールの定義 (`HostToolSpec`) を渡す。欄は `name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads` (呼ぶと「読んだ」ことになるか)・`preview` (カードの中身をアプリが作るか)・`defer` (定義を `tool_search` で後から読むか)・`display` (表示名)。利用者の権限に合わせて、ターンごとに違う組を渡してよい。
+- チャットサーバーは、アプリが開いた流れ (SSE) に `host_tool_call` (`phase`: `preview` か `execute`) を出す。アプリは自分のサーバーでツールを動かし、結果を `POST /v1/turns/{id}/host-results` で返す。チャットサーバーからアプリへはつながないので、NAT の後ろのアプリでも動く。
+- 確認の要るツールは、プレビュー → カード (`approval_required`) → 利用者の判断 (`decisions`) → 実行、と進む。カードの中身とその操作を固定する印 (`operation_ref`) は、アプリが作る。
+- 結果 (`HostToolOutcome::Done`) は、モデルが読む文 (`content`)・画面の要約 (`summary`)・出典 (`sources`)・モデルに見せる画像 (`images`)・画面に渡す欄 (`data`)。
+- 組み込みツールと同じ名前のツールを渡すと、ターンを断る。チャットのトークンの `tools` が絞るのは組み込みツールだけで、アプリのツールは、アプリが渡す定義で決まる。
+- アプリのツールの結果を待つのは、既定で 10 分まで。
+- アプリの指示 (`instructions`) で、モデルにアプリのことを伝える。
+
+**アプリの側の道具:**
+
+| 置き場 | 道具 |
+| --- | --- |
+| サーバーの SDK (TypeScript、今ある) | ツールの登録 (`HostTools`: `validate`・`preview`・`execute`)・手元の MCP サーバーの中継 (`McpHostTools`: ツール名の接頭辞・`readOnlyHint` から確認の要否・出すツールの絞り・時間の上限)・会話の保存・短いトークン・試験の模擬 |
+| サーバーの SDK (Python、G7) | TypeScript と同じ口を全部 |
+| chat-ui | アプリのカードの描き方 (`cardKinds`。無い種類は汎用のカード)・ツールの表示名と言語ごとの名前 (`tools`) |
+
+**画面の中で動くツールは持たない。** ツールはアプリのサーバーで動く。サーバーを持たない画面だけのアプリは、組み込みツールだけを使う (短いトークンで直接つなぐ)。実行・確認・結果の記録をサーバー 1 か所に置き、トークンを画面に出さないためである (前の方針の §7 の判断のまま)。
+
+**足りないもの (段 G7・G8・G9):**
+
+- 画面に渡す口 (`ChatHost`、`apps/chat-ui/src/chatHost.ts`) が、RAG-System の形をしている。`FilePreview`・`PathPicker`・`PresentedFiles`・`PresentedThumbnailSync` (inode の番号 `inos`)・`BackLayer`・`openInExplorer`・`jobs` (転送のジョブ) が、どれも必須である。ファイル共有を持たないアプリは、これらを用意できない (G9)。
+- Python の SDK が無い (G7)。
+- RAG-System でないアプリで、アプリのツールを通したことが無い (G8)。
 
 ## 2. チャットサーバーが AI-Router を呼ぶ形
 
@@ -186,7 +216,7 @@ LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364�
 D2 の手順に倣う。分ける前に、依存の向きを同じリポジトリの中で切っておく。そうすると、試験を 1 か所で流せて、確かめやすい。
 
 1. **ai-router の中で `chat/` の木に集める (C0)。** `chat/` の中身は、上の木の形のとおりにする。自分の Cargo と pnpm の workspace を持たせる。`chat/` が `apps/` から読んでよいのは、`ai-contract`・`ai-router-client`・`llm-wire`・`ui-kit` だけにする (番人)。移したハーネスは、AI-Router の `turns` が A1 まで path で読む。
-2. **`chat/` で C1〜C7・B1・P1・P2・P4・G1〜G5 を済ませ、試験を通す。**
+2. **`chat/` で C1〜C7・B1・P1・P2・P4・G1〜G5・G9 を済ませ、試験を通す。**
 3. **チャットのリポジトリを作る (D1)。** 作る前に、`sskrc/ai-chat` を非公開で作ってよいかを利用者に確かめる (N-2)。`git filter-repo` で、`chat/` (と、移す前の古いパス) を履歴ごと写して push する。AI-Router の crate と package への path 依存は、Release の資産 (`vendor/`) に替える。v0.1.0 の Release を出す。
 4. **この後、チャットの正はチャットのリポジトリになる。** ai-router の `chat/` は凍らせ、AI-Router の `turns` を A1 まで動かすためだけに残す。
 5. **RAG-System が移って実機を確かめたら (S4)、A1 で ai-router から `turns` と `chat/` を消す。** 通常のコミットで消し、履歴は書き換えない。
@@ -216,8 +246,16 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 - **G4 試験の模擬:** chat-ui の試験の模擬 (`testing/fakeChatTransport.ts` と試験 5 つ) の `/api/fs` を、作り物のアプリの道に替える。
 - **G5 名前:** チャットに移る名前を、ai-chat の名前 (環境変数 `AI_CHAT_*`・利用者とユニット `ai-chat-*`・置き場 `/etc/ai-chat`・`/var/lib/ai-chat`・`/opt/ai-chat`) に替える。対象は `CONTAINER_LABEL` (`rag-system.run-code=1`)・`RAG_MCP_*`・利用者 `rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・`/var/lib/rag-mcp`、それに B1 で写した基盤の名前。
 - **G6 見た目:** chat-ui がアプリに求める CSS 変数を、取り決めとして文書にする。RAG-System と違う色のアプリに組み込んで、`ui-kit` の見た目が混ざらないことを確かめる。
-- **G7 SDK:** ターン API と呼び手のツールの取り決めを、仕様の文書にする。そのうえで、Python の SDK を出す (N-3)。
+- **G7 SDK:** ターン API と呼び手のツールの取り決めを、仕様の文書にする。欄・流れ・確認・結果の形・待つ時間・つなぎ直し・名前の衝突までを、SDK を使わずに実装できる詳しさで書く。そのうえで、Python の SDK を出す (N-3)。口は TypeScript と同じにする (ツールの登録・MCP の中継・会話の保存・短いトークン・試験の模擬)。
 - **G8 2 つ目の組み込み先:** RAG-System と `example-minimal-chat` のほかに、実のプロジェクトとして DiscordMCP (`sskrc/DiscordTranscription`) にチャットを組み込んで、最後まで通す (N-4)。これを完成の条件にする。
+  - DiscordMCP の自前のループ (`vc_scribe/agent.py`)・確認 (`approval.py`)・質問 (`ask.py`)・文脈の予算 (`ctxbudget.py`) を、ai-chat に置き換える。
+  - Discord を読むツール (`discord_mcp/server.py` の MCP、38 個) は、Python の SDK の MCP の中継で呼び手のツールにする。
+  - 文字起こしのツール (`discord_mcp/scribe_tools.py`、20 個) は、Python の関数として登録する。
+  - `vc_scribe` の Web UI に chat-ui を組み込み、確認の要るツールのカードを通す。
+- **G9 画面に渡す口:** `ChatHost` を、どのアプリでも満たせる形にする。
+  - ファイルのプレビュー・場所の選択・一覧で開く・サムネイル・ジョブは、持っているアプリだけが渡す任意の口にする。渡さなければ、chat-ui はその操作を出さない。
+  - ファイルの指し方は、inode の番号 (`inos`) でなく、アプリが決める id・名前・種類にする。
+  - 楽譜の表示 (`ScoreViewer`) は chat-ui に入れる。楽譜は ai-chat の組み込みツール `generate_music` の出力だからである。
 
 ## 8. 決めたこと (2026-11-07、推奨のとおり)
 
@@ -235,7 +273,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 
 ✅ は、検証が通ってから付ける。
 
-- C0〜P4 と G1〜G5 は、ai-router の `chat/` で行う。
+- C0〜P4 と G1〜G5・G9 は、ai-router の `chat/` で行う。
 - D1 から後のチャットの段 (P3・I1・I2・G6〜G8) は、チャットのリポジトリで行う。
 - RAG-System の段 (S1〜S4) は RAG-System のリポジトリで行い、記録はそちらの `prs/` に書く。
 
@@ -263,9 +301,10 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | G3 | chat-ui の番人を置く。ハーネスの番人に小文字の `rag-system` と `RAG_` を足す | G1・G2・G4・G5 | |
 | G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | |
 | G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を ai-chat の名前 (`AI_CHAT_*`・`ai-chat-*`) に | B1 | |
-| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・G1〜G5・RN9・N-2 の確認 | |
+| D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・G1〜G5・G9・RN9・N-2 の確認 | |
 | G6 | chat-ui が求める CSS 変数を取り決めとして文書にし、違う色のアプリで確かめる | D1 | |
-| G7 | ターン API と呼び手のツールの仕様の文書。Python の SDK (`apps/chat-sdk-py`) | D1 | |
+| G7 | ターン API と呼び手のツールの仕様の文書。Python の SDK (`apps/chat-sdk-py`)。口は TypeScript と同じ (ツールの登録・MCP の中継・会話の保存・短いトークン・試験の模擬) | D1 | |
+| G9 | `ChatHost` を任意の口にし、ファイルの指し方をアプリが決める id にする。`ScoreViewer` を chat-ui に入れる。RAG-System の画面の側も合わせる (S3 で) | C0 | |
 | P3 | チャットのリポジトリの管理画面 (トークンと方針・MCP のサーバー) | D1 | |
 | I1 | チャットのリポジトリのインストーラ (ユニットの封じ込め・子の利用者・RS-5 (MCP)・I-5)・`apply-config` | D1 | |
 | I2 | dev: `ai-chat-dev` のコンテナを作り、`ai-router-dev` と RAG-System の dev とつなぐ | I1 | |
@@ -276,7 +315,7 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | A1 | AI-Router から外す: `turns`・`ai-harness` への依存・`[turns]`・`[harness]`・方針の移った欄・capabilities の `tools`・短いトークン・`chat/` の木 | S4 | |
 | A2 | AI-Router の管理画面のトークンの編集から、移った欄を外す | A1 | |
 | A3 | AI-Router のユニットの封じ込めを締め直す (MCP・yt-dlp・run_code の子が居なくなった分) | A1 | |
-| G8 | DiscordMCP (`sskrc/DiscordTranscription`) の自前の対話のループを ai-chat に置き換え、最後まで通す (N-4) | I2・G6・G7・N-4 の確認 | |
+| G8 | DiscordMCP (`sskrc/DiscordTranscription`) の自前のループ・確認・質問を ai-chat に置き換える。Discord のツールは MCP の中継で、文字起こしのツールは Python の関数で呼び手のツールにする。`vc_scribe` の Web UI に chat-ui を組み込む (N-4) | I2・G6・G7・G9・N-4 の確認 | |
 | V1 | セキュリティの見直しを、両方のプロダクトで回し直す (セキュリティの残りの関門-4 はここで行う) | A3・I1 | |
 | V2 | 文書: リポジトリごとの README。`docs/ai-router.md` のチャットの節を、チャットのリポジトリへ移す | A1 | |
 
@@ -286,4 +325,5 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 - C・B1: ハーネスの試験 (`testing::drive` ほか) と、写したターンの試験を、互換 API の模擬のサーバーに向けて流す。番人の試験で、`chat/` が `apps/` から決めた 4 つしか読まないことを見る。
 - D1: チャットのリポジトリだけを取ってきた手元の写しで、`cargo test`・clippy・画面のパッケージ・example の検査・文書の検査が通ること (CI は動かないので手元で流す)。
 - S4・I2: 実の LLM で、RAG-System のチャットを最後まで通す。枠が 1 の行に 2 人が同時に送り、順番が交互になること (R1 の実機)。
-- G8: RAG-System でないアプリで、組み込み・アプリのツール・確認待ちのカード・会話の保存・見た目を通す。RAG-System だけで確かめたものを、完成とは呼ばない。
+- G8: RAG-System でないアプリで、組み込み・アプリのツール (Python の関数と MCP の中継の両方)・確認待ちのカード・会話の保存・見た目を通す。RAG-System だけで確かめたものを、完成とは呼ばない。
+- G9: `ChatHost` の任意の口を 1 つも渡さないアプリで、chat-ui が落ちずに動き、渡されない操作を出さないこと (chat-ui の試験)。
