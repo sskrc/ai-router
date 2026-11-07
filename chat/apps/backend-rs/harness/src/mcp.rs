@@ -12,7 +12,7 @@ pub struct McpToolMapping {
     /// The server's `readOnlyHint` for the tool (a meta-tool of the host is not).
     pub read_only: bool,
 }
-use ai_router_core::tool_policy::{mcp_provider, ToolPolicy};
+use ai_contract::tool_policy::{mcp_provider, ToolPolicy};
 use rust_mcp_sdk::error::McpSdkError;
 use rust_mcp_sdk::TransportError;
 use sha1::{Digest, Sha1};
@@ -2552,7 +2552,7 @@ mod launch_tests {
 #[cfg(test)]
 mod server_free_tests {
     use super::*;
-    use ai_router_core::tool_policy::ToolPolicy;
+    use ai_contract::tool_policy::ToolPolicy;
 
     #[cfg(test)]
     mod status_tests {
@@ -3418,7 +3418,7 @@ mod server_free_tests {
             let chat = test_chat_with_images();
             let state = chat.context.clone();
             let row = |id: &str, images: bool| json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu1", "model": "m", "id": id, "images": images});
-            chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([row("sees", true), row("blind", false)]).to_string())));
+            chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([row("sees", true), row("blind", false)]))));
             let turn = TurnRecord { session_id: "s1".to_string(), assistant_message_id: "m1".to_string() };
             let probe = Probe::new();
             let host = Arc::new(McpHost::with_config(probe.config(false), Duration::from_secs(60)));

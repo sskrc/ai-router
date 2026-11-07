@@ -1,8 +1,10 @@
 # The chat's harness: the loop of a turn and the tools it runs itself
-# (ai-router-2026-11-01.md B5). It builds on ai-router-core alone, never on fs (the
-# backend); Cargo keeps that direction, and a test of `guards` keeps the
-# backend's names out of the source. The backend uses it through the traits the
-# loop is given (`ports`, `host_tools`), and AI-Router will carry it (step R6).
+# (ai-router-2026-11-01.md B5). It calls a turn's model through a connection
+# (AI-Router's compatible API, or an external API by `llm-wire`), and builds on
+# the crates AI-Router gives its callers and, until B1, on `ai-router-core`'s
+# foundations; never on an app. A test of `guards` keeps the apps' names, and
+# AI-Router's queue, out of the source. An app uses it through the traits the
+# loop is given (`ports`, `host_tools`).
 [package]
 name = "ai-harness"
 version.workspace = true
@@ -26,8 +28,12 @@ ts = ["dep:ts-rs", "ai-host-contract/ts"]
 test-support = []
 
 [dependencies]
-# Read from AI-Router's tree until C2 and B1 take them away (guards.rs: ALLOWED).
+# Read from AI-Router's tree until B1 copies the foundations it is read for into
+# the chat's own `base` (guards.rs: ALLOWED, and the parts of it the sources may name).
 ai-router-core = { path = "../../../../apps/backend-rs/core" }
+# The words AI-Router's API and the chat share: the classes, how a model thinks,
+# the tool policy's words.
+ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-host-contract = { path = "../host-contract" }
 # The wire of the LLM APIs: the rows are called through it.
 llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
@@ -59,3 +65,6 @@ axum = "0.7.5"
 bytes = "1"
 ai-router-core = { path = "../../../../apps/backend-rs/core", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }
+# The guards read the chat's sources as Rust's tokens (strings and comments are
+# no names; a `use` group, an alias and a macro's body are): `guards.rs`.
+proc-macro2 = "1"

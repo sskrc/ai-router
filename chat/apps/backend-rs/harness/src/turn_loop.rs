@@ -282,9 +282,9 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
             }
             StepEnd::Pending { mut result, mut pending } => {
                 let ctx = &mut agent.ctx;
-                // The row this turn runs on: a card of outside data goes
-                // back to it only (SE-33).
-                stamp_card_row(&mut pending, &models.row().id);
+                // The row this turn runs on, as a card names it: a card of
+                // outside data goes back to it only (SE-33).
+                stamp_card_row(&mut pending, &models.served());
                 // 承認時はサーバー側に登録した内容だけを実行する
                 register_pending_operation(state, &pending, uid, conversation.map(|conversation| conversation.session_id.as_str()));
                 // What the screen and the trace hold of a request's card has
@@ -457,9 +457,7 @@ mod tests {
     fn state_on(base: &str) -> TestChat {
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(
-                &json!([{"service": "openai", "url": base, "group": "cloud", "model": "m", "id": "row"}]).to_string(),
-            ));
+            layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": base, "group": "cloud", "model": "m", "id": "row"}])));
         });
         chat
     }

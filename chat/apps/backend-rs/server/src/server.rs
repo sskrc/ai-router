@@ -14,11 +14,16 @@ pub async fn serve(config: Config) -> Result<()> {
     let db = Db::open(&config.server.data_dir)?;
     let hidden = prepare_converters(&config);
     let clients = Clients::new(None).map_err(Error::Invalid)?;
-    let turns = crate::turns::Turns::new(clients, &config, hidden);
+    // The external APIs' keys are read now, from files of the server's user's alone.
+    let connections = crate::connections::Connections::load(&config.connections)?;
+    let turns = crate::turns::Turns::new(clients, &config, connections, hidden);
     // What the turns of the last run were writing went with them; the place is the server's user's alone.
     crate::turns::ports::TurnFiles::prepare_place(&turns.scratch)?;
-    if turns.router.is_none() {
-        tracing::warn!("the configuration names no AI-Router ([router] url): every turn is refused");
+    let names: Vec<&str> = turns.connections.names().collect();
+    if names.is_empty() {
+        tracing::warn!("the configuration names no connection ([[connections]]): every turn is refused");
+    } else {
+        tracing::info!(connections = %names.join(","), "the connections a token may call a model through");
     }
     let listener = tokio::net::TcpListener::bind(config.server.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the chat server is up");

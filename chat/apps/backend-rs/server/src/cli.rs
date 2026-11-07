@@ -145,6 +145,19 @@ fn read_input(file: &str, stdin: &mut dyn Read) -> Result<String> {
     Ok(text)
 }
 
+/// The policy in `file`, its connections ones the configuration file has: a
+/// token is not given a connection the server does not know (a name mistyped
+/// would leave its turns refused). A connection taken out of the file later
+/// refuses the turns that name it (`connection_not_configured`).
+fn read_policy(config: &Config, file: &str, stdin: &mut dyn Read) -> Result<Policy> {
+    let policy = Policy::parse(&read_input(file, stdin)?)?;
+    let unknown: Vec<&str> = policy.connections.iter().filter(|name| !config.connections.iter().any(|connection| &connection.name == *name)).map(String::as_str).collect();
+    if !unknown.is_empty() {
+        return Err(Error::Invalid(format!("the policy names connections the configuration file does not have ([[connections]]): {}", unknown.join(", "))));
+    }
+    Ok(policy)
+}
+
 fn when(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map_or_else(|| ms.to_string(), |time| time.format("%Y-%m-%d %H:%M:%SZ").to_string())
 }
@@ -158,18 +171,21 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
     let db = Db::open(&config.server.data_dir)?;
     match command {
         Admin::TokenCreate { name, policy, router_token } => {
-            let policy = Policy::parse(&read_input(&policy, stdin)?)?;
+            let policy = read_policy(config, &policy, stdin)?;
             let router_token = router_token.map(|file| read_input(&file, stdin).and_then(|text| tokens::RouterToken::parse(&text))).transpose()?;
             let bound = router_token.is_some();
             let (record, secret) = tokens::create(&db, &name, policy, router_token)?;
             writeln!(out, "{}", secret.expose())?;
             writeln!(err, "token {:?} made (id {}). The token is printed once, above; only its hash is kept.", record.name, record.id)?;
+            if record.policy.connections.is_empty() {
+                writeln!(err, "its policy names no connection (`connections`): its turns call no model until it does.")?;
+            }
             if !bound {
-                writeln!(err, "it is bound to no AI-Router token: its turns are refused until `ai_chat token set-router-token {} <file>`.", record.id)?;
+                writeln!(err, "it is bound to no AI-Router token: its turns on AI-Router are refused until `ai_chat token set-router-token {} <file>`.", record.id)?;
             }
         }
         Admin::TokenSetPolicy { which, policy } => {
-            let record = tokens::set_policy(&db, &which, Policy::parse(&read_input(&policy, stdin)?)?)?;
+            let record = tokens::set_policy(&db, &which, read_policy(config, &policy, stdin)?)?;
             writeln!(err, "token {:?} (id {}) has the policy it was given; the server reads it from the token's next request.", record.name, record.id)?;
         }
         Admin::TokenSetRouterToken { which, file } => {
@@ -178,12 +194,13 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             writeln!(err, "token {:?} (id {}) is bound to the AI-Router token it was given; its next turn calls AI-Router with it.", record.name, record.id)?;
         }
         Admin::TokenList => {
-            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER")?;
+            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER", "CONNECTIONS")?;
             for token in tokens::list(&db)? {
                 let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
                 let router = if token.router_token.is_some() { "bound" } else { "-" };
+                let connections = if token.policy.connections.is_empty() { "-".to_string() } else { token.policy.connections.join(",") };
                 let providers = token.policy.tools.providers.iter().filter(|(_, on)| **on).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
-                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{}", token.id, token.name, state, when(token.created_at), router, providers)?;
+                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, providers)?;
             }
         }
         Admin::TokenRevoke { which } => {
@@ -240,7 +257,13 @@ mod tests {
     impl Cli {
         fn new() -> Self {
             let dir = crate::db::test_dir();
-            let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n", dir.display())).unwrap();
+            let config = Config::parse(&format!(
+                "[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n[router]\nurl = \"http://127.0.0.1:8700\"\n\
+                 [[connections]]\nname = \"router\"\nkind = \"ai_router\"\n\
+                 [[connections]]\nname = \"cloud\"\nkind = \"openai\"\nurl = \"https://api.example.com/v1\"\n[[connections.models]]\nid = \"m\"\nmodel = \"m\"\n",
+                dir.display()
+            ))
+            .unwrap();
             Self { config }
         }
 
@@ -276,7 +299,7 @@ mod tests {
     #[test]
     fn a_token_is_made_listed_and_revoked() {
         let cli = Cli::new();
-        let policy = cli.file("policy.json", r#"{"tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
+        let policy = cli.file("policy.json", r#"{"connections": ["router", "cloud"], "tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
         let (outcome, out, err) = cli.run_with(Admin::TokenCreate { name: "chat".into(), policy, router_token: Some("-".into()) }, "air_bound-secret\n");
         outcome.unwrap();
         let token = out.trim_end();
@@ -284,8 +307,9 @@ mod tests {
         assert!(err.contains("printed once") && !err.contains(token) && !err.contains("bound-secret"));
 
         let (_, listing, _) = cli.run(Admin::TokenList);
-        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("builtin:agent"), "{listing}");
+        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("router,cloud") && listing.contains("builtin:agent"), "{listing}");
         assert!(!listing.contains("builtin:web"), "a provider switched off is not listed as on: {listing}");
+        assert!(!err.contains("names no connection"), "{err}");
         assert!(!listing.contains(token) && !listing.contains("bound-secret"), "{listing}");
 
         let found = tokens::authenticate(&cli.db(), token).unwrap().unwrap();
@@ -307,7 +331,7 @@ mod tests {
         let cli = Cli::new();
         let first = cli.file("first.json", "{}");
         let (_, out, err) = cli.run(Admin::TokenCreate { name: "chat".into(), policy: first, router_token: None });
-        assert!(err.contains("bound to no AI-Router token"), "{err}");
+        assert!(err.contains("bound to no AI-Router token") && err.contains("names no connection"), "{err}");
         let token = out.trim_end().to_string();
         let (_, listing, _) = cli.run(Admin::TokenList);
         assert!(listing.lines().nth(1).unwrap().contains(" - "), "not bound: {listing}");
@@ -328,6 +352,20 @@ mod tests {
         let bad = cli.file("bad.json", r#"{"typo": 1}"#);
         assert!(cli.run(Admin::TokenSetPolicy { which: "chat".into(), policy: bad }).0.is_err(), "a policy that is not usable changes nothing");
         assert!(cli.run(Admin::TokenSetPolicy { which: "nobody".into(), policy: "-".into() }).0.is_err());
+    }
+
+    /// A policy naming a connection the configuration file does not have makes no
+    /// token and changes none.
+    #[test]
+    fn a_policy_names_only_the_connections_of_the_file() {
+        let cli = Cli::new();
+        let unknown = cli.file("unknown.json", r#"{"connections": ["router", "clod"]}"#);
+        let (outcome, out, _) = cli.run(Admin::TokenCreate { name: "chat".into(), policy: unknown.clone(), router_token: None });
+        assert!(outcome.unwrap_err().to_string().contains("clod") && out.is_empty());
+        let known = cli.file("known.json", r#"{"connections": ["cloud"]}"#);
+        cli.run(Admin::TokenCreate { name: "chat".into(), policy: known, router_token: None }).0.unwrap();
+        assert!(cli.run(Admin::TokenSetPolicy { which: "chat".into(), policy: unknown }).0.is_err());
+        assert_eq!(tokens::list(&cli.db()).unwrap()[0].policy.connections, ["cloud"], "the policy stays");
     }
 
     #[test]

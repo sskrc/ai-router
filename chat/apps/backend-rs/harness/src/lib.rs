@@ -1,7 +1,8 @@
 //! The chat's harness: the loop of a turn and the tools it runs itself
 //! (ai-router-2026-11-01.md B5).
 //!
-//! The harness builds on `ai-router-core` alone, never on `fs` (the backend): the
+//! The harness builds on the crates AI-Router gives its callers (`ai-contract`,
+//! `llm-wire`) and, until B1, on `ai-router-core`'s foundations, never on `fs` (the backend): the
 //! two are to live in different repositories (section 10 of the plan), and
 //! `guards` keeps the direction. What the loop needs of the app that runs it
 //! it is given: the settings now, the cards waiting for a click and the files
@@ -66,6 +67,8 @@ pub mod mcp;
 pub mod pending;
 pub mod prompt;
 pub mod result;
+pub mod router_call;
+pub mod rows;
 pub mod run_code;
 pub mod schema;
 pub mod searxng;
@@ -104,6 +107,8 @@ pub use mcp::*;
 pub use pending::*;
 pub use prompt::*;
 pub use result::*;
+pub use router_call::{RouterAnswer, RouterAsk, RouterSink, ROUTER_IDLE};
+pub use rows::*;
 pub use run_code::*;
 pub use schema::*;
 pub use searxng::*;

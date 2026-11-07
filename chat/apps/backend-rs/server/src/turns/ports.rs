@@ -28,28 +28,16 @@ impl CurrentSettings for RunSettings {
     }
 }
 
-/// What answers: the turn's row answered when the turn began (AI-Router said
-/// so, `upstream`), and nothing else is asked of the harness's register. The
-/// liveness of AI-Router's rows as the server keeps it comes with the
-/// capabilities (C6).
+/// What the machine offers a turn's tools: the server's file. Whether a model
+/// answers is its row's (`upstream`: what AI-Router said when the turn began).
 pub struct ChatReach {
     /// What the machine says to the harness: the server's file.
     pub deployment: Arc<ai_harness::FixedDeployment>,
 }
 
-impl ai_router_core::row_choice::RowLiveness for ChatReach {
-    fn answers(&self, _service: &str, _url: &str) -> bool {
-        true
-    }
-}
-
 impl Reachability for ChatReach {
     fn deployment(&self) -> &dyn ai_harness::Deployment {
         self.deployment.as_ref()
-    }
-
-    fn music_capabilities(&self, _service: &str, _url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
-        None
     }
 }
 
@@ -67,17 +55,18 @@ impl DbPending {
     }
 
     /// The card `operation_id` of `owner`'s, without taking it: the turn it was
-    /// made by (`Some(None)` for one tied to none). `None` for no such card, one
-    /// that ran out, and one that is another's.
-    pub fn peek(&self, owner: &str, operation_id: &str) -> Option<Option<String>> {
+    /// made by (`None` for one tied to none), and the card. `None` for no such
+    /// card, one that ran out, and one that is another's.
+    pub fn peek(&self, owner: &str, operation_id: &str) -> Option<(Option<String>, Value)> {
         self.db
             .with(|conn| {
                 Ok(conn
-                    .query_row("SELECT turn_id FROM cards WHERE id = ?1 AND owner = ?2 AND expires_at > ?3", params![operation_id, owner, now_ms()], |row| row.get::<_, Option<String>>(0))
+                    .query_row("SELECT turn_id, body FROM cards WHERE id = ?1 AND owner = ?2 AND expires_at > ?3", params![operation_id, owner, now_ms()], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)))
                     .optional()?)
             })
             .ok()
             .flatten()
+            .map(|(turn, body)| (turn, serde_json::from_str(&body).unwrap_or(Value::Null)))
     }
 }
 

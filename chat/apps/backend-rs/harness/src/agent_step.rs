@@ -19,7 +19,6 @@
 //! they were called (`Batch`, ai-router-2026-11-01.md A4).
 
 use super::*;
-use ai_router_core::config::LlmModel;
 
 /// Who runs the loop.
 pub enum AgentRole<'a> {
@@ -29,7 +28,7 @@ pub enum AgentRole<'a> {
     /// A task's child: its events carry its id, nothing of it streams, and
     /// a card it makes is the parent turn's, handed to the parent's row
     /// (`receiver`; SD-69, SD-73).
-    Task { agent_id: &'a str, description: &'a str, receiver: &'a LlmModel },
+    Task { agent_id: &'a str, description: &'a str, receiver: &'a CardRow },
 }
 
 /// How a step ended.
@@ -292,8 +291,8 @@ impl<'a> AgentLoop<'a> {
         // on the last step until the answer is done, so the guess goes first
         // (chat-ui-feedback-2026-10-29.md U2).
         let sent_bytes = if self.streams() { prompt_size(&self.messages, self.tools.schema()) } else { PromptSize::default() };
-        if self.streams() && !self.models.client().says_prompt_first() {
-            if let Some(window) = self.state.llm_models.window(self.models.client()).await {
+        if self.streams() && !self.models.says_prompt_first() {
+            if let Some(window) = self.models.window(self.state).await {
                 let guess = ContextUsage { prompt_tokens: estimate_prompt(sent_bytes, self.measured), completion_tokens: 0, context_length: Some(window) };
                 self.send(LoopEvent::context(Some(step), guess, true).into_value()).await;
             }
@@ -302,7 +301,6 @@ impl<'a> AgentLoop<'a> {
         let reply = match chat_once(
             self.state,
             self.models.call(),
-            self.uid,
             self.messages.clone(),
             tools_offered.then(|| self.tools.schema().to_vec()),
             true,
@@ -426,24 +424,26 @@ impl<'a> AgentLoop<'a> {
     }
 
     /// The row that hears what a card returns, and the ids of the rows that
-    /// see a call's result (a child's and its parent's).
-    pub fn viewers(&self) -> (&'a LlmModel, Vec<&'a str>) {
-        let models: &'a TurnModels = self.models;
-        let row = models.row();
-        let (receiver, child) = match &self.role {
-            AgentRole::Conversation => (row, None),
-            AgentRole::Task { receiver, .. } => (*receiver, Some(row)),
-        };
-        let seen_by = std::iter::once(receiver.id.as_str()).chain(child.map(|row| row.id.as_str())).collect();
-        (receiver, seen_by)
+    /// see a call's result (a child's and its parent's): the rows the turns
+    /// run on as a card names them (`TurnModels::served`).
+    pub fn viewers(&self) -> (CardRow, Vec<String>) {
+        let own = self.models.card_row();
+        match &self.role {
+            AgentRole::Conversation => {
+                let seen_by = vec![own.id.clone()];
+                (own, seen_by)
+            }
+            AgentRole::Task { receiver, .. } => ((*receiver).clone(), vec![receiver.id.clone(), own.id]),
+        }
     }
 
     /// The card a read becomes on a row that confirms reads (SR-25).
     pub fn read_card(&self, call: &ToolCall, step: usize) -> Option<ToolResult> {
         let (receiver, seen_by) = self.viewers();
+        let seen_by: Vec<&str> = seen_by.iter().map(String::as_str).collect();
         read_confirmation_card_seen_by(
             &self.ctx.tools,
-            receiver,
+            &receiver,
             &seen_by,
             self.ctx.confirm_reads,
             call,
@@ -646,6 +646,7 @@ impl<'a> AgentLoop<'a> {
             return Ok(card);
         }
         let (_, seen_by) = self.viewers();
+        let seen_by: Vec<&str> = seen_by.iter().map(String::as_str).collect();
         if let Some(card) = web_search_confirmation_card(call, step, self.ctx.has_read, &seen_by, self.approval) {
             return Ok(card);
         }
@@ -724,7 +725,6 @@ impl<'a> AgentLoop<'a> {
 mod tests {
     use super::*;
     use crate::testing::{files_hosts, test_chat};
-    use ai_router_core::config::parse_ai_endpoints;
     use llm_wire::llm::ContextUsage;
 
     /// A chat completions server that streams its replies in order, one a
@@ -779,7 +779,7 @@ mod tests {
         let base = scripted_model(vec![json!({"content": "こんにちは"})]).await;
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row", "context_length": 32000}]).to_string()));
+            layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row", "context_length": 32000}])));
         });
         let state = chat.context.clone();
         let models = TurnModels::resolve(&state, Some("row")).unwrap();
@@ -817,14 +817,15 @@ mod tests {
         .await;
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row"}]).to_string()));
+            layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row"}])));
         });
         let state = chat.context.clone();
         let models = TurnModels::resolve(&state, Some("row")).unwrap();
         let tools = ToolSet::for_turn_with(&state, None, &files_hosts()).await;
         let (tx, _rx) = mpsc::channel(256);
         let policy = ApprovalPolicy::default();
-        let role = AgentRole::Task { agent_id: "task-1", description: "d", receiver: models.row() };
+        let receiver = models.card_row();
+        let role = AgentRole::Task { agent_id: "task-1", description: "d", receiver: &receiver };
         let messages = vec![json!({"role": "user", "content": "書いて"})];
         let mut agent = AgentLoop::new(&state, 1000, &models, &policy, None, "/", tools, &tx, role, 10, messages, ChatSessionState::default()).with_hosts(files_hosts());
         assert!(matches!(agent.step(1).await, StepEnd::Next));
@@ -855,7 +856,7 @@ mod tests {
         let base = scripted_model(replies).await;
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(parse_ai_endpoints(&json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row"}]).to_string()));
+            layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": base, "group": "gpu1", "model": "m", "id": "row"}])));
             layer.ai_chat_max_parallel_reads = Some(width);
         });
         let state = chat.context.clone();

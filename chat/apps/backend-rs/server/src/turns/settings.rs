@@ -1,7 +1,7 @@
 //! The settings a turn runs with: the harness reads its rows, its switches and
 //! its tool policy from `Settings`, so the server makes one of them for the
-//! turn out of what it holds (the rows the turn calls, the token's policy, the
-//! operator's `[turns]` and the request).
+//! turn out of what it holds (the rows of the connection the turn calls, the
+//! token's policy, the operator's `[turns]` and the request).
 //!
 //! The built-in tools are cut in the steps of section 3 of
 //! chat-product-split-2026-11-07.md: the machine (`[turns]`, `[harness]`), the
@@ -11,7 +11,7 @@
 use crate::config::TurnsConfig;
 use crate::policy::Policy;
 use ai_contract::tool_policy::{mcp_provider, ToolPolicy, ToolProvider};
-use ai_router_core::config::AiEndpoint;
+use ai_harness::ModelRow;
 use std::collections::HashSet;
 
 /// What a turn is cut to by its token and its request.
@@ -110,21 +110,20 @@ impl TurnPolicy<'_> {
     }
 }
 
-/// The settings of a turn: the rows it calls (`upstream`), the operator's
-/// switches and numbers, and the tool policy the token and the request left.
-pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: Vec<AiEndpoint>, tool_policy: ToolPolicy) -> ai_harness::TurnSettings {
+/// The settings of a turn: the rows of the connection it calls (`upstream`),
+/// the operator's switches and numbers, and the tool policy the token and the
+/// request left.
+pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: Vec<ModelRow>, tool_policy: ToolPolicy) -> ai_harness::TurnSettings {
     ai_harness::TurnSettings {
-        ai_endpoints: rows,
+        llm_rows: rows,
         ai_tool_policy: tool_policy,
         code_sandbox_enabled: config.code_sandbox,
         ai_chat_http_request_enabled: config.http_request,
         ai_chat_http_allow_hosts: config.http_allow_hosts.clone(),
         ai_chat_max_parallel_reads: config.parallel_reads.clamp(1, 16),
         ai_chat_max_parallel_subagents: config.parallel_subagents.clamp(1, 8),
-        ai_llm_slot_wait_seconds: config.slot_wait_seconds.max(1),
         // What `ApprovalPolicy` reads for `approval_mode: full`: the token's.
         ai_chat_full_access_enabled: policy.skip_confirmation,
-        ..ai_harness::TurnSettings::default()
     }
 }
 
@@ -196,12 +195,12 @@ mod tests {
     /// own limits; and `approval_mode: full` is the token's.
     #[test]
     fn the_turns_numbers_reach_the_harness_inside_its_limits() {
-        let config = TurnsConfig { parallel_reads: 99, parallel_subagents: 0, slot_wait_seconds: 0, code_sandbox: true, ..TurnsConfig::default() };
+        let config = TurnsConfig { parallel_reads: 99, parallel_subagents: 0, code_sandbox: true, ..TurnsConfig::default() };
         let settings = turn_settings(&config, &Policy::default(), Vec::new(), ToolPolicy::default());
-        assert_eq!((settings.ai_chat_max_parallel_reads, settings.ai_chat_max_parallel_subagents, settings.ai_llm_slot_wait_seconds), (16, 1, 1));
+        assert_eq!((settings.ai_chat_max_parallel_reads, settings.ai_chat_max_parallel_subagents), (16, 1));
         assert!(settings.code_sandbox_enabled && !settings.ai_chat_full_access_enabled);
         let defaults = turn_settings(&TurnsConfig::default(), &policy(r#"{"skip_confirmation": true}"#), Vec::new(), ToolPolicy::default());
-        assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents, defaults.ai_llm_slot_wait_seconds), (4, 4, 600));
+        assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents), (4, 4));
         assert!(defaults.ai_chat_full_access_enabled);
     }
 }

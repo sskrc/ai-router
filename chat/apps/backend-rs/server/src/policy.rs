@@ -1,16 +1,15 @@
 //! What a token of the chat may do (chat-product-split-2026-11-07.md section 3).
 //!
 //! The chat's fields only: what AI-Router holds of a caller (`models`,
-//! `services`, `external_providers`, the classes, `concurrency`) is the policy
-//! of the AI-Router token bound to the chat token (`tokens`), and AI-Router
-//! keeps it. A policy file may leave fields out; what is left out is what the
-//! token is not given (no built-in tool, no MCP server, no files, no origin),
-//! except the numbers, which have a plain default.
+//! `services`, `external_providers`, the classes, its calls at once) is the
+//! policy of the AI-Router token bound to the chat token (`tokens`), and
+//! AI-Router keeps it. A policy file may leave fields out; what is left out is
+//! what the token is not given (no connection, no built-in tool, no MCP server,
+//! no files, no origin), except the numbers, which have a plain default.
 //!
 //! Every field of the section is here, the ones a later step reads included:
 //! the files (`files_bytes`, `files_ttl_seconds`: C4), the short tokens
-//! (`session_tokens_per_user`: C5) and the admin's screen (`admin`: P3). The
-//! connections a token may use (`connections`) come with the connections (C2).
+//! (`session_tokens_per_user`: C5) and the admin's screen (`admin`: P3).
 
 use crate::error::{Error, Result};
 use ai_contract::tool_policy::ToolProvider;
@@ -47,6 +46,20 @@ impl ToolPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    /// The connections (`[[connections]] name`) the token's turns may call a
+    /// model through, in the order a turn's `model` is looked for in them. None
+    /// by default: a token just made calls no model. An external API's
+    /// connection carries what a turn holds out of the operator's network, so it
+    /// is never had unless named here (chat-product-split-2026-11-07.md section 3).
+    #[serde(default)]
+    pub connections: Vec<String>,
+    /// How many of the token's turns run at once (a decision's turn too): one
+    /// more is refused at its start (`429 too_many_running`), never in its middle.
+    /// Kept at or below the `interactive` calls the bound AI-Router token may have
+    /// at once, the turns do not wait for each other's calls (a task's children
+    /// call at once too, and wait for a place among the token's calls).
+    #[serde(default = "Policy::default_concurrency")]
+    pub concurrency: u32,
     /// The built-in tools the token's turns may have.
     #[serde(default)]
     pub tools: ToolPolicy,
@@ -106,6 +119,10 @@ impl Policy {
     fn default_session_tokens_per_user() -> u32 {
         32
     }
+    /// AI-Router's default for a token's `interactive` calls at once.
+    fn default_concurrency() -> u32 {
+        4
+    }
 
     /// A policy as an admin wrote it, checked.
     pub fn parse(text: &str) -> Result<Self> {
@@ -117,7 +134,11 @@ impl Policy {
     /// Every problem of the policy, in one message.
     pub fn validate(&self) -> Result<()> {
         let mut problems: Vec<String> = Vec::new();
+        check_names("connections", &self.connections, &mut problems);
         check_names("mcp_servers", &self.mcp_servers, &mut problems);
+        if self.concurrency == 0 {
+            problems.push("concurrency: 0 would refuse every turn".to_string());
+        }
         for provider in self.tools.providers.keys() {
             if !is_provider_name(provider) {
                 let builtins = ToolProvider::ALL.iter().map(|provider| provider.key()).collect::<Vec<_>>().join(", ");
@@ -194,13 +215,18 @@ mod tests {
     use super::*;
 
     /// What a policy does not say, the token is not given: a token just made
-    /// has no built-in tool, no MCP server, no files, no origin and no
-    /// admin's rights; the numbers have their defaults.
+    /// has no connection, no built-in tool, no MCP server, no files, no origin
+    /// and no admin's rights; the numbers have their defaults.
     #[test]
     fn a_policy_without_fields_is_given_nothing() {
         let policy = Policy::parse("{}").unwrap();
         assert_eq!(policy, Policy::default());
-        assert!(policy.tools.providers.is_empty() && policy.mcp_servers.is_empty() && policy.cors_origins.is_empty());
+        assert!(policy.connections.is_empty() && policy.tools.providers.is_empty() && policy.mcp_servers.is_empty() && policy.cors_origins.is_empty());
+        assert_eq!(policy.concurrency, 4);
+        let named = Policy::parse(r#"{"connections": ["router", "cloud"], "concurrency": 2}"#).unwrap();
+        assert_eq!((named.connections, named.concurrency), (vec!["router".to_string(), "cloud".to_string()], 2));
+        assert!(Policy::parse(r#"{"concurrency": 0}"#).is_err());
+        assert!(Policy::parse(r#"{"connections": [""]}"#).is_err());
         assert!(!policy.tools.provider_allowed("builtin:agent"), "a provider not named is off");
         assert!(!policy.skip_confirmation && !policy.admin);
         assert_eq!((policy.files_bytes, policy.files_ttl_seconds), (0, 3600));
@@ -211,7 +237,9 @@ mod tests {
     /// (it belongs to the AI-Router token bound to the chat token).
     #[test]
     fn ai_routers_fields_are_not_a_chat_policys() {
-        for field in [r#"{"models": ["*"]}"#, r#"{"services": ["llm"]}"#, r#"{"external_providers": true}"#, r#"{"max_class": "batch"}"#, r#"{"concurrency": {}}"#, r#"{"connections": []}"#] {
+        // `concurrency` is the chat's turns at once, a number: AI-Router's calls
+        // of each class are the AI-Router token's.
+        for field in [r#"{"models": ["*"]}"#, r#"{"services": ["llm"]}"#, r#"{"external_providers": true}"#, r#"{"max_class": "batch"}"#, r#"{"concurrency": {"interactive": 4}}"#] {
             assert!(Policy::parse(field).is_err(), "{field} was taken");
         }
     }

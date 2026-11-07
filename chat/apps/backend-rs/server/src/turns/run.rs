@@ -70,7 +70,6 @@ pub fn user_message(text: &str, files: &[FileRow]) -> String {
 struct Held {
     _user: UserGuard,
     _group: UserGuard,
-    _row: ai_router_core::row_choice::RowUse,
 }
 
 /// The start of a turn, or of the turn that goes on after a card was answered
@@ -94,10 +93,10 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         return Err(invalid("batch_not_supported"));
     }
     state.limits.admit(&token.id, policy.rate_per_minute).map_err(|refused| ApiError::new(StatusCode::TOO_MANY_REQUESTS, refused.code).retry_after(refused.retry_after_seconds))?;
-    // The machine's configuration lacks a part: not a status a caller reads as
-    // "try again later" (503), since it lasts until the operator writes `[router]`.
-    let router_url = turns.router.clone().ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "router_not_configured"))?;
-    let router_token = token.router_token.clone().ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "router_token_missing"))?;
+    // A token just made calls no model: the operator names its connections.
+    if policy.connections.is_empty() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "connection_not_allowed"));
+    }
     // The files a caller gives a turn are the chat's store's (C4).
     if !body.input.files.is_empty() {
         return Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "not_yet"));
@@ -117,9 +116,11 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let tool_policy = cut.tool_policy();
 
     let pending = Arc::new(DbPending { db: state.db.clone(), users: turns.users.clone(), ttl: turns.config.card_ttl() });
+    // The card the decision answers, whose row the turn is to run on.
+    let mut answered = None;
     if let Some(decision) = &decision {
         match pending.peek(&owner, &decision.operation_id) {
-            Some(from) if of_turn.is_none_or(|turn| from.as_deref() == Some(turn)) => {}
+            Some((from, card)) if of_turn.is_none_or(|turn| from.as_deref() == Some(turn)) => answered = Some(card),
             None if decision.outcome == "skipped" => {}
             _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "operation_not_found")),
         }
@@ -132,9 +133,10 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let mut hosts = own.build(&callers).map_err(|error| invalid(error.code()))?;
     hosts.timeout = turns.config.host_call();
 
-    // What AI-Router says the bound token may use, last: the checks above ask nobody.
-    let row = turns.upstream.row_for(&turns.clients, &router_url, &token.id, &router_token, &body.model).await?;
-    let settings = turn_settings(&turns.config, &policy, vec![row], tool_policy);
+    // The rows of the connection that has the model, last: the checks above ask nobody.
+    let ask = super::upstream::TurnAsk { token: &token, end_user: body.end_user.as_deref(), class };
+    let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model).await?;
+    let settings = turn_settings(&turns.config, &policy, rows, tool_policy);
     let files = Arc::new(TurnFiles::new(turns.scratch.join(&id), policy.files_bytes, id.clone()));
 
     let ctx = ChatContext {
@@ -142,8 +144,6 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         settings: Arc::new(RunSettings(Arc::new(settings))),
         clients: turns.clients.clone(),
         llm_models: turns.models.clone(),
-        llm_slots: turns.slots.clone(),
-        row_choice: turns.choice.clone(),
         liveness: Arc::new(ChatReach { deployment: turns.deployment.clone() }),
         pending,
         chat_files: files.clone(),
@@ -151,18 +151,26 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         code_files: Arc::new(NoStorage),
         images: Arc::new(NoPictures),
     };
-    let (models, row_use) = TurnModels::resolve_for_turn(&ctx, Some(body.model.trim()), None).map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
-    let models = models.with_thinking(body.thinking).with_thinking_level(body.thinking_level);
+    let mut models = TurnModels::resolve(&ctx, Some(&model)).map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.with_thinking(body.thinking).with_thinking_level(body.thinking_level);
+    // The turn that tells the model of an answered card runs on the row the card
+    // named, when it can be held to it; when it cannot, the result is withheld
+    // (`runs_on_named_row`, SE-33).
+    if let Some(named) = answered.as_ref().and_then(followup_row) {
+        models.follow_on(&ctx, named.as_deref());
+    }
 
     // Counted and taken in one step, with nothing awaited since: turns that
-    // start at once do not pass `max_running` together.
-    if !turns.admit(live.clone()) {
-        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "busy").retry_after(5));
+    // start at once do not pass `max_running` or the token's `concurrency`
+    // together, and a turn holds its place until it ends.
+    match turns.admit(live.clone(), policy.concurrency) {
+        Ok(()) => {}
+        Err(super::Full::Machine) => return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "busy").retry_after(5)),
+        Err(super::Full::Token) => return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_running").retry_after(1)),
     }
     let stream = live.events(None);
     let run = Run { state: state.clone(), live: live.clone(), ctx, models, hosts, files, body, decision, uid: user.uid(), class, token_id: token.id.clone() };
     tokio::spawn(async move {
-        let held = Held { _user: user, _group: group, _row: row_use };
+        let held = Held { _user: user, _group: group };
         run.go(receiver, events).await;
         drop(held);
     });
@@ -224,7 +232,9 @@ impl Run {
     async fn run(self, events: &mpsc::Sender<Value>) {
         let Run { live, ctx, models, hosts, files, body, decision, uid, class, .. } = self;
         let say = |event: Value| async { let _ = events.send(event).await; };
-        say(TurnEvent::TurnStarted { turn_id: live.id.clone(), model: body.model.trim().to_string(), row: models.row().id.clone(), class }.into_value()).await;
+        // The row the turn is to run on: AI-Router says which answered at the first
+        // step, and the turn's end says the last (`X-AI-Row`).
+        say(TurnEvent::TurnStarted { turn_id: live.id.clone(), model: body.model.trim().to_string(), row: models.shown_row(), class }.into_value()).await;
         // The caller's tools are kept by who runs them, for the run of a card
         // that was answered.
         ctx.chat.hosts.keep(uid, &hosts);
@@ -247,7 +257,7 @@ impl Run {
         };
         let earlier = body.earlier();
         let has_read = !given.is_empty() || earlier.iter().any(|message| message.get("role").and_then(Value::as_str) == Some("tool")) || followup.as_ref().is_some_and(|followup| followup.reads);
-        let window = ctx.llm_models.window(models.client()).await;
+        let window = models.window(&ctx).await;
         let record = TurnRecord { session_id: live.id.clone(), assistant_message_id: format!("turn:{}", live.id) };
         let input = TurnInput {
             uid,
@@ -301,7 +311,7 @@ impl Run {
             presented_files: outcome.ctx.presented_files,
             todos: outcome.ctx.todos,
             context_usage: outcome.ctx.context_usage.map(UsageReading::from),
-            row: models.row().id.clone(),
+            row: models.shown_row(),
         }
         .into_value())
         .await;

@@ -46,28 +46,56 @@ C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写
 
 `/healthz` のほかは、`Authorization: Bearer <チャットのトークン>` が要ります。AI-Router のトークンでは通りません。
 
-### 今のつなぎ先 (C2 まで)
+### つなぎ先 (接続、C2)
 
-- モデルは AI-Router に頼みます。どの AI-Router のトークンで頼むかは、チャットのトークンごとに運用者が結び付けます (方針の §2)。
-- ターンの初めに、結び付けたトークンで AI-Router の `GET /v1/capabilities` を読み (`ai-router-client`)、頼まれたモデル (LLM の行の id か束の名前) があるか、動いているかを見ます。
-- モデルは、AI-Router の互換 API の OpenAI の形 (`/v1/chat/completions`) で呼びます。窓・画像・思考は、AI-Router が capabilities で言う値を使います。
-- アプリのツールのうち読むもの (`reads`) の結果は、AI-Router がどこにあっても、利用者のクリックを待ってからモデルに渡します (SR-25)。呼び出しがどの行に回るかは AI-Router が決め、別のノードや公開 API の行もあり得るためです。
-- C2 で、接続の表・Anthropic の形・拡張の見出し (`X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events`) に替わります。読み取りの確認も接続ごとに決めます。
+モデルは「接続」を通して呼びます (方針の §2・§3)。接続は設定の `[[connections]]` に並べ、チャットのトークンは方針の `connections` に書いた接続だけを使えます。**書いていないトークンは、どのモデルも呼べません** (作ったばかりのトークンは `403 connection_not_allowed`)。
+
+| 種類 (`kind`) | つなぎ先 | モデル | 読み取りの確認 (`confirm_reads`) の既定 |
+| --- | --- | --- | --- |
+| `ai_router` | `[router]` の AI-Router。互換 API の Anthropic の形 (`POST /v1/messages`) に拡張の見出しを足して呼ぶ。鍵はチャットのトークンに結び付けた AI-Router のトークン | 結び付けたトークンが使える LLM の行と束 (ターンの初めに `GET /v1/capabilities` で読む。窓・画像・思考と深さ・ツール・死活・公開 API か) | 確認する (AI-Router は呼び出しを別の機械の行にも回す) |
+| `openai`・`anthropic` | 外部の API。チャットサーバーが自分で呼ぶ (`llm-wire` の `LlmClient`)。鍵は設定が名指すファイル | 設定の `[[connections.models]]` | 確認しない (運用者が送ると決めた先) |
+
+- ターンの `model` は、トークンの `connections` に書いた順に接続を探し、最初に見つかった接続の行で動きます。ターンの行 (サブエージェントが選べる行も) は、その接続の行だけです。探す途中で接続が失敗しても (AI-Router が答えない・AI-Router のトークンを結び付けていない・断られた)、次の接続を探します。どこにもモデルが無いときに限り、失敗した接続のコードで断ります (`model_not_found` より詳しい)。
+- AI-Router の接続は 1 つだけ書けます (`[router]` も結び付ける AI-Router のトークンも 1 つなので、2 つ目は同じ行と同じ席の別名になる)。
+- 行は「接続 + 名前」で区別します (`router/gemma`)。確認待ちのカード・承認の覚え・委任のカードは、この形で行を名指すので、AI-Router の行 `gemma` と外部 API のモデル `gemma` を取り違えません。ターンの `model`・`task` の `model_id`・出来事の `row` は名前だけです。
+- 外部の API の接続は、利用者のデータが運用者のネットワークの外に出ます。トークンの `connections` に書かない限り使えません。外部の API の鍵は AI-Router に送らず、AI-Router のトークンも外部の API に送りません。
+- `confirm_reads` は接続ごとに書けます。緩めるのは運用者の判断です。
+
+AI-Router への要求に足すもの (取り決めは AI-Router の `docs/ai-router.md` の「拡張の見出し」):
+
+| 足すもの | 中身 |
+| --- | --- |
+| 本文の `metadata.user_id` | ターンの `end_user`。AI-Router は、トークンの中で利用者の間で順に回し、束の前の行を利用者ごとに覚える。見出し `X-AI-End-User` は ASCII だけなので使わない (チャットの利用者の名はどの文字でもよい。決まりは同じ: 前後の空白を除いて 1〜256 文字・制御文字なし) |
+| `X-AI-Priority` | ターンの `priority` (`interactive`・`user_job`) |
+| `X-AI-Wait-Events: 1` | 行の枠を待つ間の知らせ (`ai_router_wait`) を、ターンの `status` (`slot_wait` の `ahead`、枠を得たら `inference`) にする |
+| `X-AI-Prefer-Row` | 前のステップに答えた行 (`X-AI-Row`)。同じ行に続きを頼む。思考の署名は、答えた行に結び付けて返す |
+| (送らない) `max_tokens` | AI-Router は行の上限として読む。チャットのステップには上限が無いので、行の既定のまま |
+
+- 読んだ量: AI-Router は `message_start` に 0 を入れ、読んだ量を `message_delta` の `input_tokens` で言います (行のサーバーが終わりに数えるため)。チャットは `message_delta` の値を窓の量 (`context`・`turn_end.context_usage`) にし、ステップの前は見積もりを出します。
+- 待つ時間: AI-Router から 900 秒何も届かなければ、そのステップを諦めます (行のモデルを GPU に載せる待ち 600 秒とその読み込みが、AI-Router が黙る最も長い間)。待ちの知らせや流れの断片が届くたびに数え直すので、長い待ちや長い答えは切りません。
+
+- ターンの行: `turn_started.row` は、ターンが動く行として分かっているもの (束なら束の名前、確認待ちのカードの続きならカードの行)、`turn_end.row` は最後に答えた行 (`X-AI-Row`) です。
+- 確認待ちのカードは、結果を渡してよい行を名指します (SE-33): 行はその行、運用者のネットワークの中だけの束は束 (どの行が答えても外に出ない)、公開 API の行を含みうる束は答えた行。続きのターンは名指した行で動きます (結び付けたトークンがその行を名前で呼べるなら、名前で呼んで固定する)。固定できないときは、結果を渡さず、もう一度頼むようモデルに伝えます。公開 API の行を含みうる束で、答えた行が分からない (AI-Router が `X-AI-Row` を言わなかった) ときは、カードはどの行も名指さず、結果はどこにも渡りません。公開 API の行を含みうる束では、トークンが行を名前で呼べるなら、最初に答えた行にターンを固定します。
+- 同時数: チャットのトークンの `concurrency` (既定 4) を超えるターンは、始めに `429 too_many_running` で断ります。AI-Router は結び付けたトークンの呼び出しを同時に `concurrency` (受けたクラスの分) までしか受けないので、チャットサーバーはその数の席を AI-Router のトークンごとに持ち、呼び出しは席を待ってから送ります (待つ間はターンの `status` が `slot_wait`。ターンを止めると待ちもやめ、AI-Router には何も送らない)。これで、このチャットサーバーの呼び出しが AI-Router の数を超えて途中で断られることは無くなります。ただし、同じ AI-Router のトークンをほかの所 (別のチャットサーバー・AI-Router を直に呼ぶアプリ) でも使うと、AI-Router の数はそちらと分けるので、途中で `429` になりえます。
 
 ターンを始める前に断るコード:
 
 | コード | 状態 | いつ | 待てば直るか |
 | --- | --- | --- | --- |
-| `router_not_configured` | 500 | 設定に `[router]` が無い | 直らない (運用者が書く) |
-| `router_token_missing` | 403 | チャットのトークンに AI-Router のトークンを結び付けていない | 直らない (`token set-router-token`) |
+| `connection_not_allowed` | 403 | トークンの方針が接続を 1 つも書いていない | 直らない (運用者が `connections` を書く) |
+| `connection_not_configured` | 500 | トークンが書いた接続が、この機械の設定に無い (CLI は設定に無い接続を書いた方針を断るので、トークンを作った後に設定から接続を外したとき) | 直らない (運用者が設定か方針を直す) |
+| `router_token_missing` | 403 | AI-Router の接続を探すのに、チャットのトークンに AI-Router のトークンを結び付けていない | 直らない (`token set-router-token`) |
 | `router_token_refused` | 424 | AI-Router が結び付けたトークンを断った。60 秒の間は AI-Router に送らずに同じコードで断る (AI-Router は、断ったトークンの数を送り元のアドレスごとに数えて足止めするので、1 つのアプリがほかのアプリを止めないため)。結び付け直すとすぐに試す | 直らない (結び付け直す) |
 | `router_unavailable` | 503 (`Retry-After: 5`) | AI-Router が答えない | 直る |
-| `model_not_found`・`model_down` | 404・503 | AI-Router のターン API と同じ | `model_down` だけ直る |
+| `model_not_found`・`model_down` | 404・503 | トークンの接続のどこにもモデルが無い・落ちている。どこにも無く、探す途中で失敗した接続があれば、`model_not_found` でなくその接続のコード (上の 3 つ) | `model_down` だけ直る |
+| `too_many_running` | 429 (`Retry-After: 1`) | トークンのターンが `concurrency` だけ走っている | 直る |
 | `busy` | 429 (`Retry-After: 5`) | `[turns] max_running` のターンが走っている | 直る |
+
+ターンの途中の失敗 (`error` の `turn_failed`) は、AI-Router が断ったコード (`HTTP 503 rows_busy` など。流れの途中の `event: error` も同じ) を言い、AI-Router の `message` とアドレスは言いません。
 
 ### 設定 (`/etc/ai-chat/ai-chat.toml`)
 
-設定はこのファイルとデータベース (`chat.db`) だけで、サーバー自身のコードは環境変数を読みません。ただし、ループの基盤として読む `ai-router-core` の部品が読む変数は残っています (ログの `RUST_LOG`・`FS_LOG_FORMAT`、変換の子の `FS_CONVERTER_*`、Ollama の窓の `AI_OLLAMA_NUM_CTX_*` ほか)。B1 で基盤を写し、G5 で `AI_CHAT_*` の名前にします。全部の鍵と既定値は `apps/backend-rs/server/src/config.rs` の冒頭にあります。
+設定はこのファイルとデータベース (`chat.db`) だけで、サーバー自身のコードは環境変数を読みません。ただし、ループの基盤として読む `ai-router-core` の部品が読む変数は残っています (ログの `RUST_LOG`・`FS_LOG_FORMAT`、変換の子の `FS_CONVERTER_*` ほか)。B1 で基盤を写し、G5 で `AI_CHAT_*` の名前にします。全部の鍵と既定値は `apps/backend-rs/server/src/config.rs` の冒頭にあります。
 
 ```toml
 [server]
@@ -75,19 +103,38 @@ listen   = "127.0.0.1:8710"    # 必須
 data_dir = "/var/lib/ai-chat"  # 既定。chat.db (トークン・確認待ちのカード) を置く
 hide_paths = []                # 変換の子と MCP の子から、ほかに隠す場所
 
-[router]                       # 無ければ、どのターンも 500 router_not_configured
+[router]                       # 接続 ai_router が呼ぶ AI-Router
 url = "http://127.0.0.1:8700"
+
+[[connections]]                # 接続の表。トークンは方針の connections に書いたものだけを使う
+name = "router"
+kind = "ai_router"             # 1 つだけ"
+# confirm_reads = true         # 既定: 読み取りはクリックを待つ
+
+[[connections]]
+name = "cloud"
+kind = "anthropic"             # か "openai" (OpenAI 互換)
+url = "https://api.anthropic.com"
+api_key_file = "/etc/ai-chat/keys/cloud"   # 起動のときに読む。下の「外部 API の鍵のファイル」
+[[connections.models]]
+id = "claude"                  # ターンの model に書く名前
+model = "claude-sonnet-4-5"    # API の名前
+context_length = 200000        # 任意: 窓・画像・思考と深さ (API のサーバーが言わないとき)
 
 [turns]                        # code_sandbox・http_request・host_call_seconds・card_ttl_seconds・max_running ほか
 [harness]                      # searxng_url・mcp_servers・sandbox・trace ほか (AI-Router の [harness] と同じ形)
 ```
 
+外部 API の鍵のファイル (`api_key_file`) は、起動のときに次を満たさなければ起動を断ります: 通常のファイル (ディレクトリ・FIFO・デバイスは断る)・**持ち主以外が読めるファイルは断る** (グループもほかの人も読み書きできない、`chmod 600`)・持ち主がサーバーの実行利用者か root・64 KiB 以下 (読む前に見る)・中身は印字できる ASCII の鍵 1 つ。シンボリックリンクはたどり、たどった先のファイルを確かめます (開いた 1 つのファイルを確かめて読むので、確かめた後に差し替えられない)。
+
 ### トークンと方針
 
-チャットのトークン (`aic_…`) は、`chat.db` にハッシュだけを残します。方針は JSON で、方針の §3 のうちチャットの欄だけを持ちます。AI-Router の欄 (`models`・`services`・`external_providers`・クラス・`concurrency`) を書くと断られます。それは結び付けた AI-Router のトークンの方針です。
+チャットのトークン (`aic_…`) は、`chat.db` にハッシュだけを残します。方針は JSON で、方針の §3 のうちチャットの欄だけを持ちます。AI-Router の欄 (`models`・`services`・`external_providers`・クラス、クラスごとの同時数) を書くと断られます。それは結び付けた AI-Router のトークンの方針です。
 
 | 欄 | 既定 | 中身 |
 | --- | --- | --- |
+| `connections` | 無い | 使ってよい接続 (`[[connections]] name`)。ターンの `model` はこの順に探す。書いていないトークンはモデルを呼べない。外部の API の接続は、ここに書かない限り使えない。設定に無い接続を書いた方針は、CLI (`token create`・`set-policy`) が断る |
+| `concurrency` | 4 | 同時に走るターンの数 (続きのターンも)。超えると始めに `429 too_many_running`。AI-Router への呼び出しの数ではない: 1 つのターンもサブエージェントで同時に何本も呼び、同じ AI-Router のトークンを結び付けたほかのチャットのトークンとも席を分ける。席が足りなければ呼び出しは席を待つ (上の「同時数」) |
 | `tools` | 何も無い | `providers` (`builtin:web`・`mcp:<サーバー>` ほか) の on/off と、`tools` のツールごとの off。書いていない提供元は off なので、作ったばかりのトークンは組み込みツールを使えない |
 | `mcp_servers` | 無い | 使ってよい `[harness.mcp_servers]` のサーバー |
 | `skip_confirmation` | `false` | `approval_mode: full` と `always_allow` を許すか (RS-2) |
@@ -108,7 +155,7 @@ ai_chat --config /etc/ai-chat/ai-chat.toml token create --name app --policy poli
                                                      # 標準出力にトークンだけを 1 回出す
 ai_chat token set-policy <id|名前> --policy policy.json
 ai_chat token set-router-token <id|名前> router-token.txt   # 結び付ける AI-Router のトークンを替える
-ai_chat token list                                   # 状態・結び付けの有無・on の提供元
+ai_chat token list                                   # 状態・結び付けの有無・接続・on の提供元
 ai_chat token revoke <id|名前>                        # 次の要求から断る。走っているターンも止まる
 ai_chat serve
 ```
@@ -126,7 +173,7 @@ ai_chat serve
 
 一時の例外は、外れる段の名前つきで番人の試験に並べてあります。
 
-- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は C2・B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
+- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-router-core` のうち名指してよいのは基盤の部品だけで、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない。部品ごとに外れる段つき)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
 - 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (`@sskrc/ai-router-types` は SDK だけが短いトークンの型のために `link:../apps/ai-types` で読み、C5・P2 で外れる。`chat/` の外へ出る相対 import は無い)。
 
 ## 組む・試す
@@ -141,4 +188,4 @@ cargo clippy --workspace --all-targets --all-features --no-deps --locked -- -D w
 cd chat && corepack pnpm install --frozen-lockfile     # 先に AI-Router の vendor/ui-kit/ に tarball を置く
 ```
 
-AI-Router のサーバー (`apps/backend-rs/router`) は、A1 まで `turns` がハーネスを path 依存で読みます。`ai-host-contract` は、AI-Router の Release の crate の tarball (`scripts/pack-crates.sh`) に、これまでと同じ場所で入ります。
+AI-Router のサーバー (`apps/backend-rs/router`) の `turns` は、A1 まで、C2 の前のハーネスと host-contract の凍った写し (`apps/backend-rs/router/turns-frozen/`) を読みます。`chat/` のクレートは AI-Router の workspace に読まれません。`ai-host-contract` は、AI-Router の Release の crate の tarball (`scripts/pack-crates.sh`) に、これまでと同じ場所で入ります。

@@ -8,10 +8,37 @@
 //! data_dir   = "/var/lib/ai-chat"        # optional: this is the default
 //! hide_paths = ["/var/lib/an-app", "/mnt"]   # optional: what else the converters and the MCP servers do not see
 //!
-//! # The AI-Router the turns call (optional; without it no turn runs). Which of its
-//! # tokens a turn calls with is the chat token's (`ai_chat token create --router-token`).
+//! # The AI-Router (optional): the connection of the kind `ai_router` calls it, and
+//! # the AI-Router token it calls with is the chat token's (`ai_chat token create
+//! # --router-token`).
 //! [router]
 //! url = "http://127.0.0.1:8700"
+//!
+//! # Where a turn's model is called (chat-product-split-2026-11-07.md section 2). A
+//! # token uses only the connections its policy names (`connections`): a token just
+//! # made calls no model. A turn's `model` is looked for in the token's connections,
+//! # in the order the policy names them.
+//! [[connections]]
+//! name = "router"
+//! kind = "ai_router"           # AI-Router's compatible API in Anthropic's form: its rows and bundles
+//! # confirm_reads = true       # the default: AI-Router may hand a call to a row on another machine
+//!
+//! # An external API the server calls itself. What a turn holds leaves for it, so a
+//! # token has it only when its policy names it.
+//! [[connections]]
+//! name = "cloud"
+//! kind = "anthropic"           # or "openai" (an OpenAI-compatible API)
+//! url = "https://api.anthropic.com"
+//! api_key_file = "/etc/ai-chat/keys/cloud"   # read at the start; not readable by others
+//! # confirm_reads = false      # the default for an external API: the operator chose to send there
+//! [[connections.models]]
+//! id = "claude"                # what a turn's `model` names
+//! model = "claude-sonnet-4-5"  # the API's name of it
+//! label = "Claude"             # optional
+//! context_length = 200000      # optional: the window, images, thinking and its depths,
+//! images = true                # when the API's server does not say
+//! thinking = "always"
+//! thinking_levels = ["low", "medium", "high"]
 //!
 //! # The turn API (all optional; the values below are the defaults).
 //! [turns]
@@ -22,7 +49,6 @@
 //! card_ttl_seconds     = 21600   # how long a card waits for a click
 //! parallel_reads       = 4       # read tools one reply of the model runs at once (1 to 16)
 //! parallel_subagents   = 4       # sub-agents one `task` call runs at once (1 to 8)
-//! slot_wait_seconds    = 600     # how long a call waits for a free slot of the model it calls
 //! max_running          = 16      # turns running at once, all tokens together
 //!
 //! # What the chat's harness reaches (all optional). The server reads no
@@ -59,13 +85,14 @@
 //! args    = ["--stdio"]
 //! ```
 //!
-//! The steps after C1 add their own tables: the connections (C2), yt-dlp (C3,
-//! under `[turns]`) and the chat's files (C4).
+//! The steps after C2 add their own tables: yt-dlp (C3, under `[turns]`) and the
+//! chat's files (C4).
 //!
 //! A key the file does not know is an error: a misspelt `listen` would
 //! otherwise be a server on the wrong address.
 
 use crate::error::{Error, Result};
+use ai_contract::thinking::{ThinkingLevel, ThinkingSupport};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -81,9 +108,12 @@ pub const DEFAULT_DATA_DIR: &str = "/var/lib/ai-chat";
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub server: ServerConfig,
-    /// The AI-Router the turns call. None: no turn runs (`router_not_configured`).
+    /// The AI-Router a connection of the kind `ai_router` calls.
     #[serde(default)]
     pub router: Option<RouterConfig>,
+    /// Where a turn's model is called.
+    #[serde(default)]
+    pub connections: Vec<ConnectionConfig>,
     #[serde(default)]
     pub turns: TurnsConfig,
     #[serde(default)]
@@ -119,6 +149,130 @@ impl ServerConfig {
 pub struct RouterConfig {
     /// AI-Router's base URL (`http://127.0.0.1:8700`), without `/v1`.
     pub url: String,
+}
+
+/// What kind of thing a connection reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionKind {
+    /// AI-Router (`[router]`), its compatible API in Anthropic's form with the
+    /// extension headers, with the AI-Router token bound to the chat token.
+    AiRouter,
+    /// An OpenAI-compatible API the server calls itself.
+    Openai,
+    /// Anthropic's Messages API, called by the server itself.
+    Anthropic,
+}
+
+/// One connection (`[[connections]]`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionConfig {
+    /// What a token's policy names it by (`connections`).
+    pub name: String,
+    pub kind: ConnectionKind,
+    /// An external API's base URL (an OpenAI-compatible one with its `/v1`). Not
+    /// for AI-Router, which is `[router]`.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// An external API's key, in a file of its own (absolute; read at the start,
+    /// and refused unless it is its owner's alone: `connections::read_key`):
+    /// never in this file.
+    #[serde(default)]
+    pub api_key_file: Option<PathBuf>,
+    /// Whether what a read returns waits for the user's click before the model
+    /// reads it (SR-25). Not given: yes for AI-Router (which may hand a call to a
+    /// row on another machine), no for an external API (the operator chose to
+    /// send there). Turning it off is the operator's to answer for.
+    #[serde(default)]
+    pub confirm_reads: Option<bool>,
+    /// An external API's models. Not for AI-Router, whose rows and bundles are
+    /// what the bound AI-Router token may use.
+    #[serde(default)]
+    pub models: Vec<ModelConfig>,
+}
+
+impl ConnectionConfig {
+    /// Whether a read waits for a click on it, its default applied.
+    pub fn confirms_reads(&self) -> bool {
+        self.confirm_reads.unwrap_or(self.kind == ConnectionKind::AiRouter)
+    }
+}
+
+/// A model of an external API's connection (`[[connections.models]]`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelConfig {
+    /// What a turn's `model` names it by.
+    pub id: String,
+    /// The API's name of it.
+    pub model: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    /// What the API's server does not say of it (`llm-wire`'s rule: what the
+    /// server says first, where it says it).
+    #[serde(default)]
+    pub context_length: Option<u64>,
+    #[serde(default)]
+    pub images: Option<bool>,
+    #[serde(default)]
+    pub thinking: Option<ThinkingSupport>,
+    #[serde(default)]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default)]
+    pub thinking_levels: Vec<ThinkingLevel>,
+}
+
+/// The longest name of a connection or of a model of one.
+const MAX_CONNECTION_NAME_CHARS: usize = 64;
+
+/// A name a policy and a turn can write: letters, digits, `-`, `_`, `.`.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= MAX_CONNECTION_NAME_CHARS && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// What is wrong with the connections, as one message.
+fn check_connections(config: &mut Config) -> std::result::Result<(), String> {
+    // AI-Router is one (`[router]`) and so is the AI-Router token bound to a chat
+    // token: a second connection to it would be the same rows, the same token and
+    // the same places of its calls by another name.
+    if config.connections.iter().filter(|connection| connection.kind == ConnectionKind::AiRouter).count() > 1 {
+        return Err("connections: AI-Router is one connection (kind = \"ai_router\" once)".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for connection in &mut config.connections {
+        let name = connection.name.clone();
+        if !plain_name(&name) || !seen.insert(name.clone()) {
+            return Err(format!("connections: {name:?} is not a name of its own (letters, digits, -, _, .; up to {MAX_CONNECTION_NAME_CHARS})"));
+        }
+        match connection.kind {
+            ConnectionKind::AiRouter => {
+                if config.router.is_none() {
+                    return Err(format!("connections.{name}: a connection to AI-Router needs [router]"));
+                }
+                if connection.url.is_some() || connection.api_key_file.is_some() || !connection.models.is_empty() {
+                    return Err(format!("connections.{name}: AI-Router's address is [router]'s, its key the chat token's, its models what the key may use"));
+                }
+            }
+            ConnectionKind::Openai | ConnectionKind::Anthropic => {
+                let url = connection.url.as_deref().ok_or_else(|| format!("connections.{name}: an external API needs its url"))?;
+                connection.url = Some(web_url(&format!("connections.{name}.url"), url)?);
+                if connection.api_key_file.as_ref().is_some_and(|file| !plain_absolute(file)) {
+                    return Err(format!("connections.{name}.api_key_file is a plain absolute path"));
+                }
+                if connection.models.is_empty() {
+                    return Err(format!("connections.{name}: an external API's connection names its models ([[connections.models]])"));
+                }
+                let mut ids = std::collections::HashSet::new();
+                for model in &connection.models {
+                    if !plain_name(&model.id) || !ids.insert(model.id.clone()) || model.model.trim().is_empty() {
+                        return Err(format!("connections.{name}.models: {:?} is not an id of its own with a model", model.id));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What the chat's harness reaches and is held to on this machine: the web
@@ -419,9 +573,6 @@ pub struct TurnsConfig {
     /// How many sub-agents one `task` call runs at once.
     #[serde(default = "TurnsConfig::default_parallel_subagents")]
     pub parallel_subagents: u64,
-    /// How long a call waits for a free slot of the model it calls before it fails.
-    #[serde(default = "TurnsConfig::default_slot_wait")]
-    pub slot_wait_seconds: u64,
 }
 
 impl TurnsConfig {
@@ -439,9 +590,6 @@ impl TurnsConfig {
     }
     fn default_parallel_subagents() -> u64 {
         4
-    }
-    fn default_slot_wait() -> u64 {
-        600
     }
 
     pub fn host_call(&self) -> Duration {
@@ -496,6 +644,7 @@ impl Config {
         if let Some(router) = config.router.as_mut() {
             router.url = web_url("router.url", &router.url)?;
         }
+        check_connections(&mut config)?;
         if config.harness.trace.path.is_none() {
             config.harness.trace.path = Some(config.server.data_dir.join("chat-trace.log"));
         }
@@ -597,8 +746,49 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmax_running = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp = true",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ntotal_mb = 1",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nslot_wait_seconds = 600",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
+        }
+    }
+
+    /// The connections: AI-Router's is `[router]` with the chat token's key, is one,
+    /// and confirms reads unless told not to; an external API's has its URL, its
+    /// key in a file and its models, and does not confirm reads unless told to.
+    #[test]
+    fn the_connections_are_read_and_checked() {
+        let router = "[router]\nurl = \"http://127.0.0.1:8700\"\n";
+        let config = Config::parse(&format!(
+            "{HEAD}{router}[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n\
+             [[connections]]\nname = \"cloud\"\nkind = \"anthropic\"\nurl = \"https://api.example.com/\"\napi_key_file = \"/etc/ai-chat/keys/cloud\"\n\
+             [[connections.models]]\nid = \"claude\"\nmodel = \"claude-x\"\ncontext_length = 200000\nthinking = \"always\"\nthinking_levels = [\"low\", \"high\"]\n"
+        ))
+        .unwrap();
+        let [router_row, cloud] = &config.connections[..] else { panic!("two connections") };
+        assert_eq!((router_row.kind, router_row.confirms_reads()), (ConnectionKind::AiRouter, true));
+        assert_eq!((cloud.kind, cloud.confirms_reads(), cloud.url.as_deref()), (ConnectionKind::Anthropic, false, Some("https://api.example.com")));
+        assert_eq!((cloud.models[0].context_length, cloud.models[0].thinking, cloud.models[0].thinking_levels.len()), (Some(200000), Some(ThinkingSupport::Always), 2));
+        let relaxed = Config::parse(&format!("{HEAD}{router}[[connections]]\nname = \"relaxed\"\nkind = \"ai_router\"\nconfirm_reads = false\n")).unwrap();
+        assert!(!relaxed.connections[0].confirms_reads(), "the operator's word");
+        assert!(Config::parse(HEAD).unwrap().connections.is_empty(), "none by default");
+
+        let model = "[[connections.models]]\nid = \"m\"\nmodel = \"x\"\n";
+        for bad in [
+            "[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n".to_string(),
+            format!("{router}[[connections]]\nname = \"router\"\nkind = \"ai_router\"\nurl = \"http://x\"\n"),
+            format!("{router}[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n{model}"),
+            format!("{router}[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n[[connections]]\nname = \"again\"\nkind = \"ai_router\"\n"),
+            format!("[[connections]]\nname = \"cloud\"\nkind = \"openai\"\n{model}"),
+            "[[connections]]\nname = \"cloud\"\nkind = \"openai\"\nurl = \"https://x\"\n".to_string(),
+            format!("[[connections]]\nname = \"cloud\"\nkind = \"openai\"\nurl = \"ftp://x\"\n{model}"),
+            format!("[[connections]]\nname = \"cloud\"\nkind = \"openai\"\nurl = \"https://x\"\napi_key_file = \"keys/x\"\n{model}"),
+            format!("[[connections]]\nname = \"a b\"\nkind = \"openai\"\nurl = \"https://x\"\n{model}"),
+            format!("[[connections]]\nname = \"c\"\nkind = \"openai\"\nurl = \"https://x\"\n{model}[[connections]]\nname = \"c\"\nkind = \"openai\"\nurl = \"https://y\"\n{model}"),
+            format!("[[connections]]\nname = \"c\"\nkind = \"openai\"\nurl = \"https://x\"\n{model}{model}"),
+            format!("[[connections]]\nname = \"c\"\nkind = \"ollama\"\nurl = \"http://x\"\n{model}"),
+            format!("[[connections]]\nname = \"c\"\nkind = \"openai\"\nurl = \"https://x\"\napi_key = \"sk-inline\"\n{model}"),
+        ] {
+            assert!(Config::parse(&format!("{HEAD}{bad}")).is_err(), "{bad:?} was taken");
         }
     }
 }

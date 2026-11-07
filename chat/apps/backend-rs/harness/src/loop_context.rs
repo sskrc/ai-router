@@ -50,11 +50,9 @@ pub struct ChatContext {
     pub chat: Arc<ChatState>,
     pub settings: Arc<dyn CurrentSettings>,
     pub clients: ai_router_core::http::Clients,
-    /// The models' state, and whether a missing model is fetched (`ChatCatalog`).
+    /// What the servers of the external APIs said of their models (`ChatCatalog`).
     pub llm_models: Arc<ChatCatalog>,
-    pub llm_slots: Arc<ai_router_core::llm_slots::LlmSlots>,
-    pub row_choice: Arc<ai_router_core::row_choice::RowChoice>,
-    /// What answers now, as the loop asks it (`Reachability`).
+    /// What the machine offers the turn's tools (`Reachability`).
     pub liveness: Arc<dyn Reachability>,
     /// The cards waiting for a click (`PendingStore`).
     pub pending: Arc<dyn PendingStore>,

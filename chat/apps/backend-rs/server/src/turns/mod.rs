@@ -2,8 +2,9 @@
 //! tools"): the harness's loop run for an app, with the app's tools asked over
 //! the stream the app opened. Copied from AI-Router's turn API
 //! (`router/src/turns`, which stays until A1) and made the chat's: the chat's
-//! tokens, the chat's database, and AI-Router called with the AI-Router token
-//! bound to the chat token (`upstream`).
+//! tokens, the chat's database, and the model called through the connections
+//! the token may use (`upstream`): AI-Router with the AI-Router token bound to
+//! the chat token, or an external API.
 //!
 //! - `POST /v1/turns` runs a turn and streams its events (`api::create`).
 //! - `GET /v1/turns/{id}/stream?after=` follows one again (`api::stream`).
@@ -33,6 +34,8 @@ pub mod users;
 pub mod wire;
 
 use crate::config::{Config, TurnsConfig};
+use crate::connections::Connections;
+use ai_contract::lease::LeaseClass;
 use ai_harness::{ChatCatalog, ChatState};
 use ai_router_core::http::Clients;
 use live::LiveTurn;
@@ -41,6 +44,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 /// How long the events of a turn that ended are kept for a reader that comes
 /// back.
@@ -59,59 +63,101 @@ pub const SCRATCH_DIR: &str = "turn-files";
 /// holders by, and the turns themselves.
 pub struct Turns {
     pub config: TurnsConfig,
-    /// AI-Router's base URL (`[router] url`); none: no turn runs.
+    /// AI-Router's base URL (`[router] url`), which a connection of the kind
+    /// `ai_router` calls.
     pub router: Option<String>,
+    /// Where a turn's model is called (`[[connections]]`, the keys read).
+    pub connections: Connections,
     pub clients: Clients,
     /// The MCP servers' connections are shared; the rest of a turn's state
     /// (the runs of its cards, the caller's tools) is made for the turn.
     pub chat: Arc<ChatState>,
     /// What the machine says to the harness (`[harness]`).
     pub deployment: Arc<ai_harness::FixedDeployment>,
-    /// The models' state of the turns: a model missing from its server is never
-    /// fetched on a caller's request (`ChatCatalog::refusing`).
+    /// What the external APIs' servers said of their models: no model is ever
+    /// fetched (`ChatCatalog`).
     pub models: Arc<ChatCatalog>,
-    /// The harness's own slots and row choice around a call (`ai-router-core`'s,
-    /// until C2): the turns' rows take as many calls as a row may (`upstream`).
-    pub slots: Arc<ai_router_core::llm_slots::LlmSlots>,
-    pub choice: Arc<ai_router_core::row_choice::RowChoice>,
     pub users: Arc<users::Users>,
     /// What AI-Router refused lately (`upstream`).
     pub upstream: upstream::Upstream,
     /// Where the turns' files are written while they run.
     pub scratch: PathBuf,
+    /// The places of the calls of each AI-Router token, by its fingerprint and the
+    /// class AI-Router serves them in: as many as AI-Router lets the token have at
+    /// once (`router_places`).
+    router_places: Mutex<Places>,
     live: Mutex<HashMap<String, Arc<LiveTurn>>>,
+}
+
+/// The places of the AI-Router tokens' calls: by the token's fingerprint and the
+/// class, how many and the places.
+type Places = HashMap<(String, LeaseClass), (usize, Arc<Semaphore>)>;
+
+/// Why a turn was not taken among the running ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Full {
+    /// The machine runs `[turns] max_running` turns already.
+    Machine,
+    /// The token runs as many as its policy's `concurrency`.
+    Token,
 }
 
 impl Turns {
     /// `hidden`: the places the stdio MCP servers do not see (what the configuration
     /// hides from the converters).
-    pub fn new(clients: Clients, config: &Config, hidden: Vec<PathBuf>) -> Arc<Self> {
+    pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>) -> Arc<Self> {
         // What the machine says, from the file; the harness reads no variable.
         let deployment: Arc<ai_harness::FixedDeployment> = Arc::new(config.harness.deployment(config.turns.card_ttl(), hidden));
         let chat = ChatState::new(deployment.clone());
         Arc::new(Self {
             config: config.turns.clone(),
             router: config.router.as_ref().map(|router| router.url.clone()),
+            connections,
             clients,
             chat: Arc::new(chat),
             deployment,
-            models: Arc::new(ChatCatalog::refusing()),
-            slots: Arc::default(),
-            choice: Arc::default(),
+            models: Arc::default(),
             users: Arc::default(),
             upstream: upstream::Upstream::default(),
             scratch: config.server.data_dir.join(SCRATCH_DIR),
+            router_places: Mutex::default(),
             live: Mutex::default(),
         })
     }
 
+    /// The places of the calls of the AI-Router token `binding` (its fingerprint)
+    /// in `class`: `limit` of them, AI-Router's count of the token's calls at once
+    /// in that class. Every turn of the token shares them, so AI-Router never has
+    /// more of its calls than it takes, and none is refused in the middle of a
+    /// turn. A limit that changed (the operator changed the AI-Router token's
+    /// policy) makes new places; the calls holding the old ones finish on them.
+    pub fn router_places(&self, binding: &str, class: LeaseClass, limit: u32) -> Arc<Semaphore> {
+        let limit = (limit as usize).max(1);
+        let mut places = self.router_places.lock();
+        // A handful of the operator's tokens; past a thousand, those no call holds go.
+        if places.len() >= 1024 {
+            places.retain(|_, (_, held)| Arc::strong_count(held) > 1);
+        }
+        let entry = places.entry((binding.to_string(), class)).or_insert_with(|| (limit, Arc::new(Semaphore::new(limit))));
+        if entry.0 != limit {
+            *entry = (limit, Arc::new(Semaphore::new(limit)));
+        }
+        entry.1.clone()
+    }
+
     /// Takes `turn` among the running turns, unless `[turns] max_running` are
-    /// running already. The count and the taking are one step under the lock,
-    /// so turns that start at once never pass the number together.
-    pub fn admit(&self, turn: Arc<LiveTurn>) -> bool {
+    /// running already, or `per_token` of the turn's token (its holder). The
+    /// counts and the taking are one step under the lock, so turns that start at
+    /// once never pass either number together; a turn holds its place until it
+    /// ends, so a token's turn is refused at its start, never in its middle.
+    pub fn admit(&self, turn: Arc<LiveTurn>, per_token: u32) -> Result<(), Full> {
         let mut live = self.live.lock();
-        if live.values().filter(|turn| turn.ended_at().is_none()).count() >= self.config.max_running {
-            return false;
+        let running = || live.values().filter(|turn| turn.ended_at().is_none());
+        if running().count() >= self.config.max_running {
+            return Err(Full::Machine);
+        }
+        if running().filter(|running| running.holder == turn.holder).count() >= per_token as usize {
+            return Err(Full::Token);
         }
         live.insert(turn.id.clone(), turn);
         // Past the limit, the turns that ended longest ago go (a running turn
@@ -124,7 +170,7 @@ impl Turns {
                 live.remove(&id);
             }
         }
-        true
+        Ok(())
     }
 
     /// The turn `id`, if it is `holder`'s (the token's) and is still kept.
@@ -153,16 +199,20 @@ mod keeping_tests {
 
     /// Turns that ended are kept to a number, the oldest going first; running
     /// ones stay.
+    fn turns_of(config: &str) -> Arc<Turns> {
+        let config = Config::parse(config).unwrap();
+        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new())
+    }
+
     #[test]
     fn ended_turns_are_kept_to_a_number() {
-        let config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\n").unwrap();
-        let turns = Turns::new(Clients::new(None).unwrap(), &config, Vec::new());
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
         let running = LiveTurn::new("running".into(), "h".into());
-        assert!(turns.admit(running.clone()));
+        assert!(turns.admit(running.clone(), 2).is_ok());
         for at in 0..KEEP_ENDED + 5 {
             let turn = LiveTurn::new(format!("t{at}"), "h".into());
             turn.end();
-            assert!(turns.admit(turn), "an ended turn takes no place of the running");
+            assert!(turns.admit(turn, 2).is_ok(), "an ended turn takes no place of the running");
         }
         assert!(turns.get("running", "h").is_some());
         assert!(turns.get("running", "other").is_none(), "another holder's");
@@ -176,14 +226,42 @@ mod keeping_tests {
     /// No more than `max_running` turns run at once; one that ends makes room.
     #[test]
     fn no_more_turns_run_than_the_machine_says() {
-        let config = Config::parse("[server]\nlisten = \"127.0.0.1:0\"\n[turns]\nmax_running = 2\n").unwrap();
-        let turns = Turns::new(Clients::new(None).unwrap(), &config, Vec::new());
-        let (first, second) = (LiveTurn::new("a".into(), "h".into()), LiveTurn::new("b".into(), "h".into()));
-        assert!(turns.admit(first.clone()) && turns.admit(second));
-        assert!(!turns.admit(LiveTurn::new("c".into(), "h".into())));
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n[turns]\nmax_running = 2\n");
+        let (first, second) = (LiveTurn::new("a".into(), "h".into()), LiveTurn::new("b".into(), "g".into()));
+        assert!(turns.admit(first.clone(), 8).is_ok() && turns.admit(second, 8).is_ok());
+        assert_eq!(turns.admit(LiveTurn::new("c".into(), "h".into()), 8), Err(Full::Machine));
         assert!(turns.get("c", "h").is_none(), "a turn refused is not kept");
         first.end();
-        assert!(turns.admit(LiveTurn::new("d".into(), "h".into())));
+        assert!(turns.admit(LiveTurn::new("d".into(), "h".into()), 8).is_ok());
+    }
+
+    /// No more of a token's turns run than its `concurrency`: another token's are
+    /// not counted, and one that ends makes room.
+    #[test]
+    fn no_more_of_a_tokens_turns_run_than_its_policy_says() {
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
+        let first = LiveTurn::new("a".into(), "app".into());
+        assert!(turns.admit(first.clone(), 2).is_ok() && turns.admit(LiveTurn::new("b".into(), "app".into()), 2).is_ok());
+        assert_eq!(turns.admit(LiveTurn::new("c".into(), "app".into()), 2), Err(Full::Token));
+        assert!(turns.admit(LiveTurn::new("d".into(), "other".into()), 2).is_ok(), "another token's own count");
+        first.end();
+        assert!(turns.admit(LiveTurn::new("e".into(), "app".into()), 2).is_ok());
+    }
+
+    /// The places of an AI-Router token's calls are shared by its turns, as many
+    /// as AI-Router's count for the class, kept apart by token and class, and made
+    /// anew when the count changes.
+    #[test]
+    fn the_calls_of_an_ai_router_token_share_its_places() {
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
+        let one = turns.router_places("print-a", LeaseClass::Interactive, 2);
+        assert!(Arc::ptr_eq(&one, &turns.router_places("print-a", LeaseClass::Interactive, 2)));
+        assert_eq!(one.available_permits(), 2);
+        assert!(!Arc::ptr_eq(&one, &turns.router_places("print-a", LeaseClass::UserJob, 2)));
+        assert!(!Arc::ptr_eq(&one, &turns.router_places("print-b", LeaseClass::Interactive, 2)));
+        let changed = turns.router_places("print-a", LeaseClass::Interactive, 3);
+        assert_eq!(changed.available_permits(), 3);
+        assert_eq!(turns.router_places("print-a", LeaseClass::Batch, 0).available_permits(), 1, "AI-Router's 0 is one place: its own refusal says why");
     }
 }
 

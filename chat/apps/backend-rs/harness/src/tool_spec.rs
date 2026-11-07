@@ -14,9 +14,7 @@
 //! argument shown is in the tool's schema.
 
 use super::*;
-use ai_router_core::ai_services::Family;
-use ai_router_core::config::LlmModel;
-use ai_router_core::tool_policy::{ToolPolicy, ToolProvider as P};
+use ai_contract::tool_policy::{ToolPolicy, ToolProvider as P};
 
 // A tool's failure is the contract's: the app's tools answer with it too.
 pub use ai_host_contract::tool_error::{Failure, ToolError};
@@ -124,34 +122,29 @@ pub fn disabled_error(tool: &str) -> ToolError {
     ToolError::final_error(format!("{tool} は管理者が無効にしています"))
 }
 
-/// What the harness asks of the register of what answers: whether the server
-/// of a row may be given work (`RowLiveness`), and what a music engine said it
-/// makes, for the definition of the tool that asks it.
-pub trait Reachability: ai_router_core::row_choice::RowLiveness + Send + Sync {
+/// What the harness asks of the machine it runs on when it offers its tools:
+/// the deployment's answers (the web search, the sandbox). Whether a model may
+/// be given work is the row's own (`ModelRow::up`, from the connection); the
+/// services of AI-Router a tool needs come with the tools that call them (C3).
+pub trait Reachability: Send + Sync {
     /// What the machine says (the web search, the sandbox): the answers the
     /// definitions and the switches of the tools are made by.
     fn deployment(&self) -> &dyn Deployment;
-
-    fn music_capabilities(&self, service: &str, url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities>;
 }
 
 impl<T: Reachability + ?Sized> Reachability for Arc<T> {
     fn deployment(&self) -> &dyn Deployment {
         (**self).deployment()
     }
-
-    fn music_capabilities(&self, service: &str, url: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
-        (**self).music_capabilities(service, url)
-    }
 }
 
 /// What decides whether a tool is offered and how it is described: the
-/// settings, whether the engines of the table answer, the rows a task
-/// may go to, and the policy that takes tools out by provider and by name.
+/// settings, the machine, the rows a task may go to, and the policy that takes
+/// tools out by provider and by name.
 pub struct Offer<'a> {
     pub settings: &'a TurnSettings,
     pub liveness: &'a dyn Reachability,
-    pub delegable: &'a [LlmModel],
+    pub delegable: &'a [ModelRow],
     /// The settings' own (`ai_tool_policy`) unless the caller narrows it
     /// ([`Offer::new`]).
     pub policy: &'a ToolPolicy,
@@ -159,13 +152,8 @@ pub struct Offer<'a> {
 
 impl<'a> Offer<'a> {
     /// The offer of the settings, with their policy.
-    pub fn new(settings: &'a TurnSettings, liveness: &'a dyn Reachability, delegable: &'a [LlmModel]) -> Self {
+    pub fn new(settings: &'a TurnSettings, liveness: &'a dyn Reachability, delegable: &'a [ModelRow]) -> Self {
         Self { settings, liveness, delegable, policy: &settings.ai_tool_policy }
-    }
-
-    /// Whether a row of `family` may be given work now.
-    pub fn serves(&self, family: Family) -> bool {
-        self.settings.family_rows(family).iter().any(|row| self.liveness.answers(&row.service, &row.url))
     }
 }
 
@@ -348,7 +336,7 @@ mod tests {
 
     /// The offer the settings make, with the switches `change` turns and a policy
     /// of the token's.
-    fn offer_of(change: impl Fn(&mut TurnSettings), policy: &str) -> (TurnSettings, crate::testing::TestChat, Vec<LlmModel>) {
+    fn offer_of(change: impl Fn(&mut TurnSettings), policy: &str) -> (TurnSettings, crate::testing::TestChat, Vec<ModelRow>) {
         let chat = test_chat();
         let mut settings = (*chat.settings.current()).clone();
         settings.code_sandbox_enabled = true;

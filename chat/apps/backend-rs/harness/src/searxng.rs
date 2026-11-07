@@ -781,7 +781,7 @@ mod tests {
         let address = searxng_stub().await;
         // The machine says where the search is: with credentials and a secret path.
         let deployment = FixedDeployment { search: SearchConfig { enabled: true, url: format!("http://u:p@{address}/hidden"), ..SearchConfig::default() }, ..FixedDeployment::default() };
-        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment, ..Default::default() }), ..crate::testing::test_chat().context };
+        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment }), ..crate::testing::test_chat().context };
         let args = json!({"query": "q"});
         let result = run_web_search(&state, &args, "call-1", 0, None).await;
         let card = crate::approval::execute_web_search_operation(

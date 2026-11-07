@@ -3,8 +3,8 @@
 # the chat's tokens and their policies, and the admin's command line. It is a
 # client of AI-Router and never part of it: of AI-Router's tree it reads only
 # what `guards.rs` of the harness allows (`ai-contract`, `ai-router-client`,
-# `llm-wire`, and `ai-router-core` until C2 and B1 take it away), never the
-# router itself.
+# `llm-wire`, and `ai-router-core`'s foundations until B1 copies them), never
+# the router itself.
 [package]
 name = "ai-chat-server"
 version.workspace = true
@@ -30,8 +30,8 @@ ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-router-client = { path = "../../../../apps/backend-rs/router/client" }
 # The wire of the LLM APIs: the keys of a message the loop reads.
 llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
-# Read from AI-Router's tree until C2 and B1 take it away (guards.rs of the
-# harness: ALLOWED): the HTTP clients, the rows the harness calls, the
+# Read from AI-Router's tree until B1 copies what is read of it (guards.rs of the
+# harness: ALLOWED, and the foundations it may name): the HTTP clients, the
 # converters' cover and the process's guards.
 ai-router-core = { path = "../../../../apps/backend-rs/core" }
 async-trait = "0.1"

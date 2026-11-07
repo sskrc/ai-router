@@ -3,6 +3,7 @@
 //! and never on the backend, it names none of the backend's types, and it reads
 //! no environment variable but through `ai_router_core::env`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 fn sources() -> Vec<(PathBuf, String)> {
@@ -214,11 +215,11 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
         ("apps/backend-rs/contract", "ai-contract: the services and the jobs", None),
         ("apps/backend-rs/router/client", "ai-router-client: AI-Router's HTTP client", None),
         ("apps/backend-rs/llm-wire", "llm-wire: the wire of the LLM APIs", None),
-        // The loop still builds on the foundations and on the queue's parts (the harness
-        // takes the rows through `LlmClient` and `llm_slots`), and the server gives the
-        // loop what it asks for of them (the rows, `Clients`, the converters' cover); the
-        // chat does not read them from AI-Router in the end.
-        ("apps/backend-rs/core", "ai-router-core: the loop's foundations (`converter`, `http`, `env`, the rows' queue), and the server's for the loop", Some("C2 (the queue and the rows) and B1 (the foundations are copied to `base`)")),
+        // The loop and the server still build on the foundations (`http`, `process`,
+        // the converters' cover: `the_chat_names_none_of_ai_routers_queue` lists the parts
+        // they may name); the chat does not read them from AI-Router in the end. The
+        // queue and the endpoint table went with C2: a turn's model is a connection's.
+        ("apps/backend-rs/core", "ai-router-core: the loop's and the server's foundations (`http`, `process`, `converter_sandbox`, `language`, ...)", Some("B1 (the foundations are copied to `base`)")),
     ];
 
     /// `a/b/../c` as `a/c`, with no file system (a path that is not there is a finding, not a panic).
@@ -239,12 +240,7 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
     let chat = lexical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
     let ai_router = chat.parent().expect("chat/ is in a tree").to_path_buf();
     assert!(chat.join("apps/backend-rs/Cargo.toml").is_file(), "{} is not the workspace of the chat: the test finds it from the crate", chat.display());
-    let workspace = std::fs::read_to_string(chat.join("apps/backend-rs/Cargo.toml")).unwrap();
-    let list = workspace.split("members = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the workspace lists its members");
-    let members: Vec<String> = regex::Regex::new(r#""([^"]+)""#).unwrap().captures_iter(list).map(|found| found[1].to_string()).collect();
-    for needed in ["harness", "host-contract", "server"] {
-        assert!(members.iter().any(|member| member == needed), "{needed} is not a member of the chat's workspace: {members:?}");
-    }
+    let members = chat_members();
 
     let paths = regex::Regex::new(r#"path\s*=\s*"([^"]+)""#).unwrap();
     let literals = regex::Regex::new(r#"\.join\("([^"]*\.\./[^"]*)"\)"#).unwrap();
@@ -290,4 +286,217 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
     // A temporary entry that nothing uses is the step's to take away; one that stays is not (the client is for the server, C1).
     let stale: Vec<&str> = ALLOWED.iter().filter(|(allowed, _, until)| until.is_some() && !used.contains(allowed)).map(|(allowed, _, _)| *allowed).collect();
     assert!(stale.is_empty(), "nothing of the chat reads {stale:?} any more: take it out of ALLOWED");
+}
+
+/// The members of the chat's workspace (`chat/apps/backend-rs/Cargo.toml`), the
+/// one list of its crates the guards read: a crate a later step adds (`base`,
+/// `client`) is read as soon as it is a member.
+fn chat_members() -> Vec<String> {
+    let workspace = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml")).expect("the chat's workspace");
+    let list = workspace.split("members = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the workspace lists its members");
+    let members: Vec<String> = regex::Regex::new(r#""([^"]+)""#).unwrap().captures_iter(list).map(|found| found[1].to_string()).collect();
+    for needed in ["harness", "host-contract", "server"] {
+        assert!(members.iter().any(|member| member == needed), "{needed} is not a member of the chat's workspace: {members:?}");
+    }
+    members
+}
+
+/// The names `ai-router-core` goes by in a source: its own, and each alias
+/// (`use ai_router_core as core;`, `extern crate ai_router_core as c;`). An alias
+/// may be made in one file and used in another (`crate::core::config`), so the
+/// guard gathers them from every file before it reads any. `Err`: the source is
+/// not Rust's tokens.
+fn core_aliases(source: &str) -> Result<HashSet<String>, String> {
+    use proc_macro2::{TokenStream, TokenTree};
+    use std::str::FromStr;
+    fn flat(stream: TokenStream, out: &mut Vec<TokenTree>) {
+        for token in stream {
+            if let TokenTree::Group(group) = &token {
+                flat(group.stream(), out);
+            }
+            out.push(token);
+        }
+    }
+    let mut tokens = Vec::new();
+    flat(TokenStream::from_str(source).map_err(|error| error.to_string())?, &mut tokens);
+    let mut names = HashSet::from(["ai_router_core".to_string()]);
+    for (at, token) in tokens.iter().enumerate() {
+        if matches!(token, TokenTree::Ident(ident) if *ident == "ai_router_core") && matches!(tokens.get(at + 1), Some(TokenTree::Ident(word)) if *word == "as") {
+            if let Some(TokenTree::Ident(alias)) = tokens.get(at + 2) {
+                names.insert(alias.to_string());
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The parts of `ai-router-core` a source names by one of `names`
+/// (`core_aliases`), read off its Rust tokens: a string or a comment names
+/// nothing, and a `use` group (`ai_router_core::{config::X, http::Y}`), an alias's
+/// path (`core::config::X`) and a path in a macro's body do. A glob is the part
+/// `*`. `Err`: the source is not Rust's tokens.
+fn core_parts(source: &str, names: &HashSet<String>) -> Result<Vec<String>, String> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+    use std::str::FromStr;
+    fn is_punct(token: Option<&TokenTree>, c: char) -> bool {
+        matches!(token, Some(TokenTree::Punct(punct)) if punct.as_char() == c)
+    }
+    /// The first name of each item of a `use` group: `{a::X, b, *}` is `a`, `b`, `*`.
+    fn heads(stream: TokenStream) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut first = true;
+        for token in stream {
+            match &token {
+                TokenTree::Punct(punct) if punct.as_char() == ',' => first = true,
+                TokenTree::Ident(ident) if first => {
+                    first = false;
+                    if *ident != "self" {
+                        found.push(ident.to_string());
+                    }
+                }
+                TokenTree::Punct(punct) if first && punct.as_char() == '*' => {
+                    first = false;
+                    found.push("*".to_string());
+                }
+                _ => first = false,
+            }
+        }
+        found
+    }
+    fn walk(stream: TokenStream, names: &HashSet<String>, parts: &mut Vec<String>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        for (at, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => walk(group.stream(), names, parts),
+                TokenTree::Ident(ident) if names.contains(&ident.to_string()) && is_punct(tokens.get(at + 1), ':') && is_punct(tokens.get(at + 2), ':') => match tokens.get(at + 3) {
+                    Some(TokenTree::Ident(part)) => parts.push(part.to_string()),
+                    Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => parts.extend(heads(group.stream())),
+                    Some(TokenTree::Punct(punct)) if punct.as_char() == '*' => parts.push("*".to_string()),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    let stream = TokenStream::from_str(source).map_err(|error| error.to_string())?;
+    let mut parts = Vec::new();
+    walk(stream, names, &mut parts);
+    Ok(parts)
+}
+
+/// What of a source breaks the rule of `the_chat_names_none_of_ai_routers_queue`,
+/// `names` being what `ai-router-core` goes by (`core_aliases`).
+fn queue_findings(source: &str, names: &HashSet<String>, foundations: &[&str]) -> (Vec<String>, Vec<String>) {
+    // The queue's parts and the endpoint table's.
+    const QUEUE: &[&str] = &["arbiter", "llm_slots", "row_choice", "gpu_group", "ai_backends", "llm_bundles", "ai_service_client", "config"];
+    let mut found = Vec::new();
+    let mut used = Vec::new();
+    match core_parts(source, names) {
+        Err(error) => found.push(format!("is not Rust's tokens: {error}")),
+        Ok(parts) => {
+            for part in parts {
+                if QUEUE.contains(&part.as_str()) {
+                    found.push(format!("names `{part}` of AI-Router's queue or its table"));
+                } else if foundations.contains(&part.as_str()) {
+                    used.push(part);
+                } else {
+                    found.push(format!("names `ai_router_core::{part}`, which is not a foundation the chat may read"));
+                }
+            }
+        }
+    }
+    (found, used)
+}
+
+/// The chat calls a model through a connection (`rows`, `router_call`): which
+/// row of a bundle answers, a row's slots and its GPU are AI-Router's, asked
+/// for by its compatible API (chat-product-split-2026-11-07.md section 2, C2).
+/// No source of the chat's crates (every member of its workspace, their tests
+/// too) names AI-Router's queue or its endpoint table; of `ai-router-core` they
+/// name only the foundations listed here, each until the step that copies it
+/// (B1). The names are read off the sources' tokens (`core_parts`), so a `use`
+/// group, an alias, a macro's body and a line with a URL in a string are read as
+/// what they are. An entry nothing names any more is taken out.
+#[test]
+fn the_chat_names_none_of_ai_routers_queue() {
+    // (the part of `ai-router-core`, what it is for, the step that ends it)
+    const FOUNDATIONS: &[(&str, &str, &str)] = &[
+        ("http", "the HTTP clients and the bounded readers", "B1"),
+        ("egress_proxy", "the proxy a model's own request goes through", "B1"),
+        ("util", "a bounded read of a file", "B1"),
+        ("language", "the turn's language", "B1"),
+        ("process", "the children's runs and the process's guards", "B1"),
+        ("scratch", "the sandbox's place on the disk", "B1"),
+        ("setup_constants", "the MCP servers' user", "B1"),
+        ("data_dir", "the MCP servers' home", "B1"),
+        ("env", "the variables a stdio MCP server is started without", "B1"),
+        ("converter", "the converters' cgroup", "B1"),
+        ("converter_sandbox", "what the converters do not see", "B1"),
+        ("logging", "the log's setup", "B1"),
+    ];
+    let foundations: Vec<&str> = FOUNDATIONS.iter().map(|(name, _, _)| *name).collect();
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut sources = Vec::new();
+    for member in chat_members() {
+        let mut stack = vec![chat.join(&member).join("src")];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap_or_else(|error| panic!("{} is read and is not there: {error}", at.display())) {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") && !path.ends_with("guards.rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    sources.push((path, source));
+                }
+            }
+        }
+    }
+    let files = sources.len();
+    let mut found = Vec::new();
+    let mut names = HashSet::new();
+    for (path, source) in &sources {
+        match core_aliases(source) {
+            Ok(aliases) => names.extend(aliases),
+            Err(error) => found.push(format!("{}: is not Rust's tokens: {error}", path.display())),
+        }
+    }
+    let mut used = std::collections::BTreeSet::new();
+    for (path, source) in &sources {
+        let (problems, parts) = queue_findings(source, &names, &foundations);
+        found.extend(problems.into_iter().map(|problem| format!("{}: {problem}", path.display())));
+        used.extend(parts);
+    }
+    assert!(files > 60, "this test read only {files} source files of the chat's crates: it finds them wrongly");
+    assert!(found.is_empty(), "the chat reads AI-Router's queue or a part of ai-router-core it may not:\n{}", found.join("\n"));
+    let stale: Vec<&str> = foundations.iter().copied().filter(|name| !used.contains(*name)).collect();
+    assert!(stale.is_empty(), "nothing of the chat names ai_router_core::{stale:?} any more: take it out of FOUNDATIONS");
+}
+
+/// The guard above reads names as Rust does: a `use` group, an alias (made in
+/// the file or in another), a glob and a macro's body are found, and a line with a
+/// URL in a string still is; a string, a raw string and a comment name nothing.
+#[test]
+fn the_queues_guard_finds_what_it_looks_for() {
+    let foundations = ["http"];
+    let finds = |source: &str| queue_findings(source, &core_aliases(source).unwrap(), &foundations).0;
+    for source in [
+        "use ai_router_core::{config::LlmModel, http::Clients};",
+        "use ai_router_core as core;\nfn row() -> core::config::LlmModel { todo!() }",
+        "extern crate ai_router_core as c;\nfn f() { c::arbiter::arbiter(); }",
+        "fn f() { let url = \"http://x\"; let slots = ai_router_core::llm_slots::LlmSlots::default(); }",
+        "fn f() { assert!(ai_router_core::gpu_group::use_llm()); }",
+        "use ai_router_core::*;",
+        "use ai_router_core::{self, row_choice::RowUse};",
+        "fn f() { ai_router_core::tool_policy::check(); }",
+    ] {
+        assert_eq!(finds(source).len(), 1, "{source:?} got past: {:?}", core_parts(source, &core_aliases(source).unwrap()));
+    }
+    let quiet = "// ai_router_core::arbiter\nfn f() { let a = \"ai_router_core::gpu_group\"; let b = r#\"ai_router_core::row_choice\"#; let c = ai_router_core::http::Clients::new(None); }";
+    assert_eq!(finds(quiet), Vec::<String>::new());
+    assert_eq!(queue_findings(quiet, &core_aliases(quiet).unwrap(), &foundations).1, ["http"]);
+    let plain = "use std::fmt; fn f() { core::mem::drop(1) }";
+    assert_eq!(core_parts(plain, &core_aliases(plain).unwrap()).unwrap(), Vec::<String>::new(), "`core` is no name of ai-router-core without the alias");
+    // An alias made in lib.rs, used in another file.
+    let made = core_aliases("pub use ai_router_core as base;").unwrap();
+    assert_eq!(queue_findings("fn f() { crate::base::config::load(); }", &made, &foundations).0.len(), 1);
 }

@@ -1,12 +1,13 @@
 //! `task`: a sub-agent run on another LLM row (chat-agent-upgrade-2026-09-20.md,
 //! after OpenCode's `task` tool with its `explore` / `general` agents).
 //!
-//! The endpoint table holds one row per model; when it holds two or more
-//! the chat model can hand a self-contained job to a second row. The child
-//! runs its own loop with its own context, so a wide exploration (many
-//! files, several searches) does not pile into the parent's window, and
-//! several children can run at once when their rows sit on different GPU
-//! groups. Only the child's final report comes back as the tool result.
+//! The turn's connection holds the rows a child may run on (`rows`): the rows
+//! and bundles of AI-Router's the token may use, or the models of an external
+//! API. The child runs its own loop with its own context, so a wide
+//! exploration (many files, several searches) does not pile into the parent's
+//! window, and several children run at once (on a bundle, AI-Router gives each
+//! the row with a free slot). Only the child's final report comes back as the
+//! tool result.
 //!
 //! What the child may do follows the parent: `explore` gets read-only tools;
 //! `general` gets everything except `task` (no recursion), `todo_write` (the
@@ -19,7 +20,6 @@
 //! the UI can fold them under one task card.
 
 use super::*;
-use ai_router_core::config::{find_llm_model, LlmModel, RowReach};
 
 pub const TASK_TOOL_NAME: &str = "task";
 pub const DEFAULT_SUBAGENT_MAX_STEPS: usize = 12;
@@ -28,46 +28,44 @@ pub const REPORT_CHARS: usize = 6_000;
 /// The tool is offered when there is a row to delegate to, the
 /// conversation's own included (`models` being the rows `delegable_rows`
 /// leaves; chat-features-2026-10-22.md L). A child on the parent's row waits
-/// for the row's slot (`common::llm_slots`), which the parent does not
-/// hold while it waits for the children.
-pub fn subagents_available(models: &[LlmModel]) -> bool {
+/// for one of the row's slots at AI-Router, which the parent does not hold
+/// while it waits for the children.
+pub fn subagents_available(models: &[ModelRow]) -> bool {
     !models.is_empty()
 }
 
 /// The rows a child may run on when the conversation runs on `parent`
-/// (security-review-2026-10-06.md SR-45): the rows of this deployment (this
-/// machine or another node), and a hosted API's rows only when the parent is
-/// that same API. A child reads the user's files and sends what it read to
-/// its row, so a task must not carry them to a provider the user did not
-/// pick for the conversation. Picking that row as the chat's model is how
-/// the user says yes. Of those, the rows whose server the last liveness
-/// round did not find down: one that does not answer is neither offered to
-/// the model nor picked for it, as it is not shown in the menu
-/// (ai-feature-availability-2026-10-27.md).
-pub fn delegable_rows(
-    models: &[LlmModel],
-    parent: Option<&LlmModel>,
-    liveness: &dyn ai_router_core::row_choice::RowLiveness,
-) -> Vec<LlmModel> {
-    models
-        .iter()
-        .filter(|row| permitted(row, parent) && liveness.answers(row.provider.as_str(), &row.url))
-        .cloned()
-        .collect()
+/// (security-review-2026-10-06.md SR-45, chat-product-split-2026-11-07.md
+/// section 2): the rows of the parent's connection (a turn's rows are one
+/// connection's) that stay on the operator's network, and one that may reach a
+/// hosted API only when the parent sends there already: the parent's own row
+/// or bundle of AI-Router's (AI-Router does not say which of its rows are on the
+/// same API), or any model of the parent's external API. A child reads the
+/// user's files and sends what it read to its row, so a task must not carry
+/// them to a provider the user did not pick for the conversation. Of those,
+/// the rows that are not found down, and whose server does not say it calls no
+/// tools (a child works by its tools).
+pub fn delegable_rows(models: &[ModelRow], parent: Option<&ModelRow>) -> Vec<ModelRow> {
+    models.iter().filter(|row| row.up && row.tools != Some(false) && permitted(row, parent)).cloned().collect()
 }
 
 /// Whether a child of `parent` may send what it reads to `row` (SR-45).
-pub fn permitted(row: &LlmModel, parent: Option<&LlmModel>) -> bool {
-    row.reach() != RowReach::HostedApi
-        || parent.is_some_and(|parent| parent.reach() == RowReach::HostedApi && parent.same_origin(row))
+pub fn permitted(row: &ModelRow, parent: Option<&ModelRow>) -> bool {
+    !row.external || parent.is_some_and(|parent| same_api(parent, row))
+}
+
+/// Whether what `row` is sent goes where `parent`'s goes: the same external
+/// API's connection, or the very row or bundle of AI-Router's.
+fn same_api(parent: &ModelRow, row: &ModelRow) -> bool {
+    parent.connection == row.connection && (matches!(row.via, Via::Direct) || parent.id == row.id)
 }
 
 /// `max_parallel` is the setting `ai_chat_max_parallel_subagents`: how many
 /// tasks one call may name, and runs at once.
-pub fn task_tool_definition(models: &[LlmModel], max_parallel: usize) -> ToolDef {
+pub fn task_tool_definition(models: &[ModelRow], max_parallel: usize) -> ToolDef {
     let rows = models
         .iter()
-        .map(|row| format!("{} = {} [{}]", row.id, row.label, row.group))
+        .map(|row| format!("{} = {}", row.name, row.label))
         .collect::<Vec<_>>()
         .join(" / ");
     let task_schema = json!({
@@ -76,7 +74,7 @@ pub fn task_tool_definition(models: &[LlmModel], max_parallel: usize) -> ToolDef
             "description": {"type": "string", "description": "3〜8 語の短い見出し (UI に表示)"},
             "prompt": {"type": "string", "description": "サブエージェントへの依頼。前提・対象 path・期待する報告の形を具体的に"},
             "agent": {"type": "string", "enum": ["explore", "general"], "description": "explore=読み取り専用 / general=編集を含む全ツール"},
-            "model_id": {"type": "string", "description": "使う LLM 行の id。省略時は親と別グループの行。外部の API の行は、会話のモデルが同じ API のときだけ"},
+            "model_id": {"type": "string", "description": "使う LLM 行の id。省略時は親と別の行。外部の API の行は、会話のモデルが同じ API のときだけ"},
         },
         "required": ["prompt"],
     });
@@ -147,53 +145,39 @@ pub fn specs_from_args(args: &Value, max_parallel: usize) -> Result<Vec<Subagent
 }
 
 /// The row a child runs on: the requested one, else the `index`-th of the
-/// rows that are not the parent's, those on another GPU group first (they
-/// can run at the same time). Falls back to the parent's row when it is the
-/// only one. Only `delegable_rows` are taken, the requested one included.
-pub fn pick_subagent_row(
-    all_models: &[LlmModel],
-    parent: Option<&LlmModel>,
-    requested: Option<&str>,
-    index: usize,
-    liveness: &dyn ai_router_core::row_choice::RowLiveness,
-) -> Result<LlmModel, String> {
-    let models = &delegable_rows(all_models, parent, liveness)[..];
+/// rows that are not the parent's (which of AI-Router's rows has a free slot is
+/// AI-Router's to know). Falls back to the parent's row when it is the only one.
+/// Only `delegable_rows` are taken, the requested one included.
+pub fn pick_subagent_row(all_models: &[ModelRow], parent: Option<&ModelRow>, requested: Option<&str>, index: usize) -> Result<ModelRow, String> {
+    let models = &delegable_rows(all_models, parent)[..];
     let usable = || {
         models
             .iter()
-            .map(|row| row.id.as_str())
+            .map(|row| row.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };
     if let Some(id) = requested {
-        if let Some(row) = find_llm_model(models, id) {
+        // The model names a row by its name; a card that pinned the rows, by their keys.
+        if let Some(row) = find_named(models, id) {
             return Ok(row.clone());
         }
-        if find_llm_model(all_models, id).is_some_and(|row| permitted(row, parent)) {
-            return Err(format!("model_id '{id}' の行のサーバーが応答していません。使える id: {}", usable()));
+        if find_named(all_models, id).is_some_and(|row| permitted(row, parent)) {
+            return Err(format!("model_id '{id}' の行は、いま使えません (応答していないか、ツールを呼べないモデルです)。使える id: {}", usable()));
         }
-        if find_llm_model(all_models, id).is_some() {
+        if find_named(all_models, id).is_some() {
             return Err(format!(
                 "model_id '{id}' は外部の API の行なので、この会話のモデルからは委任できません。ユーザーがチャットのモデルにその API の行を選んでいるときだけ使えます。使える id: {}",
                 usable()
             ));
         }
         return Err(format!(
-            "model_id '{id}' はエンドポイント表にありません。使える id: {}",
+            "model_id '{id}' はこの会話の接続にありません。使える id: {}",
             usable()
         ));
     }
     let parent_id = parent.map(|row| row.id.as_str());
-    let parent_group = parent.map(|row| row.group.as_str());
-    let mut candidates: Vec<&LlmModel> = models
-        .iter()
-        .filter(|row| Some(row.id.as_str()) != parent_id && Some(row.group.as_str()) != parent_group)
-        .collect();
-    candidates.extend(
-        models
-            .iter()
-            .filter(|row| Some(row.id.as_str()) != parent_id && Some(row.group.as_str()) == parent_group),
-    );
+    let candidates: Vec<&ModelRow> = models.iter().filter(|row| Some(row.id.as_str()) != parent_id).collect();
     if candidates.is_empty() {
         return parent
             .cloned()
@@ -259,7 +243,7 @@ pub fn subagent_system_prompt(
 pub struct SubagentOutcome {
     pub agent_id: String,
     pub spec: SubagentSpec,
-    pub model: LlmModel,
+    pub model: ModelRow,
     pub report: String,
     pub steps: usize,
     pub tool_calls: usize,
@@ -302,7 +286,7 @@ pub fn tag_agent(mut event: Value, agent_id: &str, description: &str) -> Value {
     event
 }
 
-pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmModel) -> SubagentOutcome {
+pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: ModelRow) -> SubagentOutcome {
     let started = Instant::now();
     let agent_id = format!("task-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let mut outcome = SubagentOutcome {
@@ -320,9 +304,10 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
         agent_id: agent_id.clone(),
         description: spec.description.clone(),
         agent: spec.agent.to_string(),
-        model_id: row.id.clone(),
+        model_id: row.name.clone(),
         model_label: row.label.clone(),
-        group: row.group.clone(),
+        // Where the child runs: its connection (which of AI-Router's GPUs is AI-Router's).
+        group: row.connection.clone(),
         step: run.parent_step,
         call_id: run.parent_call_id.to_string(),
     };
@@ -330,10 +315,7 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
 
     // A child's card is the parent turn's: what is approved is handed to the
     // parent's row, and without a card the child's row reads it.
-    let receiver = run.parent.row();
-    // The sub-agent's model is on its row's group: the same claim a turn
-    // raises, let go when the run ends.
-    let lease = ai_router_core::arbiter::gpu::InteractiveLease::for_turn(&row.group, "ai-chat-subagent");
+    let receiver = run.parent.card_row();
     let models = run.parent.on(run.state, &row);
     // The files' tools, with the child's row (a picture is shown to the row
     // that reads it) and the parent's message and folder.
@@ -366,7 +348,7 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
         run.selected_parent_path,
         tools,
         run.tx,
-        AgentRole::Task { agent_id: &agent_id, description: &spec.description, receiver },
+        AgentRole::Task { agent_id: &agent_id, description: &spec.description, receiver: &receiver },
         max_steps,
         messages,
         ctx,
@@ -411,13 +393,12 @@ pub async fn run_subagent(run: &SubagentRun<'_>, spec: SubagentSpec, row: LlmMod
         );
         outcome.error = Some("max steps reached".to_string());
     }
-    drop(lease);
     outcome.duration_ms = started.elapsed().as_millis();
     let done = LoopEvent::SubagentDone {
         agent_id: agent_id.clone(),
         description: spec.description.clone(),
         agent: spec.agent.to_string(),
-        model_id: row.id.clone(),
+        model_id: row.name.clone(),
         model_label: row.label.clone(),
         report: trim_text(&outcome.report, 2_000),
         steps: outcome.steps,
@@ -450,7 +431,7 @@ pub const TASK_DELEGATE_APPROVED: &str = "task_delegate_approved";
 pub fn delegation_card(
     call: &ToolCall,
     step: usize,
-    assignments: &[(SubagentSpec, LlmModel)],
+    assignments: &[(SubagentSpec, ModelRow)],
     selected_parent_path: &str,
     parent_model_id: Option<&str>,
     language: language::Language,
@@ -598,19 +579,21 @@ pub async fn run_task_tool(
 ) -> Result<ToolResult, String> {
     let parent = models.row();
     // The card names the row the turn is on, not the id the client sent: an
-    // id the table no longer has runs on the default row, and a card that
+    // id the connection no longer has runs on the first row, and a card that
     // pinned the vanished one would never match the row its report is for
-    // (SE-33).
-    if !subagents_available(&delegable_rows(models.rows(), Some(parent), &state.liveness)) {
+    // (SE-33). On a bundle of AI-Router's that may reach a hosted API, the row
+    // is the one that answered (`TurnModels::served`).
+    if !subagents_available(&delegable_rows(models.rows(), Some(parent))) {
         return Err("サブエージェントに委任できる LLM 行がありません。".to_string());
     }
     let specs = specs_from_args(&call.arguments, state.settings.current().ai_chat_max_parallel_subagents as usize)?;
     let mut assignments = Vec::with_capacity(specs.len());
     for (index, spec) in specs.into_iter().enumerate() {
-        let row = pick_subagent_row(models.rows(), Some(parent), spec.model_id.as_deref(), index, &state.liveness)?;
+        let row = pick_subagent_row(models.rows(), Some(parent), spec.model_id.as_deref(), index)?;
         assignments.push((spec, row));
     }
-    if let Some(mut card) = delegation_card(call, step, &assignments, selected_parent_path, Some(parent.id.as_str()), language, parent_has_read, approval) {
+    let parent_id = models.served();
+    if let Some(mut card) = delegation_card(call, step, &assignments, selected_parent_path, Some(parent_id.as_str()), language, parent_has_read, approval) {
         // The children that run after the click think as this turn does.
         if let Some(arguments) = card.pending_operation.as_mut().and_then(|pending| pending.get_mut("arguments")).and_then(Value::as_object_mut) {
             arguments.insert("parent_thinking".to_string(), json!(models.thinking_switch()));
@@ -648,7 +631,7 @@ pub async fn run_task_tool(
             index + 1,
             outcome.spec.description,
             outcome.model.label,
-            outcome.model.group,
+            outcome.model.connection,
             outcome.spec.agent,
             outcome.steps,
             outcome.tool_calls,
@@ -721,7 +704,6 @@ fn card_for_screen(mut result: ToolResult) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use llm_wire::llm::LlmProvider;
 
     /// A child that asks for a request with an `Authorization` header does not put the value
     /// in the event the screen is sent (RS-20).
@@ -736,44 +718,17 @@ mod tests {
         assert!(!event.contains("sekrit-value"), "{event}");
         assert!(event.contains("text/plain"), "the rest of the card is as it was: {event}");
     }
-    /// What answers, as a test says it: every server does until it is found down.
-    #[derive(Default)]
-    struct Liveness(std::sync::Mutex<HashMap<(String, String), bool>>);
-
-    impl Liveness {
-        fn found(&self, service: &str, url: &str, up: bool) {
-            self.0.lock().unwrap().insert((service.to_string(), url.to_string()), up);
-        }
+    /// A row of AI-Router's that stays on the operator's network: `bundle` when
+    /// AI-Router chooses which of its rows answers.
+    fn row(id: &str, bundle: bool) -> ModelRow {
+        let link = Arc::new(RouterLink { end_user: None, class: ai_contract::lease::LeaseClass::Interactive, calls: Arc::new(tokio::sync::Semaphore::new(4)), named_rows: HashSet::new(), idle: crate::router_call::ROUTER_IDLE });
+        let row = crate::testing::rows_of(json!([{"service": "anthropic", "url": "http://127.0.0.1:8700", "model": id, "id": id, "label": format!("{id} label"), "connection": "router"}])).remove(0);
+        ModelRow { external: false, bundle, via: Via::Router(link), ..row }
     }
 
-    impl ai_router_core::row_choice::RowLiveness for Liveness {
-        fn answers(&self, service: &str, url: &str) -> bool {
-            self.0.lock().unwrap().get(&(service.to_string(), url.to_string())).copied().unwrap_or(true)
-        }
-    }
-
-    fn row(id: &str, group: &str) -> LlmModel {
-        LlmModel {
-            id: id.to_string(),
-            provider: LlmProvider::Ollama,
-            url: "http://127.0.0.1:11434".to_string(),
-            group: group.to_string(),
-            api_key: None,
-            model: format!("{id}-model"),
-            label: format!("{id} label"),
-            caption: false,
-            chat_default: id == "a",
-            temperature: None,
-            context_length: None,
-            images: None,
-            confirm_reads: false,
-            thinking: None,
-            thinking_level: None,
-            thinking_levels: Vec::new(),
-            thinking_wire: None,
-            max_parallel: 1,
-            benchmark: true,
-        }
+    /// A row of AI-Router's on a hosted API.
+    fn hosted(id: &str) -> ModelRow {
+        ModelRow { external: true, ..row(id, false) }
     }
 
     /// SC-59: a task with a child on a row that confirms reads is a card
@@ -787,36 +742,36 @@ mod tests {
             agent: "explore".to_string(),
             model_id: None,
         };
-        let mut remote = row("remote", "node2");
+        let mut remote = row("remote", false);
         remote.confirm_reads = true;
         let call = ToolCall { id: "c1".into(), name: TASK_TOOL_NAME.into(), arguments: json!({}) };
         let ask = ApprovalPolicy { full_access: false, auto_kinds: HashSet::new() };
-        let assignments = vec![(spec("社外秘の本文: ..."), remote.clone()), (spec("other"), row("b", "gpu2"))];
-        let card = delegation_card(&call, 2, &assignments, "/", Some("a"), language::Language::Ja, true, &ask).unwrap();
+        let assignments = vec![(spec("社外秘の本文: ..."), remote.clone()), (spec("other"), row("b", false))];
+        let card = delegation_card(&call, 2, &assignments, "/", Some("router/a"), language::Language::Ja, true, &ask).unwrap();
         let pending = card.pending_operation.unwrap();
         assert_eq!(pending["kind"], TASK_DELEGATE_KIND);
         assert!(pending["preview"]["arguments"].as_str().unwrap().contains("社外秘の本文"));
-        assert_eq!(pending["arguments"]["arguments"]["tasks"][0]["model_id"], "remote");
-        assert_eq!(pending["arguments"]["arguments"]["tasks"][1]["model_id"], "b");
+        assert_eq!(pending["arguments"]["arguments"]["tasks"][0]["model_id"], "router/remote", "the card pins the rows by their keys");
+        assert_eq!(pending["arguments"]["arguments"]["tasks"][1]["model_id"], "router/b");
 
-        let local_only = vec![(spec("x"), row("b", "gpu2"))];
-        assert!(delegation_card(&call, 2, &local_only, "/", Some("a"), language::Language::Ja, true, &ask).is_none());
-        let always = ApprovalPolicy { full_access: false, auto_kinds: HashSet::from(["task_delegate:a+remote".to_string()]) };
-        assert_eq!(pending["approval_key"], "task_delegate:a+remote");
-        assert!(delegation_card(&call, 2, &assignments, "/", Some("a"), language::Language::Ja, true, &always).is_none());
+        let local_only = vec![(spec("x"), row("b", false))];
+        assert!(delegation_card(&call, 2, &local_only, "/", Some("router/a"), language::Language::Ja, true, &ask).is_none());
+        let always = ApprovalPolicy { full_access: false, auto_kinds: HashSet::from(["task_delegate:router/a+router/remote".to_string()]) };
+        assert_eq!(pending["approval_key"], "task_delegate:router/a+router/remote");
+        assert!(delegation_card(&call, 2, &assignments, "/", Some("router/a"), language::Language::Ja, true, &always).is_none());
         // SD-73: not for another parent row, another child row, or the bare kind.
-        assert!(delegation_card(&call, 2, &assignments, "/", Some("z"), language::Language::Ja, true, &always).is_some());
-        let mut other = row("remote2", "node3");
+        assert!(delegation_card(&call, 2, &assignments, "/", Some("router/z"), language::Language::Ja, true, &always).is_some());
+        let mut other = row("remote2", false);
         other.confirm_reads = true;
         let moved = vec![(spec("x"), other)];
-        assert!(delegation_card(&call, 2, &moved, "/", Some("a"), language::Language::Ja, true, &always).is_some());
+        assert!(delegation_card(&call, 2, &moved, "/", Some("router/a"), language::Language::Ja, true, &always).is_some());
         let bare = ApprovalPolicy { full_access: false, auto_kinds: HashSet::from([TASK_DELEGATE_KIND.to_string()]) };
-        assert!(delegation_card(&call, 2, &assignments, "/", Some("a"), language::Language::Ja, true, &bare).is_some());
+        assert!(delegation_card(&call, 2, &assignments, "/", Some("router/a"), language::Language::Ja, true, &bare).is_some());
         // The approved card's own run makes no card.
         let approved = ApprovalPolicy { full_access: false, auto_kinds: HashSet::from([TASK_DELEGATE_APPROVED.to_string()]) };
-        assert!(delegation_card(&call, 2, &assignments, "/", Some("a"), language::Language::Ja, true, &approved).is_none());
+        assert!(delegation_card(&call, 2, &assignments, "/", Some("router/a"), language::Language::Ja, true, &approved).is_none());
         let full = ApprovalPolicy { full_access: true, auto_kinds: HashSet::new() };
-        assert!(delegation_card(&call, 2, &assignments, "/", Some("a"), language::Language::Ja, true, &full).is_none());
+        assert!(delegation_card(&call, 2, &assignments, "/", Some("router/a"), language::Language::Ja, true, &full).is_none());
     }
 
     #[test]
@@ -837,99 +792,85 @@ mod tests {
         assert!(specs_from_args(&json!({"description": "no prompt"}), 4).is_err());
     }
 
-    /// ai-feature-availability-2026-10-27.md: a row whose server was found
-    /// down is not offered to the model for a task, nor picked for one, and
-    /// asking for it by name says why.
+    /// ai-feature-availability-2026-10-27.md: a row AI-Router found down is not
+    /// offered to the model for a task, nor picked for one, and asking for it by
+    /// name says why; nor is one whose server says it calls no tools.
     #[test]
     fn a_row_found_down_is_not_delegated_to() {
-        let up = LlmModel { url: "http://127.0.0.1:7".to_string(), ..row("b", "gpu2") };
-        let down = LlmModel { url: "http://127.0.0.1:8".to_string(), ..row("c", "gpu3") };
-        let models = vec![row("a", "gpu1"), up, down];
-        let liveness = Liveness::default();
-        liveness.found("ollama", "http://127.0.0.1:8", false);
-        let ids = |rows: Vec<LlmModel>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
-        assert_eq!(ids(delegable_rows(&models, Some(&models[0]), &liveness)), ["a", "b"]);
+        let down = ModelRow { up: false, ..row("c", false) };
+        let toolless = ModelRow { tools: Some(false), ..row("d", false) };
+        let models = vec![row("a", false), row("b", false), down, toolless];
+        let ids = |rows: Vec<ModelRow>| rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
+        assert_eq!(ids(delegable_rows(&models, Some(&models[0]))), ["a", "b"]);
         for index in 0..3 {
-            assert_eq!(pick_subagent_row(&models, Some(&models[0]), None, index, &liveness).unwrap().id, "b");
+            assert_eq!(pick_subagent_row(&models, Some(&models[0]), None, index).unwrap().name, "b");
         }
-        let error = pick_subagent_row(&models, Some(&models[0]), Some("c"), 0, &liveness).unwrap_err();
-        assert!(error.contains("応答していません"), "{error}");
-        liveness.found("ollama", "http://127.0.0.1:8", true);
-        assert_eq!(pick_subagent_row(&models, Some(&models[0]), Some("c"), 0, &liveness).unwrap().id, "c");
+        for asked in ["c", "d"] {
+            let error = pick_subagent_row(&models, Some(&models[0]), Some(asked), 0).unwrap_err();
+            assert!(error.contains("いま使えません"), "{error}");
+        }
+        let mut up = models.clone();
+        up[2].up = true;
+        assert_eq!(pick_subagent_row(&up, Some(&up[0]), Some("c"), 0).unwrap().name, "c");
     }
 
     #[test]
-    fn row_selection_prefers_another_group_then_another_row() {
-        let models = vec![row("a", "gpu1"), row("b", "gpu1"), row("c", "cloud")];
+    fn row_selection_takes_the_other_rows_in_turn() {
+        let models = vec![row("a", false), row("b", false), row("pool", true)];
         let parent = &models[0];
-        assert_eq!(pick_subagent_row(&models, Some(parent), None, 0, &Liveness::default()).unwrap().id, "c");
-        assert_eq!(pick_subagent_row(&models, Some(parent), None, 1, &Liveness::default()).unwrap().id, "b");
-        assert_eq!(pick_subagent_row(&models, Some(parent), None, 2, &Liveness::default()).unwrap().id, "c");
-        assert_eq!(pick_subagent_row(&models, Some(parent), Some("b"), 0, &Liveness::default()).unwrap().id, "b");
-        assert!(pick_subagent_row(&models, Some(parent), Some("zz"), 0, &Liveness::default()).is_err());
+        assert_eq!(pick_subagent_row(&models, Some(parent), None, 0).unwrap().name, "b");
+        assert_eq!(pick_subagent_row(&models, Some(parent), None, 1).unwrap().name, "pool");
+        assert_eq!(pick_subagent_row(&models, Some(parent), None, 2).unwrap().name, "b");
+        assert_eq!(pick_subagent_row(&models, Some(parent), Some("a"), 0).unwrap().name, "a");
+        assert!(pick_subagent_row(&models, Some(parent), Some("zz"), 0).unwrap_err().contains("この会話の接続にありません"));
         // Only one row: the parent itself, which is offered too.
-        let single = vec![row("a", "gpu1")];
-        assert_eq!(pick_subagent_row(&single, Some(&single[0]), None, 0, &Liveness::default()).unwrap().id, "a");
+        let single = vec![row("a", false)];
+        assert_eq!(pick_subagent_row(&single, Some(&single[0]), None, 0).unwrap().name, "a");
         assert!(subagents_available(&single));
         assert!(subagents_available(&models));
         assert!(!subagents_available(&[]));
     }
 
-    fn row_at(id: &str, group: &str, url: &str) -> LlmModel {
-        LlmModel {
-            provider: LlmProvider::OpenAi,
-            url: url.to_string(),
-            chat_default: false,
-            ..row(id, group)
-        }
-    }
-
-    /// security-review-2026-10-06.md SR-45: with a local parent, a child
-    /// never runs on a hosted API's row, by default or when the model names
-    /// it. With the hosted API as the conversation's model, its rows are
-    /// usable; another provider's still are not.
+    /// security-review-2026-10-06.md SR-45, chat-product-split-2026-11-07.md
+    /// section 2: a child never runs on a row that may reach a hosted API the
+    /// conversation does not send to already. Of AI-Router's, only the parent's
+    /// own row or bundle (AI-Router does not say which rows are the same API);
+    /// of an external API's connection, any of its models.
     #[test]
     fn a_task_stays_on_rows_the_user_already_sends_to() {
-        let models = vec![
-            row("local", "gpu1"),
-            row_at("node", "remote1", "http://100.119.12.1:8080/v1"),
-            row_at("cloud", "cloud", "https://api.openai.com/v1"),
-            row_at("cloud-mini", "cloud", "https://api.openai.com/v1"),
-            row_at("other-cloud", "cloud2", "https://api.example-llm.com/v1"),
-        ];
+        let models = vec![row("local", false), row("pool", true), hosted("cloud"), hosted("cloud-mini"), ModelRow { external: true, ..row("mixed", true) }];
         let local = &models[0];
         for index in 0..6 {
-            let picked = pick_subagent_row(&models, Some(local), None, index, &Liveness::default()).unwrap();
-            assert!(matches!(picked.id.as_str(), "local" | "node"), "{index}: {}", picked.id);
+            let picked = pick_subagent_row(&models, Some(local), None, index).unwrap();
+            assert!(matches!(picked.name.as_str(), "local" | "pool"), "{index}: {}", picked.name);
         }
-        let error = pick_subagent_row(&models, Some(local), Some("cloud"), 0, &Liveness::default()).unwrap_err();
+        let error = pick_subagent_row(&models, Some(local), Some("cloud"), 0).unwrap_err();
         assert!(error.contains("外部の API"), "{error}");
-        assert_eq!(pick_subagent_row(&models, Some(local), Some("node"), 0, &Liveness::default()).unwrap().id, "node");
-        let ids = |rows: Vec<LlmModel>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
-        assert_eq!(ids(delegable_rows(&models, Some(local), &Liveness::default())), ["local", "node"]);
+        assert_eq!(pick_subagent_row(&models, Some(local), Some("pool"), 0).unwrap().name, "pool");
+        let ids = |rows: Vec<ModelRow>| rows.into_iter().map(|row| row.name).collect::<Vec<_>>();
+        assert_eq!(ids(delegable_rows(&models, Some(local))), ["local", "pool"]);
 
+        // On a hosted row of AI-Router's: that row too, and no other hosted one.
         let cloud = &models[2];
-        assert_eq!(
-            pick_subagent_row(&models, Some(cloud), Some("cloud-mini"), 0, &Liveness::default()).unwrap().id,
-            "cloud-mini"
-        );
-        assert!(pick_subagent_row(&models, Some(cloud), Some("other-cloud"), 0, &Liveness::default()).is_err());
-        assert_eq!(ids(delegable_rows(&models, Some(cloud), &Liveness::default())), ["local", "node", "cloud", "cloud-mini"]);
+        assert_eq!(pick_subagent_row(&models, Some(cloud), Some("cloud"), 0).unwrap().name, "cloud");
+        assert!(pick_subagent_row(&models, Some(cloud), Some("cloud-mini"), 0).is_err(), "AI-Router does not say it is the same API");
+        assert_eq!(ids(delegable_rows(&models, Some(&models[4]))), ["local", "pool", "mixed"], "a bundle that reaches out: itself");
 
-        // A local row and a hosted API's row: a child of the local row runs
-        // on the local row, never on the API.
-        let pair = vec![row("local", "gpu1"), row_at("cloud", "cloud", "https://api.openai.com/v1")];
-        assert_eq!(ids(delegable_rows(&pair, Some(&pair[0]), &Liveness::default())), ["local"]);
-        assert!(subagents_available(&delegable_rows(&pair, Some(&pair[0]), &Liveness::default())));
-        assert!(subagents_available(&delegable_rows(&pair, Some(&pair[1]), &Liveness::default())));
+        // An external API's connection: its models are the same API's.
+        let direct = crate::testing::rows_of(json!([
+            {"service": "openai", "url": "https://api.example.com/v1", "model": "big", "id": "big"},
+            {"service": "openai", "url": "https://api.example.com/v1", "model": "mini", "id": "mini"},
+        ]));
+        assert_eq!(ids(delegable_rows(&direct, Some(&direct[0]))), ["big", "mini"]);
+        assert!(delegable_rows(&direct, None).is_empty(), "without a parent, nothing that reaches out");
     }
 
     #[test]
     fn task_definition_lists_the_rows() {
-        let def = task_tool_definition(&[row("a", "gpu1"), row("b", "cloud")], 4);
+        let def = task_tool_definition(&[row("a", false), row("b", true)], 4);
         assert_eq!(def.name, TASK_TOOL_NAME);
-        assert!(def.description.contains("a = a label [gpu1]"));
-        assert!(def.description.contains("b = b label [cloud]"));
+        assert!(def.description.contains("a = a label"));
+        assert!(def.description.contains("b = b label"));
     }
 
     /// ai-router-2026-11-01.md A4: how many tasks a call may name is the
@@ -942,7 +883,7 @@ mod tests {
         assert!(specs_from_args(&tasks(3), 2).unwrap_err().contains("2 件まで"));
         assert_eq!(specs_from_args(&tasks(8), 8).unwrap().len(), 8);
 
-        let def = task_tool_definition(&[row("a", "gpu1"), row("b", "cloud")], 6);
+        let def = task_tool_definition(&[row("a", false), row("b", false)], 6);
         assert!(def.description.contains("最大 6 件"), "{}", def.description);
         assert_eq!(def.parameters["properties"]["tasks"]["maxItems"], 6, "{}", def.parameters);
 

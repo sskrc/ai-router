@@ -53,9 +53,14 @@ impl Env {
         Self::configured("")
     }
 
-    /// A server whose turns call the AI-Router at `url`.
+    /// A server whose turns call the AI-Router at `url`, through the connection `router`.
     pub fn with_router(url: &str) -> Self {
-        Self::configured(&format!("[router]\nurl = \"{url}\"\n"))
+        Self::configured(&Self::router_config(url))
+    }
+
+    /// The file's lines of the AI-Router at `url` and its connection `router`.
+    pub fn router_config(url: &str) -> String {
+        format!("[router]\nurl = \"{url}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n")
     }
 
     /// A server of the file `[server]` and then `rest` say, over a data
@@ -64,7 +69,8 @@ impl Env {
         let dir = crate::db::test_dir();
         let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n{rest}", dir.display())).unwrap();
         let db = Db::open_in_memory();
-        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, Vec::new());
+        let connections = crate::connections::Connections::load(&config.connections).unwrap();
+        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, Vec::new());
         let state = AppState { db: db.clone(), limits: Arc::default(), turns };
         Self { app: api::router(state.clone()), state, db, dir }
     }

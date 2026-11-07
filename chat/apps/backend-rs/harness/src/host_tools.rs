@@ -607,7 +607,7 @@ mod tests {
         if confirm_reads {
             row["confirm_reads"] = json!(true);
         }
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([row]).to_string())));
+        chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([row]))));
         chat
     }
 
@@ -905,7 +905,7 @@ mod tests {
         let card = card_of(&events);
         assert_eq!(host.log(), Vec::<String>::new(), "the app was not asked: nothing was read yet");
         assert_eq!((card["kind"].as_str(), card["arguments"]["reads"].as_bool()), (Some(HOST_TOOL_KIND), Some(true)));
-        assert_eq!(card[CARD_ROW_FIELD], "row", "the row the turn ran on");
+        assert_eq!(card[CARD_ROW_FIELD], "test/row", "the row the turn ran on, with its connection");
         assert_eq!(seen.lock().unwrap().len(), 1);
 
         let operation_id = field_str(&card, "operation_id").unwrap().to_string();

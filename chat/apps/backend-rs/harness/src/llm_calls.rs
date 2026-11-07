@@ -1,79 +1,62 @@
-//! Which LLM serves this chat turn (llm-model-rows-2026-09-20.md).
+//! Which model serves a turn's step, and the step itself
+//! (chat-product-split-2026-11-07.md section 2, C2).
 //!
-//! The endpoint table holds one row per (endpoint, model). The chat turn
-//! names a row by `model_id`, or falls back to the `chat_default` row; the
-//! row is called through `llm_wire::llm::LlmClient`, which alone knows its API
-//! family (architecture-review-llm-client-2026-10-18.md), so the agent loop
-//! never asks which. The row's slots and its group's model are the queue's
-//! (ai-router-core), which the wire does not know: a call takes both here.
-//!
-//! `model_id` may also name a bundle of rows the admin declared to be one
-//! model (`common::llm_bundles`): the turn then runs on the member that is up
-//! and has a slot free, and stays on it. The row that answered is recorded on
-//! the message (ai-router-2026-11-01.md section 6).
+//! A turn runs on a row of one connection (`rows`): a row or a bundle of
+//! AI-Router's, called in Anthropic's form with the extension headers
+//! (`router_call`), or a model of an external API, called through `llm-wire`'s
+//! client. Which row of a bundle answers, the row's slots and its GPU are
+//! AI-Router's: a step here holds nothing of them. The row that answered
+//! (`X-AI-Row`) is kept for the turn: its next step asks AI-Router for it again,
+//! a card names it, and the turn's events report it.
 
 use super::*;
-use ai_router_core::config::{
-    caption_models,
-    LlmModel, DEFAULT_AI_ENDPOINT_GROUP,
-};
-use ai_router_core::arbiter::gpu::LeaseClass;
-use ai_router_core::llm_bundles::{choose_member, chat_target, ChatTarget};
-use ai_router_core::llm_slots::Patience;
-use ai_router_core::row_choice::RowUse;
+use ai_contract::thinking::{ThinkingAsk, ThinkingLevel, ThinkingMode};
 use llm_wire::llm::{LlmClient, ReplySink};
-use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
+use llm_wire::openai_compat as oai;
 
-/// The row a turn runs on, and the use of its group the turn holds while it
-/// runs. `model_id` names a row, or a bundle (the member that takes the turn
-/// is chosen here: `previous` is the row that answered the turn before); one
-/// the table no longer has falls to the default (the assignments' bundle,
-/// else the `chat_default` row, else the first row). `None` only when the
-/// table has no LLM row with a model.
-pub fn pick_turn_row(state: &ChatContext, model_id: Option<&str>, previous: Option<&str>) -> Option<(LlmModel, Vec<LlmModel>, RowUse)> {
-    let app = state.settings.current();
-    let rows = app.llm_models();
-    let default_bundle = app.chat_default_bundle().map(|bundle| bundle.id.as_str());
-    let (row, used) = match chat_target(&rows, &app.ai_model_bundles, default_bundle, model_id)? {
-        ChatTarget::Row(row) => (row.clone(), state.row_choice.use_row(row)),
-        ChatTarget::Bundle(bundle) => {
-            let members = bundle.rows(&rows);
-            let (row, used) = choose_member(&state.row_choice, &state.llm_slots, &state.liveness, &members, previous)?;
-            (row.clone(), used)
-        }
-    };
-    Some((row, rows, used))
+/// `row`'s client: what of the row a call reads. A step goes through a
+/// [`RowClient`], which keeps the row with it.
+fn client_for(state: &ChatContext, row: &ModelRow) -> LlmClient {
+    LlmClient::new(&row.wire, &state.clients.llm())
 }
 
-/// `row`'s client: what of the row a call reads (`LlmModel::wire`). A step
-/// goes through a [`RowClient`], which keeps the row with it; this is for the
-/// calls here that take the row's queue themselves, or none.
-fn client_for(state: &ChatContext, row: &LlmModel) -> LlmClient {
-    LlmClient::new(&row.wire(), &state.clients.llm())
+/// Where a turn on AI-Router stands: the row that answered its last step, and
+/// the row it is held to.
+#[derive(Debug, Default)]
+struct Route {
+    /// The row that answered the last step (`X-AI-Row`), or the one a follow-up
+    /// is to go to: asked for again (`X-AI-Prefer-Row`).
+    answered: Option<String>,
+    /// The row the steps name in place of the turn's bundle, so that AI-Router
+    /// gives them no other: a bundle that may reach a hosted API, once a row the
+    /// token may name has answered (SE-33).
+    held: Option<String>,
 }
 
-/// A row and its client, made together and only together. A step takes the
-/// row's slot and the use of its group's model (the queue, ai-router-core's),
-/// and then calls through the client (the wire, `llm-wire`, which knows no
-/// queue): holding them as one, a step cannot take the slot of one row and
-/// call another.
+/// A row and its client, made together, and where the turn stands on it.
 #[derive(Debug, Clone)]
 pub struct RowClient {
-    row: LlmModel,
+    row: ModelRow,
     client: LlmClient,
+    route: Arc<parking_lot::Mutex<Route>>,
 }
 
 impl RowClient {
-    pub fn new(state: &ChatContext, row: &LlmModel) -> Self {
-        Self { row: row.clone(), client: client_for(state, row) }
+    pub fn new(state: &ChatContext, row: &ModelRow) -> Self {
+        Self { row: row.clone(), client: client_for(state, row), route: Arc::default() }
     }
 
-    pub fn row(&self) -> &LlmModel {
+    pub fn row(&self) -> &ModelRow {
         &self.row
     }
 
     pub fn client(&self) -> &LlmClient {
         &self.client
+    }
+
+    /// The row that answered the last step, as AI-Router said (`X-AI-Row`).
+    pub fn answered(&self) -> Option<String> {
+        self.route.lock().answered.clone()
     }
 
     /// The same row, asking `ask` of the model's thinking.
@@ -85,24 +68,33 @@ impl RowClient {
     fn with_thinking_level(self, level: Option<ThinkingLevel>) -> Self {
         Self { client: self.client.with_thinking_level(level), ..self }
     }
+
+    /// What a step on AI-Router asks of the model's thinking: what the user asked,
+    /// which AI-Router reads for the row that answers (`thinking` and
+    /// `output_config.effort`), whatever the row's server says. A depth goes when
+    /// the row or the bundle offers it.
+    fn router_thinking(&self) -> ThinkingMode {
+        let wire = &self.row.wire;
+        let level = ai_contract::thinking::pick_level(self.client.thinking_level_chosen(), &wire.thinking_levels, wire.thinking_level);
+        match self.client.thinking_ask() {
+            ThinkingAsk::On => ThinkingMode::On(level),
+            ThinkingAsk::Off | ThinkingAsk::Least => ThinkingMode::Off,
+        }
+    }
 }
 
 pub fn no_chat_model_error() -> String {
-    "no chat model is configured: add an ollama or openai row with a model to the AI service endpoints"
-        .to_string()
+    "no chat model is configured: the turn's connection has no model".to_string()
 }
 
 /// The rows a turn runs with, resolved once at its start
-/// (architecture-review-turn-context-2026-10-18.md AR-65): the table's LLM
-/// rows as they were then, the row the turn runs on, and its client. What in
-/// the turn asks "which row" (the tools it offers, the row an image goes to,
-/// a task's rows, `confirm_reads`, a read card, the title at the end) asks
-/// this, so a settings change in the middle of a turn cannot send one step to
-/// one row and check `confirm_reads` on another, and an id the table no
-/// longer has falls back to the default row once, not at each place.
+/// (architecture-review-turn-context-2026-10-18.md AR-65): the rows of the
+/// turn's connection as they were then, the row the turn runs on, and its
+/// client. What in the turn asks "which row" (the tools it offers, the row an
+/// image goes to, a task's rows, `confirm_reads`, a read card) asks this.
 #[derive(Debug, Clone)]
 pub struct TurnModels {
-    rows: Arc<Vec<LlmModel>>,
+    rows: Arc<Vec<ModelRow>>,
     /// The row the turn runs on, with its client.
     call: RowClient,
     /// The user's thinking switch for the turn; a task's child follows it.
@@ -113,23 +105,12 @@ pub struct TurnModels {
 }
 
 impl TurnModels {
-    /// The row named by `model_id` when the table still has it (a bundle:
-    /// the member that takes the turn), else the default (the assignments'
-    /// bundle, else the `chat_default` row, else the first). `Err` when the
-    /// table has no LLM row with a model. For what runs outside a turn's
-    /// start (a card's follow-up, a task): no row answered before.
+    /// The row named by `model_id` when the settings have it, else the first.
+    /// `Err` when the settings have no row.
     pub fn resolve(state: &ChatContext, model_id: Option<&str>) -> Result<Self, String> {
-        Self::resolve_for_turn(state, model_id, None).map(|(models, _)| models)
-    }
-
-    /// [`Self::resolve`], with the use of the row the turn holds while it
-    /// runs: the other uses that pick among rows (the captions' and the
-    /// subtitles') count it (`common::row_choice`). `previous` is the row
-    /// that answered the turn before, which a bundle keeps the conversation
-    /// on while it can.
-    pub fn resolve_for_turn(state: &ChatContext, model_id: Option<&str>, previous: Option<&str>) -> Result<(Self, RowUse), String> {
-        let (row, rows, used) = pick_turn_row(state, model_id, previous).ok_or_else(no_chat_model_error)?;
-        Ok((Self { call: RowClient::new(state, &row), rows: Arc::new(rows), thinking: None, thinking_level: None }, used))
+        let rows = state.settings.current().llm_rows.clone();
+        let row = model_id.and_then(|id| find_named(&rows, id)).or_else(|| rows.first()).cloned().ok_or_else(no_chat_model_error)?;
+        Ok(Self { call: RowClient::new(state, &row), rows: Arc::new(rows), thinking: None, thinking_level: None })
     }
 
     /// The turn as the user's thinking switch says (`ChatRequest::thinking`).
@@ -158,9 +139,9 @@ impl TurnModels {
         self.thinking
     }
 
-    /// Another row of the same table: a task's child, which thinks as the
+    /// Another row of the same connection: a task's child, which thinks as the
     /// turn does, at its own row's depth.
-    pub fn on(&self, state: &ChatContext, row: &LlmModel) -> Self {
+    pub fn on(&self, state: &ChatContext, row: &ModelRow) -> Self {
         Self {
             rows: self.rows.clone(),
             call: RowClient::new(state, row).with_thinking(self.call.client.thinking_ask()).with_thinking_level(self.thinking_level),
@@ -169,8 +150,8 @@ impl TurnModels {
         }
     }
 
-    /// The row the turn runs on.
-    pub fn row(&self) -> &LlmModel {
+    /// The row (or the bundle) the turn names.
+    pub fn row(&self) -> &ModelRow {
         self.call.row()
     }
 
@@ -184,32 +165,138 @@ impl TurnModels {
         &self.call
     }
 
-    /// The table's LLM rows as the turn found them.
-    pub fn rows(&self) -> &[LlmModel] {
+    /// The rows of the turn's connection as the turn found them.
+    pub fn rows(&self) -> &[ModelRow] {
         &self.rows
+    }
+
+    /// The row that answered the turn's last step, as AI-Router said.
+    pub fn answered(&self) -> Option<String> {
+        self.call.answered()
+    }
+
+    /// The row whose the turn's steps are, as a card names it (SE-33): what is
+    /// handed on after the click goes to it alone. Always its key
+    /// (`<connection>/<name>`), so a row of another connection with the same name
+    /// is another row. A row of AI-Router's or a model of an external API is
+    /// itself. A bundle on the operator's network (`external` false) is one row:
+    /// whichever of its rows answers, what it is given stays there. A bundle that
+    /// may reach a hosted API is not: its row is the one that answered (the one
+    /// the turn is held to, when the token may name it), and before any row has
+    /// said so (no step yet, or an AI-Router that sends no `X-AI-Row`), there is
+    /// no row a card may name (`unanswered`), and what a card holds goes nowhere.
+    pub fn served(&self) -> String {
+        let route = self.call.route.lock();
+        let row = self.call.row();
+        if let Some(held) = &route.held {
+            return ModelRow::key(&row.connection, held);
+        }
+        if row.on_router() && row.bundle && row.external {
+            return match &route.answered {
+                Some(answered) => ModelRow::key(&row.connection, answered),
+                None => unanswered(&row.connection),
+            };
+        }
+        row.id.clone()
+    }
+
+    /// The row a turn's events report (`turn_started.row`, `turn_end.row`), by
+    /// its connection's name of it: the one that answered, else the one the turn
+    /// is to run on.
+    pub fn shown_row(&self) -> String {
+        self.answered().unwrap_or_else(|| self.row().name.clone())
+    }
+
+    /// The row a card of this turn names, as the card shows it.
+    pub fn card_row(&self) -> CardRow {
+        let id = self.served();
+        let row = self.call.row();
+        let label = if id == row.id {
+            row.label.clone()
+        } else if let Some(named) = find_row(&self.rows, &id) {
+            named.label.clone()
+        } else {
+            match self.answered() {
+                Some(answered) if is_key(&id) => format!("{} ({answered})", row.label),
+                _ => format!("{} (答えた行が分からない)", row.label),
+            }
+        };
+        CardRow { id, label, confirm_reads: row.confirm_reads }
+    }
+
+    /// The turn that tells the model of an answered card goes to the row the
+    /// card named (`named`, a row's key; `None`: the first row): only that row is
+    /// handed the result (SE-33). Already on it, or able to name it (a row of the
+    /// connection, with the same connection and name), the turn runs on it, and
+    /// asks AI-Router for that row (`X-AI-Prefer-Row`). A row it cannot name (a
+    /// row of a bundle that may reach a hosted API, which the bound token may not
+    /// name; a bundle that may reach one; a row of another connection; a card that
+    /// names no row) it cannot be held to: false, and the result is withheld.
+    pub fn follow_on(&mut self, state: &ChatContext, named: Option<&str>) -> bool {
+        let named = match named.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => id.to_string(),
+            None => match self.rows.first() {
+                Some(row) => row.id.clone(),
+                None => return false,
+            },
+        };
+        if !is_key(&named) {
+            return false;
+        }
+        if self.served() == named {
+            return true;
+        }
+        // A bundle that may reach a hosted API is no row a card names.
+        let Some(row) = find_row(&self.rows, &named).filter(|row| !(row.bundle && row.external)).cloned() else {
+            return false;
+        };
+        self.call = RowClient::new(state, &row).with_thinking(self.call.client.thinking_ask()).with_thinking_level(self.thinking_level);
+        if row.on_router() && !row.bundle {
+            self.call.route.lock().answered = Some(row.name);
+        }
+        true
+    }
+
+    /// Whether the row's server says what a step read before it answers. A step
+    /// on AI-Router does not: AI-Router says it at the reply's end
+    /// (`message_delta`), and its `message_start` holds 0 for most rows.
+    pub fn says_prompt_first(&self) -> bool {
+        !self.row().on_router() && self.client().says_prompt_first()
+    }
+
+    /// The window the turn's row runs in: what AI-Router said of the row or the
+    /// bundle, else what the model's server or the connection's file says.
+    pub async fn window(&self, state: &ChatContext) -> Option<u64> {
+        if self.row().on_router() {
+            return self.row().wire.context_length;
+        }
+        state.llm_models.window(self.client()).await
     }
 
     /// A turn on a stand-in row that nothing answers, for the tests of the
     /// tools.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(state: &ChatContext) -> Self {
-        let rows = ai_router_core::config::llm_models(&ai_router_core::config::parse_ai_endpoints(
-            &json!([{"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "m", "id": "test-row"}]).to_string(),
-        ), &Default::default());
+        let rows = crate::testing::rows_of(json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m", "id": "test-row"}]));
         Self { call: RowClient::new(state, &rows[0]), rows: Arc::new(rows), thinking: None, thinking_level: None }
     }
 }
 
-/// GPU group of the selected chat row (the default group when there is no
-/// row at all, which is also what the batch workers assume).
-pub fn chat_group(state: &ChatContext, model_id: Option<&str>) -> String {
-    pick_turn_row(state, model_id, None)
-        .map(|(row, ..)| row.group)
-        .unwrap_or_else(|| DEFAULT_AI_ENDPOINT_GROUP.to_string())
+/// What a card names when no row of a bundle that may reach a hosted API is
+/// known to have answered: a value no row's key is (a key has a `/` after the
+/// connection's name), so the card's result goes to no row.
+fn unanswered(connection: &str) -> String {
+    format!("{connection}:unanswered")
+}
+
+/// Whether `id` may be a row's key (`ModelRow::key`): a card from before the
+/// keys, or one that names no row (`unanswered`), is not.
+pub fn is_key(id: &str) -> bool {
+    id.split_once('/').is_some_and(|(connection, name)| !connection.is_empty() && !name.is_empty())
 }
 
 /// A step's pieces as the chat's events: answer text as `draft_token`,
-/// reasoning as `thinking`, both tagged with `step`.
+/// reasoning as `thinking`, both tagged with `step`; and the waits for a slot.
 pub struct StepEvents<'a> {
     pub tx: Option<&'a mpsc::Sender<Value>>,
     pub step: Option<usize>,
@@ -217,53 +304,64 @@ pub struct StepEvents<'a> {
     pub drafts: llm_wire::tool_draft::DraftThrottle,
 }
 
+impl StepEvents<'_> {
+    async fn send(&self, event: LoopEvent) {
+        if let Some(tx) = self.tx {
+            let _ = tx.send(event.into_value()).await;
+        }
+    }
+
+    /// The step waits for a slot, with `ahead` calls before it when that is known.
+    async fn slot_wait(&self, ahead: Option<usize>) {
+        self.send(LoopEvent::Status { stage: "slot_wait".to_string(), ahead, completed: None, total: None, detail: None }).await;
+    }
+}
+
 impl ReplySink for StepEvents<'_> {
     /// What the step read, as the server said it before answering: the
     /// gauge moves now rather than when the answer is done.
     async fn prompt_read(&mut self, usage: ContextUsage) {
-        if let Some(tx) = self.tx {
-            let _ = tx.send(LoopEvent::context(self.step, usage, false).into_value()).await;
-        }
+        self.send(LoopEvent::context(self.step, usage, false)).await;
     }
 
     async fn content(&mut self, text: &str) {
-        if let Some(tx) = self.tx {
-            let _ = tx.send(LoopEvent::DraftToken { content: text.to_string(), step: self.step }.into_value()).await;
-        }
+        self.send(LoopEvent::DraftToken { content: text.to_string(), step: self.step }).await;
     }
 
     async fn thinking(&mut self, text: &str) {
-        if let Some(tx) = self.tx {
-            let _ = tx.send(LoopEvent::Thinking { content: text.to_string(), step: self.step }.into_value()).await;
-        }
+        self.send(LoopEvent::Thinking { content: text.to_string(), step: self.step }).await;
     }
 
     /// A file being written: which file, how many lines so far, never the
     /// text. Its own event: `tool_progress` is a tool's progress line.
     async fn tool_draft(&mut self, draft: &llm_wire::tool_draft::ToolDraft) {
-        let Some(tx) = self.tx else { return };
-        if !self.drafts.allows(draft, std::time::Instant::now()) {
+        if self.tx.is_none() || !self.drafts.allows(draft, std::time::Instant::now()) {
             return;
         }
-        let event = LoopEvent::ToolDraft {
-            index: draft.index,
-            tool: draft.tool.clone(),
-            lines: draft.lines,
-            bytes: draft.bytes,
-            target: draft.target.clone(),
-            step: self.step,
-        };
-        let _ = tx.send(event.into_value()).await;
+        self.send(LoopEvent::ToolDraft { index: draft.index, tool: draft.tool.clone(), lines: draft.lines, bytes: draft.bytes, target: draft.target.clone(), step: self.step }).await;
     }
 }
 
-/// One model step of the agent loop on `call`'s row, for `uid`. While
-/// streaming, the pieces go to `events` (`StepEvents`), and a stop of the turn
-/// ends the reply where it is (PA-194).
+impl RouterSink for StepEvents<'_> {
+    /// AI-Router's queue, as the screen showed the slots' own: how many are
+    /// ahead, and when the slot is had, back to the answer's status.
+    async fn waiting(&mut self, ahead: u64, done: bool) {
+        if done {
+            self.send(LoopEvent::stage("inference")).await;
+        } else {
+            self.slot_wait(Some(usize::try_from(ahead).unwrap_or(usize::MAX))).await;
+        }
+    }
+}
+
+/// One model step of the agent loop on `call`'s row. While streaming, the
+/// pieces go to `events` (`StepEvents`), and a stop of the turn ends the reply
+/// where it is (PA-194). A failure that names an address (a reqwest error of
+/// an external API's call names the URL) reaches the app without it: the loop
+/// shows every step's failure through `shown_error`.
 pub async fn chat_once(
     state: &ChatContext,
     call: &RowClient,
-    uid: u32,
     messages: Vec<Value>,
     tools: Option<Vec<Value>>,
     stream: bool,
@@ -271,72 +369,65 @@ pub async fn chat_once(
     step: Option<usize>,
 ) -> Result<AssistantReply, String> {
     let mut sink = StepEvents { tx: events, step, drafts: Default::default() };
-    // One of the row's slots for the call, and only for it
-    // (chat-features-2026-10-22.md L). The slots go to the users in turn, and
-    // a call that waits says how many are ahead of it. A turn stopped while
-    // waiting gets no reply.
-    let waited = std::sync::atomic::AtomicBool::new(false);
-    let user = slot_user(uid);
-    let slot = tokio::select! {
-        slot = state.llm_slots.acquire_noting(
-            call.row(),
-            &user,
-            Patience::up_to(slot_wait(state)),
-            |ahead| {
-                waited.store(true, std::sync::atomic::Ordering::Relaxed);
-                if let Some(tx) = events {
-                    let _ = tx.try_send(LoopEvent::Status { stage: "slot_wait".to_string(), ahead: Some(ahead), completed: None, total: None, detail: None }.into_value());
-                }
-            },
-        ) => slot.map_err(|timeout| timeout.to_string())?,
-        _ = until_turn_stopped() => return Ok(AssistantReply::default()),
-    };
-    let _slot = slot;
-    // The wait is over: the answer's status goes back to what it was before
-    // the queue.
-    if let (true, Some(tx)) = (waited.load(std::sync::atomic::Ordering::Relaxed), events) {
-        let _ = tx.try_send(LoopEvent::stage("inference").into_value());
+    match call.row.router_link() {
+        Some(link) => router_step(state, call, link, messages, tools, stream, &mut sink).await,
+        None => state.llm_models.chat(call.client(), messages, tools, stream, &mut sink, until_turn_stopped()).await,
     }
-    // The row's model, used for the call and only for it: another call of
-    // the same model goes on beside it, a different one on the group waits,
-    // and nobody unloads the model while it answers
-    // (ai-router-2026-11-01.md section 3). A hosted API has none to keep.
-    let _model = tokio::select! {
-        held = ai_router_core::gpu_group::use_llm(call.row(), LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT) => held.map_err(|busy| busy.to_string())?,
-        _ = until_turn_stopped() => return Ok(AssistantReply::default()),
+}
+
+/// A step on AI-Router (`router_call`): a place among the bound token's calls,
+/// then the step, which asks for the row the turn is on and keeps the row that
+/// answered.
+async fn router_step(state: &ChatContext, call: &RowClient, link: &RouterLink, messages: Vec<Value>, tools: Option<Vec<Value>>, stream: bool, sink: &mut StepEvents<'_>) -> Result<AssistantReply, String> {
+    // AI-Router counts the token's calls at once and refuses one past them: a
+    // step waits for a place here instead (the token's `concurrency`).
+    let _place = match link.calls.clone().try_acquire_owned() {
+        Ok(place) => place,
+        Err(_) => {
+            sink.slot_wait(None).await;
+            let place = tokio::select! {
+                place = link.calls.clone().acquire_owned() => place.map_err(|_| "the calls to AI-Router were closed".to_string())?,
+                _ = until_turn_stopped() => return Ok(AssistantReply::default()),
+            };
+            sink.send(LoopEvent::stage("inference")).await;
+            place
+        }
     };
-    state.llm_models.chat(call.client(), messages, tools, stream, &mut sink, until_turn_stopped()).await
+    let (model, prefer) = {
+        let route = call.route.lock();
+        (route.held.clone().unwrap_or_else(|| call.row.wire.model.clone()), route.answered.clone())
+    };
+    let endpoint = oai::Endpoint { base_url: call.row.wire.url.clone(), api_key: call.row.wire.api_key.clone() };
+    let ask = RouterAsk { model: &model, prefer: prefer.as_deref(), end_user: link.end_user.as_deref(), class: link.class, window: call.row.wire.context_length, idle: link.idle };
+    let answer = router_call::call(&state.clients.ai, &endpoint, &ask, &messages, tools.as_deref(), call.router_thinking(), stream, sink, until_turn_stopped()).await?;
+    if let Some(row) = &answer.row {
+        let mut route = call.route.lock();
+        route.answered = Some(row.clone());
+        // A bundle that may reach a hosted API: the turn stays on the row that
+        // answered when the token may name it, so what the step was given goes
+        // to no other row of the bundle.
+        if call.row.bundle && call.row.external && route.held.is_none() && link.named_rows.contains(row) {
+            route.held = Some(row.clone());
+        }
+    }
+    Ok(answer.reply)
 }
 
 /// The user the tests' calls are made for.
 #[cfg(any(test, feature = "test-support"))]
 pub const TEST_UID: u32 = 1000;
 
-/// The user a call of `uid`'s is, for the order the row's slots are given in.
-pub fn slot_user(uid: u32) -> String {
-    ai_router_core::llm_slots::user_of_uid(uid)
-}
-
-/// How long a call waits for a slot of a row, as the settings say.
-pub fn slot_wait(state: &ChatContext) -> Duration {
-    Duration::from_secs(state.settings.current().ai_llm_slot_wait_seconds)
-}
-
-/// A model the index worker needs (`api::ai_chat::make_llm_ready`): its
-/// server's facts, a missing Ollama model pulled in the chat's table, one
-/// pull per model at a time.
-pub async fn make_ready(state: &ChatContext, row: &LlmModel) -> Result<(), String> {
-    state.llm_models.facts(&client_for(state, row)).await
-}
-
-/// Whether `row`'s model takes images (`LlmClient::image_capability`: its
-/// server, else the row, else whether the captions are assigned to it,
-/// `LlmModel::wire`).
-pub async fn model_supports_images(state: &ChatContext, row: &LlmModel) -> bool {
+/// Whether `row`'s model takes images: what AI-Router said of the row (a bundle:
+/// of all its rows), or for a model of an external API, its server, else the
+/// connection's file (`LlmClient::image_capability`). Not known is no.
+pub async fn model_supports_images(state: &ChatContext, row: &ModelRow) -> bool {
+    if row.on_router() {
+        return row.wire.images == Some(true);
+    }
     match state.llm_models.image_capability(&client_for(state, row)).await {
         Ok(images) => images,
         Err(error) => {
-            tracing::warn!(model = row.model, %error, "the vision check failed");
+            tracing::warn!(model = row.wire.model, %error, "the vision check failed");
             false
         }
     }
@@ -346,79 +437,6 @@ pub async fn model_supports_images(state: &ChatContext, row: &LlmModel) -> bool 
 /// them directly instead of captioning first).
 pub async fn turn_takes_images(state: &ChatContext, models: &TurnModels) -> bool {
     model_supports_images(state, models.row()).await
-}
-
-/// The row to caption an image with: the selected chat row when it takes
-/// images, else the first RAG-index (`caption`) row that does, else any row
-/// that does. The caption rows come first because the admin already vetted
-/// them as vision models.
-///
-/// A row other than the selected one only where a task could go
-/// (`delegable_rows`): the last resort was every row, a hosted API the user
-/// never chose included, and the picture and the words the model put in the
-/// query went there with no click (security-review-2026-10-07.md SC-54).
-///
-/// And not a row that asks for each read to be confirmed
-/// (`confirm_reads`), unless it is the selected row itself: another node's
-/// row is one the user wants to say yes to first, a task to it is a card
-/// (`delegation_card`), and a picture with the words the model wrote went to
-/// it with no card at all (security-review-fixes-2026-10-10.md SD-68). When no such
-/// row takes images, this fails, and the caller says the image cannot be
-/// described.
-pub async fn resolve_image_model(state: &ChatContext, models: &TurnModels) -> Result<LlmModel, String> {
-    let selected = models.row();
-    let mut candidates: Vec<LlmModel> = vec![selected.clone()];
-    let captions = caption_models(models.rows()).into_iter().cloned().collect::<Vec<_>>();
-    for row in delegable_rows(&captions, Some(selected), &state.liveness)
-        .into_iter()
-        .chain(delegable_rows(models.rows(), Some(selected), &state.liveness))
-    {
-        if !row.confirm_reads && !candidates.iter().any(|seen| seen.id == row.id) {
-            candidates.push(row);
-        }
-    }
-    for row in &candidates {
-        if model_supports_images(state, row).await {
-            return Ok(row.clone());
-        }
-    }
-    Err(format!(
-        "no configured model accepts image input (tried {})",
-        candidates
-            .iter()
-            .map(|row| row.model.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    ))
-}
-
-/// Describe an image with `row`'s vision model; `prompt` is
-/// [`super::language::Language::image_description_prompt`].
-pub async fn analyze_image(
-    state: &ChatContext,
-    row: &LlmModel,
-    uid: u32,
-    bytes: &[u8],
-    mime: &str,
-    prompt: &str,
-) -> Result<String, String> {
-    // One of the row's slots, as a step of the chat takes (the description
-    // is a call of the same row; before, it took none and went past the
-    // slots' limit and their order), and then the row's model, used for the
-    // description (the caption's rows are the same as the chat's when the
-    // model is shared: it is not loaded again).
-    let _slot = state
-        .llm_slots
-        .acquire(row, &slot_user(uid), slot_wait(state))
-        .await
-        .map_err(|timeout| timeout.to_string())?;
-    let _model = ai_router_core::gpu_group::use_llm(row, LeaseClass::Interactive, ai_router_core::gpu_group::CHAT_MODEL_WAIT)
-        .await
-        .map_err(|busy| busy.to_string())?;
-    state
-        .llm_models
-        .describe_image(&client_for(state, row), prompt, bytes, Some(mime), llm_wire::http::INFERENCE_REQUEST_TIMEOUT)
-        .await
 }
 
 #[cfg(test)]
@@ -478,19 +496,13 @@ pub mod test_server {
     }
 }
 
-
 #[cfg(test)]
 mod chat_once_tests {
     use super::*;
     use crate::testing::test_chat;
-    use ai_router_core::config::LlmModel;
-    use ai_router_core::thinking::ThinkingLevel;
 
-    fn openai_row(base_url: String) -> LlmModel {
-        let rows = ai_router_core::config::parse_ai_endpoints(
-            &json!([{"service": "openai", "url": base_url, "group": "cloud", "model": "m", "temperature": "", "context_length": 4096}]).to_string(),
-        );
-        ai_router_core::config::llm_models(&rows, &Default::default()).remove(0)
+    fn openai_row(base_url: String) -> ModelRow {
+        crate::testing::rows_of(json!([{"service": "openai", "url": base_url, "model": "m", "id": "m", "context_length": 4096}])).remove(0)
     }
 
     /// PA-194: a stop while the model streams ends the reply there, with
@@ -518,7 +530,7 @@ mod chat_once_tests {
             })
         };
         let started = std::time::Instant::now();
-        let reply = run_turn_stoppable(stop, async { chat_once(&state, &call, TEST_UID, vec![], None, true, Some(&tx), Some(1)).await })
+        let reply = run_turn_stoppable(stop, async { chat_once(&state, &call, vec![], None, true, Some(&tx), Some(1)).await })
             .await
             .expect("a stopped reply is still a reply");
         drop(tx);
@@ -526,40 +538,6 @@ mod chat_once_tests {
         assert!(reply.content.starts_with("t0t1t2"), "{}", reply.content);
         assert!(streamed <= 4, "at most the chunk already in flight: {streamed}");
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
-    }
-
-    /// The row's model is in use at the arbiter for the length of the call
-    /// and only for it.
-    #[tokio::test]
-    async fn a_call_uses_its_rows_model_until_it_ends() {
-        let state = test_chat().context;
-        let group = format!("use-test-{}", Uuid::new_v4().simple());
-        let base_url = test_server::slow_stream_server().await;
-        let rows = ai_router_core::config::parse_ai_endpoints(
-            &json!([{"service": "openai", "url": base_url, "group": group, "model": "used-model", "temperature": "", "context_length": 4096}]).to_string(),
-        );
-        let row = ai_router_core::config::llm_models(&rows, &Default::default()).remove(0);
-        let users = || {
-            ai_router_core::arbiter::arbiter()
-                .gpu
-                .snapshot()
-                .into_iter()
-                .find(|snapshot| snapshot.group == group)
-                .and_then(|snapshot| snapshot.models.into_iter().find(|model| model.model == "used-model").map(|model| model.users))
-        };
-        let row_call = RowClient::new(&state, &row);
-        let call = tokio::spawn({
-            let state = state.clone();
-            async move { chat_once(&state, &row_call, TEST_UID, vec![], None, true, None, None).await }
-        });
-        let started = std::time::Instant::now();
-        while users() != Some(1) {
-            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the call never held its model: {:?}", users());
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        call.abort();
-        let _ = call.await;
-        assert_eq!(users(), Some(0), "the use is given back when the call ends, aborted or not");
     }
 
     /// SD-23: a server that streams one line that never ends, or a body that
@@ -571,7 +549,7 @@ mod chat_once_tests {
         let chat = |base: String, stream: bool| {
             let call = RowClient::new(&state, &openai_row(base));
             let state = state.clone();
-            async move { chat_once(&state, &call, TEST_UID, vec![], None, stream, None, None).await }
+            async move { chat_once(&state, &call, vec![], None, stream, None, None).await }
         };
         let started = std::time::Instant::now();
         // A streamed line with no newline.
@@ -589,49 +567,6 @@ mod chat_once_tests {
         assert!(error.contains("HTTP 500"), "{error}");
         assert!(error.len() < 2_000, "{}", error.len());
         assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
-    }
-
-    /// A row of one slot takes its calls one at a time, three tasks'
-    /// children included; a row of two takes two (chat-features-2026-10-22.md L).
-    #[tokio::test]
-    async fn a_row_takes_its_calls_up_to_its_limit() {
-        use axum::routing::post;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let (seen_now, seen_most) = (now.clone(), most.clone());
-        let app = axum::Router::new().route(
-            "/v1/chat/completions",
-            post(move || {
-                let (now, most) = (seen_now.clone(), seen_most.clone());
-                async move {
-                    let running = now.fetch_add(1, Ordering::SeqCst) + 1;
-                    most.fetch_max(running, Ordering::SeqCst);
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    now.fetch_sub(1, Ordering::SeqCst);
-                    axum::Json(json!({"choices": [{"message": {"content": "ok"}}]}))
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let state = test_chat().context;
-        let run = |limit: u32| {
-            let state = state.clone();
-            let url = url.clone();
-            async move {
-                let rows = ai_router_core::config::parse_ai_endpoints(
-                    &json!([{"service": "openai", "url": url, "group": "gpu1", "model": format!("m{limit}"), "max_parallel": limit}]).to_string(),
-                );
-                let call = RowClient::new(&state, &ai_router_core::config::llm_models(&rows, &Default::default())[0]);
-                let calls = (0..3).map(|_| chat_once(&state, &call, TEST_UID, vec![], None, false, None, None));
-                futures::future::join_all(calls).await.into_iter().for_each(|reply| assert_eq!(reply.unwrap().content, "ok"));
-            }
-        };
-        run(1).await;
-        assert_eq!(most.swap(0, Ordering::SeqCst), 1);
-        run(2).await;
-        assert_eq!(most.load(Ordering::SeqCst), 2);
     }
 
     /// The user's switch reaches the turn's row and a task's child on
@@ -657,110 +592,53 @@ mod chat_once_tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let chat = test_chat();
         chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(
-                &json!([
-                    {"service": "openai", "url": url, "group": "cloud", "model": "a", "id": "a", "thinking": "toggle", "thinking_level": "high", "thinking_levels": ["low", "high"]},
-                    {"service": "openai", "url": url, "group": "cloud", "model": "b", "id": "b", "thinking": "toggle", "thinking_level": "low", "thinking_levels": ["medium", "high"]},
-                ])
-                .to_string(),
-            ));
+            layer.llm_rows = Some(crate::testing::rows_of(json!([
+                {"service": "openai", "url": url, "model": "a", "id": "a", "thinking": "toggle", "thinking_level": "high", "thinking_levels": ["low", "high"]},
+                {"service": "openai", "url": url, "model": "b", "id": "b", "thinking": "toggle", "thinking_level": "low", "thinking_levels": ["medium", "high"]},
+            ])));
         });
         let state = chat.context.clone();
         let efforts = || bodies.lock().unwrap().drain(..).map(|body| body["reasoning_effort"].clone()).collect::<Vec<_>>();
 
         let on = TurnModels::resolve(&state, None).unwrap();
-        chat_once(&state, on.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, on.call(), vec![], None, false, None, None).await.unwrap();
         let child = on.on(&state, &on.rows()[1]);
-        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("low")]);
 
         let off = TurnModels::resolve(&state, None).unwrap().with_thinking(Some(false));
         assert_eq!(off.thinking_switch(), Some(false));
-        chat_once(&state, off.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, off.call(), vec![], None, false, None, None).await.unwrap();
         let child = off.on(&state, &off.rows()[1]);
-        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("none"), json!("none")]);
 
         // The depth the user chose: a row uses it where it offers it, and a
         // task's child follows it by the same rule.
         let medium = TurnModels::resolve(&state, None).unwrap().with_thinking_level(Some(ThinkingLevel::Medium));
         assert_eq!(medium.thinking_level_chosen(), Some(ThinkingLevel::Medium));
-        chat_once(&state, medium.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, medium.call(), vec![], None, false, None, None).await.unwrap();
         let child = medium.on(&state, &medium.rows()[1]);
-        chat_once(&state, child.call(), TEST_UID, vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("medium")], "the first row does not offer medium; the second does");
-    }
-}
-
-#[cfg(test)]
-mod image_row_tests {
-    use super::*;
-    use crate::testing::{test_chat, TestChat};
-
-    fn chat_with_rows(rows: Value) -> TestChat {
-        let chat = test_chat();
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&rows.to_string())));
-        chat
-    }
-
-    fn state_with_rows(rows: Value) -> ChatContext {
-        chat_with_rows(rows).context
     }
 
     /// AR-65: a turn keeps the rows it started with. A row taken out of the
-    /// table in the middle of the turn is still the one its steps, cards and
-    /// pictures use; a turn that starts after it falls back to the default.
+    /// settings in the middle of the turn is still the one its steps, cards and
+    /// pictures use; a turn that starts after it falls back to the first.
     #[test]
     fn a_turn_keeps_the_rows_it_started_with() {
-        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
-        let other = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu2", "model": "qwen", "id": "other", "confirm_reads": true});
-        let chat = chat_with_rows(json!([local.clone(), other]));
+        let local = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "llama3", "id": "local"});
+        let other = json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "qwen", "id": "other", "confirm_reads": true});
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([local.clone(), other]))));
         let state = chat.context.clone();
         let models = TurnModels::resolve(&state, Some("other")).unwrap();
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&json!([local]).to_string())));
-        assert_eq!(models.row().id, "other");
+        chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([local]))));
+        assert_eq!((models.row().id.as_str(), models.row().name.as_str()), ("test/other", "other"));
         assert!(models.row().confirm_reads);
         assert_eq!(models.rows().len(), 2);
-        assert_eq!(TurnModels::resolve(&state, Some("other")).unwrap().row().id, "local");
-    }
-
-    /// SC-54: when the chat's row takes no images, a picture is described
-    /// only by a row a task could go to. A hosted API the user did not choose
-    /// is not one; with nothing else, the description fails rather than
-    /// going there. A hosted chat row's own API may describe it.
-    #[tokio::test]
-    async fn an_image_goes_only_where_a_task_could() {
-        // The local row answers nothing (no images); the hosted one takes
-        // images by its row and is never reached (.invalid).
-        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
-        let hosted = json!({"service": "openai", "url": "https://api.example.invalid/v1", "group": "cloud", "model": "gpt-4o", "id": "hosted", "images": true});
-        let hosted_text = json!({"service": "openai", "url": "https://api.example.invalid/v1", "group": "cloud", "model": "gpt-text", "id": "hosted-text"});
-        let state = state_with_rows(json!([local, hosted, hosted_text]));
-        let refused = resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap_err();
-        assert!(refused.contains("no configured model accepts image input"), "{refused}");
-        assert!(!refused.contains("gpt-4o"), "{refused}");
-        let same_api = resolve_image_model(&state, &TurnModels::resolve(&state, Some("hosted-text")).unwrap()).await.unwrap();
-        assert_eq!(same_api.id, "hosted");
-    }
-
-    /// SD-68: a row that asks for each read to be confirmed is not where a
-    /// picture goes when the chat's row cannot take it. The same row without
-    /// the setting is.
-    #[tokio::test]
-    async fn an_image_does_not_go_to_a_row_that_confirms_reads() {
-        let local = json!({"service": "ollama", "url": "http://127.0.0.1:9", "group": "gpu1", "model": "llama3", "id": "local"});
-        let vision = |confirm: bool| json!({"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu2", "model": "gpt-4o", "id": "vision", "images": true, "confirm_reads": confirm});
-        let state = state_with_rows(json!([local.clone(), vision(true)]));
-        let refused = resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap_err();
-        assert!(refused.contains("no configured model accepts image input"), "{refused}");
-        assert!(!refused.contains("gpt-4o"), "{refused}");
-        let state = state_with_rows(json!([local, vision(false)]));
-        assert_eq!(resolve_image_model(&state, &TurnModels::resolve(&state, Some("local")).unwrap()).await.unwrap().id, "vision");
-        // The selected row is the user's own pick, whatever it asks.
-        let state = state_with_rows(json!([
-            {"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "gpu2", "model": "gpt-4o", "id": "vision", "images": true, "confirm_reads": true}
-        ]));
-        assert_eq!(resolve_image_model(&state, &TurnModels::resolve(&state, Some("vision")).unwrap()).await.unwrap().id, "vision");
+        assert_eq!(TurnModels::resolve(&state, Some("other")).unwrap().row().name, "local");
     }
 
     /// chat-features-2026-10-22.md B: a file being written goes out as its own
@@ -787,167 +665,492 @@ mod image_row_tests {
         assert_eq!((events[0]["step"].as_u64(), events[0]["index"].as_u64()), (Some(2), Some(1)));
         assert!(events.iter().all(|event| event.get("content").is_none() && event.get("message").is_none()));
     }
-}
 
-
-#[cfg(test)]
-mod bundle_tests {
-    use super::*;
-    use crate::testing::{test_chat, TestChat};
-    use ai_router_core::llm_bundles::ModelBundle;
-
-    /// Three rows, `a`, `bb` and `ccc`, on groups of their own, and a bundle
-    /// `trio` of them in that order; the settings' chat default is the
-    /// bundle when `default_bundle`.
-    fn state_with_bundle(urls: [&str; 3], default_bundle: bool) -> TestChat {
-        let chat = test_chat();
-        let rows: Vec<Value> = [("a", urls[0]), ("bb", urls[1]), ("ccc", urls[2])]
-            .iter()
-            .map(|(id, url)| json!({"service": "openai", "url": url, "group": format!("bundle-{id}"), "model": format!("m-{id}"), "id": id, "temperature": ""}))
-            .collect();
-        chat.settings.edit(|layer| {
-            layer.ai_endpoints = Some(ai_router_core::config::parse_ai_endpoints(&Value::Array(rows).to_string()));
-            layer.ai_model_bundles = Some(vec![ModelBundle { id: "trio".to_string(), label: Some("Trio".to_string()), members: vec!["a".into(), "bb".into(), "ccc".into()] }]);
-            if default_bundle {
-                layer.ai_assignments = Some(ai_router_core::ai_backends::AiAssignments { chat: Some("trio".to_string()), ..Default::default() });
-            }
-        });
-        chat
-    }
-
-    const URLS: [&str; 3] = ["http://127.0.0.1:9001/v1", "http://127.0.0.1:9002/v1", "http://127.0.0.1:9003/v1"];
-
-    fn row_of(chat: &TestChat, model_id: Option<&str>, previous: Option<&str>) -> String {
-        TurnModels::resolve_for_turn(&chat.context, model_id, previous).unwrap().0.row().id.clone()
-    }
-
-    /// A model that names a bundle runs on one of its rows: the one that
-    /// answered before while it can, else a row that is up with a slot free;
-    /// a row named is that row; the assignments' bundle is the default.
+    /// A step that fails reaches the app without the address it was sent to:
+    /// reqwest's error names the URL, and the turn's error is the app's
+    /// (`shown_error`).
     #[tokio::test]
-    async fn a_turn_on_a_bundle_runs_on_the_member_that_can_take_it() {
-        let state = state_with_bundle(URLS, false);
-        let context = state.context.clone();
-        assert_eq!(row_of(&state, Some("trio"), None), "a", "the first member");
-        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "bb", "the row that answered before");
-        assert_eq!(row_of(&state, Some("bb"), Some("ccc")), "bb", "a row named is that row");
-        assert_eq!(row_of(&state, None, None), "a", "without a bundle in the assignments, the default row");
-
-        let row = |id: &str| context.settings.current().llm_models().into_iter().find(|row| row.id == id).unwrap();
-        let held = context.llm_slots.acquire(&row("bb"), "u", Duration::from_secs(5)).await.unwrap();
-        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "a", "its slot is held");
-        drop(held);
-
-        state.liveness.down("openai", URLS[1]);
-        assert_eq!(row_of(&state, Some("trio"), Some("bb")), "a", "its server is down");
-        state.liveness.down("openai", URLS[0]);
-        assert_eq!(row_of(&state, Some("trio"), None), "ccc");
-
-        let default = state_with_bundle(URLS, true);
-        assert_eq!(row_of(&default, None, Some("ccc")), "ccc", "the assignments' bundle is the default");
-        assert_eq!(chat_group(&default.context, Some("trio")), "bundle-a");
+    async fn a_failure_reaches_the_app_without_the_address() {
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m", "id": "row"}]))));
+        let state = chat.context.clone();
+        let direct = chat_once(&state, TurnModels::resolve(&state, Some("row")).unwrap().call(), vec![], None, true, None, None).await.unwrap_err();
+        assert!(direct.contains("127.0.0.1:9"), "the wire names it (what the log is told): {direct}");
+        let (events, outcome) = crate::testing::drive(&state, TEST_UID, "row", crate::testing::Turn { text: "x".into(), ..Default::default() }).await;
+        assert_eq!(outcome.end, TurnEnd::Failed);
+        let told = serde_json::to_string(&events).unwrap() + &outcome.final_reply;
+        assert!(!told.contains("127.0.0.1") && !told.contains("http://"), "{told}");
+        assert!(outcome.final_reply.contains("<url>"), "{}", outcome.final_reply);
     }
 }
 
 #[cfg(test)]
-mod slot_tests {
+mod router_tests {
     use super::*;
-    use crate::testing::test_chat;
-    use ai_router_core::config::LlmModel;
+    use crate::testing::{test_chat, FakeRouter};
+    use ai_contract::lease::LeaseClass;
 
-    /// A row of one slot, its server somewhere nothing listens: a call that
-    /// gets the slot fails at the connection, one that does not fails at the
-    /// wait.
-    fn one_slot_row() -> LlmModel {
-        let rows = ai_router_core::config::parse_ai_endpoints(
-            &json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "group": "slot-tests", "model": "m", "id": "slot-row", "temperature": ""}]).to_string(),
-        );
-        ai_router_core::config::llm_models(&rows, &Default::default()).remove(0)
-    }
-
-    fn state_waiting(seconds: u64) -> ChatContext {
-        let chat = test_chat();
-        chat.settings.edit(|layer| layer.ai_llm_slot_wait_seconds = Some(seconds));
-        chat.context
-    }
-
-    /// A step that waits for the row's slot says how many are ahead of it,
-    /// and past the limit of the wait it fails with the reason, and the
-    /// status goes back to what it was when the wait ends.
-    #[tokio::test]
-    async fn a_step_that_waits_for_its_rows_slot_says_so_and_gives_up() {
-        let state = state_waiting(3);
-        let row = one_slot_row();
-        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
-        let call = RowClient::new(&state, &row);
-        let (tx, mut rx) = mpsc::channel::<Value>(16);
-        let started = std::time::Instant::now();
-        let error = chat_once(&state, &call, 8, vec![], None, true, Some(&tx), Some(1)).await.unwrap_err();
-        assert!(error.contains("busy"), "{error}");
-        assert!(started.elapsed() >= Duration::from_secs(3) && started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    /// One step on `models`' row, its events.
+    async fn step(state: &ChatContext, models: &TurnModels) -> (Result<AssistantReply, String>, Vec<Value>) {
+        let (tx, mut rx) = mpsc::channel(64);
+        let reply = chat_once(state, models.call(), vec![json!({"role": "user", "content": "x"})], None, true, Some(&tx), Some(1)).await;
         drop(tx);
         let mut events = Vec::new();
         while let Some(event) = rx.recv().await {
             events.push(event);
         }
-        assert_eq!(events.len(), 1, "said once: {events:?}");
-        assert_eq!(events[0], json!({"type": "status", "stage": "slot_wait", "ahead": 0}));
-        drop(held);
-        assert_eq!(state.llm_slots.waiting(&row), 0, "the step that gave up is not left in the queue");
+        (reply, events)
     }
 
-    /// A step that waited and then got its slot puts the status back.
+    /// A step on AI-Router is its compatible API in Anthropic's form: the bound
+    /// token as the key, the row or bundle by its name, the user in
+    /// `metadata.user_id` (any script: the header takes ASCII only), the class,
+    /// the waits asked for, no limit of its own. The next step asks for the row
+    /// that answered.
     #[tokio::test]
-    async fn the_status_goes_back_when_the_wait_ends() {
-        let state = state_waiting(30);
-        let row = one_slot_row();
-        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
-        let row_call = RowClient::new(&state, &row);
-        let (tx, mut rx) = mpsc::channel::<Value>(16);
-        let call = tokio::spawn({
-            let state = state.clone();
-            async move { chat_once(&state, &row_call, 8, vec![], None, true, Some(&tx), Some(1)).await }
+    async fn a_step_on_ai_router_carries_the_extensions() {
+        let router = FakeRouter::start().await;
+        router.answer_with_row("gemma-b");
+        let chat = test_chat();
+        let rows = router.rows(&[("gemma", true, false)], Some("さくら"), LeaseClass::UserJob, 4, &[]);
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("gemma")).unwrap();
+        let (reply, events) = step(&state, &models).await;
+        let reply = reply.unwrap();
+        assert_eq!(reply.content, "はい");
+        assert_eq!(reply.usage.map(|usage| usage.prompt_tokens), Some(42), "what the step read is message_delta's");
+        assert!(events.iter().all(|event| event["type"] != "context" || event["prompt_tokens"] != 0), "message_start's 0 is not a reading: {events:?}");
+        assert_eq!(models.answered().as_deref(), Some("gemma-b"));
+        assert_eq!(models.shown_row(), "gemma-b");
+        let (second, _) = step(&state, &models).await;
+        second.unwrap();
+        let seen = router.seen();
+        assert_eq!(seen.len(), 2);
+        let (first, next) = (&seen[0], &seen[1]);
+        assert_eq!(first.path, "/v1/messages");
+        assert_eq!(first.header("x-api-key").as_deref(), Some(crate::testing::ROUTER_TOKEN));
+        assert_eq!((first.header("x-ai-priority").as_deref(), first.header("x-ai-wait-events").as_deref()), (Some("user_job"), Some("1")));
+        assert_eq!(first.header("x-ai-prefer-row"), None, "nothing answered yet");
+        assert_eq!(first.header("x-ai-end-user"), None, "the name goes in the body, which takes any script");
+        assert_eq!((first.body["model"].as_str(), first.body["metadata"]["user_id"].as_str()), (Some("gemma"), Some("さくら")));
+        assert!(first.body.get("max_tokens").is_none(), "{}", first.body);
+        assert_eq!(next.header("x-ai-prefer-row").as_deref(), Some("gemma-b"), "the row that answered is asked for again");
+        assert_eq!(next.body["model"], "gemma", "a bundle on the operator's network is not held to a row");
+    }
+
+    /// AI-Router's waits are the turn's status, as the slots' own were: how many
+    /// are ahead, then back to the answer when the slot is had.
+    #[tokio::test]
+    async fn the_waits_ai_router_tells_are_the_turns_status() {
+        let router = FakeRouter::start().await;
+        router.wait_first(&[2, 0]);
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        let (reply, events) = step(&state, &models).await;
+        assert_eq!(reply.unwrap().content, "はい");
+        let statuses: Vec<(String, Option<u64>)> = events.iter().filter(|event| event["type"] == "status").map(|event| (event["stage"].as_str().unwrap().to_string(), event["ahead"].as_u64())).collect();
+        assert_eq!(statuses, [("slot_wait".to_string(), Some(2)), ("slot_wait".to_string(), Some(0)), ("inference".to_string(), None)]);
+        let first_draft = events.iter().position(|event| event["type"] == "draft_token").unwrap();
+        assert!(events.iter().rposition(|event| event["type"] == "status").unwrap() < first_draft, "the waits come before the answer");
+    }
+
+    /// SE-33: a bundle that may reach a hosted API is held to the row that
+    /// answered when the token may name it, and a card names that row; when the
+    /// token may not, the row is only asked for, and a card names it still.
+    #[tokio::test]
+    async fn a_bundle_that_reaches_out_is_held_to_the_row_that_answered() {
+        let router = FakeRouter::start().await;
+        router.answer_with_row("cloud-a");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true), ("cloud-a", false, true)], None, LeaseClass::Interactive, 4, &["cloud-a"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        assert_eq!(models.served(), "router:unanswered", "nothing answered yet: no row a card may name");
+        assert!(!is_key(&models.served()));
+        step(&state, &models).await.0.unwrap();
+        assert_eq!((models.served(), models.card_row().id), ("router/cloud-a".to_string(), "router/cloud-a".to_string()));
+        step(&state, &models).await.0.unwrap();
+        let seen = router.seen();
+        assert_eq!((seen[1].body["model"].as_str(), seen[1].header("x-ai-prefer-row").as_deref()), (Some("cloud-a"), Some("cloud-a")), "held to the row by its name");
+
+        // The token may not name the bundle's rows: asked for, not held.
+        let router = FakeRouter::start().await;
+        router.answer_with_row("cloud-b");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true)], None, LeaseClass::Interactive, 4, &[])));
+        let state = chat.context.clone();
+        let mut models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        step(&state, &models).await.0.unwrap();
+        step(&state, &models).await.0.unwrap();
+        let seen = router.seen();
+        assert_eq!((seen[1].body["model"].as_str(), seen[1].header("x-ai-prefer-row").as_deref()), (Some("mixed"), Some("cloud-b")));
+        assert_eq!(models.served(), "router/cloud-b", "a card names the row that answered");
+        // A turn that tells the model of that card cannot be held to the row: the result is withheld.
+        let mut follow = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        assert!(!follow.follow_on(&state, Some("router/cloud-b")));
+        assert!(!models.follow_on(&state, Some("router/mixed")), "a bundle that reaches out is no row a card names");
+    }
+
+    /// SE-33: a bundle on the operator's network is one row for a card, a row is
+    /// itself; a turn that tells the model of a card runs on the row it named,
+    /// held to it and asking AI-Router for it, and not on a row it cannot name.
+    #[tokio::test]
+    async fn the_turn_after_a_card_runs_on_the_row_the_card_named() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("local", true, false), ("row-a", false, false), ("row-b", false, false)], None, LeaseClass::Interactive, 4, &["row-a", "row-b"])));
+        let state = chat.context.clone();
+        let mut bundle = TurnModels::resolve(&state, Some("local")).unwrap();
+        router.answer_with_row("row-a");
+        step(&state, &bundle).await.0.unwrap();
+        assert_eq!(bundle.served(), "router/local", "whichever of its rows answered");
+        assert!(bundle.follow_on(&state, Some("router/local")));
+        assert_eq!(bundle.row().name, "local");
+
+        let mut switched = TurnModels::resolve(&state, Some("row-b")).unwrap();
+        assert!(switched.follow_on(&state, Some("router/row-a")), "the row the card named, which the token may name");
+        assert_eq!((switched.row().name.as_str(), switched.served()), ("row-a", "router/row-a".to_string()));
+        step(&state, &switched).await.0.unwrap();
+        let seen = router.seen();
+        let last = seen.last().unwrap();
+        assert_eq!((last.body["model"].as_str(), last.header("x-ai-prefer-row").as_deref()), (Some("row-a"), Some("row-a")));
+        assert!(!switched.follow_on(&state, Some("router/row-gone")), "a row the connection does not have");
+        assert!(!switched.follow_on(&state, Some("row-a")), "a row named as before the keys");
+        let mut default = TurnModels::resolve(&state, Some("row-b")).unwrap();
+        assert!(default.follow_on(&state, None) && default.served() == "router/local", "a card that named none was made on the first row");
+    }
+
+    /// The thoughts go back to the row that made them: bound to the row AI-Router
+    /// said answered, sent while the step asks for it, and left out of a step made
+    /// under another name.
+    #[tokio::test]
+    async fn thoughts_go_back_to_the_row_that_made_them() {
+        let router = FakeRouter::start().await;
+        router.answer_with_row("claude-a");
+        router.think("考え中", "sig-1");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("claude", true, true), ("claude-a", false, true)], None, LeaseClass::Interactive, 4, &["claude-a"])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("claude")).unwrap();
+        let reply = chat_once(&state, models.call(), vec![json!({"role": "user", "content": "x"})], None, true, None, Some(1)).await.unwrap();
+        assert_eq!(reply.thinking, "考え中");
+        let assistant = assistant_message_from_reply(&reply);
+        let again = vec![json!({"role": "user", "content": "x"}), assistant.clone(), json!({"role": "user", "content": "y"})];
+        chat_once(&state, models.call(), again.clone(), None, true, None, Some(2)).await.unwrap();
+        let sent = router.seen().last().unwrap().body.clone();
+        assert!(sent["messages"].to_string().contains("sig-1"), "the signed thought goes back to its row: {sent}");
+
+        // Another turn on the bundle, with no row asked for: the thought was not made under that name.
+        let fresh = TurnModels::resolve(&state, Some("claude")).unwrap();
+        chat_once(&state, fresh.call(), again, None, true, None, Some(1)).await.unwrap();
+        let sent = router.seen().last().unwrap().body.clone();
+        assert!(!sent["messages"].to_string().contains("sig-1"), "{sent}");
+    }
+
+    /// The user's switch and depth reach AI-Router as Anthropic's fields, which
+    /// AI-Router reads for the row that answers.
+    #[tokio::test]
+    async fn the_thinking_switch_reaches_ai_router() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        let mut rows = router.rows(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"]);
+        rows[0].wire.thinking_levels = vec![ThinkingLevel::Low, ThinkingLevel::High];
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let state = chat.context.clone();
+        let on = TurnModels::resolve(&state, Some("row")).unwrap().with_thinking_level(Some(ThinkingLevel::High));
+        step(&state, &on).await.0.unwrap();
+        let off = TurnModels::resolve(&state, Some("row")).unwrap().with_thinking(Some(false));
+        step(&state, &off).await.0.unwrap();
+        let seen = router.seen();
+        assert_eq!((seen[0].body["thinking"]["type"].as_str(), seen[0].body["output_config"]["effort"].as_str()), (Some("adaptive"), Some("high")));
+        assert_eq!(seen[1].body["thinking"]["type"], "disabled");
+    }
+
+    /// A step waits for a place among the bound token's calls (AI-Router's
+    /// `concurrency`), saying so, rather than being refused by AI-Router; one
+    /// stopped while it waits asks nothing.
+    #[tokio::test]
+    async fn a_step_waits_for_a_place_among_the_tokens_calls() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        let rows = router.rows(&[("row", false, false)], None, LeaseClass::Interactive, 1, &["row"]);
+        let calls = rows[0].router_link().unwrap().calls.clone();
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        let held = calls.clone().try_acquire_owned().unwrap();
+        let (tx, mut rx) = mpsc::channel(16);
+        let running = tokio::spawn({
+            let (state, models) = (state.clone(), models.clone());
+            async move { chat_once(&state, models.call(), vec![], None, true, Some(&tx), Some(1)).await }
         });
-        let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the wait was said").unwrap();
-        assert_eq!((first["stage"].as_str(), first["ahead"].as_u64()), (Some("slot_wait"), Some(0)));
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+        assert_eq!((first["stage"].as_str(), first.get("ahead")), (Some("slot_wait"), None));
+        assert!(router.seen().is_empty(), "AI-Router is not asked while the token has no place");
         drop(held);
-        let second = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the end of the wait was said").unwrap();
-        assert_eq!(second["stage"], "inference");
-        // The call went on to the connection, and failed there.
-        let error = call.await.unwrap().unwrap_err();
-        assert!(!error.contains("busy"), "{error}");
+        assert_eq!(running.await.unwrap().unwrap().content, "はい");
+        assert_eq!(router.seen().len(), 1);
     }
 
-    /// A description of a picture takes a slot of its row, as a step does:
-    /// held, it waits and fails at the limit of the wait; free, it goes on.
+    /// What AI-Router refuses, and an AI-Router that does not answer, fail the
+    /// step with the code and without AI-Router's address.
     #[tokio::test]
-    async fn a_picture_description_takes_a_slot() {
-        let state = state_waiting(1);
-        let row = one_slot_row();
-        let held = state.llm_slots.acquire(&row, "uid:7", Duration::from_secs(5)).await.unwrap();
-        let error = analyze_image(&state, &row, 8, b"x", "image/png", "q").await.unwrap_err();
-        assert!(error.contains("busy"), "while the slot is held: {error}");
-        drop(held);
-        let error = analyze_image(&state, &row, 8, b"x", "image/png", "q").await.unwrap_err();
-        assert!(!error.contains("busy"), "with the slot free it reaches the server: {error}");
+    async fn a_refusal_says_the_code_and_not_the_address() {
+        let router = FakeRouter::start().await;
+        router.refuse(429, "too_many_running");
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"])));
+        let state = chat.context.clone();
+        let error = step(&state, &TurnModels::resolve(&state, Some("row")).unwrap()).await.0.unwrap_err();
+        assert!(error.contains("429") && error.contains("too_many_running"), "{error}");
+        assert!(!error.contains(&router.url) && !error.contains("127.0.0.1"), "{error}");
+
+        let away = FakeRouter::away();
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(away.rows(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"])));
+        let state = chat.context.clone();
+        let error = step(&state, &TurnModels::resolve(&state, Some("row")).unwrap()).await.0.unwrap_err();
+        assert_eq!(error, "AI-Router could not be reached");
     }
 
-    use ai_router_core::http::endless_server;
-    use llm_wire::http::AI_RESPONSE_MAX_BYTES;
-
-    /// SE-60: the reply to a vision request is read up to a limit, as the
-    /// OpenAI-compatible side is; an Ollama that never ends the body does not
-    /// fill the root backend's memory.
+    /// SE-33: a card names its row with its connection. A card made on
+    /// AI-Router's `gemma` does not go to a model of an external API that is also
+    /// called `gemma`: the turn after it cannot be put on that row, and the result
+    /// is withheld.
     #[tokio::test]
-    async fn an_endless_ollama_vision_reply_is_cut_at_the_limit() {
-        let state = test_chat().context;
-        let server = endless_server::serve().await;
-        let rows = ai_router_core::config::parse_ai_endpoints(
-            &json!([{"service": "ollama", "url": server.url, "group": "gpu1", "model": "m"}]).to_string(),
+    async fn a_card_does_not_go_to_a_row_of_another_connection_with_the_same_name() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        let mut rows = router.rows(&[("gemma", false, false)], None, LeaseClass::Interactive, 4, &["gemma"]);
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows.clone()));
+        let state = chat.context.clone();
+        let made = TurnModels::resolve(&state, Some("gemma")).unwrap();
+        let mut card = json!({"kind": ai_host_contract::contract::HOST_TOOL_KIND, "operation_id": "op", "arguments": {"reads": true}});
+        stamp_card_row(&mut card, &made.served());
+        assert_eq!(card[CARD_ROW_FIELD], "router/gemma");
+
+        rows = crate::testing::rows_of(json!([
+            {"service": "openai", "url": "https://api.example.com/v1", "model": "gpt-x", "id": "gpt", "connection": "cloud"},
+            {"service": "openai", "url": "https://api.example.com/v1", "model": "gemma-x", "id": "gemma", "connection": "cloud"},
+        ]));
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let mut follow = TurnModels::resolve(&state, Some("gpt")).unwrap();
+        assert!(!follow.follow_on(&state, followup_row(&card).unwrap().as_deref()), "cloud/gemma is not router/gemma");
+        assert!(!runs_on_named_row(&card, &follow));
+        let mut on_gemma = TurnModels::resolve(&state, Some("gemma")).unwrap();
+        assert!(!on_gemma.follow_on(&state, Some("router/gemma")) && !runs_on_named_row(&card, &on_gemma), "not even when the turn names it");
+    }
+
+    /// SE-33: on a bundle that may reach a hosted API, no row a card may name is
+    /// known until AI-Router says which answered: an AI-Router that sends no
+    /// `X-AI-Row` leaves a card that goes nowhere; and a card of a bundle that has
+    /// come to reach a hosted API since is withheld.
+    #[tokio::test]
+    async fn a_bundle_that_reaches_out_with_no_row_said_hands_on_nothing() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("mixed", true, true)], None, LeaseClass::Interactive, 4, &[])));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        step(&state, &models).await.0.unwrap();
+        assert_eq!(models.answered(), None, "no X-AI-Row");
+        let mut card = json!({"kind": ai_host_contract::contract::HOST_TOOL_KIND, "operation_id": "op", "arguments": {"reads": true}});
+        stamp_card_row(&mut card, &models.served());
+        assert!(models.card_row().label.contains("答えた行が分からない"), "{:?}", models.card_row());
+        let mut follow = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        assert!(!follow.follow_on(&state, followup_row(&card).unwrap().as_deref()));
+        assert!(!runs_on_named_row(&card, &follow), "the same unknown is no row");
+
+        // Made on the bundle while it stayed on the operator's network, clicked once it reaches out.
+        let mut local = json!({"kind": ai_host_contract::contract::HOST_TOOL_KIND, "operation_id": "op2", "arguments": {"reads": true}});
+        stamp_card_row(&mut local, "router/mixed");
+        let mut follow = TurnModels::resolve(&state, Some("mixed")).unwrap();
+        assert!(!follow.follow_on(&state, Some("router/mixed")) && !runs_on_named_row(&local, &follow));
+    }
+
+    /// A step on AI-Router is not cut while AI-Router tells of its waits, however
+    /// long they last in all; one that hears nothing for the time is given up.
+    #[tokio::test]
+    async fn a_step_waits_while_ai_router_says_something_and_not_longer() {
+        let router = FakeRouter::start().await;
+        router.wait_first(&[3, 2, 1]);
+        router.wait_every(Duration::from_millis(250));
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(router.rows_waiting(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"], Duration::from_millis(600))));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(step(&state, &models).await.0.unwrap().content, "はい", "four waits of 250 ms, a second in all, past the 600 ms");
+        assert!(started.elapsed() >= Duration::from_millis(900), "{:?}", started.elapsed());
+
+        let quiet = FakeRouter::start().await;
+        quiet.silent_for(Duration::from_secs(5));
+        let chat = test_chat();
+        chat.settings.edit(|layer| layer.llm_rows = Some(quiet.rows_waiting(&[("row", false, false)], None, LeaseClass::Interactive, 4, &["row"], Duration::from_millis(400))));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        let started = std::time::Instant::now();
+        let error = step(&state, &models).await.0.unwrap_err();
+        assert!(error.contains("said nothing"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    }
+
+    /// The place among the token's calls goes back when a step ends, fails or is
+    /// stopped; a step stopped while it waits for one asks AI-Router nothing.
+    #[tokio::test]
+    async fn the_place_of_a_call_goes_back_however_the_step_ends() {
+        let router = FakeRouter::start().await;
+        let chat = test_chat();
+        let rows = router.rows(&[("row", false, false)], None, LeaseClass::Interactive, 1, &["row"]);
+        let calls = rows[0].router_link().unwrap().calls.clone();
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        step(&state, &models).await.0.unwrap();
+        assert_eq!(calls.available_permits(), 1, "after an answer");
+        router.fail_with("rows_busy");
+        let error = step(&state, &models).await.0.unwrap_err();
+        assert_eq!(error, "AI-Router failed the step: rows_busy", "the code, not the message");
+        assert_eq!(calls.available_permits(), 1, "after a failure");
+
+        // Stopped while it waits for the place: nothing is asked, and the place it never had stays the holder's.
+        let held = calls.clone().try_acquire_owned().unwrap();
+        let asked = router.seen().len();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let waiting = tokio::spawn({
+            let (state, models, stop) = (state.clone(), models.clone(), stop.clone());
+            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, true, None, Some(1)).await }).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        stop.cancel();
+        let reply = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("the stop ends the wait").unwrap().unwrap();
+        assert!(reply.content.is_empty());
+        assert_eq!(router.seen().len(), asked, "AI-Router was not asked");
+        drop(held);
+        assert_eq!(calls.available_permits(), 1);
+
+        // Stopped while AI-Router says nothing: the place goes back.
+        router.silent_for(Duration::from_secs(30));
+        let stop = tokio_util::sync::CancellationToken::new();
+        let running = tokio::spawn({
+            let (state, models, stop) = (state.clone(), models.clone(), stop.clone());
+            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, true, None, Some(1)).await }).await }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(calls.available_permits(), 0, "held while the step runs");
+        stop.cancel();
+        tokio::time::timeout(Duration::from_secs(5), running).await.expect("the stop ends the step").unwrap().unwrap();
+        assert_eq!(calls.available_permits(), 1, "after a stop");
+    }
+
+    /// A step on AI-Router is guessed before it runs (AI-Router says what it read
+    /// at the end), and what it read is `message_delta`'s, on the gauge and in the
+    /// reply.
+    #[tokio::test]
+    async fn what_a_step_on_ai_router_read_is_said_at_its_end() {
+        let router = FakeRouter::start().await;
+        router.read(1234);
+        let chat = test_chat();
+        let mut rows = router.rows(&[("gemma", false, false)], None, LeaseClass::Interactive, 4, &["gemma"]);
+        rows[0].wire.context_length = Some(8192);
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows));
+        let state = chat.context.clone();
+        let models = TurnModels::resolve(&state, Some("gemma")).unwrap();
+        assert!(!models.says_prompt_first(), "AI-Router says it at the end");
+        let (reply, _) = step(&state, &models).await;
+        let usage = reply.unwrap().usage.expect("the step's usage");
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.context_length), (1234, 2, Some(8192)));
+    }
+    /// An Anthropic stream at `/v1/messages`, the one a test set (`said`), its
+    /// answer said to be the row `row`'s; nothing else is answered.
+    async fn one_stream(said: Arc<parking_lot::Mutex<String>>, row: &'static str) -> String {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            post(move || {
+                let said = said.lock().clone();
+                async move { axum::response::Response::builder().header("content-type", "text/event-stream").header("x-ai-row", row).body(axum::body::Body::from(said)).unwrap() }
+            }),
         );
-        let row = ai_router_core::config::llm_models(&rows, &Default::default()).remove(0);
-        let result = endless_server::within(analyze_image(&state, &row, 1000, b"x", "image/png", "q")).await;
-        assert!(result.unwrap_err().contains("larger than"));
-        server.assert_read_at_most(AI_RESPONSE_MAX_BYTES);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    /// An Anthropic stream that thinks, writes, and calls a tool; what it read is
+    /// in `message_start` (`start`) and in `message_delta` (`delta`).
+    fn thinking_stream(start: u64, delta: Option<u64>) -> String {
+        let event = |data: Value| format!("event: {}\ndata: {data}\n\n", data["type"].as_str().unwrap());
+        let mut usage = json!({"output_tokens": 5});
+        if let Some(read) = delta {
+            usage["input_tokens"] = json!(read);
+        }
+        [
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": start, "output_tokens": 1}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "考える"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "ping"}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "書きます"}}),
+            json!({"type": "content_block_stop", "index": 1}),
+            json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "write_file", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"path\": \"a.md\", \"content\": \"x\\ny\"}"}}),
+            json!({"type": "content_block_stop", "index": 2}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": usage}),
+            json!({"type": "message_stop"}),
+        ]
+        .into_iter()
+        .map(event)
+        .collect()
+    }
+
+    /// The loop of `router_call` around `llm-wire`'s reader of an Anthropic stream
+    /// is a copy of `llm-wire`'s own (until L2): the two make the same reply and
+    /// the same events of the same stream. Where they part is what L2 is for:
+    /// what AI-Router says was read in `message_delta`, which `llm-wire` does not
+    /// read yet (when this part fails, L2 has come, and the copy goes).
+    #[tokio::test]
+    async fn the_readers_of_the_stream_agree() {
+        let said = Arc::new(parking_lot::Mutex::new(String::new()));
+        let url = one_stream(said.clone(), "test/anthropic").await;
+        let chat = test_chat();
+        let mut direct = crate::testing::rows_of(json!([{"service": "anthropic", "url": url, "model": "m", "id": "anthropic", "context_length": 8192}])).remove(0);
+        direct.label = "direct".to_string();
+        let mut routed = FakeRouter::away().rows(&[("m", false, false)], None, LeaseClass::Interactive, 4, &["m"]).remove(0);
+        routed.wire.url = url.clone();
+        routed.wire.context_length = Some(8192);
+        chat.settings.edit(|layer| layer.llm_rows = Some(vec![direct.clone(), routed.clone()]));
+        let state = chat.context.clone();
+        let run = |row: ModelRow| {
+            let state = state.clone();
+            async move {
+                let models = TurnModels::resolve(&state, Some(&row.id)).unwrap();
+                let (reply, events) = step(&state, &models).await;
+                (format!("{:?}", reply.unwrap()), events)
+            }
+        };
+
+        // Anthropic's own form: what was read comes first.
+        *said.lock() = thinking_stream(77, None);
+        let (by_wire, wire_events) = run(direct.clone()).await;
+        let (by_router, router_events) = run(routed.clone()).await;
+        assert_eq!(by_router, by_wire, "the same reply");
+        assert_eq!(router_events, wire_events, "the same events");
+        assert!(by_wire.contains("prompt_tokens: 77") && by_wire.contains("write_file") && by_wire.contains("考える") && by_wire.contains("ToolCalls"), "{by_wire}");
+
+        // AI-Router's form: 0 first, what was read at the end.
+        *said.lock() = thinking_stream(0, Some(77));
+        let (by_wire, wire_events) = run(direct).await;
+        let (by_router, router_events) = run(routed).await;
+        assert_eq!(by_router.replace("prompt_tokens: 77", "prompt_tokens: 0"), by_wire, "the same reply but what was read");
+        assert!(by_router.contains("prompt_tokens: 77") && by_wire.contains("prompt_tokens: 0"), "llm-wire does not read message_delta's count yet (L2): {by_wire}");
+        let not_read = |events: Vec<Value>| events.into_iter().filter(|event| event["type"] != "context").collect::<Vec<_>>();
+        assert_eq!(not_read(router_events), not_read(wire_events), "the same events but the gauge's 0");
     }
 }

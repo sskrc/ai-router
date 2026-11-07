@@ -1,15 +1,15 @@
-//! The models' state the loop calls with, and whether a model the server lacks
-//! is fetched for it (ai-router-2026-11-01.md section 6).
+//! What the servers of the external APIs a turn calls itself said of their
+//! models, kept a while (`llm-wire`'s `ModelCatalog`): the window, pictures,
+//! thinking, and what a server refused (chat-product-split-2026-11-07.md
+//! section 2).
 //!
-//! RAG-System pulls an Ollama model that is not on its server, with the
-//! progress the screen shows (`Pulling`). AI-Router never fetches a model on
-//! a caller's request: what its servers hold is the operator's to decide, so a
-//! turn on a row whose model is missing fails with the reason (`Refusing`),
-//! as the compatible API does.
+//! The chat never fetches a model: a connection to an external API names the
+//! models it has. A row of AI-Router's is not asked here at all: what it offers
+//! is what AI-Router's capabilities said (`rows`).
 
 use super::*;
 use llm_wire::llm::{LlmClient, ModelCatalog, ReplySink};
-use llm_wire::ollama::{Ollama, PullModel, Pulls};
+use llm_wire::ollama::{Ollama, PullModel};
 use std::future::Future;
 
 /// A server that is never asked to fetch a model.
@@ -22,35 +22,11 @@ impl PullModel for RefusePull {
     }
 }
 
-/// The models' catalog of a loop: one that fetches what is missing, or one that
-/// does not.
-pub enum ChatCatalog {
-    Pulling(Arc<ModelCatalog<Pulls>>),
-    Refusing(Box<ModelCatalog<RefusePull>>),
-}
-
-/// Every catalog asks an Ollama for the process's window
-/// (`config::ollama_window`), so each call of a row asks for the same one.
-impl Default for ChatCatalog {
-    fn default() -> Self {
-        Self::Pulling(Arc::new(ModelCatalog::new(Pulls::default()).with_ollama_window(ai_router_core::config::ollama_window())))
-    }
-}
+/// The models' catalog of a loop: one that fetches nothing.
+#[derive(Default)]
+pub struct ChatCatalog(ModelCatalog<RefusePull>);
 
 impl ChatCatalog {
-    /// A catalog that fetches nothing.
-    pub fn refusing() -> Self {
-        Self::Refusing(Box::new(ModelCatalog::new(RefusePull).with_ollama_window(ai_router_core::config::ollama_window())))
-    }
-
-    /// The pulls running now, when this catalog fetches models.
-    pub fn pulls(&self) -> Option<&Pulls> {
-        match self {
-            Self::Pulling(catalog) => Some(catalog.puller()),
-            Self::Refusing(_) => None,
-        }
-    }
-
     pub async fn chat(
         &self,
         client: &LlmClient,
@@ -60,37 +36,14 @@ impl ChatCatalog {
         sink: &mut impl ReplySink,
         stop: impl Future<Output = ()>,
     ) -> Result<AssistantReply, String> {
-        match self {
-            Self::Pulling(catalog) => client.chat(catalog, messages, tools, stream, sink, stop).await,
-            Self::Refusing(catalog) => client.chat(catalog.as_ref(), messages, tools, stream, sink, stop).await,
-        }
-    }
-
-    pub async fn facts(&self, client: &LlmClient) -> Result<(), String> {
-        match self {
-            Self::Pulling(catalog) => client.facts(catalog.as_ref()).await.map(|_| ()),
-            Self::Refusing(catalog) => client.facts(catalog.as_ref()).await.map(|_| ()),
-        }
+        client.chat(&self.0, messages, tools, stream, sink, stop).await
     }
 
     pub async fn image_capability(&self, client: &LlmClient) -> Result<bool, String> {
-        match self {
-            Self::Pulling(catalog) => client.image_capability(catalog.as_ref()).await,
-            Self::Refusing(catalog) => client.image_capability(catalog.as_ref()).await,
-        }
+        client.image_capability(&self.0).await
     }
 
     pub async fn window(&self, client: &LlmClient) -> Option<u64> {
-        match self {
-            Self::Pulling(catalog) => client.window(catalog.as_ref()).await,
-            Self::Refusing(catalog) => client.window(catalog.as_ref()).await,
-        }
-    }
-
-    pub async fn describe_image(&self, client: &LlmClient, prompt: &str, bytes: &[u8], mime: Option<&str>, timeout: Duration) -> Result<String, String> {
-        match self {
-            Self::Pulling(catalog) => client.describe_image(catalog.as_ref(), prompt, bytes, mime, timeout).await,
-            Self::Refusing(catalog) => client.describe_image(catalog.as_ref(), prompt, bytes, mime, timeout).await,
-        }
+        client.window(&self.0).await
     }
 }

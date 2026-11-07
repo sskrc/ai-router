@@ -4,7 +4,9 @@
 //!
 //! - `cli`: `ai_chat serve` and the admin's commands on the tokens.
 //! - `config`: the file (`/etc/ai-chat/ai-chat.toml`): `[server]`, `[router]`,
-//!   `[turns]`, `[harness]`.
+//!   `[[connections]]`, `[turns]`, `[harness]`.
+//! - `connections`: where a turn's model is called: AI-Router, and the external
+//!   APIs the server calls itself (C2).
 //! - `db`, `tokens`, `policy`: `chat.db`, the chat's tokens and what each may
 //!   do (section 3 of the plan), with the AI-Router token bound to each.
 //! - `api`, `cors`, `limits`: the HTTP side, `GET /healthz` and the token layer.
@@ -12,13 +14,13 @@
 //!
 //! The steps after this one fill what is still missing, and until they do the
 //! place each fills answers that it is not there yet (`api::not_yet`): the
-//! connections and the compatible API with its headers (C2), the media and
-//! generation tools (C3), the chat's files (C4), the short tokens (C5) and the
-//! capabilities (C6).
+//! media and generation tools (C3), the chat's files (C4), the short tokens
+//! (C5) and the capabilities (C6).
 
 pub mod api;
 pub mod cli;
 pub mod config;
+pub mod connections;
 pub mod cors;
 pub mod db;
 pub mod error;

@@ -252,7 +252,7 @@ pub fn reads_storage(index: &ToolIndex, name: &str, arguments: &Value) -> bool {
     }
 }
 
-/// For a row whose reads wait for a click (`LlmModel::confirm_reads`,
+/// For a row whose reads wait for a click (`ModelRow::confirm_reads`,
 /// security-review-fixes-2026-10-06.md SR-25), the card that stands in for a
 /// read tool's call, unless the policy runs it now (full access, or "always
 /// allow" for that tool). `None`: dispatch the call as usual.
@@ -271,7 +271,7 @@ pub fn reads_storage(index: &ToolIndex, name: &str, arguments: &Value) -> bool {
 /// child's own model reads the result (SD-73).
 pub fn read_confirmation_card_seen_by(
     index: &ToolIndex,
-    row: &ai_router_core::config::LlmModel,
+    row: &CardRow,
     seen_by: &[&str],
     confirm: bool,
     call: &ToolCall,
@@ -540,8 +540,7 @@ mod tests {
 #[cfg(test)]
 mod read_confirmation_tests {
     use super::*;
-    use crate::testing::{files_hosts, test_chat_with_files as test_chat};
-    use ai_router_core::config::{llm_models, parse_ai_endpoints, RowReach};
+    use crate::testing::{files_hosts, rows_of, test_chat_with_files as test_chat};
 
     fn call(name: &str, arguments: Value) -> ToolCall {
         ToolCall {
@@ -552,51 +551,35 @@ mod read_confirmation_tests {
     }
 
     /// What `read_confirmation_card_seen_by` makes for a row that sees its result alone.
-    fn read_confirmation_card(row: &ai_router_core::config::LlmModel, confirm: bool, call: &ToolCall, step: usize, selected_parent_path: &str, policy: &ApprovalPolicy, language: language::Language) -> Option<ToolResult> {
+    fn read_confirmation_card(row: &CardRow, confirm: bool, call: &ToolCall, step: usize, selected_parent_path: &str, policy: &ApprovalPolicy, language: language::Language) -> Option<ToolResult> {
         read_confirmation_card_seen_by(&files_hosts().index(), row, &[row.id.as_str()], confirm, call, step, selected_parent_path, policy, language)
     }
 
-    fn state_with_row(url: &str, confirm_reads: Option<bool>) -> ChatContext {
+    /// The card row of a row `id` whose connection confirms reads.
+    fn card_row(id: &str, label: &str, confirm_reads: bool) -> CardRow {
+        CardRow { id: id.to_string(), label: label.to_string(), confirm_reads }
+    }
+
+    fn state_with_row(confirm_reads: bool) -> ChatContext {
         let chat = test_chat();
-        let mut row = json!({"service": "ollama", "url": url, "group": "remote1", "model": "m", "id": "row"});
-        if let Some(confirm) = confirm_reads {
-            row["confirm_reads"] = json!(confirm);
-        }
-        chat.settings.edit(|layer| layer.ai_endpoints = Some(parse_ai_endpoints(&json!([row]).to_string())));
+        chat.settings.edit(|layer| layer.llm_rows = Some(rows_of(json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m", "id": "row", "confirm_reads": confirm_reads}]))));
         chat.context
     }
 
-    /// security-review-fixes-2026-10-06.md SR-25: a row on another node asks for
-    /// each read by default; this machine's and a hosted API's do not; the
-    /// row's own setting wins either way.
+    /// SR-25: whether a read waits for a click is the connection's, and the
+    /// turn's card names its row, as it runs on it (`TurnModels::card_row`).
     #[test]
-    fn a_row_on_another_node_confirms_reads_by_default() {
-        let rows = |spec: Value| llm_models(&parse_ai_endpoints(&spec.to_string()), &Default::default());
-        let models = rows(json!([
-            {"service": "ollama", "url": "http://100.119.12.1:28090/ollama", "group": "remote1", "model": "a"},
-            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "b"},
-            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "c"},
-            {"service": "ollama", "url": "http://100.119.12.1:11434", "group": "remote1", "model": "d", "confirm_reads": false},
-            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "e", "confirm_reads": true},
-        ]));
-        assert_eq!(models[0].reach(), RowReach::OtherNode);
-        let confirms = models.iter().map(|row| row.confirm_reads).collect::<Vec<_>>();
-        assert_eq!(confirms, [true, false, false, false, true]);
-        // Written back as set, and an unset one stays unset.
-        let endpoints = parse_ai_endpoints(
-            &json!([{"service": "ollama", "url": "http://x:1", "group": "g", "model": "m", "confirm_reads": false},
-                    {"service": "ollama", "url": "http://x:1", "group": "g", "model": "n"}]).to_string(),
-        );
-        assert_eq!(serde_json::to_value(&endpoints[0]).unwrap()["confirm_reads"], json!(false));
-        assert!(serde_json::to_value(&endpoints[1]).unwrap().get("confirm_reads").is_none());
+    fn whether_a_read_waits_is_the_connections() {
+        let state = state_with_row(true);
+        let models = TurnModels::resolve(&state, Some("row")).unwrap();
+        assert_eq!(models.card_row(), card_row("test/row", "m", true));
+        let state = state_with_row(false);
+        assert!(!TurnModels::resolve(&state, Some("row")).unwrap().card_row().confirm_reads);
     }
 
     #[test]
     fn only_reads_become_cards_and_the_policy_still_applies() {
-        let row = llm_models(&parse_ai_endpoints(
-            &json!([{"service": "ollama", "url": "http://100.119.12.1:11434", "group": "remote1", "model": "m", "id": "row"}]).to_string(),
-        ), &Default::default())
-        .remove(0);
+        let row = card_row("row", "m", true);
         let ask = ApprovalPolicy::default();
         let card = read_confirmation_card(&row, true, &call("read_file", json!({"target": "/a.txt"})), 3, "/", &ask, language::Language::Ja)
             .expect("a card");
@@ -636,10 +619,7 @@ mod read_confirmation_tests {
     /// answer for every one of them, not only the key the schema declares.
     #[test]
     fn run_code_inputs_under_any_alias_key_are_a_read() {
-        let row = llm_models(&parse_ai_endpoints(
-            &json!([{"service": "ollama", "url": "http://100.119.12.1:11434", "group": "remote1", "model": "m", "id": "row"}]).to_string(),
-        ), &Default::default())
-        .remove(0);
+        let row = card_row("row", "m", true);
         let ask = ApprovalPolicy::default();
         for key in RUN_CODE_INPUT_KEYS {
             for value in [json!(["/a.csv"]), json!("/a.csv"), json!([{"path": "/a.csv"}])] {
@@ -662,14 +642,7 @@ mod read_confirmation_tests {
     /// parent's own reads have a key of their own.
     #[test]
     fn a_childs_read_card_names_the_parents_row_and_is_keyed_by_the_rows() {
-        let rows = llm_models(&parse_ai_endpoints(
-            &json!([
-                {"service": "ollama", "url": "http://100.119.12.1:11434", "group": "remote1", "model": "remote-model", "id": "parent"},
-                {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "local", "model": "local-model", "id": "child", "confirm_reads": false},
-                {"service": "ollama", "url": "http://100.119.12.2:11434", "group": "remote2", "model": "other-model", "id": "other"},
-            ])
-            .to_string(),
-        ), &Default::default());
+        let rows = [card_row("parent", "remote-model", true), card_row("child", "local-model", false), card_row("other", "other-model", true)];
         let (parent, child, other) = (&rows[0], &rows[1], &rows[2]);
         assert!(parent.confirm_reads && !child.confirm_reads && other.confirm_reads);
         let ask = ApprovalPolicy::default();
@@ -695,7 +668,7 @@ mod read_confirmation_tests {
         assert_eq!(pending["approval_key"], "read_tool:child+parent:read_file");
 
         let allowed = ApprovalPolicy { full_access: false, auto_kinds: ["read_tool:child+parent:read_file".to_string()].into() };
-        let card_for = |row: &ai_router_core::config::LlmModel, seen: &[&str], policy: &ApprovalPolicy| {
+        let card_for = |row: &CardRow, seen: &[&str], policy: &ApprovalPolicy| {
             read_confirmation_card_seen_by(&files_hosts().index(), row, seen, true, &read, 1, "/", policy, language::Language::Ja)
         };
         assert!(card_for(parent, &["parent", "child"], &allowed).is_none());
@@ -723,7 +696,7 @@ mod read_confirmation_tests {
     /// the approved card reads and passes the result on.
     #[tokio::test]
     async fn the_parent_loop_reads_only_after_the_click() {
-        let state = state_with_row("http://100.119.12.1:11434", None);
+        let state = state_with_row(true);
         let ask = ApprovalPolicy::default();
         let list = call("list_files", json!({"target": "/"}));
         let result = conversation_route(&state, &list, &ask).await;
@@ -736,8 +709,8 @@ mod read_confirmation_tests {
         assert_eq!(outcome["action"], READ_TOOL_KIND);
         assert!(outcome["context"].as_str().unwrap_or("").contains("list_files の結果"), "{outcome}");
 
-        // A row on this machine reads at once.
-        let local = state_with_row("http://127.0.0.1:11434", None);
+        // A connection that does not confirm reads reads at once.
+        let local = state_with_row(false);
         let result = conversation_route(&local, &list, &ask).await;
         assert!(result.pending_operation.is_none());
     }
@@ -755,7 +728,7 @@ mod stopped_card_tests {
     async fn an_automatic_run_ends_with_the_turn() {
         // A deployment with a web search (the machine says where it is).
         let deployment = FixedDeployment { search: SearchConfig { enabled: true, url: "http://127.0.0.1:1".to_string(), ..SearchConfig::default() }, ..FixedDeployment::default() };
-        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment, ..Default::default() }), ..test_chat().context };
+        let state = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment }), ..test_chat().context };
         let pending = pending_operation(
             WEB_SEARCH_KIND,
             json!({"tool": "web_search", "arguments": {"query": "x"}}),

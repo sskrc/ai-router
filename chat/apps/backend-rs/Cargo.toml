@@ -7,13 +7,14 @@
 #
 # Until then the harness and the server read crates of AI-Router by a path that
 # leaves `chat/`: `ai-contract`, `ai-router-client`, `llm-wire` (the ones the chat
-# is to read) and `ai-router-core`, which C2 and B1 take away. `guards.rs` of the
-# harness lists them, with the step that ends each.
+# is to read) and `ai-router-core`'s foundations, which B1 takes away. `guards.rs`
+# of the harness lists them, with the step that ends each.
 #
-# AI-Router's workspace (`apps/backend-rs`) does not hold the harness and the
-# host contract: its router (`turns`) reads the harness by a path dependency until
-# A1 takes `turns` out. A package is claimed by the nearest `[workspace]` above
-# it, and `chat/` is not under `apps/backend-rs`, so the two workspaces do not meet.
+# AI-Router's workspace (`apps/backend-rs`) reads nothing of `chat/`: its router's
+# `turns` reads a frozen copy of the harness and the host contract
+# (`apps/backend-rs/router/turns-frozen`) until A1 takes `turns` out. A package is
+# claimed by the nearest `[workspace]` above it, and `chat/` is not under
+# `apps/backend-rs`, so the two workspaces do not meet.
 [workspace]
 members = ["harness", "host-contract", "server"]
 resolver = "2"

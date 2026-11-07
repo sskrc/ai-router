@@ -69,6 +69,7 @@ dependencies = [
 name = "ai-harness"
 version = "0.2.0"
 dependencies = [
+ "ai-contract",
  "ai-host-contract",
  "ai-router-core",
  "async-trait",
@@ -81,6 +82,7 @@ dependencies = [
  "libc",
  "llm-wire",
  "parking_lot",
+ "proc-macro2",
  "regex",
  "reqwest",
  "rust-mcp-sdk",

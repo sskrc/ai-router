@@ -174,34 +174,70 @@ impl ChatFiles for MemoryFiles {
     }
 }
 
-/// Every server answers, but the ones a test says are down.
+/// The machine of a test: the deployment it says.
 #[derive(Default)]
 pub struct AllUp {
     pub deployment: FixedDeployment,
-    pub(crate) down: Mutex<Vec<(String, String)>>,
-}
-
-impl AllUp {
-    /// The server of `service` at `url` does not answer from now on.
-    pub fn down(&self, service: &str, url: &str) {
-        self.down.lock().unwrap().push((service.to_string(), url.to_string()));
-    }
-}
-
-impl ai_router_core::row_choice::RowLiveness for AllUp {
-    fn answers(&self, service: &str, url: &str) -> bool {
-        !self.down.lock().unwrap().iter().any(|(down, at)| down == service && at.trim_end_matches('/') == url.trim_end_matches('/'))
-    }
 }
 
 impl Reachability for AllUp {
     fn deployment(&self) -> &dyn Deployment {
         &self.deployment
     }
+}
 
-    fn music_capabilities(&self, _: &str, _: &str) -> Option<ai_router_core::ai_service_client::music::MusicCapabilities> {
-        None
+/// A row as a call reads it: `model` of `provider` at `url`, nothing else said.
+pub fn wire_row(id: &str, provider: llm_wire::llm::LlmProvider, url: &str, model: &str) -> llm_wire::llm::LlmRow {
+    llm_wire::llm::LlmRow {
+        id: id.to_string(),
+        provider,
+        url: url.to_string(),
+        api_key: None,
+        model: model.to_string(),
+        temperature: None,
+        context_length: None,
+        images: None,
+        thinking: None,
+        thinking_level: None,
+        thinking_levels: Vec::new(),
+        thinking_wire: None,
     }
+}
+
+/// The models of an external API's connection (`test`, or `connection`), from
+/// the fields a test writes of each: `service` (`openai`, `anthropic`), `url`,
+/// `model`, and as it likes `id` (its name, else the model; the row's key is
+/// `test/<id>`), `connection`, `label`, `api_key`, `temperature`,
+/// `context_length`, `images`, `thinking`, `thinking_level`, `thinking_levels`
+/// and `confirm_reads` (else no).
+pub fn rows_of(spec: Value) -> Vec<ModelRow> {
+    spec.as_array()
+        .expect("rows are an array")
+        .iter()
+        .map(|row| {
+            let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+            fn parsed<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Option<T> {
+                row.get(key).cloned().map(|value| serde_json::from_value(value).expect("a value of the field"))
+            }
+            let model = text("model").expect("a row has a model");
+            let provider = llm_wire::llm::LlmProvider::of(&text("service").expect("a row has a service")).expect("a family of the wire");
+            let name = text("id").unwrap_or_else(|| model.clone());
+            let mut wire = wire_row(&name, provider, &text("url").expect("a row has a url"), &model);
+            wire.api_key = text("api_key");
+            wire.temperature = row.get("temperature").and_then(Value::as_f64);
+            wire.context_length = row.get("context_length").and_then(Value::as_u64);
+            wire.images = row.get("images").and_then(Value::as_bool);
+            wire.thinking = parsed(row, "thinking");
+            wire.thinking_level = parsed(row, "thinking_level");
+            wire.thinking_levels = ai_contract::thinking::offered_levels(parsed(row, "thinking_levels").unwrap_or_default());
+            let connection = text("connection").unwrap_or_else(|| "test".to_string());
+            let mut made = ModelRow::direct(&connection, &name, wire, row.get("confirm_reads").and_then(Value::as_bool).unwrap_or(false));
+            if let Some(label) = text("label") {
+                made.label = label;
+            }
+            made
+        })
+        .collect()
 }
 
 /// An app with no tools of its own, no storage and no converter.
@@ -293,8 +329,6 @@ pub fn test_chat() -> TestChat {
         settings: settings.clone(),
         clients: ai_router_core::http::Clients::new(None).unwrap(),
         llm_models: Default::default(),
-        llm_slots: Default::default(),
-        row_choice: Default::default(),
         liveness: liveness.clone(),
         pending: pending.clone(),
         chat_files: files.clone(),
@@ -316,7 +350,7 @@ const FILE_READS: [&str; 5] = ["list_files", "search_files", "read_file", "grep_
 
 /// The rows of `FakeFiles`' tools, reads first.
 pub fn files_rows() -> Vec<ToolSpec> {
-    use ai_router_core::tool_policy::ToolProvider as P;
+    use ai_contract::tool_policy::ToolProvider as P;
     fn target_of(args: &Value) -> Option<String> {
         ["target", "path"].iter().find_map(|key| args.get(key).and_then(Value::as_str)).map(str::to_string)
     }
@@ -458,6 +492,211 @@ pub async fn recording_model(replies: Vec<Value>) -> (String, Arc<Mutex<Vec<Valu
     (format!("http://{address}/v1"), seen)
 }
 
+/// The AI-Router token the tests' rows of AI-Router carry.
+#[cfg(test)]
+pub const ROUTER_TOKEN: &str = "air_bound-to-the-chat";
+
+/// A request the stand-in AI-Router was sent.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub path: String,
+    pub headers: axum::http::HeaderMap,
+    pub body: Value,
+}
+
+#[cfg(test)]
+impl Seen {
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
+    }
+}
+
+/// What the stand-in AI-Router answers.
+#[cfg(test)]
+#[derive(Default)]
+struct Script {
+    /// `X-AI-Row`.
+    row: Option<String>,
+    /// The waits told before the reply, when the request asks for them, and the
+    /// time between two of them.
+    waits: Vec<u64>,
+    wait_every: Duration,
+    /// How long it says nothing after its head, before anything else.
+    silence: Duration,
+    /// A thought and its signature before the text.
+    think: Option<(String, String)>,
+    /// A refusal: the status and the code.
+    refuse: Option<(u16, String)>,
+    /// An error event in place of the reply's end: its code.
+    fail: Option<String>,
+    /// What the step read, said at the end (`message_delta`).
+    read: u64,
+}
+
+/// AI-Router's compatible API in Anthropic's form (`POST /v1/messages`), as the
+/// harness's tests need it, in the form AI-Router writes it: it answers `はい`
+/// (after a thought, when told to), tells the waits it is given to a request
+/// that asks, says the row that answered, says what the step read in
+/// `message_delta` (its `message_start` holds 0, as AI-Router's does for a row
+/// that counts at the end), and keeps every request.
+#[cfg(test)]
+#[derive(Clone)]
+pub struct FakeRouter {
+    pub url: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    script: Arc<Mutex<Script>>,
+}
+
+#[cfg(test)]
+impl FakeRouter {
+    pub async fn start() -> Self {
+        use axum::routing::post;
+        let (seen, script): (Arc<Mutex<Vec<Seen>>>, Arc<Mutex<Script>>) = (Arc::default(), Arc::new(Mutex::new(Script { read: 42, ..Default::default() })));
+        let (kept, said) = (seen.clone(), script.clone());
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            post(move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let (kept, said) = (kept.clone(), said.clone());
+                async move {
+                    let stream = body["stream"] == true;
+                    let asks_waits = headers.get("x-ai-wait-events").and_then(|value| value.to_str().ok()) == Some("1");
+                    kept.lock().unwrap().push(Seen { path: "/v1/messages".to_string(), headers, body });
+                    let script = said.lock().unwrap();
+                    if let Some((status, code)) = &script.refuse {
+                        let error = json!({"type": "error", "error": {"type": "api_error", "code": code, "message": format!("{code} at http://127.0.0.1:1/secret")}});
+                        return axum::response::Response::builder().status(*status).header("content-type", "application/json").body(axum::body::Body::from(error.to_string())).unwrap();
+                    }
+                    let mut response = axum::response::Response::builder();
+                    if let Some(row) = &script.row {
+                        response = response.header("x-ai-row", row.as_str());
+                    }
+                    let mut blocks = Vec::new();
+                    if let Some((thought, signature)) = &script.think {
+                        blocks.push(json!({"type": "thinking", "thinking": thought, "signature": signature}));
+                    }
+                    blocks.push(json!({"type": "text", "text": "はい"}));
+                    if !stream {
+                        let message = json!({"type": "message", "role": "assistant", "content": blocks, "stop_reason": "end_turn", "usage": {"input_tokens": script.read, "output_tokens": 2}});
+                        return response.header("content-type", "application/json").body(axum::body::Body::from(message.to_string())).unwrap();
+                    }
+                    let event = |name: &str, data: Value| format!("event: {name}\ndata: {data}\n\n");
+                    // (the wait before the piece, the piece)
+                    let mut chunks: Vec<(Duration, String)> = Vec::new();
+                    if asks_waits && !script.waits.is_empty() {
+                        for ahead in &script.waits {
+                            chunks.push((script.wait_every, event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": ahead, "done": false}))));
+                        }
+                        chunks.push((script.wait_every, event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": 0, "done": true}))));
+                    }
+                    let mut text = event("message_start", json!({"type": "message_start", "message": {"usage": {"input_tokens": 0, "output_tokens": 1}}}));
+                    for (index, block) in blocks.iter().enumerate() {
+                        let kind = block["type"].as_str().unwrap();
+                        text.push_str(&event("content_block_start", json!({"type": "content_block_start", "index": index, "content_block": {"type": kind}})));
+                        if kind == "thinking" {
+                            text.push_str(&event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": block["thinking"]}})));
+                            text.push_str(&event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": block["signature"]}})));
+                        } else {
+                            text.push_str(&event("content_block_delta", json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": block["text"]}})));
+                        }
+                        text.push_str(&event("content_block_stop", json!({"type": "content_block_stop", "index": index})));
+                    }
+                    match &script.fail {
+                        Some(code) => text.push_str(&event("error", json!({"type": "error", "error": {"type": "overloaded_error", "code": code, "message": format!("{code} at http://127.0.0.1:1/secret")}}))),
+                        None => {
+                            text.push_str(&event("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": script.read, "output_tokens": 2}})));
+                            text.push_str(&event("message_stop", json!({"type": "message_stop"})));
+                        }
+                    }
+                    chunks.push((script.silence, text));
+                    let body = futures::stream::unfold(chunks.into_iter(), |mut chunks| async move {
+                        let (wait, piece) = chunks.next()?;
+                        tokio::time::sleep(wait).await;
+                        Some((Ok::<_, std::convert::Infallible>(bytes::Bytes::from(piece)), chunks))
+                    });
+                    response.header("content-type", "text/event-stream").body(axum::body::Body::from_stream(body)).unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { url: format!("http://{address}"), seen, script }
+    }
+
+    /// An AI-Router nothing listens at.
+    pub fn away() -> Self {
+        Self { url: "http://127.0.0.1:9".to_string(), seen: Arc::default(), script: Arc::default() }
+    }
+
+    pub fn answer_with_row(&self, row: &str) {
+        self.script.lock().unwrap().row = Some(row.to_string());
+    }
+
+    pub fn wait_first(&self, aheads: &[u64]) {
+        self.script.lock().unwrap().waits = aheads.to_vec();
+    }
+
+    /// The waits come `every` apart.
+    pub fn wait_every(&self, every: Duration) {
+        self.script.lock().unwrap().wait_every = every;
+    }
+
+    /// After its head, it says nothing for `silence`.
+    pub fn silent_for(&self, silence: Duration) {
+        self.script.lock().unwrap().silence = silence;
+    }
+
+    /// The reply ends with an error event of `code`.
+    pub fn fail_with(&self, code: &str) {
+        self.script.lock().unwrap().fail = Some(code.to_string());
+    }
+
+    /// What every step read, as `message_delta` says it.
+    pub fn read(&self, tokens: u64) {
+        self.script.lock().unwrap().read = tokens;
+    }
+
+    pub fn think(&self, thought: &str, signature: &str) {
+        self.script.lock().unwrap().think = Some((thought.to_string(), signature.to_string()));
+    }
+
+    pub fn refuse(&self, status: u16, code: &str) {
+        self.script.lock().unwrap().refuse = Some((status, code.to_string()));
+    }
+
+    pub fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    /// The rows of this AI-Router a turn may use, `(id, bundle, external)` each,
+    /// for `end_user` in `class`, with `places` calls at once and the rows the
+    /// token may name.
+    pub fn rows(&self, specs: &[(&str, bool, bool)], end_user: Option<&str>, class: ai_contract::lease::LeaseClass, places: usize, named: &[&str]) -> Vec<ModelRow> {
+        self.rows_waiting(specs, end_user, class, places, named, crate::router_call::ROUTER_IDLE)
+    }
+
+    /// [`Self::rows`], given up after `idle` without a byte.
+    pub fn rows_waiting(&self, specs: &[(&str, bool, bool)], end_user: Option<&str>, class: ai_contract::lease::LeaseClass, places: usize, named: &[&str], idle: Duration) -> Vec<ModelRow> {
+        let link = Arc::new(RouterLink {
+            end_user: end_user.map(str::to_string),
+            class,
+            calls: Arc::new(tokio::sync::Semaphore::new(places)),
+            named_rows: named.iter().map(|row| row.to_string()).collect(),
+            idle,
+        });
+        specs
+            .iter()
+            .map(|(name, bundle, external)| {
+                let id = ModelRow::key("router", name);
+                let mut wire = wire_row(&id, llm_wire::llm::LlmProvider::Anthropic, &self.url, name);
+                wire.api_key = Some(ROUTER_TOKEN.to_string());
+                ModelRow { id, name: name.to_string(), label: name.to_string(), connection: "router".to_string(), wire, confirm_reads: true, external: *external, up: true, tools: None, bundle: *bundle, via: Via::Router(link.clone()) }
+            })
+            .collect()
+    }
+}
+
 /// What a test says of one turn it drives (`drive`).
 #[derive(Default, Clone)]
 pub struct Turn {
@@ -479,7 +718,11 @@ pub struct Turn {
 /// of their cards, the loop, and the closing events. The events the screen
 /// was sent, and how the turn ended.
 pub async fn drive(state: &ChatContext, uid: u32, row: &str, turn: Turn) -> (Vec<Value>, TurnOutcome) {
-    let models = TurnModels::resolve(state, Some(row)).expect("the row is in the settings");
+    let mut models = TurnModels::resolve(state, Some(row)).expect("the row is in the settings");
+    // The turn that answers a card runs on the row the card named, when it can.
+    if let Some(named) = turn.followup.as_ref().and_then(|followup| state.chat.operation_runs.operation(uid, &followup.operation_id)).as_ref().and_then(followup_row) {
+        models.follow_on(state, named.as_deref());
+    }
     let language = language::Language::Ja;
     let approval = ApprovalPolicy { full_access: turn.full_access, auto_kinds: turn.auto_kinds.iter().cloned().collect() };
     let followup = operation_followup(state, uid, turn.followup.as_ref(), &models, language, &|_, _| Err("no storage".to_string()));
@@ -547,7 +790,7 @@ pub async fn click_card(state: &ChatContext, uid: u32, operation_id: &str) -> Re
 /// conversation.
 pub mod probe {
     use super::super::*;
-    use ai_router_core::tool_policy::ToolPolicy;
+    use ai_contract::tool_policy::ToolPolicy;
 
     /// A server written in Python (stdlib only). `<dir>/log` gets a line for
     /// each start (with its pid) and each request; `<dir>/delay` makes
