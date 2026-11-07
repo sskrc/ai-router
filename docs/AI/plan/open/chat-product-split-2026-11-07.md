@@ -148,6 +148,20 @@ ai-chat の中心は、組み込む先のアプリが**自分のツール**を�
 
 **AI-Router のどのトークンで呼ぶか。** チャットのトークンごとに、運用者が AI-Router のトークンを 1 つ結び付ける。こうすると、AI-Router の方針 (使えるモデル・外部 API・クラス・同時数) がアプリごとに効く。利用者は `X-AI-End-User` で分かる。
 
+**C1 で残した C2 の条件** ([chat-product-split-c1-2026-11-07.md](../../prs/chat-product-split-c1-2026-11-07.md))。C1 は、結び付けた AI-Router のトークンで capabilities を読み、互換 API の OpenAI の形を指す行を 1 本作ってハーネスに渡す (§6 の「実装で決めたこと (C1)」)。そのレビューで見つかり、C2 で塞ぐもの:
+
+- **束の行が替わったら確認を求め直す (SE-33)。** 束の名前が行の id になっているので、ハーネスの `card_row_id` と `runs_on_named_row` が常に通る。AI-Router が続きの呼び出しを束の別の行 (公開 API の行も含み得る) に回しても、承認した読み取りの結果がそこへ渡る。`X-AI-Row`・`X-AI-Prefer-Row` を使って、行が替わったら確認を求め直すか、行を固定して塞ぐ。
+- **トークンごとの同時数。** AI-Router の `turns` は、ターンの間ずっとトークンとクラスごとの `Permit` を持ち、多すぎれば始めに `429 too_many_running` で断れた。C1 にはそれが無い。結び付けた AI-Router のトークンの `concurrency` は互換 API の呼び出しごとに効くので、同じアプリの 5 つ目のターンが途中で 429 で失敗し、1 つのアプリが `max_running` を全部取れる。チャットのトークンの欄として同時数を持つ。
+- **クラスと答えた行。** `turn_started.class` は要求の `priority` か `interactive` のままで、AI-Router へ送っていない (効くのは結び付けたトークンの `default_class`)。`turn_started.row`・`turn_end.row` は答えた行でなく要求の名前で、SDK の `row_id` と RAG-System の `FsHost` が保存している。`X-AI-Row` から答えた行を埋め、`X-AI-Priority` を送る。
+- **互換 API の拡張と形。**
+  - `X-AI-End-User` (または `user`・`metadata.user_id`) を送る。チャットの `end_user_name` は ASCII でない名前も受けるが、R1 の見出しは ASCII だけ。本文の `metadata.user_id` で送るか、決まりを揃える (長さ 256・trim・制御文字なしは同じ)。
+  - `X-AI-Wait-Events` を使う。今は、ハーネスの `status` が AI-Router の順番待ちを映さない。
+  - Anthropic の形にして、思考の署名を運ぶ。OpenAI の形の要求では、AI-Router が `thinking_blocks` を読まない。
+  - 読み取りの確認 (`confirm_reads`、SR-25) を接続ごとに持つ。C1 は、AI-Router を使うこと自体を「別の所へ出す」と見なして、いつも確認を求める。
+  - `/props` への GET をやめる (AI-Router は 404 で答える)。
+  - サブエージェント (`task`) を出す。行が 1 つなので出ない。R5 と `/v1/models` から選ぶ。
+  - つながらないときの誤りの文から URL を外す。`llm-wire` の誤りの文 (`llm.rs` の `openai-compatible chat request failed for {model}: {error}`) が reqwest の誤りの URL を含み、AI-Router の URL がアプリに届く。`llm-wire` の側の直しと合わせる。
+
 ## 3. トークンと方針
 
 | 欄 | 置き場所 |
@@ -299,6 +313,16 @@ D2 の手順に倣う。分ける前に、依存の向きを同じリポジト�
 
 実装で決めたこと (C0、[chat-product-split-c0-2026-11-07.md](../../prs/chat-product-split-c0-2026-11-07.md)): 木は §6 のとおり (`chat/apps/backend-rs/{harness,host-contract}`・`chat/apps/{chat-ui,chat-sdk-ts,example-minimal-chat}`・`chat/deploy/{code-sandbox,yt-dlp}`)。Cargo の根は 2 つで、`chat/` が `apps/backend-rs` の下にないので `exclude` は要らず、ai-router の側は harness と host-contract を members から外して `router` が path 依存で読む。チャットの workspace は `cargo test --workspace --locked --all-features` で流す (host-contract の型の書き出しの試験が feature `ts` の下にあるため)。pnpm は `chat/` に 1 つで、`@sskrc/ai-router-types` は版で書き、`chat/package.json` の overrides が `link:../apps/ai-types` を名指す (P1 まで)。Release の crate の tarball は、host-contract をこれまでの場所に置いたまま、元を `chat/` から取る (S2 まで)。番人の例外は `ai-router-core` (C2・B1)・ai-types (P1)・e2e-kit (P4) で、外す段がその項目を消さないと試験が落ちる。
 
+実装で決めたこと (C1、[chat-product-split-c1-2026-11-07.md](../../prs/chat-product-split-c1-2026-11-07.md)):
+
+- **LLM の道 (C2 まで)。** ターンの初めに、結び付けた AI-Router のトークンで `GET /v1/capabilities` を読む (`ai-router-client`)。モデルが無ければ `404 model_not_found`、落ちていれば `503 model_down` で、AI-Router のターン API と同じ。そのうえで、互換 API の OpenAI の形 (`<router>/v1`) を指す行を 1 本作り、ハーネスに渡す。
+- **読み取りの確認。** その行の読み取りは、AI-Router がどこにあってもクリックを待つ (`confirm_reads`)。
+- **断られた結び付け。** AI-Router に断られた結び付けは、チャットのトークンごとに 60 秒覚えて送らない (AI-Router の足止めは送り元のアドレスごとなので)。結び付けを変えたら、すぐに試す。
+- **新しいコード。** `router_not_configured` (500)・`router_token_missing` (403)・`router_token_refused` (424)・`router_unavailable` (503)。運用者が直すまで続く誤りは、SDK と `ai-router-client` が一時的と読む状態 (502・503) にしない。
+- **名前。** CLI の語は AI-Router に合わせて `token`、設定のファイルは `/etc/ai-chat/ai-chat.toml`。設定は TOML とデータベースだけで、サーバー自身のコードは環境変数を読まない (core の部品が読むものは B1・G5)。
+- **URL。** ターン API の URL は今のコードと同じ `stream`・`stop`。プロンプトの文にあった `events`・`cancel` は誤りだった。
+- **後の段の道。** `/v1/capabilities`・`/v1/models`・`/v1/session-tokens`・`/v1/files…` は、埋める段まで `501 not_yet`。
+
 ### 配布
 
 | リポジトリ | Release の資産 |
@@ -366,22 +390,22 @@ RAG-System は、3 つのリポジトリ (ai-router・ai-chat・ui-kit) の Rele
 | R5 | `/v1/models`・`/v1/capabilities` が、ハーネスが使っているサーバーの答え (窓・画像・思考・ツールの呼び出し) を、ハーネスと同じ欄ごとの合わせ方 (画像はサーバーの答えを先・Anthropic の窓は表を先、など欄で違う。規則は `LlmClient` の中の 1 か所にあるものをそのまま使う) で出す。死活の巡回 (`liveness.rs`、`engine_info::warm` と同じ形) で、答えた LLM の行について `facts_without_pull`・`window`・`image_capability` を呼んで 1 か所に持ち、`models.rs`・`capabilities.rs` はそれを読む。ツールは Ollama の `/api/show` の `capabilities` の `"tools"`、llama-server は `/props` で確かめられる欄を調べる。サーバーが何も言わない行は null。管理画面は変えない | R4・L1 | |
 | L1 | AI-Router: `rag-core` から LLM の口を `llm-wire` に切り出す (順番待ちの部品に頼らない形)。Release の資産に入れる | | ✅ 2026-11-07。`llm`・`openai_compat`・`anthropic_compat`・`tool_draft` と `llm_call`・`ollama`・`keyed_locks` を `llm-wire` へ。行は `LlmRow` で受け、AI-Router は `LlmModel::wire()` で渡す。`ToolCall`・`ContextUsage` は `ai-contract` の `call` へ。core の再エクスポートは無し。試験: workspace 914 件 (core 304・`llm-wire` 83・router 341・harness 186。前は core 374 で計 901)・clippy 警告 0・番人 (`llm-wire` が `ai-contract` にしか頼らない・環境変数とクライアントを作らない・系統の見分けと Ollama の道は `llm-wire` の中だけ・上限つきの読み取りの 3 つの写しの試験が同じ)・`check-pack-crates.sh` (tarball の workspace で `llm-wire` の 83 件が通る)。記録 [chat-product-split-l1-2026-11-07.md](../../prs/chat-product-split-l1-2026-11-07.md) |
 | C0 | ai-router の中に `chat/` の木を作る。harness・host-contract・chat-ui・SDK・example・`deploy/code-sandbox`・`deploy/yt-dlp` を移す (`scripts/hashed-locks.py` の `PROJECTS` も)。自分の Cargo と pnpm の workspace を持たせ、`apps/` から読むものを番人で絞る | AI-Router の名前の段 (ai-router-rag-remnants の RN1〜RN7) |✅ 2026-11-07。`chat/apps/{backend-rs/{harness,host-contract},chat-ui,chat-sdk-ts,example-minimal-chat}`・`chat/deploy/{code-sandbox,yt-dlp}`。Cargo は 2 つの根 (`apps/backend-rs` は harness と host-contract を members に持たず、`router` が path 依存で読む。lock は 2 つに分かれ、版は動かず)、pnpm は `chat/` に 1 つ (ui-kit は `file:../vendor/…`、`@sskrc/ai-router-types` は `link:../apps/ai-types`)。番人は Rust の `harness/src/guards.rs` と画面の `chatWorkspaceBoundary.test.ts` (例外は `ai-router-core` が C2・B1、ai-types が P1、e2e-kit が P4 で外れる)。試験: ai-router の workspace 765 件 (core 304・`llm-wire` 83・router 341・contract 14・client 9・image 7+7)・チャットの workspace 191 件 (harness 187・host-contract 4、`--all-features`)・clippy 警告 0・`check-pack-crates.sh`・chat-ui 314・SDK 71・管理画面 47・chat-ui と例の `check:example`・`hashed-locks check`・文書の検査。記録 [chat-product-split-c0-2026-11-07.md](../../prs/chat-product-split-c0-2026-11-07.md) |
-| C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | |
-| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も | R1〜R5・L1・C1 | |
+| C1 | チャットサーバーのクレートとバイナリ (`chat/apps/backend-rs/server`)。`router/src/turns` のターン API・中継・`transcript_append`・つなぎ直しを写す (AI-Router の `turns` は A1 まで残す)。設定・トークンの表・管理の CLI・`/healthz` | C0 | ✅ 2026-11-08。`ai-chat-server` (バイナリ `ai_chat`)。URL・要求・出来事・コードは AI-Router のターン API と同じ。トークン `aic_…` と §3 のチャットの欄・結び付ける AI-Router のトークン・`ai_chat token create/set-policy/set-router-token/list/revoke`・`/etc/ai-chat/ai-chat.toml`。LLM は結び付けたトークンで capabilities を読み、互換 API の OpenAI の形の行 1 本で呼ぶ (§6 の「実装で決めたこと (C1)」、C2 の条件は §2)。レビューの指摘 (読み取りの確認・断られた結び付けの 60 秒・`max_running` の場所・番人が読まない所・期限切れのカード・置き場の権限・状態コード) を直した。試験: チャットの workspace 269 件を 3 回 (server 78・harness 187・host-contract 4)・clippy 警告 0・release の実行ファイルで CLI と `serve` を模擬の AI-Router につないで確かめた。記録 [chat-product-split-c1-2026-11-07.md](../../prs/chat-product-split-c1-2026-11-07.md) |
+| C2 | ハーネスの LLM の呼び出しを、接続の表と互換 API に替える (`llm-wire`)。トークンの `connections` で使える接続を絞る。順番待ちの部品への依存を外す。`tool_policy` など、AI-Router が読まなくなる `rag-core` の部品と、`ai-contract` の方針の型 (`ToolProvider`・`ToolPolicy`) をチャットの側へ移す。組み込みツールを絞る 4 段 (§3) と、その試験 (`router/src/turns/settings.rs`) も。**C1 で残した条件 (§2 の最後) を全部塞ぐ**: 束の行が替わったら確認を求め直す (SE-33)・チャットのトークンごとの同時数・答えた行 (`X-AI-Row`) とクラス (`X-AI-Priority`)・`X-AI-End-User`・`X-AI-Wait-Events`・Anthropic の形と思考の署名・`confirm_reads` を接続ごとに (C1 の暫定はいつも確認)・`/props`・サブエージェント・誤りの文の URL。C1 の口は `server/src/turns/upstream.rs` | R1〜R5・L1・C1 | |
 | C3 | メディアと生成の道具 (`turns/media.rs`。`generate_image`・`generate_music`・`cover_music` を含む) を `ai-router-client` の呼び出しに替える。`web_search` を AI-Router の `/v1/search` に向ける (サムネイルの取得と `searxng_url` の道は残す)。yt-dlp を移す | C1・W1 (ai-router-web-search) | |
-| C4 | チャットのファイルの置き場 (`router/src/files.rs` から写して、チャットのものとして直す) | C1 | |
+| C4 | チャットのファイルの置き場 (`router/src/files.rs` から写して、チャットのものとして直す)。C1 の注記: C1 はツールが作ったファイルをターンの終わりに消し、`files` の出来事の `not_kept` で知らせるだけ (`TurnFiles::settle`)。`turn_end.presented_files` と検索結果のサムネイルが、消えた `chat:<id>` を指したままになる。容量の検査と書き込みの間に鍵が無い (同じターンの道具が並んで書くと `files_bytes` を少し超えうる)。置き場を作るときに両方を塞ぐ。ターンの `input.files` と `/v1/files…` は今 `501 not_yet` | C1 | |
 | C5 | 短いトークンを移す (RS-9 の残りもここで見る) | C1 | |
 | C6 | チャットサーバーの `/v1/capabilities` (出す道具・接続の先のモデル・上限・死活)。`tools` は、トークンでも短いトークンでも、狭めた後の組を返す | C2 | |
 | C7 | 試験: `router/src/turns/tests.rs` (1,076 行) を写し、互換 API の模擬のサーバーで流す。ハーネスの試験はそのまま | C2〜C6 | |
-| B1 | 基盤を `chat/apps/backend-rs/base` に写し、`rag-core` への path 依存を外す。ずれて困るものには同じ形の試験を置く | C2 | |
+| B1 | 基盤を `chat/apps/backend-rs/base` に写し、`rag-core` への path 依存を外す。ずれて困るものには同じ形の試験を置く。C1 の注記: チャットサーバー自身のコードは環境変数を読まないが、使っている core の部品が読む (`logging::init` の `RUST_LOG`・`FS_LOG_FORMAT`、変換の子の `FS_CONVERTER_*`、Ollama の窓の `AI_OLLAMA_NUM_CTX_*` ほか)。写すときに、チャットの読む所を 1 つにする | C2 | |
 | P1 | `ai-types` を持ち主で分ける (チャットの型は `chat/apps/chat-types`)。生成の試験を合わせる | C0 | |
-| P2 | SDK をチャットサーバーに向け、名前を `@sskrc/chat-sdk` にする。`example-minimal-chat`・chat-ui の文書も | C5・C6 | |
+| P2 | SDK をチャットサーバーに向け、名前を `@sskrc/chat-sdk` にする。`example-minimal-chat`・chat-ui の文書も。C1 の注記: SDK は `files` の出来事の `event.files` しか読まず、`not_kept` を捨てている (`chat-sdk-ts/src/chat.ts`)。チャットサーバーは、C4 までターンのファイルを `not_kept` で知らせる。C1 の新しいコード (`router_not_configured` 500・`router_token_missing` 403・`router_token_refused` 424・`router_unavailable` 503・`not_yet` 501) を SDK の誤りの読み方 (`errors.ts` の `temporary`) と文書に入れる | C5・C6 | |
 | P4 | `e2e-kit` を `chat/apps/e2e-kit` に写す | C0 | |
 | G1 | chat-ui の文から RAG-System の道具と概念を外す。「できること」は capabilities とアプリが渡す項目から組み立てる (§7) | C6 | |
 | G2 | chat-ui が `userJobs` を読むのをやめ、道具の進みをチャットの型にする。`ChatModelRow`・`ThinkingLevel` もチャットの型へ | P1 | |
 | G3 | chat-ui の番人を置く。ハーネスの番人に小文字の `rag-system` と `RAG_` を足す | G1・G2・G4・G5 | |
 | G4 | chat-ui の試験の模擬の `/api/fs` を、作り物のアプリの道に替える | C0 | |
-| G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を ai-chat の名前 (`AI_CHAT_*`・`ai-chat-*`) に | B1 | |
+| G5 | チャットに移る名前 (`CONTAINER_LABEL`・`RAG_MCP_*`・`rag-mcp`・`rag-code-sandbox`・`rag-yt-dlp`・写した基盤の名前) を ai-chat の名前 (`AI_CHAT_*`・`ai-chat-*`) に。C1 の注記: チャットサーバーが core を通して読む環境変数 (ログの `FS_LOG_FORMAT`、`FS_CONVERTER_*` ほか、B1 の注記) も `AI_CHAT_*` にする。サンドボックスの像の既定の名前は、C1 から `ai-chat-code-sandbox:1` | B1 | |
 | D1 | チャットのリポジトリを作る: `filter-repo`・push・Release の資産への path 依存・CLAUDE.md と `docs/AI`・検査の道具・v0.1.0 の Release。手元の `~/Desktop/ai-chat` | C7・B1・P1・P2・P4・K2・G1〜G5・G9〜G11・RN9・N-2 の確認 | |
 | G6 | chat-ui が求める CSS 変数を取り決めとして文書にし、違う色のアプリで確かめる | D1 | |
 | G7 | ターン API と呼び手のツールの仕様の文書。Python の SDK (`apps/chat-sdk-py`)。口は TypeScript と同じ (ツールの登録・MCP の中継・会話の保存・短いトークン・試験の模擬) | D1 | |

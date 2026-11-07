@@ -1,0 +1,71 @@
+//! `ai_chat serve`: the database, the turns and the HTTP server.
+
+use crate::api::{self, AppState};
+use crate::config::Config;
+use crate::db::Db;
+use crate::error::{Error, Result};
+use ai_router_core::http::Clients;
+use std::sync::Arc;
+
+/// Serve until SIGINT or SIGTERM. The signals are handled here because a
+/// service that runs as PID 1 of its own PID namespace is not stopped by a
+/// SIGTERM nothing handles (`PrivatePIDs`).
+pub async fn serve(config: Config) -> Result<()> {
+    let db = Db::open(&config.server.data_dir)?;
+    let hidden = prepare_converters(&config);
+    let clients = Clients::new(None).map_err(Error::Invalid)?;
+    let turns = crate::turns::Turns::new(clients, &config, hidden);
+    // What the turns of the last run were writing went with them; the place is the server's user's alone.
+    crate::turns::ports::TurnFiles::prepare_place(&turns.scratch)?;
+    if turns.router.is_none() {
+        tracing::warn!("the configuration names no AI-Router ([router] url): every turn is refused");
+    }
+    let listener = tokio::net::TcpListener::bind(config.server.listen).await?;
+    tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the chat server is up");
+    let sweeper = tokio::spawn(sweep(turns.clone(), db.clone()));
+    let app = api::router(AppState { db, limits: Arc::default(), turns });
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stopped()).await?;
+    sweeper.abort();
+    tracing::info!("the chat server stopped");
+    Ok(())
+}
+
+/// What the converters and the stdio MCP servers the harness starts see and
+/// use, before the first one runs.
+///
+/// They are not to see the data directory (`chat.db` holds the AI-Router tokens
+/// bound to the chat's, and the turns' files are the callers'), and they run in
+/// a cgroup with a task and memory cap of its own when the unit delegates one
+/// (`Delegate=yes`). What else the configuration says to hide (`hide_paths`) is
+/// hidden from them too, and the places covered are returned for the stdio MCP
+/// servers, which are started in a mount namespace of their own and get the
+/// same cover (ai-router-security-review-2026-11-01.md RS-4).
+fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
+    let covered = ai_router_core::converter_sandbox::hide_data_dir_from_converters(&config.server.data_dir, &config.server.hide_paths);
+    ai_router_core::converter::prepare_cgroup();
+    covered
+}
+
+/// Once a minute, the turns that ended a while ago are forgotten, and the cards
+/// that ran out are taken out of `chat.db` with what they show.
+async fn sweep(turns: Arc<crate::turns::Turns>, db: Db) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        every.tick().await;
+        turns.sweep();
+        match db.run(|db| crate::turns::ports::sweep_cards(db, crate::util::now_ms())).await {
+            Ok(0) => {}
+            Ok(swept) => tracing::info!(swept, "cards that ran out were removed"),
+            Err(error) => tracing::warn!(%error, "the cards that ran out could not be removed"),
+        }
+    }
+}
+
+async fn stopped() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut terminate = signal(SignalKind::terminate()).expect("a SIGTERM handler");
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}

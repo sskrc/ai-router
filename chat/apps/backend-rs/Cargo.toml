@@ -1,20 +1,21 @@
 # The chat's crates: the loop of a turn and the tools it runs itself (harness),
-# and what an app that hosts a turn reads and writes (host-contract). Its own
-# Cargo workspace, because `chat/` is the tree of a repository of its own (D1 of
-# chat-product-split-2026-11-07.md); the server, the client and the foundation
-# (`server`, `client`, `base`) join the members as the steps C1 and B1 write them.
+# what an app that hosts a turn reads and writes (host-contract), and the chat
+# server that runs the turns for the apps (server: `ai-chat-server`, binary
+# `ai_chat`, C1). Its own Cargo workspace, because `chat/` is the tree of a
+# repository of its own (D1 of chat-product-split-2026-11-07.md); the client and
+# the foundation (`client`, `base`) join the members as their steps write them.
 #
-# Until then the harness reads three crates of AI-Router by a path that leaves
-# `chat/`: `ai-contract`, `llm-wire` (the two the chat is to read) and
-# `ai-router-core`, which C2 and B1 take away. `guards.rs` of the harness
-# lists them, with the step that ends each.
+# Until then the harness and the server read crates of AI-Router by a path that
+# leaves `chat/`: `ai-contract`, `ai-router-client`, `llm-wire` (the ones the chat
+# is to read) and `ai-router-core`, which C2 and B1 take away. `guards.rs` of the
+# harness lists them, with the step that ends each.
 #
-# AI-Router's workspace (`apps/backend-rs`) does not hold these two: its router
-# (`turns`) reads the harness by a path dependency until A1 takes `turns` out.
-# A package is claimed by the nearest `[workspace]` above it, and `chat/` is not
-# under `apps/backend-rs`, so the two workspaces do not meet.
+# AI-Router's workspace (`apps/backend-rs`) does not hold the harness and the
+# host contract: its router (`turns`) reads the harness by a path dependency until
+# A1 takes `turns` out. A package is claimed by the nearest `[workspace]` above
+# it, and `chat/` is not under `apps/backend-rs`, so the two workspaces do not meet.
 [workspace]
-members = ["harness", "host-contract"]
+members = ["harness", "host-contract", "server"]
 resolver = "2"
 
 [workspace.package]

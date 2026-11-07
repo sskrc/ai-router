@@ -1,0 +1,60 @@
+# The chat server (chat-product-split-2026-11-07.md, C1): the turn API that runs
+# the harness's loop for an app, the app's tools asked over the stream it opened,
+# the chat's tokens and their policies, and the admin's command line. It is a
+# client of AI-Router and never part of it: of AI-Router's tree it reads only
+# what `guards.rs` of the harness allows (`ai-contract`, `ai-router-client`,
+# `llm-wire`, and `ai-router-core` until C2 and B1 take it away), never the
+# router itself.
+[package]
+name = "ai-chat-server"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "ai_chat_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ai_chat"
+path = "src/main.rs"
+
+[dependencies]
+ai-harness = { path = "../harness" }
+# The lease classes and the tool policy's words, which AI-Router's callers read too.
+ai-contract = { path = "../../../../apps/backend-rs/contract" }
+# AI-Router's HTTP client: what the AI-Router token bound to a chat token may use.
+ai-router-client = { path = "../../../../apps/backend-rs/router/client" }
+# The wire of the LLM APIs: the keys of a message the loop reads.
+llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
+# Read from AI-Router's tree until C2 and B1 take it away (guards.rs of the
+# harness: ALLOWED): the HTTP clients, the rows the harness calls, the
+# converters' cover and the process's guards.
+ai-router-core = { path = "../../../../apps/backend-rs/core" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.31.0", features = ["bundled"] }
+parking_lot = "0.12"
+axum = "0.7.5"
+tokio = { version = "1.42.0", features = ["full"] }
+futures = "0.3"
+tokio-util = { version = "0.7.13", features = ["io"] }
+sha2 = "0.10"
+hex = "0.4.3"
+# The user the server runs as, which its places belong to (`db::hold_private`).
+libc = "0.2"
+subtle = "2"
+rand = "0.8"
+base64 = "0.22"
+chrono = "0.4"
+url = "2.5.8"
+tracing = { version = "0.1", features = ["attributes"] }
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
+
+[dev-dependencies]
+tokio = { version = "1.42.0", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }

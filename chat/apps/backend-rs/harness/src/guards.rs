@@ -199,7 +199,9 @@ fn the_harness_says_nothing_of_the_app() {
 /// Every `path` of a member's `Cargo.toml` and every path a member's source
 /// builds from `CARGO_MANIFEST_DIR` is read; one that leaves `chat/` has to be in
 /// [`ALLOWED`] (the screen packages' same rule is `chatWorkspaceBoundary.test.ts`
-/// of chat-ui).
+/// of chat-ui). AI-Router's router (`apps/backend-rs/router`) is not in it: the
+/// chat server is a client of AI-Router, and its own guard
+/// (`server/src/guards.rs`) holds the router's crate name out too.
 ///
 /// An entry for a day is not a place to put what a test needs: the line is
 /// written another way. Each says what ends it, and the test fails when one of them
@@ -213,9 +215,10 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
         ("apps/backend-rs/router/client", "ai-router-client: AI-Router's HTTP client", None),
         ("apps/backend-rs/llm-wire", "llm-wire: the wire of the LLM APIs", None),
         // The loop still builds on the foundations and on the queue's parts (the harness
-        // takes the rows through `LlmClient` and `llm_slots`); the chat does not read them
-        // from AI-Router in the end.
-        ("apps/backend-rs/core", "ai-router-core: the loop's foundations (`converter`, `http`, `env`, the rows' queue)", Some("C2 (the queue and the rows) and B1 (the foundations are copied to `base`)")),
+        // takes the rows through `LlmClient` and `llm_slots`), and the server gives the
+        // loop what it asks for of them (the rows, `Clients`, the converters' cover); the
+        // chat does not read them from AI-Router in the end.
+        ("apps/backend-rs/core", "ai-router-core: the loop's foundations (`converter`, `http`, `env`, the rows' queue), and the server's for the loop", Some("C2 (the queue and the rows) and B1 (the foundations are copied to `base`)")),
         // The TypeScript the tests write: `ai-types` is split by owner in P1.
         ("apps/ai-types/src/hostTools.generated.ts", "the types the tools' wire is written to", Some("P1 (`chat/apps/chat-types`)")),
     ];
@@ -241,7 +244,7 @@ fn the_chat_reads_only_the_crates_it_is_allowed_of_ai_router() {
     let workspace = std::fs::read_to_string(chat.join("apps/backend-rs/Cargo.toml")).unwrap();
     let list = workspace.split("members = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the workspace lists its members");
     let members: Vec<String> = regex::Regex::new(r#""([^"]+)""#).unwrap().captures_iter(list).map(|found| found[1].to_string()).collect();
-    for needed in ["harness", "host-contract"] {
+    for needed in ["harness", "host-contract", "server"] {
         assert!(members.iter().any(|member| member == needed), "{needed} is not a member of the chat's workspace: {members:?}");
     }
 

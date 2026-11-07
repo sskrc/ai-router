@@ -1,0 +1,604 @@
+//! The configuration file: what belongs to the machine and not to the table of
+//! tokens (which the database holds, so the admin CLI changes it while the
+//! server runs).
+//!
+//! ```toml
+//! [server]
+//! listen     = "127.0.0.1:8710"
+//! data_dir   = "/var/lib/ai-chat"        # optional: this is the default
+//! hide_paths = ["/var/lib/an-app", "/mnt"]   # optional: what else the converters and the MCP servers do not see
+//!
+//! # The AI-Router the turns call (optional; without it no turn runs). Which of its
+//! # tokens a turn calls with is the chat token's (`ai_chat token create --router-token`).
+//! [router]
+//! url = "http://127.0.0.1:8700"
+//!
+//! # The turn API (all optional; the values below are the defaults).
+//! [turns]
+//! code_sandbox         = false   # `run_code`: the model's Python in a container (needs docker on this machine)
+//! http_request         = false   # `http_request`: the model's own requests to public sites
+//! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read, and a redirect may go to: names, and `*.name` of two labels or more
+//! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
+//! card_ttl_seconds     = 21600   # how long a card waits for a click
+//! parallel_reads       = 4       # read tools one reply of the model runs at once (1 to 16)
+//! parallel_subagents   = 4       # sub-agents one `task` call runs at once (1 to 8)
+//! slot_wait_seconds    = 600     # how long a call waits for a free slot of the model it calls
+//! max_running          = 16      # turns running at once, all tokens together
+//!
+//! # What the chat's harness reaches (all optional). The server reads no
+//! # environment variable for these: they are written here.
+//! [harness]
+//! searxng_url         = "http://127.0.0.1:8080"   # the web search (SearXNG); none: no web_search
+//! web_search          = true                      # false turns it off whatever the URL
+//! searxng_user_agent  = "ai-chat-search/1"
+//! searxng_timeout_seconds = 20
+//! mcp_idle_seconds    = 300                       # a connection to an MCP server nobody uses is closed after this
+//! mcp_roots           = ["/srv/shared"]           # the roots the MCP servers are told of
+//! mcp_timeout_seconds = 20                        # a request to an MCP server
+//! mcp_cache_seconds   = 60                        # a server's list of tools is kept this long
+//! agent_max_steps     = 40                        # steps of a turn (0: no limit)
+//! subagent_max_steps  = 12
+//! direct_image_input  = true                      # a picture a tool made is shown to the model as it is ...
+//! direct_image_max_bytes = 20971520               # ... up to this large
+//!
+//! [harness.sandbox]                               # run_code, when [turns] code_sandbox is on
+//! image = "ai-chat-code-sandbox:1"
+//! timeout_seconds = 30
+//! memory_mb = 1024
+//! concurrent = 2
+//! concurrent_per_token = 1   # runs at once for one token, whatever end users it names
+//!
+//! [harness.trace]                                 # every event of a turn, for finding faults (off)
+//! enabled = false
+//! path = "/var/lib/ai-chat/chat-trace.log"
+//!
+//! # The external MCP servers (a token may use the ones its policy lists). The
+//! # shape is a server of `mcpServers` in an MCP client's own file.
+//! [harness.mcp_servers.docs]
+//! command = "/usr/local/bin/docs-mcp"
+//! args    = ["--stdio"]
+//! ```
+//!
+//! The steps after C1 add their own tables: the connections (C2), yt-dlp (C3,
+//! under `[turns]`) and the chat's files (C4).
+//!
+//! A key the file does not know is an error: a misspelt `listen` would
+//! otherwise be a server on the wrong address.
+
+use crate::error::{Error, Result};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Where the file is looked for when the CLI is not told.
+pub const DEFAULT_PATH: &str = "/etc/ai-chat/ai-chat.toml";
+/// Where `chat.db` and what the server keeps live when the file does not say.
+pub const DEFAULT_DATA_DIR: &str = "/var/lib/ai-chat";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub server: ServerConfig,
+    /// The AI-Router the turns call. None: no turn runs (`router_not_configured`).
+    #[serde(default)]
+    pub router: Option<RouterConfig>,
+    #[serde(default)]
+    pub turns: TurnsConfig,
+    #[serde(default)]
+    pub harness: HarnessConfig,
+}
+
+/// Where the server listens and keeps what it keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    /// The address the server listens on. Written out and never defaulted:
+    /// which interfaces take it is the operator's decision.
+    pub listen: SocketAddr,
+    /// Where `chat.db` and what the server keeps live; an absolute path.
+    #[serde(default = "ServerConfig::default_data_dir")]
+    pub data_dir: PathBuf,
+    /// Directories (absolute) the converters and the stdio MCP servers do not
+    /// see, besides `data_dir`: the data of an app that lives on the same
+    /// machine, which this server knows nothing of.
+    #[serde(default)]
+    pub hide_paths: Vec<PathBuf>,
+}
+
+impl ServerConfig {
+    fn default_data_dir() -> PathBuf {
+        PathBuf::from(DEFAULT_DATA_DIR)
+    }
+}
+
+/// The AI-Router the turns call (section 2 of chat-product-split-2026-11-07.md).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouterConfig {
+    /// AI-Router's base URL (`http://127.0.0.1:8700`), without `/v1`.
+    pub url: String,
+}
+
+/// What the chat's harness reaches and is held to on this machine: the web
+/// search, the external MCP servers, the step limits, the sandbox of the
+/// model's code, the pictures and the trace. They are given to the harness as
+/// its `Deployment`: the harness reads no variable of the process, and neither
+/// does the server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessConfig {
+    /// The SearXNG the web search asks. None: the tool is not offered.
+    #[serde(default)]
+    pub searxng_url: Option<String>,
+    #[serde(default = "HarnessConfig::default_true")]
+    pub web_search: bool,
+    #[serde(default = "HarnessConfig::default_agent")]
+    pub searxng_user_agent: String,
+    #[serde(default = "HarnessConfig::default_search_timeout")]
+    pub searxng_timeout_seconds: u64,
+    /// The external MCP servers by name, each as in an MCP client's own file.
+    #[serde(default)]
+    pub mcp_servers: BTreeMap<String, serde_json::Value>,
+    #[serde(default = "HarnessConfig::default_idle")]
+    pub mcp_idle_seconds: u64,
+    /// How long a request to an MCP server may take.
+    #[serde(default = "HarnessConfig::default_mcp_timeout")]
+    pub mcp_timeout_seconds: u64,
+    /// How long a list of a server's tools is kept before it is asked again.
+    #[serde(default = "HarnessConfig::default_mcp_cache")]
+    pub mcp_cache_seconds: u64,
+    /// Directories (absolute) the MCP servers are told of as their roots.
+    #[serde(default)]
+    pub mcp_roots: Vec<PathBuf>,
+    /// The most steps of a turn (0 is no limit) and of a sub-agent.
+    #[serde(default = "HarnessConfig::default_agent_steps")]
+    pub agent_max_steps: usize,
+    #[serde(default = "HarnessConfig::default_subagent_steps")]
+    pub subagent_max_steps: usize,
+    /// Whether a picture a tool made is shown to the model as it is, and the
+    /// largest that is.
+    #[serde(default = "HarnessConfig::default_true")]
+    pub direct_image_input: bool,
+    #[serde(default = "HarnessConfig::default_image_bytes")]
+    pub direct_image_max_bytes: usize,
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
+    #[serde(default)]
+    pub trace: TraceConfig,
+}
+
+/// How the model's code is run when `[turns] code_sandbox` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxConfig {
+    #[serde(default = "SandboxConfig::default_image")]
+    pub image: String,
+    #[serde(default = "SandboxConfig::default_timeout")]
+    pub timeout_seconds: u64,
+    #[serde(default = "SandboxConfig::default_memory")]
+    pub memory_mb: u64,
+    #[serde(default = "SandboxConfig::default_cpus")]
+    pub cpus: String,
+    #[serde(default = "SandboxConfig::default_pids")]
+    pub pids: u64,
+    #[serde(default = "SandboxConfig::default_tmpfs")]
+    pub tmpfs_mb: u64,
+    #[serde(default = "SandboxConfig::default_workspace")]
+    pub workspace_mb: u64,
+    #[serde(default = "SandboxConfig::default_files")]
+    pub max_output_files: usize,
+    #[serde(default = "SandboxConfig::default_output_bytes")]
+    pub max_output_bytes: u64,
+    #[serde(default = "SandboxConfig::default_input_bytes")]
+    pub max_input_bytes: u64,
+    /// How many runs at once, in all and for one user.
+    #[serde(default = "SandboxConfig::default_concurrent")]
+    pub concurrent: usize,
+    #[serde(default = "SandboxConfig::default_per_user")]
+    pub concurrent_per_user: usize,
+    /// How many runs at once for one token, whatever users it names (`end_user`s): a caller that
+    /// names a new user for each run does not get past it (RS-21).
+    #[serde(default = "SandboxConfig::default_per_token")]
+    pub concurrent_per_token: usize,
+}
+
+impl SandboxConfig {
+    /// The image of the chat's own (`chat/deploy/code-sandbox`), by the name its
+    /// installer gives it (G5, I1).
+    fn default_image() -> String {
+        "ai-chat-code-sandbox:1".to_string()
+    }
+    fn default_timeout() -> u64 {
+        30
+    }
+    fn default_memory() -> u64 {
+        1024
+    }
+    fn default_cpus() -> String {
+        "1.0".to_string()
+    }
+    fn default_pids() -> u64 {
+        128
+    }
+    fn default_tmpfs() -> u64 {
+        64
+    }
+    fn default_workspace() -> u64 {
+        128
+    }
+    fn default_files() -> usize {
+        8
+    }
+    fn default_output_bytes() -> u64 {
+        8 << 20
+    }
+    fn default_input_bytes() -> u64 {
+        32 << 20
+    }
+    fn default_concurrent() -> usize {
+        2
+    }
+    fn default_per_user() -> usize {
+        1
+    }
+    fn default_per_token() -> usize {
+        1
+    }
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        toml::from_str("").expect("every key has a default")
+    }
+}
+
+/// The trace file of the harness: every event of a turn, for finding out what
+/// went wrong. Off unless written here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TraceConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether the text of the messages goes in (otherwise a preview of it).
+    #[serde(default)]
+    pub include_text: bool,
+    #[serde(default = "TraceConfig::default_preview")]
+    pub preview_chars: usize,
+    /// Where it is written (absolute); none: `chat-trace.log` in `data_dir` (a place of the server's
+    /// user's, 0700, not the shared `/tmp`: what a turn says is in it, RS-22).
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// Rotated once it would pass this; 0 does not rotate.
+    #[serde(default = "TraceConfig::default_max")]
+    pub max_bytes: u64,
+}
+
+impl TraceConfig {
+    fn default_preview() -> usize {
+        240
+    }
+    fn default_max() -> u64 {
+        16 << 20
+    }
+}
+
+impl HarnessConfig {
+    fn default_true() -> bool {
+        true
+    }
+    fn default_agent() -> String {
+        "ai-chat-search/1".to_string()
+    }
+    fn default_search_timeout() -> u64 {
+        20
+    }
+    fn default_idle() -> u64 {
+        300
+    }
+    fn default_mcp_timeout() -> u64 {
+        20
+    }
+    fn default_mcp_cache() -> u64 {
+        60
+    }
+    fn default_agent_steps() -> usize {
+        ai_harness::DEFAULT_AGENT_MAX_STEPS
+    }
+    fn default_subagent_steps() -> usize {
+        ai_harness::DEFAULT_SUBAGENT_MAX_STEPS
+    }
+    fn default_image_bytes() -> usize {
+        20 << 20
+    }
+}
+
+impl Default for HarnessConfig {
+    fn default() -> Self {
+        toml::from_str("").expect("every key has a default")
+    }
+}
+
+impl HarnessConfig {
+    /// What the harness is given: the machine's answers, as fixed ones. A card
+    /// waits for `pending_ttl` (`[turns]`'s). The server keeps no folder of the
+    /// user's, so what the sandbox made is never saved into one.
+    pub fn deployment(&self, pending_ttl: Duration, hidden_places: Vec<PathBuf>) -> ai_harness::FixedDeployment {
+        let roots = self
+            .mcp_roots
+            .iter()
+            .filter_map(|root| {
+                let uri = ai_harness::path_to_file_uri(&root.to_string_lossy())?;
+                let name = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| uri.clone());
+                Some(serde_json::json!({"uri": uri, "name": name}))
+            })
+            .collect();
+        let sandbox = &self.sandbox;
+        let trace = &self.trace;
+        ai_harness::FixedDeployment {
+            search: ai_harness::SearchConfig {
+                enabled: self.web_search && self.searxng_url.is_some(),
+                url: self.searxng_url.clone().unwrap_or_default().trim().trim_end_matches('/').to_string(),
+                user_agent: self.searxng_user_agent.clone(),
+                timeout: Duration::from_secs(self.searxng_timeout_seconds),
+            },
+            mcp_enabled: !self.mcp_servers.is_empty(),
+            mcp_servers: serde_json::json!({"mcpServers": self.mcp_servers}),
+            mcp_roots: roots,
+            mcp_idle: Duration::from_secs(self.mcp_idle_seconds),
+            mcp_timeout: Duration::from_secs(self.mcp_timeout_seconds),
+            mcp_cache_ttl: Duration::from_secs(self.mcp_cache_seconds),
+            agent_max_steps: self.agent_max_steps,
+            subagent_max_steps: self.subagent_max_steps.max(1),
+            sandbox: ai_harness::SandboxSettings {
+                limits: ai_harness::code_sandbox::SandboxLimits {
+                    image: sandbox.image.clone(),
+                    timeout: Duration::from_secs(sandbox.timeout_seconds.clamp(1, 600)),
+                    memory_mb: sandbox.memory_mb,
+                    cpus: ai_harness::code_sandbox::sanitized_cpus(&sandbox.cpus),
+                    pids: sandbox.pids,
+                    tmpfs_mb: sandbox.tmpfs_mb,
+                    workspace_mb: sandbox.workspace_mb,
+                    max_output_files: sandbox.max_output_files,
+                    max_output_bytes: sandbox.max_output_bytes,
+                    max_input_bytes: sandbox.max_input_bytes,
+                },
+                concurrent: sandbox.concurrent.max(1),
+                concurrent_per_user: sandbox.concurrent_per_user.max(1),
+                concurrent_per_group: sandbox.concurrent_per_token.max(1),
+                save_enabled: false,
+            },
+            direct_image_input: self.direct_image_input,
+            direct_image_max_bytes: self.direct_image_max_bytes,
+            trace: ai_harness::TraceSettings {
+                enabled: trace.enabled,
+                include_text: trace.include_text,
+                preview_chars: trace.preview_chars,
+                path: trace.path.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR).join("chat-trace.log")),
+                max_bytes: trace.max_bytes,
+            },
+            pending_ttl,
+            // A stdio MCP server is started with the server's own environment taken out
+            // of its own, by name (`env -u`): the launcher does not empty it by itself.
+            // The server reads no variable for its configuration, but what the unit
+            // gives it is not for an MCP server to find (RS-18).
+            environment_names: ai_router_core::env::environment_names(),
+            hidden_places,
+        }
+    }
+}
+
+/// The turn API's switches and times.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnsConfig {
+    /// `run_code`, which runs the model's Python in a container, is off until
+    /// the operator turns it on.
+    #[serde(default)]
+    pub code_sandbox: bool,
+    /// `http_request`, off until the operator turns it on.
+    #[serde(default)]
+    pub http_request: bool,
+    /// The hosts a read by `http_request` may reach without a card after something
+    /// was read.
+    #[serde(default)]
+    pub http_allow_hosts: String,
+    /// How long a turn waits for the caller's tool to answer.
+    #[serde(default = "TurnsConfig::default_host_call")]
+    pub host_call_seconds: u64,
+    /// How long a card waits for a click.
+    #[serde(default = "TurnsConfig::default_card_ttl")]
+    pub card_ttl_seconds: u64,
+    /// How many turns run at once.
+    #[serde(default = "TurnsConfig::default_max_running")]
+    pub max_running: usize,
+    /// How many read tools one reply of the model runs at once.
+    #[serde(default = "TurnsConfig::default_parallel_reads")]
+    pub parallel_reads: u64,
+    /// How many sub-agents one `task` call runs at once.
+    #[serde(default = "TurnsConfig::default_parallel_subagents")]
+    pub parallel_subagents: u64,
+    /// How long a call waits for a free slot of the model it calls before it fails.
+    #[serde(default = "TurnsConfig::default_slot_wait")]
+    pub slot_wait_seconds: u64,
+}
+
+impl TurnsConfig {
+    fn default_host_call() -> u64 {
+        600
+    }
+    fn default_card_ttl() -> u64 {
+        6 * 60 * 60
+    }
+    fn default_max_running() -> usize {
+        16
+    }
+    fn default_parallel_reads() -> u64 {
+        4
+    }
+    fn default_parallel_subagents() -> u64 {
+        4
+    }
+    fn default_slot_wait() -> u64 {
+        600
+    }
+
+    pub fn host_call(&self) -> Duration {
+        Duration::from_secs(self.host_call_seconds.max(1))
+    }
+
+    pub fn card_ttl(&self) -> Duration {
+        Duration::from_secs(self.card_ttl_seconds.max(60))
+    }
+}
+
+impl Default for TurnsConfig {
+    fn default() -> Self {
+        toml::from_str("").expect("every key has a default")
+    }
+}
+
+/// A plain absolute path: no `.` or `..` part, no control character.
+fn plain_absolute(place: &Path) -> bool {
+    let text = place.to_string_lossy();
+    // `components()` drops a `.` inside a path, so the text is what is looked at.
+    let dots = text.split('/').any(|part| part == "." || part == "..");
+    place.is_absolute() && !dots && !text.chars().any(char::is_control)
+}
+
+/// An http or https URL with a host, without its last `/`.
+fn web_url(field: &str, text: &str) -> std::result::Result<String, String> {
+    let url = text.trim().trim_end_matches('/').to_string();
+    let parsed = url::Url::parse(&url).map_err(|error| format!("{field}: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+        return Err(format!("{field} must be an http or https URL"));
+    }
+    Ok(url)
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path).map_err(|error| Error::Invalid(format!("the configuration file {} cannot be read: {error}", path.display())))?;
+        Self::parse(&text).map_err(|error| Error::Invalid(format!("the configuration file {}: {error}", path.display())))
+    }
+
+    pub fn parse(text: &str) -> std::result::Result<Self, String> {
+        let mut config: Config = toml::from_str(text).map_err(|error| error.message().to_string())?;
+        if !plain_absolute(&config.server.data_dir) {
+            return Err("server.data_dir must be a plain absolute path".to_string());
+        }
+        for place in &config.server.hide_paths {
+            if !plain_absolute(place) {
+                return Err(format!("server.hide_paths: {:?} is not a plain absolute path", place.to_string_lossy()));
+            }
+        }
+        if let Some(router) = config.router.as_mut() {
+            router.url = web_url("router.url", &router.url)?;
+        }
+        if config.harness.trace.path.is_none() {
+            config.harness.trace.path = Some(config.server.data_dir.join("chat-trace.log"));
+        }
+        if let Some(problem) = ai_harness::http_request::allow_hosts_problem(&config.turns.http_allow_hosts) {
+            return Err(format!("turns.http_allow_hosts: {problem}"));
+        }
+        let harness = &config.harness;
+        if let Some(url) = &harness.searxng_url {
+            web_url("harness.searxng_url", url)?;
+        }
+        if harness.searxng_timeout_seconds == 0 || harness.mcp_idle_seconds == 0 || harness.mcp_timeout_seconds == 0 {
+            return Err("harness: searxng_timeout_seconds, mcp_idle_seconds and mcp_timeout_seconds are more than 0".to_string());
+        }
+        if harness.trace.path.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err("harness.trace.path is an absolute path".to_string());
+        }
+        if harness.mcp_roots.iter().any(|root| !root.is_absolute()) {
+            return Err("harness.mcp_roots are absolute paths".to_string());
+        }
+        if harness.mcp_servers.iter().any(|(name, spec)| name.trim().is_empty() || !spec.is_object()) {
+            return Err("harness.mcp_servers: each server is a table with a name".to_string());
+        }
+        if config.turns.max_running == 0 {
+            return Err("turns.max_running: 0 would refuse every turn".to_string());
+        }
+        Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "[server]\nlisten = \"127.0.0.1:8710\"\n";
+
+    #[test]
+    fn the_file_is_read_with_its_defaults() {
+        let bare = Config::parse(HEAD).unwrap();
+        assert_eq!(bare.server.listen.port(), 8710);
+        assert_eq!(bare.server.data_dir, Path::new(DEFAULT_DATA_DIR), "the data directory has a default; the address has not");
+        assert!(bare.server.hide_paths.is_empty());
+        assert_eq!(bare.router, None);
+        assert_eq!(bare.turns, TurnsConfig::default());
+        assert_eq!((bare.turns.host_call(), bare.turns.card_ttl(), bare.turns.max_running), (Duration::from_secs(600), Duration::from_secs(6 * 3600), 16));
+        assert!(!bare.turns.code_sandbox && !bare.turns.http_request);
+        assert_eq!(bare.harness.sandbox.image, "ai-chat-code-sandbox:1");
+        assert_eq!(bare.harness.searxng_user_agent, "ai-chat-search/1");
+
+        let full = Config::parse(&format!("{HEAD}data_dir = \"/srv/chat\"\nhide_paths = [\"/srv/app\"]\n[router]\nurl = \"http://10.0.0.5:8700/\"\n[turns]\ncode_sandbox = true\nmax_running = 4\n")).unwrap();
+        assert_eq!(full.server.data_dir, Path::new("/srv/chat"));
+        assert_eq!(full.router.unwrap().url, "http://10.0.0.5:8700", "the URL without its last /");
+        assert!(full.turns.code_sandbox);
+        assert_eq!(full.turns.max_running, 4);
+    }
+
+    /// The turn's trace goes under the data directory unless the file says another place (not
+    /// the shared `/tmp`), and a stdio MCP server is started with the server's environment
+    /// taken out of its own (RS-18, RS-22).
+    #[test]
+    fn the_trace_is_kept_in_the_data_directory_and_the_environment_is_named() {
+        let config = Config::parse(&format!("{HEAD}data_dir = \"/var/lib/chat\"\n")).unwrap();
+        assert_eq!(config.harness.trace.path.as_deref(), Some(Path::new("/var/lib/chat/chat-trace.log")));
+        let own = Config::parse(&format!("{HEAD}[harness.trace]\npath = \"/srv/trace.log\"")).unwrap();
+        assert_eq!(own.harness.trace.path.as_deref(), Some(Path::new("/srv/trace.log")));
+        let deployment = config.harness.deployment(Duration::from_secs(60), Vec::new());
+        assert!(deployment.environment_names.iter().any(|name| name == "PATH"), "the process's variables are named, so that `env -u` takes them out: {:?}", deployment.environment_names);
+        assert_eq!(deployment.trace.path, Path::new("/var/lib/chat/chat-trace.log"));
+        assert!(!deployment.search.enabled && !deployment.mcp_enabled && !deployment.sandbox.save_enabled);
+    }
+
+    /// The hosts a read may reach unasked are names and `*.` names of two labels or more; one that would be every site
+    /// stops the start (RS-17).
+    #[test]
+    fn the_allowed_hosts_are_not_every_site() {
+        assert!(Config::parse(&format!("{HEAD}[turns]\nhttp_allow_hosts = \"example.com, *.docs.example.org\"")).is_ok());
+        for bad in ["*", "*.com", "com", "ex*.com"] {
+            let error = Config::parse(&format!("{HEAD}[turns]\nhttp_allow_hosts = \"{bad}\"")).unwrap_err();
+            assert!(error.contains("http_allow_hosts"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_what_it_should_be_is_refused() {
+        for bad in [
+            "",
+            "[server]\ndata_dir = \"/d\"",
+            "[server]\nlisten = \"127.0.0.1\"",
+            "listen = \"127.0.0.1:8710\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\ndata_dir = \"relative/dir\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\ndata_dir = \"/a/../b\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\nhide_paths = [\"relative\"]",
+            "[server]\nlisten = \"127.0.0.1:8710\"\nlisten_on = \"x\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"ftp://x\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\n",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\ntoken = \"air_x\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nsearxng_url = \"file:///x\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_timeout_seconds = 0",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_roots = [\"relative\"]",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nmax_running = 0",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nyt_dlp = true",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\ntotal_mb = 1",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
+        }
+    }
+}

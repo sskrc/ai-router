@@ -1,0 +1,122 @@
+//! What the tests of the HTTP side share: a server over an in-memory database
+//! and a data directory of its own, tokens made with a policy, and requests
+//! with the answer read back.
+
+use crate::api::{self, AppState};
+use crate::config::Config;
+use crate::db::Db;
+use crate::policy::Policy;
+use crate::tokens::{self, RouterToken};
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::Router;
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+pub struct Env {
+    pub app: Router,
+    pub state: AppState,
+    pub db: Db,
+    dir: PathBuf,
+}
+
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).to_string()
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|error| panic!("{error}: {}", self.text()))
+    }
+
+    /// The `code` of an error answer.
+    pub fn code(&self) -> String {
+        self.json()["error"]["code"].as_str().unwrap_or_default().to_string()
+    }
+
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string)
+    }
+}
+
+impl Env {
+    /// A server with no AI-Router.
+    pub fn alone() -> Self {
+        Self::configured("")
+    }
+
+    /// A server whose turns call the AI-Router at `url`.
+    pub fn with_router(url: &str) -> Self {
+        Self::configured(&format!("[router]\nurl = \"{url}\"\n"))
+    }
+
+    /// A server of the file `[server]` and then `rest` say, over a data
+    /// directory of its own.
+    pub fn configured(rest: &str) -> Self {
+        let dir = crate::db::test_dir();
+        let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n{rest}", dir.display())).unwrap();
+        let db = Db::open_in_memory();
+        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), &config, Vec::new());
+        let state = AppState { db: db.clone(), limits: Arc::default(), turns };
+        Self { app: api::router(state.clone()), state, db, dir }
+    }
+
+    /// A token with `policy` and no AI-Router token, its secret.
+    pub fn token(&self, name: &str, policy: &str) -> String {
+        tokens::create(&self.db, name, Policy::parse(policy).unwrap(), None).unwrap().1.expose().to_string()
+    }
+
+    /// A token with `policy` bound to the AI-Router token `router_token`, its secret.
+    pub fn bound_token(&self, name: &str, policy: &str, router_token: &str) -> String {
+        tokens::create(&self.db, name, Policy::parse(policy).unwrap(), Some(RouterToken::parse(router_token).unwrap())).unwrap().1.expose().to_string()
+    }
+
+    /// A request with the headers given and no token of its own.
+    pub async fn send_raw(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        self.answer(request.body(Body::empty()).unwrap()).await
+    }
+
+    pub async fn send(&self, token: &str, method: &str, path: &str, headers: &[(&str, &str)], content_type: Option<&str>, body: Vec<u8>) -> Answer {
+        let mut request = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"));
+        if let Some(content_type) = content_type {
+            request = request.header("content-type", content_type);
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        self.answer(request.body(Body::from(body)).unwrap()).await
+    }
+
+    async fn answer(&self, request: Request<Body>) -> Answer {
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, 1 << 28).await.unwrap();
+        Answer { status: parts.status, headers: parts.headers, body: bytes.to_vec() }
+    }
+
+    pub async fn get(&self, token: &str, path: &str) -> Answer {
+        self.send(token, "GET", path, &[], None, Vec::new()).await
+    }
+
+    pub async fn post_json(&self, token: &str, path: &str, headers: &[(&str, &str)], body: Value) -> Answer {
+        self.send(token, "POST", path, headers, Some("application/json"), body.to_string().into_bytes()).await
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
