@@ -399,7 +399,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ### POST /v1/embeddings
 
-OpenAI の埋め込み API です。系統 `embedding` の行 (`llama-server --embedding` の `rag-llama-embedding`、BGE-M3) を呼びます。方針の `services` に `embedding` が要ります。
+OpenAI の埋め込み API です。系統 `embedding` の行 (`llama-server --embedding` の `ai-embedding`、BGE-M3) を呼びます。方針の `services` に `embedding` が要ります。
 
 ```json
 POST /v1/embeddings

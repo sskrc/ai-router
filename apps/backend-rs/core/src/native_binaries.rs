@@ -1082,7 +1082,7 @@ mod tests {
     /// found on disk is gone.
     #[test]
     fn a_resolution_is_cached_for_the_process() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
         let executable = llama_root.join("bin/llama-embedding");
         make_executable(&executable);
@@ -1111,7 +1111,7 @@ mod tests {
 
     #[test]
     fn resolve_llama_embedding_binary_finds_direct_bin_directory() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
         let executable = llama_root.join("bin/llama-embedding");
         make_executable(&executable);
@@ -1142,7 +1142,7 @@ mod tests {
 
     #[test]
     fn resolve_llama_embedding_binary_prefers_openvino_candidate() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama-root");
         let executable = llama_root.join("llama.cpp/b10087/openvino/bin/llama-embedding");
         make_executable(&executable);
@@ -1175,7 +1175,7 @@ mod tests {
 
     #[test]
     fn llama_runtime_library_path_prefers_env_dir() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let env_root = temp_root.join("llama-libs");
         fs::create_dir_all(&env_root).expect("create env root");
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
@@ -1209,7 +1209,7 @@ mod tests {
 
     #[test]
     fn llama_runtime_library_path_prefers_prebuilt_runtime_directory() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let build_root = temp_root.join("build/native/llama.cpp/cuda13.2");
         let executable = build_root.join("bin/llama-embedding");
         make_executable(&executable);
@@ -1243,7 +1243,7 @@ mod tests {
 
     #[test]
     fn llama_runtime_library_path_infers_parent_of_bin_directory() {
-        let temp_root = std::env::temp_dir().join(format!("rag-native-{}", Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
         let executable = llama_root.join("bin/llama-embedding");
         make_executable(&executable);

@@ -1,5 +1,5 @@
 //! An embedding server: llama.cpp's `llama-server --embedding` (the setup's
-//! `rag-llama-embedding`, BGE-M3), or any server that speaks OpenAI's
+//! `ai-embedding`, BGE-M3), or any server that speaks OpenAI's
 //! `POST /v1/embeddings` (ai-router-2026-11-01.md section 9).
 //!
 //! The server has one slot (`--parallel 1`) and serves in the order calls

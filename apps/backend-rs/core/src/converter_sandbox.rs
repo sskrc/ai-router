@@ -82,7 +82,7 @@ const DEV_LINKS: [(&CStr, &str); 4] =
 const DEV_DIRS: [&str; 2] = ["shm", "mqueue"];
 /// Where the private `/dev` is put together, in the workspace, before it is
 /// moved over `/dev`; the (empty) directory is removed after.
-const DEV_HOLDER: &str = ".rag-dev";
+const DEV_HOLDER: &str = ".ai-router-dev";
 
 /// Where the converters' POSIX message queues are listed: mounted again, in
 /// the converter's own mount namespace, from its own IPC namespace.
@@ -351,7 +351,7 @@ fn mount_namespaces_work() -> bool {
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("the thread trying it panicked")));
         if let Err(error) = &tried {
-            tracing::error!(%error, "a mount namespace and an IPC namespace for the converters cannot be made; they run in the backend's mounts, where /mnt/rag, the data directory, /tmp and the GPU's nodes in /dev show, and share its IPC");
+            tracing::error!(%error, "a mount namespace and an IPC namespace for the converters cannot be made; they run in the backend's mounts, where the storage mounts, the data directory, /tmp and the GPU's nodes in /dev show, and share its IPC");
         }
         tried.is_ok()
     })
@@ -771,10 +771,10 @@ mod tests {
             {"name": "relative", "backend_type": "fs", "path": "relative/dir"},
         ]));
         let databases = [PathBuf::from("/etc/rag/settings.db"), PathBuf::from("/srv/meta/metadata.db"), PathBuf::from("relative.db")];
-        let hidden = hidden_for("/mnt/rag", Some(Path::new("/srv/rag-data")), &backends, &databases);
+        let hidden = hidden_for("/mnt/app", Some(Path::new("/srv/app-data")), &backends, &databases);
         let dirs: Vec<&str> = hidden.dirs.iter().map(|dir| dir.to_str().unwrap()).collect();
         assert_eq!(dirs[0], "/mnt", "the parents come first: {dirs:?}");
-        for expected in ["/srv/rag-data", "/srv/files", "/srv/pool-a", "/srv/pool-b", "/srv/drive-cache"] {
+        for expected in ["/srv/app-data", "/srv/files", "/srv/pool-a", "/srv/pool-b", "/srv/drive-cache"] {
             assert!(dirs.contains(&expected), "{expected} in {dirs:?}");
         }
         assert!(!dirs.contains(&"/usr/share/docs") && !dirs.contains(&"relative/dir"), "{dirs:?}");
@@ -843,7 +843,7 @@ mod tests {
     #[test]
     fn a_world_writable_directory_is_found_wherever_the_search_reaches() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("rag-sandbox-ww-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("ai-router-sandbox-ww-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let make = |relative: &str, mode: u32| {
             let dir = root.join(relative);

@@ -32,7 +32,7 @@ from heavy_protocol import ProtocolError
 
 MODEL_DIR = Path(os.getenv("AI_MODEL_DIR", "/var/lib/ai-router/ai-models")) / "separator"
 # Where jobs keep their input and stems (the unit's own private /tmp).
-JOBS_DIR = Path(os.getenv("AI_WORKER_JOBS_DIR") or tempfile.gettempdir()) / "rag-separator-jobs"
+JOBS_DIR = Path(os.getenv("AI_WORKER_JOBS_DIR") or tempfile.gettempdir()) / "ai-router-separator-jobs"
 # The WAV the backend sends: 30 minutes of 44.1 kHz stereo 16 bit is 318 MB.
 INPUT_MAX_BYTES = 1024 * 1024 * 1024
 # A finished job (and its stems) is kept this long for the backend to fetch

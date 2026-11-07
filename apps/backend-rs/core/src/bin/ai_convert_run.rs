@@ -3,7 +3,7 @@
 //!
 //! systemd starts it for each connection to ai-convert.socket
 //! (`ai-convert@.service`, `Accept=yes`), as a uid of the run's own, with
-//! the connection as stdin. `--clients rag-index,rag-ai` names the users that
+//! the connection as stdin. `--clients ai-service` names the users that
 //! may connect.
 
 use std::os::fd::{AsRawFd, BorrowedFd};

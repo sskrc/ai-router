@@ -18,7 +18,7 @@ pub fn root() -> PathBuf {
     configured().unwrap_or_else(default_state_dir)
 }
 
-/// `$XDG_DATA_HOME/rag-system`, falling back to `~/.local/share/rag-system`
+/// `$XDG_DATA_HOME/ai-router`, falling back to `~/.local/share/ai-router`
 /// and finally to a temp directory, so an unconfigured run always has a
 /// writable home that is not the source tree.
 fn default_state_dir() -> PathBuf {
@@ -27,7 +27,7 @@ fn default_state_dir() -> PathBuf {
     env_path("XDG_DATA_HOME")
         .or_else(|| home().map(|home| home.join(".local").join("share")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("rag-system")
+        .join("ai-router")
 }
 
 /// The home of the user the process runs as (`HOME`).
@@ -64,23 +64,23 @@ mod tests {
     #[test]
     fn an_unconfigured_run_stays_out_of_the_working_directory() {
         use crate::env::set_for_test;
-        let home = std::env::temp_dir().join(format!("rag-w19-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!("ai-router-w19-{}", uuid::Uuid::new_v4()));
         set_for_test("FS_SYSTEM_CONFIG_DB", None);
         set_for_test("AI_ROUTER_DATA_DIR", None);
         set_for_test("XDG_DATA_HOME", home.to_str());
 
         let path = system_config_db_path();
-        assert_eq!(path, home.join("rag-system/system/system_config.db"));
+        assert_eq!(path, home.join("ai-router/system/system_config.db"));
         assert!(
             !path.starts_with(std::env::current_dir().unwrap()),
             "an unconfigured run must not write into the work tree: {path:?}"
         );
 
         // Both explicit settings still win, in the documented order.
-        set_for_test("AI_ROUTER_DATA_DIR", Some("/srv/rag-data/"));
+        set_for_test("AI_ROUTER_DATA_DIR", Some("/srv/app-data/"));
         assert_eq!(
             system_config_db_path(),
-            PathBuf::from("/srv/rag-data/system/system_config.db")
+            PathBuf::from("/srv/app-data/system/system_config.db")
         );
         set_for_test("FS_SYSTEM_CONFIG_DB", Some("/tmp/explicit.db"));
         assert_eq!(system_config_db_path(), PathBuf::from("/tmp/explicit.db"));

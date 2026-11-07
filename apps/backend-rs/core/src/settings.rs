@@ -618,7 +618,7 @@ macro_rules! settings {
 
 settings! {
     /// Where the files are mounted.
-    mount_point: String = "/mnt/rag".to_string(), env("FS_MOUNT_POINT"), [Boot], check(|value| absolute(value));
+    mount_point: String = "/mnt/app".to_string(), env("FS_MOUNT_POINT"), [Boot], check(|value| absolute(value));
     /// The port of the API (inside the container).
     api_port: u16 = 3000, env("FS_API_PORT"), [Boot], check(|value| at_least(u64::from(*value), 1));
     /// Sign-in with OIDC. Off is the development mode: every request is the
@@ -1008,12 +1008,12 @@ mod tests {
 
     #[test]
     fn the_data_directory_names_the_native_store_when_no_backend_is_set() {
-        let env = environment(&[("AI_ROUTER_DATA_DIR", "/srv/rag-data/"), ("FS_MOUNT_POINT", "/mnt/rag"), ("FS_API_PORT", "3000")], &[]).unwrap();
+        let env = environment(&[("AI_ROUTER_DATA_DIR", "/srv/app-data/"), ("FS_MOUNT_POINT", "/mnt/app"), ("FS_API_PORT", "3000")], &[]).unwrap();
         let backends = env.all().backends.unwrap();
         assert_eq!(backends.len(), 1);
-        assert_eq!(backends[0].storage_pools.as_ref().unwrap()[0].path, "/srv/rag-data/files");
+        assert_eq!(backends[0].storage_pools.as_ref().unwrap()[0].path, "/srv/app-data/files");
         assert!(env.is_complete());
-        assert!(!environment(&[("FS_MOUNT_POINT", "/mnt/rag")], &[]).unwrap().is_complete());
+        assert!(!environment(&[("FS_MOUNT_POINT", "/mnt/app")], &[]).unwrap().is_complete());
     }
 
     /// The rows go into the database as JSON and come back the same.

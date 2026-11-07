@@ -588,7 +588,7 @@ mod tests {
     struct Dir(std::path::PathBuf);
     impl Dir {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("rag-heavy-ai-{}", uuid::Uuid::new_v4().simple()));
+            let dir = std::env::temp_dir().join(format!("ai-router-heavy-ai-{}", uuid::Uuid::new_v4().simple()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }

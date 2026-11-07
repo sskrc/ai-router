@@ -101,7 +101,7 @@ start_tmux_dashboard() {
   command -v tmux >/dev/null 2>&1 || return 1
 
   local index name cmd first pane_id
-  ASYNC_TMUX_SESSION="rag-setup-$$"
+  ASYNC_TMUX_SESSION="ai-router-setup-$$"
   ASYNC_JOB_PANES=()
   write_tmux_tail_script
   tmux kill-session -t "$ASYNC_TMUX_SESSION" >/dev/null 2>&1 || true

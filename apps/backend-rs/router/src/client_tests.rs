@@ -108,13 +108,13 @@ const POLICY: &str = r#"{"models": ["*"], "services": ["llm", "embedding", "whis
 #[tokio::test]
 async fn the_capabilities_are_read_and_follow_what_the_router_found() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     r.env.found("yomitoku", &r.worker.url, Reach::Up);
     r.env.found("whisper", &r.worker.url, Reach::Down);
 
     let answer = client.capabilities().await.unwrap();
-    assert_eq!(answer.token.name, "rag-system");
+    assert_eq!(answer.token.name, "app");
     assert!(answer.offers(ServiceKind::Ocr) && answer.answers(ServiceKind::Ocr));
     // Whisper and OCR are the same server here: the round found it by service and url.
     assert!(answer.offers(ServiceKind::Whisper) && !answer.answers(ServiceKind::Whisper), "offered, and found down");
@@ -148,7 +148,7 @@ async fn the_capabilities_are_read_and_follow_what_the_router_found() {
 #[tokio::test]
 async fn what_the_engines_can_do_is_read_in_the_clients_types() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     let before = client.engines().await.unwrap();
     assert!(before.checked_at.is_none() && before.separation.as_ref().is_some_and(|separation| separation.models.is_empty()), "nothing was asked yet: a kind the token has is there, empty");
@@ -170,7 +170,7 @@ async fn what_the_engines_can_do_is_read_in_the_clients_types() {
 #[tokio::test]
 async fn a_window_is_opened_renewed_and_given_back() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     let demand = Demand { pending: 40, oldest_age_seconds: 120 };
     let window = client.open_window(&WindowWork::Row("ocr".to_string()), demand, Duration::from_secs(1)).await.unwrap().expect("a window for a free row");
@@ -206,7 +206,7 @@ async fn a_window_is_opened_renewed_and_given_back() {
 #[tokio::test]
 async fn a_file_is_kept_listed_read_and_removed() {
     let r = rig().await;
-    let token = r.env.token("rag-system", WIDE_FILES);
+    let token = r.env.token("app", WIDE_FILES);
     let client = serve(&r.env, &token).await;
     let sound = wav_bytes(16_000);
     let kept: StoredFile = client.upload_file("talk.wav", sound.clone()).await.unwrap();
@@ -231,7 +231,7 @@ async fn a_file_is_kept_listed_read_and_removed() {
 #[tokio::test]
 async fn texts_are_embedded_in_order_under_the_class_or_a_window() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     let texts: Vec<String> = ["a", "bb", "ccc"].iter().map(|text| text.to_string()).collect();
     let embedded = client.embed("bge", &texts, &CallOptions::class(LeaseClass::Interactive)).await.unwrap();
@@ -256,7 +256,7 @@ async fn texts_are_embedded_in_order_under_the_class_or_a_window() {
 #[tokio::test]
 async fn the_ai_services_answer_in_the_clients_types() {
     let r = rig().await;
-    let token = r.env.token("rag-system", WIDE_FILES);
+    let token = r.env.token("app", WIDE_FILES);
     let client = serve(&r.env, &token).await;
     let options = CallOptions::default();
 
@@ -304,7 +304,7 @@ async fn the_ai_services_answer_in_the_clients_types() {
 #[tokio::test]
 async fn a_job_is_started_followed_and_removed() {
     let r = rig().await;
-    let token = r.env.token("rag-system", WIDE_FILES);
+    let token = r.env.token("app", WIDE_FILES);
     let client = serve(&r.env, &token).await;
     let file = client.upload_file("song.wav", wav_bytes(24_000)).await.unwrap();
     let request = JobRequest { input_file_id: Some(file.id.clone()), model: Some("sep".to_string()), class: Some(LeaseClass::UserJob), ..JobRequest::new(JobKind::Separation) };
@@ -339,7 +339,7 @@ async fn a_job_is_started_followed_and_removed() {
 #[tokio::test]
 async fn a_turn_is_started_and_followed_and_its_answers_are_coded() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     let mut stream = client.start_turn(&json!({"model": "chat", "input": {"text": "hi"}})).await.unwrap();
     let turn_id = stream.turn_id().expect("the turn's id is in the header").to_string();
@@ -379,7 +379,7 @@ async fn a_turn_is_started_and_followed_and_its_answers_are_coded() {
 #[tokio::test]
 async fn a_short_token_is_made_and_it_is_narrower() {
     let r = rig().await;
-    let token = r.env.token("rag-system", POLICY);
+    let token = r.env.token("app", POLICY);
     let client = serve(&r.env, &token).await;
     let made = client
         .create_session_token(&SessionTokenRequest { end_user: "alice".to_string(), ttl_seconds: Some(600), narrow: Some(json!({"services": ["ocr"]})) })

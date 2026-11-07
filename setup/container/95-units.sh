@@ -57,7 +57,7 @@ write_app_units() {
   ai_exec="$AI_WORKER_VENV/bin/python /opt/ai-router/apps/ai-worker/main.py"
   whisper_workdir="/opt/ai-router/apps/backend-rs"
   whisper_service_exec="$RUST_TARGET_DIR/release/whisper_service"
-  convert_run_exec="$RUST_TARGET_DIR/release/rag_convert_run"
+  convert_run_exec="$RUST_TARGET_DIR/release/ai_convert_run"
   llama_embedding_exec="$RUST_TARGET_DIR/release/llama-native-launcher"
   emit_file /etc/systemd/system/ai-embedding.service 0644 <<EOF
 [Unit]

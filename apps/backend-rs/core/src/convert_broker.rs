@@ -2,7 +2,7 @@
 //! somebody else (security-review-2026-10-07.md SC-18,
 //! index-worker-converter-broker-2026-10-09.md).
 //!
-//! The index worker (rag-index) and the Whisper service (rag-ai) are not
+//! The Whisper service (ai-service) is not
 //! root, so `common::converter` had nobody to make their converters: ffmpeg,
 //! ffprobe, pdftotext and soffice ran as the worker itself, with its HOME and
 //! its scratch directory, and one that a crafted file took over stayed there
@@ -13,7 +13,7 @@
 //! its own, with no network, a /tmp of its own, the data directory out of
 //! sight and nothing it can write that outlives it, and takes all of it away
 //! (with whatever the converter left running) when the run ends.
-//! That unit runs `rag_convert_run`, which is [`serve`].
+//! That unit runs `ai_convert_run`, which is [`serve`].
 //!
 //! One connection is one run:
 //!
@@ -319,7 +319,7 @@ struct RunDirectory(PathBuf);
 
 impl RunDirectory {
     fn new(base: &Path) -> io::Result<RunDirectory> {
-        let path = base.join(format!("rag-convert-run-{}", uuid::Uuid::new_v4().simple()));
+        let path = base.join(format!("ai-convert-run-{}", uuid::Uuid::new_v4().simple()));
         std::fs::DirBuilder::new().mode(0o700).create(&path)?;
         Ok(RunDirectory(path))
     }
@@ -776,7 +776,7 @@ pub mod test_broker {
     /// as systemd starts a unit for each: its socket, and the directory to
     /// keep while it is used.
     pub fn broker_for(clients: Vec<u32>) -> (PathBuf, crate::scratch::ScratchPath) {
-        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sc18-broker").unwrap();
+        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sc18-broker").unwrap();
         let socket = directory.path().join("broker.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let base = directory.path().to_path_buf();
@@ -828,7 +828,7 @@ mod tests {
     #[test]
     fn a_peer_not_named_is_answered_before_it_sends_anything() {
         let (server, client) = UnixStream::pair().unwrap();
-        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sd16").unwrap();
+        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sd16").unwrap();
         let base = directory.path().to_path_buf();
         let stranger = own_uid().wrapping_add(1);
         let served = std::thread::spawn(move || serve(server, &[stranger], &base));
@@ -850,7 +850,7 @@ mod tests {
     /// got 30 seconds before), are cut at it.
     #[test]
     fn a_request_is_cut_at_one_deadline() {
-        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sd16").unwrap();
+        let directory = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sd16").unwrap();
         for dribbling in [false, true] {
             let (server, client) = UnixStream::pair().unwrap();
             let base = directory.path().to_path_buf();
@@ -1029,7 +1029,7 @@ mod tests {
 
     /// SD-62: a run that is not the first process of its own PID namespace
     /// is refused, and the client is told why; the unit asks for the
-    /// namespace and `rag_convert_run` checks it.
+    /// namespace and `ai_convert_run` checks it.
     #[test]
     fn a_run_outside_a_pid_namespace_of_its_own_is_refused() {
         assert!(isolation_problem(1).is_none());
@@ -1047,7 +1047,7 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Reply>(&body).unwrap(), Reply::Refused { reason: problem });
         // The binary asks before it serves. (RAG-System's installer checks systemd's
         // version; that check is held by the installer's own tests.)
-        let main = std::fs::read_to_string(Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin/rag_convert_run.rs")).unwrap();
+        let main = std::fs::read_to_string(Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin/ai_convert_run.rs")).unwrap();
         assert!(main.contains("isolation_problem(") && main.find("isolation_problem(") < main.find("serve("), "the run checks before it serves");
     }
 

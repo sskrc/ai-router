@@ -255,14 +255,14 @@ class TtsRuntime:
             raise ProtocolError("unsupported", "spaCy's English model is not installed")
         import spacy
 
-        if getattr(spacy.load, "_rag_local", False):
+        if getattr(spacy.load, "_ai_router_local", False):
             return
         loader, is_package = spacy.load, spacy.util.is_package
 
         def load(name, *args, **kwargs):
             return loader(str(model) if name == SPACY_MODEL else name, *args, **kwargs)
 
-        load._rag_local = True  # type: ignore[attr-defined]
+        load._ai_router_local = True  # type: ignore[attr-defined]
         spacy.load = load
         spacy.util.is_package = lambda name: True if name == SPACY_MODEL else is_package(name)
 

@@ -4,7 +4,7 @@
 # requirements-test.txt). The lists are never written by hand
 # (security-review-2026-10-07.md SC-72, architecture-review-uv-lock-2026-10-19.md).
 [project]
-name = "rag-ai-worker"
+name = "ai-router-worker"
 version = "0"
 requires-python = "==3.14.*"
 dependencies = [

@@ -300,7 +300,7 @@ mod tests {
         let protocol = MusicEngine::Protocol(AiService::new(engine.client(), &engine.url, None));
         let fast = MusicEngine::Turbo(Yue2Turbo::new(turbo.client(), &turbo.url, Some(turbo.key())));
         let cancel = CancellationToken::new();
-        let dir = std::env::temp_dir().join(format!("rag-music-{}", uuid::Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("ai-router-music-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         for (engine_of, extension) in [(&protocol, "wav"), (&fast, "flac")] {
             let id = engine_of.start(&ask(Some(MusicPlan::Full)), "key", &cancel).await.unwrap();

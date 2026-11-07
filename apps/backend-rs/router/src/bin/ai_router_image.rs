@@ -4,8 +4,7 @@
 //! The router never decodes an image itself: a crafted file is read here, by
 //! a program the router starts as a converter (`ai_router_core::converter`: the
 //! converter user, an emptied environment, no network, a workspace of its
-//! own), the way RAG-System's backend hands its pictures to `rag_parse`. This
-//! is the only place of the crate that uses the `image` crate; a test of
+//! own). This is the only place of the crate that uses the `image` crate; a test of
 //! `guards` keeps it so.
 //!
 //! One run is one command, the file it reads handed over as a descriptor

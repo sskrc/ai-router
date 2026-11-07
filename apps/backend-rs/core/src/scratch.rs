@@ -108,7 +108,7 @@ pub fn prepare_private_dir(dir: &Path) -> std::io::Result<()> {
 pub fn work_dir(kind: &str) -> PathBuf {
     let root = crate::data_dir::configured()
         .map(|data| data.join("tmp"))
-        .unwrap_or_else(|| std::env::temp_dir().join("rag-system-work"));
+        .unwrap_or_else(|| std::env::temp_dir().join("ai-router-work"));
     let dir = root.join(kind);
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -146,19 +146,19 @@ mod tests {
 
     #[test]
     fn a_scratch_path_goes_when_dropped_unless_kept() {
-        let dir = ScratchPath::directory_in(&std::env::temp_dir(), "rag-scratch-test").unwrap();
+        let dir = ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-scratch-test").unwrap();
         let inside = dir.path().join("file");
         std::fs::write(&inside, b"x").unwrap();
         let path = dir.path().to_path_buf();
         drop(dir);
         assert!(!path.exists());
 
-        let file = ScratchPath::new(std::env::temp_dir().join(format!("rag-scratch-{}", uuid::Uuid::new_v4())));
+        let file = ScratchPath::new(std::env::temp_dir().join(format!("ai-router-scratch-{}", uuid::Uuid::new_v4())));
         std::fs::write(file.path(), b"x").unwrap();
         let kept = file.keep();
         assert!(kept.exists());
         std::fs::remove_file(kept).unwrap();
         // A path that never came to be is fine.
-        drop(ScratchPath::new("/nonexistent/rag-scratch"));
+        drop(ScratchPath::new("/nonexistent/ai-router-scratch"));
     }
 }

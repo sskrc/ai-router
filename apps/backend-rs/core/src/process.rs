@@ -60,7 +60,7 @@ impl std::error::Error for RunError {}
 /// it first thing at the start of the process: the index worker
 /// (security-review-2026-10-06.md SR-38, which also holds the endpoint
 /// rows' keys in its memory) and the Whisper service, whose whisper.cpp runs
-/// as rag-ai and could read the media of the other requests from
+/// as ai-service and could read the media of the other requests from
 /// `/proc/<pid>/mem` (security-review-2026-10-07.md SC-47).
 pub fn forbid_inspection() -> std::io::Result<()> {
     // SAFETY: PR_SET_DUMPABLE takes one integer argument and touches no memory
@@ -662,7 +662,7 @@ mod tests {
     /// been killed, and outlived it.
     #[test]
     fn the_childs_whole_group_is_killed() {
-        let pid_file = std::env::temp_dir().join(format!("rag-group-{}", std::process::id()));
+        let pid_file = std::env::temp_dir().join(format!("ai-router-group-{}", std::process::id()));
         let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
         for (limit, ends_well) in [(Duration::from_millis(400), false), (Duration::from_secs(20), true)] {
             let mut command = std::process::Command::new("sh");
@@ -713,7 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_async_runner_kills_the_group_too() {
-        let pid_file = std::env::temp_dir().join(format!("rag-group-async-{}", std::process::id()));
+        let pid_file = std::env::temp_dir().join(format!("ai-router-group-async-{}", std::process::id()));
         let mut command = tokio::process::Command::new("sh");
         command.args(["-c", &format!("(sleep 30 & echo $! > {}) ; printf done", pid_file.display())]);
         let started = Instant::now();

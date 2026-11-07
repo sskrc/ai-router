@@ -424,7 +424,7 @@ impl WhisperRuntime {
             .model
             .clone()
             .ok_or_else(|| "whisper.cpp model is not configured".to_string())?;
-        let workspace = self.workspace("rag-whisper-srv");
+        let workspace = self.workspace("ai-router-whisper-srv");
         let wav_path = workspace.path().join("input.wav");
         resample_to_transcription_wav(source_path, &wav_path).await?;
         // Stream the WAV from disk instead of holding it in memory: a two-hour
@@ -523,7 +523,7 @@ impl WhisperRuntime {
             return Err(format!("whisper.cpp model not found: {model}"));
         }
 
-        let workspace = self.workspace("rag-whisper");
+        let workspace = self.workspace("ai-router-whisper");
         let wav_path = workspace.path().join("input.wav");
         let json_prefix = workspace.path().join("transcript");
 
@@ -923,7 +923,7 @@ mod tests {
     /// sound, and no more than a day.
     #[test]
     fn the_cli_is_given_time_for_the_sound_it_hears() {
-        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sd63").unwrap();
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sd63").unwrap();
         let wav = dir.path().join("input.wav");
         assert_eq!(whisper_time_limit(&wav), Duration::from_secs(3600), "no file: the base");
         // Ten minutes of 16 kHz mono 16-bit.
@@ -949,7 +949,7 @@ mod tests {
         assert!(error.contains("wrote more than"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(20));
         // One that does not end is killed at its limit, with what it started.
-        let pid_file = std::env::temp_dir().join(format!("rag-sd63-{}", uuid::Uuid::new_v4()));
+        let pid_file = std::env::temp_dir().join(format!("ai-router-sd63-{}", uuid::Uuid::new_v4()));
         let script = format!("sleep 60 & echo $! > {}; wait", pid_file.display());
         let started = std::time::Instant::now();
         let error = run_whisper_cli(sh(&script), Duration::from_millis(500)).await.unwrap_err();
@@ -973,7 +973,7 @@ mod tests {
 
     /// SC-16: a whisper-server answers under a path of its start's own
     /// only, and is taken for ready only by its own answer there. Run where
-    /// the prebuilt whisper.cpp and the tiny test model are (rag-system-dev).
+    /// the prebuilt whisper.cpp and the tiny test model are (ai-router-dev).
     #[tokio::test]
     async fn a_whisper_server_answers_only_under_its_own_path() {
         let bin = "/opt/ai-router/native-stack/prebuilt-binaries/whisper.cpp-rocm/v1.8.4/vulkan/whisper-cli";
@@ -1042,7 +1042,7 @@ mod tests {
     /// another process's start does not empty.
     #[test]
     fn the_workspace_is_in_the_service_s_own_directory() {
-        let service = WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai).workspace("rag-whisper-srv");
+        let service = WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai).workspace("ai-router-whisper-srv");
         assert!(service.path().starts_with(crate::scratch::work_dir("whisper")));
         assert!(service.path().is_dir());
     }

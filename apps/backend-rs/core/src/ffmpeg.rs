@@ -198,7 +198,7 @@ impl Converter {
 /// it. Returns the pool directory, the blob and the list.
 #[cfg(any(test, feature = "test-support"))]
 pub fn concat_list_beside_a_blob() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-    let pool = std::env::temp_dir().join(format!("rag-ffmpeg-guard-{}", uuid::Uuid::new_v4()));
+    let pool = std::env::temp_dir().join(format!("ai-router-ffmpeg-guard-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&pool).unwrap();
     let cues = pool.join("cues.srt");
     std::fs::write(&cues, "1\n00:00:00,000 --> 00:00:01,000\nthe other user's words\n\n").unwrap();
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn ordinary_media_still_opens() {
-        let dir = std::env::temp_dir().join(format!("rag-ffmpeg-plain-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ai-router-ffmpeg-plain-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let make = |name: &str, input: &str, output: &[&str]| -> PathBuf {
             let path = dir.join(name);
@@ -313,7 +313,7 @@ mod tests {
     /// SR-44).
     #[test]
     fn every_conversion_target_is_written_through_a_descriptor() {
-        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-ffmpeg-out").unwrap();
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-ffmpeg-out").unwrap();
         let source = dir.path().join("source");
         let made = std::process::Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-y"])

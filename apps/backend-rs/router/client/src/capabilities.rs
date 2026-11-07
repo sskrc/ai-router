@@ -244,7 +244,7 @@ mod tests {
     fn an_answer_is_read_with_its_optional_fields_left_out() {
         let text = r#"{
             "router": {"version": "0.1.0"},
-            "token": {"id": "t", "name": "rag-system", "default_class": "interactive", "max_class": "batch",
+            "token": {"id": "t", "name": "app", "default_class": "interactive", "max_class": "batch",
                       "classes": ["interactive", "user_job", "batch"], "concurrency": {"interactive": 4, "user_job": 2, "batch": 2},
                       "rate_per_minute": 600, "external_providers": false, "files_bytes": 1, "files_ttl_seconds": 3600},
             "services": [{"kind": "ocr", "state": "up", "rows": 1, "up": 1}, {"kind": "image-gen", "state": "unavailable", "rows": 0, "up": 0},

@@ -33,8 +33,7 @@
 //! following links and only if the converter user owns it
 //! ([`Workspace::open`]).
 //!
-//! Not root, the index worker as rag-index and the Whisper service as
-//! rag-ai: they call [`use_broker`] at their start, and their converters go
+//! Not root, the Whisper service as ai-service: they call [`use_broker`] at their start, and their converters go
 //! to the converter broker ([`crate::convert_broker`]), where
 //! systemd runs each as a uid of its own (security-review-2026-10-07.md
 //! SC-18). Without the broker's socket nothing starts. Not root otherwise
@@ -64,7 +63,7 @@ use std::time::Duration;
 // rather than the RAM-backed /tmp: an upscale's output or a keyframe pass can
 // be large. Both are setup/constants.json's (common::setup_constants).
 
-/// The user the tests become when they run as root (in rag-system-dev): the
+/// The user the tests become when they run as root (in ai-router-dev): the
 /// converter user does not exist there before the setup makes it.
 #[cfg(any(test, feature = "test-support"))]
 const TEST_USER: &str = "nobody";
@@ -673,8 +672,8 @@ fn open_directory(path: &Path) -> io::Result<File> {
 fn workspace_base(identity: &Identity) -> io::Result<PathBuf> {
     let base = match identity {
         Identity::Keep => return Ok(std::env::temp_dir()),
-        // The tests (as root in rag-system-dev) leave the host's own alone.
-        Identity::Become { .. } if cfg!(test) => std::env::temp_dir().join("rag-convert-tests"),
+        // The tests (as root in ai-router-dev) leave the host's own alone.
+        Identity::Become { .. } if cfg!(test) => std::env::temp_dir().join("ai-convert-tests"),
         Identity::Become { .. } => PathBuf::from(&crate::setup_constants::get().converter_workspaces),
     };
     match std::fs::DirBuilder::new().mode(0o711).create(&base) {
@@ -726,7 +725,7 @@ impl Workspace {
             None => identity,
         };
         let base = workspace_base(&identity)?;
-        let path = base.join(format!("rag-convert-{}", uuid::Uuid::new_v4().simple()));
+        let path = base.join(format!("ai-convert-{}", uuid::Uuid::new_v4().simple()));
         std::fs::DirBuilder::new().mode(0o700).create(&path)?;
         let directory = open_directory(&path)?;
         if let Identity::Become { uid, gid, .. } = &identity {
@@ -933,7 +932,7 @@ pub fn sweep_workspaces() {
     let Ok(entries) = std::fs::read_dir(&base) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_workspace = entry.file_name().to_string_lossy().starts_with("rag-convert-");
+        let is_workspace = entry.file_name().to_string_lossy().starts_with("ai-convert-");
         if !is_workspace {
             continue;
         }
@@ -1518,7 +1517,7 @@ mod tests {
     /// A directory like the data directory after the setup (SR-16): root's
     /// and 0700, with a file in it that only root may read.
     fn closed_directory() -> (crate::scratch::ScratchPath, PathBuf) {
-        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sr44-data").unwrap();
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sr44-data").unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let file = dir.path().join("blob");
         std::fs::write(&file, b"another user's words").unwrap();
@@ -1591,7 +1590,7 @@ mod tests {
 
         // What the split writes, on a plain directory standing in for the
         // unit's cgroup.
-        let base = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sc17-cgroup").unwrap();
+        let base = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sc17-cgroup").unwrap();
         // The kernel makes a cgroup's files with the directory.
         std::fs::create_dir(base.path().join("converters")).unwrap();
         std::fs::write(base.path().join("converters/cgroup.procs"), "").unwrap();
@@ -1690,12 +1689,12 @@ mod tests {
     /// root: the command never runs.
     #[test]
     fn without_the_converter_user_nothing_starts() {
-        let missing = resolve(0, "rag-convert-no-such-user").unwrap_err();
+        let missing = resolve(0, "ai-convert-no-such-user").unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert!(matches!(resolve(0, "root"), Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
-        assert_eq!(resolve(1000, "rag-convert-no-such-user").unwrap(), Identity::Keep);
+        assert_eq!(resolve(1000, "ai-convert-no-such-user").unwrap(), Identity::Keep);
 
-        let marker = std::env::temp_dir().join(format!("rag-sr44-marker-{}", uuid::Uuid::new_v4()));
+        let marker = std::env::temp_dir().join(format!("ai-router-sr44-marker-{}", uuid::Uuid::new_v4()));
         let mut command = Converter::failed("sh", missing);
         command.args(["-c", &format!("touch {}", marker.display())]);
         assert!(matches!(command.run_blocking(LIMIT), Err(RunError::Spawn(_))));
@@ -1823,7 +1822,7 @@ mod tests {
     }
 
     fn tempfile() -> File {
-        let path = std::env::temp_dir().join(format!("rag-sr44-sink-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("ai-router-sr44-sink-{}", uuid::Uuid::new_v4()));
         let file = create_output(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         file
@@ -1854,7 +1853,7 @@ mod tests {
         assert!(!path.exists());
         // And one that will not start leaves nothing behind either.
         let mut command = Converter::new("true");
-        command.input(Path::new("/nonexistent/rag-sr44"));
+        command.input(Path::new("/nonexistent/ai-router-sr44"));
         let path = command.workspace().unwrap().path().to_path_buf();
         assert!(matches!(command.run_blocking(LIMIT), Err(RunError::Spawn(_))));
         assert!(!path.exists());
@@ -1891,7 +1890,7 @@ mod tests {
         const ELSEWHERE: &[(&str, &str)] = &[
             ("core/src/converter.rs", "the launcher itself"),
             ("core/src/convert_broker.rs", "the broker's run, as the uid systemd gave it, of what common::converter built on the client's side (SC-18)"),
-            ("core/src/bin/llama-native-launcher.rs", "llama-server, in the rag-ai unit; texts, not files"),
+            ("core/src/bin/llama-native-launcher.rs", "llama-server, in the ai-whisper unit; texts, not files"),
             ("core/src/gpu_memory.rs", "nvidia-smi, which reads the driver for the memory of a device and of a process: fixed arguments, no user file"),
             ("core/src/native_binaries.rs", "probes of the native binaries, ldconfig, vulkaninfo: fixed arguments, no user file"),
             ("src/common/ai_unit_storage.rs", "the setup's own tool that writes the AI units' drop-ins (SD-54): fixed path, the settings' paths in its environment, no user file"),
@@ -1922,7 +1921,7 @@ mod tests {
     /// anew, never through a link, and emptied between attempts.
     #[test]
     fn an_output_file_is_made_anew() {
-        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sr44-out").unwrap();
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-sr44-out").unwrap();
         let target = dir.path().join("out");
         let elsewhere = dir.path().join("elsewhere");
         std::fs::write(&elsewhere, b"keep").unwrap();
@@ -1948,7 +1947,7 @@ mod tests {
             return;
         }
         // Not in /tmp: a path under what a converter needs is never covered.
-        let world = crate::scratch::ScratchPath::directory_in(Path::new("/var/lib"), "rag-sd15-world").unwrap();
+        let world = crate::scratch::ScratchPath::directory_in(Path::new("/var/lib"), "ai-router-sd15-world").unwrap();
         let open = |path: &Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         open(world.path());
         let mount_parent = world.path().join("mnt");
@@ -2014,8 +2013,8 @@ mod tests {
     #[test]
     fn what_a_converter_needs_is_not_covered() {
         use crate::converter_sandbox::{hidden_for, Hidden};
-        let hidden = hidden_for("/mnt/rag", Some(Path::new("/srv/rag-data")), &[], &[]);
-        assert_eq!(hidden, Hidden { dirs: vec!["/mnt".into(), "/srv/rag-data".into()], ..Hidden::default() });
+        let hidden = hidden_for("/mnt/app", Some(Path::new("/srv/app-data")), &[], &[]);
+        assert_eq!(hidden, Hidden { dirs: vec!["/mnt".into(), "/srv/app-data".into()], ..Hidden::default() });
         // A mount point straight under `/` covers itself, not the root, and
         // so does one whose parent holds something the converters need; one
         // that lies in what they need is left alone.
@@ -2040,7 +2039,7 @@ mod tests {
         if !root() {
             return;
         }
-        let names = ["rag-sd21-a", "rag-sd21-b", "rag-sd21-c"].map(|name| format!("{name}-{}", uuid::Uuid::new_v4().simple()));
+        let names = ["ai-router-sd21-a", "ai-router-sd21-b", "ai-router-sd21-c"].map(|name| format!("{name}-{}", uuid::Uuid::new_v4().simple()));
         let places = scratch_places();
         assert_eq!(places.len(), 3);
         let path = with_test_view(Hidden::default(), places.clone(), || {
@@ -2099,7 +2098,7 @@ libc = ctypes.CDLL(None, use_errno=True)
 libc.mq_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p]
 libc.mq_unlink.argtypes = [ctypes.c_char_p]
 mode, tag = sys.argv[1], int(sys.argv[2])
-name = "rag-se39-%d" % tag
+name = "ai-router-se39-%d" % tag
 IPC_CREAT, IPC_RMID = 0o1000, 0
 def keys(table):
     try:

@@ -43,7 +43,7 @@ cargo_build() {
 # beside itself.
 build_rust() {
   local -a core_bins=(--bin llama-native-launcher) router_bins=(--bin ai_router --bin ai_router_image) selection
-  [[ "$INSTALL_AI_WHISPER" == "true" ]] && core_bins+=(--bin whisper_service --bin rag_convert_run)
+  [[ "$INSTALL_AI_WHISPER" == "true" ]] && core_bins+=(--bin whisper_service --bin ai_convert_run)
   selection=(-p ai-router-core "${core_bins[@]}" -p ai-router "${router_bins[@]}")
   log "Building the programs: ${selection[*]}"
   cargo_build "${selection[@]}"

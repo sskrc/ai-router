@@ -1010,26 +1010,26 @@ mod tests {
     async fn a_leased_use_lapses_unless_it_is_renewed() {
         let (gpu, recorder) = table();
         let lease = Duration::from_secs(10);
-        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "rag-index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
         tokio::time::advance(Duration::from_secs(8)).await;
-        assert_eq!(gpu.renew_model(&id, "rag-index-worker", lease), ModelRenewed { renewed: true, yield_requested: false });
+        assert_eq!(gpu.renew_model(&id, "index-worker", lease), ModelRenewed { renewed: true, yield_requested: false });
         assert!(!gpu.renew_model(&id, "someone-else", lease).renewed, "another holder does not renew it");
         tokio::time::advance(Duration::from_secs(8)).await;
         assert_eq!(users(&gpu, "gemma4"), Some(1), "renewed, so it still holds");
         assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.is_none());
         tokio::time::advance(Duration::from_secs(5)).await;
-        assert!(!gpu.renew_model(&id, "rag-index-worker", lease).renewed, "it lapsed");
+        assert!(!gpu.renew_model(&id, "index-worker", lease).renewed, "it lapsed");
         assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.is_some());
         assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
 
-        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "rag-index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
         gpu.release_model(&id, "someone-else");
         assert_eq!(users(&gpu, "qwen"), Some(1), "only the holder gives it back");
-        gpu.release_model(&id, "rag-index-worker");
+        gpu.release_model(&id, "index-worker");
         assert_eq!(users(&gpu, "qwen"), Some(0));
-        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "rag-index-worker", lease, Duration::ZERO).await.unwrap();
-        gpu.release_holder("rag-index-worker");
-        assert!(!gpu.renew_model(&id, "rag-index-worker", lease).renewed, "the holder's reset gave it back");
+        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
+        gpu.release_holder("index-worker");
+        assert!(!gpu.renew_model(&id, "index-worker", lease).renewed, "the holder's reset gave it back");
     }
 
     /// The renewal of a leased use tells the batch to let go.
@@ -1037,14 +1037,14 @@ mod tests {
     async fn a_renewal_tells_the_batch_to_yield() {
         let (gpu, _recorder) = table();
         let lease = Duration::from_secs(10);
-        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "rag-index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
         let waiter = {
             let gpu = gpu.clone();
             tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|_| ()) })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(gpu.renew_model(&id, "rag-index-worker", lease).yield_requested);
-        gpu.release_model(&id, "rag-index-worker");
+        assert!(gpu.renew_model(&id, "index-worker", lease).yield_requested);
+        gpu.release_model(&id, "index-worker");
         waiter.await.unwrap().unwrap();
     }
 
@@ -1234,15 +1234,15 @@ mod tests {
         let (gpu, _recorder) = table();
         let request = ModelRequest {
             key: key("gemma4"),
-            holder: "rag-index-worker".to_string(),
+            holder: "index-worker".to_string(),
             class: LeaseClass::Batch,
             lease_seconds: 30,
             wait_seconds: 0,
         };
         let id = GpuClient::acquire_model(&*gpu, &request).await.unwrap().unwrap();
-        assert!(GpuClient::renew_model(&*gpu, &id, "rag-index-worker", 30).await.unwrap().renewed);
+        assert!(GpuClient::renew_model(&*gpu, &id, "index-worker", 30).await.unwrap().renewed);
         assert_eq!(users(&gpu, "gemma4"), Some(1));
-        GpuClient::release_model(&*gpu, &id, "rag-index-worker").await.unwrap();
+        GpuClient::release_model(&*gpu, &id, "index-worker").await.unwrap();
         assert_eq!(users(&gpu, "gemma4"), Some(0));
     }
 }

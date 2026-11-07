@@ -66,7 +66,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 ### コンテナの中
 
 - `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。apt-fast を入れて並列で取る)、ImageMagick の方針、yt-dlp (ハッシュ付きの一覧で専用の venv に)、データのディレクトリ
-- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`rag_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`
+- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`ai_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`
 - 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、Caddy の設定、systemd のユニット、サービスの起動
 - `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
 

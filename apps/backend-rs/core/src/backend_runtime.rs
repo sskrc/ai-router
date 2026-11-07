@@ -33,7 +33,7 @@ const STATE_FILE_LIMIT: u64 = 64 * 1024;
 
 /// The text and mtime of `path` if it is, at the moment it is opened, a
 /// regular file of at most [`STATE_FILE_LIMIT`] bytes. The state directories
-/// belong to rag-ai, and the root backend reads them for its status page and
+/// belong to ai-service, and the root backend reads them for its status page and
 /// benchmarks: a symlink placed there showed a fragment of a file only root
 /// can read on the page, and a FIFO held the reader. `O_NOFOLLOW` refuses the
 /// one and `O_NONBLOCK` keeps the other from hanging the open; the type and
@@ -210,7 +210,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock before unix epoch")
             .as_nanos();
-        let temp_dir = std::env::temp_dir().join(format!("rag-backend-runtime-{unique}"));
+        let temp_dir = std::env::temp_dir().join(format!("ai-router-backend-runtime-{unique}"));
         fs::create_dir_all(&temp_dir).expect("create temp dir");
         temp_dir
     }
@@ -256,7 +256,7 @@ mod tests {
         let _ = fs::remove_dir_all(temp_dir);
     }
 
-    /// SR-84: what rag-ai puts in its state directory is read only as a
+    /// SR-84: what ai-service puts in its state directory is read only as a
     /// regular file of its own. A symlink to a file only root can read shows
     /// nothing of it, a FIFO does not hold the reader, and the launcher's
     /// record behind a symlink is not read either.

@@ -51,7 +51,7 @@ INSTALL_AI_FACE|c|$INSTALL_AI_WORKER|顔認識サービス ai-face を有効化 
 INSTALL_AI_CLIP|c|$INSTALL_AI_WORKER|CLIP 埋め込みサービス ai-clip を有効化 (ポートは deploy/ai-services.json)
 INSTALL_AI_KOKORO|c|$INSTALL_AI_WORKER|読み上げサービス ai-kokoro (Kokoro TTS。ポートは deploy/ai-services.json。重み・声・UniDic の約 1.1GB を sha256 を確かめて取る)
 INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
-INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 rag_convert_run を単体ビルドする)
+INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 ai_convert_run を単体ビルドする)
 INSTALL_OLLAMA|c|true|Ollama (チャット/キャプション LLM) をインストールするか
 AI_WORKER_LOCK|c|auto|AI ワーカーの venv に入れる一覧 (apps/ai-worker/locks)。auto は GPU から: NVIDIA の compute capability 7.5 以上は cuda、未満は cu126 (x86_64 だけ)、NVIDIA が無ければ cpu (AMD・Intel 向けの torch と onnxruntime も cpu の一覧)。cuda / cu126 / cpu で固定もできる
 AI_WORKER_MAX_INFERENCE_BATCH|ca|16|AI サービスが 1 回の推論でまとめる最大件数
