@@ -1,8 +1,8 @@
 {
-  "name": "@rag-system/example-minimal-chat",
+  "name": "@sskrc/example-minimal-chat",
   "private": true,
   "version": "0.0.0",
-  "description": "The smallest app that puts AI-Router's chat in its own page, with a tool of its own.",
+  "description": "The smallest app that puts the chat (ai-chat) in its own page, with a tool of its own.",
   "type": "module",
   "scripts": {
     "start": "node src/server.ts",
@@ -11,7 +11,7 @@
     "check:example": "node check/check.mjs"
   },
   "dependencies": {
-    "@rag-system/ai-router-sdk": "workspace:*",
+    "@sskrc/chat-sdk": "workspace:*",
     "@sskrc/chat-ui": "workspace:*"
   },
   "devDependencies": {

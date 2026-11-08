@@ -4,39 +4,40 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AiRouterClient,
   ChatBackend,
+  ChatClient,
   ChatError,
   JsonFileConversationStore,
   chatStatus,
-  isAiRouterError,
+  isChatServerError,
   type Capabilities,
   type ScreenTurnRequest,
-} from '@rag-system/ai-router-sdk';
+} from '@sskrc/chat-sdk';
 import { Notes } from './notes.ts';
 import { cookieKey, identityOf, newIdentity, RateLimit } from './identity.ts';
 import { EXAMPLE_NARROWING } from './narrowing.ts';
 import { createTools } from './tools.ts';
 
 /**
- * A whole app that puts AI-Router's chat in its own page, with a tool of its own.
+ * A whole app that puts the chat (ai-chat) in its own page, with a tool of its own.
  *
  * The browser's chat (`<ai-chat>`) talks only to this server, under this app's own login (here a cookie with a
- * random id: a real app has its own sessions). This server talks to AI-Router with the app's token, which never
- * reaches the browser, and for each user under a short token of the user's own, narrower than the app's
- * (`EXAMPLE_NARROWING`). The app's tool runs here, when the router asks for it over the stream this server opened;
- * the conversations are kept here.
+ * random id: a real app has its own sessions). This server talks to the chat server with the app's token, which
+ * never reaches the browser, and for each user under a short token of the user's own, narrower than the app's
+ * (`EXAMPLE_NARROWING`), which never reaches the browser either: what the page asks of the chat server (what the
+ * chat can do, `/api/capabilities`) it asks of this server. The app's tool runs here, when the chat server asks for
+ * it over the stream this server opened; the conversations are kept here.
  */
 export interface ExampleConfig {
-  /** Where AI-Router is. */
-  routerUrl: string;
-  /** The app's token (`air_…`). Stays here. */
-  routerToken: string;
+  /** Where the chat server is. */
+  chatUrl: string;
+  /** The app's token (`aic_…`). Stays here. */
+  chatToken: string;
   /** Where the conversations and the notes are kept. */
   dataDir: string;
   host: string;
   port: number;
-  /** A row or a bundle of AI-Router's table. Left out: the router's first. */
+  /** A model's `name` (`/v1/capabilities` `rows`). Left out: the first the user's turns may call that is up. */
   model?: string;
   /** For the check: how long saving a note takes, so that the page can be seen waiting for it. */
   saveDelayMs?: number;
@@ -113,7 +114,7 @@ const screenRequest = (body: Record<string, unknown>): ScreenTurnRequest => {
     modelText: [message, ...words].filter(Boolean).join('\n\n'),
     modelId: text(body.model_id) ?? null,
     language: body.language === 'ja' ? 'ja' : 'en',
-    // "Always allow" is not taken from the screen: a screen is not trusted to say which cards may run unasked (the router refuses it to a token that may not skip confirmation, ai-router-security-review-2026-11-01.md RS-2).
+    // "Always allow" is not taken from the screen: a screen is not trusted to say which cards may run unasked (the chat server refuses it to a token that may not skip confirmation, ai-router-security-review-2026-11-01.md RS-2).
     ...(typeof body.thinking === 'boolean' ? { thinking: body.thinking } : {}),
     hidden: body.hidden_user_message === true,
     ...(followup && typeof followup.operation_id === 'string' && typeof followup.outcome === 'string'
@@ -135,11 +136,11 @@ export interface RunningExample {
 }
 
 export const startServer = async (config: ExampleConfig): Promise<RunningExample> => {
-  const router = new AiRouterClient({ baseUrl: config.routerUrl, token: config.routerToken });
+  const chat = new ChatClient({ baseUrl: config.chatUrl, token: config.chatToken });
   const notes = new Notes(join(config.dataDir, 'notes'));
   const instructions = new Map<string, string>();
   const backend = new ChatBackend({
-    client: router,
+    client: chat,
     store: new JsonFileConversationStore(join(config.dataDir, 'conversations')),
     tools: createTools(notes, { delayMs: config.saveDelayMs ?? 0 }),
     sessionTokens: { narrow: EXAMPLE_NARROWING },
@@ -153,16 +154,26 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
         child_rules: [],
       },
       instructions: instructions.get(owner) ?? '',
-      // The router's own tools (web, files, code) are not used here: only the app's.
+      // The chat's own tools (web, media, code) are not used here, only the app's: the user's token has none either (`EXAMPLE_NARROWING`).
       builtin: [],
     }),
-    onError: (error, what) => console.warn(`ai-router: ${what}:`, error instanceof Error ? error.message : error),
+    onError: (error, what) => console.warn(`chat: ${what}:`, error instanceof Error ? error.message : error),
   });
 
-  let capabilities: { at: number; value: Capabilities } | undefined;
-  const status = async () => {
-    if (!capabilities || Date.now() - capabilities.at > 5_000) capabilities = { at: Date.now(), value: await router.capabilities() };
-    return chatStatus(capabilities.value);
+  /**
+   * What the user's turns can do (the chat server's `/v1/capabilities` under the user's short token), read again after
+   * a few seconds: the page's status (`chatStatus`: the models, the tools) and its "What it can do" are made of it.
+   */
+  const capabilities = new Map<string, { at: number; value: Promise<Capabilities> }>();
+  const capabilitiesOf = (owner: string): Promise<Capabilities> => {
+    const held = capabilities.get(owner);
+    if (held && Date.now() - held.at < 5_000) return held.value;
+    const value = backend.capabilities(owner);
+    capabilities.set(owner, { at: Date.now(), value });
+    value.catch(() => capabilities.delete(owner));
+    // The users who have gone are not kept for ever.
+    if (capabilities.size > 1_000) for (const [user, entry] of capabilities) if (Date.now() - entry.at >= 5_000) capabilities.delete(user);
+    return value;
   };
 
   /**
@@ -200,7 +211,8 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
       throw new HttpError(404, 'not_found');
     };
 
-    if (method === 'GET' && path === '/api/status') return send(res, 200, await status());
+    if (method === 'GET' && path === '/api/status') return send(res, 200, chatStatus(await capabilitiesOf(owner)));
+    if (method === 'GET' && path === '/api/capabilities') return send(res, 200, await capabilitiesOf(owner));
     if (method === 'GET' && path === '/api/preferences') return send(res, 200, preferences(instructions.get(owner) ?? ''));
     if (method === 'PUT' && path === '/api/preferences') {
       const value = text((await readJson(req)).custom_instructions) ?? '';
@@ -310,7 +322,7 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
         await api(req, res, url, owner);
       } catch (error) {
         if (res.headersSent) return void res.end();
-        const known = error instanceof HttpError ? { status: error.status, code: error.code, message: error.message } : error instanceof ChatError ? { status: error.status, code: error.code, message: error.message } : isAiRouterError(error) ? { status: error.invalidToken ? 502 : error.temporary ? 503 : 502, code: error.code, message: error.message } : undefined;
+        const known = error instanceof HttpError ? { status: error.status, code: error.code, message: error.message } : error instanceof ChatError ? { status: error.status, code: error.code, message: error.message } : isChatServerError(error) ? { status: error.invalidToken ? 502 : error.temporary ? 503 : 502, code: error.code, message: error.message } : undefined;
         if (!known) console.error(error);
         send(res, known?.status ?? 500, { error: { code: known?.code ?? 'internal_error', message: known?.message ?? 'something went wrong' } });
       }
@@ -353,15 +365,15 @@ const env = (name: string, fallback?: string): string => {
   return value;
 };
 
-// `node src/server.ts`: AI_ROUTER_URL and AI_ROUTER_TOKEN say where the router is and who the app is.
+// `node src/server.ts`: CHAT_URL and CHAT_TOKEN say where the chat server is and who the app is.
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const started = await startServer({
-    routerUrl: env('AI_ROUTER_URL'),
-    routerToken: env('AI_ROUTER_TOKEN'),
+    chatUrl: env('CHAT_URL'),
+    chatToken: env('CHAT_TOKEN'),
     dataDir: env('EXAMPLE_DATA_DIR', join(HERE, '..', 'data')),
     host: env('HOST', '127.0.0.1'),
     port: Number(env('PORT', '3000')),
-    ...(process.env.AI_ROUTER_MODEL ? { model: process.env.AI_ROUTER_MODEL } : {}),
+    ...(process.env.CHAT_MODEL ? { model: process.env.CHAT_MODEL } : {}),
     secureCookie: process.env.SECURE_COOKIE === '1',
     ...(process.env.EXAMPLE_SAVE_DELAY_MS ? { saveDelayMs: Number(process.env.EXAMPLE_SAVE_DELAY_MS) } : {}),
   });

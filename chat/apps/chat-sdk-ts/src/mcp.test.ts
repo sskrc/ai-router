@@ -36,7 +36,7 @@ for line in sys.stdin:
     elif name == "fail": send({"jsonrpc": "2.0", "id": mid, "result": {"isError": True, "content": [{"type": "text", "text": "it broke"}]}})
     elif name == "picture": send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "a picture"}, {"type": "image", "data": "QUJD", "mimeType": "image/png"}], "structuredContent": {"w": 1}}})
     elif name == "slow": time.sleep(3); send({"jsonrpc": "2.0", "id": mid, "result": {"content": []}})
-    elif name == "env": send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "secret=" + os.environ.get("AI_ROUTER_SDK_SECRET", "") + " extra=" + os.environ.get("EXTRA", "")}]}})
+    elif name == "env": send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "secret=" + os.environ.get("CHAT_SDK_SECRET", "") + " extra=" + os.environ.get("EXTRA", "")}]}})
     else: send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool " + name}})
   elif method == "ping": send({"jsonrpc": "2.0", "id": mid, "result": {}})
 `;
@@ -68,13 +68,13 @@ describe('McpStdioClient', () => {
   });
 
   it('gives the server only what a program needs of this process\'s environment, and what the app adds', async () => {
-    process.env.AI_ROUTER_SDK_SECRET = 'hunter2';
+    process.env.CHAT_SDK_SECRET = 'hunter2';
     const client = await McpStdioClient.connect({ command: 'python3', args: [script], env: { EXTRA: 'yes' } });
     try {
       const result = await client.callTool('env', {});
       expect(result.content[0]).toEqual({ type: 'text', text: 'secret= extra=yes' });
     } finally {
-      delete process.env.AI_ROUTER_SDK_SECRET;
+      delete process.env.CHAT_SDK_SECRET;
       await client.close();
     }
   });
@@ -93,7 +93,7 @@ describe('McpStdioClient', () => {
 });
 
 describe('mcpHostTools', () => {
-  it('offers the server\'s tools as the app\'s own, with names the router accepts and approval by what the server says', async () => {
+  it('offers the server\'s tools as the app\'s own, with names the chat server accepts and approval by what the server says', async () => {
     const client = await McpStdioClient.connect({ command: 'python3', args: [script] });
     try {
       const tools = await mcpHostTools(client, { prefix: 'docs' });

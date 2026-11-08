@@ -2,10 +2,10 @@ import type { ScreenEvent, TurnStreamEvent } from '@sskrc/chat-types/turn';
 
 /**
  * What the chat screen (`<ai-chat>`, `@sskrc/chat-ui`) is sent of what
- * AI-Router streams of a turn.
+ * the chat server streams of a turn.
  *
  * The screen reads the events the harness's loop makes (`ScreenEvent`);
- * AI-Router says the same events with three differences
+ * The chat server says the same events with three differences
  * (`@sskrc/chat-types/turn`), taken up here and nowhere else:
  *
  * - `content` is `draft_token` (a step's text, which `step` says) or `token`
@@ -13,17 +13,17 @@ import type { ScreenEvent, TurnStreamEvent } from '@sskrc/chat-types/turn';
  * - `tool_end` is `tool_result` or `tool_error` (`ok` says which), and the card of
  *   a call comes as an event of its own after it (`approval_required`, `ask_user`)
  *   where the screen has it on the result (`pending_operation`);
- * - `session`, `metadata` and `done` are not the router's: the turn's driver makes them.
+ * - `session`, `metadata` and `done` are not the server's: the turn's driver makes them.
  *
  * Plain JSON in, plain JSON out: the ledger holds what a conversation's row keeps of
  * the turn (the trace of the calls, drawn again by a reload).
  */
 type Json = Record<string, unknown>;
 
-/** A card the router stopped the turn for, as the screen reads it of the router's event. */
+/** A card the chat server stopped the turn for, as the screen reads it of the server's event. */
 export interface CardSeen {
   operationId: string;
-  /** The router's kind of the card: `host_tool` for a tool of the app's, else the harness's own (`web_search`, `mcp_call`, ...). */
+  /** The server's kind of the card: `host_tool` for a tool of the app's, else the harness's own (`web_search`, `mcp_call`, ...). */
   kind: string;
   approvalKey: string;
   card: Json;
@@ -40,7 +40,7 @@ const withoutSeq = (event: Json): Json => {
   return rest;
 };
 
-/** The screen's operation for a card of the harness's own or of an app's tool: the fields it reads, made of the generic card the router sends. */
+/** The screen's operation for a card of the harness's own or of an app's tool: the fields it reads, made of the generic card the server sends. */
 export const builtinOperation = (seen: CardSeen): Json => {
   const card = seen.card;
   const preview = asJson(card.preview);
@@ -80,7 +80,7 @@ export const cardSeen = (event: Json, kind: 'approval_required' | 'ask_user'): C
 /** The screen's `pending_operation` for a card. */
 export const pendingOperation = (seen: CardSeen): Json => (seen.kind === 'ask_user' ? questionOperation(seen) : builtinOperation(seen));
 
-/** A router's `tool_end` as the loop's result event: `ok` is which of the two the loop made, and the card, if there is one, rides on it. */
+/** A server's `tool_end` as the loop's result event: `ok` is which of the two the loop made, and the card, if there is one, rides on it. */
 const toolResultOf = (end: Json, pending: Json | undefined): ScreenEvent => {
   const result = withoutSeq(end);
   const ok = typeof result.ok === 'boolean' ? result.ok : result.error === undefined || result.error === null;
@@ -94,7 +94,7 @@ const toolResultOf = (end: Json, pending: Json | undefined): ScreenEvent => {
 const loneEnd = (card: Json): Json => ({ type: 'tool_end', ok: true, tool: '', call_id: card.operation_id ?? null, step: 0, content: '' });
 
 /**
- * One turn's events as the screen has them, one router event at a time.
+ * One turn's events as the screen has them, one server event at a time.
  *
  * A call's end waits for the next event: with a card after it, the card rides
  * on the result; without, the result goes alone. The trace keeps what the
@@ -113,7 +113,7 @@ export class ScreenLedger {
   }
 
   /**
-   * The screen's events for one event of the router, in order. `card` makes the
+   * The screen's events for one event of the server, in order. `card` makes the
    * pending operation the screen is shown of a card (and keeps the card for
    * the click, so it is the driver's).
    */
@@ -182,7 +182,7 @@ export class ScreenLedger {
       case 'subagent_start':
       case 'subagent_done':
         return withoutSeq(event) as unknown as ScreenEvent;
-      // What the router says of the turn itself is the driver's.
+      // What the server says of the turn itself is the driver's.
       default:
         return undefined;
     }

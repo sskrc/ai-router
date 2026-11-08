@@ -3,10 +3,10 @@ import type { HostApproval } from '@sskrc/chat-types/hostTools';
 import { defineHostTool, HostToolFailure, type AnyHostTool, type HostToolResult } from './hostTools.js';
 
 /**
- * MCP servers on this machine (stdio), relayed to AI-Router as the app's own
+ * MCP servers on this machine (stdio), relayed to the chat server as the app's own
  * tools. The server is started here, called here, and never reachable from the
- * router: the call comes in as `host_tool_call` and the answer goes out as a POST.
- * (An MCP server the router should run for every app is the router's own,
+ * chat server: the call comes in as `host_tool_call` and the answer goes out as a POST.
+ * (An MCP server the chat server should run for every app is the chat server's own,
  * `[harness.mcp_servers]`; this is for the one that belongs to this app or this machine.)
  *
  * This is the client's half of the MCP stdio transport, written out: newline-delimited
@@ -103,7 +103,7 @@ export class McpStdioClient {
     try {
       const answer = (await client.request(
         'initialize',
-        { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: options.clientName ?? 'ai-router-sdk', version: options.clientVersion ?? '0.0.0' } },
+        { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: options.clientName ?? 'chat-sdk', version: options.clientVersion ?? '0.0.0' } },
         options.timeoutMs ?? 30_000,
       )) as { serverInfo?: { name?: string; version?: string } };
       client.serverInfo = answer.serverInfo ?? {};

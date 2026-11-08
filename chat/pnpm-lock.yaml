@@ -118,7 +118,7 @@ importers:
 
   apps/example-minimal-chat:
     dependencies:
-      '@rag-system/ai-router-sdk':
+      '@sskrc/chat-sdk':
         specifier: workspace:*
         version: link:../chat-sdk-ts
       '@sskrc/chat-ui':

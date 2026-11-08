@@ -1,62 +1,70 @@
+import type { Capabilities, RowInfo } from '@sskrc/chat-types/capabilities';
 import type { AiStatus, ChatModelRow } from '@sskrc/chat-types/chatApi';
-import type { Capabilities } from './client.js';
+
+/**
+ * The models a turn's `model` reaches, in the order of the token's connections: each `name` once, on the first
+ * connection that has it (a turn looks for the name in the connections in that order, so a later connection's
+ * row of the same name is never the one called), and none found down. A row whose state is not known yet
+ * (`unknown`) is called all the same; the server answers for it.
+ */
+export const callableRows = (capabilities: Capabilities): RowInfo[] => {
+  const named = new Set<string>();
+  return capabilities.rows.filter((row) => {
+    if (named.has(row.name)) return false;
+    named.add(row.name);
+    return row.state !== 'down';
+  });
+};
+
+/** The model a turn asks for when nothing names one: the first of `callableRows` that is up. */
+export const defaultModelOf = (capabilities: Capabilities): string | undefined => callableRows(capabilities).find((row) => row.state === 'up')?.name;
 
 /**
  * What the chat screen asks of the server first (`ChatTransport.fetchStatus`): which models it may offer, and what
- * the AI can do. Made of what AI-Router says the app's token can use (`GET /v1/capabilities`), so a model the token
- * may not name, or one that is found down, is not in the menu.
+ * the chat can do. Made of what the chat server says a token's turns can do (`GET /v1/capabilities`; a user's,
+ * under the user's short token, `ChatBackend.capabilities`):
  *
- * The screen reads more of the status than a plain app has (a photo search, voice input, the built-in tools'
- * sections); they are off here, and an app that has them overrides the fields it knows.
+ * - the models are `callableRows`, by the `name` a turn's `model` takes (the row's id, `<connection>/<name>`, is
+ *   what a card names it by, not a turn); the default is `defaultModelOf`;
+ * - the tools are the built-in ones a turn is offered now (`tools.names`), but `tool_search`, which loads the
+ *   others and is nothing the chat can do by itself. A turn's `builtin` narrows them further: an app that
+ *   narrows every turn says so in `overrides.tools`.
+ *
+ * The screen reads more of the status than a plain app has (a photo search, voice input, read-aloud); they are
+ * off here, and an app that has them overrides the fields it knows. What the answer says of AI-Router and the
+ * connections (`router`, `connections`, `services`) and of a short token (`short`) is the app's to read.
  */
 export const chatStatus = (capabilities: Capabilities, overrides: Partial<AiStatus> = {}): AiStatus => {
-  const rows = capabilities.rows.filter((row) => row.kind === 'llm' && row.state !== 'down');
-  const available: ChatModelRow[] = [
-    ...rows.map((row, at): ChatModelRow => ({
-      id: row.id,
-      label: row.label ?? row.model ?? row.id,
-      provider: row.service,
-      model: row.model ?? '',
+  const rows = callableRows(capabilities);
+  const chosen = defaultModelOf(capabilities) ?? rows[0]?.name;
+  const available = rows.map(
+    (row): ChatModelRow => ({
+      id: row.name,
+      label: row.label,
+      provider: row.connection,
+      // The upstream model's name is not said (the server keeps it to itself).
+      model: '',
       group: '',
-      kind: 'row',
+      kind: row.kind,
       members: [],
       caption: false,
-      chat_default: at === 0,
+      chat_default: row.name === chosen,
       reachable: row.state === 'up' ? true : null,
-      thinking: null,
-      thinking_levels: [],
+      thinking: row.thinking ?? null,
+      thinking_levels: row.thinking_levels ?? [],
       thinking_level: null,
-      images: typeof row.images === 'boolean' ? row.images : null,
-      context_length: typeof row.context_length === 'number' ? row.context_length : null,
-    })),
-    ...capabilities.bundles
-      .filter((bundle) => bundle.state !== 'down' && bundle.state !== 'unavailable')
-      .map((bundle): ChatModelRow => ({
-        id: bundle.name,
-        label: bundle.label,
-        provider: 'bundle',
-        model: '',
-        group: '',
-        kind: 'bundle',
-        members: [],
-        caption: false,
-        chat_default: false,
-        reachable: bundle.state === 'up' ? true : null,
-        thinking: null,
-        thinking_levels: [],
-        thinking_level: null,
-        images: typeof bundle.images === 'boolean' ? bundle.images : null,
-        context_length: typeof bundle.context_length === 'number' ? bundle.context_length : null,
-      })),
-  ];
-  const first = available[0];
+      images: row.images ?? null,
+      context_length: row.context_length ?? null,
+    }),
+  );
+  const first = available.find((row) => row.chat_default);
   return {
     status: available.length > 0 ? 'online' : 'offline',
-    models: { chat: { provider: first?.provider ?? '', model: first?.model ?? '', available } },
+    models: { chat: { provider: first?.provider ?? '', model: '', ...(first ? { id: first.id, label: first.label } : {}), available } },
     photo: { status: 'off' },
     voice_input: false,
     speech_output: false,
-    tools: [],
+    tools: capabilities.tools.names.filter((name) => name !== 'tool_search'),
     ...overrides,
   };
 };

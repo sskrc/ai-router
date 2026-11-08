@@ -1,6 +1,6 @@
 import type { ScreenEvent } from '@sskrc/chat-types/turn';
 
-/** How the card the user approved ran, as the app's tool or the router said. */
+/** How the card the user approved ran, as the app's tool or the chat server said. */
 export type Execution =
   | { status: 'executed'; content: string; summary?: string; sources?: unknown[]; data?: unknown }
   | { status: 'failed'; error: string };
@@ -16,13 +16,13 @@ export class LiveTurn {
   private readonly waiting = new Set<() => void>();
   private over = false;
 
-  /** The router's id of the turn, once it has said (`X-Turn-Id` of the stream). */
+  /** The chat server's id of the turn, once it has said (`X-Turn-Id` of the stream). */
   turnId: string | undefined;
   /** The user asked to stop it. */
   stopRequested = false;
   /** Set when the turn was started by the click on a card (`ChatBackend.execute`): the card it runs. */
   claimedFor: string | undefined;
-  /** How the approved card ran: settles once, when the router has said, or when the turn is over without it. */
+  /** How the approved card ran: settles once, when the server has said, or when the turn is over without it. */
   readonly execution: Promise<Execution>;
   private settleExecution!: (execution: Execution) => void;
   private stopListeners: Array<() => void> = [];
@@ -47,7 +47,7 @@ export class LiveTurn {
     this.settleExecution(execution);
   }
 
-  /** The user asks to stop it: whoever is reading the router's stream is told, and begins to give up on the router if it does not end the turn. */
+  /** The user asks to stop it: whoever is reading the server's stream is told, and begins to give up on the server if it does not end the turn. */
   requestStop(): void {
     if (this.stopRequested) return;
     this.stopRequested = true;

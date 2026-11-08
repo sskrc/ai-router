@@ -1,6 +1,6 @@
 import type { ApprovalCard, HostApproval, HostToolCall, HostToolOutcome, HostToolSpec } from '@sskrc/chat-types/hostTools';
 import type { FileObject } from '@sskrc/chat-types/turn';
-import type { AiRouterClient, FileData } from './client.js';
+import type { ChatClient, FileData } from './client.js';
 
 /**
  * The chat's files of the turn's user, as a tool hands one to the conversation: what it keeps here is the
@@ -14,7 +14,7 @@ export interface HostToolFiles {
 }
 
 /** The chat's files of `endUser` of `client`'s token (none: the token's own, or a short token's user), as a tool keeps them. */
-export const filesOf = (client: AiRouterClient, endUser?: string): HostToolFiles => ({
+export const filesOf = (client: ChatClient, endUser?: string): HostToolFiles => ({
   upload: (data, options) => client.uploadFile(data, { ...options, ...(endUser !== undefined ? { endUser } : {}) }),
 });
 
@@ -25,7 +25,7 @@ export interface HostToolContext {
   readonly turnId: string;
   /** The model's call: a `preview` and the `execute` of the same card carry the same one. */
   readonly callId: string;
-  /** Ends when the turn is stopped or the router stops waiting for the answer. */
+  /** Ends when the turn is stopped or the chat server stops waiting for the answer. */
   readonly signal: AbortSignal;
   /** What `preview` answered with, given back to the `execute` of the card that was approved. */
   readonly operationRef: string | undefined;
@@ -97,8 +97,8 @@ export interface HostToolDefinition<Args = Record<string, unknown>> {
   approval?: HostApproval;
   /**
    * A call brings in what the user can see (or what the outside sent): the turn counts it as a read, and
-   * after one the router asks before it sends anything out (a web search, a request, yt-dlp), because what
-   * was read may be in what is sent. **Not said, it is `true`**: the router is told a tool reads unless the
+   * after one the chat server asks before it sends anything out (a web search, a request, yt-dlp), because what
+   * was read may be in what is sent. **Not said, it is `true`**: the server is told a tool reads unless the
    * app says it does not. Say `false` only for a tool that brings nothing into the chat (one that only
    * writes, or answers with what the model gave it)
    * (ai-router-security-review-2026-11-01.md RS-23).
@@ -119,7 +119,7 @@ export interface HostToolDefinition<Args = Record<string, unknown>> {
   validate?(input: unknown): Args;
   /**
    * What the call would do, as a card. Asked for when the tool needs approval
-   * (`approval` is not `none`); a tool with no `preview` gets a card of its arguments from the router.
+   * (`approval` is not `none`); a tool with no `preview` gets a card of its arguments from the chat server.
    */
   preview?(args: Args, context: HostToolContext): HostPreview | Promise<HostPreview>;
   /** Does it. Throw a `HostToolFailure` for a failure the model should read; any other throw is a failure too. */
@@ -161,7 +161,7 @@ export const specOf = (tool: AnyHostTool): HostToolSpec => ({
 
 /**
  * The tools of an app, by name: what a turn offers the model (`specs`), and
- * the answer to a call the router makes of one (`answer`).
+ * the answer to a call the chat server makes of one (`answer`).
  *
  * A call that is delivered twice (the stream was taken up again from an
  * earlier place) runs once: the second delivery gets the first one's answer.
@@ -194,7 +194,7 @@ export class HostTools {
     return [...this.tools.values()].map(specOf);
   }
 
-  /** The answer to the router's `host_tool_call`: the preview card, the result, or the failure. */
+  /** The answer to the chat server's `host_tool_call`: the preview card, the result, or the failure. */
   answer(call: HostToolCall, context: Omit<HostToolContext, 'callId' | 'operationRef'>): Promise<HostToolOutcome> {
     const key = `${context.turnId}\n${call.call_id}\n${call.phase}`;
     const held = this.answers.get(key);

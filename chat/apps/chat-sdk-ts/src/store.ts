@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ChatAttachmentRow, MessageRole, MessageStatus } from '@sskrc/chat-types/chatApi';
 
 /**
- * What an app keeps of a conversation (AI-Router keeps none): the rows the
+ * What an app keeps of a conversation (the chat server keeps none): the rows the
  * screen draws, and what each turn handed back to be sent again as the next
  * turn's `messages`.
  */
@@ -23,24 +23,24 @@ export interface StoredMessage {
   presented_files: Array<Record<string, unknown>>;
   todos: Array<Record<string, unknown>>;
   attachments: ChatAttachmentRow[];
-  /** The row of the router's table that answered. */
+  /** The row that answered (`turn_end.row`: under a bundle, the member that took the last step). */
   row_id?: string;
   created_at: number;
   updated_at: number;
   /**
    * What the turn this message answers added for the model, in order (the
-   * router's `transcript_append`, which it reads back as it is: the calls, the
+   * server's `transcript_append`, which it reads back as it is: the calls, the
    * results, the thinking's signatures). Only an assistant message has any.
    */
   transcript: unknown[];
 }
 
-/** A card the router stopped a turn for, kept until the user answers it. */
+/** A card the chat server stopped a turn for, kept until the user answers it. */
 export interface StoredCard {
   operation_id: string;
   /** The turn that made it: the answer is sent to that turn. */
   turn_id: string;
-  /** The router's kind of it (`host_tool`, `web_search`, `ask_user`, ...). */
+  /** The server's kind of it (`host_tool`, `web_search`, `ask_user`, ...). */
   kind: string;
   approval_key: string;
   /** The questions of an `ask_user` card. */

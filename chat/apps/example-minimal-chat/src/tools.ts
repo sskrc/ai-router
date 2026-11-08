@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { defineHostTool, HostToolFailure } from '@rag-system/ai-router-sdk';
+import { defineHostTool, HostToolFailure } from '@sskrc/chat-sdk';
 import type { Notes } from './notes.ts';
 
 /** What `preview` showed, as a mark: `execute` does only this. */

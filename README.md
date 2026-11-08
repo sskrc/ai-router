@@ -55,7 +55,8 @@ for p in chat-ui chat-sdk-ts; do pnpm --dir chat/apps/$p lint && pnpm --dir chat
 pnpm --dir chat/apps/chat-ui build && pnpm --dir chat/apps/chat-ui build:bundle
 pnpm --dir chat/apps/example-minimal-chat lint && pnpm --dir chat/apps/example-minimal-chat typecheck
 pnpm --dir chat/apps/chat-ui check:example    # headless Chrome (google-chrome) が要る
-AI_ROUTER_BIN=$PWD/apps/backend-rs/target/debug/ai_router pnpm --dir chat/apps/example-minimal-chat check:example
+(cd chat/apps/backend-rs && cargo build -p ai-chat-server)   # 最小の例はチャットサーバー (ai_chat) と台本の AI-Router につなぐ
+AI_CHAT_BIN=$PWD/chat/apps/backend-rs/target/debug/ai_chat pnpm --dir chat/apps/example-minimal-chat check:example
 ```
 
 Python: `python3 -m unittest discover -s scripts/tests`、`apps/ai-worker/tests` は `apps/ai-worker/requirements-test.txt` を入れた Python 3.14 で `python -m unittest discover -s tests -p "test_*.py"`。

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Narrowing } from '@sskrc/chat-types/sessionTokens';
 import type { ScreenEvent } from '@sskrc/chat-types/turn';
-import { AiRouterClient, CHAT_NARROWING, ChatBackend, ChatError, SessionTokens, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
-import { FakeRouter, type FakeTurn } from './testing/fakeRouter.js';
+import { ChatClient, CHAT_NARROWING, ChatBackend, ChatError, SessionTokens, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
+import { FakeChatServer, row, type FakeTurn } from './testing/fakeChatServer.js';
 
 const OWNER = 'alice';
-const open: FakeRouter[] = [];
+const open: FakeChatServer[] = [];
 afterEach(async () => {
-  await Promise.all(open.splice(0).map((router) => router.close()));
+  await Promise.all(open.splice(0).map((server) => server.close()));
 });
 
 const events = async (live: LiveTurn): Promise<ScreenEvent[]> => {
@@ -17,7 +17,7 @@ const events = async (live: LiveTurn): Promise<ScreenEvent[]> => {
   return all;
 };
 const kinds = (all: ScreenEvent[]) => all.map((event) => event.type);
-const decisionsOf = (router: FakeRouter) => router.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/decisions'));
+const decisionsOf = (server: FakeChatServer) => server.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/decisions'));
 
 /** A note-saving tool that needs a click, and the notes it saved. */
 const notesTool = () => {
@@ -37,13 +37,13 @@ const notesTool = () => {
   return { tool, saved };
 };
 
-const setup = async (script: (turn: FakeTurn, info: { decision: boolean }) => void | Promise<void>, options: Partial<ChatBackendOptions> = {}) => {
-  const router = await new FakeRouter({ script }).start();
-  open.push(router);
-  const backend = new ChatBackend({ client: new AiRouterClient({ baseUrl: router.url, token: 'air_app' }), store: new MemoryConversationStore(), model: 'row-a', reconnect: { delayMs: 5 }, ...options });
+const setup = async (script: (turn: FakeTurn, info: { decision: boolean }) => void | Promise<void>, options: Partial<ChatBackendOptions> = {}, served: ConstructorParameters<typeof FakeChatServer>[0] = {}) => {
+  const server = await new FakeChatServer({ script, ...served }).start();
+  open.push(server);
+  const backend = new ChatBackend({ client: new ChatClient({ baseUrl: server.url, token: 'aic_app' }), store: new MemoryConversationStore(), model: 'row-a', reconnect: { delayMs: 5 }, ...options });
   const session = await backend.conversations.create(OWNER, null);
   const turn = async (request: Partial<ScreenTurnRequest> = {}) => events(await backend.run(OWNER, { sessionId: session.id, ...request }));
-  return { router, backend, session, turn };
+  return { server, backend, session, turn };
 };
 
 const answerWith = (answer: string, transcript: unknown[] = []) => (turn: FakeTurn) => {
@@ -55,7 +55,7 @@ const answerWith = (answer: string, transcript: unknown[] = []) => (turn: FakeTu
 describe('a turn', () => {
   it('is relayed in the screen\'s events, written into the conversation, and sent back as the next turn\'s messages', async () => {
     let n = 0;
-    const { router, backend, session, turn } = await setup((t) => {
+    const { server, backend, session, turn } = await setup((t) => {
       n += 1;
       answerWith(`answer ${n}`, [{ role: 'user', content: `q${n}` }, { role: 'assistant', content: `answer ${n}` }])(t);
     });
@@ -65,7 +65,7 @@ describe('a turn', () => {
     expect(first.filter((event) => event.type === 'draft_token').map((event) => (event as { content: string }).content).join('')).toBe('answer 1');
 
     await turn({ text: 'q2' });
-    const bodies = router.to('POST', '/v1/turns').map((request) => request.body);
+    const bodies = server.to('POST', '/v1/turns').map((request) => request.body);
     expect(bodies[0]).toMatchObject({ model: 'row-a', messages: [], input: { text: 'q1', files: [] }, approval_mode: 'ask', priority: 'interactive' });
     expect(bodies[1]?.messages).toEqual([{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'answer 1' }]);
 
@@ -80,55 +80,55 @@ describe('a turn', () => {
   });
 
   it('runs under the user\'s short token, never the app\'s', async () => {
-    const { router, turn } = await setup(answerWith('ok'));
+    const { server, turn } = await setup(answerWith('ok'));
     await turn({ text: 'hi' });
-    expect(router.shortTokens.map((entry) => entry.end_user)).toEqual([OWNER]);
-    expect(router.to('POST', '/v1/turns')[0]?.headers.authorization).toBe(`Bearer ${router.shortTokens[0]?.token}`);
+    expect(server.shortTokens.map((entry) => entry.end_user)).toEqual([OWNER]);
+    expect(server.to('POST', '/v1/turns')[0]?.headers.authorization).toBe(`Bearer ${server.shortTokens[0]?.token}`);
   });
 
   it('gives the user\'s token the narrowest a chat needs unless told otherwise, and the width it is told', async () => {
-    const { router, turn } = await setup(answerWith('ok'));
+    const { server, turn } = await setup(answerWith('ok'));
     await turn({ text: 'hi' });
-    expect(router.shortTokens[0]?.narrow).toEqual(CHAT_NARROWING);
+    expect(server.shortTokens[0]?.narrow).toEqual(CHAT_NARROWING);
     expect(CHAT_NARROWING).toEqual({ tools: {}, mcp_servers: [], skip_confirmation: false });
     const wider = await setup(answerWith('ok'), { sessionTokens: { narrow: { connections: ['router'] } } });
     await wider.turn({ text: 'hi' });
-    expect(wider.router.shortTokens[0]?.narrow).toEqual({ connections: ['router'] });
+    expect(wider.server.shortTokens[0]?.narrow).toEqual({ connections: ['router'] });
     const inherited = await setup(answerWith('ok'), { sessionTokens: { narrow: 'inherit' } });
     await inherited.turn({ text: 'hi' });
-    expect(inherited.router.shortTokens[0]?.narrow).toBeUndefined();
+    expect(inherited.server.shortTokens[0]?.narrow).toBeUndefined();
   });
 
   it('does not run the turn under the app\'s wider token when a narrowed short token cannot be had', async () => {
-    // A short token cannot make a short token (the router's 403): the call fails the way a refusal does.
+    // A short token cannot make a short token (the server's 403): the call fails the way a refusal does.
     const refused = (narrow: Narrowing | 'inherit') => async () => {
-      const probe = await new FakeRouter().start();
+      const probe = await new FakeChatServer().start();
       open.push(probe);
-      return new SessionTokens(new AiRouterClient({ baseUrl: probe.url, token: 'aics_not_the_apps' }), { narrow });
+      return new SessionTokens(new ChatClient({ baseUrl: probe.url, token: 'aics_not_the_apps' }), { narrow });
     };
     const narrowed = await setup(answerWith('ok'), { sessionTokens: await refused({ tools: {} })() });
     const failed = await narrowed.turn({ text: 'hi' });
     expect(JSON.stringify(failed)).toContain('(error:');
-    expect(narrowed.router.to('POST', '/v1/turns')).toHaveLength(0);
+    expect(narrowed.server.to('POST', '/v1/turns')).toHaveLength(0);
     // The app's own width was asked for by name: that is the app's own token's.
     const inherited = await setup(answerWith('ok'), { sessionTokens: await refused('inherit')() });
     await inherited.turn({ text: 'hi' });
-    expect(inherited.router.to('POST', '/v1/turns')[0]).toMatchObject({ headers: { authorization: 'Bearer air_app' } });
+    expect(inherited.server.to('POST', '/v1/turns')[0]).toMatchObject({ headers: { authorization: 'Bearer aic_app' } });
   });
 
-  it('goes under the app\'s token with the user named when the router will not make short tokens', async () => {
-    const { router, turn } = await setup(answerWith('ok'), { sessionTokens: false });
+  it('goes under the app\'s token with the user named when it is told to make no short tokens', async () => {
+    const { server, turn } = await setup(answerWith('ok'), { sessionTokens: false });
     await turn({ text: 'hi' });
-    expect(router.shortTokens).toEqual([]);
-    expect(router.to('POST', '/v1/turns')[0]).toMatchObject({ headers: { authorization: 'Bearer air_app' }, body: { end_user: OWNER } });
+    expect(server.shortTokens).toEqual([]);
+    expect(server.to('POST', '/v1/turns')[0]).toMatchObject({ headers: { authorization: 'Bearer aic_app' }, body: { end_user: OWNER } });
   });
 
   it('takes the app\'s own say in the request, and the user\'s choices', async () => {
-    const { router, turn } = await setup(answerWith('ok'), {
+    const { server, turn } = await setup(answerWith('ok'), {
       turn: ({ owner }) => ({ instructions: `Help ${owner}.`, app_prompt: { identity: 'a notes assistant', rules: [], cautions: [], child_rules: [] }, builtin: ['builtin:web'] }),
     });
     await turn({ text: 'hi', modelId: 'row-b', language: 'ja', fullAccess: true, alwaysAllow: ['host:save_note'], thinking: true, thinkingLevel: 'high', files: ['file_1'] });
-    expect(router.to('POST', '/v1/turns')[0]?.body).toMatchObject({
+    expect(server.to('POST', '/v1/turns')[0]?.body).toMatchObject({
       model: 'row-b',
       language: 'ja',
       approval_mode: 'full',
@@ -141,7 +141,7 @@ describe('a turn', () => {
     });
   });
 
-  it('refuses what it can before the router: no conversation, a turn already running, nothing to send, a card that is gone', async () => {
+  it('refuses what it can before the chat server: no conversation, a turn already running, nothing to send, a card that is gone', async () => {
     const release: Array<() => void> = [];
     const { backend, session } = await setup(async (t) => {
       await new Promise<void>((resolve) => release.push(resolve));
@@ -159,32 +159,105 @@ describe('a turn', () => {
     await events(live);
   });
 
-  it('says what the router refused as the answer, writes no row, and sends no stop', async () => {
-    const router = await new FakeRouter({ tokens: ['air_app'] }).start();
-    open.push(router);
+  it('says what the chat server refused as the answer, writes no row, and sends no stop', async () => {
+    const server = await new FakeChatServer({ tokens: ['aic_app'] }).start();
+    open.push(server);
     const backend = new ChatBackend({
-      client: new AiRouterClient({ baseUrl: router.url, token: 'air_app', fetch: async (input, init) => (String(input).endsWith('/v1/turns') ? new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: 'model_not_found', message: 'model_not_found' } }), { status: 404 }) : fetch(input, init)) }),
+      client: new ChatClient({ baseUrl: server.url, token: 'aic_app', fetch: async (input, init) => (String(input).endsWith('/v1/turns') ? new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: 'model_not_found', message: 'model_not_found' } }), { status: 404 }) : fetch(input, init)) }),
       store: new MemoryConversationStore(),
       model: 'missing',
       sessionTokens: false,
     });
     const { id } = await backend.conversations.create(OWNER, null);
     const shown = await events(await backend.run(OWNER, { sessionId: id, text: 'hi' }));
-    expect(shown).toEqual([{ type: 'token', content: '(error: The model is not on AI-Router (or the token may not use it). Choose another.)' }, { type: 'done' }]);
+    expect(shown).toEqual([{ type: 'token', content: '(error: The model is not one this chat may use. Choose another.)' }, { type: 'done' }]);
     expect((await backend.conversations.get(OWNER, id))?.messages).toEqual([]);
   });
 
-  it('asks the router\'s first model when nothing names one', async () => {
-    const { router, backend, session } = await setup(answerWith('ok'), { model: undefined });
+  it('asks for the first model the user\'s turns can call and is up, when nothing names one', async () => {
+    const rows = [row('gone', { state: 'down' }), row('later', { state: 'unknown' }), row('pair', { kind: 'bundle' }), row('claude', { id: 'cloud/claude', connection: 'cloud' })];
+    const { server, backend, session } = await setup(answerWith('ok'), { model: undefined }, { rows });
     await events(await backend.run(OWNER, { sessionId: session.id, text: 'hi' }));
-    expect(router.to('POST', '/v1/turns')[0]?.body?.model).toBe('row-a');
+    expect(server.to('POST', '/v1/turns')[0]?.body?.model).toBe('pair');
+    // What the user's turns can do is asked under the user's own token.
+    const asked = server.to('GET', '/v1/capabilities');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.headers.authorization).toBe(`Bearer ${server.shortTokens[0]?.token}`);
+    expect((await backend.capabilities(OWNER)).rows.map((one) => one.name)).toEqual(['gone', 'later', 'pair', 'claude']);
+    // None up: nothing is asked of a model.
+    const none = await setup(answerWith('ok'), { model: undefined }, { rows: [row('gone', { state: 'down' })] });
+    const shown = await events(await none.backend.run(OWNER, { sessionId: none.session.id, text: 'hi' }));
+    expect(shown).toEqual([{ type: 'token', content: '(error: there is no model to ask for)' }, { type: 'done' }]);
+    expect(none.server.to('POST', '/v1/turns')).toHaveLength(0);
+  });
+
+  it('keeps the row that answered: the one known at the start, then the one the end names', async () => {
+    const { server, backend, session, turn } = await setup((t) => t.end({ answer: 'ok', row: 'gemma-b' }), { model: 'pair' });
+    const shown = await turn({ text: 'hi' });
+    // The screen is told the row known as the turn opens (a bundle's name)…
+    expect(shown[0]).toMatchObject({ type: 'session', row_id: 'pair' });
+    expect(server.to('POST', '/v1/turns')[0]?.body?.model).toBe('pair');
+    // … and the conversation keeps the one that answered, which a reload draws.
+    expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ row_id: 'gemma-b', status: 'complete' });
+  });
+
+  it('makes the user\'s short token anew when the server stops taking it, and makes the call again once', async () => {
+    const { server, backend, session, turn } = await setup(async (t) => {
+      // The short token ends while the turn runs: the stream breaks, and the turn is followed under a new one.
+      t.emit({ type: 'content', content: 'one ', step: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      server.expire(server.shortTokens.at(-1)?.token ?? '');
+      t.breakConnections();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      t.emit({ type: 'content', content: 'two', step: 1 });
+      t.end({ answer: 'one two' });
+    });
+    // The token held from an earlier turn has ended at the server: the start is refused once, then made under a new one.
+    await backend.sessionTokens?.get(OWNER);
+    server.expire(server.shortTokens[0]?.token ?? '');
+    const shown = await turn({ text: 'go' });
+    expect(shown.filter((event) => event.type === 'draft_token').map((event) => (event as { content: string }).content)).toEqual(['one ', 'two']);
+    const starts = server.to('POST', '/v1/turns');
+    expect(starts.map((request) => request.headers.authorization)).toEqual([`Bearer ${server.shortTokens[0]?.token}`, `Bearer ${server.shortTokens[1]?.token}`]);
+    const follows = server.to('GET', '/v1/turns/turn-1/stream');
+    expect(follows.at(-1)?.headers.authorization).toBe(`Bearer ${server.shortTokens[2]?.token}`);
+    expect(server.shortTokens.map((entry) => entry.end_user)).toEqual([OWNER, OWNER, OWNER]);
+    expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ content: 'one two', status: 'complete' });
+    // Under the app's own token a 401 is the app's token, said as it came: nothing is made again.
+    const plain = await setup(answerWith('ok'), { sessionTokens: false, client: new ChatClient({ baseUrl: server.url, token: 'aic_wrong' }) });
+    const refused = await plain.turn({ text: 'hi' });
+    expect(refused[0]).toEqual({ type: 'token', content: "(error: The chat server does not accept this app's token.)" });
+  });
+
+  it('says a refusal that comes again under the new short token as it came, and does not make another', async () => {
+    const { server, turn } = await setup(answerWith('ok'), { sessionTokens: { narrow: 'inherit' } }, { refuseShortTokens: true });
+    const shown = await turn({ text: 'hi' });
+    expect(shown[0]).toEqual({ type: 'token', content: "(error: The chat server does not accept this app's token.)" });
+    // The one made for the turn, and the one made again after its refusal: no third.
+    expect(server.to('POST', '/v1/session-tokens')).toHaveLength(2);
+    expect(server.to('POST', '/v1/turns')).toHaveLength(2);
+    // The app's own token, refused, is the app's: a turn under it (the short token could not be had) makes none again.
+    const wrong = await setup(answerWith('ok'), { sessionTokens: { narrow: 'inherit' } }, { tokens: ['aic_other'] });
+    await wrong.turn({ text: 'hi' });
+    expect(wrong.server.to('POST', '/v1/session-tokens')).toHaveLength(1);
+    expect(wrong.server.to('POST', '/v1/turns')).toHaveLength(1);
+  });
+
+  it('makes one new short token for the calls refused under one at once', async () => {
+    const { server, backend } = await setup(answerWith('ok'));
+    await backend.sessionTokens?.get(OWNER);
+    server.expire(server.shortTokens[0]?.token ?? '');
+    const kept = await Promise.all(Array.from({ length: 6 }, (_, at) => backend.uploadFile(OWNER, new TextEncoder().encode(`${at}`), { filename: `${at}.txt` })));
+    expect(kept).toHaveLength(6);
+    expect(server.shortTokens).toHaveLength(2);
+    expect(server.to('POST', '/v1/files').filter((request) => request.headers.authorization === `Bearer ${server.shortTokens[1]?.token}`)).toHaveLength(6);
   });
 });
 
 describe('the app\'s own tools', () => {
-  it('a tool that needs no click runs when the router asks, and the router is answered', async () => {
+  it('a tool that needs no click runs when the chat server asks, and the server is answered', async () => {
     const run = vi.fn(async () => ({ content: 'it is noon', summary: 'time' }));
-    const { router, turn } = await setup(async (t) => {
+    const { server, turn } = await setup(async (t) => {
       t.emit({ type: 'tool_start', tool: 'now', label: 'now', detail: '', call_id: 'c1', step: 1 });
       const outcome = await t.call({ call_id: 'c1', name: 'now', arguments: {}, phase: 'execute' });
       t.emit({ type: 'tool_end', ok: true, tool: 'now', call_id: 'c1', step: 1, content: outcome.status === 'done' ? outcome.content : '' });
@@ -194,15 +267,15 @@ describe('the app\'s own tools', () => {
     expect(kinds(shown)).toEqual(['session', 'tool_start', 'tool_result', 'metadata', 'done']);
     expect(shown[2]).toMatchObject({ type: 'tool_result', tool: 'now', content: 'it is noon' });
     expect(run).toHaveBeenCalledTimes(1);
-    expect(router.to('POST', '/v1/turns')[0]?.body?.tools).toMatchObject([{ name: 'now', approval: 'none', reads: true, preview: false }]);
-    expect(router.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'it is noon', images: [], summary: 'time' } });
+    expect(server.to('POST', '/v1/turns')[0]?.body?.tools).toMatchObject([{ name: 'now', approval: 'none', reads: true, preview: false }]);
+    expect(server.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'it is noon', images: [], summary: 'time' } });
   });
 
   it('a tool keeps a file for the turn\'s user and hands it; what the turn made and did not keep reach the app', async () => {
     const onFiles = vi.fn();
     const made = { id: 'file_made', object: 'file', bytes: 3, created_at: 1, expires_at: 2, filename: 'plot.png', purpose: 'output', mime_type: 'image/png', kind: 'image', sha256: 'x' };
     for (const sessionTokens of [undefined, false] as const) {
-      const { router, backend, turn } = await setup(async (t) => {
+      const { server, backend, turn } = await setup(async (t) => {
         const outcome = await t.call({ call_id: 'c1', name: 'export_table', arguments: {}, phase: 'execute' });
         t.emit({ type: 'files', files: [made], not_kept: ['lost.csv'] });
         t.end({ answer: outcome.status === 'done' ? (outcome.files ?? []).join(',') : 'failed' });
@@ -212,16 +285,18 @@ describe('the app\'s own tools', () => {
         tools: [defineHostTool({ name: 'export_table', description: '', inputSchema: { type: 'object' }, reads: false, execute: async (_args, call) => ({ content: 'kept', files: [await call.files.upload(new TextEncoder().encode('a,b'), { filename: 'table.csv' })] }) })],
       });
       await turn({ text: 'export' });
-      const kept = router.files[0];
+      const kept = server.files[0];
       // Under the user's short token, or under the app's with the user named: the user's either way.
-      expect(sessionTokens === false ? [kept?.token, kept?.endUser] : [kept?.token.startsWith('aics_'), kept?.endUser]).toEqual(sessionTokens === false ? ['air_app', OWNER] : [true, undefined]);
-      expect(router.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'kept', images: [], files: [kept?.id] } });
+      const upload = server.to('POST', '/v1/files')[0]?.headers;
+      expect([String(upload?.authorization).slice(0, 12), upload?.['x-ai-end-user']]).toEqual(sessionTokens === false ? ['Bearer aic_a', OWNER] : ['Bearer aics_', undefined]);
+      expect(kept?.holder).toBe(`aic_app/${OWNER}`);
+      expect(server.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'kept', images: [], files: [kept?.id] } });
       expect(onFiles).toHaveBeenLastCalledWith([made], expect.objectContaining({ owner: OWNER, notKept: ['lost.csv'] }));
       const content = await backend.fileContent(OWNER, kept?.id ?? '');
-      expect(await content.text()).toBe('the bytes of table.csv');
+      expect(await content.text()).toBe('<p>the bytes of table.csv</p>');
       expect(await backend.fileContent('mallory', kept?.id ?? '').catch((reason: unknown) => reason)).toMatchObject({ status: 404, code: 'file_not_found' });
       const uploaded = await backend.uploadFile(OWNER, new TextEncoder().encode('x'), { filename: 'b.txt' });
-      expect(router.files.find((file) => file.id === uploaded.id)).toMatchObject({ endUser: sessionTokens === false ? OWNER : undefined });
+      expect(server.files.find((file) => file.id === uploaded.id)).toMatchObject({ holder: `aic_app/${OWNER}` });
     }
   });
 
@@ -237,7 +312,7 @@ describe('the app\'s own tools', () => {
   it('a card stops the turn, the click goes on from it, and the tool runs once with what the card pinned', async () => {
     const { tool, saved } = notesTool();
     const turns: string[] = [];
-    const { router, backend, session, turn } = await setup(async (t, { decision }) => {
+    const { server, backend, session, turn } = await setup(async (t, { decision }) => {
       turns.push(t.id);
       if (!decision) {
         t.emit({ type: 'tool_start', tool: 'save_note', label: 'Save note', detail: '', call_id: 'c1', step: 1 });
@@ -249,7 +324,7 @@ describe('the app\'s own tools', () => {
         t.end({ status: 'waiting_approval', operations: ['op-1'], transcript_append: [{ role: 'user', content: 'save it' }] });
         return;
       }
-      // The decision: the router asks the app to run the card it kept.
+      // The decision: the server asks the app to run the card it kept.
       const outcome = await t.call({ call_id: 'c1', name: 'save_note', arguments: { title: 'Shopping', body: 'milk\neggs' }, phase: 'execute', operation_ref: 'pinned:Shopping' });
       // Asking again for the same call (a stream taken up from an earlier place) does not run it again.
       t.emit({ type: 'tool_end', ok: true, tool: 'save_note', call_id: 'c1', step: 1, content: outcome.status === 'done' ? outcome.content : 'failed' });
@@ -271,7 +346,7 @@ describe('the app\'s own tools', () => {
     expect(second[0]).toMatchObject({ type: 'session', assistant_seq: 2 });
     expect(second[0]).not.toHaveProperty('user_seq');
     expect(saved).toEqual([{ title: 'Shopping', ref: 'pinned:Shopping' }]);
-    expect(router.to('POST', `/v1/turns/${turns[0]}/decisions`)[0]?.body).toMatchObject({
+    expect(server.to('POST', `/v1/turns/${turns[0]}/decisions`)[0]?.body).toMatchObject({
       decision: { operation_id: 'op-1', outcome: 'approved' },
       messages: [{ role: 'user', content: 'save it' }],
     });
@@ -287,9 +362,9 @@ describe('the app\'s own tools', () => {
     await expect(backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'approved' } })).rejects.toMatchObject({ code: 'card_not_found' });
   });
 
-  it('a refusal runs nothing and the model is told by the router', async () => {
+  it('a refusal runs nothing and the model is told by the chat server', async () => {
     const { tool, saved } = notesTool();
-    const { router, backend, session, turn } = await setup(async (t, { decision }) => {
+    const { server, backend, session, turn } = await setup(async (t, { decision }) => {
       if (!decision) {
         const preview = await t.call({ call_id: 'c1', name: 'save_note', arguments: { title: 'x', body: 'y' }, phase: 'preview' });
         t.emit({ type: 'approval_required', operation_id: 'op-2', kind: 'host_tool', approval_key: 'host:save_note', card: preview.status === 'preview' ? preview.card : {} });
@@ -302,16 +377,16 @@ describe('the app\'s own tools', () => {
     const second = await turn({ decision: { operationId: 'op-2', outcome: 'rejected' } });
     expect(kinds(second)).toEqual(['session', 'metadata', 'done']);
     expect(saved).toEqual([]);
-    expect(decisionsOf(router)[0]?.body).toMatchObject({ decision: { operation_id: 'op-2', outcome: 'rejected' } });
+    expect(decisionsOf(server)[0]?.body).toMatchObject({ decision: { operation_id: 'op-2', outcome: 'rejected' } });
     const stored = await backend.conversations.get(OWNER, session.id);
     expect(stored?.messages[1]?.content).toBe('Understood, not saved.');
     expect(stored?.messages[1]?.tool_trace.every((item) => !item.pending_operation)).toBe(true);
   });
 
-  it('a card the router would not take the decision on stays to be answered again', async () => {
+  it('a card the chat server would not take the decision on stays to be answered again', async () => {
     const { tool } = notesTool();
     let refuse = true;
-    const router = await new FakeRouter({
+    const server = await new FakeChatServer({
       script: async (t, { decision }) => {
         if (!decision) {
           const preview = await t.call({ call_id: 'c1', name: 'save_note', arguments: { title: 'x', body: 'y' }, phase: 'preview' });
@@ -320,9 +395,9 @@ describe('the app\'s own tools', () => {
         } else t.end({ answer: 'fine' });
       },
     }).start();
-    open.push(router);
+    open.push(server);
     const backend = new ChatBackend({
-      client: new AiRouterClient({ baseUrl: router.url, token: 'air_app', fetch: async (input, init) => (refuse && String(input).includes('/decisions') ? new Response(JSON.stringify({ type: 'error', error: { type: 'x', code: 'busy', message: 'busy' } }), { status: 429 }) : fetch(input, init)) }),
+      client: new ChatClient({ baseUrl: server.url, token: 'aic_app', fetch: async (input, init) => (refuse && String(input).includes('/decisions') ? new Response(JSON.stringify({ type: 'error', error: { type: 'x', code: 'busy', message: 'busy' } }), { status: 429 }) : fetch(input, init)) }),
       store: new MemoryConversationStore(),
       model: 'row-a',
       tools: [tool],
@@ -340,7 +415,7 @@ describe('the app\'s own tools', () => {
   });
 
   it('a question is answered through the same road', async () => {
-    const { router, backend, session, turn } = await setup(async (t, { decision }) => {
+    const { server, backend, session, turn } = await setup(async (t, { decision }) => {
       if (!decision) {
         t.emit({ type: 'ask_user', operation_id: 'q-1', questions: [{ question: 'Which folder?', options: [{ label: 'Work' }] }], card: { title: 'Question', summary: 'Which folder?' } });
         t.end({ status: 'waiting_answer', operations: ['q-1'] });
@@ -349,15 +424,15 @@ describe('the app\'s own tools', () => {
     const first = await turn({ text: 'file it' });
     expect(first.find((event) => event.type === 'tool_result')).toMatchObject({ pending_operation: { kind: 'ask_user', operation_id: 'q-1', arguments: { questions: [{ question: 'Which folder?' }] } } });
     await turn({ decision: { operationId: 'q-1', outcome: 'answered', answers: [{ selected: ['Work'], text: '' }] } });
-    expect(decisionsOf(router)[0]?.body).toMatchObject({ decision: { operation_id: 'q-1', outcome: 'answered', answers: [{ selected: ['Work'], text: '', path: '' }] } });
+    expect(decisionsOf(server)[0]?.body).toMatchObject({ decision: { operation_id: 'q-1', outcome: 'answered', answers: [{ selected: ['Work'], text: '', path: '' }] } });
     const trace = (await backend.conversations.get(OWNER, session.id))?.messages[1]?.tool_trace ?? [];
     expect(trace.find((item) => item.operation_status === 'answered')).toMatchObject({ question_answers: [{ selected: ['Work'] }] });
   });
 });
 
 describe('a turn that goes wrong or is cut short', () => {
-  it('is stopped: the router is told, what streamed stays and is marked stopped', async () => {
-    const { router, backend, session } = await setup(async (t) => {
+  it('is stopped: the chat server is told, what streamed stays and is marked stopped', async () => {
+    const { server, backend, session } = await setup(async (t) => {
       t.emit({ type: 'content', content: 'part', step: 1 });
       await t.stopRequested;
       t.end({ status: 'stopped', answer: 'part' });
@@ -367,13 +442,13 @@ describe('a turn that goes wrong or is cut short', () => {
     expect(await backend.stop(OWNER, session.id)).toBe(true);
     const shown = await events(live);
     expect(shown.at(-1)).toEqual({ type: 'done' });
-    expect(router.to('POST', '/v1/turns/turn-1/stop')).toHaveLength(1);
+    expect(server.to('POST', '/v1/turns/turn-1/stop')).toHaveLength(1);
     expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ status: 'stopped', content: 'part' });
     expect(await backend.stop(OWNER, session.id)).toBe(false);
   });
 
   it('takes the stream up again from the event after the last one when the connection breaks', async () => {
-    const { router, backend, session } = await setup(async (t) => {
+    const { server, backend, session } = await setup(async (t) => {
       t.emit({ type: 'content', content: 'one ', step: 1 });
       await new Promise((resolve) => setTimeout(resolve, 30));
       t.breakConnections();
@@ -384,11 +459,11 @@ describe('a turn that goes wrong or is cut short', () => {
     const shown = await events(await backend.run(OWNER, { sessionId: session.id, text: 'go' }));
     const text = shown.filter((event) => event.type === 'draft_token').map((event) => (event as { content: string }).content);
     expect(text).toEqual(['one ', 'two']);
-    expect(router.to('GET', '/v1/turns/turn-1/stream')[0]?.path).toMatch(/after=2$/);
+    expect(server.to('GET', '/v1/turns/turn-1/stream')[0]?.path).toMatch(/after=2$/);
     expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ content: 'one two', status: 'complete' });
   });
 
-  it('says it was lost when the router does not come back, and marks the row failed', async () => {
+  it('says it was lost when the chat server does not come back, and marks the row failed', async () => {
     const { backend, session } = await setup(async (t) => {
       t.emit({ type: 'content', content: 'half', step: 1 });
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -396,9 +471,9 @@ describe('a turn that goes wrong or is cut short', () => {
       t.breakConnections();
     }, { reconnect: { attempts: 0 } });
     const shown = await events(await backend.run(OWNER, { sessionId: session.id, text: 'go' }));
-    expect(shown.at(-2)).toEqual({ type: 'token', content: '(error: the connection to AI-Router was lost)' });
+    expect(shown.at(-2)).toEqual({ type: 'token', content: '(error: the connection to the chat server was lost)' });
     expect(shown.at(-1)).toEqual({ type: 'done' });
-    expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ status: 'error', content: '(error: the connection to AI-Router was lost)' });
+    expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ status: 'error', content: '(error: the connection to the chat server was lost)' });
   });
 
   it('a late reader gets the events from the start, and the one that leaves does not stop the turn', async () => {
@@ -496,7 +571,7 @@ describe('a turn that goes wrong in the app\'s own part', () => {
     expect(backend.running(OWNER, session.id)).toBeUndefined();
   });
 
-  it('gives up on a router that does not end a stopped turn, and the row is stopped with what streamed', async () => {
+  it('gives up on a chat server that does not end a stopped turn, and the row is stopped with what streamed', async () => {
     const { backend, session } = await setup((t) => void t.emit({ type: 'content', content: 'partial', step: 1 }), { stopGraceMs: 80 });
     const live = await backend.run(OWNER, { sessionId: session.id, text: 'long' });
     await vi.waitFor(() => expect(live.turnId).toBe('turn-1'));
@@ -532,11 +607,11 @@ describe('the click on a card (`execute`)', () => {
     return { release, waiting };
   };
 
-  it('says how the tool ran as soon as the router has it, while the turn goes on; the screen\'s own request is that turn', async () => {
+  it('says how the tool ran as soon as the chat server has it, while the turn goes on; the screen\'s own request is that turn', async () => {
     const { tool, saved } = notesTool();
     const held = gate();
     const count = { runs: 0 };
-    const { router, backend, session, turn } = await setup(cardScript(held, count), { tools: [tool] });
+    const { server, backend, session, turn } = await setup(cardScript(held, count), { tools: [tool] });
     await turn({ text: 'save it' });
 
     // The click: the answer is the tool's own, and the turn has not answered yet.
@@ -556,9 +631,9 @@ describe('the click on a card (`execute`)', () => {
     expect(kinds(shown)).toEqual(['session', 'draft_token', 'metadata', 'done']);
     expect(count.runs).toBe(1);
     expect(saved).toHaveLength(1);
-    expect(decisionsOf(router)).toHaveLength(1);
-    // The turn is asked to go on (the router reads `input` as the user's words; none would be an empty message).
-    expect(decisionsOf(router)[0]?.body).toMatchObject({ input: { text: 'Please continue.' } });
+    expect(decisionsOf(server)).toHaveLength(1);
+    // The turn is asked to go on (the server reads `input` as the user's words; none would be an empty message).
+    expect(decisionsOf(server)[0]?.body).toMatchObject({ input: { text: 'Please continue.' } });
     expect((await backend.conversations.get(OWNER, session.id))?.messages[1]).toMatchObject({ content: 'Then I answered.', status: 'complete' });
     // It is taken once.
     await expect(backend.run(OWNER, { sessionId: session.id, decision: { operationId: 'op-1', outcome: 'approved' } })).rejects.toMatchObject({ code: 'card_not_found' });
@@ -576,7 +651,7 @@ describe('the click on a card (`execute`)', () => {
     expect(kinds(shown)).toEqual(['session', 'draft_token', 'metadata', 'done']);
   });
 
-  it('says a failure as a failure, and the card stays to be answered again; the model\'s turn goes on from the router\'s word', async () => {
+  it('says a failure as a failure, and the card stays to be answered again; the model\'s turn goes on from the server\'s word', async () => {
     const failing = defineHostTool<{ title: string; body: string }>({
       name: 'save_note',
       description: '',
@@ -603,7 +678,7 @@ describe('the click on a card (`execute`)', () => {
     expect(await backend.execute(OWNER, 'op-1')).toMatchObject({ status: 'failed' });
   });
 
-  it('refuses a card that is not the user\'s or is not there, and says it when the router would not take the decision', async () => {
+  it('refuses a card that is not the user\'s or is not there, and says it when the chat server would not take the decision', async () => {
     const { tool } = notesTool();
     const held = gate();
     held.release();
@@ -612,9 +687,9 @@ describe('the click on a card (`execute`)', () => {
     await expect(backend.execute(OWNER, 'nope')).rejects.toMatchObject({ code: 'card_not_found', status: 404 });
     await expect(backend.execute('mallory', 'op-1')).rejects.toMatchObject({ code: 'card_not_found' });
 
-    const router = await new FakeRouter({ tokens: ['air_other'] }).start();
-    open.push(router);
-    const refused = new ChatBackend({ client: new AiRouterClient({ baseUrl: router.url, token: 'air_app' }), store: backend.conversations.store, model: 'row-a', sessionTokens: false, tools: [tool] });
-    expect(await refused.execute(OWNER, 'op-1')).toMatchObject({ status: 'failed', error: expect.stringContaining('AI-Router') });
+    const server = await new FakeChatServer({ tokens: ['aic_other'] }).start();
+    open.push(server);
+    const refused = new ChatBackend({ client: new ChatClient({ baseUrl: server.url, token: 'aic_app' }), store: backend.conversations.store, model: 'row-a', sessionTokens: false, tools: [tool] });
+    expect(await refused.execute(OWNER, 'op-1')).toMatchObject({ status: 'failed', error: expect.stringContaining('chat server') });
   });
 });

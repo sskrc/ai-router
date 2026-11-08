@@ -2,17 +2,20 @@ import { randomUUID } from 'node:crypto';
 import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 import type { Narrowing } from '@sskrc/chat-types/sessionTokens';
 import type { FileObject, QuestionAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
-import { AiRouterClient, type FileData, type TurnStream } from './client.js';
+import type { Capabilities } from '@sskrc/chat-types/capabilities';
+import type { ChatClient, FileData, TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
-import { AiRouterError, isAiRouterError } from './errors.js';
-import { filesOf, HostTools, type AnyHostTool } from './hostTools.js';
+import { isChatServerError, type ChatServerError } from './errors.js';
+import { fileResponse } from './files.js';
+import { HostTools, type AnyHostTool, type HostToolFiles } from './hostTools.js';
 import { LiveTurn, type Execution } from './liveTurn.js';
 import type { HostToolOutcome } from '@sskrc/chat-types/hostTools';
 import { pendingOperation, ScreenLedger, type CardSeen } from './screen.js';
 import { SessionTokens, type SessionTokensOptions } from './sessionTokens.js';
+import { defaultModelOf } from './status.js';
 import type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
 
-/** A request the chat's server refuses before any turn runs: the code is the app's answer to the screen. */
+/** A request the app's server refuses before any turn runs: the code is the app's answer to the screen. */
 export class ChatError extends Error {
   constructor(
     readonly code: 'turn_in_progress' | 'session_not_found' | 'card_not_found' | 'empty_turn' | 'no_model',
@@ -45,10 +48,10 @@ export interface ScreenTurnRequest {
     outcome: 'approved' | 'rejected' | 'answered' | 'skipped' | 'error';
     answers?: Array<{ selected: string[]; text: string; path?: string }>;
   };
-  /** A row's id or a bundle's name. Left out: the conversation's, else the backend's `model`. */
+  /** A model's `name` (`/v1/capabilities` `rows`). Left out: the conversation's, else the backend's `model`. */
   modelId?: string | null;
   language?: 'ja' | 'en';
-  /** The user let tools that change things run without asking (`approval_mode: full`). The router refuses it (403 `approval_mode_not_allowed`) unless the token's policy has `skip_confirmation`. */
+  /** The user let tools that change things run without asking (`approval_mode: full`). The chat server refuses it (403 `approval_mode_not_allowed`) unless the token's policy (and a short token's narrowing) has `skip_confirmation`. */
   fullAccess?: boolean;
   /** The approval keys the user answered "always allow" for. Refused, as `fullAccess` is, by a token that may not skip confirmation. */
   alwaysAllow?: string[];
@@ -70,8 +73,8 @@ export const CHAT_NARROWING: Narrowing = { tools: {}, mcp_servers: [], skip_conf
 export type TurnExtras = Partial<Pick<TurnBody, 'instructions' | 'app_prompt' | 'builtin' | 'priority' | 'tools' | 'thinking' | 'thinking_level' | 'approval_mode'>>;
 
 export interface ChatBackendOptions {
-  /** The router under the app's own token (`air_…`), which stays on the server. */
-  client: AiRouterClient;
+  /** The chat server under the app's own token (`aic_…`), which stays on the app's server. */
+  client: ChatClient;
   /** Where the conversations are kept. */
   store: ConversationStore;
   /** The app's own tools. */
@@ -79,53 +82,61 @@ export interface ChatBackendOptions {
   /**
    * The users' short tokens: a turn is run under the user's own, so the user's files and
    * cards are the user's. Not given: the narrowest a chat needs (`CHAT_NARROWING`: the
-   * language model, none of the router's own tools or MCP servers), so an app that wants its
+   * app's connections, none of the chat's own tools or MCP servers), so an app that wants its
    * assistant to have more says so (`{ narrow: { … } }`, or `{ narrow: 'inherit' }` for the
    * app's own width). `false` runs every turn under the app's token and names the user in
-   * the request (`end_user`). With a narrowing, a short token the router will not make is
-   * a failed turn, not a turn under the app's wider token.
+   * the request (`end_user`, `X-AI-End-User`). With a narrowing, a short token the server will
+   * not make (`narrowing_widens`, …) is a failed turn, not a turn under the app's wider token. A
+   * short token the server stops taking (401: it ended, was revoked, or the key was replaced) is
+   * made anew, once, and the call made again under it.
    */
   sessionTokens?: SessionTokens | SessionTokensOptions | false;
-  /** The model a turn asks for when neither the screen nor the conversation names one. */
+  /** The model a turn asks for when neither the screen nor the conversation names one. Not given: `defaultModelOf` the user's capabilities. */
   model?: string | ((owner: string) => string | Promise<string>);
   /** What is added to each turn's request: the app's instructions, rules, a narrower `builtin`. */
   turn?: (info: { owner: string; request: ScreenTurnRequest; conversation: StoredConversation }) => TurnExtras | Promise<TurnExtras>;
-  /** What is said to the screen of a call the router refused. Default `describeRouterError`. */
-  describeError?: (error: AiRouterError) => string;
+  /** What is said to the screen of a call the chat server refused. Default `describeServerError`. */
+  describeError?: (error: ChatServerError) => string;
   /**
    * The files the turn's tools made, which the app may keep (the chat keeps them for the user for a while only),
    * and the names of the ones it did not keep (no room, a write that failed): what the screen was shown of
    * those points at nothing.
    */
   onFiles?: (files: FileObject[], info: { owner: string; sessionId: string; notKept: string[] }) => void | Promise<void>;
-  /** Something went wrong that nobody is waiting for (an answer the router did not take, a conversation that could not be written). */
+  /** Something went wrong that nobody is waiting for (an answer the chat server did not take, a conversation that could not be written). */
   onError?: (error: unknown, what: string) => void;
-  /** How the stream is taken up again when the connection to the router breaks while a turn runs. */
+  /** How the stream is taken up again when the connection to the chat server breaks while a turn runs. */
   reconnect?: { attempts?: number; delayMs?: number };
-  /** How long after a stop the router is waited for before the turn is given up on here. Default 30 seconds. */
+  /** How long after a stop the chat server is waited for before the turn is given up on here. Default 30 seconds. */
   stopGraceMs?: number;
 }
 
-/** The words for a call the router refused: its `code`, in English. An app that speaks another language gives `describeError`. */
-export const describeRouterError = (error: AiRouterError): string => {
+/** The words for a call the chat server refused: its `code`, in English. An app that speaks another language gives `describeError`. */
+export const describeServerError = (error: ChatServerError): string => {
   switch (error.code) {
     case 'model_not_found':
-      return 'The model is not on AI-Router (or the token may not use it). Choose another.';
+      return 'The model is not one this chat may use. Choose another.';
     case 'model_down':
-    case 'rows_busy':
-    case 'model_busy':
       return 'The model is not available now. Try again in a moment.';
+    case 'router_unavailable':
+      return 'The models cannot be reached now. Try again in a moment.';
     case 'busy':
     case 'rate_limited':
     case 'too_many_running':
-    case 'queue_full':
-      return 'AI-Router is busy. Try again in a moment.';
-    case 'service_not_allowed':
-      return 'This token may not use the chat (the token\'s policy).';
+      return 'The chat is busy. Try again in a moment.';
+    case 'connection_not_allowed':
+    case 'connection_not_configured':
+    case 'router_token_missing':
+    case 'router_token_refused':
+      return `The chat is not set up to reach a model (${error.code}: the operator's settings).`;
+    case 'narrowing_widens':
+      return "A user's token would be wider than the app's (the app's settings).";
+    case 'approval_mode_not_allowed':
+      return 'This chat may not run what asks first without a click.';
     case 'unreachable':
-      return 'AI-Router cannot be reached.';
+      return 'The chat server cannot be reached.';
     default:
-      return error.invalidToken ? 'AI-Router does not accept this server\'s token.' : `AI-Router did not start the turn (${error.code}).`;
+      return error.invalidToken ? "The chat server does not accept this app's token." : `The chat server did not start the turn (${error.code}).`;
   }
 };
 
@@ -149,15 +160,28 @@ interface Asked {
 }
 
 /**
- * The chat of an app on AI-Router: the server side of `<ai-chat>`.
+ * Whom a call for a user goes as: the user's short token (`short`, the token itself), or the app's own token with
+ * the user named in each request (`endUser`).
+ */
+interface Line {
+  client: ChatClient;
+  endUser: string | undefined;
+  short: string | undefined;
+}
+
+/** A call made for a user, under the user's line (`ChatBackend.onLine`). */
+type OnLine = <T>(call: (line: Line) => Promise<T>) => Promise<T>;
+
+/**
+ * The chat of an app on the chat server: the server side of `<ai-chat>`.
  *
  * `run` starts a turn for a user and gives the screen's events (`LiveTurn.response()` is
- * what the app's route returns): the router's stream is read, relayed in the events
+ * what the app's route returns): the chat server's stream is read, relayed in the events
  * the screen reads, and written into the conversation. The app's own tools are run
- * when the router asks (`host_tool_call`) and their answers go back by POST, so only
- * the app calls the router, never the other way (NAT is no obstacle). A card that
+ * when the server asks (`host_tool_call`) and their answers go back by POST, so only
+ * the app calls the server, never the other way (NAT is no obstacle). A card that
  * needs the user's click stops the turn; `run` with the user's `decision` goes on.
- * AI-Router keeps no conversation: what each turn hands back (`transcript_append`)
+ * The chat server keeps no conversation: what each turn hands back (`transcript_append`)
  * is kept here and sent again as the next turn's `messages`.
  */
 export class ChatBackend {
@@ -184,7 +208,7 @@ export class ChatBackend {
   }
 
   /**
-   * Start a turn. The checks that do not need the router happen here and refuse with a
+   * Start a turn. The checks that do not need the chat server happen here and refuse with a
    * `ChatError`: the conversation exists, it is not running a turn, the card is there. The
    * rest happens in the turn, which tells the screen in its own events (a failure is
    * an answer, as the screen reads it).
@@ -243,10 +267,10 @@ export class ChatBackend {
   /**
    * The user clicked "run" on a card: approve it, and say how it ran.
    *
-   * AI-Router asks the app to run the tool in the turn the decision starts, so that is what this starts; the answer is
-   * the tool's own result (or its failure), known as soon as the router has it, while the turn goes on and answers.
-   * The screen's own request for the same card (its follow-up, `run` with the same `decision`) is that turn: it is
-   * given its events from the start. A card that failed to run stays, and can be answered again.
+   * The chat server asks the app to run the tool in the turn the decision starts, so that is what this starts; the
+   * answer is the tool's own result (or its failure), known as soon as the server has it, while the turn goes on and
+   * answers. The screen's own request for the same card (its follow-up, `run` with the same `decision`) is that turn:
+   * it is given its events from the start. A card that failed to run stays, and can be answered again.
    * `settings` are what the screen would have sent with the follow-up (the model, the language, "always allow").
    */
   async execute(owner: string, operationId: string, settings: Omit<ScreenTurnRequest, 'sessionId' | 'decision' | 'text' | 'modelText' | 'files'> = {}): Promise<Execution> {
@@ -259,22 +283,30 @@ export class ChatBackend {
   }
 
   /**
+   * What the user's turns can do now (`GET /v1/capabilities`, under the user's short token, or the app's with the
+   * user named): the models (`rows`), the built-in tools, the limits. `chatStatus` makes the screen's status of it.
+   */
+  capabilities(owner: string, options?: { signal?: AbortSignal }): Promise<Capabilities> {
+    return this.onLine(owner, (line) => line.client.capabilities({ ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) }));
+  }
+
+  /**
    * Keep `data` as a file of the user's (under the user's short token, or the app's with the user named):
    * its id is what a turn's `files` (`ScreenTurnRequest.files`) and a tool's result's `files` name.
    */
-  async uploadFile(owner: string, data: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal }): Promise<FileObject> {
-    const line = await this.lineFor(owner);
-    return line.client.uploadFile(data, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) });
+  uploadFile(owner: string, data: FileData, options: { filename: string; contentType?: string; signal?: AbortSignal }): Promise<FileObject> {
+    return this.onLine(owner, (line) => line.client.uploadFile(data, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) }));
   }
 
   /**
    * A file of the user's (`chat:<id>`: an upload, a tool's file, one a tool handed), for the app's own route the
-   * screen fetches it from (`transport.attachmentUrl`): the server's response, a download that runs nothing,
-   * which the app passes on as it is. `range` is the screen's `Range`. Another user's file is `file_not_found`.
+   * screen fetches it from (`transport.attachmentUrl`): the server's response made the app's answer already
+   * (`fileResponse`: a download that runs nothing, whatever came). A Fetch route returns it as it is; a Node route
+   * writes it with `proxyFile`. Never its body and type alone: a tool's page would run at the app's origin.
+   * `range` is the screen's `Range`. Another user's file is `file_not_found`.
    */
   async fileContent(owner: string, id: string, options?: { range?: string; signal?: AbortSignal }): Promise<Response> {
-    const line = await this.lineFor(owner);
-    return line.client.fileContent(id, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) });
+    return fileResponse(await this.onLine(owner, (line) => line.client.fileContent(id, { ...options, ...(line.endUser !== undefined ? { endUser: line.endUser } : {}) })));
   }
 
   /** The screen joins the turn the conversation is running: its events from the start. A response, or `undefined` when none is running. */
@@ -284,7 +316,7 @@ export class ChatBackend {
 
   /**
    * Stop the user's running turn. Whether there was one. What had streamed stays, marked stopped.
-   * The stop is sent to the router at once, or as soon as the router has named the turn.
+   * The stop is sent to the chat server at once, or as soon as the server has named the turn.
    */
   async stop(owner: string, sessionId: string): Promise<boolean> {
     const live = this.running(owner, sessionId);
@@ -312,26 +344,46 @@ export class ChatBackend {
   private sentStops = new WeakSet<LiveTurn>();
 
   private async sendStop(live: LiveTurn): Promise<void> {
-    if (!live.turnId || this.sentStops.has(live)) return;
+    const turnId = live.turnId;
+    if (!turnId || this.sentStops.has(live)) return;
     this.sentStops.add(live);
     try {
-      await (await this.lineFor(live.owner)).client.stopTurn(live.turnId);
+      await this.onLine(live.owner, (line) => line.client.stopTurn(turnId));
     } catch (error) {
-      this.options.onError?.(error, 'the router was not told to stop');
+      this.options.onError?.(error, 'the chat server was not told to stop');
     }
   }
 
-  /** The router for a user: under the user's short token, or the app's own with the user named in each request. */
-  private async lineFor(owner: string): Promise<{ client: AiRouterClient; endUser: string | undefined }> {
-    if (!this.sessionTokens) return { client: this.options.client, endUser: owner };
+  /** The chat server for a user: under the user's short token, or the app's own with the user named in each request. */
+  private async lineFor(owner: string): Promise<Line> {
+    if (!this.sessionTokens) return { client: this.options.client, endUser: owner, short: undefined };
     try {
-      return { client: await this.sessionTokens.clientFor(owner), endUser: undefined };
+      const token = (await this.sessionTokens.get(owner)).token;
+      return { client: this.options.client.withToken(token), endUser: undefined, short: token };
     } catch (error) {
-      if (isAiRouterError(error) && (error.unreachable || error.temporary)) throw error;
+      if (isChatServerError(error) && error.temporary) throw error;
       // A narrowing is a limit: a turn does not go on under the app's wider token because it could not be had.
       if (this.sessionTokens.narrows) throw error;
-      this.options.onError?.(error, 'the router would not make a short token: the turn goes under the app\'s token');
-      return { client: this.options.client, endUser: owner };
+      this.options.onError?.(error, "the chat server would not make a short token: the turn goes under the app's token");
+      return { client: this.options.client, endUser: owner, short: undefined };
+    }
+  }
+
+  /**
+   * A call for the user, under the user's line. A short token the server no longer takes (401: it ended, was
+   * revoked, or the key was replaced; a turn that runs past its token's end is followed and answered all the
+   * same) is made anew (`SessionTokens.renew`: calls refused at once make one between them), and the call is made
+   * once more under it; refused again, it is said as it came. A 401 under the app's own token is the app's
+   * token, and is said as it came.
+   */
+  private async onLine<T>(owner: string, call: (line: Line) => Promise<T>): Promise<T> {
+    const line = await this.lineFor(owner);
+    try {
+      return await call(line);
+    } catch (error) {
+      if (!this.sessionTokens || line.short === undefined || !isChatServerError(error) || !error.invalidToken) throw error;
+      const token = (await this.sessionTokens.renew(owner, line.short)).token;
+      return call({ client: this.options.client.withToken(token), endUser: undefined, short: token });
     }
   }
 
@@ -342,58 +394,55 @@ export class ChatBackend {
       live.push({ type: 'token', content: `(error: ${words})` });
       live.push({ type: 'done' });
     };
-    let line: Awaited<ReturnType<ChatBackend['lineFor']>>;
     let stream: TurnStream;
     const abort = new AbortController();
     try {
-      line = await this.lineFor(owner);
       const model = request.modelId || conversation.model_id || (await this.defaultModel(owner));
       if (!model) return fail('there is no model to ask for');
       const extras = (await this.options.turn?.({ owner, request, conversation })) ?? {};
       const files = request.files ?? [];
-      // The turn that goes on from a card is asked to go on: the router reads its input as the user's words, and none is an empty message.
+      // The turn that goes on from a card is asked to go on: the server reads its input as the user's words, and none is an empty message.
       const userWords = request.modelText || request.text || (asked ? (request.language === 'ja' ? '続けてください。' : 'Please continue.') : '');
-      const body: TurnBody = {
-        model,
-        messages: Conversations.transcriptOf(conversation),
-        tools: this.tools.specs(),
-        approval_mode: request.fullAccess ? 'full' : 'ask',
-        always_allow: request.alwaysAllow ?? [],
-        priority: 'interactive',
-        ...(request.language ? { language: request.language } : {}),
-        ...(request.thinking !== undefined ? { thinking: request.thinking } : {}),
-        ...(request.thinkingLevel ? { thinking_level: request.thinkingLevel } : {}),
-        ...(userWords || files.length > 0 ? { input: { text: userWords, files } } : {}),
-        ...(line.endUser ? { end_user: line.endUser } : {}),
-        ...extras,
-      };
-      if (asked) {
+      stream = await this.onLine(owner, async (line) => {
+        const body: TurnBody = {
+          model,
+          messages: Conversations.transcriptOf(conversation),
+          tools: this.tools.specs(),
+          approval_mode: request.fullAccess ? 'full' : 'ask',
+          always_allow: request.alwaysAllow ?? [],
+          priority: 'interactive',
+          ...(request.language ? { language: request.language } : {}),
+          ...(request.thinking !== undefined ? { thinking: request.thinking } : {}),
+          ...(request.thinkingLevel ? { thinking_level: request.thinkingLevel } : {}),
+          ...(userWords || files.length > 0 ? { input: { text: userWords, files } } : {}),
+          ...(line.endUser !== undefined ? { end_user: line.endUser } : {}),
+          ...extras,
+        };
+        if (!asked) return line.client.startTurn(body, { signal: abort.signal });
         const answers: QuestionAnswer[] | undefined = asked.decision.answers?.map((answer) => ({ selected: answer.selected, text: answer.text, path: answer.path ?? '' }));
-        stream = await line.client.decide(asked.card.turn_id, { ...body, decision: { operation_id: asked.decision.operationId, outcome: asked.decision.outcome, ...(answers ? { answers } : {}) } }, { signal: abort.signal });
-      } else {
-        stream = await line.client.startTurn(body, { signal: abort.signal });
-      }
+        return line.client.decide(asked.card.turn_id, { ...body, decision: { operation_id: asked.decision.operationId, outcome: asked.decision.outcome, ...(answers ? { answers } : {}) } }, { signal: abort.signal });
+      });
     } catch (error) {
-      // The router did not take the turn: it is an answer, and no row is written. A card that was answered waits to be answered again.
-      return fail(isAiRouterError(error) ? (this.options.describeError ?? describeRouterError)(error) : error instanceof Error ? error.message : String(error));
+      // The chat server did not take the turn: it is an answer, and no row is written. A card that was answered waits to be answered again.
+      return fail(isChatServerError(error) ? (this.options.describeError ?? describeServerError)(error) : error instanceof Error ? error.message : String(error));
     }
 
     if (asked && !live.claimedFor) await this.conversations.update(owner, sessionId, (stored) => Conversations.settleCard(stored, asked.decision.operationId, asked.decision.outcome, asked.decision.answers));
 
-    const reading = new Reading({ options: this.options, tools: this.tools, conversations: this.conversations }, live, request, asked !== undefined, line.client, line.endUser, abort);
+    const files: HostToolFiles = { upload: (data, options) => this.uploadFile(owner, data, options) };
+    const reading = new Reading({ options: this.options, tools: this.tools, conversations: this.conversations }, live, request, asked !== undefined, (call) => this.onLine(owner, call), files, abort);
     live.turnId = stream.turnId;
     if (live.stopRequested) await this.sendStop(live);
     await reading.read(stream);
     await reading.finish();
   }
 
+  /** The model of a turn that names none: the backend's `model`, else `defaultModelOf` what the user's turns can do. */
   private async defaultModel(owner: string): Promise<string | undefined> {
     const { model } = this.options;
     if (typeof model === 'function') return model(owner);
     if (model) return model;
-    // The first row or bundle the token may name.
-    const models = await this.options.client.models().catch(() => []);
-    return models[0]?.id;
+    return defaultModelOf(await this.capabilities(owner));
   }
 }
 
@@ -423,17 +472,18 @@ class Reading {
     private readonly live: LiveTurn,
     private readonly request: ScreenTurnRequest,
     private readonly continuing: boolean,
-    private readonly client: AiRouterClient,
-    /** The user the line names in each request (the app's token), or none (the user's short token). */
-    private readonly endUser: string | undefined,
+    /** The chat server, as the turn's user (a call refused for a short token that ended is made again under a new one). */
+    private readonly onLine: OnLine,
+    /** Where a tool keeps the files it hands the conversation: the turn's user's. */
+    private readonly userFiles: HostToolFiles,
     private readonly abort: AbortController,
   ) {
     this.ledger = new ScreenLedger();
-    // After a stop the router is given a while to end the turn itself; then the reading is given up.
+    // After a stop the server is given a while to end the turn itself; then the reading is given up.
     live.onStop(() => this.armStopGrace());
   }
 
-  /** Reads `first`; when the connection breaks or the router closes it with the turn not over, takes it up again from the event after the last one read. */
+  /** Reads `first`; when the connection breaks or the server closes it with the turn not over, takes it up again from the event after the last one read. */
   async read(first: TurnStream): Promise<void> {
     const attempts = this.kit.options.reconnect?.attempts ?? 5;
     const delay = this.kit.options.reconnect?.delayMs ?? 500;
@@ -467,9 +517,9 @@ class Reading {
       tried += 1;
       await sleep(delay * tried);
       try {
-        stream = await this.client.followTurn(turnId, this.lastSeq, { signal: this.abort.signal });
+        stream = await this.onLine((line) => line.client.followTurn(turnId, this.lastSeq, { signal: this.abort.signal }));
       } catch (error) {
-        if (isAbort(error) || (isAiRouterError(error) && !error.temporary)) return;
+        if (isAbort(error) || (isChatServerError(error) && !error.temporary)) return;
       }
     }
   }
@@ -479,7 +529,7 @@ class Reading {
     this.stopGraceTimer = setTimeout(() => this.abort.abort(), this.kit.options.stopGraceMs ?? 30_000);
   }
 
-  /** One event of the router. Whether it was the turn's end. */
+  /** One event of the chat server. Whether it was the turn's end. */
   private async take(event: TurnStreamEvent): Promise<boolean> {
     switch (event.type) {
       case 'turn_started':
@@ -495,7 +545,7 @@ class Reading {
         return false;
       case 'operation_done':
         if (this.live.claimedFor === event.operation_id) await this.cardRan(event.status === 'executed', event.error);
-        else if (event.status === 'failed') this.kit.options.onError?.(new Error(event.error ?? 'failed'), 'a card the router ran failed');
+        else if (event.status === 'failed') this.kit.options.onError?.(new Error(event.error ?? 'failed'), 'a card the chat server ran failed');
         return false;
       case 'error': {
         this.errorText = event.message;
@@ -513,7 +563,7 @@ class Reading {
     }
   }
 
-  /** The card the router stopped the turn for: kept for the click, and as the screen is shown it. */
+  /** The card the chat server stopped the turn for: kept for the click, and as the screen is shown it. */
   private card(seen: CardSeen): Record<string, unknown> {
     this.cards.push({
       operation_id: seen.operationId,
@@ -526,19 +576,19 @@ class Reading {
     return pendingOperation(seen);
   }
 
-  /** Answers a call of one of the app's tools on a task of its own: the router may ask for several at once, and the stream goes on being read. */
+  /** Answers a call of one of the app's tools on a task of its own: the server may ask for several at once, and the stream goes on being read. */
   private answerCall(call: Parameters<HostTools['answer']>[0]): void {
     const turnId = this.live.turnId ?? '';
     const task = (async () => {
       // What a tool keeps to hand the conversation is the turn's user's, as the turn is.
-      const outcome = await this.kit.tools.answer(call, { owner: this.live.owner, turnId, signal: this.toolAbort.signal, files: filesOf(this.client, this.endUser) });
-      // What the tool said of the card the user approved (`ChatBackend.execute` gives it back as soon as the router says the card ran).
+      const outcome = await this.kit.tools.answer(call, { owner: this.live.owner, turnId, signal: this.toolAbort.signal, files: this.userFiles });
+      // What the tool said of the card the user approved (`ChatBackend.execute` gives it back as soon as the server says the card ran).
       if (call.phase === 'execute') this.executed = outcome;
       try {
-        await this.client.answerHostCall(turnId, { call_id: call.call_id, outcome });
+        await this.onLine((line) => line.client.answerHostCall(turnId, { call_id: call.call_id, outcome }));
       } catch (error) {
         // A turn that is over, or that stopped waiting, does not need it.
-        this.kit.options.onError?.(error, `the router did not take the answer to the call ${call.call_id}`);
+        this.kit.options.onError?.(error, `the chat server did not take the answer to the call ${call.call_id}`);
       }
     })().finally(() => this.calls.delete(task));
     this.calls.add(task);
@@ -569,7 +619,11 @@ class Reading {
     );
   }
 
-  /** The turn opens in the conversation: the user's message and the empty answer, written before the first word. */
+  /**
+   * The turn opens in the conversation: the user's message and the empty answer, written before the first word.
+   * `row` is the row known as the turn starts (`turn_started.row`: the one named, a bundle's name, or a card's
+   * row); the one that answered is written at the end (`turn_end.row`).
+   */
   private async open(row: string): Promise<void> {
     const { owner, sessionId } = this.live;
     const request = this.request;
@@ -608,7 +662,7 @@ class Reading {
     });
   }
 
-  /** The turn is over: what the router said at its end is written into the conversation, and the screen is told it is closed. */
+  /** The turn is over: what the chat server said at its end is written into the conversation, and the screen is told it is closed. */
   async finish(): Promise<void> {
     if (this.stopGraceTimer) clearTimeout(this.stopGraceTimer);
     this.toolAbort.abort();
@@ -616,19 +670,19 @@ class Reading {
     const { owner, sessionId } = this.live;
     const stopped = this.live.stopRequested;
     const end = this.end;
-    // The router did not say the card ran: the tool's own answer, if there was one, does.
+    // The server did not say the card ran: the tool's own answer, if there was one, does.
     await this.cardRan(this.executed?.status === 'done');
     if (end?.status !== 'failed' && end) {
       this.live.push({ type: 'metadata', phase: 'final', sources: end.sources, presented_files: end.presented_files, context_usage: end.context_usage });
     } else if (!end && !stopped) {
-      // The stream ended and the router has nothing more to say of it: a turn that was not stopped has failed, and says so.
-      this.live.push({ type: 'token', content: '(error: the connection to AI-Router was lost)' });
+      // The stream ended and the server has nothing more to say of it: a turn that was not stopped has failed, and says so.
+      this.live.push({ type: 'token', content: `(error: ${LOST})` });
     }
     if (this.files.length > 0 || this.notKept.length > 0) {
       try {
         await this.kit.options.onFiles?.(this.files, { owner, sessionId, notKept: this.notKept });
       } catch (error) {
-        this.kit.options.onError?.(error, 'keeping the files the router made failed');
+        this.kit.options.onError?.(error, 'keeping the files the chat server made failed');
       }
     }
     await this.write(end, stopped);
@@ -645,13 +699,15 @@ class Reading {
         const answer = conversation.messages.find((message) => message.id === opened.messageId);
         if (!answer) return;
         const now = nowSeconds();
-        const text = end ? (end.answer || this.errorText) : stopped ? this.ledger.drafted : (this.errorText || '(error: the connection to AI-Router was lost)');
+        const text = end ? (end.answer || this.errorText) : stopped ? this.ledger.drafted : (this.errorText || `(error: ${LOST})`);
         answer.content = [answer.content, text].filter(Boolean).join('\n\n');
         answer.status = end ? rowStatus(end.status, stopped) : stopped ? 'stopped' : 'error';
         answer.tool_trace = this.ledger.trace as StoredMessage['tool_trace'];
         answer.updated_at = now;
         conversation.updated_at = now;
         if (end) {
+          // The row that answered: under a bundle, the member that took the last step (the start knew only the bundle).
+          if (end.row) answer.row_id = end.row;
           answer.thinking += end.thinking;
           if (end.sources.length > 0) answer.sources = end.sources as StoredMessage['sources'];
           if (end.presented_files.length > 0) answer.presented_files = end.presented_files as StoredMessage['presented_files'];
@@ -670,6 +726,9 @@ class Reading {
     }
   }
 }
+
+/** What a turn that lost its stream says, on the screen and in its row. */
+const LOST = 'the connection to the chat server was lost';
 
 const newMessage = (seq: number, role: StoredMessage['role'], content: string, status: MessageStatus, now: number): StoredMessage => ({
   id: randomUUID(),

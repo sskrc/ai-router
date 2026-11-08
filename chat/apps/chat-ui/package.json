@@ -25,13 +25,21 @@
     "./bundle": "./dist/ai-chat.bundle.js",
     "./bundle.css": "./dist/ai-chat.bundle.css"
   },
+  "files": [
+    "src",
+    "assets",
+    "dist/ai-chat.bundle.js",
+    "dist/ai-chat.bundle.css",
+    "README.md"
+  ],
   "scripts": {
     "build": "vite build",
     "check:example": "node examples/check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "build:bundle": "vite build --config vite.bundle.config.ts --configLoader runner"
+    "build:bundle": "vite build --config vite.bundle.config.ts --configLoader runner",
+    "prepack": "vite build --config vite.bundle.config.ts --configLoader runner"
   },
   "peerDependencies": {
     "i18next": "^25.8.10",

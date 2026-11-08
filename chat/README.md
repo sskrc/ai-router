@@ -13,8 +13,8 @@ chat/
       server/                ai-chat-server (バイナリ ai_chat): チャットサーバー。ターン API・チャットのトークン・管理の CLI
     chat-types/              ts-rs の型 (パッケージ名 @sskrc/chat-types。ターンの出来事・呼び手のツール・組み込みツールの表・チャットが呼び手から読む答え・ジョブの行。Rust の試験が書く)
     chat-ui/                 画面の部品 (<ai-chat>。パッケージ名 @sskrc/chat-ui)
-    chat-sdk-ts/             サーバー用の TypeScript の SDK (パッケージ名 @rag-system/ai-router-sdk)
-    example-minimal-chat/    組み込みの最小の例
+    chat-sdk-ts/             サーバー用の TypeScript の SDK (パッケージ名 @sskrc/chat-sdk。チャットサーバーを呼ぶ)
+    example-minimal-chat/    組み込みの最小の例 (@sskrc/example-minimal-chat。確かめはチャットサーバーの実行ファイルと台本の AI-Router で)
     e2e-kit/                 台本の Chrome の道具 (apps/e2e-kit の写し。chat-ui と最小の例の確認が読む)
   deploy/
     code-sandbox/            run_code の像 (Dockerfile・uv のプロジェクト)
@@ -22,13 +22,13 @@ chat/
   package.json・pnpm-workspace.yaml・pnpm-lock.yaml   pnpm の workspace (apps/*)
 ```
 
-これから増えるもの (`client/`・`base/`・`chat-admin/`・`setup/`) は、方針の段 (B1・P3・I1 ほか) で置きます。名前 (`@rag-system/ai-router-sdk`・`@rag-system/example-minimal-chat`) は P2、G5 が替えます。
+これから増えるもの (`client/`・`base/`・`chat-admin/`・`setup/`) は、方針の段 (B1・P3・I1 ほか) で置きます。チャットに移る残りの名前 (`RAG_MCP_*`・`rag-mcp` ほか) は G5 が替えます。
 
 ## チャットサーバー (`ai-chat-server`、バイナリ `ai_chat`)
 
 アプリにチャットを組み込むためのサーバーです (方針の §1)。アプリはターン API を呼び、ターンごとに自分のツールを渡します。チャットサーバーはハーネスのループを動かし、アプリのツールの呼び出しを、アプリが開いた流れ (SSE) に `host_tool_call` として出します。アプリは結果を `POST /v1/turns/{id}/host-results` で返します。会話は保存しません。ターンが足したもの (`transcript_append`) をアプリが持ち、次のターンの `messages` で返します。
 
-C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写しました。AI-Router の側は A1 まで残ります。URL・要求・応答・出来事の名前・誤りのコードは AI-Router のものと同じなので、SDK と chat-ui は、つなぎ先を替えるだけで使えます (P2)。
+C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写しました。AI-Router の側は A1 まで残ります。URL・要求・応答・出来事の名前は AI-Router のものと同じで、チャットの欄 (接続・短いトークン・`/v1/capabilities` の形・誤りのコード) はチャットのものです。アプリのサーバーは SDK (`@sskrc/chat-sdk`、[chat-sdk-ts/README.md](apps/chat-sdk-ts/README.md)) の `ChatClient`・`ChatBackend` で呼びます (P2)。SDK の `CHAT_ERROR_STATUS` は、このサーバーが答える誤りのコードと状態を全部持ちます (SDK の試験 `errors.test.ts` が、このサーバーのソースと両向きに突き合わせる)。
 
 ### API
 
@@ -78,7 +78,7 @@ curl -s -X POST $CHAT/v1/session-tokens -H "Authorization: Bearer $APP_TOKEN" -H
 - **形と署名。** `aics_1.<主張>.<印>`。主張 (短いトークンの id・元のトークンの id・利用者・終わる時刻・鍵の世代・狭め方) を JSON にして URL に使える base64 にし、`aics_1.<主張>` の全体に HMAC-SHA256 の印を付けます。どの部分も印の外にありません。方式は 1 つに決まっていて、トークンの中に方式を書く欄はありません (取り違えようがない)。印の比べ方は定数時間です。4,096 文字まで。
 - **鍵。** `chat.db` (0600) の秘密 `short_token_key` (32 バイトの乱数。初めて要るときに作り、2 つのプロセスが同時に作っても 1 つ) から、この用途のためだけに HKDF-SHA256 で作った鍵で印を付けます。秘密そのものも、結び付けた AI-Router のトークンも、印の鍵にはなりません。鍵はログ・`Debug`・誤りの文に出ません。
 - **生きていること。** 作ると `chat.db` の `session_tokens` に行を 1 つ置き、要求のたびに、印・期限・鍵の世代・行があること・元のトークンが取り消されていないことを確かめ、**そのときの**元のトークンの方針を狭め直します (トークンが後から狭められて、短いトークンの狭め方がそれより広くなったら断る)。どれかが違えば、無いトークンと同じ `401 invalid_token`。確かめるのはトークンの層の 1 か所だけです (番人 `a_short_token_is_checked_in_the_token_layer_alone`)。
-- **取り消し。** 1 つ (`DELETE /v1/session-tokens/{id}`、id は作ったときの答えの `id`)、利用者の全部 (`DELETE /v1/session-tokens?end_user=<名前>`。名前は見出し `X-AI-End-User` と同じ読み方で、`encodeURIComponent` で書く。`+` は空白でなく `+`)、元のトークンの取り消し (`ai_chat token revoke`。そのトークンの短いトークンが全部)、鍵の入れ替え (`ai_chat token rotate-session-key`。全部)。どれも次の要求から断り、その短いトークンで走っているターンも次の歩みの前に止まります。期限の後に取り消しても同じです。期限が来ただけの短いトークンは断りますが、それで始めたターンは、取り消されない限り止めません (始めたときは生きていた)。そのために、短いトークンの行は期限の後も 24 時間 (`KEPT_AFTER_END_MS`) 残し、掃除はそれから消します (期限の 24 時間後には、それで始めたターンも止まる)。答えの `revoked` は消した行の数で、期限の後の行も数えます。鍵を入れ替えた後の猶予はありません (鍵が漏れたとき・全部の画面を一度に終わらせたいときのためのものなので)。
+- **取り消し。** 1 つ (`DELETE /v1/session-tokens/{id}`、id は作ったときの答えの `id`)、利用者の全部 (`DELETE /v1/session-tokens?end_user=<名前>`。名前は見出し `X-AI-End-User` と同じ読み方で、`encodeURIComponent` で書く。`+` は空白でなく `+`。SDK の `SessionTokens.revoke(user)`・`revokeOne(id)`)、元のトークンの取り消し (`ai_chat token revoke`。そのトークンの短いトークンが全部)、鍵の入れ替え (`ai_chat token rotate-session-key`。全部)。どれも次の要求から断り、その短いトークンで走っているターンも次の歩みの前に止まります。期限の後に取り消しても同じです。期限が来ただけの短いトークンは断りますが、それで始めたターンは、取り消されない限り止めません (始めたときは生きていた)。そのために、短いトークンの行は期限の後も 24 時間 (`KEPT_AFTER_END_MS`) 残し、掃除はそれから消します (期限の 24 時間後には、それで始めたターンも止まる)。答えの `revoked` は消した行の数で、期限の後の行も数えます。鍵を入れ替えた後の猶予はありません (鍵が漏れたとき・全部の画面を一度に終わらせたいときのためのものなので)。
 - **数。** 同じ利用者の、期限の来ていない短いトークンは、トークンの `session_tokens_per_user` (既定 32) まで。超えると `429 too_many_session_tokens` (`Retry-After: 30`) で、古いものを消して作ることはしません (作り直し続ける画面が、同じ利用者のほかの画面を終わらせないため)。数えるのは、作るのと同じトランザクションの中で、`chat.db` の行のうち期限の来ていないものです (同時に頼まれても超えず、起動し直しても数え直さない。期限の後に残している行は数えない)。トークンが 1 分に作れる短いトークンは、トークンの `rate_per_minute` までです (ターンとは別に数える。超えると `429 rate_limited`)。
 - **画面から直に。** 別のオリジンのページは、短いトークンの `cors_origins` (書かなければ元のトークンのもの) に挙げたオリジンからだけ呼べます。ページが送れる見出しは `authorization`・`content-type`・`last-event-id`・`idempotency-key` で、`X-AI-End-User` は送れません (短いトークンは自分の利用者のもの)。ページが読める答えの見出しは `x-turn-id`・`retry-after`・`content-disposition`・`content-range` (ファイルの一部を読むとき) です。
 
@@ -152,7 +152,8 @@ curl -s -X POST $CHAT/v1/session-tokens -H "Authorization: Bearer $APP_TOKEN" -H
 - **道具が作ったファイル。** バイトが来たときに持ち主のファイルとして置くので、`turn_end.presented_files` や検索のサムネイルが指す id は、ターンが終わっても期限まで読めます。ターンの終わりの `files` の出来事が、作ったファイル (`files`) と、置けなかったファイルの名前 (`not_kept`) を言います。道具は、このターンが作っていない持ち主のファイルを上書きできません。
 - **アプリのツールが渡すファイル (G11)。** アプリのツールは、結果 (`HostToolOutcome::Done`) の `files` に、ターンの持ち主のファイルの id を書けます。アプリは、利用者がそのファイルを持ってよいかを確かめてから、ターンの利用者で置きます (SDK の `context.files.upload`)。チャットサーバーは、持ち主のファイルであることだけを確かめます。モデルには `1. "名前" (型, 大きさ bytes) chat:<id>` の行 (名前は JSON の文字列) で伝え、画面には道具の結果の `generated` で渡します。持ち主のものでない id は渡さず、その数をモデルに伝えます。ファイルを渡した結果は、道具が `reads` でなくても「読んだ」と数えます (名前は第三者が付けたものでありうるので、続く Web 検索などは確認を求める)。承認したカードの `Execute` が渡したファイルは、モデルには伝えますが、画面の `generated` には出ません (`operation_done` は状態だけ)。
 - **ファイルの置き場の印。** `[files] dir` には `.ai-chat-files` の印のファイルを置きます。中身があって印の無いディレクトリ (運用者の既存のディレクトリを書き間違えたもの) は、何も変えずに起動を断ります。
-- **`X-AI-End-User` の綴り。** AI-Router の互換 API の見出しは ASCII の名前をそのまま読み、チャットサーバーのファイルの道は percent-encode を解いて読みます (`a%41` はチャットサーバーでは `aA`、AI-Router では `a%41`)。
+- **`X-AI-End-User` の綴り。** AI-Router の互換 API の見出しは ASCII の名前をそのまま読み、チャットサーバーのファイルの道は percent-encode を解いて読みます (`a%41` はチャットサーバーでは `aA`、AI-Router では `a%41`)。SDK はいつも `encodeURIComponent` で送ります。
+- **アプリが画面に返すとき。** アプリの道 (chat-ui の `attachmentUrl`) で中身を返すときは、上の返し方 (`attachment`・`nosniff`・`sandbox`) のまま返します。本文と型だけを写すと、道具が作った HTML や SVG がアプリのオリジンで動きます。SDK の `ChatBackend.fileContent` の答え (`fileResponse`) と `proxyFile` (Node の `http`) は、型・長さ・範囲を写し、`attachment` (名前は残す)・`nosniff`・`sandbox`・`Cache-Control: private, no-store` を、来たものによらず付けます (間の proxy が落としたり緩めたりしても)。
 
 ### つなぎ先 (接続、C2)
 

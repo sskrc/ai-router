@@ -21,7 +21,7 @@ const saveNote = (execute = vi.fn(async () => 'saved')) =>
   });
 
 describe('defineHostTool', () => {
-  it('refuses a name the router would refuse, and a preview that is never asked for', () => {
+  it('refuses a name the chat server would refuse, and a preview that is never asked for', () => {
     expect(() => defineHostTool({ name: 'save note', description: '', inputSchema: {}, execute: () => '' })).toThrow(/letters, digits/);
     expect(() => defineHostTool({ name: 'a'.repeat(65), description: '', inputSchema: {}, execute: () => '' })).toThrow(/1 to 64/);
     expect(() => defineHostTool({ name: 'read', description: '', inputSchema: {}, preview: () => ({ card: { title: '', summary: '' } }), execute: () => '' })).toThrow(/needs no approval/);

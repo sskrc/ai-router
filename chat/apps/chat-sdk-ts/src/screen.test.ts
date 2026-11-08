@@ -6,7 +6,7 @@ import { builtinOperation, cardSeen, pendingOperation } from './screen.js';
 const event = (fields: Record<string, unknown>) => fields as unknown as TurnStreamEvent;
 
 describe('ScreenLedger', () => {
-  it('says the router\'s names the screen\'s way: a step\'s text is a draft, an error told as the answer is a token, no number', () => {
+  it('says the chat server\'s names the screen\'s way: a step\'s text is a draft, an error told as the answer is a token, no number', () => {
     const ledger = new ScreenLedger();
     const card = () => ({});
     expect(ledger.screen(event({ type: 'content', content: 'あ', step: 2, seq: 4 }), card)).toEqual([{ type: 'draft_token', content: 'あ', step: 2 }]);

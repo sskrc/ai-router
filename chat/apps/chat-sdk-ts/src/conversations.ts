@@ -174,7 +174,7 @@ export class Conversations {
 
   /**
    * The `messages` of a turn: what each turn before added for the model, in
-   * order (the router's `transcript_append`, kept as it came).
+   * order (the chat server's `transcript_append`, kept as it came).
    */
   static transcriptOf(conversation: StoredConversation): unknown[] {
     return conversation.messages.flatMap((message) => message.transcript);

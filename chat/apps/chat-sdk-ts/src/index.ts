@@ -1,22 +1,24 @@
-// A server's way into AI-Router (ai-router-sdk-2026-11-01.md). The MCP relay is `@rag-system/ai-router-sdk/mcp`.
-export { AiRouterClient } from './client.js';
-export { END_USER_HEADER } from './client.js';
-export type { AiRouterClientOptions, Capabilities, FileData, FileOwner, TurnStream } from './client.js';
-export { AiRouterError, isAiRouterError } from './errors.js';
+// A server's way into the chat server (`@sskrc/chat-sdk`; the SDK was first written for AI-Router's turns, ai-router-sdk-2026-11-01.md). The MCP relay is `@sskrc/chat-sdk/mcp`.
+export { ChatClient, END_USER_HEADER } from './client.js';
+export type { ChatClientOptions, FileData, FileOwner, TurnStream } from './client.js';
+export type { Capabilities, RowInfo } from '@sskrc/chat-types/capabilities';
+export { CHAT_ERROR_STATUS, ChatServerError, isChatServerError } from './errors.js';
+export type { ChatErrorCode } from './errors.js';
 export { SessionTokens } from './sessionTokens.js';
 export type { SessionTokensOptions } from './sessionTokens.js';
-export type { Narrowing, SessionTokenRequest, SessionTokenResponse } from '@sskrc/chat-types/sessionTokens';
+export type { Narrowing, SessionTokenRequest, SessionTokenResponse, SessionTokensRevoked } from '@sskrc/chat-types/sessionTokens';
 export { defineHostTool, filesOf, HostToolFailure, HostTools, specOf } from './hostTools.js';
 export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolFiles, HostToolResult } from './hostTools.js';
+export { FILE_HEADERS, fileHeaders, fileResponse, proxyFile } from './files.js';
 export { JsonFileConversationStore, MemoryConversationStore } from './store.js';
 export type { ConversationStore, StoredCard, StoredConversation, StoredMessage } from './store.js';
 export { autoTitle, Conversations } from './conversations.js';
 export type { CardOutcome, ConversationHit } from './conversations.js';
-export { CHAT_NARROWING, ChatBackend, ChatError, describeRouterError } from './chat.js';
+export { CHAT_NARROWING, ChatBackend, ChatError, describeServerError } from './chat.js';
 export type { ChatBackendOptions, ScreenTurnRequest, TurnExtras } from './chat.js';
 export { LiveTurn } from './liveTurn.js';
 export type { Execution } from './liveTurn.js';
-export { chatStatus } from './status.js';
+export { callableRows, chatStatus, defaultModelOf } from './status.js';
 export { ScreenLedger } from './screen.js';
 export { readSse } from './sse.js';
 export type { SseMessage } from './sse.js';

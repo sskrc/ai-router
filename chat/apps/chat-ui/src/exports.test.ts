@@ -10,11 +10,15 @@ import { describe, expect, it } from 'vitest';
  * into `src/`. The table is held to the files in both directions: every row
  * names a source file (not a test), and every source file is either a row or
  * reached from one, so a module nobody can import cannot sit here unnoticed.
+ *
+ * What an app installs is the Release's tarball (`scripts/pack-packages.sh`), which holds what the
+ * `files` list names: every row has to be in it, the one-file build too, which `prepack` makes.
  */
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC = join(ROOT, 'src');
-const exportsTable = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, string> }).exports;
+const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { exports: Record<string, string>; files: string[]; scripts: Record<string, string> };
+const exportsTable = manifest.exports;
 
 const isTest = (path: string) => /(^|\/)__tests__\//.test(path) || /\.(test|spec)\.tsx?$/.test(path);
 
@@ -56,6 +60,15 @@ describe('the exports table', () => {
         expect(built.map(({ key }) => key)).toEqual(['./bundle', './bundle.css']);
         expect(existsSync(BUNDLE_ENTRY)).toBe(true);
         expect(targets.filter(({ path }) => isTest(relative(ROOT, path))).map(({ key }) => key)).toEqual([]);
+    });
+
+    it('names only files the tarball carries (the `files` list), and the build is made when the tarball is', () => {
+        const shipped = (target: string) => manifest.files.some((entry) => target === `./${entry}` || target.startsWith(`./${entry}/`));
+        expect(Object.entries(exportsTable).filter(([, target]) => !shipped(target)).map(([key]) => key)).toEqual([]);
+        // What the list names is there, but what the build writes.
+        expect(manifest.files.filter((entry) => !entry.startsWith('dist/') && !existsSync(join(ROOT, entry)))).toEqual([]);
+        expect(manifest.files.filter((entry) => entry.startsWith('dist/'))).toEqual(built.map(({ path }) => relative(ROOT, path)));
+        expect(manifest.scripts.prepack).toBe(manifest.scripts['build:bundle']);
     });
 
     it('is a way in to every source file', () => {

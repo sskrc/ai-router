@@ -53,7 +53,7 @@ export const httpTransport = () =>
       return response.status === 204 ? 'idle' : response.body;
     },
     stopTurn: async (sessionId) => void (await call(`/api/sessions/${sessionId}/stop`, { method: 'POST', body: {} })),
-    // The click on a card: the server approves it, the router asks the server to run the tool, and the answer is what
+    // The click on a card: the server approves it, the chat server asks it to run the tool, and the answer is what
     // the tool did (or why it failed), so the card says "Executing..." until it is known. The chat's next request, for
     // the same card, is the turn that goes on from there. It is sent with what the chat last sent of the user's choices.
     executeOperation: async (operation) => json(`/api/operations/${encodeURIComponent(operation.operation_id)}/execute`, { method: 'POST', body: lastChoices }),
@@ -61,4 +61,7 @@ export const httpTransport = () =>
     getPreferences: () => json('/api/preferences'),
     setCustomInstructions: (text) => json('/api/preferences', { method: 'PUT', body: { custom_instructions: text } }),
     fetchStatus: () => json('/api/status'),
+    // What the chat can do ("What it can do"): the chat server's answer for this user, which this server reads under
+    // the user's short token and passes on (the page is given no token of the chat server's).
+    fetchCapabilities: (options) => json('/api/capabilities', options?.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}),
   });

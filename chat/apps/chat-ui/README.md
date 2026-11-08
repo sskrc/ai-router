@@ -62,6 +62,13 @@ chat.transport = myTransport();                  // 通信は必ず渡す。渡�
 その操作の失敗として画面に出る。読み上げが無いアプリは `noSpeech` (既定)。
 「できること」の画面は、パネルを開いたときに `fetchCapabilities` (チャットサーバーの `GET /v1/capabilities`) を読んで組み立てる (`capabilityGuide.ts`)。読めないとき・呼び出しが無いときは、「使える機能は接続しているアプリによって変わります」の 1 文と、アプリのツールと添付だけになる。
 
+アプリのサーバーの側は、サーバー用の SDK `@sskrc/chat-sdk` (`chat/apps/chat-sdk-ts`) で書ける。`ChatBackend` がチャットサーバーの
+ターンをこの transport が読む出来事にして返し、`fetchStatus` は `chatStatus(await backend.capabilities(user))`、`fetchCapabilities`
+は `backend.capabilities(user)` (利用者の短いトークンでの `/v1/capabilities`) で答えられる。最小の例 `apps/example-minimal-chat/` は、
+この 2 つをこの形で答える (例はチャットのファイルを画面に返す道を持たない)。`attachmentUrl` の道でチャットのファイルを返すアプリは、
+`backend.fileContent` の答え (SDK の `fileResponse` を通したもの) をそのまま返すか、Node の `http` なら `proxyFile` で書く。本文と型だけを
+写すと、道具が作ったページがアプリのオリジンで動く。
+
 ### ホストの部品 (`ChatHost`)
 
 値の 4 つ (`user`・`fullAccessEnabled`・`cardKinds`・`tools`) は、どのアプリも持つ (渡さなければ `standaloneChatHost`)。
