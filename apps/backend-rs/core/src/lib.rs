@@ -60,3 +60,6 @@ pub mod setup_script;
 // The rules of the workspace's callers of the LLM wire (`llm-wire`).
 #[cfg(test)]
 mod llm_wire_callers;
+// What this crate keeps word for word with the copies in the chat's foundations.
+#[cfg(test)]
+mod guards;

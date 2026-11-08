@@ -1527,6 +1527,33 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_secs(30);
 
+    /// AI-Router's pool of uids is not the chat's (its foundations' 3,100,000
+    /// and the 4,095 above it, chat-product-split-b1-2026-11-08.md): a
+    /// workspace kills everything of its uid when it ends, and each product
+    /// claims its uids in a place of its own, so one pool on one machine would
+    /// let either kill the other's converters. The chat's numbers are written
+    /// here; while the chat's tree is in this repository, they are read from
+    /// its `base/src/converter.rs` too (after D1, `skipped`).
+    #[test]
+    fn the_pool_is_not_the_chats() {
+        const CHATS: std::ops::Range<u32> = 3_100_000..3_100_000 + 4096;
+        let ours = CONVERTER_UID_BASE..CONVERTER_UID_BASE + CONVERTER_UID_COUNT;
+        assert!(ours.end <= CHATS.start || CHATS.end <= ours.start, "{ours:?} meets the chat's {CHATS:?}");
+        assert!(!is_pool_uid(CHATS.start) && !is_pool_uid(CHATS.end - 1));
+        assert!(is_pool_uid(CONVERTER_UID_BASE) && is_pool_uid(CONVERTER_UID_BASE + CONVERTER_UID_COUNT - 1));
+        assert!(!is_pool_uid(CONVERTER_UID_BASE + CONVERTER_UID_COUNT));
+        let Some(text) = crate::guards::chat_base_source("converter.rs") else { return };
+        let number = |name: &str| -> u32 {
+            let line = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(&format!("pub const {name}: u32 = ")).map(str::to_string))
+                .unwrap_or_else(|| panic!("the chat's converter.rs has no `pub const {name}: u32`: change this test"));
+            line.trim_end_matches(';').replace('_', "").parse().unwrap_or_else(|error| panic!("the chat's {name} is {line}: {error}"))
+        };
+        let theirs = number("CONVERTER_UID_BASE")..number("CONVERTER_UID_BASE") + number("CONVERTER_UID_COUNT");
+        assert_eq!(theirs, CHATS, "the chat's pool is not the one written here: write its numbers here");
+    }
+
     /// As root, a converter becomes the converter user (here `nobody`, the
     /// tests' stand-in), with that user's groups only, and can neither get
     /// root back nor gain it through an exec.
@@ -1819,6 +1846,29 @@ mod tests {
             std::fs::write(&foreign, b"root's").unwrap();
             assert!(workspace.read("foreign", 64).is_err());
         }
+    }
+
+    /// A link the converter makes to a file of its own is not followed
+    /// either: `O_NOFOLLOW` alone refuses it, since the file it leads to is
+    /// the converter's and passes the owner's check (a link to root's file,
+    /// above, is refused by that check as well). As root only: without root
+    /// the converter is this process, and the link above leads to a file of
+    /// its own already.
+    #[test]
+    fn a_link_to_the_converters_own_file_is_not_followed() {
+        if !root() {
+            return;
+        }
+        let workspace = Workspace::new().unwrap();
+        let mut command = Converter::in_workspace("sh", &workspace);
+        command.args(["-c", "printf made > out.png && ln -s out.png l2"]);
+        let output = command.run_blocking(LIMIT).unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        assert_eq!(workspace.read("out.png", 64).unwrap(), b"made");
+        let refused = workspace.read("l2", 64).unwrap_err();
+        assert_eq!(refused.raw_os_error(), Some(libc::ELOOP), "{refused}");
+        let mut sink = tempfile();
+        assert!(workspace.copy_out("l2", &mut sink, 64).is_err());
     }
 
     fn tempfile() -> File {

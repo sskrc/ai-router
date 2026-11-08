@@ -114,6 +114,8 @@ concat の攻撃を止める本体 (ffmpeg の入力の守り) と、変換の�
 
 **AI-Router の側は親が足す (`apps/` はこの段で変えない)**: `ai-router-core` に、同じ 24 の試験と 6 つの宣言の (ファイル・名前・指紋) と同じ読み方の番人を置く。今の `core/src/http.rs` の `the_copies_of_the_capped_read_keep_one_test` は 3 つの写しを読むだけで、`base` の写しは見ない (同じ指紋 `c619f309e62390a7` が 4 つ目)。
 
+→ 11-08 に足した ([ai-router-copies-guard-2026-11-08.md](ai-router-copies-guard-2026-11-08.md)): `core/src/guards.rs` が同じ表と同じ読み方で `core` の写しを固定し、試験が `#[ignore]`・`#[cfg]` で止まっていないことも見る (下の V1 の (v) の属性の穴。チャットの側の写しの属性を見るのは、AI-Router の側が直に読める D1 まで)。D1 までは、チャットの写しも直に読んで比べる。
+
 本体が同じにならなかった試験 (GPU を外した・`/dev` の試験・cgroup の上限・`hidden_for` を使う試験) は、同じ名前か同じ中身でチャットの形に書いた (下の「試験」)。
 
 ## 番人

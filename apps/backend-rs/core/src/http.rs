@@ -649,7 +649,8 @@ mod tests {
     /// same, line by line, leading and trailing spaces and blank lines aside.
     /// A case added to one copy and not the others fails here
     /// (ai-router-split-2026-11-02.md, "ずれの恐れがある写し"). The copy in
-    /// the app's repository is kept the same by hand.
+    /// the app's repository is kept the same by hand; the copy in the chat's
+    /// foundations is held to this one's fingerprint by `guards.rs`.
     #[test]
     fn the_copies_of_the_capped_read_keep_one_test() {
         let body = |relative: &str| {
