@@ -134,7 +134,7 @@ pub struct MessageView {
     pub attachments: Vec<ChatAttachmentRow>,
 }
 
-/// `GET /ai/chat/sessions/:id`: the conversation and one page of what it shows.
+/// The conversation and one page of what it shows (`ChatTransport.fetchSession`).
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SessionDetailResponse {
@@ -146,7 +146,7 @@ pub struct SessionDetailResponse {
     pub has_more: bool,
 }
 
-/// `GET /ai/chat/sessions/:id/messages/:message_id/details?part=`.
+/// A message's folded parts, one `part` at a time (`ChatTransport.fetchMessageDetails`).
 #[derive(Debug, Default, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(optional_fields))]

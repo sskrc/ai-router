@@ -460,7 +460,7 @@ pub fn lift_operation_outcome(result: &mut ToolResult, outcome: &Value) {
         if let Some(first) = jobs.first() {
             job.job_id = text(first.get("job_id")).or(job.job_id.take());
             job.output_filename = text(first.get("output_name")).or(job.output_filename.take());
-            job.save_to_storage = first.get("save_to_storage").and_then(Value::as_bool).or(job.save_to_storage);
+            job.save_to_app = first.get("save_to_app").and_then(Value::as_bool).or(job.save_to_app);
         }
         result.payload = ToolPayload::Job(job);
     }
@@ -515,14 +515,14 @@ mod tests {
         lift_operation_outcome(
             &mut result,
             &json!({
-                "jobs": [{"job_id": "u1", "kind": "upscale", "save_to_storage": false, "output_name": "a_x4.png"}],
+                "jobs": [{"job_id": "u1", "kind": "upscale", "save_to_app": false, "output_name": "a_x4.png"}],
                 "sources": [{"path": "/a.png"}],
             }),
         );
         let event = result.into_event();
         assert_eq!(event["jobs"].as_array().map(Vec::len), Some(1));
         assert_eq!(event["job_id"], "u1");
-        assert_eq!(event["save_to_storage"], false);
+        assert_eq!(event["save_to_app"], false);
         assert_eq!(event["output_filename"], "a_x4.png");
         assert_eq!(event["model_id"], "x4", "the card's fields stay");
         assert_eq!(event["source_count"], 1);

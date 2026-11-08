@@ -20,8 +20,8 @@ pub enum ChatModelKind {
     Bundle,
 }
 
-/// One LLM row, or one bundle of rows, as the chat's model menu (and the
-/// dashboard) reads it from `/ai/status`.
+/// One LLM row, or one bundle of rows, as the chat's model menu reads it from
+/// the status (`AiStatus`, what `ChatTransport.fetchStatus` answers).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatModelRow {
@@ -37,8 +37,6 @@ pub struct ChatModelRow {
     /// A bundle's members, by row id, in the order they are tried; empty
     /// for a row.
     pub members: Vec<String>,
-    /// Checked for the RAG index's captions.
-    pub caption: bool,
     pub chat_default: bool,
     /// Whether the row's server answered the last round; null is not asked
     /// yet. A row whose server was found down is not listed at all
@@ -69,17 +67,15 @@ pub struct ChatModelRow {
     pub url: Option<String>,
 }
 
-/// `/ai/status`: the chat's model rows for everyone; the services behind
-/// them, the benchmarks and the search for an admin (`None` otherwise).
+/// What the chat's screen asks first (`ChatTransport.fetchStatus`): the models
+/// it may offer, and whether it can hear and speak. What the chat can do is
+/// the chat server's capabilities (`ChatTransport.fetchCapabilities`).
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-// Every `Option` here is the admin's, left out for anyone else.
-#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct AiStatus {
     /// `online`.
     pub status: &'static str,
     pub models: AiModels,
-    pub photo: FeatureState,
     /// Whether the composer's microphone can be used: voice input is on and
     /// the whisper service was not found down (chat-media-input-2026-10-24.md).
     /// Whether the page is a secure context is the browser's to say.
@@ -88,19 +84,12 @@ pub struct AiStatus {
     /// `voice_input`, what opens the spoken conversation
     /// (ai-feature-availability-2026-10-27.md).
     pub speech_output: bool,
-    /// The built-in tools the chat is given now, in the table's order: the
-    /// sections of "what the chat can do" (an engine that does not answer
-    /// takes its tool off both).
-    pub tools: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct AiModels {
     pub chat: ChatModelState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub caption: Option<CaptionModelState>,
 }
 
 /// The chat's default row (`disabled` / `none` without one), and every row
@@ -121,37 +110,6 @@ pub struct ChatModelState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub available: Vec<ChatModelRow>,
-}
-
-/// The rows checked for the RAG index's captions; the first is the one
-/// reported (`disabled` / `none` without any).
-#[derive(Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(optional_fields))]
-pub struct CaptionModelState {
-    pub provider: &'static str,
-    pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    pub selected: Vec<CaptionModelRow>,
-}
-
-#[derive(Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct CaptionModelRow {
-    pub id: String,
-    pub label: String,
-    pub provider: &'static str,
-    pub model: String,
-    pub url: String,
-    pub group: String,
-}
-
-/// `enabled` or `disabled`.
-#[derive(Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct FeatureState {
-    pub status: &'static str,
 }
 
 /// What the box gets.

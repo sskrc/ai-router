@@ -21,8 +21,8 @@ const job = (id: string, state: ChatJobState, progress = 0): ChatJob => ({
     stage: null,
     created_at: 0,
     source_name: 'a.mov',
-    outputs: [{ name: 'a.mp4', uuid: null, ready: false }],
-    save_to_storage: true,
+    outputs: [{ name: 'a.mp4', id: null, ready: false }],
+    save_to_app: true,
     warnings: [],
 });
 

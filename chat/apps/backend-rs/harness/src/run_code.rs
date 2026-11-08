@@ -449,7 +449,7 @@ pub async fn run_code_impl(
     // The trace is a JSON column with a size cap, and a column over it is
     // dropped whole. A long generated script must not be what costs the
     // turn its trace, so the panel gets a readable prefix.
-    let mut ran = CodePayload { code: trim_text(&code, 8_000), figures, save_to_storage: None };
+    let mut ran = CodePayload { code: trim_text(&code, 8_000), figures, save_to_app: None };
 
     // Only now, and only when asked: the run is over, the bytes are parked,
     // and writing them into the user's tree is a separate decision they
@@ -462,18 +462,18 @@ pub async fn run_code_impl(
     // again. The run is the result; the save is a request about it.
     if let Some(reason) = save_blocked {
         result.content = format!("{}\n{reason}", result.content);
-        ran.save_to_storage = Some(false);
+        ran.save_to_app = Some(false);
     } else if save_requested && run.succeeded() {
         match build_save_operation(state, uid, &call.arguments, selected_parent_path, &stored).await
         {
             Ok(pending) => {
                 result.pending_operation = Some(pending);
-                ran.save_to_storage = Some(true);
+                ran.save_to_app = Some(true);
             }
             Err(error) => {
                 result.content =
                     format!("{}\nファイルへの保存はできませんでした: {error}", result.content);
-                ran.save_to_storage = Some(false);
+                ran.save_to_app = Some(false);
             }
         }
     }

@@ -144,7 +144,8 @@ export interface Message {
     attachments?: ChatAttachment[];
     /** The files of the app's the answer pointed at. */
     presentedFiles?: AppFile[];
-    sources?: SourceItem[];
+    /** The files of the app's the answer drew on (`sources` of a tool's result), kept and not drawn. */
+    sources?: AppFile[];
     toolTrace?: ToolTraceItem[];
     /** The model's checklist for this turn (`todo_write`). */
     todos?: TodoItem[];
@@ -231,29 +232,6 @@ export interface SubagentInfo {
     pending?: boolean;
 }
 
-export interface SourceItem {
-    source_key?: string;
-    filename: string;
-    uuid: string;
-    path?: string | null;
-    unit_index?: number | null;
-    unit_type?: string | null;
-    search_role?: string | null;
-    display_role_ja?: string | null;
-    caption_provider?: string | null;
-    caption_model?: string | null;
-    caption_device?: string | null;
-    ocr_provider?: string | null;
-    ocr_device?: string | null;
-    score?: number;
-    dense_score?: number;
-    lexical_score?: number;
-    relevance?: number;
-    match_reason?: string | null;
-    search_variant?: string | null;
-    query_kind?: string | null;
-}
-
 /** The file an operation acts on, or the one it produced. */
 export interface OperationTarget {
     path?: string;
@@ -293,7 +271,7 @@ export interface OperationResult {
     [key: string]: unknown;
 }
 
-/** One job a call started, as its event lists it (`chat_job` in operations.rs). */
+/** One job a call started, as its event lists it (`jobs`, the rows the app's tool answered). */
 export interface ToolJobFields {
     job_id?: string;
     /** `conversion`, `upscale`, `separation`, `dubbing`. */
@@ -302,7 +280,8 @@ export interface ToolJobFields {
     source?: string;
     /** The first file it makes. */
     output_name?: string;
-    save_to_storage?: boolean;
+    /** Whether what it makes goes into the app, or is a download only. */
+    save_to_app?: boolean;
     [key: string]: unknown;
 }
 
@@ -342,14 +321,12 @@ export interface ToolTraceItem {
     unit_count?: number;
     mode?: string;
     job_id?: string;
-    source_uuid?: string;
-    source_path?: string;
     source_label?: string;
     model_id?: string;
     scale?: number;
     output_filename?: string;
     target_format?: string;
-    save_to_storage?: boolean;
+    save_to_app?: boolean;
     jobs?: ToolJobFields[];
     uploaded?: Array<Record<string, unknown>>;
     uploaded_count?: number;

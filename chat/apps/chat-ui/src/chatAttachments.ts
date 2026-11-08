@@ -485,11 +485,11 @@ export const isScoreAttachment = (attachment: Pick<ChatAttachment, 'mime' | 'nam
  * The pictures, sounds and scores a finished job made (filed, so with an
  * id), as attachments the chat draws under the job's row (a separation's
  * stems, an upscale). They are files of the app's, which the app took in
- * (`ChatJobOutput.uuid` is the app's id of one) and its transport serves
+ * (`ChatJobOutput.id` is the app's id of one) and its transport serves
  * (`fileUrl`); the size is not known here, so none is shown.
  */
 export const jobOutputAttachments = (outputs: ChatJobOutput[], fileUrl: ChatTransport['fileUrl']): ChatAttachment[] => outputs.flatMap((output): ChatAttachment[] => {
-    const id = output.uuid;
+    const id = output.id;
     if (!id) return [];
     const ext = fileExtension(output.name);
     const previewUrl = fileUrl(id);

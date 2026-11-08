@@ -62,7 +62,8 @@ pub struct ChatJob {
     /// What it makes, in order: one file, or several (a separation's stems,
     /// a generation's images).
     pub outputs: Vec<ChatJobOutput>,
-    pub save_to_storage: bool,
+    /// Whether what it makes goes into the app, or is a download only.
+    pub save_to_app: bool,
     /// What the user is told of a job that completed all the same, as codes
     /// (`truncated`: a piece cut at its engine's limit; `score_unreadable`:
     /// a score the engine wrote that the dialect's reader refuses).
@@ -75,8 +76,9 @@ pub struct ChatJob {
 pub struct ChatJobOutput {
     /// The file's name once the app has taken it in, the download's otherwise.
     pub name: String,
-    /// The file it made, once taken in.
-    pub uuid: Option<String>,
+    /// The app's id of the file it made, once taken in (what
+    /// `ChatTransport.fileUrl` reads, as `AppFile.id`).
+    pub id: Option<String>,
     /// The file is whole and may be fetched now, before the job ends: a job that
     /// makes its outputs one after another says so as each is done. A kind that
     /// makes them at the end leaves it false until the job completes.

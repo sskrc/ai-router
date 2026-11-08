@@ -19,11 +19,12 @@ import { CHAT_TOOLS } from '@sskrc/chat-types/chatTools';
  * dictionary's sentences are held by `locales.test.ts` too; here its keys are
  * read as well.
  *
- * A word that stays is in [`ALLOWED`] with why: a value of the code (not words
- * the user reads), or a name of the contract on the wire, which is renamed with
- * S3, when RAG-System leaves its copy of v0.2.0 (the record has the names it
- * could take). A finding no entry lets through fails, and so does an entry
- * that lets nothing through.
+ * A word that stays is in [`ALLOWED`] with why: a value or a name of the code,
+ * not words the user reads. The names of the contract on the wire said the
+ * app's words too, until they were made the chat's own (G12,
+ * chat-product-split-g12-2026-11-08.md); the contract's guard is
+ * `guards.rs` of host-contract. A finding no entry lets through fails, and so
+ * does an entry that lets nothing through.
  */
 
 const packageDir = fileURLToPath(new URL('../..', import.meta.url));
@@ -74,7 +75,7 @@ const WORDS = {
 
 type Word = keyof typeof WORDS;
 
-type Allowance = {
+interface Allowance {
     word: Word;
     /** What is let through: a word found inside a match of this, on its line. Absent: every finding of the word in `files`. */
     text?: RegExp;
@@ -82,66 +83,18 @@ type Allowance = {
     files?: string[];
     /** Why it stays, in a sentence. */
     why: string;
-} & ({ kind: 'code' } | { kind: 'contract'; /** The step that renames it, with the record of the names it could take. */ until: string });
-
-const RENAMED_WITH = 'S3 (chat-product-split-g3-2026-11-08.md)';
+}
 
 const ALLOWED: Allowance[] = [
     {
         word: 'place',
-        kind: 'code',
         text: /(['"])folder\1/,
         why: 'a value of the code, not words the user reads: the kind of a file that holds others (`FileKind`) and what a question of `ask_user` asks to be picked (`pick`, of the chat server\'s tool). The words shown are the chat\'s (`chat.question.pickPlace`) or the app\'s (`ChatHost.words`).',
     },
     {
         word: 'place',
-        kind: 'code',
         text: /\bFolder(?:Input|Open)?\b|\bfolder(?=: Folder\b)/,
         why: 'names of the code: lucide-react\'s icons (`Folder`, `FolderInput`, `FolderOpen`), and the kind `\'folder\'` as the key of its icon (`KIND_ICONS`).',
-    },
-    {
-        word: 'place',
-        kind: 'contract',
-        text: /save_to_storage/,
-        why: '`save_to_storage` of `JobPayload`, `CodePayload` and `ChatJob` (the generated types of the contract): whether a job\'s output goes into the app or is a download. The chat says it as "saved in the app" (`chat.toolTrace.storage`, whose key follows the field).',
-        until: RENAMED_WITH,
-    },
-    {
-        word: 'id',
-        kind: 'contract',
-        text: /selected[-_]file[-_]uuid|selectedFileUuid/,
-        why: '`ChatTurnRequest.selected_file_uuid` and the attribute `selected-file-uuid` of `<ai-chat>` (with the prop that carries it): the app\'s id of the file the user has open, which the turn\'s request carries to the app\'s server.',
-        until: RENAMED_WITH,
-    },
-    {
-        word: 'id',
-        kind: 'contract',
-        text: /source_uuid/,
-        why: '`source_uuid` of a job\'s card (`JobPayload`, the generated type; `ToolTraceItem` copies it): the app\'s id of the file a job reads. The chat reads nothing of it.',
-        until: RENAMED_WITH,
-    },
-    {
-        word: 'id',
-        kind: 'contract',
-        text: /ChatJobOutput\.uuid|output\.uuid|\buuid: null\b/,
-        files: ['src/chatAttachments.ts', 'src/useChatJobs.ts'],
-        why: '`ChatJobOutput.uuid` (the generated type): the app\'s id of what a job made, which the chat reads with `ChatTransport.fileUrl`.',
-        until: RENAMED_WITH,
-    },
-    {
-        word: 'id',
-        kind: 'contract',
-        text: /source\.uuid|^\s*uuid: string;$/,
-        files: ['src/chatMessages.ts', 'src/chatTypes.ts'],
-        why: '`uuid` of a row of an answer\'s `sources` (`SourceItem`): the rows are the app\'s, carried as they are, and the chat merges them by `source_key`, else by `uuid` and the unit. It draws none of them.',
-        until: RENAMED_WITH,
-    },
-    {
-        word: 'caption',
-        kind: 'contract',
-        files: ['src/chatImagePolicy.ts', 'examples/plain-html/scriptedTransport.js'],
-        why: '`ChatModelRow.caption` (the generated type): a row checked for the captions of the app\'s index, which the camera button reads (`cameraOffered`), and which the example\'s status says of its row.',
-        until: RENAMED_WITH,
     },
 ];
 
@@ -221,11 +174,10 @@ describe('the chat says nothing of the app it was first made for', () => {
         expect(stale).toEqual([]);
     });
 
-    it('says why each word stays, and when a name of the contract goes', () => {
+    it('says why each word stays', () => {
         const unsaid = ALLOWED.filter((entry) => entry.why.trim().split(/\s+/).length < 8).map((entry) => `${entry.word} ${entry.text ?? entry.files}`);
         expect(unsaid).toEqual([]);
         for (const entry of ALLOWED) {
-            if (entry.kind === 'contract') expect(entry.until).toMatch(/^S3 \(chat-product-split-g3-2026-11-08\.md\)$/);
             if (!entry.text) expect(entry.files?.length, `${entry.word}: an entry without a text names its files`).toBeGreaterThan(0);
         }
     });
@@ -271,16 +223,20 @@ describe('the chat says nothing of the app it was first made for', () => {
                 'const user_storage = 1;',
                 'const id = file.uuid;',
                 'const fileUuid = row.id;',
+                // The names the contract had before it was the chat's own (G12).
+                'selected_file_uuid: fields.selectedFileUuid,',
+                "this.getAttribute('selected-file-uuid')",
+                'save_to_storage: event.save_to_storage,',
+                'source_uuid: event.source_uuid,',
             ]) breaks('src/Thing.tsx', text);
         });
 
-        it('that is let through, where it is not let through', () => {
-            breaks('src/Thing.ts', "const out = { name, uuid: null, ready: false };");
-            breaks('src/Thing.ts', 'const id = output.uuid;');
-            breaks('src/Thing.ts', 'const key = source.uuid;');
-            breaks('src/Thing.ts', 'export const offered = (rows: Array<{ caption: boolean }>) => rows.some((row) => row.caption);');
-            passes('src/useChatJobs.ts', "const out = { name, uuid: null, ready: false };");
-            passes('src/chatImagePolicy.ts', 'rows.some((row) => row.caption);');
+        it('in any file, the contract\'s among them, and beside what is let through', () => {
+            breaks('src/useChatJobs.ts', "const out = { name, uuid: null, ready: false };");
+            breaks('src/chatAttachments.ts', 'const id = output.uuid;');
+            breaks('src/chatMessages.ts', 'const key = source.uuid;');
+            breaks('src/chatImagePolicy.ts', 'export const offered = (rows: Array<{ caption: boolean }>) => rows.some((row) => row.caption);');
+            passes('src/chatTypes.ts', "export type FileKind = 'folder' | 'image';");
             // An entry's text has to hold the word, not only stand on its line.
             breaks('src/Thing.ts', "const kind = 'folder'; // the user's folder");
         });
@@ -295,8 +251,11 @@ describe('the chat says nothing of the app it was first made for', () => {
                 "attachmentUrl: (id) => `/api/app/chat/attachments/${id}`,",
                 "if (file.kind === 'folder') return;",
                 'import { FolderOpen } from \'lucide-react\';',
-                "selected_file_uuid: fields.selectedFileUuid,",
-                'save_to_storage: event.save_to_storage,',
+                'selected_file_id: fields.selectedFileId,',
+                "this.getAttribute('selected-file-id')",
+                'save_to_app: event.save_to_app,',
+                'const id = output.id;',
+                "t('chat.toolTrace.savedInApp')",
                 '<p className={styles.caption}>{caption.text}</p> // its last line is the caption',
                 '// ai-chat-session-storage-2026-09-23.md',
             ]) passes('src/Thing.tsx', text);

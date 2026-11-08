@@ -66,7 +66,7 @@ const openScoreWith = async (scoreViewer: () => Record<string, unknown>) => {
         listSessions: async () => [summary],
         fetchSession: async () => ({ ...summary, messages: [answer], has_more: false }),
         getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),
-        fetchStatus: async () => ({ status: 'online', photo: { status: 'off' }, voice_input: false, speech_output: false, tools: [], models: { chat: { provider: 'x', model: 'x', available: [] } } }),
+        fetchStatus: async () => ({ status: 'online', voice_input: false, speech_output: false, models: { chat: { provider: 'x', model: 'x', available: [] } } }),
         readUrl: async () => new TextEncoder().encode('X:1\nK:C\nCDEF|\n').buffer as ArrayBuffer,
     });
     await act(async () => root.render(<I18nextProvider i18n={i18n}><WithChatHost transport={transport}><AIChat /></WithChatHost></I18nextProvider>));

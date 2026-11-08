@@ -402,8 +402,9 @@ describe('chatStatus', () => {
       ['claude', 'claude', 'cloud', 'row', false, true, null, null, null, []],
     ]);
     expect(status.models.chat).toMatchObject({ provider: 'router', model: '', id: 'pair', label: 'Pair' });
-    // The built-in tools a turn is offered, but the one that only loads the others.
-    expect(status.tools).toEqual(['web_search', 'todo_write']);
+    // The tools are the capabilities' to say (`fetchCapabilities`), not the status's; nor are the app's words.
+    expect(Object.keys(status).sort()).toEqual(['models', 'speech_output', 'status', 'voice_input']);
+    expect(Object.keys(status.models)).toEqual(['chat']);
   });
 
   it('says offline when there is no model to call, and an app overrides what it knows', () => {
@@ -411,6 +412,6 @@ describe('chatStatus', () => {
     expect(chatStatus(capabilities([row('gone', { state: 'down' })])).status).toBe('offline');
     expect(defaultModelOf(capabilities([row('later', { state: 'unknown' })]))).toBeUndefined();
     expect(chatStatus(capabilities([row('later', { state: 'unknown' })])).models.chat.available[0]).toMatchObject({ id: 'later', chat_default: true, reachable: null });
-    expect(chatStatus(capabilities([row('a')], ['web_search']), { voice_input: true, tools: [] })).toMatchObject({ voice_input: true, tools: [] });
+    expect(chatStatus(capabilities([row('a')], ['web_search']), { voice_input: true, speech_output: true })).toMatchObject({ voice_input: true, speech_output: true });
   });
 });

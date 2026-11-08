@@ -77,7 +77,8 @@ export interface ChatTurnRequest {
     session_id: string;
     operation_followup: OperationFollowUp | null;
     hidden_user_message: boolean;
-    selected_file_uuid?: string;
+    /** The app's id of the file the user has open (`selected-file-id` of `<ai-chat>`), for an app that has one. */
+    selected_file_id?: string;
     language: string;
     model_id: string | null;
     permission_mode: PermissionMode;
@@ -142,7 +143,7 @@ export interface ChatTransport {
     getPreferences(): Promise<ChatPreferences>;
     /** Save the user's instructions to the chat; the answer is what the server kept. */
     setCustomInstructions(text: string): Promise<ChatPreferences>;
-    /** What the AI side can do now: models, tools, voice. */
+    /** What the AI side can do now: the models, and whether it hears and speaks. What the chat can do is `fetchCapabilities`. */
     fetchStatus(options?: { timeoutMs?: number }): Promise<AiStatus>;
     /**
      * What the server offers the caller now: the built-in tools of a turn,

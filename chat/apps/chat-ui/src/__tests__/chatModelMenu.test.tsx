@@ -8,7 +8,7 @@ import type { ChatModelOption, ThinkingChoice } from '../chatTypes';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const row = (id: string, reachable: boolean | null): ChatModelOption => ({
-    id, label: id, provider: 'ollama', model: id, group: 'gpu1', kind: 'row', members: [], caption: false, chat_default: false, reachable, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null,
+    id, label: id, provider: 'ollama', model: id, group: 'gpu1', kind: 'row', members: [], chat_default: false, reachable, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null,
 });
 
 const bundle = (id: string, label: string, members: string[], extra: Partial<ChatModelOption> = {}): ChatModelOption => ({

@@ -3,7 +3,7 @@ import { answeringRowLabel, bundleCapabilities, splitModels, windowLabel } from 
 import type { ChatModelOption } from '../chatTypes';
 
 const model = (id: string, extra: Partial<ChatModelOption> = {}): ChatModelOption => ({
-    id, label: `label-${id}`, provider: 'ollama', model: id, group: 'gpu1', kind: 'row', members: [], caption: false, chat_default: false, reachable: true, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null, ...extra,
+    id, label: `label-${id}`, provider: 'ollama', model: id, group: 'gpu1', kind: 'row', members: [], chat_default: false, reachable: true, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null, ...extra,
 });
 const bundle = (id: string, members: string[], extra: Partial<ChatModelOption> = {}): ChatModelOption => model(id, { kind: 'bundle', provider: 'bundle', members, ...extra });
 

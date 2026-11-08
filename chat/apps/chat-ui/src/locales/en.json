@@ -209,7 +209,7 @@
             "sourceFile": "Source file",
             "targetFormat": "Target format",
             "saveTo": "Save to",
-            "storage": "Saved in the app",
+            "savedInApp": "Saved in the app",
             "temporaryDownload": "Temporary download only",
             "jobId": "job_id",
             "model": "Model",

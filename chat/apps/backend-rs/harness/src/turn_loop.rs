@@ -35,7 +35,6 @@ pub struct Prior {
 #[derive(Debug, Clone, Default)]
 pub struct RequestNote {
     pub session_id: Option<String>,
-    pub selected_file_uuid: Option<String>,
     /// What the user typed, with the white space made even.
     pub text: String,
 }
@@ -238,7 +237,6 @@ pub async fn run_turn_over(state: &ChatContext, input: TurnInput<'_>, earlier: O
             "tool_names": tools.names(),
             "permission_mode": approval.mode_label(),
             "auto_approve_kinds": approval.auto_kinds.iter().cloned().collect::<Vec<_>>(),
-            "selected_file_uuid": note.selected_file_uuid.clone(),
             "text": note.text.clone(),
             "effective_prompt": user_message.clone(),
             "initial_messages": messages.clone(),

@@ -162,7 +162,7 @@ export const startServer = async (config: ExampleConfig): Promise<RunningExample
 
   /**
    * What the user's turns can do (the chat server's `/v1/capabilities` under the user's short token), read again after
-   * a few seconds: the page's status (`chatStatus`: the models, the tools) and its "What it can do" are made of it.
+   * a few seconds: the page's status (`chatStatus`: the models) and its "What it can do" are made of it.
    */
   const capabilities = new Map<string, { at: number; value: Promise<Capabilities> }>();
   const capabilitiesOf = (owner: string): Promise<Capabilities> => {

@@ -91,14 +91,15 @@ describe('thinking', () => {
 
 describe('the closing metadata', () => {
     it('merges sources and files', () => {
-        const message = applyMetadata(answering({ sources: [] }), {
+        const message = applyMetadata(answering({ sources: [{ id: 's1', name: 'a.txt' }] }), {
             type: 'metadata',
             phase: 'final',
-            sources: [{ path: '/a.txt' }],
+            sources: [{ id: 's1', name: 'a.txt', score: 0.9 }, { id: 's2', name: 'b.txt', path: '/b.txt' }, { path: '/c.txt' }],
             presented_files: [{ id: 'u', name: 'a.txt' }, { uuid: 'no-id', filename: 'b.txt' }],
             context_usage: null,
         });
-        expect(message.sources?.[0].path).toBe('/a.txt');
+        // A source is a file of the app's too: one row for each id, and the app's other fields kept.
+        expect(message.sources).toEqual([{ id: 's1', name: 'a.txt' }, { id: 's2', name: 'b.txt', path: '/b.txt' }]);
         // A row is a file by the app's id; one without is none.
         expect(message.presentedFiles?.map((file) => file.id)).toEqual(['u']);
     });

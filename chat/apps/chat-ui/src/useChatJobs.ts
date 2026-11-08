@@ -14,14 +14,15 @@ export const chatJobId = (job: JobFields) => String(job.job_id || '').trim();
 /**
  * A job the chat started (a conversion, an upscale), as the transfer widget
  * follows it from the start. The tool's event and the executed operation
- * name it the same way (`job_id`, `kind`, `output_name`, `source`).
+ * name it the same way (`job_id`, `kind`, `output_name`, `source`,
+ * `save_to_app`).
  */
 export const chatJobSeed = (job: JobFields): JobSeed => ({
     id: chatJobId(job),
     kind: kindOf(job.kind),
     source_name: text(job.source).split('/').pop() || null,
-    outputs: text(job.output_name) ? [{ name: text(job.output_name), uuid: null, ready: false }] : [],
-    save_to_storage: typeof job.save_to_storage === 'boolean' ? job.save_to_storage : true,
+    outputs: text(job.output_name) ? [{ name: text(job.output_name), id: null, ready: false }] : [],
+    save_to_app: typeof job.save_to_app === 'boolean' ? job.save_to_app : true,
 });
 
 /**

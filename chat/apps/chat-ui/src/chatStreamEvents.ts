@@ -1,10 +1,9 @@
 import type { CameraWords, LoopEvent, ToolResult } from '@sskrc/chat-types/turn';
 import { CAMERA_FRAME_MIME } from './cameraCapture';
-import type { Message, RunCodeFigure, SearchImageItem, SimulationRef, SourceItem, ToolTraceItem } from './chatTypes';
+import type { Message, RunCodeFigure, SearchImageItem, SimulationRef, ToolTraceItem } from './chatTypes';
 import {
     appFilesOf,
     mergeAppFiles,
-    mergeSources,
     messageHasTimelineActivity,
 } from './chatMessages';
 
@@ -32,12 +31,6 @@ const record = (value: unknown): JsonRecord | undefined => (
 const records = (value: unknown): JsonRecord[] | undefined => (
     Array.isArray(value) ? value.filter((item): item is JsonRecord => Boolean(record(item))) : undefined
 );
-
-/**
- * The sources and files an answer shows are rows of the app (what a tool found, what it made): the server carries
- * them as they are. A file is read by its id (`appFilesOf`).
- */
-const sourcesOf = (items: unknown[]): SourceItem[] => (records(items) ?? []) as unknown as SourceItem[];
 
 /** A web image result as the search tool reports it (the server puts every engine's under these names). */
 const searchImageOf = (value: unknown): SearchImageItem | null => {
@@ -103,14 +96,12 @@ export const traceItemFromResult = (event: ToolResult): ToolTraceItem => {
         unit_count: event.unit_count,
         mode: event.mode,
         job_id: event.job_id,
-        source_uuid: event.source_uuid,
-        source_path: event.source_path,
         source_label: event.source_label,
         model_id: event.model_id,
         scale: event.scale,
         output_filename: event.output_filename,
         target_format: event.target_format,
-        save_to_storage: event.save_to_storage,
+        save_to_app: event.save_to_app,
         jobs: records(event.jobs),
         uploaded: records(event.uploaded),
         uploaded_count: event.uploaded_count,
@@ -202,10 +193,14 @@ export const appendThinkingChunk = (message: Message, chunk: string, step: numbe
     return { ...message, toolTrace };
 };
 
-/** The turn's closing `metadata`: the sources and files the answer shows. */
+/**
+ * The turn's closing `metadata`: the sources and files the answer shows. Both
+ * are rows of the app's (what a tool found, what it made), which the server
+ * carries as they are; a row is a file by its id (`appFilesOf`).
+ */
 export const applyMetadata = (message: Message, event: EventOf<'metadata'>): Message => ({
     ...message,
-    sources: mergeSources(message.sources, sourcesOf(event.sources)),
+    sources: mergeAppFiles(message.sources, appFilesOf(event.sources)),
     presentedFiles: mergeAppFiles(message.presentedFiles, appFilesOf(event.presented_files)),
 });
 
@@ -276,7 +271,7 @@ export const withEventFilesAndSources = (message: Message, event: ToolResult): M
         next = { ...next, presentedFiles: mergeAppFiles(next.presentedFiles, appFilesOf(event.presented_files)) };
     }
     if (event.sources && event.sources.length > 0) {
-        next = { ...next, sources: mergeSources(next.sources, sourcesOf(event.sources)) };
+        next = { ...next, sources: mergeAppFiles(next.sources, appFilesOf(event.sources)) };
     }
     return next;
 };

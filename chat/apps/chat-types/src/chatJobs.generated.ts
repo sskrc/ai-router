@@ -32,7 +32,11 @@ source_name: string | null,
  * What it makes, in order: one file, or several (a separation's stems,
  * a generation's images).
  */
-outputs: Array<ChatJobOutput>, save_to_storage: boolean, 
+outputs: Array<ChatJobOutput>, 
+/**
+ * Whether what it makes goes into the app, or is a download only.
+ */
+save_to_app: boolean, 
 /**
  * What the user is told of a job that completed all the same, as codes
  * (`truncated`: a piece cut at its engine's limit; `score_unreadable`:
@@ -46,9 +50,10 @@ export type ChatJobOutput = {
  */
 name: string, 
 /**
- * The file it made, once taken in.
+ * The app's id of the file it made, once taken in (what
+ * `ChatTransport.fileUrl` reads, as `AppFile.id`).
  */
-uuid: string | null, 
+id: string | null, 
 /**
  * The file is whole and may be fetched now, before the job ends: a job that
  * makes its outputs one after another says so as each is done. A kind that

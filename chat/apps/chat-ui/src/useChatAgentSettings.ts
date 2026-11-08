@@ -101,7 +101,7 @@ export const useChatAgentSettings = (
 
     const voiceInput = status?.voice_input === true;
     const speechOutput = status?.speech_output === true;
-    const cameraOffered = chatCameraOffered(activeModel, models);
+    const cameraOffered = chatCameraOffered(activeModel);
     const fullAccessAllowed = fullAccessEnabled;
     const effectivePermissionMode: PermissionMode = fullAccessAllowed ? permissionMode : 'ask';
 

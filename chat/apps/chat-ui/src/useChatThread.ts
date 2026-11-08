@@ -95,7 +95,7 @@ interface ChatThreadDeps {
     jobs: ReturnType<typeof useChatJobs>;
     jobRows: { lookUp: (jobIds: string[]) => void };
     /** The file the chat is about (the preview's Ctrl+L panel). */
-    selectedFileUuid?: string;
+    selectedFileId?: string;
     /** A line under the composer: why something did not happen. */
     notify: (text: string) => void;
 }
@@ -113,7 +113,7 @@ const records = (value: unknown): Record<string, unknown>[] => (
  * Each mount (the tab and the preview panel) has its own turn controller;
  * anything that awaits checks its stamp before it draws (PA-195).
  */
-export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid, notify }: ChatThreadDeps) => {
+export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileId, notify }: ChatThreadDeps) => {
     const { t, i18n } = useTranslation();
     const transport = useChatTransport();
     const [messages, setMessages] = useFrameBatchedState<Message[]>([]);
@@ -384,7 +384,7 @@ export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid
         sessionId: string;
         operationFollowUp?: OperationFollowUp;
         hidden: boolean;
-        selectedFileUuid?: string;
+        selectedFileId?: string;
         modelId?: string | null;
     }): ChatTurnRequest => {
         const settings = agent.current();
@@ -394,7 +394,7 @@ export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid
             session_id: fields.sessionId,
             operation_followup: fields.operationFollowUp ?? null,
             hidden_user_message: fields.hidden,
-            selected_file_uuid: fields.selectedFileUuid,
+            selected_file_id: fields.selectedFileId,
             language: i18n.language,
             model_id: fields.modelId !== undefined ? fields.modelId : settings.modelId,
             permission_mode: settings.permissionMode,
@@ -518,7 +518,7 @@ export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid
                 sessionId,
                 operationFollowUp: followUp,
                 hidden: suppressUserBubble,
-                selectedFileUuid: selectedFileUuid?.trim() || undefined,
+                selectedFileId: selectedFileId?.trim() || undefined,
             }), turn.controller.signal);
             await readChatEvents(body, (event) => {
                 if (turns.isLive(turn)) applyStreamPayload(event, turn.answer);

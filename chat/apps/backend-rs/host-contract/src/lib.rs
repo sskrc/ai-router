@@ -18,6 +18,8 @@ pub mod chat_files;
 pub mod contract;
 pub mod conversations;
 pub mod error_text;
+#[cfg(test)]
+mod guards;
 pub mod jobs;
 pub mod limits;
 pub mod lines;

@@ -31,7 +31,7 @@ import './aiChatElement.css';
  *  - attributes (strings): `theme` (`dark` or `light`; without it the page's
  *    `data-theme`, else dark), `locale` (`ja` or `en`; without it the page's
  *    `lang`, else `en`), `embedded` (the narrow panel of an editor), `autofocus`,
- *    `selected-file-uuid` (the file the user has open, for an app that has one);
+ *    `selected-file-id` (the file the user has open, for an app that has one);
  *  - properties (objects): `transport` (a `ChatTransport`: how the chat
  *    reaches its server; nothing is drawn until it is set), `host` (what the
  *    app adds of a `ChatHost`; the rest is `standaloneChatHost`), `colors`
@@ -73,7 +73,7 @@ const themeOf = (value: string | null | undefined): ResolvedTheme | null => {
 const UPGRADED_PROPERTIES = ['host', 'transport', 'colors'] as const;
 
 export class AiChatElement extends HTMLElement {
-    static readonly observedAttributes = ['theme', 'locale', 'embedded', 'autofocus', 'selected-file-uuid'];
+    static readonly observedAttributes = ['theme', 'locale', 'embedded', 'autofocus', 'selected-file-id'];
 
     #root: Root | null = null;
     #i18n: I18n | null = null;
@@ -218,7 +218,7 @@ export class AiChatElement extends HTMLElement {
                                 <AIChat
                                     embedded={this.hasAttribute('embedded')}
                                     autoFocus={this.hasAttribute('autofocus')}
-                                    selectedFileUuid={this.getAttribute('selected-file-uuid') ?? undefined}
+                                    selectedFileId={this.getAttribute('selected-file-id') ?? undefined}
                                 />
                             </ChatTransportContext.Provider>
                         </ChatHostContext.Provider>

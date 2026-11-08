@@ -22,19 +22,13 @@ describe('camera capture', () => {
 });
 
 describe('cameraOffered', () => {
-    const row = (images: boolean | null, caption: boolean) => ({ images, caption });
-
     it('offers the camera when the active model takes images or is not known yet', () => {
-        expect(cameraOffered(row(true, false), [row(true, false)])).toBe(true);
-        expect(cameraOffered(row(null, false), [row(null, false)])).toBe(true);
-        expect(cameraOffered(undefined, [])).toBe(true);
+        expect(cameraOffered({ images: true })).toBe(true);
+        expect(cameraOffered({ images: null })).toBe(true);
+        expect(cameraOffered(undefined)).toBe(true);
     });
 
-    it('offers it for a model that takes no images when a caption row turns the picture into words', () => {
-        expect(cameraOffered(row(false, false), [row(false, false), row(true, true)])).toBe(true);
-    });
-
-    it('does not offer it when neither route exists', () => {
-        expect(cameraOffered(row(false, false), [row(false, false), row(false, false)])).toBe(false);
+    it('does not offer it for a model that takes no images', () => {
+        expect(cameraOffered({ images: false })).toBe(false);
     });
 });

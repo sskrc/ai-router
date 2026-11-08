@@ -361,7 +361,7 @@ impl Run {
             instructions: body.instructions.clone(),
             files_note: None,
             has_read,
-            note: RequestNote { session_id: Some(live.id.clone()), selected_file_uuid: None, text: body.input.text.trim().to_string() },
+            note: RequestNote { session_id: Some(live.id.clone()), text: body.input.text.trim().to_string() },
         };
         let mut outcome = run_turn_over(&ctx, input, Some(earlier), events).await;
         settle_dangling(&mut outcome.transcript_append);

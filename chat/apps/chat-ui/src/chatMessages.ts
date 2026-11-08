@@ -1,27 +1,16 @@
 import type { ChatPictures } from './chatImagePolicy';
 import { isImageFile, isVideoFile } from '@sskrc/ui-kit/utils/fileUtils';
 import { FILE_KINDS } from './chatTypes';
-import type { AppFile, ContextUsage, FileKind, FileRef, Message, RunCodeFigure, SearchImageItem, SourceItem, TodoItem, TodoStatus, ToolTraceItem } from './chatTypes';
+import type { AppFile, ContextUsage, FileKind, FileRef, Message, RunCodeFigure, SearchImageItem, TodoItem, TodoStatus, ToolTraceItem } from './chatTypes';
 
 /**
  * Merging the pieces that arrive across a streamed answer.
  *
  * Sources and presented files come in over several chunks and must be
- * de-duplicated as they land, and the timeline needs to know whether a
- * message has anything to show yet.
+ * de-duplicated as they land (both are files of the app's, one row for each
+ * id: `mergeAppFiles`), and the timeline needs to know whether a message has
+ * anything to show yet.
  */
-
-export const mergeSources = (existing: SourceItem[] = [], incoming: SourceItem[] = []) => {
-    const merged: SourceItem[] = [];
-    const seen = new Set<string>();
-    [...existing, ...incoming].forEach((source) => {
-        const key = source.source_key || `${source.uuid}:${source.unit_index ?? 'x'}:${source.unit_type ?? 'x'}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        merged.push(source);
-    });
-    return merged;
-};
 
 /**
  * Update the approval card of `operationId`, and the message that holds it.

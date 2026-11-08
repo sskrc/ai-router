@@ -26,11 +26,7 @@ group: string, kind: ChatModelKind,
  * A bundle's members, by row id, in the order they are tried; empty
  * for a row.
  */
-members: Array<string>, 
-/**
- * Checked for the RAG index's captions.
- */
-caption: boolean, chat_default: boolean, 
+members: Array<string>, chat_default: boolean, 
 /**
  * Whether the row's server answered the last round; null is not asked
  * yet. A row whose server was found down is not listed at all
@@ -77,19 +73,13 @@ export type ChatModelState = { provider: string, model: string,
  */
 base_url?: string, id?: string, label?: string, group?: string, available: Array<ChatModelRow>, };
 
-export type CaptionModelRow = { id: string, label: string, provider: string, model: string, url: string, group: string, };
-
-export type CaptionModelState = { provider: string, model: string, base_url?: string, selected: Array<CaptionModelRow>, };
-
-export type AiModels = { chat: ChatModelState, caption?: CaptionModelState, };
-
-export type FeatureState = { status: string, };
+export type AiModels = { chat: ChatModelState, };
 
 export type AiStatus = { 
 /**
  * `online`.
  */
-status: string, models: AiModels, photo: FeatureState, 
+status: string, models: AiModels, 
 /**
  * Whether the composer's microphone can be used: voice input is on and
  * the whisper service was not found down (chat-media-input-2026-10-24.md).
@@ -101,13 +91,7 @@ voice_input: boolean,
  * `voice_input`, what opens the spoken conversation
  * (ai-feature-availability-2026-10-27.md).
  */
-speech_output: boolean, 
-/**
- * The built-in tools the chat is given now, in the table's order: the
- * sections of "what the chat can do" (an engine that does not answer
- * takes its tool off both).
- */
-tools: Array<string>, };
+speech_output: boolean, };
 
 export type VoiceTranscript = { text: string, 
 /**

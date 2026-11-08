@@ -380,7 +380,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // Where a conversion, a download or an upscale reads and writes, behind the line's toggle.
     const renderJobDetails = (trace: ToolTraceItem) => {
         const upscale = toolInfo(trace.tool, tools)?.job === 'upscale' && (trace.job_id || trace.model_id || trace.scale || trace.output_filename);
-        if (!(upscale || trace.source_path || trace.source_label || trace.target_format || typeof trace.save_to_storage === 'boolean')) return null;
+        if (!(upscale || trace.source_label || trace.target_format || typeof trace.save_to_app === 'boolean')) return null;
         return (
             <div className={styles.jobDetails}>
                 {upscale && (
@@ -399,14 +399,14 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
                         )}
                     </>
                 )}
-                {(trace.source_path || trace.source_label) && (
-                    <div>{t('chat.toolTrace.sourceFile')}: {trace.source_path || trace.source_label}</div>
+                {trace.source_label && (
+                    <div>{t('chat.toolTrace.sourceFile')}: {trace.source_label}</div>
                 )}
                 {trace.target_format && (
                     <div>{t('chat.toolTrace.targetFormat')}: {trace.target_format.toUpperCase()}</div>
                 )}
-                {typeof trace.save_to_storage === 'boolean' && (
-                    <div>{t('chat.toolTrace.saveTo')}: {trace.save_to_storage ? t('chat.toolTrace.storage') : t('chat.toolTrace.temporaryDownload')}</div>
+                {typeof trace.save_to_app === 'boolean' && (
+                    <div>{t('chat.toolTrace.saveTo')}: {trace.save_to_app ? t('chat.toolTrace.savedInApp') : t('chat.toolTrace.temporaryDownload')}</div>
                 )}
             </div>
         );

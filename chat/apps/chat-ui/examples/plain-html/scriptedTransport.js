@@ -21,18 +21,15 @@ const NOW = 1760320000;
 
 const status = () => ({
   status: 'online',
-  mcp: null,
-  photo: { status: 'off' },
   voice_input: false,
   speech_output: false,
-  tools: [],
   models: {
     chat: {
       provider: 'script',
       model: 'script',
       available: [{
-        id: MODEL, label: 'Scripted model', service: 'script', provider: 'script', model: 'script', group: '', kind: 'row', members: [],
-        caption: false, chat_default: true, reachable: true, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null,
+        id: MODEL, label: 'Scripted model', provider: 'script', model: 'script', group: '', kind: 'row', members: [],
+        chat_default: true, reachable: true, thinking: null, thinking_levels: [], thinking_level: null, images: null, context_length: null,
       }],
     },
   },

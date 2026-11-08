@@ -35,7 +35,7 @@ import styles from './AIChat.module.css';
 
 interface ChatInterfaceProps {
     onMenuClick?: () => void;
-    selectedFileUuid?: string;
+    selectedFileId?: string;
     autoFocus?: boolean;
     /** The editor's Ctrl+L panel: the conversation list is a closed drawer at every width. */
     embedded?: boolean;
@@ -52,7 +52,7 @@ const NoBackLayer = ({ onBack, children }: ChatBackLayerProps) => <>{children(on
  * a place, the jobs it follows) comes from the `ChatHost` it is mounted in
  * (chatHost.ts).
  */
-const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFileUuid, autoFocus, embedded }) => {
+const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFileId, autoFocus, embedded }) => {
     const { t } = useTranslation();
     const host = useChatHost();
     const transport = useChatTransport();
@@ -74,7 +74,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
     const composerNotice = useTimedNotice(7000);
     const agent = useChatAgentSettings(sessions.activeId, sessions.setModel);
     const composer = useChatComposer();
-    const thread = useChatThread({ sessions, agent, jobs, jobRows, selectedFileUuid, notify: composerNotice.show });
+    const thread = useChatThread({ sessions, agent, jobs, jobRows, selectedFileId, notify: composerNotice.show });
     const approvals = useOperationApprovals(thread, jobs);
     const thumbnailIds = useMemo(() => presentedThumbnailIds(thread.messages), [thread.messages]);
     const { FilePreview, ThumbnailSync } = host;

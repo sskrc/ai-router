@@ -1,7 +1,7 @@
 import { useChatTransport } from './chatTransport';
 import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
-import type { SourceItem, ToolTraceItem } from './chatTypes';
-import { appFilesOf, mergeAppFiles, mergeSources } from './chatMessages';
+import type { ToolTraceItem } from './chatTypes';
+import { appFilesOf, mergeAppFiles } from './chatMessages';
 import { filesOf } from './chatStreamEvents';
 import { chatJobId, type useChatJobs } from './useChatJobs';
 import type { useChatThread } from './useChatThread';
@@ -80,7 +80,7 @@ export const useOperationApprovals = (
             // The first job is the one the card follows (an upscale's progress).
             const firstJob = resultJobs[0];
             const uploadedFiles = appFilesOf(resultUploaded);
-            const sources = (Array.isArray(result.sources) ? result.sources : []) as SourceItem[];
+            const sources = appFilesOf(result.sources);
             // The files the call filed in the conversation (an MCP call's picture): the card draws them as soon as it settles.
             const generated = filedBy(result, operationResult);
             thread.updateOperationCardIn(
@@ -91,7 +91,7 @@ export const useOperationApprovals = (
                     ...(firstJob ? {
                         job_id: chatJobId(firstJob) || trace.job_id,
                         output_filename: str(firstJob.output_name) || trace.output_filename,
-                        save_to_storage: typeof firstJob.save_to_storage === 'boolean' ? firstJob.save_to_storage : trace.save_to_storage,
+                        save_to_app: typeof firstJob.save_to_app === 'boolean' ? firstJob.save_to_app : trace.save_to_app,
                     } : {}),
                     operation_status: 'executed',
                     operation_result: operationResult,
@@ -105,7 +105,7 @@ export const useOperationApprovals = (
                 (message) => ({
                     ...message,
                     presentedFiles: uploadedFiles.length > 0 ? mergeAppFiles(message.presentedFiles, uploadedFiles) : message.presentedFiles,
-                    sources: sources.length > 0 ? mergeSources(message.sources, sources) : message.sources,
+                    sources: sources.length > 0 ? mergeAppFiles(message.sources, sources) : message.sources,
                 }),
             );
             void thread.sendFollowUp(origin, { operation_id: operationId, outcome: 'approved' });

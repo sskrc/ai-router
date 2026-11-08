@@ -58,7 +58,7 @@ return live.response();                                           // the screen'
 await backend.stop(user, sessionId);                              // the user's stop
 backend.follow(user, sessionId);                                  // a page that came back while the turn ran (undefined: none)
 await backend.conversations.list(user);                           // the list, a page of messages, rename, edit (truncate), search
-chatStatus(await backend.capabilities(user));                     // the screen's status: the models and the tools the user's turns have
+chatStatus(await backend.capabilities(user));                     // the screen's status: the models the user's turns have
 await backend.capabilities(user);                                 // the screen's "What it can do" (`ChatTransport.fetchCapabilities`)
 await proxyFile(res, await backend.fileContent(user, id));        // a chat file for the screen (`attachmentUrl`): a download that runs nothing
                                                                   // (a Fetch route returns `backend.fileContent(user, id)` as it is)
@@ -110,7 +110,7 @@ A card that needs a click ends the turn (`waiting_approval`). The user's answer 
 | `ChatBackend`, `LiveTurn` | The turn, as above (`run`, `execute`, `follow`, `stop`, `detail`), and for the user: `capabilities`, `uploadFile`, `fileContent`. `LiveTurn.response()` is a `Response` of server-sent events; `read()` is the same as an async iterable. |
 | `proxyFile`, `fileResponse`, `fileHeaders` | A chat file passed on to the screen as a download that runs nothing (below). `ChatBackend.fileContent` answers with `fileResponse` already. |
 | `Conversations`, `ConversationStore` | What a chat screen asks of the conversation store (list, a page, rename, pin, edit, search, details of a message). The store is yours: `MemoryConversationStore`, `JsonFileConversationStore` (one JSON file for each conversation, renamed into place), or your database. Every change goes through one lock for the conversation, so a turn writing and a rename do not lose each other. |
-| `chatStatus`, `callableRows`, `defaultModelOf` | The screen's first question (which models, which tools), made of `capabilities`: the models by the `name` a turn's `model` takes, each name once (a later connection's row of the same name is never the one called), none found down; the built-in tools a turn is offered (`tools.names`), but `tool_search`. |
+| `chatStatus`, `callableRows`, `defaultModelOf` | The screen's first question (which models), made of `capabilities`: the models by the `name` a turn's `model` takes, each name once (a later connection's row of the same name is never the one called), none found down. What the chat can do is the screen's to read from `capabilities` itself (`fetchCapabilities`). |
 | `./mcp` | `McpStdioClient` and `mcpHostTools`: MCP servers on this machine as your own tools (below). |
 
 ### What is worth trying again (`temporary`)

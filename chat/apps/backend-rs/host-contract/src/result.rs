@@ -142,10 +142,6 @@ pub enum ToolPayload {
 #[cfg_attr(feature = "ts", ts(optional_fields))]
 pub struct JobPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_uuid: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
@@ -153,8 +149,10 @@ pub struct JobPayload {
     pub scale: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_format: Option<String>,
+    /// Whether the first job's outputs go into the app (`save_to_app` of the
+    /// job's row) or are a download only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub save_to_storage: Option<bool>,
+    pub save_to_app: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_filename: Option<String>,
     /// The first job's id, which the trace's card follows (an upscale's
@@ -188,10 +186,10 @@ pub struct CodePayload {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(type = "Array<unknown>"))]
     pub figures: Vec<Value>,
-    /// Whether its outputs go to storage (a card asks), when they were
+    /// Whether its outputs go into the app (a card asks), when they were
     /// asked to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub save_to_storage: Option<bool>,
+    pub save_to_app: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

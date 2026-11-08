@@ -209,7 +209,7 @@
             "sourceFile": "元ファイル",
             "targetFormat": "変換先",
             "saveTo": "保存先",
-            "storage": "アプリに保存",
+            "savedInApp": "アプリに保存",
             "temporaryDownload": "一時ダウンロードのみ",
             "jobId": "job_id",
             "model": "モデル",

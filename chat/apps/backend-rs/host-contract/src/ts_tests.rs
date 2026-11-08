@@ -49,10 +49,7 @@ fn the_frontend_types_are_generated_from_the_chat_host_answers() {
             ChatModelKind::decl(&cfg),
             ChatModelRow::decl(&cfg),
             ChatModelState::decl(&cfg),
-            CaptionModelRow::decl(&cfg),
-            CaptionModelState::decl(&cfg),
             AiModels::decl(&cfg),
-            FeatureState::decl(&cfg),
             AiStatus::decl(&cfg),
             VoiceTranscript::decl(&cfg),
             // The user's instructions to the chat (settings).

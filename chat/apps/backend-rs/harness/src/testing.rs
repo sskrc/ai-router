@@ -759,7 +759,7 @@ pub async fn drive(state: &ChatContext, uid: u32, row: &str, turn: Turn) -> (Vec
             window: None,
             instructions: None,
             files_note: None,
-            note: RequestNote { session_id: Some("s1".to_string()), selected_file_uuid: None, text: turn.text },
+            note: RequestNote { session_id: Some("s1".to_string()), text: turn.text },
         },
         &tx,
     )

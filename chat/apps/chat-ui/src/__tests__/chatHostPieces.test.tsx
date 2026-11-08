@@ -79,7 +79,7 @@ const transport = (): ChatTransport => fakeChatTransport({
     createSession: async () => summary,
     fetchSession: async () => ({ ...summary, messages: conversation(), has_more: false }),
     getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),
-    fetchStatus: async () => ({ status: 'online', photo: { status: 'off' }, voice_input: false, speech_output: false, tools: [], models: { chat: { provider: 'x', model: 'x', available: [] } } }),
+    fetchStatus: async () => ({ status: 'online', voice_input: false, speech_output: false, models: { chat: { provider: 'x', model: 'x', available: [] } } }),
     readUrl: async (url) => {
         if (url.endsWith('/f-song')) return new TextEncoder().encode(SCORE).buffer as ArrayBuffer;
         throw new Error(`nothing at ${url}`);

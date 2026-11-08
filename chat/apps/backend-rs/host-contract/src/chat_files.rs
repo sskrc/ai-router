@@ -111,8 +111,8 @@ pub trait ChatFiles: Send + Sync {
     fn append(&self, message_id: &str, id: Option<&str>, kind: &str, name: &str, mime: &str, size: i64) -> Result<String, String>;
 }
 
-/// The longer edge of the copy a model is shown: what the photo analysis sends
-/// too, and more than a vision model looks at.
+/// The longer edge of the copy a model is shown: more than a vision model
+/// looks at.
 pub const MAX_EDGE: u32 = 1536;
 
 /// The longer edge of a web search result's thumbnail as the chat files it: a

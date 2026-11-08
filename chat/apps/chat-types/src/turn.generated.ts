@@ -24,7 +24,12 @@ agent_id?: string, agent_label?: string, };
 
 export type ToolResult = ToolResultFields & Partial<JobPayload & UploadsPayload & CodePayload & FramesPayload & PresentedPayload & SimulationPayload & GeneratedPayload>;
 
-export type JobPayload = { source_uuid?: string, source_path?: string, source_label?: string, model_id?: string, scale?: number, target_format?: string, save_to_storage?: boolean, output_filename?: string, 
+export type JobPayload = { source_label?: string, model_id?: string, scale?: number, target_format?: string, 
+/**
+ * Whether the first job's outputs go into the app (`save_to_app` of the
+ * job's row) or are a download only.
+ */
+save_to_app?: boolean, output_filename?: string, 
 /**
  * The first job's id, which the trace's card follows (an upscale's
  * progress).
@@ -45,10 +50,10 @@ code: string,
  */
 figures: Array<unknown>, 
 /**
- * Whether its outputs go to storage (a card asks), when they were
+ * Whether its outputs go into the app (a card asks), when they were
  * asked to.
  */
-save_to_storage?: boolean, };
+save_to_app?: boolean, };
 
 export type FramesPayload = { figures: Array<unknown>, };
 
