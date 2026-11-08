@@ -11,13 +11,14 @@
 //!
 //! Where this one differs, on purpose: the words are sent as the caller wrote
 //! them (the harness takes the markup out of them as it does of a result's
-//! text), a failure is a kind ([`Failure`]), never a sentence with SearXNG's
-//! answer in it, which can say the words back, and a control character of the
-//! text is a space (the harness keeps it). SearXNG's answers and infoboxes are
-//! read as the version the installer pins writes them (an answer is an object
-//! with `answer`, an infobox's title is `infobox`); the harness reads an
-//! answer as a string and an infobox's title from `label` or `title`
-//! (ai-router-web-search-w9-2026-11-08.md).
+//! text), and a failure is a kind ([`Failure`]), never a sentence with
+//! SearXNG's answer in it, which can say the words back. SearXNG's answers and
+//! infoboxes are read as the version the installer pins writes them (an answer
+//! is an object with `answer`, an infobox's title is `infobox`), a control
+//! character of the text is a space, and the limits are the same: the chat
+//! harness reads them the same way since chat-product-split-c7-2026-11-08.md
+//! (it first read an answer as a string and an infobox's title from `label` or
+//! `title`; ai-router-web-search-w9-2026-11-08.md has what was found).
 
 use ai_router_client::search::{SearchInfobox, SearchInstantAnswer, SearchResult};
 use serde_json::{Map, Value};
