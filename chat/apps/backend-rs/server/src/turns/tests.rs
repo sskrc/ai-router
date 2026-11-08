@@ -575,6 +575,41 @@ async fn a_failed_change_of_the_callers_is_not_let_go_as_done() {
     assert!(sent.contains("まだ最終回答にしないでください") && sent.contains("/n/a"), "the model was told what is left: {sent}");
 }
 
+/// A tool of the caller that writes a file's text says so (`drafts`): its call
+/// is shown as it is written (the file, never the text), and its definition
+/// alone asks the model's API to stream its arguments. A tool that does not say
+/// is not drafted, whatever its name: the chat drafts no tool of its own choosing,
+/// not even the one `llm-wire` drafts for a caller that names none
+/// (chat-product-split-l2b-2026-11-08.md).
+#[tokio::test]
+async fn a_tool_of_the_caller_that_writes_a_file_is_drafted_as_it_is_written() {
+    let arguments = json!({"path": "/n/a.md", "text": "一行目\n二行目"});
+    let done = json!({"status": "done", "content": "書きました"});
+    for (name, drafts) in [("put_note", true), ("write_file", false)] {
+        let (base, fake) = router(vec![call_of("c1", name, arguments.clone()), said("書きました")]).await;
+        let env = Env::with_router(&base);
+        let token = env.bound_token("app", POLICY, BOUND).await;
+        let mut tool = json!({"name": name, "description": "メモを書く", "input_schema": {"type": "object"}});
+        if drafts {
+            tool["drafts"] = json!(true);
+        }
+
+        let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [tool, notes_tool()], "input": {"text": "書いて"}}), answering(name, done.clone())).await;
+
+        assert_eq!(end_of(&events)["status"], "done");
+        let drafted: Vec<&Value> = events.iter().filter(|event| event["type"] == "tool_draft").collect();
+        let eager: Vec<Value> = fake.seen.lock()[0]["tools"].as_array().unwrap().iter().filter(|tool| tool["eager_input_streaming"] == true).map(|tool| tool["name"].clone()).collect();
+        if drafts {
+            assert_eq!(drafted.len(), 1, "{drafted:?}");
+            assert_eq!((drafted[0]["tool"].as_str(), drafted[0]["target"].as_str(), drafted[0]["lines"].as_u64()), (Some("put_note"), Some("/n/a.md"), Some(1)));
+            assert!(!drafted[0].to_string().contains("一行目"), "never the text: {}", drafted[0]);
+            assert_eq!(eager, [json!("put_note")]);
+        } else {
+            assert!(drafted.is_empty() && eager.is_empty(), "{name}: {drafted:?} {eager:?}");
+        }
+    }
+}
+
 /// A tool that asks first: the preview, the card, the turn that stops; then the
 /// answer to the card, the run, and the turn that goes on from it.
 #[tokio::test]

@@ -65,7 +65,17 @@ target_args?: Array<string>,
  * the success of any tool of its family on the same place (an edit for a
  * failed write). Left out, a tool is its own family.
  */
-family?: string, };
+family?: string, 
+/**
+ * The model writes a file's text into a call's arguments, at length:
+ * while they stream in, the screen is shown the call as it is written
+ * (`tool_draft`: the file, as the argument `target`, `path` or `file`
+ * names it, and how many lines so far; never the text), and an API that
+ * holds a call's arguments back until they are whole (Anthropic's) is
+ * asked to stream them. Which tools write a file is the app's to say: the
+ * chat names none of an app's tools (chat-product-split-l2b-2026-11-08.md).
+ */
+drafts?: boolean, };
 
 export type HostPhase = "preview" | "execute";
 

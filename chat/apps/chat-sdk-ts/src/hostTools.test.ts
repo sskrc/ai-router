@@ -38,6 +38,10 @@ describe('HostTools', () => {
     ]);
     // A tool that does not say is taken for one that reads: the safe side (RS-23).
     expect(new HostTools([defineHostTool({ name: 'quiet', description: 'q', inputSchema: { type: 'object' }, execute: () => 'x' })]).specs()[0]?.reads).toBe(true);
+    // A tool that writes a file's text says so; one that does not leaves `drafts` out.
+    const writes = (drafts?: boolean) => new HostTools([defineHostTool({ name: 'put_note', description: 'p', inputSchema: { type: 'object' }, reads: false, ...(drafts === undefined ? {} : { drafts }), execute: () => 'x' })]).specs()[0];
+    expect(writes(true)?.drafts).toBe(true);
+    expect([writes(false), writes()].map((spec) => spec !== undefined && 'drafts' in spec)).toEqual([false, false]);
   });
 
   it('refuses two tools of one name when they are added, not in a turn', () => {

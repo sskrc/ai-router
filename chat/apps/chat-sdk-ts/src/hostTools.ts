@@ -113,6 +113,12 @@ export interface HostToolDefinition<Args = Record<string, unknown>> {
   /** Tools of one family stand for each other when a failed call is settled. */
   family?: string;
   /**
+   * The model writes a file's text into a call's arguments: the screen is shown the call as it is written (the
+   * file, as the argument `target`, `path` or `file` names it, and how many lines so far; never the text), and the
+   * model's API is asked to stream the arguments. The chat drafts no tool you do not name this way.
+   */
+  drafts?: boolean;
+  /**
    * Reads the model's arguments as `Args`. Throw to refuse them: the model is told, and the
    * tool does not run. Left out, the arguments only have to be an object.
    */
@@ -157,6 +163,7 @@ export const specOf = (tool: AnyHostTool): HostToolSpec => ({
   ...(tool.display !== undefined ? { display: tool.display } : {}),
   ...(tool.targetArgs !== undefined ? { target_args: tool.targetArgs } : {}),
   ...(tool.family !== undefined ? { family: tool.family } : {}),
+  ...(tool.drafts ? { drafts: true } : {}),
 });
 
 /**

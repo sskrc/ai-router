@@ -394,30 +394,46 @@ impl RouterSink for StepEvents<'_> {
 }
 
 /// One model step of the agent loop on `call`'s row. While streaming, the
-/// pieces go to `events` (`StepEvents`), and a stop of the turn ends the reply
-/// where it is (PA-194). A failure that names an address (a reqwest error of
-/// an external API's call names the URL) reaches the app without it: the loop
-/// shows every step's failure through `shown_error`.
+/// pieces go to `events` (`StepEvents`), the calls of the tools `drafted`
+/// names among them as they are written (the turn's apps say which:
+/// `HostToolSet::drafted`; the wire drafts no tool of its own choosing), and a
+/// stop of the turn ends the reply where it is (PA-194). A failure that names
+/// an address (a reqwest error of an external API's call names the URL)
+/// reaches the app without it: the loop shows every step's failure through
+/// `shown_error`.
 pub async fn chat_once(
     state: &ChatContext,
     call: &RowClient,
     messages: Vec<Value>,
     tools: Option<Vec<Value>>,
+    drafted: &Drafted,
     stream: bool,
     events: Option<&mpsc::Sender<Value>>,
     step: Option<usize>,
 ) -> Result<AssistantReply, String> {
     let mut sink = StepEvents { tx: events, step, drafts: Default::default() };
     match call.row.router_link() {
-        Some(link) => router_step(state, call, link, messages, tools, stream, &mut sink).await,
-        None => state.llm_models.chat(call.client(), messages, tools, stream, &mut sink, until_turn_stopped()).await,
+        Some(link) => router_step(state, call, link, messages, tools, drafted, stream, &mut sink).await,
+        None => {
+            let client = call.client().clone().with_drafted(drafted.clone());
+            state.llm_models.chat(&client, messages, tools, stream, &mut sink, until_turn_stopped()).await
+        }
     }
 }
 
 /// A step on AI-Router (`router_call`): a place among the bound token's calls,
 /// then the step, which asks for the row the turn is on and keeps the row that
 /// answered.
-async fn router_step(state: &ChatContext, call: &RowClient, link: &RouterLink, messages: Vec<Value>, tools: Option<Vec<Value>>, stream: bool, sink: &mut StepEvents<'_>) -> Result<AssistantReply, String> {
+async fn router_step(
+    state: &ChatContext,
+    call: &RowClient,
+    link: &RouterLink,
+    messages: Vec<Value>,
+    tools: Option<Vec<Value>>,
+    drafted: &Drafted,
+    stream: bool,
+    sink: &mut StepEvents<'_>,
+) -> Result<AssistantReply, String> {
     // AI-Router counts the token's calls at once and refuses one past them: a
     // step waits for a place here instead (the token's `concurrency`).
     let _place = match link.calls.clone().try_acquire_owned() {
@@ -437,7 +453,7 @@ async fn router_step(state: &ChatContext, call: &RowClient, link: &RouterLink, m
         (route.held.clone().unwrap_or_else(|| call.row.wire.model.clone()), route.answered.clone())
     };
     let endpoint = oai::Endpoint { base_url: call.row.wire.url.clone(), api_key: call.row.wire.api_key.clone() };
-    let ask = RouterAsk { model: &model, prefer: prefer.as_deref(), end_user: link.end_user.as_deref(), class: link.class, window: call.row.wire.context_length, idle: link.idle };
+    let ask = RouterAsk { model: &model, prefer: prefer.as_deref(), end_user: link.end_user.as_deref(), class: link.class, window: call.row.wire.context_length, idle: link.idle, drafted };
     let answer = router_call::call(&state.clients.ai, &endpoint, &ask, &messages, tools.as_deref(), call.router_thinking(), stream, sink, until_turn_stopped()).await?;
     if let Some(row) = &answer.row {
         let mut route = call.route.lock();
@@ -569,7 +585,7 @@ mod chat_once_tests {
             })
         };
         let started = std::time::Instant::now();
-        let reply = run_turn_stoppable(stop, async { chat_once(&state, &call, vec![], None, true, Some(&tx), Some(1)).await })
+        let reply = run_turn_stoppable(stop, async { chat_once(&state, &call, vec![], None, &Drafted::default(), true, Some(&tx), Some(1)).await })
             .await
             .expect("a stopped reply is still a reply");
         drop(tx);
@@ -588,7 +604,7 @@ mod chat_once_tests {
         let chat = |base: String, stream: bool| {
             let call = RowClient::new(&state, &openai_row(base));
             let state = state.clone();
-            async move { chat_once(&state, &call, vec![], None, stream, None, None).await }
+            async move { chat_once(&state, &call, vec![], None, &Drafted::default(), stream, None, None).await }
         };
         let started = std::time::Instant::now();
         // A streamed line with no newline.
@@ -640,25 +656,25 @@ mod chat_once_tests {
         let efforts = || bodies.lock().unwrap().drain(..).map(|body| body["reasoning_effort"].clone()).collect::<Vec<_>>();
 
         let on = TurnModels::resolve(&state, None).unwrap();
-        chat_once(&state, on.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, on.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         let child = on.on(&state, &on.rows()[1]);
-        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("low")]);
 
         let off = TurnModels::resolve(&state, None).unwrap().with_thinking(Some(false));
         assert_eq!(off.thinking_switch(), Some(false));
-        chat_once(&state, off.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, off.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         let child = off.on(&state, &off.rows()[1]);
-        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("none"), json!("none")]);
 
         // The depth the user chose: a row uses it where it offers it, and a
         // task's child follows it by the same rule.
         let medium = TurnModels::resolve(&state, None).unwrap().with_thinking_level(Some(ThinkingLevel::Medium));
         assert_eq!(medium.thinking_level_chosen(), Some(ThinkingLevel::Medium));
-        chat_once(&state, medium.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, medium.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         let child = medium.on(&state, &medium.rows()[1]);
-        chat_once(&state, child.call(), vec![], None, false, None, None).await.unwrap();
+        chat_once(&state, child.call(), vec![], None, &Drafted::default(), false, None, None).await.unwrap();
         assert_eq!(efforts(), [json!("high"), json!("medium")], "the first row does not offer medium; the second does");
     }
 
@@ -713,7 +729,7 @@ mod chat_once_tests {
         let chat = test_chat();
         chat.settings.edit(|layer| layer.llm_rows = Some(crate::testing::rows_of(json!([{"service": "openai", "url": "http://127.0.0.1:9/v1", "model": "m", "id": "row"}]))));
         let state = chat.context.clone();
-        let direct = chat_once(&state, TurnModels::resolve(&state, Some("row")).unwrap().call(), vec![], None, true, None, None).await.unwrap_err();
+        let direct = chat_once(&state, TurnModels::resolve(&state, Some("row")).unwrap().call(), vec![], None, &Drafted::default(), true, None, None).await.unwrap_err();
         assert!(direct.contains("127.0.0.1:9"), "the wire names it (what the log is told): {direct}");
         let (events, outcome) = crate::testing::drive(&state, TEST_UID, "row", crate::testing::Turn { text: "x".into(), ..Default::default() }).await;
         assert_eq!(outcome.end, TurnEnd::Failed);
@@ -731,8 +747,14 @@ mod router_tests {
 
     /// One step on `models`' row, its events.
     async fn step(state: &ChatContext, models: &TurnModels) -> (Result<AssistantReply, String>, Vec<Value>) {
+        step_with(state, models, None, &Drafted::default()).await
+    }
+
+    /// One step on `models`' row offering `tools`, the calls of those `drafted`
+    /// names drafted; its events.
+    async fn step_with(state: &ChatContext, models: &TurnModels, tools: Option<Vec<Value>>, drafted: &Drafted) -> (Result<AssistantReply, String>, Vec<Value>) {
         let (tx, mut rx) = mpsc::channel(64);
-        let reply = chat_once(state, models.call(), vec![json!({"role": "user", "content": "x"})], None, true, Some(&tx), Some(1)).await;
+        let reply = chat_once(state, models.call(), vec![json!({"role": "user", "content": "x"})], tools, drafted, true, Some(&tx), Some(1)).await;
         drop(tx);
         let mut events = Vec::new();
         while let Some(event) = rx.recv().await {
@@ -994,17 +1016,17 @@ mod router_tests {
         chat.settings.edit(|layer| layer.llm_rows = Some(router.rows(&[("claude", true, true), ("claude-a", false, true)], None, LeaseClass::Interactive, 4, &["claude-a"])));
         let state = chat.context.clone();
         let models = TurnModels::resolve(&state, Some("claude")).unwrap();
-        let reply = chat_once(&state, models.call(), vec![json!({"role": "user", "content": "x"})], None, true, None, Some(1)).await.unwrap();
+        let reply = chat_once(&state, models.call(), vec![json!({"role": "user", "content": "x"})], None, &Drafted::default(), true, None, Some(1)).await.unwrap();
         assert_eq!(reply.thinking, "考え中");
         let assistant = assistant_message_from_reply(&reply);
         let again = vec![json!({"role": "user", "content": "x"}), assistant.clone(), json!({"role": "user", "content": "y"})];
-        chat_once(&state, models.call(), again.clone(), None, true, None, Some(2)).await.unwrap();
+        chat_once(&state, models.call(), again.clone(), None, &Drafted::default(), true, None, Some(2)).await.unwrap();
         let sent = router.seen().last().unwrap().body.clone();
         assert!(sent["messages"].to_string().contains("sig-1"), "the signed thought goes back to its row: {sent}");
 
         // Another turn on the bundle, with no row asked for: the thought was not made under that name.
         let fresh = TurnModels::resolve(&state, Some("claude")).unwrap();
-        chat_once(&state, fresh.call(), again, None, true, None, Some(1)).await.unwrap();
+        chat_once(&state, fresh.call(), again, None, &Drafted::default(), true, None, Some(1)).await.unwrap();
         let sent = router.seen().last().unwrap().body.clone();
         assert!(!sent["messages"].to_string().contains("sig-1"), "{sent}");
     }
@@ -1044,7 +1066,7 @@ mod router_tests {
         let (tx, mut rx) = mpsc::channel(16);
         let running = tokio::spawn({
             let (state, models) = (state.clone(), models.clone());
-            async move { chat_once(&state, models.call(), vec![], None, true, Some(&tx), Some(1)).await }
+            async move { chat_once(&state, models.call(), vec![], None, &Drafted::default(), true, Some(&tx), Some(1)).await }
         });
         let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
         assert_eq!((first["stage"].as_str(), first.get("ahead")), (Some("slot_wait"), None));
@@ -1181,7 +1203,7 @@ mod router_tests {
         let stop = tokio_util::sync::CancellationToken::new();
         let waiting = tokio::spawn({
             let (state, models, stop) = (state.clone(), models.clone(), stop.clone());
-            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, true, None, Some(1)).await }).await }
+            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, &Drafted::default(), true, None, Some(1)).await }).await }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         stop.cancel();
@@ -1196,7 +1218,7 @@ mod router_tests {
         let stop = tokio_util::sync::CancellationToken::new();
         let running = tokio::spawn({
             let (state, models, stop) = (state.clone(), models.clone(), stop.clone());
-            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, true, None, Some(1)).await }).await }
+            async move { run_turn_stoppable(stop, async move { chat_once(&state, models.call(), vec![], None, &Drafted::default(), true, None, Some(1)).await }).await }
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(calls.available_permits(), 0, "held while the step runs");
@@ -1224,12 +1246,14 @@ mod router_tests {
         assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.context_length), (1234, 2, Some(8192)));
     }
     /// An Anthropic stream at `/v1/messages`, the one a test set (`said`), its
-    /// answer said to be the row `row`'s; nothing else is answered.
-    async fn one_stream(said: Arc<parking_lot::Mutex<String>>, row: &'static str) -> String {
+    /// answer said to be the row `row`'s; nothing else is answered. The bodies
+    /// it was sent are kept (`sent`).
+    async fn one_stream(said: Arc<parking_lot::Mutex<String>>, sent: Arc<parking_lot::Mutex<Vec<Value>>>, row: &'static str) -> String {
         use axum::routing::post;
         let app = axum::Router::new().route(
             "/v1/messages",
-            post(move || {
+            post(move |axum::Json(body): axum::Json<Value>| {
+                sent.lock().push(body);
                 let said = said.lock().clone();
                 async move { axum::response::Response::builder().header("content-type", "text/event-stream").header("x-ai-row", row).body(axum::body::Body::from(said)).unwrap() }
             }),
@@ -1269,16 +1293,22 @@ mod router_tests {
         .collect()
     }
 
-    /// The loop of `router_call` around `llm-wire`'s reader of an Anthropic stream
-    /// is a copy of `llm-wire`'s own (until L2): the two make the same reply and
-    /// the same events of the same stream. Where they part is what L2 is for:
-    /// what AI-Router says was read in `message_delta`, which `llm-wire` does not
-    /// read yet (when this part fails, L2 has come, and the copy goes).
+    /// One reader of the stream (`llm-wire`'s `send_message`) serves a step on
+    /// AI-Router and a step on an external Anthropic API
+    /// (chat-product-split-l2b-2026-11-08.md: before it, the AI-Router side
+    /// read with a copy of it, and this test held the two to the same reply).
+    /// The same stream gives the turn what it expects on either connection, the
+    /// same reply and the same events, in Anthropic's own form (what was read
+    /// comes first) and in AI-Router's (0 first, what was read at the end): the
+    /// count, the thought and its signature, the text, the call, no gauge at 0,
+    /// and a draft of the call only when the turn names its tool, whose
+    /// definition alone is asked to stream its arguments. The wire drafts no
+    /// tool of its own choosing.
     #[tokio::test]
-    #[ignore = "L2b: router_call の写しを消すときに反転する (chat-product-split-l2a-2026-11-08.md)"]
-    async fn the_readers_of_the_stream_agree() {
+    async fn one_reader_gives_the_turn_what_it_expects_on_either_connection() {
         let said = Arc::new(parking_lot::Mutex::new(String::new()));
-        let url = one_stream(said.clone(), "test/anthropic").await;
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::<Value>::new()));
+        let url = one_stream(said.clone(), sent.clone(), "test/anthropic").await;
         let chat = test_chat();
         let mut direct = crate::testing::rows_of(json!([{"service": "anthropic", "url": url, "model": "m", "id": "anthropic", "context_length": 8192}])).remove(0);
         direct.label = "direct".to_string();
@@ -1287,30 +1317,62 @@ mod router_tests {
         routed.wire.context_length = Some(8192);
         chat.settings.edit(|layer| layer.llm_rows = Some(vec![direct.clone(), routed.clone()]));
         let state = chat.context.clone();
-        let run = |row: ModelRow| {
-            let state = state.clone();
+        let tool = |name: &str| json!({"type": "function", "function": {"name": name, "description": "d", "parameters": {"type": "object", "properties": {}}}});
+        let tools = vec![tool("write_file"), tool("save_note")];
+        let run = |row: ModelRow, drafted: Drafted| {
+            let (state, tools, sent) = (state.clone(), tools.clone(), sent.clone());
             async move {
                 let models = TurnModels::resolve(&state, Some(&row.id)).unwrap();
-                let (reply, events) = step(&state, &models).await;
-                (format!("{:?}", reply.unwrap()), events)
+                let (reply, events) = step_with(&state, &models, Some(tools), &drafted).await;
+                let body = sent.lock().pop().expect("the step was sent");
+                (reply.unwrap(), events, body["tools"].clone())
             }
         };
+        let drafts = |events: &[Value]| events.iter().filter(|event| event["type"] == "tool_draft").map(|event| (event["tool"].clone(), event["target"].clone())).collect::<Vec<_>>();
+        let eager = |tools: &Value| tools.as_array().unwrap().iter().filter(|tool| tool["eager_input_streaming"] == true).map(|tool| tool["name"].clone()).collect::<Vec<_>>();
 
-        // Anthropic's own form: what was read comes first.
-        *said.lock() = thinking_stream(77, None);
-        let (by_wire, wire_events) = run(direct.clone()).await;
-        let (by_router, router_events) = run(routed.clone()).await;
-        assert_eq!(by_router, by_wire, "the same reply");
-        assert_eq!(router_events, wire_events, "the same events");
-        assert!(by_wire.contains("prompt_tokens: 77") && by_wire.contains("write_file") && by_wire.contains("考える") && by_wire.contains("ToolCalls"), "{by_wire}");
+        for (start, end) in [(77, None), (0, Some(77))] {
+            *said.lock() = thinking_stream(start, end);
+            let named = Drafted::of(["write_file"]);
+            let (by_wire, wire_events, wire_tools) = run(direct.clone(), named.clone()).await;
+            let (by_router, router_events, router_tools) = run(routed.clone(), named).await;
+            assert_eq!(format!("{by_router:?}"), format!("{by_wire:?}"), "the same reply ({start}, {end:?})");
+            assert_eq!(router_events, wire_events, "the same events ({start}, {end:?})");
+            assert_eq!(router_tools, wire_tools, "the same tools asked ({start}, {end:?})");
 
-        // AI-Router's form: 0 first, what was read at the end.
-        *said.lock() = thinking_stream(0, Some(77));
-        let (by_wire, wire_events) = run(direct).await;
-        let (by_router, router_events) = run(routed).await;
-        assert_eq!(by_router.replace("prompt_tokens: 77", "prompt_tokens: 0"), by_wire, "the same reply but what was read");
-        assert!(by_router.contains("prompt_tokens: 77") && by_wire.contains("prompt_tokens: 0"), "llm-wire does not read message_delta's count yet (L2): {by_wire}");
-        let not_read = |events: Vec<Value>| events.into_iter().filter(|event| event["type"] != "context").collect::<Vec<_>>();
-        assert_eq!(not_read(router_events), not_read(wire_events), "the same events but the gauge's 0");
+            let usage = by_router.usage.expect("what the step read");
+            assert_eq!((usage.prompt_tokens, usage.completion_tokens, usage.context_length), (77, 5, Some(8192)), "({start}, {end:?})");
+            assert_eq!((by_router.content.as_str(), by_router.thinking.as_str(), by_router.finish_reason()), ("書きます", "考える", llm_wire::llm_call::FinishReason::ToolCalls));
+            assert_eq!(by_router.tool_calls.iter().map(|call| (call.name.as_str(), call.arguments.clone())).collect::<Vec<_>>(), [("write_file", json!({"path": "a.md", "content": "x\ny"}))]);
+            assert!(by_router.wire_blocks.as_ref().is_some_and(|blocks| blocks.to_string().contains("\"sig\"")), "the thought keeps its signature: {:?}", by_router.wire_blocks);
+            let gauge: Vec<Value> = router_events.iter().filter(|event| event["type"] == "context").map(|event| event["prompt_tokens"].clone()).collect();
+            assert_eq!(gauge, if start > 0 { vec![json!(77)] } else { vec![] }, "said first only when the server says it first; never 0");
+            assert_eq!(drafts(&router_events), [(json!("write_file"), json!("a.md"))], "({start}, {end:?})");
+            assert_eq!(eager(&router_tools), [json!("write_file")]);
+
+            // A turn that names no tool's drafts gets none, on either connection.
+            let (_, wire_events, wire_tools) = run(direct.clone(), Drafted::default()).await;
+            let (_, router_events, router_tools) = run(routed.clone(), Drafted::default()).await;
+            assert!(drafts(&wire_events).is_empty() && drafts(&router_events).is_empty(), "{router_events:?}");
+            assert!(eager(&wire_tools).is_empty() && eager(&router_tools).is_empty(), "{router_tools}");
+        }
+    }
+
+    /// The tools a turn's apps say write a file's text are the ones it drafts
+    /// (`HostToolSpec::drafts`): the chat names none of them itself.
+    #[test]
+    fn the_apps_say_which_of_their_tools_are_drafted() {
+        let hosts = crate::testing::files_hosts();
+        let drafted = hosts.drafted();
+        for (tool, said) in [("write_file", true), ("edit_file_replace", true), ("edit_file_lines", true), ("read_file", false), ("delete_file", false)] {
+            assert_eq!(drafted.contains(tool), said, "{tool}");
+        }
+        assert_eq!(HostToolSet::default().drafted(), Drafted::default(), "no app, no drafts");
+        // On the wire, a tool says it only when it drafts.
+        let spec: HostToolSpec = serde_json::from_value(json!({"name": "put_note", "description": "d", "input_schema": {"type": "object"}, "drafts": true})).unwrap();
+        assert!(spec.drafts);
+        let plain: HostToolSpec = serde_json::from_value(json!({"name": "find_note", "description": "d", "input_schema": {"type": "object"}})).unwrap();
+        assert!(!plain.drafts && serde_json::to_value(&plain).unwrap().get("drafts").is_none());
+        assert_eq!(serde_json::to_value(&spec).unwrap()["drafts"], true);
     }
 }

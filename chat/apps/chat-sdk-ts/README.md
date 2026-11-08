@@ -134,6 +134,7 @@ defineHostTool<{ path: string }>({
   description: '…',
   inputSchema: { … },
   approval: 'always',                       // 'none' (default) | 'always' | 'after_read'
+  drafts: true,                             // the model writes the file's text into the arguments: show it as it is written
   validate: (input) => parse(input),        // throw a HostToolFailure to refuse the arguments
   preview: (args) => ({
     card: { title: 'Write a file', summary: args.path, preview: { format: 'diff', body: diff } },
@@ -147,6 +148,10 @@ defineHostTool<{ path: string }>({
 ```
 
 - A tool that only reads: `approval: 'none'` (`reads` is `true` unless you say `false`: a tool is taken for one that brings content into the chat, and after one the chat server asks before a web search or an outgoing request). `reads: false` is for a tool that brings nothing in (one that only writes).
+- A tool whose arguments carry a file's text says `drafts: true`: while the model writes them, the screen gets
+  `tool_draft` events (the file, as the argument `target`, `path` or `file` names it, and how many lines so far; never
+  the text), and the model's API is asked to stream them. The chat knows none of your tools' names, so a tool that
+  does not say is not drafted.
 - A tool that reads asks for a click all the same where the connection of the turn's model confirms reads
   (`confirm_reads`; the chat server's `needs_card`): a connection to AI-Router does by default, since AI-Router may hand
   the call to a row on another machine, so `approval: 'none'` with `reads: true` is a card there. The operator turns it off

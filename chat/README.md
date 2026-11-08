@@ -51,6 +51,8 @@ C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写
 
 `/healthz` のほかは、`Authorization: Bearer <チャットのトークン>` (アプリのトークン `aic_…` か、短いトークン `aics_…`) が要ります。AI-Router のトークンでは通りません。トークンは `Authorization` の見出しだけから読みます (URL の問い合わせ・cookie は読まない)。
 
+ターンの `tools` (アプリのツール、`HostToolSpec`) のうち、ファイルの本文を引数に書く道具は `"drafts": true` と言います。モデルが引数を書いている間、画面に `tool_draft` (どのファイルか・何行か。本文は出さない) が流れ (AI-Router の行は呼び出しを答えの終わりにまとめて書くので、そのときに 1 度)、Anthropic の形の API にはその道具の引数を流すよう頼みます (`eager_input_streaming`)。チャットはアプリの道具の名前を 1 つも知らないので、言わない道具は下書きを出しません (L2b)。
+
 ### 短いトークン (C5)
 
 アプリのサーバーが、利用者の画面に渡すためのトークンを作ります。画面は、それでチャットサーバーを直に呼べます (アプリのトークンは、アプリのサーバーの外に出ません)。AI-Router の短いトークン (`router/src/session_tokens.rs`) を写して、チャットのものにしました。

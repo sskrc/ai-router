@@ -306,6 +306,7 @@ impl<'a> AgentLoop<'a> {
             self.models.call(),
             self.messages.clone(),
             tools_offered.then(|| self.tools.schema().to_vec()),
+            &self.hosts.drafted(),
             true,
             events,
             Some(step),

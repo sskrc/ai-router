@@ -65,11 +65,21 @@ pub struct HostToolSpec {
     /// failed write). Left out, a tool is its own family.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
+    /// The model writes a file's text into a call's arguments, at length:
+    /// while they stream in, the screen is shown the call as it is written
+    /// (`tool_draft`: the file, as the argument `target`, `path` or `file`
+    /// names it, and how many lines so far; never the text), and an API that
+    /// holds a call's arguments back until they are whole (Anthropic's) is
+    /// asked to stream them. Which tools write a file is the app's to say: the
+    /// chat names none of an app's tools (chat-product-split-l2b-2026-11-08.md).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub drafts: bool,
 }
 
 impl HostToolSpec {
     /// A tool that runs at once and reads nothing: the plain form
-    /// (`approval: none`, no preview, not deferred).
+    /// (`approval: none`, no preview, not deferred, no drafts).
         pub fn new(name: impl Into<String>, description: impl Into<String>, input_schema: Value) -> Self {
         Self {
             name: name.into(),
@@ -82,6 +92,7 @@ impl HostToolSpec {
             display: None,
             target_args: Vec::new(),
             family: None,
+            drafts: false,
         }
     }
 
@@ -363,7 +374,7 @@ mod ts_tests {
     #[test]
     fn the_types_say_what_a_call_changes() {
         let decl = HostToolSpec::decl(&ts_rs::Config::new());
-        assert!(decl.contains("target_args?") && decl.contains("family?"), "{decl}");
+        assert!(decl.contains("target_args?") && decl.contains("family?") && decl.contains("drafts?: boolean"), "{decl}");
     }
 
     /// The TypeScript of the wire between a turn and the app that calls it

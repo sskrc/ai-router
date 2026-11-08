@@ -217,6 +217,13 @@ impl HostToolSet {
         self.find(name).is_some_and(|entry| entry.spec.reads)
     }
 
+    /// The tools whose calls the screen is shown as they are written: the
+    /// apps' that say they write a file's text (`HostToolSpec::drafts`). The
+    /// wire drafts these and no other: the chat names none of an app's tools.
+    pub fn drafted(&self) -> Drafted {
+        Drafted::of(self.entries.iter().filter(|entry| entry.spec.drafts).map(|entry| entry.spec.name.clone()))
+    }
+
     /// The tools as the turn offers them, after the built-in ones. A deferred
     /// one says so (`ToolDef::defer`); the others are given in full.
     pub fn definitions(&self) -> Vec<ToolDef> {
