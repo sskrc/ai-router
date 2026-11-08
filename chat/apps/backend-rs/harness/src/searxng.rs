@@ -1,6 +1,6 @@
 use super::*;
 use ai_contract::ai_services::ServiceKind;
-use ai_router_client::search::{SearchRequest, SearchResult};
+use ai_router_client::search::{SearchAnswer, SearchInfobox, SearchInstantAnswer, SearchRequest};
 
 /// The chat's own web search (architecture-review-web-search-2026-10-18.md): a
 /// built-in tool, not an MCP server's, so a real MCP server named "searxng" is
@@ -22,10 +22,12 @@ pub static SEARXNG_ENV_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::c
 /// (`attach_thumbnails`).
 #[async_trait::async_trait]
 pub trait RouterSearch: Send + Sync {
-    /// The results; `Err` with AI-Router's code of why not (`rate_limited`,
-    /// `unavailable`, `invalid_categories`, ...): never its message, nor an
-    /// address.
-    async fn search(&self, request: &SearchRequest) -> Result<Vec<SearchResult>, String>;
+    /// The results and what SearXNG said besides them (its answers, infoboxes
+    /// and suggestions: `ai-router-client`'s `search_answer`,
+    /// ai-router-web-search-w9-2026-11-08.md); `Err` with AI-Router's code of
+    /// why not (`rate_limited`, `unavailable`, `invalid_categories`, ...): never
+    /// its message, nor an address.
+    async fn search(&self, request: &SearchRequest) -> Result<SearchAnswer, String>;
 }
 
 /// Where a turn's web search goes (step 1 of section 3 of
@@ -164,10 +166,12 @@ pub async fn run_web_search(
         .cloned()
         .unwrap_or_default();
 
+    // A result without an address it can give is no result (as AI-Router's search
+    // leaves it out), so the results shown are the first that have one.
     let top_results = results
         .iter()
-        .take(max_results)
         .filter_map(parse_result)
+        .take(max_results)
         .collect::<Vec<_>>();
 
     let mut seen_image_urls = HashSet::new();
@@ -202,26 +206,16 @@ pub async fn run_web_search(
         }
     }
 
-    let answer_values = answers
-        .iter()
-        .take(3)
-        .map(|value| Value::String(clean_text_value(value, 240)))
-        .collect::<Vec<_>>();
+    // Read as AI-Router's search reads them (`answer_of` and the rest are its
+    // copies), so the summary is the same whichever way the search went.
+    let answer_values = answers.iter().filter_map(answer_of).take(ANSWERS_MAX).collect::<Vec<_>>();
     let correction_values = corrections
         .iter()
         .take(3)
         .map(|value| Value::String(clean_text_value(value, 160)))
         .collect::<Vec<_>>();
-    let suggestion_values = suggestions
-        .iter()
-        .take(5)
-        .map(|value| Value::String(clean_text_value(value, 160)))
-        .collect::<Vec<_>>();
-    let infobox_values = infoboxes
-        .iter()
-        .take(3)
-        .filter_map(parse_infobox)
-        .collect::<Vec<_>>();
+    let suggestion_values = suggestions.iter().filter_map(suggestion_of).take(SUGGESTIONS_MAX).collect::<Vec<_>>();
+    let infobox_values = infoboxes.iter().filter_map(infobox_of).take(INFOBOXES_MAX).collect::<Vec<_>>();
     let unresponsive_values = unresponsive_engines
         .iter()
         .take(5)
@@ -358,11 +352,13 @@ pub fn router_categories(asked: &str) -> Vec<String> {
     categories
 }
 
-/// One search through AI-Router, its results in SearXNG's own shape, so the
-/// summary, the pictures and the thumbnails are made of them as of SearXNG's
-/// answer. AI-Router answers the results alone: what SearXNG says besides them
-/// (its answers, infoboxes, suggestions, corrections, the engines that did not
-/// answer) is not there, and the summary says none.
+/// One search through AI-Router, its answer in SearXNG's own shape (the shape of
+/// the version AI-Router's installer pins: an answer's text is `answer`, an
+/// infobox's title `infobox` and its page `id`), so the summary, the pictures and
+/// the thumbnails are made of it as of SearXNG's answer, and read the same way.
+/// AI-Router answers the results, SearXNG's answers, infoboxes and suggestions
+/// (ai-router-web-search-w9-2026-11-08.md); its corrections and the engines that
+/// did not answer are not there, and the summary says none.
 pub async fn router_search_payload(router: &dyn RouterSearch, query: &str, categories: &[String], language: &str, time_range: &str, count: usize) -> Result<Value, String> {
     // The words as they were written (AI-Router takes 512 characters, and no control characters).
     let words: String = normalize_whitespace(&query.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect::<String>()).chars().take(512).collect();
@@ -375,8 +371,9 @@ pub async fn router_search_payload(router: &dyn RouterSearch, query: &str, categ
         ..SearchRequest::default()
     };
     // AI-Router's code alone, when it is one: neither its message nor an address reaches the model.
-    let results = router.search(&request).await.map_err(|code| format!("web search failed: AI-Router answered {}", plain_code(&code).unwrap_or("an error")))?;
-    let results: Vec<Value> = results
+    let answer = router.search(&request).await.map_err(|code| format!("web search failed: AI-Router answered {}", plain_code(&code).unwrap_or("an error")))?;
+    let results: Vec<Value> = answer
+        .results
         .into_iter()
         .map(|result| {
             json!({
@@ -390,7 +387,9 @@ pub async fn router_search_payload(router: &dyn RouterSearch, query: &str, categ
             })
         })
         .collect();
-    Ok(json!({"results": results}))
+    let answers: Vec<Value> = answer.answers.into_iter().map(|said| json!({"answer": said.text, "url": said.url})).collect();
+    let infoboxes: Vec<Value> = answer.infoboxes.into_iter().map(|infobox| json!({"infobox": infobox.title, "content": infobox.content, "id": infobox.url})).collect();
+    Ok(json!({"results": results, "answers": answers, "infoboxes": infoboxes, "suggestions": answer.suggestions}))
 }
 
 /// How many thumbnails are fetched at once, the most one may weigh, how long
@@ -499,10 +498,85 @@ pub async fn fetch_thumbnail(
 /// backend's memory (open-research-priority-fixes-2026-10-26.md).
 pub const SEARXNG_RESPONSE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
+/// How many of SearXNG's answers, infoboxes and suggestions the model is told,
+/// and how long each may be: as AI-Router's search answers them
+/// (`router/src/search/searxng.rs`, a copy kept the same: repo-split-2026-11-02.md),
+/// so the summary is the same whichever way the search went.
+const ANSWERS_MAX: usize = 3;
+const ANSWER_CHARS: usize = 240;
+const INFOBOXES_MAX: usize = 3;
+const INFOBOX_TITLE_CHARS: usize = 120;
+const INFOBOX_CONTENT_CHARS: usize = 220;
+const SUGGESTIONS_MAX: usize = 5;
+const SUGGESTION_CHARS: usize = 160;
+/// The longest address a result may give: a longer one is dropped, not cut.
+const URL_MAX_CHARS: usize = 2048;
+
+/// The text of a page SearXNG found, tidied for the model: no markup, its
+/// entities read, no control character (a stranger's text: as AI-Router's search
+/// tidies it), the spaces made single, cut to `limit` characters.
 pub fn clean_text(value: &str, limit: usize) -> String {
     let text = html_unescape_basic(&strip_html_tags(value));
+    let text: String = text.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
     let normalized = normalize_whitespace(&text);
     trim_text(&normalized, limit)
+}
+
+/// One of SearXNG's answers to the words; none without a text. An answer is an
+/// object whose text is `answer` (the ones of other shapes, a weather or
+/// translations, have none and are not told) or, from an older SearXNG, the
+/// text itself. AI-Router's `answer_of`.
+pub fn answer_of(item: &Value) -> Option<SearchInstantAnswer> {
+    let (text, url) = match item {
+        Value::String(text) => (clean_text(text, ANSWER_CHARS), None),
+        Value::Object(obj) => (clean_text(obj.get("answer")?.as_str()?, ANSWER_CHARS), address(obj.get("url"))),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(SearchInstantAnswer { text, url })
+}
+
+/// One of SearXNG's infoboxes; none with neither a title nor a text. Its title is
+/// `infobox` (`label` or `title` of another version of SearXNG's; the pinned one's
+/// `title` is empty), its page `id` (an address when the engine is Wikipedia or
+/// Wikidata) or else the first address of `urls`. AI-Router's `infobox_of`, which
+/// reads `infobox` and `content` alone.
+pub fn infobox_of(item: &Value) -> Option<SearchInfobox> {
+    let obj = item.as_object()?;
+    let title = field_clean_any(obj, &["infobox", "label", "title"], INFOBOX_TITLE_CHARS);
+    let content = field_clean_any(obj, &["content", "description"], INFOBOX_CONTENT_CHARS);
+    if title.is_empty() && content.is_empty() {
+        return None;
+    }
+    let listed = || obj.get("urls")?.as_array()?.iter().find_map(|link| address(link.get("url")));
+    Some(SearchInfobox { title, content, url: address(obj.get("id")).or_else(listed) })
+}
+
+/// One of SearXNG's suggestions (other words to search for); none when it is not
+/// a text or is empty. AI-Router's `suggestion_of`.
+pub fn suggestion_of(item: &Value) -> Option<String> {
+    Some(clean_text(item.as_str()?, SUGGESTION_CHARS)).filter(|text| !text.is_empty())
+}
+
+/// An address of a page SearXNG found: an absolute http or https URL as SearXNG
+/// gave it (one without a scheme, `//host/...`, taken as https), no longer than
+/// [`URL_MAX_CHARS`] and without spaces or control characters. AI-Router's
+/// `address`: what is not one is not given to the model, nor fetched.
+pub fn address(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    let text = match text.strip_prefix("//") {
+        Some(rest) => format!("https://{rest}"),
+        None => text.to_string(),
+    };
+    if text.is_empty() || text.chars().count() > URL_MAX_CHARS || text.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return None;
+    }
+    let parsed = url::Url::parse(&text).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some()).then_some(text)
+}
+
+/// The first of `keys` of `obj` that is an [`address`].
+fn address_any(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| address(obj.get(*key)))
 }
 
 pub fn clean_text_value(value: &Value, limit: usize) -> String {
@@ -557,21 +631,22 @@ pub fn normalize_time_range(value: &str) -> String {
     }
 }
 
+/// One result as the model is told it; none without an [`address`] (as
+/// AI-Router's search leaves it out). The title falls back to the address, the
+/// thumbnail to the picture; a picture's address is given only when it is one.
 pub fn parse_result(item: &Value) -> Option<Value> {
     let obj = item.as_object()?;
+    let url = address(obj.get("url"))?;
     let engines = engine_text(obj);
-    let image_url = field_clean_any(obj, &["img_src", "image_url"], 500);
+    let image_url = address_any(obj, &["img_src", "image_url"]).unwrap_or_default();
     // SearXNG names an image result's small picture `thumbnail_src`, which was
     // not read: an image search had no thumbnail but the full picture
     // (ai-router-web-search-w1-2026-11-07.md). AI-Router's search reads it so too.
-    let thumbnail_url = field_clean_any(
-        obj,
-        &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"],
-        500,
-    );
+    let thumbnail_url = address_any(obj, &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"]).unwrap_or_default();
+    let title = field_clean_any(obj, &["title"], 160);
     Some(json!({
-        "title": field_clean_any(obj, &["title", "url"], 160),
-        "url": field_clean_any(obj, &["url"], 500),
+        "title": if title.is_empty() { url.clone() } else { title },
+        "url": url,
         "snippet": field_clean_any(obj, &["content", "snippet"], 360),
         "engine": engines,
         "category": field_clean_any(obj, &["category"], 40),
@@ -582,19 +657,13 @@ pub fn parse_result(item: &Value) -> Option<Value> {
     }))
 }
 
+/// One picture of the results; none without a picture's [`address`]. The page is
+/// given only when it is an address too.
 pub fn parse_image_result(item: &Value) -> Option<Value> {
     let obj = item.as_object()?;
-    let image_url = field_clean_any(
-        obj,
-        &["img_src", "image_url", "thumbnail_src", "thumbnail", "thumbnail_url"],
-        500,
-    );
-    let page_url = field_clean_any(obj, &["url", "page_url"], 500);
-    let thumbnail_url = field_clean_any(
-        obj,
-        &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"],
-        500,
-    );
+    let image_url = address_any(obj, &["img_src", "image_url", "thumbnail_src", "thumbnail", "thumbnail_url"]).unwrap_or_default();
+    let page_url = address_any(obj, &["url", "page_url"]).unwrap_or_default();
+    let thumbnail_url = address_any(obj, &["thumbnail_src", "thumbnail", "thumbnail_url", "img_src", "image_url"]).unwrap_or_default();
     if image_url.is_empty() && thumbnail_url.is_empty() {
         return None;
     }
@@ -650,20 +719,6 @@ pub fn collect_image_results(
     image_results
 }
 
-pub fn parse_infobox(item: &Value) -> Option<Value> {
-    let obj = item.as_object()?;
-    let title = field_clean_any(obj, &["label", "title"], 120);
-    let content = field_clean_any(obj, &["content", "description"], 220);
-    if title.is_empty() && content.is_empty() {
-        None
-    } else {
-        Some(json!({
-            "title": title,
-            "content": content,
-        }))
-    }
-}
-
 pub fn engine_text(obj: &Map<String, Value>) -> String {
     if let Some(engines) = obj.get("engines").and_then(Value::as_array) {
         return engines
@@ -695,10 +750,10 @@ pub fn searxng_summary(
     language: &str,
     time_range: &str,
     safesearch: i64,
-    answers: &[Value],
+    answers: &[SearchInstantAnswer],
     corrections: &[Value],
-    suggestions: &[Value],
-    infoboxes: &[Value],
+    suggestions: &[String],
+    infoboxes: &[SearchInfobox],
     top_results: &[Value],
     total_results: usize,
     image_results: &[Value],
@@ -727,7 +782,10 @@ pub fn searxng_summary(
         lines.push(String::new());
         lines.push("Answer:".to_string());
         for answer in answers {
-            lines.push(format!("- {}", answer.as_str().unwrap_or("")));
+            lines.push(format!("- {}", answer.text));
+            if let Some(url) = &answer.url {
+                lines.push(format!("  URL: {url}"));
+            }
         }
     }
 
@@ -743,22 +801,23 @@ pub fn searxng_summary(
         lines.push(String::new());
         lines.push("Suggestions:".to_string());
         for suggestion in suggestions {
-            lines.push(format!("- {}", suggestion.as_str().unwrap_or("")));
+            lines.push(format!("- {suggestion}"));
         }
     }
 
     if !infoboxes.is_empty() {
         lines.push(String::new());
         lines.push("Infoboxes:".to_string());
-        for infobox in infoboxes {
-            let title = infobox.get("title").and_then(Value::as_str).unwrap_or("");
-            let content = infobox.get("content").and_then(Value::as_str).unwrap_or("");
+        for SearchInfobox { title, content, url } in infoboxes {
             if title.is_empty() {
                 lines.push(format!("- {content}"));
             } else if content.is_empty() {
                 lines.push(format!("- {title}"));
             } else {
                 lines.push(format!("- {title}: {content}"));
+            }
+            if let Some(url) = url {
+                lines.push(format!("  URL: {url}"));
             }
         }
     }
@@ -870,6 +929,7 @@ pub fn searxng_summary(
 mod tests {
     use super::*;
     use crate::testing::{test_chat_with_images, AllUp};
+    use ai_router_client::search::SearchResult;
 
     /// SearXNG's answer, read as both copies read it (this test is the same in
     /// AI-Router's `router/src/search/searxng.rs`): the markup taken out of the text
@@ -909,21 +969,160 @@ mod tests {
         assert_eq!((read["thumbnail_url"].as_str(), read["image_url"].as_str()), (Some("https://thumbs.example.com/cat.jpg"), Some("https://pics.example.com/cat.jpg")));
     }
 
+    /// A stranger's text passes on no control character, a result's as SearXNG's
+    /// answers', infoboxes' and suggestions'; what has no text is none. The lines
+    /// past the first are AI-Router's `router/src/search/searxng.rs` test of the
+    /// same name, as they are written there (its first reads a result as AI-Router
+    /// answers one).
+    #[test]
+    fn the_text_passes_on_no_control_character() {
+        let result = parse_result(&json!({"title": "a\u{0}b\u{1b}[2Jc\u{85}d", "url": "https://x.example.com/", "content": "\u{7f}line\u{9b}", "engine": "goo\u{8}gle"})).unwrap();
+        assert_eq!((result["title"].as_str(), result["snippet"].as_str(), result["engine"].as_str()), (Some("a b [2Jc d"), Some("line"), Some("goo gle")));
+        assert_eq!(answer_of(&json!({"answer": "4\u{0}2", "url": "https://x.example.com/\u{0}"})), Some(SearchInstantAnswer { text: "4 2".to_string(), url: None }));
+        assert_eq!(infobox_of(&json!({"infobox": "\u{1b}t", "content": "c\u{7}"})).map(|infobox| (infobox.title, infobox.content)), Some(("t".to_string(), "c".to_string())));
+        assert_eq!(suggestion_of(&json!("s\u{0}\u{0}t")).as_deref(), Some("s t"));
+        for none in [json!(null), json!(4), json!({"answer": 4}), json!({"answer": ""}), json!({"answer": "<b></b>\u{0}"}), json!(["a"])] {
+            assert_eq!(answer_of(&none), None, "{none}");
+        }
+        for none in [json!(null), json!("an infobox"), json!({"infobox": "\u{0}", "content": "<p></p>", "id": "https://x.example.com/"})] {
+            assert_eq!(infobox_of(&none), None, "{none}");
+        }
+        for none in [json!(null), json!(4), json!({"suggestion": "s"}), json!(" \u{0} ")] {
+            assert_eq!(suggestion_of(&none), None, "{none}");
+        }
+    }
+
+    /// A result is told with an address it can give, or not at all; a picture's
+    /// address only when it is one, a scheme's missing one as https.
+    #[test]
+    fn a_result_is_told_with_an_address_it_can_give() {
+        let image = json!({"title": "a cat", "url": "https://pics.example.com/page", "img_src": "https://pics.example.com/cat.jpg", "thumbnail_src": "//thumbs.example.com/cat.jpg"});
+        let read = parse_result(&image).unwrap();
+        assert_eq!((read["image_url"].as_str(), read["thumbnail_url"].as_str()), (Some("https://pics.example.com/cat.jpg"), Some("https://thumbs.example.com/cat.jpg")));
+        let untitled = parse_result(&json!({"url": "https://x.example.com/", "img_src": "data:image/png;base64,AAAA"})).unwrap();
+        assert_eq!((untitled["title"].as_str(), untitled["image_url"].as_str(), untitled["thumbnail_url"].as_str()), (Some("https://x.example.com/"), Some(""), Some("")), "a data: address is not given");
+        for bad in [json!({"title": "no address"}), json!({"url": "javascript:alert(1)"}), json!({"url": "ftp://x.example.com/"}), json!({"url": "/relative"}), json!({"url": "https://x.example.com/a b"}), json!({"url": format!("https://x.example.com/{}", "a".repeat(2048))})] {
+            assert_eq!(parse_result(&bad), None, "{bad}");
+        }
+        assert_eq!(parse_image_result(&json!({"url": "https://x.example.com/", "img_src": "javascript:x"})), None, "no picture it can give");
+    }
+
+    /// SearXNG's answer as the version AI-Router's installer pins writes it
+    /// (`2026.11.6-ac11e14c5`): an answer is an object whose text is `answer` (a
+    /// weather has none; an older SearXNG's is a string), an infobox's title is
+    /// `infobox` with an empty `title`, its page `id` or else the first address of
+    /// `urls`. Five answers, five infoboxes and nine suggestions, some not text,
+    /// some with control characters, markup or addresses that are none.
+    fn pinned_answer() -> Value {
+        json!({
+            "results": [
+                {"title": "<b>Rust</b>", "url": "https://www.rust-lang.org/", "content": "A language\u{0} empowering everyone", "engine": "google", "engines": ["google"]},
+                {"title": "Rust book", "url": "https://doc.rust-lang.org/book/", "content": "The book", "engine": "bing", "engines": ["bing"]}
+            ],
+            "answers": [
+                {"answer": "<b>42</b> &amp; more\u{0}", "url": "https://calc.example.com/", "engine": "calc", "template": "answer/legacy.html"},
+                {"weather": {"location": "Tokyo"}, "engine": "wttr"},
+                "古い形の答え",
+                {"answer": "x".repeat(300), "url": "javascript:alert(1)"},
+                {"answer": "四つ目の答え"}
+            ],
+            "infoboxes": [
+                {"infobox": "Rust (programming language)", "title": "", "content": "<p>A language</p>\u{1b}[2J", "id": "https://en.wikipedia.org/wiki/Rust_(programming_language)", "engine": "wikipedia"},
+                {"infobox": "錆", "title": "", "content": "辞書", "id": "jisho:錆", "urls": [{"title": "x", "url": "ftp://x.example.com/"}, {"title": "Jisho", "url": "https://jisho.org/word/錆"}]},
+                {"infobox": "", "title": "", "content": "<p></p>"},
+                {"infobox": "T".repeat(200), "title": "", "content": "C".repeat(300)},
+                {"infobox": "五つ目の箱", "title": "", "content": "c"}
+            ],
+            "suggestions": ["rust book", "", 7, null, "a\u{0}b", "s3", "s4", "s5", "s6"],
+            "corrections": [],
+            "unresponsive_engines": []
+        })
+    }
+
+    /// What AI-Router answers of [`pinned_answer`] (`POST /v1/search`, read by its
+    /// `answer_of`, `infobox_of` and `suggestion_of`).
+    fn routers_answer() -> SearchAnswer {
+        let result = |title: &str, url: &str, snippet: &str, engine: &str| SearchResult { title: title.into(), url: url.into(), snippet: snippet.into(), engine: engine.into(), ..SearchResult::default() };
+        SearchAnswer {
+            results: vec![result("Rust", "https://www.rust-lang.org/", "A language empowering everyone", "google"), result("Rust book", "https://doc.rust-lang.org/book/", "The book", "bing")],
+            answers: vec![
+                SearchInstantAnswer { text: "42 & more".into(), url: Some("https://calc.example.com/".into()) },
+                SearchInstantAnswer { text: "古い形の答え".into(), url: None },
+                SearchInstantAnswer { text: "x".repeat(240), url: None },
+            ],
+            infoboxes: vec![
+                SearchInfobox { title: "Rust (programming language)".into(), content: "A language [2J".into(), url: Some("https://en.wikipedia.org/wiki/Rust_(programming_language)".into()) },
+                SearchInfobox { title: "錆".into(), content: "辞書".into(), url: Some("https://jisho.org/word/錆".into()) },
+                SearchInfobox { title: "T".repeat(120), content: "C".repeat(220), url: None },
+            ],
+            suggestions: vec!["rust book".into(), "a b".into(), "s3".into(), "s4".into(), "s5".into()],
+        }
+    }
+
+    /// A SearXNG of the machine's that answers every search with `answer`.
+    async fn searxng_answering(answer: Value) -> String {
+        let app = axum::Router::new().route("/search", axum::routing::get(move || std::future::ready(axum::Json(answer.clone()))));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{address}")
+    }
+
+    /// What SearXNG says besides the results reaches the model as the pinned
+    /// version writes it: an answer's text (not the JSON of its object), an
+    /// infobox's title and page, the suggestions that are text; as many and as
+    /// long as AI-Router answers them, with no control character and no address
+    /// that is none. Through AI-Router's search (its `search_answer`) the model is
+    /// told the same, line for line.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_searxng_says_besides_reads_the_same_whichever_way_the_search_went() {
+        let url = searxng_answering(pinned_answer()).await;
+        let deployment = FixedDeployment { search: SearchConfig { enabled: true, url, ..SearchConfig::default() }, ..FixedDeployment::default() };
+        let direct = ChatContext { chat: Arc::new(ChatState::new(Arc::new(deployment.clone()))), liveness: Arc::new(AllUp { deployment }), ..crate::testing::test_chat().context };
+        let args = json!({"query": "rust"});
+        let told = run_web_search(&direct, &args, "c1", 0, None).await.unwrap().content;
+
+        for line in [
+            "Answer:\n- 42 & more\n  URL: https://calc.example.com/\n- 古い形の答え\n",
+            "Infoboxes:\n- Rust (programming language): A language [2J\n  URL: https://en.wikipedia.org/wiki/Rust_(programming_language)\n- 錆: 辞書\n  URL: https://jisho.org/word/錆\n",
+            "Suggestions:\n- rust book\n- a b\n- s3\n- s4\n- s5\n\n",
+            "1. Rust\n   URL: https://www.rust-lang.org/\n   Snippet: A language empowering everyone",
+        ] {
+            assert!(told.contains(line), "{line:?} in {told}");
+        }
+        assert!(told.contains(&format!("\n- {}\n", "x".repeat(240))) && !told.contains(&"x".repeat(241)), "an answer is 240 characters at most: {told}");
+        assert!(told.contains(&format!("- {}: {}\n", "T".repeat(120), "C".repeat(220))), "an infobox's title 120, its text 220: {told}");
+        for not in ["四つ目", "五つ目", "s6", "javascript:", "\"answer\"", "weather", "Tokyo", "ftp://", "jisho:", "\n- 7"] {
+            assert!(!told.contains(not), "{not:?} in {told}");
+        }
+        assert!(!told.chars().any(|ch| ch.is_control() && ch != '\n'), "no control character: {told:?}");
+
+        let router = Arc::new(FakeSearch { answer: Some(routers_answer()), ..FakeSearch::default() });
+        let through = run_web_search(&through(router, Some(true)), &args, "c1", 0, None).await.unwrap().content;
+        assert_eq!(through, told, "the same summary through AI-Router's search");
+    }
+
     /// AI-Router's search, as the turn's app answers it: what it was asked, and
     /// what it says.
     #[derive(Default)]
     struct FakeSearch {
         asked: std::sync::Mutex<Vec<SearchRequest>>,
         refusal: Option<&'static str>,
+        /// What it answers; none: one result.
+        answer: Option<SearchAnswer>,
     }
 
     #[async_trait::async_trait]
     impl RouterSearch for FakeSearch {
-        async fn search(&self, request: &SearchRequest) -> Result<Vec<SearchResult>, String> {
+        async fn search(&self, request: &SearchRequest) -> Result<SearchAnswer, String> {
             self.asked.lock().unwrap().push(request.clone());
-            match self.refusal {
-                Some(code) => Err(code.to_string()),
-                None => Ok(vec![SearchResult { title: "灯台".into(), url: "https://example.com/a".into(), snippet: "海の".into(), engine: "google".into(), thumbnail_url: Some("https://example.com/t.jpg".into()), ..SearchResult::default() }]),
+            match (self.refusal, &self.answer) {
+                (Some(code), _) => Err(code.to_string()),
+                (None, Some(answer)) => Ok(answer.clone()),
+                (None, None) => Ok(SearchAnswer {
+                    results: vec![SearchResult { title: "灯台".into(), url: "https://example.com/a".into(), snippet: "海の".into(), engine: "google".into(), thumbnail_url: Some("https://example.com/t.jpg".into()), ..SearchResult::default() }],
+                    ..SearchAnswer::default()
+                }),
             }
         }
     }

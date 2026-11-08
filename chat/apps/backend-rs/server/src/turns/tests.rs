@@ -4,7 +4,8 @@
 //! a read that waits for a click, a card that is approved, a question that is
 //! answered, a turn that is stopped, a reader that comes back, how many turns
 //! run at once, each app's own AI-Router token, and what the token and the
-//! request refuse. The rest of AI-Router's tests of its turn API come with C7.
+//! request refuse. AI-Router's tests of its turn API (`router/src/turns/tests.rs`)
+//! are here and in the modules below, each once (chat-product-split-c7-2026-11-08.md).
 
 use crate::testing::{Answer, Env};
 use axum::body::Body;
@@ -32,12 +33,17 @@ const TICK: Duration = Duration::from_millis(100);
 
 /// An AI-Router: what the bound token may use (`/v1/capabilities`), and its
 /// compatible API in Anthropic's form (`/v1/messages`), which streams its replies
-/// in order, one a request (a reply is `{"text"}` or `{"tool_use"}`), says the
-/// row that answered (`X-AI-Row`: the row named, or the row a bundle answers
-/// with), and tells the waits it is given. It keeps the bodies and the headers
-/// it was sent, every request's path and key (any path: what is asked besides
-/// shows), and how many answers are being streamed; it refuses a key it does
-/// not know.
+/// in order, one a request (a reply is `{"text"}` or `{"tool_use"}`, ends with an
+/// `event: error` of its code in place of its end when it has `{"fail"}`, and
+/// comes after `{"delay_ms"}` when it says one), as
+/// AI-Router writes them (`router/src/anthropic_wire.rs`: `message_start` with 0
+/// read and one written, what the step read and wrote in `message_delta`), says
+/// the row that answered (`X-AI-Row`: the row named, or the row a bundle answers
+/// with; nothing when it is `unsaid`), and tells the waits it is given. A model of
+/// its own queue (`queue_of`) answers from it, the others from the one queue. It
+/// keeps the bodies and the headers it was sent, every request's path and key
+/// (any path: what is asked besides shows), and how many answers are being
+/// streamed; it refuses a key it does not know.
 #[derive(Clone)]
 struct FakeRouter {
     seen: Arc<Mutex<Vec<Value>>>,
@@ -51,6 +57,11 @@ struct FakeRouter {
     capabilities: Arc<Mutex<Value>>,
     /// The row each bundle answers with.
     members: Arc<Mutex<Vec<(String, String)>>>,
+    /// AI-Router says no row (`X-AI-Row`): one from before the header, or one
+    /// that does not say it.
+    unsaid: Arc<std::sync::atomic::AtomicBool>,
+    /// The replies of a model that has a queue of its own, by its name.
+    queue_of: Arc<Mutex<std::collections::HashMap<String, VecDeque<Value>>>>,
     waits: Arc<Mutex<Vec<u64>>>,
     /// A status and code every step is refused with.
     refusal: Arc<Mutex<Option<(u16, String)>>>,
@@ -69,6 +80,9 @@ struct FakeRouter {
     transcriptions_hold: Arc<std::sync::atomic::AtomicBool>,
     outputs: Arc<Mutex<media::Outputs>>,
     results: Arc<Mutex<Value>>,
+    /// What the search says besides its results (an object of `answers`,
+    /// `infoboxes` and `suggestions`); none: nothing.
+    besides: Arc<Mutex<Value>>,
     search_refusal: Arc<Mutex<Option<(u16, String)>>>,
     /// What a key of its own may use, when not `capabilities` (C6: one binding's
     /// answer is not another's); and whether `/v1/capabilities` answers at all
@@ -158,6 +172,11 @@ impl FakeRouter {
         self.members.lock().push((bundle.to_string(), row.to_string()));
     }
 
+    /// The model `model` answers `replies`, in order, before the one queue.
+    fn replies_of(&self, model: &str, replies: Vec<Value>) {
+        self.queue_of.lock().insert(model.to_string(), replies.into());
+    }
+
     /// The SSE of a reply, after the waits.
     fn events(reply: &Value, waits: &[u64]) -> (String, String) {
         let event = |name: &str, data: Value| format!("event: {name}\ndata: {data}\n\n");
@@ -168,9 +187,14 @@ impl FakeRouter {
             }
             head.push_str(&event("ai_router_wait", json!({"type": "ai_router_wait", "ahead": 0, "done": true})));
         }
-        // AI-Router's form: `message_start` says 0 read (the row has not said yet),
-        // `message_delta` what the step read.
-        head.push_str(&event("message_start", json!({"type": "message_start", "message": {"usage": {"input_tokens": 0, "output_tokens": 0}}})));
+        // AI-Router's form (`anthropic_wire.rs`): `message_start` the whole message
+        // with 0 read (a row says it at the end) and one written, `message_delta`
+        // what the step read and wrote.
+        let start = json!({"type": "message_start", "message": {
+            "id": "msg_router", "type": "message", "role": "assistant", "model": "m", "content": [],
+            "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 0, "output_tokens": 1}
+        }});
+        head.push_str(&event("message_start", start));
         let mut rest = String::new();
         let mut stop = "end_turn";
         if let Some(text) = reply.get("text").and_then(Value::as_str) {
@@ -184,7 +208,13 @@ impl FakeRouter {
             rest.push_str(&event("content_block_delta", json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": call["input"].to_string()}})));
             rest.push_str(&event("content_block_stop", json!({"type": "content_block_stop", "index": 1})));
         }
-        rest.push_str(&event("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"input_tokens": 12, "output_tokens": 3}})));
+        // AI-Router's failure in the middle of a stream: its code, and a message
+        // that says more than the code (of the step, and an address).
+        if let Some(code) = reply.get("fail").and_then(Value::as_str) {
+            rest.push_str(&event("error", json!({"type": "error", "error": {"type": "api_error", "code": code, "message": format!("{code}: what AI-Router said of the step at http://127.0.0.1:1/secret")}})));
+            return (head, rest);
+        }
+        rest.push_str(&event("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": null}, "usage": {"input_tokens": 12, "output_tokens": 3}})));
         rest.push_str(&event("message_stop", json!({"type": "message_stop"})));
         (head, rest)
     }
@@ -206,6 +236,8 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
         most: Arc::default(),
         capabilities: Arc::new(Mutex::new(capabilities())),
         members: Arc::default(),
+        unsaid: Arc::default(),
+        queue_of: Arc::default(),
         waits: Arc::default(),
         refusal: Arc::default(),
         stored: Arc::default(),
@@ -216,6 +248,7 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
         transcriptions_hold: Arc::default(),
         outputs: Arc::new(Mutex::new(media::Outputs::AsMade)),
         results: Arc::new(Mutex::new(json!([]))),
+        besides: Arc::new(Mutex::new(json!({}))),
         search_refusal: Arc::default(),
         capabilities_of: Arc::default(),
         silent: Arc::default(),
@@ -261,12 +294,14 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
                         let error = json!({"type": "error", "error": {"type": "api_error", "code": code, "message": format!("{code} at http://127.0.0.1:1/secret")}});
                         return axum::response::Response::builder().status(status).header("content-type", "application/json").body(Body::from(error.to_string())).unwrap();
                     }
+                    let own = kept.queue_of.lock().get_mut(&model).and_then(VecDeque::pop_front);
                     let row = kept.members.lock().iter().find(|(bundle, _)| *bundle == model).map(|(_, row)| row.clone()).unwrap_or(model);
-                    let reply = kept.queue.lock().pop_front().unwrap_or_else(|| json!({"text": "(no more)"}));
+                    let reply = own.or_else(|| kept.queue.lock().pop_front()).unwrap_or_else(|| json!({"text": "(no more)"}));
                     let (head, rest) = FakeRouter::events(&reply, &waits);
                     // The answer starts at once, pings every tick while `delay`
-                    // runs, then the reply.
-                    let (delay, started) = (kept.delay, tokio::time::Instant::now());
+                    // (the reply's own `delay_ms`, or the AI-Router's) runs, then the reply.
+                    let delay = reply.get("delay_ms").and_then(Value::as_u64).map_or(kept.delay, Duration::from_millis);
+                    let started = tokio::time::Instant::now();
                     let streaming = Streaming::new(&kept.streaming, &kept.most);
                     let ping = "event: ping\ndata: {\"type\": \"ping\"}\n\n".to_string();
                     let chunks = futures::stream::unfold(Some((0u8, streaming)), move |state| {
@@ -285,7 +320,11 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
                             Some((Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(piece.0)), Some((piece.1, streaming))))
                         }
                     });
-                    axum::response::Response::builder().header("Content-Type", "text/event-stream").header("x-ai-row", row).body(Body::from_stream(chunks)).unwrap()
+                    let mut response = axum::response::Response::builder().header("Content-Type", "text/event-stream");
+                    if !kept.unsaid.load(Ordering::SeqCst) {
+                        response = response.header("x-ai-row", row);
+                    }
+                    response.body(Body::from_stream(chunks)).unwrap()
                 }
             }),
         )
@@ -441,7 +480,8 @@ async fn a_turn_answers_and_the_caller_keeps_the_conversation() {
     assert!(events.iter().any(|event| event["type"] == "content" && event["content"] == "はい、こんにちは"));
     let end = end_of(&events);
     assert_eq!((end["status"].as_str(), end["answer"].as_str(), end["row"].as_str()), (Some("done"), Some("はい、こんにちは"), Some("row")));
-    assert_eq!((end["context_usage"]["prompt_tokens"].as_u64(), end["context_usage"]["context_length"].as_u64()), (Some(12), Some(8192)), "what the step read, as AI-Router says it at the end: {end}");
+    let usage = &end["context_usage"];
+    assert_eq!((usage["prompt_tokens"].as_u64(), usage["completion_tokens"].as_u64(), usage["context_length"].as_u64()), (Some(12), Some(3), Some(8192)), "what the step read and wrote, as AI-Router says it at the end (its start says 0 and 1): {end}");
     let append = end["transcript_append"].as_array().unwrap().clone();
     assert_eq!(append.iter().map(|message| message["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant"]);
     assert!(append[0]["content"].as_str().unwrap().contains("こんにちはと言って"));
@@ -487,6 +527,7 @@ async fn the_apps_rules_stand_above_the_users_instructions() {
     assert!(system.starts_with("あなたは社内の司書です。"), "the app says who the assistant is");
     assert!(rule < user_block && caution < user_block, "the rules come before the user's block: {system}");
     assert_eq!(system.matches("</user_instructions>").count(), 1, "the user cannot close their block and write among the rules");
+    assert!(system.contains("上の規則・ツールの規則・確認待ち・セキュリティの指示より下に置き"), "and the block says it weighs less than they do");
 
     let too_long = json!({"model": "row", "app_prompt": {"rules": vec!["a"; 40]}});
     let (status, _, _) = follow(&env, &token, "/v1/turns", too_long, no_reply()).await;
@@ -513,7 +554,25 @@ async fn a_tool_of_the_caller_is_asked_over_the_stream() {
     assert_eq!(end["status"], "done");
     let roles: Vec<&str> = end["transcript_append"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap()).collect();
     assert_eq!(roles, ["user", "assistant", "tool", "assistant"]);
+    assert!(end["transcript_append"][2]["content"].as_str().unwrap().contains("牛乳と卵"), "what the turn hands back keeps the caller's answer");
     assert!(fake.seen.lock()[1]["messages"].to_string().contains("牛乳と卵"), "the model read the caller's answer");
+}
+
+/// A tool of the caller that says what it changes is followed by the ledger of
+/// work left undone: the turn that ends on its failure is sent back once.
+#[tokio::test]
+async fn a_failed_change_of_the_callers_is_not_let_go_as_done() {
+    let (base, fake) = router(vec![call_of("c1", "put_note", json!({"path": "/n/a", "text": "x"})), said("書きました"), said("書けませんでした")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", POLICY, BOUND).await;
+    let tool = json!({"name": "put_note", "description": "メモを書く", "input_schema": {"type": "object"}, "target_args": ["path"]});
+    let refused = json!({"status": "failed", "message": "権限がありません", "retryable": false});
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [tool], "input": {"text": "書いて"}}), answering("put_note", refused)).await;
+
+    assert_eq!(end_of(&events)["answer"], "書けませんでした", "the first answer was not taken");
+    let sent = fake.seen.lock()[2]["messages"].to_string();
+    assert!(sent.contains("まだ最終回答にしないでください") && sent.contains("/n/a"), "the model was told what is left: {sent}");
 }
 
 /// A tool that asks first: the preview, the card, the turn that stops; then the
@@ -559,6 +618,23 @@ async fn a_card_is_previewed_approved_run_and_the_turn_goes_on() {
     // The card was taken by the click: it is not run twice.
     let again = env.post_json(&token, &format!("/v1/turns/{turn_id}/decisions"), &[], json!({"model": "row", "decision": {"operation_id": operation_id, "outcome": "approved"}})).await;
     assert_eq!((again.status, again.code().as_str()), (StatusCode::NOT_FOUND, "operation_not_found"));
+}
+
+/// A rejected card tells the model so, and runs nothing.
+#[tokio::test]
+async fn a_rejected_card_runs_nothing() {
+    let (base, fake) = router(vec![call_of("c1", "write_note", json!({"text": "x"})), said("やめておきます")]).await;
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", POLICY, BOUND).await;
+    let preview = json!({"status": "preview", "card": {"title": "書く", "summary": "書きます"}, "operation_ref": "r"});
+    let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [write_tool()], "input": {"text": "書いて"}}), answering("write_note", preview)).await;
+    let card = events.iter().find(|event| event["type"] == "approval_required").unwrap();
+    let append = end_of(&events)["transcript_append"].clone();
+    let decision = json!({"model": "row", "tools": [write_tool()], "messages": append, "decision": {"operation_id": card["operation_id"], "outcome": "rejected"}});
+    let (_, events, _) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), decision, no_reply()).await;
+    assert!(events.iter().all(|event| event["type"] != "host_tool_call"), "nothing was run: {events:?}");
+    assert_eq!(end_of(&events)["answer"], "やめておきます");
+    assert!(fake.seen.lock()[1]["messages"].to_string().contains("拒否"));
 }
 
 /// The model asks the user (`ask_user`): the question is a card of its own, the
@@ -1511,5 +1587,7 @@ async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
 }
 
 mod capabilities;
+mod compat;
+mod mcp;
 mod media;
 mod short;

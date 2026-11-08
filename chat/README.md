@@ -322,7 +322,9 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 
 #### Web 検索 (`web_search`)
 
-運用者のスイッチ `[harness] web_search` (既定 `true`) を切れば、どの道の Web 検索も出さず、呼ばれても動きません。入っていれば、`[harness] searxng_url` を書いた機械は、いつもその SearXNG を直に呼びます (AI-Router を使わない構成)。書いていなければ、結び付けた AI-Router のトークンが `search` を使えて答えるとき、AI-Router の `POST /v1/search` を通します (ページと SafeSearch の欄は無く、SearXNG の既定)。どちらでも、結果の画像のサムネイルはチャットサーバーが egress proxy (公開アドレスだけ) を通して取ります (AI-Router は結果の URL に取りに行かない)。AI-Router を通すと、SearXNG の答えのうち結果の並びだけが返り、`answers`・`infoboxes`・`suggestions`・`corrections`・答えなかったエンジンは要約に出ません。
+運用者のスイッチ `[harness] web_search` (既定 `true`) を切れば、どの道の Web 検索も出さず、呼ばれても動きません。入っていれば、`[harness] searxng_url` を書いた機械は、いつもその SearXNG を直に呼びます (AI-Router を使わない構成)。書いていなければ、結び付けた AI-Router のトークンが `search` を使えて答えるとき、AI-Router の `POST /v1/search` を通します (ページと SafeSearch の欄は無く、SearXNG の既定)。どちらでも、結果の画像のサムネイルはチャットサーバーが egress proxy (公開アドレスだけ) を通して取ります (AI-Router は結果の URL に取りに行かない)。
+
+モデルに渡す要約は、どちらの道でも同じ読み方で作ります (C7)。SearXNG の答え (`answers`) は文 (固定の版ではオブジェクトの `answer`、古い版では文字列) と出どころの URL を 3 つまで (240 字)、情報の箱 (`infoboxes`) は題 (固定の版では `infobox`) と本文とページを 3 つまで (題 120 字・本文 220 字)、ほかの検索の語の候補 (`suggestions`) は文字列を 5 つまで (160 字) です。数と長さは AI-Router の `/v1/search` と同じです。外のサイトの文なので、タグを除き、制御文字を空白にします。URL は `http`・`https` の絶対 URL (2,048 字まで、空白と制御文字なし) だけを渡し、そうでない結果は渡しません。AI-Router を通すときは、`ai-router-client` の `search_answer` で答え・情報の箱・候補も受けます。訂正 (`corrections`) と答えなかったエンジンは、AI-Router が返さないので、機械の SearXNG を直に呼ぶときだけ要約に出ます。
 
 ### 管理の CLI
 

@@ -926,6 +926,25 @@ mod tests {
         assert!(!off.search.enabled && !off.search.asks_searxng(), "switched off whatever the URL");
     }
 
+    /// The `[harness]` part of the file is read and held: the machine's SearXNG
+    /// (without its last `/`), the MCP roots, the steps' limits, and what is not
+    /// written is off; what is wrong with it stops the start. AI-Router's
+    /// `router/src/turns/tests.rs` test of the same name (without a URL the search
+    /// goes through AI-Router's here: the test above).
+    #[test]
+    fn the_harness_part_of_the_file_is_read_and_held() {
+        let config = Config::parse(&format!("{HEAD}[harness]\nsearxng_url = \"http://127.0.0.1:8080/\"\nmcp_roots = [\"/srv/shared\"]\n")).unwrap().harness;
+        let given = config.deployment(Duration::from_secs(60), Vec::new());
+        assert_eq!((given.search.enabled, given.search.url.as_str(), given.search.asks_searxng()), (true, "http://127.0.0.1:8080", true));
+        assert_eq!(given.mcp_roots, vec![serde_json::json!({"uri": "file:///srv/shared", "name": "shared"})]);
+        assert!(!given.mcp_enabled, "no server, no MCP");
+        assert_eq!((given.agent_max_steps, given.subagent_max_steps, given.mcp_timeout), (40, 12, Duration::from_secs(20)));
+        assert!(!given.sandbox.save_enabled && !given.trace.enabled, "nothing is saved into a folder, and no trace, unless written");
+        for bad in ["searxng_url = \"ftp://x\"", "mcp_roots = [\"relative\"]", "mcp_idle_seconds = 0", "mcp_timeout_seconds = 0", "searxng_timeout_seconds = 0", "unknown = 1", "trace.path = \"relative.log\"", "mcp_servers.docs = 1"] {
+            assert!(Config::parse(&format!("{HEAD}[harness]\n{bad}\n")).is_err(), "{bad}");
+        }
+    }
+
     /// The hosts a read may reach unasked are names and `*.` names of two labels or more; one that would be every site
     /// stops the start (RS-17).
     #[test]

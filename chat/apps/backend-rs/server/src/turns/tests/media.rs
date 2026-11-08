@@ -245,7 +245,10 @@ pub(super) fn services(app: axum::Router, fake: &FakeRouter) -> axum::Router {
                 if let Some((status, code)) = fake.search_refusal.lock().clone() {
                     return error_answer(status, &code);
                 }
-                axum::Json(json!({"results": fake.results.lock().clone()})).into_response()
+                // What SearXNG said besides the results, as AI-Router answers it (W9): there only when set.
+                let mut answer = fake.besides.lock().clone();
+                answer["results"] = fake.results.lock().clone();
+                axum::Json(answer).into_response()
             }
         }),
     )
@@ -693,7 +696,9 @@ async fn a_failure_of_ai_router_is_its_code_alone() {
 /// the model's words, the count, the categories as one name each, and a second
 /// search of the pictures. A result's thumbnail is fetched by the chat through
 /// the egress proxy, never by AI-Router, and an address that is not public is not
-/// fetched at all. What SearXNG says besides the results is not there.
+/// fetched at all. What SearXNG says besides the results (W9's answers,
+/// infoboxes and suggestions) is told as a search of the machine's own SearXNG
+/// tells it.
 #[tokio::test]
 async fn the_web_search_goes_through_ai_routers() {
     let (base, fake) = router(vec![call_of("c1", "web_search", json!({"query": "  灯台\tの  歴史 ", "categories": "general, social media", "max_results": 3, "language": "ja", "page": 4})), said("見つけました")]).await;
@@ -703,6 +708,11 @@ async fn the_web_search_goes_through_ai_routers() {
         {"title": "灯台の歴史", "url": "https://example.com/lighthouse", "snippet": "灯台は…", "engine": "google", "published": "2026-01-01"},
         {"title": "灯台の写真", "url": "https://example.com/photo", "snippet": "", "engine": "bing images", "thumbnail_url": thumbnail, "image_url": thumbnail}
     ]);
+    *fake.besides.lock() = json!({
+        "answers": [{"text": "灯台は光で船を導く", "url": "https://example.com/answer"}, {"text": "出どころの無い答え"}],
+        "infoboxes": [{"title": "灯台", "content": "航路標識の一つ", "url": "https://ja.wikipedia.org/wiki/灯台"}],
+        "suggestions": ["灯台 歴史 日本"]
+    });
     let env = media_env(&base, "");
     let token = env.bound_token("app", MEDIA, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の歴史を調べて"}}), no_reply()).await;
@@ -713,7 +723,15 @@ async fn the_web_search_goes_through_ai_routers() {
     assert_eq!(searches[1]["categories"], json!(["images"]), "the pictures: {searches:?}");
     let told = last_said(&fake);
     assert!(told.contains("https://example.com/lighthouse") && told.contains("灯台の歴史"), "{told}");
-    assert!(!told.contains("Answer:") && !told.contains("Suggestions:"));
+    let summary = end["content"].as_str().unwrap();
+    for line in [
+        "Answer:\n- 灯台は光で船を導く\n  URL: https://example.com/answer\n- 出どころの無い答え\n",
+        "Suggestions:\n- 灯台 歴史 日本\n",
+        "Infoboxes:\n- 灯台: 航路標識の一つ\n  URL: https://ja.wikipedia.org/wiki/灯台\n",
+    ] {
+        assert!(summary.contains(line), "{line:?} in {summary}");
+    }
+    assert!(told.contains("灯台は光で船を導く") && told.contains("航路標識の一つ"), "the model is told them: {told}");
     assert!(!fake.keys.lock().iter().any(|(path, _)| path.contains("thumb")), "the thumbnail at a private address was not fetched");
     assert!(end.get("images").is_none_or(|images| images.as_array().is_none_or(|images| images.iter().all(|image| image.get("thumbnail_id").is_none()))), "{end}");
 
@@ -738,6 +756,34 @@ async fn a_machines_own_searxng_is_asked_when_it_is_named() {
     assert_eq!(ended(&events, "web_search")["ok"], true);
     assert!(last_said(&fake).contains("https://example.org/direct"));
     assert!(!fake.called().iter().any(|call| call == "POST /v1/search"), "{:?}", fake.called());
+}
+
+// ------------------------------------------------------------------ view_image
+
+/// The model is shown a picture the user gave (`view_image`): the child that
+/// copies pictures makes the copy, and the copy is what the model is sent, never
+/// the bytes as they were sent (SC-25). AI-Router's `router/src/turns/tests.rs`
+/// test of the same name, with the tests' child (`CopyMaker`).
+#[tokio::test]
+async fn the_model_is_shown_a_copy_of_a_picture_the_user_gave() {
+    use base64::Engine;
+    let (base, fake) = router(Vec::new()).await;
+    let mut caps = media_capabilities();
+    caps["rows"][0]["images"] = json!(true);
+    fake.set_capabilities(caps);
+    let env = Env::seeing(&format!("[router]\nurl = \"{base}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\nconfirm_reads = false\n"), Arc::new(CopyMaker));
+    let token = env.bound_token("app", MEDIA, BOUND).await;
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a red picture";
+    let file = env.upload(&token, None, "red.png", png).await;
+    // The model names the file by what it was told: `chat:<id>`.
+    fake.queue.lock().extend([call_of("c1", "tool_search", json!({"query": "view_image"})), call_of("c2", "view_image", json!({"target": format!("chat:{file}")})), said("赤い画像です")]);
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "この画像は?"}}), no_reply()).await;
+    assert_eq!(ended(&events, "view_image")["ok"], true, "{}", ended(&events, "view_image"));
+    let last = fake.seen.lock().last().unwrap().to_string();
+    let copy = base64::engine::general_purpose::STANDARD.encode(b"\xFF\xD8\xFFcopy");
+    assert!(last.contains(&copy), "the model got the copy: {}", last.chars().take(400).collect::<String>());
+    assert!(!last.contains(&base64::engine::general_purpose::STANDARD.encode(png)), "not the bytes as they were sent");
+    assert_eq!(end_of(&events)["answer"], "赤い画像です");
 }
 
 // ------------------------------------------------------------------ ffmpeg
@@ -912,6 +958,34 @@ async fn yt_dlp_runs_as_the_operator_allows_and_takes_the_words_as_words() {
     let token = env.bound_token("app", MEDIA, BOUND).await;
     follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     assert!(!system_of(&fake, 0).contains("yt_dlp"), "{}", system_of(&fake, 0));
+}
+
+/// A download is a card though nothing was read, and yt-dlp is not asked;
+/// "always allow" for the card's key runs it at once (RS-1). AI-Router's
+/// `router/src/turns/tests.rs` test of the same name: its full access and its
+/// private address are the test above's.
+#[tokio::test]
+async fn a_yt_dlp_download_is_a_card_unless_the_user_allowed_it() {
+    let (program, argv) = fake_yt_dlp(Download::Small);
+    let find = || call_of("c0", "tool_search", json!({"query": "yt_dlp_download"}));
+    let download = || call_of("c1", "yt_dlp_download", json!({"url": "https://example.com/v"}));
+    let (base, fake) = router(vec![find(), download(), find(), download(), said("取ってきました")]).await;
+    fake.set_capabilities(media_capabilities());
+    let env = media_env(&base, &yt_config(&program));
+    // A token that lets its caller skip confirmation: the operator's choice (RS-2).
+    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "取ってきて"}}), no_reply()).await;
+    let card = events.iter().find(|event| event["type"] == "approval_required").unwrap_or_else(|| panic!("a card before anything was read: {:?}", types(&events)));
+    assert_eq!(card["approval_key"], "yt_dlp_download:example.com");
+    assert_eq!(end_of(&events)["status"], "waiting_approval");
+    assert!(std::fs::read_to_string(&argv).unwrap_or_default().is_empty(), "yt-dlp was not asked");
+
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "always_allow": ["yt_dlp_download:example.com"], "input": {"text": "取ってきて"}}), no_reply()).await;
+    assert!(events.iter().all(|event| event["type"] != "approval_required"), "its key runs it: {:?}", types(&events));
+    assert_eq!(ended(&events, "yt_dlp_download")["ok"], true, "{}", ended(&events, "yt_dlp_download"));
+    assert!(events.iter().any(|event| event["type"] == "files"), "the download is told: {:?}", types(&events));
+    let _ = std::fs::remove_dir_all(program.parent().unwrap());
 }
 
 /// A download past the holder's room is refused and nothing is kept.

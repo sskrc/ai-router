@@ -1,46 +1,19 @@
 use super::language::Language;
 use super::*;
 
+/// What an item of the turn's sources or presented files is known by, so one
+/// told twice is kept once: its `source_key`, `path`, `uuid` or `id`, the first
+/// there is. An app's file is named by the `id` the app gives it
+/// (chat-product-split-g9-2026-11-08.md), which may be all it has.
+fn item_key(item: &Value) -> Option<String> {
+    let obj = item.as_object()?;
+    ["source_key", "path", "uuid", "id"].iter().find_map(|key| obj.get(*key).and_then(Value::as_str).map(str::to_string))
+}
+
 pub fn merge_unique_items(target: &mut Vec<Value>, incoming: &[Value]) {
-    let mut seen: HashSet<String> = target
-        .iter()
-        .filter_map(|item| {
-            item.as_object().and_then(|obj| {
-                obj.get("source_key")
-                    .and_then(Value::as_str)
-                    .map(|s| s.to_string())
-                    .or_else(|| {
-                        obj.get("path")
-                            .and_then(Value::as_str)
-                            .map(|s| s.to_string())
-                    })
-                    .or_else(|| {
-                        obj.get("uuid")
-                            .and_then(Value::as_str)
-                            .map(|s| s.to_string())
-                    })
-            })
-        })
-        .collect();
+    let mut seen: HashSet<String> = target.iter().filter_map(item_key).collect();
     for item in incoming {
-        let key = item
-            .as_object()
-            .and_then(|obj| {
-                obj.get("source_key")
-                    .and_then(Value::as_str)
-                    .map(|s| s.to_string())
-                    .or_else(|| {
-                        obj.get("path")
-                            .and_then(Value::as_str)
-                            .map(|s| s.to_string())
-                    })
-                    .or_else(|| {
-                        obj.get("uuid")
-                            .and_then(Value::as_str)
-                            .map(|s| s.to_string())
-                    })
-            })
-            .unwrap_or_else(|| format!("item-{}", target.len() + 1));
+        let key = item_key(item).unwrap_or_else(|| format!("item-{}", target.len() + 1));
         if seen.insert(key) {
             target.push(item.clone());
         }
@@ -762,5 +735,36 @@ mod tests {
         let items = vec![Value::String("plain".to_string())];
         assert_eq!(ai_visible_sources(&items, 5), items);
         assert_eq!(workflow_source_refs(&items, 5), vec![json!({})]);
+    }
+
+    /// A file an app presents twice is kept once, by the first of its
+    /// `source_key`, `path`, `uuid` and `id` it has: an app's file named by its
+    /// `id` alone (G9) as well. Two that differ are both kept, and so is each
+    /// item that has none of them.
+    #[test]
+    fn a_file_presented_twice_is_kept_once_by_what_names_it() {
+        let mut presented = vec![json!({"id": "report-1", "name": "報告.pdf"}), json!({"path": "/notes/a.md"})];
+        merge_unique_items(
+            &mut presented,
+            &[
+                json!({"id": "report-1", "name": "報告.pdf"}),
+                json!({"id": "report-2", "name": "報告.pdf"}),
+                json!({"path": "/notes/a.md", "id": "other"}),
+                json!({"uuid": "u-1", "id": "report-1"}),
+                json!({"name": "no key"}),
+                json!({"name": "no key"}),
+            ],
+        );
+        assert_eq!(
+            presented,
+            [
+                json!({"id": "report-1", "name": "報告.pdf"}),
+                json!({"path": "/notes/a.md"}),
+                json!({"id": "report-2", "name": "報告.pdf"}),
+                json!({"uuid": "u-1", "id": "report-1"}),
+                json!({"name": "no key"}),
+                json!({"name": "no key"}),
+            ]
+        );
     }
 }

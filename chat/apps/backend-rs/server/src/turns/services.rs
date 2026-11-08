@@ -24,7 +24,7 @@
 use crate::turns::ports::Scratch;
 use ai_contract::lease::LeaseClass;
 use ai_router_client::jobs::{Job, JobRequest, JobState};
-use ai_router_client::search::{SearchRequest, SearchResult};
+use ai_router_client::search::{SearchAnswer, SearchRequest};
 use ai_router_client::services::{GeneratedImage, ImageRequest, Transcription, Upload};
 use ai_router_client::{Availability, CallOptions, Capabilities, Error, Reach, RouterClient, ServiceKind};
 use std::path::Path;
@@ -238,9 +238,9 @@ impl RouterSide {
 
 #[async_trait::async_trait]
 impl ai_harness::RouterSearch for RouterSide {
-    async fn search(&self, request: &SearchRequest) -> Result<Vec<SearchResult>, String> {
+    async fn search(&self, request: &SearchRequest) -> Result<SearchAnswer, String> {
         let _place = self.place().await;
-        self.client.search(request, &self.options()).await.map_err(|error| RouterFailure::of(&error).code)
+        self.client.search_answer(request, &self.options()).await.map_err(|error| RouterFailure::of(&error).code)
     }
 }
 
