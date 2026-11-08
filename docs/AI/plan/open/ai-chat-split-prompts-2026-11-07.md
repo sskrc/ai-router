@@ -222,7 +222,7 @@ flock /tmp/claude-heavy.lock systemd-run --user --scope -q -p MemoryMax=9G -p Me
 - Rust (`apps/backend-rs`。chat/ の後は `chat/apps/backend-rs` も):
   - `cargo test -p <クレート> <絞り>`。全体は `cargo test --workspace --locked` (約 5 分)
   - `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings`
-  - 生成した型 (`*.generated.ts`) は、それを書く試験を `AI_ROUTER_WRITE_GENERATED=1` で流して作り直し、一緒にコミットする。RN4 より前は `RAG_WRITE_GENERATED=1`。
+  - 生成した型 (`*.generated.ts`) は、それを書く試験を `AI_ROUTER_WRITE_GENERATED=1` で流して作り直し、一緒にコミットする。RN4 より前は `RAG_WRITE_GENERATED=1`。チャット側 (`chat/`。`host-contract` が書く `chat-types` の型) は G5 から `AI_CHAT_WRITE_GENERATED=1` (記録 chat-product-split-g5-2026-11-08.md)。
 - 画面のパッケージ: 最近の `docs/AI/prs/repo-split-2026-11-02.md` の「確かめたこと」に倣う (ESLint・tsc・vitest・build)。
 - インストーラを変えたら、`cargo test --workspace` (`core/src/setup_script.rs` と `router/src/setup_files.rs` が書き出しを読む)・`scripts/check-shell.sh`・`python3 -m unittest discover -s scripts/tests`。
 - 文書を変えたら、`python3 -P scripts/check-doc-links.py` と `python3 -P scripts/check-code-doc-refs.py`。
