@@ -261,7 +261,7 @@
             "spokenChoices": "The choices are: {{choices}}.",
             "noAnswer": "(no answer)",
             "pickSubmit": "Choose this",
-            "pickFolder": "Choose a place",
+            "pickPlace": "Choose a place",
             "pickFile": "Choose a file"
         },
         "prompts": {

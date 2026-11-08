@@ -253,7 +253,7 @@ export const fetchAttachmentText = async (transport: ChatTransport, attachmentId
     }
 };
 
-/** What `POST /ai/chat/uploads` answers for one recording. */
+/** What `uploadMedia` answers for one recording. */
 export interface ChatMediaUpload {
     upload_id: string;
     name: string;

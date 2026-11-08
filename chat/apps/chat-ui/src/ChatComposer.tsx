@@ -35,9 +35,9 @@ interface ChatComposerProps {
     onSelectModel: (id: string) => void;
     /** Why the last action did nothing (a refused full access, a turn still running). */
     notice: string | null;
-    /** The server can turn a recording into words (`/ai/status` `voice_input`): the microphone is shown. */
+    /** The server can turn a recording into words (`voice_input` of what `fetchStatus` answers): the microphone is shown. */
     voiceInput: boolean;
-    /** The server can read answers aloud (`/ai/status` `speech_output`): with `voiceInput`, the spoken conversation is offered. */
+    /** The server can read answers aloud (`speech_output` of what `fetchStatus` answers): with `voiceInput`, the spoken conversation is offered. */
     speechOutput: boolean;
     /** The camera button is shown (`cameraOffered`: the picture can reach a model). */
     cameraOffered: boolean;

@@ -92,7 +92,7 @@ describe('the question card', () => {
         const Picker = ({ onPick }: ChatPlacePickerProps) => <button type="button" onClick={() => onPick({ place: 'channel:42' })}>pick it</button>;
         const card = mount(questionCard([{ question: '保存先は？', pick: 'folder' }]), fakeChatHost({ PlacePicker: Picker }));
         expect(card.host.querySelectorAll('[aria-pressed]')).toHaveLength(0);
-        act(() => card.button('chat.question.pickFolder')?.click());
+        act(() => card.button('chat.question.pickPlace')?.click());
         act(() => card.button('pick it')?.click());
         expect(card.answers).toEqual([[{ selected: [], text: '', path: 'channel:42' }]]);
         card.unmount();
@@ -101,7 +101,7 @@ describe('the question card', () => {
     it('asks for a place in words in an app that gives no picker', () => {
         const card = mount(questionCard([{ question: '保存先は？', pick: 'file' }]));
         expect(card.button('chat.question.pickFile')).toBeUndefined();
-        expect(card.button('chat.question.pickFolder')).toBeUndefined();
+        expect(card.button('chat.question.pickPlace')).toBeUndefined();
         card.type(0, 'the notes of Monday');
         act(() => card.button('chat.question.submit')?.click());
         expect(card.answers).toEqual([[{ selected: [], text: 'the notes of Monday' }]]);

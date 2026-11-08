@@ -8,7 +8,7 @@ AI のチャットの画面。会話の一覧・スレッド・入力欄・承�
 
 | 組み込み先 | 使うもの |
 | --- | --- |
-| React のアプリ | `@sskrc/chat-ui/AIChat` を `ChatHostContext`・`ChatTransportContext` の中に置く (RAG-System の `RagSystemChat/` がその例) |
+| React のアプリ | `@sskrc/chat-ui/AIChat` を `ChatHostContext`・`ChatTransportContext` の中に置く (最小の形は、試験の道具の `@sskrc/chat-ui/testing/WithChatHost`) |
 | React を使わないページ | カスタム要素 `<ai-chat>` (下) |
 
 ## 素の HTML のページに置く
@@ -82,11 +82,11 @@ React の部品なので、渡すのは React を使うアプリ。`jobs` (値�
 | `fullAccessEnabled` | `true` | `false` で「全部を許可」を出さない |
 | `cardKinds` | 空 (どのカードも汎用で描く) | カードの `kind` ごとの描き方 (React の部品) |
 | `tools` | 空 | アプリのツールの表示名 (`labels`)・「できること」の説明 (`descriptions`)・種類 |
-| `words` | 「保存」「アプリで開く」の一般の文 | 保存のボタンと保存先の選びの題 (`save`・`saveTitle`、`{{name}}` はファイル名)・`showInApp` のボタンの名前を、言語ごとにアプリの言葉で (「フォルダに保存」など) |
+| `words` | 「保存」「アプリで開く」の一般の文 | 保存のボタンと保存先の選びの題 (`save`・`saveTitle`、`{{name}}` はファイル名)・`showInApp` のボタンの名前を、言語ごとにアプリの言葉で (「ノートに保存」など) |
 | `jobs` | 仕事を追わない。道具の結果の仕事の行は描かない | アプリのツールが始めた仕事の進み (`list`・`track`・`look`) |
 | `FilePreview` | 答えが指したアプリのファイルは、名前・種類・大きさだけ。押しても何も開かない | ファイルのカードがボタンになり、アプリのビューアで開く (前後のファイルへ送れる) |
 | `FileThumbnail` | 種類のアイコン。画像と動画も行で並ぶ | アプリの縮小画像。画像と動画はタイルで並ぶ |
-| `ThumbnailSync` | 縮小画像は最初に描いたまま | スレッドのアプリのファイルの id (フォルダは除く) を受け、後からできた縮小画像に描き替えさせる |
+| `ThumbnailSync` | 縮小画像は最初に描いたまま | スレッドのアプリのファイルの id (種類 `'folder'` は除く) を受け、後からできた縮小画像に描き替えさせる |
 | `showInApp` | ボタンを出さない | ファイルのカードに「アプリの一覧で開く」ボタン |
 | `PlacePicker` | 会話のファイルをアプリへ保存する操作を出さない。場所を尋ねる質問 (`ask_user` の `pick`) は文字で答える | 保存のボタン (保存は transport の `saveAttachment(id, place)`) と、質問の場所を選ぶボタン |
 | `BackLayer` | 重ねたもの (ビューア・楽譜) は自分の閉じるボタンで閉じる | アプリの「戻る」で閉じる層に入れる |
@@ -94,7 +94,7 @@ React の部品なので、渡すのは React を使うアプリ。`jobs` (値�
 
 アプリのファイルは、アプリのツールが `presented_files` (ダウンロードの `uploaded` も) の行で名指す: `{ id, name, kind?, size?, mime?, place?, note? }`
 (`AppFile`)。`id` はアプリが決める id で、チャットは行をそのまま (アプリが足したほかの欄も) アプリの部品に返す。
-`kind` は `folder`・`image`・`audio`・`video`・`text`・`document`。`place` は置き場所のアプリの言い方で、全部が同じなら見出しに 1 回だけ出る。
+`kind` は `'folder'`・`'image'`・`'audio'`・`'video'`・`'text'`・`'document'`。`place` は置き場所のアプリの言い方で、全部が同じなら見出しに 1 回だけ出る。
 
 楽譜 (`.abc`) は、チャットが自分で描く (`ScoreViewer`。abcjs、版は固定)。楽譜は transport の `attachmentUrl` (会話のファイル)
 か `fileUrl` (アプリの仕事の出力) から `readUrl` で読む。大きさの分かる会話のファイルは、1 MiB を超えれば取りに行かない。
@@ -135,14 +135,14 @@ React・ui-kit・型・`<ai-chat>` の登録まで入った自己完結の ES �
 
 React のアプリは、要素を使わずに ui-kit の束 (`@sskrc/ui-kit/locales`) とチャットの束
 (`@sskrc/chat-ui/locales` の `resources`) を、自分の i18next に `addResourceBundle` で足す
-(RAG-System の `i18n.ts`)。
+(`src/locales/index.ts` の注釈に書き方がある)。
 
 ## CSS
 
 要素は **light DOM** に描く (shadow DOM は使わない)。CSS Modules の名前は hash なのでページと衝突せず、
 ダイアログは `<body>` に出るので shadow の外に届く。見た目は `--chat-*` の変数で渡す。
 
-- **ソースを読むバンドラ** (RAG-System の frontend-web がそう。`exports` はソースの TS を指す): `@sskrc/chat-ui/element`
+- **ソースを読むバンドラ** (パッケージのソースをそのまま束ねるアプリのビルド。`exports` はソースの TS を指す): `@sskrc/chat-ui/element`
   (か `register`) を import すれば、チャットの CSS と ui-kit の基本の CSS (`@layer global`) が付いてくる。
   ページの層なしの CSS が勝つ。
 - **`dist/` を読むバンドラ** (`examples/plain-html`): `pnpm build` が書く `dist/chat-ui.css` (ui-kit の基本の CSS・チャットの
@@ -182,20 +182,18 @@ light DOM の代償として、次のことをページが受け入れる。
 
 **初めて見るシミュレーションは、コードを開いた状態で「動かす」を出す。** 動かすのは、押したときだけで、押したあとは (そのタブの間) 同じシミュレーションのコードは閉じて出る。枠は、アプリのデータ・保存先・ログインに届かず、取得・XHR・WebSocket・画像・スクリプトでの外への道も閉じてあるが、**WebRTC だけは、`webrtc 'block'` を実装していないブラウザ (2026-11 の Chrome を含む) では閉じない** (枠の中のページが、知っていることを UDP で外へ出せる)。それで、読んだコードだけを動かしてもらう。この確認は、ツールの「常に許可」の仕組みとは別で、混ぜない。
 
-組み込む側は、この 2 ページを配り、**方針を満たす**。方針はアプリの持ち物で、パッケージは決めない。RAG-System の値は
-`deploy/content-security-policies.env` にある。
+組み込む側は、この 2 ページを配り、**方針を満たす**。方針はアプリの持ち物で、パッケージは決めない。要るものは次のとおり。
 
-| ページ | 方針 (`deploy/content-security-policies.env` の変数) | 付けるヘッダー |
+| ページ | 方針 | 付けるヘッダー |
 | --- | --- | --- |
-| `simulation-host.html` | `SIMULATION_HOST_CONTENT_SECURITY_POLICY` (sandbox・`frame-src 'self'`・`script-src 'self'`・`frame-ancestors 'self'`) | `X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` |
-| `simulation-frame.html` | `SIMULATION_FRAME_CONTENT_SECURITY_POLICY` (sandbox・`default-src 'none'`・インラインだけ許す) | 同じ 2 つ。**`X-Frame-Options` を付けない** (枠を開くのは、不透明な origin の sandbox のホストページ) |
+| `simulation-host.html` | sandbox・`frame-src 'self'`・`script-src 'self'`・`frame-ancestors 'self'` | `X-DNS-Prefetch-Control: off`・`Referrer-Policy: no-referrer` |
+| `simulation-frame.html` | sandbox・`default-src 'none'`・インラインだけ許す | 同じ 2 つ。**`X-Frame-Options` を付けない** (枠を開くのは、不透明な origin の sandbox のホストページ) |
 
 - 方針は、ページの `<meta>` にも同じものが入っている (ヘッダーが無いときの保険)。ヘッダーで送る方が強い。
 - `simulation-host.html` を開くページ (アプリ本体) の `frame-src` を絞っているなら、ホストページの場所を許す。
-- RAG-System の組み立て方: `apps/frontend-web/vite.config.ts` の `chatSimulationPagesPlugin` が、3 つのファイルを
-  パッケージの `exports` 越しに読み、ビルドでは束に入れ、dev ではサーバーが返す。リポジトリには写しを置かない。
-  方針は Caddy が送る (`setup/container/80-caddy.sh`)。試験 `simulationFrame.test.ts`・`caddyFrontendPolicy.test.ts` が、
-  ページ・方針・配る側を突き合わせる。
+- 配り方の一つ: ビルドの道具のプラグインが、3 つのファイルをパッケージの `exports` 越しに読み、ビルドでは束に入れ、
+  開発のサーバーではそのまま返す。リポジトリには写しを置かない。方針は前に立つ HTTP のサーバーが送り、
+  ページ・方針・配る側を、アプリの試験で突き合わせる。
 
 ## 試験の道具
 

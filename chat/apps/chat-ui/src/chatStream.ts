@@ -2,7 +2,7 @@
  * Reading the chat's server-sent events.
  *
  * Two places read the same stream: the turn this tab sends, and a turn it
- * joins after the fact (`GET /ai/chat/sessions/:id/stream`, which replays the
+ * joins after the fact (`ChatTransport.followTurn`, which replays the
  * events from the start). Both hand every event to the same renderer, so the
  * parsing lives here once.
  */

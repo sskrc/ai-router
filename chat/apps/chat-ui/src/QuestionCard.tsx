@@ -106,7 +106,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ operation, onAnswer 
                             <div className={styles.pick}>
                                 <button type="button" className={styles.pickButton} onClick={() => setPicking(index)}>
                                     <FolderOpen size={14} />
-                                    {question.pick === 'folder' ? t('chat.question.pickFolder') : t('chat.question.pickFile')}
+                                    {question.pick === 'folder' ? t('chat.question.pickPlace') : t('chat.question.pickFile')}
                                 </button>
                                 {draft.path && <span className={styles.pickedPath}>{draft.path}</span>}
                             </div>

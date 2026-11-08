@@ -20,7 +20,7 @@ export const useChatComposer = () => {
     const attachmentsRef = useRef<ChatAttachment[]>([]);
     const notice = useTimedNotice(4200);
     const [dragActive, setDragActive] = useState(false);
-    // Recordings on their way to `/ai/chat/uploads`, and the polls that watch
+    // Recordings on their way up (`uploadMedia`), and the polls that watch
     // the transcription each upload started, by attachment id.
     const uploadsRef = useRef(new Map<string, AbortController>());
     const pollsRef = useRef(new Map<string, number>());

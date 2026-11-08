@@ -8,7 +8,7 @@ import { isRowScopedKey, keysInScope, type AlwaysAllowGrant } from './operationF
 import type { PermissionMode, ThinkingChoice, ThinkingEffort } from './chatTypes';
 import type { AiStatus, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 
-/** How long a read of `/ai/status` may take. */
+/** How long `fetchStatus` may take. */
 const STATUS_TIMEOUT_MS = 3000;
 
 const savedPermissionMode = (userId: string | undefined): PermissionMode => (

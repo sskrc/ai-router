@@ -225,16 +225,46 @@ fn the_harness_logs_through_tracing_and_does_not_print() {
     }
 }
 
-/// The harness says nothing of the app that runs it: not the names of its tools
-/// (the files', the media's), not where it keeps what the user has, not its own
-/// name. What the model is told of them is the app's (`AppPrompt`, the tools'
-/// own definitions and guide lines, `HostToolSpec::description`).
-#[test]
-fn the_harness_says_nothing_of_the_app() {
+/// What of `production` (a source's lines before its tests) names the app that
+/// runs the harness, by line: the names of its tools (the files', the media's),
+/// where it keeps what the user has, and its name in any spelling
+/// (`RAG-System`, `rag-system`, `RagSystem`, G3 of
+/// chat-product-split-2026-11-07.md). A comment line is not read.
+///
+/// Two of the app's words are another guard's, so that one name is one
+/// finding (chat-product-split-g3-2026-11-08.md): its variables (`RAG_…`) are
+/// another program's, which `the_chat_goes_by_names_of_its_own` finds in the
+/// code and strings of every crate of the chat (`foreign_variable_findings`),
+/// and a name the chat went by ([`GONE`], the label `rag-system.run-code`
+/// among them) is that guard's, read in every line; a word here that starts one
+/// of them is left to it.
+fn app_word_findings(production: &str) -> Vec<(usize, String)> {
     let words = regex::Regex::new(
-        r"read_file|search_rag|search_files|write_file|edit_file|open_original_file|list_files|list_chat_files|inspect_file|grep_files|move_file|delete_file|create_directory|photo_search|save_chat_files|present_files|media_transcript|video_frames|yt_dlp|yt-dlp|ffmpeg|image_upscale|generate_image|generate_music|cover_music|separate_audio|RAG-System|RAG/|ストレージ",
+        r"read_file|search_rag|search_files|write_file|edit_file|open_original_file|list_files|list_chat_files|inspect_file|grep_files|move_file|delete_file|create_directory|photo_search|save_chat_files|present_files|media_transcript|video_frames|yt_dlp|yt-dlp|ffmpeg|image_upscale|generate_image|generate_music|cover_music|separate_audio|(?i:rag[-_ ]?system)|RAG/|ストレージ",
     )
     .unwrap();
+    let mut found = Vec::new();
+    for (n, line) in production.lines().enumerate() {
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        for hit in words.find_iter(line) {
+            if GONE.iter().any(|(gone, _)| line[hit.start()..].starts_with(gone)) {
+                continue;
+            }
+            found.push((n + 1, hit.as_str().to_string()));
+        }
+    }
+    found
+}
+
+/// The harness says nothing of the app that runs it: not the names of its tools
+/// (the files', the media's), not where it keeps what the user has, not its own
+/// name (`app_word_findings`). What the model is told of them is the app's
+/// (`AppPrompt`, the tools' own definitions and guide lines,
+/// `HostToolSpec::description`).
+#[test]
+fn the_harness_says_nothing_of_the_app() {
     let mut found = Vec::new();
     for (path, text) in sources() {
         // `testing.rs` is the tests' stand-in for an app (its tools are made up,
@@ -244,16 +274,37 @@ fn the_harness_says_nothing_of_the_app() {
         }
         let file = path.file_name().unwrap().to_string_lossy().to_string();
         let production = text.split("#[cfg(test)]").next().unwrap_or(&text);
-        for (n, line) in production.lines().enumerate() {
-            if line.trim_start().starts_with("//") {
-                continue;
-            }
-            if let Some(hit) = words.find(line) {
-                found.push(format!("{file}:{}: `{}`", n + 1, hit.as_str()));
-            }
-        }
+        found.extend(app_word_findings(production).into_iter().map(|(line, word)| format!("{file}:{line}: `{word}`")));
     }
     assert!(found.is_empty(), "the harness names the app (say it through AppPrompt or the tool's own words):\n{}", found.join("\n"));
+}
+
+/// The guard above finds the app's name in any spelling, and a tool of the
+/// app's, in the code and the strings of a line; not in a comment line, and
+/// not what is another guard's: a variable of the app's (`RAG_…`, which
+/// `foreign_variable_findings` finds) and a name the chat went by (`GONE`).
+#[test]
+fn the_app_words_guard_finds_what_it_looks_for() {
+    for source in [
+        "const APP: &str = \"rag-system\";",
+        "fn f() { label(\"RagSystem\"); }",
+        "const DIR: &str = \"/var/lib/rag_system\";",
+        "const NAME: &str = \"RAG-System\"; // the app",
+        "fn f() -> &'static str { \"search_rag\" }",
+    ] {
+        assert_eq!(app_word_findings(source).len(), 1, "{source:?} got past: {:?}", app_word_findings(source));
+    }
+    assert_eq!(app_word_findings("const A: &str = \"rag-system\";\n// RAG-System\nconst B: &str = \"rag-system.run-code=1\"; const C: &str = \"RagSystem\";"), vec![(1, "rag-system".to_string()), (3, "RagSystem".to_string())]);
+    for quiet in [
+        "// RAG-System's, before the chat was its own\nfn f() {}",
+        "/// The files of RAG-System, the notes of a note app.\nfn f() {}",
+        "const LABEL: &str = \"rag-system.run-code=1\";",
+    ] {
+        assert_eq!(app_word_findings(quiet), Vec::<(usize, String)>::new(), "{quiet:?} was found");
+    }
+    let variable = "const KEY: &str = \"RAG_DATA_DIR\";";
+    assert_eq!(app_word_findings(variable), Vec::<(usize, String)>::new(), "a variable of the app's is not this guard's");
+    assert_eq!(foreign_variable_findings(&production_without_docs(variable).unwrap()).len(), 1, "a variable of the app's is the names' guard's");
 }
 
 /// What `chat/` may read of AI-Router's tree (chat-product-split-2026-11-07.md

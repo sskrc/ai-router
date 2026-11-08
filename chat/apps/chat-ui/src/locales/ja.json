@@ -261,7 +261,7 @@
             "spokenChoices": "選択肢は {{choices}} です。",
             "noAnswer": "(回答なし)",
             "pickSubmit": "これにする",
-            "pickFolder": "場所を選ぶ",
+            "pickPlace": "場所を選ぶ",
             "pickFile": "ファイルを選ぶ"
         },
         "prompts": {

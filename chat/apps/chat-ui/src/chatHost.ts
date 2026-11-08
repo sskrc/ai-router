@@ -207,11 +207,12 @@ export interface ChatHost {
     /**
      * Keeps the pictures of the thread's files current while it is mounted:
      * one that is made after its card was drawn replaces the icon. `ids` are
-     * the files of the app's the thread shows, folders left out
-     * (`presentedThumbnailIds`). Without it a picture is as it was first drawn.
+     * the files of the app's the thread shows, those of the kind `'folder'`
+     * left out (`presentedThumbnailIds`). Without it a picture is as it was
+     * first drawn.
      */
     ThumbnailSync?: ComponentType<{ ids: ReadonlySet<string> }>;
-    /** Show a file (or a folder) where the app lists them. Without it a file's card has no button for it; the button's words are `words.showInApp`. */
+    /** Show a file (of any kind, `'folder'` too) where the app lists them. Without it a file's card has no button for it; the button's words are `words.showInApp`. */
     showInApp?: (file: AppFile) => void;
     /**
      * The app's picker of a place. Without it a file of the conversation

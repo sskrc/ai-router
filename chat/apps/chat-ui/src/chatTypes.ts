@@ -38,7 +38,7 @@ export interface ChatAttachment {
      */
     partialContent?: boolean;
     /**
-     * A recording goes to `POST /ai/chat/uploads` before the message does
+     * A recording goes up (`ChatTransport.uploadMedia`) before the message does
      * (chat-media-input-2026-09-25.md 3-A); this is the id it came back
      * with, and the id the conversation files it under.
      */
@@ -86,9 +86,9 @@ export type ChatAttachmentPayload =
     };
 
 /**
- * What kind of thing a file is, as the chat draws it: a folder, or one of the
- * kinds the chat server sorts its files into (`FileObject.kind`). A file of
- * no kind the chat knows has none.
+ * What kind of thing a file is, as the chat draws it: `'folder'` (one that
+ * holds others), or one of the kinds the chat server sorts its files into
+ * (`FileObject.kind`). A file of no kind the chat knows has none.
  */
 export type FileKind = 'folder' | 'image' | 'audio' | 'video' | 'text' | 'document';
 
@@ -186,7 +186,7 @@ export interface Message {
  */
 export type PermissionMode = 'ask' | 'full';
 
-/** One row of `/ai/status` `models.chat.available` (an endpoint-table LLM row; chatApi.generated.ts). */
+/** One row of `models.chat.available` of what `fetchStatus` answers (an endpoint-table LLM row; chatApi.generated.ts). */
 export type ChatModelOption = ChatModelRow;
 
 /**

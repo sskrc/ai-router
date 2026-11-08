@@ -23,7 +23,7 @@ export type OperationOutcome = 'approved' | 'rejected' | 'error' | 'answered' | 
  */
 export type QuestionAnswer = { selected: string[]; text: string; path?: string };
 
-/** The `operation_followup` of `POST /ai/chat`: which card, how it went, and a question's answers. */
+/** The `operation_followup` of a turn's request (`ChatTurnRequest`): which card, how it went, and a question's answers. */
 export type OperationFollowUp = { operation_id: string; outcome: OperationOutcome; answers?: QuestionAnswer[] };
 
 /**

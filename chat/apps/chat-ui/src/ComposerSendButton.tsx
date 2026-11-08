@@ -12,7 +12,7 @@ interface ComposerSendButtonProps {
     onSend: () => void;
     /** The spoken conversation the empty box's button opens. */
     conversation: VoiceConversation;
-    /** The server can transcribe and read aloud (`/ai/status` `voice_input` and `speech_output`). */
+    /** The server can transcribe and read aloud (`voice_input` and `speech_output` of what `fetchStatus` answers). */
     serverReady: boolean;
 }
 

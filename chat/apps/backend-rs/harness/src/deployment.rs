@@ -2,11 +2,14 @@
 //! external MCP servers, the sandbox for the model's code, the step limits and
 //! the like (ai-router-2026-11-01.md section 7).
 //!
-//! The harness reads no environment variable. The app that runs it answers this
-//! trait: RAG-System from the environment (`src/ai_chat/deployment_env.rs`, the
-//! one place that reads them, as it did before), AI-Router from its file
-//! (`[harness]`), and a test from [`FixedDeployment`]. A guard (`guards`) keeps
-//! the harness's sources from reading the environment again.
+//! The harness reads no environment variable. The program that runs it answers
+//! this trait: the chat server from its configuration file (the `[harness]`
+//! table of its TOML, `HarnessConfig::deployment`, as a [`FixedDeployment`]),
+//! and a test from a [`FixedDeployment`] of its own. What AI-Router offers the
+//! turn (its search, its services) is not the machine's and not here: the chat
+//! server reads it from AI-Router's `GET /v1/capabilities` for the turn's token
+//! (`Reachability::router_service`). A guard (`guards`) keeps the harness's
+//! sources from reading the environment again.
 
 use super::*;
 use crate::code_sandbox::{SandboxLimits, DEFAULT_IMAGE};
@@ -137,8 +140,8 @@ pub trait Deployment: Send + Sync {
     }
 }
 
-/// A deployment of fixed answers: what a test runs with, and what AI-Router
-/// builds from its file.
+/// A deployment of fixed answers: what a test runs with, and what the chat
+/// server builds from its configuration file.
 #[derive(Debug, Clone)]
 pub struct FixedDeployment {
     pub search: SearchConfig,

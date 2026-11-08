@@ -171,7 +171,7 @@ export const appFileKind = (file: FileRef): FileKind | undefined => {
 
 /**
  * The files the preview pages through with prev/next, in card order: every
- * one but a folder, which the preview does not open.
+ * one but those of the kind `'folder'`, which the preview does not open.
  */
 export const previewableAppFiles = (items: AppFile[] = []): AppFile[] => items.filter((file) => file.kind !== 'folder');
 

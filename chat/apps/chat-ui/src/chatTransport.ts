@@ -70,7 +70,7 @@ export const isChatAbort = (error: unknown): boolean => (
     || (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError')
 );
 
-/** The body of a turn: what `POST /ai/chat` carries. */
+/** The body of a turn: what `startTurn` hands the app's server. */
 export interface ChatTurnRequest {
     text: string;
     attachments: ChatAttachmentPayload[];

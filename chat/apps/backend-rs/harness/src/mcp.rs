@@ -714,50 +714,6 @@ pub fn optional_headers(headers: &HashMap<String, String>) -> Option<HashMap<Str
     }
 }
 
-/// The roots of `text` (a list of `{uri | path, name}`, or `{roots: [...]}`),
-/// as `{uri, name}`.
-pub fn roots_from_text(text: &str) -> Vec<Value> {
-    let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
-        return Vec::new();
-    };
-    let items = value
-        .as_array()
-        .cloned()
-        .or_else(|| value.get("roots").and_then(Value::as_array).cloned())
-        .unwrap_or_default();
-    items
-        .into_iter()
-        .filter_map(|item| {
-            let obj = item.as_object()?;
-            let mut uri = obj
-                .get("uri")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("")
-                .to_string();
-            let path = obj
-                .get("path")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            if uri.is_empty() && !path.is_empty() {
-                uri = path_to_file_uri(path)?;
-            }
-            if uri.is_empty() {
-                return None;
-            }
-            let name = obj
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(&uri)
-                .to_string();
-            Some(json!({"uri": uri, "name": name}))
-        })
-        .collect()
-}
-
 pub fn root_from_value(value: &Value) -> Option<Root> {
     Some(Root {
         meta: None,

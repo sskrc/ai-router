@@ -420,7 +420,7 @@ export const readAttachmentFiles = async (files: File[], current: ChatAttachment
     return { attachments, uploads, refusals };
 };
 
-/** The attachments as `POST /ai/chat` carries them; a recording is named by its upload, which has the bytes. */
+/** The attachments as a turn's request carries them (`ChatTurnRequest.attachments`); a recording is named by its upload, which has the bytes. */
 export const attachmentPayloads = (attachments: ChatAttachment[]): ChatAttachmentPayload[] => (
     attachments.flatMap<ChatAttachmentPayload>((attachment) => {
         const mediaKind = mediaKindOfAttachment(attachment);
