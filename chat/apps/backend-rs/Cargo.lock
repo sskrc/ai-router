@@ -43,10 +43,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-chat-sandbox-broker"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "ai-chat-server"
 version = "0.2.0"
 dependencies = [
  "ai-chat-base",
+ "ai-chat-sandbox-broker",
  "ai-contract",
  "ai-harness",
  "ai-host-contract",
@@ -92,6 +107,7 @@ name = "ai-harness"
 version = "0.2.0"
 dependencies = [
  "ai-chat-base",
+ "ai-chat-sandbox-broker",
  "ai-contract",
  "ai-host-contract",
  "ai-router-client",

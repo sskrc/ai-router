@@ -64,13 +64,14 @@ pub fn steps_policy(access: &ToolAccess, servers: &[String]) -> ToolPolicy {
 }
 
 /// The settings of a turn: the rows of the connection it calls (`upstream`),
-/// the operator's switches and numbers, and the tool policy the token and the
-/// request left.
-pub fn turn_settings(config: &TurnsConfig, policy: &Policy, rows: Vec<ModelRow>, tool_policy: ToolPolicy) -> ai_harness::TurnSettings {
+/// the operator's switches and numbers, whether `run_code` can run here
+/// (`runs_code`: the operator's switch and the sandbox broker's answer,
+/// `Turns::runs_code`), and the tool policy the token and the request left.
+pub fn turn_settings(config: &TurnsConfig, runs_code: bool, policy: &Policy, rows: Vec<ModelRow>, tool_policy: ToolPolicy) -> ai_harness::TurnSettings {
     ai_harness::TurnSettings {
         llm_rows: rows,
         ai_tool_policy: tool_policy,
-        code_sandbox_enabled: config.code_sandbox,
+        code_sandbox_enabled: runs_code,
         ai_chat_http_request_enabled: config.http_request,
         ai_chat_http_allow_hosts: config.http_allow_hosts.clone(),
         ai_chat_max_parallel_reads: config.parallel_reads.clamp(1, 16),
@@ -156,10 +157,11 @@ mod tests {
     #[test]
     fn the_turns_numbers_reach_the_harness_inside_its_limits() {
         let config = TurnsConfig { parallel_reads: 99, parallel_subagents: 0, code_sandbox: true, ..TurnsConfig::default() };
-        let settings = turn_settings(&config, &Policy::default(), Vec::new(), ToolPolicy::default());
+        let settings = turn_settings(&config, true, &Policy::default(), Vec::new(), ToolPolicy::default());
         assert_eq!((settings.ai_chat_max_parallel_reads, settings.ai_chat_max_parallel_subagents), (16, 1));
         assert!(settings.code_sandbox_enabled && !settings.ai_chat_full_access_enabled);
-        let defaults = turn_settings(&TurnsConfig::default(), &policy(r#"{"skip_confirmation": true}"#), Vec::new(), ToolPolicy::default());
+        assert!(!turn_settings(&config, false, &Policy::default(), Vec::new(), ToolPolicy::default()).code_sandbox_enabled, "the broker's answer, not the switch alone");
+        let defaults = turn_settings(&TurnsConfig::default(), false, &policy(r#"{"skip_confirmation": true}"#), Vec::new(), ToolPolicy::default());
         assert_eq!((defaults.ai_chat_max_parallel_reads, defaults.ai_chat_max_parallel_subagents), (4, 4));
         assert!(defaults.ai_chat_full_access_enabled);
     }

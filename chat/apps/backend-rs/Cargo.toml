@@ -1,8 +1,11 @@
 # The chat's crates: the loop of a turn and the tools it runs itself (harness),
 # what an app that hosts a turn reads and writes (host-contract), and the chat
 # server that runs the turns for the apps (server: `ai-chat-server`, binary
-# `ai_chat`, C1), and the foundations they build on (base: `ai-chat-base`, B1,
-# copied from AI-Router's). Its own Cargo workspace, because `chat/` is the tree
+# `ai_chat`, C1), the foundations they build on (base: `ai-chat-base`, B1, copied
+# from AI-Router's), and the broker that runs `run_code`'s containers under gVisor
+# for the server, which is not given docker's socket (sandbox-broker:
+# `ai-chat-sandbox-broker`, binary `ai_chat_sandbox_broker`, K2). Its own Cargo
+# workspace, because `chat/` is the tree
 # of a repository of its own (D1 of chat-product-split-2026-11-07.md); the client
 # (`client`) joins the members when its step writes it.
 #
@@ -16,7 +19,7 @@
 # claimed by the nearest `[workspace]` above it, and `chat/` is not under
 # `apps/backend-rs`, so the two workspaces do not meet.
 [workspace]
-members = ["base", "harness", "host-contract", "server"]
+members = ["base", "harness", "host-contract", "sandbox-broker", "server"]
 resolver = "2"
 
 [workspace.package]

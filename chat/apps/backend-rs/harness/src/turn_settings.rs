@@ -19,6 +19,8 @@ pub struct TurnSettings {
     pub ai_tool_policy: ToolPolicy,
     /// Whether a turn may be asked to run its cards without a click.
     pub ai_chat_full_access_enabled: bool,
+    /// Whether `run_code` is offered: the operator switched it on, and the
+    /// sandbox broker says a run can start on this machine (the app's to know).
     pub code_sandbox_enabled: bool,
     pub ai_chat_http_request_enabled: bool,
     /// The hosts a request may be redirected to (host or host:port, a line or a comma apart).

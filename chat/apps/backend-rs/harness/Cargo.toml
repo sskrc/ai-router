@@ -38,6 +38,9 @@ ai-chat-base = { path = "../base" }
 # `ai-contract`'s (guards.rs).
 ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-host-contract = { path = "../host-contract" }
+# What `run_code` asks the sandbox broker, and how (its words and its client):
+# never the broker itself, which runs docker (`guards.rs`).
+ai-chat-sandbox-broker = { path = "../sandbox-broker", default-features = false }
 # What AI-Router's web search is asked and answers (`POST /v1/search`): the
 # types of the search the chat server makes for the turn (`searxng::RouterSearch`);
 # and the spellings of AI-Router's extensions a step on it asks and reads
@@ -72,6 +75,9 @@ rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["clie
 axum = "0.7.5"
 bytes = "1"
 ai-chat-base = { path = "../base", features = ["test-support"] }
+# The tests of `run_code` run a broker of their own, whose runs go by the tests'
+# names (`code_sandbox_tests.rs`).
+ai-chat-sandbox-broker = { path = "../sandbox-broker", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }
 # The guards read the chat's sources as Rust's tokens (strings and comments are
 # no names; a `use` group, an alias and a macro's body are): `guards.rs`.

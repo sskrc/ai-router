@@ -45,6 +45,7 @@ use live::LiveTurn;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -56,6 +57,10 @@ pub const RETAIN: Duration = Duration::from_secs(10 * 60);
 /// How many ended turns are kept at most, whatever their age: each holds its
 /// events, which a token that runs turns fast could pile up in ten minutes.
 pub const KEEP_ENDED: usize = 1_000;
+
+/// How often the sandbox broker is asked whether a run of `run_code` can start
+/// ([`Turns::watch_sandbox`]).
+pub const SANDBOX_ROUND: Duration = Duration::from_secs(30);
 
 /// What the turns share: the harness's state that outlives a turn (the MCP
 /// servers' connections), the HTTP clients, the numbers the harness knows the
@@ -93,6 +98,10 @@ pub struct Turns {
     /// not root would run them as itself, and one without the user starts none:
     /// their tools are not offered ([`confines_children`]).
     pub confines_children: bool,
+    /// Whether the sandbox broker said, when it was last asked, that a run of
+    /// `run_code` can start here ([`Self::watch_sandbox`]): `run_code` is offered
+    /// only then ([`Self::runs_code`]).
+    sandbox_ready: AtomicBool,
     /// The places of the calls of each AI-Router token, by its fingerprint and the
     /// class AI-Router serves them in: as many as AI-Router lets the token have at
     /// once (`router_places`).
@@ -173,12 +182,52 @@ impl Turns {
             },
             sees_pictures: pictures.is_some(),
             confines_children,
+            sandbox_ready: AtomicBool::new(false),
             pictures: pictures.unwrap_or_else(|| Arc::new(own::NoPictures)),
             router_places: Mutex::default(),
             media_runs: Arc::new(Semaphore::new(config.turns.media_runs.max(1))),
             media_runs_of: Mutex::default(),
             live: Mutex::default(),
         })
+    }
+
+    /// Whether `run_code` is offered: the operator switched it on (`[turns]
+    /// code_sandbox`), and the sandbox broker said at its last asking that a run
+    /// can start here. A machine without the broker, or whose broker has no
+    /// docker, no gVisor or no image, does not offer it; there is no other way to
+    /// run the code (chat-product-split-k2-2026-11-08.md).
+    pub fn runs_code(&self) -> bool {
+        self.config.code_sandbox && self.sandbox_ready.load(Ordering::Relaxed)
+    }
+
+    /// Ask the sandbox broker once whether a run can start, and hold its answer
+    /// for [`Self::runs_code`]. `Err`: why not (the broker is not there, or what
+    /// it lacks), for the log.
+    pub async fn hear_sandbox(&self) -> Result<(), String> {
+        let heard = match ai_harness::code_sandbox::broker_status(&self.deployment.sandbox.limits).await {
+            Ok(status) if status.ready => Ok(()),
+            Ok(status) => Err(status.problem.unwrap_or_else(|| "the sandbox broker cannot start runs".to_string())),
+            Err(error) => Err(error),
+        };
+        self.sandbox_ready.store(heard.is_ok(), Ordering::Relaxed);
+        heard
+    }
+
+    /// Ask the sandbox broker every [`SANDBOX_ROUND`] whether a run can start, and
+    /// say in the log when that changes. Run only where `[turns] code_sandbox` is on.
+    pub async fn watch_sandbox(self: Arc<Self>) {
+        let mut said: Option<Result<(), String>> = None;
+        loop {
+            let heard = self.hear_sandbox().await;
+            if said.as_ref() != Some(&heard) {
+                match &heard {
+                    Ok(()) => tracing::info!("run_code is offered: the sandbox broker can start runs"),
+                    Err(problem) => tracing::warn!(%problem, "run_code is not offered: the sandbox broker cannot start runs"),
+                }
+                said = Some(heard);
+            }
+            tokio::time::sleep(SANDBOX_ROUND).await;
+        }
     }
 
     /// A place for a run of a media program of the token `token`'s, waited for: the
@@ -283,6 +332,40 @@ mod keeping_tests {
     fn turns_of(config: &str) -> Arc<Turns> {
         let config = Config::parse(config).unwrap();
         Turns::new(Clients::new().unwrap(), &config, Connections::default(), Vec::new(), None)
+    }
+
+    /// `run_code` is offered only while the operator's switch is on and the
+    /// sandbox broker said at its last asking that a run can start: not before it
+    /// was asked, not where it is not, not when it lacks something, and never with
+    /// the switch off, whatever it says (chat-product-split-k2-2026-11-08.md).
+    #[tokio::test]
+    async fn run_code_is_offered_only_while_the_broker_says_a_run_can_start() {
+        use ai_chat_sandbox_broker::wire::{read_frame, write_frame, Reply, Request, Status};
+        let dir = ai_chat_base::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-chat-k2-server").unwrap();
+        let socket = dir.path().join("broker.sock");
+        let turns = turns_of(&format!("[server]\nlisten = \"127.0.0.1:0\"\n[turns]\ncode_sandbox = true\n[harness.sandbox]\nbroker = \"{}\"\n", socket.display()));
+        assert!(!turns.runs_code(), "not asked yet");
+        assert!(turns.hear_sandbox().await.is_err(), "no broker");
+        assert!(!turns.runs_code());
+
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let answers = [Status { ready: true, problem: None }, Status { ready: false, problem: Some("the image is not built".to_string()) }];
+        tokio::spawn(async move {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                assert_eq!(read_frame::<_, Request>(&mut stream).await.unwrap(), Request::Status {});
+                write_frame(&mut stream, &Reply::Status(answer)).await.unwrap();
+            }
+        });
+        turns.hear_sandbox().await.expect("the broker can start runs");
+        assert!(turns.runs_code());
+        let problem = turns.hear_sandbox().await.unwrap_err();
+        assert!(problem.contains("image"), "{problem}");
+        assert!(!turns.runs_code(), "the broker's last word");
+
+        let off = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
+        off.sandbox_ready.store(true, Ordering::Relaxed);
+        assert!(!off.runs_code(), "the operator's switch is off");
     }
 
     #[test]

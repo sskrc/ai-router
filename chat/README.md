@@ -11,6 +11,7 @@ chat/
       base/                  ai-chat-base: 基盤 (HTTP のクライアントと上限つきの読み取り・外への proxy・子の走らせ方・変換の子の封じ込め・ffmpeg の入力の守り・ログ。AI-Router の写し、B1)
       harness/               ai-harness: ループ・確認待ち・ask_user・サブエージェント・run_code・http_request・MCP
       host-contract/         ai-host-contract: 呼び手が読み書くもの (道具・出来事・失敗)
+      sandbox-broker/        ai-chat-sandbox-broker (バイナリ ai_chat_sandbox_broker): run_code の入れ物を gVisor で動かす仲立ち (K2)。チャットサーバーは docker の socket に触れず、これに頼む
       server/                ai-chat-server (バイナリ ai_chat): チャットサーバー。ターン API・チャットのトークン・管理の CLI
     chat-types/              ts-rs の型 (パッケージ名 @sskrc/chat-types。ターンの出来事・呼び手のツール・組み込みツールの表・チャットが呼び手から読む答え・ジョブの行。Rust の試験が書く)
     chat-ui/                 画面の部品 (<ai-chat>。パッケージ名 @sskrc/chat-ui)
@@ -19,6 +20,7 @@ chat/
     e2e-kit/                 台本の Chrome の道具 (apps/e2e-kit の写し。chat-ui と最小の例の確認が読む)
   deploy/
     code-sandbox/            run_code の像 (Dockerfile・uv のプロジェクト)
+    sandbox-broker/          仲立ちのユニット (socket と service) と設定 (sandbox-broker.toml)。インストーラ (I1) がそのまま置く
     yt-dlp/                  yt-dlp の版 (uv のプロジェクト)
   package.json・pnpm-workspace.yaml・pnpm-lock.yaml   pnpm の workspace (apps/*)
 ```
@@ -213,7 +215,7 @@ AI-Router への要求に足すもの (取り決めは AI-Router の `docs/ai-ro
 
 変換の子 (ffmpeg・yt-dlp) と stdio の MCP の子の利用者と置き場は、チャットのものです (`ai-chat-base` の `setup_constants`。AI-Router と同じ機械に入れても重ならない): 変換の子は利用者 `ai-chat-convert` を土台に、作業場所ごとの uid (3,100,000〜3,104,095) で `/var/lib/ai-chat-convert` の下に、MCP の子は利用者 `ai-chat-mcp` (家 `/var/lib/ai-chat-mcp`) で動きます。どれもチャットのインストーラ (I1) が作ります。変換の子の uid は AI-Router の loopback の規則の外なので、インストーラが同じ規則 (`meta skuid 3100000-3104095 oifname != "lo" drop`) を書くまでは、yt-dlp の道具 (`[turns] yt_dlp`) を切っておくか、運用者が規則を手で足します。変換の利用者の無い機械では、root でも ffmpeg と yt-dlp の道具は出ません。
 
-`run_code` の入れ物は、ラベル `ai-chat.run-code=1` と名前 `ai-chat-code-<run_id>` を持ち、作業場所は一時のディレクトリの `ai-chat-code-<run_id>` です。像の既定は `ai-chat-code-sandbox:1` (`[harness.sandbox] image`)。残った入れ物と作業場所の掃除は、このラベルと接頭辞だけを見ます。AI-Router の凍結した `turns` (A1 まで) と RAG-System の名前とは別なので、同じ機械に置いても、互いの走っている入れ物や作業場所を消しません (`harness/src/guards.rs` が見張ります)。名前を替える前の入れ物・作業場所・像は移しません (新しく入れることが前提)。stdio の MCP の子に隠す場所を渡す変数は `AI_CHAT_MCP_HIDE` で、チャットサーバー自身は読みません (子のシェルが読んで消します)。
+`run_code` の入れ物は、チャットサーバーでなく、サンドボックスの仲立ち (`ai-chat-sandbox-broker`、ユニット `ai-chat-sandbox-broker.socket`・`.service`、K2、[docs/AI/prs/chat-product-split-k2-2026-11-08.md](../docs/AI/prs/chat-product-split-k2-2026-11-08.md)) が動かします。docker の socket に触れることは root と同じ力を持つことなので、チャットサーバーには渡しません。チャットサーバーは仲立ちの socket (`[harness.sandbox] broker`、既定 `/run/ai-chat-sandbox-broker.sock`) に「このコードを、この入力で、この上限で」と頼むだけです。仲立ちは root で動き、docker の socket を持つので、破られれば root と同じです。守りは、要求の型が小さいこと (コード・入力・8 つの上限だけ) と、`docker run` の引数が全部仲立ちの決めたものであることです。仲立ちは頼んだ利用者を確かめ (socket はグループ `ai-chat-sandbox-clients` の 0660、加えて `SO_PEERCRED` で `/etc/ai-chat/sandbox-broker.toml` の `clients`)、像 `ai-chat-code-sandbox:1` を gVisor (docker のランタイム `runsc`、docker が `--oci-seccomp` を渡すもの) で、決まった制限 (ネットワーク無し・読み取り専用の根・`nobody`・権限無し・docker の seccomp・メモリ・CPU・タスクの数・`/tmp` と作業場所の大きさ) で動かします。書ける場所は、作業場所と `/tmp` のほかに docker の `/dev/shm` (64 MiB) があります。要求は像も旗も場所も名指せず、上限は仲立ちの `[max]` を超えると断られます (どの欄かを言う)。同時に動く入れ物の数も仲立ちの `concurrent` で絞ります。仲立ちが無い機械、docker か gVisor か像が無い機械、docker が runsc に `--oci-seccomp` を渡さない機械では、`run_code` は出ません (チャットサーバーが 30 秒ごとに仲立ちに聞く。仲立ちも、その機械では実行を断る)。docker を直に呼ぶ道は無く、番人 `only_the_sandbox_broker_reaches_docker` が見張ります。入れ物は、ラベル `ai-chat.run-code=1` と名前 `ai-chat-code-<run_id>` を持ち、作業場所は仲立ちの `runs_dir` (既定 `/run/ai-chat-sandbox`) の `ai-chat-code-<run_id>` です。仲立ちは、起動のときと `sweep_seconds` (既定 300 秒) ごとに、走っていない実行の入れ物と作業場所を消します (このラベルと接頭辞だけを見る)。チャットサーバーが落ちると、仲立ちは繋がりが切れた実行の入れ物をその場で止めます。仲立ちが落ちたときの受け皿は、次に仲立ちが起きたときの掃除です (`Restart=on-failure` の 5 秒・チャットサーバーの 30 秒ごとの問いでソケットから起きる・機械の起動)。入れ物の中の `timeout` (実行の時間の上限と 15 秒) は、ただ回り続けるだけのコードを終わらせますが、悪意のあるコードには効きません (gVisor では中から PID 1 の `timeout` を SIGSTOP で止められる)。stdio の MCP の子に隠す場所を渡す変数は `AI_CHAT_MCP_HIDE` で、チャットサーバー自身は読みません (子のシェルが読んで消します)。
 
 ```toml
 [server]
@@ -286,7 +288,7 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 
 | 段 | 置き場 | 中身 |
 | --- | --- | --- |
-| 1. 機械 | 設定と AI-Router | `[turns] code_sandbox` (`run_code`)・`http_request`・`yt_dlp` (`yt_dlp_*`)・`[harness] web_search` (`web_search` のスイッチ。切ればどの道も無い) と `searxng_url`・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (下の「サーバー自身の道具」と、AI-Router を通す `web_search`) は、結び付けた AI-Router のトークンがそのサービスを使えて、AI-Router が `up` と言うときだけ出す。巡回が聞いた `GET /v1/capabilities` で決める (`Reachability::router_service`。まだ聞いていない・AI-Router がまだ調べていないものは出さない) |
+| 1. 機械 | 設定と AI-Router | `[turns] code_sandbox` (`run_code`。サンドボックスの仲立ちが、走らせられると最後に言ったときだけ)・`http_request`・`yt_dlp` (`yt_dlp_*`)・`[harness] web_search` (`web_search` のスイッチ。切ればどの道も無い) と `searxng_url`・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (下の「サーバー自身の道具」と、AI-Router を通す `web_search`) は、結び付けた AI-Router のトークンがそのサービスを使えて、AI-Router が `up` と言うときだけ出す。巡回が聞いた `GET /v1/capabilities` で決める (`Reachability::router_service`。まだ聞いていない・AI-Router がまだ調べていないものは出さない) |
 | 2. アプリ | チャットのトークンの `tools`・`mcp_servers` | 上の表 |
 | 3. 利用者 | 短いトークンの `narrow.tools`・`narrow.mcp_servers` | トークンと同じ形。両方が持つものだけが残る。トークンが持たないものを on にした要求は、短いトークンを作らずに断る (`400 narrowing_widens`。`ToolAccess::narrow`) |
 | 4. ターン | 要求の `builtin` | 提供元 (`builtin:web`・`mcp:<サーバー>`) かツールの名前の一覧。書かなければ上の段の全部、空の一覧は何も無し。ツールの名前だけを書くと、その提供元のほかのツールは出ない。MCP のツールの名前 (`mcp__<サーバー>__<ツール>`) は、機械の MCP の層の名前の表で、どのサーバーのツールかを読む (名前の中のサーバーの部分は設定の名前を安全な形にしたもので、2 つのサーバーが同じ形になりうるため。表に無く、どのサーバーとも決まらない名前は出さない)。知らない名前 (提供元の形でない・表に無いツール・`builtin:files` など・この機械のどのサーバーにも無い MCP のツール) は、ターンを始める前に `400 invalid_builtin` で断る |
@@ -370,5 +372,7 @@ cargo clippy --workspace --all-targets --all-features --no-deps --locked -- -D w
 
 cd chat && corepack pnpm install --frozen-lockfile     # 先に AI-Router の vendor/ui-kit/ に tarball を置く
 ```
+
+`run_code` の入れ物を起こす試験 (ハーネスの `code_sandbox_tests.rs`、仲立ちの掃除の試験) は、root・docker・runsc (`--oci-seccomp` つき)・像が揃った機械でだけ動き、ほかでは `skipped: <理由>` で戻ります。試験は自分の仲立ちを同じプロセスに立て、その入れ物と作業場所は試験の名前 (ラベル `ai-chat-test.run-code=1`・接頭辞 `ai-chat-test-code-`) を持つので、動いている仲立ちのある機械の root で流しても、互いの入れ物を消しません (掃除の試験は、チャットの名前の入れ物が残ることも見る)。
 
 AI-Router のサーバー (`apps/backend-rs/router`) の `turns` は、A1 まで、C2 の前のハーネスと host-contract の凍った写し (`apps/backend-rs/router/turns-frozen/`) を読みます。`chat/` のクレートは AI-Router の workspace に読まれません。`ai-host-contract` は、AI-Router の Release の crate の tarball (`scripts/pack-crates.sh`) に、これまでと同じ場所で入ります。

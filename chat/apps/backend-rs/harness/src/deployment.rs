@@ -12,7 +12,7 @@
 //! sources from reading the environment again.
 
 use super::*;
-use crate::code_sandbox::{SandboxLimits, DEFAULT_IMAGE};
+use crate::code_sandbox::{SandboxLimits, DEFAULT_SOCKET};
 use std::path::PathBuf;
 
 /// How the chat reaches its web search: whether the operator lets it be offered
@@ -81,7 +81,7 @@ impl Default for SandboxSettings {
     fn default() -> Self {
         Self {
             limits: SandboxLimits {
-                image: DEFAULT_IMAGE.to_string(),
+                broker: PathBuf::from(DEFAULT_SOCKET),
                 timeout: Duration::from_secs(30),
                 memory_mb: 1024,
                 cpus: "1.0".to_string(),

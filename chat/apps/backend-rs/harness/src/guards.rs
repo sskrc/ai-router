@@ -150,12 +150,11 @@ fn the_harness_reads_no_environment_variable_itself() {
 #[test]
 fn a_static_that_changes_is_the_process_s_and_listed() {
     // (file, name): per task, never shared (who a turn is stopped for); the
-    // sandbox's bound on the machine's containers; the MCP servers' one user,
+    // server's bound on its runs of the model's code; the MCP servers' one user,
     // whose leftover processes are swept when the last of its servers is done.
     const PROCESS_WIDE: &[(&str, &str)] = &[
         ("turn_stop.rs", "TURN_STOP"),
         ("code_sandbox.rs", "GATE"),
-        ("code_sandbox.rs", "ACTIVE"),
         ("mcp.rs", "STDIO_RUNS"),
         // The tests' own (`test-support`): a count of the sweeps, and the lock that
         // keeps two tests from changing the one environment at once.
@@ -180,11 +179,12 @@ fn a_static_that_changes_is_the_process_s_and_listed() {
 }
 
 /// A program is started through `ai_chat_base::converter` (a uid of its own, no
-/// network), except the two the harness starts itself: docker, for the sandbox
-/// of `run_code`, and `setpriv`, to kill what the MCP user left.
+/// network), except the one the harness starts itself: `setpriv`, to kill what
+/// the MCP user left. The containers of `run_code` are the sandbox broker's
+/// (`only_the_sandbox_broker_reaches_docker`).
 #[test]
 fn a_program_is_started_through_the_converter() {
-    const ELSEWHERE: &[&str] = &["code_sandbox.rs", "mcp.rs"];
+    const ELSEWHERE: &[&str] = &["mcp.rs"];
     for (path, text) in sources() {
         let file = path.file_name().unwrap().to_string_lossy().to_string();
         if ELSEWHERE.contains(&file.as_str()) || file == "guards.rs" {
@@ -408,7 +408,7 @@ fn chat_members() -> Vec<String> {
     let workspace = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml")).expect("the chat's workspace");
     let list = workspace.split("members = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the workspace lists its members");
     let members: Vec<String> = regex::Regex::new(r#""([^"]+)""#).unwrap().captures_iter(list).map(|found| found[1].to_string()).collect();
-    for needed in ["base", "harness", "host-contract", "server"] {
+    for needed in ["base", "harness", "host-contract", "sandbox-broker", "server"] {
         assert!(members.iter().any(|member| member == needed), "{needed} is not a member of the chat's workspace: {members:?}");
     }
     members
@@ -881,10 +881,10 @@ fn other_sandboxes() -> Vec<(&'static str, SandboxNames)> {
 /// (`ai-chat`). The frozen copy's names are read off its source.
 #[test]
 fn the_sandboxs_names_are_neither_ai_routers_nor_rag_systems() {
-    use crate::code_sandbox::{CONTAINER_LABEL, DEFAULT_IMAGE, RUN_PREFIX};
+    use ai_chat_sandbox_broker::wire::{CONTAINER_LABEL, IMAGE, RUN_PREFIX};
     let key = |label: &str| label.split_once('=').map_or(label, |(key, _)| key).to_string();
     let meets = |ours: &str, theirs: &str| ours.starts_with(theirs) || theirs.starts_with(ours);
-    for name in [CONTAINER_LABEL, RUN_PREFIX, DEFAULT_IMAGE] {
+    for name in [CONTAINER_LABEL, RUN_PREFIX, IMAGE] {
         assert!(name.starts_with("ai-chat.") || name.starts_with("ai-chat-"), "{name} is not a name of the chat's");
     }
     let others = other_sandboxes();
@@ -903,7 +903,8 @@ fn the_sandboxs_names_are_neither_ai_routers_nor_rag_systems() {
 /// neither moved nor removed (a machine is set up anew).
 #[test]
 fn the_sweep_at_the_start_leaves_the_other_sandboxes_run_directories_alone() {
-    use crate::code_sandbox::{sweep_run_directories, RUN_PREFIX};
+    use ai_chat_sandbox_broker::wire::RUN_PREFIX;
+    use ai_chat_sandbox_broker::workspace::sweep_run_directories;
     let base = ai_chat_base::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-chat-g5-sweep").unwrap();
     let ours = base.path().join(format!("{RUN_PREFIX}left"));
     std::fs::create_dir_all(ours.join("workspace")).unwrap();
@@ -917,10 +918,82 @@ fn the_sweep_at_the_start_leaves_the_other_sandboxes_run_directories_alone() {
         }
     }
     assert!(!theirs.is_empty());
-    sweep_run_directories(base.path());
+    sweep_run_directories(base.path(), RUN_PREFIX, |_| false);
     assert!(!ours.exists(), "the chat's run directory is left");
     for (who, dir) in &theirs {
         assert!(dir.join("workspace/main.py").exists(), "{who}'s {} was taken by the chat's sweep", dir.display());
+    }
+}
+
+/// The crate of the sandbox broker, the one of the chat's that reaches docker.
+const SANDBOX_BROKER: &str = "sandbox-broker";
+
+/// What of `production` (a source's code and strings, its docs and tests left
+/// out: `production_without_docs`) reaches docker or a container runtime: the
+/// program by its name (`"docker"`, `"/usr/bin/docker"`), its socket, the
+/// variable that points the client at another, containerd's socket, gVisor's
+/// program.
+fn docker_findings(production: &str) -> Vec<String> {
+    regex::Regex::new(r#""(?:[^"\\]*/)?(?:docker|runsc|containerd|ctr|nerdctl|podman)"|docker\.sock|containerd\.sock|DOCKER_HOST"#)
+        .unwrap()
+        .find_iter(production)
+        .map(|found| format!("reaches docker: `{}`", found.as_str()))
+        .collect()
+}
+
+/// The chat server is not given docker's socket, which is as good as root (K2 of
+/// chat-product-split-2026-11-07.md, chat-product-split-k2-2026-11-08.md): only
+/// the sandbox broker (`ai-chat-sandbox-broker`, a unit of its own that holds a
+/// run to fixed restrictions) starts containers, and the server asks it over its
+/// socket. No other crate of the chat names docker's program or socket in its
+/// production code (a way around the broker, a fallback to docker where the
+/// broker is not, is a finding), and none builds on the broker's own half (its
+/// feature `broker`) but in its tests: the harness reads the broker's words and
+/// client alone.
+#[test]
+fn only_the_sandbox_broker_reaches_docker() {
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let sources = chat_sources();
+    let test_only = crate::source_tokens::test_only_files(&sources);
+    let mut found = Vec::new();
+    let broker = chat.join(SANDBOX_BROKER);
+    for (path, source) in &sources {
+        if path.starts_with(&broker) || test_only.contains(path) {
+            continue;
+        }
+        match production_without_docs(source) {
+            Ok(code) => found.extend(docker_findings(&code).into_iter().map(|problem| format!("{}: {problem}", path.display()))),
+            Err(error) => found.push(format!("{}: is not Rust's tokens: {error}", path.display())),
+        }
+    }
+    for member in chat_members().iter().filter(|member| *member != SANDBOX_BROKER) {
+        let manifest: String = std::fs::read_to_string(chat.join(member).join("Cargo.toml")).unwrap();
+        let dependencies = manifest.split("[dependencies]").nth(1).unwrap_or_default().split("\n[").next().unwrap_or_default();
+        for line in dependencies.lines().filter(|line| !line.trim_start().starts_with('#') && line.contains("sandbox-broker")) {
+            if !line.contains("default-features = false") || line.contains("\"broker\"") {
+                found.push(format!("{member}/Cargo.toml builds on the broker's own half: {line}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "a crate of the chat but the sandbox broker reaches docker:\n{}", found.join("\n"));
+    // The samples: each way to docker is found; the words of a comment, the broker's client and a test are not.
+    for sample in [
+        "fn f() { Command::new(\"docker\").arg(\"run\"); }",
+        "const DOCKER: &str = \"/usr/bin/docker\";",
+        "fn f() { connect(\"/var/run/docker.sock\"); }",
+        "fn f() { cmd.env(\"DOCKER_HOST\", x); }",
+        "fn f() { Command::new(\"runsc\"); }",
+        "fn f() { Command::new(\"podman\"); }",
+    ] {
+        assert_eq!(docker_findings(&production_without_docs(sample).unwrap()).len(), 1, "{sample:?} got past");
+    }
+    for quiet in [
+        "/// docker's socket is the broker's.\nfn f() { client::run(&socket, &request, code, &inputs, hold); }",
+        "// Command::new(\"docker\")\nfn f() {}",
+        "fn f() {}\n#[cfg(test)]\nmod tests { fn t() { Command::new(\"docker\"); } }",
+        "const SOCKET: &str = \"/run/ai-chat-sandbox-broker.sock\";",
+    ] {
+        assert_eq!(docker_findings(&production_without_docs(quiet).unwrap()), Vec::<String>::new(), "{quiet:?} was found");
     }
 }
 
@@ -928,8 +1001,8 @@ fn the_sweep_at_the_start_leaves_the_other_sandboxes_run_directories_alone() {
 /// went by in G5's place: no source of the chat's crates (every member, its tests
 /// and comments too) names one again.
 const GONE: &[(&str, &str)] = &[
-    ("rag-system.run-code", "the containers' label (`code_sandbox::CONTAINER_LABEL`)"),
-    ("rag-code", "the containers' and the run directories' names and the image's (`RUN_PREFIX`, `DEFAULT_IMAGE`)"),
+    ("rag-system.run-code", "the containers' label (the sandbox broker's `wire::CONTAINER_LABEL`)"),
+    ("rag-code", "the containers' and the run directories' names and the image's (`RUN_PREFIX`, `IMAGE`)"),
     ("rag_ai_chat_trace", "the trace's file (`TraceSettings`)"),
     ("RAG_MCP", "what a stdio MCP server's shell is told to cover (`AI_CHAT_MCP_HIDE`)"),
     ("rag-mcp", "the MCP servers' user and where their `/dev` is put together (`/run/ai-chat-mcp-dev.*`)"),

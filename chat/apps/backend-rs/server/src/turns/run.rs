@@ -176,7 +176,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
             state.limits.give_back(&token.id);
         }
     })?;
-    let settings = Arc::new(turn_settings(&turns.config, &policy, rows, tool_policy));
+    let settings = Arc::new(turn_settings(&turns.config, turns.runs_code(), &policy, rows, tool_policy));
     let files = Arc::new(TurnFiles::new(state.files.clone(), holder, id.clone()));
     for record in given {
         files.give(record);

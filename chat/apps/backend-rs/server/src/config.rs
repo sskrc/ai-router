@@ -44,7 +44,7 @@
 //!
 //! # The turn API (all optional; the values below are the defaults).
 //! [turns]
-//! code_sandbox         = false   # `run_code`: the model's Python in a container (needs docker on this machine)
+//! code_sandbox         = false   # `run_code`: the model's Python in a container (needs the sandbox broker on this machine)
 //! http_request         = false   # `http_request`: the model's own requests to public sites
 //! http_allow_hosts     = ""      # hosts a read may reach unasked after something was read, and a redirect may go to: names, and `*.name` of two labels or more
 //! host_call_seconds    = 600     # how long a turn waits for the caller's tool to answer
@@ -77,8 +77,8 @@
 //! direct_image_max_bytes = 20971520               # ... up to this large
 //!
 //! [harness.sandbox]                               # run_code, when [turns] code_sandbox is on
-//! image = "ai-chat-code-sandbox:1"
-//! timeout_seconds = 30
+//! broker = "/run/ai-chat-sandbox-broker.sock"     # the sandbox broker's socket, which runs the containers
+//! timeout_seconds = 30                            # what a run asks of the broker: within its [max]
 //! memory_mb = 1024
 //! concurrent = 2
 //! concurrent_per_token = 1   # runs at once for one token, whatever end users it names
@@ -476,12 +476,16 @@ pub struct HarnessConfig {
     pub trace: TraceConfig,
 }
 
-/// How the model's code is run when `[turns] code_sandbox` is on.
+/// How the model's code is run when `[turns] code_sandbox` is on: the sandbox
+/// broker it is asked of (chat-product-split-k2-2026-11-08.md), and what a run
+/// asks of it. The image, the runtime and the restrictions are the broker's, and
+/// so is the most a run may take (its `[max]`): a run that asks more is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxConfig {
-    #[serde(default = "SandboxConfig::default_image")]
-    pub image: String,
+    /// The broker's socket (absolute).
+    #[serde(default = "SandboxConfig::default_broker")]
+    pub broker: PathBuf,
     #[serde(default = "SandboxConfig::default_timeout")]
     pub timeout_seconds: u64,
     #[serde(default = "SandboxConfig::default_memory")]
@@ -512,10 +516,9 @@ pub struct SandboxConfig {
 }
 
 impl SandboxConfig {
-    /// The image of the chat's own (`chat/deploy/code-sandbox`), by the name its
-    /// installer gives it (G5, I1): the harness's default.
-    fn default_image() -> String {
-        ai_harness::code_sandbox::DEFAULT_IMAGE.to_string()
+    /// Where the broker's socket unit listens (`chat/deploy/sandbox-broker`).
+    fn default_broker() -> PathBuf {
+        PathBuf::from(ai_harness::code_sandbox::DEFAULT_SOCKET)
     }
     fn default_timeout() -> u64 {
         30
@@ -661,7 +664,7 @@ impl HarnessConfig {
             subagent_max_steps: self.subagent_max_steps.max(1),
             sandbox: ai_harness::SandboxSettings {
                 limits: ai_harness::code_sandbox::SandboxLimits {
-                    image: sandbox.image.clone(),
+                    broker: sandbox.broker.clone(),
                     timeout: Duration::from_secs(sandbox.timeout_seconds.clamp(1, 600)),
                     memory_mb: sandbox.memory_mb,
                     cpus: ai_harness::code_sandbox::sanitized_cpus(&sandbox.cpus),
@@ -848,6 +851,9 @@ impl Config {
         if harness.mcp_servers.iter().any(|(name, spec)| name.trim().is_empty() || !spec.is_object()) {
             return Err("harness.mcp_servers: each server is a table with a name".to_string());
         }
+        if !plain_absolute(&harness.sandbox.broker) {
+            return Err("harness.sandbox.broker must be a plain absolute path".to_string());
+        }
         if config.turns.max_running == 0 {
             return Err("turns.max_running: 0 would refuse every turn".to_string());
         }
@@ -886,7 +892,7 @@ mod tests {
         assert_eq!(bare.turns, TurnsConfig::default());
         assert_eq!((bare.turns.host_call(), bare.turns.card_ttl(), bare.turns.max_running), (Duration::from_secs(600), Duration::from_secs(6 * 3600), 16));
         assert!(!bare.turns.code_sandbox && !bare.turns.http_request);
-        assert_eq!(bare.harness.sandbox.image, "ai-chat-code-sandbox:1");
+        assert_eq!(bare.harness.sandbox.broker, Path::new("/run/ai-chat-sandbox-broker.sock"));
         assert_eq!(bare.harness.searxng_user_agent, "ai-chat-search/1");
 
         assert_eq!(bare.files.place(), Path::new(DEFAULT_DATA_DIR).join("files"), "the files are in the data directory unless said otherwise");
@@ -988,6 +994,10 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\nmax_file_mb = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[files]\nsweep_seconds = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[turns]\nslot_wait_seconds = 600",
+            // The image is the broker's: no setting of the server names it, or reaches docker.
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness.sandbox]\nimage = \"busybox\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness.sandbox]\nbroker = \"broker.sock\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[harness.sandbox]\nbroker = \"/run/../var/run/docker.sock\"",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad:?} was taken");
         }

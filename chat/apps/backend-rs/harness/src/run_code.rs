@@ -1,15 +1,17 @@
 //! The `run_code` tool: model-written Python in a throwaway container
 //! (chat-code-execution-2026-09-24.md).
 //!
-//! The isolation itself is `common::code_sandbox`. What lives here is the
-//! part that has to know about this system: which files the user is allowed
-//! to hand in, where the pictures that come back are kept, and the fact that
-//! nothing the container produced may reach storage without the user saying
-//! so.
+//! The isolation itself is the sandbox broker's (`code_sandbox`, which asks it).
+//! What lives here is the part that has to know about this system: which files
+//! the user is allowed to hand in, where the pictures that come back are kept,
+//! and the fact that nothing the container produced may reach storage without
+//! the user saying so. Whether the tool is offered at all is the machine's
+//! (`TurnSettings::code_sandbox_enabled`: the operator's switch, and the broker
+//! saying a run can start).
 
 use super::*;
 use crate::code_sandbox::{
-    preflight, queue_wait, run_python, safe_file_name, sandbox_gate,
+    queue_wait, run_python, safe_file_name, sandbox_gate,
     SandboxInput, SandboxLimits, SandboxRun,
 };
 
@@ -99,27 +101,41 @@ pub async fn collect_inputs(
     Ok((inputs, notes))
 }
 
-/// `name`, or `name-2` / `name-3` ... if the run already has one.
+/// `name`, or `name-2` / `name-3` ... if the run already has one, or if it is the
+/// code's own file (`__main__.py`, which the broker refuses as an input's name),
+/// within the longest name the broker takes (`MAX_NAME_BYTES`): the stem is cut
+/// (at a character's end) to make room, and the extension stays. An extension of
+/// more than 16 bytes is taken as part of the stem.
 pub fn unique_name(name: &str, taken: &[SandboxInput]) -> String {
-    if !taken.iter().any(|input| input.name == name) {
+    use ai_chat_sandbox_broker::wire::{ENTRYPOINT, MAX_NAME_BYTES};
+    let used = |candidate: &str| candidate == ENTRYPOINT || taken.iter().any(|input| input.name == candidate);
+    if !used(name) {
         return name.to_string();
     }
     let path = FsPath::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(name);
-    let ext = path.extension().and_then(|ext| ext.to_str());
-    for index in 2..100 {
-        let candidate = match ext {
-            Some(ext) => format!("{stem}-{index}.{ext}"),
-            None => format!("{stem}-{index}"),
+    let ext = path.extension().and_then(|ext| ext.to_str()).filter(|ext| !ext.is_empty() && ext.len() <= 16);
+    let stem = match ext {
+        Some(ext) => &name[..name.len() - ext.len() - 1],
+        None => name,
+    };
+    let with = |suffix: &str| {
+        let tail = match ext {
+            Some(ext) => format!("{suffix}.{ext}"),
+            None => suffix.to_string(),
         };
-        if !taken.iter().any(|input| input.name == candidate) {
+        let mut room = MAX_NAME_BYTES.saturating_sub(tail.len());
+        while room > 0 && !stem.is_char_boundary(room.min(stem.len())) {
+            room -= 1;
+        }
+        format!("{}{tail}", &stem[..room.min(stem.len())])
+    };
+    for index in 2..100 {
+        let candidate = with(&format!("-{index}"));
+        if !used(&candidate) {
             return candidate;
         }
     }
-    format!("{stem}-{}", Uuid::new_v4().simple())
+    with(&format!("-{}", Uuid::new_v4().simple()))
 }
 
 /// What the model reads back. The exit status comes first because that is
@@ -363,7 +379,6 @@ pub async fn run_code_impl(
 
     let sandbox = state.chat.deployment.sandbox();
     let limits = sandbox.limits.clone();
-    preflight(&limits).await?;
     // The wait for a slot comes before the inputs are read, so that runs in
     // the queue hold no copies of files (security-review-2026-10-06.md SR-27).
     let slot = sandbox_gate(sandbox.concurrent, sandbox.concurrent_per_user, sandbox.concurrent_per_group).acquire_in(state.own.sandbox_group(uid), uid, queue_wait(&limits)).await?;
@@ -513,6 +528,40 @@ mod figure_tests {
         let copy = BASE64_STANDARD.decode(&images[0]).unwrap();
         assert!(copy.starts_with(&[0xff, 0xd8]), "a JPEG the converter wrote");
         assert_ne!(copy, png);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use ai_chat_sandbox_broker::wire::{plain_name, MAX_NAME_BYTES};
+
+    fn input(name: &str) -> SandboxInput {
+        SandboxInput { name: name.to_string(), bytes: Vec::new() }
+    }
+
+    /// An input named as the code's own file, or as one already there, gets
+    /// another name the broker takes: within its longest, its extension kept, cut
+    /// at a character's end.
+    #[test]
+    fn an_inputs_name_is_one_the_broker_takes() {
+        assert_eq!(unique_name("__main__.py", &[]), "__main__-2.py");
+        assert_eq!(unique_name("売上.csv", &[input("売上.csv")]), "売上-2.csv");
+        assert_eq!(unique_name("売上.csv", &[input("売上.csv"), input("売上-2.csv")]), "売上-3.csv");
+        assert_eq!(unique_name("README", &[input("README")]), "README-2");
+        assert_eq!(unique_name("data.json", &[input("other.json")]), "data.json");
+        let long = format!("{}.csv", "あ".repeat(41));
+        assert_eq!(long.len(), 127);
+        let renamed = unique_name(&long, &[input(&long)]);
+        assert!(renamed.len() <= MAX_NAME_BYTES && renamed.ends_with("-2.csv"), "{renamed} ({} bytes)", renamed.len());
+        assert!(plain_name(&renamed), "{renamed}");
+        let odd = format!("x.{}", "e".repeat(40));
+        let renamed = unique_name(&odd, &[input(&odd)]);
+        assert!(renamed.ends_with("-2") && plain_name(&renamed), "{renamed}");
+        let mut taken: Vec<SandboxInput> = vec![input("a.txt")];
+        taken.extend((2..100).map(|index| input(&format!("a-{index}.txt"))));
+        let last = unique_name("a.txt", &taken);
+        assert!(last.starts_with("a-") && last.ends_with(".txt") && plain_name(&last) && !taken.iter().any(|input| input.name == last), "{last}");
     }
 }
 

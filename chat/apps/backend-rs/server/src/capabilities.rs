@@ -202,7 +202,7 @@ async fn offered_names(state: &AppState, token: &TokenRecord, holder: Holder, to
     // known not to call tools (a turn's rows are one connection's, its parent's own
     // row among them).
     let delegable: Vec<ModelRow> = rows.iter().filter(|row| !delegable_rows(std::slice::from_ref(*row), Some(*row)).is_empty()).cloned().collect();
-    let settings = Arc::new(crate::turns::settings::turn_settings(&turns.config, &token.policy, rows, tools.clone()));
+    let settings = Arc::new(crate::turns::settings::turn_settings(&turns.config, turns.runs_code(), &token.policy, rows, tools.clone()));
     let reach = Arc::new(ChatReach { deployment: turns.deployment.clone(), router: side });
     let offer = Offer::new(&settings, reach.as_ref(), &delegable);
     let mut names: Vec<String> = offered_tools(&offer).into_iter().map(|tool| tool.name().to_string()).collect();
