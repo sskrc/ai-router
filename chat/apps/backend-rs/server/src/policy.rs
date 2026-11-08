@@ -168,6 +168,12 @@ impl Policy {
     /// One end user's turns at once when the policy does not say.
     pub const DEFAULT_USER_CONCURRENCY: u32 = 2;
 
+    /// How much of the chat's files one end user may keep: the policy's
+    /// `files_bytes_per_user`, else the token's `files_bytes` (no more than that).
+    pub fn user_files_bytes(&self) -> u64 {
+        self.files_bytes_per_user.unwrap_or(self.files_bytes).min(self.files_bytes)
+    }
+
     /// What the token's step leaves of the built-in tools and the MCP servers
     /// (step 2 of section 3), which a short token narrows (step 3, C5) and a
     /// turn's `builtin` cuts (step 4).

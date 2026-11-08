@@ -4,6 +4,7 @@
   "version": "0.2.0",
   "type": "module",
   "exports": {
+    "./capabilities": "./src/capabilities.generated.ts",
     "./chatApi": "./src/chatApi.generated.ts",
     "./chatJobs": "./src/chatJobs.generated.ts",
     "./chatTools": "./src/chatTools.generated.ts",

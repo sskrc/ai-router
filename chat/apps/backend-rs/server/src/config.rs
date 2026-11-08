@@ -13,6 +13,8 @@
 //! # --router-token`).
 //! [router]
 //! url = "http://127.0.0.1:8700"
+//! poll_seconds  = 15             # how often a round asks AI-Router what each bound AI-Router token may use
+//! stale_seconds = 45             # what was heard is believed this long; then AI-Router is not known again
 //!
 //! # Where a turn's model is called (chat-product-split-2026-11-07.md section 2). A
 //! # token uses only the connections its policy names (`connections`): a token just
@@ -264,6 +266,38 @@ impl ServerConfig {
 pub struct RouterConfig {
     /// AI-Router's base URL (`http://127.0.0.1:8700`), without `/v1`.
     pub url: String,
+    /// How often the round asks AI-Router what each bound AI-Router token may use
+    /// (`liveness`): a turn and `/v1/capabilities` read what it heard.
+    #[serde(default = "RouterConfig::default_poll_seconds")]
+    pub poll_seconds: u64,
+    /// How long what the round heard is believed: past it, unheard since, AI-Router
+    /// is not known again, and its models and the tools of its services are not
+    /// offered. More than `poll_seconds`.
+    #[serde(default = "RouterConfig::default_stale_seconds")]
+    pub stale_seconds: u64,
+}
+
+impl RouterConfig {
+    /// AI-Router's own round (`liveness::INTERVAL` of its router). A machine
+    /// without `[router]` asks its external APIs this often.
+    pub const DEFAULT_POLL_SECONDS: u64 = 15;
+    /// Three rounds: one that is not answered does not take the tools away.
+    pub const DEFAULT_STALE_SECONDS: u64 = 45;
+
+    fn default_poll_seconds() -> u64 {
+        Self::DEFAULT_POLL_SECONDS
+    }
+    fn default_stale_seconds() -> u64 {
+        Self::DEFAULT_STALE_SECONDS
+    }
+
+    pub fn poll(&self) -> Duration {
+        Duration::from_secs(self.poll_seconds)
+    }
+
+    pub fn stale(&self) -> Duration {
+        Duration::from_secs(self.stale_seconds)
+    }
 }
 
 /// What kind of thing a connection reaches.
@@ -784,6 +818,12 @@ impl Config {
         }
         if let Some(router) = config.router.as_mut() {
             router.url = web_url("router.url", &router.url)?;
+            if router.poll_seconds == 0 || router.poll_seconds > 3600 {
+                return Err("router.poll_seconds: 1 to 3600".to_string());
+            }
+            if router.stale_seconds <= router.poll_seconds || router.stale_seconds > 86_400 {
+                return Err("router.stale_seconds: more than router.poll_seconds (what one round heard is gone before the next would hear it), and no more than 86400".to_string());
+            }
         }
         check_connections(&mut config)?;
         if config.harness.trace.path.is_none() {
@@ -857,7 +897,13 @@ mod tests {
         assert_eq!(full.files.place(), Path::new("/srv/chat/files"), "under the data directory the file names");
         let own = Config::parse(&format!("{HEAD}[files]\ndir = \"/srv/files\"\nmax_file_mb = 8\nspool_mb = 16\n")).unwrap();
         assert_eq!((own.files.place(), own.files.max_file_bytes(), own.files.spool_bytes()), (PathBuf::from("/srv/files"), 8 << 20, 16 << 20));
-        assert_eq!(full.router.unwrap().url, "http://10.0.0.5:8700", "the URL without its last /");
+        let router = full.router.unwrap();
+        assert_eq!(router.url, "http://10.0.0.5:8700", "the URL without its last /");
+        assert_eq!((router.poll(), router.stale()), (Duration::from_secs(15), Duration::from_secs(45)), "the round's defaults");
+        let quick = Config::parse(&format!("{HEAD}[router]\nurl = \"http://x\"\npoll_seconds = 2\nstale_seconds = 5\n")).unwrap().router.unwrap();
+        assert_eq!((quick.poll_seconds, quick.stale_seconds), (2, 5));
+        let longest = Config::parse(&format!("{HEAD}[router]\nurl = \"http://x\"\npoll_seconds = 3600\nstale_seconds = 86400\n")).unwrap().router.unwrap();
+        assert_eq!((longest.poll_seconds, longest.stale_seconds), (3600, 86400), "the longest taken");
         assert!(full.turns.code_sandbox);
         assert_eq!(full.turns.max_running, 4);
     }
@@ -905,6 +951,11 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"ftp://x\"",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\n",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\ntoken = \"air_x\"",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\npoll_seconds = 0",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\npoll_seconds = 50",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\npoll_seconds = 10\nstale_seconds = 10",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\npoll_seconds = 3601\nstale_seconds = 7200",
+            "[server]\nlisten = \"127.0.0.1:8710\"\n[router]\nurl = \"http://x\"\nstale_seconds = 86401",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nsearxng_url = \"file:///x\"",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_timeout_seconds = 0",
             "[server]\nlisten = \"127.0.0.1:8710\"\n[harness]\nmcp_roots = [\"relative\"]",

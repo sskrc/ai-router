@@ -80,9 +80,11 @@ impl Connection {
                     thinking_levels: ai_contract::thinking::offered_levels(model.thinking_levels.clone()),
                     thinking_wire: None,
                 };
-                // What it is sent leaves the operator's network (`direct` says so).
+                // What it is sent leaves the operator's network (`direct` says so). Shown
+                // by the operator's label, else the name a turn gives it: never the API's
+                // name of the model (`/v1/capabilities`, a card, a task's line).
                 let mut row = ModelRow::direct(&self.name, &model.id, wire, self.confirm_reads);
-                row.label = model.label.clone().unwrap_or_else(|| model.model.clone());
+                row.label = model.label.clone().unwrap_or_else(|| model.id.clone());
                 row
             })
             .collect()
@@ -194,6 +196,7 @@ mod tests {
         let rows = cloud.direct_rows();
         let row = &rows[0];
         assert_eq!((row.id.as_str(), row.name.as_str(), row.connection.as_str(), row.wire.model.as_str(), row.wire.id.as_str()), ("cloud/gpt", "gpt", "cloud", "gpt-x", "cloud/gpt"));
+        assert_eq!(row.label, "gpt", "no label: its name, never the API's name of the model");
         assert_eq!((row.wire.provider, row.wire.api_key.as_deref(), row.external, row.confirm_reads, row.on_router()), (LlmProvider::OpenAi, Some("sk-test-key"), true, false, false));
         assert_eq!(row.wire.thinking_levels, [ai_contract::thinking::ThinkingLevel::Low, ai_contract::thinking::ThinkingLevel::High]);
         assert!(!format!("{connections:?}").contains("sk-test-key") && !format!("{row:?}").contains("sk-test-key"));

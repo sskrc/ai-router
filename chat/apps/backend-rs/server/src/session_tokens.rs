@@ -180,7 +180,7 @@ pub fn narrow(parent: &Policy, narrowing: &Narrowing) -> std::result::Result<Pol
     policy.mcp_servers = access.mcp_servers;
     if let Some(bytes) = narrowing.files_bytes {
         // An end user's room on the token (`files::Holder::of`); the short token's is no more.
-        let one = parent.files_bytes_per_user.unwrap_or(parent.files_bytes).min(parent.files_bytes);
+        let one = parent.user_files_bytes();
         if bytes > one {
             return Err(Widens("files_bytes"));
         }

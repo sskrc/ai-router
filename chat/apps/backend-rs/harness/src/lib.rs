@@ -40,8 +40,9 @@ use crate::text::{normalize_whitespace, trim_text};
 // What an app that calls a turn reads and writes lives in the host contract; the
 // paths stay. So does which built-in tools a turn may have (`tool_policy`, C2b of
 // chat-product-split-2026-11-07.md), which the chat reads of its own contract and
-// never of `ai-contract` (`guards`).
-pub use ai_host_contract::{contract, error_text, limits, lines, text, tool_policy, wire};
+// never of `ai-contract` (`guards`), and what a token's turns can do
+// (`capabilities`, C6), which the chat server answers.
+pub use ai_host_contract::{capabilities, contract, error_text, limits, lines, text, tool_policy, wire};
 
 pub mod catalog;
 pub mod deployment;

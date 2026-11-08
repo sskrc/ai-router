@@ -32,17 +32,16 @@ impl CurrentSettings for RunSettings {
     }
 }
 
-/// What the machine offers a turn's tools: the server's file, and what AI-Router
-/// said of its services for the turn's AI-Router token when the turn began
-/// (`GET /v1/capabilities`, `upstream::router_for`). Whether a model answers is its
-/// row's. C6 keeps what AI-Router says by a round of its own instead of asking at
-/// each turn.
+/// What the machine offers a turn's tools: the server's file, and what the round
+/// last heard AI-Router say of its services for the turn's AI-Router token
+/// (`GET /v1/capabilities`, `liveness`), read when the turn began
+/// (`upstream::router_for`). Whether a model answers is its row's.
 pub struct ChatReach {
     /// What the machine says to the harness: the server's file.
     pub deployment: Arc<ai_harness::FixedDeployment>,
     /// AI-Router, for the AI-Router token bound to the turn's chat token; none
     /// when the token is bound to none, the machine has no `[router]`, or AI-Router
-    /// did not answer: then no tool of its services is offered.
+    /// was not heard lately: then no tool of its services is offered.
     pub router: Option<Arc<RouterSide>>,
 }
 
@@ -550,8 +549,8 @@ mod tests {
     }
 
     /// What the machine says of AI-Router's services is what AI-Router said for the
-    /// turn's token: a service it may use that answers, or not; nothing known
-    /// without AI-Router.
+    /// turn's token: a service it may use that AI-Router found up, or not (not
+    /// asked yet is not offered: C6); nothing known without AI-Router.
     #[test]
     fn ai_routers_services_are_what_it_said() {
         let capabilities: ai_router_client::Capabilities = serde_json::from_value(serde_json::json!({
@@ -563,11 +562,11 @@ mod tests {
         }))
         .unwrap();
         let client = ai_router_client::RouterClient::of(&reqwest::Client::new(), "http://127.0.0.1:1", "air_x").unwrap();
-        let router = RouterSide::new(client, capabilities, Arc::new(tokio::sync::Semaphore::new(1)), ai_contract::lease::LeaseClass::Interactive);
+        let router = RouterSide::new(client, Arc::new(capabilities), Arc::new(tokio::sync::Semaphore::new(1)), ai_contract::lease::LeaseClass::Interactive);
         assert!(!router.keeps_files());
         let reach = ChatReach { deployment: Arc::default(), router: Some(Arc::new(router)) };
         assert_eq!(reach.router_service(ServiceKind::Whisper), Some(true));
-        assert_eq!(reach.router_service(ServiceKind::Search), Some(true), "not asked yet is not found down");
+        assert_eq!(reach.router_service(ServiceKind::Search), Some(false), "not asked yet by AI-Router is not offered");
         assert_eq!(reach.router_service(ServiceKind::Music), Some(false), "found down");
         assert_eq!(reach.router_service(ServiceKind::ImageGen), Some(false), "not the token's");
         let alone = ChatReach { deployment: Arc::default(), router: None };

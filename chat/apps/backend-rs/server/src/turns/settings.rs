@@ -53,6 +53,16 @@ pub fn tool_policy(access: &ToolAccess, builtin: Option<&[String]>, servers: &[S
     }
 }
 
+/// What the steps above a turn leave of the built-in tools (`access`: the
+/// token's, or a short token's narrowing of it, over the MCP servers the machine
+/// has): a turn's policy with no `builtin`. What the round and
+/// `/v1/capabilities` read of a token.
+pub fn steps_policy(access: &ToolAccess, servers: &[String]) -> ToolPolicy {
+    let known = known_tools(&super::media::specs());
+    let nothing: HashMap<String, McpToolOf> = HashMap::new();
+    TurnTools { access, builtin: None, servers, known: &known, mcp_tools: &nothing }.policy()
+}
+
 /// The settings of a turn: the rows of the connection it calls (`upstream`),
 /// the operator's switches and numbers, and the tool policy the token and the
 /// request left.

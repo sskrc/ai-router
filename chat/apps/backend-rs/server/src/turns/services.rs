@@ -3,9 +3,10 @@
 //! AI-Router's public API alone (`ai-router-client`). The models, the GPUs and
 //! their order are AI-Router's; the chat asks and waits.
 //!
-//! - **What the token may use** is what AI-Router said when the turn began
-//!   (`GET /v1/capabilities`): a tool of a service the token may not use, or that
-//!   is found down, is not offered (`ChatReach::router_service`).
+//! - **What the token may use** is what the round last heard AI-Router say when
+//!   the turn began (`GET /v1/capabilities`, `liveness`): a tool of a service the
+//!   token may not use, or that AI-Router has not found up, is not offered
+//!   (`ChatReach::router_service`).
 //! - **Its places.** AI-Router counts the token's calls at once in a class, and a
 //!   job's while it runs; a tool's call takes a place among the turns' calls of the
 //!   same AI-Router token first (`Turns::router_places`), as a step of the model
@@ -25,7 +26,7 @@ use ai_contract::lease::LeaseClass;
 use ai_router_client::jobs::{Job, JobRequest, JobState};
 use ai_router_client::search::{SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, Transcription, Upload};
-use ai_router_client::{CallOptions, Capabilities, Error, RouterClient, ServiceKind};
+use ai_router_client::{Availability, CallOptions, Capabilities, Error, Reach, RouterClient, ServiceKind};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,11 +45,12 @@ pub const JOB_OUTPUTS_MAX: usize = 16;
 pub const PICTURE_MAX_BYTES: usize = 32 << 20;
 
 /// What a turn's tools reach of AI-Router: its client with the AI-Router token
-/// bound to the chat token, what AI-Router said the token may use when the turn
-/// began, the places of the token's calls and the class the turn asks for.
+/// bound to the chat token, what the round last heard AI-Router say the token may
+/// use when the turn began, the places of the token's calls and the class the
+/// turn asks for.
 pub struct RouterSide {
     client: RouterClient,
-    capabilities: Capabilities,
+    capabilities: Arc<Capabilities>,
     places: Arc<Semaphore>,
     class: LeaseClass,
 }
@@ -94,12 +96,13 @@ impl RouterFailure {
 }
 
 impl RouterSide {
-    pub fn new(client: RouterClient, capabilities: Capabilities, places: Arc<Semaphore>, class: LeaseClass) -> Self {
+    pub fn new(client: RouterClient, capabilities: Arc<Capabilities>, places: Arc<Semaphore>, class: LeaseClass) -> Self {
         Self { client, capabilities, places, class }
     }
 
-    /// What AI-Router said the token may use when the turn began.
-    pub fn capabilities(&self) -> &Capabilities {
+    /// What AI-Router last said the token may use, when the turn began (heard by
+    /// the round: nothing here asks it).
+    pub fn said(&self) -> &Capabilities {
         &self.capabilities
     }
 
@@ -109,16 +112,19 @@ impl RouterSide {
         self.places.clone()
     }
 
-    /// Whether the token may use `kind` and some row of it answers (or was not
-    /// asked yet: AI-Router's own reading, `Availability::answers`).
+    /// Whether the token may use `kind` and AI-Router found a row of it up. One
+    /// AI-Router has not asked yet (`unknown`) is not offered: what is not known is
+    /// not offered (C6), where AI-Router's own reading would try it
+    /// (`Availability::answers`).
     pub fn answers(&self, kind: ServiceKind) -> bool {
-        self.capabilities.answers(kind)
+        self.capabilities.service(kind).is_some_and(|service| service.state == Availability::Up)
     }
 
-    /// Whether a row of the engine `service` (`music-gen`, `yue2-turbo`) the token
-    /// may use is not found down.
+    /// Whether AI-Router found a row of the engine `service` (`music-gen`,
+    /// `yue2-turbo`) the token may use up (not merely not found down, as
+    /// `Capabilities::engine_answers` reads it).
     pub fn engine_answers(&self, service: &str) -> bool {
-        self.capabilities.engine_answers(service)
+        self.capabilities.rows.iter().any(|row| row.service == service && row.state == Reach::Up)
     }
 
     /// Whether the token may keep files in AI-Router's temporary store, which the

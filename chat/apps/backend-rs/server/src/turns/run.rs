@@ -160,16 +160,22 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     let remote = Arc::new(RemoteHost::new(body.tools.clone(), live.clone(), events.clone()));
     let callers = HostToolSet::new(vec![remote]).map_err(|error| invalid(error.code()))?;
 
-    // AI-Router (what the bound token may use) and the rows of the connection that
-    // has the model, last: the checks above ask nobody. AI-Router is asked only
-    // when the turn may use it; a turn whose model is on another connection goes
-    // on when AI-Router does not answer, without its tools.
+    // AI-Router (what the round last heard the bound token may use) and the rows
+    // of the connection that has the model, last. Nothing is asked of anyone: what
+    // AI-Router said is read (`liveness`), and only when the turn may use it; a turn
+    // whose model is on another connection goes on without AI-Router's tools when
+    // it was not heard.
     let ask = super::upstream::TurnAsk { token: &token, end_user: end_user.as_deref(), class };
     let router = match uses_router(&turns, &policy, &tool_policy) {
         true => Some(super::upstream::router_for(&turns, &ask).await),
         false => None,
     };
-    let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model, router.as_ref()).await?;
+    let (rows, model) = super::upstream::rows_for(&turns, &ask, &body.model, router.as_ref()).await.inspect_err(|refused| {
+        // AI-Router not heard is the machine's, not the token's: the turn it did not start is not counted in its minute.
+        if refused.code() == "router_unavailable" {
+            state.limits.give_back(&token.id);
+        }
+    })?;
     let settings = Arc::new(turn_settings(&turns.config, &policy, rows, tool_policy));
     let files = Arc::new(TurnFiles::new(state.files.clone(), holder, id.clone()));
     for record in given {
@@ -230,19 +236,33 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
 
 /// Whether a turn of `policy`, with the built-in tools `tools` leaves it, may use
 /// AI-Router: its model may be on AI-Router's connection, a tool of the server's
-/// calls one of AI-Router's services, or the web search goes through AI-Router's
-/// (the operator switched it on and named no SearXNG of the machine's). Otherwise
-/// AI-Router is not asked what the bound token may use: a turn on an external API
-/// that has none of its tools does not wait on it.
-fn uses_router(turns: &super::Turns, policy: &crate::policy::Policy, tools: &ai_harness::tool_policy::ToolPolicy) -> bool {
+/// calls one of AI-Router's services, or the web search goes through AI-Router's.
+/// Otherwise what AI-Router said is not read for it: a turn on an external API
+/// that has none of its tools is not refused for an AI-Router not heard.
+pub(crate) fn uses_router(turns: &super::Turns, policy: &crate::policy::Policy, tools: &ai_harness::tool_policy::ToolPolicy) -> bool {
     let connection = policy.connections.iter().any(|name| turns.connections.get(name).is_some_and(|connection| matches!(connection.reach, crate::connections::Reach::Router)));
+    connection || super::media::asks_router(tools) || searches_through_router(turns, tools)
+}
+
+/// Whether the web search of a turn with the built-in tools `tools` goes through
+/// AI-Router's (`/v1/search`): the operator switched it on and named no SearXNG
+/// of the machine's, and the tools have it.
+pub(crate) fn searches_through_router(turns: &super::Turns, tools: &ai_harness::tool_policy::ToolPolicy) -> bool {
     let search = turns.deployment.search();
     let web = Tool::WebSearch.spec();
-    connection || super::media::asks_router(tools) || (search.enabled && !search.asks_searxng() && tools.allows(web.provider.key(), web.name))
+    search.enabled && !search.asks_searxng() && tools.allows(web.provider.key(), web.name)
+}
+
+/// Whether a turn of a token with `policy` may use AI-Router at all (its widest:
+/// no `builtin`, no short token's narrowing): the round asks AI-Router only for
+/// the bindings of such tokens (`liveness`).
+pub(crate) fn may_use_router(turns: &super::Turns, policy: &crate::policy::Policy) -> bool {
+    let tools = super::settings::steps_policy(&policy.access(), &configured_servers(turns));
+    uses_router(turns, policy, &tools)
 }
 
 /// The MCP servers of this machine, by the names its configuration gives them.
-fn configured_servers(turns: &super::Turns) -> Vec<String> {
+pub(crate) fn configured_servers(turns: &super::Turns) -> Vec<String> {
     turns.chat.mcp.load_config().into_keys().collect()
 }
 

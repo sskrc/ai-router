@@ -36,7 +36,7 @@ pub mod users;
 pub mod wire;
 pub mod ytdlp;
 
-use crate::config::{Config, TurnsConfig};
+use crate::config::{Config, RouterConfig, TurnsConfig};
 use crate::connections::Connections;
 use ai_contract::lease::LeaseClass;
 use ai_harness::{ChatCatalog, ChatState};
@@ -77,8 +77,9 @@ pub struct Turns {
     /// fetched (`ChatCatalog`).
     pub models: Arc<ChatCatalog>,
     pub users: Arc<users::Users>,
-    /// What AI-Router refused lately (`upstream`).
-    pub upstream: upstream::Upstream,
+    /// What the round last heard of AI-Router and of the external APIs
+    /// (`liveness`): what a turn and `/v1/capabilities` read of them.
+    pub liveness: crate::liveness::Liveness,
     /// What makes the copy of a picture a model is shown (SC-25): a child that reads
     /// pictures, which the installer brings (I1). Until then `own::NoPictures`, and a
     /// picture a caller gives a turn is not shown to the model.
@@ -155,7 +156,11 @@ impl Turns {
             deployment,
             models: Arc::default(),
             users: Arc::default(),
-            upstream: upstream::Upstream::default(),
+            liveness: match &config.router {
+                Some(router) => crate::liveness::Liveness::new(router.poll(), router.stale()),
+                // No AI-Router: the round asks only the external APIs, at the default times.
+                None => crate::liveness::Liveness::new(Duration::from_secs(RouterConfig::DEFAULT_POLL_SECONDS), Duration::from_secs(RouterConfig::DEFAULT_STALE_SECONDS)),
+            },
             sees_pictures: pictures.is_some(),
             confines_children,
             pictures: pictures.unwrap_or_else(|| Arc::new(own::NoPictures)),

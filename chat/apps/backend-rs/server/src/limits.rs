@@ -67,6 +67,14 @@ impl Limits {
         count_in_minute(&self.minutes, token_id, limit)
     }
 
+    /// Give back a turn of the token `token_id` counted in its minute that did not
+    /// start for the machine's reason (AI-Router not heard): it is not the token's.
+    pub fn give_back(&self, token_id: &str) {
+        if let Some((_, count)) = self.minutes.lock().get_mut(token_id) {
+            *count = count.saturating_sub(1);
+        }
+    }
+
     /// Count a short token the token `token_id` makes against a minute of its own,
     /// of as many as its turns (`rate_per_minute`): an app makes a short token for
     /// a user now and then, and a flood of names is not let fill the table of them.

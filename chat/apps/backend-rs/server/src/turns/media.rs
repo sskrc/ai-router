@@ -249,9 +249,10 @@ const SONGS: Switch = Switch::new(|offer| router_offers(offer, ServiceKind::Musi
 /// row (which says AI-Router's service) and the policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
-    /// AI-Router: the engine (`music-gen`, `yue2-turbo`) when one makes it, and
-    /// room for files in AI-Router's store when its input or output goes there.
-    Router { engine: Option<&'static str>, files: bool },
+    /// AI-Router: the service it calls (what its row's switch asks of AI-Router),
+    /// the engine (`music-gen`, `yue2-turbo`) when one makes it, and room for
+    /// files in AI-Router's store when its input or output goes there.
+    Router { service: ServiceKind, engine: Option<&'static str>, files: bool },
     /// ffmpeg, run here as a confined converter.
     Ffmpeg,
     /// The child that makes the copy of a picture a model is shown.
@@ -287,21 +288,21 @@ pub fn table() -> Vec<Tool> {
         job: Some(ToolJob::YtDlp),
         ..row(name, P::Web, Outbound, Switch::ALWAYS, definition, Detail::Args(args), Sources::Dropped)
     };
-    let router = |engine, files| Needs::Router { engine, files };
+    let router = |service, engine, files| Needs::Router { service, engine, files };
     // A tool given one of the conversation's files makes a file of it: a read of it.
     let reading = |spec: ToolSpec| ToolSpec { reads_args: &["target"], ..spec };
     vec![
-        Tool { spec: read(TRANSCRIPT, P::Media, WHISPER, def_transcript, &["target"]), needs: router(None, true), makes_files: false },
+        Tool { spec: read(TRANSCRIPT, P::Media, WHISPER, def_transcript, &["target"]), needs: router(ServiceKind::Whisper, None, true), makes_files: false },
         Tool { spec: read(VIEW, P::Media, Switch::ALWAYS, def_view, &["target"]), needs: Needs::Pictures, makes_files: false },
         Tool { spec: read(FRAMES, P::Media, Switch::ALWAYS, def_frames, &["target"]), needs: Needs::Ffmpeg, makes_files: true },
         Tool { spec: reading(make(CONVERT, P::Media, Switch::ALWAYS, def_convert, &["target", "format"], ToolJob::Conversion)), needs: Needs::Ffmpeg, makes_files: true },
-        Tool { spec: reading(make(UPSCALE, P::Media, UPSCALER, def_upscale, &["target"], ToolJob::Upscale)), needs: router(None, true), makes_files: true },
-        Tool { spec: reading(make(SEPARATE, P::Media, SEPARATION, def_separate, &["target"], ToolJob::Separation)), needs: router(None, true), makes_files: true },
+        Tool { spec: reading(make(UPSCALE, P::Media, UPSCALER, def_upscale, &["target"], ToolJob::Upscale)), needs: router(ServiceKind::Upscale, None, true), makes_files: true },
+        Tool { spec: reading(make(SEPARATE, P::Media, SEPARATION, def_separate, &["target"], ToolJob::Separation)), needs: router(ServiceKind::Separation, None, true), makes_files: true },
         // The pictures come back in the answer: nothing goes through AI-Router's store.
-        Tool { spec: make(IMAGE, P::Generate, IMAGE_GEN, def_image, &["prompt"], ToolJob::Generation), needs: router(None, false), makes_files: true },
-        Tool { spec: make(MUSIC, P::Generate, SONGS, def_music, &["tags"], ToolJob::Generation), needs: router(Some(MUSIC_GEN), true), makes_files: true },
-        Tool { spec: make(MUSIC_TURBO, P::Generate, SONGS, def_music_turbo, &["tags"], ToolJob::Generation), needs: router(Some(YUE2_TURBO), true), makes_files: true },
-        Tool { spec: reading(make(COVER, P::Generate, SONGS, def_cover, &["target", "tags"], ToolJob::Generation)), needs: router(Some(YUE2_TURBO), true), makes_files: true },
+        Tool { spec: make(IMAGE, P::Generate, IMAGE_GEN, def_image, &["prompt"], ToolJob::Generation), needs: router(ServiceKind::ImageGen, None, false), makes_files: true },
+        Tool { spec: make(MUSIC, P::Generate, SONGS, def_music, &["tags"], ToolJob::Generation), needs: router(ServiceKind::Music, Some(MUSIC_GEN), true), makes_files: true },
+        Tool { spec: make(MUSIC_TURBO, P::Generate, SONGS, def_music_turbo, &["tags"], ToolJob::Generation), needs: router(ServiceKind::Music, Some(YUE2_TURBO), true), makes_files: true },
+        Tool { spec: reading(make(COVER, P::Generate, SONGS, def_cover, &["target", "tags"], ToolJob::Generation)), needs: router(ServiceKind::Music, Some(YUE2_TURBO), true), makes_files: true },
         Tool { spec: outbound(YT_INFO, def_yt_info, &["url"]), needs: Needs::YtDlp, makes_files: false },
         Tool { spec: outbound(YT_SEARCH, def_yt_search, &["query"]), needs: Needs::YtDlp, makes_files: false },
         Tool { spec: outbound(YT_DOWNLOAD, def_yt_download, &["url"]), needs: Needs::YtDlp, makes_files: true },
@@ -317,9 +318,15 @@ pub fn specs() -> Vec<ToolSpec> {
 }
 
 /// Whether a tool `policy` lets a turn be offered calls one of AI-Router's
-/// services: then AI-Router is asked what the turn's AI-Router token may use.
+/// services: then what AI-Router said the turn's AI-Router token may use is read.
 pub fn asks_router(policy: &ai_harness::tool_policy::ToolPolicy) -> bool {
     table().iter().any(|tool| matches!(tool.needs, Needs::Router { .. }) && policy.allows(tool.spec.provider.key(), tool.spec.name))
+}
+
+/// Whether a tool `policy` lets a turn be offered calls AI-Router's service
+/// `kind` (`/v1/capabilities` says the services a token's tools call).
+pub fn calls(policy: &ai_harness::tool_policy::ToolPolicy, kind: ServiceKind) -> bool {
+    table().iter().any(|tool| matches!(tool.needs, Needs::Router { service, .. } if service == kind) && policy.allows(tool.spec.provider.key(), tool.spec.name))
 }
 
 /// Whether `name` is one of the server's own tools: a caller's tool may not take
@@ -416,7 +423,7 @@ impl ChatMedia {
     /// Whether the machine and AI-Router have what `tool` needs, besides its switch.
     fn has(&self, tool: &Tool) -> bool {
         let needs = match tool.needs {
-            Needs::Router { engine, files } => self.reach.router.as_ref().is_some_and(|router| engine.is_none_or(|engine| router.engine_answers(engine)) && (!files || router.keeps_files())),
+            Needs::Router { engine, files, .. } => self.reach.router.as_ref().is_some_and(|router| engine.is_none_or(|engine| router.engine_answers(engine)) && (!files || router.keeps_files())),
             // A program that reads what it is given, or fetches from anywhere, runs only
             // where it can be confined (`Turns::confines_children`).
             Needs::Ffmpeg => self.turns.confines_children,
@@ -889,5 +896,29 @@ mod tests {
             assert_eq!(spec.job.is_some(), spec.class != ToolClass::Read, "{}", spec.name);
         }
         assert!(is_own("media_transcript") && is_own("yt_dlp_download_search") && !is_own("web_search"));
+    }
+
+    /// The service a tool of AI-Router's is said to call (`Needs::Router`, which
+    /// `/v1/capabilities` lists) is the one its row's switch asks AI-Router of.
+    #[test]
+    fn a_tool_calls_the_service_its_switch_asks_for() {
+        struct Only(ServiceKind);
+        impl ai_harness::Reachability for Only {
+            fn deployment(&self) -> &dyn ai_harness::Deployment {
+                static MACHINE: std::sync::OnceLock<ai_harness::FixedDeployment> = std::sync::OnceLock::new();
+                MACHINE.get_or_init(Default::default)
+            }
+            fn router_service(&self, kind: ServiceKind) -> Option<bool> {
+                Some(kind == self.0)
+            }
+        }
+        let settings = TurnSettings::default();
+        for tool in table() {
+            let Needs::Router { service, .. } = tool.needs else { continue };
+            for kind in ServiceKind::ALL {
+                let only = Only(kind);
+                assert_eq!(tool.spec.switch.on(&Offer::new(&settings, &only, &[])), kind == service, "{} and {kind:?}", tool.spec.name);
+            }
+        }
     }
 }

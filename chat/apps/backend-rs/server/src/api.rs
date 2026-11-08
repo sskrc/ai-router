@@ -1,7 +1,9 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
 //! the token layer: the turn API (`turns::api`), the chat's files (`file_api`),
-//! the short tokens (`session_tokens`) and the places the later steps fill, which
-//! answer `501 not_yet` until they do.
+//! the short tokens (`session_tokens`) and what a token's turns can do
+//! (`capabilities`). The models a turn may name are the capabilities' `rows`:
+//! there is no `/v1/models` (the chat offers no compatible API whose list it would
+//! be).
 //!
 //! The URLs, the bodies, the events and the codes of the turn API are AI-Router's
 //! (`router/src/turns` until A1), so the SDK and the screen's parts keep working
@@ -105,14 +107,6 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// A place of the API a later step of chat-product-split-2026-11-07.md fills:
-/// the capabilities and the models (C6). It is there, behind the token layer, so a caller pointed at the
-/// chat server is told what is not there yet rather than a 404 it would take
-/// for a wrong URL.
-async fn not_yet() -> ApiError {
-    ApiError::new(StatusCode::NOT_IMPLEMENTED, "not_yet")
-}
-
 pub fn router(state: AppState) -> Router {
     use crate::turns::api as turns;
     let protected = Router::new()
@@ -121,8 +115,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/turns/:id/stop", post(turns::stop))
         .route("/v1/turns/:id/host-results", post(turns::host_results).layer(DefaultBodyLimit::max(turns::MAX_BODY_BYTES)))
         .route("/v1/turns/:id/decisions", post(turns::decisions).layer(DefaultBodyLimit::max(turns::MAX_BODY_BYTES)))
-        .route("/v1/capabilities", get(not_yet))
-        .route("/v1/models", get(not_yet))
+        .route("/v1/capabilities", get(crate::capabilities::show))
         .route("/v1/session-tokens", post(crate::session_tokens::create).delete(crate::session_tokens::revoke_users).layer(DefaultBodyLimit::max(1 << 16)))
         .route("/v1/session-tokens/:id", delete(crate::session_tokens::revoke))
         // The body of an upload is read as it comes, to one file's limit and a little
@@ -261,17 +254,18 @@ mod tests {
         assert_eq!((revoked.status, revoked.code().as_str()), (StatusCode::UNAUTHORIZED, "invalid_token"), "a revoked token is refused at once, with the same answer");
     }
 
-    /// What the later steps fill is there behind the token, and says it is not
-    /// there yet.
+    /// The capabilities are behind the token; the models a turn may name are their
+    /// `rows`, and there is no `/v1/models` (a path the server does not have).
     #[tokio::test]
-    async fn the_places_of_the_later_steps_say_not_yet() {
+    async fn the_capabilities_are_behind_the_token_and_the_models_are_their_rows() {
         let env = Env::alone();
         let token = env.token("app", "{}");
-        for (method, path) in [("GET", "/v1/capabilities"), ("GET", "/v1/models")] {
-            assert_eq!(env.send_raw(method, path, &[]).await.status, StatusCode::UNAUTHORIZED, "{method} {path} without a token");
-            let answer = env.send(&token, method, path, &[], None, Vec::new()).await;
-            assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_IMPLEMENTED, "not_yet"), "{method} {path}");
+        for path in ["/v1/capabilities", "/v1/models"] {
+            assert_eq!(env.send_raw("GET", path, &[]).await.status, StatusCode::UNAUTHORIZED, "{path} without a token");
         }
+        assert_eq!(env.get(&token, "/v1/capabilities").await.status, StatusCode::OK);
+        let models = env.get(&token, "/v1/models").await;
+        assert_eq!((models.status, models.code().as_str()), (StatusCode::NOT_FOUND, "not_found"));
     }
 
     /// An address whose tokens are refused over and over is not looked at for the rest of the minute
@@ -293,8 +287,8 @@ mod tests {
             assert_eq!(from("203.0.113.9", &[("authorization", "Bearer aic_nope")]).await, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(from("203.0.113.9", &[("authorization", &bearer)]).await, StatusCode::TOO_MANY_REQUESTS, "the server does not look");
-        assert_eq!(from("203.0.113.10", &[("authorization", &bearer)]).await, StatusCode::NOT_IMPLEMENTED, "another address is as it was");
+        assert_eq!(from("203.0.113.10", &[("authorization", &bearer)]).await, StatusCode::OK, "another address is as it was");
         assert_eq!(from("127.0.0.1", &[("authorization", &bearer), ("x-forwarded-for", "1.2.3.4, 203.0.113.9")]).await, StatusCode::TOO_MANY_REQUESTS, "the throttled client, seen through the proxy");
-        assert_eq!(from("203.0.113.11", &[("authorization", &bearer), ("x-forwarded-for", "203.0.113.9")]).await, StatusCode::NOT_IMPLEMENTED, "a peer that is not this machine is not believed");
+        assert_eq!(from("203.0.113.11", &[("authorization", &bearer), ("x-forwarded-for", "203.0.113.9")]).await, StatusCode::OK, "a peer that is not this machine is not believed");
     }
 }

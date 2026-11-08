@@ -187,7 +187,7 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             let policy = &record.policy;
             writeln!(err, "its turns: {} at once, {} of them for one end user.", policy.concurrency, policy.user_concurrency())?;
             if policy.files_bytes > 0 {
-                writeln!(err, "its files: {} bytes in all its end users, {} for one of them, each kept {} s.", policy.files_bytes, files_per_user(policy), policy.files_ttl_seconds)?;
+                writeln!(err, "its files: {} bytes in all its end users, {} for one of them, each kept {} s.", policy.files_bytes, policy.user_files_bytes(), policy.files_ttl_seconds)?;
             }
             if !bound {
                 writeln!(err, "it is bound to no AI-Router token: its turns on AI-Router are refused until `ai_chat token set-router-token {} <file>`.", record.id)?;
@@ -209,7 +209,7 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
                 let router = if token.router_token.is_some() { "bound" } else { "-" };
                 let connections = if token.policy.connections.is_empty() { "-".to_string() } else { token.policy.connections.join(",") };
                 let providers = token.policy.tools.providers.iter().filter(|(_, on)| **on).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
-                let files = if token.policy.files_bytes == 0 { "-".to_string() } else { format!("{}/{}", token.policy.files_bytes, files_per_user(&token.policy)) };
+                let files = if token.policy.files_bytes == 0 { "-".to_string() } else { format!("{}/{}", token.policy.files_bytes, token.policy.user_files_bytes()) };
                 let turns = format!("{}/{}", token.policy.concurrency, token.policy.user_concurrency());
                 writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<18}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, turns, files, providers)?;
             }
@@ -224,11 +224,6 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
         }
     }
     Ok(())
-}
-
-/// What one end user of a token may keep of its files (`files::Holder::of`).
-fn files_per_user(policy: &crate::policy::Policy) -> u64 {
-    policy.files_bytes_per_user.unwrap_or(policy.files_bytes).min(policy.files_bytes)
 }
 
 #[cfg(test)]

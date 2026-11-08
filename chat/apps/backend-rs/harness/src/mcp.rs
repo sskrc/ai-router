@@ -1099,6 +1099,9 @@ pub struct McpHost {
     /// Held for the duration of a discovery sweep, so that concurrent
     /// callers queue here instead of each starting their own sweep.
     pub refresh_lock: tokio::sync::Mutex<()>,
+    /// A sweep started behind an answer is running (`spawn_refresh`): the
+    /// callers that find the list old meanwhile start no other.
+    refreshing: Arc<std::sync::atomic::AtomicBool>,
     /// A server is started once and kept: one connection per server, closed
     /// when nobody has used it for `AI_MCP_IDLE_SECONDS`.
     pub pool: McpPool,
@@ -1124,6 +1127,7 @@ impl McpHost {
         Self {
             state: tokio::sync::Mutex::new(McpHostState::default()),
             refresh_lock: tokio::sync::Mutex::new(()),
+            refreshing: Arc::default(),
             pool: McpPool::default(),
             deployment,
             #[cfg(any(test, feature = "test-support"))]
@@ -1204,6 +1208,28 @@ impl McpHost {
             .collect()
     }
 
+    /// The names of the tools a turn of `policy` would be offered, as the last
+    /// list says: never discovered inline (as `status`), so a caller that asks
+    /// what a turn can do does not wait for the servers. A list that is old or
+    /// missing is fetched behind the answer.
+    pub async fn offered_names(self: &Arc<Self>, policy: &ToolPolicy) -> Vec<String> {
+        let config = self.load_config();
+        if config.is_empty() {
+            return Vec::new();
+        }
+        if !self.cache_is_fresh(&self.config_signature(&config)).await {
+            self.spawn_refresh();
+        }
+        let guard = self.state.lock().await;
+        guard
+            .tools
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .filter(|name| !name.is_empty() && guard.tool_map.get(*name).is_none_or(|mapping| mapping.allowed_by(policy)))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Whether a call of `exposed_name` may run beside other reads: a tool
     /// the server says only reads (`readOnlyHint`) that the admin lets run
     /// without a card. The hint is the server's word, so it counts only for
@@ -1257,11 +1283,26 @@ impl McpHost {
 
     /// Refresh off the request path, so a slow or unreachable MCP server
     /// delays only the next snapshot, never the caller.
-    pub fn spawn_refresh(self: &Arc<Self>) {
-        let host = self.clone();
+    /// Whether it started one: not while one it started runs (a caller that asks
+    /// while the list is old does not pile up sweeps that queue for the lock).
+    pub fn spawn_refresh(self: &Arc<Self>) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.refreshing.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        // Down again when the sweep ends, however it ends.
+        struct Running(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let (host, running) = (self.clone(), Running(self.refreshing.clone()));
         tokio::spawn(async move {
+            let _running = running;
             host.refresh().await;
         });
+        true
     }
 
     pub async fn refresh(&self) {
@@ -2748,6 +2789,51 @@ mod server_free_tests {
             for unknown in ["mcp__nobody__x", "mcp__My_Docs__", "mcp____x", "mcp__docs", "find"] {
                 assert_eq!(host.tool_of(unknown).await, McpToolOf::Unknown, "{unknown}");
             }
+        }
+
+        /// What a turn would be offered of the MCP servers, as their last list says
+        /// it (C6's capabilities): what the policy takes out is not named, and an
+        /// old list is answered at once, a new one fetched behind it (as `status`).
+        #[tokio::test]
+        async fn the_offered_names_are_the_last_lists_and_never_wait() {
+            let spec = json!({"command": "/nonexistent/mcp-server"});
+            let host = Arc::new(McpHost::with_config(json!({"mcpServers": {"docs": spec, "mail": spec}}), Duration::from_secs(60)));
+            {
+                let mut state = host.state.lock().await;
+                state.cache_signature = host.config_signature(&host.load_config());
+                state.cache_expires_at = Some(Instant::now() - Duration::from_secs(1));
+                for (name, server) in [("mcp__docs__find", "docs"), ("mcp__mail__send", "mail")] {
+                    state.tools.push(json!({"name": name, "description": "x"}));
+                    state.tool_map.insert(name.to_string(), McpToolMapping { exposed_name: name.to_string(), server: server.to_string(), tool: "x".to_string(), kind: "tool".to_string(), require_approval: false, read_only: true });
+                }
+            }
+            let policy = ToolPolicy { providers: [("mcp:docs".to_string(), true), ("mcp:mail".to_string(), false)].into(), tools: Default::default() };
+            let started = Instant::now();
+            assert_eq!(host.offered_names(&policy).await, ["mcp__docs__find"]);
+            assert!(started.elapsed() < Duration::from_secs(1), "an old list is answered without waiting for the servers");
+            let off = ToolPolicy { providers: policy.providers.clone(), tools: [("mcp__docs__find".to_string(), false)].into() };
+            assert!(host.offered_names(&off).await.is_empty());
+            let none = Arc::new(McpHost::with_config(json!({"mcpServers": {}}), Duration::from_secs(60)));
+            assert!(none.offered_names(&ToolPolicy::default()).await.is_empty(), "no server, no list");
+        }
+
+        /// A sweep started behind an answer is one at a time: callers that find the
+        /// list old while it runs start no other (the capabilities have no count of
+        /// their own), and one may start again once it ended.
+        #[tokio::test]
+        async fn one_sweep_runs_behind_the_answers_at_a_time() {
+            let host = Arc::new(McpHost::with_config(json!({"mcpServers": {"docs": {"command": "/nonexistent/mcp-server"}}}), Duration::from_secs(60)));
+            assert!(host.spawn_refresh(), "the first starts one");
+            for _ in 0..10 {
+                assert!(!host.spawn_refresh(), "not while it runs");
+                assert!(host.offered_names(&ToolPolicy::default()).await.is_empty());
+            }
+            let started = Instant::now();
+            while host.refreshing.load(std::sync::atomic::Ordering::Acquire) {
+                assert!(started.elapsed() < Duration::from_secs(30), "the sweep ended");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(host.spawn_refresh(), "and again once it ended");
         }
 
         /// security-review-fixes-2026-10-12.md SE-32: the card names a server and a

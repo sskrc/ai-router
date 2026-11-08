@@ -119,7 +119,7 @@ impl ModelRow {
     pub fn direct(connection: &str, name: &str, mut wire: LlmRow, confirm_reads: bool) -> Self {
         let id = Self::key(connection, name);
         wire.id = id.clone();
-        Self { id, name: name.to_string(), label: wire.model.clone(), connection: connection.to_string(), wire, confirm_reads, external: true, up: true, tools: None, bundle: false, via: Via::Direct }
+        Self { id, name: name.to_string(), label: name.to_string(), connection: connection.to_string(), wire, confirm_reads, external: true, up: true, tools: None, bundle: false, via: Via::Direct }
     }
 
     pub fn router_link(&self) -> Option<&Arc<RouterLink>> {

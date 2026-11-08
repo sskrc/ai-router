@@ -8,7 +8,7 @@
 //! is what AI-Router's capabilities said (`rows`).
 
 use super::*;
-use llm_wire::llm::{LlmClient, ModelCatalog, ReplySink};
+use llm_wire::llm::{Abilities, LlmClient, ModelCatalog, ReplySink};
 use llm_wire::ollama::{Ollama, PullModel};
 use std::future::Future;
 
@@ -45,5 +45,17 @@ impl ChatCatalog {
 
     pub async fn window(&self, client: &LlmClient) -> Option<u64> {
         client.window(&self.0).await
+    }
+
+    /// What the row offers, its server asked as a liveness round asks it
+    /// (`LlmClient::abilities`): the chat server's round, for its capabilities.
+    pub async fn abilities(&self, client: &LlmClient) -> Result<Abilities, String> {
+        client.abilities(&self.0).await
+    }
+
+    /// What the row offers by what it states alone (its server not heard),
+    /// read by the same rule.
+    pub fn abilities_as_written(&self, client: &LlmClient) -> Abilities {
+        client.abilities_of(None, &self.0)
     }
 }

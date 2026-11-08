@@ -5,6 +5,7 @@
 //! owns the shapes, so its tests write the files; the app's own answers are
 //! written by the app's, and the turn's by the chat server's.
 
+use crate::capabilities::*;
 use crate::chat_api::*;
 use crate::conversations::*;
 use crate::jobs::*;
@@ -81,4 +82,35 @@ fn the_frontend_types_are_generated_from_the_chat_jobs() {
         vec![ChatJobKind::decl(&cfg), ChatJobState::decl(&cfg), ChatJob::decl(&cfg), ChatJobOutput::decl(&cfg)],
     );
     settle_generated(&chat_types_dir(), "chatJobs.generated.ts", &text);
+}
+
+/// `capabilities.generated.ts`: what `GET /v1/capabilities` of the chat server
+/// answers (`capabilities.rs`). How a model thinks is declared in `chatApi`.
+#[test]
+fn the_frontend_types_are_generated_from_the_capabilities() {
+    let cfg = ts_rs::Config::new().with_large_int("number");
+    let text = file(
+        "// Made from chat/apps/backend-rs/host-contract/src/capabilities.rs by its test\n\
+         // `the_frontend_types_are_generated_from_the_capabilities`. Not to be edited: in\n\
+         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n\
+         import type { ThinkingLevel, ThinkingSupport } from './chatApi.generated';\n\n",
+        vec![
+            ServerInfo::decl(&cfg),
+            TokenInfo::decl(&cfg),
+            ShortInfo::decl(&cfg),
+            ConnectionState::decl(&cfg),
+            RouterInfo::decl(&cfg),
+            ConnectionKind::decl(&cfg),
+            ConnectionInfo::decl(&cfg),
+            RowKind::decl(&cfg),
+            RowState::decl(&cfg),
+            RowInfo::decl(&cfg),
+            RouterService::decl(&cfg),
+            ServiceState::decl(&cfg),
+            ServiceInfo::decl(&cfg),
+            ToolsInfo::decl(&cfg),
+            Capabilities::decl(&cfg),
+        ],
+    );
+    settle_generated(&chat_types_dir(), "capabilities.generated.ts", &text);
 }

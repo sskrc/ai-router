@@ -6,7 +6,7 @@
 use super::*;
 
 /// A short token of `token`'s for `user`, narrowed by `narrow`, and its id.
-async fn short(env: &Env, token: &str, user: &str, narrow: Value) -> (String, String) {
+pub(super) async fn short(env: &Env, token: &str, user: &str, narrow: Value) -> (String, String) {
     let answer = env.post_json(token, "/v1/session-tokens", &[], json!({"end_user": user, "narrow": narrow})).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
     let made = answer.json();
@@ -21,7 +21,7 @@ async fn short(env: &Env, token: &str, user: &str, narrow: Value) -> (String, St
 async fn a_short_tokens_turn_is_its_users() {
     let (base, fake) = router(vec![said("a"), said("b"), call_of("c1", "write_note", json!({"text": "x"})), said("書きました")]).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", POLICY, BOUND);
+    let app = env.bound_token("app", POLICY, BOUND).await;
     let (alice, _) = short(&env, &app, "alice", json!({})).await;
     let (again, _) = short(&env, &app, "alice", json!({})).await;
     let (bob, _) = short(&env, &app, "bob", json!({})).await;
@@ -65,7 +65,7 @@ async fn a_short_tokens_turn_is_its_users() {
 async fn a_short_token_offers_only_what_it_kept() {
     let (base, fake) = router((0..6).map(|_| said("x")).collect()).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", r#"{"connections": ["router"], "skip_confirmation": true, "tools": {"providers": {"builtin:agent": true}}}"#, BOUND);
+    let app = env.bound_token("app", r#"{"connections": ["router"], "skip_confirmation": true, "tools": {"providers": {"builtin:agent": true}}}"#, BOUND).await;
     let turn = |token: String, extra: Value| {
         let env = &env;
         async move {
@@ -110,7 +110,7 @@ async fn inherits_again(env: &Env, app: &str) -> String {
 async fn a_short_tokens_turns_are_counted_among_its_tokens() {
     let (base, _) = router_slow(vec![said("a"), said("b")], Duration::from_millis(1500)).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 1, "rate_per_minute": 1000}"#, BOUND);
+    let app = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 1, "rate_per_minute": 1000}"#, BOUND).await;
     let (alice, _) = short(&env, &app, "alice", json!({})).await;
     let (bob, _) = short(&env, &app, "bob", json!({})).await;
     let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {alice}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "input": {"text": "x"}}).to_string())).unwrap();
@@ -124,7 +124,7 @@ async fn a_short_tokens_turns_are_counted_among_its_tokens() {
 
     let (base, _) = router(vec![said("a"), said("b"), said("c")]).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 2}"#, BOUND);
+    let app = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 2}"#, BOUND).await;
     let (alice, _) = short(&env, &app, "alice", json!({})).await;
     let (bob, _) = short(&env, &app, "bob", json!({})).await;
     assert_eq!(follow(&env, &alice, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await.0, StatusCode::OK);
@@ -138,7 +138,7 @@ async fn a_short_tokens_turns_are_counted_among_its_tokens() {
 async fn a_revoked_short_token_ends_its_turn() {
     let (base, fake) = router_slow(vec![call_of("c1", "find_note", json!({})), said("次")], Duration::from_millis(800)).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", POLICY, BOUND);
+    let app = env.bound_token("app", POLICY, BOUND).await;
     let (alice, id) = short(&env, &app, "alice", json!({})).await;
     let revoking = {
         let (app_router, app, id) = (env.app.clone(), app.clone(), id.clone());
@@ -163,7 +163,7 @@ async fn a_revoked_short_token_ends_its_turn() {
 async fn an_end_user_runs_no_more_turns_than_the_policy_lets_one() {
     let (base, _) = router_slow((0..8).map(|_| said("x")).collect(), Duration::from_millis(1500)).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 4, "concurrency_per_user": 1, "rate_per_minute": 1000}"#, BOUND);
+    let app = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 4, "concurrency_per_user": 1, "rate_per_minute": 1000}"#, BOUND).await;
     let (alice, _) = short(&env, &app, "alice", json!({})).await;
     let (bob, _) = short(&env, &app, "bob", json!({})).await;
     let start = |token: &str, body: Value| {
@@ -193,7 +193,7 @@ async fn a_short_token_revoked_after_its_end_ends_its_turn() {
     let todo = json!({"todos": [{"content": "探す", "status": "completed"}]});
     let (base, fake) = router_slow(vec![call_of("c1", "todo_write", todo.clone()), said("次"), call_of("c2", "todo_write", todo), said("終わり")], Duration::from_millis(1500)).await;
     let env = Env::with_router(&base);
-    let app = env.bound_token("app", POLICY, BOUND);
+    let app = env.bound_token("app", POLICY, BOUND).await;
     let short_for = |user: &'static str| {
         let (env, app) = (&env, app.clone());
         async move {

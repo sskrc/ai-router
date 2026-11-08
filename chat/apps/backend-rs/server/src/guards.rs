@@ -349,6 +349,53 @@ fn the_short_tokens_guard_finds_what_it_looks_for() {
     assert!(!short_token_findings(&skipped).is_empty(), "a check outside the token layer was not found");
 }
 
+/// AI-Router is asked what a bound AI-Router token may use (`GET /v1/capabilities`,
+/// the client's `capabilities`) by the round alone (`liveness.rs`'s `ask`): a
+/// turn's start, the tools it is offered and `/v1/capabilities` read what the round
+/// heard and never ask AI-Router themselves (C6). The tests are not read.
+#[test]
+fn ai_routers_capabilities_are_asked_by_the_round_alone() {
+    let sources: Vec<(PathBuf, String)> = sources().into_iter().map(|(path, text)| (path.strip_prefix(root()).unwrap().to_path_buf(), text)).collect();
+    assert_eq!(capabilities_asked(&sources), ["src/liveness.rs in ask"]);
+}
+
+/// Where a source calls something named `capabilities`, as `<file> in <function>`.
+fn capabilities_asked(sources: &[(PathBuf, String)]) -> Vec<String> {
+    use ai_harness::source_tokens::{calls_of, test_only_files};
+    let tests = test_only_files(sources);
+    let mut found = Vec::new();
+    for (path, text) in sources.iter().filter(|(path, _)| !tests.contains(path)) {
+        let at = path.to_string_lossy().to_string();
+        match calls_of(text, &["capabilities"]) {
+            Ok(calls) => found.extend(calls.into_iter().map(|(_, within)| format!("{at} in {}", within.as_deref().unwrap_or("no function")))),
+            Err(error) => found.push(format!("{at}: is not Rust's tokens: {error}")),
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The guard of the round finds a turn or a handler that asks AI-Router itself,
+/// however the call is written, and not the reads of what the round heard.
+#[test]
+fn the_rounds_guard_finds_what_it_looks_for() {
+    let file = |path: &str, text: &str| (PathBuf::from(path), text.to_string());
+    let round = file("src/liveness.rs", "async fn ask(client: RouterClient) { client.capabilities().await; }\n#[cfg(test)]\nmod tests;");
+    let tests = file("src/liveness/tests.rs", "fn t() { client.capabilities(); }");
+    let reads = file("src/capabilities.rs", "pub async fn show() { let heard = upstream::heard(turns, token); side.said(); crate::capabilities::show; }");
+    let clean = vec![round.clone(), tests, reads.clone()];
+    assert_eq!(capabilities_asked(&clean), ["src/liveness.rs in ask"]);
+    for (way, text) in [
+        ("a method call", "pub async fn start() { router.capabilities().await; }"),
+        ("a call through the type", "pub async fn start() { RouterClient::capabilities(&router).await; }"),
+        ("a space before the arguments", "pub async fn start() { router . capabilities ().await; }"),
+    ] {
+        let mut sources = clean.clone();
+        sources.push(file("src/turns/run.rs", text));
+        assert_eq!(capabilities_asked(&sources).len(), 2, "{way} was not found");
+    }
+}
+
 /// ffmpeg reads what it is given through the converters' input guard
 /// (`Converter::ffmpeg_input`: the demuxers that open no other file or address,
 /// and the `fd` protocol alone), as AI-Router's tree holds it

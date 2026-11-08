@@ -29,11 +29,14 @@ pub async fn serve(config: Config) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(config.server.listen).await?;
     tracing::info!(listen = %listener.local_addr()?, version = env!("CARGO_PKG_VERSION"), "the chat server is up");
     let sweeper = tokio::spawn(sweep(turns.clone(), db.clone()));
+    // What a turn and `/v1/capabilities` read of AI-Router and of the external APIs.
+    let round = tokio::spawn(crate::liveness::Liveness::run(turns.clone(), db.clone()));
     let file_sweeper = tokio::spawn(sweep_files(files.clone()));
     let app = api::router(AppState { db, limits: Arc::default(), turns, files });
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stopped()).await?;
     sweeper.abort();
     file_sweeper.abort();
+    round.abort();
     tracing::info!("the chat server stopped");
     Ok(())
 }

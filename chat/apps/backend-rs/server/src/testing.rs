@@ -98,9 +98,26 @@ impl Env {
         tokens::create(&self.db, name, Policy::parse(policy).unwrap(), None).unwrap().1.expose().to_string()
     }
 
-    /// A token with `policy` bound to the AI-Router token `router_token`, its secret.
-    pub fn bound_token(&self, name: &str, policy: &str, router_token: &str) -> String {
+    /// A token with `policy` bound to the AI-Router token `router_token`, its
+    /// secret, once a request has read the binding and a round has heard what it
+    /// may use ([`Self::hear`]), as the server's round does at a binding's first use.
+    pub async fn bound_token(&self, name: &str, policy: &str, router_token: &str) -> String {
+        let secret = self.unheard_token(name, policy, router_token);
+        self.state.turns.liveness.router(&RouterToken::parse(router_token).unwrap());
+        self.hear().await;
+        secret
+    }
+
+    /// [`Self::bound_token`] before any round has heard it.
+    pub fn unheard_token(&self, name: &str, policy: &str, router_token: &str) -> String {
         tokens::create(&self.db, name, Policy::parse(policy).unwrap(), Some(RouterToken::parse(router_token).unwrap())).unwrap().1.expose().to_string()
+    }
+
+    /// One round of the server's liveness, now (`Liveness::round`): what a turn and
+    /// `/v1/capabilities` read of AI-Router and of the external APIs. The server
+    /// runs one every `[router] poll_seconds`; the tests run one when they want it.
+    pub async fn hear(&self) {
+        self.state.turns.liveness.round(&self.state.turns, &self.db).await;
     }
 
     /// A request with the headers given and no token of its own.

@@ -606,7 +606,7 @@ mod read_confirmation_tests {
     fn whether_a_read_waits_is_the_connections() {
         let state = state_with_row(true);
         let models = TurnModels::resolve(&state, Some("row")).unwrap();
-        assert_eq!(models.card_row(), card_row("test/row", "m", true));
+        assert_eq!(models.card_row(), card_row("test/row", "row", true), "named by its name, never the API's name of the model");
         let state = state_with_row(false);
         assert!(!TurnModels::resolve(&state, Some("row")).unwrap().card_row().confirm_reads);
     }

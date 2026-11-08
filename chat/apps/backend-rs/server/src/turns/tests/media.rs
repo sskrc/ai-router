@@ -279,7 +279,7 @@ impl FakeRouter {
 
 /// What the bound token may use, with every service of the server's tools up (an
 /// engine of each kind of song) and room for files in AI-Router's store.
-fn media_capabilities() -> Value {
+pub(super) fn media_capabilities() -> Value {
     let mut caps = capabilities();
     caps["token"]["files_bytes"] = json!(104_857_600);
     caps["services"] = json!([
@@ -300,12 +300,12 @@ fn media_capabilities() -> Value {
 /// A server whose AI-Router is at `base`, whose reads do not wait for a click
 /// (the media tools' reads are a card of their own: `a_read_of_a_media_tool_waits_for_its_click`),
 /// and the rest of the file `rest`.
-fn media_env(base: &str, rest: &str) -> Env {
+pub(super) fn media_env(base: &str, rest: &str) -> Env {
     Env::configured(&format!("[router]\nurl = \"{base}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\nconfirm_reads = false\n{rest}"))
 }
 
 /// A token with every provider of the server's tools and room for files.
-const MEDIA: &str = r#"{"connections": ["router"], "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true, "builtin:generate": true, "builtin:web": true, "builtin:agent": true}}}"#;
+pub(super) const MEDIA: &str = r#"{"connections": ["router"], "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:media": true, "builtin:generate": true, "builtin:web": true, "builtin:agent": true}}}"#;
 
 fn wav_bytes(samples: usize) -> Vec<u8> {
     let data = (samples * 2) as u32;
@@ -350,12 +350,12 @@ fn small_video() -> Vec<u8> {
 }
 
 /// The system prompt of the `at`-th step, where the deferred tools are named.
-fn system_of(fake: &FakeRouter, at: usize) -> String {
+pub(super) fn system_of(fake: &FakeRouter, at: usize) -> String {
     fake.seen.lock()[at]["system"].to_string()
 }
 
 /// Whether the deferred tool `name` was offered at the `at`-th step.
-fn named_at(fake: &FakeRouter, at: usize, name: &str) -> bool {
+pub(super) fn named_at(fake: &FakeRouter, at: usize, name: &str) -> bool {
     system_of(fake, at).contains(&format!("- {name}:"))
 }
 
@@ -386,7 +386,7 @@ async fn the_servers_tools_are_offered_by_what_ai_router_says() {
     let (base, fake) = router((0..9).map(|_| said("x")).collect()).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let ask = |builtin: Option<Value>| {
         let mut body = json!({"model": "row", "input": {"text": "x"}});
         if let Some(builtin) = builtin {
@@ -409,6 +409,7 @@ async fn the_servers_tools_are_offered_by_what_ai_router_says() {
     caps["rows"].as_array_mut().unwrap().iter_mut().filter(|row| row["service"] == "yue2-turbo").for_each(|row| row["state"] = json!("down"));
     caps["services"].as_array_mut().unwrap().retain(|service| service["kind"] != "search");
     fake.set_capabilities(caps);
+    env.hear().await;
     follow(&env, &token, "/v1/turns", ask(None), no_reply()).await;
     for (name, offered) in [("media_transcript", false), ("separate_audio", false), ("generate_music", true), ("generate_music_turbo", false), ("cover_music", false), ("image_upscale", true), ("ffmpeg_convert", true)] {
         assert_eq!(named_at(&fake, 1, name), offered, "{name}: {}", system_of(&fake, 1));
@@ -419,24 +420,25 @@ async fn the_servers_tools_are_offered_by_what_ai_router_says() {
     let mut caps = media_capabilities();
     caps["token"]["files_bytes"] = json!(0);
     fake.set_capabilities(caps);
+    env.hear().await;
     follow(&env, &token, "/v1/turns", ask(None), no_reply()).await;
     assert!(!named_at(&fake, 2, "media_transcript") && !named_at(&fake, 2, "image_upscale") && !named_at(&fake, 2, "generate_music"));
     assert!(named_at(&fake, 2, "generate_image") && named_at(&fake, 2, "ffmpeg_convert"));
 
     // No room for the holder: nothing that makes a file.
     fake.set_capabilities(media_capabilities());
-    let roomless = env.bound_token("roomless", &MEDIA.replace("104857600", "0"), BOUND);
+    let roomless = env.bound_token("roomless", &MEDIA.replace("104857600", "0"), BOUND).await;
     follow(&env, &roomless, "/v1/turns", ask(None), no_reply()).await;
     assert!(named_at(&fake, 3, "media_transcript"), "a transcript makes no file");
     assert!(!named_at(&fake, 3, "generate_image") && !named_at(&fake, 3, "ffmpeg_convert") && !named_at(&fake, 3, "video_frames"));
 
     // The token and the request: a provider off, a tool named alone.
-    let no_media = env.bound_token("no-media", &MEDIA.replace(r#""builtin:media": true"#, r#""builtin:media": false"#), BOUND);
+    let no_media = env.bound_token("no-media", &MEDIA.replace(r#""builtin:media": true"#, r#""builtin:media": false"#), BOUND).await;
     follow(&env, &no_media, "/v1/turns", ask(None), no_reply()).await;
     assert!(!named_at(&fake, 4, "media_transcript") && !named_at(&fake, 4, "ffmpeg_convert") && named_at(&fake, 4, "generate_image"));
     follow(&env, &token, "/v1/turns", ask(Some(json!(["media_transcript", "builtin:agent"]))), no_reply()).await;
     assert!(named_at(&fake, 5, "media_transcript") && !named_at(&fake, 5, "generate_image") && !named_at(&fake, 5, "ffmpeg_convert"));
-    let fresh = env.bound_token("fresh", r#"{"connections": ["router"], "files_bytes": 1000}"#, BOUND);
+    let fresh = env.bound_token("fresh", r#"{"connections": ["router"], "files_bytes": 1000}"#, BOUND).await;
     follow(&env, &fresh, "/v1/turns", ask(Some(json!(["builtin:media", "builtin:generate", "media_transcript"]))), no_reply()).await;
     assert!(!named_at(&fake, 6, "media_transcript") && offered_at(&fake, 6).is_empty(), "a token just made has none: {}", system_of(&fake, 6));
 
@@ -449,13 +451,14 @@ async fn the_servers_tools_are_offered_by_what_ai_router_says() {
 async fn a_callers_tool_does_not_take_a_name_of_the_servers() {
     let (base, fake) = router(vec![said("a")]).await;
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
+    let heard = fake.keys.lock().len();
     let tool = json!({"name": "generate_image", "description": "絵", "input_schema": {"type": "object"}});
     let answer = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "tools": [tool], "input": {"text": "x"}})).await;
     assert_eq!((answer.status, answer.code()), (StatusCode::BAD_REQUEST, "host_tool_name_taken".to_string()));
     let answer = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "builtin": ["builtin:media", "builtin:nope"], "input": {"text": "x"}})).await;
     assert_eq!(answer.code(), "invalid_builtin");
-    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    assert_eq!(fake.keys.lock().len(), heard, "AI-Router was not asked");
 }
 
 // ------------------------------------------------------------------ AI-Router's
@@ -477,7 +480,7 @@ async fn a_transcript_lends_the_file_to_ai_router_and_takes_it_back() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let sound = env.upload(&token, Some("alice"), "talk.wav", &wav_bytes(1600)).await;
     let bobs = env.upload(&token, Some("bob"), "bob.wav", &wav_bytes(1600)).await;
     fake.queue.lock()[1] = call_of("c1", "media_transcript", json!({"target": format!("chat:{sound}")}));
@@ -518,7 +521,7 @@ async fn a_job_makes_files_of_the_holder_and_ai_router_keeps_none() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let sound = env.upload(&token, Some("alice"), "song.wav", &wav_bytes(1600)).await;
     fake.queue.lock()[1] = call_of("c1", "separate_audio", json!({"target": format!("chat:{sound}"), "stems": ["vocals"]}));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "end_user": "alice", "priority": "user_job", "input": {"text": "声を分けて"}}), no_reply()).await;
@@ -558,7 +561,7 @@ async fn a_song_is_its_engines_and_a_picture_comes_back_whole() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "曲と絵"}}), no_reply()).await;
     assert_eq!(ended(&events, "generate_music_turbo")["ok"], true);
     assert_eq!(ended(&events, "generate_image")["ok"], true);
@@ -606,7 +609,7 @@ async fn a_stopped_turn_takes_its_job_back() {
     fake.set_capabilities(media_capabilities());
     fake.jobs_hold.store(true, Ordering::SeqCst);
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let picture = env.upload(&token, None, "a.png", &png_bytes()).await;
     fake.queue.lock()[1] = call_of("c1", "image_upscale", json!({"target": format!("chat:{picture}")}));
     let (_, events) = stopped_while(&env, &token, json!({"model": "row", "input": {"text": "大きくして"}}), || fake.called().iter().any(|call| call.starts_with("GET /v1/jobs/"))).await;
@@ -626,7 +629,7 @@ async fn a_card_run_without_a_click_stops_with_the_turn() {
     let (base, fake) = router(vec![call_of("c0", "tool_search", json!({"query": "yt_dlp_download"})), call_of("c1", "yt_dlp_download", json!({"url": "https://example.com/v"})), said("x")]).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, &yt_config(&program));
-    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let started = || std::fs::read_to_string(&argv).is_ok_and(|noted| noted.contains("download.%(ext)s"));
     let (took, events) = stopped_while(&env, &token, json!({"model": "row", "approval_mode": "full", "input": {"text": "保存して"}}), started).await;
     assert_eq!(end_of(&events)["status"], "stopped", "{:?}", types(&events));
@@ -639,7 +642,7 @@ async fn a_card_run_without_a_click_stops_with_the_turn() {
     fake.set_capabilities(media_capabilities());
     fake.transcriptions_hold.store(true, Ordering::SeqCst);
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let sound = env.upload(&token, None, "talk.wav", &wav_bytes(1600)).await;
     fake.queue.lock()[1] = call_of("c1", "media_transcript", json!({"target": format!("chat:{sound}")}));
     let asked = || fake.called().iter().any(|call| call == "POST /v1/audio/transcriptions");
@@ -667,7 +670,7 @@ async fn a_failure_of_ai_router_is_its_code_alone() {
     *fake.search_refusal.lock() = Some((429, "rate_limited".to_string()));
     let env = media_env(&base, "");
     // The search after the cover (a read of the file) is a card: full access runs it.
-    let token = env.bound_token("full", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("full", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let sound = env.upload(&token, None, "a.wav", &wav_bytes(800)).await;
     fake.queue.lock()[1] = call_of("c1", "cover_music", json!({"target": format!("chat:{sound}"), "tags": "rock", "lyrics": "あ"}));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "approval_mode": "full", "input": {"text": "カバー"}}), no_reply()).await;
@@ -701,7 +704,7 @@ async fn the_web_search_goes_through_ai_routers() {
         {"title": "灯台の写真", "url": "https://example.com/photo", "snippet": "", "engine": "bing images", "thumbnail_url": thumbnail, "image_url": thumbnail}
     ]);
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の歴史を調べて"}}), no_reply()).await;
     let end = ended(&events, "web_search");
     assert_eq!(end["ok"], true, "{end}");
@@ -730,7 +733,7 @@ async fn a_machines_own_searxng_is_asked_when_it_is_named() {
     let (base, fake) = router(vec![call_of("c1", "web_search", json!({"query": "灯台"})), said("見つけました")]).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, &format!("[harness]\nsearxng_url = \"http://{searxng_at}\"\n"));
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "調べて"}}), no_reply()).await;
     assert_eq!(ended(&events, "web_search")["ok"], true);
     assert!(last_said(&fake).contains("https://example.org/direct"));
@@ -753,7 +756,7 @@ async fn ffmpeg_converts_and_cuts_frames_into_the_holders_files() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let sound = env.upload(&token, None, "talk.wav", &wav_bytes(16_000)).await;
     let video = env.upload(&token, None, "clip.mp4", &small_video()).await;
     fake.queue.lock()[1] = call_of("c1", "ffmpeg_convert", json!({"target": format!("chat:{sound}"), "format": "flac"}));
@@ -786,7 +789,7 @@ async fn a_conversion_of_the_conversations_file_is_a_read() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let sound = env.upload(&token, None, "talk.wav", &wav_bytes(16_000)).await;
     fake.queue.lock()[1] = call_of("c1", "ffmpeg_convert", json!({"target": format!("chat:{sound}"), "format": "flac"}));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "変換して調べて"}}), no_reply()).await;
@@ -804,7 +807,7 @@ async fn ffmpeg_keeps_to_the_holders_room() {
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
     // Room for the input (64 KB) and not much more.
-    let token = env.bound_token("small", &MEDIA.replace("104857600", "80000"), BOUND);
+    let token = env.bound_token("small", &MEDIA.replace("104857600", "80000"), BOUND).await;
     let sound = env.upload(&token, None, "talk.wav", &wav_bytes(32_000)).await;
     fake.queue.lock()[1] = call_of("c1", "ffmpeg_convert", json!({"target": format!("chat:{sound}"), "format": "wav"}));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "wav に"}}), no_reply()).await;
@@ -877,7 +880,7 @@ async fn yt_dlp_runs_as_the_operator_allows_and_takes_the_words_as_words() {
     .await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, &yt_config(&program));
-    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("app", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "灯台の動画"}}), no_reply()).await;
     assert_eq!(ended(&events, "yt_dlp_info")["ok"], true, "{}", ended(&events, "yt_dlp_info"));
     let card = events.iter().find(|event| event["type"] == "approval_required").expect("the search after a read is a card");
@@ -906,7 +909,7 @@ async fn yt_dlp_runs_as_the_operator_allows_and_takes_the_words_as_words() {
     let (base, fake) = router(vec![said("a")]).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     assert!(!system_of(&fake, 0).contains("yt_dlp"), "{}", system_of(&fake, 0));
 }
@@ -918,7 +921,7 @@ async fn a_yt_dlp_download_keeps_to_the_holders_room() {
     let (base, fake) = router(vec![call_of("c0", "tool_search", json!({"query": "yt_dlp_download"})), call_of("c1", "yt_dlp_download", json!({"url": "https://example.com/v"})), said("x")]).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, &yt_config(&program));
-    let token = env.bound_token("small", &MEDIA.replace("104857600", "1000000").replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("small", &MEDIA.replace("104857600", "1000000").replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "approval_mode": "full", "input": {"text": "保存"}}), no_reply()).await;
     let end = ended(&events, "yt_dlp_download");
     assert_eq!(end["ok"], false, "{end}");
@@ -929,6 +932,26 @@ async fn a_yt_dlp_download_keeps_to_the_holders_room() {
 
 // ------------------------------------------------------------------ the read card
 
+/// A card names the model its result goes to by the name a turn gives it (or the
+/// administrator's label), never by the upstream's name of the model (C6: what
+/// `/v1/capabilities` shows of a row is what a turn's events show of it).
+#[tokio::test]
+async fn a_card_names_its_model_by_its_name_never_the_upstreams() {
+    let (base, fake) = router(vec![call_of("c0", "tool_search", json!({"query": "media_transcript"})), call_of("c1", "media_transcript", json!({"target": "PLACEHOLDER"})), said("まだです")]).await;
+    let mut caps = media_capabilities();
+    caps["rows"][0]["model"] = json!("upstream-model-zz");
+    fake.set_capabilities(caps);
+    let env = Env::with_router(&base);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
+    let sound = env.upload(&token, None, "talk.wav", &wav_bytes(1600)).await;
+    fake.queue.lock()[1] = call_of("c1", "media_transcript", json!({"target": format!("chat:{sound}")}));
+    let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "文字起こし"}}), no_reply()).await;
+    let card = events.iter().find(|event| event["type"] == "approval_required").expect("a read card");
+    assert!(card.to_string().contains("(row)"), "{card}");
+    let text = serde_json::to_string(&events).unwrap();
+    assert!(!text.contains("upstream-model-zz"), "the upstream's name reached the turn's events: {text}");
+}
+
 /// On a connection that confirms reads (AI-Router's, by default), a transcript is
 /// a read card first, as any read is (SR-25); the click runs it, and the turn
 /// after it reads the text.
@@ -937,7 +960,7 @@ async fn a_read_of_a_media_tool_waits_for_its_click() {
     let (base, fake) = router(vec![call_of("c0", "tool_search", json!({"query": "media_transcript"})), call_of("c1", "media_transcript", json!({"target": "PLACEHOLDER"})), said("まだです"), said("こんにちは、でした")]).await;
     fake.set_capabilities(media_capabilities());
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     let sound = env.upload(&token, None, "talk.wav", &wav_bytes(1600)).await;
     fake.queue.lock()[1] = call_of("c1", "media_transcript", json!({"target": format!("chat:{sound}")}));
     let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "文字起こし"}}), no_reply()).await;
@@ -950,12 +973,14 @@ async fn a_read_of_a_media_tool_waits_for_its_click() {
     let mut down = media_capabilities();
     down["services"][1]["state"] = json!("down");
     fake.set_capabilities(down);
+    env.hear().await;
     let (status, events, _) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), body.clone(), no_reply()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(events.iter().any(|event| event["type"] == "operation_done" && event["status"] == "failed"), "{:?}", types(&events));
     assert!(fake.called().is_empty(), "the tool asked nothing of AI-Router: {:?}", fake.called());
 
     fake.set_capabilities(media_capabilities());
+    env.hear().await;
     let (status, events, _) = follow(&env, &token, &format!("/v1/turns/{turn_id}/decisions"), body, no_reply()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(events.iter().any(|event| event["type"] == "operation_done" && event["status"] == "executed"), "{:?}", types(&events));
@@ -973,7 +998,7 @@ async fn the_operators_switch_takes_the_web_search_away() {
     let (base, fake) = router(vec![said("a"), call_of("c1", "web_search", json!({"query": "灯台"})), said("b")]).await;
     fake.set_capabilities(media_capabilities());
     let env = media_env(&base, "[harness]\nweb_search = false\n");
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     assert!(!offered_at(&fake, 0).contains(&"web_search".to_string()), "{:?}", offered_at(&fake, 0));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "調べて"}}), no_reply()).await;
@@ -998,7 +1023,7 @@ async fn what_is_no_code_is_not_passed_on() {
     *fake.job_fails.lock() = Some("the engine at http://127.0.0.1:1/secret failed\u{7}".to_string());
     *fake.search_refusal.lock() = Some((429, "rate_limited see http://127.0.0.1:1/secret".to_string()));
     let env = media_env(&base, "");
-    let token = env.bound_token("full", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND);
+    let token = env.bound_token("full", &MEDIA.replace(r#""rate_per_minute""#, r#""skip_confirmation": true, "rate_per_minute""#), BOUND).await;
     let sound = env.upload(&token, None, "a.wav", &wav_bytes(800)).await;
     fake.queue.lock()[1] = call_of("c1", "cover_music", json!({"target": format!("chat:{sound}"), "tags": "rock", "lyrics": "あ"}));
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "approval_mode": "full", "input": {"text": "カバー"}}), no_reply()).await;
@@ -1022,7 +1047,7 @@ async fn a_jobs_output_is_held_to_the_room_as_it_comes() {
         fake.set_capabilities(media_capabilities());
         *fake.outputs.lock() = outputs;
         let env = media_env(&base, "");
-        let token = env.bound_token("small", &MEDIA.replace("104857600", "1000000"), BOUND);
+        let token = env.bound_token("small", &MEDIA.replace("104857600", "1000000"), BOUND).await;
         let picture = env.upload(&token, None, "a.png", &png_bytes()).await;
         fake.queue.lock()[1] = call_of("c1", "image_upscale", json!({"target": format!("chat:{picture}")}));
         let (_, events, _) = tokio::time::timeout(Duration::from_secs(20), follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "大きくして"}}), no_reply()))
@@ -1045,7 +1070,7 @@ async fn the_media_programs_run_only_where_they_are_confined() {
     let (base, fake) = router(vec![said("a")]).await;
     fake.set_capabilities(media_capabilities());
     let env = Env::unconfined(&format!("[router]\nurl = \"{base}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\n{}", yt_config(&program)));
-    let token = env.bound_token("app", MEDIA, BOUND);
+    let token = env.bound_token("app", MEDIA, BOUND).await;
     follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     for name in ["ffmpeg_convert", "video_frames", "yt_dlp_info", "yt_dlp_download"] {
         assert!(!named_at(&fake, 0, name), "{name}: {}", system_of(&fake, 0));
@@ -1054,20 +1079,20 @@ async fn the_media_programs_run_only_where_they_are_confined() {
     let _ = std::fs::remove_dir_all(program.parent().unwrap());
 }
 
-/// AI-Router is asked what the bound token may use only when the turn may use it:
-/// not for a turn on an external API whose token has none of the tools of
-/// AI-Router's services, and for one whose token has one.
+/// The round asks AI-Router what a binding may use only when a turn of its token
+/// may use it: not for a token on an external API that has none of the tools of
+/// AI-Router's services, and for one that has one; a turn asks nothing.
 #[tokio::test]
 async fn ai_router_is_asked_only_by_a_turn_that_may_use_it() {
     let (router_base, fake) = router(vec![]).await;
     let (api_base, _) = external_api(vec!["一つ目", "二つ目", "三つ目"]).await;
     let dir = crate::db::test_dir();
     let env = Env::configured(&format!("{}{}", Env::router_config(&router_base), cloud_config(&dir, &api_base)));
-    let agent = env.bound_token("agent", r#"{"connections": ["cloud"], "rate_per_minute": 100000, "tools": {"providers": {"builtin:agent": true}}}"#, BOUND);
+    let agent = env.bound_token("agent", r#"{"connections": ["cloud"], "rate_per_minute": 100000, "tools": {"providers": {"builtin:agent": true}}}"#, BOUND).await;
     let (_, events, _) = follow(&env, &agent, "/v1/turns", json!({"model": "gpt", "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(end_of(&events)["answer"], "一つ目");
     assert!(fake.keys.lock().is_empty(), "AI-Router was asked: {:?}", fake.keys.lock());
-    let media = env.bound_token("media", r#"{"connections": ["cloud"], "rate_per_minute": 100000, "files_bytes": 1000000, "tools": {"providers": {"builtin:media": true}}}"#, BOUND);
+    let media = env.bound_token("media", r#"{"connections": ["cloud"], "rate_per_minute": 100000, "files_bytes": 1000000, "tools": {"providers": {"builtin:media": true}}}"#, BOUND).await;
     follow(&env, &media, "/v1/turns", json!({"model": "gpt", "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(fake.keys.lock().iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/v1/capabilities"]);
     // A request that leaves the media tools out does not ask.

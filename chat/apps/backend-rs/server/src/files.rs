@@ -89,7 +89,7 @@ impl Holder {
         let policy = &token.policy;
         // An end user's room is the policy's for one user (`files_bytes_per_user`); the token's own is the token's.
         let room = match end_user {
-            Some(_) => policy.files_bytes_per_user.unwrap_or(policy.files_bytes).min(policy.files_bytes),
+            Some(_) => policy.user_files_bytes(),
             None => policy.files_bytes,
         };
         Ok(Self {

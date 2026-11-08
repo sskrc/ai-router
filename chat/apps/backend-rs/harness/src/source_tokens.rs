@@ -94,7 +94,20 @@ fn is_cfg_test(token: Option<&TokenTree>) -> bool {
 /// code after it is read. A closure is its function's; a function within a
 /// function is its own. `Err`: the source is not Rust's tokens.
 pub fn uses_of(source: &str, words: &[&str]) -> Result<Vec<(String, Option<String>)>, String> {
-    fn walk(stream: TokenStream, within: Option<String>, words: &[&str], out: &mut Vec<(String, Option<String>)>) {
+    scan(source, words, false)
+}
+
+/// Every call of a function or a method named one of `words` in the production
+/// code of `source` (the name and its arguments right after it: `x.name(…)`,
+/// `path::name(…)`, `name(…)`), with the function it stands in: not a path through
+/// the name (`name::x`), a field, a type, a module or a macro of that name, nor a
+/// function being defined. What [`uses_of`] leaves out, this leaves out too.
+pub fn calls_of(source: &str, words: &[&str]) -> Result<Vec<(String, Option<String>)>, String> {
+    scan(source, words, true)
+}
+
+fn scan(source: &str, words: &[&str], calls_only: bool) -> Result<Vec<(String, Option<String>)>, String> {
+    fn walk(stream: TokenStream, within: Option<String>, words: &[&str], calls_only: bool, out: &mut Vec<(String, Option<String>)>) {
         let tokens: Vec<TokenTree> = stream.into_iter().collect();
         let mut pending: Option<String> = None;
         let mut at = 0;
@@ -120,9 +133,14 @@ pub fn uses_of(source: &str, words: &[&str]) -> Result<Vec<(String, Option<Strin
                         continue;
                     }
                 }
-                TokenTree::Ident(ident) if words.contains(&word(ident).as_str()) => out.push((word(ident), within.clone())),
-                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => walk(group.stream(), pending.take().or_else(|| within.clone()), words, out),
-                TokenTree::Group(group) => walk(group.stream(), within.clone(), words, out),
+                TokenTree::Ident(ident) if words.contains(&word(ident).as_str()) => {
+                    let called = matches!(tokens.get(at + 1), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis);
+                    if called || !calls_only {
+                        out.push((word(ident), within.clone()));
+                    }
+                }
+                TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => walk(group.stream(), pending.take().or_else(|| within.clone()), words, calls_only, out),
+                TokenTree::Group(group) => walk(group.stream(), within.clone(), words, calls_only, out),
                 // A function without a body (a trait's) ends at its `;`.
                 TokenTree::Punct(punct) if punct.as_char() == ';' => pending = None,
                 _ => {}
@@ -131,7 +149,7 @@ pub fn uses_of(source: &str, words: &[&str]) -> Result<Vec<(String, Option<Strin
         }
     }
     let mut found = Vec::new();
-    walk(TokenStream::from_str(source).map_err(|error| error.to_string())?, None, words, &mut found);
+    walk(TokenStream::from_str(source).map_err(|error| error.to_string())?, None, words, calls_only, &mut found);
     Ok(found)
 }
 
@@ -213,6 +231,27 @@ fn last() { r#verify(db) }
         assert_eq!(at(Some("last")), 1, "a raw identifier");
         assert_eq!(found.len(), 9, "nothing of the tests, the comments, the strings or the definitions: {found:?}");
         assert!(uses_of("fn x() { \"unclosed }", &["x"]).is_err());
+    }
+
+    /// A call is the name and its arguments: a method's, a path's, a closure's; not
+    /// a path through the name, a field, a type, a macro, a definition, nor what a
+    /// comment, a string or a test holds.
+    #[test]
+    fn a_call_is_found_and_nothing_else_of_the_name() {
+        let sample = r##"
+use crate::capabilities;
+fn ask() { client.capabilities().await; client . capabilities (); }
+fn other() { let _ = crate::capabilities::show; let x = heard.capabilities; let _: capabilities::Capabilities; capabilities!(x); }
+fn relayed() { RouterClient::capabilities(&client); }
+pub fn capabilities() {}
+// client.capabilities()
+fn strings() { let _ = "client.capabilities()"; }
+#[cfg(test)]
+mod tests { fn t() { client.capabilities(); } }
+"##;
+        let found = calls_of(sample, &["capabilities"]).unwrap();
+        let within: Vec<Option<&str>> = found.iter().map(|(_, within)| within.as_deref()).collect();
+        assert_eq!(within, [Some("ask"), Some("ask"), Some("relayed")], "{found:?}");
     }
 
     /// The files of `#[cfg(test)] mod name;` and everything under them are tests;

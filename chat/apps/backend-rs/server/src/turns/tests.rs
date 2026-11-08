@@ -70,6 +70,16 @@ struct FakeRouter {
     outputs: Arc<Mutex<media::Outputs>>,
     results: Arc<Mutex<Value>>,
     search_refusal: Arc<Mutex<Option<(u16, String)>>>,
+    /// What a key of its own may use, when not `capabilities` (C6: one binding's
+    /// answer is not another's); and whether `/v1/capabilities` answers at all
+    /// (silent: `503`).
+    capabilities_of: Arc<Mutex<std::collections::HashMap<String, Value>>>,
+    silent: Arc<std::sync::atomic::AtomicBool>,
+    /// How long `/v1/capabilities` takes to answer, how many are being answered,
+    /// and the most at once.
+    capabilities_delay: Arc<Mutex<Duration>>,
+    capabilities_now: Arc<AtomicUsize>,
+    capabilities_most: Arc<AtomicUsize>,
 }
 
 /// The files of the tests' AI-Router's store, by id: a name and the bytes.
@@ -121,7 +131,7 @@ impl FakeRouter {
     /// The request to `path` noted; whether its key is one of the AI-Router's.
     fn asked(&self, path: &str, headers: &HeaderMap) -> bool {
         let key = key_of(headers);
-        let known = [BOUND, OTHER_BOUND].contains(&key.as_str());
+        let known = [BOUND, OTHER_BOUND].contains(&key.as_str()) || key.starts_with("air_ok-");
         self.keys.lock().push((path.to_string(), key));
         known
     }
@@ -207,6 +217,11 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
         outputs: Arc::new(Mutex::new(media::Outputs::AsMade)),
         results: Arc::new(Mutex::new(json!([]))),
         search_refusal: Arc::default(),
+        capabilities_of: Arc::default(),
+        silent: Arc::default(),
+        capabilities_delay: Arc::default(),
+        capabilities_now: Arc::default(),
+        capabilities_most: Arc::default(),
     };
     let (asked, kept, other) = (fake.clone(), fake.clone(), fake.clone());
     let app = media::services(axum::Router::new(), &fake)
@@ -215,10 +230,17 @@ async fn router_slow(replies: Vec<Value>, delay: Duration) -> (String, FakeRoute
             get(move |headers: HeaderMap| {
                 let asked = asked.clone();
                 async move {
+                    let _answering = Streaming::new(&asked.capabilities_now, &asked.capabilities_most);
+                    let delay = *asked.capabilities_delay.lock();
+                    tokio::time::sleep(delay).await;
                     if !asked.asked("/v1/capabilities", &headers) {
                         return FakeRouter::refused();
                     }
-                    let answer = asked.capabilities.lock().clone();
+                    if asked.silent.load(Ordering::SeqCst) {
+                        return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({"type": "error", "error": {"type": "overloaded_error", "code": "busy", "message": "busy"}}))).into_response();
+                    }
+                    let own = asked.capabilities_of.lock().get(&key_of(&headers)).cloned();
+                    let answer = own.unwrap_or_else(|| asked.capabilities.lock().clone());
                     axum::Json(answer).into_response()
                 }
             }),
@@ -409,7 +431,7 @@ fn write_tool() -> Value {
 async fn a_turn_answers_and_the_caller_keeps_the_conversation() {
     let (base, fake) = router(vec![said("はい、こんにちは"), said("英語では Hello です")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
 
     let (status, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "こんにちはと言って"}}), no_reply()).await;
     assert_eq!(status, StatusCode::OK);
@@ -437,7 +459,7 @@ async fn a_turn_answers_and_the_caller_keeps_the_conversation() {
     assert!(sent.get("temperature").is_none() && sent.get("max_tokens").is_none(), "AI-Router's row's own temperature and limit: {sent}");
 
     let keys = fake.keys.lock().clone();
-    assert!(keys.len() >= 4 && keys.iter().all(|(_, key)| key == BOUND), "AI-Router is asked with the bound token: {keys:?}");
+    assert!(keys.len() >= 3 && keys.iter().all(|(_, key)| key == BOUND), "AI-Router is asked with the bound token (the round's capabilities, the two steps): {keys:?}");
     assert!(!keys.iter().any(|(_, key)| key.contains(&token)), "never with the chat token");
 }
 
@@ -448,7 +470,7 @@ async fn a_turn_answers_and_the_caller_keeps_the_conversation() {
 async fn the_apps_rules_stand_above_the_users_instructions() {
     let (base, fake) = router(vec![said("はい")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let body = json!({
         "model": "row",
         "input": {"text": "こんにちは"},
@@ -477,7 +499,7 @@ async fn the_apps_rules_stand_above_the_users_instructions() {
 async fn a_tool_of_the_caller_is_asked_over_the_stream() {
     let (base, fake) = router(vec![call_of("c1", "find_note", json!({"q": "買い物"})), said("買い物リストでした")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let found = json!({"status": "done", "content": "メモ: 牛乳と卵"});
 
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "メモを探して"}}), answering("find_note", found)).await;
@@ -500,7 +522,7 @@ async fn a_tool_of_the_caller_is_asked_over_the_stream() {
 async fn a_card_is_previewed_approved_run_and_the_turn_goes_on() {
     let (base, fake) = router(vec![call_of("c1", "write_note", json!({"text": "牛乳"})), said("書きました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let preview = json!({"status": "preview", "card": {"title": "メモを書く", "summary": "「牛乳」を書きます", "preview": {"format": "text", "body": "牛乳"}}, "operation_ref": "ref-1"});
 
     let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [write_tool()], "input": {"text": "牛乳とメモして"}}), answering("write_note", preview)).await;
@@ -546,7 +568,7 @@ async fn a_question_is_asked_and_the_answer_goes_on() {
     let questions = json!({"questions": [{"question": "どの色にしますか?", "options": ["赤", "青"]}]});
     let (base, fake) = router(vec![call_of("c1", "ask_user", questions), said("青にしました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
 
     let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "色を決めて"}}), no_reply()).await;
     let asked = events.iter().find(|event| event["type"] == "ask_user").expect("the question");
@@ -569,8 +591,8 @@ async fn a_question_is_asked_and_the_answer_goes_on() {
 async fn a_card_is_its_owners_and_runs_out() {
     let (base, _) = router(vec![call_of("c1", "write_note", json!({"text": "x"}))]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
-    let other = env.bound_token("other", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
+    let other = env.bound_token("other", POLICY, BOUND).await;
     let preview = json!({"status": "preview", "card": {"title": "書く", "summary": "書きます"}});
     let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "end_user": "alice", "tools": [write_tool()], "input": {"text": "書いて"}}), answering("write_note", preview)).await;
     let operation_id = events.iter().find(|event| event["type"] == "approval_required").unwrap()["operation_id"].as_str().unwrap().to_string();
@@ -600,7 +622,7 @@ async fn a_card_is_its_owners_and_runs_out() {
 async fn a_turn_can_be_stopped() {
     let (base, fake) = router_slow(vec![said("ゆっくり答えます")], Duration::from_secs(30)).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "input": {"text": "答えて"}}).to_string())).unwrap();
     let response = env.app.clone().oneshot(request).await.unwrap();
     let turn_id = response.headers().get("x-turn-id").unwrap().to_str().unwrap().to_string();
@@ -614,7 +636,7 @@ async fn a_turn_can_be_stopped() {
     })
     .await
     .expect("the model is being asked");
-    let other = env.bound_token("other", POLICY, BOUND);
+    let other = env.bound_token("other", POLICY, BOUND).await;
     assert_eq!(env.post_json(&other, &format!("/v1/turns/{turn_id}/stop"), &[], json!({})).await.status, StatusCode::NOT_FOUND);
     let stopped = env.post_json(&token, &format!("/v1/turns/{turn_id}/stop"), &[], json!({})).await;
     assert_eq!((stopped.status, stopped.json()["stopped"].clone()), (StatusCode::OK, json!(true)));
@@ -639,7 +661,7 @@ async fn a_turn_can_be_stopped() {
 async fn a_reader_that_comes_back_follows_the_turn() {
     let (base, _) = router(vec![call_of("c1", "find_note", json!({})), said("見つけました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "tools": [notes_tool()], "input": {"text": "探して"}}).to_string())).unwrap();
     let response = env.app.clone().oneshot(request).await.unwrap();
     let turn_id = response.headers().get("x-turn-id").unwrap().to_str().unwrap().to_string();
@@ -666,7 +688,7 @@ async fn a_reader_that_comes_back_follows_the_turn() {
     // The whole turn, once more, from the start; and not for another token.
     let (_, all, _) = open(&env, &token, "GET", &format!("/v1/turns/{turn_id}/stream"), Value::Null, no_reply()).await;
     assert_eq!(all[0]["type"], "turn_started");
-    let other = env.bound_token("other", POLICY, BOUND);
+    let other = env.bound_token("other", POLICY, BOUND).await;
     assert_eq!(env.get(&other, &format!("/v1/turns/{turn_id}/stream")).await.status, StatusCode::NOT_FOUND);
 }
 
@@ -675,7 +697,7 @@ async fn a_reader_that_comes_back_follows_the_turn() {
 async fn a_call_nobody_answers_ends_with_the_time() {
     let (base, fake) = router(vec![call_of("c1", "find_note", json!({})), said("見つかりませんでした")]).await;
     let env = Env::configured(&format!("{}[turns]\nhost_call_seconds = 1\n", Env::router_config(&base)));
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "探して"}}), no_reply()).await;
     let ended = events.iter().find(|event| event["type"] == "tool_end").unwrap();
     assert_eq!(ended["ok"], false);
@@ -690,12 +712,12 @@ async fn a_call_nobody_answers_ends_with_the_time() {
 async fn an_answer_nobody_waits_for_is_refused() {
     let (base, _) = router(vec![said("はい")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let (_, _, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "こんにちは"}}), no_reply()).await;
     let body = json!({"call_id": "nothing", "outcome": {"status": "done", "content": "x"}});
     let answer = env.post_json(&token, &format!("/v1/turns/{turn_id}/host-results"), &[], body.clone()).await;
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_FOUND, "call_not_waiting"));
-    let other = env.bound_token("other", POLICY, BOUND);
+    let other = env.bound_token("other", POLICY, BOUND).await;
     let answer = env.post_json(&other, &format!("/v1/turns/{turn_id}/host-results"), &[], body).await;
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_FOUND, "turn_not_found"));
 }
@@ -706,9 +728,11 @@ async fn an_answer_nobody_waits_for_is_refused() {
 async fn what_is_refused_is_refused_by_code() {
     let (base, fake) = router(vec![said("はい")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let post = |body: Value| env.post_json(&token, "/v1/turns", &[], body);
     let code = |a: Answer| (a.status, a.code());
+    let heard = fake.keys.lock().len();
+    assert_eq!(heard, 1, "the round asked what the binding may use");
 
     assert_eq!(code(post(json!({"input": {"text": "x"}})).await), (StatusCode::BAD_REQUEST, "model_missing".into()));
     assert_eq!(code(post(json!({"model": "row", "approval_mode": "yolo"})).await), (StatusCode::BAD_REQUEST, "invalid_approval_mode".into()));
@@ -722,21 +746,23 @@ async fn what_is_refused_is_refused_by_code() {
     assert_eq!(code(post(json!({"model": "row", "tools": [notes_tool(), notes_tool()]})).await), (StatusCode::BAD_REQUEST, "host_tool_duplicate".into()));
     // A file the token's holder does not have (none, here) is not found.
     assert_eq!(code(post(json!({"model": "row", "input": {"files": ["file_nobody"]}})).await), (StatusCode::NOT_FOUND, "file_not_found".into()));
-    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked for any of these");
+    assert_eq!(fake.keys.lock().len(), heard, "AI-Router was not asked for any of these");
 
-    // What AI-Router says the bound token may use: a model it does not have, a
-    // row that is not a language model's, a bundle every row of which is down.
+    // What AI-Router said the bound token may use: a model it does not have, a
+    // row that is not a language model's, a bundle every row of which is down. It
+    // is read as the round heard it, not asked again.
     assert_eq!(code(post(json!({"model": "nobody", "input": {"text": "x"}})).await), (StatusCode::NOT_FOUND, "model_not_found".into()));
     assert_eq!(code(post(json!({"model": "ocr", "input": {"text": "x"}})).await), (StatusCode::NOT_FOUND, "model_not_found".into()));
     let down = post(json!({"model": "pair", "input": {"text": "x"}})).await;
     assert_eq!((down.status, down.code().as_str(), down.header("retry-after").as_deref()), (StatusCode::SERVICE_UNAVAILABLE, "model_down", Some("5")));
+    assert_eq!(fake.keys.lock().len(), heard, "what AI-Router said was read, not asked again");
     // A chat token bound to no AI-Router token, and one bound to a token AI-Router refuses.
     let unbound = env.token("unbound", POLICY);
     assert_eq!(code(env.post_json(&unbound, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::FORBIDDEN, "router_token_missing".into()));
-    let refused = env.bound_token("refused", POLICY, "air_revoked");
+    let refused = env.bound_token("refused", POLICY, "air_revoked").await;
     assert_eq!(code(env.post_json(&refused, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::FAILED_DEPENDENCY, "router_token_refused".into()));
     // A token whose policy names no connection calls no model, though it is bound.
-    let unconnected = env.bound_token("unconnected", r#"{"tools": {"providers": {"builtin:agent": true}}}"#, BOUND);
+    let unconnected = env.bound_token("unconnected", r#"{"tools": {"providers": {"builtin:agent": true}}}"#, BOUND).await;
     let before = fake.keys.lock().len();
     assert_eq!(code(env.post_json(&unconnected, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::FORBIDDEN, "connection_not_allowed".into()));
     assert_eq!(fake.keys.lock().len(), before, "AI-Router was not asked for it");
@@ -744,11 +770,12 @@ async fn what_is_refused_is_refused_by_code() {
 
     // A machine without the connection the token names runs no turn; an AI-Router that does not answer is away.
     let alone = Env::alone();
-    let token = alone.bound_token("app", POLICY, BOUND);
+    let token = alone.bound_token("app", POLICY, BOUND).await;
     assert_eq!(code(alone.post_json(&token, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::INTERNAL_SERVER_ERROR, "connection_not_configured".into()));
     let away = Env::with_router("http://127.0.0.1:9");
-    let token = away.bound_token("app", POLICY, BOUND);
-    assert_eq!(code(away.post_json(&token, "/v1/turns", &[], json!({"model": "row"})).await), (StatusCode::SERVICE_UNAVAILABLE, "router_unavailable".into()));
+    let token = away.bound_token("app", POLICY, BOUND).await;
+    let unheard = away.post_json(&token, "/v1/turns", &[], json!({"model": "row"})).await;
+    assert_eq!((unheard.status, unheard.code().as_str(), unheard.header("retry-after").as_deref()), (StatusCode::SERVICE_UNAVAILABLE, "router_unavailable", Some("5")), "the rounds ask it, and it does not answer");
 }
 
 /// Skipping confirmation (`approval_mode: full`, `always_allow`) is for a token
@@ -758,8 +785,8 @@ async fn what_is_refused_is_refused_by_code() {
 async fn skipping_confirmation_is_for_the_token_that_may() {
     let (base, _) = router(vec![said("a"), said("b"), said("c")]).await;
     let env = Env::with_router(&base);
-    let plain = env.bound_token("plain", POLICY, BOUND);
-    let trusted = env.bound_token("trusted", r#"{"connections": ["router"], "skip_confirmation": true}"#, BOUND);
+    let plain = env.bound_token("plain", POLICY, BOUND).await;
+    let trusted = env.bound_token("trusted", r#"{"connections": ["router"], "skip_confirmation": true}"#, BOUND).await;
     let code = |a: Answer| (a.status, a.code());
     let refused = (StatusCode::FORBIDDEN, "approval_mode_not_allowed".to_string());
     let post = |token: &str, extra: Value| {
@@ -786,8 +813,8 @@ async fn skipping_confirmation_is_for_the_token_that_may() {
 async fn the_model_is_offered_what_the_policy_allows() {
     let (base, fake) = router(vec![said("a"), said("b"), said("c")]).await;
     let env = Env::with_router(&base);
-    let fresh = env.bound_token("fresh", r#"{"connections": ["router"]}"#, BOUND);
-    let wide = env.bound_token("wide", POLICY, BOUND);
+    let fresh = env.bound_token("fresh", r#"{"connections": ["router"]}"#, BOUND).await;
+    let wide = env.bound_token("wide", POLICY, BOUND).await;
     let offered = |at: usize| -> Vec<String> {
         fake.seen.lock()[at]["tools"].as_array().map(|tools| tools.iter().filter_map(|tool| tool["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
     };
@@ -816,7 +843,7 @@ fn offered_at(fake: &FakeRouter, at: usize) -> Vec<String> {
 async fn a_lower_step_never_widens_the_one_above() {
     let (base, fake) = router(vec![said("a"), said("b"), said("c")]).await;
     let env = Env::with_router(&base);
-    let wide = env.bound_token("wide", r#"{"connections": ["router"], "tools": {"providers": {"builtin:web": true, "builtin:code": true, "builtin:agent": true}, "tools": {"ask_user": false}}}"#, BOUND);
+    let wide = env.bound_token("wide", r#"{"connections": ["router"], "tools": {"providers": {"builtin:web": true, "builtin:code": true, "builtin:agent": true}, "tools": {"ask_user": false}}}"#, BOUND).await;
     let everything = json!(["builtin:web", "builtin:code", "builtin:agent", "builtin:media", "builtin:generate", "web_search", "http_request", "run_code", "ask_user", "todo_write", "task"]);
     follow(&env, &wide, "/v1/turns", json!({"model": "row", "builtin": everything, "input": {"text": "x"}}), no_reply()).await;
     let offered = offered_at(&fake, 0);
@@ -824,11 +851,11 @@ async fn a_lower_step_never_widens_the_one_above() {
     assert!(!offered.contains(&"ask_user".to_string()), "the token switched it off: {offered:?}");
     assert!(offered.contains(&"todo_write".to_string()), "{offered:?}");
 
-    let agent_only = env.bound_token("agent-only", r#"{"connections": ["router"], "tools": {"providers": {"builtin:agent": true}}}"#, BOUND);
+    let agent_only = env.bound_token("agent-only", r#"{"connections": ["router"], "tools": {"providers": {"builtin:agent": true}}}"#, BOUND).await;
     follow(&env, &agent_only, "/v1/turns", json!({"model": "row", "builtin": ["builtin:web", "builtin:code", "run_code"], "input": {"text": "x"}}), no_reply()).await;
     assert!(offered_at(&fake, 1).is_empty(), "what the token has not got is not had for naming it: {:?}", offered_at(&fake, 1));
 
-    let fresh = env.bound_token("fresh", r#"{"connections": ["router"]}"#, BOUND);
+    let fresh = env.bound_token("fresh", r#"{"connections": ["router"]}"#, BOUND).await;
     follow(&env, &fresh, "/v1/turns", json!({"model": "row", "builtin": everything, "tools": [notes_tool()], "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(offered_at(&fake, 2), ["find_note"], "a token just made has no built-in tool whatever the request names; the caller's tools are the caller's");
 }
@@ -839,7 +866,7 @@ async fn a_lower_step_never_widens_the_one_above() {
 async fn a_tool_named_alone_leaves_the_rest_of_its_provider_out() {
     let (base, fake) = router(vec![said("a"), said("b")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": ["todo_write"], "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(offered_at(&fake, 0), ["todo_write"]);
     follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": ["builtin:agent"], "input": {"text": "x"}}), no_reply()).await;
@@ -855,13 +882,14 @@ async fn a_tool_named_alone_leaves_the_rest_of_its_provider_out() {
 async fn an_entry_the_server_has_no_word_for_is_refused() {
     let (base, fake) = router(vec![said("a"), said("b"), said("c")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
+    let heard = fake.keys.lock().len();
     // An MCP tool is known when a server of the machine may have it: this machine has none.
     for unknown in [json!(["builtin:files"]), json!(["builtin:photos"]), json!(["no_such_tool"]), json!(["mcp:"]), json!(["web_search", "mcp__docs"]), json!(["mcp__docs__find"])] {
         let answer = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "builtin": unknown, "input": {"text": "x"}})).await;
         assert_eq!((answer.status, answer.code()), (StatusCode::BAD_REQUEST, "invalid_builtin".to_string()), "{unknown}");
     }
-    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    assert_eq!(fake.keys.lock().len(), heard, "AI-Router was not asked");
     for known in [json!(["builtin:media"]), json!(["mcp:docs"]), json!(["web_search", "run_code"])] {
         let (status, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "builtin": known, "input": {"text": "x"}}), no_reply()).await;
         assert_eq!(status, StatusCode::OK, "{known}: {events:?}");
@@ -887,7 +915,7 @@ async fn always_allow_lets_no_read_through_on_a_bundle_the_turn_is_not_held_to()
         fake.set_capabilities(caps);
         fake.member("mixed", "cloud-a");
         let env = Env::with_router(&base);
-        let token = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 100000, "skip_confirmation": true}"#, BOUND);
+        let token = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 100000, "skip_confirmation": true}"#, BOUND).await;
         let read = json!({"status": "done", "content": "SECRET-NOTE"});
         let turn = json!({"model": "mixed", "tools": [reading_tool()], "always_allow": ["host_read:router/cloud-a:app:read_note"], "input": {"text": "読んで"}});
         let (_, events, _) = follow(&env, &token, "/v1/turns", turn, answering("read_note", read)).await;
@@ -914,7 +942,7 @@ async fn a_built_in_tool_runs_in_the_server() {
     let todos = json!({"todos": [{"content": "買う", "status": "in_progress"}]});
     let (base, _) = router(vec![call_of("c1", "todo_write", todos), said("リストを作りました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "リストを作って"}}), no_reply()).await;
     assert!(events.iter().any(|event| event["type"] == "todo"), "{:?}", types(&events));
     assert_eq!(end_of(&events)["todos"][0]["content"], "買う");
@@ -926,13 +954,13 @@ async fn a_built_in_tool_runs_in_the_server() {
 async fn a_token_starts_its_turns_within_its_minute() {
     let (base, _) = router(vec![said("a"), said("b")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 1}"#, BOUND);
+    let token = env.bound_token("app", r#"{"connections": ["router"], "rate_per_minute": 1}"#, BOUND).await;
     let (status, _, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(status, StatusCode::OK);
     let second = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "input": {"text": "y"}})).await;
     assert_eq!((second.status, second.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
     assert!(second.header("retry-after").is_some());
-    let other = env.bound_token("other", r#"{"connections": ["router"], "rate_per_minute": 1}"#, BOUND);
+    let other = env.bound_token("other", r#"{"connections": ["router"], "rate_per_minute": 1}"#, BOUND).await;
     assert_eq!(env.post_json(&other, "/v1/turns", &[], json!({"model": "row", "input": {"text": "z"}})).await.status, StatusCode::OK, "another token has its own minute");
 }
 
@@ -946,7 +974,7 @@ async fn a_read_waits_for_a_click_though_ai_router_is_on_this_machine() {
     let (base, fake) = router(vec![call_of("c1", "read_note", json!({"path": "/notes/a"})), said("メモには牛乳とありました")]).await;
     assert!(base.starts_with("http://127.0.0.1:"), "AI-Router on this machine: {base}");
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let read = json!({"status": "done", "content": "牛乳"});
 
     let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [reading_tool()], "input": {"text": "メモを読んで"}}), answering("read_note", read.clone())).await;
@@ -964,34 +992,36 @@ async fn a_read_waits_for_a_click_though_ai_router_is_on_this_machine() {
     assert!(fake.seen.lock()[1]["messages"].to_string().contains("牛乳"), "the model read what the click let through");
 }
 
-/// An AI-Router token AI-Router refused is not sent again for a while: the chat
-/// token's turns are refused here without asking (AI-Router counts the refusals
-/// of the chat server's address, for all its apps). Another app goes on, and
-/// binding the chat token to another AI-Router token is tried at once. (The
-/// while itself is `upstream`'s test.)
+/// An AI-Router token AI-Router refused is not asked again for a while: the
+/// round leaves it out, and the chat token's turns are refused here without
+/// asking (AI-Router counts the refusals of the chat server's address, for all its
+/// apps). Another app goes on, and binding the chat token to another AI-Router
+/// token is that binding's at once. (The while itself is `liveness`'s test.)
 #[tokio::test]
 async fn a_refused_binding_is_not_sent_again_and_the_others_go_on() {
     let (base, fake) = router(vec![said("ほかのアプリ"), said("結び付け直した")]).await;
     let env = Env::with_router(&base);
-    let refused = env.bound_token("refused", POLICY, "air_revoked");
-    let other = env.bound_token("other", POLICY, BOUND);
+    let refused = env.bound_token("refused", POLICY, "air_revoked").await;
+    let refused_asked = || fake.keys.lock().iter().filter(|(_, key)| key == "air_revoked").count();
+    assert_eq!(refused_asked(), 1, "the round asked it once");
+    let other = env.bound_token("other", POLICY, BOUND).await;
     let turn = json!({"model": "row", "input": {"text": "x"}});
     let code = |a: Answer| (a.status, a.code());
     let refusal = (StatusCode::FAILED_DEPENDENCY, "router_token_refused".to_string());
 
-    assert_eq!(code(env.post_json(&refused, "/v1/turns", &[], turn.clone()).await), refusal);
-    assert_eq!(fake.keys.lock().len(), 1, "AI-Router was asked once");
     for _ in 0..5 {
         assert_eq!(code(env.post_json(&refused, "/v1/turns", &[], turn.clone()).await), refusal);
+        env.hear().await;
     }
-    assert_eq!(fake.keys.lock().len(), 1, "and not again while the refusal is remembered");
+    assert_eq!(refused_asked(), 1, "and not again while the refusal is remembered, by a turn or by a round");
 
     let (status, events, _) = follow(&env, &other, "/v1/turns", turn.clone(), no_reply()).await;
     assert_eq!((status, end_of(&events)["answer"].as_str()), (StatusCode::OK, Some("ほかのアプリ")), "another chat token is not held back");
 
     crate::tokens::set_router_token(&env.db, "refused", crate::tokens::RouterToken::parse(BOUND).unwrap()).unwrap();
     let (status, events, _) = follow(&env, &refused, "/v1/turns", turn, no_reply()).await;
-    assert_eq!((status, end_of(&events)["answer"].as_str()), (StatusCode::OK, Some("結び付け直した")), "bound again, the chat token is tried at once");
+    assert_eq!((status, end_of(&events)["answer"].as_str()), (StatusCode::OK, Some("結び付け直した")), "bound again, the chat token has its new binding's at once");
+    assert_eq!(refused_asked(), 1);
 }
 
 /// No more turns start at once than `[turns] max_running`, however many come
@@ -1001,7 +1031,7 @@ async fn a_refused_binding_is_not_sent_again_and_the_others_go_on() {
 async fn no_more_turns_start_together_than_the_machine_runs() {
     let (base, _fake) = router_slow(vec![said("a"); 6], Duration::from_secs(5)).await;
     let env = Env::configured(&format!("{}[turns]\nmax_running = 2\n", Env::router_config(&base)));
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let starts = (0..6).map(|at| {
         let app = env.app.clone();
         let body = json!({"model": "row", "input": {"text": format!("turn {at}")}}).to_string();
@@ -1019,42 +1049,58 @@ async fn no_more_turns_start_together_than_the_machine_runs() {
     }
 }
 
-/// Two apps' chat tokens, bound to two AI-Router tokens: each turn calls
-/// AI-Router with its own chat token's binding, on every path it asks
-/// (capabilities, the model), and asks nothing besides (no `/props`, which
-/// AI-Router does not have: what a row offers is what its capabilities say).
+/// Two apps' chat tokens, bound to two AI-Router tokens: the round asks what each
+/// binding may use with that binding, each turn calls AI-Router with its own chat
+/// token's binding, and nothing is asked besides (no `/props`, which AI-Router
+/// does not have: what a row offers is what its capabilities say).
 #[tokio::test]
 async fn each_chat_token_calls_ai_router_with_its_own_binding() {
     let (base, fake) = router(vec![call_of("c1", "find_note", json!({})), said("一つ目"), said("二つ目")]).await;
     let env = Env::with_router(&base);
-    let first = env.bound_token("first", POLICY, BOUND);
-    let second = env.bound_token("second", POLICY, OTHER_BOUND);
+    let first = env.bound_token("first", POLICY, BOUND).await;
+    let second = env.bound_token("second", POLICY, OTHER_BOUND).await;
     let found = json!({"status": "done", "content": "メモ"});
+    let heard = fake.keys.lock().clone();
+    for bound in [BOUND, OTHER_BOUND] {
+        assert!(heard.contains(&("/v1/capabilities".to_string(), bound.to_string())), "the round asked with each binding: {heard:?}");
+    }
+    assert!(heard.iter().all(|(path, _)| path == "/v1/capabilities"), "{heard:?}");
 
     let (_, events, _) = follow(&env, &first, "/v1/turns", json!({"model": "row", "tools": [notes_tool()], "input": {"text": "x"}}), answering("find_note", found)).await;
     assert_eq!(end_of(&events)["answer"], "一つ目");
-    let asked_first = fake.keys.lock().clone();
+    let asked_first = fake.keys.lock()[heard.len()..].to_vec();
     let (_, events, _) = follow(&env, &second, "/v1/turns", json!({"model": "row", "input": {"text": "y"}}), no_reply()).await;
     assert_eq!(end_of(&events)["answer"], "二つ目");
-    let asked_second = fake.keys.lock()[asked_first.len()..].to_vec();
+    let asked_second = fake.keys.lock()[heard.len() + asked_first.len()..].to_vec();
 
     let paths = |asked: &[(String, String)]| asked.iter().map(|(path, _)| path.clone()).collect::<BTreeSet<String>>();
     for (asked, bound) in [(&asked_first, BOUND), (&asked_second, OTHER_BOUND)] {
-        assert_eq!(paths(asked), ["/v1/capabilities".to_string(), "/v1/messages".to_string()].into(), "{asked:?}");
+        assert_eq!(paths(asked), ["/v1/messages".to_string()].into(), "a turn asks the model alone: {asked:?}");
         assert!(asked.iter().all(|(_, key)| key == bound), "a turn carried another app's key: {asked:?}");
     }
 }
 
 // ------------------------------------------------------------ the connections
 
-/// An external OpenAI-compatible API: it streams its replies in order and keeps
-/// every request's path and key.
+/// An external OpenAI-compatible API: it lists its model, streams its replies in
+/// order and keeps every request's path and key.
 async fn external_api(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
     use axum::routing::post;
     let keys: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
     let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
-    let (kept, other) = (keys.clone(), keys.clone());
+    let (kept, listed, other) = (keys.clone(), keys.clone(), keys.clone());
     let app = axum::Router::new()
+        // Its models' route, which the round asks with the key (`liveness`).
+        .route(
+            "/v1/models",
+            axum::routing::get(move |headers: HeaderMap| {
+                let listed = listed.clone();
+                async move {
+                    listed.lock().push(("/v1/models".to_string(), key_of(&headers)));
+                    axum::Json(json!({"object": "list", "data": [{"id": "gpt-x", "object": "model"}]}))
+                }
+            }),
+        )
         .route(
             "/v1/chat/completions",
             post(move |headers: HeaderMap| {
@@ -1103,7 +1149,7 @@ async fn a_turn_on_ai_router_carries_the_extensions_and_says_the_row_that_answer
     fake.member("duo", "duo-b");
     *fake.waits.lock() = vec![1];
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let found = json!({"status": "done", "content": "メモ"});
     let body = json!({"model": "duo", "end_user": "さくら", "priority": "user_job", "tools": [notes_tool()], "input": {"text": "探して"}});
     let (status, events, _) = follow(&env, &token, "/v1/turns", body, answering("find_note", found)).await;
@@ -1138,7 +1184,7 @@ async fn a_read_on_a_bundle_that_reaches_out_goes_only_to_the_row_that_asked() {
         fake.set_capabilities(caps);
         fake.member("mixed", "cloud-a");
         let env = Env::with_router(&base);
-        let token = env.bound_token("app", POLICY, BOUND);
+        let token = env.bound_token("app", POLICY, BOUND).await;
         let read = json!({"status": "done", "content": "SECRET-NOTE"});
         let (_, events, turn_id) = follow(&env, &token, "/v1/turns", json!({"model": "mixed", "tools": [reading_tool()], "input": {"text": "読んで"}}), answering("read_note", read.clone())).await;
         let end = end_of(&events);
@@ -1169,7 +1215,7 @@ async fn a_read_on_a_bundle_that_reaches_out_goes_only_to_the_row_that_asked() {
 async fn whether_a_read_waits_is_the_connections() {
     let (base, fake) = router(vec![call_of("c1", "read_note", json!({"path": "/a"})), said("読みました")]).await;
     let env = Env::configured(&format!("[router]\nurl = \"{base}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\nconfirm_reads = false\n"));
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let read = json!({"status": "done", "content": "牛乳"});
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "tools": [reading_tool()], "input": {"text": "読んで"}}), answering("read_note", read)).await;
     assert!(events.iter().all(|event| event["type"] != "approval_required"), "{:?}", types(&events));
@@ -1188,11 +1234,11 @@ async fn an_external_api_is_had_only_by_a_token_that_names_it() {
     let dir = crate::db::test_dir();
     let env = Env::configured(&format!("{}{}", Env::router_config(&router_base), cloud_config(&dir, &api_base)));
     let code = |a: Answer| (a.status, a.code());
-    let router_only = env.bound_token("router-only", POLICY, BOUND);
+    let router_only = env.bound_token("router-only", POLICY, BOUND).await;
     assert_eq!(code(env.post_json(&router_only, "/v1/turns", &[], json!({"model": "gpt", "input": {"text": "x"}})).await), (StatusCode::NOT_FOUND, "model_not_found".into()));
     assert!(api.lock().is_empty(), "the external API is not asked for a token that does not name it");
 
-    let both = env.bound_token("both", r#"{"connections": ["router", "cloud"], "rate_per_minute": 100000}"#, BOUND);
+    let both = env.bound_token("both", r#"{"connections": ["router", "cloud"], "rate_per_minute": 100000}"#, BOUND).await;
     let (status, events, _) = follow(&env, &both, "/v1/turns", json!({"model": "gpt", "input": {"text": "x"}}), no_reply()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!((events[0]["row"].as_str(), end_of(&events)["answer"].as_str()), (Some("gpt"), Some("外部の答え")));
@@ -1220,7 +1266,7 @@ async fn a_connection_that_fails_keeps_no_turn_from_the_others() {
     assert!(!api.lock().is_empty() && fake.keys.lock().is_empty(), "AI-Router was not asked without a token");
     let code = |a: Answer| (a.status, a.code());
     assert_eq!(code(env.post_json(&unbound, "/v1/turns", &[], json!({"model": "nowhere", "input": {"text": "x"}})).await), (StatusCode::FORBIDDEN, "router_token_missing".into()));
-    let ghost = env.bound_token("ghost", r#"{"connections": ["router", "ghost"], "rate_per_minute": 100000}"#, BOUND);
+    let ghost = env.bound_token("ghost", r#"{"connections": ["router", "ghost"], "rate_per_minute": 100000}"#, BOUND).await;
     assert_eq!(code(env.post_json(&ghost, "/v1/turns", &[], json!({"model": "row", "input": {"text": "x"}})).await), (StatusCode::INTERNAL_SERVER_ERROR, "connection_not_configured".into()));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1232,8 +1278,8 @@ async fn a_connection_that_fails_keeps_no_turn_from_the_others() {
 async fn a_token_runs_no_more_turns_than_its_concurrency() {
     let (base, _) = router_slow(vec![said("a"), said("b")], Duration::from_millis(1500)).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 1, "rate_per_minute": 1000}"#, BOUND);
-    let other = env.bound_token("other", POLICY, BOUND);
+    let token = env.bound_token("app", r#"{"connections": ["router"], "concurrency": 1, "rate_per_minute": 1000}"#, BOUND).await;
+    let other = env.bound_token("other", POLICY, BOUND).await;
     let request = Request::builder().method("POST").uri("/v1/turns").header("authorization", format!("Bearer {token}")).header("content-type", "application/json").body(Body::from(json!({"model": "row", "input": {"text": "x"}}).to_string())).unwrap();
     let first = env.app.clone().oneshot(request).await.unwrap();
     assert_eq!(first.status(), StatusCode::OK);
@@ -1254,7 +1300,7 @@ async fn the_calls_of_one_ai_router_token_keep_to_its_concurrency() {
     caps["token"]["concurrency"]["interactive"] = json!(1);
     fake.set_capabilities(caps);
     let env = Env::with_router(&base);
-    let tokens = [env.bound_token("one", POLICY, BOUND), env.bound_token("two", POLICY, BOUND), env.bound_token("three", POLICY, BOUND)];
+    let tokens = [env.bound_token("one", POLICY, BOUND).await, env.bound_token("two", POLICY, BOUND).await, env.bound_token("three", POLICY, BOUND).await];
     let turns = tokens.iter().map(|token| follow(&env, token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()));
     for (status, events, _) in futures::future::join_all(turns).await {
         assert_eq!((status, end_of(&events)["status"].as_str()), (StatusCode::OK, Some("done")));
@@ -1271,7 +1317,7 @@ async fn a_failed_step_names_no_address() {
     *fake.refusal.lock() = Some((503, "rows_busy".to_string()));
     let dir = crate::db::test_dir();
     let env = Env::configured(&format!("{}{}", Env::router_config(&base), cloud_config(&dir, "http://127.0.0.1:9/v1")));
-    let token = env.bound_token("app", r#"{"connections": ["router", "cloud"], "rate_per_minute": 100000}"#, BOUND);
+    let token = env.bound_token("app", r#"{"connections": ["router", "cloud"], "rate_per_minute": 100000}"#, BOUND).await;
     for model in ["row", "gpt"] {
         let (status, events, _) = follow(&env, &token, "/v1/turns", json!({"model": model, "input": {"text": "x"}}), no_reply()).await;
         assert_eq!(status, StatusCode::OK);
@@ -1295,7 +1341,7 @@ async fn a_task_runs_on_another_row_of_the_connection() {
     let (base, fake) = router(vec![call_of("c0", "tool_search", json!({"query": "task"})), call_of("c1", "task", task), said("子の報告"), said("まとめました")]).await;
     // A task to a connection that confirms reads is a card first (SC-59): this one does not.
     let env = Env::configured(&format!("[router]\nurl = \"{base}\"\n[[connections]]\nname = \"router\"\nkind = \"ai_router\"\nconfirm_reads = false\n"));
-    let token = env.bound_token("app", POLICY, BOUND);
+    let token = env.bound_token("app", POLICY, BOUND).await;
     let (status, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "調べて"}}), no_reply()).await;
     assert_eq!(status, StatusCode::OK);
     let start = events.iter().find(|event| event["type"] == "subagent_start").expect("a child ran");
@@ -1329,14 +1375,15 @@ async fn a_turn_reads_the_files_it_is_given_and_keeps_what_its_tools_made() {
     let simulate = json!({"title": "振り子", "html": html});
     let (base, fake) = router(vec![call_of("c0", "create_simulation", simulate.clone()), call_of("c1", "create_simulation", simulate), said("出しました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let token = env.bound_token("app", FILES_POLICY, BOUND).await;
+    let heard = fake.keys.lock().len();
     let table = env.upload(&token, Some("alice"), "data.csv", b"t,x\n0,1\n").await;
 
     let refused = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "end_user": "bob", "input": {"text": "x", "files": [table]}})).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"), "another end user's file");
     let app_own = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "input": {"text": "x", "files": [table]}})).await;
     assert_eq!(app_own.code(), "file_not_found", "nor the app's own turn's");
-    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    assert_eq!(fake.keys.lock().len(), heard, "AI-Router was not asked");
 
     let body = json!({"model": "row", "end_user": "alice", "input": {"text": "グラフにして", "files": [format!("chat:{table}"), table]}});
     let (status, events, _) = follow(&env, &token, "/v1/turns", body, no_reply()).await;
@@ -1369,11 +1416,12 @@ async fn a_turn_reads_the_files_it_is_given_and_keeps_what_its_tools_made() {
 async fn a_users_turn_is_not_given_the_apps_own_files() {
     let (base, fake) = router(vec![said("はい")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let token = env.bound_token("app", FILES_POLICY, BOUND).await;
+    let heard = fake.keys.lock().len();
     let apps = env.upload(&token, None, "app.csv", b"a,b\n").await;
     let refused = env.post_json(&token, "/v1/turns", &[], json!({"model": "row", "end_user": "alice", "input": {"text": "x", "files": [apps]}})).await;
     assert_eq!((refused.status, refused.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
-    assert!(fake.keys.lock().is_empty(), "AI-Router was not asked");
+    assert_eq!(fake.keys.lock().len(), heard, "AI-Router was not asked");
     let (status, _, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x", "files": [apps]}}), no_reply()).await;
     assert_eq!(status, StatusCode::OK, "the app's own turn is given it");
 }
@@ -1385,7 +1433,7 @@ async fn a_tool_of_a_token_without_room_keeps_nothing_and_says_so() {
     let simulate = json!({"title": "t", "html": "<p>x</p>"});
     let (base, _fake) = router(vec![call_of("c0", "create_simulation", simulate.clone()), call_of("c1", "create_simulation", simulate), said("だめでした")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", &FILES_POLICY.replace("1048576", "0"), BOUND);
+    let token = env.bound_token("app", &FILES_POLICY.replace("1048576", "0"), BOUND).await;
     let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "x"}}), no_reply()).await;
     let end = events.iter().find(|event| event["type"] == "tool_end" && event["call_id"] == "c1").unwrap();
     assert_eq!(end["ok"], false, "{end}");
@@ -1401,7 +1449,7 @@ async fn a_tool_of_a_token_without_room_keeps_nothing_and_says_so() {
 async fn an_apps_tool_hands_the_conversation_its_users_files() {
     let (base, fake) = router(vec![call_of("c1", "find_note", json!({})), said("読みました")]).await;
     let env = Env::with_router(&base);
-    let token = env.bound_token("app", FILES_POLICY, BOUND);
+    let token = env.bound_token("app", FILES_POLICY, BOUND).await;
     let hers = env.upload(&token, Some("alice"), "report.pdf", b"%PDF-1.7\n").await;
     let his = env.upload(&token, Some("bob"), "secret.txt", b"bob's").await;
     let outcome = json!({"status": "done", "content": "見つけました", "files": [format!("chat:{hers}"), his, "file_nope", hers]});
@@ -1445,7 +1493,7 @@ async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
         caps["rows"][0]["images"] = json!(true);
         fake.set_capabilities(caps);
         let env = Env::seeing(&Env::router_config(&base), pictures);
-        let token = env.bound_token("app", FILES_POLICY, BOUND);
+        let token = env.bound_token("app", FILES_POLICY, BOUND).await;
         let picture = env.upload(&token, None, "photo.png", png).await;
         let (_, events, _) = follow(&env, &token, "/v1/turns", json!({"model": "row", "input": {"text": "何が写ってる?", "files": [picture]}}), no_reply()).await;
         assert_eq!(end_of(&events)["status"], "done");
@@ -1462,5 +1510,6 @@ async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
     }
 }
 
+mod capabilities;
 mod media;
 mod short;
