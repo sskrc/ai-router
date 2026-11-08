@@ -28,7 +28,7 @@ fn file(header: &str, declarations: Vec<String>) -> String {
     out.trim_end().to_string() + "\n"
 }
 
-/// `chatApi.generated.ts`: with `AI_ROUTER_WRITE_GENERATED` set this test writes it,
+/// `chatApi.generated.ts`: with `AI_CHAT_WRITE_GENERATED` set this test writes it,
 /// and either way it fails when the file on disk is not what the types say. How a
 /// model thinks (`ThinkingLevel`, `ThinkingSupport`) is `ai-contract`'s, which
 /// AI-Router's admin screen reads too (`aiSettings`); the chat declares the words
@@ -40,7 +40,7 @@ fn the_frontend_types_are_generated_from_the_chat_host_answers() {
         "// Made from chat/apps/backend-rs/host-contract/src/{chat_api,conversations}.rs and\n\
          // apps/backend-rs/contract/src/thinking.rs by the test\n\
          // `the_frontend_types_are_generated_from_the_chat_host_answers`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
         vec![
             // How a model thinks.
             ThinkingSupport::decl(&cfg),
@@ -78,7 +78,7 @@ fn the_frontend_types_are_generated_from_the_chat_jobs() {
     let text = file(
         "// Made from chat/apps/backend-rs/host-contract/src/jobs.rs by its test\n\
          // `the_frontend_types_are_generated_from_the_chat_jobs`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
         vec![ChatJobKind::decl(&cfg), ChatJobState::decl(&cfg), ChatJob::decl(&cfg), ChatJobOutput::decl(&cfg)],
     );
     settle_generated(&chat_types_dir(), "chatJobs.generated.ts", &text);
@@ -92,7 +92,7 @@ fn the_frontend_types_are_generated_from_the_capabilities() {
     let text = file(
         "// Made from chat/apps/backend-rs/host-contract/src/capabilities.rs by its test\n\
          // `the_frontend_types_are_generated_from_the_capabilities`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n\
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n\
          import type { ThinkingLevel, ThinkingSupport } from './chatApi.generated';\n\n",
         vec![
             ServerInfo::decl(&cfg),

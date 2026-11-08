@@ -23,7 +23,7 @@ chat/
   package.json・pnpm-workspace.yaml・pnpm-lock.yaml   pnpm の workspace (apps/*)
 ```
 
-これから増えるもの (`client/`・`chat-admin/`・`setup/`) は、方針の段 (P3・I1 ほか) で置きます。チャットに移る残りの名前 (`CONTAINER_LABEL` の `rag-system.run-code=1`・入れ物の `rag-code-<run_id>`・像の `rag-code-sandbox:1`・`rag_ai_chat_trace.log`・`RAG_MCP_*`・`rag-mcp` ほか) は G5 が替えます。`CONTAINER_LABEL` と `rag-code-*` は AI-Router の凍結した `turns` と同じ名前なので、G5 までは、同じ機械に AI-Router とチャットサーバーを置くと、互いの走っている `run_code` の入れ物を掃除で消します。
+これから増えるもの (`client/`・`chat-admin/`・`setup/`) は、方針の段 (P3・I1 ほか) で置きます。機械の上の名前 (環境変数・利用者・置き場・入れ物・uv のプロジェクト) は、どれもチャットのもの (`AI_CHAT_*`・`ai-chat-*`) です (G5、[docs/AI/prs/chat-product-split-g5-2026-11-08.md](../docs/AI/prs/chat-product-split-g5-2026-11-08.md))。
 
 ## チャットサーバー (`ai-chat-server`、バイナリ `ai_chat`)
 
@@ -212,6 +212,8 @@ AI-Router への要求に足すもの (取り決めは AI-Router の `docs/ai-ro
 設定はこのファイルとデータベース (`chat.db`) だけで、サーバー自身のコードは環境変数を読みません。環境変数から読むのは、設定を読む前に決まるログの 2 つだけです (基盤 `ai-chat-base` の `logging`): `AI_CHAT_LOG` (絞り。`EnvFilter` の書き方で、無ければ `info`) と `AI_CHAT_LOG_FORMAT` (`json` なら JSON、ほかは人の読む形)。`RUST_LOG` も、HTTP の proxy の変数 (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) も読みません。全部の鍵と既定値は `apps/backend-rs/server/src/config.rs` の冒頭にあります。
 
 変換の子 (ffmpeg・yt-dlp) と stdio の MCP の子の利用者と置き場は、チャットのものです (`ai-chat-base` の `setup_constants`。AI-Router と同じ機械に入れても重ならない): 変換の子は利用者 `ai-chat-convert` を土台に、作業場所ごとの uid (3,100,000〜3,104,095) で `/var/lib/ai-chat-convert` の下に、MCP の子は利用者 `ai-chat-mcp` (家 `/var/lib/ai-chat-mcp`) で動きます。どれもチャットのインストーラ (I1) が作ります。変換の子の uid は AI-Router の loopback の規則の外なので、インストーラが同じ規則 (`meta skuid 3100000-3104095 oifname != "lo" drop`) を書くまでは、yt-dlp の道具 (`[turns] yt_dlp`) を切っておくか、運用者が規則を手で足します。変換の利用者の無い機械では、root でも ffmpeg と yt-dlp の道具は出ません。
+
+`run_code` の入れ物は、ラベル `ai-chat.run-code=1` と名前 `ai-chat-code-<run_id>` を持ち、作業場所は一時のディレクトリの `ai-chat-code-<run_id>` です。像の既定は `ai-chat-code-sandbox:1` (`[harness.sandbox] image`)。残った入れ物と作業場所の掃除は、このラベルと接頭辞だけを見ます。AI-Router の凍結した `turns` (A1 まで) と RAG-System の名前とは別なので、同じ機械に置いても、互いの走っている入れ物や作業場所を消しません (`harness/src/guards.rs` が見張ります)。名前を替える前の入れ物・作業場所・像は移しません (新しく入れることが前提)。stdio の MCP の子に隠す場所を渡す変数は `AI_CHAT_MCP_HIDE` で、チャットサーバー自身は読みません (子のシェルが読んで消します)。
 
 ```toml
 [server]

@@ -513,9 +513,9 @@ pub struct SandboxConfig {
 
 impl SandboxConfig {
     /// The image of the chat's own (`chat/deploy/code-sandbox`), by the name its
-    /// installer gives it (G5, I1).
+    /// installer gives it (G5, I1): the harness's default.
     fn default_image() -> String {
-        "ai-chat-code-sandbox:1".to_string()
+        ai_harness::code_sandbox::DEFAULT_IMAGE.to_string()
     }
     fn default_timeout() -> u64 {
         30

@@ -780,7 +780,7 @@ fn the_frontend_types_of_the_short_tokens_are_generated() {
     let mut out = String::from(
         "// Made from chat/apps/backend-rs/server/src/session_tokens.rs by the test\n\
          // `the_frontend_types_of_the_short_tokens_are_generated`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_types_of_the_short_tokens` and commit it.\n\n",
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_types_of_the_short_tokens` and commit it.\n\n",
     );
     for declaration in [Narrowing::decl(&cfg), Request::decl(&cfg), Response::decl(&cfg), Revoked::decl(&cfg)] {
         out.push_str(&exported(declaration));

@@ -3,7 +3,7 @@
 # from it the hashed requirements.txt the image installs with pip
 # (security-review-2026-10-07.md SC-72, architecture-review-uv-lock-2026-10-19.md).
 [project]
-name = "rag-code-sandbox"
+name = "ai-chat-code-sandbox"
 version = "0"
 # The image's Python (python:3.13-slim).
 requires-python = "==3.13.*"

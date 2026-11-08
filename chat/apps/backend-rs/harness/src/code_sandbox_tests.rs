@@ -22,11 +22,11 @@ mod tests {
     use super::*;
 
     /// SC-49: at the start, a run directory a run left behind (this
-    /// process's, `rag-code-*`) is removed; anything else there is not.
+    /// process's, [`RUN_PREFIX`]) is removed; anything else there is not.
     #[test]
     fn a_run_directory_left_behind_is_swept_at_the_start() {
-        let base = ai_chat_base::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "rag-sc49").unwrap();
-        let left = base.path().join("rag-code-left");
+        let base = ai_chat_base::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-chat-sc49").unwrap();
+        let left = base.path().join(format!("{RUN_PREFIX}left"));
         std::fs::create_dir_all(left.join("workspace")).unwrap();
         std::fs::write(left.join("workspace/main.py"), b"print(1)").unwrap();
         let other = base.path().join("not-a-run");
@@ -297,7 +297,7 @@ except OSError as error:
         };
         let gate = SandboxGate::new(1, 1);
         let slot = gate.acquire(7, Duration::from_secs(1)).await.expect("slot");
-        let name = format!("rag-code-{}", slot.run_id);
+        let name = format!("{RUN_PREFIX}{}", slot.run_id);
         let run = tokio::spawn(async move { run_python("while True: pass", &[], &limits, slot).await });
 
         let mut started = false;
@@ -450,7 +450,7 @@ except OSError as error:
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
         let base = std::env::temp_dir().join(format!("sandbox-parent-{}", Uuid::new_v4()));
         std::fs::create_dir(&base).unwrap();
-        let root = base.join("rag-code-t");
+        let root = base.join(format!("{RUN_PREFIX}t"));
 
         let inputs = vec![SandboxInput {
             name: "売上.csv".to_string(),
@@ -549,7 +549,7 @@ except OSError as error:
         let workspace = prepare_workspace(&base, "u", "print(1)", &inputs, MIB).expect("workspace");
         assert_eq!(mode(&workspace.dir.join(ENTRYPOINT)), 0o644);
         assert_eq!(mode(&workspace.dir.join("in.csv")), 0o644);
-        assert_eq!(mode(&base.join("rag-code-u")), 0o700);
+        assert_eq!(mode(&base.join(format!("{RUN_PREFIX}u"))), 0o700);
         drop(workspace);
         std::fs::remove_dir_all(&base).unwrap();
 

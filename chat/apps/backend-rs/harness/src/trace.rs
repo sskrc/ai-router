@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     fn unique_trace_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("rag-trace-test-{}.log", Uuid::new_v4()))
+        std::env::temp_dir().join(format!("ai-chat-trace-test-{}.log", Uuid::new_v4()))
     }
 
     /// A credential does not reach the trace file, whether it is a field of

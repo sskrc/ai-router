@@ -40,6 +40,10 @@ use uuid::Uuid;
 
 pub const MIB: u64 = 1024 * 1024;
 
+/// The image of the chat's own (`chat/deploy/code-sandbox`), by the name its
+/// installer gives it: what a deployment that names none runs.
+pub const DEFAULT_IMAGE: &str = "ai-chat-code-sandbox:1";
+
 /// Where the code runs and what it may touch, all from settings.
 #[derive(Debug, Clone)]
 pub struct SandboxLimits {
@@ -470,8 +474,8 @@ impl Drop for Workspace {
     }
 }
 
-/// `<base>/rag-code-<run_id>`, root's alone, with the workspace in it holding
-/// the code and the inputs.
+/// `<base>/ai-chat-code-<run_id>` ([`RUN_PREFIX`]), root's alone, with the
+/// workspace in it holding the code and the inputs.
 ///
 /// The run directory is 0700: `base` is `/tmp`, which every local user
 /// shares, and the inputs are copies of files only the caller may read.
@@ -503,7 +507,7 @@ pub fn prepare_workspace(
         .filter(|(name, _)| name != ENTRYPOINT)
         .collect();
 
-    let root = base.join(format!("rag-code-{run_id}"));
+    let root = base.join(format!("{RUN_PREFIX}{run_id}"));
     let dir = root.join("workspace");
     // Not `create_dir_all`: the name is fresh, and one already there is not ours.
     create_private_dir(&root).map_err(|e| format!("作業ディレクトリを作れません: {e}"))?;
@@ -574,7 +578,7 @@ pub fn mount_workspace(dir: &Path, size: u64, files: u64) -> std::io::Result<()>
     // options as a string and has no source device.
     let result = unsafe {
         libc::mount(
-            c"rag-code-sandbox".as_ptr(),
+            c"ai-chat-code-sandbox".as_ptr(),
             target.as_ptr(),
             c"tmpfs".as_ptr(),
             flags,
@@ -608,7 +612,18 @@ pub fn unmount(dir: &Path) {
 /// The label every run's container carries, so the ones this process did not
 /// remove (it went down, or `docker rm` failed) are found and removed later
 /// (security-review-2026-10-07.md SC-49).
-pub const CONTAINER_LABEL: &str = "rag-system.run-code=1";
+///
+/// It and [`RUN_PREFIX`] are the chat's own: the sweeps go by them, and a sweep
+/// that went by the names of another program's sandbox on the same machine
+/// (AI-Router's frozen copy of the harness, RAG-System's before it) would
+/// remove that program's running containers and unmount their workspaces
+/// (chat-product-split-g5-2026-11-08.md; `guards.rs` holds them apart).
+pub const CONTAINER_LABEL: &str = "ai-chat.run-code=1";
+
+/// What the name of a run's container and of its run directory
+/// (`<base>/ai-chat-code-<run_id>`) start with: the run directories the sweep
+/// at the start removes are the ones of this prefix.
+pub const RUN_PREFIX: &str = "ai-chat-code-";
 
 /// The containers of the runs going on now: the sweep leaves them alone.
 pub fn active_containers() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
@@ -671,7 +686,7 @@ pub async fn sweep_containers(base: &Path, at_start: bool) {
     }
 }
 
-/// The `rag-code-*` run directories under `base` that are root's (this
+/// The [`RUN_PREFIX`] run directories under `base` that are root's (this
 /// process's), their workspace unmounted, removed. Only at the start, when
 /// no run is going on.
 pub fn sweep_run_directories(base: &Path) {
@@ -682,7 +697,7 @@ pub fn sweep_run_directories(base: &Path) {
     // SAFETY: geteuid takes nothing and cannot fail.
     let own = unsafe { libc::geteuid() };
     for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with("rag-code-") {
+        if !entry.file_name().to_string_lossy().starts_with(RUN_PREFIX) {
             continue;
         }
         let path = entry.path();
@@ -814,7 +829,7 @@ pub async fn run_python(
         limits.workspace_mb.saturating_mul(MIB),
     )?;
 
-    let container = format!("rag-code-{run_id}");
+    let container = format!("{RUN_PREFIX}{run_id}");
     let mut command = Command::new("docker");
     command
         .arg("run")

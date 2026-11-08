@@ -1,7 +1,7 @@
 # AI チャットの run_code が走らせる使い捨てコンテナ
 # (chat-code-execution-2026-09-24.md)。
 #
-# 起動側 (common/code_sandbox.rs) が --network none / --read-only /
+# 起動側 (ハーネスの code_sandbox.rs) が --network none / --read-only /
 # --user 65534:65534 / --cap-drop ALL を必ず付けるので、この像自体は
 # 「必要なものが入っているだけ」でよい。逆に言えば、ここに入れたものが
 # モデルの書いたコードから触れるすべてになる。

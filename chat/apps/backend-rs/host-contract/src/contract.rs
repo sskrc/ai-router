@@ -378,7 +378,7 @@ mod ts_tests {
     }
 
     /// The TypeScript of the wire between a turn and the app that calls it
-    /// (`chat/apps/chat-types/src/hostTools.generated.ts`): with `AI_ROUTER_WRITE_GENERATED`
+    /// (`chat/apps/chat-types/src/hostTools.generated.ts`): with `AI_CHAT_WRITE_GENERATED`
     /// set this test writes it, and either way it fails when the file on disk
     /// is not what the types say.
     #[test]
@@ -391,7 +391,7 @@ mod ts_tests {
         let mut out = String::from(
             "// Made from chat/apps/backend-rs/host-contract/src/contract.rs by its test\n\
              // `the_frontend_types_are_generated_from_the_card`. Not to be edited:\n\
-             // in chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
+             // in chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-host-contract --features ts -- the_frontend_types` and commit it.\n\n",
         );
         for declaration in [
             CardFormat::decl(&cfg),

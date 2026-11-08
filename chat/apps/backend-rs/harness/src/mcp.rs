@@ -435,7 +435,7 @@ pub fn mcp_home() -> &'static str {
 }
 
 /// The user the tests become when they run as root, and where they start:
-/// rag-mcp and its home are not there before the setup makes them.
+/// the MCP user and its home are not there before the setup makes them.
 #[cfg(any(test, feature = "test-support"))]
 pub const MCP_TEST_USER: &str = "nobody";
 #[cfg(any(test, feature = "test-support"))]
@@ -478,18 +478,18 @@ pub fn mcp_identity() -> Result<Option<(u32, u32)>, String> {
 /// over the container's. The setup attaches the GPU with its nodes open to
 /// every uid (`/dev/dri`, `/dev/nvidia*`, `/dev/kfd`), which the lack of groups
 /// (`--clear-groups`) does not close, and the GPU is the AI services' too. This
-/// is `PrivateDevices=yes` of ai-convert@ and the converters' own `/dev`
+/// is what `PrivateDevices=yes` gives a unit, and the converters' own `/dev`
 /// (converter_sandbox.rs, SE-40); `exec "$@"` is the `setpriv` that follows.
 /// A failure of any step ends the shell (`set -e`): the server does not start
 /// in the container's `/dev`.
 pub const STDIO_PRIVATE_DEV: &str = r#"set -eu
 # The places of this machine that the server does not see (the storage of another
 # program that lives here): each is covered by an empty tmpfs in this mount
-# namespace. They come in RAG_MCP_HIDE, one to a line, and the variable is gone
+# namespace. They come in AI_CHAT_MCP_HIDE, one to a line, and the variable is gone
 # before the server is started.
-if [ -n "${RAG_MCP_HIDE:-}" ]; then
-    list=$RAG_MCP_HIDE
-    unset RAG_MCP_HIDE
+if [ -n "${AI_CHAT_MCP_HIDE:-}" ]; then
+    list=$AI_CHAT_MCP_HIDE
+    unset AI_CHAT_MCP_HIDE
     old_ifs=$IFS
     IFS='
 '
@@ -499,8 +499,8 @@ if [ -n "${RAG_MCP_HIDE:-}" ]; then
     done
     IFS=$old_ifs
 fi
-unset RAG_MCP_HIDE
-holder=$(mktemp -d /run/rag-mcp-dev.XXXXXX)
+unset AI_CHAT_MCP_HIDE
+holder=$(mktemp -d /run/ai-chat-mcp-dev.XXXXXX)
 mount -t tmpfs -o mode=0755,nosuid,noexec,size=64k,nr_inodes=64 tmpfs "$holder"
 for node in null zero full random urandom tty; do
     [ -e "/dev/$node" ] || continue
@@ -591,7 +591,7 @@ pub fn stdio_launch(spec: &McpServerSpec, mut names: Vec<String>, hidden: &[std:
         args.push(format!("HOME={}", mcp_home()));
         let hidden: Vec<String> = hidden.iter().map(|place| place.to_string_lossy().to_string()).filter(|place| place.starts_with('/') && !place.contains(['\n', '\0'])).collect();
         if !hidden.is_empty() {
-            args.push(format!("RAG_MCP_HIDE={}", hidden.join("\n")));
+            args.push(format!("AI_CHAT_MCP_HIDE={}", hidden.join("\n")));
         }
         args.extend([
             found("/usr/bin/unshare", "unshare").to_string(),
@@ -606,7 +606,7 @@ pub fn stdio_launch(spec: &McpServerSpec, mut names: Vec<String>, hidden: &[std:
             found("/bin/sh", "sh").to_string(),
             "-c".to_string(),
             STDIO_PRIVATE_DEV.to_string(),
-            "rag-mcp-dev".to_string(),
+            "ai-chat-mcp-dev".to_string(),
             found("/usr/bin/setpriv", "setpriv").to_string(),
             format!("--reuid={uid}"),
             format!("--regid={gid}"),
@@ -714,8 +714,8 @@ pub fn optional_headers(headers: &HashMap<String, String>) -> Option<HashMap<Str
     }
 }
 
-/// The roots of `text` (the shape of an environment's `AI_MCP_ROOTS_JSON`: a
-/// list of `{uri | path, name}`, or `{roots: [...]}`), as `{uri, name}`.
+/// The roots of `text` (a list of `{uri | path, name}`, or `{roots: [...]}`),
+/// as `{uri, name}`.
 pub fn roots_from_text(text: &str) -> Vec<Value> {
     let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
         return Vec::new();
@@ -1113,7 +1113,7 @@ pub struct McpHost {
     /// callers that find the list old meanwhile start no other.
     refreshing: Arc<std::sync::atomic::AtomicBool>,
     /// A server is started once and kept: one connection per server, closed
-    /// when nobody has used it for `AI_MCP_IDLE_SECONDS`.
+    /// when nobody has used it for the deployment's `mcp_idle`.
     pub pool: McpPool,
     /// What the machine says (`Deployment`): whether MCP is on, the servers,
     /// the roots, the times.
@@ -1147,7 +1147,7 @@ impl McpHost {
         }
     }
 
-    /// A host over `raw` (the shape of `AI_MCP_CONFIG_JSON`) that closes a
+    /// A host over `raw` (the shape of the deployment's `mcp_servers`) that closes a
     /// connection left alone for `idle`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_config(raw: Value, idle: Duration) -> Self {
@@ -1201,7 +1201,7 @@ impl McpHost {
     /// one is fetched behind it: a turn does not wait for servers to answer
     /// again. Only while there is no list (the first turn after a start, or
     /// after the definitions changed) does it wait, for the servers asked
-    /// together and for `AI_MCP_TIMEOUT_SECONDS` at most. What `policy` takes
+    /// together and for the deployment's `mcp_timeout` at most. What `policy` takes
     /// out (a server's provider `mcp:<server>`, or a tool by its name) is not
     /// in it.
     pub async fn tool_definitions(self: &Arc<Self>, policy: &ToolPolicy) -> Vec<Value> {
@@ -2581,19 +2581,19 @@ mod launch_tests {
     /// a PID namespace of its own that dies with its `unshare` (RS-4, RS-5).
     #[test]
     fn the_launch_names_the_hidden_places_and_a_pid_namespace_of_its_own() {
-        let hidden = [std::path::PathBuf::from("/var/lib/ai-router"), std::path::PathBuf::from("/mnt"), std::path::PathBuf::from("relative"), std::path::PathBuf::from("/with\nbreak")];
+        let hidden = [std::path::PathBuf::from("/var/lib/ai-chat"), std::path::PathBuf::from("/mnt"), std::path::PathBuf::from("relative"), std::path::PathBuf::from("/with\nbreak")];
         let (_, args) = stdio_launch(&probe("true"), Vec::new(), &hidden).unwrap();
         if !is_root() {
-            assert!(!args.iter().any(|arg| arg.starts_with("RAG_MCP_HIDE=")), "nobody to become, and no mount namespace to cover in: {args:?}");
+            assert!(!args.iter().any(|arg| arg.starts_with("AI_CHAT_MCP_HIDE=")), "nobody to become, and no mount namespace to cover in: {args:?}");
             return;
         }
-        assert!(args.iter().any(|arg| arg == "RAG_MCP_HIDE=/var/lib/ai-router\n/mnt"), "only plain absolute paths, one to a line: {args:?}");
+        assert!(args.iter().any(|arg| arg == "AI_CHAT_MCP_HIDE=/var/lib/ai-chat\n/mnt"), "only plain absolute paths, one to a line: {args:?}");
         for flag in ["--pid", "--fork", "--kill-child", "--mount-proc"] {
             assert!(args.iter().any(|arg| arg == flag), "{flag} in {args:?}");
         }
-        assert!(STDIO_PRIVATE_DEV.contains("unset RAG_MCP_HIDE"), "the server is not told the list");
+        assert!(STDIO_PRIVATE_DEV.contains("unset AI_CHAT_MCP_HIDE"), "the server is not told the list");
         let (_, none) = stdio_launch(&probe("true"), Vec::new(), &[]).unwrap();
-        assert!(!none.iter().any(|arg| arg.starts_with("RAG_MCP_HIDE=")));
+        assert!(!none.iter().any(|arg| arg.starts_with("AI_CHAT_MCP_HIDE=")));
     }
 
     /// As root (where the MCP user is a user of its own), a server does not see the
@@ -2605,12 +2605,12 @@ mod launch_tests {
             eprintln!("skipped: needs root to make the namespaces");
             return;
         }
-        let place = std::env::temp_dir().join(format!("rag-mcp-hide-{}", std::process::id()));
+        let place = std::env::temp_dir().join(format!("ai-chat-mcp-hide-{}", std::process::id()));
         std::fs::create_dir_all(&place).unwrap();
         std::fs::set_permissions(&place, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(place.join("secret"), "x").unwrap();
         std::fs::set_permissions(place.join("secret"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-        let script = format!("ls -A {0} | wc -l; echo ---; ls /proc | grep -c '^[0-9]*$'; echo ---; env | grep -c RAG_MCP_HIDE; true", place.display());
+        let script = format!("ls -A {0} | wc -l; echo ---; ls /proc | grep -c '^[0-9]*$'; echo ---; env | grep -c AI_CHAT_MCP_HIDE; true", place.display());
         let (command, args) = stdio_launch(&probe(&script), Vec::new(), std::slice::from_ref(&place)).unwrap();
         let output = std::process::Command::new(&command).args(&args).output().unwrap();
         let _ = std::fs::remove_dir_all(&place);
@@ -2757,10 +2757,6 @@ mod server_free_tests {
         /// A refresh that had settled, the way `execute_operation` finds it: the
         /// cache is fresh, so no server is started.
         async fn host_with(tool_map: Vec<(&str, McpToolMapping)>) -> Arc<McpHost> {
-            ai_chat_base::env::set_for_test("AI_MCP_ENABLED", None);
-            ai_chat_base::env::set_for_test("AI_MCP_CONFIG_PATH", None);
-            ai_chat_base::env::set_for_test("AI_MCP_ROOTS_JSON", None);
-            ai_chat_base::env::set_for_test("AI_MCP_CONFIG_JSON", Some("{}"));
             let host = Arc::new(McpHost::default());
             {
                 let mut state = host.state.lock().await;
@@ -3025,8 +3021,8 @@ mod server_free_tests {
         /// the GPU's nodes (`/dev/dri`, `/dev/nvidia*`, `/dev/kfd`) that the setup
         /// makes world-writable and that the user's lack of groups does not
         /// close, nor the rest of the container's; and it is in mount and IPC
-        /// namespaces of its own, which go with it. (As `PrivateDevices=yes` of
-        /// ai-convert@.)
+        /// namespaces of its own, which go with it. (As `PrivateDevices=yes`
+        /// gives a unit.)
         #[test]
         fn a_stdio_server_has_a_dev_of_its_own() {
             // SAFETY: no arguments.
@@ -3041,7 +3037,7 @@ mod server_free_tests {
                     .filter(|name| host.iter().any(|have| have == name))
                     .collect();
             assert!(!not_for_everyone.is_empty(), "this container has none of the devices to look for: {host:?}");
-            let marker = format!("rag-se41-{}", uuid::Uuid::new_v4());
+            let marker = format!("ai-chat-se41-{}", uuid::Uuid::new_v4());
             let spec = McpServerSpec::from_value(
                 "probe",
                 &json!({"command": "/bin/sh", "args": ["-c", format!(
@@ -3093,7 +3089,7 @@ mod server_free_tests {
             assert!(not_for_everyone.iter().all(|name| std::path::Path::new("/dev").join(name).exists()));
             // (Another test's server may be putting its own together as this one
             // looks: wait for those to be done.)
-            let left = || -> Vec<_> { std::fs::read_dir("/run").unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("rag-mcp-dev.")).collect() };
+            let left = || -> Vec<_> { std::fs::read_dir("/run").unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("ai-chat-mcp-dev.")).collect() };
             for _ in 0..50 {
                 if left().is_empty() {
                     break;
@@ -3117,7 +3113,7 @@ mod server_free_tests {
             // The backend's environment holds a key: it is on the command's
             // environment here, and its name in the list of what is taken out,
             // not in this process's, which the other tests share.
-            const KEY: &str = "AI_ROUTER_TEST_SD64_INTERNAL_TOKEN";
+            const KEY: &str = "AI_CHAT_TEST_SD64_INTERNAL_TOKEN";
             let spec = McpServerSpec::from_value("probe", &json!({"command": "/bin/true", "env": {"MCP_SERVER_KEY": "its-own-key"}})).unwrap();
             let mut names = ai_chat_base::env::environment_names();
             names.push(KEY.to_string());
@@ -3130,7 +3126,7 @@ mod server_free_tests {
             let output = std::process::Command::new(&command).envs(&spec.env).env(KEY, "sd64-key-value").args(&args).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
-            assert!(!seen.contains("sd64-key-value") && !seen.contains("AI_ROUTER_TEST_SD64"), "the process that changes the user held the key: {seen}");
+            assert!(!seen.contains("sd64-key-value") && !seen.contains("AI_CHAT_TEST_SD64"), "the process that changes the user held the key: {seen}");
             assert!(seen.contains("MCP_SERVER_KEY=its-own-key") && seen.contains(&format!("HOME={}", mcp_home())), "{seen}");
         }
 
@@ -3170,7 +3166,7 @@ mod server_free_tests {
             }
             let user = users::get_user_by_name("games").or_else(|| users::get_user_by_name("lp")).expect("a spare user");
             let (uid, gid) = (user.uid(), user.primary_group_id());
-            let pid_file = std::env::temp_dir().join(format!("rag-sd64-{}", uuid::Uuid::new_v4()));
+            let pid_file = std::env::temp_dir().join(format!("ai-chat-sd64-{}", uuid::Uuid::new_v4()));
             // As the user: a process in a session of its own, left behind.
             let started = std::process::Command::new("/usr/bin/setpriv")
                 .args([&format!("--reuid={uid}"), &format!("--regid={gid}"), "--clear-groups", "--"])
@@ -3200,7 +3196,7 @@ mod server_free_tests {
         /// the inherited environment, then the arguments.
         #[test]
         fn a_stdio_server_starts_without_the_backends_environment() {
-            ai_chat_base::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
+            ai_chat_base::env::set_for_test("AI_CHAT_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
             let spec = McpServerSpec::from_value(
                 "probe",
                 &json!({
@@ -3218,7 +3214,7 @@ mod server_free_tests {
                 .args(&args)
                 .output()
                 .unwrap();
-            ai_chat_base::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", None);
+            ai_chat_base::env::set_for_test("AI_CHAT_TEST_SR69_INTERNAL_TOKEN", None);
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
             let names = seen

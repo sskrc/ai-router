@@ -33,7 +33,7 @@ fn the_frontend_types_are_generated_from_the_turn_wire() {
     let mut out = String::from(
         "// Made from chat/apps/backend-rs/harness/src/wire.rs and chat/apps/backend-rs/server/src/turns/{wire,request,api}.rs\n\
          // by the test `the_frontend_types_are_generated_from_the_turn_wire`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_types` and commit it.\n\n\
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_types` and commit it.\n\n\
          import type { ThinkingLevel } from './chatApi.generated';\n\
          import type { ApprovalCard, HostToolCall, HostToolOutcome, HostToolSpec } from './hostTools.generated';\n\n\
          // ---- What the loop makes (the screen of an app that runs the loop itself reads these as they are).\n\n",
@@ -131,7 +131,7 @@ fn the_frontend_table_of_the_chat_tools_is_generated() {
     let mut out = String::from(
         "// Made from chat/apps/backend-rs/server/src/turns/media.rs and chat/apps/backend-rs/harness/src/tool_spec.rs by the test\n\
          // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited: in\n\
-         // chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
+         // chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_table_of_the_chat_tools` and commit it.\n\n\
          export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';\n\n\
          export type ToolJob = 'yt_dlp' | 'conversion' | 'upscale' | 'generation' | 'separation';\n\n\
          /** What a tool is for, as a tool policy names it (`mcp:<server>` is an MCP server's). */\n\

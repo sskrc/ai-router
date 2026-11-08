@@ -20,8 +20,9 @@ path = "src/lib.rs"
 [features]
 # The TypeScript types of the events, of the tools' wire and of what the chat's
 # screen reads of its host, written into `chat/apps/chat-types` by the tests of
-# the crates that ask for the feature (`ai-contract`'s `test-support` is the
-# one writer of a generated file, and the words of how a model thinks).
+# the crates that ask for the feature through this crate's `testing` (the one
+# writer of a generated file). `ai-contract`'s `test-support` gives the words of
+# how a model thinks their TypeScript.
 ts = ["dep:ts-rs", "ai-contract/test-support"]
 
 [dependencies]

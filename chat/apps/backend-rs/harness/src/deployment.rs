@@ -9,7 +9,7 @@
 //! the harness's sources from reading the environment again.
 
 use super::*;
-use crate::code_sandbox::SandboxLimits;
+use crate::code_sandbox::{SandboxLimits, DEFAULT_IMAGE};
 use std::path::PathBuf;
 
 /// How the chat reaches its web search: whether the operator lets it be offered
@@ -57,7 +57,7 @@ pub struct TraceSettings {
 impl Default for TraceSettings {
     /// Off: the trace writes every chat event.
     fn default() -> Self {
-        Self { enabled: false, include_text: false, preview_chars: 240, path: std::env::temp_dir().join("rag_ai_chat_trace.log"), max_bytes: 16 * 1024 * 1024 }
+        Self { enabled: false, include_text: false, preview_chars: 240, path: std::env::temp_dir().join("ai-chat-trace.log"), max_bytes: 16 * 1024 * 1024 }
     }
 }
 
@@ -78,7 +78,7 @@ impl Default for SandboxSettings {
     fn default() -> Self {
         Self {
             limits: SandboxLimits {
-                image: "rag-code-sandbox:1".to_string(),
+                image: DEFAULT_IMAGE.to_string(),
                 timeout: Duration::from_secs(30),
                 memory_mb: 1024,
                 cpus: "1.0".to_string(),

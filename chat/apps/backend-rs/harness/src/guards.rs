@@ -668,19 +668,25 @@ fn the_queues_guard_finds_what_it_looks_for() {
     assert_eq!(finds("use ai_chat_base::{http::Clients, converter::Converter, ffmpeg::CONVERSIONS};"), Vec::<String>::new());
 }
 
-/// What of a source names AI-Router's tool policy, `names` being what
-/// `ai-contract` goes by (`crate_names`): the module, a glob that brings it, or a
-/// macro that could make a path to it (`macro_findings`).
-fn tool_policy_findings(source: &str, names: &HashSet<String>) -> Vec<String> {
-    let (Ok(parts), Ok(macros)) = (crate_parts(source, names), macro_findings(source, names, &["tool_policy"])) else {
+/// What of a source names the module `module` of `ai-contract`, `names` being
+/// what the crate goes by (`crate_names`): the module, a glob that brings it, or
+/// a macro that could make a path to it (`macro_findings`). `instead` says what
+/// the chat reads in its place.
+fn contract_module_findings(source: &str, names: &HashSet<String>, module: &str, instead: &str) -> Vec<String> {
+    let (Ok(parts), Ok(macros)) = (crate_parts(source, names), macro_findings(source, names, &[module])) else {
         return vec!["is not Rust's tokens".to_string()];
     };
     parts
         .into_iter()
-        .filter(|part| part == "tool_policy" || part == "*")
-        .map(|part| format!("names `ai_contract::{part}`: the chat's tool policy is `ai_host_contract::tool_policy`"))
+        .filter(|part| part == module || part == "*")
+        .map(|part| format!("names `ai_contract::{part}`: {instead}"))
         .chain(macros)
         .collect()
+}
+
+/// What of a source names AI-Router's tool policy (`contract_module_findings`).
+fn tool_policy_findings(source: &str, names: &HashSet<String>) -> Vec<String> {
+    contract_module_findings(source, names, "tool_policy", "the chat's tool policy is `ai_host_contract::tool_policy`")
 }
 
 /// Which built-in tools a turn may have is the chat's (section 3 and C2b of
@@ -749,4 +755,284 @@ fn the_tool_policy_guard_finds_what_it_looks_for() {
         assert_eq!(tool_policy_findings(source, &renamed).len(), 1, "{source:?}");
     }
     assert_eq!(manifest_names("[dependencies]\nai-contract = { path = \"../c\" }\n", "ai-contract"), HashSet::from(["ai_contract".to_string()]));
+}
+
+/// What `run_code` leaves on a machine, by name: the label its containers carry,
+/// what the containers' names start with, and what the names of the run
+/// directories the sweep at the start removes start with.
+struct SandboxNames {
+    label: String,
+    containers: Vec<String>,
+    swept: Vec<String>,
+}
+
+/// RAG-System's, from when the sandbox was its own (its `common/code_sandbox.rs`,
+/// which went with the AI in C5 of 2026-11-01): the harness came from there with
+/// them.
+fn rag_systems_sandbox_names() -> SandboxNames {
+    SandboxNames { label: "rag-system.run-code=1".to_string(), containers: vec!["rag-code-".to_string()], swept: vec!["rag-code-".to_string()] }
+}
+
+/// The source of AI-Router's frozen copy of the harness's sandbox, while the
+/// chat's tree is in AI-Router's and its router reads the copy (until D1 moves
+/// the chat out, or A1 takes `turns` and the copy away); `None` elsewhere. While
+/// the router names the copy, the copy is there: a path this test makes wrongly
+/// fails rather than skips.
+fn frozen_sandbox_source() -> Option<String> {
+    let ai_router = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let router = std::fs::read_to_string(ai_router.join("apps/backend-rs/router/Cargo.toml")).ok()?;
+    if !router.contains("turns-frozen/harness") {
+        return None;
+    }
+    let frozen = ai_router.join("apps/backend-rs/router/turns-frozen/harness/src/code_sandbox.rs");
+    Some(std::fs::read_to_string(&frozen).unwrap_or_else(|error| panic!("the router reads the frozen copy of the harness, which is not at {}: {error}", frozen.display())))
+}
+
+/// The frozen copy's names, read off its source: the label it gives
+/// `CONTAINER_LABEL`, the literal before `{run_id}` in a `format!` (the
+/// container's and the run directory's), and what a file's name
+/// `starts_with` in the sweep. `Err` when one is not found: the copy is read
+/// wrongly, and a guard that compares nothing is no guard.
+fn frozen_sandbox_names(source: &str) -> Result<SandboxNames, String> {
+    let all = |pattern: &str| -> Vec<String> { regex::Regex::new(pattern).unwrap().captures_iter(source).map(|found| found[1].to_string()).collect() };
+    let labels = all(r#"const CONTAINER_LABEL: &str = "([^"]+)";"#);
+    let containers = all(r#"format!\("([^"{]+)\{run_id\}"\)"#);
+    let swept = all(r#"file_name\(\)\.to_string_lossy\(\)\.starts_with\("([^"]+)"\)"#);
+    match labels.as_slice() {
+        [label] if !containers.is_empty() && !swept.is_empty() => Ok(SandboxNames { label: label.clone(), containers, swept }),
+        _ => Err(format!("labels {labels:?}, names before a run's id {containers:?}, names the sweep takes {swept:?}")),
+    }
+}
+
+/// The names of the other sandboxes a machine may have beside the chat's:
+/// RAG-System's, and AI-Router's frozen copy's where it is (said to have been
+/// skipped where it is not).
+fn other_sandboxes() -> Vec<(&'static str, SandboxNames)> {
+    let mut others = vec![("RAG-System", rag_systems_sandbox_names())];
+    match frozen_sandbox_source() {
+        Some(source) => others.push(("AI-Router's frozen copy of the harness", frozen_sandbox_names(&source).unwrap_or_else(|problem| panic!("the frozen copy's names are not found: {problem}")))),
+        None => ai_chat_base::converter::skipped("AI-Router's frozen copy of the harness is not in this tree (the chat's own repository, or A1 took it out): RAG-System's names alone are compared"),
+    }
+    others
+}
+
+/// What `run_code` leaves on the machine goes by the chat's own names (G5 of
+/// chat-product-split-2026-11-07.md, chat-product-split-g5-2026-11-08.md). The
+/// sweeps go by them: `sweep_containers` removes every container of the label
+/// that is not one of this process's runs, and `sweep_run_directories`, at the
+/// start, every run directory of the prefix under the temporary directory,
+/// unmounting its workspace. AI-Router's frozen copy of the harness (until A1),
+/// and RAG-System before it, had names of their own for the same, and on one
+/// machine a sweep that went by the other's would remove its running containers
+/// and workspaces. So the chat's label is not of their label's key (docker's
+/// filter `label=<key>=<value>` reads the key), and its prefix is neither a
+/// start of theirs nor starts with one of theirs; and every name is the chat's
+/// (`ai-chat`). The frozen copy's names are read off its source.
+#[test]
+fn the_sandboxs_names_are_neither_ai_routers_nor_rag_systems() {
+    use crate::code_sandbox::{CONTAINER_LABEL, DEFAULT_IMAGE, RUN_PREFIX};
+    let key = |label: &str| label.split_once('=').map_or(label, |(key, _)| key).to_string();
+    let meets = |ours: &str, theirs: &str| ours.starts_with(theirs) || theirs.starts_with(ours);
+    for name in [CONTAINER_LABEL, RUN_PREFIX, DEFAULT_IMAGE] {
+        assert!(name.starts_with("ai-chat.") || name.starts_with("ai-chat-"), "{name} is not a name of the chat's");
+    }
+    let others = other_sandboxes();
+    for (who, theirs) in &others {
+        assert_ne!(key(CONTAINER_LABEL), key(&theirs.label), "the containers' label is {who}'s: one's sweep lists the other's containers");
+        for prefix in theirs.containers.iter().chain(&theirs.swept) {
+            assert!(!meets(RUN_PREFIX, prefix), "{RUN_PREFIX} meets {who}'s {prefix}: one's sweep takes the other's run directories, or the names of the containers meet");
+        }
+    }
+}
+
+/// The sweep at the start removes a run directory the chat left behind, and
+/// leaves those of the other sandboxes alone, whatever follows their prefix: a
+/// run of theirs may be going on in one. It is the sweep the chat runs now that
+/// is looked at; what the chat's sandbox left under its names before G5 is
+/// neither moved nor removed (a machine is set up anew).
+#[test]
+fn the_sweep_at_the_start_leaves_the_other_sandboxes_run_directories_alone() {
+    use crate::code_sandbox::{sweep_run_directories, RUN_PREFIX};
+    let base = ai_chat_base::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-chat-g5-sweep").unwrap();
+    let ours = base.path().join(format!("{RUN_PREFIX}left"));
+    std::fs::create_dir_all(ours.join("workspace")).unwrap();
+    let mut theirs = Vec::new();
+    for (who, names) in other_sandboxes() {
+        for prefix in names.swept.iter().chain(&names.containers) {
+            let dir = base.path().join(format!("{prefix}running"));
+            std::fs::create_dir_all(dir.join("workspace")).unwrap();
+            std::fs::write(dir.join("workspace/main.py"), b"print(1)").unwrap();
+            theirs.push((who, dir));
+        }
+    }
+    assert!(!theirs.is_empty());
+    sweep_run_directories(base.path());
+    assert!(!ours.exists(), "the chat's run directory is left");
+    for (who, dir) in &theirs {
+        assert!(dir.join("workspace/main.py").exists(), "{who}'s {} was taken by the chat's sweep", dir.display());
+    }
+}
+
+/// What the chat went by while it was RAG-System's and AI-Router's, and what it
+/// went by in G5's place: no source of the chat's crates (every member, its tests
+/// and comments too) names one again.
+const GONE: &[(&str, &str)] = &[
+    ("rag-system.run-code", "the containers' label (`code_sandbox::CONTAINER_LABEL`)"),
+    ("rag-code", "the containers' and the run directories' names and the image's (`RUN_PREFIX`, `DEFAULT_IMAGE`)"),
+    ("rag_ai_chat_trace", "the trace's file (`TraceSettings`)"),
+    ("RAG_MCP", "what a stdio MCP server's shell is told to cover (`AI_CHAT_MCP_HIDE`)"),
+    ("rag-mcp", "the MCP servers' user and where their `/dev` is put together (`/run/ai-chat-mcp-dev.*`)"),
+    ("rag-yt-dlp", "yt-dlp's uv project (`ai-chat-yt-dlp`)"),
+    ("AI_MCP_", "AI-Router's variables of MCP: the harness reads none (the app answers `Deployment`)"),
+    ("ai-convert@", "AI-Router's unit of a converter"),
+    ("/var/lib/ai-router", "AI-Router's data directory"),
+    ("AI_ROUTER_TEST_", "the tests' secrets in the environment (`AI_CHAT_TEST_`)"),
+    ("AI_ROUTER_WRITE_GENERATED", "the switch that writes the generated TypeScript (`AI_CHAT_WRITE_GENERATED`)"),
+];
+
+/// The production code of `source` (`source_tokens::production`: the tests
+/// left out) without its doc comments, which are tokens too (`#[doc = "…"]`,
+/// `#![doc = "…"]`): its code and its strings. `Err`: the source is not Rust's
+/// tokens.
+fn production_without_docs(source: &str) -> Result<String, String> {
+    use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+    use std::str::FromStr;
+    fn keep(stream: TokenStream) -> TokenStream {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < tokens.len() {
+            if is_punct(tokens.get(at), '#') {
+                let attribute = at + if is_punct(tokens.get(at + 1), '!') { 2 } else { 1 };
+                if let Some(TokenTree::Group(group)) = tokens.get(attribute) {
+                    if group.delimiter() == Delimiter::Bracket && matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(ident)) if ident == "doc") {
+                        at = attribute + 1;
+                        continue;
+                    }
+                }
+            }
+            match &tokens[at] {
+                TokenTree::Group(group) => {
+                    let mut kept = Group::new(group.delimiter(), keep(group.stream()));
+                    kept.set_span(group.span());
+                    out.push(TokenTree::Group(kept));
+                }
+                token => out.push(token.clone()),
+            }
+            at += 1;
+        }
+        out.into_iter().collect()
+    }
+    let code = crate::source_tokens::production(source)?;
+    Ok(keep(TokenStream::from_str(&code).map_err(|error| error.to_string())?).to_string())
+}
+
+/// The variables of another program in the code and strings of `production`
+/// (`production_without_docs`): RAG-System's (`RAG_`, and `FS_` of the backend
+/// it was), AI-Router's (`AI_ROUTER_`, and `AI_MCP_` of its turns), and
+/// `RUST_LOG`, which every Rust program on the machine reads. A test may name
+/// one, to show it is not read, and a comment, to say what was.
+fn foreign_variable_findings(production: &str) -> Vec<String> {
+    regex::Regex::new(r"\b(?:RAG|FS|AI_ROUTER|AI_MCP)_[A-Z0-9_]*|\bRUST_LOG\b").unwrap().find_iter(production).map(|found| format!("names another program's variable `{}`", found.as_str())).collect()
+}
+
+/// The chat goes by names of its own on a machine (G5,
+/// chat-product-split-g5-2026-11-08.md): the variables it reads (`AI_CHAT_LOG`,
+/// `AI_CHAT_LOG_FORMAT`; the tests' `AI_CHAT_WRITE_GENERATED`) and hands its
+/// children (`AI_CHAT_MCP_HIDE`), its users and places (`ai-chat-base`'s
+/// `setup_constants`, whose own guard holds them), what `run_code` leaves, and
+/// its uv projects. No source names one of what it went by before ([`GONE`]),
+/// none reads or hands on another program's variable in production code, and
+/// none writes the generated TypeScript through `ai-contract`'s writer, which
+/// goes by AI-Router's switch: there is no way left that reads an old name.
+#[test]
+fn the_chat_goes_by_names_of_its_own() {
+    let sources = chat_sources();
+    assert!(sources.len() > 60, "this test read only {} source files of the chat's crates: it finds them wrongly", sources.len());
+    let test_only = crate::source_tokens::test_only_files(&sources);
+    let mut found = Vec::new();
+    for (path, source) in &sources {
+        for (n, line) in source.lines().enumerate() {
+            for (gone, what) in GONE {
+                if line.contains(gone) {
+                    found.push(format!("{}:{}: `{gone}` ({what})", path.display(), n + 1));
+                }
+            }
+        }
+        if test_only.contains(path) {
+            continue;
+        }
+        match production_without_docs(source) {
+            Ok(code) => found.extend(foreign_variable_findings(&code).into_iter().map(|problem| format!("{}: {problem}", path.display()))),
+            Err(error) => found.push(format!("{}: is not Rust's tokens: {error}", path.display())),
+        }
+    }
+    let names = crate_names("ai-contract", &sources, &mut found);
+    for (path, source) in &sources {
+        found.extend(generated_writer_findings(source, &names).into_iter().map(|problem| format!("{}: {problem}", path.display())));
+    }
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let project_name = regex::Regex::new(r#"(?m)^name = "([^"]+)""#).unwrap();
+    for project in ["code-sandbox", "yt-dlp"] {
+        let manifest = std::fs::read_to_string(chat.join("deploy").join(project).join("pyproject.toml")).unwrap_or_else(|error| panic!("deploy/{project}/pyproject.toml: {error}"));
+        let name = project_name.captures(&manifest).map(|found| found[1].to_string());
+        if name.as_deref() != Some(&format!("ai-chat-{project}")) {
+            found.push(format!("deploy/{project}/pyproject.toml: the uv project is {name:?}, not the chat's (`ai-chat-{project}`)"));
+        }
+    }
+    assert!(found.is_empty(), "the chat goes by a name that is not its own:\n{}", found.join("\n"));
+}
+
+/// What of a source writes the generated TypeScript through `ai-contract`'s
+/// writer (`ai_contract::testing`, which goes by AI-Router's switch,
+/// `AI_ROUTER_WRITE_GENERATED`): the chat's is
+/// `ai_host_contract::testing::settle_generated`.
+fn generated_writer_findings(source: &str, names: &HashSet<String>) -> Vec<String> {
+    contract_module_findings(source, names, "testing", "the chat writes its generated TypeScript with `ai_host_contract::testing`, by its own switch")
+}
+
+/// The guards of the chat's names find what they look for: another program's
+/// variable in production code (a string, a constant, a raw string of a shell),
+/// not in a comment, a test or the chat's own names; and `ai-contract`'s writer
+/// of the generated files however it is reached, not the chat's.
+#[test]
+fn the_names_guards_find_what_they_look_for() {
+    let variables = |source: &str| foreign_variable_findings(&production_without_docs(source).expect("a sample is Rust's tokens"));
+    for source in [
+        "fn f() { let hide = format!(\"RAG_MCP_HIDE={}\", x); }",
+        "const KEY: &str = \"AI_ROUTER_TEST_KEY\";",
+        "const SHELL: &str = r#\"unset AI_MCP_CONFIG_JSON\"#;",
+        "fn f() { std::env::var(\"FS_LOG_FORMAT\"); }",
+        "fn f() { read(\"RUST_LOG\"); }",
+        "fn f() {}\n#[cfg(test)]\nmod tests {}\nfn g() { read(\"RAG_DATA_DIR\"); }",
+        "/// The key.\n#[derive(Debug)]\nstruct K { name: [u8; 0] }\nconst NAME: &str = \"AI_MCP_IDLE_SECONDS\";",
+    ] {
+        assert_eq!(variables(source).len(), 1, "{source:?} got past: {:?}", variables(source));
+    }
+    for quiet in [
+        "// RAG_MCP_HIDE was the name\nfn f() { let hide = format!(\"AI_CHAT_MCP_HIDE={}\", x); }",
+        "//! What read `RUST_LOG` and `FS_LOG_FORMAT`.\n/// Not `RAG_X`.\n#[doc(hidden)]\nfn f() {}",
+        "#[cfg(test)]\nmod tests { fn t() { set_for_test(\"RUST_LOG\", Some(\"trace\")); } }",
+        "const LOG: &str = \"AI_CHAT_LOG\"; const AI_ROUTERS: u32 = 0; fn drag_on() {}",
+    ] {
+        assert_eq!(variables(quiet), Vec::<String>::new(), "{quiet:?} was found");
+    }
+    let writer = |source: &str| generated_writer_findings(source, &names_in(source, "ai_contract"));
+    for source in [
+        "pub use ai_contract::testing::settle_generated;",
+        "use ai_contract::{lease::LeaseClass, testing};",
+        "use ai_contract as c;\nfn f() { c::testing::settle_generated(a, b, c); }",
+        "macro_rules! m { ($krate:ident) => { $krate::testing::settle_generated(a, b, c) }; }",
+    ] {
+        assert_eq!(writer(source).len(), 1, "{source:?} got past: {:?}", writer(source));
+    }
+    for quiet in ["use ai_host_contract::testing::settle_generated;", "use ai_contract::thinking::ThinkingLevel;", "// ai_contract::testing\nfn f() {}"] {
+        assert_eq!(writer(quiet), Vec::<String>::new(), "{quiet:?} was found");
+    }
+    let frozen = frozen_sandbox_names(
+        "pub const CONTAINER_LABEL: &str = \"x.run=1\";\nfn a() { let r = base.join(format!(\"x-run-{run_id}\")); }\nfn b() { if !entry.file_name().to_string_lossy().starts_with(\"x-run-\") {} }",
+    )
+    .expect("the sample's names");
+    assert_eq!((frozen.label.as_str(), frozen.containers, frozen.swept), ("x.run=1", vec!["x-run-".to_string()], vec!["x-run-".to_string()]));
+    assert!(frozen_sandbox_names("pub const CONTAINER_LABEL: &str = \"x.run=1\";").is_err(), "a copy whose names are not all found is read wrongly");
 }

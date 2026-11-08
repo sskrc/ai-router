@@ -1,6 +1,6 @@
 // Made from chat/apps/backend-rs/server/src/turns/media.rs and chat/apps/backend-rs/harness/src/tool_spec.rs by the test
 // `the_frontend_table_of_the_chat_tools_is_generated`. Not to be edited: in
-// chat/apps/backend-rs run `AI_ROUTER_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_table_of_the_chat_tools` and commit it.
+// chat/apps/backend-rs run `AI_CHAT_WRITE_GENERATED=1 cargo test -p ai-chat-server --lib -- the_frontend_table_of_the_chat_tools` and commit it.
 
 export type ToolClass = 'read' | 'edit_text' | 'change_files' | 'outbound' | 'web_search' | 'http_request' | 'code' | 'delegate' | 'bookkeeping' | 'ask';
 

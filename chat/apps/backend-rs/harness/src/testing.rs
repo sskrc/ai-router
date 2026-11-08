@@ -91,7 +91,7 @@ impl MemoryFiles {
     fn place(&self, session_id: &str, id: &str) -> PathBuf {
         let mut dir = self.dir.lock().unwrap();
         let root = dir.get_or_insert_with(|| {
-            let root = std::env::temp_dir().join(format!("rag-memory-files-{}", Uuid::new_v4()));
+            let root = std::env::temp_dir().join(format!("ai-chat-memory-files-{}", Uuid::new_v4()));
             std::fs::create_dir_all(&root).expect("a directory for the files");
             root
         });
@@ -892,7 +892,7 @@ for line in sys.stdin:
 
     impl Probe {
         pub fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("rag-mcp-probe-{}", Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("ai-chat-mcp-probe-{}", Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("server.py"), SERVER).unwrap();
             Self { dir }
