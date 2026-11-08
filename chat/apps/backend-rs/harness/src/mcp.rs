@@ -423,14 +423,15 @@ pub const STDIO_KEPT_ENV: &[&str] = &["PATH", "HOME", "LANG"];
 /// (its configuration and /proc), the data directory and the whole host; emptying
 /// its environment (SR-69) did not stop that (security-review-2026-10-07.md
 /// SC-60).
-/// (The user and its home are setup/constants.json's, common::setup_constants.)
+/// (The user and its home are the chat's own, `ai_chat_base::setup_constants`,
+/// which the chat's installer makes.)
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn mcp_user() -> &'static str {
-    ai_router_core::setup_constants::get().mcp_user.as_str()
+    ai_chat_base::setup_constants::MCP_USER
 }
 
 pub fn mcp_home() -> &'static str {
-    ai_router_core::setup_constants::get().mcp_home.as_str()
+    ai_chat_base::setup_constants::MCP_HOME
 }
 
 /// The user the tests become when they run as root, and where they start:
@@ -687,7 +688,7 @@ pub fn sweep_processes_of(uid: u32, gid: u32) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let _ = ai_router_core::process::run_blocking(command, Duration::from_secs(10));
+    let _ = ai_chat_base::process::run_blocking(command, Duration::from_secs(10));
 }
 
 pub fn mcp_transport_options(timeout: Duration) -> TransportOptions {
@@ -782,14 +783,23 @@ pub fn path_to_file_uri(path: &str) -> Option<String> {
         .map(|url| url.to_string())
 }
 
+/// `path` with a leading `~` as the home of the user the process runs as, from
+/// the password database: the harness reads no environment variable (`HOME`
+/// was read here through the foundations, until B1 of
+/// chat-product-split-2026-11-07.md).
 pub fn expand_user_path(path: &str) -> std::path::PathBuf {
+    let home = || {
+        use users::os::unix::UserExt;
+        // SAFETY: no arguments.
+        users::get_user_by_uid(unsafe { libc::geteuid() }).map(|user| user.home_dir().to_path_buf())
+    };
     if path == "~" {
-        if let Some(home) = ai_router_core::data_dir::home() {
+        if let Some(home) = home() {
             return home;
         }
     }
     if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = ai_router_core::data_dir::home() {
+        if let Some(home) = home() {
             return home.join(rest);
         }
     }
@@ -2747,10 +2757,10 @@ mod server_free_tests {
         /// A refresh that had settled, the way `execute_operation` finds it: the
         /// cache is fresh, so no server is started.
         async fn host_with(tool_map: Vec<(&str, McpToolMapping)>) -> Arc<McpHost> {
-            ai_router_core::env::set_for_test("AI_MCP_ENABLED", None);
-            ai_router_core::env::set_for_test("AI_MCP_CONFIG_PATH", None);
-            ai_router_core::env::set_for_test("AI_MCP_ROOTS_JSON", None);
-            ai_router_core::env::set_for_test("AI_MCP_CONFIG_JSON", Some("{}"));
+            ai_chat_base::env::set_for_test("AI_MCP_ENABLED", None);
+            ai_chat_base::env::set_for_test("AI_MCP_CONFIG_PATH", None);
+            ai_chat_base::env::set_for_test("AI_MCP_ROOTS_JSON", None);
+            ai_chat_base::env::set_for_test("AI_MCP_CONFIG_JSON", Some("{}"));
             let host = Arc::new(McpHost::default());
             {
                 let mut state = host.state.lock().await;
@@ -2976,7 +2986,7 @@ mod server_free_tests {
                 &json!({"command": "/bin/sh", "args": ["-c", "id -u; id -G; echo $HOME; grep NoNewPrivs /proc/self/status; pwd; ls /proc/$$/fd | tr '\\n' ' '"]}),
             )
             .unwrap();
-            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_chat_base::env::environment_names()).unwrap();
             // `env` first, whoever this is (SD-64); `setpriv` after it as root.
             assert!(command.ends_with("env"), "{command}");
             // SAFETY: no arguments.
@@ -3049,7 +3059,7 @@ mod server_free_tests {
                 )]}),
             )
             .unwrap();
-            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_chat_base::env::environment_names()).unwrap();
             let output = std::process::Command::new(&command).args(&args).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let printed = String::from_utf8_lossy(&output.stdout).to_string();
@@ -3109,7 +3119,7 @@ mod server_free_tests {
             // not in this process's, which the other tests share.
             const KEY: &str = "AI_ROUTER_TEST_SD64_INTERNAL_TOKEN";
             let spec = McpServerSpec::from_value("probe", &json!({"command": "/bin/true", "env": {"MCP_SERVER_KEY": "its-own-key"}})).unwrap();
-            let mut names = ai_router_core::env::environment_names();
+            let mut names = ai_chat_base::env::environment_names();
             names.push(KEY.to_string());
             let (command, mut args) = stdio_launch_taking_out(&spec, names).unwrap();
             let at = args.iter().position(|arg| arg.ends_with("setpriv")).expect("setpriv is in the launch");
@@ -3190,7 +3200,7 @@ mod server_free_tests {
         /// the inherited environment, then the arguments.
         #[test]
         fn a_stdio_server_starts_without_the_backends_environment() {
-            ai_router_core::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
+            ai_chat_base::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", Some("full-access-secret"));
             let spec = McpServerSpec::from_value(
                 "probe",
                 &json!({
@@ -3200,15 +3210,15 @@ mod server_free_tests {
                 }),
             )
             .unwrap();
-            let before = ai_router_core::env::environment_names();
-            let (command, args) = stdio_launch_taking_out(&spec, ai_router_core::env::environment_names()).unwrap();
+            let before = ai_chat_base::env::environment_names();
+            let (command, args) = stdio_launch_taking_out(&spec, ai_chat_base::env::environment_names()).unwrap();
             assert!(!args.iter().any(|arg| arg.contains("its-own-key")), "values stay off the command line: {args:?}");
             let output = std::process::Command::new(&command)
                 .envs(&spec.env)
                 .args(&args)
                 .output()
                 .unwrap();
-            ai_router_core::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", None);
+            ai_chat_base::env::set_for_test("AI_ROUTER_TEST_SR69_INTERNAL_TOKEN", None);
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let seen = String::from_utf8_lossy(&output.stdout);
             let names = seen

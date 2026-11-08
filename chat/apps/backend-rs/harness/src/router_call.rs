@@ -264,7 +264,7 @@ pub async fn call(
     };
     let status = response.status();
     if !status.is_success() {
-        let body = ai_router_core::http::read_error_body(response).await;
+        let body = ai_chat_base::http::read_error_body(response).await;
         return Err(match code_of(&body) {
             Some(code) => format!("AI-Router refused the step: HTTP {} {code}", status.as_u16()),
             None => format!("AI-Router refused the step: HTTP {}", status.as_u16()),
@@ -321,7 +321,7 @@ pub async fn call(
         }
         (reply, lines.read)
     } else {
-        let payload = ai_router_core::http::read_json_capped(response, llm_wire::http::AI_RESPONSE_MAX_BYTES).await.map_err(|_| "AI-Router's answer could not be read".to_string())?;
+        let payload = ai_chat_base::http::read_json_capped(response, llm_wire::http::AI_RESPONSE_MAX_BYTES).await.map_err(|_| "AI-Router's answer could not be read".to_string())?;
         if payload.get("type").and_then(Value::as_str) == Some("error") {
             return Err(match code_in(&payload) {
                 Some(code) => format!("AI-Router failed the step: {code}"),

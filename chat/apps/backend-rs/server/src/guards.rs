@@ -195,15 +195,30 @@ fn the_server_is_not_ai_routers() {
     }
 }
 
+/// The server's own code reads no environment variable: its settings are the
+/// file and the database. What is read of the process's environment is the
+/// foundations' (`ai-chat-base`, whose own guard keeps it to `env` and the log):
+/// the log's setup reads `AI_CHAT_LOG` and `AI_CHAT_LOG_FORMAT`
+/// (`logging::init`, called first in `cli.rs`, before the configuration is
+/// read), and the names of the process's variables, which a stdio MCP server is
+/// started without (`env::environment_names`, `config.rs`), are names, not
+/// values. The foundations' reader of a variable by its name is theirs alone
+/// (`pub(crate)`). Nor does the server read one through libc, or under another
+/// name (an alias of `env` or of a reader is a finding).
 #[test]
 fn the_server_reads_no_environment_variable() {
+    const READERS: &[&str] = &["env", "var", "var_os", "vars", "vars_os", "set_var", "remove_var", "getenv", "environ"];
     for (path, text) in sources() {
         if path.ends_with("guards.rs") {
             continue;
         }
         for line in code_lines(&text) {
-            assert!(!line.contains("env::var") && !line.contains("env::vars") && !line.contains("var_os"), "{} reads the environment: {line}", path.display());
+            let reads = ["env::var", "env::vars", "env::{", "var_os", "set_var", "remove_var", "getenv", "libc::environ"].iter().any(|read| line.contains(read));
+            assert!(!reads, "{} reads the environment: {line}", path.display());
         }
+        let pairs = ai_harness::source_tokens::alias_pairs(&text).unwrap_or_else(|error| panic!("{} is not Rust's tokens: {error}", path.display()));
+        let aliased: Vec<_> = pairs.iter().filter(|(named, _)| READERS.contains(&named.as_str())).collect();
+        assert!(aliased.is_empty(), "{} reads the environment under another name: {aliased:?}", path.display());
     }
 }
 

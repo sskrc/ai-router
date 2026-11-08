@@ -9,7 +9,7 @@ use crate::api::ApiError;
 use ai_contract::lease::LeaseClass;
 use ai_contract::thinking::ThinkingLevel;
 use ai_harness::{AppRules, HostToolSpec};
-use ai_router_core::language::Language;
+use ai_chat_base::language::Language;
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;

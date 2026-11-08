@@ -1,8 +1,10 @@
 //! The chat's Rust sources read as Rust's tokens, for the guards of the chat's
-//! crates (the harness's `guards.rs`, the chat server's): a string or a comment
-//! names nothing, and a `use` group broken over lines, an alias, a macro's body
-//! and a call with a space before its parentheses are read as what they are. The
-//! one reader the guards share; for the tests only.
+//! crates (the foundations', the harness's, the chat server's `guards.rs`): a
+//! string or a comment names nothing, and a `use` group broken over lines, an
+//! alias, a macro's body and a call with a space before its parentheses are read
+//! as what they are. The one reader the guards share; for the tests only (the
+//! feature `test-support`). It is the foundations' so that their own guards read
+//! with it too (it was the harness's until the review of B1).
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::HashSet;
@@ -153,6 +155,45 @@ fn scan(source: &str, words: &[&str], calls_only: bool) -> Result<Vec<(String, O
     Ok(found)
 }
 
+/// The production code of `source`, as its Rust tokens written out again: what a
+/// `#[cfg(test)]` item holds (to its `;`, or to its body) is left out at every
+/// depth, as [`uses_of`] leaves it out, and the code after it is kept. The
+/// comments are gone (they are no tokens); the strings stay. For a guard that
+/// reads the production code with the other readers here (`alias_pairs`, a
+/// crate's paths). `Err`: the source is not Rust's tokens.
+pub fn production(source: &str) -> Result<String, String> {
+    fn keep(stream: TokenStream) -> TokenStream {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < tokens.len() {
+            if is_punct(tokens.get(at), '#') && is_cfg_test(tokens.get(at + 1)) {
+                at += 2;
+                while at < tokens.len() {
+                    match &tokens[at] {
+                        TokenTree::Punct(punct) if punct.as_char() == ';' => break,
+                        TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => break,
+                        _ => at += 1,
+                    }
+                }
+                at += 1;
+                continue;
+            }
+            match &tokens[at] {
+                TokenTree::Group(group) => {
+                    let mut kept = proc_macro2::Group::new(group.delimiter(), keep(group.stream()));
+                    kept.set_span(group.span());
+                    out.push(TokenTree::Group(kept));
+                }
+                token => out.push(token.clone()),
+            }
+            at += 1;
+        }
+        out.into_iter().collect()
+    }
+    Ok(keep(TokenStream::from_str(source).map_err(|error| error.to_string())?).to_string())
+}
+
 /// The files of a crate's sources (`src` and below) that are tests only: the
 /// file of a module declared `#[cfg(test)] mod name;` (`name.rs` or
 /// `name/mod.rs` beside its parent's module), and every file under it.
@@ -252,6 +293,21 @@ mod tests { fn t() { client.capabilities(); } }
         let found = calls_of(sample, &["capabilities"]).unwrap();
         let within: Vec<Option<&str>> = found.iter().map(|(_, within)| within.as_deref()).collect();
         assert_eq!(within, [Some("ask"), Some("ask"), Some("relayed")], "{found:?}");
+    }
+
+    /// The production code is what is not under `#[cfg(test)]`, at any depth, with
+    /// the code after a test item, and no comment.
+    #[test]
+    fn the_production_code_leaves_the_test_items_out() {
+        let sample = "use a::b;\n#[cfg(test)]\nuse c::d;\nfn f() { g(); }\n// h()\nmod m {\n    #[cfg(test)]\n    mod tests { fn t() { secret(); } }\n    fn kept() { \"text\"; }\n}\n#[cfg(test)]\nmod tests;\nfn last() {}";
+        let code = production(sample).unwrap();
+        for kept in ["a :: b", "fn f", "g ()", "fn kept", "\"text\"", "fn last"] {
+            assert!(code.contains(kept), "{kept} is not in {code}");
+        }
+        for left in ["c :: d", "secret", "h ()", "mod tests"] {
+            assert!(!code.contains(left), "{left} is in {code}");
+        }
+        assert!(production("fn x() { \"unclosed }").is_err());
     }
 
     /// The files of `#[cfg(test)] mod name;` and everything under them are tests;

@@ -110,7 +110,7 @@ async fn answer(state: &AppState, token: &TokenRecord, end_user: Option<&str>, h
                 let direct = connection.direct_rows();
                 for row in &direct {
                     // What its server said in the round, else what the file says (the same rule).
-                    let offers: Abilities = external.as_ref().and_then(|heard| heard.abilities.get(&row.name).cloned()).unwrap_or_else(|| turns.models.abilities_as_written(&LlmClient::new(&row.wire, &turns.clients.llm())));
+                    let offers: Abilities = external.as_ref().and_then(|heard| heard.abilities.get(&row.name).cloned()).unwrap_or_else(|| turns.models.abilities_as_written(&LlmClient::new(&row.wire, &ai_harness::llm_http(&turns.clients))));
                     rows.push(RowInfo {
                         id: row.id.clone(),
                         name: row.name.clone(),

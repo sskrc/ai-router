@@ -2,7 +2,7 @@
 //! (ai-router-2026-11-01.md B5).
 //!
 //! The harness builds on the crates AI-Router gives its callers (`ai-contract`,
-//! `llm-wire`) and, until B1, on `ai-router-core`'s foundations, never on `fs` (the backend): the
+//! `llm-wire`) and on the chat's foundations (`ai-chat-base`), never on `fs` (the backend): the
 //! two are to live in different repositories (section 10 of the plan), and
 //! `guards` keeps the direction. What the loop needs of the app that runs it
 //! it is given: the settings now, the cards waiting for a click and the files
@@ -50,8 +50,10 @@ pub mod language;
 pub mod ports;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+// The reader of the chat's sources the guards share is the foundations' (the
+// path stays for the guards of the harness and the server).
 #[cfg(any(test, feature = "test-support"))]
-pub mod source_tokens;
+pub use ai_chat_base::source_tokens;
 pub mod agent_step;
 pub mod approval;
 pub mod args;

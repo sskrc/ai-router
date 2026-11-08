@@ -4,7 +4,7 @@ use crate::api::{self, AppState};
 use crate::config::Config;
 use crate::db::Db;
 use crate::error::{Error, Result};
-use ai_router_core::http::Clients;
+use ai_chat_base::http::Clients;
 use std::sync::Arc;
 
 /// Serve until SIGINT or SIGTERM. The signals are handled here because a
@@ -15,7 +15,7 @@ pub async fn serve(config: Config) -> Result<()> {
     // The rows of what ran out stay until the first sweep; what a killed run left half-written goes now.
     let files = crate::files::Files::open(db.clone(), config.files.clone())?;
     let hidden = prepare_converters(&config);
-    let clients = Clients::new(None).map_err(Error::Invalid)?;
+    let clients = Clients::new().map_err(Error::Invalid)?;
     // The external APIs' keys are read now, from files of the server's user's alone.
     let connections = crate::connections::Connections::load(&config.connections)?;
     // A picture a caller gives a turn is not shown to the model until the installer brings the child that copies it (I1).
@@ -57,8 +57,8 @@ fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
     if !files.starts_with(&config.server.data_dir) {
         hide.push(files);
     }
-    let covered = ai_router_core::converter_sandbox::hide_data_dir_from_converters(&config.server.data_dir, &hide);
-    ai_router_core::converter::prepare_cgroup();
+    let covered = ai_chat_base::converter_sandbox::hide_data_dir_from_converters(&config.server.data_dir, &hide);
+    ai_chat_base::converter::prepare_cgroup();
     covered
 }
 

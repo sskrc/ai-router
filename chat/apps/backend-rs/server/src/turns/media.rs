@@ -36,6 +36,7 @@ use super::ports::{ChatReach, Scratch, TurnFiles};
 use super::services::{RouterFailure, RouterSide};
 use super::Turns;
 use crate::files::{FileRecord, Kind};
+use ai_chat_base::ffmpeg::{conversion, CONVERSIONS};
 use ai_contract::ai_services::{Family, ServiceKind};
 use ai_harness::text::trim_text;
 use ai_harness::tool_policy::ToolProvider as P;
@@ -84,26 +85,19 @@ pub const WATCH_EVERY: Duration = Duration::from_millis(200);
 const MUSIC_GEN: &str = "music-gen";
 const YUE2_TURBO: &str = "yue2-turbo";
 
-/// The formats a conversion makes: the name, the kind of file it is, its type,
-/// and the muxer ffmpeg writes it with (the output is a descriptor, which has no
-/// extension to pick one by). The muxers are a copy of `output_format_args` of
-/// AI-Router's `core/src/ffmpeg.rs` (the list of the copies that may drift apart,
-/// repo-split-2026-11-02.md): both write every target through a descriptor in a
-/// test of their own (`every_conversion_target_is_written_through_a_descriptor`).
-const CONVERT_FORMATS: [(&str, Kind, &str, &[&str]); 12] = [
-    ("mp4", Kind::Video, "video/mp4", &["-f", "mp4"]),
-    ("webm", Kind::Video, "video/webm", &["-f", "webm"]),
-    ("mkv", Kind::Video, "video/x-matroska", &["-f", "matroska"]),
-    ("gif", Kind::Image, "image/gif", &["-f", "gif"]),
-    ("webp", Kind::Image, "image/webp", &["-f", "webp"]),
-    ("jpg", Kind::Image, "image/jpeg", &["-f", "image2pipe", "-c:v", "mjpeg"]),
-    ("png", Kind::Image, "image/png", &["-f", "image2pipe", "-c:v", "png"]),
-    ("mp3", Kind::Audio, "audio/mpeg", &["-f", "mp3"]),
-    ("m4a", Kind::Audio, "audio/mp4", &["-f", "ipod"]),
-    ("opus", Kind::Audio, "audio/ogg", &["-f", "opus"]),
-    ("wav", Kind::Audio, "audio/wav", &["-f", "wav"]),
-    ("flac", Kind::Audio, "audio/flac", &["-f", "flac"]),
-];
+/// The kind of the chat's file a conversion makes. The formats a conversion
+/// makes, their types and the muxer ffmpeg writes each with (the output is a
+/// descriptor, which has no extension to pick one by) are the foundations' one
+/// table (`ai_chat_base::ffmpeg::CONVERSIONS`, the copy of AI-Router's
+/// `output_format_args`, repo-split-2026-11-02.md).
+fn kind_made(made: ai_chat_base::ffmpeg::Made) -> Kind {
+    use ai_chat_base::ffmpeg::Made as Of;
+    match made {
+        Of::Video => Kind::Video,
+        Of::Audio => Kind::Audio,
+        Of::Image => Kind::Image,
+    }
+}
 
 // ------------------------------------------------------------------ definitions
 
@@ -139,7 +133,7 @@ fn def_convert(_: &Offer) -> ToolDef {
     tool_def(
         CONVERT,
         "音声・動画・画像を別の形式に変換し、新しいファイルを作ります。作ったファイルは chat:<id> で返ります。",
-        target_schema(json!({"format": {"type": "string", "enum": CONVERT_FORMATS.iter().map(|(name, ..)| *name).collect::<Vec<_>>(), "description": "変換先の形式。"}}), &["format"]),
+        target_schema(json!({"format": {"type": "string", "enum": CONVERSIONS.iter().map(|conversion| conversion.name).collect::<Vec<_>>(), "description": "変換先の形式。"}}), &["format"]),
     )
 }
 
@@ -502,17 +496,18 @@ impl ChatMedia {
 
     async fn convert(&self, args: &Value) -> Result<Made, Failure> {
         let format = field_str(args, "format").unwrap_or_default().trim().to_ascii_lowercase();
-        let Some((_, kind, mime, muxer)) = CONVERT_FORMATS.iter().find(|(name, ..)| *name == format) else {
-            return Err(Failure::retryable(format!("形式は {} のどれかです", CONVERT_FORMATS.iter().map(|(name, ..)| *name).collect::<Vec<_>>().join(", "))));
+        let Some(target) = conversion(&format) else {
+            return Err(Failure::retryable(format!("形式は {} のどれかです", CONVERSIONS.iter().map(|conversion| conversion.name).collect::<Vec<_>>().join(", "))));
         };
+        let kind = kind_made(target.made);
         let (record, path) = self.input_of(field_str(args, "target").unwrap_or_default(), &[Kind::Audio, Kind::Video, Kind::Image])?;
         let scratch = self.scratch()?;
         {
             let _run = self.turns.media_run(self.token()).await;
-            run_ffmpeg(&path, &[], &conversion_args(*kind), muxer, scratch.path(), scratch.cap()).await?;
+            run_ffmpeg(&path, &[], &conversion_args(kind), target.muxer, scratch.path(), scratch.cap()).await?;
         }
         let stem = record.name.rsplit_once('.').map_or(record.name.as_str(), |(stem, _)| stem);
-        let kept = self.keep(scratch, &format!("{stem}.{format}"), mime, *kind).await?;
+        let kept = self.keep(scratch, &format!("{stem}.{format}"), target.mime, kind).await?;
         Ok(Made::of_files(vec![kept], 0))
     }
 
@@ -661,8 +656,8 @@ pub async fn run_ffmpeg(input: &Path, before: &[String], after: &[String], forma
         tracing::warn!(what, "ffmpeg did not make the file a tool asked for");
         Failure::retryable("変換に失敗しました")
     };
-    let file = ai_router_core::converter::create_output(dest).map_err(|_| fail("create"))?;
-    let mut command = ai_router_core::converter::Converter::new("ffmpeg");
+    let file = ai_chat_base::converter::create_output(dest).map_err(|_| fail("create"))?;
+    let mut command = ai_chat_base::converter::Converter::new("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin"]);
     command.args(before);
     command.ffmpeg_input(input);
@@ -704,7 +699,7 @@ pub fn file_bytes(path: &Path) -> u64 {
 #[derive(Debug)]
 pub enum Ended {
     /// It did not start, was killed at its time, or wrote past what it may print.
-    Run(ai_router_core::process::RunError),
+    Run(ai_chat_base::process::RunError),
     /// What it wrote passed its room: it was killed.
     PastItsRoom,
 }
@@ -716,7 +711,7 @@ pub enum Ended {
 /// them, so the disk is not filled by a file that was made to.
 pub async fn run_watched<F>(run: F, over: impl Fn() -> bool) -> Result<std::process::Output, Ended>
 where
-    F: std::future::Future<Output = Result<std::process::Output, ai_router_core::process::RunError>>,
+    F: std::future::Future<Output = Result<std::process::Output, ai_chat_base::process::RunError>>,
 {
     tokio::pin!(run);
     let mut ticks = tokio::time::interval(WATCH_EVERY);
@@ -792,8 +787,8 @@ impl HostTools for ChatMedia {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_router_core::converter::Converter;
-    use ai_router_core::process::RunError;
+    use ai_chat_base::converter::Converter;
+    use ai_chat_base::process::RunError;
     use std::time::Instant;
 
     /// A program that writes past its room is killed while it writes, though it
@@ -802,7 +797,7 @@ mod tests {
     async fn a_program_is_held_to_its_room_and_its_time() {
         let dir = crate::db::test_dir();
         let path = dir.join("out");
-        let file = ai_router_core::converter::create_output(&path).unwrap();
+        let file = ai_chat_base::converter::create_output(&path).unwrap();
         // bash: dash takes one digit of a descriptor's number.
         let mut writer = Converter::new("/bin/bash");
         let fd = writer.output(&file);
@@ -828,7 +823,7 @@ mod tests {
     fn has_ffmpeg() -> bool {
         let found = std::process::Command::new("ffmpeg").arg("-version").output().is_ok_and(|output| output.status.success());
         if !found {
-            ai_router_core::converter::skipped("ffmpeg is not on this host");
+            ai_chat_base::converter::skipped("ffmpeg is not on this host");
         }
         found
     }
@@ -841,7 +836,7 @@ mod tests {
         if !has_ffmpeg() {
             return;
         }
-        let (pool, blob, list) = ai_router_core::ffmpeg::concat_list_beside_a_blob();
+        let (pool, blob, list) = ai_chat_base::ffmpeg::concat_list_beside_a_blob();
         let wav: &[&str] = &["-f", "wav"];
         let whole = run_ffmpeg(&blob, &[], &conversion_args(Kind::Audio), wav, &pool.join("whole.wav"), 64 << 20).await;
         assert!(whole.is_ok(), "the file itself converts");
@@ -851,9 +846,11 @@ mod tests {
         std::fs::remove_dir_all(pool).unwrap();
     }
 
-    /// Every format a conversion makes is written through a descriptor by the
-    /// muxer of its row (`CONVERT_FORMATS`, the copy of AI-Router's
-    /// `output_format_args`, whose own test is the same), and reads back as a file.
+    /// Every format a conversion makes is written by `run_ffmpeg` through a
+    /// descriptor, by the muxer of its row of the foundations' table
+    /// (`CONVERSIONS`, the copy of AI-Router's `output_format_args`, whose own
+    /// test of the same name the foundations keep too), with what the tool keeps of
+    /// its input, and reads back as a file.
     #[tokio::test]
     async fn every_conversion_target_is_written_through_a_descriptor() {
         if !has_ffmpeg() {
@@ -870,9 +867,10 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        for (name, kind, _, muxer) in CONVERT_FORMATS {
+        for row in CONVERSIONS {
+            let name = row.name;
             let target = dir.join(format!("out.{name}"));
-            run_ffmpeg(&source, &[], &conversion_args(kind), muxer, &target, 64 << 20).await.unwrap_or_else(|failure| panic!("{name}: {}", failure.message));
+            run_ffmpeg(&source, &[], &conversion_args(kind_made(row.made)), row.muxer, &target, 64 << 20).await.unwrap_or_else(|failure| panic!("{name}: {}", failure.message));
             let probed = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=format_name", "-of", "csv=p=0"]).arg(&target).output().unwrap();
             assert!(probed.status.success() && !String::from_utf8_lossy(&probed.stdout).trim().is_empty(), "{name}: {}", String::from_utf8_lossy(&probed.stderr));
         }

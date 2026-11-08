@@ -1,8 +1,8 @@
 # The chat's harness: the loop of a turn and the tools it runs itself
 # (ai-router-2026-11-01.md B5). It calls a turn's model through a connection
 # (AI-Router's compatible API, or an external API by `llm-wire`), and builds on
-# the crates AI-Router gives its callers and, until B1, on `ai-router-core`'s
-# foundations; never on an app. A test of `guards` keeps the apps' names, and
+# the crates AI-Router gives its callers and on the chat's foundations
+# (`ai-chat-base`); never on an app. A test of `guards` keeps the apps' names, and
 # AI-Router's queue, out of the source. An app uses it through the traits the
 # loop is given (`ports`, `host_tools`).
 [package]
@@ -25,13 +25,14 @@ path = "src/lib.rs"
 ts = ["dep:ts-rs", "ai-host-contract/ts"]
 # The helpers the backend's tests of the loop use (a loop of a test's own, the
 # MCP server of a test, the tools of a test), and the reader of the chat's
-# sources the guards of the chat's crates share (`source_tokens`).
-test-support = ["dep:proc-macro2"]
+# sources the guards of the chat's crates share (`source_tokens`, the
+# foundations').
+test-support = ["ai-chat-base/test-support"]
 
 [dependencies]
-# Read from AI-Router's tree until B1 copies the foundations it is read for into
-# the chat's own `base` (guards.rs: ALLOWED, and the parts of it the sources may name).
-ai-router-core = { path = "../../../../apps/backend-rs/core" }
+# The chat's foundations: the HTTP clients and their bounded reads, the egress
+# proxy, the children's runs, the language (copied from AI-Router's, B1).
+ai-chat-base = { path = "../base" }
 # The words AI-Router's API and the chat share: the classes, how a model thinks,
 # the services. The tool policy is the chat's own (`ai-host-contract`), never
 # `ai-contract`'s (guards.rs).
@@ -64,13 +65,11 @@ libc = "0.2"
 users = "0.11"
 sha1 = "0.10"
 rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
-# The guards' reader of the sources (`source_tokens`), for the tests of the chat's crates.
-proc-macro2 = { version = "1", optional = true }
 
 [dev-dependencies]
 axum = "0.7.5"
 bytes = "1"
-ai-router-core = { path = "../../../../apps/backend-rs/core", features = ["test-support"] }
+ai-chat-base = { path = "../base", features = ["test-support"] }
 tokio = { version = "1.42.0", features = ["test-util"] }
 # The guards read the chat's sources as Rust's tokens (strings and comments are
 # no names; a `use` group, an alias and a macro's body are): `guards.rs`.

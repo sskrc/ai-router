@@ -3,8 +3,8 @@
 # the chat's tokens and their policies, and the admin's command line. It is a
 # client of AI-Router and never part of it: of AI-Router's tree it reads only
 # what `guards.rs` of the harness allows (`ai-contract`, `ai-router-client`,
-# `llm-wire`, and `ai-router-core`'s foundations until B1 copies them), never
-# the router itself.
+# `llm-wire`), never the router itself; its foundations are the chat's own
+# (`ai-chat-base`).
 [package]
 name = "ai-chat-server"
 version.workspace = true
@@ -31,16 +31,16 @@ ai-contract = { path = "../../../../apps/backend-rs/contract" }
 ai-router-client = { path = "../../../../apps/backend-rs/router/client" }
 # The wire of the LLM APIs: the keys of a message the loop reads.
 llm-wire = { path = "../../../../apps/backend-rs/llm-wire" }
-# Read from AI-Router's tree until B1 copies what is read of it (guards.rs of the
-# harness: ALLOWED, and the foundations it may name): the HTTP clients, the
-# converters' cover and the process's guards.
-ai-router-core = { path = "../../../../apps/backend-rs/core" }
+# The chat's foundations: the HTTP clients, the converters and their cover, the
+# input guard of ffmpeg, the process's guards, the log's setup.
+ai-chat-base = { path = "../base" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.31.0", features = ["bundled"] }
 parking_lot = "0.12"
-axum = "0.7.5"
+# `multipart`: the uploads of `/v1/files` (`file_api`), read under their own bounds.
+axum = { version = "0.7.5", features = ["multipart"] }
 tokio = { version = "1.42.0", features = ["full"] }
 futures = "0.3"
 tokio-util = { version = "0.7.13", features = ["io"] }
@@ -64,7 +64,7 @@ toml = { version = "1.1", default-features = false, features = ["std", "serde", 
 tokio = { version = "1.42.0", features = ["test-util"] }
 # A concat list beside a blob, which ffmpeg's input guard must not read through
 # (`turns::media`'s tests).
-ai-router-core = { path = "../../../../apps/backend-rs/core", features = ["test-support"] }
+ai-chat-base = { path = "../base", features = ["test-support"] }
 # The tests write the TypeScript of the turn API into `chat/apps/chat-types`
 # (`turns::ts_tests`): the wire types derive `TS` in tests, and the harness's and
 # the host contract's do with their feature.

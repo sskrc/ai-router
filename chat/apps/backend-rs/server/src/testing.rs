@@ -87,7 +87,7 @@ impl Env {
         let config = Config::parse(&format!("[server]\nlisten = \"127.0.0.1:0\"\ndata_dir = \"{}\"\n{rest}", dir.display())).unwrap();
         let db = Db::open_in_memory();
         let connections = crate::connections::Connections::load(&config.connections).unwrap();
-        let turns = crate::turns::Turns::for_tests(ai_router_core::http::Clients::new(None).unwrap(), &config, connections, pictures, confines_children);
+        let turns = crate::turns::Turns::for_tests(ai_chat_base::http::Clients::new().unwrap(), &config, connections, pictures, confines_children);
         let files = crate::files::Files::open(db.clone(), config.files.clone()).unwrap();
         let state = AppState { db: db.clone(), limits: Arc::default(), turns, files };
         Self { app: api::router(state.clone()), state, db, dir }

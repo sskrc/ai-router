@@ -507,7 +507,7 @@ async fn probe(turns: &Turns, name: &str) -> Option<External> {
     let connection = turns.connections.get(name)?;
     let ConnectionReach::Direct { provider, url, api_key, .. } = &connection.reach else { return None };
     let started = tokio::time::Instant::now();
-    let http = turns.clients.llm();
+    let http = ai_harness::llm_http(&turns.clients);
     let server = LlmServer::new(*provider, url, api_key.as_ref().map(|key| key.expose().to_string()), &http);
     let state = match server.probe(ASK_TIMEOUT).await.state {
         ServerState::Up { .. } => ExternalState::Up,

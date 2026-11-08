@@ -49,7 +49,7 @@ impl Default for ChatState {
 pub struct ChatContext {
     pub chat: Arc<ChatState>,
     pub settings: Arc<dyn CurrentSettings>,
-    pub clients: ai_router_core::http::Clients,
+    pub clients: ai_chat_base::http::Clients,
     /// What the servers of the external APIs said of their models (`ChatCatalog`).
     pub llm_models: Arc<ChatCatalog>,
     /// What the machine offers the turn's tools (`Reachability`).

@@ -221,7 +221,7 @@ impl RouterSide {
         if response.content_length().is_some_and(|length| length > scratch.cap()) {
             return Err(RouterFailure::own("output_too_large", false));
         }
-        let file = ai_router_core::converter::create_output(scratch.path()).map_err(|_| RouterFailure::own("no_room_to_write", false))?;
+        let file = ai_chat_base::converter::create_output(scratch.path()).map_err(|_| RouterFailure::own("no_room_to_write", false))?;
         let mut file = tokio::fs::File::from_std(file);
         let mut written = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(|_| RouterFailure::own("router_unavailable", true))? {

@@ -26,8 +26,8 @@ use super::media::{run_watched, ChatMedia, Ended, Failure, Made, YT_DOWNLOAD, YT
 use crate::files::Kind;
 use ai_harness::text::{normalize_whitespace, trim_text};
 use ai_harness::*;
-use ai_router_core::converter::{Converter, Workspace};
-use ai_router_core::egress_proxy::{EgressPolicy, EgressProxy};
+use ai_chat_base::converter::{Converter, Workspace};
+use ai_chat_base::egress_proxy::{EgressPolicy, EgressProxy};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
@@ -90,7 +90,7 @@ async fn run(program: Option<&Path>, args: &[String], workspace: Option<&Arc<Wor
         child.args(args);
         let (child, kept) = child.into_command().map_err(|_| Failure::fatal("yt-dlp を起動できませんでした"))?;
         let place = kept.path().to_path_buf();
-        let ran = ai_router_core::process::run_capped(tokio::process::Command::from(child), limit, STDOUT_MAX);
+        let ran = ai_chat_base::process::run_capped(tokio::process::Command::from(child), limit, STDOUT_MAX);
         match run_watched(ran, || room.is_some_and(|room| dir_bytes(&place, 2) > room)).await {
             Ok(output) if output.status.success() => return Ok(output),
             Ok(output) => {
@@ -103,8 +103,8 @@ async fn run(program: Option<&Path>, args: &[String], workspace: Option<&Arc<Wor
                 return Err(Failure::retryable("yt-dlp が失敗しました"));
             }
             Err(Ended::PastItsRoom) => return Err(Failure::fatal("ダウンロードしたファイルが大きすぎます")),
-            Err(Ended::Run(ai_router_core::process::RunError::Spawn(error))) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => continue,
-            Err(Ended::Run(ai_router_core::process::RunError::TimedOut(_))) => return Err(Failure::retryable("yt-dlp が時間内に終わりませんでした")),
+            Err(Ended::Run(ai_chat_base::process::RunError::Spawn(error))) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => continue,
+            Err(Ended::Run(ai_chat_base::process::RunError::TimedOut(_))) => return Err(Failure::retryable("yt-dlp が時間内に終わりませんでした")),
             Err(Ended::Run(_)) => {
                 tracing::warn!("yt-dlp did not run");
                 return Err(Failure::retryable("yt-dlp が失敗しました"));
@@ -240,7 +240,7 @@ impl ChatMedia {
         };
         // Copied out of the workspace (opened without following links, the converter's
         // own file only), no larger than the holder's room.
-        let copied = ai_router_core::converter::create_output(scratch.path()).and_then(|mut file| workspace.copy_out(&name, &mut file, cap));
+        let copied = ai_chat_base::converter::create_output(scratch.path()).and_then(|mut file| workspace.copy_out(&name, &mut file, cap));
         if copied.is_err() {
             return Err(Failure::fatal("ダウンロードしたファイルが大きすぎるか、読めません"));
         }

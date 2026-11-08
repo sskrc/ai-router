@@ -1,7 +1,7 @@
 # AI-Router の CI。RAG-System の CI から、AI-Router の分だけを持ってきた (ai-router-split-2026-11-02.md)。
 # - backend    : cargo test --workspace / cargo check --workspace --bins / cargo clippy -D warnings。
 #                ワークスペースは 2 つ。AI-Router の apps/backend-rs (ai-contract・ai-router-client・llm-wire・ai-router・ai-router-core) と、
-#                チャットの chat/apps/backend-rs (ai-harness・ai-host-contract・ai-chat-server)。router は harness を
+#                チャットの chat/apps/backend-rs (ai-chat-base・ai-harness・ai-host-contract・ai-chat-server)。router は harness を
 #                router/turns-frozen/ の凍結の写しで読む (A1 で turns と一緒に消える)ので、生きた側は別に流す
 #                (chat-product-split-2026-11-07.md C0・凍結は chat-product-split-freeze-2026-11-08.md)。
 # - frontend   : 共通の部品 (@sskrc/ui-kit) を別のリポジトリ sskrc/ui-kit の Release から vendor/ に置き

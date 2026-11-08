@@ -8,6 +8,7 @@
 chat/
   apps/
     backend-rs/              Cargo の workspace (自分の Cargo.lock)
+      base/                  ai-chat-base: 基盤 (HTTP のクライアントと上限つきの読み取り・外への proxy・子の走らせ方・変換の子の封じ込め・ffmpeg の入力の守り・ログ。AI-Router の写し、B1)
       harness/               ai-harness: ループ・確認待ち・ask_user・サブエージェント・run_code・http_request・MCP
       host-contract/         ai-host-contract: 呼び手が読み書くもの (道具・出来事・失敗)
       server/                ai-chat-server (バイナリ ai_chat): チャットサーバー。ターン API・チャットのトークン・管理の CLI
@@ -22,7 +23,7 @@ chat/
   package.json・pnpm-workspace.yaml・pnpm-lock.yaml   pnpm の workspace (apps/*)
 ```
 
-これから増えるもの (`client/`・`base/`・`chat-admin/`・`setup/`) は、方針の段 (B1・P3・I1 ほか) で置きます。チャットに移る残りの名前 (`RAG_MCP_*`・`rag-mcp` ほか) は G5 が替えます。
+これから増えるもの (`client/`・`chat-admin/`・`setup/`) は、方針の段 (P3・I1 ほか) で置きます。チャットに移る残りの名前 (`CONTAINER_LABEL` の `rag-system.run-code=1`・入れ物の `rag-code-<run_id>`・像の `rag-code-sandbox:1`・`rag_ai_chat_trace.log`・`RAG_MCP_*`・`rag-mcp` ほか) は G5 が替えます。`CONTAINER_LABEL` と `rag-code-*` は AI-Router の凍結した `turns` と同じ名前なので、G5 までは、同じ機械に AI-Router とチャットサーバーを置くと、互いの走っている `run_code` の入れ物を掃除で消します。
 
 ## チャットサーバー (`ai-chat-server`、バイナリ `ai_chat`)
 
@@ -206,7 +207,9 @@ AI-Router への要求に足すもの (取り決めは AI-Router の `docs/ai-ro
 
 ### 設定 (`/etc/ai-chat/ai-chat.toml`)
 
-設定はこのファイルとデータベース (`chat.db`) だけで、サーバー自身のコードは環境変数を読みません。ただし、ループの基盤として読む `ai-router-core` の部品が読む変数は残っています (ログの `RUST_LOG`・`FS_LOG_FORMAT`、変換の子の `FS_CONVERTER_*` ほか)。B1 で基盤を写し、G5 で `AI_CHAT_*` の名前にします。全部の鍵と既定値は `apps/backend-rs/server/src/config.rs` の冒頭にあります。
+設定はこのファイルとデータベース (`chat.db`) だけで、サーバー自身のコードは環境変数を読みません。環境変数から読むのは、設定を読む前に決まるログの 2 つだけです (基盤 `ai-chat-base` の `logging`): `AI_CHAT_LOG` (絞り。`EnvFilter` の書き方で、無ければ `info`) と `AI_CHAT_LOG_FORMAT` (`json` なら JSON、ほかは人の読む形)。`RUST_LOG` も、HTTP の proxy の変数 (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) も読みません。全部の鍵と既定値は `apps/backend-rs/server/src/config.rs` の冒頭にあります。
+
+変換の子 (ffmpeg・yt-dlp) と stdio の MCP の子の利用者と置き場は、チャットのものです (`ai-chat-base` の `setup_constants`。AI-Router と同じ機械に入れても重ならない): 変換の子は利用者 `ai-chat-convert` を土台に、作業場所ごとの uid (3,100,000〜3,104,095) で `/var/lib/ai-chat-convert` の下に、MCP の子は利用者 `ai-chat-mcp` (家 `/var/lib/ai-chat-mcp`) で動きます。どれもチャットのインストーラ (I1) が作ります。変換の子の uid は AI-Router の loopback の規則の外なので、インストーラが同じ規則 (`meta skuid 3100000-3104095 oifname != "lo" drop`) を書くまでは、yt-dlp の道具 (`[turns] yt_dlp`) を切っておくか、運用者が規則を手で足します。変換の利用者の無い機械では、root でも ffmpeg と yt-dlp の道具は出ません。
 
 ```toml
 [server]
@@ -347,7 +350,7 @@ ai_chat serve
 
 一時の例外は、外れる段の名前つきで番人の試験に並べてあります。
 
-- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-contract` の `tool_policy` は名指さない (組み込みツールの方針はチャットの `ai-host-contract` の `tool_policy`、同じファイルの `the_chat_reads_the_tool_policy_of_its_own_contract`)。`ai-router-core` のうち名指してよいのは基盤の部品だけで、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない。部品ごとに外れる段つき)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
+- Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。B1 から一時の例外は無い。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-contract` の `tool_policy` は名指さない (組み込みツールの方針はチャットの `ai-host-contract` の `tool_policy`、同じファイルの `the_chat_reads_the_tool_policy_of_its_own_contract`)。`ai-router-core` はどの部品も名指さず、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は基盤 `ai-chat-base` を通しても名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない)。基盤は AI-Router のクレートにもチャットのクレートにも頼らず、環境変数はログの 2 つだけを読む (`base/src/guards.rs`)。AI-Router から写した基盤のうち、ずれて困るもの (`http`・`egress_proxy`・`scratch`・`converter*`) は、AI-Router と同じ本文の試験を、ffmpeg の入力の守り (`DEMUXERS`・`LEFT_OUT`・`fd_input_args`) と変換の子の seccomp の表は宣言そのものを、指紋で固定している (同じファイルの `the_tests_shared_with_ai_routers_copies_keep_their_bodies`・`the_declarations_shared_with_ai_routers_copies_keep_their_text`。AI-Router の [repo-split-2026-11-02.md](../docs/AI/prs/repo-split-2026-11-02.md) の「ずれの恐れがある写し」)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
 - 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (AI-Router の型 `@sskrc/ai-router-types` は読まない。SDK の短いトークンの型は C5 から `@sskrc/chat-types/sessionTokens`。`chat/` の外へ出る相対 import は無い)。
 
 ## 組む・試す

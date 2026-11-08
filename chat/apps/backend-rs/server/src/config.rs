@@ -691,7 +691,7 @@ impl HarnessConfig {
             // of its own, by name (`env -u`): the launcher does not empty it by itself.
             // The server reads no variable for its configuration, but what the unit
             // gives it is not for an MCP server to find (RS-18).
-            environment_names: ai_router_core::env::environment_names(),
+            environment_names: ai_chat_base::env::environment_names(),
             hidden_places,
         }
     }

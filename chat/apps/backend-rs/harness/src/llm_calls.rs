@@ -14,10 +14,17 @@ use ai_contract::thinking::{ThinkingAsk, ThinkingLevel, ThinkingMode};
 use llm_wire::llm::{LlmClient, ReplySink};
 use llm_wire::openai_compat as oai;
 
+/// The clients an LLM row is called through (`llm_wire::llm::LlmHttp`): the AI
+/// client for a server of the operator's network, the external one for a
+/// provider's API.
+pub fn llm_http(clients: &ai_chat_base::http::Clients) -> llm_wire::llm::LlmHttp {
+    llm_wire::llm::LlmHttp { ai: clients.ai.clone(), external: clients.external.clone() }
+}
+
 /// `row`'s client: what of the row a call reads. A step goes through a
 /// [`RowClient`], which keeps the row with it.
 fn client_for(state: &ChatContext, row: &ModelRow) -> LlmClient {
-    LlmClient::new(&row.wire, &state.clients.llm())
+    LlmClient::new(&row.wire, &llm_http(&state.clients))
 }
 
 /// Where a turn on AI-Router stands: the row that answered its last step, and

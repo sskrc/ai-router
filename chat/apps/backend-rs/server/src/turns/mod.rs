@@ -40,7 +40,7 @@ use crate::config::{Config, RouterConfig, TurnsConfig};
 use crate::connections::Connections;
 use ai_contract::lease::LeaseClass;
 use ai_harness::{ChatCatalog, ChatState};
-use ai_router_core::http::Clients;
+use ai_chat_base::http::Clients;
 use live::LiveTurn;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -88,9 +88,10 @@ pub struct Turns {
     pub sees_pictures: bool,
     /// Whether the media programs (ffmpeg, yt-dlp) run confined: as a converter's
     /// user of its own, with no network of the server's, out of reach of the
-    /// server's data. Only a server that runs as root can make them so
-    /// (`ai_router_core::converter`); one that does not would run them as itself,
-    /// and their tools are not offered.
+    /// server's data. Only a server that runs as root, on a machine with the
+    /// converter user, can make them so (`ai_chat_base::converter`); one that is
+    /// not root would run them as itself, and one without the user starts none:
+    /// their tools are not offered ([`confines_children`]).
     pub confines_children: bool,
     /// The places of the calls of each AI-Router token, by its fingerprint and the
     /// class AI-Router serves them in: as many as AI-Router lets the token have at
@@ -114,6 +115,14 @@ pub struct MediaRun {
 /// class, how many and the places.
 type Places = HashMap<(String, LeaseClass), (usize, Arc<Semaphore>)>;
 
+/// Whether the media programs run confined (`Turns::confines_children`): the
+/// server is root, and converters can start (`can_start`: the converter user,
+/// which the installer makes, is there). Before the installer has made the user,
+/// a root server offered ffmpeg and yt-dlp, and every call of them failed.
+fn confines_children(root: bool, can_start: impl FnOnce() -> bool) -> bool {
+    root && can_start()
+}
+
 /// Why a turn was not taken among the running ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Full {
@@ -133,7 +142,8 @@ impl Turns {
     pub fn new(clients: Clients, config: &Config, connections: Connections, hidden: Vec<PathBuf>, pictures: Option<Arc<dyn ai_harness::ImageCopies>>) -> Arc<Self> {
         // SAFETY: no arguments.
         let root = unsafe { libc::geteuid() } == 0;
-        Self::made(clients, config, connections, hidden, pictures, root)
+        let confined = confines_children(root, ai_chat_base::converter::can_start);
+        Self::made(clients, config, connections, hidden, pictures, confined)
     }
 
     /// [`Self::new`] for the tests, which do not run as root: whether the media
@@ -272,7 +282,7 @@ mod keeping_tests {
     /// ones stay.
     fn turns_of(config: &str) -> Arc<Turns> {
         let config = Config::parse(config).unwrap();
-        Turns::new(Clients::new(None).unwrap(), &config, Connections::default(), Vec::new(), None)
+        Turns::new(Clients::new().unwrap(), &config, Connections::default(), Vec::new(), None)
     }
 
     #[test]
@@ -356,6 +366,29 @@ mod keeping_tests {
         let changed = turns.router_places("print-a", LeaseClass::Interactive, 3);
         assert_eq!(changed.available_permits(), 3);
         assert_eq!(turns.router_places("print-a", LeaseClass::Batch, 0).available_permits(), 1, "AI-Router's 0 is one place: its own refusal says why");
+    }
+
+    /// The media programs are taken to run confined only by a root server whose
+    /// converters can start: as root on a machine without the converter user (the
+    /// installer's), ffmpeg and yt-dlp are not offered (their calls would all
+    /// fail), and a server that is not root does not ask. The tests' converters
+    /// become `nobody`, who is there.
+    #[test]
+    fn the_media_programs_are_confined_only_where_converters_start() {
+        let asked = std::cell::Cell::new(0);
+        let ask = |answer: bool| {
+            asked.set(asked.get() + 1);
+            answer
+        };
+        assert!(confines_children(true, || ask(true)));
+        assert!(!confines_children(true, || ask(false)), "root without the converter user");
+        assert!(!confines_children(false, || ask(true)), "not root");
+        assert_eq!(asked.get(), 2, "a server that is not root does not ask");
+        assert!(ai_chat_base::converter::can_start(), "the tests' converter user is there");
+        // A server made here takes them to be confined only if it is root (the tests' user is there).
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
+        // SAFETY: no arguments.
+        assert_eq!(turns.confines_children, unsafe { libc::geteuid() } == 0);
     }
 }
 

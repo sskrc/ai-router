@@ -327,7 +327,7 @@ pub fn test_chat() -> TestChat {
     let context = ChatContext {
         chat: Default::default(),
         settings: settings.clone(),
-        clients: ai_router_core::http::Clients::new(None).unwrap(),
+        clients: ai_chat_base::http::Clients::new().unwrap(),
         llm_models: Default::default(),
         liveness: liveness.clone(),
         pending: pending.clone(),

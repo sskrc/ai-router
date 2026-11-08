@@ -2,7 +2,7 @@
 //! numbers, texts and lists (the contract's), the URL rules of the tools that reach
 //! the web, and the capped read of a file.
 
-use ai_router_core::egress_proxy::is_public_address;
+use ai_chat_base::egress_proxy::is_public_address;
 
 // The readers of a call's arguments and the card a tool makes are the contract's
 // (an app writes its tools with them too); the paths stay.
@@ -10,7 +10,7 @@ pub use ai_host_contract::args::*;
 
 // A file read to a cap is the foundation's (the backend's tools read one too); the
 // path stays.
-pub use ai_router_core::util::read_capped_path as read_capped;
+pub use ai_chat_base::util::read_capped_path as read_capped;
 
 /// A complete http(s) URL with a host and no credentials, and not one that
 /// could be read as an option flag. `what` names the argument in the error.

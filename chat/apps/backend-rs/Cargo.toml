@@ -1,14 +1,14 @@
 # The chat's crates: the loop of a turn and the tools it runs itself (harness),
 # what an app that hosts a turn reads and writes (host-contract), and the chat
 # server that runs the turns for the apps (server: `ai-chat-server`, binary
-# `ai_chat`, C1). Its own Cargo workspace, because `chat/` is the tree of a
-# repository of its own (D1 of chat-product-split-2026-11-07.md); the client and
-# the foundation (`client`, `base`) join the members as their steps write them.
+# `ai_chat`, C1), and the foundations they build on (base: `ai-chat-base`, B1,
+# copied from AI-Router's). Its own Cargo workspace, because `chat/` is the tree
+# of a repository of its own (D1 of chat-product-split-2026-11-07.md); the client
+# (`client`) joins the members when its step writes it.
 #
 # Until then the harness and the server read crates of AI-Router by a path that
-# leaves `chat/`: `ai-contract`, `ai-router-client`, `llm-wire` (the ones the chat
-# is to read) and `ai-router-core`'s foundations, which B1 takes away. `guards.rs`
-# of the harness lists them, with the step that ends each.
+# leaves `chat/`: `ai-contract`, `ai-router-client`, `llm-wire`, the ones the chat
+# is to read from AI-Router's Release. `guards.rs` of the harness holds the list.
 #
 # AI-Router's workspace (`apps/backend-rs`) reads nothing of `chat/`: its router's
 # `turns` reads a frozen copy of the harness and the host contract
@@ -16,7 +16,7 @@
 # claimed by the nearest `[workspace]` above it, and `chat/` is not under
 # `apps/backend-rs`, so the two workspaces do not meet.
 [workspace]
-members = ["harness", "host-contract", "server"]
+members = ["base", "harness", "host-contract", "server"]
 resolver = "2"
 
 [workspace.package]
