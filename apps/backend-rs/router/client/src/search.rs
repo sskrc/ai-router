@@ -77,18 +77,89 @@ pub struct SearchResult {
     pub image_url: Option<String>,
 }
 
-/// What `POST /v1/search` answers.
+/// A short answer SearXNG gives the words itself (a sum, a definition, an
+/// engine's instant answer), its text tidied.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchInstantAnswer {
+    pub text: String,
+    /// Where it comes from, when it says: an absolute `http` or `https` address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// What an encyclopedia says of the words (SearXNG's infobox: Wikipedia,
+/// Wikidata and the like), its text tidied.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchInfobox {
+    /// What it is about; may be empty.
+    #[serde(default)]
+    pub title: String,
+    /// A few lines of it; may be empty (not both).
+    #[serde(default)]
+    pub content: String,
+    /// Its page, when it gives one: an absolute `http` or `https` address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// What `POST /v1/search` answers: the results, and what SearXNG said of the
+/// words besides them. Those are left out when SearXNG said none, so the
+/// answer to a search without them is `{"results": [...]}` as before they were
+/// added, and that reads as one with none (ai-router-web-search-w9-2026-11-08.md).
+/// A field this does not know is read past, not refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchAnswer {
     pub results: Vec<SearchResult>,
+    /// SearXNG's short answers to the words: at most 3.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<SearchInstantAnswer>,
+    /// SearXNG's infoboxes: at most 3.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub infoboxes: Vec<SearchInfobox>,
+    /// Other words to search for, as SearXNG's engines suggest them: at most 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<String>,
 }
 
 impl RouterClient {
-    /// Search the web through the router's SearXNG. Empty when nothing was
-    /// found; [`crate::Error::Status`] with `not_configured` when the router
-    /// has no SearXNG, `unavailable` when it did not answer.
+    /// Search the web through the router's SearXNG: its results alone
+    /// ([`RouterClient::search_answer`] has what SearXNG says besides them).
+    /// Empty when nothing was found; [`crate::Error::Status`] with
+    /// `not_configured` when the router has no SearXNG, `unavailable` when it
+    /// did not answer.
     pub async fn search(&self, request: &SearchRequest, options: &CallOptions) -> Result<Vec<SearchResult>> {
-        let answer: SearchAnswer = self.call(options.apply(self.request(Method::POST, "/v1/search").json(request)), SEARCH_TIMEOUT).await?;
-        Ok(answer.results)
+        Ok(self.search_answer(request, options).await?.results)
+    }
+
+    /// Search the web through the router's SearXNG: the results, and SearXNG's
+    /// answers, infoboxes and suggestions. Fails as [`RouterClient::search`] does.
+    pub async fn search_answer(&self, request: &SearchRequest, options: &CallOptions) -> Result<SearchAnswer> {
+        self.call(options.apply(self.request(Method::POST, "/v1/search").json(request)), SEARCH_TIMEOUT).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The answer of a router that says nothing besides the results (one from
+    /// before they were added, or a search SearXNG said nothing more of) reads
+    /// as one with none, and is written back the same; a field this does not
+    /// know is read past (a router newer than the client).
+    #[test]
+    fn an_answer_without_what_searxng_says_besides_reads_and_writes_as_before() {
+        let before = json!({"results": [{"title": "Rust", "url": "https://www.rust-lang.org/", "snippet": "", "engine": "google"}]});
+        let read: SearchAnswer = serde_json::from_value(before.clone()).unwrap();
+        assert_eq!((read.results.len(), read.answers.len(), read.infoboxes.len(), read.suggestions.len()), (1, 0, 0, 0));
+        assert_eq!(serde_json::to_value(&read).unwrap(), before, "nothing besides is not written");
+        assert_eq!(serde_json::to_value(SearchAnswer::default()).unwrap(), json!({"results": []}));
+
+        let newer = json!({"results": [], "answers": [{"text": "4", "source": "calculator"}], "infoboxes": [{"content": "lines", "image": "x"}],
+                           "suggestions": ["rust lang"], "corrections": ["rust"]});
+        let read: SearchAnswer = serde_json::from_value(newer).unwrap();
+        assert_eq!(read.answers, [SearchInstantAnswer { text: "4".to_string(), url: None }]);
+        assert_eq!(read.infoboxes, [SearchInfobox { content: "lines".to_string(), ..SearchInfobox::default() }]);
+        assert_eq!(read.suggestions, ["rust lang"]);
     }
 }

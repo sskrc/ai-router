@@ -5,7 +5,9 @@
 //!
 //! The router passes the words to the SearXNG of the configuration
 //! (`[search] searxng_url`) and answers what it found: a title, an address, a
-//! few lines, the engines, a date, a picture's address. It never goes to an
+//! few lines, the engines, a date, a picture's address; and what SearXNG says
+//! of the words besides (its answers, infoboxes and suggestions,
+//! ai-router-web-search-w9-2026-11-08.md). It never goes to an
 //! address of the results (not the page, not the thumbnail): the one place it
 //! reaches is that SearXNG, so a search a model wrote cannot point the router
 //! at the machine's network. A caller that shows a thumbnail fetches it itself.
@@ -106,11 +108,13 @@ impl Search {
     /// Search for `query`: SearXNG's pages, read and tidied, each address once,
     /// kept to the query's domains, until the count is filled, there are no more
     /// results, [`PAGES_MAX`] pages were read or the time is up. A page after the
-    /// first that fails ends the search with what was found before it.
-    pub async fn run(&self, query: &Query) -> Result<Vec<SearchResult>, Unavailable> {
+    /// first that fails ends the search with what was found before it. What
+    /// SearXNG says of the words besides its results is the first page's
+    /// ([`besides`]): the engines and plugins that say it answer no other page.
+    pub async fn run(&self, query: &Query) -> Result<SearchAnswer, Unavailable> {
         let deadline = Instant::now() + self.timeout;
         let categories = query.categories.join(",");
-        let mut found: Vec<SearchResult> = Vec::new();
+        let mut found = SearchAnswer::default();
         let mut seen: HashSet<String> = HashSet::new();
         for page in 1..=PAGES_MAX {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -128,11 +132,15 @@ impl Search {
                     break;
                 }
             };
-            let results = answer.get("results").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            if page == 1 {
+                besides(&answer, &query.domains, &mut found);
+            }
+            let results = list(&answer, "results");
             if results.is_empty() {
                 // Nothing found while engines failed is not "there is nothing": the engines did not look.
-                let silent = answer.get("unresponsive_engines").and_then(Value::as_array).map_or(0, Vec::len);
-                if page == 1 && silent > 0 {
+                // An answer or an infobox is something found; other words to search for are not.
+                let silent = list(&answer, "unresponsive_engines").len();
+                if page == 1 && silent > 0 && found.answers.is_empty() && found.infoboxes.is_empty() {
                     tracing::warn!(engines = silent, "SearXNG found nothing for a search and some of its engines did not answer");
                     return Err(Unavailable);
                 }
@@ -142,8 +150,8 @@ impl Search {
                 if !seen.insert(result.url.clone()) || !query.domains.admit(&result.url) {
                     continue;
                 }
-                found.push(result);
-                if found.len() == query.count {
+                found.results.push(result);
+                if found.results.len() == query.count {
                     return Ok(found);
                 }
             }
@@ -161,6 +169,23 @@ impl Search {
             Err(error) => (Reach::Down, Some(error.without_url().to_string())),
         }
     }
+}
+
+/// The list `key` of a page of SearXNG's answer; empty when it is not a list.
+fn list<'a>(answer: &'a Value, key: &str) -> &'a [Value] {
+    answer.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
+}
+
+/// What SearXNG says of the words besides its results, from `answer` (a page
+/// of its answer) into `found`: its answers, infoboxes and suggestions, read
+/// and tidied, the first few of each. An answer and an infobox are kept to the
+/// search's domains by the address they give, as a result is; with
+/// `allowed_domains`, one without an address is left out (it is not shown to be
+/// on them). A suggestion is words, not a page, and is kept.
+fn besides(answer: &Value, domains: &Domains, found: &mut SearchAnswer) {
+    found.answers = list(answer, "answers").iter().filter_map(searxng::answer_of).filter(|item| domains.admit_from(item.url.as_deref())).take(searxng::ANSWERS_MAX).collect();
+    found.infoboxes = list(answer, "infoboxes").iter().filter_map(searxng::infobox_of).filter(|item| domains.admit_from(item.url.as_deref())).take(searxng::INFOBOXES_MAX).collect();
+    found.suggestions = list(answer, "suggestions").iter().filter_map(searxng::suggestion_of).take(searxng::SUGGESTIONS_MAX).collect();
 }
 
 /// A search, checked: what [`Search::run`] is given. Made by [`Query::of`].
@@ -193,6 +218,15 @@ impl Domains {
             Domains::Any => true,
             Domains::Only(domains) => on(domains),
             Domains::Not(domains) => !on(domains),
+        }
+    }
+
+    /// Whether what says it comes from `url` is kept, as a result at `url` is;
+    /// what says nothing is kept unless the search keeps to some domains.
+    fn admit_from(&self, url: Option<&str>) -> bool {
+        match url {
+            Some(url) => self.admit(url),
+            None => !matches!(self, Domains::Only(_)),
         }
     }
 }
@@ -328,14 +362,14 @@ fn unavailable() -> ApiError {
 /// A search of the token's, from the policy to the results: what `POST /v1/search`
 /// answers, as a call of its own (the compatible API's server tool searches
 /// inside its chat, [`search_in_chat`]). The class it was served in comes back
-/// with the results.
+/// with the answer.
 ///
 /// In order: the token's policy lists `search` (403 `service_not_allowed`), this
 /// machine has a SearXNG (503 `not_configured`), the request is one the router
 /// takes (400 with its code), the token's limits ([`admit_rowless`], 429), the
 /// liveness round did not find SearXNG down and SearXNG answered (503
 /// `unavailable`).
-pub async fn search_for(state: &AppState, token: &TokenRecord, headers: &HeaderMap, request: &SearchRequest) -> Result<(LeaseClass, Vec<SearchResult>), ApiError> {
+pub async fn search_for(state: &AppState, token: &TokenRecord, headers: &HeaderMap, request: &SearchRequest) -> Result<(LeaseClass, SearchAnswer), ApiError> {
     let search = offered(state, token)?;
     let query = Query::of(request).map_err(invalid)?;
     let (class, _permit) = admit_rowless(state, token, headers, ServiceKind::Search, request.priority.as_deref())?;
@@ -347,16 +381,18 @@ pub async fn search_for(state: &AppState, token: &TokenRecord, headers: &HeaderM
 /// the token already has running in its class, so the search takes no second
 /// place among them (a token allowed one at a time could never search). It is
 /// counted against the token's minute, and its class and window are the chat's:
-/// `priority` and the request's headers are not read.
+/// `priority` and the request's headers are not read. The results alone: an
+/// Anthropic `web_search_tool_result` has no place for what SearXNG says
+/// besides them.
 pub async fn search_in_chat(state: &AppState, token: &TokenRecord, request: &SearchRequest) -> Result<Vec<SearchResult>, ApiError> {
     let search = offered(state, token)?;
     let query = Query::of(request).map_err(invalid)?;
     state.serving.limits.check_rate(&token.id, token.policy.rate_per_minute).map_err(refused)?;
-    run_unless_down(state, search, &query).await
+    Ok(run_unless_down(state, search, &query).await?.results)
 }
 
 /// `query` asked of SearXNG, unless the liveness round found it down.
-async fn run_unless_down(state: &AppState, search: &Search, query: &Query) -> Result<Vec<SearchResult>, ApiError> {
+async fn run_unless_down(state: &AppState, search: &Search, query: &Query) -> Result<SearchAnswer, ApiError> {
     if state.liveness.search_reach() == Reach::Down {
         return Err(unavailable());
     }
@@ -371,14 +407,15 @@ fn offered<'a>(state: &'a AppState, token: &TokenRecord) -> Result<&'a Search, A
     state.serving.search.as_ref().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "not_configured"))
 }
 
-/// `POST /v1/search`: `{"results": [...]}`, and the class it was served in (`X-AI-Class`).
+/// `POST /v1/search`: `{"results": [...]}`, with `answers`, `infoboxes` and
+/// `suggestions` when SearXNG said any, and the class it was served in (`X-AI-Class`).
 pub async fn search(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
     let token = principal.0;
     // The policy and the machine are told before the body is read.
     offered(&state, &token)?;
     let request: SearchRequest = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
-    let (class, results) = search_for(&state, &token, &headers, &request).await?;
-    let mut response = Json(SearchAnswer { results }).into_response();
+    let (class, answer) = search_for(&state, &token, &headers, &request).await?;
+    let mut response = Json(answer).into_response();
     response.headers_mut().insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
     Ok(response)
 }

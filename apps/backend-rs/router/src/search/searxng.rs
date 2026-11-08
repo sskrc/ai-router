@@ -11,10 +11,15 @@
 //!
 //! Where this one differs, on purpose: the words are sent as the caller wrote
 //! them (the harness takes the markup out of them as it does of a result's
-//! text), and a failure is a kind ([`Failure`]), never a sentence with
-//! SearXNG's answer in it, which can say the words back.
+//! text), a failure is a kind ([`Failure`]), never a sentence with SearXNG's
+//! answer in it, which can say the words back, and a control character of the
+//! text is a space (the harness keeps it). SearXNG's answers and infoboxes are
+//! read as the version the installer pins writes them (an answer is an object
+//! with `answer`, an infobox's title is `infobox`); the harness reads an
+//! answer as a string and an infobox's title from `label` or `title`
+//! (ai-router-web-search-w9-2026-11-08.md).
 
-use ai_router_client::search::SearchResult;
+use ai_router_client::search::{SearchInfobox, SearchInstantAnswer, SearchResult};
 use serde_json::{Map, Value};
 use std::time::Duration;
 
@@ -27,6 +32,15 @@ const TITLE_CHARS: usize = 160;
 const SNIPPET_CHARS: usize = 360;
 /// The longest address a result may give: a longer one is dropped, not cut.
 const URL_MAX_CHARS: usize = 2048;
+/// How many of SearXNG's answers, infoboxes and suggestions are answered, and
+/// how long each may be, as the harness has them.
+pub const ANSWERS_MAX: usize = 3;
+const ANSWER_CHARS: usize = 240;
+pub const INFOBOXES_MAX: usize = 3;
+const INFOBOX_TITLE_CHARS: usize = 120;
+const INFOBOX_CONTENT_CHARS: usize = 220;
+pub const SUGGESTIONS_MAX: usize = 5;
+const SUGGESTION_CHARS: usize = 160;
 
 /// One page of a search, as SearXNG is asked it.
 pub struct Page<'a> {
@@ -115,6 +129,39 @@ pub fn result_of(item: &Value) -> Option<SearchResult> {
     })
 }
 
+/// One of SearXNG's answers to the words; none without a text. An answer is
+/// an object whose text is `answer` (the ones of other shapes, a weather or
+/// translations, have none and are not given) or, from an older SearXNG, the
+/// text itself.
+pub fn answer_of(item: &Value) -> Option<SearchInstantAnswer> {
+    let (text, url) = match item {
+        Value::String(text) => (clean_text(text, ANSWER_CHARS), None),
+        Value::Object(obj) => (clean_text(obj.get("answer")?.as_str()?, ANSWER_CHARS), address(obj.get("url"))),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(SearchInstantAnswer { text, url })
+}
+
+/// One of SearXNG's infoboxes; none with neither a title nor a text. Its
+/// title is `infobox`, its page `id` (an address when the engine is Wikipedia
+/// or Wikidata) or else the first address of `urls`.
+pub fn infobox_of(item: &Value) -> Option<SearchInfobox> {
+    let obj = item.as_object()?;
+    let title = field_clean_any(obj, &["infobox"], INFOBOX_TITLE_CHARS);
+    let content = field_clean_any(obj, &["content"], INFOBOX_CONTENT_CHARS);
+    if title.is_empty() && content.is_empty() {
+        return None;
+    }
+    let listed = || obj.get("urls")?.as_array()?.iter().find_map(|link| address(link.get("url")));
+    Some(SearchInfobox { title, content, url: address(obj.get("id")).or_else(listed) })
+}
+
+/// One of SearXNG's suggestions (other words to search for); none when it is
+/// not a text or is empty.
+pub fn suggestion_of(item: &Value) -> Option<String> {
+    Some(clean_text(item.as_str()?, SUGGESTION_CHARS)).filter(|text| !text.is_empty())
+}
+
 /// An address of a result: an absolute http or https URL as SearXNG gave it
 /// (one without a scheme, `//host/...`, taken as https), no longer than
 /// [`URL_MAX_CHARS`] and without spaces.
@@ -133,6 +180,8 @@ fn address(value: Option<&Value>) -> Option<String> {
 
 pub fn clean_text(value: &str, limit: usize) -> String {
     let text = html_unescape_basic(&strip_html_tags(value));
+    // A stranger's text: no control character of it is passed on.
+    let text: String = text.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
     let normalized = normalize_whitespace(&text);
     trim_text(&normalized, limit)
 }
@@ -261,6 +310,27 @@ mod tests {
         assert_eq!((video.thumbnail_url.as_deref(), video.image_url), (Some("https://v.example.com/t.jpg"), None), "a data: address is not given");
         for bad in [json!({"title": "no address"}), json!({"url": "ftp://x.example.com/"}), json!({"url": "/relative"}), json!({"url": "https://x.example.com/a b"}), json!({"url": format!("https://x.example.com/{}", "a".repeat(2048))}), json!("not an object")] {
             assert_eq!(result_of(&bad), None, "{bad}");
+        }
+    }
+
+    /// A stranger's text passes on no control character (this copy's own: the
+    /// harness keeps them), a result's as SearXNG's answers', infoboxes' and
+    /// suggestions'; what has no text is none.
+    #[test]
+    fn the_text_passes_on_no_control_character() {
+        let result = result_of(&json!({"title": "a\u{0}b\u{1b}[2Jc\u{85}d", "url": "https://x.example.com/", "content": "\u{7f}line\u{9b}", "engine": "goo\u{8}gle"})).unwrap();
+        assert_eq!((result.title.as_str(), result.snippet.as_str(), result.engine.as_str()), ("a b [2Jc d", "line", "goo gle"));
+        assert_eq!(answer_of(&json!({"answer": "4\u{0}2", "url": "https://x.example.com/\u{0}"})), Some(SearchInstantAnswer { text: "4 2".to_string(), url: None }));
+        assert_eq!(infobox_of(&json!({"infobox": "\u{1b}t", "content": "c\u{7}"})).map(|infobox| (infobox.title, infobox.content)), Some(("t".to_string(), "c".to_string())));
+        assert_eq!(suggestion_of(&json!("s\u{0}\u{0}t")).as_deref(), Some("s t"));
+        for none in [json!(null), json!(4), json!({"answer": 4}), json!({"answer": ""}), json!({"answer": "<b></b>\u{0}"}), json!(["a"])] {
+            assert_eq!(answer_of(&none), None, "{none}");
+        }
+        for none in [json!(null), json!("an infobox"), json!({"infobox": "\u{0}", "content": "<p></p>", "id": "https://x.example.com/"})] {
+            assert_eq!(infobox_of(&none), None, "{none}");
+        }
+        for none in [json!(null), json!(4), json!({"suggestion": "s"}), json!(" \u{0} ")] {
+            assert_eq!(suggestion_of(&none), None, "{none}");
         }
     }
 }

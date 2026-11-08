@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。チャット (ターン API・ハーネス) は、別のチャットサーバー (`chat/`。`sskrc/ai-chat` に分ける途中) へ移しています ([chat/README.md](../chat/README.md))。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7、Web 検索の答え・情報の箱・候補の段 W9) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -24,7 +24,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - ターン API (R6): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
 - 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
-- Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
+- Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
 - 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@sskrc/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント)。呼び手のアプリは `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([アプリからつなぐ](#アプリからつなぐ-ai-router-client))
@@ -900,6 +900,12 @@ POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",
                  "categories": ["general"], "time_range": "year", "allowed_domains": ["docs.rs"]}
 → 200 {"results": [{"title": "…", "url": "https://docs.rs/…", "snippet": "…", "engine": "google, bing",
                     "published": "2026-10-01T00:00:00"}, …]}
+
+POST /v1/search {"query": "rust programming language"}
+→ 200 {"results": [{"title": "…", "url": "https://…", "snippet": "…", "engine": "…"}, …],
+       "answers": [{"text": "…", "url": "https://…"}],
+       "infoboxes": [{"title": "Rust (programming language)", "content": "…", "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)"}],
+       "suggestions": ["rust programming language book", …]}
 ```
 
 | 欄 | 中身 | 断るとき |
@@ -913,7 +919,10 @@ POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",
 | `blocked_domains` | このドメインの結果を返さない (読み方は同じ) | `invalid_domains`。`allowed_domains` と両方あれば `conflicting_domains` |
 | `priority` | クラス (無ければ `X-AI-Priority`、トークンの既定) | `invalid_priority` |
 
-- **応答**: `results` は見つかった順です。`title`・`url` (`http` か `https` の絶対 URL)・`snippet`・`engine` (見つけたエンジン。`, ` でつなぐ)。あれば `published` (SearXNG が言う公開日。ISO 8601)・`thumbnail_url`・`image_url` (分類 `images` の結果、ほかに動画やニュースの一部)。文の HTML のタグは除き、実体参照は読み戻します。題は 160 字、抜粋は 360 字まで。URL の無い結果、2,048 字を超える URL は返しません。見つからなければ `{"results": []}`。受けたクラスは `X-AI-Class` で返します。
+- **応答**: `results` は見つかった順です。`title`・`url` (`http` か `https` の絶対 URL)・`snippet`・`engine` (見つけたエンジン。`, ` でつなぐ)。あれば `published` (SearXNG が言う公開日。ISO 8601)・`thumbnail_url`・`image_url` (分類 `images` の結果、ほかに動画やニュースの一部)。文の HTML のタグは除き、実体参照は読み戻し、制御文字は空白にします。題は 160 字、抜粋は 360 字まで。URL の無い結果、2,048 字を超える URL は返しません。見つからなければ `{"results": []}`。受けたクラスは `X-AI-Class` で返します。
+- **結果のほかに SearXNG が言うこと** (段 W9): SearXNG が語そのものに答えたもの (`answers`。計算・定義・エンジンの即答。`text` と、あれば出どころの `url`)・百科事典の情報の箱 (`infoboxes`。Wikipedia・Wikidata など。`title`・`content`・あれば `url`)・ほかの検索の語の候補 (`suggestions`。文字列) を、結果と同じく整えて返します (タグ・制御文字を除く。`url` は結果と同じ決まりの URL だけ)。答えは 3 つ・240 字、情報の箱は 3 つ・題 120 字・本文 220 字、候補は 5 つ・160 字まで。SearXNG が何も言わなければ、その欄は書きません (応答は前と同じ `{"results": [...]}`)。読むのは 1 ページ目だけです (これを言うエンジンは 2 ページ目に答えない)。訂正 (`corrections`) と答えなかったエンジンは返しません。
+  - **ドメイン**: `allowed_domains`・`blocked_domains` は、答えと情報の箱にも、その `url` で効きます。`allowed_domains` のときは、`url` の無いもの (SearXNG が自分で計算した答えなど) も返しません (そのドメインのものと言えないため)。候補は語なので絞りません。
+  - **見つかったもの**: 結果が 0 件でも、答えか情報の箱があれば、エンジンの一部が答えていなくても `unavailable` にせず返します。候補だけのときは、見つかったものに数えません。
 - **足りない分**: SearXNG の 1 ページで `count` に足りないとき (ドメインで絞ったあとも含む) は、次のページを読んで埋めます。読むのは 3 ページまでで、同じ URL は 1 回だけ返します。2 ページ目以降が失敗したら、それまでに見つかった分を返します。
 - **結果の URL には取りに行きません。** AI-Router がつなぐのは SearXNG だけで、ページもサムネイルも取りに行きません。サムネイルを見せる呼び手は、自分で取ります。
 - **語と結果はログに残しません。** 失敗は種類 (届かない・時間切れ・状態の番号・読めない) だけをログに書きます。SearXNG の答えの本文も書きません。死活の記録・応答・エラーにも、SearXNG の URL を出しません。インストーラが入れる SearXNG も、コンテナのログを残しません (運用者の SearXNG のログは、その運用者の設定しだいです)。

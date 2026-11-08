@@ -8,7 +8,7 @@ use crate::liveness::Reach;
 use crate::testing::{Env, Worker, WIDE_FILES};
 use ai_router_client::files::StoredFile;
 use ai_router_client::jobs::{JobKind, JobRequest, JobState};
-use ai_router_client::search::{SearchRequest, SearchResult};
+use ai_router_client::search::{SearchAnswer, SearchInfobox, SearchInstantAnswer, SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, SpeechRequest, Upload};
 use ai_router_client::session_tokens::SessionTokenRequest;
 use ai_router_client::windows::{Demand, Renew, WindowWork};
@@ -401,7 +401,8 @@ async fn a_short_token_is_made_and_it_is_narrower() {
 }
 
 /// The web search, read into the client's types: the request the client writes is the one
-/// the router reads, and its answers and refusals come back as such.
+/// the router reads, and its answers and refusals come back as such. `search` gives the
+/// results, `search_answer` them and what SearXNG says besides.
 #[tokio::test]
 async fn a_search_is_asked_and_its_results_read() {
     let searxng = axum::Router::new()
@@ -410,7 +411,10 @@ async fn a_search_is_asked_and_its_results_read() {
             get(|axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
                 let found = json!([{"title": "Rust", "url": "https://www.rust-lang.org/learn", "content": "The book", "engine": "google"},
                                    {"title": "Other", "url": "https://other.example.org/", "content": "else", "engine": "bing"}]);
-                Json(json!({"query": query["q"], "results": found}))
+                Json(json!({"query": query["q"], "results": found,
+                            "answers": [{"answer": "A language", "url": "https://www.rust-lang.org/", "template": "answer/legacy.html", "engine": "duckduckgo"}],
+                            "infoboxes": [{"infobox": "Rust", "id": "https://www.rust-lang.org/", "content": "Fast, reliable", "title": "", "url": null}],
+                            "suggestions": ["rust book"], "corrections": []}))
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -422,7 +426,18 @@ async fn a_search_is_asked_and_its_results_read() {
     let mut request = SearchRequest::new("rust");
     request.allowed_domains = Some(vec!["rust-lang.org".to_string()]);
     let results = client.search(&request, &CallOptions::default()).await.unwrap();
-    assert_eq!(results, [SearchResult { title: "Rust".to_string(), url: "https://www.rust-lang.org/learn".to_string(), snippet: "The book".to_string(), engine: "google".to_string(), ..Default::default() }]);
+    let rust = SearchResult { title: "Rust".to_string(), url: "https://www.rust-lang.org/learn".to_string(), snippet: "The book".to_string(), engine: "google".to_string(), ..Default::default() };
+    assert_eq!(results, std::slice::from_ref(&rust));
+    let answer = client.search_answer(&request, &CallOptions::default()).await.unwrap();
+    assert_eq!(
+        answer,
+        SearchAnswer {
+            results: vec![rust],
+            answers: vec![SearchInstantAnswer { text: "A language".to_string(), url: Some("https://www.rust-lang.org/".to_string()) }],
+            infoboxes: vec![SearchInfobox { title: "Rust".to_string(), content: "Fast, reliable".to_string(), url: Some("https://www.rust-lang.org/".to_string()) }],
+            suggestions: vec!["rust book".to_string()],
+        }
+    );
     request.blocked_domains = Some(vec!["example.org".to_string()]);
     assert_eq!(client.search(&request, &CallOptions::default()).await.unwrap_err().code(), Some("conflicting_domains"));
     assert_eq!(client.search(&SearchRequest::new("rust"), &CallOptions::in_window("win_1")).await.unwrap_err().code(), Some("window_not_supported"));
@@ -430,6 +445,7 @@ async fn a_search_is_asked_and_its_results_read() {
     let bare = Env::new(json!([]));
     let client = serve(&bare, &bare.token("app", r#"{"services": ["search"]}"#)).await;
     assert_eq!(client.search(&SearchRequest::new("rust"), &CallOptions::default()).await.unwrap_err().code(), Some("not_configured"));
+    assert_eq!(client.search_answer(&SearchRequest::new("rust"), &CallOptions::default()).await.unwrap_err().code(), Some("not_configured"));
     assert!(!client.capabilities().await.unwrap().offers(ServiceKind::Search), "a machine without a SearXNG offers no search");
 }
 

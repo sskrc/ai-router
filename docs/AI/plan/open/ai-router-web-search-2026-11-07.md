@@ -29,6 +29,13 @@
 - 検索の語と結果を、ログに残さない (中身をログに残さない決まりのまま)。
 - SearXNG への問い合わせの部品 (今の `harness/src/searxng.rs` の `searxng_search_payload` と、文を整える関数) は、AI-Router へ写す。ai-chat の側にも、AI-Router を使わない構成のための写しが残る (§3)。
 
+### W9 で足したこと (2026-11-08)
+
+実装の記録は [ai-router-web-search-w9-2026-11-08.md](../../prs/ai-router-web-search-w9-2026-11-08.md)。
+
+- 応答に、SearXNG の答え (`answers`: `text`・`url`?)・情報の箱 (`infoboxes`: `title`・`content`・`url`?)・候補 (`suggestions`: 文字列) を足した。SearXNG が何も言わなければ欄を書かない (W1 の「あるときだけの欄」の流儀)。読むのは 1 ページ目だけ。
+- 上の「応答」の欄に無い判断: ドメインの絞りは答えと情報の箱にも、その `url` で効く (`allowed_domains` なら `url` の無いものも返さない)。結果が 0 件でも答えか情報の箱があれば `unavailable` にしない。文の制御文字は空白にする (結果の文にも効く)。
+
 ## 2. Anthropic 互換 API のサーバー側の `web_search`
 
 `tools` に `type: web_search_<版>`・`name: web_search` の宣言があれば、AI-Router がサーバーの側のループで検索を動かす。
@@ -110,4 +117,4 @@ AI-Router のインストーラが、SearXNG を入れて設定まで済ませ�
 | W6 | 文書: `docs/ai-router.md` に検索のサービスとサーバー側の `web_search` (Anthropic と違うところ: 直に呼ぶ・引用なし) を書く。アプリをつなぐ文書に、エージェントの CLI を向ける手順 (Open Design の例) を書く | W5 | ✅ `docs/ai-router.md` に「エージェントの CLI を向ける」(向け方・WebSearch の条件・Claude Code が今は通らないこと・Open Design の位置づけ。確かめていないことはそう書いた)、`docs/connect-apps.md` に短い節、`docs/setup.md` に入れた直後の確かめ。`check-doc-links.py`・`check-code-doc-refs.py` 通過。AI-Router が `role: "system"` を受けるようになったら、「いまの状態」の段落を書き直す ([ai-router-web-search-w5-2026-11-08.md](../../prs/ai-router-web-search-w5-2026-11-08.md)) |
 | W7 | Claude Code が送る `messages` の途中の `role: "system"` を、Anthropic 互換 API が受ける (Anthropic の Mid-conversation system messages の取り決め)。OpenAI 互換・Ollama の行へは同じ位置に、Anthropic の行へは最上位の `system` に写し、思考の署名を壊さない。W5 の残り (4: 隔離した `claude -p` を中継なしで) を実機で流す | W5 | ✅ 公式の文書 (Mid-conversation system messages・Effort・`SystemMessageParam`) に合わせた取り決め。`cargo test --workspace --locked` (router 395、+10)・clippy・`check-pack-crates.sh`・chat の `cargo check`。標準の SDK (`anthropic` 0.125.0・2.6.0) で W2 の 29 件と途中の `system` の 13 件。dev で隔離した `claude -p` を中継なしで流し、最初の要求・ファイルを読む会話・WebSearch の会話が `success` (観察だけの中継で、要求 10 件がすべて 200、WebSearch の要求 5 件がすべて `server_tool_use` を返した)。読むだけの子のレビューの指摘 7 つを直した (結果を待つ呼び出しの後の `system` を断る・`History` をブロックごとに一定の手間に・空の `system` の位置ほか) ([ai-router-web-search-w7-2026-11-08.md](../../prs/ai-router-web-search-w7-2026-11-08.md)) |
 | W8 | Anthropic の行に `role: "system"` を位置のまま送る。W7 は最上位の `system` に寄せる形で、400 の道が無くどの行も受けるが、Anthropic が勧める「ツールの結果ごとに turn-scoped の念押しを足す」形では、要求のたびに最上位の `system` が変わり、ループの途中のものも含めて全部の思考が毎回外れ、キャッシュも `system` から先が毎回外れる (400 にはならない)。位置のまま送るには、`llm-wire` の変更・行が受けるかの印 (本家の API で対応モデルのとき。Sonnet 5 と Anthropic の形の互換のサーバーは不可)・その行では `anthropic_wire::Notes::keeps_thoughts` の外しを止めること、が要る ([ai-router-web-search-w7-2026-11-08.md](../../prs/ai-router-web-search-w7-2026-11-08.md) の「署名との関係」) | W7 | |
-| W9 | `/v1/search` の応答に、SearXNG の `answers`・`infoboxes`・`suggestions` を足す (足すだけ。今の呼び手は壊れない)。ai-chat の `web_search` は、機械の SearXNG を直に呼ぶときと AI-Router を通すときで要約が違う (AI-Router を通すと答え・情報の箱・候補が出ない) ままなので。`router` の `/v1/search` と `ai-router-client` の `SearchAnswer` の変更。ai-chat の C3 が先送りした ([chat-product-split-c3-2026-11-08.md](../../prs/chat-product-split-c3-2026-11-08.md)) | W1 | |
+| W9 | `/v1/search` の応答に、SearXNG の `answers`・`infoboxes`・`suggestions` を足す (足すだけ。今の呼び手は壊れない)。ai-chat の `web_search` は、機械の SearXNG を直に呼ぶときと AI-Router を通すときで要約が違う (AI-Router を通すと答え・情報の箱・候補が出ない) ままなので。`router` の `/v1/search` と `ai-router-client` の `SearchAnswer` の変更。ai-chat の C3 が先送りした ([chat-product-split-c3-2026-11-08.md](../../prs/chat-product-split-c3-2026-11-08.md)) | W1 | ✅ 空の欄は書かない (応答は前と同じ `{"results": [...]}`)・`ai-router-client` に `search_answer` (`search` は結果だけのまま)。SearXNG の固定の版の形で読み、ドメインは答えと情報の箱にも効く。`cargo test --workspace --locked` (router 415・client 12)・新しい試験 4 つ・ミューテーション 7 つ・clippy・`check-pack-crates.sh`・chat の `cargo check`。ai-chat が使う段とハーネスの読み方の不具合は残した ([ai-router-web-search-w9-2026-11-08.md](../../prs/ai-router-web-search-w9-2026-11-08.md)) |

@@ -66,6 +66,117 @@ async fn a_search_answers_what_searxng_found() {
     assert_eq!((none.status, none.json()), (StatusCode::OK, json!({"results": []})));
 }
 
+/// What SearXNG says of the words besides its results (in the shape the
+/// pinned version writes: an answer is an object with `answer`, an infobox's
+/// title is `infobox`) comes with them, tidied as a result is (no markup, no
+/// control character), the first few of each, each cut to its length; an
+/// address only when it is one. It is the first page's. Without any, or with
+/// lists that are not SearXNG's, the answer is the results alone, as before
+/// they were added (ai-router-web-search-w9-2026-11-08.md).
+#[tokio::test]
+async fn what_searxng_says_besides_the_results_comes_with_them() {
+    let searxng = Searxng::start().await;
+    let at = &searxng.url;
+    searxng.answers(vec![
+        json!({"query": "rust", "results": [result("example.com", 1)],
+            "answers": [
+                {"url": format!("{at}/wiki/Rust"), "engine": "duckduckgo", "parsed_url": ["http", "x", "/wiki/Rust", "", "", ""], "template": "answer/legacy.html", "answer": "<b>Rust</b> is a\n language &amp; more"},
+                {"url": null, "engine": "wttr", "template": "answer/weather.html", "current": {"temperature": "12"}, "forecasts": []},
+                "an\u{1b}[31m answer of an older SearXNG",
+                {"answer": "x".repeat(300), "url": "javascript:alert(1)"},
+                {"answer": "a fourth"}
+            ],
+            "infoboxes": [
+                {"infobox": "Rust (programming language)", "id": format!("{at}/wiki/Rust_(programming_language)"), "title": "", "url": null,
+                 "content": "<p>Rust is a <b>general-purpose</b>\u{7} language</p>", "img_src": format!("{at}/rust.png"),
+                 "urls": [{"title": "Wikipedia", "url": format!("{at}/wiki/Rust_(programming_language)")}], "attributes": [], "engine": "wikipedia", "engines": ["wikipedia"]},
+                {"infobox": "錆", "content": "rust", "urls": [{"title": "Jisho.org", "url": "not an address"}, {"title": "Jisho.org", "url": "https://jisho.org/word/錆"}]},
+                {"infobox": "", "content": ""},
+                {"infobox": "t".repeat(130), "content": "a model ".repeat(50), "id": "Q12345"},
+                {"infobox": "a fourth", "content": "x"}
+            ],
+            "suggestions": ["rust lang", "<i>rust</i>\u{0} game", "", 3, null, "s".repeat(200), "s5", "s6", "s7"],
+            "corrections": ["rust"], "unresponsive_engines": []}),
+        json!({"results": [result("example.com", 2)], "answers": [{"answer": "of the second page"}], "infoboxes": [{"infobox": "second", "content": "page"}], "suggestions": ["second page"]}),
+    ]);
+    let env = env_with(at);
+    let token = env.token("app", SEARCHER);
+    let answer = ask(&env, &token, json!({"query": "rust", "count": 2})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let body = answer.json();
+    assert_eq!(urls(&answer), ["https://example.com/page/1", "https://example.com/page/2"], "the second page was read for the results");
+    assert_eq!(
+        body["answers"],
+        json!([
+            {"text": "Rust is a language & more", "url": format!("{at}/wiki/Rust")},
+            {"text": "an [31m answer of an older SearXNG"},
+            {"text": "x".repeat(240)}
+        ]),
+        "a weather has no text; the fourth is past three"
+    );
+    let infoboxes = body["infoboxes"].as_array().unwrap();
+    assert_eq!(infoboxes.len(), 3, "an empty one is left out; the fourth is past three: {infoboxes:?}");
+    assert_eq!(infoboxes[0], json!({"title": "Rust (programming language)", "content": "Rust is a general-purpose language", "url": format!("{at}/wiki/Rust_(programming_language)")}));
+    assert_eq!(infoboxes[1], json!({"title": "錆", "content": "rust", "url": "https://jisho.org/word/錆"}), "the first address of its links");
+    assert_eq!((infoboxes[2]["title"].as_str().unwrap().chars().count(), infoboxes[2]["content"].as_str().unwrap().chars().count()), (120, 220));
+    assert_eq!(infoboxes[2].get("url"), None, "an id that is no address is not one");
+    assert_eq!(body["suggestions"], json!(["rust lang", "rust game", "s".repeat(160), "s5", "s6"]));
+    let mut fields: Vec<&String> = body.as_object().unwrap().keys().collect();
+    fields.sort();
+    assert_eq!(fields, ["answers", "infoboxes", "results", "suggestions"], "no corrections");
+    let text = answer.text();
+    assert!(!text.contains("second"), "the first page's alone: {text}");
+    assert!(!text.chars().any(|ch| ch.is_control()) && !text.contains("\\u00") && !text.contains('<'), "no control character, no markup: {text}");
+    assert!(searxng.seen.elsewhere.lock().is_empty(), "the router went to an address: {:?}", searxng.seen.elsewhere.lock());
+
+    // None of them, or lists that are not SearXNG's: the results alone, as before.
+    for besides in [json!({}), json!({"answers": [], "infoboxes": [], "suggestions": []}), json!({"answers": "x", "infoboxes": {"infobox": "x"}, "suggestions": [null, {}, ["x"], 1]})] {
+        let mut page = json!({"results": [result("example.com", 1)]});
+        page.as_object_mut().unwrap().extend(besides.as_object().unwrap().clone());
+        searxng.answers(vec![page]);
+        let alone = ask(&env, &token, json!({"query": "q", "count": 1})).await;
+        assert_eq!(alone.json(), json!({"results": [{"title": "Page 1", "url": "https://example.com/page/1", "snippet": "lines of 1", "engine": "google"}]}), "{besides}");
+    }
+}
+
+/// An answer and an infobox are kept to the domains by the address they give,
+/// as a result is; with `allowed_domains`, one that gives none is left out. A
+/// suggestion is words, and is kept. An answer or an infobox is something
+/// found: with one, a search whose engines did not all answer is answered.
+#[tokio::test]
+async fn what_searxng_says_besides_is_kept_to_the_domains() {
+    let searxng = Searxng::start().await;
+    searxng.answers(vec![json!({"results": [{"title": "d", "url": "https://docs.rs/a"}],
+        "answers": [{"answer": "on docs", "url": "https://docs.rs/x"}, {"answer": "computed"}, {"answer": "elsewhere", "url": "https://en.wikipedia.org/a"}],
+        "infoboxes": [{"infobox": "W", "id": "https://en.wikipedia.org/wiki/W", "content": "c"}, {"infobox": "D", "urls": [{"url": "https://docs.rs/d"}]}, {"infobox": "N", "content": "no page"}],
+        "suggestions": ["s"]})]);
+    let env = env_with(&searxng.url);
+    let token = env.token("app", SEARCHER);
+    // The answers' texts, the infoboxes' titles and the suggestions.
+    let said = |answer: &Answer| {
+        let body = answer.json();
+        let texts = |key: &str, field: &str| body[key].as_array().map(|items| items.iter().map(|item| item[field].clone()).collect::<Vec<_>>()).unwrap_or_default();
+        json!([texts("answers", "text"), texts("infoboxes", "title"), body["suggestions"]])
+    };
+    let all = ask(&env, &token, json!({"query": "q", "count": 1})).await;
+    assert_eq!(said(&all), json!([["on docs", "computed", "elsewhere"], ["W", "D", "N"], ["s"]]));
+    let on = ask(&env, &token, json!({"query": "q", "count": 1, "allowed_domains": ["docs.rs"]})).await;
+    assert_eq!(said(&on), json!([["on docs"], ["D"], ["s"]]));
+    let off = ask(&env, &token, json!({"query": "q", "count": 1, "blocked_domains": ["wikipedia.org"]})).await;
+    assert_eq!(said(&off), json!([["on docs", "computed"], ["D", "N"], ["s"]]));
+
+    let silent = json!([["google", "CAPTCHA"]]);
+    searxng.answers(vec![json!({"results": [], "infoboxes": [{"infobox": "W", "id": "https://en.wikipedia.org/wiki/W", "content": "c"}], "suggestions": ["s"], "unresponsive_engines": silent})]);
+    let found = ask(&env, &token, json!({"query": "q"})).await;
+    assert_eq!((found.status, said(&found)), (StatusCode::OK, json!([[], ["W"], ["s"]])), "an infobox was found: {}", found.text());
+    assert_eq!(found.json()["results"], json!([]));
+    assert_eq!(ask(&env, &token, json!({"query": "q", "allowed_domains": ["docs.rs"]})).await.code(), "unavailable", "nothing on the domains, and the engines did not look");
+    searxng.answers(vec![json!({"results": [], "answers": [{"answer": "4"}], "unresponsive_engines": silent})]);
+    assert_eq!(ask(&env, &token, json!({"query": "q"})).await.json()["answers"], json!([{"text": "4"}]));
+    searxng.answers(vec![json!({"results": [], "suggestions": ["s"], "unresponsive_engines": silent})]);
+    assert_eq!(ask(&env, &token, json!({"query": "q"})).await.code(), "unavailable", "other words to search for are not something found");
+}
+
 /// The count is 10 unless said, 1 to 20; a page that does not fill it is
 /// followed by the next, up to three, each address once.
 #[tokio::test]
@@ -299,7 +410,8 @@ async fn the_tokens_limits_hold() {
 async fn the_words_and_the_results_stay_out_of_the_log() {
     let logs = Logs::capture();
     let searxng = Searxng::start().await;
-    searxng.answers(vec![json!({"results": [{"title": "TITLE-MARK-7f3a", "url": "https://result-mark-7f3a.example.com/", "content": "SNIPPET-MARK-7f3a", "engine": "google"}]})]);
+    searxng.answers(vec![json!({"results": [{"title": "TITLE-MARK-7f3a", "url": "https://result-mark-7f3a.example.com/", "content": "SNIPPET-MARK-7f3a", "engine": "google"}],
+        "answers": [{"answer": "ANSWER-MARK-7f3a"}], "infoboxes": [{"infobox": "INFOBOX-MARK-7f3a", "content": "c"}], "suggestions": ["SUGGESTION-MARK-7f3a"]})]);
     let env = env_with(&searxng.url);
     let token = env.token("app", SEARCHER);
     let words = json!({"query": "QUERY-MARK-7f3a WORDS-MARK-7f3a"});
@@ -319,7 +431,7 @@ async fn the_words_and_the_results_stay_out_of_the_log() {
     let text = logs.text();
     assert!(text.contains("SearXNG did not answer a search") && text.contains("SearXNG refused a search") && text.contains("could not be read"), "the failures are logged: {text}");
     let lower = text.to_lowercase();
-    for mark in ["query-mark-7f3a", "words-mark-7f3a", "title-mark-7f3a", "snippet-mark-7f3a", "result-mark-7f3a"] {
+    for mark in ["query-mark-7f3a", "words-mark-7f3a", "title-mark-7f3a", "snippet-mark-7f3a", "result-mark-7f3a", "answer-mark-7f3a", "infobox-mark-7f3a", "suggestion-mark-7f3a"] {
         assert!(!lower.contains(mark), "{mark} is in the log: {text}");
     }
     assert!(!format!("{:?}", search_at("http://user:password@127.0.0.1:9").unwrap()).contains("password"), "nor is the address");
