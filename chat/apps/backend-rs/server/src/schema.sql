@@ -25,6 +25,33 @@ CREATE TABLE tokens (
 -- A name is the operator's handle on a token: one live token has it.
 CREATE UNIQUE INDEX tokens_live_name ON tokens(name) WHERE revoked_at IS NULL;
 
+-- The server's secrets, one row for each use, made when it is first wanted:
+-- the key short tokens are signed with (`session_tokens`), with its
+-- generation, which a rotation moves on. A secret is never another use's, and
+-- never leaves this file (the server's user's alone).
+CREATE TABLE secrets (
+    name       TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL,
+    value      BLOB NOT NULL
+) WITHOUT ROWID;
+
+-- A short token that was made and has not ended (`session_tokens`): what it is
+-- signed for is in the token itself; this row is what makes it live. Revoking
+-- one, every one of an end user's or of a token, or rotating the key removes
+-- the rows, and a short token without its row is refused at its next request.
+-- The rows of an end user are what `session_tokens_per_user` counts. `id` is
+-- the short token's own (in its claims); times are milliseconds.
+CREATE TABLE session_tokens (
+    id         TEXT PRIMARY KEY,
+    token      TEXT NOT NULL,
+    end_user   TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX session_tokens_user ON session_tokens(token, end_user, expires_at);
+CREATE INDEX session_tokens_expiry ON session_tokens(expires_at);
+
 -- A card waiting for a click: what a turn asked the user to approve, which
 -- outlives the turn and a restart. `id` is the card's operation id; `owner` is
 -- the token (and the end user the caller named), and nobody else takes the

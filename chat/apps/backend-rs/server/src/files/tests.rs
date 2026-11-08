@@ -202,12 +202,13 @@ async fn a_directory_that_is_not_a_store_is_not_touched() {
 /// token's own is the token's. A time too long to count is no time at all.
 #[test]
 fn an_end_users_room_is_the_policys_for_one_user() {
-    let token = |policy: &str| TokenRecord { id: "t1".into(), name: "app".into(), policy: crate::policy::Policy::parse(policy).unwrap(), router_token: None, created_at: 0, revoked_at: None };
+    let token = |policy: &str| TokenRecord { id: "t1".into(), name: "app".into(), policy: crate::policy::Policy::parse(policy).unwrap(), router_token: None, created_at: 0, revoked_at: None, short: None };
+    let of = |token: &TokenRecord, user: Option<&str>| Holder::of(token, user).unwrap();
     let shared = token(r#"{"files_bytes": 1000, "files_bytes_per_user": 100}"#);
-    assert_eq!((Holder::of(&shared, Some("alice")).room, Holder::of(&shared, Some("alice")).token_room), (100, 1000));
-    assert_eq!(Holder::of(&shared, None).room, 1000, "the token's own");
-    assert_eq!(Holder::of(&token(r#"{"files_bytes": 1000}"#), Some("alice")).room, 1000, "not written: the token's");
-    assert_eq!(Holder::of(&token(r#"{"files_bytes": 1000, "files_ttl_seconds": 18446744073709551615}"#), None).ttl_ms, i64::MAX);
+    assert_eq!((of(&shared, Some("alice")).room, of(&shared, Some("alice")).token_room), (100, 1000));
+    assert_eq!(of(&shared, None).room, 1000, "the token's own");
+    assert_eq!(of(&token(r#"{"files_bytes": 1000}"#), Some("alice")).room, 1000, "not written: the token's");
+    assert_eq!(of(&token(r#"{"files_bytes": 1000, "files_ttl_seconds": 18446744073709551615}"#), None).ttl_ms, i64::MAX);
 }
 
 /// An end user keeps no more than the policy's room for one user, though the

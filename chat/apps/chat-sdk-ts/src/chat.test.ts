@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Narrowing } from '@sskrc/ai-router-types/turn';
+import type { Narrowing } from '@sskrc/chat-types/sessionTokens';
 import type { ScreenEvent } from '@sskrc/chat-types/turn';
 import { AiRouterClient, CHAT_NARROWING, ChatBackend, ChatError, SessionTokens, defineHostTool, HostToolFailure, MemoryConversationStore, type ChatBackendOptions, type LiveTurn, type ScreenTurnRequest } from './index.js';
 import { FakeRouter, type FakeTurn } from './testing/fakeRouter.js';
@@ -90,10 +90,10 @@ describe('a turn', () => {
     const { router, turn } = await setup(answerWith('ok'));
     await turn({ text: 'hi' });
     expect(router.shortTokens[0]?.narrow).toEqual(CHAT_NARROWING);
-    expect(CHAT_NARROWING).toEqual({ services: ['llm'], tools: [], mcp_servers: [], skip_confirmation: false });
-    const wider = await setup(answerWith('ok'), { sessionTokens: { narrow: { models: ['row-a'] } } });
+    expect(CHAT_NARROWING).toEqual({ tools: {}, mcp_servers: [], skip_confirmation: false });
+    const wider = await setup(answerWith('ok'), { sessionTokens: { narrow: { connections: ['router'] } } });
     await wider.turn({ text: 'hi' });
-    expect(wider.router.shortTokens[0]?.narrow).toEqual({ models: ['row-a'] });
+    expect(wider.router.shortTokens[0]?.narrow).toEqual({ connections: ['router'] });
     const inherited = await setup(answerWith('ok'), { sessionTokens: { narrow: 'inherit' } });
     await inherited.turn({ text: 'hi' });
     expect(inherited.router.shortTokens[0]?.narrow).toBeUndefined();
@@ -104,9 +104,9 @@ describe('a turn', () => {
     const refused = (narrow: Narrowing | 'inherit') => async () => {
       const probe = await new FakeRouter().start();
       open.push(probe);
-      return new SessionTokens(new AiRouterClient({ baseUrl: probe.url, token: 'airs_not_the_apps' }), { narrow });
+      return new SessionTokens(new AiRouterClient({ baseUrl: probe.url, token: 'aics_not_the_apps' }), { narrow });
     };
-    const narrowed = await setup(answerWith('ok'), { sessionTokens: await refused({ services: ['llm'] })() });
+    const narrowed = await setup(answerWith('ok'), { sessionTokens: await refused({ tools: {} })() });
     const failed = await narrowed.turn({ text: 'hi' });
     expect(JSON.stringify(failed)).toContain('(error:');
     expect(narrowed.router.to('POST', '/v1/turns')).toHaveLength(0);
@@ -214,7 +214,7 @@ describe('the app\'s own tools', () => {
       await turn({ text: 'export' });
       const kept = router.files[0];
       // Under the user's short token, or under the app's with the user named: the user's either way.
-      expect(sessionTokens === false ? [kept?.token, kept?.endUser] : [kept?.token.startsWith('airs_'), kept?.endUser]).toEqual(sessionTokens === false ? ['air_app', OWNER] : [true, undefined]);
+      expect(sessionTokens === false ? [kept?.token, kept?.endUser] : [kept?.token.startsWith('aics_'), kept?.endUser]).toEqual(sessionTokens === false ? ['air_app', OWNER] : [true, undefined]);
       expect(router.to('POST', '/v1/turns/turn-1/host-results')[0]?.body).toEqual({ call_id: 'c1', outcome: { status: 'done', content: 'kept', images: [], files: [kept?.id] } });
       expect(onFiles).toHaveBeenLastCalledWith([made], expect.objectContaining({ owner: OWNER, notKept: ['lost.csv'] }));
       const content = await backend.fileContent(OWNER, kept?.id ?? '');

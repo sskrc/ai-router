@@ -33,6 +33,13 @@ pub struct Policy {
     /// call at once too, and wait for a place among the token's calls).
     #[serde(default = "Policy::default_concurrency")]
     pub concurrency: u32,
+    /// How many of those one end user's turns may be (a short token's, and the
+    /// app's that name the user): no more than `concurrency`. Not written: 2, or
+    /// `concurrency` when that is less ([`Policy::user_concurrency`]), so one
+    /// user's screen does not take every place of the app's other users. The
+    /// token's own turns (no end user named) are held to `concurrency` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency_per_user: Option<u32>,
     /// The built-in tools the token's turns may have (step 2 of section 3): a
     /// built-in provider it does not name is off, so a token just made has none.
     #[serde(default)]
@@ -119,6 +126,11 @@ impl Policy {
         if self.concurrency == 0 {
             problems.push("concurrency: 0 would refuse every turn".to_string());
         }
+        match self.concurrency_per_user {
+            Some(0) => problems.push("concurrency_per_user: 0 would refuse every end user's turn".to_string()),
+            Some(per_user) if per_user > self.concurrency => problems.push("concurrency_per_user: more than the token's concurrency, which all its end users share".to_string()),
+            _ => {}
+        }
         problems.extend(self.tools.problems("tools"));
         if self.files_bytes > 0 && self.files_ttl_seconds == 0 {
             problems.push("files_ttl_seconds: a room for files without a time to keep them".to_string());
@@ -146,6 +158,15 @@ impl Policy {
             Err(Error::Invalid(format!("the policy is not usable: {}", problems.join("; "))))
         }
     }
+
+    /// How many of the token's turns one end user may run at once: the policy's
+    /// `concurrency_per_user`, else 2 (no more than `concurrency`).
+    pub fn user_concurrency(&self) -> u32 {
+        self.concurrency_per_user.unwrap_or(Self::DEFAULT_USER_CONCURRENCY).min(self.concurrency)
+    }
+
+    /// One end user's turns at once when the policy does not say.
+    pub const DEFAULT_USER_CONCURRENCY: u32 = 2;
 
     /// What the token's step leaves of the built-in tools and the MCP servers
     /// (step 2 of section 3), which a short token narrows (step 3, C5) and a
@@ -193,7 +214,11 @@ mod tests {
         let policy = Policy::parse("{}").unwrap();
         assert_eq!(policy, Policy::default());
         assert!(policy.connections.is_empty() && policy.tools.providers.is_empty() && policy.mcp_servers.is_empty() && policy.cors_origins.is_empty());
-        assert_eq!(policy.concurrency, 4);
+        assert_eq!((policy.concurrency, policy.concurrency_per_user, policy.user_concurrency()), (4, None, 2));
+        assert_eq!(Policy::parse(r#"{"concurrency": 1}"#).unwrap().user_concurrency(), 1, "no more than the token's");
+        assert_eq!(Policy::parse(r#"{"concurrency": 8, "concurrency_per_user": 5}"#).unwrap().user_concurrency(), 5);
+        assert!(Policy::parse(r#"{"concurrency_per_user": 0}"#).is_err());
+        assert!(Policy::parse(r#"{"concurrency": 2, "concurrency_per_user": 3}"#).is_err());
         let named = Policy::parse(r#"{"connections": ["router", "cloud"], "concurrency": 2}"#).unwrap();
         assert_eq!((named.connections, named.concurrency), (vec!["router".to_string(), "cloud".to_string()], 2));
         assert!(Policy::parse(r#"{"concurrency": 0}"#).is_err());

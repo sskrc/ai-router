@@ -295,7 +295,7 @@ mod tests {
     fn ai_routers_rows_are_what_its_capabilities_say() {
         let connection = Connection { name: "router".to_string(), confirm_reads: true, reach: ConnectionReach::Router };
         let token = RouterToken::parse("air_bound").unwrap();
-        let record = TokenRecord { id: "t".to_string(), name: "app".to_string(), policy: Default::default(), router_token: Some(token.clone()), created_at: 0, revoked_at: None };
+        let record = TokenRecord { id: "t".to_string(), name: "app".to_string(), policy: Default::default(), router_token: Some(token.clone()), created_at: 0, revoked_at: None, short: None };
         let ask = TurnAsk { token: &record, end_user: Some("alice"), class: LeaseClass::Interactive };
         let rows = rows_of_capabilities(&capabilities(), &connection, "http://127.0.0.1:8700", &token, &ask, Arc::new(tokio::sync::Semaphore::new(2)));
         assert_eq!(rows.iter().map(|row| (row.id.as_str(), row.name.as_str(), row.bundle, row.up, row.external)).collect::<Vec<_>>(), [("router/gemma", "gemma", false, true, false), ("router/cloud", "cloud", false, false, true), ("router/pool", "pool", true, true, true)]);

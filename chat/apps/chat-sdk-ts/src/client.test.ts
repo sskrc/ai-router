@@ -217,11 +217,11 @@ describe('SessionTokens', () => {
     try {
       let now = Math.floor(Date.now() / 1000);
       const client = new AiRouterClient({ baseUrl: router.url, token: 'air_app' });
-      const tokens = new SessionTokens(client, { ttlSeconds: 600, renewBeforeSeconds: 100, narrow: { models: ['row-a'] }, now: () => now });
+      const tokens = new SessionTokens(client, { ttlSeconds: 600, renewBeforeSeconds: 100, narrow: { connections: ['router'] }, now: () => now });
       const [a, b] = await Promise.all([tokens.get('alice'), tokens.get('alice')]);
       expect(a.token).toBe(b.token);
       expect(router.shortTokens).toHaveLength(1);
-      expect(router.shortTokens[0]).toMatchObject({ end_user: 'alice', narrow: { models: ['row-a'] } });
+      expect(router.shortTokens[0]).toMatchObject({ end_user: 'alice', narrow: { connections: ['router'] } });
       const other = await tokens.get('bob');
       expect(other.token).not.toBe(a.token);
 
@@ -250,8 +250,8 @@ describe('SessionTokens', () => {
       // The app's own width is asked for by name, and sends nothing to narrow by.
       await new SessionTokens(client, { narrow: 'inherit' }).get('alice');
       expect(router.shortTokens[0]?.narrow).toBeUndefined();
-      await new SessionTokens(client, { narrow: { services: ['llm'] } }).get('bob');
-      expect(router.shortTokens[1]).toMatchObject({ narrow: { services: ['llm'] } });
+      await new SessionTokens(client, { narrow: { tools: {} } }).get('bob');
+      expect(router.shortTokens[1]).toMatchObject({ narrow: { tools: {} } });
     } finally {
       await router.close();
     }

@@ -104,10 +104,12 @@ pub async fn host_results(State(state): State<AppState>, Extension(principal): E
     }
 }
 
-/// Whose a turn is to follow, stop and answer for: the token's. The end user a
-/// caller names in a request is for the cards and the fairness, not for who may
-/// follow: a turn is found by its id, which is not guessable, and by the token
-/// that started it.
+/// Whose a turn is to follow, stop and answer for: the token's, or a short
+/// token's end user's (`tokens::owner_of`). The end user an app's token names in
+/// a request is for the cards and the fairness, not for who may follow: a turn is
+/// found by its id, which is not guessable, and by the token that started it. A
+/// short token reaches only the turns its end user's short tokens started, never
+/// another user's nor the app's.
 fn owner_of(principal: &Principal) -> String {
     crate::tokens::owner_of(&principal.0)
 }

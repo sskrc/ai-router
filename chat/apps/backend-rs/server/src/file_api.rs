@@ -10,8 +10,10 @@
 //!
 //! The holder is the token and the end user the request names in
 //! `X-AI-End-User` ([`END_USER_HEADER`]): an app keeps a user's files under the
-//! user, as its turns for the user name them (`end_user`). A file of another
-//! token or another end user is "not found" to every one of these.
+//! user, as its turns for the user name them (`end_user`). A short token's is its
+//! own end user's: the header may name the same user or none, and one that names
+//! another is refused (`403 end_user_mismatch`). A file of another token or
+//! another end user is "not found" to every one of these.
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::files::{FileError, FileRecord, Holder};
@@ -52,39 +54,21 @@ fn invalid(code: &'static str) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, code)
 }
 
-/// `%XX` as the byte, the rest as it is; none when a `%` is not followed by two
-/// hex digits, or the bytes are not UTF-8.
-fn percent_decoded(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%' {
-            let digits = bytes.get(at + 1..at + 3).filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))?;
-            out.push(u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?);
-            at += 3;
-        } else {
-            out.push(bytes[at]);
-            at += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// The end user a request names (`X-AI-End-User`), in the one form every place
-/// keeps a name in (`tokens::end_user_name`); `invalid_end_user` when it is not one.
+/// The end user a request names (`X-AI-End-User`), read as every encoded name is
+/// (`tokens::end_user_encoded`); `invalid_end_user` when it is not one.
 pub fn named_end_user(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let Some(value) = headers.get(END_USER_HEADER) else {
         return Ok(None);
     };
     let text = value.to_str().map_err(|_| invalid("invalid_end_user"))?;
-    let name = percent_decoded(text).and_then(|name| crate::tokens::end_user_name(&name)).ok_or_else(|| invalid("invalid_end_user"))?;
+    let name = crate::tokens::end_user_encoded(text).ok_or_else(|| invalid("invalid_end_user"))?;
     Ok(Some(name))
 }
 
-/// Whose files a request reads and writes.
+/// Whose files a request reads and writes: the end user the request names, or
+/// a short token's own (one that names another is refused, `end_user_mismatch`).
 fn holder(principal: &Principal, headers: &HeaderMap) -> Result<Holder, ApiError> {
-    Ok(Holder::of(&principal.0, named_end_user(headers)?.as_deref()))
+    Ok(Holder::of(&principal.0, named_end_user(headers)?.as_deref())?)
 }
 
 /// A multipart body that could not be read: too large for the route, or not

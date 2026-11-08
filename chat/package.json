@@ -5,8 +5,7 @@
   "pnpm": {
     "overrides": {
       "tinyglobby>picomatch": "^4.0.4",
-      "@sskrc/ui-kit": "file:../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz",
-      "@sskrc/ai-router-types": "link:../apps/ai-types"
+      "@sskrc/ui-kit": "file:../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz"
     }
   }
 }

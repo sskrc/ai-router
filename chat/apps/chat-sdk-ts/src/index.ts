@@ -5,7 +5,7 @@ export type { AiRouterClientOptions, Capabilities, FileData, FileOwner, TurnStre
 export { AiRouterError, isAiRouterError } from './errors.js';
 export { SessionTokens } from './sessionTokens.js';
 export type { SessionTokensOptions } from './sessionTokens.js';
-export type { Narrowing } from '@sskrc/ai-router-types/turn';
+export type { Narrowing, SessionTokenRequest, SessionTokenResponse } from '@sskrc/chat-types/sessionTokens';
 export { defineHostTool, filesOf, HostToolFailure, HostTools, specOf } from './hostTools.js';
 export type { AnyHostTool, HostPreview, HostToolContext, HostToolDefinition, HostToolFiles, HostToolResult } from './hostTools.js';
 export { JsonFileConversationStore, MemoryConversationStore } from './store.js';

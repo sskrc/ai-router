@@ -1,11 +1,15 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
-//! the token layer: the turn API (`turns::api`), the chat's files (`file_api`)
-//! and the places the later steps fill, which answer `501 not_yet` until they do.
+//! the token layer: the turn API (`turns::api`), the chat's files (`file_api`),
+//! the short tokens (`session_tokens`) and the places the later steps fill, which
+//! answer `501 not_yet` until they do.
 //!
 //! The URLs, the bodies, the events and the codes of the turn API are AI-Router's
 //! (`router/src/turns` until A1), so the SDK and the screen's parts keep working
 //! when they are pointed at the chat server (P2). The token is the chat's
-//! (`Authorization: Bearer aic_…`), never an AI-Router token.
+//! (`Authorization: Bearer aic_…`, or a short one `aics_…` a page was given),
+//! never an AI-Router token. The token layer is the one place a token is read:
+//! a short token's signature, its end and the token it stands on are checked
+//! there (`session_tokens::verify`), and a handler is given what it stands for.
 
 use crate::db::Db;
 use crate::limits::Limits;
@@ -14,7 +18,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use std::sync::Arc;
@@ -30,7 +34,8 @@ pub struct AppState {
 }
 
 /// The token a request carried, found by the token layer: what a handler asks
-/// for with `Extension<Principal>`.
+/// for with `Extension<Principal>`. A short token is the token it stands on,
+/// narrowed, with its end user (`TokenRecord::short`).
 #[derive(Clone)]
 pub struct Principal(pub TokenRecord);
 
@@ -79,6 +84,13 @@ impl ApiError {
     }
 }
 
+/// A short token's request that named another end user than the token's.
+impl From<tokens::NotItsUser> for ApiError {
+    fn from(_: tokens::NotItsUser) -> Self {
+        ApiError::new(StatusCode::FORBIDDEN, "end_user_mismatch")
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = json!({"type": "error", "error": {"type": self.kind(), "code": self.code, "message": self.code}});
@@ -94,7 +106,7 @@ impl IntoResponse for ApiError {
 }
 
 /// A place of the API a later step of chat-product-split-2026-11-07.md fills:
-/// the capabilities and the models (C6) and the short tokens (C5). It is there, behind the token layer, so a caller pointed at the
+/// the capabilities and the models (C6). It is there, behind the token layer, so a caller pointed at the
 /// chat server is told what is not there yet rather than a 404 it would take
 /// for a wrong URL.
 async fn not_yet() -> ApiError {
@@ -111,7 +123,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/turns/:id/decisions", post(turns::decisions).layer(DefaultBodyLimit::max(turns::MAX_BODY_BYTES)))
         .route("/v1/capabilities", get(not_yet))
         .route("/v1/models", get(not_yet))
-        .route("/v1/session-tokens", post(not_yet))
+        .route("/v1/session-tokens", post(crate::session_tokens::create).delete(crate::session_tokens::revoke_users).layer(DefaultBodyLimit::max(1 << 16)))
+        .route("/v1/session-tokens/:id", delete(crate::session_tokens::revoke))
         // The body of an upload is read as it comes, to one file's limit and a little
         // for the parts around it (`files::Spool` counts the bytes themselves).
         .route("/v1/files", post(crate::file_api::upload).layer(DefaultBodyLimit::max(usize::try_from(state.files.config().max_file_bytes().saturating_add(1 << 20)).unwrap_or(usize::MAX))).get(crate::file_api::list))
@@ -128,12 +141,14 @@ async fn healthz() -> Json<serde_json::Value> {
     Json(json!({"status": "ok", "version": env!("CARGO_PKG_VERSION")}))
 }
 
-/// The token of a request: `Authorization: Bearer <token>`.
+/// The token of a request: `Authorization: Bearer <token>`, and nowhere else (not
+/// a query, not a cookie: a token is never part of a URL). A short token carries
+/// its claims, so it may be longer than an admin's.
 fn presented_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() && token.len() <= tokens::MAX_TOKEN_CHARS).then(|| token.to_string())
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() && token.len() <= crate::session_tokens::MAX_CHARS).then(|| token.to_string())
 }
 
 /// Who a request is from, for counting the tokens the server refuses: the address that connected,
@@ -172,10 +187,11 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     let Some(token) = presented_token(request.headers()) else {
         return refused("no_token");
     };
-    let found = state.db.run(move |db| tokens::authenticate(db, &token)).await;
+    // A short token is checked here and nowhere else: its signature, its end, its row and the token it stands on.
+    let found = state.db.run(move |db| if token.starts_with(crate::session_tokens::PREFIX) { crate::session_tokens::verify(db, &token) } else { tokens::authenticate(db, &token) }).await;
     match found {
-        // One answer for a token that is not one, one revoked and one
-        // mistyped: what is wrong with it is the admin's to look up.
+        // One answer for a token that is not one, one revoked, one run out and
+        // one mistyped: what is wrong with it is the admin's to look up.
         Ok(None) => refused("refused_token"),
         Ok(Some(record)) => {
             // A page of another origin is served only if the token lists it (cors_origins); a request with no Origin is a server's.
@@ -251,7 +267,7 @@ mod tests {
     async fn the_places_of_the_later_steps_say_not_yet() {
         let env = Env::alone();
         let token = env.token("app", "{}");
-        for (method, path) in [("GET", "/v1/capabilities"), ("GET", "/v1/models"), ("POST", "/v1/session-tokens")] {
+        for (method, path) in [("GET", "/v1/capabilities"), ("GET", "/v1/models")] {
             assert_eq!(env.send_raw(method, path, &[]).await.status, StatusCode::UNAUTHORIZED, "{method} {path} without a token");
             let answer = env.send(&token, method, path, &[], None, Vec::new()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::NOT_IMPLEMENTED, "not_yet"), "{method} {path}");

@@ -1463,3 +1463,4 @@ async fn a_picture_is_shown_as_its_copy_or_not_at_all() {
 }
 
 mod media;
+mod short;

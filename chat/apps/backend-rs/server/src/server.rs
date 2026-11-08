@@ -59,8 +59,9 @@ fn prepare_converters(config: &Config) -> Vec<std::path::PathBuf> {
     covered
 }
 
-/// Once a minute, the turns that ended a while ago are forgotten, and the cards
-/// that ran out are taken out of `chat.db` with what they show.
+/// Once a minute, the turns that ended a while ago are forgotten, the cards
+/// that ran out are taken out of `chat.db` with what they show, and so are the
+/// rows of the short tokens that ran out (they were refused already).
 async fn sweep(turns: Arc<crate::turns::Turns>, db: Db) {
     let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
     loop {
@@ -70,6 +71,9 @@ async fn sweep(turns: Arc<crate::turns::Turns>, db: Db) {
             Ok(0) => {}
             Ok(swept) => tracing::info!(swept, "cards that ran out were removed"),
             Err(error) => tracing::warn!(%error, "the cards that ran out could not be removed"),
+        }
+        if let Err(error) = db.run(|db| crate::session_tokens::sweep(db, crate::util::now_ms())).await {
+            tracing::warn!(%error, "the short tokens that ran out could not be removed");
         }
     }
 }

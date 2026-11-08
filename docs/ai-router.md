@@ -750,7 +750,7 @@ curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H '
   | `models`・`services`・`mcp_servers` | 元のトークンが持つ名前のうちの一部 |
   | `external_providers` | `false` にだけできる |
   | `cors_origins` | 元のトークンが持つ出どころのうちの一部 (書かなければ全部。`[]` で無し) |
-  | `skip_confirmation` | 短いトークンは、書かなければ `false`。`true` と書けるのは、元のトークンが `true` のときだけ。画面を持つ人に確認の省略を渡すかどうかは、アプリが決める |
+  | `skip_confirmation` | 書かなければ元のトークンのまま。`false` にだけ狭められる (`true` と書けるのは、元のトークンが `true` のときだけ)。画面に渡す短いトークンには `false` を書く (下の「2. 短いトークンで利用者ごとに分ける」)。チャットサーバーの短いトークンは、これと違い、書かなければ `false` |
   | `max_class` | 元と同じか、急がない方 |
   | `concurrency` | 欄ごとの小さい方 |
   | `tools` | 元が on にしている `builtin:<提供元>` のうちの一部 (それ以外は off) |

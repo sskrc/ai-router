@@ -39,7 +39,7 @@ export interface RecordedRequest {
 }
 
 export interface FakeRouterOptions {
-  /** Tokens the router knows (everything else is 401). `airs_`-prefixed ones are short tokens. */
+  /** Tokens the router knows (everything else is 401). `aics_`-prefixed ones are short tokens (the chat server's). */
   tokens?: string[];
   /** What a turn does. `decision` is true for `POST /v1/turns/{id}/decisions`. */
   script?: (turn: FakeTurn, info: { decision: boolean }) => void | Promise<void>;
@@ -114,12 +114,12 @@ export class FakeRouter {
     }
     if (method === 'GET' && path === '/v1/models') return json(res, { object: 'list', data: [{ id: 'row-a', object: 'model' }] });
     if (method === 'POST' && path === '/v1/session-tokens') {
-      if (bearer.startsWith('airs_')) return FakeRouter.error(res, 403, 'session_token_not_allowed');
+      if (bearer.startsWith('aics_')) return FakeRouter.error(res, 403, 'session_token_not_allowed');
       const request = body as { end_user: string; narrow?: unknown; ttl_seconds?: number };
       if (!request?.end_user) return FakeRouter.error(res, 400, 'invalid_session_token_request');
-      const token = `airs_${this.shortTokens.length + 1}_${request.end_user}`;
+      const token = `aics_${this.shortTokens.length + 1}_${request.end_user}`;
       this.shortTokens.push({ token, end_user: request.end_user, narrow: request.narrow });
-      return json(res, { token, end_user: request.end_user, expires_at: Math.floor(Date.now() / 1000) + (request.ttl_seconds ?? 3600), ttl_seconds: request.ttl_seconds ?? 3600 });
+      return json(res, { token, id: `short${this.shortTokens.length}`, end_user: request.end_user, expires_at: Math.floor(Date.now() / 1000) + (request.ttl_seconds ?? 3600), ttl_seconds: request.ttl_seconds ?? 3600 });
     }
     const named = req.headers['x-ai-end-user'];
     const endUser = typeof named === 'string' ? decodeURIComponent(named) : undefined;

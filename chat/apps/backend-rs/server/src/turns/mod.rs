@@ -120,6 +120,9 @@ pub enum Full {
     Machine,
     /// The token runs as many as its policy's `concurrency`.
     Token,
+    /// The end user runs as many of the token's as the policy lets one
+    /// (`concurrency_per_user`).
+    User,
 }
 
 impl Turns {
@@ -202,18 +205,24 @@ impl Turns {
     }
 
     /// Takes `turn` among the running turns, unless `[turns] max_running` are
-    /// running already, or `per_token` of the turn's token (its holder). The
-    /// counts and the taking are one step under the lock, so turns that start at
-    /// once never pass either number together; a turn holds its place until it
-    /// ends, so a token's turn is refused at its start, never in its middle.
-    pub fn admit(&self, turn: Arc<LiveTurn>, per_token: u32) -> Result<(), Full> {
+    /// running already, or `per_token` of the turn's token (`LiveTurn::token`:
+    /// the short tokens' turns are their token's, whatever end user holds them).
+    /// A turn for an end user (`LiveTurn::end_user`) is also refused past
+    /// `per_user` of that user's turns of the token. The counts and the taking are
+    /// one step under the lock, so turns that start at once never pass a number
+    /// together; a turn holds its place until it ends, so a token's turn is refused
+    /// at its start, never in its middle.
+    pub fn admit(&self, turn: Arc<LiveTurn>, per_token: u32, per_user: u32) -> Result<(), Full> {
         let mut live = self.live.lock();
         let running = || live.values().filter(|turn| turn.ended_at().is_none());
         if running().count() >= self.config.max_running {
             return Err(Full::Machine);
         }
-        if running().filter(|running| running.holder == turn.holder).count() >= per_token as usize {
+        if running().filter(|running| running.token == turn.token).count() >= per_token as usize {
             return Err(Full::Token);
+        }
+        if turn.end_user.is_some() && running().filter(|running| running.token == turn.token && running.end_user == turn.end_user).count() >= per_user as usize {
+            return Err(Full::User);
         }
         live.insert(turn.id.clone(), turn);
         // Past the limit, the turns that ended longest ago go (a running turn
@@ -229,7 +238,8 @@ impl Turns {
         Ok(())
     }
 
-    /// The turn `id`, if it is `holder`'s (the token's) and is still kept.
+    /// The turn `id`, if it is `holder`'s (the token's, or a short token's end
+    /// user's) and is still kept.
     pub fn get(&self, id: &str, holder: &str) -> Option<Arc<LiveTurn>> {
         self.live.lock().get(id).filter(|turn| turn.holder == holder).cloned()
     }
@@ -263,12 +273,12 @@ mod keeping_tests {
     #[test]
     fn ended_turns_are_kept_to_a_number() {
         let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
-        let running = LiveTurn::new("running".into(), "h".into());
-        assert!(turns.admit(running.clone(), 2).is_ok());
+        let running = LiveTurn::new("running".into(), "h".into(), "h".into(), None);
+        assert!(turns.admit(running.clone(), 2, 2).is_ok());
         for at in 0..KEEP_ENDED + 5 {
-            let turn = LiveTurn::new(format!("t{at}"), "h".into());
+            let turn = LiveTurn::new(format!("t{at}"), "h".into(), "h".into(), None);
             turn.end();
-            assert!(turns.admit(turn, 2).is_ok(), "an ended turn takes no place of the running");
+            assert!(turns.admit(turn, 2, 2).is_ok(), "an ended turn takes no place of the running");
         }
         assert!(turns.get("running", "h").is_some());
         assert!(turns.get("running", "other").is_none(), "another holder's");
@@ -283,12 +293,12 @@ mod keeping_tests {
     #[test]
     fn no_more_turns_run_than_the_machine_says() {
         let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n[turns]\nmax_running = 2\n");
-        let (first, second) = (LiveTurn::new("a".into(), "h".into()), LiveTurn::new("b".into(), "g".into()));
-        assert!(turns.admit(first.clone(), 8).is_ok() && turns.admit(second, 8).is_ok());
-        assert_eq!(turns.admit(LiveTurn::new("c".into(), "h".into()), 8), Err(Full::Machine));
+        let (first, second) = (LiveTurn::new("a".into(), "h".into(), "h".into(), None), LiveTurn::new("b".into(), "g".into(), "g".into(), None));
+        assert!(turns.admit(first.clone(), 8, 8).is_ok() && turns.admit(second, 8, 8).is_ok());
+        assert_eq!(turns.admit(LiveTurn::new("c".into(), "h".into(), "h".into(), None), 8, 8), Err(Full::Machine));
         assert!(turns.get("c", "h").is_none(), "a turn refused is not kept");
         first.end();
-        assert!(turns.admit(LiveTurn::new("d".into(), "h".into()), 8).is_ok());
+        assert!(turns.admit(LiveTurn::new("d".into(), "h".into(), "h".into(), None), 8, 8).is_ok());
     }
 
     /// No more of a token's turns run than its `concurrency`: another token's are
@@ -296,12 +306,35 @@ mod keeping_tests {
     #[test]
     fn no_more_of_a_tokens_turns_run_than_its_policy_says() {
         let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
-        let first = LiveTurn::new("a".into(), "app".into());
-        assert!(turns.admit(first.clone(), 2).is_ok() && turns.admit(LiveTurn::new("b".into(), "app".into()), 2).is_ok());
-        assert_eq!(turns.admit(LiveTurn::new("c".into(), "app".into()), 2), Err(Full::Token));
-        assert!(turns.admit(LiveTurn::new("d".into(), "other".into()), 2).is_ok(), "another token's own count");
+        let first = LiveTurn::new("a".into(), "app".into(), "app".into(), None);
+        assert!(turns.admit(first.clone(), 2, 2).is_ok() && turns.admit(LiveTurn::new("b".into(), "app".into(), "app".into(), None), 2, 2).is_ok());
+        assert_eq!(turns.admit(LiveTurn::new("c".into(), "app".into(), "app".into(), None), 2, 2), Err(Full::Token));
+        assert!(turns.admit(LiveTurn::new("d".into(), "other".into(), "other".into(), None), 2, 2).is_ok(), "another token's own count");
         first.end();
-        assert!(turns.admit(LiveTurn::new("e".into(), "app".into()), 2).is_ok());
+        assert!(turns.admit(LiveTurn::new("e".into(), "app".into(), "app".into(), None), 2, 2).is_ok());
+        // A short token's turn is held by its end user and counted among its token's.
+        assert_eq!(turns.admit(LiveTurn::new("f".into(), "app/alice".into(), "app".into(), Some("alice".into())), 2, 2), Err(Full::Token), "an end user's short token takes no room its token has not got");
+        assert!(turns.admit(LiveTurn::new("g".into(), "other/alice".into(), "other".into(), Some("alice".into())), 2, 2).is_ok());
+        assert_eq!(turns.admit(LiveTurn::new("h".into(), "other/bob".into(), "other".into(), Some("bob".into())), 2, 2), Err(Full::Token), "another end user of the token counts with the first");
+        assert!(turns.get("g", "other/alice").is_some() && turns.get("g", "other").is_none() && turns.get("g", "other/bob").is_none(), "followed by its holder alone");
+    }
+
+    /// No more of one end user's turns run than the policy lets one user
+    /// (`concurrency_per_user`), whether a short token's or the app's that name the
+    /// user: another user's are not counted, nor the token's own (no user named).
+    #[test]
+    fn no_more_of_an_end_users_turns_run_than_its_policy_says() {
+        let turns = turns_of("[server]\nlisten = \"127.0.0.1:0\"\n");
+        let alice = |id: &str, holder: &str| LiveTurn::new(id.into(), holder.into(), "app".into(), Some("alice".into()));
+        let first = alice("a", "app/alice");
+        assert!(turns.admit(first.clone(), 8, 2).is_ok() && turns.admit(alice("b", "app"), 8, 2).is_ok(), "a short token's turn and the app's that names the user");
+        assert_eq!(turns.admit(alice("c", "app/alice"), 8, 2), Err(Full::User));
+        assert!(turns.get("c", "app/alice").is_none());
+        assert!(turns.admit(LiveTurn::new("d".into(), "app/bob".into(), "app".into(), Some("bob".into())), 8, 2).is_ok(), "another user's own count");
+        assert!(turns.admit(LiveTurn::new("e".into(), "app".into(), "app".into(), None), 8, 2).is_ok(), "the token's own turn names no user");
+        assert!(turns.admit(LiveTurn::new("f".into(), "other/alice".into(), "other".into(), Some("alice".into())), 8, 2).is_ok(), "another token's user of the same name");
+        first.end();
+        assert!(turns.admit(alice("g", "app/alice"), 8, 2).is_ok(), "one that ended makes room");
     }
 
     /// The places of an AI-Router token's calls are shared by its turns, as many

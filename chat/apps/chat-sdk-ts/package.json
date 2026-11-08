@@ -24,7 +24,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@sskrc/ai-router-types": "0.2.0",
     "@sskrc/chat-types": "workspace:*"
   },
   "devDependencies": {

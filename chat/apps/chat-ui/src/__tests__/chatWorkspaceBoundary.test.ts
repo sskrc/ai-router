@@ -30,23 +30,19 @@ const PACKAGES = ['chat-types', 'chat-ui', 'chat-sdk-ts', 'example-minimal-chat'
 const REPOSITORY_PACKAGES = ['@sskrc/ui-kit'];
 
 /**
- * The package of AI-Router's that one package of the chat still reads, and what ends it. The SDK
- * asks AI-Router for the short tokens of its users (`POST /v1/session-tokens`), whose types
- * (`Narrowing`, `SessionTokenRequest`, `SessionTokenResponse`) AI-Router's router writes
- * (`apps/ai-types/src/turn.generated.ts`): the chat server has no short tokens yet.
+ * The packages of AI-Router's that a package of the chat still reads, and what ends each. None now:
+ * the SDK read AI-Router's types of the short tokens until the chat server made its own (C5:
+ * `@sskrc/chat-types/sessionTokens`).
  */
-const TEMPORARY_PACKAGES: Record<string, { by: string[]; until: string }> = {
-    '@sskrc/ai-router-types': { by: ['chat-sdk-ts'], until: 'C5 (the short tokens are the chat server\'s) and P2 (the SDK asks the chat server)' },
-};
+const TEMPORARY_PACKAGES: Record<string, { by: string[]; until: string }> = {};
 
 /**
  * What a `file:` or `link:` of the workspace's `pnpm.overrides` may point at, outside `chat/`, as a
- * path from the root of AI-Router's tree: the kit's tarball (`vendor/ui-kit/…`) and the AI types
- * the SDK still reads (`TEMPORARY_PACKAGES`), with the step that ends the latter.
+ * path from the root of AI-Router's tree: the kit's tarball (`vendor/ui-kit/…`), and what a package
+ * of `TEMPORARY_PACKAGES` is read from, with the step that ends it.
  */
 const OVERRIDE_TARGETS: [RegExp, string | undefined][] = [
     [/^vendor\/ui-kit\/sskrc-ui-kit-\d+\.\d+\.\d+\.tgz$/, undefined],
-    [/^apps\/ai-types$/, 'C5 and P2 (see TEMPORARY_PACKAGES)'],
 ];
 
 /** The files outside a package that a source of the workspace imports, by relative path from `chat/`: the browser helper of the checks, which is the chat's own copy. */
@@ -104,7 +100,7 @@ describe('chat/ reads of AI-Router\'s tree only what it is allowed to', () => {
         expect(Object.keys(all['chat-ui'].dependencies ?? {})).toEqual(expect.arrayContaining([...REPOSITORY_PACKAGES, '@sskrc/chat-types']));
     });
 
-    it('points `pnpm.overrides` outside chat/ only at the kit\'s tarball and the AI types the SDK still reads', () => {
+    it('points `pnpm.overrides` outside chat/ only at the kit\'s tarball', () => {
         const top = readJson<{ pnpm?: { overrides?: Record<string, string> } }>(join(chatDir, 'package.json'));
         const overrides = top.pnpm?.overrides ?? {};
         const found: string[] = [];
@@ -123,7 +119,7 @@ describe('chat/ reads of AI-Router\'s tree only what it is allowed to', () => {
             }
         }
         expect(found).toEqual([]);
-        // Both are used: the workspace reads the kit's tarball and the AI types.
+        // Every one is used: the workspace reads the kit's tarball.
         expect([...used].length).toBe(OVERRIDE_TARGETS.length);
         expect(Object.keys(overrides)).toEqual(expect.arrayContaining([...REPOSITORY_PACKAGES, ...Object.keys(TEMPORARY_PACKAGES)]));
     });

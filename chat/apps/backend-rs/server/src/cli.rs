@@ -19,7 +19,9 @@ commands:
   token set-policy <id|name> --policy <file>    give a live token another policy (its secret stays)
   token set-router-token <id|name> <file>       bind a live token to the AI-Router token in <file>
   token list                                    the tokens and their state
-  token revoke <id|name>                        revoke a token
+  token revoke <id|name>                        revoke a token (and every short token it made)
+  token rotate-session-key                      a new key for the short tokens: every one made
+                                                before is refused from its next request
 
 <file> may be - for standard input (one input of a command at most). The configuration file is
 /etc/ai-chat/ai-chat.toml unless --config says another (see chat/README.md).";
@@ -41,6 +43,7 @@ pub enum Admin {
     TokenSetRouterToken { which: String, file: String },
     TokenList,
     TokenRevoke { which: String },
+    TokenRotateSessionKey,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,6 +93,7 @@ pub fn parse(args: &[String]) -> std::result::Result<Invocation, String> {
         ["token", "set-router-token", which, file] => Command::Admin(Admin::TokenSetRouterToken { which: which.to_string(), file: file.to_string() }),
         ["token", "list"] => Command::Admin(Admin::TokenList),
         ["token", "revoke", which] => Command::Admin(Admin::TokenRevoke { which: which.to_string() }),
+        ["token", "rotate-session-key"] => Command::Admin(Admin::TokenRotateSessionKey),
         other => return Err(format!("not a command: {}", other.join(" "))),
     };
     Ok(Invocation { config, command })
@@ -181,6 +185,7 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
                 writeln!(err, "its policy names no connection (`connections`): its turns call no model until it does.")?;
             }
             let policy = &record.policy;
+            writeln!(err, "its turns: {} at once, {} of them for one end user.", policy.concurrency, policy.user_concurrency())?;
             if policy.files_bytes > 0 {
                 writeln!(err, "its files: {} bytes in all its end users, {} for one of them, each kept {} s.", policy.files_bytes, files_per_user(policy), policy.files_ttl_seconds)?;
             }
@@ -198,19 +203,24 @@ pub fn execute(config: &Config, command: Admin, stdin: &mut dyn Read, out: &mut 
             writeln!(err, "token {:?} (id {}) is bound to the AI-Router token it was given; its next turn calls AI-Router with it.", record.name, record.id)?;
         }
         Admin::TokenList => {
-            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<24}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER", "CONNECTIONS", "FILES (ALL/USER)")?;
+            writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<18}{:<24}PROVIDERS", "ID", "NAME", "STATE", "CREATED", "ROUTER", "CONNECTIONS", "TURNS (ALL/USER)", "FILES (ALL/USER)")?;
             for token in tokens::list(&db)? {
                 let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
                 let router = if token.router_token.is_some() { "bound" } else { "-" };
                 let connections = if token.policy.connections.is_empty() { "-".to_string() } else { token.policy.connections.join(",") };
                 let providers = token.policy.tools.providers.iter().filter(|(_, on)| **on).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
                 let files = if token.policy.files_bytes == 0 { "-".to_string() } else { format!("{}/{}", token.policy.files_bytes, files_per_user(&token.policy)) };
-                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, files, providers)?;
+                let turns = format!("{}/{}", token.policy.concurrency, token.policy.user_concurrency());
+                writeln!(out, "{:<14}{:<24}{:<10}{:<22}{:<8}{:<24}{:<18}{:<24}{}", token.id, token.name, state, when(token.created_at), router, connections, turns, files, providers)?;
             }
         }
         Admin::TokenRevoke { which } => {
             let record = tokens::revoke(&db, &which)?;
-            writeln!(err, "token {:?} (id {}) revoked; the server refuses it from its next request, and its running turns end.", record.name, record.id)?;
+            writeln!(err, "token {:?} (id {}) revoked, with its short tokens; the server refuses them from their next request, and their running turns end.", record.name, record.id)?;
+        }
+        Admin::TokenRotateSessionKey => {
+            let generation = crate::session_tokens::rotate_key(&db)?;
+            writeln!(err, "the short tokens' key is new (generation {generation}); every short token made before is refused from its next request, and its running turns end.")?;
         }
     }
     Ok(())
@@ -243,6 +253,7 @@ mod tests {
         assert_eq!(one("token set-policy chat --policy p.json").command, Command::Admin(Admin::TokenSetPolicy { which: "chat".into(), policy: "p.json".into() }));
         assert_eq!(one("token set-router-token chat -").command, Command::Admin(Admin::TokenSetRouterToken { which: "chat".into(), file: "-".into() }));
         assert_eq!(one("token revoke abc").command, Command::Admin(Admin::TokenRevoke { which: "abc".into() }));
+        assert_eq!(one("token rotate-session-key").command, Command::Admin(Admin::TokenRotateSessionKey));
         assert_eq!(one("--help").command, Command::Help);
         assert_eq!(one("").command, Command::Help);
         for bad in [
@@ -253,6 +264,7 @@ mod tests {
             "token create --name a --policy - --router-token -",
             "token revoke",
             "token set-router-token chat",
+            "token rotate-session-key now",
             "--config",
             "tokens list",
         ] {
@@ -309,16 +321,16 @@ mod tests {
     #[test]
     fn a_token_is_made_listed_and_revoked() {
         let cli = Cli::new();
-        let policy = cli.file("policy.json", r#"{"connections": ["router", "cloud"], "files_bytes": 1000, "files_bytes_per_user": 100, "tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
+        let policy = cli.file("policy.json", r#"{"connections": ["router", "cloud"], "concurrency": 6, "concurrency_per_user": 3, "files_bytes": 1000, "files_bytes_per_user": 100, "tools": {"providers": {"builtin:agent": true, "builtin:web": false}}}"#);
         let (outcome, out, err) = cli.run_with(Admin::TokenCreate { name: "chat".into(), policy, router_token: Some("-".into()) }, "air_bound-secret\n");
         outcome.unwrap();
         let token = out.trim_end();
         assert!(token.starts_with("aic_") && !token.contains(char::is_whitespace), "stdout is the token alone: {out:?}");
         assert!(err.contains("printed once") && !err.contains(token) && !err.contains("bound-secret"));
-        assert!(err.contains("1000 bytes in all its end users, 100 for one of them"), "{err}");
+        assert!(err.contains("1000 bytes in all its end users, 100 for one of them") && err.contains("its turns: 6 at once, 3 of them for one end user"), "{err}");
 
         let (_, listing, _) = cli.run(Admin::TokenList);
-        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("router,cloud") && listing.contains("1000/100") && listing.contains("builtin:agent"), "{listing}");
+        assert!(listing.contains("chat") && listing.contains("live") && listing.contains("bound") && listing.contains("router,cloud") && listing.contains("6/3") && listing.contains("1000/100") && listing.contains("builtin:agent"), "{listing}");
         assert!(!listing.contains("builtin:web"), "a provider switched off is not listed as on: {listing}");
         assert!(!err.contains("names no connection"), "{err}");
         assert!(!listing.contains(token) && !listing.contains("bound-secret"), "{listing}");

@@ -207,17 +207,24 @@ impl ToolAccess {
 
     /// This step as a lower one narrows it (step 3): `tools` read as a grant of
     /// its own (a built-in provider it does not name is off), `mcp_servers` the
-    /// servers kept. What either leaves out is not had; what is had is what both
-    /// have. `None` keeps this step's. `Err` for a lower step that switches on
-    /// what this one has not got (a provider, a server, a tool this one switched
-    /// off): it is never read as narrower, nor as wider.
+    /// servers kept (in this step's order, each once). What either leaves out is
+    /// not had; what is had is what both have. `None` keeps this step's. `Err` for
+    /// a lower step that switches on what this one has not got (a provider, a
+    /// server, a tool this one switched off): it is never read as narrower, nor as
+    /// wider.
     pub fn narrow(&self, tools: Option<&ToolGrant>, mcp_servers: Option<&[String]>) -> Result<ToolAccess, Widens> {
         let mut out = self.clone();
         if let Some(servers) = mcp_servers {
             if servers.iter().any(|server| !self.mcp_servers.contains(server)) {
                 return Err(Widens("mcp_servers"));
             }
-            out.mcp_servers = servers.to_vec();
+            let mut kept: Vec<String> = Vec::new();
+            for server in self.mcp_servers.iter().filter(|server| servers.contains(server)) {
+                if !kept.contains(server) {
+                    kept.push(server.clone());
+                }
+            }
+            out.mcp_servers = kept;
         }
         let Some(lower) = tools else { return Ok(out) };
         let switched_on_without = lower.providers.iter().any(|(provider, on)| *on && !self.has_provider(provider))
@@ -569,6 +576,8 @@ mod tests {
         let fewer = token.narrow(None, Some(&["mail".to_string()])).unwrap();
         assert!(!fewer.has_provider("mcp:docs") && fewer.has_provider("mcp:mail"));
         assert!(fewer.has_provider("builtin:agent"), "the tools are the token's when the narrowing says nothing of them");
+        let asked = ["mail".to_string(), "docs".to_string(), "mail".to_string()];
+        assert_eq!(token.narrow(None, Some(&asked)).unwrap().mcp_servers, ["docs", "mail"], "in the token's order, each once");
         assert_eq!(token.narrow(None, None).unwrap(), token);
         let nothing = token.narrow(Some(&ToolGrant::default()), Some(&[])).unwrap();
         let cut = turn(&nothing, None, &["docs".to_string()]).policy();

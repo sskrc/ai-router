@@ -49,6 +49,8 @@ hex = "0.4.3"
 # The user the server runs as, which its places belong to (`db::hold_private`).
 libc = "0.2"
 subtle = "2"
+# The short tokens' tags and the key they are signed with (`session_tokens`).
+hmac = "0.12"
 rand = "0.8"
 base64 = "0.22"
 chrono = "0.4"
@@ -70,3 +72,5 @@ ts-rs = "12.0.1"
 ai-harness = { path = "../harness", features = ["test-support", "ts"] }
 ai-host-contract = { path = "../host-contract", features = ["ts"] }
 tower = { version = "0.5", features = ["util"] }
+# What the server logs, read back by the tests that look for what it must not log.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

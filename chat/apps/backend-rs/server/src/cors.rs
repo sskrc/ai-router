@@ -19,6 +19,10 @@
 //!   by the browser's rule. It is answered for an origin that any live token lists,
 //!   and refused for the others; what the answer allows (the methods and headers the
 //!   server uses) is the same for all.
+//! - A short token's origins are its token's, or the part of them its narrowing
+//!   kept (`narrow.cors_origins`): the real request is held to those. A page names
+//!   no end user (`X-AI-End-User` is not a header it may send): a short token is
+//!   its own user's.
 
 use crate::api::AppState;
 use crate::error::Result;
@@ -29,8 +33,9 @@ use axum::response::{IntoResponse, Response};
 const METHODS: &str = "GET, POST, DELETE, OPTIONS";
 /// The request headers a page may send: the token, the body's type and the stream's resumption.
 const HEADERS: &[&str] = &["authorization", "content-type", "last-event-id", "idempotency-key"];
-/// The response headers a page may read, besides the safe ones.
-const EXPOSED: &str = "x-turn-id, retry-after, content-disposition";
+/// The response headers a page may read, besides the safe ones: a file's part is
+/// told by its `Content-Range`.
+const EXPOSED: &str = "x-turn-id, retry-after, content-disposition, content-range";
 const MAX_AGE: &str = "600";
 
 /// The `Origin` of a request, if it has a usable one.

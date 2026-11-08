@@ -248,6 +248,107 @@ fn the_server_prints_only_in_its_command_line() {
     }
 }
 
+/// Where the short tokens' check and its key are named in `sources` (paths as
+/// the crate's, `src/…`), as Rust's tokens (`ai_harness::source_tokens`): what
+/// breaks the rule of `a_short_token_is_checked_in_the_token_layer_alone`. The
+/// files of the tests are not read.
+fn short_token_findings(sources: &[(PathBuf, String)]) -> Vec<String> {
+    use ai_harness::source_tokens::{test_only_files, uses_of};
+    // The check, and the one place each may be named: `verify` by the token layer,
+    // what it reads the claims with by `verify`.
+    const CHECKS: &[(&str, &str, &str)] = &[("verify", "src/api.rs", "authenticate"), ("read_claims", "src/session_tokens.rs", "verify")];
+    // The key's parts and the signing, which are `session_tokens.rs`'s.
+    const KEY: &[&str] = &["signing_key", "SigningKey", "hkdf", "Hmac", "hmac", "Mac256", "rotate_key"];
+    let tests = test_only_files(sources);
+    let mut found = Vec::new();
+    let mut named: Vec<(String, String, Option<String>)> = Vec::new();
+    for (path, text) in sources.iter().filter(|(path, _)| !tests.contains(path)) {
+        let at = path.to_string_lossy().to_string();
+        let words: Vec<&str> = CHECKS.iter().map(|(word, _, _)| *word).chain(KEY.iter().copied()).collect();
+        let uses = match uses_of(text, &words) {
+            Ok(uses) => uses,
+            Err(error) => {
+                found.push(format!("{at}: is not Rust's tokens: {error}"));
+                continue;
+            }
+        };
+        for (word, within) in uses {
+            if KEY.contains(&word.as_str()) {
+                // The key is rotated by the admin's command too.
+                let allowed = at == "src/session_tokens.rs" || (word == "rotate_key" && at == "src/cli.rs");
+                if !allowed {
+                    found.push(format!("{at}: names `{word}` of the short tokens' key"));
+                }
+            } else {
+                named.push((at.clone(), word, within));
+            }
+        }
+        if at != "src/session_tokens.rs" {
+            for line in code_lines(text) {
+                if line.contains("short_token_key") || line.contains(" secrets") {
+                    found.push(format!("{at}: names the server's secrets: {}", line.trim()));
+                }
+            }
+        }
+    }
+    for (word, file, function) in CHECKS {
+        let places: Vec<String> = named.iter().filter(|(_, named, _)| named == word).map(|(at, _, within)| format!("{at} in {}", within.as_deref().unwrap_or("no function"))).collect();
+        if places != [format!("{file} in {function}")] {
+            found.push(format!("`{word}` is named in {places:?}, and only in {file} in {function} may it be"));
+        }
+    }
+    found
+}
+
+/// A short token is checked in the token layer alone (`api::authenticate`), by
+/// `session_tokens::verify`: a handler is given what the token stands for and
+/// never reads a token itself (one that did could leave out its end, its row or
+/// the token it stands on). `verify` is named once, there (a call, an import, an
+/// alias of the module, a function that relays it are each a place it is named,
+/// `session_tokens.rs` too), and what it reads the claims with (`read_claims`)
+/// once, in `verify`. The key and the signing are `session_tokens`'s: no other
+/// file names their parts or the server's secrets (the admin's command rotates
+/// the key through `rotate_key`).
+#[test]
+fn a_short_token_is_checked_in_the_token_layer_alone() {
+    let sources: Vec<(PathBuf, String)> = sources().into_iter().map(|(path, text)| (path.strip_prefix(root()).unwrap().to_path_buf(), text)).collect();
+    let found = short_token_findings(&sources);
+    assert!(found.is_empty(), "the short tokens are checked and signed in one place:\n{}", found.join("\n"));
+}
+
+/// The guard of the short tokens' check finds the ways round it: a `use` broken
+/// over lines, a space before the call, an alias of the module, a function of
+/// `session_tokens.rs` that relays the check, the key named elsewhere; and is not
+/// misled by a comment, a string or the tests.
+#[test]
+fn the_short_tokens_guard_finds_what_it_looks_for() {
+    let file = |path: &str, text: &str| (PathBuf::from(path), text.to_string());
+    let lib = file("src/lib.rs", "pub mod api;\npub mod file_api;\npub mod session_tokens;\n#[cfg(test)]\nmod guards;");
+    let layer = file("src/api.rs", "async fn authenticate() { let found = db.run(move |db| crate::session_tokens::verify(db, &token)); }\n// verify(db, x) in a comment\nfn other() { let _ = \"verify(\"; }");
+    let check = file("src/session_tokens.rs", "pub(crate) fn verify(db: &Db) -> bool { read_claims(db) }\nfn read_claims(db: &Db) -> bool { signing_key(db) }\n#[cfg(test)]\nmod tests;");
+    let tests = file("src/session_tokens/tests.rs", "fn t() { verify(db); read_claims(db); signing_key(db); }");
+    let clean = vec![lib.clone(), layer.clone(), check.clone(), tests.clone()];
+    assert_eq!(short_token_findings(&clean), Vec::<String>::new());
+    for (bypass, with) in [
+        ("a use broken over lines", vec![file("src/file_api.rs", "use crate::session_tokens::{\n    verify,\n};\nfn h() {}")]),
+        ("a space before the call", vec![file("src/file_api.rs", "fn holder() { crate::session_tokens::verify (db, presented); }")]),
+        ("an alias of the module", vec![file("src/file_api.rs", "use crate::session_tokens::{self as st};\nfn holder() { st::verify(db, presented); }")]),
+        ("the key named elsewhere", vec![file("src/file_api.rs", "fn holder() { crate::session_tokens::signing_key(conn, false); }")]),
+        ("the secrets read elsewhere", vec![file("src/file_api.rs", "fn holder() { conn.query_row(\"SELECT value FROM secrets\", [], f); }")]),
+    ] {
+        let mut sources = clean.clone();
+        sources.extend(with);
+        assert!(!short_token_findings(&sources).is_empty(), "{bypass} was not found");
+    }
+    let mut relayed = clean.clone();
+    relayed[2] = file("src/session_tokens.rs", "pub(crate) fn verify(db: &Db) -> bool { read_claims(db) }\nfn read_claims(db: &Db) -> bool { true }\npub fn looks_good(db: &Db) -> bool { verify(db) }");
+    relayed.push(file("src/file_api.rs", "fn holder() { crate::session_tokens::looks_good(db); }"));
+    assert!(!short_token_findings(&relayed).is_empty(), "a relay in session_tokens.rs was not found");
+    let mut skipped = clean.clone();
+    skipped[1] = file("src/api.rs", "async fn other() { crate::session_tokens::verify(db, &token); }");
+    assert!(!short_token_findings(&skipped).is_empty(), "a check outside the token layer was not found");
+}
+
 /// ffmpeg reads what it is given through the converters' input guard
 /// (`Converter::ffmpeg_input`: the demuxers that open no other file or address,
 /// and the `fd` protocol alone), as AI-Router's tree holds it

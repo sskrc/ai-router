@@ -34,8 +34,15 @@ struct Log {
 
 pub struct LiveTurn {
     pub id: String,
-    /// Whose the turn is to follow: the token.
+    /// Whose the turn is to follow: the token, or a short token's end user
+    /// (`tokens::owner_of`).
     pub holder: String,
+    /// The token whose turns it is counted among (`Turns::admit`): a short
+    /// token's turn is its token's.
+    pub token: String,
+    /// The end user it runs for (a short token's, or the one the app named), whose
+    /// turns it is counted among too; none: the token's own.
+    pub end_user: Option<String>,
     pub stop: CancellationToken,
     log: Mutex<Log>,
     wake: Notify,
@@ -44,8 +51,8 @@ pub struct LiveTurn {
 }
 
 impl LiveTurn {
-    pub fn new(id: String, holder: String) -> Arc<Self> {
-        Arc::new(Self { id, holder, stop: CancellationToken::new(), log: Mutex::default(), wake: Notify::new(), waiting: Mutex::default() })
+    pub fn new(id: String, holder: String, token: String, end_user: Option<String>) -> Arc<Self> {
+        Arc::new(Self { id, holder, token, end_user, stop: CancellationToken::new(), log: Mutex::default(), wake: Notify::new(), waiting: Mutex::default() })
     }
 
     /// Adds an event to the log, numbered (`seq`). Returns its number.
@@ -164,7 +171,7 @@ mod tests {
     /// order, and ends when the turn does; `after` skips what it has.
     #[tokio::test]
     async fn a_reader_gets_the_log_and_what_follows() {
-        let turn = LiveTurn::new("t".into(), "o".into());
+        let turn = LiveTurn::new("t".into(), "o".into(), "o".into(), None);
         turn.emit(json!({"type": "turn_started"}));
         turn.emit(json!({"type": "content", "content": "a"}));
         let late = turn.clone();
@@ -184,7 +191,7 @@ mod tests {
     /// An answer reaches the call that waits for it, once.
     #[tokio::test]
     async fn an_answer_reaches_the_call_that_waits() {
-        let turn = LiveTurn::new("t".into(), "o".into());
+        let turn = LiveTurn::new("t".into(), "o".into(), "o".into(), None);
         let waiting = turn.await_answer("c1");
         assert!(!turn.answer("other", HostToolOutcome::done("x")));
         assert!(turn.answer("c1", HostToolOutcome::done("ok")));

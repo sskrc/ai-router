@@ -3,6 +3,7 @@
 //! and never on the backend, it names none of the backend's types, and it reads
 //! no environment variable but through `ai_router_core::env`.
 
+use crate::source_tokens::{alias_pairs, followed, ident_at, is_punct, word};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -321,80 +322,6 @@ fn chat_sources() -> Vec<(PathBuf, String)> {
         }
     }
     sources
-}
-
-/// A word of a source as Rust reads it: a raw identifier (`r#tool_policy`) is
-/// the word it escapes.
-fn word(ident: &proc_macro2::Ident) -> String {
-    let text = ident.to_string();
-    text.strip_prefix("r#").map(str::to_string).unwrap_or(text)
-}
-
-fn is_punct(token: Option<&proc_macro2::TokenTree>, c: char) -> bool {
-    matches!(token, Some(proc_macro2::TokenTree::Punct(punct)) if punct.as_char() == c)
-}
-
-fn ident_at(tokens: &[proc_macro2::TokenTree], at: usize) -> Option<String> {
-    match tokens.get(at) {
-        Some(proc_macro2::TokenTree::Ident(ident)) => Some(word(ident)),
-        _ => None,
-    }
-}
-
-/// The aliases a source's `use` and `extern crate` items make, each with what
-/// it names: `(a, b)` for `a as b`, and for `a::{self as b}`. Read off the
-/// source's Rust tokens, in a macro's body too. `Err`: the source is not Rust's
-/// tokens.
-fn alias_pairs(source: &str) -> Result<Vec<(String, String)>, String> {
-    use proc_macro2::{Delimiter, TokenStream, TokenTree};
-    use std::str::FromStr;
-    /// `in_use`: the stream is a `use` item's group; `prefix`: the path the group is under.
-    fn walk(stream: TokenStream, in_use: bool, prefix: Option<String>, out: &mut Vec<(String, String)>) {
-        let tokens: Vec<TokenTree> = stream.into_iter().collect();
-        let mut in_item = in_use;
-        for (at, token) in tokens.iter().enumerate() {
-            match token {
-                TokenTree::Ident(ident) => {
-                    let named = word(ident);
-                    if !in_item && (named == "use" || (named == "extern" && ident_at(&tokens, at + 1).as_deref() == Some("crate"))) {
-                        in_item = true;
-                    } else if in_item && ident_at(&tokens, at + 1).as_deref() == Some("as") {
-                        let named = if named == "self" { prefix.clone() } else { Some(named) };
-                        if let (Some(named), Some(alias)) = (named, ident_at(&tokens, at + 2)) {
-                            out.push((named, alias));
-                        }
-                    }
-                }
-                TokenTree::Punct(punct) if punct.as_char() == ';' && !in_use => in_item = false,
-                TokenTree::Group(group) if in_item && group.delimiter() == Delimiter::Brace => {
-                    let prefix = (at >= 3 && is_punct(tokens.get(at - 1), ':') && is_punct(tokens.get(at - 2), ':')).then(|| ident_at(&tokens, at - 3)).flatten();
-                    walk(group.stream(), true, prefix, out);
-                }
-                TokenTree::Group(group) => walk(group.stream(), false, None, out),
-                _ => {}
-            }
-        }
-    }
-    let mut pairs = Vec::new();
-    walk(TokenStream::from_str(source).map_err(|error| error.to_string())?, false, None, &mut pairs);
-    Ok(pairs)
-}
-
-/// The names `start` go by once every alias of `pairs` is followed: an alias
-/// of an alias is one too (`use ai_contract as c; use c as d;`).
-fn followed(start: HashSet<String>, pairs: &[(String, String)]) -> HashSet<String> {
-    let mut names = start;
-    loop {
-        let before = names.len();
-        for (named, alias) in pairs {
-            if names.contains(named) {
-                names.insert(alias.clone());
-            }
-        }
-        if names.len() == before {
-            return names;
-        }
-    }
 }
 
 /// The names a manifest gives the package `package` (`ai-contract`): its own

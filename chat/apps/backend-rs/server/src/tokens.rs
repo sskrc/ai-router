@@ -46,6 +46,30 @@ pub fn end_user_name(text: &str) -> Option<String> {
     (!name.is_empty() && name.chars().count() <= MAX_END_USER_CHARS && !name.chars().any(char::is_control)).then(|| name.to_string())
 }
 
+/// An end user's name as a header (`X-AI-End-User`) or a query (`?end_user=`)
+/// carries it: UTF-8, percent-encoded (`encodeURIComponent`), so a name of any
+/// script fits. `%XX` is the byte and the rest is itself (a `+` is a `+`, never a
+/// space), then the one form of a name ([`end_user_name`]). `None`: a `%` not
+/// followed by two hex digits, bytes that are not UTF-8, or not a name. The one
+/// reader of an encoded name, so a name revoked by a query is the name a header
+/// gave.
+pub fn end_user_encoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let digits = bytes.get(at + 1..at + 3).filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))?;
+            out.push(u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    end_user_name(&String::from_utf8(out).ok()?)
+}
+
 /// The holder of `end_user` of the token `token_id` (none: the token's own):
 /// whose a turn and its cards are.
 pub fn holder_of(token_id: &str, end_user: Option<&str>) -> String {
@@ -55,11 +79,19 @@ pub fn holder_of(token_id: &str, end_user: Option<&str>) -> String {
     }
 }
 
-/// The holder a token is when it names no end user: who may follow, stop and
-/// answer its turns. A short token's end user (C5) will be part of it.
+/// The holder a token is when the request names no end user: who may follow,
+/// stop and answer its turns. A short token is its end user's
+/// (`TokenRecord::own_end_user`): a page holding one does not reach the turns of
+/// another user, nor the app's.
 pub fn owner_of(token: &TokenRecord) -> String {
-    holder_of(&token.id, None)
+    holder_of(&token.id, token.own_end_user())
 }
+
+/// A request of a short token that names an end user who is not the token's
+/// (`TokenRecord::end_user_for`): refused, never read as the token's own user
+/// (`403 end_user_mismatch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotItsUser;
 
 /// The AI-Router token bound to a chat token: sent to AI-Router as it is, and
 /// never shown. Its `Debug` says nothing, so it does not reach a log by being
@@ -90,7 +122,9 @@ impl std::fmt::Debug for RouterToken {
     }
 }
 
-/// A token as the database holds it: no secret of its own in it.
+/// A token as the database holds it: no secret of its own in it. A short token
+/// (`session_tokens`) is the token it stands on, its policy narrowed, with what
+/// it was signed for (`short`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TokenRecord {
     pub id: String,
@@ -101,6 +135,42 @@ pub struct TokenRecord {
     pub router_token: Option<RouterToken>,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// A short token's own: none for a token an admin made.
+    pub short: Option<ShortToken>,
+}
+
+/// What a short token was signed for, besides its narrowing (which is in its
+/// policy): its own id, the end user it is for, when it ends. Not the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortToken {
+    pub id: String,
+    pub end_user: String,
+    /// Seconds since the epoch.
+    pub expires_at: i64,
+}
+
+impl TokenRecord {
+    /// The end user a short token is for (signed in it); none for a token an
+    /// admin made.
+    pub fn own_end_user(&self) -> Option<&str> {
+        self.short.as_ref().map(|short| short.end_user.as_str())
+    }
+
+    /// Who within the token a request is for: the one place that decides it
+    /// (whose a turn, its cards and the files are, who AI-Router is told the turn
+    /// is for). A token an admin made acts for the end user the request names
+    /// (`end_user`, `X-AI-End-User`), or for itself. A short token acts for its own
+    /// end user only: a request that names no one is the token's user's, one that
+    /// names the same user is too, and one that names another is refused
+    /// ([`NotItsUser`]), so a page holding a user's token cannot act as another
+    /// user, and an app that names a user by mistake is told.
+    pub fn end_user_for<'a>(&'a self, named: Option<&'a str>) -> std::result::Result<Option<&'a str>, NotItsUser> {
+        match (self.own_end_user(), named) {
+            (Some(own), Some(named)) if own != named => Err(NotItsUser),
+            (Some(own), _) => Ok(Some(own)),
+            (None, named) => Ok(named),
+        }
+    }
 }
 
 /// A new token's secret, shown once. Its `Debug` says nothing.
@@ -135,7 +205,7 @@ fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<(TokenRecord, String)>
     let policy = serde_json::from_str::<Policy>(&policy).map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
     let router_token: Option<String> = row.get(4)?;
     Ok((
-        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, router_token: router_token.map(RouterToken), created_at: row.get(5)?, revoked_at: row.get(6)? },
+        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, router_token: router_token.map(RouterToken), created_at: row.get(5)?, revoked_at: row.get(6)?, short: None },
         row.get(2)?,
     ))
 }
@@ -154,7 +224,7 @@ pub fn create(db: &Db, name: &str, policy: Policy, router_token: Option<RouterTo
     }
     policy.validate()?;
     let secret = generate();
-    let mut record = TokenRecord { id: crate::util::random_hex(ID_HEX_DIGITS / 2), name: name.to_string(), policy, router_token, created_at: now_ms(), revoked_at: None };
+    let mut record = TokenRecord { id: crate::util::random_hex(ID_HEX_DIGITS / 2), name: name.to_string(), policy, router_token, created_at: now_ms(), revoked_at: None, short: None };
     let policy_json = serde_json::to_string(&record.policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -213,11 +283,15 @@ fn change_live(db: &Db, which: &str, change: impl FnOnce(&rusqlite::Transaction<
     })
 }
 
-/// Revoke the live token whose id or name is `which`.
+/// Revoke the live token whose id or name is `which`, and every short token it
+/// made with it: a short token stands on a live token, and is refused once it
+/// does not (`session_tokens::verify` looks again at each request); their rows go
+/// in the same transaction.
 pub fn revoke(db: &Db, which: &str) -> Result<TokenRecord> {
     change_live(db, which, |tx, record| {
         let now = now_ms();
         tx.execute("UPDATE tokens SET revoked_at = ?1 WHERE id = ?2", params![now, record.id])?;
+        tx.execute("DELETE FROM session_tokens WHERE token = ?1", [&record.id])?;
         record.revoked_at = Some(now);
         Ok(())
     })
@@ -250,6 +324,13 @@ pub fn set_router_token(db: &Db, which: &str, router_token: RouterToken) -> Resu
 /// step, so a token revoked in the middle of a turn ends it.
 pub fn is_live(db: &Db, id: &str) -> bool {
     db.with(|conn| Ok(conn.query_row("SELECT revoked_at IS NULL FROM tokens WHERE id = ?1", [id], |row| row.get::<_, bool>(0)).unwrap_or(false))).unwrap_or(false)
+}
+
+/// The live token whose id is `id`, read on `conn` (a short token's check, in
+/// its transaction): none for one that is revoked or never was.
+pub fn live_by_id(conn: &Connection, id: &str) -> Result<Option<TokenRecord>> {
+    let found = conn.query_row(&format!("SELECT {COLUMNS} FROM tokens WHERE id = ?1 AND revoked_at IS NULL"), [id], record_of).optional()?;
+    Ok(found.map(|(record, _)| record))
 }
 
 /// The live token `presented` is, if it is one. The presented token is hashed

@@ -27,32 +27,51 @@ pub struct Refused {
     pub retry_after_seconds: u64,
 }
 
+/// The start of each token's current minute, and what it counted in it.
+type Minutes = Mutex<HashMap<String, (Instant, u32)>>;
+
 #[derive(Default)]
 pub struct Limits {
-    /// The start of the token's current minute, and the turns in it.
-    minutes: Mutex<HashMap<String, (Instant, u32)>>,
+    /// The turns of each token's minute: a short token's are its token's.
+    minutes: Minutes,
+    /// The short tokens each token made in its minute, apart from its turns.
+    short_tokens: Minutes,
     /// The start of an address's current window of refused tokens, and how many were refused in it.
     auth_failures: Mutex<HashMap<std::net::IpAddr, (Instant, u32)>>,
 }
 
+/// Count one of the token `token_id`'s in its current minute of `minutes`,
+/// unless it has `limit` in it already.
+fn count_in_minute(minutes: &Minutes, token_id: &str, limit: u32) -> Result<(), Refused> {
+    let now = Instant::now();
+    let mut minutes = minutes.lock();
+    if minutes.len() > 4096 {
+        minutes.retain(|_, (started, _)| now.duration_since(*started) < MINUTE);
+    }
+    let (started, count) = minutes.entry(token_id.to_string()).or_insert((now, 0));
+    if now.duration_since(*started) >= MINUTE {
+        (*started, *count) = (now, 0);
+    }
+    if *count >= limit {
+        let left = MINUTE.saturating_sub(now.duration_since(*started));
+        return Err(Refused { code: "rate_limited", retry_after_seconds: left.as_secs_f64().ceil().max(1.0) as u64 });
+    }
+    *count += 1;
+    Ok(())
+}
+
 impl Limits {
     /// Count a turn of the token `token_id` against its minute (`rate_per_minute`).
+    /// A short token's turn is counted as its token's: the token's id is the one given.
     pub fn admit(&self, token_id: &str, limit: u32) -> Result<(), Refused> {
-        let now = Instant::now();
-        let mut minutes = self.minutes.lock();
-        if minutes.len() > 4096 {
-            minutes.retain(|_, (started, _)| now.duration_since(*started) < MINUTE);
-        }
-        let (started, count) = minutes.entry(token_id.to_string()).or_insert((now, 0));
-        if now.duration_since(*started) >= MINUTE {
-            (*started, *count) = (now, 0);
-        }
-        if *count >= limit {
-            let left = MINUTE.saturating_sub(now.duration_since(*started));
-            return Err(Refused { code: "rate_limited", retry_after_seconds: left.as_secs_f64().ceil().max(1.0) as u64 });
-        }
-        *count += 1;
-        Ok(())
+        count_in_minute(&self.minutes, token_id, limit)
+    }
+
+    /// Count a short token the token `token_id` makes against a minute of its own,
+    /// of as many as its turns (`rate_per_minute`): an app makes a short token for
+    /// a user now and then, and a flood of names is not let fill the table of them.
+    pub fn admit_short_token(&self, token_id: &str, limit: u32) -> Result<(), Refused> {
+        count_in_minute(&self.short_tokens, token_id, limit)
     }
 
     /// Whether `address` has used up its refused tokens of this minute: the seconds until its minute

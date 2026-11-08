@@ -1,5 +1,5 @@
-// The short tokens are AI-Router's until the chat server makes them (C5, P2 of chat-product-split-2026-11-07.md): their types are the AI types'.
-import type { Narrowing, SessionTokenResponse } from '@sskrc/ai-router-types/turn';
+// The short tokens are the chat server's (C5 of chat-product-split-2026-11-07.md); the client's name and where it points are P2's.
+import type { Narrowing, SessionTokenResponse } from '@sskrc/chat-types/sessionTokens';
 import type { AiRouterClient } from './client.js';
 
 export interface SessionTokensOptions {
@@ -10,10 +10,10 @@ export interface SessionTokensOptions {
   /**
    * How much narrower than the app's own token a user's is: required, so that the width of what is given
    * out is a choice and not what happens when nothing is said. `'inherit'` is the app's own width (what
-   * the router calls an empty `narrow`): use it only where the user may have all that the app's token
-   * has. Whatever this says, a short token never reads the router's own state, never has the origins of
-   * `cors_origins`, and skips confirmation as the app's token does unless `skip_confirmation: false` is
-   * said here (say it for a token a screen holds).
+   * the chat server calls an empty `narrow`): use it only where the user may have all that the app's token
+   * has. Whatever this says, a short token is never an admin's, is counted among the app's token's turns
+   * (its `rate_per_minute` and `concurrency`), and skips no confirmation unless `skip_confirmation: true`
+   * is said here (on an app's token that may).
    */
   narrow: Narrowing | 'inherit';
   /** The clock, in seconds since the epoch (tests). */

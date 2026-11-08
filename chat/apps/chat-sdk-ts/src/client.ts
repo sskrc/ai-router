@@ -1,5 +1,5 @@
-// The short tokens are AI-Router's until the chat server makes them (C5, P2 of chat-product-split-2026-11-07.md): their types are the AI types'.
-import type { SessionTokenRequest, SessionTokenResponse } from '@sskrc/ai-router-types/turn';
+// The short tokens are the chat server's (C5 of chat-product-split-2026-11-07.md); the client's name and where it points are P2's.
+import type { SessionTokenRequest, SessionTokenResponse } from '@sskrc/chat-types/sessionTokens';
 import type { FileObject, HostResult, HostResultAnswer, StopAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
 import { AiRouterError, errorFromResponse, unreachable } from './errors.js';
 import { readSse } from './sse.js';
@@ -9,7 +9,7 @@ export interface AiRouterClientOptions {
   /** Where the router is (`https://ai.example.com`); a trailing slash is fine. */
   baseUrl: string;
   /**
-   * The token (`air_…` of the app, `airs_…` of a short one). It is sent to this URL only.
+   * The token (the app's own, or a short one of the chat server's, `aics_…`). It is sent to this URL only.
    * The app's own token stays on the server: the browser is given a short one (`SessionTokens`).
    */
   token: string;

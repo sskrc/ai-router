@@ -77,24 +77,28 @@ pub struct Holder {
 }
 
 impl Holder {
-    /// The holder `token`'s request names: the token's own, or its end user's.
-    /// The one place a holder is made of a token. A short token's end user is its
-    /// own whatever the request names, and its narrowing may make its room smaller
-    /// than the token's (C5).
-    pub fn of(token: &TokenRecord, end_user: Option<&str>) -> Self {
+    /// The holder `token`'s request names (`named`): the token's own, or its end
+    /// user's. The one place a holder is made of a token. A short token's end user
+    /// is its own (`TokenRecord::end_user_for`: a request that names another is
+    /// refused), and its narrowing makes the user's room no more than it said
+    /// (`narrow.files_bytes`, which the narrowed policy carries as
+    /// `files_bytes_per_user`); the token's room, which every holder of the token
+    /// shares, stays the token's.
+    pub fn of(token: &TokenRecord, named: Option<&str>) -> std::result::Result<Self, crate::tokens::NotItsUser> {
+        let end_user = token.end_user_for(named)?;
         let policy = &token.policy;
         // An end user's room is the policy's for one user (`files_bytes_per_user`); the token's own is the token's.
         let room = match end_user {
             Some(_) => policy.files_bytes_per_user.unwrap_or(policy.files_bytes).min(policy.files_bytes),
             None => policy.files_bytes,
         };
-        Self {
+        Ok(Self {
             token: token.id.clone(),
             key: holder_of(&token.id, end_user),
             room,
             token_room: policy.files_bytes,
             ttl_ms: i64::try_from(policy.files_ttl_seconds).unwrap_or(i64::MAX).saturating_mul(1000),
-        }
+        })
     }
 }
 

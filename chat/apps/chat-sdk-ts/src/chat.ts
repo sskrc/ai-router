@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatAttachmentRow, MessageStatus, SessionDetailResponse, ThinkingLevel } from '@sskrc/chat-types/chatApi';
-import type { Narrowing } from '@sskrc/ai-router-types/turn';
+import type { Narrowing } from '@sskrc/chat-types/sessionTokens';
 import type { FileObject, QuestionAnswer, TurnBody, TurnStreamEvent } from '@sskrc/chat-types/turn';
 import { AiRouterClient, type FileData, type TurnStream } from './client.js';
 import { Conversations, type CardOutcome } from './conversations.js';
@@ -59,12 +59,12 @@ export interface ScreenTurnRequest {
 }
 
 /**
- * What a user's short token keeps of the app's when `ChatBackend` is not told otherwise: the
- * language model, none of the router's own tools or MCP servers, and no skipping of confirmation
- * (the user's "full access" and "always allow" are refused by the router). A chat whose assistant uses
+ * What a user's short token keeps of the app's when `ChatBackend` is not told otherwise: the app's
+ * connections (the models), none of the chat's own tools or MCP servers, and no skipping of
+ * confirmation (the user's "full access" and "always allow" are refused). A chat whose assistant uses
  * the app's own tools (which run here, in the server) and asks before it changes anything needs no more.
  */
-export const CHAT_NARROWING: Narrowing = { services: ['llm'], tools: [], mcp_servers: [], skip_confirmation: false };
+export const CHAT_NARROWING: Narrowing = { tools: {}, mcp_servers: [], skip_confirmation: false };
 
 /** What a turn is given beyond the user's message: the app's own say in it. */
 export type TurnExtras = Partial<Pick<TurnBody, 'instructions' | 'app_prompt' | 'builtin' | 'priority' | 'tools' | 'thinking' | 'thinking_level' | 'approval_mode'>>;

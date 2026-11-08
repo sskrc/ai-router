@@ -25,10 +25,10 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 /// Who a turn runs for: the token, and the end user the caller named (whose
-/// cards are theirs alone). A short token's end user will be its own whatever
-/// the request names (C5).
-pub fn turn_owner(token: &TokenRecord, end_user: Option<&str>) -> String {
-    crate::tokens::holder_of(&token.id, end_user)
+/// cards are theirs alone). A short token's is its own end user
+/// (`TokenRecord::end_user_for`): a request that names another is refused.
+pub fn turn_owner(token: &TokenRecord, end_user: Option<&str>) -> Result<String, crate::tokens::NotItsUser> {
+    Ok(crate::tokens::holder_of(&token.id, token.end_user_for(end_user)?))
 }
 
 fn new_turn_id() -> String {
@@ -89,6 +89,9 @@ struct Held {
 pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision: Option<Decision>, of_turn: Option<&str>) -> Result<Response, ApiError> {
     let turns = state.turns.clone();
     let policy = token.policy.clone();
+    // Who the turn is for: the end user the request names, or a short token's own
+    // (one that names another is refused before anything else).
+    let end_user = token.end_user_for(body.end_user.as_deref())?.map(str::to_string);
     // A caller may have the turn run what asks first without a click only if the
     // token says so: a request for it is refused, not run as if it were not made
     // (RS-2).
@@ -101,6 +104,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     if class == LeaseClass::Batch {
         return Err(invalid("batch_not_supported"));
     }
+    // A short token's turn is its token's: counted in the token's minute.
     state.limits.admit(&token.id, policy.rate_per_minute).map_err(|refused| ApiError::new(StatusCode::TOO_MANY_REQUESTS, refused.code).retry_after(refused.retry_after_seconds))?;
     // A token just made calls no model: the operator names its connections.
     if policy.connections.is_empty() {
@@ -109,7 +113,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     // The files a caller gives a turn are its holder's in the chat's store (the
     // token's, or the end user's it names): another's is not found, refused before
     // anything is asked of anyone.
-    let holder = Holder::of(&token, body.end_user.as_deref());
+    let holder = Holder::of(&token, end_user.as_deref())?;
     let mut given: Vec<FileRecord> = Vec::with_capacity(body.input.files.len());
     for file_id in &body.input.files {
         let record = state.files.get(&holder.key, bare_id(file_id)).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?;
@@ -118,7 +122,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         }
     }
 
-    let owner = turn_owner(&token, body.end_user.as_deref());
+    let owner = turn_owner(&token, end_user.as_deref())?;
     let user = turns.users.enter(&owner);
     // The token as a holder of its own, for the cap on its runs of the model's code, whatever end users it names.
     let group = turns.users.enter(&format!("group:{}", token.id));
@@ -131,10 +135,10 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         return Err(invalid("host_tool_name_taken"));
     }
     let mut own = ChatOwn { tools: None, specs: super::media::specs(), rules: body.app_prompt.clone(), group: Some(group.uid()) };
-    // The built-in tools (section 3): the token's step (a short token's narrowing
-    // of it comes with C5), cut to the request's `builtin`, over the MCP servers of
-    // the machine; the machine's switches are the harness's rows' and the
-    // server's own tools' (`media`).
+    // The built-in tools (section 3): the token's step (or a short token's
+    // narrowing of it, which its policy is), cut to the request's `builtin`, over
+    // the MCP servers of the machine; the machine's switches are the harness's
+    // rows' and the server's own tools' (`media`).
     let mcp_tools = super::settings::mcp_tool_names(&turns.chat.mcp, body.builtin.as_deref()).await;
     let tool_policy = tool_policy(&policy.access(), body.builtin.as_deref(), &configured_servers(&turns), &own.specs, &mcp_tools).map_err(|_| invalid("invalid_builtin"))?;
 
@@ -149,7 +153,9 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
         }
     }
 
-    let live = LiveTurn::new(id.clone(), crate::tokens::owner_of(&token));
+    // Followed, stopped and answered by its holder (a short token's turn by its end
+    // user's short tokens alone), counted among its token's.
+    let live = LiveTurn::new(id.clone(), crate::tokens::owner_of(&token), token.id.clone(), end_user.clone());
     let (events, receiver) = mpsc::channel::<Value>(256);
     let remote = Arc::new(RemoteHost::new(body.tools.clone(), live.clone(), events.clone()));
     let callers = HostToolSet::new(vec![remote]).map_err(|error| invalid(error.code()))?;
@@ -158,7 +164,7 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     // has the model, last: the checks above ask nobody. AI-Router is asked only
     // when the turn may use it; a turn whose model is on another connection goes
     // on when AI-Router does not answer, without its tools.
-    let ask = super::upstream::TurnAsk { token: &token, end_user: body.end_user.as_deref(), class };
+    let ask = super::upstream::TurnAsk { token: &token, end_user: end_user.as_deref(), class };
     let router = match uses_router(&turns, &policy, &tool_policy) {
         true => Some(super::upstream::router_for(&turns, &ask).await),
         false => None,
@@ -196,15 +202,18 @@ pub async fn start(state: AppState, token: TokenRecord, body: TurnBody, decision
     }
 
     // Counted and taken in one step, with nothing awaited since: turns that
-    // start at once do not pass `max_running` or the token's `concurrency`
-    // together, and a turn holds its place until it ends.
-    match turns.admit(live.clone(), policy.concurrency) {
+    // start at once do not pass `max_running`, the token's `concurrency` or its
+    // end user's `concurrency_per_user` together, and a turn holds its place until
+    // it ends. A short token's turns are counted among its token's
+    // (`LiveTurn::token`) and its end user's.
+    match turns.admit(live.clone(), policy.concurrency, policy.user_concurrency()) {
         Ok(()) => {}
         Err(super::Full::Machine) => return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "busy").retry_after(5)),
-        Err(super::Full::Token) => return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_running").retry_after(1)),
+        // The token's, or the end user's of it: the caller waits either way.
+        Err(super::Full::Token | super::Full::User) => return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_running").retry_after(1)),
     }
     let stream = live.events(None);
-    let run = Run { state: state.clone(), live: live.clone(), ctx, models, hosts, files, body, decision, uid: user.uid(), class, token_id: token.id.clone() };
+    let run = Run { state: state.clone(), live: live.clone(), ctx, models, hosts, files, body, decision, uid: user.uid(), class, token_id: token.id.clone(), short: token.short.clone() };
     tokio::spawn(async move {
         let held = Held { _user: user, _group: group };
         run.go(receiver, events).await;
@@ -249,6 +258,8 @@ struct Run {
     uid: u32,
     class: LeaseClass,
     token_id: String,
+    /// The short token the turn was started with, if it was.
+    short: Option<crate::tokens::ShortToken>,
 }
 
 impl Run {
@@ -268,10 +279,15 @@ impl Run {
             live.end();
         });
         let control = self.live.stop.clone();
-        // A token revoked in the middle of a turn ends it, before its next step or tool.
+        // A token revoked in the middle of a turn ends it, before its next step or
+        // tool; so does the short token it was started with, revoked (one that runs
+        // out meanwhile does not: it held when the turn began).
         let alive = {
-            let (db, id) = (self.state.db.clone(), self.token_id.clone());
-            Arc::new(move || crate::tokens::is_live(&db, &id)) as SessionAlive
+            let (db, id, short) = (self.state.db.clone(), self.token_id.clone(), self.short.clone());
+            Arc::new(move || match &short {
+                Some(short) => crate::session_tokens::still_holds(&db, &id, short),
+                None => crate::tokens::is_live(&db, &id),
+            }) as SessionAlive
         };
         run_turn_bound(control, Some(alive), self.run(&events)).await;
         let _ = events.send(json!({"type": "__end"})).await;

@@ -8,6 +8,7 @@
     "./chatJobs": "./src/chatJobs.generated.ts",
     "./chatTools": "./src/chatTools.generated.ts",
     "./hostTools": "./src/hostTools.generated.ts",
+    "./sessionTokens": "./src/sessionTokens.generated.ts",
     "./turn": "./src/turn.generated.ts"
   },
   "scripts": {

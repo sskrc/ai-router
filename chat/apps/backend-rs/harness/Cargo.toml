@@ -24,8 +24,9 @@ path = "src/lib.rs"
 # (`ai-host-contract`) and of the chat server (`turns::ts_tests`).
 ts = ["dep:ts-rs", "ai-host-contract/ts"]
 # The helpers the backend's tests of the loop use (a loop of a test's own, the
-# MCP server of a test, the tools of a test).
-test-support = []
+# MCP server of a test, the tools of a test), and the reader of the chat's
+# sources the guards of the chat's crates share (`source_tokens`).
+test-support = ["dep:proc-macro2"]
 
 [dependencies]
 # Read from AI-Router's tree until B1 copies the foundations it is read for into
@@ -63,6 +64,8 @@ libc = "0.2"
 users = "0.11"
 sha1 = "0.10"
 rust-mcp-sdk = { version = "0.10.0", default-features = false, features = ["client", "server", "stdio", "sse", "streamable-http"] }
+# The guards' reader of the sources (`source_tokens`), for the tests of the chat's crates.
+proc-macro2 = { version = "1", optional = true }
 
 [dev-dependencies]
 axum = "0.7.5"

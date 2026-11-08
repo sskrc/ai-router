@@ -41,20 +41,65 @@ C1 で AI-Router のターン API (`apps/backend-rs/router/src/turns`) から写
 | `POST /v1/turns/{id}/decisions` | 確認待ちのカード・`ask_user` への答え。続きのターンを流す |
 | `POST /v1/turns/{id}/stop` | 走っているターンを止める |
 | `GET /v1/capabilities`・`GET /v1/models` | まだ無い (C6)。`501 not_yet` |
-| `POST /v1/session-tokens` | まだ無い (C5)。`501 not_yet` |
+| `POST /v1/session-tokens` | 利用者 1 人の短いトークンを作る (下の「短いトークン」)。アプリのトークンだけ |
+| `DELETE /v1/session-tokens/{id}`・`DELETE /v1/session-tokens?end_user=<名前>` | 短いトークンを 1 つ・その利用者の全部を取り消す。アプリのトークンだけ |
 | `POST /v1/files` | チャットのファイルを置く (multipart の `file`)。答えの `id` を、ターンの `input.files` とアプリのツールの結果の `files` に書く |
 | `GET /v1/files`・`GET /v1/files/{id}` | 持ち主のファイルの一覧 (新しい順、200 件まで。それより多ければ `has_more: true`)・1 つ |
 | `GET /v1/files/{id}/content` | 中身。`Range: bytes=…` (1 つ) なら `206` |
 | `DELETE /v1/files/{id}` | 消す |
 
-`/healthz` のほかは、`Authorization: Bearer <チャットのトークン>` が要ります。AI-Router のトークンでは通りません。
+`/healthz` のほかは、`Authorization: Bearer <チャットのトークン>` (アプリのトークン `aic_…` か、短いトークン `aics_…`) が要ります。AI-Router のトークンでは通りません。トークンは `Authorization` の見出しだけから読みます (URL の問い合わせ・cookie は読まない)。
+
+### 短いトークン (C5)
+
+アプリのサーバーが、利用者の画面に渡すためのトークンを作ります。画面は、それでチャットサーバーを直に呼べます (アプリのトークンは、アプリのサーバーの外に出ません)。AI-Router の短いトークン (`router/src/session_tokens.rs`) を写して、チャットのものにしました。
+
+```bash
+curl -s -X POST $CHAT/v1/session-tokens -H "Authorization: Bearer $APP_TOKEN" -H 'content-type: application/json' \
+  -d '{"end_user": "alice", "ttl_seconds": 1800, "narrow": {"tools": {"providers": {"builtin:agent": true}}, "files_bytes": 1048576, "cors_origins": ["https://app.example.com"]}}'
+# {"token": "aics_1.…", "id": "…", "end_user": "alice", "expires_at": 1793506425, "ttl_seconds": 1800}
+```
+
+- **作れるもの。** アプリのトークン (管理者が作ったもの) だけが作り、取り消せます。短いトークンは短いトークンを作れず、取り消せません (`403 session_token_not_allowed`)。
+- `end_user` (必須): 利用者の名 (ターンの `end_user` と同じ決まり: 前後の空白を除いて 1〜256 文字・制御文字なし)。`ttl_seconds`: 1〜86,400 (既定 3,600)。
+- `narrow`: アプリのトークンより狭いところ。書かない欄はトークンのまま (`skip_confirmation` だけは、書かなければ `false`)。トークンより広いものを書くと `400 narrowing_widens` で、作りません。
+
+  | 欄 | 狭め方 |
+  | --- | --- |
+  | `connections`・`mcp_servers`・`cors_origins` | トークンの一覧の一部 (`[]` で無し)。トークンの順で、同じものは 1 つ |
+  | `tools` | トークンの `tools` と同じ形 (`ToolGrant`: `providers` の on/off と `tools` のツールごとの off)。書いていない組み込みの提供元は off。両方が持つものだけが残る (組み込みツールの 4 段の 3、`ToolAccess::narrow`) |
+  | `skip_confirmation` | `true` と書けるのは、トークンが `true` のときだけ |
+  | `files_bytes` | その利用者が置ける量。トークンが 1 人の利用者に許す量 (`files_bytes_per_user`) 以下。トークン全部の量 (`files_bytes`) は変わらず、ほかの利用者と分け合う |
+  | `files_ttl_seconds` | トークンの値以下 (1 以上) |
+  | `concurrency_per_user` | その利用者のターンが同時にいくつまで走るか。トークンが 1 人に許す数以下 (1 以上) |
+
+  トークンのターンの数と 1 分の数 (`concurrency`・`rate_per_minute`) は狭めません。短いトークンのターンは、トークンのターンとして数え (利用者が何人でも、トークンの数を分け合う)、その利用者のターンとしても数えます (`concurrency_per_user`)。
+- **利用者に決まる。** 短いトークンの要求は、その利用者のものです。ファイルの道の `X-AI-End-User`・ターンの `end_user` は、書かないか同じ利用者なら通り、別の利用者を書くと `403 end_user_mismatch` で断ります (画面から別の利用者を名乗れない。読み替えて黙って通すと、アプリの誤りが見えないため)。ターン・カード・ファイルは `<トークン>/<利用者>` の持ち主のもので、ターンの流れ・止める・`host-results` は、同じ利用者の短いトークンだけが使えます (ほかの利用者の短いトークンからも、アプリのトークンからも `404 turn_not_found`)。AI-Router には、その利用者の名を送ります (`metadata.user_id`)。
+- **形と署名。** `aics_1.<主張>.<印>`。主張 (短いトークンの id・元のトークンの id・利用者・終わる時刻・鍵の世代・狭め方) を JSON にして URL に使える base64 にし、`aics_1.<主張>` の全体に HMAC-SHA256 の印を付けます。どの部分も印の外にありません。方式は 1 つに決まっていて、トークンの中に方式を書く欄はありません (取り違えようがない)。印の比べ方は定数時間です。4,096 文字まで。
+- **鍵。** `chat.db` (0600) の秘密 `short_token_key` (32 バイトの乱数。初めて要るときに作り、2 つのプロセスが同時に作っても 1 つ) から、この用途のためだけに HKDF-SHA256 で作った鍵で印を付けます。秘密そのものも、結び付けた AI-Router のトークンも、印の鍵にはなりません。鍵はログ・`Debug`・誤りの文に出ません。
+- **生きていること。** 作ると `chat.db` の `session_tokens` に行を 1 つ置き、要求のたびに、印・期限・鍵の世代・行があること・元のトークンが取り消されていないことを確かめ、**そのときの**元のトークンの方針を狭め直します (トークンが後から狭められて、短いトークンの狭め方がそれより広くなったら断る)。どれかが違えば、無いトークンと同じ `401 invalid_token`。確かめるのはトークンの層の 1 か所だけです (番人 `a_short_token_is_checked_in_the_token_layer_alone`)。
+- **取り消し。** 1 つ (`DELETE /v1/session-tokens/{id}`、id は作ったときの答えの `id`)、利用者の全部 (`DELETE /v1/session-tokens?end_user=<名前>`。名前は見出し `X-AI-End-User` と同じ読み方で、`encodeURIComponent` で書く。`+` は空白でなく `+`)、元のトークンの取り消し (`ai_chat token revoke`。そのトークンの短いトークンが全部)、鍵の入れ替え (`ai_chat token rotate-session-key`。全部)。どれも次の要求から断り、その短いトークンで走っているターンも次の歩みの前に止まります。期限の後に取り消しても同じです。期限が来ただけの短いトークンは断りますが、それで始めたターンは、取り消されない限り止めません (始めたときは生きていた)。そのために、短いトークンの行は期限の後も 24 時間 (`KEPT_AFTER_END_MS`) 残し、掃除はそれから消します (期限の 24 時間後には、それで始めたターンも止まる)。答えの `revoked` は消した行の数で、期限の後の行も数えます。鍵を入れ替えた後の猶予はありません (鍵が漏れたとき・全部の画面を一度に終わらせたいときのためのものなので)。
+- **数。** 同じ利用者の、期限の来ていない短いトークンは、トークンの `session_tokens_per_user` (既定 32) まで。超えると `429 too_many_session_tokens` (`Retry-After: 30`) で、古いものを消して作ることはしません (作り直し続ける画面が、同じ利用者のほかの画面を終わらせないため)。数えるのは、作るのと同じトランザクションの中で、`chat.db` の行のうち期限の来ていないものです (同時に頼まれても超えず、起動し直しても数え直さない。期限の後に残している行は数えない)。トークンが 1 分に作れる短いトークンは、トークンの `rate_per_minute` までです (ターンとは別に数える。超えると `429 rate_limited`)。
+- **画面から直に。** 別のオリジンのページは、短いトークンの `cors_origins` (書かなければ元のトークンのもの) に挙げたオリジンからだけ呼べます。ページが送れる見出しは `authorization`・`content-type`・`last-event-id`・`idempotency-key` で、`X-AI-End-User` は送れません (短いトークンは自分の利用者のもの)。ページが読める答えの見出しは `x-turn-id`・`retry-after`・`content-disposition`・`content-range` (ファイルの一部を読むとき) です。
+
+| コード | 状態 | いつ |
+| --- | --- | --- |
+| `invalid_session_token_request` | 400 | 要求の形 (知らない欄・型の違う値・負の数・`builtin:files` など提供元でない名前・`files_ttl_seconds: 0`・長すぎるトークンになる) |
+| `invalid_end_user` | 400 | 利用者の名が名でない |
+| `invalid_ttl` | 400 | `ttl_seconds` が 0 か 86,400 より大きい |
+| `narrowing_widens` | 400 | 狭め方がトークンより広い |
+| `session_token_not_allowed` | 403 | 短いトークンで、作る・取り消す |
+| `end_user_mismatch` | 403 | 短いトークンの要求が、別の利用者を名指した |
+| `session_token_not_found` | 404 | 取り消す id が、無い・ほかのトークンのもの |
+| `too_many_session_tokens` | 429 | 同じ利用者の短いトークンが `session_tokens_per_user` ある |
+| `rate_limited` | 429 | トークンがこの 1 分に `rate_per_minute` の短いトークンを作った |
 
 ### チャットのファイル (C4)
 
 添付の写し・道具が作ったファイル・アプリのツールが会話に渡したファイルを、期限つきで置きます (方針の §4)。モデルは `chat:<id>` で名指し、`run_code` などの道具に渡せます。会話の正本は持たないので、残したいファイルはアプリが自分の置き場に写します。形と返し方は AI-Router の `/v1/files` と同じです (SDK はどちらも同じに読む)。
 
-- **持ち主。** トークンと、要求が名指した利用者です。ファイルの道は見出し `X-AI-End-User` (名前を UTF-8 で percent-encode したもの。`encodeURIComponent`。`%` の無い ASCII の名前はそのまま)、ターンは本文の `end_user` で名指します。名前の決まりはターンと同じです (前後の空白を除いて 1〜256 文字・制御文字なし)。読めない名前は `400 invalid_end_user`。別のトークン・別の利用者・名指さない要求 (アプリ自身) のファイルは、見る・読む・消すのどれでも、無い id と同じ答え (`404 file_not_found`) です。短いトークン (C5) は自分の利用者のものになります。画面から直に呼ぶページは見出しを送れません (CORS で許していない)。
-- **容量と期限。** トークンの方針の `files_bytes` が、**トークンの利用者全部を合わせた量**です (利用者を名指し替えても増えない)。1 人の利用者は `files_bytes_per_user` まで (書かなければ `files_bytes`。C5 の短いトークンは、その利用者の分をさらに狭められる)。量と数 (`[files] files_per_token`) は、ファイルを記録するのと同じトランザクションで数えるので、同時に置いても超えません。置き場全体の量は、中身の写しの表 (`blobs`) と合計の行 (`files_held`) を同じトランザクションで足し引きして持ちます (書くたびに全部を数え直さない。起動のときに数え直す)。期限は `files_ttl_seconds` (置いたときから)。期限の切れたファイルは誰も読めず、`[files] sweep_seconds` ごとに消します。置き場全体 (`total_mb`) を超えると、置こうとした持ち主自身の古いファイルから消し、ほかの持ち主のものは消しません。
+- **持ち主。** トークンと、要求が名指した利用者です。ファイルの道は見出し `X-AI-End-User` (名前を UTF-8 で percent-encode したもの。`encodeURIComponent`。`%` の無い ASCII の名前はそのまま)、ターンは本文の `end_user` で名指します。名前の決まりはターンと同じです (前後の空白を除いて 1〜256 文字・制御文字なし)。読めない名前は `400 invalid_end_user`。別のトークン・別の利用者・名指さない要求 (アプリ自身) のファイルは、見る・読む・消すのどれでも、無い id と同じ答え (`404 file_not_found`) です。短いトークンは自分の利用者のもので、別の利用者を名指すと `403 end_user_mismatch` です (上の「短いトークン」)。画面から直に呼ぶページは見出しを送れません (CORS で許していない)。
+- **容量と期限。** トークンの方針の `files_bytes` が、**トークンの利用者全部を合わせた量**です (利用者を名指し替えても増えない)。1 人の利用者は `files_bytes_per_user` まで (書かなければ `files_bytes`。短いトークンは、その利用者の分を `narrow.files_bytes` でさらに狭められる)。量と数 (`[files] files_per_token`) は、ファイルを記録するのと同じトランザクションで数えるので、同時に置いても超えません。置き場全体の量は、中身の写しの表 (`blobs`) と合計の行 (`files_held`) を同じトランザクションで足し引きして持ちます (書くたびに全部を数え直さない。起動のときに数え直す)。期限は `files_ttl_seconds` (置いたときから)。期限の切れたファイルは誰も読めず、`[files] sweep_seconds` ごとに消します。置き場全体 (`total_mb`) を超えると、置こうとした持ち主自身の古いファイルから消し、ほかの持ち主のものは消しません。
 - **送られている途中。** アップロードは、本文を読む前にトークンの席 (`uploads_per_token`) を取ります。multipart の読み手には本文を 64 KiB ずつ渡し、アップロードが読んだ量より 1 MiB 以上先には渡しません (読み手は、パートの見出しの終わりや境界が見つかるまで受けたものを持つので、終わらない見出しで本文の上限まで溜めないため)。パートを読んでいる間は読むまで待ち、見出しを探している間に超えたら `400 invalid_multipart` で終えます。`file` 以外のパートも読んで捨てます。1 つのトークンの送られている途中のものは、合わせてそのトークンの `files_bytes` まで、全部で `spool_mb` までです (超えると `429 uploads_busy`)。`upload_idle_seconds` (既定 60) の間なにも来ないアップロードは `408 upload_idle` で終え、席と量を返します。
 - **同じ中身。** 1 人の持ち主の同じ中身は 1 つだけ置き、量も 1 回だけ数えます。持ち主が違えば、同じ中身でも別に置きます (量・置き場の上限・時間から、ほかの持ち主が同じ中身を持っているかを知られないため)。
 - **種類と名前。** 種類は中身の先頭で決めます (画像・音・動画・PDF・文字・そのほか)。送られた `Content-Type` は信じず、名前の拡張子は文字のときにどの文字 (`text/csv` など) かを決めるだけです (HTML や SVG は `text/plain`)。名前は表示のためだけで、最後の部分・制御文字と向きを変える文字を除く・200 文字までにします。中身は持ち主と中身のハッシュの名前で置き、名前を道にしません。
@@ -172,12 +217,13 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 | --- | --- | --- |
 | `connections` | 無い | 使ってよい接続 (`[[connections]] name`)。ターンの `model` はこの順に探す。書いていないトークンはモデルを呼べない。外部の API の接続は、ここに書かない限り使えない。設定に無い接続を書いた方針は、CLI (`token create`・`set-policy`) が断る |
 | `concurrency` | 4 | 同時に走るターンの数 (続きのターンも)。超えると始めに `429 too_many_running`。AI-Router への呼び出しの数ではない: 1 つのターンもサブエージェントで同時に何本も呼び、同じ AI-Router のトークンを結び付けたほかのチャットのトークンとも席を分ける。席が足りなければ呼び出しは席を待つ (上の「同時数」) |
+| `concurrency_per_user` | 2 (`concurrency` が小さければその数) | そのうち 1 人の利用者のターン (短いトークンのターンと、アプリのトークンが `end_user` を名指すターン) が同時に走る数。`concurrency` 以下 (超える方針と 0 は断る)。超えると、その利用者だけが始めに `429 too_many_running`。利用者を名指さないターン (アプリ自身) は `concurrency` だけで数える。1 人の画面がトークンの席を全部取らないため |
 | `tools` | 何も無い | `providers` (`builtin:web`・`builtin:media`・`builtin:generate`・`builtin:code`・`builtin:agent`・`mcp:<サーバー>`) の on/off と、`tools` のツールごとの off。書いていない組み込みの提供元は off なので、作ったばかりのトークンは組み込みツールを使えない。ほかの名前 (`builtin:files` など) を書いた方針は断る |
 | `mcp_servers` | 無い | 使ってよい `[harness.mcp_servers]` のサーバー (`tools.providers` で `mcp:<サーバー>` を `false` にすると外れる) |
 | `skip_confirmation` | `false` | `approval_mode: full` と `always_allow` を許すか (RS-2) |
-| `rate_per_minute` | 600 | 1 分に始められるターンの数 |
-| `cors_origins` | 無い | 画面から直に呼んでよいオリジン |
-| `session_tokens_per_user` | 32 | 短いトークン (C5) |
+| `rate_per_minute` | 600 | 1 分に始められるターンの数 (短いトークンのターンも数える)。1 分に作れる短いトークンの数も同じ数 (ターンとは別に数える) |
+| `cors_origins` | 無い | 画面から直に呼んでよいオリジン (短いトークンは、これかその一部) |
+| `session_tokens_per_user` | 32 | 1 人の利用者が持てる、期限の来ていない短いトークンの数 (上の「短いトークン」) |
 | `files_bytes`・`files_ttl_seconds` | 0・3600 | チャットのファイル (上の「チャットのファイル」)。量はトークンの利用者全部を合わせたもの。0 は置かない (アップロードは `403 files_not_allowed`、道具の作ったファイルは `not_kept`) |
 | `files_bytes_per_user` | `files_bytes` | 名指した 1 人の利用者が置ける量。`files_bytes` 以下 (超える方針は断る)。トークン自身 (利用者を名指さない要求) は `files_bytes` |
 | `admin` | `false` | 管理の API と画面 (P3) |
@@ -190,7 +236,7 @@ sweep_seconds = 60             # 期限の切れたものを消す間隔
 | --- | --- | --- |
 | 1. 機械 | 設定と AI-Router | `[turns] code_sandbox` (`run_code`)・`http_request`・`yt_dlp` (`yt_dlp_*`)・`[harness] web_search` (`web_search` のスイッチ。切ればどの道も無い) と `searxng_url`・`[harness.mcp_servers]` と各サーバーの `allowTools`・`denyTools`。AI-Router のサービスを呼ぶ道具 (下の「サーバー自身の道具」と、AI-Router を通す `web_search`) は、結び付けた AI-Router のトークンがそのサービスを使えて、答えるとき (落ちていない) だけ出す。ターンの初めに読んだ `GET /v1/capabilities` で決める (`Reachability::router_service`) |
 | 2. アプリ | チャットのトークンの `tools`・`mcp_servers` | 上の表 |
-| 3. 利用者 | 短いトークンの `narrow.tools`・`narrow.mcp_servers` (C5) | トークンと同じ形。両方が持つものだけが残る。トークンが持たないものを on にした要求は断る (`ToolAccess::narrow`) |
+| 3. 利用者 | 短いトークンの `narrow.tools`・`narrow.mcp_servers` | トークンと同じ形。両方が持つものだけが残る。トークンが持たないものを on にした要求は、短いトークンを作らずに断る (`400 narrowing_widens`。`ToolAccess::narrow`) |
 | 4. ターン | 要求の `builtin` | 提供元 (`builtin:web`・`mcp:<サーバー>`) かツールの名前の一覧。書かなければ上の段の全部、空の一覧は何も無し。ツールの名前だけを書くと、その提供元のほかのツールは出ない。MCP のツールの名前 (`mcp__<サーバー>__<ツール>`) は、機械の MCP の層の名前の表で、どのサーバーのツールかを読む (名前の中のサーバーの部分は設定の名前を安全な形にしたもので、2 つのサーバーが同じ形になりうるため。表に無く、どのサーバーとも決まらない名前は出さない)。知らない名前 (提供元の形でない・表に無いツール・`builtin:files` など・この機械のどのサーバーにも無い MCP のツール) は、ターンを始める前に `400 invalid_builtin` で断る |
 
 - アプリのツール (ターンの `tools`) は 4 段の外です。アプリが渡すかどうかで決まります。
@@ -237,8 +283,9 @@ ai_chat --config /etc/ai-chat/ai-chat.toml token create --name app --policy poli
                                                      # 標準出力にトークンだけを 1 回出す
 ai_chat token set-policy <id|名前> --policy policy.json
 ai_chat token set-router-token <id|名前> router-token.txt   # 結び付ける AI-Router のトークンを替える
-ai_chat token list                                   # 状態・結び付けの有無・接続・ファイルの量 (全部/1 人)・on の提供元
-ai_chat token revoke <id|名前>                        # 次の要求から断る。走っているターンも止まる
+ai_chat token list                                   # 状態・結び付けの有無・接続・ターンの数 (全部/1 人)・ファイルの量 (全部/1 人)・on の提供元
+ai_chat token revoke <id|名前>                        # 次の要求から断る (短いトークンも全部)。走っているターンも止まる
+ai_chat token rotate-session-key                     # 短いトークンの鍵を新しくする。前の短いトークンは全部、次の要求から断る
 ai_chat serve
 ```
 
@@ -256,7 +303,7 @@ ai_chat serve
 一時の例外は、外れる段の名前つきで番人の試験に並べてあります。
 
 - Rust: `chat/apps/backend-rs/harness/src/guards.rs` の `the_chat_reads_only_the_crates_it_is_allowed_of_ai_router` (workspace の全部のクレートを読む。`ai-router-core` は B1 で外れる。型の書き出し先は `chat/apps/chat-types` で、AI-Router の木には書かない)。`ai-contract` の `tool_policy` は名指さない (組み込みツールの方針はチャットの `ai-host-contract` の `tool_policy`、同じファイルの `the_chat_reads_the_tool_policy_of_its_own_contract`)。`ai-router-core` のうち名指してよいのは基盤の部品だけで、順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_backends`・`llm_bundles`・`ai_service_client`) と表の行 (`config`) は名指さない (同じファイルの `the_chat_names_none_of_ai_routers_queue`。workspace の全部のクレートのソースを Rust の字句で読むので、`use` のまとめ・別名 (ほかのファイルで付けたものも)・マクロの中も見つけ、文字列とコメントは見ない。部品ごとに外れる段つき)。チャットサーバーは AI-Router の `router` のクレートに頼らない (`server/src/guards.rs` の `the_server_is_not_ai_routers`)。
-- 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (`@sskrc/ai-router-types` は SDK だけが短いトークンの型のために `link:../apps/ai-types` で読み、C5・P2 で外れる。`chat/` の外へ出る相対 import は無い)。
+- 画面: `chat/apps/chat-ui/src/__tests__/chatWorkspaceBoundary.test.ts` (AI-Router の型 `@sskrc/ai-router-types` は読まない。SDK の短いトークンの型は C5 から `@sskrc/chat-types/sessionTokens`。`chat/` の外へ出る相対 import は無い)。
 
 ## 組む・試す
 
