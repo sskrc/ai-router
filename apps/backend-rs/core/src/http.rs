@@ -116,6 +116,7 @@ impl EgressClient {
         let proxy = crate::egress_proxy::EgressProxy::start(policy)
             .await
             .map_err(|error| format!("failed to start the egress proxy: {error}"))?;
+        // `proxy` after the base's `no_proxy`: this proxy is the only one.
         let client = base_builder()
             .proxy(reqwest::Proxy::all(proxy.url()).map_err(|error| error.to_string())?)
             .build()
@@ -172,10 +173,12 @@ impl Clients {
 }
 
 /// The blocking client of a Google Drive mount, which runs off the runtime:
-/// no token, no redirects, the connect phase bounded and the metadata calls
+/// no token, no redirects, no proxy of the environment's (as
+/// [`base_builder`]), the connect phase bounded and the metadata calls
 /// within `timeout` (content transfers set their own). Built off any runtime.
 pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
@@ -185,9 +188,16 @@ pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Cli
 /// What every client starts from: a short connect timeout, keep-alive
 /// pooling, no redirects (security-review-fixes-2026-10-06.md SR-67: reqwest
 /// would follow one to any host and port with the request's headers that are
-/// not Authorization or Cookie, and for 307/308 send the body again).
+/// not Authorization or Cookie, and for 307/308 send the body again), and no
+/// proxy of the environment's: reqwest reads `HTTP_PROXY`, `HTTPS_PROXY`,
+/// `ALL_PROXY` and `NO_PROXY` by itself when a client is built, and a request
+/// to an `http://` URL (an AI service, our own backend), with the internal
+/// token or the row's key in it, went in the clear to whatever proxy the
+/// process was started with (ai-router-no-proxy-2026-11-08.md). A client
+/// that goes through a proxy names its own ([`EgressClient`]).
 fn base_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(5))
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_keepalive(Duration::from_secs(30))
@@ -1202,6 +1212,112 @@ fn last() {
         .unwrap_err();
         assert!(error.contains("307"), "{error}");
         assert_eq!(inner_hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// The variables of a proxy, set for the process that runs
+    /// [`the_clients_read_no_proxy_from_the_environment`]'s other half.
+    const PROXY_VARIABLES: [&str; 6] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
+
+    /// Where the other half asks (set only for that process).
+    const TARGET_VARIABLE: &str = "AI_ROUTER_TEST_PROXY_TARGET";
+
+    /// No client reads a proxy from the environment: with `HTTP_PROXY` set, a
+    /// request to an AI service went to the proxy it named, the row's key
+    /// with it, in the clear (ai-router-no-proxy-2026-11-08.md). The
+    /// variables are the process's, and the other tests here make clients
+    /// side by side, so the clients are made in a process of their own (this
+    /// test binary again, running [`the_clients_in_an_environment_with_a_proxy`]),
+    /// with every proxy variable naming a listener here, and `NO_PROXY` and
+    /// `REQUEST_METHOD` (with which reqwest reads no `HTTP_PROXY`) taken out:
+    /// the server they ask is asked by each of [`Clients`]' clients, by the
+    /// egress client (through the proxy of its own, which also refuses for
+    /// the public policy) and by the Drive client, and the listener is never
+    /// reached.
+    #[test]
+    fn the_clients_read_no_proxy_from_the_environment() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let listen = |answer: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let hits = Arc::new(AtomicUsize::new(0));
+            let counted = hits.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 4096];
+                    let _ = stream.read(&mut request);
+                    let _ = stream.write_all(answer.as_bytes());
+                }
+            });
+            (port, hits)
+        };
+        let (target, target_hits) = listen("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        let (proxy, proxy_hits) = listen("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let name = concat!(module_path!(), "::the_clients_in_an_environment_with_a_proxy");
+        let name = name.split_once("::").map(|(_, rest)| rest).unwrap_or(name);
+        let mut half = std::process::Command::new(std::env::current_exe().unwrap());
+        half.args(["--exact", name, "--test-threads=1", "--nocapture"])
+            .env(TARGET_VARIABLE, format!("http://127.0.0.1:{target}/"))
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("REQUEST_METHOD");
+        for variable in PROXY_VARIABLES {
+            half.env(variable, format!("http://127.0.0.1:{proxy}"));
+        }
+        let ran = half.output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success() && said.contains("1 passed"), "the other half failed:\n{said}");
+        assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "a client went to the environment's proxy:\n{said}");
+        assert_eq!(target_hits.load(Ordering::SeqCst), 8, "every client reached the server it asked:\n{said}");
+    }
+
+    /// The other half of [`the_clients_read_no_proxy_from_the_environment`]:
+    /// with [`TARGET_VARIABLE`] set (only there), every client asks it once.
+    /// Run on its own, it does nothing.
+    #[tokio::test]
+    async fn the_clients_in_an_environment_with_a_proxy() {
+        let Ok(target) = std::env::var(TARGET_VARIABLE) else { return };
+        let port: u16 = target.trim_end_matches('/').rsplit(':').next().unwrap().parse().unwrap();
+        let clients = Clients::new(Some("full-token")).unwrap();
+        for client in [&clients.ai, &clients.backend, &clients.support, &clients.office, &clients.external, &clients.identity] {
+            let response = client.get(&target).send().await.expect("the server it asks, not the environment's proxy");
+            assert_eq!(response.status(), reqwest::StatusCode::OK);
+        }
+        // The egress client goes through its own proxy, which its policy lets reach the server,
+        // and not around it: the public policy refuses the loopback, and the server is not asked.
+        let egress = clients.egress_with(crate::egress_proxy::EgressPolicy::custom(vec![port], |ip| ip.is_loopback())).await.unwrap();
+        assert_eq!(egress.client().get(&target).send().await.unwrap().status(), reqwest::StatusCode::OK);
+        let public = clients.egress().await.unwrap();
+        assert_eq!(public.client().get(&target).send().await.unwrap().status(), reqwest::StatusCode::FORBIDDEN);
+        // The Drive client is a blocking one, made and used off the runtime.
+        let drive = tokio::task::spawn_blocking(move || {
+            drive_client(Duration::from_secs(10)).unwrap().get(&target).send().map(|response| response.status())
+        });
+        assert_eq!(drive.await.unwrap().unwrap(), reqwest::StatusCode::OK);
+    }
+
+    /// Every client built in this file drops the environment's proxy: each
+    /// `Client::builder()` of its code goes on with `.no_proxy()`, so a
+    /// builder added here does not read `HTTP_PROXY` again unnoticed
+    /// (ai-router-no-proxy-2026-11-08.md). Clients are built here only
+    /// ([`clients_are_made_here_and_the_token_header_is_named_here`]); the
+    /// two are the async base and the Drive client, both asked by
+    /// [`the_clients_read_no_proxy_from_the_environment`].
+    #[test]
+    fn every_client_built_here_drops_the_environments_proxy() {
+        let code: Vec<&str> = crate::source_scan::production_lines(include_str!("http.rs"))
+            .into_iter()
+            .map(|(_, line)| line.trim())
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        let builders: Vec<usize> = (0..code.len()).filter(|&n| code[n].contains("Client::builder()")).collect();
+        assert_eq!(builders.len(), 2, "a client builder was added or taken out: ask it in the_clients_read_no_proxy_from_the_environment too");
+        for n in builders {
+            assert_eq!(code.get(n + 1).copied(), Some(".no_proxy()"), "`{}` does not go on with .no_proxy()", code[n]);
+        }
     }
 
     /// A local server that sends `head`, then `body` in pieces; with
