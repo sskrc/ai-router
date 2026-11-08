@@ -62,6 +62,27 @@ pub struct ChatRequest {
     pub web_search: Option<crate::web_search::Declared>,
     /// Anthropic: what the messages hold of the server tool's calls and results.
     pub searches: crate::web_search::History,
+    /// Anthropic: what of `messages` and `thinking_blocks` only a row sent the
+    /// system messages in their place reads ([`Self::settle_system`]).
+    pub in_place_only: InPlaceOnly,
+}
+
+/// What of a request only a row that is sent the system messages in their
+/// place reads (`llm_wire::anthropic_compat::SystemMessages::InPlace`), by the
+/// place of a message in `ChatRequest::messages`, in order. A row that has
+/// them joined to its `system`, or is of another family, is sent the request
+/// without them (`anthropic_wire::Notes`).
+#[derive(Debug, Clone, Default)]
+pub struct InPlaceOnly {
+    /// The turn-scoped system messages a user message has cleared: in its
+    /// place one stays, with its `clear_at`, and the API says it no more;
+    /// otherwise it is left out.
+    pub cleared: Vec<usize>,
+    /// The thoughts (by their message's place) made under system messages
+    /// that the joined `system` no longer is (one said after the thought, or
+    /// one said then that is cleared now): in their place, the conversation
+    /// before them is what it was.
+    pub thoughts: Vec<usize>,
 }
 
 impl ChatRequest {
@@ -82,6 +103,41 @@ impl ChatRequest {
             end_user: None,
             web_search: None,
             searches: Default::default(),
+            in_place_only: InPlaceOnly::default(),
+        }
+    }
+
+    /// The request as the row chosen is sent it: `in_place`, a row that takes
+    /// the system messages in their place (`LlmRow::takes_system_messages`),
+    /// is sent all of them and every thought; any other is sent the ones said
+    /// (without `clear_at`) and the thoughts still good under its joined
+    /// `system` (ai-router-web-search-w8-2026-11-08.md). Once, before the
+    /// thoughts go to the row (`completion::attach_thinking`): the places
+    /// after a message left out move down.
+    pub fn settle_system(&mut self, in_place: bool) {
+        let InPlaceOnly { cleared, thoughts } = std::mem::take(&mut self.in_place_only);
+        if in_place {
+            return;
+        }
+        self.thinking_blocks.retain(|(at, _)| thoughts.binary_search(at).is_err());
+        if !cleared.is_empty() {
+            let mut at = 0;
+            self.messages.retain(|_| {
+                let kept = cleared.binary_search(&at).is_err();
+                at += 1;
+                kept
+            });
+            for (at, _) in &mut self.thinking_blocks {
+                let before = cleared.partition_point(|left_out| *left_out < *at);
+                *at -= before;
+            }
+        }
+        for message in &mut self.messages {
+            if message.get("role").and_then(Value::as_str) == Some("system") {
+                if let Some(object) = message.as_object_mut() {
+                    object.remove("clear_at");
+                }
+            }
         }
     }
 }

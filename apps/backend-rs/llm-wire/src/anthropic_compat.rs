@@ -37,6 +37,68 @@ pub const API_VERSION: &str = "2023-06-01";
 /// model the API serves today writes at least this much.
 pub const DEFAULT_MAX_TOKENS: u64 = 16384;
 
+/// The models that take a message of role `system` among `messages`
+/// (Anthropic's mid-conversation system messages): the `supportedModels` of
+/// the feature's document, read on 2026-11-08. Claude Sonnet 5 has not got it
+/// (ai-router-web-search-w8-2026-11-08.md).
+pub const SYSTEM_MESSAGE_MODELS: [&str; 10] = [
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-fable-5",
+    "claude-mythos-5",
+    "claude-mythos-preview",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-opus-4-8",
+];
+
+/// The Claude API's own host.
+pub const API_HOST: &str = "api.anthropic.com";
+
+/// The beta a turn-scoped system message (`clear_at`) is sent under: without
+/// it, the API refuses the field.
+pub const CLEAR_AT_BETA: &str = "mid-conversation-system-clear-at-2026-08-21";
+
+/// What `clear_at` says of a turn-scoped system message: it is said only
+/// while no user message comes after it.
+pub const CLEARED_AT_NEXT_USER: &str = "next_user_message";
+
+/// Whether the row at `url` (the SDK's `base_url`) serving `model` takes the
+/// system messages among `messages` in their place ([`SystemMessages::InPlace`]):
+/// the Claude API itself, and a model its document names
+/// ([`SYSTEM_MESSAGE_MODELS`]). A server that speaks this API as another's, a
+/// gateway in front of it, or a model not named takes them joined to its
+/// `system`, which every server of the family takes.
+pub fn takes_system_messages(url: &str, model: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url.trim()) else { return false };
+    let path = url.path().trim_end_matches('/');
+    let the_api = url.scheme() == "https"
+        && url.host_str() == Some(API_HOST)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && (path.is_empty() || path == "/v1");
+    the_api && SYSTEM_MESSAGE_MODELS.contains(&model.trim())
+}
+
+/// How the system messages among a conversation reach the API
+/// ([`convert_messages_as`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SystemMessages {
+    /// Joined, in order, to the one `system`: every server of the family takes
+    /// it. Their places are not told, and a message said after a thought
+    /// changes the `system` that thought was made under.
+    #[default]
+    Joined,
+    /// Each a message of role `system` at its place, where the API takes one,
+    /// for a row that takes them ([`takes_system_messages`]): what was sent
+    /// before a thought is sent again as it was.
+    InPlace,
+}
+
 /// `{root}/v1/{path}`. The row's url is the SDK `base_url`
 /// (`https://api.anthropic.com`); a trailing `/v1` is accepted as well, since
 /// the OpenAI rows are written with one.
@@ -122,10 +184,16 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
 }
 
 /// The body, the tools `drafted` names asked to stream their arguments
-/// ([`convert_tools_with`]).
+/// ([`convert_tools_with`]), the system messages joined to its `system`.
 pub fn build_chat_body_with(body: &ChatBody<'_>, drafted: &Drafted) -> Value {
+    build_chat_body_as(body, drafted, SystemMessages::Joined)
+}
+
+/// The body, its system messages sent as `system` says ([`convert_messages_as`]).
+/// A turn-scoped one in its place is sent under a beta ([`beta_of`]).
+pub fn build_chat_body_as(body: &ChatBody<'_>, drafted: &Drafted, system: SystemMessages) -> Value {
     let tools = body.tools.filter(|tools| !tools.is_empty()).map(|tools| Value::Array(convert_tools_with(tools, drafted)));
-    let (system, messages) = convert_messages(body.messages, &binding_mark(tools.as_ref(), body.row));
+    let (system, messages) = convert_messages_as(body.messages, &binding_mark(tools.as_ref(), body.row), system);
     let mut map = Map::new();
     map.insert("model".to_string(), json!(body.model));
     map.insert("max_tokens".to_string(), json!(body.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)));
@@ -246,18 +314,40 @@ fn replayed_blocks(kept: Option<&Value>, mark: &str) -> Option<Vec<Value>> {
     (!blocks.is_empty()).then_some(blocks)
 }
 
+/// Ollama-shaped messages to Anthropic's, the system messages joined to the
+/// one `system` ([`convert_messages_as`]).
+pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<Value>) {
+    convert_messages_as(messages, mark, SystemMessages::Joined)
+}
+
+/// The system messages said in their place that wait for where the API takes
+/// them ([`SystemMessages::InPlace`]): each as it is sent, and whether it is
+/// turn-scoped.
+type Waiting = Vec<(Value, bool)>;
+
 /// Ollama-shaped messages to Anthropic's: the `system` text apart from the
 /// messages, and the messages alternating `user` / `assistant`. `tools` is the
 /// mark of the tools the request sends and the row it is for ([`binding_mark`]).
 ///
-/// - `system` (and `developer`) messages are joined into the one `system` string.
+/// - `system` (and `developer`) messages: [`SystemMessages::Joined`] joins them
+///   into the one `system` string. [`SystemMessages::InPlace`] joins those
+///   before the conversation's first message to it, and sends each later one
+///   as a message of role `system`, `clear_at` ([`CLEARED_AT_NEXT_USER`]) kept.
+///   The API takes one only right after a user message and before an
+///   assistant one (or last), so one elsewhere waits for the next such place:
+///   past the user messages that follow it (one that is turn-scoped is said no
+///   more after them, and is left out: the API refuses one right before a user
+///   message), and past an assistant message right after another. What comes
+///   before a message is never changed by the messages after it, so a thought
+///   finds the conversation it was made in.
 /// - `images: [b64]` become `image` blocks, on a tool message inside its `tool_result`.
 /// - `assistant.tool_calls` become `tool_use` blocks (arguments as an object).
 /// - A `tool` message becomes a `tool_result` in a `user` message, keyed by
 ///   `tool_call_id`; one that carries none answers the oldest call still open.
-pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<Value>) {
+pub fn convert_messages_as(messages: &[Value], mark: &str, place: SystemMessages) -> (Option<String>, Vec<Value>) {
     let mut system: Vec<String> = Vec::new();
     let mut out: Vec<(&'static str, Vec<Value>)> = Vec::new();
+    let mut waiting: Waiting = Vec::new();
     let mut open_calls: VecDeque<String> = VecDeque::new();
     for message in messages {
         let Some(object) = message.as_object() else {
@@ -267,10 +357,24 @@ pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<
         let content = object.get("content").cloned().unwrap_or(Value::Null);
         let text = content_text(&content);
         let images = images_of(object);
+        if place == SystemMessages::InPlace && !matches!(role, "system" | "developer" | "assistant") {
+            // A user message clears a turn-scoped one before it.
+            waiting.retain(|(_, scoped)| !scoped);
+        }
         match role {
             "system" | "developer" => {
-                if !text.trim().is_empty() {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let scoped = place == SystemMessages::InPlace && object.get("clear_at").and_then(Value::as_str) == Some(CLEARED_AT_NEXT_USER);
+                if place == SystemMessages::Joined || (out.is_empty() && !scoped) {
                     system.push(text);
+                } else {
+                    let mut said = json!({ "role": "system", "content": text });
+                    if scoped {
+                        said["clear_at"] = json!(CLEARED_AT_NEXT_USER);
+                    }
+                    waiting.push((said, scoped));
                 }
             }
             "assistant" => {
@@ -282,32 +386,36 @@ pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<
                 // thoughts, which the new set would refuse: the set only
                 // grows, so those are the turn's first ones, and a run taken
                 // from the front is what the API lets go.
-                if let Some(kept) = replayed_blocks(object.get(WIRE_BLOCKS), mark) {
+                let blocks = if let Some(kept) = replayed_blocks(object.get(WIRE_BLOCKS), mark) {
                     open_calls.clear();
                     for block in kept.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")) {
                         open_calls.push_back(tool_id(block.get("id").and_then(Value::as_str).unwrap_or("")));
                     }
-                    push_blocks(&mut out, "assistant", kept);
-                    continue;
-                }
-                let mut blocks = Vec::new();
-                if !text.trim().is_empty() {
-                    blocks.push(text_block(&text));
-                }
-                open_calls.clear();
-                for call in object.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
-                    let function = call.get("function").unwrap_or(call);
-                    let Some(name) = function.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()) else {
-                        continue;
-                    };
-                    let id = tool_id(call.get("id").and_then(Value::as_str).unwrap_or(""));
-                    let input = match function.get("arguments") {
-                        Some(Value::String(text)) => arguments_from_str(text),
-                        Some(Value::Object(map)) => Value::Object(map.clone()),
-                        _ => json!({}),
-                    };
-                    blocks.push(json!({ "type": "tool_use", "id": id, "name": name, "input": input }));
-                    open_calls.push_back(id);
+                    kept
+                } else {
+                    let mut blocks = Vec::new();
+                    if !text.trim().is_empty() {
+                        blocks.push(text_block(&text));
+                    }
+                    open_calls.clear();
+                    for call in object.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                        let function = call.get("function").unwrap_or(call);
+                        let Some(name) = function.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()) else {
+                            continue;
+                        };
+                        let id = tool_id(call.get("id").and_then(Value::as_str).unwrap_or(""));
+                        let input = match function.get("arguments") {
+                            Some(Value::String(text)) => arguments_from_str(text),
+                            Some(Value::Object(map)) => Value::Object(map.clone()),
+                            _ => json!({}),
+                        };
+                        blocks.push(json!({ "type": "tool_use", "id": id, "name": name, "input": input }));
+                        open_calls.push_back(id);
+                    }
+                    blocks
+                };
+                if !blocks.is_empty() && matches!(out.last(), Some(("user", _))) {
+                    say_waiting(&mut out, &mut waiting);
                 }
                 push_blocks(&mut out, "assistant", blocks);
             }
@@ -350,8 +458,35 @@ pub fn convert_messages(messages: &[Value], mark: &str) -> (Option<String>, Vec<
             }
         }
     }
+    // Last: where it stands. After a user message the API takes it; after an
+    // assistant one the conversation asks the model to go on with that
+    // message, which today's models refuse whatever follows it.
+    say_waiting(&mut out, &mut waiting);
     let system = Some(system.join("\n\n")).filter(|system| !system.trim().is_empty());
-    (system, out.into_iter().map(|(role, blocks)| json!({ "role": role, "content": blocks })).collect())
+    let mut converted = Vec::with_capacity(out.len());
+    for (role, blocks) in out {
+        match role {
+            // Messages of their own, as they are sent (`say_waiting`).
+            "system" => converted.extend(blocks),
+            _ => converted.push(json!({ "role": role, "content": blocks })),
+        }
+    }
+    (system, converted)
+}
+
+/// The system messages that wait, said here: an entry of the role `system`
+/// whose "blocks" are the messages themselves.
+fn say_waiting(out: &mut Vec<(&'static str, Vec<Value>)>, waiting: &mut Waiting) {
+    if !waiting.is_empty() {
+        out.push(("system", waiting.drain(..).map(|(said, _)| said).collect()));
+    }
+}
+
+/// The beta a body is sent under (the header `anthropic-beta`): a turn-scoped
+/// system message in its place ([`CLEAR_AT_BETA`]). None: none.
+pub fn beta_of(body: &Value) -> Option<&'static str> {
+    let messages = body.get("messages")?.as_array()?;
+    messages.iter().any(|message| message.get("role").and_then(Value::as_str) == Some("system") && message.get("clear_at").is_some()).then_some(CLEAR_AT_BETA)
 }
 
 /// [`convert_tools_with`] the harness's file-writing tools
@@ -1445,6 +1580,169 @@ mod tests {
             "another row"
         );
         assert_eq!(other[2]["content"][0]["tool_use_id"], "toolu_1", "the result still names its call");
+    }
+
+    /// The rows that take the system messages in their place: the Claude API
+    /// itself (its `base_url` with or without `/v1`), of a model the feature's
+    /// document names. Not Claude Sonnet 5, not a model it does not name, not a
+    /// server that speaks the API as another's or a gateway in front of it.
+    #[test]
+    fn the_claude_api_of_a_model_that_has_them_takes_system_messages_in_place() {
+        for model in SYSTEM_MESSAGE_MODELS {
+            assert!(takes_system_messages("https://api.anthropic.com", model), "{model}");
+        }
+        for url in ["https://api.anthropic.com/", "https://api.anthropic.com/v1", "https://API.anthropic.com/v1/", " https://api.anthropic.com "] {
+            assert!(takes_system_messages(url, "claude-opus-5-5"), "{url}");
+        }
+        for model in ["claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-7", "claude-opus-5-5-x", "claude-opus", "", "CLAUDE-OPUS-5-5"] {
+            assert!(!takes_system_messages("https://api.anthropic.com", model), "{model}");
+        }
+        for url in [
+            "http://api.anthropic.com",
+            "https://api.anthropic.com:8443",
+            "https://api.anthropic.com/anthropic",
+            "https://api.anthropic.com/v1/messages",
+            "https://api.anthropic.com/?x=1",
+            "https://user@api.anthropic.com",
+            "https://api.anthropic.com.example.com",
+            "https://gw.example.com/anthropic",
+            "http://127.0.0.1:28190",
+            "not a url",
+        ] {
+            assert!(!takes_system_messages(url, "claude-opus-5-5"), "{url}");
+        }
+    }
+
+    /// A conversation with its system messages where the API takes them and
+    /// where it does not, as a caller's loop builds it: a thought of an
+    /// earlier step on each assistant message, under the request's mark.
+    fn conversation_with_system_messages(mark: &str) -> Vec<Value> {
+        let thought = |name: &str, more: Value| json!({"mark": mark, "content": [{"type": "thinking", "thinking": name, "signature": format!("sig-{name}")}, more]});
+        let note = |text: &str| json!({"role": "system", "content": text});
+        let scoped = |text: &str| json!({"role": "system", "content": text, "clear_at": CLEARED_AT_NEXT_USER});
+        vec![
+            note("top"),
+            note("lead"),
+            json!({"role": "user", "content": "q1"}),
+            note("after q1"),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "toolu_1", "function": {"name": "look", "arguments": {}}}], WIRE_BLOCKS: thought("t1", json!({"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}))}),
+            json!({"role": "tool", "tool_call_id": "toolu_1", "content": "r1"}),
+            scoped("remind 1"),
+            json!({"role": "assistant", "content": "a2", WIRE_BLOCKS: thought("t2", json!({"type": "text", "text": "a2"}))}),
+            json!({"role": "user", "content": "q2"}),
+            json!({"role": "assistant", "content": "a3", WIRE_BLOCKS: thought("t3", json!({"type": "text", "text": "a3"}))}),
+            note("after a3"),
+            scoped("before q3"),
+            json!({"role": "user", "content": "q3"}),
+            note("between q3 and q4"),
+            json!({"role": "user", "content": "q4"}),
+            json!({"role": "assistant", "content": "a4", WIRE_BLOCKS: thought("t4", json!({"type": "text", "text": "a4"}))}),
+            json!({"role": "user", "content": "q5"}),
+            scoped("last"),
+        ]
+    }
+
+    /// In their place: those before the first message joined to `system`, each
+    /// later one a message of its own where the API takes one (right after a
+    /// user message, before an assistant one or last), a turn-scoped one with
+    /// its `clear_at`. One after an assistant message, or right before a user
+    /// one, waits past the user messages that follow; one of those that is
+    /// turn-scoped is said no more and is left out. Joined, they are all in
+    /// `system`, as before.
+    #[test]
+    fn system_messages_go_in_their_place_where_the_api_takes_them() {
+        let mark = binding_mark(None, "row");
+        let messages = conversation_with_system_messages(&mark);
+        let (system, sent) = convert_messages_as(&messages, &mark, SystemMessages::InPlace);
+        assert_eq!(system.as_deref(), Some("top\n\nlead"));
+        let note = |text: &str| json!({"role": "system", "content": text});
+        let scoped = |text: &str| json!({"role": "system", "content": text, "clear_at": CLEARED_AT_NEXT_USER});
+        let thought = |name: &str, more: Value| json!({"role": "assistant", "content": [{"type": "thinking", "thinking": name, "signature": format!("sig-{name}")}, more]});
+        assert_eq!(
+            sent,
+            vec![
+                json!({"role": "user", "content": [text_block("q1")]}),
+                note("after q1"),
+                thought("t1", json!({"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}})),
+                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "r1"}]}),
+                scoped("remind 1"),
+                thought("t2", json!({"type": "text", "text": "a2"})),
+                json!({"role": "user", "content": [text_block("q2")]}),
+                thought("t3", json!({"type": "text", "text": "a3"})),
+                json!({"role": "user", "content": [text_block("q3"), text_block("q4")]}),
+                note("after a3"),
+                note("between q3 and q4"),
+                thought("t4", json!({"type": "text", "text": "a4"})),
+                json!({"role": "user", "content": [text_block("q5")]}),
+                scoped("last"),
+            ]
+        );
+        assert_eq!(beta_of(&json!({"messages": sent})), Some(CLEAR_AT_BETA));
+
+        // A turn-scoped one before the first user message is cleared by it; a
+        // developer message is a system one; one that says nothing is none.
+        let (system, sent) = convert_messages_as(
+            &[
+                json!({"role": "system", "content": "x", "clear_at": CLEARED_AT_NEXT_USER}),
+                json!({"role": "user", "content": "q"}),
+                json!({"role": "developer", "content": "d"}),
+                json!({"role": "system", "content": "  "}),
+            ],
+            &mark,
+            SystemMessages::InPlace,
+        );
+        assert_eq!((system, sent.clone()), (None, vec![json!({"role": "user", "content": [text_block("q")]}), note("d")]));
+        assert_eq!(beta_of(&json!({"messages": sent})), None, "no beta without a turn-scoped message");
+
+        // Between two assistant messages (one, to the API): past the user message after them.
+        let (_, sent) = convert_messages_as(
+            &[
+                json!({"role": "user", "content": "q"}),
+                json!({"role": "assistant", "content": "a"}),
+                json!({"role": "system", "content": "between"}),
+                json!({"role": "assistant", "content": "b"}),
+                json!({"role": "user", "content": "r"}),
+            ],
+            &mark,
+            SystemMessages::InPlace,
+        );
+        assert_eq!(
+            sent,
+            vec![
+                json!({"role": "user", "content": [text_block("q")]}),
+                json!({"role": "assistant", "content": [text_block("a"), text_block("b")]}),
+                json!({"role": "user", "content": [text_block("r")]}),
+                note("between"),
+            ]
+        );
+
+        // Joined: every one that says something in `system`, `clear_at` or not, in order.
+        let (system, sent) = convert_messages_as(&messages, &mark, SystemMessages::Joined);
+        assert_eq!(system.as_deref(), Some("top\n\nlead\n\nafter q1\n\nremind 1\n\nafter a3\n\nbefore q3\n\nbetween q3 and q4\n\nlast"));
+        assert!(sent.iter().all(|message| message["role"] != "system"));
+        assert_eq!(convert_messages(&messages, &mark), (system, sent));
+    }
+
+    /// What a thought was made after is sent again as it was: for each
+    /// assistant message, the request it answered (the conversation up to it)
+    /// is sent as the start of the request that sends it back, `system` and
+    /// all, whatever comes after. Joined, a system message said after a
+    /// thought changes the `system` it was made under.
+    #[test]
+    fn what_came_before_a_thought_is_sent_again_as_it_was() {
+        let mark = binding_mark(None, "row");
+        let messages = conversation_with_system_messages(&mark);
+        let replies: Vec<usize> = messages.iter().enumerate().filter(|(_, message)| message["role"] == "assistant").map(|(at, _)| at).collect();
+        assert_eq!(replies.len(), 4);
+        let held = |place: SystemMessages| {
+            let (system, sent) = convert_messages_as(&messages, &mark, place);
+            replies.iter().all(|reply| {
+                let (then_system, then) = convert_messages_as(&messages[..*reply], &mark, place);
+                then_system == system && sent.starts_with(&then) && sent[then.len()]["role"] == "assistant" && is_thinking_block(&sent[then.len()]["content"][0])
+            })
+        };
+        assert!(held(SystemMessages::InPlace));
+        assert!(!held(SystemMessages::Joined));
     }
 
     /// The tools drafted are the caller's: its own get a draft as their input

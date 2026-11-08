@@ -674,6 +674,15 @@ impl LlmRow {
     pub fn same_facts_as(&self, other: &LlmRow) -> bool {
         self.provider == other.provider && self.url == other.url && self.api_key == other.api_key && self.model == other.model && self.context_length == other.context_length
     }
+
+    /// Whether the row takes the system messages of a conversation in their
+    /// place (`anthropic_compat::takes_system_messages`): an Anthropic row on
+    /// the Claude API itself, of a model that has them. The other families
+    /// are sent them in their place whatever this says; another Anthropic row
+    /// has them joined to its `system`.
+    pub fn takes_system_messages(&self) -> bool {
+        self.provider == LlmProvider::Anthropic && ant::takes_system_messages(&self.url, &self.model)
+    }
 }
 
 impl std::fmt::Debug for LlmRow {
@@ -716,6 +725,9 @@ pub struct LlmClient {
     /// The tools whose calls get a draft as their arguments stream in
     /// ([`with_drafted`](Self::with_drafted)).
     drafted: Drafted,
+    /// How an Anthropic row is sent the system messages among the
+    /// conversation ([`with_system_messages`](Self::with_system_messages)).
+    system_messages: ant::SystemMessages,
 }
 
 /// One chat call as it is sent (twice when the thinking field is refused).
@@ -737,7 +749,19 @@ impl LlmClient {
             level: None,
             options: CallOptions::default(),
             drafted: Drafted::harness_files(),
+            system_messages: ant::SystemMessages::Joined,
         }
+    }
+
+    /// The same row, its [`chat`](Self::chat) calls sending an Anthropic row
+    /// the system messages among the conversation as `place` says. Joined to
+    /// the row's `system` unless the caller says so: every server of the
+    /// family takes that. `InPlace` is for a row that takes them
+    /// ([`LlmRow::takes_system_messages`]); another refuses the request. The
+    /// other families are sent them in their place either way.
+    pub fn with_system_messages(mut self, place: ant::SystemMessages) -> Self {
+        self.system_messages = place;
+        self
     }
 
     /// The same row, its [`chat`](Self::chat) calls drafting the tools
@@ -1118,15 +1142,18 @@ impl LlmClient {
                 Ok(AssistantReply::from_wire(reply, facts.context_length))
             }
             Wire::Anthropic { http, endpoint } => {
-                let mut body = ant::build_chat_body_with(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream }, &self.drafted);
+                let mut body = ant::build_chat_body_as(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream }, &self.drafted, self.system_messages);
                 ant::apply_thinking(&mut body, thinking, wire);
                 llm_call::apply_anthropic(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
-                let call = ant::MessageCall {
+                let mut call = ant::MessageCall {
                     timeout: Some(crate::http::INFERENCE_REQUEST_TIMEOUT),
                     window: facts.context_length,
                     drafted: self.drafted.clone(),
                     ..Default::default()
                 };
+                if let Some(beta) = ant::beta_of(&body) {
+                    call.headers.insert("anthropic-beta", reqwest::header::HeaderValue::from_static(beta));
+                }
                 let mut reply = ant::send_message(http, endpoint, &body, &call, sink, &mut stop).await.map_err(|error| error.text(model))?.reply;
                 ant::bind_blocks(&mut reply, &body, &self.row.id);
                 Ok(AssistantReply::from_wire(reply, facts.context_length))
@@ -1665,6 +1692,67 @@ mod tests {
         );
         assert_eq!(client.image_capability(&catalog).await, Ok(true));
         assert_eq!(client.residency().await, Residency::Loaded);
+    }
+
+    /// An Anthropic row is sent the system messages joined to its `system`
+    /// unless its caller says to send them in their place
+    /// (`with_system_messages`): then each goes where it stands, and a
+    /// turn-scoped one goes under its beta. Which rows take them is the
+    /// row's: the Claude API, of a model that has them, and no other family.
+    #[tokio::test]
+    async fn an_anthropic_row_is_sent_the_system_messages_as_its_caller_says() {
+        use axum::http::HeaderMap;
+        use axum::routing::post;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Value, Option<String>)>::new()));
+        let kept = seen.clone();
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let kept = kept.clone();
+                async move {
+                    let beta = headers.get("anthropic-beta").and_then(|beta| beta.to_str().ok()).map(str::to_string);
+                    kept.lock().unwrap().push((body, beta));
+                    axum::Json(json!({"type": "message", "stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}}))
+                }
+            }),
+        );
+        let url = serve(app).await;
+        let catalog = ModelCatalog::new(NoPull);
+        let row = row(json!({"service": "anthropic", "url": url, "model": "claude-x", "context_length": 1000}));
+        let messages = vec![
+            json!({"role": "system", "content": "top"}),
+            json!({"role": "user", "content": "q"}),
+            json!({"role": "system", "content": "now"}),
+            json!({"role": "system", "content": "this turn", "clear_at": ant::CLEARED_AT_NEXT_USER}),
+        ];
+        let send = |client: LlmClient| {
+            let (messages, catalog, seen) = (messages.clone(), &catalog, seen.clone());
+            async move {
+                client.chat(catalog, messages, None, false, &mut (), std::future::pending()).await.unwrap();
+                seen.lock().unwrap().pop().unwrap()
+            }
+        };
+
+        let (body, beta) = send(LlmClient::new(&row, &http())).await;
+        assert_eq!((body["system"].as_str(), beta), (Some("top\n\nnow\n\nthis turn"), None));
+        assert_eq!(body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "q"}]}]));
+
+        let (body, beta) = send(LlmClient::new(&row, &http()).with_system_messages(ant::SystemMessages::InPlace)).await;
+        assert_eq!((body["system"].as_str(), beta.as_deref()), (Some("top"), Some(ant::CLEAR_AT_BETA)));
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "user", "content": [{"type": "text", "text": "q"}]},
+                {"role": "system", "content": "now"},
+                {"role": "system", "content": "this turn", "clear_at": "next_user_message"},
+            ])
+        );
+
+        assert!(!row.takes_system_messages(), "a server of its own");
+        let on_the_api = |service: &str, model: &str| LlmRow { provider: LlmProvider::of(service).unwrap(), url: "https://api.anthropic.com".into(), model: model.into(), ..row.clone() };
+        assert!(on_the_api("anthropic", "claude-opus-5-5").takes_system_messages());
+        assert!(!on_the_api("anthropic", "claude-sonnet-5").takes_system_messages());
+        assert!(!on_the_api("openai", "claude-opus-5-5").takes_system_messages());
     }
 
     /// chat-features-2026-10-22.md X: every family gives a speed. A server

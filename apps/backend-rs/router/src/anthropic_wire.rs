@@ -22,11 +22,17 @@
 //!
 //! System messages. A message of role `system` among `messages` (Anthropic's
 //! mid-conversation system messages) is said from its place on ([`Notes`]):
-//! a row of OpenAI's family or Ollama's is sent it at that place, and an
-//! Anthropic row has it joined to its `system` (`llm_wire::anthropic_compat`),
-//! which every server of that family takes. A thought goes back to an
-//! Anthropic row only while that `system` is what it was when the thought was
-//! made: the row's signature holds for the conversation before it.
+//! a row of OpenAI's family or Ollama's is sent it at that place. An Anthropic
+//! row that takes them (the Claude API, a model that has them:
+//! `LlmRow::takes_system_messages`) is sent each in its place too, a
+//! turn-scoped one with its `clear_at` even once cleared, so the conversation
+//! before a thought is sent as it was and every thought goes back. Any other
+//! Anthropic row has the ones said joined to its `system`
+//! (`llm_wire::anthropic_compat`), which every server of that family takes; a
+//! thought goes back to it only while that `system` is what it was when the
+//! thought was made, the row's signature holding for the conversation before
+//! it. The request holds both until its row is chosen
+//! (`ChatRequest::settle_system`).
 
 use crate::api::ApiError;
 use ai_router_client::extensions::WAIT_EVENT;
@@ -35,6 +41,7 @@ use crate::chat_request::{
     wait_data, ChatRequest, StreamWriter,
 };
 use crate::web_search;
+use llm_wire::anthropic_compat::CLEARED_AT_NEXT_USER;
 use llm_wire::llm::{AssistantReply, ToolCall};
 use llm_wire::llm_call::ToolChoice;
 use ai_router_core::thinking::{ThinkingAsk, ThinkingLevel};
@@ -131,8 +138,15 @@ pub fn parse(body: &Value) -> Result<ChatRequest, ApiError> {
                 turn += 1;
             }
             "system" => {
-                if let Some(text) = notes.system(request.searches.waits_for_results())? {
-                    request.messages.push(json!({"role": "system", "content": text}));
+                if let Some(spoken) = notes.system(request.searches.waits_for_results())? {
+                    let mut message = json!({"role": "system", "content": spoken.text});
+                    if spoken.turn_scoped {
+                        message["clear_at"] = json!(CLEARED_AT_NEXT_USER);
+                    }
+                    if spoken.cleared {
+                        request.in_place_only.cleared.push(request.messages.len());
+                    }
+                    request.messages.push(message);
                 }
             }
             _ => return Err(invalid("invalid_message")),
@@ -368,12 +382,16 @@ enum Before {
 /// call and its result there, and between the model's call and the result
 /// it reads. A turn that paused ends with the call, not with a result.
 ///
-/// An Anthropic row has the system messages joined to its `system`, so what it
-/// is sent before a thought is that `system` and the messages before the
-/// thought. A thought goes back only while that is what it was when the
-/// thought was made (`keeps_thoughts`): when a message is said after it, or
-/// a turn-scoped one said then is said no more, the thought is left out, as
-/// one made under other tools is (`bind_blocks`).
+/// An Anthropic row that takes them is sent every message that says something
+/// in its place, a turn-scoped one with its `clear_at` (the API clears it):
+/// what it is sent before a thought is what it was sent then, and the thought
+/// goes back. Any other Anthropic row has the ones said joined to its
+/// `system`, so what it is sent before a thought is that `system` and the
+/// messages before the thought. A thought goes back to it only while that is
+/// what it was when the thought was made (`keeps_thoughts`): when a message is
+/// said after it, or a turn-scoped one said then is said no more, the thought
+/// is left out, as one made under other tools is (`bind_blocks`). The request
+/// holds what only the first reads apart (`ChatRequest::in_place_only`).
 struct Notes {
     notes: VecDeque<Note>,
     /// The conversation's last user message.
@@ -420,17 +438,18 @@ impl Notes {
         self.before = if calls { Before::Calls } else { Before::Assistant };
     }
 
-    /// Whether the thoughts of the assistant message at `at` go back.
+    /// Whether the thoughts of the assistant message at `at` go back to a row
+    /// that has the system messages joined to its `system`.
     fn keeps_thoughts(&self, at: usize) -> bool {
         let said_after = self.last_said.is_some_and(|said| said > at);
         let cleared_since = self.scoped && self.last_user.is_some_and(|user| user > at);
         !said_after && !cleared_since
     }
 
-    /// The next system message: its text if it is said in this request.
+    /// The next system message, if it says something.
     /// `waits_for_results`: a call of the server tool read so far has no
     /// result yet (`web_search::History`).
-    fn system(&mut self, waits_for_results: bool) -> Result<Option<String>, ApiError> {
+    fn system(&mut self, waits_for_results: bool) -> Result<Option<Spoken>, ApiError> {
         // Read in the same order as the messages (`Notes::read`).
         let note = self.notes.pop_front().ok_or_else(|| invalid("invalid_message"))?;
         let says = !note.text.is_empty();
@@ -447,8 +466,17 @@ impl Notes {
         // A turn-scoped message was said to what followed it up to the next
         // user message, whether or not this request says it.
         self.scoped |= says && note.turn_scoped;
-        Ok(note.said(self.last_user).then_some(note.text))
+        let cleared = !note.said(self.last_user);
+        Ok(says.then_some(Spoken { text: note.text, turn_scoped: note.turn_scoped, cleared }))
     }
+}
+
+/// A system message that says something, as the request holds it.
+struct Spoken {
+    text: String,
+    turn_scoped: bool,
+    /// A user message has come after it since: this request says it no more.
+    cleared: bool,
 }
 
 /// What an assistant message says up to a search's results (or its end): one
@@ -468,7 +496,8 @@ impl Said {
     }
 
     /// `keeps_thoughts`: the thoughts are still good for the conversation
-    /// before them (`Notes::keeps_thoughts`).
+    /// before them under a joined `system` (`Notes::keeps_thoughts`); they
+    /// are, in their place, whatever it says.
     fn push_to(self, request: &mut ChatRequest, keeps_thoughts: bool) {
         let mut assistant = json!({"role": "assistant", "content": self.text});
         if !self.calls.is_empty() {
@@ -476,9 +505,13 @@ impl Said {
         }
         // The blocks go back whole, in their order, with the thinking among them,
         // when the caller kept thoughts it can return.
-        if keeps_thoughts && self.blocks.iter().any(is_returnable_thinking) {
+        if self.blocks.iter().any(is_returnable_thinking) {
+            let at = request.messages.len();
             let kept: Vec<Value> = self.blocks.into_iter().filter(|block| !is_thinking(block) || is_returnable_thinking(block)).collect();
-            request.thinking_blocks.push((request.messages.len(), kept));
+            request.thinking_blocks.push((at, kept));
+            if !keeps_thoughts {
+                request.in_place_only.thoughts.push(at);
+            }
         }
         request.messages.push(assistant);
     }
@@ -861,8 +894,19 @@ mod tests {
     use super::*;
     use llm_wire::llm::{ContextUsage, ToolCall};
 
+    /// The request as a row that has the system messages joined to its
+    /// `system` is sent it (and a row of another family).
     fn parsed(body: Value) -> ChatRequest {
-        parse(&body).unwrap_or_else(|error| panic!("{}", error.code()))
+        let mut request = parse(&body).unwrap_or_else(|error| panic!("{}", error.code()));
+        request.settle_system(false);
+        request
+    }
+
+    /// The request as a row that takes the system messages in their place is sent it.
+    fn parsed_in_place(body: Value) -> ChatRequest {
+        let mut request = parse(&body).unwrap_or_else(|error| panic!("{}", error.code()));
+        request.settle_system(true);
+        request
     }
 
     #[test]
@@ -1123,6 +1167,46 @@ mod tests {
         assert_eq!(kept(json!([user.clone(), thought.clone(), results.clone(), {"role": "system", "content": "later", "clear_at": "next_user_message"}, user.clone()])), 1, "said after it and cleared");
         let request = parsed(json!({"model": "m", "max_tokens": 10, "messages": [user, thought, results, note("after")]}));
         assert_eq!(request.messages[1]["tool_calls"][0]["id"], "toolu_1", "the call goes back without the thought");
+    }
+
+    /// A row that takes the system messages in their place is sent every one
+    /// that says something, a turn-scoped one with its `clear_at` whether or
+    /// not a user message has cleared it, and every thought: the conversation
+    /// before a thought is what it was. A row that has them joined is sent the
+    /// ones said, without `clear_at`, and the thoughts its `system` still
+    /// holds, at their places once the cleared ones are out.
+    #[test]
+    fn a_row_that_takes_system_messages_in_place_is_sent_them_all_and_every_thought() {
+        let body = json!({"model": "m", "max_tokens": 10, "system": "top", "messages": [
+            {"role": "user", "content": "q"},
+            {"role": "system", "content": "this turn", "clear_at": "next_user_message"},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "a", "signature": "SIG-A"}, {"type": "tool_use", "id": "toolu_1", "name": "look", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "seen"}]},
+            {"role": "system", "content": [{"type": "text", "text": "from now"}]},
+            {"role": "system", "content": [], "output_config": {"effort": "low"}},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "b", "signature": "SIG-B"}, {"type": "text", "text": "ok"}]},
+            {"role": "user", "content": "r"}
+        ]});
+        let roles = |request: &ChatRequest| request.messages.iter().map(|message| message["role"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let signatures = |request: &ChatRequest| request.thinking_blocks.iter().map(|(at, blocks)| (*at, blocks[0]["signature"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+
+        let in_place = parsed_in_place(body.clone());
+        assert_eq!(roles(&in_place), ["system", "user", "system", "assistant", "tool", "system", "assistant", "user"]);
+        assert_eq!(in_place.messages[2], json!({"role": "system", "content": "this turn", "clear_at": "next_user_message"}), "cleared, and in its place");
+        assert_eq!(in_place.messages[5], json!({"role": "system", "content": "from now"}));
+        assert_eq!(signatures(&in_place), [(3, "SIG-A".to_string()), (6, "SIG-B".to_string())]);
+        assert_eq!(in_place.level.map(|level| level.as_str()), Some("low"));
+
+        let joined = parsed(body);
+        assert_eq!(roles(&joined), ["system", "user", "assistant", "tool", "system", "assistant", "user"]);
+        assert_eq!(joined.messages[4], json!({"role": "system", "content": "from now"}));
+        assert_eq!(signatures(&joined), [(5, "SIG-B".to_string())], "the first was made under the turn-scoped one, and before one said after it");
+        assert_eq!(joined.messages[2]["tool_calls"][0]["id"], "toolu_1");
+
+        // A turn-scoped one still said: with its `clear_at` in its place, without it joined.
+        let body = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "q"}, {"role": "system", "content": "now", "clear_at": "next_user_message"}]});
+        assert_eq!(parsed_in_place(body.clone()).messages[1], json!({"role": "system", "content": "now", "clear_at": "next_user_message"}));
+        assert_eq!(parsed(body).messages[1], json!({"role": "system", "content": "now"}));
     }
 
     fn reply() -> AssistantReply {

@@ -943,6 +943,45 @@ async fn an_anthropic_rows_thoughts_and_the_system_messages() {
     assert_eq!(fourth["messages"][2]["content"][0]["tool_use_id"], "toolu_1x0", "the result read back under its call");
 }
 
+/// An Anthropic row that takes the system messages in their place
+/// (ai-router-web-search-w8-2026-11-08.md) is sent them where they stand
+/// through the searches, and its `system` stays: each step's request is the
+/// start of the next, and sent back with a system message said after them,
+/// the signed thoughts of the loop go on as they came.
+#[tokio::test]
+async fn an_anthropic_row_that_takes_system_messages_keeps_its_thoughts_through_the_searches() {
+    let searxng = searxng_finding("docs.example.org", &["a"]).await;
+    let model = Model { signature: Some("SIG"), ..Model::scripted(vec![searches("rust"), says("Rust is new."), says("More.")]) };
+    let url = format!("{}/v1", model.clone().start().await);
+    let search = search_at(&searxng.url);
+    let env = Env::configured(json!([{"service": "anthropic", "url": url, "model": "m", "id": "row", "group": "g1"}]), move |serving| {
+        serving.search = search;
+        serving.system_in_place = |_| true;
+    });
+    let token = env.token("app", SEARCHING);
+    let note = |text: &str| json!({"role": "system", "content": text});
+    let mut body = asking(false, json!([declared()]));
+    body["thinking"] = json!({"type": "adaptive"});
+    body["messages"] = json!([{"role": "user", "content": "what is new"}, note("cite the pages")]);
+    let message = messages(&env, &token, body.clone()).await.json();
+    assert_eq!(kinds(&message), ["thinking", "server_tool_use", "web_search_tool_result", "thinking", "text"], "{message}");
+    let (first, second) = (sent(&model, 1), sent(&model, 2));
+    assert_eq!(first["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "what is new"}]}, note("cite the pages")]));
+    assert!(first.get("system").is_none() && second.get("system").is_none(), "no system joined");
+    assert_eq!(second["messages"].as_array().unwrap()[..2], first["messages"].as_array().unwrap()[..]);
+    assert_eq!(second["messages"][2]["content"][0], json!({"type": "thinking", "thinking": "thought 1", "signature": "SIG1"}));
+
+    body["messages"] = json!([{"role": "user", "content": "what is new"}, note("cite the pages"), {"role": "assistant", "content": message["content"]}, {"role": "user", "content": "more"}, note("be brief")]);
+    let answer = messages(&env, &token, body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let third = sent(&model, 3);
+    assert!(third.get("system").is_none());
+    let sent_now = third["messages"].as_array().unwrap();
+    assert_eq!(sent_now[..4], second["messages"].as_array().unwrap()[..], "the loop's request is the start, its thought as it came");
+    assert_eq!(sent_now[4]["content"][0], json!({"type": "thinking", "thinking": "thought 2", "signature": "SIG2"}), "the last step's thought goes too");
+    assert_eq!((sent_now[5]["role"].as_str(), &sent_now[6]), (Some("user"), &note("be brief")));
+}
+
 /// Blocks of the server tool that do not fit are refused: a result for no
 /// call, a call left without a result where no result can follow, a call with
 /// no result and no declaration, another server tool.

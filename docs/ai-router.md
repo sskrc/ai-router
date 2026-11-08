@@ -4,7 +4,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。チャット (ターン API・ハーネス) は、別のチャットサーバー (`chat/`。`sskrc/ai-chat` に分ける途中) へ移しています ([chat/README.md](../chat/README.md))。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7、Web 検索の答え・情報の箱・候補の段 W9) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7、それを Anthropic の行に位置のまま送る段 W8、Web 検索の答え・情報の箱・候補の段 W9) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -425,8 +425,14 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
   - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
 - **途中の `system`** (段 W7): Anthropic の形の `messages` は、`role: "system"` のメッセージを持てます (Anthropic の [Mid-conversation system messages](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages))。中身は文字列か `text` のブロックの並びで、ブロックの `cache_control` は読みません。そこから先に言われたこととして、行に送ります。OpenAI の形 (`/v1/chat/completions`) は、前から `system`・`developer` をどこでも受けます。
   - OpenAI 互換・Ollama の行には、同じ位置の `system` のメッセージとして送ります。
-  - Anthropic の行には、要求の `system` の後ろに順に足して (`\n\n` でつなぐ)、最上位の `system` として送ります。位置は伝わりません。途中の `system` を受けないモデル (Anthropic の文書では Sonnet 5) や、Anthropic の形の互換のサーバーも受ける形にするためです。
-  - **思考の署名**: Anthropic の行の思考は、作られたときの `system` と前のメッセージに結び付きます。その思考より後に `system` のメッセージが言われると (行に送る `system` が変わると)、その発言の思考を外して送ります。本文と道具の呼び出しは送ります。ツールの一覧が変わったときと同じです。
+  - **途中の `system` を受ける Anthropic の行** (段 W8): 本家の API (行の URL が `https://api.anthropic.com`。末尾の `/v1` は付いても付かなくてもよい) で、モデルが Anthropic の文書の挙げるもの (`claude-fable-5-1`・`claude-mythos-5-1`・`claude-fable-5`・`claude-mythos-5`・`claude-mythos-preview`・`claude-opus-5-5`・`claude-opus-5`・`claude-sonnet-5-5`・`claude-haiku-5-5`・`claude-opus-4-8`) の行です。ほかの行 (互換のサーバー・前に置いたゲートウェイ・ほかのモデル。Sonnet 5 は途中の `system` を持たない) は、下の「ほかの Anthropic の行」です。どちらになるかは行の URL とモデルだけで決まり、行の設定や `/v1/models`・`/v1/capabilities` には出ません。
+    - `system` のメッセージを、`role: "system"` のメッセージとして同じ位置に送ります。中身は文字列です (`text` のブロックは文字列にしてから送るので、1 回目がブロックで 2 回目から文字列でも、行には同じに届きます)。
+    - turn-scoped (`clear_at: "next_user_message"`) のものは、`clear_at` を付けたまま、後ろに `user` のメッセージが来て言わなくなった後も同じ位置に送ります (言うかどうかは API が決める)。このときは beta の見出し `anthropic-beta: mid-conversation-system-clear-at-2026-08-21` を付けます。
+    - Anthropic の API が受けない位置にあるものは、次に受ける位置へ動かして送ります。会話の最初のメッセージより前のものは、最上位の `system` に足します。`assistant` の直後や `user` の直前のものは、後ろに続く `user` のメッセージの後 (次の `assistant` の前か末尾) に送ります。そのとき turn-scoped のものは、その `user` のメッセージで言わなくなるので送りません。どれも後ろのメッセージによって前の並びが変わらない動かし方なので、思考の前の会話は作られたときのままです。
+    - 前のメッセージを書き換えないので、思考は外しません (行が替わったときと、ツールの一覧が変わったときを除く)。最上位の `system` も要求ごとに変わりません。
+    - OpenAI の形 (`/v1/chat/completions`) で受けた `system`・`developer` のメッセージも、この行には同じ決まりで位置のまま送ります。
+  - **ほかの Anthropic の行**: 要求の `system` の後ろに、言うものを順に足して (`\n\n` でつなぐ)、最上位の `system` として送ります。位置は伝わりません。途中の `system` を受けないモデル (Anthropic の文書では Sonnet 5) や、Anthropic の形の互換のサーバーも受ける形にするためです。
+  - **思考の署名** (ほかの Anthropic の行): 思考は、作られたときの `system` と前のメッセージに結び付きます。その思考より後に `system` のメッセージが言われると (行に送る `system` が変わると)、その発言の思考を外して送ります。本文と道具の呼び出しは送ります。ツールの一覧が変わったときと同じです。Anthropic が勧める「ツールの結果ごとに turn-scoped の念押しを足す」形では、要求のたびに最上位の `system` が変わるので、思考は毎回外れます (400 にはなりません)。
   - `clear_at`: `"next_user_message"` のメッセージは、後ろに `user` のメッセージ (ツールの結果だけのものも) が来たら、もう言いません。`"never"` と無しは、いつも言います。ほかの値は `400 invalid_message`。
   - `output_config.effort`: 直前 (`system` のメッセージを除く) が新しい入力のある `user` のメッセージなら、その返事から、ほかの位置なら次の新しい入力のある `user` のメッセージから、その深さにします。ツールの結果だけの `user` のメッセージは、新しい入力ではありません。深さは次に変えるまで続き、要求の `output_config.effort` より先です。知らない深さは、要求の `output_config.effort` と同じく読み飛ばします。
   - 何も言わないメッセージ (空・空白だけ・空の並び) は、どこにあっても受け、行に送りません。
@@ -440,6 +446,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
     - Anthropic は、turn-scoped (`clear_at: "next_user_message"`) のメッセージに `output_config` や `cache_control` を付けたものと、その直後が `user` のメッセージのものを 400 で断ります。AI-Router は受けます (`output_config.effort` も上のとおり読み、`cache_control` は読まず、直後が `user` なら何も言わない)。
     - 呼び手のツールの結果の後に置いたものを、サーバー側の呼び出しが結果を待つ間は断ります (上の「断るもの」)。Anthropic の置き場所の決まりでは、`user` の直後なので受けます。
     - 途中で道具を変える `tool_addition`・`tool_removal` (beta) は受けません。
+    - 途中の `system` を受ける Anthropic の行では、AI-Router のサーバー側の `web_search` の結果は、行には呼び手のツールの結果 (`user` の `tool_result`) として届きます。そのため、検索の後の歩と、`pause_turn` の続きでは、それより前の turn-scoped のメッセージを行は言いません (Anthropic の API では、サーバー側のツールのループと止まった返事の続きでは言い続けます)。ほかの行 (最上位の `system` に足す形) では、言い続けます。
 - **呼び出しの欄**: `max_tokens` (OpenAI の `max_completion_tokens` も)・`temperature`・`top_p`・`stop` (Anthropic は `stop_sequences`)・`response_format` (Anthropic は `output_config.format`)・`tool_choice` は、`llm_wire::llm_call::CallOptions` に読み、選んだ行の系統の形で送ります (段 B2b)。要求が欄を持たなければ、行の設定だけが使われます (行の `temperature`・Anthropic の行の既定の `max_tokens` 16384)。要求の `temperature` は、行の `temperature` より先です。`null` は無いのと同じです。`tool_choice: "none"` (Anthropic は `{"type": "none"}`) は欄でなく、道具を渡しません。`auto` も欄ではありません。`metadata` は `user_id` (利用者の名。[拡張の見出し](#拡張の見出し)) だけを読み、`n` は 2 以上を断ります。ほかの欄は読みません。
   - 行の系統ごとの場所と、取れない欄は次のとおりです。取れない形の欄は、答え方を変えずに、要求を**コードで断ります** (400、上の表)。Anthropic の現在のモデルは `temperature`・`top_p` を 400 で断るので、Anthropic の行には**送らず**、応答のヘッダ `X-AI-Ignored` (`temperature,top_p` のように、読んだが送らなかった欄) で知らせます。
 
@@ -568,7 +575,7 @@ Claude Code などのエージェントの CLI は、`ANTHROPIC_BASE_URL` の先
 **いまの状態: Claude Code 2.1.319 は、中継なしで AI-Router に通ります** (段 W7 から)。確かめたのは、ファイルを読む道具を 1 回使う会話 (3 回の行き来)・WebSearch を何度か使う会話 (6 回の行き来) が、最後まで `API Error` なしに答えまで続くことです。要求の形は次のとおりです。
 
 - 要求は `POST /v1/messages?beta=true` (ストリーム)。本文に `thinking`・`output_config`・`metadata`・`context_management`・`tools` (12 から 21 個) があり、`messages` は `user` のあとに `role: "system"` のメッセージが続く (Anthropic の途中の `system`。中身は 1 回目は `cache_control` つきの `text` のブロック、2 回目からは同じ文の文字列)。会話が進んでも、その `system` のメッセージは 2 番目に残り、後ろに `assistant` と道具の結果が積まれます。`anthropic-beta` に `claude-code-20250219`・`interleaved-thinking-2025-05-14`・`context-management-2025-06-27`・`mid-conversation-tool-changes-2026-07-01` ほかが入る。
-- AI-Router は、この `system` のメッセージを [途中の `system`](#post-v1chatcompletionspost-v1messages) の取り決めで受けます。W7 の前 (2026-11-08 の W5) は、`400 invalid_message` で断っていました。
+- AI-Router は、この `system` のメッセージを [途中の `system`](#post-v1chatcompletionspost-v1messages) の取り決めで受けます。W7 の前 (2026-11-08 の W5) は、`400 invalid_message` で断っていました。途中の `system` を受ける Anthropic の行 (本家の API の対応モデル) には、同じ位置のまま送ります (W8)。ほかの Anthropic の行には最上位の `system` に足して送り、この形 (`system` は 2 番目のまま動かない) では思考は外れません。W8 は模擬の Anthropic のサーバーでだけ確かめ、本家の API への実機の接続では確かめていません。
 - `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` を付けると、`anthropic-beta` と `context_management` は減ります。`role: "system"` のメッセージは残ります。どちらでも通ります。
 
 **向け方** (確かめた形)

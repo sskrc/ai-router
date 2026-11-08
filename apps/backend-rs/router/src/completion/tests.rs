@@ -29,11 +29,13 @@ struct Fake {
     answering: Arc<std::sync::atomic::AtomicUsize>,
     /// The upstream cuts its reply at the length it was allowed.
     cut: bool,
+    /// The `anthropic-beta` of each request an Anthropic upstream was sent.
+    betas: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl Fake {
     fn new() -> Self {
-        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default(), cut: false }
+        Self { received: Arc::default(), delay: Duration::ZERO, fail: false, signature: None, answering: Arc::default(), cut: false, betas: Arc::default() }
     }
 
     fn slow(delay_ms: u64) -> Self {
@@ -151,7 +153,8 @@ async fn ollama_upstream(fake: Fake) -> String {
     serve_app(app).await
 }
 
-async fn anthropic_messages(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>) -> Response {
+async fn anthropic_messages(AxumState(fake): AxumState<Fake>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    fake.betas.lock().push(headers.get("anthropic-beta").and_then(|beta| beta.to_str().ok()).map(str::to_string));
     fake.answering.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     fake.begin(&body).await;
     fake.answering.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -582,6 +585,113 @@ async fn a_system_message_said_after_a_thought_leaves_it_out() {
     assert_eq!(first_block(&second)["type"], "tool_use");
     assert_eq!(second.requests().last().unwrap()["system"], "now");
     drop(busy);
+}
+
+/// Which Anthropic rows a test's server stands in the Claude API for: those of
+/// a model that has the system messages in their place (the host is the
+/// test's).
+fn as_on_the_claude_api(row: &LlmRow) -> bool {
+    ant::SYSTEM_MESSAGE_MODELS.contains(&row.model.as_str())
+}
+
+/// ai-router-web-search-w8-2026-11-08.md: an Anthropic row that takes the
+/// system messages in their place is sent each where it stands (a turn-scoped
+/// one with its `clear_at`, under the beta, and still once a user message has
+/// cleared it), its `system` the same from request to request. A conversation
+/// sent back is sent on as the start of the next request, each signed thought
+/// in the same form it came in, whatever system messages come after it. A row
+/// of a model that has them not (Claude Sonnet 5) has them joined, as before:
+/// its `system` changes, the thoughts made before go, and no `clear_at`. A row
+/// of another family is sent the ones said, in their place.
+#[tokio::test]
+async fn a_row_that_takes_system_messages_is_sent_them_in_their_place() {
+    let (in_place, joined, openai) = (Fake::signing("SIG"), Fake::signing("SIG"), Fake::new());
+    let rows = json!([
+        row("anthropic", &anthropic_upstream(in_place.clone()).await, "opus", "g1", json!({"model": "claude-opus-5-5"})),
+        row("anthropic", &anthropic_upstream(joined.clone()).await, "sonnet", "g2", json!({"model": "claude-sonnet-5"})),
+        row("openai", &openai_upstream(openai.clone()).await, "oa", "g3", json!({"model": "claude-opus-5-5"})),
+    ]);
+    let env = env_with(rows, json!([]), WIDE, |serving| serving.system_in_place = as_on_the_claude_api);
+    let note = |text: &str| json!({"role": "system", "content": text});
+    let scoped = |text: &str| json!({"role": "system", "content": text, "clear_at": "next_user_message"});
+    let looked = |text: &str| json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": text}]});
+    let ask = |model: &str, stream: bool, messages: &[Value]| {
+        let mut body = request_in(Dialect::Anthropic, model, stream);
+        body["system"] = json!("top");
+        body["thinking"] = json!({"type": "adaptive"});
+        body["messages"] = json!(messages);
+        body
+    };
+    let reply_of = |text: &str| json_of(text)["content"].clone();
+
+    for stream in [false, true] {
+        let mut messages = vec![json!({"role": "user", "content": "look"}), note("cite"), scoped("this turn")];
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("opus", stream, &messages)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let first = in_place.requests().last().unwrap().clone();
+        assert_eq!(first["system"], "top");
+        assert_eq!(first["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "look"}]}, note("cite"), scoped("this turn")]));
+        assert_eq!(in_place.betas.lock().last().unwrap().as_deref(), Some(ant::CLEAR_AT_BETA));
+        if stream {
+            continue;
+        }
+
+        // Sent back with the results and a reminder after them.
+        let reply = reply_of(&text);
+        assert_eq!(reply[0], json!({"type": "thinking", "thinking": "hm", "signature": "SIG"}));
+        messages.extend([json!({"role": "assistant", "content": reply}), looked("seen"), scoped("again")]);
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("opus", false, &messages)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let second = in_place.requests().last().unwrap().clone();
+        assert_eq!(second["system"], first["system"], "the system is what it was");
+        let sent = second["messages"].as_array().unwrap();
+        assert_eq!(sent[..3], first["messages"].as_array().unwrap()[..], "the request answered is the start, the cleared reminder in its place");
+        assert_eq!(sent[3], json!({"role": "assistant", "content": reply}), "the signed thought in the form it came in");
+        assert_eq!(sent[4]["content"][0]["tool_use_id"], "toolu_1");
+        assert_eq!(sent[5], scoped("again"));
+        assert_eq!(sent.len(), 6);
+
+        // Once more, with a system message that says on.
+        let second_reply = reply_of(&text);
+        messages.extend([json!({"role": "assistant", "content": second_reply}), looked("seen again"), note("be brief")]);
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("opus", false, &messages)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let third = in_place.requests().last().unwrap().clone();
+        assert_eq!(third["system"], "top");
+        let sent = third["messages"].as_array().unwrap();
+        assert_eq!(sent[..6], second["messages"].as_array().unwrap()[..]);
+        assert_eq!(sent[6], json!({"role": "assistant", "content": second_reply}));
+        assert_eq!(sent[8], note("be brief"));
+        assert_eq!(sent.iter().filter(|message| message["content"].get(0).is_some_and(|block| block["type"] == "thinking")).count(), 2, "every thought goes");
+
+        // Joined, as before: the system changes, the thoughts made under it go.
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("sonnet", false, &messages[..3])).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(joined.requests().last().unwrap()["system"], "top\n\ncite\n\nthis turn");
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("sonnet", false, &messages[..6])).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let sent = joined.requests().last().unwrap().clone();
+        assert_eq!(sent["system"], "top\n\ncite\n\nagain");
+        assert_eq!(sent["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant", "user"]);
+        assert_eq!(sent["messages"][1]["content"][0]["type"], "text", "the thought is left out: {sent}");
+        assert!(!sent.to_string().contains("clear_at") && joined.betas.lock().iter().all(Option::is_none));
+
+        // Another family: the ones said, in their place, as before.
+        let (status, _, text) = call(&env.app, &env.token, "/v1/messages", &[], ask("oa", false, &messages)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let sent = openai.requests().last().unwrap().clone();
+        let said: Vec<(&str, &str)> = sent["messages"].as_array().unwrap().iter().map(|message| (message["role"].as_str().unwrap(), message["content"].as_str().unwrap_or(""))).collect();
+        assert_eq!(said.iter().filter(|(role, _)| *role == "system").copied().collect::<Vec<_>>(), [("system", "top"), ("system", "cite"), ("system", "be brief")]);
+        assert!(!sent.to_string().contains("clear_at") && !sent.to_string().contains("SIG"));
+
+        // OpenAI's form to a row that takes them: its system messages in their place too.
+        let by_openai = json!({"model": "opus", "messages": [{"role": "system", "content": "top"}, {"role": "user", "content": "q"}, {"role": "developer", "content": "now"}]});
+        let (status, _, text) = call(&env.app, &env.token, "/v1/chat/completions", &[], by_openai).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let sent = in_place.requests().last().unwrap().clone();
+        assert_eq!(sent["system"], "top");
+        assert_eq!(sent["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "q"}]}, note("now")]));
+    }
 }
 
 /// An image goes to each family as it takes one.

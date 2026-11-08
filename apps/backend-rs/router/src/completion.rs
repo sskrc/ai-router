@@ -47,7 +47,7 @@ use axum::{Extension, Json};
 use parking_lot::Mutex;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::LlmModel;
-use llm_wire::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, LlmProvider, ModelCatalog, ReplySink, WIRE_BLOCKS};
+use llm_wire::llm::{AssistantReply, ContextUsage, LlmClient, LlmHttp, LlmProvider, LlmRow, ModelCatalog, ReplySink, WIRE_BLOCKS};
 use ai_router_core::llm_bundles::choose_member;
 use llm_wire::llm_call::{CallField, CallOptions, ToolChoice};
 use ai_router_core::llm_slots::{Caller, LlmSlot, LlmSlots, Patience, NOTICE_AFTER};
@@ -160,6 +160,11 @@ pub struct Serving {
     /// back, made from the database's key when it is first needed
     /// (`web_search::sealer`).
     pub sealer: tokio::sync::OnceCell<Arc<web_search::Sealer>>,
+    /// Which Anthropic rows are sent the system messages of a conversation in
+    /// their place: those that take them (`LlmRow::takes_system_messages`,
+    /// ai-router-web-search-w8-2026-11-08.md). A test's server stands in for
+    /// the Claude API by another.
+    pub system_in_place: fn(&LlmRow) -> bool,
     /// By token, the row that answered the last request of each of its end
     /// users (none: the token's own) to a bundle: the bundle's next request
     /// keeps to it while it is free (a request is the router's turn; a
@@ -187,6 +192,7 @@ impl Serving {
             upscale: Default::default(),
             search: None,
             sealer: tokio::sync::OnceCell::new(),
+            system_in_place: LlmRow::takes_system_messages,
             previous: Mutex::new(HashMap::new()),
         }
     }
@@ -457,8 +463,19 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     let caller = Caller::of(&token.id, end_user.as_deref());
     let windowed = under_window.is_some();
 
+    // An Anthropic row that takes the system messages in their place is sent
+    // them there, and every thought; any other has the ones said joined to its
+    // `system` (`anthropic_wire::Notes`).
+    let wire = row.wire();
+    let in_place = row.provider == LlmProvider::Anthropic && (serving.system_in_place)(&wire);
+    request.settle_system(in_place);
     attach_thinking(&mut request, &row, picked.keeps_thinking);
-    let client = LlmClient::new(&row.wire(), &serving.http).with_thinking(request.ask).with_thinking_level(request.level).with_options(request.options.clone());
+    let system_messages = if in_place { ant::SystemMessages::InPlace } else { ant::SystemMessages::Joined };
+    let client = LlmClient::new(&wire, &serving.http)
+        .with_thinking(request.ask)
+        .with_thinking_level(request.level)
+        .with_options(request.options.clone())
+        .with_system_messages(system_messages);
     let tools = (!request.tools.is_empty()).then(|| std::mem::take(&mut request.tools));
     let held = Held { _permit: permit, _picked: picked, _window: under_window };
     // The server tool's part of the request: its searches run between the
