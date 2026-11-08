@@ -50,6 +50,7 @@ export const unsupportedTransport = (overrides: Partial<ChatTransport> = {}): Ch
     getPreferences: refused,
     setCustomInstructions: refused,
     fetchStatus: refused,
+    fetchCapabilities: refused,
     speech: noSpeech,
     ...overrides,
 });

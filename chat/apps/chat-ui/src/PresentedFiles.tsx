@@ -1,6 +1,6 @@
 /**
- * The files of the app's that an answer pointed at (`present_files`, a
- * download's files), under it (ai-chat-presented-files-layout-2026-09-28.md).
+ * The files of the app's that an answer pointed at (a call of the app's tool,
+ * a download's files), under it (ai-chat-presented-files-layout-2026-09-28.md).
  *
  * The chat draws them, and each piece the app gave adds one thing
  * (`ChatHost`, chat-product-split-2026-11-07.md G9): its viewer makes a card a
@@ -17,6 +17,7 @@ import { useChatHost } from './chatHost';
 import type { AppFile, FileKind } from './chatTypes';
 import { appFileKind, presentedFileLayout } from './chatMessages';
 import { formatBytes } from './chatAttachments';
+import { hostWord } from './hostWords';
 import styles from './PresentedFiles.module.css';
 
 const KIND_ICONS: Record<FileKind, LucideIcon> = {
@@ -37,8 +38,9 @@ interface PresentedFilesProps {
 // One line per fact: the note once per call, the place once when shared,
 // pictures as thumbnails when the app draws them.
 const PresentedFiles: React.FC<PresentedFilesProps> = ({ items, onOpenPreview }) => {
-    const { t } = useTranslation();
-    const { FilePreview, FileThumbnail, showInApp } = useChatHost();
+    const { t, i18n } = useTranslation();
+    const host = useChatHost();
+    const { FilePreview, FileThumbnail, showInApp } = host;
     if (items.length === 0) return null;
     const layout = presentedFileLayout(items, { tiles: Boolean(FileThumbnail) });
     const opens = (file: AppFile) => Boolean(FilePreview) && file.kind !== 'folder';
@@ -57,12 +59,13 @@ const PresentedFiles: React.FC<PresentedFilesProps> = ({ items, onOpenPreview })
             typeof file.size === 'number' && kind !== 'folder' ? formatBytes(file.size) : '',
         ].filter(Boolean).join(' · ');
     };
+    const showLabel = hostWord(host, i18n.language, 'showInApp') ?? t('chat.presentedFiles.openInApp');
     const showButton = (file: AppFile, className: string, iconSize: number) => showInApp && (
         <button
             type="button"
             onClick={() => showInApp(file)}
-            aria-label={t('chat.presentedFiles.openInExplorer')}
-            title={t('chat.presentedFiles.openInExplorer')}
+            aria-label={showLabel}
+            title={showLabel}
             className={className}
         >
             <ExternalLink size={iconSize} />

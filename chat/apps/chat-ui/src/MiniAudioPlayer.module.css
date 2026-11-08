@@ -1,5 +1,5 @@
-/* The explorer's player in one card (MiniAudioPlayer.tsx): its media
-   ground and spectrum, its round button, its name and figures. */
+/* A music player in one card (MiniAudioPlayer.tsx): its media ground and
+   spectrum, its round button, its name and figures. */
 .player {
   display: flex;
   align-items: center;
@@ -13,7 +13,7 @@
 }
 
 /* The spectrum's square: the media ground stays dark in both themes, as
-   the explorer's stage does, and the button sits on it like artwork's. */
+   a media stage does, and the button sits on it like artwork's. */
 .stage {
   position: relative;
   display: flex;

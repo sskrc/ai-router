@@ -286,7 +286,7 @@ const ChatSessionList: React.FC<ChatSessionListProps> = ({
                                             <button
                                                 type="button"
                                                 className="ui-icon-button ui-icon-button--danger"
-                                                // Shift skips the dialog, like Shift+Delete in the explorer.
+                                                // Shift skips the dialog, as Shift+Delete does in a file manager.
                                                 onClick={(event) => {
                                                     if (event.shiftKey) onDelete(session.id);
                                                     else setPendingDelete(session);

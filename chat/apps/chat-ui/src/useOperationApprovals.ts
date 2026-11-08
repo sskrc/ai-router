@@ -31,8 +31,8 @@ export const filedBy = (result: Json, operationResult: Json) => {
 
 /**
  * The approval cards' two buttons, and a question card's answer. Executing
- * runs the operation on the server, files the jobs it started with the
- * transfer widget, settles the card (and the files and sources on its
+ * runs the operation on the server, hands the jobs it started to the app
+ * (`ChatHost.jobs`), settles the card (and the files and sources on its
  * message), and tells the model how it went; rejecting and answering settle
  * the card and tell the model. The card settles only while its conversation
  * is still on screen (PA-195).

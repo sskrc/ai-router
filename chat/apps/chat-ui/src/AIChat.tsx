@@ -68,8 +68,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
     const sessions = useChatSessions(true);
     const [sessionsDrawerOpen, setSessionsDrawerOpen] = useState(false);
     const jobs = useChatJobs();
-    // Job rows keep their last state after the transfer widget lets a job
-    // go (PA-287).
+    // Job rows keep their last state after the app lets a job go (PA-287).
     const jobRows = useJobRows();
     const filePreview = useChatFilePreview();
     const composerNotice = useTimedNotice(7000);
@@ -209,7 +208,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                 onNewConversation={handleNewConversation}
                 compact={compactHeader}
                 embedded={embedded}
-                guide={{ tools: agent.tools, modelChoice: agent.models.length >= 2 }}
             />
 
             <div className={`${styles.withSessions}${embedded ? ` ${styles.withSessionsEmbedded}` : ''}`}>

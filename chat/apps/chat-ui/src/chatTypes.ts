@@ -120,9 +120,9 @@ export interface FileRef {
  * reads none of it.
  */
 export interface AppFile extends FileRef {
-    /** Where the app keeps it, in the app's words (a folder, a channel): drawn under the name, or once over files that share it. */
+    /** Where the app keeps it, in the app's words (a notebook, a channel): drawn under the name, or once over files that share it. */
     place?: string;
-    /** What the answer said of it (`present_files`'s note): drawn once over a run of files that share it. */
+    /** What the answer said of it (the note the app's tool gave the call): drawn once over a run of files that share it. */
     note?: string;
     readonly [field: string]: unknown;
 }
@@ -280,7 +280,7 @@ export interface QuestionAnswerRecord {
     question?: string;
     selected?: string[];
     text?: string;
-    /** The place chosen from the folder tree, and why the server could not take it. */
+    /** The place chosen in the app's picker, and why the server could not take it. */
     path?: string;
     path_error?: string;
     answered?: boolean;
@@ -298,7 +298,7 @@ export interface ToolJobFields {
     job_id?: string;
     /** `conversion`, `upscale`, `separation`, `dubbing`. */
     kind?: string;
-    /** The file it reads, or the folder a generation writes to. */
+    /** The file it reads, or the place a generation writes to. */
     source?: string;
     /** The first file it makes. */
     output_name?: string;

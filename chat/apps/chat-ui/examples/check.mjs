@@ -12,6 +12,8 @@
 //     nothing is offered to be saved into the app, no job is drawn, and a
 //     score a call made opens in the chat's own viewer, which draws it under
 //     the page's policy;
+//   - "What it can do" is made of what the transport says the server offers and
+//     the page's own tool, tells what is down, and uses no other app's words;
 //   - the page sets no inline script or style, and the chat makes no request
 //     the page's own policy (`style-src 'self'`) refuses, and none off the page;
 //   - the attributes (`locale`, `theme`) and properties (`colors`, `host`,
@@ -153,8 +155,8 @@ await check('a page that gives none of the app\'s pieces: its files are names, n
   const offered = await evaluate(cdp, `[...document.querySelectorAll('ai-chat button')].map((b) => [b.textContent.trim(), b.getAttribute('aria-label') || ''])`);
   const named = (pattern) => offered.filter(([words, label]) => pattern.test(words) || pattern.test(label));
   assert(named(/Shopping\.txt|beach\.jpg/).length === 0, `a file of the app's opens something: ${JSON.stringify(named(/Shopping|beach/))}`);
-  assert(named(/^Save ".*" to a folder$/).length === 0, `saving into the app is offered: ${JSON.stringify(named(/^Save /))}`);
-  assert(named(/^Open in Explorer$/).length === 0, 'a button shows a file in the app');
+  assert(named(/^Save "/).length === 0, `saving into the app is offered: ${JSON.stringify(named(/^Save /))}`);
+  assert(named(/^Open in the app$/).length === 0, 'a button shows a file in the app');
   assert(!shown.includes('clip.mp4'), 'a job is drawn in a page that follows none');
   await shot(cdp, 'files');
   const score = named(/^Score$/);
@@ -166,6 +168,35 @@ await check('a page that gives none of the app\'s pieces: its files are names, n
   await shot(cdp, 'score');
   await evaluate(cdp, `document.querySelector('[role="dialog"] button[aria-label="Close"]').click()`);
   assert(await waitFor(cdp, `document.querySelector('[role="dialog"]') === null`, 5000), 'the score did not close');
+});
+
+await check('"What it can do" is what the server says and the app\'s tools, and says nothing of another app', async () => {
+  const button = `document.querySelector('ai-chat button[aria-label="What it can do"]')`;
+  await evaluate(cdp, `${button}.click()`);
+  await waitFor(cdp, `document.querySelector('ai-chat')?.innerText.includes('Web search')`, 5000);
+  const shown = await text();
+  // The tools the server named, by the chat's own words; the app's tool by the app's.
+  for (const told of ['Web search', 'Transcribe', 'Update the task list', 'Save a note', 'Saves a note in the notes app', 'Scripted model (reads images)']) {
+    assert(shown.includes(told), `"${told}" is not in what it can do: ${shown.slice(-600)}`);
+  }
+  // What is down is said so, and a tool the server did not name is not told of.
+  assert(shown.includes('Small model (cannot use tools): not answering') && shown.includes('Image generation: not answering'), `what is down is not said: ${shown.slice(-600)}`);
+  assert(!shown.includes('Find tools'), 'tool_search is told of');
+  assert(!/RAG|folder|storage|Explorer|photo/i.test(shown), `words of another app: ${shown.slice(-600)}`);
+  await shot(cdp, 'capabilities');
+  // The same panel in Japanese: the chat's sentences, the page's tool in the words it gave for that language.
+  await evaluate(cdp, `document.querySelector('ai-chat').setAttribute('locale', 'ja')`);
+  await waitFor(cdp, `document.querySelector('ai-chat')?.innerText.includes('メモを保存')`, 5000);
+  const japanese = await text();
+  for (const told of ['ウェブ検索', '文字起こし', 'あなたが承認したあと、メモのアプリにメモを保存します。', '画像生成: 応答がありません', 'Scripted model (画像を読める)']) {
+    assert(japanese.includes(told), `"${told}" is not in what it can do in Japanese: ${japanese.slice(-600)}`);
+  }
+  assert(!/RAG|フォルダ|ストレージ|エクスプローラ|写真/.test(japanese), `words of another app: ${japanese.slice(-600)}`);
+  await shot(cdp, 'capabilities-ja');
+  await evaluate(cdp, `document.querySelector('ai-chat').setAttribute('locale', 'en')`);
+  await waitFor(cdp, `document.querySelector('ai-chat textarea').placeholder === 'Ask anything'`, 5000);
+  await evaluate(cdp, `${button}.click()`);
+  assert(await waitFor(cdp, `!document.querySelector('ai-chat')?.innerText.includes('Scripted model (reads images)')`, 5000), 'the panel did not close');
 });
 
 await check('the page set no inline script or style, and nothing was refused or went off the page', async () => {

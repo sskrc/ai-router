@@ -18,8 +18,8 @@ export type OperationOutcome = 'approved' | 'rejected' | 'error' | 'answered' | 
 
 /**
  * How the user answered one question of an `ask_user` card: the options
- * chosen (their labels), what was typed, and the place chosen from the
- * folder tree for a question that asks for one.
+ * chosen (their labels), what was typed, and the place chosen in the
+ * app's picker for a question that asks for one.
  */
 export type QuestionAnswer = { selected: string[]; text: string; path?: string };
 

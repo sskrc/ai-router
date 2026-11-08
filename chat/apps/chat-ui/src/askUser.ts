@@ -25,7 +25,7 @@ export interface Question {
     header?: string;
     options: QuestionOption[];
     multi_select: boolean;
-    /** The answer is a place in storage, chosen from the folder tree. */
+    /** The answer is a place in the app, chosen in its picker (`ChatHost.PlacePicker`): a place to put something in, or a file. */
     pick?: 'folder' | 'file';
 }
 

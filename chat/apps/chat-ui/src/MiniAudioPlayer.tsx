@@ -1,6 +1,5 @@
 /**
- * A sound in the chat, played where it is: the explorer's music player
- * (`Viewers/Audio/AudioAnalysisPlayer.tsx`) in one card. Its round play
+ * A sound in the chat, played where it is: a music player in one card. Its round play
  * button sits on a square of the media ground that draws the spectrum, live
  * while the sound plays; beside it, the name over the time in figures and
  * the seek bar (chat-media-output-and-noise-2026-10-28.md).
@@ -18,7 +17,7 @@ import { formatDuration } from './chatAttachments';
 import styles from './MiniAudioPlayer.module.css';
 
 /** The event a player sends when it starts; the others pause. */
-const STARTED = 'rag-mini-audio-started';
+const STARTED = 'chat-mini-audio-started';
 
 const BARS = 18;
 const LOWEST_HZ = 40;
@@ -27,7 +26,7 @@ const HIGHEST_HZ = 16_000;
 const RESTING = Array.from({ length: BARS }, (_, index) => 0.14 + 0.1 * Math.abs(Math.sin(index * 1.7)));
 
 /**
- * The bars on the canvas, in the explorer spectrum's colours: the hue
+ * The bars on the canvas: the hue
  * follows a bar's place in the spectrum (drawing data, not chrome, so it
  * stays the same in both themes, as the ground under it does).
  */
@@ -50,7 +49,7 @@ const drawBars = (canvas: HTMLCanvasElement, levels: number[], alpha: number) =>
     });
 };
 
-/** The analyser's bins, read at log-spaced frequencies as the explorer's bars are. */
+/** The analyser's bins, read at log-spaced frequencies. */
 const levelsOf = (analyser: AnalyserNode, bins: Uint8Array<ArrayBuffer>) => {
     analyser.getByteFrequencyData(bins);
     const binHz = analyser.context.sampleRate / analyser.fftSize;

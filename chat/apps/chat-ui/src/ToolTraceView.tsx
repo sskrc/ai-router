@@ -414,7 +414,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
 
     // `generate_image` / `generate_music` with `output=chat`: the files kept in
     // the conversation, shown here as the message's attachments are (the
-    // model files them in a folder when asked, `save_chat_files`).
+    // model saves them into the app when asked).
     const renderGeneratedFiles = (trace: ToolTraceItem) => {
         const files = generatedFilesOf(trace);
         if (files.length === 0) return null;

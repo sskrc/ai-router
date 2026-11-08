@@ -200,8 +200,8 @@ export const isCameraFrameMarker = (attachment: Pick<ChatAttachment, 'mime'>): b
  * The id the server holds the file under, when it holds it: an attachment
  * read back from a conversation, a recording sent ahead, a file a tool made
  * (all drawn from the server's copy). A file still in the composer, a file of
- * the storage, and the marker a camera frame leaves are not saved into a
- * folder by it (chat-files-2026-10-30.md U6c).
+ * the app's, and the marker a camera frame leaves are not saved into the app
+ * by it (chat-files-2026-10-30.md U6c).
  */
 export const serverFileId = (
     attachment: Pick<ChatAttachment, 'id' | 'mime' | 'previewUrl'>,
@@ -468,7 +468,7 @@ export const sentAttachments = (attachments: ChatAttachment[], attachmentUrl: Ch
     };
 });
 
-/** Pictures a browser draws: a HEIC or a TIFF a job made is left to the explorer. */
+/** Pictures a browser draws: a HEIC or a TIFF a job made is left to the app's viewer. */
 const DRAWN_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
 
 /** The type the backend gives a score in ABC notation (`media_types.rs`). */

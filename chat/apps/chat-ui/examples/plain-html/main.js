@@ -8,10 +8,20 @@ const chat = document.getElementById('chat');
 chat.transport = scriptedTransport();
 
 // What an app adds of the host (everything it leaves out is the package's
-// `standaloneChatHost`): here nothing but the choice of full access being off.
+// `standaloneChatHost`): the choice of full access being off, and the words for
+// its one tool (the name its calls and "What it can do" go by).
 // None of the app's pieces (a viewer of its files, a picker of a place, its
 // jobs …): the chat offers nothing that needs one (chatHost.ts).
-chat.host = { fullAccessEnabled: false };
+chat.host = {
+  fullAccessEnabled: false,
+  tools: {
+    notes_save: {
+      class: 'edit_text',
+      labels: { en: 'Save a note', ja: 'メモを保存' },
+      descriptions: { en: 'Saves a note in the notes app, after you approve it.', ja: 'あなたが承認したあと、メモのアプリにメモを保存します。' },
+    },
+  },
+};
 
 // Kept for ../check.mjs, which puts a second <ai-chat> in the page with a
 // server of its own.

@@ -1,6 +1,6 @@
 /**
  * A message's attachments: the pictures side by side, whole (a tap enlarges
- * one), the explorer's player in small for a sound, a player for a video,
+ * one), a small player for a sound, a player for a video,
  * name and size for the rest. The files a call made are drawn the same way,
  * under its tool line (chat-media-output-and-noise-2026-10-28.md). A
  * picture, a video and a sound each have a button that saves the file

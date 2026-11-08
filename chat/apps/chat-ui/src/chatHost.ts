@@ -86,7 +86,7 @@ export interface ChatFileThumbnailProps {
 export interface ChatPlacePickerProps {
     isOpen: boolean;
     onClose: () => void;
-    /** What may be chosen: a folder, or a file (folders only open). */
+    /** What may be chosen: a place to put something in (a notebook, a channel), or a file (those only open). */
     pick: 'folder' | 'file';
     icon?: ReactNode;
     title: ReactNode;
@@ -121,7 +121,7 @@ export interface ChatCardBodyProps {
 
 /**
  * The kinds of card an app draws itself, by kind: an operation's `kind`
- * (`edit_file_replace`), or for a card of the app's own tool the `kind` the
+ * (`delete_note`), or for a card of the app's own tool the `kind` the
  * app gave it (`ApprovalCard::kind`). A kind that is not here is drawn
  * generically from the card's `title`, `summary` and `preview` (`ApprovalCardView`).
  */
@@ -132,11 +132,16 @@ export type ChatCardKinds = Readonly<Record<string, ComponentType<ChatCardBodyPr
  * starts (the icon of a call, the bar of a job), and the name it is shown by in
  * each language the app speaks (`labels`). A tool with no label of the language
  * is shown by the name the router sent (its `label`, else the name the model
- * calls it by). It has no provider: the providers are the chat's built-in
+ * calls it by). `descriptions` is the sentence "what it can do" gives the tool,
+ * for the person (not the one the model reads); without one the tool is listed
+ * by its name alone. It has no provider: the providers are the chat's built-in
  * tools' (`ToolProvider`), and an app's own tool is none of them (the app gives
  * it or not; it is outside the tool policy's steps).
  */
-export type ChatHostTool = Omit<ChatToolInfo, 'provider'> & { labels?: Readonly<Partial<Record<'ja' | 'en', string>>> };
+export type ChatHostTool = Omit<ChatToolInfo, 'provider'> & {
+    labels?: Readonly<Partial<Record<'ja' | 'en', string>>>;
+    descriptions?: Readonly<Partial<Record<'ja' | 'en', string>>>;
+};
 
 /**
  * What an app says of its own tools, by the name the model calls them.
@@ -145,6 +150,21 @@ export type ChatHostTool = Omit<ChatToolInfo, 'provider'> & { labels?: Readonly<
  * (`HostToolSpec`), with its own words for them.
  */
 export type ChatTools = Readonly<Record<string, ChatHostTool>>;
+
+/**
+ * The words an app has for what the chat says in general terms. Each is one
+ * sentence in the app's own vocabulary ("Save to the notebook") that replaces the
+ * chat's ("Save"); `{{name}}` stands for the file's name. Every one is optional,
+ * and one the app leaves out is the chat's own.
+ */
+export interface ChatHostWords {
+    /** The button that saves a file of the conversation into the app (`PlacePicker`). */
+    save?: string;
+    /** The title of the picker that button opens. */
+    saveTitle?: string;
+    /** The button on a file's card that shows it where the app lists it (`showInApp`). */
+    showInApp?: string;
+}
 
 export interface ChatHost {
     user: ChatHostUser | null;
@@ -163,6 +183,8 @@ export interface ChatHost {
      * says so, and still shows the source).
      */
     simulationPage?: string;
+    /** The app's own words for the buttons its pieces add, in each language the app speaks. Without them the chat says "Save" and "Open in the app". */
+    words?: Readonly<Partial<Record<'ja' | 'en', ChatHostWords>>>;
 
     // The app's pieces: each is the app's to give, and without one the chat offers nothing that needs it.
 
@@ -189,7 +211,7 @@ export interface ChatHost {
      * (`presentedThumbnailIds`). Without it a picture is as it was first drawn.
      */
     ThumbnailSync?: ComponentType<{ ids: ReadonlySet<string> }>;
-    /** Show a file or a folder where the app lists them. Without it a file's card has no button for it. */
+    /** Show a file (or a folder) where the app lists them. Without it a file's card has no button for it; the button's words are `words.showInApp`. */
     showInApp?: (file: AppFile) => void;
     /**
      * The app's picker of a place. Without it a file of the conversation

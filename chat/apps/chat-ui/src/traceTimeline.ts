@@ -13,6 +13,7 @@ import type { ChatHostTool, ChatTools } from './chatHost';
 import type { ToolTraceItem } from './chatTypes';
 import { drawnSearchImages, generatedFilesOf } from './chatMessages';
 import type { ChatPictures } from './chatImagePolicy';
+import { wordsLanguage } from './hostWords';
 
 /**
  * What the chat knows of a tool: the app's own (`ChatHost.tools`), else
@@ -170,7 +171,7 @@ export const runSummary = (entries: TimelineEntry[]) => {
  */
 export const toolLabel = (tool: string, tools: ChatTools, language: string, t: (key: string) => string): string | null => {
     const own = Object.hasOwn(tools, tool) ? tools[tool] : undefined;
-    if (own) return own.labels?.[language.toLowerCase().startsWith('ja') ? 'ja' : 'en'] ?? null;
+    if (own) return own.labels?.[wordsLanguage(language)] ?? null;
     return Object.hasOwn(CHAT_TOOLS, tool) ? t(`chat.tools.${tool}`) : null;
 };
 

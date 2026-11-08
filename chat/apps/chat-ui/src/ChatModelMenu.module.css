@@ -1,6 +1,6 @@
 /* Model switcher: a chip that opens a listbox UPWARD (the composer sits at
    the bottom edge). Rows reuse `.file-context-menu-item`; the board is the
-   same `--panel-strong` plate as the explorer's context menu. The chip has a
+   same `--panel-strong` plate as the app's context menus. The chip has a
    `:hover`, so it is AIChat.skin.css's. */
 .anchor {
   position: relative;

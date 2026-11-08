@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { AiStatus, ChatPreferences, MessageDetails, ThinkingLevel, VoiceTranscript } from '@sskrc/chat-types/chatApi';
+import type { Capabilities } from '@sskrc/chat-types/capabilities';
 import type { SpeechSource } from '@sskrc/ui-kit/speech/speechSource';
 import type {
     ChatMediaUpload,
@@ -20,8 +21,8 @@ import type { OperationFollowUp } from './operationFollowUp';
  * attachments, the recordings, the user's instructions and the status of the
  * AI. It reads none of that over a URL of its own, so another app can give
  * it a server of its own (AI-Router, an app's own back end) and the chat does
- * not change. `RagSystemChat` holds RAG-System's (`ragChatTransport.ts`);
- * `packageBoundary.test.ts` keeps the package from reaching the app's `lib/api`.
+ * not change. `packageBoundary.test.ts` keeps the package from reaching the
+ * app's own code.
  *
  * Methods and values only, no hooks, and no `this`: the chat takes them apart
  * (`const { attachmentUrl } = transport`). A call that fails rejects with a
@@ -143,6 +144,14 @@ export interface ChatTransport {
     setCustomInstructions(text: string): Promise<ChatPreferences>;
     /** What the AI side can do now: models, tools, voice. */
     fetchStatus(options?: { timeoutMs?: number }): Promise<AiStatus>;
+    /**
+     * What the server offers the caller now: the built-in tools of a turn,
+     * the models and the services and connections behind them (the chat
+     * server's `GET /v1/capabilities`). "What it can do" is made of it
+     * (`capabilityGuide.ts`); an app whose server cannot say gets the generic
+     * sentence there.
+     */
+    fetchCapabilities(options?: { timeoutMs?: number }): Promise<Capabilities>;
 
     /** Reading aloud: the engine and the one player that plays what it makes. */
     speech: SpeechSource;

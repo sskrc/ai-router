@@ -38,6 +38,29 @@ const status = () => ({
   },
 });
 
+// What the server offers (`GET /v1/capabilities`, src/chatTransport.ts): the tools of a turn, the models, and the
+// services behind them. Whatever is not here is not told of in "What it can do".
+const capabilities = () => ({
+  server: { name: 'script', version: '0.0.0' },
+  token: {
+    rate_per_minute: 60, concurrency: 2, concurrency_per_user: 1, files_bytes: 0, files_bytes_per_user: 0, files_ttl_seconds: 3600,
+    max_file_bytes: 1048576, skip_confirmation: false,
+  },
+  router: { state: 'up', checked_at: NOW * 1000 },
+  connections: [{ name: 'script', kind: 'ai_router', state: 'up', checked_at: NOW * 1000 }],
+  rows: [
+    { id: 'script/row-script', name: MODEL, connection: 'script', label: 'Scripted model', kind: 'row', state: 'up', external: false, images: true, tools: true },
+    { id: 'script/row-small', name: 'row-small', connection: 'script', label: 'Small model', kind: 'row', state: 'down', external: false, tools: false },
+  ],
+  services: [{ kind: 'whisper', state: 'up' }, { kind: 'image-gen', state: 'down' }],
+  tools: {
+    providers: { 'builtin:agent': true, 'builtin:generate': true, 'builtin:media': true, 'builtin:web': true },
+    off: [],
+    names: ['web_search', 'todo_write', 'ask_user', 'tool_search', 'media_transcript'],
+  },
+  mcp_servers: [],
+});
+
 const sse = (events) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
 
 /** `events` as a stream that hands them out one by one, `delay` ms apart. */
@@ -161,5 +184,6 @@ export const scriptedTransport = () => {
     },
     getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),
     fetchStatus: async () => status(),
+    fetchCapabilities: async () => capabilities(),
   });
 };

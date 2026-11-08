@@ -2,10 +2,9 @@
 
    Every colour the chat's own sheets read is a `--chat-<name>` below, and
    nothing else of the chat names an app colour. An app that mounts the chat
-   (RagSystemChat here) themes it by setting these; the values below are the
-   defaults, and they point at this app's own tokens (`--text-primary`,
-   `--surface-color`, ...), so the chat follows the theme the user picked
-   without a line of its own. They are set at `:root` and on every
+   themes it by setting these; the values below are the defaults, and they
+   point at the app's own tokens (`--text-primary`, `--surface-color`, ...), so
+   the chat follows the theme the user picked without a line of its own. They are set at `:root` and on every
    `[data-theme]`, like the tokens they point at, so a popup that portals to
    <body> reads them too and a subtree that pins a theme resolves them anew.
 

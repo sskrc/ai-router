@@ -11,9 +11,6 @@ import type { AiStatus, ThinkingLevel } from '@sskrc/chat-types/chatApi';
 /** How long a read of `/ai/status` may take. */
 const STATUS_TIMEOUT_MS = 3000;
 
-/** The tools before `/ai/status` answers: none told of. */
-const NO_TOOLS: readonly string[] = [];
-
 const savedPermissionMode = (userId: string | undefined): PermissionMode => (
     readChatPreference('permissionMode', userId) === 'full' ? 'full' : 'ask'
 );
@@ -104,7 +101,6 @@ export const useChatAgentSettings = (
 
     const voiceInput = status?.voice_input === true;
     const speechOutput = status?.speech_output === true;
-    const tools = status?.tools ?? NO_TOOLS;
     const cameraOffered = chatCameraOffered(activeModel, models);
     const fullAccessAllowed = fullAccessEnabled;
     const effectivePermissionMode: PermissionMode = fullAccessAllowed ? permissionMode : 'ask';
@@ -216,7 +212,6 @@ export const useChatAgentSettings = (
         selectModel,
         voiceInput,
         speechOutput,
-        tools,
         cameraOffered,
         adoptConversationModel,
         permissionMode: effectivePermissionMode,

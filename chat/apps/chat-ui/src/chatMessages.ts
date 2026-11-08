@@ -205,11 +205,11 @@ export const todoItemsFromPayload = (items: unknown): TodoItem[] => {
  * How the presented-file cards are laid out
  * (ai-chat-presented-files-layout-2026-09-28.md).
  *
- * `present_files` copies its one `note` onto every file of the call, and a
- * call's files sit next to each other, so a run of the same note is one call
- * and the note is drawn once per run. The place is drawn once when every
- * file is in it. Pictures and videos go in a tile grid when the app draws
- * their thumbnails (`tiles`), everything else in one-line rows.
+ * An app's tool that points at files gives one `note` to the call, copied onto
+ * every file of it, and a call's files sit next to each other, so a run of the
+ * same note is one call and the note is drawn once per run. The place is drawn
+ * once when every file is in it. Pictures and videos go in a tile grid when the
+ * app draws their thumbnails (`tiles`), everything else in one-line rows.
  */
 export interface PresentedFileGroup {
     note: string;

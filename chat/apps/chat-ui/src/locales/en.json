@@ -68,51 +68,63 @@
         "editMessage": "Edit",
         "capabilities": {
             "button": "What it can do",
-            "sections": {
-                "rag": {
-                    "title": "RAG Search",
-                    "body": "Find answers from indexed documents, image OCR, and photo metadata."
-                },
-                "webSearch": {
-                    "title": "Web Search",
-                    "body": "Search the public web through SearXNG to check news, prices, specs, image results, and other up-to-date information."
-                },
-                "files": {
-                    "title": "File Tools",
-                    "body": "Search by name or path, grep file bodies, read line ranges, and make partial edits, line edits, creations, moves and deletions with a diff preview. Choose in the composer whether each operation is confirmed or runs under full access."
-                },
-                "video": {
-                    "title": "Video Fetching",
-                    "body": "Search video candidates with yt-dlp and save selected video or audio to storage."
-                },
-                "conversion": {
-                    "title": "Media Conversion",
-                    "body": "Convert saved audio, video, and image files with ffmpeg while progress is shown in the UI."
-                },
-                "upscale": {
-                    "title": "Image Upscaling",
-                    "body": "Upscale images while showing progress in the UI."
-                },
-                "imageGeneration": {
-                    "title": "Image Generation",
-                    "body": "Make images from a description, saved to a folder or shown in the chat."
-                },
-                "musicGeneration": {
-                    "title": "Music Generation",
-                    "body": "Makes a song and its score from words for the genre, instruments and mood, and lyrics, into a folder or the chat. You can have its score changed and the song made again."
-                },
-                "separation": {
-                    "title": "Stem Separation",
-                    "body": "Split the sound of a saved song or video into parts such as vocals and accompaniment (UVR models)."
-                },
-                "attachments": {
-                    "title": "Attachments",
-                    "body": "Images, PDFs, Office documents, and text files can be sent with your message."
-                },
-                "subagents": {
-                    "title": "Sub-agents",
-                    "body": "With two or more LLM rows, wide explorations and independent jobs can be delegated to another model, up to four at once. Long requests show their progress as a task list."
+            "loading": "Checking…",
+            "generic": {
+                "title": "Features",
+                "body": "What this chat can do depends on the app it is connected to."
+            },
+            "attachments": {
+                "title": "Attachments",
+                "body": "Images, PDFs, Office documents, and text files can be sent with your message."
+            },
+            "models": {
+                "title": "Models you can use",
+                "images": "reads images",
+                "thinking": "thinks before answering",
+                "noTools": "cannot use tools",
+                "external": "external API",
+                "separator": ", "
+            },
+            "unavailable": {
+                "title": "Not available now",
+                "router": "The server that does the AI work",
+                "connection": "Connection \"{{name}}\"",
+                "states": {
+                    "down": "not answering",
+                    "unknown": "not checked yet",
+                    "refused": "refused the connection"
                 }
+            },
+            "services": {
+                "whisper": "Speech to text",
+                "upscale": "Image upscaling",
+                "separation": "Stem separation",
+                "image-gen": "Image generation",
+                "music": "Music generation",
+                "search": "Web search"
+            },
+            "tools": {
+                "media_transcript": "Reads the words of a recording or a video.",
+                "view_image": "Opens an image and looks at it (with a model that reads images).",
+                "video_frames": "Looks at the scenes of a video at the times it picks, as pictures (with a model that reads images).",
+                "ffmpeg_convert": "Converts audio, video and images to another format and makes a new file. Progress is shown on screen.",
+                "image_upscale": "Makes an image larger and sharper, as a new file. Progress is shown on screen.",
+                "separate_audio": "Splits the sound of a song or a video into parts such as vocals and accompaniment.",
+                "generate_image": "Makes an image from a description.",
+                "generate_music": "Makes a song and its score from words for the genre, instruments and mood, and lyrics.",
+                "generate_music_turbo": "Makes a song and its score with YuE2-Turbo. It can make two and let you choose.",
+                "cover_music": "Makes a cover from the melody of a song, with new lyrics and a new style.",
+                "yt_dlp_info": "Looks up the title, uploader, length and description of a video page (YouTube and the like).",
+                "yt_dlp_search": "Searches a video site for videos.",
+                "yt_dlp_download": "Downloads the video (or only its audio) you name, as a file.",
+                "yt_dlp_download_search": "Downloads the first video (or only its audio) a video-site search finds, as a file.",
+                "run_code": "Runs code in an isolated workspace and returns the result and any figures it made.",
+                "web_search": "Searches the public web to check news, prices, specs and other up-to-date information.",
+                "http_request": "Sends an HTTP request to a URL you name and reads the answer.",
+                "todo_write": "Keeps a task list for a long request and shows its progress on screen.",
+                "ask_user": "Asks you a question, with choices or free text, when it cannot decide.",
+                "task": "Hands wide searches and independent jobs to another model, up to four at once. Offered only while two or more models can be used.",
+                "create_simulation": "Puts a simulation (physics, algorithms, graphs and the like) in the conversation to run. It does not run until you press Run."
             }
         },
         "attachments": {
@@ -131,8 +143,8 @@
             "mediaNotRestored": "Audio / video ({{name}}) cannot be restored when editing. Attach it again.",
             "remove": "Remove attachment",
             "download": "Download \"{{name}}\"",
-            "saveToFolder": "Save \"{{name}}\" to a folder",
-            "saveTitle": "Folder to save \"{{name}}\" in",
+            "save": "Save \"{{name}}\"",
+            "saveTitle": "Where to save \"{{name}}\"",
             "saveSubmit": "Save here",
             "saving": "Saving…",
             "saved": "Saved to {{place}}",
@@ -166,7 +178,6 @@
             "rejected": "Rejected",
             "execute": "Execute",
             "reject": "Reject",
-            "deleteWarning": "This is a delete operation. Directories are deleted recursively.",
             "target": "Target",
             "resultPath": "Result",
             "alwaysAllow": "Always allow",
@@ -184,15 +195,9 @@
             "hideDiff": "Collapse the diff",
             "nestedPending": "Confirm on the parent card"
         },
-        "sources": {
-            "match": "{{score}}% match",
-            "openInExplorer": "Open in Explorer",
-            "loadingContext": "Loading context...",
-            "failedToLoad": "Failed to load file content."
-        },
         "presentedFiles": {
             "titleWithCount": "Presented files ({{count}})",
-            "openInExplorer": "Open in Explorer"
+            "openInApp": "Open in the app"
         },
         "errors": {
             "messageRender": "This message could not be shown. The others are as they were.",
@@ -204,7 +209,7 @@
             "sourceFile": "Source file",
             "targetFormat": "Target format",
             "saveTo": "Save to",
-            "storage": "Storage",
+            "storage": "Saved in the app",
             "temporaryDownload": "Temporary download only",
             "jobId": "job_id",
             "model": "Model",
@@ -314,8 +319,8 @@
         "permission": {
             "ask": "Ask permission",
             "full": "Full access",
-            "askHint": "Edits, moves, deletes, downloads and conversions are confirmed before they run. Click to switch to full access",
-            "fullHint": "Edits, moves, deletes, downloads and conversions run without confirmation. Click to go back to asking",
+            "askHint": "Operations that need approval are confirmed before they run. Click to switch to full access",
+            "fullHint": "Operations that need approval run without confirmation. Click to go back to asking",
             "disabled": "The administrator has turned full access off. Every operation asks for confirmation"
         },
         "subagent": {
@@ -392,7 +397,7 @@
             "placeholder": "e.g. Answer briefly and put the conclusion first. Write code in Python.",
             "count": "{{count}} / {{max}} characters",
             "clear": "Clear",
-            "hint": "The AI ranks these below the system's rules, approvals and security instructions. They cannot skip the approval of file writes and other operations.",
+            "hint": "The AI ranks these below the system's rules, approvals and security instructions. They cannot skip the approval of an operation.",
             "saved": "Saved. They apply from your next message.",
             "saveFailed": "Could not save.",
             "tooLong": "At most {{max}} characters.",

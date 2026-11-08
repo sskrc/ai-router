@@ -67,7 +67,7 @@ describe('MessageAttachments', () => {
     // every file the server holds for the conversation can be saved into the
     // app; a file of the app's, one still in the composer and a camera frame's
     // marker cannot. An app with no picker is offered no saving at all.
-    const saveButtons = () => Array.from(container.querySelectorAll('button')).filter((button) => button.getAttribute('aria-label')?.includes('chat.attachments.saveToFolder'));
+    const saveButtons = () => Array.from(container.querySelectorAll('button')).filter((button) => button.getAttribute('aria-label')?.includes('chat.attachments.save'));
 
     it('offers "save to folder" on each file the server holds, and only on those', () => {
         const picture: ChatAttachment = { ...score, id: 'p-1', kind: 'image', name: 'chart.png', mime: 'image/png', previewUrl: '/api/app/chat/attachments/p-1' };

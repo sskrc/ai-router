@@ -125,8 +125,8 @@ const opening = (name: string) => buttons().filter((button) => button.textConten
 
 /** What a host that gives no piece of the app's leaves out, as the DOM shows it. */
 const nothingOfTheApp = {
-    save: () => labelled('chat.attachments.saveToFolder').length,
-    showInApp: () => labelled('chat.presentedFiles.openInExplorer').length,
+    save: () => labelled('chat.attachments.save').length,
+    showInApp: () => labelled('chat.presentedFiles.openInApp').length,
     opens: () => opening('graph.png').length + opening('report.pdf').length,
     jobs: () => (text().includes('chat.progress.jobChecking') || text().includes('chat.progress.jobGone') ? 1 : 0),
 };
@@ -211,7 +211,7 @@ describe('each piece the app gives adds its own operations, and no other', () =>
     it('a place where the app lists its files: a button on each that hands the row back', async () => {
         const shown = vi.fn();
         await show(fakeChatHost({ showInApp: shown }));
-        const show3 = labelled('chat.presentedFiles.openInExplorer');
+        const show3 = labelled('chat.presentedFiles.openInApp');
         expect(show3).toHaveLength(3);
         await act(async () => show3[2].click());
         expect(shown).toHaveBeenCalledWith(PRESENTED[2]);
@@ -225,7 +225,7 @@ describe('each piece the app gives adds its own operations, and no other', () =>
         await settle();
         await settle();
         // The user's file, the score and the picture the call made: each is the conversation's.
-        const save = labelled('chat.attachments.saveToFolder');
+        const save = labelled('chat.attachments.save');
         expect(save).toHaveLength(3);
         expect([nothingOfTheApp.showInApp(), nothingOfTheApp.opens(), nothingOfTheApp.jobs()]).toEqual([0, 0, 0]);
         await act(async () => save[0].click());
@@ -255,5 +255,43 @@ describe('each piece the app gives adds its own operations, and no other', () =>
         await settle();
         expect(layers.length).toBeGreaterThan(0);
         expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('song.abc');
+    });
+});
+
+describe('the app\'s words for the buttons its pieces add (G1)', () => {
+    const labels = () => buttons().map((button) => button.getAttribute('aria-label') ?? '');
+    const PlacePicker = ({ title, submitLabel }: ChatPlacePickerProps) => <div role="dialog">{title}|{submitLabel}</div>;
+
+    it('are the labels of the save button and the picker\'s title, with the file\'s name, and the chat\'s general words without them', async () => {
+        const words = { en: { save: 'Save "{{name}}" to the folder', saveTitle: 'Folder for "{{name}}"', showInApp: 'Show in the file list' } };
+        await mount(fakeChatHost({ PlacePicker, showInApp: vi.fn(), words }), transport());
+        await settle();
+        await settle();
+        expect(labels()).toContain('Save "table.csv" to the folder');
+        expect(labels().filter((label) => label === 'Show in the file list')).toHaveLength(3);
+        expect(labels().some((label) => label.startsWith('chat.'))).toBe(true);
+        expect(labels().some((label) => label.startsWith('chat.attachments.save') || label.startsWith('chat.presentedFiles.openInApp'))).toBe(false);
+        await act(async () => buttons().find((button) => button.getAttribute('aria-label') === 'Save "table.csv" to the folder')?.click());
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toBe('Folder for "table.csv"|chat.attachments.saveSubmit');
+    });
+
+    it('are the chat\'s own sentence for what the app gave none, and for a language the app has no words in', async () => {
+        // Words for Japanese only, on an English screen: the app said nothing for it.
+        const words = { ja: { save: '「{{name}}」をフォルダに保存', saveTitle: '保存先', showInApp: 'エクスプローラーで開く' } };
+        await mount(fakeChatHost({ PlacePicker, showInApp: vi.fn(), words }), transport());
+        await settle();
+        await settle();
+        expect(labels().some((label) => label.startsWith('chat.attachments.save'))).toBe(true);
+        expect(labels().filter((label) => label === 'chat.presentedFiles.openInApp')).toHaveLength(3);
+        expect(labels().join('|')).not.toContain('フォルダ');
+    });
+
+    it('put a file name that holds `$&` into the sentence as it is', async () => {
+        const words = { en: { save: 'Save {{name}}' } };
+        const named = message({ id: 'm1', seq: 1, role: 'user', content: 'hi', attachments: [{ id: 'a-odd', position: 0, kind: 'text', name: 'a$&b.csv', mime: 'text/csv', size: 1, truncated: false, preview: 'x' }] });
+        await mount(fakeChatHost({ PlacePicker, words }), { ...transport(), fetchSession: async () => ({ ...summary, messages: [named], has_more: false }) });
+        await settle();
+        await settle();
+        expect(labels()).toContain('Save a$&b.csv');
     });
 });

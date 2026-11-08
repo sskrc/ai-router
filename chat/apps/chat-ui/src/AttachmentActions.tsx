@@ -12,6 +12,7 @@ import React, { useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, FolderInput } from 'lucide-react';
 import { useChatHost, type ChatPlacePickerProps } from './chatHost';
+import { hostWord } from './hostWords';
 import { chatErrorMessage, useChatTransport } from './chatTransport';
 import type { ChatAttachment } from './chatTypes';
 import { serverFileId } from './chatAttachments';
@@ -21,11 +22,12 @@ type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; place:
 
 /** "Save into the app": the place is chosen in the app's picker; the answer is said beside the button. */
 const SaveIntoApp: React.FC<{ id: string; name: string; PlacePicker: ComponentType<ChatPlacePickerProps> }> = ({ id, name, PlacePicker }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const host = useChatHost();
     const transport = useChatTransport();
     const [picking, setPicking] = useState(false);
     const [state, setState] = useState<SaveState>({ kind: 'idle' });
-    const label = t('chat.attachments.saveToFolder', { name });
+    const label = hostWord(host, i18n.language, 'save', name) ?? t('chat.attachments.save', { name });
 
     const save = async (place: string) => {
         setPicking(false);
@@ -67,7 +69,7 @@ const SaveIntoApp: React.FC<{ id: string; name: string; PlacePicker: ComponentTy
                     onClose={() => setPicking(false)}
                     pick="folder"
                     icon={<FolderInput size={20} />}
-                    title={t('chat.attachments.saveTitle', { name })}
+                    title={hostWord(host, i18n.language, 'saveTitle', name) ?? t('chat.attachments.saveTitle', { name })}
                     submitLabel={t('chat.attachments.saveSubmit')}
                     onPick={(picked) => void save(picked.place)}
                 />
