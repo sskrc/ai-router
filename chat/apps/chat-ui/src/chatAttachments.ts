@@ -484,25 +484,27 @@ export const isScoreAttachment = (attachment: Pick<ChatAttachment, 'mime' | 'nam
 /**
  * The pictures, sounds and scores a finished job made (filed, so with an
  * id), as attachments the chat draws under the job's row (a separation's
- * stems, a generation saved to a folder, an upscale). They are files of the
- * user's storage, read by their id; the size is not known here, so none is
- * shown.
+ * stems, an upscale). They are files of the app's, which the app took in
+ * (`ChatJobOutput.uuid` is the app's id of one) and its transport serves
+ * (`fileUrl`); the size is not known here, so none is shown.
  */
 export const jobOutputAttachments = (outputs: ChatJobOutput[], fileUrl: ChatTransport['fileUrl']): ChatAttachment[] => outputs.flatMap((output): ChatAttachment[] => {
-    if (!output.uuid) return [];
+    const id = output.uuid;
+    if (!id) return [];
     const ext = fileExtension(output.name);
-    const previewUrl = fileUrl(output.uuid);
+    const previewUrl = fileUrl(id);
     if (ext === 'abc') {
-        return [{ id: output.uuid, kind: 'document', name: output.name, mime: SCORE_MIME, size: 0, previewUrl, fileUuid: output.uuid }];
+        return [{ id, kind: 'document', name: output.name, mime: SCORE_MIME, size: 0, previewUrl, appFileId: id }];
     }
     const image = DRAWN_IMAGE_EXTENSIONS.has(ext);
     if (!image && !AUDIO_ATTACHMENT_EXTENSIONS.has(ext)) return [];
     return [{
-        id: output.uuid,
+        id,
         kind: image ? 'image' : 'audio',
         name: output.name,
         mime: MIME_BY_EXTENSION[ext] || '',
         size: 0,
         previewUrl,
+        appFileId: id,
     }];
 });

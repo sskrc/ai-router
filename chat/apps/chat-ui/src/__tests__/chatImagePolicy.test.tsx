@@ -107,7 +107,6 @@ describe('the tool trace image grid', () => {
                     onRejectOperation={noop}
                     onAnswerQuestion={noop}
                     onAllowKindAlways={noop}
-                    onOpenVideoAt={noop}
                 />
             </WithChatHost>,
         );
@@ -132,7 +131,7 @@ describe('the tool trace image grid', () => {
         };
         const html = renderToStaticMarkup(
             <WithChatHost>
-                <ToolTraceView traces={[trace]} isMobile={false} jobRows={{ rowFor: () => ({ kind: 'unknown' }) }} onExecuteOperation={async () => undefined} onRejectOperation={noop} onAnswerQuestion={noop} onAllowKindAlways={noop} onOpenVideoAt={noop} />
+                <ToolTraceView traces={[trace]} isMobile={false} jobRows={{ rowFor: () => ({ kind: 'unknown' }) }} onExecuteOperation={async () => undefined} onRejectOperation={noop} onAnswerQuestion={noop} onAllowKindAlways={noop} />
             </WithChatHost>,
         );
         expect(html.toLowerCase()).not.toContain('javascript:');

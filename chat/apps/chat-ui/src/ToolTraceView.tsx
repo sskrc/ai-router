@@ -135,7 +135,6 @@ interface ToolTraceViewProps {
     onAnswerQuestion: (operation: PendingOperation, answers: QuestionAnswer[]) => void;
     /** "Always allow": the operation kind runs without a click for the rest of the page session. */
     onAllowKindAlways: (kind: string) => void;
-    onOpenVideoAt: (uuid: string, seconds: number) => void;
     /** A score a call made (a music generation's `.abc`), opened in the score viewer. */
     onOpenScore?: (attachment: ChatAttachment) => void;
     /** A stored message's cut items, put back whole (absent while a turn streams). */
@@ -152,7 +151,6 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     onRejectOperation,
     onAnswerQuestion,
     onAllowKindAlways,
-    onOpenVideoAt,
     onOpenScore,
     onLoadWhole,
     live = false,
@@ -163,7 +161,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     const panels = useOpenPanels();
     const transport = useChatTransport();
     const pictures = useChatPictures();
-    const { tools } = useChatHost();
+    const { tools, jobs: followsJobs } = useChatHost();
     if (!traces || traces.length === 0) return null;
 
     const toolName = (trace: ToolTraceItem) => {
@@ -223,9 +221,10 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     // The jobs a call started (`chat_job`), a row each: the kind's icon,
     // what it makes, where it stands, a bar while it runs and, once it is
     // done, the pictures, sounds and scores it made
-    // (chat-media-output-and-noise-2026-10-28.md).
+    // (chat-media-output-and-noise-2026-10-28.md). Only in an app that follows
+    // jobs (`ChatHost.jobs`): elsewhere nothing would ever say how one stands.
     const renderJobs = (trace: ToolTraceItem) => {
-        if (!trace.jobs || trace.jobs.length === 0) return null;
+        if (!followsJobs || !trace.jobs || trace.jobs.length === 0) return null;
         return (
             <div className={styles.jobList}>
                 {trace.jobs.map((job, index) => {
@@ -423,43 +422,24 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
     };
 
     // `video_frames`: the stills the model looked at, each labelled with
-    // its moment. A still from a stored video opens the video there.
+    // its moment; a tap opens one full screen.
     const renderVideoFrames = (trace: ToolTraceItem) => {
         // Frames a read tool took (a code run's pictures are in its own block).
         if (toolInfo(trace.tool, tools)?.class !== 'read' || !trace.figures || trace.figures.length === 0) return null;
         return (
             <div className={styles.frameGrid}>
-                {trace.figures.map((figure) => {
-                    const content = (
-                        <>
-                            <img src={transport.attachmentUrl(figure.id)} alt={figure.name} loading="lazy" />
-                            <span className={styles.frameTime}>{figure.label || figure.name}</span>
-                        </>
-                    );
-                    const sourceUuid = figure.source_uuid;
-                    return sourceUuid ? (
-                        <button
-                            key={figure.id}
-                            type="button"
-                            className="chat-frame"
-                            onClick={() => onOpenVideoAt(sourceUuid, figure.seconds ?? 0)}
-                            title={t('chat.frames.openAt', { time: figure.label || '' })}
-                        >
-                            {content}
-                        </button>
-                    ) : (
-                        <ZoomableImage
-                            key={figure.id}
-                            className="chat-frame"
-                            href={transport.attachmentUrl(figure.id)}
-                            src={transport.attachmentUrl(figure.id)}
-                            alt={figure.name}
-                            loading="lazy"
-                        >
-                            <span className={styles.frameTime}>{figure.label || figure.name}</span>
-                        </ZoomableImage>
-                    );
-                })}
+                {trace.figures.map((figure) => (
+                    <ZoomableImage
+                        key={figure.id}
+                        className="chat-frame"
+                        href={transport.attachmentUrl(figure.id)}
+                        src={transport.attachmentUrl(figure.id)}
+                        alt={figure.name}
+                        loading="lazy"
+                    >
+                        <span className={styles.frameTime}>{figure.label || figure.name}</span>
+                    </ZoomableImage>
+                ))}
             </div>
         );
     };
@@ -693,7 +673,7 @@ const ToolTraceView: React.FC<ToolTraceViewProps> = ({
 
     return (
         <div className={styles.traceList}>
-            {foldRuns(callEntries(traces), live, pictures, tools).map((entry) => renderEntry(entry, false, live ? traces.length - 1 : -1))}
+            {foldRuns(callEntries(traces), live, pictures, tools, { jobs: Boolean(followsJobs) }).map((entry) => renderEntry(entry, false, live ? traces.length - 1 : -1))}
         </div>
     );
 };

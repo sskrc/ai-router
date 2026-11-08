@@ -6,11 +6,12 @@ import {
     contextUsageLevel,
     contextUsagePercent,
     drawnSearchImages,
+    appFileKind,
+    appFilesOf,
     generatedFilesOf,
-    presentedFileFolder,
+    mergeAppFiles,
     presentedFileLayout,
-    presentedFilesFromUploaded,
-    previewablePresentedFiles,
+    previewableAppFiles,
     takeBackDraft,
     todoItemsFromPayload,
     updateOperationCard,
@@ -19,32 +20,53 @@ import type { StreamedAnswer } from '../chatMessages';
 import type { Message, ToolTraceItem } from '../chatTypes';
 import { fakeChatTransport } from '../testing/fakeChatTransport';
 
-describe('presentedFilesFromUploaded', () => {
-    it('turns an executed download into cards and drops entries without a path', () => {
-        const files = presentedFilesFromUploaded([
-            { path: '/media/a.mp4', uuid: 'u1', size: 10 },
-            { path: '/media/b.mp3', uuid: 'u2', kind: 'file' },
-            { filename: 'no path' },
+describe('appFilesOf', () => {
+    it('reads the rows of the app by their id, and drops a row that has none', () => {
+        const files = appFilesOf([
+            { id: 'u1', name: 'a.mp4', kind: 'video', size: 10, place: '/media' },
+            { id: ' u2 ', name: '', kind: 'file', size: -1, mime: 'audio/mpeg' },
+            { name: 'no id' },
+            { id: '', name: 'empty id' },
             'junk',
+            null,
         ]);
         expect(files).toEqual([
-            { path: '/media/a.mp4', filename: 'a.mp4', uuid: 'u1', kind: undefined, size: 10, is_dir: undefined },
-            { path: '/media/b.mp3', filename: 'b.mp3', uuid: 'u2', kind: 'file', size: undefined, is_dir: undefined },
+            { id: 'u1', name: 'a.mp4', kind: 'video', size: 10, place: '/media' },
+            // A kind the chat does not know, and a size that is none, are left out; a row with no name is named by its id.
+            { id: 'u2', name: 'u2', mime: 'audio/mpeg' },
         ]);
-        expect(presentedFilesFromUploaded(null)).toEqual([]);
+        expect(appFilesOf(null)).toEqual([]);
+    });
+
+    it('keeps what else the app put in a row, for the app\'s own pieces', () => {
+        const [file] = appFilesOf([{ id: '12', name: 'v.mp4', uuid: 'u-12', content_version: 3 }]);
+        expect(file).toEqual({ id: '12', name: 'v.mp4', uuid: 'u-12', content_version: 3 });
+    });
+
+    it('merges by id, keeping the first of each', () => {
+        const [a, b] = appFilesOf([{ id: 'a', name: 'a.txt' }, { id: 'b', name: 'b.txt' }]);
+        const [again] = appFilesOf([{ id: 'a', name: 'renamed.txt' }]);
+        expect(mergeAppFiles([a], [again, b])).toEqual([a, b]);
+        expect(mergeAppFiles()).toEqual([]);
+    });
+
+    it('takes a picture\'s or a video\'s kind from its name when the row says none', () => {
+        expect(appFileKind({ id: '1', name: 'x.PNG' })).toBe('image');
+        expect(appFileKind({ id: '1', name: 'x.mov' })).toBe('video');
+        expect(appFileKind({ id: '1', name: 'x.mov', kind: 'document' })).toBe('document');
+        expect(appFileKind({ id: '1', name: 'notes.txt' })).toBeUndefined();
     });
 });
 
-describe('previewablePresentedFiles', () => {
-    it('keeps openable files in order and skips folders and cards without a uuid', () => {
-        const files = previewablePresentedFiles([
-            { path: '/a.txt', filename: 'a.txt', uuid: 'u1' },
-            { path: '/dir', filename: 'dir', uuid: 'u2', is_dir: true },
-            { path: '/b.txt', filename: 'b.txt', uuid: '  ' },
-            { path: '/c.txt', filename: 'c.txt', uuid: 'u3' },
-        ]);
-        expect(files.map((file) => file.uuid)).toEqual(['u1', 'u3']);
-        expect(previewablePresentedFiles()).toEqual([]);
+describe('previewableAppFiles', () => {
+    it('keeps the files in order and skips folders', () => {
+        const files = previewableAppFiles(appFilesOf([
+            { id: 'u1', name: 'a.txt' },
+            { id: 'u2', name: 'dir', kind: 'folder' },
+            { id: 'u3', name: 'c.txt' },
+        ]));
+        expect(files.map((file) => file.id)).toEqual(['u1', 'u3']);
+        expect(previewableAppFiles()).toEqual([]);
     });
 });
 
@@ -212,46 +234,43 @@ describe('streamed answer drafts', () => {
 });
 
 describe('presentedFileLayout', () => {
-    const photo = (name: string, note = '', folder = '/gallery') => ({
-        path: `${folder}/${name}`, filename: name, uuid: `u-${name}`, note,
-    });
+    const photo = (name: string, note = '', place = '/gallery') => ({ id: `u-${name}`, name, note, place });
 
     it('draws a note repeated on every file of one call once', () => {
-        const layout = presentedFileLayout([photo('a.jpg', 'boats'), photo('b.jpeg', 'boats'), photo('c.mp4', 'boats')]);
+        const layout = presentedFileLayout([photo('a.jpg', 'boats'), photo('b.jpeg', 'boats'), photo('c.mp4', 'boats')], { tiles: true });
         expect(layout.groups).toHaveLength(1);
         expect(layout.groups[0].note).toBe('boats');
-        expect(layout.groups[0].tiles.map((file) => file.filename)).toEqual(['a.jpg', 'b.jpeg', 'c.mp4']);
-        expect(layout.folder).toBe('/gallery');
+        expect(layout.groups[0].tiles.map((file) => file.name)).toEqual(['a.jpg', 'b.jpeg', 'c.mp4']);
+        expect(layout.place).toBe('/gallery');
     });
 
-    it('keeps separate calls apart and leaves the folder to the rows when folders differ', () => {
+    it('keeps separate calls apart and leaves the place to the rows when places differ', () => {
         const layout = presentedFileLayout([
             photo('a.jpg', 'first'),
-            { path: '/docs/report.pdf', filename: 'report.pdf', uuid: 'u-r', note: 'second' },
+            { id: 'u-r', name: 'report.pdf', kind: 'document', note: 'second', place: '/docs' },
             photo('b.jpg', 'second', '/other'),
-        ]);
+        ], { tiles: true });
         expect(layout.groups.map((group) => group.note)).toEqual(['first', 'second']);
-        expect(layout.groups[1].tiles.map((file) => file.filename)).toEqual(['b.jpg']);
-        expect(layout.groups[1].rows.map((file) => file.filename)).toEqual(['report.pdf']);
-        expect(layout.folder).toBeNull();
-        expect(layout.ordered.map((file) => file.filename)).toEqual(['a.jpg', 'b.jpg', 'report.pdf']);
+        expect(layout.groups[1].tiles.map((file) => file.name)).toEqual(['b.jpg']);
+        expect(layout.groups[1].rows.map((file) => file.name)).toEqual(['report.pdf']);
+        expect(layout.place).toBeNull();
+        expect(layout.ordered.map((file) => file.name)).toEqual(['a.jpg', 'b.jpg', 'report.pdf']);
     });
 
-    it('puts folders, documents and pictures without a thumbnail in rows', () => {
-        const layout = presentedFileLayout([
-            { path: '/gallery', filename: 'gallery', uuid: 'u-d', is_dir: true },
-            { path: '/gallery/x.png', filename: 'x.png' },
-            { path: '/gallery/notes.txt', filename: 'notes.txt', uuid: 'u-t' },
-        ]);
-        expect(layout.groups[0].tiles).toEqual([]);
-        expect(layout.groups[0].rows).toHaveLength(3);
-    });
-
-    it('takes the folder off the file name', () => {
-        expect(presentedFileFolder('/a/b/c.jpg')).toBe('/a/b');
-        expect(presentedFileFolder('/c.jpg')).toBe('/');
-        expect(presentedFileFolder('/a/dir/')).toBe('/a');
-        expect(presentedFileFolder('')).toBe('');
+    it('puts folders and documents in rows, and pictures too when the app draws no thumbnails', () => {
+        const files = [
+            { id: 'u-d', name: 'gallery', kind: 'folder' as const },
+            { id: 'u-x', name: 'x.png', kind: 'image' as const },
+            { id: 'u-t', name: 'notes.txt', kind: 'text' as const },
+        ];
+        const drawn = presentedFileLayout(files, { tiles: true });
+        expect(drawn.groups[0].tiles.map((file) => file.id)).toEqual(['u-x']);
+        expect(drawn.groups[0].rows.map((file) => file.id)).toEqual(['u-d', 'u-t']);
+        const plain = presentedFileLayout(files, { tiles: false });
+        expect(plain.groups[0].tiles).toEqual([]);
+        expect(plain.groups[0].rows).toHaveLength(3);
+        // No file says where it is: there is no place to draw.
+        expect(plain.place).toBeNull();
     });
 });
 
@@ -272,10 +291,10 @@ describe('updateOperationCard', () => {
             messages,
             'op-1',
             (trace) => ({ ...trace, operation_status: 'executed' }),
-            (message) => ({ ...message, presentedFiles: [{ path: '/v/clip.mp4', filename: 'clip.mp4' }] }),
+            (message) => ({ ...message, presentedFiles: [{ id: 'clip', name: 'clip.mp4' }] }),
         );
         expect(updated[2].toolTrace?.[0].operation_status).toBe('executed');
-        expect(updated[2].presentedFiles).toEqual([{ path: '/v/clip.mp4', filename: 'clip.mp4' }]);
+        expect(updated[2].presentedFiles).toEqual([{ id: 'clip', name: 'clip.mp4' }]);
         expect(updated[0]).toBe(messages[0]);
     });
 

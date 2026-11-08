@@ -3,27 +3,41 @@ import type { ChatJobKind, ChatJob } from '@sskrc/chat-types/chatJobs';
 import type { ApprovalCard } from '@sskrc/chat-types/hostTools';
 import type { ChatToolInfo } from '@sskrc/chat-types/chatTools';
 import type { OpenPanels } from './openPanels';
-import type { ChatFileRecord } from './chatTransport';
-import type { PendingOperation, PresentedFileItem, ToolTraceItem } from './chatTypes';
+import type { AppFile, PendingOperation, ToolTraceItem } from './chatTypes';
 
 /**
- * What the chat asks of the app it sits in (ai-router-2026-11-01.md, F1).
+ * What the chat asks of the app it sits in (ai-router-2026-11-01.md, F1;
+ * chat-product-split-2026-11-07.md, G9).
  *
- * The chat draws a conversation and nothing else. Whatever needs the app's
- * own pieces (its file viewer, its folder picker, its history, who is signed
- * in, the jobs it follows) comes through here, so the chat reads none of
- * those directly and another app can hold it with a host of its own.
- * `RagSystemChat` is RAG-System's host; `packageBoundary.test.ts` keeps the
- * package from reaching past the door (it imports nothing of the app).
+ * The chat draws a conversation and nothing else. What it needs of the app
+ * around it comes through here, so the chat reads none of the app directly
+ * and any app can hold it: who is signed in, what the app lets a turn do, how
+ * it draws its own cards and names its own tools. Those are plain values every
+ * app has (`standaloneChatHost` holds the ones of an app that says nothing).
+ *
+ * The rest are the app's pieces, and an app gives the ones it has: a viewer of
+ * its files, a picture of one, a place where it lists them, a picker of a place,
+ * the jobs it follows, a layer its Back button closes. Each is optional, and
+ * the chat offers nothing that needs one the app did not give: without a
+ * viewer, a file the answer pointed at is its name, kind and size, and a click
+ * on it opens nothing; without a picker, a file of the conversation cannot be
+ * saved into the app and a question that asks for a place is answered in
+ * words. An app with no files at all gives none of them, and the chat is the
+ * conversation, the composer, the cards and the voice.
+ *
+ * A file of the app's is named to the chat by its own tool, by an id of the
+ * app's (`AppFile`), and that row is what the chat hands back to these pieces.
+ * `packageBoundary.test.ts` keeps the package from reaching past the door (it
+ * imports nothing of the app).
  *
  * Components and plain values only, no hooks: a host built from hooks lives
  * in the component that provides it, and this is what it hands over.
  */
 
-/** Who is using the chat: the avatar's look, and the key the choices are kept under. */
+/** Who is using the chat: the avatar's look, and the key the choices are kept under (the app's id of the user). */
 export interface ChatHostUser {
-    uid: number;
-    is_admin: boolean;
+    id: string;
+    isAdmin: boolean;
 }
 
 /** A job the chat started, as the app learns of it before the server says more. */
@@ -46,14 +60,10 @@ export interface ChatHostJobs {
     look: (id: string) => Promise<ChatJob | 'gone'>;
 }
 
-/** The file viewer, laid over the chat. */
+/** The app's viewer of a file of its own, laid over the chat. */
 export interface ChatFilePreviewProps {
-    /** The app's record of the file (what its transport's `fileRecord` returned), when the chat could fetch it. */
-    file?: ChatFileRecord;
-    fileUuid: string;
-    filename: string;
-    /** Open a video at this moment (milliseconds). */
-    videoStartMs?: number;
+    /** The file, as the app's tool named it: the viewer finds the app's own record of it by its id (or a field of its own in the row). */
+    file: AppFile;
     onClose: () => void;
     onPrev?: () => void;
     onNext?: () => void;
@@ -61,8 +71,19 @@ export interface ChatFilePreviewProps {
     hasNext: boolean;
 }
 
-/** A folder or a file chosen from the app's own storage; `path` is the answer. */
-export interface ChatPathPickerProps {
+/** A picture of a file of the app's (a thumbnail), in a square of `size` pixels: the app's own, or an icon of its own when it has none. */
+export interface ChatFileThumbnailProps {
+    file: AppFile;
+    size: number;
+}
+
+/**
+ * A place in the app chosen by the user: where a file of the conversation is
+ * saved, or the answer to a question that asks for one (`ask_user`'s `pick`).
+ * `place` is the app's own name of it, which the chat sends back as it is (to
+ * the transport's `saveAttachment`, or in the question's answer).
+ */
+export interface ChatPlacePickerProps {
     isOpen: boolean;
     onClose: () => void;
     /** What may be chosen: a folder, or a file (folders only open). */
@@ -70,21 +91,7 @@ export interface ChatPathPickerProps {
     icon?: ReactNode;
     title: ReactNode;
     submitLabel: ReactNode;
-    onPick: (picked: { path: string }) => void;
-}
-
-/** The cards of the files an answer pointed at (`present_files`). */
-export interface ChatPresentedFilesProps {
-    items: PresentedFileItem[];
-    /** Open `file` in the viewer, paging through `siblings`. */
-    onOpenPreview: (file: PresentedFileItem, siblings: PresentedFileItem[]) => void;
-    onOpenInExplorer: (file: PresentedFileItem) => void;
-}
-
-/** A score the chat kept, drawn and played read-only (the app's own score viewer). */
-export interface ChatScoreViewerProps {
-    filename: string;
-    bytes: Uint8Array;
+    onPick: (picked: { place: string }) => void;
 }
 
 /** Something laid over the chat that the app's Back button closes. */
@@ -143,21 +150,6 @@ export interface ChatHost {
     user: ChatHostUser | null;
     /** Whether the app lets a turn run with full access (an administrator can take it away). */
     fullAccessEnabled: boolean;
-    jobs: ChatHostJobs;
-    FilePreview: ComponentType<ChatFilePreviewProps>;
-    PathPicker: ComponentType<ChatPathPickerProps>;
-    /** May load its code when first drawn: the chat holds it in a `Suspense`. */
-    ScoreViewer: ComponentType<ChatScoreViewerProps>;
-    PresentedFiles: ComponentType<ChatPresentedFilesProps>;
-    /**
-     * Keeps the thumbnails of the thread's file cards current while it is
-     * mounted: one that is made after its card was drawn replaces the icon.
-     * `inos` are the files whose thumbnail the server makes.
-     */
-    PresentedThumbnailSync: ComponentType<{ inos: ReadonlySet<number> }>;
-    BackLayer: ComponentType<ChatBackLayerProps>;
-    /** Show a file or a folder where the app lists its files. */
-    openInExplorer: (file: PresentedFileItem) => void;
     /** How the app draws its own kinds of approval card; every other kind is drawn generically. */
     cardKinds: ChatCardKinds;
     /** The app's own tools, which the chat draws a call of by what each does. */
@@ -171,6 +163,46 @@ export interface ChatHost {
      * says so, and still shows the source).
      */
     simulationPage?: string;
+
+    // The app's pieces: each is the app's to give, and without one the chat offers nothing that needs it.
+
+    /**
+     * The jobs the app follows (its own tools start them). Without it the
+     * chat follows none: a call's jobs are not drawn, and a job is handed to
+     * nobody.
+     */
+    jobs?: ChatHostJobs;
+    /**
+     * The app's viewer of its files. Without it a file the answer pointed at
+     * opens nothing: its card is its name, kind and size, and no button.
+     */
+    FilePreview?: ComponentType<ChatFilePreviewProps>;
+    /**
+     * A picture of a file of the app's. Without it a file's card has the
+     * icon of its kind, and a picture or a video is a row, not a tile.
+     */
+    FileThumbnail?: ComponentType<ChatFileThumbnailProps>;
+    /**
+     * Keeps the pictures of the thread's files current while it is mounted:
+     * one that is made after its card was drawn replaces the icon. `ids` are
+     * the files of the app's the thread shows, folders left out
+     * (`presentedThumbnailIds`). Without it a picture is as it was first drawn.
+     */
+    ThumbnailSync?: ComponentType<{ ids: ReadonlySet<string> }>;
+    /** Show a file or a folder where the app lists them. Without it a file's card has no button for it. */
+    showInApp?: (file: AppFile) => void;
+    /**
+     * The app's picker of a place. Without it a file of the conversation
+     * cannot be saved into the app from its card (no button), and a question
+     * that asks for a place is answered in words.
+     */
+    PlacePicker?: ComponentType<ChatPlacePickerProps>;
+    /**
+     * A layer the app's Back button closes, round what the chat lays over
+     * itself (a file's viewer, a score). Without it Back is the page's own,
+     * and what is laid over the chat closes by its own button.
+     */
+    BackLayer?: ComponentType<ChatBackLayerProps>;
 }
 
 export const ChatHostContext = createContext<ChatHost | undefined>(undefined);

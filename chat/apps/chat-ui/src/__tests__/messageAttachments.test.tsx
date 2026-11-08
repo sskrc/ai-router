@@ -5,6 +5,8 @@ import type { ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import MessageAttachments from '../MessageAttachments';
 import type { ChatAttachment } from '../chatTypes';
+import type { ChatHost } from '../chatHost';
+import { fakeChatHost } from '../testing/fakeChatHost';
 import { WithChatHost } from '../testing/WithChatHost';
 
 // yue2-music-backends-2026-10-29.md §6: a score a generation made has a
@@ -24,7 +26,9 @@ describe('MessageAttachments', () => {
     let container: HTMLDivElement;
     let root: Root;
 
-    const show = (ui: ReactElement) => act(() => root.render(<WithChatHost>{ui}</WithChatHost>));
+    const show = (ui: ReactElement, host: ChatHost = fakeChatHost()) => act(() => root.render(<WithChatHost host={host}>{ui}</WithChatHost>));
+    // An app that gives a picker of a place: the chat offers to save a file of the conversation into it.
+    const withPicker = fakeChatHost({ PlacePicker: () => null });
 
     beforeEach(() => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,26 +57,29 @@ describe('MessageAttachments', () => {
     });
 
     it("shows no size for a job's file, which comes by its id alone", () => {
-        const filed: ChatAttachment = { ...score, id: 'u-score', size: 0, fileUuid: 'u-score', previewUrl: '/api/app/files/u-score' };
+        const filed: ChatAttachment = { ...score, id: 'u-score', size: 0, appFileId: 'u-score', previewUrl: '/api/app/files/u-score' };
         show(<MessageAttachments items={[filed]} onOpenScore={() => undefined} />);
         expect(container.textContent).not.toContain('0 B');
         expect(scoreButtons()).toHaveLength(1);
     });
 
-    // chat-files-2026-10-30.md U6c: every file the server holds for the
-    // conversation can be saved into a folder; a file of the storage, one
-    // still in the composer and a camera frame's marker cannot.
+    // chat-files-2026-10-30.md U6c: in an app that gives a picker of a place,
+    // every file the server holds for the conversation can be saved into the
+    // app; a file of the app's, one still in the composer and a camera frame's
+    // marker cannot. An app with no picker is offered no saving at all.
     const saveButtons = () => Array.from(container.querySelectorAll('button')).filter((button) => button.getAttribute('aria-label')?.includes('chat.attachments.saveToFolder'));
 
     it('offers "save to folder" on each file the server holds, and only on those', () => {
         const picture: ChatAttachment = { ...score, id: 'p-1', kind: 'image', name: 'chart.png', mime: 'image/png', previewUrl: '/api/app/chat/attachments/p-1' };
-        const filed: ChatAttachment = { ...score, id: 'u-score', fileUuid: 'u-score', previewUrl: '/api/app/files/u-score' };
+        const filed: ChatAttachment = { ...score, id: 'u-score', appFileId: 'u-score', previewUrl: '/api/app/files/u-score' };
         const composing: ChatAttachment = { ...notes, id: 'local-1', previewUrl: undefined };
         const marker: ChatAttachment = { id: 'm-1', kind: 'text', name: 'camera-frame', mime: 'application/x-camera-frame', size: 0, previewUrl: '/api/app/chat/attachments/m-1' };
         const held: ChatAttachment = { ...notes, previewUrl: '/api/app/chat/attachments/a-2' };
-        show(<MessageAttachments items={[picture, score, held, filed, composing, marker]} />);
+        show(<MessageAttachments items={[picture, score, held, filed, composing, marker]} />, withPicker);
         expect(saveButtons()).toHaveLength(3);
-        show(<MessageAttachments items={[filed, composing, marker]} />);
+        show(<MessageAttachments items={[filed, composing, marker]} />, withPicker);
+        expect(saveButtons()).toHaveLength(0);
+        show(<MessageAttachments items={[picture, score, held]} />);
         expect(saveButtons()).toHaveLength(0);
     });
 

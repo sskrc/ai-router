@@ -6,7 +6,7 @@ import { Bot, Copy, Crown, Loader2, Pencil, User } from 'lucide-react';
 import GrowiMarkdownPreview from '@sskrc/ui-kit/markdown/GrowiMarkdownPreview';
 import { formatSize } from '@sskrc/ui-kit/utils/fileUtils';
 import { useChatPictures } from './chatImagePolicy';
-import type { ChatAttachment, Message, PresentedFileItem, ToolTraceItem } from './chatTypes';
+import type { AppFile, ChatAttachment, Message, ToolTraceItem } from './chatTypes';
 import {
     attachmentsToShow,
     messageHasTimelineActivity,
@@ -14,6 +14,7 @@ import {
 import { downloadStageLabel } from './chatStreamEvents';
 import type { JobRow } from './useJobRows';
 import MessageAttachments from './MessageAttachments';
+import PresentedFiles from './PresentedFiles';
 import ToolTraceView, { TodoList } from './ToolTraceView';
 import type { QuestionAnswer } from './operationFollowUp';
 import { StoredThinking } from './ThinkingPanel';
@@ -36,9 +37,8 @@ interface ChatMessageProps {
     onRejectOperation: (operation: PendingOperation) => void;
     onAnswerQuestion: (operation: PendingOperation, answers: QuestionAnswer[]) => void;
     onAllowKindAlways: (kind: string) => void;
-    onOpenVideoAt: (uuid: string, seconds: number) => void;
-    onOpenPreview: (file: PresentedFileItem, siblings: PresentedFileItem[]) => void;
-    onOpenInExplorer: (file: PresentedFileItem) => void;
+    /** A file of the app's the answer pointed at, opened in the app's viewer (paging through `siblings`). */
+    onOpenPreview: (file: AppFile, siblings: AppFile[]) => void;
     /** A score attached or made (`.abc`), opened in the score viewer. */
     onOpenScore: (attachment: ChatAttachment) => void;
     onCopy: (message: Message) => void;
@@ -86,9 +86,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     onRejectOperation,
     onAnswerQuestion,
     onAllowKindAlways,
-    onOpenVideoAt,
     onOpenPreview,
-    onOpenInExplorer,
     onOpenScore,
     onCopy,
     onEdit,
@@ -96,7 +94,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     onDeleteCameraWords,
 }) => {
     const { t } = useTranslation();
-    const { user, PresentedFiles } = useChatHost();
+    const { user } = useChatHost();
     const pictures = useChatPictures();
     const assistant = message.role === 'assistant';
     const attachments = attachmentsToShow(message);
@@ -107,10 +105,10 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
         >
-            <div className={`${styles.messageAvatar} ${assistant ? styles.messageAvatarAssistant : (user?.is_admin ? styles.messageAvatarAdmin : styles.messageAvatarUser)}`}>
+            <div className={`${styles.messageAvatar} ${assistant ? styles.messageAvatarAssistant : (user?.isAdmin ? styles.messageAvatarAdmin : styles.messageAvatarUser)}`}>
                 {assistant
                     ? (message.isStreaming ? <Loader2 size={16} className="animate-spin" /> : <Bot size={16} />)
-                    : (user?.is_admin ? <Crown size={isMobile ? 14 : 16} /> : <User size={isMobile ? 14 : 16} />)}
+                    : (user?.isAdmin ? <Crown size={isMobile ? 14 : 16} /> : <User size={isMobile ? 14 : 16} />)}
             </div>
             <div className={assistant ? styles.answerColumn : styles.bubbleColumn}>
                 <div className={`markdown-content ${assistant ? styles.answer : styles.messageBubble}`}>
@@ -137,7 +135,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                             onRejectOperation={onRejectOperation}
                             onAnswerQuestion={onAnswerQuestion}
                             onAllowKindAlways={onAllowKindAlways}
-                            onOpenVideoAt={onOpenVideoAt}
                             onOpenScore={onOpenScore}
                             onLoadWhole={message.storedId ? () => onLoadDetails(message.rowKey ?? '', 'trace') : undefined}
                             live={message.isStreaming}
@@ -145,13 +142,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                     )}
                     {attachments && assistant && <MessageAttachments items={attachments} onOpenScore={onOpenScore} />}
                     <GrowiMarkdownPreview content={message.content} normalizeMathDelimiters zoomableMedia allowImageSrc={pictures.mayLoad} />
-                    {assistant && (
-                        <PresentedFiles
-                            items={message.presentedFiles || []}
-                            onOpenPreview={onOpenPreview}
-                            onOpenInExplorer={onOpenInExplorer}
-                        />
-                    )}
+                    {assistant && <PresentedFiles items={message.presentedFiles || []} onOpenPreview={onOpenPreview} />}
                     {assistant && message.isStreaming && !messageHasTimelineActivity(message) && <StreamingStatus message={message} />}
                 </div>
 

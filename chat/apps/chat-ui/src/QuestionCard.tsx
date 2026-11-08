@@ -29,18 +29,20 @@ interface QuestionCardProps {
 }
 
 /**
- * The questions with their choices (or the folder tree, for a question that
- * asks for a place) and a box to write in. One question with one choice to
- * make is answered by the click; anything more by "answer" (or Enter in a
- * box). The composer answers too: a message sent from it goes past the card.
+ * The questions with their choices (or the app's picker, for a question that
+ * asks for a place, `ChatHost.PlacePicker`) and a box to write in. One
+ * question with one choice to make is answered by the click; anything more by
+ * "answer" (or Enter in a box). The composer answers too: a message sent from
+ * it goes past the card. In an app that gives no picker, a place is answered
+ * in words, in the box.
  */
 export const QuestionCard: React.FC<QuestionCardProps> = ({ operation, onAnswer }) => {
     const { t } = useTranslation();
-    const { PathPicker } = useChatHost();
+    const { PlacePicker } = useChatHost();
     const titleId = useId();
     const questions = questionsOf(operation);
     const [drafts, setDrafts] = useState<AnswerDraft[]>(() => questions.map(emptyDraft));
-    // The question whose place is being chosen from the folder tree.
+    // The question whose place is being chosen in the app's picker.
     const [picking, setPicking] = useState<number | null>(null);
     if (questions.length === 0) return null;
 
@@ -100,11 +102,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ operation, onAnswer 
                                 })}
                             </div>
                         )}
-                        {question.pick && (
+                        {question.pick && PlacePicker && (
                             <div className={styles.pick}>
                                 <button type="button" className={styles.pickButton} onClick={() => setPicking(index)}>
                                     <FolderOpen size={14} />
-                                    {t(question.pick === 'folder' ? 'pathPicker.chooseFolder' : 'pathPicker.chooseFile')}
+                                    {question.pick === 'folder' ? t('chat.question.pickFolder') : t('chat.question.pickFile')}
                                 </button>
                                 {draft.path && <span className={styles.pickedPath}>{draft.path}</span>}
                             </div>
@@ -133,15 +135,15 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({ operation, onAnswer 
                 </button>
                 <span className={styles.hint}>{t('chat.question.composerHint')}</span>
             </div>
-            {picking !== null && pickedQuestion?.pick && (
-                <PathPicker
+            {picking !== null && pickedQuestion?.pick && PlacePicker && (
+                <PlacePicker
                     isOpen
                     onClose={() => setPicking(null)}
                     pick={pickedQuestion.pick}
                     icon={<FolderOpen size={20} />}
                     title={pickedQuestion.question}
                     submitLabel={t('chat.question.pickSubmit')}
-                    onPick={(picked) => place(picking, picked.path)}
+                    onPick={(picked) => place(picking, picked.place)}
                 />
             )}
         </div>

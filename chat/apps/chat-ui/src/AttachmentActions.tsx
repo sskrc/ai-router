@@ -1,38 +1,38 @@
 /**
  * What a file of the conversation offers beside its name: save it on the
- * device, and save it into a folder of the user's storage
- * (chat-files-2026-10-30.md U6c). The conversation's files stay in the
- * conversation until the user chooses a folder for one, here or by asking
- * the model (`save_chat_files`): the storage is a library the user keeps in
- * order, so nothing is put there on its own.
+ * device, and, in an app that gives a picker of a place
+ * (`ChatHost.PlacePicker`), save it into the app (chat-files-2026-10-30.md
+ * U6c). The conversation's files stay in the conversation until the user
+ * chooses a place for one, here or by asking the model through a tool of the
+ * app's: what the app keeps is the user's to order, so nothing is put there on
+ * its own.
  */
 
-import React, { useState } from 'react';
+import React, { useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, FolderInput } from 'lucide-react';
-import { useChatHost } from './chatHost';
+import { useChatHost, type ChatPlacePickerProps } from './chatHost';
 import { chatErrorMessage, useChatTransport } from './chatTransport';
 import type { ChatAttachment } from './chatTypes';
 import { serverFileId } from './chatAttachments';
 import styles from './AttachmentActions.module.css';
 
-type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; path: string } | { kind: 'failed'; message: string };
+type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; place: string } | { kind: 'failed'; message: string };
 
-/** "Save to folder": the folder is chosen in the picker; the answer is said beside the button. */
-const SaveToFolder: React.FC<{ id: string; name: string }> = ({ id, name }) => {
+/** "Save into the app": the place is chosen in the app's picker; the answer is said beside the button. */
+const SaveIntoApp: React.FC<{ id: string; name: string; PlacePicker: ComponentType<ChatPlacePickerProps> }> = ({ id, name, PlacePicker }) => {
     const { t } = useTranslation();
-    const { PathPicker } = useChatHost();
     const transport = useChatTransport();
     const [picking, setPicking] = useState(false);
     const [state, setState] = useState<SaveState>({ kind: 'idle' });
     const label = t('chat.attachments.saveToFolder', { name });
 
-    const save = async (parentPath: string) => {
+    const save = async (place: string) => {
         setPicking(false);
         setState({ kind: 'saving' });
         try {
-            const saved = await transport.saveAttachment(id, parentPath);
-            setState({ kind: 'saved', path: saved.path });
+            const saved = await transport.saveAttachment(id, place);
+            setState({ kind: 'saved', place: saved.place });
         } catch (error) {
             setState({ kind: 'failed', message: chatErrorMessage(error, t('chat.attachments.saveFailedUnknown')) });
         }
@@ -42,7 +42,7 @@ const SaveToFolder: React.FC<{ id: string; name: string }> = ({ id, name }) => {
         state.kind === 'saving'
             ? t('chat.attachments.saving')
             : state.kind === 'saved'
-              ? t('chat.attachments.saved', { path: state.path })
+              ? t('chat.attachments.saved', { place: state.place })
               : state.kind === 'failed'
                 ? t('chat.attachments.saveFailed', { error: state.message })
                 : '';
@@ -62,14 +62,14 @@ const SaveToFolder: React.FC<{ id: string; name: string }> = ({ id, name }) => {
                 {said}
             </span>
             {picking && (
-                <PathPicker
+                <PlacePicker
                     isOpen
                     onClose={() => setPicking(false)}
                     pick="folder"
                     icon={<FolderInput size={20} />}
                     title={t('chat.attachments.saveTitle', { name })}
                     submitLabel={t('chat.attachments.saveSubmit')}
-                    onPick={(picked) => void save(picked.path)}
+                    onPick={(picked) => void save(picked.place)}
                 />
             )}
         </>
@@ -85,12 +85,14 @@ interface AttachmentActionsProps {
 /**
  * The buttons at the end of a caption or a player's head. Every `href` is
  * this page's own (an attachment, a job's file, or the bytes of one just
- * sent), so `download` holds.
+ * sent), so `download` holds. Saving into the app is offered by an app that
+ * gives a picker of a place (`ChatHost.PlacePicker`).
  */
 const AttachmentActions: React.FC<AttachmentActionsProps> = ({ attachment, href }) => {
     const { t } = useTranslation();
     const { attachmentUrl } = useChatTransport();
-    const id = serverFileId(attachment, attachmentUrl);
+    const { PlacePicker } = useChatHost();
+    const id = PlacePicker ? serverFileId(attachment, attachmentUrl) : undefined;
     if (!href && !id) return null;
     const download = t('chat.attachments.download', { name: attachment.name });
     return (
@@ -100,7 +102,7 @@ const AttachmentActions: React.FC<AttachmentActionsProps> = ({ attachment, href 
                     <Download size={15} />
                 </a>
             )}
-            {id && <SaveToFolder id={id} name={attachment.name} />}
+            {id && PlacePicker && <SaveIntoApp id={id} name={attachment.name} PlacePicker={PlacePicker} />}
         </span>
     );
 };

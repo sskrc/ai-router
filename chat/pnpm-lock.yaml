@@ -57,6 +57,9 @@ importers:
       '@sskrc/ui-kit':
         specifier: file:../../../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz
         version: file:../vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz(@types/mdast@4.0.4)(@types/react@19.2.14)(i18next@25.8.18(typescript@5.9.3))(micromark-util-types@2.0.2)(micromark@4.0.2)(react-dom@19.2.4(react@19.2.4))(react-i18next@16.5.8(i18next@25.8.18(typescript@5.9.3))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3))(react@19.2.4)(unified@11.0.5)
+      abcjs:
+        specifier: 6.7.2
+        version: 6.7.2
       framer-motion:
         specifier: ^12.34.0
         version: 12.36.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -1282,6 +1285,9 @@ packages:
 
   '@vitest/spy@5.0.5':
     resolution: {integrity: sha512-lwJRExuH417257Q5wv9QYugN9IMJkoxcrKrYxGPQkBzl7wlNpTUxD/5yNX4ESKVUIShKPgkGchYPFMWOOk0wzw==}
+
+  abcjs@6.7.2:
+    resolution: {integrity: sha512-cHCyf8j0hAcxTuwZ9l2QznaSlLK1TD2s5oVw6Ig8Kfss6VfJKoNJ1kAzMBwa6DDWeyNl2JH7mN/U+MJ8MYbC5g==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -3997,6 +4003,8 @@ snapshots:
   '@vitest/spy@5.0.3': {}
 
   '@vitest/spy@5.0.5': {}
+
+  abcjs@6.7.2: {}
 
   acorn-jsx@5.3.2(acorn@8.16.0):
     dependencies:

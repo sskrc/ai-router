@@ -1,7 +1,7 @@
 import type { ChatPictures } from './chatImagePolicy';
-import type { ChatFileRecord, ChatTransport } from './chatTransport';
 import { isImageFile, isVideoFile } from '@sskrc/ui-kit/utils/fileUtils';
-import type { ContextUsage, Message, PresentedFileItem, RunCodeFigure, SearchImageItem, SourceItem, TodoItem, TodoStatus, ToolTraceItem } from './chatTypes';
+import { FILE_KINDS } from './chatTypes';
+import type { AppFile, ContextUsage, FileKind, FileRef, Message, RunCodeFigure, SearchImageItem, SourceItem, TodoItem, TodoStatus, ToolTraceItem } from './chatTypes';
 
 /**
  * Merging the pieces that arrive across a streamed answer.
@@ -108,73 +108,72 @@ export const attachmentsToShow = (message: Message) => {
     return rest.length > 0 ? rest : undefined;
 };
 
-export const mergePresentedFiles = (existing: PresentedFileItem[] = [], incoming: PresentedFileItem[] = []) => {
-    const merged: PresentedFileItem[] = [];
+const trimmed = (value: unknown): string | undefined => {
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim();
+    return text === '' ? undefined : text;
+};
+
+/**
+ * A row of the app's (`presented_files`, a download's `uploaded`) as a file:
+ * it has the app's id, else it is no file the chat can name, and is dropped.
+ * The fields the chat draws by are read as they are when they are of their
+ * type (a name that is not one is the id); the rest of the row is the app's and
+ * is kept as it came, for the app's pieces it is handed back to.
+ */
+export const appFileOf = (value: unknown): AppFile | null => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const row = value as Record<string, unknown>;
+    const id = trimmed(row.id);
+    if (!id) return null;
+    const kind = FILE_KINDS.find((known) => known === row.kind);
+    const size = typeof row.size === 'number' && Number.isFinite(row.size) && row.size >= 0 ? row.size : undefined;
+    const mime = trimmed(row.mime);
+    const place = trimmed(row.place);
+    const note = trimmed(row.note);
+    // The fields the chat reads are set below only when they are of their type.
+    const rest: Record<string, unknown> = { ...row };
+    for (const field of ['kind', 'size', 'mime', 'place', 'note']) delete rest[field];
+    return {
+        ...rest,
+        id,
+        name: trimmed(row.name) ?? id,
+        ...(kind ? { kind } : {}),
+        ...(mime ? { mime } : {}),
+        ...(size !== undefined ? { size } : {}),
+        ...(place ? { place } : {}),
+        ...(note ? { note } : {}),
+    };
+};
+
+/** The rows of a list that are files of the app's (`appFileOf`), in their order. */
+export const appFilesOf = (items: unknown): AppFile[] => (
+    Array.isArray(items) ? items.flatMap((item) => appFileOf(item) ?? []) : []
+);
+
+/** `existing` and then what of `incoming` is not in it, one row for each id. */
+export const mergeAppFiles = (existing: AppFile[] = [], incoming: AppFile[] = []): AppFile[] => {
     const seen = new Set<string>();
-    [...existing, ...incoming].forEach((file) => {
-        const path = String(file?.path || '').trim();
-        const uuid = String(file?.uuid || '').trim();
-        if (!path && !uuid) return;
-        const key = path || uuid;
-        if (seen.has(key)) return;
-        seen.add(key);
-        merged.push({
-            ...file,
-            path,
-            uuid: uuid || undefined,
-            filename: file.filename || path.split('/').filter(Boolean).pop() || path || 'File',
-        });
+    return [...existing, ...incoming].filter((file) => {
+        if (seen.has(file.id)) return false;
+        seen.add(file.id);
+        return true;
     });
-    return merged;
+};
+
+/** A file's kind, or the one its name says when the row says none (a picture or a video). */
+export const appFileKind = (file: FileRef): FileKind | undefined => {
+    if (file.kind) return file.kind;
+    if (isImageFile(file.name)) return 'image';
+    if (isVideoFile(file.name)) return 'video';
+    return undefined;
 };
 
 /**
- * Cards the preview overlay can page through with prev/next: files with a
- * uuid, in card order. Folders and unresolved paths stay as cards but are
- * skipped when paging, the same as they can't be opened directly.
+ * The files the preview pages through with prev/next, in card order: every
+ * one but a folder, which the preview does not open.
  */
-export const previewablePresentedFiles = (items: PresentedFileItem[] = []): PresentedFileItem[] =>
-    items.filter((file) => Boolean(file.uuid?.trim()) && !file.is_dir);
-
-export const resolvePresentedFile = async (transport: ChatTransport, token: string): Promise<ChatFileRecord | undefined> => {
-    try {
-        return await transport.fileRecord(token);
-    } catch {
-        return undefined;
-    }
-};
-
-/**
- * Files an executed download reported (`uploaded`), as cards. The click path
- * built these inline; the auto-approved path gets them from the tool event,
- * so both read the same shape here.
- */
-export const presentedFilesFromUploaded = (uploaded: unknown): PresentedFileItem[] => {
-    if (!Array.isArray(uploaded)) return [];
-    return uploaded
-        .map((item): PresentedFileItem | null => {
-            if (!item || typeof item !== 'object') return null;
-            const typed = item as Record<string, unknown>;
-            const path = String(typed.path || '').trim();
-            if (!path) return null;
-            const uuid = String(typed.uuid || '').trim();
-            return {
-                path,
-                filename: String(
-                    typed.filename
-                    || path.split('/').filter(Boolean).pop()
-                    || path,
-                ),
-                uuid: uuid || undefined,
-                ino: typeof typed.ino === 'number' ? typed.ino : undefined,
-                content_version: typeof typed.content_version === 'number' ? typed.content_version : undefined,
-                kind: typeof typed.kind === 'string' ? typed.kind : undefined,
-                size: typeof typed.size === 'number' ? typed.size : undefined,
-                is_dir: typeof typed.is_dir === 'boolean' ? typed.is_dir : undefined,
-            };
-        })
-        .filter((item): item is PresentedFileItem => item !== null);
-};
+export const previewableAppFiles = (items: AppFile[] = []): AppFile[] => items.filter((file) => file.kind !== 'folder');
 
 const TODO_STATUSES: TodoStatus[] = ['pending', 'in_progress', 'completed', 'cancelled'];
 
@@ -208,52 +207,44 @@ export const todoItemsFromPayload = (items: unknown): TodoItem[] => {
  *
  * `present_files` copies its one `note` onto every file of the call, and a
  * call's files sit next to each other, so a run of the same note is one call
- * and the note is drawn once per run. The folder is drawn once when every
- * file is in it. Pictures and videos that have a thumbnail go in a tile
- * grid, everything else in one-line rows.
+ * and the note is drawn once per run. The place is drawn once when every
+ * file is in it. Pictures and videos go in a tile grid when the app draws
+ * their thumbnails (`tiles`), everything else in one-line rows.
  */
 export interface PresentedFileGroup {
     note: string;
-    tiles: PresentedFileItem[];
-    rows: PresentedFileItem[];
+    tiles: AppFile[];
+    rows: AppFile[];
 }
 
 export interface PresentedFileLayout {
-    /** The folder every file is in, or null when they differ. */
-    folder: string | null;
+    /** The place every file is in, or null when they differ (or a file says none). */
+    place: string | null;
     groups: PresentedFileGroup[];
     /** Every file in the order it is drawn: what the preview steps through. */
-    ordered: PresentedFileItem[];
+    ordered: AppFile[];
 }
 
-/** `/a/b/c.jpg` → `/a/b`, `/c.jpg` → `/`; empty for a card without a path. */
-export const presentedFileFolder = (path: string) => {
-    const trimmed = path.trim().replace(/\/+$/, '');
-    if (!trimmed) return '';
-    const index = trimmed.lastIndexOf('/');
-    return index <= 0 ? '/' : trimmed.slice(0, index);
+const isPresentedFileTile = (file: AppFile) => {
+    const kind = appFileKind(file);
+    return kind === 'image' || kind === 'video';
 };
 
-const isPresentedFileTile = (file: PresentedFileItem) => {
-    if (file.is_dir || !file.uuid?.trim()) return false;
-    const name = file.filename || file.path;
-    return isImageFile(name) || isVideoFile(name);
-};
-
-export const presentedFileLayout = (items: PresentedFileItem[]): PresentedFileLayout => {
+export const presentedFileLayout = (items: AppFile[], options: { tiles: boolean }): PresentedFileLayout => {
     const groups: PresentedFileGroup[] = [];
     items.forEach((file) => {
-        const note = (file.note || '').trim();
+        const note = file.note ?? '';
         let group = groups[groups.length - 1];
         if (!group || group.note !== note) {
             group = { note, tiles: [], rows: [] };
             groups.push(group);
         }
-        (isPresentedFileTile(file) ? group.tiles : group.rows).push(file);
+        (options.tiles && isPresentedFileTile(file) ? group.tiles : group.rows).push(file);
     });
-    const folders = new Set(items.map((file) => presentedFileFolder(file.path)).filter(Boolean));
+    const places = new Set(items.map((file) => file.place ?? ''));
+    const [only] = places;
     return {
-        folder: folders.size === 1 ? [...folders][0] : null,
+        place: places.size === 1 && only ? only : null,
         groups,
         ordered: groups.flatMap((group) => [...group.tiles, ...group.rows]),
     };

@@ -9,6 +9,8 @@ chat.transport = scriptedTransport();
 
 // What an app adds of the host (everything it leaves out is the package's
 // `standaloneChatHost`): here nothing but the choice of full access being off.
+// None of the app's pieces (a viewer of its files, a picker of a place, its
+// jobs …): the chat offers nothing that needs one (chatHost.ts).
 chat.host = { fullAccessEnabled: false };
 
 // Kept for ../check.mjs, which puts a second <ai-chat> in the page with a

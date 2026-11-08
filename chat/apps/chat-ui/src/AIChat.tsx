@@ -26,9 +26,9 @@ import { useChatThread } from './useChatThread';
 import { useLiveShare } from './useLiveShare';
 import { useVoiceConversation } from './useVoiceConversation';
 import { useOperationApprovals } from './useOperationApprovals';
-import { presentedThumbnailInos } from './presentedThumbnails';
+import { presentedThumbnailIds } from './presentedThumbnails';
 import { answeringRowLabel } from './chatModels';
-import { useChatHost } from './chatHost';
+import { useChatHost, type ChatBackLayerProps } from './chatHost';
 import './chatTheme.skin.css';
 import './AIChat.skin.css';
 import styles from './AIChat.module.css';
@@ -41,12 +41,16 @@ interface ChatInterfaceProps {
     embedded?: boolean;
 }
 
+/** What is laid over the chat when the app gives no layer of its own: it closes by its own button, and Back is the page's. */
+const NoBackLayer = ({ onBack, children }: ChatBackLayerProps) => <>{children(onBack)}</>;
+
 /**
- * The AI chat: the conversation list, the thread and the composer. Mounted
- * twice — as its tab, and as the file preview's Ctrl+L panel — and each
- * mount reads its own turns. What it needs of the app around it (the file
- * viewer, the folder picker, who is signed in, the jobs) comes from the
- * `ChatHost` it is mounted in (chatHost.ts).
+ * The AI chat: the conversation list, the thread and the composer. An app
+ * may mount it more than once (a page of its own, a side panel), and each
+ * mount reads its own turns. What it needs of the app around it (who is
+ * signed in, and the pieces the app has: a viewer of its files, a picker of
+ * a place, the jobs it follows) comes from the `ChatHost` it is mounted in
+ * (chatHost.ts).
  */
 const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFileUuid, autoFocus, embedded }) => {
     const { t } = useTranslation();
@@ -73,7 +77,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
     const composer = useChatComposer();
     const thread = useChatThread({ sessions, agent, jobs, jobRows, selectedFileUuid, notify: composerNotice.show });
     const approvals = useOperationApprovals(thread, jobs);
-    const thumbnailInos = useMemo(() => presentedThumbnailInos(thread.messages), [thread.messages]);
+    const thumbnailIds = useMemo(() => presentedThumbnailIds(thread.messages), [thread.messages]);
+    const { FilePreview, ThumbnailSync } = host;
+    const Layer = host.BackLayer ?? NoBackLayer;
     // The camera or the screen shown during the spoken conversation: its
     // latest frame rides with the next spoken message, and nowhere else.
     const liveShare = useLiveShare((source, reason) => composerNotice.show(
@@ -254,9 +260,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                                     onRejectOperation={approvals.reject}
                                     onAnswerQuestion={approvals.answer}
                                     onAllowKindAlways={agent.allowKindAlways}
-                                    onOpenVideoAt={filePreview.openVideoAt}
                                     onOpenPreview={filePreview.open}
-                                    onOpenInExplorer={host.openInExplorer}
                                     onOpenScore={filePreview.openScore}
                                     onCopy={copyMessage}
                                     onEdit={editMessage}
@@ -291,17 +295,14 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                 )}
             </div>
             </div>
-            {thumbnailInos.size > 0 && <host.PresentedThumbnailSync inos={thumbnailInos} />}
+            {ThumbnailSync && thumbnailIds.size > 0 && <ThumbnailSync ids={thumbnailIds} />}
             {filePreview.isOpen && (
-                <host.BackLayer onBack={filePreview.reset}>
+                <Layer onBack={filePreview.reset}>
                     {(close) => (
                         <>
-                            {filePreview.target && (
-                                <host.FilePreview
-                                    file={filePreview.target.record}
-                                    fileUuid={filePreview.target.uuid}
-                                    filename={filePreview.target.filename}
-                                    videoStartMs={filePreview.target.videoStartMs}
+                            {filePreview.target && FilePreview && (
+                                <FilePreview
+                                    file={filePreview.target.file}
                                     onClose={close}
                                     onPrev={filePreview.hasPrev ? () => filePreview.move(-1) : undefined}
                                     onNext={filePreview.hasNext ? () => filePreview.move(1) : undefined}
@@ -312,7 +313,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onMenuClick, selectedFile
                             {filePreview.score && <ChatScoreDialog attachment={filePreview.score} onClose={close} />}
                         </>
                     )}
-                </host.BackLayer>
+                </Layer>
             )}
         </div>
     );

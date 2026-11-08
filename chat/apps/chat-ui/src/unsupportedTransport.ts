@@ -47,7 +47,6 @@ export const unsupportedTransport = (overrides: Partial<ChatTransport> = {}): Ch
     uploadMedia: refused,
     uploadStatus: refused,
     transcribe: refused,
-    fileRecord: refused,
     getPreferences: refused,
     setCustomInstructions: refused,
     fetchStatus: refused,

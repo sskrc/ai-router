@@ -28,7 +28,7 @@ let host: HTMLElement;
 let root: Root;
 let settings: Settings;
 
-const HOST = fakeChatHost({ user: { uid: 1000, is_admin: false } });
+const HOST = fakeChatHost({ user: { id: '1000', isAdmin: false } });
 
 const Reader = ({ sessionId, out }: { sessionId: string | null; out: (value: Settings) => void }) => {
     out(useChatAgentSettings(sessionId, async () => undefined));

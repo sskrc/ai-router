@@ -135,7 +135,7 @@
             "saveTitle": "Folder to save \"{{name}}\" in",
             "saveSubmit": "Save here",
             "saving": "Saving…",
-            "saved": "Saved to {{path}}",
+            "saved": "Saved to {{place}}",
             "saveFailed": "Could not save: {{error}}",
             "saveFailedUnknown": "unknown reason",
             "truncated": "partially sent",
@@ -255,7 +255,9 @@
             "skipped": "Not answered here; the next message was sent instead",
             "spokenChoices": "The choices are: {{choices}}.",
             "noAnswer": "(no answer)",
-            "pickSubmit": "Choose this"
+            "pickSubmit": "Choose this",
+            "pickFolder": "Choose a place",
+            "pickFile": "Choose a file"
         },
         "prompts": {
             "resumeRequest": "Please continue."
@@ -360,8 +362,14 @@
         "runCode": {
             "source": "Code that ran"
         },
-        "frames": {
-            "openAt": "Open the video at {{time}}"
+        "score": {
+            "text": "ABC text",
+            "views": "How \"{{name}}\" is shown",
+            "tooLong": "This score is too large to draw, so its text is shown (up to {{max}} characters are drawn).",
+            "tooIntricate": "This score has too many ( (slurs, tuplets) to draw, so its text is shown (up to {{max}} are drawn).",
+            "tooLarge": "This score is too large to read.",
+            "unreadable": "This score could not be read as text (it is not UTF-8).",
+            "notDrawn": "Nothing in it can be drawn as a score. Its text is shown."
         },
         "liveShare": {
             "camera": "Camera",

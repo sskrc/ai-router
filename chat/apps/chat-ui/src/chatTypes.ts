@@ -24,11 +24,12 @@ export interface ChatAttachment {
     dataUrl?: string;
     previewUrl?: string;
     /**
-     * A file of the user's storage (a job's output filed in a folder): it
-     * opens in the file preview by this. An attachment without one is kept
-     * in the conversation only.
+     * A file of the app's (the output of a job the app follows, `ChatHost.jobs`):
+     * the app's id of it, which its transport serves (`fileUrl`). It comes by
+     * its id alone, with no size. An attachment without one is a file of the
+     * conversation.
      */
-    fileUuid?: string;
+    appFileId?: string;
     truncated?: boolean;
     /**
      * `content` is only the start the server stored as the preview (512
@@ -84,18 +85,46 @@ export type ChatAttachmentPayload =
         upload_id: string;
     };
 
-export interface PresentedFileItem {
-    path: string;
-    filename: string;
-    uuid?: string;
-    /** The inode, so the card's thumbnail can follow the worker's `attributes_changed`. */
-    ino?: number | null;
-    content_version?: number | null;
-    kind?: string;
-    size?: number;
-    note?: string;
+/**
+ * What kind of thing a file is, as the chat draws it: a folder, or one of the
+ * kinds the chat server sorts its files into (`FileObject.kind`). A file of
+ * no kind the chat knows has none.
+ */
+export type FileKind = 'folder' | 'image' | 'audio' | 'video' | 'text' | 'document';
+
+export const FILE_KINDS: readonly FileKind[] = ['folder', 'image', 'audio', 'video', 'text', 'document'];
+
+/**
+ * A file as the chat names one: an id, the name it is shown by, and what kind
+ * it is (chat-product-split-2026-11-07.md, G9). Whose id it is says where the
+ * file is: a file of the conversation (what a tool made, `generated`, and what
+ * an app's tool handed over) has the chat server's id and is read at the
+ * transport's `attachmentUrl(id)`; a file of the app's (`AppFile`) has the
+ * app's own id, and the chat hands it back to the app's pieces.
+ */
+export interface FileRef {
+    id: string;
+    name: string;
+    kind?: FileKind;
     mime?: string;
-    is_dir?: boolean;
+    /** Bytes. */
+    size?: number;
+}
+
+/**
+ * A file of the app's that an answer pointed at: a row of `presented_files`
+ * (or of a download's `uploaded`), as the app's own tool wrote it. The chat
+ * draws it by its name, kind, size, place and note, and hands the whole row
+ * back to the app's pieces (`ChatHost.FilePreview`, `FileThumbnail`,
+ * `showInApp`): what else the app put in the row is the app's, and the chat
+ * reads none of it.
+ */
+export interface AppFile extends FileRef {
+    /** Where the app keeps it, in the app's words (a folder, a channel): drawn under the name, or once over files that share it. */
+    place?: string;
+    /** What the answer said of it (`present_files`'s note): drawn once over a run of files that share it. */
+    note?: string;
+    readonly [field: string]: unknown;
 }
 
 export interface Message {
@@ -113,7 +142,8 @@ export interface Message {
     /** The server's id of a stored message: what its details are fetched by. */
     storedId?: string;
     attachments?: ChatAttachment[];
-    presentedFiles?: PresentedFileItem[];
+    /** The files of the app's the answer pointed at. */
+    presentedFiles?: AppFile[];
     sources?: SourceItem[];
     toolTrace?: ToolTraceItem[];
     /** The model's checklist for this turn (`todo_write`). */
@@ -360,23 +390,19 @@ export interface ToolTraceItem {
 }
 
 /**
- * One file `run_code` left in `/workspace/out`, as a row pointing at the
- * conversation's attachment store. The bytes never travel in the trace: a
- * trace column over the server's cap is dropped whole, which would lose the
- * whole turn's trace rather than one chart.
+ * One file of the conversation a call made (`run_code`'s `/workspace/out`, a
+ * generation, what an app's tool handed over): a row pointing at the
+ * conversation's files. The bytes never travel in the trace: a trace column
+ * over the server's cap is dropped whole, which would lose the whole turn's
+ * trace rather than one chart.
  */
-export interface RunCodeFigure {
-    id: string;
-    name: string;
+export interface RunCodeFigure extends FileRef {
     mime: string;
     size: number;
-    kind?: string;
-    /** `video_frames`: where in the video the frame is (seconds). */
+    /** A still of a video: where in the video it is (seconds). */
     seconds?: number;
-    /** `video_frames`: the same moment as `M:SS`. */
+    /** The same moment as `M:SS`. */
     label?: string;
-    /** `video_frames`: the storage file it came from, so a click can open it there. */
-    source_uuid?: string | null;
 }
 
 /** A simulation (`create_simulation`): the page is an attachment, not in the trace. */

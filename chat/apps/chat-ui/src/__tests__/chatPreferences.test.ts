@@ -9,23 +9,23 @@ describe('chat preferences', () => {
     beforeEach(() => window.localStorage.clear());
 
     it('are kept per user', () => {
-        writeChatPreference('permissionMode', 1000, 'full');
-        writeChatPreference('modelId', 1000, 'remote-row');
-        writeChatPreference('thinking', 1000, 'off');
-        expect(readChatPreference('thinking', 1000)).toBe('off');
-        expect(readChatPreference('thinking', 2000)).toBeNull();
-        expect(readChatPreference('permissionMode', 1000)).toBe('full');
-        expect(readChatPreference('permissionMode', 2000)).toBeNull();
-        expect(readChatPreference('modelId', 2000)).toBeNull();
-        writeChatPreference('modelId', 1000, null);
-        expect(readChatPreference('modelId', 1000)).toBeNull();
+        writeChatPreference('permissionMode', 'user-1', 'full');
+        writeChatPreference('modelId', 'user-1', 'remote-row');
+        writeChatPreference('thinking', 'user-1', 'off');
+        expect(readChatPreference('thinking', 'user-1')).toBe('off');
+        expect(readChatPreference('thinking', 'user-2')).toBeNull();
+        expect(readChatPreference('permissionMode', 'user-1')).toBe('full');
+        expect(readChatPreference('permissionMode', 'user-2')).toBeNull();
+        expect(readChatPreference('modelId', 'user-2')).toBeNull();
+        writeChatPreference('modelId', 'user-1', null);
+        expect(readChatPreference('modelId', 'user-1')).toBeNull();
     });
 
     it('read no key that is not the user\'s own', () => {
         window.localStorage.setItem('aiChat.permissionMode', 'full');
         window.localStorage.setItem('aiChat.modelId', 'remote-row');
-        expect(readChatPreference('permissionMode', 2000)).toBeNull();
-        expect(readChatPreference('modelId', 2000)).toBeNull();
+        expect(readChatPreference('permissionMode', 'user-2')).toBeNull();
+        expect(readChatPreference('modelId', 'user-2')).toBeNull();
     });
 
     it('keep nothing before the user is known', () => {

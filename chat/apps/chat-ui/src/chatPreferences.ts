@@ -5,7 +5,7 @@
  * admin offered (none saved is the row's own), and the voice the spoken
  * conversation reads with (none saved is the first of the page's language).
  *
- * Kept per user. They used to sit under one key for everyone who used this
+ * Kept per user (the app's id of them, `ChatHostUser.id`). They used to sit under one key for everyone who used this
  * browser, and a logout left them: on a family or shared computer the next
  * person's chat started in the previous one's full access, or on an outside
  * API row they had not picked (security-review-2026-10-07.md SC-70).
@@ -15,23 +15,23 @@ import type { AlwaysAllowGrant } from './operationFollowUp';
 
 export type ChatPreference = 'modelId' | 'permissionMode' | 'thinking' | 'thinkingLevel' | 'voice';
 
-const key = (name: ChatPreference, uid: number) => `aiChat.${name}.${uid}`;
+const key = (name: ChatPreference, userId: string) => `aiChat.${name}.${userId}`;
 
-/** `uid`'s saved choice, or null (none saved, no user yet, blocked storage). */
-export const readChatPreference = (name: ChatPreference, uid: number | null | undefined): string | null => {
+/** The user's (`userId`, the app's id of them) saved choice, or null (none saved, no user yet, blocked storage). */
+export const readChatPreference = (name: ChatPreference, userId: string | null | undefined): string | null => {
     try {
-        return uid == null ? null : window.localStorage.getItem(key(name, uid));
+        return userId == null ? null : window.localStorage.getItem(key(name, userId));
     } catch {
         return null;
     }
 };
 
-/** Save `uid`'s choice; null forgets it. Without a user nothing is kept. */
-export const writeChatPreference = (name: ChatPreference, uid: number | null | undefined, value: string | null): void => {
-    if (uid == null) return;
+/** Save the user's choice; null forgets it. Without a user nothing is kept. */
+export const writeChatPreference = (name: ChatPreference, userId: string | null | undefined, value: string | null): void => {
+    if (userId == null) return;
     try {
-        if (value) window.localStorage.setItem(key(name, uid), value);
-        else window.localStorage.removeItem(key(name, uid));
+        if (value) window.localStorage.setItem(key(name, userId), value);
+        else window.localStorage.removeItem(key(name, userId));
     } catch {
         // Private windows and blocked storage: the choice just does not persist.
     }
@@ -44,12 +44,12 @@ export const writeChatPreference = (name: ChatPreference, uid: number | null | u
  * again (chat-ui-feedback-2026-10-29.md U3a). Closing the tab still forgets
  * them, as it always did.
  */
-const grantsKey = (uid: number) => `aiChat.alwaysAllow.${uid}`;
+const grantsKey = (userId: string) => `aiChat.alwaysAllow.${userId}`;
 
-export const readAlwaysAllow = (uid: number | null | undefined): AlwaysAllowGrant[] => {
-    if (uid == null) return [];
+export const readAlwaysAllow = (userId: string | null | undefined): AlwaysAllowGrant[] => {
+    if (userId == null) return [];
     try {
-        const parsed: unknown = JSON.parse(window.sessionStorage.getItem(grantsKey(uid)) || '[]');
+        const parsed: unknown = JSON.parse(window.sessionStorage.getItem(grantsKey(userId)) || '[]');
         if (!Array.isArray(parsed)) return [];
         return parsed.filter((item): item is AlwaysAllowGrant => (
             Boolean(item) && typeof item === 'object'
@@ -61,10 +61,10 @@ export const readAlwaysAllow = (uid: number | null | undefined): AlwaysAllowGran
     }
 };
 
-export const writeAlwaysAllow = (uid: number | null | undefined, grants: readonly AlwaysAllowGrant[]): void => {
-    if (uid == null) return;
+export const writeAlwaysAllow = (userId: string | null | undefined, grants: readonly AlwaysAllowGrant[]): void => {
+    if (userId == null) return;
     try {
-        window.sessionStorage.setItem(grantsKey(uid), JSON.stringify(grants));
+        window.sessionStorage.setItem(grantsKey(userId), JSON.stringify(grants));
     } catch {
         // Blocked storage: the clicks last as long as the page.
     }

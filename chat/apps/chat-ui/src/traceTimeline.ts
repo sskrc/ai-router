@@ -97,19 +97,26 @@ export const operationStatus = (trace: ToolTraceItem): OperationStatus | undefin
 
 export const awaitsUser = (status: OperationStatus | undefined): boolean => status === 'pending' || status === 'executing';
 
+/** What the screen draws under a call that depends on the app: the jobs, in an app that follows them (`ChatHost.jobs`). */
+export interface DrawnUnderCalls {
+    jobs?: boolean;
+}
+
 /**
  * A line with nothing under it but what its toggle opens: a thinking line,
  * or a finished call that left no picture, file, job or card to show. An
  * operation that ran is one; one waiting, refused or failed says so under
- * its line.
+ * its line. A call's jobs are something to show only where they are drawn
+ * (`drawn.jobs`, the default).
  */
-export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures, tools: ChatTools = {}): boolean => {
+export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures, tools: ChatTools = {}, drawn: DrawnUnderCalls = {}): boolean => {
     if (entry.kind === 'run') return false;
     const { trace } = entry;
     if (entry.kind === 'item') return trace.type === 'thinking' && Boolean(trace.content?.trim());
     if (trace.type === 'tool_start' || toolInfo(trace.tool, tools)?.job) return false;
     const operation = operationStatus(trace);
-    return !(trace.figures?.length || drawnSearchImages(trace, pictures).length > 0 || trace.jobs?.length || trace.simulation
+    const jobs = drawn.jobs !== false && Boolean(trace.jobs?.length);
+    return !(trace.figures?.length || drawnSearchImages(trace, pictures).length > 0 || jobs || trace.simulation
         || generatedFilesOf(trace).length > 0
         || (operation && operation !== 'executed'));
 };
@@ -119,7 +126,7 @@ export const isPlainLine = (entry: TimelineEntry, pictures: ChatPictures, tools:
  * While the turn streams, the run at the end stays open: it is what the
  * model is doing now.
  */
-export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: ChatPictures, tools: ChatTools = {}): TimelineEntry[] => {
+export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: ChatPictures, tools: ChatTools = {}, drawn: DrawnUnderCalls = {}): TimelineEntry[] => {
     const out: TimelineEntry[] = [];
     let run: TimelineEntry[] = [];
     const flush = (atEnd: boolean) => {
@@ -131,7 +138,7 @@ export const foldRuns = (entries: TimelineEntry[], live: boolean, pictures: Chat
         run = [];
     };
     for (const entry of entries) {
-        if (isPlainLine(entry, pictures, tools)) {
+        if (isPlainLine(entry, pictures, tools, drawn)) {
             run.push(entry);
             continue;
         }

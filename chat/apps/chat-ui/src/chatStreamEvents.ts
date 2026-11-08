@@ -1,11 +1,11 @@
 import type { CameraWords, LoopEvent, ToolResult } from '@sskrc/chat-types/turn';
 import { CAMERA_FRAME_MIME } from './cameraCapture';
-import type { Message, PresentedFileItem, RunCodeFigure, SearchImageItem, SimulationRef, SourceItem, ToolTraceItem } from './chatTypes';
+import type { Message, RunCodeFigure, SearchImageItem, SimulationRef, SourceItem, ToolTraceItem } from './chatTypes';
 import {
-    mergePresentedFiles,
+    appFilesOf,
+    mergeAppFiles,
     mergeSources,
     messageHasTimelineActivity,
-    presentedFilesFromUploaded,
 } from './chatMessages';
 
 /**
@@ -33,9 +33,11 @@ const records = (value: unknown): JsonRecord[] | undefined => (
     Array.isArray(value) ? value.filter((item): item is JsonRecord => Boolean(record(item))) : undefined
 );
 
-/** The sources and files an answer shows are rows of the app (what a tool found, what it made): the server carries them as they are. */
+/**
+ * The sources and files an answer shows are rows of the app (what a tool found, what it made): the server carries
+ * them as they are. A file is read by its id (`appFilesOf`).
+ */
 const sourcesOf = (items: unknown[]): SourceItem[] => (records(items) ?? []) as unknown as SourceItem[];
-const presentedFilesOf = (items: unknown[]): PresentedFileItem[] => (records(items) ?? []) as unknown as PresentedFileItem[];
 
 /** A web image result as the search tool reports it (the server puts every engine's under these names). */
 const searchImageOf = (value: unknown): SearchImageItem | null => {
@@ -204,7 +206,7 @@ export const appendThinkingChunk = (message: Message, chunk: string, step: numbe
 export const applyMetadata = (message: Message, event: EventOf<'metadata'>): Message => ({
     ...message,
     sources: mergeSources(message.sources, sourcesOf(event.sources)),
-    presentedFiles: mergePresentedFiles(message.presentedFiles, presentedFilesOf(event.presented_files)),
+    presentedFiles: mergeAppFiles(message.presentedFiles, appFilesOf(event.presented_files)),
 });
 
 /** The latest line a long tool (a transcription) reported, on its running card. */
@@ -267,11 +269,11 @@ export const withEventFilesAndSources = (message: Message, event: ToolResult): M
     if (event.type === 'tool_result' && event.auto_approved && event.uploaded) {
         // A download that ran without a click reports its files on the
         // event; the click path builds the same cards when it executes.
-        const uploaded = presentedFilesFromUploaded(event.uploaded);
-        if (uploaded.length > 0) next = { ...next, presentedFiles: mergePresentedFiles(next.presentedFiles, uploaded) };
+        const uploaded = appFilesOf(event.uploaded);
+        if (uploaded.length > 0) next = { ...next, presentedFiles: mergeAppFiles(next.presentedFiles, uploaded) };
     }
     if (event.presented_files && event.presented_files.length > 0) {
-        next = { ...next, presentedFiles: mergePresentedFiles(next.presentedFiles, presentedFilesOf(event.presented_files)) };
+        next = { ...next, presentedFiles: mergeAppFiles(next.presentedFiles, appFilesOf(event.presented_files)) };
     }
     if (event.sources && event.sources.length > 0) {
         next = { ...next, sources: mergeSources(next.sources, sourcesOf(event.sources)) };

@@ -1,7 +1,7 @@
 import { useChatTransport } from './chatTransport';
 import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
 import type { SourceItem, ToolTraceItem } from './chatTypes';
-import { mergePresentedFiles, mergeSources, presentedFilesFromUploaded } from './chatMessages';
+import { appFilesOf, mergeAppFiles, mergeSources } from './chatMessages';
 import { filesOf } from './chatStreamEvents';
 import { chatJobId, type useChatJobs } from './useChatJobs';
 import type { useChatThread } from './useChatThread';
@@ -79,7 +79,7 @@ export const useOperationApprovals = (
             if (resultJobs.length > 0) jobs.registerJobs(resultJobs);
             // The first job is the one the card follows (an upscale's progress).
             const firstJob = resultJobs[0];
-            const uploadedFiles = presentedFilesFromUploaded(resultUploaded);
+            const uploadedFiles = appFilesOf(resultUploaded);
             const sources = (Array.isArray(result.sources) ? result.sources : []) as SourceItem[];
             // The files the call filed in the conversation (an MCP call's picture): the card draws them as soon as it settles.
             const generated = filedBy(result, operationResult);
@@ -104,7 +104,7 @@ export const useOperationApprovals = (
                 }),
                 (message) => ({
                     ...message,
-                    presentedFiles: uploadedFiles.length > 0 ? mergePresentedFiles(message.presentedFiles, uploadedFiles) : message.presentedFiles,
+                    presentedFiles: uploadedFiles.length > 0 ? mergeAppFiles(message.presentedFiles, uploadedFiles) : message.presentedFiles,
                     sources: sources.length > 0 ? mergeSources(message.sources, sources) : message.sources,
                 }),
             );

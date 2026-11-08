@@ -85,16 +85,6 @@ export interface ChatTurnRequest {
     thinking_level: ThinkingLevel | null;
 }
 
-/**
- * An app's record of a file in its storage, as its transport hands it over
- * (`ChatTransport.fileRecord`) and its own viewer takes it back
- * (`ChatFilePreviewProps.file`). The chat only carries it from one to the
- * other and reads the name; whatever else the record holds is the app's.
- */
-export interface ChatFileRecord {
-    name: string;
-}
-
 /** A turn's stream of events (server-sent events), as the bytes the reader reads. */
 export type ChatEventBody = ReadableStream<Uint8Array> | null;
 
@@ -128,12 +118,16 @@ export interface ChatTransport {
     // Attachments and files.
     /** Where a file of a conversation is read from (an `<img src>`, a link, `readUrl`). */
     attachmentUrl(attachmentId: string): string;
-    /** Where a file of the user's storage is read from, by its id. */
-    fileUrl(uuid: string): string;
+    /** Where a file of the app's is read from, by the app's id of it (what a job the app follows made, `ChatHost.jobs`). */
+    fileUrl(id: string): string;
     /** The bytes at a URL this transport made. */
     readUrl(url: string, signal?: AbortSignal): Promise<ArrayBuffer>;
-    /** A file of a conversation, copied into the folder at `parentPath`; the answer is where it went. */
-    saveAttachment(attachmentId: string, parentPath: string): Promise<{ path: string }>;
+    /**
+     * A file of a conversation, copied into the app at `place` (what the
+     * app's picker answered, `ChatHost.PlacePicker`); the answer is where it
+     * went, in the app's words. Asked only of an app that gives a picker.
+     */
+    saveAttachment(attachmentId: string, place: string): Promise<{ place: string }>;
     /** Delete the words a camera frame left in a message. */
     deleteCameraWords(attachmentId: string): Promise<void>;
     /** Stream a recording ahead of the message that sends it. */
@@ -142,8 +136,6 @@ export interface ChatTransport {
     uploadStatus(uploadId: string): Promise<ChatUploadStatus>;
     /** The words of a voice recording. */
     transcribe(recording: Blob, filename: string, signal?: AbortSignal): Promise<VoiceTranscript>;
-    /** The full record of a file of the user's storage (`present_files`'s card opens it in the viewer). */
-    fileRecord(uuid: string): Promise<ChatFileRecord>;
 
     // Settings and state.
     getPreferences(): Promise<ChatPreferences>;

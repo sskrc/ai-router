@@ -25,16 +25,18 @@ export const chatJobSeed = (job: JobFields): JobSeed => ({
 });
 
 /**
- * The jobs a conversation started, handed to the app-wide transfer widget
- * once each. The widget is the whole app's, not the conversation's: a job is
- * followed whichever thread is on screen. The jobs of a conversation opened
- * again are asked about by `useJobRows`.
+ * The jobs a conversation started, handed to the app's own list of jobs
+ * (`ChatHost.jobs`) once each. The list is the whole app's, not the
+ * conversation's: a job is followed whichever thread is on screen. The jobs of
+ * a conversation opened again are asked about by `useJobRows`. An app that
+ * follows no jobs is handed none.
  */
 export const useChatJobs = () => {
-    const { track } = useChatHost().jobs;
+    const track = useChatHost().jobs?.track;
     const registeredRef = useRef(new Set<string>());
 
     const registerJobs = useEventCallback((jobs: JobFields[]) => {
+        if (!track) return;
         for (const job of jobs) {
             const id = chatJobId(job);
             // The widget gets each job once.

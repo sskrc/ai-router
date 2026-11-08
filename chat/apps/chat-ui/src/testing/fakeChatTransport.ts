@@ -9,7 +9,7 @@ import { unsupportedTransport } from '../unsupportedTransport';
  */
 export const fakeChatTransport = (overrides: Partial<ChatTransport> = {}): ChatTransport => unsupportedTransport({
     attachmentUrl: (attachmentId) => `/api/app/chat/attachments/${attachmentId}`,
-    fileUrl: (uuid) => `/api/app/files/${uuid}`,
+    fileUrl: (id) => `/api/app/files/${id}`,
     speech: {
         fetchEngine: () => Promise.reject(new ChatTransportError({ message: 'no server' })),
         // The player is never asked by a test that does not override this.

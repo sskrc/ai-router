@@ -70,7 +70,13 @@ export const createTools = (notes: Notes, options: { delayMs?: number } = {}) =>
     display: 'List the notes',
     execute: async (_args, context) => {
       const all = await notes.list(context.owner);
-      return all.length === 0 ? 'There are no notes.' : all.map((note, at) => `${at + 1}. ${note.title}`).join('\n');
+      if (all.length === 0) return 'There are no notes.';
+      return {
+        content: all.map((note, at) => `${at + 1}. ${note.title}`).join('\n'),
+        // The screen shows the notes as files of this app's: by this app's own ids, with a name, a kind and a
+        // size. The page gives the chat no viewer of them (public/main.js), so they are shown and open nothing.
+        data: { presented_files: all.map((note) => ({ id: note.id, name: note.title, kind: 'text', size: Buffer.byteLength(note.body), place: 'Notes' })) },
+      };
     },
   }),
 ];

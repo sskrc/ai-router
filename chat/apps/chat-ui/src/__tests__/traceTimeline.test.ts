@@ -122,6 +122,14 @@ describe('operations', () => {
         expect(isPlainLine(line(result('write_file', 'c', { pending_operation: op, operation_status: 'error', operation_error: '403' })), pictures)).toBe(false);
     });
 
+    // chat-product-split-2026-11-07.md G9: an app that follows no jobs is shown none, so a call's jobs keep its line in sight only where they are drawn.
+    it('keeps a call that started jobs in sight only where its jobs are drawn', () => {
+        const started = line(result('app_convert', 'c', { jobs: [{ job_id: 'j1', kind: 'conversion' }] }));
+        expect(isPlainLine(started, pictures)).toBe(false);
+        expect(isPlainLine(started, pictures, {}, { jobs: true })).toBe(false);
+        expect(isPlainLine(started, pictures, {}, { jobs: false })).toBe(true);
+    });
+
     it('counts a failed operation among a run\'s failures', () => {
         const entries = callEntries([
             result('read_file', 'c1'),

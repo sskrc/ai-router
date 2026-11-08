@@ -12,6 +12,8 @@
 //   - the tool that changes things stops at a card, shows what it would save, and does nothing until the click:
 //     approved, it saves the note once; rejected, it saves nothing;
 //   - a reload draws the conversation back, the answered cards answered;
+//   - the page gives the chat none of an app's pieces (public/main.js): the notes the tool points at are shown by the
+//     app's ids and names, and open nothing, and nothing is offered to be saved into the app;
 //   - one user's conversations are not another's.
 //
 // Needs Node 22 and google-chrome, and the router's binary: AI_ROUTER_BIN, else target/release/ai_router or
@@ -274,12 +276,20 @@ await check('what the model was shown of the app\'s tools is what the app define
 });
 
 await check('a reload draws the conversation back, and the answered cards are answered', async () => {
+  // Every conversation so far has messages, so the page opens on a new one of its own: it asks the server for it
+  // once it has the list, and the list then has one row more.
+  const rows = `document.querySelectorAll('ai-chat [class*="rowTitle"]').length`;
+  const before = await evaluate(cdp, rows);
   await cdp.send('Page.reload');
   await must('the chat to be drawn again', `!!document.querySelector('ai-chat textarea')`);
   // The conversation list opens on the last conversation, or is chosen from the list.
   await must('the conversation list', `document.querySelector('ai-chat')?.innerText.includes('You said: hello') || !!document.querySelector('ai-chat button')`);
   if (!(await text()).includes('You said: hello')) {
-    await evaluate(cdp, `[...document.querySelectorAll('ai-chat *')].find((element) => element.children.length === 0 && /hello/.test(element.textContent))?.click()`);
+    // Chosen once the page's own new conversation is in the list. (Chosen earlier, it stays chosen all the same:
+    // the new one does not take its place, useChatSessions.test.tsx.)
+    const entry = `[...document.querySelectorAll('ai-chat *')].find((element) => element.children.length === 0 && /hello/.test(element.textContent))`;
+    await must('the page\'s new conversation in the list, with the earlier one', `${rows} > ${before} && !!${entry}`, 10000);
+    await evaluate(cdp, `${entry}.click()`);
     await must('the conversation to open', `document.querySelector('ai-chat')?.innerText.includes('You said: hello')`, 10000);
   }
   const shown = await text();
@@ -298,6 +308,25 @@ await check('the card that failed can be answered again, and runs this time', as
   await idle();
   const notes = notesOnDisk();
   assert(notes.length === 2 && notes[1].title === 'Third', `the notes on disk: ${JSON.stringify(notes)}`);
+});
+
+await check('the notes a tool points at are files of the app\'s: their names, and nothing that needs a piece the page did not give', async () => {
+  const saved = notesOnDisk();
+  assert(saved.length > 0, 'no note was saved before');
+  await send('what notes do I have now');
+  await must('the notes the tool points at', `document.querySelector('ai-chat')?.innerText.includes('Presented files (${saved.length})')`, 20000);
+  await idle();
+  const shown = await text();
+  for (const note of saved) {
+    const facts = `${note.title} Text · ${Buffer.byteLength(note.body)} B`;
+    assert(shown.includes(facts), `the note "${note.title}" is not shown by its name, kind and size: ${shown.slice(-300)}`);
+  }
+  const offered = await evaluate(cdp, `[...document.querySelectorAll('ai-chat button')].map((button) => [button.textContent.trim(), button.getAttribute('aria-label') || ''])`);
+  const named = (pattern) => offered.filter(([words, label]) => pattern.test(words) || pattern.test(label));
+  // A card that opened the note would be a button holding its kind and size.
+  assert(named(/Text · \d/).length === 0, `a note opens something: ${JSON.stringify(named(/Text · /))}`);
+  assert(named(/^Open in Explorer$|^Save ".*" to a folder$/).length === 0, 'the chat offers what needs a piece the page did not give');
+  await shot(cdp, 'presented');
 });
 
 await check('nothing the browser is given holds the app\'s token, and the short token the turns run under is narrower than the app\'s', async () => {

@@ -9,7 +9,7 @@ import { attachmentPayloads, sentAttachments } from './chatAttachments';
 import {
     appendDraftToken,
     contextUsageFromPayload,
-    mergePresentedFiles,
+    mergeAppFiles,
     takeBackDraft,
     todoItemsFromPayload,
     updateOperationCard,
@@ -152,7 +152,7 @@ export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid
         const restored = hydrateStoredMessages(detail.messages, t('chat.stopped'), transport.attachmentUrl)
             .map((message) => ({
                 ...message,
-                presentedFiles: message.presentedFiles ? mergePresentedFiles([], message.presentedFiles) : undefined,
+                presentedFiles: message.presentedFiles ? mergeAppFiles([], message.presentedFiles) : undefined,
             }));
         jobRows.lookUp(jobIdsIn(restored));
         setMessages(restored);
@@ -681,7 +681,7 @@ export const useChatThread = ({ sessions, agent, jobs, jobRows, selectedFileUuid
             const older = hydrateStoredMessages(detail.messages, t('chat.stopped'), transport.attachmentUrl)
                 .map((message) => ({
                     ...message,
-                    presentedFiles: message.presentedFiles ? mergePresentedFiles([], message.presentedFiles) : undefined,
+                    presentedFiles: message.presentedFiles ? mergeAppFiles([], message.presentedFiles) : undefined,
                 }));
             jobRows.lookUp(jobIdsIn(older));
             setMessages((prev) => (prev[0]?.storedId === first ? [...older, ...prev] : prev));

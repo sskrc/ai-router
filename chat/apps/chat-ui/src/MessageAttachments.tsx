@@ -5,8 +5,8 @@
  * under its tool line (chat-media-output-and-noise-2026-10-28.md). A
  * picture, a video and a sound each have a button that saves the file
  * (chat-ui-feedback-2026-10-29.md U8): a phone's player offers no download.
- * Every file of the conversation has one that saves it into a folder of the
- * storage (`AttachmentActions`, chat-files-2026-10-30.md U6c).
+ * In an app that gives a picker of a place, every file of the conversation has
+ * one that saves it into the app (`AttachmentActions`, chat-files-2026-10-30.md U6c).
  * A camera frame's marker folds the words it showed under it, deletable
  * (`CameraWordsCard`, chat-camera-text-2026-10-30.md).
  * A score (a music generation's `.abc`) has one that opens it in the score
@@ -119,10 +119,10 @@ const MessageAttachments: React.FC<MessageAttachmentsProps> = ({ items, flush = 
                 const preview = attachment.kind === 'text'
                     ? (attachment.content || '').replace(/\s+/g, ' ').trim().slice(0, 180)
                     : '';
-                const score = Boolean(onOpenScore && isScoreAttachment(attachment) && (attachment.fileUuid || attachment.previewUrl));
+                const score = Boolean(onOpenScore && isScoreAttachment(attachment) && attachment.previewUrl);
                 // A job's file comes by its id alone, with no size.
                 const meta = [
-                    attachment.size > 0 || !attachment.fileUuid ? formatBytes(attachment.size) : '',
+                    attachment.size > 0 || !attachment.appFileId ? formatBytes(attachment.size) : '',
                     attachment.truncated ? t('chat.attachments.truncated') : '',
                     attachment.kind === 'document' ? t('chat.attachments.document') : '',
                 ].filter(Boolean).join(' · ');

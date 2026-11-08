@@ -7,7 +7,13 @@
 //   - a message with "save" in it: the model asks to run the app's own tool,
 //     which needs approval (a card, kind `host_tool`);
 //   - the approval's follow-up: a closing line;
+//   - a message with "files" in it: a call that made a score (a file of the
+//     conversation), a job an app's tool started, and files of the app's that
+//     the answer points at (by the app's own ids);
 //   - any other message: a short answer, a few words at a time.
+//
+// The files of the conversation are served from the page itself here (`readUrl`
+// reads the script's own copy): an app serves them where its server keeps them.
 import { unsupportedTransport } from '../../dist/element.js';
 
 const MODEL = 'row-script';
@@ -51,6 +57,53 @@ const slowStream = (events, delay) => {
 
 const words = (text) => text.split(/(?<= )/).map((content) => ({ type: 'token', step: 1, content }));
 
+/** `examples/score.abc` of multimodal-art-projection/YuE (Apache-2.0): a score of YuE2's dialect. */
+const SCORE = `X:1
+T:
+M:4/4
+L:1/16
+Q:1/4=88
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:C
+% verse
+V: Vocal
+"C"E2G2A2G2E2D2C4|"G"D2E2G2E2D2C2D4|"Am"E2G2A2c2B2A2G4|"F"F2E2D2E2G2E2C4|
+V: Ins
+Z4|
+`;
+
+/** Where a file of the conversation is served (a path of this page: it is never fetched, `readUrl` answers for it). */
+const attachmentUrl = (id) => `./conversation-files/${encodeURIComponent(id)}`;
+const FILES = { [attachmentUrl('file-song')]: SCORE };
+
+const madeFiles = [
+  // A music generation: the score it made, kept in the conversation.
+  {
+    type: 'tool_result',
+    tool: 'generate_music',
+    call_id: 'call-2',
+    step: 1,
+    summary: 'Made a song',
+    content: 'Made a song.',
+    generated: [{ id: 'file-song', name: 'song.abc', mime: 'text/vnd.abc', size: SCORE.length, kind: 'text' }],
+  },
+  // A tool of the app's that started a job: an app that follows no jobs is shown none.
+  { type: 'tool_result', tool: 'notes_convert', call_id: 'call-3', step: 1, summary: 'Started', content: 'Started.', jobs: [{ job_id: 'job-1', kind: 'conversion', output_name: 'clip.mp4' }] },
+  ...words('Here is the song, and the notes it is about. '),
+  // The files of the app's the answer points at, by the app's ids.
+  {
+    type: 'metadata',
+    phase: 'final',
+    sources: [],
+    presented_files: [
+      { id: 'note-17', name: 'Shopping.txt', kind: 'text', size: 42, place: 'Notes' },
+      { id: 'photo-3', name: 'beach.jpg', kind: 'image', size: 123456, place: 'Notes' },
+    ],
+    context_usage: null,
+  },
+];
+
 const approvalCard = {
   type: 'tool_result',
   tool: 'notes_save',
@@ -88,6 +141,7 @@ export const scriptedTransport = () => {
   const answerTo = (request) => {
     if (request.operation_followup) return [...words('Done: the note is saved. '), { type: 'done' }];
     if (/save/i.test(request.text)) return [...words('I would like to save that note. '), approvalCard, { type: 'done' }];
+    if (/files/i.test(request.text)) return [...madeFiles, { type: 'done' }];
     return [...words(`You said: ${request.text}. This answer comes from a script, a few words at a time. `), { type: 'done' }];
   };
   return unsupportedTransport({
@@ -100,6 +154,11 @@ export const scriptedTransport = () => {
     stopTurn: async () => undefined,
     // The approval ran the app's tool; what the card shows of it is the answer's `context`.
     executeOperation: async () => ({ context: 'Saved.' }),
+    attachmentUrl,
+    readUrl: async (url) => {
+      if (!(url in FILES)) throw new Error(`nothing at ${url}`);
+      return new TextEncoder().encode(FILES[url]).buffer;
+    },
     getPreferences: async () => ({ custom_instructions: '', enabled: true, max_chars: 2000, prompt_section: '' }),
     fetchStatus: async () => status(),
   });

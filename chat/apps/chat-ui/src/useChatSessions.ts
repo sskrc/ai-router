@@ -41,7 +41,12 @@ export const useChatSessions = (enabled: boolean): UseChatSessions => {
     // Two mounts of the chat can run this effect at once; only the newest
     // request is allowed to set state.
     const loadSeqRef = useRef(0);
-    const creatingRef = useRef(false);
+    // The conversation being made, while it is: a second ask shares it.
+    const creatingRef = useRef<Promise<string | null> | null>(null);
+    // The user's choices of a conversation (one picked from the list, a new
+    // one, a message sent before one was open), counted: a conversation made
+    // earlier opens only if no choice came while it was made.
+    const choiceRef = useRef(0);
 
     const refresh = useCallback(async () => {
         const seq = ++loadSeqRef.current;
@@ -56,30 +61,46 @@ export const useChatSessions = (enabled: boolean): UseChatSessions => {
         }
     }, [transport]);
 
-    const startNew = useCallback(async (modelId?: string | null) => {
-        // A double click on "new chat" would otherwise leave an empty
-        // conversation behind (the server sweeps them, but not right away).
-        if (creatingRef.current) return null;
-        creatingRef.current = true;
-        try {
-            const created = await transport.createSession(modelId ?? null);
-            setSessions((previous) => [created, ...previous]);
-            setActiveId(created.id);
-            return created.id;
-        } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
-            return null;
-        } finally {
-            creatingRef.current = false;
-        }
+    /**
+     * Ask the server for a new conversation, one at a time: a double click on
+     * "new chat", or a message sent while the chat opens on one, gets the one
+     * being made rather than leaving another empty one behind (the server
+     * sweeps them, but not right away).
+     */
+    const create = useCallback((modelId?: string | null): Promise<string | null> => {
+        creatingRef.current ??= (async () => {
+            try {
+                const created = await transport.createSession(modelId ?? null);
+                setSessions((previous) => [created, ...previous]);
+                return created.id;
+            } catch (cause) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return null;
+            } finally {
+                creatingRef.current = null;
+            }
+        })();
+        return creatingRef.current;
     }, [transport]);
+
+    const startNew = useCallback(async (modelId?: string | null) => {
+        const choice = ++choiceRef.current;
+        const id = await create(modelId);
+        // Opened unless the user chose another meanwhile.
+        if (id && choiceRef.current === choice) setActiveId(id);
+        return id;
+    }, [create]);
 
     // First load: a new conversation. An empty one left by an earlier open is
     // reused, so opening the chat again does not pile up blank conversations.
+    // What the user chose while the list or the new one came stays theirs: the
+    // list is drawn before the new conversation is made, and a pick from it, or
+    // a message sent, is not taken back when the new one arrives.
     useEffect(() => {
         if (!enabled) return;
         let cancelled = false;
         const open = async () => {
+            const choice = choiceRef.current;
             let listed: ChatSessionSummary[] = [];
             try {
                 listed = await transport.listSessions();
@@ -92,21 +113,24 @@ export const useChatSessions = (enabled: boolean): UseChatSessions => {
             if (cancelled) return;
             setSessions(listed);
             const wanted = listed.find((session) => session.message_count === 0);
-            if (wanted) {
-                setActiveId(wanted.id);
+            if (choiceRef.current === choice && wanted) setActiveId(wanted.id);
+            if (choiceRef.current !== choice || wanted) {
                 setReady(true);
                 return;
             }
-            await startNew();
-            if (!cancelled) setReady(true);
+            const id = await create();
+            if (cancelled) return;
+            if (id && choiceRef.current === choice) setActiveId(id);
+            setReady(true);
         };
         void open();
         return () => {
             cancelled = true;
         };
-    }, [enabled, startNew, transport]);
+    }, [enabled, create, transport]);
 
     const select = useCallback((id: string) => {
+        choiceRef.current += 1;
         setActiveId(id);
     }, []);
 

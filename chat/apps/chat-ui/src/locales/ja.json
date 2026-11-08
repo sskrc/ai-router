@@ -135,7 +135,7 @@
             "saveTitle": "「{{name}}」の保存先のフォルダ",
             "saveSubmit": "ここに保存",
             "saving": "保存中…",
-            "saved": "{{path}} に保存しました",
+            "saved": "{{place}} に保存しました",
             "saveFailed": "保存できませんでした: {{error}}",
             "saveFailedUnknown": "理由は分かりません",
             "truncated": "一部のみ送信",
@@ -255,7 +255,9 @@
             "skipped": "カードでは答えず、次のメッセージを送りました",
             "spokenChoices": "選択肢は {{choices}} です。",
             "noAnswer": "(回答なし)",
-            "pickSubmit": "これにする"
+            "pickSubmit": "これにする",
+            "pickFolder": "場所を選ぶ",
+            "pickFile": "ファイルを選ぶ"
         },
         "prompts": {
             "resumeRequest": "続けてください。"
@@ -360,8 +362,14 @@
         "runCode": {
             "source": "実行したコード"
         },
-        "frames": {
-            "openAt": "{{time}} から動画を開く"
+        "score": {
+            "text": "ABC 記法",
+            "views": "「{{name}}」の見せ方",
+            "tooLong": "楽譜が大きいので描かずに、テキストで表示します ({{max}} 文字まで描きます)。",
+            "tooIntricate": "楽譜の ( (スラー・連符) が多いので描かずに、テキストで表示します ({{max}} 個まで描きます)。",
+            "tooLarge": "楽譜が大きすぎるので読み込みません。",
+            "unreadable": "楽譜を文字として読めませんでした (UTF-8 ではありません)。",
+            "notDrawn": "楽譜として描けるところがありません。文字で表示しています。"
         },
         "liveShare": {
             "camera": "カメラ",

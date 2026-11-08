@@ -1,12 +1,12 @@
 /**
- * A score the chat kept (a music generation's `.abc` with `output=chat`),
- * open in the host's score viewer over the conversation
- * (yue2-music-backends-2026-10-29.md §6).
+ * A score a call made or a job of the app's made (a music generation's
+ * `.abc`), open in the chat's own score viewer over the conversation
+ * (yue2-music-backends-2026-10-29.md §6, chat-product-split-2026-11-07.md G9).
  *
- * It is no file of the user's, so the file preview, which reads a file by
- * its id, cannot open it: its bytes are read from the conversation and handed
- * to the viewer, which draws, plays and shows it read-only. A score filed in
- * a folder opens in the file preview instead (`useChatFilePreview`).
+ * Its bytes are read where the transport serves them (the conversation's
+ * `attachmentUrl`, or the app's `fileUrl` for a job's file) and handed to the
+ * viewer, which draws it and shows its text, read-only. The viewer and its
+ * library are loaded when a score is first opened.
  */
 
 import React, { useEffect, useId, useState } from 'react';
@@ -15,10 +15,33 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { useModalLayer } from '@sskrc/ui-kit/hooks/useModalLayer';
 import StatusPane from '@sskrc/ui-kit/components/StatusPane';
-import { useChatHost } from './chatHost';
 import { isChatAbort, useChatTransport } from './chatTransport';
 import type { ChatAttachment } from './chatTypes';
+import { MAX_SCORE_BYTES } from './scoreLimits';
 import styles from './ChatScoreDialog.module.css';
+
+const ScoreViewer = React.lazy(() => import('./ScoreViewer'));
+
+/**
+ * The score's view failing (its code could not be loaded, as when the page
+ * outlived a release and the file is gone, or drawing threw) is said in the
+ * dialog: the chat around it stays.
+ */
+class ScoreBoundary extends React.Component<{ failed: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
+    state = { failed: false };
+
+    static getDerivedStateFromError(): { failed: boolean } {
+        return { failed: true };
+    }
+
+    componentDidCatch(error: unknown) {
+        console.error('Failed to show the score:', error);
+    }
+
+    render(): React.ReactNode {
+        return this.state.failed ? this.props.failed : this.props.children;
+    }
+}
 
 interface ChatScoreDialogProps {
     attachment: ChatAttachment;
@@ -28,10 +51,11 @@ interface ChatScoreDialogProps {
 const ChatScoreDialog: React.FC<ChatScoreDialogProps> = ({ attachment, onClose }) => {
     const { t } = useTranslation();
     const titleId = useId();
-    const { ScoreViewer } = useChatHost();
     const transport = useChatTransport();
     const layerRef = useModalLayer('all', { onEscape: onClose });
-    const url = attachment.previewUrl;
+    // A score whose size says it is past what is read is not fetched (a job's file comes with no size, and is read).
+    const tooLarge = attachment.size > MAX_SCORE_BYTES;
+    const url = tooLarge ? undefined : attachment.previewUrl;
     // The bytes of the score at `url`, or `null` when they could not be read.
     const [read, setRead] = useState<{ url: string; bytes: Uint8Array | null } | null>(null);
     const current = read?.url === url ? read : null;
@@ -50,14 +74,18 @@ const ChatScoreDialog: React.FC<ChatScoreDialogProps> = ({ attachment, onClose }
     }, [url, transport]);
 
     const loading = <StatusPane tone="loading">{t('preview.abcScore.loading')}</StatusPane>;
+    const failed = <StatusPane tone="error">{t('preview.abcScore.loadFailed')}</StatusPane>;
     let body: React.ReactNode;
-    if (!url || current?.bytes === null) body = <StatusPane tone="error">{t('preview.abcScore.loadFailed')}</StatusPane>;
+    if (tooLarge) body = <StatusPane tone="error">{t('chat.score.tooLarge')}</StatusPane>;
+    else if (!url || current?.bytes === null) body = failed;
     else if (!current) body = loading;
     else {
         body = (
-            <React.Suspense fallback={loading}>
-                <ScoreViewer filename={attachment.name} bytes={current.bytes} />
-            </React.Suspense>
+            <ScoreBoundary key={url} failed={failed}>
+                <React.Suspense fallback={loading}>
+                    <ScoreViewer name={attachment.name} bytes={current.bytes} />
+                </React.Suspense>
+            </ScoreBoundary>
         );
     }
 

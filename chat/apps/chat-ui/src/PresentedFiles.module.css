@@ -1,0 +1,168 @@
+.filesPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  min-width: 0;
+  font-size: var(--text-2);
+  color: var(--chat-text-muted);
+}
+
+.title {
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.sharedPlace {
+  min-width: 0;
+}
+
+.fileGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.groupNote {
+  font-size: var(--text-2);
+  color: var(--chat-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.tileList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.tile {
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tileFrame {
+  position: relative;
+}
+
+.tilePicture {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  overflow: hidden;
+  background: var(--chat-surface-hover);
+  color: var(--chat-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* On the picture's own pixels, so it is pinned across themes: the picture
+   behind it does not lighten. */
+.tileShowButton {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: var(--space-2);
+  background: var(--chat-on-media-plate);
+  color: var(--chat-on-media-text);
+  cursor: pointer;
+}
+
+.tileName {
+  min-width: 0;
+  font-size: var(--text-2);
+  color: var(--chat-text-primary);
+}
+
+.rowList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.fileRow {
+  min-width: 0;
+  border: 1px solid var(--chat-border-color);
+  border-radius: var(--radius-2);
+  background: var(--chat-surface-color);
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rowMain {
+  min-width: 0;
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--chat-text-primary);
+  padding: 0;
+  text-align: left;
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+/* A card the app's viewer opens. */
+.opens {
+  cursor: pointer;
+}
+
+.rowPicture {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-1);
+  overflow: hidden;
+  color: var(--chat-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rowText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rowName {
+  min-width: 0;
+  font-size: var(--text-3);
+}
+
+.rowFacts {
+  min-width: 0;
+  font-size: var(--text-2);
+  color: var(--chat-text-muted);
+}
+
+.rowShowButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  padding: var(--space-1);
+  color: var(--chat-accent-primary);
+  cursor: pointer;
+}

@@ -63,16 +63,38 @@ chat.transport = myTransport();                  // 通信は必ず渡す。渡�
 
 ### ホストの部品 (`ChatHost`)
 
-素の HTML のページは React の部品を書けないので、部品は既定が何も描かない形になっている。
+値の 4 つ (`user`・`fullAccessEnabled`・`cardKinds`・`tools`) は、どのアプリも持つ (渡さなければ `standaloneChatHost`)。
+残りはアプリの部品で、**どれも任意**。渡さなければ、チャットはその部品が要る操作を出さない (`chatHost.ts`)。
+ファイルを持たないアプリは 1 つも渡さなくてよい。部品のうち `FilePreview`・`FileThumbnail`・`ThumbnailSync`・`PlacePicker`・`BackLayer` は
+React の部品なので、渡すのは React を使うアプリ。`jobs` (値と関数) と `showInApp` (関数) は、React の無いページからも渡せる。
 
-| `host` の項目 | 既定 (`standaloneChatHost`) | 渡すと |
+| `host` の項目 | 渡さなければ | 渡すと |
 | --- | --- | --- |
-| `user` | 誰もサインインしていない | アバターの見た目と、選択の保存先の鍵 |
+| `user` | 誰もサインインしていない | アバターの見た目と、選択の保存先の鍵 (`id` はアプリの利用者の id。文字列) |
 | `fullAccessEnabled` | `true` | `false` で「全部を許可」を出さない |
-| `jobs` | 追う仕事が無い | チャットが始めた変換などの仕事の進み (`list`・`track`・`look`) |
 | `cardKinds` | 空 (どのカードも汎用で描く) | カードの `kind` ごとの描き方 (React の部品) |
-| `FilePreview`・`PathPicker`・`ScoreViewer`・`PresentedFiles`・`PresentedThumbnailSync`・`BackLayer`・`openInExplorer` | 何も描かない | ファイルを持つアプリの部品 (React の部品なので、渡すのは React を使うアプリ) |
+| `tools` | 空 | アプリのツールの表示名と種類 |
+| `jobs` | 仕事を追わない。道具の結果の仕事の行は描かない | アプリのツールが始めた仕事の進み (`list`・`track`・`look`) |
+| `FilePreview` | 答えが指したアプリのファイルは、名前・種類・大きさだけ。押しても何も開かない | ファイルのカードがボタンになり、アプリのビューアで開く (前後のファイルへ送れる) |
+| `FileThumbnail` | 種類のアイコン。画像と動画も行で並ぶ | アプリの縮小画像。画像と動画はタイルで並ぶ |
+| `ThumbnailSync` | 縮小画像は最初に描いたまま | スレッドのアプリのファイルの id (フォルダは除く) を受け、後からできた縮小画像に描き替えさせる |
+| `showInApp` | ボタンを出さない | ファイルのカードに「アプリの一覧で開く」ボタン |
+| `PlacePicker` | 会話のファイルをアプリへ保存する操作を出さない。場所を尋ねる質問 (`ask_user` の `pick`) は文字で答える | 保存のボタン (保存は transport の `saveAttachment(id, place)`) と、質問の場所を選ぶボタン |
+| `BackLayer` | 重ねたもの (ビューア・楽譜) は自分の閉じるボタンで閉じる | アプリの「戻る」で閉じる層に入れる |
 | `simulationPage` | **無い** | シミュレーションを動かすページの場所 (下) |
+
+アプリのファイルは、アプリのツールが `presented_files` (ダウンロードの `uploaded` も) の行で名指す: `{ id, name, kind?, size?, mime?, place?, note? }`
+(`AppFile`)。`id` はアプリが決める id で、チャットは行をそのまま (アプリが足したほかの欄も) アプリの部品に返す。
+`kind` は `folder`・`image`・`audio`・`video`・`text`・`document`。`place` は置き場所のアプリの言い方で、全部が同じなら見出しに 1 回だけ出る。
+
+楽譜 (`.abc`) は、チャットが自分で描く (`ScoreViewer`。abcjs、版は固定)。楽譜は transport の `attachmentUrl` (会話のファイル)
+か `fileUrl` (アプリの仕事の出力) から `readUrl` で読む。大きさの分かる会話のファイルは、1 MiB を超えれば取りに行かない。
+仕事の出力は大きさを持たずに来るので、`readUrl` が全部を読み、1 MiB を超えていればそこで断る (`readUrl` は全体を返す取り決めで、
+途中で打ち切れない)。描くのは、行の中の空白の並びを 1 つに畳んで 16,000 文字までで、`(` (スラー・連符) が 1,000 個までのもの。
+それを超えるもの・空白だけのもの・abcjs が曲を見つけないものは描かずに、文字で出して理由を言う。abcjs は空白の並びと入れ子の `(` を
+長さの 2 乗の時間で読むので、上限はページを止めない長さにしてある (`scoreLimits.ts`)。楽譜は描くときの 1 回だけ読む。
+abcjs は描く間にインラインのスタイルと `<style>` を作るので、描く間だけ `setAttribute('style', …)` を CSSOM に替え、
+`<style>` はページに入れる前に外す (`scoreDrawing.ts`)。`style-src 'self'` のページでも断られない。
 
 ## バンドラの無いページ: 1 ファイルの束
 

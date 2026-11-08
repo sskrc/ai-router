@@ -95,11 +95,12 @@ describe('the closing metadata', () => {
             type: 'metadata',
             phase: 'final',
             sources: [{ path: '/a.txt' }],
-            presented_files: [{ uuid: 'u', filename: 'a.txt' }],
+            presented_files: [{ id: 'u', name: 'a.txt' }, { uuid: 'no-id', filename: 'b.txt' }],
             context_usage: null,
         });
         expect(message.sources?.[0].path).toBe('/a.txt');
-        expect(message.presentedFiles?.[0].uuid).toBe('u');
+        // A row is a file by the app's id; one without is none.
+        expect(message.presentedFiles?.map((file) => file.id)).toEqual(['u']);
     });
 });
 
@@ -121,9 +122,9 @@ describe('progress lines', () => {
     it('adds the files a download made without a click', () => {
         const message = withEventFilesAndSources(answering(), result({
             auto_approved: 'always',
-            uploaded: [{ uuid: 'u1', path: '/got.pdf' }],
+            uploaded: [{ id: 'u1', name: 'got.pdf' }],
         }));
-        expect(message.presentedFiles?.map((file) => file.uuid)).toEqual(['u1']);
+        expect(message.presentedFiles?.map((file) => file.name)).toEqual(['got.pdf']);
     });
 });
 

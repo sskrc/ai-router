@@ -14,18 +14,18 @@ const STATUS_TIMEOUT_MS = 3000;
 /** The tools before `/ai/status` answers: none told of. */
 const NO_TOOLS: readonly string[] = [];
 
-const savedPermissionMode = (uid: number | undefined): PermissionMode => (
-    readChatPreference('permissionMode', uid) === 'full' ? 'full' : 'ask'
+const savedPermissionMode = (userId: string | undefined): PermissionMode => (
+    readChatPreference('permissionMode', userId) === 'full' ? 'full' : 'ask'
 );
 
 /** Thinking is on unless the user turned it off: the model's own default is to think. */
-const savedThinking = (uid: number | undefined): boolean => readChatPreference('thinking', uid) !== 'off';
+const savedThinking = (userId: string | undefined): boolean => readChatPreference('thinking', userId) !== 'off';
 
 const LEVELS: readonly ThinkingLevel[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /** The depth saved on this browser, or null (the row's own). */
-const savedThinkingLevel = (uid: number | undefined): ThinkingLevel | null => {
-    const saved = readChatPreference('thinkingLevel', uid);
+const savedThinkingLevel = (userId: string | undefined): ThinkingLevel | null => {
+    const saved = readChatPreference('thinkingLevel', userId);
     return LEVELS.find((level) => level === saved) ?? null;
 };
 
@@ -47,25 +47,25 @@ export const useChatAgentSettings = (
 ) => {
     const { user, fullAccessEnabled } = useChatHost();
     const transport = useChatTransport();
-    const uid = user?.uid;
+    const userId = user?.id;
     const [status, setStatus] = useState<AiStatus | null>(null);
-    const [modelId, setModelId] = useState<string>(() => readChatPreference('modelId', uid) || '');
-    const [permissionMode, setPermissionMode] = useState<PermissionMode>(() => savedPermissionMode(uid));
-    const [thinking, setThinking] = useState<boolean>(() => savedThinking(uid));
-    const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel | null>(() => savedThinkingLevel(uid));
+    const [modelId, setModelId] = useState<string>(() => readChatPreference('modelId', userId) || '');
+    const [permissionMode, setPermissionMode] = useState<PermissionMode>(() => savedPermissionMode(userId));
+    const [thinking, setThinking] = useState<boolean>(() => savedThinking(userId));
+    const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel | null>(() => savedThinkingLevel(userId));
     // Another user (or the user arriving after the first render): their own
     // choices, not the ones on screen. Adjusted while rendering, before
     // anything is sent with the old ones.
     // "Always allow" clicks, kept for the tab (chat-ui-feedback-2026-10-29.md U3a).
-    const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllowGrant[]>(() => readAlwaysAllow(uid));
-    const [preferencesUid, setPreferencesUid] = useState(uid);
-    if (preferencesUid !== uid) {
-        setPreferencesUid(uid);
-        setModelId(readChatPreference('modelId', uid) || '');
-        setPermissionMode(savedPermissionMode(uid));
-        setThinking(savedThinking(uid));
-        setThinkingLevel(savedThinkingLevel(uid));
-        setAlwaysAllow(readAlwaysAllow(uid));
+    const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllowGrant[]>(() => readAlwaysAllow(userId));
+    const [preferencesUser, setPreferencesUser] = useState(userId);
+    if (preferencesUser !== userId) {
+        setPreferencesUser(userId);
+        setModelId(readChatPreference('modelId', userId) || '');
+        setPermissionMode(savedPermissionMode(userId));
+        setThinking(savedThinking(userId));
+        setThinkingLevel(savedThinkingLevel(userId));
+        setAlwaysAllow(readAlwaysAllow(userId));
     }
     // The spoken conversation's own thinking: it opens with "off" each time,
     // and what is picked during it is for it only and kept nowhere
@@ -111,7 +111,7 @@ export const useChatAgentSettings = (
 
     const selectModel = useEventCallback((id: string) => {
         setModelId(id);
-        writeChatPreference('modelId', uid, id || null);
+        writeChatPreference('modelId', userId, id || null);
         if (activeSessionId) void setSessionModel(activeSessionId, id || null);
     });
 
@@ -125,7 +125,7 @@ export const useChatAgentSettings = (
         if (!fullAccessAllowed) return false;
         const next: PermissionMode = permissionMode === 'full' ? 'ask' : 'full';
         setPermissionMode(next);
-        writeChatPreference('permissionMode', uid, next);
+        writeChatPreference('permissionMode', userId, next);
         return true;
     });
 
@@ -157,10 +157,10 @@ export const useChatAgentSettings = (
             return;
         }
         setThinking(on);
-        writeChatPreference('thinking', uid, on ? null : 'off');
+        writeChatPreference('thinking', userId, on ? null : 'off');
         if (effort === 'off' || effort === 'on') return;
         setThinkingLevel(effort);
-        writeChatPreference('thinkingLevel', uid, effort);
+        writeChatPreference('thinkingLevel', userId, effort);
     });
     const resetThinking = useEventCallback(() => {
         if (spoken) {
@@ -168,9 +168,9 @@ export const useChatAgentSettings = (
             return;
         }
         setThinking(true);
-        writeChatPreference('thinking', uid, null);
+        writeChatPreference('thinking', userId, null);
         setThinkingLevel(null);
-        writeChatPreference('thinkingLevel', uid, null);
+        writeChatPreference('thinkingLevel', userId, null);
     });
 
     /** The spoken conversation opened or closed. Called while rendering, as its phase changes. */
@@ -193,8 +193,8 @@ export const useChatAgentSettings = (
         ));
     });
     useEffect(() => {
-        writeAlwaysAllow(preferencesUid, alwaysAllow);
-    }, [preferencesUid, alwaysAllow]);
+        writeAlwaysAllow(preferencesUser, alwaysAllow);
+    }, [preferencesUser, alwaysAllow]);
 
     /** What a request sent now carries. */
     const current = useEventCallback(() => ({

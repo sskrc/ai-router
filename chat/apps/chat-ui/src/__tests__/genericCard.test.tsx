@@ -44,7 +44,6 @@ const mount = (trace: ToolTraceItem, cardKinds: ChatCardKinds = {}, props: Parti
                 onRejectOperation={noop}
                 onAnswerQuestion={noop}
                 onAllowKindAlways={noop}
-                onOpenVideoAt={noop}
                 {...props}
             />
         </WithChatHost>,

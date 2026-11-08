@@ -10,9 +10,9 @@
 
 import type { MessageView, SessionDetailResponse } from '@sskrc/chat-types/chatApi';
 import { readChatEvents } from './chatStream';
-import { mergePresentedFiles, presentedFilesFromUploaded } from './chatMessages';
+import { appFilesOf, mergeAppFiles } from './chatMessages';
 import { chatErrorStatus, isChatTransportError, type ChatTransport } from './chatTransport';
-import type { ChatAttachment, Message, PresentedFileItem, SourceItem, TodoItem, ToolTraceItem } from './chatTypes';
+import type { ChatAttachment, Message, SourceItem, TodoItem, ToolTraceItem } from './chatTypes';
 
 export type StoredMessageRole = 'user' | 'assistant' | 'system';
 
@@ -147,13 +147,13 @@ export const hydrateStoredMessage = (message: StoredMessage, stoppedText: string
     }));
     const interrupted = message.status === 'stopped' || message.status === 'error';
     const toolTrace = (message.tool_trace as unknown as ToolTraceItem[] | null) ?? undefined;
-    const presentedFiles = (message.presented_files as unknown as PresentedFileItem[] | null) ?? undefined;
+    const presentedFiles = message.presented_files ? appFilesOf(message.presented_files) : undefined;
     // What a card run on a click saved: the screen that clicked put it with
     // the message's files, and the record keeps it on the card
     // (chat-ui-feedback-2026-10-29.md U3b).
     const savedByCards = (toolTrace ?? [])
         .filter((trace) => trace.operation_status === 'executed')
-        .flatMap((trace) => presentedFilesFromUploaded(trace.uploaded));
+        .flatMap((trace) => appFilesOf(trace.uploaded));
     return {
         role: message.role === 'assistant' ? 'assistant' : 'user',
         // An interrupted turn that produced nothing visible says so, rather
@@ -164,7 +164,7 @@ export const hydrateStoredMessage = (message: StoredMessage, stoppedText: string
         thinkingChars: message.thinking_chars > 0 ? message.thinking_chars : undefined,
         thinkingTail: message.thinking_tail ?? undefined,
         attachments: attachments.length > 0 ? attachments : undefined,
-        presentedFiles: savedByCards.length > 0 ? mergePresentedFiles(presentedFiles, savedByCards) : presentedFiles,
+        presentedFiles: savedByCards.length > 0 ? mergeAppFiles(presentedFiles, savedByCards) : presentedFiles,
         sources: (message.sources as unknown as SourceItem[] | null) ?? undefined,
         toolTrace,
         todos: (message.todos as unknown as TodoItem[] | null) ?? undefined,

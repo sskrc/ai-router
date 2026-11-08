@@ -1,72 +1,41 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import useEventCallback from '@sskrc/ui-kit/hooks/useEventCallback';
-import type { ChatAttachment, PresentedFileItem } from './chatTypes';
-import { previewablePresentedFiles, resolvePresentedFile } from './chatMessages';
-import { useChatTransport, type ChatFileRecord } from './chatTransport';
+import type { AppFile, ChatAttachment } from './chatTypes';
+import { previewableAppFiles } from './chatMessages';
+import { useChatHost } from './chatHost';
 
 interface ChatPreviewTarget {
-    uuid: string;
-    filename: string;
-    record?: ChatFileRecord;
-    /** The openable cards of the same message, so the overlay pages through them like the explorer does. */
-    siblings: PresentedFileItem[];
+    file: AppFile;
+    /** The openable cards of the same message, so the overlay pages through them like the app's own list does. */
+    siblings: AppFile[];
     index: number;
-    /** Open a video at this moment (a `video_frames` still was clicked). */
-    videoStartMs?: number;
 }
 
 /**
- * A file the chat mentioned, open in the file preview over the chat; or a
- * score the chat kept (a music generation's `.abc` with no file of its own),
- * open in the score viewer over the chat (`ChatScoreDialog`).
+ * What the chat lays over itself: a file of the app's that an answer pointed
+ * at, open in the app's viewer (`ChatHost.FilePreview`); or a score (a music
+ * generation's `.abc`), open in the chat's own score viewer (`ChatScoreDialog`).
  *
- * The overlay sits in the host's `BackLayer` for as long as `isOpen`, so Back
- * closes the preview rather than leaving the chat; paging keeps the overlay
- * (and the layer). Each open resolves the app's record of the file first, so the overlay
- * takes the same path as the explorer's preview (storage mode, size, MIME,
- * preview URLs); a slower answer for an earlier click is dropped.
+ * The overlay sits in the app's `BackLayer`, when it gives one, for as long as
+ * `isOpen`, so Back closes the preview rather than leaving the chat; paging
+ * keeps the overlay (and the layer). An app with no viewer opens no file: the
+ * cards offer no click (`PresentedFiles`), and `open` does nothing.
  */
 export const useChatFilePreview = () => {
-    const transport = useChatTransport();
+    const { FilePreview } = useChatHost();
     const [target, setTarget] = useState<ChatPreviewTarget | null>(null);
     const [score, setScore] = useState<ChatAttachment | null>(null);
-    const requestSeqRef = useRef(0);
 
-    const openResolved = (uuid: string, build: (record: ChatFileRecord | undefined) => ChatPreviewTarget) => {
-        const requestSeq = ++requestSeqRef.current;
-        void resolvePresentedFile(transport, uuid).then((record) => {
-            if (requestSeqRef.current === requestSeq) setTarget(build(record));
-        });
-    };
-
-    const open = useEventCallback((file: PresentedFileItem, items: PresentedFileItem[] = [file]) => {
-        const uuid = file.uuid?.trim();
-        if (!uuid || file.is_dir) return;
-        const filename = file.filename || file.path || 'File';
-        const siblings = previewablePresentedFiles(items);
+    const open = useEventCallback((file: AppFile, items: AppFile[] = [file]) => {
+        if (!FilePreview || file.kind === 'folder') return;
+        const siblings = previewableAppFiles(items);
         const index = Math.max(0, siblings.indexOf(file));
-        openResolved(uuid, (record) => ({ uuid, filename, record, siblings, index }));
+        setScore(null);
+        setTarget({ file, siblings, index });
     });
 
-    // A `video_frames` still opens its video at the moment it was taken.
-    const openVideoAt = useEventCallback((uuid: string, seconds: number) => {
-        openResolved(uuid, (record) => ({
-            uuid,
-            filename: record?.name || 'Video',
-            record,
-            siblings: [],
-            index: 0,
-            videoStartMs: Math.max(0, Math.round(seconds * 1000)),
-        }));
-    });
-
-    // A score filed in a folder is a file: the preview opens it, as the
-    // explorer does. One kept in the conversation is read from there.
+    // A score is read from where it is (the conversation, or the app's file a job made) and drawn by the chat.
     const openScore = useEventCallback((attachment: ChatAttachment) => {
-        if (attachment.fileUuid) {
-            open({ uuid: attachment.fileUuid, filename: attachment.name, path: attachment.name });
-            return;
-        }
         setTarget(null);
         setScore(attachment);
     });
@@ -84,10 +53,9 @@ export const useChatFilePreview = () => {
 
     return {
         target,
-        /** The score kept in the conversation that is open, if one is. */
+        /** The score that is open, if one is. */
         score,
         open,
-        openVideoAt,
         openScore,
         move,
         hasPrev: Boolean(target && target.index > 0),

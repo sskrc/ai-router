@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import ToolTraceView from '../ToolTraceView';
+import type { ChatHost, ChatPlacePickerProps } from '../chatHost';
+import { fakeChatHost } from '../testing/fakeChatHost';
 import { WithChatHost } from '../testing/WithChatHost';
 import type { Message, PendingOperation, ToolTraceItem } from '../chatTypes';
 import type { QuestionAnswer } from '../operationFollowUp';
@@ -23,12 +25,12 @@ const questionCard = (questions: unknown[], extra: Partial<ToolTraceItem> = {}):
 });
 
 /** The trace drawn into the page, and the answers its card gave. */
-const mount = (trace: ToolTraceItem) => {
+const mount = (trace: ToolTraceItem, chatHost: ChatHost = fakeChatHost()) => {
     const answers: QuestionAnswer[][] = [];
     const host = document.createElement('div');
     const root = createRoot(host);
     act(() => root.render(
-        <WithChatHost>
+        <WithChatHost host={chatHost}>
         <ToolTraceView
             traces={[trace]}
             isMobile={false}
@@ -37,7 +39,6 @@ const mount = (trace: ToolTraceItem) => {
             onRejectOperation={noop}
             onAnswerQuestion={(_: PendingOperation, given: QuestionAnswer[]) => { answers.push(given); }}
             onAllowKindAlways={noop}
-            onOpenVideoAt={noop}
         />
         </WithChatHost>,
     ));
@@ -86,10 +87,24 @@ describe('the question card', () => {
         card.unmount();
     });
 
-    it('offers the folder tree for a question that asks for a place, and no choices', () => {
-        const card = mount(questionCard([{ question: '保存先は？', pick: 'folder' }]));
-        expect(card.button('pathPicker.chooseFolder')).toBeDefined();
+    it('offers the app\'s picker for a question that asks for a place, and sends the place it answers', () => {
+        // The app's picker answers at once with a place of its own.
+        const Picker = ({ onPick }: ChatPlacePickerProps) => <button type="button" onClick={() => onPick({ place: 'channel:42' })}>pick it</button>;
+        const card = mount(questionCard([{ question: '保存先は？', pick: 'folder' }]), fakeChatHost({ PlacePicker: Picker }));
         expect(card.host.querySelectorAll('[aria-pressed]')).toHaveLength(0);
+        act(() => card.button('chat.question.pickFolder')?.click());
+        act(() => card.button('pick it')?.click());
+        expect(card.answers).toEqual([[{ selected: [], text: '', path: 'channel:42' }]]);
+        card.unmount();
+    });
+
+    it('asks for a place in words in an app that gives no picker', () => {
+        const card = mount(questionCard([{ question: '保存先は？', pick: 'file' }]));
+        expect(card.button('chat.question.pickFile')).toBeUndefined();
+        expect(card.button('chat.question.pickFolder')).toBeUndefined();
+        card.type(0, 'the notes of Monday');
+        act(() => card.button('chat.question.submit')?.click());
+        expect(card.answers).toEqual([[{ selected: [], text: 'the notes of Monday' }]]);
         card.unmount();
     });
 

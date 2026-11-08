@@ -50,18 +50,18 @@ export const useVoiceConversation = ({ messages, loading, sendText, stopTurn, on
     const speechPlayer = transport.speech.player;
     const { t, i18n } = useTranslation();
     const { user } = useChatHost();
-    const uid = user?.uid;
-    const [chosenVoice, setChosenVoice] = useState<string | null>(() => readChatPreference('voice', uid));
+    const userId = user?.id;
+    const [chosenVoice, setChosenVoice] = useState<string | null>(() => readChatPreference('voice', userId));
     // Another user: their own voice.
-    const [voiceUid, setVoiceUid] = useState(uid);
-    if (voiceUid !== uid) {
-        setVoiceUid(uid);
-        setChosenVoice(readChatPreference('voice', uid));
+    const [voiceUser, setVoiceUser] = useState(userId);
+    if (voiceUser !== userId) {
+        setVoiceUser(userId);
+        setChosenVoice(readChatPreference('voice', userId));
     }
     const voice = pickVoice(speech.voices, i18n.language, chosenVoice);
     const selectVoice = useEventCallback((id: string) => {
         setChosenVoice(id);
-        writeChatPreference('voice', uid, id);
+        writeChatPreference('voice', userId, id);
     });
     const [state, setState] = useState<VoiceState>(VOICE_OFF);
     const stateRef = useRef<VoiceState>(VOICE_OFF);

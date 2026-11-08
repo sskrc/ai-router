@@ -17,7 +17,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { isActiveState } from './jobState';
 import type { ChatJobKind, ChatJobOutput, ChatJobState, ChatJob } from '@sskrc/chat-types/chatJobs';
-import { useChatHost } from './chatHost';
+import { useChatHost, type ChatHostJobs } from './chatHost';
 import type { Message } from './chatTypes';
 
 /** A job's row: `gone` when the server has no record of it, `unknown` while it is being asked. */
@@ -66,8 +66,11 @@ const jobRow = (job: ChatJob | 'gone' | undefined): JobRow => {
     };
 };
 
+/** The jobs of an app that follows none (`ChatHost.jobs` not given): no row is drawn (`ToolTraceView`), and none is asked about. */
+const NO_JOBS: ChatHostJobs = { list: [], track: () => {}, look: () => Promise.resolve('gone') };
+
 export const useJobRows = () => {
-    const { list: jobs, track, look } = useChatHost().jobs;
+    const { list: jobs, track, look } = useChatHost().jobs ?? NO_JOBS;
     const [finished, setFinished] = useState<Record<string, ChatJob | 'gone'>>({});
     // The widget's list as of the last render: a job that finished in it is
     // remembered before the widget lets it go.

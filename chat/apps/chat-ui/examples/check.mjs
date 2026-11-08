@@ -7,6 +7,11 @@
 //   - a message is sent, the answer streams in (it grows before it is whole),
 //     and an approval card for the app's own tool appears, is approved, and
 //     the follow-up answer arrives;
+//   - the page gives the chat none of the app's pieces (chatHost.ts): the
+//     files of the app's an answer points at are names, with nothing to click,
+//     nothing is offered to be saved into the app, no job is drawn, and a
+//     score a call made opens in the chat's own viewer, which draws it under
+//     the page's policy;
 //   - the page sets no inline script or style, and the chat makes no request
 //     the page's own policy (`style-src 'self'`) refuses, and none off the page;
 //   - the attributes (`locale`, `theme`) and properties (`colors`, `host`,
@@ -137,6 +142,30 @@ await check('a card for the app\'s own tool appears, is approved, and the turn g
   await evaluate(cdp, `${buttonByText(name)}.click()`);
   await waitFor(cdp, `document.querySelector('ai-chat')?.innerText.includes('Done: the note is saved.')`, 8000);
   await shot(cdp, 'approved');
+});
+
+await check('a page that gives none of the app\'s pieces: its files are names, nothing needs a piece, and a score is drawn by the chat', async () => {
+  await send('show me the files');
+  await waitFor(cdp, `document.querySelector('ai-chat')?.innerText.includes('beach.jpg')`, 8000);
+  await waitFor(cdp, `document.querySelector('ai-chat .chat-send-button.is-stop') === null`, 8000);
+  const shown = await text();
+  assert(shown.includes('Shopping.txt') && shown.includes('Notes'), `the app's files are not named with their place: ${shown.slice(-300)}`);
+  const offered = await evaluate(cdp, `[...document.querySelectorAll('ai-chat button')].map((b) => [b.textContent.trim(), b.getAttribute('aria-label') || ''])`);
+  const named = (pattern) => offered.filter(([words, label]) => pattern.test(words) || pattern.test(label));
+  assert(named(/Shopping\.txt|beach\.jpg/).length === 0, `a file of the app's opens something: ${JSON.stringify(named(/Shopping|beach/))}`);
+  assert(named(/^Save ".*" to a folder$/).length === 0, `saving into the app is offered: ${JSON.stringify(named(/^Save /))}`);
+  assert(named(/^Open in Explorer$/).length === 0, 'a button shows a file in the app');
+  assert(!shown.includes('clip.mp4'), 'a job is drawn in a page that follows none');
+  await shot(cdp, 'files');
+  const score = named(/^Score$/);
+  assert(score.length === 1, `no button opens the score: ${JSON.stringify(offered)}`);
+  await evaluate(cdp, `[...document.querySelectorAll('ai-chat button')].find((b) => b.textContent.trim() === 'Score').click()`);
+  assert(await waitFor(cdp, `document.querySelectorAll('[role="dialog"] svg .abcjs-note').length > 20`, 10000), 'the score was not drawn');
+  // Nothing the drawing measured with stays on the page.
+  assert((await evaluate(cdp, `[...document.body.children].filter((child) => child.localName === 'svg').length`)) === 0, 'an svg was left on <body>');
+  await shot(cdp, 'score');
+  await evaluate(cdp, `document.querySelector('[role="dialog"] button[aria-label="Close"]').click()`);
+  assert(await waitFor(cdp, `document.querySelector('[role="dialog"]') === null`, 5000), 'the score did not close');
 });
 
 await check('the page set no inline script or style, and nothing was refused or went off the page', async () => {
