@@ -71,7 +71,7 @@ async fn an_upload_is_kept_for_its_holder_and_read_back() {
     assert_eq!(found, record);
     assert_eq!(f.store.read(&found, 1 << 20).await.unwrap(), sound);
     assert!(matches!(f.store.read(&found, 10).await, Err(FileError::TooLarge)));
-    assert_eq!(f.store.list("t1", 10).await.len(), 1);
+    assert_eq!(f.store.list("t1", 10).await.0.len(), 1);
     assert_eq!(temp_files(&f), 0, "the received file moved into the store");
     let shown = record.json();
     assert_eq!((shown["object"].as_str(), shown["purpose"].as_str(), shown["kind"].as_str()), (Some("file"), Some("input"), Some("audio")));
@@ -86,7 +86,7 @@ async fn another_holder_cannot_read_list_or_delete_a_file() {
     let png = png_bytes(8, 8);
     let mine = upload(&f, "t1", &policy, "a.png", &png).await.unwrap();
     assert!(f.store.get("t2", &mine.id).await.is_none());
-    assert!(f.store.list("t2", 10).await.is_empty());
+    assert!(f.store.list("t2", 10).await.0.is_empty());
     assert!(!f.store.delete("t2", &mine.id).await);
     assert!(f.store.get("t1", &mine.id).await.is_some(), "still there after the other's attempt");
     // The same content from the other holder is its own file, with its own id and its own copy.
@@ -139,7 +139,7 @@ async fn the_same_content_from_one_holder_is_one_file() {
     let first = upload(&f, "t1", &policy, "one.png", &png).await.unwrap();
     let again = upload(&f, "t1", &policy, "two.png", &png).await.unwrap();
     assert_eq!(again.id, first.id);
-    assert_eq!(f.store.list("t1", 10).await.len(), 1);
+    assert_eq!(f.store.list("t1", 10).await.0.len(), 1);
     assert_eq!(f.store.room_left("t1", &policy).await.unwrap(), (1 << 20) - png.len() as u64, "counted once");
     assert_eq!(temp_files(&f), 0);
 }
@@ -153,7 +153,7 @@ async fn bytes_that_are_not_media_are_refused() {
     for bytes in [&b"#!/bin/sh\nrm -rf /\n"[..], b"MZ\x90\0\x03\0\0\0\0\0\0\0", b"<?xml version=\"1.0\"?><svg/>", b"\0\0\0\x20ftypheic\0\0\0\0\0\0\0\0"] {
         assert!(matches!(upload(&f, "t1", &policy, "photo.png", bytes).await, Err(FileError::Unsupported)));
     }
-    assert!(f.store.list("t1", 10).await.is_empty());
+    assert!(f.store.list("t1", 10).await.0.is_empty());
     assert_eq!((temp_files(&f), copies(&f)), (0, 0));
 }
 
@@ -189,7 +189,7 @@ async fn a_file_expires_and_is_swept() {
     let old = upload(&f, "t1", &policy, "old.png", &png_bytes(9, 8)).await.unwrap();
     f.store.age(&old.id).await;
     assert!(f.store.get("t1", &old.id).await.is_none(), "an expired file is not found");
-    assert_eq!(f.store.list("t1", 10).await.len(), 1);
+    assert_eq!(f.store.list("t1", 10).await.0.len(), 1);
     assert_eq!(f.store.room_left("t1", &policy).await.unwrap(), (1 << 20) - kept.bytes, "and takes no room");
     assert_eq!(copies(&f), 2);
     assert_eq!(f.store.sweep().await, 1);
@@ -270,11 +270,12 @@ async fn files_being_received_are_limited_by_token_and_in_all() {
 /// One token's uploads to keep hold no more than its own room together, so it cannot take the
 /// room of every other's: with its places full and its room taken, another token's first bytes
 /// still come in. The room in all is held besides, and what an upload held is given back when it
-/// goes. What a request brings to work on is not held to the token's room for files.
+/// goes. What a request brings to work on is not held to the token's room for files (the token's
+/// share is the whole room here: `one_token_takes_no_more_than_its_share` is about that).
 #[tokio::test]
 async fn one_tokens_uploads_hold_no_more_than_its_room() {
     let mb = 1u64 << 20;
-    let config = FilesConfig { total_mb: 10, max_file_mb: 2, memo_mb: 1, uploads_per_token: 2, spool_mb: Some(3), ..FilesConfig::default() };
+    let config = FilesConfig { total_mb: 10, max_file_mb: 2, memo_mb: 1, uploads_per_token: 2, spool_mb: Some(3), spool_mb_per_token: Some(3), ..FilesConfig::default() };
     let f = fixture_with(config);
     let greedy = policy(2 * mb, 60);
     let receive = |policy: Policy, token: &'static str| {
@@ -302,6 +303,73 @@ async fn one_tokens_uploads_hold_no_more_than_its_room() {
     brought.write(&vec![5u8; (2 * mb) as usize]).await.expect("not held to the token's room for files");
     let mut kept = receive(greedy, "t1").await.unwrap();
     kept.write(&vec![6u8; mb as usize]).await.expect("nor counted in it");
+}
+
+/// One token takes no more than its share of what is being received (`spool_mb_per_token`), what
+/// its calls bring to work on and its uploads to keep together, and whether or not it may keep
+/// files: with its share taken, another token's first bytes still come in, and what it held is
+/// given back when its files go (chat-product-split-v1b-2026-11-08.md).
+#[tokio::test]
+async fn one_token_takes_no_more_than_its_share() {
+    let mb = 1usize << 20;
+    // The share is a quarter of the room in all, and one file of the largest size: 1 MiB of 4.
+    let config = FilesConfig { total_mb: 10, max_file_mb: 1, memo_mb: 1, uploads_per_token: 4, spool_mb: Some(4), ..FilesConfig::default() };
+    let f = fixture_with(config);
+    let (mut one, mut two) = (spool_for(&f.store, "index").await.unwrap(), spool_for(&f.store, "index").await.unwrap());
+    one.write(&vec![1u8; mb / 2]).await.unwrap();
+    two.write(&vec![2u8; mb / 2]).await.unwrap();
+    assert!(matches!(two.write(b"x").await, Err(FileError::Busy)), "the token's share, its calls together");
+    let keeping = policy(10 << 20, 60);
+    let place = f.store.begin_upload("index", &keeping).unwrap();
+    let mut kept = f.store.receive(&place, &keeping).await.unwrap();
+    assert!(matches!(kept.write(b"y").await, Err(FileError::Busy)), "and its uploads to keep with them");
+    let mut theirs = spool_for(&f.store, "app").await.unwrap();
+    theirs.write(b"z").await.expect("another token's first byte comes in while the first holds all its share");
+    theirs.write(&vec![3u8; mb - 1]).await.expect("and its own share");
+    drop((one, kept));
+    let mut again = spool_for(&f.store, "index").await.unwrap();
+    again.write(&vec![4u8; mb / 2]).await.expect("what the first held was given back");
+    assert!(matches!(again.write(b"w").await, Err(FileError::Busy)));
+}
+
+/// A holder keeps no more than `files_per_owner` files, its uploads and its jobs' outputs
+/// together: past it a new file is `Full`, the same content again is not a new file, another
+/// holder has its own count, and a file that goes (deleted, or run out) makes room for one.
+#[tokio::test]
+async fn a_holder_keeps_no_more_than_its_count_of_files() {
+    let f = fixture_with(FilesConfig { files_per_owner: 3, ..FilesConfig::default() });
+    let policy = policy(10 << 20, 3600);
+    let mut kept = Vec::new();
+    for width in 8..11 {
+        kept.push(upload(&f, "t1", &policy, "a.png", &png_bytes(width, 8)).await.unwrap());
+    }
+    let refused = upload(&f, "t1", &policy, "d.png", &png_bytes(11, 8)).await;
+    assert!(matches!(refused, Err(FileError::Full)), "{refused:?}");
+    let output = f.store.temp_path().unwrap();
+    std::fs::write(&output, "X:1\nT:t\n").unwrap();
+    assert!(matches!(f.store.adopt_output("t1", &policy, output, "score.abc", Kind::Text, "text/vnd.abc", Some("job_1")).await, Err(FileError::Full)), "a job's output counts too");
+    assert_eq!(upload(&f, "t1", &policy, "again.png", &png_bytes(8, 8)).await.unwrap().id, kept[0].id, "the same content is the same file");
+    upload(&f, "t2", &policy, "d.png", &png_bytes(11, 8)).await.expect("another holder has its own count");
+    assert!(f.store.delete("t1", &kept[1].id).await);
+    upload(&f, "t1", &policy, "d.png", &png_bytes(11, 8)).await.expect("a deleted file makes room for one");
+    f.store.age(&kept[2].id).await;
+    upload(&f, "t1", &policy, "e.png", &png_bytes(12, 8)).await.expect("one that ran out does not count");
+    assert_eq!((temp_files(&f), f.store.list("t1", 10).await.0.len()), (0, 3));
+}
+
+/// A list of a holder's files says whether there are more than it shows.
+#[tokio::test]
+async fn a_list_says_whether_there_are_more() {
+    let f = fixture();
+    let policy = policy(1 << 20, 3600);
+    for width in 8..11 {
+        upload(&f, "t1", &policy, "a.png", &png_bytes(width, 8)).await.unwrap();
+    }
+    let counts = |(files, more): (Vec<FileRecord>, bool)| (files.len(), more);
+    assert_eq!(counts(f.store.list("t1", 2).await), (2, true));
+    assert_eq!(counts(f.store.list("t1", 3).await), (3, false));
+    assert_eq!(counts(f.store.list("t1", 10).await), (3, false));
+    assert_eq!(counts(f.store.list("t2", 10).await), (0, false));
 }
 
 /// What the copies hold in all is kept with them and is what the rows hold, a copy once, after a

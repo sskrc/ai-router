@@ -125,6 +125,30 @@ fn the_router_spells_no_extension_of_its_own() {
     }
 }
 
+/// A multipart body is read only under the guard of `upload_guard` (a part's
+/// head is not held up to the route's limit, every part is counted, and a
+/// request that sends nothing is ended): no other code of the router makes a
+/// `Multipart` or reads one's fields (chat-product-split-v1b-2026-11-08.md).
+/// The tests' own workers read theirs as they like.
+#[test]
+fn a_multipart_body_is_read_under_the_guard() {
+    let (mut guarded, mut read) = (false, 0);
+    for (path, text) in sources() {
+        let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+        if stem == "tests" || stem == "testing" || stem == "guards" || stem.ends_with("_tests") {
+            continue;
+        }
+        read += 1;
+        let reads = code_lines(&text).any(|line| line.contains("Multipart") || line.contains("multipart::"));
+        if path.ends_with("upload_guard.rs") {
+            guarded = reads;
+        } else {
+            assert!(!reads, "{} reads a multipart body outside `upload_guard::Parts`", path.display());
+        }
+    }
+    assert!(read > 40 && guarded, "this test did not read the router's code, or the guard itself");
+}
+
 /// The code, the configuration and the installer of AI-Router say nothing of
 /// the app that calls it: not its name, not its prefixes (`rag-`, `RAG_`), not
 /// the crate it was (`rag_core`). An app is one of the callers, named in the

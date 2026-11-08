@@ -26,8 +26,7 @@ use crate::policy::ServiceKind;
 use crate::sniff::Kind;
 use crate::speech_text;
 use axum::body::Bytes;
-use axum::extract::multipart::{Multipart, MultipartRejection};
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -56,12 +55,12 @@ pub fn transcription_body_limit(state: &AppState) -> usize {
 
 const FORMATS: [&str; 5] = ["json", "text", "verbose_json", "srt", "vtt"];
 
-pub async fn transcriptions(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, multipart: Result<Multipart, MultipartRejection>) -> Result<Response, ApiError> {
+pub async fn transcriptions(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, request: Request) -> Result<Response, ApiError> {
     let token = principal.0;
     if !token.policy.allows_service(ServiceKind::Whisper) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "service_not_allowed"));
     }
-    let mut form = read_form(&state, &token.id, multipart, FormLimits { file_fields: &["file"], max_files: 1, max_total: state.files.config().max_file_bytes() }).await?;
+    let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["file"], max_files: 1, max_total: state.files.config().max_file_bytes() }).await?;
     let format = form.text("response_format").unwrap_or("json").to_string();
     if !FORMATS.contains(&format.as_str()) {
         return Err(invalid("unsupported_response_format"));

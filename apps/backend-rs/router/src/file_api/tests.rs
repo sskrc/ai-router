@@ -1,6 +1,6 @@
 //! The file store over HTTP: upload, read, list, delete, and what is refused.
 
-use crate::testing::{Answer, Env, Part, WIDE_FILES};
+use crate::testing::{post_multipart, trickle, Answer, Env, Part, WIDE_FILES};
 use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -94,6 +94,22 @@ async fn the_room_and_the_size_of_a_file_are_kept() {
     assert_eq!(again.status, StatusCode::OK, "the same content is the same file and takes no more room");
 }
 
+/// A list shows the newest `LIST_MAX` files and says whether there are more.
+#[tokio::test]
+async fn a_list_says_whether_there_are_more() {
+    let env = env();
+    let token = env.token("app", WIDE_FILES);
+    let mut ids = Vec::new();
+    for width in 0..=crate::files::LIST_MAX as u32 {
+        ids.push(env.upload(&token, "a.png", &png_bytes(8 + width, 8)).await);
+    }
+    let listed = env.get(&token, "/v1/files").await.json();
+    assert_eq!((listed["data"].as_array().map(Vec::len), listed["has_more"].as_bool()), (Some(crate::files::LIST_MAX), Some(true)));
+    assert_eq!(env.delete(&token, &format!("/v1/files/{}", ids[0])).await.status, StatusCode::OK);
+    let listed = env.get(&token, "/v1/files").await.json();
+    assert_eq!((listed["data"].as_array().map(Vec::len), listed["has_more"].as_bool()), (Some(crate::files::LIST_MAX), Some(false)));
+}
+
 #[tokio::test]
 async fn the_files_need_a_token() {
     let env = env();
@@ -105,55 +121,18 @@ async fn the_files_need_a_token() {
 
 /// A router whose file store is held to `files` (the operator's `[files]`).
 fn env_with(files: crate::config::FilesConfig) -> Env {
-    let mut env = env();
-    let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
-    env.state.files = crate::files::FileStore::new(env.db.clone(), root, files);
-    env.app = crate::api::router(env.state.clone());
-    env
-}
-
-/// A body handed to the server as it comes: `pieces` of it, then nothing more
-/// (`hang`: the request stays open), counting what the server has taken.
-fn trickle(pieces: Vec<Vec<u8>>, taken: Arc<AtomicUsize>, hang: bool) -> axum::body::Body {
-    let stream = futures::stream::iter(pieces.into_iter().map(move |piece| {
-        taken.fetch_add(piece.len(), Ordering::SeqCst);
-        Ok::<_, std::io::Error>(axum::body::Bytes::from(piece))
-    }));
-    if hang {
-        axum::body::Body::from_stream(futures::StreamExt::chain(stream, futures::stream::pending()))
-    } else {
-        axum::body::Body::from_stream(stream)
-    }
+    Env::with_files(json!([]), files)
 }
 
 /// `POST /v1/files` of `body` (a multipart body with the boundary `b`).
 async fn send_body(app: axum::Router, token: &str, body: axum::body::Body) -> Answer {
-    use tower::ServiceExt;
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/v1/files")
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-type", "multipart/form-data; boundary=b")
-        .body(body)
-        .unwrap();
-    let response = app.oneshot(request).await.unwrap();
-    let (parts, body) = response.into_parts();
-    Answer { status: parts.status, headers: parts.headers, body: axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec() }
+    post_multipart(app, token, "/v1/files", body).await
 }
 
 /// The parts of a multipart body with the boundary `b`: a file part `file` of
 /// `bytes`, after the text parts `texts`.
 fn form(texts: &[(&str, &[u8])], name: &str, bytes: &[u8]) -> Vec<u8> {
-    let mut body = Vec::new();
-    for (field, value) in texts {
-        body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n").as_bytes());
-        body.extend_from_slice(value);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n").as_bytes());
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(b"\r\n--b--\r\n");
-    body
+    crate::testing::form(texts, "file", name, bytes)
 }
 
 /// A part's head that never ends is not held up to the route's limit: the

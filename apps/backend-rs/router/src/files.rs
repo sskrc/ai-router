@@ -23,9 +23,14 @@
 //!   more is removed once that transaction is committed, never before: one that
 //!   is given up keeps its rows and their copies.
 //! - An upload to keep takes its place among the token's before anything of its
-//!   request is read ([`FileStore::begin_upload`]): the token's uploads at once,
-//!   the bytes they hold in the temporary directory (no more than the token's
-//!   room) and the bytes of all the files being received are each bounded.
+//!   request is read ([`FileStore::begin_upload`]), and so does a call that
+//!   brings a file to work on ([`FileStore::begin`]): the token's requests at
+//!   once, the bytes they hold in the temporary directory together (no more than
+//!   the token's share of it, `spool_mb_per_token`; those of its uploads to keep
+//!   no more than its room) and the bytes of all the files being received are
+//!   each bounded (chat-product-split-v1b-2026-11-08.md).
+//! - A holder keeps no more than `files_per_owner` files, so what it holds,
+//!   counted from its rows when a file comes in, is never many rows.
 //! - What was made from a file's content (a transcript) is remembered by the
 //!   content's hash ([`FileStore::memo_get`]), for the holder who had it made, so
 //!   the same file is not worked on twice.
@@ -221,14 +226,24 @@ pub struct FileStore {
 
 /// The files being received and not yet kept, by token and in all: a caller cannot make the temporary
 /// directory grow by sending many at once (`[files] uploads_per_token`, `spool_mb`;
-/// ai-router-security-review-2026-11-01.md RS-8), nor one token's uploads to keep take the room of
-/// every other's (the token's own room). A file is counted from the moment its request is taken until
-/// it is kept or dropped (`Hold`).
+/// ai-router-security-review-2026-11-01.md RS-8), nor one token take the whole of it (its share,
+/// `spool_mb_per_token`, whatever its requests are), nor one token's uploads to keep take more than
+/// they could keep (the token's own room). A file is counted from the moment its request is taken
+/// until it is kept or dropped (`Hold`).
 #[derive(Default)]
 struct Intake {
-    /// By token: its requests receiving files, and the bytes its uploads to keep hold.
-    per_token: parking_lot::Mutex<std::collections::HashMap<String, (usize, u64)>>,
+    per_token: parking_lot::Mutex<std::collections::HashMap<String, Tally>>,
     bytes: std::sync::atomic::AtomicU64,
+}
+
+/// What one token's requests receiving files are, and hold.
+#[derive(Default)]
+struct Tally {
+    requests: usize,
+    /// The bytes all its requests hold (its share, `spool_mb_per_token`).
+    bytes: u64,
+    /// The bytes its uploads to keep hold (its room, `files_bytes`).
+    keeping: u64,
 }
 
 /// One request's place in [`Intake`] (the files of one request share it): its token's count and
@@ -236,23 +251,33 @@ struct Intake {
 pub struct Hold {
     intake: Arc<Intake>,
     token: String,
+    /// What the token's requests may hold together (`spool_mb_per_token`).
+    token_share: u64,
     /// What the token's uploads to keep may hold together (its room, `files_bytes`); none for what a
-    /// request brings to work on, which is held to the room in all and to its form's own limit.
+    /// request brings to work on, which is held to the token's share, to the room in all and to its
+    /// form's own limit.
     token_room: Option<u64>,
     bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Hold {
-    /// `more` bytes written, if the token's uploads to keep and the room in all have them.
+    /// `more` bytes written, if the token's share, its uploads to keep's room and the room in all
+    /// have them.
     fn grow(&self, more: u64, room: u64) -> std::result::Result<(), FileError> {
         use std::sync::atomic::Ordering::SeqCst;
-        if let Some(token_room) = self.token_room {
+        {
             let mut tokens = self.intake.per_token.lock();
-            let entry = tokens.entry(self.token.clone()).or_insert((0, 0));
-            if entry.1.saturating_add(more) > token_room {
+            let tally = tokens.entry(self.token.clone()).or_default();
+            if tally.bytes.saturating_add(more) > self.token_share {
                 return Err(FileError::Busy);
             }
-            entry.1 += more;
+            if let Some(token_room) = self.token_room {
+                if tally.keeping.saturating_add(more) > token_room {
+                    return Err(FileError::Busy);
+                }
+                tally.keeping += more;
+            }
+            tally.bytes += more;
         }
         self.bytes.fetch_add(more, SeqCst);
         let after = self.intake.bytes.fetch_add(more, SeqCst).saturating_add(more);
@@ -269,12 +294,13 @@ impl Drop for Hold {
         let bytes = self.bytes.load(SeqCst);
         self.intake.bytes.fetch_sub(bytes, SeqCst);
         let mut tokens = self.intake.per_token.lock();
-        if let Some(entry) = tokens.get_mut(&self.token) {
-            entry.0 -= 1;
+        if let Some(tally) = tokens.get_mut(&self.token) {
+            tally.requests -= 1;
+            tally.bytes = tally.bytes.saturating_sub(bytes);
             if self.token_room.is_some() {
-                entry.1 = entry.1.saturating_sub(bytes);
+                tally.keeping = tally.keeping.saturating_sub(bytes);
             }
-            if entry.0 == 0 {
+            if tally.requests == 0 {
                 tokens.remove(&self.token);
             }
         }
@@ -538,9 +564,10 @@ impl FileStore {
     /// A request's place among the files being received, for what it brings to
     /// work on and does not keep (a recording to transcribe, `inputs::read_form`):
     /// counted for `token` until the last of its files is dropped, so that one
-    /// token cannot have more than `uploads_per_token` requests receiving at once,
-    /// and all the callers together cannot have more than `spool_mb` in the
-    /// temporary directory (`FileError::Busy`, 429).
+    /// token cannot have more than `uploads_per_token` requests receiving at once
+    /// nor more than its share (`spool_mb_per_token`) in the temporary directory,
+    /// and all the callers together cannot have more than `spool_mb` there
+    /// (`FileError::Busy`, 429). A token with no room for files has its share too.
     pub fn begin(&self, token: &str) -> std::result::Result<Arc<Hold>, FileError> {
         self.take_place(token, None)
     }
@@ -549,9 +576,10 @@ impl FileStore {
     /// (`POST /v1/files`), taken before anything of its request is read: refused
     /// at once when the policy gives the token no room for files, and when the
     /// token has `uploads_per_token` requests receiving already. The token's
-    /// uploads to keep hold no more than its room (`files_bytes`) together, so it
-    /// cannot take the room of every other token's; the room in all is held
-    /// besides.
+    /// uploads to keep hold no more than its room (`files_bytes`) together, and
+    /// with what its calls bring to work on no more than its share
+    /// (`spool_mb_per_token`), so it cannot take the room of every other token's;
+    /// the room in all is held besides.
     pub fn begin_upload(&self, token: &str, policy: &Policy) -> std::result::Result<Arc<Hold>, FileError> {
         if policy.files_bytes == 0 {
             return Err(FileError::NotAllowed);
@@ -561,15 +589,15 @@ impl FileStore {
 
     fn take_place(&self, token: &str, token_room: Option<u64>) -> std::result::Result<Arc<Hold>, FileError> {
         let mut tokens = self.intake.per_token.lock();
-        let entry = tokens.entry(token.to_string()).or_insert((0, 0));
-        if entry.0 >= self.config.uploads_per_token {
-            if entry.0 == 0 {
+        let tally = tokens.entry(token.to_string()).or_default();
+        if tally.requests >= self.config.uploads_per_token {
+            if tally.requests == 0 {
                 tokens.remove(token);
             }
             return Err(FileError::Busy);
         }
-        entry.0 += 1;
-        Ok(Arc::new(Hold { intake: self.intake.clone(), token: token.to_string(), token_room, bytes: Default::default() }))
+        tally.requests += 1;
+        Ok(Arc::new(Hold { intake: self.intake.clone(), token: token.to_string(), token_share: self.config.spool_bytes_per_token(), token_room, bytes: Default::default() }))
     }
 
     /// [`Self::spool`] for a file of the request that holds `place`.
@@ -595,7 +623,7 @@ impl FileStore {
     pub async fn room_left(&self, owner: &str, policy: &Policy) -> std::result::Result<u64, FileError> {
         let owner = owner.to_string();
         let used = self.db.run(move |db| db.with(|conn| used_by(conn, &owner, now_ms()))).await?;
-        Ok(policy.files_bytes.saturating_sub(used))
+        Ok(policy.files_bytes.saturating_sub(used.bytes))
     }
 
     /// Take a received file in as the holder's upload. The bytes must be a
@@ -698,7 +726,7 @@ impl FileStore {
             }
         }
         let used = used_by(&tx, &incoming.owner, now)?;
-        if used.saturating_add(spooled.bytes) > incoming.quota {
+        if used.bytes.saturating_add(spooled.bytes) > incoming.quota || used.files >= self.config.files_per_owner {
             return Ok(Err(FileError::Full));
         }
         let blob = blob_of(&incoming.owner, &spooled.sha256);
@@ -846,20 +874,25 @@ impl FileStore {
         Ok(tokio::fs::read(self.path_of(record)).await?)
     }
 
-    /// The holder's files, the newest first.
-    pub async fn list(&self, owner: &str, limit: usize) -> Vec<FileRecord> {
+    /// The holder's files, the newest first, no more than `limit` (and
+    /// `LIST_MAX`), and whether there are more.
+    pub async fn list(&self, owner: &str, limit: usize) -> (Vec<FileRecord>, bool) {
         let owner = owner.to_string();
+        let limit = limit.min(LIST_MAX);
         let listed = self
             .db
             .run(move |db| {
                 db.with(|conn| {
                     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM files WHERE owner = ?1 AND expires_at > ?2 ORDER BY created_at DESC, id LIMIT ?3"))?;
-                    let rows = stmt.query_map(params![owner, now_ms(), limit.min(LIST_MAX) as i64], record_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    let rows = stmt.query_map(params![owner, now_ms(), limit as i64 + 1], record_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
                     Ok(rows)
                 })
             })
             .await;
-        listed.unwrap_or_default()
+        let mut rows = listed.unwrap_or_default();
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        (rows, more)
     }
 
     /// Remove the holder's file `id`. Whether there was one.
@@ -1014,10 +1047,18 @@ struct Incoming {
     id: Option<String>,
 }
 
-/// The bytes the holder's rows hold (not counting the ones that ran out).
-fn used_by(conn: &Connection, owner: &str, now: i64) -> Result<u64> {
-    let used: i64 = conn.query_row("SELECT COALESCE(SUM(bytes), 0) FROM files WHERE owner = ?1 AND expires_at > ?2", params![owner, now], |row| row.get(0))?;
-    Ok(used.max(0) as u64)
+/// What one holder keeps: how many files, and the bytes they hold.
+struct Used {
+    files: u64,
+    bytes: u64,
+}
+
+/// What the holder's rows hold (not counting the ones that ran out), counted
+/// from the rows: no more than `files_per_owner` of them.
+fn used_by(conn: &Connection, owner: &str, now: i64) -> Result<Used> {
+    let (files, bytes): (i64, i64) =
+        conn.query_row("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM files WHERE owner = ?1 AND expires_at > ?2", params![owner, now], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(Used { files: files.max(0) as u64, bytes: bytes.max(0) as u64 })
 }
 
 /// The row `id` removed, and its copy's count with it: the copy, when no row

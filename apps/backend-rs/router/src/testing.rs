@@ -70,6 +70,16 @@ impl Env {
         Self::built(rows, turns, Default::default(), |_| {})
     }
 
+    /// A router over the endpoint table `rows` whose file store is held to
+    /// `files` (the operator's `[files]`).
+    pub fn with_files(rows: Value, files: crate::config::FilesConfig) -> Self {
+        let mut env = Self::new(rows);
+        let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
+        env.state.files = crate::files::FileStore::new(env.db.clone(), root, files);
+        env.app = api::router(env.state.clone());
+        env
+    }
+
     /// A router whose harness is given what `[harness]` says.
     pub fn with_harness(rows: Value, harness: crate::config::HarnessConfig) -> Self {
         Self::built(rows, Default::default(), harness, |_| {})
@@ -176,6 +186,50 @@ impl Env {
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
         answer.json()["id"].as_str().unwrap().to_string()
     }
+}
+
+/// A body handed to the server as it comes: `pieces` of it, then nothing more
+/// (`hang`: the request stays open), counting what the server has taken.
+pub fn trickle(pieces: Vec<Vec<u8>>, taken: Arc<std::sync::atomic::AtomicUsize>, hang: bool) -> Body {
+    let stream = futures::stream::iter(pieces.into_iter().map(move |piece| {
+        taken.fetch_add(piece.len(), std::sync::atomic::Ordering::SeqCst);
+        Ok::<_, std::io::Error>(axum::body::Bytes::from(piece))
+    }));
+    if hang {
+        Body::from_stream(futures::StreamExt::chain(stream, futures::stream::pending()))
+    } else {
+        Body::from_stream(stream)
+    }
+}
+
+/// `POST path` of `body` (a multipart body with the boundary `b`, as
+/// [`form`] makes one), as the body comes.
+pub async fn post_multipart(app: Router, token: &str, path: &str, body: Body) -> Answer {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(body)
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    Answer { status: parts.status, headers: parts.headers, body: axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec() }
+}
+
+/// The parts of a multipart body with the boundary `b`: a file part `field`
+/// named `name` of `bytes`, after the text parts `texts`.
+pub fn form(texts: &[(&str, &[u8])], field: &str, name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (text, value) in texts {
+        body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"{text}\"\r\n\r\n").as_bytes());
+        body.extend_from_slice(value);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--b\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n\r\n").as_bytes());
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n--b--\r\n");
+    body
 }
 
 impl Drop for Env {

@@ -4,14 +4,16 @@
 //!
 //! A file in the request is written to the store's temporary directory as it
 //! comes (a recording is more than should be held in memory), hashed on the
-//! way, and removed when the call is over.
+//! way, and removed when the call is over. The request is read under the guard
+//! of the router's multipart bodies (`upload_guard::Parts`), as an upload to
+//! keep is (chat-product-split-v1b-2026-11-08.md).
 
 use crate::api::{ApiError, AppState};
 use crate::chat_request::invalid;
-use crate::file_api::{multipart_error, multipart_of, text_of};
 use crate::files::{owner_of, FileError, Spooled};
 use crate::sniff::Kind;
-use axum::extract::multipart::{Multipart, MultipartRejection};
+use crate::upload_guard::{Parts, MAX_PARTS};
+use axum::extract::Request;
 use axum::http::StatusCode;
 use std::path::PathBuf;
 
@@ -61,31 +63,29 @@ impl Form {
 }
 
 /// Read a multipart request: the parts that are files are written down as they
-/// come, the others are text.
-pub async fn read_form(state: &AppState, token: &str, multipart: Result<Multipart, MultipartRejection>, limits: FormLimits) -> Result<Form, ApiError> {
-    let mut multipart = multipart_of(multipart)?;
+/// come, the others are text. The request's place among the token's is taken
+/// before anything of its body is read (`FileStore::begin`), and what its files
+/// hold in the temporary directory counts in the token's share of it.
+pub async fn read_form(state: &AppState, token: &str, request: Request, limits: FormLimits) -> Result<Form, ApiError> {
+    let mut parts = Parts::of(request, state.files.config().upload_idle(), limits.max_files + MAX_PARTS).await?;
     // One place for the whole request, however many files it has (a batch of pictures is one upload).
     let place = state.files.begin(token).map_err(|error| error.api())?;
     let (mut texts, mut files) = (Vec::new(), Vec::new());
-    let (mut parts, mut left) = (0usize, limits.max_total);
-    while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
-        parts += 1;
-        if parts > limits.max_files + crate::file_api::MAX_PARTS {
-            return Err(invalid("too_many_parts"));
-        }
-        let name = field.name().unwrap_or_default().to_string();
+    let mut left = limits.max_total;
+    while let Some(mut part) = parts.next().await? {
+        let name = part.name().unwrap_or_default().to_string();
         if !limits.file_fields.contains(&name.as_str()) {
-            texts.push((name, text_of(field).await?));
+            texts.push((name, part.text().await?));
             continue;
         }
         if files.len() >= limits.max_files {
             return Err(invalid("too_many_files"));
         }
-        let file_name = field.file_name().unwrap_or("file").to_string();
+        let file_name = part.file_name().unwrap_or("file").to_string();
         // Past the room the request has left is a file too large, not a store
         // that is full (nothing is being stored).
         let mut spool = state.files.spool_under(&place, left).await.map_err(|error| error.api())?;
-        while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+        while let Some(chunk) = part.chunk().await? {
             spool.write(&chunk).await.map_err(|error| if matches!(error, FileError::Full) { FileError::TooLarge.api() } else { error.api() })?;
         }
         let spooled = spool.finish().await.map_err(|error| error.api())?;
@@ -165,3 +165,6 @@ impl Input {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

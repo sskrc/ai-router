@@ -52,6 +52,7 @@ pub mod sniff;
 pub mod speech_text;
 pub mod tokens;
 pub mod turns;
+pub mod upload_guard;
 pub mod upscale;
 pub mod upscale_models;
 pub mod util;
