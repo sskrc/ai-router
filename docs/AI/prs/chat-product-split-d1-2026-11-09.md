@@ -60,7 +60,7 @@ ai-chat の全部の履歴 (`git log -p --all`、90 コミット) を調べた�
 
 - トークンの形 (`aic_`・`aics_`・`air_`・`airs_`・`gh?_`・`github_pat_`・`sk-`・`sk-ant-`・`AKIA`・`xox?-`・`hf_`・`AIza`・`glpat-`): 出たのは試験の作り物の名前だけ (`air_secret_app_token`・`aic_secret_app_token`・`air_bound-secret`・`aics_not_the_apps` ほか 11 種)。
 - `BEGIN … PRIVATE`: 0。鍵らしい長い文字列を `key`・`secret`・`token`・`password` に入れる行: 0。`Bearer` のあとの長い値・URL の中の利用者と合言葉: 試験の作り物だけ (`air_an-ai-router-token`・`https://user:pw@mcp.example.com`・`postgresql://app:hunter2@db.internal` ほか)。`.env`・`.pem`・`.key` のファイル: 無い。
-- **実物で、残したもの**: 内部のアドレス (Tailscale の `100.119.12.1`・`100.119.12.2` (dev の P40 の機械)・`100.89.33.65` (dev のホスト)、LAN の `192.168.5.4` (Pascal の機械)) が、写した記録 5 ファイル (security-review-fixes の 3・`chat-agent-upgrade`・`chat-model-switcher-missing`) と、RAG-System の頃の試験の作り物の履歴にある。どれもプライベートの範囲のアドレスで、外からは届かない。作者のメールアドレス (`[redacted-email]`) が全部のコミットにある。どちらも、このリポジトリ (非公開) の同じ履歴にあり、新しい漏れではない。ai-chat を公開するなら、その前に `filter-repo --replace-text` で消す。
+- **実物で残していたもの (内部のアドレスと作者のメール) は、2026-11-09 の書き換えで消した**: 利用者の許可で、ai-chat の履歴に `git filter-repo --replace-text --mailmap` をかけ、`origin/main` へ強制 push した (アドレスは文書用の 203.0.113.0/24・192.0.2.0/24 に、作者は GitHub の noreply に)。**コミットの ID が全部変わった**。この記録・方針・ほかの記録に書いた ai-chat の ID (`b19b2da` など) は、ai-chat の `docs/AI/prs/ai-chat-history-rewrite-2026-11-09.md` の対応表で読み替える。
 - 最初の写しのコミットに `scripts/**/__pycache__/*.pyc` (`.gitignore` を置く前に足したもの) が紛れていたので、push の前にコミットから外した (中身はこのホストのパスだけ)。
 
 ## 確かめたこと (ai-chat だけを別の場所に `git clone` した写しで)
