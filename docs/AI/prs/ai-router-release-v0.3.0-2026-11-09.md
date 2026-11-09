@@ -54,6 +54,24 @@
 
 Release を作った後の確かめは、下の「Release」に書く。
 
+## Release
+
+| 項目 | 値 |
+| --- | --- |
+| URL | <https://github.com/sskrc/ai-router/releases/tag/v0.3.0> |
+| タグ | `v0.3.0` (注釈つき。タグのオブジェクト `e18fff1`、コミット `e969ffa5bbe4531cb160f382e45be608572da8f7`。版上げと資産の作り方の替えのコミットで、打ったときは `main` の HEAD・`origin/main` と同じで、作業ツリーはきれいだった) |
+| 題 | `v0.3.0 — AI-Router の crate と型 (チャットは ai-chat へ)` |
+| 資産 | 上の表の 3 つ (大きさと sha256 も上のとおり) |
+
+作り方:
+
+1. タグのコミットを `git archive` で空のディレクトリに出し、`vendor/ui-kit/` に ui-kit の tarball を写して `corepack pnpm install --frozen-lockfile --offline`、`scripts/pack-packages.sh <空のディレクトリ>`。作業ツリーで 2 回作ったものと同じ `SHA256SUMS` になった。
+2. 別の場所に crate の tarball を展開し、外の workspace の見本 (3 つを path で読み、`ai_contract::call::ToolCall`・`ServiceKind::Search`・`ai_router_client::extensions::PRIORITY`・`llm_wire::llm::OllamaWindow` を使う) で `cargo check`、tarball の中の workspace で `cargo check --workspace --all-targets --locked`。どちらも通る。
+3. `git tag -a v0.3.0` → `git push origin v0.3.0` → `gh release create v0.3.0 --verify-tag --title … --notes-file …` (本文は `v0.2.0` の流儀: 何の版か・コミット・資産・取り方・外したもの・壊れるもの)。
+4. `gh release view v0.3.0` で、資産が 3 つ・名前・大きさ (156,319・12,071・195) を見た。`gh release download v0.3.0` で別の場所に落とし、`sha256sum -c SHA256SUMS` が OK、作ったものと `cmp` で同じバイト。落とした型の tarball の `exports` の 7 行が、どれも tarball の中にある。
+
+`gh release create` は、この Release を「Latest」にした (前は `native-stack-20261107`)。`scripts/assets-dist.py` は manifest の `release_tag` で Release を名指し、「Latest」を読まないので、native-stack の取り方は変わらない。
+
 ## 取る側の取り方
 
 - **RAG-System (S2・RN12)**: 資産の表 (`ai-router-assets.manifest.json`) の `release_tag` を `v0.3.0` にし、`bundles` を `ai-router-crates-v0.3.0.tar.gz`、`files` を `sskrc-ai-router-types-0.3.0.tgz` の 1 行にする (`rag-system-ui-kit`・`rag-system-chat-ui` の行は消え、ui-kit は `sskrc/ui-kit`、chat-ui・chat-types・host-contract は ai-chat の Release から)。Cargo は今と同じ `vendor/ai-router-crates/ai-router/apps/backend-rs/{contract,router/client}` (`llm-wire` を使うなら `llm-wire`)。`package.json` は `"@sskrc/ai-router-types": "0.3.0"` と版で書き、`pnpm.overrides` に `file:vendor/ai-router-packages/sskrc-ai-router-types-0.3.0.tgz`。`scripts/ai-router-packages.py` の名前の読み (`rag-system-(.+)-版.tgz`) は `sskrc-` を読まない (RN9 の記録に同じ注)。
