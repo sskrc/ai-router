@@ -23,10 +23,9 @@ members = ["base", "harness", "host-contract", "sandbox-broker", "server"]
 resolver = "2"
 
 [workspace.package]
-# The same as AI-Router's (apps/backend-rs/Cargo.toml): the crates are moved, not
-# renamed, and the harness and the router are built in one tree until A1. The
-# tarball of the crates (scripts/pack-crates.sh) writes the version of
-# AI-Router's workspace into host-contract too.
+# The version AI-Router's crates had when these were moved out of its workspace
+# (C0). AI-Router's Release v0.3.0 raised its own and carries none of the chat's
+# crates; the chat's repository numbers these with its own Release (D1).
 version = "0.2.0"
 rust-version = "1.93"
 

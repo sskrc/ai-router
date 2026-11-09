@@ -35,8 +35,8 @@ and `chat/` changes freely.
   `host-contract` (the live ones), and the turn API of the router is not to grow.
   If the router needs something of the loop that this copy lacks, that is a
   reason to bring A1 forward, not to edit the copy.
-- Do not take the host contract's tarball (`scripts/pack-crates.sh`) from here:
-  it comes from `chat/`.
+- Do not pack it. AI-Router's Release carries no host contract from v0.3.0 on
+  (`scripts/pack-crates.sh`); the chat's repository releases the live one.
 
 ## When it goes
 

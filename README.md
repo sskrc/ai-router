@@ -75,12 +75,13 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 ## 呼び手のアプリが取るもの
 
-AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/connect-apps.md)) は、AI の動作を持たず、このリポジトリの Release (`v0.2.0` ほか) から次を取り、URL とトークンで AI-Router を呼べます。
+AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/connect-apps.md)) は、AI の動作を持たず、このリポジトリの Release (`v0.3.0` ほか) から次を取り、URL とトークンで AI-Router を呼べます。
 
-- Rust: `ai-router-client`・`ai-contract`・`ai-host-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。同じ tarball に LLM の API の口 `llm-wire` も入る (チャットサーバーが取る。[docs/ai-router.md の「Release の crate」](docs/ai-router.md#release-の-crate))。
-- 画面: `@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/ai-router-types`・`@rag-system/ai-router-sdk` (SDK のいまの名前。チャットの側の段 P2 が替えます) を、Release の資産の tarball で (sha256 を固定する)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る (chat-ui はそれを版で名指すので、取る側は `pnpm.overrides` で同じ tarball に向ける)。
+- Rust: `ai-router-client`・`ai-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。同じ tarball に LLM の API の口 `llm-wire` も入る (チャットサーバーが取る。[docs/ai-router.md の「Release の crate」](docs/ai-router.md#release-の-crate))。
+- 画面: AI-Router の型 `@sskrc/ai-router-types` を、Release の資産の tarball (`sskrc-ai-router-types-<版>.tgz`) で (sha256 を固定し、`pnpm.overrides` の `file:` で向ける)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る。
+- チャット (`ai-host-contract`・`@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/chat-sdk`) は、`v0.3.0` からこのリポジトリの Release に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは、ここに入っていた)。
 
-Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh` が、画面の tarball と crate の tarball と `SHA256SUMS` を `dist-packages/` に作ります。タグを打って `gh release create vX.Y.Z --target main dist-packages/*` で上げます。
+Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh <空のディレクトリ>` が、型の tarball と crate の tarball と `SHA256SUMS` を作ります。タグを打って `gh release create vX.Y.Z <その中の全部>` で上げます。`v0.3.0` を切ったときの手順と確かめは [docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md](docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md) にあります。
 
 ## 作業記録
 

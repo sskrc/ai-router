@@ -375,4 +375,4 @@ cd chat && corepack pnpm install --frozen-lockfile     # 先に AI-Router の ve
 
 `run_code` の入れ物を起こす試験 (ハーネスの `code_sandbox_tests.rs`、仲立ちの掃除の試験) は、root・docker・runsc (`--oci-seccomp` つき)・像が揃った機械でだけ動き、ほかでは `skipped: <理由>` で戻ります。試験は自分の仲立ちを同じプロセスに立て、その入れ物と作業場所は試験の名前 (ラベル `ai-chat-test.run-code=1`・接頭辞 `ai-chat-test-code-`) を持つので、動いている仲立ちのある機械の root で流しても、互いの入れ物を消しません (掃除の試験は、チャットの名前の入れ物が残ることも見る)。
 
-AI-Router のサーバー (`apps/backend-rs/router`) の `turns` は、A1 まで、C2 の前のハーネスと host-contract の凍った写し (`apps/backend-rs/router/turns-frozen/`) を読みます。`chat/` のクレートは AI-Router の workspace に読まれません。`ai-host-contract` は、AI-Router の Release の crate の tarball (`scripts/pack-crates.sh`) に、これまでと同じ場所で入ります。
+AI-Router のサーバー (`apps/backend-rs/router`) の `turns` は、A1 まで、C2 の前のハーネスと host-contract の凍った写し (`apps/backend-rs/router/turns-frozen/`) を読みます。`chat/` のクレートは AI-Router の workspace に読まれません。`ai-host-contract` は、AI-Router の Release に `v0.3.0` から入りません (`v0.2.0` までは crate の tarball に入っていた)。チャットのリポジトリ (`sskrc/ai-chat`) の Release が配ります。

@@ -1,33 +1,27 @@
 #!/usr/bin/env bash
-# Packs what other repositories take from a Release of this one: the screen
-# packages (chat-ui, chat-types, ai-types, chat-sdk) as tarballs, and the crates
+# Packs what other repositories take from a Release of this one: AI-Router's
+# types (@sskrc/ai-router-types, apps/ai-types) as a tarball, and the crates
 # (scripts/pack-crates.sh), and writes SHA256SUMS over all of them. The kit
 # (@sskrc/ui-kit) is not one of them: it is released by its own repository
 # (sskrc/ui-kit), and this one takes it as the apps do (ui-kit-assets.manifest.json).
+# Nor are the chat's packages (chat/: chat-ui, chat-types, the SDK): the chat's
+# repository, sskrc/ai-chat, releases them (D1 of chat-product-split-2026-11-07.md).
+# v0.2.0 was the last Release of this one with chat-ui and the SDK
+# (ai-router-release-v0.3.0-2026-11-09.md).
 #
 #   scripts/pack-packages.sh [OUT_DIR]       (default: dist-packages/)
 #
-# The packages are the sources themselves (their `exports` name .ts and .tsx),
-# so the app that takes them compiles them with its own bundler. `pnpm pack`
-# turns the `workspace:*` between them into the version, and chat-ui names the
-# kit by its version, so an app that takes chat-ui or the SDK (@sskrc/chat-sdk)
-# must also map @sskrc/ui-kit and @sskrc/chat-types to their tarballs
-# (pnpm.overrides in its package.json; the kit's from sskrc/ui-kit's Release). Run it from a clean checkout
-# of the tag after `pnpm install --frozen-lockfile` (pnpm pack needs the
-# workspace linked to resolve `workspace:*`; chat/ too, for its own). A package packs what
-# its `files` list names; what its `exports` name that the repository does not keep (the SDK's
-# `dist/`, chat-ui's one-file build) is built by its `prepack` as it is packed, and every
-# tarball is checked to hold every file its `exports` name. The tarballs of one tag
-# are the same bytes each time, so SHA256SUMS can be checked against a rerun.
+# A package is the sources themselves (its `exports` name .ts), so the app that
+# takes it compiles them with its own bundler, and maps the name to the tarball
+# (pnpm.overrides `file:` in its package.json). Run it from a clean checkout of
+# the tag after `pnpm install --frozen-lockfile`, into an empty OUT_DIR
+# (SHA256SUMS is written over every tarball there). Every tarball is checked to
+# hold every file its `exports` name. The tarballs of one tag are the same bytes
+# each time, so SHA256SUMS can be checked against a rerun.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(mkdir -p "${1:-$root/dist-packages}" && cd "${1:-$root/dist-packages}" && pwd)"
-# chat-ui, the chat's types and the SDK are in chat/ (a pnpm workspace of its own:
-# chat-product-split-2026-11-07.md C0, P1), AI-Router's types in the one above it; each
-# is packed in the workspace that holds it.
-for package in chat/apps/chat-ui chat/apps/chat-types apps/ai-types chat/apps/chat-sdk-ts; do
-  (cd "$root/$package" && corepack pnpm pack --pack-destination "$out" >/dev/null)
-done
+(cd "$root/apps/ai-types" && corepack pnpm pack --pack-destination "$out" >/dev/null)
 # Every file a package's `exports` name is in its tarball (a row that points at nothing is
 # an app's import that fails).
 python3 -I - "$out"/*.tgz <<'PY'

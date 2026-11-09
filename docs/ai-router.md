@@ -48,8 +48,9 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | --- | --- | --- |
 | `ai-contract` | `contract/` | AI-Router の答えと問いの型。サービスとジョブ・思考の深さ・モデルの道具の呼び出しと 1 歩で読んだ量 (`call`) |
 | `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#アプリからつなぐ-ai-router-client)) |
-| `ai-host-contract` | `host-contract/` | ターンを呼ぶアプリが読み書くもの (道具・出来事・失敗)。ソースは `chat/apps/backend-rs/host-contract/` で、tarball の中ではここに置く (チャットのリポジトリが自分の Release を持つまで) |
 | `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・AI-Router の互換 API (`POST /v1/messages`) を 1 回呼んで読む `anthropic_compat::send_message` (見出しを足す口・答えの頭を返す口・知らない出来事を渡す口。見出しの綴りは持たず、呼び手が `ai_router_client::extensions` から渡す)・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
+
+チャットの `ai-host-contract` (ターンを呼ぶアプリが読み書くもの) は、`v0.3.0` からこの tarball に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは `host-contract/` に入っていた)。`scripts/check-pack-crates.sh` は、tarball に上の 3 つのほかの crate が無いことも見ます。
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
