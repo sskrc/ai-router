@@ -1,3 +1,4 @@
+> **凍結 (2026-11-09、D1)**: チャットの正は別のリポジトリ [`sskrc/ai-chat`](https://github.com/sskrc/ai-chat) です。この `chat/` は分けた時点の写しで、A1 で消すまで触りません (直すのは ai-chat。記録は `docs/AI/prs/chat-product-split-d1-2026-11-09.md`)。
 # chat/
 
 チャット (エージェントのループ・組み込みツール・MCP・画面の部品・サーバー用の SDK) の木です。**別のリポジトリ `sskrc/ai-chat` の根に当たります。** いまは AI-Router の中にあり、D1 でリポジトリを分けるときに `git filter-repo` でここを根にして移します。方針と段は [docs/AI/plan/open/chat-product-split-2026-11-07.md](../docs/AI/plan/open/chat-product-split-2026-11-07.md) (§6 に木の形・分ける手順)、この木を作った段 (C0) の記録は [docs/AI/prs/chat-product-split-c0-2026-11-07.md](../docs/AI/prs/chat-product-split-c0-2026-11-07.md) です。
