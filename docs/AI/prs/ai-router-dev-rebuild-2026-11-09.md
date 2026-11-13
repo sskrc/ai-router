@@ -120,3 +120,10 @@
 - 前の状態を撮り始めてから確かめの終わりまで、約 35 分 (16:22〜16:57)。
 - インストーラは 3 回で計 12 分 11 秒 (201 秒で失敗・436 秒で失敗・94 秒で通った)。
 - GitHub を待った時間は計約 13 分。モデルの取り込みは 67 秒。
+
+## 追記 (2026-11-14): チャットサーバーの dev のトークン
+
+チャットサーバーの dev のコンテナ `ai-chat-dev` を作った段 (ai-chat のリポジトリの `chat-product-split-i2-2026-11-14.md`) で、このコンテナに次の 1 つを足した。
+
+- トークン `ai-chat-dev` (`ai_router token create`。生きているトークンは `admin`・`rag-system`・`rag-index`・`ai-chat-dev`)。`ai-chat-dev` のアプリのトークンに結び付ける AI-Router のトークンで、方針は型 `app` (`ai_router_app_policy`) から `tools` と `skip_confirmation` を外したもの (`models: ["*"]`・サービス 12 種・`max_class: interactive`・`concurrency` 8/4/4・`files_bytes` 10 GiB・`files_ttl_seconds` 3600・`rate_per_minute` 6000)。インストーラの `AI_ROUTER_APP_TOKENS` には無い名前なので、インストーラを流し直しても方針は当て直されず、`./ai-router-setup.sh tokens` でも取れない。
+- 機器・設定・ユニットは変えていない。`ai-chat-dev` は、前からある proxy の口 `http://10.172.186.1:28190` で届く。
