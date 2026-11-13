@@ -50,3 +50,25 @@ fn the_client_makes_no_http_client_and_reads_no_environment() {
     assert_eq!(token_in_requests.len(), 1, "the token is added in one place: {token_in_requests:?}");
     assert!(token_in_requests[0].ends_with("client.rs"));
 }
+
+/// A field of an answer that holds a `ServiceKind` is read by
+/// `deserialize_known_kinds`, so that a kind a newer router adds does not make
+/// the whole answer unreadable (ai-router-service-kind-unknown-2026-11-13.md).
+/// A new type with a `kind: ServiceKind` has its list read the same way.
+#[test]
+fn every_list_of_kinds_in_an_answer_skips_the_kinds_it_does_not_know() {
+    let mut fields = 0;
+    let mut readers = 0;
+    for (_, text) in sources() {
+        for line in code_lines(&text) {
+            if line.trim() == "pub kind: ServiceKind," {
+                fields += 1;
+            }
+            if line.contains("deserialize_with = \"deserialize_known_kinds\"") {
+                readers += 1;
+            }
+        }
+    }
+    assert!(fields > 0);
+    assert_eq!(readers, fields, "a list of {fields} types with a kind, read by {readers} lists");
+}

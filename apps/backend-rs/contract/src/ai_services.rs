@@ -137,6 +137,34 @@ impl ServiceKind {
     }
 }
 
+/// Reads the list of an answer whose entries carry a `kind`, leaving out the
+/// entries of a kind this build does not know (`#[serde(deserialize_with)]`).
+///
+/// The router adds a kind now and then (`search` came with 0.3.0), and a
+/// caller built before that must still read the rest of the answer
+/// (ai-router-service-kind-unknown-2026-11-13.md). A kind this build does
+/// not know is a kind it has no feature for, so the entry is as good as not
+/// there: the caller offers what it knows and does not break on the rest.
+/// Only an unknown *name* is skipped: an entry with a known kind that is
+/// malformed, or a `kind` that is not a string, is still an error.
+///
+/// `ServiceKind` itself stays strict, so that a policy or a token's request
+/// that names a kind the router does not know is refused, not read as
+/// nothing (the server's side of the same names).
+pub fn deserialize_known_kinds<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use serde::de::Error;
+    let entries = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    entries
+        .into_iter()
+        .filter(|entry| !entry.get("kind").is_some_and(|kind| kind.is_string() && serde_json::from_value::<ServiceKind>(kind.clone()).is_err()))
+        .map(|entry| serde_json::from_value(entry).map_err(D::Error::custom))
+        .collect()
+}
+
 /// The kinds of work the AI-Router's answer lets an app give out: the ones the
 /// token may use a row of (`GET /v1/capabilities`). A kind that is not here
 /// takes no work: the settings' switches for it are off (`Settings::in_effect`)
@@ -296,5 +324,39 @@ mod tests {
         for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo] {
             assert!(services().iter().any(|service| service.family == family && service.runtime.is_none()), "{family:?}");
         }
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Entry {
+        kind: ServiceKind,
+        n: u32,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Answer {
+        #[serde(deserialize_with = "deserialize_known_kinds")]
+        entries: Vec<Entry>,
+    }
+
+    /// A list read by `deserialize_known_kinds` keeps what this build knows, in
+    /// order, and drops an entry whose kind is a name it does not know.
+    #[test]
+    fn a_list_of_kinds_keeps_the_known_ones_in_order() {
+        let answer: Answer = serde_json::from_str(r#"{"entries": [{"kind": "ocr", "n": 1}, {"kind": "from-the-future", "n": 2}, {"kind": "search", "n": 3}]}"#).unwrap();
+        assert_eq!(answer.entries, [Entry { kind: ServiceKind::Ocr, n: 1 }, Entry { kind: ServiceKind::Search, n: 3 }]);
+        let empty: Answer = serde_json::from_str(r#"{"entries": []}"#).unwrap();
+        assert!(empty.entries.is_empty());
+    }
+
+    /// `ServiceKind` itself stays strict: a policy or a request that names a
+    /// kind the router does not know is refused, not read as nothing.
+    #[test]
+    fn a_kind_is_strict_where_it_is_written() {
+        assert!(serde_json::from_str::<ServiceKind>(r#""from-the-future""#).is_err());
+        assert!(serde_json::from_str::<Vec<ServiceKind>>(r#"["llm", "from-the-future"]"#).is_err());
+        // An unknown name is not an unknown kind to the list's reader only when it is a name:
+        // a broken entry of a known kind is still an error.
+        assert!(serde_json::from_str::<Answer>(r#"{"entries": [{"kind": "ocr"}]}"#).is_err());
+        assert!(serde_json::from_str::<Answer>(r#"{"entries": [{"kind": ["ocr"], "n": 1}]}"#).is_err());
     }
 }
