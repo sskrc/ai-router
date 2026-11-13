@@ -1035,7 +1035,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | --- | --- |
 | `router` | `version`・`public_url` (設定したとき)・`checked_at` (最後の巡回が終わった時刻、ミリ秒) |
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
-| `services` | 方針の `services` の系統ごとに (呼び手が知らない系統は読み飛ばす: [呼び手が守ること](#呼び手が守ること-知らない種類は読み飛ばす)) `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
+| `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない。`web_search` は互換 API がサーバー側の `web_search` を動かすか)。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小)・`web_search` (行と同じ決まり) |
 | `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
@@ -1114,15 +1114,6 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 2. **今使えるか**: ツールの出し分け・読み上げ・文字起こしのマイク・音源の分離・画像と音楽の生成・チャットのモデルの一覧は、AI-Router が最後の巡回で届き、系統が `up` か `unknown` で、使う行が落ちていない (`rows` の `state`) ときだけ出します。AI-Router に届かない間は、どれも出しません。
 
 どちらも、URL かトークンが無ければ「何も出さない」です。届かない・遅いときも、巡回はほかの対象を待たせず (AI-Router への問い合わせは 2 秒で切るとよい)、ファイルの機能は止めません。トークンを AI-Router が知らない (401) ときは、前の答えを残さず、何も出しません。
-
-### 呼び手が守ること: 知らない種類は読み飛ばす
-
-AI-Router は系統 (`ServiceKind`) を足すことがあります (`search` は 0.3.0 から)。`GET /v1/capabilities` は、トークンの方針に系統があれば、その呼び手が知っているかどうかに関わらず `services` と `rows` に書きます (呼び手の版は分かりません)。**呼び手は、自分が知らない `kind` の項目を読み飛ばし、答えの残りを使ってください。** 知らない系統は、その呼び手に出す機能が無いので、無いのと同じです。答え全体を読めないことにして、AI-Router を落ちていると扱うのは誤りです。
-
-- **`ai-router-client` を使う呼び手**は、何もしなくてよい (0.3.0 の次の Release から)。`Capabilities` の `services` と `rows` は、知らない名前の `kind` の項目を落として読みます (`ai_contract::ai_services::deserialize_known_kinds`)。落とすのは知らない**名前**だけです。既知の系統の項目の欄が壊れているとき・`kind` が文字列でないときは、従来どおり読めない答えです (誤った答えを、新しい版の答えと取り違えないため)。
-- **自分で読む呼び手** (HTTP を直接呼ぶ・別の言語): `services[].kind` と `rows[].kind` が知らない名前なら、その項目だけを捨てます。`state`・`rows`・`up` などの欄の意味は系統ごとに同じです。`bundles` と `tools` には系統の名前は出ません。
-- 書く側は厳しいままです。トークンの方針 (`services`)・短いトークンの要求・管理の API は、知らない系統の名前を 400 で断ります (綴りの間違いを、黙って「何も許さない」にしないため)。緩いのは読む側だけです。
-- **限界**: これを持たない版 (`v0.2.0` の `ai-contract`) の呼び手は、`unknown variant` で `capabilities` 全体を読めません。その呼び手は、`search` を方針に持つトークンの答えを読めないので、`ai-contract` を 0.3.0 以降 (この読み方が入った Release) に上げるか、トークンの方針から `search` を外してください。AI-Router の側からは、呼び手の版が分からないので、答えを古い呼び手に合わせて削ることはしません。
 
 ### インデックスと検索 (段 C2)
 
