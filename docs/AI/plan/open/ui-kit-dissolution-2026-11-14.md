@@ -347,5 +347,5 @@ U4a (いつでも。F1 の前) ────────────────�
 | O3 RAG-System での置き場 | **案 A: 元の場所 (`apps/ui-kit/`) に戻す**。 |
 | U1h の ai-chat の新しい Release の版 | **`v0.2.0`**。`main` への push・タグ `v0.2.0`・Release の作成を許可する (ai-chat の `sskrc/ai-chat` のみ)。 |
 
-まだ聞いていない: U6 のアーカイブ・ui-kit の README の更新の push・秘密 `UI_KIT_ASSETS_TOKEN` の削除 (段の直前に聞く)。dev の実機に触る段の許可 (`ai-chat-dev`・`rag-system-dev` の作り直しは 2026-11-09 の許可の範囲と見なし、`ai-router-dev` は読むだけ)。U5 の時期 (F0 の完了後)。
+**2026-11-14 に利用者が許可した**: U6 のアーカイブ・ui-kit の README の更新の push・秘密 `UI_KIT_ASSETS_TOKEN` の削除 (段の直前に聞き直さない。アーカイブは削除ではない)。dev の実機に触る段の許可 (`ai-chat-dev`・`rag-system-dev` の作り直しは 2026-11-09 の許可の範囲と見なし、`ai-router-dev` は読むだけ)。U5 の時期 (F0 の完了後)。
 
