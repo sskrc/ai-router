@@ -49,7 +49,7 @@
    - 列 A: `~/Desktop/ai-router` の `apps/` (`chat/` を除く)・`setup/`・`deploy/`
    - 列 C: `~/Desktop/ai-router/chat/` (C0 の後)、D1 の後は `~/Desktop/ai-chat`
    - 列 R: `~/Desktop/RAG-System-2`
-   - 列 X: 実機の確かめ (dev のコンテナ) と、外のリポジトリ (`~/Desktop/ui-kit`・DiscordMCP)
+   - 列 X: 実機の確かめ (dev のコンテナ) と、外のリポジトリ (`~/Desktop/ui-kit`)
 3. **core に ● の付く段は、同時に 1 つだけ。** `rag-core` (`apps/backend-rs/core/`) の書きかけは、全部の Rust のビルドを落とす。
 4. **ひとりで流す段 (ほかの書く子を止めてから)**:
    - RN2 (クレートの名前を替えると、87 ファイルに及ぶ)
@@ -89,7 +89,6 @@
 - RN9: `sskrc/ui-kit` (非公開) を作り、`filter-repo` の写しを push する
 - D1: `sskrc/ai-chat` (非公開) を作り、`filter-repo` の写しを push する
 - タグと Release を作る (どのリポジトリでも)
-- G8: DiscordMCP のリポジトリ (`sskrc/DiscordTranscription`) を変える
 - K1 で gVisor が LXD の中で動かなかったとき: 分かったことを方針に書き、代わりの案を添えて聞く
 - 方針の「決めたこと」を変えたくなったとき
 
@@ -153,7 +152,6 @@ dev のコンテナ (`ai-router-dev`・`rag-system-dev`・新しく作る `ai-ch
 | T-G7 | G7 | chat-product-split | C | | opus | 仕様の文書と SDK は別の子に分けてよい |
 | T-S | S1・S2・S3 | chat-product-split | R | | opus | ★ |
 | T-S4 | S4 | chat-product-split | X | | sonnet | |
-| T-G8 | G8 | chat-product-split | X | | opus | 関門 (外のリポジトリ) |
 | T-A | A1・A2・A3 | chat-product-split | A | | opus | ★・A1 はひとりで |
 | T-V1 | V1 | chat-product-split | 読むだけ | | opus | |
 | T-V2 | V2 | chat-product-split | A・C | | sonnet | |
@@ -508,17 +506,6 @@ flock /tmp/claude-heavy.lock systemd-run --user --scope -q -p MemoryMax=9G -p Me
 
 `````markdown
 # タスク T-S4 (S4): RAG-System の dev の実機。ファイルの道具・確認待ちのカード・ask_user・メディアの道具・つなぎ直し・止める。置き場の CSV を会話のファイルにして `run_code` で図にし、その図をフォルダに保存する。`web_search`。チャットの失敗は `ai_chat_messages.tool_trace` が手がかり (RAG-System の記憶 `dev-live-measurement-recipe.md`)。
-`````
-
-### T-G8: DiscordMCP に組み込む (関門)
-
-`````markdown
-# タスク T-G8 (方針 chat-product-split-2026-11-07.md の G8) — 親が利用者の許可を取ったときだけ
-
-- `~/Desktop/DiscordMCP` (`sskrc/DiscordTranscription`) の `vc_scribe` の自前のループ (`agent.py`)・確認 (`approval.py`)・質問 (`ask.py`)・文脈の予算 (`ctxbudget.py`) を、ai-chat に置き換える。
-- Discord を読むツール (`discord_mcp/server.py` の MCP、38 個) は、Python の SDK の MCP の中継で、呼び手のツールにする。文字起こしのツール (`discord_mcp/scribe_tools.py`、20 個) は、Python の関数として登録する。
-- `vc_scribe` の Web UI に chat-ui を組み込み、確認の要るツールのカードを通す。`builtin` で使う組み込みツールを選び、選ばなかったものが出ないことを見る。
-- そのリポジトリの README と決まりに従う。コミットと push も許可の範囲か、親に確かめる。
 `````
 
 ### T-A: AI-Router から外す (★・A1 はひとりで)
