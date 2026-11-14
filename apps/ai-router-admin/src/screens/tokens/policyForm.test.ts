@@ -10,15 +10,10 @@ const wide = (): Policy => ({
   default_class: 'user_job',
   max_class: 'user_job',
   concurrency: { interactive: 8, user_job: 3, batch: 1 },
-  tools: { providers: { 'builtin:web': true, 'builtin:code': false, 'mcp:docs': true }, tools: { run_code: false } },
-  mcp_servers: ['docs'],
   files_bytes: 100 * 1024 * 1024,
   files_ttl_seconds: 7200,
   rate_per_minute: 120,
-  cors_origins: ['https://app.example.com'],
   admin: true,
-  skip_confirmation: true,
-  session_tokens_per_user: 8,
 })
 
 describe('the policy form', () => {
@@ -39,11 +34,19 @@ describe('the policy form', () => {
   it('reads a list typed in a box: lines and commas, no blank, no repeat', () => {
     expect(listOf(' a, b\n\nc ,a\n')).toEqual(['a', 'b', 'c'])
     expect(listOf('')).toEqual([])
-    const draft = { ...draftOf(emptyPolicy()), models: 'local, cloud\n*', toolsOff: 'run_code\nhttp_request', mcpServers: 'docs\ndocs' }
+    const draft = { ...draftOf(emptyPolicy()), models: 'local, cloud\n*' }
     const result = policyOf(draft)
     expect(result.ok && result.policy.models).toEqual(['local', 'cloud', '*'])
-    expect(result.ok && result.policy.tools.tools).toEqual({ run_code: false, http_request: false })
-    expect(result.ok && result.policy.mcp_servers).toEqual(['docs'])
+  })
+
+  /** The fields of the chat's token went to the chat server (chat-product-split-2026-11-07.md A1, A2): a token of AI-Router has none. */
+  it('has none of the chat server\'s fields: neither in the policy nor in the draft', () => {
+    const gone = ['tools', 'mcp_servers', 'cors_origins', 'skip_confirmation', 'session_tokens_per_user']
+    expect(Object.keys(emptyPolicy()).filter((field) => gone.includes(field))).toEqual([])
+    const draft = ['providers', 'toolsOff', 'mcpServers', 'corsOrigins', 'skipConfirmation', 'sessionTokensPerUser']
+    expect(Object.keys(draftOf(emptyPolicy())).filter((field) => draft.includes(field))).toEqual([])
+    const result = policyOf(draftOf(emptyPolicy()))
+    expect(result.ok && Object.keys(result.policy).filter((field) => gone.includes(field))).toEqual([])
   })
 
   it('lists the services in the router order whatever order they were chosen in', () => {
@@ -64,11 +67,5 @@ describe('the policy form', () => {
     const draft = draftOf(emptyPolicy())
     expect(policyOf({ ...draft, defaultClass: 'interactive', maxClass: 'batch' })).toEqual({ ok: false, problems: { defaultClass: 'class_order' } })
     expect(policyOf({ ...draft, defaultClass: 'batch', maxClass: 'interactive' }).ok).toBe(true)
-  })
-
-  it('switches a tool off and leaves a tool that was only named as on', () => {
-    const policy = { ...emptyPolicy(), tools: { providers: {}, tools: { a: false, b: true } } }
-    const result = policyOf(draftOf(policy))
-    expect(result.ok && result.policy.tools.tools).toEqual({ a: false })
   })
 })

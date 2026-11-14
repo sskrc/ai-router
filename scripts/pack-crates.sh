@@ -6,7 +6,7 @@
 #
 # The tarball unpacks to ai-router/, laid out as this repository is (ai-contract
 # reads deploy/ai-services.json by a relative path), and is its own workspace.
-# The chat's crates (chat/: ai-host-contract and the rest) are not in it: they are
+# The chat's crates (ai-host-contract and the rest) are not in it: they are
 # released by the chat's repository, sskrc/ai-chat (D1 of
 # chat-product-split-2026-11-07.md). v0.2.0 was the last tarball with
 # ai-host-contract (ai-router-release-v0.3.0-2026-11-09.md).

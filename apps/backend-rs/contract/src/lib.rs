@@ -15,7 +15,6 @@ pub mod music;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod thinking;
-pub mod tool_policy;
 pub mod transcription;
 pub mod user_jobs;
 

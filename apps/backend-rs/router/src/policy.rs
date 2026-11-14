@@ -1,8 +1,7 @@
 //! What a token may do (ai-router-2026-11-01.md section 5).
 //!
 //! Every field of the table is here, the ones nothing reads yet included: the
-//! router's later steps (the compatible API, the windows, the turns, the file
-//! store) read the policy, they do not add to it. A policy file may leave
+//! router's later steps (the compatible API, the windows, the file store) read the policy, they do not add to it. A policy file may leave
 //! fields out; what is left out is what the token is not given (nothing
 //! listed, no files, no hosted APIs), except the numbers, which have a plain
 //! default.
@@ -12,7 +11,6 @@ use ai_router_client::extensions::class_name;
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::{row_reach, AiEndpoint, RowReach};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// The kinds of service a policy lists (`Policy::services`): `ai_router_core`'s, which
 /// the client and the app read too.
@@ -21,41 +19,6 @@ pub use ai_router_core::ai_services::ServiceKind;
 /// How many calls of each class the token may have running at once: the client's
 /// type, which the capabilities answer carries.
 pub use ai_router_client::Concurrency;
-
-/// The built-in tools' providers (`builtin:<name>`), as the plan names them
-/// (section 7). An external MCP server is `mcp:<server>`.
-pub const BUILTIN_PROVIDERS: [&str; 7] = ["files", "photos", "media", "web", "generate", "code", "agent"];
-
-/// Which tools a token may call, in two steps: a provider is on or off, and a
-/// tool of an enabled provider can then be switched off. A provider the policy
-/// does not name is off; a tool it does not name follows its provider.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ToolPolicy {
-    /// `builtin:web`, `mcp:<server>`: on or off.
-    #[serde(default)]
-    pub providers: BTreeMap<String, bool>,
-    /// A tool's name: `false` switches it off under an enabled provider. A
-    /// `true` does not switch a tool on under a provider that is off.
-    #[serde(default)]
-    pub tools: BTreeMap<String, bool>,
-}
-
-impl ToolPolicy {
-    pub fn provider_allowed(&self, provider: &str) -> bool {
-        self.providers.get(provider).copied().unwrap_or(false)
-    }
-
-    pub fn tool_allowed(&self, provider: &str, tool: &str) -> bool {
-        self.provider_allowed(provider) && self.tools.get(tool).copied().unwrap_or(true)
-    }
-
-    /// Every built-in provider with whether it is on: what the token sees of
-    /// its tools.
-    pub fn builtin_providers(&self) -> BTreeMap<String, bool> {
-        BUILTIN_PROVIDERS.iter().map(|name| (format!("builtin:{name}"), self.provider_allowed(&format!("builtin:{name}")))).collect()
-    }
-}
 
 /// A token's policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,11 +46,6 @@ pub struct Policy {
     pub max_class: LeaseClass,
     #[serde(default)]
     pub concurrency: Concurrency,
-    #[serde(default)]
-    pub tools: ToolPolicy,
-    /// The external MCP servers the token may use.
-    #[serde(default)]
-    pub mcp_servers: Vec<String>,
     /// How much the token may keep in the file store, in bytes; 0 is none.
     #[serde(default)]
     pub files_bytes: u64,
@@ -96,26 +54,10 @@ pub struct Policy {
     pub files_ttl_seconds: u64,
     #[serde(default = "Policy::default_rate")]
     pub rate_per_minute: u32,
-    /// The origins (`https://app.example.com`) a page may call from; none by
-    /// default.
-    #[serde(default)]
-    pub cors_origins: Vec<String>,
     /// Whether the token may read the router's own state (`/admin/...`): what
     /// the arbiter holds, for the dashboard. Not for an app.
     #[serde(default)]
     pub admin: bool,
-    /// Whether the token's caller may have the turn run what asks first
-    /// without a click: `approval_mode: full`, and the keys of `always_allow`.
-    /// Not by default: whether to trust a caller with that is the operator's
-    /// choice for each token (ai-router-security-review-2026-11-01.md RS-2). A
-    /// request for it from a token without it is refused by code.
-    #[serde(default)]
-    pub skip_confirmation: bool,
-    /// How many short tokens one end user of the app may have that have not ended: a screen that asks
-    /// for a new one over and over is told no (429 `too_many_session_tokens`) until one ends
-    /// (ai-router-security-review-2026-11-01.md RS-9).
-    #[serde(default = "Policy::default_session_tokens_per_user")]
-    pub session_tokens_per_user: u32,
 }
 
 impl Default for Policy {
@@ -124,7 +66,7 @@ impl Default for Policy {
     }
 }
 
-/// The longest id, name or origin a policy may list.
+/// The longest id or name a policy may list.
 const MAX_NAME_CHARS: usize = 128;
 /// The most entries one list of a policy may have.
 const MAX_LIST: usize = 256;
@@ -139,15 +81,12 @@ impl Policy {
     fn default_rate() -> u32 {
         600
     }
-    fn default_session_tokens_per_user() -> u32 {
-        32
-    }
 
     /// A policy as an admin wrote it, checked. A file that gives `max_class`
     /// and no `default_class` means the class it caps at: the default of a
     /// token that may not be `interactive` is not `interactive`.
     pub fn parse(text: &str) -> Result<Self> {
-        let not_a_policy = |error: serde_json::Error| Error::Invalid(format!("the policy is not a policy: {error}"));
+        let not_a_policy = |error: serde_json::Error| Error::Invalid(crate::util::say_where_it_went(format!("the policy is not a policy: {error}")));
         let mut written: serde_json::Value = serde_json::from_str(text).map_err(not_a_policy)?;
         if let Some(fields) = written.as_object_mut() {
             if let Some(max_class) = fields.get("max_class").cloned() {
@@ -163,7 +102,6 @@ impl Policy {
     pub fn validate(&self) -> Result<()> {
         let mut problems: Vec<String> = Vec::new();
         check_names("models", &self.models, &mut problems);
-        check_names("mcp_servers", &self.mcp_servers, &mut problems);
         if self.default_class < self.max_class {
             problems.push(format!(
                 "default_class: {} is more urgent than max_class {}",
@@ -171,29 +109,11 @@ impl Policy {
                 class_name(self.max_class)
             ));
         }
-        for (field, provider) in self.tools.providers.keys().map(|key| ("tools.providers", key)).chain(self.tools.tools.keys().map(|key| ("tools.tools", key))) {
-            if field == "tools.providers" && !is_provider_name(provider) {
-                problems.push(format!("{field}: {provider:?} is neither builtin:<one of {}> nor mcp:<server>", BUILTIN_PROVIDERS.join(", ")));
-            } else if provider.trim().is_empty() || provider.chars().count() > MAX_NAME_CHARS || provider.chars().any(char::is_control) {
-                problems.push(format!("{field}: {provider:?} is not a name"));
-            }
-        }
         if self.files_bytes > 0 && self.files_ttl_seconds == 0 {
             problems.push("files_ttl_seconds: a file store without a time to keep files".to_string());
         }
         if self.rate_per_minute == 0 {
             problems.push("rate_per_minute: 0 would refuse every request".to_string());
-        }
-        if self.session_tokens_per_user == 0 {
-            problems.push("session_tokens_per_user: 0 would let no short token be made".to_string());
-        }
-        if self.cors_origins.len() > MAX_LIST {
-            problems.push(format!("cors_origins: more than {MAX_LIST} entries"));
-        }
-        for origin in &self.cors_origins {
-            if !is_origin(origin) {
-                problems.push(format!("cors_origins: {origin:?} is not an origin (https://host[:port], no path)"));
-            }
         }
         if problems.is_empty() {
             Ok(())
@@ -252,29 +172,6 @@ fn check_names(field: &str, entries: &[String], problems: &mut Vec<String>) {
             problems.push(format!("{field}: {entry:?} is not a name"));
         }
     }
-}
-
-fn is_provider_name(name: &str) -> bool {
-    match name.split_once(':') {
-        Some(("builtin", provider)) => BUILTIN_PROVIDERS.contains(&provider),
-        Some(("mcp", server)) => !server.trim().is_empty() && server.chars().count() <= MAX_NAME_CHARS && !server.chars().any(char::is_control),
-        _ => false,
-    }
-}
-
-/// `scheme://host[:port]`, http or https, nothing after it.
-fn is_origin(text: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(text) else {
-        return false;
-    };
-    matches!(parsed.scheme(), "http" | "https")
-        && parsed.host().is_some()
-        && parsed.path() == "/"
-        && parsed.query().is_none()
-        && parsed.fragment().is_none()
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && !text.ends_with('/')
 }
 
 #[cfg(test)]
@@ -339,28 +236,14 @@ mod tests {
     fn a_bad_policy_is_refused_with_every_problem() {
         let error = Policy::parse(
             r#"{"default_class": "interactive", "max_class": "batch", "rate_per_minute": 0,
-                "cors_origins": ["https://app.example.com/path", "ftp://x"],
-                "tools": {"providers": {"builtin:nope": true, "web": true}},
                 "files_bytes": 10, "files_ttl_seconds": 0, "models": [""]}"#,
         )
         .unwrap_err()
         .to_string();
-        for part in ["default_class", "rate_per_minute", "cors_origins", "builtin:nope", "\"web\"", "files_ttl_seconds", "models"] {
+        for part in ["default_class", "rate_per_minute", "files_ttl_seconds", "models"] {
             assert!(error.contains(part), "{part} missing from: {error}");
         }
         assert!(Policy::parse(r#"{"modles": []}"#).is_err(), "a field it does not know is refused");
         assert!(Policy::parse(r#"{"services": ["llm", "weather"]}"#).is_err());
-        assert!(Policy::parse(r#"{"cors_origins": ["https://app.example.com:8443"]}"#).is_ok());
-    }
-
-    #[test]
-    fn a_tool_follows_its_provider_and_can_be_switched_off_under_it() {
-        let policy = Policy::parse(r#"{"tools": {"providers": {"builtin:web": true, "mcp:docs": false}, "tools": {"http_request": false, "run_code": true}}}"#).unwrap();
-        assert!(policy.tools.tool_allowed("builtin:web", "web_search"));
-        assert!(!policy.tools.tool_allowed("builtin:web", "http_request"));
-        assert!(!policy.tools.tool_allowed("builtin:code", "run_code"), "a tool is not switched on under a provider that is off");
-        assert!(!policy.tools.provider_allowed("mcp:docs"));
-        assert_eq!(policy.tools.builtin_providers().get("builtin:web"), Some(&true));
-        assert_eq!(policy.tools.builtin_providers().len(), BUILTIN_PROVIDERS.len());
     }
 }

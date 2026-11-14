@@ -1532,8 +1532,8 @@ mod tests {
     /// workspace kills everything of its uid when it ends, and each product
     /// claims its uids in a place of its own, so one pool on one machine would
     /// let either kill the other's converters. The chat's numbers are written
-    /// here; while the chat's tree is in this repository, they are read from
-    /// its `base/src/converter.rs` too (after D1, `skipped`).
+    /// here (its repository, sskrc/ai-chat, writes them too: nothing here can
+    /// read it).
     #[test]
     fn the_pool_is_not_the_chats() {
         const CHATS: std::ops::Range<u32> = 3_100_000..3_100_000 + 4096;
@@ -1542,16 +1542,6 @@ mod tests {
         assert!(!is_pool_uid(CHATS.start) && !is_pool_uid(CHATS.end - 1));
         assert!(is_pool_uid(CONVERTER_UID_BASE) && is_pool_uid(CONVERTER_UID_BASE + CONVERTER_UID_COUNT - 1));
         assert!(!is_pool_uid(CONVERTER_UID_BASE + CONVERTER_UID_COUNT));
-        let Some(text) = crate::guards::chat_base_source("converter.rs") else { return };
-        let number = |name: &str| -> u32 {
-            let line = text
-                .lines()
-                .find_map(|line| line.trim().strip_prefix(&format!("pub const {name}: u32 = ")).map(str::to_string))
-                .unwrap_or_else(|| panic!("the chat's converter.rs has no `pub const {name}: u32`: change this test"));
-            line.trim_end_matches(';').replace('_', "").parse().unwrap_or_else(|error| panic!("the chat's {name} is {line}: {error}"))
-        };
-        let theirs = number("CONVERTER_UID_BASE")..number("CONVERTER_UID_BASE") + number("CONVERTER_UID_COUNT");
-        assert_eq!(theirs, CHATS, "the chat's pool is not the one written here: write its numbers here");
     }
 
     /// As root, a converter becomes the converter user (here `nobody`, the

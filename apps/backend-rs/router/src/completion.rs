@@ -33,7 +33,7 @@ use crate::models::{self, Target};
 use crate::policy::ServiceKind;
 use ai_router_client::extensions::{self, class_name, class_of};
 use crate::openai_wire;
-use crate::tokens::{end_user_name, TokenRecord};
+use crate::tokens::end_user_name;
 use crate::web_search;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowConfig, WindowPermit, Windows};
@@ -229,17 +229,15 @@ impl Serving {
 }
 
 /// Who within its token a request is for: `X-AI-End-User`, else the body's
-/// (OpenAI's `user`, Anthropic's `metadata.user_id`). A short token stands for
-/// one end user, and that is its user whatever the request names. The name
-/// decides only whose turn a call takes within the token's share
-/// (`llm_slots::Caller`) and which row a bundle keeps it on.
-fn end_user_of(headers: &HeaderMap, request: &ChatRequest, token: &TokenRecord) -> Result<Option<String>, ApiError> {
-    let named = match headers.get(extensions::END_USER) {
+/// (OpenAI's `user`, Anthropic's `metadata.user_id`). The name decides only whose
+/// turn a call takes within the token's share (`llm_slots::Caller`) and which row
+/// a bundle keeps it on.
+fn end_user_of(headers: &HeaderMap, request: &ChatRequest) -> Result<Option<String>, ApiError> {
+    match headers.get(extensions::END_USER) {
         // The header is the extension's own: a name it cannot take is refused.
-        Some(value) => Some(value.to_str().ok().and_then(end_user_name).ok_or_else(|| invalid("invalid_end_user"))?),
-        None => request.end_user.clone(),
-    };
-    Ok(token.end_user_for(named.as_deref()).map(str::to_string))
+        Some(value) => Ok(Some(value.to_str().ok().and_then(end_user_name).ok_or_else(|| invalid("invalid_end_user"))?)),
+        None => Ok(request.end_user.clone()),
+    }
 }
 
 /// `X-AI-Prefer-Row`: the row a caller would have its bundle's request go to,
@@ -405,7 +403,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
     if let Some(sealer) = &sealer {
         web_search::open(&mut request.messages, &request.searches, sealer, &token.id)?;
     }
-    let end_user = end_user_of(&headers, &request, &token)?;
+    let end_user = end_user_of(&headers, &request)?;
     let preferred = preferred_row(&headers)?;
     // A reply given whole has no stream to tell the wait in.
     let wait_events = wants_wait_events(&headers)? && request.stream;

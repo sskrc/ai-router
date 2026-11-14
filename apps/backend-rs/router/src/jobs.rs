@@ -7,7 +7,7 @@
 //! the files it made (`files`, kept for the token like its uploads). Only the
 //! token that asked reads it. The router keeps no job across a restart that
 //! it was running: the record says it failed, and the caller asks again
-//! ("what the router leaves is the settings, tokens, cards and the file
+//! ("what the router leaves is the settings, tokens and the file
 //! store", section 4).
 
 use crate::db::Db;

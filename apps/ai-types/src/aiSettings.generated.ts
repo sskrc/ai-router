@@ -165,8 +165,6 @@ label?: string,
  */
 members: Array<string>, };
 
-export type ToolPolicy = { providers: { [key in string]: boolean }, tools: { [key in string]: boolean }, };
-
 export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding";
 
 export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "benchmark" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models";

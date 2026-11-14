@@ -41,9 +41,8 @@ AI_ROUTER_PUBLIC_URL|c|http://$PUBLIC_BIND_ADDRESS:$AI_ROUTER_PORT|AI-Router の
 AI_ROUTER_ADMIN_PUBLIC|c|false|管理画面 (/ui/) と管理の API (/admin/) も外に出すか。既定の false では外からは 404 (管理は、コンテナの中の 127.0.0.1 から)。外から管理するなら true。どちらも管理のトークンが要る
 AI_ROUTER_LISTEN_PORT|c|8700|AI-Router がコンテナの 127.0.0.1 で待ち受けるポート (Caddy と、コンテナの中の管理コマンドが使う。ループバックの番が root と Caddy だけに絞る)
 AI_ROUTER_DATA_DIR|c|$AI_CONTAINER_DATA_DIR/router|AI-Router のデータの場所 (router.db とファイルの仮置き。絶対パス。変換用の子からは見えなくする)
-AI_ROUTER_SEARXNG_URL|c||運用者が自分で用意した SearXNG の URL (http・https。JSON の答え search.formats の json が要る)。書くと、この機械に Docker と SearXNG を入れず (INSTALL_SEARXNG の既定が false になる)、AI-Router の Web 検索 (search・サーバー側の web_search・ターンの web_search) がこれを使う。空なら INSTALL_SEARXNG が入れる SearXNG
-AI_ROUTER_YT_DLP|c|false|AI-Router のターンに yt-dlp のツール (yt_dlp_info / yt_dlp_search / yt_dlp_download) を出すか。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く
-AI_ROUTER_EXTRA_TOML|c||ai-router.toml の末尾にそのまま足す TOML ([groups.gpu1] の vram_mb、[harness] の mcp_servers・mcp_roots・mcp_timeout_seconds、[turns] の code_sandbox・http_request、[arbiter] など。docs/ai-router.md)
+AI_ROUTER_SEARXNG_URL|c||運用者が自分で用意した SearXNG の URL (http・https。JSON の答え search.formats の json が要る)。書くと、この機械に Docker と SearXNG を入れず (INSTALL_SEARXNG の既定が false になる)、AI-Router の Web 検索 (search・サーバー側の web_search) がこれを使う。空なら INSTALL_SEARXNG が入れる SearXNG
+AI_ROUTER_EXTRA_TOML|c||ai-router.toml の末尾にそのまま足す TOML ([groups.gpu1] の vram_mb、[arbiter]、[files]、[upscale] など。docs/ai-router.md)
 AI_ROUTER_APP_TOKENS|c||セットアップが作るアプリのトークン。<名前>:<型> をカンマで区切る (名前は運用者が付ける。型は app = アプリが自分の仕事で呼ぶ、index = アプリの背景のワーカーが呼ぶ短い範囲。例 my-app:app,my-app-index:index)。作ったトークンはコンテナの /etc/ai-router/tokens/ に (root の 0600)、アプリへは ./ai-router-setup.sh tokens <名前> で渡す (docs/connect-apps.md)
 INSTALL_AI_WORKER|c|true|AI サービス個別スイッチ (INSTALL_AI_*) の一括既定値
 INSTALL_AI_YOMITOKU|c|$INSTALL_AI_WORKER|OCR サービス ai-yomitoku を有効化 (ポートは deploy/ai-services.json)

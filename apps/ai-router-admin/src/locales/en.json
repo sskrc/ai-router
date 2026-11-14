@@ -44,7 +44,7 @@
     },
     "tokens": {
       "title": "Tokens",
-      "lead": "Make one for each caller of the AI-Router. Its policy sets the models and services it may use, how urgent its calls may be, how many at once, its tools, and its files.",
+      "lead": "Make one for each caller of the AI-Router. Its policy sets the models and services it may use, how urgent its calls may be, how many at once, and its files.",
       "new": "New token",
       "newTitle": "New token",
       "editTitle": "Policy of {{name}}",
@@ -58,7 +58,6 @@
       "revokedAt": "Revoked {{when}}",
       "adminChip": "Admin",
       "externalChip": "May use hosted APIs",
-      "skipChip": "May skip confirmation",
       "classChip": "Most urgent: {{class}}",
       "edit": "Edit the policy of {{name}}",
       "revoke": "Revoke {{name}}",
@@ -78,9 +77,7 @@
       "sections": {
         "access": "What it may use",
         "urgency": "Urgency and numbers",
-        "tools": "Tools",
-        "files": "File store",
-        "pages": "Calls from a page"
+        "files": "File store"
       },
       "models": {
         "label": "Models and bundles",
@@ -108,11 +105,6 @@
         "label": "Hosted APIs",
         "on": "May use rows on hosted APIs such as OpenAI and Anthropic",
         "hint": "When on, what this token sends leaves the operator's network."
-      },
-      "skip": {
-        "label": "Skipping confirmation",
-        "on": "The caller may have cards run without a click (approval_mode: full, always_allow)",
-        "hint": "The caller of a token with this on can run tools that send data out, change files or run code with no click. Give it only to the token of a caller you trust (your own server). A short token made from it has it too, unless the app narrows it to false."
       },
       "admin": {
         "label": "Admin rights",
@@ -148,31 +140,6 @@
         "label": "Requests per minute",
         "hint": "A request past this is refused with 429."
       },
-      "sessionTokens": {
-        "label": "Short tokens per user",
-        "hint": "How many short tokens one user may hold that have not ended. A request past this is refused with 429 (default 32)."
-      },
-      "providers": {
-        "label": "Providers of built-in tools",
-        "hint": "The tools of a provider that is not checked cannot be used.",
-        "kinds": {
-          "files": "Files",
-          "photos": "Photos",
-          "media": "Audio and video",
-          "web": "Web",
-          "generate": "Generation",
-          "code": "Code execution",
-          "agent": "Sub-agents"
-        }
-      },
-      "toolsOff": {
-        "label": "Tools switched off",
-        "hint": "Names of tools to refuse under an enabled provider, one to a line."
-      },
-      "mcp": {
-        "label": "External MCP servers it may use",
-        "hint": "Server names, one to a line."
-      },
       "filesMb": {
         "label": "File store size (MiB)",
         "hint": "0 keeps no files."
@@ -180,10 +147,6 @@
       "ttl": {
         "label": "Seconds a file is kept",
         "hint": "A file is removed once this long has passed."
-      },
-      "cors": {
-        "label": "Origins that may call",
-        "hint": "Origins a browser page may call from, as https://app.example.com, one to a line. Empty allows none."
       },
       "problems": {
         "whole_number": "Write a whole number, 0 or more.",

@@ -62,12 +62,14 @@ impl Env {
     }
 
     pub fn configured(rows: Value, configure: impl FnOnce(&mut Serving)) -> Self {
-        Self::built(rows, Default::default(), Default::default(), configure)
-    }
-
-    /// A router whose turn API is held to `turns` (the operator's `[turns]`).
-    pub fn with_turns(rows: Value, turns: crate::config::TurnsConfig) -> Self {
-        Self::built(rows, turns, Default::default(), |_| {})
+        let db = Db::open_in_memory();
+        if rows.as_array().is_some_and(|rows| !rows.is_empty()) {
+            crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
+        }
+        let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default());
+        configure(&mut serving);
+        let state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
+        Self { app: api::router(state.clone()), state, db }
     }
 
     /// A router over the endpoint table `rows` whose file store is held to
@@ -78,23 +80,6 @@ impl Env {
         env.state.files = crate::files::FileStore::new(env.db.clone(), root, files);
         env.app = api::router(env.state.clone());
         env
-    }
-
-    /// A router whose harness is given what `[harness]` says.
-    pub fn with_harness(rows: Value, harness: crate::config::HarnessConfig) -> Self {
-        Self::built(rows, Default::default(), harness, |_| {})
-    }
-
-    fn built(rows: Value, turns: crate::config::TurnsConfig, harness: crate::config::HarnessConfig, configure: impl FnOnce(&mut Serving)) -> Self {
-        let db = Db::open_in_memory();
-        if rows.as_array().is_some_and(|rows| !rows.is_empty()) {
-            crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
-        }
-        let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default());
-        configure(&mut serving);
-        let mut state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
-        state.turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), turns, &harness, Vec::new());
-        Self { app: api::router(state.clone()), state, db }
     }
 
     /// A token with `policy`, its secret.

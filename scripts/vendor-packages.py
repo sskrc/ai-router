@@ -7,12 +7,11 @@ whose asset is a package's tarball (`sskrc-<name>-<version>.tgz`), the one table
 
 An app of a workspace that uses one names it by its version
 (`"@sskrc/ui-kit": "0.2.0"`), which is also what a package of this repository
-says of it in the tarball `pnpm pack` writes (chat-ui's, to the apps that take
-chat-ui). The package.json at the root of each workspace (this one's, and
-`chat/`'s, a workspace of its own: chat-product-split-2026-11-07.md C0) has a
-`pnpm.overrides` that points the name at the tarball scripts/assets-dist.py puts
-under vendor/ (from `chat/`, `file:../vendor/...`). A version raised in the
-manifest (its row's `path` and `asset`, then `assets-dist.py pin`) moves both by
+says of it in the tarball `pnpm pack` writes. The package.json at the root of
+each workspace (this one's: the chat's, which had a workspace of its own here, went to
+sskrc/ai-chat, chat-product-split-2026-11-07.md A1) has a `pnpm.overrides` that points
+the name at the tarball scripts/assets-dist.py puts under vendor/ (`file:vendor/...`).
+A version raised in the manifest (its row's `path` and `asset`, then `assets-dist.py pin`) moves both by
 
   scripts/vendor-packages.py write      write them into the package.json files
   scripts/vendor-packages.py check      exit 1 when they are not what the manifests say
@@ -26,9 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # The workspaces: (the directory of its package.json, how a path from the root of
-# this repository reads from there). `chat/` is a tree of a repository of its own
-# in the making (D1), which reads vendor/ from the one above it until then.
-WORKSPACES = [(ROOT, ""), (ROOT / "chat", "../")]
+# this repository reads from there).
+WORKSPACES = [(ROOT, "")]
 TARBALL = re.compile(r"sskrc-(.+)-(\d+\.\d+\.\d+)\.tgz")
 SECTIONS = ("dependencies", "devDependencies", "peerDependencies")
 

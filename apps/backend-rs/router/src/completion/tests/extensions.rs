@@ -5,7 +5,7 @@
 //! stream is passed over by the families' own SDKs.
 
 use super::*;
-use crate::tokens::{TokenRecord, MAX_END_USER_CHARS};
+use crate::tokens::MAX_END_USER_CHARS;
 use tokio::task::JoinHandle;
 
 /// The row `id` of the table, as the slots know it.
@@ -165,20 +165,17 @@ fn the_bodys_fields_name_an_end_user_or_none() {
     }
 }
 
-/// The header goes before the body; a short token's end user is its own,
-/// whatever the request names.
+/// The header goes before the body.
 #[test]
-fn the_end_user_is_the_headers_the_bodys_or_the_short_tokens_own() {
-    let token = |end_user: Option<&str>| TokenRecord { id: "t".into(), name: "app".into(), policy: Policy::parse("{}").unwrap(), created_at: 0, revoked_at: None, end_user: end_user.map(str::to_string) };
+fn the_end_user_is_the_headers_or_the_bodys() {
     let mut headers = HeaderMap::new();
     headers.insert("x-ai-end-user", HeaderValue::from_static(" bob "));
     let mut request = ChatRequest::new("m".into());
     request.end_user = Some("carol".into());
-    let named = |headers: &HeaderMap, request: &ChatRequest, token: &TokenRecord| end_user_of(headers, request, token).ok().expect("a name it takes");
-    assert_eq!(named(&headers, &request, &token(None)).as_deref(), Some("bob"), "the header, trimmed");
-    assert_eq!(named(&HeaderMap::new(), &request, &token(None)).as_deref(), Some("carol"));
-    assert_eq!(named(&HeaderMap::new(), &ChatRequest::new("m".into()), &token(None)), None);
-    assert_eq!(named(&headers, &request, &token(Some("alice"))).as_deref(), Some("alice"), "a short token's own");
+    let named = |headers: &HeaderMap, request: &ChatRequest| end_user_of(headers, request).ok().expect("a name it takes");
+    assert_eq!(named(&headers, &request).as_deref(), Some("bob"), "the header, trimmed");
+    assert_eq!(named(&HeaderMap::new(), &request).as_deref(), Some("carol"));
+    assert_eq!(named(&HeaderMap::new(), &ChatRequest::new("m".into())), None);
 }
 
 // --------------------------------------------------------- R2: the row named

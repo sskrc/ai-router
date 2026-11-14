@@ -13,11 +13,10 @@
 //! 12 random bytes, then the result (`Found` as JSON) under ChaCha20-Poly1305
 //! with its 16-byte tag. The key is derived from the database's
 //! `content_key` (`Db::content_key`) with HKDF-SHA256 for this use alone, so
-//! the key of another sealed thing, and the key that signs short tokens, are
-//! never this one. The additional data, which the tag covers and the text does
+//! the key of another sealed thing is never this one. The additional data, which the tag covers and the text does
 //! not carry, is the version, the token's id and the id of the
 //! `server_tool_use` the result answers: a result reads back only for the
-//! token that searched (a short token stands for its token) and under the call
+//! token that searched and under the call
 //! it answered. The tag is the signature: a text changed anywhere, cut, put
 //! under another call or sent with another token does not open, and the
 //! request is refused (`invalid_encrypted_content`), as Anthropic's API

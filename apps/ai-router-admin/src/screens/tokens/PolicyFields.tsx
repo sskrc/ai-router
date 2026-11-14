@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import RowField from '../../components/RowField'
 import SelectMenu from '@sskrc/ui-kit/components/SelectMenu'
 import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu'
-import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from '../../api/types'
+import { CLASSES, SERVICE_KINDS } from '../../api/types'
 import type { LeaseClass, ServiceKind } from '../../api/types'
 import type { FieldProblem, PolicyDraft, PolicyField } from './policyForm'
 import styles from './PolicyFields.module.css'
@@ -12,8 +12,8 @@ type Problems = Partial<Record<PolicyField, FieldProblem>>
 
 /**
  * A token's policy (ai-router-2026-11-01.md section 5) as a form: what it may
- * use, how urgent its calls may be and how many at once, which tools, how much
- * it may keep, and where a page may call from. The router checks it again; the
+ * use, how urgent its calls may be and how many at once, and how much it may
+ * keep. The router checks it again; the
  * fields that cannot be read at all are marked here, each with its own
  * sentence.
  */
@@ -25,8 +25,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
   const classOptions: SelectMenuOption<LeaseClass>[] = CLASSES.map((value) => ({ value, label: t(`admin.policy.classes.${value}.label`), meta: t(`admin.policy.classes.${value}.meta`) }))
   const problemText = (field: PolicyField) => (problems[field] ? <span className={styles.problem} role="alert">{t(`admin.policy.problems.${problems[field]}`)}</span> : undefined)
   const toggleService = (kind: ServiceKind) => set({ services: draft.services.includes(kind) ? draft.services.filter((one) => one !== kind) : [...draft.services, kind] })
-  const toggleProvider = (key: string) => set({ providers: { ...draft.providers, [key]: !draft.providers[key] } })
-  const number = (field: 'ratePerMinute' | 'sessionTokensPerUser' | 'filesTtlSeconds' | 'filesMb') => (
+  const number = (field: 'ratePerMinute' | 'filesTtlSeconds' | 'filesMb') => (
     <input id={id(field)} type="text" inputMode="decimal" className="glass-input" value={draft[field]} aria-invalid={problems[field] ? true : undefined} onChange={(event) => set({ [field]: event.target.value })} />
   )
   const concurrency = (cls: LeaseClass) => (
@@ -60,12 +59,6 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
               {t('admin.policy.external.on')}
             </label>
           </RowField>
-          <RowField wide label={t('admin.policy.skip.label')} hint={t('admin.policy.skip.hint')}>
-            <label className={styles.check}>
-              <input type="checkbox" checked={draft.skipConfirmation} onChange={(event) => set({ skipConfirmation: event.target.checked })} />
-              {t('admin.policy.skip.on')}
-            </label>
-          </RowField>
           <RowField wide label={t('admin.policy.admin.label')} hint={t('admin.policy.admin.hint')}>
             <label className={styles.check}>
               <input type="checkbox" checked={draft.admin} onChange={(event) => set({ admin: event.target.checked })} />
@@ -91,29 +84,6 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         </div>
         <div className={styles.grid}>
           <RowField label={t('admin.policy.rate.label')} htmlFor={id('ratePerMinute')} hint={problemText('ratePerMinute') ?? t('admin.policy.rate.hint')}>{number('ratePerMinute')}</RowField>
-          <RowField label={t('admin.policy.sessionTokens.label')} htmlFor={id('sessionTokensPerUser')} hint={problemText('sessionTokensPerUser') ?? t('admin.policy.sessionTokens.hint')}>{number('sessionTokensPerUser')}</RowField>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby={id('tools')}>
-        <h3 id={id('tools')} className={styles.heading}>{t('admin.policy.sections.tools')}</h3>
-        <div className={styles.grid}>
-          <RowField wide label={t('admin.policy.providers.label')} hint={t('admin.policy.providers.hint')}>
-            <div className={styles.checks} role="group" aria-label={t('admin.policy.providers.label')}>
-              {BUILTIN_PROVIDERS.map((name) => (
-                <label key={name} className={styles.check}>
-                  <input type="checkbox" checked={Boolean(draft.providers[`builtin:${name}`])} onChange={() => toggleProvider(`builtin:${name}`)} />
-                  {t(`admin.policy.providers.kinds.${name}`)}
-                </label>
-              ))}
-            </div>
-          </RowField>
-          <RowField wide label={t('admin.policy.toolsOff.label')} htmlFor={id('toolsOff')} hint={t('admin.policy.toolsOff.hint')}>
-            <textarea id={id('toolsOff')} className={`glass-input ${styles.lines}`} rows={2} spellCheck={false} value={draft.toolsOff} onChange={(event) => set({ toolsOff: event.target.value })} />
-          </RowField>
-          <RowField wide label={t('admin.policy.mcp.label')} htmlFor={id('mcp')} hint={t('admin.policy.mcp.hint')}>
-            <textarea id={id('mcp')} className={`glass-input ${styles.lines}`} rows={2} spellCheck={false} value={draft.mcpServers} onChange={(event) => set({ mcpServers: event.target.value })} />
-          </RowField>
         </div>
       </section>
 
@@ -122,15 +92,6 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         <div className={styles.grid}>
           <RowField label={t('admin.policy.filesMb.label')} htmlFor={id('filesMb')} hint={problemText('filesMb') ?? t('admin.policy.filesMb.hint')}>{number('filesMb')}</RowField>
           <RowField label={t('admin.policy.ttl.label')} htmlFor={id('filesTtlSeconds')} hint={problemText('filesTtlSeconds') ?? t('admin.policy.ttl.hint')}>{number('filesTtlSeconds')}</RowField>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby={id('pages')}>
-        <h3 id={id('pages')} className={styles.heading}>{t('admin.policy.sections.pages')}</h3>
-        <div className={styles.grid}>
-          <RowField wide label={t('admin.policy.cors.label')} htmlFor={id('cors')} hint={t('admin.policy.cors.hint')}>
-            <textarea id={id('cors')} className={`glass-input ${styles.lines}`} rows={2} spellCheck={false} placeholder="https://app.example.com" value={draft.corsOrigins} onChange={(event) => set({ corsOrigins: event.target.value })} />
-          </RowField>
         </div>
       </section>
     </div>

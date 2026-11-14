@@ -748,7 +748,7 @@ impl LlmClient {
             ask: ThinkingAsk::default(),
             level: None,
             options: CallOptions::default(),
-            drafted: Drafted::harness_files(),
+            drafted: Drafted::default(),
             system_messages: ant::SystemMessages::Joined,
         }
     }
@@ -765,8 +765,7 @@ impl LlmClient {
     }
 
     /// The same row, its [`chat`](Self::chat) calls drafting the tools
-    /// `drafted` names (`tool_draft`) rather than the harness's file-writing
-    /// tools (`Drafted::harness_files`).
+    /// `drafted` names (`tool_draft`); none unless it is told.
     pub fn with_drafted(mut self, drafted: Drafted) -> Self {
         self.drafted = drafted;
         self
@@ -1878,7 +1877,7 @@ mod tests {
 
     /// A client drafts the tools its caller names, on both families that
     /// stream a call's arguments (and asks Anthropic's to stream them); one
-    /// that names none drafts the harness's file-writing tools, as before.
+    /// that names none drafts none, whatever its tools are called.
     #[tokio::test]
     async fn a_client_drafts_the_tools_its_caller_names() {
         use axum::routing::post;
@@ -1933,11 +1932,11 @@ mod tests {
             };
             let named = LlmClient::new(&row(spec.clone()), &http()).with_drafted(Drafted::of(["save_note"]));
             assert_eq!(drafts(named).await, ["save_note"], "{family}");
-            assert_eq!(drafts(LlmClient::new(&row(spec), &http())).await, ["write_file"], "{family}: as before");
+            assert!(drafts(LlmClient::new(&row(spec), &http())).await.is_empty(), "{family}: no set, no draft");
         }
         let bodies = sent.lock().unwrap();
         let eager = |body: &Value| body["tools"].as_array().unwrap().iter().filter(|tool| tool.get("eager_input_streaming").is_some()).map(|tool| tool["name"].clone()).collect::<Vec<_>>();
-        assert_eq!((eager(&bodies[0]), eager(&bodies[1])), (vec![json!("save_note")], vec![json!("write_file")]));
+        assert_eq!((eager(&bodies[0]), eager(&bodies[1])), (vec![json!("save_note")], Vec::<Value>::new()), "the named set is asked to stream, the unnamed client's none");
     }
 
     /// What each server says of a model's thinking (chat-features-2026-10-22.md

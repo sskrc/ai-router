@@ -30,8 +30,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The code sandbox's image and yt-dlp are the chat's (`chat/`: chat-product-split-2026-11-07.md C0).
-PROJECTS = ["apps/ai-worker", "chat/deploy/code-sandbox", "chat/deploy/yt-dlp"]
+# The code sandbox's image and yt-dlp are the chat server's (sskrc/ai-chat), which locks them itself.
+PROJECTS = ["apps/ai-worker"]
 PYPI = "https://pypi.org/simple"
 
 

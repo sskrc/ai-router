@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Packages and toolchains: apt and its keys (Docker's among them), ImageMagick's
-# policy, yt-dlp, uv, Rust, pnpm.
+# policy, uv, Rust, pnpm.
 
 url_hostport() {
   python3 - "$1" <<'PY'
@@ -242,39 +242,6 @@ write_imagemagick_policy() {
 </policymap>
 POLICY
   done
-}
-
-# yt-dlp は apt ではなく pip で専用 venv に入れる (apt 版はディストリのリリースに
-# 追従するだけで、YouTube 側の仕様変更に間に合わない)。AI-Router (root) は PATH 上の
-# `yt-dlp` を起動するので、venv の実体を /usr/local/bin にシンボリックリンクする。
-# 版は chat/deploy/yt-dlp (uv のプロジェクト) で依存まで固定し、そこから
-# scripts/hashed-locks.py が書き出したハッシュ付きの一覧で入れる
-# (security-review-fixes-2026-10-06.md SR-80、architecture-review-uv-lock-2026-10-19.md)。
-# root の AI-Router が実行するものを、確かめずに PyPI から上げない。版を上げるのは
-# docs/setup.md の「固定した版とハッシュの更新」の手順で、次のセットアップが venv を
-# 作り直す。一覧は wheel だけを入れる (--only-binary :all:)。
-YTDLP_VENV_DIR=/var/lib/ai-router-state/yt-dlp-venv
-YTDLP_REQUIREMENTS=/opt/ai-router/chat/deploy/yt-dlp/requirements.txt
-
-install_yt_dlp() {
-  log "Installing yt-dlp into dedicated venv via pip ($YTDLP_VENV_DIR)"
-  [[ -f "$YTDLP_REQUIREMENTS" ]] || die "$YTDLP_REQUIREMENTS がありません (リポジトリの展開の後に呼ぶ)"
-  # 固定した一覧か Python が変わったときだけ venv を作り直す。
-  local stamp="$YTDLP_VENV_DIR/.ai-router-requirements" want python
-  python="$(managed_python /opt/ai-router/chat/deploy/yt-dlp)" || return 1
-  want="$(sha256sum "$YTDLP_REQUIREMENTS" | awk '{print $1}') $("$python" -c 'import sys; print(sys.version.split()[0])')"
-  if [[ -x "$YTDLP_VENV_DIR/bin/yt-dlp" && "$(cat "$stamp" 2>/dev/null)" == "$want" ]]; then
-    log "yt-dlp $("$YTDLP_VENV_DIR/bin/yt-dlp" --version 2>/dev/null || echo unknown) already matches $YTDLP_REQUIREMENTS"
-  else
-    rm -rf "$YTDLP_VENV_DIR"
-    "$python" -m venv "$YTDLP_VENV_DIR"
-    "$YTDLP_VENV_DIR/bin/python" -m pip install --quiet --no-cache-dir \
-      --require-hashes --no-deps -r "$YTDLP_REQUIREMENTS" ||
-      die "yt-dlp を固定したハッシュで入れられません ($YTDLP_REQUIREMENTS)"
-    printf '%s\n' "$want" >"$stamp"
-  fi
-  ln -snf "$YTDLP_VENV_DIR/bin/yt-dlp" /usr/local/bin/yt-dlp
-  log "yt-dlp $("$YTDLP_VENV_DIR/bin/yt-dlp" --version 2>/dev/null || echo unknown) installed"
 }
 
 configure_timezone() {

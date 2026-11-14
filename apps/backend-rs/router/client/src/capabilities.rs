@@ -11,7 +11,6 @@ use ai_contract::lease::LeaseClass;
 use ai_contract::ai_services::ServiceKind;
 use ai_contract::thinking::{ThinkingLevel, ThinkingSupport};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// What the last round of the router's liveness found of a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,9 +93,6 @@ pub struct Capabilities {
     pub rows: Vec<RowInfo>,
     #[serde(default)]
     pub bundles: Vec<BundleInfo>,
-    pub tools: ToolsInfo,
-    #[serde(default)]
-    pub mcp_servers: Vec<String>,
 }
 
 impl Capabilities {
@@ -244,20 +240,6 @@ pub struct BundleInfo {
     pub web_search: bool,
 }
 
-/// The token's tool policy as it stands: which providers the token may use,
-/// and which tools it has switched off.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolsInfo {
-    pub providers: BTreeMap<String, bool>,
-    #[serde(default)]
-    pub off: Vec<String>,
-    /// The built-in tools a turn of this token is offered now (the harness's
-    /// and the router's own, by `[turns]`, `[harness]`, the policy and the
-    /// services): what a turn would refuse is not here.
-    #[serde(default)]
-    pub names: Vec<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,8 +256,7 @@ mod tests {
                          {"kind": "music", "state": "down", "rows": 1, "up": 0}],
             "rows": [{"id": "ocr", "service": "yomitoku", "kind": "ocr", "state": "up", "external": false},
                      {"id": "yue", "service": "music-gen", "kind": "music", "state": "down", "external": false}],
-            "bundles": [],
-            "tools": {"providers": {"builtin:web": true}, "off": []}
+            "bundles": []
         }"#;
         let answer: Capabilities = serde_json::from_str(text).unwrap();
         assert!(answer.offers(ServiceKind::Ocr) && answer.answers(ServiceKind::Ocr));

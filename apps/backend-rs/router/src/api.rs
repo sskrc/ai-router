@@ -1,8 +1,8 @@
 //! The HTTP side: `GET /healthz` without a token, and everything else behind
 //! the token layer: `GET /v1/capabilities`, the compatible API
 //! (`completion`), the embeddings (`embeddings`), the windows
-//! (`window_api`), the AI services, the web search (`search`), the jobs and
-//! the turns (ai-router-2026-11-01.md section 6).
+//! (`window_api`), the AI services, the web search (`search`) and the jobs
+//! (ai-router-2026-11-01.md section 6).
 
 use crate::completion;
 use crate::db::Db;
@@ -28,8 +28,6 @@ pub struct AppState {
     pub files: crate::files::FileStore,
     /// The jobs running in this process (`jobs`).
     pub jobs: Arc<crate::jobs::Jobs>,
-    /// The turns (`turns`).
-    pub turns: Arc<crate::turns::Turns>,
 }
 
 impl AppState {
@@ -39,8 +37,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        let turns = crate::turns::Turns::new(ai_router_core::http::Clients::new(None).unwrap(), Default::default(), &Default::default(), Vec::new());
-        Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), turns }
+        Self { db, liveness, public_url: None, serving, files, jobs: Default::default() }
     }
 }
 
@@ -142,12 +139,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/search", post(crate::search::search).layer(DefaultBodyLimit::max(crate::search::MAX_BODY_BYTES)))
         .route("/v1/jobs", post(crate::job_api::create).get(crate::job_api::list))
         .route("/v1/jobs/:id", get(crate::job_api::show).delete(crate::job_api::delete))
-        .route("/v1/session-tokens", post(crate::session_tokens::create).layer(DefaultBodyLimit::max(1 << 16)))
-        .route("/v1/turns", post(crate::turns::api::create).layer(DefaultBodyLimit::max(crate::turns::api::MAX_BODY_BYTES)))
-        .route("/v1/turns/:id/stream", get(crate::turns::api::stream))
-        .route("/v1/turns/:id/stop", post(crate::turns::api::stop))
-        .route("/v1/turns/:id/host-results", post(crate::turns::api::host_results).layer(DefaultBodyLimit::max(crate::turns::api::MAX_BODY_BYTES)))
-        .route("/v1/turns/:id/decisions", post(crate::turns::api::decisions).layer(DefaultBodyLimit::max(crate::turns::api::MAX_BODY_BYTES)))
         .route("/v1/windows", post(crate::window_api::open))
         .route("/v1/windows/:id/renew", post(crate::window_api::renew))
         .route("/v1/windows/:id", delete(crate::window_api::close))
@@ -175,8 +166,7 @@ fn presented_token(headers: &HeaderMap) -> Option<String> {
         Some(_) => bearer,
         None => headers.get("x-api-key").and_then(|value| value.to_str().ok()).map(|value| value.trim().to_string()),
     };
-    // A short token carries its claims, so it may be longer than an admin's.
-    token.filter(|token| !token.is_empty() && token.len() <= crate::session_tokens::MAX_CHARS)
+    token.filter(|token| !token.is_empty() && token.len() <= tokens::MAX_TOKEN_CHARS)
 }
 
 /// Who a request is from, for counting the tokens the router refuses: the address that connected,
@@ -192,8 +182,8 @@ fn client_address(request: &Request) -> Option<std::net::IpAddr> {
 }
 
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
-    // A preflight carries no token (the browser does not send one): answered before the token is asked for.
-    if let Some(answer) = crate::cors::preflight(&state, request.method(), request.headers()).await {
+    // A preflight carries no token (the browser does not send one): refused before the token is asked for.
+    if let Some(answer) = crate::cors::preflight(request.method(), request.headers()) {
         return answer;
     }
     let address = client_address(&request);
@@ -215,31 +205,20 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     let Some(token) = presented_token(request.headers()) else {
         return refused("no_token");
     };
-    let found = state
-        .db
-        .run(move |db| if token.starts_with(crate::session_tokens::PREFIX) { crate::session_tokens::verify(db, &token) } else { tokens::authenticate(db, &token) })
-        .await;
+    let found = state.db.run(move |db| tokens::authenticate(db, &token)).await;
     match found {
         // One answer for a token that is not one, one revoked and one
         // mistyped: what is wrong with it is the admin's to look up.
         Ok(None) => refused("refused_token"),
         Ok(Some(record)) => {
-            // A page of another origin is served only if the token lists it (cors_origins); a request with no Origin is a server's.
-            let origin = crate::cors::origin_of(request.headers()).map(str::to_string);
-            // The router's own pages (the admin screen it serves) are of its own origin, which is nobody else's to name.
-            let own = origin.as_deref().is_some_and(|origin| crate::cors::is_own_origin(request.headers(), origin));
-            let listed = origin.as_deref().map(|origin| crate::cors::lists(&record.policy.cors_origins, origin));
-            if listed == Some(false) && !own {
-                let mut refused = ApiError::new(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
-                refused.headers_mut().insert(header::VARY, HeaderValue::from_static("Origin"));
+            // A page of another origin is not served: no token lists an origin, so a request that carries an
+            // `Origin` other than the router's own is refused (a request with no `Origin` is a server's).
+            if let Some(refused) = crate::cors::refuse_other_origin(request.headers()) {
                 return refused;
             }
             request.extensions_mut().insert(Principal(record));
             let mut response = next.run(request).await;
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            if let Some(origin) = origin.filter(|_| listed == Some(true)) {
-                crate::cors::allow(response.headers_mut(), &origin);
-            }
             response.headers_mut().append(header::VARY, HeaderValue::from_static("Origin"));
             response
         }
@@ -260,10 +239,9 @@ async fn capabilities(State(state): State<AppState>, Extension(Principal(token))
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         })?;
     let (rows, bundles) = tables;
-    let names = crate::turns::offered_tool_names(&state, &token, &rows, &bundles);
     let search = state.serving.search.as_ref().map(|_| state.liveness.search_reach());
     let heard = crate::row_facts::Heard::of(&state);
-    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), &heard, state.public_url.as_deref(), state.serving.upscale.offered(), search, names)))
+    Ok(Json(crate::capabilities::build(&token, &rows, &bundles, &state.liveness.snapshot(), &heard, state.public_url.as_deref(), state.serving.upscale.offered(), search)))
 }
 
 #[cfg(test)]
@@ -331,6 +309,12 @@ mod tests {
         assert_eq!(call(&f.app, "/v1/capabilities", &[("authorization", "Bearer air_nope")]).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(call(&f.app, "/v1/capabilities", &[("authorization", secret.expose())]).await.0, StatusCode::UNAUTHORIZED, "no scheme");
         assert_eq!(call(&f.app, "/v1/capabilities", &[("authorization", "Basic abc")]).await.0, StatusCode::UNAUTHORIZED);
+        // Only the `Bearer` scheme carries a token: a live token under another scheme is no token.
+        for scheme in ["Basic", "Token", "Digest", "Bearer:", "Bear"] {
+            let under = format!("{scheme} {}", secret.expose());
+            assert_eq!(call(&f.app, "/v1/capabilities", &[("authorization", &under)]).await.0, StatusCode::UNAUTHORIZED, "{scheme}");
+        }
+        assert_eq!(call(&f.app, "/v1/capabilities", &[("authorization", &format!("bearer {}", secret.expose()))]).await.0, StatusCode::OK, "the scheme's case is not looked at");
         assert_eq!(call(&f.app, "/v1/nothing", &[]).await.0, StatusCode::UNAUTHORIZED);
 
         let (status, headers, _) = call(&f.app, "/v1/capabilities", &[("authorization", &bearer)]).await;
@@ -412,24 +396,5 @@ mod tests {
         let (_, _, again) = get(&wide).await;
         assert_eq!(ids(&again), ["ocr"]);
         assert_eq!(again["rows"][0]["state"], "down");
-    }
-
-    /// The tools an app may offer are the ones a turn would offer: a provider
-    /// the token has is not enough when the machine's switch is off
-    /// (`[turns] code_sandbox`, `http_request`), and a provider it has not is
-    /// out whatever the machine says.
-    #[tokio::test]
-    async fn the_tools_named_are_the_ones_a_turn_would_offer() {
-        let f = fixture();
-        let (_, secret) = tokens::create(&f.db, "app", Policy::parse(r#"{"models": ["*"], "services": ["llm"], "tools": {"providers": {"builtin:code": true, "builtin:agent": true, "builtin:web": true}}}"#).unwrap()).unwrap();
-        let header = format!("Bearer {}", secret.expose());
-        let (_, _, body) = call(&f.app, "/v1/capabilities", &[("authorization", &header)]).await;
-        let names: Vec<&str> = body["tools"]["names"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
-        assert!(names.contains(&"todo_write") && names.contains(&"ask_user"), "{names:?}");
-        assert!(!names.contains(&"run_code"), "the provider is the token's, the sandbox is off on this machine: {names:?}");
-        assert!(!names.contains(&"http_request"), "{names:?}");
-        assert!(!names.contains(&"yt_dlp_info"), "yt-dlp is off on this machine: {names:?}");
-        let (_, _, bare) = call(&f.app, "/v1/capabilities", &[("authorization", &format!("Bearer {}", tokens::create(&f.db, "bare", Policy::parse(r#"{"models": ["*"], "services": ["llm"]}"#).unwrap()).unwrap().1.expose()))]).await;
-        assert!(!bare["tools"]["names"].as_array().unwrap().iter().any(|name| name == "todo_write"), "a token with no provider has none: {}", bare["tools"]);
     }
 }

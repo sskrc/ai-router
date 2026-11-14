@@ -157,7 +157,9 @@ async fn a_job_that_is_deleted_stops_the_engine_and_frees_its_place() {
     let file = r.env.upload(&token, "song.wav", &song()).await;
     let id = start(&r, &token, separation(&file)).await.json()["id"].as_str().unwrap().to_string();
     until(&r, &token, &id, &["running"]).await;
-    for _ in 0..200 {
+    // Waits are for a moment that comes, not for a time: a loaded machine (this test runs with the whole suite) is slow, so each
+    // waits up to ten seconds and goes on the moment its condition holds.
+    for _ in 0..1000 {
         if r.engine.jobs() == 1 {
             break;
         }
@@ -185,7 +187,7 @@ async fn a_job_that_is_deleted_stops_the_engine_and_frees_its_place() {
     r.engine.set(Behavior { polls_to_finish: 1, ..Behavior::default() });
     // The job's task gives the token's place back when it has seen the cancel, a moment after the engine's job is gone.
     let mut again = start(&r, &token, separation(&file)).await;
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if again.status != StatusCode::TOO_MANY_REQUESTS {
             break;
         }

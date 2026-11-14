@@ -1,5 +1,7 @@
 # AI チャットのツールリファレンス
 
+> **このファイルは、チャットのリポジトリ (`sskrc/ai-chat`) へ移す途中です (段 V2)。** A1 (chat-product-split-2026-11-07.md) で、AI-Router からチャットの機能を外しました: ターン API・短いトークン・設定の `[turns]`・`[harness]`・トークンの方針の `tools`・`mcp_servers`・`skip_confirmation`・`cors_origins`・`/v1/capabilities` の `tools`・`chat/` の木。下に書いたそれらと `chat/…` のパスは、チャットのリポジトリでのものです。AI-Router の側に今あるのは、互換 API・窓・ジョブ・ファイルの仮置き・AI サービスの API・Web 検索だけです ([ai-router.md](ai-router.md))。
+
 AI チャットのモデルは、ツールを呼んで結果を読み、また次のツールを呼ぶ往復を、回答を書き終えるまで続けます。
 ツールが読み書きできるストレージのファイルは、チャットを使っているユーザーが Web から見られる・書き込めるものと同じ範囲で、権限の確かめ方も Web と共通です (後述「ツールとストレージの境界」)。
 

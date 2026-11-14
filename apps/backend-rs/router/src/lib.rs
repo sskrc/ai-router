@@ -10,8 +10,9 @@
 //! `/v1/capabilities`, the admin CLI, the compatible chat API
 //! (`/v1/models`, `/v1/chat/completions`, `/v1/messages`), and the GPU arbiter
 //! with its windows (`vram`, `windows`, `window_api`), and step R4's
-//! `POST /v1/embeddings` (`embeddings`). The AI services and the turns follow,
-//! each as a step of the plan.
+//! `POST /v1/embeddings` (`embeddings`). The AI services follow, each as a step
+//! of the plan. The chat's host (the turn API, the short tokens) is not here: it is
+//! the chat server's (chat-product-split-2026-11-07.md A1).
 
 pub mod admin;
 pub mod admin_ui;
@@ -47,11 +48,9 @@ pub mod policy;
 pub mod row_facts;
 pub mod search;
 pub mod server;
-pub mod session_tokens;
 pub mod sniff;
 pub mod speech_text;
 pub mod tokens;
-pub mod turns;
 pub mod upload_guard;
 pub mod upscale;
 pub mod upscale_models;
@@ -62,6 +61,8 @@ pub mod web_search;
 pub mod window_api;
 pub mod windows;
 
+#[cfg(test)]
+mod chat_removed;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]

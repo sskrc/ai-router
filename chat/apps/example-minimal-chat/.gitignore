@@ -1,5 +1,0 @@
-# What check/check.mjs writes (shots, the console, the router's log).
-check/out/
-
-# What the example keeps (conversations, notes): the default `EXAMPLE_DATA_DIR`.
-data/

@@ -45,7 +45,6 @@ pub mod scratch;
 pub mod settings;
 pub mod setup_constants;
 pub mod text_tokens;
-pub mod tool_policy;
 pub mod transcription;
 pub mod util;
 pub mod whisper_cpp;

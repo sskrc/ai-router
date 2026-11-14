@@ -15,13 +15,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The harness's file-writing tools, which a call drafts when its caller names
-/// none ([`Drafted::harness_files`]). The names are the chat's, not the wire's:
-/// they go when the last caller that leans on them (the frozen copy of the
-/// harness, and AI-Router's compatible API) names its own or goes, in A1
-/// (chat-product-split-l2a-2026-11-08.md).
-const HARNESS_FILES: [&str; 3] = ["write_file", "edit_file_replace", "edit_file_lines"];
-
 /// The tools whose arguments are a file's text, as the caller names them. The
 /// same set decides which calls get a draft as their arguments stream in, and
 /// which get `eager_input_streaming` on the Anthropic wire (without it that API
@@ -34,13 +27,6 @@ impl Drafted {
     /// The tools named by `names`.
     pub fn of<S: Into<String>>(names: impl IntoIterator<Item = S>) -> Self {
         Self(names.into_iter().map(Into::into).collect())
-    }
-
-    /// The harness's file-writing tools: what the calls that take no set
-    /// draft (`StreamAccumulator::new`, `convert_tools`, `build_chat_body`,
-    /// `LlmClient::new`), until A1 (chat-product-split-l2a-2026-11-08.md).
-    pub fn harness_files() -> Self {
-        Self::of(HARNESS_FILES)
     }
 
     pub fn contains(&self, tool: &str) -> bool {
@@ -267,15 +253,6 @@ mod tests {
     #[test]
     fn the_target_is_not_known_before_its_closing_quote() {
         assert_eq!(scan(&[r#"{"target":"/a/b"#]).target(), None);
-    }
-
-    /// The harness's set, which the calls that take none draft: its
-    /// file-writing tools only.
-    #[test]
-    fn only_the_file_writing_tools_get_a_draft() {
-        let harness = Drafted::harness_files();
-        assert!(["write_file", "edit_file_replace", "edit_file_lines"].iter().all(|tool| harness.contains(tool)));
-        assert!(!harness.contains("read_file") && !harness.contains("run_code"));
     }
 
     /// The tools drafted are the caller's: those it names, and none by default.

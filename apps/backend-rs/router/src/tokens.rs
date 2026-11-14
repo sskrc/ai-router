@@ -25,15 +25,9 @@ const MAX_NAME_CHARS: usize = 64;
 /// for an app's opaque id (Anthropic's `metadata.user_id` takes up to 256).
 pub const MAX_END_USER_CHARS: usize = 256;
 
-/// An end user's name as a caller gives it, wherever it is given (a short
-/// token's, a turn's, the compatible API's header and fields), made the one
-/// form all of them keep: trimmed, 1 to [`MAX_END_USER_CHARS`] characters, no
-/// control character. `None`: not a name.
-///
-/// A `/` is taken. A name is joined to its token's id with a `/` into a key
-/// (`files::holder_of`), and the id is hex with no `/` in it, so the first `/`
-/// always ends the id: `token/a/b` is only ever the user `a/b` of `token`. The
-/// key is compared whole and never split, nor made a path.
+/// An end user's name as a caller gives it, wherever it is given (the compatible
+/// API's header and fields), made the one form all of them keep: trimmed, 1 to
+/// [`MAX_END_USER_CHARS`] characters, no control character. `None`: not a name.
 pub fn end_user_name(text: &str) -> Option<String> {
     let name = text.trim();
     (!name.is_empty() && name.chars().count() <= MAX_END_USER_CHARS && !name.chars().any(char::is_control)).then(|| name.to_string())
@@ -47,18 +41,6 @@ pub struct TokenRecord {
     pub policy: Policy,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
-    /// The user a short token is for (`session_tokens`); none for a token an
-    /// admin made.
-    pub end_user: Option<String>,
-}
-
-impl TokenRecord {
-    /// Who within the token a request is for: a short token's own end user,
-    /// whatever the request names (a page holding it cannot take another
-    /// user's turn, files or cards); else the one the request names.
-    pub fn end_user_for<'a>(&'a self, named: Option<&'a str>) -> Option<&'a str> {
-        self.end_user.as_deref().or(named)
-    }
 }
 
 /// A new token's secret, shown once. Its `Debug` says nothing, so it does not
@@ -100,7 +82,7 @@ fn record_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<(TokenRecord, String)>
     let policy = serde_json::from_str::<Policy>(&policy)
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error)))?;
     Ok((
-        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)?, end_user: None },
+        TokenRecord { id: row.get(0)?, name: row.get(1)?, policy, created_at: row.get(4)?, revoked_at: row.get(5)? },
         row.get(2)?,
     ))
 }
@@ -116,7 +98,7 @@ pub fn create(db: &Db, name: &str, policy: Policy) -> Result<(TokenRecord, Secre
     }
     policy.validate()?;
     let secret = generate();
-    let mut record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None, end_user: None };
+    let mut record = TokenRecord { id: new_id(), name: name.to_string(), policy, created_at: now_ms(), revoked_at: None };
     let policy_json = serde_json::to_string(&record.policy).expect("a policy is JSON");
     db.with(|conn| {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -207,12 +189,6 @@ fn set_policy_where(db: &Db, condition: &str, id: &str, policy: Policy) -> Resul
         record.policy = policy;
         Ok(record)
     })
-}
-
-/// The live token `id`, if there is one: what a short token stands on
-/// (`session_tokens`).
-pub fn live_by_id(db: &Db, id: &str) -> Result<Option<TokenRecord>> {
-    Ok(db.with(|conn| all(conn))?.into_iter().map(|(record, _)| record).find(|record| record.id == id && record.revoked_at.is_none()))
 }
 
 /// The live token `presented` is, if it is one. The presented token is hashed

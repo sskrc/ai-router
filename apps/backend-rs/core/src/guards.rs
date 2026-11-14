@@ -1,6 +1,6 @@
 //! What this crate shares, word for word, with the copies of its foundations
-//! in the chat's (`ai-chat-base`, `chat/apps/backend-rs/base/src`, B1 of
-//! chat-product-split-2026-11-07.md): the tests that hold the capped read, the
+//! in the chat's (`ai-chat-base`, `apps/backend-rs/base/src` of the repository
+//! `sskrc/ai-chat`, B1 of chat-product-split-2026-11-07.md): the tests that hold the capped read, the
 //! scratch path, the egress proxy and the converters, and the declarations of
 //! ffmpeg's input guard and the converters' seccomp filter
 //! (repo-split-2026-11-02.md, "ずれの恐れがある写し";
@@ -10,20 +10,15 @@
 //! fingerprints, and this file holds this crate's to the same table, read the
 //! same way: `test_body`, `declaration` and `fingerprint` are the chat's, line
 //! for line. A change on this side fails here; it is carried to the chat's
-//! copy, then both tables take the new fingerprint. Once the chat's tree is a
-//! repository of its own (D1), neither side can read the other's files, and
-//! the tables are what both keep.
+//! copy, then both tables take the new fingerprint. The chat's tree is a
+//! repository of its own (D1; it left this one at A1), so neither side can read
+//! the other's files, and the tables are what both keep.
 //!
 //! A fingerprint reads a test from its `fn` on, so it does not see the test
 //! kept from running by an attribute (`#[ignore]`, a `#[cfg]`, no `#[test]`)
 //! on it or on its module. The tests here look at those too.
-//!
-//! While the chat's tree is in this repository (until D1), the tests here read
-//! its copies as well: the same bodies and declarations, the same table, the
-//! same readers, and its tests run. Once it is gone, they say `skipped`, and
-//! the fingerprints hold alone.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::source_scan::{classify, Class};
 
@@ -114,45 +109,13 @@ const SHARED_DECLARATIONS: &[(&str, &str, &str)] = &[
 ];
 
 /// What a failure here asks for.
-const CARRY: &str = "see the copy's row in repo-split-2026-11-02.md (\"ずれの恐れがある写し\"), make the same change in the chat's \
-     chat/apps/backend-rs/base/src/<file> (the code and the test), then replace the fingerprint here and in the chat's base/src/guards.rs";
+const CARRY: &str = "see the copy's row in repo-split-2026-11-02.md (\"ずれの恐れがある写し\"), make the same change in the chat's repository \
+     (sskrc/ai-chat, apps/backend-rs/base/src/<file>: the code and the test), then replace the fingerprint here and in the chat's base/src/guards.rs";
 
 /// The text of `file` in this crate's `src/`.
 fn core_source(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file);
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{} cannot be read: {error}", path.display()))
-}
-
-/// The chat's foundations under `repository`: `Ok(None)` when the chat's tree
-/// is not there (a repository of its own since D1), an error when the tree is
-/// there and its foundations are not where they are read (they moved, and the
-/// tests here would read nothing).
-fn chat_base_in(repository: &Path) -> Result<Option<PathBuf>, String> {
-    let chat = repository.join("chat");
-    if !chat.is_dir() {
-        return Ok(None);
-    }
-    let base = chat.join("apps/backend-rs/base/src");
-    if !base.is_dir() {
-        return Err(format!("{} is not there, though the chat's tree is: change where the tests read the chat's foundations", base.display()));
-    }
-    Ok(Some(base))
-}
-
-/// The chat's foundations (`chat/apps/backend-rs/base/src`) while the chat's
-/// tree is in this repository; `None`, said as `skipped`, once it is not.
-pub(crate) fn chat_base() -> Option<PathBuf> {
-    let found = chat_base_in(&Path::new(crate::source_scan::BACKEND_DIR).join("../..")).unwrap_or_else(|error| panic!("{error}"));
-    if found.is_none() {
-        crate::converter::skipped("the chat's tree is not in this repository (D1): its copies are held to the fingerprints alone");
-    }
-    found
-}
-
-/// The text of `file` in the chat's foundations ([`chat_base`]).
-pub(crate) fn chat_base_source(file: &str) -> Option<String> {
-    let path = chat_base()?.join(file);
-    Some(std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{} cannot be read: {error}", path.display())))
 }
 
 /// `text` with its literals and comments blanked, each byte in its place.
@@ -311,70 +274,9 @@ fn the_declarations_shared_with_the_chats_copies_keep_their_text() {
     assert_eq!(declaration(sample, "c").as_deref(), Some("fn c(x: u8) -> u8 {\nx\n}"));
 }
 
-/// While the chat's tree is in this repository (until D1), its copies are read
-/// too: each shared test and declaration is this crate's, word for word (the
-/// lines trimmed, the blank ones and, in a declaration, the comments left
-/// out); its copies of the tests run; its table is this file's; and its
-/// readers are this file's, so both sides read a body the same way. After D1
-/// this says `skipped`, and the tables hold alone.
-#[test]
-fn the_chats_copies_are_this_crates() {
-    let Some(base) = chat_base() else { return };
-    let chat = |file: &str| {
-        let path = base.join(file);
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("the chat's {} cannot be read: {error}", path.display()))
-    };
-    let mut found = Vec::new();
-    for (file, test, _) in SHARED_TESTS {
-        let theirs = chat(file);
-        match (test_body(&core_source(file), test), test_body(&theirs, test)) {
-            (Some(ours), Some(copy)) if ours == copy => {}
-            (Some(ours), Some(copy)) => found.push(format!("{file}: {test} is {} here and {} in the chat's", fingerprint(&ours), fingerprint(&copy))),
-            (_, None) => found.push(format!("the chat's {file}: has no test {test}")),
-            (None, _) => found.push(format!("{file}: has no test {test}")),
-        }
-        found.extend(kept_from_running(&theirs, test).into_iter().map(|why| format!("the chat's {file}: {test} {why}")));
-    }
-    for (file, name, _) in SHARED_DECLARATIONS {
-        match (declaration(&core_source(file), name), declaration(&chat(file), name)) {
-            (Some(ours), Some(copy)) if ours == copy => {}
-            (Some(ours), Some(copy)) => found.push(format!("{file}: {name} is {} here and {} in the chat's", fingerprint(&ours), fingerprint(&copy))),
-            (_, None) => found.push(format!("the chat's {file}: has no {name}")),
-            (None, _) => found.push(format!("{file}: has no {name}")),
-        }
-    }
-    // The chat's table: every (file, name, fingerprint) row of its guards.
-    let guards = chat("guards.rs");
-    let row = regex::Regex::new(r#"\("([a-z_]+\.rs)", "([A-Za-z_]+)", "([0-9a-f]{16})"\)"#).unwrap();
-    let mut theirs: Vec<String> = row.captures_iter(&guards).map(|found| format!("{} {} {}", &found[1], &found[2], &found[3])).collect();
-    let mut ours: Vec<String> = SHARED_TESTS.iter().chain(SHARED_DECLARATIONS).map(|(file, name, print)| format!("{file} {name} {print}")).collect();
-    theirs.sort();
-    ours.sort();
-    for only in ours.iter().filter(|row| !theirs.contains(row)) {
-        found.push(format!("the chat's base/src/guards.rs has no row {only}"));
-    }
-    for only in theirs.iter().filter(|row| !ours.contains(row)) {
-        found.push(format!("this file has no row {only} of the chat's base/src/guards.rs"));
-    }
-    // The readers.
-    let here = core_source("guards.rs");
-    for reader in ["test_body", "declaration", "fingerprint"] {
-        let ours = declaration(&here, reader);
-        if ours.is_none() || ours != declaration(&guards, reader) {
-            found.push(format!("{reader} is not the chat's base/src/guards.rs's: the two sides read a copy differently"));
-        }
-    }
-    assert!(
-        found.is_empty(),
-        "the chat's foundations and this crate differ (a copy, a table or a reader): {CARRY}. A reader is changed in both \
-         guards at once, and a test kept from running is let run:\n{}",
-        found.join("\n")
-    );
-}
-
 /// The readers find what they look for: a test changed, gone or kept from
-/// running, a declaration changed or gone, and the chat's tree gone or moved;
-/// and they let a test pass in every form it may take.
+/// running, a declaration changed or gone; and they let a test pass in every
+/// form it may take.
 #[test]
 fn the_guards_find_what_they_look_for() {
     let module = |test: &str| format!("pub fn f() {{}}\n\n#[cfg(test)]\nmod tests {{\n    use super::*;\n\n{test}\n    fn next() {{}}\n}}\n");
@@ -431,11 +333,4 @@ fn the_guards_find_what_they_look_for() {
     assert_eq!(declaration_findings("x.rs", &demuxers.replace("// why", "// why, said otherwise"), "DEMUXERS", &expected), Vec::<String>::new());
     assert!(!declaration_findings("x.rs", &demuxers.replace("\"mp4\",", "\"mp4\", \"concat\","), "DEMUXERS", &expected).is_empty());
     assert!(!declaration_findings("x.rs", &demuxers.replace("DEMUXERS", "INPUTS"), "DEMUXERS", &expected).is_empty());
-    // The chat's tree: gone is `None`, there without its foundations is an error.
-    let repository = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-chat-tree").unwrap();
-    assert_eq!(chat_base_in(repository.path()), Ok(None));
-    std::fs::create_dir_all(repository.path().join("chat/apps")).unwrap();
-    assert!(chat_base_in(repository.path()).is_err());
-    std::fs::create_dir_all(repository.path().join("chat/apps/backend-rs/base/src")).unwrap();
-    assert_eq!(chat_base_in(repository.path()), Ok(Some(repository.path().join("chat/apps/backend-rs/base/src"))));
 }

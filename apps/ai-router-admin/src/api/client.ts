@@ -40,8 +40,6 @@ export interface AdminApi {
   createToken: (name: string, policy: Policy) => Promise<MadeToken>
   setTokenPolicy: (id: string, policy: Policy) => Promise<TokenAnswer>
   revokeToken: (id: string) => Promise<TokenAnswer>
-  /** A new key for the short tokens: every one made before is refused. */
-  rotateSessionKey: () => Promise<{ generation: number }>
   endpoints: (signal?: AbortSignal) => Promise<EndpointsAnswer>
   saveEndpoints: (rows: AiEndpoint[]) => Promise<SavedEndpoints>
   bundles: (signal?: AbortSignal) => Promise<BundlesAnswer>
@@ -73,7 +71,6 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     createToken: (name, policy) => call('POST', adminRoutes.tokens, { name, policy }),
     setTokenPolicy: (id, policy) => call('PUT', adminRoutes.tokenPolicy(id), { policy }),
     revokeToken: (id) => call('DELETE', adminRoutes.token(id)),
-    rotateSessionKey: () => call('POST', adminRoutes.rotateSessionKey, {}),
     endpoints: (signal) => call('GET', adminRoutes.endpoints, undefined, signal),
     saveEndpoints: (rows) => call('PUT', adminRoutes.endpoints, { rows }),
     bundles: (signal) => call('GET', adminRoutes.bundles, undefined, signal),

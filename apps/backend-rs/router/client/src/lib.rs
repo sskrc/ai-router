@@ -4,8 +4,7 @@
 //! app that embeds the AI features needs: what the token can use
 //! (`capabilities`), the windows a background caller works under, the
 //! temporary files, the calls of the AI services (embeddings, transcription,
-//! speech, pictures, OCR, faces, CLIP), the web search, the long jobs, the
-//! turns of the chat's harness, and the short tokens a screen is given. What
+//! speech, pictures, OCR, faces, CLIP), the web search and the long jobs. What
 //! a call answers is read into a type here, so an app does not write the
 //! wire's spellings (`X-AI-Window`, `window_required`) itself. The spellings of
 //! the compatible API's extensions are here too (`extensions`), for a caller
@@ -31,8 +30,6 @@ pub mod files;
 pub mod jobs;
 pub mod search;
 pub mod services;
-pub mod session_tokens;
-pub mod turns;
 pub mod windows;
 
 pub use capabilities::{Availability, Capabilities, Concurrency, Reach};

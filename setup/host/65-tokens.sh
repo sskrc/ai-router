@@ -65,8 +65,8 @@ validate_app_tokens() {
 }
 
 # The tokens the setup made for the apps, each given again the policy this
-# setup says for its type (a field added to it since, `skip_confirmation`, is
-# not left off the token of an earlier install). The token and its secret stay.
+# setup says for its type (a field added to it since is not left off the token
+# of an earlier install). The token and its secret stay.
 apply_app_token_policies() {
   local pair name
   for pair in $(app_token_pairs); do

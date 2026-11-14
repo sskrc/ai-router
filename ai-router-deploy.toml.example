@@ -29,7 +29,7 @@ PUBLIC_BIND_ADDRESS = ""
 ## アプリのトークンを作る。<名前>:<型> をカンマで区切る (型は app・index。docs/connect-apps.md)。
 ## ./ai-router-setup.sh tokens <名前> で取り出す
 #AI_ROUTER_APP_TOKENS = "my-app:app,my-app-index:index"
-## ai-router.toml に足す TOML (docs/ai-router.md): GPU の量・MCP サーバー・run_code など
+## ai-router.toml に足す TOML (docs/ai-router.md): GPU の量 ([groups.*])・[arbiter]・[files] など
 #AI_ROUTER_EXTRA_TOML = """
 #[groups.gpu1]
 #vram_mb = 12288

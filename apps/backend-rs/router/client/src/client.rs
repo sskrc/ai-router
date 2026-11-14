@@ -96,13 +96,7 @@ impl RouterClient {
     /// a success is the router's error ([`Error::Status`]), the connection that failed
     /// is [`Error::Unreachable`].
     pub(crate) async fn send(&self, request: RequestBuilder, timeout: Duration) -> Result<Response> {
-        self.send_untimed(request.timeout(timeout)).await
-    }
-
-    /// The same without a time limit on the whole call: for a stream of events, which lasts
-    /// as long as the turn does. The caller bounds it (it drops the stream).
-    pub(crate) async fn send_untimed(&self, request: RequestBuilder) -> Result<Response> {
-        let response = request.send().await.map_err(|error| Error::Unreachable(without_url(error)))?;
+        let response = request.timeout(timeout).send().await.map_err(|error| Error::Unreachable(without_url(error)))?;
         if response.status().is_success() {
             return Ok(response);
         }

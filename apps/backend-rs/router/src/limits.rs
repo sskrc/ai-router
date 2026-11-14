@@ -30,9 +30,6 @@ pub struct Limits {
     running: Mutex<HashMap<(String, LeaseClass), u32>>,
     /// The start of the token's current minute, and the requests in it.
     minutes: Mutex<HashMap<String, (Instant, u32)>>,
-    /// The ends (seconds) of the short tokens made and not yet ended, by token and end user
-    /// (what `session_tokens_per_user` counts; kept in memory, so a restart starts the count again).
-    issued: Mutex<HashMap<(String, String), Vec<i64>>>,
     /// The start of an address's current window of refused tokens, and how many were refused in it.
     auth_failures: Mutex<HashMap<std::net::IpAddr, (Instant, u32)>>,
 }
@@ -126,26 +123,6 @@ impl Limits {
         }
         *count += 1;
         *count
-    }
-
-    /// Make room for a short token of the end user `user` of the token `token_id`, that ends at
-    /// `ends` (seconds): `false` when the user already has `most` that have not ended.
-    pub fn issue_short_token(&self, token_id: &str, user: &str, most: u32, now: i64, ends: i64) -> bool {
-        let mut issued = self.issued.lock();
-        // What has ended is forgotten, for every user, now and then (a map that only grows is a hole).
-        if issued.len() > 1024 {
-            issued.retain(|_, ends| {
-                ends.retain(|end| *end > now);
-                !ends.is_empty()
-            });
-        }
-        let held = issued.entry((token_id.to_string(), user.to_string())).or_default();
-        held.retain(|end| *end > now);
-        if held.len() as u32 >= most {
-            return false;
-        }
-        held.push(ends);
-        true
     }
 
     /// How many requests of `class` the token has running.

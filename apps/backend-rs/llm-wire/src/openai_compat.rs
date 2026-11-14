@@ -487,14 +487,14 @@ impl Default for StreamAccumulator {
             partial_tool_calls: BTreeMap::new(),
             next_index: 0,
             done: false,
-            drafted: crate::tool_draft::Drafted::harness_files(),
+            drafted: crate::tool_draft::Drafted::default(),
         }
     }
 }
 
 impl StreamAccumulator {
-    /// A reader that drafts the harness's file-writing tools
-    /// (`Drafted::harness_files`).
+    /// A reader that drafts no call ([`drafting`](Self::drafting) names the ones
+    /// it does).
     pub fn new() -> Self {
         Self::default()
     }
@@ -1218,7 +1218,7 @@ mod tests {
             assert_eq!(acc.finish().tool_calls.len(), 2);
             drafts
         };
-        let drafts = read(StreamAccumulator::new());
+        let drafts = read(StreamAccumulator::drafting(crate::tool_draft::Drafted::of(["write_file"])));
         assert_eq!(drafts.len(), 2, "no draft for read_file: {drafts:?}");
         assert_eq!((drafts[0].index, drafts[0].lines, drafts[0].target.as_deref()), (0, 1, Some("/a/note.md")));
         assert_eq!((drafts[1].lines, drafts[1].target.as_deref()), (2, Some("/a/note.md")));
@@ -1226,6 +1226,7 @@ mod tests {
         let drafts = read(StreamAccumulator::drafting(crate::tool_draft::Drafted::of(["read_file"])));
         assert_eq!(drafts.iter().map(|draft| (draft.index, draft.tool.as_str())).collect::<Vec<_>>(), [(1, "read_file")]);
         assert!(read(StreamAccumulator::drafting(Default::default())).is_empty(), "the default drafts nothing");
+        assert!(read(StreamAccumulator::new()).is_empty(), "so does a reader that is given no set, whatever its tools are called");
     }
 
     /// An error object mid-stream (rate limit after the headers went out).

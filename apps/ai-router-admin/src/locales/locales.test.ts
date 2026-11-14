@@ -43,7 +43,6 @@ describe('the words of the screen', () => {
       ...['tokens', 'endpoints', 'bundles', 'arbiter'].map((tab) => `admin.tabs.${tab}`),
       ...['interactive', 'user_job', 'batch'].flatMap((cls) => [`admin.policy.classes.${cls}.label`, `admin.policy.classes.${cls}.meta`]),
       ...['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'music', 'search'].map((kind) => `admin.policy.services.kinds.${kind}`),
-      ...['files', 'photos', 'media', 'web', 'generate', 'code', 'agent'].map((name) => `admin.policy.providers.kinds.${name}`),
       ...['whole_number', 'class_order'].map((problem) => `admin.policy.problems.${problem}`),
       ...['blank', 'repeated', 'is_a_row', 'no_members'].map((problem) => `admin.bundles.problems.${problem}`),
       ...['urgent', 'drained', 'other_model'].map((why) => `admin.arbiter.yielding.${why}`),

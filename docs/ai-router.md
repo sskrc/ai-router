@@ -1,10 +1,10 @@
 # AI-Router
 
-AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・チャット・ジョブ・Web 検索) を、アプリケーションから分けて出すサーバーです。
-もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。チャット (ターン API・ハーネス) は、別のチャットサーバー (`chat/`。`sskrc/ai-chat` に分ける途中) へ移しています ([chat/README.md](../chat/README.md))。
+AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・ジョブ・Web 検索) を、アプリケーションから分けて出すサーバーです。
+もとは別のアプリケーションの一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [repo-split-2026-11-02.md](AI/prs/repo-split-2026-11-02.md))。呼ぶ側は URL とアクセストークンだけを持ち、どのアプリケーションも同じトークンの仕組みで使えます。**エージェント (チャットのハーネス・ターン API・短いトークン・組み込みツール・MCP) は持ちません**。チャットは別のプロダクト `sskrc/ai-chat` (チャットサーバー) で、AI-Router を LLM の行き先の 1 つとして互換 API で呼びます (A1 でこのサーバーから外した: [chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。
 全体の設計と段は [方針](AI/plan/done/ai-router-2026-11-01.md) にあります。
 
-この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、ほかのアプリへの組み込みの段 D1、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7、それを Anthropic の行に位置のまま送る段 W8、Web 検索の答え・情報の箱・候補の段 W9) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
+この文書に書くのは、**いま動くものだけ** (段 R1〜R7 と、管理画面の F7、呼び手のクライアントと「使える機能」の段 C1、ファイルのジョブの段 C4、エンジン情報の段 R8、Web 検索の段 W1、互換 API のサーバー側の `web_search` の段 W2、エージェントの CLI を向ける手順の段 W6、Anthropic の形の途中の `system` のメッセージの段 W7、それを Anthropic の行に位置のまま送る段 W8、Web 検索の答え・情報の箱・候補の段 W9) です。ほかは [予定](#予定) に、方針へのリンクだけを置きます。
 
 ## いま動くもの
 
@@ -13,7 +13,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - 管理画面: `/ui/` (トークン・エンドポイントの表・束・順番待ち。ビルドしたファイルを AI-Router が配る)
 - 表の死活の巡回 (15 秒ごと)
 - `GET /healthz` と `GET /v1/capabilities`・`GET /v1/engines` (エンジンが何をできるか、R8)
-- 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429
+- 互換のチャット API: `GET /v1/models`・`POST /v1/chat/completions` (OpenAI)・`POST /v1/messages` (Anthropic)。束と行の選び方・トークンの間で、その中では利用者の間で順に回る行の枠・クラスとトークンごとの同時実行数・429。これが、チャットサーバー (`sskrc/ai-chat`) を含む、LLM の呼び手の入口
 - サーバー側の `web_search` (W2): Anthropic の形の要求が標準の形で宣言した Web 検索を、AI-Router が動かす。エージェントの CLI を向けたときの WebSearch も受ける。Claude Code 2.1.319 を向けて、WebSearch まで通ることを確かめた (W7。最初の要求の途中の `role: "system"` を受ける) ([サーバー側の `web_search`](#サーバー側の-web_search)・[エージェントの CLI を向ける](#エージェントの-cli-を向ける))
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
@@ -21,18 +21,15 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
-- ターン API (R6): `POST /v1/turns` (ハーネスのループを呼び手のために動かし、出来事を SSE で流す)・`/v1/turns/{id}/stream?after=`・`/stop`・`/host-results`・`/decisions`。呼び手のツールは、呼び手が開いた流れで受け、結果は POST で返る。会話は保存しない ([ターン API](#ターン-api))
-- 短いトークン (R6): `POST /v1/session-tokens`。利用者 1 人・期限つき・方針を狭めたトークン。署名だけで、保存しない ([短いトークン](#短いトークン))
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
-- 組み込み (D1): ほかのアプリのサーバー用の SDK `@rag-system/ai-router-sdk` (TypeScript・Node 18 以上) と、チャットの部品の 1 ファイルの束 (`@sskrc/chat-ui/bundle`)、最小の例 `chat/apps/example-minimal-chat/` ([組み込み](#組み込み-ほかのアプリに置く))
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント)。呼び手のアプリは `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([アプリからつなぐ](#アプリからつなぐ-ai-router-client))
 - セットアップ: `ai-router-setup.sh` が、AI-Router の専用の LXD コンテナを作って AI-Router と AI サービスを入れる (ユニット `ai-router`・Caddy で 1 ポートを開く・最初の表と管理トークン・アプリ用のトークン)。呼び手のアプリとは別のコンテナ ([setup.md](setup.md)、アプリからの使い方は [connect-apps.md](connect-apps.md))
 
 ## 組む・動かす
 
-`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアントとハーネス) です。ハーネス (`ai-harness`) と `ai-host-contract` の生きた木は `chat/apps/backend-rs` (チャットの Cargo の workspace) にあります ([chat/README.md](../chat/README.md))。`ai-router` が読むのは、ターン API (`router/src/turns`) のための凍結の写し `router/turns-frozen/` (パッケージの名前は同じ。直さない。[README](../apps/backend-rs/router/turns-frozen/README.md)) で、ターン API と一緒に A1 で消えます。
+`apps/backend-rs` の Cargo の workspace のクレート `ai-router` (`apps/backend-rs/router/`) で、バイナリは `ai_router` です。頼るのは `ai-router-core` と LLM の API の口 `llm-wire` (ほかに、クライアント) です。ハーネスとターン API は、A1 でここから外しました (チャットサーバーは `sskrc/ai-chat`)。
 
 ```bash
 cd apps/backend-rs
@@ -50,7 +47,7 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 | `ai-router-client` | `router/client/` | AI-Router の API の型つきのクライアント ([下](#アプリからつなぐ-ai-router-client)) |
 | `llm-wire` | `llm-wire/` | LLM の API の口。行を 1 つ呼ぶ `LlmClient` (Ollama・OpenAI 互換・Anthropic の 3 系統はこの中だけで見分ける)・呼び出しの欄 `CallOptions`・返事と流れの読み方・AI-Router の互換 API (`POST /v1/messages`) を 1 回呼んで読む `anthropic_compat::send_message` (見出しを足す口・答えの頭を返す口・知らない出来事を渡す口。見出しの綴りは持たず、呼び手が `ai_router_client::extensions` から渡す)・行ができること (`LlmClient::abilities`: 窓・画像・思考・ツールを、サーバーの答えと行から欄ごとの決まりで)。順番待ち (行の枠・束・GPU のグループ) を知らない。HTTP のクライアント (`LlmHttp`)・行 (`LlmRow`)・Ollama に頼む窓の範囲 (`OllamaWindow`) は呼び手が渡し、環境変数は読まない |
 
-チャットの `ai-host-contract` (ターンを呼ぶアプリが読み書くもの) は、`v0.3.0` からこの tarball に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは `host-contract/` に入っていた)。`scripts/check-pack-crates.sh` は、tarball に上の 3 つのほかの crate が無いことも見ます。
+チャットの `ai-host-contract` (ターンを呼ぶアプリが読み書くもの) は、`v0.3.0` からこの tarball に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは `host-contract/` に入っていた)。A1 で、`ai-contract` の `tool_policy` (`ToolProvider`・`ToolPolicy`・`mcp_provider`) と、`ai-router-client` の `turns`・`session_tokens`・`Capabilities` の `tools`・`mcp_servers` を消しました。`scripts/check-pack-crates.sh` は、tarball に上の 3 つのほかの crate が無いことも見ます。
 
 `llm-wire` が頼るのは、この workspace では `ai-contract` だけです (`llm-wire/src/guards.rs`)。AI-Router は、表の行 (`LlmModel`) のうち呼び出しが読む分を `LlmModel::wire` で渡し、行の枠と GPU のグループのモデルの使用は、その手前で取ります。
 
@@ -58,21 +55,21 @@ ai_router --config /etc/ai-router/ai-router.toml serve
 
 ## 設定ファイル (TOML)
 
-機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[turns]` の `code_sandbox` など、`[harness]` の `mcp_servers` など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。
+機械に属するものだけを書きます。`--config` で指さなければ `/etc/ai-router/ai-router.toml` を読みます。知らないキーはエラーです。セットアップは、このファイルを設定 (`AI_ROUTER_*`・`AI_IMAGE_UPSCALE_*`、`[search]` は `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL`) から書きます。書かない表 (`[arbiter]`・`[groups.*]`・`[files]`・`[upscale]` の細かい値など) は、設定 `AI_ROUTER_EXTRA_TOML` にそのまま書きます。`[turns]`・`[harness]` は、A1 で無くなりました (チャットサーバーの設定です)。書いてあるファイルは、`unknown field` で起動 (と管理の CLI) を断ります。読み飛ばしません。`AI_ROUTER_EXTRA_TOML` に書いてあれば、セットアップが ai-router.toml を作る段で断ります (どの表か・チャットサーバーへ移ったことを言います)。断るときの誤りには、廃止した欄 (`turns`・`harness`・`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`) なら「チャットの欄は `sskrc/ai-chat` へ移った」と添えます (ただの綴りの誤りには添えません)。
 
 ```toml
 listen     = "127.0.0.1:8700"          # 必須。待ち受けのアドレス (既定は置かない)
 data_dir   = "/var/lib/ai-router"      # 必須。絶対パス。router.db を置く
 public_url = "https://ai.example.com"  # 任意。プロキシの後ろで呼び手が使う URL。capabilities に出す
 admin_ui_dir = "/opt/ai-router/apps/ai-router-admin/dist"  # 任意。絶対パス。管理画面のビルドを /ui/ で配る。無ければ画面は出さない
-hide_paths = ["/srv/app-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子と MCP サーバーに見せない場所 (同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かない。`AI_ROUTER_EXTRA_TOML` に書く)
+hide_paths = ["/srv/app-data", "/mnt"]       # 任意。絶対パスの配列。変換用の子に見せない場所 (同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かない。`AI_ROUTER_EXTRA_TOML` に書く)
 
 # 仮置きのファイル (任意。書いた数が既定です)。
 [files]
 total_mb    = 20480   # 仮置き全体。超えると古いファイルから消える
 max_file_mb = 1024    # 1 回に預けられる 1 ファイル (ジョブが作る 1 ファイルも)
 memo_mb     = 64      # 中身から作ったものの覚え書き全体。超えると古いものから消える
-files_per_owner = 10000 # 1 人の持ち主 (トークン、短いトークンなら利用者) が持てるファイルの数 (預けたものとジョブの出力を合わせて。超えると 507 `files_full`)
+files_per_owner = 10000 # 1 つのトークンが持てるファイルの数 (預けたものとジョブの出力を合わせて。超えると 507 `files_full`)
 uploads_per_token = 4 # 1 つのトークンが同時に受け取り中にできるファイルの数 (超えると 429 `uploads_busy`)
 spool_mb    = 4096    # 受け取り中で、まだ預かっていないファイルの一時の領域の合計 (既定は max_file_mb の 4 倍。超えると 429 `uploads_busy`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの files_bytes まで
 spool_mb_per_token = 1024 # そのうち 1 つのトークンの要求が合わせて持てる分 (預ける途中のものと、文字起こしなどの要求が運ぶファイルの両方。既定は spool_mb の 1/4、ただし max_file_mb 以上。超えると 429 `uploads_busy`)
@@ -94,47 +91,6 @@ vram_mb        = 1536            # 動いている間に GPU から取る量 (Mi
 searxng_url     = "http://127.0.0.1:8790"   # http か https。パスは付けてよい (前置きの下の SearXNG)。クエリは付けない
 timeout_seconds = 20                        # 1 回の検索 (読むページ全部) にかけてよい長さ (1〜120)
 
-# ターン API (任意。書いた値が既定です)。
-[turns]
-code_sandbox      = false   # run_code: モデルが書いた Python をコンテナで動かす (この機械に docker が要る)
-http_request      = false   # http_request: モデル自身の、公開サイトへの要求
-yt_dlp            = false   # yt_dlp_info / yt_dlp_search / yt_dlp_download (変換用の利用者・公開アドレスだけを通す中継で動く)
-yt_dlp_program    = "/usr/local/bin/yt-dlp"   # 既定は yt-dlp、無ければ python3 -m yt_dlp
-http_allow_hosts  = ""      # 何かを読んだ後でも確認なしで読め、リダイレクトでたどれる host。名前と、`*.` + 2 ラベル以上 (`*.example.com`)。`*.com` や `*` は起動で断る
-host_call_seconds = 600     # 呼び手のツールの答えを待つ長さ
-card_ttl_seconds  = 21600   # 確認待ちのカードが押されるのを待つ長さ
-max_running       = 16      # 同時に動くターンの数 (全トークンの合計)
-
-# チャットのハーネスが使う、この機械のもの (任意)。環境変数ではここに書く。
-[harness]
-searxng_url             = "http://127.0.0.1:8790"   # Web 検索 (SearXNG)。無ければ web_search は出ない。セットアップは [search] と同じ URL を書く (A1 まで)
-web_search              = true                      # false なら URL があっても出ない
-searxng_user_agent      = "ai-router-search/1"
-searxng_timeout_seconds = 20
-mcp_idle_seconds        = 300                       # 使われない MCP サーバーへのつなぎを閉じるまで
-mcp_roots               = ["/srv/shared"]           # MCP サーバーに伝える root (絶対パス)
-mcp_timeout_seconds     = 20                        # MCP サーバーへの 1 要求
-mcp_cache_seconds       = 60                        # サーバーのツールの一覧を覚えておく長さ
-agent_max_steps         = 40                        # ターンの段の上限 (0 は無し)
-subagent_max_steps      = 12
-direct_image_input      = true                      # ツールが作った画像を、そのままモデルに見せる
-direct_image_max_bytes  = 20971520                  # (これ以下のもの)
-
-[harness.sandbox]                                   # run_code (`[turns] code_sandbox` を入れたとき)
-image = "rag-code-sandbox:1"
-timeout_seconds = 30
-memory_mb = 1024
-concurrent = 2
-concurrent_per_token = 1                         # 1 つのトークンが同時に動かせる数 (end_user を変え続けても、この数を超えられない)
-
-[harness.trace]                                     # ターンの全部の出来事の記録 (既定は無し)
-enabled = false
-path = "/var/lib/ai-router/chat-trace.log"
-
-[harness.mcp_servers.docs]                          # 外部 MCP サーバー。MCP クライアントの mcpServers の 1 つと同じ形
-command = "/usr/local/bin/docs-mcp"
-args    = ["--stdio"]
-
 # GPU の順番待ち。どれも任意で、書いた数が既定です。
 [arbiter]
 margin_mb        = 512    # どのグループの VRAM からも引く余白 (同じ機械のほかのアプリの NVENC など)
@@ -153,40 +109,17 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 トークン・エンドポイントの表・束・方針は、設定ファイルではなく SQLite の `<data_dir>/router.db` に置きます。管理の CLI が同じファイルを書くので、サーバーを動かしたまま変えられます (取り消したトークンは次の要求から断ります)。
 
 - ディレクトリは 0700、`router.db` は 0600 で作ります。表の行の API キーが入っているためです。
-- スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。
-- ルーター自身は、環境変数を読みません。`ai-router-core` の HTTP のクライアント (`http::Clients`) も、環境の proxy (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) を読みません (2026-11-08 まで、HTTP のライブラリが自分で読んでいました。[ai-router-no-proxy-2026-11-08.md](AI/prs/ai-router-no-proxy-2026-11-08.md))。proxy を通すのは、モデルが選んだ URL を取りに行く要求だけで、それは要求ごとに立てる検査する中継です。例外は、ターン API のハーネスが HTTP の MCP サーバーへつなぐ口で、MCP のライブラリ (`rust-mcp-transport`) が自分のクライアントを作り、環境の proxy を読みます (同じ記録の「残したこと」)。ルーターのユニットに proxy の変数を置かないでください。チャットのハーネスが使う Web 検索と外部 MCP は `[harness]` に書き、ハーネスに引数で渡します ([チャットのハーネスの設定](#チャットのハーネスの設定))。変換用の子 (ffmpeg・yt-dlp・画像の子・高解像度化) と stdio の MCP サーバーから隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かず、`AI_ROUTER_EXTRA_TOML` に書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
-
-## チャットのハーネスの設定
-
-ターン API が動かすハーネス (`ai-harness`) が、この機械について決めてもらうものです。ハーネスは環境変数を読みません (番人 `harness/src/guards.rs` が見張る)。ハーネスを組み込むサーバーは自分の設定から読んだ値を、AI-Router は設定ファイルの `[harness]` から読んだ値を、同じ口 (`Deployment`) に渡します。
-
-| キー | 中身 | 既定 |
-| --- | --- | --- |
-| `searxng_url`・`web_search` | Web 検索 (`web_search`) の SearXNG。URL が無い、または `web_search = false` なら、ツールは出ません | 無し |
-| `searxng_user_agent`・`searxng_timeout_seconds` | 検索の要求の名乗りと待つ長さ | `ai-router-search/1`・20 |
-| `mcp_servers.<名前>` | 外部 MCP サーバー。`command`・`args`・`env` (stdio)、`url` (HTTP) ほか、MCP クライアントの `mcpServers` の 1 つと同じ。1 つも書かなければ MCP は無い | 無し |
-| `mcp_roots`・`mcp_idle_seconds` | MCP サーバーに伝える root (絶対パス)・使われないつなぎを閉じるまで | 無し・300 |
-| `mcp_timeout_seconds`・`mcp_cache_seconds` | MCP サーバーへの 1 要求の長さ・ツールの一覧を覚えておく長さ | 20・60 |
-| `agent_max_steps`・`subagent_max_steps` | ターンの段の上限 (0 は無し)・サブエージェントの段の上限 | 40・12 |
-| `direct_image_input`・`direct_image_max_bytes` | ツールが作った画像をそのままモデルに見せるか・その大きさの上限 | `true`・20 MiB |
-| `sandbox.*` | `run_code` の入れ物: `image`・`timeout_seconds` (最大 600)・`memory_mb`・`cpus`・`pids`・`tmpfs_mb`・`workspace_mb`・`max_output_files`・`max_output_bytes`・`max_input_bytes`・`concurrent`・`concurrent_per_user`。成果物をフォルダへ保存する道は、ルーターには無い | ハーネスの既定 |
-| `trace.*` | ターンの全部の出来事を書く記録: `enabled`・`include_text`・`preview_chars`・`path` (絶対パス。書かなければ `data_dir` の `chat-trace.log`。リンクは辿らない)・`max_bytes` (超えたら 1 世代だけ残して回す) | 書かない |
-
-- カードを押されるまで待つ長さは `[turns] card_ttl_seconds` です。
-- トークンが使える MCP サーバーは、方針の `mcp_servers` に挙げたものです。
-- stdio の MCP サーバーは、root のルーターから専用の利用者 (`rag-mcp`) になって起こされ、サーバーごとに mount・IPC・**PID の名前空間**と自分の `/proc` を持ちます (別のサーバーのプロセスと環境は見えません)。`data_dir` と `hide_paths` の場所は空に見えます。ただし**利用者 (uid) とネットワークは全部のサーバーで共有**で、ホーム (`/var/lib/rag-mcp`) も 1 つです。`env` に別々の秘密を置いたサーバーを並べても、1 つが乗っ取られれば、同じ uid で読める範囲 (ホームのファイル) は、ほかにも及びます。信頼の違うサーバーは、別の AI-Router (別のトークンの口) に分けてください。
-- 足りないモデルは取りに行きません。ターンが Ollama の行で使うモデルがサーバーに無ければ、取りに行かずに、理由つきで失敗します (互換 API と同じ)。
-- ルーターは環境変数を読みません。ハーネスの調整は、すべてこの節の項目です。
+- スキーマは `router/src/schema.sql` の 1 本です。別のスキーマで作った `router.db` は、開くときに止まります。移行はしません。メッセージの指示に従って、ファイル (と `-wal`・`-shm`) を消してください。A1 より前の `router.db` (確認待ちのカードの表 `cards` と、方針に `tools` などの欄を持つトークンが入っている) を、手で表を消して通そうとしないでください。トークンの方針が `unknown field` で読めず、すべての要求が断られます。消して作り直し、トークンも作り直します (アプリの `AI_ROUTER_TOKEN` も差し替えます)。
+- ルーター自身は、環境変数を読みません。`ai-router-core` の HTTP のクライアント (`http::Clients`) も、環境の proxy (`HTTP_PROXY`・`HTTPS_PROXY`・`ALL_PROXY`・`NO_PROXY`) を読みません (2026-11-08 まで、HTTP のライブラリが自分で読んでいました。[ai-router-no-proxy-2026-11-08.md](AI/prs/ai-router-no-proxy-2026-11-08.md))。proxy を通すのは、モデルが選んだ URL を取りに行く要求だけで、それは要求ごとに立てる検査する中継です。ルーターのユニットに proxy の変数を置かないでください。変換用の子 (ffmpeg・画像の子・高解像度化) から隠す場所も、この `data_dir` と `hide_paths` (絶対パスの配列。同じ機械の隣のアプリのデータ・マウント・保管場所など。セットアップは書かず、`AI_ROUTER_EXTRA_TOML` に書く。子が要る場所は隠さず、ログに出す) を `ai_router_core::converter_sandbox::hide_data_dir_from_converters` に渡します (環境変数 `AI_ROUTER_DATA_DIR` の別の値と食い違うことはありません。ユニットの `AI_ROUTER_DATA_DIR` は、`ai-router-core` の作業用ファイルの場所 (`scratch::work_dir`) だけに使います)。
 
 ## CORS
 
-別のオリジンのページが、短いトークンで AI-Router を直接呼ぶための決まりです。**何も書かなければ、何も返しません** (今までどおり、ブラウザはページに答えを読ませません)。
+AI-Router は、別のオリジンのページには何も返しません。方針に出どころを挙げる欄はありません (A1 で `cors_origins` を外しました。ブラウザの別のオリジンから直接つなぐのは、チャットの短いトークンだけで、チャットサーバーが自分の側で決めます)。
 
-- 許す出どころは、トークンの方針の `cors_origins` (`https://host[:port]`。パスなし・`*` なし・`null` は不可) だけです。短いトークンは、元のトークンのものを引き継ぎ、`narrow.cors_origins` で一部に絞れます (元に無いものは `narrowing_widens`)。
-- **事前確認 (`OPTIONS` と `Access-Control-Request-Method`)** は、ブラウザがトークンを付けないので、トークンの前に答えます。どれかの生きたトークンが挙げている出どころなら、`204` と `Access-Control-Allow-Origin` (その出どころそのもの。`*` は返しません)・`Allow-Methods`・`Allow-Headers` (`authorization`・`content-type`・`x-api-key`・`anthropic-version`・`last-event-id`・`idempotency-key`)・`Max-Age` を返します。ルーターが読まない見出しを求める、または誰も挙げていない出どころなら 403 `origin_not_allowed` です。
-- **本物の要求**は、トークンを読んだあとで、要求の `Origin` をそのトークン (短いトークンならその狭めた一覧) と照らし、挙げていなければ 403 `origin_not_allowed` (実行しません)。挙げていれば、答えに `Access-Control-Allow-Origin` (その出どころ)・`Access-Control-Expose-Headers` (`x-turn-id`・`retry-after`・`content-disposition`) を付けます。`Origin` の無い要求 (サーバーから) は、今までどおりです。
-  - **AI-Router 自身の出どころは別の出どころではありません**。AI-Router が配る管理画面は、自分の出どころ (`Origin` が要求の `Host` と同じ。スキームは見ない) から書き込むので、挙げていなくても通ります (このとき `Access-Control-Allow-Origin` は付けません)。`Host` を書き換えて中継するプロキシの後ろでは、画面の出どころが `Host` と合わないので、その出どころをトークンの `cors_origins` に挙げます。
-- どの答えにも `Vary: Origin` を付けます。`Access-Control-Allow-Credentials` は付けません (cookie を使わず、トークンは `Authorization` です)。
+- `Origin` を付けた要求 (ブラウザ) は、トークンを読んだあとで、`Origin` が AI-Router 自身の出どころでなければ 403 `origin_not_allowed` で断ります (実行しません)。`Origin` の無い要求 (サーバーから) は、今までどおりです。
+- **事前確認 (`OPTIONS` と `Access-Control-Request-Method`)** は、ブラウザがトークンを付けないので、トークンの前に、どの出どころにも 403 `origin_not_allowed` で答えます。
+- **AI-Router 自身の出どころは別の出どころではありません**。AI-Router が配る管理画面は、自分の出どころ (`Origin` が要求の `Host` と同じ。スキームは見ない) から書き込むので通ります。`Host` を書き換えて中継するプロキシの後ろでは、画面の出どころが `Host` と合わないので、管理画面は動きません (プロキシが `Host` を変えないようにします)。
+- `Vary: Origin` は、トークンの検めを通った要求への答えと、`Origin` を理由にした 403 に付けます。トークンが無い・使えない要求への 401 と、`/healthz` には付きません。`Access-Control-Allow-Origin` と `Access-Control-Allow-Credentials` は、どの答えにも付けません。
 
 ## 管理の CLI
 
@@ -194,7 +127,6 @@ gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total �
 ai_router [--config <file>] serve
 ai_router [--config <file>] token create --name <名前> --policy <JSON のファイル>
 ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
-ai_router [--config <file>] token rotate-session-key
 ai_router [--config <file>] token list
 ai_router [--config <file>] token revoke <id|名前>
 ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
@@ -206,10 +138,6 @@ ai_router [--config <file>] bundles set <JSON のファイル>
 ### token set-policy
 
 生きているトークンに別の方針を当てます。秘密は変わりません (新しいトークンは作りません)。サーバーは、そのトークンの次の要求から新しい方針を読みます。セットアップは、`AI_ROUTER_APP_TOKENS` のトークンにこれを毎回使い、セットアップの書いた方針に当て直します。
-
-### token rotate-session-key
-
-短いトークンの署名の鍵を新しくし、世代を 1 つ進めます。これまでの短いトークンは、サーバーの次の要求から全部断られます。鍵が漏れたとき・全部の画面を一度にログアウトさせたいときに使います。
 
 ### token create
 
@@ -236,26 +164,18 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |
 | `concurrency` | クラスごとの同時実行数 `{interactive, user_job, batch}` | 4・2・2 |
-| `tools` | 組み込みツールの方針。`providers` (`builtin:web`・`mcp:<サーバー>` の on/off) と `tools` (ツール名の on/off)。名前のない提供元は off、ツールは提供元に従う。提供元が off のツールを `true` にしても on にはならない | すべて off |
-| `mcp_servers` | 使ってよい外部 MCP のサーバー名 | なし |
 | `files_bytes`・`files_ttl_seconds` | 仮置きの容量 (バイト、0 は無し) と期限 | 0・3600 |
 | `rate_per_minute` | 1 分あたりの要求の回数 | 600 |
-| `cors_origins` | 別のオリジンのページから直接つなぐときに許す出どころ (`https://host[:port]`、パスなし。`*` は書けない)。短いトークンは、これを引き継ぐか、一部に絞る | なし |
 | `admin` | 管理の API (`/admin/...`) を読んでよいか。アプリには付けない | `false` |
-| `session_tokens_per_user` | 利用者 1 人が持てる、期限の来ていない短いトークンの数 | 32 |
-| `skip_confirmation` | 呼び手が、確認のカードを待たずに実行させてよいか (`approval_mode: full`・`always_allow`)。信頼できる呼び手 (自分のサーバー) のトークンにだけ付ける | `false` |
 
-`builtin:` の提供元は `files`・`photos`・`media`・`web`・`generate`・`code`・`agent` です。
+方針の欄は、AI-Router のものだけです。`tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins` は、A1 でチャットサーバーのトークンへ移り、ここでは知らないキー (`invalid_policy`) です。
 
 **今の段で効く欄**:
 
 - `models`・`services`・`external_providers`: `capabilities`・`GET /v1/models`・チャットの `model` の解決。
 - `default_class`・`max_class`・`concurrency`・`rate_per_minute`: 互換のチャット API・埋め込み・AI サービスの API・ジョブ・Web 検索の要求 ([クラスと上限](#クラスと上限))と、窓 (`concurrency.batch` が窓の同時件数の上限。窓を開く要求は `rate_per_minute` にも数える)。
 - `admin`: `GET /admin/arbiter`。
-- `skip_confirmation`: ターン API の `approval_mode: full` と `always_allow`。`false` のトークンがどちらかを書くと、ターンを始めず 403 `approval_mode_not_allowed` で断ります (黙って `ask` にはしません。呼び手が知らないまま、確認が要る動作になるのを避けるため)。`approval_mode: ask` は、どのトークンも使えます。
 - `files_bytes`・`files_ttl_seconds`: 仮置きのファイル ([仮置きのファイル](#仮置きのファイル))。`files_bytes` が 0 のトークンは、ファイルを預けられない。
-- `tools`・`mcp_servers`: ターン API で使える組み込みツールと外部 MCP ([ターン API](#ターン-api))。
-- `cors_origins`: ブラウザの別のオリジンからの呼び出し ([CORS](#cors))。
 
 ### endpoints import
 
@@ -305,8 +225,6 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | `POST /v1/search` | 必要 | Web 検索 (独自。[Web 検索](#web-検索-post-v1search)) |
 | `POST /v1/jobs`・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}` | 必要 | 長い仕事 ([ジョブ](#ジョブ)) |
 | `POST /v1/files`・`GET /v1/files`・`GET`/`DELETE /v1/files/{id}`・`GET /v1/files/{id}/content` | 必要 | ファイルの仮置き ([仮置きのファイル](#仮置きのファイル)) |
-| `POST /v1/session-tokens` | 必要 | 短いトークンを作る ([短いトークン](#短いトークン)) |
-| `POST /v1/turns`・`GET /v1/turns/{id}/stream`・`POST /v1/turns/{id}/stop`・`…/host-results`・`…/decisions` | 必要 | ターン ([ターン API](#ターン-api)) |
 | `POST /v1/windows`・`POST /v1/windows/{id}/renew`・`DELETE /v1/windows/{id}` | 必要 | 裏の処理の窓 ([窓](#窓)) |
 | `GET /admin/arbiter` | 必要 (`admin`) | 順番待ちの様子 ([順番待ち](#順番待ち-gpu)) |
 
@@ -328,7 +246,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | --- | --- | --- |
 | 400 | `window_is_batch`・`window_model_mismatch` | 窓の下の要求が `batch` でないクラスを言った・窓の行と違うモデルを呼んだ |
 | 400 | `invalid_json`・`model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | 要求の形が違う |
-| 400 | `invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events` | チャットの拡張の見出しの値が使えない (`X-AI-End-User` の名が空・257 文字以上・制御文字を含む・ASCII でない、`X-AI-Prefer-Row` が空・文字として読めない、`X-AI-Wait-Events` が `0`・`1` でない。[拡張の見出し](#拡張の見出し))。本文の `user`・`metadata.user_id` は断らない。ターン API と短いトークンの `invalid_end_user` は下の行 |
+| 400 | `invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events` | 拡張の見出しの値が使えない (`X-AI-End-User` の名が空・257 文字以上・制御文字を含む・ASCII でない、`X-AI-Prefer-Row` が空・文字として読めない、`X-AI-Wait-Events` が `0`・`1` でない。[拡張の見出し](#拡張の見出し))。本文の `user`・`metadata.user_id` は断らない |
 | 400 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | ルーターが扱わないもの (音声・文書のブロック、`data:` でない画像の URL、`web_search` のほかの Anthropic が動かすツールとそのブロック、途中の `system` のメッセージの文でないブロック、`n` が 2 以上) |
 | 400 | `unsupported_tool_version`・`invalid_web_search_tool`・`invalid_user_location`・`invalid_domains`・`conflicting_domains` | サーバー側の `web_search` の宣言が使えない: 知らない版・名前が `web_search` でない・2 つある・呼び手のツールと名前が重なる・`max_uses` が 1 以上の整数でない、`user_location` の形、ドメイン ([サーバー側の `web_search`](#サーバー側の-web_search)) |
 | 400 | `invalid_web_search_block`・`invalid_encrypted_content`・`web_search_not_declared` | 送り返したサーバー側の `web_search` のブロックが合わない: 呼び出しと結果の組・順が合わない (Anthropic の API が断る順。[サーバー側の `web_search`](#サーバー側の-web_search) の「送り返し」)、`encrypted_content` が欠けている・書き換えられた・ほかのトークンのもの、結果の無い呼び出しを送ったのに宣言が無い。コードの実行から呼ばれた (`caller` が `direct` でない) ブロックは `unsupported_content` |
@@ -341,12 +259,6 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
 | 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`・`search` ほか) がない |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
-| 400 | `invalid_turn`・`too_many_messages`・`too_many_files`・`input_too_long`・`too_many_tools`・`invalid_end_user`・`invalid_approval_mode`・`invalid_message`・`invalid_builtin`・`batch_not_supported`・`decision_missing`・`invalid_decision` | ターンの要求の形が違う ([ターン API](#ターン-api)) |
-| 400 | `host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`・`host_duplicate` | 呼び手のツールの定義が使えない (組み込みと名前が重なる、など) |
-| 404 | `turn_not_found`・`call_not_waiting`・`operation_not_found`・`file_not_found` | ターンが無い (ほかのトークンのものを含む)・答えを待つ呼び出しが無い・カードが無い (期限切れ、別の `end_user` のものを含む)・仮置きのファイルが無い |
-| 400 | `invalid_session_token_request`・`invalid_ttl`・`narrowing_widens` | 短いトークンの要求が使えない (形・期限・元のトークンより広い) |
-| 403 | `session_token_not_allowed` | 短いトークンで、短いトークンを作ろうとした |
-| 429 | `busy` | 動いているターンが `max_running` に達した |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
@@ -366,12 +278,11 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 404 | `file_not_found` | ファイルが無い・期限が切れた・ほかのトークンのもの (どれかは言わない) |
 | 413 | `file_too_large` | 1 ファイルが、1 回に預けられる大きさ (`[files] max_file_mb`) を超えた |
 | 415 | `unsupported_media` | 中身が、ルーターが扱う音声・動画・画像ではない (名前や `Content-Type` は見ない) |
-| 403 | `origin_not_allowed` | `Origin` を付けた要求 (ブラウザ) の出どころを、トークンが `cors_origins` に挙げていない・事前確認 (`OPTIONS`) の出どころをどの生きたトークンも挙げていない |
+| 403 | `origin_not_allowed` | `Origin` を付けた要求 (ブラウザ) の出どころが、AI-Router 自身のものでない・事前確認 (`OPTIONS`) (どの出どころにも断る。[CORS](#cors)) |
 | 429 | `auth_throttled` | 同じアドレスから、トークンを断られた要求が 1 分に 30 回を超えた (その分の残りは、トークンを見ずに断る。`Retry-After` は分の終わりまで) |
-| 429 | `too_many_session_tokens` | 同じ利用者が、期限の来ていない短いトークンを `session_tokens_per_user` 持っている |
 | 429 | `uploads_busy` | 受け取り中のファイルが、トークンごとの数 (`[files] uploads_per_token`)・一時の領域の合計 (`spool_mb`)・トークンの要求が持つ分の合計 (`spool_mb_per_token`)・トークンの預ける途中のものの合計 (`files_bytes`) の上限に達している (`Retry-After` 5 秒) |
 | 507 | `files_full` | トークンの容量 (`files_bytes`)・持ち主のファイルの数 (`[files] files_per_owner`)・仮置き全体の上限に収まらない |
-| 403 | `class_not_allowed`・`admin_required`・`approval_mode_not_allowed` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ・`skip_confirmation` でないトークンが `approval_mode: full` か `always_allow` を書いた |
+| 403 | `class_not_allowed`・`admin_required` | トークンの `concurrency.batch` が 0 (窓を出さない)・`admin` でないトークンが `/admin/...` を読んだ |
 | 400 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API: 方針・名前・表・束が使えない。理由は `error.detail` ([管理の API](#管理の-api)) |
 | 404 | `not_found` | 管理の API: 名指しした取り消していないトークンが無い |
 | 409 | `own_token` | 管理の API: 呼んでいるトークン自身を取り消す・自身から `admin` を外そうとした |
@@ -477,7 +388,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 | 見出し | 値 | 既定 | 中身 |
 | --- | --- | --- | --- |
-| `X-AI-End-User` (要求) | 利用者の名。前後の空白を除いて 1〜256 文字、制御文字なし (`/` は使える。短いトークン・ターン API の `end_user` と同じ決まり)。見出しは ASCII だけ (ほかの文字は本文の欄で) | 無し (トークンそのもの) | 行の枠の順番を、トークンの中で利用者ごとに回す。束の前の行も利用者ごとに覚える。OpenAI の `user`・Anthropic の `metadata.user_id` も同じに読み、見出しが先。見出しの名が使えなければ 400 だが、**本文の欄の使えない値 (空・257 文字以上・文字列でない・制御文字) は、名乗り無しとして読み飛ばす** (標準のクライアントが自分の決まりで埋める欄なので)。**短いトークンでは、そのトークンの利用者に決まっていて、要求の名は使いません**。名は権限を変えず、ログにも応答にも出さず、行のサーバーにも送りません |
+| `X-AI-End-User` (要求) | 利用者の名。前後の空白を除いて 1〜256 文字、制御文字なし (`/` は使える)。見出しは ASCII だけ (ほかの文字は本文の欄で) | 無し (トークンそのもの) | 行の枠の順番を、トークンの中で利用者ごとに回す。束の前の行も利用者ごとに覚える。OpenAI の `user`・Anthropic の `metadata.user_id` も同じに読み、見出しが先。見出しの名が使えなければ 400 だが、**本文の欄の使えない値 (空・257 文字以上・文字列でない・制御文字) は、名乗り無しとして読み飛ばす** (標準のクライアントが自分の決まりで埋める欄なので)。名は権限を変えず、ログにも応答にも出さず、行のサーバーにも送りません |
 | `X-AI-Prefer-Row` (要求) | 行の id (前の応答の `X-AI-Row`) | 無し (前の行を覚えたもの) | 束の要求を、その行が落ちておらず枠が空いていればその行へ、そうでなければ束のほかの行へ。思考は、その行が作ったものとして扱い、別の行が受けたら外す。束にない行・トークンが使えない行 (公開 API で `external_providers` が無いなど)・表に無い名前を書くと、覚えた前の行も見ずに束が選び (最初の要求と同じ)、**思考は必ず外れます**。断らず、応答にも名前を出しません。行がある場合と使えない場合が同じ道を通るので、どちらかは分かりません。行を名前で呼んだ要求では、行は替わらず、別の行を書くと思考が外れるだけ |
 | `X-AI-Wait-Events` (要求) | `1` か `0` | `0` | `1` のストリームの要求は、行の枠を 2 秒待つと、いま前に何件あるかを知らされ、件数が変わるたびにまた知らされます。待ちを知らせたときは、枠を得たときに終わりも知らされます。どれも返事の最初の中身より前です。ストリームでない要求では何もしません |
 | `X-AI-Row` (応答) | 答えた行の id | 受けた要求に付く (誤りの応答には付かない) | ストリームでも最初のバイトの前 |
@@ -556,7 +467,7 @@ Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の We
   - 1 つの id は 1 つの呼び出しです。同じ id の呼び出しが 2 つあれば断ります。結果の無い呼び出し・同じ呼び出しの 2 つ目の結果も断ります。
   - 同じ返事の中では、呼び出しとその結果の間に文があっても受けます (id で組にするため)。
 - コードの実行から呼ばれたブロック (`caller` が `{"type": "direct"}` でないもの) は、AI-Router にコードの実行が無いので `400 unsupported_content` で断ります。
-- 形: URL に使える base64 (詰め物なし) で、版の 1 バイト (`1`)・12 バイトの乱数 (nonce)・ChaCha20-Poly1305 で封じた結果 (タグ 16 バイトを含む)。鍵は `router.db` の秘密 `content_key` (はじめて要るときに作る 32 バイト) から、この用途だけのために HKDF-SHA256 で作ります (短いトークンの署名の鍵とは別)。トークンの id と `server_tool_use` の id は、暗号文に書かずにタグが守る値 (AAD) に入れます。短いトークンは、元のトークンの id で封じます。
+- 形: URL に使える base64 (詰め物なし) で、版の 1 バイト (`1`)・12 バイトの乱数 (nonce)・ChaCha20-Poly1305 で封じた結果 (タグ 16 バイトを含む)。鍵は `router.db` の秘密 `content_key` (はじめて要るときに作る 32 バイト) から、この用途だけのために HKDF-SHA256 で作ります 。トークンの id と `server_tool_use` の id は、暗号文に書かずにタグが守る値 (AAD) に入れます。
 - 鍵は `router.db` と同じだけ生きます。回す手段はありません。データベースを作り直すと、前の結果は読めなくなり、その会話は 400 になります (トークンも作り直しです)。
 
 **Anthropic と違うところ**
@@ -602,7 +513,7 @@ claude
 
 Anthropic の WebSearch と違うところは、前の節の「Anthropic と違うところ」のとおりです: どの版も直に呼ぶ (`allowed_callers` は `direct` として扱う)・`response_inclusion` は読んで捨てる・引用 (`citations`) は付けない・`encrypted_content` は AI-Router の鍵で封じたもので Anthropic と持ち運べない。
 
-**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/open/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router の組み込み先 ([組み込み](#組み込み-ほかのアプリに置く)) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/open/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
+**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/open/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router のチャットの組み込み先 (チャットサーバー `sskrc/ai-chat` の側の話) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/open/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
 
 ### POST /v1/embeddings
 
@@ -631,142 +542,6 @@ POST /v1/embeddings
 - `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。モデルは常駐なので、窓はすぐ出ます。
 
 **常駐**: 埋め込みのモデルは、順番待ちに常駐として載ります。下ろされず、グループの予算から**引かれます** (方針 §3 の規則 5)。サイズは、サーバーが言わないので、設定の `[arbiter] embedding_mb` (既定 1024) です。このホストで BGE-M3 (Q8_0・`-c 8192 -b 8192 -ub 8192`・全層 GPU) の llama-server が使った量は約 740 MiB でした。CPU で動かすなら 0 にします。同じグループに埋め込みの行は 1 つ (2 つあっても 1 つとして数えます)。行を表から外せば、次の巡回 (10 秒) で順番待ちからも外れます。使用 (呼び出しの間) は、画面 (`/admin/arbiter`) の使っている数に出ますが、常駐のモデルは待たされません。
-
-### ターン API
-
-ほかのアプリに組み込むための中心です ([方針](AI/plan/done/ai-router-2026-11-01.md) の §7)。アプリは、チャットのハーネス (ループ・サブエージェント・確認待ち・`ask_user`・`tool_search`・外部 MCP) を AI-Router に動かさせ、自分のツールだけを自分で動かします。
-
-- つなぐ向きは「呼び手 → AI-Router」だけです。呼び手のツールの呼び出しは、呼び手が開いた流れの出来事 `host_tool_call` で届き、結果は呼び手が POST で返します。NAT の後ろのアプリでも動きます。
-- **AI-Router は会話を保存しません。** ターンの終わり (`turn_end`) の `transcript_append` (ユーザーのメッセージ・モデルの呼び出しと思考 (署名つき)・ツールの結果・答え) を呼び手が保存し、次のターンの `messages` に足して送り返します。
-
-| 道 | 中身 |
-| --- | --- |
-| `POST /v1/turns` | ターンを動かし、出来事を流す (`text/event-stream`。ヘッダ `X-Turn-Id`) |
-| `GET /v1/turns/{id}/stream?after=<番号>` | 動いている (または終わって 10 分以内の) ターンの出来事を、番号 `after` の次から流す。`after` が無ければ最初から |
-| `POST /v1/turns/{id}/host-results` | 呼び手のツールの答え `{"call_id", "outcome"}`。待っていない呼び出しは 404 `call_not_waiting` |
-| `POST /v1/turns/{id}/decisions` | 確認待ちのカードへの答えを送り、続きのターンを流す (新しいターン。本文は下) |
-| `POST /v1/turns/{id}/stop` | ターンを止める |
-
-ターンは、流れを読む人がいなくても最後まで動きます (呼び手の答えを待つのは `host_call_seconds` まで)。ほかのトークンのターンは見えません (404 `turn_not_found`)。
-
-#### 要求
-
-知らない欄はエラーです (`invalid_turn`)。
-
-| 欄 | 中身 |
-| --- | --- |
-| `model` | 行の id か束の名前 (必須)。トークンが使えないものは 404 `model_not_found` |
-| `messages` | 前のターンまでの `transcript_append` を、順に足したもの |
-| `input` | `{"text", "files": [仮置きのファイルの id]}`。API の欄 (`input.files`・`files` の出来事) はファイルの id そのまま。モデルには `chat:<id>` で伝わり、ツールに渡す名前も `chat:<id>` (`file:<id>` も受ける) |
-| `tools` | 呼び手のツール。`name`・`description`・`input_schema`・`approval` (`none`・`always`・`after_read`)・`reads`・`preview`・`defer`・`display`・`target_args`・`family`。`target_args` (変えるものを指す引数の名前、先に有るもの) を書いたツールは、呼びが失敗したまま同じ場所で成功していない (同じ `family` のツールの成功でも済む) 間、ターンが答えで終わるのを一度だけ差し戻される |
-| `builtin` | 使う組み込みツール。提供元 (`builtin:web`・`mcp:<server>`) とツール名の一覧で、トークンの方針の内側でだけ狭める。無ければトークンが許す全部、`[]` なら無し |
-| `approval_mode`・`always_allow` | `ask` (既定) か `full`。「常に許可」の鍵 (カードの `approval_key`)。`full` と `always_allow` は、トークンの方針の `skip_confirmation` が `true` のときだけ。そうでなければ 403 `approval_mode_not_allowed` |
-| `app_prompt` | アプリの規則 `{identity, rules, cautions, child_rules}` (誰か・ツールの使い方・信頼できないデータへの注意)。ターンの規則の中、利用者の指示より上に入る。トークンの方針も `instructions` も、これを消せない。1 種類につき 32 行まで、1 行 2,000 文字まで (越えると 400 `invalid_app_prompt`) |
-| `instructions`・`language`・`thinking`・`thinking_level` | 利用者の指示 (規則より下の枠に入る)・答える言葉 (`ja`・`en`)・思考 |
-| `end_user` | 利用者を表す呼び手の文字列。確認待ちのカード・公平な順番・**ターンが作る、そして読めるファイル**・`run_code` の同時数 (トークンごとの上限も別にある) を利用者ごとに分ける。アプリがトークンで預けたファイルは、どの利用者のターンにも渡せる |
-| `priority` | `interactive` (既定)・`user_job`。`batch` は 400 `batch_not_supported` |
-
-呼び手のツールの名前が組み込みのツールと重なれば、ターンを始めず 400 (`host_tool_name_taken`・`host_tool_duplicate`・`host_tool_invalid_name`・`host_tool_invalid_schema`) で断ります。
-
-**「何かを読んだ後はカード」は、呼び手が送るものに頼ります。** `web_search`・`http_request`・yt-dlp のツールは、会話が何かを読んだ後はカードになります。ルーターが「読んだ」と知るのは、(1) 前のターンの `transcript_append` に入っている `tool` のメッセージ (`messages` に**そのまま返す**こと。落とすと、読んだことが消えます) と、(2) 呼び手のツールの宣言の `reads: true` (ユーザーのデータや外部の内容を返すツールには**必ず書く**こと。書かないと、そのツールの結果を読んだ後でもカードになりません) からです。
-
-#### 出来事
-
-`id:` (番号 `seq`) と `event:` (型) と `data:` (JSON。`type` と `seq` を持つ)。
-
-**型 (TypeScript)**: 要求・答え・出来事の型は、サーバーの Rust から試験が書き出します (`apps/ai-types/src/turn.generated.ts`、`@sskrc/ai-router-types/turn`)。チャットサーバー (`chat/`) の側の同じ形の型は、`chat/apps/chat-types/src/turn.generated.ts` (`@sskrc/chat-types/turn`) で、`chat/` の試験が書きます。AI-Router のターン API は A1 で消え、そのあとはこちらだけが残ります。流れの出来事は `TurnStreamEvent` (`type` で絞れる。`seq` つき)、要求は `TurnBody` (`/decisions` は `decision` つき)、`host-results` の本文は `HostResult`、短いトークンは `SessionTokenRequest`・`SessionTokenResponse` です。Rust の側は `router/src/turns/wire.rs` (ルーターの出来事) と `harness/src/wire.rs` (ループの出来事 `LoopEvent`・ツールの結果 `ToolResult`) で、ハンドラはその型を JSON にして送ります。SDK と画面は、この型から読みます。
-
-| 型 | 欄 |
-| --- | --- |
-| `turn_started` | `turn_id`・`model`・`row` (答える行)・`class` |
-| `content` | `content`・`step`。答えの文字。ツールを呼んだ段の文字は、あとで `assistant_text` が「答えではなかった」と言う |
-| `thinking`・`tool_draft`・`context`・`todo` | モデルの思考・書きかけの引数の進み・文脈の量・作業リスト |
-| `assistant_text` | `step`・`content`: その段の `content` は答えではなかった |
-| `tool_start`・`tool_end` | `tool`・`call_id`・`step`。`tool_end` は `ok`・`summary`・`error` |
-| `host_tool_call` | `call_id`・`name`・`arguments`・`phase` (`preview`・`execute`)・`operation_ref`。呼び手は `host-results` で答える |
-| `approval_required` | `operation_id`・`kind`・`approval_key`・`card` (`title`・`summary`・`preview` (`format`: `diff`・`markdown`・`json`・`text`)・`approval_key`・`kind`) |
-| `ask_user` | `operation_id`・`questions`・`card`。質問は、どの方針でも利用者が答える |
-| `operation_done` | `operation_id`・`status` (`executed`・`failed`)・`error`。`decisions` で承認されたカードの実行の結果 |
-| `files` | `files` (ツールが作り、仮置きに置いたファイル)・`not_kept` |
-| `status` | 順番待ちの様子 (`stage`: `slot_wait`・`inference`) |
-| `subagent_start`・`subagent_done` | サブエージェントの始まりと終わり |
-| `error` | `code`・`message` (ターンが失敗したとき) |
-| `turn_end` | `status` (`done`・`stopped`・`waiting_approval`・`waiting_answer`・`failed`)・`answer`・`thinking`・`transcript_append`・`operations` (答えを待つカード)・`sources`・`presented_files`・`todos`・`context_usage`・`row` |
-
-`transcript_append` の、結果の返っていない呼び出し (カードの呼び出し・止めて捨てた呼び出し) は、取り除いてあります。モデルの server は結果の無い呼び出しを断るためです。
-
-#### 確認待ち
-
-1. 確認の要る呼び手のツールが呼ばれると、`host_tool_call` が `phase: preview` で出ます。呼び手は `{"status": "preview", "card": …, "operation_ref": …}` を返します (`preview: false` のツールは、引数を JSON で見せるカードを AI-Router が作ります)。
-2. カードが `approval_required` で出て、ターンは `waiting_approval` で終わります。カードは `router.db` に、トークンと `end_user` を付けて `card_ttl_seconds` のあいだ残ります。
-3. 利用者の判断は `POST /v1/turns/{id}/decisions` で届きます。本文はターンの要求と同じで、`messages` に止まったターンまでを入れ、`decision` を足します。
-
-   ```json
-   {"model": "row", "tools": [ … ], "messages": [ … ], "decision": {"operation_id": "…", "outcome": "approved"}}
-   ```
-
-   `outcome` は `approved`・`rejected`・質問には `answered` (`answers`)・`skipped`。承認なら、保存してあるカードを実行し (呼び手のツールには `phase: execute` と `operation_ref`)、続きのターンが結果を踏まえて答えます。流れは新しいターンのものです。カードが無い・期限切れ・別のトークンか `end_user` のものは 404 `operation_not_found` です。実行に失敗したカードは戻り、もう一度答えられます。
-4. 組み込みのツールのカード (`web_search`・`http_request`・外部 MCP・サブエージェントへの委任) も同じ道です。「常に許可」の鍵は `approval_key` です。`approval_mode: full` では、確認を待たずに実行します (質問は除く)。
-
-#### 組み込みツールと方針
-
-組み込みのツールは、ハーネスのもの (`web_search`・`http_request`・`run_code`・`todo_write`・`ask_user`・`task`・`tool_search`・`create_simulation`) と外部 MCP です。ファイルのツール (アプリのファイルを読み書くもの) は AI-Router にありません。呼び手が自分のツールとして渡します。
-
-**`http_request` の読み取りの許可 (`[turns] http_allow_hosts`)**: 名前の完全一致か、明示した `*.name` (ラベルの境目。`*.example.com` は `a.example.com` を許し、`example.com` と `badexample.com` は許さない) だけです。公開サフィックスの一覧は持たないので、多くの人が共有する接尾辞 (`*.github.io` など) を書けば、その全部を許すことになります。**書かないでください**。読み取りのリダイレクトは、最初のサイト・その `www.` の兄弟・許可したホストにだけたどり、ほかへは、たどらずに理由を返します (モデルがその URL を直接指定すれば、後で読むカードの規則に入ります)。
-
-AI-Router 自身のメディアのツールは、仮置きのファイル (`chat:<id>`。`input.files` で渡したファイルと、ツールが作ったファイル) を受けます。AI サービスの API (R5) と同じ道を通り、トークンの方針・クラス・同時実行数・容量・GPU の順番はそのままです。定義は `tool_search` で読み込まれます。
-
-| ツール | 提供元 | トークンに要るサービス | 中身 |
-| --- | --- | --- | --- |
-| `media_transcript` | `builtin:media` | `whisper` | 音声・動画の文字起こし (時刻つき。同じ中身は覚えていて作り直さない) |
-| `view_image` | `builtin:media` | `llm` | 画像をモデルに見せる。画像を読む子 (`ai_router_image`) が、読み直して JPEG の写し (長辺 1536 以下・向きを直す・透明は落とす) を作る。モデルに渡るのは写しで、受けたバイト列ではない |
-| `video_frames` | `builtin:media` | (無し) | 動画の指定した時刻 (最大 6) のフレームを JPEG に切り出し、ファイルにして、モデルにも見せる (ffmpeg) |
-| `ffmpeg_convert` | `builtin:media` | (無し) | 音声・動画・画像の形式の変換 (mp4・webm・mkv・gif・webp・jpg・png・mp3・m4a・opus・wav・flac)。ffmpeg は変換用の利用者・ネットワークなしで動く |
-| `yt_dlp_info`・`yt_dlp_search`・`yt_dlp_download` | `builtin:web` | (無し。`[turns] yt_dlp = true` のときだけ) | 動画のページを調べる・動画サイトを検索する・動画か音声をダウンロードしてトークンのファイルにする。**調べる・検索するは、会話が何かを読んだ後は確認のカード、ダウンロードは常に確認のカード** (`http_request`・`web_search` と同じ規則。「常に許可」の鍵は `yt_dlp_info:<host>`・`yt_dlp_search:<検索元>`・`yt_dlp_download:<host>`)。yt-dlp は変換用の利用者・空の環境で、公開アドレスの 80/443 だけを通す中継を通して動く。URL は先に公開の http/https かを検査する。ファイル 1 つの大きさは `[files] max_file_mb` まで |
-| `generate_image` | `builtin:generate` | `image-gen` | 画像の生成 (`POST /v1/images/generations`)。作った画像はトークンのファイル |
-| `image_upscale` | `builtin:media` | `upscale` | 画像の高解像度化 (`POST /v1/jobs` の `upscale`) |
-| `separate_audio` | `builtin:media` | `separation` | 音源の分離 (`separation`)。取り出す音源は `stems` |
-| `cover_music` | `builtin:media` | `music` | 歌詞を替えたカバー (`cover`) |
-| `generate_music` | `builtin:generate` | `music` | 曲の生成 (`music`) |
-
-メディアのツール (ffmpeg の変換・文字起こし・画像・高解像度化・音源の分離・曲) は、確認のカードを出しません。AI-Router では、トークンの方針 (提供元・サービス)・同時実行数・ファイルの容量で縛ります。外のサイトへ、モデルの選んだ URL や検索語を送る yt-dlp の 3 つだけは別で、上の表のとおりカードを通ります。利用者の確認が要る呼び手は、そのツールを自分のツール (`approval: always`) で包みます。
-
-ジョブのツールが作ったファイルは、トークンのファイルとして残り、モデルに `chat:<id>` で伝わり、`files` の出来事で呼び手に伝わります。ターンを止めると、待っていたジョブも取り消します。ファイルの容量 (`files_bytes`) が 0 のトークンには、ファイルを作るツールは出ません。
-
-**制約**: `run_code` など、ターンの途中で一時のファイルとして作られるものは、ターンが終わるまで仮置きに入りません。同じターンの中の `ffmpeg_convert`・`video_frames`・`media_transcript` などには渡せません (次のターンから使えます)。ジョブやダウンロードが作ったファイルは、作られた時点で仮置きにあるので、続けて使えます。
-
-- 使えるのは、トークンの方針の `tools` が提供元を on にしたものだけです (名前のない提供元は off)。`false` にしたツールは使えません。要求の `builtin` は、その内側でさらに狭めます。
-- 外部 MCP のサーバーは、`mcp_servers` に挙げたものが使えます (`tools.providers` の `mcp:<server>` を `false` にすると止まる)。サーバーは設定ファイルの `[harness.mcp_servers]` に書きます ([チャットのハーネスの設定](#チャットのハーネスの設定))。
-- `run_code` と `http_request` は、設定 `[turns]` で入れるまで出ません。`web_search` は `[harness]` に SearXNG の URL があるとき。
-- トークンが使えない行 (方針の `models`・`external_providers`) は、ターンの中の `task` などでも使えません。
-
-### 短いトークン
-
-アプリのサーバーが、画面に渡すためのトークンを作ります。アプリ自身のトークン (`air_…`) が画面に出ずに済みます。作れるのは管理者が作ったトークンだけで、短いトークンは短いトークンを作れません (403 `session_token_not_allowed`)。
-
-```bash
-curl -s -X POST $ROUTER/v1/session-tokens -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"end_user": "alice", "ttl_seconds": 1800, "narrow": {"models": ["gemma4"], "tools": ["builtin:agent"], "files_bytes": 1048576}}'
-# {"token": "airs_…", "end_user": "alice", "expires_at": 1793506425, "ttl_seconds": 1800}
-```
-
-- `end_user` (必須): 利用者を表すアプリの文字列 (前後の空白を除いて 1〜256 文字、制御文字は不可。`/` は使えます。ターン API・互換 API の `X-AI-End-User` と同じ決まり)。仮置きのファイル・ターンの確認待ちのカードは、この利用者のものになります。同じアプリのほかの利用者と、アプリ自身のトークンからは見えません。
-- `ttl_seconds`: 1 から 86400 (既定 3600)。
-- `narrow`: 作ったトークンが、元のトークンより狭いところ。書かなかった欄は元のトークンのまま。元のトークンより広いものを書くと 400 `narrowing_widens` です。
-  | 欄 | 狭め方 |
-  | --- | --- |
-  | `models`・`services`・`mcp_servers` | 元のトークンが持つ名前のうちの一部 |
-  | `external_providers` | `false` にだけできる |
-  | `cors_origins` | 元のトークンが持つ出どころのうちの一部 (書かなければ全部。`[]` で無し) |
-  | `skip_confirmation` | 書かなければ元のトークンのまま。`false` にだけ狭められる (`true` と書けるのは、元のトークンが `true` のときだけ)。画面に渡す短いトークンには `false` を書く (下の「2. 短いトークンで利用者ごとに分ける」)。チャットサーバーの短いトークンは、これと違い、書かなければ `false` |
-  | `max_class` | 元と同じか、急がない方 |
-  | `concurrency` | 欄ごとの小さい方 |
-  | `tools` | 元が on にしている `builtin:<提供元>` のうちの一部 (それ以外は off) |
-  | `files_bytes`・`files_ttl_seconds`・`rate_per_minute` | 元の値以下 |
-- 短いトークンは、AI-Router の秘密の鍵 (`router.db` の `secrets`) で署名した、主張 (元のトークンの id・利用者・期限・狭め方) です。AI-Router は保存せず、使われるたびに、署名・期限・元のトークンが取り消されていないことを確かめ、**そのときの**元のトークンの方針を狭め直します。元のトークンを取り消せば、短いトークンも使えなくなります。
-- 同時実行数と要求の回数は、元のトークンと分け合います。`GET /v1/capabilities` は、狭めた方針を返します。
-- **1 人あたりの数**: 同じ利用者 (`end_user`) が、期限の来ていない短いトークンを、元のトークンの方針の `session_tokens_per_user` (既定 32) より多くは作れません (429 `too_many_session_tokens`。数えるのはメモリの中で、AI-Router を起こし直すと数え直します)。
-- **鍵の入れ替え**: 短いトークンの署名の鍵には世代があります。`ai_router token rotate-session-key` か `POST /admin/session-key/rotate` で鍵を替えると、それより前に作った**短いトークンは全部**、次の要求から断られます (元のトークンは変わりません)。1 つだけ止めたいときは、元のトークンを取り消します (そのトークンの短いトークンが全部止まります)。
 
 ### 順番待ち (GPU)
 
@@ -836,9 +611,9 @@ GET    /v1/files/{id}/content    →  中身 (attachment、`nosniff`。種類は
 DELETE /v1/files/{id}            →  {"id": "file_…", "object": "file", "deleted": true}
 ```
 
-- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。短いトークンでは、その `end_user` に絞ります。持ち主を決めるのは `files::owner_of` の 1 か所です。
+- **読めるのは作ったトークンだけ**。ほかのトークンからは、`id` を知っていても、無い id と同じ `404 file_not_found` です (一覧にも出ない)。持ち主を決めるのは `files::owner_of` の 1 か所です。
 - **種類は中身で決めます**。先頭のバイトを見て、音声 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM)・動画 (MP4・QuickTime・WebM)・画像 (PNG・JPEG・GIF・WebP・BMP・TIFF) だけを受けます。ほかは `415`。ファイル名と `Content-Type` は信じません (名前は表示のために、パスと制御文字を除いて 128 字までに整えます)。`purpose` などほかの欄は読みません。
-- **ツールが作った出力 (`run_code` の図など) の種類は、ツールの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
+- **ジョブが作った出力の種類は、ジョブの言うままです** (拡張子から決めます。SVG は `image/svg+xml`)。中身で確かめるのは、預けた (アップロードの) ファイルだけです。代わりに、ダウンロードの応答には、どのファイルにも `X-Content-Type-Options: nosniff`・`Content-Disposition: attachment`・`Content-Security-Policy: sandbox` を付けます (ページとして開かれても、起源の無い、何も動かさず何にも届かないページになります)。**自分のオリジンから再配信するアプリは、記録の `mime` をそのまま `Content-Type` にせず、自分で決めて**、同じ 3 つを付けてください。
 - **容量と期限**はトークンの方針 (`files_bytes`・`files_ttl_seconds`) です。期限は預けた時刻から数え、同じ中身をもう一度預けると期限が延びます。容量を超えるとき (中身が分かってから、持っている分を数えて) は `507 files_full`。1 回に預けられる大きさ (`max_file_mb`) を超えるときは、受けている途中で `413 file_too_large` を返します。1 人の持ち主が持てるファイルの数は `[files] files_per_owner` (既定 10,000。預けたものとジョブの出力を合わせて、期限の切れたものは数えない) までで、超えると `507 files_full` です (小さなファイルなら容量の中でいくらでも積めて、持っている分を数えるのが重くなるため。チャットの置き場の `files_per_token` に当たります)。
 - **受けている途中**: 要求の席 (`uploads_per_token`) は、本文を読む前に取ります (`files_bytes` が 0 なら、本文を読まずに `403 files_not_allowed`)。1 つのトークンの預ける途中のものは、合わせてそのトークンの `files_bytes` までです。それとは別に、1 つのトークンの要求が一時の領域に持つ分は、預ける途中のものと、AI サービスの API の要求が運ぶファイル (下の文字起こし・画像) を合わせて `spool_mb_per_token` (既定は `spool_mb` の 1/4、ただし `max_file_mb` 以上) までです (`files_bytes` が 0 のトークンも。1 つのトークンが一時の領域を全部取って、ほかのトークンを止めることはありません)。全体の `spool_mb` も別に見ます。どれかを超えると `429 uploads_busy`。`upload_idle_seconds` (既定 60 秒) の間なにも送らない要求は `408 upload_idle` で終え、席と一時の領域を返します。multipart の部分は、`file` 以外も受けるそばから読んで捨てます。部分の見出しは 1 MiB までしか持たず、それを超えても終わらない本文は `400 invalid_multipart` です (本文の上限まで、メモリに積みません)。ファイルを運ぶ AI サービスの API (下) も、同じ決まりで読みます。
 - **同じ中身は持ち主の中で 1 つ**。同じ持ち主が同じ中身を預けると、同じ `id` が返り、容量は 1 回分です (ジョブの出力が同じ中身なら、別の `id` で同じ実体を持ちます)。**持ち主が違えば、同じ中身でも実体は別**で、仮置き全体の量にもそれぞれ数えます。ほかの持ち主が同じ中身を持っているかは、容量・全体の上限・かかる時間のどれからも分かりません。実体は `SHA-256("ai-router file\0" + 持ち主 + "\0" + 中身の SHA-256)` の名前で `<data_dir>/files/blobs/` に置き、その持ち主の行が 1 つも無くなれば消えます。
@@ -994,7 +769,6 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | --- | --- |
 | `GET /admin/tokens` | 取り消したものも含む全部のトークン: `{tokens: [{id, name, created_at, revoked_at, policy}]}`。秘密もハッシュも出さない |
 | `POST /admin/tokens` | `{name, policy}` で作る。`201` で `{token, secret}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
-| `POST /admin/session-key/rotate` | 短いトークンの署名の鍵を新しくする (`{"generation"}` を返す)。前の短いトークンは全部断られる |
 | `PUT /admin/tokens/{id}/policy` | `{policy}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針 |
 | `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る |
 | `GET /admin/endpoints` | `{rows, status, checked_at}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとの `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded` |
@@ -1038,8 +812,6 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない。`web_search` は互換 API がサーバー側の `web_search` を動かすか)。埋め込みの行は `model` |
 | `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小)・`web_search` (行と同じ決まり) |
-| `tools` | `providers` (`builtin:` の 7 つの on/off)・`off` (切ったツール名)・`names` (このトークンのターンが今出す組み込みのツール名。ハーネスのもの (`run_code`・`http_request`・`web_search`・`task`・`todo_write` など) と AI-Router 自身のもの (メディア・生成・yt-dlp) を、`[turns]`・`[harness]` の on/off・トークンの方針・使えるサービス・行の数で絞ったもの。呼び手のツールは含まない) |
-| `mcp_servers` | 方針のとおり |
 
 行が見えるのは、系統が `services` にあり、id (または `*`) が `models` にあり、公開 API の行なら `external_providers` が `true` のときです。束は名前が `models` にあり、中に使える行が 1 つ以上あるときに見えます (束の中の行は、公開 API かどうかだけを調べ、行の id では数えません)。
 
@@ -1065,7 +837,7 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 
 ## アプリからつなぐ (ai-router-client)
 
-アプリ (AI-Router の API を呼ぶサーバー) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。ここには、ファイルやデータを持つアプリのサーバーが AI サービスを呼ぶ側の使い方を、Rust のクライアント `ai-router-client` を中心に書きます。チャットを置く手順は [組み込み](#組み込み-ほかのアプリに置く)、トークンの作り方と、つなぐアプリの例は [connect-apps.md](connect-apps.md) です。
+アプリ (AI-Router の API を呼ぶサーバー) は、AI-Router の URL とトークンだけを持ち、AI-Router の答えで動作を変えます (段 C1)。ここには、ファイルやデータを持つアプリのサーバーが AI サービスを呼ぶ側の使い方を、Rust のクライアント `ai-router-client` を中心に書きます。チャットを置く手順は、チャットのリポジトリ (`sskrc/ai-chat`) にあります。トークンの作り方と、つなぐアプリの例は [connect-apps.md](connect-apps.md) です。
 
 ### クライアント
 
@@ -1086,12 +858,9 @@ let answer = router.capabilities().await?;                                     /
 | `create_job`・`job`・`jobs`・`delete_job` | ジョブ (`JobKind`・`JobState`) |
 | `transcribe`・`speech`・`generate_images` | 文字起こし・読み上げ・画像の生成 |
 | `ocr`・`faces`・`clip_images`・`clip_text` | `/v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` |
-| `start_turn`・`follow_turn`・`answer_host_call`・`decide`・`stop_turn` | ターン (流れは `TurnStream`。出来事は `TurnEvent {seq, kind, data}`) |
-| `create_session_token` | `POST /v1/session-tokens` |
 
 - 呼び出しごとの指定は `CallOptions`: `class` (`X-AI-Priority`) と `window` (`X-AI-Window`)。裏の処理は `CallOptions::in_window(id)`。
 - 失敗は `Error`: `Unreachable` (届かない)・`Status {status, code, retry_after_seconds}` (AI-Router が断った。`code` は上の表のコード)・`Unreadable` (答えが読めない)。`is_temporary()` は待てば通るもの (届かない・429・502・503)、`is_invalid_token()` はトークンを AI-Router が知らないとき。接続の失敗の文に、AI-Router の URL は入りません。
-- ターンの本文と出来事は、ハーネスの JSON のまま渡します (`impl Serialize` と `serde_json::Value`)。型に読むのは、ハーネスを使う側です。
 - 拡張の見出しの綴りと組み立て (`Extensions`・`answered_row`・`Wait::of`) は、`ai_router_client::extensions` にあります ([拡張の見出し](#拡張の見出し))。
 - クライアントが答えを読めることは、本物の `ai_router` に対する試験 (`router/src/client_tests.rs`) が確かめます。
 
@@ -1153,20 +922,9 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 
 - **入力は仮置きへ、出力はフォルダへ**: 入力は `POST /v1/files` に流して送り (メモリに全部は載せない)、出力は `GET /v1/files/{id}/content` から、大きさと中身の種類を確かめながらジョブの作業場所に取ります。フォルダへの保存は呼び手がします。仕事が終わったら (失敗・取り消しでも)、入力のファイルとジョブ (出力も) を AI-Router から消します。
 - **進み具合と取り消し**: ジョブの `progress` と `stage` を 1 秒ごとに読み、画面のジョブに写します。取り消しは AI-Router の `DELETE /v1/jobs/{id}` で、エンジンの仕事が止まります。ジョブを作る要求の途中で取り消されたときは、答え (ジョブの id) を待ってから消します。ジョブの表をメモリに持つ呼び手は、再起動のときに、前の run が頼んだジョブを AI-Router から消します (出力を受け取る者がいないため)。
-- **クラス**: 画面の前で待つ吹き替え・読み上げ・チャットが待つジョブは `interactive`、それ以外は `user_job`。呼び手は GPU のグループを持たないので、チャットのターンが同じグループを確保していても、ジョブはその確保に止められません。順番は AI-Router が決めます。
+- **クラス**: 画面の前で待つ吹き替え・読み上げが待つジョブは `interactive`、それ以外は `user_job`。呼び手は GPU のグループを持たないので、順番は AI-Router が決めます。
 - **エンジンの情報は AI-Router の答えで読みます** (段 R8): 分離のモデルと stem・読み上げの声と自己紹介・音楽の能力と長さの上限・画像の上限は、`GET /v1/engines` の答えです。呼び手は、AI-Router の巡回のたびに (`capabilities` と一緒に) これを読んで持ち、画面の選択肢と、頼みの切り方に使います。ジョブは**行を名指ししません**: 分離はモデル、読み上げは声、曲は `engine` の系統、画像は大きさと枚数を言い、行は AI-Router が選びます。AI-Router がまだ言っていない・どのエンジンも答えないときは、選択肢が空で、その機能は出しません。そのため、AI-Router の表と呼び手の表が同じ id の行を持つ必要は、ファイルのジョブにはありません。
 - **失敗の言葉**: AI-Router のコード (`engine_failed`・`model_busy`・`files_full`・`image_too_large` ほか) は、ジョブの失敗の文にします。
-
-### チャット (段 C3)
-
-チャットを持つアプリは、ターン API の呼び手です。
-
-- 画面の要求を受けたアプリのサーバーが、利用者ごとの短いトークン (`end_user` = 利用者の id。公平な順番・ファイル・カードは利用者のもの) で `POST /v1/turns` を頼み、流れを画面の出来事に直して中継します。アプリ自身の規則 (誰か・ファイルのツールの使い方) は `app_prompt` で、利用者の好みだけを `instructions` で送ります。アプリのファイルのツールは呼び手のツール (`tools`) として渡し、`host_tool_call` を受けたらアプリのサーバーの中で走らせて `host-results` に返します。
-- 会話はアプリが持ちます。`turn_end` の `transcript_append` を、そのターンのアシスタントの行に保存し、次のターンの `messages` にそのまま足して送ります。
-- カードの決定 (`approved`・`rejected`・`answered`・`skipped`) は、カードを作ったターンの `decisions` に送ります。ファイルのカードは、画面のクリックでアプリのサーバーが実行し、その結果を覚えておいて、`decisions` が頼む `phase: execute` に同じ結果を返します (ファイルを 2 回変えない)。
-- 画像と先に上げた録音は仮置きに置き (`input.files`)、会話のファイルは自分の id を持ち続けて、AI-Router が付けた id を対応表に残します。モデルには AI-Router の id が `chat:<id>` として伝わり、ファイルのツールはどちらの id でも引きます。同じ中身は AI-Router が 1 つにまとめるので、同じ id が 2 つの会話のファイルに付いても、会話ごとに自分のものを引きます。AI-Router のツールが作ったファイル (`files`) は、自分の新しい id で会話のファイルに取り込み、AI-Router の id を対応表に残します。
-- モデルの一覧は、`GET /v1/capabilities` の LLM の行と束です。画像の説明 (カメラの 1 枚・`open_original_file`) は、画像を読める行を選んで、互換のチャット (`/v1/chat/completions`、クラス `interactive`) で作ります。
-- 詳しくは [AI_Chat.md](AI_Chat.md) の「AI-Router で動くターン」と、[記録](AI/prs/chat-on-ai-router-2026-11-01.md)。
 
 ### 用途の割り当て (段 C5a)
 
@@ -1176,107 +934,10 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 - 選択肢は、呼び手が `capabilities` (巡回で持っている答え) から作ります (行・束の順。落ちている行も載せ、用途を受けられるかを言うとよい)。
 - AI-Router に無い `id` (外れた行) を飛ばして既定に戻す、AI-Router に届かない間は保存した値を見せる、といった扱いは、呼び手が決めます。書き換える移行はしません。
 
-## 組み込み: ほかのアプリに置く
+## チャットを置く
 
-ほかのアプリにチャットを置く手順です (段 D1)。例は `chat/apps/example-minimal-chat/` で、そのまま動きます。サーバー用の SDK は `chat/apps/chat-sdk-ts/` (いまのパッケージ名は `@rag-system/ai-router-sdk` で、チャットの側の段 P2 が替えます。API は [README](../chat/apps/chat-sdk-ts/README.md))、画面は `chat/apps/chat-ui/` の `<ai-chat>` ([README](../chat/apps/chat-ui/README.md)) です。
-
-```
-利用者のブラウザ             アプリのサーバー (SDK)                AI-Router
- <ai-chat> ─────────▶ ChatBackend: 会話の保存・アプリのツール ─────▶ ハーネス・組み込みツール
- (1 ファイルの束) ◀─────  画面の出来事 (SSE)               ◀───── host_tool_call・カード・turn_end
-                        アプリのツールを実行して POST で返す ─────▶
-```
-
-- つなぐ向きは「アプリのサーバー → AI-Router」だけです。AI-Router はアプリのツールを、アプリが開いた流れの `host_tool_call` で頼み、アプリは結果を POST で返します。
-- 会話はアプリが持ちます。AI-Router が返す `transcript_append` を保存し、次のターンの `messages` に足して送り返します。
-- アプリのトークン (`air_…`) はサーバーだけが持ちます。ブラウザには渡しません。
-
-### 1. トークンを作る
-
-アプリごとに 1 つ、管理の CLI で作ります。方針は、アプリが使うものだけを与えます。
-
-```bash
-cat > policy.json <<'EOF'
-{ "models": ["*"], "services": ["llm"], "max_class": "interactive", "files_bytes": 1048576 }
-EOF
-TOKEN=$(ai_router token create --name notes-app --policy policy.json)   # air_… は、アプリのサーバーの環境変数にだけ置く
-```
-
-- 組み込みツール (`web`・`code` ほか) や外部 MCP を使わせるなら、`tools`・`mcp_servers` を足します。例のアプリは、自分のツールだけを使うので要りません (要求の `builtin: []`)。
-- `services` に `llm` があれば、モデルの一覧 (`GET /v1/capabilities`) とチャットが使えます。ファイルを預ける (`POST /v1/files`) なら `files_bytes` が要ります。
-
-### 2. 短いトークンで利用者ごとに分ける
-
-`SessionTokens` が、利用者ごとの短いトークン (`POST /v1/session-tokens`) を作り、期限の前に作り直します。**`narrow` は必須です**: アプリのトークンよりどれだけ狭いかを、アプリが書きます。書かなければ広がる、ではなく、書かなければ作れません (アプリのトークンと同じ広さにするなら `narrow: 'inherit'` と書きます)。`ChatBackend` は、ターンをこの短いトークンで頼むので、仮置きのファイルと確認待ちのカードは**利用者のもの**になります (別の利用者・アプリ自身のトークンからは見えません)。`ChatBackend` に `sessionTokens` を書かなければ、チャットに要る最小の狭さ (`CHAT_NARROWING`: 言語モデルだけで、AI-Router 自身のツールも外部 MCP も確認の省略も無し) になります。アシスタントに組み込みのツールを使わせるアプリは、`sessionTokens: { narrow: { … } }` で広げます。狭いトークンを作れなかったときは、アプリの広いトークンでは動かさず、ターンが失敗します。
-
-ブラウザが AI-Router に直接つなぐページ (アプリ独自のツールを持たないとき) には、`SessionTokens.get(利用者)` の `token` だけを渡します。アプリのトークンは、渡しません。短いトークンの持ち主は、アプリのサーバーを通さず、AI-Router を直接呼べます。渡すのは、アプリのサーバーがログインを確かめた利用者にだけにして、渡す広さを `narrow` で決めます。短いトークンは、アプリのトークンより広いことはできず、短いトークンで別のトークンは作れません (403 `session_token_not_allowed`)。確認の省略 (`approval_mode: full`・`always_allow`) は、元のトークンの `skip_confirmation` が `true` なら短いトークンにも通るので、画面に渡す短いトークンには `narrow.skip_confirmation: false` を書きます ([方針の欄](#方針-policy)。`ChatBackend` の既定の狭め `CHAT_NARROWING` は `false` を書いてあります)。例 (`chat/apps/example-minimal-chat`) の画面は、短いトークンを受け取りません (画面は例のサーバーだけに話します)。例のサーバーの `narrow` は `src/narrowing.ts` です。
-
-### 3. ターンを中継する
-
-```ts
-const backend = new ChatBackend({ client, store, tools, model });   // client: アプリのトークンの AiRouterClient
-const live = await backend.run(利用者, { sessionId, text });          // 会話が無い・ターンが走っている・カードが無い、は ChatError
-return live.response();                                              // 画面が読む出来事 (text/event-stream)
-```
-
-- 画面が読む出来事の形に直すのは SDK です (`content` は `draft_token` か `token`、`tool_end` は `tool_result` か `tool_error` でカードはその結果に載る、`session`・`metadata`・`done` は呼び手が作る)。
-- 流れが途中で切れたら、最後の番号の次から `GET /v1/turns/{id}/stream?after=` で取り直します。画面が離れても、ターンは最後まで動き、会話に書かれます。戻ってきた画面は `backend.follow()` で最初から読み直せます。
-- 止める: `backend.stop(利用者, sessionId)` (AI-Router の `…/stop` を呼ぶ)。AI-Router の誤りは `AiRouterError` で、`code` を保ちます。
-
-### 4. アプリのツールを登録する
-
-```ts
-defineHostTool({
-  name: 'save_note', description: '…', inputSchema: { … },
-  approval: 'always',                                                   // 利用者のクリックを待つ
-  preview: (note) => ({ card: { title, summary, preview: { format: 'text', body } }, operationRef: 固定の印 }),
-  execute: async (note, { owner, operationRef }) => { /* 印がカードのものと合うか確かめて、書く */ },
-});
-```
-
-確認の要るツールの流れは、[確認待ち](#確認待ち) のとおりです。
-
-1. モデルが呼ぶと、AI-Router が `host_tool_call` (`phase: preview`) を出し、SDK が `preview` を呼んで、カードと `operation_ref` を返します。
-2. カード (`approval_required`) が画面に出て、ターンは `waiting_approval` で終わります。カードは会話の保存先に残ります。
-3. 利用者が押すと、画面は先に `executeOperation` で「実行」を頼みます。SDK の `backend.execute(利用者, operationId)` が `POST /v1/turns/{id}/decisions` を送ると、AI-Router は `phase: execute` と `operation_ref` で `execute` を頼み、続きのターンが始まります。`execute` は、AI-Router が「カードが実行された」と言った時 (`operation_done`)、ツールの結果 (または失敗) をすぐ返します。ターンは続けて答えます。画面のカードは、その結果が届くまで「実行中」と描かれ、届いて初めて済みになります。そのあとの画面の次の要求 (同じカードの `decision`) は、その続きのターンを最初から読みます (新しい決定にはなりません)。
-4. 実行に失敗したら、画面は失敗を言い (`409 operation_failed` と理由)、カードは残って、あとでもう一度答えられます (再読み込みで待ちに戻ります)。拒否なら、何も実行しません (すぐ済みます)。同じ呼び出しが 2 度届いても (流れを取り直したとき) `execute` は 1 回です。
-
-`operationRef` は、利用者が見たものと実行するものを結ぶ印です (ファイルの版の hash など)。`execute` は、いまの状態が印と合わなければ `HostToolFailure` で断ります。印の値が無いときは、欄ごと送りません。
-
-手元の MCP サーバー (stdio) も、アプリのツールにできます (`@rag-system/ai-router-sdk/mcp` の `mcpHostTools`)。サーバーはアプリが起こし、AI-Router からは届きません。読むだけと宣言したツールは確認なしで動き、ほかは確認待ちになります。
-
-### 5. 会話を保存する
-
-保存先は `ConversationStore` (`list`・`load`・`save`・`remove`) で、アプリが決めます。メモリ版 (`MemoryConversationStore`)・JSON のファイル版 (`JsonFileConversationStore`。会話 1 つが 1 ファイル、書き込みは置き換え) があり、実際のアプリは自分の DB で実装します。会話は持ち主 (アプリの利用者の文字列) ごとで、別の持ち主の会話は見つかりません。`transcript_append` はターンのアシスタントの行に保存し、`messages` として送り返します (SDK がします)。
-
-### 6. チャットの部品を置く
-
-バンドラの無いページには、1 ファイルの束を使います (`pnpm --filter @sskrc/chat-ui build:bundle`)。アプリのサーバーが、パッケージの `exports` (`@sskrc/chat-ui/bundle`・`bundle.css`) から 2 ファイルを返します。
-
-```html
-<link rel="stylesheet" href="/chat-ui/ai-chat.bundle.css" />
-<script type="module" src="/main.js"></script>      <!-- import './chat-ui/ai-chat.bundle.js'; chat.transport = httpTransport() -->
-<ai-chat id="chat" locale="ja" theme="dark"></ai-chat>
-```
-
-チャットは、サーバーとの通信を `ChatTransport` (会話の一覧・ターン・止める・設定ほか) としてアプリから受けます。例の `public/chatTransport.js` は、アプリのサーバーの道に合わせた 1 つで、使わない呼び出し (添付の録音・読み上げ) は `unsupportedTransport` に任せます。カードの「実行」(`executeOperation`) は、例では `POST /api/operations/{id}/execute` で、ツールの結果が出るまで答えません。画面はそのあいだ「実行中」と描きます。
-
-- ページの CSP は `script-src 'self'; style-src 'self'; font-src 'self' data:; connect-src 'self'` で足ります (インラインのスクリプト・スタイルは足さない)。例のサーバーがヘッダで送り、確かめが破れていないことを見ています。
-- 数式 (KaTeX) の出力は `style` 属性を使うので、`style-src 'unsafe-inline'` を許さないページでは数式の寸法が崩れます ([chat-ui の README](../chat/apps/chat-ui/README.md))。
-
-### 7. 注意
-
-- **アプリのトークンをブラウザに渡さない。** 例の確かめは、ページの 6 つのファイルと API の答えにトークンが無いこと、短いトークンがアプリのものでないこと、短いトークンが別のトークンを作れないことを見ています。
-- **HTTPS**: ブラウザとアプリのサーバーの間、アプリのサーバーと AI-Router の間 (同じ機械でなければ) は HTTPS にします。AI-Router の待ち受けは平文なので、前にプロキシを置きます (TLS は前のプロキシで終端)。セッションの cookie には `Secure` を付けます。
-- **CORS**: 画面はアプリのサーバーに同じオリジンで話すので、設定は要りません。別のオリジンのページが短いトークンで AI-Router に直接つなぐときは、元のトークンの `cors_origins` にそのオリジンを入れます ([CORS](#cors))。
-- **利用者の確かめと、変更を伴う要求の出どころ** (例は `Origin` を見る) はアプリの仕事です。SDK の `owner` には、アプリがログインで確かめた利用者を渡します。
-- AI-Router が会話を持たないので、保存先を失うと会話も失います。バックアップはアプリの保存先で行います。
-
-### 8. 確かめる
-
-- `chat/apps/chat-sdk-ts` の `pnpm test`: 偽の AI-Router (R6 の API を話す小さな HTTP サーバー) に対して、ターン・呼び手のツールの往復・カード (承認で 1 回だけ実行・拒否で何も実行しない)・`transcript_append` の送り返し・停止・つなぎ直し・遅れて来た読み手・短いトークン・アップロード・stdio の MCP を確かめます。
-- `chat/apps/example-minimal-chat` の `pnpm check:example`: 本物の `ai_router` を使い捨ての DB と別のポートで起こし (モデルだけ台本の偽物)、例のサーバーをつないで、headless Chrome でチャットの往復・読むツール・確認のカードの承認と拒否・再読み込み・利用者の分離を通します (`AI_ROUTER_BIN` か `cargo build -p ai-router` が要ります)。
+ほかのアプリにチャットを置く手順 (ターン API・短いトークン・呼び手のツール・組み込みツール・chat-ui・SDK) は、チャットのリポジトリ `sskrc/ai-chat` のものです。A1 で、AI-Router からターン API と短いトークンを外しました。AI-Router は、チャットサーバーが LLM を呼ぶ行き先の 1 つで、チャットサーバーは互換 API (`POST /v1/messages` と、拡張の見出し 3 つ) と、ジョブ・ファイルの仮置き・文字起こし・Web 検索の API を呼びます。アプリは、チャットのことを AI-Router に頼まず、チャットサーバーの URL とトークンを持ちます。
 
 ## 予定
 
-方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、呼び手のつなぎ (段 C。C1・C2・C3・C4 は済み)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。サーバー用の SDK (D1) は [組み込み](#組み込み-ほかのアプリに置く) に書きました。
+方針の段 ([ai-router-2026-11-01.md](AI/plan/done/ai-router-2026-11-01.md) の §11) のとおりに足します。R7 のあとは、呼び手のつなぎ (段 C。C1・C2・C4 は済み)・リポジトリの分離 (D2)・公開の前のセキュリティの見直し (D3) です。チャットの組み込み (SDK・chat-ui) は、チャットのリポジトリ `sskrc/ai-chat` が持ちます。

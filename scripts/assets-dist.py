@@ -3,7 +3,7 @@
 the models): the native stack (llama.cpp / whisper.cpp builds, their sources,
 the models; native-stack.manifest.json, whose release is this repository's
 own), and the screen package another repository releases for the admin screen
-and the chat to build on (ui-kit-assets.manifest.json: @sskrc/ui-kit from
+to build on (ui-kit-assets.manifest.json: @sskrc/ui-kit from
 sskrc/ui-kit). One tool and one manifest format for both
 (architecture-review-assets-dist-2026-10-18.md has the design this tool came
 from; docs/setup.md how a new version of the package is taken).

@@ -6,9 +6,6 @@
   "exports": {
     "./aiSettings": "./src/aiSettings.generated.ts",
     "./arbiter": "./src/arbiter.generated.ts",
-    "./chatTools": "./src/chatTools.generated.ts",
-    "./hostTools": "./src/hostTools.generated.ts",
-    "./turn": "./src/turn.generated.ts",
     "./userJobs": "./src/userJobs.generated.ts",
     "./testing/routerSource": "./src/testing/routerSource.ts"
   },

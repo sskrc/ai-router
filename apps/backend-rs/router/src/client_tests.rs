@@ -10,7 +10,6 @@ use ai_router_client::files::StoredFile;
 use ai_router_client::jobs::{JobKind, JobRequest, JobState};
 use ai_router_client::search::{SearchAnswer, SearchInfobox, SearchInstantAnswer, SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, SpeechRequest, Upload};
-use ai_router_client::session_tokens::SessionTokenRequest;
 use ai_router_client::windows::{Demand, Renew, WindowWork};
 use ai_router_client::{CallOptions, LeaseClass, RouterClient, ServiceKind};
 use axum::extract::State as AxumState;
@@ -102,7 +101,7 @@ async fn rig() -> Rig {
     Rig { env, worker, engine, embedded }
 }
 
-const POLICY: &str = r#"{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600, "tools": {"providers": {"builtin:agent": true}}}"#;
+const POLICY: &str = r#"{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
 
 /// What the token can use is read as the router writes it, and follows the
 /// round of the liveness; a token the router does not know is told apart from a router that is away.
@@ -333,71 +332,6 @@ async fn a_job_is_started_followed_and_removed() {
     let no_file = client.create_job(&JobRequest { model: Some("sep".to_string()), ..JobRequest::new(JobKind::Separation) }).await.unwrap_err();
     assert_eq!(no_file.status(), Some(400));
     assert_eq!(no_file.code(), Some("input_missing"));
-}
-
-/// A turn is started, its events are read as they come (the type from the event's own `type`, the
-/// number in order), and it can be followed again from a number; its calls and stop answer by the codes.
-#[tokio::test]
-async fn a_turn_is_started_and_followed_and_its_answers_are_coded() {
-    let r = rig().await;
-    let token = r.env.token("app", POLICY);
-    let client = serve(&r.env, &token).await;
-    let mut stream = client.start_turn(&json!({"model": "chat", "input": {"text": "hi"}})).await.unwrap();
-    let turn_id = stream.turn_id().expect("the turn's id is in the header").to_string();
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        events.push(event.unwrap());
-    }
-    let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
-    assert_eq!(kinds.first(), Some(&"turn_started"), "{kinds:?}");
-    assert_eq!(kinds.last(), Some(&"turn_end"), "{kinds:?}");
-    assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq), "numbered in order");
-    let said: String = events.iter().filter(|event| event.kind == "content").filter_map(|event| event.data["content"].as_str()).collect();
-    assert_eq!(said, "hello");
-    let end = events.last().unwrap();
-    assert_eq!((end.data["status"].as_str(), end.data["answer"].as_str()), (Some("done"), Some("hello")));
-    assert!(end.data["transcript_append"].is_array());
-
-    // From a number on: what came after it.
-    let after = events[1].seq;
-    let mut again = client.follow_turn(&turn_id, Some(after)).await.unwrap();
-    let mut seqs = Vec::new();
-    while let Some(event) = again.next().await {
-        seqs.push(event.unwrap().seq);
-    }
-    assert_eq!(seqs, events.iter().map(|event| event.seq).filter(|seq| *seq > after).collect::<Vec<_>>());
-
-    assert!(!client.stop_turn(&turn_id).await.unwrap(), "a turn that is over was not running");
-    assert_eq!(client.stop_turn("turn_nothing").await.unwrap_err().code(), Some("turn_not_found"));
-    let call = client.answer_host_call(&turn_id, "call_1", &json!({"status": "done", "content": "x"})).await.unwrap_err();
-    assert_eq!(call.code(), Some("call_not_waiting"));
-    assert_eq!(client.follow_turn("turn_nothing", None).await.unwrap_err().code(), Some("turn_not_found"));
-    let unknown = client.start_turn(&json!({"model": "nothing", "input": {"text": "hi"}})).await.unwrap_err();
-    assert_eq!(unknown.code(), Some("model_not_found"));
-}
-
-/// A short token is made for an end user, and works as a token of its own.
-#[tokio::test]
-async fn a_short_token_is_made_and_it_is_narrower() {
-    let r = rig().await;
-    let token = r.env.token("app", POLICY);
-    let client = serve(&r.env, &token).await;
-    let made = client
-        .create_session_token(&SessionTokenRequest { end_user: "alice".to_string(), ttl_seconds: Some(600), narrow: Some(json!({"services": ["ocr"]})) })
-        .await
-        .unwrap();
-    assert!(made.token.starts_with("airs_") && made.end_user == "alice" && made.ttl_seconds == 600);
-    assert!(!format!("{made:?}").contains(&made.token), "the token is not printed");
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
-    let short = RouterClient::of(&clients.ai, client.base_url(), &made.token).unwrap();
-    assert_eq!(short.capabilities().await.unwrap().offered().collect::<Vec<_>>(), [ServiceKind::Ocr]);
-    let widened = client
-        .create_session_token(&SessionTokenRequest { end_user: "bob".to_string(), narrow: Some(json!({"services": ["music"]})), ..Default::default() })
-        .await
-        .unwrap_err();
-    assert_eq!(widened.code(), Some("narrowing_widens"));
-    let nested = short.create_session_token(&SessionTokenRequest { end_user: "carol".to_string(), ..Default::default() }).await.unwrap_err();
-    assert_eq!(nested.code(), Some("session_token_not_allowed"));
 }
 
 /// The web search, read into the client's types: the request the client writes is the one

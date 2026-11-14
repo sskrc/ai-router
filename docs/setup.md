@@ -44,7 +44,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | 部品 | x86_64 | aarch64 | 決めているところ |
 | --- | --- | --- | --- |
 | コンテナ | Ubuntu (`LXD_IMAGE` は `ubuntu:X.Y`)。apt のリポジトリが Ubuntu 向けで、systemd 257 以上が要る (`ai-convert@` の `PrivatePIDs=`)。確かめたのは 26.04 | 同じ | `setup/host/40-lxd.sh`・`setup/container/95-units.sh` |
-| AI ワーカー・yt-dlp の Python | プロジェクトの `requires-python` (3.14) を、版を固定した uv が入れる。ディストリビューションの python3 には依らない | 同じ | `apps/ai-worker/pyproject.toml`・`chat/deploy/yt-dlp/pyproject.toml`・`setup/container/10-packages.sh` (`UV_SHA256`) |
+| AI ワーカーの Python | プロジェクトの `requires-python` (3.14) を、版を固定した uv が入れる。ディストリビューションの python3 には依らない | 同じ | `apps/ai-worker/pyproject.toml`・`setup/container/10-packages.sh` (`UV_SHA256`) |
 | AI ワーカーの torch・onnxruntime | `cuda`・`cu126`・`cpu` | `cuda`・`cpu` (`cu126` は x86_64 だけ) | `apps/ai-worker/pyproject.toml` の extra |
 | llama.cpp・whisper.cpp | CPU・CUDA・ROCm・OpenVINO・Vulkan | CPU・Vulkan | `native-stack.manifest.json` |
 | Ollama | amd64 (AMD の GPU があれば ROCm の runner も) | arm64 | `PINNED_OLLAMA_SHA256` |
@@ -52,7 +52,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | rustup | 入る | 入る | `RUSTUP_INIT_SHA256` |
 | Web 検索の SearXNG | Docker (Docker の apt のリポジトリ) の compose。イメージは各アーキテクチャの像を束ねた索引のダイジェストで固定 | 同じ | `setup/container/93-searxng.sh` (`SEARXNG_IMAGE`)・`setup/container/10-packages.sh` (`DOCKER_REPO_KEY_FINGERPRINT`) |
 
-入れない・動かないものがあります。**`run_code` (コードの実行環境の像 `chat/deploy/code-sandbox/`) は入れません。** Docker は Web 検索の SearXNG のために入りますが (`INSTALL_SEARXNG`)、`run_code` の像は作らないので、`[turns] code_sandbox` は像を自分で作った機械でだけ使えます。Office の文書を PDF にする LibreOffice も入れません。
+入れない・動かないものがあります。**`run_code` (コードの実行環境) と yt-dlp は入れません。** どちらもチャットのもので、チャットサーバー (`sskrc/ai-chat`) のインストーラが入れます。Docker は Web 検索の SearXNG のためだけに入ります (`INSTALL_SEARXNG`)。Office の文書を PDF にする LibreOffice も入れません。
 
 ## セットアップの流れ
 
@@ -67,7 +67,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 
 ### コンテナの中
 
-- `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。`INSTALL_SEARXNG` なら Docker も。apt-fast を入れて並列で取る)、ImageMagick の方針、yt-dlp (ハッシュ付きの一覧で専用の venv に)、データのディレクトリ
+- `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。`INSTALL_SEARXNG` なら Docker も。apt-fast を入れて並列で取る)、ImageMagick の方針、データのディレクトリ
 - `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`ai_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`、`searxng` (SearXNG のイメージの pull)
 - 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、SearXNG の起動 (番を読み込んだ後、AI-Router より前)、Caddy の設定、systemd のユニット、サービスの起動
 - `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
@@ -114,7 +114,7 @@ TOML のキー名がそのまま設定名で、セクションは整理用です
 | `AI_ROUTER_PUBLIC_URL` | 呼び手が使う URL (https のプロキシの前に置くなら、その https:// の URL) |
 | `AI_ROUTER_ADMIN_PUBLIC` | 管理画面と管理の API を外に出すか (既定 false) |
 | `AI_ROUTER_APP_TOKENS` | アプリのトークンを作る。`<名前>:<型>` をカンマで区切る (型は `app`・`index`。既定は空) |
-| `AI_ROUTER_EXTRA_TOML` | `ai-router.toml` に足す TOML (GPU の量・MCP・`[turns]`・`hide_paths` など。[docs/ai-router.md](ai-router.md)) |
+| `AI_ROUTER_EXTRA_TOML` | `ai-router.toml` に足す TOML (GPU の量・`[arbiter]`・`[files]`・`hide_paths` など。[docs/ai-router.md](ai-router.md))。`[turns]`・`[harness]` は A1 で無くなり、書くと設定を作る段 (`render`) で断ります |
 | `INSTALL_OLLAMA`・`INSTALL_AI_WORKER`・`INSTALL_AI_*` | 何を入れるか |
 | `INSTALL_SEARXNG`・`SEARXNG_PORT`・`AI_ROUTER_SEARXNG_URL` | Web 検索の SearXNG を入れるか (既定は入れる)・コンテナの 127.0.0.1 のポート (既定 8790)・入れずに使う運用者の SearXNG ([Web 検索 (SearXNG)](#web-検索-searxng)) |
 | `ENABLE_GPU` | GPU のパススルー (`auto`・`none`・GPU の UUID・JSON) |
@@ -152,16 +152,15 @@ tailscale serve --bg --https=8443 http://<PUBLIC_BIND_ADDRESS>:28090
 
 ## Web 検索 (SearXNG)
 
-AI-Router の Web 検索 (`POST /v1/search`・互換 API のサーバー側の `web_search`・ターンの `web_search`。[docs/ai-router.md](ai-router.md#web-検索-post-v1search)) は、SearXNG に語を渡します。インストーラは、既定でコンテナの中に SearXNG を入れ、設定まで済ませます。
+AI-Router の Web 検索 (`POST /v1/search`・互換 API のサーバー側の `web_search`。[docs/ai-router.md](ai-router.md#web-検索-post-v1search)) は、SearXNG に語を渡します。インストーラは、既定でコンテナの中に SearXNG を入れ、設定まで済ませます。
 
 - **入るもの**: Docker (`docker-ce`・`docker-ce-cli`・`containerd.io`・`docker-compose-plugin`。Docker の apt のリポジトリから。鍵は指紋で確かめる) と、SearXNG のイメージ (ダイジェストで固定。[固定した版とハッシュの更新](#固定した版とハッシュの更新))。Docker の compose のプロジェクト `ai-searxng` (`/etc/ai-router/searxng/compose.yml`) を、ユニット `ai-searxng` が起こし、見張り、止めます。Docker は SearXNG を自分では起こしません (`restart: "no"`)。SearXNG が止まればユニットが起こし直し (`Restart=always`)、Docker が起き直せば、ユニットも起き直します (`PartOf=docker.service`)。Docker の設定 (`/etc/docker/daemon.json`) は書きません。apt のリポジトリの 2 つのファイル (`/etc/apt/keyrings/docker.asc`・`/etc/apt/sources.list.d/docker.sources`) は Docker の文書のとおりなので、同じ機械に Docker を入れるほかのインストーラと重なっても壊れません。
 - **SearXNG の設定** (`/etc/ai-router/searxng/config/settings.yml`。0600 で、持ち主は SearXNG を動かす利用者 `ai-searxng`): SearXNG の既定 (検索エンジン・`safe_search`・`autocomplete`・外への通信 `outgoing`) に、`secret_key` (最初に作り、次のセットアップは保つ)・`limiter: false` (呼び手は AI-Router だけで、回数はトークンの方針が数える)・`search.formats` の `json` を足したものです。Valkey は入れません。limiter を切った SearXNG が Valkey を読むのは、HTML の画面が読む `/client<token>.css` だけで、それは 500 になります (JSON の API は Valkey を読まない)。手で書き換えても、次のセットアップが書き直します。
 - **AI-Router の設定**: `ai-router.toml` の `[search] searxng_url` を `http://127.0.0.1:<SEARXNG_PORT>` にします。`POST /v1/search` とサーバー側の `web_search` を使えるのは、方針の `services` に `search` があるトークンです。型 `app` のトークンの方針には `search` が入ります (`index` には入りません)。手で作るトークンは、方針の `services` に `search` を書きます。
-- **ターン API の `web_search`** (段 A1 まで): ターン API のハーネスが読む `[harness] searxng_url` にも同じ URL を書くので、ターンの組み込みのツール `web_search` も既定で出ます (分ける前と同じ振る舞い)。これを使えるのは、トークンの方針の `tools` で `builtin:web` が許されたトークン (型 `app` のトークン) で、`services` の `search` では絞られません。また、このツールは画像の結果のサムネイルを取りに行きます (`router/turns-frozen/harness/src/searxng.rs`。外への通信の中継を通り、公開アドレスだけ)。`POST /v1/search` の「結果の URL には取りに行かない」とは違います。ターン API とともに段 A1 で消えます。
 - **待ち受け**: SearXNG の口は、コンテナの `127.0.0.1:<SEARXNG_PORT>` (既定 8790) だけです (Docker が公開する。SearXNG 自身はコンテナの中の 8080 で待つ)。外には開きません。
 - **ループバックの番**: その口につなげるのは root (AI-Router) だけです。規則は output の hook の priority raw の鎖にあり、Docker の nat (Docker の proxy を切った Docker は、宛先をコンテナのアドレスに書き換える) より先に見ます。Docker の proxy を通らずにコンテナのアドレスへ行く道 (SearXNG の Docker のブリッジ `ai-searxng`) も、root だけが使えます (output と postrouting の鎖)。ポートで待ち受けられるのは Docker の proxy (`docker.service`) だけで (`owner-searxng.nft`。`ai-searxng` が起動のたびに読む)、SearXNG が止まっている間に、ほかの利用者がポートを取って AI-Router の検索を受けることはできません。SearXNG のコンテナから、この機械 (Caddy のポートなど) へ新しくつなぐことはできません。
 - **封じ込め**: SearXNG は、このためだけのシステムの利用者 `ai-searxng` (ログインもホームも無い) で動きます (イメージの利用者 977 は使わない。この機械では、ほかのシステムの利用者の番号でありうる)。ケーパビリティを全部落とし (`cap_drop: ALL`)、増やせません (`no-new-privileges`)。ファイルシステムは読むだけで、書けるのは小さい tmpfs 2 つ (`/tmp`・`/var/cache/searxng`) だけです。タスクは 256、メモリは 1 GiB までです。Docker のネットワークは SearXNG だけのものです。
-- **docker のグループ**: どの利用者も `docker` のグループに入れません。compose を動かすのはインストーラ (root) とユニット `ai-searxng` (root) です。AI-Router のユニットは root (uid 0) なので、Docker の socket (root の 0660) にはグループと関係なく届きます。そこで、AI-Router のユニットからは Docker と containerd の socket を隠します (`InaccessiblePaths=-/run/docker.sock -/run/containerd`)。ターン API の `run_code` を使う (`AI_ROUTER_EXTRA_TOML` に `[turns] code_sandbox = true` を書いた) ときだけ、隠しません (`run_code` は AI-Router から Docker でコンテナを動かす)。Docker の socket は `docker.socket` が持ち、dockerd の起き直しでは作り直されません。パッケージの更新で作り直されたときは、AI-Router の次の起動から隠れます。
+- **docker のグループ**: どの利用者も `docker` のグループに入れません。compose を動かすのはインストーラ (root) とユニット `ai-searxng` (root) です。AI-Router のユニットは root (uid 0) なので、Docker の socket (root の 0660) にはグループと関係なく届きます。そこで、AI-Router のユニットからは Docker と containerd の socket を隠します (`InaccessiblePaths=-/run/docker.sock -/run/containerd`)。AI-Router は Docker を使わないので、いつも隠します (`run_code` は、チャットサーバーが動かします)。Docker の socket は `docker.socket` が持ち、dockerd の起き直しでは作り直されません。パッケージの更新で作り直されたときは、AI-Router の次の起動から隠れます。
 - **ログ**: SearXNG は、検索エンジンが失敗したときに、検索の語を含む URL をログに書きます。そこで、コンテナのログは残しません (compose の `logging: driver: none`。`docker logs` は何も返さない)。エンジンの失敗の数と種類は、SearXNG のメモリにあり、`lxc exec <コンテナ> -- curl -s http://127.0.0.1:8790/stats/errors` で見られます。起動しないときに SearXNG の出力を見るには、ユニットを止め、compose を前に出して起こします (出力は端末に出るだけで、残りません): `systemctl stop ai-searxng` → `docker compose -p ai-searxng -f /etc/ai-router/searxng/compose.yml up` → Ctrl-C → `docker compose -p ai-searxng -f /etc/ai-router/searxng/compose.yml down` → `systemctl start ai-searxng`。
 - **スイッチ**: `INSTALL_SEARXNG = false` で入れません。Web 検索は無くなり、`capabilities` の `search` は `unavailable` です。前のセットアップが入れた SearXNG は止めて消します (Docker と、取ったイメージは残す)。自分の SearXNG があれば、`AI_ROUTER_SEARXNG_URL` にその URL を書きます (Docker も SearXNG も入れない。`search.formats` に `json` が要る)。どれも入れるものが変わるので、`apply-config` ではなく `./ai-router-setup.sh` を流し直します。
 - **Docker が動かないとき**: Docker は LXD のコンテナの中で入れ子で動きます (インストーラがコンテナに `security.nesting` を付ける)。動かなければ、セットアップは理由を書いて止まります。Web 検索を入れないなら `INSTALL_SEARXNG = false`、自分の SearXNG を使うなら `AI_ROUTER_SEARXNG_URL` を書いて流し直します。
@@ -184,16 +183,16 @@ AI-Router の Web 検索 (`POST /v1/search`・互換 API のサーバー側の `
 | Real-ESRGAN | `setup/container/60-builds.sh` の `REALESRGAN_ZIP_SHA256` ほか | リリースの zip の sha256 |
 | native-stack の束 | `native-stack.manifest.json` (束ごとの sha256・大きさ。リリースは `release_tag`) | 下の「native-stack の束」 |
 | 共通の部品 (`@sskrc/ui-kit`) | `ui-kit-assets.manifest.json` (tarball の sha256・大きさ。リリースは `sskrc/ui-kit` の `release_tag`)。`pnpm-lock.yaml` が同じ tarball の sha512 を持つ | 下の「共通の部品 (ui-kit)」 |
-| AI ワーカーの venv・yt-dlp | `apps/ai-worker/pyproject.toml`・`chat/deploy/yt-dlp/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
+| AI ワーカーの venv | `apps/ai-worker/pyproject.toml` (版) と `uv.lock`、そこから書き出す一覧 (ハッシュ) | 下の手順 |
 | pnpm | リポジトリ直下の `package.json` の `packageManager` (`pnpm@<版>+sha512.<16 進>`) | `npm pack pnpm@<版>` で取った tarball の `sha512sum` |
 
-Python の一覧 (AI ワーカーの venv、pip・setuptools・wheel、run_code の像、yt-dlp) は、uv のプロジェクト 3 つ (`apps/ai-worker`・`chat/deploy/code-sandbox`・`chat/deploy/yt-dlp`) の `uv.lock` から、[scripts/hashed-locks.py](../scripts/hashed-locks.py) が書き出します。人が書くのは `pyproject.toml` だけで、`uv.lock` と一覧 (`.txt`) は手で書きません。AI ワーカーの一覧は、インストーラが GPU に合わせて選ぶ 3 つです: `cuda` (NVIDIA の compute capability 7.5 以上)・`cu126` (7.5 未満。x86_64 だけ)・`cpu`。`AI_WORKER_LOCK` で選び方を固定できます。
+Python の一覧 (AI ワーカーの venv、pip・setuptools・wheel) は、uv のプロジェクト (`apps/ai-worker`) の `uv.lock` から、[scripts/hashed-locks.py](../scripts/hashed-locks.py) が書き出します。人が書くのは `pyproject.toml` だけで、`uv.lock` と一覧 (`.txt`) は手で書きません。AI ワーカーの一覧は、インストーラが GPU に合わせて選ぶ 3 つです: `cuda` (NVIDIA の compute capability 7.5 以上)・`cu126` (7.5 未満。x86_64 だけ)・`cpu`。`AI_WORKER_LOCK` で選び方を固定できます。
 
 ```bash
 python3 -m venv /tmp/uv && /tmp/uv/bin/pip install uv
 # pyproject.toml を書き換えてから (版を上げる、依存を足す)
 scripts/hashed-locks.py --uv /tmp/uv/bin/uv lock
-# 1 つだけ最新に: lock --upgrade-package yt-dlp、全部を最新に: lock --upgrade
+# 1 つだけ最新に: lock --upgrade-package <名前>、全部を最新に: lock --upgrade
 ```
 
 一覧が変わると、次のセットアップが venv を作り直します。CI が `scripts/hashed-locks.py check` で、`uv.lock` と一覧が合っていることを見ます。
@@ -226,7 +225,7 @@ scripts/assets-dist.py upload native-stack.manifest.json                        
 
 ### 共通の部品 (ui-kit)
 
-管理画面と chat-ui が使う共通の部品 `@sskrc/ui-kit` は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) (非公開) の Release の tarball (`sskrc-ui-kit-<版>.tgz`) です。[ui-kit-assets.manifest.json](../ui-kit-assets.manifest.json) が sha256 で固定し、`scripts/assets-dist.py` が `vendor/ui-kit/` に置きます。直下の `package.json` と `chat/package.json` (チャットの pnpm の workspace。こちらは `file:../vendor/…`) の `pnpm.overrides` がその tarball を `file:` で名指し、管理画面と chat-ui は版で依存します (`"@sskrc/ui-kit": "0.2.0"`)。この 2 つは [scripts/vendor-packages.py](../scripts/vendor-packages.py) が表から書き、`check` が表とずれていないことを見ます。
+管理画面が使う共通の部品 `@sskrc/ui-kit` は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) (非公開) の Release の tarball (`sskrc-ui-kit-<版>.tgz`) です。[ui-kit-assets.manifest.json](../ui-kit-assets.manifest.json) が sha256 で固定し、`scripts/assets-dist.py` が `vendor/ui-kit/` に置きます。直下の `package.json` の `pnpm.overrides` がその tarball を `file:` で名指し、管理画面は版で依存します (`"@sskrc/ui-kit": "0.2.0"`)。これは [scripts/vendor-packages.py](../scripts/vendor-packages.py) が表から書き、`check` が表とずれていないことを見ます。
 
 新しい版を取るとき (ui-kit の側で Release を作ったあと):
 

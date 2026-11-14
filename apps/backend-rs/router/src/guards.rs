@@ -73,19 +73,66 @@ fn the_router_does_not_decode_pictures_itself() {
     }
 }
 
-/// Only yt-dlp keeps the network: no other code of the crate starts a converter
-/// with it, and that one goes through the proxy of public addresses (the
-/// backend's own rule, `ai-router-core`'s `only_yt_dlp_keeps_the_network`, for the
-/// files that crate does not scan).
+/// The chat is not in this repository: its host (the turn API, the harness it runs,
+/// the host contract) went to the chat server's repository, `sskrc/ai-chat`
+/// (chat-product-split-2026-11-07.md A1). What stood for it here is gone, and none
+/// of it comes back by a path dependency: the router builds on `ai-router-core`,
+/// `ai-router-client`, `llm-wire` and what they build on.
 #[test]
-fn only_yt_dlp_keeps_the_network() {
+fn the_chat_is_not_in_ai_router() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+    for gone in [
+        "chat",
+        "apps/backend-rs/router/turns-frozen",
+        "apps/backend-rs/router/src/turns",
+        "apps/backend-rs/router/src/session_tokens.rs",
+        "apps/backend-rs/router/src/session_tokens",
+        "apps/backend-rs/router/client/src/turns.rs",
+        "apps/backend-rs/router/client/src/session_tokens.rs",
+        "apps/backend-rs/contract/src/tool_policy.rs",
+        "apps/backend-rs/core/src/tool_policy.rs",
+        "apps/ai-types/src/turn.generated.ts",
+        "apps/ai-types/src/chatTools.generated.ts",
+        "apps/ai-types/src/hostTools.generated.ts",
+    ] {
+        assert!(!root.join(gone).exists(), "{gone} is back: the chat's host is the chat server's (sskrc/ai-chat), not AI-Router's");
+    }
+    // The workspace's own lock names no crate of the chat, and the router has no
+    // dependency on one.
+    let lock = std::fs::read_to_string(root.join("apps/backend-rs/Cargo.lock")).unwrap();
+    for package in ["ai-harness", "ai-host-contract", "ai-chat-base", "ai-chat-server"] {
+        assert!(!lock.contains(&format!("name = \"{package}\"")), "Cargo.lock has {package}: AI-Router builds on no crate of the chat");
+    }
+    let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    for word in ["ai-harness", "ai-host-contract", "turns-frozen"] {
+        assert!(!manifest.contains(word), "the router's Cargo.toml names {word}");
+    }
+}
+
+/// The router hides its data directory (and `hide_paths`) from the converters, and prepares the cgroup they run in,
+/// before it serves: the two calls are in `server.rs`, `serve` makes them before it opens the listener, and nothing else
+/// stands for them (`router.db` holds the rows' keys and the tokens' hashes, ai-router-security-review-2026-11-01.md RS-4).
+#[test]
+fn the_server_hides_its_data_from_the_converters_before_it_serves() {
+    let server = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/server.rs")).unwrap();
+    let production = server.split("#[cfg(test)]").next().unwrap();
+    let at = |needle: &str| production.find(needle).unwrap_or_else(|| panic!("server.rs has no `{needle}`"));
+    assert!(at("prepare_converters(&config);") < at("TcpListener::bind"), "the converters are prepared before the listener opens");
+    assert!(at("hide_data_dir_from_converters(&config.data_dir, &config.hide_paths)") > at("fn prepare_converters"), "the hiding is in prepare_converters, from the configuration's own data_dir and hide_paths");
+    assert!(at("ai_router_core::converter::prepare_cgroup()") > at("fn prepare_converters"));
+}
+
+/// No converter the router starts keeps the network: yt-dlp, the one that did, was
+/// the chat's (its tools went with the chat server, chat-product-split-2026-11-07.md
+/// A1), so nothing in the crate starts a converter with it (`ai-router-core`'s own
+/// rule for the files that crate scans is `only_yt_dlp_keeps_the_network`).
+#[test]
+fn no_converter_of_the_router_keeps_the_network() {
     for (path, text) in sources() {
-        let uses = code_lines(&text).any(|line| line.contains("Converter::with_network("));
-        let is_ytdlp = path.ends_with("turns/ytdlp.rs");
-        assert!(!uses || is_ytdlp, "{} starts a converter with the network", path.display());
-        if is_ytdlp {
-            assert!(uses && text.contains("EgressPolicy::public_web()"), "yt-dlp runs through the proxy of public addresses");
+        if path.ends_with("guards.rs") {
+            continue;
         }
+        assert!(!code_lines(&text).any(|line| line.contains("Converter::with_network(")), "{} starts a converter with the network", path.display());
     }
 }
 
@@ -161,18 +208,10 @@ fn a_multipart_body_is_read_under_the_guard() {
 /// is said another way.
 #[test]
 fn ai_router_says_nothing_of_the_app_that_calls_it() {
-    // What is read of the repository, and what is left out of it: the chat's
-    // harness, its images and its screens are in `chat/`, which is none of the
-    // ROOTS (its own words are the chat's: C0 of chat-product-split-2026-11-07.md),
-    // the turns move there too (A1), and what is generated is not written.
+    // What is read of the repository, and what is left out of it: what is generated
+    // is not written.
     const ROOTS: &[&str] = &["apps/backend-rs", "apps/ai-worker", "setup", "deploy", "scripts", "ai-router-setup.sh", "ai-router-deploy.toml.example"];
     const LEFT_OUT: &[&str] = &[
-        // The turns move to the chat with A1; until then they carry its names.
-        "apps/backend-rs/router/src/turns",
-        // The frozen copy of the harness and the host contract the turns build on
-        // (router/turns-frozen/README.md): it goes with the turns in A1, and
-        // the chat's names and RAG-System's words can still be in it.
-        "apps/backend-rs/router/turns-frozen",
         // Generated: the lists the lock tool writes, and the build's output.
         "apps/ai-worker/locks",
         "apps/ai-worker/uv.lock",
@@ -184,21 +223,21 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
     // Each is temporary: `until` says what takes it away. Nothing else is added
     // here to get a test through; the line is written another way.
     const ALLOWED: &[(&str, &str, &str)] = &[
-        // The chat's MCP user and its home (G5 of chat-product-split-2026-11-07.md
-        // renames them with the chat's installer).
-        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_USER", "G5"),
-        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_HOME", "G5"),
-        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_USER", "G5"),
-        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_HOME", "G5"),
-        ("setup/constants.json", "RAG_MCP_USER", "G5"),
-        ("setup/constants.json", "RAG_MCP_HOME", "G5"),
-        ("setup/container/85-users-and-storage.sh", "RAG_MCP_USER", "G5"),
-        ("setup/container/85-users-and-storage.sh", "RAG_MCP_HOME", "G5"),
-        ("setup/container/92-ai-router.sh", "RAG_MCP_HOME", "G5"),
-        // The MCP servers' user, and the code sandbox's image, which are the
-        // chat's (A1 moves the turns, and these with them).
-        ("apps/backend-rs/core/src/converter.rs", "rag-mcp", "A1"),
-        ("apps/backend-rs/router/src/config.rs", "rag-code-sandbox", "A1"),
+        // The MCP user and its home, which were the chat's: the installer's user, the
+        // constants and the unit's paths are taken out with A3 of
+        // chat-product-split-2026-11-07.md.
+        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_USER", "A3"),
+        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_HOME", "A3"),
+        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_USER", "A3"),
+        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_HOME", "A3"),
+        ("setup/constants.json", "RAG_MCP_USER", "A3"),
+        ("setup/constants.json", "RAG_MCP_HOME", "A3"),
+        ("setup/container/85-users-and-storage.sh", "RAG_MCP_USER", "A3"),
+        ("setup/container/85-users-and-storage.sh", "RAG_MCP_HOME", "A3"),
+        ("setup/container/92-ai-router.sh", "RAG_MCP_HOME", "A3"),
+        // The MCP servers' user, which was the chat's (A1 took the turns, and the
+        // setup's user and units that held it go with A3).
+        ("apps/backend-rs/core/src/converter.rs", "rag-mcp", "A3"),
     ];
 
     fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
@@ -229,12 +268,6 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
         let path = root.join(entry);
         assert!(path.exists(), "{entry} is not in the repository: change the ranges of this test");
         walk(&root, &path, &mut files);
-    }
-    // The chat's tree is left out by not being a range; it has to be there, or a
-    // path that was left out by name has moved (the harness and the images were
-    // read under `apps/` and `deploy/` before C0).
-    for moved in ["chat/apps/backend-rs/harness", "chat/deploy/code-sandbox", "chat/deploy/yt-dlp"] {
-        assert!(root.join(moved).exists(), "{moved} is not there: the chat's tree is left out of this test by being outside its ranges");
     }
     assert!(files.len() > 100, "this test read only {} files: the ranges are wrong", files.len());
     // The wire of the LLM APIs is read with the rest: it goes to other apps in

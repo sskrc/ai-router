@@ -176,11 +176,10 @@ pub fn apply_user(body: &mut Value, user_id: Option<&str>) {
     metadata["user_id"] = json!(user_id);
 }
 
-/// The body, its tools drafting the harness's file-writing tools
-/// (`Drafted::harness_files`, until its callers name their own:
-/// [`build_chat_body_with`]).
+/// The body, its tools drafting none ([`build_chat_body_with`] names the ones
+/// the caller drafts).
 pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
-    build_chat_body_with(body, &Drafted::harness_files())
+    build_chat_body_with(body, &Drafted::default())
 }
 
 /// The body, the tools `drafted` names asked to stream their arguments
@@ -489,10 +488,9 @@ pub fn beta_of(body: &Value) -> Option<&'static str> {
     messages.iter().any(|message| message.get("role").and_then(Value::as_str) == Some("system") && message.get("clear_at").is_some()).then_some(CLEAR_AT_BETA)
 }
 
-/// [`convert_tools_with`] the harness's file-writing tools
-/// (`Drafted::harness_files`), until its callers name their own.
+/// [`convert_tools_with`] drafting none.
 pub fn convert_tools(tools: &[Value]) -> Vec<Value> {
-    convert_tools_with(tools, &Drafted::harness_files())
+    convert_tools_with(tools, &Drafted::default())
 }
 
 /// Tool definitions from the OpenAI shape (`function.parameters`) to
@@ -655,14 +653,14 @@ impl Default for StreamAccumulator {
             read_at_end: None,
             failure: None,
             done: false,
-            drafted: Drafted::harness_files(),
+            drafted: Drafted::default(),
         }
     }
 }
 
 impl StreamAccumulator {
-    /// A reader that drafts the harness's file-writing tools
-    /// (`Drafted::harness_files`).
+    /// A reader that drafts no call ([`drafting`](Self::drafting) names the ones
+    /// it does).
     pub fn new() -> Self {
         Self::default()
     }
@@ -1374,7 +1372,7 @@ mod tests {
     #[test]
     fn a_file_being_written_is_reported_and_asked_to_stream() {
         let line = |value: serde_json::Value| format!("data: {value}\n\n");
-        let mut accumulator = StreamAccumulator::new();
+        let mut accumulator = StreamAccumulator::drafting(Drafted::of(["write_file"]));
         let mut events = accumulator.push(line(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "write_file", "input": {}}})).as_bytes());
         for fragment in ["{\"path\":\"/n.md\",\"content\":\"a\\nb", "\\nc\\n"] {
             events.extend(accumulator.push(line(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": fragment}})).as_bytes()));
@@ -1384,10 +1382,13 @@ mod tests {
         assert_eq!((drafts[0].index, drafts[0].lines, drafts[0].target.as_deref()), (1, 1, Some("/n.md")));
         assert_eq!(drafts[1].lines, 3);
 
-        let tools = convert_tools(&[
-            json!({"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}}),
-            json!({"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}),
-        ]);
+        let tools = convert_tools_with(
+            &[
+                json!({"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}}),
+                json!({"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}),
+            ],
+            &Drafted::of(["write_file"]),
+        );
         assert_eq!(tools[0]["eager_input_streaming"], json!(true));
         assert!(tools[1].get("eager_input_streaming").is_none());
     }
@@ -1746,8 +1747,8 @@ mod tests {
     }
 
     /// The tools drafted are the caller's: its own get a draft as their input
-    /// streams in and are asked to stream it; the harness's are not, unless
-    /// named. The calls that take no set draft the harness's, as before.
+    /// streams in and are asked to stream it; the others are not. The calls
+    /// that take no set draft none.
     #[test]
     fn a_caller_names_the_tools_it_drafts() {
         let line = |value: Value| format!("data: {value}\n\n");
@@ -1766,15 +1767,15 @@ mod tests {
         };
         assert_eq!(drafts(StreamAccumulator::drafting(Drafted::of(["save_note"]))), ["save_note"]);
         assert!(drafts(StreamAccumulator::drafting(Drafted::default())).is_empty());
-        assert_eq!(drafts(StreamAccumulator::new()), ["write_file"]);
+        assert!(drafts(StreamAccumulator::new()).is_empty(), "no set, no draft: not even a tool called write_file");
 
         let tools = [tool("save_note"), tool("write_file")];
         let eager = |converted: Vec<Value>| converted.iter().filter(|tool| tool.get("eager_input_streaming").is_some()).map(|tool| tool["name"].clone()).collect::<Vec<_>>();
         assert_eq!(eager(convert_tools_with(&tools, &Drafted::of(["save_note"]))), [json!("save_note")]);
-        assert_eq!(eager(convert_tools(&tools)), [json!("write_file")]);
+        assert!(eager(convert_tools(&tools)).is_empty());
         let body = |drafted: &Drafted| build_chat_body_with(&ChatBody { model: "m", row: "r", messages: &[], tools: Some(&tools), max_tokens: None, stream: true }, drafted);
         assert_eq!(eager(body(&Drafted::of(["save_note"]))["tools"].as_array().unwrap().clone()), [json!("save_note")]);
-        assert_eq!(body(&Drafted::harness_files()), build_chat_body(&ChatBody { model: "m", row: "r", messages: &[], tools: Some(&tools), max_tokens: None, stream: true }));
+        assert_eq!(body(&Drafted::default()), build_chat_body(&ChatBody { model: "m", row: "r", messages: &[], tools: Some(&tools), max_tokens: None, stream: true }));
     }
 
     /// What a step read: `message_start`'s, as Anthropic's API says it (its

@@ -13,9 +13,6 @@ export type { LeaseClass }
 export const SERVICE_KINDS = ['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'music', 'search'] as const
 export type ServiceKind = (typeof SERVICE_KINDS)[number]
 
-/** The built-in tools' providers (`BUILTIN_PROVIDERS`); a provider is `builtin:<name>`. */
-export const BUILTIN_PROVIDERS = ['files', 'photos', 'media', 'web', 'generate', 'code', 'agent'] as const
-
 /** Most urgent first, as the router orders the classes. */
 export const CLASSES: readonly LeaseClass[] = ['interactive', 'user_job', 'batch']
 
@@ -25,11 +22,6 @@ export interface Concurrency {
   batch: number
 }
 
-export interface ToolPolicy {
-  providers: Record<string, boolean>
-  tools: Record<string, boolean>
-}
-
 export interface Policy {
   models: string[]
   services: ServiceKind[]
@@ -37,15 +29,10 @@ export interface Policy {
   default_class: LeaseClass
   max_class: LeaseClass
   concurrency: Concurrency
-  tools: ToolPolicy
-  mcp_servers: string[]
   files_bytes: number
   files_ttl_seconds: number
   rate_per_minute: number
-  cors_origins: string[]
   admin: boolean
-  skip_confirmation: boolean
-  session_tokens_per_user: number
 }
 
 export interface TokenRow {

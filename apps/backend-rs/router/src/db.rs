@@ -58,19 +58,12 @@ impl Db {
         work(&mut self.conn.lock())
     }
 
-    /// The key short tokens are signed with: made when it is first asked for,
-    /// and kept in this file (`secrets`).
-    pub fn session_key(&self) -> Result<Vec<u8>> {
-        self.secret("session_key")
-    }
-
     /// The key of what the router gives a caller sealed, to be read back only
     /// by the router (the results of the compatible API's `web_search`): made
-    /// when it is first asked for, kept in this file (`secrets`), never the key
-    /// that signs short tokens. Each use derives its own key from it
-    /// (`web_search::sealed`). It lives as long as the database: nothing
-    /// rotates it, so a sealed thing is read back for as long as the file is the
-    /// same one.
+    /// when it is first asked for, kept in this file (`secrets`). Each use
+    /// derives its own key from it (`web_search::sealed`). It lives as long as the
+    /// database: nothing rotates it, so a sealed thing is read back for as long as
+    /// the file is the same one.
     pub fn content_key(&self) -> Result<Vec<u8>> {
         self.secret("content_key")
     }
@@ -87,40 +80,6 @@ impl Db {
             // Two processes may make one at the same moment: the first wins.
             conn.execute("INSERT OR IGNORE INTO secrets (name, value) VALUES (?1, ?2)", rusqlite::params![name, key])?;
             Ok(conn.query_row("SELECT value FROM secrets WHERE name = ?1", [name], |row| row.get::<_, Vec<u8>>(0))?)
-        })
-    }
-
-    /// The key short tokens are signed with, and its generation: a short token carries the generation
-    /// it was signed under and is refused once the key has been replaced (`rotate_session_key`).
-    pub fn session_signing(&self) -> Result<(u64, Vec<u8>)> {
-        let key = self.session_key()?;
-        let generation = self.with(|conn| {
-            Ok(conn.query_row("SELECT value FROM secrets WHERE name = 'session_key_generation'", [], |row| row.get::<_, Vec<u8>>(0)).optional()?)
-        })?;
-        let generation = generation.and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok()).map(u64::from_be_bytes).unwrap_or(0);
-        Ok((generation, key))
-    }
-
-    /// A new signing key and the next generation, in one step: every short token made before is refused
-    /// from the next request, whatever its end (ai-router-security-review-2026-11-01.md RS-9). Returns the
-    /// new generation.
-    pub fn rotate_session_key(&self) -> Result<u64> {
-        use rand::RngCore;
-        self.with(|conn| {
-            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let current: u64 = tx
-                .query_row("SELECT value FROM secrets WHERE name = 'session_key_generation'", [], |row| row.get::<_, Vec<u8>>(0))
-                .optional()?
-                .and_then(|bytes| <[u8; 8]>::try_from(bytes.as_slice()).ok())
-                .map(u64::from_be_bytes)
-                .unwrap_or(0);
-            let next = current + 1;
-            let mut key = vec![0u8; 32];
-            rand::rngs::OsRng.fill_bytes(&mut key);
-            tx.execute("INSERT INTO secrets (name, value) VALUES ('session_key', ?1) ON CONFLICT(name) DO UPDATE SET value = excluded.value", [&key])?;
-            tx.execute("INSERT INTO secrets (name, value) VALUES ('session_key_generation', ?1) ON CONFLICT(name) DO UPDATE SET value = excluded.value", [&next.to_be_bytes().to_vec()])?;
-            tx.commit()?;
-            Ok(next)
         })
     }
 

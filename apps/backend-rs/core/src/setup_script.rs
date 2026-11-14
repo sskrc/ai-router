@@ -724,19 +724,17 @@ log() {{ :; }}"#
     }
 
     /// The router (root, the owner of Docker's socket whatever its groups) does not see Docker's
-    /// socket or containerd's, unless the turn API's run_code, which runs through Docker, is on
-    /// (`[turns] code_sandbox` in AI_ROUTER_EXTRA_TOML). It starts after the units that make them.
+    /// socket or containerd's, whatever the extra text says: it runs no container (`run_code` was
+    /// the chat's). It starts after the units that make them.
     #[test]
-    fn the_router_does_not_see_docker_unless_run_code_is_on() {
+    fn the_router_does_not_see_docker() {
         let hidden = "InaccessiblePaths=-/run/docker.sock -/run/containerd\n";
         let router = rendered_file("", "/etc/systemd/system/ai-router.service");
         assert!(router.contains(hidden), "{router}");
         let after = router.lines().find_map(|line| line.strip_prefix("After=")).expect("After=");
         assert!(after.split(' ').any(|unit| unit == "docker.socket") && after.split(' ').any(|unit| unit == "containerd.service"), "{after}");
-        let runs_code = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[turns]\ncode_sandbox = true\n\"\"\"", "/etc/systemd/system/ai-router.service");
-        assert!(!runs_code.contains("InaccessiblePaths="), "{runs_code}");
-        let off = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[turns]\ncode_sandbox = false\nhttp_request = true\n\"\"\"", "/etc/systemd/system/ai-router.service");
-        assert!(off.contains(hidden), "{off}");
+        let extra = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nembedding_mb = 0\n\"\"\"", "/etc/systemd/system/ai-router.service");
+        assert!(extra.contains(hidden), "{extra}");
     }
 
     /// apply-config's list of the files it may write leaves out a place that is not there (Ollama's

@@ -1,5 +1,5 @@
-// The browser side of the checks of the AI-Router packages (the chat component,
-// the admin screen, the minimal chat): headless Chrome over the DevTools
+// The browser side of the checks of the AI-Router's screen (the admin screen):
+// headless Chrome over the DevTools
 // protocol (Node 22's own WebSocket, no npm package) and the helpers a check
 // uses to act on the page. A copy of the generic half of the web app's
 // e2e/lib.mjs (that one adds the mock of the app's API, which these checks do

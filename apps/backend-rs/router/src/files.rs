@@ -7,9 +7,8 @@
 //! is swept, and past the whole store's limit the oldest files go. A caller
 //! that wants a file kept keeps it itself.
 //!
-//! - A file is read by its holder only: the token, or for a short token its end
-//!   user ([`owner_of`]). A file of another holder is "not found", not
-//!   "forbidden", so its id says nothing.
+//! - A file is read by its holder only: the token ([`owner_of`]). A file of
+//!   another holder is "not found", not "forbidden", so its id says nothing.
 //! - What a file is, is looked at in its bytes ([`crate::sniff`]); what a
 //!   caller calls it is not believed.
 //! - The bytes are named by the holder and their content together
@@ -61,21 +60,9 @@ pub const LIST_MAX: usize = 200;
 /// The largest note of what was made from a file (a transcript of hours).
 const MEMO_MAX_BYTES: usize = 4 << 20;
 
-/// Who holds files: the token, and for a short token its end user too, so
-/// that two users of one app do not read each other's files; the one place that
-/// names the holder is this one.
+/// Who holds files: the token. The one place that names the holder is this one.
 pub fn owner_of(token: &TokenRecord) -> String {
-    holder_of(&token.id, token.end_user.as_deref())
-}
-
-/// The holder of `end_user` of the token `token_id` (none: the token's own).
-/// The id has no `/` in it, so the first `/` of the key always ends it
-/// (`tokens::end_user_name`).
-pub fn holder_of(token_id: &str, end_user: Option<&str>) -> String {
-    match end_user {
-        Some(end_user) => format!("{token_id}/{end_user}"),
-        None => token_id.to_string(),
-    }
+    token.id.clone()
 }
 
 /// Where a file came from.
@@ -115,18 +102,15 @@ pub struct FileRecord {
 /// What a caller is told of a file: OpenAI's file object, with the router's own
 /// fields. Times are seconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FileObject {
     pub id: String,
     /// Always `file`.
-    #[cfg_attr(test, ts(type = "\"file\""))]
     pub object: String,
     pub bytes: u64,
     pub created_at: i64,
     pub expires_at: i64,
     pub filename: String,
-    /// `input` (the caller's upload) or `output` (what a job or a tool made).
-    #[cfg_attr(test, ts(type = "\"input\" | \"output\""))]
+    /// `input` (the caller's upload) or `output` (what a job made).
     pub purpose: String,
     pub mime_type: String,
     /// `audio`, `video`, `image` or `text`.

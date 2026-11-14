@@ -21,7 +21,6 @@ use crate::config::{AiEndpoint, BackendConfig, BackendType};
 use crate::external_services::ExternalServices;
 use crate::language::Language;
 use crate::llm_bundles::ModelBundle;
-use crate::tool_policy::ToolPolicy;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -303,16 +302,6 @@ impl SettingValue for Vec<ModelBundle> {
 
     fn normalized(self) -> Self {
         crate::llm_bundles::normalize_model_bundles(self)
-    }
-}
-
-impl SettingValue for ToolPolicy {
-    fn from_env_text(text: &str) -> Result<Self, &'static str> {
-        serde_json::from_str(text).map_err(|_| "a JSON object ({\"providers\": {name: bool}, \"tools\": {name: bool}})")
-    }
-
-    fn normalized(self) -> Self {
-        ToolPolicy::normalized(self)
     }
 }
 
@@ -701,12 +690,6 @@ settings! {
     /// chat's default, the captions, the subtitles' translation. Unset uses
     /// take their default row (`ai_backends::AiAssignments`).
     ai_assignments: AiAssignments = AiAssignments::default(), env("AI_ASSIGNMENTS"), [];
-    /// Which tools the chat may offer, by provider (`builtin:files`,
-    /// `builtin:web`, `mcp:<server>`) and by tool; the tool's own switch
-    /// beats its provider's (`tool_policy`). Not named = on. It only takes
-    /// tools out: the switches of the tools and an MCP server's `denyTools`
-    /// still decide first. The settings screen does not show it.
-    ai_tool_policy: ToolPolicy = ToolPolicy::default(), env("AI_TOOL_POLICY"), [];
     /// The third-party hosts the web UI may contact, and the backend's
     /// reverse geocoder.
     external_services: ExternalServices = ExternalServices::default(), env("FS_EXTERNAL_SERVICES"), [Public];
@@ -739,7 +722,6 @@ impl Settings {
         let mut errors = Vec::new();
         self.check_rows(&mut errors);
         check_backends(&self.backends, &mut errors);
-        crate::tool_policy::check_tool_policy(&self.ai_tool_policy, "ai_tool_policy", &mut errors);
         self.external_services.check("external_services", &mut errors);
         if router_url_is_plaintext_off_machine(&self.ai_router_url) && !self.ai_router_allow_plaintext {
             errors.push(SettingError::new("ai_router_url", Invalid::PlaintextOffMachine));
@@ -1098,24 +1080,6 @@ mod tests {
         assert_eq!(errors["backends.1.storage_pools.0.group"], Invalid::Required);
         let json = serde_json::to_value(SettingError::new("ai_index_batch_size", Invalid::AtLeast { min: 1 })).unwrap();
         assert_eq!(json, serde_json::json!({"field": "ai_index_batch_size", "code": "at_least", "min": 1}));
-    }
-
-    /// The tool policy is a setting of its own (`AI_TOOL_POLICY`): empty by
-    /// default (everything on), read from JSON, and a provider that names
-    /// nothing is refused where it is saved.
-    #[test]
-    fn the_tool_policy_is_a_setting_that_starts_empty() {
-        assert_eq!(Settings::default().ai_tool_policy, ToolPolicy::default());
-        let from_env = ToolPolicy::from_env_text(r#"{"providers": {" builtin:web ": false}, "tools": {"read_file": false}}"#).map(SettingValue::normalized).unwrap();
-        assert!(!from_env.allows("builtin:web", "web_search") && !from_env.allows("builtin:files", "read_file"));
-        assert!(from_env.allows("builtin:files", "list_files"));
-        assert!(ToolPolicy::from_env_text("web").is_err());
-        assert!(ToolPolicy::from_env_text(r#"{"provider": {}}"#).is_err(), "a misspelled field is refused, not read as on");
-        let kept = Settings { ai_tool_policy: from_env, ..Settings::default() };
-        assert_eq!(kept.validate(), []);
-        let wrong = Settings { ai_tool_policy: ToolPolicy::from_env_text(r#"{"providers": {"builtin:network": false}}"#).unwrap(), ..Settings::default() };
-        let errors: BTreeMap<String, Invalid> = wrong.validate().into_iter().map(|error| (error.field, error.invalid)).collect();
-        assert_eq!(errors["ai_tool_policy.providers.builtin:network"], Invalid::Malformed);
     }
 
     /// A kind of work AI-Router's answer does not offer takes no work, whatever

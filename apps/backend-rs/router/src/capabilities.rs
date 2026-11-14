@@ -1,5 +1,5 @@
-//! `GET /v1/capabilities`: what the calling token can use, so a caller (an app that
-//! hosts the chat, or any other) changes what it offers by the answer (ai-router-2026-11-01.md
+//! `GET /v1/capabilities`: what the calling token can use, so a caller (an app, a
+//! chat server, or any other) changes what it offers by the answer (ai-router-2026-11-01.md
 //! section 5). It is built from the token's policy, the endpoint table, the
 //! bundles and the last liveness round (the states, and what the LLM rows'
 //! servers said of their models, read as `/v1/models` reads it), and shows
@@ -7,7 +7,7 @@
 //! a URL, a group or a key.
 
 // The answer's types are the client's: the router writes them, the app reads them.
-pub use ai_router_client::capabilities::{Availability, BundleInfo, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo, ToolsInfo};
+pub use ai_router_client::capabilities::{Availability, BundleInfo, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo};
 use ai_router_client::Reach;
 use crate::liveness::Snapshot;
 use crate::policy::ServiceKind;
@@ -29,7 +29,7 @@ fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
 /// the last round (`liveness`, `heard`), and the machine's own: whether the
 /// upscaler is installed, and what the round found of the SearXNG (`search`,
 /// none when the machine has none).
-pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>, tool_names: Vec<String>) -> Capabilities {
+pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], liveness: &Snapshot, heard: &Heard, public_url: Option<&str>, upscale_offered: bool, search: Option<Reach>) -> Capabilities {
     let policy = &token.policy;
     let health_of = |service: &str, url: &str| {
         liveness.servers.iter().find(|health| health.service == service && health.url.trim_end_matches('/') == url.trim_end_matches('/'))
@@ -139,12 +139,6 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         services,
         rows: listed.into_iter().map(|(_, _, row)| row).collect(),
         bundles,
-        tools: ToolsInfo {
-            providers: policy.tools.builtin_providers(),
-            off: policy.tools.tools.iter().filter(|(_, on)| !**on).map(|(name, _)| name.clone()).collect(),
-            names: tool_names,
-        },
-        mcp_servers: policy.mcp_servers.clone(),
     }
 }
 
@@ -162,7 +156,7 @@ mod tests {
     ]"#;
 
     fn token(policy: &str) -> TokenRecord {
-        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None, end_user: None }
+        TokenRecord { id: "t1".to_string(), name: "app".to_string(), policy: Policy::parse(policy).unwrap(), created_at: 0, revoked_at: None }
     }
 
     fn built(policy: &str) -> serde_json::Value {
@@ -172,7 +166,7 @@ mod tests {
         liveness.found("ollama", "http://127.0.0.1:11434", Reach::Up);
         liveness.found("openai", "https://api.openai.com/v1", Reach::Down);
         liveness.found("yomitoku", "http://127.0.0.1:8601", Reach::Down);
-        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), &Heard::testing(Default::default()), Some("https://ai.example.com"), false, None, vec!["todo_write".to_string()])).unwrap()
+        serde_json::to_value(build(&token(policy), &rows, &bundles, &liveness.snapshot(), &Heard::testing(Default::default()), Some("https://ai.example.com"), false, None)).unwrap()
     }
 
     fn ids(answer: &serde_json::Value) -> Vec<&str> {
@@ -232,7 +226,7 @@ mod tests {
     fn the_search_is_the_machines_searxng() {
         let rows = crate::endpoints::parse(TABLE).unwrap();
         let state = |policy: &str, search: Option<Reach>| {
-            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), &Heard::testing(Default::default()), None, false, search, Vec::new())).unwrap();
+            let answer = serde_json::to_value(build(&token(policy), &rows, &[], &Liveness::default().snapshot(), &Heard::testing(Default::default()), None, false, search)).unwrap();
             answer["services"].as_array().unwrap().iter().find(|service| service["kind"] == "search").map(|service| (service["state"].as_str().unwrap().to_string(), service["rows"].as_u64().unwrap(), service["up"].as_u64().unwrap()))
         };
         let with = r#"{"services": ["search"]}"#;
@@ -247,7 +241,7 @@ mod tests {
     /// infrastructure: no URL, no key, no group.
     #[test]
     fn the_answer_has_no_address_and_no_key() {
-        let answer = built(r#"{"models": ["*"], "services": ["llm", "ocr"], "external_providers": true, "default_class": "user_job", "max_class": "user_job", "mcp_servers": ["docs"], "tools": {"providers": {"builtin:web": true}, "tools": {"run_code": false}}}"#);
+        let answer = built(r#"{"models": ["*"], "services": ["llm", "ocr"], "external_providers": true, "default_class": "user_job", "max_class": "user_job"}"#);
         let text = answer.to_string();
         for secret in ["KEY-1", "KEY-2", "127.0.0.1", "api.openai.com", "gpu1", "\"url\"", "\"group\"", "api_key"] {
             assert!(!text.contains(secret), "{secret} is in the answer: {text}");
@@ -255,10 +249,6 @@ mod tests {
         assert_eq!(answer["router"]["public_url"], "https://ai.example.com");
         assert_eq!(answer["token"]["classes"], serde_json::json!(["user_job", "batch"]));
         assert_eq!(answer["token"]["concurrency"]["interactive"], 4);
-        assert_eq!(answer["tools"]["providers"]["builtin:web"], true);
-        assert_eq!(answer["tools"]["providers"]["builtin:code"], false);
-        assert_eq!(answer["tools"]["off"], serde_json::json!(["run_code"]));
-        assert_eq!(answer["mcp_servers"], serde_json::json!(["docs"]));
         assert_eq!(answer["rows"][1]["external"], true);
     }
 }

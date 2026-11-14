@@ -1,7 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { routerSource } from '@sskrc/ai-router-types/testing/routerSource'
 import { itemBody } from './itemBody'
-import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from './types'
+import { CLASSES, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'
 import { emptyPolicy } from '../screens/tokens/policyForm'
 
@@ -23,7 +24,7 @@ describe('the routes', () => {
   })
 
   it('are the ones the client builds', () => {
-    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.rotateSessionKey, adminRoutes.endpoints, adminRoutes.bundles, adminRoutes.arbiter].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
+    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.endpoints, adminRoutes.bundles, adminRoutes.arbiter].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
     expect(built.sort()).toEqual([...ROUTE_PATTERNS].sort())
   })
 
@@ -49,14 +50,39 @@ describe('the policy', () => {
     expect([...SERVICE_KINDS]).toEqual(kinds)
   })
 
-  it('has the built-in providers the screen offers', () => {
-    const line = source.match(/BUILTIN_PROVIDERS: \[&str; \d+\] = \[([^\]]+)\]/)?.[1] ?? ''
-    expect([...BUILTIN_PROVIDERS]).toEqual([...line.matchAll(/"(\w+)"/g)].map((match) => match[1]))
-  })
-
   it('has the classes the arbiter has, most urgent first', () => {
     const body = itemBody(routerSource('contract/src/lease.rs'), 'pub enum LeaseClass {', 'contract/src/lease.rs')
     const snake = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
     expect([...CLASSES]).toEqual([...body.matchAll(/^\s{4}(\w+),/gm)].map((match) => snake(match[1])))
+  })
+})
+
+/**
+ * What went to the chat server with A1 and A2 of chat-product-split-2026-11-07.md: the screen has no word of it. A token of AI-Router
+ * has no tools, no MCP servers, no origins, no confirmation to skip and no short tokens; the key of the short tokens is gone with them.
+ */
+describe('what went to the chat server', () => {
+  const words = ['skip_confirmation', 'session_tokens_per_user', 'cors_origins', 'mcp_servers', 'rotateSessionKey', 'session-key', 'BUILTIN_PROVIDERS', 'toolsOff', 'skipConfirmation', 'corsOrigins', 'mcpServers', 'sessionTokensPerUser']
+  const here = new URL('..', import.meta.url).pathname
+  const sources = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = `${dir}/${entry.name}`
+      if (entry.isDirectory()) return sources(path)
+      return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : []
+    })
+
+  it('are named by no code of the screen', () => {
+    const found = sources(here).flatMap((file) => words.filter((word) => readFileSync(file, 'utf8').includes(word)).map((word) => `${file.slice(here.length)}: ${word}`))
+    expect(found).toEqual([])
+  })
+
+  it('have no words in the screen\'s texts', () => {
+    for (const language of ['ja', 'en']) {
+      const text = JSON.parse(readFileSync(`${here}locales/${language}.json`, 'utf8')) as { admin: { policy: Record<string, unknown>; tokens: Record<string, unknown> } }
+      const policy = Object.keys(text.admin.policy)
+      for (const key of ['skip', 'sessionTokens', 'providers', 'toolsOff', 'mcp', 'cors']) expect(policy, `${language}: admin.policy.${key}`).not.toContain(key)
+      expect(Object.keys((text.admin.policy.sections ?? {}) as object)).toEqual(['access', 'urgency', 'files'])
+      expect(Object.keys(text.admin.tokens), `${language}: admin.tokens.skipChip`).not.toContain('skipChip')
+    }
   })
 })

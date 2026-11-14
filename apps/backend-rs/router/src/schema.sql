@@ -43,7 +43,7 @@ CREATE TABLE bundles (
 
 -- A file kept for a token (ai-router-2026-11-01.md section 8): what a caller
 -- uploaded to have the router work on it, and what a job made. `owner` is the
--- token (and, for a short token, its end user): nobody else reads the row. The
+-- token: nobody else reads the row. The
 -- bytes are in the store's directory under `blob`, a name made of the holder
 -- and the content (`files::blob_of`): one copy for the same content of one
 -- holder, never shared with another holder.
@@ -132,29 +132,9 @@ CREATE TABLE jobs (
 
 CREATE INDEX jobs_owner ON jobs(owner, created_at);
 
--- A card waiting for a click (ai-router-2026-11-01.md section 7): what a turn
--- asked the user to approve, which outlives the turn and a restart. `id` is the
--- card's operation id; `owner` is the token (and the end user the caller
--- named), and nobody else takes the card. The router runs what is stored
--- here, never what a click carries.
-CREATE TABLE cards (
-    id         TEXT PRIMARY KEY,
-    owner      TEXT NOT NULL,
-    -- The turn that made it.
-    turn_id    TEXT,
-    -- The card as JSON.
-    body       TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL
-) WITHOUT ROWID;
-
-CREATE INDEX cards_owner ON cards(owner, created_at);
-CREATE INDEX cards_expiry ON cards(expires_at);
-
--- What only the router knows: the key that signs short tokens (section 5,
--- `session_key`), and the one that seals what a caller holds for the router to
--- read back (`content_key`: the compatible API's web search results). Each is
--- made when it is first asked for, and never leaves this file.
+-- What only the router knows: the key that seals what a caller holds for the
+-- router to read back (`content_key`: the compatible API's web search results).
+-- It is made when it is first asked for, and never leaves this file.
 CREATE TABLE secrets (
     name  TEXT PRIMARY KEY,
     value BLOB NOT NULL

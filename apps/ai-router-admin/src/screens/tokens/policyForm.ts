@@ -1,4 +1,4 @@
-import { BUILTIN_PROVIDERS, CLASSES, SERVICE_KINDS } from '../../api/types'
+import { CLASSES, SERVICE_KINDS } from '../../api/types'
 import type { LeaseClass, Policy, ServiceKind } from '../../api/types'
 
 /**
@@ -16,22 +16,14 @@ export interface PolicyDraft {
   defaultClass: LeaseClass
   maxClass: LeaseClass
   concurrency: { interactive: string; user_job: string; batch: string }
-  /** Every provider the policy names: `builtin:<name>` and `mcp:<server>`, on or off. */
-  providers: Record<string, boolean>
-  /** Tools switched off, one name to a line. */
-  toolsOff: string
-  mcpServers: string
   /** In MiB; 0 keeps no file. */
   filesMb: string
   filesTtlSeconds: string
   ratePerMinute: string
-  sessionTokensPerUser: string
-  corsOrigins: string
   admin: boolean
-  skipConfirmation: boolean
 }
 
-export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'sessionTokensPerUser' | 'defaultClass'
+export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'defaultClass'
 
 /** Why a field cannot be read, as a key of the screen's words. */
 export type FieldProblem = 'whole_number' | 'class_order'
@@ -48,15 +40,10 @@ export const emptyPolicy = (): Policy => ({
   default_class: 'interactive',
   max_class: 'interactive',
   concurrency: { interactive: 4, user_job: 2, batch: 2 },
-  tools: { providers: {}, tools: {} },
-  mcp_servers: [],
   files_bytes: 0,
   files_ttl_seconds: 3600,
   rate_per_minute: 600,
-  cors_origins: [],
   admin: false,
-  skip_confirmation: false,
-  session_tokens_per_user: 32,
 })
 
 const lines = (list: string[]): string => list.join('\n')
@@ -81,27 +68,17 @@ export const draftOf = (policy: Policy): PolicyDraft => ({
     user_job: String(policy.concurrency.user_job),
     batch: String(policy.concurrency.batch),
   },
-  providers: { ...policy.tools.providers },
-  toolsOff: lines(Object.entries(policy.tools.tools).filter(([, on]) => !on).map(([name]) => name)),
-  mcpServers: lines(policy.mcp_servers),
   filesMb: String(policy.files_bytes / MIB),
   filesTtlSeconds: String(policy.files_ttl_seconds),
   ratePerMinute: String(policy.rate_per_minute),
-  sessionTokensPerUser: String(policy.session_tokens_per_user),
-  corsOrigins: lines(policy.cors_origins),
   admin: policy.admin,
-  skipConfirmation: policy.skip_confirmation,
 })
 
 const whole = (text: string): number | null => (/^\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text)) ? Number(text) : null)
 
 const classIndex = (value: LeaseClass): number => CLASSES.indexOf(value)
 
-/**
- * The policy the draft says, or the fields that cannot be read. A tool
- * switched on by name is left out: a policy switches a tool off, and the
- * provider decides the rest (`ToolPolicy`).
- */
+/** The policy the draft says, or the fields that cannot be read. */
 export const policyOf = (draft: PolicyDraft): PolicyResult => {
   const problems: Partial<Record<PolicyField, FieldProblem>> = {}
   const count = (field: PolicyField, text: string): number => {
@@ -114,7 +91,6 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
   const batch = count('concurrency.batch', draft.concurrency.batch)
   const ttl = count('filesTtlSeconds', draft.filesTtlSeconds)
   const rate = count('ratePerMinute', draft.ratePerMinute)
-  const perUser = count('sessionTokensPerUser', draft.sessionTokensPerUser)
   const megabytes = Number(draft.filesMb)
   if (draft.filesMb.trim() === '' || !Number.isFinite(megabytes) || megabytes < 0) problems.filesMb = 'whole_number'
   // The default may not be more urgent than the most the token may ask for.
@@ -129,18 +105,10 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
       default_class: draft.defaultClass,
       max_class: draft.maxClass,
       concurrency: { interactive, user_job: userJob, batch },
-      tools: { providers: { ...draft.providers }, tools: Object.fromEntries(listOf(draft.toolsOff).map((name) => [name, false])) },
-      mcp_servers: listOf(draft.mcpServers),
       files_bytes: Math.round(megabytes * MIB),
       files_ttl_seconds: ttl,
       rate_per_minute: rate,
-      cors_origins: listOf(draft.corsOrigins),
       admin: draft.admin,
-      skip_confirmation: draft.skipConfirmation,
-      session_tokens_per_user: perUser,
     },
   }
 }
-
-/** `builtin:<name>` for each provider the built-in tools have, in the plan's order. */
-export const builtinProviderKeys: readonly string[] = BUILTIN_PROVIDERS.map((name) => `builtin:${name}`)
