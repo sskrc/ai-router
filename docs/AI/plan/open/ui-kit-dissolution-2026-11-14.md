@@ -335,3 +335,17 @@ U4a (いつでも。F1 の前) ────────────────�
 3. O1-1 (キーボードの層を持たない案 B) と O1-3 (CSS Modules と接頭辞の案 A、既定の色の置き方) と O3 (元の場所に戻す) は、決めたあとに変えにくいので、U1a・U4c の前に利用者の確認を取る。
 4. dev の実機 (`ai-chat-dev`・`rag-system-dev`・`ai-router-dev`) に触る段 (U1g・U4b・U4d、U3a の実画面) の許可。
 5. U5 を行う時期 (F0 の子が `fm-music-viewer-2026-11-14.md` を直し終えてから)。
+
+## 利用者の確認の結果 (2026-11-14、親が聞いた)
+
+上の「利用者に確認が要ること」の 1・3 に、利用者が答えた。
+
+| 項目 | 答え |
+| --- | --- |
+| O1-1 キーボードとダイアログの層 | **案 B: 要素の `onKeyDown` で受ける**。window の listener とモジュールの状態を持たず、ショートカットの登録簿は持たない。 |
+| O1-3 CSS の持ち方 | **案 A: 部品は CSS Modules、Markdown は `chat-md-` の接頭辞**。色は `--chat-*` だけで決める。 |
+| O3 RAG-System での置き場 | **案 A: 元の場所 (`apps/ui-kit/`) に戻す**。 |
+| U1h の ai-chat の新しい Release の版 | **`v0.2.0`**。`main` への push・タグ `v0.2.0`・Release の作成を許可する (ai-chat の `sskrc/ai-chat` のみ)。 |
+
+まだ聞いていない: U6 のアーカイブ・ui-kit の README の更新の push・秘密 `UI_KIT_ASSETS_TOKEN` の削除 (段の直前に聞く)。dev の実機に触る段の許可 (`ai-chat-dev`・`rag-system-dev` の作り直しは 2026-11-09 の許可の範囲と見なし、`ai-router-dev` は読むだけ)。U5 の時期 (F0 の完了後)。
+
