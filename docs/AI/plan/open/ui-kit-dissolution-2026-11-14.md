@@ -58,12 +58,12 @@
 | U3a | `SelectMenu` の 15 か所の使い方を確かめ、自分に持つものを決める (O2-3)。`Dialog`・テーマ・`theme-init.js`・CSS・訳・`randomUUID` を自分のソースにする。`ui-kit` の import を消す | なし | ★ | | |
 | U3z | AI-Router から ui-kit の資産を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` (直下)・`vendor-packages.py` の表と試験・`assets-dist.py`・CI の 2 か所の step と秘密・`setup/host/50-payload.sh`・`setup/container/{20,60}`・README・CLAUDE.md。`chat/` (凍結の写し) は A1 (chat-product-split) で消えていること | U3a・A1 | | | |
 | **U4** | **ui-kit を RAG-System に戻す (RAG-System)** | | | | |
-| U4a | 拡張子の表だけを先に戻す: `utils/fileExtensions.ts`・`fileUtils.ts`・`utaformatixFormats.ts` とその試験を `apps/frontend-web/src/utils/` へ。RAG-System の import (約 40 ファイル) を内部のパスに書き換える。純関数なので、ui-kit の tarball の中の同じ写しと並んで存在しても害が無い | なし | | | |
+| U4a | 拡張子の表だけを先に戻す: `utils/fileExtensions.ts`・`fileUtils.ts`・`utaformatixFormats.ts` とその試験を `apps/frontend-web/src/utils/` へ。RAG-System の import (約 40 ファイル) を内部のパスに書き換える。純関数なので、ui-kit の tarball の中の同じ写しと並んで存在しても害が無い | なし | | | ✅ 2026-11-14 (RAG-System `2460f73d`。`fileExtensions.ts`・`fileUtils.ts`・`utaformatixFormats.ts` とその試験を `apps/frontend-web/src/utils/` に戻し、import 45 ファイル 50 文を相対パスに。記録は RAG-System の `docs/AI/prs/ui-kit-dissolution-u4a-2026-11-14.md`。**置き場は O3 案 A のとおり `apps/frontend-web/src/` の同じ相対パス (`apps/ui-kit/` ではない)**。U4c で `KIT_COPIES_OF_APP_TABLES` を消す) |
 | U4b | 新しい chat-ui の取り込みと接続: `ai-chat-assets.manifest.json` を新しい Release に (`assets-dist.py pin`・`vendor-packages.py write`・`pnpm install`)。`theme` の渡し方・`--chat-*` の写しの CSS (RAG-System の持ち物)・`ShortcutProvider` に頼らないことの確認・`optimizeDeps` の `@sskrc/chat-ui > …` の行 | U1h | ★ | | dev |
 | U4c | ui-kit のソースを `apps/frontend-web/src/` に戻す (置き場は O3)。`@sskrc/ui-kit/…` の import 300 文・207 ファイルを書き換える。ui-kit の試験 (`exports.test` 以外) を写す | U4b | ★ | | |
 | U4d | 持ち主の修正: `vite.config.ts` (`mermaidFramePlugin`・`themeInitPlugin`・`optimizeDeps`)・`eslint.config.js`・`i18n.ts` と訳の合流・`index.css`・`package.json` の依存 (mermaid・katex ほか 16 のパッケージ)・番人 (`sourceRoots`・`translationKeys`・`style/*`・`unusedExports`・`devPrebundle`・`markdown/*` ほか 29 ファイル)・README | U4c | ★ | | dev |
 | U4e | 資産から ui-kit を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` の行・`.gitignore`・`vendor-packages.py` の表と試験・`assets-dist.py` の注と試験・CI の step と秘密・`setup/lib/assets.sh` の注・空の `apps/ui-kit/` (作業ツリーの残り)。製品の資産の表が ai-router と ai-chat の 2 つになったことを確かめる | U4d | | | |
-| **U5** | FM 音源ビューアの方針 (`fm-music-viewer-2026-11-14.md`) の F1 を「RAG-System の拡張子の表に足す」に書き換える | なし (U4a が F1 の前提) | | | |
+| **U5** | FM 音源ビューアの方針 (`fm-music-viewer-2026-11-14.md`) の F1 を「RAG-System の拡張子の表に足す」に書き換える | なし (U4a が F1 の前提) | | | ✅ 2026-11-14 (RAG-System `2460f73d`。FM 音源の方針の F1 を「`utils/fileExtensions.ts` に `fmMusic`・`fmMusicShared` を足す」に書き換え、★ を外した) |
 | **U6** | ui-kit のリポジトリをアーカイブする | U2z・U3z・U4e | | 🔑 | |
 | **U7** | 文書の整理 (README・CLAUDE.md・記録・方針の ui-kit の記述・記憶の更新の依頼) | U6 | | | |
 
