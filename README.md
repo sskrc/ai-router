@@ -67,6 +67,17 @@ AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/
 - 画面: AI-Router の型 `@sskrc/ai-router-types` を、Release の資産の tarball (`sskrc-ai-router-types-<版>.tgz`) で (sha256 を固定し、`pnpm.overrides` の `file:` で向ける)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る。
 - チャット (`ai-host-contract`・`@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/chat-sdk`) は、`v0.3.0` からこのリポジトリの Release に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは、ここに入っていた)。チャットのターン API・短いトークン・`[turns]`・`[harness]` は、A1 でこのサーバーから消えました。ターン API を呼んでいたアプリは、`sskrc/ai-chat` のチャットサーバーを呼びます。
 
+### v0.4.0 の破壊的変更 (v0.3.0 から)
+
+A1 で AI-Router からチャットの機能を外した版です (記録 [docs/AI/prs/chat-product-split-a1-2026-11-14.md](docs/AI/prs/chat-product-split-a1-2026-11-14.md))。互換の別名は置きません。
+
+- `ai-contract`: `tool_policy` (`ToolProvider`・`ToolPolicy`・`mcp_provider`) が無い。
+- `ai-router-client`: `turns` (`start_turn` ほか)・`session_tokens` (`create_session_token`)・`Capabilities` の `tools`・`mcp_servers` (`ToolsInfo`) が無い。`futures` への依存も無い。
+- `llm-wire`: 組を渡さない口が既定で下書きにしていたハーネスの 3 つの道具 (`Drafted::harness_files`) が無い。下書きにする道具は呼び手が `with_drafted` で渡す。
+- `@sskrc/ai-router-types`: `exports` から `./turn`・`./chatTools`・`./hostTools` が消えた。
+- AI-Router のサーバー: ターン API (`/v1/turns` ほか)・短いトークン (`airs_`・`POST /v1/session-tokens`)・トークンの方針の `tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`・設定 `[turns]`・`[harness]`・`ai_tool_policy` が無い。`GET /v1/capabilities` に `tools`・`mcp_servers` が無い。前の `router.db` は開くときに止まる (消して作り直す)。
+- **順番**: v0.3.0 の `ai-router-client` は `Capabilities.tools` を必須の欄として読むので、新しい AI-Router の `capabilities` を読めない。新しいクライアントは古い AI-Router の答えを読める。取り込む側 (RAG-System・ai-chat) を先に v0.4.0 に替えてから、AI-Router を入れ替える。
+
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh <空のディレクトリ>` が、型の tarball と crate の tarball と `SHA256SUMS` を作ります。タグを打って `gh release create vX.Y.Z <その中の全部>` で上げます。`v0.3.0` を切ったときの手順と確かめは [docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md](docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md) にあります。
 
 ## 作業記録
