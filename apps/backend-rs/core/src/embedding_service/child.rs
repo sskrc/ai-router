@@ -74,6 +74,10 @@ pub(crate) fn select_launches() -> Vec<Launch> {
     let mut probed_first = false;
     for candidate in &candidates {
         let probe = native_binaries::probe_selection(NativeBinaryKind::LlamaServer, candidate);
+        if native_binaries::probes_cancelled() {
+            // The service is stopping: nothing is to be started from this.
+            return Vec::new();
+        }
         if !probe.ok {
             // A candidate behind one that passed is only the fallback of a fallback
             // (a machine whose CUDA works has no Vulkan device to pass): not worth a

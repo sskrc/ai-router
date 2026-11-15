@@ -1,3 +1,6 @@
+# First of all, before any import that takes time (early-sigterm-and-probe-warn-2026-11-15.md).
+import early_stop  # noqa: F401  isort: skip
+
 import asyncio
 import json
 import mimetypes

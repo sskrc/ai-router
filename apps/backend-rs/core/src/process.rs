@@ -11,24 +11,88 @@
 
 use crate::arbiter::media::MediaJobClass;
 
-/// Resolves when systemd (or an operator) asks this process to stop: SIGTERM
-/// or SIGINT.
+/// A stop request: SIGTERM or SIGINT, from systemd or an operator.
 ///
 /// A unit with `PrivatePIDs=yes` runs its body as PID 1 of its own PID
 /// namespace, and the kernel drops a signal sent to such an init unless the
-/// process has a handler for it — so without this, `systemctl stop` waits out
-/// `TimeoutStopSec` and ends in SIGKILL (open-research-priority-fixes-2026-10-26.md).
-pub async fn stop_requested() {
-    use tokio::signal::unix::{signal, SignalKind};
-    let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
-        // No handler can be installed: never resolve, as before.
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
+/// process has a handler for it — so without a handler `systemctl stop` waits
+/// out `TimeoutStopSec` and ends in SIGKILL
+/// (open-research-priority-fixes-2026-10-26.md). The handler has to be there
+/// from the first moment, not once the server is up: a stop that came while
+/// the service was still starting (the probes of the binaries take seconds)
+/// was dropped the same way (early-sigterm-and-probe-warn-2026-11-15.md).
+/// So [`StopSignal::install`] is the first thing a service's `main` does after
+/// it has a runtime, and the rest of the start asks the signal, never the
+/// kernel: a request that came before anyone asked is kept.
+#[derive(Clone)]
+pub struct StopSignal {
+    state: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl StopSignal {
+    /// A signal that nothing raises yet (a test's, or the base of
+    /// [`Self::install`]).
+    pub(crate) fn unarmed() -> Self {
+        Self { state: std::sync::Arc::new(tokio::sync::watch::channel(false).0) }
+    }
+
+    /// Takes SIGTERM and SIGINT now. Call it inside the runtime, before any
+    /// other work of the start.
+    pub fn install() -> Self {
+        use tokio::signal::unix::SignalKind;
+        Self::install_for(&[SignalKind::terminate(), SignalKind::interrupt()])
+    }
+
+    fn install_for(kinds: &[tokio::signal::unix::SignalKind]) -> Self {
+        let this = Self::unarmed();
+        for kind in kinds {
+            // Registered here, synchronously: the signal is taken from this
+            // line on, whether or not the task below has run yet.
+            match tokio::signal::unix::signal(*kind) {
+                Ok(mut stream) => {
+                    let raised = this.clone();
+                    tokio::spawn(async move {
+                        if stream.recv().await.is_some() {
+                            raised.request();
+                        }
+                    });
+                }
+                // No handler can be installed: this one never resolves.
+                Err(error) => tracing::warn!(%error, "a stop signal could not be taken"),
+            }
+        }
+        this
+    }
+
+    pub(crate) fn request(&self) {
+        self.state.send_replace(true);
+    }
+
+    /// Resolves once a stop was requested, now or before this was asked.
+    pub async fn requested(&self) {
+        let mut seen = self.state.subscribe();
+        // The sender lives in `self`, so this does not end with an error.
+        let _ = seen.wait_for(|requested| *requested).await;
+    }
+
+    pub fn is_requested(&self) -> bool {
+        *self.state.borrow()
     }
 }
+
+/// Runs `work` (blocking, like a probe that starts a program) off the runtime
+/// and waits for its result — unless a stop is requested first, then `None`:
+/// the start is given up at once, not after the work. The work goes on in its
+/// thread; the caller is to make it end (`native_binaries::cancel_probes`).
+pub async fn blocking_unless_stopped<T: Send + 'static>(stop: &StopSignal, work: impl FnOnce() -> T + Send + 'static) -> Result<Option<T>, tokio::task::JoinError> {
+    let mut work = tokio::task::spawn_blocking(work);
+    tokio::select! {
+        biased;
+        _ = stop.requested() => Ok(None),
+        done = &mut work => done.map(Some),
+    }
+}
+
 use std::process::Output;
 use std::time::{Duration, Instant};
 
@@ -640,6 +704,58 @@ fn run_blocking_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reason for the signal's place at the start of `main`: a request that
+    /// comes before anyone asks is kept, not dropped. (Raised on SIGUSR1, which
+    /// nothing else here handles, so that the run does not stop.)
+    #[tokio::test]
+    async fn a_stop_that_came_before_anyone_asked_is_kept() {
+        let stop = StopSignal::install_for(&[tokio::signal::unix::SignalKind::user_defined1()]);
+        assert!(!stop.is_requested());
+        // SAFETY: raises a signal that the line above has taken.
+        assert_eq!(unsafe { libc::raise(libc::SIGUSR1) }, 0);
+        tokio::time::timeout(Duration::from_secs(5), stop.requested()).await.expect("the signal was not kept");
+        assert!(stop.is_requested());
+        // Asked again, and by a copy: still there.
+        tokio::time::timeout(Duration::from_secs(1), stop.clone().requested()).await.unwrap();
+    }
+
+    /// A start that is blocked on a program does not hold a stop back.
+    #[tokio::test]
+    async fn blocking_work_is_given_up_when_a_stop_is_requested() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let stop = StopSignal::unarmed();
+        let raise = stop.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            raise.request();
+        });
+        let began = Instant::now();
+        let gave_up = blocking_unless_stopped(&stop, move || held.recv_timeout(Duration::from_secs(20)).is_ok()).await.unwrap();
+        assert_eq!(gave_up, None);
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        let _ = release.send(());
+
+        // Work that ends first has its result.
+        let done = blocking_unless_stopped(&StopSignal::unarmed(), || 7).await.unwrap();
+        assert_eq!(done, Some(7));
+    }
+
+    /// The services' `main` takes the stop signals before anything that takes
+    /// time (`forbid_inspection` is a system call; the runtime is a few
+    /// milliseconds): a PID 1 drops a SIGTERM until it has a handler.
+    #[test]
+    fn the_services_take_the_stop_signals_before_they_start_anything() {
+        for file in ["embedding_service.rs", "whisper_service.rs"] {
+            let text = std::fs::read_to_string(std::path::Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin").join(file)).unwrap();
+            let install = text.find("StopSignal::install()").unwrap_or_else(|| panic!("{file} does not take the stop signals"));
+            for later in ["logging::init", "::run(", "use_broker"] {
+                if let Some(at) = text.find(later) {
+                    assert!(install < at, "{file}: {later} comes before the stop signals");
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn a_child_past_its_limit_is_killed_and_reaped() {

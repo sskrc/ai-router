@@ -621,3 +621,62 @@ fn the_pause_after_a_failed_start_doubles_to_a_limit_and_a_start_that_comes_up_c
     backoff.failed(start);
     assert!(!backoff.allows(start + Duration::from_secs(4)) && backoff.allows(start + Duration::from_secs(5)), "5 s again after a success");
 }
+
+/// The stop that comes during the start — the probes of the binaries take
+/// seconds, and the process is PID 1 of its unit, which drops a signal that
+/// nothing handles — ends the service at once: not after the probes, and not
+/// by the 90 s of the unit's limit (early-sigterm-and-probe-warn-2026-11-15.md).
+#[tokio::test]
+async fn a_stop_during_the_start_ends_it_without_waiting_for_the_probes() {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let stop = crate::process::StopSignal::unarmed();
+    // The stop comes before the probes are over, and before the service asked.
+    stop.request();
+    let began = Instant::now();
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let told = abandoned.clone();
+    let ended = serve(
+        stop,
+        0,
+        move || {
+            let _ = held.recv_timeout(Duration::from_secs(20));
+            Vec::new()
+        },
+        move || told.store(true, Ordering::Relaxed),
+    )
+    .await;
+    assert!(abandoned.load(Ordering::Relaxed), "the probes were not told to end");
+    assert!(ended.is_ok());
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    let _ = release.send(());
+}
+
+/// A stop that comes while a request waits for the model to load gives the
+/// child up (killed and reaped) and ends the service within seconds.
+#[tokio::test]
+async fn a_stop_while_the_model_loads_kills_the_child_and_ends_the_service() {
+    let Some(fake) = Fake::new(json!({"load_seconds": 1000})) else { return };
+    let state = fake.state(None);
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = crate::process::StopSignal::unarmed();
+    let serving = tokio::spawn(serve_state(stop.clone(), state, listener));
+    let request = tokio::spawn(async move {
+        reqwest::Client::new().post(format!("http://127.0.0.1:{port}/v1/embeddings")).json(&json!({"input": ["a"]})).send().await.map(|response| response.status())
+    });
+    for _ in 0..200 {
+        if !fake.starts().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fake.starts().len(), 1, "the child was not started");
+    let pid = fake.starts()[0]["pid"].as_u64().unwrap();
+    let began = Instant::now();
+    stop.request();
+    let ended = tokio::time::timeout(Duration::from_secs(8), serving).await.expect("the service did not end").unwrap();
+    assert!(ended.is_ok());
+    assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+    assert!(!alive(pid), "the child of the start is still there");
+    assert_eq!(request.await.unwrap().unwrap(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+}

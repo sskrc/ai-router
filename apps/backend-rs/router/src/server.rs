@@ -16,6 +16,10 @@ use std::sync::Arc;
 /// service that runs as PID 1 of its own PID namespace is not stopped by a
 /// SIGTERM nothing handles (`PrivatePIDs`).
 pub async fn serve(config: Config) -> Result<()> {
+    // First: the database, the converters' setup and the bind take time, and a
+    // stop that comes meanwhile is dropped by the kernel when nothing handles it
+    // (early-sigterm-and-probe-warn-2026-11-15.md).
+    let stop = ai_router_core::process::StopSignal::install();
     let db = Db::open(&config.data_dir)?;
     prepare_converters(&config);
     let clients = Clients::new().map_err(Error::Invalid)?;
@@ -51,7 +55,7 @@ pub async fn serve(config: Config) -> Result<()> {
     let files = FileStore::open(db.clone(), config.data_dir.join("files"), config.files.clone())?;
     let sweeper = tokio::spawn(sweep_files(files.clone(), db.clone()));
     let app = api::router(AppState { db, liveness, public_url: config.public_url.clone(), serving, files, jobs: Default::default() }).merge(crate::admin_ui::routes(config.admin_ui_dir.clone()));
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(stopped()).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { stop.requested().await }).await?;
     round.abort();
     sizes.abort();
     sweeper.abort();
@@ -86,14 +90,5 @@ async fn sweep_files(files: FileStore, db: Db) {
         if swept > 0 {
             tracing::info!(swept, jobs, "expired files were removed");
         }
-    }
-}
-
-async fn stopped() {
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut terminate = signal(SignalKind::terminate()).expect("a SIGTERM handler");
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
     }
 }

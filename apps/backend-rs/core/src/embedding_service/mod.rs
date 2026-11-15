@@ -444,10 +444,34 @@ pub(crate) async fn watch_idle(state: Arc<ServiceState>, interval: Duration) {
     }
 }
 
-pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+/// Starts the service and runs it until a stop is requested. `stop` is taken
+/// by the caller before anything else is done (`StopSignal::install`), so a
+/// stop that comes during the start — the probes of the binaries take seconds —
+/// ends it at once instead of being dropped (early-sigterm-and-probe-warn-2026-11-15.md).
+pub async fn run(stop: crate::process::StopSignal) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let port = crate::ai_services::port("embedding").expect("deploy/ai-services.json gives the embedding service a port");
+    serve(stop, port, child::select_launches, crate::native_binaries::cancel_probes).await
+}
+
+/// The service on the loopback `port` (0: any), with the `llama-server`
+/// binaries `select` finds. Blocking: `select` runs off the runtime. A stop
+/// that comes before it is done gives it up, and `abandon` is called to make
+/// it end (it is the probes' own cancel: a process-wide flag).
+async fn serve(
+    stop: crate::process::StopSignal,
+    port: u16,
+    select: impl FnOnce() -> Vec<Launch> + Send + 'static,
+    abandon: impl FnOnce(),
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let settings = ChildSettings::from_env();
     // Once, here, not at every start of the child: the probe starts the binary.
-    let launches = tokio::task::spawn_blocking(child::select_launches).await?;
+    let Some(launches) = crate::process::blocking_unless_stopped(&stop, select).await? else {
+        // The probe's program is ended (it checks this) and waited for by the
+        // caller's runtime, which does not end before the thread does.
+        abandon();
+        tracing::info!("embedding service: stop requested while starting; not started");
+        return Ok(());
+    };
     let idle_timeout = idle_timeout_from_env();
     tracing::info!(idle_timeout_seconds = idle_timeout.map(|timeout| timeout.as_secs()), "embedding service: the model is loaded on the first request");
     let state = Arc::new(ServiceState::new(settings, launches, idle_timeout));
@@ -456,22 +480,35 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // The loopback only, whatever the deployment: it asks for no key. Its
     // port is the list's (`deploy/ai-services.json`), where the router's row and
     // the setup's loopback guard read it: not a setting.
-    let port = crate::ai_services::port("embedding").expect("deploy/ai-services.json gives the embedding service a port");
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    tracing::info!(port, "embedding service listening on the loopback");
-    // On a stop request the server stops taking connections; the child is ended
-    // after the requests that are in flight. If they do not end in 5 s the
-    // process exits and the kernel kills the child with it (`die_with_the_service`).
-    axum::serve(listener, router(state.clone()))
-        .with_graceful_shutdown(async {
-            crate::process::stop_requested().await;
+    tracing::info!(port = listener.local_addr()?.port(), "embedding service listening on the loopback");
+    serve_state(stop, state, listener).await
+}
+
+/// Serves `state` on `listener` until a stop is requested, then ends its child.
+async fn serve_state(stop: crate::process::StopSignal, state: Arc<ServiceState>, listener: tokio::net::TcpListener) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // On a stop request the server stops taking connections, and a child that a
+    // request is still waiting for is given up; the child is ended after the
+    // requests that are in flight. If they do not end in 5 s the service returns
+    // without them, and the kernel kills the child with it (`die_with_the_service`).
+    let serving = axum::serve(listener, router(state.clone())).with_graceful_shutdown({
+        let (stop, state) = (stop.clone(), state.clone());
+        async move {
+            stop.requested().await;
             tracing::info!("embedding service: stop requested");
-            tokio::spawn(async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                std::process::exit(0);
-            });
-        })
-        .await?;
+            state.abort_start.store(true, Ordering::Relaxed);
+        }
+    });
+    tokio::select! {
+        served = serving => served?,
+        () = async { stop.requested().await; tokio::time::sleep(STOP_GRACE).await } => {
+            tracing::warn!("embedding service: requests were still running {}s after the stop; ending", STOP_GRACE.as_secs());
+            return Ok(());
+        }
+    }
     state.stop().await;
     Ok(())
 }
+
+/// How long the requests in flight are given after a stop request.
+const STOP_GRACE: Duration = Duration::from_secs(5);

@@ -551,10 +551,40 @@ fn probe_enabled() -> bool {
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Set when the process is stopping: a probe that runs is ended, the ones
+/// that follow do not start (`cancel_probes`).
+static PROBES_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ends the probe that runs and refuses the next ones. For a service that was
+/// asked to stop while it was still probing: the program the probe started is
+/// killed and waited for, not left to run out its time (the probe may take
+/// 30 s) or to outlive the service.
+pub fn cancel_probes() {
+    PROBES_CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`cancel_probes`] was called.
+pub fn probes_cancelled() -> bool {
+    PROBES_CANCELLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn run_probe_command(
     selection: &NativeBinarySelection,
     args: &[&str],
 ) -> Result<(std::process::ExitStatus, String), String> {
+    run_probe_command_until(selection, args, &PROBES_CANCELLED)
+}
+
+const PROBE_CANCELLED: &str = "probe cancelled: the process is stopping";
+
+fn run_probe_command_until(
+    selection: &NativeBinarySelection,
+    args: &[&str],
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(std::process::ExitStatus, String), String> {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(PROBE_CANCELLED.to_string());
+    }
     let mut command = probe_command(&selection.executable_path);
     command
         .args(args)
@@ -598,6 +628,11 @@ fn run_probe_command(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(PROBE_CANCELLED.to_string());
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -776,8 +811,15 @@ pub fn probe_selection(kind: NativeBinaryKind, selection: &NativeBinarySelection
     }
 
     let result = probe_selection_uncached(kind, selection);
+    // A probe that was cut short by a stop says nothing about the binary.
+    if probes_cancelled() {
+        return result;
+    }
+    // Not said here: whether a rejection matters depends on the other
+    // candidates (one that comes after a candidate that passed is a fallback
+    // of a fallback), and only the callers know them.
     if !result.ok {
-        tracing::warn!(
+        tracing::debug!(
             executable = %selection.executable_path.display(),
             backend = %selection.backend,
             detail = result.detail.as_deref().unwrap_or("unknown error"),
@@ -845,10 +887,20 @@ fn resolve_component_candidates_uncached(
         return candidates;
     }
 
-    if let Some(verified_index) = candidates
-        .iter()
-        .position(|candidate| probe_selection(kind, candidate).ok)
-    {
+    // The probes stop at the first that passes, so a rejection seen here is of a
+    // candidate ahead of the one that will be used (or of all of them).
+    if let Some(verified_index) = candidates.iter().position(|candidate| {
+        let probe = probe_selection(kind, candidate);
+        if !probe.ok {
+            tracing::warn!(
+                candidate = %candidate.display_label(),
+                backend = %candidate.backend,
+                detail = probe.detail.as_deref().unwrap_or("unknown error"),
+                "probe rejected the native binary"
+            );
+        }
+        probe.ok
+    }) {
         let mut ordered = candidates;
         let verified = ordered.remove(verified_index);
         ordered.insert(0, verified);
@@ -977,6 +1029,43 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
     use uuid::Uuid;
+
+    /// A probe that runs when the process is asked to stop is killed and
+    /// waited for at once, not left for its 30 s limit: the service would
+    /// otherwise outlast the stop (early-sigterm-and-probe-warn-2026-11-15.md).
+    #[test]
+    fn a_probe_is_ended_when_the_process_is_stopping() {
+        let dir = std::env::temp_dir().join(format!("ai-router-probe-cancel-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("llama-server");
+        fs::write(&program, format!("#!/bin/sh\necho $$ > {}/pid\nexec sleep 30\n", dir.display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let selection = NativeBinarySelection {
+            component: "llama.cpp".into(),
+            backend: "cpu".into(),
+            bundle: String::new(),
+            executable_path: program,
+            source: "test".into(),
+        };
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel = cancelled.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let began = Instant::now();
+        let outcome = run_probe_command_until(&selection, &["--list-devices"], &cancelled);
+        canceller.join().unwrap();
+        assert!(outcome.unwrap_err().contains("cancelled"));
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let pid: libc::pid_t = fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process exists; the probe
+        // waited for its child, so a zombie is not what is found.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the probe's program is still there");
+        // And once cancelled, the next one does not start.
+        assert!(run_probe_command_until(&selection, &["--version"], &cancelled).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     static TEST_GUARD: Mutex<()> = Mutex::new(());
 

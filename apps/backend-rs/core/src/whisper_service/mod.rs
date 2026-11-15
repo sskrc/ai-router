@@ -264,7 +264,7 @@ fn router(state: Arc<ServiceState>) -> Router {
         .with_state(state)
 }
 
-pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn run(stop: crate::process::StopSignal) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // What a previous run left behind (it was killed mid-request).
     crate::scratch::clear_work_dir(WORK_KIND);
     let state = Arc::new(ServiceState {
@@ -284,19 +284,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing::info!(port, "whisper service listening on the loopback");
     // On a stop request the server stops taking connections and the running
     // transcription's child dies with its request (`kill_on_drop`); the caller
-    // sees a failure and tries again later.
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            crate::process::stop_requested().await;
+    // sees a failure and tries again later. `stop` was taken before the start
+    // began, so a request that came during it is still here.
+    let serving = axum::serve(listener, app).with_graceful_shutdown({
+        let stop = stop.clone();
+        async move {
+            stop.requested().await;
             tracing::info!("whisper service: stop requested");
-            // A transcription can run for minutes: do not wait for it.
-            tokio::spawn(async {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                crate::scratch::clear_work_dir(WORK_KIND);
-                std::process::exit(0);
-            });
-        })
-        .await?;
+        }
+    });
+    tokio::select! {
+        served = serving => served?,
+        // A transcription can run for minutes: do not wait for it.
+        () = async { stop.requested().await; tokio::time::sleep(std::time::Duration::from_secs(5)).await } => {}
+    }
     crate::scratch::clear_work_dir(WORK_KIND);
     Ok(())
 }
