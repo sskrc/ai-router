@@ -18,7 +18,7 @@
 ## 検証
 
 - 管理画面: `typecheck`・`lint`・`vitest` (12 ファイル 61 件、足したのは `BackendRowCard` の 2 件・`errorText.test.ts` の 2 件・訳の欠けの番人の追加項目)・`build`・`ai-types` の `typecheck` が通る。訳の番人 (`locales.test.ts`: ja と en の鍵がそろう・空の文がない・コードが名指す鍵がある・値から作る鍵がある) を通した。`check-doc-links.py`・`check-code-doc-refs.py`・`python3 -I -m unittest discover -s scripts/tests` (23 件) も通る。
-- `cargo test --workspace --locked --no-fail-fast`: 839 件すべて通る (P0a の記録と同数。今回は試験を増やしていない)。途中、上の `WIDE_FILES` の件で P0a の試験 2 件が落ち、直した。
+- `cargo test --workspace --locked --no-fail-fast`: 839 件すべて通った (P0a と同数)。L1 (8451a77) の上に載せ替えたあとは 847 件が通る。ただし、共有の target で一度だけ doctest が失敗した (出し直すと通る。古い rlib の疑い)。L1 が `can_unload` のコメントを変えたので `aiSettings.generated.ts` を出し直した (別コミット)。途中、上の `WIDE_FILES` の件で P0a の試験 2 件が落ち、直した。
 
 ## 見られなかったこと
 
