@@ -20,8 +20,7 @@ const Group: React.FC<{ group: GpuGroupSnapshot }> = ({ group }) => {
         <h3 id={`group-${group.group}`} className={styles.groupName}><Cpu size={16} aria-hidden="true" /> {group.group}</h3>
         <dl className={styles.facts}>
           <div><dt>{t('admin.arbiter.budget')}</dt><dd>{group.budget === null ? t('admin.arbiter.unknown') : bytesText(group.budget)}</dd></div>
-          <div><dt>{t('admin.arbiter.holder')}</dt><dd>{group.holder ? t('admin.arbiter.heldBy', { holder: group.holder.holder, class: t(`admin.policy.classes.${group.holder.class}.label`) }) : t('admin.arbiter.free')}</dd></div>
-          <div><dt>{t('admin.arbiter.waiting')}</dt><dd>{group.waiting + group.model_waiting}</dd></div>
+          <div><dt>{t('admin.arbiter.waiting')}</dt><dd>{group.model_waiting}</dd></div>
         </dl>
       </header>
       {group.models.length === 0 ? (

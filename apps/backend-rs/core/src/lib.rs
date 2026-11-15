@@ -34,7 +34,7 @@ pub mod http;
 pub mod llm_bundles;
 pub mod llm_slots;
 pub mod logging;
-pub mod loopback_owner;
+pub mod loopback;
 pub mod native_binaries;
 pub mod process;
 pub mod row_choice;

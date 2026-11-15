@@ -4,8 +4,6 @@
 
 export type LeaseClass = "interactive" | "user_job" | "batch";
 
-export type HolderSnapshot = { holder: string, class: LeaseClass, expires_in_seconds: number | null, };
-
 export type ModelSnapshot = { service: string, model: string, 
 /**
  * The uses that hold it now.
@@ -20,7 +18,7 @@ idle_seconds: number | null,
  */
 yield_requested: boolean, };
 
-export type GpuGroupSnapshot = { group: string, holder: HolderSnapshot | null, shared: Array<string>, waiting: number, 
+export type GpuGroupSnapshot = { group: string, 
 /**
  * The models loaded on the group, and how many uses hold each.
  */

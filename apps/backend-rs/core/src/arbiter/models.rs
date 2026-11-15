@@ -30,8 +30,8 @@
 //! The table says what is loaded, or what someone holds a use of; the
 //! process that uses a model loads it. Unloading is the owner's: whoever
 //! built the arbiter gives it an [`Evictor`] once ([`GpuGroups::set_evictor`]).
-//! Another process (the index worker) holds a use for a lease, renewed until
-//! it gives it back ([`GpuGroups::use_model_leased`]).
+//! A window holds a use for a lease, renewed until it gives it back
+//! ([`GpuGroups::use_model_leased`]).
 //!
 //! A service unloads a model by itself too (its idle time): the table hears of
 //! it from the service's status, and forgets a model that is no longer loaded
@@ -72,7 +72,7 @@ pub trait Evictor: Send + Sync {
 }
 
 /// How a renewal of a model use ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelRenewed {
     /// `false`: the use lapsed (or the arbiter forgot it when it restarted);
     /// ask for a new one.
@@ -103,9 +103,9 @@ pub struct ModelSnapshot {
 struct UseEntry {
     id: String,
     class: LeaseClass,
-    /// Who holds it (a worker); `None` for a guard of this process.
+    /// Who holds it (a window); `None` for a guard of this process.
     holder: Option<String>,
-    /// When a use of another process lapses without a renewal; `None` for
+    /// When a leased use lapses without a renewal; `None` for
     /// one of this process, given back when its guard drops.
     expires: Option<Instant>,
 }
@@ -195,7 +195,7 @@ enum Step {
 }
 
 impl ModelGroup {
-    /// Drops the uses of other processes that lapsed; whether any did.
+    /// Drops the leased uses that lapsed; whether any did.
     fn prune(&mut self, now: Instant) -> bool {
         let mut changed = false;
         for row in self.rows.values_mut() {
@@ -493,21 +493,6 @@ impl ModelTable {
         found
     }
 
-    fn release_holder(&self, holder: &str) {
-        let now = Instant::now();
-        {
-            let mut groups = self.groups.lock();
-            for row in groups.values_mut().flat_map(|group| group.rows.values_mut()) {
-                let before = row.uses.len();
-                row.uses.retain(|used| used.holder.as_deref() != Some(holder));
-                if row.uses.len() != before {
-                    row.last_used = now;
-                }
-            }
-        }
-        self.changed.notify_waiters();
-    }
-
     fn renew(&self, id: &str, holder: &str, lease: Duration) -> ModelRenewed {
         let now = Instant::now();
         let (renewed, lapsed) = {
@@ -754,7 +739,7 @@ impl GpuGroups {
         Some(ModelUse { groups: self, key: key.clone(), id })
     }
 
-    /// A use of `key` for another process's `holder`: it lapses after
+    /// A use of `key` for `holder` (a window): it lapses after
     /// `lease` without a renewal ([`Self::renew_model`]). The id to renew
     /// and give back with.
     pub async fn use_model_leased(&self, key: &ModelKey, class: LeaseClass, holder: &str, lease: Duration, wait: Duration) -> Option<String> {
@@ -839,10 +824,6 @@ impl GpuGroups {
     /// The one who unloads: given once; a second is ignored.
     pub fn set_evictor(&self, evictor: Arc<dyn Evictor>) {
         let _ = self.models.evictor.set(evictor);
-    }
-
-    pub(super) fn release_model_holder(&self, holder: &str) {
-        self.models.release_holder(holder);
     }
 }
 
@@ -1203,32 +1184,29 @@ mod tests {
         let _ = waiter.await;
     }
 
-    /// A use of another process lapses without renewals, is kept by them, and
-    /// is given back by its holder's reset.
+    /// A leased use lapses without renewals, is kept by them, and is given
+    /// back by its holder.
     #[tokio::test(start_paused = true)]
     async fn a_leased_use_lapses_unless_it_is_renewed() {
         let (gpu, recorder) = table();
         let lease = Duration::from_secs(10);
-        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "window-1", lease, Duration::ZERO).await.unwrap();
         tokio::time::advance(Duration::from_secs(8)).await;
-        assert_eq!(gpu.renew_model(&id, "index-worker", lease), ModelRenewed { renewed: true, yield_requested: false });
+        assert_eq!(gpu.renew_model(&id, "window-1", lease), ModelRenewed { renewed: true, yield_requested: false });
         assert!(!gpu.renew_model(&id, "someone-else", lease).renewed, "another holder does not renew it");
         tokio::time::advance(Duration::from_secs(8)).await;
         assert_eq!(users(&gpu, "gemma4"), Some(1), "renewed, so it still holds");
         assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.is_none());
         tokio::time::advance(Duration::from_secs(5)).await;
-        assert!(!gpu.renew_model(&id, "index-worker", lease).renewed, "it lapsed");
+        assert!(!gpu.renew_model(&id, "window-1", lease).renewed, "it lapsed");
         assert!(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.is_some());
         assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
 
-        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "window-1", lease, Duration::ZERO).await.unwrap();
         gpu.release_model(&id, "someone-else");
         assert_eq!(users(&gpu, "qwen"), Some(1), "only the holder gives it back");
-        gpu.release_model(&id, "index-worker");
+        gpu.release_model(&id, "window-1");
         assert_eq!(users(&gpu, "qwen"), Some(0));
-        let id = gpu.use_model_leased(&key("qwen"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
-        gpu.release_holder("index-worker");
-        assert!(!gpu.renew_model(&id, "index-worker", lease).renewed, "the holder's reset gave it back");
     }
 
     /// The renewal of a leased use tells the batch to let go.
@@ -1236,14 +1214,14 @@ mod tests {
     async fn a_renewal_tells_the_batch_to_yield() {
         let (gpu, _recorder) = table();
         let lease = Duration::from_secs(10);
-        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "index-worker", lease, Duration::ZERO).await.unwrap();
+        let id = gpu.use_model_leased(&key("gemma4"), LeaseClass::Batch, "window-1", lease, Duration::ZERO).await.unwrap();
         let waiter = {
             let gpu = gpu.clone();
             tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|_| ()) })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(gpu.renew_model(&id, "index-worker", lease).yield_requested);
-        gpu.release_model(&id, "index-worker");
+        assert!(gpu.renew_model(&id, "window-1", lease).yield_requested);
+        gpu.release_model(&id, "window-1");
         waiter.await.unwrap().unwrap();
     }
 
@@ -1471,25 +1449,5 @@ mod tests {
         let _first = gpu.use_model(&ModelKey::new("gpu1", "ollama", "gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
         let _second = gpu.use_model(&ModelKey::new("gpu2", "ollama", "qwen"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
         assert!(recorder.evicted.lock().is_empty());
-    }
-
-    /// The groups' queue for models is the backend's to hand over to another
-    /// process through `GpuClient`.
-    #[tokio::test(start_paused = true)]
-    async fn the_protocol_hands_a_use_to_another_process() {
-        use super::super::protocol::{GpuClient, ModelRequest};
-        let (gpu, _recorder) = table();
-        let request = ModelRequest {
-            key: key("gemma4"),
-            holder: "index-worker".to_string(),
-            class: LeaseClass::Batch,
-            lease_seconds: 30,
-            wait_seconds: 0,
-        };
-        let id = GpuClient::acquire_model(&*gpu, &request).await.unwrap().unwrap();
-        assert!(GpuClient::renew_model(&*gpu, &id, "index-worker", 30).await.unwrap().renewed);
-        assert_eq!(users(&gpu, "gemma4"), Some(1));
-        GpuClient::release_model(&*gpu, &id, "index-worker").await.unwrap();
-        assert_eq!(users(&gpu, "gemma4"), Some(0));
     }
 }

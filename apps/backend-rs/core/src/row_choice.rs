@@ -2,28 +2,22 @@
 //! (ai-purpose-assignments-2026-10-26.md).
 //!
 //! A use may run on more than one row: speech, separation and the generators
-//! on every row of their family. Each piece of work (a translation, a reading, a job)
-//! asks here once and holds the [`RowUse`] it is given until it ends. A chat
-//! turn runs on its one row (the user's, else the default,
-//! ai-chat-default-single-2026-10-26.md) and holds a use of it too, so the
-//! others count it. The order:
+//! on every row of their family. Each piece of work (a reading, a job) asks
+//! here once and holds the [`RowUse`] it is given until it ends. A call that
+//! runs on a row of its own choosing holds a use of it too, so the others
+//! count it. The order:
 //!
 //! 1. a row whose server the last liveness round found down goes last (one
 //!    not asked yet counts as up);
 //! 2. then the row whose group has the least work: the uses this process
-//!    lent on it, plus one while another holds the group in the GPU arbiter
-//!    (an index batch, a job of another process);
+//!    lent on it;
 //! 3. then the table's order. Not taken in turns: an idle table sends the
 //!    work to the same row, so no model is loaded again and no prompt cache
 //!    is thrown away. The next row takes the work only when the first is
 //!    busy.
 //!
-//! The index's captions do not ask here: their batches go to a free group
-//! through the stage runner (`workers::stage_batch`).
-//!
-//! The choice lives in `ai-router-core` so the AI-Router makes it the same way
-//! (ai-router-2026-11-01.md section 6): the liveness it reads is a trait
-//! ([`RowLiveness`]) that each process answers from its own register.
+//! The liveness it reads is a trait ([`RowLiveness`]) that each process answers
+//! from its own register.
 
 use crate::config::{AiEndpoint, LlmModel};
 use parking_lot::Mutex;
@@ -138,21 +132,20 @@ impl RowChoice {
         rows: &[T],
         saturated: impl Fn(&T) -> bool,
     ) -> Option<(usize, RowUse)> {
-        let held = held_groups();
         let index = {
             let running = self.running.lock();
             best(
                 rows,
                 |row| !liveness.answers(row.service(), row.url()),
                 saturated,
-                |group| running.get(group).copied().unwrap_or(0) + usize::from(held.iter().any(|name| name == group)),
+                |group| running.get(group).copied().unwrap_or(0),
             )?
         };
         Some((index, self.use_group(rows[index].group())))
     }
 
     /// A use of `row`'s group, for work whose row was decided elsewhere (the
-    /// chat's row).
+    /// previous row of a bundle's call).
     pub fn use_row<T: Row>(self: &Arc<Self>, row: &T) -> RowUse {
         self.use_group(row.group())
     }
@@ -161,17 +154,6 @@ impl RowChoice {
         *self.running.lock().entry(group.to_string()).or_insert(0) += 1;
         RowUse { choice: self.clone(), group: group.to_string() }
     }
-}
-
-/// The groups another holds in the GPU arbiter.
-fn held_groups() -> Vec<String> {
-    crate::arbiter::arbiter()
-        .gpu
-        .snapshot()
-        .into_iter()
-        .filter(|group| group.holder.is_some())
-        .map(|group| group.group)
-        .collect()
 }
 
 /// The index of the row to use: up before down, then one that can take the

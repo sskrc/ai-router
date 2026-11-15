@@ -877,7 +877,7 @@ VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・Hyp
 - **状態の `error`**: 鍵のある行では、サーバーの答えのうち `": "` より前だけを返します (`HTTP 401 Unauthorized`)。OpenAI は、鍵を伏せ字にして答えに書くことがあるためです。
 - 検査に落ちたときは何も変えません。
 
-`GET /admin/arbiter` は、`gpu` (グループごとの保持者・載っているモデルとその使用の数・大きさ・予算・待っている数。`apps/ai-types` の `arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
+`GET /admin/arbiter` は、`gpu` (グループごとの載っているモデルとその使用の数・大きさ・予算・待っている数。`apps/ai-types` の `arbiter.generated.ts` の `GpuGroupSnapshot` と同じ形)・`windows` (窓ごとに、トークン・行・年齢・`pending`・実行中の件数・`yield` の理由)・`demands` (待っている需要と得点) を返します。
 
 ## 管理画面
 

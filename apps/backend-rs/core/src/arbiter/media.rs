@@ -16,20 +16,12 @@
 //! Waiters of the same class are served in arrival order, so a long queue of
 //! previews cannot reorder itself around a newer preview.
 //!
-//! There is one pool, the backend's arbiter's. Another process (the RAG index
-//! worker) borrows its slots through the backend's internal API instead of
-//! keeping a pool of its own, which neither knew about the other's jobs nor
-//! put the index extraction behind them (PA-203): [`LeaseTable`] lends them,
-//! [`RemoteGate`] borrows them, and [`acquire`] picks the one this process
-//! was set up with ([`use_backend_gate`]). The Whisper service keeps none:
-//! its callers cut the audio out in a slot of this pool and send it the
-//! small FLAC, which it only decodes.
+//! There is one pool, the arbiter's. The Whisper service keeps none: its
+//! callers cut the audio out in a slot of this pool and send it the small
+//! FLAC, which it only decodes.
 
-use super::protocol::{path, MediaLeaseGrant, MediaLeaseRef, MediaLeaseRequest};
 use parking_lot::Mutex;
-use std::collections::{BinaryHeap, HashMap};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::BinaryHeap;
 use tokio::sync::oneshot;
 
 /// Upper bound on the slot count; more parallel transcodes than this only
@@ -93,23 +85,19 @@ pub struct MediaJobPermit {
     slot: Slot,
 }
 
-enum Slot {
-    /// A slot of this process's gate.
-    Local {
-        gate: &'static MediaJobGate,
-        /// Set while the permit is being handed to a waiter that turned out
-        /// to be gone; see [`MediaJobGate::release`].
-        handed_over: bool,
-    },
-    /// A slot of the backend's gate, borrowed through its internal API.
-    Borrowed(Option<BorrowedSlot>),
+/// A slot of this process's gate.
+struct Slot {
+    gate: &'static MediaJobGate,
+    /// Set while the permit is being handed to a waiter that turned out
+    /// to be gone; see [`MediaJobGate::release`].
+    handed_over: bool,
 }
 
 impl MediaJobPermit {
     fn local(gate: &'static MediaJobGate, class: MediaJobClass) -> Self {
         Self {
             class,
-            slot: Slot::Local { gate, handed_over: false },
+            slot: Slot { gate, handed_over: false },
         }
     }
 
@@ -121,17 +109,8 @@ impl MediaJobPermit {
 
 impl Drop for MediaJobPermit {
     fn drop(&mut self) {
-        match &mut self.slot {
-            Slot::Local { gate, handed_over } => {
-                if !*handed_over {
-                    gate.release(self.class);
-                }
-            }
-            Slot::Borrowed(slot) => {
-                if let Some(slot) = slot.take() {
-                    slot.give_back();
-                }
-            }
+        if !self.slot.handed_over {
+            self.slot.gate.release(self.class);
         }
     }
 }
@@ -143,8 +122,7 @@ struct Waiter {
 }
 
 /// A caller's place in the queue while it waits. A caller that stops waiting
-/// (its future dropped: a timeout, a cancelled job, a borrow request that
-/// asks again every `LEASE_WAIT`) leaves the queue at once. It used to stay
+/// (its future dropped: a timeout, a cancelled job) leaves the queue at once. It used to stay
 /// until a release found it, counted as queued and piling up behind a busy
 /// gate (PA-203).
 struct QueuedWaiter {
@@ -339,9 +317,7 @@ impl MediaJobGate {
                     // must not run its own Drop or it would re-enter here.
                     state.running[permit.class as usize] =
                         state.running[permit.class as usize].saturating_sub(1);
-                    if let Slot::Local { handed_over, .. } = &mut permit.slot {
-                        *handed_over = true;
-                    }
+                    permit.slot.handed_over = true;
                 }
             }
         }
@@ -370,277 +346,15 @@ pub fn gate() -> &'static MediaJobGate {
     &super::arbiter().media
 }
 
-/// A slot for `class`: from the backend's pool when this process borrows
-/// from it ([`use_backend_gate`]), else from this process's.
+/// A slot for `class` from this process's pool.
 pub async fn acquire(class: MediaJobClass) -> MediaJobPermit {
-    match BACKEND_GATE.get() {
-        Some(remote) => remote.acquire(class).await,
-        None => gate().acquire(class).await,
-    }
-}
-
-/// Makes this process borrow its media-job slots from the backend at
-/// `internal_api_url` (`.../api/v1/worker`) instead of keeping a gate of
-/// its own (PA-203). Called once at startup by processes other than the
-/// backend.
-///
-/// With `listener_owner`, no request leaves for a loopback listener of
-/// another uid: the token goes to the backend, which is root's, and not to
-/// whoever took its port while it restarted (security-review-2026-10-12.md
-/// SE-80).
-pub fn use_backend_gate(internal_api_url: String, client: reqwest::Client, listener_owner: Option<u32>) {
-    let remote = RemoteGate { listener_owner, ..RemoteGate::new(internal_api_url, client) };
-    if BACKEND_GATE.set(remote).is_ok() {
-        tracing::info!("media job slots are borrowed from the backend's gate");
-    }
-}
-
-static BACKEND_GATE: OnceLock<RemoteGate> = OnceLock::new();
-
-/// How long a lent slot stays lent without a heartbeat.
-pub const LEASE_TTL: Duration = Duration::from_secs(30);
-/// How long a borrow request waits for a slot before the borrower asks
-/// again, so a borrower that went away holds a place for no longer.
-pub const LEASE_WAIT: Duration = Duration::from_secs(20);
-/// How often expired leases are looked for.
-const LEASE_REAP_INTERVAL: Duration = Duration::from_secs(5);
-
-/// The slots of a gate lent to other processes: each held here, by lease
-/// id, until given back or no heartbeat came for [`LEASE_TTL`] (the
-/// borrower died).
-pub struct LeaseTable {
-    gate: &'static MediaJobGate,
-    leases: Mutex<HashMap<String, (MediaJobPermit, tokio::time::Instant)>>,
-    ttl: Duration,
-}
-
-impl LeaseTable {
-    pub fn new(gate: &'static MediaJobGate) -> Self {
-        Self {
-            gate,
-            leases: Mutex::new(HashMap::new()),
-            ttl: LEASE_TTL,
-        }
-    }
-
-    /// Waits (as long as `wait`) for a slot for `class`, in the same queue
-    /// and order as this process's own jobs, and lends it.
-    pub async fn lend(&self, class: MediaJobClass, wait: Duration) -> Option<String> {
-        let permit = tokio::time::timeout(wait, self.gate.acquire(class)).await.ok()?;
-        let lease_id = uuid::Uuid::new_v4().to_string();
-        self.leases
-            .lock()
-            .insert(lease_id.clone(), (permit, tokio::time::Instant::now() + self.ttl));
-        Some(lease_id)
-    }
-
-    /// Extends the lease; `false` if it is not lent (expired, or given back).
-    pub fn renew(&self, lease_id: &str) -> bool {
-        match self.leases.lock().get_mut(lease_id) {
-            Some((_, expires)) => {
-                *expires = tokio::time::Instant::now() + self.ttl;
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn give_back(&self, lease_id: &str) {
-        let permit = self.leases.lock().remove(lease_id);
-        drop(permit);
-    }
-
-    /// Takes back the slots of borrowers that stopped renewing.
-    pub fn reap(&self) -> usize {
-        let now = tokio::time::Instant::now();
-        let expired: Vec<MediaJobPermit> = {
-            let mut leases = self.leases.lock();
-            let ids: Vec<String> = leases
-                .iter()
-                .filter(|(_, (_, expires))| *expires <= now)
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.iter().filter_map(|id| leases.remove(id)).map(|(permit, _)| permit).collect()
-        };
-        if !expired.is_empty() {
-            tracing::warn!(count = expired.len(), "media job leases expired without a heartbeat; taking the slots back");
-        }
-        expired.len()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn lent(&self) -> usize {
-        self.leases.lock().len()
-    }
-}
-
-/// The backend's table of lent slots, over its gate. The first use starts
-/// the task that takes back expired leases.
-pub fn leases() -> &'static LeaseTable {
-    static TABLE: OnceLock<LeaseTable> = OnceLock::new();
-    static REAPER: OnceLock<()> = OnceLock::new();
-    let table = TABLE.get_or_init(|| LeaseTable::new(gate()));
-    REAPER.get_or_init(|| {
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(LEASE_REAP_INTERVAL).await;
-                table.reap();
-            }
-        });
-    });
-    table
-}
-
-/// Borrows slots of the backend's gate over its internal API.
-pub struct RemoteGate {
-    /// The backend client (`Clients::backend`), which carries the full token.
-    client: reqwest::Client,
-    base: String,
-    /// Set once the backend answered that it lends no slots (an older
-    /// backend, a token it does not take): from then on this process uses a
-    /// gate of its own rather than failing every job.
-    unsupported: std::sync::atomic::AtomicBool,
-    /// The uid a loopback listener at `base` must belong to before a request
-    /// leaves with the token (SE-80); `None` where nothing is checked.
-    listener_owner: Option<u32>,
-}
-
-enum BorrowOutcome {
-    Granted(String),
-    /// No slot within the wait: ask again.
-    NotYet,
-    /// Not reachable right now (restarting): wait and ask again.
-    Unreachable(String),
-    /// This backend lends no slots to us.
-    Refused(String),
-}
-
-impl RemoteGate {
-    pub fn new(internal_api_url: String, client: reqwest::Client) -> Self {
-        Self {
-            client,
-            base: internal_api_url.trim_end_matches('/').to_string(),
-            unsupported: std::sync::atomic::AtomicBool::new(false),
-            listener_owner: None,
-        }
-    }
-
-    fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, String> {
-        if let Some(owner) = self.listener_owner {
-            crate::loopback_owner::require_listener_owner(&self.base, owner)
-                .map_err(|reason| format!("not sending to {}: {reason}", self.base))?;
-        }
-        Ok(self
-            .client
-            .post(format!("{}/{path}", self.base))
-            .timeout(LEASE_WAIT + Duration::from_secs(10)))
-    }
-
-    async fn borrow(&self, class: MediaJobClass) -> BorrowOutcome {
-        let request = match self.post(path::MEDIA_ACQUIRE) {
-            Ok(request) => request,
-            Err(error) => return BorrowOutcome::Unreachable(error),
-        };
-        let response = request.json(&MediaLeaseRequest { class: class.as_str().to_string() }).send().await;
-        let response = match response {
-            Ok(response) => response,
-            Err(error) => return BorrowOutcome::Unreachable(error.to_string()),
-        };
-        match response.status() {
-            status if status == reqwest::StatusCode::NO_CONTENT => BorrowOutcome::NotYet,
-            status if status.is_success() => match crate::http::read_json_as_capped::<MediaLeaseGrant>(response, crate::http::AI_STATUS_MAX_BYTES).await {
-                Ok(grant) => BorrowOutcome::Granted(grant.lease_id),
-                Err(error) => BorrowOutcome::Unreachable(error.to_string()),
-            },
-            status if status.is_server_error() => BorrowOutcome::Unreachable(status.to_string()),
-            status => BorrowOutcome::Refused(status.to_string()),
-        }
-    }
-
-    /// Waits for a slot of the backend's gate, for as long as it takes: the
-    /// backend's own jobs of a more urgent class go first.
-    pub async fn acquire(&'static self, class: MediaJobClass) -> MediaJobPermit {
-        let mut warned = false;
-        loop {
-            if self.unsupported.load(std::sync::atomic::Ordering::Relaxed) {
-                return gate().acquire(class).await;
-            }
-            match self.borrow(class).await {
-                BorrowOutcome::Granted(lease_id) => {
-                    return MediaJobPermit {
-                        class,
-                        slot: Slot::Borrowed(Some(BorrowedSlot::start(self, lease_id))),
-                    };
-                }
-                BorrowOutcome::NotYet => {}
-                BorrowOutcome::Unreachable(error) => {
-                    if !warned {
-                        tracing::warn!(%error, class = class.as_str(), "the backend's media job gate is unreachable; retrying");
-                        warned = true;
-                    }
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
-                BorrowOutcome::Refused(status) => {
-                    tracing::error!(
-                        %status,
-                        "the backend does not lend media job slots; this process uses a gate of its own"
-                    );
-                    self.unsupported.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-        }
-    }
-}
-
-/// A borrowed slot: renewed every third of the TTL while held, given back
-/// when dropped.
-struct BorrowedSlot {
-    gate: &'static RemoteGate,
-    lease_id: String,
-    heartbeat: tokio::task::JoinHandle<()>,
-}
-
-impl BorrowedSlot {
-    fn start(gate: &'static RemoteGate, lease_id: String) -> Self {
-        let renewed = lease_id.clone();
-        let heartbeat = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(LEASE_TTL / 3).await;
-                let response = match gate.post(path::MEDIA_RENEW) {
-                    Ok(request) => request.json(&MediaLeaseRef { lease_id: renewed.clone() }).send().await.ok(),
-                    Err(_) => None,
-                };
-                if let Some(response) = response {
-                    if response.status() == reqwest::StatusCode::NOT_FOUND {
-                        // The backend restarted or took the slot back: the job
-                        // finishes anyway, now outside the backend's count.
-                        tracing::warn!(lease = renewed, "the backend no longer holds this media job slot");
-                        return;
-                    }
-                }
-            }
-        });
-        Self { gate, lease_id, heartbeat }
-    }
-
-    fn give_back(self) {
-        self.heartbeat.abort();
-        // Without a runtime (the process is going down) the lease expires.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let gate = self.gate;
-            let lease_id = self.lease_id;
-            runtime.spawn(async move {
-                if let Ok(request) = gate.post(path::MEDIA_RELEASE) {
-                    let _ = request.json(&MediaLeaseRef { lease_id }).send().await;
-                }
-            });
-        }
-    }
+    gate().acquire(class).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn test_gate(slots: usize) -> &'static MediaJobGate {
         Box::leak(Box::new(MediaJobGate::new(slots)))
@@ -686,151 +400,6 @@ mod tests {
         let one = test_gate(1);
         assert_eq!(one.convert_cap, 1);
         drop(one.acquire(MediaJobClass::ConvertMedia).await);
-    }
-
-    /// PA-203: a lent slot is the gate's slot until given back, a renewal
-    /// keeps it, and one nobody renews comes back by itself. On a paused
-    /// clock: the leases' ages are tens of milliseconds, which a loaded
-    /// machine stretched past the lease before it was renewed.
-    #[tokio::test(start_paused = true)]
-    async fn lent_slots_come_back() {
-        let gate = test_gate(2);
-        let mut table = LeaseTable::new(gate);
-        table.ttl = Duration::from_millis(50);
-        let table: &'static LeaseTable = Box::leak(Box::new(table));
-
-        let kept = table.lend(MediaJobClass::Index, Duration::from_secs(1)).await.unwrap();
-        let forgotten = table.lend(MediaJobClass::Index, Duration::from_secs(1)).await.unwrap();
-        assert_eq!(gate.snapshot().running, 2);
-        // No slot left: the third borrower is told to ask again.
-        assert!(table.lend(MediaJobClass::Index, Duration::from_millis(50)).await.is_none());
-        assert_eq!(gate.snapshot().queued, 0, "the waiter that timed out left the queue");
-
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert!(table.renew(&kept));
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(table.reap(), 1, "only the one nobody renewed");
-        assert!(!table.renew(&forgotten));
-        assert_eq!(gate.snapshot().running, 1);
-        table.give_back(&kept);
-        table.give_back(&kept);
-        assert_eq!(gate.snapshot().running, 0);
-    }
-
-    /// A backend lending `table`'s slots at the arbiter's paths, without the
-    /// internal-token check of the real routes; `wait` is how long a borrow
-    /// request waits. Answers 404 to everything when `lends` is false.
-    fn fake_backend(table: &'static LeaseTable, wait: Duration, lends: bool) -> String {
-        use axum::routing::post;
-        let app = if lends {
-            axum::Router::new()
-                .route(
-                    &format!("/{}", path::MEDIA_ACQUIRE),
-                    post(move |axum::Json(request): axum::Json<MediaLeaseRequest>| async move {
-                        use axum::response::IntoResponse;
-                        let class = MediaJobClass::parse(&request.class).unwrap();
-                        match table.lend(class, wait).await {
-                            Some(lease_id) => axum::Json(MediaLeaseGrant { lease_id, ttl_seconds: 30 }).into_response(),
-                            None => axum::http::StatusCode::NO_CONTENT.into_response(),
-                        }
-                    }),
-                )
-                .route(
-                    &format!("/{}", path::MEDIA_RELEASE),
-                    post(move |axum::Json(lease): axum::Json<MediaLeaseRef>| async move {
-                        table.give_back(&lease.lease_id);
-                        axum::http::StatusCode::NO_CONTENT
-                    }),
-                )
-        } else {
-            axum::Router::new()
-        };
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            axum::serve(listener, app).await.unwrap();
-        });
-        format!("http://{address}")
-    }
-
-    /// PA-203: a job borrowing from the backend waits in the backend's queue
-    /// by its class — a more urgent job of the backend's own goes first even
-    /// though it asked later — and the slot comes back when it is dropped.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_borrowed_slot_waits_its_turn_in_the_backend_queue() {
-        let gate = test_gate(1);
-        let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(gate)));
-        let base = fake_backend(table, Duration::from_millis(200), true);
-        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None).unwrap().backend)));
-
-        let held = gate.acquire(MediaJobClass::Preview).await;
-        let order = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let index = {
-            let order = order.clone();
-            tokio::spawn(async move {
-                let permit = remote.acquire(MediaJobClass::Index).await;
-                order.lock().push("index (other process)");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                drop(permit);
-            })
-        };
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let convert = {
-            let order = order.clone();
-            tokio::spawn(async move {
-                let permit = gate.acquire(MediaJobClass::ConvertImage).await;
-                order.lock().push("convert (backend)");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                drop(permit);
-            })
-        };
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        drop(held);
-        convert.await.unwrap();
-        index.await.unwrap();
-        assert_eq!(*order.lock(), vec!["convert (backend)", "index (other process)"]);
-
-        // Given back over HTTP after the drop.
-        for _ in 0..50 {
-            if gate.snapshot().running == 0 && table.lent() == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!((gate.snapshot().running, table.lent()), (0, 0));
-    }
-
-    /// SE-80: no slot is asked of a loopback listener that is not the
-    /// backend's uid (the token goes with the request), and one that is, is.
-    #[tokio::test]
-    async fn a_slot_is_not_asked_of_a_listener_that_is_not_the_backend() {
-        let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(test_gate(1))));
-        let base = fake_backend(table, Duration::from_millis(10), true);
-        let me = users::get_effective_uid();
-        let squatted = RemoteGate { listener_owner: Some(me + 1), ..RemoteGate::new(base.clone(), crate::http::Clients::new(Some("full")).unwrap().backend) };
-        match squatted.borrow(MediaJobClass::Index).await {
-            BorrowOutcome::Unreachable(reason) => assert!(reason.contains("not sending"), "{reason}"),
-            _ => panic!("a request went to a listener that is not the backend's"),
-        }
-        assert_eq!(table.lent(), 0);
-        assert!(squatted.post(path::MEDIA_RELEASE).is_err());
-        let backend = RemoteGate { listener_owner: Some(me), ..RemoteGate::new(base, crate::http::Clients::new(Some("full")).unwrap().backend) };
-        assert!(matches!(backend.borrow(MediaJobClass::Index).await, BorrowOutcome::Granted(_)));
-    }
-
-    /// A backend that lends nothing (older, or refusing the token): the
-    /// process falls back to a gate of its own instead of stopping.
-    #[tokio::test]
-    async fn a_backend_that_lends_nothing_leaves_the_local_gate() {
-        let table: &'static LeaseTable = Box::leak(Box::new(LeaseTable::new(test_gate(1))));
-        let base = fake_backend(table, Duration::from_millis(10), false);
-        let remote: &'static RemoteGate = Box::leak(Box::new(RemoteGate::new(base, crate::http::Clients::new(None).unwrap().backend)));
-        let permit = tokio::time::timeout(Duration::from_secs(5), remote.acquire(MediaJobClass::Index))
-            .await
-            .expect("fell back instead of waiting forever");
-        assert!(matches!(permit.slot, Slot::Local { .. }));
     }
 
     #[tokio::test]
