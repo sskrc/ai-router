@@ -62,6 +62,88 @@ pub fn request(
     crate::http::with_api_key(client.request(method, endpoint.url(path)), endpoint.api_key.as_deref())
 }
 
+// ------------------------------------------------- llama-server, router mode
+
+/// How many times the router's `GET /models` is read to see the model go, and
+/// how long to wait between them (Ollama's `unload_and_wait` does the same).
+pub const ROUTER_UNLOAD_CHECKS: u32 = 30;
+pub const ROUTER_UNLOAD_PAUSE: Duration = Duration::from_millis(1000);
+
+/// What asking a router-mode llama-server to let go of a model came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouterUnload {
+    /// The router lists the model as not loaded (it went, or was never in).
+    Gone,
+    /// The server answered `GET /models` without the router's `status`: it is
+    /// a single-model server, which has no unload; nothing was sent to it.
+    NotARouter,
+    /// `GET /models` did not answer (the server is down, or has no such route).
+    Unlisted,
+    /// The router refused the unload with this status, which asking again does
+    /// not change (a wrong key, an unknown route).
+    Refused(StatusCode),
+    /// The model was still listed as loaded after every check.
+    StillLoaded,
+}
+
+/// Whether a router-mode llama-server's `GET /models` holds `model` in memory:
+/// `Some(true)` for `loaded` and `loading`, `Some(false)` for any other
+/// `status.value` (`unloaded`, `sleeping`, ...) and for a model it does not
+/// list. `None` when the entry has no `status.value` at all: that is a
+/// single-model server's list, and the router's commands are not for it.
+pub fn router_model_held(models: &Value, model: &str) -> Option<bool> {
+    let entry = models.get("data").and_then(Value::as_array)?.iter().find(|entry| entry.get("id").and_then(Value::as_str) == Some(model));
+    let Some(entry) = entry else { return Some(false) };
+    let status = entry.get("status")?.get("value")?.as_str()?;
+    Some(matches!(status, "loaded" | "loading"))
+}
+
+/// Unload `model` from the llama-server in router mode at `endpoint` and wait
+/// until `GET /models` no longer lists it as loaded: the model is looked up
+/// first (nothing is sent for one that is not loaded, nor to a server that is
+/// not a router), `POST /models/unload` is sent once, and the list is read
+/// again up to `checks` times, `pause` apart. The commands are at the server
+/// root, next to `/v1` ([`Endpoint::server_root`]), and carry the row's key,
+/// to the row's URL only. It never loads (the next call's autoload does).
+pub async fn unload_router_model(client: &reqwest::Client, endpoint: &Endpoint, model: &str, checks: u32, pause: Duration) -> RouterUnload {
+    use crate::http::{read_error_body, read_json_capped, AI_STATUS_MAX_BYTES};
+    let root = Endpoint { base_url: endpoint.server_root(), api_key: endpoint.api_key.clone() };
+    let mut asked = false;
+    for check in 0..checks {
+        if check > 0 {
+            tokio::time::sleep(pause).await;
+        }
+        let listed = match request(client, reqwest::Method::GET, &root, "models").timeout(Duration::from_secs(10)).send().await {
+            Ok(response) if response.status().is_success() => read_json_capped(response, AI_STATUS_MAX_BYTES).await.ok(),
+            _ => None,
+        };
+        let Some(listed) = listed else { return RouterUnload::Unlisted };
+        match router_model_held(&listed, model) {
+            None => return RouterUnload::NotARouter,
+            Some(false) => return RouterUnload::Gone,
+            Some(true) => {}
+        }
+        if asked {
+            continue;
+        }
+        let sent = request(client, reqwest::Method::POST, &root, "models/unload").timeout(Duration::from_secs(60)).json(&json!({ "model": model })).send().await;
+        match sent {
+            Ok(response) if response.status().is_success() => asked = true,
+            Ok(response) => {
+                let status = response.status();
+                let detail = error_message(&read_error_body(response).await);
+                tracing::debug!(base_url = root.base_url.as_str(), model, %status, detail, "the router's unload was refused");
+                // A request that is wrong stays wrong; a busy or failing server may not.
+                if status.is_client_error() && !matches!(status.as_u16(), 408 | 409 | 429) {
+                    return RouterUnload::Refused(status);
+                }
+            }
+            Err(error) => tracing::debug!(base_url = root.base_url.as_str(), model, %error, "the router's unload was not sent"),
+        }
+    }
+    RouterUnload::StillLoaded
+}
+
 // ---------------------------------------------------------------- messages
 
 /// Request body for `POST /chat/completions`. `messages` are in the Ollama

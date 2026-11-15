@@ -21,7 +21,9 @@
 //! picture) and HyperFlow ([`hyperflow`], a video). What the code above asks of
 //! all three alike is in [`own_api`]: the row's key goes as `X-API-Key`
 //! (`RowServer::x_api_key`). Each has an engine of its own for the tests
-//! ([`mock_tts_wrapper`], [`mock_triposr`], [`mock_hyperflow`]).
+//! ([`mock_tts_wrapper`], [`mock_triposr`], [`mock_hyperflow`]). A `llama-server` in
+//! router mode, which an `openai` row that says `router_mode` is unloaded
+//! through, has a stand-in too ([`mock_llama_router`]).
 
 pub mod heavy;
 pub mod hyperflow;
@@ -29,6 +31,8 @@ pub mod hyperflow;
 pub mod mock;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_hyperflow;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_llama_router;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock_triposr;
 #[cfg(any(test, feature = "test-support"))]

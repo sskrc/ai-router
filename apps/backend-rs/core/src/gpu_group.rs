@@ -258,6 +258,55 @@ mod tests {
         assert_eq!(*servers.unloads.lock(), ["service"], "a row of the protocols is asked as before");
     }
 
+    fn router_row(url: &str, group: &str, model: &str, key: Option<&str>, router_mode: Option<bool>) -> AiEndpoint {
+        AiEndpoint { api_key: key.map(str::to_string), router_mode, ..row("openai", url, group, Some(model)) }
+    }
+
+    /// An `openai` row that says `router_mode` has its model unloaded through
+    /// the router at the row's URL (with `/v1` taken off), with the row's key and
+    /// no other row's; a row that does not say it, or says false, is sent
+    /// nothing, and neither is a model the router does not hold. Two rows on
+    /// two servers each go to their own URL with their own key.
+    #[tokio::test]
+    async fn a_router_mode_row_is_unloaded_through_its_own_url_with_its_own_key_and_the_others_are_not() {
+        use crate::ai_service_client::mock_llama_router::MockLlamaRouter;
+        let a = MockLlamaRouter::start(&[("qwen", "loaded"), ("gemma", "loaded")], "key-a").await;
+        let b = MockLlamaRouter::start(&[("qwen", "loaded")], "key-b").await;
+        let (plain, off) = (MockLlamaRouter::start(&[("qwen", "loaded")], "").await, MockLlamaRouter::start(&[("qwen", "loaded")], "").await);
+        let rows = vec![
+            router_row(&format!("{}/v1", a.url), "gpu1", "qwen", Some("key-a"), Some(true)),
+            router_row(&format!("{}/v1", b.url), "gpu1", "qwen", Some("key-b"), Some(true)),
+            router_row(&format!("{}/v1", plain.url), "gpu2", "qwen", None, None),
+            router_row(&format!("{}/v1", off.url), "gpu3", "qwen", None, Some(false)),
+        ];
+        let evictor = EndpointEvictor::new(http(), move || rows.clone());
+
+        evictor.evict(&ModelKey::new("gpu1", "openai", "qwen")).await;
+        assert_eq!((a.status("qwen").as_deref(), a.status("gemma").as_deref()), (Some("unloaded"), Some("loaded")), "the one model of the server");
+        assert_eq!(b.status("qwen").as_deref(), Some("unloaded"), "the other row's server, by its own row");
+        for (mock, key) in [(&a, "Bearer key-a"), (&b, "Bearer key-b")] {
+            assert!(!mock.seen().is_empty() && mock.seen().iter().all(|request| request.authorization.as_deref() == Some(key)), "{key} went to its own server only");
+            assert_eq!(mock.unloads(), 1);
+        }
+
+        evictor.evict(&ModelKey::new("gpu2", "openai", "qwen")).await;
+        evictor.evict(&ModelKey::new("gpu3", "openai", "qwen")).await;
+        assert!(plain.seen().is_empty() && off.seen().is_empty(), "a row that does not say router_mode is sent nothing, not even the list");
+        assert_eq!((plain.status("qwen").as_deref(), off.status("qwen").as_deref()), (Some("loaded"), Some("loaded")));
+
+        evictor.evict(&ModelKey::new("gpu1", "openai", "qwen")).await;
+        assert_eq!((a.unloads(), b.unloads()), (1, 1), "a model that is already gone is not sent an unload again");
+    }
+
+    /// A router that cannot be reached is let go of: the evictor returns, as it
+    /// does for a refused Ollama, and the arbiter goes on.
+    #[tokio::test]
+    async fn a_router_that_cannot_be_reached_does_not_stop_the_evictor() {
+        let rows = vec![router_row("http://127.0.0.1:1/v1", "gpu1", "qwen", None, Some(true))];
+        let evictor = EndpointEvictor::new(http(), move || rows.clone());
+        tokio::time::timeout(Duration::from_secs(20), evictor.evict(&ModelKey::new("gpu1", "openai", "qwen"))).await.expect("it returned");
+    }
+
     /// The scene of the plan's section 3: a call of user A is running on a
     /// model while user B's transcription asks for the group. B waits for A's
     /// call to end, then A's model is unloaded for it; A's next step waits

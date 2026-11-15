@@ -212,6 +212,9 @@ pub struct LlmHttp {
 #[derive(Debug, Clone)]
 pub struct LlmServer {
     wire: Wire,
+    /// The server is a llama-server in router mode, which is asked to unload
+    /// a model ([`Self::with_router_mode`]); an OpenAI-compatible row's word.
+    router_mode: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -254,7 +257,17 @@ impl LlmServer {
                 endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
             },
         };
-        Self { wire }
+        Self { wire, router_mode: false }
+    }
+
+    /// Say the server is a llama-server in router mode (the row's
+    /// `router_mode`): [`Self::release_model`] then unloads through its
+    /// `POST /models/unload`. Only an OpenAI-compatible server takes it; for
+    /// any other family it changes nothing, and a server not told stays one
+    /// that is sent no unload.
+    pub fn with_router_mode(mut self, router_mode: bool) -> Self {
+        self.router_mode = router_mode && matches!(self.wire, Wire::OpenAi { .. });
+        self
     }
 
     pub fn base_url(&self) -> &str {
@@ -339,11 +352,26 @@ impl LlmServer {
     }
 
     /// Unload one model of the server and wait until it has gone (Ollama,
-    /// `keep_alive: 0`); an OpenAI-compatible server keeps its model. What a
-    /// caller that makes room on a device asks.
+    /// `keep_alive: 0`; a llama-server in router mode, `POST /models/unload`
+    /// and `GET /models`); any other OpenAI-compatible server keeps its model,
+    /// and is sent nothing. A failure is told in the log and let go: the caller
+    /// has asked, and goes on. What a caller that makes room on a device asks.
     pub async fn release_model(&self, model: &str) {
+        use oai::RouterUnload;
         match &self.wire {
             Wire::Ollama(ollama) => ollama.unload_and_wait(model).await,
+            Wire::OpenAi { http, endpoint } if self.router_mode => {
+                let outcome = oai::unload_router_model(http, endpoint, model, oai::ROUTER_UNLOAD_CHECKS, oai::ROUTER_UNLOAD_PAUSE).await;
+                match outcome {
+                    RouterUnload::Gone => {}
+                    RouterUnload::NotARouter => {
+                        tracing::warn!(base_url = endpoint.base_url.as_str(), model, "the row says router mode but the server lists no model status; nothing was sent");
+                    }
+                    RouterUnload::Unlisted | RouterUnload::Refused(_) | RouterUnload::StillLoaded => {
+                        tracing::warn!(base_url = endpoint.base_url.as_str(), model, ?outcome, "the router-mode server did not let go of the model; continuing");
+                    }
+                }
+            }
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
         }
     }

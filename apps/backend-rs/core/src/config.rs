@@ -312,7 +312,7 @@ impl AiEndpoint {
     /// row is not an LLM (whisper, OCR, faces, CLIP).
     pub fn llm_server(&self, http: &LlmHttp) -> Option<LlmServer> {
         let provider = LlmProvider::of(&self.service)?;
-        Some(LlmServer::new(provider, &self.url, self.api_key_to_send(), http))
+        Some(LlmServer::new(provider, &self.url, self.api_key_to_send(), http).with_router_mode(self.router_mode == Some(true)))
     }
 }
 

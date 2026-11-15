@@ -96,8 +96,8 @@ pub struct ServiceTraits {
     pub can_pull: bool,
     /// Switching its GPU group lets go of its model (`/api/ai/unload`, or
     /// Ollama's `keep_alive: 0`). A line of the family: whether a row of it
-    /// does is [`Self::unloads`], which an `openai` row's `router_mode` will
-    /// change (new-backends-2026-11-15.md L1).
+    /// does is [`Self::unloads`], which an `openai` row's `router_mode` changes
+    /// (new-backends-l1-2026-11-15.md).
     pub can_unload: bool,
     /// Measured unless the admin turns it off (a row on a hosted API is not,
     /// whatever this says: it would be billed).
@@ -130,12 +130,14 @@ impl ServiceTraits {
     }
 
     /// Whether switching the GPU group lets go of the model of `row`: the
-    /// family's [`Self::can_unload`], which is a line of the family and not of the
-    /// row. The one place an `openai` row that says `router_mode` will be
-    /// let go of (step L1 of new-backends-2026-11-15.md; until then its
-    /// router is sent nothing, so its group stays its own).
-    pub fn unloads(&self, _row: &AiEndpoint) -> bool {
-        self.can_unload
+    /// family's [`Self::can_unload`], or, for the one family that takes the
+    /// field, a row that says `router_mode` (a llama-server in router mode,
+    /// sent `POST /models/unload`; a single-model server or a cloud API is
+    /// sent nothing, so its group stays its own,
+    /// new-backends-l1-2026-11-15.md). The one place a row's word changes
+    /// what the family does.
+    pub fn unloads(&self, row: &AiEndpoint) -> bool {
+        self.can_unload || (self.takes(RowField::RouterMode) && row.router_mode == Some(true))
     }
 
     pub fn takes(&self, field: RowField) -> bool {
@@ -487,8 +489,8 @@ mod tests {
 
     /// `router_mode` is the field of an `openai` row alone: another service's
     /// row drops it, an `openai` row keeps what its admin said (true or
-    /// false), and no row of the table changes what it did before (the field
-    /// is read and stored; the group rule waits for L1).
+    /// false), and it is what makes the row one that is sent an unload
+    /// (`ServiceTraits::unloads`).
     #[test]
     fn router_mode_belongs_to_an_openai_row() {
         let rows = table(serde_json::json!([
@@ -503,9 +505,34 @@ mod tests {
         assert!(traits("openai").unwrap().takes(RowField::RouterMode));
         assert!(!traits("ollama").unwrap().takes(RowField::RouterMode) && !traits("anthropic").unwrap().takes(RowField::RouterMode));
         let line = traits("openai").unwrap();
-        assert!(!line.unloads(&rows[0]) && line.needs_group_alone(&rows[0]), "until L1 an openai row is sent no unload, whatever it says");
+        assert!(line.unloads(&rows[0]) && !line.needs_group_alone(&rows[0]), "a router-mode row is let go of, so it shares its group");
+        assert!(!line.unloads(&rows[1]) && line.needs_group_alone(&rows[1]), "a row that says false keeps its group to itself");
+        assert!(!line.unloads(&rows[2]) && line.needs_group_alone(&rows[2]), "a row that says nothing is as it was");
+        let ollama = AiEndpoint { router_mode: Some(true), ..AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1") };
+        assert!(traits("ollama").unwrap().unloads(&ollama), "Ollama unloads by its family, as before");
+        let anthropic = AiEndpoint { router_mode: Some(true), ..AiEndpoint::new("anthropic", "http://10.0.0.5:8000", "remote1") };
+        assert!(!traits("anthropic").unwrap().unloads(&anthropic), "a family that does not take the field ignores it");
         let json = serde_json::to_value(&rows[2]).unwrap();
         assert!(json.get("router_mode").is_none(), "an unset field is left out");
+    }
+
+    /// The group rule follows the row: an `openai` row that says `router_mode`
+    /// can be unloaded, so another service may share its group; one that does
+    /// not keeps the group to itself, as it did.
+    #[test]
+    fn a_router_mode_row_may_share_its_group_and_one_without_it_may_not() {
+        let check = |router_mode: serde_json::Value| {
+            let rows = table(serde_json::json!([
+                {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "model": "a", "router_mode": router_mode},
+                {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1"},
+            ]));
+            let mut errors = Vec::new();
+            crate::config::check_ai_endpoints(&rows, &mut errors);
+            errors.len()
+        };
+        assert_eq!(check(serde_json::json!(true)), 0);
+        assert_eq!(check(serde_json::json!(false)), 1);
+        assert_eq!(check(serde_json::Value::Null), 1);
     }
 
     /// An engine of its own API is at a loopback or private address only
