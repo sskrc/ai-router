@@ -222,13 +222,20 @@ async fn the_child_is_started_by_the_first_request_with_the_units_arguments() {
 #[tokio::test]
 async fn requests_that_arrive_together_start_the_child_once() {
     let Some(fake) = Fake::new(json!({"load_seconds": 0.3})) else { return };
-    let app = router(fake.state(None));
+    let state = fake.state(None);
+    let app = router(state.clone());
+    // The eight are held at the door until all of them have seen that there is
+    // no child: then they go for the start together, and the one that gets in
+    // second has to find the first one's child (the re-check under the lock).
+    let gate = state.session.write().await;
     let calls: Vec<_> = (0..8)
         .map(|n| {
             let app = app.clone();
             tokio::spawn(async move { embed(&app, &[&format!("text {n}")]).await })
         })
         .collect();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(gate);
     for call in calls {
         let (code, answer) = call.await.unwrap();
         assert_eq!(code, StatusCode::OK, "{answer}");
