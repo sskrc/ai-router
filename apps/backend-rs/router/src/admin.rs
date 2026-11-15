@@ -38,9 +38,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
 use axum::{Extension, Json, Router};
-use ai_router_core::config::{row_reach, AiEndpoint};
+use ai_router_core::config::{redacted, row_reach, AiEndpoint};
 use ai_router_core::llm_bundles::ModelBundle;
-use ai_router_core::settings::SettingValue;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -187,7 +186,7 @@ fn status_json(state: &AppState, rows: &[AiEndpoint]) -> Value {
 async fn show_endpoints(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
     let status = status_json(&state, &rows);
-    Ok(Json(json!({"rows": rows.redacted(), "status": status, "checked_at": state.liveness.snapshot().checked_at})))
+    Ok(Json(json!({"rows": redacted(&rows), "status": status, "checked_at": state.liveness.snapshot().checked_at})))
 }
 
 #[derive(Deserialize)]
@@ -231,7 +230,7 @@ async fn replace_endpoints(State(state): State<AppState>, body: Bytes) -> Result
         .await
         .map_err(|error| failed(error, "invalid_endpoints"))?;
     Ok(Json(json!({
-        "rows": rows.redacted(),
+        "rows": redacted(&rows),
         "status": status_json(&state, &rows),
         "imported": {"rows": imported.rows, "per_service": imported.per_service},
         "bundles_losing_rows": lost.into_iter().map(|(bundle, missing)| json!({"bundle": bundle, "missing": missing})).collect::<Vec<_>>(),

@@ -176,8 +176,8 @@ impl ServiceKind {
 
 /// The kinds of work the AI-Router's answer lets an app give out: the ones the
 /// token may use a row of (`GET /v1/capabilities`). A kind that is not here
-/// takes no work: the settings' switches for it are off (`Settings::in_effect`)
-/// and the index plans no stage for it. Whether a kind that is here answers
+/// takes no work: the app's switches for it are off and its index plans no stage
+/// for it. Whether a kind that is here answers
 /// now is another question, asked of the liveness round.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offered(std::collections::BTreeSet<ServiceKind>);

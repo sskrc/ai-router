@@ -106,7 +106,7 @@ pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: Lease
 /// Ask one service endpoint (whisper, yomitoku, ...) to drop its model,
 /// through the AI client (`Clients::ai`) with the row's key. A service that
 /// cannot let its model go (YuE2-Turbo keeps its weights resident and has
-/// no such API) is not asked: its group is its own (`Settings::validate`).
+/// no such API) is not asked: its group is its own (`check_ai_endpoints`).
 /// An engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`) is asked in
 /// its own words (`ai_service_client::own_api`), by the row's family.
 pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {

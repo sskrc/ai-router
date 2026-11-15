@@ -1,9 +1,7 @@
 //! The data directory (`AI_ROUTER_DATA_DIR`): the databases, the caches, the logs
-//! and the work space live under it, beside the settings and outside every
-//! pool, so adding, emptying or losing a pool never takes them with it.
-//! `async-setup.sh` sets it; without it (a bare `cargo run`) the user's state
-//! directory stands in, never the current one (a root-owned
-//! `system_config.db` and `branding/` kept appearing in the work tree).
+//! and the work space live under it. The setup sets it; without it (a bare
+//! `cargo run`) the user's state directory stands in, never the current one
+//! (a root-owned database kept appearing in the work tree).
 
 use std::path::PathBuf;
 
@@ -40,52 +38,31 @@ pub fn native_logs() -> PathBuf {
     root().join("logs").join("native")
 }
 
-/// The metadata database: `<data>/metadata/metadata.db`.
-pub fn metadata_db_path() -> PathBuf {
-    root().join("metadata").join("metadata.db")
-}
-
-/// The system settings database (`FS_SYSTEM_CONFIG_DB`, or
-/// `<data>/system/system_config.db`), and so where `branding/` is made next
-/// to it (`SettingsStore::branding_dir`).
-pub fn system_config_db_path() -> PathBuf {
-    crate::env::env_path("FS_SYSTEM_CONFIG_DB")
-        .unwrap_or_else(|| root().join("system").join("system_config.db"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Production always sets one of the two variables, so the branch this
-    /// changes is the unconfigured one: it must not put a database (and a
-    /// `branding/` beside it) into whatever directory the process was started
-    /// from.
+    /// Production always sets the variable, so the branch this changes is the
+    /// unconfigured one: it must not put a database (or a log) into whatever
+    /// directory the process was started from.
     #[test]
     fn an_unconfigured_run_stays_out_of_the_working_directory() {
         use crate::env::set_for_test;
         let home = std::env::temp_dir().join(format!("ai-router-w19-{}", uuid::Uuid::new_v4()));
-        set_for_test("FS_SYSTEM_CONFIG_DB", None);
         set_for_test("AI_ROUTER_DATA_DIR", None);
         set_for_test("XDG_DATA_HOME", home.to_str());
 
-        let path = system_config_db_path();
-        assert_eq!(path, home.join("ai-router/system/system_config.db"));
+        let path = root();
+        assert_eq!(path, home.join("ai-router"));
         assert!(
             !path.starts_with(std::env::current_dir().unwrap()),
             "an unconfigured run must not write into the work tree: {path:?}"
         );
 
-        // Both explicit settings still win, in the documented order.
+        // The explicit setting still wins.
         set_for_test("AI_ROUTER_DATA_DIR", Some("/srv/app-data/"));
-        assert_eq!(
-            system_config_db_path(),
-            PathBuf::from("/srv/app-data/system/system_config.db")
-        );
-        set_for_test("FS_SYSTEM_CONFIG_DB", Some("/tmp/explicit.db"));
-        assert_eq!(system_config_db_path(), PathBuf::from("/tmp/explicit.db"));
+        assert_eq!(root(), PathBuf::from("/srv/app-data"));
 
-        set_for_test("FS_SYSTEM_CONFIG_DB", None);
         set_for_test("AI_ROUTER_DATA_DIR", None);
         set_for_test("XDG_DATA_HOME", None);
     }

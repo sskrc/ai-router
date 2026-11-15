@@ -54,7 +54,6 @@
 //! The converters also lose the system calls that make a new user namespace,
 //! and the ones the kernel's recent holes came through ([`seccomp`], SD-61).
 
-use crate::config::BackendConfig;
 use std::ffi::{CStr, CString};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -199,14 +198,17 @@ fn world_writable_dirs_in(roots: &[PathBuf], workspace: &Path, places: &[PathBuf
 }
 
 /// The paths to cover, for this configuration: the data directory, the FUSE
-/// mount (its parent when that can go, else the mount point itself), what
-/// the admin put outside the data directory (the fs backends' directories,
-/// the pools, the Google caches) and `databases` (the settings and the
-/// metadata, wherever they are).
+/// mount (its parent when that can go, else the mount point itself), other
+/// directories outside the data directory (`dirs`) and `databases` (wherever
+/// they are). The shape is the chat server's, whose copy of this file this one
+/// is kept word for word with (`converter.rs`'s
+/// `the_data_directory_is_out_of_the_converters_reach` calls it with four
+/// arguments); AI-Router itself names a data directory only
+/// ([`hide_data_dir_from_converters`]).
 pub(crate) fn hidden_for(
     mount_point: &str,
     data_dir: Option<&Path>,
-    backends: &[BackendConfig],
+    dirs: &[PathBuf],
     databases: &[PathBuf],
 ) -> Hidden {
     let mut hidden = Hidden::default();
@@ -229,13 +231,8 @@ pub(crate) fn hidden_for(
     if let Some(data) = data_dir {
         dir(&data.to_string_lossy());
     }
-    for backend in backends {
-        for path in [&backend.path, &backend.google_cache_dir].into_iter().flatten() {
-            dir(path);
-        }
-        for pool in backend.storage_pools.iter().flatten() {
-            dir(&pool.path);
-        }
+    for path in dirs {
+        dir(&path.to_string_lossy());
     }
     for database in databases {
         if !database.is_absolute() {
@@ -252,24 +249,6 @@ pub(crate) fn hidden_for(
     // The parents first: a path under one that is covered is not reached.
     hidden.dirs.sort_by_key(|path| path.components().count());
     hidden
-}
-
-/// Cover the mount and the storage of `backends` from the converters from
-/// now on: called when the backend has its configuration, and again whenever
-/// the admin saves it. The data directory is the environment's
-/// (`AI_ROUTER_DATA_DIR`, [`crate::data_dir`]).
-pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
-    let data_dir = crate::data_dir::configured();
-    let databases = [
-        crate::data_dir::system_config_db_path(),
-        crate::data_dir::metadata_db_path(),
-    ];
-    install(hidden_for(
-        mount_point,
-        data_dir.as_deref(),
-        backends,
-        &databases,
-    ));
 }
 
 /// Cover `data_dir` and `also` from the converters from now on, for a process
@@ -368,7 +347,7 @@ fn mount_namespaces_work() -> bool {
 }
 
 /// What is covered and where the workspace goes, for the converter being
-/// made: the backend's (set by [`hide_from_converters`]), or a test's own.
+/// made: the one [`hide_data_dir_from_converters`] set, or a test's own.
 fn current_view() -> Option<(Hidden, Vec<PathBuf>)> {
     #[cfg(any(test, feature = "test-support"))]
     {
@@ -811,10 +790,6 @@ pub(crate) mod seccomp {
 mod tests {
     use super::*;
 
-    fn backends(json: serde_json::Value) -> Vec<BackendConfig> {
-        serde_json::from_value(json).unwrap()
-    }
-
     /// The places under `/run` are made again in the covered `/run`, parent first and each once;
     /// what is not under it is not made (A3 of chat-product-split-2026-11-07.md).
     #[test]
@@ -837,21 +812,13 @@ mod tests {
         assert!(!may_cover(&workspaces.join("inside"), None));
     }
 
-    /// What the admin put outside the data directory is covered too: an fs
-    /// backend's directory, the pools, a Google cache, and the databases
-    /// with the files SQLite keeps beside them.
+    /// Other directories outside the data directory are covered too, and the
+    /// databases with the files SQLite keeps beside them.
     #[test]
     fn the_storage_the_admin_set_is_covered() {
-        let backends = backends(serde_json::json!([
-            {"name": "files", "backend_type": "fs", "path": "/srv/files"},
-            {"name": "objects", "backend_type": "object",
-             "storage_pools": [{"path": "/srv/pool-a", "group": "a"}, {"path": "/srv/pool-b", "group": "b"}]},
-            {"name": "drive", "backend_type": "gdrive", "google_cache_dir": "/srv/drive-cache"},
-            {"name": "inside the system", "backend_type": "fs", "path": "/usr/share/docs"},
-            {"name": "relative", "backend_type": "fs", "path": "relative/dir"},
-        ]));
+        let dirs = ["/srv/files", "/srv/pool-a", "/srv/pool-b", "/srv/drive-cache", "/usr/share/docs", "relative/dir"].map(PathBuf::from);
         let databases = [PathBuf::from("/etc/rag/settings.db"), PathBuf::from("/srv/meta/metadata.db"), PathBuf::from("relative.db")];
-        let hidden = hidden_for("/mnt/app", Some(Path::new("/srv/app-data")), &backends, &databases);
+        let hidden = hidden_for("/mnt/app", Some(Path::new("/srv/app-data")), &dirs, &databases);
         let dirs: Vec<&str> = hidden.dirs.iter().map(|dir| dir.to_str().unwrap()).collect();
         assert_eq!(dirs[0], "/mnt", "the parents come first: {dirs:?}");
         for expected in ["/srv/app-data", "/srv/files", "/srv/pool-a", "/srv/pool-b", "/srv/drive-cache"] {
