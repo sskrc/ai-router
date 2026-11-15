@@ -201,10 +201,10 @@ P0a ──┬── P0b ──┬── R1 ──── C1 ──┬── C2
 | M1 | mesh (TripoSR) | P0a | ★ | ✅ 2026-11-15 (`532a743`・`8592952`・`e8a73d7`。レビュー 2 回。本物の TripoSR は未確認: alpha の読み・`/status` が推論中に答えるか) |
 | V1 | video (HyperFlow) | P0a | ★ | ✅ 2026-11-15 (`d0d55d3`・`9728982`。レビュー済み。本物の HyperFlow は未確認) |
 | D | 文書の束ね (README・規約・ライセンスの注意) | L1・T1・M1・V1 | — | ✅ 2026-11-15 (`8ebbde1`) |
-| C1 | ai-chat: 取り込みと骨・確認のカードの一般化 | R1 | — | |
-| C2 | ai-chat: `generate_3d` | C1 | — | |
-| C3 | ai-chat: `generate_video` + 確認のカード | C1 | ★ | |
-| C4 | ai-chat: `speak` | C1 | — | |
+| C1 | ai-chat: 取り込みと骨・確認のカードの一般化 | R1 | — |  ✅ 2026-11-15 (ai-chat `bd4a47c`) |
+| C2 | ai-chat: `generate_3d` | C1 | — |  ✅ 2026-11-15 (ai-chat `b2eba5b`) |
+| C3 | ai-chat: `generate_video` + 確認のカード | C1 | ★ |  ✅ 2026-11-15 (ai-chat `ca8d50a`・レビューでの直し `33bc56d`。承認の前に AI-Router に何も頼まない・変異 4 件落ちる。既知の制約: 動画の待ちの間、同じトークンの他の会話も待たされる) |
+| C4 | ai-chat: `speak` | C1 | — |  ✅ 2026-11-15 (ai-chat `7a7ce9a`) |
 
 ## 9. 読んでいないところ
 
