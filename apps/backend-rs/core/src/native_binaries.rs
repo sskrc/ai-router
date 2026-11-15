@@ -858,60 +858,98 @@ fn clear_resolution_cache() {
     }
 }
 
+/// What resolving the candidates came to: the list in its order, and whether
+/// the probes were run to the end. A resolution cut short by a stop says
+/// nothing about the binaries (the probe that was ended is not a rejection),
+/// so it is not kept and not worded.
+#[derive(Debug)]
+enum Resolved {
+    Done(Vec<NativeBinarySelection>),
+    Interrupted(Vec<NativeBinarySelection>),
+}
+
 /// All existing candidate binaries in fallback order
 /// (CUDA/HIP/OpenVINO -> Vulkan -> CPU). The first candidate that passes the
 /// startup probe is moved to the front so callers can use the list for
-/// runtime fallback while starting from the verified binary. Cached.
+/// runtime fallback while starting from the verified binary. Cached, unless
+/// the probes were cut short by a stop.
 fn resolve_component_candidates(
     kind: NativeBinaryKind,
     force_cpu: bool,
 ) -> Vec<NativeBinarySelection> {
+    resolve_cached((kind, force_cpu), || {
+        resolve_component_candidates_uncached(kind, force_cpu)
+    })
+}
+
+/// The cached list of `key`, or what `resolve` finds, kept when it was done.
+fn resolve_cached(
+    key: (NativeBinaryKind, bool),
+    resolve: impl FnOnce() -> Resolved,
+) -> Vec<NativeBinarySelection> {
     if let Ok(cache) = resolution_cache().lock() {
-        if let Some(resolved) = cache.get(&(kind, force_cpu)) {
+        if let Some(resolved) = cache.get(&key) {
             return resolved.clone();
         }
     }
-    let resolved = resolve_component_candidates_uncached(kind, force_cpu);
-    if let Ok(mut cache) = resolution_cache().lock() {
-        cache.insert((kind, force_cpu), resolved.clone());
+    match resolve() {
+        Resolved::Done(resolved) => {
+            if let Ok(mut cache) = resolution_cache().lock() {
+                cache.insert(key, resolved.clone());
+            }
+            resolved
+        }
+        Resolved::Interrupted(candidates) => candidates,
     }
-    resolved
 }
 
-fn resolve_component_candidates_uncached(
-    kind: NativeBinaryKind,
-    force_cpu: bool,
-) -> Vec<NativeBinarySelection> {
+fn resolve_component_candidates_uncached(kind: NativeBinaryKind, force_cpu: bool) -> Resolved {
     let candidates = collect_component_candidates(kind, force_cpu);
     if candidates.len() <= 1 || !probe_enabled() {
-        return candidates;
+        return Resolved::Done(candidates);
     }
+    order_by_probe(
+        kind,
+        candidates,
+        |candidate| probe_selection(kind, candidate),
+        probes_cancelled,
+    )
+}
 
-    // The probes stop at the first that passes, so a rejection seen here is of a
-    // candidate ahead of the one that will be used (or of all of them).
-    if let Some(verified_index) = candidates.iter().position(|candidate| {
-        let probe = probe_selection(kind, candidate);
-        if !probe.ok {
-            tracing::warn!(
-                candidate = %candidate.display_label(),
-                backend = %candidate.backend,
-                detail = probe.detail.as_deref().unwrap_or("unknown error"),
-                "probe rejected the native binary"
-            );
+/// `candidates` with the first that passes `probe` at the front. The probes
+/// stop at the first that passes, so a rejection seen here is of a candidate
+/// ahead of the one that will be used (or of all of them). A stop (`cancelled`)
+/// seen after a probe ends it: that probe's result is the stop's, not the
+/// binary's, and nothing is said of it.
+fn order_by_probe(
+    kind: NativeBinaryKind,
+    candidates: Vec<NativeBinarySelection>,
+    mut probe: impl FnMut(&NativeBinarySelection) -> ProbeResult,
+    cancelled: impl Fn() -> bool,
+) -> Resolved {
+    for (index, candidate) in candidates.iter().enumerate() {
+        let result = probe(candidate);
+        if cancelled() {
+            return Resolved::Interrupted(candidates);
         }
-        probe.ok
-    }) {
-        let mut ordered = candidates;
-        let verified = ordered.remove(verified_index);
-        ordered.insert(0, verified);
-        ordered
-    } else {
+        if result.ok {
+            let mut ordered = candidates;
+            let verified = ordered.remove(index);
+            ordered.insert(0, verified);
+            return Resolved::Done(ordered);
+        }
         tracing::warn!(
-            binary = kind.binary_name(),
-            "no candidate passed the startup probe; keeping the static order"
+            candidate = %candidate.display_label(),
+            backend = %candidate.backend,
+            detail = result.detail.as_deref().unwrap_or("unknown error"),
+            "probe rejected the native binary"
         );
-        candidates
     }
+    tracing::warn!(
+        binary = kind.binary_name(),
+        "no candidate passed the startup probe; keeping the static order"
+    );
+    Resolved::Done(candidates)
 }
 
 fn resolve_component_binary(
@@ -1068,6 +1106,95 @@ mod tests {
     }
 
     static TEST_GUARD: Mutex<()> = Mutex::new(());
+
+    fn selection_of(backend: &str) -> NativeBinarySelection {
+        NativeBinarySelection {
+            component: "llama.cpp".into(),
+            backend: backend.into(),
+            bundle: String::new(),
+            executable_path: PathBuf::from(format!("/nonexistent/{backend}/llama-server")),
+            source: "test".into(),
+        }
+    }
+
+    fn probed(ok: bool) -> ProbeResult {
+        ProbeResult { ok, device: None, devices: Vec::new(), detail: Some("not usable".into()) }
+    }
+
+    /// A stop that ends the probes is not "all the candidates failed": the
+    /// ended probes' results are not worded (no WARN) and the list that
+    /// came of them is not kept for the process
+    /// (interrupted-start-quiet-2026-11-15.md).
+    #[test]
+    fn a_resolution_cut_short_by_a_stop_is_quiet_and_not_kept() {
+        let _guard = TEST_GUARD.lock().expect("test mutex poisoned");
+        clear_resolution_cache();
+        let logs = crate::test_logs::Logs::capture();
+        let stopping = std::sync::atomic::AtomicBool::new(false);
+        let mut probes = 0;
+        let resolved = order_by_probe(
+            NativeBinaryKind::LlamaServer,
+            vec![selection_of("cuda"), selection_of("vulkan"), selection_of("cpu")],
+            |_| {
+                probes += 1;
+                // The probe is ended by the stop and answers that it did not pass.
+                stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+                probed(false)
+            },
+            || stopping.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        assert_eq!(probes, 1, "the probes went on after the stop");
+        let Resolved::Interrupted(candidates) = resolved else { panic!("a cut short resolution is not done") };
+        assert_eq!(candidates.len(), 3);
+        assert_eq!(candidates[0].backend, "cuda", "the static order stays");
+        let text = logs.text();
+        assert!(!text.contains("probe rejected") && !text.contains("no candidate passed"), "{text}");
+        assert!(!text.contains("WARN"), "{text}");
+
+        // Not kept: the next resolution asks again, and keeps what is done.
+        let key = (NativeBinaryKind::LlamaServer, false);
+        let mut asked = 0;
+        for _ in 0..2 {
+            let list = resolve_cached(key, || {
+                asked += 1;
+                Resolved::Interrupted(vec![selection_of("cpu")])
+            });
+            assert_eq!(list.len(), 1);
+        }
+        assert_eq!(asked, 2, "an interrupted resolution was cached");
+        for _ in 0..2 {
+            resolve_cached(key, || {
+                asked += 1;
+                Resolved::Done(vec![selection_of("cpu")])
+            });
+        }
+        assert_eq!(asked, 3, "a finished resolution was not cached");
+        clear_resolution_cache();
+    }
+
+    /// Without a stop, a candidate that failed is still worded, and so is a
+    /// list of which none passed; the first that passes goes to the front.
+    #[test]
+    fn rejections_that_are_not_a_stop_are_still_warned() {
+        let _guard = TEST_GUARD.lock().expect("test mutex poisoned");
+        let logs = crate::test_logs::Logs::capture();
+        let passing_second = order_by_probe(
+            NativeBinaryKind::LlamaServer,
+            vec![selection_of("cuda"), selection_of("vulkan"), selection_of("cpu")],
+            |candidate| probed(candidate.backend == "vulkan"),
+            || false,
+        );
+        let Resolved::Done(ordered) = passing_second else { panic!("not done") };
+        assert_eq!(ordered.iter().map(|c| c.backend.as_str()).collect::<Vec<_>>(), ["vulkan", "cuda", "cpu"]);
+        let text = logs.text();
+        assert_eq!(text.matches("probe rejected the native binary").count(), 1, "{text}");
+        assert!(!text.contains("no candidate passed"), "{text}");
+
+        let none = order_by_probe(NativeBinaryKind::LlamaServer, vec![selection_of("cuda"), selection_of("cpu")], |_| probed(false), || false);
+        let Resolved::Done(kept) = none else { panic!("not done") };
+        assert_eq!(kept[0].backend, "cuda");
+        assert!(logs.text().contains("no candidate passed the startup probe"));
+    }
 
     fn with_env<F, T>(vars: &[(&str, Option<&str>)], f: F) -> T
     where

@@ -627,6 +627,24 @@ log() {{ :; }}"#
         assert_eq!(post.len(), 1, "{unit}");
         assert!(post[0].starts_with("ExecStartPost=+/bin/sh -c ") && post[0].contains("/api/ai/status") && post[0].contains("curl -fsS --max-time ") && !post[0].contains("/v1/models") && !post[0].contains("/health"), "{unit}");
         assert!(unit.contains("\nRestart=always\n"), "{unit}");
+        // A stop that comes while the wait runs is its end, not a failure of the unit
+        // (a control process killed by a signal fails it; SuccessExitStatus= does not
+        // reach control processes): run, and given the TERM the cgroup sends.
+        let body = post[0].split_once("-c '").and_then(|(_, rest)| rest.strip_suffix('\'')).expect("the script is one quoted word");
+        assert!(body.starts_with("trap \"exit 0\" TERM; "), "{body}");
+        let mut waiting = std::process::Command::new("sh").arg("-c").arg(body).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().expect("sh");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // SAFETY: kill(2) of the child this test started.
+        assert_eq!(unsafe { libc::kill(waiting.id() as libc::pid_t, libc::SIGTERM) }, 0);
+        let began = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = waiting.try_wait().unwrap() {
+                break status;
+            }
+            assert!(began.elapsed() < std::time::Duration::from_secs(10), "the wait ignored the TERM");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(status.code(), Some(0), "killed by the signal instead of ending: {status:?}");
         let env = rendered_file("", "/etc/ai-router/embedding.env");
         assert!(!env.to_lowercase().contains("api_key") && !env.contains("rendered-"), "no key in the env file: {env}");
         // Everything the service reads.

@@ -651,6 +651,40 @@ async fn a_stop_during_the_start_ends_it_without_waiting_for_the_probes() {
     let _ = release.send(());
 }
 
+/// A model that is still loading when the start is ended (a stop or an unload)
+/// is not "did not come up": that is INFO. A child that gives up by itself
+/// stays a WARN (interrupted-start-quiet-2026-11-15.md).
+#[tokio::test]
+async fn a_start_ended_while_the_model_loads_is_info_and_a_child_that_dies_is_warn() {
+    let Some(fake) = Fake::new(json!({"load_seconds": 1000})) else { return };
+    let logs = crate::test_logs::Logs::capture();
+    let mut settings = fake.state(None).settings.clone();
+    settings.ready = child::ReadyLimits { total: Duration::from_secs(60), poll: Duration::from_millis(20) };
+    let launch = Launch { program: fake.dir.join("llama-server"), label: "fake".into(), library_path: None, selection: None };
+    let http = reqwest::Client::new();
+    let abort = Arc::new(AtomicBool::new(false));
+    let ending = {
+        let abort = abort.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            abort.store(true, Ordering::Relaxed);
+        })
+    };
+    let started = child::start_child(std::slice::from_ref(&launch), &settings, &http, &abort).await;
+    ending.await.unwrap();
+    assert!(started.is_none());
+    let text = logs.text();
+    assert!(text.contains("given up while it loaded"), "{text}");
+    assert!(!text.contains("WARN") && !text.contains("did not come up"), "{text}");
+
+    // A child that dies at its start by itself is a failure, as before.
+    fake.steer(json!({"mode": "die_at_start"}));
+    let calm = AtomicBool::new(false);
+    assert!(child::start_child(&[launch], &settings, &http, &calm).await.is_none());
+    let text = logs.text();
+    assert!(text.contains("WARN") && text.contains("llama-server did not come up"), "{text}");
+}
+
 /// A stop that comes while a request waits for the model to load gives the
 /// child up (killed and reaped) and ends the service within seconds.
 #[tokio::test]

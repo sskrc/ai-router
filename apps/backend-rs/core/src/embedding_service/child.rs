@@ -233,7 +233,11 @@ pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, h
             record_selection(launch, settings.backend_state_dir.as_deref());
             return Some(EmbeddingChild { process: parking_lot::Mutex::new(child), base_url, key, stderr, broken: AtomicBool::new(false) });
         }
-        if let Some(stderr) = stderr.as_ref() {
+        if abort.load(Ordering::Relaxed) {
+            // Given up on a stop (or an unload) while the model was loading, not a
+            // child that failed: said as the news it is (interrupted-start-quiet-2026-11-15.md).
+            tracing::info!(candidate = %launch.label, "llama-server given up while it loaded; the start was ended");
+        } else if let Some(stderr) = stderr.as_ref() {
             // What it said before it was given up: the reason it did not load.
             tracing::warn!(candidate = %launch.label, said = %stderr.last_text(600), "llama-server did not come up");
         }
