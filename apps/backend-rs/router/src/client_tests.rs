@@ -421,7 +421,7 @@ async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
     answer.text().await.unwrap();
 
     // The wait for a slot, told in the stream when asked.
-    let row = ai_router_core::config::llm_models(&table, &Default::default()).into_iter().find(|row| row.id == "a").unwrap();
+    let row = ai_router_core::config::llm_models(&table).into_iter().find(|row| row.id == "a").unwrap();
     let held = env.state.serving.slots.acquire(&row, "someone", Duration::from_secs(5)).await.unwrap();
     let waiting = tokio::spawn(ask("a", Extensions { wait_events: true, ..Default::default() }).send());
     let started = std::time::Instant::now();

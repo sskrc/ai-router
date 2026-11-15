@@ -46,9 +46,7 @@ pub fn ollama_window() -> OllamaWindow {
 /// LLM rows (`ollama` / `openai` / `anthropic`) are **one row = one model**: the same URL
 /// appears once per model it should serve, each row carrying its own
 /// `model` and an `id` (llm-model-rows-2026-09-20.md). Which fields a row of
-/// a service takes is `ai_backends::traits`; what a row is used for (the
-/// chat's default, the captions) is `ai_backends::AiAssignments`, a setting
-/// of its own that names rows by `id`.
+/// a service takes is `ai_backends::traits`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-support"), derive(ts_rs::TS), ts(optional_fields))]
 pub struct AiEndpoint {
@@ -66,8 +64,8 @@ pub struct AiEndpoint {
     /// id an OpenAI-compatible server lists at `GET /models`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Stable identifier: what the assignments, the chat switcher and the
-    /// browser's saved choice name. The UI generates one on add; rows without
+    /// Stable identifier: what a bundle's members and a request's `model`
+    /// name. The UI generates one on add; rows without
     /// one (TOML) get a deterministic id from service, url and model
     /// (`derive_row_id`). Every row has one once read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,9 +88,8 @@ pub struct AiEndpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
     /// LLM rows: whether the model takes images, for a server that cannot be
-    /// asked (a hosted API). Absent = what the server says; a server that
-    /// says nothing takes images on a row checked for captions only
-    /// (`LlmModel::wire`, `LlmClient::image_capability`).
+    /// asked (a hosted API). Absent = what the server says
+    /// (`LlmClient::image_capability`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
     /// LLM rows: how the model thinks (chat-features-2026-10-22.md T).
@@ -463,11 +460,11 @@ pub fn check_ai_endpoints(rows: &[AiEndpoint], errors: &mut Vec<crate::settings:
     }
 }
 
-/// An LLM row as the chat and caption code use it: the row's own model,
-/// resolved id and label, and the parsed temperature. It is called through
+/// An LLM row as the calls use it: the row's own model, resolved id and
+/// label, and the parsed temperature. It is called through
 /// `llm_wire::llm::LlmClient`, as what of it a call reads ([`Self::wire`]);
-/// the rest (its group, its slots, what it is assigned to) is the queue's
-/// here, which the wire does not know.
+/// the rest (its group, its slots) is the queue's here, which the wire does
+/// not know.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LlmModel {
     pub id: String,
@@ -477,10 +474,6 @@ pub struct LlmModel {
     pub api_key: Option<String>,
     pub model: String,
     pub label: String,
-    /// The captions are assigned to the row (`AiAssignments`).
-    pub caption: bool,
-    /// The chat's default row (`AiAssignments`).
-    pub chat_default: bool,
     /// `None` = do not send `temperature` (blanked by the admin, or a family
     /// that takes none).
     pub temperature: Option<f64>,
@@ -501,7 +494,7 @@ pub struct LlmModel {
 }
 
 impl LlmModel {
-    fn from_endpoint(endpoint: &AiEndpoint, uses: &RowUses) -> Option<Self> {
+    fn from_endpoint(endpoint: &AiEndpoint) -> Option<Self> {
         if !endpoint.is_llm() {
             return None;
         }
@@ -520,8 +513,6 @@ impl LlmModel {
         };
         let id = endpoint.id.clone().unwrap_or_else(|| derive_row_id(&endpoint.service, &endpoint.url, &model));
         Some(Self {
-            caption: uses.caption.contains(&id),
-            chat_default: uses.chat.as_deref() == Some(id.as_str()),
             id,
             provider,
             url: endpoint.url.clone(),
@@ -543,9 +534,7 @@ impl LlmModel {
         })
     }
 
-    /// What a call of the row reads (`llm_wire::llm::LlmClient::new`). A row
-    /// the captions are assigned to is taken to see images when neither its
-    /// server nor its `images` says: the admin chose it for pictures.
+    /// What a call of the row reads (`llm_wire::llm::LlmClient::new`).
     pub fn wire(&self) -> LlmRow {
         LlmRow {
             id: self.id.clone(),
@@ -555,7 +544,7 @@ impl LlmModel {
             model: self.model.clone(),
             temperature: self.temperature,
             context_length: self.context_length,
-            images: self.images.or(self.caption.then_some(true)),
+            images: self.images,
             thinking: self.thinking,
             thinking_level: self.thinking_level,
             thinking_levels: self.thinking_levels.clone(),
@@ -717,35 +706,9 @@ pub fn row_reach(url: &str) -> RowReach {
     }
 }
 
-/// The rows the chat's default and the captions are assigned to.
-struct RowUses {
-    chat: Option<String>,
-    caption: Vec<String>,
-}
-
-/// Every LLM row with a model, in table order, with what `assignments` uses
-/// it for (`Settings::llm_models` gives the settings' own).
-pub fn llm_models(endpoints: &[AiEndpoint], assignments: &crate::ai_backends::AiAssignments) -> Vec<LlmModel> {
-    use crate::ai_backends::Purpose;
-    let uses = RowUses {
-        chat: assignments.rows_for(Purpose::Chat, endpoints).into_iter().next(),
-        caption: assignments.rows_for(Purpose::Caption, endpoints),
-    };
-    endpoints.iter().filter_map(|endpoint| LlmModel::from_endpoint(endpoint, &uses)).collect()
-}
-
-/// The chat model when the user has not switched: the assigned row, else
-/// the first LLM row.
-pub fn default_chat_model(models: &[LlmModel]) -> Option<&LlmModel> {
-    models
-        .iter()
-        .find(|model| model.chat_default)
-        .or_else(|| models.first())
-}
-
-/// Rows the RAG index captions are assigned to, in table order.
-pub fn caption_models(models: &[LlmModel]) -> Vec<&LlmModel> {
-    models.iter().filter(|model| model.caption).collect()
+/// Every LLM row with a model, in table order.
+pub fn llm_models(endpoints: &[AiEndpoint]) -> Vec<LlmModel> {
+    endpoints.iter().filter_map(LlmModel::from_endpoint).collect()
 }
 
 pub fn find_llm_model<'a>(models: &'a [LlmModel], id: &str) -> Option<&'a LlmModel> {
@@ -886,13 +849,10 @@ mod ai_endpoint_tests {
         assert!(rows.is_empty());
     }
 
-
     /// Every row gets an id (an LLM row once it has a model), and a row
-    /// keeps only the fields its service takes; what a row is used for is
-    /// the assignments', so the table carries no flags of it.
+    /// keeps only the fields its service takes.
     #[test]
     fn rows_get_ids_and_keep_only_the_fields_their_service_takes() {
-        use crate::ai_backends::AiAssignments;
         let rows = parse_ai_endpoints(
             r#"[
                 {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":" gemma4:e4b "},
@@ -912,8 +872,7 @@ mod ai_endpoint_tests {
         assert_eq!(rows[2].id.as_deref(), Some("my-row"));
         assert_eq!(rows[2].label.as_deref(), Some("local vl"));
         assert_eq!(rows[2].temperature.as_deref(), Some(""));
-        // Every row has an id, a model-less LLM row too (the assignments
-        // pass it over until it has a model).
+        // Every row has an id, a model-less LLM row too.
         assert_eq!(rows[3].id.as_deref(), Some(derive_row_id("ollama", "http://127.0.0.1:11434", "").as_str()));
         // A whisper row has an id, and nothing of a model.
         assert_eq!(rows[4].id.as_deref(), Some(derive_row_id("whisper", "http://127.0.0.1:8604", "").as_str()));
@@ -921,11 +880,8 @@ mod ai_endpoint_tests {
         // Anthropic takes no temperature: none is kept, and none is sent.
         assert_eq!(rows[5].temperature, None);
 
-        let models = llm_models(&rows, &AiAssignments::default());
+        let models = llm_models(&rows);
         assert_eq!(models.len(), 4, "the model-less ollama row is not a model");
-        assert_eq!(default_chat_model(&models).unwrap().model, "gemma4:e4b");
-        let captions = |models: &[LlmModel]| caption_models(models).iter().map(|m| m.model.clone()).collect::<Vec<_>>();
-        assert_eq!(captions(&models), ["gemma4:e4b"], "unassigned, the captions follow the chat");
         assert_eq!(models[0].label, "gemma4:e4b @ gpu1");
         assert_eq!(models[2].label, "local vl");
         assert_eq!(models[2].temperature, None, "blank = do not send");
@@ -933,17 +889,6 @@ mod ai_endpoint_tests {
         assert_eq!(models[3].temperature, None, "anthropic");
         assert_eq!(find_llm_model(&models, "my-row").unwrap().model, "qwen3-vl-2b");
         assert!(find_llm_model(&models, "").is_none());
-
-        let assigned = AiAssignments {
-            chat: Some("my-row".into()),
-            caption: Some(vec![rows[1].id.clone().unwrap(), "my-row".into()]),
-            ..Default::default()
-        };
-        let models = llm_models(&rows, &assigned);
-        assert_eq!(default_chat_model(&models).unwrap().id, "my-row");
-        assert_eq!(models.iter().filter(|row| row.chat_default).count(), 1);
-        assert_eq!(captions(&models), ["llava:7b", "qwen3-vl-2b"]);
-
     }
 
     #[test]
@@ -956,18 +901,17 @@ mod ai_endpoint_tests {
     }
 
     /// With no endpoint table set, the Ollama row is a model row of its own:
-    /// chat and captions have a model without any other setting (the
-    /// per-provider model settings that used to supply it are gone).
+    /// a call has a model without any other setting (the per-provider model
+    /// settings that used to supply it are gone).
     #[test]
-    fn the_default_table_serves_one_ollama_model_for_chat_and_captions() {
+    fn the_default_table_serves_one_ollama_model() {
         let rows = installed_ai_endpoints(None);
         let ollama = rows.iter().find(|row| row.service == "ollama").expect("an ollama row");
         assert_eq!(ollama.model, crate::ai_services::get("ollama").unwrap().model);
         assert!(ollama.model.is_some());
         assert!(ollama.id.is_some());
         assert_eq!(rows.iter().filter(|row| row.is_llm()).count(), 1);
-        let models = llm_models(&rows, &crate::ai_backends::AiAssignments::default());
-        assert!(models[0].chat_default && models[0].caption);
+        assert_eq!(llm_models(&rows).len(), 1);
     }
 
     /// AR-40: the default table is the services the setup installed
@@ -999,7 +943,7 @@ mod ai_endpoint_tests {
                 {"service":"openai","url":"https://z/v1","group":"cloud","model":"o"}]"#,
         )
         .unwrap();
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models[0].context_length, Some(128000));
         assert_eq!(models[1].context_length, None);
         assert_eq!(models[2].context_length, None);
@@ -1020,7 +964,7 @@ mod ai_endpoint_tests {
         assert_eq!(rows[0].temperature.as_deref(), Some("0.6"));
         assert_eq!(rows[0].context_length, Some(16384));
         assert_eq!((rows[1].temperature.as_deref(), rows[1].context_length, rows[1].images), (None, None, None));
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models[0].temperature, Some(0.6));
         assert_eq!(models[0].context_length, Some(16384));
         assert_eq!(models[0].images, None, "Ollama answers whether a model takes images; the row does not say");
@@ -1043,7 +987,7 @@ mod ai_endpoint_tests {
         assert_eq!(rows[0].thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
         assert_eq!(rows[1].thinking_levels, None);
         assert_eq!(rows[2].thinking_levels, None);
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models[0].thinking_levels, vec![ThinkingLevel::Low, ThinkingLevel::High]);
         assert_eq!(models[0].to_endpoint().thinking_levels, Some(vec![ThinkingLevel::Low, ThinkingLevel::High]));
         assert!(serde_json::to_value(&rows[1]).unwrap().get("thinking_levels").is_none(), "none is not written back");
@@ -1071,7 +1015,7 @@ mod ai_endpoint_tests {
         assert_eq!((rows[2].thinking, rows[2].thinking_wire), (None, None));
         assert_eq!((rows[3].thinking, rows[3].thinking_wire), (Some(ThinkingSupport::Unsupported), Some(ThinkingWire::BetweenTools)));
         assert_eq!((rows[4].thinking, rows[4].thinking_level, rows[4].thinking_wire), (None, None, None));
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models[0].to_endpoint().thinking_wire, Some(ThinkingWire::ChatTemplateKwargs));
         let back = models[0].to_endpoint();
         assert_eq!((back.thinking, back.thinking_level), (Some(ThinkingSupport::Toggle), Some(ThinkingLevel::High)));
@@ -1091,35 +1035,27 @@ mod ai_endpoint_tests {
                 {{"group":"","service":"anthropic","url":"https://api.anthropic.com","model":"c","thinking_level":"minimal","thinking_levels":{all}}},
                 {{"group":"","service":"ollama","url":"http://127.0.0.1:11434","model":"m","thinking_level":"high","thinking_levels":{all}}}]"#
         ));
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         let depths = |row: &LlmModel| (row.thinking_level, row.thinking_levels.clone());
         assert_eq!(depths(&models[0]), (None, vec![Minimal, Low, Medium, High, Xhigh]), "max is not OpenAI's");
         assert_eq!(depths(&models[1]), (None, vec![Low, Medium, High, Xhigh, Max]), "minimal is not Anthropic's");
         assert_eq!(depths(&models[2]), (Some(High), vec![Low, Medium, High]));
     }
 
-    /// What a call of a row reads is the row's (`LlmModel::wire`), and a row
-    /// the captions are assigned to sees images unless its `images` says no.
+    /// What a call of a row reads is the row's (`LlmModel::wire`).
     #[test]
-    fn a_call_reads_the_rows_own_and_a_caption_row_sees_images() {
-        use crate::ai_backends::AiAssignments;
+    fn a_call_reads_the_rows_own() {
         let rows = parse_ai_endpoints(
             r#"[{"group":"","service":"openai","url":"https://x/v1","model":"a","id":"a","api_key":"k","temperature":"0.4","context_length":9000,"thinking":"toggle","thinking_level":"low","thinking_levels":["high","low"],"thinking_wire":"chat_template_kwargs"},
                 {"group":"","service":"openai","url":"https://x/v1","model":"b","id":"b","images":false},
                 {"group":"","service":"openai","url":"https://x/v1","model":"c","id":"c"}]"#,
         );
-        let wire = |caption: &[&str]| {
-            let assignments = AiAssignments { caption: Some(caption.iter().map(|id| id.to_string()).collect()), ..Default::default() };
-            llm_models(&rows, &assignments).iter().map(LlmModel::wire).collect::<Vec<_>>()
-        };
-        let plain = wire(&[]);
+        let plain = llm_models(&rows).iter().map(LlmModel::wire).collect::<Vec<_>>();
         let a = &plain[0];
         assert_eq!((a.id.as_str(), a.provider, a.url.as_str(), a.api_key.as_deref(), a.model.as_str()), ("a", LlmProvider::OpenAi, "https://x/v1", Some("k"), "a"));
         assert_eq!((a.temperature, a.context_length, a.thinking, a.thinking_level), (Some(0.4), Some(9000), Some(ThinkingSupport::Toggle), Some(ThinkingLevel::Low)));
         assert_eq!((a.thinking_levels.clone(), a.thinking_wire), (vec![ThinkingLevel::Low, ThinkingLevel::High], Some(ThinkingWire::ChatTemplateKwargs)));
         assert_eq!(plain.iter().map(|row| row.images).collect::<Vec<_>>(), [None, Some(false), None]);
-        let captioned = wire(&["a", "b", "c"]);
-        assert_eq!(captioned.iter().map(|row| row.images).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)], "the row's own no stands");
     }
 
     /// Only an LLM row has an LLM server, asked with the row's key.
@@ -1163,7 +1099,7 @@ mod ai_endpoint_tests {
         );
         let limits: Vec<Option<u32>> = rows.iter().map(|row| row.max_parallel).collect();
         assert_eq!(limits, [None, Some(4), Some(MAX_PARALLEL_CALLS), None, None]);
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models.iter().map(|row| row.max_parallel).collect::<Vec<_>>(), [1, 4, MAX_PARALLEL_CALLS as usize, 1]);
         assert_eq!(models[1].to_endpoint().max_parallel, Some(4));
         assert_eq!(models[0].to_endpoint().max_parallel, None);
@@ -1243,7 +1179,7 @@ mod ai_endpoint_tests {
         assert!(rows.iter().all(|row| row.is_llm() && row.group == DEFAULT_OPENAI_ENDPOINT_GROUP));
         assert_eq!(rows[0].api_key_to_send().as_deref(), Some("row"));
         assert_eq!(rows[1].api_key_to_send().as_deref(), Some("anthropic-env"));
-        let models = llm_models(&rows, &Default::default());
+        let models = llm_models(&rows);
         assert_eq!(models.len(), 2);
         assert_eq!(models[1].api_key.as_deref(), Some("anthropic-env"));
         crate::env::set_for_test("OPENAI_API_KEY", None);

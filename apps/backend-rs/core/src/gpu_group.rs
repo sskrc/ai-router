@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(endpoint_key(&ollama), ModelKey::new("gpu1", "ollama", "gemma4"));
         let whisper = row("whisper", "http://127.0.0.1:8604", "gpu1", Some("ignored"));
         assert_eq!(endpoint_key(&whisper), ModelKey::new("gpu1", "whisper", ""));
-        let llm = crate::config::llm_models(&[ollama], &Default::default()).remove(0);
+        let llm = crate::config::llm_models(&[ollama]).remove(0);
         assert_eq!(llm_key(&llm), ModelKey::new("gpu1", "ollama", "gemma4"), "the chat's row names the model as the table's row does");
 
         let hosted = row("openai", "https://api.example.com/v1", "cloud", Some("gpt"));

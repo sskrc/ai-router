@@ -418,7 +418,7 @@ mod tests {
         if let Some(limit) = max_parallel {
             spec["max_parallel"] = serde_json::json!(limit);
         }
-        crate::config::llm_models(&crate::config::parse_ai_endpoints(&serde_json::json!([spec]).to_string()), &Default::default()).remove(0)
+        crate::config::llm_models(&crate::config::parse_ai_endpoints(&serde_json::json!([spec]).to_string())).remove(0)
     }
 
     async fn waits(slots: &LlmSlots, row: &LlmModel) -> bool {

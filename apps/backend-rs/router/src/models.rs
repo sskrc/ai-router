@@ -76,7 +76,7 @@ pub fn resolve(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], na
     if !policy.allows_service(ServiceKind::Llm) {
         return None;
     }
-    let models = llm_models(rows, &Default::default());
+    let models = llm_models(rows);
     let name = name.trim();
     row_target(policy, &models, name).or_else(|| bundle_target(policy, &models, bundles, name))
 }
@@ -178,7 +178,7 @@ pub fn listing(policy: &Policy, rows: &[AiEndpoint], bundles: &[ModelBundle], li
     if !policy.allows_service(ServiceKind::Llm) {
         return Vec::new();
     }
-    let models = llm_models(rows, &Default::default());
+    let models = llm_models(rows);
     let mut listed: Vec<ModelEntry> = models
         .iter()
         .filter(|row| policy.lists(&row.id) && policy.allows_url(&row.url))
@@ -284,7 +284,7 @@ mod tests {
     fn a_bundle_calls_tools_if_all_its_rows_do() {
         use llm_wire::llm::ModelFacts;
         let wide = Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true}"#).unwrap();
-        let rows = llm_models(&table(), &Default::default());
+        let rows = llm_models(&table());
         let said = |tools: [Option<bool>; 2]| {
             let heard = rows.iter().zip(tools).map(|(row, tools)| (row, ModelFacts { tools, ..ModelFacts::default() }));
             let listed = listing(&wide, &table(), &bundles(), &Snapshot::default(), &Heard::testing(crate::row_facts::Register::with(heard)), false);

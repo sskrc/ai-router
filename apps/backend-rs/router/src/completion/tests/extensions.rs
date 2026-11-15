@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 /// The row `id` of the table, as the slots know it.
 fn model_of(env: &Env, id: &str) -> LlmModel {
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    ai_router_core::config::llm_models(&table, &Default::default()).into_iter().find(|row| row.id == id).unwrap()
+    ai_router_core::config::llm_models(&table).into_iter().find(|row| row.id == id).unwrap()
 }
 
 /// A request sent in a task of its own.

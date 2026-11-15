@@ -49,7 +49,7 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         let (state, latency_ms) = reach(row);
         let llm = row.is_llm();
         // An LLM row with a model offers what `/v1/models` says it does.
-        let offered = llm_models(std::slice::from_ref(row), &Default::default()).first().map(|model| heard.abilities(model));
+        let offered = llm_models(std::slice::from_ref(row)).first().map(|model| heard.abilities(model));
         listed.push((
             kind,
             state,
@@ -92,7 +92,7 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
     // A bundle is named in the policy; the rows in it are checked for the
     // hosted-API rule only, not by their own ids.
     let bundles = if policy.allows_service(ServiceKind::Llm) {
-        let models = llm_models(rows, &Default::default());
+        let models = llm_models(rows);
         bundles
             .iter()
             .filter(|bundle| policy.lists(&bundle.id))

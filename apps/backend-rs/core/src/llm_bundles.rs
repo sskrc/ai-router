@@ -25,7 +25,7 @@
 //!   the row that made it; when a conversation goes on under another row,
 //!   it is left out (`anthropic_compat::bind_blocks`).
 
-use crate::config::{find_llm_model, default_chat_model, AiEndpoint, LlmModel};
+use crate::config::{find_llm_model, AiEndpoint, LlmModel};
 use crate::llm_slots::LlmSlots;
 use crate::row_choice::{RowChoice, RowLiveness, RowUse};
 use crate::settings::{Invalid, SettingError};
@@ -107,38 +107,6 @@ pub fn check_model_bundles(bundles: &[ModelBundle], rows: &[AiEndpoint], errors:
             }
         }
     }
-}
-
-/// What a turn is asked to run on: a row, or a bundle of rows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ChatTarget<'a> {
-    Row(&'a LlmModel),
-    Bundle(&'a ModelBundle),
-}
-
-/// The model of a turn: the one `model_id` names (a row, or a bundle that
-/// has a row left), else the default bundle when the assignments name one,
-/// else the default row. `None` only when the table has no LLM row with a
-/// model.
-pub fn chat_target<'a>(
-    models: &'a [LlmModel],
-    bundles: &'a [ModelBundle],
-    default_bundle: Option<&str>,
-    model_id: Option<&str>,
-) -> Option<ChatTarget<'a>> {
-    let usable = |id: &str| bundles.iter().find(|bundle| bundle.id == id && !bundle.rows(models).is_empty());
-    if let Some(id) = model_id.map(str::trim).filter(|id| !id.is_empty()) {
-        if let Some(row) = find_llm_model(models, id) {
-            return Some(ChatTarget::Row(row));
-        }
-        if let Some(bundle) = usable(id) {
-            return Some(ChatTarget::Bundle(bundle));
-        }
-    }
-    if let Some(bundle) = default_bundle.and_then(usable) {
-        return Some(ChatTarget::Bundle(bundle));
-    }
-    default_chat_model(models).map(ChatTarget::Row)
 }
 
 /// The member of `members` that takes a turn, and the use of its group the
@@ -286,33 +254,9 @@ mod tests {
     /// table lost is left out.
     #[test]
     fn a_bundle_lists_the_rows_it_still_has() {
-        let models = llm_models(&table(vec![spec("a", "bundle-a", serde_json::json!({})), spec("b", "bundle-b", serde_json::json!({}))]), &Default::default());
+        let models = llm_models(&table(vec![spec("a", "bundle-a", serde_json::json!({})), spec("b", "bundle-b", serde_json::json!({}))]));
         let ids = |rows: Vec<&LlmModel>| rows.into_iter().map(|row| row.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(bundle("p", &["b", "gone", "a"]).rows(&models)), ["b", "a"]);
-    }
-
-    /// A model id names a row or a bundle; one the table lacks, or a bundle
-    /// with no row left, falls to the default (the assignments' bundle, else
-    /// the default row).
-    #[test]
-    fn a_turns_model_is_a_row_or_a_bundle() {
-        let models = llm_models(&table(vec![spec("a", "bundle-a", serde_json::json!({})), spec("b", "bundle-b", serde_json::json!({}))]), &Default::default());
-        let bundles = vec![bundle("pair", &["a", "b"]), bundle("empty", &["gone"])];
-        let named = |default: Option<&str>, id: Option<&str>| match chat_target(&models, &bundles, default, id) {
-            Some(ChatTarget::Row(row)) => format!("row {}", row.id),
-            Some(ChatTarget::Bundle(bundle)) => format!("bundle {}", bundle.id),
-            None => "none".to_string(),
-        };
-        assert_eq!(named(None, Some("b")), "row b");
-        assert_eq!(named(None, Some(" pair ")), "bundle pair");
-        assert_eq!(named(None, None), "row a", "the default row");
-        assert_eq!(named(None, Some("nothing")), "row a");
-        assert_eq!(named(None, Some("empty")), "row a", "a bundle with no row left");
-        assert_eq!(named(Some("pair"), None), "bundle pair", "the assignments' bundle");
-        assert_eq!(named(Some("pair"), Some("b")), "row b", "a row named wins");
-        assert_eq!(named(Some("empty"), None), "row a");
-        assert_eq!(named(Some("pair"), Some("empty")), "bundle pair");
-        assert!(chat_target(&[], &bundles, None, Some("pair")).is_none());
     }
 
     fn pair() -> (Vec<LlmModel>, Arc<RowChoice>, LlmSlots) {
@@ -322,7 +266,6 @@ mod tests {
                 spec("bb", "bundle-gpu-b", serde_json::json!({})),
                 spec("ccc", "bundle-gpu-c", serde_json::json!({})),
             ]),
-            &Default::default(),
         );
         (models, Arc::new(RowChoice::default()), LlmSlots::default())
     }

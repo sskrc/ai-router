@@ -578,7 +578,7 @@ async fn a_system_message_said_after_a_thought_leaves_it_out() {
     assert_eq!(first.requests().last().unwrap()["system"], "now\n\nthen");
 
     // The row that made it is busy and the bundle gives the request to the other: left out whatever the system messages.
-    let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap(), &Default::default()).remove(0);
+    let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap()).remove(0);
     let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
     let (status, headers, _) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user, note("now"), thought, results]))).await;
     assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "an2"));
@@ -825,7 +825,7 @@ async fn a_bundles_thoughts_do_not_move_to_another_row() {
     assert_eq!(first.requests().last().unwrap()["messages"][1]["content"][0]["signature"], "SIG-1");
 
     // The row's slot is taken: the bundle gives the request to the other row, which never saw the thought.
-    let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap(), &Default::default()).remove(0);
+    let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap()).remove(0);
     let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
     let (_, headers, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(history)).await;
     assert_eq!(headers.get("x-ai-row").unwrap(), "an2", "{body}");
@@ -873,7 +873,7 @@ async fn a_bundle_keeps_its_row_and_goes_round_a_full_one() {
     let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
     assert_eq!(row_of(&headers), "one");
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    let models = ai_router_core::config::llm_models(&table, &Default::default());
+    let models = ai_router_core::config::llm_models(&table);
     let held = env.state.serving.slots.acquire(&models[0], "someone", Duration::from_secs(1)).await.unwrap();
     let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
     assert_eq!(row_of(&headers), "two", "the first row has no free slot");
@@ -970,7 +970,7 @@ async fn a_full_row_makes_a_request_wait_then_gives_up() {
     let rows = json!([row("openai", &openai_upstream(fake.clone()).await, "oa", "g1", json!({}))]);
     let env = env_with(rows, json!([]), WIDE, |serving| serving.slot_wait = Duration::from_millis(300));
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    let model = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let model = ai_router_core::config::llm_models(&table).remove(0);
     let held = env.state.serving.slots.acquire(&model, "someone", Duration::from_secs(1)).await.unwrap();
 
     let started = std::time::Instant::now();
@@ -1010,7 +1010,7 @@ async fn the_slots_of_a_row_are_given_round_the_tokens() {
     let (_, other) = tokens::create(&env.state.db, "other", Policy::parse(WIDE).unwrap()).unwrap();
     let other = other.expose().to_string();
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    let model = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let model = ai_router_core::config::llm_models(&table).remove(0);
 
     let ask = |text: &str| json!({"model": "oa", "messages": [{"role": "user", "content": text}]});
     let spawn_call = |token: String, text: &'static str| {
@@ -1040,7 +1040,7 @@ async fn a_caller_that_goes_away_gives_the_request_back() {
     let rows = json!([row("openai", &slow_stream_upstream().await, "oa", "g1", json!({}))]);
     let env = env(rows, json!([]), WIDE);
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    let model = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let model = ai_router_core::config::llm_models(&table).remove(0);
     let token_id = tokens::list(&env.state.db).unwrap()[0].id.clone();
 
     let response = send(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "oa", true)).await;
@@ -1095,7 +1095,7 @@ async fn a_failing_row_is_a_502_whole_and_streamed() {
         }
     }
     let table = crate::endpoints::load(&env.state.db).unwrap();
-    let model = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let model = ai_router_core::config::llm_models(&table).remove(0);
     assert!(env.state.serving.slots.is_free(&model), "a failed request gave its slot back");
 }
 

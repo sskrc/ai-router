@@ -748,7 +748,7 @@ async fn a_caller_that_goes_away_during_a_search_stops_the_request() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(model.requests().len(), 1, "the model was not called again");
     let table = crate::endpoints::load(&env.db).unwrap();
-    let row = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let row = ai_router_core::config::llm_models(&table).remove(0);
     assert!(env.state.serving.slots.is_free(&row));
 }
 
@@ -1212,7 +1212,7 @@ async fn a_wait_is_told_before_the_result_of_a_call_left_over() {
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": first["content"][2]["id"], "content": "seen"}]}
     ]);
     let table = crate::endpoints::load(&env.db).unwrap();
-    let row = ai_router_core::config::llm_models(&table, &Default::default()).remove(0);
+    let row = ai_router_core::config::llm_models(&table).remove(0);
     let held = env.state.serving.slots.acquire(&row, "someone", Duration::from_secs(5)).await.unwrap();
     let request = axum::http::Request::builder()
         .method("POST")

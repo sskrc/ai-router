@@ -60,7 +60,7 @@ impl Register {
     /// The tests' round: the servers of the rows said what is paired with them.
     #[cfg(test)]
     pub fn with<'a>(heard: impl IntoIterator<Item = (&'a LlmModel, ModelFacts)>) -> Self {
-        Self { heard: heard.into_iter().map(|(row, facts)| (row.id.clone(), (as_written(row), facts))).collect(), missed: HashMap::new() }
+        Self { heard: heard.into_iter().map(|(row, facts)| (row.id.clone(), (row.wire(), facts))).collect(), missed: HashMap::new() }
     }
 
     /// What the server of `row` said in the last round, if the round asked it
@@ -82,22 +82,13 @@ impl Register {
     }
 }
 
-/// `row` as its server is asked of it and its answer read: the row of the
-/// table as the admin wrote it. `LlmModel::wire` would also say that a row
-/// the captions are assigned to sees images, and with no assignments the
-/// first local row is that row; an app's assignment says nothing of the
-/// model.
-fn as_written(row: &LlmModel) -> LlmRow {
-    LlmRow { images: row.images, ..row.wire() }
-}
-
 /// Ask the servers of the LLM rows whose server answered the round's probe
 /// (`reach`), side by side, but not of a row whose server did not answer
 /// lately (`previous`, the last round's): the register of a round.
 pub async fn warm(probes: &Probes, rows: &[AiEndpoint], reach: impl Fn(&LlmModel) -> Reach, previous: &Register) -> Register {
     let mut register = Register::default();
     let mut asked: Vec<LlmRow> = Vec::new();
-    for row in llm_models(rows, &Default::default()).iter().filter(|row| reach(row) == Reach::Up).map(as_written) {
+    for row in llm_models(rows).iter().filter(|row| reach(row) == Reach::Up).map(|row| row.wire()) {
         match previous.missed_lately(&row) {
             Some(at) => {
                 register.missed.insert(row.id.clone(), (row, at));
@@ -145,7 +136,7 @@ impl<'a> Heard<'a> {
     /// `/v1/models`, `capabilities` and the compatible API's check of images
     /// take a row's from.
     pub fn abilities(&self, row: &LlmModel) -> Abilities {
-        let wire = as_written(row);
+        let wire = row.wire();
         LlmClient::new(&wire, self.http).abilities_of(self.register.facts(&wire), self.catalog)
     }
 }

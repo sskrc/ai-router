@@ -1,6 +1,7 @@
-// Made from apps/backend-rs/core/src/settings.rs by its test
-// `the_frontend_types_are_generated_from_the_settings`. Not to be edited:
-// run `AI_ROUTER_WRITE_GENERATED=1 cargo test --lib -- the_frontend_types` and commit it.
+// The shapes of the endpoint table's rows and bundles (core/src/config.rs,
+// core/src/ai_backends.rs, core/src/llm_bundles.rs) and each service's line
+// (`AI_SERVICE_TRAITS`). Kept by hand since the test that wrote it went with the
+// settings table: a change to those shapes is made here too.
 
 export type ThinkingSupport = "toggle" | "always" | "none";
 
@@ -23,8 +24,8 @@ api_key?: string,
  */
 model?: string, 
 /**
- * Stable identifier: what the assignments, the chat switcher and the
- * browser's saved choice name. The UI generates one on add; rows without
+ * Stable identifier: what a bundle's members and a request's `model`
+ * name. The UI generates one on add; rows without
  * one (TOML) get a deterministic id from service, url and model
  * (`derive_row_id`). Every row has one once read.
  */
@@ -130,22 +131,6 @@ allowed_models?: Array<string>,
  */
 router_mode?: boolean, };
 
-export type AiAssignments = { 
-/**
- * The chat's model unless the user switches: one row, the model the
- * chat opens on (ai-chat-default-single-2026-10-26.md).
- */
-chat?: string, 
-/**
- * The rows the index captions with (the batch picks one whose group is
- * free). Empty: no captions.
- */
-caption?: Array<string>, 
-/**
- * Empty reads as unset: the chat's row.
- */
-subtitle_translation?: Array<string>, };
-
 export type ModelBundle = { 
 /**
  * What names the bundle where a row's id goes. Not the id of any row,
@@ -166,8 +151,6 @@ export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "i
 
 export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
 
-export type Purpose = "chat" | "caption" | "subtitle_translation";
-
 export type ServiceTraits = { service: string, family: Family, 
 /**
  * The fields a row of it takes; the others are dropped when a row is
@@ -185,10 +168,6 @@ can_pull: boolean,
  * (new-backends-l1-2026-11-15.md).
  */
 can_unload: boolean, 
-/**
- * What its rows can be assigned to.
- */
-purposes: Array<Purpose>, 
 /**
  * The group of a row whose admin left it blank.
  */
@@ -231,11 +210,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": true,
     "can_unload": true,
-    "purposes": [
-      "chat",
-      "caption",
-      "subtitle_translation"
-    ],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [
@@ -264,11 +238,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": false,
-    "purposes": [
-      "chat",
-      "caption",
-      "subtitle_translation"
-    ],
     "default_group": "cloud",
     "thinking_wires": [
       "reasoning_effort",
@@ -300,11 +269,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": false,
-    "purposes": [
-      "chat",
-      "caption",
-      "subtitle_translation"
-    ],
     "default_group": "cloud",
     "thinking_wires": [
       "disabled",
@@ -326,7 +290,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -338,7 +301,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -350,7 +312,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -362,7 +323,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -374,7 +334,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -388,7 +347,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -404,7 +362,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -419,7 +376,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -433,7 +389,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": false,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -447,7 +402,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -461,7 +415,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -476,7 +429,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
@@ -491,7 +443,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
     "thinking_levels": [],
