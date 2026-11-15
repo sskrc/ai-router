@@ -732,7 +732,7 @@ impl ModelUse<'_> {
 
     /// Whether the use is asked to be given back at the next item: a model
     /// waits for the group, and this use is of a less urgent class (batch
-    /// work steps aside the way it does for a chat claim).
+    /// work steps aside for the more urgent).
     pub fn yield_requested(&self) -> bool {
         self.groups.models.yield_requested(&self.key, &self.id)
     }

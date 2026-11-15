@@ -17,7 +17,7 @@ export interface RowEditorProps {
 export const triState = (value: boolean | undefined): 'auto' | 'on' | 'off' => (value === undefined ? 'auto' : value ? 'on' : 'off');
 
 /** The select of an optional boolean field: automatic, on, off. */
-export const triOptions = (t: TFunction, key: 'images' | 'confirmReads', autoLabel: string): SelectMenuOption<'auto' | 'on' | 'off'>[] => [
+export const triOptions = (t: TFunction, key: 'images', autoLabel: string): SelectMenuOption<'auto' | 'on' | 'off'>[] => [
     { value: 'auto', label: autoLabel },
     { value: 'on', label: t(`rowEditor.${key}.on`) },
     { value: 'off', label: t(`rowEditor.${key}.off`) },

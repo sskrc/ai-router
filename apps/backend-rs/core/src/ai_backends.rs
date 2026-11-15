@@ -34,7 +34,6 @@ pub enum RowField {
     ContextLength,
     /// The images switch: only where the server cannot be asked.
     Images,
-    ConfirmReads,
     /// How the model thinks (T): `auto`, `toggle`, `always`, `none`.
     Thinking,
     ThinkingLevel,
@@ -223,7 +222,7 @@ fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
     if !provider.server_says_images() {
         fields.push(Images);
     }
-    fields.extend([ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels]);
+    fields.extend([Thinking, ThinkingLevel, ThinkingLevels]);
     if !provider.thinking_wires().is_empty() {
         fields.push(ThinkingWire);
     }
@@ -392,9 +391,9 @@ mod tests {
     fn the_llm_families_take_their_fields_in_order() {
         use RowField::*;
         let fields = |service: &str| traits(service).unwrap().fields;
-        assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel]);
-        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, RouterMode, MaxParallel]);
-        assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel]);
+        assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel]);
+        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, RouterMode, MaxParallel]);
+        assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel]);
         assert_eq!((traits("ollama").unwrap().default_group, traits("openai").unwrap().default_group), ("gpu1".to_string(), "cloud".to_string()));
     }
 

@@ -268,7 +268,6 @@
       "contextLength": "Context length",
       "temperature": "Temperature",
       "maxParallel": "Parallel requests",
-      "confirmReads": "Confirm reads",
       "routerMode": "llama-server router mode",
       "maxImages": "Images per request",
       "maxImageSide": "Longest side (px)",
@@ -330,12 +329,6 @@
       "on": "Takes images",
       "off": "No images",
       "hint": "Set here only for a server that does not say."
-    },
-    "confirmReads": {
-      "auto": "Automatic (confirm on another node)",
-      "on": "Confirm",
-      "off": "Do not confirm",
-      "hint": "Whether users confirm what a read returns before it goes to the model."
     },
     "routerMode": {
       "hint": "Set to Yes only for a llama-server started without a model (router mode). When the GPU group switches, AI-Router unloads the model. Leave it No for a cloud API.",

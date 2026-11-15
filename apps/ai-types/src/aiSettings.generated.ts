@@ -57,13 +57,6 @@ context_length?: number,
  */
 images?: boolean, 
 /**
- * LLM rows: whether what the chat's read tools return waits for the
- * user's click before it goes to this row's model
- * (security-review-fixes-2026-10-06.md SR-25). Absent = on for a row on
- * another node (`RowReach::OtherNode`), off otherwise.
- */
-confirm_reads?: boolean, 
-/**
  * LLM rows: how the model thinks (chat-features-2026-10-22.md T).
  * Absent (`auto`) = what its server says.
  */
@@ -171,7 +164,7 @@ members: Array<string>, };
 
 export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow";
 
-export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
+export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
 
 export type Purpose = "chat" | "caption" | "subtitle_translation";
 
@@ -231,7 +224,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "label",
       "temperature",
       "context_length",
-      "confirm_reads",
       "thinking",
       "thinking_level",
       "thinking_levels",
@@ -263,7 +255,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "temperature",
       "context_length",
       "images",
-      "confirm_reads",
       "thinking",
       "thinking_level",
       "thinking_levels",
@@ -301,7 +292,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "label",
       "context_length",
       "images",
-      "confirm_reads",
       "thinking",
       "thinking_level",
       "thinking_levels",

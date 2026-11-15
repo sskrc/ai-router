@@ -268,7 +268,6 @@
       "contextLength": "コンテキスト長",
       "temperature": "Temperature",
       "maxParallel": "並列実行数",
-      "confirmReads": "読み取りの確認",
       "routerMode": "llama-server のルーターモード",
       "maxImages": "1 回の最大枚数",
       "maxImageSide": "最大の辺 (px)",
@@ -330,12 +329,6 @@
       "on": "受ける",
       "off": "受けない",
       "hint": "サーバーが答えないときだけ、ここで決めます。"
-    },
-    "confirmReads": {
-      "auto": "自動 (別のノードなら確認)",
-      "on": "確認する",
-      "off": "確認しない",
-      "hint": "ファイルを読んだ結果を、モデルに渡す前に利用者に確かめるかどうかです。"
     },
     "routerMode": {
       "hint": "モデルを指定せずに起動した llama-server (ルーターモード) のときだけ、「はい」にします。切り替えるとき、AI-Router がモデルを下ろします。クラウドの API には「いいえ」のままにします。",

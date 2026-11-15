@@ -95,12 +95,6 @@ pub struct AiEndpoint {
     /// (`LlmModel::wire`, `LlmClient::image_capability`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
-    /// LLM rows: whether what the chat's read tools return waits for the
-    /// user's click before it goes to this row's model
-    /// (security-review-fixes-2026-10-06.md SR-25). Absent = on for a row on
-    /// another node (`RowReach::OtherNode`), off otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirm_reads: Option<bool>,
     /// LLM rows: how the model thinks (chat-features-2026-10-22.md T).
     /// Absent (`auto`) = what its server says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,7 +269,6 @@ impl AiEndpoint {
             temperature: None,
             context_length: None,
             images: None,
-            confirm_reads: None,
             thinking: None,
             thinking_level: None,
             thinking_levels: None,
@@ -357,7 +350,6 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             endpoint.temperature = endpoint.temperature.map(|text| text.trim().to_string()).filter(|_| takes(RowField::Temperature));
             endpoint.context_length = endpoint.context_length.filter(|_| takes(RowField::ContextLength));
             endpoint.images = endpoint.images.filter(|_| takes(RowField::Images));
-            endpoint.confirm_reads = endpoint.confirm_reads.filter(|_| takes(RowField::ConfirmReads));
             endpoint.max_images = endpoint.max_images.filter(|_| takes(RowField::MaxImages)).map(|_| endpoint.image_count_limit());
             endpoint.max_image_side = endpoint.max_image_side.filter(|_| takes(RowField::MaxImageSide)).map(|_| endpoint.image_side_limit());
             endpoint.max_duration = endpoint.max_duration.filter(|_| takes(RowField::MaxDuration)).map(|_| endpoint.music_seconds_limit());
@@ -481,8 +473,6 @@ pub struct LlmModel {
     pub context_length: Option<u64>,
     /// See [`AiEndpoint::images`].
     pub images: Option<bool>,
-    /// See [`AiEndpoint::confirm_reads`], with the default applied.
-    pub confirm_reads: bool,
     /// See [`AiEndpoint::thinking`]; `None` = what the server says.
     pub thinking: Option<ThinkingSupport>,
     /// See [`AiEndpoint::thinking_level`].
@@ -530,9 +520,6 @@ impl LlmModel {
             temperature,
             context_length: endpoint.context_length.filter(|tokens| *tokens > 0),
             images: endpoint.images,
-            confirm_reads: endpoint
-                .confirm_reads
-                .unwrap_or_else(|| row_reach(&endpoint.url) == RowReach::OtherNode),
             thinking: endpoint.thinking,
             thinking_level: endpoint.thinking_level,
             thinking_levels: crate::thinking::offered_levels(endpoint.thinking_levels.clone().unwrap_or_default()),
@@ -571,7 +558,6 @@ impl LlmModel {
         endpoint.temperature = Some(self.temperature.map(|value| value.to_string()).unwrap_or_default());
         endpoint.context_length = self.context_length;
         endpoint.images = self.images;
-        endpoint.confirm_reads = Some(self.confirm_reads);
         endpoint.thinking = self.thinking;
         endpoint.thinking_level = self.thinking_level;
         endpoint.thinking_levels = (!self.thinking_levels.is_empty()).then(|| self.thinking_levels.clone());

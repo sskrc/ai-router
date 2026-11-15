@@ -32,15 +32,6 @@ const status = (patch: Partial<RowStatus>): RowStatus => ({
 });
 
 describe('BackendRowCard', () => {
-    // security-review-fixes-2026-10-06.md SR-25: each model row says whether its
-    // reads wait for a click.
-    it('offers the confirm-reads choice on model rows only', () => {
-        const model = render({ service: 'ollama', url: 'http://100.119.12.1:11434', group: 'remote1', model: 'm', id: 'a' });
-        expect(model).toContain('rowEditor.fields.confirmReads');
-        const whisper = render({ service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu1', id: 'w' });
-        expect(whisper).not.toContain('rowEditor.fields.confirmReads');
-    });
-
     it('shows no temperature on anthropic', () => {
         const anthropic = render({ service: 'anthropic', url: 'https://api.anthropic.com', group: 'cloud', model: 'c', id: 'b' });
         expect(anthropic).not.toContain('rowEditor.fields.temperature');

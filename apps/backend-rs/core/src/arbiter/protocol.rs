@@ -16,15 +16,13 @@ pub mod path {
     pub const GPU_RENEW: &str = "arbiter/gpu/renew";
     pub const GPU_RELEASE: &str = "arbiter/gpu/release";
     pub const GPU_FREE: &str = "arbiter/gpu/free";
-    pub const GPU_YIELDED: &str = "arbiter/gpu/yielded";
-    pub const GPU_CLAIMS: &str = "arbiter/gpu/claims";
     pub const MODEL_ACQUIRE: &str = "arbiter/model/acquire";
     pub const MODEL_RENEW: &str = "arbiter/model/renew";
     pub const MODEL_RELEASE: &str = "arbiter/model/release";
     pub const RELEASE_HOLDER: &str = "arbiter/holder/release";
 }
 
-/// The longest a request may wait for a slot, a group or a claim's end;
+/// The longest a request may wait for a slot or a group;
 /// below the client's request timeout.
 pub const MAX_WAIT_SECONDS: u64 = 20;
 /// The longest a hold of another process lasts without a renewal.
@@ -94,28 +92,6 @@ pub struct GpuFree {
     pub free: bool,
 }
 
-/// The holder paused for a chat claim, or went on again.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GpuYieldRequest {
-    pub group: String,
-    pub holder: String,
-    pub yielded: bool,
-}
-
-/// Whether a chat claim on `group` is live, waiting up to `wait_seconds`
-/// for it to end.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GpuClaimsQuery {
-    pub group: String,
-    #[serde(default)]
-    pub wait_seconds: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GpuClaims {
-    pub claimed: bool,
-}
-
 /// Use `key` (a model of a group), waiting up to `wait_seconds`; the use
 /// lapses after `lease_seconds` without a renewal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,9 +141,6 @@ pub trait GpuClient: Send + Sync {
     async fn renew_gpu(&self, group: &str, holder: &str, lease_seconds: u64) -> ArbiterResult<bool>;
     async fn release_gpu(&self, group: &str, holder: &str) -> ArbiterResult<()>;
     async fn wait_free(&self, groups: &[String], wait_seconds: u64) -> ArbiterResult<bool>;
-    async fn set_yielded(&self, group: &str, holder: &str, yielded: bool) -> ArbiterResult<()>;
-    /// Whether a chat claim on `group` is still live (see [`GpuClaimsQuery`]).
-    async fn wait_claims_over(&self, group: &str, wait_seconds: u64) -> ArbiterResult<bool>;
     async fn release_holder(&self, holder: &str) -> ArbiterResult<()>;
     /// The id of the use of a model granted, if any (see [`ModelRequest`]).
     async fn acquire_model(&self, request: &ModelRequest) -> ArbiterResult<Option<String>>;

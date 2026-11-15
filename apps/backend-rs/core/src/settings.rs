@@ -635,12 +635,6 @@ settings! {
     /// takes its instrumental from it. Off, neither is offered while a
     /// separation row answers (`user_jobs::separation_offered`).
     audio_separation_enabled: bool = true, env("FS_AUDIO_SEPARATION_ENABLED"), [];
-    /// Whether users may switch the chat composer to "full access"
-    /// (chat-agent-upgrade-2026-09-20.md).
-    ai_chat_full_access_enabled: bool = true, env("FS_AI_CHAT_FULL_ACCESS_ENABLED"), [Public];
-    /// Each user's own instructions to the chat, put into every turn's
-    /// system prompt below the rules (chat-features-2026-10-22.md D).
-    ai_chat_custom_instructions_enabled: bool = true, env("FS_AI_CHAT_CUSTOM_INSTRUCTIONS_ENABLED"), [];
     ai_processing_enabled: bool = true, env("FS_AI_PROCESSING_ENABLED"), [Public];
     image_ai_processing_enabled: bool = true, env("FS_IMAGE_AI_PROCESSING_ENABLED"), [];
     yomitoku_ocr_enabled: bool = true, env("FS_YOMITOKU_OCR_ENABLED"), [];
@@ -655,19 +649,6 @@ settings! {
     /// The longest recording (minutes) that is split into stems: a longer one
     /// is refused when the job is asked for (chat-features-2026-10-22.md U).
     separation_max_minutes: u64 = 30, env("SEPARATION_MAX_MINUTES"), [], check(|value| at_least(*value, 1));
-    /// What one user's files of the chat may come to in all: what they
-    /// attached or a tool made for a conversation, and the recordings waiting
-    /// to be sent (security-leftovers-fixes-2026-10-30.md 46b). 0 turns the
-    /// limit off.
-    ai_chat_files_max_bytes_per_user: u64 = 20 * 1024 * 1024 * 1024, env("AI_CHAT_FILES_MAX_BYTES_PER_USER"), [];
-    /// How many chat turns run at once, in all (ai-router-2026-11-01.md A3):
-    /// a turn started past it is refused with `chat_busy`. A turn is the
-    /// whole of an answer, including a conversation's own turns and a
-    /// request that names no conversation. 0 turns the limit off.
-    ai_chat_max_turns: u64 = 16, env("AI_CHAT_MAX_TURNS"), [];
-    /// How many chat turns one user runs at once (refused with `chat_busy`
-    /// past it). 0 turns the limit off.
-    ai_chat_max_turns_per_user: u64 = 3, env("AI_CHAT_MAX_TURNS_PER_USER"), [];
     /// What one user's jobs may hold for download at once: the outputs of the
     /// ones that finished and the room the running ones were admitted for.
     /// They go when downloaded or after a day. 0 turns the limit off.

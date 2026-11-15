@@ -2,13 +2,13 @@
 //! (architecture-review-arbiter-2026-10-17.md AR-42): the GPU groups
 //! ([`gpu`]) with the models each has loaded ([`models`], ai-router-2026-11-01.md
 //! section 3) and the pool of heavy media processing ([`media`]). Whoever
-//! uses one asks here: a stage batch and the chat's transcription tool for a
-//! group, the upscaler for the local device, an NVENC encode for a share of
-//! it, every ffmpeg and ImageMagick run for a media slot. Another process
+//! uses one asks here: a stage batch for a group, the upscaler for the local
+//! device, an NVENC encode for a share of it, every ffmpeg and ImageMagick run for a media slot. Another process
 //! (the index worker) asks through the backend's internal API
 //! ([`protocol`]). These were three systems with their own rules: the media
 //! gate, the task queue's slot table with the chat's priority and yield
-//! marks, and the upscaler's own semaphore, which no other user knew of.
+//! marks (gone with the chat, chat-product-split-2026-11-07.md A1), and the
+//! upscaler's own semaphore, which no other user knew of.
 //!
 //! How work is handed out, and which mechanism takes what, is the table in
 //! architecture.md of the app this module was first written for (its repository
@@ -129,15 +129,6 @@ impl GpuClient for GpuGroups {
 
     async fn wait_free(&self, groups: &[String], wait_seconds: u64) -> ArbiterResult<bool> {
         Ok(GpuGroups::wait_free(self, groups, wait(wait_seconds)).await)
-    }
-
-    async fn set_yielded(&self, group: &str, holder: &str, yielded: bool) -> ArbiterResult<()> {
-        GpuGroups::set_yielded(self, group, holder, yielded);
-        Ok(())
-    }
-
-    async fn wait_claims_over(&self, group: &str, wait_seconds: u64) -> ArbiterResult<bool> {
-        Ok(GpuGroups::wait_claims_over(self, group, wait(wait_seconds)).await)
     }
 
     async fn release_holder(&self, holder: &str) -> ArbiterResult<()> {

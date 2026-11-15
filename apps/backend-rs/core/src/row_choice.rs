@@ -164,14 +164,13 @@ impl RowChoice {
     }
 }
 
-/// The groups another holds in the GPU arbiter and has not lent to the chat.
-/// The chat's own claims are not counted: its turns hold a [`RowUse`].
+/// The groups another holds in the GPU arbiter.
 fn held_groups() -> Vec<String> {
     crate::arbiter::arbiter()
         .gpu
         .snapshot()
         .into_iter()
-        .filter(|group| group.holder.as_ref().is_some_and(|holder| !holder.yielded))
+        .filter(|group| group.holder.is_some())
         .map(|group| group.group)
         .collect()
 }
