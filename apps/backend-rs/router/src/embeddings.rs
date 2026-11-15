@@ -16,8 +16,9 @@
 //!   the embedding service loads it when it is used and lets it go when another
 //!   model needs the room or it is idle, so the use the call takes of it
 //!   (`use_model`) waits in the group's queue, by class, as any model's does (up
-//!   to `Serving::model_wait`, then `503 model_busy`). The use is also what keeps
-//!   the arbiter from unloading it under the call.
+//!   to `Serving::model_wait`, then `503 model_busy`). The use is taken once for
+//!   the whole request, so the arbiter does not unload the model between its
+//!   batches.
 //! - `batch` work is taken under a window like any other (`X-AI-Window`, section
 //!   4), for the embedding row: the window holds the model's use, and is given
 //!   when the group has room for it (`204` while it has not).
@@ -47,7 +48,7 @@ use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::arbiter::models::ModelKey;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::embedding_server::{EmbedError, EmbeddingServer, BATCH};
-use ai_router_core::gpu_group::{endpoint_key, takes_gpu, use_key_in, ModelHeld};
+use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_in, ModelHeld};
 use ai_router_core::llm_slots::Patience;
 use serde::Serialize;
 use serde_json::Value;
@@ -116,7 +117,7 @@ pub(crate) fn queue_key(row: &AiEndpoint) -> String {
 /// The model of the row in the arbiter's table, for a row that takes a device
 /// of ours; none for a row on a hosted API, which has no model to keep loaded.
 fn model_of(row: &AiEndpoint) -> Option<ModelKey> {
-    (family_of(&row.service) == Some(Family::Embedding) && takes_gpu(&row.url)).then(|| endpoint_key(row))
+    (family_of(&row.service) == Some(Family::Embedding) && row_takes_gpu(row)).then(|| endpoint_key(row))
 }
 
 /// The answer, written as it is rather than as a `Value`: a `Value` holds a
@@ -211,21 +212,25 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
     let engine = queue_key(&row);
     let slots = row.max_parallel.unwrap_or(1) as usize;
 
+    // The model's use for the whole request, not for each batch: between two batches of a
+    // big request another model that waits would unload it, and the next batch would
+    // wait to load it again (up to `model_wait`, then the vectors made so far are lost to
+    // a 503). Under a window the window holds it. Taken before the first slot: the call
+    // waits for the model without holding the server's turn from others.
+    let _use: Option<ModelHeld> = match (&_window, &model) {
+        (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
+        _ => None,
+    };
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(asked.inputs.len());
     let (mut tokens, mut said_model) = (0u64, None);
     for batch in asked.inputs.chunks(BATCH) {
         // The server's slot for this batch, in the order of the class and the
-        // tokens' turns; a model use beside it, for the dashboard, unless the
-        // window holds it.
+        // tokens' turns.
         let _slot = serving
             .engines
             .acquire_for(&engine, slots, &token.id, class, Patience::up_to(QUEUE_WAIT), |_| {})
             .await
             .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?;
-        let _use: Option<ModelHeld> = match (&_window, &model) {
-            (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
-            _ => None,
-        };
         let embedded = server.embed(batch).await.map_err(|error| failed(&row, &error))?;
         tokens += embedded.prompt_tokens;
         said_model = said_model.or(embedded.model);

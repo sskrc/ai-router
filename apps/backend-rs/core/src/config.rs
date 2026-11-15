@@ -300,6 +300,20 @@ impl AiEndpoint {
         is_llm_service(&self.service)
     }
 
+    /// Whether the row is a hosted API (OpenAI's own endpoint), not a server of
+    /// ours. By its URL ([`row_reach`]), except for an embedding row, which is
+    /// the embedding service of this AI-Router unless it says otherwise: a
+    /// hosted API asks for a key and the embedding service takes none, so an
+    /// embedding row at a name the URL cannot place (a dotted name outside the
+    /// private suffixes) is a hosted API only when it has a key.
+    pub fn is_hosted_api(&self) -> bool {
+        let by_url = row_reach(&self.url) == RowReach::HostedApi;
+        if crate::ai_services::family_of(&self.service) == Some(crate::ai_services::Family::Embedding) {
+            return by_url && self.api_key_to_send().is_some();
+        }
+        by_url
+    }
+
     /// The key this row's calls carry: the row's own, else, on an `openai` or
     /// `anthropic` row, the family's environment fallback
     /// (`LlmProvider::api_key_env`) for env-only deployments. Note the
@@ -1286,6 +1300,22 @@ mod ai_endpoint_tests {
         assert_eq!(whisper.api_key_to_send(), None, "no env fallback outside the hosted families");
         crate::env::set_for_test("OPENAI_API_KEY", None);
         assert_eq!(without_key.api_key_to_send(), None);
+    }
+
+    /// An embedding row is the embedding service of this AI-Router unless it is
+    /// OpenAI's own endpoint: a name the URL cannot place (a dotted name outside the
+    /// private suffixes) is a hosted API only with a key, as the rest of the rows
+    /// are by their URL.
+    #[test]
+    fn an_embedding_row_is_ours_unless_it_has_a_key_at_a_public_name() {
+        let embedding = |url: &str, key: Option<&str>| AiEndpoint { api_key: key.map(str::to_string), ..AiEndpoint::new("embedding", url, "gpu1") };
+        assert!(!embedding("http://127.0.0.1:6900", None).is_hosted_api());
+        assert!(!embedding("http://embed.example.net:6900", None).is_hosted_api(), "our node under a public name: no key, not a hosted API");
+        assert!(embedding("https://api.openai.com/v1", Some("sk")).is_hosted_api());
+        assert!(!embedding("https://api.openai.com/v1", None).is_hosted_api(), "OpenAI without a key is not usable as one");
+        assert!(AiEndpoint::new("whisper", "https://x.example.net", "gpu1").is_hosted_api(), "the other services are by their URL");
+        assert!(crate::gpu_group::row_takes_gpu(&embedding("http://embed.example.net:6900", None)));
+        assert!(!crate::gpu_group::row_takes_gpu(&embedding("https://api.openai.com/v1", Some("sk"))));
     }
 
     /// The embedding service is guarded by the loopback owner check, so a row of

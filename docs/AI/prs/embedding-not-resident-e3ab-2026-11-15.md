@@ -77,6 +77,32 @@
 3. 管理画面の型 (`ModelSnapshot.resident` が消えた) はこの段では直していない: `arbiter::tests::the_frontend_types_are_generated_from_the_snapshot`
    は **E3c が `arbiter.generated.ts` を作り直すまで落ちる** (期待どおり)。
 
+## レビューでの直し (中 3・低 5 のうち 1・2・4・5・6・7。3 は RAG-System 側・8 は E5)
+
+| # | 直し | 場所 |
+| --- | --- | --- |
+| 1 | 同じ group の同じサービスの行は同じ `ModelKey`。**同じキーの行は、全部が `loaded:false` のときだけ表から外す** (1 行でも `loaded:true` なら載っている・答えなかった行や `loaded` の無い行があれば消さない)。巡回の中で状態をキーごとに集めてから、まとめて表に伝える | `router/src/vram.rs` (`Said`・`measure`) |
+| 2 | **大きな `/v1/embeddings` は、使いを 1 リクエストの間持ち続ける** (バッチごとに取らない)。反復の間に別モデルが下ろして、次のバッチが `model_wait` まで待ち、超えて 503 で全部捨てる道を塞いだ。窓付きの `batch` は窓が持つので変えていない。使いは最初のスロットより前に取る (モデルを待つ間、サーバーの順番を握らない) | `router/src/embeddings.rs` |
+| 4 | **ホステッドの判定を URL の名前だけに頼らない**: `AiEndpoint::is_hosted_api()` を足した。埋め込みの行は、URL が公開らしく**かつ鍵がある**ときだけホステッド (ホステッド API は鍵を求め、`embedding_service` は鍵を取らない)。名前を置けない公開風の DNS 名の自前ノードは、鍵が無ければ自前のノードとして `/api/ai/status` で探り、GPU を使う行として表に載る。ほかの系統は今までどおり URL。`row_takes_gpu(row)` を足して `use_endpoint`・`vram`・`embeddings`・`window_api`・`calls` が使う。`unload_service` はホステッドの行に何も送らない (鍵を公開ホストへ出さない) | `core/src/config.rs`・`core/src/gpu_group.rs`・`core/src/embedding_server.rs`・`router/src/{vram,embeddings,window_api,calls}.rs` |
+| 5 | 非対応の外部サーバー (素の llama-server・Ollama・TEI) が `/api/ai/status` に 404 を返したとき、死活の理由を「`embedding_service` ではないサーバー (この AI-Router の埋め込みの行は `embedding_service` だけに対応)」にした (英語。画面の理由の文はどこも英語) | `router/src/liveness.rs` |
+| 6 | **`arbiter::local_group` は、埋め込みの行以外のループバックの行から選ぶ** (CPU の埋め込みの行は自分だけの group に置く前提なので、先頭に来ても GPU の予算を持っていかない。埋め込みの行しか無ければその group)。GPU の group に CPU の埋め込みの行を置くと `vram_bytes` が来ず group 全体が 1 つずつになるので、**`loaded` で大きさを言わない埋め込みの行が、ほかのサービスと group を分けているときは警告を 1 回ログに出す**。`Settings::validate` の誤りにはしていない: CPU で動かすかどうかは行ではなくサービスの設定 (`AI_EMBEDDING_NATIVE_GPU_LAYERS`) にあり、設定の検査からは分からない | `core/src/arbiter/mod.rs`・`router/src/vram.rs` (`measure` が名前を返し、`run` が 1 回だけ警告する) |
+| 7 | **`loaded:true` なのに表に無い行 (再起動の直後・非同期のロード完了) は、使い無しの行として足す** (`GpuGroups::observe_loaded(key, read_at)`)。下ろしている最中の行・読み始めたあとに表から出た行 (その状態は下ろす前のもの) は足さない (`ModelGroup.left` に出た時刻を持つ) | `core/src/arbiter/models.rs`・`router/src/vram.rs` |
+
+試験: `rows_of_one_model_are_forgotten_only_when_all_of_them_say_so` (1)・`a_large_request_keeps_the_model_between_its_batches` (2)・
+`an_embedding_row_is_ours_unless_it_has_a_key_at_a_public_name`・`embedding_server` の公開風の名前の行・
+`an_embedding_row_at_another_kind_of_server_is_told_so` (4・5)・`the_local_group_is_not_taken_from_an_embedding_row_when_another_service_is_here`・
+`an_embedding_row_without_a_size_in_a_shared_group_is_named` (6)・`a_loaded_model_the_table_does_not_know_is_added`・
+`a_model_its_service_says_is_loaded_takes_its_room_in_the_table` (7)。
+
+変異 3 件 (すべて落ちた): (1) 1 行が `loaded:true` と言ってもモデルを載っているとしない → `rows_of_one_model_are_forgotten_only_when_all_of_them_say_so`、
+(1) 答えなかった行があっても消す → 同じ試験、(2) 使いをバッチごとに手放す → `a_large_request_keeps_the_model_between_its_batches`
+。落ちた試験: 1 は `rows_of_one_model_are_forgotten_only_when_all_of_them_say_so` ほか 2 件、2 は `rows_of_one_model_are_forgotten_only_when_all_of_them_say_so` だけ、使いの変異は `a_large_request_keeps_the_model_between_its_batches` だけ。検証: `cargo test --workspace --locked --no-fail-fast` で落ちるのは `arbiter::tests::the_frontend_types_are_generated_from_the_snapshot` の 1 件だけ
+(E3c が型を作り直すまで。既知)・ai-router 417・ai-router-core 423 通る・clippy `-D warnings --all-features --all-targets` 警告なし・doc-links 0 件の壊れ・code-doc-refs OK。
+
+### 方針とのずれ (追加)
+
+- 4 の「鍵の有無」は、方針 §4.7 の「`api_key` の欄は残す」と合う: 鍵はホステッド API の行のしるしとして残る。ただし、公開風の名前の自前ノードに管理者が鍵を書くと、ホステッド API として扱われる (書かなければ自前)。この決めは `docs/ai-features.md`・`docs/ai-router.md` の埋め込みの行の説明に E5 が書く。
+
 ## 検証
 
 - `cargo test --workspace --locked --no-fail-fast` (1 回の流し + 試験を直した後の 1 回): ai-router 412・ai-router-core 414 通る・llm-wire 102・ai-contract 10・ai-router-client 11 ほか。

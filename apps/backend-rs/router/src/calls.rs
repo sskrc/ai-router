@@ -34,7 +34,7 @@ use axum::response::Response;
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::AiEndpoint;
-use ai_router_core::gpu_group::{endpoint_key, takes_gpu, use_key_in, ModelHeld};
+use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_in, ModelHeld};
 use ai_router_core::llm_slots::{LlmSlot, Patience};
 use std::time::Duration;
 
@@ -225,7 +225,7 @@ impl Call {
         let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
         let slots = self.row.max_parallel.unwrap_or(1) as usize;
         let slot = serving.engines.acquire_for(&queue_key(&self.row), slots, &self.owner, self.class, Patience::up_to(wait), |_| {}).await.map_err(|_| busy())?;
-        let held = match (&self.window, takes_gpu(&self.row.url)) {
+        let held = match (&self.window, row_takes_gpu(&self.row)) {
             (None, true) => Some(use_key_in(serving.gpu, &endpoint_key(&self.row), self.class, wait).await.map_err(|_| busy())?),
             _ => None,
         };

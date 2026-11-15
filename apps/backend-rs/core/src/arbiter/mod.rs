@@ -82,10 +82,17 @@ impl Arbiter {
 /// The group of this machine's own GPU: the group of the AI services on the
 /// loopback, or, with none here (they run on an AI node), a group of its
 /// own that only this machine's users (the upscaler, NVENC) share.
+///
+/// An embedding row is the one that may run on the CPU (its service is told so
+/// by its own setting, which the table does not hold) and sits in a group of its
+/// own then, so the group is taken from a row of another service when there is
+/// one: the GPU's budget is not given to a CPU row's group
+/// (embedding-not-resident-2026-11-15.md).
 pub fn local_group(endpoints: &[crate::config::AiEndpoint]) -> String {
-    endpoints
-        .iter()
-        .find(|endpoint| crate::loopback_owner::is_loopback_url(&endpoint.url))
+    let on_loopback = || endpoints.iter().filter(|endpoint| crate::loopback_owner::is_loopback_url(&endpoint.url));
+    on_loopback()
+        .find(|endpoint| crate::ai_services::family_of(&endpoint.service) != Some(crate::ai_services::Family::Embedding))
+        .or_else(|| on_loopback().next())
         .map(|endpoint| endpoint.group.clone())
         .unwrap_or_else(|| LOCAL_GROUP.to_string())
 }
@@ -165,6 +172,17 @@ mod tests {
         let local = AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1");
         assert_eq!(local_group(&[remote.clone(), local]), "gpu1");
         assert_eq!(local_group(&[remote]), LOCAL_GROUP, "no AI service on this machine");
+    }
+
+    /// An embedding row may run on the CPU, in a group of its own: the machine's GPU
+    /// group is that of a row of another service, whichever row comes first.
+    #[test]
+    fn the_local_group_is_not_taken_from_an_embedding_row_when_another_service_is_here() {
+        use crate::config::AiEndpoint;
+        let cpu = AiEndpoint::new("embedding", "http://127.0.0.1:6900", "cpu");
+        let gpu = AiEndpoint::new("ollama", "http://127.0.0.1:11434", "gpu1");
+        assert_eq!(local_group(&[cpu.clone(), gpu]), "gpu1");
+        assert_eq!(local_group(&[cpu]), "cpu", "an embedding row alone is the machine's");
     }
 
     /// The dashboard's types are made from the snapshot's.

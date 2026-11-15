@@ -347,6 +347,45 @@ async fn the_embedding_model_is_not_unloaded_under_a_call() {
     assert_eq!(*recorder.0.lock(), ["embedding/"], "unloaded once the call was done");
 }
 
+/// A request of many texts keeps the model's use for the whole request, not one
+/// per batch: with another model waiting for the room, the model is not unloaded
+/// between two batches (it would be loaded again, waiting for the model that
+/// took its place, and the vectors made so far would be lost to a 503).
+#[tokio::test]
+async fn a_large_request_keeps_the_model_between_its_batches() {
+    let recorder = Arc::new(Recorder::default());
+    let gpu = gpu_with(&recorder);
+    let fake = Fake::gated();
+    let env = env_in(json!([bge(&serve_fake(fake.clone()).await)]), POLICY, gpu, |_| {});
+    let big = tokio::spawn({
+        let (app, token) = (env.app.clone(), env.token.clone());
+        async move { post_to(&app, &token, "/v1/embeddings", &[("x-ai-priority", "user_job")], json!({"model": "bge", "input": texts("a", 40)})).await }
+    });
+    wait_until("the first batch is at the service", || fake.calls().len() == 1).await;
+    // Another model of a more urgent class waits for the room, and holds it once it has it.
+    let gemma = ModelKey::new("g1", "ollama", "gemma4");
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let waiter = tokio::spawn(async move {
+        let used = gpu.use_model(&gemma, LeaseClass::Interactive, Duration::from_secs(30)).await?;
+        let _ = released.await;
+        drop(used);
+        Some(())
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    fake.gate.as_ref().unwrap().add_permits(1);
+    wait_until("the second batch reaches the service while the other model waits", || fake.calls().len() == 2).await;
+    assert!(recorder.0.lock().is_empty(), "the model was not unloaded between the batches");
+    assert!(!waiter.is_finished());
+    fake.gate.as_ref().unwrap().add_permits(100);
+    let (status, _, text) = big.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["data"].as_array().unwrap().len(), 40);
+    wait_until("the waiting model took the room once the request was done", || recorder.0.lock().len() == 1).await;
+    assert_eq!(*recorder.0.lock(), ["embedding/"]);
+    let _ = release.send(());
+    waiter.await.unwrap().unwrap();
+}
+
 /// The search's call keeps its place by class: it goes before a batch use of
 /// another model that is waiting for the room, and behind a use of the
 /// same class that was waiting first (it is queued like any model's).

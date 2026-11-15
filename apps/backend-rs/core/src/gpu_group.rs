@@ -51,6 +51,13 @@ pub fn takes_gpu(url: &str) -> bool {
     crate::config::row_reach(url) != RowReach::HostedApi
 }
 
+/// Whether a row's calls take a device of ours (or of an AI node of ours):
+/// [`takes_gpu`] for its URL, except that an embedding row at a name the URL
+/// cannot place is ours unless it has a key ([`AiEndpoint::is_hosted_api`]).
+pub fn row_takes_gpu(row: &AiEndpoint) -> bool {
+    !row.is_hosted_api()
+}
+
 /// The model an endpoint row is. An LLM row is its model of its server; a
 /// service row has the one its process serves, so it has no model name.
 pub fn endpoint_key(endpoint: &AiEndpoint) -> ModelKey {
@@ -77,7 +84,7 @@ pub async fn use_key_in(groups: &'static GpuGroups, key: &ModelKey, class: Lease
 
 /// A use of the model of a service row (whisper, a reader, a separator).
 pub async fn use_endpoint(endpoint: &AiEndpoint, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
-    if !takes_gpu(&endpoint.url) {
+    if !row_takes_gpu(endpoint) {
         return Ok(ModelHeld(None));
     }
     use_key(&endpoint_key(endpoint), class, wait).await
@@ -104,6 +111,11 @@ pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: Lease
 /// its own words (`ai_service_client::own_api`), by the row's family.
 pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {
     if !crate::ai_backends::traits(&row.service).is_none_or(|traits| traits.unloads(row)) {
+        return;
+    }
+    // A hosted API (an embedding row with a key at a public name) has no model of ours to
+    // unload, and its key stays with it.
+    if row.is_hosted_api() {
         return;
     }
     // Its failure is dropped like the others': the arbiter has asked, and goes on.

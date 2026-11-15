@@ -167,6 +167,10 @@ struct ModelGroup {
     waiting: Vec<Waiter>,
     /// The models being unloaded now; nobody loads another meanwhile.
     evicting: Vec<ModelKey>,
+    /// When each model was last taken out of the table (unloaded for another,
+    /// or forgotten): a status read before that says it is loaded when it no
+    /// longer is ([`ModelTable::observe_loaded`]).
+    left: HashMap<ModelKey, Instant>,
 }
 
 /// What a request is, as the table decides on it.
@@ -369,8 +373,10 @@ impl Evicting<'_> {
             if let Some(group) = groups.get_mut(&self.group) {
                 group.evicting.retain(|key| !self.keys.contains(key));
                 if unloaded {
+                    let now = Instant::now();
                     for key in &self.keys {
                         group.rows.remove(key);
+                        group.left.insert(key.clone(), now);
                     }
                 }
             }
@@ -542,13 +548,42 @@ impl ModelTable {
             let mut groups = self.groups.lock();
             groups.get_mut(&key.group).is_some_and(|group| {
                 let stale = !group.evicting.contains(key) && group.rows.get(key).is_some_and(|row| row.uses.is_empty() && row.last_used < read_at);
-                stale && group.rows.remove(key).is_some()
+                let removed = stale && group.rows.remove(key).is_some();
+                if removed {
+                    group.left.insert(key.clone(), Instant::now());
+                }
+                removed
             })
         };
         if forgotten {
             self.changed.notify_waiters();
         }
         forgotten
+    }
+
+    /// Adds `key` to the table, idle, when its service said, in a status it began
+    /// to read at `read_at`, that the model is loaded and the table has no row of
+    /// it (the router restarted, or a load finished that nobody here asked for):
+    /// what is loaded takes its room whether or not a use asked for it. Not
+    /// for a model that is being unloaded, or that left the table after
+    /// `read_at` (the status was of before). Whether a row was added.
+    fn observe_loaded(&self, key: &ModelKey, read_at: Instant) -> bool {
+        let added = {
+            let mut groups = self.groups.lock();
+            let group = groups.entry(key.group.clone()).or_default();
+            let gone_since = group.left.get(key).is_some_and(|left| *left >= read_at);
+            if group.rows.contains_key(key) || group.evicting.contains(key) || gone_since {
+                false
+            } else {
+                let known = group.sizes.get(key).copied();
+                group.rows.insert(key.clone(), Row::new(Instant::now(), known));
+                true
+            }
+        };
+        if added {
+            self.changed.notify_waiters();
+        }
+        added
     }
 
     /// The size `key` was seen to take. Kept for the model after it is
@@ -682,6 +717,14 @@ impl GpuGroups {
     /// of the service's status began. Whether the model was forgotten.
     pub fn forget_unloaded(&self, key: &ModelKey, read_at: Instant) -> bool {
         self.models.forget_unloaded(key, read_at)
+    }
+
+    /// Adds `key` to the table, idle, when its service says it is loaded and the
+    /// table has no row of it (see [`ModelTable::observe_loaded`]): `read_at`
+    /// is when the reading of the service's status began. Whether a row was
+    /// added.
+    pub fn observe_loaded(&self, key: &ModelKey, read_at: Instant) -> bool {
+        self.models.observe_loaded(key, read_at)
     }
 
     /// States what the models of `group` may take: the device's memory and
@@ -1033,6 +1076,31 @@ mod tests {
         assert!(!gpu.forget_unloaded(&key("qwen"), read_at), "used since the status was read");
         assert!(gpu.is_loaded(&key("qwen")));
         drop(held);
+    }
+
+    /// A model its service says is loaded, and the table has no row of, is added
+    /// idle (a restart of the router, a load nobody here asked for), with the size
+    /// it was seen to take; one already in the table is left as it is; one that
+    /// left the table after the status began to be read is not brought back by
+    /// that status.
+    #[tokio::test(start_paused = true)]
+    async fn a_model_its_service_says_is_loaded_takes_its_room_in_the_table() {
+        let (gpu, recorder) = sized();
+        let read_at = Instant::now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(gpu.observe_loaded(&key("gemma4"), read_at));
+        assert!(gpu.is_loaded(&key("gemma4")));
+        assert_eq!(users(&gpu, "gemma4"), Some(0), "idle");
+        let shown = gpu.snapshot().into_iter().flat_map(|group| group.models).find(|snapshot| snapshot.model == "gemma4").unwrap();
+        assert_eq!(shown.size, Some(6 * GB), "the size it was seen to take");
+        assert!(!gpu.observe_loaded(&key("gemma4"), read_at), "already there");
+        // Its room counts: qwen (8) does not fit beside it (6) and unloads it.
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
+        // It left after this status began to be read: the status is of before.
+        assert!(!gpu.observe_loaded(&key("gemma4"), read_at), "unloaded since");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(gpu.observe_loaded(&key("gemma4"), Instant::now()), "a later status says it is loaded again");
     }
 
     /// A model that is being unloaded is not forgotten by a status (the

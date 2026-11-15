@@ -20,7 +20,7 @@
 //! `embedding_profile` assume it. A row on a hosted API (OpenAI's own endpoint)
 //! is asked the plain OpenAI call, which takes no such field.
 
-use crate::config::{row_reach, AiEndpoint, RowReach};
+use crate::config::AiEndpoint;
 use llm_wire::llm::LlmHttp;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -75,7 +75,7 @@ impl EmbeddingServer {
         if crate::ai_services::family_of(&row.service) != Some(crate::ai_services::Family::Embedding) {
             return None;
         }
-        let hosted = row_reach(&row.url) == RowReach::HostedApi;
+        let hosted = row.is_hosted_api();
         Some(Self {
             client: if hosted { http.external.clone() } else { http.ai.clone() },
             base_url: row.url.trim().trim_end_matches('/').to_string(),
@@ -304,5 +304,9 @@ mod tests {
         let local = EmbeddingServer::for_endpoint(&row("http://127.0.0.1:6900", Some("old")), &http()).unwrap();
         assert!(!local.hosted && local.url("embeddings") == "http://127.0.0.1:6900/v1/embeddings");
         assert_eq!(local.api_key, None, "the embedding service asks for no key");
+        // Our node under a public name, with no key, is not taken for a hosted API: it is asked
+        // `/api/ai/status` and the plain call with its extra field, as a node at a private address is.
+        let named = EmbeddingServer::for_endpoint(&row("http://embed.example.net:6900", None), &http()).unwrap();
+        assert!(!named.hosted && named.url("embeddings") == "http://embed.example.net:6900/v1/embeddings");
     }
 }

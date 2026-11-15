@@ -329,6 +329,10 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
     }
 }
 
+/// What an embedding row at a server that answers 404 to `/api/ai/status` is told:
+/// the row's server is not the embedding service (embedding-not-resident-2026-11-15.md).
+const NOT_AN_EMBEDDING_SERVICE: &str = "this server is not an embedding_service (404 at /api/ai/status): this AI-Router's embedding rows support only its own embedding_service, not a bare llama-server, Ollama or TEI";
+
 pub(crate) async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
     let mut health = Health::new(&row.service, &row.url);
     health.checked_at = Some(now_ms());
@@ -360,7 +364,18 @@ pub(crate) async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
             }
         }
         None if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) => match EmbeddingServer::for_endpoint(row, &probes.llm) {
-            Some(server) => ai_service_state(&mut health, server.probe(PROBE_TIMEOUT).await),
+            Some(server) => {
+                let probe = server.probe(PROBE_TIMEOUT).await;
+                // The embedding service answers `/api/ai/status`; a server that does not (a bare
+                // llama-server, Ollama, TEI) has no such path: say what it is, not only the 404.
+                let not_ours = !row.is_hosted_api() && matches!(&probe.outcome, ProbeOutcome::Refused(status, _) if status.as_u16() == 404);
+                if not_ours {
+                    health.latency_ms = Some(probe.latency_ms);
+                    (Reach::Down, Some(NOT_AN_EMBEDDING_SERVICE.to_string()))
+                } else {
+                    ai_service_state(&mut health, probe)
+                }
+            }
             None => (Reach::Down, Some("not an embedding row".to_string())),
         },
         None => match ai_router_core::ai_service_client::own_api::state_of(&probes.ai, row, PROBE_TIMEOUT).await {
@@ -546,6 +561,25 @@ mod tests {
         refusing.store(true, std::sync::atomic::Ordering::SeqCst);
         let down = probe(&probes, &row).await;
         assert_eq!((down.state, down.error.as_deref()), (Reach::Down, Some("HTTP 503 Service Unavailable")));
+    }
+
+    /// A server that has no `/api/ai/status` (a bare llama-server, Ollama, TEI) is told
+    /// from one that is down: the row says what it is, not only the 404.
+    #[tokio::test]
+    async fn an_embedding_row_at_another_kind_of_server_is_told_so() {
+        let app = axum::Router::new().route("/v1/embeddings", axum::routing::post(|| async { "{}" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let clients = Clients::new(None).unwrap();
+        let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
+        let down = probe(&probes, &row("embedding", &url, None)).await;
+        assert_eq!(down.state, Reach::Down);
+        let said = down.error.unwrap();
+        assert!(said.contains("not an embedding_service") && said.contains("/api/ai/status"), "{said}");
+        // Another service that answers 404 is only a 404.
+        let other = probe(&probes, &row("whisper", &url, None)).await;
+        assert_eq!((other.state, other.error.as_deref()), (Reach::Down, Some("HTTP 404 Not Found")));
     }
 
     fn found_down(url: &str) -> Health {

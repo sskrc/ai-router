@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::{AiEndpoint, LlmModel};
-use ai_router_core::gpu_group::{endpoint_key, llm_key, takes_gpu};
+use ai_router_core::gpu_group::{endpoint_key, llm_key, row_takes_gpu, takes_gpu};
 use ai_router_core::llm_bundles::choose_member;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -102,7 +102,7 @@ fn resolve_row(state: &AppState, policy: &crate::policy::Policy, rows: &[AiEndpo
     if state.liveness.reach_of(&row.service, &row.url) == Reach::Down {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
     }
-    Ok(Resolved { work: Work { key: endpoint_key(row), row: id.to_string(), takes_gpu: takes_gpu(&row.url) }, max_parallel: usize::MAX })
+    Ok(Resolved { work: Work { key: endpoint_key(row), row: id.to_string(), takes_gpu: row_takes_gpu(row) }, max_parallel: usize::MAX })
 }
 
 /// A number the body gave as it is, or what the body left out.

@@ -41,12 +41,13 @@ use crate::config::{Config, GroupConfig};
 use crate::db::Db;
 use ai_router_core::arbiter::gpu::GpuGroups;
 use ai_router_core::config::AiEndpoint;
-use ai_router_core::gpu_group::{endpoint_key, takes_gpu};
+use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu};
 use ai_router_core::gpu_memory::{self, GpuMemory};
 use llm_wire::llm::LlmHttp;
 use llm_wire::ollama::{same_model, Ollama};
 use ai_router_core::ai_service_client::AiService;
-use std::collections::BTreeSet;
+use ai_router_core::arbiter::models::ModelKey;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -77,7 +78,7 @@ pub fn group_memory(group: Option<&GroupConfig>, totals: &[GpuMemory], local: bo
 /// The groups of the rows that use a device of ours: a group of hosted APIs
 /// has none.
 fn device_groups(rows: &[AiEndpoint]) -> BTreeSet<String> {
-    rows.iter().filter(|row| takes_gpu(&row.url)).map(|row| row.group.clone()).collect()
+    rows.iter().filter(|row| row_takes_gpu(row)).map(|row| row.group.clone()).collect()
 }
 
 /// What `rows` and the file say of each group's memory, given to the arbiter.
@@ -100,11 +101,33 @@ pub fn apply_budgets(gpu: &GpuGroups, config: &Config, rows: &[AiEndpoint], tota
     }
 }
 
+/// What the AI services' statuses of one model (one [`ModelKey`]: rows of the
+/// same service in the same group are the same model to the arbiter) said in a
+/// round.
+struct Said {
+    /// Some row said it is loaded.
+    loaded: bool,
+    /// Some row did not say (it did not answer, or its status has no `loaded`):
+    /// the model is not taken to be unloaded.
+    unsure: bool,
+    /// When the first of the readings began.
+    read_at: Instant,
+}
+
 /// Ask the servers of `rows` what their loaded models take, and tell the
 /// arbiter. A server that does not answer, or does not say, tells nothing.
-pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
+///
+/// A model an AI service says is loaded, with no row of it in the table, is
+/// added (idle); one every row of it says is not loaded is taken out (unless
+/// used since the reading began, [`GpuGroups::forget_unloaded`]). Returns the
+/// models of embedding rows that are loaded and say no size while another service
+/// shares their group: a row on the CPU in a group of the GPU's makes the whole
+/// group load one model at a time, so the round says so ([`run`]).
+pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Vec<ModelKey> {
     let mut asked: BTreeSet<String> = BTreeSet::new();
-    for row in rows.iter().filter(|row| takes_gpu(&row.url)) {
+    let mut said: HashMap<ModelKey, Said> = HashMap::new();
+    let mut sizeless: Vec<ModelKey> = Vec::new();
+    for row in rows.iter().filter(|row| row_takes_gpu(row)) {
         if row.is_llm() {
             // One Ollama is asked once, for all its rows.
             if row.service != "ollama" || !asked.insert(row.url.clone()) {
@@ -131,26 +154,45 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
                 gpu.observe_size(&endpoint_key(row), size);
             }
         } else {
+            let key = endpoint_key(row);
             let service = AiService::for_row(http.ai.clone(), row);
             // Before the question: what was used after this moment is not in the answer.
             let read_at = Instant::now();
+            let entry = said.entry(key.clone()).or_insert(Said { loaded: false, unsure: false, read_at });
+            entry.read_at = entry.read_at.min(read_at);
             let Ok(status) = service.status(false, None, ASK_TIMEOUT).await else {
+                entry.unsure = true;
                 continue;
             };
             // A status without `loaded` is not a service saying it let go.
             match status.get("loaded").and_then(serde_json::Value::as_bool) {
-                Some(true) => {}
-                Some(false) => {
-                    gpu.forget_unloaded(&endpoint_key(row), read_at);
+                Some(true) => entry.loaded = true,
+                Some(false) => continue,
+                None => {
+                    entry.unsure = true;
                     continue;
                 }
-                None => continue,
             }
-            if let Some(size) = status.get("vram_bytes").and_then(serde_json::Value::as_u64).filter(|size| *size > 0) {
-                gpu.observe_size(&endpoint_key(row), size);
+            match status.get("vram_bytes").and_then(serde_json::Value::as_u64).filter(|size| *size > 0) {
+                Some(size) => gpu.observe_size(&key, size),
+                None if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) => {
+                    let shared = rows.iter().any(|other| other.group == row.group && other.service != row.service && row_takes_gpu(other));
+                    if shared && !sizeless.contains(&key) {
+                        sizeless.push(key);
+                    }
+                }
+                None => {}
             }
         }
     }
+    for (key, said) in &said {
+        if said.loaded {
+            gpu.observe_loaded(key, said.read_at);
+        } else if !said.unsure {
+            gpu.forget_unloaded(key, said.read_at);
+        }
+    }
+    sizeless
 }
 
 /// The round: the memory of the groups and the sizes of the models, every
@@ -158,6 +200,7 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
 pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config) {
     let mut totals: Vec<GpuMemory> = Vec::new();
     let mut read_at: Option<Instant> = None;
+    let mut warned: HashSet<ModelKey> = HashSet::new();
     loop {
         let table = {
             let db = db.clone();
@@ -170,7 +213,14 @@ pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config)
                     read_at = Some(Instant::now());
                 }
                 apply_budgets(gpu, &config, &rows, &totals, crate::upscale::Upscaler::from_config(&config.upscale).offered());
-                measure(gpu, &rows, &http).await;
+                for key in measure(gpu, &rows, &http).await {
+                    if warned.insert(key.clone()) {
+                        tracing::warn!(
+                            group = %key.group,
+                            "an embedding row that says no VRAM size shares its group with other services: if it runs on the CPU (-ngl 0) put it in a group of its own, or the group loads one model at a time"
+                        );
+                    }
+                }
             }
             Ok(Err(error)) => tracing::error!(%error, "the endpoint table could not be read; the sizes stand"),
             Err(error) => tracing::error!(%error, "reading the endpoint table failed"),
@@ -361,6 +411,68 @@ mod tests {
         drop(uses);
         measure(gpu, &rows, &http).await;
         assert_eq!(models_of(gpu), [("whisper".to_string(), Some(736 << 20))], "the used one is forgotten once it is given back");
+    }
+
+    /// Rows of one service in one group are one model to the arbiter (the key has no
+    /// model name for a service): the model is forgotten only when every row of
+    /// it says it is not loaded. One that says it is, or one that did not answer,
+    /// keeps it.
+    #[tokio::test]
+    async fn rows_of_one_model_are_forgotten_only_when_all_of_them_say_so() {
+        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let (up, down, down_too) = (status_says(true).await, status_says(false).await, status_says(false).await);
+        let table = |other: &str| rows(&json!([
+            {"service": "whisper", "url": other, "id": "a", "group": "gpu1"},
+            {"service": "whisper", "url": down, "id": "b", "group": "gpu1"}
+        ]).to_string());
+        let loaded_then_measured = |rows: Vec<AiEndpoint>| {
+            let http = http.clone();
+            async move {
+                let gpu = gpu();
+                drop(gpu.use_model(&endpoint_key(&rows[0]), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                measure(gpu, &rows, &http).await;
+                gpu.is_loaded(&endpoint_key(&rows[0]))
+            }
+        };
+        assert!(loaded_then_measured(table(&up)).await, "one row says it is loaded: the model is");
+        assert!(!loaded_then_measured(table(&down_too)).await, "every row says it is not: it is forgotten");
+        assert!(loaded_then_measured(table("http://127.0.0.1:9")).await, "one row did not answer: not forgotten");
+    }
+
+    /// A model its service says is loaded, with no row in the table (the router
+    /// restarted, a load nobody here asked for), is added idle with its size, and
+    /// takes its room: the next model that does not fit beside it unloads it.
+    #[tokio::test]
+    async fn a_loaded_model_the_table_does_not_know_is_added() {
+        let url = status_says(true).await;
+        let rows = rows(&json!([{"service": "whisper", "url": url, "id": "w", "group": "gpu1"}]).to_string());
+        let gpu = gpu();
+        gpu.set_budget("gpu1", Some(12 * GB), 0);
+        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        let key = endpoint_key(&rows[0]);
+        assert!(gpu.is_loaded(&key));
+        assert_eq!(models_of(gpu), [("whisper".to_string(), Some(736 << 20))]);
+        assert_eq!(gpu.snapshot()[0].models[0].users, 0, "idle");
+    }
+
+    /// An embedding row that is loaded and says no size, in a group another service
+    /// shares, is named (a row on the CPU in the GPU's group loads the group one
+    /// model at a time); one that says its size, or has its group alone, is not.
+    #[tokio::test]
+    async fn an_embedding_row_without_a_size_in_a_shared_group_is_named() {
+        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let no_size = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": true, "vram_bytes": Value::Null})) }))).await;
+        let sized = status_says(true).await;
+        let named = |embedding_url: &str, group: &str| {
+            rows(&json!([
+                {"service": "embedding", "url": embedding_url, "id": "bge", "group": group},
+                {"service": "ollama", "url": "http://127.0.0.1:9", "model": "gemma4", "id": "chat", "group": "gpu1"}
+            ]).to_string())
+        };
+        assert_eq!(measure(gpu(), &named(&no_size, "gpu1"), &http).await, [ModelKey::new("gpu1", "embedding", "")]);
+        assert!(measure(gpu(), &named(&no_size, "cpu"), &http).await.is_empty(), "a group of its own");
+        assert!(measure(gpu(), &named(&sized, "gpu1"), &http).await.is_empty(), "it says its size");
     }
 
     /// A model used while the status is being read is not in that status: the
