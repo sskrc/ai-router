@@ -194,8 +194,8 @@ can_pull: boolean,
 /**
  * Switching its GPU group lets go of its model (`/api/ai/unload`, or
  * Ollama's `keep_alive: 0`). A line of the family: whether a row of it
- * does is [`Self::unloads`], which an `openai` row's `router_mode` will
- * change (new-backends-2026-11-15.md L1).
+ * does is [`Self::unloads`], which an `openai` row's `router_mode` changes
+ * (new-backends-l1-2026-11-15.md).
  */
 can_unload: boolean, 
 /**
