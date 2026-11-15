@@ -1,5 +1,7 @@
 # D2 の前に分かった、RAG-System と AI-Router のつながり (2026-11-02)
 
+> 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../../plan/open/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
+
 D2 (リポジトリを分ける) の段 1 を始めて測ったこと。**事実だけで、直し方は書かない** (直し方は [ai-router-remaining-2026-11-02.md](../../plan/open/ai-router-remaining-2026-11-02.md) の D2 と、記録 [ai-router-split-2026-11-02.md](../../prs/ai-router-split-2026-11-02.md))。数えたのは始点 `04eb7ba4` の木 (`pre-ai-router-split-2026-11-02`) から。
 
 ## 1. 「`fs` が AI の部品を読む」は、ほとんどが試験の道具

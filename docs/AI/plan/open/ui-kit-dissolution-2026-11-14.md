@@ -65,7 +65,7 @@
 | U4e | 資産から ui-kit を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` の行・`.gitignore`・`vendor-packages.py` の表と試験・`assets-dist.py` の注と試験・CI の step と秘密・`setup/lib/assets.sh` の注・空の `apps/ui-kit/` (作業ツリーの残り)。製品の資産の表が ai-router と ai-chat の 2 つになったことを確かめる | U4d | | | ✅ 2026-11-15 (RAG-System `e5903073`・ESLint の範囲 `8a43ec3c`。`rg UI_KIT` は過去の記録だけ。**vite build は並走の負荷で未確認**。利用者の仕事: 秘密 `UI_KIT_ASSETS_TOKEN` を消す) |
 | **U5** | FM 音源ビューアの方針 (`fm-music-viewer-2026-11-14.md`) の F1 を「RAG-System の拡張子の表に足す」に書き換える | なし (U4a が F1 の前提) | | | ✅ 2026-11-14 (RAG-System `2460f73d`。FM 音源の方針の F1 を「`utils/fileExtensions.ts` に `fmMusic`・`fmMusicShared` を足す」に書き換え、★ を外した) |
 | **U6** | ui-kit のリポジトリをアーカイブする | U2z・U3z・U4e | | 🔑 | |
-| **U7** | 文書の整理 (README・CLAUDE.md・記録・方針の ui-kit の記述・記憶の更新の依頼) | U6 | | | |
+| **U7** | 文書の整理 (README・CLAUDE.md・記録・方針の ui-kit の記述・記憶の更新の依頼) | U6 | | | ✅ 2026-11-15 (記録 `ui-kit-dissolution-u7-2026-11-15.md`。記憶の更新は親の仕事で未) |
 
 ## 順序
 
