@@ -1,10 +1,10 @@
 # AI-Router
 
-AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・ジョブ) を、アプリケーションから分けて出すサーバーです。互換 API と GPU の順番待ちだけを持ち、エージェント (チャットのハーネス) は持ちません。チャットは別のプロダクト [ai-chat](https://github.com/sskrc/ai-chat) で、AI-Router を LLM の行き先の 1 つとして呼びます。
+AI の土台のサーバーです。LLM と AI サービスの振り分け・GPU の割り振りとモデルの載せ下ろし (埋め込みも、ほかのモデルと同じ規則)・ジョブ・Web 検索を、アプリケーションから分けて出します。持つのは互換 API (`/v1/chat/completions`・`/v1/messages`) と、GPU の順番待ち・窓・ファイルの仮置き・AI サービスの API で、**エージェント (チャットのハーネス) は持ちません**。別の機械のエンジン (VOICEVOX・COEIROINK・TripoSR・HyperFlow) の行も指せます (下)。チャットは別のプロダクト [ai-chat](https://github.com/sskrc/ai-chat) で、AI-Router を LLM の行き先の 1 つとして呼びます。
 もとは [RAG-System](https://github.com/sskrc/RAG-System-2) の一部で、2026-11-02 にこのリポジトリへ分けました (経緯は [docs/AI/prs/repo-split-2026-11-02.md](docs/AI/prs/repo-split-2026-11-02.md))。
 呼ぶ側は URL とアクセストークンだけを持ち、ほかのアプリケーションも同じ仕組みで使えます。
 
-何が動くかと API は [docs/ai-router.md](docs/ai-router.md) に、AI の機能の一覧は [docs/ai-features.md](docs/ai-features.md) にあります。チャットの道具の一覧 ([docs/AI_Chat.md](docs/AI_Chat.md)) は、ai-chat のリポジトリへ移す途中です。
+何が動くかと API は [docs/ai-router.md](docs/ai-router.md) に、AI の機能の一覧は [docs/ai-features.md](docs/ai-features.md) にあります。チャットの道具・ハーネス・ターン API は、ai-chat のリポジトリ (`README.md`・`docs/chat-harness.md`・`docs/chat-protocol.md`) にあります。
 
 ## 中身
 

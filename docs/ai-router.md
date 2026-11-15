@@ -1031,9 +1031,16 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 - 選択肢は、呼び手が `capabilities` (巡回で持っている答え) から作ります (行・束の順。落ちている行も載せ、用途を受けられるかを言うとよい)。
 - AI-Router に無い `id` (外れた行) を飛ばして既定に戻す、AI-Router に届かない間は保存した値を見せる、といった扱いは、呼び手が決めます。書き換える移行はしません。
 
-## チャットを置く
+## チャットは ai-chat に分けた
 
-ほかのアプリにチャットを置く手順 (ターン API・短いトークン・呼び手のツール・組み込みツール・chat-ui・SDK) は、チャットのリポジトリ `sskrc/ai-chat` のものです。A1 で、AI-Router からターン API と短いトークンを外しました。AI-Router は、チャットサーバーが LLM を呼ぶ行き先の 1 つで、チャットサーバーは互換 API (`POST /v1/messages` と、拡張の見出し 3 つ) と、ジョブ・ファイルの仮置き・文字起こし・Web 検索の API を呼びます。アプリは、チャットのことを AI-Router に頼まず、チャットサーバーの URL とトークンを持ちます。
+チャット (ハーネス・ターン API・短いトークン・組み込みツール・MCP・`run_code`・chat-ui・SDK) は、別のプロダクト `sskrc/ai-chat` (チャットサーバー) のものです。A1 (2026-11-14) で、AI-Router からターン API (`/v1/turns`)・短いトークン (`airs_`・`POST /v1/session-tokens`)・設定 `[turns]`・`[harness]`・トークンの方針の `tools`・`mcp_servers` を外しました ([chat-product-split-a1-2026-11-14.md](AI/prs/chat-product-split-a1-2026-11-14.md))。チャットの組み込み手順・ターン API の取り決め・ハーネスの動きは、ai-chat のリポジトリの `README.md`・`docs/chat-protocol.md`・`docs/chat-harness.md` にあります。
+
+AI-Router がチャットに出すのは、次の互換 API だけです。アプリは、チャットのことを AI-Router に頼まず、チャットサーバーの URL とトークンを持ちます。チャットサーバーが、結び付けた AI-Router のトークンで次を呼びます。
+
+- LLM: `POST /v1/messages` (Anthropic の形) と `POST /v1/chat/completions` (OpenAI の形)。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events`、応答の `X-AI-Row`、クラスの `X-AI-Priority`)。[POST /v1/chat/completions・POST /v1/messages](#post-v1chatcompletionspost-v1messages)
+- 裏の処理の許可: 窓 (`POST /v1/windows`・`/renew`・`DELETE`)。[窓](#窓)
+- 使えるもの: `GET /v1/capabilities`・`GET /v1/engines`・`GET /v1/models`。
+- 道具が頼む API: ジョブ (`POST /v1/jobs`)・ファイルの仮置き (`/v1/files`)・文字起こし・読み上げ・画像の生成・Web 検索 (`POST /v1/search`)。
 
 ## 予定
 

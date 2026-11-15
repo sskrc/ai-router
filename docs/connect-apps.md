@@ -1,6 +1,6 @@
 # アプリをつなぐ
 
-AI-Router は、AI の機能 (チャットの LLM・埋め込み・OCR・顔・画像埋め込み・文字起こし・読み上げ・音源の分離・高解像度化・画像と音楽の生成・動画と 3D のメッシュの生成) を、**URL とトークン**だけで呼べる形で出します。つなぐアプリは、AI-Router のコンテナには入りません (別のコンテナ、別の機械でもよい)。アプリごとのつなぎ方 (どの設定のキーに書くか) は、アプリの側の文書が正です。ここには、AI-Router の側のことを書きます。
+AI-Router は、AI の機能 (LLM (チャットサーバーも呼び手の 1 つ)・埋め込み・OCR・顔・画像埋め込み・文字起こし・読み上げ・音源の分離・高解像度化・画像と音楽の生成・動画と 3D のメッシュの生成) を、**URL とトークン**だけで呼べる形で出します。つなぐアプリは、AI-Router のコンテナには入りません (別のコンテナ、別の機械でもよい)。アプリごとのつなぎ方 (どの設定のキーに書くか) は、アプリの側の文書が正です。ここには、AI-Router の側のことを書きます。
 
 つなぐのに要るのは、次の 2 つです。
 
@@ -15,8 +15,8 @@ AI-Router は、AI の機能 (チャットの LLM・埋め込み・OCR・顔・�
 
 | 型 | 使い道 | 範囲 |
 | --- | --- | --- |
-| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで)、AI-Router 自身のツール (agent・media・web・generate・code。ファイルと写真のツールはアプリのもの)。確認を飛ばす (`approval_mode: full`) のは、アプリの設定が決める |
-| `index` | アプリの背景のワーカー (インデックスなど) が呼ぶ。信頼の低いプロセスに渡す短い範囲 | モデル・埋め込み・OCR・顔・CLIP・文字起こしだけ。AI-Router のツールもファイルの置き場も、確認を飛ばすこともできない |
+| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで) |
+| `index` | アプリの背景のワーカー (インデックスなど) が呼ぶ。信頼の低いプロセスに渡す短い範囲 | モデル・埋め込み・OCR・顔・CLIP・文字起こしだけ。ファイルの置き場は持てない |
 
 どちらも管理者ではありません。管理 (トークンの発行・エンドポイントの表・束) は管理トークンで行います。方針は [setup/lib/ai-services.sh](../setup/lib/ai-services.sh) の `ai_router_app_policy` と `ai_router_index_policy` にあります。
 
@@ -63,7 +63,7 @@ curl -fsS <URL>/healthz                                                  # 開�
 curl -fsS -H "Authorization: Bearer <トークン>" <URL>/v1/capabilities     # このトークンで使えるもの
 ```
 
-`/v1/capabilities` が、このトークンで使えるモデル・サービス・ツールを答えます。アプリはこれを読んで、AI の機能を答えのとおりに出せます。AI-Router が止まっている間は、アプリの AI の機能が使えないだけで、ほかの機能は動き続けます。
+`/v1/capabilities` が、このトークンで使えるモデル・サービス (と、その死活・上限) を答えます。アプリはこれを読んで、AI の機能を答えのとおりに出せます。AI-Router が止まっている間は、アプリの AI の機能が使えないだけで、ほかの機能は動き続けます。
 
 ## エージェントの CLI をつなぐ
 
