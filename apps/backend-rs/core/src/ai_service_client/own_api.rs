@@ -11,9 +11,9 @@
 //! its model go ([`unload`]: the arbiter's evictor calls it). A family that is not
 //! one of the three has `None`, and the caller goes on with its own way.
 //!
-//! The clients are skeletons until their steps fill them (T1, M1, V1 of the
-//! plan): each answers [`NOT_YET`], so a row of the three is found down and no
-//! call goes to it.
+//! The clients of TripoSR and HyperFlow are skeletons until their steps fill
+//! them (M1, V1 of the plan): each answers [`NOT_YET`], so a row of them is found
+//! down and no call goes to it. The wrapper's is written (T1).
 
 use crate::ai_services::{family_of, Family};
 use crate::config::AiEndpoint;
@@ -88,16 +88,20 @@ mod tests {
     }
 
     /// The three families are asked; every other row is left to its own way.
-    /// The skeletons say they are not written, so a row of them is found down.
+    /// The skeletons that are left say they are not written, so a row of them is found down.
     #[tokio::test]
     async fn only_the_engines_of_their_own_api_are_asked_here() {
         let client = reqwest::Client::new();
         let quick = Duration::from_secs(1);
-        for service in ["tts-wrapper", "triposr", "hyperflow"] {
+        for service in ["triposr", "hyperflow"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert_eq!(state_of(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
             assert_eq!(unload(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
         }
+        // The wrapper's client is written: a row that is not there is found down for its own reason.
+        let row = AiEndpoint::new("tts-wrapper", "http://127.0.0.1:9", "gpu1");
+        assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error != NOT_YET)));
+        assert!(unload(&client, &row, quick).await.is_some_and(|done| done.is_err_and(|error| error != NOT_YET)));
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "whisper", "ollama", "embedding", "nope"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert!(state_of(&client, &row, quick).await.is_none(), "{service}");

@@ -4,35 +4,223 @@
 //! [`super::speech::SpeechEngine`] is the face the routes use, and the wrapper is
 //! its second engine beside `AiService`.
 //!
-//! **A skeleton**: step T1 writes the bodies. The names and the shapes are
-//! settled, the bodies answer [`super::own_api::NOT_YET`] (a row of the
-//! family is then found down, and no call is sent to it). What T1 fills:
-//!
-//! - [`TtsWrapper::state`]: `GET /health` and `GET /engines` (RSS only: no
-//!   `vram_bytes`).
-//! - [`TtsWrapper::voices`]: `GET /speakers?engine=coeiroink` every time, and
-//!   VOICEVOX's only while `GET /engines` says it runs (the last answer is
-//!   kept: `GET /speakers` starts VOICEVOX); the ids written as `voicevox.3`,
-//!   `coeiroink.<style>` (`Voice.id` has no `:`).
-//! - [`TtsWrapper::about`]: made here, the wrapper has no `about`.
+//! - [`TtsWrapper::state`]: `GET /health` (no key, starts no engine: the liveness
+//!   probe) and `GET /engines` (RSS only: no `vram_bytes`).
+//! - [`TtsWrapper::voices`]: **`GET /speakers` without an `engine` starts VOICEVOX**, and so
+//!   does `?engine=voicevox`, so a round that asked it every 15 seconds would keep VOICEVOX
+//!   (and its GPU) up outside the arbiter. COEIROINK's list is read from disk and starts
+//!   nothing: it is asked every time. VOICEVOX's is asked only while `GET /engines` says it
+//!   runs, and the last answer is **remembered** (its speakers do not change until its
+//!   version does) and given while it does not run. A reading in a voice of the form
+//!   `voicevox.<number>` goes to the wrapper whether the list has it or not
+//!   ([`is_voicevox_voice`]): it starts VOICEVOX, and the engine's 404/422 is
+//!   [`is_voice_refusal`]. The ids are written `voicevox.3` and `coeiroink.<style>`
+//!   (`Voice.id` has no `:`).
+//! - [`TtsWrapper::about`]: made here, the wrapper has no `about`. The terms of the
+//!   characters are not the router's to judge: it says that they apply, and whose
+//!   duty it is.
 //! - [`TtsWrapper::speech`]: `POST /tts`, the WAV read up to its limit and checked.
-//! - [`TtsWrapper::unload`]: `POST /unload`, a 409 asked again a few times.
+//! - [`TtsWrapper::unload`]: `POST /unload` (never `force`: it would break another
+//!   caller's reading), a 409 (busy) asked again a few times.
 //!
 //! The wrapper's key (`TTS_API_KEY`, if its operator set one) is the row's `api_key`,
-//! sent as `X-API-Key`; `GET /health` asks none and starts no engine (the liveness
-//! probe). The row's URL is a private address (`Invalid::NeedsPrivateAddress`), and
-//! what comes back is not believed.
+//! sent as `X-API-Key` to the row's URL only (no redirect is followed: the clients
+//! never do). The row's URL is a private address (`Invalid::NeedsPrivateAddress`),
+//! and **nothing it sends is believed**: every body is read up to a limit, the
+//! speakers' numbers and names are checked and cut, and a WAV must be one.
 
-use super::heavy::{EngineAbout, SpeechRequest, Voice};
-use super::own_api::{EngineState, NOT_YET};
+use super::heavy::{Credit, EngineAbout, SpeechRequest, Voice, SPEECH_MAX_BYTES, SPEECH_TEXT_MAX_CHARS};
+use super::own_api::EngineState;
 use crate::http::RowServer;
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 use std::time::Duration;
+
+/// What a refusal of a voice starts with (see [`is_voice_refusal`]).
+pub const VOICE_REFUSED: &str = "the wrapper does not know the voice";
+
+/// The most a list of speakers may be read as (a wrapper with all its characters says some
+/// 100 KB; this is room, not a promise).
+const SPEAKERS_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The most speakers, styles of one speaker and voices kept from a list.
+const SPEAKERS_MAX: usize = 1_000;
+const STYLES_MAX: usize = 64;
+const VOICES_MAX: usize = 2_000;
+const VOICE_NAME_MAX_CHARS: usize = 64;
+const MESSAGE_MAX_CHARS: usize = 1_000;
+const JSON_MAX_BYTES: usize = crate::http::AI_STATUS_MAX_BYTES;
+/// How many times, and after how long, a busy wrapper's `POST /unload` is asked again.
+const UNLOAD_RETRIES: u32 = 3;
+const UNLOAD_WAIT: Duration = Duration::from_secs(5);
+/// The credits the router writes for the wrapper's engines.
+const VOICEVOX_URL: &str = "https://voicevox.hiroshiba.jp/";
+const COEIROINK_URL: &str = "https://coeiroink.com/";
+
+/// What `GET /speakers?engine=voicevox` last said, by the wrapper's URL (the last
+/// answer is what a wrapper that does not run VOICEVOX is given). A few URLs at most.
+static REMEMBERED: LazyLock<Mutex<HashMap<String, Vec<Voice>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const REMEMBERED_URLS_MAX: usize = 64;
+
+/// Forget what was remembered of the wrapper at `base_url` (a test's, whose port
+/// another may be given later).
+pub fn forget_voices(base_url: &str) {
+    REMEMBERED.lock().remove(base_url.trim().trim_end_matches('/'));
+}
+
+/// Whether `id` is a VOICEVOX voice of the form the router writes (`voicevox.<number>`): what
+/// a reading may name though VOICEVOX's list is not known (the engine runs only when asked).
+pub fn is_voicevox_voice(id: &str) -> bool {
+    wrapper_voice(id).is_some_and(|voice| voice.starts_with("voicevox:"))
+}
+
+/// Whether `error` (of [`TtsWrapper::speech`]) is the wrapper saying it does not know the voice.
+pub fn is_voice_refusal(error: &str) -> bool {
+    error.starts_with(VOICE_REFUSED)
+}
+
+/// The wrapper's own name of one of the router's voice ids: `voicevox.3` is `voicevox:3`,
+/// `coeiroink.140` is `coeiroink:140`. Nothing else (a number of up to 10 digits, a `u32`)
+/// is a voice.
+fn wrapper_voice(id: &str) -> Option<String> {
+    let (engine, number) = id.split_once('.')?;
+    if !matches!(engine, "voicevox" | "coeiroink") || number.is_empty() || number.len() > 10 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    number.parse::<u32>().ok().map(|number| format!("{engine}:{number}"))
+}
+
+/// A text for people: no control or direction-changing characters, cut.
+fn clip(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() && !matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        .take(max)
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Detail {
+    detail: Value,
+}
+
+/// A failed reply as one line: the status and FastAPI's `detail`.
+async fn failure(response: reqwest::Response) -> String {
+    let status = response.status().as_u16();
+    let body = crate::http::read_error_body(response).await;
+    let detail = serde_json::from_str::<Detail>(&body).ok().map(|Detail { detail }| match detail {
+        Value::String(text) => text,
+        Value::Array(errors) => errors.first().and_then(|error| error.get("msg")).and_then(Value::as_str).unwrap_or_default().to_string(),
+        _ => String::new(),
+    });
+    match detail.filter(|text| !text.trim().is_empty()) {
+        Some(text) => format!("HTTP {status}: {}", clip(&text, MESSAGE_MAX_CHARS)),
+        None if body.trim().is_empty() => format!("HTTP {status}"),
+        None => format!("HTTP {status}: {}", clip(body.trim(), MESSAGE_MAX_CHARS)),
+    }
+}
+
+fn send_error(error: reqwest::Error) -> String {
+    // reqwest's text names the URL: this goes to the logs and may reach a user.
+    format!("the voice wrapper did not answer: {}", error.without_url())
+}
+
+/// A refused key as a line the screens show (the wrapper's own 401).
+fn refused_key(status: reqwest::StatusCode) -> Option<String> {
+    matches!(status, reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN).then(|| format!("the voice wrapper refused the API key (HTTP {})", status.as_u16()))
+}
+
+/// A 2xx's JSON, read up to `max` bytes.
+async fn json_of<T: serde::de::DeserializeOwned>(response: reqwest::Response, max: usize) -> Result<T, String> {
+    if !response.status().is_success() {
+        return Err(match refused_key(response.status()) {
+            Some(refused) => refused,
+            None => failure(response).await,
+        });
+    }
+    crate::http::read_json_as_capped(response, max).await.map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))
+}
+
+/// What `GET /engines` says that is read here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Running {
+    voicevox: bool,
+    coeiroink: bool,
+    inflight: u64,
+}
+
+impl Running {
+    fn of(body: &Value) -> Self {
+        let running = |engine: &str| body.pointer(&format!("/{engine}/running")).and_then(Value::as_bool) == Some(true);
+        let inflight = ["voicevox", "coeiroink"].iter().filter_map(|engine| body.pointer(&format!("/{engine}/inflight")).and_then(Value::as_u64)).fold(0u64, u64::saturating_add);
+        Self { voicevox: running("voicevox"), coeiroink: running("coeiroink"), inflight }
+    }
+}
+
+/// The voices of one engine's `GET /speakers` list. `engine` is the id's first word; what the
+/// engine says is cut and checked: a style needs a number that fits a `u32` (it is the id), and
+/// VOICEVOX's sung and frame styles are left out (a reading is `talk`).
+fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut voices = Vec::new();
+    let Some(speakers) = speakers.as_array() else {
+        return voices;
+    };
+    'speakers: for speaker in speakers.iter().take(SPEAKERS_MAX) {
+        let who = speaker.get("name").and_then(Value::as_str).map(|name| clip(name, VOICE_NAME_MAX_CHARS)).unwrap_or_default();
+        let Some(styles) = speaker.get("styles").and_then(Value::as_array) else {
+            continue;
+        };
+        for style in styles.iter().take(STYLES_MAX) {
+            let Some(id) = style.get("id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok()) else {
+                continue;
+            };
+            if engine == "voicevox" && style.get("type").is_some_and(|kind| kind.as_str() != Some("talk")) {
+                continue;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            let what = style.get("name").and_then(Value::as_str).map(|name| clip(name, VOICE_NAME_MAX_CHARS)).unwrap_or_default();
+            let name = match (who.is_empty(), what.is_empty()) {
+                (false, false) => clip(&format!("{who} ({what})"), VOICE_NAME_MAX_CHARS),
+                (false, true) => who.clone(),
+                (true, false) => what,
+                (true, true) => format!("{engine} {id}"),
+            };
+            voices.push(Voice { id: format!("{engine}.{id}"), name, lang: "ja".to_string() });
+            if voices.len() >= VOICES_MAX {
+                break 'speakers;
+            }
+        }
+    }
+    voices
+}
+
+/// The WAV of a reading, checked: a 16-bit PCM `fmt ` chunk of one or two channels right after
+/// the RIFF header, and a RIFF length that the body has (a stream's `0xFFFFFFFF` is not a whole
+/// sound). The wrapper's `/tts` says this much; anything else is not its sound.
+fn check_wav(bytes: &[u8]) -> Result<(), String> {
+    let not = || "the voice wrapper's speech is not a WAV".to_string();
+    if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" || &bytes[12..16] != b"fmt " {
+        return Err(not());
+    }
+    let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let (riff, fmt_size, tag, channels, rate, bits) = (word(4), word(16), half(20), half(22), word(24), half(34));
+    if riff < 36 || u64::from(riff) + 8 > bytes.len() as u64 || fmt_size < 16 || tag != 1 || !(1..=2).contains(&channels) || bits != 16 || !(8_000..=192_000).contains(&rate) {
+        return Err(not());
+    }
+    Ok(())
+}
 
 /// The wrapper at a row's URL, asked with the row's key (a proxy in front of
 /// it may check one; the wrapper reads none).
 #[derive(Debug, Clone)]
 pub struct TtsWrapper {
     server: RowServer,
+    unload_wait: Duration,
 }
 
 impl TtsWrapper {
@@ -41,36 +229,195 @@ impl TtsWrapper {
     }
 
     pub fn new(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
-        Self { server: RowServer::x_api_key(client, base_url, api_key) }
+        Self { server: RowServer::x_api_key(client, base_url, api_key), unload_wait: UNLOAD_WAIT }
+    }
+
+    /// How long a busy wrapper's unload waits before it asks again (a test's is short).
+    pub fn with_unload_wait(mut self, wait: Duration) -> Self {
+        self.unload_wait = wait;
+        self
     }
 
     pub fn base_url(&self) -> &str {
         self.server.base_url()
     }
 
-    /// How the wrapper is: up, busy, which engine runs.
-    pub async fn state(&self, _timeout: Duration) -> Result<EngineState, String> {
-        Err(NOT_YET.to_string())
+    async fn get(&self, path: &str, timeout: Duration) -> Result<reqwest::Response, String> {
+        self.server.request(reqwest::Method::GET, path).timeout(timeout).send().await.map_err(send_error)
+    }
+
+    /// `GET /engines`: which engine runs and how much it is asked. It starts nothing.
+    async fn engines(&self, timeout: Duration) -> Result<Running, String> {
+        let body: Value = json_of(self.get("engines", timeout).await?, JSON_MAX_BYTES).await?;
+        Ok(Running::of(&body))
+    }
+
+    /// `GET /health`, which asks no key and starts no engine; `{"ok": true}` or it is not the wrapper.
+    async fn health(&self, timeout: Duration) -> Result<(), String> {
+        let response = self.get("health", timeout).await?;
+        if !response.status().is_success() {
+            return Err(failure(response).await);
+        }
+        let body: Value = crate::http::read_json_as_capped(response, JSON_MAX_BYTES).await.map_err(|error| format!("unexpected reply from the voice wrapper: {error}"))?;
+        match body.get("ok").and_then(Value::as_bool) {
+            Some(true) => Ok(()),
+            _ => Err("the voice wrapper says it is not well".to_string()),
+        }
+    }
+
+    /// How the wrapper is: up, busy, which engine runs. Its model is loaded when an engine runs;
+    /// it does not say what that takes of the device.
+    pub async fn state(&self, timeout: Duration) -> Result<EngineState, String> {
+        let (health, engines) = tokio::join!(self.health(timeout), self.engines(timeout));
+        health?;
+        match engines {
+            Ok(running) => Ok(EngineState { busy: Some(running.inflight > 0), loaded: Some(running.voicevox || running.coeiroink), vram_bytes: None }),
+            // It is up with a key it refuses: found down with the cause, as a call would find it.
+            Err(error) if error.contains("refused the API key") => Err(error),
+            // It is up and does not say the rest.
+            Err(_) => Ok(EngineState::default()),
+        }
     }
 
     /// What the router says of the wrapper (it answers nothing of itself): the
     /// credits of VOICEVOX and COEIROINK, and that the characters' own terms apply.
+    /// The terms are not judged here: whoever picks a voice and uses the sound answers for them.
     pub async fn about(&self, _timeout: Duration) -> Result<EngineAbout, String> {
-        Err(NOT_YET.to_string())
+        Ok(EngineAbout {
+            engine: "tts-wrapper".to_string(),
+            version: None,
+            model: None,
+            license: None,
+            credits: vec![
+                Credit { text: "VOICEVOX".to_string(), url: Some(VOICEVOX_URL.to_string()) },
+                Credit { text: "COEIROINK".to_string(), url: Some(COEIROINK_URL.to_string()) },
+                Credit {
+                    text: "Each character has its own terms of use (credit notation, commercial use). The router does not judge them: whoever chooses a voice and uses the sound is responsible for them.".to_string(),
+                    url: None,
+                },
+            ],
+        })
     }
 
-    /// The voices, as `Voice` of the protocol.
-    pub async fn voices(&self, _timeout: Duration) -> Result<Vec<Voice>, String> {
-        Err(NOT_YET.to_string())
+    /// `GET /speakers?engine=<engine>` as a list of voices (or what is wrong with it).
+    async fn speakers(&self, engine: &str, timeout: Duration) -> Result<Vec<Voice>, String> {
+        let body: Value = json_of(self.get(&format!("speakers?engine={engine}"), timeout).await?, SPEAKERS_MAX_BYTES).await?;
+        if !body.is_array() {
+            return Err("unexpected reply from the voice wrapper: the speakers are not a list".to_string());
+        }
+        Ok(voices_of(engine, &body))
     }
 
-    /// The WAV of one piece of text.
-    pub async fn speech(&self, _request: &SpeechRequest<'_>, _timeout: Duration) -> Result<Vec<u8>, String> {
-        Err(NOT_YET.to_string())
+    /// The voices, as `Voice` of the protocol: COEIROINK's (asked every time: read from its
+    /// disk, nothing starts) and then VOICEVOX's (asked only while VOICEVOX runs, else what was
+    /// last said of it; none yet is none). One that cannot be had is left out as long as the other
+    /// gives voices; if neither does and one failed, that is the error.
+    pub async fn voices(&self, timeout: Duration) -> Result<Vec<Voice>, String> {
+        let key = self.base_url().to_string();
+        let (running, coeiroink) = tokio::join!(self.engines(timeout), self.speakers("coeiroink", timeout));
+        let mut failed: Option<String> = None;
+        let mut voices = match coeiroink {
+            Ok(voices) => voices,
+            Err(error) => {
+                failed = Some(error);
+                Vec::new()
+            }
+        };
+        match running {
+            Ok(running) if running.voicevox => match self.speakers("voicevox", timeout).await {
+                Ok(listed) => {
+                    let mut remembered = REMEMBERED.lock();
+                    if remembered.len() >= REMEMBERED_URLS_MAX && !remembered.contains_key(&key) {
+                        if let Some(old) = remembered.keys().next().cloned() {
+                            remembered.remove(&old);
+                        }
+                    }
+                    remembered.insert(key.clone(), listed);
+                }
+                Err(error) => failed = failed.or(Some(error)),
+            },
+            Ok(_) => {}
+            Err(error) => failed = failed.or(Some(error)),
+        }
+        if let Some(known) = REMEMBERED.lock().get(&key) {
+            voices.extend(known.iter().cloned());
+        }
+        voices.truncate(VOICES_MAX);
+        match (voices.is_empty(), failed) {
+            (true, Some(error)) => Err(error),
+            _ => Ok(voices),
+        }
     }
 
-    /// Stop the engine that runs (`POST /unload`, without `force`).
-    pub async fn unload(&self, _timeout: Duration) -> Result<(), String> {
-        Err(NOT_YET.to_string())
+    /// The WAV of one piece of text: `POST /tts` with the text, the voice and the speed (the rest
+    /// as the wrapper has it), the sound read up to [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]).
+    /// The request is checked first (the text's length, the speed, the voice's form).
+    pub async fn speech(&self, request: &SpeechRequest<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
+        let chars = request.text.chars().count();
+        if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
+            return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
+        }
+        if !(0.5..=2.0).contains(&request.speed) {
+            return Err("the speech speed is 0.5 to 2.0".to_string());
+        }
+        let Some(voice) = wrapper_voice(request.voice) else {
+            return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
+        };
+        let body = json!({"text": request.text, "voice": voice, "speed": request.speed});
+        let response = self.server.request(reqwest::Method::POST, "tts").json(&body).timeout(timeout).send().await.map_err(send_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            if let Some(refused) = refused_key(status) {
+                return Err(refused);
+            }
+            let said = failure(response).await;
+            // 404: a style that is not installed; 422: a voice or a text the engine will not take.
+            return Err(match status.as_u16() {
+                404 | 422 => format!("{VOICE_REFUSED}: {said}"),
+                _ => said,
+            });
+        }
+        if response.content_length().is_some_and(|length| length > SPEECH_MAX_BYTES) {
+            return Err("the speech is larger than its limit".to_string());
+        }
+        let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+        let sound = crate::http::read_capped(response, SPEECH_MAX_BYTES as usize).await?;
+        if sound.truncated {
+            return Err("the speech is larger than its limit".to_string());
+        }
+        if !super::heavy::OutputShape::Wav.accepts(&content_type, &sound.bytes) {
+            return Err("the voice wrapper's speech is not a WAV".to_string());
+        }
+        check_wav(&sound.bytes)?;
+        Ok(sound.bytes)
+    }
+
+    /// Stop the engines that run (`POST /unload`, without `force`). A 409 says an engine is at
+    /// work for another caller: it is asked again after [`UNLOAD_WAIT`], at most [`UNLOAD_RETRIES`]
+    /// times, and then let be (`force` would break the other reading).
+    pub async fn unload(&self, timeout: Duration) -> Result<(), String> {
+        let mut busy = String::new();
+        for attempt in 0..=UNLOAD_RETRIES {
+            if attempt > 0 {
+                tokio::time::sleep(self.unload_wait).await;
+            }
+            let response = self.server.request(reqwest::Method::POST, "unload").timeout(timeout).send().await.map_err(send_error)?;
+            let status = response.status();
+            if status.is_success() {
+                return Ok(());
+            }
+            if let Some(refused) = refused_key(status) {
+                return Err(refused);
+            }
+            let said = failure(response).await;
+            if status != reqwest::StatusCode::CONFLICT {
+                return Err(said);
+            }
+            busy = said;
+        }
+        Err(format!("the voice wrapper stayed busy ({busy})"))
     }
 }
+
+#[cfg(test)]
+mod tests;

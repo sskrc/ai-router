@@ -21,7 +21,7 @@ use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MeshEngines,
 use ai_router_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::speech::SpeechEngine;
-use ai_router_core::ai_service_client::{hyperflow, triposr, AiService};
+use ai_router_core::ai_service_client::{hyperflow, triposr, tts_wrapper, AiService};
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::config::AiEndpoint;
 use crate::upscale_models::IMAGE_UPSCALE_MODELS;
@@ -95,7 +95,8 @@ impl Register {
         match (need, self.known(row)) {
             (Need::Picture { side, count }, _) => row.image_side_limit() >= side && row.image_count_limit() >= count,
             (Need::SeparationModel(wanted), Some(Known::Separation(models))) => models.iter().any(|model| model.id == wanted),
-            (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted),
+            // The wrapper's VOICEVOX voices are known only while VOICEVOX runs: one of the form `voicevox.<number>` is its.
+            (Need::Voice(wanted), Some(Known::Speech { voices, .. })) => voices.iter().any(|voice| voice.id == wanted) || (family_of(&row.service) == Some(Family::TtsWrapper) && tts_wrapper::is_voicevox_voice(wanted)),
             (Need::Song { seconds }, Some(Known::Music { capabilities, .. })) => seconds <= capabilities.max_seconds.min(row.music_seconds_limit()),
             _ => true,
         }

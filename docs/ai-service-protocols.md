@@ -273,7 +273,30 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 
 ### `tts-wrapper`: VOICEVOX・COEIROINK のラッパー
 
-(段 T1 が書く。種類は `tts` で、呼び出しは既存の `POST /v1/audio/speech`。)
+系統 `tts-wrapper` の行 (サービス `tts-wrapper`) には、バックエンドは VOICEVOX と COEIROINK を 1 つの HTTP API で扱う**ラッパー** (既定のポート 50031) の API で話します。種類は `tts` で、呼び出しは既存の **`POST /v1/audio/speech`** と、`GET /v1/engines` の声の一覧です。新しい口は足しません。
+
+- **鍵**: 行の「API キー」を **`X-API-Key`** で行の URL にだけ送ります (ラッパーの `TTS_API_KEY` と同じ値)。鍵が無い行は何も付けません。リダイレクトは辿りません。
+- **使う道**:
+
+  | 道 | 使い方 |
+  | --- | --- |
+  | `GET /health` | 死活。認証不要・エンジンを起動しない。`{"ok": true}` なら上がっている |
+  | `GET /engines` | どのエンジンが動いているか・処理中の数 (`busy`・`loaded` に写す)。RSS だけで VRAM は言わないので、大きさは arbiter に渡さない。鍵を断られたら「API キーを断られた」と言って下がる |
+  | `GET /speakers?engine=coeiroink` | COEIROINK の声。ディスクから読むので何も起動しない。巡回のたびに聞く |
+  | `GET /speakers?engine=voicevox` | VOICEVOX の声。**起動してしまう**ので、`GET /engines` が `running` のときだけ聞く |
+  | `POST /tts` | 読み上げ。`text`・`voice`・`speed` だけ送る (ほかは既定)。WAV を 1 つ返す |
+  | `POST /unload` | 動いているエンジンを止める。`force` は付けない |
+
+  `/tts/stream` と `/raw/*` は使いません。長い文は、バックエンドが文で区切って 1 つずつ読み、1 つの WAV に繋ぎます (`speech_text`)。
+
+- **声の `id`**: ラッパーの `voicevox:3` を **`voicevox.3`**、`coeiroink:<uuid>:<スタイル>` と `coeiroink:<スタイル>` を **`coeiroink.<スタイル>`** と書きます (`Voice.id` に `:` が無いため。COEIROINK のスタイル番号はキャラの間で一意)。`name` は `<話者名> (<スタイル名>)` を 64 字まで、`lang` は `ja`。VOICEVOX の歌のスタイル (`type` が `talk` でないもの) は出しません。声は最大 2,000 件で、100 件を超えても (VOICEVOX と COEIROINK の全部) 同じ道で出ます。並びは COEIROINK が先です (VOICEVOX が動いているかで先頭の声が変わらないため)。
+- **VOICEVOX の声の写し**: ラッパーは `GET /speakers` で VOICEVOX を起動します。巡回 (15 秒ごと) がこれを聞くと、arbiter の外で GPU を使い続けるので、**VOICEVOX が動いている間だけ**聞き、**最後の答えをメモリに覚えます** (行の URL ごと)。動いていない間は覚えた分を出します。再起動のあと一度も聞けていない間は COEIROINK の声だけが出ます。
+- **`voicevox.<数>` の形の声**: 読み上げの要求の `voice` が `voicevox.<数>` (数は 10 桁までの `u32`) なら、一覧に無くても**形の検査だけで通し**、一覧を聞かずにラッパーへ送ります (VOICEVOX が起動します)。ラッパーの `404`・`422` は `400 unknown_voice` です。この形でも `coeiroink.<数>` でもない声が一覧に無いときも `400 unknown_voice`。行を選ぶときも、この形の声は `tts-wrapper` の行が引き受けます。
+- **`about`**: ラッパーは答えないので、バックエンドが作ります。`engine: "tts-wrapper"`、`credits` は VOICEVOX と COEIROINK の公式 URL の 2 行と、「キャラクターごとの利用規約がある。選んだ人と生成物を使う人の責任」の 1 行です。
+- **利用規約は呼び手の責任**: VOICEVOX・COEIROINK のキャラクターごとの利用規約 (クレジットの表記・商用の可否・用途の制限) は、キャラによって違い、AI-Router は一律には扱えず、**判断しません**。クレジットを要求の側で足すことも、声を断ることもしません。声を選び、できた音を使う側 (呼び手と運用者) が、キャラごとの規約を読んで従います。行の `license_note` (管理者の言葉) に、使ってよい声の範囲や表記の約束を書いておけます。
+- **GPU**: ラッパーは VRAM を言いません。GPU 版 (`*_DEVICE=gpu`) の行は GPU のグループに、CPU 版の行は**専用のグループ** (例 `voice-cpu`) に入れると、順番待ちの相手になりません (グループは管理者が決めます)。下ろすのは `POST /unload` で、**`409` (他の呼び手が使っている) は 5 秒おきに最大 3 回やり直し**、それでもだめなら諦めます。
+- **信じない**: 応答はどれも上限まで読みます (声の一覧は 4 MiB・ほかは 1 MiB・音は 32 MiB)。声の番号は `u32` に収まる数だけ・同じ番号は 1 つ・名前は 64 字に切り、制御文字と向きを変える文字を除きます。音は、`Content-Type` が WAV で、先頭が `RIFF`・`WAVE`・`fmt `、16 bit の PCM (1〜2 チャンネル)、RIFF の長さが受けた大きさに収まるものだけです (`0xFFFFFFFF` の流れ用のヘッダは断ります)。入力の文は 1〜1,000 字・速さは 0.5〜2.0 を、送る前に検べます。
+- **受けない欄**: ラッパー独自の `pitch`・`intonation`・`volume`・`kana` は、この段では受けません (読み捨てます。要るなら、エンジン独自の欄として後で足します)。
 
 ### `triposr`: 画像から 3D のメッシュ
 

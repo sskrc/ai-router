@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
 use ai_router_core::ai_service_client::speech::SpeechEngine;
-use ai_router_core::ai_service_client::{AiService, SpeechRequest};
+use ai_router_core::ai_service_client::{tts_wrapper, AiService, SpeechRequest, Voice};
 use ai_router_core::transcription::TranscriptionResult;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -165,16 +165,29 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
     let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
-    let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
-    // No voice named is the engine's first.
-    let voice = match &reading.voice {
-        Some(wanted) => voices.iter().find(|voice| &voice.id == wanted).ok_or_else(|| invalid("unknown_voice"))?,
-        None => voices.first().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"))?,
+    // The wrapper's VOICEVOX list is known only while VOICEVOX runs, and asking for it starts it: a voice of the
+    // form `voicevox.<number>` is taken as it is (the wrapper says if it does not know it), and no list is asked.
+    // Any other voice must be of the list. With none named, the first of the list is the voice.
+    let named_voicevox = matches!((&service, &reading.voice), (SpeechEngine::Wrapper(_), Some(wanted)) if tts_wrapper::is_voicevox_voice(wanted));
+    let voice = match (&reading.voice, named_voicevox) {
+        (Some(wanted), true) => Voice { id: wanted.clone(), name: wanted.clone(), lang: "ja".to_string() },
+        (wanted, _) => {
+            let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+            match wanted {
+                Some(wanted) => voices.into_iter().find(|voice| &voice.id == wanted).ok_or_else(|| invalid("unknown_voice"))?,
+                None => voices.into_iter().next().ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"))?,
+            }
+        }
     };
     let mut sounds = Vec::new();
     for piece in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS) {
         let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
-        sounds.push(service.speech(&request, PIECE_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?);
+        // What the wrapper's engine does not know of a voice is the caller's mistake (`unknown_voice`), not the engine's failure.
+        let sound = service.speech(&request, PIECE_TIMEOUT).await.map_err(|error| match tts_wrapper::is_voice_refusal(&error) {
+            true => invalid("unknown_voice"),
+            false => upstream_failed(&call.row, &error),
+        })?;
+        sounds.push(sound);
     }
     let sound = speech_text::join(&sounds).map_err(|error| upstream_failed(&call.row, &error))?;
     let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], sound).into_response();

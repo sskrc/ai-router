@@ -1,0 +1,274 @@
+//! The wrapper's client against the mock of the wrapper (`mock_tts_wrapper`), which counts
+//! how often VOICEVOX was started. No engine runs.
+
+use super::*;
+use crate::ai_service_client::mock_tts_wrapper::{MockTtsWrapper, WrapperBehavior};
+use std::time::Duration;
+
+const QUICK: Duration = Duration::from_secs(5);
+
+fn wrapper(mock: &MockTtsWrapper, key: Option<&str>) -> TtsWrapper {
+    TtsWrapper::new(mock.client(), &mock.url, key).with_unload_wait(Duration::from_millis(10))
+}
+
+fn reading<'a>(text: &'a str, voice: &'a str) -> SpeechRequest<'a> {
+    SpeechRequest { text, voice, speed: 1.0, lang: "ja" }
+}
+
+fn ids(voices: &[Voice]) -> Vec<&str> {
+    voices.iter().map(|voice| voice.id.as_str()).collect()
+}
+
+fn is_token(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
+/// The voices are asked without starting VOICEVOX: while it does not run only COEIROINK's list
+/// (read from disk) is asked; once it runs its list is asked and remembered, and is given again
+/// after it stops, with no request that would start it.
+#[tokio::test]
+async fn the_voices_do_not_start_voicevox_and_its_list_is_remembered() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    for _ in 0..3 {
+        let voices = wrapper.voices(QUICK).await.unwrap();
+        assert_eq!(ids(&voices), ["coeiroink.140", "coeiroink.141"], "VOICEVOX has not been asked: its list is not known");
+    }
+    assert_eq!(mock.voicevox_starts(), 0, "a round must not start VOICEVOX");
+    assert!(mock.seen().iter().filter(|seen| seen.path == "/speakers").all(|seen| seen.query.as_deref() == Some("engine=coeiroink")), "{:?}", mock.seen());
+
+    // Someone starts VOICEVOX: the next round asks its list.
+    mock.start_voicevox();
+    let voices = wrapper.voices(QUICK).await.unwrap();
+    assert_eq!(ids(&voices), ["coeiroink.140", "coeiroink.141", "voicevox.1", "voicevox.2", "voicevox.11", "voicevox.12", "voicevox.21", "voicevox.22"], "the sung styles are left out");
+    assert_eq!(voices[0].name, "Character 0 (のーまる)");
+    assert_eq!((voices[2].name.as_str(), voices[2].lang.as_str()), ("Speaker 0 (ノーマル)", "ja"));
+    assert_eq!(mock.voicevox_starts(), 1);
+
+    // It is stopped (the arbiter's unload): the last answer is given, and nothing is asked of it.
+    wrapper.unload(QUICK).await.unwrap();
+    assert!(!mock.voicevox_running());
+    let asked_before = mock.seen().iter().filter(|seen| seen.query.as_deref() == Some("engine=voicevox")).count();
+    let again = wrapper.voices(QUICK).await.unwrap();
+    assert_eq!(ids(&again), ids(&voices));
+    assert_eq!(mock.seen().iter().filter(|seen| seen.query.as_deref() == Some("engine=voicevox")).count(), asked_before);
+    assert_eq!(mock.voicevox_starts(), 1, "a round did not start it again");
+}
+
+/// More than a hundred voices (VOICEVOX and COEIROINK with all their characters) are all listed,
+/// each with an id the protocol takes and once.
+#[tokio::test]
+async fn more_than_a_hundred_voices_are_listed() {
+    let mock = MockTtsWrapper::start().await;
+    mock.set(WrapperBehavior { voicevox_speakers: 70, coeiroink_speakers: 75, ..Default::default() });
+    mock.start_voicevox();
+    let voices = wrapper(&mock, None).voices(QUICK).await.unwrap();
+    assert_eq!(voices.len(), 140 + 75);
+    assert!(voices.iter().all(|voice| is_token(&voice.id) && voice.name.chars().count() <= 64 && voice.lang == "ja"));
+    let unique: std::collections::HashSet<&str> = ids(&voices).into_iter().collect();
+    assert_eq!(unique.len(), voices.len());
+}
+
+/// What a hostile list says is not believed: an id is a number that fits a `u32` and is once, a name
+/// is cut and has no control or direction marks, and a speaker that is not an object is skipped.
+#[tokio::test]
+async fn a_hostile_list_of_speakers_is_cut_and_checked() {
+    let mock = MockTtsWrapper::start().await;
+    mock.set(WrapperBehavior { hostile_speakers: true, coeiroink_speakers: 0, ..Default::default() });
+    mock.start_voicevox();
+    let voices = wrapper(&mock, None).voices(QUICK).await.unwrap();
+    assert_eq!(ids(&voices), ["voicevox.3", "voicevox.7"], "{voices:?}");
+    for voice in &voices {
+        assert!(voice.name.chars().count() <= 64, "{}", voice.name);
+        assert!(!voice.name.chars().any(|ch| ch.is_control() || ch == '\u{202e}'), "{:?}", voice.name);
+    }
+    assert!(voices.iter().all(|voice| voice.name == "あ".repeat(64)), "{voices:?}");
+}
+
+/// A list that is not a list, or is too large, is an error and not voices.
+#[tokio::test]
+async fn a_reply_that_is_not_a_list_of_speakers_is_an_error() {
+    use axum::routing::get;
+    let app = axum::Router::new()
+        .route("/engines", get(|| async { axum::Json(serde_json::json!({"voicevox": {"running": false}})) }))
+        .route("/speakers", get(|| async { axum::Json(serde_json::json!({"speakers": []})) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = crate::http::Clients::new(None).unwrap().ai;
+    let error = TtsWrapper::new(client, &url, None).voices(QUICK).await.unwrap_err();
+    assert!(error.contains("not a list"), "{error}");
+}
+
+/// COEIROINK's list still comes when `/engines` does not answer (VOICEVOX is then taken as stopped); when
+/// nothing can be had the error is the one that was found.
+#[tokio::test]
+async fn one_list_that_fails_does_not_take_the_other_with_it() {
+    let mock = MockTtsWrapper::start().await;
+    mock.set(WrapperBehavior { engines_fail: true, ..Default::default() });
+    let voices = wrapper(&mock, None).voices(QUICK).await.unwrap();
+    assert_eq!(ids(&voices), ["coeiroink.140", "coeiroink.141"]);
+    assert_eq!(mock.voicevox_starts(), 0);
+    mock.set(WrapperBehavior { engines_fail: true, coeiroink_speakers: 0, ..Default::default() });
+    assert_eq!(wrapper(&mock, None).voices(QUICK).await.unwrap_err(), "HTTP 500", "no voice and a failure is the failure");
+    mock.set(WrapperBehavior { coeiroink_speakers: 0, ..Default::default() });
+    assert_eq!(wrapper(&mock, None).voices(QUICK).await.unwrap(), Vec::new(), "an empty list is an answer");
+    let error = TtsWrapper::new(mock.client(), "http://127.0.0.1:9", None).voices(QUICK).await.unwrap_err();
+    assert!(error.contains("did not answer") && !error.contains("127.0.0.1"), "{error}");
+}
+
+/// The key is the row's, sent as `X-API-Key` to the row's URL and as nothing else; a wrong key
+/// or none is a refusal said as one, and a redirect to another server is not followed with it.
+#[tokio::test]
+async fn the_key_goes_as_x_api_key_to_the_row_only() {
+    let mock = MockTtsWrapper::start_with_key("secret").await;
+    let right = wrapper(&mock, Some(" secret "));
+    right.voices(QUICK).await.unwrap();
+    right.state(QUICK).await.unwrap();
+    right.speech(&reading("こんにちは", "coeiroink.140"), QUICK).await.unwrap();
+    right.unload(QUICK).await.unwrap();
+    let seen = mock.seen();
+    assert!(seen.len() >= 6);
+    assert!(seen.iter().all(|seen| seen.x_api_key.as_deref() == Some("secret") && seen.authorization.is_none()), "{seen:?}");
+
+    let wrong = wrapper(&mock, Some("guess"));
+    assert!(wrong.voices(QUICK).await.unwrap_err().contains("refused the API key"));
+    assert!(wrong.state(QUICK).await.unwrap_err().contains("refused the API key"), "the wrapper is up, with a key it refuses");
+    assert!(wrong.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err().contains("refused the API key"));
+    assert!(!is_voice_refusal(&wrong.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err()), "a refused key is not an unknown voice");
+    assert!(wrapper(&mock, None).unload(QUICK).await.unwrap_err().contains("refused the API key"));
+
+    // A server that sends the client elsewhere: the client does not follow, and the other server sees nothing.
+    let other = MockTtsWrapper::start_with_key("secret").await;
+    let target = other.url.clone();
+    let redirecting = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let location = format!("{target}{}", uri.path());
+        async move { (axum::http::StatusCode::TEMPORARY_REDIRECT, [("location", location)]) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, redirecting).await });
+    let redirected = TtsWrapper::new(mock.client(), &url, Some("secret"));
+    assert!(redirected.voices(QUICK).await.is_err());
+    assert!(redirected.speech(&reading("あ", "voicevox.1"), QUICK).await.is_err());
+    assert!(redirected.unload(QUICK).await.is_err());
+    assert!(other.seen().is_empty(), "the key went to another server: {:?}", other.seen());
+}
+
+/// `GET /health` is the probe: it asks no engine to start, and `GET /engines` says whether one
+/// runs and whether it is at work.
+#[tokio::test]
+async fn the_state_is_read_without_starting_an_engine() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    assert_eq!(wrapper.state(QUICK).await.unwrap(), EngineState { busy: Some(false), loaded: Some(false), vram_bytes: None });
+    assert_eq!(mock.voicevox_starts(), 0);
+    mock.start_voicevox();
+    assert_eq!(wrapper.state(QUICK).await.unwrap().loaded, Some(true));
+    // It is up and does not say the rest.
+    mock.set(WrapperBehavior { engines_fail: true, ..Default::default() });
+    assert_eq!(wrapper.state(QUICK).await.unwrap(), EngineState::default());
+    // It says it is not well; or it is not there.
+    mock.set(WrapperBehavior { unwell: true, ..Default::default() });
+    assert!(wrapper.state(QUICK).await.unwrap_err().contains("not well"));
+    assert!(TtsWrapper::new(mock.client(), "http://127.0.0.1:9", None).state(QUICK).await.is_err());
+    // A key is asked by nothing in `/health`: a keyed wrapper's liveness needs none.
+    let keyed = MockTtsWrapper::start_with_key("k").await;
+    keyed.set(WrapperBehavior::default());
+    assert!(TtsWrapper::new(keyed.client(), &keyed.url, None).health(QUICK).await.is_ok());
+}
+
+/// A reading is the wrapper's `POST /tts` with the text, the voice in the wrapper's name and the speed.
+#[tokio::test]
+async fn a_reading_is_a_wav_from_tts() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let wav = wrapper.speech(&SpeechRequest { text: "こんにちは。", voice: "voicevox.3", speed: 1.5, lang: "ja" }, QUICK).await.unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "こんにちは。", "voice": "voicevox:3", "speed": 1.5}));
+    assert_eq!(mock.voicevox_starts(), 1, "a reading starts VOICEVOX, as asked");
+    wrapper.speech(&reading("あ", "coeiroink.141"), QUICK).await.unwrap();
+    assert_eq!(mock.last_tts().unwrap()["voice"], "coeiroink:141");
+}
+
+/// What is not a voice of the router's form never reaches the wrapper, and what the wrapper does not know
+/// (404/422) is the voice's refusal; the text and the speed are checked first.
+#[tokio::test]
+async fn a_voice_must_be_of_the_form_and_the_request_is_checked_first() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    for voice in ["voicevox:3", "voicevox.", "voicevox.-1", "voicevox.+3", "voicevox.3a", "voicevox.99999999999", "voicevox.4294967296", "coeiroink.3.4", "VOICEVOX.3", "../x", "voicevox.３", "voicevox. 3", "other.3", ""] {
+        let error = wrapper.speech(&reading("あ", voice), QUICK).await.unwrap_err();
+        assert!(is_voice_refusal(&error), "{voice}: {error}");
+    }
+    let long = "あ".repeat(SPEECH_TEXT_MAX_CHARS + 1);
+    assert!(wrapper.speech(&reading(&long, "voicevox.1"), QUICK).await.is_err());
+    assert!(wrapper.speech(&reading("", "voicevox.1"), QUICK).await.is_err());
+    for speed in [0.4, 2.1, f32::NAN, f32::INFINITY] {
+        assert!(wrapper.speech(&SpeechRequest { text: "あ", voice: "voicevox.1", speed, lang: "ja" }, QUICK).await.is_err(), "{speed}");
+    }
+    assert_eq!(mock.requests("/tts"), 0, "nothing of the above was sent");
+
+    mock.set(WrapperBehavior { unknown_style: Some(9), ..Default::default() });
+    let error = wrapper.speech(&reading("あ", "voicevox.9"), QUICK).await.unwrap_err();
+    assert!(is_voice_refusal(&error) && error.contains("422"), "{error}");
+
+    assert!(is_voicevox_voice("voicevox.0") && is_voicevox_voice("voicevox.4294967295"));
+    for id in ["coeiroink.3", "voicevox.", "voicevox.x", "voicevox.+3", "voicevox:3", "voicevox.4294967296", "voicevox.03x"] {
+        assert!(!is_voicevox_voice(id), "{id}");
+    }
+}
+
+/// A sound that is not a WAV, is a stream's, is not 16 bit, claims another type or does not stop is not taken.
+#[tokio::test]
+async fn a_sound_that_is_not_a_whole_wav_is_not_taken() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let bad = [
+        WrapperBehavior { not_a_wav: true, ..Default::default() },
+        WrapperBehavior { streaming_wav: true, ..Default::default() },
+        WrapperBehavior { wide_samples: true, ..Default::default() },
+        WrapperBehavior { wrong_content_type: true, ..Default::default() },
+        WrapperBehavior { endless_sound: true, ..Default::default() },
+    ];
+    for behavior in bad {
+        let label = format!("{behavior:?}");
+        mock.set(behavior);
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        assert!(error.contains("not a WAV") || error.contains("larger than its limit"), "{label}: {error}");
+        assert!(!is_voice_refusal(&error), "{label}");
+    }
+    assert!(check_wav(&[0u8; 10]).is_err() && check_wav(&[]).is_err());
+}
+
+/// A busy wrapper (409) is asked again a few times and then let be; `force` is never sent.
+#[tokio::test]
+async fn an_unload_is_asked_again_when_busy_and_never_forced() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    mock.set(WrapperBehavior { unload_conflicts: 2, ..Default::default() });
+    mock.start_voicevox();
+    wrapper.unload(QUICK).await.unwrap();
+    assert_eq!(mock.requests("/unload"), 3);
+    assert!(!mock.voicevox_running());
+    mock.set(WrapperBehavior { unload_conflicts: 10, ..Default::default() });
+    mock.start_voicevox();
+    let error = wrapper.unload(QUICK).await.unwrap_err();
+    assert!(error.contains("busy"), "{error}");
+    assert_eq!(mock.requests("/unload"), 3 + 4, "the first and three more");
+    assert!(mock.voicevox_running(), "it was let be");
+    assert!(mock.seen().iter().filter(|seen| seen.path == "/unload").all(|seen| seen.query.is_none()), "force is not sent");
+}
+
+/// What the router says of the wrapper: two credits with their links and the line that the terms are the characters'.
+#[tokio::test]
+async fn the_router_writes_the_credits_and_leaves_the_terms_to_the_caller() {
+    let mock = MockTtsWrapper::start().await;
+    let about = wrapper(&mock, None).about(QUICK).await.unwrap();
+    assert_eq!(about.engine, "tts-wrapper");
+    let credits: Vec<(&str, Option<&str>)> = about.credits.iter().map(|credit| (credit.text.as_str(), credit.url.as_deref())).collect();
+    assert_eq!(credits[0], ("VOICEVOX", Some("https://voicevox.hiroshiba.jp/")));
+    assert_eq!(credits[1], ("COEIROINK", Some("https://coeiroink.com/")));
+    assert!(credits[2].0.contains("terms of use") && credits[2].0.contains("responsible") && credits[2].1.is_none());
+    assert!(mock.seen().is_empty(), "the wrapper has no about: nothing is asked");
+}

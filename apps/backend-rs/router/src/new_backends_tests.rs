@@ -10,7 +10,7 @@ use crate::testing::{Env, WIDE_FILES};
 use ai_router_core::ai_service_client::mock::{png_bytes, wav_bytes};
 use ai_router_core::ai_service_client::mock_hyperflow::MockHyperflow;
 use ai_router_core::ai_service_client::mock_triposr::MockTriposr;
-use ai_router_core::ai_service_client::mock_tts_wrapper::MockTtsWrapper;
+use ai_router_core::ai_service_client::mock_tts_wrapper::{MockTtsWrapper, WrapperBehavior};
 use ai_router_core::config::AiEndpoint;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -176,16 +176,20 @@ fn an_import_refuses_an_engine_of_its_own_api_at_a_public_address() {
 }
 
 /// A row of an engine of its own API is probed in its own words, by its family,
-/// not with the protocols' `GET /api/ai/status`; the skeletons say they are not
-/// written, so the row is found down, and the engine is sent nothing.
+/// not with the protocols' `GET /api/ai/status`: the wrapper's row is up by `GET /health` (which
+/// starts no engine); the skeletons that are left say they are not written, so their rows are
+/// found down, and their engines are sent nothing.
 #[tokio::test]
 async fn a_row_of_its_own_api_is_probed_by_its_family() {
     let r = rig().await;
     let clients = ai_router_core::http::Clients::new(None).unwrap();
     let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
-    for service in ["tts-wrapper", "triposr", "hyperflow"] {
-        let row = crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == service).unwrap();
-        let health = probe(&probes, &row).await;
+    let row_of = |service: &str| crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == service).unwrap();
+    let health = probe(&probes, &row_of("tts-wrapper")).await;
+    assert_eq!((health.state, health.error.clone(), health.busy, health.loaded), (Reach::Up, None, Some(false), Some(false)));
+    assert_eq!((r.tts.requests("/health"), r.tts.voicevox_starts()), (1, 0), "a probe starts no engine");
+    for service in ["triposr", "hyperflow"] {
+        let health = probe(&probes, &row_of(service)).await;
         assert_eq!(health.state, Reach::Down, "{service}");
         assert!(health.error.as_deref().is_some_and(|error| error.contains("not written")), "{service}: {:?}", health.error);
     }
@@ -197,14 +201,85 @@ async fn a_row_of_its_own_api_is_probed_by_its_family() {
     assert_eq!(probe(&probes, &row).await.state, Reach::Down);
 }
 
-/// A speech request that lands on a wrapper row is not spoken to it in the protocols'
-/// words (`/api/ai/voices`, `/api/ai/speech`): the family picks the client, and
-/// the skeleton's is not written, so the call fails as an upstream failure.
+/// The wrapper's voices of `GET /v1/engines`: found by the round without starting VOICEVOX, COEIROINK's first; once
+/// VOICEVOX runs, its voices are there, and they stay when it stops. More than a hundred are all there, and
+/// the credits are the router's own, with no word of the terms of the characters beyond that they apply.
 #[tokio::test]
-async fn a_reading_by_the_wrapper_is_not_asked_in_the_protocols_words() {
+async fn the_engines_list_the_wrappers_voices_without_starting_voicevox() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
-    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"input": "こんにちは", "model": "voices"})).await;
-    assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"), "{}", answer.text());
-    assert_eq!(r.tts.requests("/api/ai/voices") + r.tts.requests("/api/ai/speech") + r.tts.requests("/api/ai/status"), 0);
+    r.tts.set(WrapperBehavior { voicevox_speakers: 60, coeiroink_speakers: 30, ..Default::default() });
+    for _ in 0..3 {
+        r.env.learn().await;
+    }
+    let answer = r.env.get(&token, "/v1/engines").await.json();
+    let voices = answer["tts"]["voices"].as_array().unwrap();
+    assert_eq!(voices.len(), 30, "COEIROINK's only");
+    assert_eq!(voices[0], json!({"id": "coeiroink.140", "name": "Character 0 (のーまる)", "lang": "ja"}));
+    assert_eq!(r.tts.voicevox_starts(), 0, "three rounds did not start VOICEVOX");
+    let credits: Vec<&str> = answer["tts"]["about"]["credits"].as_array().unwrap().iter().map(|credit| credit["text"].as_str().unwrap()).collect();
+    assert_eq!(&credits[..2], ["VOICEVOX", "COEIROINK"]);
+    assert!(answer["tts"]["about"]["credits"][2]["text"].as_str().unwrap().contains("terms of use"));
+
+    r.tts.start_voicevox();
+    r.env.learn().await;
+    let all = r.env.get(&token, "/v1/engines").await.json();
+    assert_eq!(all["tts"]["voices"].as_array().unwrap().len(), 30 + 120, "the sung styles are left out");
+    let text = all.to_string();
+    assert!(!text.contains("127.0.0.1"), "the wrapper's address is in the answer");
+
+    // It stops (a call asked it to go): the voices stay, and the round asks nothing that would start it.
+    ai_router_core::gpu_group::unload_service(&ai_router_core::http::Clients::new(None).unwrap().ai, &crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == "tts-wrapper").unwrap()).await;
+    assert!(!r.tts.voicevox_running());
+    r.env.learn().await;
+    assert_eq!(r.env.get(&token, "/v1/engines").await.json()["tts"]["voices"].as_array().unwrap().len(), 150);
+    assert_eq!(r.tts.voicevox_starts(), 1);
+}
+
+/// A reading by the wrapper is its `POST /tts` in the wrapper's words (never the protocols'): a voice of the
+/// form `voicevox.<number>` is read without a list (nothing but the reading starts VOICEVOX), a COEIROINK voice is
+/// checked against the list, with none named the first voice reads, and a voice that is neither is 400.
+#[tokio::test]
+async fn a_reading_by_the_wrapper_is_spoken_in_the_wrappers_words() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let say = |body: Value| r.env.post_json(&token, "/v1/audio/speech", &[], body);
+    // Before any round: the list is not known.
+    let first = say(json!({"input": "こんにちは", "model": "voices", "voice": "voicevox.3"})).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    assert_eq!(&first.body[..4], b"RIFF");
+    assert_eq!(r.tts.last_tts().unwrap()["voice"], "voicevox:3");
+    assert_eq!((r.tts.requests("/speakers"), r.tts.voicevox_starts()), (0, 1), "no list was asked: the reading started VOICEVOX itself");
+    let coeiroink = say(json!({"input": "こんにちは", "voice": "coeiroink.141"})).await;
+    assert_eq!(coeiroink.status, StatusCode::OK, "{}", coeiroink.text());
+    assert_eq!(r.tts.last_tts().unwrap()["voice"], "coeiroink:141");
+    let first_voice = say(json!({"input": "こんにちは"})).await;
+    assert_eq!(first_voice.status, StatusCode::OK);
+    assert_eq!(r.tts.last_tts().unwrap()["voice"], "coeiroink:140", "the first of the list");
+    for (voice, why) in [("coeiroink.999", "not in the list"), ("voicevox.x", "not a number"), ("voicevox:3", "the wrapper's own form"), ("voicevox.99999999999", "a number that is too long"), ("other.1", "not an engine of it")] {
+        let refused = say(json!({"input": "こんにちは", "voice": voice})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"), "{voice} ({why}): {}", refused.text());
+    }
+    assert_eq!(r.tts.requests("/tts"), 3, "the refusals sent the wrapper nothing");
+    // The wrapper does not know a style it is named: the caller's mistake, not the engine's failure.
+    r.tts.set(WrapperBehavior { unknown_style: Some(77), ..Default::default() });
+    let unknown = say(json!({"input": "こんにちは", "voice": "voicevox.77"})).await;
+    assert_eq!((unknown.status, unknown.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"));
+    // A sound that is not one is the engine's failure.
+    r.tts.set(WrapperBehavior { not_a_wav: true, ..Default::default() });
+    let broken = say(json!({"input": "こんにちは", "voice": "voicevox.1"})).await;
+    assert_eq!((broken.status, broken.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
+    assert_eq!(r.tts.requests("/api/ai/voices") + r.tts.requests("/api/ai/speech") + r.tts.requests("/api/ai/status"), 0, "the protocols' words were not used");
+}
+
+/// A long text is read piece by piece and joined into one WAV.
+#[tokio::test]
+async fn a_long_reading_by_the_wrapper_is_joined() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let text = "これは長い文です。".repeat(300);
+    let answer = r.env.post_json(&token, "/v1/audio/speech", &[], json!({"input": text, "voice": "voicevox.1"})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    assert!(r.tts.requests("/tts") >= 2, "{}", r.tts.requests("/tts"));
+    assert!(answer.body.len() > 44 + 2 * 4_800);
 }
