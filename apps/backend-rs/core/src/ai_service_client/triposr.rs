@@ -131,9 +131,12 @@ pub struct MeshRequest<'a> {
 pub enum GenerateError {
     /// 507: the engine ran out of CUDA memory (and let its model go).
     OutOfMemory,
-    /// The request ran out of its time: the engine may be inferring still, with its lock
-    /// (`Triposr::settle_after_timeout` waits for it).
-    TimedOut,
+    /// No answer came (the request ran out of its time, or the connection died) before the engine's
+    /// response began: the engine may be inferring still, with its lock, so the caller waits for it
+    /// (`Triposr::settle_after_timeout`) before it lets go of the engine's turn. The text is for the log.
+    /// An engine that sent a response, whatever came after, was done with the inference: that is
+    /// `Failed`. A connection that could not be made at all reached nothing: `Failed` too.
+    NoAnswer(String),
     /// Anything else; the text goes to the log with the row, not to a caller.
     Failed(String),
 }
@@ -142,7 +145,7 @@ impl std::fmt::Display for GenerateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GenerateError::OutOfMemory => f.write_str("the engine is out of memory"),
-            GenerateError::TimedOut => f.write_str("the engine did not answer in time"),
+            GenerateError::NoAnswer(text) => f.write_str(text),
             GenerateError::Failed(text) => f.write_str(text),
         }
     }
@@ -164,13 +167,23 @@ fn clip(text: &str, max: usize) -> String {
     text.chars().take(max).map(|ch| if ch.is_control() { ' ' } else { ch }).collect()
 }
 
-/// A request that failed: out of its time, or not answered.
-fn request_failed(error: reqwest::Error) -> GenerateError {
-    if error.is_timeout() {
-        GenerateError::TimedOut
+/// The request could not be sent or was not answered (no response began): the engine is not known to
+/// be free, unless the connection was never made.
+fn no_answer(error: reqwest::Error) -> GenerateError {
+    let never_reached = error.is_connect();
+    let text = if error.is_timeout() { "the engine did not answer in time".to_string() } else { send_error(error) };
+    if never_reached {
+        GenerateError::Failed(text)
     } else {
-        GenerateError::Failed(send_error(error))
+        GenerateError::NoAnswer(text)
     }
+}
+
+/// The response began and its body could not be read (out of time, or the connection died): the
+/// engine had finished the inference, whose mesh is what was being sent, so it is free.
+fn body_failed(error: reqwest::Error) -> GenerateError {
+    let text = if error.is_timeout() { "the mesh did not arrive in time".to_string() } else { send_error(error) };
+    GenerateError::Failed(text)
 }
 
 #[derive(Deserialize)]
@@ -229,7 +242,7 @@ impl Triposr {
         Ok(())
     }
 
-    /// After a request that timed out: the engine may be inferring still, and holds its lock, so a
+    /// After a request that got no answer ([`GenerateError::NoAnswer`]): the engine may be inferring still, and holds its lock, so a
     /// caller that lets go of the engine's turn now would let the next job start on top of it. `POST
     /// /unload` waits for the lock (the engine says it waits for an inference to be done), so this is
     /// that call with a long `timeout`: it returns when the engine is free, and leaves its model in RAM.
@@ -266,7 +279,7 @@ impl Triposr {
             .text("remove_background", request.remove_background.to_string())
             .text("foreground_ratio", request.foreground_ratio.to_string());
         on_stage("generating");
-        let mut response = self.server.request(reqwest::Method::POST, "generate").multipart(form).timeout(timeout).send().await.map_err(request_failed)?;
+        let mut response = self.server.request(reqwest::Method::POST, "generate").multipart(form).timeout(timeout).send().await.map_err(no_answer)?;
         on_stage("receiving");
         let status = response.status();
         if status.as_u16() == 507 {
@@ -286,7 +299,7 @@ impl Triposr {
         }
         let mut file = create_new(dest).await.map_err(|error| failed(format!("failed to write the mesh: {error}")))?;
         let mut written = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(request_failed)? {
+        while let Some(chunk) = response.chunk().await.map_err(body_failed)? {
             written += chunk.len() as u64;
             if written > max_bytes {
                 return Err(failed("the mesh is larger than its limit"));

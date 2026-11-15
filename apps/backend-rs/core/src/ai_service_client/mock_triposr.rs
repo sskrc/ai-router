@@ -40,6 +40,8 @@ pub enum MockMesh {
     Oversized(u64),
     /// The connection dies halfway through the body.
     CutMidway,
+    /// The body stops halfway and the connection stays open (a transfer that stalls).
+    StallMidway,
     /// A valid mesh under a content type the engine does not document.
     WrongContentType,
     /// 507: the engine's CUDA memory (it lets its model go).
@@ -275,9 +277,24 @@ fn answer(server: &Arc<Server>, mesh: &MockMesh, format: &str) -> Response {
         MockMesh::CutMidway => {
             let whole = valid_mesh(format);
             let half = whole[..whole.len() / 2].to_vec();
-            let pieces = futures::stream::iter(vec![Ok(axum::body::Bytes::from(half)), Err(std::io::Error::other("the engine died"))]);
+            // The first half is sent (and flushed) before the engine dies.
+            let pieces = futures::StreamExt::chain(
+                futures::stream::iter(vec![Ok(axum::body::Bytes::from(half))]),
+                futures::stream::once(async {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    Err(std::io::Error::other("the engine died"))
+                }),
+            );
             let mut response = mesh_response(ok_type, Body::from_stream(pieces));
             // It said how long the body was, and then did not send it.
+            response.headers_mut().insert(header::CONTENT_LENGTH, whole.len().into());
+            response
+        }
+        MockMesh::StallMidway => {
+            let whole = valid_mesh(format);
+            let half = whole[..whole.len() / 2].to_vec();
+            let pieces = futures::StreamExt::chain(futures::stream::iter(vec![Ok::<_, std::io::Error>(axum::body::Bytes::from(half))]), futures::stream::pending());
+            let mut response = mesh_response(ok_type, Body::from_stream(pieces));
             response.headers_mut().insert(header::CONTENT_LENGTH, whole.len().into());
             response
         }

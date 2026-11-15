@@ -216,3 +216,42 @@ fn a_copy_as_a_png_keeps_the_alpha_or_lays_it_on_a_grey() {
     }
     assert!(!work.path("a.jpg").exists() && !work.path("a.gif").exists() && !work.path("a.png").exists());
 }
+
+/// A picture shrunk to the edge it was told keeps the colour of its transparent edge: the colour that lies under a
+/// transparent pixel (here black) is not pulled in. With the alpha kept, the picture is premultiplied for the shrink and divided
+/// again; laid on a grey, it is laid first and shrunk after.
+#[test]
+fn a_shrunk_copy_does_not_darken_a_transparent_edge() {
+    for (n, under) in [[0u8, 0, 0], [0, 255, 0]].into_iter().enumerate() {
+        let work = Work::new(&format!("copy-edge-{n}"));
+        // 8 by 2: the left half is orange and opaque, the right half transparent (black, or green: what lies under a transparent pixel is nothing to see). Shrunk to 4 by 1, the pixel at the
+        // edge of the two is partly transparent, and its colour is the orange.
+        let mut sprite = RgbaImage::from_pixel(8, 2, Rgba([under[0], under[1], under[2], 0]));
+        for y in 0..2 {
+            for x in 0..4 {
+                sprite.put_pixel(x, y, Rgba([200, 100, 0, 255]));
+            }
+        }
+        let source = encoded(&DynamicImage::ImageRgba8(sprite), ImageFormat::Png);
+
+        let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "4", "--format", "png", "--out", "keep.png"], &source);
+        assert!(ok, "{err}");
+        assert_eq!(out, r#"{"width":4,"height":1}"#);
+        let kept = image::open(work.path("keep.png")).unwrap().to_rgba8();
+        let near = |pixel: &Rgba<u8>, want: [u8; 3], slack: i32| (0..3).all(|c| (i32::from(pixel[c]) - i32::from(want[c])).abs() <= slack);
+        assert_eq!(kept.get_pixel(0, 0).0, [200, 100, 0, 255]);
+        let edge = kept.get_pixel(1, 0);
+        assert!(edge[3] > 0 && edge[3] < 255, "the edge is partly transparent: {edge:?}");
+        assert!(near(edge, [200, 100, 0], 3), "the edge is still orange: {edge:?}");
+        assert_eq!(kept.get_pixel(3, 0)[3], 0);
+
+        let (ok, _, err) = work.run(&["copy", "--fd", "0", "--max-edge", "4", "--format", "png", "--matte", "128", "--out", "flat.png"], &source);
+        assert!(ok, "{err}");
+        let flat = image::open(work.path("flat.png")).unwrap().to_rgb8();
+        assert_eq!(flat.get_pixel(0, 0).0, [200, 100, 0]);
+        // Between the orange and the grey, never darker than either channel's smaller end.
+        let edge = flat.get_pixel(1, 0);
+        assert!((128..=200).contains(&edge[0]) && (100..=128).contains(&edge[1]) && edge[2] <= 128, "{edge:?}");
+        assert!(near(&Rgba([flat.get_pixel(3, 0)[0], flat.get_pixel(3, 0)[1], flat.get_pixel(3, 0)[2], 255]), [128, 128, 128], 1), "{:?}", flat.get_pixel(3, 0));
+    }
+}

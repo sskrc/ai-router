@@ -377,7 +377,7 @@ fn an_obj_names_its_material_files_plainly() {
     }
 }
 
-/// A request that runs out of its time is `TimedOut`, and the engine, which goes on inferring, is waited for:
+/// A request that is not answered in time is `NoAnswer`, and the engine, which goes on inferring, is waited for:
 /// `settle_after_timeout` is that call to `/unload`, which comes when the engine is free.
 #[tokio::test]
 async fn a_timeout_is_waited_out_until_the_engine_is_free() {
@@ -387,7 +387,7 @@ async fn a_timeout_is_waited_out_until_the_engine_is_free() {
     let picture = dir.picture();
     let triposr = engine(&mock, None);
     let outcome = triposr.generate(&ask(&picture, MeshFormat::Glb), &dir.path("late"), 1 << 20, Duration::from_millis(300), |_| {}).await;
-    assert_eq!(outcome, Err(GenerateError::TimedOut));
+    assert!(matches!(&outcome, Err(GenerateError::NoAnswer(text)) if text.contains("in time")), "{outcome:?}");
     assert!(!dir.path("late").exists());
     assert_eq!((mock.in_flight(), mock.started()), (1, 1), "the engine goes on with it");
     assert!(tokio::time::timeout(Duration::from_millis(200), triposr.settle_after_timeout(QUICK)).await.is_err(), "the engine is not free yet");
@@ -396,4 +396,47 @@ async fn a_timeout_is_waited_out_until_the_engine_is_free() {
     assert_eq!((mock.in_flight(), mock.finished()), (0, 1));
     // An engine that could not be waited for is told as a failure.
     assert!(Triposr::new(mock.client(), "http://127.0.0.1:9", None).settle_after_timeout(Duration::from_secs(1)).await.is_err());
+}
+
+/// A connection that dies before any response began is `NoAnswer` too (the engine may be inferring, and
+/// is waited for); an engine that cannot be connected to at all reached nothing, so it is `Failed`.
+#[tokio::test]
+async fn a_connection_that_dies_before_the_response_is_no_answer() {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).await;
+            // Closed without a word.
+            drop(socket);
+        }
+    });
+    let dir = Dir::new();
+    let picture = dir.picture();
+    let client = reqwest::Client::new();
+    let dead = Triposr::new(client.clone(), &url, None).generate(&ask(&picture, MeshFormat::Glb), &dir.path("none"), 1 << 20, QUICK, |_| {}).await;
+    assert!(matches!(dead, Err(GenerateError::NoAnswer(_))), "{dead:?}");
+    assert!(!dir.path("none").exists());
+    let refused = Triposr::new(client, "http://127.0.0.1:9", None).generate(&ask(&picture, MeshFormat::Glb), &dir.path("none"), 1 << 20, QUICK, |_| {}).await;
+    assert!(matches!(refused, Err(GenerateError::Failed(_))), "{refused:?}");
+}
+
+/// Once the engine's response has begun it is done with the inference: a body that stalls (out of time) or is cut,
+/// an HTTP error, and a mesh that is not one are `Failed`, which the caller does not wait out (the engine's model is not
+/// sent to RAM for a slow transfer).
+#[tokio::test]
+async fn a_failure_after_the_response_began_is_not_waited_out() {
+    let mock = MockTriposr::start().await;
+    let dir = Dir::new();
+    let picture = dir.picture();
+    for mesh in [MockMesh::StallMidway, MockMesh::CutMidway, MockMesh::BadRequest, MockMesh::Garbage] {
+        mock.set(TriposrBehavior { mesh: mesh.clone(), ..TriposrBehavior::default() });
+        let outcome = engine(&mock, None).generate(&ask(&picture, MeshFormat::Glb), &dir.path("late"), 1 << 20, Duration::from_millis(400), |_| {}).await;
+        assert!(matches!(&outcome, Err(GenerateError::Failed(_))), "{mesh:?}: {outcome:?}");
+        assert!(!dir.path("late").exists());
+    }
+    assert_eq!(mock.requests("/unload"), 0);
 }

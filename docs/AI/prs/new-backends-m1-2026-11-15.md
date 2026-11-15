@@ -52,3 +52,13 @@
 - **7 (低) 子の変換が順番の中**: 割り切りにして文書に書いた (順番の前に出すには `job_runner::execute` を全種類について変えることになる。1 の事前検査で読めない画像は弾く)。
 - 変異 (追加): (1) 取り消しで要求と競わせる → `a_deleted_job_keeps_the_engine_until_its_request_returns`が落ちた (4a) チャンクの収まる検査を外す・(4b) JSON の構文と空の検査を外す・(4c) 最初のチャンクで走査を打ち切る → 4 件とも試験が落ちた (1 は `a_deleted_job_keeps_the_engine_until_its_request_returns`、4a〜4c は `a_glb_is_walked_chunk_by_chunk_to_the_end`)。
 - 検証 (この直しのあと、origin/main の V1・T1 の直しを取り込んで): `cargo test --workspace --locked --no-fail-fast` 927 件すべて通る (core 406・router 385 ほか)。clippy `-D warnings --all-features --all-targets` 通る。`ai_router_image` の試験 (`tests/image_helper.rs`) は PNG の 1 件を足して通る。`scripts/tests`・doc-links・code-doc-refs 通る。取り込みの衝突は `own_api.rs`・`new_backends_tests.rs`・`job_api.rs` (V1・T1 が骨を埋めたため、残った骨の試験を消し、`mesh` の枝と `video` の枝を両方残した)。
+
+## 2 回目の直し
+
+- **H-1 (中) 能力の表が保持を見ない**: `Liveness::snapshot()` が保持中の URL を up・busy に重ねて返す (内部の発表・差分は重ねない `raw_snapshot`)。`/v1/capabilities`・`/v1/models` は `snapshot()` を読むので同じになる。`a_row_is_not_down_while_the_router_waits_for_its_engine` が capabilities の `mesh-gen` を見る。
+- **H-2 (低〜中) 保持中に始まった巡回**: 保持が切れた時刻を URL ごとに控え (`released`・10 分で捨てる)、巡回の開始時刻より後に切れた URL は、巡回の結果が down でも 1 回は up・busy にする (`finish_round`)。次の巡回 (保持の切れた後に始まる) は見つけたとおり。`liveness::tests::a_round_that_began_during_a_hold_is_not_found_down_for_it` が「保持中に巡回が始まり、完了前に保持が切れる」順序を扱う。
+- **M-3 (低) 縮小で透明の縁が暗くなる**: 子の `copy`。灰の経路は合成してから縮め、alpha を残す経路は (浮動小数で) 前乗算してから縮めて戻す。JPEG の既定は変えない。`a_shrunk_copy_does_not_darken_a_transparent_edge` (8x2 → 4x1。縁が [200,100,0] のまま)。
+- **S-2 (低) 応答の無い失敗**: `GenerateError::TimedOut` を `NoAnswer(text)` にし、`send()` が応答の始まる前に失敗した (時間切れ・接続が切れた) ときを入れる。`run` は時間切れと同じ settle (`/unload`) を待つ。接続できなかった (`is_connect`) ときは何にも届いていないので `Failed`。
+- **S-1 (低) 本文の時間切れ**: 応答が始まったあとの失敗 (本文の時間切れ・途中の切断・HTTP の誤り・形の違い) は `Failed` で、settle しない (推論は終わっている)。モックに `StallMidway` を足し、`a_failure_after_the_response_began_is_not_waited_out` が `/unload` が 1 回も送られないことを見る。
+- 古い `own_api.rs` 冒頭のコメント (骨で NOT_YET) を、3 つとも書けている今に直した。`docs/ai-router.md` の mesh の節と `ai-service-protocols.md` の `triposr` の節に、PNG の透明の扱い・応答が無いとき・保持の扱いを反映した。
+- 変異 (追加 3 件。全部試験が落ちた): H-2 の猶予を外す → `a_round_that_began_during_a_hold_is_not_found_down_for_it`。M-3 の alpha を残す経路の前乗算を外す → `a_shrunk_copy_does_not_darken_a_transparent_edge` (最初の試験は透明の下が黒だけで、前乗算を外しても割り算で偶然合ったので、**透明の下が緑の場合も足して**落ちるようにした)。M-3 の灰の経路を「縮めてから合成」に替える → 同じ試験。

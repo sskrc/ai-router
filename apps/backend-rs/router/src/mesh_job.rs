@@ -34,11 +34,14 @@
 //!   it returns when the engine's request does (an answer, or a cut, or its
 //!   timeout), and only then does the job end, nothing kept. A cancel before
 //!   the request is sent sends nothing.
-//! - **A request that times out** (330 s) does not mean the engine is idle: it may be inferring still,
+//! - **A request that gets no answer** (it times out at 330 s, or the connection dies, before the
+//!   engine's response began) does not mean the engine is idle: it may be inferring still,
 //!   with its lock. The job does not let go of its turn then either: it waits for the engine to be free
 //!   (`Triposr::settle_after_timeout`, a `POST /unload`, which comes when the lock is free; at most
 //!   [`SETTLE_TIMEOUT`]) and only then ends `engine_failed`. An engine that is still busy after that is
-//!   given up on, and the log says so.
+//!   given up on, and the log says so. Once the engine's response has begun it is done with the
+//!   inference, so a body that is slow or cut is not waited for (its model is not sent to RAM for
+//!   a slow transfer); nor is an HTTP error, nor a connection that could not be made.
 //! - **While the request is held** the router does not find the row down if the engine's `/status`
 //!   waits for its lock: `Liveness::hold` makes a row that did not answer up and busy for as long as
 //!   the router's own request to it is open (a new job then waits at the row's slot instead of
@@ -166,7 +169,7 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
     let made = triposr.generate(&request, mesh.path(), mesh_limit(state.files.config().max_file_bytes()), GENERATE_TIMEOUT, |name| stage(state, id, None, name)).await;
     drop(picture);
     // The engine may be inferring still after a timeout; it is waited for before the turn is let go.
-    if made == Err(GenerateError::TimedOut) {
+    if matches!(made, Err(GenerateError::NoAnswer(_))) {
         if let Err(error) = triposr.settle_after_timeout(SETTLE_TIMEOUT).await {
             let said: String = error.chars().filter(|ch| !ch.is_control()).take(200).collect();
             tracing::warn!(row = call.row_id, error = %said, "an engine that timed out was not found free: its turn is let go while it may still be inferring");
@@ -179,7 +182,7 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
     match made {
         Ok(_) => {}
         Err(GenerateError::OutOfMemory) => return Err(Failure::Code("out_of_memory")),
-        Err(error @ GenerateError::TimedOut) => return Err(engine_failed(call, &error.to_string())),
+        Err(GenerateError::NoAnswer(text)) => return Err(engine_failed(call, &text)),
         Err(GenerateError::Failed(text)) => return Err(engine_failed(call, &text)),
     }
     let path = mesh.path().to_path_buf();

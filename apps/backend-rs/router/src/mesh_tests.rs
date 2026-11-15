@@ -316,6 +316,10 @@ async fn a_row_is_not_down_while_the_router_waits_for_its_engine() {
     let liveness = &r.env.state.liveness;
     assert_eq!(liveness.reach_of("triposr", &r.mock.url), crate::liveness::Reach::Up);
     assert_eq!(liveness.health_of("triposr", &r.mock.url).unwrap().busy, Some(true));
+    // What the capabilities say is what a new job finds: the mesh service is up while the router waits for it.
+    let capabilities = r.env.get(&r.token, "/v1/capabilities").await.json();
+    let mesh = capabilities["services"].as_array().unwrap().iter().find(|service| service["kind"] == "mesh-gen").cloned().expect("the mesh kind is listed");
+    assert_eq!((mesh["state"].as_str(), mesh["up"].as_u64()), (Some("up"), Some(1)), "{mesh}");
     let second = r.started(&picture, json!({})).await;
     r.mock.release();
     r.until_started(2).await;

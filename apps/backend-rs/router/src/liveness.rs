@@ -89,7 +89,13 @@ pub struct Liveness {
     /// `POST /generate`), by URL, with how many: an engine that answers its status only between
     /// inferences is not down while we wait for it ([`Liveness::hold`]).
     held: parking_lot::Mutex<std::collections::HashMap<String, usize>>,
+    /// When a held request to a URL was last let go: a round that began while it was held, and ends
+    /// after, may have been given no answer for it, so it is not found down on that round either.
+    released: parking_lot::Mutex<std::collections::HashMap<String, Instant>>,
 }
+
+/// How long the time a request was let go is remembered: far longer than a round.
+const RELEASED_KEPT: Duration = Duration::from_secs(600);
 
 /// A request this router holds open to a server; the server is not found down for as long as it is held.
 pub struct Held {
@@ -106,6 +112,11 @@ impl Drop for Held {
                 held.remove(&self.url);
             }
         }
+        drop(held);
+        let mut released = self.liveness.released.lock();
+        let now = Instant::now();
+        released.retain(|_, at| now.duration_since(*at) < RELEASED_KEPT);
+        released.insert(self.url.clone(), now);
     }
 }
 
@@ -122,7 +133,23 @@ fn same_url(a: &str, b: &str) -> bool {
 }
 
 impl Liveness {
+    /// What the last round found, as the handlers see it: a server that did not answer while this
+    /// router holds a request open to it ([`Self::hold`]) is up and busy (the capabilities and the
+    /// model list say what a new job would find).
     pub fn snapshot(&self) -> Arc<Snapshot> {
+        let found = self.raw_snapshot();
+        if self.held.lock().is_empty() {
+            return found;
+        }
+        let mut servers = found.servers.clone();
+        for health in &mut servers {
+            self.apply_held(health, None);
+        }
+        Arc::new(Snapshot { checked_at: found.checked_at, servers })
+    }
+
+    /// The last round as it was found, with nothing laid over it.
+    fn raw_snapshot(&self) -> Arc<Snapshot> {
         self.snapshot.read().clone()
     }
 
@@ -157,7 +184,7 @@ impl Liveness {
     /// router holds a request open to it ([`Self::hold`]) is up and busy: it answered the request.
     pub fn health_of(&self, service: &str, url: &str) -> Option<Health> {
         let mut health = self.snapshot.read().servers.iter().find(|health| health.service == service && same_url(&health.url, url)).cloned()?;
-        self.apply_held(&mut health);
+        self.apply_held(&mut health, None);
         Some(health)
     }
 
@@ -168,8 +195,12 @@ impl Liveness {
         Held { liveness: self.clone(), url }
     }
 
-    fn apply_held(&self, health: &mut Health) {
-        if health.state == Reach::Down && self.held.lock().contains_key(health.url.trim().trim_end_matches('/')) {
+    /// A server found down is up and busy if a request is held open to it now, or, for a round that began at
+    /// `round_started`, if one was let go since: the round's question may have been left waiting by the engine.
+    fn apply_held(&self, health: &mut Health, round_started: Option<Instant>) {
+        let url = health.url.trim().trim_end_matches('/');
+        let held = self.held.lock().contains_key(url) || round_started.is_some_and(|start| self.released.lock().get(url).is_some_and(|at| *at >= start));
+        if health.state == Reach::Down && held {
             health.state = Reach::Up;
             health.busy = Some(true);
             health.error = None;
@@ -186,7 +217,7 @@ impl Liveness {
     /// round will ask. A server whose state did not change keeps the time it
     /// changed.
     fn publish(&self, mut servers: Vec<Health>, now: i64, round_ended: bool) {
-        let previous = self.snapshot();
+        let previous = self.raw_snapshot();
         for health in &mut servers {
             let before = previous.servers.iter().find(|old| old.service == health.service && same_url(&old.url, &health.url));
             health.changed_at = match before {
@@ -200,13 +231,22 @@ impl Liveness {
         *self.snapshot.write() = Arc::new(Snapshot { checked_at, servers });
     }
 
+    /// A round's results, published: a server found down that this router held a request open to, at any time
+    /// since the round began, is up and busy (the engine may have left the round's question waiting).
+    fn finish_round(&self, mut found: Vec<Health>, round_started: Instant) {
+        for health in &mut found {
+            self.apply_held(health, Some(round_started));
+        }
+        self.publish(found, now_ms(), true);
+    }
+
     /// The tests' round: the server `service` at `url` was found `state`.
     #[cfg(test)]
     pub fn found(&self, service: &str, url: &str, state: Reach) {
         let mut health = Health::new(service, url);
         health.state = state;
         health.checked_at = Some(now_ms());
-        let mut servers = self.snapshot().servers.clone();
+        let mut servers = self.raw_snapshot().servers.clone();
         servers.retain(|old| !(old.service == service && same_url(&old.url, url)));
         servers.push(health);
         self.publish(servers, now_ms(), true);
@@ -267,17 +307,15 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
         // What there is to ask, before anything answered: a row just imported
         // is `unknown`, not missing.
         let asked: Vec<Health> = {
-            let previous = liveness.snapshot();
+            let previous = liveness.raw_snapshot();
             let kept = |service: &str, url: &str| previous.servers.iter().find(|old| old.service == service && same_url(&old.url, url)).cloned().unwrap_or_else(|| Health::new(service, url));
             servers.iter().map(|row| kept(&row.service, &row.url)).chain(search.map(|search| kept(crate::search::LIVENESS_NAME, search.url()))).collect()
         };
         liveness.publish(asked, now_ms(), false);
+        let round_started = Instant::now();
         let (mut found, searched) = tokio::join!(futures::future::join_all(servers.iter().map(|row| probe(&probes, row))), probe_search(search));
         found.extend(searched);
-        for health in &mut found {
-            liveness.apply_held(health);
-        }
-        liveness.publish(found, now_ms(), true);
+        liveness.finish_round(found, round_started);
         // The engines and the LLM servers that answered are asked what they have:
         // after the round is published, so a slow one does not hold the states back.
         let previous = liveness.row_facts();
@@ -505,5 +543,58 @@ mod tests {
         loading.store(true, std::sync::atomic::Ordering::SeqCst);
         let down = probe(&probes, &row).await;
         assert_eq!((down.state, down.error.as_deref()), (Reach::Down, Some("HTTP 503 Service Unavailable")));
+    }
+
+    fn found_down(url: &str) -> Health {
+        let mut health = Health::new("triposr", url);
+        health.state = Reach::Down;
+        health.error = Some("did not answer".to_string());
+        health
+    }
+
+    /// What the handlers read (`snapshot`) is the round with a held request laid over it: the capabilities and
+    /// the model list say a server up and busy while this router waits for it, as the call's own check does; and
+    /// `raw_snapshot` is the round as it was found.
+    #[test]
+    fn the_snapshot_says_up_and_busy_while_a_request_is_held() {
+        let liveness = Arc::new(Liveness::default());
+        liveness.found("triposr", "http://10.0.0.5:8000", Reach::Down);
+        liveness.found("whisper", "http://10.0.0.6:9000", Reach::Down);
+        let reach = |service: &str| liveness.snapshot().servers.iter().find(|health| health.service == service).map(|health| (health.state, health.busy));
+        assert_eq!(reach("triposr"), Some((Reach::Down, None)));
+        let held = liveness.hold("http://10.0.0.5:8000/");
+        assert_eq!(reach("triposr"), Some((Reach::Up, Some(true))));
+        assert_eq!(reach("whisper"), Some((Reach::Down, None)), "only the server held");
+        assert_eq!(liveness.raw_snapshot().servers.iter().find(|health| health.service == "triposr").unwrap().state, Reach::Down, "nothing is written over the round");
+        drop(held);
+        assert_eq!(reach("triposr"), Some((Reach::Down, None)));
+    }
+
+    /// A round that began while a request was held, and ends after it was let go, is not found down for it: the
+    /// engine may have left the round's question waiting. The next round, which began after, stands as it finds.
+    #[test]
+    fn a_round_that_began_during_a_hold_is_not_found_down_for_it() {
+        let liveness = Arc::new(Liveness::default());
+        let url = "http://10.0.0.5:8000";
+        // The round begins, with the request held; the request is let go before the round ends.
+        let held = liveness.hold(url);
+        let begun = Instant::now();
+        drop(held);
+        liveness.finish_round(vec![found_down(url)], begun);
+        assert_eq!(liveness.reach_of("triposr", url), Reach::Up, "the round that was left waiting is not believed");
+        assert_eq!(liveness.health_of("triposr", url).unwrap().busy, Some(true));
+        // A round that begins after the request was let go is believed.
+        std::thread::sleep(Duration::from_millis(5));
+        liveness.finish_round(vec![found_down(url)], Instant::now());
+        assert_eq!(liveness.reach_of("triposr", url), Reach::Down);
+        // A server that was never held is found as it is.
+        liveness.finish_round(vec![found_down("http://10.0.0.9:8000")], begun);
+        assert_eq!(liveness.reach_of("triposr", "http://10.0.0.9:8000"), Reach::Down);
+        // A request held more than once is let go when the last is.
+        let (first, second) = (liveness.hold(url), liveness.hold(url));
+        drop(first);
+        liveness.finish_round(vec![found_down(url)], Instant::now());
+        assert_eq!(liveness.reach_of("triposr", url), Reach::Up);
+        drop(second);
     }
 }

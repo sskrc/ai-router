@@ -270,27 +270,61 @@ fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str, how: CopyAs) -> Resu
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    if image.width().max(image.height()) > max_edge {
-        image = image.resize(max_edge, max_edge, FilterType::Triangle);
-    }
     match how {
         CopyAs::Jpeg => {
-            let rgb = image.to_rgb8();
+            let rgb = shrink(image, max_edge).to_rgb8();
             let file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(local_name(out)?))?;
             rgb.write_with_encoder(JpegEncoder::new_with_quality(BufWriter::new(file), 85))?;
             Ok((rgb.width(), rgb.height()))
         }
         CopyAs::Png => {
-            let kept = if image.color().has_alpha() { DynamicImage::ImageRgba8(image.to_rgba8()) } else { DynamicImage::ImageRgb8(image.to_rgb8()) };
+            let kept = if image.color().has_alpha() { shrunk_with_alpha(&image, max_edge) } else { shrink(DynamicImage::ImageRgb8(image.to_rgb8()), max_edge) };
             write_png(dir, out, &kept)?;
             Ok((kept.width(), kept.height()))
         }
         CopyAs::PngOnGrey(grey) => {
-            let flat = DynamicImage::ImageRgb8(on_grey(&image, grey));
+            // Laid on the grey first, and shrunk after: a transparent edge shrunk with its colour under it
+            // would pull that colour (usually black) into the edge.
+            let flat = shrink(DynamicImage::ImageRgb8(on_grey(&image, grey)), max_edge);
             write_png(dir, out, &flat)?;
             Ok((flat.width(), flat.height()))
         }
     }
+}
+
+/// `image` shrunk to `max_edge` on its longer side, if it is longer.
+fn shrink(image: DynamicImage, max_edge: u32) -> DynamicImage {
+    if image.width().max(image.height()) > max_edge {
+        image.resize(max_edge, max_edge, FilterType::Triangle)
+    } else {
+        image
+    }
+}
+
+/// A picture with an alpha, kept as 8-bit RGBA and shrunk to `max_edge` if it is longer: **premultiplied
+/// first** (in floating point, so a faint alpha loses nothing), shrunk, and divided by the alpha again. Shrunk
+/// as it is, the colour that lies under a transparent pixel (usually black) would be pulled into the edge.
+fn shrunk_with_alpha(image: &DynamicImage, max_edge: u32) -> DynamicImage {
+    if image.width().max(image.height()) <= max_edge {
+        return DynamicImage::ImageRgba8(image.to_rgba8());
+    }
+    let mut float = image.to_rgba32f();
+    for pixel in float.pixels_mut() {
+        let alpha = pixel[3];
+        pixel[0] *= alpha;
+        pixel[1] *= alpha;
+        pixel[2] *= alpha;
+    }
+    let mut small = DynamicImage::ImageRgba32F(float).resize(max_edge, max_edge, FilterType::Triangle).to_rgba32f();
+    for pixel in small.pixels_mut() {
+        let alpha = pixel[3];
+        if alpha > 0.0 {
+            for channel in 0..3 {
+                pixel[channel] = (pixel[channel] / alpha).clamp(0.0, 1.0);
+            }
+        }
+    }
+    DynamicImage::ImageRgba8(DynamicImage::ImageRgba32F(small).to_rgba8())
 }
 
 /// A file of `dir`, read whole (its size is the model's to bound; the decode

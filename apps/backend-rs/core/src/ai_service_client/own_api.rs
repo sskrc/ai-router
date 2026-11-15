@@ -11,16 +11,16 @@
 //! its model go ([`unload`]: the arbiter's evictor calls it). A family that is not
 //! one of the three has `None`, and the caller goes on with its own way.
 //!
-//! The clients of TripoSR and HyperFlow are skeletons until their steps fill
-//! them (M1, V1 of the plan): each answers [`NOT_YET`], so a row of them is found
-//! down and no call goes to it. The wrapper's is written (T1).
+//! All three clients are written (T1, M1, V1 of the plan). A row of one whose engine
+//! is not reached is found down, each in its own words, and no call goes to it.
 
 use crate::ai_services::{family_of, Family};
 use crate::config::AiEndpoint;
 use std::time::Duration;
 
-/// What a client that is not written yet answers. The text goes to the log
-/// with the row, never to a caller.
+/// What a client that is not written yet answers: none is any more, and the tests
+/// use the text to see that no client says it. It goes to the log with the row, never
+/// to a caller.
 pub const NOT_YET: &str = "the client of this engine is not written yet";
 
 /// What an engine of its own API says of itself when asked how it is.
