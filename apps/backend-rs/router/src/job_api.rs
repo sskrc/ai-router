@@ -334,7 +334,13 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
         }
         // The two engines of their own API: what is asked is read by the module of each (steps M1 and V1).
         Kind::Mesh => Work::Mesh { input: input.expect("a mesh has its input"), ask: mesh_job::ask_of(&state, &call, request.params).await? },
-        Kind::Video => Work::Video { input, ask: video_job::ask_of(&state, &call, request.params).await? },
+        Kind::Video => {
+            // Looked at before the job waits: a first picture that cannot be taken is a 400 now, not a failure after the queue.
+            if let Some(picture) = &input {
+                video_job::check_picture(&state, picture).await?;
+            }
+            Work::Video { input, ask: video_job::ask_of(&state, &call, request.params).await? }
+        }
     };
     let ttl_ms = (token.policy.files_ttl_seconds as i64).saturating_mul(1000);
     let record = state.db.run({

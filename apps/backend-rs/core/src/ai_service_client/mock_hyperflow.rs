@@ -53,6 +53,8 @@ pub enum Output {
     ClaimsHuge,
     /// The WebM with no length (chunked).
     NoLength,
+    /// Half of the WebM, then nothing more comes and the connection stays open.
+    Stalls,
     /// A redirect to this address.
     Redirect(String),
 }
@@ -77,8 +79,13 @@ pub struct HyperflowBehavior {
     pub broken_after_making: u32,
     /// `GET /api/jobs` fails.
     pub list_fails: bool,
-    /// Each start makes this many jobs more (another caller's, in the same moment).
+    /// Each start (a refused one too) makes this many jobs more (another caller's, in the same moment:
+    /// `another caller's clip`, seed 1).
     pub bystanders: u32,
+    /// `GET /api/jobs` says what each job was asked (`prompt`, `seed`).
+    pub list_shows_prompts: bool,
+    /// A cancel takes this many answers about the job to end its process: it is `running` until then.
+    pub stop_takes: u32,
     pub url: UrlShape,
     pub output: Output,
 }
@@ -96,6 +103,8 @@ impl Default for HyperflowBehavior {
             broken_after_making: 0,
             list_fails: false,
             bystanders: 0,
+            list_shows_prompts: false,
+            stop_takes: 0,
             url: UrlShape::Own,
             output: Output::Webm,
         }
@@ -106,6 +115,10 @@ struct Job {
     id: String,
     state: &'static str,
     polls: u32,
+    prompt: String,
+    seed: u64,
+    /// A cancel is taking effect: the answers still to give before it is `cancelled`.
+    stopping: Option<u32>,
 }
 
 #[derive(Default)]
@@ -246,11 +259,13 @@ fn admit(server: &Server, headers: &HeaderMap, route: &'static str) -> Result<()
     Ok(())
 }
 
-fn make_job(jobs: &mut Vec<Job>) -> String {
+fn make_job(jobs: &mut Vec<Job>, prompt: &str, seed: u64) -> String {
     let id = format!("{:012x}", 0xab_c000u64 + jobs.len() as u64);
-    jobs.push(Job { id: id.clone(), state: "queued", polls: 0 });
+    jobs.push(Job { id: id.clone(), state: "queued", polls: 0, prompt: prompt.to_string(), seed, stopping: None });
     id
 }
+
+const BYSTANDER_PROMPT: &str = "another caller's clip";
 
 async fn other(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
     let _ = admit(&server, &headers, "other");
@@ -266,6 +281,11 @@ async fn create(State(server): State<Arc<Server>>, headers: HeaderMap, body: axu
         let mut live = server.behavior.lock();
         if live.refuse > 0 {
             live.refuse -= 1;
+            let mut jobs = server.jobs.lock();
+            for _ in 0..live.bystanders {
+                make_job(&mut jobs, BYSTANDER_PROMPT, 1);
+            }
+            drop(jobs);
             let mut response = (StatusCode::from_u16(live.refuse_status).unwrap_or(StatusCode::TOO_MANY_REQUESTS), Json(json!({"error": "busy"}))).into_response();
             if let Some(after) = &live.retry_after {
                 response.headers_mut().insert("retry-after", HeaderValue::from_str(after).unwrap());
@@ -287,9 +307,9 @@ async fn create(State(server): State<Arc<Server>>, headers: HeaderMap, body: axu
             response.headers_mut().insert("retry-after", HeaderValue::from_static("0"));
             return response;
         }
-        let id = make_job(&mut jobs);
+        let id = make_job(&mut jobs, request["prompt"].as_str().unwrap_or_default(), request["seed"].as_u64().unwrap_or(42));
         for _ in 0..behavior.bystanders {
-            make_job(&mut jobs);
+            make_job(&mut jobs, BYSTANDER_PROMPT, 1);
         }
         id
     };
@@ -323,8 +343,14 @@ async fn list(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response
     if server.behavior.lock().list_fails {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    let shows = server.behavior.lock().list_shows_prompts;
     let jobs = server.jobs.lock();
-    let last: Vec<Value> = jobs.iter().rev().take(20).map(|job| json!({"id": job.id, "state": job.state})).collect();
+    let last: Vec<Value> = jobs
+        .iter()
+        .rev()
+        .take(20)
+        .map(|job| if shows { json!({"id": job.id, "state": job.state, "prompt": job.prompt, "seed": job.seed}) } else { json!({"id": job.id, "state": job.state}) })
+        .collect();
     Json(json!({"jobs": last})).into_response()
 }
 
@@ -337,7 +363,15 @@ async fn show(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id): P
     let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "no such job"}))).into_response();
     };
-    if matches!(job.state, "queued" | "running") {
+    if let Some(left) = job.stopping {
+        // The process is ending: it is running until its time is out.
+        if left > 0 {
+            job.stopping = Some(left - 1);
+        } else {
+            job.stopping = None;
+            job.state = "cancelled";
+        }
+    } else if matches!(job.state, "queued" | "running") {
         job.polls += 1;
         job.state = if job.polls < behavior.polls_to_finish {
             "running"
@@ -362,12 +396,18 @@ async fn cancel(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id):
         return refused;
     }
     server.cancels.fetch_add(1, Ordering::SeqCst);
+    let takes = server.behavior.lock().stop_takes;
     let mut jobs = server.jobs.lock();
     let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "no such job"}))).into_response();
     };
     if matches!(job.state, "queued" | "running") {
-        job.state = "cancelled";
+        if takes == 0 {
+            job.state = "cancelled";
+        } else {
+            job.state = "running";
+            job.stopping.get_or_insert(takes);
+        }
         Json(json!({"ok": true})).into_response()
     } else {
         (StatusCode::CONFLICT, Json(json!({"error": "already over"}))).into_response()
@@ -429,6 +469,11 @@ async fn out(State(server): State<Arc<Server>>, headers: HeaderMap, Path(_file):
         Output::ClaimsHuge => {
             let stream = futures::stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from(webm)) }).chain(futures::stream::pending());
             typed(Body::from_stream(stream), Some(8 * 1024 * 1024 * 1024))
+        }
+        Output::Stalls => {
+            let half = webm[..webm.len() / 2].to_vec();
+            let stream = futures::stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from(half)) }).chain(futures::stream::pending());
+            typed(Body::from_stream(stream), Some(webm.len()))
         }
         Output::NoLength => typed(Body::from_stream(futures::stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from(webm)) })), None),
         Output::Redirect(to) => Response::builder().status(StatusCode::FOUND).header("location", to).body(Body::empty()).unwrap(),

@@ -19,8 +19,21 @@ struct Rig {
 }
 
 async fn rig() -> Rig {
+    rig_with(|_| {}).await
+}
+
+/// A rig on a machine where the picture child is not installed.
+async fn rig_without_the_picture_child() -> Rig {
+    rig_with(|serving| {
+        let config = crate::config::UpscaleConfig { helper: Some("/nonexistent/ai_router_image".into()), ..Default::default() };
+        serving.upscale = crate::upscale::Upscaler::from_config(&config);
+    })
+    .await
+}
+
+async fn rig_with(configure: impl FnOnce(&mut crate::completion::Serving)) -> Rig {
     let (video, elsewhere) = (MockHyperflow::start_keyed(KEY).await, MockHyperflow::start_keyed("not-the-rows-key").await);
-    let env = Env::new(json!([{"service": "hyperflow", "url": video.url, "id": "video", "group": "g1", "api_key": KEY, "max_duration": 5, "license_note": "MiniMax H3 Community License"}]));
+    let env = Env::configured(json!([{"service": "hyperflow", "url": video.url, "id": "video", "group": "g1", "api_key": KEY, "max_duration": 5, "license_note": "MiniMax H3 Community License"}]), configure);
     video.set(HyperflowBehavior { polls_to_finish: 1, ..Default::default() });
     Rig { env, video, elsewhere }
 }
@@ -93,6 +106,19 @@ async fn a_first_picture_is_sent_as_a_picture() {
     assert!(sent.starts_with(&[0xFF, 0xD8, 0xFF]) || sent.starts_with(b"\x89PNG"), "a picture, whatever the child made of it");
 }
 
+/// Without the picture child a PNG within the limits goes to the engine as it is.
+#[tokio::test]
+async fn without_the_picture_child_a_png_goes_as_it_is() {
+    let r = rig_without_the_picture_child().await;
+    let token = r.env.token("app", &wide());
+    let png = png_bytes(64, 48);
+    let picture = r.env.upload(&token, "fox.png", &png).await;
+    let id = start(&r, &token, json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "it turns its head"}})).await;
+    assert_eq!(until(&r, &token, &id, &["done", "failed"]).await["state"], "done");
+    let body = r.video.last_body("create").unwrap();
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(body["first"].as_str().unwrap()).unwrap(), png);
+}
+
 /// What the engine cannot take is a 400 with a code before anything is sent, and the engine is never named.
 #[tokio::test]
 async fn what_the_engine_cannot_take_is_refused_before_it_is_asked() {
@@ -118,6 +144,60 @@ async fn what_the_engine_cannot_take_is_refused_before_it_is_asked() {
     }
     let named = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "video", "engine": "hyperflow", "params": {"prompt": "a"}})).await;
     assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"));
+    assert_eq!((r.video.requests("create"), r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len()), (0, 0));
+}
+
+/// A picture's sides are read from its header, without decoding it.
+#[test]
+fn a_pictures_sides_are_read_from_its_header() {
+    use super::picture_size;
+    assert_eq!(picture_size(&png_bytes(64, 48)), Some((64, 48)));
+    let jpeg = |segments: &[&[u8]], height: u16, width: u16| {
+        let mut bytes = vec![0xFF, 0xD8];
+        for segment in segments {
+            bytes.extend_from_slice(&[0xFF, 0xE1]);
+            bytes.extend_from_slice(&((segment.len() + 2) as u16).to_be_bytes());
+            bytes.extend_from_slice(segment);
+        }
+        bytes.extend_from_slice(&[0xFF, 0xC0, 0, 17, 8]);
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        bytes
+    };
+    assert_eq!(picture_size(&jpeg(&[], 480, 640)), Some((640, 480)));
+    assert_eq!(picture_size(&jpeg(&[&[7; 500], &[1; 30]], 4000, 6000)), Some((6000, 4000)), "after the segments in front of it");
+    assert_eq!(picture_size(&jpeg(&[], 0, 640)), None);
+    assert_eq!(picture_size(&jpeg(&[], 480, 640)[..8]), None, "cut");
+    assert_eq!(picture_size(&png_bytes(64, 48)[..20]), None, "cut");
+    assert_eq!(picture_size(b"GIF89a\x01\x00\x01\x00"), None);
+    assert_eq!(picture_size(&[]), None);
+    assert_eq!(picture_size(&[0xFF, 0xD8, 0xFF, 0xFF, 0xFF, 0xFF]), None, "markers that never end do not loop");
+}
+
+/// Where the picture child is not installed, a first picture that cannot be sent is a 400 when the job is
+/// asked for, not a failure after the queue: another form, too many pixels, too many bytes.
+#[tokio::test]
+async fn a_first_picture_that_cannot_be_sent_is_refused_when_asked() {
+    let r = rig_without_the_picture_child().await;
+    assert!(!r.env.state.serving.upscale.pictures_offered());
+    let token = r.env.token("app", &wide());
+    let mut huge = png_bytes(64, 48);
+    huge[16..20].copy_from_slice(&10_000u32.to_be_bytes());
+    huge[20..24].copy_from_slice(&10_000u32.to_be_bytes());
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&[1, 0, 1, 0, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3B]);
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8];
+    jpeg.extend_from_slice(&6000u16.to_be_bytes());
+    jpeg.extend_from_slice(&6000u16.to_be_bytes());
+    jpeg.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    let mut cut = png_bytes(64, 48);
+    cut.truncate(20);
+    for (name, bytes, code) in [("big.png", huge, "image_too_large"), ("a.gif", gif, "unsupported_image"), ("big.jpg", jpeg, "image_too_large"), ("cut.png", cut, "unreadable_image")] {
+        let picture = r.env.upload(&token, name, &bytes).await;
+        let refused = r.env.post_json(&token, "/v1/jobs", &[], json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "it moves"}})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, code), "{name}");
+    }
     assert_eq!((r.video.requests("create"), r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len()), (0, 0));
 }
 

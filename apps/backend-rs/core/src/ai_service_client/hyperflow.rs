@@ -61,12 +61,14 @@ pub const SEED_MAX: u32 = 2_147_483_647;
 pub const FIRST_PICTURE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// The most a finished video may be, in bytes.
 pub const OUTPUT_MAX_BYTES: u64 = 512 * 1024 * 1024;
-/// How long a job may take from its start to its end, the engine's queue (at most
-/// 8 jobs of minutes) included. The engine's own work on one clip is a few minutes.
+/// How long a job may take in all, from the first request to the video being taken: the
+/// waits for a full engine (429, 503), the engine's queue (at most 8 jobs of minutes) and its
+/// own work (a few minutes on one clip) are all in it, as one deadline (`submit` and `await_job`
+/// are given the same instant).
 pub const JOB_MAX_WAIT: Duration = Duration::from_secs(30 * 60);
-/// How long a full or unavailable engine (429, 503) is waited for before the start gives up.
-pub const REFUSED_MAX_WAIT: Duration = Duration::from_secs(30 * 60);
-/// The longest `Retry-After` taken as it is, and the wait when there is none.
+/// The shortest wait before a refused start is sent again (a `Retry-After: 0` does not make a fast loop),
+/// the longest taken as it is, and the wait when there is none.
+pub const RETRY_AFTER_MIN: Duration = Duration::from_secs(1);
 pub const RETRY_AFTER_MAX: Duration = Duration::from_secs(60);
 pub const RETRY_AFTER_DEFAULT: Duration = Duration::from_secs(10);
 /// How long a cancelled job is waited for to stop (the engine ends its `sd-cli` process).
@@ -180,15 +182,11 @@ fn clip(text: &str, max: usize) -> String {
     text.chars().filter(|ch| !ch.is_control()).take(max).collect()
 }
 
-/// The engine's progress as a fraction: a fraction as it is, a percent over 1 up to 100 by 100;
-/// anything else is not one.
+/// The engine's progress as a fraction: a fractional number of 0 to 1 (the spec's unit, as it has
+/// it); anything else (an integer, a percent, text) is not one, since what the field means is not
+/// seen against the real engine and an `1` is as likely 1 % as all of it.
 fn fraction(value: &Value) -> Option<f64> {
-    let number = value.as_f64().filter(|number| number.is_finite() && *number >= 0.0)?;
-    match number {
-        number if number <= 1.0 => Some(number),
-        number if number <= 100.0 => Some(number / 100.0),
-        _ => None,
-    }
+    value.as_f64().filter(|_| value.is_f64()).filter(|number| number.is_finite() && (0.0..=1.0).contains(number))
 }
 
 /// What the engine says of a job (`GET /api/jobs/<id>` and the entries of the list).
@@ -203,6 +201,29 @@ struct JobWire {
     error: Option<Value>,
     #[serde(default)]
     url: Option<String>,
+    /// What the engine's list says a job was asked (not every engine's does).
+    #[serde(default)]
+    prompt: Option<Value>,
+    #[serde(default)]
+    seed: Option<Value>,
+}
+
+/// A job of the engine's list: what is read of it to tell a start's job from another caller's.
+#[derive(Debug, Clone, PartialEq)]
+struct Listed {
+    id: String,
+    state: String,
+    prompt: Option<String>,
+    seed: Option<u64>,
+}
+
+impl Listed {
+    /// Whether the job may be the one `request` made: what the list says it was asked agrees (a list
+    /// that says nothing of it agrees with any, and a prompt the list cut is a prefix).
+    fn may_be(&self, request: &VideoRequest) -> bool {
+        let prompt = self.prompt.as_deref().is_none_or(|said| request.prompt.starts_with(said) || said.starts_with(&request.prompt));
+        prompt && self.seed.is_none_or(|seed| seed == u64::from(request.seed))
+    }
 }
 
 impl JobWire {
@@ -248,9 +269,10 @@ fn send_error(error: reqwest::Error) -> String {
 }
 
 /// How long a refusal asks to be waited: its `Retry-After` in seconds, at most
-/// [`RETRY_AFTER_MAX`]; [`RETRY_AFTER_DEFAULT`] when it says nothing that is one.
+/// [`RETRY_AFTER_MAX`] and at least [`RETRY_AFTER_MIN`]; [`RETRY_AFTER_DEFAULT`] when it says
+/// nothing that is one.
 pub fn retry_wait(header: Option<&str>) -> Duration {
-    header.and_then(|value| value.trim().parse::<u64>().ok()).map_or(RETRY_AFTER_DEFAULT, |seconds| Duration::from_secs(seconds).min(RETRY_AFTER_MAX))
+    header.and_then(|value| value.trim().parse::<u64>().ok()).map_or(RETRY_AFTER_DEFAULT, |seconds| Duration::from_secs(seconds).clamp(RETRY_AFTER_MIN, RETRY_AFTER_MAX))
 }
 
 /// The one path a finished job's video is taken by: `/out/<job id>.webm`, of the
@@ -369,8 +391,8 @@ impl Hyperflow {
         }
     }
 
-    /// `GET /api/jobs`: the engine's last jobs, as (id, state text).
-    async fn recent(&self, timeout: Duration) -> Result<Vec<(String, String)>, String> {
+    /// `GET /api/jobs`: the engine's last jobs.
+    async fn recent(&self, timeout: Duration) -> Result<Vec<Listed>, String> {
         let response = self.request(reqwest::Method::GET, "api/jobs").timeout(timeout).send().await.map_err(send_error)?;
         let listed: Value = json_of(response).await?;
         let entries = match &listed {
@@ -382,26 +404,32 @@ impl Hyperflow {
         for entry in entries.iter().take(LIST_MAX) {
             let wire: JobWire = serde_json::from_value(entry.clone()).map_err(|error| format!("unexpected reply: {error}"))?;
             if is_token(&wire.id, 64) {
-                jobs.push((wire.id, wire.state));
+                let prompt = wire.prompt.as_ref().and_then(Value::as_str).map(str::to_string);
+                jobs.push(Listed { id: wire.id, state: wire.state, prompt, seed: wire.seed.as_ref().and_then(Value::as_u64) });
             }
         }
         Ok(jobs)
     }
 
-    /// A start whose answer is lost: the jobs the engine has that it did not have
-    /// before (`before`, read just before the request). Exactly one that is waiting or
-    /// running is taken to be this start's, and stopped; none is nothing; anything
-    /// else, or no `before`, is not told and stops nothing.
-    async fn find_lost(&self, before: Option<&[(String, String)]>) -> Lost {
+    /// A start whose answer did not come in whole (the request may have been taken): the jobs the
+    /// engine has that it did not have before (`before`, read just before the request) and that
+    /// may be this request's (`Listed::may_be`). Exactly one that is waiting or running is taken
+    /// to be this start's, and stopped, and waited for until it is; none is nothing; anything else,
+    /// or no `before`, is not told and **stops nothing**: a job of another caller that began in
+    /// the same moment is not ours to stop.
+    async fn find_lost(&self, before: Option<&[Listed]>, request: &VideoRequest) -> Lost {
         let Some(before) = before else { return Lost::Unsure("the engine's jobs were not read before the start") };
         let Ok(now) = self.recent(ASK_TIMEOUT).await else { return Lost::Unsure("the engine's jobs could not be read after the start") };
-        let new: Vec<&(String, String)> = now.iter().filter(|(id, state)| !before.iter().any(|(seen, _)| seen == id) && matches!(state.as_str(), "queued" | "running")).collect();
+        let new: Vec<&Listed> = now.iter().filter(|job| !before.iter().any(|seen| seen.id == job.id) && matches!(job.state.as_str(), "queued" | "running") && job.may_be(request)).collect();
         match new.as_slice() {
             [] => Lost::Nothing,
-            [(id, _)] => {
-                let id = id.clone();
+            [job] => {
+                let id = job.id.clone();
                 match self.cancel(&id, ASK_TIMEOUT).await {
-                    Ok(()) => Lost::Stopped(id),
+                    Ok(()) => {
+                        self.settle(&id).await;
+                        Lost::Stopped(id)
+                    }
                     Err(_) => Lost::Unsure("the one new job could not be stopped"),
                 }
             }
@@ -410,8 +438,8 @@ impl Hyperflow {
     }
 
     /// `said` (what went wrong with a start) with what was done about the job it may have made.
-    async fn lost(&self, before: Option<&[(String, String)]>, said: String) -> String {
-        match self.find_lost(before).await {
+    async fn lost(&self, before: Option<&[Listed]>, request: &VideoRequest, said: String) -> String {
+        match self.find_lost(before, request).await {
             Lost::Nothing => said,
             Lost::Stopped(id) => format!("{said}; stopped the job {id} that appeared on the engine"),
             Lost::Unsure(why) => format!("{said}; a job of the engine may be left running ({why})"),
@@ -419,19 +447,20 @@ impl Hyperflow {
     }
 
     /// `POST /api/jobs`: the clip, and the job's id. The start is **never sent twice** after
-    /// an answer that did not come in whole (see the module's words): a refusal that
-    /// says the job was not made (`429`, `503`) is tried again after its `Retry-After`, up
-    /// to [`REFUSED_MAX_WAIT`]; any other `4xx` is the engine's no; anything else that is
-    /// not an id is looked into (`find_lost`) and ends the start.
+    /// an answer that did not come in whole (see the module's words). What says the job was not
+    /// made is not looked into: no connection, a request that could not be built, `3xx`, `4xx`
+    /// (the engine's no), `5xx`; `429` and `503` are tried again after their `Retry-After` (one second
+    /// at least, a minute at most) until `give_up_at`. What may have made the job and did not say its
+    /// id (the connection broke or timed out after the request went, a success with no id) is looked
+    /// into (`find_lost`), and ends the start.
     ///
     /// `cancel` is looked at before a request is sent and in the wait, never in a request that
     /// is on its way: the engine may have made the job already, and its id is in the answer,
     /// so a request dropped there would leave a job nobody can stop. A cancel that comes in a
-    /// request is seen when its answer is in, and the job it made is stopped by its id
-    /// (yue2-turbo-cancel-race-2026-11-01.md).
-    pub async fn submit(&self, request: &VideoRequest, cancel: &CancellationToken) -> Result<String, String> {
+    /// request is seen when its answer is in, and the job it made is stopped by its id and
+    /// waited for until it has stopped (yue2-turbo-cancel-race-2026-11-01.md).
+    pub async fn submit(&self, request: &VideoRequest, cancel: &CancellationToken, give_up_at: tokio::time::Instant) -> Result<String, String> {
         let body = request.body()?;
-        let started = tokio::time::Instant::now();
         loop {
             if cancel.is_cancelled() {
                 return Err("cancelled".to_string());
@@ -446,11 +475,13 @@ impl Hyperflow {
                 .await;
             let sent = match sent {
                 Ok(sent) => sent,
-                Err(error) => return Err(self.lost(before.as_deref(), send_error(error)).await),
+                // Nothing went: the connection was not made, or the request could not be built.
+                Err(error) if error.is_connect() || error.is_builder() => return Err(send_error(error)),
+                Err(error) => return Err(self.lost(before.as_deref(), request, send_error(error)).await),
             };
             let status = sent.status();
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-                if started.elapsed() > REFUSED_MAX_WAIT {
+                if tokio::time::Instant::now() >= give_up_at {
                     return Err(failure(sent).await);
                 }
                 let wait = retry_wait(sent.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok()));
@@ -459,20 +490,16 @@ impl Hyperflow {
                     _ = cancel.cancelled() => return Err("cancelled".to_string()),
                 }
             }
-            if status.is_client_error() {
+            if !status.is_success() {
                 return Err(failure(sent).await);
             }
-            let id = if status.is_success() {
-                json_of::<StartWire>(sent).await.and_then(|start| if is_token(&start.id, 64) { Ok(start.id) } else { Err("the engine sent a job id outside what it documents".to_string()) })
-            } else {
-                Err(failure(sent).await)
-            };
+            let id = json_of::<StartWire>(sent).await.and_then(|start| if is_token(&start.id, 64) { Ok(start.id) } else { Err("the engine sent a job id outside what it documents".to_string()) });
             let id = match id {
                 Ok(id) => id,
-                Err(said) => return Err(self.lost(before.as_deref(), said).await),
+                Err(said) => return Err(self.lost(before.as_deref(), request, said).await),
             };
             if cancel.is_cancelled() {
-                let _ = self.cancel(&id, ASK_TIMEOUT).await;
+                self.stop(&id).await;
                 return Err("cancelled".to_string());
             }
             return Ok(id);
@@ -481,16 +508,24 @@ impl Hyperflow {
 
     /// `GET /api/jobs/<id>`.
     pub async fn job(&self, id: &str, timeout: Duration) -> Result<HyperflowJob, String> {
+        self.job_if_known(id, timeout).await?.ok_or_else(|| "HTTP 404".to_string())
+    }
+
+    /// [`Self::job`], with a job the engine does not know (`404`: it has forgotten it, or it never was) as `None`.
+    async fn job_if_known(&self, id: &str, timeout: Duration) -> Result<Option<HyperflowJob>, String> {
         if !is_token(id, 64) {
             return Err("not a job id".to_string());
         }
         let response = self.request(reqwest::Method::GET, &format!("api/jobs/{id}")).timeout(timeout).send().await.map_err(send_error)?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         let wire: JobWire = json_of(response).await?;
         let job = wire.checked()?;
         if job.id != id {
             return Err("the engine answered for another job".to_string());
         }
-        Ok(job)
+        Ok(Some(job))
     }
 
     /// `POST /api/jobs/<id>/cancel`: a running job's `sd-cli` ends. A job the engine has
@@ -508,16 +543,23 @@ impl Hyperflow {
         }
     }
 
-    /// The job `id` stopped, and waited for until it is over (at most [`CANCEL_SETTLE`]): the
-    /// GPU is the engine's until its process is gone, so the caller does not give the
-    /// device back before.
+    /// The job `id` stopped (a failed request to stop it is not waited on: the caller is giving
+    /// up the job), and waited for until it is over ([`Self::settle`]).
     async fn stop(&self, id: &str) {
         let _ = self.cancel(id, ASK_TIMEOUT).await;
+        self.settle(id).await;
+    }
+
+    /// Waited for, at most [`CANCEL_SETTLE`], until the job `id` is over or the engine does not know it
+    /// (`404`: it has forgotten it, so nothing runs for it): the GPU is the engine's until its
+    /// process is gone, so the caller does not give the device back before.
+    async fn settle(&self, id: &str) {
         let _ = tokio::time::timeout(CANCEL_SETTLE, async {
             loop {
-                match self.job(id, ASK_TIMEOUT).await {
-                    Ok(job) if job.state.is_over() => return,
-                    Ok(_) => {
+                match self.job_if_known(id, ASK_TIMEOUT).await {
+                    Ok(None) => return,
+                    Ok(Some(job)) if job.state.is_over() => return,
+                    Ok(Some(_)) => {
                         let _ = self.cancel(id, ASK_TIMEOUT).await;
                     }
                     Err(_) => {}
@@ -580,9 +622,13 @@ impl Hyperflow {
     /// The video of the done `job` written to `dest`: taken by the one path [`output_path`]
     /// allows, with a `200` that gives its length (no more than `max_bytes`), read no further
     /// than that and no shorter, and kept only when it begins as a WebM does. `dest` is
-    /// removed on any failure.
-    pub async fn fetch_output(&self, job: &HyperflowJob, dest: &Path, max_bytes: u64) -> Result<u64, String> {
-        let fetched = self.fetch_into(job, dest, max_bytes).await;
+    /// removed on any failure, and on a `cancel` (the engine runs nothing for the job any more,
+    /// so the caller is let go at once: the answer is `cancelled`).
+    pub async fn fetch_output(&self, job: &HyperflowJob, dest: &Path, max_bytes: u64, cancel: &CancellationToken) -> Result<u64, String> {
+        let fetched = tokio::select! {
+            fetched = self.fetch_into(job, dest, max_bytes) => fetched,
+            _ = cancel.cancelled() => Err("cancelled".to_string()),
+        };
         if fetched.is_err() {
             let _ = tokio::fs::remove_file(dest).await;
         }

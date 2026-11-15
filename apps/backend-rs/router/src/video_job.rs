@@ -9,7 +9,8 @@
 //!   `frames`, `res`, `seed`, each against the lists of `ai_service_client::hyperflow`
 //!   and the row's `max_duration` (`frames` at most `max_duration * 24`); a value the
 //!   engine cannot take is `invalid_prompt`, `invalid_steps`, `invalid_frames`,
-//!   `invalid_res` or `invalid_seed`, a misspelt or mistyped field `invalid_params`. The mode is
+//!   `invalid_res` or `invalid_seed`, a misspelt or mistyped field `invalid_params`; the first
+//!   picture is looked at by [`check_picture`] (`unreadable_image`, `image_too_large`, `unsupported_image`). The mode is
 //!   `i2v` with an input picture, else `t2v`; the engine is never named (`invalid_engine`).
 //! - [`run`]: the first picture, made by the picture child (`ai_router_image`), sent as base64; the
 //!   engine's job started (a start whose answer is lost is not sent twice, and its job is stopped:
@@ -87,6 +88,90 @@ pub(crate) async fn ask_of(_state: &AppState, call: &Call, params: Option<Value>
     Ok(VideoAsk { prompt, steps, frames, res, seed })
 }
 
+/// A picture's sides from its first bytes (what `check_picture` reads where the picture child is not
+/// installed: the router decodes no picture itself): a PNG's header, or the first frame header of a
+/// JPEG. None for anything else, or a header that is cut or not sensible.
+pub(crate) fn picture_size(head: &[u8]) -> Option<(u32, u32)> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let chunk = head.get(8..24)?;
+        let (width, height) = (u32::from_be_bytes(chunk[8..12].try_into().ok()?), u32::from_be_bytes(chunk[12..16].try_into().ok()?));
+        return (&chunk[4..8] == b"IHDR" && width > 0 && height > 0).then_some((width, height));
+    }
+    if !head.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut at = 2;
+    loop {
+        // A marker: 0xFF, then its code (fill bytes of 0xFF may come before).
+        while *head.get(at)? == 0xFF && *head.get(at + 1)? == 0xFF {
+            at += 1;
+        }
+        if *head.get(at)? != 0xFF {
+            return None;
+        }
+        let code = *head.get(at + 1)?;
+        at += 2;
+        match code {
+            // Markers with no length (restart, start/end of image, temporary).
+            0x01 | 0xD0..=0xD8 => continue,
+            // The start of a frame: precision, height, width.
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
+                let frame = head.get(at + 2..at + 7)?;
+                let (height, width) = (u32::from(u16::from_be_bytes([frame[1], frame[2]])), u32::from(u16::from_be_bytes([frame[3], frame[4]])));
+                return (width > 0 && height > 0).then_some((width, height));
+            }
+            // The scan or the end: no frame header came.
+            0xD9 | 0xDA => return None,
+            _ => {
+                let length = usize::from(u16::from_be_bytes([*head.get(at)?, *head.get(at + 1)?]));
+                if length < 2 {
+                    return None;
+                }
+                at += length;
+            }
+        }
+    }
+}
+
+/// How much of a picture is read to find its sides without the child (the headers of a JPEG are in front of its data).
+const HEAD_READ_BYTES: usize = 1024 * 1024;
+
+/// Whether the first picture of a video can be taken, said when the job is asked for (a `400` with a code,
+/// not a failure after the queue). With the picture child (`ai_router_image`): what it reads, within
+/// the pixels the upscaler allows (the same limit as the `upscale` job's). **Without it**: only a
+/// PNG or a JPEG of at most [`hyperflow::FIRST_PICTURE_MAX_BYTES`] bytes and of the pixels that limit
+/// allows, read from its header; any other form is `unsupported_image`.
+pub(crate) async fn check_picture(state: &AppState, input: &Input) -> Result<(), ApiError> {
+    use crate::upscale::ImageError;
+    if state.serving.upscale.pictures_offered() {
+        return state.serving.upscale.check(&input.path).await.map(|_| ()).map_err(|error| match error {
+            ImageError::Unreadable => invalid("unreadable_image"),
+            ImageError::TooLarge => invalid("image_too_large"),
+            ImageError::Failed => ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "model_down"),
+        });
+    }
+    if !matches!(input.mime.as_str(), "image/png" | "image/jpeg") {
+        return Err(invalid("unsupported_image"));
+    }
+    if input.bytes > hyperflow::FIRST_PICTURE_MAX_BYTES {
+        return Err(invalid("image_too_large"));
+    }
+    let path = input.path.clone();
+    let head = tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut head = Vec::new();
+        std::fs::File::open(path).and_then(|file| file.take(HEAD_READ_BYTES as u64).read_to_end(&mut head)).map(|_| head)
+    })
+    .await
+    .map_err(|_| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal"))?
+    .map_err(|_| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
+    let (width, height) = picture_size(&head).ok_or_else(|| invalid("unreadable_image"))?;
+    if u64::from(width) * u64::from(height) > u64::from(state.serving.upscale.max_megapixels()) * 1_000_000 {
+        return Err(invalid("image_too_large"));
+    }
+    Ok(())
+}
+
 /// The first picture as the engine is sent it: a copy made by the picture child (upright, no
 /// larger than the clip's long side, a JPEG), never the caller's file as it is. Where the child
 /// is not installed, a PNG or JPEG within the limit goes as it is, and any other picture is not taken.
@@ -152,12 +237,14 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&
     }
     stage(state, id, None, "generating");
     let request = VideoRequest { prompt: ask.prompt.clone(), steps: ask.steps, frames: ask.frames, res: ask.res.clone(), seed: ask.seed, first };
-    let engine_id = engine.submit(&request, cancel).await.map_err(|error| engine_failed(call, &error))?;
+    // One deadline for the start's waits (a full engine) and the engine's work together.
+    let give_up_at = tokio::time::Instant::now() + hyperflow::JOB_MAX_WAIT;
+    let engine_id = engine.submit(&request, cancel, give_up_at).await.map_err(|error| engine_failed(call, &error))?;
     let progress = |job: &hyperflow::HyperflowJob| jobs::progress(&state.db, id, job.progress, Some("generating"));
-    let done = engine.await_job(&engine_id, cancel, hyperflow::JOB_MAX_WAIT, progress).await.map_err(|error| engine_failed(call, &error))?;
+    let done = engine.await_job(&engine_id, cancel, give_up_at.saturating_duration_since(tokio::time::Instant::now()), progress).await.map_err(|error| engine_failed(call, &error))?;
     stage(state, id, Some(1.0), "receiving");
     let video = Temp::new(state)?;
-    engine.fetch_output(&done, video.path(), hyperflow::OUTPUT_MAX_BYTES).await.map_err(|error| engine_failed(call, &error))?;
+    engine.fetch_output(&done, video.path(), hyperflow::OUTPUT_MAX_BYTES, cancel).await.map_err(|error| engine_failed(call, &error))?;
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }

@@ -35,6 +35,11 @@ fn clip() -> VideoRequest {
     VideoRequest { prompt: "a red fox walks through snow".to_string(), steps: 4, frames: 56, res: "864x480".to_string(), seed: 7, first: None }
 }
 
+/// The instant a start gives up: far off.
+fn deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + Duration::from_secs(30 * 60)
+}
+
 fn fast(behavior: HyperflowBehavior) -> HyperflowBehavior {
     HyperflowBehavior { polls_to_finish: 1, ..behavior }
 }
@@ -49,7 +54,7 @@ async fn a_clip_runs_to_its_webm_with_the_key_as_x_api_key() {
     assert_eq!((state.busy, state.loaded, state.vram_bytes), (Some(false), Some(false), None));
 
     let cancel = CancellationToken::new();
-    let id = hyperflow.submit(&clip(), &cancel).await.unwrap();
+    let id = hyperflow.submit(&clip(), &cancel, deadline()).await.unwrap();
     let body = mock.last_body("create").unwrap();
     assert_eq!(body, json!({"prompt": "a red fox walks through snow", "mode": "t2v", "steps": 4, "frames": 56, "res": "864x480", "seed": 7}));
     let mut seen = Vec::new();
@@ -57,7 +62,7 @@ async fn a_clip_runs_to_its_webm_with_the_key_as_x_api_key() {
     assert_eq!((done.state, done.url.as_deref()), (JobState::Done, Some(format!("/out/{id}.webm").as_str())));
     assert_eq!(seen, [Some(1.0)]);
     let dir = Dir::new();
-    let bytes = hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES).await.unwrap();
+    let bytes = hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.unwrap();
     assert_eq!(std::fs::read(dir.file()).unwrap(), webm_bytes());
     assert_eq!(bytes, webm_bytes().len() as u64);
 
@@ -77,7 +82,7 @@ async fn a_first_picture_makes_it_i2v() {
     let mock = MockHyperflow::start().await;
     let hyperflow = engine(&mock, None);
     let request = VideoRequest { first: Some(b"\x89PNG-a-picture".to_vec()), ..clip() };
-    hyperflow.submit(&request, &CancellationToken::new()).await.unwrap();
+    hyperflow.submit(&request, &CancellationToken::new(), deadline()).await.unwrap();
     let body = mock.last_body("create").unwrap();
     assert_eq!(body["mode"], "i2v");
     assert_eq!(body["first"], "iVBORy1hLXBpY3R1cmU=");
@@ -100,17 +105,17 @@ async fn a_request_the_engine_does_not_take_is_not_sent() {
         VideoRequest { first: Some(vec![0; FIRST_PICTURE_MAX_BYTES as usize + 1]), ..clip() },
     ];
     for request in bad {
-        assert!(hyperflow.submit(&request, &cancel).await.is_err());
+        assert!(hyperflow.submit(&request, &cancel, deadline()).await.is_err());
     }
     assert_eq!(mock.requests("create"), 0);
     assert_eq!(mock.requests("list"), 0);
 }
 
 #[test]
-fn a_refusal_is_waited_as_long_as_it_asks_but_not_longer_than_a_minute() {
+fn a_refusal_is_waited_as_long_as_it_asks_between_a_second_and_a_minute() {
     assert_eq!(retry_wait(None), RETRY_AFTER_DEFAULT);
     assert_eq!(retry_wait(Some("5")), Duration::from_secs(5));
-    assert_eq!(retry_wait(Some(" 0 ")), Duration::ZERO);
+    assert_eq!(retry_wait(Some(" 0 ")), RETRY_AFTER_MIN, "a zero is not a fast loop");
     assert_eq!(retry_wait(Some("100000")), RETRY_AFTER_MAX);
     for not_seconds in ["", "soon", "-1", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT"] {
         assert_eq!(retry_wait(Some(not_seconds)), RETRY_AFTER_DEFAULT, "{not_seconds}");
@@ -124,17 +129,27 @@ async fn only_a_429_and_a_503_are_tried_again() {
     for status in [429, 503] {
         let mock = MockHyperflow::start().await;
         mock.set(HyperflowBehavior { refuse: 2, refuse_status: status, retry_after: Some("0".to_string()), ..Default::default() });
-        let id = engine(&mock, None).submit(&clip(), &CancellationToken::new()).await.unwrap();
+        let began = std::time::Instant::now();
+        let id = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
+        assert!(began.elapsed() >= RETRY_AFTER_MIN * 2, "a `Retry-After: 0` is waited a second, not looped on: {:?}", began.elapsed());
         assert_eq!((mock.requests("create"), mock.jobs()), (3, 1), "{status}");
         assert!(!id.is_empty());
     }
-    for status in [400, 401, 404, 422, 500, 502] {
+    // Any other answer says no job was made: not sent again, and not looked into, so that a job of
+    // another caller that began in the same moment is not taken for ours and stopped.
+    for status in [302, 400, 401, 404, 422, 500, 502] {
         let mock = MockHyperflow::start().await;
-        mock.set(HyperflowBehavior { refuse: 1, refuse_status: status, ..Default::default() });
-        let said = engine(&mock, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
-        assert!(said.contains(&format!("HTTP {status}")), "{said}");
-        assert_eq!((mock.requests("create"), mock.jobs()), (1, 0), "{status}: not sent again");
+        mock.set(HyperflowBehavior { refuse: 1, refuse_status: status, bystanders: 1, ..Default::default() });
+        let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
+        assert!(said.contains(&format!("HTTP {status}")) && !said.contains("job"), "{said}");
+        assert_eq!((mock.requests("create"), mock.jobs(), mock.cancel_requests(), mock.running_jobs()), (1, 1, 0, 1), "{status}: not sent again, and the other caller's job is left");
     }
+    // Past its deadline a refused start is not waited for.
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { refuse: 1_000, retry_after: Some("60".to_string()), ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), tokio::time::Instant::now()).await.unwrap_err();
+    assert!(said.contains("HTTP 429"), "{said}");
+    assert_eq!(mock.requests("create"), 1);
 }
 
 /// The engine's own queue of 8 is a `429` too.
@@ -145,12 +160,12 @@ async fn a_full_queue_of_the_engine_is_waited_for() {
     let hyperflow = engine(&mock, None);
     let cancel = CancellationToken::new();
     for _ in 0..8 {
-        hyperflow.submit(&clip(), &cancel).await.unwrap();
+        hyperflow.submit(&clip(), &cancel, deadline()).await.unwrap();
     }
     let before = mock.requests("create");
     let ninth = CancellationToken::new();
     let request = clip();
-    let (result, ()) = tokio::join!(hyperflow.submit(&request, &ninth), async {
+    let (result, ()) = tokio::join!(hyperflow.submit(&request, &ninth, deadline()), async {
         while mock.requests("create") == before {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -164,14 +179,10 @@ async fn a_full_queue_of_the_engine_is_waited_for() {
 /// a second start; the one new job on the engine is stopped.
 #[tokio::test]
 async fn a_start_whose_answer_is_lost_is_not_sent_twice_and_its_job_is_stopped() {
-    for behavior in [
-        HyperflowBehavior { lose_answers: 1, ..Default::default() },
-        HyperflowBehavior { garbled_answers: 1, ..Default::default() },
-        HyperflowBehavior { broken_after_making: 1, ..Default::default() },
-    ] {
+    for behavior in [HyperflowBehavior { lose_answers: 1, ..Default::default() }, HyperflowBehavior { garbled_answers: 1, ..Default::default() }] {
         let mock = MockHyperflow::start().await;
         mock.set(behavior.clone());
-        let said = engine(&mock, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
+        let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
         assert!(said.contains("stopped the job"), "{said}");
         assert_eq!((mock.requests("create"), mock.jobs(), mock.cancelled_jobs(), mock.running_jobs()), (1, 1, 1, 0), "{behavior:?}");
     }
@@ -183,22 +194,104 @@ async fn a_lost_start_that_cannot_be_told_stops_nothing() {
     // Two new jobs: another caller's began in the same moment.
     let mock = MockHyperflow::start().await;
     mock.set(HyperflowBehavior { lose_answers: 1, bystanders: 1, ..Default::default() });
-    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
     assert!(said.contains("may be left running") && said.contains("more than one"), "{said}");
     assert_eq!((mock.requests("create"), mock.jobs(), mock.cancel_requests()), (1, 2, 0));
     // The engine's jobs cannot be read.
     let mock = MockHyperflow::start().await;
     mock.set(HyperflowBehavior { lose_answers: 1, list_fails: true, ..Default::default() });
-    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
     assert!(said.contains("may be left running") && said.contains("not read before"), "{said}");
     assert_eq!((mock.requests("create"), mock.jobs(), mock.cancel_requests()), (1, 1, 0));
     // Nobody answers at all: nothing was sent twice either.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
-    let said = Hyperflow::new(mock.client(), &url, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
+    let said = Hyperflow::new(mock.client(), &url, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
     assert!(said.contains("did not answer"), "{said}");
     assert!(!said.contains("127.0.0.1"), "the address is not in the message: {said}");
+}
+
+/// A `500` is an answer, and says the job was not made: it is not looked into (see the refusals above).
+#[tokio::test]
+async fn a_500_after_the_job_was_made_is_the_engines_no_and_stops_nothing() {
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { broken_after_making: 1, ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
+    assert!(said.contains("HTTP 500") && !said.contains("stopped"), "{said}");
+    assert_eq!((mock.requests("create"), mock.cancel_requests()), (1, 0));
+}
+
+/// What the engine's list says a job was asked tells a start's job from another caller's: with it, the
+/// one that agrees is stopped and the other left; where the list says nothing, two new jobs are not told apart.
+#[tokio::test]
+async fn the_list_that_says_what_jobs_were_asked_tells_ours_from_another_callers() {
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { lose_answers: 1, bystanders: 1, list_shows_prompts: true, ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
+    assert!(said.contains("stopped the job"), "{said}");
+    assert_eq!((mock.jobs(), mock.cancelled_jobs(), mock.running_jobs()), (2, 1, 1), "ours is stopped, the other caller's runs on");
+    // A caller that asked the very same thing in the same moment cannot be told from ours.
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { lose_answers: 1, bystanders: 1, list_shows_prompts: true, ..Default::default() });
+    let same = VideoRequest { prompt: "another caller's clip".to_string(), seed: 1, ..clip() };
+    let said = engine(&mock, None).submit(&same, &CancellationToken::new(), deadline()).await.unwrap_err();
+    assert!(said.contains("more than one"), "{said}");
+    assert_eq!((mock.cancel_requests(), mock.running_jobs()), (0, 2));
+}
+
+/// A job that is stopped is waited for until its process has ended, in a start that is cancelled and
+/// in one that is lost: the device is not given back before.
+#[tokio::test]
+async fn a_job_stopped_by_a_start_is_waited_for_until_it_has_stopped() {
+    // Lost: found, stopped, waited for.
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { lose_answers: 1, stop_takes: 2, ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
+    assert!(said.contains("stopped the job"), "{said}");
+    assert_eq!(mock.running_jobs(), 0, "the engine's process had ended when the start returned");
+    // Cancelled while the answer is held: stopped by its id, waited for.
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { stop_takes: 2, ..Default::default() });
+    mock.hold_answers();
+    let hyperflow = engine(&mock, None);
+    let cancel = CancellationToken::new();
+    let request = clip();
+    let (result, ()) = tokio::join!(hyperflow.submit(&request, &cancel, deadline()), async {
+        while mock.held() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        mock.release();
+    });
+    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(mock.running_jobs(), 0, "the engine's process had ended when the start returned");
+    // A job the engine does not know (a 404) has nothing running: it is not waited for.
+    let began = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(10), hyperflow.stop("deadbeef")).await.expect("a forgotten job is not waited for a minute");
+    assert!(began.elapsed() < Duration::from_secs(5));
+}
+
+/// A cancel in a download ends it at once (the engine runs nothing for the job), and what was written goes.
+#[tokio::test]
+async fn a_cancel_in_the_download_lets_go_at_once() {
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { output: Output::Stalls, ..Default::default() });
+    let dir = Dir::new();
+    let job = done_job("abcdef", Some("/out/abcdef.webm".to_string()));
+    let hyperflow = engine(&mock, None);
+    let cancel = CancellationToken::new();
+    let file = dir.file();
+    let (result, ()) = tokio::join!(hyperflow.fetch_output(&job, &file, OUTPUT_MAX_BYTES, &cancel), async {
+        while mock.requests("out") == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        cancel.cancel();
+    });
+    assert_eq!(result.unwrap_err(), "cancelled");
+    assert!(!dir.file().exists());
 }
 
 /// A cancel in the moment the engine has made the job, with its answer still on the way: the
@@ -210,7 +303,7 @@ async fn a_cancel_while_the_answer_is_held_stops_the_job_it_made() {
     let hyperflow = engine(&mock, None);
     let cancel = CancellationToken::new();
     let request = clip();
-    let (result, ()) = tokio::join!(hyperflow.submit(&request, &cancel), async {
+    let (result, ()) = tokio::join!(hyperflow.submit(&request, &cancel, deadline()), async {
         while mock.held() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -230,13 +323,13 @@ async fn a_cancel_before_sending_or_in_a_wait_sends_no_more() {
     let hyperflow = engine(&mock, None);
     let early = CancellationToken::new();
     early.cancel();
-    assert_eq!(hyperflow.submit(&clip(), &early).await.unwrap_err(), "cancelled");
+    assert_eq!(hyperflow.submit(&clip(), &early, deadline()).await.unwrap_err(), "cancelled");
     assert_eq!(mock.requests("create"), 0);
 
     mock.set(HyperflowBehavior { refuse: 1_000, retry_after: Some("60".to_string()), ..Default::default() });
     let cancel = CancellationToken::new();
     let request = clip();
-    let (result, ()) = tokio::join!(hyperflow.submit(&request, &cancel), async {
+    let (result, ()) = tokio::join!(hyperflow.submit(&request, &cancel, deadline()), async {
         while mock.requests("create") == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -253,7 +346,7 @@ async fn a_running_job_is_stopped_by_a_cancel_and_waited_for() {
     let mock = MockHyperflow::start().await;
     mock.set(HyperflowBehavior { polls_to_finish: 100_000, ..Default::default() });
     let hyperflow = engine(&mock, None);
-    let id = hyperflow.submit(&clip(), &CancellationToken::new()).await.unwrap();
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
     let cancel = CancellationToken::new();
     let (result, ()) = tokio::join!(hyperflow.await_job(&id, &cancel, QUICK, |_| ()), async {
         while mock.requests("job") == 0 {
@@ -271,7 +364,7 @@ async fn a_job_that_never_finishes_is_given_up_on_and_stopped() {
     let mock = MockHyperflow::start().await;
     mock.set(HyperflowBehavior { polls_to_finish: 100_000, ..Default::default() });
     let hyperflow = engine(&mock, None);
-    let id = hyperflow.submit(&clip(), &CancellationToken::new()).await.unwrap();
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
     let said = hyperflow.await_job(&id, &CancellationToken::new(), Duration::from_millis(1), |_| ()).await.unwrap_err();
     assert!(said.contains("did not finish"), "{said}");
     assert_eq!(mock.running_jobs(), 0);
@@ -282,7 +375,7 @@ async fn a_failed_job_says_why_and_the_engines_words_are_cut() {
     let mock = MockHyperflow::start().await;
     mock.set(fast(HyperflowBehavior { fail_with: Some("CUDA out of memory\u{7}".repeat(300)), ..Default::default() }));
     let hyperflow = engine(&mock, None);
-    let id = hyperflow.submit(&clip(), &CancellationToken::new()).await.unwrap();
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
     let said = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap_err();
     assert!(said.starts_with("the engine failed the job: CUDA out of memory"), "{said}");
     assert!(said.chars().count() < 1_100 && !said.contains('\u{7}'), "{}", said.len());
@@ -302,7 +395,10 @@ async fn what_the_engine_says_of_a_job_is_checked() {
         Hyperflow::new(reqwest::Client::new(), &url, None)
     }
     let said = |job: Value| async move { canned(job).await.job("abc123", QUICK).await };
-    assert_eq!(said(json!({"id": "abc123", "state": "running", "progress": 55})).await.unwrap().progress, Some(0.55));
+    assert_eq!(said(json!({"id": "abc123", "state": "running", "progress": 0.55})).await.unwrap().progress, Some(0.55));
+    assert_eq!(said(json!({"id": "abc123", "state": "running", "progress": 55})).await.unwrap().progress, None, "an integer is not a fraction");
+    assert_eq!(said(json!({"id": "abc123", "state": "running", "progress": 1})).await.unwrap().progress, None, "a 1 is as likely 1 % as all of it");
+    assert_eq!(said(json!({"id": "abc123", "state": "running", "progress": 1.0})).await.unwrap().progress, Some(1.0));
     assert_eq!(said(json!({"id": "abc123", "status": "queued", "progress": 0.25})).await.unwrap().progress, Some(0.25));
     assert_eq!(said(json!({"id": "abc123", "state": "queued", "progress": 1000})).await.unwrap().progress, None);
     assert_eq!(said(json!({"id": "abc123", "state": "queued", "progress": "half"})).await.unwrap().progress, None);
@@ -321,7 +417,7 @@ async fn what_the_engine_says_of_a_job_is_checked() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let started = Hyperflow::new(reqwest::Client::new(), &url, None).submit(&clip(), &CancellationToken::new()).await.unwrap_err();
+    let started = Hyperflow::new(reqwest::Client::new(), &url, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
     assert!(started.contains("outside"), "{started}");
 }
 
@@ -372,9 +468,9 @@ async fn an_output_that_points_elsewhere_is_never_fetched() {
         mock.set(fast(HyperflowBehavior { url: UrlShape::Said(said.clone()), ..Default::default() }));
         let hyperflow = engine(&mock, Some(KEY));
         let cancel = CancellationToken::new();
-        let id = hyperflow.submit(&clip(), &cancel).await.unwrap();
+        let id = hyperflow.submit(&clip(), &cancel, deadline()).await.unwrap();
         let done = hyperflow.await_job(&id, &cancel, QUICK, |_| ()).await.unwrap();
-        let refused = hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES).await.unwrap_err();
+        let refused = hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.unwrap_err();
         assert!(refused.contains("not its own file"), "{said}: {refused}");
         assert_eq!(mock.requests("out"), 0, "{said}");
         assert!(!dir.file().exists());
@@ -383,21 +479,21 @@ async fn an_output_that_points_elsewhere_is_never_fetched() {
     let mock = MockHyperflow::start().await;
     mock.set(fast(HyperflowBehavior { url: UrlShape::Missing, ..Default::default() }));
     let hyperflow = engine(&mock, None);
-    let id = hyperflow.submit(&clip(), &CancellationToken::new()).await.unwrap();
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
     let done = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap();
-    assert!(hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES).await.is_err());
+    assert!(hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.is_err());
 
     // The right path that answers with a redirect to the other server: not followed.
     let mock = MockHyperflow::start_keyed(KEY).await;
     mock.set(HyperflowBehavior { output: Output::Redirect(format!("{}/out/abcdef.webm", evil.url)), ..Default::default() });
     let hyperflow = engine(&mock, Some(KEY));
     let job = done_job("abcdef", Some("/out/abcdef.webm".to_string()));
-    let refused = hyperflow.fetch_output(&job, &dir.file(), OUTPUT_MAX_BYTES).await.unwrap_err();
+    let refused = hyperflow.fetch_output(&job, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.unwrap_err();
     assert!(refused.contains("302"), "{refused}");
     assert_eq!((mock.requests("out"), evil.requests("out"), evil.requests("other"), evil.keys_seen().len()), (1, 0, 0, 0));
     // And a job that is not done has no output to take.
     let running = HyperflowJob { state: JobState::Running, ..done_job("abcdef", Some("/out/abcdef.webm".to_string())) };
-    assert!(hyperflow.fetch_output(&running, &dir.file(), OUTPUT_MAX_BYTES).await.is_err());
+    assert!(hyperflow.fetch_output(&running, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.is_err());
 }
 
 /// What comes back from the right path is checked: its length, its end, its first bytes.
@@ -415,7 +511,7 @@ async fn a_video_that_is_too_large_cut_or_not_a_webm_is_not_kept() {
     ] {
         let mock = MockHyperflow::start().await;
         mock.set(HyperflowBehavior { output: output.clone(), ..Default::default() });
-        let refused = engine(&mock, None).fetch_output(&job, &dir.file(), max).await.unwrap_err();
+        let refused = engine(&mock, None).fetch_output(&job, &dir.file(), max, &CancellationToken::new()).await.unwrap_err();
         assert!(refused.contains(why), "{output:?}: {refused}");
         assert!(!dir.file().exists(), "{output:?}: what was written is removed");
     }
@@ -431,7 +527,7 @@ async fn a_video_that_is_too_large_cut_or_not_a_webm_is_not_kept() {
         answer.extend(webm_bytes());
         let _ = stream.write_all(&answer).await;
     });
-    let short = Hyperflow::new(reqwest::Client::new(), &url, None).fetch_output(&job, &dir.file(), OUTPUT_MAX_BYTES).await.unwrap_err();
+    let short = Hyperflow::new(reqwest::Client::new(), &url, None).fetch_output(&job, &dir.file(), OUTPUT_MAX_BYTES, &CancellationToken::new()).await.unwrap_err();
     assert!(short.contains("did not answer") || short.contains("ended short"), "{short}");
     assert!(!dir.file().exists());
 }
@@ -475,7 +571,7 @@ async fn the_state_follows_a_job_and_the_offload_asks_the_gpu_only() {
     let hyperflow = engine(&mock, None);
     hyperflow.unload(QUICK).await.unwrap();
     assert_eq!(mock.last_body("offload").unwrap(), json!({"target": "gpu", "force": false}));
-    let id = hyperflow.submit(&clip(), &CancellationToken::new()).await.unwrap();
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
     assert_eq!(hyperflow.state(QUICK).await.unwrap().busy, Some(true), "a job that waits in the queue is work too");
     let _ = hyperflow.job(&id, QUICK).await.unwrap();
     let state = hyperflow.state(QUICK).await.unwrap();
