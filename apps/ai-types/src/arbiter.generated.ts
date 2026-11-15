@@ -10,7 +10,7 @@ export type ModelSnapshot = { service: string, model: string,
 /**
  * The uses that hold it now.
  */
-users: number, resident: boolean, size: number | null, 
+users: number, size: number | null, 
 /**
  * Seconds since it was last used; `None` while it has users.
  */

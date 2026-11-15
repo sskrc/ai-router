@@ -1259,10 +1259,16 @@ mod ai_endpoint_tests {
         assert_eq!(models[0].to_endpoint().max_parallel, None);
     }
 
+    /// The tests that set the families' key variables hold this one at a time: they
+    /// write the same process-wide variables, and one's `None` would land in the
+    /// middle of the other's assertions.
+    static FAMILY_KEY_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A row sends its own key; only an `openai` or `anthropic` row falls
     /// back to its family's environment variable.
     #[test]
     fn a_row_sends_its_own_key_and_only_the_hosted_families_fall_back_to_the_env() {
+        let _one_at_a_time = FAMILY_KEY_ENV.lock().unwrap_or_else(|error| error.into_inner());
         crate::env::set_for_test("OPENAI_API_KEY", Some("env-key"));
         let with_key = AiEndpoint {
             api_key: Some("row-key".to_string()),
@@ -1300,6 +1306,7 @@ mod ai_endpoint_tests {
     /// environment variable, never to the OpenAI one; it lands in `cloud`.
     #[test]
     fn an_anthropic_row_has_its_own_key_and_group() {
+        let _one_at_a_time = FAMILY_KEY_ENV.lock().unwrap_or_else(|error| error.into_inner());
         crate::env::set_for_test("OPENAI_API_KEY", Some("openai-env"));
         crate::env::set_for_test("ANTHROPIC_API_KEY", Some("anthropic-env"));
         let rows = parse_ai_endpoints(

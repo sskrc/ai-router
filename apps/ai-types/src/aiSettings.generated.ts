@@ -544,7 +544,7 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "max_parallel"
     ],
     "can_pull": false,
-    "can_unload": false,
+    "can_unload": true,
     "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",

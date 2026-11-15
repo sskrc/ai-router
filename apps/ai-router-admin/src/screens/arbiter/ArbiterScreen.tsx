@@ -44,9 +44,8 @@ const Group: React.FC<{ group: GpuGroupSnapshot }> = ({ group }) => {
                   <td>{model.users}</td>
                   <td>{model.size === null ? '—' : bytesText(model.size)}</td>
                   <td>
-                    {model.resident && <span className={styles.chip}>{t('admin.arbiter.resident')}</span>}
                     {model.yield_requested && <span className={`${styles.chip} ${styles.chipWarn}`}>{t('admin.arbiter.yieldRequested')}</span>}
-                    {!model.resident && !model.yield_requested && (model.users > 0 ? t('admin.arbiter.inUse') : t('admin.arbiter.idle', { span: spanText(model.idle_seconds ?? 0) }))}
+                    {!model.yield_requested && (model.users > 0 ? t('admin.arbiter.inUse') : t('admin.arbiter.idle', { span: spanText(model.idle_seconds ?? 0) }))}
                   </td>
                 </tr>
               ))}

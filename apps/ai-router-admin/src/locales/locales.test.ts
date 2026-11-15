@@ -53,7 +53,7 @@ describe('the words of the screen', () => {
       ...['up', 'down', 'unknown'].map((state) => `rowEditor.status.liveness.${state}`),
       ...[...ERROR_CODES, 'unexpected'].map((code) => `admin.errors.${code}`),
       ...REASON_CODES.map((code) => `admin.reasons.${code}`),
-      ...['hintXApiKey'].map((key) => `rowEditor.apiKey.${key}`),
+      ...['hintXApiKey', 'hintEmbedding'].map((key) => `rowEditor.apiKey.${key}`),
       'rowEditor.url.hintPrivate',
       'rowEditor.limits.maxDurationVideo',
     ]

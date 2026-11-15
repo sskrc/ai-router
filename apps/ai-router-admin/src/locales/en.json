@@ -211,7 +211,6 @@
       "users": "In use",
       "size": "Size",
       "state": "State",
-      "resident": "Resident",
       "yieldRequested": "Asked to yield",
       "inUse": "In use",
       "idle": "Idle {{span}}",
@@ -285,6 +284,7 @@
       "hint": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For an AI node's gateway, write one of that node's AI_GATEWAY_API_KEYS.",
       "hintOpenAi": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key.",
       "hintAnthropic": "The API key the server at this row's URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key.",
+      "hintEmbedding": "On a row of the embedding service at an address of ours (this machine or the network), the key is not used and is dropped when saved (the loopback guard alone protects it). Only a row of a hosted API (OpenAI and the like) needs one: it is sent as Authorization: Bearer, to this URL only.",
       "hintXApiKey": "The API key the engine at this row's URL asks for. It is sent as X-API-Key, to this URL only. Empty sends no key. A saved key is never shown; saving with the field left empty keeps it.",
       "placeholder": "empty: no authentication",
       "configured": "Configured — leave blank to keep"

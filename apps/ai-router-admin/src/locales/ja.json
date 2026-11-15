@@ -211,7 +211,6 @@
       "users": "使用中",
       "size": "大きさ",
       "state": "状態",
-      "resident": "常駐",
       "yieldRequested": "譲る依頼中",
       "inUse": "使用中",
       "idle": "{{span}} 使われていない",
@@ -285,6 +284,7 @@
       "hint": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません (認証なし)。AI ノードのゲートウェイには、そのノードの AI_GATEWAY_API_KEYS の 1 つを書きます。",
       "hintOpenAi": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません。",
       "hintAnthropic": "この行の URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら鍵を送りません。",
+      "hintEmbedding": "この行が自分のアドレス (この機械・ネットワーク内) の埋め込みサービスなら、鍵は使われず保存時に捨てられます (ループバックの番人だけで守ります)。鍵が要るのは、公開 API (OpenAI など) の行だけです。Authorization: Bearer で、この URL にだけ送ります。",
       "hintXApiKey": "この行の URL のエンジンが求める API キーです。X-API-Key で、この URL にだけ送ります。空なら鍵を送りません。一度保存した鍵は表示されず、空欄のまま保存すると変わりません。",
       "placeholder": "空なら認証なし",
       "configured": "設定済み (空欄のままなら変更しない)"

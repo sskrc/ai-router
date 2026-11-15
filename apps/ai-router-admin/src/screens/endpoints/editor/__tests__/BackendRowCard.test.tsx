@@ -90,6 +90,16 @@ describe('BackendRowCard', () => {
         expect(configured).toContain('rowEditor.apiKey.configured');
     });
 
+    // embedding-not-resident-2026-11-15.md: a row of the embedding service has its key field
+    // (a hosted API's row needs one), with a hint that one at an address of ours drops it.
+    it('says that the embedding service takes no key at an address of ours', () => {
+        const html = render({ service: 'embedding', url: 'http://127.0.0.1:6900', group: 'gpu1', id: 'e' });
+        expect(html).toContain('rowEditor.fields.apiKey');
+        expect(html).toContain('rowEditor.apiKey.hintEmbedding');
+        expect(html).not.toContain('rowEditor.apiKey.hintXApiKey');
+        expect(render({ service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu1', id: 'w' })).not.toContain('rowEditor.apiKey.hintEmbedding');
+    });
+
     // T (10-24): the admin ticks the depths users may choose, on a model row that thinks.
     it('offers the depths users may choose on a model row, not on a row that never thinks', () => {
         const model = render({ service: 'ollama', url: 'http://127.0.0.1:11434', group: 'gpu1', model: 'm', id: 'a', thinking_levels: ['low', 'high'] });
