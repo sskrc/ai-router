@@ -17,8 +17,8 @@ ensure_service_user() {  # <user> <home>
 }
 
 # The user AI-Router runs its converters as: ffmpeg, ffprobe, ImageMagick,
-# exiftool, heif-thumbnailer, JxrDecApp, rsvg-convert, realesrgan-ncnn-vulkan
-# and yt-dlp (apps/backend-rs/core/src/converter.rs,
+# exiftool, heif-thumbnailer, JxrDecApp, rsvg-convert and realesrgan-ncnn-vulkan
+# (apps/backend-rs/core/src/converter.rs,
 # security-review-2026-10-06.md SR-44). AI-Router is root and starts them on
 # whatever a caller sent. As this user they cannot open the data directory
 # (root's, 0700) and are handed the files as descriptors. No login and no
@@ -39,22 +39,10 @@ ensure_convert_clients_group() {
   usermod -a -G "$AI_ROUTER_CONVERT_CLIENTS_GROUP" "$AI_SERVICE_USER"
 }
 
-# The user stdio MCP servers run as (security-review-2026-10-07.md SC-60): the
-# router is root, and starts them through setpriv as this user, with its own
-# home for what npx and the servers keep. The name and the home (RAG_MCP_USER,
-# RAG_MCP_HOME) are setup/constants.json's, which the router reads too.
-
-ensure_mcp_user() {
-  if ! id "$RAG_MCP_USER" >/dev/null 2>&1; then
-    useradd --system --user-group --no-create-home --home-dir "$RAG_MCP_HOME" --shell /usr/sbin/nologin "$RAG_MCP_USER"
-  fi
-  install -d -o "$RAG_MCP_USER" -g "$RAG_MCP_USER" -m 0700 "$RAG_MCP_HOME"
-}
-
 # The user SearXNG's container runs as (93-searxng.sh): a system user of its own,
 # whose uid and gid own SearXNG's settings and nothing else. Not the image's
 # own user (977 in its Dockerfile): that number is whatever system user this
-# machine gave it to (on a new container, ai-mcp's group was 977), and the owner
+# machine gave it to (on a new container, another system user's group was 977), and the owner
 # of the settings could point SearXNG's outgoing proxy at itself and read every
 # search.
 SEARXNG_USER=ai-searxng

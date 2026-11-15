@@ -14,6 +14,7 @@ pub const DEFAULT_LLM_TEMPERATURE: &str = "0.2";
 
 pub use crate::thinking::{ThinkingLevel, ThinkingSupport, ThinkingWire};
 use llm_wire::llm::{LlmHttp, LlmProvider, LlmRow, LlmServer, OllamaWindow};
+use std::net::IpAddr;
 
 /// The group of an LLM row whose operator left it blank. A hosted API
 /// (`LlmProvider::hosted_by_default`) occupies no local GPU, so it must not
@@ -574,12 +575,74 @@ pub enum RowReach {
 /// names, the reserved `.internal`).
 const PRIVATE_NAME_SUFFIXES: &[&str] = &[".local", ".lan", ".internal", ".home.arpa", ".localdomain", ".ts.net"];
 
+/// Whether `ip` is an address on the public internet. Loopback, private,
+/// link-local, CGNAT, multicast, documentation and the other special-purpose
+/// ranges are not; neither is an IPv6 address that carries one of those
+/// IPv4 addresses, in any of the forms that carry one (`::ffff:127.0.0.1`,
+/// the translated `::ffff:0:127.0.0.1`, NAT64, 6to4, Teredo).
+///
+/// It decides only where a row's URL is a guess to, for [`row_reach`] (the
+/// side that sends less is the hosted API's). The proxy that used to share it
+/// went with yt-dlp (chat-product-split-a3-2026-11-15.md).
+fn is_public_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _d] = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || a == 0
+                || a >= 224
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 169 && b == 254)
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 192 && b == 0 && c == 2)
+                || (a == 198 && matches!(b, 18 | 19))
+                || (a == 198 && b == 51 && c == 100)
+                || (a == 203 && b == 0 && c == 113))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return is_public_address(IpAddr::V4(v4));
+            }
+            let segments = ip.segments();
+            // IPv4-translated (::ffff:0:a.b.c.d, RFC 2765): the same address as the
+            // one in its last 32 bits, which a host with a translator for it reaches.
+            if segments[..4].iter().all(|segment| *segment == 0) && segments[4] == 0xffff && segments[5] == 0 {
+                let [a, b] = segments[6].to_be_bytes();
+                let [c, d] = segments[7].to_be_bytes();
+                return is_public_address(IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d)));
+            }
+            !(ip.is_loopback()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                // IPv4-compatible (::a.b.c.d, deprecated) and the NAT64
+                // prefix 64:ff9b::/96 both carry an IPv4 address.
+                || segments[..6].iter().all(|segment| *segment == 0)
+                || (segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6].iter().all(|s| *s == 0))
+                // The other prefixes that carry an IPv4 address through a translation: the
+                // local-use NAT64 prefix 64:ff9b:1::/48, 6to4 (2002::/16) and Teredo
+                // (2001::/32). A host with a route for one of them reaches a private IPv4
+                // address through it (ai-router-security-review-2026-11-01.md RS-19).
+                || (segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001)
+                || segments[0] == 0x2002
+                || (segments[0] == 0x2001 && segments[1] == 0x0000)
+                || (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80
+                || (segments[0] & 0xffc0) == 0xfec0
+                || (segments[0] == 0x2001 && segments[1] == 0x0db8))
+        }
+    }
+}
+
 /// `RowReach` from a row's URL. A guess from the URL alone (no lookup): a
 /// dotted name it cannot place counts as a hosted API, the side that sends
 /// less, and an admin who runs a node under a public name sees that node
 /// treated as one.
 pub fn row_reach(url: &str) -> RowReach {
-    use std::net::IpAddr;
     let ip_reach = |ip: IpAddr| {
         let loopback = match ip {
             IpAddr::V4(v4) => v4.is_loopback(),
@@ -587,7 +650,7 @@ pub fn row_reach(url: &str) -> RowReach {
         };
         if loopback {
             RowReach::ThisMachine
-        } else if crate::egress_proxy::is_public_address(ip) {
+        } else if is_public_address(ip) {
             RowReach::HostedApi
         } else {
             RowReach::OtherNode
@@ -1227,5 +1290,30 @@ mod row_reach_tests {
         ] {
             assert_eq!(row_reach(url), reach, "{url}");
         }
+    }
+
+    /// Only an address on the public internet is one: the loopback, the private and special
+    /// ranges are not, whatever form carries them. The IPv4-translated form
+    /// (`::ffff:0:a.b.c.d`) went through as public until the proxy this was shared with was
+    /// taken out (chat-product-split-a3-2026-11-15.md).
+    #[test]
+    fn only_public_addresses_are_public() {
+        for blocked in [
+            "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+            "0.0.0.0", "224.0.0.1", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1", "::127.0.0.1", "64:ff9b::7f00:1", "2001:db8::1",
+            // Translation prefixes that carry a private IPv4 address (RS-19).
+            "2002:7f00:1::1", "2002:a00:1::1", "2002:c0a8:101::", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b:1::a00:1", "64:ff9b:1:ffff::1",
+            // IPv4-translated (RFC 2765): `::ffff:0:0/96`.
+            "::ffff:0:7f00:1", "::ffff:0:a00:1", "::ffff:0:c0a8:101", "::ffff:0:a9fe:a9fe", "0:0:0:0:ffff:0:0:0",
+        ] {
+            assert!(!is_public_address(blocked.parse().unwrap()), "{blocked}");
+        }
+        for public in ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "::ffff:93.184.216.34", "::ffff:0:5db8:d822", "2001:4860:4860::8888", "2a00:1450:4001::1"] {
+            assert!(is_public_address(public.parse().unwrap()), "{public}");
+        }
+        // The guess follows: a translated loopback is not a hosted API's address.
+        assert_eq!(row_reach("http://[::ffff:0:7f00:1]:8080"), RowReach::OtherNode);
+        assert_eq!(row_reach("http://[::ffff:0:5db8:d822]/v1"), RowReach::HostedApi);
     }
 }

@@ -21,10 +21,9 @@ write_systemd_services() {
   log "Writing systemd services"
   require_private_pids
   ensure_ai_service_user
-  # AI-Router starts its converters (ffmpeg, yt-dlp, the picture child) and its
-  # stdio MCP servers from root, as these users.
+  # AI-Router starts its converters (ffmpeg, the picture child, the upscaler)
+  # from root, as this user.
   ensure_converter_user
-  ensure_mcp_user
   if [[ "${DEV_MODE:-false}" == "true" ]]; then
     ensure_dev_build_user
   fi
@@ -153,7 +152,10 @@ EOF
   # service (the ai service user) is not root, so its
   # ffmpeg and ffprobe get a uid from systemd instead. One
   # ai-convert@ unit per connection, with no network, a /tmp of its own, the
-  # data directory out of sight and nothing else it can write; systemd removes
+  # data directory out of sight, an empty /run (the sockets of the machine's
+  # services there, the resolver's varlink, D-Bus and the journal's, are open to
+  # every uid, and AF_UNIX is all the run keeps of the network: A3 of
+  # chat-product-split-2026-11-07.md) and nothing else it can write; systemd removes
   # it all, with what the converter left running, when the run ends. Runs at
   # the same time share the dynamic user (systemd shares one per name; a name
   # per run would pass the 31 characters a user name may have), so each has a
@@ -225,8 +227,10 @@ LimitCORE=0
 # Per run (AI-Router's converters share their limits as one cgroup).
 TasksMax=2048
 MemoryMax=8G
+MemorySwapMax=0
 RuntimeMaxSec=4h
 TemporaryFileSystem=${data}:ro
+TemporaryFileSystem=/run:ro
 EOF
 
   write_ai_router_unit

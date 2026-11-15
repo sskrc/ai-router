@@ -23,7 +23,6 @@ pub mod convert_broker;
 pub mod converter;
 pub mod converter_sandbox;
 pub mod data_dir;
-pub mod egress_proxy;
 pub mod embedding_server;
 pub mod env;
 pub mod external_services;

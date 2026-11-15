@@ -1,6 +1,6 @@
 //! The one way this crate starts an external converter on a file it did not
 //! write: ffmpeg, ffprobe, ImageMagick, exiftool, heif-thumbnailer,
-//! JxrDecApp, rsvg-convert, realesrgan-ncnn-vulkan, yt-dlp
+//! JxrDecApp, rsvg-convert, realesrgan-ncnn-vulkan
 //! (security-review-2026-10-06.md SR-44), and the index worker's pdftotext
 //! and soffice (security-review-2026-10-07.md SC-18).
 //!
@@ -387,8 +387,8 @@ fn check(result: libc::c_int) -> io::Result<()> {
 /// A converter ran in the backend's network: one that a crafted file took
 /// over could reach the services on the loopback that ask for no key
 /// (Ollama, Collabora) and send what it read anywhere
-/// (security-review-2026-10-07.md SC-13). yt-dlp alone keeps the network:
-/// it fetches, through the egress proxy ([`Converter::with_network`]).
+/// (security-review-2026-10-07.md SC-13). None keeps the network now: the one
+/// that did, yt-dlp, went with the chat (chat-product-split-a3-2026-11-15.md).
 ///
 /// `None` when it cannot be made (not root, or a kernel or container that
 /// refuses): the converters then run in this process's network, and the
@@ -442,7 +442,8 @@ static CONVERTERS_CGROUP: OnceLock<Option<File>> = OnceLock::new();
 /// Under a unit that delegates its cgroup (`Delegate=yes`, as the setup
 /// writes ai-router's), split it: this process into `main`, and a
 /// `converters` cgroup capped at `FS_CONVERTER_TASKS_MAX` tasks and
-/// `FS_CONVERTER_MEMORY_MAX` of memory, which every converter joins. A
+/// `FS_CONVERTER_MEMORY_MAX` of memory (and no swap), which every converter
+/// joins, and the CPU shared in turn with the rest of the unit. A
 /// converter that a crafted file took over filled the backend's own cgroup
 /// with tasks, and the backend could start no thread (Web, FUSE, WebDAV
 /// stopped), or used its memory (security-review-2026-10-07.md SC-17).
@@ -518,8 +519,16 @@ fn split_cgroup(base: &Path) -> io::Result<File> {
     // turned on for the ones below it: this process goes to `main` first.
     std::fs::write(base.join("main/cgroup.procs"), std::process::id().to_string())?;
     std::fs::write(base.join("cgroup.subtree_control"), "+pids +memory")?;
+    // The CPU's too, where the unit has it: without it the router's own threads and every
+    // thread of every converter compete as equals in the unit's cgroup, and with it `main` and
+    // `converters` share the unit's CPU in turn (a weight, not a cap: a converter may use all of
+    // it while nothing else wants any).
+    let _ = std::fs::write(base.join("cgroup.subtree_control"), "+cpu");
     std::fs::write(base.join("converters/pids.max"), tasks)?;
     std::fs::write(base.join("converters/memory.max"), memory)?;
+    // No swap on top of the memory cap: a converter over it is killed, instead of filling the
+    // host's swap and slowing every service on it. Only where the kernel counts swap.
+    let _ = std::fs::write(base.join("converters/memory.swap.max"), "0");
     std::fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_CLOEXEC)
@@ -597,11 +606,11 @@ fn enter(
 
 /// `program` set up to run as `identity` in `directory`: environment,
 /// working directory and the step into the child (see [`enter`]), in the
-/// empty network namespace unless `network`. For the helpers this module
+/// empty network namespace. For the helpers this module
 /// runs itself (`rm`, `kill`) in the host's mounts: they run on no file of
 /// a user's, and `/` is not a workspace to bind.
 fn confined_command(program: &OsStr, identity: &Identity, directory: &Path) -> std::process::Command {
-    confined_command_in(program, identity, directory, false, false, &Arc::default())
+    confined_command_in(program, identity, directory, false, &Arc::default())
 }
 
 /// [`confined_command`] for a converter, `contained`: in a mount namespace
@@ -612,7 +621,6 @@ fn confined_command_in(
     program: &OsStr,
     identity: &Identity,
     directory: &Path,
-    network: bool,
     contained: bool,
     gpu: &Arc<std::sync::atomic::AtomicBool>,
 ) -> std::process::Command {
@@ -633,7 +641,7 @@ fn confined_command_in(
     };
     // Only as root: entering a namespace takes the privilege the converter
     // is about to drop.
-    let netns = if network || become_.is_none() { None } else { empty_network() };
+    let netns = if become_.is_none() { None } else { empty_network() };
     let cgroup = if become_.is_none() { None } else { converters_cgroup() };
     // Worked out here: the child may make system calls only.
     let mounts = if contained && become_.is_some() {
@@ -1018,31 +1026,6 @@ impl Converter {
         }
     }
 
-    /// [`Converter::new`] that keeps this process's network: for yt-dlp,
-    /// which fetches (through the egress proxy). Every other converter runs
-    /// with no network at all (SC-13).
-    pub fn with_network(program: impl AsRef<OsStr>, workspace: Option<&Arc<Workspace>>) -> Self {
-        if broker().is_some() {
-            return Self::failed(program, io::Error::other("a converter with the network does not run through the converter broker"));
-        }
-        let workspace = match workspace {
-            Some(workspace) => workspace.clone(),
-            None => match identity().and_then(Workspace::create) {
-                Ok(workspace) => workspace,
-                Err(error) => return Self::failed(program, error),
-            },
-        };
-        let gpu = Arc::default();
-        Self {
-            command: confined_command_in(program.as_ref(), &workspace.identity, workspace.path(), true, true, &gpu),
-            workspace: Some(workspace),
-            failed: None,
-            stdout_max: crate::process::DEFAULT_STDOUT_MAX,
-            gpu,
-            brokered: None,
-        }
-    }
-
     /// `program`, in `workspace` (shared with the converters before and
     /// after it, for files that pass from one to the next).
     pub fn in_workspace(program: impl AsRef<OsStr>, workspace: &Arc<Workspace>) -> Self {
@@ -1051,7 +1034,7 @@ impl Converter {
         }
         let gpu = Arc::default();
         Self {
-            command: confined_command_in(program.as_ref(), &workspace.identity, workspace.path(), false, true, &gpu),
+            command: confined_command_in(program.as_ref(), &workspace.identity, workspace.path(), true, &gpu),
             workspace: Some(workspace.clone()),
             failed: None,
             stdout_max: crate::process::DEFAULT_STDOUT_MAX,
@@ -1614,15 +1597,16 @@ mod tests {
         let joined = split_cgroup(base.path()).unwrap();
         let read = |name: &str| std::fs::read_to_string(base.path().join(name)).unwrap();
         assert_eq!(read("main/cgroup.procs"), std::process::id().to_string());
-        assert_eq!(read("cgroup.subtree_control"), "+pids +memory");
+        // (A file of the kernel takes each write as one more command; a plain file keeps the last: the CPU's.)
+        assert_eq!(read("cgroup.subtree_control"), "+cpu");
         assert_eq!((read("converters/pids.max"), read("converters/memory.max")), ("2048".to_string(), "8G".to_string()));
+        assert_eq!(read("converters/memory.swap.max"), "0");
         // SAFETY: write on the descriptor just opened.
         assert_eq!(unsafe { libc::write(joined.as_raw_fd(), b"0".as_ptr().cast(), 1) }, 1);
         assert_eq!(read("converters/cgroup.procs"), "0");
     }
 
-    /// SC-13: a converter has no network: not the loopback, not anywhere;
-    /// one started for yt-dlp keeps it.
+    /// SC-13: a converter has no network: not the loopback, not anywhere.
     #[test]
     fn a_converter_has_no_network() {
         if !root() {
@@ -1635,32 +1619,25 @@ mod tests {
         command.args(["-c", &probe]);
         let output = command.run_blocking(LIMIT).unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout), "lo\nunreachable\n", "{}", text(&output));
-
-        let mut command = Converter::with_network("bash", None);
-        command.args(["-c", &probe]);
-        let output = command.run_blocking(LIMIT).unwrap();
-        assert!(String::from_utf8_lossy(&output.stdout).ends_with("reached\n"), "{}", text(&output));
     }
 
-    /// Only yt-dlp keeps the network: no other code starts a converter with
-    /// it (SC-13). yt-dlp is AI-Router's now (its own copy of this check is
-    /// `router/src/guards.rs`), so the backend starts none.
+    /// No converter keeps the network: nothing starts one with it, and there is no way to
+    /// (SC-13). The one that did was yt-dlp, which went with the chat
+    /// (chat-product-split-a3-2026-11-15.md); `router/src/guards.rs` looks at the router's own
+    /// code for the same.
     #[test]
-    fn only_yt_dlp_keeps_the_network() {
+    fn no_converter_keeps_the_network() {
         use crate::source_scan::{production_lines, rust_sources};
         let mut found = Vec::new();
         for (rel, path) in rust_sources() {
-            if rel == "core/src/converter.rs" {
-                continue;
-            }
             let text = std::fs::read_to_string(&path).unwrap();
             for (n, line) in production_lines(&text) {
-                if line.contains("Converter::with_network(") {
+                if line.contains("with_network") {
                     found.push(format!("{rel}:{}", n + 1));
                 }
             }
         }
-        assert!(found.is_empty(), "the backend keeps no network for a converter: {found:?}");
+        assert!(found.is_empty(), "something keeps the network for a converter: {found:?}");
     }
 
     /// SC-12: converters of two workspaces run as two uids, so neither can
@@ -1935,7 +1912,6 @@ mod tests {
             ("core/src/native_binaries.rs", "probes of the native binaries, ldconfig, vulkaninfo: fixed arguments, no user file"),
             ("src/common/ai_unit_storage.rs", "the setup's own tool that writes the AI units' drop-ins (SD-54): fixed path, the settings' paths in its environment, no user file"),
             ("src/api/smb.rs", "smbpasswd / pdbedit: the Samba accounts, no user file"),
-            ("src/ai_chat/mcp.rs", "setpriv, to kill what the MCP user left (SD-64): no file; the servers themselves start as rag-mcp through rust-mcp-transport"),
             ("core/src/whisper_service/runtime.rs", "whisper.cpp in the Whisper service's unit, through contained (SR-38); on WAVs ffmpeg made (SC-18)"),
         ];
         let mut found = Vec::new();
@@ -2068,6 +2044,40 @@ mod tests {
         for data in ["/", "/usr", "/opt", "/var/lib", "relative/path"] {
             assert!(hidden_for("", Some(Path::new(data)), &[], &[]).dirs.is_empty(), "{data}");
         }
+    }
+
+    /// A converter does not see `/run`, where the machine's services have
+    /// sockets that every uid may connect to (the resolver's, D-Bus, the journal's, snapd's):
+    /// a network of nothing would still have let it ask the resolver to look a name up
+    /// (chat-product-split-a3-2026-11-15.md; the chat's copy found it in RS5's review).
+    #[test]
+    fn a_converter_does_not_see_run() {
+        use crate::converter_sandbox::{with_test_view, Hidden};
+        if !root() {
+            return;
+        }
+        // The world-writable directories of `/run` (`/run/lock`...) are made again in it: they are the
+        // converter's workspace (SE-39), and the only entries.
+        let mut writable: Vec<String> = std::fs::read_dir("/run")
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_dir() && std::os::unix::fs::MetadataExt::mode(&meta) & 0o002 != 0))
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        writable.sort();
+        let listing = with_test_view(Hidden::default(), Vec::new(), || {
+            let workspace = Workspace::new().unwrap();
+            let mut command = Converter::in_workspace("sh", &workspace);
+            command.args(["-c", "ls -A /run; echo ---; ls -A /run/systemd 2>/dev/null | wc -l; touch /run/x 2>&1 | grep -c Read-only"]);
+            String::from_utf8_lossy(&command.run_blocking(LIMIT).unwrap().stdout).to_string()
+        });
+        let (names, rest) = listing.split_once("---\n").expect("two parts");
+        let mut seen: Vec<&str> = names.lines().collect();
+        seen.sort_unstable();
+        assert_eq!(seen, writable.iter().map(String::as_str).collect::<Vec<_>>(), "a converter sees what the machine's services keep in /run: {listing}");
+        assert_eq!(rest, "0\n1\n", "or can write in it, or sees /run/systemd: {listing}");
+        // This process's own /run is as it was.
+        assert!(std::path::Path::new("/run").read_dir().unwrap().next().is_some() || !std::path::Path::new("/run/systemd").exists());
     }
 
     /// SD-21: through the places a converter really writes in (`/tmp`,

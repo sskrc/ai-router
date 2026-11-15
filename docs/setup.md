@@ -93,9 +93,27 @@ AI サービスの一覧 (名前・系統・ユニット・ポート・入れる
 ### 利用者とデータ
 
 - `ai-service`: AI サービスと埋め込みサーバーと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
-- `ai-convert`・`ai-mcp`: AI-Router が root から変換器と MCP サーバーを動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)
+- `ai-convert`: AI-Router が root から変換の子 (ffmpeg・画像の子・高解像度化など) を動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)。実際の子は、作業場所ごとに uid の束 3,000,000〜3,004,095 の 1 つで動く。MCP サーバーの利用者 `ai-mcp` とその家 `/var/lib/ai-mcp` は A3 で無くなった (MCP はチャットサーバー `sskrc/ai-chat` のもの)。前の版が作ったものは、運用者が消す (`userdel ai-mcp`・`rm -r /var/lib/ai-mcp`)
 - `ai-searxng`: Web 検索の SearXNG のコンテナが動く利用者 (`INSTALL_SEARXNG`。ログインもホームも無い。SearXNG の設定の持ち主)
 - データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。中の `router`・`system`・`logs`・`tmp` は root の 0700。トップは、ホストのマウント (`AI_DATA_DIR`) があるときは root だけが入れるようにし (`claim_data_mount_root`)、マウントの無い dev では 0755 のまま。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
+
+### 変換の子が見るもの
+
+AI-Router は **root** で動き (変換の子を専用の uid・空のネットワーク・自分のマウントの名前空間に落とすのは、root からしかできない)、ffmpeg・ImageMagick・画像の子・高解像度化などを、呼び手が預けたファイルに対して起こします。子が見えないもの・できないことは、次のとおりです (`core/src/converter.rs`・`converter_sandbox.rs`。root で動く試験が見ます)。
+
+| 見えない・できない | 仕組み |
+| --- | --- |
+| データの置き場 (`router.db`・預かったファイル)・`hide_paths` | 子のマウントの名前空間で、空の読み取り専用の tmpfs に覆う |
+| `/run` の中身 (名前解決の varlink・D-Bus・journal・snapd・polkit の socket。どれも 0666 で、誰の uid からも届く) | 子の名前空間で、`/run` を空の読み取り専用の tmpfs に覆う。`/run/lock` など誰でも書ける所だけ作り直し、作業場所を重ねる。覆わないと、ネットワークの無い子でも名前解決で外へ聞き、journal に偽の行を書けた |
+| `/tmp`・`/var/tmp`・`/dev/shm` のほかの子・ホストのファイル | 作業場所 (`ai-convert` の `/var/lib/ai-convert/<子>`) を 3 つに重ねる。子が終われば作業場所ごと消える |
+| `/dev` のホストのノード (GPU・`/dev/shm` 以外) | GPU を使う子 (高解像度化) 以外は、`null`・`zero`・`full`・`random`・`urandom`・`tty` だけの自分の `/dev` |
+| SysV・POSIX の IPC (共有メモリ・メッセージキュー) | 子ごとの IPC の名前空間 (`/dev/mqueue` は作り直す) |
+| ネットワーク | 子ごとの空のネットワークの名前空間 (ループバックも上がっていない)。作れない機械では、子はホストのネットワークで動き、ログに残る。その場合も、変換用の uid はループバック以外へ送れない (`ai-loopback-guard`) |
+| ほかの子の uid・プロセス | 作業場所ごとに別の uid。終われば、その uid の残りを殺す |
+| 新しい user 名前空間・`io_uring`・`bpf`・`perf_event_open`・`setns` ほか | seccomp の拒否表 (`converter_sandbox::seccomp`) |
+| 変換の仲介 (`ai-convert@`、Whisper の ffmpeg) | 接続ごとのユニット。ネットワークは `AF_UNIX` だけで、`/run` は空の tmpfs (`TemporaryFileSystem=/run:ro`)・データの置き場は空・`/dev`・`/tmp`・IPC・PID は自分のもの |
+
+上限 (cgroup): AI-Router のユニットは `Delegate=yes` で、起動のとき自分を `main` に、子を `converters` に分けます。`converters` はタスク 2,048・メモリ 8 GiB・**swap 無し** (`memory.swap.max = 0`。上限を超えた子は殺され、機械の swap を使い切らない)、CPU は `main` と順番に分け合います (重み。上限ではない: ほかが要らなければ子が全部使える)。`io` の上限は無い (どの装置かを決められない)。ユニット自身には `TasksMax=16384` だけで、`MemoryMax`・`CPUQuota` は付けていません (付けるなら、サービスの割り当てが見えてから)。ユニットの書ける所は、データの置き場・子の作業場所・`/run/ai-router` (uid の取り合いの印) だけです。`ProtectSystem=strict` は `/run` を書ける所のまま残すので (`/run` は独立のマウント)、`ReadOnlyPaths=/run` で読み取り専用にし、`/run/ai-router` だけを書けるようにしています。乗っ取られたルーターが `/run/systemd/system` にユニットを置くことはできません。ただし、`/run` の socket (名前解決・D-Bus・systemd の private) には、書き込みの要らない `connect` で届きます (残る道。V1 で見る)。仲介の 1 回の実行は `TasksMax=2048`・`MemoryMax=8G`・`MemorySwapMax=0`・`RuntimeMaxSec=4h` です。変換の子の家 (`HOME`・`TMPDIR`) は作業場所で、`/tmp`・`/var/tmp`・`/run`・`/dev` の下には置けません (置くと、子が入るときに覆われる。試験が設定の値を見る)。
 
 ### ホストのデータディレクトリ (AI_DATA_DIR)
 

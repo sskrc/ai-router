@@ -1,7 +1,7 @@
 //! What this crate shares, word for word, with the copies of its foundations
 //! in the chat's (`ai-chat-base`, `apps/backend-rs/base/src` of the repository
 //! `sskrc/ai-chat`, B1 of chat-product-split-2026-11-07.md): the tests that hold the capped read, the
-//! scratch path, the egress proxy and the converters, and the declarations of
+//! scratch path and the converters, and the declarations of
 //! ffmpeg's input guard and the converters' seccomp filter
 //! (repo-split-2026-11-02.md, "ずれの恐れがある写し";
 //! ai-router-copies-guard-2026-11-08.md).
@@ -13,6 +13,12 @@
 //! copy, then both tables take the new fingerprint. The chat's tree is a
 //! repository of its own (D1; it left this one at A1), so neither side can read
 //! the other's files, and the tables are what both keep.
+//!
+//! No longer shared (chat-product-split-a3-2026-11-15.md): the egress proxy,
+//! which went with yt-dlp (the chat's copy stays, for yt-dlp and its MCP
+//! servers), and `a_converter_has_no_network`, whose second half is the
+//! chat's one converter that keeps the network. The chat's table keeps their
+//! rows; this one has none.
 //!
 //! A fingerprint reads a test from its `fn` on, so it does not see the test
 //! kept from running by an attribute (`#[ignore]`, a `#[cfg]`, no `#[test]`)
@@ -69,15 +75,8 @@ const SHARED_TESTS: &[(&str, &str, &str)] = &[
     ("http.rs", "a_capped_read_keeps_to_its_limit_and_says_so", "c619f309e62390a7"),
     ("http.rs", "a_body_is_read_only_up_to_its_limit", "d4a5f09ee94cbfa9"),
     ("scratch.rs", "a_scratch_path_goes_when_dropped_unless_kept", "c9dc415fe7875f98"),
-    // The proxy a model's own request and yt-dlp go through.
-    ("egress_proxy.rs", "only_public_addresses_are_public", "efa66353621484a8"),
-    ("egress_proxy.rs", "the_public_policy_refuses_what_is_not_the_public_web", "2f12624b3b4ad065"),
-    ("egress_proxy.rs", "an_allowed_destination_is_carried", "6b8511dad8e2586e"),
-    ("egress_proxy.rs", "a_redirect_to_a_refused_destination_does_not_get_through", "68e663a4a35ce6b0"),
-    ("egress_proxy.rs", "dropping_the_proxy_stops_it", "2db43df1d703d7f6"),
     // What a converter is held to.
     ("converter.rs", "a_converter_uid_is_claimed_against_other_processes", "c7ddb8f99c8813d7"),
-    ("converter.rs", "a_converter_has_no_network", "3f1a67735384f026"),
     ("converter.rs", "each_workspace_runs_as_a_uid_of_its_own", "eeda19630535357a"),
     ("converter.rs", "without_the_converter_user_nothing_starts", "9c721f4a61e40824"),
     ("converter.rs", "a_converter_starts_with_an_emptied_environment", "abff8c118207d822"),

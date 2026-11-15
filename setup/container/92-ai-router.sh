@@ -152,20 +152,28 @@ write_ai_router_env() {
 # What the unit may not do, for a root process that faces the network and reads
 # what strangers send (ai-router-security-review-2026-11-01.md RS-6). Only what
 # its children need is left, found by taking each capability away from the unit
-# in ai-router-dev and running a converter (yt-dlp) and a stdio MCP server
-# under it: becoming a converter's uid (CAP_SETUID, CAP_SETGID), a namespace of
-# its own for each (CAP_SYS_ADMIN), the workspaces' files that are the
-# converter's (CAP_CHOWN, CAP_DAC_OVERRIDE), and, not shown by those two runs
-# but done by the code, stopping a converter of another uid (CAP_KILL) and
-# changing what it left (CAP_FOWNER). The system calls are a service's
-# (@system-service has unshare and setns), the mounts of the converters and the
-# MCP servers' /dev (@mount), and the seccomp filter a converter installs on
+# in ai-router-dev and running a converter under it: becoming a converter's uid
+# (CAP_SETUID, CAP_SETGID), a namespace of its own for it (CAP_SYS_ADMIN), the
+# workspaces' files that are the converter's (CAP_CHOWN, CAP_DAC_OVERRIDE), and,
+# not shown by that run but done by the code, stopping a converter of another
+# uid (CAP_KILL) and changing what it left (CAP_FOWNER). The system calls are a
+# service's (@system-service has unshare and setns), the mounts of the
+# converters' namespaces (@mount), and the seccomp filter a converter installs on
 # itself (@sandbox). Not set: PrivateDevices (the upscaler keeps the GPU's
-# nodes), ProtectControlGroups (the cgroups it delegates), RestrictNamespaces
-# and the system calls of user namespaces (an MCP server of this machine may be
-# a browser, which makes its own). The writable places are the data directory,
-# the converters' workspaces, the MCP servers' home and /run (the converters'
-# uid claims, the MCP servers' private /dev).
+# nodes), ProtectControlGroups (the cgroups it delegates) and RestrictNamespaces.
+# The writable places are the data directory, the converters' workspaces and
+# /run/ai-router (the converters' uid claims). `ProtectSystem=strict` leaves
+# /run writable (it is a mount of its own, and systemd keeps it so), so
+# `ReadWritePaths=/run`, which this unit had for the stdio MCP servers' private
+# `/dev` and the claims, did nothing; `ReadOnlyPaths=/run` makes it read-only, with
+# `/run/ai-router` the one place in it that is not: a router that is taken over
+# cannot plant a unit (`/run/systemd/system`), a rule or a file among the
+# services' there. It can still connect to the sockets of `/run` (a connect needs
+# no write on the mount): the resolver's, D-Bus, systemd's own
+# (chat-product-split-a3-2026-11-15.md). Since A3 of chat-product-split-2026-11-07.md
+# the stdio MCP servers' home and `/dev` are not in it: they went with the chat. The
+# CPU and the memory of the unit are not capped by the unit (the converters'
+# cgroup, which the router makes under it, has its own: converter::prepare_cgroup).
 ai_router_unit_sandbox_lines() {
   printf '%s\n' NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes \
     ProtectKernelTunables=yes ProtectKernelModules=yes ProtectKernelLogs=yes ProtectClock=yes ProtectHostname=yes \
@@ -173,14 +181,13 @@ ai_router_unit_sandbox_lines() {
     'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK' \
     'SystemCallFilter=@system-service @mount @sandbox' SystemCallErrorNumber=EPERM \
     'CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_SYS_ADMIN' \
-    "ReadWritePaths=${AI_ROUTER_DATA_DIR} -${AI_ROUTER_CONVERT_WORKSPACES} -${RAG_MCP_HOME} /run" \
+    "ReadWritePaths=${AI_ROUTER_DATA_DIR} -${AI_ROUTER_CONVERT_WORKSPACES} /run/ai-router" ReadOnlyPaths=/run \
     LimitNOFILE=65536 TasksMax=16384
 }
 
-# The unit. Root: the converters it starts (ffmpeg, yt-dlp,
-# the picture child, the upscaler) and the stdio MCP servers become their own
-# users from root (ai_router_core::converter, harness::mcp), and the upscaler keeps
-# the GPU's nodes; the broker (ai-convert@) does none of that. So the unit
+# The unit. Root: the converters it starts (ffmpeg, the picture child, the
+# upscaler) become their own users from root (ai_router_core::converter), and the
+# upscaler keeps the GPU's nodes; the broker (ai-convert@) does none of that. So the unit
 # is root's, with UMask=0077 (what it writes is root's), Delegate=yes
 # (its converters get a cgroup of their own with a task and memory cap:
 # ai_router_core::converter::prepare_cgroup), no PID namespace of its own (it reads

@@ -100,47 +100,7 @@ pub struct Clients {
     pub identity: reqwest::Client,
 }
 
-/// A client that reaches the web through its own [`EgressProxy`]: every
-/// connection it makes (redirects and name lookups included) is checked by
-/// `policy` when it is opened, so a request the model composed cannot be
-/// pointed at this machine or its network. One per request: the proxy is
-/// gone when this is dropped. No token, no cookies, no redirects of its own
-/// (the caller follows them, checking each hop).
-pub struct EgressClient {
-    client: reqwest::Client,
-    _proxy: crate::egress_proxy::EgressProxy,
-}
-
-impl EgressClient {
-    pub async fn start(policy: crate::egress_proxy::EgressPolicy) -> Result<Self, String> {
-        let proxy = crate::egress_proxy::EgressProxy::start(policy)
-            .await
-            .map_err(|error| format!("failed to start the egress proxy: {error}"))?;
-        // `proxy` after the base's `no_proxy`: this proxy is the only one.
-        let client = base_builder()
-            .proxy(reqwest::Proxy::all(proxy.url()).map_err(|error| error.to_string())?)
-            .build()
-            .map_err(|error| format!("failed to build the egress HTTP client: {error}"))?;
-        Ok(Self { client, _proxy: proxy })
-    }
-
-    pub fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-}
-
 impl Clients {
-    /// The client for a request to a URL a model chose: the public web
-    /// only (`EgressPolicy::public_web`), through a proxy of its own.
-    pub async fn egress(&self) -> Result<EgressClient, String> {
-        self.egress_with(crate::egress_proxy::EgressPolicy::public_web()).await
-    }
-
-    /// [`Self::egress`] under another policy (a test that needs the loopback).
-    pub async fn egress_with(&self, policy: crate::egress_proxy::EgressPolicy) -> Result<EgressClient, String> {
-        EgressClient::start(policy).await
-    }
-
     /// The clients, with `internal_token` for our own backend.
     pub fn new(internal_token: Option<&str>) -> Result<Self, String> {
         let built = |builder: reqwest::ClientBuilder, what: &str| {
@@ -193,8 +153,8 @@ pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Cli
 /// `ALL_PROXY` and `NO_PROXY` by itself when a client is built, and a request
 /// to an `http://` URL (an AI service, our own backend), with the internal
 /// token or the row's key in it, went in the clear to whatever proxy the
-/// process was started with (ai-router-no-proxy-2026-11-08.md). A client
-/// that goes through a proxy names its own ([`EgressClient`]).
+/// process was started with (ai-router-no-proxy-2026-11-08.md). No client of
+/// this file goes through a proxy.
 fn base_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .no_proxy()
@@ -1230,10 +1190,8 @@ fn last() {
     /// test binary again, running [`the_clients_in_an_environment_with_a_proxy`]),
     /// with every proxy variable naming a listener here, and `NO_PROXY` and
     /// `REQUEST_METHOD` (with which reqwest reads no `HTTP_PROXY`) taken out:
-    /// the server they ask is asked by each of [`Clients`]' clients, by the
-    /// egress client (through the proxy of its own, which also refuses for
-    /// the public policy) and by the Drive client, and the listener is never
-    /// reached.
+    /// the server they ask is asked by each of [`Clients`]' clients and by the
+    /// Drive client, and the listener is never reached.
     #[test]
     fn the_clients_read_no_proxy_from_the_environment() {
         use std::io::{Read, Write};
@@ -1272,7 +1230,7 @@ fn last() {
         let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
         assert!(ran.status.success() && said.contains("1 passed"), "the other half failed:\n{said}");
         assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "a client went to the environment's proxy:\n{said}");
-        assert_eq!(target_hits.load(Ordering::SeqCst), 8, "every client reached the server it asked:\n{said}");
+        assert_eq!(target_hits.load(Ordering::SeqCst), 7, "every client reached the server it asked:\n{said}");
     }
 
     /// The other half of [`the_clients_read_no_proxy_from_the_environment`]:
@@ -1281,18 +1239,11 @@ fn last() {
     #[tokio::test]
     async fn the_clients_in_an_environment_with_a_proxy() {
         let Ok(target) = std::env::var(TARGET_VARIABLE) else { return };
-        let port: u16 = target.trim_end_matches('/').rsplit(':').next().unwrap().parse().unwrap();
         let clients = Clients::new(Some("full-token")).unwrap();
         for client in [&clients.ai, &clients.backend, &clients.support, &clients.office, &clients.external, &clients.identity] {
             let response = client.get(&target).send().await.expect("the server it asks, not the environment's proxy");
             assert_eq!(response.status(), reqwest::StatusCode::OK);
         }
-        // The egress client goes through its own proxy, which its policy lets reach the server,
-        // and not around it: the public policy refuses the loopback, and the server is not asked.
-        let egress = clients.egress_with(crate::egress_proxy::EgressPolicy::custom(vec![port], |ip| ip.is_loopback())).await.unwrap();
-        assert_eq!(egress.client().get(&target).send().await.unwrap().status(), reqwest::StatusCode::OK);
-        let public = clients.egress().await.unwrap();
-        assert_eq!(public.client().get(&target).send().await.unwrap().status(), reqwest::StatusCode::FORBIDDEN);
         // The Drive client is a blocking one, made and used off the runtime.
         let drive = tokio::task::spawn_blocking(move || {
             drive_client(Duration::from_secs(10)).unwrap().get(&target).send().map(|response| response.status())

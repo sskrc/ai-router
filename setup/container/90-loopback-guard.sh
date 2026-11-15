@@ -201,12 +201,13 @@ write_loopback_guard() {
   local dir="$LOOPBACK_GUARD_DIR" rules="" uids port ai_uid
   ai_uid="$(guard_uid "$AI_SERVICE_USER")"
 
-  # A converter has the empty network of its own but for one: yt-dlp keeps the
-  # host's, and reaches the world through the proxy of the router, which holds it
-  # to public addresses (`--proxy`). yt-dlp is held to that by nothing but its own
-  # word, and it parses what any site sends it. So no converter's uid may send
-  # anything out of the machine: the loopback is all its network, whatever it
-  # does with the proxy's address (ai-router-security-review-2026-11-01.md RS-5).
+  # A converter has an empty network of its own (a namespace with nothing in it),
+  # and none keeps the host's: yt-dlp, the one that did, went with the chat
+  # (chat-product-split-a3-2026-11-15.md). The namespace is made in the router
+  # and, where it cannot be made (a kernel or container that refuses), the
+  # converters run in the host's network, with a line in the log. This rule is what
+  # is left then: no converter's uid may send anything out of the machine, the
+  # loopback is all its network (ai-router-security-review-2026-11-01.md RS-5).
   rules+="    meta skuid ${CONVERTER_UID_FIRST}-${CONVERTER_UID_LAST} oifname != \"lo\" drop
 "
 
@@ -234,8 +235,7 @@ write_loopback_guard() {
   # AI-Router's port: its callers on this machine are root (the setup's tools,
   # the LXD proxy device) and Caddy (the opened port). It checks a token, but
   # whatever a crafted file has taken over (the AI services, the converters,
-  # Ollama, the MCP servers, yt-dlp) has no business with it, so they are
-  # turned away at the connection.
+  # Ollama) has no business with it, so they are turned away at the connection.
   rules+="    tcp dport ${AI_ROUTER_LISTEN_PORT} fib daddr type local meta skuid != { $(guard_uid_list caddy) } reject with tcp reset
 "
 
@@ -243,8 +243,7 @@ write_loopback_guard() {
   # service) ask for no key: they bind the loopback and who may connect is
   # decided here (ai-backend-api-keys-2026-10-28.md). Their one caller is
   # AI-Router (root); Caddy opens AI-Router only, and reaches none of them. The
-  # services themselves call none, nor do the converters, Ollama or the MCP
-  # servers.
+  # services themselves call none, nor do the converters or Ollama.
   local -a ai_ports=()
   mapfile -t ai_ports < <(ai_local_service_ports)
   if ((${#ai_ports[@]} > 0)); then

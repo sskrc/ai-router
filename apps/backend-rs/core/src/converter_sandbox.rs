@@ -30,6 +30,16 @@
 //! `/dev` (`/run/lock`) are covered by the workspace like `/tmp`. This is
 //! `PrivateIPC=` and `PrivateTmp=` of the unit.
 //!
+//! And `/run` is covered by an empty tmpfs: the sockets of the machine's
+//! services there (the resolver's varlink, D-Bus, the journal's, snapd's,
+//! polkit's) are open to every uid, so a converter with no network could still
+//! ask the resolver to look a name up (a way to send something out), speak to
+//! the journal as any unit or ask D-Bus. A converter reads a file and writes
+//! one; it has no use for any of it. The directories of `/run` that anyone may
+//! write (`/run/lock`) are made again in it, to be the workspace as before. The
+//! broker's runs do the same with `TemporaryFileSystem=/run:ro`
+//! (`ai-convert@.service`, A3 of chat-product-split-2026-11-07.md).
+//!
 //! And the devices (SE-40). The setup attaches the GPU to the container with
 //! its nodes open to every uid (`/dev/dri`, `/dev/nvidia*`, `/dev/kfd`), and
 //! the GPU is the AI services' too, so a converter that does not use it (the
@@ -87,6 +97,7 @@ const DEV_HOLDER: &str = ".ai-router-dev";
 /// Where the converters' POSIX message queues are listed: mounted again, in
 /// the converter's own mount namespace, from its own IPC namespace.
 const MQUEUE: &CStr = c"/dev/mqueue";
+const RUN: &CStr = c"/run";
 
 /// Where to look for directories that anyone may write (`/run/lock`, which
 /// is 1777 on most hosts): a converter's workspace is bound over them too.
@@ -273,8 +284,7 @@ pub fn hide_from_converters(mount_point: &str, backends: &[BackendConfig]) {
 ///
 /// The places covered are returned: the ones a converter needs (its programs,
 /// its workspaces) or that are not plain absolute paths are not covered, and
-/// each of those is said in the log. The caller gives the same list to what else
-/// it starts in a mount namespace of its own (the stdio MCP servers).
+/// each of those is said in the log.
 pub fn hide_data_dir_from_converters(data_dir: &Path, also: &[PathBuf]) -> Vec<PathBuf> {
     let mut hidden = hidden_for("", Some(data_dir), &[], &[]);
     for place in also {
@@ -447,6 +457,23 @@ impl PrivateDev {
     }
 }
 
+/// The directories to make in a covered `/run` so that each place under `/run` is there to be bound
+/// over: the places and their parents, shallowest first, each once.
+fn run_dirs_for<'a>(places: impl Iterator<Item = &'a Path>) -> Vec<CString> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for place in places {
+        let Ok(below) = place.strip_prefix("/run") else { continue };
+        let mut at = PathBuf::from("/run");
+        for part in below.components() {
+            at.push(part);
+            if !dirs.contains(&at) {
+                dirs.push(at.clone());
+            }
+        }
+    }
+    dirs.iter().filter_map(|dir| CString::new(dir.as_os_str().as_bytes()).ok()).collect()
+}
+
 /// What the child does about mounts, worked out before the fork (the child
 /// may make system calls only).
 pub(crate) struct MountPlan {
@@ -458,6 +485,8 @@ pub(crate) struct MountPlan {
     places: Vec<CString>,
     /// The `/dev` of a converter that does not use the GPU (SE-40).
     private_dev: Option<PrivateDev>,
+    /// What is made in the covered `/run` for the places that are under it, parent first.
+    run_dirs: Vec<CString>,
 }
 
 impl MountPlan {
@@ -481,6 +510,7 @@ impl MountPlan {
             workspace: cstring(workspace)?,
             places: places.iter().chain(&writable).filter_map(|place| cstring(place)).collect(),
             private_dev: Some(PrivateDev::for_workspace(workspace)?),
+            run_dirs: run_dirs_for(places.iter().chain(&writable).map(PathBuf::as_path)),
         })
     }
 
@@ -527,6 +557,31 @@ impl MountPlan {
                     }
                 }
             }
+            // `/run` is covered first, by an empty tmpfs that is made read-only after the places
+            // are bound over it: the sockets the machine's services listen on there are open to
+            // every uid (0666: the resolver's varlink, D-Bus, the journal's, snapd's, polkit's...),
+            // and a converter that has no network could still ask the resolver to look a name up
+            // (a way to send something out), speak to the journal as any unit, or ask D-Bus. A
+            // converter has no use for any of it: it reads a file and writes one. The
+            // world-writable directories in `/run` (`/run/lock`) are made again in it, to be bound
+            // from the workspace as before.
+            let covered_run = check(libc::mount(
+                c"tmpfs".as_ptr(),
+                RUN.as_ptr(),
+                c"tmpfs".as_ptr(),
+                libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+                c"mode=0555,size=4k,nr_inodes=16".as_ptr().cast(),
+            ));
+            let run_is_covered = match covered_run {
+                Ok(()) => true,
+                Err(error) if absent(&error) => false,
+                Err(error) => return Err(error),
+            };
+            if run_is_covered {
+                for dir in &self.run_dirs {
+                    check(libc::mkdir(dir.as_ptr(), 0o755))?;
+                }
+            }
             // The first place is bound from the workspace's path, the rest
             // from that place: once it is bound, the workspace's own path
             // may be under it, and no longer lead anywhere.
@@ -559,6 +614,9 @@ impl MountPlan {
                         c"mode=0555,size=4k,nr_inodes=2".as_ptr().cast(),
                     ))?;
                 }
+            }
+            if run_is_covered {
+                check(libc::mount(std::ptr::null(), RUN.as_ptr(), std::ptr::null(), libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, std::ptr::null()))?;
             }
         }
         Ok(())
@@ -755,6 +813,28 @@ mod tests {
 
     fn backends(json: serde_json::Value) -> Vec<BackendConfig> {
         serde_json::from_value(json).unwrap()
+    }
+
+    /// The places under `/run` are made again in the covered `/run`, parent first and each once;
+    /// what is not under it is not made (A3 of chat-product-split-2026-11-07.md).
+    #[test]
+    fn the_places_under_run_are_made_again_in_the_covered_run() {
+        let places = ["/tmp", "/run/lock", "/run/lock/inner", "/run/screen", "/dev/shm", "/run/lock"].map(PathBuf::from);
+        let made: Vec<String> = run_dirs_for(places.iter().map(PathBuf::as_path)).iter().map(|dir| dir.to_str().unwrap().to_string()).collect();
+        assert_eq!(made, ["/run/lock", "/run/lock/inner", "/run/screen"]);
+        assert!(run_dirs_for(std::iter::empty()).is_empty());
+    }
+
+    /// The workspaces' directory is what the setup makes (`setup/constants.json`), and a converter
+    /// needs it: it is never covered, nor is a directory that holds it, whatever the configuration
+    /// says to hide. `NEEDED` is a constant, so this is what keeps it the file's value.
+    #[test]
+    fn the_workspaces_of_the_constants_are_never_covered() {
+        let workspaces = PathBuf::from(&crate::setup_constants::get().converter_workspaces);
+        assert!(NEEDED.contains(&workspaces.to_str().unwrap()), "{} is not in NEEDED", workspaces.display());
+        assert!(!may_cover(&workspaces, None));
+        assert!(!may_cover(workspaces.parent().unwrap(), None));
+        assert!(!may_cover(&workspaces.join("inside"), None));
     }
 
     /// What the admin put outside the data directory is covered too: an fs

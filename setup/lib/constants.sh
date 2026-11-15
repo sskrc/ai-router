@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # What the setup and the backend both hold, from setup/constants.json: the
-# converter broker's user, workspaces, socket and its clients' group, the MCP
-# servers' user and home, the tool that hides the storage from the AI units,
+# converter broker's user, workspaces, socket and its clients' group, the
+# tool that hides the storage from the AI units,
 # and the Caddy ports the LXD proxy devices connect to. The backend reads the
 # same file (common::setup_constants); the container's installer gets the
 # values written into it (setup/bundle-container.sh)

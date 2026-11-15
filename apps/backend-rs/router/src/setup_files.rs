@@ -182,9 +182,10 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     assert!(Policy::parse("{\"admin\": true}").expect("the admin's policy").admin);
 }
 
-/// No converter's uid sends anything out of the machine: yt-dlp keeps the host's network and is
-/// held to the router's proxy by nothing but its own `--proxy`, so the kernel holds the uids to the
-/// loopback (RS-5). The range is the pool `ai_router_core::converter` hands out.
+/// No converter's uid sends anything out of the machine: a converter has an empty network of its
+/// own and none keeps the host's (yt-dlp, the one that did, went with the chat), and where that
+/// namespace cannot be made the kernel still holds the uids to the loopback (RS-5). The range is
+/// the pool `ai_router_core::converter` hands out.
 #[test]
 fn a_converters_uid_may_use_the_loopback_only() {
     use ai_router_core::converter::{CONVERTER_UID_BASE, CONVERTER_UID_COUNT};
@@ -201,8 +202,8 @@ fn a_converters_uid_may_use_the_loopback_only() {
 /// and reads what strangers send keeps the capabilities and the system calls its children need, the
 /// kernel's tunables, modules and clock are not its to change, and the file system is read-only but
 /// for the places it writes (RS-6). What it keeps was found by taking each away under a dev container
-/// and running a converter and an MCP server under it; this holds the unit to that list, and to what
-/// it must not lose (the GPU's nodes, the cgroups it delegates).
+/// and running a converter under it; this holds the unit to that list, and to what it must not lose
+/// (the GPU's nodes, the cgroups it delegates).
 #[test]
 fn the_router_unit_keeps_only_what_its_children_need() {
     let unit = rendered_file("", "/etc/systemd/system/ai-router.service");
@@ -227,15 +228,40 @@ fn the_router_unit_keeps_only_what_its_children_need() {
     }
     assert!(unit.contains("ExecStartPre=+/usr/sbin/nft -f /etc/ai-router/loopback-guard/owner-router.nft\n"), "{unit}");
     let writable = unit.lines().find_map(|line| line.strip_prefix("ReadWritePaths=")).expect("what it writes in");
-    for place in ["/srv/ai-data/router", "/var/lib/ai-convert", "/var/lib/ai-mcp", "/run"] {
+    // The data directory, the converters' workspaces and the converters' uid claims: and not the
+    // whole of `/run`, where the services' sockets are, nor the MCP servers' home (the chat's).
+    for place in ["/srv/ai-data/router", "/var/lib/ai-convert", "/run/ai-router"] {
         assert!(writable.split(' ').any(|path| path.trim_start_matches('-') == place), "{place} in {writable}");
     }
-    // A place that is not there is not a reason for the unit not to start.
-    assert!(writable.split(' ').filter(|path| path.starts_with('-')).count() >= 2, "{writable}");
+    assert_eq!(writable.split(' ').count(), 3, "{writable}");
+    // `ProtectSystem=strict` leaves `/run` writable, so a place that is not read-only is the
+    // line of its own that makes it so: with the one exception above.
+    assert!(unit.lines().any(|found| found == "ReadOnlyPaths=/run"), "/run is writable in the unit:\n{unit}");
+    assert!(!unit.contains("mcp"), "the unit names no MCP place:\n{unit}");
+    // A place that is not there yet (the workspaces, made by the setup) is not a reason for the
+    // unit not to start; `/run/ai-router` is made by tmpfiles at every boot, and its absence is a
+    // setup that did not finish, which the unit says by not starting.
+    assert!(writable.split(' ').any(|path| path == "-/var/lib/ai-convert"), "{writable}");
+    assert!(writable.split(' ').any(|path| path == "/run/ai-router"), "{writable}");
     // What the upscaler and the delegated cgroups need.
     for line in ["PrivateDevices=yes", "ProtectControlGroups=yes", "ProtectProc=invisible", "RestrictNamespaces=yes"] {
         assert!(!unit.lines().any(|found| found == line), "{line} breaks a child of the router");
     }
+}
+
+/// A run of the converter broker (the Whisper service's ffmpeg) is as closed as the converters the
+/// router starts itself: no network but AF_UNIX, and the sockets of the machine's services are
+/// among the ones a unix socket reaches by its path, so `/run` is an empty read-only tmpfs in it,
+/// like the one `converter_sandbox::MountPlan` makes for the others; its memory is capped with no
+/// swap beside the cap (chat-product-split-a3-2026-11-15.md).
+#[test]
+fn a_run_of_the_converter_broker_has_no_run_and_no_swap() {
+    let unit = rendered_file("", "/etc/systemd/system/ai-convert@.service");
+    for line in ["PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX", "PrivateDevices=yes", "PrivateTmp=yes", "TemporaryFileSystem=/run:ro", "MemoryMax=8G", "MemorySwapMax=0", "TasksMax=2048"] {
+        assert!(unit.lines().any(|found| found == line), "{line} is not in the unit:\n{unit}");
+    }
+    // The data directory is covered the same way, by a line of its own: neither replaces the other.
+    assert!(unit.lines().filter(|line| line.starts_with("TemporaryFileSystem=")).count() == 2, "{unit}");
 }
 
 /// The site that opens the router stops a body that is too large before the router reads it (RS-13).

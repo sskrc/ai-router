@@ -124,8 +124,9 @@ fn the_server_hides_its_data_from_the_converters_before_it_serves() {
 
 /// No converter the router starts keeps the network: yt-dlp, the one that did, was
 /// the chat's (its tools went with the chat server, chat-product-split-2026-11-07.md
-/// A1), so nothing in the crate starts a converter with it (`ai-router-core`'s own
-/// rule for the files that crate scans is `only_yt_dlp_keeps_the_network`).
+/// A1) and `Converter::with_network` went with it (A3), so nothing in the crate starts a
+/// converter with it (`ai-router-core`'s own rule for the files that crate scans is
+/// `no_converter_keeps_the_network`).
 #[test]
 fn no_converter_of_the_router_keeps_the_network() {
     for (path, text) in sources() {
@@ -223,21 +224,8 @@ fn ai_router_says_nothing_of_the_app_that_calls_it() {
     // Each is temporary: `until` says what takes it away. Nothing else is added
     // here to get a test through; the line is written another way.
     const ALLOWED: &[(&str, &str, &str)] = &[
-        // The MCP user and its home, which were the chat's: the installer's user, the
-        // constants and the unit's paths are taken out with A3 of
-        // chat-product-split-2026-11-07.md.
-        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_USER", "A3"),
-        ("apps/backend-rs/core/src/setup_constants.rs", "RAG_MCP_HOME", "A3"),
-        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_USER", "A3"),
-        ("apps/backend-rs/core/src/setup_script.rs", "RAG_MCP_HOME", "A3"),
-        ("setup/constants.json", "RAG_MCP_USER", "A3"),
-        ("setup/constants.json", "RAG_MCP_HOME", "A3"),
-        ("setup/container/85-users-and-storage.sh", "RAG_MCP_USER", "A3"),
-        ("setup/container/85-users-and-storage.sh", "RAG_MCP_HOME", "A3"),
-        ("setup/container/92-ai-router.sh", "RAG_MCP_HOME", "A3"),
-        // The MCP servers' user, which was the chat's (A1 took the turns, and the
-        // setup's user and units that held it go with A3).
-        ("apps/backend-rs/core/src/converter.rs", "rag-mcp", "A3"),
+        // Nothing: the MCP user and its home, which were the chat's, went with A3 of
+        // chat-product-split-2026-11-07.md (chat-product-split-a3-2026-11-15.md).
     ];
 
     fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {

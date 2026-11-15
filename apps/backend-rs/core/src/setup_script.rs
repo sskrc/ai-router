@@ -160,8 +160,8 @@ mod tests {
     }
 
     /// The installer carries the values of setup/constants.json: the names
-    /// the router reads (the converters' user and workspaces, the MCP servers'
-    /// user and home, the GPU inventory's file) are the names the setup makes
+    /// the router reads (the converters' user and workspaces, the GPU
+    /// inventory's file) are the names the setup makes
     /// users, directories and units with, since both take them from the file.
     #[test]
     fn the_installer_carries_the_constants() {
@@ -172,7 +172,7 @@ mod tests {
         let ai_main = repo_file("../../ai-router-setup.sh");
         assert!(ai_main.contains("eval \"$(setup_constant_lines \"$SCRIPT_DIR/setup/constants.json\")\""));
         // A definition in the shell would shadow the file's value.
-        for name in ["AI_ROUTER_CONVERT_USER", "AI_ROUTER_CONVERT_WORKSPACES", "AI_ROUTER_CONVERT_SOCKET", "AI_ROUTER_CONVERT_CLIENTS_GROUP", "RAG_MCP_USER", "RAG_MCP_HOME", "CADDY_PROXY_PORT_AI", "AI_ROUTER_GPU_FILE"] {
+        for name in ["AI_ROUTER_CONVERT_USER", "AI_ROUTER_CONVERT_WORKSPACES", "AI_ROUTER_CONVERT_SOCKET", "AI_ROUTER_CONVERT_CLIENTS_GROUP", "CADDY_PROXY_PORT_AI", "AI_ROUTER_GPU_FILE"] {
             assert!(!script.lines().any(|line| line.starts_with(&format!("{name}="))), "{name} is defined in the shell");
             assert!(script.contains(&format!("${name}")) || script.contains(&format!("${{{name}")), "{name} is not used by the setup");
         }
@@ -181,7 +181,7 @@ mod tests {
         assert!(socket.contains(&format!("ListenStream={}\n", constants.converter_socket)), "{socket}");
         assert!(socket.contains(&format!("SocketGroup={}\n", constants.converter_clients_group)), "{socket}");
         let router = rendered_file("", "/etc/systemd/system/ai-router.service");
-        assert!(router.contains(&constants.converter_workspaces) && router.contains(&constants.mcp_home), "{router}");
+        assert!(router.contains(&constants.converter_workspaces), "{router}");
     }
 
     /// Ollama runs in the AI units' sandbox (security-review-2026-10-07.md SC-25):
