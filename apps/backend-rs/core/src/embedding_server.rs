@@ -155,8 +155,9 @@ pub(crate) fn parse(payload: &Value, expected: usize) -> Result<Embedded, EmbedE
         let numbers = item.get("embedding").and_then(Value::as_array).ok_or_else(|| bad("has a vector that is not a list of numbers"))?;
         let mut vector = Vec::with_capacity(numbers.len());
         for number in numbers {
-            match number.as_f64() {
-                Some(value) if value.is_finite() => vector.push(value as f32),
+            // Finite as the f32 it is kept as: 1e300 is finite and is not.
+            match number.as_f64().map(|value| value as f32) {
+                Some(value) if value.is_finite() => vector.push(value),
                 _ => return Err(bad("has a number that is not finite")),
             }
         }
@@ -273,6 +274,7 @@ mod tests {
             (json!({"data": [{"index": 0, "embedding": []}, {"index": 1, "embedding": []}]}), "empty vectors"),
             (json!({"data": [{"index": 0, "embedding": ["x"]}, {"index": 1, "embedding": [1.0]}]}), "not numbers"),
             (json!({"data": [{"index": 0, "embedding": [[1.0]]}, {"index": 1, "embedding": [[1.0]]}]}), "nested lists"),
+            (json!({"data": [{"index": 0, "embedding": [1e300]}, {"index": 1, "embedding": [1.0]}]}), "a number that is finite as f64 and not as the f32 it is kept as"),
         ] {
             assert!(parse(&bad, 2).is_err(), "{why} was taken");
         }

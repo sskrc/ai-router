@@ -81,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(out).encode())
         elif mode == "null_number":
             data[0]["embedding"][0] = None
+        elif mode == "huge_number":
+            data[0]["embedding"][0] = 1e300
         elif mode == "ragged":
             if len(data) > 1:
                 data[1]["embedding"] = data[1]["embedding"][:-1]
@@ -133,7 +135,7 @@ impl Fake {
             ubatch: 8192,
             gpu_layers: 999,
             backend_state_dir: None,
-            ready: child::ReadyLimits { attempts: 500, poll: Duration::from_millis(20) },
+            ready: child::ReadyLimits { total: Duration::from_secs(10), poll: Duration::from_millis(20) },
         };
         let launch = Launch { program: self.dir.join("llama-server"), label: "fake".into(), library_path: None, selection: None };
         Arc::new(ServiceState::new(settings, vec![launch], idle_timeout))
@@ -408,7 +410,7 @@ async fn an_answer_that_is_not_the_vectors_asked_for_is_not_passed_on() {
     let Some(fake) = Fake::new(json!({})) else { return };
     let app = router(fake.state(None));
     assert_eq!(embed(&app, &["first", "second"]).await.0, StatusCode::OK, "a good answer, which also fixes the size");
-    for mode in ["bad_shape", "wrong_count", "nan", "null_number", "ragged", "not_json", "huge"] {
+    for mode in ["bad_shape", "wrong_count", "nan", "null_number", "huge_number", "ragged", "not_json", "huge"] {
         fake.steer(json!({"mode": mode}));
         let (code, answer) = embed(&app, &["first", "second"]).await;
         assert_eq!(code, StatusCode::BAD_GATEWAY, "{mode}: {answer}");
@@ -442,7 +444,7 @@ async fn a_request_that_is_not_embeddings_is_refused_without_starting_the_child(
     let Some(fake) = Fake::new(json!({})) else { return };
     let app = router(fake.state(None));
     let too_many: Vec<String> = (0..=INPUTS_MAX).map(|n| n.to_string()).collect();
-    for body in [json!({}), json!({"input": []}), json!({"input": 7}), json!({"input": too_many})] {
+    for body in [json!({}), json!({"input": []}), json!({"input": 7}), json!({"input": too_many}), json!({"input": [1, 2, 3]}), json!({"input": ["a", 2]}), json!({"input": [[1, 2], [3]]})] {
         let (code, _) = call(&app, Method::POST, "/v1/embeddings", Some(body.clone())).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
     }
@@ -548,4 +550,74 @@ async fn a_service_with_nothing_to_run_answers_and_fails_the_request() {
     assert_eq!((status["enabled"].clone(), status["loaded"].clone()), (json!(false), json!(false)));
     let (code, _) = embed(&app, &["a"]).await;
     assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// A child that takes the connection and never says it is ready is given up at
+/// the time for the whole start, not after its looks, and the launches after the
+/// first are not tried once the time is used.
+#[tokio::test]
+async fn a_child_that_never_says_it_is_ready_is_given_up_at_the_deadline() {
+    let Some(fake) = Fake::new(json!({"load_seconds": 1000})) else { return };
+    let mut settings = fake.state(None).settings.clone();
+    settings.ready = child::ReadyLimits { total: Duration::from_millis(1500), poll: Duration::from_millis(20) };
+    let launch = Launch { program: fake.dir.join("llama-server"), label: "fake".into(), library_path: None, selection: None };
+    let state = Arc::new(ServiceState::new(settings, vec![launch.clone(), launch.clone(), launch], None));
+    let app = router(state);
+    let started = Instant::now();
+    let (code, _) = tokio::time::timeout(Duration::from_secs(20), embed(&app, &["a"])).await.expect("a child that never answers held the start for ever");
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(started.elapsed() < Duration::from_secs(6), "{:?}: the time was for the whole start", started.elapsed());
+    let starts = fake.starts();
+    assert_eq!(starts.len(), 1, "the other launches were tried after the time was used");
+    assert!(!alive(starts[0]["pid"].as_u64().unwrap()), "the child that was given up is still there");
+}
+
+/// An unload that comes while the model is loading ends the start (the child
+/// is killed) instead of waiting for it; that is not a child that cannot load,
+/// so the next request starts one at once.
+#[tokio::test]
+async fn an_unload_ends_a_start_that_is_waiting_for_the_model() {
+    let Some(fake) = Fake::new(json!({"load_seconds": 1000})) else { return };
+    let app = router(fake.state(None));
+    let request = {
+        let app = app.clone();
+        tokio::spawn(async move { embed(&app, &["a"]).await })
+    };
+    for _ in 0..100 {
+        if !fake.starts().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fake.starts().len(), 1, "the child was not started");
+    let pid = fake.starts()[0]["pid"].as_u64().unwrap();
+    let began = Instant::now();
+    let (code, _) = tokio::time::timeout(Duration::from_secs(10), call(&app, Method::POST, "/api/ai/unload", None)).await.expect("the unload waited for the load of the model");
+    assert_eq!(code, StatusCode::OK);
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    assert!(!alive(pid), "the child of the ended start is still there");
+    let (code, _) = request.await.unwrap();
+    assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR, "the request that was waiting for the start fails");
+    assert_eq!(status_of(&app).await["loaded"], json!(false));
+
+    fake.steer(json!({}));
+    assert_eq!(embed(&app, &["b"]).await.0, StatusCode::OK, "an ended start is not held against the next one");
+}
+
+#[test]
+fn the_pause_after_a_failed_start_doubles_to_a_limit_and_a_start_that_comes_up_clears_it() {
+    let start = Instant::now();
+    let mut backoff = StartBackoff::default();
+    assert!(backoff.allows(start), "no start has failed");
+    let mut pauses = Vec::new();
+    for _ in 0..6 {
+        backoff.failed(start);
+        let pause = (0..=70u64).find(|seconds| backoff.allows(start + Duration::from_secs(*seconds))).unwrap();
+        pauses.push(pause);
+    }
+    assert_eq!(pauses, [5, 10, 20, 40, 60, 60]);
+    backoff.succeeded();
+    assert!(backoff.allows(start));
+    backoff.failed(start);
+    assert!(!backoff.allows(start + Duration::from_secs(4)) && backoff.allows(start + Duration::from_secs(5)), "5 s again after a success");
 }

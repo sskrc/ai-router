@@ -9,7 +9,7 @@ use crate::process::contained;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 /// A `llama-server` that can be started: where it is, and what it needs to
@@ -34,13 +34,14 @@ pub(crate) struct ChildSettings {
     pub ubatch: usize,
     pub gpu_layers: usize,
     pub backend_state_dir: Option<PathBuf>,
-    /// How long the child may take to load the model.
+    /// How long the start may take to load the model, in all.
     pub ready: ReadyLimits,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReadyLimits {
-    pub attempts: usize,
+    /// From the start of the start to its end, all the launches together.
+    pub total: Duration,
     pub poll: Duration,
 }
 
@@ -55,9 +56,9 @@ impl ChildSettings {
             ubatch: env_positive_usize("AI_EMBEDDING_NATIVE_UBATCH", 8192),
             gpu_layers: crate::env::env_usize("AI_EMBEDDING_NATIVE_GPU_LAYERS", 999),
             backend_state_dir: crate::backend_runtime::state_dir_from_env("AI_EMBEDDING_NATIVE_BACKEND_STATE_DIR"),
-            // Loading takes about two seconds; a cold disk a few more. A child
-            // that has not answered in two minutes is given up.
-            ready: ReadyLimits { attempts: 1200, poll: Duration::from_millis(100) },
+            // Loading takes about two seconds; a cold disk a few more. A start that
+            // has not come up in two minutes is given up, whatever the child does.
+            ready: ReadyLimits { total: Duration::from_secs(120), poll: Duration::from_millis(100) },
         }
     }
 }
@@ -171,8 +172,10 @@ impl EmbeddingChild {
 
 /// Start the child from the first of `launches` that comes up, and wait until it
 /// answers its health check and the socket that answers is its own. `None` when
-/// none does (the reason is in the log).
-pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, http: &reqwest::Client) -> Option<EmbeddingChild> {
+/// none does (the reason is in the log), when the time for the whole start is
+/// used, or when `abort` is set (an unload came while the model was loading:
+/// the child is killed, not waited for).
+pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, http: &reqwest::Client, abort: &AtomicBool) -> Option<EmbeddingChild> {
     let Some(model) = settings.model.as_ref() else {
         tracing::warn!("the embedding model is not configured or not there (AI_EMBEDDING_NATIVE_MODEL)");
         return None;
@@ -181,8 +184,15 @@ pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, h
         tracing::error!(root = %native_binaries::default_binary_root().display(), "no suitable llama-server binary was found");
         return None;
     }
+    let deadline = Instant::now() + settings.ready.total;
     for launch in launches {
-        let port = pick_free_port()?;
+        if abort.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return None;
+        }
+        let Some(port) = pick_free_port() else {
+            tracing::warn!(candidate = %launch.label, "no free port for llama-server; trying the next backend");
+            continue;
+        };
         let key = uuid::Uuid::new_v4().simple().to_string();
         let mut command = contained(Command::new(&launch.program));
         command
@@ -206,7 +216,7 @@ pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, h
             }
         };
         let stderr = StderrTail::attach(&mut child);
-        let wait = ReadyWait { program: "llama-server", candidate: &launch.label, attempts: settings.ready.attempts, poll: settings.ready.poll };
+        let wait = ReadyWait { program: "llama-server", candidate: &launch.label, attempts: usize::MAX, poll: settings.ready.poll, deadline, cancelled: Some(abort) };
         let base_url = format!("http://127.0.0.1:{port}");
         if wait_until_ready(&mut child, http, &format!("{base_url}/health"), port, &wait).await {
             tracing::info!(port, candidate = %launch.label, "llama-server ready");
@@ -227,15 +237,21 @@ pub(crate) async fn start_child(launches: &[Launch], settings: &ChildSettings, h
 /// unit's cgroup would clear it too, but not on a service run by hand.
 fn die_with_the_service(command: &mut Command) {
     use std::os::unix::process::CommandExt;
+    let service = std::process::id() as libc::pid_t;
     // SAFETY: the closure runs in the child between fork and exec and calls
-    // prctl only, which is async-signal-safe and allocates nothing. The
-    // spawning thread is one of the runtime's workers, which live as long as
-    // the service does (the signal is sent when the thread that spawned the
-    // child ends).
+    // prctl, getppid and _exit only, which are async-signal-safe and allocate
+    // nothing. The spawning thread is one of the runtime's workers, which live
+    // as long as the service does (the signal is sent when the thread that
+    // spawned the child ends).
     unsafe {
-        command.as_std_mut().pre_exec(|| {
+        command.as_std_mut().pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) == -1 {
                 return Err(std::io::Error::last_os_error());
+            }
+            // The service may have ended before the signal was asked for, and
+            // then nothing would send it.
+            if libc::getppid() != service {
+                libc::_exit(1);
             }
             Ok(())
         });

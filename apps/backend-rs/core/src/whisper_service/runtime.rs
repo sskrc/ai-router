@@ -320,7 +320,7 @@ impl WhisperRuntime {
             let base_url = format!("http://127.0.0.1:{port}{route}");
             // The page under the start's own path: only this server answers
             // it with a 200 (SC-16).
-            let wait = crate::child_service::ReadyWait { program: "whisper-server", candidate: &candidate.display_label(), attempts: 240, poll: Duration::from_millis(500) };
+            let wait = crate::child_service::ReadyWait { program: "whisper-server", candidate: &candidate.display_label(), attempts: 240, poll: Duration::from_millis(500), deadline: std::time::Instant::now() + Duration::from_secs(120), cancelled: None };
             let ready = crate::child_service::wait_until_ready(&mut child, &client, &format!("{base_url}/"), port, &wait).await;
             if ready {
                 // The port, not the URL: its path is the key.

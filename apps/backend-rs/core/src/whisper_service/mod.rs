@@ -52,7 +52,7 @@ impl ServiceState {
     /// Starts the whisper-server child, and finds which process of the driver's
     /// list it is: the one that was not there before it started.
     async fn start_session(&self) -> Option<WhisperServerSession> {
-        self.resident.find_device_pid(self.runtime.start_server()).await
+        self.resident.find_device_pid(self.runtime.start_server(), |session| session.child.id()).await
     }
 
     /// [`Self::mark_loaded`] for a session just started (or none).

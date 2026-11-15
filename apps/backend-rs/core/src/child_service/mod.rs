@@ -84,14 +84,30 @@ pub struct ReadyWait<'a> {
     pub attempts: usize,
     /// The pause between two looks.
     pub poll: Duration,
+    /// The time by which the child has to be ready, whatever the looks took:
+    /// a child that takes the connection and never answers is given up at
+    /// this time, not after its looks (each may take its timeout).
+    pub deadline: Instant,
+    /// Set by whoever wants the wait to end (an unload that came while the
+    /// child was loading): the child is given up at the next look.
+    pub cancelled: Option<&'a AtomicBool>,
 }
 
 /// Wait until the child answers a GET of `probe_url` with a success, and the
 /// socket that answered on `port` is the child's own (SC-16). `false` when it
-/// ended, when another process answered on its port, or when it did not answer
-/// in time (the caller kills it then).
+/// ended, when another process answered on its port, when it did not answer
+/// by the deadline or the looks, or when the wait was cancelled (the caller
+/// kills it then).
 pub async fn wait_until_ready(child: &mut tokio::process::Child, client: &reqwest::Client, probe_url: &str, port: u16, wait: &ReadyWait<'_>) -> bool {
     for _ in 0..wait.attempts {
+        if wait.cancelled.is_some_and(|cancelled| cancelled.load(Ordering::Relaxed)) {
+            tracing::info!(candidate = wait.candidate, "{} was not waited for any longer", wait.program);
+            return false;
+        }
+        if Instant::now() >= wait.deadline {
+            tracing::warn!(candidate = wait.candidate, "{} was not ready in time", wait.program);
+            return false;
+        }
         if let Ok(Some(status)) = child.try_wait() {
             tracing::warn!(candidate = wait.candidate, %status, "{} exited during startup", wait.program);
             return false;
@@ -109,6 +125,49 @@ pub async fn wait_until_ready(child: &mut tokio::process::Child, client: &reqwes
         tokio::time::sleep(wait.poll).await;
     }
     false
+}
+
+/// Whether `pid` is `ancestor` or one of its descendants, by the parents in
+/// `/proc`. `None` when `/proc` has no such process in this PID namespace (a
+/// process of another namespace has the number the driver gave, which is not
+/// one here).
+pub fn descends_from(pid: u32, ancestor: u32) -> Option<bool> {
+    let mut current = pid;
+    for _ in 0..64 {
+        if current == ancestor {
+            return Some(true);
+        }
+        if current <= 1 {
+            return Some(false);
+        }
+        let stat = match std::fs::read_to_string(format!("/proc/{current}/stat")) {
+            Ok(stat) => stat,
+            // Not there: the first look says "not in this namespace"; a parent
+            // that vanished on the way is no descendant.
+            Err(_) => return if current == pid { None } else { Some(false) },
+        };
+        // `pid (comm) state ppid ...`; comm may hold spaces and brackets.
+        let after = stat.rsplit_once(')')?.1;
+        current = after.split_whitespace().nth(1)?.parse().ok()?;
+    }
+    Some(false)
+}
+
+/// The process the driver listed anew while the child started, taken for the
+/// child's own only when it can be: one that is visible here and is not the
+/// child or its descendant is another process that began to use the device at
+/// the same moment (its memory is not the model's). One that is not visible
+/// here is of another namespace, as the unit's own one is: it cannot be
+/// checked, and is taken.
+pub fn adopt_device_pid(found: Option<u32>, child_pid: Option<u32>) -> Option<u32> {
+    let (found, child) = (found?, child_pid?);
+    match descends_from(found, child) {
+        Some(false) => {
+            tracing::warn!(found, child, "a process that is not the child began to use the device as it started; its memory is not reported as the model's");
+            None
+        }
+        Some(true) | None => Some(found),
+    }
 }
 
 /// What `status` says of the child without taking the lock a request holds
@@ -153,26 +212,32 @@ impl Resident {
 
     /// Runs `start` (which starts the child) and finds which process of the
     /// driver's list the child is: the one that was not there before it
-    /// started. `Some` from `start` is the child; the number is kept for
-    /// [`Self::vram_bytes`].
-    pub async fn find_device_pid<T>(&self, start: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    /// started, if it can be the child's ([`adopt_device_pid`]; `child_pid_of`
+    /// says the child's own number). `Some` from `start` is the child; the
+    /// number is kept for [`Self::vram_bytes`].
+    pub async fn find_device_pid<T>(&self, start: impl std::future::Future<Output = Option<T>>, child_pid_of: impl Fn(&T) -> Option<u32>) -> Option<T> {
         let before = crate::gpu_memory::compute_pids().await;
         let started = start.await;
         let found = match (&started, before) {
             (Some(_), Some(before)) => crate::gpu_memory::compute_pids().await.and_then(|after| crate::gpu_memory::the_new_pid(&before, &after)),
             _ => None,
         };
-        self.device_pid.store(found.unwrap_or(0), Ordering::Relaxed);
+        let adopted = adopt_device_pid(found, started.as_ref().and_then(&child_pid_of));
+        self.device_pid.store(adopted.unwrap_or(0), Ordering::Relaxed);
         started
     }
 
     /// What the model takes of the device: the child's, which only a loaded
     /// model has. `None` when the machine cannot say (no NVIDIA tool, or the
-    /// child is not in the tool's view).
+    /// child is not in the tool's view). The number the driver gave the child
+    /// is the one asked for when it was found; the child's own number is the
+    /// driver's only where there is no namespace between them, so it is asked
+    /// for when none was found.
     pub async fn vram_bytes(&self) -> Option<u64> {
-        let pids: Vec<u32> = [self.child_pid.load(Ordering::Relaxed), self.device_pid.load(Ordering::Relaxed)].into_iter().filter(|pid| *pid != 0).collect();
-        if self.is_loaded() && !pids.is_empty() {
-            crate::gpu_memory::process_memory(&pids).await
+        let device = self.device_pid.load(Ordering::Relaxed);
+        let pid = if device != 0 { device } else { self.child_pid.load(Ordering::Relaxed) };
+        if self.is_loaded() && pid != 0 {
+            crate::gpu_memory::process_memory(&[pid]).await
         } else {
             None
         }

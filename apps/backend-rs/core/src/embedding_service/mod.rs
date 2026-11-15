@@ -44,7 +44,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use child::{ChildSettings, EmbeddingChild, Launch};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, RwLockReadGuard};
@@ -63,11 +63,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// How often the idle clock is looked at.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
-
-/// After a start that failed, another is not tried for this long: the requests
-/// that were waiting for it would each start the child again, one after the
-/// other.
-const START_RETRY_PAUSE: Duration = Duration::from_secs(5);
 
 /// The unit's default for `AI_EMBEDDING_MODEL_IDLE_TIMEOUT`, in seconds.
 const DEFAULT_IDLE_SECONDS: i64 = 600;
@@ -88,7 +83,41 @@ pub(crate) struct ServiceState {
     idle_timeout: Option<Duration>,
     /// The size of the vectors the model made first; the later ones have it too.
     dimension: AtomicUsize,
-    last_start_failure: parking_lot::Mutex<Option<Instant>>,
+    /// When a start that failed may be tried again.
+    start_backoff: parking_lot::Mutex<StartBackoff>,
+    /// Set by an unload that waits for the lock a start holds: the start gives
+    /// up the child it is waiting for (`child::start_child`).
+    abort_start: AtomicBool,
+}
+
+/// The pause after starts that fail: 5 s after the first, twice as long after
+/// each next, 60 s at most, and none again after one that came up. The
+/// requests that were waiting for a start would each start the child again,
+/// one after the other, and a child that cannot load is not helped by it.
+#[derive(Debug, Default)]
+pub(crate) struct StartBackoff {
+    failures: u32,
+    retry_at: Option<Instant>,
+}
+
+impl StartBackoff {
+    const FIRST: Duration = Duration::from_secs(5);
+    const LONGEST: Duration = Duration::from_secs(60);
+
+    fn failed(&mut self, now: Instant) {
+        let pause = Self::FIRST.saturating_mul(1u32 << self.failures.min(10)).min(Self::LONGEST);
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(now + pause);
+    }
+
+    fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether a start may be tried at `now`.
+    fn allows(&self, now: Instant) -> bool {
+        self.retry_at.is_none_or(|at| now >= at)
+    }
 }
 
 /// A request that is being served: `busy` while it exists.
@@ -129,7 +158,8 @@ impl ServiceState {
             idle: IdleClock::new(Instant::now()),
             idle_timeout,
             dimension: AtomicUsize::new(0),
-            last_start_failure: parking_lot::Mutex::new(None),
+            start_backoff: parking_lot::Mutex::new(StartBackoff::default()),
+            abort_start: AtomicBool::new(false),
         }
     }
 
@@ -150,20 +180,28 @@ impl ServiceState {
         drop(read);
         let mut write = self.session.write().await;
         if !write.as_ref().is_some_and(EmbeddingChild::is_alive) {
+            // The mirror first: if this call is dropped while the old child is
+            // being ended, the mirror does not keep its number.
+            self.resident.mark_loaded(false);
             if let Some(gone) = write.take() {
                 gone.shutdown().await;
             }
-            self.resident.mark_loaded(false);
-            if self.last_start_failure.lock().is_some_and(|at| at.elapsed() < START_RETRY_PAUSE) {
+            if !self.start_backoff.lock().allows(Instant::now()) {
                 return Err(StartFailed);
             }
-            let started = self.resident.find_device_pid(child::start_child(&self.launches, &self.settings, &self.http)).await;
+            let start = child::start_child(&self.launches, &self.settings, &self.http, &self.abort_start);
+            // A model on the CPU takes nothing of a device: no process of the
+            // driver's list is its own.
+            let started = if self.settings.gpu_layers == 0 { start.await } else { self.resident.find_device_pid(start, EmbeddingChild::pid).await };
             self.resident.mark_session(started.as_ref().and_then(EmbeddingChild::pid));
             let Some(started) = started else {
-                *self.last_start_failure.lock() = Some(Instant::now());
+                // A start that an unload ended is not a child that cannot load.
+                if !self.abort_start.load(Ordering::Relaxed) {
+                    self.start_backoff.lock().failed(Instant::now());
+                }
                 return Err(StartFailed);
             };
-            *self.last_start_failure.lock() = None;
+            self.start_backoff.lock().succeeded();
             *write = Some(started);
             self.idle.touch(Instant::now());
         }
@@ -173,11 +211,15 @@ impl ServiceState {
     /// End the child, after the requests that are in flight. The memory is back
     /// when this returns.
     async fn unload(&self) {
+        // A start that holds the lock (the model is loading) is ended, not
+        // waited for: it would hold the lock for as long as the child takes.
+        self.abort_start.store(true, Ordering::Relaxed);
         let mut write = self.session.write().await;
+        self.abort_start.store(false, Ordering::Relaxed);
+        self.resident.mark_loaded(false);
         if let Some(child) = write.take() {
             child.shutdown().await;
         }
-        self.resident.mark_loaded(false);
     }
 
     /// The idle watch's one look at `now`: the child is ended when nothing
@@ -193,10 +235,10 @@ impl ServiceState {
             Some(_) if self.idle.is_due(self.idle_timeout, now) => Reaped::Idle,
             Some(_) => return Reaped::Nothing,
         };
+        self.resident.mark_loaded(false);
         if let Some(child) = write.take() {
             child.shutdown().await;
         }
-        self.resident.mark_loaded(false);
         reaped
     }
 
@@ -266,13 +308,15 @@ async fn about() -> Json<Value> {
     }))
 }
 
-/// How many vectors the request asks for: `input` is a text or a list of them.
+/// How many vectors the request asks for: `input` is a text or a list of
+/// texts. A list of numbers (token ids) is not one: the model is asked in
+/// text.
 fn inputs_asked(request: &Value) -> Result<usize, &'static str> {
     match request.get("input") {
         Some(Value::String(_)) => Ok(1),
-        Some(Value::Array(items)) if !items.is_empty() && items.len() <= INPUTS_MAX => Ok(items.len()),
         Some(Value::Array(items)) if items.is_empty() => Err("input is an empty list"),
-        Some(Value::Array(_)) => Err("input has more texts than one request may carry"),
+        Some(Value::Array(items)) if items.len() > INPUTS_MAX => Err("input has more texts than one request may carry"),
+        Some(Value::Array(items)) if items.iter().all(Value::is_string) => Ok(items.len()),
         _ => Err("input is a text or a list of texts"),
     }
 }

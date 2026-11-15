@@ -1,5 +1,6 @@
 use super::*;
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use tokio::process::Command;
 
 /// SC-16: the listener on a port is this process's own socket or
@@ -38,7 +39,7 @@ async fn a_killed_child_is_gone_when_the_kill_returns() {
 #[tokio::test]
 async fn a_child_is_ready_only_by_its_own_answer() {
     let client = reqwest::Client::new();
-    let wait = ReadyWait { program: "test-server", candidate: "test", attempts: 40, poll: Duration::from_millis(25) };
+    let wait = ReadyWait { program: "test-server", candidate: "test", attempts: 40, poll: Duration::from_millis(25), deadline: Instant::now() + Duration::from_secs(60), cancelled: None };
 
     // Something else listens and answers 200: the child does not hold that socket.
     let app = axum::Router::new().route("/", axum::routing::get(|| async { "ok" }));
@@ -104,4 +105,67 @@ async fn a_child_that_talks_much_to_stderr_is_not_blocked() {
     }
     assert_eq!(tail.last_text(9), "the error");
     assert!(tail.kept.lock().len() <= 2 * crate::process::STDERR_TAIL, "what is kept is a tail, not the whole");
+}
+
+/// A child that takes the connection and does not answer is not waited for
+/// through all the looks (each may take its timeout): the deadline ends the
+/// wait; so does a cancel.
+#[tokio::test]
+async fn a_child_that_never_answers_is_given_up_at_the_deadline_or_when_cancelled() {
+    let client = reqwest::Client::new();
+    // A socket that accepts and says nothing.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let _holder = std::thread::spawn(move || {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = silent.accept() {
+            held.push(stream);
+        }
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let wait = ReadyWait { program: "test-server", candidate: "test", attempts: 100_000, poll: Duration::from_millis(20), deadline: Instant::now() + Duration::from_millis(600), cancelled: None };
+    let mut child = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
+    let began = Instant::now();
+    let outcome = tokio::time::timeout(Duration::from_secs(30), wait_until_ready(&mut child, &client, &url, port, &wait)).await.expect("the wait went on through its looks");
+    assert!(!outcome);
+    assert!(began.elapsed() < Duration::from_secs(6), "{:?}: it waited through its looks", began.elapsed());
+
+    let cancelled = AtomicBool::new(true);
+    let wait = ReadyWait { deadline: Instant::now() + Duration::from_secs(600), cancelled: Some(&cancelled), ..wait };
+    let began = Instant::now();
+    assert!(!wait_until_ready(&mut child, &client, &url, port, &wait).await);
+    assert!(began.elapsed() < Duration::from_secs(1), "a cancel is seen at the next look");
+    kill_and_reap(&mut child).await;
+}
+
+/// A process the driver listed anew is taken for the child's only if it can
+/// be: the child or what descends from it. Another visible process is not; a
+/// number that is not a process here (the driver's number for one of another
+/// namespace) cannot be checked and is taken.
+#[tokio::test]
+async fn a_new_process_of_the_driver_is_taken_only_if_it_descends_from_the_child() {
+    let mut child = Command::new("sh").args(["-c", "sleep 30 & wait"]).kill_on_drop(true).spawn().unwrap();
+    let child_pid = child.id().unwrap();
+    // The grandchild is there once the shell has started it.
+    let mut grandchild = None;
+    for _ in 0..100 {
+        grandchild = std::fs::read_to_string(format!("/proc/{child_pid}/task/{child_pid}/children")).ok().and_then(|text| text.split_whitespace().next().and_then(|pid| pid.parse::<u32>().ok()));
+        if grandchild.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let grandchild = grandchild.expect("the shell's child");
+    let mut other = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
+    let other_pid = other.id().unwrap();
+
+    assert_eq!(adopt_device_pid(Some(child_pid), Some(child_pid)), Some(child_pid), "the child itself");
+    assert_eq!(adopt_device_pid(Some(grandchild), Some(child_pid)), Some(grandchild), "what the child started");
+    assert_eq!(adopt_device_pid(Some(other_pid), Some(child_pid)), None, "another process of this machine began to use the device");
+    assert_eq!(adopt_device_pid(Some(4_000_000), Some(child_pid)), Some(4_000_000), "not a process here: another namespace's number");
+    assert_eq!(adopt_device_pid(None, Some(child_pid)), None);
+    assert_eq!(adopt_device_pid(Some(child_pid), None), None);
+    assert_eq!(descends_from(std::process::id(), child_pid), Some(false), "the parent is not the child's descendant");
+    kill_and_reap(&mut child).await;
+    kill_and_reap(&mut other).await;
 }
