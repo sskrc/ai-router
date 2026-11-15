@@ -304,12 +304,12 @@ mod tests {
     use axum::routing::{get, post};
 
     /// The AI services' paths are written here only (and in the whisper
-    /// service, which serves them): a caller that builds its own request
+    /// and embedding services, which serve them): a caller that builds its own request
     /// is a second client again.
     #[test]
     fn the_ai_services_paths_are_written_here_only() {
         use crate::source_scan::{production_lines, rust_sources};
-        const HOME: &[&str] = &["core/src/ai_service_client/", "core/src/whisper_service/mod.rs"];
+        const HOME: &[&str] = &["core/src/ai_service_client/", "core/src/whisper_service/mod.rs", "core/src/embedding_service/mod.rs"];
         let mut found = Vec::new();
         for (rel, file) in rust_sources() {
             if HOME.iter().any(|home| rel.starts_with(home)) {

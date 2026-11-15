@@ -25,6 +25,7 @@ pub mod converter;
 pub mod converter_sandbox;
 pub mod data_dir;
 pub mod embedding_server;
+pub mod embedding_service;
 pub mod env;
 pub mod external_services;
 pub mod ffmpeg;

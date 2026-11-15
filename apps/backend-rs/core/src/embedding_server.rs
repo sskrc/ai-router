@@ -143,7 +143,7 @@ impl EmbeddingServer {
 
 /// What a server's answer holds: `data[]` with an `index` and an `embedding`
 /// of numbers each, one per text, all of one size.
-fn parse(payload: &Value, expected: usize) -> Result<Embedded, EmbedError> {
+pub(crate) fn parse(payload: &Value, expected: usize) -> Result<Embedded, EmbedError> {
     let bad = |what: &str| EmbedError::Failed(format!("the embedding server's answer {what}"));
     let items = payload.get("data").and_then(Value::as_array).ok_or_else(|| bad("has no data"))?;
     if items.len() != expected {

@@ -1913,6 +1913,7 @@ mod tests {
             ("src/common/ai_unit_storage.rs", "the setup's own tool that writes the AI units' drop-ins (SD-54): fixed path, the settings' paths in its environment, no user file"),
             ("src/api/smb.rs", "smbpasswd / pdbedit: the Samba accounts, no user file"),
             ("core/src/whisper_service/runtime.rs", "whisper.cpp in the Whisper service's unit, through contained (SR-38); on WAVs ffmpeg made (SC-18)"),
+            ("core/src/embedding_service/child.rs", "llama-server in the embedding service's unit, through contained (SR-38); texts, not files"),
         ];
         let mut found = Vec::new();
         for (rel, path) in rust_sources() {

@@ -777,6 +777,7 @@ mod tests {
         "core/src/ai_service_client/music.rs",
         "core/src/ai_service_client/yue2_turbo.rs",
         "core/src/embedding_server.rs",
+        "core/src/embedding_service/mod.rs",
         "core/src/gpu_group.rs",
         "llm-wire/src/llm.rs",
         "llm-wire/src/ollama.rs",
