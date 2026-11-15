@@ -27,6 +27,10 @@ pub enum Kind {
     Upscale,
     Music,
     Cover,
+    /// A video with its sound (`hyperflow`).
+    Video,
+    /// A 3D mesh from a picture (`triposr`).
+    Mesh,
 }
 
 impl Kind {
@@ -36,6 +40,8 @@ impl Kind {
             Kind::Upscale => "upscale",
             Kind::Music => "music",
             Kind::Cover => "cover",
+            Kind::Video => "video",
+            Kind::Mesh => "mesh",
         }
     }
 
@@ -45,6 +51,8 @@ impl Kind {
             "upscale" => Kind::Upscale,
             "music" => Kind::Music,
             "cover" => Kind::Cover,
+            "video" => Kind::Video,
+            "mesh" => Kind::Mesh,
             _ => return None,
         })
     }
@@ -276,6 +284,21 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kind has one spelling, the client's `JobKind` and the table's.
+    #[test]
+    fn every_kind_has_one_spelling() {
+        for kind in [Kind::Separation, Kind::Upscale, Kind::Music, Kind::Cover, Kind::Video, Kind::Mesh] {
+            assert_eq!(Kind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(Kind::parse("model"), None);
+        let db = Db::open_in_memory();
+        for kind in [Kind::Video, Kind::Mesh] {
+            let job = create(&db, "t1", kind, 60_000).unwrap();
+            assert_eq!(get(&db, "t1", &job.id).unwrap().unwrap().kind, kind, "read back as written");
+            assert_eq!(job.json()["kind"], kind.as_str());
+        }
+    }
 
     #[test]
     fn a_job_is_the_holders_alone_and_is_followed_to_its_end() {

@@ -48,6 +48,13 @@ pub enum Invalid {
     /// A GPU group a YuE2-Turbo row shares with another service: Turbo
     /// keeps its weights on the device and cannot let them go for the other.
     GroupOfItsOwn,
+    /// A row of an engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`)
+    /// whose URL is a public address, with a key or without: its calls would skip
+    /// the GPU's queue (`takes_gpu`), the key would go to a public host (in the
+    /// clear on `http://`), and the engines' one key is made for a trusted network.
+    /// A loopback or private address only (new-backends-2026-11-15.md; behind a
+    /// TLS proxy, the proxy's private name).
+    NeedsPrivateAddress,
     /// An id a row or another bundle already has.
     IdTaken,
     /// A bundle's member that is not an LLM row of the endpoint table with

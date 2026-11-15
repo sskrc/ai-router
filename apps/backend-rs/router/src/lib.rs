@@ -42,6 +42,7 @@ pub mod job_runner;
 pub mod jobs;
 pub mod limits;
 pub mod liveness;
+pub mod mesh_job;
 pub mod models;
 pub mod openai_wire;
 pub mod policy;
@@ -55,6 +56,7 @@ pub mod upload_guard;
 pub mod upscale;
 pub mod upscale_models;
 pub mod util;
+pub mod video_job;
 pub mod vision_api;
 pub mod vram;
 pub mod web_search;
@@ -67,6 +69,8 @@ mod chat_removed;
 mod client_tests;
 #[cfg(test)]
 mod guards;
+#[cfg(test)]
+mod new_backends_tests;
 #[cfg(test)]
 mod setup_files;
 #[cfg(test)]

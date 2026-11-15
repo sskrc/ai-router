@@ -56,7 +56,7 @@ CREATE TABLE files (
     bytes      INTEGER NOT NULL,
     name       TEXT NOT NULL,
     mime       TEXT NOT NULL,
-    -- audio, video, image or text
+    -- audio, video, image, text or model (a job's 3D mesh)
     kind       TEXT NOT NULL,
     -- upload or output
     origin     TEXT NOT NULL,

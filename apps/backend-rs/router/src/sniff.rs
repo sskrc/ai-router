@@ -20,6 +20,9 @@ pub enum Kind {
     Image,
     /// Only what a job writes (a score); an upload is never text.
     Text,
+    /// Only what a job writes (a 3D mesh, glb or obj): an upload is never a
+    /// model, since no service reads one and `sniff` does not know its bytes.
+    Model,
 }
 
 impl Kind {
@@ -29,6 +32,7 @@ impl Kind {
             Kind::Video => "video",
             Kind::Image => "image",
             Kind::Text => "text",
+            Kind::Model => "model",
         }
     }
 
@@ -38,6 +42,7 @@ impl Kind {
             "video" => Kind::Video,
             "image" => Kind::Image,
             "text" => Kind::Text,
+            "model" => Kind::Model,
             _ => return None,
         })
     }
@@ -148,6 +153,8 @@ pub fn extension(mime: &str) -> &'static str {
         "video/quicktime" => "mov",
         "video/mp4" => "mp4",
         "text/vnd.abc" => "abc",
+        "model/gltf-binary" => "glb",
+        "model/obj" => "obj",
         _ => "bin",
     }
 }
@@ -207,9 +214,20 @@ mod tests {
 
     #[test]
     fn kinds_have_one_spelling() {
-        for kind in [Kind::Audio, Kind::Video, Kind::Image, Kind::Text] {
+        for kind in [Kind::Audio, Kind::Video, Kind::Image, Kind::Text, Kind::Model] {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
         }
-        assert!(Kind::Video.has_sound() && Kind::Audio.has_sound() && !Kind::Image.has_sound());
+        assert!(Kind::Video.has_sound() && Kind::Audio.has_sound() && !Kind::Image.has_sound() && !Kind::Model.has_sound());
+    }
+
+    /// A 3D model is what a job writes, never what a file's first bytes say: a
+    /// glb's `glTF` header and an obj's text are not sniffed, so an upload of one is
+    /// refused like any file the services do not read; the names of a model's
+    /// files are known.
+    #[test]
+    fn a_model_is_a_job_output_and_never_sniffed() {
+        assert_eq!(kind_of(b"glTF\x02\0\0\0\x14\0\0\0"), None);
+        assert_eq!(kind_of(b"# Wavefront\nv 0 0 0\n"), None);
+        assert_eq!((extension("model/gltf-binary"), extension("model/obj")), ("glb", "obj"));
     }
 }

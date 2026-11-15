@@ -141,8 +141,9 @@ pub struct AiEndpoint {
     /// [`DEFAULT_MAX_IMAGE_SIDE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_image_side: Option<u32>,
-    /// `music-gen` rows: the longest piece, in seconds, a request may ask
-    /// for. Absent = [`DEFAULT_MAX_MUSIC_SECONDS`].
+    /// `music-gen` and `hyperflow` rows: the longest piece or clip, in seconds,
+    /// a request may ask for. Absent = [`DEFAULT_MAX_MUSIC_SECONDS`] for music,
+    /// [`DEFAULT_MAX_VIDEO_SECONDS`] for video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_duration: Option<u32>,
     /// `image-gen` and `music-gen` rows: which engine, version and licence
@@ -159,6 +160,14 @@ pub struct AiEndpoint {
     /// what it is meant to be asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_models: Option<Vec<String>>,
+    /// `openai` rows: the server is llama.cpp's `llama-server` in router mode
+    /// (started without a model: `POST /models/unload` and `GET /models`
+    /// exist), so the router can ask it to let a model go. Absent = false, as
+    /// today: nothing is sent, since a row of the family may as well be a
+    /// cloud API, which must never be sent an unload. The admin's word, not a
+    /// guess from the server (new-backends-2026-11-15.md section 1 (a)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router_mode: Option<bool>,
 }
 
 /// The most models a row may allow, and the longest id of one.
@@ -175,6 +184,9 @@ pub const MIN_IMAGE_SIDE: u32 = 64;
 pub const MAX_IMAGE_SIDE_BOUND: u32 = 4096;
 /// What a `music-gen` row allows when its admin said nothing: two minutes.
 pub const DEFAULT_MAX_MUSIC_SECONDS: u32 = 120;
+/// What a `hyperflow` row allows when its admin said nothing: more than the
+/// engine's longest clip (124 frames at 24 per second), so no length is cut.
+pub const DEFAULT_MAX_VIDEO_SECONDS: u32 = 6;
 pub const MIN_MUSIC_SECONDS: u32 = 5;
 pub const MAX_MUSIC_SECONDS_BOUND: u32 = 600;
 /// The longest `license_note`, in characters.
@@ -222,6 +234,12 @@ impl AiEndpoint {
     /// The longest piece of music this row makes, in seconds.
     pub fn music_seconds_limit(&self) -> u32 {
         self.max_duration.unwrap_or(DEFAULT_MAX_MUSIC_SECONDS).clamp(MIN_MUSIC_SECONDS, MAX_MUSIC_SECONDS_BOUND)
+    }
+
+    /// The longest video clip this row makes, in seconds (a `hyperflow` row's
+    /// `max_duration`; the field's bounds are the music's).
+    pub fn video_seconds_limit(&self) -> u32 {
+        self.max_duration.unwrap_or(DEFAULT_MAX_VIDEO_SECONDS).clamp(MIN_MUSIC_SECONDS, MAX_MUSIC_SECONDS_BOUND)
     }
 }
 
@@ -272,6 +290,7 @@ impl AiEndpoint {
             max_duration: None,
             license_note: None,
             allowed_models: None,
+            router_mode: None,
         }
     }
 
@@ -333,6 +352,7 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
                 .filter(|_| takes(RowField::LicenseNote))
                 .map(|note| note.chars().filter(|ch| !ch.is_control()).take(LICENSE_NOTE_MAX_CHARS).collect());
             endpoint.allowed_models = endpoint.allowed_models.filter(|_| takes(RowField::AllowedModels)).map(clean_model_ids);
+            endpoint.router_mode = endpoint.router_mode.filter(|_| takes(RowField::RouterMode));
             endpoint.id = trimmed(endpoint.id);
             endpoint.max_parallel = endpoint
                 .max_parallel
@@ -402,10 +422,21 @@ pub fn check_ai_endpoints(rows: &[AiEndpoint], errors: &mut Vec<crate::settings:
         if row.url.trim().is_empty() {
             errors.push(SettingError::new(format!("ai_endpoints.{index}.url"), Invalid::Required));
         }
+        // An engine of its own API is not at a public address, whether its row has a
+        // key or not (new-backends-2026-11-15.md): a public URL is a hosted API to the
+        // router, which keeps the call out of the GPU's queue, the key would go to a
+        // public host (in the clear on `http://`), and the engines' one key is made for
+        // a trusted network. A key does not change it: the admin's PUT reads the rows
+        // before it gives the keys back to the rows it was sent blank for, so a rule
+        // that asks for a key would refuse every save of a keyed row. A URL that cannot
+        // be read counts as public (`row_reach`). A blank URL is `Required`, said above.
+        if !row.url.trim().is_empty() && crate::ai_backends::speaks_own_api(&row.service) && row_reach(&row.url) == RowReach::HostedApi {
+            errors.push(SettingError::new(format!("ai_endpoints.{index}.url"), Invalid::NeedsPrivateAddress));
+        }
         // A service that cannot let its model go has its group to itself:
         // nothing else would ever be granted the device
         // (yue2-music-backends-2026-10-29.md).
-        let resident = crate::ai_backends::traits(&row.service).is_some_and(|traits| traits.needs_group_alone());
+        let resident = crate::ai_backends::traits(&row.service).is_some_and(|traits| traits.needs_group_alone(row));
         if resident && rows.iter().any(|other| other.group == row.group && other.service != row.service) {
             errors.push(SettingError::new(format!("ai_endpoints.{index}.group"), Invalid::GroupOfItsOwn));
         }

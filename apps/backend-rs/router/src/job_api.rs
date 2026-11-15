@@ -10,8 +10,11 @@
 //!
 //! The kinds are `separation` (a sound into its stems), `music` (a song and its
 //! score, from tags and lyrics), `cover` (a song made on the melody of a
-//! recording) and `upscale` (a picture enlarged by realesrgan, a program of
-//! this machine and not a row of the table: `upscale`). The input is a file the
+//! recording), `upscale` (a picture enlarged by realesrgan, a program of
+//! this machine and not a row of the table: `upscale`), `video` (a clip with its
+//! sound from a prompt and, if given, a first picture: a `hyperflow` row,
+//! `video_job`) and `mesh` (a 3D mesh from a picture: a `triposr` row,
+//! `mesh_job`). The input is a file the
 //! token kept (`file_id`): the job reads it from the store, makes what its engine
 //! takes from it, and keeps what the engine makes as files of the token's own
 //! (they are read with `GET /v1/files/{id}`). The job is the token's alone.
@@ -30,6 +33,7 @@ use crate::files::{owner_of, FileError};
 use crate::inputs::Input;
 use crate::job_runner::{self, Work};
 use crate::jobs::{self, Kind};
+use crate::{mesh_job, video_job};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind as FileKind;
 use crate::upscale::ImageError;
@@ -140,7 +144,7 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
     match kind {
         Kind::Separation => params.get("separation_model")?.as_str().map(str::trim).filter(|model| !model.is_empty()).map(Need::SeparationModel),
         Kind::Music => params.get("duration")?.as_u64().and_then(|seconds| u32::try_from(seconds).ok()).map(|seconds| Need::Song { seconds }),
-        Kind::Cover | Kind::Upscale => None,
+        Kind::Cover | Kind::Upscale | Kind::Video | Kind::Mesh => None,
     }
 }
 
@@ -157,15 +161,27 @@ fn service_of(kind: Kind) -> ServiceKind {
         Kind::Separation => ServiceKind::Separation,
         Kind::Upscale => ServiceKind::Upscale,
         Kind::Music | Kind::Cover => ServiceKind::Music,
+        Kind::Video => ServiceKind::VideoGen,
+        Kind::Mesh => ServiceKind::MeshGen,
     }
 }
 
-/// The input a kind needs, and the kinds of file it may be.
-fn input_kinds(kind: Kind) -> Option<&'static [FileKind]> {
+/// What a kind takes as its input file.
+enum InputRule {
+    /// None: a request that names one is refused (`input_not_expected`).
+    No,
+    /// One of these kinds of file, and a request without one is refused (`input_missing`).
+    Needs(&'static [FileKind]),
+    /// One of these kinds of file if the request gives one (a video's first picture).
+    May(&'static [FileKind]),
+}
+
+fn input_rule(kind: Kind) -> InputRule {
     match kind {
-        Kind::Separation | Kind::Cover => Some(&[FileKind::Audio, FileKind::Video]),
-        Kind::Upscale => Some(&[FileKind::Image]),
-        Kind::Music => None,
+        Kind::Separation | Kind::Cover => InputRule::Needs(&[FileKind::Audio, FileKind::Video]),
+        Kind::Upscale | Kind::Mesh => InputRule::Needs(&[FileKind::Image]),
+        Kind::Video => InputRule::May(&[FileKind::Image]),
+        Kind::Music => InputRule::No,
     }
 }
 
@@ -275,15 +291,15 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"));
         }
     }
-    let input = match (input_kinds(kind), request.input) {
-        (Some(kinds), Some(reference)) => {
+    let input = match (input_rule(kind), request.input) {
+        (InputRule::Needs(kinds) | InputRule::May(kinds), Some(reference)) => {
             let input = Input::stored(&state, &owner_of(&token), reference.file_id.trim()).await?;
             input.must_be(kinds)?;
             Some(input)
         }
-        (Some(_), None) => return Err(invalid("input_missing")),
-        (None, Some(_)) => return Err(invalid("input_not_expected")),
-        (None, None) => None,
+        (InputRule::Needs(_), None) => return Err(invalid("input_missing")),
+        (InputRule::May(_), None) | (InputRule::No, None) => None,
+        (InputRule::No, Some(_)) => return Err(invalid("input_not_expected")),
     };
     // A job is something a person waits for: the class of its own, unless the
     // request says one.
@@ -316,6 +332,9 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             })?;
             Work::Upscale { input, spec }
         }
+        // The two engines of their own API: what is asked is read by the module of each (steps M1 and V1).
+        Kind::Mesh => Work::Mesh { input: input.expect("a mesh has its input"), ask: mesh_job::ask_of(&state, &call, request.params).await? },
+        Kind::Video => Work::Video { input, ask: video_job::ask_of(&state, &call, request.params).await? },
     };
     let ttl_ms = (token.policy.files_ttl_seconds as i64).saturating_mul(1000);
     let record = state.db.run({

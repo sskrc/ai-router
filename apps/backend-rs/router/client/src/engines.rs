@@ -35,6 +35,13 @@ pub struct Engines {
     pub music: Option<MusicEngines>,
     #[serde(default, rename = "image-gen", skip_serializing_if = "Option::is_none")]
     pub image_gen: Option<ImageEngines>,
+    /// What a `video` job takes (a `hyperflow` engine). The engine answers
+    /// nothing of itself, so the router says its documented values.
+    #[serde(default, rename = "video-gen", skip_serializing_if = "Option::is_none")]
+    pub video_gen: Option<VideoEngines>,
+    /// What a `mesh` job takes (a `triposr` engine).
+    #[serde(default, rename = "mesh-gen", skip_serializing_if = "Option::is_none")]
+    pub mesh_gen: Option<MeshEngines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upscale: Option<UpscaleEngines>,
     /// The picture-embedding (CLIP) engine: the model its vectors are of.
@@ -106,6 +113,38 @@ pub struct ImageEngines {
     pub max_count: u32,
 }
 
+/// What a `video` job may ask for, as the engines that answer take it: the
+/// lists are the engine's documented values, cut to the longest clip the rows'
+/// admins allow (the largest of them). Every list is empty when no engine
+/// answers: a caller offers nothing then.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct VideoEngines {
+    /// `t2v` (a prompt) and `i2v` (a prompt and a first picture, `input.file_id`).
+    pub modes: Vec<String>,
+    /// The steps (`params.steps`): fewer is faster and coarser.
+    pub steps: Vec<u32>,
+    /// The frame counts (`params.frames`), each one a clip of `frames / fps` seconds.
+    pub frames: Vec<u32>,
+    /// The sizes (`params.res`), `WIDTHxHEIGHT`.
+    pub resolutions: Vec<String>,
+    /// Frames per second of the clip.
+    pub fps: u32,
+    /// The longest clip, in whole seconds, rounded up: the longest of `frames` at `fps`.
+    pub max_seconds: u32,
+    /// The longest prompt (`params.prompt`), in characters.
+    pub max_prompt_chars: u32,
+}
+
+/// What a `mesh` job may ask for.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MeshEngines {
+    /// The files it makes (`params.format`): `glb`, `obj`.
+    pub formats: Vec<String>,
+    /// The coarsest and the finest marching-cubes grid (`params.mc_resolution`).
+    pub min_mc_resolution: u32,
+    pub max_mc_resolution: u32,
+}
+
 /// The upscaler of the router's machine (not a row of its table): the models
 /// it has and the most pixels it reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,7 +180,9 @@ mod tests {
             "separation": {"models": [{"id": "two-stems", "stems": ["vocals", "instrumental"]}]},
             "music": {"engines": [{"family": "yue2-turbo", "capabilities": {"length": "lyrics", "max_seconds": 360, "score": "abc-yue2",
                                    "plans": ["full", "melody", "off"], "instrumental": false}, "limit_seconds": 240}]},
-            "image-gen": {"max_side": 1024, "max_count": 4}
+            "image-gen": {"max_side": 1024, "max_count": 4},
+            "video-gen": {"modes": ["t2v", "i2v"], "steps": [4, 6], "frames": [56, 73], "resolutions": ["864x480"], "fps": 24, "max_seconds": 4, "max_prompt_chars": 2000},
+            "mesh-gen": {"formats": ["glb", "obj"], "min_mc_resolution": 32, "max_mc_resolution": 320}
         }"#;
         let answer: Engines = serde_json::from_str(text).unwrap();
         assert_eq!(answer.separation.as_ref().unwrap().models[0].stems.len(), 2);
@@ -150,7 +191,13 @@ mod tests {
         assert!(turbo.is_turbo() && turbo.limit_seconds == 240);
         assert!(answer.music.as_ref().unwrap().of(Family::MusicGen).is_none());
         assert_eq!(answer.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4 }));
+        let video = answer.video_gen.as_ref().unwrap();
+        assert_eq!((video.modes.as_slice(), video.frames.as_slice(), video.fps, video.max_seconds), (&["t2v".to_string(), "i2v".to_string()][..], &[56, 73][..], 24, 4));
+        assert_eq!(answer.mesh_gen.as_ref().unwrap().max_mc_resolution, 320);
         let written = serde_json::to_value(&answer).unwrap();
         assert!(written.get("tts").is_none() && written["image-gen"]["max_count"] == 4);
+        assert_eq!((written["video-gen"]["steps"].clone(), written["mesh-gen"]["formats"].clone()), (serde_json::json!([4, 6]), serde_json::json!(["glb", "obj"])));
+        let bare: Engines = serde_json::from_str("{}").unwrap();
+        assert!(bare.video_gen.is_none() && bare.mesh_gen.is_none(), "an answer from before them reads");
     }
 }

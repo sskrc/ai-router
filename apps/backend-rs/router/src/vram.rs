@@ -143,6 +143,12 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
         } else if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) {
             // Its size is the file's: it does not say.
             continue;
+        } else if let Some(state) = ai_router_core::ai_service_client::own_api::state_of(&http.ai, row, ASK_TIMEOUT).await {
+            // An engine of its own API says what it takes in its own words (TripoSR's
+            // `/status`); the others say nothing, and their model is loaded alone.
+            if let Some(size) = state.ok().filter(|state| state.loaded == Some(true)).and_then(|state| state.vram_bytes).filter(|size| *size > 0) {
+                gpu.observe_size(&endpoint_key(row), size);
+            }
         } else {
             let service = AiService::for_row(http.ai.clone(), row);
             let Ok(status) = service.status(false, None, ASK_TIMEOUT).await else {

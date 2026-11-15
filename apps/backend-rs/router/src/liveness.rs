@@ -247,7 +247,7 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
     }
 }
 
-async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
+pub(crate) async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
     let mut health = Health::new(&row.service, &row.url);
     health.checked_at = Some(now_ms());
     let started = Instant::now();
@@ -266,7 +266,7 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
                 ServerState::Down(error) => (Reach::Down, Some(error)),
             }
         }
-        None if row.service == "yue2-turbo" => {
+        None if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Yue2Turbo) => {
             match Yue2Turbo::new(probes.ai.clone(), &row.url, row.api_key_to_send().as_deref()).load(PROBE_TIMEOUT).await {
                 Ok(load) if load.ready => {
                     health.busy = Some(load.active_requests + load.queue_depth > 0);
@@ -281,7 +281,16 @@ async fn probe(probes: &Probes, row: &AiEndpoint) -> Health {
             Some(server) => ai_service_state(&mut health, server.probe(PROBE_TIMEOUT).await),
             None => (Reach::Down, Some("not an embedding row".to_string())),
         },
-        None => ai_service_state(&mut health, AiService::new(probes.ai.clone(), &row.url, row.api_key_to_send().as_deref()).probe(PROBE_TIMEOUT).await),
+        None => match ai_router_core::ai_service_client::own_api::state_of(&probes.ai, row, PROBE_TIMEOUT).await {
+            // An engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`): asked in its own words, by the row's family.
+            Some(Ok(state)) => {
+                health.busy = state.busy;
+                health.loaded = state.loaded;
+                (Reach::Up, None)
+            }
+            Some(Err(error)) => (Reach::Down, Some(error)),
+            None => ai_service_state(&mut health, AiService::new(probes.ai.clone(), &row.url, row.api_key_to_send().as_deref()).probe(PROBE_TIMEOUT).await),
+        },
     };
     health.latency_ms = health.latency_ms.or(Some(started.elapsed().as_millis() as u64));
     health.state = state;

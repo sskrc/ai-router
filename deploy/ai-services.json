@@ -13,6 +13,9 @@
     { "name": "image-gen", "family": "image-gen" },
     { "name": "music-gen", "family": "music-gen" },
     { "name": "yue2-turbo", "family": "yue2-turbo" },
+    { "name": "tts-wrapper", "family": "tts-wrapper" },
+    { "name": "triposr", "family": "triposr" },
+    { "name": "hyperflow", "family": "hyperflow" },
     { "name": "embedding", "family": "embedding", "runtime": "llama-server", "unit": "ai-embedding", "port": 6900 }
   ]
 }

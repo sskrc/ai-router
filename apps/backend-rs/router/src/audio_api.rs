@@ -31,6 +31,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
+use ai_router_core::ai_service_client::speech::SpeechEngine;
 use ai_router_core::ai_service_client::{AiService, SpeechRequest};
 use ai_router_core::transcription::TranscriptionResult;
 use serde_json::{json, Value};
@@ -162,7 +163,8 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     drop(body);
     let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), need: reading.voice.as_deref().map(Need::Voice), ..Wanted::of(ServiceKind::Tts) }).await?;
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
-    let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+    // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
+    let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     let voices = service.voices(VOICES_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
     // No voice named is the engine's first.
     let voice = match &reading.voice {

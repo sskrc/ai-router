@@ -14,6 +14,9 @@
 //!   machine; the picture is read by a child, not here. One PNG, which is a file.
 //! - **Cover**: the first ten minutes of the recording as 24 kHz mono FLAC (at
 //!   most 40 MiB), made by ffmpeg, to YuE2-Turbo.
+//! - **Mesh** and **Video**: the engines of their own API (`triposr`, `hyperflow`);
+//!   `mesh_job` and `video_job` do the work, and until their steps are written
+//!   (M1, V1 of new-backends-2026-11-15.md) a job of either fails `engine_failed`.
 //!
 //! A job that is deleted (`cancel`) stops where it is: the engine's job is
 //! deleted, so it stops using the GPU, and nothing it made is kept.
@@ -53,30 +56,34 @@ pub enum Work {
     Music { ask: MusicAskWire },
     Cover { input: Input, ask: MusicAskWire },
     Upscale { input: Input, spec: &'static ImageUpscaleModelSpec },
+    /// A 3D mesh from the picture (`mesh_job`).
+    Mesh { input: Input, ask: crate::mesh_job::MeshAsk },
+    /// A video, from the first picture if there is one (`video_job`).
+    Video { input: Option<Input>, ask: crate::video_job::VideoAsk },
 }
 
 /// How a job ended when it did not make what was asked.
 #[derive(Debug, PartialEq, Eq)]
-enum Failure {
+pub(crate) enum Failure {
     /// It was deleted: nothing is written of it.
     Cancelled,
     Code(&'static str),
 }
 
-struct Done {
-    outputs: Vec<Output>,
-    warnings: Vec<String>,
+pub(crate) struct Done {
+    pub(crate) outputs: Vec<Output>,
+    pub(crate) warnings: Vec<String>,
 }
 
 /// A file of the store's temporary directory, removed when dropped.
-struct Temp(PathBuf);
+pub(crate) struct Temp(PathBuf);
 
 impl Temp {
-    fn new(state: &AppState) -> Result<Self, Failure> {
+    pub(crate) fn new(state: &AppState) -> Result<Self, Failure> {
         state.files.temp_path().map(Temp).map_err(|_| Failure::Code("internal"))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -105,7 +112,7 @@ pub fn spawn(state: AppState, call: Call, id: String, work: Work, cancel: Cancel
 
 /// What the engine's error came to: a stop is not a failure. The engine's
 /// words go to the log with the row, not to the caller.
-fn engine_failed(call: &Call, error: &str) -> Failure {
+pub(crate) fn engine_failed(call: &Call, error: &str) -> Failure {
     if error == "cancelled" {
         return Failure::Cancelled;
     }
@@ -114,7 +121,7 @@ fn engine_failed(call: &Call, error: &str) -> Failure {
     Failure::Code("engine_failed")
 }
 
-fn stage(state: &AppState, id: &str, progress: Option<f64>, stage: &str) {
+pub(crate) fn stage(state: &AppState, id: &str, progress: Option<f64>, stage: &str) {
     jobs::progress(&state.db, id, progress, Some(stage));
 }
 
@@ -129,11 +136,13 @@ async fn execute(state: &AppState, call: &Call, id: &str, work: Work, cancel: &C
         Work::Music { ask } => compose(state, call, id, &ask, None, cancel).await,
         Work::Cover { input, ask } => compose(state, call, id, &ask, Some(&input), cancel).await,
         Work::Upscale { input, spec } => upscale(state, call, id, &input, spec, cancel).await,
+        Work::Mesh { input, ask } => crate::mesh_job::run(state, call, id, &input, &ask, cancel).await,
+        Work::Video { input, ask } => crate::video_job::run(state, call, id, input.as_ref(), &ask, cancel).await,
     }
 }
 
 /// A file the job made, kept for the token: its place in the job's answer.
-async fn keep(state: &AppState, call: &Call, id: &str, path: PathBuf, name: &str, kind: Kind, mime: &str, cancel: &CancellationToken) -> Result<Output, Failure> {
+pub(crate) async fn keep(state: &AppState, call: &Call, id: &str, path: PathBuf, name: &str, kind: Kind, mime: &str, cancel: &CancellationToken) -> Result<Output, Failure> {
     if cancel.is_cancelled() {
         let _ = std::fs::remove_file(&path);
         return Err(Failure::Cancelled);

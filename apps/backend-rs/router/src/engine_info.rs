@@ -17,10 +17,11 @@
 use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
-use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel};
+use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel, VideoEngines};
 use ai_router_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
-use ai_router_core::ai_service_client::AiService;
+use ai_router_core::ai_service_client::speech::SpeechEngine;
+use ai_router_core::ai_service_client::{hyperflow, triposr, AiService};
 use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::config::AiEndpoint;
 use crate::upscale_models::IMAGE_UPSCALE_MODELS;
@@ -41,6 +42,11 @@ pub enum Known {
     Music { family: Family, capabilities: MusicCapabilities },
     /// A picture engine says nothing of itself: the row's bounds are its.
     Picture,
+    /// A video engine says nothing of itself either: its documented lists, cut
+    /// by the row's `max_duration`, are what it can do (`hyperflow`).
+    Video,
+    /// A mesh engine (`triposr`): the same, its documented values.
+    Mesh,
     /// The model the picture-embedding engine's vectors are of (its status).
     Clip { model: String },
 }
@@ -96,9 +102,33 @@ impl Register {
     }
 }
 
+/// What a `video` job takes of an engine whose rows allow clips of up to
+/// `seconds`: the documented values of the engine (`hyperflow`).
+fn video_engines(seconds: u32) -> VideoEngines {
+    let frames = hyperflow::frames_within(seconds);
+    VideoEngines {
+        modes: hyperflow::MODES.iter().map(|mode| mode.to_string()).collect(),
+        steps: hyperflow::STEPS.to_vec(),
+        resolutions: hyperflow::RESOLUTIONS.iter().map(|res| res.to_string()).collect(),
+        fps: hyperflow::FPS,
+        max_seconds: frames.iter().copied().max().unwrap_or(0).div_ceil(hyperflow::FPS),
+        max_prompt_chars: hyperflow::PROMPT_MAX_CHARS as u32,
+        frames,
+    }
+}
+
+/// What a `mesh` job takes: the documented values of the engine (`triposr`).
+fn mesh_engines() -> MeshEngines {
+    MeshEngines {
+        formats: triposr::FORMATS.iter().map(|format| format.to_string()).collect(),
+        min_mc_resolution: triposr::MC_RESOLUTION_MIN,
+        max_mc_resolution: triposr::MC_RESOLUTION_MAX,
+    }
+}
+
 /// Whether the engines of `kind` have anything to say.
 fn is_asked(kind: ServiceKind) -> bool {
-    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::Clip)
+    matches!(kind, ServiceKind::Separation | ServiceKind::Tts | ServiceKind::Music | ServiceKind::ImageGen | ServiceKind::VideoGen | ServiceKind::MeshGen | ServiceKind::Clip)
 }
 
 /// Ask the engine of `row` what it can do.
@@ -111,7 +141,8 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
             Some(Known::Separation(usable.cloned().collect()))
         }
         ServiceKind::Tts => {
-            let service = AiService::for_row(probes.ai.clone(), row);
+            // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
+            let service = SpeechEngine::for_row(probes.ai.clone(), row)?;
             let (about, voices) = tokio::join!(service.about(ASK_TIMEOUT), service.voices(ASK_TIMEOUT));
             match (about, voices) {
                 (Ok(about), Ok(voices)) => Some(Known::Speech { about, voices }),
@@ -124,6 +155,10 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
             Some(Known::Music { family: family_of(&row.service)?, capabilities })
         }
         ServiceKind::ImageGen => Some(Known::Picture),
+        // These two engines are not asked: they answer what the round found (up),
+        // and what they can do is written in the client of each.
+        ServiceKind::VideoGen => Some(Known::Video),
+        ServiceKind::MeshGen => Some(Known::Mesh),
         ServiceKind::Clip => match AiService::for_row(probes.ai.clone(), row).probe(ASK_TIMEOUT).await.outcome {
             ai_router_core::http::ProbeOutcome::Answered(status) => {
                 let model = status.pointer("/image_embedding/model").and_then(serde_json::Value::as_str).map(str::trim).filter(|model| !model.is_empty())?;
@@ -205,6 +240,16 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
             max_side: answering.iter().map(|row| row.image_side_limit()).max().unwrap_or(0),
             max_count: answering.iter().map(|row| row.image_count_limit()).max().unwrap_or(0),
         });
+    }
+    if policy.allows_service(ServiceKind::VideoGen) {
+        // The documented lists, cut to the longest clip a row's admin allows (the
+        // largest of the rows that answer); every list is empty when none does.
+        let limit = known(ServiceKind::VideoGen).filter(|(_, known)| matches!(known, Known::Video)).map(|(row, _)| row.video_seconds_limit()).max();
+        answer.video_gen = Some(limit.map_or_else(VideoEngines::default, video_engines));
+    }
+    if policy.allows_service(ServiceKind::MeshGen) {
+        let answering = known(ServiceKind::MeshGen).any(|(_, known)| matches!(known, Known::Mesh));
+        answer.mesh_gen = Some(if answering { mesh_engines() } else { MeshEngines::default() });
     }
     if policy.allows_service(ServiceKind::Clip) {
         // The first row that answered says; rows of one table are one model.

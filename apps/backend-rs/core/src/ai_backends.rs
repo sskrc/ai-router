@@ -51,13 +51,16 @@ pub enum RowField {
     /// `image-gen`: images per request, and the longest side (N).
     MaxImages,
     MaxImageSide,
-    /// `music-gen`: the longest piece (R).
+    /// `music-gen` and `hyperflow`: the longest piece or clip (R).
     MaxDuration,
-    /// `image-gen` and `music-gen`: the engine's version and licence, in
-    /// the admin's words.
+    /// The engine's version and licence, in the admin's words
+    /// (`image-gen`, `music-gen`, `yue2-turbo`, `tts-wrapper`, `triposr`, `hyperflow`).
     LicenseNote,
     /// `separation`: the models of the engine users may ask for (U).
     AllowedModels,
+    /// `openai`: the server is a `llama-server` in router mode, which the
+    /// router can ask to unload a model (`AiEndpoint::router_mode`).
+    RouterMode,
 }
 
 /// What an LLM row can be assigned to. A row serves a use when its
@@ -92,7 +95,9 @@ pub struct ServiceTraits {
     /// The backend pulls a model the server does not have (Ollama).
     pub can_pull: bool,
     /// Switching its GPU group lets go of its model (`/api/ai/unload`, or
-    /// Ollama's `keep_alive: 0`).
+    /// Ollama's `keep_alive: 0`). A line of the family: whether a row of it
+    /// does is [`Self::unloads`], which an `openai` row's `router_mode` will
+    /// change (new-backends-2026-11-15.md L1).
     pub can_unload: bool,
     /// Measured unless the admin turns it off (a row on a hosted API is not,
     /// whatever this says: it would be billed).
@@ -120,8 +125,17 @@ impl ServiceTraits {
     /// be granted it. The embedding server is the exception: the arbiter
     /// knows it as resident and takes its size from the group's budget
     /// (`arbiter::models`, rule 5), so the rest of the group is served.
-    pub fn needs_group_alone(&self) -> bool {
-        !self.can_unload && self.family != Family::Embedding
+    pub fn needs_group_alone(&self, row: &AiEndpoint) -> bool {
+        !self.unloads(row) && self.family != Family::Embedding
+    }
+
+    /// Whether switching the GPU group lets go of the model of `row`: the
+    /// family's [`Self::can_unload`], which is a line of the family and not of the
+    /// row. The one place an `openai` row that says `router_mode` will be
+    /// let go of (step L1 of new-backends-2026-11-15.md; until then its
+    /// router is sent nothing, so its group stays its own).
+    pub fn unloads(&self, _row: &AiEndpoint) -> bool {
+        self.can_unload
     }
 
     pub fn takes(&self, field: RowField) -> bool {
@@ -159,7 +173,10 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
         // assigned: every row of it is used. The generators are heavy and
         // measured only when the admin says.
         family => {
-            let benchmark_by_default = !matches!(family, Family::ImageGen | Family::MusicGen | Family::Yue2Turbo | Family::Embedding);
+            let benchmark_by_default = !matches!(
+                family,
+                Family::ImageGen | Family::MusicGen | Family::Yue2Turbo | Family::Embedding | Family::TtsWrapper | Family::Triposr | Family::Hyperflow
+            );
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
@@ -170,6 +187,14 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                     // follows its lyrics and is not cut.
                     Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
                     Family::Yue2Turbo => vec![RowField::Benchmark, RowField::LicenseNote],
+                    // The three engines of new-backends-2026-11-15.md. The wrapper is
+                    // measured when the admin says (it starts its engines on demand);
+                    // TripoSR and HyperFlow are not measured at all, and a call of
+                    // either is one at a time whatever the admin says (the engine's
+                    // lock, the one job at a time).
+                    Family::TtsWrapper => vec![RowField::Benchmark, RowField::LicenseNote],
+                    Family::Triposr => vec![RowField::LicenseNote],
+                    Family::Hyperflow => vec![RowField::LicenseNote, RowField::MaxDuration],
                     Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
                     // The model it serves, in the admin's words (what a reply says it
                     // was made by), and how many calls its server takes at once
@@ -215,8 +240,20 @@ fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
     if !provider.thinking_wires().is_empty() {
         fields.push(ThinkingWire);
     }
+    // Only an OpenAI-compatible server may be a llama-server in router mode.
+    if provider.has_router_mode() {
+        fields.push(RouterMode);
+    }
     fields.extend([MaxParallel, Benchmark]);
     fields
+}
+
+/// Whether the engine of `service` speaks an API of its own (`tts-wrapper`,
+/// `triposr`, `hyperflow`), so that a row of it is to be at a loopback or
+/// private address, key or no key ([`crate::config::check_ai_endpoints`],
+/// `Invalid::NeedsPrivateAddress`). By the family, never by the engine's name.
+pub fn speaks_own_api(service: &str) -> bool {
+    ai_services::family_of(service.trim()).is_some_and(Family::is_own_api_engine)
 }
 
 /// Every service's line, in the list's order.
@@ -383,7 +420,7 @@ mod tests {
         use RowField::*;
         let fields = |service: &str| traits(service).unwrap().fields;
         assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark]);
-        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]);
+        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, RouterMode, MaxParallel, Benchmark]);
         assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]);
         assert_eq!((traits("ollama").unwrap().default_group, traits("openai").unwrap().default_group), ("gpu1".to_string(), "cloud".to_string()));
     }
@@ -398,9 +435,10 @@ mod tests {
         let line = traits("embedding").unwrap();
         assert_eq!(line.family, Family::Embedding);
         assert_eq!(line.fields, [RowField::Model, RowField::MaxParallel]);
-        assert!(!line.can_unload && !line.needs_group_alone() && !line.benchmark_by_default && line.purposes.is_empty());
+        let any_row = AiEndpoint::new("embedding", "http://127.0.0.1:6900", "gpu1");
+        assert!(!line.can_unload && !line.needs_group_alone(&any_row) && !line.benchmark_by_default && line.purposes.is_empty());
         assert_eq!(line.url_example, "http://127.0.0.1:6900");
-        assert!(traits("yue2-turbo").unwrap().needs_group_alone());
+        assert!(traits("yue2-turbo").unwrap().needs_group_alone(&AiEndpoint::new("yue2-turbo", "http://10.0.0.5:9000", "gpu1")));
         let rows = table(serde_json::json!([
             {"service": "embedding", "url": "http://127.0.0.1:6900/", "group": "gpu1", "model": " bge-m3 ", "max_parallel": 4, "label": "x", "benchmark": true},
             {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma"},
@@ -417,6 +455,116 @@ mod tests {
         ]));
         crate::config::check_ai_endpoints(&turbo, &mut errors);
         assert_eq!(errors.len(), 1, "a service that cannot let go still needs its group alone");
+    }
+
+    /// The lines of the three backends of new-backends-2026-11-15.md: each is
+    /// hosted elsewhere, lets its model go (so it shares a group), is not
+    /// assigned, and takes the fields the plan lists; none is measured unless the
+    /// admin says so, and TripoSR's and HyperFlow's have no switch for it.
+    #[test]
+    fn the_new_backends_have_their_lines() {
+        use RowField::*;
+        let line = |service: &str| traits(service).unwrap();
+        assert_eq!(line("tts-wrapper").fields, [Benchmark, LicenseNote]);
+        assert_eq!(line("triposr").fields, [LicenseNote]);
+        assert_eq!(line("hyperflow").fields, [LicenseNote, MaxDuration]);
+        for (service, family) in [("tts-wrapper", Family::TtsWrapper), ("triposr", Family::Triposr), ("hyperflow", Family::Hyperflow)] {
+            let line = line(service);
+            let row = AiEndpoint::new(service, "http://10.0.0.5:9000", "gpu1");
+            assert_eq!(line.family, family);
+            assert!(line.can_unload && line.unloads(&row) && !line.needs_group_alone(&row), "{service} shares its group");
+            assert!(!line.benchmark_by_default && line.purposes.is_empty() && !line.can_pull && line.url_example.is_empty(), "{service}");
+            assert!(!line.takes(MaxParallel) && !line.takes(Model), "a row of {service} is one call at a time");
+            assert!(speaks_own_api(service));
+            assert!(!benchmark_by_default(&row), "{service} is not measured unless its admin says");
+        }
+        assert!(!benchmarks(&AiEndpoint::new("triposr", "http://10.0.0.5:8000", "gpu1")));
+        for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "openai", "ollama", "embedding", "whisper"] {
+            assert!(!speaks_own_api(service), "{service}");
+        }
+        assert!(!speaks_own_api("nope"));
+    }
+
+    /// `router_mode` is the field of an `openai` row alone: another service's
+    /// row drops it, an `openai` row keeps what its admin said (true or
+    /// false), and no row of the table changes what it did before (the field
+    /// is read and stored; the group rule waits for L1).
+    #[test]
+    fn router_mode_belongs_to_an_openai_row() {
+        let rows = table(serde_json::json!([
+            {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "model": "a", "router_mode": true},
+            {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "model": "b", "router_mode": false},
+            {"service": "openai", "url": "http://127.0.0.1:8080/v1", "group": "gpu1", "model": "c"},
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "d", "router_mode": true},
+            {"service": "anthropic", "url": "http://10.0.0.5:8000", "group": "remote1", "model": "e", "router_mode": true},
+            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1", "router_mode": true},
+        ]));
+        assert_eq!(rows.iter().map(|row| row.router_mode).collect::<Vec<_>>(), [Some(true), Some(false), None, None, None, None]);
+        assert!(traits("openai").unwrap().takes(RowField::RouterMode));
+        assert!(!traits("ollama").unwrap().takes(RowField::RouterMode) && !traits("anthropic").unwrap().takes(RowField::RouterMode));
+        let line = traits("openai").unwrap();
+        assert!(!line.unloads(&rows[0]) && line.needs_group_alone(&rows[0]), "until L1 an openai row is sent no unload, whatever it says");
+        let json = serde_json::to_value(&rows[2]).unwrap();
+        assert!(json.get("router_mode").is_none(), "an unset field is left out");
+    }
+
+    /// An engine of its own API is at a loopback or private address only
+    /// (`Invalid::NeedsPrivateAddress`), with a key or without: a public
+    /// address, a name that is public, and a URL that cannot be read are refused,
+    /// at the row's URL; the rows of the other services are not asked this.
+    #[test]
+    fn an_engine_of_its_own_api_is_refused_a_public_address() {
+        use crate::settings::{Invalid, SettingError};
+        let check = |service: &str, url: &str| {
+            let mut errors = Vec::new();
+            crate::config::check_ai_endpoints(&[AiEndpoint::new(service, url, "g")], &mut errors);
+            errors
+        };
+        let refused = || vec![SettingError::new("ai_endpoints.0.url", Invalid::NeedsPrivateAddress)];
+        for service in ["tts-wrapper", "triposr", "hyperflow"] {
+            for url in [
+                "http://1.1.1.1:8000",
+                "http://8.8.8.8:8000",
+                "http://engine.example.com:8000",
+                "https://engine.example.com",
+                "http://[2606:4700::1111]:8000",
+                "http://[::ffff:8.8.8.8]:8000",
+                "http://127.0.0.1@engine.example.com:8000",
+                "not a url",
+            ] {
+                assert_eq!(check(service, url), refused(), "{service} at {url}");
+            }
+            for url in [
+                "http://127.0.0.1:8000",
+                "http://localhost:8000",
+                "http://[::1]:8000",
+                "http://10.0.0.5:8000",
+                "http://192.168.5.4:50031/",
+                "http://172.16.0.9:7861",
+                "http://169.254.1.1:8000",
+                "http://[fd00::5]:8000",
+                "http://voice-box:50031",
+                "http://gpu-box.local:8000",
+                "http://[::ffff:10.0.0.5]:8000",
+            ] {
+                assert_eq!(check(service, url), Vec::new(), "{service} at {url}");
+            }
+        }
+        // A key does not make a public address one it takes (https or not).
+        for url in ["http://8.8.8.8:8000", "https://engine.example.com"] {
+            let mut keyed = AiEndpoint::new("triposr", url, "g");
+            keyed.api_key = Some("a-key".to_string());
+            let mut errors = Vec::new();
+            crate::config::check_ai_endpoints(&[keyed], &mut errors);
+            assert_eq!(errors, refused(), "a keyed row at {url}");
+        }
+        // The other services are not asked: a hosted API is what an `openai` row is, and a
+        // `music-gen` engine at a public name is an admin's choice made before.
+        for (service, url) in [("openai", "https://api.openai.com/v1"), ("anthropic", "https://api.anthropic.com"), ("image-gen", "https://engine.example.com"), ("music-gen", "http://8.8.8.8:9000"), ("yue2-turbo", "https://engine.example.com")] {
+            assert_eq!(check(service, url), Vec::new(), "{service} at {url}");
+        }
+        // A blank URL is said once, as before.
+        assert_eq!(check("triposr", " "), vec![SettingError::new("ai_endpoints.0.url", Invalid::Required)]);
     }
 
     /// The limits of a generator row are the admin's, kept to the protocol's

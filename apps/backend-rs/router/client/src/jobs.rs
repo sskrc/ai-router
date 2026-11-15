@@ -1,5 +1,5 @@
 //! The long jobs (ai-router-2026-11-01.md section 6): a separation, a song, a
-//! cover, an upscale. Asked for with the files they read by id; the state is
+//! cover, an upscale, a video, a 3D mesh. Asked for with the files they read by id; the state is
 //! asked again until it is `done`, and the outputs are files of the store.
 
 use crate::client::{RouterClient, CONTROL_TIMEOUT};
@@ -18,6 +18,11 @@ pub enum JobKind {
     Music,
     Cover,
     Upscale,
+    /// A video with its sound, from a prompt and, optionally, a first picture
+    /// (`input.file_id`): a `hyperflow` engine.
+    Video,
+    /// A 3D mesh from a picture (`input.file_id`): a `triposr` engine.
+    Mesh,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,5 +139,33 @@ impl RouterClient {
     /// Stop a job that is running and remove its record and outputs; remove those of one that is over.
     pub async fn delete_job(&self, id: &str) -> Result<()> {
         self.send(self.request(Method::DELETE, &format!("/v1/jobs/{id}")), CONTROL_TIMEOUT).await.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A kind is spelled as the router's table and `POST /v1/jobs` spell it, and a
+    /// request carries the picture of a video or a mesh as its input.
+    #[test]
+    fn the_kinds_are_spelled_as_the_router_spells_them() {
+        for (kind, spelled) in [
+            (JobKind::Separation, "separation"),
+            (JobKind::Music, "music"),
+            (JobKind::Cover, "cover"),
+            (JobKind::Upscale, "upscale"),
+            (JobKind::Video, "video"),
+            (JobKind::Mesh, "mesh"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), spelled);
+            assert_eq!(serde_json::from_value::<JobKind>(json!(spelled)).unwrap(), kind);
+        }
+        let mut request = JobRequest::new(JobKind::Mesh);
+        request.input_file_id = Some("file_1".into());
+        request.params = json!({"format": "glb"});
+        assert_eq!(request.body(), json!({"kind": "mesh", "params": {"format": "glb"}, "input": {"file_id": "file_1"}}));
+        let job: Job = serde_json::from_value(json!({"id": "job_1", "kind": "video", "state": "queued", "created_at": 1, "expires_at": 2})).unwrap();
+        assert_eq!(job.kind, JobKind::Video);
     }
 }

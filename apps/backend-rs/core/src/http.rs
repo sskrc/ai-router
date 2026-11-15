@@ -38,14 +38,21 @@ pub fn with_api_key(builder: reqwest::RequestBuilder, api_key: Option<&str>) -> 
     }
 }
 
+/// The header the engines of their own API (the VOICEVOX/COEIROINK wrapper, TripoSR,
+/// HyperFlow) read a key from: all three take it (new-backends-2026-11-15.md).
+pub const ENGINE_KEY_HEADER: &str = "X-API-Key";
+
 /// The server of an endpoint row: where it is, the client that reaches it,
-/// and the row's key, which every request to it carries ([`with_api_key`]).
+/// and the row's key, which every request to it carries ([`with_api_key`], or
+/// [`ENGINE_KEY_HEADER`] for an engine of its own API: [`RowServer::x_api_key`]).
 /// What the AI services' client stands on.
 #[derive(Debug, Clone)]
 pub struct RowServer {
     client: reqwest::Client,
     base_url: String,
     api_key: Option<String>,
+    /// The key goes as `X-API-Key` and not as a bearer.
+    x_api_key: bool,
 }
 
 impl RowServer {
@@ -54,7 +61,14 @@ impl RowServer {
             client,
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             api_key: api_key.map(str::trim).filter(|key| !key.is_empty()).map(str::to_string),
+            x_api_key: false,
         }
+    }
+
+    /// A server of an engine of its own API: the row's key, if it has one, goes as
+    /// `X-API-Key` ([`ENGINE_KEY_HEADER`]), to this server's URL only.
+    pub fn x_api_key(client: reqwest::Client, base_url: &str, api_key: Option<&str>) -> Self {
+        Self { x_api_key: true, ..Self::new(client, base_url, api_key) }
     }
 
     pub fn base_url(&self) -> &str {
@@ -63,7 +77,12 @@ impl RowServer {
 
     /// A request to `path` of the server, with the row's key.
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        with_api_key(self.client.request(method, join_url(&self.base_url, path)), self.api_key.as_deref())
+        let builder = self.client.request(method, join_url(&self.base_url, path));
+        match (self.x_api_key, self.api_key.as_deref()) {
+            (true, Some(key)) => builder.header(ENGINE_KEY_HEADER, key),
+            (true, None) => builder,
+            (false, key) => with_api_key(builder, key),
+        }
     }
 }
 

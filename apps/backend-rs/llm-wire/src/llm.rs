@@ -76,6 +76,13 @@ impl LlmProvider {
         matches!(self, Self::OpenAi | Self::Anthropic)
     }
 
+    /// Whether a row of the family may be a `llama-server` in router mode, which
+    /// can be asked to unload a model (`AiEndpoint::router_mode`,
+    /// new-backends-2026-11-15.md section 1 (a)): the OpenAI-compatible family.
+    pub fn has_router_mode(self) -> bool {
+        matches!(self, Self::OpenAi)
+    }
+
     /// The ways a row of the family may say whether its model thinks
     /// ([`LlmRow::thinking_wire`]), the default first; empty for a family
     /// that has one way (Ollama's `think`).

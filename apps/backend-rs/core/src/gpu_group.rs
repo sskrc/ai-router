@@ -100,8 +100,14 @@ pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: Lease
 /// through the AI client (`Clients::ai`) with the row's key. A service that
 /// cannot let its model go (YuE2-Turbo keeps its weights resident and has
 /// no such API) is not asked: its group is its own (`Settings::validate`).
+/// An engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`) is asked in
+/// its own words (`ai_service_client::own_api`), by the row's family.
 pub async fn unload_service(client: &reqwest::Client, row: &AiEndpoint) {
-    if !crate::ai_backends::traits(&row.service).is_none_or(|traits| traits.can_unload) {
+    if !crate::ai_backends::traits(&row.service).is_none_or(|traits| traits.unloads(row)) {
+        return;
+    }
+    // Its failure is dropped like the others': the arbiter has asked, and goes on.
+    if crate::ai_service_client::own_api::unload(client, row, crate::ai_service_client::own_api::UNLOAD_TIMEOUT).await.is_some() {
         return;
     }
     let _ = crate::ai_service_client::AiService::for_row(client.clone(), row).unload(Duration::from_secs(120)).await;
@@ -226,6 +232,30 @@ mod tests {
 
         evictor.evict(&ModelKey::new("gpu3", "ollama", "gemma4")).await;
         assert_eq!(servers.unloads.lock().len(), 2, "a group with no such row asks nothing");
+    }
+
+    /// A row of an engine of its own API (`tts-wrapper`, `triposr`, `hyperflow`) is
+    /// let go of by its own client, chosen by the row's family: the protocols'
+    /// `POST /api/ai/unload` is not sent to it (a skeleton's client is not
+    /// written yet, so nothing is sent at all), and a row of the protocols is
+    /// asked as before.
+    #[tokio::test]
+    async fn an_engine_of_its_own_api_is_not_asked_in_the_protocols_words() {
+        let servers = Arc::new(Servers::default());
+        let url = serve(servers.clone()).await;
+        let rows = vec![
+            row("tts-wrapper", &url, "gpu1", None),
+            row("triposr", &url, "gpu2", None),
+            row("hyperflow", &url, "gpu3", None),
+            row("whisper", &url, "gpu4", None),
+        ];
+        let evictor = EndpointEvictor::new(http(), move || rows.clone());
+        for (group, service) in [("gpu1", "tts-wrapper"), ("gpu2", "triposr"), ("gpu3", "hyperflow")] {
+            evictor.evict(&ModelKey::new(group, service, "")).await;
+        }
+        assert!(servers.unloads.lock().is_empty(), "the protocols' unload was sent to an engine that does not speak it");
+        evictor.evict(&ModelKey::new("gpu4", "whisper", "")).await;
+        assert_eq!(*servers.unloads.lock(), ["service"], "a row of the protocols is asked as before");
     }
 
     /// The scene of the plan's section 3: a call of user A is running on a

@@ -57,7 +57,7 @@ AI-Router に `Kind` という型は無い。バックエンドの種類は 4 �
 
 ### (1) HyperFlow H3 Flash (動画 + 音声を同時に生成)
 
-- **API**: `POST /api/jobs` (JSON、`prompt`・`mode` = `t2v`/`i2v`/`flf2v`/`ref`・`steps` 4|6・`frames` 56/73/90/107/124・`res` 5 種・`seed`・画像は base64) → `202 {"id"}`。`GET /api/jobs/<id>` (`queued`/`running`/`done`/`error`/`cancelled`・進捗・完了で `url` = `/out/<id>.webm`)。`POST /api/jobs/<id>/cancel`・`GET /api/status`・`POST /api/offload {"target": "gpu|ram|all", "force"}`。キュー最大 8。認証なし。
+- **API**: `POST /api/jobs` (JSON、`prompt`・`mode` = `t2v`/`i2v`/`flf2v`/`ref`・`steps` 4|6・`frames` 56/73/90/107/124・`res` 5 種・`seed`・画像は base64) → `202 {"id"}`。`GET /api/jobs/<id>` (`queued`/`running`/`done`/`error`/`cancelled`・進捗・完了で `url` = `/out/<id>.webm`)。`POST /api/jobs/<id>/cancel`・`GET /api/status`・`POST /api/offload {"target": "gpu|ram|all", "force"}`。キュー最大 8。**APIキー認証あり** (`H3UI_API_KEY`・`Authorization: Bearer` / `X-API-Key` / Basic。`H3UI_NO_AUTH=1` で認証なし。11-15 の更新。文書の古い節には「認証はありません」が残る)。
 - **当てはまる**: ジョブ型・取り消しがある・進捗が取れる・アンロード相当 (`/api/offload`) がある・`status` で死活が取れる。
 - **当てはまらない**:
   - 道が `/api/ai/*` でも `/v1/jobs` (Turbo) でもない (**新しい系統**になる)。
@@ -70,14 +70,14 @@ AI-Router に `Kind` という型は無い。バックエンドの種類は 4 �
 
 ### (2) TripoSR (画像 → 3D メッシュ)
 
-- **API** (FastAPI): `GET /status`・`POST /load`・`POST /unload?full=`・`POST /generate` (multipart: `image`・`format` glb/obj・`mc_resolution` 32〜320・`remove_background`・`foreground_ratio`) → 200 でバイナリ (`model/gltf-binary` / `text/plain`)。エラー: 400・**507 (CUDA メモリ不足、モデルは解放して返す)**。推論・ロード・アンロードは 1 つのロックで直列。`--idle-timeout` で自動アンロード。`--host` 既定 127.0.0.1。認証なし。
+- **API** (FastAPI): `GET /status`・`POST /load`・`POST /unload?full=`・`POST /generate` (multipart: `image`・`format` glb/obj・`mc_resolution` 32〜320・`remove_background`・`foreground_ratio`) → 200 でバイナリ (`model/gltf-binary` / `text/plain`)。エラー: 400・**507 (CUDA メモリ不足、モデルは解放して返す)**。推論・ロード・アンロードは 1 つのロックで直列。`--idle-timeout` で自動アンロード。`--host` 既定 127.0.0.1。**`X-API-Key` 認証** (`TRIPOSR_API_KEY`。無いと起動を拒否、`--no-auth` で無効。`/docs` は認証なし。11-15 の更新)。
 - **当てはまる**: ロード/アンロード/状態がある (`/status` の `model_on_gpu`・`vram_*_mb`)。入力は 1 つの画像。
 - **当てはまらない**: 道が `/api/ai/*` でない。**同期型** (最大 `timeout=300` の 1 本の接続で待つ)。**待ちの数も順位も見えず、接続を切っても推論は止まらない** (文書に取り消しの道が無い。切ったときの動きは書かれていない)。出力が 3D のバイナリで、`sniff::Kind` に 3D が無い。`/unload` は推論の完了まで待つ。
 - **ライセンス**: MIT (GitHub の README「コード・学習済みモデルを含め MIT」を読んだ。LICENSE の全文は読んでいない)。
 
 ### (3) VOICEVOX + COEIROINK のラッパー
 
-- **API** (`:50031`): `GET /speakers` (`engine` で絞る)・`POST /tts` (WAV を返す)・`POST /tts/stream` (チャンクの WAV。VOICEVOX は本物、COEIROINK は文ごとの擬似)・`GET /engines`・`POST /engines/{name}/load|unload` (`force`)・`POST /unload`・`GET /health`・`/raw/{engine}/...`。声の ID は `voicevox:<styleId>`・`coeiroink:<speakerUuid>:<styleId>`・`coeiroink:<styleId>`。本文は `text`・`voice`・`speed`・`pitch`・`intonation`・`volume`・`pre/post_phoneme_length`・`sampling_rate`・`kana`。出力は 16 bit・モノラル PCM の WAV。エンジンは**遅延起動**で、アンロードは**プロセスの停止**。認証なし。
+- **API** (`:50031`): `GET /speakers` (`engine` で絞る)・`POST /tts` (WAV を返す)・`POST /tts/stream` (チャンクの WAV。VOICEVOX は本物、COEIROINK は文ごとの擬似)・`GET /engines`・`POST /engines/{name}/load|unload` (`force`)・`POST /unload`・`GET /health`・`/raw/{engine}/...`。声の ID は `voicevox:<styleId>`・`coeiroink:<speakerUuid>:<styleId>`・`coeiroink:<styleId>`。本文は `text`・`voice`・`speed`・`pitch`・`intonation`・`volume`・`pre/post_phoneme_length`・`sampling_rate`・`kana`。出力は 16 bit・モノラル PCM の WAV。エンジンは**遅延起動**で、アンロードは**プロセスの停止**。**APIキー認証は任意** (`TTS_API_KEY`、カンマ区切りで複数。`X-API-Key` か Bearer。空なら認証なし。`GET /health`・`/ui`・`/docs` は認証不要。11-15 の更新)。
 - **当てはまる**: 1 回の要求で WAV が返る (`tts` 系統と同じ形)。アンロード・死活 (`/health`)・状態 (`/engines`) がある。仕事の種類は既存の `tts`。
 - **当てはまらない**: 道と本文の欄が違う (`/api/ai/speech`・`/api/ai/voices`・`/api/ai/about`・`/api/ai/status` が無い)。声が**話者 → スタイル**の入れ子で、ID に `:` を含む (今の `Voice.id` は `:` を通さない)。**`GET /speakers` は VOICEVOX 側を取るために VOICEVOX を起動する** (死活の巡回が 15 秒ごとに呼べば、エンジンが常駐してしまい、arbiter の外で GPU を使う)。**`about` (クレジット) が無い**。モデルの大きさ (VRAM) を言わない (`/engines` は RSS だけ)。アンロードの 409 (処理中)。GPU 版も CPU 版もある (`*_DEVICE`)。
 - **規約**: VOICEVOX・COEIROINK のキャラクターごとの利用規約 (クレジット・商用) は、この調査では読んでいない。ラッパーは何も言わない。

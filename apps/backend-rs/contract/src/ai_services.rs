@@ -50,6 +50,30 @@ pub enum Family {
     /// (`embedding_server`, ai-router-2026-11-01.md section 9). One model,
     /// resident: the arbiter never unloads it.
     Embedding,
+    /// Speech from text through the VOICEVOX/COEIROINK wrapper's own API
+    /// (`GET /speakers`, `POST /tts`, `POST /unload`,
+    /// new-backends-2026-11-15.md section 1 (b)): the same kind of work as
+    /// `Tts`, another protocol, so another family. The engine's key, if its
+    /// operator set one, goes as `X-API-Key`; a row's URL is a private address
+    /// (`NeedsPrivateAddress`).
+    TtsWrapper,
+    /// A 3D mesh from one image through TripoSR's own API (`POST /generate`,
+    /// a request held open, wrapped by a job; section 1 (c)). Keyed and placed like `TtsWrapper`.
+    Triposr,
+    /// A video with its sound through HyperFlow H3 Flash's own API
+    /// (`POST /api/jobs`, section 1 (d)). Keyed and placed like `TtsWrapper`.
+    Hyperflow,
+}
+
+impl Family {
+    /// Whether the engine of the family speaks an API of its own and runs on
+    /// another machine (TripoSR, HyperFlow, the wrapper). All three have one key
+    /// at most, which an operator may leave unset, and all three read it as
+    /// `X-API-Key`: a row of the family sends its `api_key` so, and its URL must be
+    /// a private address (`ai_backends::speaks_own_api`).
+    pub fn is_own_api_engine(self) -> bool {
+        matches!(self, Family::TtsWrapper | Family::Triposr | Family::Hyperflow)
+    }
 }
 
 /// The kinds of work an app is given: what a token of the AI-Router lists
@@ -71,6 +95,11 @@ pub enum ServiceKind {
     Separation,
     Upscale,
     ImageGen,
+    /// A video with its sound from a prompt (and a first picture): a job
+    /// (`hyperflow`, new-backends-2026-11-15.md).
+    VideoGen,
+    /// A 3D mesh from a picture: a job (`triposr`).
+    MeshGen,
     Music,
     /// The web search: the machine's SearXNG, which the router asks for the
     /// caller (ai-router-web-search-2026-11-07.md). Like the upscaler, it is not
@@ -79,7 +108,7 @@ pub enum ServiceKind {
 }
 
 impl ServiceKind {
-    pub const ALL: [ServiceKind; 12] = [
+    pub const ALL: [ServiceKind; 14] = [
         ServiceKind::Llm,
         ServiceKind::Embedding,
         ServiceKind::Whisper,
@@ -90,6 +119,8 @@ impl ServiceKind {
         ServiceKind::Separation,
         ServiceKind::Upscale,
         ServiceKind::ImageGen,
+        ServiceKind::VideoGen,
+        ServiceKind::MeshGen,
         ServiceKind::Music,
         ServiceKind::Search,
     ];
@@ -104,7 +135,9 @@ impl ServiceKind {
             Family::Llm => ServiceKind::Llm,
             Family::Embedding => ServiceKind::Embedding,
             Family::Whisper => ServiceKind::Whisper,
-            Family::Tts => ServiceKind::Tts,
+            Family::Tts | Family::TtsWrapper => ServiceKind::Tts,
+            Family::Triposr => ServiceKind::MeshGen,
+            Family::Hyperflow => ServiceKind::VideoGen,
             Family::Separation => ServiceKind::Separation,
             Family::ImageGen => ServiceKind::ImageGen,
             Family::MusicGen | Family::Yue2Turbo => ServiceKind::Music,
@@ -131,6 +164,8 @@ impl ServiceKind {
             ServiceKind::Separation => "separation",
             ServiceKind::Upscale => "upscale",
             ServiceKind::ImageGen => "image-gen",
+            ServiceKind::VideoGen => "video-gen",
+            ServiceKind::MeshGen => "mesh-gen",
             ServiceKind::Music => "music",
             ServiceKind::Search => "search",
         }
@@ -263,6 +298,31 @@ mod tests {
         assert_eq!(ServiceKind::of_service("unknown"), None);
     }
 
+    /// The three backends of new-backends-2026-11-15.md: the wrapper is another
+    /// protocol for the kind `tts`, TripoSR and HyperFlow are kinds of their own, each
+    /// served by one service of the same name and hosted elsewhere; all three
+    /// speak an API of their own, and nothing else does.
+    #[test]
+    fn the_new_backends_are_services_of_their_own_family() {
+        assert_eq!(ServiceKind::ALL.len(), 14);
+        for (service, family, kind, spelled) in [
+            ("tts-wrapper", Family::TtsWrapper, ServiceKind::Tts, "tts"),
+            ("triposr", Family::Triposr, ServiceKind::MeshGen, "mesh-gen"),
+            ("hyperflow", Family::Hyperflow, ServiceKind::VideoGen, "video-gen"),
+        ] {
+            assert_eq!(family_of(service), Some(family), "{service}");
+            assert_eq!(ServiceKind::of_service(service), Some(kind), "{service}");
+            assert_eq!(kind.as_str(), spelled);
+            assert_eq!(serde_json::to_value(family).unwrap(), service, "the family is spelled as its service");
+            let spec = get(service).unwrap();
+            assert!(spec.runtime.is_none() && spec.unit.is_none() && spec.install.is_none() && spec.port.is_none(), "{service} is hosted elsewhere");
+        }
+        let own: Vec<&str> = services().iter().filter(|service| service.family.is_own_api_engine()).map(|service| service.name.as_str()).collect();
+        assert_eq!(own, ["tts-wrapper", "triposr", "hyperflow"]);
+        assert_eq!(serde_json::from_str::<ServiceKind>("\"video-gen\"").unwrap(), ServiceKind::VideoGen);
+        assert_eq!(serde_json::from_str::<ServiceKind>("\"mesh-gen\"").unwrap(), ServiceKind::MeshGen);
+    }
+
     #[test]
     fn the_kinds_offered_are_a_set() {
         let some = Offered::of([ServiceKind::Ocr, ServiceKind::Ocr, ServiceKind::Clip]);
@@ -293,7 +353,7 @@ mod tests {
         assert_eq!(family_of("embedding"), Some(Family::Embedding));
         assert_eq!(family_of("openai"), Some(Family::Llm));
         // The generators are engines someone else hosts (chat-features-2026-10-22.md S).
-        for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo] {
+        for family in [Family::ImageGen, Family::MusicGen, Family::Yue2Turbo, Family::TtsWrapper, Family::Triposr, Family::Hyperflow] {
             assert!(services().iter().any(|service| service.family == family && service.runtime.is_none()), "{family:?}");
         }
     }

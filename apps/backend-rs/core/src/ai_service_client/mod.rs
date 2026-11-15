@@ -14,13 +14,32 @@
 //! engine that speaks them for the tests ([`mock`]). Music is also made by
 //! YuE2-Turbo through its own API ([`yue2_turbo`], [`mock_turbo`]); [`music`]
 //! is the one face of both.
+//!
+//! Three more engines speak an API of their own (new-backends-2026-11-15.md):
+//! the VOICEVOX/COEIROINK wrapper ([`tts_wrapper`], speech: [`speech`] is the
+//! one face of it and the protocols' `tts`), TripoSR ([`triposr`], a 3D mesh from a
+//! picture) and HyperFlow ([`hyperflow`], a video). What the code above asks of
+//! all three alike is in [`own_api`]: the row's key goes as `X-API-Key`
+//! (`RowServer::x_api_key`). Each has an engine of its own for the tests
+//! ([`mock_tts_wrapper`], [`mock_triposr`], [`mock_hyperflow`]).
 
 pub mod heavy;
+pub mod hyperflow;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 #[cfg(any(test, feature = "test-support"))]
+pub mod mock_hyperflow;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_triposr;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_tts_wrapper;
+#[cfg(any(test, feature = "test-support"))]
 pub mod mock_turbo;
 pub mod music;
+pub mod own_api;
+pub mod speech;
+pub mod triposr;
+pub mod tts_wrapper;
 pub mod yue2_turbo;
 
 pub use heavy::{
