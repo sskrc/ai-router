@@ -14,9 +14,10 @@
 //!   machine; the picture is read by a child, not here. One PNG, which is a file.
 //! - **Cover**: the first ten minutes of the recording as 24 kHz mono FLAC (at
 //!   most 40 MiB), made by ffmpeg, to YuE2-Turbo.
-//! - **Mesh** and **Video**: the engines of their own API (`triposr`, `hyperflow`);
-//!   `mesh_job` and `video_job` do the work, and until their steps are written
-//!   (M1, V1 of new-backends-2026-11-15.md) a job of either fails `engine_failed`.
+//! - **Mesh** and **Video**: the engines of their own API (`triposr`, `hyperflow`),
+//!   which run on another machine; `mesh_job` and `video_job` do the work (the
+//!   steps M1 and V1 of new-backends-2026-11-15.md), and each keeps its one file
+//!   (`mesh.glb`/`mesh.obj`, `video.webm`).
 //!
 //! A job that is deleted (`cancel`) stops where it is: the engine's job is
 //! deleted, so it stops using the GPU, and nothing it made is kept.

@@ -22,6 +22,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
+- 別の機械のエンジン 3 つ (段 P0a〜V1・L1): VOICEVOX・COEIROINK のラッパー `tts-wrapper` (既存の `POST /v1/audio/speech` と声の一覧)・TripoSR `triposr` (ジョブ `mesh`)・HyperFlow `hyperflow` (ジョブ `video`)。エンジンの API をそのまま話し、この機械には何も入れない。ほかに、llama-server の router mode の行 (`router_mode`) を下ろす ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))
 - Web 検索 (W1): `POST /v1/search` (独自)。この機械の SearXNG に語を渡し、結果を返す。SearXNG が言えば、その答え・情報の箱・候補も返す (W9)。結果の URL には取りに行かない。語と結果はログに残さない ([Web 検索](#web-検索-post-v1search))
 
 - クライアント (C1): クレート `ai-router-client` (型つきのクライアント)。呼び手のアプリは `GET /v1/capabilities` を読み、AI の機能を答えのとおりに出す ([アプリからつなぐ](#アプリからつなぐ-ai-router-client))
@@ -205,7 +206,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ## 死活
 
-表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
+表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。別の機械のエンジンは、系統ごとに自分の道を読みます: `tts-wrapper` は `GET /health` (鍵が要らず、エンジンを起動しない。`{"ok": true}` なら上がり) と `GET /engines` (動いているエンジンと処理中の数。`busy`・`loaded` に写す。鍵を断られたらここで下がる)、`triposr` は `GET /status` (`model_on_gpu` が `loaded`)、`hyperflow` は `GET /api/status` (`running`・`queue` が `busy`)。どれも行の `api_key` を `X-API-Key` で、その行の URL にだけ送ります。`triposr` の行は、バックエンド自身が要求を開けているあいだ、`/status` が答えなくても down にしません。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
 
 ## API
 
@@ -257,18 +258,20 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 400 | `tool_choice_needs_tools`・`unknown_tool_choice` | 道具を強いる `tool_choice` に道具が無い・名指した道具が `tools` に無い |
 | 400 | `max_tokens_not_supported`・`temperature_not_supported`・`top_p_not_supported`・`stop_not_supported`・`response_format_not_supported`・`tool_choice_not_supported` | 選んだ行の系統が、その形の欄を持たない (下の表) |
 | 400 | `invalid_model`・`invalid_input`・`unsupported_input`・`empty_input`・`too_many_inputs`・`unsupported_encoding_format`・`dimensions_not_supported`・`input_rejected` | 埋め込みの要求の形が違う・サーバーが文そのものを断った ([埋め込み](#post-v1embeddings)) |
-| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`ocr`・`faces`・`clip`・`search` ほか) がない |
+| 403 | `service_not_allowed` | トークンの方針に、その系統 (`llm`・`embedding`・`whisper`・`tts`・`image-gen`・`video-gen`・`mesh-gen`・`ocr`・`faces`・`clip`・`search` ほか) がない。`kind: "video"`・`"mesh"` のジョブは、方針が `video-gen`・`mesh-gen` を挙げていなければこれ (`invalid_kind` ではない) |
 | 404 | `model_not_found` | 名前が表に無い・方針が挙げていない・公開 API の行でトークンが許されていない (どれかは言わない) |
 | 429 | `too_many_running`・`rate_limited`・`queue_full` | [クラスと上限](#クラスと上限) |
 | 429 | `window_required`・`window_closing`・`window_full` | `batch` の要求が窓の外・窓が `yield` と言われた後・窓の同時件数がいっぱい ([窓](#窓)) |
 | 502 | `upstream_error` | 行のサーバーが失敗した (中身はログにも答えにも出さない。行の id だけログに出る) |
-| 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた) |
+| 503 | `model_down` | 行が死活の巡回で落ちていた (束なら、全部落ちていた)。ジョブでは、画像を読む子が入っていない・動かない (`upscale`・`mesh`) |
 | 503 | `rows_busy` | 行の枠を、待つ上限 (600 秒) まで待っても取れなかった (待ちを知らせたストリームでは、200 のあとの誤りの出来事。[拡張の見出し](#拡張の見出し)) |
 | 503 | `model_busy` | 行のモデルを、同じグループのほかのモデルが使っていて、待つ上限 (600 秒) まで待っても載せられなかった。埋め込みでは、サーバーの枠を 1 バッチ分、待つ上限 (600 秒) まで待っても取れなかった |
 | 400 | `invalid_multipart`・`file_missing`・`file_twice`・`too_many_parts`・`field_too_large`・`invalid_field` | ファイルを受ける要求の形が違う (multipart でない・`file` が無い・2 つある・部分が 16 を超える・文字の欄が 64 KiB を超える・UTF-8 でない・部分の見出しが 1 MiB を超えても終わらない) |
 | 408 | `upload_idle` | ファイルを受ける要求 (`POST /v1/files`・`/v1/audio/transcriptions`・`/v1/ocr`・`/v1/faces`・`/v1/clip/image`) が、`[files] upload_idle_seconds` (既定 60 秒) の間なにも送らない (見出しを待つ・次の部分を待つ・部分の続きを待つ、のどれでも)。席と一時の領域は返る |
 | 400 | `input_twice`・`file_twice`・`too_many_files`・`unknown_voice`・`invalid_speed`・`input_too_long`・`invalid_device`・`invalid_prompt`・`invalid_n`・`invalid_size`・`n_over_limit`・`size_over_limit`・`invalid_negative_prompt`・`invalid_seed`・`invalid_steps`・`unsupported_response_format` | AI サービスの API の要求の形が違う・行の上限を超える ([AI サービスの API](#ai-サービスの-api)) |
-| 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ)) |
+| 400 | `invalid_kind`・`input_missing`・`input_not_expected`・`invalid_params`・`invalid_engine`・`unknown_separation_model`・`invalid_stems` | ジョブの要求の形が違う ([ジョブ](#ジョブ))。`invalid_engine` は、`engine` がその種類の系統でない (`video`・`mesh`・`upscale`・`separation` は `engine` を名指せない) |
+| 400 | `invalid_prompt`・`invalid_steps`・`invalid_frames`・`invalid_res`・`invalid_seed` | 動画 (`video`) の `params` が、エンジンの取れない値 ([動画 (video)](#動画-video))。`mesh` の `params` の誤りは `invalid_params` |
+| 400 | `unsupported_image` | `video` の先頭の画像が PNG・JPEG でない。画像を読む子が入っていない機械だけ (子があれば、読めるものは何でも受け、読めないものは `unreadable_image`) |
 | 400 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない: モデルを知らない・画像として読めない・`max_megapixels` を超える・`batch` か窓の下で頼んだ ([高解像度化](#高解像度化-upscale)) |
 | 400 | `invalid_query`・`query_too_long`・`invalid_count`・`invalid_language`・`invalid_categories`・`invalid_time_range`・`invalid_domains`・`conflicting_domains`・`window_not_supported` | Web 検索の要求が使えない ([Web 検索](#web-検索-post-v1search)) |
 | 503 | `not_configured`・`unavailable` | Web 検索: この機械に SearXNG が無い (`Retry-After` なし)・SearXNG が答えない (`Retry-After: 5`) |
@@ -550,7 +553,7 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
 - 載っているモデルはすぐ使えます。別のグループのモデルとは待ち合いません。
 - 使っている呼び出しがあるモデルは、ほかのために下ろしません。同じグループの別のモデルが要るときは、空くまで、クラスの順 (同じクラスは到着順) で待ちます。待つのは最長 600 秒で、過ぎると `503 model_busy` です。
 - 公開 API の行 (OpenAI・Anthropic など) は GPU を使わないので、使用を取りません。
-- 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`。
+- 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`、llama-server の router mode の行 (`router_mode` が真の `openai` 行) は `POST /models/unload`、別の機械のエンジンは系統ごとの道 (`tts-wrapper` は `POST /unload`・`triposr` は `POST /unload`・`hyperflow` は `POST /api/offload`)。`router_mode` が無い `openai` 行は何も送りません ([ai-features.md](ai-features.md))。
 - **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
   - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
   - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
@@ -649,7 +652,9 @@ OpenAI の文字起こし。multipart で、録音は `file` か、預けたフ�
 
 #### POST /v1/audio/speech
 
-OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_format", "priority"}`。`input` は 4,096 字まで (`input_too_long`)。エンジンが 1 回に取る 1,000 字を超える分は、文の終わりで切って順に読み、1 つの WAV に繋ぎます。`voice` はエンジンの声の `id` (無ければ先頭の声。ほかは `unknown_voice`)。`speed` は 0.5 から 2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかの形は `unsupported_response_format`)。答えは `audio/wav` (PCM 16 bit・モノラル)。声の言語は、エンジンの声の一覧から付けます。
+OpenAI の読み上げ。JSON `{"model", "input", "voice", "speed", "response_format", "priority"}`。`input` は 4,096 字まで (`input_too_long`)。エンジンが 1 回に取る 1,000 字を超える分は、文の終わりで切って順に読み、1 つの WAV に繋ぎます。`voice` はエンジンの声の `id` (無ければ先頭の声。ほかは `unknown_voice`)。`speed` は 0.5 から 2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかの形は `unsupported_response_format`)。答えは `audio/wav` (PCM 16 bit。モノラルか、`tts-wrapper` の行ならステレオもある)。声の言語は、エンジンの声の一覧から付けます。
+
+`tts-wrapper` の行 (VOICEVOX・COEIROINK) では、声の `id` は **`voicevox.<数>`・`coeiroink.<数>`** です (`GET /v1/engines` の `tts.voices` が出す。数は 10 桁までの整数で、符号・先頭の 0 は不可)。`voicevox.<数>` の形の声は、一覧に無くても形の検査だけで通してラッパーへ送ります (VOICEVOX は動いているときだけ一覧が分かり、一覧を聞くことが VOICEVOX を起動するため)。そのスタイルをラッパーが知らなければ `400 unknown_voice`、ラッパーのそのほかの失敗は `502 upstream_error` です。声のキャラクターごとの利用規約は、AI-Router は判断しません ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))。
 
 #### POST /v1/images/generations
 
@@ -739,12 +744,14 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで。歌の無い曲を作れないエンジンには必須)・`duration` (秒。長さを歌詞で決めるエンジンには書かない・秒で決めるエンジンには必須。5 から行の上限 `max_duration` まで)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | 曲ごとに `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` (`text/vnd.abc`) |
 | `cover` | `input.file_id`: 音声か動画。先頭の 10 分を 24 kHz・モノラルの FLAC にして YuE2-Turbo へ渡す (40 MiB まで) | `tags`・`lyrics` (どちらも必須)・`seed` | `music-1.flac` と楽譜 |
 | `upscale` | `input.file_id`: 画像 (PNG・JPEG・GIF・WebP・BMP・TIFF)。[高解像度化](#高解像度化-upscale) | `upscale_model` (書かなければ先頭の 2 倍のモデル) | `<元の名前>-x<倍率>.png` の 1 ファイル。アルファがあれば付けて返す |
+| `video` | `input.file_id`: 画像。**任意** (あれば先頭の画像から `i2v`、なければ文だけの `t2v`)。[動画](#動画-video) | `prompt` (必須)・`steps`・`frames`・`res`・`seed` | `video.webm` (`video/webm`) の 1 ファイル |
+| `mesh` | `input.file_id`: 画像 (必須)。[メッシュ](#メッシュ-mesh) | `format`・`mc_resolution`・`remove_background`・`foreground_ratio` | `mesh.glb` (`model/gltf-binary`) か `mesh.obj` (`model/obj`) の 1 ファイル |
 
-- **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。書かなければ、AI-Router が系統の行を選びます ([行の選び方](#get-v1engines))。`engine` は曲 (`music`) の系統 (`music-gen`・`yue2-turbo`。カバーは `yue2-turbo` だけ。ほかは `400 invalid_engine`) で、行を名指ししない呼び手が、どちらのエンジンで作るかを言います。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
+- **欄**: `model` は行の id か `model` の名前 (カバーは YuE2-Turbo の行だけ)。書かなければ、AI-Router が系統の行を選びます ([行の選び方](#get-v1engines))。`engine` は曲 (`music`) の系統 (`music-gen`・`yue2-turbo`。カバーは `yue2-turbo` だけ。ほかは `400 invalid_engine`) で、行を名指ししない呼び手が、どちらのエンジンで作るかを言います。`video`・`mesh`・`upscale`・`separation` には `engine` を書けません (書くと `400 invalid_engine`)。`priority` は書かなければ `user_job` (トークンの `max_class` まで下げる。`batch` は窓の下だけ、`X-AI-Window`)。知らない欄は `invalid_params` (`params`)・`invalid_json` (外側)。
 - **頼むときに確かめること**: 入力の種類と持ち主 (ほかのトークンのファイルは `file_not_found`)・欄の範囲・エンジンが言う能力 (モデルの一覧・`GET /api/ai/music`)。合わなければ、順番を待たずに `400` を返します。
 - **順番**: ジョブはトークンとクラスごとの同時実行数に数え (待っている間も。超えると `429 too_many_running`)、そのあと行の枠をクラスの順で待ちます。エンジンは 1 つずつしか受けないので、同じエンジンへの 2 件目は、エンジンに 409 で断られずに、ここで `queued` のまま待ち、1 件目が終わると進みます。待つのは最長 30 分で、過ぎると `failed` (`model_busy`)。
 - **取り消し**: `DELETE` は、走っているジョブを止め (エンジンのジョブも消すので、エンジンは GPU を使い続けない)、記録と、作ったファイルを消します。順番を待っているジョブも消せて、エンジンには届きません。完了したジョブの `DELETE` は、記録と出力のファイルを消します。
-- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す。高解像度化ではプログラムの失敗・出力が PNG でない・大きさが違う)・`conversion_failed` (ffmpeg が入力を読めなかった。高解像度化では、画像を読む子が動かなかった)・`unreadable_image`・`image_too_large` (高解像度化。ふつうは頼むときに 400 で断る)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
+- **失敗**: `failed` のとき、`error.code` は `engine_failed` (エンジンの失敗・形や大きさがエンジンの言ったものと違う。エンジンの言葉は答えに出さずログに残す。高解像度化ではプログラムの失敗・出力が PNG でない・大きさが違う)・`conversion_failed` (ffmpeg が入力を読めなかった。高解像度化・動画・メッシュでは、画像を読む子が動かなかった。画像を読む子が入っていない機械の動画では、PNG・JPEG でない先頭の画像)・`unreadable_image`・`image_too_large` (高解像度化・動画・メッシュ。ふつうは頼むときに 400 で断る)・`out_of_memory` (メッシュ: エンジンが CUDA のメモリ不足 (507) と答えた。`mc_resolution` を自動で下げて送り直すことはしない。呼び手が下げて頼み直す)・`audio_too_long` (カバーの FLAC が 40 MiB を超える)・`model_busy`・`files_full`・`file_too_large` (出力がトークンの容量・1 ファイルの上限に収まらない)・`restarted` (ルーターが止まったとき走っていた)・`internal`。出力は 1 つも残りません。
 - **期限**: ジョブの記録も、トークンの `files_ttl_seconds` で消えます。ルーターを再起動すると、走っていたジョブは `failed` (`restarted`) になります。覚えているのはファイルだけです (方針 §4)。
 - **ほかのトークンには見えません**: 一覧にも出ず、`GET`・`DELETE` は `job_not_found`。ジョブの id は 96 ビットの乱数です。
 - **出力のファイル**は、アップロードと同じ容量に数え、同じ期限で消えます。`GET /v1/files/{file_id}/content` で取り、残したいものは呼び手が保存します。
@@ -760,6 +767,68 @@ DELETE /v1/jobs/{id}   → {"id": "job_…", "object": "job", "deleted": true}
 - **順番**: GPU の順番待ちには、この機械のグループ (ループバックの AI サービスの行のグループ、無ければ `local`) の、サービス `upscaler`・モデル名なしの 1 つのモデルとして載ります 。モデルの枠は 1 つで、2 件目は `queued` のまま待ちます。同じグループのほかのモデル (分離・読み上げなど) は、高解像度化が使っている間は載らず、終われば進みます。
 - **やり直し**: メモリ不足らしい失敗 (`out of memory`・`vk`・`tile` を含む言葉) のときは、`tile_sizes` の次の小さいタイルでやり直します。ほかの失敗はそこで終わります。CPU への切り替えはありません。
 - **進み具合**: `stage` は `reading`・`upscaling`・`retrying with smaller tiles`・`finishing` (アルファを戻す)・`saving`。`progress` は、モデルが出す百分率を 0.15〜0.93 に写したものです。
+
+#### 動画 (video)
+
+HyperFlow H3 Flash (`hyperflow` の行。別の機械のエンジン) が作ります。映像と音声が入った WebM が 1 つ出ます。`input.file_id` の画像は**任意**で、あれば `i2v`、なければ `t2v` です (`flf2v`・`ref` は頼めません)。エンジンは値の一覧を答えないので、AI-Router が文書の値を持ち、頼むときに検べます (`GET /v1/engines` の `video-gen` が同じ値を答える)。
+
+| `params` | 値 | 誤りの code |
+| --- | --- | --- |
+| `prompt` | 必須。空白だけは不可・2,000 字まで | `invalid_prompt` |
+| `steps` | 4 か 6 (既定 4) | `invalid_steps` |
+| `frames` | 56・73・90・107・124 (既定 56、24 fps)。行の `max_duration` (秒) × 24 以下 | `invalid_frames` |
+| `res` | `640x352`・`704x384`・`864x480`・`1056x576`・`1344x768` (既定 `864x480`) | `invalid_res` |
+| `seed` | 0〜2147483647 (省略で乱数) | `invalid_seed` |
+
+ほかの欄・型の違いは `invalid_params` です。行の `max_duration` は、書かなければ 6 秒 (全部の `frames` が通る)。音楽の行の `max_duration` と同じ欄ですが、動画は 6 秒、音楽は 120 秒が既定です。
+
+- **段**: `preparing` (画像があるとき。子が向き・大きさ・形式を整える)・`generating` (進み具合はエンジンの値を 1 秒ごとに聞く)・`receiving` (出力を取る)。
+- **画像**: 画像を読む子 (`ai_router_image`) が JPEG に整えて送ります。子が入っていない機械では、PNG・JPEG だけがそのまま通ります。**頼むときに** `400 unreadable_image`・`400 image_too_large`・`400 unsupported_image` (子が無い機械で PNG・JPEG でないとき) で断ります。
+- **長さ**: 開始の待ちもエンジンのキュー (最大 8) の待ちも生成も合わせて 30 分の 1 つの期限で、過ぎれば諦めてそのジョブを取り消します (`engine_failed`)。取り消し (`DELETE`) は、エンジンのジョブが止まる (60 秒まで) まで、行の枠を手放しません。
+- **失敗**: エンジンの失敗・出力が違う形 (出力の道が別のジョブのもの・WebM でない・長さが合わない) は `engine_failed` (エンジンの言葉は答えに出さずログに残す)。
+- **向こうに残るもの**: エンジンには出力を消す道が無く、`out/<id>.webm` は向こうの機械に増え続けます。片づけは向こうの運用者の仕事です。
+- **ライセンス**: 重みは MiniMax H3 Community License です。地域の制限と AI 生成の明示・表示の義務は AI-Router が判断せず、運用者と呼び手の責任です ([別の機械のエンジン](#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+
+細かい決め (開始の答えが届かないときの二重の開始の防ぎ方・出力の道の検査ほか) は [ai-service-protocols.md](ai-service-protocols.md) の `hyperflow` の節です。
+
+#### メッシュ (mesh)
+
+TripoSR (`triposr` の行。別の機械のエンジン) が、1 枚の画像から 3D のメッシュを作ります。エンジンの `POST /generate` は答えが来るまで接続を開ける同期の API なので、AI-Router がジョブで包みます。`input.file_id` の画像は**必須**です (画像でなければ `415 unsupported_media`、なければ `400 input_missing`)。
+
+| `params` | 値 |
+| --- | --- |
+| `format` | `glb` (既定)・`obj` |
+| `mc_resolution` | 32〜320 (既定 256) |
+| `remove_background` | 真偽 (既定 真) |
+| `foreground_ratio` | 0.5〜1.0 (既定 0.85) |
+
+値の誤り・知らない名前・型の違いは、頼むときに `400 invalid_params` です。
+
+- **段**: `uploading` (画像を子が整えて送る)・`generating`・`receiving`。進み具合 (`progress`) はありません。
+- **画像**: 呼び手の画像は AI-Router が読みません。`ai_router_image` (子) が向きを直し、長辺 2,048 以内の PNG に書き直したものだけを送ります。子が入っていない機械では、**頼むときに** `503 model_down` です。読めない・大きすぎる画像は、頼むときに `400 unreadable_image`・`400 image_too_large` で断ります。
+- **失敗**: エンジンが CUDA のメモリ不足 (507) と答えれば `out_of_memory` (自動で下げて再試行しない)。ほかのエンジンの失敗・形の違う出力は `engine_failed`。
+- **取り消し**: `DELETE` で記録と出力はすぐ消えますが、エンジンの推論は止まらないので、**行の枠とモデルの使用は、エンジンへの要求が返るまで手放しません** (次のジョブは、その後に始まります)。
+- 出力は 256 MiB まで (`[files] max_file_mb` が小さければそちら)。形 (glb のチャンク・obj の文) を検べ、違えば捨てます。
+
+細かい決めは [ai-service-protocols.md](ai-service-protocols.md) の `triposr` の節です。
+
+### 別の機械のエンジン (tts-wrapper・triposr・hyperflow)
+
+VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`)・HyperFlow (`hyperflow`) は、**AI-Router の機械では動かしません**。運用者が別の機械で立てたエンジンを、行の URL で指します。**セットアップは何も入れず・起こさず**、既定の行の表にも載りません (`deploy/ai-services.json` の 3 サービスは `runtime`・`unit`・`install`・`port` を持ちません)。行は管理画面で足します。エンジンの API をそのまま話します (`/api/ai/*` の約束ではありません)。
+
+| 系統 (サービス) | 仕事の種類 | 呼び方 | 行の URL の例 |
+| --- | --- | --- | --- |
+| `tts-wrapper` | `tts` | `POST /v1/audio/speech`・`GET /v1/engines` の `tts.voices` | `http://<機械>:50031` |
+| `triposr` | `mesh-gen` | `POST /v1/jobs` の `kind: "mesh"` | `http://<機械>:8000` |
+| `hyperflow` | `video-gen` | `POST /v1/jobs` の `kind: "video"` | `http://<機械>:7861` |
+
+- **鍵**: 3 つとも、エンジンの API キーを行の `api_key` に書くと、**`X-API-Key`** で行の URL にだけ送ります (ほかの系統の `Authorization: Bearer` とは別)。`api_key` は秘密で、管理画面は保存したあとの値を見せません。
+- **私的なネットワークだけ**: 行の URL が公開アドレスなら、鍵があってもなくても設定の検査が `needs_private_address` で断ります (ループバック・私的アドレス・私的な名前は通る)。TLS のプロキシを置くなら、その私的な名前を URL に書きます。エンジンの認証は鍵 1 つだけで、HTTPS ではありません。向こうの機械では、AI-Router の機械のアドレスだけを通してください。
+- **利用規約は AI-Router が判断しません**: VOICEVOX・COEIROINK のキャラクターごとの規約 (クレジット・商用・用途)、HyperFlow の重み (MiniMax H3 Community License: 地域の制限・AI 生成の明示・表示の義務) は、運用者と呼び手の責任です。AI-Router は声を断らず、クレジットも AI 生成の印も足しません。管理者は行の `license_note` に自分の言葉で書けます (`GET /v1/engines` には出ません)。
+- **向こうに残るもの**: エンジンの側に、生成した音・動画・メッシュが残ることがあります (HyperFlow は消す道が無く、増え続けます)。
+- **下ろす**: `tts-wrapper` は `POST /unload` (他の呼び手が使っていて `409` なら 5 秒おきに最大 3 回やり直す)、`triposr` は `POST /unload` (推論が終わるまで答えない。モデルは RAM へ退く)、`hyperflow` は `POST /api/offload` (動いていれば `409`、失敗ではない)。
+- **GPU の順番待ち**: `triposr` は `/status` の `vram_reserved_mb` をモデルの大きさとして渡します。`tts-wrapper` と `hyperflow` は大きさを言わないので、1 つずつ載ります。`hyperflow` の行のグループは HyperFlow だけにすることを勧めます。
+- 仕様の全部 (道・守ること・信じないもの) は [ai-service-protocols.md](ai-service-protocols.md) の「自分の API で話すエンジン」です。
 
 ### 管理の API
 
@@ -825,11 +894,13 @@ AI-Router は、死活の巡回 (15 秒ごと) で、**答えた行の実エン�
 | --- | --- |
 | `checked_at` | エンジンに最後に尋ねた時刻 (ミリ秒) |
 | `separation` | `models`: 使える行のエンジンが持ち、行の `allowed_models` が許すモデル (許す一覧が無い行は、エンジンの先頭だけ)。`id`・`label`・`stems`。全部の行の和で、同じ id は 1 つ。stem が 16 を超えるモデルは載せない |
-| `tts` | `voices` (`id`・`name`・`lang`。全部の行の和) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
+| `tts` | `voices` (`id`・`name`・`lang`。全部の行の和。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>`。COEIROINK が先で、VOICEVOX の声は動いているときに聞いた写し) と、答えた最初のエンジンが自分を言う `about` (`engine`・`version`・`model`・`license`・`credits`) |
 | `music` | `engines`: 系統 (`family`: `music-gen`・`yue2-turbo`) ごとに 1 つ。`capabilities` (エンジンが言う: `length`・`max_seconds`・`score`・`plans`・`instrumental`) と `limit_seconds` (行の上限で切った一番長い曲。系統の行の最大) |
 | `image-gen` | `max_side` (長い辺。16 の倍数)・`max_count` (1 回の枚数)。答えた行の、それぞれの最大 |
 | `clip` | `model` (画像の埋め込み (CLIP) が作るベクトルのモデル名。clip のサービスの状態の `image_embedding.model`)。答えた最初の行のもの。写真のベクトルを持つアプリが、これと記録を突き合わせる (変わると写真を索引し直し、まだ聞けていない間は写真のベクトルを古いとは見ない・検索は字句だけで答える、といった作りにできる) |
 | `upscale` | `models` (`id`・`scale`・`label`・`description`)・`max_megapixels`。この機械にプログラムが無いと、`models` は空 |
+| `video-gen` | `video` ジョブが取る値: `modes` (`t2v`・`i2v`)・`steps`・`frames`・`resolutions`・`fps`・`max_seconds`・`max_prompt_chars`。エンジンは自分の値を答えないので、AI-Router が文書の値を言う (`frames` は行の `max_duration` で切った、行の最大)。行が 1 つも答えていなければ中は空 |
+| `mesh-gen` | `mesh` ジョブが取る値: `formats` (`glb`・`obj`)・`min_mc_resolution`・`max_mc_resolution`。同じく文書の値で、行が答えていなければ中は空 |
 
 方針が系統を挙げていなければ、その系統の項目はありません (行の id を `models` で絞ると、見える行も絞られます)。
 

@@ -1,6 +1,6 @@
 # アプリをつなぐ
 
-AI-Router は、AI の機能 (チャットの LLM・埋め込み・OCR・顔・画像埋め込み・文字起こし・読み上げ・音源の分離・高解像度化・画像と音楽の生成) を、**URL とトークン**だけで呼べる形で出します。つなぐアプリは、AI-Router のコンテナには入りません (別のコンテナ、別の機械でもよい)。アプリごとのつなぎ方 (どの設定のキーに書くか) は、アプリの側の文書が正です。ここには、AI-Router の側のことを書きます。
+AI-Router は、AI の機能 (チャットの LLM・埋め込み・OCR・顔・画像埋め込み・文字起こし・読み上げ・音源の分離・高解像度化・画像と音楽の生成・動画と 3D のメッシュの生成) を、**URL とトークン**だけで呼べる形で出します。つなぐアプリは、AI-Router のコンテナには入りません (別のコンテナ、別の機械でもよい)。アプリごとのつなぎ方 (どの設定のキーに書くか) は、アプリの側の文書が正です。ここには、AI-Router の側のことを書きます。
 
 つなぐのに要るのは、次の 2 つです。
 
@@ -15,10 +15,12 @@ AI-Router は、AI の機能 (チャットの LLM・埋め込み・OCR・顔・�
 
 | 型 | 使い道 | 範囲 |
 | --- | --- | --- |
-| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・music)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで)、AI-Router 自身のツール (agent・media・web・generate・code。ファイルと写真のツールはアプリのもの)。確認を飛ばす (`approval_mode: full`) のは、アプリの設定が決める |
+| `app` | アプリのサーバーが、自分の仕事で AI-Router を呼ぶ | 全部の種類のサービス (llm・embedding・whisper・ocr・faces・clip・tts・separation・upscale・image-gen・video-gen・mesh-gen・music・search)、緊急度の高い順の枠 (背景の仕事は枠を取る)、ファイルの置き場 (AI-Router の置き場全体の半分まで)、AI-Router 自身のツール (agent・media・web・generate・code。ファイルと写真のツールはアプリのもの)。確認を飛ばす (`approval_mode: full`) のは、アプリの設定が決める |
 | `index` | アプリの背景のワーカー (インデックスなど) が呼ぶ。信頼の低いプロセスに渡す短い範囲 | モデル・埋め込み・OCR・顔・CLIP・文字起こしだけ。AI-Router のツールもファイルの置き場も、確認を飛ばすこともできない |
 
 どちらも管理者ではありません。管理 (トークンの発行・エンドポイントの表・束) は管理トークンで行います。方針は [setup/lib/ai-services.sh](../setup/lib/ai-services.sh) の `ai_router_app_policy` と `ai_router_index_policy` にあります。
+
+**動画と 3D のメッシュ** (`POST /v1/jobs` の `kind: "video"`・`"mesh"`。別の機械のエンジン `hyperflow`・`triposr` の行が要る。[docs/ai-router.md](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)): `app` の型の方針は `video-gen`・`mesh-gen` を許します (`index` は許しません)。トークンの方針にこの 2 つが無ければ、その種類のジョブは `403 service_not_allowed` で、`GET /v1/capabilities` の `services` にも出ません。**すでに作ったトークンの方針は、型の方針を書き換えても変わりません**。`./ai-router-setup.sh apply-config` を流して当て直します (秘密はそのまま。下の「方針を変える・作り直す・無くしたとき」)。自分で作ったトークンは、方針の `services` に `video-gen`・`mesh-gen` を足して `ai_router token set-policy` で当て直します ([docs/ai-router.md](ai-router.md#token-set-policy))。呼び手が古い `ai-router-client` (v0.4.0 以前) のままだと、この 2 つが入った `capabilities` を読めません。先に呼び手を替えてください ([README の「v0.5.0 の変更」](../README.md#v050-の変更-v040-から))。
 
 ### セットアップに作らせる
 
@@ -76,7 +78,7 @@ Claude Code などのエージェントの CLI は、アプリの設定ではな
 - トークンは 2 つ作ります。サーバー用に型 `app`、インデックスを作る背景のワーカー (ファイルを読む、信頼の低いプロセス) 用に型 `index` です (`AI_ROUTER_APP_TOKENS = "<名前>:app,<名前>:index"`)。2 つは別のもので、ワーカーにはアプリのトークンを渡しません。
 - `GET /v1/capabilities` を読んで、AI の機能を答えのとおりに出します。
 - インデックスのワーカーは、キャプション・OCR・文字起こし・顔・画像のベクトル・埋め込みを、窓 (`batch`) の下で頼みます。検索の問い合わせの埋め込みは `interactive` です。
-- ファイルのジョブ (高解像度化・音源の分離・読み上げ・画像と音楽の生成) はジョブの API で頼みます。チャット (ターン API・短いトークン・呼び手のツール) は AI-Router の仕事ではなく、チャットのリポジトリ `sskrc/ai-chat` のチャットサーバーが持ちます。アプリはチャットサーバーの URL とトークンを持ち、チャットサーバーが AI-Router のトークンを結び付けて LLM を呼びます。
+- ファイルのジョブ (高解像度化・音源の分離・読み上げ・画像と音楽の生成・動画と 3D のメッシュ) はジョブの API で頼みます。チャット (ターン API・短いトークン・呼び手のツール) は AI-Router の仕事ではなく、チャットのリポジトリ `sskrc/ai-chat` のチャットサーバーが持ちます。アプリはチャットサーバーの URL とトークンを持ち、チャットサーバーが AI-Router のトークンを結び付けて LLM を呼びます。
 
 呼び手の側の作り方 (何をどのクラスで頼むか・届かないときの扱い) は、[docs/ai-router.md の「アプリからつなぐ」](ai-router.md#アプリからつなぐ-ai-router-client) にあります。
 

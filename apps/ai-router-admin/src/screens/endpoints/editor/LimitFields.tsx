@@ -20,7 +20,10 @@ const NUMBER_FIELDS: { field: NumberField; key: string; min: number; empty: numb
     { field: 'max_duration', key: 'maxDuration', min: 1, empty: 120 },
 ];
 
-/** A video row's longest clip is not a piece of music: another default (`DEFAULT_MAX_VIDEO_SECONDS`) and another sentence. */
+/**
+ * A video row's longest clip is not a piece of music: another default and another sentence. The 6 is a copy of the
+ * backend's `DEFAULT_MAX_VIDEO_SECONDS` (`core/src/config.rs`): change the two together.
+ */
 const VIDEO_MAX_DURATION = { hint: 'maxDurationVideo', empty: 6 };
 
 /**

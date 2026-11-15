@@ -1,4 +1,4 @@
-# 重い AI サービスの約束 (tts・separation・image-gen・music-gen・yue2-turbo)
+# 重い AI サービスの約束 (tts・separation・image-gen・music-gen・yue2-turbo・tts-wrapper・triposr・hyperflow)
 
 バックエンドが、読み上げ・音源の分離・画像の生成・音楽の生成のエンジンと話す約束です。
 エンジンを替える人は、この文書だけを読めば足りるように書いています。
@@ -16,6 +16,9 @@
 | `image-gen` | プロンプトから画像 | ジョブ | 無い。別の機械に用意する |
 | `music-gen` | タグと歌詞から音楽・楽譜 | ジョブ | 無い。別の機械に用意する |
 | `yue2-turbo` | 同じく音楽・楽譜、音からのカバー | YuE2-Turbo の API そのもの | 無い。別の機械に用意する |
+| `tts-wrapper` | VOICEVOX・COEIROINK で文から音声 | ラッパーの API そのもの (下の「自分の API で話すエンジン」) | 無い。別の機械に用意する |
+| `triposr` | 画像から 3D のメッシュ | TripoSR の API そのもの。ジョブで包む | 無い。別の機械に用意する |
+| `hyperflow` | プロンプト (と先頭の画像) から動画 | HyperFlow の API そのもの | 無い。別の機械に用意する |
 
 音楽には系統が 2 つあります。
 
@@ -265,7 +268,7 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 
 ## 自分の API で話すエンジン (tts-wrapper・triposr・hyperflow)
 
-次の 3 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。3 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節の中身は、段 T1・M1・V1 が書きます。
+次の 3 つの系統は、この文書の約束ではなく、**エンジンの API そのもの**で話します (`yue2-turbo` と同じ考え方。方針は new-backends-2026-11-15.md)。3 つとも別の機械で動かし、このリポジトリは入れも起こしもしません。共通の決めは次のとおりです。節は、段 T1・M1・V1 が書きました。呼び手から見た使い方は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)です。
 
 - 行の「API キー」があれば、**`X-API-Key`** で行の URL にだけ送ります (3 つのエンジンはどれもこれを読みます。ほかの系統の `Authorization: Bearer` は変わりません)。
 - 行の URL は**ループバックか私的アドレス**だけです。鍵があっても、公開アドレスの URL は設定の検査が断ります (`needs_private_address`)。TLS のプロキシを置くなら、その私的な名前を書きます。

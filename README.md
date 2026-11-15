@@ -58,6 +58,18 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 
 手順・設定・GPU・コンテナの作り方は [docs/setup.md](docs/setup.md)、アプリとのつなぎ方 (URL とトークン) は [docs/connect-apps.md](docs/connect-apps.md) にあります。インストーラの検査は、`cargo test --workspace` (設定の書き出しを読む試験)・`scripts/check-shell.sh` (shellcheck)・`python3 -m unittest discover -s scripts/tests` です。
 
+## 別の機械のエンジン 3 つ (tts-wrapper・triposr・hyperflow)
+
+VOICEVOX・COEIROINK のラッパー (`tts-wrapper`)・TripoSR (`triposr`、画像から 3D のメッシュ)・HyperFlow (`hyperflow`、動画) の行を足せます。**この機械では動かしません**。インストーラは何も入れず、起こさず、既定の行にも載せません。運用者が別の機械で立てたエンジンを、管理画面で行の URL に書いて指します。呼び方と仕様は [docs/ai-router.md の「別の機械のエンジン」](docs/ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)と [docs/ai-service-protocols.md](docs/ai-service-protocols.md)、行の欄は [docs/ai-features.md](docs/ai-features.md) にあります。使う前に次を読んでください。
+
+- **ライセンスと規約は、AI-Router が判断しません。運用者と呼び手の責任です。**
+  - VOICEVOX・COEIROINK は、キャラクターごとに利用規約 (クレジットの表記・商用の可否・用途の制限) が違います。AI-Router は声を断らず、クレジットも足しません。声を選び、できた音を使う側が、そのキャラクターの規約に従ってください。
+  - HyperFlow の重みは MiniMax H3 Community License です。EU・英国・韓国・米国での利用に事前の許諾が要ること、公開した生成物を AI 生成と明示すること、製品の UI に "MiniMax H3" を表示することなどの条件があります。AI-Router は出力に AI 生成の印を付けず、表示もしません。
+  - 行の `license_note` に、管理者の言葉で版とライセンスを書けます (`GET /v1/engines` には出ません)。
+- **露出**: エンジンは API キーだけで守られ、HTTPS ではありません。別の PC のエンジンは、API キーをかけて、**私的なネットワークだけ**に出してください。AI-Router の機械のアドレスだけを通すのが安全です。行の URL が公開アドレスなら、鍵があってもなくても設定の検査が断ります (TLS のプロキシを置くなら、その私的な名前を URL に書きます)。行の `api_key` は秘密で、`X-API-Key` で、その行の URL にだけ送ります。
+- **出力が向こうに残る**: 生成した音・動画・メッシュが、エンジンの側に残ることがあります。HyperFlow には出力を消す道が無く、向こうの機械で増え続けます。片づけは向こうの運用者の仕事です。
+- **この PC では動かさない設計**: 3 つのエンジンの本物は、この機械に入れません。試験は模擬のエンジンだけで、**本物のエンジンでの確認は済んでいません** (各エンジンの応答の欄の名前・認証の挙動の一部は、エンジンの文書の言葉と筋からの決めです。詳しくは [docs/AI/prs/](docs/AI/prs/) の `new-backends-*` の「見られなかったこと」)。
+
 ## 呼び手のアプリが取るもの
 
 AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/connect-apps.md)) は、AI の動作を持たず、このリポジトリの Release から次を取り、URL とトークンで AI-Router を呼べます。
@@ -76,6 +88,16 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - `@sskrc/ai-router-types`: `exports` から `./turn`・`./chatTools`・`./hostTools` が消えた。
 - AI-Router のサーバー: ターン API (`/v1/turns` ほか)・短いトークン (`airs_`・`POST /v1/session-tokens`)・トークンの方針の `tools`・`mcp_servers`・`skip_confirmation`・`session_tokens_per_user`・`cors_origins`・設定 `[turns]`・`[harness]`・`ai_tool_policy` が無い。`GET /v1/capabilities` に `tools`・`mcp_servers` が無い。前の `router.db` は開くときに止まる (消して作り直す)。
 - **順番**: v0.3.0 の `ai-router-client` は `Capabilities.tools` を必須の欄として読むので、新しい AI-Router の `capabilities` を読めない。新しいクライアントは古い AI-Router の答えを読める。取り込む側 (RAG-System・ai-chat) を先に v0.4.0 に替えてから、AI-Router を入れ替える。
+
+### v0.5.0 の変更 (v0.4.0 から)
+
+新しいバックエンド 3 系統と、llama-server の router mode のアンロードを足した版です (方針 [docs/AI/plan/open/new-backends-2026-11-15.md](docs/AI/plan/open/new-backends-2026-11-15.md)、記録は [docs/AI/prs/](docs/AI/prs/) の `new-backends-*`)。Cargo の版はまだ 0.4.0 で、Release を切るときに上げます。互換の別名は置きません。
+
+- `ai-contract`: `ServiceKind` に `video-gen`・`mesh-gen` が増え (14 になる)、`Family` に `tts-wrapper`・`triposr`・`hyperflow` が増えた。
+- `ai-router-client`: `JobKind` に `Video`・`Mesh`、`Engines` に `video_gen`・`mesh_gen` (`GET /v1/engines` では `video-gen`・`mesh-gen`) が増えた。`Capabilities` の `services`・`rows` に、新しい `kind` (`video-gen`・`mesh-gen`) が出る。
+- `@sskrc/ai-router-types`: `Family`・`AiEndpoint` (`router_mode`)・`AI_ENDPOINT_SERVICES`・`AI_SERVICE_TRAITS` に新しい行が増えた。
+- AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
+- **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh <空のディレクトリ>` が、型の tarball と crate の tarball と `SHA256SUMS` を作ります。タグを打って `gh release create vX.Y.Z <その中の全部>` で上げます。`v0.3.0` を切ったときの手順と確かめは [docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md](docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md) にあります。
 

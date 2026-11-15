@@ -186,6 +186,8 @@ pub const MAX_IMAGE_SIDE_BOUND: u32 = 4096;
 pub const DEFAULT_MAX_MUSIC_SECONDS: u32 = 120;
 /// What a `hyperflow` row allows when its admin said nothing: more than the
 /// engine's longest clip (124 frames at 24 per second), so no length is cut.
+/// The admin screen shows the same 6 as the empty field's default
+/// (`VIDEO_MAX_DURATION` in `LimitFields.tsx`): change the two together.
 pub const DEFAULT_MAX_VIDEO_SECONDS: u32 = 6;
 pub const MIN_MUSIC_SECONDS: u32 = 5;
 pub const MAX_MUSIC_SECONDS_BOUND: u32 = 600;
