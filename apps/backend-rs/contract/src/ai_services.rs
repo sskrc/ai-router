@@ -211,8 +211,10 @@ pub enum Runtime {
     AiWorker,
     /// The Rust Whisper service (`whisper_service`).
     Whisper,
-    /// llama.cpp's `llama-server`, started by `llama-native-launcher`: the
-    /// embedding server. It comes with the backend (no switch of its own).
+    /// llama.cpp's `llama-server` behind the Rust embedding service
+    /// (`embedding_service`, which starts it on the first request and lets it
+    /// go): the embedding service. It comes with the backend (no switch of
+    /// its own).
     LlamaServer,
 }
 

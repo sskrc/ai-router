@@ -59,10 +59,9 @@ fn impossible_web_search_settings_stop_the_setup() {
         assert!(said.contains("SEARXNG_PORT"), "{port}: {said}");
     }
     assert!(render_refusal("sx-off", "AI_ROUTER_SEARXNG_URL = \"http://search.internal:8888\"\nINSTALL_SEARXNG = false").is_none());
-    // The embedding server's port is the setting's, not the list's default.
-    let moved = "LLAMA_CPP_EMBEDDING_SERVER_PORT = \"6950\"";
-    assert!(render_refusal("sx-embedding", &format!("{moved}\nSEARXNG_PORT = \"6950\"")).is_some_and(|said| said.contains("SEARXNG_PORT")));
-    assert!(render_refusal("sx-embedding-free", &format!("{moved}\nSEARXNG_PORT = \"6900\"")).is_none(), "the list's default is free when the setting moved it");
+    // The embedding service's port is the list's, and no setting moves it.
+    let embedding = ai_router_core::ai_services::port("embedding").unwrap().to_string();
+    assert!(render_refusal("sx-embedding", &format!("SEARXNG_PORT = \"{embedding}\"")).is_some_and(|said| said.contains("SEARXNG_PORT")));
 }
 
 /// The extra text is merged over what the setup writes, table by table: a
@@ -305,8 +304,9 @@ fn ollamas_port_has_an_owner_table_loaded_at_its_start() {
     assert!(script.contains("[[ \"$name\" == \"ollama\" ]]") && script.contains("printf '%s\\n' ollama"));
 }
 
-/// The first table the setup imports: what `endpoints::parse` takes, whatever
-/// the key of the embedding server is.
+/// The first table the setup imports: what `endpoints::parse` takes. No row has a
+/// key, whatever an earlier setup's environment holds (the embedding service takes
+/// none).
 #[test]
 fn the_first_table_the_setup_makes_is_one_the_router_takes() {
     let script = setup_sources();
@@ -323,7 +323,8 @@ fn the_first_table_the_setup_makes_is_one_the_router_takes() {
     };
     let rows = crate::endpoints::parse(&run("AI_ROUTER_EMBEDDING_KEY=sekrit; export AI_ROUTER_EMBEDDING_KEY")).expect("the table is one the router takes");
     let embedding = rows.iter().find(|row| row.service == "embedding").expect("the embedding row");
-    assert_eq!((embedding.api_key.as_deref(), embedding.model.as_deref()), (Some("sekrit"), Some("bge-m3")));
+    assert_eq!((embedding.api_key.as_deref(), embedding.model.as_deref()), (None, Some("bge-m3")));
+    assert!(rows.iter().all(|row| row.api_key.is_none()), "no row of the setup's has a key");
     assert!(rows.iter().any(|row| row.service == "ollama" && row.model.as_deref() == Some("gemma4:e4b")));
     assert!(rows.iter().all(|row| row.id.is_some()), "each row has an id once read");
 }

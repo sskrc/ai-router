@@ -62,13 +62,13 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 2. LXD のコンテナ (`ai-router`、dev は `ai-router-dev`) を起こすか、あるものを使う。GPU (`ENABLE_GPU = auto`) を CDI のデバイスとして渡す。起動できない GPU があれば、GPU 無しで起動し直す
 3. コンテナの GPU を **1 回だけ**調べて `/etc/ai-router/gpu.json` に書く ([gpu_probe.py](../scripts/setup/gpu_probe.py))。以降の選びは、すべてこのファイルを読む
 4. native-stack の束 (llama.cpp・whisper.cpp のプレビルドとソース) のうち、この機械の GPU に合うものを、このリポジトリの Release から取る (`.assets-cache/`。`AI_ROUTER_ASSETS_CACHE` で場所を変えられる)。非公開のリポジトリなので、ホストに `gh` の認証か `GITHUB_TOKEN`・`GH_TOKEN` が要る。コンテナはトークンを持たず、ホストが送ったものを使う
-5. データのマウント (`AI_DATA_DIR` を書いたとき)、秘密 (埋め込みサーバーの鍵) の用意、LXD の proxy デバイス (`PUBLIC_BIND_ADDRESS:AI_ROUTER_PORT` → コンテナの Caddy)
+5. データのマウント (`AI_DATA_DIR` を書いたとき)、LXD の proxy デバイス (`PUBLIC_BIND_ADDRESS:AI_ROUTER_PORT` → コンテナの Caddy)
 6. コンテナのインストーラ (`setup/bundle-container.sh` が 1 つに束ねる) と、git が追うファイルの tar を送り、コンテナの中で `--phase bootstrap`・`--phase workers` を流す
 
 ### コンテナの中
 
 - `bootstrap`: apt のパッケージ (ffmpeg・ImageMagick・Vulkan・Caddy ほか。`INSTALL_SEARXNG` なら Docker も。apt-fast を入れて並列で取る)、ImageMagick の方針、データのディレクトリ
-- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`whisper_service`・`ai_convert_run`・`llama-native-launcher`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`、`searxng` (SearXNG のイメージの pull)
+- `workers` (並列のジョブ): `rust` (cargo build --release: `ai_router`・`ai_router_image`・`embedding_service`・`whisper_service`・`ai_convert_run`)、`admin-ui` (管理画面の pnpm build)、`ai-worker` (Python の venv とモデル)、`ollama`、`realesrgan`、`searxng` (SearXNG のイメージの pull)
 - 設定ファイルと env ファイル (`/etc/ai-router/`)、ループバックの番 (nftables)、SearXNG の起動 (番を読み込んだ後、AI-Router より前)、Caddy の設定、systemd のユニット、サービスの起動
 - `--dev` では、`workers` のあと、ホストがこのリポジトリを `/opt/ai-router` にマウントして、`--phase dev` が**同じビルド**をそこから流します (ビルドは `ai-dev-build` という利用者で。ツリーは読むだけ)
 
@@ -80,7 +80,7 @@ DEV_PUBLIC_BIND_ADDRESS=127.0.0.1 ./ai-router-setup.sh --dev   # 設定は ai-ro
 | --- | --- |
 | `ai-router` | AI-Router (root。`ai_router --config /etc/ai-router/ai-router.toml serve`) |
 | `caddy` | 1 つのサイト (`AI_ROUTER_PORT`) だけを開く。トークンの検査は AI-Router で、Caddy は鍵を持たない |
-| `ai-embedding` | llama.cpp の埋め込みサーバー (bge-m3。AI-Router の表の 1 行として出る) |
+| `ai-embedding` | 埋め込みのサービス (`embedding_service`。bge-m3 を読む llama.cpp の `llama-server` を、最初の要求で子として起こし、`/api/ai/unload` か `AI_EMBEDDING_MODEL_IDLE_TIMEOUT` 秒 (既定 600) 使われないときに下ろす。AI-Router の表の 1 行として出る。鍵は持たず、守りはループバックの番だけ) |
 | `ollama` | LLM (`INSTALL_OLLAMA`) |
 | `ai-whisper` | 文字起こし (`INSTALL_AI_WHISPER`) |
 | `ai-yomitoku`・`ai-face`・`ai-clip`・`ai-kokoro`・`ai-separator` | OCR・顔・画像埋め込み・読み上げ・音源の分離 (ai-worker の各モード。`INSTALL_AI_*`) |
@@ -92,7 +92,7 @@ AI サービスの一覧 (名前・系統・ユニット・ポート・入れる
 
 ### 利用者とデータ
 
-- `ai-service`: AI サービスと埋め込みサーバーと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
+- `ai-service`: AI サービスと埋め込みのサービスと Whisper が動く利用者 (ファイルを読むので root では動かさない。ユニットごとに PID 名前空間とシステムコールの絞りがあり、データディレクトリは空に見える)
 - `ai-convert`: AI-Router が root から変換の子 (ffmpeg・画像の子・高解像度化など) を動かすときの利用者 (名前は [setup/constants.json](../setup/constants.json)。サーバーも同じファイルを読む)。実際の子は、作業場所ごとに uid の束 3,000,000〜3,004,095 の 1 つで動く。MCP サーバーの利用者 `ai-mcp` とその家 `/var/lib/ai-mcp` は A3 で無くなった (MCP はチャットサーバー `sskrc/ai-chat` のもの)。前の版が作ったものは、運用者が消す (`userdel ai-mcp`・`rm -r /var/lib/ai-mcp`)
 - `ai-searxng`: Web 検索の SearXNG のコンテナが動く利用者 (`INSTALL_SEARXNG`。ログインもホームも無い。SearXNG の設定の持ち主)
 - データ: `AI_CONTAINER_DATA_DIR` (既定 `/srv/ai-data`) に、AI-Router のデータベース (`router/`)・Ollama のモデル・ログが入る。中の `router`・`system`・`logs`・`tmp` は root の 0700。トップは、ホストのマウント (`AI_DATA_DIR`) があるときは root だけが入れるようにし (`claim_data_mount_root`)、マウントの無い dev では 0755 のまま。ビルドの成果物とモデルは `/var/lib/ai-router-state/` (木を入れ替えても残る)。**`AI_DATA_DIR` にホストのディレクトリを書くと、コンテナを作り直してもデータが残る**。外す・差し替えるのは `ALLOW_DATA_MOUNT_CHANGE = true` のときだけ
@@ -142,7 +142,17 @@ AI-Router の設定ファイル (`/etc/ai-router/ai-router.toml`) は、この�
 
 ### 秘密
 
-自動で作る秘密は 1 つで、埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) です。最初のセットアップで `<設定名>.secrets.env` に書き、コンテナのデータにも写しを置きます (ホストのファイルを無くしても、次のセットアップが読み戻す)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。SearXNG の `secret_key` は、コンテナの中のインストーラが作り、SearXNG の設定 (`/etc/ai-router/searxng/config/settings.yml`、0600) にだけ置きます (次のセットアップはそれを保つ。コンテナを作り直すと新しく作るが、失うものは無い)。
+セットアップが自動で作る秘密は、SearXNG の `secret_key` だけです。コンテナの中のインストーラが作り、SearXNG の設定 (`/etc/ai-router/searxng/config/settings.yml`、0600) にだけ置きます (次のセットアップはそれを保つ。コンテナを作り直すと新しく作るが、失うものは無い)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。
+
+埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) は無くなりました。以前のセットアップが残した鍵は、次のセットアップが `<設定名>.secrets.env` とコンテナの写し (`system/setup-secrets.env`) から消します。守りは次の節のとおり、ループバックの番です。
+
+### 埋め込みのサービスの守り
+
+埋め込みのサービス (`ai-embedding`) は、Whisper と同じく鍵を照合しません。使える利用者は番 (`ai-loopback-guard`) が決めます。
+
+- サービスの口 (`deploy/ai-services.json` の `embedding` の port): つなげるのは root (AI-Router) だけ (`static.nft` の AI サービスの口の規則)。待ち受けられるのは、このユニットの cgroup の中のソケットだけ (`owner-embedding.nft`。ユニットが起きるたびに読み込む)
+- 子の `llama-server`: 起動のたびに**ランダムな**ループバックの口で待ち受けます。口が決まらないので、口でなくユニットの cgroup で守ります (`embedding.nft`。ユニットが起きるたびに読み込む)。つなげるのは root と `ai-service` の利用者だけで、変換用の uid など、ほかの利用者の接続は、cgroup のどの口でもはねます (サービス自身の口は除く)。そのうえで子は、起動ごとに作る使い捨ての鍵 (メモリの中だけ。環境変数で子に渡す) を要求します
+- 残る穴: `ai-service` の利用者で動く別のユニット (AI ワーカーの各モードなど) は、子の口まで届く。鍵は PID 名前空間に隠れた環境にあるので使えないが、口を先に取る競争 (サービスが空きポートを選んでから子が待ち受けるまで) は、番では防げない (サービスは、答えたソケットが子のものであることを確かめてから使う)
 
 ## トークン
 

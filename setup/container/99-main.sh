@@ -94,6 +94,7 @@ config_reader() {
     /etc/ai-router/loopback-guard/static.nft) printf 'unit ai-loopback-guard\n' ;;
     /etc/ai-router/loopback-guard/ollama.nft) printf 'unit ollama\n' ;;
     /etc/ai-router/loopback-guard/whisper.nft) printf 'unit ai-whisper\n' ;;
+    /etc/ai-router/loopback-guard/embedding.nft) printf 'unit ai-embedding\n' ;;
     /etc/ai-router/loopback-guard/owner-*.nft) printf 'unit %s\n' "$(guard_owner_unit "${file##*/owner-}")" ;;
     # SearXNG's settings and compose file: its unit takes the project down and up.
     /etc/ai-router/searxng/*) printf 'unit ai-searxng\n' ;;

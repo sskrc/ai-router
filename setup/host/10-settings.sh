@@ -82,17 +82,14 @@ AI_IMAGE_UPSCALE_MODEL_DIR|c|/usr/local/lib/realesrgan-ncnn-vulkan/models|reales
 AI_IMAGE_UPSCALE_TILE_SIZES|c|128,96,64|アップスケールのタイルサイズ候補
 LLAMA_CPP_BIN|cwl|$AI_ROUTER_NATIVE_BINARY_ROOT|llama.cpp バイナリの探索ルート
 LLAMA_CPP_BACKEND|cwl|auto|llama.cpp の計算バックエンド固定 (auto/cuda/hip/vulkan/openvino/cpu)
-AI_EMBEDDING_NATIVE_BIN|cwl||llama-embedding バイナリの明示パス (空=自動探索)
 LLAMA_CPP_LIBRARY_PATH|cwl||llama.cpp 共有ライブラリの明示パス (空=自動)
-LLAMA_CPP_EMBEDDING_SERVER_HOST|c|127.0.0.1|埋め込みサーバのバインドアドレス
-LLAMA_CPP_EMBEDDING_SERVER_PORT|c|$(ai_service_port embedding)|埋め込みサーバのポート (既定は deploy/ai-services.json の embedding)
-LLAMA_CPP_EMBEDDING_SERVER_API_KEY|c|!secret:36|埋め込みサーバ (llama-server) の API キー (自動生成。埋め込みサーバには embedding.env の LLAMA_API_KEY で渡し、AI-Router の行の鍵に入れる。/health と /v1/models だけはキー無しで通る)
-AI_EMBEDDING_NATIVE_MODEL|c|$AI_ROUTER_NATIVE_SOURCE_ROOT/llama.cpp/models/bge-m3-q8_0.gguf|埋め込みモデル (native-stack の llama の束と一緒に置く bge-m3)
-AI_EMBEDDING_NATIVE_THREADS|c|4|埋め込みサーバのスレッド数
-AI_EMBEDDING_NATIVE_CONTEXT|c|8192|埋め込みのコンテキスト長
-AI_EMBEDDING_NATIVE_BATCH|c|8192|埋め込みのバッチサイズ
-AI_EMBEDDING_NATIVE_UBATCH|c|8192|埋め込みのマイクロバッチサイズ
-AI_EMBEDDING_NATIVE_GPU_LAYERS|c|999|GPU に載せるレイヤ数 (999=全部)
+AI_EMBEDDING_NATIVE_MODEL|cl|$AI_ROUTER_NATIVE_SOURCE_ROOT/llama.cpp/models/bge-m3-q8_0.gguf|埋め込みモデル (native-stack の llama の束と一緒に置く bge-m3)
+AI_EMBEDDING_NATIVE_THREADS|cl|4|埋め込みの llama-server のスレッド数
+AI_EMBEDDING_NATIVE_CONTEXT|cl|8192|埋め込みのコンテキスト長
+AI_EMBEDDING_NATIVE_BATCH|cl|8192|埋め込みのバッチサイズ
+AI_EMBEDDING_NATIVE_UBATCH|cl|8192|埋め込みのマイクロバッチサイズ
+AI_EMBEDDING_NATIVE_GPU_LAYERS|cl|999|GPU に載せるレイヤ数 (999=全部)
+AI_EMBEDDING_MODEL_IDLE_TIMEOUT|cl|600|埋め込みモデル (llama-server) を最後の要求からこの秒数使わなかったら下ろす。次の要求が起こす (数秒かかる)。0 以下=下ろさない
 OLLAMA_VERSION|c||Ollama の版 (空=ai-router-setup.sh に sha256 ごと固定した版。ほかの版を書くと止まる: 版を変えるときは PINNED_OLLAMA_VERSION と PINNED_OLLAMA_SHA256 を更新する)
 OLLAMA_HOST|c|127.0.0.1:11434|Ollama サーバのバインド (host:port)。最初のエンドポイント表の Ollama の行をここに向ける
 OLLAMA_MODELS|c|$AI_CONTAINER_DATA_DIR/cache/ollama/models|Ollama モデルの保存先
@@ -143,8 +140,8 @@ settings_secret_names() {
   return 0
 }
 
-# 秘密のうち、このノードが持つもの。持つのは埋め込みサーバーの鍵
-# (LLAMA_CPP_EMBEDDING_SERVER_API_KEY。AI-Router が行の鍵として持つ) だけ。
+# 秘密のうち、このノードが持つもの。今は無い (表に !secret の行が無い)。
+# 埋め込みサーバーの鍵は 2026-11-15 に廃止した (番人だけで守る。embedding-not-resident-e4-2026-11-15.md)。
 # AI-Router のトークンは AI-Router 自身が作り (ハッシュしか持たない)、ここに秘密は無い。
 role_secret_names() {
   settings_secret_names

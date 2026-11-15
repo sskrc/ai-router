@@ -73,11 +73,11 @@ validate_searxng_settings() {
   fi
   [[ "$INSTALL_SEARXNG" == "true" ]] || return 0
   validate_port SEARXNG_PORT "$SEARXNG_PORT"
-  # The other listeners of the container's loopback: the settings' (the
-  # embedding server's port is a setting, whose default is the list's) and the
-  # list's for the AI services, which have no setting of their own.
-  taken=("$AI_ROUTER_PORT" "$AI_ROUTER_LISTEN_PORT" "$CADDY_PROXY_PORT_AI" "${OLLAMA_HOST##*:}" "$LLAMA_CPP_EMBEDDING_SERVER_PORT")
-  mapfile -t -O "${#taken[@]}" taken < <(ai_services | awk '($7 == "ai-worker" || $7 == "whisper") && $5 != "-" { print $5 }')
+  # The other listeners of the container's loopback: the settings' and the
+  # list's for the AI services (the embedding service's too), which have no
+  # setting of their own.
+  taken=("$AI_ROUTER_PORT" "$AI_ROUTER_LISTEN_PORT" "$CADDY_PROXY_PORT_AI" "${OLLAMA_HOST##*:}")
+  mapfile -t -O "${#taken[@]}" taken < <(ai_services | awk '($7 == "ai-worker" || $7 == "whisper" || $7 == "llama-server") && $5 != "-" { print $5 }')
   for port in "${taken[@]}"; do
     [[ "$SEARXNG_PORT" != "$port" ]] ||
       die "SEARXNG_PORT ($SEARXNG_PORT) は、ほかの口 (AI-Router・Caddy・Ollama・埋め込みサーバー・AI サービス) と同じです。別の値にしてください"

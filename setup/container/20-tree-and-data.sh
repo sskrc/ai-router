@@ -126,7 +126,12 @@ prepare_data_dirs() {
 # 1 行 1 値で引用の規則を持たない形にしておく。
 write_setup_secrets_copy() {
   local dir="$AI_CONTAINER_DATA_DIR/system" tmp name
-  [[ -n "${SECRET_NAMES:-}" ]] || return 0
+  # The copy holds the secrets of the table now: with none, there is no copy (the
+  # one an earlier setup left, with the embedding server's key, goes).
+  if [[ -z "${SECRET_NAMES:-}" ]]; then
+    rm -f "$dir/setup-secrets.env"
+    return 0
+  fi
   mkdir -p "$dir"
   tmp="$(mktemp "$dir/.setup-secrets.XXXXXX")"
   {

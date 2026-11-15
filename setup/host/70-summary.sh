@@ -50,11 +50,6 @@ by hand in the container (ai_router token create --name <name> --policy <file>).
 EOT
   fi
   print_ai_router_plain_http_warning
-  cat <<EOT
-Generated secrets (the embedding server's key) are in $(host_secrets_file) (host), with a copy at
-$(container_secrets_file) in the container.
-
-EOT
 }
 
 # Where the Web search goes (INSTALL_SEARXNG, AI_ROUTER_SEARXNG_URL), on one line.

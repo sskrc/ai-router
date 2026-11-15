@@ -37,12 +37,12 @@ cargo_build() {
 }
 
 # What the node runs, built without the crates it does not use. ai-router-core's: the
-# embedding server's launcher, the Whisper service and the converter broker's
+# embedding service, the Whisper service and the converter broker's
 # run (the Whisper service's ffmpeg runs through it, SC-18). AI-Router's
 # (router/): ai_router and its picture child ai_router_image, which it takes from
 # beside itself.
 build_rust() {
-  local -a core_bins=(--bin llama-native-launcher) router_bins=(--bin ai_router --bin ai_router_image) selection
+  local -a core_bins=(--bin embedding_service) router_bins=(--bin ai_router --bin ai_router_image) selection
   [[ "$INSTALL_AI_WHISPER" == "true" ]] && core_bins+=(--bin whisper_service --bin ai_convert_run)
   selection=(-p ai-router-core "${core_bins[@]}" -p ai-router "${router_bins[@]}")
   log "Building the programs: ${selection[*]}"

@@ -239,12 +239,12 @@ EOF
 
 # The first table of the endpoints, from what this node installed: made once,
 # while the table has no row (the admin's changes stay). Before the unit starts.
-# The key of the embedding server goes in through the environment of this one
-# command, not its arguments.
+# No row has a key: the local services take none (the loopback guard decides who
+# connects).
 ai_router_first_table() {
   local binary="$RUST_TARGET_DIR/release/ai_router"
   [[ -x "$binary" ]] || die "$binary がありません (AI-Router がビルドされていません)"
-  AI_ROUTER_EMBEDDING_KEY="${LLAMA_CPP_EMBEDDING_SERVER_API_KEY:-}" ai_router_default_endpoints |
+  ai_router_default_endpoints |
     "$binary" --config "$AI_ROUTER_CONFIG" endpoints import --if-empty -
 }
 

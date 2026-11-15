@@ -43,14 +43,16 @@ ai_service_port() {
   return 0
 }
 
-# このノードに入れる、このリポジトリが動かす AI サービス (ai-worker のモードと Whisper。
-# Ollama は別) のポートを 1 行に 1 つ出す。どれも鍵を確かめないので、つないでよい
-# 利用者はループバックの番が決める (write_loopback_guard)。
+# このノードに入れる、このリポジトリが動かす AI サービス (ai-worker のモード・Whisper・
+# 埋め込み。Ollama は別) のポートを 1 行に 1 つ出す。どれも鍵を確かめないので、つないでよい
+# 利用者はループバックの番が決める (write_loopback_guard)。埋め込みはバックエンドと一緒に
+# 入り (install が無い)、いつもここにある。
 ai_local_service_ports() {
   local install port runtime
   while read -r _ _ _ install port _ runtime; do
-    ai_service_installed "$install" || continue
-    if [[ "$runtime" == "ai-worker" || "$runtime" == "whisper" ]]; then
+    if [[ "$runtime" == "llama-server" ]]; then
+      printf '%s\n' "$port"
+    elif [[ "$runtime" == "ai-worker" || "$runtime" == "whisper" ]] && ai_service_installed "$install"; then
       printf '%s\n' "$port"
     fi
   done < <(ai_services)
@@ -91,7 +93,7 @@ ai_router_index_policy() {
 
 # The app's own units on this node (the AI services' are ai_service_units):
 # the converter broker's socket (the Whisper service's ffmpeg runs through it),
-# the embedding server (AI-Router serves it as a row of its table) and AI-Router.
+# the embedding service (AI-Router serves it as a row of its table) and AI-Router.
 # The installer starts them (start_app_units); a dev setup's host stops them
 # before it mounts the tree again (stop_dev_units).
 app_units() {
@@ -101,16 +103,16 @@ app_units() {
 # The first table of AI-Router's endpoints, as the JSON `ai_router endpoints
 # import --if-empty` takes: one row for each service this node installed (the
 # list's: its address on this machine, the list's model for an LLM, the group
-# gpu1), and the embedding server, which AI-Router serves (the key of its server
-# is AI_ROUTER_EMBEDDING_KEY, kept out of the command line). Ollama is where
-# OLLAMA_HOST binds (0.0.0.0 is this machine).
+# gpu1), and the embedding service, which AI-Router serves. No row has a key: the
+# services of this machine take none. Ollama is where OLLAMA_HOST binds (0.0.0.0
+# is this machine).
 ai_router_default_endpoints() {
   local ollama_hostport="${OLLAMA_HOST:-127.0.0.1:11434}"
   ollama_hostport="${ollama_hostport#http://}"
   ollama_hostport="${ollama_hostport#https://}"
   [[ "$ollama_hostport" == 0.0.0.0:* ]] && ollama_hostport="127.0.0.1:${ollama_hostport#0.0.0.0:}"
   python3 - "$AI_SERVICES_MANIFEST" "$(installed_ai_services)" "$ollama_hostport" <<'PY'
-import json, os, sys
+import json, sys
 
 manifest, installed, ollama = sys.argv[1], set(sys.argv[2].split()), sys.argv[3]
 rows = []
@@ -126,8 +128,6 @@ for service in json.load(open(manifest))["services"]:
         row["model"] = service["model"]
     if name == "embedding":
         row["model"] = "bge-m3"
-        if os.environ.get("AI_ROUTER_EMBEDDING_KEY"):
-            row["api_key"] = os.environ["AI_ROUTER_EMBEDDING_KEY"]
     rows.append(row)
 print(json.dumps(rows))
 PY

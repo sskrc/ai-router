@@ -16,6 +16,12 @@
 #   for one, and that is on its command line, which any user reads in /proc.
 #   Its port is not fixed either, so the cgroup again; the Whisper service's
 #   own port is left out, AI-Router calls it.
+# - llama-server of the embedding service: the same as whisper-server. It asks
+#   for no key of its own accord (the service gives it one at every start, in
+#   memory), and its port is a random one of the loopback, picked at every
+#   start: the cgroup again, with the embedding service's own port left out. The
+#   service's own port is root's (the AI services' rule below) and its listener
+#   the unit's (owner-embedding.nft).
 # - Caddy's port for the LXD proxy device (SD-89): root only. It reads a PROXY
 #   header from 127.0.0.1, and whoever writes one names the client.
 # - SearXNG's port and its Docker bridge (93-searxng.sh): root (AI-Router) only,
@@ -40,6 +46,7 @@
 LOOPBACK_GUARD_DIR=/etc/ai-router/loopback-guard
 LOOPBACK_GUARD_MARK_OLLAMA=0x10000000
 LOOPBACK_GUARD_MARK_WHISPER=0x20000000
+LOOPBACK_GUARD_MARK_EMBEDDING=0x80000000
 # Set on a packet to an AI port whose listener is the unit that owns the port
 # (guard_owner_table); every port's rule uses it, as each is bound to its port.
 LOOPBACK_GUARD_MARK_OWNER=0x40000000
@@ -142,18 +149,17 @@ guard_owner_unit() {
 }
 
 # The owner tables of the AI services this node's units serve: <dir>/owner-<name>.nft
-# for each of the list's services that has a unit of ours (the ai-worker and
-# whisper runtimes), the embedding server where there is one, and AI-Router
+# for each of the list's services that has a unit of ours (the ai-worker,
+# whisper and llama-server runtimes: the last is the embedding service, which
+# comes with the backend), and AI-Router
 # (owner-router.nft: its port is the one the callers of this machine connect to).
 write_owner_guards() {  # <dir>
   local dir="$1" name unit port runtime
   while read -r name _ unit _ port _ runtime; do
-    [[ "$runtime" == "ai-worker" || "$runtime" == "whisper" ]] || continue
+    [[ "$runtime" == "ai-worker" || "$runtime" == "whisper" || "$runtime" == "llama-server" ]] || continue
     guard_owner_table "ai_own_${name//-/_}" "system.slice/${unit}.service" "$port" |
       emit_file "$dir/owner-${name}.nft" 0644
   done < <(ai_services)
-  guard_owner_table ai_own_embedding system.slice/ai-embedding.service "$LLAMA_CPP_EMBEDDING_SERVER_PORT" |
-    emit_file "$dir/owner-embedding.nft" 0644
   guard_owner_table ai_own_router system.slice/ai-router.service "$AI_ROUTER_LISTEN_PORT" |
     emit_file "$dir/owner-router.nft" 0644
   # Ollama's API port, as the others': while ollama.service is down no other uid takes it, and AI-Router (root)
@@ -232,6 +238,15 @@ write_loopback_guard() {
     drop_file "$dir/whisper.nft"
   fi
 
+  # The embedding service's own port is the list's (llama-server's is picked at
+  # random). It comes with the backend, so this table is always written.
+  if [[ -n "$ai_uid" ]]; then
+    guard_service_table ai_guard_embedding "$LOOPBACK_GUARD_MARK_EMBEDDING" system.slice/ai-embedding.service \
+      "$(guard_uid_list "$AI_SERVICE_USER")" "$(ai_service_port embedding)" | emit_file "$dir/embedding.nft" 0644
+  else
+    drop_file "$dir/embedding.nft"
+  fi
+
   # AI-Router's port: its callers on this machine are root (the setup's tools,
   # the LXD proxy device) and Caddy (the opened port). It checks a token, but
   # whatever a crafted file has taken over (the AI services, the converters,
@@ -239,8 +254,8 @@ write_loopback_guard() {
   rules+="    tcp dport ${AI_ROUTER_LISTEN_PORT} fib daddr type local meta skuid != { $(guard_uid_list caddy) } reject with tcp reset
 "
 
-  # The AI services this node runs (the ai-worker's modes and the Whisper
-  # service) ask for no key: they bind the loopback and who may connect is
+  # The AI services this node runs (the ai-worker's modes, the Whisper service
+  # and the embedding service) ask for no key: they bind the loopback and who may connect is
   # decided here (ai-backend-api-keys-2026-10-28.md). Their one caller is
   # AI-Router (root); Caddy opens AI-Router only, and reaches none of them. The
   # services themselves call none, nor do the converters or Ollama.
@@ -308,7 +323,7 @@ EOT
   emit_file /etc/systemd/system/ai-loopback-guard.service 0644 <<EOT
 [Unit]
 Description=AI-Router: who may connect to the services on the loopback
-Before=ollama.service ai-whisper.service ai-router.service ai-searxng.service caddy.service
+Before=ollama.service ai-whisper.service ai-embedding.service ai-router.service ai-searxng.service caddy.service
 
 [Service]
 Type=oneshot
@@ -375,7 +390,7 @@ start_loopback_guard() {
     die "nft list table inet ai_loopback_guard に規則がありません。サービスを誰からでも使える状態のままにしないよう止めます"
   # The tables of the services that run now (the others load theirs when they
   # start). Their cgroup is there to be named only while they run.
-  for entry in "ollama:ollama.service:ai_guard_ollama" "whisper:ai-whisper.service:ai_guard_whisper"; do
+  for entry in "ollama:ollama.service:ai_guard_ollama" "whisper:ai-whisper.service:ai_guard_whisper" "embedding:ai-embedding.service:ai_guard_embedding"; do
     file="$dir/${entry%%:*}.nft"
     unit="${entry#*:}"
     table="${unit#*:}"

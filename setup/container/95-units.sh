@@ -44,7 +44,7 @@ write_systemd_services() {
 # them, apply_config restarts the ones whose file changed.
 write_app_units() {
   local ai_user_lines ai_workdir ai_exec whisper_workdir
-  local llama_embedding_exec convert_run_exec whisper_service_exec
+  local embedding_service_exec embedding_port convert_run_exec whisper_service_exec
   ai_user_lines="$(ai_service_user_lines "$AI_SERVICE_USER")"
   local data="$AI_CONTAINER_DATA_DIR"
   local ai_after="network-online.target" ai_wants="network-online.target"
@@ -57,29 +57,39 @@ write_app_units() {
   whisper_workdir="/opt/ai-router/apps/backend-rs"
   whisper_service_exec="$RUST_TARGET_DIR/release/whisper_service"
   convert_run_exec="$RUST_TARGET_DIR/release/ai_convert_run"
-  llama_embedding_exec="$RUST_TARGET_DIR/release/llama-native-launcher"
+  embedding_service_exec="$RUST_TARGET_DIR/release/embedding_service"
+  embedding_port="$(ai_service_port embedding)"
   emit_file /etc/systemd/system/ai-embedding.service 0644 <<EOF
 [Unit]
-Description=AI-Router llama.cpp embedding server
-After=network-online.target
+Description=AI-Router AI service (embedding)
+After=network-online.target ai-loopback-guard.service
 Wants=network-online.target
+Requires=ai-loopback-guard.service
 
 [Service]
 Type=simple
 ${ai_user_lines}
 WorkingDirectory=/opt/ai-router/apps/backend-rs
 EnvironmentFile=/etc/ai-router/embedding.env
-# Loaded at every start: only this unit's own listener may take its port (41).
+# The table that keeps llama-server's port (a random one of the loopback, picked
+# at every start) to this service's own user: loaded at every start, as the
+# cgroup it names is new each time.
+ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/embedding.nft
+# And the one that keeps the service's own port to this unit's listener (41).
 ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-embedding.nft
-ExecStart=${llama_embedding_exec} --host ${LLAMA_CPP_EMBEDDING_SERVER_HOST} --port ${LLAMA_CPP_EMBEDDING_SERVER_PORT} --embedding --pooling cls --no-ui --parallel 1 -m ${AI_EMBEDDING_NATIVE_MODEL} -c ${AI_EMBEDDING_NATIVE_CONTEXT} -b ${AI_EMBEDDING_NATIVE_BATCH} -ub ${AI_EMBEDDING_NATIVE_UBATCH} -t ${AI_EMBEDDING_NATIVE_THREADS} --threads-batch ${AI_EMBEDDING_NATIVE_THREADS} -ngl ${AI_EMBEDDING_NATIVE_GPU_LAYERS}
-ExecStartPost=/bin/sh -lc 'i=0; while [ \$i -lt 300 ]; do if curl -fsS http://127.0.0.1:${LLAMA_CPP_EMBEDDING_SERVER_PORT}/v1/models >/dev/null; then exit 0; fi; i=\$((i + 1)); sleep 1; done; echo "llama embedding server did not become ready" >&2; exit 1'
+ExecStart=${embedding_service_exec}
+# The service answers at once (llama-server is started by the first request, not
+# here): up is GET /api/ai/status. Run by root (+): the guard lets only root
+# connect to the port.
+ExecStartPost=+/bin/sh -c 'i=0; while [ \$i -lt 60 ]; do if curl -fsS http://127.0.0.1:${embedding_port}/api/ai/status >/dev/null; then exit 0; fi; i=\$((i + 1)); sleep 1; done; echo "embedding service did not become ready" >&2; exit 1'
 Restart=always
 RestartSec=5
-# Hardening: no key in its environment but its own (LLAMA_API_KEY), nothing
-# of the data directory, and it writes only the launcher's record
-# (security-review-2026-10-06.md SR-16 / SR-37 / SR-74). A PID namespace of
-# its own, so the parsers that share its user cannot signal it (SE-38), and the
-# port is turned away from any other listener (owner-embedding.nft, 41).
+# Hardening: it holds no key (its llama-server gets one of its own at every
+# start, in memory), nothing of the data directory, and it writes only the
+# backend's record (security-review-2026-10-06.md SR-16 / SR-37 / SR-74). A PID
+# namespace of its own, so the parsers that share its user cannot signal it
+# (SE-38), and its port is turned away from any other listener
+# (owner-embedding.nft, 41).
 $(ai_unit_sandbox_lines "$AI_SERVICE_HOME" "" "-/run/ai-router/native-backends/llama")
 
 [Install]

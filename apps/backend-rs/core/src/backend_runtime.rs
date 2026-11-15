@@ -11,7 +11,7 @@ const STATE_RUN_WINDOW: Duration = Duration::from_secs(120);
 
 pub const LAUNCHER_SELECTION_FILE: &str = "llama-server.selection.json";
 
-/// Selection record written by llama-native-launcher so other processes can
+/// Selection record written by the embedding service so other processes can
 /// report which bundle/backend the embedding server actually started with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherSelection {

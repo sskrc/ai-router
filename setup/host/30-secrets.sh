@@ -54,6 +54,13 @@ resolve_setup_secrets() {
   local -a keep=() filled=()
   target="$(host_secrets_file)"
   mapfile -t keep < <(role_secret_names)
+  # The file holds the table's secrets and nothing else: with none, the one an
+  # earlier setup wrote (the embedding server's key, which is no more) goes.
+  if ((${#keep[@]} == 0)); then
+    rm -f "$target"
+    SECRET_NAMES=""
+    return 0
+  fi
 
   copy="$(read_container_secret_copy)"
 

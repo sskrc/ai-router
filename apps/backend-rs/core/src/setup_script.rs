@@ -148,8 +148,8 @@ mod tests {
         secret_files.sort();
         assert_eq!(
             secret_files,
-            ["etc/ai-router/embedding.env", "etc/ai-router/searxng/config/settings.yml"],
-            "the embedding server's key and SearXNG's secret_key are the setup's secrets"
+            ["etc/ai-router/searxng/config/settings.yml"],
+            "SearXNG's secret_key is the setup's only secret: the embedding service takes no key (embedding-not-resident-e4-2026-11-15.md)"
         );
         // The configuration (what render_config writes) goes through emit_file,
         // not a redirection to its path.
@@ -271,6 +271,12 @@ mod tests {
         // Ollama: root and Ollama; every port of its cgroup.
         assert!(guard.contains("ai_guard_ollama \"$LOOPBACK_GUARD_MARK_OLLAMA\" system.slice/ollama.service \"$uids\""));
         assert!(guard.contains("ExecStartPre=+/usr/sbin/nft -f ${dir}/ollama.nft"));
+        // llama-server of the embedding service, as whisper-server: the ai
+        // service user and root, every port of its cgroup (its own is random),
+        // the service's own port (the list's) excepted; the service takes no key.
+        assert!(guard.contains("ai_guard_embedding \"$LOOPBACK_GUARD_MARK_EMBEDDING\" system.slice/ai-embedding.service \\\n      \"$(guard_uid_list \"$AI_SERVICE_USER\")\" \"$(ai_service_port embedding)\""));
+        assert!(script.contains("ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/embedding.nft"));
+        assert!(script.contains("\"embedding:ai-embedding.service:ai_guard_embedding\""), "the table is loaded again where the service runs");
         // whisper-server: the ai service user and root, the service's own port
         // (the list's, which the service reads too) excepted.
         assert!(guard.contains("system.slice/ai-whisper.service \\\n      \"$(guard_uid_list \"$AI_SERVICE_USER\")\" \"$(ai_service_port whisper)\""));
@@ -304,9 +310,12 @@ mod tests {
     #[test]
     fn only_the_callers_of_the_ai_services_may_connect_to_them() {
         let table = rendered_file("", "/etc/ai-router/loopback-guard/static.nft");
+        // The embedding service is one of them: its key is gone, so this rule is
+        // all that keeps a local user from its single slot (the owner table
+        // keeps its listener, and embedding.nft the port of its llama-server).
         let ports: Vec<String> = crate::ai_services::services()
             .iter()
-            .filter(|service| matches!(service.runtime, Some(crate::ai_services::Runtime::AiWorker | crate::ai_services::Runtime::Whisper)))
+            .filter(|service| matches!(service.runtime, Some(crate::ai_services::Runtime::AiWorker | crate::ai_services::Runtime::Whisper | crate::ai_services::Runtime::LlamaServer)))
             .filter_map(|service| service.port.map(|port| port.to_string()))
             .collect();
         let rule = table
@@ -347,12 +356,12 @@ mod tests {
         assert!(https.contains("@admin path /ui /ui/* /admin /admin/*\n    respond @admin \"not served on this port\" 404"), "{https}");
         let caddyfile = rendered_file("", "/etc/caddy/Caddyfile");
         assert_eq!(caddyfile.matches("\nhttp://:").count(), 1, "one site and no other: {caddyfile}");
-        // The only secret of the node is the embedding server's key.
+        // The node has no secret of the setup's table: the embedding server's key is gone.
         let roles = script.split("\nrole_secret_names() {\n").nth(1).unwrap();
         let roles = &roles[..roles.find("\n}\n").unwrap()];
         assert!(roles.contains("settings_secret_names"), "{roles}");
         let secrets = run_setup_functions(&["settings_table", "settings_secret_names"], "", "settings_secret_names");
-        assert_eq!(secrets.1, "LLAMA_CPP_EMBEDDING_SERVER_API_KEY\n", "{secrets:?}");
+        assert_eq!((secrets.0, secrets.1.as_str()), (true, ""), "{secrets:?}");
     }
 
     /// An LXD proxy device sends its PROXY header to a port of Caddy's own that
@@ -469,6 +478,8 @@ log() {{ :; }}"#
         assert_eq!(reader("/etc/ai-router/ai-router.env"), "unit ai-router\n");
         assert_eq!(reader("/etc/ai-router/loopback-guard/owner-router.nft"), "unit ai-router\n");
         assert_eq!(reader("/etc/ai-router/loopback-guard/owner-embedding.nft"), "unit ai-embedding\n");
+        assert_eq!(reader("/etc/ai-router/loopback-guard/embedding.nft"), "unit ai-embedding\n");
+        assert_eq!(reader("/etc/ai-router/embedding.env"), "unit ai-embedding\n");
         // SearXNG's files and its port's owner table are its unit's, which takes
         // the compose project down and up (not Docker's, which other users share).
         for file in ["/etc/ai-router/searxng/compose.yml", "/etc/ai-router/searxng/config/settings.yml", "/etc/ai-router/loopback-guard/owner-searxng.nft", "/etc/systemd/system/ai-searxng.service"] {
@@ -563,22 +574,22 @@ log() {{ :; }}"#
         }
         let embedding = table.iter().find(|row| row["service"] == "embedding").expect("the embedding row");
         assert_eq!(embedding["model"], "bge-m3");
-        assert!(embedding.get("api_key").is_none(), "no key unless the setup hands it in");
+        assert!(table.iter().all(|row| row.get("api_key").is_none()), "no row has a key, even where the environment holds one");
         let keyed = run("AI_ROUTER_EMBEDDING_KEY=sekrit; export AI_ROUTER_EMBEDDING_KEY", "ai_router_default_endpoints");
-        assert!(keyed.contains("\"api_key\": \"sekrit\""), "the key comes in through the environment: {keyed}");
+        assert!(!keyed.contains("sekrit") && !keyed.contains("api_key"), "the key of an earlier setup is not read: {keyed}");
         // What the node did not install has no row.
         let fewer: Vec<serde_json::Value> = serde_json::from_str(&run("INSTALL_AI_FACE=false\nINSTALL_OLLAMA=false", "ai_router_default_endpoints")).unwrap();
         assert!(fewer.iter().all(|row| row["service"] != "face" && row["service"] != "ollama") && fewer.iter().any(|row| row["service"] == "embedding"));
         assert_eq!(run("", "ai_service_port whisper"), crate::ai_services::port("whisper").unwrap().to_string());
-        // The embedding server's port is the list's too: the setting's default
-        // is read from it, and the setup writes no copy.
+        // The embedding service's port is the list's too: there is no setting
+        // for it, and the setup writes no copy.
         assert_eq!(run("", "ai_service_port embedding"), crate::ai_services::port("embedding").unwrap().to_string());
         assert!(!run("", "ai_service_units").lines().any(|unit| unit == "ai-embedding"), "the embedding unit is an app unit, not an AI service's");
         let port = crate::ai_services::port("embedding").unwrap();
         let guard = rendered_file("", "/etc/ai-router/loopback-guard/owner-embedding.nft");
         assert!(guard.contains(&format!("tcp dport {port} ")), "the owner guard names the list's port:\n{guard}");
         let unit = rendered_file("", "/etc/systemd/system/ai-embedding.service");
-        assert!(unit.contains(&format!("--port {port} ")), "the unit uses the list's port:\n{unit}");
+        assert!(unit.contains(&format!("http://127.0.0.1:{port}/api/ai/status")), "the unit asks the list's port:\n{unit}");
 
         let script = super::setup_sources();
         assert_eq!(script.matches("\nai_router_default_endpoints() {\n").count(), 1, "one definition, written into the container's script");
@@ -590,6 +601,69 @@ log() {{ :; }}"#
         for port in services().iter().filter_map(|service| service.port).filter(|port| *port != 11434) {
             assert!(!script.contains(&port.to_string()), "port {port} written in the setup");
         }
+    }
+
+    /// The embedding service (embedding-not-resident-2026-11-15.md, E4) is a
+    /// unit of the service user as whisper is, and holds no key: not in its
+    /// unit, its env file, the setup's settings, AI-Router's first table or
+    /// the build. What stands for the key is the guard (its own port is root's,
+    /// the listener of it the unit's, and llama-server's random port the
+    /// service user's and root's). Its env file carries everything the service
+    /// reads from the setup.
+    #[test]
+    fn the_embedding_service_holds_no_key_and_is_guarded_in_its_stead() {
+        let unit = rendered_file("", "/etc/systemd/system/ai-embedding.service");
+        assert!(unit.contains("\nExecStart=/var/lib/ai-router-state/rust-target/release/embedding_service\n"), "no arguments: {unit}");
+        // Not started before the guard, and not without it: the key is gone.
+        assert!(unit.contains("\nRequires=ai-loopback-guard.service\n") && unit.contains("\nAfter=network-online.target ai-loopback-guard.service\n"), "{unit}");
+        let loads: Vec<&str> = unit.lines().filter(|line| line.starts_with("ExecStartPre=")).collect();
+        assert_eq!(
+            loads,
+            ["ExecStartPre=+/usr/sbin/nft -f /etc/ai-router/loopback-guard/embedding.nft", "ExecStartPre=+/usr/sbin/nft -f /etc/ai-router/loopback-guard/owner-embedding.nft"],
+            "{unit}"
+        );
+        // Up is the service's own status (llama-server is not started yet), asked by root:
+        // the guard turns away any other user from the port.
+        let post: Vec<&str> = unit.lines().filter(|line| line.starts_with("ExecStartPost=")).collect();
+        assert_eq!(post.len(), 1, "{unit}");
+        assert!(post[0].starts_with("ExecStartPost=+/bin/sh -c ") && post[0].contains("/api/ai/status") && !post[0].contains("/v1/models") && !post[0].contains("/health"), "{unit}");
+        assert!(unit.contains("\nRestart=always\n"), "{unit}");
+        let env = rendered_file("", "/etc/ai-router/embedding.env");
+        assert!(!env.to_lowercase().contains("api_key") && !env.contains("rendered-"), "no key in the env file: {env}");
+        // Everything the service reads.
+        for name in [
+            "AI_EMBEDDING_NATIVE_MODEL",
+            "AI_EMBEDDING_NATIVE_THREADS",
+            "AI_EMBEDDING_NATIVE_CONTEXT",
+            "AI_EMBEDDING_NATIVE_BATCH",
+            "AI_EMBEDDING_NATIVE_UBATCH",
+            "AI_EMBEDDING_NATIVE_GPU_LAYERS",
+            "AI_EMBEDDING_NATIVE_BACKEND_STATE_DIR",
+            "AI_EMBEDDING_MODEL_IDLE_TIMEOUT",
+        ] {
+            assert!(env.lines().any(|line| line.starts_with(&format!("{name}=\""))), "{name} is not in the env file:\n{env}");
+        }
+        assert!(env.contains("AI_EMBEDDING_MODEL_IDLE_TIMEOUT=\"600\"\n"), "ten minutes unless the operator says: {env}");
+        let idle = rendered_file("AI_EMBEDDING_MODEL_IDLE_TIMEOUT = \"0\"", "/etc/ai-router/embedding.env");
+        assert!(idle.contains("AI_EMBEDDING_MODEL_IDLE_TIMEOUT=\"0\"\n"), "{idle}");
+        // The table of llama-server's port: the service user's and root's, the
+        // service's own port excepted; every port of the cgroup otherwise.
+        let port = crate::ai_services::port("embedding").unwrap();
+        let table = rendered_file("", "/etc/ai-router/loopback-guard/embedding.nft");
+        assert!(table.contains("tcp flags & (syn | ack) == syn meta skuid != { 0, ") && table.contains("meta mark set meta mark | 0x80000000"), "{table}");
+        assert!(table.contains(&format!("meta mark & 0x80000000 != 0 tcp dport != {port} socket cgroupv2 level 2 \"system.slice/ai-embedding.service\" reject with tcp reset")), "{table}");
+        // Its own port is root's alone (AI-Router), whatever the setting of the
+        // setup (no setting moves it any more).
+        let statics = rendered_file("", "/etc/ai-router/loopback-guard/static.nft");
+        assert!(statics.lines().any(|line| line.contains(&format!("{port} }} fib daddr type local meta skuid != {{ 0 }} reject with tcp reset"))), "{statics}");
+        // No key anywhere in the setup: not made, not handed in, not kept.
+        let script = super::setup_sources();
+        for word in ["LLAMA_API_KEY", "LLAMA_CPP_EMBEDDING_SERVER", "AI_ROUTER_EMBEDDING_KEY", "AI_EMBEDDING_NATIVE_BIN"] {
+            assert!(!script.contains(word), "{word} is still in the setup");
+        }
+        // The programs the node builds: the service in the launcher's place.
+        assert!(script.contains("core_bins=(--bin embedding_service)") && !script.contains("llama-native-launcher"));
+        assert!(!std::path::Path::new(crate::source_scan::BACKEND_DIR).join("core/src/bin/llama-native-launcher.rs").exists());
     }
 
     /// The units that run what files of strangers reach (the AI services, the
