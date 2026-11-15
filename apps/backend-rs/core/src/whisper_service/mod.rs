@@ -20,13 +20,14 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 mod runtime;
+
+use crate::child_service::Resident;
 
 pub(crate) use runtime::{transcription_looks_degenerate, WhisperRuntime, WhisperServerSession};
 
@@ -35,47 +36,28 @@ struct ServiceState {
     /// Also serves as the inference lock: held for the whole transcription,
     /// so requests run one at a time in arrival order.
     session: Mutex<Option<WhisperServerSession>>,
-    /// Mirrors `session.is_some()` so liveness polls can report whether the
-    /// model is resident without taking the inference lock.
-    loaded: AtomicBool,
-    /// The pid of the whisper-server child that holds the model (0 when none),
-    /// kept outside the lock for the same reason: `status` says what the model
-    /// takes of the device.
-    child_pid: AtomicU32,
-    /// The number the driver gives the child, found when it began to use the
-    /// device (a unit in its own PID namespace does not know the host's
-    /// number for it); 0 when not found.
-    device_pid: AtomicU32,
+    /// What `status` says without the inference lock: whether the model is
+    /// resident (mirrors `session.is_some()`) and what its child takes of the
+    /// device (`child_service`).
+    resident: Resident,
 }
 
 impl ServiceState {
     /// Record the session state after every mutation, so `status` never has
     /// to look inside the lock.
     fn mark_loaded(&self, loaded: bool) {
-        self.loaded.store(loaded, Ordering::Relaxed);
-        if !loaded {
-            self.child_pid.store(0, Ordering::Relaxed);
-            self.device_pid.store(0, Ordering::Relaxed);
-        }
+        self.resident.mark_loaded(loaded);
     }
 
     /// Starts the whisper-server child, and finds which process of the driver's
     /// list it is: the one that was not there before it started.
     async fn start_session(&self) -> Option<WhisperServerSession> {
-        let before = crate::gpu_memory::compute_pids().await;
-        let session = self.runtime.start_server().await;
-        let found = match (&session, before) {
-            (Some(_), Some(before)) => crate::gpu_memory::compute_pids().await.and_then(|after| crate::gpu_memory::the_new_pid(&before, &after)),
-            _ => None,
-        };
-        self.device_pid.store(found.unwrap_or(0), Ordering::Relaxed);
-        session
+        self.resident.find_device_pid(self.runtime.start_server()).await
     }
 
     /// [`Self::mark_loaded`] for a session just started (or none).
     fn mark_session(&self, session: &Option<WhisperServerSession>) {
-        self.child_pid.store(session.as_ref().and_then(|session| session.child.id()).unwrap_or(0), Ordering::Relaxed);
-        self.loaded.store(session.is_some(), Ordering::Relaxed);
+        self.resident.mark_session(session.as_ref().and_then(|session| session.child.id()));
     }
 }
 
@@ -84,12 +66,11 @@ async fn status(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespo
     // in flight, and `loaded` is a mirror kept outside the lock. Waiting on
     // the lock here is what made this endpoint hang mid-transcription.
     let busy = state.session.try_lock().is_err();
-    let loaded = state.loaded.load(Ordering::Relaxed);
+    let loaded = state.resident.is_loaded();
     // What the model takes of the device: the child's, which only a loaded
     // model has. `null` when the machine cannot say (no NVIDIA tool, or the
     // child is not in the tool's view).
-    let pids: Vec<u32> = [state.child_pid.load(Ordering::Relaxed), state.device_pid.load(Ordering::Relaxed)].into_iter().filter(|pid| *pid != 0).collect();
-    let vram_bytes = if loaded && !pids.is_empty() { crate::gpu_memory::process_memory(&pids).await } else { None };
+    let vram_bytes = state.resident.vram_bytes().await;
     Ok(Json(json!({
         "status": "ok",
         "mode": "whisper",
@@ -290,9 +271,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Its whisper-server children are on the loopback and take no token.
         runtime: WhisperRuntime::from_env(crate::http::Clients::new(None)?.ai),
         session: Mutex::new(None),
-        loaded: AtomicBool::new(false),
-        child_pid: AtomicU32::new(0),
-        device_pid: AtomicU32::new(0),
+        resident: Resident::new(false),
     });
 
     let app = router(state);
@@ -331,9 +310,7 @@ mod tests {
         Arc::new(ServiceState {
             runtime: WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai),
             session: Mutex::new(None),
-            loaded: AtomicBool::new(true),
-            child_pid: AtomicU32::new(0),
-            device_pid: AtomicU32::new(0),
+            resident: Resident::new(true),
         })
     }
 
@@ -432,7 +409,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                state.loaded.load(Ordering::Relaxed),
+                state.resident.is_loaded(),
                 scenario["finally"]["loaded"].as_bool().expect("finally.loaded"),
                 "{name}: the model's state at the end"
             );

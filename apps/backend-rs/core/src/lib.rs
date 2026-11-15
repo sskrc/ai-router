@@ -18,6 +18,7 @@ pub mod ai_service_client;
 pub mod arbiter;
 pub mod audit;
 pub mod backend_runtime;
+pub mod child_service;
 pub mod config;
 pub mod convert_broker;
 pub mod converter;

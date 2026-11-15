@@ -190,48 +190,6 @@ pub(super) async fn resample_to_transcription_wav(source_path: &Path, wav_path: 
     Ok(())
 }
 
-pub(super) fn pick_free_port() -> Option<u16> {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .ok()
-        .and_then(|listener| listener.local_addr().ok())
-        .map(|addr| addr.port())
-}
-
-/// Whether the socket listening on 127.0.0.1:`port` is one process `pid`
-/// holds. `pick_free_port` frees the port before the child binds it, and the
-/// start check took any answer on it: a local user who took the port in
-/// between was sent the WAVs made from other users' videos and answered with
-/// transcripts of their own (security-review-2026-10-07.md SC-16).
-pub(super) fn listener_belongs_to(pid: u32, port: u16) -> bool {
-    let Some(inode) = listening_inode(port) else {
-        return false;
-    };
-    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return false;
-    };
-    let wanted = format!("socket:[{inode}]");
-    entries
-        .flatten()
-        .any(|entry| std::fs::read_link(entry.path()).is_ok_and(|target| target.as_os_str() == wanted.as_str()))
-}
-
-/// The inode of the socket listening on 127.0.0.1:`port`, from
-/// `/proc/net/tcp`.
-fn listening_inode(port: u16) -> Option<u64> {
-    let table = std::fs::read_to_string("/proc/net/tcp").ok()?;
-    table.lines().skip(1).find_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        // sl local_address rem_address st ... inode (the tenth field);
-        // 0A is LISTEN. The address is in host byte order.
-        if fields.len() < 10 || fields[3] != "0A" {
-            return None;
-        }
-        let (address, local_port) = fields[1].split_once(':')?;
-        let loopback = address == "0100007F" || address == "7F000001";
-        (loopback && u16::from_str_radix(local_port, 16).ok()? == port).then(|| fields[9].parse().ok())?
-    })
-}
-
 /// A running whisper-server child holding the model for one batch.
 pub(crate) struct WhisperServerSession {
     pub(super) child: tokio::process::Child,
@@ -242,8 +200,7 @@ pub(crate) struct WhisperServerSession {
 
 impl WhisperServerSession {
     pub(crate) async fn shutdown(mut self) {
-        let _ = self.child.start_kill();
-        let _ = self.child.wait().await;
+        crate::child_service::kill_and_reap(&mut self.child).await;
     }
 }
 
@@ -312,7 +269,7 @@ impl WhisperRuntime {
             if !server_bin.is_file() {
                 continue;
             }
-            let port = pick_free_port()?;
+            let port = crate::child_service::pick_free_port()?;
             // A path of this start's own in front of every route: the
             // server takes no key, and anything on this host could load
             // another model or send it requests (SC-16). The version in use
@@ -361,40 +318,10 @@ impl WhisperRuntime {
             };
             let client = self.http.clone();
             let base_url = format!("http://127.0.0.1:{port}{route}");
-            let mut ready = false;
-            for _ in 0..240 {
-                if let Ok(Some(status)) = child.try_wait() {
-                    tracing::warn!(
-                        candidate = %candidate.display_label(),
-                        %status,
-                        "whisper-server exited during startup"
-                    );
-                    break;
-                }
-                // The page under the start's own path: only this server
-                // answers it with a 200.
-                if let Ok(response) = client
-                    .get(format!("{base_url}/"))
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await
-                {
-                    if response.status().is_success() {
-                        // The answer has to be the child's (SC-16).
-                        if child.id().is_some_and(|pid| listener_belongs_to(pid, port)) {
-                            ready = true;
-                        } else {
-                            tracing::warn!(
-                                port,
-                                candidate = %candidate.display_label(),
-                                "another process answered on whisper-server's port; not using it"
-                            );
-                        }
-                        break;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
+            // The page under the start's own path: only this server answers
+            // it with a 200 (SC-16).
+            let wait = crate::child_service::ReadyWait { program: "whisper-server", candidate: &candidate.display_label(), attempts: 240, poll: Duration::from_millis(500) };
+            let ready = crate::child_service::wait_until_ready(&mut child, &client, &format!("{base_url}/"), port, &wait).await;
             if ready {
                 // The port, not the URL: its path is the key.
                 tracing::info!(
@@ -409,8 +336,7 @@ impl WhisperRuntime {
                     client,
                 });
             }
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            crate::child_service::kill_and_reap(&mut child).await;
         }
         None
     }
@@ -1021,21 +947,6 @@ mod tests {
         let error = endless_server::within(read_inference_reply(response)).await.unwrap_err();
         assert!(error.starts_with("whisper-server failed: HTTP 500"), "{error}");
         server.assert_read_at_most(ERROR_BODY_MAX_BYTES);
-    }
-
-    /// SC-16: the listener on a port is this process's own socket or
-    /// another's; a port nobody listens on is no one's.
-    #[test]
-    fn a_listener_is_known_by_the_process_that_holds_it() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(listener_belongs_to(std::process::id(), port));
-        let mut other = std::process::Command::new("sleep").arg("5").spawn().unwrap();
-        assert!(!listener_belongs_to(other.id(), port), "a process that does not hold it");
-        let _ = other.kill();
-        let _ = other.wait();
-        drop(listener);
-        assert!(!listener_belongs_to(std::process::id(), port), "nobody listens any more");
     }
 
     /// PA-330: the Whisper service's files live in its own directory, which
