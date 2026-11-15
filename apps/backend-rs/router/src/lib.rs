@@ -49,6 +49,7 @@ pub mod policy;
 pub mod row_facts;
 pub mod search;
 pub mod server;
+pub mod size_book;
 pub mod sniff;
 pub mod speech_text;
 pub mod tokens;

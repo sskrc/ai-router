@@ -75,12 +75,18 @@ pub(crate) fn select_launches() -> Vec<Launch> {
     for candidate in &candidates {
         let probe = native_binaries::probe_selection(NativeBinaryKind::LlamaServer, candidate);
         if !probe.ok {
-            tracing::warn!(
-                candidate = %candidate.display_label(),
-                backend = %candidate.backend,
-                detail = probe.detail.as_deref().unwrap_or("probe failed"),
-                "skipping candidate that failed the startup probe"
-            );
+            // A candidate behind one that passed is only the fallback of a fallback
+            // (a machine whose CUDA works has no Vulkan device to pass): not worth a
+            // warning at every start (embedding-not-resident-e7-2026-11-15.md).
+            // Ahead of the first that passes, or with none passing, it is the reason
+            // a slower binary runs, and it is said.
+            let label = candidate.display_label();
+            let detail = probe.detail.as_deref().unwrap_or("probe failed");
+            if probed_first {
+                tracing::debug!(candidate = %label, backend = %candidate.backend, detail, "skipping candidate that failed the startup probe (an earlier one passed)");
+            } else {
+                tracing::warn!(candidate = %label, backend = %candidate.backend, detail, "skipping candidate that failed the startup probe");
+            }
         }
         let ok = probe.ok;
         let launch = Launch {

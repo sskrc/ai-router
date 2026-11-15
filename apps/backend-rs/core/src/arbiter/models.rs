@@ -40,7 +40,7 @@
 use super::gpu::{GpuGroups, LeaseClass};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -163,6 +163,10 @@ struct ModelGroup {
     /// The size each model was last seen to take, kept after it is unloaded:
     /// what a model not loaded will take is what it took.
     sizes: HashMap<ModelKey, u64>,
+    /// The models in `sizes` whose size is only an estimate (read back from the
+    /// last run, [`GpuGroups::seed_size`]): the first size a server says
+    /// replaces it.
+    estimated: HashSet<ModelKey>,
     /// The requests that cannot be granted yet.
     waiting: Vec<Waiter>,
     /// The models being unloaded now; nobody loads another meanwhile.
@@ -593,12 +597,67 @@ impl ModelTable {
             let mut groups = self.groups.lock();
             let group = groups.entry(key.group.clone()).or_default();
             let was = group.sizes.insert(key.clone(), size);
+            let estimate_was = group.estimated.remove(key);
             let row_was = group.rows.get_mut(key).map(|row| row.size.replace(size));
-            was != Some(size) || row_was.is_some_and(|row_was| row_was != Some(size))
+            estimate_was || was != Some(size) || row_was.is_some_and(|row_was| row_was != Some(size))
         };
         if changed {
             self.changed.notify_waiters();
         }
+    }
+
+    /// An estimate of what `key` takes, for a model no server has said the size
+    /// of yet. Never replaces a size that was seen (or an estimate already
+    /// there); a row of the model in the table gets it too, as it does a seen
+    /// size. Whether it was taken.
+    fn seed_size(&self, key: &ModelKey, size: u64) -> bool {
+        let taken = {
+            let mut groups = self.groups.lock();
+            let group = groups.entry(key.group.clone()).or_default();
+            if group.sizes.contains_key(key) {
+                false
+            } else {
+                group.sizes.insert(key.clone(), size);
+                group.estimated.insert(key.clone());
+                if let Some(row) = group.rows.get_mut(key) {
+                    row.size.get_or_insert(size);
+                }
+                true
+            }
+        };
+        if taken {
+            self.changed.notify_waiters();
+        }
+        taken
+    }
+
+    /// Takes back the estimate of `key` (what it was an estimate of is not what
+    /// the model is now). A size that was seen stays. Whether one was taken back.
+    fn drop_estimate(&self, key: &ModelKey) -> bool {
+        let dropped = {
+            let mut groups = self.groups.lock();
+            let Some(group) = groups.get_mut(&key.group) else {
+                return false;
+            };
+            let dropped = group.estimated.remove(key);
+            if dropped {
+                let estimate = group.sizes.remove(key);
+                if let Some(row) = group.rows.get_mut(key).filter(|row| row.size == estimate) {
+                    row.size = None;
+                }
+            }
+            dropped
+        };
+        if dropped {
+            self.changed.notify_waiters();
+        }
+        dropped
+    }
+
+    /// The sizes servers said, in every group (not the estimates).
+    fn seen_sizes(&self) -> Vec<(ModelKey, u64)> {
+        let groups = self.groups.lock();
+        groups.values().flat_map(|group| group.sizes.iter().filter(|(key, _)| !group.estimated.contains(*key)).map(|(key, size)| (key.clone(), *size))).collect()
     }
 
     fn set_budget(&self, group: &str, budget: Option<Budget>) {
@@ -740,6 +799,29 @@ impl GpuGroups {
     /// next time it is loaded, too.
     pub fn observe_size(&self, key: &ModelKey, size_bytes: u64) {
         self.models.observe_size(key, size_bytes);
+    }
+
+    /// An estimate of what `key` takes, from a run before this one (the router
+    /// keeps what it saw across a restart), for a model no server has said the
+    /// size of yet: the first size a server says ([`Self::observe_size`])
+    /// replaces it, and one already seen is never replaced by it. With the
+    /// estimate, the first use of a model beside a busy one is granted at once
+    /// when both fit, instead of waiting for the busy one to finish
+    /// (rule 4 needs both sizes). Whether it was taken.
+    pub fn seed_size(&self, key: &ModelKey, size_bytes: u64) -> bool {
+        self.models.seed_size(key, size_bytes)
+    }
+
+    /// Takes back the estimate [`Self::seed_size`] gave `key`: the model is not
+    /// what it was an estimate of. A size a server said stays.
+    pub fn drop_estimate(&self, key: &ModelKey) -> bool {
+        self.models.drop_estimate(key)
+    }
+
+    /// The sizes servers said ([`Self::observe_size`]), without the estimates:
+    /// what is worth keeping across a restart.
+    pub fn seen_sizes(&self) -> Vec<(ModelKey, u64)> {
+        self.models.seen_sizes()
     }
 
     /// Whether `key` is loaded: a use of it takes nothing to load.
@@ -1279,6 +1361,50 @@ mod tests {
         drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
         assert_eq!(*recorder.evicted.lock(), ["bge-m3", "gemma4"], "the embedding model first, as the one used longest ago");
         assert_eq!(users(&gpu, ""), Some(0), "whisper is still loaded");
+    }
+
+    /// An estimate read back from the last run (embedding-not-resident-e7-2026-11-15.md)
+    /// stands for a size no server has said yet: the embedding model is loaded
+    /// beside a chat model that is in use, which without it waits for the chat.
+    /// A size that was seen replaces the estimate and is never replaced by one.
+    #[tokio::test(start_paused = true)]
+    async fn an_estimate_stands_for_a_size_until_a_server_says_it() {
+        let (gpu, recorder) = table();
+        gpu.set_budget("gpu1", Some(12 * GB), GB / 2);
+        gpu.observe_size(&key("gemma4"), 6 * GB);
+        let chat = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        // Nothing says what the embedding model takes: it waits for the chat to end.
+        assert!(gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::from_secs(2)).await.is_none());
+
+        assert!(gpu.seed_size(&embedding(), GB), "taken");
+        assert!(gpu.seen_sizes().iter().all(|(seen, _)| *seen != embedding()), "an estimate is not a size that was seen");
+        let beside = gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await;
+        assert!(beside.is_some(), "6 + 1 GB fit: beside the chat at once");
+        assert!(recorder.evicted.lock().is_empty());
+        drop(beside);
+
+        // The server says another size: it replaces the estimate, and counts as seen.
+        gpu.observe_size(&embedding(), 7 * GB);
+        assert!(gpu.seen_sizes().contains(&(embedding(), 7 * GB)));
+        assert!(!gpu.seed_size(&embedding(), GB), "an estimate never replaces a size that was seen");
+        assert!(!gpu.drop_estimate(&embedding()), "nor does taking an estimate back remove one that was seen");
+        assert!(gpu.seen_sizes().contains(&(embedding(), 7 * GB)));
+        drop(chat);
+    }
+
+    /// A model that is not what the estimate was of has it taken back: the
+    /// room is judged as unknown again (one at a time).
+    #[tokio::test(start_paused = true)]
+    async fn an_estimate_taken_back_is_unknown_again() {
+        let (gpu, _recorder) = table();
+        gpu.set_budget("gpu1", Some(12 * GB), GB / 2);
+        gpu.observe_size(&key("gemma4"), 6 * GB);
+        gpu.seed_size(&embedding(), GB);
+        let _chat = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert!(gpu.fits_now(&embedding()));
+        assert!(gpu.drop_estimate(&embedding()));
+        assert!(!gpu.fits_now(&embedding()), "no size: waits for the chat");
+        assert!(!gpu.drop_estimate(&embedding()), "once");
     }
 
     /// Without a size for the model, or for a model that is loaded, the

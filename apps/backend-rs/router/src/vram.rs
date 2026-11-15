@@ -39,6 +39,7 @@
 
 use crate::config::{Config, GroupConfig};
 use crate::db::Db;
+use crate::size_book::{identity, Seen, SizeBook};
 use ai_router_core::arbiter::gpu::GpuGroups;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu};
@@ -124,6 +125,12 @@ struct Said {
 /// shares their group: a row on the CPU in a group of the GPU's makes the whole
 /// group load one model at a time, so the round says so ([`run`]).
 pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Vec<ModelKey> {
+    measure_seen(gpu, rows, http, &mut Seen::default()).await
+}
+
+/// [`measure`], saying too which model each server that answered said it has
+/// (`seen`), for the sizes kept across a restart ([`crate::size_book`]).
+pub async fn measure_seen(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp, seen: &mut Seen) -> Vec<ModelKey> {
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut said: HashMap<ModelKey, Said> = HashMap::new();
     let mut sizeless: Vec<ModelKey> = Vec::new();
@@ -144,6 +151,9 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Ve
                 for served in rows.iter().filter(|other| other.url == row.url && other.is_llm()) {
                     if served.model.as_deref().is_some_and(|name| same_model(name, &model.name)) {
                         gpu.observe_size(&endpoint_key(served), size);
+                        let identity = identity(&served.url, served.model.as_deref().unwrap_or_default().trim());
+                        seen.stated.insert(endpoint_key(served), identity.clone());
+                        seen.observed.insert(endpoint_key(served), identity);
                     }
                 }
             }
@@ -152,6 +162,8 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Ve
             // `/status`); the others say nothing, and their model is loaded alone.
             if let Some(size) = state.ok().filter(|state| state.loaded == Some(true)).and_then(|state| state.vram_bytes).filter(|size| *size > 0) {
                 gpu.observe_size(&endpoint_key(row), size);
+                seen.stated.insert(endpoint_key(row), identity(&row.url, ""));
+                seen.observed.insert(endpoint_key(row), identity(&row.url, ""));
             }
         } else {
             let key = endpoint_key(row);
@@ -164,6 +176,9 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Ve
                 entry.unsure = true;
                 continue;
             };
+            // The model file it says it has, loaded or not: what an estimate is held to.
+            let named = identity(&row.url, status.get("model").and_then(serde_json::Value::as_str).unwrap_or_default());
+            seen.stated.insert(key.clone(), named.clone());
             // A status without `loaded` is not a service saying it let go.
             match status.get("loaded").and_then(serde_json::Value::as_bool) {
                 Some(true) => entry.loaded = true,
@@ -174,7 +189,10 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Ve
                 }
             }
             match status.get("vram_bytes").and_then(serde_json::Value::as_u64).filter(|size| *size > 0) {
-                Some(size) => gpu.observe_size(&key, size),
+                Some(size) => {
+                    gpu.observe_size(&key, size);
+                    seen.observed.insert(key.clone(), named);
+                }
                 None if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) => {
                     let shared = rows.iter().any(|other| other.group == row.group && other.service != row.service && row_takes_gpu(other));
                     if shared && !sizeless.contains(&key) {
@@ -201,6 +219,12 @@ pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config)
     let mut totals: Vec<GpuMemory> = Vec::new();
     let mut read_at: Option<Instant> = None;
     let mut warned: HashSet<ModelKey> = HashSet::new();
+    // What the last runs saw, an estimate for the models no server has said the size of yet.
+    let mut book = SizeBook::open(&config.data_dir, crate::size_book::now_ms());
+    let seeded = book.seed(gpu);
+    if seeded > 0 {
+        tracing::info!(models = seeded, "sizes seen by an earlier run are the estimates until a server says them");
+    }
     loop {
         let table = {
             let db = db.clone();
@@ -213,13 +237,20 @@ pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config)
                     read_at = Some(Instant::now());
                 }
                 apply_budgets(gpu, &config, &rows, &totals, crate::upscale::Upscaler::from_config(&config.upscale).offered());
-                for key in measure(gpu, &rows, &http).await {
+                let mut seen = Seen::default();
+                for key in measure_seen(gpu, &rows, &http, &mut seen).await {
                     if warned.insert(key.clone()) {
                         tracing::warn!(
                             group = %key.group,
                             "an embedding row that says no VRAM size shares its group with other services: if it runs on the CPU (-ngl 0) put it in a group of its own, or the group loads one model at a time"
                         );
                     }
+                }
+                let models: HashSet<ModelKey> = rows.iter().filter(|row| row_takes_gpu(row)).map(endpoint_key).collect();
+                book.follow(gpu, &seen, &models, crate::size_book::now_ms());
+                if let Some(write) = book.pending() {
+                    let result = tokio::task::spawn_blocking(move || write.run()).await.unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
+                    book.written(result);
                 }
             }
             Ok(Err(error)) => tracing::error!(%error, "the endpoint table could not be read; the sizes stand"),
@@ -534,5 +565,25 @@ mod tests {
         let there = gpu();
         apply_budgets(there, &config, &table, &one, true);
         assert_eq!(there.snapshot().iter().map(|group| group.group.as_str()).collect::<Vec<_>>(), ["gpu1"], "the upscaler goes in the table's local group");
+    }
+
+    /// The round says which model each server that answered has, loaded or not,
+    /// and for which it said a size: the sizes kept across a restart are held to it.
+    #[tokio::test]
+    async fn the_round_says_the_model_each_service_has() {
+        let idle = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false, "model": "bge-m3.gguf"})) }))).await;
+        let loaded = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": true, "model": "whisper.bin", "vram_bytes": 3u64 << 30})) }))).await;
+        let rows = rows(&json!([
+            {"service": "embedding", "url": idle, "id": "embedding", "group": "gpu1"},
+            {"service": "whisper", "url": loaded, "id": "whisper", "group": "gpu1"}
+        ]).to_string());
+        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let mut seen = Seen::default();
+        measure_seen(gpu(), &rows, &http, &mut seen).await;
+        let embedding = ModelKey::new("gpu1", "embedding", "");
+        let whisper = ModelKey::new("gpu1", "whisper", "");
+        assert_eq!(seen.stated[&embedding], identity(&idle, "bge-m3.gguf"), "named while it is not loaded");
+        assert!(!seen.observed.contains_key(&embedding), "no size said");
+        assert_eq!(seen.observed[&whisper], identity(&loaded, "whisper.bin"));
     }
 }
