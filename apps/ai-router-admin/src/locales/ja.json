@@ -2,6 +2,7 @@
   "admin": {
     "common": {
       "cancel": "キャンセル",
+      "close": "閉じる",
       "loading": "読み込んでいます…",
       "refresh": "読み込み直す"
     },

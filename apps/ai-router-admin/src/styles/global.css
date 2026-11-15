@@ -1,0 +1,6 @@
+/* The screen's non-module CSS, in the `global` layer: CSS Modules stay outside any layer and so win
+   over what is here. */
+@layer global;
+@import "./tokens.css" layer(global);
+@import "./base.css" layer(global);
+@import "./shell.css" layer(global);

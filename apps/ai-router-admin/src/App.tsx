@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { KeyRound, LogOut, Moon, Network, Sun, Gauge, Layers } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { ShortcutProvider } from '@sskrc/ui-kit/shortcuts'
-import { ThemeProvider, useTheme } from '@sskrc/ui-kit/theme'
+import { ThemeProvider } from './theme/ThemeProvider'
+import { useTheme } from './theme/ThemeContext'
 import { adminApi } from './api/client'
 import { SessionContext } from './SessionContext'
 import { LANGUAGES, setOwnLanguage } from './i18n'
@@ -126,9 +126,7 @@ const SignedIn: React.FC = () => {
 
 const App: React.FC = () => (
   <ThemeProvider>
-    <ShortcutProvider>
-      <SignedIn />
-    </ShortcutProvider>
+    <SignedIn />
   </ThemeProvider>
 )
 

@@ -2,7 +2,6 @@ import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import en from './locales/en.json'
 import ja from './locales/ja.json'
-import { resources as uiKit } from '@sskrc/ui-kit/locales'
 
 /** The languages the screen is written in. */
 export const LANGUAGES = ['ja', 'en'] as const
@@ -37,8 +36,8 @@ export const setOwnLanguage = (language: Language): void => {
 
 void i18n.use(initReactI18next).init({
   resources: {
-    ja: { translation: { ...uiKit.ja, ...ja } },
-    en: { translation: { ...uiKit.en, ...en } },
+    ja: { translation: ja },
+    en: { translation: en },
   },
   lng: pickLanguage(ownLanguage(), typeof navigator === 'undefined' ? null : navigator.language),
   fallbackLng: 'en',

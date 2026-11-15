@@ -18,20 +18,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true,
-    /* The shared packages (the kit, installed from its Release's tarball, and
-       ai-types) are read as source, and ask for the libraries this app has
-       too; each one is this app's copy (vite.config.ts dedupes the same list),
-       or the two Reacts' types would not be one. */
-    "paths": {
-      "react": ["./node_modules/@types/react"],
-      "react/*": ["./node_modules/@types/react/*"],
-      "react-dom": ["./node_modules/@types/react-dom"],
-      "react-dom/*": ["./node_modules/@types/react-dom/*"],
-      "react-i18next": ["./node_modules/react-i18next"],
-      "i18next": ["./node_modules/i18next"],
-      "lucide-react": ["./node_modules/lucide-react"]
-    }
+    "noUncheckedSideEffectImports": true
   },
   "include": ["src", "e2e"]
 }

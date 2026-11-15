@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import SelectMenu from '@sskrc/ui-kit/components/SelectMenu';
-import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu';
+import SelectMenu from '../../../components/SelectMenu';
+import type { SelectMenuOption } from '../../../components/SelectMenu';
 import RowField from '../../../components/RowField';
 import { hasField } from './kinds';
 import type { ThinkingLevel, ThinkingSupport, ThinkingWire } from '@sskrc/ai-router-types/aiSettings';

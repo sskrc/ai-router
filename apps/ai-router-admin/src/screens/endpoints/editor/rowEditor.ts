@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import type { SelectMenuOption } from '@sskrc/ui-kit/components/SelectMenu';
+import type { SelectMenuOption } from '../../../components/SelectMenu';
 import type { AiServiceKind, BackendRow } from './kinds';
 
 /** What each block of a row's fields is handed. */

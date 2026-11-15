@@ -1,4 +1,4 @@
-import { randomUUID } from '@sskrc/ui-kit/utils/randomId';
+import { randomUUID } from '../../../utils/randomId';
 import { hasField, kindOf } from './kinds';
 import type { AiServiceKind, BackendRow, RowField } from './kinds';
 

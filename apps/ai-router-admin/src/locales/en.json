@@ -2,6 +2,7 @@
   "admin": {
     "common": {
       "cancel": "Cancel",
+      "close": "Close",
       "loading": "Loading…",
       "refresh": "Reload"
     },
