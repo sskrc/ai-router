@@ -364,7 +364,7 @@ MCP は外部コマンドを起動できるため、信頼できる MCP サー�
 チャットの画面は `chat/apps/chat-ui` (`@sskrc/chat-ui`) のパッケージで、React のアプリは部品 `AIChat` として、React を使わないページは**カスタム要素 `<ai-chat>`** として組み込みます (ai-router-2026-11-01.md F6c・F6d、組み込み方の全部は `chat/apps/chat-ui/README.md`)。
 
 - 要素は light DOM に描き、`import '@sskrc/chat-ui/register'` で登録します。属性 (`theme`・`locale`・`embedded`・`autofocus`・`selected-file-uuid`) と、プロパティ `transport` (`ChatTransport`。必須)・`host` (`ChatHost` のうちアプリが持つ分。残りは何も描かない既定)・`colors` (`--chat-*` の変数) を受けます。
-- 訳は要素が自分の i18next の実体で持つので、ページに i18next が無くても動きます。RAG-System のように React でチャットを持つアプリは、ui-kit とチャットの訳の束を自分の i18next に足します。
+- 訳は要素が自分の i18next の実体で持つので、ページに i18next が無くても動きます。RAG-System のように React でチャットを持つアプリは、チャットの訳の束を自分の i18next に足します。
 - シミュレーションのページは、パッケージが配ります (次の `create_simulation` の節)。場所は `ChatHost.simulationPage` で渡し、既定はありません。
 - 要素が `<body>` から外れると、React の root・ダイアログ・キーボードの listener を全部片づけます。複数の要素は互いに独立です。
 - `chat/apps/chat-ui/examples/plain-html/` が、台本で答える `ChatTransport` で素の HTML のページにチャットを置いた最小の例で、`pnpm check:example` が headless Chrome で、送信・応答・承認カード・インラインの script と style が無いことまで確かめます。

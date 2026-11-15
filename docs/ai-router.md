@@ -798,7 +798,7 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 
 - ファイルにトークンは要りません。画面が管理トークンを聞き、**そのタブの `sessionStorage` にだけ**置きます (タブを閉じるとサインアウト)。`/admin/...` の呼び出しがトークンの検査を通ります。`401` が返ると、画面はサインアウトします。
 - 配るときの方針は `script-src 'self'` です (`default-src 'none'`・`connect-src 'self'`・`frame-ancestors 'none'`。値は `router/src/admin_ui.rs`)。ビルドはインラインのスクリプトを書きません。
-- 画面の共通の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は、別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball (`@sskrc/ui-kit`。`vendor/ui-kit/` に置く。[setup.md](setup.md#共通の部品-ui-kit)) から読みます。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は、ほかのリポジトリの画面のコードを読みません。型は Rust の試験が書く `apps/ai-types` から読みます。
+- 管理画面の部品 (ドロップダウン・ダイアログの層・ショートカット・テーマ・スタイルシート・共通の訳) は、`apps/ai-router-admin/src/` の自前のものです。エンドポイントの表の行の編集の部品 (`apps/ai-router-admin/src/screens/endpoints/editor/`) とその訳 (`src/locales/*.json` の `rowEditor`) は管理画面のものです。管理画面は、ほかのリポジトリの画面のコードを読みません。型は Rust の試験が書く `apps/ai-types` から読みます。
 - 作り方・確かめ方: `apps/ai-router-admin/e2e/README.md` (本物の AI-Router を起動して、ブラウザで一通り動かす)。
 
 ### GET /v1/capabilities

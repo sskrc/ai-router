@@ -87,10 +87,8 @@ unpack_repo() {
 # The bundles and files the host pushed (by sha256, only the ones the
 # container did not have), unpacked where they are used: the native stack
 # outside the tree (AI_ROUTER_NATIVE_STACK_ROOT), where it stays from one setup
-# to the next, and the kit's tarball in the tree's vendor/, where the admin
-# screen's build reads it (a new tree each setup). A bundle whose marker has its
-# sha256 is left as it is (scripts/assets-dist.py). Nothing is fetched here.
-# The dev tree is the host's, which has the kit already.
+# to the next. A bundle whose marker has its sha256 is left as it is
+# (scripts/assets-dist.py). Nothing is fetched here.
 ASSETS_CACHE=$AI_STATE_DIR/assets-cache
 
 unpack_assets() {
@@ -101,10 +99,6 @@ unpack_assets() {
   if (( ${#native[@]} > 0 )); then
     python3 /opt/ai-router/scripts/assets-dist.py unpack /opt/ai-router/native-stack.manifest.json \
       "${native[@]}" --cache "$ASSETS_CACHE" --into "$AI_ROUTER_NATIVE_STACK_ROOT" || return 1
-  fi
-  if [[ "${DEV_MODE:-false}" != "true" ]]; then
-    python3 /opt/ai-router/scripts/assets-dist.py unpack /opt/ai-router/ui-kit-assets.manifest.json \
-      --cache "$ASSETS_CACHE" --into /opt/ai-router || return 1
   fi
 }
 

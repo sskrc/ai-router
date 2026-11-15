@@ -104,7 +104,6 @@ main() {
   run_timed_step "Launching or reusing the LXD container" launch_container
   run_timed_step "Probing the container's GPUs" probe_container_gpus
   run_timed_step "Ensuring native-stack assets" ensure_native_stack_assets
-  run_timed_step "Ensuring the kit's tarball (ui-kit)" ensure_ui_kit_assets
   run_timed_step "Configuring the LXD data mount" configure_lxd_data_mount
   run_timed_step "Resolving setup secrets" resolve_setup_secrets
   if [[ "$DEV_MODE" == "true" ]]; then

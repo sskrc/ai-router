@@ -22,7 +22,7 @@ AI の機能 (LLM と AI サービスの振り分け・GPU の割り振り・ジ
 | `deploy/` | AI サービスの一覧 (`ai-services.json`) |
 | `ai-router-setup.sh`・`setup/` | インストーラ。LXD のコンテナを作り、AI-Router と AI サービスと、Web 検索の SearXNG (Docker の compose) を入れる ([docs/setup.md](docs/setup.md)) |
 | `native-stack.manifest.json`・`scripts/assets-dist.py` | llama.cpp・whisper.cpp の束 (このリポジトリの Release) の一覧と、取る道具 |
-| `ui-kit-assets.manifest.json`・`scripts/vendor-packages.py` | 共通の部品 `@sskrc/ui-kit` (別のリポジトリ [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release の tarball) の固定と、`package.json` をそれに合わせる道具。tarball は `vendor/ui-kit/` に置く (git に載せない) |
+| `scripts/vendor-packages.py` | ほかのリポジトリの Release の tarball (`*.manifest.json` の `files`) を、`package.json` の版と `pnpm.overrides` に合わせる道具。今は取るものが無い |
 
 ## 組む・試す
 
@@ -35,10 +35,9 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings
 ```
 
-画面 (Node 22、pnpm は直下の `package.json` の `packageManager`)。共通の部品は、先に Release の tarball を `vendor/` に置きます (非公開のリポジトリなので、`gh` の認証か `GITHUB_TOKEN`・`GH_TOKEN` が要る):
+画面 (Node 22、pnpm は直下の `package.json` の `packageManager`):
 
 ```bash
-python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json   # vendor/ui-kit/ に置き、sha256 を確かめる
 pnpm install --frozen-lockfile                 # 直下の workspace (apps/*: 管理画面・ai-types)
 pnpm --dir apps/ai-router-admin lint && pnpm --dir apps/ai-router-admin typecheck && pnpm --dir apps/ai-router-admin test
 pnpm --dir apps/ai-types typecheck
@@ -64,7 +63,7 @@ cp ai-router-deploy.toml.example ai-router-deploy.toml   # PUBLIC_BIND_ADDRESS �
 AI-Router を呼ぶアプリ (つなぎ方と例は [docs/connect-apps.md](docs/connect-apps.md)) は、AI の動作を持たず、このリポジトリの Release から次を取り、URL とトークンで AI-Router を呼べます。
 
 - Rust: `ai-router-client`・`ai-contract` を、Release の `ai-router-crates-vX.Y.Z.tar.gz` (展開すると `ai-router/apps/backend-rs/…`。独自の workspace の根を持つ) の path 依存で。`scripts/pack-crates.sh` が作る。同じ tarball に LLM の API の口 `llm-wire` も入る (チャットサーバーが取る。[docs/ai-router.md の「Release の crate」](docs/ai-router.md#release-の-crate))。
-- 画面: AI-Router の型 `@sskrc/ai-router-types` を、Release の資産の tarball (`sskrc-ai-router-types-<版>.tgz`) で (sha256 を固定し、`pnpm.overrides` の `file:` で向ける)。`scripts/pack-packages.sh` が作る。共通の部品 `@sskrc/ui-kit` は、このリポジトリではなく [sskrc/ui-kit](https://github.com/sskrc/ui-kit) の Release から取る。
+- 画面: AI-Router の型 `@sskrc/ai-router-types` を、Release の資産の tarball (`sskrc-ai-router-types-<版>.tgz`) で (sha256 を固定し、`pnpm.overrides` の `file:` で向ける)。`scripts/pack-packages.sh` が作る。
 - チャット (`ai-host-contract`・`@sskrc/chat-ui`・`@sskrc/chat-types`・`@sskrc/chat-sdk`) は、`v0.3.0` からこのリポジトリの Release に入りません。チャットのリポジトリ `sskrc/ai-chat` の Release が配ります (`v0.2.0` までは、ここに入っていた)。チャットのターン API・短いトークン・`[turns]`・`[harness]` は、A1 でこのサーバーから消えました。ターン API を呼んでいたアプリは、`sskrc/ai-chat` のチャットサーバーを呼びます。
 
 ### v0.4.0 の破壊的変更 (v0.3.0 から)

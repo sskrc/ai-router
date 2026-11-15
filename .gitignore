@@ -14,8 +14,8 @@ __pycache__/
 apps/ai-worker/venv/
 apps/ai-worker/.pycache-root-owned/
 # What a pack writes (scripts/pack-packages.sh), the download cache of the
-# assets (scripts/assets-dist.py), the native stack, and the screen package
-# taken from another repository's Release (ui-kit-assets.manifest.json)
+# assets (scripts/assets-dist.py), the native stack, and a file taken from
+# another repository's Release (the `files` rows of a manifest)
 dist-packages/
 .assets-cache/
 native-stack/

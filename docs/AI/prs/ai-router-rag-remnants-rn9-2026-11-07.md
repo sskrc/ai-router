@@ -23,7 +23,7 @@
 
 タグ (`v0.1.0`) とパッケージの版 (0.2.0) は別の数である (版は、このリポジトリの Release `v0.2.0` で出ていた `@rag-system/ui-kit` 0.2.0 の続き)。tarball の名前は版から付く。中身は、Release `v0.2.0` の `rag-system-ui-kit-0.2.0.tgz` と同じ並びで、`README.md` が増え、`src/testing/routerSource.ts` が無い。`pnpm pack` は時刻を固定するので、同じコミットから作ると同じバイトになる (手元・別の写し・`release.sh` の 3 回で同じ sha256)。
 
-資産の表 (manifest) の行の形 (このリポジトリの [ui-kit-assets.manifest.json](../../../ui-kit-assets.manifest.json)):
+資産の表 (manifest) の行の形 (このリポジトリの `ui-kit-assets.manifest.json` (U3z で消した)):
 
 ```json
 { "path": "vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz", "asset": "sskrc-ui-kit-0.2.0.tgz", "size": 152392,
@@ -36,7 +36,7 @@
 
 - **`apps/ui-kit` を消した** (`rm -r`)。`pnpm-workspace.yaml` は `apps/*` のままで、ディレクトリが無くなったので外れる。`scripts/hashed-locks.py` の `PROJECTS` は Python のプロジェクトだけで、ui-kit の行は元から無い (変えていない)。
 - **取り方** (RAG-System が AI-Router の Release を取る形と同じ):
-  - [ui-kit-assets.manifest.json](../../../ui-kit-assets.manifest.json): `sskrc/ui-kit` の `v0.1.0` の tarball を、大きさと sha256 で固定する。値は `scripts/assets-dist.py pin` が Release から取って書いた。
+  - `ui-kit-assets.manifest.json` (U3z で消した): `sskrc/ui-kit` の `v0.1.0` の tarball を、大きさと sha256 で固定する。値は `scripts/assets-dist.py pin` が Release から取って書いた。
   - `scripts/assets-dist.py`: **Release の資産 1 つをそのまま置く `files` の行** (`asset`、manifest か行の `repo`・`release_tag`) を足した。RAG-System の同じ道具の足し方と同じ (取る・sha256 を確かめる・`pin` で版を上げる・`pack`/`upload` は触らない)。試験 4 件 (`test_assets_dist.py`: 取り方・sha256 の違いで止まる・`pin` と `pack`・ui-kit の manifest の形)。
   - `scripts/vendor-packages.py` (と試験 `test_vendor_packages.py`): 直下の `package.json` の `pnpm.overrides` (`"@sskrc/ui-kit": "file:vendor/ui-kit/sskrc-ui-kit-0.2.0.tgz"`) と、使うアプリの依存の版 (`"@sskrc/ui-kit": "0.2.0"`) を、manifest から書く (`write`)・ずれたら落ちる (`check`)。
   - **アプリは版で依存し、`file:` は overrides の 1 か所だけ**にした。chat-ui は Release に載るパッケージで、`pnpm pack` は依存の書き方をそのまま tarball に入れる。`file:../../vendor/…` と書くと、取る側に意味の無いパスが渡る。版で書けば、chat-ui の tarball は前と同じ `"@sskrc/ui-kit": "0.2.0"` を言い、取る側はそれを自分の overrides で tarball に向ける (前からの取り決め)。管理画面も同じ書き方にそろえた。

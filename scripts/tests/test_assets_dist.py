@@ -1,7 +1,6 @@
 """scripts/assets-dist.py: which bundles a node takes, an unpack that leaves a
 bundle whose marker has its sha256 (architecture-review-assets-dist-2026-10-18.md),
-and a file that is one asset of another repository's release, as the ui-kit's
-tarball is (docs/setup.md).
+and a file that is one asset of another repository's release.
 
     python3 -m unittest discover -s scripts/tests
 """
@@ -154,16 +153,6 @@ class OtherRepository(unittest.TestCase):
                              ("v2", len(payload), hashlib.sha256(payload).hexdigest()))
             assets_dist.cmd_pack(type("Args", (), {"manifest": str(path), "tag": "x"})())
             self.assertEqual(json.loads(path.read_text())["files"][0]["sha256"], hashlib.sha256(payload).hexdigest())
-
-    def test_the_ui_kit_is_a_release_of_its_repository(self):
-        manifest = json.loads((ROOT / "ui-kit-assets.manifest.json").read_text())
-        self.assertEqual((manifest["version"], manifest["repo"], manifest["bundles"]), (2, "sskrc/ui-kit", []))
-        self.assertRegex(manifest["release_tag"], r"^v\d+\.\d+\.\d+$")
-        # What pnpm's `file:` names is where the manifest puts it (scripts/vendor-packages.py holds package.json to it).
-        for entry in manifest["files"]:
-            self.assertRegex(entry["asset"], r"^sskrc-[a-z-]+-\d+\.\d+\.\d+\.tgz$")
-            self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
-            self.assertEqual(entry["path"], f"vendor/ui-kit/{entry['asset']}")
 
 
 class Unpack(unittest.TestCase):

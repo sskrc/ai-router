@@ -3,9 +3,7 @@
 #                ワークスペースは AI-Router の apps/backend-rs (ai-contract・ai-router-client・llm-wire・ai-router・ai-router-core)。
 #                チャット (ハーネス・チャットサーバー・chat-ui・SDK) は別のリポジトリ sskrc/ai-chat のもので、ここには無い
 #                (chat-product-split-2026-11-07.md A1)。
-# - frontend   : 共通の部品 (@sskrc/ui-kit) を別のリポジトリ sskrc/ui-kit の Release から vendor/ に置き
-#                (ui-kit-assets.manifest.json の sha256。package.json がそれに合うことも見る)、pnpm の workspace (直下) を入れて、
-#                ai-types (typecheck)・管理画面。
+# - frontend   : pnpm の workspace (直下) を入れて、ai-types (typecheck)・管理画面。
 # - router-e2e : 本物の ai_router を使い捨ての DB で起こして管理画面を headless Chrome で通す。
 # - ai-worker  : apps/ai-worker/tests (モデル無しで動く。torch・yomitoku が要る試験は飛ぶ)
 # - audit      : cargo audit / pnpm audit --prod / pip-audit。どれも失敗扱い。修正版の無いものだけ理由付きで除外する
@@ -69,12 +67,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: 共通の部品の tarball (sskrc/ui-kit の Release。ui-kit-assets.manifest.json)
-        env:
-          GH_TOKEN: ${{ secrets.UI_KIT_ASSETS_TOKEN }}
-        run: |
-          python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json
-          python3 scripts/vendor-packages.py check
       - run: pnpm install --frozen-lockfile
       - name: ai-types (Rust の試験が書き出した型が単独で通ること)
         working-directory: apps/ai-types
@@ -100,10 +92,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: 共通の部品の tarball (sskrc/ui-kit の Release。ui-kit-assets.manifest.json)
-        env:
-          GH_TOKEN: ${{ secrets.UI_KIT_ASSETS_TOKEN }}
-        run: python3 scripts/assets-dist.py ensure ui-kit-assets.manifest.json
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

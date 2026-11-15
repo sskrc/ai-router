@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """The screen packages this repository takes from another repository's Release
-(today @sskrc/ui-kit, from sskrc/ui-kit), as the package.json files name them:
-from the `files` rows of the manifests at the root (ui-kit-assets.manifest.json)
-whose asset is a package's tarball (`sskrc-<name>-<version>.tgz`), the one table
-(docs/setup.md says how a new version is taken).
+(none today), as the package.json files name them: from the `files` rows of
+the manifests at the root whose asset is a package's tarball
+(`sskrc-<name>-<version>.tgz`), the one table.
 
 An app of a workspace that uses one names it by its version
-(`"@sskrc/ui-kit": "0.2.0"`), which is also what a package of this repository
+(`"@sskrc/<name>": "0.2.0"`), which is also what a package of this repository
 says of it in the tarball `pnpm pack` writes. The package.json at the root of
 each workspace (this one's: the chat's, which had a workspace of its own here, went to
 sskrc/ai-chat, chat-product-split-2026-11-07.md A1) has a `pnpm.overrides` that points
@@ -51,8 +50,6 @@ def main():
     if mode not in ("write", "check"):
         raise SystemExit(__doc__)
     packages = table()
-    if not packages:
-        raise SystemExit("no manifest at the root has a package's tarball")
     wrong = []
     tops = {}
     changed = {}
