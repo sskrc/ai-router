@@ -67,7 +67,7 @@ whisper の試験は**期待値を変えていない**。変えたのは `whispe
 
 ## 検証
 
-- `cargo test --workspace --locked --no-fail-fast`: 全部通った (ai-router 408・ai-router-core 411 (うち child_service 7・embedding_service 17・whisper_service は期待値そのまま)・llm-wire 102・ai-contract 10・ai-router-client 11・image 系 16)。
+- `cargo test --workspace --locked --no-fail-fast`: 全部通った (ai-router 408・ai-router-core 411 (うち child_service 7・embedding_service 18・whisper_service は期待値そのまま)・llm-wire 102・ai-contract 10・ai-router-client 11・image 系 16)。
 - `cargo clippy --workspace --locked -- -D warnings` と `--all-features --all-targets` の両方: 警告なし。
 - `python3 -I -m unittest discover -s scripts/tests` 23 件 OK・`check-doc-links.py` 0 件の壊れ・`check-code-doc-refs.py` OK。
 - 模擬の `llama-server` (Python 標準ライブラリだけ。`python3` が無ければ skipped) で、遅延起動・引数・8 つの同時の冷たい起動が 1 回・unload で子が消える・unload が進行中を待つ・アイドル (時計を止めた試験と本物の巡回)・子が死んだら次の要求で作り直す・要求の途中で死んだら 502 のあと復帰・形の悪い答え 7 種と次元の食い違い・要求の検査・起動失敗の再試行の間隔・標準エラー 300 KB・取り決めの例 (`ai-service-lifecycle.json`)。
