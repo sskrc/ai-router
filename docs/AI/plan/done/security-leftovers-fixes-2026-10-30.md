@@ -1,9 +1,11 @@
 # セキュリティの精査の残り (39・42・45〜47) の直し (2026-10-30)
 
+> 2026-11-15: 進捗表の全段が ✅ (47a は「行わない」) になったので、`done/` に移した。これは RAG-System の同じ名前の文書の写しで、RAG-System の側も同じ日に `done/` へ移した (RAG-System の `docs/AI/plan/done/`)。
+
 元の調査: [security-leftovers-remaining-2026-10-31.md](../../research/open/security-leftovers-remaining-2026-10-31.md) (39 と 46 の 7z は済んで [security-leftovers-remaining-2026-10-26.md](../../research/done/security-leftovers-remaining-2026-10-26.md) に残した)。番号は元のまま。
 各項目の詳しい事実は、[security-review-fixes-2026-10-12.md](../../prs/security-review-fixes-2026-10-12.md) の該当する段の「気づいた別の問題」にある。
 
-38 (Collabora の同じオリジン) は 10-27 に運用者が受け入れ、行わないと決めた。46 の「AI チャット」は 10-30 に [chat-stop-and-follow-2026-10-30.md](../done/chat-stop-and-follow-2026-10-30.md) の CS2 で済んだ (prs [chat-operation-stop-2026-10-30.md](../../prs/chat-operation-stop-2026-10-30.md))。調査 `security-leftovers-remaining-2026-10-26.md` の 46「AI チャット」の分け方は、この方針を行う別のセッションが 46 の残りと一緒に直す。
+38 (Collabora の同じオリジン) は 10-27 に運用者が受け入れ、行わないと決めた。46 の「AI チャット」は 10-30 に [chat-stop-and-follow-2026-10-30.md](chat-stop-and-follow-2026-10-30.md) の CS2 で済んだ (prs [chat-operation-stop-2026-10-30.md](../../prs/chat-operation-stop-2026-10-30.md))。調査 `security-leftovers-remaining-2026-10-26.md` の 46「AI チャット」の分け方は、この方針を行う別のセッションが 46 の残りと一緒に直す。
 
 ## 方針
 
