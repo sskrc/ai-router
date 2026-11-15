@@ -1,6 +1,6 @@
 # チャットを AI-Router から別のプロダクトに分ける (2026-11-07)
 
-> 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
+> 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../done/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
 元の調査: [harness-placement-2026-11-07.md](../../research/open/harness-placement-2026-11-07.md)・[rag-system-remnants-2026-11-07.md](../../research/open/rag-system-remnants-2026-11-07.md) (§1 がチャットの側)。
 AI-Router の側の名残は [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) が、Web 検索のサービスは [ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md) が持つ。
@@ -333,7 +333,7 @@ CLAUDE.md                作業記録の規約 (ai-router のものを写す)
 | `ai-contract` | サービスとジョブの型 |
 | `ai-router-client` | AI-Router の HTTP のクライアント |
 | `llm-wire` (新しく切る、L1) | LLM の API の口。`rag-core` の `llm`・`openai_compat`・`anthropic_compat`・`tool_draft` を、順番待ちの部品に頼らない形で切り出す |
-| `ui-kit` | **(2026-11-14 に解体。[ui-kit-dissolution-2026-11-14.md](ui-kit-dissolution-2026-11-14.md))** chat-ui と管理画面が使う。独立のリポジトリ `sskrc/ui-kit` に移る ([ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) の U-1・RN9)。チャットのリポジトリは、初めから `sskrc/ui-kit` の Release を `@sskrc/ui-kit` として読む (D1 は RN9 の後) |
+| `ui-kit` | **(2026-11-14 に解体。[ui-kit-dissolution-2026-11-14.md](../done/ui-kit-dissolution-2026-11-14.md))** chat-ui と管理画面が使う。独立のリポジトリ `sskrc/ui-kit` に移る ([ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) の U-1・RN9)。チャットのリポジトリは、初めから `sskrc/ui-kit` の Release を `@sskrc/ui-kit` として読む (D1 は RN9 の後) |
 
 LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364・`anthropic_compat` 1,114・`tool_draft` 267) あり、写すと、提供元の形が変わるたびに 2 か所を直すことになる。口の持ち主は、モデルの API を話すのが仕事の AI-Router にする。
 
