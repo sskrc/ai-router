@@ -197,10 +197,10 @@ P0a ──┬── P0b ──┬── R1 ──── C1 ──┬── C2
 | P0b | 管理画面・型・セットアップ (最小) | P0a | — | ✅ 2026-11-15 (`3f3c6d6`) |
 | R1 | Release v0.5.0 (利用者の許可) | P0a・P0b | — | |
 | L1 | llama.cpp のアンロード (`router_mode`) | P0a | — | ✅ 2026-11-15 (`8451a77`。llama.cpp 実機の `--help` は見ていない) |
-| T1 | tts-wrapper | P0a | ★ | |
-| M1 | mesh (TripoSR) | P0a | ★ | |
-| V1 | video (HyperFlow) | P0a | ★ | |
-| D | 文書の束ね (README・規約・ライセンスの注意) | L1・T1・M1・V1 | — | |
+| T1 | tts-wrapper | P0a | ★ | ✅ 2026-11-15 (`957ca32`・`1e1064a`。レビュー済み。本物のラッパーは未確認) |
+| M1 | mesh (TripoSR) | P0a | ★ | ✅ 2026-11-15 (`532a743`・`8592952`・`e8a73d7`。レビュー 2 回。本物の TripoSR は未確認: alpha の読み・`/status` が推論中に答えるか) |
+| V1 | video (HyperFlow) | P0a | ★ | ✅ 2026-11-15 (`d0d55d3`・`9728982`。レビュー済み。本物の HyperFlow は未確認) |
+| D | 文書の束ね (README・規約・ライセンスの注意) | L1・T1・M1・V1 | — | ✅ 2026-11-15 (`8ebbde1`) |
 | C1 | ai-chat: 取り込みと骨・確認のカードの一般化 | R1 | — | |
 | C2 | ai-chat: `generate_3d` | C1 | — | |
 | C3 | ai-chat: `generate_video` + 確認のカード | C1 | ★ | |
