@@ -172,7 +172,7 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     let total = crate::config::FilesConfig::default().total_bytes();
     assert!(policy.files_bytes > 0 && policy.files_bytes * 2 <= total, "{} of {total}", policy.files_bytes);
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
-    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "music", "search"] {
+    for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "music", "search"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
     }
     assert!(policy.concurrency.batch > 0, "it asks for windows for its background work");

@@ -20,6 +20,9 @@ const NUMBER_FIELDS: { field: NumberField; key: string; min: number; empty: numb
     { field: 'max_duration', key: 'maxDuration', min: 1, empty: 120 },
 ];
 
+/** A video row's longest clip is not a piece of music: another default (`DEFAULT_MAX_VIDEO_SECONDS`) and another sentence. */
+const VIDEO_MAX_DURATION = { hint: 'maxDurationVideo', empty: 6 };
+
 /**
  * The models of a separation engine users may ask for, as ids in one line.
  * Left empty, the row serves the engine's first-listed model only (the
@@ -55,17 +58,20 @@ const LimitFields: React.FC<RowEditorProps> = (props) => {
     const id = (name: string) => `${idPrefix}-${name}`;
     return (
         <>
-            {NUMBER_FIELDS.filter(({ field }) => hasField(kind, field)).map(({ field, key, min, empty }) => (
-                <RowField key={field} label={t(`rowEditor.fields.${key}`)} htmlFor={id(key)} hint={t(`rowEditor.limits.${key}`)}>
-                    <input id={id(key)} type="number" min={min} step={1} className="glass-input" disabled={disabled}
-                        value={row[field] ?? ''} placeholder={String(empty)}
-                        onChange={(e) => {
-                            const n = Number.parseInt(e.target.value, 10);
-                            const ok = Number.isFinite(n) && n >= min;
-                            onPatch(ok ? { [field]: n } : {}, ok ? [] : [field]);
-                        }} />
-                </RowField>
-            ))}
+            {NUMBER_FIELDS.filter(({ field }) => hasField(kind, field)).map(({ field, key, min, empty }) => {
+                const video = field === 'max_duration' && kind?.family === 'hyperflow';
+                return (
+                    <RowField key={field} label={t(`rowEditor.fields.${key}`)} htmlFor={id(key)} hint={t(`rowEditor.limits.${video ? VIDEO_MAX_DURATION.hint : key}`)}>
+                        <input id={id(key)} type="number" min={min} step={1} className="glass-input" disabled={disabled}
+                            value={row[field] ?? ''} placeholder={String(video ? VIDEO_MAX_DURATION.empty : empty)}
+                            onChange={(e) => {
+                                const n = Number.parseInt(e.target.value, 10);
+                                const ok = Number.isFinite(n) && n >= min;
+                                onPatch(ok ? { [field]: n } : {}, ok ? [] : [field]);
+                            }} />
+                    </RowField>
+                );
+            })}
             {hasField(kind, 'license_note') && (
                 <RowField wide label={t('rowEditor.fields.licenseNote')} htmlFor={id('license')} hint={t('rowEditor.limits.licenseNote')}>
                     <input id={id('license')} type="text" className="glass-input" disabled={disabled}

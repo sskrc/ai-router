@@ -15,6 +15,13 @@ const KEY_HINTS: Record<string, string> = {
 };
 
 /**
+ * The engines that speak an API of their own, on another machine of the
+ * operator's network (new-backends-2026-11-15.md): their key goes as
+ * `X-API-Key`, and a row's URL is a private address (the router refuses a public one).
+ */
+const OWN_API_FAMILIES: ReadonlySet<string> = new Set(['tts-wrapper', 'triposr', 'hyperflow']);
+
+/**
  * Where the row runs: service, group, url, key. The service list comes from
  * the kinds table, with what each one does as its second line. The fields go
  * into the block's grid (RowBlock), so this draws no box of its own. Every
@@ -29,6 +36,7 @@ const ConnectionFields: React.FC<RowEditorProps & {
 }> = ({ row, kind, disabled, idPrefix, onPatch, serviceOptions, groups, describeGroup, onServiceChange }) => {
     const { t } = useTranslation();
     const id = (field: string) => `${idPrefix}-${field}`;
+    const ownApi = OWN_API_FAMILIES.has(kind?.family ?? '');
     return (
         <>
             <RowField label={t('rowEditor.fields.service')} htmlFor={id('service')}>
@@ -38,13 +46,13 @@ const ConnectionFields: React.FC<RowEditorProps & {
                 <GroupPicker id={id('group')} value={row.group} groups={groups} describe={describeGroup} disabled={disabled}
                     onChange={(group) => onPatch({ group })} />
             </RowField>
-            <RowField wide label={t('rowEditor.fields.url')} htmlFor={id('url')}>
+            <RowField wide label={t('rowEditor.fields.url')} htmlFor={id('url')} hint={ownApi ? t('rowEditor.url.hintPrivate') : undefined}>
                 <input id={id('url')} type="text" className="glass-input" disabled={disabled}
                     value={row.url} placeholder={kind?.url_example}
                     onChange={(e) => onPatch({ url: e.target.value })} />
             </RowField>
             <RowField wide label={<span className={styles.keyLabel}><KeyRound size={12} aria-hidden="true" /> {t('rowEditor.fields.apiKey')}</span>}
-                htmlFor={id('key')} hint={t(KEY_HINTS[kind?.service ?? ''] ?? 'rowEditor.apiKey.hint')}>
+                htmlFor={id('key')} hint={t(ownApi ? 'rowEditor.apiKey.hintXApiKey' : KEY_HINTS[kind?.service ?? ''] ?? 'rowEditor.apiKey.hint')}>
                 <input id={id('key')} type="password" autoComplete="off" className="glass-input" disabled={disabled}
                     value={row.api_key || ''}
                     // The router sends a key that is set as '' (saved as shown, it is kept).

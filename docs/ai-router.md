@@ -159,7 +159,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 | 欄 | 中身 | 既定 |
 | --- | --- | --- |
 | `models` | 使える行の id と束の名前。`"*"` で全部 | なし |
-| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`music`・`search` | なし |
+| `services` | 使えるサービスの系統: `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`upscale`・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` | なし |
 | `external_providers` | 公開 API の行 (OpenAI・Anthropic・公開のホスト) を使ってよいか。利用者のデータが外へ出る | `false` |
 | `default_class` | 要求が指定しないときのクラス: `interactive`・`user_job`・`batch` | `max_class` (書かなければ `interactive`) |
 | `max_class` | 指定してよい一番急なクラス。`default_class` は、これより急にはできない | `interactive` |

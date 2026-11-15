@@ -16,9 +16,9 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// The policy of an app that may use every kind, the new ones too.
+/// The policy of an app that may use every kind, the new ones too (`WIDE_FILES` lists them).
 fn wide() -> String {
-    WIDE_FILES.replace("\"services\": [", "\"services\": [\"video-gen\", \"mesh-gen\", ")
+    WIDE_FILES.to_string()
 }
 
 struct Rig {
@@ -89,12 +89,19 @@ async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
     assert_eq!(r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len(), 3);
 }
 
+/// A policy of an app that was given its kinds before the two new ones: `WIDE_FILES` without them.
+fn without_the_new_kinds() -> String {
+    let old = WIDE_FILES.replace("\"video-gen\", \"mesh-gen\", ", "");
+    assert_ne!(old, WIDE_FILES, "WIDE_FILES lists the new kinds");
+    old
+}
+
 /// The kinds are the token's to use or not, and a token that does not list them
 /// has no job of them; where no row of the kind is, the job is not found.
 #[tokio::test]
 async fn a_job_of_a_new_kind_needs_the_kind_in_the_policy_and_a_row() {
     let r = rig().await;
-    let narrow = r.env.token("old-app", WIDE_FILES);
+    let narrow = r.env.token("old-app", &without_the_new_kinds());
     let picture = r.env.upload(&narrow, "face.png", &png_bytes(64, 64)).await;
     for body in [json!({"kind": "mesh", "input": {"file_id": picture}}), json!({"kind": "video", "params": {"prompt": "a fox"}})] {
         let refused = r.env.post_json(&narrow, "/v1/jobs", &[], body).await;
@@ -127,7 +134,7 @@ async fn the_engines_answer_for_video_and_mesh_from_their_documented_values() {
         assert!(!text.contains(secret), "{secret} is in the answer: {text}");
     }
     // The old token has neither entry; a token with them, and no engine that answered, has them empty.
-    let narrow = r.env.token("old-app", WIDE_FILES);
+    let narrow = r.env.token("old-app", &without_the_new_kinds());
     let old = r.env.get(&narrow, "/v1/engines").await.json();
     assert!(old.get("video-gen").is_none() && old.get("mesh-gen").is_none());
     let unlearned = Env::new(json!([{"service": "triposr", "url": "http://127.0.0.1:9", "id": "mesh", "group": "g"}, {"service": "hyperflow", "url": "http://127.0.0.1:9", "id": "video", "group": "g2"}]));

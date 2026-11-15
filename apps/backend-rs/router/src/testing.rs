@@ -53,7 +53,7 @@ impl Answer {
     }
 }
 
-pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
+pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
 
 impl Env {
     /// A router over the endpoint table `rows` (a JSON array).

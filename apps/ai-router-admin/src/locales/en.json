@@ -37,6 +37,9 @@
       "unreachable": "Cannot reach the AI-Router.",
       "unexpected": "An unexpected answer came back."
     },
+    "reasons": {
+      "needs_private_address": "{{field}}: an engine of this kind is reached at a loopback or private address only. A public address is not accepted (a key makes no difference). If a TLS proxy sits in front, write its private name."
+    },
     "signIn": {
       "lead": "Managing the AI-Router needs a token with admin rights.",
       "token": "Admin token",
@@ -98,6 +101,8 @@
           "separation": "Source separation",
           "upscale": "Upscaling",
           "image-gen": "Image generation",
+          "video-gen": "Video generation",
+          "mesh-gen": "3D mesh generation",
           "music": "Music",
           "search": "Web search"
         }
@@ -265,6 +270,7 @@
       "temperature": "Temperature",
       "maxParallel": "Parallel requests",
       "confirmReads": "Confirm reads",
+      "routerMode": "llama-server router mode",
       "maxImages": "Images per request",
       "maxImageSide": "Longest side (px)",
       "maxDuration": "Longest piece (s)",
@@ -272,12 +278,14 @@
       "allowedModels": "Allowed models"
     },
     "url": {
-      "empty": "no URL"
+      "empty": "no URL",
+      "hintPrivate": "A loopback or private address only. A public address cannot be saved."
     },
     "apiKey": {
       "hint": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For an AI node's gateway, write one of that node's AI_GATEWAY_API_KEYS.",
       "hintOpenAi": "The API key the server at this row's URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key.",
       "hintAnthropic": "The API key the server at this row's URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key.",
+      "hintXApiKey": "The API key the engine at this row's URL asks for. It is sent as X-API-Key, to this URL only. Empty sends no key. A saved key is never shown; saving with the field left empty keeps it.",
       "placeholder": "empty: no authentication",
       "configured": "Configured — leave blank to keep"
     },
@@ -328,6 +336,11 @@
       "on": "Confirm",
       "off": "Do not confirm",
       "hint": "Whether users confirm what a read returns before it goes to the model."
+    },
+    "routerMode": {
+      "hint": "Set to Yes only for a llama-server started without a model (router mode). When the GPU group switches, AI-Router unloads the model. Leave it No for a cloud API.",
+      "off": "No",
+      "on": "Yes"
     },
     "contextLength": {
       "unknown": "Automatic (unknown)"
@@ -395,6 +408,18 @@
         "label": "Music generation (YuE2-Turbo)",
         "meta": "A server on another machine speaking YuE2-Turbo's API (fast, pairs, covers of a recording)"
       },
+      "tts-wrapper": {
+        "label": "Speech (wrapper)",
+        "meta": "An engine on another machine speaking the VOICEVOX / COEIROINK wrapper's API"
+      },
+      "triposr": {
+        "label": "3D mesh (TripoSR)",
+        "meta": "An engine on another machine speaking TripoSR's API (from one image)"
+      },
+      "hyperflow": {
+        "label": "Video generation (HyperFlow)",
+        "meta": "An engine on another machine speaking HyperFlow H3 Flash's API (with sound)"
+      },
       "embedding": {
         "label": "Embedding",
         "meta": "Text vectors for semantic search"
@@ -408,6 +433,7 @@
       "maxImages": "The most images one request may ask for. Empty: 4.",
       "maxImageSide": "The longest side of an image. Empty: 1024.",
       "maxDuration": "The longest piece, in seconds. Empty: 120.",
+      "maxDurationVideo": "The longest video, in seconds. Empty: 6.",
       "licenseNote": "The engine, version and licence. What may be done with the output differs between engines.",
       "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
       "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the engine's default model.",

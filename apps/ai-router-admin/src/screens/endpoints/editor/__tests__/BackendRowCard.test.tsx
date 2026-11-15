@@ -118,4 +118,41 @@ describe('BackendRowCard', () => {
             .toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
         expect(depths({ service: 'openai', url: 'http://127.0.0.1:8080/v1', group: 'gpu1', model: 'q', id: 'd', thinking: 'toggle', thinking_wire: 'chat_template_kwargs' })).toEqual([]);
     });
+
+    // new-backends-2026-11-15.md: the three engines of another machine. Their key travels as
+    // X-API-Key and is never shown again once saved; their URL is a private address; the
+    // video row's longest clip has its own default.
+    it('draws the engines of their own API with their key, their private URL and their limits', () => {
+        const rows: BackendRow[] = [
+            { service: 'tts-wrapper', url: 'http://10.0.0.5:50031', group: 'remote1', id: 't', api_key: '' },
+            { service: 'triposr', url: 'http://10.0.0.5:8000', group: 'remote1', id: 'r', api_key: '' },
+            { service: 'hyperflow', url: 'http://10.0.0.5:7861', group: 'remote1', id: 'h', api_key: '' },
+        ];
+        for (const row of rows) {
+            const html = render(row);
+            expect(html).toContain('rowEditor.apiKey.hintXApiKey');
+            expect(html).toContain('rowEditor.apiKey.configured');
+            expect(html).toContain('type="password"');
+            expect(html).toContain('rowEditor.url.hintPrivate');
+            expect(html).toContain('rowEditor.fields.licenseNote');
+            expect(html).not.toContain('rowEditor.fields.maxParallel');
+            expect(html).not.toContain('rowEditor.fields.routerMode');
+        }
+        const video = render(rows[2]);
+        expect(video).toContain('rowEditor.limits.maxDurationVideo');
+        expect(video).toContain('placeholder="6"');
+        expect(render(rows[1])).not.toContain('rowEditor.fields.maxDuration');
+        expect(render({ service: 'music-gen', url: 'http://10.0.0.5:9000', group: 'remote1', id: 'm' })).toContain('placeholder="120"');
+        expect(render({ service: 'whisper', url: 'http://127.0.0.1:8604', group: 'gpu1', id: 'w' })).not.toContain('rowEditor.url.hintPrivate');
+    });
+
+    // The llama-server in router mode is the admin's word on an openai row, and on no other.
+    it('offers router mode on an openai row alone', () => {
+        const openai: BackendRow = { service: 'openai', url: 'http://127.0.0.1:8080/v1', group: 'gpu1', model: 'q', id: 'o' };
+        expect(render(openai)).toContain('rowEditor.fields.routerMode');
+        expect(render({ ...openai, router_mode: true })).toContain('rowEditor.routerMode.on');
+        for (const service of ['ollama', 'anthropic', 'whisper', 'hyperflow']) {
+            expect(render({ ...openai, service, id: service })).not.toContain('rowEditor.fields.routerMode');
+        }
+    });
 });

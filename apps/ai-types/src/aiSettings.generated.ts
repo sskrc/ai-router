@@ -53,7 +53,7 @@ context_length?: number,
  * LLM rows: whether the model takes images, for a server that cannot be
  * asked (a hosted API). Absent = what the server says; a server that
  * says nothing takes images on a row checked for captions only
- * (`LlmClient::image_capability`).
+ * (`LlmModel::wire`, `LlmClient::image_capability`).
  */
 images?: boolean, 
 /**
@@ -112,8 +112,9 @@ max_images?: number,
  */
 max_image_side?: number, 
 /**
- * `music-gen` rows: the longest piece, in seconds, a request may ask
- * for. Absent = [`DEFAULT_MAX_MUSIC_SECONDS`].
+ * `music-gen` and `hyperflow` rows: the longest piece or clip, in seconds,
+ * a request may ask for. Absent = [`DEFAULT_MAX_MUSIC_SECONDS`] for music,
+ * [`DEFAULT_MAX_VIDEO_SECONDS`] for video.
  */
 max_duration?: number, 
 /**
@@ -131,7 +132,16 @@ license_note?: string,
  * take of the GPU and the time, and the engine lists what it has, not
  * what it is meant to be asked for.
  */
-allowed_models?: Array<string>, };
+allowed_models?: Array<string>, 
+/**
+ * `openai` rows: the server is llama.cpp's `llama-server` in router mode
+ * (started without a model: `POST /models/unload` and `GET /models`
+ * exist), so the router can ask it to let a model go. Absent = false, as
+ * today: nothing is sent, since a row of the family may as well be a
+ * cloud API, which must never be sent an unload. The admin's word, not a
+ * guess from the server (new-backends-2026-11-15.md section 1 (a)).
+ */
+router_mode?: boolean, };
 
 export type AiAssignments = { 
 /**
@@ -165,9 +175,9 @@ label?: string,
  */
 members: Array<string>, };
 
-export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding";
+export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow";
 
-export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "benchmark" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models";
+export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "benchmark" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
 
 export type Purpose = "chat" | "caption" | "subtitle_translation";
 
@@ -183,7 +193,9 @@ fields: Array<RowField>,
 can_pull: boolean, 
 /**
  * Switching its GPU group lets go of its model (`/api/ai/unload`, or
- * Ollama's `keep_alive: 0`).
+ * Ollama's `keep_alive: 0`). A line of the family: whether a row of it
+ * does is [`Self::unloads`], which an `openai` row's `router_mode` will
+ * change (new-backends-2026-11-15.md L1).
  */
 can_unload: boolean, 
 /**
@@ -216,7 +228,7 @@ thinking_levels: Array<ThinkingLevel>,
 url_example: string, model_example?: string, };
 
 /** The services an endpoint row may name (`deploy/ai-services.json`). */
-export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'embedding'] as const;
+export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'embedding'] as const;
 
 export type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];
 
@@ -269,6 +281,7 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "thinking_level",
       "thinking_levels",
       "thinking_wire",
+      "router_mode",
       "max_parallel",
       "benchmark"
     ],
@@ -469,6 +482,53 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": false,
+    "benchmark_by_default": false,
+    "purposes": [],
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "tts-wrapper",
+    "family": "tts-wrapper",
+    "fields": [
+      "benchmark",
+      "license_note"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "benchmark_by_default": false,
+    "purposes": [],
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "triposr",
+    "family": "triposr",
+    "fields": [
+      "license_note"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "benchmark_by_default": false,
+    "purposes": [],
+    "default_group": "gpu1",
+    "thinking_wires": [],
+    "thinking_levels": [],
+    "url_example": ""
+  },
+  {
+    "service": "hyperflow",
+    "family": "hyperflow",
+    "fields": [
+      "license_note",
+      "max_duration"
+    ],
+    "can_pull": false,
+    "can_unload": true,
     "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",

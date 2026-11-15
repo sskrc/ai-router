@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import type { ReactElement } from 'react';
-import { AudioLines, AudioWaveform, Binary, Cloud, ImagePlus, Images, Music, ScanFace, ScanText, Server, Volume2 } from 'lucide-react';
+import { AudioLines, AudioWaveform, Binary, Box, Clapperboard, Cloud, ImagePlus, Images, Music, ScanFace, ScanText, Server, Volume2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Family } from '@sskrc/ai-router-types/aiSettings';
 
@@ -15,6 +15,9 @@ const FAMILY_ICON: Record<Family, LucideIcon> = {
     'music-gen': Music,
     'yue2-turbo': Music,
     'embedding': Binary,
+    'tts-wrapper': Volume2,
+    'triposr': Box,
+    'hyperflow': Clapperboard,
 };
 
 /** The three ai-worker services do different things, so they get their own; hosted APIs get a cloud. */
