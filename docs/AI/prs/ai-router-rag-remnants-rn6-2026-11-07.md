@@ -1,6 +1,6 @@
 # RN6: 利用者・グループ・Python のプロジェクト・バイナリ・試験の名前 (2026-11-07)
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の RN6・§1・RN13 の ⑨。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN6・§1・RN13 の ⑨。
 
 ## 利用者・グループ・ユニット・nftables の表: 替えなかった (方針の前提が既に成り立っている)
 

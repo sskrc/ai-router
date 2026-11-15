@@ -1,8 +1,10 @@
 # run_code の今と、置き換えに使える OSS (2026-11-07)
 
+> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/open/chat-product-split-remaining-2026-11-15.md) が持つ。
+
 利用者の問い (11-07): RAG-System のときにあった `run_code` は、ai-chat の方針に入っているか。`run_code` と同じか、それより良い OSS があれば、それでもよい。
 
-この文書は事実だけを書く。どうするかは [chat-product-split-2026-11-07.md](../../plan/open/chat-product-split-2026-11-07.md) が持つ。
+この文書は事実だけを書く。どうするかは [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) が持つ。
 
 ## 1. 今の run_code
 

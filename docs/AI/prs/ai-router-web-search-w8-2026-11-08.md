@@ -1,6 +1,6 @@
 # Anthropic の行に途中の `system` を位置のまま送る (段 W8、2026-11-08)
 
-方針は [ai-router-web-search-2026-11-07.md](../plan/open/ai-router-web-search-2026-11-07.md) の W8。途中の `system` を受けるようにした段は [ai-router-web-search-w7-2026-11-08.md](ai-router-web-search-w7-2026-11-08.md) (特に「署名との関係」)、サーバー側の `web_search` は [ai-router-web-search-w2-2026-11-07.md](ai-router-web-search-w2-2026-11-07.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「途中の `system`」。
+方針は [ai-router-web-search-2026-11-07.md](../plan/done/ai-router-web-search-2026-11-07.md) の W8。途中の `system` を受けるようにした段は [ai-router-web-search-w7-2026-11-08.md](ai-router-web-search-w7-2026-11-08.md) (特に「署名との関係」)、サーバー側の `web_search` は [ai-router-web-search-w2-2026-11-07.md](ai-router-web-search-w2-2026-11-07.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「途中の `system`」。
 
 **結論**: 途中の `role: "system"` を受ける Anthropic の行 (本家の API で、Anthropic の文書が挙げるモデル) には、`system` のメッセージを位置のまま送る。turn-scoped のものは `clear_at` を付けたまま、言わなくなった後も同じ位置に送る (beta の見出しつき)。前のメッセージを書き換えないので、最上位の `system` は要求ごとに変わらず、思考は外さない。ほかの行は W7 のまま (最上位の `system` に足し、合わなくなる思考は外す)。
 

@@ -1,6 +1,6 @@
 # router が拡張の綴りを `ai_router_client::extensions` から読む (段 L2c、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §9 の L2。前の段は [chat-product-split-l2a-2026-11-08.md](chat-product-split-l2a-2026-11-08.md) (`ai-router-client::extensions` に拡張の綴りを置いた)。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「拡張の見出し」。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §9 の L2。前の段は [chat-product-split-l2a-2026-11-08.md](chat-product-split-l2a-2026-11-08.md) (`ai-router-client::extensions` に拡張の綴りを置いた)。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「拡張の見出し」。
 
 L2a の後、拡張の見出しの綴り (`x-ai-priority`・`x-ai-window`・`x-ai-end-user`・`x-ai-prefer-row`・`x-ai-wait-events`・`x-ai-row`・`x-ai-class`・`ai_router_wait`) は、`ai-router-client` の `extensions` と `router/src` の 2 か所に文字で書かれていた。片方だけ変えるとずれるので、L2a は `router/src/client_tests.rs` の試験で突き合わせるだけにしてあった。L2c で router が `extensions` の定数を読むようにし、綴りを 1 か所にした。
 

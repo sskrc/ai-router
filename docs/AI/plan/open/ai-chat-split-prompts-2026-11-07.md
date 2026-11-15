@@ -1,12 +1,14 @@
 # ai-chat の分割と関連の方針: 実行するエージェントへのプロンプト (2026-11-07)
 
+> 2026-11-15: 束のうち、残っているのは T-V1 (V1: 安全の最終再点検。利用者の指示で自動では実行しない。進捗は [chat-product-split-remaining-2026-11-15.md](chat-product-split-remaining-2026-11-15.md))。ほかの束の段は全部 ✅ (T-V2 は 2026-11-15 に済んだ)。
+
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../done/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
 次の 3 つの方針の段を、別のエージェント (Claude Code のセッション) に実行させるためのプロンプト。
 
-- [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md): AI-Router から RAG-System の名残を取る (段 RN1〜RN12)
-- [ai-router-web-search-2026-11-07.md](ai-router-web-search-2026-11-07.md): Web 検索を AI-Router のサービスにする (段 W1〜W6)
-- [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md): チャットを ai-chat として分ける (段 R・L・C・B・K・P・G・D・I・S・A・V)
+- [ai-router-rag-remnants-2026-11-07.md](../done/ai-router-rag-remnants-2026-11-07.md): AI-Router から RAG-System の名残を取る (段 RN1〜RN12)
+- [ai-router-web-search-2026-11-07.md](../done/ai-router-web-search-2026-11-07.md): Web 検索を AI-Router のサービスにする (段 W1〜W6)
+- [chat-product-split-2026-11-07.md](../done/chat-product-split-2026-11-07.md): チャットを ai-chat として分ける (段 R・L・C・B・K・P・G・D・I・S・A・V)
 
 形は [ai-router-sonnet-prompts-2026-11-01.md](../done/ai-router-sonnet-prompts-2026-11-01.md) に倣った。違いは、1 つの**親のセッション**が段の順番を管理し、段を**サブエージェント (子)** に分けて実行させる点である。
 

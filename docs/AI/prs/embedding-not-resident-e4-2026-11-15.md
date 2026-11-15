@@ -1,6 +1,6 @@
 # 埋め込みを常駐から外す E4 (セットアップ)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の §4.7 と §7 の E4、
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の §4.7 と §7 の E4、
 サービスの契約は [E1・E2 の記録](embedding-not-resident-e1-e2-2026-11-15.md)。2026-11-15。
 `ai-embedding.service` を `embedding_service` の実行に替え、**埋め込みサーバーの鍵を廃止**した (利用者の決め 2)。
 dev のコンテナには触っていない (E6)。まだ配備していない。

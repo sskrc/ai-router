@@ -1,6 +1,6 @@
 # AI-Router の仮置きのファイルを、チャットの置き場と同じ水準にした (段 V1a、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の V1 の行 (C4 の注記) と §4 の「チャットのファイル」。手本は C4 でチャットサーバーが作り直し、レビューを経て直した置き場 (`chat/apps/backend-rs/server/src/{files.rs,file_api.rs,schema.sql}`、記録 [chat-product-split-c4-2026-11-08.md](chat-product-split-c4-2026-11-08.md))。C4 のレビュー (読むだけの子) が、AI-Router の `router/src/files.rs` にも同じ形の問題を見つけたので、チャットで直した方法を AI-Router の置き場に当てた。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の V1 の行 (C4 の注記) と §4 の「チャットのファイル」。手本は C4 でチャットサーバーが作り直し、レビューを経て直した置き場 (`chat/apps/backend-rs/server/src/{files.rs,file_api.rs,schema.sql}`、記録 [chat-product-split-c4-2026-11-08.md](chat-product-split-c4-2026-11-08.md))。C4 のレビュー (読むだけの子) が、AI-Router の `router/src/files.rs` にも同じ形の問題を見つけたので、チャットで直した方法を AI-Router の置き場に当てた。
 
 AI-Router の置き場の用途は、ジョブと文字起こしの入出力の仮置きだけ (§4)。それでも、持ち主の間の隔たり・容量・期限は、チャットの置き場と同じ水準にした。`/v1/files` の API の形・誤りのコード・TTL の既定・方針の欄 (`files_bytes`・`files_ttl_seconds`) の意味は変えていない。`ai-router-client` も変えていない。
 

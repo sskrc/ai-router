@@ -1,6 +1,6 @@
 # Release `v0.5.0` を切った: 新しいバックエンド 3 系統と router_mode のアンロードの版 (2026-11-15)
 
-方針 [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §4 の R1 の行。入っているものは各段の記録 ([P0a](new-backends-p0a-2026-11-15.md)・[P0b](new-backends-p0b-2026-11-15.md)・[L1](new-backends-l1-2026-11-15.md)・[T1](new-backends-t1-2026-11-15.md)・[M1](new-backends-m1-2026-11-15.md)・[V1](new-backends-v1-2026-11-15.md)・[D](new-backends-d-2026-11-15.md))、前の Release の切り方は [chat-product-split-release-v0-4-0-2026-11-14.md](chat-product-split-release-v0-4-0-2026-11-14.md)。
+方針 [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §4 の R1 の行。入っているものは各段の記録 ([P0a](new-backends-p0a-2026-11-15.md)・[P0b](new-backends-p0b-2026-11-15.md)・[L1](new-backends-l1-2026-11-15.md)・[T1](new-backends-t1-2026-11-15.md)・[M1](new-backends-m1-2026-11-15.md)・[V1](new-backends-v1-2026-11-15.md)・[D](new-backends-d-2026-11-15.md))、前の Release の切り方は [chat-product-split-release-v0-4-0-2026-11-14.md](chat-product-split-release-v0-4-0-2026-11-14.md)。
 
 利用者の許可 (親のエージェントを通して): このリポジトリのタグ `v0.5.0` を打つこと・GitHub Release `v0.5.0` を作ること・資産を載せること。ほかのリポジトリ・秘密・設定には触れていない (ai-chat と RAG-System は `git archive` の写しを読んだだけ)。crates.io と npm には出していない。進捗表の ✅ は付けていない (親が付ける)。
 

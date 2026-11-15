@@ -424,7 +424,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 #### サーバー側の web_search
 
-Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の Web 検索のツールを標準の形で宣言すると、AI-Router が検索を動かします (段 W2。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §2、記録は [ai-router-web-search-w2-2026-11-07.md](AI/prs/ai-router-web-search-w2-2026-11-07.md))。Claude Code などのエージェントの CLI は、この宣言を出します ([エージェントの CLI を向ける](#エージェントの-cli-を向ける))。宣言しない要求は今までどおりです。OpenAI の形 (`/v1/chat/completions`) には、標準のサーバー側の検索の道具が無いので、ありません。
+Anthropic の形の要求 (`POST /v1/messages`) が `tools` に Anthropic の Web 検索のツールを標準の形で宣言すると、AI-Router が検索を動かします (段 W2。方針は [ai-router-web-search-2026-11-07.md](AI/plan/done/ai-router-web-search-2026-11-07.md) の §2、記録は [ai-router-web-search-w2-2026-11-07.md](AI/prs/ai-router-web-search-w2-2026-11-07.md))。Claude Code などのエージェントの CLI は、この宣言を出します ([エージェントの CLI を向ける](#エージェントの-cli-を向ける))。宣言しない要求は今までどおりです。OpenAI の形 (`/v1/chat/completions`) には、標準のサーバー側の検索の道具が無いので、ありません。
 
 ```json
 "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}]
@@ -517,7 +517,7 @@ claude
 
 Anthropic の WebSearch と違うところは、前の節の「Anthropic と違うところ」のとおりです: どの版も直に呼ぶ (`allowed_callers` は `direct` として扱う)・`response_inclusion` は読んで捨てる・引用 (`citations`) は付けない・`encrypted_content` は AI-Router の鍵で封じたもので Anthropic と持ち運べない。
 
-**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/open/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router のチャットの組み込み先 (チャットサーバー `sskrc/ai-chat` の側の話) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/open/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
+**Open Design** は、手元のコーディングエージェントの CLI (Claude Code・Codex・Cursor Agent・Gemini CLI・OpenCode・Qwen Code・GitHub Copilot CLI) を見つけて、生成のエンジンとして動かします。CLI が無ければ、利用者の鍵で Anthropic の API に落ちます ([調査](AI/research/done/web-search-for-callers-2026-11-07.md)の §1)。自前のエージェントを持つので、AI-Router のチャットの組み込み先 (チャットサーバー `sskrc/ai-chat` の側の話) ではありません。AI-Router を使うなら、Open Design が動かす CLI を、上の形で AI-Router に向けます。Claude Code なら `ANTHROPIC_BASE_URL` と `ANTHROPIC_AUTH_TOKEN` です。**Open Design の側で、その環境変数をどう渡すかは確かめていません** (Open Design を動かしていないため。設定の名前は書きません)。Codex など OpenAI の Responses API を使う CLI は、AI-Router がその API を持たないので、つなげません ([方針](AI/plan/done/ai-router-web-search-2026-11-07.md)の §2 の「OpenAI 互換」)。
 
 ### POST /v1/embeddings
 
@@ -705,7 +705,7 @@ AI ワーカーの API (`/api/ai/ocr`・`faces`・`embed`・`encode-text`) を�
 
 ### Web 検索 (POST /v1/search)
 
-この機械の SearXNG (`[search] searxng_url`) で Web を検索します (段 W1。方針は [ai-router-web-search-2026-11-07.md](AI/plan/open/ai-router-web-search-2026-11-07.md) の §1)。独自の API です。SearXNG は表の行ではなく、GPU も使わないので、順番待ちを通りません。トークンの方針の `services` に `search` があるトークンだけが使えます。
+この機械の SearXNG (`[search] searxng_url`) で Web を検索します (段 W1。方針は [ai-router-web-search-2026-11-07.md](AI/plan/done/ai-router-web-search-2026-11-07.md) の §1)。独自の API です。SearXNG は表の行ではなく、GPU も使わないので、順番待ちを通りません。トークンの方針の `services` に `search` があるトークンだけが使えます。
 
 ```
 POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja",

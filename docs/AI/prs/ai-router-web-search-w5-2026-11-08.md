@@ -1,6 +1,6 @@
 # 実機の確認 (段 W5・W6、2026-11-08): `ai-router-dev` の作り直しと、Web 検索・Claude Code の確かめ
 
-方針は [ai-router-web-search-2026-11-07.md](../plan/open/ai-router-web-search-2026-11-07.md) の W5・W6。元の調査は [web-search-for-callers-2026-11-07.md](../research/open/web-search-for-callers-2026-11-07.md) の §1 (エージェントの CLI を向ける話)。先の段は [W1](ai-router-web-search-w1-2026-11-07.md)・[W2](ai-router-web-search-w2-2026-11-07.md)・[W3](ai-router-web-search-w3-2026-11-08.md)。dev の作り直しの手順は [ai-router-rag-remnants-rn11-2026-11-07.md](ai-router-rag-remnants-rn11-2026-11-07.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「エージェントの CLI を向ける」。
+方針は [ai-router-web-search-2026-11-07.md](../plan/done/ai-router-web-search-2026-11-07.md) の W5・W6。元の調査は [web-search-for-callers-2026-11-07.md](../research/done/web-search-for-callers-2026-11-07.md) の §1 (エージェントの CLI を向ける話)。先の段は [W1](ai-router-web-search-w1-2026-11-07.md)・[W2](ai-router-web-search-w2-2026-11-07.md)・[W3](ai-router-web-search-w3-2026-11-08.md)。dev の作り直しの手順は [ai-router-rag-remnants-rn11-2026-11-07.md](ai-router-rag-remnants-rn11-2026-11-07.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「エージェントの CLI を向ける」。
 
 **結論**: インストーラと、サーバー側の `web_search` (標準の SDK) は、実機で通った。**Claude Code (2.1.319) は、AI-Router に最初の要求の時点で `400 invalid_message` で落ちる** (AI-Router の側の未対応。直していない)。落ちる要求を中継で直して通すと、WebSearch は動いた。W5 は一部 (4 が通っていない) なので ✅ は付けない。
 

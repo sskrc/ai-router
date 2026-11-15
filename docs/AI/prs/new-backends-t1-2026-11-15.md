@@ -1,6 +1,6 @@
 # tts-wrapper (VOICEVOX・COEIROINK のラッパー) の中身 (段 T1)
 
-方針は [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §1 (b) と §4 の T1、骨と埋める場所は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)、事実は [同名の調査](../research/open/new-backends-2026-11-15.md)。2026-11-15。進捗表の ✅ は付けない (親が付ける)。実エンジン (VOICEVOX・COEIROINK・ラッパー) は一切起動していない。試験は模擬のラッパーだけ。
+方針は [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §1 (b) と §4 の T1、骨と埋める場所は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)、事実は [同名の調査](../research/done/new-backends-2026-11-15.md)。2026-11-15。進捗表の ✅ は付けない (親が付ける)。実エンジン (VOICEVOX・COEIROINK・ラッパー) は一切起動していない。試験は模擬のラッパーだけ。
 
 ## 変えたもの
 

@@ -1,6 +1,6 @@
 # 互換 API が `messages` の途中の `role: "system"` を受ける (段 W7、2026-11-08)
 
-方針は [ai-router-web-search-2026-11-07.md](../plan/open/ai-router-web-search-2026-11-07.md) の W7。W5 の残り (4: Claude Code) を閉じる段で、W5 の記録は [ai-router-web-search-w5-2026-11-08.md](ai-router-web-search-w5-2026-11-08.md)。サーバー側の `web_search` は [W2](ai-router-web-search-w2-2026-11-07.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「途中の `system`」と「エージェントの CLI を向ける」。
+方針は [ai-router-web-search-2026-11-07.md](../plan/done/ai-router-web-search-2026-11-07.md) の W7。W5 の残り (4: Claude Code) を閉じる段で、W5 の記録は [ai-router-web-search-w5-2026-11-08.md](ai-router-web-search-w5-2026-11-08.md)。サーバー側の `web_search` は [W2](ai-router-web-search-w2-2026-11-07.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「途中の `system`」と「エージェントの CLI を向ける」。
 
 **結論**: AI-Router の Anthropic 互換 API (`POST /v1/messages`) が、`messages` の途中の `role: "system"` を、Anthropic の取り決め (Mid-conversation system messages) に沿って受ける。OpenAI 互換・Ollama の行には同じ位置に、Anthropic の行には最上位の `system` に写し、写したことで署名が合わなくなる思考は送らない。dev で、Claude Code 2.1.319 が中継なしで最初の要求から答えまで通り、WebSearch も動いた。
 

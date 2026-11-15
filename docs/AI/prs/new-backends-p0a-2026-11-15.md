@@ -1,6 +1,6 @@
 # 新しいバックエンド 3 系統の契約と骨 (段 P0a)
 
-方針は [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §2 と §4 の P0a、事実は [同名の調査](../research/open/new-backends-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。
+方針は [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §2 と §4 の P0a、事実は [同名の調査](../research/done/new-backends-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。
 
 ## 足した公開面 (`contract/`・`router/client/`。あとの段は変えない)
 

@@ -1,6 +1,6 @@
 # AI サービスの入力の道を、預ける道と同じ縛りで読むようにした (段 V1b、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の V1 の行。前の段 V1a ([chat-product-split-v1a-2026-11-08.md](chat-product-split-v1a-2026-11-08.md)) は `POST /v1/files` の道を、チャットの置き場 (C4) と同じ水準にした。その「残したこと」に挙げた 4 つを直した: 要求が運ぶファイル (`inputs::read_form`) の multipart、一時の領域をトークン 1 つが全部取れること、持ち主の行の数に上限が無いこと、`GET /v1/files` の `has_more`。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の V1 の行。前の段 V1a ([chat-product-split-v1a-2026-11-08.md](chat-product-split-v1a-2026-11-08.md)) は `POST /v1/files` の道を、チャットの置き場 (C4) と同じ水準にした。その「残したこと」に挙げた 4 つを直した: 要求が運ぶファイル (`inputs::read_form`) の multipart、一時の領域をトークン 1 つが全部取れること、持ち主の行の数に上限が無いこと、`GET /v1/files` の `has_more`。
 
 API の形・誤りのコード・TTL・トークンの欄の意味は変えていない。足したのは設定 2 つ (`[files] spool_mb_per_token`・`files_per_owner`) と、`upload_idle_seconds` の効く範囲。`router.db` のスキーマは変えていない (V1a の形のまま)。`ai-router-client` も変えていない。
 

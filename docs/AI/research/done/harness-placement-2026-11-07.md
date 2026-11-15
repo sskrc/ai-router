@@ -1,8 +1,10 @@
 # チャットのハーネスは AI-Router の中に要るか: 今の結び付き (2026-11-07)
 
+> 2026-11-15: この調査から出た修正 (方針 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) の K1・K2・I1 など) は入ったので、`done/` に移した。方針の残り (V1) は [chat-product-split-remaining-2026-11-15.md](../../plan/open/chat-product-split-remaining-2026-11-15.md) が持つ。
+
 利用者の問い (11-07): RAG-System と AI-Router は分けた。だが、チャットのハーネスまで AI-Router が出す必要があるのか。一方で、同じチャットを複数のサービスで使いたいのは変わらない。
 
-この文書は事実だけを書く。どこに置くかの判断は方針の文書 [chat-product-split-2026-11-07.md](../../plan/open/chat-product-split-2026-11-07.md) が持つ。
+この文書は事実だけを書く。どこに置くかの判断は方針の文書 [chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md) が持つ。
 
 ## 1. 今の置き場所と大きさ
 
@@ -38,7 +40,7 @@
 
 ## 4. セキュリティの見直しの指摘の出どころ
 
-[ai-router-security-review-2026-11-01.md](../done/ai-router-security-review-2026-11-01.md) の 27 件を、出どころで分けた。
+[ai-router-security-review-2026-11-01.md](ai-router-security-review-2026-11-01.md) の 27 件を、出どころで分けた。
 
 | 出どころ | 件 | 番号 |
 | --- | --- | --- |

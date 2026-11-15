@@ -1,6 +1,6 @@
 # 埋め込みを常駐から外す E6 (dev での実機の確認と実測)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の §7 の E6 と §8 (リスク)、前の段は
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の §7 の E6 と §8 (リスク)、前の段は
 [E1・E2](embedding-not-resident-e1-e2-2026-11-15.md)・[E3a・E3b](embedding-not-resident-e3ab-2026-11-15.md)・
 [E3c](embedding-not-resident-e3c-2026-11-15.md)・[E4](embedding-not-resident-e4-2026-11-15.md)・
 [E5](embedding-not-resident-e5-2026-11-15.md)。dev の作り直しの手順は [ai-router-dev-rebuild-2026-11-09.md](ai-router-dev-rebuild-2026-11-09.md)。

@@ -1,6 +1,6 @@
 # llama.cpp のアンロード (段 L1)
 
-方針は [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §1 (a) と §4 の L1、事実は [同名の調査](../research/open/new-backends-2026-11-15.md) の §4、入口は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。
+方針は [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §1 (a) と §4 の L1、事実は [同名の調査](../research/done/new-backends-2026-11-15.md) の §4、入口は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。
 
 ## 変えたこと
 

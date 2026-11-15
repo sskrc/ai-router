@@ -13,7 +13,7 @@
 | AI-Router (`sskrc/ai-router`) | `~/Desktop/ai-router` | `1e5de53` | **0.2.0** (Release `v0.1.0`・`sskrc-ui-kit-0.2.0.tgz`・152,392 バイト)。0.3.0 の `container` は取り込んでいない |
 | RAG-System | `~/Desktop/RAG-System-2` | `607614c9` (作業ツリーに他の子の未コミットの変更がある。`apps/frontend-web` には無い) | 0.3.0 (ai-chat と同じ tarball) |
 
-数え方: 行数は `wc -l`。import は `@sskrc/ui-kit` を名指す文を、試験と設定 (`vite.config.ts`・`eslint.config.js`・`package.json`) を分けて数えた。「閉包」は、実際の `import` と CSS の `@import` を相対パスで辿って得たファイルの集合 (道具は調査の間だけ使った使い捨て)。AI-Router の `chat/` は ai-chat への分離のあとの凍結した写しで、A1 で消す予定のため ([chat-product-split-2026-11-07.md](../../plan/open/chat-product-split-2026-11-07.md))、数に入れない (参考に 71 参照・44 ファイルが同じ形で ui-kit を読んでいる)。
+数え方: 行数は `wc -l`。import は `@sskrc/ui-kit` を名指す文を、試験と設定 (`vite.config.ts`・`eslint.config.js`・`package.json`) を分けて数えた。「閉包」は、実際の `import` と CSS の `@import` を相対パスで辿って得たファイルの集合 (道具は調査の間だけ使った使い捨て)。AI-Router の `chat/` は ai-chat への分離のあとの凍結した写しで、A1 で消す予定のため ([chat-product-split-2026-11-07.md](../../plan/done/chat-product-split-2026-11-07.md))、数に入れない (参考に 71 参照・44 ファイルが同じ形で ui-kit を読んでいる)。
 
 ## 1. ui-kit の全部の中身
 

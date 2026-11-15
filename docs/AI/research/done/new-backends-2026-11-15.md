@@ -1,6 +1,8 @@
 # 新しいバックエンド 4 つの調査 (HyperFlow・TripoSR・VOICEVOX/COEIROINK・llama.cpp のアンロード)
 
-利用者が `docs/NewBackends/` に置いた仕様 4 つを、AI-Router の今の仕組みに当てて読んだ記録。**事実だけ**で、直し方は [new-backends-2026-11-15.md](../../plan/open/new-backends-2026-11-15.md) (方針) に書く。2026-11-15。
+> 2026-11-15: この調査から出た修正 (方針 [new-backends-2026-11-15.md](../../plan/done/new-backends-2026-11-15.md) の全段) は全部入ったので、`done/` に移した。別の PC の実エンジンでの確認と、そこで見つかる不具合の修正は、利用者の指示で行わないことにした (実エンジンでの確認は未実施。各段の記録の「見られなかったこと」に書いてある)。
+
+利用者が `docs/NewBackends/` に置いた仕様 4 つを、AI-Router の今の仕組みに当てて読んだ記録。**事実だけ**で、直し方は [new-backends-2026-11-15.md](../../plan/done/new-backends-2026-11-15.md) (方針) に書く。2026-11-15。
 読んだコードは `~/Desktop/ai-router` の `main` (A3 の未コミットの変更は見ていない)。読んでいない所は末尾にまとめる。
 
 ## 1. 言葉

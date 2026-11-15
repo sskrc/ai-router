@@ -1,6 +1,6 @@
 # LLM の口を `llm-wire` に切り出した (段 L1、2026-11-07)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §2・§6 と L1。元の調査は [harness-placement-2026-11-07.md](../research/open/harness-placement-2026-11-07.md) の §2 (ハーネスが中の部品を直に使う所) と [ai-router-split-coupling-2026-11-02.md](../research/open/ai-router-split-coupling-2026-11-02.md)。Release の crate の形は [repo-split-2026-11-02.md](repo-split-2026-11-02.md) に倣った。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §2・§6 と L1。元の調査は [harness-placement-2026-11-07.md](../research/done/harness-placement-2026-11-07.md) の §2 (ハーネスが中の部品を直に使う所) と [ai-router-split-coupling-2026-11-02.md](../research/open/ai-router-split-coupling-2026-11-02.md)。Release の crate の形は [repo-split-2026-11-02.md](repo-split-2026-11-02.md) に倣った。
 
 チャットサーバー (別のリポジトリの ai-chat) が、`ai-router-core` の順番待ちの部品 (`arbiter`・`llm_slots`・`row_choice`・`gpu_group`・`ai_service_client`・`ai_backends`) に頼らずに、LLM の API の口だけを Release の crate として読めるようにする段。
 

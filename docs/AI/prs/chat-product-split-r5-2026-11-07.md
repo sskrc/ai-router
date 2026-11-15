@@ -2,7 +2,7 @@
 
 読むだけの子のレビュー (試験 5 回で揺れなし。規則が前と同じこと・要求の中でサーバーに聞かないこと・鮮度・束・番人は問題なし) の指摘を直してからコミットした。直したのは、llama-server の `tools` の読み方 (片方だけの組は分からない)・互換 API の画像の関門 (表の値だけを読んでいた)・答えを持つ行の比べ方・モデルの無い行を巡回ごとに尋ねること・`/props` の窓の 0・同じ形の型が 2 つあったこと・文書の不正確。
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §2 (サブエージェントに渡す行) と R5。前の段は [chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md) (R4 の「残したこと」の 1 つ目を解く)・[chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)。巡回の形は [ai-router-engine-info-2026-11-01.md](ai-router-engine-info-2026-11-01.md) (`engine_info::warm`) に倣った。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「GET /v1/models」と「GET /v1/capabilities」。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §2 (サブエージェントに渡す行) と R5。前の段は [chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md) (R4 の「残したこと」の 1 つ目を解く)・[chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)。巡回の形は [ai-router-engine-info-2026-11-01.md](ai-router-engine-info-2026-11-01.md) (`engine_info::warm`) に倣った。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「GET /v1/models」と「GET /v1/capabilities」。
 
 チャットサーバーが互換 API だけを見て動く (C2) ための段。ハーネスは、行の窓・画像・思考を、行のサーバーの答え (`ModelFacts`) と表の値から欄ごとの決まりで決めて呼ぶが、`/v1/models`・`/v1/capabilities` は表の値だけを返していた。管理者が欄を空けた Ollama・llama-server の行では、ハーネスは分かっているのに答えは null だった。ツールを呼べるかは、だれも調べていなかった。
 

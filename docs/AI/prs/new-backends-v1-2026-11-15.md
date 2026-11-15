@@ -1,6 +1,6 @@
 # 動画 (HyperFlow H3 Flash) のジョブ (段 V1)
 
-方針は [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §1 (d) と §4 の V1、事実は [同名の調査](../research/open/new-backends-2026-11-15.md)、骨は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。★の段なので push せず、写しでコミットしたまま返す。
+方針は [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §1 (d) と §4 の V1、事実は [同名の調査](../research/done/new-backends-2026-11-15.md)、骨は [new-backends-p0a-2026-11-15.md](new-backends-p0a-2026-11-15.md)。2026-11-15。進捗表の ✅ はここでは付けない (親が付ける)。★の段なので push せず、写しでコミットしたまま返す。
 
 ## 変えたもの
 

@@ -1,6 +1,6 @@
 # D1: チャットのリポジトリ `sskrc/ai-chat` を作った (2026-11-09)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §6 (「チャットのリポジトリ」「ほかのリポジトリから読むもの」「分ける手順」「配布」) と D1 の行。手順の先例は [repo-split-2026-11-02.md](repo-split-2026-11-02.md) (AI-Router を RAG-System から分けた) と [ai-router-rag-remnants-rn9-2026-11-07.md](ai-router-rag-remnants-rn9-2026-11-07.md) (ui-kit を分けた)。取る AI-Router の資産は [ai-router-release-v0.3.0-2026-11-09.md](ai-router-release-v0.3.0-2026-11-09.md)。ai-chat の側の詳しい記録は、そのリポジトリの `docs/AI/prs/ai-chat-repo-2026-11-09.md` (<https://github.com/sskrc/ai-chat/blob/main/docs/AI/prs/ai-chat-repo-2026-11-09.md>)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §6 (「チャットのリポジトリ」「ほかのリポジトリから読むもの」「分ける手順」「配布」) と D1 の行。手順の先例は [repo-split-2026-11-02.md](repo-split-2026-11-02.md) (AI-Router を RAG-System から分けた) と [ai-router-rag-remnants-rn9-2026-11-07.md](ai-router-rag-remnants-rn9-2026-11-07.md) (ui-kit を分けた)。取る AI-Router の資産は [ai-router-release-v0.3.0-2026-11-09.md](ai-router-release-v0.3.0-2026-11-09.md)。ai-chat の側の詳しい記録は、そのリポジトリの `docs/AI/prs/ai-chat-repo-2026-11-09.md` (<https://github.com/sskrc/ai-chat/blob/main/docs/AI/prs/ai-chat-repo-2026-11-09.md>)。
 
 利用者の許可 (2026-11-09、親のエージェントを通して): 非公開のリポジトリ `sskrc/ai-chat` を作ること・その `main` を push すること・AI-Router の `v0.3.0` と ui-kit の `v0.1.0` の Release から資産を取ること。**許可の外で、していないこと**: ai-chat のタグと Release (v0.1.0 を含む)・ほかのリポジトリへの push (このリポジトリの記録の push を除く)・既存のタグと Release の変更・force push・このリポジトリの `chat/` の削除 (A1)。
 

@@ -1,6 +1,6 @@
 # RN4: 環境変数 `RAG_*` を `AI_ROUTER_*` にした (2026-11-07)
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の RN4・§1。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN4・§1。
 
 ## 何を変えたか
 

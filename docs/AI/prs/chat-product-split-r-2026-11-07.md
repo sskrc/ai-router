@@ -2,7 +2,7 @@
 
 読むだけの子のレビュー (公式の SDK の実物の確認・試験 15 回で揺れなし) の指摘を直してからコミットした。直したのは、前の行の覚え (トークンごとの上限と、答えたあとに覚える)・利用者の名の決まりを 1 つに・本文の欄を断らない・`X-AI-Prefer-Row` の説明・束の `external` の計算を 1 か所に。
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §2 と R1〜R4。元の調査は [harness-placement-2026-11-07.md](../research/open/harness-placement-2026-11-07.md) の §2・§3 (互換 API の呼び手が得られないもの 3 つ)。互換 API の元の記録は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「拡張の見出し」。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §2 と R1〜R4。元の調査は [harness-placement-2026-11-07.md](../research/done/harness-placement-2026-11-07.md) の §2・§3 (互換 API の呼び手が得られないもの 3 つ)。互換 API の元の記録は [ai-router-compat-api-2026-11-01.md](ai-router-compat-api-2026-11-01.md)、思考の署名は [anthropic-thinking-signature-tool-search-2026-10-28.md](anthropic-thinking-signature-tool-search-2026-10-28.md)。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「拡張の見出し」。
 
 チャットサーバーが AI-Router の互換 API の最初の呼び手になる (C2) ための段。ハーネスが今プロセスの中で使っている `slot_user`・`choose_member`・`slot_wait` に当たるものを、見出しで外から使えるようにした。見出しの無い要求は、今までどおりに扱う。
 

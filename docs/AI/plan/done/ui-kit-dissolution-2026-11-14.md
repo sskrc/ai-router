@@ -1,7 +1,7 @@
 # ui-kit を解体する (2026-11-14)
 
 元の調査: [ui-kit-usage-2026-11-14.md](../../research/done/ui-kit-usage-2026-11-14.md) (ui-kit の中身・製品ごとの import・閉包の規模・アプリ固有の知識・配る仕組み・難所の事実)。この文書の数は、すべてそこから引く。
-関連: チャット製品の分離の方針 [chat-product-split-2026-11-07.md](../open/chat-product-split-2026-11-07.md) (ui-kit を「3 製品の共通の部品」とした記述が残る。U7 で直す)・ui-kit を分けた経緯 [ai-router-rag-remnants-2026-11-07.md](../open/ai-router-rag-remnants-2026-11-07.md) (U-1・RN9)。RAG-System 側の FM 音源ビューアの方針は `fm-music-viewer-2026-11-14.md` (RAG-System の `docs/AI/plan/open/`。U5 で F1 を直す)。
+関連: チャット製品の分離の方針 [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) (ui-kit を「3 製品の共通の部品」とした記述が残る。U7 で直す)・ui-kit を分けた経緯 [ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) (U-1・RN9)。RAG-System 側の FM 音源ビューアの方針は `fm-music-viewer-2026-11-14.md` (RAG-System の `docs/AI/plan/open/`。U5 で F1 を直す)。
 
 ## 決めたこと (2026-11-14、利用者)
 

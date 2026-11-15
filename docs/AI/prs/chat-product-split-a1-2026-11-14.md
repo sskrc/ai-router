@@ -1,6 +1,6 @@
 # AI-Router からチャットの機能を外した (段 A1・A2、2026-11-14)
 
-方針 [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §9 の A1。前提の S4 (RAG-System の dev の実機でチャットサーバーへの切り替えを確かめた) は [RAG-System の記録](https://github.com/sskrc/RAG-System-2) `ai-chat-dev-s4-2026-11-14.md` にある。
+方針 [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §9 の A1。前提の S4 (RAG-System の dev の実機でチャットサーバーへの切り替えを確かめた) は [RAG-System の記録](https://github.com/sskrc/RAG-System-2) `ai-chat-dev-s4-2026-11-14.md` にある。
 A2 (管理画面のトークンの編集から、移った欄を外す) は、親の指示で A1 に続けて同じ変更の中で行った (下の「A2」)。
 進捗表の ✅ は親が付ける (この記録の時点ではコミットしていない。レビューの後。A1 と A2 は一緒にコミットする)。
 

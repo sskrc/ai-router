@@ -1,7 +1,9 @@
 # 埋め込みの常駐の調査
 
+> 2026-11-15: この調査から出た修正 (方針 [embedding-not-resident-2026-11-15.md](../../plan/done/embedding-not-resident-2026-11-15.md) の E1〜E7) は全部入ったので、`done/` に移した。
+
 利用者の依頼 (原文): 「AI-Router において embedding が常駐として扱われているがあまり良くないのでやめてほしい。ほかのものと同列に」。
-この文書は**事実だけ**で、直し方は [方針](../../plan/open/embedding-not-resident-2026-11-15.md) に書く。2026-11-15。
+この文書は**事実だけ**で、直し方は [方針](../../plan/done/embedding-not-resident-2026-11-15.md) に書く。2026-11-15。
 読んだコードは `~/Desktop/ai-router` の `main` (HEAD `98c5f4d`)。未追跡の `docs/NewBackends/` は読んでいない。呼ぶ側は `~/Desktop/RAG-System-2` と `~/Desktop/ai-chat` を**読むだけ**。実機は `lxc exec ai-router-dev` で**読むだけ** (サービスの停止・再起動・起動はしていない)。
 
 ## 1. 埋め込みが「常駐」として現れる所 (全部)

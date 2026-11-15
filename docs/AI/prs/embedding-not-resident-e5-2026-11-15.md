@@ -1,6 +1,6 @@
 # 埋め込みを常駐から外す E5 (文書と掃除)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の §7 の E5、前の段は
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の §7 の E5、前の段は
 [E1・E2](embedding-not-resident-e1-e2-2026-11-15.md)・[E3a・E3b](embedding-not-resident-e3ab-2026-11-15.md)・
 [E4](embedding-not-resident-e4-2026-11-15.md)。2026-11-15。管理画面と型 (E3c) と、E3 の子が持つ
 `core/src/arbiter`・`router/src/{vram,embeddings,window_api,completion,server,config,liveness}.rs` には触っていない。

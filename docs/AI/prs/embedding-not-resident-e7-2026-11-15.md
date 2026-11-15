@@ -1,6 +1,6 @@
 # 埋め込みの常駐外し E7: 見た大きさを再起動をまたいで持つ・後ろの候補の WARN
 
-方針: [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) §8・進捗表 E7。
+方針: [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) §8・進捗表 E7。
 E6 (dev の実機) が見つけた残り 2 件を直した。
 
 ## 1. ルーターの再起動の直後の最初の検索が、使用中のチャットを待つ

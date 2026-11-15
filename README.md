@@ -91,7 +91,7 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 
 ### v0.5.0 の変更 (v0.4.0 から)
 
-新しいバックエンド 3 系統と、llama-server の router mode のアンロードを足した版です (方針 [docs/AI/plan/open/new-backends-2026-11-15.md](docs/AI/plan/open/new-backends-2026-11-15.md)、記録は [docs/AI/prs/](docs/AI/prs/) の `new-backends-*`)。互換の別名は置きません。
+新しいバックエンド 3 系統と、llama-server の router mode のアンロードを足した版です (方針 [docs/AI/plan/done/new-backends-2026-11-15.md](docs/AI/plan/done/new-backends-2026-11-15.md)、記録は [docs/AI/prs/](docs/AI/prs/) の `new-backends-*`)。互換の別名は置きません。
 
 - `ai-contract`: `ServiceKind` に `video-gen`・`mesh-gen` が増え (14 になる)、`Family` に `tts-wrapper`・`triposr`・`hyperflow` が増えた。
 - `ai-router-client`: `JobKind` に `Video`・`Mesh`、`Engines` に `video_gen`・`mesh_gen` (`GET /v1/engines` では `video-gen`・`mesh-gen`) が増えた。`Capabilities` の `services`・`rows` に、新しい `kind` (`video-gen`・`mesh-gen`) が出る。

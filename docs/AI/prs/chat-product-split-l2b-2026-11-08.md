@@ -1,6 +1,6 @@
 # チャットの `router_call` の写しを消し、下書きを出す道具をアプリが言うようにした (段 L2b、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §9 の L2。前の段は [chat-product-split-l2a-2026-11-08.md](chat-product-split-l2a-2026-11-08.md) (`llm-wire` の `send_message` と `ai-router-client` の `extensions`。「L2b に渡すこと」)・[chat-product-split-l2c-2026-11-08.md](chat-product-split-l2c-2026-11-08.md) (router の綴り)。写しを置いた段は [chat-product-split-c2a-2026-11-08.md](chat-product-split-c2a-2026-11-08.md)、その場面の試験は [chat-product-split-c7-2026-11-08.md](chat-product-split-c7-2026-11-08.md)。L2a・L2b・L2c が揃ったので、方針の L2 の行に ✅ を付けた。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §9 の L2。前の段は [chat-product-split-l2a-2026-11-08.md](chat-product-split-l2a-2026-11-08.md) (`llm-wire` の `send_message` と `ai-router-client` の `extensions`。「L2b に渡すこと」)・[chat-product-split-l2c-2026-11-08.md](chat-product-split-l2c-2026-11-08.md) (router の綴り)。写しを置いた段は [chat-product-split-c2a-2026-11-08.md](chat-product-split-c2a-2026-11-08.md)、その場面の試験は [chat-product-split-c7-2026-11-08.md](chat-product-split-c7-2026-11-08.md)。L2a・L2b・L2c が揃ったので、方針の L2 の行に ✅ を付けた。
 
 C2a のチャットは、AI-Router の互換 API (`POST /v1/messages`) を呼ぶのに、`llm-wire` の Anthropic の流れの読み手を `chat/apps/backend-rs/harness/src/router_call.rs` に写していた (`Lines`・読む輪・`reply_from`・`read_in`)。L2a で `llm-wire` に口ができたので、写しを消して `send_message` を呼ぶ。読み手は `llm-wire` の 1 つになった。
 

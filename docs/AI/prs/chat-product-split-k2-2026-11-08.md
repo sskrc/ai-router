@@ -2,7 +2,7 @@
 
 ★ の段。読むだけの子のレビュー (実機での再現つき) の指摘 1〜8 を直してからコミットした (下の「レビューで直したこと」)。
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §1 の「run_code (コードの実行)」と K2 の行 (G5 の注記: `sweep_containers`・`sweep_run_directories` を誰も呼んでいない)。事実は [gvisor-in-lxd-2026-11-07.md](../research/open/gvisor-in-lxd-2026-11-07.md) (K1) と [code-sandbox-oss-2026-11-07.md](../research/open/code-sandbox-oss-2026-11-07.md)。名前は [chat-product-split-g5-2026-11-08.md](chat-product-split-g5-2026-11-08.md) のもの (`ai-chat.run-code=1`・`ai-chat-code-`・`ai-chat-code-sandbox:1`)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §1 の「run_code (コードの実行)」と K2 の行 (G5 の注記: `sweep_containers`・`sweep_run_directories` を誰も呼んでいない)。事実は [gvisor-in-lxd-2026-11-07.md](../research/done/gvisor-in-lxd-2026-11-07.md) (K1) と [code-sandbox-oss-2026-11-07.md](../research/done/code-sandbox-oss-2026-11-07.md)。名前は [chat-product-split-g5-2026-11-08.md](chat-product-split-g5-2026-11-08.md) のもの (`ai-chat.run-code=1`・`ai-chat-code-`・`ai-chat-code-sandbox:1`)。
 
 ## 何をしたか
 

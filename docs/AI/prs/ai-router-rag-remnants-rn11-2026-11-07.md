@@ -1,6 +1,6 @@
 # RN11: `ai-router-dev` を作り直し、今の HEAD のインストーラで入れて確かめた (2026-11-07)
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の RN11。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN11。
 
 名前 (環境変数 `AI_ROUTER_*`・置き場 `/etc/ai-router`・`/var/lib/ai-router-state`・利用者 `ai-*`・ユニット・nftables の表・`ai_convert_run`)・ui-kit の取り方 (Release の tarball)・トークンの作り方 (`AI_ROUTER_APP_TOKENS`) が変わったので、古いコンテナの上に入れ直さず、消して作り直した。
 

@@ -1,6 +1,6 @@
 # Web 検索のサービス `search` (段 W1、2026-11-07)
 
-方針は [ai-router-web-search-2026-11-07.md](../plan/open/ai-router-web-search-2026-11-07.md) の §1 と W1。元の調査は [web-search-for-callers-2026-11-07.md](../research/open/web-search-for-callers-2026-11-07.md)。表の行でない、この機械のものを足す形は [ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md) (高解像度化) に、AI サービスの API の形は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) に倣った。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「Web 検索 (POST /v1/search)」。
+方針は [ai-router-web-search-2026-11-07.md](../plan/done/ai-router-web-search-2026-11-07.md) の §1 と W1。元の調査は [web-search-for-callers-2026-11-07.md](../research/done/web-search-for-callers-2026-11-07.md)。表の行でない、この機械のものを足す形は [ai-router-upscale-job-2026-11-01.md](ai-router-upscale-job-2026-11-01.md) (高解像度化) に、AI サービスの API の形は [ai-router-services-api-2026-11-01.md](ai-router-services-api-2026-11-01.md) に倣った。利用者向けの取り決めは [docs/ai-router.md](../../ai-router.md) の「Web 検索 (POST /v1/search)」。
 
 AI-Router に Web 検索のサービスを足した。トークンの方針の `services` に `search` があれば、`POST /v1/search` で、この機械の SearXNG に語を渡して結果を受け取れる。サーバー側の `web_search` (W2) と、ai-chat の `web_search` (C3) は、これを使う。
 

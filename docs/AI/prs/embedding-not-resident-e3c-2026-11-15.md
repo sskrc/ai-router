@@ -1,6 +1,6 @@
 # 埋め込みを常駐から外す E3c (管理画面・型)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の段 E3c、前の段は
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の段 E3c、前の段は
 [E3a・E3b](embedding-not-resident-e3ab-2026-11-15.md)。2026-11-15。
 
 ## 変えたもの

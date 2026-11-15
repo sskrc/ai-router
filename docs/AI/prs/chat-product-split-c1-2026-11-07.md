@@ -2,7 +2,7 @@
 
 読むだけの子のレビュー (試験 5 回で揺れなし・写しの忠実さ・認証・依存は問題なし) の指摘を直してからコミットした。直したのは、読み取りの確認 (SR-25)・断られた結び付けの覚え・`max_running` の検査の場所・番人が読まない所・期限切れのカード・置き場の権限・足りない試験・`router_token_refused` の状態コード・細かい点 4 つ。直さずに C2 の条件として残したものは、下の「C1 で残した C2 の条件」と方針の §2 に書いた。
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §1 (アプリ固有のツール)・§2 (チャットサーバーが AI-Router を呼ぶ形)・§3 (トークンと方針)・§4 (データの持ち主)・§5 (設定) と C1。元の調査は [harness-placement-2026-11-07.md](../research/open/harness-placement-2026-11-07.md)。先に済んだ段は [chat-product-split-c0-2026-11-07.md](chat-product-split-c0-2026-11-07.md) (`chat/` の木と番人)・[chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)・[chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md) (互換 API の拡張)。写した元のターン API の記録は [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §1 (アプリ固有のツール)・§2 (チャットサーバーが AI-Router を呼ぶ形)・§3 (トークンと方針)・§4 (データの持ち主)・§5 (設定) と C1。元の調査は [harness-placement-2026-11-07.md](../research/done/harness-placement-2026-11-07.md)。先に済んだ段は [chat-product-split-c0-2026-11-07.md](chat-product-split-c0-2026-11-07.md) (`chat/` の木と番人)・[chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)・[chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md) (互換 API の拡張)。写した元のターン API の記録は [ai-router-turn-api-2026-11-01.md](ai-router-turn-api-2026-11-01.md)。
 
 `chat/apps/backend-rs/server` に、チャットサーバーのクレートを置いた。AI-Router のターン API (`apps/backend-rs/router/src/turns`) を写し、チャットのトークンと `chat.db` で動く形に直した。AI-Router の `turns` は A1 まで残すので、触っていない。URL・要求・応答・出来事の名前・誤りのコードは AI-Router と同じにした (C1 で足したコードは下の表)。
 

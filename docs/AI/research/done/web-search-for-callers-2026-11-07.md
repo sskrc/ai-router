@@ -1,8 +1,10 @@
 # Web 検索を、チャット以外の呼び手にも出すための事実 (2026-11-07)
 
+> 2026-11-15: この調査から出た修正 (方針 [ai-router-web-search-2026-11-07.md](../../plan/done/ai-router-web-search-2026-11-07.md) の W1〜W9) は全部入ったので、`done/` に移した。
+
 利用者の問い (11-07): Open Design に組み込むことを考えると、SearXNG は ai-chat に同梱するより、AI-Router の側に置いたほうがよいのではないか。`yt-dlp` はどこに入るのか。
 
-この文書は事実だけを書く。方針は [ai-router-web-search-2026-11-07.md](../../plan/open/ai-router-web-search-2026-11-07.md) が持つ。
+この文書は事実だけを書く。方針は [ai-router-web-search-2026-11-07.md](../../plan/done/ai-router-web-search-2026-11-07.md) が持つ。
 
 ## 1. Open Design のつなぎ方
 

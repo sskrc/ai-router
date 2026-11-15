@@ -1,8 +1,10 @@
 # Web 検索を AI-Router のサービスにする (2026-11-07)
 
-元の調査: [web-search-for-callers-2026-11-07.md](../../research/open/web-search-for-callers-2026-11-07.md)。
+> 2026-11-15: 進捗表の W1〜W9 が全部 ✅ になったので、`done/` に移した。
+
+元の調査: [web-search-for-callers-2026-11-07.md](../../research/done/web-search-for-callers-2026-11-07.md)。
 関係する方針: [chat-product-split-2026-11-07.md](chat-product-split-2026-11-07.md) (ai-chat の `web_search` はこのサービスを呼ぶ)・[ai-router-rag-remnants-2026-11-07.md](ai-router-rag-remnants-2026-11-07.md) (名前の段)。
-実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](ai-chat-split-prompts-2026-11-07.md)。
+実行するエージェントへのプロンプト (サブエージェントへの分け方を含む): [ai-chat-split-prompts-2026-11-07.md](../open/ai-chat-split-prompts-2026-11-07.md)。
 
 ## 決めたこと (2026-11-07、利用者)
 
@@ -13,7 +15,7 @@
 
 ### 前の判断の見直し
 
-11-01 の方針 ([ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md) の §6) は、「互換 API は素のモデル呼び出しで、組み込みツールは動かさない」とした。これを次のように直す。
+11-01 の方針 ([ai-router-2026-11-01.md](ai-router-2026-11-01.md) の §6) は、「互換 API は素のモデル呼び出しで、組み込みツールは動かさない」とした。これを次のように直す。
 
 > 互換 API は、呼び手が**標準の形で宣言したサーバー側のツール**だけを動かす (今は Anthropic の `web_search`)。ai-chat の組み込みツールは動かさない。
 

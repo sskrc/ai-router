@@ -1,6 +1,6 @@
 # `chat/` の木を作り、ハーネス・呼び手の取り決め・画面の部品・SDK・例・像を集めた (段 C0、2026-11-07)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §6 (木の形・分ける手順の 1) と C0。元の調査は [harness-placement-2026-11-07.md](../research/open/harness-placement-2026-11-07.md)。RAG-System から AI-Router を分けたときの手順は [repo-split-2026-11-02.md](repo-split-2026-11-02.md)、先に済んだ段は [chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)・[chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md)・[ai-router-rag-remnants-rn9-2026-11-07.md](ai-router-rag-remnants-rn9-2026-11-07.md) (ui-kit を `vendor/` の tarball から `file:` で読む形)・RN7 の番人 (`router/src/guards.rs`)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §6 (木の形・分ける手順の 1) と C0。元の調査は [harness-placement-2026-11-07.md](../research/done/harness-placement-2026-11-07.md)。RAG-System から AI-Router を分けたときの手順は [repo-split-2026-11-02.md](repo-split-2026-11-02.md)、先に済んだ段は [chat-product-split-l1-2026-11-07.md](chat-product-split-l1-2026-11-07.md) (`llm-wire`)・[chat-product-split-r-2026-11-07.md](chat-product-split-r-2026-11-07.md)・[ai-router-rag-remnants-rn9-2026-11-07.md](ai-router-rag-remnants-rn9-2026-11-07.md) (ui-kit を `vendor/` の tarball から `file:` で読む形)・RN7 の番人 (`router/src/guards.rs`)。
 
 `chat/` は、別のリポジトリ `sskrc/ai-chat` の根に当たる。D1 で `git filter-repo` により `chat/` を根にして移すので、`chat/apps/…`・`chat/deploy/…` の形にした。この段では、動きは変えず、置き場と、2 つの workspace の境目と、番人だけを入れた。
 

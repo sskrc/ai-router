@@ -1,6 +1,6 @@
 # `/v1/search` の応答に SearXNG の答え・情報の箱・候補を足した (段 W9、2026-11-08)
 
-方針は [ai-router-web-search-2026-11-07.md](../plan/open/ai-router-web-search-2026-11-07.md) の W9。`/v1/search` を作った段は [ai-router-web-search-w1-2026-11-07.md](ai-router-web-search-w1-2026-11-07.md) で、ai-chat の `web_search` がこれを先送りした理由は [chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md) の「Web 検索」(AI-Router を通す検索の要約には、答え・情報の箱・候補が出ない)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「Web 検索 (POST /v1/search)」。
+方針は [ai-router-web-search-2026-11-07.md](../plan/done/ai-router-web-search-2026-11-07.md) の W9。`/v1/search` を作った段は [ai-router-web-search-w1-2026-11-07.md](ai-router-web-search-w1-2026-11-07.md) で、ai-chat の `web_search` がこれを先送りした理由は [chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md) の「Web 検索」(AI-Router を通す検索の要約には、答え・情報の箱・候補が出ない)。利用者向けは [docs/ai-router.md](../../ai-router.md) の「Web 検索 (POST /v1/search)」。
 
 **結論**: `POST /v1/search` の応答に、SearXNG が語そのものに答えたもの (`answers`)・百科事典の情報の箱 (`infoboxes`)・ほかの検索の語の候補 (`suggestions`) を足した。SearXNG が何も言わなければ欄を書かないので、応答は前と同じ `{"results": [...]}` のまま。`ai-router-client` には全部を返す `search_answer` を足し、結果だけを返す `search` はそのまま残した (チャットサーバーが使っている)。
 

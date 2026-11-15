@@ -1,6 +1,6 @@
 # チャットに移った名前を ai-chat の名前にした (段 G5、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §7 の G5 と、G5 の行の注記 (C1・C3・B1 とそのレビューから来た「G5 に残る名前」)。先に済んだ段は [chat-product-split-b1-2026-11-08.md](chat-product-split-b1-2026-11-08.md) (`base` に持ち込んだ名前は B1 でチャットの名前にした)・[chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md) (`rag-yt-dlp` は uv のプロジェクトの名前)・[chat-product-split-l2b-2026-11-08.md](chat-product-split-l2b-2026-11-08.md)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §7 の G5 と、G5 の行の注記 (C1・C3・B1 とそのレビューから来た「G5 に残る名前」)。先に済んだ段は [chat-product-split-b1-2026-11-08.md](chat-product-split-b1-2026-11-08.md) (`base` に持ち込んだ名前は B1 でチャットの名前にした)・[chat-product-split-c3-2026-11-08.md](chat-product-split-c3-2026-11-08.md) (`rag-yt-dlp` は uv のプロジェクトの名前)・[chat-product-split-l2b-2026-11-08.md](chat-product-split-l2b-2026-11-08.md)。
 
 変えたのは `chat/` と、この記録と方針だけ。`apps/` (凍結の写し `router/turns-frozen` を含む) と RAG-System は変えていない。名前を替えただけで、振る舞いは変えていない。移行のコードは書いていない: 替える前の名前の入れ物・作業場所・像は、新しい掃除が触らないことを試験で見るだけで、移さず消さない (新しく入れることが前提)。
 

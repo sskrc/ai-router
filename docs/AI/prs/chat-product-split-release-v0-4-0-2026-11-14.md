@@ -1,6 +1,6 @@
 # Release `v0.4.0` を切った: A1 でチャットの機能を外した版 (2026-11-14)
 
-方針 [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の A1・S2 の行。外した中身は [chat-product-split-a1-2026-11-14.md](chat-product-split-a1-2026-11-14.md) の「取り込む側 (Release) への影響」、前の Release の切り方は [ai-router-release-v0.3.0-2026-11-09.md](ai-router-release-v0.3.0-2026-11-09.md)。
+方針 [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の A1・S2 の行。外した中身は [chat-product-split-a1-2026-11-14.md](chat-product-split-a1-2026-11-14.md) の「取り込む側 (Release) への影響」、前の Release の切り方は [ai-router-release-v0.3.0-2026-11-09.md](ai-router-release-v0.3.0-2026-11-09.md)。
 
 利用者の許可 (親のエージェントを通して。「Releaseの許可をだします」): このリポジトリのタグ `v0.4.0` を打つこと・GitHub Release `v0.4.0` を作ること・資産を載せること。ほかのリポジトリ・秘密・設定には触れていない。crates.io と npm には出していない。
 

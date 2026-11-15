@@ -1,6 +1,6 @@
 # RN9: ui-kit を独立のリポジトリ `sskrc/ui-kit` へ
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の §5 (U-1) と RN9。ui-kit の側の記録は、そのリポジトリの `docs/AI/prs/ui-kit-repo-2026-11-07.md`。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の §5 (U-1) と RN9。ui-kit の側の記録は、そのリポジトリの `docs/AI/prs/ui-kit-repo-2026-11-07.md`。
 
 利用者の許可 (2026-11-07、親のエージェントを通して): 非公開のリポジトリ `sskrc/ui-kit` を作ること・`filter-repo` の写しをそこへ push すること・`v0.1.0` のタグと Release・このリポジトリの `main` への push。
 

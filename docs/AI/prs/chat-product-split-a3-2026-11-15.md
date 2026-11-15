@@ -1,6 +1,6 @@
 # A3: ユニットの封じ込めを締め直す (チャットが外れて要らなくなった分を消し、残るものを締める)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の A3。A1 の記録 ([chat-product-split-a1-2026-11-14.md](chat-product-split-a1-2026-11-14.md)) の「A2・A3・V2 へ」と「A3 か V1 に必ず送る」が元。ai-chat 側の穴は ai-chat の `chat-product-split-rs5-2026-11-14.md`。**セキュリティの設定を含む段なので、コミットは読むだけのレビューのあと。**
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の A3。A1 の記録 ([chat-product-split-a1-2026-11-14.md](chat-product-split-a1-2026-11-14.md)) の「A2・A3・V2 へ」と「A3 か V1 に必ず送る」が元。ai-chat 側の穴は ai-chat の `chat-product-split-rs5-2026-11-14.md`。**セキュリティの設定を含む段なので、コミットは読むだけのレビューのあと。**
 
 ## 消したもの
 

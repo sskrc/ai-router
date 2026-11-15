@@ -1,6 +1,6 @@
 # 新しいバックエンドの文書の束ね (段 D)
 
-方針は [new-backends-2026-11-15.md](../plan/open/new-backends-2026-11-15.md) の §4 の D、各段の記録は [P0a](new-backends-p0a-2026-11-15.md)・[P0b](new-backends-p0b-2026-11-15.md)・[L1](new-backends-l1-2026-11-15.md)・[T1](new-backends-t1-2026-11-15.md)・[M1](new-backends-m1-2026-11-15.md)・[V1](new-backends-v1-2026-11-15.md)。2026-11-15。文書だけの段で、進捗表の ✅ はここでは付けない (親が付ける)。
+方針は [new-backends-2026-11-15.md](../plan/done/new-backends-2026-11-15.md) の §4 の D、各段の記録は [P0a](new-backends-p0a-2026-11-15.md)・[P0b](new-backends-p0b-2026-11-15.md)・[L1](new-backends-l1-2026-11-15.md)・[T1](new-backends-t1-2026-11-15.md)・[M1](new-backends-m1-2026-11-15.md)・[V1](new-backends-v1-2026-11-15.md)。2026-11-15。文書だけの段で、進捗表の ✅ はここでは付けない (親が付ける)。
 
 ## 書いたもの
 

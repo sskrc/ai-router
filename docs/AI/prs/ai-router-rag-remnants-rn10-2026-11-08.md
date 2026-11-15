@@ -1,6 +1,6 @@
 # RN10: 利用者向けの文書で、RAG-System を「つなぐアプリの例」にとどめた
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の前提 (AI-Router の文書は特定のアプリを知らない。RAG-System は「つなぐアプリの例」として出てよい) と RN10。`docs/AI_Chat.md` と `docs/ai-router.md` のチャットの節は、チャットの方針の V2 でチャットのリポジトリへ移すので、RAG-System への言及と名前の直しのほかは触っていない。`docs/AI/` の過去の記録は書き換えていない。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の前提 (AI-Router の文書は特定のアプリを知らない。RAG-System は「つなぐアプリの例」として出てよい) と RN10。`docs/AI_Chat.md` と `docs/ai-router.md` のチャットの節は、チャットの方針の V2 でチャットのリポジトリへ移すので、RAG-System への言及と名前の直しのほかは触っていない。`docs/AI/` の過去の記録は書き換えていない。
 
 変えたのは `README.md`・`docs/ai-router.md`・`docs/setup.md`・`docs/ai-features.md`・`docs/ai-service-protocols.md`・`docs/connect-apps.md` だけ。コード・`chat/`・`apps/` には触れていない。
 

@@ -1,6 +1,6 @@
 # RN7: AI-Router のコード・設定・インストーラがアプリの名前を言わない番人
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の §4 と RN7。RN6 の記録の「RN7 用の語の数え」から始めた。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の §4 と RN7。RN6 の記録の「RN7 用の語の数え」から始めた。
 
 ## 番人
 

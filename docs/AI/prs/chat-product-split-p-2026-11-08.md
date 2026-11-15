@@ -1,6 +1,6 @@
 # `ai-types` を持ち主で分け、チャットの型を `chat/apps/chat-types` に (段 P1・G2・P4・G4、2026-11-08)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §6 (木の形・「`ai-types` は持ち主で分ける」)・§7 (G2・G4)・§9。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md) の §1。先に済んだ段は [chat-product-split-c0-2026-11-07.md](chat-product-split-c0-2026-11-07.md) (`chat/` の木・番人の一時の例外)・[chat-product-split-c1-2026-11-07.md](chat-product-split-c1-2026-11-07.md) (チャットサーバー)・[ai-router-rag-remnants-rn8-2026-11-07.md](ai-router-rag-remnants-rn8-2026-11-07.md) (`@sskrc/…` の名前)。型の生成の仕組みは [ai-types-package-2026-11-01.md](ai-types-package-2026-11-01.md)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §6 (木の形・「`ai-types` は持ち主で分ける」)・§7 (G2・G4)・§9。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md) の §1。先に済んだ段は [chat-product-split-c0-2026-11-07.md](chat-product-split-c0-2026-11-07.md) (`chat/` の木・番人の一時の例外)・[chat-product-split-c1-2026-11-07.md](chat-product-split-c1-2026-11-07.md) (チャットサーバー)・[ai-router-rag-remnants-rn8-2026-11-07.md](ai-router-rag-remnants-rn8-2026-11-07.md) (`@sskrc/…` の名前)。型の生成の仕組みは [ai-types-package-2026-11-01.md](ai-types-package-2026-11-01.md)・[ai-types-turn-events-2026-11-01.md](ai-types-turn-events-2026-11-01.md)。
 
 サーバーの挙動は変えていない。変えたのは、型の持ち主 (Rust の定義と、書き出す試験と、書き出し先) と、それを読む画面・SDK の import と、番人の例外。
 

@@ -1,7 +1,7 @@
 # 埋め込みを常駐から外す E3a・E3b (arbiter の規則 5 の撤去とルーターの配線)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の段 E3a と E3b、事実は
-[調査](../research/open/embedding-not-resident-2026-11-15.md)、前の段は
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の段 E3a と E3b、事実は
+[調査](../research/done/embedding-not-resident-2026-11-15.md)、前の段は
 [E1・E2](embedding-not-resident-e1-e2-2026-11-15.md)。2026-11-15。**まだ配備していない** (セットアップは E4・管理画面と型は E3c)。
 
 ## E3a (`core/src/arbiter/models.rs`・`router/src/vram.rs`)

@@ -65,7 +65,7 @@ RAG-System の道具と概念 (フォルダ・ファイルの操作・RAG の検
 ### 見た目と SDK
 
 - chat-ui は `@rag-system/ui-kit` を 34 種類の道で読む (hooks 23・utils 13・components 13・speech 6 ほか)。`ui-kit` は、RAG-System の画面の部品の集まりである。RAG-System の `apps/frontend-web/src` は 213 ファイルが `ui-kit` を読む。
-- サーバー用の SDK は TypeScript だけ (`apps/ai-router-sdk-ts`)。手元のほかのプロジェクトには Python のもの (DiscordMCP・SarashinaAPIWrapper) がある ([harness-placement-2026-11-07.md](harness-placement-2026-11-07.md) の §6)。
+- サーバー用の SDK は TypeScript だけ (`apps/ai-router-sdk-ts`)。手元のほかのプロジェクトには Python のもの (DiscordMCP・SarashinaAPIWrapper) がある ([harness-placement-2026-11-07.md](../done/harness-placement-2026-11-07.md) の §6)。
 
 ## 2. AI-Router の側
 

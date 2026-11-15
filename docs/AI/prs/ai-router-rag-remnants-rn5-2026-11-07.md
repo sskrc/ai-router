@@ -1,6 +1,6 @@
 # RN5: 置き場のパスを `ai-router` の名前にした (2026-11-07)
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の RN5・§1。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN5・§1。
 
 ## 何を変えたか
 

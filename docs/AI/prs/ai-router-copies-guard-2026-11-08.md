@@ -14,7 +14,7 @@
 | `the_copies_of_the_capped_read_keep_one_test` の注釈に、チャットの写しは `guards.rs` が見ることを足した (本体は変えていない) | `core/src/http.rs` |
 | 写しの表の 5 行の「AI-Router の側の番人は親が足す」を実物に直し、チャットの基盤の行の見方の段落を足した | [repo-split-2026-11-02.md](repo-split-2026-11-02.md) |
 | 「AI-Router の側は親が足す」の段落の後に 1 行 | [chat-product-split-b1-2026-11-08.md](chat-product-split-b1-2026-11-08.md) |
-| RN12 の行に、RAG-System の `rag-core` の proxy の穴を 1 文 | [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) |
+| RN12 の行に、RAG-System の `rag-core` の proxy の穴を 1 文 | [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) |
 
 指紋で固定している試験の本体は、どれも変えていない (新しい試験は、既存の試験の間に足しただけ)。
 

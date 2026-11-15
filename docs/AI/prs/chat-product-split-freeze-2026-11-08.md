@@ -1,6 +1,6 @@
 # turns 用のハーネスの凍結 (chat-product-split-2026-11-07.md §6 の 4・C2 の前提)
 
-方針は [chat-product-split-2026-11-07.md](../plan/open/chat-product-split-2026-11-07.md) の §6 (分ける手順 4・実装で決めたこと (凍結))・§9 (A1)。
+方針は [chat-product-split-2026-11-07.md](../plan/done/chat-product-split-2026-11-07.md) の §6 (分ける手順 4・実装で決めたこと (凍結))・§9 (A1)。
 
 ## 何を・なぜ
 

@@ -1,6 +1,6 @@
 # RN8: 画面のパッケージの scope を `@sskrc` に
 
-方針: [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の §5 と RN8。
+方針: [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の §5 と RN8。
 
 ## 変えたもの
 

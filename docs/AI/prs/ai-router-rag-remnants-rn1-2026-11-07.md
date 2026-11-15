@@ -1,6 +1,6 @@
 # インストーラが RAG-System を知らないようにした (RN1、2026-11-07)
 
-方針は [ai-router-rag-remnants-2026-11-07.md](../plan/open/ai-router-rag-remnants-2026-11-07.md) の RN1・§2。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md)。移行と後方互換のコードは書いていない (`AI_ROUTER_RAG_TOKENS` と `tokens --env`・`tokens rag-system` は無くなった)。
+方針は [ai-router-rag-remnants-2026-11-07.md](../plan/done/ai-router-rag-remnants-2026-11-07.md) の RN1・§2。元の調査は [rag-system-remnants-2026-11-07.md](../research/open/rag-system-remnants-2026-11-07.md)。移行と後方互換のコードは書いていない (`AI_ROUTER_RAG_TOKENS` と `tokens --env`・`tokens rag-system` は無くなった)。
 
 ## 何を変えたか
 

@@ -1,7 +1,7 @@
 # 埋め込みを常駐から外す E1・E2 (子の寿命の共通部と embedding_service)
 
-方針は [embedding-not-resident-2026-11-15.md](../plan/open/embedding-not-resident-2026-11-15.md) の段 E1 と E2、事実は
-[調査](../research/open/embedding-not-resident-2026-11-15.md)。2026-11-15。**まだ配備していない**
+方針は [embedding-not-resident-2026-11-15.md](../plan/done/embedding-not-resident-2026-11-15.md) の段 E1 と E2、事実は
+[調査](../research/done/embedding-not-resident-2026-11-15.md)。2026-11-15。**まだ配備していない**
 (arbiter の規則 5・ルーターの配線・セットアップは後の段 E3a・E3b・E3c・E4)。この変更だけでも既存のビルドと試験は通り、
 `ai-embedding.service` は今までどおり `llama-native-launcher` を動かす。
 
