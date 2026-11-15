@@ -88,16 +88,11 @@ mod tests {
     }
 
     /// The three families are asked; every other row is left to its own way.
-    /// The skeletons that are left say they are not written, so a row of them is found down.
+    /// All three clients are written: a row of them that is not reached is found down, each in its own words.
     #[tokio::test]
     async fn only_the_engines_of_their_own_api_are_asked_here() {
         let client = reqwest::Client::new();
         let quick = Duration::from_secs(1);
-        for service in ["triposr"] {
-            let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
-            assert_eq!(state_of(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
-            assert_eq!(unload(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
-        }
         // The wrapper's client is written: a row that is not there is found down for its own reason.
         let row = AiEndpoint::new("tts-wrapper", "http://127.0.0.1:9", "gpu1");
         assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error != NOT_YET)));
@@ -106,6 +101,9 @@ mod tests {
         let row = AiEndpoint::new("hyperflow", "http://127.0.0.1:9", "gpu1");
         assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error.contains("did not answer"))));
         assert!(unload(&client, &row, quick).await.is_some_and(|result| result.is_err_and(|error| error.contains("did not answer"))));
+        let row = AiEndpoint::new("triposr", "http://127.0.0.1:9", "gpu1");
+        assert!(matches!(state_of(&client, &row, quick).await, Some(Err(error)) if error != NOT_YET));
+        assert!(matches!(unload(&client, &row, quick).await, Some(Err(error)) if error != NOT_YET));
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "whisper", "ollama", "embedding", "nope"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert!(state_of(&client, &row, quick).await.is_none(), "{service}");

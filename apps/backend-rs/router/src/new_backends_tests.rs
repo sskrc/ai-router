@@ -50,8 +50,8 @@ async fn until_over(r: &Rig, token: &str, id: &str) -> Value {
 }
 
 /// A `mesh` job needs a picture and a `video` job may have one; a sound is
-/// neither's input; the job is admitted and, until its step is written, fails
-/// `engine_failed` without a request to the engine.
+/// neither's input; the `video` job is admitted and, until its step is written, fails
+/// `engine_failed` without a request to the engine (the `mesh` job is `mesh_tests`).
 #[tokio::test]
 async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
     let r = rig().await;
@@ -71,19 +71,7 @@ async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
         assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"), "no family to name for {kind}");
     }
     assert_eq!(r.mesh.requests("/generate") + r.video.requests("create"), 0);
-
-    // A video job is made by HyperFlow's client (video_job/tests.rs); only the mesh's step is not written.
-    for body in [json!({"kind": "mesh", "input": {"file_id": picture}})] {
-        let kind = body["kind"].as_str().unwrap().to_string();
-        let started = start(body).await;
-        assert_eq!(started.status, StatusCode::ACCEPTED, "{kind}: {}", started.text());
-        let job = started.json();
-        assert_eq!((job["kind"].as_str(), job["state"].as_str()), (Some(kind.as_str()), Some("queued")));
-        let over = until_over(&r, &token, job["id"].as_str().unwrap()).await;
-        assert_eq!((over["state"].as_str(), over["error"]["code"].as_str(), over["outputs"].clone()), (Some("failed"), Some("engine_failed"), json!([])), "{kind}");
-    }
-    assert_eq!(r.mesh.requests("/generate") + r.video.requests("create"), 0, "the skeleton sends the engines nothing");
-    assert_eq!(r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len(), 1);
+    // Every job kind of the new engines is made by its own client now (`mesh_tests`, `video_job/tests.rs`).
 }
 
 /// A policy of an app that was given its kinds before the two new ones: `WIDE_FILES` without them.
@@ -174,8 +162,7 @@ fn an_import_refuses_an_engine_of_its_own_api_at_a_public_address() {
 
 /// A row of an engine of its own API is probed in its own words, by its family,
 /// not with the protocols' `GET /api/ai/status`: the wrapper's row is up by `GET /health` (which
-/// starts no engine); the skeleton that is left says it is not written, so its row is
-/// found down, and their engines are sent nothing.
+/// starts no engine), TripoSR's by `GET /status`; none is sent the protocols' status.
 #[tokio::test]
 async fn a_row_of_its_own_api_is_probed_by_its_family() {
     let r = rig().await;
@@ -185,12 +172,10 @@ async fn a_row_of_its_own_api_is_probed_by_its_family() {
     let health = probe(&probes, &row_of("tts-wrapper")).await;
     assert_eq!((health.state, health.error.clone(), health.busy, health.loaded), (Reach::Up, None, Some(false), Some(false)));
     assert_eq!((r.tts.requests("/health"), r.tts.voicevox_starts()), (1, 0), "a probe starts no engine");
-    // HyperFlow's client is written (video_job/tests.rs probes it); TripoSR's is a skeleton.
-    for service in ["triposr"] {
-        let health = probe(&probes, &row_of(service)).await;
-        assert_eq!(health.state, Reach::Down, "{service}");
-        assert!(health.error.as_deref().is_some_and(|error| error.contains("not written")), "{service}: {:?}", health.error);
-    }
+    // HyperFlow's client is written (video_job/tests.rs probes it). TripoSR's: its `/status` says it is up, and what is on the device.
+    let health = probe(&probes, &row_of("triposr")).await;
+    assert_eq!((health.state, health.loaded, health.error), (Reach::Up, Some(false), None));
+    assert_eq!(r.mesh.requests("/status"), 1);
     for (mock_requests, path) in [(r.tts.requests("/api/ai/status"), "tts"), (r.mesh.requests("/api/ai/status"), "mesh"), (r.video.requests("/api/ai/status"), "video")] {
         assert_eq!(mock_requests, 0, "the protocols' status was asked of {path}");
     }

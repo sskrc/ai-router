@@ -72,6 +72,8 @@ mod guards;
 #[cfg(test)]
 mod new_backends_tests;
 #[cfg(test)]
+mod mesh_tests;
+#[cfg(test)]
 mod setup_files;
 #[cfg(test)]
 mod testing;
