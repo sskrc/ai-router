@@ -50,6 +50,7 @@ const ALPHA: &str = "alpha.png";
 const OUTPUT: &str = "output.png";
 const FINAL: &str = "final.png";
 const COPY: &str = "copy.jpg";
+const COPY_PNG: &str = "copy.png";
 
 /// How long the child may take to look at a header, and to read or write a
 /// whole picture.
@@ -180,15 +181,32 @@ impl Upscaler {
     /// new file `dest` (at most `max_bytes`): decoded and encoded again by the
     /// child, upright, no larger than `max_edge` on its longer side, as a JPEG.
     pub async fn copy(&self, source: &Path, max_edge: u32, dest: &Path, max_bytes: u64) -> Result<(), ImageError> {
+        self.copy_as(source, max_edge, &["--out", COPY], COPY, dest, max_bytes).await
+    }
+
+    /// [`Self::copy`] as a PNG (what an engine that wants the alpha, or a flat
+    /// picture, is sent): with the picture's alpha when it has one, or, with
+    /// `matte`, laid on that grey (0 to 255) as 8-bit RGB. The limits on the
+    /// pixels, the sides and the memory are the child's, as for the JPEG.
+    pub async fn copy_png(&self, source: &Path, max_edge: u32, matte: Option<u8>, dest: &Path, max_bytes: u64) -> Result<(), ImageError> {
+        let matte = matte.map(|grey| grey.to_string());
+        let mut extra = vec!["--format", "png", "--out", COPY_PNG];
+        if let Some(grey) = &matte {
+            extra.extend(["--matte", grey.as_str()]);
+        }
+        self.copy_as(source, max_edge, &extra, COPY_PNG, dest, max_bytes).await
+    }
+
+    async fn copy_as(&self, source: &Path, max_edge: u32, extra: &[&str], made: &str, dest: &Path, max_bytes: u64) -> Result<(), ImageError> {
         let workspace = Workspace::new().map_err(|error| {
             tracing::error!(%error, "a workspace for a picture's copy could not be made");
             ImageError::Failed
         })?;
         let mut child = Converter::in_workspace(&self.helper, &workspace);
         let fd = child.input(source);
-        child.args(["copy", "--fd", &fd.to_string(), "--max-edge", &max_edge.to_string(), "--out", COPY]).limit_address_space(PREPARE_ADDRESS_SPACE);
+        child.args(["copy", "--fd", &fd.to_string(), "--max-edge", &max_edge.to_string()]).args(extra.iter().copied()).limit_address_space(PREPARE_ADDRESS_SPACE);
         self.ask(child, PICTURE_LIMIT).await?;
-        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(COPY, &mut file, max_bytes));
+        let copied = ai_router_core::converter::create_output(dest).and_then(|mut file| workspace.copy_out(made, &mut file, max_bytes));
         copied.map(|_| ()).map_err(|error| {
             let _ = std::fs::remove_file(dest);
             tracing::warn!(%error, "a picture's copy could not be copied out");

@@ -18,8 +18,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// What the fake child writes as the picture it made: not the caller's bytes.
-const CHILD_MADE: &[u8] = b"\xFF\xD8\xFF\xE0CHILDMADE";
+/// What the fake child writes as the picture it made: a PNG's magic and not the caller's bytes.
+const CHILD_MADE: &[u8] = b"\x89PNG\r\n\x1a\nCHILDMADE";
+
+const SIZE_OK: &str = "echo '{\"width\":8,\"height\":8}'";
 
 /// A directory with the fake child in it, removed when it ends.
 struct Child {
@@ -28,12 +30,16 @@ struct Child {
 }
 
 impl Child {
-    /// `body` is the script's `copy` branch.
-    fn new(copy: &str) -> Self {
+    /// `size` and `copy` are the script's two branches (`size` is what `check_picture` asks, `copy` what a job's run asks).
+    fn new(size: &str, copy: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("ai-router-mesh-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let helper = dir.join("ai_router_image");
-        let script = format!("#!/bin/sh\necho \"$1\" >> {log}\ncmd=$1; shift\ncase \"$cmd\" in\ncopy) {copy};;\n*) echo failed >&2; exit 1;;\nesac\n", log = dir.join("helper.log").display());
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> {log}\ncmd=$1; shift\necho \"$@\" >> {args}\nout=copy.png; while [ $# -gt 0 ]; do case \"$1\" in --out) out=$2;; esac; shift; done\ncase \"$cmd\" in\nsize) {size};;\ncopy) {copy};;\n*) echo failed >&2; exit 1;;\nesac\n",
+            log = dir.join("helper.log").display(),
+            args = dir.join("args.log").display()
+        );
         std::fs::write(&helper, script).unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let upscaler = Upscaler::from_config(&UpscaleConfig { helper: Some(helper), ..Default::default() });
@@ -41,11 +47,24 @@ impl Child {
     }
 
     fn making() -> Self {
-        Self::new("printf '\\377\\330\\377\\340CHILDMADE' > copy.jpg; echo '{\"width\":8,\"height\":8}'")
+        Self::new(SIZE_OK, "printf '\\211PNG\\r\\n\\032\\nCHILDMADE' > \"$out\"; echo '{\"width\":8,\"height\":8}'")
     }
 
+    /// Every command ends with this code.
     fn says(code: &str) -> Self {
-        Self::new(&format!("echo {code} >&2; exit 1"))
+        Self::new(&format!("echo {code} >&2; exit 1"), &format!("echo {code} >&2; exit 1"))
+    }
+
+    /// It can say the picture's size, and cannot make the copy.
+    fn copy_says(code: &str) -> Self {
+        Self::new(SIZE_OK, &format!("echo {code} >&2; exit 1"))
+    }
+
+    /// The arguments of the runs of `command`, in order.
+    fn args_of(&self, command: &str) -> Vec<String> {
+        let commands = std::fs::read_to_string(self.dir.join("helper.log")).unwrap_or_default();
+        let args = std::fs::read_to_string(self.dir.join("args.log")).unwrap_or_default();
+        commands.lines().zip(args.lines()).filter(|(name, _)| *name == command).map(|(_, args)| args.to_string()).collect()
     }
 
     /// How many times the child was run with `command`.
@@ -166,7 +185,7 @@ async fn a_mesh_is_made_from_the_childs_picture_and_kept_as_a_model_file() {
         // What the engine was sent: the child's picture and its documented fields.
         let form = r.mock.last_form().unwrap();
         assert_eq!(form.image, CHILD_MADE, "the engine is sent what the child made, not the caller's bytes");
-        assert_eq!(form.image_type, "image/jpeg");
+        assert_eq!(form.image_type, "image/png");
         assert_eq!(form.key.as_deref(), Some("secret"));
         let field = |name: &str| form.fields.get(name).cloned().unwrap_or_default();
         let expect = |name: &str, default: &str| params.get(name).map(|value| value.to_string().trim_matches('"').to_string()).unwrap_or_else(|| default.to_string());
@@ -176,6 +195,10 @@ async fn a_mesh_is_made_from_the_childs_picture_and_kept_as_a_model_file() {
         assert_eq!(field("foreground_ratio"), expect("foreground_ratio", "0.85"));
     }
     assert_eq!(r.child.runs("copy"), 2, "each picture was read by the child");
+    // The alpha stays when the engine removes the background; it is laid on a grey when it does not.
+    let copies = r.child.args_of("copy");
+    assert!(copies[0].contains("--format png") && copies[0].contains("--matte 128") && copies[0].contains("--max-edge 2048"), "{}", copies[0]);
+    assert!(copies[1].contains("--format png") && !copies[1].contains("--matte"), "{}", copies[1]);
     r.settled().await;
 }
 
@@ -247,17 +270,63 @@ async fn a_machine_without_the_child_cannot_make_a_mesh() {
     assert_eq!(mock.requests("/generate"), 0);
 }
 
-/// A picture the child cannot read is the job's failure, and the engine is never asked.
+/// A picture the child cannot read, or finds too large, is refused when the job is asked for: nothing waits,
+/// nothing is made, the engine is not asked. A child that cannot run is a machine that cannot make a mesh.
 #[tokio::test]
-async fn a_picture_the_child_cannot_read_is_not_sent_to_the_engine() {
-    for (child, code) in [(Child::says("unreadable"), "unreadable_image"), (Child::says("too_large"), "image_too_large"), (Child::says("failed"), "conversion_failed")] {
+async fn a_picture_the_child_cannot_read_is_refused_before_the_job_waits() {
+    for (child, status, code) in [
+        (Child::says("unreadable"), StatusCode::BAD_REQUEST, "unreadable_image"),
+        (Child::says("too_large"), StatusCode::BAD_REQUEST, "image_too_large"),
+        (Child::says("failed"), StatusCode::SERVICE_UNAVAILABLE, "model_down"),
+    ] {
         let r = rig_with(child, None, None).await;
         let picture = r.picture().await;
+        let refused = r.start(&picture, json!({})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (status, code));
+        assert_eq!((r.child.runs("copy"), r.mock.requests("/generate")), (0, 0), "{code}");
+        assert_eq!(r.env.get(&r.token, "/v1/jobs").await.json()["data"], json!([]), "{code}: no job was made");
+    }
+}
+
+/// A picture the child could say the size of and then cannot copy is the job's failure, and the engine is never asked.
+#[tokio::test]
+async fn a_copy_that_fails_is_the_jobs_failure_and_nothing_is_sent() {
+    for (code, said) in [("unreadable", "unreadable_image"), ("too_large", "image_too_large"), ("failed", "conversion_failed")] {
+        let r = rig_with(Child::copy_says(code), None, None).await;
+        let picture = r.picture().await;
         let job = r.over(&r.started(&picture, json!({})).await).await;
-        assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some(code)), "{job}");
+        assert_eq!((job["state"].as_str(), job["error"]["code"].as_str()), (Some("failed"), Some(said)), "{job}");
         assert_eq!(r.mock.requests("/generate"), 0, "{code}");
         r.settled().await;
     }
+}
+
+/// An engine whose `/status` waits for its lock is not found down while this router's own request to it is
+/// open: the next job is taken (and waits at the row's slot), not refused `model_down`; the row is up and
+/// busy; and once the request is over the finding stands as it was.
+#[tokio::test]
+async fn a_row_is_not_down_while_the_router_waits_for_its_engine() {
+    let r = rig().await;
+    r.mock.set(TriposrBehavior { hold: true, status_waits: true, ..TriposrBehavior::default() });
+    let picture = r.picture().await;
+    let first = r.started(&picture, json!({})).await;
+    r.until_started(1).await;
+    // The round could not get an answer from it (its status waits): found down.
+    r.env.found("triposr", &r.mock.url, crate::liveness::Reach::Down);
+    let liveness = &r.env.state.liveness;
+    assert_eq!(liveness.reach_of("triposr", &r.mock.url), crate::liveness::Reach::Up);
+    assert_eq!(liveness.health_of("triposr", &r.mock.url).unwrap().busy, Some(true));
+    let second = r.started(&picture, json!({})).await;
+    r.mock.release();
+    r.until_started(2).await;
+    r.mock.release();
+    for id in [first, second] {
+        assert_eq!(r.over(&id).await["state"], "done");
+    }
+    r.settled().await;
+    assert_eq!(liveness.reach_of("triposr", &r.mock.url), crate::liveness::Reach::Down, "nothing is held any more");
+    let refused = r.start(&picture, json!({})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::SERVICE_UNAVAILABLE, "model_down"));
 }
 
 /// A job that is deleted while the engine makes its mesh keeps its row until the engine's request is over:
@@ -309,9 +378,9 @@ async fn a_job_deleted_before_the_engine_is_asked_sends_nothing() {
 }
 
 /// The real child, when it is built beside the test: a picture far larger than 2,048 on a side
-/// reaches the engine as a JPEG that is no larger than that.
+/// reaches the engine as a PNG that is no larger than that.
 #[tokio::test]
-async fn real_child_the_engine_is_sent_a_jpeg_of_at_most_2048() {
+async fn real_child_the_engine_is_sent_a_png_of_at_most_2048() {
     let helper = Upscaler::default();
     if !helper.pictures_offered() {
         eprintln!("skipped: ai_router_image is not built (`cargo test -p ai-router` builds it)");
@@ -334,10 +403,9 @@ async fn real_child_the_engine_is_sent_a_jpeg_of_at_most_2048() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let form = mock.last_form().expect("the engine was asked");
-    assert_eq!(form.image_type, "image/jpeg");
-    assert_eq!(&form.image[..3], &[0xFF, 0xD8, 0xFF]);
-    // The JPEG's start-of-frame: height then width.
-    let at = form.image.windows(2).position(|pair| pair == [0xFF, 0xC0] || pair == [0xFF, 0xC2]).expect("a start of frame");
-    let (height, width) = (u16::from_be_bytes([form.image[at + 5], form.image[at + 6]]), u16::from_be_bytes([form.image[at + 7], form.image[at + 8]]));
-    assert_eq!((width, height), (2048, 512));
+    assert_eq!(form.image_type, "image/png");
+    assert_eq!(&form.image[..8], b"\x89PNG\r\n\x1a\n");
+    // The PNG's header: width, height, bit depth, colour type (2: RGB).
+    let (width, height) = (u32::from_be_bytes(form.image[16..20].try_into().unwrap()), u32::from_be_bytes(form.image[20..24].try_into().unwrap()));
+    assert_eq!((width, height, form.image[24], form.image[25]), (2048, 512, 8, 2));
 }

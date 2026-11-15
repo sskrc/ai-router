@@ -293,3 +293,107 @@ fn a_glb_is_checked_by_its_header() {
     text[..4].copy_from_slice(b"glTX");
     assert!(check(&text).is_err(), "the magic");
 }
+
+/// A glb of these chunks (type, bytes), its header true to the file.
+fn glb_of(chunks: &[(u32, &[u8])]) -> Vec<u8> {
+    let total = 12 + chunks.iter().map(|(_, bytes)| 8 + bytes.len()).sum::<usize>();
+    let mut glb = b"glTF".to_vec();
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&(total as u32).to_le_bytes());
+    for (kind, bytes) in chunks {
+        glb.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&kind.to_le_bytes());
+        glb.extend_from_slice(bytes);
+    }
+    glb
+}
+
+/// The chunks of a glb are walked to the end of the file, the JSON is JSON and not empty, and what is
+/// left over or cut short is not a glb.
+#[test]
+fn a_glb_is_walked_chunk_by_chunk_to_the_end() {
+    const JSON: u32 = 0x4E4F_534A;
+    const BIN: u32 = 0x004E_4942;
+    let dir = Dir::new();
+    let check = |bytes: &[u8]| {
+        let path = dir.path("walk.glb");
+        std::fs::write(&path, bytes).unwrap();
+        check_mesh(&path, MeshFormat::Glb, bytes.len() as u64)
+    };
+    let json = b"{\"asset\":{\"version\":\"2.0\"}} ";
+    assert!(check(&glb_of(&[(JSON, json)])).is_ok());
+    assert!(check(&glb_of(&[(JSON, json), (BIN, &[0; 16])])).is_ok(), "a binary chunk after it");
+    assert!(check(&glb_of(&[(JSON, b"{}  ")])).is_ok());
+    assert!(check(&glb_of(&[(JSON, b"")])).is_err(), "the empty glb: 20 bytes, no JSON");
+    assert!(check(&glb_of(&[])).is_err(), "no chunk at all");
+    assert!(check(&glb_of(&[(JSON, b"{\"asset\": ")])).is_err(), "JSON that stops");
+    assert!(check(&glb_of(&[(JSON, b"not json at all!")])).is_err(), "text that is not JSON");
+    assert!(check(&glb_of(&[(BIN, &[0; 16])])).is_err(), "the first chunk is not the JSON");
+    assert!(check(&glb_of(&[(JSON, json), (BIN, &[0; 7])])).is_err(), "a chunk that is not a multiple of 4");
+    // Bytes after the last chunk that the header counts: not a chunk.
+    let mut leftover = glb_of(&[(JSON, json)]);
+    leftover.extend_from_slice(&[1, 2, 3, 4]);
+    let length = leftover.len() as u32;
+    leftover[8..12].copy_from_slice(&length.to_le_bytes());
+    assert!(check(&leftover).is_err(), "four bytes that are no chunk");
+    // A chunk that says it goes past the end.
+    let mut past = glb_of(&[(JSON, json), (BIN, &[0; 16])]);
+    let at = 12 + 8 + json.len();
+    past[at..at + 4].copy_from_slice(&64u32.to_le_bytes());
+    assert!(check(&past).is_err(), "a chunk longer than the file");
+    let many: Vec<(u32, &[u8])> = std::iter::once((JSON, &json[..])).chain(std::iter::repeat_n((BIN, &[0u8; 4][..]), GLB_CHUNKS_MAX)).collect();
+    assert!(check(&glb_of(&many)).is_err(), "more chunks than a glb has");
+}
+
+/// A JSON chunk longer than its limit is not read.
+#[test]
+fn a_json_chunk_past_its_limit_is_refused_unread() {
+    let dir = Dir::new();
+    let path = dir.path("huge.glb");
+    // A header that says the JSON chunk is 128 MiB, in a file that is only the header: the length does not fit.
+    let mut glb = glb_bytes();
+    glb[12..16].copy_from_slice(&(128u32 << 20).to_le_bytes());
+    std::fs::write(&path, &glb).unwrap();
+    assert!(check_mesh(&path, MeshFormat::Glb, glb.len() as u64).is_err());
+}
+
+/// What the engine says in an error goes to the log on one line.
+#[test]
+fn what_the_engine_says_is_one_line_of_no_controls() {
+    assert_eq!(clip("a\nb\r\nc\x1b[31md\0e\tf", 100), "a b  c [31md e f");
+    assert_eq!(clip("0123456789", 4), "0123");
+    assert_eq!(clip("日本語のエラー", 3), "日本語");
+}
+
+/// A material and its library are names of files beside the obj: no path, nothing that climbs.
+#[test]
+fn an_obj_names_its_material_files_plainly() {
+    let obj = |line: &str| check_obj(std::io::Cursor::new(format!("{line}\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").into_bytes()));
+    for good in ["mtllib mesh.mtl", "usemtl material_0", "mtllib a.mtl b-2.mtl"] {
+        assert!(obj(good).is_ok(), "{good}");
+    }
+    for bad in ["mtllib /etc/passwd", "mtllib ../x.mtl", "mtllib a/b.mtl", "mtllib ..", "mtllib", "usemtl", "usemtl a\\b", "mtllib http://x/a.mtl", "mtllib a;b", "usemtl $(id)"] {
+        assert!(obj(bad).is_err(), "{bad}");
+    }
+}
+
+/// A request that runs out of its time is `TimedOut`, and the engine, which goes on inferring, is waited for:
+/// `settle_after_timeout` is that call to `/unload`, which comes when the engine is free.
+#[tokio::test]
+async fn a_timeout_is_waited_out_until_the_engine_is_free() {
+    let mock = MockTriposr::start().await;
+    mock.set(TriposrBehavior { hold: true, ..TriposrBehavior::default() });
+    let dir = Dir::new();
+    let picture = dir.picture();
+    let triposr = engine(&mock, None);
+    let outcome = triposr.generate(&ask(&picture, MeshFormat::Glb), &dir.path("late"), 1 << 20, Duration::from_millis(300), |_| {}).await;
+    assert_eq!(outcome, Err(GenerateError::TimedOut));
+    assert!(!dir.path("late").exists());
+    assert_eq!((mock.in_flight(), mock.started()), (1, 1), "the engine goes on with it");
+    assert!(tokio::time::timeout(Duration::from_millis(200), triposr.settle_after_timeout(QUICK)).await.is_err(), "the engine is not free yet");
+    mock.release();
+    triposr.settle_after_timeout(QUICK).await.unwrap();
+    assert_eq!((mock.in_flight(), mock.finished()), (0, 1));
+    // An engine that could not be waited for is told as a failure.
+    assert!(Triposr::new(mock.client(), "http://127.0.0.1:9", None).settle_after_timeout(Duration::from_secs(1)).await.is_err());
+}

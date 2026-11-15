@@ -21,6 +21,10 @@
 //! ai_router_image copy    --fd N --max-edge E --out copy.jpg
 //!     -> {"width": W, "height": H}                 (the picture upright and no larger than E on its
 //!                                                    longer side, as a JPEG: what a model is shown)
+//! ai_router_image copy    --fd N --max-edge E --format png [--matte V] --out copy.png
+//!     -> {"width": W, "height": H}                 (the same as a PNG: with its alpha when it has one, or,
+//!                                                    with `--matte V` (0 to 255), laid on grey V as 8-bit RGB;
+//!                                                    for an engine that wants the alpha or a flat picture)
 //! ai_router_image merge   --image output.png --alpha alpha.png --out final.png
 //!     -> {"width": W, "height": H}                 (the alpha put back on the model's output)
 //! ```
@@ -100,6 +104,10 @@ struct Asked {
     alpha: Option<String>,
     image: Option<String>,
     max_edge: Option<u32>,
+    /// `copy`: `png` or `jpeg` (the default).
+    format: Option<String>,
+    /// `copy` as a PNG: the grey (0 to 255) a transparent picture is laid on.
+    matte: Option<u8>,
 }
 
 fn parse(args: &[String]) -> Result<Asked, String> {
@@ -115,6 +123,8 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--alpha" => asked.alpha = Some(value()?),
             "--image" => asked.image = Some(value()?),
             "--max-edge" => asked.max_edge = Some(value()?.parse().map_err(|_| "--max-edge is a number".to_string())?),
+            "--format" => asked.format = Some(value()?),
+            "--matte" => asked.matte = Some(value()?.parse().map_err(|_| "--matte is a number from 0 to 255".to_string())?),
             other => return Err(format!("no such flag: {other}")),
         }
     }
@@ -213,12 +223,46 @@ fn merge(image_bytes: &[u8], alpha_bytes: &[u8], dir: &Path, out: &str) -> Resul
     Ok((width, height))
 }
 
-/// The picture upright, no larger than `max_edge` on its longer side, as a
-/// JPEG in a new file `out` of `dir`: what a model is shown of a picture,
-/// decoded and encoded again here so that what reaches the model is not what
-/// a stranger wrote. An alpha channel is dropped (what is transparent shows as
-/// black).
-fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str) -> Result<(u32, u32), Failure> {
+/// How `copy` writes the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyAs {
+    /// A JPEG; an alpha channel is dropped (what is transparent shows as black).
+    Jpeg,
+    /// A PNG, 8-bit, with its alpha if it has one.
+    Png,
+    /// A PNG, 8-bit RGB, the picture laid on this grey.
+    PngOnGrey(u8),
+}
+
+impl CopyAs {
+    fn of(format: Option<&str>, matte: Option<u8>) -> Result<Self, Failure> {
+        match (format.unwrap_or("jpeg"), matte) {
+            ("jpeg", None) => Ok(CopyAs::Jpeg),
+            ("png", None) => Ok(CopyAs::Png),
+            ("png", Some(grey)) => Ok(CopyAs::PngOnGrey(grey)),
+            _ => Err(Failure::Failed),
+        }
+    }
+}
+
+/// `image` laid on the grey `grey`: each channel is `c * a + grey * (1 - a)`.
+fn on_grey(image: &DynamicImage, grey: u8) -> image::RgbImage {
+    let rgba = image.to_rgba8();
+    let mut out = image::RgbImage::new(rgba.width(), rgba.height());
+    for (target, pixel) in out.pixels_mut().zip(rgba.pixels()) {
+        let alpha = u32::from(pixel[3]);
+        for channel in 0..3 {
+            target[channel] = ((u32::from(pixel[channel]) * alpha + u32::from(grey) * (255 - alpha) + 127) / 255) as u8;
+        }
+    }
+    out
+}
+
+/// The picture upright, no larger than `max_edge` on its longer side, in a
+/// new file `out` of `dir` (a JPEG, or a PNG: [`CopyAs`]): what a model is
+/// shown of a picture, decoded and encoded again here so that what reaches the
+/// model is not what a stranger wrote.
+fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str, how: CopyAs) -> Result<(u32, u32), Failure> {
     if max_edge == 0 || max_edge > SIDE_MAX {
         return Err(Failure::Failed);
     }
@@ -229,10 +273,24 @@ fn copy(bytes: &[u8], max_edge: u32, dir: &Path, out: &str) -> Result<(u32, u32)
     if image.width().max(image.height()) > max_edge {
         image = image.resize(max_edge, max_edge, FilterType::Triangle);
     }
-    let rgb = image.to_rgb8();
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(local_name(out)?))?;
-    rgb.write_with_encoder(JpegEncoder::new_with_quality(BufWriter::new(file), 85))?;
-    Ok((rgb.width(), rgb.height()))
+    match how {
+        CopyAs::Jpeg => {
+            let rgb = image.to_rgb8();
+            let file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(local_name(out)?))?;
+            rgb.write_with_encoder(JpegEncoder::new_with_quality(BufWriter::new(file), 85))?;
+            Ok((rgb.width(), rgb.height()))
+        }
+        CopyAs::Png => {
+            let kept = if image.color().has_alpha() { DynamicImage::ImageRgba8(image.to_rgba8()) } else { DynamicImage::ImageRgb8(image.to_rgb8()) };
+            write_png(dir, out, &kept)?;
+            Ok((kept.width(), kept.height()))
+        }
+        CopyAs::PngOnGrey(grey) => {
+            let flat = DynamicImage::ImageRgb8(on_grey(&image, grey));
+            write_png(dir, out, &flat)?;
+            Ok((flat.width(), flat.height()))
+        }
+    }
 }
 
 /// A file of `dir`, read whole (its size is the model's to bound; the decode
@@ -259,7 +317,8 @@ fn run(asked: &Asked) -> Result<String, Failure> {
         }
         "copy" => {
             let (max_edge, out) = (asked.max_edge.ok_or(Failure::Failed)?, asked.out.as_deref().ok_or(Failure::Failed)?);
-            let (width, height) = copy(&read_input(fd?)?, max_edge, here, out)?;
+            let how = CopyAs::of(asked.format.as_deref(), asked.matte)?;
+            let (width, height) = copy(&read_input(fd?)?, max_edge, here, out, how)?;
             Ok(format!("{{\"width\":{width},\"height\":{height}}}"))
         }
         "merge" => {

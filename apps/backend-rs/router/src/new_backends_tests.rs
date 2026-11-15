@@ -14,7 +14,6 @@ use ai_router_core::ai_service_client::mock_tts_wrapper::{MockTtsWrapper, Wrappe
 use ai_router_core::config::AiEndpoint;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 /// The policy of an app that may use every kind, the new ones too (`WIDE_FILES` lists them).
 fn wide() -> String {
@@ -38,22 +37,11 @@ async fn rig() -> Rig {
     Rig { env, tts, mesh, video }
 }
 
-async fn until_over(r: &Rig, token: &str, id: &str) -> Value {
-    for _ in 0..400 {
-        let job = r.env.get(token, &format!("/v1/jobs/{id}")).await.json();
-        if matches!(job["state"].as_str(), Some("done" | "failed")) {
-            return job;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the job {id} never ended");
-}
-
 /// A `mesh` job needs a picture and a `video` job may have one; a sound is
-/// neither's input; the `video` job is admitted and, until its step is written, fails
-/// `engine_failed` without a request to the engine (the `mesh` job is `mesh_tests`).
+/// neither's input, and neither job kind may name an engine. (What the jobs make is
+/// `mesh_tests` and `video_job/tests.rs`.)
 #[tokio::test]
-async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
+async fn the_new_jobs_are_admitted_by_their_input() {
     let r = rig().await;
     let token = r.env.token("app", &wide());
     let picture = r.env.upload(&token, "face.png", &png_bytes(64, 64)).await;

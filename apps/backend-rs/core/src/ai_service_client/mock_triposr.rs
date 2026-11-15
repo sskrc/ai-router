@@ -58,11 +58,13 @@ pub struct TriposrBehavior {
     pub hold: bool,
     /// What `/status` says the model takes while it is on the device.
     pub vram_reserved_mb: f64,
+    /// `/status` does not answer while an inference runs (an engine whose status waits for its lock).
+    pub status_waits: bool,
 }
 
 impl Default for TriposrBehavior {
     fn default() -> Self {
-        Self { mesh: MockMesh::Valid, inference_ms: 0, hold: false, vram_reserved_mb: 3050.0 }
+        Self { mesh: MockMesh::Valid, inference_ms: 0, hold: false, vram_reserved_mb: 3050.0, status_waits: false }
     }
 }
 
@@ -147,6 +149,9 @@ fn status_json(server: &Server) -> Value {
 }
 
 async fn status(State(server): State<Arc<Server>>) -> Json<Value> {
+    while server.behavior.lock().status_waits && server.in_flight.load(Ordering::SeqCst) > 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     Json(status_json(&server))
 }
 

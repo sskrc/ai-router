@@ -43,9 +43,15 @@ pub const FOREGROUND_RATIO_DEFAULT: f64 = 0.85;
 
 /// The most of a mesh read: 256 MiB (the router's `[files] max_file_mb` can lower it).
 pub const MESH_MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// The most of the picture sent: the router makes it a JPEG of at most 2,048 on
-/// its long side, which is a few MiB.
-pub const IMAGE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The most of the picture sent: the router makes it a PNG (with an alpha, if it keeps one) of at most
+/// 2,048 on its long side, which is up to some tens of MiB for a picture of noise.
+pub const IMAGE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// How long the router waits, after a request of its own timed out, for the engine to be done with the
+/// inference that goes on (`Triposr::settle_after_timeout`).
+pub const SETTLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// The most of a glb's JSON chunk read, and the most chunks a glb has (glTF has two).
+pub const GLB_JSON_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const GLB_CHUNKS_MAX: usize = 16;
 /// How long the held request may take, the inference and the mesh's transfer
 /// together (the engine has no queue and no clock of its own).
 pub const GENERATE_TIMEOUT: Duration = Duration::from_secs(330);
@@ -125,6 +131,9 @@ pub struct MeshRequest<'a> {
 pub enum GenerateError {
     /// 507: the engine ran out of CUDA memory (and let its model go).
     OutOfMemory,
+    /// The request ran out of its time: the engine may be inferring still, with its lock
+    /// (`Triposr::settle_after_timeout` waits for it).
+    TimedOut,
     /// Anything else; the text goes to the log with the row, not to a caller.
     Failed(String),
 }
@@ -133,6 +142,7 @@ impl std::fmt::Display for GenerateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GenerateError::OutOfMemory => f.write_str("the engine is out of memory"),
+            GenerateError::TimedOut => f.write_str("the engine did not answer in time"),
             GenerateError::Failed(text) => f.write_str(text),
         }
     }
@@ -148,8 +158,19 @@ fn send_error(error: reqwest::Error) -> String {
     format!("the AI service did not answer: {error}")
 }
 
+/// `text` cut to `max` characters, and with no control character in it (a line of the log is one line,
+/// whatever the engine says).
 fn clip(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
+    text.chars().take(max).map(|ch| if ch.is_control() { ' ' } else { ch }).collect()
+}
+
+/// A request that failed: out of its time, or not answered.
+fn request_failed(error: reqwest::Error) -> GenerateError {
+    if error.is_timeout() {
+        GenerateError::TimedOut
+    } else {
+        GenerateError::Failed(send_error(error))
+    }
 }
 
 #[derive(Deserialize)]
@@ -208,6 +229,15 @@ impl Triposr {
         Ok(())
     }
 
+    /// After a request that timed out: the engine may be inferring still, and holds its lock, so a
+    /// caller that lets go of the engine's turn now would let the next job start on top of it. `POST
+    /// /unload` waits for the lock (the engine says it waits for an inference to be done), so this is
+    /// that call with a long `timeout`: it returns when the engine is free, and leaves its model in RAM.
+    /// An engine that is still busy at `timeout` is given up on (the caller says so in the log).
+    pub async fn settle_after_timeout(&self, timeout: Duration) -> Result<(), String> {
+        self.unload(timeout).await
+    }
+
     /// `POST /generate`: the mesh of `request`, written to the new file `dest`
     /// (removed on any failure), and its size. The one request is held until
     /// the engine is done, and **is not given up on** by the caller's cancel:
@@ -236,7 +266,7 @@ impl Triposr {
             .text("remove_background", request.remove_background.to_string())
             .text("foreground_ratio", request.foreground_ratio.to_string());
         on_stage("generating");
-        let mut response = self.server.request(reqwest::Method::POST, "generate").multipart(form).timeout(timeout).send().await.map_err(|error| failed(send_error(error)))?;
+        let mut response = self.server.request(reqwest::Method::POST, "generate").multipart(form).timeout(timeout).send().await.map_err(request_failed)?;
         on_stage("receiving");
         let status = response.status();
         if status.as_u16() == 507 {
@@ -256,7 +286,7 @@ impl Triposr {
         }
         let mut file = create_new(dest).await.map_err(|error| failed(format!("failed to write the mesh: {error}")))?;
         let mut written = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|error| failed(send_error(error)))? {
+        while let Some(chunk) = response.chunk().await.map_err(request_failed)? {
             written += chunk.len() as u64;
             if written > max_bytes {
                 return Err(failed("the mesh is larger than its limit"));
@@ -308,8 +338,9 @@ async fn create_new(path: &Path) -> std::io::Result<tokio::fs::File> {
 
 /// Whether the file at `path` (`total` bytes) is a mesh of `format`.
 ///
-/// - glb: `glTF`, version 2, the header's length is the file's, and the first
-///   chunk is the JSON chunk, which fits and is a multiple of 4.
+/// - glb: `glTF`, version 2, the header's length is the file's, the chunks (a multiple of 4 each, at
+///   most 16) fit and end exactly at the end of the file, and the first is a JSON chunk that is not
+///   empty, is within [`GLB_JSON_MAX_BYTES`] and is JSON in its syntax.
 /// - obj: UTF-8, no NUL, at most [`OBJ_LINES_MAX`] lines of at most
 ///   [`OBJ_LINE_MAX_BYTES`], each a comment, a blank or one of an obj's
 ///   statements with the operands that statement takes, and at least one
@@ -323,19 +354,48 @@ pub fn check_mesh(path: &Path, format: MeshFormat, total: u64) -> Result<(), Str
 }
 
 fn check_glb(mut file: std::fs::File, total: u64) -> Result<(), String> {
-    let mut head = [0u8; 20];
+    use std::io::{Seek, SeekFrom};
+    let mut head = [0u8; 12];
     file.read_exact(&mut head).map_err(|_| "the mesh is not a glb".to_string())?;
-    let word = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
-    if &head[..4] != b"glTF" || word(4) != 2 {
+    let word = |bytes: &[u8], at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    if &head[..4] != b"glTF" || word(&head, 4) != 2 {
         return Err("the mesh is not a glb of version 2".to_string());
     }
-    if u64::from(word(8)) != total {
+    if u64::from(word(&head, 8)) != total {
         return Err("the glb's length is not the file's".to_string());
     }
-    let (chunk_length, chunk_type) = (u64::from(word(12)), word(16));
-    // `JSON`, little-endian.
-    if chunk_type != 0x4E4F_534A || chunk_length % 4 != 0 || 20 + chunk_length > total {
-        return Err("the glb has no JSON chunk that fits".to_string());
+    // The chunks, one after the other, to the very end of the file: each a multiple of 4, and fitting.
+    // The first is the JSON, not empty, within its limit, and JSON in its syntax.
+    let mut at = 12u64;
+    let mut chunks = 0usize;
+    while at < total {
+        chunks += 1;
+        if chunks > GLB_CHUNKS_MAX {
+            return Err("the glb has too many chunks".to_string());
+        }
+        let mut chunk = [0u8; 8];
+        if at + 8 > total {
+            return Err("the glb has a chunk that is cut short".to_string());
+        }
+        file.seek(SeekFrom::Start(at)).and_then(|_| file.read_exact(&mut chunk)).map_err(|error| format!("failed to read the mesh: {error}"))?;
+        let (length, kind) = (u64::from(word(&chunk, 0)), word(&chunk, 4));
+        if length % 4 != 0 || at + 8 + length > total {
+            return Err("the glb has a chunk that does not fit".to_string());
+        }
+        if chunks == 1 {
+            // `JSON`, little-endian.
+            if kind != 0x4E4F_534A || length == 0 || length > GLB_JSON_MAX_BYTES {
+                return Err("the glb has no JSON chunk that fits".to_string());
+            }
+            let mut json = vec![0u8; length as usize];
+            file.read_exact(&mut json).map_err(|error| format!("failed to read the mesh: {error}"))?;
+            // The syntax only: a value that is dropped as it is read.
+            serde_json::from_slice::<serde::de::IgnoredAny>(&json).map_err(|_| "the glb's JSON chunk is not JSON".to_string())?;
+        }
+        at += 8 + length;
+    }
+    if chunks == 0 {
+        return Err("the glb has no chunk".to_string());
     }
     Ok(())
 }
@@ -392,6 +452,11 @@ fn is_face_index(text: &str) -> bool {
     first && parts.next().is_none() && second.is_none_or(|part| part.is_empty() || is_index(part)) && third.is_none_or(is_index)
 }
 
+/// A file name with no directory in it: letters, digits and `._-`, and no `..`.
+fn is_plain_name(word: &str) -> bool {
+    !word.is_empty() && word.len() <= 128 && !word.contains("..") && word.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
 fn obj_statement(line: &str) -> Result<Statement, String> {
     if line.is_empty() || line.starts_with('#') {
         return Ok(Statement::Other);
@@ -414,8 +479,11 @@ fn obj_statement(line: &str) -> Result<Statement, String> {
         }
         "l" => shape(operands.len() >= 2 && operands.iter().all(|word| is_face_index(word))).map(|()| Statement::Other),
         "p" => shape(!operands.is_empty() && operands.iter().all(|word| is_face_index(word))).map(|()| Statement::Other),
-        // A name, a group, a smoothing group, a material and its library: words, never code.
-        "o" | "g" | "s" | "usemtl" | "mtllib" => Ok(Statement::Other),
+        // A material and its library are names of files in the same place: a word of letters, digits and
+        // `._-` (no path, nothing that climbs).
+        "mtllib" | "usemtl" => shape(!operands.is_empty() && operands.iter().all(|word| is_plain_name(word))).map(|()| Statement::Other),
+        // A name, a group, a smoothing group: words, never code.
+        "o" | "g" | "s" => Ok(Statement::Other),
         _ => Err(format!("the obj has a `{}` line that is not an obj's", clip(keyword, 8))),
     }
 }

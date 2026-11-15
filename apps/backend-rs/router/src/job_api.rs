@@ -333,7 +333,13 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
             Work::Upscale { input, spec }
         }
         // The two engines of their own API: what is asked is read by the module of each (steps M1 and V1).
-        Kind::Mesh => Work::Mesh { input: input.expect("a mesh has its input"), ask: mesh_job::ask_of(&state, &call, request.params).await? },
+        Kind::Mesh => {
+            let input = input.expect("a mesh has its input");
+            let ask = mesh_job::ask_of(&state, &call, request.params).await?;
+            // As for an upscale: a picture the child cannot read, or one too large, is a 400 now, not a failure after the queue.
+            mesh_job::check_picture(&state, &input).await?;
+            Work::Mesh { input, ask }
+        }
         Kind::Video => {
             // Looked at before the job waits: a first picture that cannot be taken is a 400 now, not a failure after the queue.
             if let Some(picture) = &input {

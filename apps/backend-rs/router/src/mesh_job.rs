@@ -10,9 +10,19 @@
 //!   0.85). A value the engine cannot take, a misspelt name or a wrong type is
 //!   `400 invalid_params`, before the job waits.
 //! - **The picture** is never read here: `ai_router_image`, a child, decodes it
-//!   and writes it again, upright, at most [`PICTURE_MAX_EDGE`] on its long side
-//!   (`Upscaler::copy`, the child's `copy`), and that is what the engine is sent,
-//!   never the caller's bytes.
+//!   and writes it again as a PNG, upright, at most [`PICTURE_MAX_EDGE`] on its long
+//!   side (`Upscaler::copy_png`, the child's `copy --format png`), and that is what the engine is sent,
+//!   never the caller's bytes. With `remove_background` the engine's rembg can use a transparency,
+//!   so the alpha stays (RGBA); without it the engine would read a transparent area as whatever
+//!   colour lies under it, so the picture is laid on a grey of [`MATTE_GREY`] (128, the colour TripoSR
+//!   itself fills a background with) as 8-bit RGB. The engine's documentation does not say how it
+//!   reads an alpha, so this is the reasoning, to be confirmed on a real engine. The pixels, sides and
+//!   memory limits are the child's. A picture that cannot be read, or is too large, is refused when the job is
+//!   asked for ([`check_picture`], `400`), before it waits for anything.
+//! - **What is not done before the turn**: the child's conversion runs once the job has its engine's
+//!   turn (`Engaged`), a few seconds that another job waits for. Moving it before the turn would
+//!   change `job_runner::execute` for every kind; [`check_picture`] has already refused what the child
+//!   cannot read, so what is left is only its time.
 //! - **The held request**: TripoSR has no jobs, only `POST /generate`, held open until the
 //!   mesh is made (`triposr::Triposr::generate`). The stages are `uploading`,
 //!   `generating` and `receiving`; there is no progress.
@@ -24,6 +34,15 @@
 //!   it returns when the engine's request does (an answer, or a cut, or its
 //!   timeout), and only then does the job end, nothing kept. A cancel before
 //!   the request is sent sends nothing.
+//! - **A request that times out** (330 s) does not mean the engine is idle: it may be inferring still,
+//!   with its lock. The job does not let go of its turn then either: it waits for the engine to be free
+//!   (`Triposr::settle_after_timeout`, a `POST /unload`, which comes when the lock is free; at most
+//!   [`SETTLE_TIMEOUT`]) and only then ends `engine_failed`. An engine that is still busy after that is
+//!   given up on, and the log says so.
+//! - **While the request is held** the router does not find the row down if the engine's `/status`
+//!   waits for its lock: `Liveness::hold` makes a row that did not answer up and busy for as long as
+//!   the router's own request to it is open (a new job then waits at the row's slot instead of
+//!   being refused `model_down`).
 //! - **A 507** is `out_of_memory`; nothing is retried at a lower resolution (the mesh would
 //!   not be the one asked for).
 //! - **The mesh** is one output, `mesh.glb` (`model/gltf-binary`) or `mesh.obj`
@@ -39,7 +58,7 @@ use crate::sniff::Kind;
 use crate::upscale::ImageError;
 use ai_router_core::ai_service_client::triposr::{
     GenerateError, MeshFormat, MeshRequest, Triposr, FOREGROUND_RATIO_DEFAULT, FOREGROUND_RATIO_MAX, FOREGROUND_RATIO_MIN, GENERATE_TIMEOUT, IMAGE_MAX_BYTES, MC_RESOLUTION_DEFAULT, MC_RESOLUTION_MAX,
-    MC_RESOLUTION_MIN, MESH_MAX_BYTES,
+    MC_RESOLUTION_MIN, MESH_MAX_BYTES, SETTLE_TIMEOUT,
 };
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -48,6 +67,8 @@ use tokio_util::sync::CancellationToken;
 
 /// The longest side of the picture the engine is sent.
 pub const PICTURE_MAX_EDGE: u32 = 2_048;
+/// The grey a transparent picture is laid on when the engine is not to remove the background.
+pub const MATTE_GREY: u8 = 128;
 
 /// What a `mesh` job is asked for, as checked when it is asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +127,17 @@ pub(crate) async fn ask_of(state: &AppState, _call: &Call, params: Option<Value>
     Ok(ask)
 }
 
+/// Look at the picture before the job waits: one that cannot be read, or has more pixels than the child
+/// takes, is a `400` now and not a failure after the queue; a machine without the child cannot make
+/// one (`503 model_down`).
+pub(crate) async fn check_picture(state: &AppState, input: &Input) -> Result<(), ApiError> {
+    state.serving.upscale.check(&input.path).await.map(|_| ()).map_err(|error| match error {
+        ImageError::Unreadable => invalid("unreadable_image"),
+        ImageError::TooLarge => invalid("image_too_large"),
+        ImageError::Failed => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down"),
+    })
+}
+
 /// The most of a mesh kept: the engine's own limit, or the store's, whichever is less.
 fn mesh_limit(files_max_bytes: u64) -> u64 {
     MESH_MAX_BYTES.min(files_max_bytes)
@@ -116,7 +148,7 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
     stage(state, id, None, "uploading");
     // The caller's picture is read by the child, which writes the one the engine is sent.
     let picture = Temp::new(state)?;
-    state.serving.upscale.copy(&input.path, PICTURE_MAX_EDGE, picture.path(), IMAGE_MAX_BYTES).await.map_err(|error| match error {
+    state.serving.upscale.copy_png(&input.path, PICTURE_MAX_EDGE, (!ask.remove_background).then_some(MATTE_GREY), picture.path(), IMAGE_MAX_BYTES).await.map_err(|error| match error {
         ImageError::Unreadable => Failure::Code("unreadable_image"),
         ImageError::TooLarge => Failure::Code("image_too_large"),
         ImageError::Failed => Failure::Code("conversion_failed"),
@@ -130,14 +162,24 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: &Input, 
     let request = MeshRequest { image: picture.path(), format: ask.format, mc_resolution: ask.mc_resolution, remove_background: ask.remove_background, foreground_ratio: ask.foreground_ratio };
     // Not raced against `cancel`: the engine's request is waited for, so that the turn this job holds
     // (`Engaged`, in `job_runner::execute`) is let go only when the engine is free again.
+    let held = state.liveness.hold(&call.row.url);
     let made = triposr.generate(&request, mesh.path(), mesh_limit(state.files.config().max_file_bytes()), GENERATE_TIMEOUT, |name| stage(state, id, None, name)).await;
     drop(picture);
+    // The engine may be inferring still after a timeout; it is waited for before the turn is let go.
+    if made == Err(GenerateError::TimedOut) {
+        if let Err(error) = triposr.settle_after_timeout(SETTLE_TIMEOUT).await {
+            let said: String = error.chars().filter(|ch| !ch.is_control()).take(200).collect();
+            tracing::warn!(row = call.row_id, error = %said, "an engine that timed out was not found free: its turn is let go while it may still be inferring");
+        }
+    }
+    drop(held);
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }
     match made {
         Ok(_) => {}
         Err(GenerateError::OutOfMemory) => return Err(Failure::Code("out_of_memory")),
+        Err(error @ GenerateError::TimedOut) => return Err(engine_failed(call, &error.to_string())),
         Err(GenerateError::Failed(text)) => return Err(engine_failed(call, &text)),
     }
     let path = mesh.path().to_path_buf();

@@ -85,6 +85,28 @@ pub struct Liveness {
     /// What the servers of the LLM rows that answered said of their models
     /// (`row_facts`), found in the same round.
     row_facts: RwLock<Arc<crate::row_facts::Register>>,
+    /// The servers this router is itself in the middle of a held request to (TripoSR's
+    /// `POST /generate`), by URL, with how many: an engine that answers its status only between
+    /// inferences is not down while we wait for it ([`Liveness::hold`]).
+    held: parking_lot::Mutex<std::collections::HashMap<String, usize>>,
+}
+
+/// A request this router holds open to a server; the server is not found down for as long as it is held.
+pub struct Held {
+    liveness: Arc<Liveness>,
+    url: String,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = self.liveness.held.lock();
+        if let Some(count) = held.get_mut(&self.url) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.url);
+            }
+        }
+    }
 }
 
 /// The choice among a bundle's rows (`ai_router_core::llm_bundles::choose_member`)
@@ -131,8 +153,27 @@ impl Liveness {
         self.health_of(service, url).map_or(Reach::Unknown, |health| health.state)
     }
 
+    /// The server `service` at `url` as the last round found it; but one that did not answer while this
+    /// router holds a request open to it ([`Self::hold`]) is up and busy: it answered the request.
     pub fn health_of(&self, service: &str, url: &str) -> Option<Health> {
-        self.snapshot.read().servers.iter().find(|health| health.service == service && same_url(&health.url, url)).cloned()
+        let mut health = self.snapshot.read().servers.iter().find(|health| health.service == service && same_url(&health.url, url)).cloned()?;
+        self.apply_held(&mut health);
+        Some(health)
+    }
+
+    /// Note a request held open to `url` until the returned guard is dropped.
+    pub fn hold(self: &Arc<Self>, url: &str) -> Held {
+        let url = url.trim().trim_end_matches('/').to_string();
+        *self.held.lock().entry(url.clone()).or_default() += 1;
+        Held { liveness: self.clone(), url }
+    }
+
+    fn apply_held(&self, health: &mut Health) {
+        if health.state == Reach::Down && self.held.lock().contains_key(health.url.trim().trim_end_matches('/')) {
+            health.state = Reach::Up;
+            health.busy = Some(true);
+            health.error = None;
+        }
     }
 
     /// What the last round found of the machine's SearXNG (`unknown` before it
@@ -233,6 +274,9 @@ pub async fn run(liveness: Arc<Liveness>, db: Db, probes: Probes) {
         liveness.publish(asked, now_ms(), false);
         let (mut found, searched) = tokio::join!(futures::future::join_all(servers.iter().map(|row| probe(&probes, row))), probe_search(search));
         found.extend(searched);
+        for health in &mut found {
+            liveness.apply_held(health);
+        }
         liveness.publish(found, now_ms(), true);
         // The engines and the LLM servers that answered are asked what they have:
         // after the round is published, so a slow one does not hold the states back.

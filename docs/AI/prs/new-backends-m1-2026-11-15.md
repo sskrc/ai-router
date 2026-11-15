@@ -18,7 +18,7 @@
 
 ## 骨との食い違い
 
-- **画像は PNG でなく JPEG** (方針は 8 ビット RGB の PNG)。新しい子のコマンドを足さず、既にある `copy` (JPEG・品質 85・透明は黒) を流用した。`remove_background` を偽にした透明な画像は背景が黒になる (文書に書いた)。PNG が要るなら子に `--format` を足す (V1 も同じ子を使うので親が決める)。
+- (最初の版は画像が JPEG だったが、レビューのあとに PNG にした。下の「レビューでの直し」。)
 - `engine_info.rs` の `mesh_engines` は P0a のままで変えていない (定数から作る形で足りた)。
 - `ask_of` の失敗のコードは全部 `invalid_params` (方針 §1 (c) の「頼むときに 400」)。
 
@@ -37,3 +37,18 @@
 
 - `own_api.rs` の試験・`new_backends_tests.rs` は T1・V1 も直す。衝突したら両方の意図を残す。
 - `Upscaler::copy` は V1 の画像にも使える (JPEG)。
+
+## レビューでの直し
+
+親の決め: 画像は PNG にする。
+
+- **PNG と透明** (親の決め): 子の `ai_router_image copy` に `--format png` (既定は今の JPEG のまま。V1 の経路は変わらない) と `--matte V` (透明を灰 V に合成した 8 ビット RGB) を足した。組み合わせが意味を持たないもの (`--matte` だけ・`png`/`jpeg` 以外) は `failed`。`Upscaler::copy_png` が呼ぶ。mesh は `remove_background` 真なら RGBA のまま (rembg が透明を使える)、偽なら灰 128 に合成した RGB。TripoSR の文書は alpha の読み方を書いていないので、**筋からの決め** (TripoSR 自身が背景を灰で埋める) で、本物での確認はまだ。画素数・辺・メモリの上限は子のまま。送る画像の上限は 16 から 64 MiB に (ノイズの 2,048 角の RGBA PNG が 16 MiB を超えうる)。
+- **1 (中) 画像の事前検査**: `job_api` の mesh の枝が `mesh_job::check_picture` (= upscale と同じ `check`) を呼ぶ。壊れた画像は `400 unreadable_image`、大きすぎる画像は `400 image_too_large`、子が動かなければ `503 model_down`。ジョブは作られない。
+- **2 (中) `/status` が推論中に詰まる**: `Liveness::hold(url)` (ガード) を足し、`mesh_job::run` が要求を開けているあいだ持つ。巡回で down だった行は、保持中は `health_of`/`reach_of` で「up・busy」になり、巡回の発表の前にも同じ上書きをする。次のジョブは `model_down` でなく行の順番を待つ。モックに「推論中は `/status` が答えない」(`status_waits`) を足して試験。なお `/v1/capabilities` が保持中でない時に見る snapshot は、巡回の結果のままなので、巡回が保持の外で down を見つければ道具は出なくなる (最大 15 秒)。
+- **3 (中) 時間切れの後**: 時間切れは `GenerateError::TimedOut` にし、`mesh_job::run` が `Triposr::settle_after_timeout` (= `POST /unload`。エンジンの文書で推論の完了まで待つ) を最大 10 分待ってから順番を手放す。待っても終わらなければログに残して諦める。`/status` には busy の欄が無いので、状態確認でなく `/unload` の待ちを使った。330 秒の時間切れを `run` 越しに試すことはできない (定数) ので、核の試験 (`a_timeout_is_waited_out_until_the_engine_is_free`) で `generate` の `TimedOut` と `settle` が解放まで返らないことを確かめた。
+- **4 (低) glb の検査**: チャンクを全長ちょうどまでたどる (4 の倍数・収まる・16 個まで)・最初は JSON (空でない・64 MiB まで・`serde_json` の構文のみ)。空の glb (全長 20) は断る。
+- **5 (低) `clip`**: 制御文字を空白にする (ログが 1 行)。
+- **6 (低) obj の `mtllib`/`usemtl`**: 語は英数と `._-` だけ・`..` なし・1 つ以上・128 字まで。
+- **7 (低) 子の変換が順番の中**: 割り切りにして文書に書いた (順番の前に出すには `job_runner::execute` を全種類について変えることになる。1 の事前検査で読めない画像は弾く)。
+- 変異 (追加): (1) 取り消しで要求と競わせる → `a_deleted_job_keeps_the_engine_until_its_request_returns`が落ちた (4a) チャンクの収まる検査を外す・(4b) JSON の構文と空の検査を外す・(4c) 最初のチャンクで走査を打ち切る → 4 件とも試験が落ちた (1 は `a_deleted_job_keeps_the_engine_until_its_request_returns`、4a〜4c は `a_glb_is_walked_chunk_by_chunk_to_the_end`)。
+- 検証 (この直しのあと、origin/main の V1・T1 の直しを取り込んで): `cargo test --workspace --locked --no-fail-fast` 927 件すべて通る (core 406・router 385 ほか)。clippy `-D warnings --all-features --all-targets` 通る。`ai_router_image` の試験 (`tests/image_helper.rs`) は PNG の 1 件を足して通る。`scripts/tests`・doc-links・code-doc-refs 通る。取り込みの衝突は `own_api.rs`・`new_backends_tests.rs`・`job_api.rs` (V1・T1 が骨を埋めたため、残った骨の試験を消し、`mesh` の枝と `video` の枝を両方残した)。

@@ -169,3 +169,50 @@ fn a_copy_for_a_model_is_a_jpeg_made_again_upright_and_no_larger_than_asked() {
     let (ok, _, _) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--out", "../escape.jpg"], &jpeg);
     assert!(!ok, "a name that is a path");
 }
+
+/// A copy as a PNG (what an engine that wants the alpha, or a flat picture, is sent): the alpha is kept, or
+/// laid on a grey; upright and shrunk as for the JPEG; only the combinations that mean something are taken.
+#[test]
+fn a_copy_as_a_png_keeps_the_alpha_or_lays_it_on_a_grey() {
+    let work = Work::new("copy-png");
+    let mut sprite = RgbaImage::from_pixel(4, 2, Rgba([200, 100, 0, 255]));
+    sprite.put_pixel(0, 0, Rgba([50, 60, 70, 0]));
+    sprite.put_pixel(1, 0, Rgba([200, 100, 0, 128]));
+    let source = encoded(&DynamicImage::ImageRgba8(sprite), ImageFormat::Png);
+
+    // The alpha is kept.
+    let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--format", "png", "--out", "keep.png"], &source);
+    assert!(ok, "{err}");
+    assert_eq!(out, r#"{"width":4,"height":2}"#);
+    let kept = image::open(work.path("keep.png")).unwrap();
+    assert!(kept.color().has_alpha() && kept.color().bits_per_pixel() == 32);
+    assert_eq!(kept.to_rgba8().get_pixel(0, 0)[3], 0);
+
+    // Laid on a grey of 128: what is transparent is that grey, half of it is half-way, and what is opaque is itself.
+    let (ok, _, err) = work.run(&["copy", "--fd", "0", "--max-edge", "100", "--format", "png", "--matte", "128", "--out", "flat.png"], &source);
+    assert!(ok, "{err}");
+    let flat = image::open(work.path("flat.png")).unwrap();
+    assert!(!flat.color().has_alpha() && flat.color().bits_per_pixel() == 24);
+    let flat = flat.to_rgb8();
+    assert_eq!(flat.get_pixel(0, 0).0, [128, 128, 128]);
+    assert_eq!(flat.get_pixel(1, 0).0, [164, 114, 64]);
+    assert_eq!(flat.get_pixel(3, 1).0, [200, 100, 0]);
+
+    // A picture with no alpha stays an RGB PNG; the long edge is cut as for the JPEG.
+    let wide = encoded(&DynamicImage::ImageRgb8(RgbImage::from_pixel(8, 4, Rgb([1, 2, 3]))), ImageFormat::Png);
+    let (ok, out, err) = work.run(&["copy", "--fd", "0", "--max-edge", "4", "--format", "png", "--out", "rgb.png"], &wide);
+    assert!(ok, "{err}");
+    assert_eq!(out, r#"{"width":4,"height":2}"#);
+    assert!(!image::open(work.path("rgb.png")).unwrap().color().has_alpha());
+
+    // A grey with no PNG, a format that is not one, and a grey that is not a byte mean nothing.
+    for args in [
+        &["copy", "--fd", "0", "--max-edge", "100", "--matte", "128", "--out", "a.jpg"][..],
+        &["copy", "--fd", "0", "--max-edge", "100", "--format", "gif", "--out", "a.gif"],
+        &["copy", "--fd", "0", "--max-edge", "100", "--format", "png", "--matte", "300", "--out", "a.png"],
+    ] {
+        let (ok, _, _) = work.run(args, &source);
+        assert!(!ok, "{args:?}");
+    }
+    assert!(!work.path("a.jpg").exists() && !work.path("a.gif").exists() && !work.path("a.png").exists());
+}
