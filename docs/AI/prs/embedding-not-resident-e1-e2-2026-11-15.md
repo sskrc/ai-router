@@ -87,6 +87,14 @@ whisper の試験は**期待値を変えていない**。変えたのは `whispe
 - 模擬の `llama-server` (Python 標準ライブラリだけ。`python3` が無ければ skipped) で、遅延起動・引数・8 つの同時の冷たい起動が 1 回・unload で子が消える・unload が進行中を待つ・アイドル (時計を止めた試験と本物の巡回)・子が死んだら次の要求で作り直す・要求の途中で死んだら 502 のあと復帰・形の悪い答え 7 種と次元の食い違い・要求の検査・起動失敗の再試行の間隔・標準エラー 300 KB・取り決めの例 (`ai-service-lifecycle.json`)。
 - 変異試験 6 件はすべて落ちた (落ちた試験を括弧に): アイドルで下ろさない (`the_idle_clock_unloads_the_model_after_the_timeout`・`the_idle_watch_unloads_the_model_by_itself`)・unload で子を kill しない (`unload_kills_the_child_…`)・二重に起動する (`requests_that_arrive_together_start_the_child_once`)・答えの形の検査を外す (`an_answer_that_is_not_the_vectors_asked_for_…`)・標準エラーを読まない (`a_child_that_logs_much_is_not_blocked_on_its_stderr`)・答えたソケットが子のものか見ない (`a_child_is_ready_only_by_its_own_answer`)。二重起動の変異は最初の試験が単一スレッドで競りが起きず通ってしまったので、全員が「子が無い」を見てから起動に入る形に試験を直した (直したあとで落ちる)。
 
+### レビューでの直しのあとの検証
+
+- `ai-router-core` の `embedding_service`・`child_service`・`whisper_service`・`embedding_server` の試験 42 件が通った (whisper の期待値は変えていない)。
+- `cargo test --workspace --locked --no-fail-fast` が全部通った (ai-router 408・ai-router-core 416・llm-wire 102・ai-contract 10・ai-router-client 11・image 系 16)。clippy (`--all-features --all-targets -D warnings`) 警告なし。
+- unittest 23 件 OK・doc-links 0 件の壊れ・code-doc-refs OK。
+- 変異試験: 起動待ちの期限を外す (`a_child_that_never_says_it_is_ready_is_given_up_at_the_deadline`・`a_child_that_never_answers_is_given_up_at_the_deadline_or_when_cancelled` が落ちる)・新しい pid が子の子孫か確かめない (`a_new_process_of_the_driver_is_taken_only_if_it_descends_from_the_child` が落ちる)。どちらも元に戻して差が空であることを確かめた。
+- 試験が無いもの: `mark_loaded(false)` を子の終わりの前に移したこと・`pre_exec` の `getppid` の再確認。
+
 ## 見られなかったこと
 
 - 本物の `llama-server`・BGE-M3・`nvidia-smi` での `vram_bytes` (whisper と同じ仕掛けを使うが、この段では実機に触れていない)。冷たい起動の秒数・経路の上乗せは E6。
