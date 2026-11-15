@@ -2,12 +2,9 @@
 //! and the whisper service): one for every caller
 //! (architecture-review-ai-worker-2026-10-18.md AR-108).
 //!
-//! The photo index, the RAG index's OCR and the
-//! photo search each built their requests by hand, two of them with a
-//! fallback from multipart to base64 JSON on a 415, for AI nodes nobody runs
-//! any more. Images go as multipart only: `images` parts in batch order and
-//! an `options` JSON part, or the OCR's one `image` part. Every reply is read
-//! up to a limit (the service may be one that was taken over, SD-28).
+//! Images go as multipart only: `images` parts in batch order and an
+//! `options` JSON part, or the OCR's one `image` part. Every reply is read up
+//! to a limit (the service may be one that was taken over, SD-28).
 //!
 //! The heavy services (speech, separation, image and music generation)
 //! speak the protocols of docs/ai-service-protocols.md: [`heavy`], with an
@@ -186,7 +183,7 @@ impl AiService {
     }
 
     /// `POST /api/ai/ocr`: the OCR of one image on `device`, as the service
-    /// answers it (the RAG index keeps the layout).
+    /// answers it (the layout is the caller's to keep).
     pub async fn ocr(&self, image: &[u8], filename: &str, mime: &str, device: &str, timeout: Duration) -> Result<Value, String> {
         let part = reqwest::multipart::Part::bytes(image.to_vec()).file_name(filename.to_string());
         let part = match part.mime_str(mime) {

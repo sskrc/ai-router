@@ -232,7 +232,7 @@ fn env_with(rows: Value, bundles: Value, policy: &str, configure: impl FnOnce(&m
     crate::endpoints::replace(&db, &table).unwrap();
     crate::bundles::replace(&db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
     let (_, secret) = tokens::create(&db, "app", Policy::parse(policy).unwrap()).unwrap();
-    let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default());
+    let mut serving = Serving::new(ai_router_core::http::Clients::new().unwrap().llm(), crate::windows::test_groups(), Default::default());
     configure(&mut serving);
     let state = AppState::testing(db, Arc::new(Liveness::default()), Arc::new(serving));
     Env { app: api::router(state.clone()), state, token: secret.expose().to_string() }

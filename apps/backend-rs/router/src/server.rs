@@ -18,7 +18,7 @@ use std::sync::Arc;
 pub async fn serve(config: Config) -> Result<()> {
     let db = Db::open(&config.data_dir)?;
     prepare_converters(&config);
-    let clients = Clients::new(None).map_err(Error::Invalid)?;
+    let clients = Clients::new().map_err(Error::Invalid)?;
     let liveness = Arc::new(Liveness::default());
     // The web search's SearXNG, asked through the client of the services that are not AI services.
     let search = crate::search::Search::of(&config.search, clients.support.clone());

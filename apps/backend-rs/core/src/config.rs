@@ -574,14 +574,6 @@ impl LlmModel {
     pub fn reach(&self) -> RowReach {
         row_reach(&self.url)
     }
-
-    /// Whether `other` is served from the same scheme, host and port.
-    pub fn same_origin(&self, other: &LlmModel) -> bool {
-        match (url::Url::parse(self.url.trim()), url::Url::parse(other.url.trim())) {
-            (Ok(mine), Ok(theirs)) => mine.origin() == theirs.origin(),
-            _ => false,
-        }
-    }
 }
 
 /// Where a model row's server is, as far as its URL tells
@@ -767,32 +759,12 @@ fn installed_ai_endpoints(installed: Option<&str>) -> Vec<AiEndpoint> {
 }
 
 /// The query of a call to the OCR worker (`/api/ai/ocr`, `/api/ai/load`,
-/// `/api/ai/status?ensure_loaded=true`): the device setting (`ai_ocr_device`),
-/// which the worker loads the OCR on. It goes with each call, so the admin
-/// screen's choice reaches a worker on another node too
+/// `/api/ai/status?ensure_loaded=true`): the device the worker loads the OCR
+/// on (`POST /v1/ocr`'s `device`). It goes with each call, so the choice
+/// reaches a worker on another node too
 /// (architecture-review-ai-node-settings-2026-10-17.md).
 pub fn ocr_device_query(device: &str) -> String {
     format!("device={}", url::form_urlencoded::byte_serialize(device.trim().as_bytes()).collect::<String>())
-}
-
-pub fn endpoints_for_service(endpoints: &[AiEndpoint], service: &str) -> Vec<AiEndpoint> {
-    endpoints
-        .iter()
-        .filter(|endpoint| endpoint.service == service)
-        .cloned()
-        .collect()
-}
-
-/// The rows of every service that speaks `family`'s protocol, in table
-/// order: what a caller of a heavy AI service (speech, stems, generation)
-/// picks from, by the protocol and never by the engine's name
-/// (chat-features-2026-10-22.md S).
-pub fn endpoints_for_family(endpoints: &[AiEndpoint], family: crate::ai_services::Family) -> Vec<AiEndpoint> {
-    endpoints
-        .iter()
-        .filter(|endpoint| crate::ai_services::family_of(&endpoint.service) == Some(family))
-        .cloned()
-        .collect()
 }
 
 #[cfg(test)]
@@ -1061,7 +1033,7 @@ mod ai_endpoint_tests {
     /// Only an LLM row has an LLM server, asked with the row's key.
     #[test]
     fn only_an_llm_row_has_an_llm_server() {
-        let http = crate::http::Clients::new(None).unwrap().llm();
+        let http = crate::http::Clients::new().unwrap().llm();
         assert!(AiEndpoint::new("yomitoku", "http://127.0.0.1:8601", "gpu1").llm_server(&http).is_none());
         let ollama = AiEndpoint::new("ollama", "http://127.0.0.1:11434/", "gpu1").llm_server(&http).unwrap();
         assert_eq!(ollama.base_url(), "http://127.0.0.1:11434");

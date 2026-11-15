@@ -1,6 +1,6 @@
-# What a node runs without the backend, and what the backend builds on
-# (src/lib.rs). An AI node builds this crate alone, for the Whisper service and
-# the converter broker's run (architecture-review-workspace-2026-10-19.md).
+# What AI-Router and the AI nodes run (src/lib.rs). An AI node builds this
+# crate alone, for the Whisper service and the converter broker's run
+# (architecture-review-workspace-2026-10-19.md).
 [package]
 name = "ai-router-core"
 version.workspace = true

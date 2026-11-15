@@ -482,7 +482,7 @@ mod tests {
             {"service": "ollama", "url": "http://127.0.0.1:9/", "model": "b", "group": "gpu1"},
         ]);
         crate::endpoints::replace(&db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
-        let clients = Clients::new(None).unwrap();
+        let clients = Clients::new().unwrap();
         let liveness = Arc::new(Liveness::default());
         tokio::spawn(run(liveness.clone(), db, Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None }));
         let found = loop {
@@ -509,7 +509,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/searx", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let clients = Clients::new(None).unwrap();
+        let clients = Clients::new().unwrap();
         let search = |url: &str| crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url.to_string()), ..Default::default() }, clients.support.clone());
 
         let liveness = Arc::new(Liveness::default());
@@ -553,7 +553,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let clients = Clients::new(None).unwrap();
+        let clients = Clients::new().unwrap();
         let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
         let row = AiEndpoint { api_key: Some("not sent".to_string()), ..row("embedding", &url, None) };
         let up = probe(&probes, &row).await;
@@ -571,7 +571,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let clients = Clients::new(None).unwrap();
+        let clients = Clients::new().unwrap();
         let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
         let down = probe(&probes, &row("embedding", &url, None)).await;
         assert_eq!(down.state, Reach::Down);

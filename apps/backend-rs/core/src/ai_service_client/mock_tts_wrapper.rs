@@ -304,7 +304,7 @@ impl MockTtsWrapper {
 
     /// The AI client the backend uses.
     pub fn client(&self) -> reqwest::Client {
-        crate::http::Clients::new(None).expect("the AI client").ai
+        crate::http::Clients::new().expect("the AI client").ai
     }
 
     pub fn set(&self, behavior: WrapperBehavior) {

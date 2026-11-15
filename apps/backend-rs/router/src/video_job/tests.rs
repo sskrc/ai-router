@@ -303,7 +303,7 @@ async fn a_deleted_job_stops_the_engines_before_the_next_takes_the_device() {
 #[tokio::test]
 async fn the_row_is_probed_with_its_key_and_asked_what_it_does() {
     let r = rig().await;
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new().unwrap();
     let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
     let row = crate::endpoints::load(&r.env.db).unwrap().into_iter().next().unwrap();
     let health = probe(&probes, &row).await;

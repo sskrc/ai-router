@@ -269,7 +269,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     crate::scratch::clear_work_dir(WORK_KIND);
     let state = Arc::new(ServiceState {
         // Its whisper-server children are on the loopback and take no token.
-        runtime: WhisperRuntime::from_env(crate::http::Clients::new(None)?.ai),
+        runtime: WhisperRuntime::from_env(crate::http::Clients::new()?.ai),
         session: Mutex::new(None),
         resident: Resident::new(false),
     });
@@ -308,7 +308,7 @@ mod tests {
 
     fn test_state() -> Arc<ServiceState> {
         Arc::new(ServiceState {
-            runtime: WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai),
+            runtime: WhisperRuntime::from_env(crate::http::Clients::new().unwrap().ai),
             session: Mutex::new(None),
             resident: Resident::new(true),
         })

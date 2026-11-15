@@ -66,7 +66,7 @@ impl Env {
         if rows.as_array().is_some_and(|rows| !rows.is_empty()) {
             crate::endpoints::replace(&db, &crate::endpoints::parse(&rows.to_string()).unwrap()).unwrap();
         }
-        let mut serving = Serving::new(ai_router_core::http::Clients::new(None).unwrap().llm(), crate::windows::test_groups(), Default::default());
+        let mut serving = Serving::new(ai_router_core::http::Clients::new().unwrap().llm(), crate::windows::test_groups(), Default::default());
         configure(&mut serving);
         let state = AppState::testing(db.clone(), Arc::new(Liveness::default()), Arc::new(serving));
         Self { app: api::router(state.clone()), state, db }
@@ -110,7 +110,7 @@ impl Env {
 
     /// The clients a round of this router uses.
     fn probes(&self) -> crate::liveness::Probes {
-        let clients = ai_router_core::http::Clients::new(None).unwrap();
+        let clients = ai_router_core::http::Clients::new().unwrap();
         crate::liveness::Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: self.state.serving.catalog.clone(), search: None }
     }
 
@@ -512,5 +512,5 @@ async fn searxng_elsewhere(AxumState(seen): AxumState<Arc<SearxngSeen>>, uri: ax
 
 /// The search of a machine whose SearXNG is at `url`.
 pub fn search_at(url: &str) -> Option<crate::search::Search> {
-    crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url.to_string()), timeout_seconds: 5 }, ai_router_core::http::Clients::new(None).unwrap().support)
+    crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url.to_string()), timeout_seconds: 5 }, ai_router_core::http::Clients::new().unwrap().support)
 }

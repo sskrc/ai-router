@@ -73,21 +73,10 @@ pub fn set_for_test(name: &str, value: Option<&str>) {
     reset_cache();
 }
 
-/// The names of the variables the process has now, for a child that must
-/// start with them taken out (`ai_chat::mcp`, security-review-2026-10-06.md
-/// SR-69). Not cached: it is read at the child's start. Names that are not
-/// UTF-8 are left out.
-pub fn environment_names() -> Vec<String> {
-    std::env::vars_os()
-        .filter_map(|(name, _)| name.into_string().ok())
-        .collect()
-}
-
 /// The variables (name and value) of the process now whose names `keep`
 /// accepts, for a child that starts with an emptied environment and gets
 /// these back (`common::process::clear_environment`,
-/// security-review-2026-10-06.md SR-38). Not cached, like
-/// [`environment_names`]. Names that are not UTF-8 are left out.
+/// security-review-2026-10-06.md SR-38). Not cached. Names that are not UTF-8 are left out.
 pub fn environment_matching(keep: impl Fn(&str) -> bool) -> Vec<(String, std::ffi::OsString)> {
     std::env::vars_os()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
@@ -105,14 +94,6 @@ pub fn env_optional_string(name: &str) -> Option<String> {
 /// Trimmed value, or `default` when unset or blank.
 pub fn env_string(name: &str, default: &str) -> String {
     env_optional_string(name).unwrap_or_else(|| default.to_string())
-}
-
-/// Trimmed value with any trailing `/` removed, or `default`.
-pub fn env_url(name: &str, default: &str) -> String {
-    env_optional_string(name)
-        .map(|value| value.trim_end_matches('/').to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 /// Trimmed value as a path, or `None` when unset or blank.
@@ -164,23 +145,10 @@ pub fn parse_bool(value: &str) -> Option<bool> {
 /// `true` / `yes` / `on`; unset, blank, or anything else — a typo
 /// included — is off.
 ///
-/// The two take no default: the default is what the kind of switch means.
 /// An "opt-out read with default off" (any set value turns it on, even a
-/// typo or a blank) once guarded the yt-dlp private-network check and the
-/// chat trace log (AR-39).
+/// typo or a blank) once guarded a private-network check (AR-39).
 pub fn env_opt_in(name: &str) -> bool {
     env_parsed(name, "true or false", parse_bool).unwrap_or(false)
-}
-
-/// Opt **out**: a switch that is on unless turned off. False only for `0` /
-/// `false` / `no` / `off`; unset, blank, or anything else is on, so a typo
-/// does not silently disable the feature.
-pub fn env_opt_out(name: &str) -> bool {
-    env_parsed(name, "true or false", parse_bool).unwrap_or(true)
-}
-
-pub fn env_u64(name: &str, default: u64) -> u64 {
-    env_optional_u64(name).unwrap_or(default)
 }
 
 pub fn env_usize(name: &str, default: usize) -> usize {
@@ -194,23 +162,15 @@ pub fn env_positive_usize(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-/// Like [`env_u64`] but rejects `0`, for durations and limits where zero
+/// Like [`env_usize`] but rejects `0`, for durations and limits where zero
 /// would mean "immediately" or "never" and the caller has no such mode.
 pub fn env_positive_u64(name: &str, default: u64) -> u64 {
     env_parsed(name, "a whole number above 0", |value| value.parse::<u64>().ok().filter(|value| *value > 0))
         .unwrap_or(default)
 }
 
-pub fn env_optional_f64(name: &str) -> Option<f64> {
-    env_parsed(name, "a number", |value| value.parse::<f64>().ok())
-}
-
 pub fn env_optional_usize(name: &str) -> Option<usize> {
     env_parsed(name, "a whole number", |value| value.parse::<usize>().ok())
-}
-
-pub fn env_optional_u64(name: &str) -> Option<u64> {
-    env_parsed(name, "a whole number", |value| value.parse::<u64>().ok())
 }
 
 #[cfg(test)]
@@ -229,20 +189,15 @@ mod tests {
     }
 
     #[test]
-    fn opt_in_and_opt_out_disagree_on_purpose() {
-        // The distinction this module exists to make legible: a typo turns an
-        // opt-in switch off and leaves an opt-out switch on.
-        for unset_or_typo in [None, Some(""), Some("ture")] {
+    fn an_opt_in_switch_is_off_unless_it_is_turned_on() {
+        // A typo turns an opt-in switch off.
+        for unset_or_typo in [None, Some(""), Some("ture"), Some("off")] {
             with_env_var("AI_ROUTER_TEST_FLAG", unset_or_typo, || {
                 assert!(!env_opt_in("AI_ROUTER_TEST_FLAG"), "{unset_or_typo:?}");
-                assert!(env_opt_out("AI_ROUTER_TEST_FLAG"), "{unset_or_typo:?}");
             });
         }
         with_env_var("AI_ROUTER_TEST_FLAG", Some(" ON "), || {
             assert!(env_opt_in("AI_ROUTER_TEST_FLAG"));
-        });
-        with_env_var("AI_ROUTER_TEST_FLAG", Some("off"), || {
-            assert!(!env_opt_out("AI_ROUTER_TEST_FLAG"));
         });
     }
 
@@ -253,7 +208,7 @@ mod tests {
             assert_eq!(env_string("AI_ROUTER_TEST_STR", "fallback"), "fallback");
         });
         with_env_var("AI_ROUTER_TEST_STR", Some("  http://x/  "), || {
-            assert_eq!(env_url("AI_ROUTER_TEST_STR", "d"), "http://x");
+            assert_eq!(env_string("AI_ROUTER_TEST_STR", "d"), "http://x/");
         });
     }
 
@@ -265,7 +220,7 @@ mod tests {
         });
         with_env_var("AI_ROUTER_TEST_NUM", Some("not a number"), || {
             assert_eq!(env_usize("AI_ROUTER_TEST_NUM", 7), 7);
-            assert_eq!(env_u64("AI_ROUTER_TEST_NUM", 7), 7);
+            assert_eq!(env_positive_u64("AI_ROUTER_TEST_NUM", 7), 7);
         });
     }
 

@@ -152,11 +152,8 @@ async fn run_whisper_cli(command: Command, limit: Duration) -> Result<std::proce
         .map_err(|error| format!("whisper.cpp {error}"))
 }
 
-/// The callers send 16 kHz mono FLAC, cut out of the media in a slot of the
-/// backend's media pool (`common::transcription::extract_audio_for_transcription`):
-/// what is left here is decoding it, which takes no slot. A media pool of
-/// this process's own counted it apart from everything else on the machine
-/// (AR-42).
+/// The callers send 16 kHz mono FLAC, cut out of the media on their side:
+/// what is left here is decoding it, which takes no media slot.
 pub(super) async fn resample_to_transcription_wav(source_path: &Path, wav_path: &Path) -> Result<(), String> {
     // Through the converter launcher, which empties the environment as
     // `contained` does; the WAV is made here and handed over open
@@ -917,7 +914,7 @@ mod tests {
             beam_size: 1,
             no_gpu: true,
             backend_state_dir: None,
-            http: crate::http::Clients::new(None).unwrap().ai,
+            http: crate::http::Clients::new().unwrap().ai,
         };
         let session = runtime.start_server().await.expect("whisper-server started");
         let url = reqwest::Url::parse(&session.base_url).unwrap();
@@ -953,7 +950,7 @@ mod tests {
     /// another process's start does not empty.
     #[test]
     fn the_workspace_is_in_the_service_s_own_directory() {
-        let service = WhisperRuntime::from_env(crate::http::Clients::new(None).unwrap().ai).workspace("ai-router-whisper-srv");
+        let service = WhisperRuntime::from_env(crate::http::Clients::new().unwrap().ai).workspace("ai-router-whisper-srv");
         assert!(service.path().starts_with(crate::scratch::work_dir("whisper")));
         assert!(service.path().is_dir());
     }

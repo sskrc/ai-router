@@ -151,7 +151,7 @@ impl ServiceState {
         Self {
             settings,
             launches,
-            http: crate::http::Clients::new(None).expect("the HTTP clients").ai,
+            http: crate::http::Clients::new().expect("the HTTP clients").ai,
             session: RwLock::new(None),
             in_flight: AtomicUsize::new(0),
             resident: Resident::new(false),

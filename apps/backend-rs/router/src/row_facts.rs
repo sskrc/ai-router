@@ -146,7 +146,7 @@ impl Heard<'static> {
     /// A request's reading of `register`, with clients and a catalog of the
     /// tests' own (nothing is sent through them).
     pub fn testing(register: Register) -> Self {
-        static HTTP: std::sync::LazyLock<LlmHttp> = std::sync::LazyLock::new(|| ai_router_core::http::Clients::new(None).unwrap().llm());
+        static HTTP: std::sync::LazyLock<LlmHttp> = std::sync::LazyLock::new(|| ai_router_core::http::Clients::new().unwrap().llm());
         static CATALOG: std::sync::LazyLock<ModelCatalog<NoPull>> = std::sync::LazyLock::new(ModelCatalog::default);
         Self { register: Arc::new(register), http: &HTTP, catalog: &CATALOG }
     }

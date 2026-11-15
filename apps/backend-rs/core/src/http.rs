@@ -8,24 +8,10 @@
 //! the AI gateway of another node, which asks for the key its admin gave the
 //! endpoint's row. That key is the row's, and goes with the row's requests
 //! only ([`with_api_key`]); no client carries one of its own
-//! (ai-backend-api-keys-2026-10-28.md). The full internal token, which our
-//! own backend asks of the index worker, is the backend client's. A client
-//! is made here only, and the token header's name is written here only
-//! (architecture-review-clients-2026-10-17.md; a test holds both).
+//! (ai-backend-api-keys-2026-10-28.md). A client is made here only
+//! (architecture-review-clients-2026-10-17.md; a test holds it).
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::time::Duration;
-
-/// `FS_INTERNAL_API_TOKEN` from the environment, trimmed; `None` when unset
-/// or blank.
-pub fn internal_api_token_from_env() -> Option<String> {
-    crate::env::env_optional_string("FS_INTERNAL_API_TOKEN")
-}
-
-/// The header the internal token travels in to our own backend. Requests
-/// get it from their client ([`Clients::backend`]); the backend reads it by
-/// this name.
-pub const INTERNAL_TOKEN_HEADER: &str = "X-Internal-Token";
 
 /// `builder` with an endpoint row's key as `Authorization: Bearer`; as it
 /// was when the row has none. Every request to an AI service takes its key
@@ -86,62 +72,37 @@ impl RowServer {
     }
 }
 
-/// The HTTP clients of a process, one per kind of destination, made once
-/// with its tokens. None follows a redirect (SR-67, SD-72, SE-43): no
-/// service of ours, AI service, identity provider or LLM API redirects its
-/// endpoints, and a 3xx followed would carry the request, the token with it,
-/// wherever it pointed. A request sets its own timeout where it needs one.
+/// The HTTP clients of a process, one per kind of destination. None follows a
+/// redirect (SR-67, SD-72, SE-43): no AI service, search service or LLM API
+/// redirects its endpoints, and a 3xx followed would carry the request, the
+/// key with it, wherever it pointed. A request sets its own timeout where it
+/// needs one.
 #[derive(Clone, Debug)]
 pub struct Clients {
     /// The AI services (Ollama, yomitoku, face, clip, whisper, ...), on this
     /// node or behind another node's AI gateway. No credential of its own:
     /// a request carries its row's key ([`with_api_key`]).
     pub ai: reqwest::Client,
-    /// Our own backend, from the processes beside it (the index worker): the
-    /// full internal token in every request.
-    pub backend: reqwest::Client,
-    /// The services that are not AI services: SearXNG, Qdrant and the
-    /// like. No token: what these services are given they can read, and
-    /// use (security-review-fixes-2026-10-10.md SD-45). Qdrant gets its own
-    /// `api-key` per request (`common::qdrant`).
+    /// The services that are not AI services: SearXNG and the like. No token:
+    /// what these services are given they can read, and use
+    /// (security-review-fixes-2026-10-10.md SD-45).
     pub support: reqwest::Client,
-    /// The office server's internal link (Collabora). Its certificate is
-    /// checked unless the operator opts out for a self-signed one on a
-    /// trusted link (`FS_COLLABORA_ACCEPT_INVALID_CERTS=1`).
-    pub office: reqwest::Client,
-    /// Third parties: Google, the geocoder, the LLM providers and the
-    /// OpenAI-compatible servers. No token, which must never reach a third
-    /// party (openai-compatible-chat-provider-2026-09-19.md §5).
+    /// Third parties: the LLM providers and the OpenAI-compatible servers.
+    /// No token, which must never reach a third party
+    /// (openai-compatible-chat-provider-2026-09-19.md §5).
     pub external: reqwest::Client,
-    /// The identity provider (OIDC discovery and the code exchange), which a
-    /// sign-in waits for: the whole request is bounded, because the library
-    /// that asks takes the client as it is.
-    pub identity: reqwest::Client,
 }
 
 impl Clients {
-    /// The clients, with `internal_token` for our own backend.
-    pub fn new(internal_token: Option<&str>) -> Result<Self, String> {
+    pub fn new() -> Result<Self, String> {
         let built = |builder: reqwest::ClientBuilder, what: &str| {
             builder.build().map_err(|error| format!("failed to build the {what} HTTP client: {error}"))
         };
         Ok(Self {
             ai: built(base_builder(), "AI")?,
-            backend: built(base_builder().default_headers(internal_token_headers(internal_token)), "backend")?,
             support: built(base_builder(), "support")?,
-            office: built(
-                base_builder()
-                    .danger_accept_invalid_certs(crate::env::env_opt_in("FS_COLLABORA_ACCEPT_INVALID_CERTS")),
-                "office",
-            )?,
             external: built(base_builder().connect_timeout(Duration::from_secs(10)), "external")?,
-            identity: built(base_builder().timeout(Duration::from_secs(10)), "identity provider")?,
         })
-    }
-
-    /// [`Self::new`] with the token of the environment.
-    pub fn from_env() -> Result<Self, String> {
-        Self::new(internal_api_token_from_env().as_deref())
     }
 
     /// The clients an LLM row is called through (`llm_wire::llm::LlmHttp`):
@@ -149,19 +110,6 @@ impl Clients {
     pub fn llm(&self) -> llm_wire::llm::LlmHttp {
         llm_wire::llm::LlmHttp { ai: self.ai.clone(), external: self.external.clone() }
     }
-}
-
-/// The blocking client of a Google Drive mount, which runs off the runtime:
-/// no token, no redirects, no proxy of the environment's (as
-/// [`base_builder`]), the connect phase bounded and the metadata calls
-/// within `timeout` (content transfers set their own). Built off any runtime.
-pub fn drive_client(timeout: Duration) -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
 }
 
 /// What every client starts from: a short connect timeout, keep-alive
@@ -181,17 +129,6 @@ fn base_builder() -> reqwest::ClientBuilder {
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_keepalive(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
-}
-
-/// Default headers carrying the internal token (empty when no token).
-fn internal_token_headers(internal_token: Option<&str>) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    if let Some(token) = internal_token.map(str::trim).filter(|t| !t.is_empty()) {
-        if let Ok(value) = HeaderValue::from_str(token) {
-            headers.insert(HeaderName::from_static("x-internal-token"), value);
-        }
-    }
-    headers
 }
 
 // ---------------------------------------------------------------- bounded reads
@@ -541,15 +478,6 @@ pub mod endless_server {
 mod tests {
     use super::*;
 
-    #[test]
-    fn token_header_is_attached_when_present() {
-        let headers = internal_token_headers(Some(" secret "));
-        assert_eq!(
-            headers.get("x-internal-token").and_then(|v| v.to_str().ok()),
-            Some("secret")
-        );
-    }
-
     /// PA-110 / PA-120: the forms RFC 9110 gives, including the suffix and
     /// the cases a server answers with the whole body or 416.
     #[test]
@@ -646,17 +574,13 @@ mod tests {
         }
     }
 
-    /// AR-34: a client is made here only, and the token header's name is
-    /// written here only (the receiving side reads it by
-    /// `INTERNAL_TOKEN_HEADER`). Which token a request carries is its
-    /// client's (`Clients`); a client made at a call site, or a header added
-    /// there, decided it again each time, and two dozen requests added the
-    /// token by hand to clients that already carried it.
+    /// AR-34: a client is made here only. Which credential a request carries
+    /// is its client's (`Clients`) or its row's; a client made at a call site
+    /// decided it again each time.
     #[test]
-    fn clients_are_made_here_and_the_token_header_is_named_here() {
+    fn clients_are_made_here() {
         use crate::source_scan::{production_lines, rust_sources};
         let construct = regex::Regex::new(r"\b(reqwest::(blocking::)?)?Client(Builder)?::(builder|new)\(").unwrap();
-        let header = regex::Regex::new(r#"(?i)"x-internal-token""#).unwrap();
         let mut found = Vec::new();
         for (rel, file) in rust_sources() {
             if rel == "core/src/http.rs" {
@@ -667,25 +591,25 @@ mod tests {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
-                if construct.is_match(line) || header.is_match(line) {
+                if construct.is_match(line) {
                     found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
                 }
             }
         }
         assert!(
             found.is_empty(),
-            "a client or the token header outside common/http.rs; take one of `Clients`:\n{}",
+            "a client outside core/src/http.rs; take one of `Clients`:\n{}",
             found.join("\n")
         );
     }
 
-    /// SD-45: no client but the backend's carries a credential of its own. A
-    /// key is a row's, and goes with that row's requests only
-    /// ([`with_api_key`], ai-backend-api-keys-2026-10-28.md): the AI client
-    /// sends nothing to a server that is not the row's, and a request to
-    /// SearXNG, Qdrant or Collabora carries nothing but what it adds itself.
+    /// SD-45: no client carries a credential of its own. A key is a row's, and
+    /// goes with that row's requests only ([`with_api_key`],
+    /// ai-backend-api-keys-2026-10-28.md): the AI client sends nothing to a
+    /// server that is not the row's, and a request to SearXNG carries nothing
+    /// but what it adds itself.
     #[tokio::test]
-    async fn only_the_backend_client_carries_a_credential_and_a_key_is_its_rows() {
+    async fn no_client_carries_a_credential_and_a_key_is_its_rows() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -703,15 +627,13 @@ mod tests {
             }
         });
         let url = format!("http://127.0.0.1:{port}/");
-        let clients = Clients::new(Some("full-token")).unwrap();
-        clients.backend.get(&url).send().await.unwrap();
-        assert!(seen_rx.recv().await.unwrap().contains("x-internal-token: full-token"));
-        // The AI services, the support services, the office server, third
-        // parties and the identity provider are given nothing by the client.
-        for client in [&clients.ai, &clients.support, &clients.office, &clients.external, &clients.identity] {
+        let clients = Clients::new().unwrap();
+        // The AI services, the support services and third parties are given
+        // nothing by the client.
+        for client in [&clients.ai, &clients.support, &clients.external] {
             client.get(&url).send().await.unwrap();
             let request = seen_rx.recv().await.unwrap();
-            assert!(!request.contains("x-internal-token") && !request.contains("authorization") && !request.contains("full-token"), "{request}");
+            assert!(!request.contains("x-internal-token") && !request.contains("authorization"), "{request}");
         }
         // A row's key goes as a bearer; a row without one (or a blank one) sends none.
         with_api_key(clients.ai.get(&url), Some(" row-key ")).send().await.unwrap();
@@ -720,27 +642,11 @@ mod tests {
             with_api_key(clients.ai.get(&url), none).send().await.unwrap();
             assert!(!seen_rx.recv().await.unwrap().contains("authorization"), "{none:?}");
         }
-        // Qdrant's own key is the one thing it is given, per request.
-        clients.support.get(&url).header("api-key", "qdrant-key").send().await.unwrap();
-        assert!(seen_rx.recv().await.unwrap().contains("api-key: qdrant-key"));
     }
 
-    // The files that talk to AI services (the AI worker, Ollama and the
-    // gateway, whisper, the LLM endpoints) with the AI client.
-    const AI_SERVICE_FILES: &[&str] = &[
-        "core/src/http.rs",
-        "src/search/photos.rs",
-        "src/services/ai_router.rs",
-        "src/services/clip.rs",
-        "src/services/liveness.rs",
-        "src/ai_chat/voice.rs",
-        "src/services/speech/mod.rs",
-        "src/services/user_jobs/dubbing.rs",
-        "src/services/user_jobs/separation.rs",
-        "src/workers/photo_index_worker.rs",
-        "src/workers/rag_index_worker/config.rs",
-        "src/workers/rag_index_worker/mod.rs",
-    ];
+    // The files that talk to AI services (Ollama, whisper, the LLM endpoints)
+    // with the AI client.
+    const AI_SERVICE_FILES: &[&str] = &["core/src/http.rs"];
 
     /// A file that uses the AI client is in AI_SERVICE_FILES, on purpose: the
     /// test of the bounded readers below scans the files of that list, and a
@@ -760,18 +666,10 @@ mod tests {
         assert!(found.is_empty(), "a file that uses the AI client goes in AI_SERVICE_FILES:\n{}", found.join("\n"));
     }
 
-    /// Relative to the backend's directory. The files that read a reply from Ollama, the AI
-    /// worker, whisper, the embedding server or an OpenAI-compatible endpoint
-    /// (SE-60). The index worker's files that call an AI service are here too
-    /// (SE-62). The vector store (`common::qdrant`), on the same node, is not
-    /// an AI service.
-    // (This repository has no `src/`, the backend of the app that calls it: the entries under it are
-    // listed for the day the copies are made one, and the tests below read the ones that exist.)
+    /// Relative to the backend's directory. The files that read a reply from Ollama,
+    /// an AI engine, whisper, the embedding server or an OpenAI-compatible
+    /// endpoint (SE-60).
     const BOUNDED_READ_FILES: &[&str] = &[
-        "src/ai_chat/attachments.rs",
-        "src/services/ai_router.rs",
-        "src/ai_chat/provider.rs",
-        "src/ai_chat/runtime.rs",
         "core/src/ai_service_client/mod.rs",
         "core/src/ai_service_client/heavy.rs",
         "core/src/ai_service_client/music.rs",
@@ -784,33 +682,12 @@ mod tests {
         "llm-wire/src/openai_compat.rs",
         "llm-wire/src/anthropic_compat.rs",
         "core/src/transcription.rs",
-        "src/services/clip.rs",
-        "src/workers/photo_index_worker.rs",
-        "src/workers/rag_index_worker/backend.rs",
-        "src/workers/rag_index_worker/captions.rs",
-        "src/workers/rag_index_worker/ocr.rs",
-        "src/workers/rag_index_worker/stages.rs",
-        "src/workers/rag_index_worker/whisper.rs",
         "core/src/whisper_service/runtime.rs",
     ];
 
     /// The files in AI_SERVICE_FILES that read no reply: they build the
-    /// clients (this file), hand the AI client on (`search::photos` to
-    /// `services::clip`, the index worker's `run` and its `AiServices`,
-    /// `services::liveness` and the user jobs of the heavy AI services to
-    /// `common::ai_service_client`), or probe whether
-    /// a service answers at all.
-    const NO_REPLY_READ: &[&str] = &[
-        "core/src/http.rs",
-        "src/search/photos.rs",
-        "src/services/liveness.rs",
-        "src/ai_chat/voice.rs",
-        "src/services/speech/mod.rs",
-        "src/services/user_jobs/dubbing.rs",
-        "src/services/user_jobs/separation.rs",
-        "src/workers/rag_index_worker/config.rs",
-        "src/workers/rag_index_worker/mod.rs",
-    ];
+    /// clients (this file).
+    const NO_REPLY_READ: &[&str] = &["core/src/http.rs"];
 
     /// reqwest's `.json()`, `.text()` and `.bytes()` awaited, with or without a
     /// turbofish. The turbofish may hold parentheses and nested angle brackets
@@ -948,21 +825,14 @@ mod tests {
                 "{file} uses the AI client but is not in BOUNDED_READ_FILES: its replies are not checked for reqwest's .json()/.text()/.bytes()"
             );
         }
-        // The one stream that is not an AI service's reply: the download of a
-        // file from our own backend to a scratch file, which is not cut into
-        // lines and ends at the file's own size when the backend gives it (the
-        // size is checked against the free space before it starts); a body
-        // without a length stops only at the idle timeout.
-        const FILE_DOWNLOADS: &[&str] = &["src/workers/rag_index_worker/backend.rs"];
         let direct_read = direct_read_pattern();
         let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
-        // The files of this repository's crates are there: a file listed that
-        // moved away would let its reads through without a word. (The app's
-        // backend, `src/`, is not in this repository.)
-        for relative in BOUNDED_READ_FILES.iter().filter(|relative| !relative.starts_with("src/")) {
+        // The files are there: a file listed that moved away would let its
+        // reads through without a word.
+        for relative in BOUNDED_READ_FILES {
             assert!(root.join(relative).is_file(), "{relative} is in BOUNDED_READ_FILES but is not there: list where it is now");
         }
-        for relative in BOUNDED_READ_FILES.iter().filter(|relative| root.join(relative).exists()) {
+        for relative in BOUNDED_READ_FILES {
             let text = std::fs::read_to_string(root.join(relative))
                 .unwrap_or_else(|error| panic!("{relative} is listed but cannot be read: {error}"));
             // The code, without its tests and comment lines.
@@ -979,7 +849,6 @@ mod tests {
             // (SE-61: the pull of a model grew its line without a limit). The
             // OpenAI-compatible stream's StreamAccumulator owns one.
             if code.contains(".bytes_stream()")
-                && !FILE_DOWNLOADS.contains(relative)
                 && !code.contains("ByteLineBuffer")
                 && !code.contains("StreamAccumulator")
             {
@@ -1090,7 +959,7 @@ fn last() {
     #[test]
     fn the_scan_keeps_the_code_after_the_tests_of_the_real_files() {
         let root = std::path::Path::new(crate::source_scan::BACKEND_DIR);
-        for relative in BOUNDED_READ_FILES.iter().filter(|relative| root.join(relative).exists()) {
+        for relative in BOUNDED_READ_FILES {
             let code = without_test_code(&std::fs::read_to_string(root.join(relative)).unwrap());
             for test_marker in ["#[test]", "#[tokio::test]", "#[cfg(test)]", "mod tests"] {
                 assert!(!code.contains(test_marker), "{relative} still has {test_marker} in its code");
@@ -1184,7 +1053,7 @@ fn last() {
         .await;
         let endpoint = llm_wire::openai_compat::Endpoint { base_url: format!("http://127.0.0.1:{outer}/v1"), api_key: None };
         let error = llm_wire::openai_compat::chat_completion(
-            &Clients::new(None).unwrap().llm().external,
+            &Clients::new().unwrap().llm().external,
             &endpoint,
             &serde_json::json!({"model": "m", "messages": []}),
             Duration::from_secs(10),
@@ -1210,8 +1079,8 @@ fn last() {
     /// test binary again, running [`the_clients_in_an_environment_with_a_proxy`]),
     /// with every proxy variable naming a listener here, and `NO_PROXY` and
     /// `REQUEST_METHOD` (with which reqwest reads no `HTTP_PROXY`) taken out:
-    /// the server they ask is asked by each of [`Clients`]' clients and by the
-    /// Drive client, and the listener is never reached.
+    /// the server they ask is asked by each of [`Clients`]' clients, and the
+    /// listener is never reached.
     #[test]
     fn the_clients_read_no_proxy_from_the_environment() {
         use std::io::{Read, Write};
@@ -1250,7 +1119,7 @@ fn last() {
         let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
         assert!(ran.status.success() && said.contains("1 passed"), "the other half failed:\n{said}");
         assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "a client went to the environment's proxy:\n{said}");
-        assert_eq!(target_hits.load(Ordering::SeqCst), 7, "every client reached the server it asked:\n{said}");
+        assert_eq!(target_hits.load(Ordering::SeqCst), 3, "every client reached the server it asked:\n{said}");
     }
 
     /// The other half of [`the_clients_read_no_proxy_from_the_environment`]:
@@ -1259,25 +1128,19 @@ fn last() {
     #[tokio::test]
     async fn the_clients_in_an_environment_with_a_proxy() {
         let Ok(target) = std::env::var(TARGET_VARIABLE) else { return };
-        let clients = Clients::new(Some("full-token")).unwrap();
-        for client in [&clients.ai, &clients.backend, &clients.support, &clients.office, &clients.external, &clients.identity] {
+        let clients = Clients::new().unwrap();
+        for client in [&clients.ai, &clients.support, &clients.external] {
             let response = client.get(&target).send().await.expect("the server it asks, not the environment's proxy");
             assert_eq!(response.status(), reqwest::StatusCode::OK);
         }
-        // The Drive client is a blocking one, made and used off the runtime.
-        let drive = tokio::task::spawn_blocking(move || {
-            drive_client(Duration::from_secs(10)).unwrap().get(&target).send().map(|response| response.status())
-        });
-        assert_eq!(drive.await.unwrap().unwrap(), reqwest::StatusCode::OK);
     }
 
     /// Every client built in this file drops the environment's proxy: each
     /// `Client::builder()` of its code goes on with `.no_proxy()`, so a
     /// builder added here does not read `HTTP_PROXY` again unnoticed
     /// (ai-router-no-proxy-2026-11-08.md). Clients are built here only
-    /// ([`clients_are_made_here_and_the_token_header_is_named_here`]); the
-    /// two are the async base and the Drive client, both asked by
-    /// [`the_clients_read_no_proxy_from_the_environment`].
+    /// ([`clients_are_made_here`]); the one is the base, asked by each of
+    /// [`Clients`]' clients in [`the_clients_read_no_proxy_from_the_environment`].
     #[test]
     fn every_client_built_here_drops_the_environments_proxy() {
         let code: Vec<&str> = crate::source_scan::production_lines(include_str!("http.rs"))
@@ -1286,7 +1149,7 @@ fn last() {
             .filter(|line| !line.is_empty() && !line.starts_with("//"))
             .collect();
         let builders: Vec<usize> = (0..code.len()).filter(|&n| code[n].contains("Client::builder()")).collect();
-        assert_eq!(builders.len(), 2, "a client builder was added or taken out: ask it in the_clients_read_no_proxy_from_the_environment too");
+        assert_eq!(builders.len(), 1, "a client builder was added or taken out: ask it in the_clients_read_no_proxy_from_the_environment too");
         for n in builders {
             assert_eq!(code.get(n + 1).copied(), Some(".no_proxy()"), "`{}` does not go on with .no_proxy()", code[n]);
         }
@@ -1349,11 +1212,5 @@ fn last() {
         let port = body_server(HEAD, &[b'e'; 4096], true).await;
         let response = client.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
         assert_eq!(read_error_body(response).await.len(), ERROR_BODY_MAX_BYTES);
-    }
-
-    #[test]
-    fn blank_token_yields_no_header() {
-        assert!(internal_token_headers(None).is_empty());
-        assert!(internal_token_headers(Some("   ")).is_empty());
     }
 }

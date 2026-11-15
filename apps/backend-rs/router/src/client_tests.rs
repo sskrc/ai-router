@@ -28,7 +28,7 @@ async fn serve(env: &Env, token: &str) -> RouterClient {
     let address = listener.local_addr().unwrap();
     let app = env.app.clone();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new().unwrap();
     RouterClient::of(&clients.ai, &format!("http://{address}/"), token).expect("an address and a token")
 }
 
@@ -131,7 +131,7 @@ async fn the_capabilities_are_read_and_follow_what_the_router_found() {
     assert_eq!(narrow.offered().collect::<Vec<_>>(), [ServiceKind::Ocr]);
 
     // A token the router does not know is a 401, and an address nothing answers at is not.
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new().unwrap();
     let url = serve(&r.env, &token).await.base_url().to_string();
     let wrong = RouterClient::of(&clients.ai, &url, "air_not_a_token").unwrap().capabilities().await.unwrap_err();
     assert!(wrong.is_invalid_token() && !wrong.is_unreachable() && !wrong.is_temporary(), "{wrong}");
@@ -354,7 +354,7 @@ async fn a_search_is_asked_and_its_results_read() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, searxng).await.unwrap() });
-    let search = crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url), ..Default::default() }, ai_router_core::http::Clients::new(None).unwrap().support);
+    let search = crate::search::Search::of(&crate::config::SearchConfig { searxng_url: Some(url), ..Default::default() }, ai_router_core::http::Clients::new().unwrap().support);
     let env = Env::configured(json!([]), move |serving| serving.search = search);
     let client = serve(&env, &env.token("app", r#"{"services": ["search"]}"#)).await;
     let mut request = SearchRequest::new("rust");

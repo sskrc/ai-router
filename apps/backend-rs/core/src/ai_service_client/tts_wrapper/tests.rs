@@ -97,7 +97,7 @@ async fn a_reply_that_is_not_a_list_of_speakers_is_an_error() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let client = crate::http::Clients::new(None).unwrap().ai;
+    let client = crate::http::Clients::new().unwrap().ai;
     let error = TtsWrapper::new(client, &url, None).voices(QUICK).await.unwrap_err();
     assert!(error.contains("not a list"), "{error}");
 }

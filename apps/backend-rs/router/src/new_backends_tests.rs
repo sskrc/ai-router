@@ -154,7 +154,7 @@ fn an_import_refuses_an_engine_of_its_own_api_at_a_public_address() {
 #[tokio::test]
 async fn a_row_of_its_own_api_is_probed_by_its_family() {
     let r = rig().await;
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new().unwrap();
     let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
     let row_of = |service: &str| crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == service).unwrap();
     let health = probe(&probes, &row_of("tts-wrapper")).await;
@@ -200,7 +200,7 @@ async fn the_engines_list_the_wrappers_voices_without_starting_voicevox() {
     assert!(!text.contains("127.0.0.1"), "the wrapper's address is in the answer");
 
     // It stops (a call asked it to go): the voices stay, and the round asks nothing that would start it.
-    ai_router_core::gpu_group::unload_service(&ai_router_core::http::Clients::new(None).unwrap().ai, &crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == "tts-wrapper").unwrap()).await;
+    ai_router_core::gpu_group::unload_service(&ai_router_core::http::Clients::new().unwrap().ai, &crate::endpoints::load(&r.env.db).unwrap().into_iter().find(|row| row.service == "tts-wrapper").unwrap()).await;
     assert!(!r.tts.voicevox_running());
     r.env.learn().await;
     assert_eq!(r.env.get(&token, "/v1/engines").await.json()["tts"]["voices"].as_array().unwrap().len(), 150);

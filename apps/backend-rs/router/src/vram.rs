@@ -338,7 +338,7 @@ mod tests {
             {"service": "whisper", "url": service, "id": "whisper", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
         let config = Config::parse("listen = \"127.0.0.1:1\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 12288\n").unwrap();
         apply_budgets(gpu, &config, &rows, &[], false);
 
@@ -370,7 +370,7 @@ mod tests {
             {"service": "yomitoku", "url": no_size, "id": "no-size", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new().unwrap().llm()).await;
         for row in &rows {
             let held = gpu.use_model(&endpoint_key(row), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
             assert!(gpu.snapshot()[0].models.iter().all(|model| model.size.is_none()), "{}: no size", row.id.as_deref().unwrap());
@@ -403,7 +403,7 @@ mod tests {
         let url = serve(app).await;
         let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1", "api_key": "dropped"}]).to_string());
         let gpu = gpu();
-        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new().unwrap().llm()).await;
         assert_eq!(*asked.lock(), ["/api/ai/status"]);
         let key = endpoint_key(&rows[0]);
         drop(gpu.use_model(&key, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
@@ -423,7 +423,7 @@ mod tests {
             {"service": "face", "url": status_says(false).await, "id": "never-used", "group": "gpu1"}
         ]).to_string());
         let gpu = gpu();
-        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
         // Loaded one after the other (the group is one at a time while no size is known).
         gpu.set_budget("gpu1", Some(100 * GB), 0);
         for size in [1u64, 2, 3] {
@@ -450,7 +450,7 @@ mod tests {
     /// keeps it.
     #[tokio::test]
     async fn rows_of_one_model_are_forgotten_only_when_all_of_them_say_so() {
-        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
         let (up, down, down_too) = (status_says(true).await, status_says(false).await, status_says(false).await);
         let table = |other: &str| rows(&json!([
             {"service": "whisper", "url": other, "id": "a", "group": "gpu1"},
@@ -480,7 +480,7 @@ mod tests {
         let rows = rows(&json!([{"service": "whisper", "url": url, "id": "w", "group": "gpu1"}]).to_string());
         let gpu = gpu();
         gpu.set_budget("gpu1", Some(12 * GB), 0);
-        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new().unwrap().llm()).await;
         let key = endpoint_key(&rows[0]);
         assert!(gpu.is_loaded(&key));
         assert_eq!(models_of(gpu), [("whisper".to_string(), Some(736 << 20))]);
@@ -492,7 +492,7 @@ mod tests {
     /// model at a time); one that says its size, or has its group alone, is not.
     #[tokio::test]
     async fn an_embedding_row_without_a_size_in_a_shared_group_is_named() {
-        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
         let no_size = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": true, "vram_bytes": Value::Null})) }))).await;
         let sized = status_says(true).await;
         let named = |embedding_url: &str, group: &str| {
@@ -526,13 +526,13 @@ mod tests {
         ))
         .await;
         let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1"}]).to_string());
-        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new().unwrap().llm()).await;
         assert!(gpu.is_loaded(&key), "its use came after the status was read began");
         // The next round, with nothing used since, forgets it.
         tokio::time::sleep(Duration::from_millis(20)).await;
         let quiet = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false})) }))).await;
         let rows = self::rows(&json!([{"service": "embedding", "url": quiet, "id": "bge", "group": "gpu1"}]).to_string());
-        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        measure(gpu, &rows, &ai_router_core::http::Clients::new().unwrap().llm()).await;
         assert!(!gpu.is_loaded(&key));
     }
 
@@ -577,7 +577,7 @@ mod tests {
             {"service": "embedding", "url": idle, "id": "embedding", "group": "gpu1"},
             {"service": "whisper", "url": loaded, "id": "whisper", "group": "gpu1"}
         ]).to_string());
-        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
         let mut seen = Seen::default();
         measure_seen(gpu(), &rows, &http, &mut seen).await;
         let embedding = ModelKey::new("gpu1", "embedding", "");

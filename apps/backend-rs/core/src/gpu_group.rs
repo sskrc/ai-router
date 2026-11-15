@@ -20,17 +20,6 @@ use crate::arbiter::models::{Evictor, ModelKey, ModelUse};
 use crate::config::{AiEndpoint, LlmModel, RowReach};
 use llm_wire::llm::LlmHttp;
 
-/// How long a tool of a chat turn (a transcription, a reading aloud) waits
-/// for the models in front of it.
-pub const TOOL_MODEL_WAIT: Duration = Duration::from_secs(300);
-
-/// How long a chat's model call waits for its model: the call of another
-/// user, or the one item of a batch in flight, is in front of it.
-pub const CHAT_MODEL_WAIT: Duration = Duration::from_secs(600);
-
-/// How long a job a user started waits for the models in front of it.
-pub const JOB_MODEL_WAIT: Duration = Duration::from_secs(30 * 60);
-
 /// The model's place in its group's table was not granted in time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelBusy;
@@ -70,32 +59,15 @@ pub fn llm_key(row: &LlmModel) -> ModelKey {
     ModelKey::new(&row.group, row.provider.as_str(), row.model.trim())
 }
 
-/// A use of `key` for this process, waiting up to `wait` in the group's
-/// queue ([`crate::arbiter::gpu::GpuGroups::use_model`]).
-pub async fn use_key(key: &ModelKey, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
-    use_key_in(&crate::arbiter::arbiter().gpu, key, class, wait).await
-}
-
-/// [`use_key`] in the groups `groups` (the process's own, [`crate::arbiter::arbiter`],
-/// or a set a test makes).
+/// A use of `key` in the groups `groups` (the process's own,
+/// [`crate::arbiter::arbiter`], or a set a test makes), waiting up to `wait` in
+/// the group's queue ([`crate::arbiter::gpu::GpuGroups::use_model`]).
 pub async fn use_key_in(groups: &'static GpuGroups, key: &ModelKey, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
     groups.use_model(key, class, wait).await.map(|used| ModelHeld(Some(used))).ok_or(ModelBusy)
 }
 
-/// A use of the model of a service row (whisper, a reader, a separator).
-pub async fn use_endpoint(endpoint: &AiEndpoint, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
-    if !row_takes_gpu(endpoint) {
-        return Ok(ModelHeld(None));
-    }
-    use_key(&endpoint_key(endpoint), class, wait).await
-}
-
-/// A use of the model of an LLM row, for the length of one call.
-pub async fn use_llm(row: &LlmModel, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
-    use_llm_in(&crate::arbiter::arbiter().gpu, row, class, wait).await
-}
-
-/// [`use_llm`] in the groups `groups`.
+/// A use of the model of an LLM row in the groups `groups`, for the length of
+/// one call.
 pub async fn use_llm_in(groups: &'static GpuGroups, row: &LlmModel, class: LeaseClass, wait: Duration) -> Result<ModelHeld, ModelBusy> {
     if !takes_gpu(&row.url) {
         return Ok(ModelHeld(None));
@@ -367,8 +339,9 @@ mod tests {
         let llm = crate::config::llm_models(&[ollama]).remove(0);
         assert_eq!(llm_key(&llm), ModelKey::new("gpu1", "ollama", "gemma4"), "the chat's row names the model as the table's row does");
 
-        let hosted = row("openai", "https://api.example.com/v1", "cloud", Some("gpt"));
-        let held = use_endpoint(&hosted, LeaseClass::Interactive, Duration::from_millis(10)).await.unwrap();
+        let hosted = crate::config::llm_models(&[row("openai", "https://api.example.com/v1", "cloud", Some("gpt"))]).remove(0);
+        let groups: &'static GpuGroups = Box::leak(Box::default());
+        let held = use_llm_in(groups, &hosted, LeaseClass::Interactive, Duration::from_millis(10)).await.unwrap();
         assert!(held.0.is_none(), "a hosted API holds no device of ours");
     }
 }

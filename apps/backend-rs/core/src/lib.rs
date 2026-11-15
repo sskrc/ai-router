@@ -1,8 +1,7 @@
-//! What a node runs without the backend, and what the backend builds on:
-//! the settings and the environment, the HTTP clients, the GPU arbiter and the
-//! inventory, the converters and their broker, the native binaries, the
-//! transcription and the Whisper service. The backend (the fs crate) re-exports
-//! these modules as `fs::common::*`; an AI node builds this crate alone
+//! What AI-Router and the AI nodes run: the HTTP clients, the GPU arbiter and
+//! the inventory, the converters and their broker, the native binaries, the
+//! transcription and the Whisper service, the endpoint table and the LLM rows'
+//! queue. An AI node builds this crate alone
 //! (architecture-review-workspace-2026-10-19.md).
 //!
 //! The wire of the LLM APIs (a row ready to call, each family's wire, a call's
@@ -41,7 +40,6 @@ pub mod row_choice;
 pub mod scratch;
 pub mod settings;
 pub mod setup_constants;
-pub mod text_tokens;
 pub mod transcription;
 pub mod whisper_cpp;
 pub mod whisper_service;

@@ -334,7 +334,7 @@ async fn the_liveness_round_hears_the_llm_servers() {
         {"service": "ollama", "url": "http://127.0.0.1:9", "model": "m", "id": "gone", "group": "gpu1"},
     ]);
     crate::endpoints::replace(&db, &crate::endpoints::parse(&table.to_string()).unwrap()).unwrap();
-    let clients = ai_router_core::http::Clients::new(None).unwrap();
+    let clients = ai_router_core::http::Clients::new().unwrap();
     let liveness = Arc::new(Liveness::default());
     let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
     tokio::spawn(crate::liveness::run(liveness.clone(), db, probes));

@@ -33,7 +33,7 @@ impl Gate {
     async fn start(upstream: &str) -> (Arc<Self>, String) {
         let gate = Arc::new(Self {
             upstream: upstream.to_string(),
-            client: ai_router_core::http::Clients::new(None).expect("the AI client").ai,
+            client: ai_router_core::http::Clients::new().expect("the AI client").ai,
             held: AtomicUsize::new(0),
             permits: Semaphore::new(0),
         });
