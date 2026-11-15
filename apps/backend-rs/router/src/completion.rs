@@ -148,9 +148,6 @@ pub struct Serving {
     /// the class and the tokens' turns deciding whose is next
     /// (`embeddings`).
     pub engines: LlmSlots,
-    /// What an embedding server takes of its group's memory
-    /// (`ArbiterConfig::embedding_mb`): resident, so kept out of the budget.
-    pub embedding_bytes: u64,
     /// The upscaler, a program of this machine that jobs of kind `upscale` run
     /// (`upscale`).
     pub upscale: crate::upscale::Upscaler,
@@ -188,7 +185,6 @@ impl Serving {
             gpu,
             windows: Windows::new(gpu, windows),
             engines: LlmSlots::default(),
-            embedding_bytes: crate::config::ArbiterConfig::default().embedding_bytes(),
             upscale: Default::default(),
             search: None,
             sealer: tokio::sync::OnceCell::new(),

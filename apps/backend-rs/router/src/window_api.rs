@@ -102,8 +102,6 @@ fn resolve_row(state: &AppState, policy: &crate::policy::Policy, rows: &[AiEndpo
     if state.liveness.reach_of(&row.service, &row.url) == Reach::Down {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
     }
-    // An embedding row's model is resident from the moment a window holds it.
-    crate::embeddings::declare_resident(state.serving.gpu, row, state.serving.embedding_bytes);
     Ok(Resolved { work: Work { key: endpoint_key(row), row: id.to_string(), takes_gpu: takes_gpu(&row.url) }, max_parallel: usize::MAX })
 }
 

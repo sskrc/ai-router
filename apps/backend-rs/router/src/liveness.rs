@@ -513,21 +513,24 @@ mod tests {
         assert_eq!((state, error.as_deref()), (Reach::Down, Some("HTTP 404 Not Found")));
     }
 
-    /// An embedding server is probed at its `/health`, which asks no key: up
-    /// when it answers, down when it is still loading its model (a 503).
+    /// The embedding service is probed at `GET /api/ai/status` like the other AI
+    /// services (the status does not load its model, and a service that asks no
+    /// key is sent none): up when it answers, whether its model is loaded or not
+    /// (`loaded` is a field of its own), down when it refuses.
     #[tokio::test]
-    async fn an_embedding_server_is_probed_at_its_health() {
-        let loading = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = loading.clone();
+    async fn the_embedding_service_is_probed_at_its_status() {
+        let refusing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = refusing.clone();
         let app = axum::Router::new().route(
-            "/health",
-            axum::routing::get(move || {
-                let loading = flag.load(std::sync::atomic::Ordering::SeqCst);
+            "/api/ai/status",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let refusing = flag.load(std::sync::atomic::Ordering::SeqCst);
                 async move {
-                    if loading {
-                        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "loading").into_response()
+                    assert!(headers.get("authorization").is_none(), "no key is sent to the embedding service");
+                    if refusing {
+                        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "no").into_response()
                     } else {
-                        axum::Json(serde_json::json!({"status": "ok"})).into_response()
+                        axum::Json(serde_json::json!({"status": "ok", "mode": "embedding", "loaded": false, "busy": false})).into_response()
                     }
                 }
             }),
@@ -537,10 +540,10 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let clients = Clients::new(None).unwrap();
         let probes = Probes { llm: clients.llm(), ai: clients.ai.clone(), catalog: Default::default(), search: None };
-        let row = row("embedding", &url, None);
+        let row = AiEndpoint { api_key: Some("not sent".to_string()), ..row("embedding", &url, None) };
         let up = probe(&probes, &row).await;
-        assert_eq!((up.state, up.error), (Reach::Up, None));
-        loading.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!((up.state, up.error, up.loaded), (Reach::Up, None, Some(false)), "up with its model not loaded");
+        refusing.store(true, std::sync::atomic::Ordering::SeqCst);
         let down = probe(&probes, &row).await;
         assert_eq!((down.state, down.error.as_deref()), (Reach::Down, Some("HTTP 503 Service Unavailable")));
     }

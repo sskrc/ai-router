@@ -25,10 +25,14 @@
 //!   has no size, and its model is loaded alone, as any model whose size is not
 //!   known.
 //!
-//! - An embedding server says nothing of what it takes, and is resident: the
-//!   arbiter is told its model is resident and its size is the file's
-//!   `embedding_mb` ([`Residents`]), so it is kept out of the group's budget and
-//!   never unloaded (section 3, rule 5).
+//!   The embedding service is one of them (`ai_router_core::embedding_service`):
+//!   the embedding model is a model like the others, loaded when used and
+//!   unloaded for another (embedding-not-resident-2026-11-15.md).
+//!
+//! - A service that says it is not loaded (its own idle time unloaded the
+//!   model, which the arbiter's table does not otherwise hear of) has its model
+//!   taken out of the table, unless someone uses it or used it since the status
+//!   was read ([`GpuGroups::forget_unloaded`]); the size it took is kept.
 //!
 //! The margin of the machine (512 MB by default) is taken from every group's
 //! memory, for the NVENC encode of another app on the same GPU.
@@ -42,8 +46,7 @@ use ai_router_core::gpu_memory::{self, GpuMemory};
 use llm_wire::llm::LlmHttp;
 use llm_wire::ollama::{same_model, Ollama};
 use ai_router_core::ai_service_client::AiService;
-use ai_router_core::arbiter::models::ModelKey;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -97,25 +100,6 @@ pub fn apply_budgets(gpu: &GpuGroups, config: &Config, rows: &[AiEndpoint], tota
     }
 }
 
-/// The resident models the arbiter was told of: the embedding rows of the
-/// table. A row taken out of the table is taken back out of the arbiter, and
-/// its size is no longer kept out of the budget.
-#[derive(Default)]
-pub struct Residents {
-    declared: HashSet<ModelKey>,
-}
-
-impl Residents {
-    /// Declare the table's embedding rows resident, each taking `bytes`.
-    pub fn apply(&mut self, gpu: &GpuGroups, rows: &[AiEndpoint], bytes: u64) {
-        let now: HashSet<ModelKey> = rows.iter().filter_map(|row| crate::embeddings::declare_resident(gpu, row, bytes)).collect();
-        for gone in self.declared.difference(&now) {
-            gpu.forget_resident(gone);
-        }
-        self.declared = now;
-    }
-}
-
 /// Ask the servers of `rows` what their loaded models take, and tell the
 /// arbiter. A server that does not answer, or does not say, tells nothing.
 pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
@@ -140,9 +124,6 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
                     }
                 }
             }
-        } else if ai_router_core::ai_services::family_of(&row.service) == Some(ai_router_core::ai_services::Family::Embedding) {
-            // Its size is the file's: it does not say.
-            continue;
         } else if let Some(state) = ai_router_core::ai_service_client::own_api::state_of(&http.ai, row, ASK_TIMEOUT).await {
             // An engine of its own API says what it takes in its own words (TripoSR's
             // `/status`); the others say nothing, and their model is loaded alone.
@@ -151,12 +132,19 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
             }
         } else {
             let service = AiService::for_row(http.ai.clone(), row);
+            // Before the question: what was used after this moment is not in the answer.
+            let read_at = Instant::now();
             let Ok(status) = service.status(false, None, ASK_TIMEOUT).await else {
                 continue;
             };
-            let loaded = status.get("loaded").and_then(serde_json::Value::as_bool).unwrap_or(false);
-            if !loaded {
-                continue;
+            // A status without `loaded` is not a service saying it let go.
+            match status.get("loaded").and_then(serde_json::Value::as_bool) {
+                Some(true) => {}
+                Some(false) => {
+                    gpu.forget_unloaded(&endpoint_key(row), read_at);
+                    continue;
+                }
+                None => continue,
             }
             if let Some(size) = status.get("vram_bytes").and_then(serde_json::Value::as_u64).filter(|size| *size > 0) {
                 gpu.observe_size(&endpoint_key(row), size);
@@ -170,7 +158,6 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) {
 pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config) {
     let mut totals: Vec<GpuMemory> = Vec::new();
     let mut read_at: Option<Instant> = None;
-    let mut residents = Residents::default();
     loop {
         let table = {
             let db = db.clone();
@@ -183,7 +170,6 @@ pub async fn run(gpu: &'static GpuGroups, db: Db, http: LlmHttp, config: Config)
                     read_at = Some(Instant::now());
                 }
                 apply_budgets(gpu, &config, &rows, &totals, crate::upscale::Upscaler::from_config(&config.upscale).offered());
-                residents.apply(gpu, &rows, config.arbiter.embedding_bytes());
                 measure(gpu, &rows, &http).await;
             }
             Ok(Err(error)) => tracing::error!(%error, "the endpoint table could not be read; the sizes stand"),
@@ -311,57 +297,100 @@ mod tests {
         }
     }
 
-    /// The embedding rows of the table are declared resident, each with the
-    /// size the file gives; one taken out of the table is taken back out, so its
-    /// size is no longer kept from the budget; a hosted API's row has no device
-    /// of ours, so none is kept for it.
-    #[tokio::test]
-    async fn the_embedding_rows_are_resident_and_leave_with_their_rows() {
-        let table = |text: &str| rows(text);
-        let both = table(
-            r#"[{"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1"},
-                {"service": "embedding", "url": "https://api.openai.com/v1", "id": "hosted", "group": "cloud", "api_key": "k"},
-                {"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#,
-        );
-        let gpu = gpu();
-        let mut residents = Residents::default();
-        residents.apply(gpu, &both, GB);
-        let shown = |gpu: &GpuGroups| -> Vec<(String, String, bool, Option<u64>)> {
-            gpu.snapshot().into_iter().flat_map(|group| group.models.into_iter().map(move |model| (group.group.clone(), model.service, model.resident, model.size))).collect()
-        };
-        assert_eq!(shown(gpu), [("gpu1".to_string(), "embedding".to_string(), true, Some(GB))]);
-        residents.apply(gpu, &both, GB);
-        assert_eq!(shown(gpu).len(), 1, "said again, it changes nothing");
-        residents.apply(gpu, &table(r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#), GB);
-        assert!(shown(gpu).is_empty(), "the row left the table, and its model left the arbiter");
-        // A model in use is not forgotten from under its use.
-        residents.apply(gpu, &both, GB);
-        let key = ModelKey::new("gpu1", "embedding", "");
-        let used = gpu.use_model(&key, LeaseClass::Interactive, Duration::ZERO).await.unwrap();
-        residents.apply(gpu, &table(r#"[{"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "group": "gpu1"}]"#), GB);
-        assert_eq!(shown(gpu).len(), 1, "in use");
-        drop(used);
+    fn models_of(gpu: &GpuGroups) -> Vec<(String, Option<u64>)> {
+        gpu.snapshot().into_iter().flat_map(|group| group.models.into_iter().map(|model| (model.service, model.size))).collect()
     }
 
-    /// An embedding server is not asked what it takes (it has no status of the
-    /// AI services' kind): the size is the file's.
+    async fn status_says(loaded: bool) -> String {
+        serve(Router::new().route("/api/ai/status", get(move || async move { Json(json!({"status": "ok", "loaded": loaded, "vram_bytes": 736u64 << 20})) }))).await
+    }
+
+    /// The embedding service is asked what it takes like any AI service
+    /// (`GET /api/ai/status`, nothing else): a model it has loaded is given the
+    /// size it says, which the arbiter keeps after the model is unloaded.
     #[tokio::test]
-    async fn an_embedding_server_is_not_asked_for_its_size() {
+    async fn the_embedding_service_is_asked_for_its_size() {
         let asked = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
         let seen = asked.clone();
         let app = Router::new().fallback(move |uri: axum::http::Uri| {
             let seen = seen.clone();
             async move {
                 seen.lock().push(uri.path().to_string());
-                Json(json!({"loaded": true, "vram_bytes": 5u64 << 30}))
+                Json(json!({"status": "ok", "mode": "embedding", "loaded": true, "busy": false, "vram_bytes": 736u64 << 20}))
             }
         });
         let url = serve(app).await;
-        let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1"}]).to_string());
+        let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1", "api_key": "dropped"}]).to_string());
         let gpu = gpu();
         measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
-        assert!(asked.lock().is_empty(), "asked {:?}", asked.lock());
-        assert!(gpu.snapshot().is_empty());
+        assert_eq!(*asked.lock(), ["/api/ai/status"]);
+        let key = endpoint_key(&rows[0]);
+        drop(gpu.use_model(&key, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(models_of(gpu), [("embedding".to_string(), Some(736 << 20))]);
+    }
+
+    /// A service that says its model is not loaded loses the model's row, once
+    /// nobody uses it; one that says it is loaded keeps it; a model in use stays
+    /// whatever the status says; a row that is not in the table is no trouble.
+    #[tokio::test]
+    async fn a_model_its_service_says_is_not_loaded_leaves_the_table() {
+        let (gone, kept, busy) = (status_says(false).await, status_says(true).await, status_says(false).await);
+        let rows = rows(&json!([
+            {"service": "embedding", "url": gone, "id": "gone", "group": "gpu1"},
+            {"service": "whisper", "url": kept, "id": "kept", "group": "gpu1"},
+            {"service": "yomitoku", "url": busy, "id": "busy", "group": "gpu1"},
+            {"service": "face", "url": status_says(false).await, "id": "never-used", "group": "gpu1"}
+        ]).to_string());
+        let gpu = gpu();
+        let http = ai_router_core::http::Clients::new(None).unwrap().llm();
+        // Loaded one after the other (the group is one at a time while no size is known).
+        gpu.set_budget("gpu1", Some(100 * GB), 0);
+        for size in [1u64, 2, 3] {
+            gpu.observe_size(&endpoint_key(&rows[size as usize - 1]), size * GB);
+        }
+        let mut uses = Vec::new();
+        for row in &rows[..3] {
+            let used = gpu.use_model(&endpoint_key(row), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+            if row.id.as_deref() == Some("busy") {
+                uses.push(used);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &rows, &http).await;
+        assert_eq!(models_of(gpu), [("whisper".to_string(), Some(736 << 20)), ("yomitoku".to_string(), Some(3 * GB))], "the embedding model was forgotten; the loaded one and the one in use stay");
+        drop(uses);
+        measure(gpu, &rows, &http).await;
+        assert_eq!(models_of(gpu), [("whisper".to_string(), Some(736 << 20))], "the used one is forgotten once it is given back");
+    }
+
+    /// A model used while the status is being read is not in that status: the
+    /// round does not take it out of the table (the service had not loaded it
+    /// yet, or had not been asked).
+    #[tokio::test]
+    async fn a_model_used_while_its_status_is_read_is_not_forgotten() {
+        let gpu = gpu();
+        let key = ModelKey::new("gpu1", "embedding", "");
+        let used_meanwhile = key.clone();
+        let url = serve(Router::new().route(
+            "/api/ai/status",
+            get(move || {
+                let key = used_meanwhile.clone();
+                async move {
+                    drop(gpu.use_model(&key, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+                    Json(json!({"status": "ok", "loaded": false}))
+                }
+            }),
+        ))
+        .await;
+        let rows = rows(&json!([{"service": "embedding", "url": url, "id": "bge", "group": "gpu1"}]).to_string());
+        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        assert!(gpu.is_loaded(&key), "its use came after the status was read began");
+        // The next round, with nothing used since, forgets it.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let quiet = serve(Router::new().route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false})) }))).await;
+        let rows = self::rows(&json!([{"service": "embedding", "url": quiet, "id": "bge", "group": "gpu1"}]).to_string());
+        measure(gpu, &rows, &ai_router_core::http::Clients::new(None).unwrap().llm()).await;
+        assert!(!gpu.is_loaded(&key));
     }
 
     /// The upscaler is a program of this machine: with no row of the table on it,

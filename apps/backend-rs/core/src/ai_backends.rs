@@ -122,11 +122,10 @@ pub struct ServiceTraits {
 impl ServiceTraits {
     /// Whether its group must hold nothing else: a service that cannot let
     /// its model go keeps the device to itself, since nothing else would ever
-    /// be granted it. The embedding server is the exception: the arbiter
-    /// knows it as resident and takes its size from the group's budget
-    /// (`arbiter::models`, rule 5), so the rest of the group is served.
+    /// be granted it. The embedding service lets its model go like the others
+    /// (embedding-not-resident-2026-11-15.md), so it shares its group.
     pub fn needs_group_alone(&self, row: &AiEndpoint) -> bool {
-        !self.unloads(row) && self.family != Family::Embedding
+        !self.unloads(row)
     }
 
     /// Whether switching the GPU group lets go of the model of `row`: the
@@ -206,9 +205,10 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 },
                 can_pull: false,
                 // YuE2-Turbo keeps its weights on the device and has no way
-                // to let them go (yue2-music-backends-2026-10-29.md); neither
-                // has an embedding server, which stays loaded.
-                can_unload: !matches!(family, Family::Yue2Turbo | Family::Embedding),
+                // to let them go (yue2-music-backends-2026-10-29.md). The
+                // embedding service does, as the others of the protocols do
+                // (`POST /api/ai/unload`).
+                can_unload: !matches!(family, Family::Yue2Turbo),
                 benchmark_by_default,
                 purposes: Vec::new(),
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
@@ -428,17 +428,18 @@ mod tests {
     }
 
     /// An embedding row names its model and the calls its server takes at
-    /// once and nothing else; it is not measured, cannot be unloaded, and
-    /// shares its group with other services (the arbiter holds its size back
-    /// from the group's budget: it is resident), unlike a service that has no
-    /// way to let its model go.
+    /// once and nothing else; it is not measured by the dashboard, can be
+    /// unloaded (its service is asked, like the others), and shares its group
+    /// with other services, unlike a service that has no way to let its model
+    /// go. A row on the CPU is a row of a group of its own: the group is the
+    /// device, and the budget of the GPU's group does not count it.
     #[test]
-    fn an_embedding_row_is_a_resident_one_that_shares_its_group() {
+    fn an_embedding_row_is_unloaded_like_any_service_and_shares_its_group() {
         let line = traits("embedding").unwrap();
         assert_eq!(line.family, Family::Embedding);
         assert_eq!(line.fields, [RowField::Model, RowField::MaxParallel]);
         let any_row = AiEndpoint::new("embedding", "http://127.0.0.1:6900", "gpu1");
-        assert!(!line.can_unload && !line.needs_group_alone(&any_row) && !line.benchmark_by_default && line.purposes.is_empty());
+        assert!(line.can_unload && line.unloads(&any_row) && !line.needs_group_alone(&any_row) && !line.benchmark_by_default && line.purposes.is_empty());
         assert_eq!(line.url_example, "http://127.0.0.1:6900");
         assert!(traits("yue2-turbo").unwrap().needs_group_alone(&AiEndpoint::new("yue2-turbo", "http://10.0.0.5:9000", "gpu1")));
         let rows = table(serde_json::json!([
@@ -449,6 +450,16 @@ mod tests {
         assert!(!benchmarks(&rows[0]), "the dashboard does not measure an embedding server");
         let mut errors = Vec::new();
         crate::config::check_ai_endpoints(&rows, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        // One on the CPU is put in a group of its own, beside the GPU's, and a
+        // service that lets its model go may share any group.
+        let cpu = table(serde_json::json!([
+            {"service": "embedding", "url": "http://127.0.0.1:6900", "group": "cpu"},
+            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma"},
+            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1"},
+        ]));
+        let mut errors = Vec::new();
+        crate::config::check_ai_endpoints(&cpu, &mut errors);
         assert!(errors.is_empty(), "{errors:?}");
         let mut errors = Vec::new();
         let turbo = table(serde_json::json!([

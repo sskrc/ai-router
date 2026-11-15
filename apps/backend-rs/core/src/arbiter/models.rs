@@ -15,22 +15,27 @@
 //!    that the waiter is not starved by it. A user of a less urgent class
 //!    (batch work) is asked to let go at its next item
 //!    ([`ModelUse::yield_requested`]).
-//! 4. With no sizes known, the models that are not resident are loaded one
-//!    at a time, as before. A group whose budget ([`GpuGroups::set_budget`])
+//! 4. With no sizes known, the models are loaded one at a time, as before.
+//!    A group whose budget ([`GpuGroups::set_budget`])
 //!    and sizes ([`GpuGroups::observe_size`]) are known takes as many as fit:
 //!    a model that is not loaded is taken in beside the others when its size
 //!    fits what is left of the budget, and otherwise the idle ones that
 //!    were used longest ago are unloaded until it does.
-//! 5. A resident model (the embedding server) is never unloaded, and never
-//!    counts against rule 4: its size is kept back from the group's budget,
-//!    and nobody waits for it, because a use of it holds nothing that another
-//!    model needs (rule 3 does not queue it behind a waiting model).
+//!
+//! Every model follows these rules, the embedding model (BGE-M3) included: it
+//! is loaded when it is used, unloaded for another model like any other, and
+//! its size is what its service says it takes
+//! (embedding-not-resident-2026-11-15.md).
 //!
 //! The table says what is loaded, or what someone holds a use of; the
 //! process that uses a model loads it. Unloading is the owner's: whoever
 //! built the arbiter gives it an [`Evictor`] once ([`GpuGroups::set_evictor`]).
 //! Another process (the index worker) holds a use for a lease, renewed until
 //! it gives it back ([`GpuGroups::use_model_leased`]).
+//!
+//! A service unloads a model by itself too (its idle time): the table hears of
+//! it from the service's status, and forgets a model that is no longer loaded
+//! ([`GpuGroups::forget_unloaded`]).
 
 use super::gpu::{GpuGroups, LeaseClass};
 use parking_lot::Mutex;
@@ -85,7 +90,6 @@ pub struct ModelSnapshot {
     pub model: String,
     /// The uses that hold it now.
     pub users: usize,
-    pub resident: bool,
     #[cfg_attr(test, ts(type = "number | null"))]
     pub size: Option<u64>,
     /// Seconds since it was last used; `None` while it has users.
@@ -109,7 +113,6 @@ struct UseEntry {
 #[derive(Debug)]
 struct Row {
     uses: Vec<UseEntry>,
-    resident: bool,
     /// Bytes it takes on the device, when known.
     size: Option<u64>,
     last_used: Instant,
@@ -117,7 +120,7 @@ struct Row {
 
 impl Row {
     fn new(now: Instant, size: Option<u64>) -> Self {
-        Self { uses: Vec::new(), resident: false, size, last_used: now }
+        Self { uses: Vec::new(), size, last_used: now }
     }
 }
 
@@ -198,21 +201,17 @@ impl ModelGroup {
         changed
     }
 
-    /// Whether a use of `key` of `class` is asked to let go: a model that is
-    /// not resident, for which one of a more urgent class waits.
+    /// Whether a use of `key` of `class` is asked to let go: a waiter of a
+    /// more urgent class wants another model.
     fn yield_requested(&self, key: &ModelKey, class: LeaseClass) -> bool {
-        let resident = self.rows.get(key).is_some_and(|row| row.resident);
-        !resident && self.waiting.iter().any(|waiter| waiter.key != *key && waiter.class < class)
+        self.waiting.iter().any(|waiter| waiter.key != *key && waiter.class < class)
     }
 
     fn step(&mut self, request: &Request<'_>, now: Instant) -> Step {
         let (key, class) = (request.key, request.class);
-        let resident = self.rows.get(key).is_some_and(|row| row.resident);
         // Rule 3: those ahead of this request in the queue (a more urgent
         // class, or the same and earlier) that want another model go first.
-        // Not for a resident model (rule 5): it takes nothing the waiter needs,
-        // and a search's embedding would otherwise wait for a model's load.
-        if !resident && self.waiting.iter().any(|other| other.seq != request.seq && other.key != *key && (other.class, other.seq) < (class, request.seq)) {
+        if self.waiting.iter().any(|other| other.seq != request.seq && other.key != *key && (other.class, other.seq) < (class, request.seq)) {
             return Step::Wait;
         }
         match self.room_for(key) {
@@ -243,8 +242,8 @@ impl ModelGroup {
         if !self.evicting.is_empty() {
             return Room::Busy;
         }
-        // Rules 2 and 5: the others must be idle, and a resident one stays.
-        let others: Vec<(&ModelKey, &Row)> = self.rows.iter().filter(|(other, row)| *other != key && !row.resident).collect();
+        // Rule 2: the others must be idle.
+        let others: Vec<(&ModelKey, &Row)> = self.rows.iter().filter(|(other, _)| *other != key).collect();
         if let Some(room) = self.room_by_size(key, &others) {
             return room;
         }
@@ -268,8 +267,7 @@ impl ModelGroup {
         for (other, row) in &self.rows {
             used += row.size.or_else(|| self.sizes.get(other).copied())?;
         }
-        let kept: u64 = self.rows.iter().filter(|(other, row)| row.resident && *other != key).map(|(other, row)| row.size.or_else(|| self.sizes.get(other).copied()).unwrap_or(0)).sum();
-        if kept.saturating_add(need) > available {
+        if need > available {
             return None;
         }
         if used.saturating_add(need) <= available {
@@ -533,36 +531,24 @@ impl ModelTable {
         })
     }
 
-    fn declare(&self, key: &ModelKey, resident: bool, size: Option<u64>) {
-        let row_changed = {
-            let mut groups = self.groups.lock();
-            let group = groups.entry(key.group.clone()).or_default();
-            let known = size.or_else(|| group.sizes.get(key).copied());
-            let row = group.rows.entry(key.clone()).or_insert_with(|| Row::new(Instant::now(), known));
-            let changed = row.resident != resident || row.size != size;
-            row.resident = resident;
-            row.size = size;
-            if let Some(size) = size {
-                group.sizes.insert(key.clone(), size);
-            }
-            changed
-        };
-        if row_changed {
-            self.changed.notify_waiters();
-        }
-    }
-
-    fn forget_resident(&self, key: &ModelKey) {
+    /// Takes `key` out of the table when its service said, in a status it began
+    /// to read at `read_at`, that the model is not loaded (it let go on its own
+    /// time, which the table does not otherwise hear of). Only a row nobody
+    /// uses and nobody used since `read_at`: a model loaded for a use granted
+    /// after the status was read is not in that status. The size it was seen to
+    /// take is kept.
+    fn forget_unloaded(&self, key: &ModelKey, read_at: Instant) -> bool {
         let forgotten = {
             let mut groups = self.groups.lock();
             groups.get_mut(&key.group).is_some_and(|group| {
-                let idle_resident = group.rows.get(key).is_some_and(|row| row.resident && row.uses.is_empty());
-                idle_resident && group.rows.remove(key).is_some()
+                let stale = !group.evicting.contains(key) && group.rows.get(key).is_some_and(|row| row.uses.is_empty() && row.last_used < read_at);
+                stale && group.rows.remove(key).is_some()
             })
         };
         if forgotten {
             self.changed.notify_waiters();
         }
+        forgotten
     }
 
     /// The size `key` was seen to take. Kept for the model after it is
@@ -624,7 +610,6 @@ impl ModelTable {
                             service: key.service.clone(),
                             model: key.model.clone(),
                             users: live.len(),
-                            resident: row.resident,
                             size: row.size,
                             idle_seconds: live.is_empty().then(|| now.saturating_duration_since(row.last_used).as_secs()),
                             yield_requested: live.iter().any(|used| group.yield_requested(key, used.class)),
@@ -692,19 +677,11 @@ impl GpuGroups {
         self.models.release(id, Some(holder));
     }
 
-    /// States what a model is: resident (never unloaded, not counted against
-    /// the one-at-a-time rule) and its size when known. The model is taken
-    /// as loaded.
-    pub fn declare_model(&self, key: &ModelKey, resident: bool, size: Option<u64>) {
-        self.models.declare(key, resident, size);
-    }
-
-    /// Takes back what [`Self::declare_model`] said of `key`: a resident model
-    /// that is out of the table's rows (its row was taken out of the endpoint
-    /// table) is not kept in the budget. A model with a use stays until the
-    /// next call, and one not declared resident is left alone.
-    pub fn forget_resident(&self, key: &ModelKey) {
-        self.models.forget_resident(key);
+    /// Takes `key` out of the table when its service says it is not loaded
+    /// (see [`ModelTable::forget_unloaded`]): `read_at` is when the reading
+    /// of the service's status began. Whether the model was forgotten.
+    pub fn forget_unloaded(&self, key: &ModelKey, read_at: Instant) -> bool {
+        self.models.forget_unloaded(key, read_at)
     }
 
     /// States what the models of `group` may take: the device's memory and
@@ -810,7 +787,7 @@ mod tests {
     }
 
     /// Rule 3 and 4: when the user lets go, the other model takes the room
-    /// and the first is unloaded; only one non-resident model is loaded.
+    /// and the first is unloaded; only one model is loaded.
     #[tokio::test(start_paused = true)]
     async fn another_model_takes_the_room_once_the_first_is_free() {
         let (gpu, recorder) = table();
@@ -877,8 +854,7 @@ mod tests {
     }
 
     /// Batch work is asked to let go for a more urgent waiter of another
-    /// model: only that, not for the same model, not for an equal class,
-    /// never for a resident model.
+    /// model: only that, not for the same model, not for an equal class.
     #[tokio::test(start_paused = true)]
     async fn batch_work_is_asked_to_yield_to_a_more_urgent_model() {
         let (gpu, _recorder) = table();
@@ -907,19 +883,16 @@ mod tests {
         drop(job);
         waiter.await.unwrap().unwrap();
 
-        // A resident model has nothing to give back.
-        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
-        gpu.declare_model(&embedding, true, None);
-        let resident = gpu.use_model(&embedding, LeaseClass::Batch, Duration::ZERO).await.unwrap();
-        let held = gpu.use_model(&key("qwen"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
+        // The embedding model is a model like these: its batch use is asked to
+        // let go for a more urgent model that waits.
+        let batch = gpu.use_model(&embedding(), LeaseClass::Batch, Duration::ZERO).await.unwrap();
         let waiter = {
             let gpu = gpu.clone();
             tokio::spawn(async move { gpu.use_model(&key("other"), LeaseClass::Interactive, WAIT).await.map(|_| ()) })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(held.yield_requested());
-        assert!(!resident.yield_requested());
-        drop(held);
+        assert!(batch.yield_requested(), "an embedding's batch work gives way too");
+        drop(batch);
         waiter.await.unwrap().unwrap();
     }
 
@@ -938,70 +911,146 @@ mod tests {
         assert!(gpu.use_model(&key("qwen"), LeaseClass::Batch, Duration::ZERO).await.is_some(), "the room is free");
     }
 
-    /// Rule 5: a resident model is never unloaded and does not count
-    /// against the one-at-a-time rule.
-    #[tokio::test(start_paused = true)]
-    async fn a_resident_model_stays_and_does_not_count() {
-        let (gpu, recorder) = table();
-        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
-        gpu.declare_model(&embedding, true, Some(600_000_000));
-        drop(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
-        drop(gpu.use_model(&key("qwen"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
-        assert_eq!(*recorder.evicted.lock(), ["gemma4"], "only the other model is unloaded");
-        let shown = gpu.snapshot().into_iter().flat_map(|group| group.models).find(|snapshot| snapshot.model == "bge-m3").unwrap();
-        assert!(shown.resident);
-        assert_eq!(shown.size, Some(600_000_000));
-        // A resident model is used beside a model that is in use.
-        let used = gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
-        assert!(gpu.use_model(&embedding, LeaseClass::Interactive, Duration::ZERO).await.is_some());
-        drop(used);
+    fn embedding() -> ModelKey {
+        ModelKey::new("gpu1", "embedding", "bge-m3")
     }
 
-    /// Rule 5, the queue: a use of a resident model does not wait behind a
-    /// model that waits for the room (a search's embedding does not wait for a
-    /// chat model's load), and does not keep that model out either; a model that
-    /// is not resident still queues behind the waiter.
+    /// The embedding model is loaded when it is used and unloaded for another
+    /// model, as any model is; the size it is given is kept for its row.
     #[tokio::test(start_paused = true)]
-    async fn a_resident_model_does_not_queue_behind_a_waiting_model() {
+    async fn the_embedding_model_is_unloaded_for_another_model_like_any_model() {
         let (gpu, recorder) = table();
-        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
-        gpu.declare_model(&embedding, true, Some(600_000_000));
-        let first = gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        drop(gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        gpu.observe_size(&embedding(), 600_000_000);
+        assert!(gpu.is_loaded(&embedding()), "loaded by its use");
+        let shown = gpu.snapshot().into_iter().flat_map(|group| group.models).find(|snapshot| snapshot.model == "bge-m3").unwrap();
+        assert_eq!((shown.users, shown.size), (0, Some(600_000_000)));
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
+        assert_eq!(*recorder.evicted.lock(), ["bge-m3"], "it counts as the one model of the group");
+        assert!(!gpu.is_loaded(&embedding()));
+        drop(gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert_eq!(*recorder.evicted.lock(), ["bge-m3", "gemma4"], "and it takes the room back from the other like any model");
+    }
+
+    /// A use of the embedding model keeps it loaded: nothing is unloaded under
+    /// a search, and the model that wants the room waits for the use to end.
+    #[tokio::test(start_paused = true)]
+    async fn the_embedding_model_in_use_is_not_unloaded() {
+        let (gpu, recorder) = table();
+        let used = gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        assert!(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::from_secs(20)).await.is_none(), "waits, then gives up");
+        assert!(recorder.evicted.lock().is_empty());
+        assert_eq!(users(&gpu, "bge-m3"), Some(1));
         let waiter = {
             let gpu = gpu.clone();
-            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Interactive, WAIT).await.map(|used| used.key().model.clone()) })
+            tokio::spawn(async move { gpu.use_model(&key("gemma4"), LeaseClass::Interactive, WAIT).await.map(|used| used.key().model.clone()) })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!waiter.is_finished(), "qwen waits for gemma4's use");
-        // The waiter is ahead in the queue and of the same class; the embedding
-        // is granted at once all the same, and a model of the waiter's own kind
-        // would not be.
-        let used = gpu.use_model(&embedding, LeaseClass::Batch, Duration::ZERO).await.expect("a resident model is not queued");
-        assert!(!used.yield_requested(), "nothing is asked of it");
-        assert!(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.is_none(), "a model that is not resident waits behind the waiter");
-        drop(first);
-        assert_eq!(waiter.await.unwrap().as_deref(), Some("qwen"));
-        assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
-        assert_eq!(users(&gpu, "bge-m3"), Some(1), "still used, never unloaded");
+        assert!(!waiter.is_finished());
+        drop(used);
+        assert_eq!(waiter.await.unwrap().as_deref(), Some("gemma4"));
+        assert_eq!(*recorder.evicted.lock(), ["bge-m3"]);
     }
 
-    /// A resident row taken out of the endpoint table leaves the table of
-    /// models (its size is no longer kept back), unless it is being used; a
-    /// model that is not resident is not touched.
+    /// The search's embedding is in the queue like any model's use, by class:
+    /// it passes a waiter of a less urgent class (when it is loaded, the model
+    /// takes nothing the waiter needs), and stands behind one of its own class
+    /// that came first.
     #[tokio::test(start_paused = true)]
-    async fn a_resident_model_can_be_forgotten_when_it_is_idle() {
-        let (gpu, _recorder) = table();
-        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
-        gpu.declare_model(&embedding, true, Some(600_000_000));
-        let used = gpu.use_model(&embedding, LeaseClass::Interactive, Duration::ZERO).await.unwrap();
-        gpu.forget_resident(&embedding);
-        assert!(gpu.is_loaded(&embedding), "in use: kept");
-        drop(used);
+    async fn the_embedding_models_use_is_queued_by_class_like_any_other() {
+        let (gpu, _recorder) = sized();
+        gpu.observe_size(&embedding(), GB);
+        drop(gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        let held = gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap();
+        // qwen (8 GB) cannot go in beside gemma4 (6): it waits for it.
+        let waiter = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::UserJob, WAIT).await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let embed = |class| {
+            let gpu = gpu.clone();
+            async move { gpu.use_model(&embedding(), class, Duration::ZERO).await.is_some() }
+        };
+        assert!(embed(LeaseClass::Interactive).await, "a search goes first, as a use of a loaded model does");
+        assert!(!embed(LeaseClass::UserJob).await, "the same class waits behind the waiter that came first");
+        assert!(!embed(LeaseClass::Batch).await, "a less urgent one too");
+        drop(held);
+        waiter.await.unwrap().unwrap();
+    }
+
+    /// Waiting for the room, the embedding model is served by class with the
+    /// other models: a search's embedding takes the room before a batch of
+    /// another model that was waiting before it.
+    #[tokio::test(start_paused = true)]
+    async fn an_interactive_embedding_takes_the_room_before_a_batch_waiter() {
+        let (gpu, recorder) = table();
+        let first = gpu.use_model(&key("gemma4"), LeaseClass::UserJob, Duration::ZERO).await.unwrap();
+        let spawn = |model: ModelKey, class: LeaseClass| {
+            let gpu = gpu.clone();
+            tokio::spawn(async move {
+                let used = gpu.use_model(&model, class, WAIT).await?;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Some(used.key().model.clone())
+            })
+        };
+        let batch = spawn(key("qwen"), LeaseClass::Batch);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let search = spawn(embedding(), LeaseClass::Interactive);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(first);
+        assert_eq!(search.await.unwrap().as_deref(), Some("bge-m3"));
+        assert!(!batch.is_finished(), "the batch waited behind the search's embedding");
+        assert_eq!(batch.await.unwrap().as_deref(), Some("qwen"));
+        assert_eq!(*recorder.evicted.lock(), ["gemma4", "bge-m3"]);
+    }
+
+    /// A model its service says is not loaded leaves the table when nobody
+    /// uses it and nobody did since the status was read; the size it was seen
+    /// to take stays. One in use, one used after the read began (its status
+    /// cannot say what was loaded for that use), and one that is being
+    /// unloaded are left alone.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_model_its_service_says_is_not_loaded_is_forgotten() {
+        let (gpu, recorder) = sized();
         drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-        gpu.forget_resident(&key("gemma4"));
-        assert!(gpu.is_loaded(&key("gemma4")), "not resident: left alone");
-        gpu.forget_resident(&embedding);
-        assert!(!gpu.is_loaded(&embedding));
+        let held = gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        let read_at = Instant::now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!gpu.forget_unloaded(&whisper(), read_at), "in use");
+        assert!(gpu.forget_unloaded(&key("gemma4"), read_at));
+        assert!(!gpu.is_loaded(&key("gemma4")));
+        assert!(!gpu.forget_unloaded(&key("gemma4"), read_at), "not there any more");
+        // Its room is free at once, and its size is still known: qwen (8) goes in beside
+        // whisper (3, in use) without unloading anything (3 + 8 <= 11.5).
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert!(recorder.evicted.lock().is_empty(), "{:?}", recorder.evicted.lock());
+        // Used after the read began: left.
+        let read_at = Instant::now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        assert!(!gpu.forget_unloaded(&key("qwen"), read_at), "used since the status was read");
+        assert!(gpu.is_loaded(&key("qwen")));
+        drop(held);
+    }
+
+    /// A model that is being unloaded is not forgotten by a status (the
+    /// unload takes it out when it is done, or leaves it if it is dropped).
+    #[tokio::test(start_paused = true)]
+    async fn a_model_being_unloaded_is_not_forgotten_under_the_unload() {
+        let (gpu, recorder) = table();
+        drop(gpu.use_model(&key("gemma4"), LeaseClass::Batch, Duration::ZERO).await.unwrap());
+        recorder.slow.store(true, Ordering::Relaxed);
+        let waiter = {
+            let gpu = gpu.clone();
+            tokio::spawn(async move { gpu.use_model(&key("qwen"), LeaseClass::Batch, WAIT).await.map(|_| ()) })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let read_at = Instant::now();
+        assert!(!gpu.forget_unloaded(&key("gemma4"), read_at), "being unloaded: the unload's to take out");
+        waiter.abort();
+        let _ = waiter.await;
     }
 
     /// A use of another process lapses without renewals, is kept by them, and
@@ -1142,22 +1191,26 @@ mod tests {
         assert_eq!(*recorder.evicted.lock(), ["gemma4"]);
     }
 
-    /// A resident model counts against the budget but is not unloaded for it.
+    /// The embedding model counts against the budget by the size its service
+    /// says, and is unloaded for room like any idle model, the one used
+    /// longest ago first.
     #[tokio::test(start_paused = true)]
-    async fn a_resident_model_is_taken_from_the_budget() {
+    async fn the_embedding_model_takes_its_size_from_the_budget_and_goes_by_age() {
         let (gpu, recorder) = sized();
-        let embedding = ModelKey::new("gpu1", "embedding", "bge-m3");
-        gpu.declare_model(&embedding, true, Some(GB));
+        gpu.observe_size(&embedding(), GB);
+        drop(gpu.use_model(&embedding(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::advance(Duration::from_secs(10)).await;
         drop(gpu.use_model(&key("gemma4"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-        // 1 (resident) + 6 + 3 = 10 <= 11.5: whisper joins gemma4.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        // 1 + 6 + 3 = 10 <= 11.5: whisper joins the two.
         drop(gpu.use_model(&whisper(), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
         assert!(recorder.evicted.lock().is_empty());
-        // 1 + 8 = 9 fits alone beside the resident one, so gemma4 and whisper go.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        // qwen (8) needs 10 + 8 - 11.5 = 6.5 GB freed: the embedding model (1), the
+        // oldest, is not enough; gemma4 (6) is next, and whisper stays.
         drop(gpu.use_model(&key("qwen"), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-        let mut evicted = recorder.evicted.lock().clone();
-        evicted.sort();
-        assert_eq!(evicted, ["", "gemma4"], "both idle models; the resident one stays");
-        assert!(users(&gpu, "bge-m3").is_some());
+        assert_eq!(*recorder.evicted.lock(), ["bge-m3", "gemma4"], "the embedding model first, as the one used longest ago");
+        assert_eq!(users(&gpu, ""), Some(0), "whisper is still loaded");
     }
 
     /// Without a size for the model, or for a model that is loaded, the

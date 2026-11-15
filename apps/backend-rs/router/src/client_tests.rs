@@ -32,7 +32,7 @@ async fn serve(env: &Env, token: &str) -> RouterClient {
     RouterClient::of(&clients.ai, &format!("http://{address}/"), token).expect("an address and a token")
 }
 
-/// An embedding server (llama-server's `/v1/embeddings` and `/health`): a text's vector says which it is.
+/// An embedding service (`/v1/embeddings` and `/api/ai/status`): a text's vector says which it is.
 async fn embedding_server(calls: Arc<Mutex<Vec<usize>>>) -> String {
     async fn embeddings(AxumState(calls): AxumState<Arc<Mutex<Vec<usize>>>>, Json(body): Json<Value>) -> impl IntoResponse {
         let texts = body["input"].as_array().unwrap();
@@ -46,7 +46,7 @@ async fn embedding_server(calls: Arc<Mutex<Vec<usize>>>) -> String {
     }
     let app = axum::Router::new()
         .route("/v1/embeddings", post(embeddings))
-        .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
+        .route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false})) }))
         .with_state(calls);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

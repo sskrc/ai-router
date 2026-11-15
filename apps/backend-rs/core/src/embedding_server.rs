@@ -1,14 +1,21 @@
-//! An embedding server: llama.cpp's `llama-server --embedding` (the setup's
-//! `ai-embedding`, BGE-M3), or any server that speaks OpenAI's
-//! `POST /v1/embeddings` (ai-router-2026-11-01.md section 9).
+//! An embedding server: the AI-Router's `embedding_service` (the setup's
+//! `ai-embedding`: BGE-M3 on a `llama-server --embedding` child it starts on
+//! the first call and lets go of when another model needs the room or it is
+//! idle), or a hosted API that speaks OpenAI's `POST /v1/embeddings`
+//! (ai-router-2026-11-01.md section 9). No other server is supported: a bare
+//! `llama-server`, Ollama or TEI answers `/v1/embeddings` but has no
+//! `/api/ai/*`, so it cannot be asked its status or told to unload
+//! (embedding-not-resident-2026-11-15.md).
 //!
 //! The server has one slot (`--parallel 1`) and serves in the order calls
 //! arrive, so the caller sends it [`BATCH`] texts at a time and keeps the order
 //! of its own callers between the batches (the AI-Router's queue): one call of
 //! thousands of texts held a search's one query behind it for minutes.
 //!
-//! A row is the server's address and, when it asks for one, its key
-//! (`AiEndpoint::api_key_to_send`), sent to that row's URL only. The vectors
+//! A row is the server's address and, for a hosted API, its key
+//! (`AiEndpoint::api_key_to_send`), sent to that row's URL only: the embedding
+//! service asks for none (the loopback owner check guards it), and a key on a
+//! row of it is not sent. The vectors
 //! are asked for L2-normalised (`embd_normalize: 2`): the cosine thresholds of
 //! `embedding_profile` assume it. A row on a hosted API (OpenAI's own endpoint)
 //! is asked the plain OpenAI call, which takes no such field.
@@ -72,7 +79,7 @@ impl EmbeddingServer {
         Some(Self {
             client: if hosted { http.external.clone() } else { http.ai.clone() },
             base_url: row.url.trim().trim_end_matches('/').to_string(),
-            api_key: row.api_key_to_send(),
+            api_key: row.api_key_to_send().filter(|_| hosted),
             hosted,
         })
     }
@@ -94,10 +101,14 @@ impl EmbeddingServer {
         }
     }
 
-    /// Whether the server answers: llama-server's `/health` (it answers 503
-    /// while the model loads, and asks no key), or a hosted API's model list.
+    /// Whether the server answers: the embedding service's `GET /api/ai/status`
+    /// (which does not load the model, so a model that is not loaded is up), or
+    /// a hosted API's model list.
     pub async fn probe(&self, timeout: Duration) -> crate::http::StatusProbe {
-        let request = if self.hosted { self.keyed(self.client.get(self.url("models"))) } else { self.client.get(format!("{}/health", self.base_url)) };
+        if !self.hosted {
+            return crate::ai_service_client::AiService::new(self.client.clone(), &self.base_url, None).probe(timeout).await;
+        }
+        let request = self.keyed(self.client.get(self.url("models")));
         let started = std::time::Instant::now();
         let outcome = match request.timeout(timeout).send().await {
             Ok(response) if response.status().is_success() => match crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await {
@@ -207,7 +218,7 @@ mod tests {
             let data: Vec<Value> = (0..count).rev().map(|index| json!({"object": "embedding", "index": index, "embedding": [index as f64, 0.5, -1.0]})).collect();
             Json(json!({"object": "list", "model": "bge-m3-file", "data": data, "usage": {"prompt_tokens": 7, "total_tokens": 7}})).into_response()
         }
-        let app = Router::new().route("/v1/embeddings", post(embeddings)).route("/health", get(|| async { Json(json!({"status": "ok"})) })).with_state(seen);
+        let app = Router::new().route("/v1/embeddings", post(embeddings)).route("/api/ai/status", get(|| async { Json(json!({"status": "ok", "loaded": false})) })).with_state(seen);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -229,7 +240,9 @@ mod tests {
 
     /// The vectors come back in the order of the texts whatever order the
     /// server wrote them in; the call asks for L2-normalised floats and carries
-    /// the row's key; the model and the tokens are what the server said.
+    /// no key (the service asks for none, so a key on the row is not sent); the
+    /// model and the tokens are what the server said. The probe is the
+    /// service's status, which does not load the model.
     #[tokio::test]
     async fn the_vectors_come_back_in_the_order_of_the_texts() {
         let seen = Arc::new(Seen::default());
@@ -241,8 +254,9 @@ mod tests {
         let body = seen.bodies.lock()[0].clone();
         assert_eq!((body["encoding_format"].as_str(), body["embd_normalize"].as_i64()), (Some("float"), Some(2)));
         assert_eq!(body["input"].as_array().unwrap().len(), 3);
-        assert_eq!(seen.auth.lock()[0].as_deref(), Some("Bearer k"));
-        assert!(matches!(server.probe(Duration::from_secs(2)).await.outcome, crate::http::ProbeOutcome::Answered(_)));
+        assert_eq!(seen.auth.lock()[0], None, "no key goes to the embedding service");
+        let probe = server.probe(Duration::from_secs(2)).await;
+        assert!(matches!(&probe.outcome, crate::http::ProbeOutcome::Answered(status) if status["loaded"] == false), "{:?}", probe.outcome);
     }
 
     /// A refusal of the texts is the caller's; any other failure is the
@@ -286,7 +300,9 @@ mod tests {
     async fn a_hosted_apis_call_is_the_plain_one() {
         let hosted = EmbeddingServer::for_endpoint(&row("https://api.openai.com/v1", Some("sk")), &http()).unwrap();
         assert!(hosted.hosted && hosted.url("embeddings") == "https://api.openai.com/v1/embeddings");
-        let local = EmbeddingServer::for_endpoint(&row("http://127.0.0.1:6900", None), &http()).unwrap();
+        assert_eq!(hosted.api_key.as_deref(), Some("sk"), "a hosted API's key is sent to it");
+        let local = EmbeddingServer::for_endpoint(&row("http://127.0.0.1:6900", Some("old")), &http()).unwrap();
         assert!(!local.hosted && local.url("embeddings") == "http://127.0.0.1:6900/v1/embeddings");
+        assert_eq!(local.api_key, None, "the embedding service asks for no key");
     }
 }

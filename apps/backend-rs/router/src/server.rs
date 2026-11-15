@@ -30,7 +30,6 @@ pub async fn serve(config: Config) -> Result<()> {
     let evictor_rows = db.clone();
     ai_router_core::arbiter::arbiter().set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(clients.llm(), move || crate::endpoints::load(&evictor_rows).unwrap_or_default()));
     let mut serving = Serving::new(clients.llm(), gpu, WindowConfig::of(&config.arbiter));
-    serving.embedding_bytes = config.arbiter.embedding_bytes();
     serving.upscale = crate::upscale::Upscaler::from_config(&config.upscale);
     if !serving.upscale.offered() {
         tracing::info!("the upscaler (realesrgan-ncnn-vulkan and ai_router_image) is not installed: no upscale jobs");

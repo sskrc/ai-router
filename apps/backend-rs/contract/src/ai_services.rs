@@ -48,7 +48,9 @@ pub enum Family {
     Yue2Turbo,
     /// Text embeddings: an OpenAI-compatible `POST /v1/embeddings`
     /// (`embedding_server`, ai-router-2026-11-01.md section 9). One model,
-    /// resident: the arbiter never unloads it.
+    /// loaded when it is used and unloaded like any other: the AI-Router's
+    /// `embedding_service` speaks the AI services' `/api/ai/*` beside it
+    /// (embedding-not-resident-2026-11-15.md).
     Embedding,
     /// Speech from text through the VOICEVOX/COEIROINK wrapper's own API
     /// (`GET /speakers`, `POST /tts`, `POST /unload`,

@@ -30,13 +30,13 @@ fn the_configuration_the_setup_renders_is_one_the_router_takes() {
 
     let node = config_of(
         "AI_ROUTER_PUBLIC_URL = \"https://ai.example.com/\"\nAI_ROUTER_LISTEN_PORT = \"8701\"\nAI_ROUTER_SEARXNG_URL = \"http://search.internal:8888\"\n\
-         AI_ROUTER_EXTRA_TOML = \"\"\"\n[groups.gpu1]\nvram_mb = 12288\n[arbiter]\nembedding_mb = 0\n\"\"\"",
+         AI_ROUTER_EXTRA_TOML = \"\"\"\n[groups.gpu1]\nvram_mb = 12288\n[arbiter]\nmargin_mb = 256\n\"\"\"",
     );
     assert_eq!(node.listen.to_string(), "127.0.0.1:8701");
     assert_eq!(node.public_url.as_deref(), Some("https://ai.example.com"), "the opened router says its URL");
     assert_eq!(node.search.searxng_url.as_deref(), Some("http://search.internal:8888"), "the operator's SearXNG");
     assert_eq!(node.groups["gpu1"].vram_mb, Some(12288));
-    assert_eq!(node.arbiter.embedding_mb, 0);
+    assert_eq!(node.arbiter.margin_mb, 256);
 
     // The switch off: no Web search, and `capabilities` says `search` is unavailable.
     let off = config_of("INSTALL_SEARXNG = false");
@@ -94,7 +94,7 @@ fn an_extra_text_with_a_table_of_the_chats_host_stops_the_setup() {
         assert!(said.contains(&format!("AI_ROUTER_EXTRA_TOML の {wanted} は、AI-Router にはもうありません")) && said.contains("sskrc/ai-chat"), "{table}: {said}");
     }
     // The tables the router has are still taken.
-    assert!(render_refusal("chat-ok", "AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nembedding_mb = 0\n\"\"\"").is_none());
+    assert!(render_refusal("chat-ok", "AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nmargin_mb = 256\n\"\"\"").is_none());
 }
 
 /// What the setup says when it is given `settings` (the lines of `[deploy]`) and cannot render: its

@@ -339,7 +339,11 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             if endpoint.group.is_empty() {
                 endpoint.group = traits.as_ref().map_or(DEFAULT_AI_ENDPOINT_GROUP, |traits| traits.default_group.as_str()).to_string();
             }
-            endpoint.api_key = trimmed(endpoint.api_key);
+            // The embedding service is guarded by the loopback owner check, not a key
+            // (embedding-not-resident-2026-11-15.md): a row of it at an address of ours has
+            // none. Only a hosted API's row (OpenAI's own endpoint) carries a key.
+            endpoint.api_key = trimmed(endpoint.api_key)
+                .filter(|_| crate::ai_services::family_of(&endpoint.service) != Some(crate::ai_services::Family::Embedding) || row_reach(&endpoint.url) == RowReach::HostedApi);
             endpoint.model = trimmed(endpoint.model).filter(|_| takes(RowField::Model));
             endpoint.label = trimmed(endpoint.label).filter(|_| takes(RowField::Label));
             endpoint.temperature = endpoint.temperature.map(|text| text.trim().to_string()).filter(|_| takes(RowField::Temperature));
@@ -438,8 +442,8 @@ pub fn check_ai_endpoints(rows: &[AiEndpoint], errors: &mut Vec<crate::settings:
         // A service that cannot let its model go has its group to itself:
         // nothing else would ever be granted the device
         // (yue2-music-backends-2026-10-29.md).
-        let resident = crate::ai_backends::traits(&row.service).is_some_and(|traits| traits.needs_group_alone(row));
-        if resident && rows.iter().any(|other| other.group == row.group && other.service != row.service) {
+        let alone = crate::ai_backends::traits(&row.service).is_some_and(|traits| traits.needs_group_alone(row));
+        if alone && rows.iter().any(|other| other.group == row.group && other.service != row.service) {
             errors.push(SettingError::new(format!("ai_endpoints.{index}.group"), Invalid::GroupOfItsOwn));
         }
     }
@@ -1276,6 +1280,20 @@ mod ai_endpoint_tests {
         assert_eq!(whisper.api_key_to_send(), None, "no env fallback outside the hosted families");
         crate::env::set_for_test("OPENAI_API_KEY", None);
         assert_eq!(without_key.api_key_to_send(), None);
+    }
+
+    /// The embedding service is guarded by the loopback owner check, so a row of
+    /// it at an address of ours drops the key it was given; a hosted API's row
+    /// (OpenAI's own endpoint) keeps it.
+    #[test]
+    fn an_embedding_row_of_ours_has_no_key() {
+        let rows = parse_ai_endpoints(
+            r#"[{"service":"embedding","url":"http://127.0.0.1:6900","group":"gpu1","model":"bge-m3","api_key":"old"},
+                {"service":"embedding","url":"http://100.64.0.9:6900","group":"gpu2","model":"bge-m3","api_key":"old"},
+                {"service":"embedding","url":"https://api.openai.com/v1","group":"cloud","model":"text-embedding-3-small","api_key":"sk"},
+                {"service":"whisper","url":"http://127.0.0.1:8604","group":"gpu1","api_key":"kept"}]"#,
+        );
+        assert_eq!(rows.iter().map(|row| row.api_key.as_deref()).collect::<Vec<_>>(), [None, None, Some("sk"), Some("kept")]);
     }
 
     /// An `anthropic` row keeps its own key and falls back to its own

@@ -1,7 +1,7 @@
-//! The embeddings API against an embedding server made in the tests (it speaks
-//! llama-server's `/v1/embeddings` and `/health`): the answer's shape and its
-//! `model`, the batches of sixteen, the order of the callers, the resident
-//! model, the windows, and what is refused.
+//! The embeddings API against an embedding service made in the tests (it speaks
+//! `/v1/embeddings` and `/api/ai/status`): the answer's shape and its
+//! `model`, the batches of sixteen, the order of the callers, the model that is
+//! unloaded like any other, the windows, and what is refused.
 
 use super::*;
 use crate::api::{self, AppState};
@@ -16,6 +16,7 @@ use axum::http::{HeaderMap, Request};
 use axum::routing::{get, post};
 use axum::Router;
 use parking_lot::Mutex;
+use ai_router_core::arbiter::gpu::GpuGroups;
 use ai_router_core::arbiter::models::Evictor;
 use serde_json::json;
 use std::sync::Arc;
@@ -77,18 +78,18 @@ async fn embeddings_of(AxumState(fake): AxumState<Fake>, Json(body): Json<Value>
     Json(answer).into_response()
 }
 
-async fn health_of(AxumState(fake): AxumState<Fake>) -> Response {
-    fake.paths.lock().push("/health".to_string());
+async fn status_of(AxumState(fake): AxumState<Fake>) -> Response {
+    fake.paths.lock().push("/api/ai/status".to_string());
     match *fake.refuse.lock() {
-        Some(status) => (StatusCode::from_u16(status).unwrap(), "loading").into_response(),
-        None => Json(json!({"status": "ok"})).into_response(),
+        Some(status) => (StatusCode::from_u16(status).unwrap(), "no").into_response(),
+        None => Json(json!({"status": "ok", "loaded": false})).into_response(),
     }
 }
 
 async fn serve_fake(fake: Fake) -> String {
     let app = Router::new()
         .route("/v1/embeddings", post(embeddings_of))
-        .route("/health", get(health_of))
+        .route("/api/ai/status", get(status_of))
         .fallback(|uri: axum::http::Uri, AxumState(fake): AxumState<Fake>| async move {
             fake.paths.lock().push(uri.path().to_string());
             StatusCode::NOT_FOUND
@@ -152,10 +153,27 @@ fn texts(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|index| format!("{prefix}{index}")).collect()
 }
 
-/// How many uses of the embedding model the arbiter's table shows, and
-/// whether it says it is resident.
-fn embedding_in(env: &Env) -> Option<(usize, bool, Option<u64>)> {
-    env.state.serving.gpu.snapshot().into_iter().flat_map(|group| group.models).find(|shown| shown.service == "embedding").map(|shown| (shown.users, shown.resident, shown.size))
+/// How many uses of the embedding model the arbiter's table shows, and its
+/// size; none when the table has no row of it (it is not loaded).
+fn embedding_in(env: &Env) -> Option<(usize, Option<u64>)> {
+    env.state.serving.gpu.snapshot().into_iter().flat_map(|group| group.models).find(|shown| shown.service == "embedding").map(|shown| (shown.users, shown.size))
+}
+
+/// What the arbiter was asked to unload, as `service/model`.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl Evictor for Recorder {
+    async fn evict(&self, key: &ModelKey) {
+        self.0.lock().push(format!("{}/{}", key.service, key.model));
+    }
+}
+
+fn gpu_with(recorder: &Arc<Recorder>) -> &'static GpuGroups {
+    let gpu: &'static GpuGroups = Box::leak(Box::new(GpuGroups::default()));
+    gpu.set_evictor(recorder.clone());
+    gpu
 }
 
 async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -280,63 +298,137 @@ async fn tokens_of_a_class_take_turns() {
     assert_eq!(fake.firsts(), ["h0", "b1", "a1", "a2", "a3"], "the token that had the server last waits behind the one that did not");
 }
 
-/// The model is resident: the arbiter knows it as that with the size the
-/// router is told, a use of it is counted while a call is made and given back,
-/// and the models that come and go on its group unload each other, never it.
+/// The embedding model is a model like the others: the call loads it into the
+/// arbiter's table (the use is counted while the call is made and given back),
+/// and the models that come and go on its group unload it as they unload each
+/// other, one at a time while no size is known.
 #[tokio::test]
-async fn the_embedding_model_is_resident_and_is_never_unloaded() {
-    #[derive(Default)]
-    struct Recorder(Mutex<Vec<String>>);
-    #[async_trait::async_trait]
-    impl Evictor for Recorder {
-        async fn evict(&self, key: &ModelKey) {
-            self.0.lock().push(format!("{}/{}", key.service, key.model));
-        }
-    }
+async fn the_embedding_model_is_unloaded_for_another_model_like_any_other() {
     let recorder = Arc::new(Recorder::default());
-    let gpu: &'static GpuGroups = Box::leak(Box::new(GpuGroups::default()));
-    gpu.set_evictor(recorder.clone());
-    let env = env_in(json!([bge(&serve_fake(Fake::default()).await)]), POLICY, gpu, |serving| serving.embedding_bytes = 1 << 30);
+    let gpu = gpu_with(&recorder);
+    let env = env_in(json!([bge(&serve_fake(Fake::default()).await)]), POLICY, gpu, |_| {});
     assert_eq!(embedding_in(&env), None, "nothing is said before the first call");
     assert_eq!(embed(&env, &[], json!({"model": "bge", "input": "x"})).await.0, StatusCode::OK);
-    assert_eq!(embedding_in(&env), Some((0, true, Some(1 << 30))), "resident, with the size it was told, and its use given back");
+    assert_eq!(embedding_in(&env), Some((0, None)), "loaded by the call, its use given back, no size until its service says it");
 
     let (gemma, qwen) = (ModelKey::new("g1", "ollama", "gemma4"), ModelKey::new("g1", "ollama", "qwen"));
     drop(gpu.use_model(&gemma, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-    assert_eq!(embed(&env, &[], json!({"model": "bge", "input": "y"})).await.0, StatusCode::OK, "a call beside a loaded model");
+    assert_eq!(*recorder.0.lock(), ["embedding/"], "the embedding model went for the other, as any model does");
+    assert_eq!(embedding_in(&env), None);
+    assert_eq!(embed(&env, &[], json!({"model": "bge", "input": "y"})).await.0, StatusCode::OK, "and it is loaded again by the next call");
+    assert_eq!(*recorder.0.lock(), ["embedding/", "ollama/gemma4"], "taking the room back from the model that went in for it");
     drop(gpu.use_model(&qwen, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-    assert_eq!(*recorder.0.lock(), ["ollama/gemma4"], "the other model went for the next one; the embedding model was not asked to");
-    assert_eq!(embedding_in(&env).map(|(_, resident, _)| resident), Some(true));
+    assert_eq!(*recorder.0.lock(), ["embedding/", "ollama/gemma4", "embedding/"]);
 }
 
-/// Its size comes out of the group's budget: with it, two models of 6 and 5.5
-/// GB do not fit a 12 GB group beside it (the first is unloaded for the
-/// second); told that it takes nothing (a server on the CPU), they do.
+/// A call in flight keeps the model loaded: the model that wants the room waits
+/// for the call, and unloads it after.
 #[tokio::test]
-async fn the_embedding_models_size_is_kept_out_of_the_budget() {
-    struct Nothing;
-    #[async_trait::async_trait]
-    impl Evictor for Nothing {
-        async fn evict(&self, _key: &ModelKey) {}
-    }
+async fn the_embedding_model_is_not_unloaded_under_a_call() {
+    let recorder = Arc::new(Recorder::default());
+    let gpu = gpu_with(&recorder);
+    let fake = Fake::gated();
+    let env = env_in(json!([bge(&serve_fake(fake.clone()).await)]), POLICY, gpu, |_| {});
+    let call = tokio::spawn({
+        let (app, token) = (env.app.clone(), env.token.clone());
+        async move { post_to(&app, &token, "/v1/embeddings", &[], json!({"model": "bge", "input": ["q1"]})).await }
+    });
+    wait_until("the call is at the service", || fake.calls().len() == 1).await;
+    assert_eq!(embedding_in(&env), Some((1, None)), "the call's use");
+    let gemma = ModelKey::new("g1", "ollama", "gemma4");
+    assert!(gpu.use_model(&gemma, LeaseClass::Interactive, Duration::from_millis(100)).await.is_none(), "it waits for the call, then gives up");
+    assert!(recorder.0.lock().is_empty(), "nothing was unloaded under the call");
+    let waiter = tokio::spawn(async move { gpu.use_model(&gemma, LeaseClass::Interactive, Duration::from_secs(30)).await.map(|_| ()) });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiter.is_finished());
+    fake.gate.as_ref().unwrap().add_permits(1);
+    assert_eq!(call.await.unwrap().0, StatusCode::OK);
+    waiter.await.unwrap().unwrap();
+    assert_eq!(*recorder.0.lock(), ["embedding/"], "unloaded once the call was done");
+}
+
+/// The search's call keeps its place by class: it goes before a batch use of
+/// another model that is waiting for the room, and behind a use of the
+/// same class that was waiting first (it is queued like any model's).
+#[tokio::test]
+async fn a_search_is_queued_by_class_with_the_other_models() {
+    let recorder = Arc::new(Recorder::default());
+    let gpu = gpu_with(&recorder);
+    let env = env_in(json!([bge(&serve_fake(Fake::default()).await)]), POLICY, gpu, |_| {});
+    let (gemma, qwen) = (ModelKey::new("g1", "ollama", "gemma4"), ModelKey::new("g1", "ollama", "qwen"));
+    let held = gpu.use_model(&gemma, LeaseClass::UserJob, Duration::ZERO).await.unwrap();
+    let batch = tokio::spawn(async move {
+        let used = gpu.use_model(&qwen, LeaseClass::Batch, Duration::from_secs(30)).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(used);
+        Some(())
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let search = tokio::spawn({
+        let (app, token) = (env.app.clone(), env.token.clone());
+        async move { post_to(&app, &token, "/v1/embeddings", &[], json!({"model": "bge", "input": ["q1"]})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(held);
+    assert_eq!(search.await.unwrap().0, StatusCode::OK);
+    assert!(!batch.is_finished(), "the batch waited behind the search");
+    batch.await.unwrap().unwrap();
+    assert_eq!(*recorder.0.lock(), ["ollama/gemma4", "embedding/"], "the search's embedding took the room first, and was unloaded for the batch's model");
+
+    // Behind a waiter of its own class that came first.
+    let held = gpu.use_model(&ModelKey::new("g1", "ollama", "other"), LeaseClass::Interactive, Duration::from_secs(5)).await.unwrap();
+    let first = tokio::spawn(async move {
+        let used = gpu.use_model(&ModelKey::new("g1", "ollama", "gemma4"), LeaseClass::Interactive, Duration::from_secs(30)).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(used);
+        Some(())
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let search = tokio::spawn({
+        let (app, token) = (env.app.clone(), env.token.clone());
+        async move { post_to(&app, &token, "/v1/embeddings", &[], json!({"model": "bge", "input": ["q2"]})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(held);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!search.is_finished(), "behind the model that was waiting first, in its class");
+    first.await.unwrap().unwrap();
+    assert_eq!(search.await.unwrap().0, StatusCode::OK);
+}
+
+/// The size is what the service says (the router's round gives it to the
+/// arbiter), and counts in the group's budget like any model's: with it, the
+/// embedding model (the one used longest ago) is the one unloaded for a model
+/// that does not fit beside it; a row on the CPU is a group of its own, takes
+/// nothing of the GPU's, and is never in the way.
+#[tokio::test]
+async fn the_embedding_models_size_counts_in_the_budget_unless_it_is_on_the_cpu() {
     const GB: u64 = 1 << 30;
-    for (embedding_bytes, together) in [(GB, false), (0, true)] {
-        let gpu: &'static GpuGroups = Box::leak(Box::new(GpuGroups::default()));
-        gpu.set_evictor(Arc::new(Nothing));
+    for (group, embedding_stays) in [("g1", false), ("cpu", true)] {
+        let recorder = Arc::new(Recorder::default());
+        let gpu = gpu_with(&recorder);
         gpu.set_budget("g1", Some(12 * GB), GB / 2);
-        let env = env_in(json!([bge(&serve_fake(Fake::default()).await)]), POLICY, gpu, |serving| serving.embedding_bytes = embedding_bytes);
+        let row = json!({"service": "embedding", "url": serve_fake(Fake::default()).await, "id": "bge", "group": group, "model": "bge-m3"});
+        let env = env_in(json!([row]), POLICY, gpu, |_| {});
         assert_eq!(embed(&env, &[], json!({"model": "bge", "input": "x"})).await.0, StatusCode::OK);
         let (gemma, qwen) = (ModelKey::new("g1", "ollama", "gemma4"), ModelKey::new("g1", "ollama", "qwen"));
+        gpu.observe_size(&ModelKey::new(group, "embedding", ""), GB);
         gpu.observe_size(&gemma, 6 * GB);
         gpu.observe_size(&qwen, 5 * GB + GB / 2);
         drop(gpu.use_model(&gemma, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
         drop(gpu.use_model(&qwen, LeaseClass::Interactive, Duration::ZERO).await.unwrap());
-        assert_eq!(gpu.is_loaded(&gemma), together, "embedding_bytes {embedding_bytes}");
+        let evicted = recorder.0.lock().clone();
+        // g1: 1 + 6 + 5.5 = 12.5 > 11.5, so the embedding model, the oldest, goes and gemma4 stays.
+        // cpu: 6 + 5.5 = 11.5 fits beside each other and the CPU's model is not asked.
+        let want: &[&str] = if group == "g1" { &["embedding/"] } else { &[] };
+        assert_eq!(evicted, want, "group {group}");
+        assert!(gpu.is_loaded(&gemma) && gpu.is_loaded(&qwen), "both of the two stay");
+        assert_eq!(gpu.is_loaded(&ModelKey::new(group, "embedding", "")), embedding_stays, "group {group}");
     }
 }
 
 /// Background work is taken under a window for the embedding row, and the
-/// window holds the model; the request takes none beside it.
+/// window holds the model's use; the request takes none beside it.
 #[tokio::test]
 async fn background_work_goes_through_a_window_of_the_row() {
     let fake = Fake::default();
@@ -350,15 +442,37 @@ async fn background_work_goes_through_a_window_of_the_row() {
     assert_eq!(status, StatusCode::OK, "{text}");
     let window: Value = serde_json::from_str(&text).unwrap();
     let id = window["window_id"].as_str().unwrap().to_string();
-    assert_eq!(embedding_in(&env), Some((1, true, Some(env.state.serving.embedding_bytes))), "the window's use, and the model resident from the window on");
+    assert_eq!(embedding_in(&env), Some((1, None)), "the window's use");
     let (status, headers, answer) = embed(&env, &[("x-ai-window", &id)], body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(headers.get("x-ai-class").unwrap(), "batch");
-    assert_eq!(embedding_in(&env).map(|(users, _, _)| users), Some(1), "the window's use only");
+    assert_eq!(embedding_in(&env).map(|(users, _)| users), Some(1), "the window's use only");
     let (status, _, answer) = embed(&env, &[("x-ai-window", "win_nope")], body.clone()).await;
     assert_eq!((status, code(&answer)), (StatusCode::TOO_MANY_REQUESTS, Some("window_required")));
     let (status, _, answer) = embed(&env, &[("x-ai-window", &id), ("x-ai-priority", "interactive")], body).await;
     assert_eq!((status, code(&answer)), (StatusCode::BAD_REQUEST, Some("window_is_batch")));
+}
+
+/// A window for the embedding row needs room like any model's: while a model
+/// of the group is in use there is none (`204`, ask again), and once it is
+/// given back the window is given and the other model is unloaded for it.
+#[tokio::test]
+async fn a_window_for_the_embedding_row_waits_for_room_like_any_model() {
+    let recorder = Arc::new(Recorder::default());
+    let gpu = gpu_with(&recorder);
+    let env = env_in(json!([bge(&serve_fake(Fake::default()).await)]), POLICY, gpu, |_| {});
+    let gemma = ModelKey::new("g1", "ollama", "gemma4");
+    let held = gpu.use_model(&gemma, LeaseClass::Interactive, Duration::ZERO).await.unwrap();
+    let ask = json!({"work": {"row": "bge"}, "pending": 100, "wait_seconds": 1});
+    let (status, _, text) = post_to(&env.app, &env.token, "/v1/windows", &[], ask.clone()).await;
+    assert_eq!((status, text.as_str()), (StatusCode::NO_CONTENT, ""), "no room while gemma4 is in use");
+    assert_eq!(embedding_in(&env), None, "the embedding model is not taken in beside it");
+    assert!(recorder.0.lock().is_empty());
+    drop(held);
+    let (status, _, text) = post_to(&env.app, &env.token, "/v1/windows", &[], ask).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(*recorder.0.lock(), ["ollama/gemma4"], "gemma4 went for the window");
+    assert_eq!(embedding_in(&env), Some((1, None)), "the window holds the model");
 }
 
 /// What is not a request, a token that may not, a row that is not there or
@@ -415,7 +529,7 @@ async fn a_failing_server_is_told_from_a_refusal_of_the_texts() {
     let (status, _, answer) = embed(&env, &[], body.clone()).await;
     assert_eq!((status, code(&answer)), (StatusCode::BAD_GATEWAY, Some("upstream_error")));
     assert!(!answer.to_string().contains("too large"), "what the server said is not passed on");
-    assert_eq!(embedding_in(&env).map(|(users, _, _)| users), Some(0), "the use was given back");
+    assert_eq!(embedding_in(&env).map(|(users, _)| users), Some(0), "the use was given back");
     *fake.refuse.lock() = None;
     env.state.liveness.found("embedding", &url, crate::liveness::Reach::Down);
     let (status, headers, answer) = embed(&env, &[], body).await;

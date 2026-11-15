@@ -12,11 +12,15 @@
 //!   turn within a class, so an `interactive` request that comes in the middle of
 //!   a `batch` one of thousands of texts is served at the end of the batch in
 //!   flight, and the rest of the big request goes on after it.
-//! - The model is resident (the arbiter never unloads it, its size is kept out of
-//!   the group's budget), so the use the call takes of it (`use_model`) never
-//!   waits; it is there so the dashboard shows who is using it.
+//! - The model is a model like the others (embedding-not-resident-2026-11-15.md):
+//!   the embedding service loads it when it is used and lets it go when another
+//!   model needs the room or it is idle, so the use the call takes of it
+//!   (`use_model`) waits in the group's queue, by class, as any model's does (up
+//!   to `Serving::model_wait`, then `503 model_busy`). The use is also what keeps
+//!   the arbiter from unloading it under the call.
 //! - `batch` work is taken under a window like any other (`X-AI-Window`, section
-//!   4), for the embedding row: a window for it is given at once.
+//!   4), for the embedding row: the window holds the model's use, and is given
+//!   when the group has room for it (`204` while it has not).
 //!
 //! The answer is OpenAI's: `data[].embedding` as floats or, for the SDKs that
 //! ask for it, base64 of little-endian `f32`s; `model` is the row's model (what
@@ -39,7 +43,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine as _;
 use ai_router_core::ai_services::{family_of, Family};
-use ai_router_core::arbiter::gpu::{GpuGroups, LeaseClass};
+use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::arbiter::models::ModelKey;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::embedding_server::{EmbedError, EmbeddingServer, BATCH};
@@ -109,17 +113,10 @@ pub(crate) fn queue_key(row: &AiEndpoint) -> String {
     format!("{}:{}", row.service, row.url.trim_end_matches('/'))
 }
 
-/// Tell the arbiter the row's model is resident, and what it takes. Said
-/// again at every request (it changes nothing the second time), so a row
-/// imported a moment ago is kept before the round that follows the table has
-/// run. A row on a hosted API takes none of our device.
-pub fn declare_resident(gpu: &GpuGroups, row: &AiEndpoint, bytes: u64) -> Option<ModelKey> {
-    if family_of(&row.service) != Some(Family::Embedding) || !takes_gpu(&row.url) {
-        return None;
-    }
-    let key = endpoint_key(row);
-    gpu.declare_model(&key, true, Some(bytes));
-    Some(key)
+/// The model of the row in the arbiter's table, for a row that takes a device
+/// of ours; none for a row on a hosted API, which has no model to keep loaded.
+fn model_of(row: &AiEndpoint) -> Option<ModelKey> {
+    (family_of(&row.service) == Some(Family::Embedding) && takes_gpu(&row.url)).then(|| endpoint_key(row))
 }
 
 /// The answer, written as it is rather than as a `Value`: a `Value` holds a
@@ -210,7 +207,7 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
     }
     let server = EmbeddingServer::for_endpoint(&row, &serving.http).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
-    let resident = declare_resident(serving.gpu, &row, serving.embedding_bytes);
+    let model = model_of(&row);
     let engine = queue_key(&row);
     let slots = row.max_parallel.unwrap_or(1) as usize;
 
@@ -225,7 +222,7 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
             .acquire_for(&engine, slots, &token.id, class, Patience::up_to(QUEUE_WAIT), |_| {})
             .await
             .map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?;
-        let _use: Option<ModelHeld> = match (&_window, &resident) {
+        let _use: Option<ModelHeld> = match (&_window, &model) {
             (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
             _ => None,
         };

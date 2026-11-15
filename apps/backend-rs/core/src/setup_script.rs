@@ -807,7 +807,7 @@ log() {{ :; }}"#
         assert!(router.contains(hidden), "{router}");
         let after = router.lines().find_map(|line| line.strip_prefix("After=")).expect("After=");
         assert!(after.split(' ').any(|unit| unit == "docker.socket") && after.split(' ').any(|unit| unit == "containerd.service"), "{after}");
-        let extra = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nembedding_mb = 0\n\"\"\"", "/etc/systemd/system/ai-router.service");
+        let extra = rendered_file("AI_ROUTER_EXTRA_TOML = \"\"\"\n[arbiter]\nmargin_mb = 256\n\"\"\"", "/etc/systemd/system/ai-router.service");
         assert!(extra.contains(hidden), "{extra}");
     }
 
