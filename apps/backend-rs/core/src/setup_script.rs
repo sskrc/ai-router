@@ -356,12 +356,11 @@ mod tests {
         assert!(https.contains("@admin path /ui /ui/* /admin /admin/*\n    respond @admin \"not served on this port\" 404"), "{https}");
         let caddyfile = rendered_file("", "/etc/caddy/Caddyfile");
         assert_eq!(caddyfile.matches("\nhttp://:").count(), 1, "one site and no other: {caddyfile}");
-        // The node has no secret of the setup's table: the embedding server's key is gone.
-        let roles = script.split("\nrole_secret_names() {\n").nth(1).unwrap();
-        let roles = &roles[..roles.find("\n}\n").unwrap()];
-        assert!(roles.contains("settings_secret_names"), "{roles}");
-        let secrets = run_setup_functions(&["settings_table", "settings_secret_names"], "", "settings_secret_names");
-        assert_eq!((secrets.0, secrets.1.as_str()), (true, ""), "{secrets:?}");
+        // The setup keeps no secret of its own (the embedding server's key is gone): the table
+        // has no generated one, and nothing reads or writes a sidecar of them.
+        for gone in ["!secret", "resolve_setup_secrets", "write_setup_secrets_copy", "secrets.env", "SECRET_NAMES"] {
+            assert!(!script.contains(gone), "{gone} is gone from the setup");
+        }
     }
 
     /// An LXD proxy device sends its PROXY header to a port of Caddy's own that
@@ -626,7 +625,7 @@ log() {{ :; }}"#
         // the guard turns away any other user from the port.
         let post: Vec<&str> = unit.lines().filter(|line| line.starts_with("ExecStartPost=")).collect();
         assert_eq!(post.len(), 1, "{unit}");
-        assert!(post[0].starts_with("ExecStartPost=+/bin/sh -c ") && post[0].contains("/api/ai/status") && !post[0].contains("/v1/models") && !post[0].contains("/health"), "{unit}");
+        assert!(post[0].starts_with("ExecStartPost=+/bin/sh -c ") && post[0].contains("/api/ai/status") && post[0].contains("curl -fsS --max-time ") && !post[0].contains("/v1/models") && !post[0].contains("/health"), "{unit}");
         assert!(unit.contains("\nRestart=always\n"), "{unit}");
         let env = rendered_file("", "/etc/ai-router/embedding.env");
         assert!(!env.to_lowercase().contains("api_key") && !env.contains("rendered-"), "no key in the env file: {env}");

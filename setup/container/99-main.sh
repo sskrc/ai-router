@@ -14,7 +14,6 @@ bootstrap_container() {
   run_timed_step "Configuring timezone" configure_timezone
   wait "$repo_unpack_pid"
   run_timed_step "Preparing persistent data directories" prepare_data_dirs
-  run_timed_step "Keeping a copy of the setup secrets" write_setup_secrets_copy
 }
 
 workers_container() {

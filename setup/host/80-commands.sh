@@ -6,18 +6,6 @@
 #                  written again and what reads a changed file is restarted
 #   tokens         the tokens made for the apps (65-tokens.sh)
 
-# The secrets of a render: the host's copy of the generated ones where there
-# is one (load_config_file read it), else stand-ins. A render asks no
-# container, and nothing it writes is loaded.
-render_secrets() {
-  local name
-  while read -r name; do
-    [[ -n "${!name:-}" ]] || printf -v "$name" '%s' "rendered-${name,,}"
-  done < <(role_secret_names)
-  SECRET_NAMES="$(role_secret_names | tr '\n' ' ')"
-  SECRET_NAMES="${SECRET_NAMES% }"
-}
-
 # The container's installer, run here with --phase render.
 render_config_under() {  # <directory>
   local root="$1" envfile bundle rc=0
@@ -38,9 +26,8 @@ cmd_render() {  # <directory>
   root="$(cd "$root" && pwd)"
   # As main runs them: the steps are written for a caller with errexit off.
   run_timed_step "Loading configuration" source_config || exit 1
-  render_secrets
   run_timed_step "Rendering the configuration" render_config_under "$root" || die "設定を書き出せませんでした"
-  log "Rendered the configuration under $root (the uids and missing secrets are stand-ins)"
+  log "Rendered the configuration under $root (the uids are stand-ins)"
 }
 
 # The settings that decide what is installed, as the settings env file writes
@@ -56,7 +43,6 @@ cmd_apply_config() {
   run_timed_step "Loading configuration" source_config || exit 1
   lxc info "$LXD_CONTAINER_NAME" >/dev/null 2>&1 ||
     die "コンテナ $LXD_CONTAINER_NAME がありません。先に ./ai-router-setup.sh${DEV_MODE:+ --dev} で入れてください"
-  run_timed_step "Resolving setup secrets" resolve_setup_secrets || exit 1
   new="$(mktemp)"
   old="$(mktemp)"
   write_settings_env "$new"

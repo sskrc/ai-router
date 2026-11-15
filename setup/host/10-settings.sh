@@ -15,8 +15,6 @@
 #               自分の env ファイルしか読まないので、付けなければ値は届かず、付けすぎれば
 #               要らない値 (鍵を含む) が届く
 #   デフォルト: 文字列。$VAR 参照は解決時に展開される。特殊値:
-#     !secret:N = 未設定なら rand_b64 N で自動生成し設定ファイル側へ永続化
-#                 (resolve_setup_secrets。コンテナにも写しを置き、ホストに無ければ読み戻す)
 #     !code     = source_config 内の専用ロジックで導出 (行は文書化と伝搬用)
 #     !required = 既定値が無く、運用者が書く。無ければ source_config が止める
 #
@@ -104,14 +102,12 @@ TABLE
 }
 
 # 表のデフォルトを未設定の変数へ適用する (: "${VAR:=default}" と同じ意味論)。
-# 秘密 (!secret) はここでは埋めない。コンテナに残した写しを読み戻せるのは
-# コンテナを起こした後なので、resolve_setup_secrets が埋める。
 apply_setting_defaults() {
   local name dests default desc
   while IFS='|' read -r name dests default desc; do
     [[ -z "$name" || "$name" == '#'* || "$dests" == *x* ]] && continue
     case "$default" in
-      '!code'|'!required'|'!secret:'*) continue ;;
+      '!code'|'!required') continue ;;
       *)
         if [[ -z "${!name:-}" ]]; then
           eval "printf -v $name '%s' \"$default\""
@@ -131,33 +127,10 @@ settings_for_dest() {
   return 0
 }
 
-# 自動生成される秘密 (!secret) の設定名一覧
-settings_secret_names() {
-  local name dests default rest
-  while IFS='|' read -r name dests default rest; do
-    [[ "$default" == '!secret:'* ]] && printf '%s\n' "$name"
-  done < <(settings_table)
-  return 0
-}
-
-# 秘密のうち、このノードが持つもの。今は無い (表に !secret の行が無い)。
-# 埋め込みサーバーの鍵は 2026-11-15 に廃止した (番人だけで守る。embedding-not-resident-e4-2026-11-15.md)。
-# AI-Router のトークンは AI-Router 自身が作り (ハッシュしか持たない)、ここに秘密は無い。
-role_secret_names() {
-  settings_secret_names
-}
-
-# 秘密を自動生成するときのバイト数 (表の !secret:N の N)
-settings_secret_length() {
-  local want="$1" name dests default rest
-  while IFS='|' read -r name dests default rest; do
-    if [[ "$name" == "$want" && "$default" == '!secret:'* ]]; then
-      printf '%s\n' "${default#*:}"
-      return 0
-    fi
-  done < <(settings_table)
-  return 1
-}
+# セットアップが自動で作る秘密は、表には無い (SearXNG の secret_key だけで、
+# コンテナの中のインストーラが作る)。埋め込みサーバーの鍵は 2026-11-15 に廃止した
+# (番人だけで守る。embedding-not-resident-e4-2026-11-15.md)。AI-Router のトークンは
+# AI-Router 自身が作り、ハッシュしか持たない。
 
 # ============================================================== settings ====
 # 設定リファレンス。レジストリ表 (settings_table) から自動生成するので
@@ -179,14 +152,12 @@ cmd_settings() {
 # - [env] セクションだけは特別で、この表に無い環境変数を自由に定義して
 #   コンテナと、各サービスの env ファイル (ai-worker.env・whisper.env・
 #   embedding.env) のすべてへ伝搬できる。
-# - "自動生成" の秘密は初回セットアップで <設定名>.secrets.env に保存される。
 # =============================================================================
 
 HEADER
       while IFS='|' read -r name dests default desc; do
         [[ -z "$name" || "$name" == '#'* ]] && continue
         case "$default" in
-          '!secret:'*) default='(自動生成)' ;;
           '!code')     default='(自動導出)' ;;
           '!required') default='(必須)' ;;
         esac
@@ -203,7 +174,6 @@ HEADER
       while IFS='|' read -r name dests default desc; do
         [[ -z "$name" || "$name" == '#'* ]] && continue
         case "$default" in
-          '!secret:'*) default='(自動生成)' ;;
           '!code')     default='(自動導出)' ;;
           '!required') default='(必須)' ;;
           '')          default='(空)' ;;

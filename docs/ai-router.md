@@ -18,7 +18,7 @@ AI-Router は、AI の機能 (LLM と AI サービスの振り分け・GPU の�
 - GPU の順番待ち: グループごとのモデルの表 (載せる・下ろす・同じグループに予算に入るだけ一緒に載せる)。LLM の呼び出しはその間だけモデルの使用を取る
 - 窓 (`POST /v1/windows`・`/renew`・`DELETE`): 裏の処理 (`batch`) を受ける許可。`batch` の要求は窓の外では 429
 - `GET /admin/arbiter`: 順番待ちの様子 (管理のトークンだけ)
-- 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みサーバーの手前に置き、サーバーへは 16 件ずつ送る。モデルは常駐
+- 埋め込み: `POST /v1/embeddings` (OpenAI 互換)。クラスの順の待ち列を埋め込みのサービス (`ai-embedding`) の手前に置き、16 件ずつ送る。モデルはほかのモデルと同じ規則 (使うときに載せ、アイドルか別のモデルが部屋を要るときに下ろす。呼び手への影響は [埋め込みを常駐から外したこと](#埋め込みを常駐から外したこと-呼び手への影響))
 - ファイルの仮置き: `POST /v1/files`・`GET`・`DELETE`。トークンごとの容量と期限・同じ中身は 1 つ・期限切れの掃除・全体の上限
 - AI サービスの API (R5): 文字起こし `POST /v1/audio/transcriptions`・読み上げ `POST /v1/audio/speech`・画像の生成 `POST /v1/images/generations` (OpenAI 互換)・`POST /v1/ocr`・`/v1/faces`・`/v1/clip/image`・`/v1/clip/text` (独自)。どれもトークンの方針・クラス・窓・同時実行数・行の順番を通る
 - ジョブ (R5): `POST /v1/jobs` (`separation`・`music`・`cover`・`upscale`)・`GET /v1/jobs`・`GET`/`DELETE /v1/jobs/{id}`。`POST /v1/jobs` の `upscale` (高解像度化) は、表の行ではなく、この機械の realesrgan-ncnn-vulkan を AI-Router が動かす。進み具合・取り消し・出力は仮置きのファイル
@@ -98,7 +98,6 @@ margin_mb        = 512    # どのグループの VRAM からも引く余白 (�
 min_hold_seconds = 180    # 載せた窓は、この間はほかのモデルに替えられない
 max_hold_seconds = 1200   # ほかのモデルが待っているとき、窓はこの時間で終わる
 lease_seconds    = 60     # 更新が無いまま、窓がこの時間たつと消える (5〜3600)
-embedding_mb     = 1024   # 埋め込みサーバーが、そのグループの VRAM から取る量 (CPU で動かすなら 0)
 
 # グループの VRAM の量。nvidia-smi で分からないとき (別の機械のグループ、GPU が複数ある機械) に書く。
 # どちらも無いグループは、モデルを 1 つずつ載せる。
@@ -106,6 +105,8 @@ embedding_mb     = 1024   # 埋め込みサーバーが、そのグループの 
 vram_mb   = 12288         # 量そのもの。gpu_index より先
 gpu_index = 0             # nvidia-smi の番号。その GPU の memory.total を読む
 ```
+
+`[arbiter] embedding_mb` は消えました (埋め込みのモデルの大きさは、ほかのモデルと同じに `/api/ai/status` の `vram_bytes` の実測です)。**設定ファイルに残っていると、`deny_unknown_fields` のため AI-Router が起動しません**。以前の見本を写した設定は、この行を消してください。
 
 トークン・エンドポイントの表・束・方針は、設定ファイルではなく SQLite の `<data_dir>/router.db` に置きます。管理の CLI が同じファイルを書くので、サーバーを動かしたまま変えられます (取り消したトークンは次の要求から断ります)。
 
@@ -184,11 +185,11 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 - 取り込みは厳密です: 形の違う行・知らないサービス・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り、表は変わりません。空の表も断ります。
 - id の無い行には、`service`・`url`・`model` から決まる id を付けます (同じ入力なら同じ id)。
-- 埋め込みサーバーの行は、サービス `embedding` です。URL はサーバーの根 (`http://127.0.0.1:6900`。呼び出しは `/v1/embeddings`)、持てる欄は `model` (応答に出すモデルの名前)・`max_parallel`・鍵 (サーバーを `--api-key` で動かすなら) です。
+- 埋め込みの行は、サービス `embedding` です。URL はサービスの根 (`http://127.0.0.1:6900`。呼び出しは `/v1/embeddings`)、持てる欄は `model` (応答に出すモデルの名前)・`max_parallel` です。この機械の `ai-embedding` の行は鍵を持ちません (書いても取り込みが落とします。守りはループバックの番人だけ。[setup.md](setup.md))。鍵を持てるのは、公開 API の行 (OpenAI の本物のエンドポイントなど) だけです。ほかのローカルの `/v1/embeddings` サーバー (素の `llama-server`・Ollama・TEI) は、`/api/ai/*` を話さず、状態を聞けず下ろせないので、行として使えません (死活が `down` になります)。
   ```json
-  {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3", "api_key": "…"}
+  {"service": "embedding", "url": "http://127.0.0.1:6900", "id": "bge", "group": "gpu1", "model": "bge-m3"}
   ```
-  既定のポート 6900 は、`deploy/ai-services.json` の `embedding` の行 (セットアップの `LLAMA_CPP_EMBEDDING_SERVER_PORT` の既定もここから) です。
+  ポート 6900 は、`deploy/ai-services.json` の `embedding` の行です (`ai-embedding` は 127.0.0.1 のその口で待ち受け、口を替える設定はありません。セットアップの `SEARXNG_PORT` の重なりの検査も、ここから取ります)。
 - `--if-empty` を付けると、表に行が 1 つでもあるときは何もしません (セットアップが最初の表を 1 回だけ入れるため。ファイルは読み、形が違えば断ります)。
 - 行の API キーは `router.db` に平文で入ります (AI-Router が行を呼ぶときに使う)。`capabilities` を含めて、API の答えには出しません。
 
@@ -206,7 +207,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ## 死活
 
-表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みサーバーは llama-server の `/health` (鍵を要らない。モデルを読んでいる間は 503 で、`down`)・公開 API の行は `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。別の機械のエンジンは、系統ごとに自分の道を読みます: `tts-wrapper` は `GET /health` (鍵が要らず、エンジンを起動しない。`{"ok": true}` なら上がり) と `GET /engines` (動いているエンジンと処理中の数。`busy`・`loaded` に写す。鍵を断られたらここで下がる)、`triposr` は `GET /status` (`model_on_gpu` が `loaded`)、`hyperflow` は `GET /api/status` (`running`・`queue` が `busy`)。どれも行の `api_key` を `X-API-Key` で、その行の URL にだけ送ります。`triposr` の行は、バックエンド自身が要求を開けているあいだ、`/status` が答えなくても down にしません。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
+表のサーバー (サービスと URL の組。LLM は 1 モデル 1 行なので、同じサーバーは 1 回だけ) を、裏の巡回が 15 秒ごとに、まとめて 2 秒の待ちで調べます。要求の中では調べません。表は巡回のたびに読み直すので、取り込んだ行は次の巡回で `up` か `down` になります (それまでは `unknown`)。LLM は Ollama の `/api/version`・OpenAI 互換と Anthropic は `GET /models`、埋め込みの行は、この機械のサービス (`ai-embedding`) なら `/api/ai/status` (モデルを載せない。**`up` は「サービスが答える」の意味で、モデルが載っているかとは別です**: 下りていても `up`)・公開 API の行なら `GET /models`、そのほかの AI サービスは `/api/ai/status`、YuE2-Turbo は `/internal/load` です。別の機械のエンジンは、系統ごとに自分の道を読みます: `tts-wrapper` は `GET /health` (鍵が要らず、エンジンを起動しない。`{"ok": true}` なら上がり) と `GET /engines` (動いているエンジンと処理中の数。`busy`・`loaded` に写す。鍵を断られたらここで下がる)、`triposr` は `GET /status` (`model_on_gpu` が `loaded`)、`hyperflow` は `GET /api/status` (`running`・`queue` が `busy`)。どれも行の `api_key` を `X-API-Key` で、その行の URL にだけ送ります。`triposr` の行は、バックエンド自身が要求を開けているあいだ、`/status` が答えなくても down にしません。Web 検索の SearXNG (`[search] searxng_url`) は、表の行ではありませんが、同じ巡回で `/healthz` を調べます (`OK` なら `up`)。
 
 ## API
 
@@ -520,7 +521,7 @@ Anthropic の WebSearch と違うところは、前の節の「Anthropic と違�
 
 ### POST /v1/embeddings
 
-OpenAI の埋め込み API です。系統 `embedding` の行 (`llama-server --embedding` の `ai-embedding`、BGE-M3) を呼びます。方針の `services` に `embedding` が要ります。
+OpenAI の埋め込み API です。系統 `embedding` の行を呼びます。行は、この機械の `ai-embedding` (BGE-M3 を、`llama-server --embedding` を子に持つ Rust のサービスで動かす。`/api/ai/{status,load,unload,about}` を話し、ほかの AI サービスと同じ規則で載せ下ろしされる) か、公開 API (OpenAI など) です。方針の `services` に `embedding` が要ります。
 
 ```json
 POST /v1/embeddings
@@ -540,11 +541,30 @@ POST /v1/embeddings
 **順番**: llama-server は `--parallel 1` で、届いた順にしか処理しません。1 回に何千件も送ると、検索の 1 件の問い合わせが全部の後ろに並びます。AI-Router は手前に、サーバーごとの待ち列を置きます (行の URL ごと。同じサーバーを指す行は 1 つの列を分けます)。
 
 - 件数の多い要求は、**16 件ずつ**に切ってサーバーへ送り、1 バッチごとに列の枠を取り直します。枠は、急なクラス (`interactive` → `user_job` → `batch`) が先で、同じクラスの中はトークンが順に回ります (`ai_router_core::llm_slots`、チャットの行の枠と同じ列です)。そのため、`batch` の大きな要求の途中に来た `interactive` の問い合わせは、いま走っているバッチの終わりに走り、大きな要求の残りはその後に続きます。
-- 同時に走る呼び出しの数は、行の `max_parallel` (既定 1。サーバーを `--parallel` で動かすなら、同じ数)。
+- 同時に走る呼び出しの数は、行の `max_parallel` (既定 1)。`ai-embedding` は子を `--parallel 1` で動かすので、1 のままにします (上げても、子の中で順に待つだけです)。
 - 1 バッチの枠を待つのは最長 600 秒で、過ぎると `503 model_busy`。
-- `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。モデルは常駐なので、窓はすぐ出ます。
+- `batch` は、チャットと同じく窓の下だけです (`X-AI-Window`)。窓は `{"work": {"row": "<行の id>"}}` で頼みます。窓は、同じグループにモデルの部屋があるときに出ます。使用中の別のモデルがあって部屋が無いときは、ほかのモデルの窓と同じに `204` です (呼び手は頼み直します)。窓が出ても、モデルは窓の下の**最初の要求**で載るので、その 1 件は数秒遅れます。
 
-**常駐**: 埋め込みのモデルは、順番待ちに常駐として載ります。下ろされず、グループの予算から**引かれます** (方針 §3 の規則 5)。サイズは、サーバーが言わないので、設定の `[arbiter] embedding_mb` (既定 1024) です。このホストで BGE-M3 (Q8_0・`-c 8192 -b 8192 -ub 8192`・全層 GPU) の llama-server が使った量は約 740 MiB でした。CPU で動かすなら 0 にします。同じグループに埋め込みの行は 1 つ (2 つあっても 1 つとして数えます)。行を表から外せば、次の巡回 (10 秒) で順番待ちからも外れます。使用 (呼び出しの間) は、画面 (`/admin/arbiter`) の使っている数に出ますが、常駐のモデルは待たされません。
+**モデルの載せ下ろし**: 埋め込みのモデルは、ほかのモデルと**同じ規則**で動きます (ai-worker・whisper・Ollama と同じ順番待ちの表に、使うときだけ載ります)。
+
+- **使うときに載せる**: `ai-embedding` が、最初の `/v1/embeddings` (か `/api/ai/load`) で `llama-server` を子として起こします。モデルを載せて答えるまで数秒かかるので (冷たい起動。2〜3 秒の見込みで、本物のユニットでの計測はまだです)、下りたあとの最初の 1 件 (検索の問い合わせなら、その最初の 1 件) が遅れます。2 件目からは載っているので、遅れません。
+- **アイドルで下ろす**: サービスが自分の時計で、最後の要求から 600 秒 (`AI_EMBEDDING_MODEL_IDLE_TIMEOUT`、秒。0 以下で下ろさない。30 秒ごとに確かめる) 使われないと子を止めます。進行中の要求があれば下ろしません。
+- **別のモデルが部屋を要るとき**: 順番待ちが `POST /api/ai/unload` を送ります。使用 (呼び出しの間・窓) があるあいだは下ろさず、使っていないモデルは、最後に使ったのが古い順に下ろします。`unload` は進行中の要求が終わるのを待ってから子を止めます。
+- **大きさは測った値**: 設定の定数はありません。10 秒ごとの巡回が `GET /api/ai/status` の `vram_bytes` (載っているときだけ。子の `llama-server` が使っている量) を読み、予算 (量 − 余白) の中で、ほかのモデルと同じに数えます。下ろしたあとも見た大きさは覚えます。ルーターを再起動した直後 (大きさを一度も見ていない) は、大きさ不明として 1 つずつ載ります。このホストで BGE-M3 (Q8_0・`-c 8192 -b 8192 -ub 8192`・全層 GPU) の `llama-server` が使った量は約 740 MiB でした。
+- **サービスが自分で下ろしたとき**: 巡回が `loaded: false` と読んだ行は、使用が無ければ表から外します (そのモデルが載っているという数え方が残らない)。状態を読んでいる間に使われた行は外しません。
+- **同じ待ち**: 使用の順番待ちは、ほかのモデルと同じ列に並び、待つのは最長 `model_wait` (600 秒) で、過ぎると `503 model_busy` です。使用は、画面 (`/admin/arbiter`) の使っている数に出ます。
+- **CPU で動かすとき**: `AI_EMBEDDING_NATIVE_GPU_LAYERS` を 0 にし、行を **GPU のグループとは別の、CPU のための自分だけのグループ** (`group`) に置きます。GPU を使わないので `vram_bytes` は無く、GPU のグループの予算に入らず、GPU のモデルを待たせません。GPU のモデル (チャットなど) と同じグループに置くと、大きさ不明として 1 つずつの扱いになり、検索のたびにチャットのモデルが追い出されます。
+
+### 埋め込みを常駐から外したこと (呼び手への影響)
+
+埋め込みのモデルは、2026-11-15 まで、順番待ちに常駐として載り (下ろされず、予算から先に引かれ)、`llama-server` はユニットの起動から動いていました。今は、ほかのモデルと同じ規則です ([埋め込み](#post-v1embeddings))。呼び手 (RAG-System・チャットサーバー `sskrc/ai-chat` など) が知っておくことは次のとおりです。**Release は要りません**。
+
+- **呼び方は変わりません**: URL・トークン・`POST /v1/embeddings` の形・`X-AI-Window`・`GET /v1/capabilities` の形 (`ai-router-client`・`ai-contract` の型も同じ) は、そのままです。
+- **アイドルのあとの最初の 1 件が遅れます**: 最後の要求から 600 秒たつか、別のモデルに部屋を譲ったあとの最初の `/v1/embeddings` は、子の起動とモデルの読み込みの分 (数秒の見込み) だけ遅れます。検索の問い合わせ (`interactive`) なら、アイドルのあとの最初の 1 件だけです。呼び手の時間切れは、数秒より長く取ってください。先読みの API はありません (遅れを減らすなら `AI_EMBEDDING_MODEL_IDLE_TIMEOUT` を長くします)。
+- **窓が、部屋が無いとき出ません**: 埋め込みの行の窓 (`{"work": {"row": …}}`) は、ほかのモデルの窓と同じに、同じグループで別のモデルが使用中で部屋が無いとき `204` です。今までは常駐なので、いつもすぐ出ていました。呼び手は、`204` なら頼み直す作りのはずです (チャットの窓と同じ)。
+- **`up` の意味**: `capabilities` の行の `state` の `up` は「サービスが答える」で、モデルが載っているかは言いません。下りていても `up` です (今までも `loaded` は出していません)。
+- **型**: 管理の `GET /admin/arbiter` の `ModelSnapshot` (`@sskrc/ai-router-types` の `./arbiter`) から `resident` が消えました。管理画面が読む型で、呼び手のアプリは使いません。
+- **設定**: `[arbiter] embedding_mb` は消えました (サイズは実測。`deny_unknown_fields` なので、設定に残っていると AI-Router が起動しません。設定から消してください)。行の `api_key` は、この機械の埋め込みの行からは落ちます。環境の `LLAMA_CPP_EMBEDDING_SERVER_*`・`AI_EMBEDDING_NATIVE_BIN` は読みません。
 
 ### 順番待ち (GPU)
 
@@ -556,12 +576,12 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
 - 下ろすのは、順番待ちが持ち主として渡された操作 (`ai_router_core::gpu_group::EndpointEvictor`): Ollama はそのモデルだけ `keep_alive: 0`、AI サービスは `/api/ai/unload`、llama-server の router mode の行 (`router_mode` が真の `openai` 行) は `POST /models/unload`、別の機械のエンジンは系統ごとの道 (`tts-wrapper` は `POST /unload`・`triposr` は `POST /unload`・`hyperflow` は `POST /api/offload`)。`router_mode` が無い `openai` 行は何も送りません ([ai-features.md](ai-features.md))。
 - **VRAM の予算**: グループの量が分かり、載せるモデルの大きさも分かるときは、予算 (量 − 余白) に入るだけ同じグループに一緒に載せます。入らなければ、使っていないモデルを、最後に使ったのが古い順に、入るまで下ろします。分からないとき (量が分からない・大きさを一度も見ていない) は、今までどおり 1 つずつです。
   - 量: `[groups.<名前>]` の `vram_mb`、または `gpu_index` を `nvidia-smi --query-gpu=index,memory.total` で読む。どちらも無く、グループが AI-Router と同じ機械の (127.0.0.1 の) サービスのもので、GPU が 1 枚なら、その GPU。ほかのグループは、書かなければ分からないままです。
-  - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker と whisper が返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
-  - **サービスが自分で言う**: ai-worker と whisper は、`PrivatePIDs` のユニットや LXD のコンテナの中でも、自分のモデルの大きさを `vram_bytes` で言います。ドライバがプロセスを呼ぶ番号は、中のプロセスには分からないので、モデルを載せる要求の前後で `nvidia-smi --query-compute-apps` の一覧を比べ、**そのあいだに増えた 1 つのプロセス**を自分 (separator はモデルを子で動かすので、その子) として覚え、その量を答えます (whisper は子を起こす前後、ai-worker は `/api/ai/load` かモデルを載せる要求の前後)。同じ瞬間に 2 つ増えたとき (別のサービスが同時に載せた) は番号を決めず、`null` のままです。**言えないサービス (`nvidia-smi` が無い・番号が決まらない) のモデルは、大きさ不明として 1 つずつ載ります** (止まりはしません)。AI-Router は、ユニットの cgroup を覗くなど、外から測ることはしません (LXD の中では番号が合わないため)。
+  - 大きさ: 10 秒ごとの巡回が、Ollama の `/api/ps` の `size_vram`、AI サービスの `/api/ai/status` の `vram_bytes` (モデルを載せているときだけ。ai-worker・whisper・埋め込みのサービスが返す。そのプロセスが使っている量) を読みます。見た大きさは、モデルを下ろしたあとも、次に載せるときの大きさとして覚えます。
+  - **サービスが自分で言う**: ai-worker・whisper・埋め込みのサービスは、`PrivatePIDs` のユニットや LXD のコンテナの中でも、自分のモデルの大きさを `vram_bytes` で言います。ドライバがプロセスを呼ぶ番号は、中のプロセスには分からないので、モデルを載せる要求の前後で `nvidia-smi --query-compute-apps` の一覧を比べ、**そのあいだに増えた 1 つのプロセス**を自分 (separator はモデルを子で動かすので、その子) として覚え、その量を答えます (whisper と埋め込みのサービスは子を起こす前後、ai-worker は `/api/ai/load` かモデルを載せる要求の前後)。同じ瞬間に 2 つ増えたとき (別のサービスが同時に載せた) は番号を決めず、`null` のままです。**言えないサービス (`nvidia-smi` が無い・番号が決まらない) のモデルは、大きさ不明として 1 つずつ載ります** (止まりはしません)。AI-Router は、ユニットの cgroup を覗くなど、外から測ることはしません (LXD の中では番号が合わないため)。
   - **高解像度化の大きさ**: 高解像度化は表の行ではなく、プログラムを 1 枚ごとに起動するので、サーバーが大きさを言いません。`[upscale] vram_mb` (既定 1536、見積もり) を、表の「`upscaler`」の大きさとして渡します。表に、この機械の行が 1 つも無くても、高解像度化が使えるなら、この機械の GPU のグループ (`local`) の予算 (量 − 余白) を付けます。
   - 余白 (`margin_mb`、既定 512) は、どのグループの量からも引きます。
   - **予算より大きいモデル**は、締め出さず、1 つずつ載せます。
-  - 埋め込みのモデルは**常駐**で、下ろしません。その大きさ (`embedding_mb`) は予算から引き、ほかのモデルが載るのを待たせません ([埋め込み](#post-v1embeddings))。
+  - 埋め込みのモデルも、ほかのモデルと同じに数えます (使うときだけ載り、アイドルと予算で下ろされ、大きさは `vram_bytes` です。[埋め込み](#post-v1embeddings))。
 
 ### 窓
 
@@ -966,7 +986,7 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 | 画像の説明 (キャプション) | `batch` | 窓 `{"work": {"model": 行の id}}` の下で `RouterClient::chat` (`POST /v1/chat/completions`、`X-AI-Window`)。画像は長辺 1536 に縮めた写し |
 | OCR・顔・CLIP の画像 | `batch` | 窓 `{"work": {"row": 行の id}}` の下で `POST /v1/ocr`・`/v1/faces`・`/v1/clip/image` (顔・CLIP は 12 枚か 48 MB ずつ) |
 | 文字起こし | `batch` | 窓の下で `POST /v1/audio/transcriptions`。16 kHz の FLAC を 1 つで送る。長い音声を区切るのは文字起こしのサービスで (R5)、クライアントは 1 時間まで待つ |
-| 本文・キャプション・OCR の埋め込み | `batch` | 埋め込みの行の窓 (すぐ出る) の下で `POST /v1/embeddings`、16 件ずつ |
+| 本文・キャプション・OCR の埋め込み | `batch` | 埋め込みの行の窓 (部屋が無ければ `204`) の下で `POST /v1/embeddings`、16 件ずつ |
 | 検索の問い合わせ (BGE-M3・CLIP) | `interactive` | `POST /v1/embeddings`・`/v1/clip/text` |
 
 **窓**: インデックスの段 (キャプション・OCR・文字起こしなど) ごとに、キューの件数と一番古い 1 件の待った秒を添えて窓を頼みます。順番が来なければ (204) 何も取り出さず、3 秒ごとに頼み直します。窓をもらってから 1 バッチ分 (件数は呼び手が決める) を取り出し、窓の下で 1 項目ずつ送ります (1 回に 1 つの要求だけを送るので、窓の同時件数を超えません)。窓は 20 秒ごとに更新して、残りの件数と古さを伝えます。更新が `yield` を返したら、手元の 1 項目を終え、始めていない項目を試行回数を使わずにキューへ返し、窓を返します。窓が無い (404・期限切れ) ときも同じに止まります。キューが空になれば窓を返します。

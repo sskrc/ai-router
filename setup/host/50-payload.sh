@@ -90,8 +90,6 @@ write_settings_env() {  # <file>
     printf 'AI_ENV_FILE_VARS=%q\n' "$(settings_for_dest a | tr '\n' ' ')${EXTRA_ENV_VARS:+ $EXTRA_ENV_VARS}"
     printf 'WHISPER_ENV_FILE_VARS=%q\n' "$(settings_for_dest w | tr '\n' ' ')${EXTRA_ENV_VARS:+ $EXTRA_ENV_VARS}"
     printf 'EMBEDDING_ENV_FILE_VARS=%q\n' "$(settings_for_dest l | tr '\n' ' ')${EXTRA_ENV_VARS:+ $EXTRA_ENV_VARS}"
-    # コンテナ側に秘密の写しを残す名前 (write_setup_secrets_copy)
-    printf 'SECRET_NAMES=%q\n' "${SECRET_NAMES:-}"
     # The native bundles the host pushed for this node (unpack_assets).
     printf 'AI_ROUTER_NATIVE_SELECT=%q\n' "${AI_ROUTER_NATIVE_SELECT:-}"
   } >"$1"
@@ -113,7 +111,7 @@ push_payload_support_files() {
 
 # The tree the container builds and runs from: the files git tracks, as they
 # are in the working tree, and nothing else. What a person or a tool left in
-# the tree, the settings and their secrets (the container gets the values
+# the tree, the settings (the container gets the values
 # through /root/ai-router-settings.env), native-stack and vendor/ (bundles and
 # files of their own, push_assets), node_modules and the build outputs are not
 # tracked. The entries

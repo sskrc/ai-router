@@ -9,12 +9,12 @@ const BACKEND_PRIORITY: [&str; 5] = ["cuda", "hip", "openvino", "vulkan", "cpu"]
 /// belonging to the same process run when picking the effective backend.
 const STATE_RUN_WINDOW: Duration = Duration::from_secs(120);
 
-pub const LAUNCHER_SELECTION_FILE: &str = "llama-server.selection.json";
+pub const LLAMA_SERVER_SELECTION_FILE: &str = "llama-server.selection.json";
 
 /// Selection record written by the embedding service so other processes can
 /// report which bundle/backend the embedding server actually started with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LauncherSelection {
+pub struct LlamaServerSelection {
     pub component: String,
     pub backend: String,
     pub bundle: String,
@@ -99,21 +99,21 @@ pub fn selected_backend_label_from_state_dir(state_dir: &Path) -> Option<String>
     entries.into_iter().next().map(|(_, _, label)| label)
 }
 
-pub fn write_launcher_selection(
+pub fn write_llama_server_selection(
     state_dir: &Path,
-    selection: &LauncherSelection,
+    selection: &LlamaServerSelection,
 ) -> Result<(), String> {
     fs::create_dir_all(state_dir)
         .map_err(|error| format!("failed to create {}: {error}", state_dir.display()))?;
-    let path = state_dir.join(LAUNCHER_SELECTION_FILE);
+    let path = state_dir.join(LLAMA_SERVER_SELECTION_FILE);
     let payload = serde_json::to_string_pretty(selection)
-        .map_err(|error| format!("failed to serialize launcher selection: {error}"))?;
+        .map_err(|error| format!("failed to serialize llama-server selection: {error}"))?;
     fs::write(&path, payload)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
 
-pub fn launcher_selection_from_state_dir(state_dir: &Path) -> Option<LauncherSelection> {
-    let (raw, _) = read_state_file(&state_dir.join(LAUNCHER_SELECTION_FILE))?;
+pub fn llama_server_selection_from_state_dir(state_dir: &Path) -> Option<LlamaServerSelection> {
+    let (raw, _) = read_state_file(&state_dir.join(LLAMA_SERVER_SELECTION_FILE))?;
     serde_json::from_str(&raw).ok()
 }
 
@@ -270,17 +270,17 @@ mod tests {
         let fifo_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         // SAFETY: a valid C string and a mode.
         assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
-        fs::write(temp_dir.join(LAUNCHER_SELECTION_FILE.to_string() + ".real"), "{}").unwrap();
+        fs::write(temp_dir.join(LLAMA_SERVER_SELECTION_FILE.to_string() + ".real"), "{}").unwrap();
         std::os::unix::fs::symlink(
-            temp_dir.join(LAUNCHER_SELECTION_FILE.to_string() + ".real"),
-            temp_dir.join(LAUNCHER_SELECTION_FILE),
+            temp_dir.join(LLAMA_SERVER_SELECTION_FILE.to_string() + ".real"),
+            temp_dir.join(LLAMA_SERVER_SELECTION_FILE),
         )
         .unwrap();
 
         let started = std::time::Instant::now();
         assert_eq!(selected_backend_label_from_state_dir(&temp_dir), None);
         assert!(started.elapsed() < Duration::from_secs(5), "the FIFO held the reader");
-        assert!(launcher_selection_from_state_dir(&temp_dir).is_none());
+        assert!(llama_server_selection_from_state_dir(&temp_dir).is_none());
 
         // A regular file next to them is read, and one past the limit is not.
         fs::write(temp_dir.join("cpu.selected"), "/opt/x/libggml-cpu.so").unwrap();
@@ -359,9 +359,9 @@ mod tests {
     }
 
     #[test]
-    fn launcher_selection_round_trip() {
+    fn llama_server_selection_round_trip() {
         let temp_dir = temp_state_dir();
-        let selection = LauncherSelection {
+        let selection = LlamaServerSelection {
             component: "llama.cpp".to_string(),
             backend: "cuda".to_string(),
             bundle: "llama.cpp/b10087/cuda13.2".to_string(),
@@ -370,8 +370,8 @@ mod tests {
             devices: vec!["CUDA0: NVIDIA GeForce RTX 2060".to_string()],
             probe: Some("ok".to_string()),
         };
-        write_launcher_selection(&temp_dir, &selection).expect("write launcher selection");
-        let loaded = launcher_selection_from_state_dir(&temp_dir).expect("read launcher selection");
+        write_llama_server_selection(&temp_dir, &selection).expect("write llama-server selection");
+        let loaded = llama_server_selection_from_state_dir(&temp_dir).expect("read llama-server selection");
         assert_eq!(loaded.backend, "cuda");
         assert_eq!(loaded.device.as_deref(), Some("cuda"));
 

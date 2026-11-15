@@ -79,8 +79,6 @@ source "$SCRIPT_DIR/setup/lib/async-jobs.sh"
 source "$SCRIPT_DIR/setup/host/10-settings.sh"
 # shellcheck source=setup/host/20-config.sh
 source "$SCRIPT_DIR/setup/host/20-config.sh"
-# shellcheck source=setup/host/30-secrets.sh
-source "$SCRIPT_DIR/setup/host/30-secrets.sh"
 # shellcheck source=setup/host/40-lxd.sh
 source "$SCRIPT_DIR/setup/host/40-lxd.sh"
 # shellcheck source=setup/host/50-payload.sh
@@ -105,7 +103,6 @@ main() {
   run_timed_step "Probing the container's GPUs" probe_container_gpus
   run_timed_step "Ensuring native-stack assets" ensure_native_stack_assets
   run_timed_step "Configuring the LXD data mount" configure_lxd_data_mount
-  run_timed_step "Resolving setup secrets" resolve_setup_secrets
   if [[ "$DEV_MODE" == "true" ]]; then
     run_timed_step "Removing the dev source mount" remove_dev_source_mount_if_present
   fi

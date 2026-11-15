@@ -110,19 +110,13 @@ require_tools() {
 # 環境変数を自由に伝搬させる逃げ道。
 load_config_file() {
   command -v python3 >/dev/null 2>&1 || die "TOML 設定には python3 が必要です"
-  local parsed table_file sidecar
+  local parsed table_file
   table_file="$(mktemp)"
   settings_table >"$table_file"
   parsed="$(python3 "$SCRIPT_DIR/scripts/setup/load_toml_config.py" "$CONFIG_FILE" "$table_file")" \
     || { rm -f "$table_file"; die "TOML 設定の読み込みに失敗しました: $CONFIG_FILE"; }
   rm -f "$table_file"
   eval "$parsed"
-  # 自動生成された秘密は TOML 本体ではなくサイドカー (.secrets.env) に永続化される
-  sidecar="$(host_secrets_file)"
-  if [[ -f "$sidecar" ]]; then
-    # shellcheck disable=SC1090
-    source "$sidecar"
-  fi
   : "${EXTRA_ENV_VARS:=}"
 }
 

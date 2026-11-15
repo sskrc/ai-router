@@ -13,9 +13,9 @@ AI チャットのツール一覧は [AI_Chat.md](AI_Chat.md) を参照してく
 ファイルイベント → SQLite キュー → (ステージのバッチ: キャプション / OCR / 文字起こし) → 内容抽出 → チャンク化 → BGE-M3 埋め込み → Qdrant 登録
 ```
 
-キューはタスクの種類ごとに 1 つです。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (常駐 Web API サービス) で動きます。
+キューはタスクの種類ごとに 1 つです。モデルの段 (キャプション・OCR・文字起こし・顔・画像埋め込み) は、それぞれ独立したプロセス (Web API サービス) で動きます。モデルは使うときに載せ、アイドルか別のモデルが部屋を要るときに下ろします。
 
-AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper・llama-server) はこのリポジトリがそのサービスを動かす方法です。埋め込みサーバー (`embedding`、系統も `embedding`、runtime は llama-server) は OpenAI の `POST /v1/embeddings` で話し、ユニット `ai-embedding` はバックエンドと一緒に入る (入れる設定は無く、既定の表にも載らない) ので、一覧にはユニットとポートだけがあります。AI-Router はこれを表の行として出します ([ai-router.md](ai-router.md))。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
+AI サービスの一覧 (名前・系統・動かすプログラム・ユニット・入れる設定・ポート) は [deploy/ai-services.json](../deploy/ai-services.json) の 1 つです。系統 (`family`) はバックエンドが話す約束 ([ai-service-protocols.md](ai-service-protocols.md))、動かすプログラム (`runtime`: ollama・ai-worker・whisper・llama-server) はこのリポジトリがそのサービスを動かす方法です。埋め込みのサービス (`embedding`、系統も `embedding`、runtime は llama-server。名前は子として動かすエンジンのもので、サービス自身は `embedding_service`) は、OpenAI の `POST /v1/embeddings` に加えて、重い AI サービスの `/api/ai/{status,load,unload,about}` の約束で話します ([ai-service-protocols.md](ai-service-protocols.md))。ユニット `ai-embedding` はバックエンドと一緒に入る (入れる設定は無い) ので、一覧にはユニットとポートだけがあります。AI-Router はこれを、いつも既定の表にある行として出します ([ai-router.md](ai-router.md))。`runtime` の無いサービス (画像生成 `image-gen`・音楽生成 `music-gen`・YuE2-Turbo の `yue2-turbo`) は別の機械のエンジンで、セットアップは何も入れず、エンドポイント表の行の URL で指します。バックエンドは系統だけを見るので、同じ約束で話す別のエンジンには、行を替えるだけで替えられます。セットアップ (ユニット・AI ゲートウェイの振り分け・既定のエンドポイント表・ループバックの番人)、バックエンド (エンドポイントの行に書けるサービス・既定の表・Whisper のサービスのポート。画面の選択肢もここから作る)、AI ワーカー (系統と、それぞれのポート) がこれを読みます。サービスを足すときは、ここに 1 行足し、その仕事をするコードを書きます。
 
 | キュー | サービス | 内容 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ AI サービスの一覧 (名前・系統・動かすプログラム・ユニッ
 | `tasks:face` | ai-face | 顔検出 (InsightFace) |
 | `tasks:clip` | ai-clip | 画像埋め込み + 知覚ハッシュ (既定のモデルは SigLIP 2。キューとサービスの名前は歴史的に clip のまま) |
 | `tasks:transcription` | ai-whisper | 音声・動画の文字起こし (whisper-server を子プロセスとして管理) |
-| インデックスの親タスク | — (アプリのインデックスのワーカー) | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (窓は埋め込み用だけ。埋め込みは AI-Router の常駐の埋め込み) |
+| インデックスの親タスク | — (アプリのインデックスのワーカー) | コーディネータ/仕上げ: 子タスク展開と、完了後のチャンク化・埋め込み・Qdrant 登録 (窓は埋め込み用だけ。埋め込みは AI-Router の埋め込みの行で、ほかのモデルと同じに使うときだけ載る) |
 | インデックスの削除・改名のタスク | — (同上) | インデックスからの削除と、改名・移動での名前とパスの書き換え (モデルを使わず、インデックス作成のタスクより先に処理する) |
 | 写真解析の親タスク | — (アプリのバックエンド内) | 写真解析のコーディネータ/仕上げ (GPU 不使用) |
 
@@ -44,7 +44,7 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 | `temperature` | 任意。無ければ 0.2、空文字なら送らない (受け付けない推論モデル向け)。`anthropic` 行は持たない (今のモデルが標本化の値を 400 で断るため、送らない) |
 | `context_length` | 任意。Ollama にはこの長さで読み込ませる (無ければモデル自身の長さを `AI_OLLAMA_NUM_CTX_MIN`〜`MAX` に収めた長さ)。ホスト型 API では、チャットの使用率の分母になる |
 | `images` | 任意。`openai` 行と `anthropic` 行だけが持つ。画像を受けるか。llama-server はサーバーの答えを使い、答えないサーバー (ホスト型 API) ではこの値。無ければキャプションに割り当てた行だけが受ける。Ollama はいつもサーバーの答え |
-| `api_key` | どの行も任意で持つ。その行の URL を受けるサーバーの鍵で、その行の要求にだけ付ける (`Authorization: Bearer`、`anthropic` 行は `x-api-key`、**`tts-wrapper`・`triposr`・`hyperflow` の行は `X-API-Key`**)。空なら送らない。ただし `openai` 行と `anthropic` 行は、空なら env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`。秘密で、管理画面は保存したあとの値を見せない (空欄のまま保存すると変えない) |
+| `api_key` | どの行も任意で持つ。その行の URL を受けるサーバーの鍵で、その行の要求にだけ付ける (`Authorization: Bearer`、`anthropic` 行は `x-api-key`、**`tts-wrapper`・`triposr`・`hyperflow` の行は `X-API-Key`**)。空なら送らない。ただし `openai` 行と `anthropic` 行は、空なら env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`。秘密で、管理画面は保存したあとの値を見せない (空欄のまま保存すると変えない)。**この機械の `ai-embedding` を指す `embedding` の行は鍵を持たない** (サービスは鍵を照合しない。書いても取り込みが落とす)。鍵を送るのは、公開 API の `embedding` の行 (OpenAI の本物のエンドポイントなど) だけ |
 | `benchmark` | `triposr`・`hyperflow` 以外の行が任意で持つ。ダッシュボードで測るか。無ければ、公開の API の行 (課金される) と画像・音楽生成の行 (`image-gen`・`music-gen`・`yue2-turbo`、重い)・別の機械のエンジンの行 (`tts-wrapper`) は測らず、それ以外は測る (`triposr`・`hyperflow` は欄が無く、測らない) |
 | `thinking` | LLM の行だけ。モデルの思考の扱い: `toggle` (思考でき、切れる。モデルのメニューの「思考」に「無し」を出す)・`always` (思考するが切れない。gpt-oss や Anthropic の今のモデル)・`none` (対応しない。何も送らない)。無ければサーバーの答えから決める (Ollama は `/api/show` の `thinking`、llama-server は `/props` のテンプレートの `enable_thinking`、Anthropic は `always`)。名前からは推さない |
 | `thinking_level` | 既定の思考の深さ。利用者が選ばなかったときの深さ。無ければサーバーの既定。値は `minimal`・`low`・`medium`・`high`・`xhigh`・`max` のうち、系統の API が受け付けるもの (Ollama の `think` は low〜high、OpenAI 互換の `reasoning_effort` は minimal〜xhigh、Anthropic の `output_config.effort` は low〜max)。系統に無い値は読むときに捨てる |
@@ -54,6 +54,8 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 | `max_parallel` | LLM の行だけ。1 つの行に同時に送る数。既定 1 (系統・グループで変えない)。チャットの本編・サブエージェント・題名づけ・字幕の翻訳・添付の画像の説明が同じ枠を通る。枠の渡し方は「LLM の行の枠と、ターンの上限」 |
 | `allowed_models` | `separation` の行だけ。利用者が選べるモデルの `id` (エンジンの `GET /api/ai/models` にあるもの)。無ければエンジンが最初に挙げるモデルだけ |
 | `max_images`・`max_image_side`・`max_duration`・`license_note` | `image-gen` (枚数・長辺) と `music-gen` (長さ) の行。要求はこの上限に切られる。`max_duration` は、秒で作るエンジン (`GET /api/ai/music` の `length` が `duration`) にだけ効く。YuE2 は長さが歌詞で決まり、約 6 分が上限。`hyperflow` の行も `max_duration` (動画の最長の秒。書かなければ 6 秒で、エンジンのどの長さも切らない。`frames` は 24 fps で `max_duration` × 24 以下) を持つ (管理画面の入力欄の空欄の表示 `VIDEO_MAX_DURATION` は、Rust の `DEFAULT_MAX_VIDEO_SECONDS` の写しなので、既定を変えるときは**2 つを一緒に**変える)。`yue2-turbo`・`tts-wrapper`・`triposr` の行は `license_note` (と `tts-wrapper` は `benchmark`) だけを持つ。`license_note` は、そのエンジンの版とライセンスを管理者の言葉で書く欄。AI-Router は規約を判断せず、この欄は `GET /v1/engines` にも出ない |
+
+**埋め込み (`embedding`) の行**: 持てる欄は `model`・`max_parallel` で、行はこの機械の `ai-embedding` (URL は `http://127.0.0.1:6900`) か、公開 API (OpenAI など) を指します。**ローカルの別の `/v1/embeddings` サーバー (素の `llama-server`・Ollama・TEI) は、行として使えません**: `/api/ai/{status,load,unload}` を話さないので、状態を聞けず、下ろせず、死活の巡回が `down` にします。`ai-embedding` の行は鍵を持たず、CPU で動かす (`AI_EMBEDDING_NATIVE_GPU_LAYERS=0`) ときは、GPU のモデルのグループとは別の `group` に置きます ([ai-router.md](ai-router.md#post-v1embeddings))。
 
 **別の機械のエンジン** (`tts-wrapper`・`triposr`・`hyperflow`) の行: 3 つとも、AI-Router の機械では動かさず (`deploy/ai-services.json` の行に `runtime`・`unit`・`install`・`port` が無い。セットアップは何も入れず、既定の行も足さない)、運用者が別の機械で立てたエンジンを行の URL で指す。エンジンの API をそのまま話し、鍵は行の `api_key` を `X-API-Key` で行の URL にだけ送る。**行の URL は、ループバックか私的なアドレスでなければならない**: 公開アドレスは、鍵の有無にかかわらず設定の検査が `needs_private_address` で断る。TLS のプロキシを置くなら、その私的な名前を URL に書く (公開の名前は書けない)。これは、鍵が平文で公開のホストへ出ることと、エンジンの認証が鍵 1 つだけで信頼できるネットワーク向けであることのため。管理画面の保存は、空の `api_key` を保存済みの鍵に戻すので、鍵のある行の保存も同じ検査を通る。ジョブと API は [ai-router.md の「別の機械のエンジン」](ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow)、道と守ることは [ai-service-protocols.md](ai-service-protocols.md) にある。
 
@@ -76,7 +78,7 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 
 どのモデルを使うかは用途で決まります。チャットは割り当て (`ai_assignments.chat`) の AI-Router のモデルを使い、チャット画面のヘッダで任意のモデル (行か束) へ切り替えられます。選択はブラウザに残り、リクエストの `model_id` で送られます。キャプションは、キャプションに割り当てたモデルのうち、AI-Router が落ちていないと答え、画像を読めるものを、バッチごとに 1 つ選び、窓の頼みごとの `model` にその `id` のまま入れます。どのグループのどの行を載せるかは AI-Router が決めます。割り当てが `[]` なら、インデックスはキャプション無しで完了します。
 
-URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI・埋め込みサーバーなど) が求める鍵です。
+URL にはパス接頭辞を含められます。別ノードの AI サービスは AI-Router (トークンで使う) を通して使うもので、AI サービスの口は外に開きません。AI-Router の API は [ai-router.md](ai-router.md)、ノードの作り方は [setup.md](setup.md) です。表の行の `api_key` は、その行の URL のサーバー (OpenAI など) が求める鍵です。この機械の `ai-embedding` の行は鍵を持ちません。
 
 バックエンド・ワーカーの AI 向け HTTP クライアントは、Ollama 呼び出しを含め、行の鍵をその行の URL への要求にだけ付けます (AI サービスは `ai_router_core::http::RowServer`、Ollama は `llm_wire::ollama::Ollama`)。鍵の無い同じ機械の行も、鍵のある行も、同じコードで動きます。どの行も、ほかの行の鍵を運びません。LLM の行はどの系統でも `llm_wire::llm::LlmClient` を通して呼びます (クレート `llm-wire`。[ai-router.md の「Release の crate」](ai-router.md#release-の-crate))。また全サービスがバイト列 (base64 / multipart) で入力を受け取るため、ノード間で共有ファイルシステムは必要ありません。
 
@@ -118,7 +120,7 @@ GPU のモデルは、調停役がグループごとに持つ表で出し入れ�
 - `hyperflow` 行: `POST /api/offload {"target": "gpu", "force": false}`。ジョブが動いていれば `409` で、失敗ではない。モデルはジョブの間だけ載るので、大きさは言わず、1 つずつ載せる
 - `openai` 行 (`router_mode` が無いか偽): アンロード命令が無いので何も送らない (単体の llama-server はプロセスの寿命だけモデルを持ち続け、クラウド API はそもそもローカル VRAM を使わない。この行のグループは、これまでどおりほかのサービスと分け合えない)。`router_mode` は自動では判定しない。クラウド API に `/models/unload` を送らないよう、管理者が行に書く
 
-ベクトル埋め込み (BGE-M3) は AI-Router の常駐のモデルで、インデックスは `batch` (専用の窓の下、16 件ずつ)、検索の問い合わせは `interactive` で頼みます。
+ベクトル埋め込み (BGE-M3) は AI-Router の埋め込みの行で、ほかのモデルと同じ規則 (使うときだけ載り、アイドル 600 秒か別のモデルが部屋を要るときに下りる) で動きます。インデックスは `batch` (専用の窓の下、16 件ずつ)、検索の問い合わせは `interactive` で頼みます。下りたあとの最初の 1 件は、モデルを載せ直す分 (数秒) 遅れます ([ai-router.md](ai-router.md#埋め込みを常駐から外したこと-呼び手への影響))。
 
 #### 埋め込みのモデルが変わったとき
 
@@ -182,7 +184,7 @@ Ollama の行でモデルがサーバーに無いときは自動で pull が走�
 
 ### 3. 埋め込みとベクトル登録
 
-- 埋め込みは常駐の llama.cpp の埋め込みサーバー (`ai-embedding.service`。`llama-server --embedding --pooling cls` を既定ポート 6900 で動かし、`/v1/embeddings` を使う) で生成します。サーバーが失敗したときだけ `llama-embedding` の CLI で作り直します。既定モデルは BGE-M3 (Q8_0 GGUF) で、ベクトル次元は 1024 です。
+- 埋め込みは、AI-Router の埋め込みの行 (`ai-embedding.service` が、最初の要求で `llama-server --embedding --pooling cls` を子として起こす。ポート 6900) の `/v1/embeddings` で生成します。モデルは使うときだけ載り、使われない時間が 600 秒続くか別のモデルが部屋を要ると下りるので、下りたあとの最初の 1 件は数秒遅れます。既定モデルは BGE-M3 (Q8_0 GGUF) で、ベクトル次元は 1024 です。
 - ベクトルは Qdrant (既定 `http://127.0.0.1:6333`) の文書のコレクションに登録されます。
 
 ### 検索

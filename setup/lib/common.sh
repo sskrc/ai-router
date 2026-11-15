@@ -55,16 +55,3 @@ run_timed_step() {
 
   return "$rc"
 }
-
-rand_b64() {
-  local bytes="${1:-36}"
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -base64 "$bytes" | tr -d '\n'
-  else
-    head -c "$bytes" /dev/urandom | base64 | tr -d '\n'
-  fi
-}
-
-shell_quote() {
-  printf '%q' "$1"
-}

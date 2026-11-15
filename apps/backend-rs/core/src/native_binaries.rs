@@ -17,8 +17,6 @@ const WHISPER_BIN_ENV: &str = "WHISPER_CPP_BIN";
 const WHISPER_BACKEND_ENV: &str = "WHISPER_CPP_BACKEND";
 const LLAMA_BIN_ENV: &str = "LLAMA_CPP_BIN";
 const LLAMA_BACKEND_ENV: &str = "LLAMA_CPP_BACKEND";
-const EMBEDDING_BIN_ENV: &str = "AI_EMBEDDING_NATIVE_BIN";
-const LLAMA_EMBEDDING_SERVER_URL_ENV: &str = "LLAMA_CPP_EMBEDDING_SERVER_URL";
 
 const WHISPER_CUDA_DIR: &str = "whisper.cpp/cuda13.2";
 const WHISPER_ROCM_GFX110X_DIR: &str = "whisper.cpp-rocm/v1.8.4/rocm-gfx110X";
@@ -50,7 +48,6 @@ const LLAMA_CPU_DIR: &str = "llama.cpp/b10087/cpu";
 pub enum NativeBinaryKind {
     WhisperCli,
     LlamaServer,
-    LlamaEmbedding,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -316,7 +313,6 @@ impl NativeBinaryKind {
         match self {
             NativeBinaryKind::WhisperCli => "whisper.cpp",
             NativeBinaryKind::LlamaServer => "llama.cpp",
-            NativeBinaryKind::LlamaEmbedding => "llama.cpp",
         }
     }
 
@@ -324,7 +320,6 @@ impl NativeBinaryKind {
         match self {
             NativeBinaryKind::WhisperCli => "whisper-cli",
             NativeBinaryKind::LlamaServer => "llama-server",
-            NativeBinaryKind::LlamaEmbedding => "llama-embedding",
         }
     }
 
@@ -334,17 +329,8 @@ impl NativeBinaryKind {
         if let Some(root) = env_path(match self {
             NativeBinaryKind::WhisperCli => WHISPER_BIN_ENV,
             NativeBinaryKind::LlamaServer => LLAMA_BIN_ENV,
-            NativeBinaryKind::LlamaEmbedding => EMBEDDING_BIN_ENV,
         }) {
             roots.push(root);
-        }
-
-        if matches!(self, NativeBinaryKind::LlamaEmbedding) {
-            if let Some(root) = env_path(LLAMA_BIN_ENV) {
-                if !roots.iter().any(|existing| existing == &root) {
-                    roots.push(root);
-                }
-            }
         }
 
         let generic_root = default_binary_root();
@@ -359,7 +345,6 @@ impl NativeBinaryKind {
         let primary = match self {
             NativeBinaryKind::WhisperCli => WHISPER_BACKEND_ENV,
             NativeBinaryKind::LlamaServer => LLAMA_BACKEND_ENV,
-            NativeBinaryKind::LlamaEmbedding => LLAMA_BACKEND_ENV,
         };
         env_optional_string(primary)
             .and_then(|value| normalize_backend(&value))
@@ -378,7 +363,6 @@ impl NativeBinaryKind {
             match self {
                 NativeBinaryKind::WhisperCli => push(WHISPER_CPU_DIR),
                 NativeBinaryKind::LlamaServer => push(LLAMA_CPU_DIR),
-                NativeBinaryKind::LlamaEmbedding => push(LLAMA_CPU_DIR),
             }
         }
 
@@ -394,10 +378,6 @@ impl NativeBinaryKind {
                 push(WHISPER_CPU_DIR);
             }
             NativeBinaryKind::LlamaServer => {
-                push(LLAMA_VULKAN_DIR);
-                push(LLAMA_CPU_DIR);
-            }
-            NativeBinaryKind::LlamaEmbedding => {
                 push(LLAMA_VULKAN_DIR);
                 push(LLAMA_CPU_DIR);
             }
@@ -435,17 +415,6 @@ impl NativeBinaryKind {
                 }
                 _ => {}
             },
-            NativeBinaryKind::LlamaEmbedding => match backend {
-                "cuda" => push(LLAMA_CUDA_DIR),
-                "vulkan" => push(LLAMA_VULKAN_DIR),
-                "openvino" => push(LLAMA_OPENVINO_DIR),
-                "cpu" => push(LLAMA_CPU_DIR),
-                "hip" => {
-                    push(LLAMA_VULKAN_DIR);
-                    push(LLAMA_CPU_DIR);
-                }
-                _ => {}
-            },
         }
     }
 
@@ -464,7 +433,7 @@ impl NativeBinaryKind {
                     push(arch);
                 }
             }
-            NativeBinaryKind::LlamaServer | NativeBinaryKind::LlamaEmbedding => {
+            NativeBinaryKind::LlamaServer => {
                 if gpus().has_nvidia() {
                     push(LLAMA_CUDA_DIR);
                 }
@@ -487,12 +456,10 @@ fn collect_component_candidates(
     let bin_env = match kind {
         NativeBinaryKind::WhisperCli => WHISPER_BIN_ENV,
         NativeBinaryKind::LlamaServer => LLAMA_BIN_ENV,
-        NativeBinaryKind::LlamaEmbedding => EMBEDDING_BIN_ENV,
     };
     let backend_env = match kind {
         NativeBinaryKind::WhisperCli => WHISPER_BACKEND_ENV,
         NativeBinaryKind::LlamaServer => LLAMA_BACKEND_ENV,
-        NativeBinaryKind::LlamaEmbedding => LLAMA_BACKEND_ENV,
     };
     let default_source = || {
         if let Some(backend) = explicit_backend.as_deref() {
@@ -513,23 +480,7 @@ fn collect_component_candidates(
     };
 
     // An explicit binary path from the environment always ranks first.
-    if let Some(direct_path) = env_path(bin_env)
-        .filter(|path| path.is_file())
-        .and_then(|path| match kind {
-            NativeBinaryKind::LlamaEmbedding => {
-                let filename = path
-                    .file_name()
-                    .map(|value| value.to_string_lossy().to_ascii_lowercase())
-                    .unwrap_or_default();
-                if filename.contains("llama-embedding") {
-                    Some(path)
-                } else {
-                    None
-                }
-            }
-            _ => Some(path),
-        })
-    {
+    if let Some(direct_path) = env_path(bin_env).filter(|path| path.is_file()) {
         let root = direct_path
             .parent()
             .map(Path::to_path_buf)
@@ -754,7 +705,6 @@ fn probe_selection_uncached(
         // --list-devices initializes the ggml backends and reports the devices
         // the bundle can actually use on this machine.
         NativeBinaryKind::LlamaServer => &[&["--list-devices"], &["--version"]],
-        NativeBinaryKind::LlamaEmbedding => &[&["--list-devices"], &["--version"]],
         NativeBinaryKind::WhisperCli => &[&["--version"]],
     };
 
@@ -857,7 +807,6 @@ fn resolution_cache() -> &'static ResolutionCache {
 pub fn warm_resolution_cache() {
     let _ = resolve_whisper_candidates();
     let _ = resolve_llama_candidates();
-    let _ = resolve_llama_embedding_candidates();
 }
 
 #[cfg(test)]
@@ -943,18 +892,6 @@ pub fn resolve_llama_binary() -> Option<NativeBinarySelection> {
 
 pub fn resolve_llama_candidates() -> Vec<NativeBinarySelection> {
     resolve_component_candidates(NativeBinaryKind::LlamaServer, false)
-}
-
-pub fn resolve_llama_embedding_binary() -> Option<NativeBinarySelection> {
-    resolve_component_binary(NativeBinaryKind::LlamaEmbedding, false)
-}
-
-pub fn resolve_llama_embedding_candidates() -> Vec<NativeBinarySelection> {
-    resolve_component_candidates(NativeBinaryKind::LlamaEmbedding, false)
-}
-
-pub fn llama_embedding_server_url() -> Option<String> {
-    env_optional_string(LLAMA_EMBEDDING_SERVER_URL_ENV)
 }
 
 /// `LD_LIBRARY_PATH` for a run of the llama.cpp `selection`: its runtime
@@ -1084,7 +1021,7 @@ mod tests {
     fn a_resolution_is_cached_for_the_process() {
         let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
-        let executable = llama_root.join("bin/llama-embedding");
+        let executable = llama_root.join("bin/llama-server");
         make_executable(&executable);
         let empty_root = temp_root.join("empty-root");
         fs::create_dir_all(&empty_root).expect("create empty root");
@@ -1097,23 +1034,22 @@ mod tests {
                 ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
                 ("LLAMA_CPP_BACKEND", None),
                 ("AI_ROUTER_NATIVE_BACKEND", None),
-                ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
-                let first = resolve_llama_embedding_binary().expect("selection");
+                let first = resolve_llama_binary().expect("selection");
                 assert_eq!(first.executable_path, executable);
                 fs::remove_dir_all(&temp_root).unwrap();
-                let second = resolve_llama_embedding_binary().expect("cached selection");
+                let second = resolve_llama_binary().expect("cached selection");
                 assert_eq!(second.executable_path, executable);
             },
         );
     }
 
     #[test]
-    fn resolve_llama_embedding_binary_finds_direct_bin_directory() {
+    fn resolve_llama_binary_finds_direct_bin_directory() {
         let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
-        let executable = llama_root.join("bin/llama-embedding");
+        let executable = llama_root.join("bin/llama-server");
         make_executable(&executable);
 
         let empty_root = temp_root.join("empty-root");
@@ -1129,10 +1065,9 @@ mod tests {
                 ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
                 ("LLAMA_CPP_BACKEND", None),
                 ("AI_ROUTER_NATIVE_BACKEND", None),
-                ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
-                let selection = resolve_llama_embedding_binary().expect("expected llama selection");
+                let selection = resolve_llama_binary().expect("expected llama selection");
                 assert_eq!(selection.executable_path, executable);
             },
         );
@@ -1141,10 +1076,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_llama_embedding_binary_prefers_openvino_candidate() {
+    fn resolve_llama_binary_prefers_openvino_candidate() {
         let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama-root");
-        let executable = llama_root.join("llama.cpp/b10087/openvino/bin/llama-embedding");
+        let executable = llama_root.join("llama.cpp/b10087/openvino/bin/llama-server");
         make_executable(&executable);
 
         let empty_root = temp_root.join("empty-root");
@@ -1162,10 +1097,9 @@ mod tests {
                 // an Intel accelerator is present; request it explicitly.
                 ("LLAMA_CPP_BACKEND", Some("openvino")),
                 ("AI_ROUTER_NATIVE_BACKEND", None),
-                ("AI_EMBEDDING_NATIVE_BIN", None),
             ],
             || {
-                let selection = resolve_llama_embedding_binary().expect("expected llama selection");
+                let selection = resolve_llama_binary().expect("expected llama selection");
                 assert_eq!(selection.executable_path, executable);
             },
         );
@@ -1179,7 +1113,7 @@ mod tests {
         let env_root = temp_root.join("llama-libs");
         fs::create_dir_all(&env_root).expect("create env root");
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
-        let binary = llama_root.join("bin/llama-embedding");
+        let binary = llama_root.join("bin/llama-server");
         make_executable(&binary);
         let empty_root = temp_root.join("empty-root");
         fs::create_dir_all(&empty_root).expect("create empty root");
@@ -1196,7 +1130,7 @@ mod tests {
                 ("AI_ROUTER_NATIVE_BINARY_ROOT", Some(empty_root_string.as_str())),
             ],
             || {
-                let selection = resolve_llama_embedding_binary().expect("selection");
+                let selection = resolve_llama_binary().expect("selection");
                 assert_eq!(
                     llama_runtime_library_path(&selection),
                     Some(env_root.display().to_string())
@@ -1211,7 +1145,7 @@ mod tests {
     fn llama_runtime_library_path_prefers_prebuilt_runtime_directory() {
         let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let build_root = temp_root.join("build/native/llama.cpp/cuda13.2");
-        let executable = build_root.join("bin/llama-embedding");
+        let executable = build_root.join("bin/llama-server");
         make_executable(&executable);
 
         let runtime_root = temp_root.join("prebuilt-binaries/llama.cpp/b10087/cuda13.2");
@@ -1230,7 +1164,7 @@ mod tests {
                 ),
             ],
             || {
-                let selection = resolve_llama_embedding_binary().expect("selection");
+                let selection = resolve_llama_binary().expect("selection");
                 assert_eq!(
                     llama_runtime_library_path(&selection),
                     Some(runtime_root.display().to_string())
@@ -1245,7 +1179,7 @@ mod tests {
     fn llama_runtime_library_path_infers_parent_of_bin_directory() {
         let temp_root = std::env::temp_dir().join(format!("ai-router-native-{}", Uuid::new_v4()));
         let llama_root = temp_root.join("llama.cpp/cuda13.2");
-        let executable = llama_root.join("bin/llama-embedding");
+        let executable = llama_root.join("bin/llama-server");
         make_executable(&executable);
 
         let empty_root = temp_root.join("empty-root");
@@ -1262,7 +1196,7 @@ mod tests {
                 ),
             ],
             || {
-                let selection = resolve_llama_embedding_binary().expect("selection");
+                let selection = resolve_llama_binary().expect("selection");
                 assert_eq!(
                     llama_runtime_library_path(&selection),
                     Some(llama_root.display().to_string())

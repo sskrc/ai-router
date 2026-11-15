@@ -99,6 +99,15 @@ A1 で AI-Router からチャットの機能を外した版です (記録 [docs/
 - AI-Router のサーバー: `app` の型のトークンの方針が `video-gen`・`mesh-gen` を許す (`index` は許さない。**すでに作ったトークンの方針は、`apply-config` で当て直すまで変わらない**)。`kind: "video"`・`"mesh"` のジョブは、方針が許さないトークンには `403 service_not_allowed` です。行に `router_mode` (`openai` の行だけ) が増えた。
 - **順番 (破壊的)**: v0.4.0 以前の `ai-router-client` は、`ServiceKind` の知らない値 (`video-gen`・`mesh-gen`) を含む `capabilities` を読めない (知らない値を読み飛ばさない)。新しいクライアントは古い AI-Router の答えを読める。**取り込む側 (RAG-System・ai-chat) を先に v0.5.0 に替えてから、AI-Router を入れ替える**。
 
+### v0.5.0 のあとの変更 (まだ Release していない): 埋め込みを常駐から外した
+
+埋め込み (BGE-M3) を、ほかのモデルと同じ規則にしました (記録は [docs/AI/prs/](docs/AI/prs/) の `embedding-not-resident-*`、呼び手への影響は [docs/ai-router.md](docs/ai-router.md#埋め込みを常駐から外したこと-呼び手への影響))。
+
+- 呼び方 (URL・トークン・`POST /v1/embeddings`・`capabilities`) は変わりません。`ai-contract`・`ai-router-client` の型も変わりません。
+- アイドル (600 秒) のあとの最初の `/v1/embeddings` は、モデルを載せ直す分 (数秒) 遅れます。部屋が無いとき、埋め込みの窓も `204` になります。
+- `@sskrc/ai-router-types` の `./arbiter` の `ModelSnapshot` から `resident` が消えます (管理画面が読む型)。
+- **`[arbiter] embedding_mb` は消えました**。AI-Router の設定に残っていると起動しません。消してください。埋め込みサーバーの鍵 (設定 `LLAMA_CPP_EMBEDDING_SERVER_API_KEY`・行の `api_key`) もありません。ローカルの別の `/v1/embeddings` サーバー (素の `llama-server`・Ollama・TEI) は、行として使えません。
+
 Release を作るとき: `pnpm install --frozen-lockfile` のあと `scripts/pack-packages.sh <空のディレクトリ>` が、型の tarball と crate の tarball と `SHA256SUMS` を作ります。タグを打って `gh release create vX.Y.Z <その中の全部>` で上げます。`v0.3.0` を切ったときの手順と確かめは [docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md](docs/AI/prs/ai-router-release-v0.3.0-2026-11-09.md) にあります。
 
 ## 作業記録

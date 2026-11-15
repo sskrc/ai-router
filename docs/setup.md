@@ -144,7 +144,9 @@ AI-Router の設定ファイル (`/etc/ai-router/ai-router.toml`) は、この�
 
 セットアップが自動で作る秘密は、SearXNG の `secret_key` だけです。コンテナの中のインストーラが作り、SearXNG の設定 (`/etc/ai-router/searxng/config/settings.yml`、0600) にだけ置きます (次のセットアップはそれを保つ。コンテナを作り直すと新しく作るが、失うものは無い)。AI-Router のトークンはデータベースにハッシュだけがあり、秘密は残りません。
 
-埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) は無くなりました。以前のセットアップが残した鍵は、次のセットアップが `<設定名>.secrets.env` とコンテナの写し (`system/setup-secrets.env`) から消します。守りは次の節のとおり、ループバックの番です。
+埋め込みサーバーの鍵 (`LLAMA_CPP_EMBEDDING_SERVER_API_KEY`) は無くなりました。セットアップは鍵を作らず、`<設定名>.secrets.env` もコンテナの写し (`system/setup-secrets.env`) も、もう読み書きしません (以前のセットアップが残したファイルは、使われないまま残ります。要らなければ手で消してください)。守りは次の節のとおり、ループバックの番です。
+
+`[arbiter] embedding_mb` (AI-Router の設定) も消えました。埋め込みのモデルの大きさは、ほかのモデルと同じ実測 (`vram_bytes`) です。設定に残っていると AI-Router が起動しないので、見本を写した設定からは消してください。
 
 ### 埋め込みのサービスの守り
 

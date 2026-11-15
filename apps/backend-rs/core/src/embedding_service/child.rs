@@ -107,7 +107,7 @@ pub(crate) fn record_selection(launch: &Launch, state_dir: Option<&Path>) {
     let (Some(state_dir), Some((selection, probe))) = (state_dir, launch.selection.as_ref()) else {
         return;
     };
-    let record = crate::backend_runtime::LauncherSelection {
+    let record = crate::backend_runtime::LlamaServerSelection {
         component: selection.component.clone(),
         backend: selection.backend.clone(),
         bundle: selection.bundle.clone(),
@@ -116,7 +116,7 @@ pub(crate) fn record_selection(launch: &Launch, state_dir: Option<&Path>) {
         devices: probe.as_ref().map(|probe| probe.devices.clone()).unwrap_or_default(),
         probe: probe.as_ref().map(|probe| if probe.ok { "ok" } else { "failed" }.to_string()),
     };
-    if let Err(error) = crate::backend_runtime::write_launcher_selection(state_dir, &record) {
+    if let Err(error) = crate::backend_runtime::write_llama_server_selection(state_dir, &record) {
         tracing::warn!(%error, "failed to record the llama-server selection");
     }
 }

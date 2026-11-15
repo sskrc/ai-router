@@ -79,9 +79,10 @@ ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/embedding.nft
 ExecStartPre=+/usr/sbin/nft -f ${LOOPBACK_GUARD_DIR}/owner-embedding.nft
 ExecStart=${embedding_service_exec}
 # The service answers at once (llama-server is started by the first request, not
-# here): up is GET /api/ai/status. Run by root (+): the guard lets only root
-# connect to the port.
-ExecStartPost=+/bin/sh -c 'i=0; while [ \$i -lt 60 ]; do if curl -fsS http://127.0.0.1:${embedding_port}/api/ai/status >/dev/null; then exit 0; fi; i=\$((i + 1)); sleep 1; done; echo "embedding service did not become ready" >&2; exit 1'
+# here): up is GET /api/ai/status. Each try is cut at 2 seconds, so a service that
+# accepts and does not answer cannot hold the loop past the 60 tries. Run by root (+):
+# the guard lets only root connect to the port.
+ExecStartPost=+/bin/sh -c 'i=0; while [ \$i -lt 60 ]; do if curl -fsS --max-time 2 http://127.0.0.1:${embedding_port}/api/ai/status >/dev/null; then exit 0; fi; i=\$((i + 1)); sleep 1; done; echo "embedding service did not become ready" >&2; exit 1'
 Restart=always
 RestartSec=5
 # Hardening: it holds no key (its llama-server gets one of its own at every
