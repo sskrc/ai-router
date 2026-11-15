@@ -5,6 +5,7 @@ use crate::testing::{Env, Part, Worker, WIDE_FILES};
 use axum::http::StatusCode;
 use ai_router_core::ai_service_client::mock::{wav_bytes, Behavior, MockEngine};
 use serde_json::json;
+use std::time::Duration;
 
 struct Rig {
     env: Env,
@@ -222,4 +223,12 @@ async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
     assert_eq!((bad.status, bad.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
     let without = r.env.token("without", r#"{"models": ["*"], "services": ["whisper"]}"#);
     assert_eq!(r.env.post_json(&without, "/v1/audio/speech", &[], json!({"model": "voice", "input": "a"})).await.code(), "service_not_allowed");
+}
+
+/// The first piece of the wrapper's reading is given the time of an engine's start besides; no other piece, no other engine.
+#[test]
+fn only_the_first_piece_of_the_wrappers_reading_is_given_the_time_of_a_start() {
+    assert_eq!(super::piece_timeout(true, 0), Duration::from_secs(240));
+    assert_eq!(super::piece_timeout(true, 1), super::PIECE_TIMEOUT);
+    assert_eq!((super::piece_timeout(false, 0), super::piece_timeout(false, 3)), (super::PIECE_TIMEOUT, super::PIECE_TIMEOUT));
 }

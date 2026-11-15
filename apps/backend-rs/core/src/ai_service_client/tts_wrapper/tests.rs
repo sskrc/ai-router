@@ -77,12 +77,14 @@ async fn a_hostile_list_of_speakers_is_cut_and_checked() {
     mock.set(WrapperBehavior { hostile_speakers: true, coeiroink_speakers: 0, ..Default::default() });
     mock.start_voicevox();
     let voices = wrapper(&mock, None).voices(QUICK).await.unwrap();
-    assert_eq!(ids(&voices), ["voicevox.3", "voicevox.7"], "{voices:?}");
+    assert_eq!(ids(&voices), ["voicevox.3", "voicevox.7", "voicevox.10"], "{voices:?}: a style with nothing to show (9) is left out");
     for voice in &voices {
         assert!(voice.name.chars().count() <= 64, "{}", voice.name);
-        assert!(!voice.name.chars().any(|ch| ch.is_control() || ch == '\u{202e}'), "{:?}", voice.name);
+        assert!(!voice.name.chars().any(|ch| is_unseen(ch) || ch == '\u{202e}'), "{:?}", voice.name);
+        assert_eq!(voice.name, voice.name.trim());
     }
-    assert!(voices.iter().all(|voice| voice.name == "あ".repeat(64)), "{voices:?}");
+    assert_eq!(voices[2].name, "padded", "an empty speaker's name leaves the style's, trimmed");
+    assert!(voices[..2].iter().all(|voice| voice.name == "あ".repeat(64)), "{voices:?}");
 }
 
 /// A list that is not a list, or is too large, is an error and not voices.
@@ -197,7 +199,7 @@ async fn a_reading_is_a_wav_from_tts() {
 async fn a_voice_must_be_of_the_form_and_the_request_is_checked_first() {
     let mock = MockTtsWrapper::start().await;
     let wrapper = wrapper(&mock, None);
-    for voice in ["voicevox:3", "voicevox.", "voicevox.-1", "voicevox.+3", "voicevox.3a", "voicevox.99999999999", "voicevox.4294967296", "coeiroink.3.4", "VOICEVOX.3", "../x", "voicevox.３", "voicevox. 3", "other.3", ""] {
+    for voice in ["voicevox:3", "voicevox.", "voicevox.-1", "voicevox.+3", "voicevox.0003", "voicevox.00", "coeiroink.007", "voicevox.3a", "voicevox.99999999999", "voicevox.4294967296", "coeiroink.3.4", "VOICEVOX.3", "../x", "voicevox.３", "voicevox. 3", "other.3", ""] {
         let error = wrapper.speech(&reading("あ", voice), QUICK).await.unwrap_err();
         assert!(is_voice_refusal(&error), "{voice}: {error}");
     }
@@ -209,12 +211,19 @@ async fn a_voice_must_be_of_the_form_and_the_request_is_checked_first() {
     }
     assert_eq!(mock.requests("/tts"), 0, "nothing of the above was sent");
 
+    // Only a 404 that says the style is not there is the voice's refusal.
     mock.set(WrapperBehavior { unknown_style: Some(9), ..Default::default() });
     let error = wrapper.speech(&reading("あ", "voicevox.9"), QUICK).await.unwrap_err();
-    assert!(is_voice_refusal(&error) && error.contains("422"), "{error}");
+    assert!(is_voice_refusal(&error) && error.contains("404") && error.contains("style"), "{error}");
+    for status in [422, 404, 400, 500, 503] {
+        mock.set(WrapperBehavior { tts_status: Some(status), ..Default::default() });
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        assert!(!is_voice_refusal(&error) && error.starts_with(&format!("HTTP {status}")), "{status}: {error}");
+    }
+    assert!(says_no_style("HTTP 404: Style 5 not found") && !says_no_style("HTTP 404: unknown engine") && !says_no_style("HTTP 422: style"));
 
-    assert!(is_voicevox_voice("voicevox.0") && is_voicevox_voice("voicevox.4294967295"));
-    for id in ["coeiroink.3", "voicevox.", "voicevox.x", "voicevox.+3", "voicevox:3", "voicevox.4294967296", "voicevox.03x"] {
+    assert!(is_voicevox_voice("voicevox.0") && is_voicevox_voice("voicevox.10") && is_voicevox_voice("voicevox.4294967295"));
+    for id in ["coeiroink.3", "voicevox.", "voicevox.x", "voicevox.+3", "voicevox.0003", "voicevox.00", "voicevox:3", "voicevox.4294967296", "voicevox.03x"] {
         assert!(!is_voicevox_voice(id), "{id}");
     }
 }
@@ -271,4 +280,33 @@ async fn the_router_writes_the_credits_and_leaves_the_terms_to_the_caller() {
     assert_eq!(credits[1], ("COEIROINK", Some("https://coeiroink.com/")));
     assert!(credits[2].0.contains("terms of use") && credits[2].0.contains("responsible") && credits[2].1.is_none());
     assert!(mock.seen().is_empty(), "the wrapper has no about: nothing is asked");
+}
+
+/// A text for people has none of the characters that are not seen (Cc, Zl, Zp, Cf), is trimmed, and is cut.
+#[test]
+fn a_text_for_people_is_cleaned_trimmed_and_cut() {
+    assert_eq!(clip("  Speaker \u{2028}1\u{00ad}\u{061c}\u{2066}\u{e0041}\u{200b}\u{feff}\u{7}  ", 64), "Speaker 1");
+    assert_eq!(clip("\u{2028}\u{2029}\u{061c}  \t", 64), "");
+    assert_eq!(clip("abc de", 4), "abc", "cut, then trimmed again");
+    assert_eq!(clip("あいう", 2), "あい");
+}
+
+/// COEIROINK that cannot be listed (a wrapper with no COEIROINK) takes no voice from VOICEVOX's: they are the
+/// answer while they can be had (VOICEVOX runs, or was listed once); only when neither gives a voice, the
+/// failure is.
+#[tokio::test]
+async fn a_wrapper_without_coeiroink_still_gives_voicevoxs_voices() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    mock.set(WrapperBehavior { coeiroink_fails: true, ..Default::default() });
+    // Neither: VOICEVOX does not run and was never listed.
+    assert_eq!(wrapper.voices(QUICK).await.unwrap_err(), "HTTP 500");
+    assert_eq!(mock.voicevox_starts(), 0);
+    // VOICEVOX runs: its voices are the answer.
+    mock.start_voicevox();
+    let voices = wrapper.voices(QUICK).await.unwrap();
+    assert_eq!(ids(&voices), ["voicevox.1", "voicevox.2", "voicevox.11", "voicevox.12", "voicevox.21", "voicevox.22"]);
+    // It stops: the list that was remembered is.
+    wrapper.unload(QUICK).await.unwrap();
+    assert_eq!(wrapper.voices(QUICK).await.unwrap(), voices);
 }

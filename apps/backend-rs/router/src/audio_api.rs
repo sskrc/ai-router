@@ -45,10 +45,22 @@ const ENGINE_WAIT: Duration = Duration::from_secs(600);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(3600);
 /// How long one piece of a reading may take.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
+/// What the first piece of a reading by the wrapper is given more: its call may start VOICEVOX (or both
+/// engines), which takes up to 120 seconds, and the synthesis comes after.
+const WRAPPER_START_ALLOWANCE: Duration = Duration::from_secs(120);
 /// How long the engine may take to list its voices.
 const VOICES_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most characters one reading takes (OpenAI's own limit).
 pub const SPEECH_INPUT_MAX_CHARS: usize = 4096;
+/// How long piece `index` of a reading may take: the first piece of the wrapper's is given the time of
+/// an engine's start besides; every other piece, and every other engine, [`PIECE_TIMEOUT`].
+fn piece_timeout(wrapper: bool, index: usize) -> Duration {
+    match wrapper && index == 0 {
+        true => PIECE_TIMEOUT + WRAPPER_START_ALLOWANCE,
+        false => PIECE_TIMEOUT,
+    }
+}
+
 /// The route of a transcription takes a body as large as a file may be.
 pub fn transcription_body_limit(state: &AppState) -> usize {
     state.files.config().max_file_bytes() as usize + (1 << 20)
@@ -180,10 +192,11 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
         }
     };
     let mut sounds = Vec::new();
-    for piece in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS) {
+    let wrapper = matches!(service, SpeechEngine::Wrapper(_));
+    for (index, piece) in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS).into_iter().enumerate() {
         let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
-        // What the wrapper's engine does not know of a voice is the caller's mistake (`unknown_voice`), not the engine's failure.
-        let sound = service.speech(&request, PIECE_TIMEOUT).await.map_err(|error| match tts_wrapper::is_voice_refusal(&error) {
+        // A style the wrapper says is not there is the caller's mistake (`unknown_voice`), not the engine's failure.
+        let sound = service.speech(&request, piece_timeout(wrapper, index)).await.map_err(|error| match tts_wrapper::is_voice_refusal(&error) {
             true => invalid("unknown_voice"),
             false => upstream_failed(&call.row, &error),
         })?;

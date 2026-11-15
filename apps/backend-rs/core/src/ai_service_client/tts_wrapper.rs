@@ -13,8 +13,8 @@
 //!   runs, and the last answer is **remembered** (its speakers do not change until its
 //!   version does) and given while it does not run. A reading in a voice of the form
 //!   `voicevox.<number>` goes to the wrapper whether the list has it or not
-//!   ([`is_voicevox_voice`]): it starts VOICEVOX, and the engine's 404/422 is
-//!   [`is_voice_refusal`]. The ids are written `voicevox.3` and `coeiroink.<style>`
+//!   ([`is_voicevox_voice`]): it starts VOICEVOX, and a 404 that says the style is not there is
+//!   [`is_voice_refusal`] (any other failure is the wrapper's). The ids are written `voicevox.3` and `coeiroink.<style>`
 //!   (`Voice.id` has no `:`).
 //! - [`TtsWrapper::about`]: made here, the wrapper has no `about`. The terms of the
 //!   characters are not the router's to judge: it says that they apply, and whose
@@ -82,22 +82,34 @@ pub fn is_voice_refusal(error: &str) -> bool {
 }
 
 /// The wrapper's own name of one of the router's voice ids: `voicevox.3` is `voicevox:3`,
-/// `coeiroink.140` is `coeiroink:140`. Nothing else (a number of up to 10 digits, a `u32`)
-/// is a voice.
+/// `coeiroink.140` is `coeiroink:140`. Nothing else (a number of up to 10 digits that
+/// fits a `u32`, with no leading zero) is a voice.
 fn wrapper_voice(id: &str) -> Option<String> {
     let (engine, number) = id.split_once('.')?;
-    if !matches!(engine, "voicevox" | "coeiroink") || number.is_empty() || number.len() > 10 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+    // One spelling for a number: no sign, no leading zero (`voicevox.3`, never `voicevox.0003`).
+    if !matches!(engine, "voicevox" | "coeiroink") || number.is_empty() || number.len() > 10 || !number.bytes().all(|byte| byte.is_ascii_digit()) || (number.len() > 1 && number.starts_with('0')) {
         return None;
     }
     number.parse::<u32>().ok().map(|number| format!("{engine}:{number}"))
 }
 
-/// A text for people: no control or direction-changing characters, cut.
+/// A character that is not seen and may change what is: Cc (control), Zl/Zp (line and paragraph
+/// separators) and the Cf (format) characters (soft hyphen, Arabic marks, zero-width and direction
+/// marks and isolates, the byte order mark, the language tags, ...).
+fn is_unseen(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch as u32,
+            0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x180E | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+                | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F
+        )
+}
+
+/// A text for people: the unseen characters taken out, the ends trimmed, cut (and trimmed again).
 fn clip(text: &str, max: usize) -> String {
-    text.chars()
-        .filter(|ch| !ch.is_control() && !matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
-        .take(max)
-        .collect()
+    let seen: String = text.chars().filter(|ch| !is_unseen(*ch)).collect();
+    let cut: String = seen.trim().chars().take(max).collect();
+    cut.trim_end().to_string()
 }
 
 #[derive(Deserialize)]
@@ -124,6 +136,12 @@ async fn failure(response: reqwest::Response) -> String {
 fn send_error(error: reqwest::Error) -> String {
     // reqwest's text names the URL: this goes to the logs and may reach a user.
     format!("the voice wrapper did not answer: {}", error.without_url())
+}
+
+/// Whether a failed reply's line (`HTTP 404: <detail>`) says that the style is not there (the wrapper's
+/// 404 for "a COEIROINK style that is not installed"), and not something else that is missing.
+fn says_no_style(said: &str) -> bool {
+    said.starts_with("HTTP 404") && said.to_ascii_lowercase().contains("style")
 }
 
 /// A refused key as a line the screens show (the wrapper's own 401).
@@ -160,7 +178,8 @@ impl Running {
 
 /// The voices of one engine's `GET /speakers` list. `engine` is the id's first word; what the
 /// engine says is cut and checked: a style needs a number that fits a `u32` (it is the id), and
-/// VOICEVOX's sung and frame styles are left out (a reading is `talk`).
+/// VOICEVOX's sung and frame styles are left out (a reading is `talk`), and so is a style with
+/// no name to show (its speaker's and its own are empty once cleaned).
 fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
     let mut seen: HashSet<u32> = HashSet::new();
     let mut voices = Vec::new();
@@ -187,7 +206,8 @@ fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
                 (false, false) => clip(&format!("{who} ({what})"), VOICE_NAME_MAX_CHARS),
                 (false, true) => who.clone(),
                 (true, false) => what,
-                (true, true) => format!("{engine} {id}"),
+                // Nothing to show of it: the voice is left out.
+                (true, true) => continue,
             };
             voices.push(Voice { id: format!("{engine}.{id}"), name, lang: "ja".to_string() });
             if voices.len() >= VOICES_MAX {
@@ -371,9 +391,11 @@ impl TtsWrapper {
                 return Err(refused);
             }
             let said = failure(response).await;
-            // 404: a style that is not installed; 422: a voice or a text the engine will not take.
+            // Only a 404 that says the style is not there is the voice's refusal. A 404 of another
+            // thing (an engine's name, a route) and a 422 (the engine refused the text, or the
+            // reading as a whole) are the wrapper's failures: the caller is not told its voice is wrong.
             return Err(match status.as_u16() {
-                404 | 422 => format!("{VOICE_REFUSED}: {said}"),
+                404 if says_no_style(&said) => format!("{VOICE_REFUSED}: {said}"),
                 _ => said,
             });
         }

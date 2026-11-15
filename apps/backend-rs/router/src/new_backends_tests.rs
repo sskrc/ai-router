@@ -261,10 +261,14 @@ async fn a_reading_by_the_wrapper_is_spoken_in_the_wrappers_words() {
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"), "{voice} ({why}): {}", refused.text());
     }
     assert_eq!(r.tts.requests("/tts"), 3, "the refusals sent the wrapper nothing");
-    // The wrapper does not know a style it is named: the caller's mistake, not the engine's failure.
+    // The wrapper says the style it is named is not there: the caller's mistake, not the engine's failure.
     r.tts.set(WrapperBehavior { unknown_style: Some(77), ..Default::default() });
     let unknown = say(json!({"input": "こんにちは", "voice": "voicevox.77"})).await;
     assert_eq!((unknown.status, unknown.code().as_str()), (StatusCode::BAD_REQUEST, "unknown_voice"));
+    // A text the engine will not take, or any other refusal, is not the voice's fault: the caller is told the engine failed.
+    r.tts.set(WrapperBehavior { tts_status: Some(422), ..Default::default() });
+    let refused = say(json!({"input": "こんにちは", "voice": "voicevox.1"})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
     // A sound that is not one is the engine's failure.
     r.tts.set(WrapperBehavior { not_a_wav: true, ..Default::default() });
     let broken = say(json!({"input": "こんにちは", "voice": "voicevox.1"})).await;

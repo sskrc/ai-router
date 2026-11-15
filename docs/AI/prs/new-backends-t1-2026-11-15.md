@@ -41,3 +41,16 @@ liveness・vram・`gpu_group::unload_service` の分岐は P0a が `own_api::sta
 
 - D (文書の束ね): 規約の注意の本体は `ai-service-protocols.md` の `tts-wrapper` の節の「利用規約は呼び手の責任」。README と `ai-router.md` はここを指す。
 - 実機の確認のとき、`/engines` の `running` が VOICEVOX の起動直後に偽のままで、一覧が出るのが 1 巡 (15 秒) 遅れることがある (起動を呼んだ読み上げのあと)。
+
+## レビューでの直し
+
+レビュー (壊れる欠陥なし・低 6 件) を受けた直し。
+
+1. **404/422 を全部 `unknown_voice` にしない**: 声の形で弾ける分は送る前に弾いてあるので、ラッパーの `404` のうち `detail` に `style` を含むものだけ (`says_no_style`) を声の拒否にした。それ以外の `404`・`422`・`400`・`5xx` は `HTTP <状態>: …` のままで、`audio_api` は `502 upstream_error` にする。模擬の「知らないスタイル」は `404` + `style N is not installed` にし、`tts_status` (別の拒否) を足した。
+2. **`clip`**: 見えない文字 (Cc・Zl/Zp・Cf: 軟ハイフン・U+061C・向きの文字と孤立・幅の無い文字・BOM・タグ文字など) を除き、前後を trim してから切り、もう一度 trim する。名前が空になるスタイル (話者名も空) は声から落とす。
+3. **`wrapper_voice`**: 先頭が 0 の綴り (`voicevox.0003`・`voicevox.00`・`coeiroink.007`) を断る (`voicevox.0` は通る)。
+4. **最初の 1 片の時間切れ**: `audio_api::piece_timeout`。ラッパーの行の**最初の 1 片だけ** 120 秒 + 120 秒 (起動の余裕)。2 片目以降とほかの系統は 120 秒のまま。指示は `voicevox.` の形の声のときだったが、`coeiroink.` の声も VOICEVOX とあわせて起動するので、**ラッパーの行の声は全部**に広げた (声の形でなく行の系統で決める。`coeiroink.` だけ除くほうが良ければ 1 行で戻せる)。
+5. **COEIROINK が無い構成**: 実装は元から、COEIROINK の一覧の失敗を覚えておき、VOICEVOX の声が出せればそれを答えにし、どちらも空のときだけ失敗を返す。直さず、試験 (`a_wrapper_without_coeiroink_still_gives_voicevoxs_voices`: どちらも出ない→失敗・動いている→VOICEVOX の声・止まったあと→写し) を足した。
+6. **許容: `GET /engines` と `GET /speakers?engine=voicevox` の間に VOICEVOX が止まって再起動する**: 間は 2 つの要求だけで、`running` が真だった VOICEVOX が間に止まるのは、ほかの呼び手の `POST /unload` か、`IDLE_UNLOAD_SEC` の自動停止が同時に起きたときだけ。そのとき `/speakers?engine=voicevox` はエンジンを (ラッパーが) 起動して答える。ずれの害は **VOICEVOX が 1 度余分に起動すること** で、次の巡回では `running` が真なら聞き、偽なら聞かない。起動が続くことはない (巡回が起こすのでなく、間に止まって聞くのが重なった 1 回だけ)。避けるには `/speakers` を起動しない形にラッパーを直してもらうしかなく (方針で頼まない)、確かめて聞き直す手は、確かめと聞くの間の窓をなくせない。害が小さいので直さない。
+
+追加の変異 (1 と 3): (1) `says_no_style` を常に真に (404/422 を全部拒否に戻す): `a_voice_must_be_of_the_form…` が落ちた (3) 先頭の 0 の検査を外す: 同じ試験が落ちた。検証は T1 の試験・clippy・`cargo test --workspace` 1 回・doc-links・code-doc-refs (結果は返信のとおり)。

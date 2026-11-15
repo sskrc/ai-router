@@ -45,8 +45,12 @@ pub struct WrapperBehavior {
     pub wrong_content_type: bool,
     /// `/tts` answers a WAV that is not 16 bit.
     pub wide_samples: bool,
-    /// `/tts` does not know this style number (`422`).
+    /// `/tts` does not know this style number (`404`, "style ... is not installed").
     pub unknown_style: Option<u32>,
+    /// `/tts` answers this status for a text it will not take, with a detail that is not about a style.
+    pub tts_status: Option<u16>,
+    /// `GET /speakers?engine=coeiroink` is `500` (a wrapper with no COEIROINK).
+    pub coeiroink_fails: bool,
     /// `/engines` is `500`.
     pub engines_fail: bool,
     /// `/health` says `{"ok": false}`.
@@ -66,6 +70,8 @@ impl Default for WrapperBehavior {
             wrong_content_type: false,
             wide_samples: false,
             unknown_style: None,
+            tts_status: None,
+            coeiroink_fails: false,
             engines_fail: false,
             unwell: false,
         }
@@ -163,6 +169,10 @@ fn voicevox_list(behavior: &WrapperBehavior) -> Vec<Value> {
                 {"name": "sung", "id": 6000, "type": "sing"},
                 {"name": "also fine", "id": 7, "type": "talk"}
             ]}),
+            json!({"engine": "voicevox", "name": " \u{061c} ", "styles": [
+                {"name": "\u{e0041}\u{2029}", "id": 9, "type": "talk"},
+                {"name": "  padded  ", "id": 10, "type": "talk"}
+            ]}),
             json!({"engine": "voicevox", "name": 5, "styles": "not a list"}),
             json!("not an object"),
         ];
@@ -200,6 +210,9 @@ async fn speakers(State(server): State<Arc<Server>>, Query(query): Query<HashMap
         list.extend(voicevox_list(&behavior));
     }
     if matches!(engine, None | Some("coeiroink")) {
+        if behavior.coeiroink_fails {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         list.extend(coeiroink_list(&behavior));
     }
     Json(list).into_response()
@@ -222,7 +235,10 @@ async fn tts(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Resp
         _ => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "invalid voice"}))).into_response(),
     }
     if style.is_some() && style == behavior.unknown_style {
-        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "unknown style"}))).into_response();
+        return (StatusCode::NOT_FOUND, Json(json!({"detail": format!("style {} is not installed", style.unwrap_or_default())}))).into_response();
+    }
+    if let Some(status) = behavior.tts_status {
+        return (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"detail": "the engine refused it"}))).into_response();
     }
     let wav = |bytes: Vec<u8>, content_type: &'static str| ([("content-type", content_type)], bytes).into_response();
     if behavior.not_a_wav {
