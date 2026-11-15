@@ -1,5 +1,26 @@
 # AI-Router: 残り (2026-11-02)
 
+> 2026-11-15: **AI-Router の側の写しとして `done/` に移した。** この文書は RAG-System の同じ名前の文書の写しで、D2 (リポジトリを分ける) の AI-Router の側は済んでいる: リポジトリ `sskrc/ai-router` は 2026-11-02 に作られ ([repo-split-2026-11-02.md](../../prs/repo-split-2026-11-02.md))、そのあと v0.1.0〜v0.5.0 を Release した。D2 の手順の段 1 の残り・段 5 (RAG-System を AI-Router の成果に向ける) は **RAG-System のリポジトリの変更**で、RAG-System の側の同名の文書が持つ (ここは動かさない)。以下は書いた日の決めと事実で、直していない。
+>
+> 今の AI-Router の事実で見た、各行の行き先 (2026-11-15):
+>
+> | 行 | 行き先 |
+> | --- | --- |
+> | D2 | 済 (AI-Router の側)。RAG-System の側は RAG-System の文書 |
+> | C3-実機 (メディアのツール・`ask_user`・Web 検索・MCP のカード) | **チャットは ai-chat へ移った**。ai-chat の文書が持つ (AI-Router の Web 検索のサービスの口は ai-router-web-search-2026-11-07.md で済) |
+> | C5-実機 (`./async-setup.sh --dev` の全体・管理画面・音楽と画像の生成) | インストーラは AI-Router 専用になった。[installer-remaining-2026-11-07.md](../open/installer-remaining-2026-11-07.md) の I-1〜I-4 と [ai-router-remaining-2026-11-15.md](../open/ai-router-remaining-2026-11-15.md) の RM8 |
+> | S (関門-1〜4・MCP の uid・`read_header`・許可ホストの検査) | [ai-router-security-fixes-remaining-2026-11-02.md](../open/ai-router-security-fixes-remaining-2026-11-02.md) (2026-11-15 に各行を今の事実で見直した) |
+> | 持ち越し: `verify_before_destructive`・`host_tool_call` の `null`・文書の添付の 6,000 字・`transcript_append`・MCP の読むツールの並列 | **チャットのハーネスの話で、ai-chat へ移った**。AI-Router には無い |
+> | 持ち越し: `Settings` の AI の行 | **済**: [dead-code-rag-system-remnants-2026-11-15.md](../../prs/dead-code-rag-system-remnants-2026-11-15.md) で `Settings` の表ごと消えた |
+> | 持ち越し: 字幕の翻訳の 503 の文 | RAG-System の `api/subtitle_translate.rs` の話 (RAG-System の文書) |
+> | 持ち越し: `StoredFile`・`SessionToken` の型が 2 つ | **済**: `StoredFile` は `router/client/src/files.rs` の 1 つだけ (`rg` で確かめた) |
+> | 実機: SDK (Claude Code・OpenAI SDK) の互換 | [ai-router-remaining-2026-11-15.md](../open/ai-router-remaining-2026-11-15.md) RM6 |
+> | 実機: 公式の MCP サーバーとの相互運用・Node 18 の SDK | SDK (`ai-router-sdk-ts`) は ai-chat へ移った (AI-Router の `apps/` に無い)。ai-chat の文書が持つ |
+> | 実機: 枠が 1 の行で 2 人 | RM7 |
+> | 実機: realesrgan・音楽・画像の生成 | RM8 |
+> | 実機: AI ノード (`RAG_NODE_ROLE=ai`) | ゲートウェイごと廃止 (2026-11-01 R7)。無い |
+> | 実機: 画面を人が操作する確認 | 管理画面は [installer-remaining-2026-11-07.md](../open/installer-remaining-2026-11-07.md)。チャットの画面は ai-chat |
+
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
 元の方針 (済んだ段と設計): [ai-router-2026-11-01.md](../done/ai-router-2026-11-01.md)。プロンプト: [ai-router-sonnet-prompts-2026-11-01.md](../done/ai-router-sonnet-prompts-2026-11-01.md)。調査: [ai-router-current-state-2026-11-01.md](../../research/done/ai-router-current-state-2026-11-01.md)。

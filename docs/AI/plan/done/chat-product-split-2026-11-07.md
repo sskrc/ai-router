@@ -343,7 +343,7 @@ LLM の口は写さない。約 5,100 行 (`llm` 2,396・`openai_compat` 1,364�
 
 ### 写す基盤
 
-基盤は、RAG-System を分けたときの決めごと ([ai-router-remaining-2026-11-02.md](../open/ai-router-remaining-2026-11-02.md) の D2 の (3)) と同じく、写してそれぞれのリポジトリで直す。対象は `env`・`http`・`process`・`scratch`・`converter`・`converter_sandbox`・`convert_broker`・`egress_proxy`・`config`・`data_dir`・`language`・`util`・`setup_constants` のうち、チャットが使う分である。ずれて困るもの (`converter`・`scratch`・`http`・`egress_proxy`) には、同じ形の試験を両方のリポジトリに置く (D2 の `http` と同じ)。
+基盤は、RAG-System を分けたときの決めごと ([ai-router-remaining-2026-11-02.md](ai-router-remaining-2026-11-02.md) の D2 の (3)) と同じく、写してそれぞれのリポジトリで直す。対象は `env`・`http`・`process`・`scratch`・`converter`・`converter_sandbox`・`convert_broker`・`egress_proxy`・`config`・`data_dir`・`language`・`util`・`setup_constants` のうち、チャットが使う分である。ずれて困るもの (`converter`・`scratch`・`http`・`egress_proxy`) には、同じ形の試験を両方のリポジトリに置く (D2 の `http` と同じ)。
 
 ### 分ける手順
 

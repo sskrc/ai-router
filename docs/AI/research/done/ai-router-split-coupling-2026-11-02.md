@@ -1,5 +1,7 @@
 # D2 の前に分かった、RAG-System と AI-Router のつながり (2026-11-02)
 
+> 2026-11-15: **この調査から出た修正は全部入ったので、`done/` に移した (AI-Router の側の写し)。** 測ったのは分ける前の RAG-System の木 (`pre-ai-router-split-2026-11-02`) の事実で、直し方は D2 の段 1〜4 で入った: `fs` が AI の部品を読む形は切れ、リポジトリは分かれ ([repo-split-2026-11-02.md](../../prs/repo-split-2026-11-02.md))、`Settings` の AI の行・ハーネス・`loop_tests/`・`aiApi`/`userJobs`/`chatTools`/`hostTools` の生成物の書き手は、その後のチャットの分割と名残の削除で、AI-Router から消えたか ai-chat へ移った。RAG-System の側の同名の文書の扱いは RAG-System の側が決める (ここは動かさない)。以下は書いた日の事実で、直していない。
+
 > 注 (2026-11-15): ui-kit (`sskrc/ui-kit`・`@sskrc/ui-kit`) は **2026-11-14 に解体した** ([ui-kit-dissolution-2026-11-14.md](../../plan/open/ui-kit-dissolution-2026-11-14.md))。ai-chat の chat-ui は自己完結し (`--chat-*` の色と自分のソースだけ)、AI-Router の管理画面・RAG-System も自分の部品を持つ。`sskrc/ui-kit` はアーカイブした (読み取り専用)。以下の ui-kit の記述は、書いた日の決めと事実で、直していない。
 
 D2 (リポジトリを分ける) の段 1 を始めて測ったこと。**事実だけで、直し方は書かない** (直し方は [ai-router-remaining-2026-11-02.md](../../plan/open/ai-router-remaining-2026-11-02.md) の D2 と、記録 [ai-router-split-2026-11-02.md](../../prs/ai-router-split-2026-11-02.md))。数えたのは始点 `04eb7ba4` の木 (`pre-ai-router-split-2026-11-02`) から。

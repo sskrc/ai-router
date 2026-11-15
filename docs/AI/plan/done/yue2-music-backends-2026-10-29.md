@@ -1,5 +1,7 @@
 # 音楽生成を YuE2 単体と YuE2-Turbo の 2 つで動かし、楽譜・手直し・カバーを通す (2026-10-29)
 
+> 2026-11-15: **AI-Router の側の写しとして、B1〜B10 が ✅ のものを `done/` に移した。** B0 (別の PC を用意する、利用者の作業) と B11 (本物のエンジンでの確認) は未なので、残りを [yue2-music-backends-remaining-2026-11-15.md](../open/yue2-music-backends-remaining-2026-11-15.md) に分けた。AI-Router の側の実装 (`yue2_turbo.rs`・`music.rs`・`MusicEngine`・模擬のエンジン・取り決めの文書) は B1・B2 の行のとおり入っている。RAG-System の側の同名の文書 (生きている正) は動かさない。
+
 元: [yue2-capabilities-2026-10-29.md](../../research/open/yue2-capabilities-2026-10-29.md) (research。Turbo の API は 9 節)。
 
 この計画は、行わないことにした 2 つの計画の続き。
