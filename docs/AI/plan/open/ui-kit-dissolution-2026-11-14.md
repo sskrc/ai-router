@@ -49,11 +49,11 @@
 | U1d | 訳: ui-kit の訳 36 キーを chat-ui の訳 (`chat.*`) へ | U1b | | | |
 | U1e | 番人の直し: `chatThemeContract`・`packageBoundary`・`sourceGraph`・`chatWorkspaceBoundary`・`chatContainerGuard`・`chatContainer`・`locales`・`examples/themeProbe.mjs`。ui-kit の試験 26 ファイルのうち残すものを写す | U1c・U1d | ★ | | |
 | U1f | `@sskrc/ui-kit` への依存を chat-ui から消す (`package.json`・`dependencies` の付け替え・`vite.*.config`・`eslint-rules` の写し・`pack-packages.sh` の注)。`pnpm.overrides` と資産の表は U2z まで ai-chat に残る (chat-admin が読む) | U1e | | | |
-| U1g | 実画面: 束 (`@sskrc/chat-ui/bundle`) が単独で動く・G6 の 3 つの配色 (`pnpm check:example`) で AA と「ホストへの漏れ無し」・ダイアログ 3 つの描き先・`<ai-chat>` と React の 2 つの組み込み | U1f | ★ | | dev |
-| U1h | ai-chat の新しい Release (新しい版・全部の版を揃える)。資産の作り直し | U1g | ★ | 🔑 | |
+| U1g | 実画面: 束 (`@sskrc/chat-ui/bundle`) が単独で動く・G6 の 3 つの配色 (`pnpm check:example`) で AA と「ホストへの漏れ無し」・ダイアログ 3 つの描き先・`<ai-chat>` と React の 2 つの組み込み | U1f | ★ | | dev ✅ 2026-11-15 (ai-chat `92867c7`。軽く: plain-html と敵対的な CSS で check 31 件・modalLayerCheck 34 件・3 配色の字の最低 5.28:1。iOS・実機・dev は見ていない) |
+| U1h | ai-chat の新しい Release (新しい版・全部の版を揃える)。資産の作り直し | U1g | ★ | 🔑 | ✅ 2026-11-15 (ai-chat v0.2.0。`34da97c`・タグ・資産 7 つ・再ダウンロードで同じバイト。記録 `ai-chat-release-v0-2-0-2026-11-15.md`。壊れる呼び出し 0・U4b が直すもの 13 項目) |
 | **U2** | **chat-admin を自立させる (ai-chat)** | U1h の後 (同じ作業ツリー) | | | |
 | U2a | 自分に持つものを決める (O2) と、`Dialog`・テーマ・`theme-init.js`・CSS・訳 (`common.close`) を自分のソースにする。`ui-kit` の import を消す | U1h | ★ | | |
-| U2z | ai-chat から ui-kit の資産を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` の行・`vendor-packages.py` の表と試験・`assets-dist.py` の注と試験・CI の 3 つの step と秘密・インストーラの `ASSET_MANIFESTS` とコンテナの組み・README・CLAUDE.md・`docs/setup.md` | U1f・U2a | | | |
+| U2z | ai-chat から ui-kit の資産を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` の行・`vendor-packages.py` の表と試験・`assets-dist.py` の注と試験・CI の 3 つの step と秘密・インストーラの `ASSET_MANIFESTS` とコンテナの組み・README・CLAUDE.md・`docs/setup.md` | U1f・U2a | | | ✅ 2026-11-15 (ai-chat `f9675d0`。利用者の仕事: GitHub の秘密 `UI_KIT_ASSETS_TOKEN` を消す) |
 | **U3** | **AI-Router の管理画面を自立させる (ai-router)** | | | | |
 | U3a | `SelectMenu` の 15 か所の使い方を確かめ、自分に持つものを決める (O2-3)。`Dialog`・テーマ・`theme-init.js`・CSS・訳・`randomUUID` を自分のソースにする。`ui-kit` の import を消す | なし | ★ | | |
 | U3z | AI-Router から ui-kit の資産を消す: `ui-kit-assets.manifest.json`・`vendor/ui-kit/`・`pnpm.overrides` (直下)・`vendor-packages.py` の表と試験・`assets-dist.py`・CI の 2 か所の step と秘密・`setup/host/50-payload.sh`・`setup/container/{20,60}`・README・CLAUDE.md。`chat/` (凍結の写し) は A1 (chat-product-split) で消えていること | U3a・A1 | | | |
