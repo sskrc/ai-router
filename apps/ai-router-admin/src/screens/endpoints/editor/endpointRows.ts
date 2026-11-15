@@ -9,7 +9,7 @@ import type { AiServiceKind, BackendRow, RowField } from './kinds';
 /** Fields a row may carry besides service/url/group/key/id (every row has those). */
 const OPTIONAL_FIELDS: readonly RowField[] = [
     'model', 'label', 'temperature', 'context_length', 'images', 'confirm_reads', 'thinking', 'thinking_level',
-    'thinking_levels', 'thinking_wire', 'max_parallel', 'benchmark',
+    'thinking_levels', 'thinking_wire', 'max_parallel',
 ];
 
 /** What changing a row's service did besides the service itself: the screen shows each one. */

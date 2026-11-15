@@ -96,8 +96,8 @@ class DeviceStatusApiTests(unittest.TestCase):
         return fakes
 
     def test_each_family_reports_and_loads_only_its_own_model(self):
-        # AR-104: a process is one family by construction; the benchmark's
-        # ensure_loaded made the OCR process load InsightFace and the face
+        # AR-104: a process is one family by construction; an
+        # ensure_loaded once made the OCR process load InsightFace and the face
         # process YomiToku.
         fakes = self.runtimes()
         for family, part in (("yomitoku", OCR), ("face", FACE), ("clip", CLIP)):
@@ -106,7 +106,7 @@ class DeviceStatusApiTests(unittest.TestCase):
             # Whether the model is in memory is said at the top level too.
             self.assertEqual(payload, {"status": "ok", **part, "loaded": False, "vram_bytes": None}, family)
             client.get("/api/ai/status?ensure_loaded=true&device=cuda:1")
-            # A plain status poll does not load; the benchmark's warmup does,
+            # A plain status poll does not load; ensure_loaded does,
             # with the OCR device the backend sent.
             self.assertEqual(fakes[family].status_calls, [(False, None), (True, "cuda:1")], family)
         for family, fake in fakes.items():

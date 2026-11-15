@@ -4,7 +4,7 @@
 //! YuE2-Turbo server (`yue2-turbo`, its own API).
 //!
 //! The two differ in what they are asked and how their jobs end. Everything
-//! above this module — the user's job, the chat's tools, the benchmark —
+//! above this module — the user's job, the chat's tools —
 //! works with one [`MusicEngine`] and never looks at which it is: the
 //! family of the row picks it here, once.
 

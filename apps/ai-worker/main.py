@@ -550,8 +550,7 @@ def create_app(family: str) -> FastAPI:
 
     def changes_what_is_held(request: Request) -> Optional[bool]:
         """Whether the request can load the model (True) or unload it (False),
-        or neither (None): a status poll loads only when it asks (the
-        benchmark's warmup)."""
+        or neither (None): a status poll loads only when it asks."""
         path = request.url.path
         if path == "/api/ai/unload":
             return False
@@ -594,7 +593,7 @@ def create_app(family: str) -> FastAPI:
     async def get_status(ensure_loaded: bool = False, device: Optional[str] = None):
         """The state of this family's model. A plain status poll must not
         force the model into memory — it would defeat the idle unloader;
-        ``ensure_loaded=true`` (the start-up benchmark) loads it, on `device`
+        ``ensure_loaded=true`` loads it, on `device`
         for the OCR (the backend's setting)."""
         try:
             payload = await asyncio.to_thread(runtime_of().status, ensure_loaded, device)

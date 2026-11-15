@@ -1,5 +1,5 @@
 //! How whisper.cpp runs here, read from the environment in one place. The
-//! index worker, the whisper service and the startup benchmark run it with
+//! index worker and the whisper service run it with
 //! the same model, binaries and parameters; each used to read the variables
 //! itself, with defaults written out three times (AR-39).
 

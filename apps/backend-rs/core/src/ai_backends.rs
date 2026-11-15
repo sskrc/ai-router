@@ -3,10 +3,9 @@
 //!
 //! The screen used to decide by the service's name which fields a row shows
 //! (a key for `openai`, a model for the three LLM families), and the backend
-//! decided the same things again in its own places (which fields a row keeps,
-//! which rows are measured). [`traits`] is the one table: the screen draws a
-//! row from it, [`crate::config::normalize_ai_endpoints`] keeps the fields it
-//! names, and the benchmark asks it what a row is measured by default. A
+//! decided the same things again in its own places (which fields a row
+//! keeps). [`traits`] is the one table: the screen draws a row from it, and
+//! [`crate::config::normalize_ai_endpoints`] keeps the fields it names. A
 //! field added to the rows is a [`RowField`] and a line in the family's list
 //! ([`llm_row_fields`] for the LLM families).
 //!
@@ -46,8 +45,6 @@ pub enum RowField {
     ThinkingWire,
     /// How many calls the row takes at once (L).
     MaxParallel,
-    /// Whether the dashboard measures the row (X).
-    Benchmark,
     /// `image-gen`: images per request, and the longest side (N).
     MaxImages,
     MaxImageSide,
@@ -99,9 +96,6 @@ pub struct ServiceTraits {
     /// does is [`Self::unloads`], which an `openai` row's `router_mode` changes
     /// (new-backends-l1-2026-11-15.md).
     pub can_unload: bool,
-    /// Measured unless the admin turns it off (a row on a hosted API is not,
-    /// whatever this says: it would be billed).
-    pub benchmark_by_default: bool,
     /// What its rows can be assigned to.
     pub purposes: Vec<Purpose>,
     /// The group of a row whose admin left it blank.
@@ -160,7 +154,6 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 fields: llm_row_fields(provider),
                 can_pull: provider.pulls_models(),
                 can_unload: provider.unloads(),
-                benchmark_by_default: true,
                 purposes: vec![Purpose::Chat, Purpose::Caption, Purpose::SubtitleTranslation],
                 default_group: crate::config::default_llm_group(provider).to_string(),
                 thinking_wires: provider.thinking_wires().to_vec(),
@@ -171,37 +164,30 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
         }
         // A service of the AI services' protocols (docs/ai-service-protocols.md):
         // one model, loaded on use and let go of by `/api/ai/unload`. Not
-        // assigned: every row of it is used. The generators are heavy and
-        // measured only when the admin says.
+        // assigned: every row of it is used.
         family => {
-            let benchmark_by_default = !matches!(
-                family,
-                Family::ImageGen | Family::MusicGen | Family::Yue2Turbo | Family::Embedding | Family::TtsWrapper | Family::Triposr | Family::Hyperflow
-            );
             ServiceTraits {
                 service: spec.name.clone(),
                 family,
                 fields: match family {
-                    Family::ImageGen => vec![RowField::Benchmark, RowField::MaxImages, RowField::MaxImageSide, RowField::LicenseNote],
+                    Family::ImageGen => vec![RowField::MaxImages, RowField::MaxImageSide, RowField::LicenseNote],
                     // The longest piece holds for an engine that makes the
                     // length it is asked (`length: "duration"`); YuE2's
                     // follows its lyrics and is not cut.
-                    Family::MusicGen => vec![RowField::Benchmark, RowField::MaxDuration, RowField::LicenseNote],
-                    Family::Yue2Turbo => vec![RowField::Benchmark, RowField::LicenseNote],
-                    // The three engines of new-backends-2026-11-15.md. The wrapper is
-                    // measured when the admin says (it starts its engines on demand);
-                    // TripoSR and HyperFlow are not measured at all, and a call of
-                    // either is one at a time whatever the admin says (the engine's
-                    // lock, the one job at a time).
-                    Family::TtsWrapper => vec![RowField::Benchmark, RowField::LicenseNote],
+                    Family::MusicGen => vec![RowField::MaxDuration, RowField::LicenseNote],
+                    Family::Yue2Turbo => vec![RowField::LicenseNote],
+                    // The three engines of new-backends-2026-11-15.md. A call of
+                    // TripoSR or HyperFlow is one at a time whatever the admin says
+                    // (the engine's lock, the one job at a time).
+                    Family::TtsWrapper => vec![RowField::LicenseNote],
                     Family::Triposr => vec![RowField::LicenseNote],
                     Family::Hyperflow => vec![RowField::LicenseNote, RowField::MaxDuration],
-                    Family::Separation => vec![RowField::Benchmark, RowField::AllowedModels],
+                    Family::Separation => vec![RowField::AllowedModels],
                     // The model it serves, in the admin's words (what a reply says it
                     // was made by), and how many calls its server takes at once
-                    // (`--parallel`). Not measured by the dashboard.
+                    // (`--parallel`).
                     Family::Embedding => vec![RowField::Model, RowField::MaxParallel],
-                    _ => vec![RowField::Benchmark],
+                    _ => Vec::new(),
                 },
                 can_pull: false,
                 // YuE2-Turbo keeps its weights on the device and has no way
@@ -209,7 +195,6 @@ pub fn traits(service: &str) -> Option<ServiceTraits> {
                 // embedding service does, as the others of the protocols do
                 // (`POST /api/ai/unload`).
                 can_unload: !matches!(family, Family::Yue2Turbo),
-                benchmark_by_default,
                 purposes: Vec::new(),
                 default_group: DEFAULT_AI_ENDPOINT_GROUP.to_string(),
                 thinking_wires: Vec::new(),
@@ -246,7 +231,7 @@ fn llm_row_fields(provider: LlmProvider) -> Vec<RowField> {
     if provider.has_router_mode() {
         fields.push(RouterMode);
     }
-    fields.extend([MaxParallel, Benchmark]);
+    fields.push(MaxParallel);
     fields
 }
 
@@ -261,20 +246,6 @@ pub fn speaks_own_api(service: &str) -> bool {
 /// Every service's line, in the list's order.
 pub fn all_traits() -> Vec<ServiceTraits> {
     ai_services::names().iter().filter_map(|name| traits(name)).collect()
-}
-
-/// Whether the dashboard measures `row` when its admin did not say: what its
-/// service says, and never a row on a hosted API, which bills each call and
-/// whose timings say more of the network than of the model.
-pub fn benchmark_by_default(row: &AiEndpoint) -> bool {
-    traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark) && traits.benchmark_by_default)
-        && row_reach(&row.url) != RowReach::HostedApi
-}
-
-/// Whether the dashboard measures `row`: the admin's switch, else
-/// [`benchmark_by_default`]. The one place that decides (X1).
-pub fn benchmarks(row: &AiEndpoint) -> bool {
-    traits(&row.service).is_some_and(|traits| traits.takes(RowField::Benchmark)) && row.benchmark.unwrap_or_else(|| benchmark_by_default(row))
 }
 
 /// What each use goes to, by row id: the chat's one default row, and the
@@ -403,14 +374,14 @@ mod tests {
         assert!(line("openai").takes(RowField::Images) && line("openai").takes(RowField::Temperature));
         assert!(!line("anthropic").takes(RowField::Temperature));
         assert_eq!(line("anthropic").default_group, "cloud");
-        assert_eq!(line("whisper").fields, [RowField::Benchmark]);
+        assert!(line("whisper").fields.is_empty());
         assert!(line("image-gen").takes(RowField::MaxImageSide) && line("image-gen").takes(RowField::MaxImages) && !line("image-gen").takes(RowField::MaxDuration));
         assert!(line("music-gen").takes(RowField::MaxDuration) && line("music-gen").takes(RowField::LicenseNote) && !line("music-gen").takes(RowField::MaxImages));
         assert!(line("yomitoku").can_unload && line("yomitoku").purposes.is_empty());
         assert!(line("ollama").serves(Purpose::Chat) && !line("clip").serves(Purpose::Chat));
         assert!(traits("nope").is_none());
-        assert!(line("image-gen").purposes.is_empty() && !line("image-gen").benchmark_by_default);
-        assert!(line("kokoro").purposes.is_empty() && line("kokoro").benchmark_by_default, "a service of the protocols is used, not assigned");
+        assert!(line("image-gen").purposes.is_empty());
+        assert!(line("kokoro").purposes.is_empty(), "a service of the protocols is used, not assigned");
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 2);
     }
@@ -421,14 +392,14 @@ mod tests {
     fn the_llm_families_take_their_fields_in_order() {
         use RowField::*;
         let fields = |service: &str| traits(service).unwrap().fields;
-        assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel, Benchmark]);
-        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, RouterMode, MaxParallel, Benchmark]);
-        assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel, Benchmark]);
+        assert_eq!(fields("ollama"), [Model, Label, Temperature, ContextLength, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, MaxParallel]);
+        assert_eq!(fields("openai"), [Model, Label, Temperature, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, RouterMode, MaxParallel]);
+        assert_eq!(fields("anthropic"), [Model, Label, ContextLength, Images, ConfirmReads, Thinking, ThinkingLevel, ThinkingLevels, ThinkingWire, MaxParallel]);
         assert_eq!((traits("ollama").unwrap().default_group, traits("openai").unwrap().default_group), ("gpu1".to_string(), "cloud".to_string()));
     }
 
     /// An embedding row names its model and the calls its server takes at
-    /// once and nothing else; it is not measured by the dashboard, can be
+    /// once and nothing else; it can be
     /// unloaded (its service is asked, like the others), and shares its group
     /// with other services, unlike a service that has no way to let its model
     /// go. A row on the CPU is a row of a group of its own: the group is the
@@ -439,15 +410,14 @@ mod tests {
         assert_eq!(line.family, Family::Embedding);
         assert_eq!(line.fields, [RowField::Model, RowField::MaxParallel]);
         let any_row = AiEndpoint::new("embedding", "http://127.0.0.1:6900", "gpu1");
-        assert!(line.can_unload && line.unloads(&any_row) && !line.needs_group_alone(&any_row) && !line.benchmark_by_default && line.purposes.is_empty());
+        assert!(line.can_unload && line.unloads(&any_row) && !line.needs_group_alone(&any_row) && line.purposes.is_empty());
         assert_eq!(line.url_example, "http://127.0.0.1:6900");
         assert!(traits("yue2-turbo").unwrap().needs_group_alone(&AiEndpoint::new("yue2-turbo", "http://10.0.0.5:9000", "gpu1")));
         let rows = table(serde_json::json!([
-            {"service": "embedding", "url": "http://127.0.0.1:6900/", "group": "gpu1", "model": " bge-m3 ", "max_parallel": 4, "label": "x", "benchmark": true},
+            {"service": "embedding", "url": "http://127.0.0.1:6900/", "group": "gpu1", "model": " bge-m3 ", "max_parallel": 4, "label": "x"},
             {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "gemma"},
         ]));
-        assert_eq!((rows[0].model.as_deref(), rows[0].max_parallel, rows[0].label.as_deref(), rows[0].benchmark), (Some("bge-m3"), Some(4), None, None));
-        assert!(!benchmarks(&rows[0]), "the dashboard does not measure an embedding server");
+        assert_eq!((rows[0].model.as_deref(), rows[0].max_parallel, rows[0].label.as_deref()), (Some("bge-m3"), Some(4), None));
         let mut errors = Vec::new();
         crate::config::check_ai_endpoints(&rows, &mut errors);
         assert!(errors.is_empty(), "{errors:?}");
@@ -472,13 +442,12 @@ mod tests {
 
     /// The lines of the three backends of new-backends-2026-11-15.md: each is
     /// hosted elsewhere, lets its model go (so it shares a group), is not
-    /// assigned, and takes the fields the plan lists; none is measured unless the
-    /// admin says so, and TripoSR's and HyperFlow's have no switch for it.
+    /// assigned, and takes the fields the plan lists.
     #[test]
     fn the_new_backends_have_their_lines() {
         use RowField::*;
         let line = |service: &str| traits(service).unwrap();
-        assert_eq!(line("tts-wrapper").fields, [Benchmark, LicenseNote]);
+        assert_eq!(line("tts-wrapper").fields, [LicenseNote]);
         assert_eq!(line("triposr").fields, [LicenseNote]);
         assert_eq!(line("hyperflow").fields, [LicenseNote, MaxDuration]);
         for (service, family) in [("tts-wrapper", Family::TtsWrapper), ("triposr", Family::Triposr), ("hyperflow", Family::Hyperflow)] {
@@ -486,12 +455,10 @@ mod tests {
             let row = AiEndpoint::new(service, "http://10.0.0.5:9000", "gpu1");
             assert_eq!(line.family, family);
             assert!(line.can_unload && line.unloads(&row) && !line.needs_group_alone(&row), "{service} shares its group");
-            assert!(!line.benchmark_by_default && line.purposes.is_empty() && !line.can_pull && line.url_example.is_empty(), "{service}");
+            assert!(line.purposes.is_empty() && !line.can_pull && line.url_example.is_empty(), "{service}");
             assert!(!line.takes(MaxParallel) && !line.takes(Model), "a row of {service} is one call at a time");
             assert!(speaks_own_api(service));
-            assert!(!benchmark_by_default(&row), "{service} is not measured unless its admin says");
         }
-        assert!(!benchmarks(&AiEndpoint::new("triposr", "http://10.0.0.5:8000", "gpu1")));
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "openai", "ollama", "embedding", "whisper"] {
             assert!(!speaks_own_api(service), "{service}");
         }
@@ -655,22 +622,6 @@ mod tests {
         assert_eq!(ids(&rows[1]), ["UVR-MDX-NET-Inst_HQ_3", "htdemucs"], "the engine's order, what it lists");
         assert!(ids(&rows[2]).is_empty());
         assert!(AiEndpoint::new("separator", "http://x", "g").permitted_models::<&str>(&[], |id| id).is_empty());
-    }
-
-    /// A row is measured by its switch; without one, unless it is on a
-    /// hosted API.
-    #[test]
-    fn a_row_is_measured_by_its_switch_and_a_hosted_api_is_off_by_default() {
-        let rows = table(serde_json::json!([
-            {"service": "ollama", "url": "http://127.0.0.1:11434", "group": "gpu1", "model": "m"},
-            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "gpt"},
-            {"service": "openai", "url": "https://api.openai.com/v1", "group": "cloud", "model": "gpt2", "benchmark": true},
-            {"service": "anthropic", "url": "http://10.0.0.5:8000", "group": "remote1", "model": "c"},
-            {"service": "whisper", "url": "http://127.0.0.1:8604", "group": "gpu1", "benchmark": false},
-        ]));
-        let measured: Vec<bool> = rows.iter().map(benchmarks).collect();
-        assert_eq!(measured, [true, false, true, true, false]);
-        assert!(!benchmark_by_default(&rows[2]), "the default stays off; the switch turned it on");
     }
 
     /// Unset, the chat goes to the first LLM row and the captions and the

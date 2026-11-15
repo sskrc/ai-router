@@ -7,7 +7,7 @@
 //! Messages API (`anthropic_compat`, anthropic-llm-provider-2026-10-22.md).
 //! This file is the one place that asks which. A chat's steps, the description
 //! of an image, what a model takes (images, its window), a loading line, a
-//! liveness probe, letting go of a model and a benchmark call [`LlmClient`] (a
+//! liveness probe and letting go of a model call [`LlmClient`] (a
 //! row) or [`LlmServer`] (a server), whose family is private. A fourth family
 //! is a variant here and nowhere else; a test of the workspace that takes this
 //! crate (ai-router-core's `llm_wire_callers.rs`) fails when a family is told
@@ -653,14 +653,6 @@ pub enum Residency {
     Loading,
 }
 
-/// One short generation, timed (a benchmark of the row).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Measurement {
-    pub duration_ms: u64,
-    pub tokens: Option<u64>,
-    pub tokens_per_second: Option<f64>,
-}
-
 /// One LLM row as a call needs it: where its server is and in which family,
 /// the model, and what its operator said of it. Which row a call goes to, and
 /// when, is the caller's. Its `Debug` leaves the key out (`[redacted]`): a
@@ -807,7 +799,7 @@ impl LlmClient {
     }
 
     /// The same row, with `options` on every [`chat`](Self::chat) call
-    /// (llm-call-options-2026-11-01.md). The image description, the benchmark
+    /// (llm-call-options-2026-11-01.md). The image description
     /// and the probes do not read them. The fields the family cannot take
     /// (`LlmProvider::check_call`) fail the call; the caller asks first.
     pub fn with_options(mut self, options: CallOptions) -> Self {
@@ -1274,104 +1266,6 @@ impl LlmClient {
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
         }
     }
-
-    /// One short generation of `prompt`, timed: Ollama's `eval_count` over
-    /// its `eval_duration`, llama-server's `timings.predicted_per_second`.
-    /// Any other server (a hosted API) is streamed: the output tokens it
-    /// reports over the time from its first piece to the end, so the speed
-    /// leaves the connection's start-up out ([`stream_rate`]). This is the
-    /// one place a speed is worked out.
-    /// Thinking is off where the model can stop, the least where it cannot
-    /// (`ThinkingAsk::Least`).
-    pub async fn measure<P: PullModel>(&self, catalog: &ModelCatalog<P>, prompt: &str, timeout: Duration) -> Result<Measurement, String> {
-        let model = self.model()?;
-        let facts = self.facts(catalog).await?;
-        let (thinking, wire) = self.thinking(catalog, &facts, ThinkingAsk::Least);
-        let messages = vec![json!({ "role": "user", "content": prompt })];
-        let started = Instant::now();
-        match &self.server.wire {
-            Wire::Ollama(ollama) => {
-                let mut body = json!({
-                    "model": model,
-                    "messages": messages,
-                    "stream": false,
-                    "options": self.ollama_options(catalog.ollama_window, &facts),
-                });
-                crate::ollama::apply_thinking(&mut body, thinking);
-                let payload = ollama.chat(&body, timeout).await.map_err(|error| error.to_string())?;
-                let duration_ms = started.elapsed().as_millis() as u64;
-                let tokens = payload.get("eval_count").and_then(Value::as_u64);
-                let eval_ns = payload.get("eval_duration").and_then(Value::as_f64).unwrap_or(0.0);
-                let tokens_per_second = tokens.filter(|tokens| *tokens > 0 && eval_ns > 0.0).map(|tokens| tokens as f64 / (eval_ns / 1e9));
-                Ok(Measurement { duration_ms, tokens, tokens_per_second })
-            }
-            Wire::OpenAi { http, endpoint } => {
-                let mut body = oai::build_chat_body(&oai::ChatBody {
-                    model,
-                    messages: &messages,
-                    tools: None,
-                    temperature: self.row.temperature,
-                    max_tokens: None,
-                    stream: true,
-                });
-                oai::apply_thinking(&mut body, thinking, wire);
-                let mut pieces = FirstPiece::default();
-                let reply = tokio::time::timeout(timeout, stream_openai_reply(http, endpoint, model, &body, None, &self.drafted, &mut pieces, std::future::pending()))
-                    .await
-                    .map_err(|_| format!("no answer within {} s", timeout.as_secs()))??;
-                let duration_ms = started.elapsed().as_millis() as u64;
-                let tokens = reply.completion_tokens();
-                let server_rate = reply
-                    .timings
-                    .as_ref()
-                    .and_then(|timings| timings.get("predicted_per_second"))
-                    .and_then(Value::as_f64)
-                    .filter(|rate| *rate > 0.0);
-                let tokens_per_second = server_rate.or_else(|| stream_rate(tokens, pieces.first.map(|first| first.elapsed())));
-                Ok(Measurement { duration_ms, tokens, tokens_per_second })
-            }
-            Wire::Anthropic { http, endpoint } => {
-                let mut body = ant::build_chat_body(&ant::ChatBody { model, row: &self.row.id, messages: &messages, tools: None, max_tokens: None, stream: true });
-                ant::apply_thinking(&mut body, thinking, wire);
-                let mut pieces = FirstPiece::default();
-                let call = ant::MessageCall { timeout: Some(crate::http::INFERENCE_REQUEST_TIMEOUT), ..Default::default() };
-                let reply = tokio::time::timeout(timeout, ant::send_message(http, endpoint, &body, &call, &mut pieces, std::future::pending()))
-                    .await
-                    .map_err(|_| format!("no answer within {} s", timeout.as_secs()))?
-                    .map_err(|error| error.text(model))?
-                    .reply;
-                // A hosted API reports no generation speed of its own.
-                let tokens = reply.completion_tokens();
-                let tokens_per_second = stream_rate(tokens, pieces.first.map(|first| first.elapsed()));
-                Ok(Measurement { duration_ms: started.elapsed().as_millis() as u64, tokens, tokens_per_second })
-            }
-        }
-    }
-}
-
-/// When the first piece of a streamed reply (content or thought) arrived.
-#[derive(Default)]
-struct FirstPiece {
-    first: Option<Instant>,
-}
-
-impl ReplySink for FirstPiece {
-    async fn content(&mut self, _: &str) {
-        self.first.get_or_insert_with(Instant::now);
-    }
-    async fn thinking(&mut self, _: &str) {
-        self.first.get_or_insert_with(Instant::now);
-    }
-}
-
-/// Tokens a second of a streamed reply: the output tokens the server counted
-/// over `since_first_piece` (the time from the first piece to the end). A
-/// reply of a token or two, or one with no counted tokens, says nothing of a
-/// speed.
-fn stream_rate(tokens: Option<u64>, since_first_piece: Option<Duration>) -> Option<f64> {
-    let tokens = tokens.filter(|tokens| *tokens >= 2)?;
-    let window = since_first_piece.filter(|window| *window >= Duration::from_millis(1))?;
-    Some(tokens as f64 / window.as_secs_f64())
 }
 
 /// Token accounting from a `/api/chat` reply: the `done` chunk carries
@@ -1787,85 +1681,6 @@ mod tests {
         assert!(on_the_api("anthropic", "claude-opus-5-5").takes_system_messages());
         assert!(!on_the_api("anthropic", "claude-sonnet-5").takes_system_messages());
         assert!(!on_the_api("openai", "claude-opus-5-5").takes_system_messages());
-    }
-
-    /// chat-features-2026-10-22.md X: every family gives a speed. A server
-    /// that reports none (a hosted API) is streamed, and the speed is the
-    /// output tokens over the time from the first piece to the end; one that
-    /// reports its own keeps it.
-    #[tokio::test]
-    async fn every_family_gives_a_speed_when_measured() {
-        use axum::routing::post;
-        // Two pieces, the second a little later: the window is that gap.
-        let slow = |first: &'static str, second: &'static str| {
-            let pieces = futures::stream::unfold(0, move |step| async move {
-                match step {
-                    0 => Some((Ok::<_, std::io::Error>(first.to_string()), 1)),
-                    1 => {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        Some((Ok(second.to_string()), 2))
-                    }
-                    _ => None,
-                }
-            });
-            ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(pieces))
-        };
-        let catalog = ModelCatalog::new(NoPull);
-
-        let app = axum::Router::new().route(
-            "/v1/messages",
-            post(move || async move {
-                slow(
-                    "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n\n",
-                    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
-                )
-            }),
-        );
-        let url = serve(app).await;
-        let client = LlmClient::new(&row(json!({"service": "anthropic", "url": url, "model": "claude-x", "context_length": 1000})), &http());
-        let measured = client.measure(&catalog, "Hi", Duration::from_secs(5)).await.unwrap();
-        assert_eq!(measured.tokens, Some(10));
-        let rate = measured.tokens_per_second.expect("a speed");
-        assert!((10.0..=110.0).contains(&rate), "10 tokens in about 100 ms: {rate}");
-
-        let app = axum::Router::new().route(
-            "/v1/chat/completions",
-            post(move || async move {
-                slow(
-                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n",
-                    "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"delta\":{\"content\":\"b\"}}],\"usage\":{\"completion_tokens\":10,\"prompt_tokens\":1}}\n\ndata: [DONE]\n\n",
-                )
-            }),
-        );
-        let url = serve(app).await;
-        let client = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "m", "context_length": 1000})), &http());
-        let measured = client.measure(&catalog, "Hi", Duration::from_secs(5)).await.unwrap();
-        let rate = measured.tokens_per_second.expect("a speed");
-        assert!((10.0..=110.0).contains(&rate), "{rate}");
-
-        // llama-server's own figure is kept.
-        let app = axum::Router::new().route(
-            "/v1/chat/completions",
-            post(move || async move {
-                slow(
-                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n",
-                    "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"delta\":{\"content\":\"b\"}}],\"timings\":{\"predicted_per_second\":41.5},\"usage\":{\"completion_tokens\":10,\"prompt_tokens\":1}}\n\ndata: [DONE]\n\n",
-                )
-            }),
-        );
-        let url = serve(app).await;
-        let client = LlmClient::new(&row(json!({"service": "openai", "url": format!("{url}/v1"), "model": "m"})), &http());
-        assert_eq!(client.measure(&catalog, "Hi", Duration::from_secs(5)).await.unwrap().tokens_per_second, Some(41.5));
-    }
-
-    /// A reply of a token or two, or with none counted, says nothing of a speed.
-    #[test]
-    fn a_stream_with_too_little_in_it_has_no_speed() {
-        assert_eq!(stream_rate(Some(10), Some(Duration::from_millis(500))), Some(20.0));
-        assert_eq!(stream_rate(Some(1), Some(Duration::from_millis(500))), None);
-        assert_eq!(stream_rate(None, Some(Duration::from_millis(500))), None);
-        assert_eq!(stream_rate(Some(10), None), None, "no piece came");
-        assert_eq!(stream_rate(Some(10), Some(Duration::ZERO)), None);
     }
 
     /// The pieces of a streamed Messages reply reach the sink as they come,
@@ -2427,8 +2242,6 @@ mod tests {
         assert_eq!(sent(&bodies)["think"], json!("high"));
         client.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(sent(&bodies)["think"], json!(false));
-        client.measure(&catalog, "Hi", Duration::from_secs(5)).await.unwrap();
-        assert_eq!(sent(&bodies)["think"], json!(false), "the benchmark does not think");
         let always = LlmClient::new(&row(json!({"service": "ollama", "url": url, "model": "m", "thinking": "always"})), &http());
         always.clone().with_thinking(ThinkingAsk::Off).chat(&catalog, vec![], None, false, &mut (), std::future::pending()).await.unwrap();
         assert_eq!(sent(&bodies)["think"], json!(true), "a model that cannot stop is not told to");

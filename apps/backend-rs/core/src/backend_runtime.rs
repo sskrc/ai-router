@@ -33,8 +33,8 @@ const STATE_FILE_LIMIT: u64 = 64 * 1024;
 
 /// The text and mtime of `path` if it is, at the moment it is opened, a
 /// regular file of at most [`STATE_FILE_LIMIT`] bytes. The state directories
-/// belong to ai-service, and the root backend reads them for its status page and
-/// benchmarks: a symlink placed there showed a fragment of a file only root
+/// belong to ai-service, and the root backend reads them for its status page:
+/// a symlink placed there showed a fragment of a file only root
 /// can read on the page, and a FIFO held the reader. `O_NOFOLLOW` refuses the
 /// one and `O_NONBLOCK` keeps the other from hanging the open; the type and
 /// the size come from the open handle (security-review-2026-10-06.md SR-84).

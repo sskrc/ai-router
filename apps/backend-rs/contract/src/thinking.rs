@@ -129,7 +129,7 @@ pub enum ThinkingAsk {
     On,
     /// The user's switch is off: a model that can stop does.
     Off,
-    /// A call that needs no thought (a title, a translation, the benchmark):
+    /// A call that needs no thought (a title, a translation):
     /// off where it can be, the least depth where it cannot.
     Least,
 }

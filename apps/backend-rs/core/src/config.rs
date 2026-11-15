@@ -126,11 +126,6 @@ pub struct AiEndpoint {
     /// server known to take more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel: Option<u32>,
-    /// Whether the dashboard measures the row. Absent =
-    /// `ai_backends::benchmark_by_default` (off on a hosted API, which bills
-    /// each call).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub benchmark: Option<bool>,
     /// `image-gen` rows: the most images one request may ask for. Absent =
     /// [`DEFAULT_MAX_IMAGES`]. The admin's: the machine behind the row is
     /// theirs to know.
@@ -286,7 +281,6 @@ impl AiEndpoint {
             thinking_levels: None,
             thinking_wire: None,
             max_parallel: None,
-            benchmark: None,
             max_images: None,
             max_image_side: None,
             max_duration: None,
@@ -364,7 +358,6 @@ pub fn normalize_ai_endpoints(rows: Vec<AiEndpoint>) -> Vec<AiEndpoint> {
             endpoint.context_length = endpoint.context_length.filter(|_| takes(RowField::ContextLength));
             endpoint.images = endpoint.images.filter(|_| takes(RowField::Images));
             endpoint.confirm_reads = endpoint.confirm_reads.filter(|_| takes(RowField::ConfirmReads));
-            endpoint.benchmark = endpoint.benchmark.filter(|_| takes(RowField::Benchmark));
             endpoint.max_images = endpoint.max_images.filter(|_| takes(RowField::MaxImages)).map(|_| endpoint.image_count_limit());
             endpoint.max_image_side = endpoint.max_image_side.filter(|_| takes(RowField::MaxImageSide)).map(|_| endpoint.image_side_limit());
             endpoint.max_duration = endpoint.max_duration.filter(|_| takes(RowField::MaxDuration)).map(|_| endpoint.music_seconds_limit());
@@ -500,8 +493,6 @@ pub struct LlmModel {
     pub thinking_wire: Option<ThinkingWire>,
     /// See [`AiEndpoint::max_parallel`], with the default applied.
     pub max_parallel: usize,
-    /// See [`AiEndpoint::benchmark`], with the default applied.
-    pub benchmark: bool,
 }
 
 impl LlmModel {
@@ -526,7 +517,6 @@ impl LlmModel {
         Some(Self {
             caption: uses.caption.contains(&id),
             chat_default: uses.chat.as_deref() == Some(id.as_str()),
-            benchmark: crate::ai_backends::benchmarks(endpoint),
             id,
             provider,
             url: endpoint.url.clone(),
@@ -587,7 +577,6 @@ impl LlmModel {
         endpoint.thinking_levels = (!self.thinking_levels.is_empty()).then(|| self.thinking_levels.clone());
         endpoint.thinking_wire = self.thinking_wire;
         endpoint.max_parallel = (self.max_parallel > 1).then_some(self.max_parallel as u32);
-        endpoint.benchmark = Some(self.benchmark);
         endpoint
     }
 
@@ -974,7 +963,7 @@ mod ai_endpoint_tests {
         let rows = parse_ai_endpoints(
             r#"[
                 {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1"},
-                {"service":"openai","url":"https://api.openai.com/v1","group":"cloud","benchmark":"yes"},
+                {"service":"openai","url":"https://api.openai.com/v1","group":"cloud","max_parallel":"yes"},
                 {"service":"yomitoku","url":"http://127.0.0.1:8601","group":"gpu1"}
             ]"#,
         );
@@ -1002,7 +991,7 @@ mod ai_endpoint_tests {
                 {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1","model":"llava:7b","images":true},
                 {"service":"openai","url":"http://127.0.0.1:8081/v1/","group":"gpu1","model":"qwen3-vl-2b","id":"my-row","label":" local vl ","temperature":" "},
                 {"service":"ollama","url":"http://127.0.0.1:11434","group":"gpu1"},
-                {"service":"whisper","url":"http://127.0.0.1:8604","group":"gpu1","model":"junk","label":"x","temperature":"1","benchmark":false},
+                {"service":"whisper","url":"http://127.0.0.1:8604","group":"gpu1","model":"junk","label":"x","temperature":"1"},
                 {"service":"anthropic","url":"https://api.anthropic.com","group":"","model":"c","temperature":"0.5"}
             ]"#,
         );
@@ -1018,10 +1007,9 @@ mod ai_endpoint_tests {
         // Every row has an id, a model-less LLM row too (the assignments
         // pass it over until it has a model).
         assert_eq!(rows[3].id.as_deref(), Some(derive_row_id("ollama", "http://127.0.0.1:11434", "").as_str()));
-        // A whisper row has an id and its benchmark switch, and nothing of a model.
+        // A whisper row has an id, and nothing of a model.
         assert_eq!(rows[4].id.as_deref(), Some(derive_row_id("whisper", "http://127.0.0.1:8604", "").as_str()));
         assert_eq!((rows[4].model.as_deref(), rows[4].label.as_deref(), rows[4].temperature.as_deref()), (None, None, None));
-        assert_eq!(rows[4].benchmark, Some(false));
         // Anthropic takes no temperature: none is kept, and none is sent.
         assert_eq!(rows[5].temperature, None);
 

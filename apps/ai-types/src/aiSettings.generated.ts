@@ -94,12 +94,6 @@ thinking_wire?: ThinkingWire,
  */
 max_parallel?: number, 
 /**
- * Whether the dashboard measures the row. Absent =
- * `ai_backends::benchmark_by_default` (off on a hosted API, which bills
- * each call).
- */
-benchmark?: boolean, 
-/**
  * `image-gen` rows: the most images one request may ask for. Absent =
  * [`DEFAULT_MAX_IMAGES`]. The admin's: the machine behind the row is
  * theirs to know.
@@ -177,7 +171,7 @@ members: Array<string>, };
 
 export type Family = "llm" | "ai-worker" | "whisper" | "tts" | "separation" | "image-gen" | "music-gen" | "yue2-turbo" | "embedding" | "tts-wrapper" | "triposr" | "hyperflow";
 
-export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "benchmark" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
+export type RowField = "model" | "label" | "temperature" | "context_length" | "images" | "confirm_reads" | "thinking" | "thinking_level" | "thinking_levels" | "thinking_wire" | "max_parallel" | "max_images" | "max_image_side" | "max_duration" | "license_note" | "allowed_models" | "router_mode";
 
 export type Purpose = "chat" | "caption" | "subtitle_translation";
 
@@ -198,11 +192,6 @@ can_pull: boolean,
  * (new-backends-l1-2026-11-15.md).
  */
 can_unload: boolean, 
-/**
- * Measured unless the admin turns it off (a row on a hosted API is not,
- * whatever this says: it would be billed).
- */
-benchmark_by_default: boolean, 
 /**
  * What its rows can be assigned to.
  */
@@ -246,12 +235,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "thinking",
       "thinking_level",
       "thinking_levels",
-      "max_parallel",
-      "benchmark"
+      "max_parallel"
     ],
     "can_pull": true,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [
       "chat",
       "caption",
@@ -282,12 +269,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "thinking_levels",
       "thinking_wire",
       "router_mode",
-      "max_parallel",
-      "benchmark"
+      "max_parallel"
     ],
     "can_pull": false,
     "can_unload": false,
-    "benchmark_by_default": true,
     "purposes": [
       "chat",
       "caption",
@@ -321,12 +306,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
       "thinking_level",
       "thinking_levels",
       "thinking_wire",
-      "max_parallel",
-      "benchmark"
+      "max_parallel"
     ],
     "can_pull": false,
     "can_unload": false,
-    "benchmark_by_default": true,
     "purposes": [
       "chat",
       "caption",
@@ -350,12 +333,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "whisper",
     "family": "whisper",
-    "fields": [
-      "benchmark"
-    ],
+    "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -365,12 +345,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "yomitoku",
     "family": "ai-worker",
-    "fields": [
-      "benchmark"
-    ],
+    "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -380,12 +357,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "face",
     "family": "ai-worker",
-    "fields": [
-      "benchmark"
-    ],
+    "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -395,12 +369,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "clip",
     "family": "ai-worker",
-    "fields": [
-      "benchmark"
-    ],
+    "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -410,12 +381,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
   {
     "service": "kokoro",
     "family": "tts",
-    "fields": [
-      "benchmark"
-    ],
+    "fields": [],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -426,12 +394,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "service": "separator",
     "family": "separation",
     "fields": [
-      "benchmark",
       "allowed_models"
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": true,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -442,14 +408,12 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "service": "image-gen",
     "family": "image-gen",
     "fields": [
-      "benchmark",
       "max_images",
       "max_image_side",
       "license_note"
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -460,13 +424,11 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "service": "music-gen",
     "family": "music-gen",
     "fields": [
-      "benchmark",
       "max_duration",
       "license_note"
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -477,12 +439,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "service": "yue2-turbo",
     "family": "yue2-turbo",
     "fields": [
-      "benchmark",
       "license_note"
     ],
     "can_pull": false,
     "can_unload": false,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -493,12 +453,10 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "service": "tts-wrapper",
     "family": "tts-wrapper",
     "fields": [
-      "benchmark",
       "license_note"
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -513,7 +471,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -529,7 +486,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],
@@ -545,7 +501,6 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "can_pull": false,
     "can_unload": true,
-    "benchmark_by_default": false,
     "purposes": [],
     "default_group": "gpu1",
     "thinking_wires": [],

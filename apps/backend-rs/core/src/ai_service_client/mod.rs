@@ -2,7 +2,7 @@
 //! and the whisper service): one for every caller
 //! (architecture-review-ai-worker-2026-10-18.md AR-108).
 //!
-//! The photo index, the RAG index's OCR, the start-up benchmark and the
+//! The photo index, the RAG index's OCR and the
 //! photo search each built their requests by hand, two of them with a
 //! fallback from multipart to base64 JSON on a 415, for AI nodes nobody runs
 //! any more. Images go as multipart only: `images` parts in batch order and
@@ -123,8 +123,8 @@ impl AiService {
         self.server.request(method, path)
     }
 
-    /// `GET /api/ai/status`: the family's state. `ensure_loaded` (the
-    /// start-up benchmark) loads its model; `device` is the OCR's setting.
+    /// `GET /api/ai/status`: the family's state. `ensure_loaded` loads its
+    /// model; `device` is the OCR's setting.
     pub async fn status(&self, ensure_loaded: bool, device: Option<&str>, timeout: Duration) -> Result<Value, String> {
         match self.probe_with(ensure_loaded, device, timeout).await.outcome {
             ProbeOutcome::Answered(value) => Ok(value),

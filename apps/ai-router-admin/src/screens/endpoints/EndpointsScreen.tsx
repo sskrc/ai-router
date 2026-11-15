@@ -9,7 +9,7 @@ import GroupOverview from './editor/GroupOverview'
 import { changeService, groupsOf, newRow, rowName } from './editor/endpointRows'
 import type { ServiceChangeNotice } from './editor/endpointRows'
 import type { BackendRow } from './editor/kinds'
-import { kindOf } from './editor/kinds'
+import { SERVICE_KINDS, kindOf } from './editor/kinds'
 import { nextSort, sortedIndices } from './editor/rowOrder'
 import type { RowSort } from './editor/rowOrder'
 import { iconOf } from './editor/serviceIcons'
@@ -18,7 +18,7 @@ import type { EndpointsAnswer, SavedEndpoints } from '../../api/types'
 import ErrorNote from '../../components/ErrorNote'
 import { useLoad } from '../../components/useLoad'
 import { useSession } from '../../SessionContext'
-import { ROUTER_KINDS, isChanged, statusesById } from './endpointsDraft'
+import { isChanged, statusesById } from './endpointsDraft'
 import styles from './EndpointsScreen.module.css'
 
 /** How often the rows' state is asked again, as often as the router's own round (liveness.rs). */
@@ -68,7 +68,7 @@ const EndpointsScreen: React.FC = () => {
   const serviceLabel = (service: string) => t(`rowEditor.services.${service}.label`, service)
   const nameOf = (index: number) => rowName(rows[index], serviceLabel(rows[index].service))
   const describeGroup = (name: string) => (groups.find((group) => group.name === name)?.members ?? []).map(nameOf).join('・')
-  const serviceOptions: SelectMenuOption[] = ROUTER_KINDS.map((kind) => ({
+  const serviceOptions: SelectMenuOption[] = SERVICE_KINDS.map((kind) => ({
     value: kind.service,
     icon: iconOf(kind.service, kind.family),
     label: serviceLabel(kind.service),
@@ -138,7 +138,7 @@ const EndpointsScreen: React.FC = () => {
                   key={key}
                   idPrefix={`ai-row-${index}`}
                   row={row}
-                  kind={kindOf(ROUTER_KINDS, row.service)}
+                  kind={kindOf(SERVICE_KINDS, row.service)}
                   status={statusOfRow(row)}
                   disabled={busy}
                   open={open.has(key)}
@@ -159,7 +159,7 @@ const EndpointsScreen: React.FC = () => {
                   groups={groups}
                   describeGroup={describeGroup}
                   onServiceChange={(service) => {
-                    const changedRow = changeService(row, service, ROUTER_KINDS)
+                    const changedRow = changeService(row, service, SERVICE_KINDS)
                     setRows(rows.map((one, at) => (at === index ? changedRow.row : one)))
                     setNotices((previous) => ({ ...previous, [key]: { notices: changedRow.notices, before: row } }))
                   }}
@@ -177,7 +177,7 @@ const EndpointsScreen: React.FC = () => {
               placeholder={t('rowEditor.row.add')}
               ariaLabel={t('rowEditor.row.add')}
               onChange={(service) => {
-                const row = newRow(service, ROUTER_KINDS)
+                const row = newRow(service, SERVICE_KINDS)
                 setRows([...rows, row])
                 if (row.id) setOpen((previous) => new Set(previous).add(row.id as string))
               }}

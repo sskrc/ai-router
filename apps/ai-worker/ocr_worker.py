@@ -560,7 +560,7 @@ class RuntimeManager:
             provider.unload()
 
     def ocr_status(self, ensure_loaded: bool = False, device: Optional[str] = None) -> dict:
-        """The provider's state. Asked to load (the start-up benchmark, a batch
+        """The provider's state. Asked to load (a batch
         about to start), it loads for `device`; otherwise it reports the one
         the last call made, or that none is loaded yet."""
         if ensure_loaded:
