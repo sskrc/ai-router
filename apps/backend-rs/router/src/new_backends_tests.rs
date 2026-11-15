@@ -70,13 +70,10 @@ async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
         let named = start(json!({"kind": kind, "input": {"file_id": picture}, "engine": "music-gen"})).await;
         assert_eq!((named.status, named.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_engine"), "no family to name for {kind}");
     }
-    assert_eq!(r.mesh.requests("/generate") + r.video.requests("/api/jobs"), 0);
+    assert_eq!(r.mesh.requests("/generate") + r.video.requests("create"), 0);
 
-    for body in [
-        json!({"kind": "mesh", "input": {"file_id": picture}}),
-        json!({"kind": "video", "params": {"prompt": "a fox in the snow"}}),
-        json!({"kind": "video", "input": {"file_id": picture}, "params": {"prompt": "a fox"}}),
-    ] {
+    // A video job is made by HyperFlow's client (video_job/tests.rs); only the mesh's step is not written.
+    for body in [json!({"kind": "mesh", "input": {"file_id": picture}})] {
         let kind = body["kind"].as_str().unwrap().to_string();
         let started = start(body).await;
         assert_eq!(started.status, StatusCode::ACCEPTED, "{kind}: {}", started.text());
@@ -85,8 +82,8 @@ async fn the_new_jobs_are_admitted_by_their_input_and_fail_until_their_steps() {
         let over = until_over(&r, &token, job["id"].as_str().unwrap()).await;
         assert_eq!((over["state"].as_str(), over["error"]["code"].as_str(), over["outputs"].clone()), (Some("failed"), Some("engine_failed"), json!([])), "{kind}");
     }
-    assert_eq!(r.mesh.requests("/generate") + r.video.requests("/api/jobs"), 0, "the skeleton sends the engines nothing");
-    assert_eq!(r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len(), 3);
+    assert_eq!(r.mesh.requests("/generate") + r.video.requests("create"), 0, "the skeleton sends the engines nothing");
+    assert_eq!(r.env.get(&token, "/v1/jobs").await.json()["data"].as_array().unwrap().len(), 1);
 }
 
 /// A policy of an app that was given its kinds before the two new ones: `WIDE_FILES` without them.
@@ -177,7 +174,7 @@ fn an_import_refuses_an_engine_of_its_own_api_at_a_public_address() {
 
 /// A row of an engine of its own API is probed in its own words, by its family,
 /// not with the protocols' `GET /api/ai/status`: the wrapper's row is up by `GET /health` (which
-/// starts no engine); the skeletons that are left say they are not written, so their rows are
+/// starts no engine); the skeleton that is left says it is not written, so its row is
 /// found down, and their engines are sent nothing.
 #[tokio::test]
 async fn a_row_of_its_own_api_is_probed_by_its_family() {
@@ -188,7 +185,8 @@ async fn a_row_of_its_own_api_is_probed_by_its_family() {
     let health = probe(&probes, &row_of("tts-wrapper")).await;
     assert_eq!((health.state, health.error.clone(), health.busy, health.loaded), (Reach::Up, None, Some(false), Some(false)));
     assert_eq!((r.tts.requests("/health"), r.tts.voicevox_starts()), (1, 0), "a probe starts no engine");
-    for service in ["triposr", "hyperflow"] {
+    // HyperFlow's client is written (video_job/tests.rs probes it); TripoSR's is a skeleton.
+    for service in ["triposr"] {
         let health = probe(&probes, &row_of(service)).await;
         assert_eq!(health.state, Reach::Down, "{service}");
         assert!(health.error.as_deref().is_some_and(|error| error.contains("not written")), "{service}: {:?}", health.error);

@@ -93,7 +93,7 @@ mod tests {
     async fn only_the_engines_of_their_own_api_are_asked_here() {
         let client = reqwest::Client::new();
         let quick = Duration::from_secs(1);
-        for service in ["triposr", "hyperflow"] {
+        for service in ["triposr"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert_eq!(state_of(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
             assert_eq!(unload(&client, &row, quick).await, Some(Err(NOT_YET.to_string())), "{service}");
@@ -102,6 +102,10 @@ mod tests {
         let row = AiEndpoint::new("tts-wrapper", "http://127.0.0.1:9", "gpu1");
         assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error != NOT_YET)));
         assert!(unload(&client, &row, quick).await.is_some_and(|done| done.is_err_and(|error| error != NOT_YET)));
+        // HyperFlow is written too: a row nobody answers at is down, in its own words.
+        let row = AiEndpoint::new("hyperflow", "http://127.0.0.1:9", "gpu1");
+        assert!(state_of(&client, &row, quick).await.is_some_and(|state| state.is_err_and(|error| error.contains("did not answer"))));
+        assert!(unload(&client, &row, quick).await.is_some_and(|result| result.is_err_and(|error| error.contains("did not answer"))));
         for service in ["kokoro", "image-gen", "music-gen", "yue2-turbo", "whisper", "ollama", "embedding", "nope"] {
             let row = AiEndpoint::new(service, "http://127.0.0.1:9", "gpu1");
             assert!(state_of(&client, &row, quick).await.is_none(), "{service}");
