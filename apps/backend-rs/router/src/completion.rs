@@ -207,7 +207,7 @@ impl Serving {
     /// A slot of `row` for `caller`, waited for up to `slot_wait`; `on_wait`
     /// hears how many calls are ahead once the wait is past `slot_notice`,
     /// and again when the number changes.
-    async fn take_slot(&self, row: &LlmModel, caller: Caller, on_wait: impl FnMut(usize)) -> Result<LlmSlot, ApiError> {
+    pub(crate) async fn take_slot(&self, row: &LlmModel, caller: Caller, on_wait: impl FnMut(usize)) -> Result<LlmSlot, ApiError> {
         let patience = Patience { give_up_after: self.slot_wait, notice_after: self.slot_notice };
         self.slots.acquire_noting(row, caller, patience, on_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rows_busy").retry_after(5))
     }
@@ -216,7 +216,7 @@ impl Serving {
     /// model goes on beside it, a different one on the group waits its turn,
     /// and nobody unloads it while it answers. Under a window (`windowed`),
     /// the window holds it.
-    async fn take_model(&self, row: &LlmModel, class: LeaseClass, windowed: bool) -> Result<Option<ModelHeld>, ApiError> {
+    pub(crate) async fn take_model(&self, row: &LlmModel, class: LeaseClass, windowed: bool) -> Result<Option<ModelHeld>, ApiError> {
         if windowed {
             return Ok(None);
         }

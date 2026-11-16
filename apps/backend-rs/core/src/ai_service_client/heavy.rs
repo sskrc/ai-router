@@ -30,6 +30,37 @@ const STAGE_MAX_CHARS: usize = 80;
 const CREDITS_MAX: usize = 32;
 const CREDIT_MAX_CHARS: usize = 500;
 
+/// What an `image-gen` engine says it takes (`GET /api/ai/image`, optional): a field it leaves
+/// out is not said (not "any"). The engine refuses with a `400` what it does not take; this
+/// is what a caller can know before it asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ImageCapabilities {
+    /// The `steps` it takes (a distilled model takes a few); none: any of 1 to 200, or not said.
+    #[serde(default)]
+    pub steps: Option<Vec<u32>>,
+    /// Whether a negative prompt has an effect (it is refused with a `400` when it does not).
+    #[serde(default)]
+    pub negative: Option<bool>,
+    /// The smallest side it makes (a multiple of 16, 64 to 4096).
+    #[serde(default)]
+    pub min_side: Option<u32>,
+}
+
+impl ImageCapabilities {
+    /// What the engine said, kept to what the protocol's ranges allow (the rest is not said).
+    fn checked(mut self) -> Self {
+        self.steps = self.steps.map(|mut steps| {
+            steps.retain(|step| (1..=200).contains(step));
+            steps.sort_unstable();
+            steps.dedup();
+            steps
+        });
+        self.steps = self.steps.filter(|steps| !steps.is_empty());
+        self.min_side = self.min_side.filter(|side| (64..=4096).contains(side) && side.is_multiple_of(16));
+        self
+    }
+}
+
 /// One speech request (`POST /api/ai/speech`).
 #[derive(Debug, Clone, Serialize)]
 pub struct SpeechRequest<'a> {
@@ -219,6 +250,32 @@ async fn failure(response: reqwest::Response) -> String {
     }
 }
 
+/// An engine's refusal of a request as the line [`failure`] wrote it
+/// (`HTTP 400 invalid_request: steps must be 2, 3 or 4`): the status, the protocol's `code` and
+/// its `message`. Only a `400` or `422` that has a `code` is one: a line of any other shape (a
+/// body that is not the protocol's, another status) is a failure of the engine, not a
+/// refusal of what was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+}
+
+impl Refusal {
+    /// What `said` is, if it is a refusal.
+    pub fn of(said: &str) -> Option<Self> {
+        let rest = said.strip_prefix("HTTP ")?;
+        let (status, rest) = rest.split_once(' ')?;
+        let status: u16 = status.parse().ok().filter(|status| matches!(status, 400 | 422))?;
+        let (code, message) = match rest.split_once(": ") {
+            Some((code, message)) => (code, message),
+            None => (rest, ""),
+        };
+        is_token(code, 32, &['_', '-']).then(|| Self { status, code: code.to_string(), message: message.to_string() })
+    }
+}
+
 async fn json<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
     if !response.status().is_success() {
         return Err(failure(response).await);
@@ -346,6 +403,18 @@ impl AiService {
         let response =
             self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
         Self::started(response).await
+    }
+
+    /// `GET /api/ai/image` (`image-gen`): what the engine takes besides the sizes the row bounds. It
+    /// is optional (the protocol's other engines have no such route): an engine that has
+    /// no route (`404`, `405`) or says nothing usable gives `None`, and then nothing is said of it.
+    pub async fn image_capabilities(&self, timeout: Duration) -> Result<Option<ImageCapabilities>, String> {
+        let response = self.request(reqwest::Method::GET, "api/ai/image").timeout(timeout).send().await.map_err(send_error)?;
+        if matches!(response.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED) {
+            return Ok(None);
+        }
+        let said: ImageCapabilities = json(response).await?;
+        Ok(Some(said.checked()))
     }
 
     /// `GET /api/ai/music` (`music-gen`): what the engine makes. One that
@@ -542,7 +611,9 @@ impl AiService {
             return Err(format!("the output {} is not the size the job said", expected.name));
         }
         let content_type = content_type(&response);
-        if content_type.split(';').next().unwrap_or_default().trim() != expected.content_type.trim() {
+        // Both sides without their parameters (`audio/flac; foo=bar` is `audio/flac`): the job may name
+        // the kind with one, and so may the body's header (backend-contract-followup-2026-11-16.md).
+        if essence(&content_type) != essence(&expected.content_type) {
             return Err(format!("the output {} is not the kind the job said", expected.name));
         }
         let mut file = tokio::fs::File::create(dest).await.map_err(|error| format!("failed to write the output: {error}"))?;
@@ -566,6 +637,11 @@ impl AiService {
         }
         Ok(written)
     }
+}
+
+/// A media type without its parameters (after `;`), trimmed and in lower case.
+fn essence(content_type: &str) -> String {
+    content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
 fn content_type(response: &reqwest::Response) -> String {
@@ -767,5 +843,60 @@ mod tests {
         assert!(OutputShape::Audio.accepts("audio/ogg", b"OggS\0"));
         assert!(!OutputShape::Png.accepts("image/png", b"GIF89a"));
         assert_eq!(separation_stem_max_bytes(10), 20 + 1024 * 1024);
+    }
+
+    /// The output's kind is compared without its parameters on both sides: the job may say `audio/wav; foo=bar`, and so
+    /// may the body's header; one side with a parameter and the other without is the same kind, and a different kind is not.
+    #[tokio::test]
+    async fn an_outputs_kind_is_compared_without_its_parameters() {
+        let engine = MockEngine::start().await;
+        engine.set(Behavior { polls_to_finish: 1, type_parameters: true, ..Behavior::default() });
+        let service = service(&engine);
+        let dir = Dir::new();
+        let dest = dir.0.join("music.wav");
+        let job = service
+            .generate_music(&MusicRequest { tags: "calm".to_string(), lyrics: Some("la".to_string()), duration: None, seed: 1, plan: None, score: None, only_score: false }, QUICK)
+            .await
+            .unwrap();
+        let done = service.await_job(&job.id, &CancellationToken::new(), JOB_MAX_WAIT, |_| {}).await.unwrap();
+        assert!(done.outputs[0].content_type.contains(';'), "{:?}", done.outputs[0]);
+        let bytes = service.fetch_job_output(&job.id, 0, &done.outputs[0], OutputShape::Audio, &dest, MUSIC_OUTPUT_MAX_BYTES, QUICK).await.unwrap();
+        assert!(bytes > 0);
+        // The job names it without a parameter and the header has one (and the reverse): the same kind.
+        let plain = RemoteOutput { content_type: "AUDIO/wav".to_string(), ..done.outputs[0].clone() };
+        assert!(service.fetch_job_output(&job.id, 0, &plain, OutputShape::Audio, &dest, MUSIC_OUTPUT_MAX_BYTES, QUICK).await.is_ok());
+        // Another kind is not.
+        let other = RemoteOutput { content_type: "audio/flac".to_string(), ..done.outputs[0].clone() };
+        let error = service.fetch_job_output(&job.id, 0, &other, OutputShape::Audio, &dest, MUSIC_OUTPUT_MAX_BYTES, QUICK).await.unwrap_err();
+        assert!(error.contains("not the kind the job said"), "{error}");
+    }
+
+    /// `GET /api/ai/image` is optional: no route says nothing, and what is said is kept to the protocol's ranges.
+    #[tokio::test]
+    async fn what_a_picture_engine_takes_is_asked_and_kept_to_the_ranges() {
+        let engine = MockEngine::start().await;
+        let service = service(&engine);
+        assert_eq!(service.image_capabilities(QUICK).await.unwrap(), None, "an engine with no such route");
+        engine.set(Behavior { image: Some(serde_json::json!({"steps": [4, 2, 3, 3, 0, 500], "negative": false, "min_side": 64})), ..Behavior::default() });
+        let said = service.image_capabilities(QUICK).await.unwrap().unwrap();
+        assert_eq!((said.steps, said.negative, said.min_side), (Some(vec![2, 3, 4]), Some(false), Some(64)));
+        // What is outside the ranges (a side that is not a multiple of 16, no step at all) is not said.
+        engine.set(Behavior { image: Some(serde_json::json!({"steps": [], "min_side": 100})), ..Behavior::default() });
+        assert_eq!(service.image_capabilities(QUICK).await.unwrap().unwrap(), ImageCapabilities::default());
+        // A refusal of the engine's own is an error, not "says nothing".
+        let keyed = MockEngine::start_with_key("a-key").await;
+        let bare = AiService::new(reqwest::Client::new(), &keyed.url, None);
+        assert!(bare.image_capabilities(QUICK).await.unwrap_err().contains("401"));
+    }
+
+    /// A line is an engine's refusal only when it is a `400`/`422` that says a code.
+    #[test]
+    fn a_refusal_is_a_400_or_a_422_that_says_its_code() {
+        let refusal = Refusal::of("HTTP 400 invalid_request: steps 25 is not one of 2, 3, 4").unwrap();
+        assert_eq!((refusal.status, refusal.code.as_str(), refusal.message.as_str()), (400, "invalid_request", "steps 25 is not one of 2, 3, 4"));
+        assert_eq!(Refusal::of("HTTP 422 unsupported").unwrap().message, "");
+        for not in ["HTTP 400: a body that is not the protocol's", "HTTP 400", "HTTP 401 unauthorized: no key", "HTTP 404 not_found: x", "HTTP 413 too_large: x", "HTTP 500 failed: x", "the AI service did not answer: x", "HTTP 400 Bad Request: x", "HTTP 400 a b: c"] {
+            assert_eq!(Refusal::of(not), None, "{not}");
+        }
     }
 }

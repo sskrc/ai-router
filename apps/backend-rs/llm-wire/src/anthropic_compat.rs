@@ -37,6 +37,13 @@ pub const API_VERSION: &str = "2023-06-01";
 /// model the API serves today writes at least this much.
 pub const DEFAULT_MAX_TOKENS: u64 = 16384;
 
+/// The `budget_tokens` of a row of [`ThinkingWire::BudgetTokens`] told to think
+/// with no depth: the API takes none left out. It is `ThinkingLevel::High`'s.
+pub const DEFAULT_BUDGET_TOKENS: u64 = 8192;
+
+/// The least `budget_tokens` the API takes.
+const MIN_BUDGET_TOKENS: u64 = 1024;
+
 /// The models that take a message of role `system` among `messages`
 /// (Anthropic's mid-conversation system messages): the `supportedModels` of
 /// the feature's document, read on 2026-11-08. Claude Sonnet 5 has not got it
@@ -139,12 +146,26 @@ pub struct ChatBody<'a> {
 /// decision 7). On is adaptive thinking with its summary shown (without
 /// `display`, today's models send the thoughts empty), the depth as
 /// `output_config.effort`; off is the row's way of stopping it
-/// (`disabled`, or `between_tools` for a model that stops so). A body that is
+/// (`disabled`, or `between_tools` for a model that stops so). A row of
+/// [`ThinkingWire::BudgetTokens`] says it the older way, which llama-server's
+/// `/v1/messages` reads where it ignores `adaptive`: on is
+/// `thinking: {type: "enabled", budget_tokens}`, the depth as its
+/// `ThinkingLevel::budget_tokens` (without one, [`DEFAULT_BUDGET_TOKENS`], the
+/// API asking for a budget), kept under the body's `max_tokens`, which it must
+/// be less than (a body whose `max_tokens` leaves no room for the API's
+/// smallest budget is sent no thinking field); off is `disabled`. A body that is
 /// not an object is no request of this API, and is left as it is.
 pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    let max_tokens = body.get("max_tokens").and_then(Value::as_u64).unwrap_or(DEFAULT_MAX_TOKENS);
     let Some(body) = body.as_object_mut() else { return };
     match mode {
         ThinkingMode::Unsent => {}
+        ThinkingMode::On(level) if wire == Some(ThinkingWire::BudgetTokens) => {
+            let budget = level.map_or(DEFAULT_BUDGET_TOKENS, |level| level.budget_tokens()).min(max_tokens.saturating_sub(1));
+            if budget >= MIN_BUDGET_TOKENS {
+                body.insert("thinking".to_string(), json!({ "type": "enabled", "budget_tokens": budget }));
+            }
+        }
         ThinkingMode::On(level) => {
             body.insert("thinking".to_string(), json!({ "type": "adaptive", "display": "summarized" }));
             if let Some(level) = level {
@@ -1171,6 +1192,53 @@ pub async fn model_info(client: &reqwest::Client, endpoint: &Endpoint, model: &s
     payload.get("id").is_some().then_some(payload)
 }
 
+/// The most pages of Anthropic's model list that are read: a page is up to
+/// 1000 models, so this is past any list, and ends a server that says
+/// `has_more` for ever.
+const MODEL_LIST_MAX_PAGES: usize = 20;
+
+/// Every model of `GET /v1/models`, a page of up to 1000 at a time (`limit`,
+/// the API's most) and the next from `after_id` the last page's `last_id`
+/// until `has_more` is false. The list is at most
+/// [`crate::http::MODEL_LIST_MAX_MODELS`] long; a server that sends
+/// `has_more` without an id to go on from, or the same one twice, has its list
+/// taken as it is.
+pub async fn list_models(client: &reqwest::Client, endpoint: &Endpoint) -> Result<Vec<crate::llm::ListedModel>, crate::http::ListFailure> {
+    let mut models: Vec<crate::llm::ListedModel> = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MODEL_LIST_MAX_PAGES {
+        let mut builder = request(client, reqwest::Method::GET, endpoint, "models").query(&[("limit", "1000")]);
+        if let Some(after) = &after {
+            builder = builder.query(&[("after_id", after.as_str())]);
+        }
+        let page = crate::http::get_model_list(builder).await?;
+        for model in listed_models(&page) {
+            if !models.iter().any(|known| known.id == model.id) {
+                models.push(model);
+            }
+        }
+        models.truncate(crate::http::MODEL_LIST_MAX_MODELS);
+        let next = page.get("last_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+        if page.get("has_more").and_then(Value::as_bool) != Some(true) || next.is_none() || next == after || models.len() >= crate::http::MODEL_LIST_MAX_MODELS {
+            break;
+        }
+        after = next;
+    }
+    Ok(models)
+}
+
+/// The models of one page of `GET /v1/models` (`data[].id`); the API says
+/// nothing of a model being loaded.
+pub fn listed_models(page: &Value) -> Vec<crate::llm::ListedModel> {
+    page.get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()))
+        .map(|id| crate::llm::ListedModel { id: id.to_string(), loaded: None })
+        .collect()
+}
+
 /// The model's window from a [`model_info`] payload.
 pub fn info_context_length(info: &Value) -> Option<u64> {
     info.get("max_input_tokens").and_then(Value::as_u64).filter(|tokens| *tokens > 0)
@@ -1434,6 +1502,29 @@ mod tests {
         );
         assert_eq!(body(ThinkingMode::Off, None), json!({"thinking": {"type": "disabled"}}));
         assert_eq!(body(ThinkingMode::Off, Some(ThinkingWire::BetweenTools)), json!({"thinking": {"type": "between_tools"}}));
+    }
+
+    /// The row that says it the older way (`budget_tokens`, which llama-server's
+    /// `/v1/messages` reads where it ignores `adaptive`): on is `enabled` with a
+    /// budget from the depth, under the body's `max_tokens`; off is `disabled`.
+    #[test]
+    fn a_budget_row_sends_enabled_with_a_budget_under_max_tokens() {
+        use ai_contract::thinking::ThinkingLevel::{High, Max, Minimal};
+        let wire = Some(ThinkingWire::BudgetTokens);
+        let body = |mode, max_tokens: Option<u64>| {
+            let mut body = json!({"max_tokens": max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)});
+            apply_thinking(&mut body, mode, wire);
+            body
+        };
+        assert_eq!(body(ThinkingMode::On(Some(High)), None)["thinking"], json!({"type": "enabled", "budget_tokens": 8192}));
+        assert_eq!(body(ThinkingMode::On(Some(Minimal)), None)["thinking"], json!({"type": "enabled", "budget_tokens": 1024}));
+        assert_eq!(body(ThinkingMode::On(None), None)["thinking"], json!({"type": "enabled", "budget_tokens": DEFAULT_BUDGET_TOKENS}), "the API asks for a budget");
+        assert!(body(ThinkingMode::On(Some(High)), None).get("output_config").is_none(), "the depth is the budget, not an effort");
+        assert!(body(ThinkingMode::On(Some(Max)), None)["thinking"]["budget_tokens"].as_u64().unwrap() < DEFAULT_MAX_TOKENS);
+        assert_eq!(body(ThinkingMode::On(Some(Max)), Some(4000))["thinking"]["budget_tokens"], 3999, "less than max_tokens");
+        assert!(body(ThinkingMode::On(Some(High)), Some(1000)).get("thinking").is_none(), "no room for the smallest budget");
+        assert_eq!(body(ThinkingMode::Off, None)["thinking"], json!({"type": "disabled"}));
+        assert!(body(ThinkingMode::Unsent, None).get("thinking").is_none());
     }
 
     /// A streamed reply that thought keeps its blocks as they came, the

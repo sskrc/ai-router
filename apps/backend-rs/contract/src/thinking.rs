@@ -62,6 +62,25 @@ impl ThinkingLevel {
             Self::Max => "max",
         }
     }
+
+    /// The thinking budget, in tokens, a way of saying it that counts tokens
+    /// (`ThinkingWire::ReasoningBudget`, `ThinkingWire::BudgetTokens`) sends
+    /// for a depth. AI-Router's own choice, not a number any server states: the
+    /// shallowest is Anthropic's smallest allowed `budget_tokens` (1024), and
+    /// the deepest stays under the 16384 `max_tokens` a call of the Anthropic
+    /// family is sent with (`anthropic_compat::DEFAULT_MAX_TOKENS`), which
+    /// `budget_tokens` must be less than (multi-model-rows-and-strata-2026-11-15.md
+    /// section 4.2 and 4.4, admin-models-discover-unload-2026-11-16.md).
+    pub fn budget_tokens(self) -> u64 {
+        match self {
+            Self::Minimal => 1024,
+            Self::Low => 2048,
+            Self::Medium => 4096,
+            Self::High => 8192,
+            Self::Xhigh => 12288,
+            Self::Max => 15360,
+        }
+    }
 }
 
 /// A list of depths as a row keeps it: shallow to deep, each once.
@@ -105,10 +124,26 @@ pub enum ThinkingWire {
     /// OpenAI-compatible: `chat_template_kwargs.enable_thinking`
     /// (llama-server, vLLM). It has no depth.
     ChatTemplateKwargs,
+    /// OpenAI-compatible: `chat_template_kwargs` with `enable_thinking` and,
+    /// for a depth, `reasoning_effort` (llama-server passes the chat template
+    /// every key of it; a template that reads `reasoning_effort`, as gpt-oss's
+    /// does, takes the depth).
+    ChatTemplateEffort,
+    /// OpenAI-compatible: llama-server's token budget for the thoughts,
+    /// `thinking_budget_tokens` (the depth as `ThinkingLevel::budget_tokens`),
+    /// with `enable_thinking` as `ChatTemplateKwargs` has it. llama-server
+    /// stops a model's thoughts at the budget wherever it knows the model's
+    /// thinking tags, whether or not the template reads a depth.
+    ReasoningBudget,
     /// Anthropic: off is `thinking: {type: "disabled"}`.
     Disabled,
     /// Anthropic: off is `thinking: {type: "between_tools"}`.
     BetweenTools,
+    /// Anthropic: on is `thinking: {type: "enabled", budget_tokens}` (the
+    /// depth as `ThinkingLevel::budget_tokens`); off is `disabled`. The form
+    /// llama-server's `/v1/messages` reads a budget from (it ignores
+    /// `adaptive`).
+    BudgetTokens,
 }
 
 /// What the server says of a model's thinking (`ModelFacts::thinking`).

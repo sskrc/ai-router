@@ -18,7 +18,8 @@
 //!   by the one path the client allows, checked to be a WebM that ffprobe reads, and kept as one
 //!   output, `video.webm` (`video/webm`, [`Kind::Video`]). The job holds its turn
 //!   (the row's slot and the model's use) from its start until the engine's job is over, a cancelled
-//!   one until the engine has stopped it. A failure of any of it is `engine_failed`. The licence of
+//!   one until the engine has stopped it. A failure of any of it is `engine_failed`, but the engine's `code: out_of_memory` is `out_of_memory`
+//!   (backend-contract-followup-2026-11-16.md); the taken clip's job is then deleted on the engine (`DELETE`, best effort). The licence of
 //!   the weights (MiniMax H3 Community License) is the operator's and the caller's, not judged here.
 
 use crate::api::{ApiError, AppState};
@@ -36,6 +37,8 @@ use tokio_util::sync::CancellationToken;
 
 /// How long ffprobe may take to read the video.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long telling the engine to let a taken clip go may take.
+const DELETE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What a `video` job is asked for, as checked when it is asked for.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -241,10 +244,24 @@ pub(crate) async fn run(state: &AppState, call: &Call, id: &str, input: Option<&
     let give_up_at = tokio::time::Instant::now() + hyperflow::JOB_MAX_WAIT;
     let engine_id = engine.submit(&request, cancel, give_up_at).await.map_err(|error| engine_failed(call, &error))?;
     let progress = |job: &hyperflow::HyperflowJob| jobs::progress(&state.db, id, job.progress, Some("generating"));
-    let done = engine.await_job(&engine_id, cancel, give_up_at.saturating_duration_since(tokio::time::Instant::now()), progress).await.map_err(|error| engine_failed(call, &error))?;
+    let done = engine
+        .await_job(&engine_id, cancel, give_up_at.saturating_duration_since(tokio::time::Instant::now()), progress)
+        .await
+        .map_err(|end| match end {
+            // Memory is the engine's own word for it (`code`), as a mesh's 507 is: the caller may ask for less.
+            hyperflow::JobEnd::OutOfMemory(said) => {
+                tracing::warn!(row = call.row_id, error = %said.chars().take(200).collect::<String>(), "an engine ran out of memory for a job");
+                Failure::Code("out_of_memory")
+            }
+            hyperflow::JobEnd::Other(said) => engine_failed(call, &said),
+        })?;
     stage(state, id, Some(1.0), "receiving");
     let video = Temp::new(state)?;
-    engine.fetch_output(&done, video.path(), hyperflow::OUTPUT_MAX_BYTES, cancel).await.map_err(|error| engine_failed(call, &error))?;
+    let fetched = engine.fetch_output(&done, video.path(), hyperflow::OUTPUT_MAX_BYTES, cancel).await;
+    // The video is taken (or could not be): the engine may let the job and its file go. What it says of that
+    // fails nothing (an older engine has no such route).
+    engine.delete_job(&done.id, DELETE_TIMEOUT).await;
+    fetched.map_err(|error| engine_failed(call, &error))?;
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
     }

@@ -30,6 +30,25 @@ pub const AI_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// practice; these are asked again and again, so the limit is low.
 pub const AI_STATUS_MAX_BYTES: usize = 1024 * 1024;
 
+/// A server's list of its models (`GET /models`, `/v1/models`, `/api/tags`), the
+/// admin's "which models does it serve" (`LlmServer::list_models`). It is the
+/// one read here that is more than a status: a router in front of many
+/// providers lists hundreds of models with their descriptions and prices
+/// (OpenRouter's `GET /models` is of the order of a megabyte, past the 1 MiB
+/// of a status), so it has a limit of its own, four times that and a quarter of
+/// [`AI_RESPONSE_MAX_BYTES`]. A list past it is refused, not cut: a cut list
+/// is a list with models missing, which the admin could not tell from the real
+/// one. Anthropic's list comes in pages of at most 1000, each under it.
+pub const AI_MODEL_LIST_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// How long the admin waits for one answer of a model list: what the router
+/// mode's `GET /models` of an unload waits for (`openai_compat::unload_router_model`).
+pub const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The most models of one list that are kept (a server that lists more has its
+/// list cut to this, the admin's screen being a list to tick through).
+pub const MODEL_LIST_MAX_MODELS: usize = 5000;
+
 /// A streamed reply in all (SSE or NDJSON), counted in bytes on the wire.
 pub const AI_STREAM_MAX_BYTES: usize = 32 * 1024 * 1024;
 
@@ -115,6 +134,43 @@ pub(crate) async fn read_json_capped(response: reqwest::Response, max_bytes: usi
 pub(crate) async fn read_json_as_capped<T: serde::de::DeserializeOwned>(response: reqwest::Response, max_bytes: usize) -> Result<T, String> {
     let text = read_text_capped(response, max_bytes).await?;
     serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// Why a server's list of models could not be read. None of it holds a key:
+/// the status line of a refusal is all of what the server said that is kept
+/// (an answer to a wrong key may name the key, partly masked), and the text of
+/// a failure to connect is the client's own, which names the URL asked and no
+/// header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListFailure {
+    /// The server did not answer (not up, no route to it, the time ran out).
+    Unreachable(String),
+    /// It answered with an error status: a wrong key is a 401.
+    Refused { status: u16, line: String },
+    /// It answered 200 with something that is not a list of models, or one past
+    /// [`AI_MODEL_LIST_MAX_BYTES`].
+    Unreadable(String),
+}
+
+impl std::fmt::Display for ListFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(error) => write!(f, "{error}"),
+            Self::Refused { line, .. } => write!(f, "{line}"),
+            Self::Unreadable(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Send `request` (a `GET` of a model list) and read its answer as JSON, up to
+/// [`AI_MODEL_LIST_MAX_BYTES`], within [`MODEL_LIST_TIMEOUT`].
+pub(crate) async fn get_model_list(request: reqwest::RequestBuilder) -> Result<serde_json::Value, ListFailure> {
+    let response = request.timeout(MODEL_LIST_TIMEOUT).send().await.map_err(|error| ListFailure::Unreachable(error.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ListFailure::Refused { status: status.as_u16(), line: format!("HTTP {status}") });
+    }
+    read_json_capped(response, AI_MODEL_LIST_MAX_BYTES).await.map_err(ListFailure::Unreadable)
 }
 
 /// What a status probe found.

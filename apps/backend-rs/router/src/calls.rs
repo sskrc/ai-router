@@ -28,6 +28,7 @@ use crate::policy::ServiceKind;
 use crate::tokens::TokenRecord;
 use crate::window_api::{refused as window_refused, window_class};
 use crate::windows::{Refusal, WindowPermit};
+use ai_router_core::ai_service_client::heavy::Refusal as EngineRefusal;
 use ai_router_client::extensions::{self, class_name, class_of};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -221,15 +222,7 @@ impl Call {
     /// on the group, up to `wait` each. A call under a window has its model
     /// held by the window.
     pub async fn engage(&self, state: &AppState, wait: Duration) -> Result<Engaged, ApiError> {
-        let serving = &state.serving;
-        let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
-        let slots = self.row.max_parallel.unwrap_or(1) as usize;
-        let slot = serving.engines.acquire_for(&queue_key(&self.row), slots, &self.owner, self.class, Patience::up_to(wait), |_| {}).await.map_err(|_| busy())?;
-        let held = match (&self.window, row_takes_gpu(&self.row)) {
-            (None, true) => Some(use_key_in(serving.gpu, &endpoint_key(&self.row), self.class, wait).await.map_err(|_| busy())?),
-            _ => None,
-        };
-        Ok(Engaged { _slot: slot, _held: held })
+        engage_row(state, &self.row, &self.owner, self.class, self.window.is_some(), wait).await
     }
 
     /// What the router says of how it served the call, in headers: the row and
@@ -250,10 +243,105 @@ impl Call {
     }
 }
 
+/// A row's turn (the slot, then the model on its GPU group), for `owner` in `class`:
+/// what [`Call::engage`] waits for, and what the work the router starts itself
+/// (`benchmark`) waits for in the same way, with no token to admit. `windowed`: a
+/// window holds the model.
+pub async fn engage_row(state: &AppState, row: &AiEndpoint, owner: &str, class: LeaseClass, windowed: bool, wait: Duration) -> Result<Engaged, ApiError> {
+    let serving = &state.serving;
+    let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
+    let slots = row.max_parallel.unwrap_or(1) as usize;
+    let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, Patience::up_to(wait), |_| {}).await.map_err(|_| busy())?;
+    let held = match (windowed, row_takes_gpu(row)) {
+        (false, true) => Some(use_key_in(serving.gpu, &endpoint_key(row), class, wait).await.map_err(|_| busy())?),
+        _ => None,
+    };
+    Ok(Engaged { _slot: slot, _held: held })
+}
+
 /// What a service said when it failed a call: in the log with the row (never
 /// the request), and to the caller as a code.
+///
+/// An engine's **`400` or `422` that says its `code`** (`HTTP 400 invalid_request: steps must be
+/// 2, 3 or 4`, the line `ai_service_client::heavy` writes of the protocol's `{error: {code,
+/// message}}`) is the engine refusing a value that was asked, not the engine failing: the
+/// caller is told which, as `422 engine_rejected` with the engine's own words in `error.detail` (cut,
+/// and its addresses and paths taken out). Its other
+/// failures (a `401` of the row's key, a `404`, a `409`, a `5xx`, a body that says no code, a
+/// connection that broke) stay `502 upstream_error` with nothing of the engine's words in the answer
+/// (backend-contract-followup-2026-11-16.md).
 pub fn upstream_failed(row: &AiEndpoint, error: &str) -> ApiError {
     let said: String = error.chars().take(200).collect();
     tracing::warn!(row = row.id.as_deref().unwrap_or_default(), error = %said, "a row failed a call");
-    ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")
+    match EngineRefusal::of(error) {
+        Some(refusal) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "engine_rejected").detail(told(&refusal)),
+        None => ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error"),
+    }
+}
+
+/// What an engine's refusal says, for the caller: `<code>: <message>`, with the message on one line, at most
+/// [`REFUSAL_MAX_CHARS`] characters, and what looks like an address or a path (the protocol asks the engine to
+/// say none; one that does is not repeated) as `<removed>`.
+fn told(refusal: &EngineRefusal) -> String {
+    let words: Vec<String> = refusal
+        .message
+        .split_whitespace()
+        .map(|word| {
+            let bare = word.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '/' && ch != '\\' && ch != '~');
+            let address = bare.contains("://") || bare.starts_with('/') || bare.starts_with("~/") || bare.contains('\\') || bare.split_once(':').is_some_and(|(_, rest)| rest.starts_with('/') || rest.starts_with('\\'));
+            if address { "<removed>".to_string() } else { word.to_string() }
+        })
+        .collect();
+    let message: String = words.join(" ").chars().filter(|ch| !ch.is_control()).take(REFUSAL_MAX_CHARS).collect();
+    match message.is_empty() {
+        true => refusal.code.clone(),
+        false => format!("{}: {message}", refusal.code),
+    }
+}
+
+/// The most characters of an engine's refusal that go to the caller.
+const REFUSAL_MAX_CHARS: usize = 300;
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn row() -> AiEndpoint {
+        AiEndpoint::new("image-gen", "http://127.0.0.1:1", "g1")
+    }
+
+    fn body(error: ApiError) -> (StatusCode, serde_json::Value) {
+        use axum::response::IntoResponse;
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = futures::executor::block_on(axum::body::to_bytes(response.into_body(), 1 << 20)).unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// An engine's `400`/`422` that says its code is `422 engine_rejected` with its words; every other failure is the
+    /// `502 upstream_error` with no word of the engine's.
+    #[test]
+    fn an_engines_refusal_is_told_and_its_other_failures_are_not() {
+        for line in ["HTTP 400 invalid_request: steps must be 2, 3 or 4", "HTTP 422 unsupported: unknown voice"] {
+            let (status, said) = body(upstream_failed(&row(), line));
+            assert_eq!((status, said["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("engine_rejected")), "{line}");
+            assert_eq!(said["error"]["detail"].as_str(), line.split_once(' ').and_then(|(_, rest)| rest.split_once(' ')).map(|(_, rest)| rest), "{line}");
+        }
+        for line in ["HTTP 401 unauthorized: no key", "HTTP 404 not_found: x", "HTTP 409 busy: x", "HTTP 500 failed: secret", "HTTP 400: not the protocol's", "HTTP 400", "the AI service did not answer: connection refused"] {
+            let (status, said) = body(upstream_failed(&row(), line));
+            assert_eq!((status, said["error"]["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream_error")), "{line}");
+            assert!(said["error"].get("detail").is_none(), "{line}");
+        }
+    }
+
+    /// What goes to the caller is one line of at most 300 characters, and what looks like an address or a path is not repeated.
+    #[test]
+    fn an_engines_words_are_cut_and_lose_their_addresses_and_paths() {
+        let said = |message: &str| told(&EngineRefusal { status: 400, code: "invalid_request".to_string(), message: message.to_string() });
+        assert_eq!(said("cannot open /srv/models/q.gguf or http://10.0.0.5:8188/x now"), "invalid_request: cannot open <removed> or <removed> now");
+        assert_eq!(said("see C:\\models\\q and ~/models, not 2/3 or and/or"), "invalid_request: see <removed> and <removed> not 2/3 or and/or");
+        assert_eq!(said("a\u{7}\nb"), "invalid_request: a b");
+        assert_eq!(said(""), "invalid_request");
+        assert_eq!(said(&"x ".repeat(400)).chars().count(), "invalid_request: ".len() + 300);
+    }
 }

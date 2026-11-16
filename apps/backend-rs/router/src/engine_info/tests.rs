@@ -76,6 +76,37 @@ async fn the_engines_say_what_they_can_do() {
     }
 }
 
+/// What the picture engines say they take (`GET /api/ai/image`) is said when every answering row's engine says it: the steps
+/// some row takes, whether some row gives a negative prompt an effect, the smallest side some row makes; an engine that
+/// says nothing leaves the fields out, and the two bounds are as they were.
+#[tokio::test]
+async fn what_the_picture_engines_say_they_take_is_said_only_when_every_one_says_it() {
+    let (qwen, other, silent) = (MockEngine::start().await, MockEngine::start().await, MockEngine::start().await);
+    qwen.set(Behavior { image: Some(json!({"steps": [2, 3, 4], "negative": false, "min_side": 64})), ..Behavior::default() });
+    other.set(Behavior { image: Some(json!({"steps": [4, 25], "negative": false, "min_side": 128})), ..Behavior::default() });
+    let env = Env::new(json!([
+        {"service": "image-gen", "url": qwen.url, "id": "qwen", "group": "g1", "max_image_side": 1024},
+        {"service": "image-gen", "url": other.url, "id": "other", "group": "g2", "max_image_side": 512},
+    ]));
+    env.learn().await;
+    let token = env.token("app", WIDE_FILES);
+    let answer = env.get(&token, "/v1/engines").await.json();
+    assert_eq!(answer["image-gen"], json!({"max_side": 1024, "max_count": 4, "steps": [2, 3, 4, 25], "negative": false, "min_side": 64}));
+    // One of the engines takes a negative prompt; one says nothing of the steps.
+    qwen.set(Behavior { image: Some(json!({"negative": true})), ..Behavior::default() });
+    env.learn().await;
+    let answer = env.get(&token, "/v1/engines").await.json();
+    assert_eq!(answer["image-gen"], json!({"max_side": 1024, "max_count": 4, "negative": true}), "the steps and the smallest side are not said: one engine says none");
+    // A row whose engine says nothing leaves all three out.
+    let env = Env::new(json!([
+        {"service": "image-gen", "url": other.url, "id": "other", "group": "g2", "max_image_side": 512},
+        {"service": "image-gen", "url": silent.url, "id": "silent", "group": "g3"},
+    ]));
+    env.learn().await;
+    let answer = env.get(&env.token("app", WIDE_FILES), "/v1/engines").await.json();
+    assert_eq!(answer["image-gen"], json!({"max_side": 1024, "max_count": 4}));
+}
+
 /// The answer is the token's: a kind its policy lacks has no entry, and a row
 /// its policy does not list does not count.
 #[tokio::test]

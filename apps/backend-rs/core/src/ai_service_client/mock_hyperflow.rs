@@ -1,11 +1,15 @@
 //! A server that speaks HyperFlow H3 Flash's API (`:7861`), for the tests only: the backend's side of a `hyperflow` row is
 //! tried against it (`hyperflow::Hyperflow` and the job `video`).
 //!
-//! It keeps the shapes the backend reads (the engine's own README, not in this repository): `POST /api/jobs` answers `202 {"id"}` (a
-//! queue of 8, a `429` when it is full), `GET /api/jobs/<id>` the state
-//! (`queued`/`running`/`done`/`error`/`cancelled`), the progress and, when done, the `url`, `POST /api/jobs/<id>/cancel`,
-//! `GET /api/jobs` the last 20, `GET /api/status`, `POST /api/offload` and the
-//! `/out/<id>.webm`. With a key set, every route wants it as `X-API-Key`.
+//! It keeps the shapes the engine's README gives (its "AI-Router から呼ぶときの API", pull request 1 of
+//! `sskrc/HyperFlow-H3-Flash-V100`): `POST /api/jobs` answers `202 {"id"}` (a
+//! queue of 8, a `429 queue_full` with `Retry-After` when it is full), `GET /api/jobs/<id>` the state
+//! (`queued`/`running`/`done`/`error`/`cancelled`), the progress and, when done, the `url`; a job that
+//! failed has `error` (a line) and `code` (`out_of_memory`, ...); `POST /api/jobs/<id>/cancel` (a
+//! running job is `running` until its process is gone, [`HyperflowBehavior::stop_takes`]), `DELETE
+//! /api/jobs/<id>` (an older engine has no such route: [`HyperflowBehavior::no_delete`]), `GET /api/jobs`
+//! the last 20, `GET /api/status` (`running`: bool, `queue`: number), `POST /api/offload` and the
+//! `/out/<id>.webm`. Every refusal's body is `{"error": {"code", "message"}}`. With a key set, every route wants it as `X-API-Key`.
 //! A test turns its misbehaviours on with [`MockHyperflow::set`]: a start whose answer is lost or held,
 //! a refusal, an output path that goes elsewhere, a body that is not a WebM, too large, or cut.
 
@@ -66,6 +70,13 @@ pub struct HyperflowBehavior {
     pub polls_to_finish: u32,
     /// Jobs end `error` with this message.
     pub fail_with: Option<String>,
+    /// A failed job's `code` (`out_of_memory`, `timeout`, `invalid_input`, `failed`), as the engine says it; none: no `code`
+    /// (an older engine's).
+    pub fail_code: Option<String>,
+    /// The engine has no `DELETE /api/jobs/<id>` (`405`), as before the pull request.
+    pub no_delete: bool,
+    /// `DELETE /api/jobs/<id>` fails with a `500`.
+    pub delete_fails: bool,
     /// The next this many starts are refused (nothing made), with `refuse_status`.
     pub refuse: u32,
     pub refuse_status: u16,
@@ -95,6 +106,9 @@ impl Default for HyperflowBehavior {
         Self {
             polls_to_finish: 2,
             fail_with: None,
+            fail_code: None,
+            no_delete: false,
+            delete_fails: false,
             refuse: 0,
             refuse_status: 429,
             retry_after: None,
@@ -132,6 +146,7 @@ struct Server {
     keys: Mutex<Vec<Option<String>>>,
     bearer: AtomicBool,
     cancels: AtomicUsize,
+    deleted: AtomicUsize,
     hold: AtomicBool,
     held: AtomicUsize,
     permits: tokio::sync::Notify,
@@ -159,7 +174,7 @@ impl MockHyperflow {
         let server = Arc::new(Server { key, ..Server::default() });
         let app = axum::Router::new()
             .route("/api/jobs", post(create).get(list))
-            .route("/api/jobs/:id", get(show))
+            .route("/api/jobs/:id", get(show).delete(delete))
             .route("/api/jobs/:id/cancel", post(cancel))
             .route("/api/status", get(status))
             .route("/api/offload", post(offload))
@@ -213,6 +228,11 @@ impl MockHyperflow {
         self.server.jobs.lock().iter().filter(|job| job.state == "cancelled").count()
     }
 
+    /// How many jobs a `DELETE` let go (the record and its file).
+    pub fn deleted_jobs(&self) -> usize {
+        self.server.deleted.load(Ordering::SeqCst)
+    }
+
     /// How many cancel requests it was sent.
     pub fn cancel_requests(&self) -> usize {
         self.server.cancels.load(Ordering::SeqCst)
@@ -240,6 +260,11 @@ impl MockHyperflow {
     }
 }
 
+/// The engine's refusal: `{"error": {"code", "message"}}`.
+fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({"error": {"code": code, "message": message}}))).into_response()
+}
+
 fn count(server: &Server, route: &'static str) {
     *server.requests.lock().entry(route).or_default() += 1;
 }
@@ -254,7 +279,7 @@ fn admit(server: &Server, headers: &HeaderMap, route: &'static str) -> Result<()
     server.keys.lock().push(key.clone());
     if server.key.is_some() && key != server.key {
         count(server, "unauthorized");
-        return Err((StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response());
+        return Err(refusal(StatusCode::UNAUTHORIZED, "unauthorized", "the API key is missing or wrong"));
     }
     Ok(())
 }
@@ -286,7 +311,7 @@ async fn create(State(server): State<Arc<Server>>, headers: HeaderMap, body: axu
                 make_job(&mut jobs, BYSTANDER_PROMPT, 1);
             }
             drop(jobs);
-            let mut response = (StatusCode::from_u16(live.refuse_status).unwrap_or(StatusCode::TOO_MANY_REQUESTS), Json(json!({"error": "busy"}))).into_response();
+            let mut response = refusal(StatusCode::from_u16(live.refuse_status).unwrap_or(StatusCode::TOO_MANY_REQUESTS), "queue_full", "the queue is full");
             if let Some(after) = &live.retry_after {
                 response.headers_mut().insert("retry-after", HeaderValue::from_str(after).unwrap());
             }
@@ -294,16 +319,16 @@ async fn create(State(server): State<Arc<Server>>, headers: HeaderMap, body: axu
         }
     }
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "not json"}))).into_response();
+        return refusal(StatusCode::BAD_REQUEST, "invalid_request", "the body is not JSON");
     };
     if request.get("prompt").and_then(Value::as_str).is_none_or(str::is_empty) {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "prompt"}))).into_response();
+        return refusal(StatusCode::BAD_REQUEST, "invalid_request", "the prompt is required");
     }
     // The engine's queue is 8.
     let id = {
         let mut jobs = server.jobs.lock();
         if jobs.iter().filter(|job| matches!(job.state, "queued" | "running")).count() >= 8 {
-            let mut response = (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "queue full"}))).into_response();
+            let mut response = refusal(StatusCode::TOO_MANY_REQUESTS, "queue_full", "the queue is full (8)");
             response.headers_mut().insert("retry-after", HeaderValue::from_static("0"));
             return response;
         }
@@ -361,7 +386,7 @@ async fn show(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id): P
     let behavior = server.behavior.lock().clone();
     let mut jobs = server.jobs.lock();
     let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
-        return (StatusCode::NOT_FOUND, Json(json!({"error": "no such job"}))).into_response();
+        return refusal(StatusCode::NOT_FOUND, "not_found", "no such job");
     };
     if let Some(left) = job.stopping {
         // The process is ending: it is running until its time is out.
@@ -387,8 +412,15 @@ async fn show(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id): P
         ("done", UrlShape::Said(text)) => Value::String(text.clone()),
         _ => Value::Null,
     };
-    let error = if job.state == "error" { json!(behavior.fail_with) } else { Value::Null };
-    Json(json!({"id": job.id, "state": job.state, "progress": progress, "error": error, "url": url})).into_response()
+    let (error, code) = match job.state {
+        "error" => (json!(behavior.fail_with), json!(behavior.fail_code)),
+        _ => (Value::Null, Value::Null),
+    };
+    let mut shown = json!({"id": job.id, "state": job.state, "progress": progress, "error": error, "url": url});
+    if !code.is_null() {
+        shown["code"] = code;
+    }
+    Json(shown).into_response()
 }
 
 async fn cancel(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -399,7 +431,7 @@ async fn cancel(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id):
     let takes = server.behavior.lock().stop_takes;
     let mut jobs = server.jobs.lock();
     let Some(job) = jobs.iter_mut().find(|job| job.id == id) else {
-        return (StatusCode::NOT_FOUND, Json(json!({"error": "no such job"}))).into_response();
+        return refusal(StatusCode::NOT_FOUND, "not_found", "no such job");
     };
     if matches!(job.state, "queued" | "running") {
         if takes == 0 {
@@ -410,8 +442,31 @@ async fn cancel(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id):
         }
         Json(json!({"ok": true})).into_response()
     } else {
-        (StatusCode::CONFLICT, Json(json!({"error": "already over"}))).into_response()
+        refusal(StatusCode::CONFLICT, "already_over", "the job is over")
     }
+}
+
+async fn delete(State(server): State<Arc<Server>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Err(refused) = admit(&server, &headers, "delete") {
+        return refused;
+    }
+    let behavior = server.behavior.lock().clone();
+    if behavior.no_delete {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    if behavior.delete_fails {
+        return refusal(StatusCode::INTERNAL_SERVER_ERROR, "failed", "the file could not be removed");
+    }
+    let mut jobs = server.jobs.lock();
+    let Some(at) = jobs.iter().position(|job| job.id == id) else {
+        return refusal(StatusCode::NOT_FOUND, "not_found", "no such job");
+    };
+    if matches!(jobs[at].state, "queued" | "running") {
+        return refusal(StatusCode::CONFLICT, "busy", "the job is not over");
+    }
+    jobs.remove(at);
+    server.deleted.fetch_add(1, Ordering::SeqCst);
+    Json(json!({"ok": true})).into_response()
 }
 
 async fn status(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
@@ -421,7 +476,7 @@ async fn status(State(server): State<Arc<Server>>, headers: HeaderMap) -> Respon
     let jobs = server.jobs.lock();
     let running = jobs.iter().filter(|job| job.state == "running").count();
     let queued = jobs.iter().filter(|job| job.state == "queued").count();
-    Json(json!({"running": running > 0, "queue": queued, "gpu": {"processes": []}, "ram": {}})).into_response()
+    Json(json!({"status": "ok", "engine": "hyperflow-h3-flash", "running": running > 0, "queue": queued, "current_job": null, "max_queue": 8})).into_response()
 }
 
 async fn offload(State(server): State<Arc<Server>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
@@ -432,7 +487,7 @@ async fn offload(State(server): State<Arc<Server>>, headers: HeaderMap, body: ax
     server.bodies.lock().insert("offload", request.clone());
     let running = server.jobs.lock().iter().any(|job| job.state == "running");
     if running && request["force"] != json!(true) {
-        return (StatusCode::CONFLICT, Json(json!({"error": "a job runs"}))).into_response();
+        return refusal(StatusCode::CONFLICT, "busy", "a job runs");
     }
     Json(json!({"ok": true})).into_response()
 }

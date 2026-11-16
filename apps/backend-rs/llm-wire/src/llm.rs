@@ -89,8 +89,8 @@ impl LlmProvider {
     pub fn thinking_wires(self) -> &'static [ThinkingWire] {
         match self {
             Self::Ollama => &[],
-            Self::OpenAi => &[ThinkingWire::ReasoningEffort, ThinkingWire::ChatTemplateKwargs],
-            Self::Anthropic => &[ThinkingWire::Disabled, ThinkingWire::BetweenTools],
+            Self::OpenAi => &[ThinkingWire::ReasoningEffort, ThinkingWire::ChatTemplateKwargs, ThinkingWire::ChatTemplateEffort, ThinkingWire::ReasoningBudget],
+            Self::Anthropic => &[ThinkingWire::Disabled, ThinkingWire::BetweenTools, ThinkingWire::BudgetTokens],
         }
     }
 
@@ -351,30 +351,110 @@ impl LlmServer {
         }
     }
 
+    /// The models the server says it serves, for the admin's screen to tick
+    /// through (admin-models-discover-unload-2026-11-16.md): an OpenAI-compatible
+    /// server's `GET /models`, Anthropic's `GET /v1/models` in pages, Ollama's
+    /// `GET /api/tags`. Each carries whether it is loaded only where the server
+    /// says (a llama-server in router mode, an Ollama's `/api/ps`); the
+    /// OpenAI-compatible list also says whether the server is a router
+    /// ([`ModelList::router_mode`]). With the server's key, to its URL only; no
+    /// failure of it holds the key ([`crate::http::ListFailure`]).
+    pub async fn list_models(&self) -> Result<ModelList, crate::http::ListFailure> {
+        match &self.wire {
+            Wire::Ollama(ollama) => Ok(ModelList { models: ollama.list_models().await?, router_mode: None }),
+            Wire::OpenAi { http, endpoint } => {
+                let payload = crate::http::get_model_list(oai::request(http, reqwest::Method::GET, endpoint, "models")).await?;
+                let models = oai::listed_models(&payload);
+                // A `status` on a model is the router's own word; a list without one asks
+                // the server's `/props` (the router says `role: "router"`, a plain
+                // llama-server does not, a cloud API has no such route).
+                let router_mode = if models.iter().any(|model| model.loaded.is_some()) { Some(true) } else { oai::router_role(http, endpoint).await };
+                Ok(ModelList { models, router_mode })
+            }
+            Wire::Anthropic { http, endpoint } => Ok(ModelList { models: ant::list_models(http, endpoint).await?, router_mode: None }),
+        }
+    }
+
     /// Unload one model of the server and wait until it has gone (Ollama,
     /// `keep_alive: 0`; a llama-server in router mode, `POST /models/unload`
     /// and `GET /models`); any other OpenAI-compatible server keeps its model,
     /// and is sent nothing. A failure is told in the log and let go: the caller
     /// has asked, and goes on. What a caller that makes room on a device asks.
     pub async fn release_model(&self, model: &str) {
-        use oai::RouterUnload;
-        match &self.wire {
-            Wire::Ollama(ollama) => ollama.unload_and_wait(model).await,
-            Wire::OpenAi { http, endpoint } if self.router_mode => {
-                let outcome = oai::unload_router_model(http, endpoint, model, oai::ROUTER_UNLOAD_CHECKS, oai::ROUTER_UNLOAD_PAUSE).await;
-                match outcome {
-                    RouterUnload::Gone => {}
-                    RouterUnload::NotARouter => {
-                        tracing::warn!(base_url = endpoint.base_url.as_str(), model, "the row says router mode but the server lists no model status; nothing was sent");
-                    }
-                    RouterUnload::Unlisted | RouterUnload::Refused(_) | RouterUnload::StillLoaded => {
-                        tracing::warn!(base_url = endpoint.base_url.as_str(), model, ?outcome, "the router-mode server did not let go of the model; continuing");
-                    }
-                }
+        match self.release(model).await {
+            Release::Gone => {}
+            Release::NoWay => {}
+            Release::NotARouter => {
+                tracing::warn!(base_url = self.base_url(), model, "the row says router mode but the server lists no model status; nothing was sent");
             }
-            Wire::OpenAi { .. } | Wire::Anthropic { .. } => {}
+            outcome @ (Release::Unlisted | Release::Refused(_) | Release::StillLoaded) => {
+                tracing::warn!(base_url = self.base_url(), model, ?outcome, "the server did not let go of the model; continuing");
+            }
         }
     }
+
+    /// [`release_model`](Self::release_model), and what it came to, for a
+    /// caller that tells it (the admin's unload): nothing is logged here.
+    pub async fn release(&self, model: &str) -> Release {
+        use oai::RouterUnload;
+        match &self.wire {
+            Wire::Ollama(ollama) => {
+                if ollama.unload_and_wait(model).await {
+                    Release::Gone
+                } else {
+                    Release::StillLoaded
+                }
+            }
+            Wire::OpenAi { http, endpoint } if self.router_mode => {
+                match oai::unload_router_model(http, endpoint, model, oai::ROUTER_UNLOAD_CHECKS, oai::ROUTER_UNLOAD_PAUSE).await {
+                    RouterUnload::Gone => Release::Gone,
+                    RouterUnload::NotARouter => Release::NotARouter,
+                    RouterUnload::Unlisted => Release::Unlisted,
+                    RouterUnload::Refused(status) => Release::Refused(status),
+                    RouterUnload::StillLoaded => Release::StillLoaded,
+                }
+            }
+            Wire::OpenAi { .. } | Wire::Anthropic { .. } => Release::NoWay,
+        }
+    }
+}
+
+/// One model a server lists ([`LlmServer::list_models`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedModel {
+    /// What a row's `model` is set to.
+    pub id: String,
+    /// In memory now, when the server says; `None`: it does not.
+    pub loaded: Option<bool>,
+}
+
+/// What [`LlmServer::list_models`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelList {
+    pub models: Vec<ListedModel>,
+    /// Whether the server is a llama-server in router mode, as far as its answers
+    /// say (a `status` on its models, or `role: "router"` of its `/props`):
+    /// `Some(false)` for a llama-server that is not one, `None` when they do not
+    /// say (a cloud API, Ollama, Anthropic).
+    pub router_mode: Option<bool>,
+}
+
+/// What asking a server to let go of a model came to ([`LlmServer::release`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    /// The server no longer holds the model (it went, or was never in).
+    Gone,
+    /// The server has no way to let go of a model: an OpenAI-compatible one that
+    /// is not told it is a router, or Anthropic's. Nothing was sent.
+    NoWay,
+    /// The row says router mode but the server lists no model status.
+    NotARouter,
+    /// The server's list of models did not answer.
+    Unlisted,
+    /// The router refused the unload with this status.
+    Refused(StatusCode),
+    /// The model was still held after every check.
+    StillLoaded,
 }
 
 // ------------------------------------------------------------------ models
@@ -480,9 +560,25 @@ impl<P: PullModel> ModelCatalog<P> {
         &self.puller
     }
 
-    /// llama-server's `/props`, kept a minute; `None` for anything else.
-    async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint) -> Option<Value> {
-        self.remembered(endpoint.base_url.clone(), oai::llama_server_props(http, endpoint, Duration::from_secs(5))).await
+    /// llama-server's `/props`, kept a minute; `None` for anything else. A
+    /// llama-server in router mode answers `/props` of no model with its own
+    /// (`role: "router"`, no chat template, no window, no modalities), so a
+    /// server that says it is a router is asked again of `model`
+    /// (`?model=`), and that answer is kept per model: the models of one router
+    /// have each their own template and window. The router's own is what is
+    /// left when the model's is not heard. `load` says whether asking of the
+    /// model may load it (`oai::RouterLoad`); the two are kept apart, the answer
+    /// of a model that was not loaded being a miss for the minute.
+    async fn props(&self, http: &reqwest::Client, endpoint: &oai::Endpoint, model: &str, load: oai::RouterLoad) -> Option<Value> {
+        let root = self.remembered(endpoint.base_url.clone(), oai::llama_server_props(http, endpoint, Duration::from_secs(5))).await?;
+        if !oai::props_is_router(&root) {
+            return Some(root);
+        }
+        let key = format!("router {load:?} {} {model}", endpoint.base_url);
+        match self.remembered(key, oai::llama_router_model_props(http, endpoint, model, load, Duration::from_secs(5))).await {
+            Some(of_model) => Some(of_model),
+            None => Some(root),
+        }
     }
 
     /// Anthropic's `GET /v1/models/{model}`, kept a minute.
@@ -916,7 +1012,11 @@ impl LlmClient {
                 })
             }
             Wire::OpenAi { http, endpoint } => {
-                let props = catalog.props(http, endpoint).await;
+                // A call that is about to use the model may load it to hear of it (it would
+                // at once); the liveness round and the menus must not (`pull` is the one
+                // difference between them).
+                let load = if pull { oai::RouterLoad::Autoload } else { oai::RouterLoad::Never };
+                let props = catalog.props(http, endpoint, model, load).await;
                 Ok(ModelFacts {
                     images: props.as_ref().and_then(oai::props_supports_vision),
                     context_length: props.as_ref().and_then(oai::props_context_length).or(self.row.context_length),
@@ -2200,7 +2300,8 @@ mod tests {
         assert!(!LlmProvider::Ollama.hosted_by_default() && LlmProvider::OpenAi.hosted_by_default() && LlmProvider::Anthropic.hosted_by_default());
         assert!(LlmProvider::Ollama.server_says_images() && !LlmProvider::OpenAi.server_says_images() && !LlmProvider::Anthropic.server_says_images());
         assert!(LlmProvider::Ollama.takes_sampling() && LlmProvider::OpenAi.takes_sampling() && !LlmProvider::Anthropic.takes_sampling());
-        assert!(LlmProvider::Ollama.thinking_wires().is_empty() && LlmProvider::Anthropic.thinking_wires().len() == 2);
+        assert!(LlmProvider::Ollama.thinking_wires().is_empty() && LlmProvider::Anthropic.thinking_wires().len() == 3 && LlmProvider::OpenAi.thinking_wires().len() == 4);
+        assert!(LlmProvider::OpenAi.thinking_wires().iter().chain(LlmProvider::Anthropic.thinking_wires()).filter(|wire| !wire.carries_depth()).count() == 1, "only `chat_template_kwargs` has no room for a depth");
     }
 
     /// A stand-in OpenAI-compatible or Anthropic server that keeps each body
@@ -2719,5 +2820,229 @@ mod tests {
         assert_eq!(with_call.finish_reason(), FinishReason::ToolCalls);
         assert_eq!(AssistantReply { finish: Some(FinishReason::Length), ..with_call }.finish_reason(), FinishReason::Length);
         assert_eq!(AssistantReply::default().finish_reason(), FinishReason::Stop);
+    }
+
+    // ------------------------------------------------------- model lists
+
+    /// What a stand-in server was asked: the path with its query, and the
+    /// credentials that came with it.
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>, Option<String>)>>>;
+
+    fn noting(asked: &Asked, uri: &axum::http::Uri, headers: &axum::http::HeaderMap) {
+        let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+        asked.lock().unwrap().push((uri.to_string(), header("authorization"), header("x-api-key")));
+    }
+
+    fn server(provider: LlmProvider, url: &str, key: Option<&str>) -> LlmServer {
+        LlmServer::new(provider, url, key.map(str::to_string), &http())
+    }
+
+    /// An OpenAI-compatible list is `data[].id`; a llama-server in router mode
+    /// adds each model's `status`, which is the only thing that says loaded, and
+    /// its `/props` says `role: "router"`. A list without a `status` asks `/props`:
+    /// a plain llama-server answers it without the role, a cloud API has no such
+    /// route and says nothing.
+    #[tokio::test]
+    async fn an_openai_list_reads_ids_and_the_routers_own_word() {
+        use axum::http::{HeaderMap, Uri};
+        use axum::routing::get;
+        let asked = Asked::default();
+        let (a, b) = (asked.clone(), asked.clone());
+        let router = axum::Router::new()
+            .route("/v1/models", get(move |uri: Uri, headers: HeaderMap| { let a = a.clone(); async move {
+                noting(&a, &uri, &headers);
+                axum::Json(json!({"object": "list", "data": [
+                    {"id": "qwen", "status": {"value": "loaded"}},
+                    {"id": "gemma", "status": {"value": "unloaded"}},
+                    {"id": "phi", "status": {"value": "loading"}},
+                    {"id": "qwen"}, {"object": "model"}, {"id": "  "},
+                ]}))
+            }}))
+            .route("/props", get(|| async { axum::Json(json!({"role": "router", "default_generation_settings": {"n_ctx": 0}})) }));
+        let url = format!("{}/v1", serve(router).await);
+        let list = server(LlmProvider::OpenAi, &url, Some("k-1")).list_models().await.unwrap();
+        assert_eq!(
+            list.models,
+            [ListedModel { id: "qwen".into(), loaded: Some(true) }, ListedModel { id: "gemma".into(), loaded: Some(false) }, ListedModel { id: "phi".into(), loaded: Some(true) }],
+            "an entry with no id, a blank one and a repeat are left out; `loading` is held"
+        );
+        assert_eq!(list.router_mode, Some(true));
+        let seen = asked.lock().unwrap().clone();
+        assert_eq!(seen, [("/v1/models".to_string(), Some("Bearer k-1".to_string()), None)], "the key goes as a bearer, and the status said it is a router, so `/props` is not asked");
+
+        // A plain llama-server: ids only, `/props` without a role.
+        let plain = axum::Router::new()
+            .route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "m.gguf"}]})) }))
+            .route("/props", get(|| async { axum::Json(json!({"default_generation_settings": {"n_ctx": 4096}})) }));
+        let url = format!("{}/v1", serve(plain).await);
+        let list = server(LlmProvider::OpenAi, &url, None).list_models().await.unwrap();
+        assert_eq!((list.models, list.router_mode), (vec![ListedModel { id: "m.gguf".into(), loaded: None }], Some(false)));
+
+        // A router with no model yet is a router by its `/props`.
+        let empty = axum::Router::new()
+            .route("/v1/models", get(|| async { axum::Json(json!({"data": []})) }))
+            .route("/props", get(|| async { axum::Json(json!({"role": "router", "default_generation_settings": {}})) }));
+        let url = format!("{}/v1", serve(empty).await);
+        let list = server(LlmProvider::OpenAi, &url, None).list_models().await.unwrap();
+        assert_eq!((list.models.len(), list.router_mode), (0, Some(true)));
+
+        // A cloud API: a list and no `/props`.
+        let cloud = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "gpt-5-mini"}]})) }));
+        let url = format!("{}/v1", serve(cloud).await);
+        let list = server(LlmProvider::OpenAi, &url, None).list_models().await.unwrap();
+        assert_eq!((list.models.len(), list.router_mode), (1, None));
+        let _ = b;
+    }
+
+    /// Anthropic's list is read a page of 1000 at a time, the next page from
+    /// `after_id` the last one's `last_id`, with the key as `x-api-key` and the
+    /// API version; a server that says `has_more` for ever, or without a place
+    /// to go on from, ends.
+    #[tokio::test]
+    async fn an_anthropic_list_is_read_page_by_page() {
+        use axum::http::{HeaderMap, Uri};
+        use axum::routing::get;
+        let asked = Asked::default();
+        let a = asked.clone();
+        let app = axum::Router::new().route("/v1/models", get(move |uri: Uri, headers: HeaderMap| { let a = a.clone(); async move {
+            noting(&a, &uri, &headers);
+            assert_eq!(headers.get("anthropic-version").and_then(|value| value.to_str().ok()), Some("2023-06-01"));
+            let query = uri.query().unwrap_or_default().to_string();
+            axum::Json(if query.contains("after_id=claude-b") {
+                json!({"data": [{"id": "claude-c", "type": "model"}], "has_more": false, "last_id": "claude-c"})
+            } else {
+                json!({"data": [{"id": "claude-a"}, {"id": "claude-b"}], "has_more": true, "last_id": "claude-b"})
+            })
+        }}));
+        let url = serve(app).await;
+        let list = server(LlmProvider::Anthropic, &url, Some("sk-ant-1")).list_models().await.unwrap();
+        assert_eq!(list.models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["claude-a", "claude-b", "claude-c"]);
+        assert!(list.models.iter().all(|model| model.loaded.is_none()) && list.router_mode.is_none());
+        let seen = asked.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].0.contains("limit=1000") && !seen[0].0.contains("after_id"), "{seen:?}");
+        assert!(seen[1].0.contains("limit=1000") && seen[1].0.contains("after_id=claude-b"), "{seen:?}");
+        assert!(seen.iter().all(|(_, bearer, key)| bearer.is_none() && key.as_deref() == Some("sk-ant-1")));
+
+        // `has_more` for ever with the same last id: one page's worth, not a loop.
+        let stuck = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "x"}], "has_more": true, "last_id": "x"})) }));
+        let url = serve(stuck).await;
+        let list = server(LlmProvider::Anthropic, &url, None).list_models().await.unwrap();
+        assert_eq!(list.models.len(), 1);
+        let no_place = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "x"}], "has_more": true})) }));
+        let url = serve(no_place).await;
+        assert_eq!(server(LlmProvider::Anthropic, &url, None).list_models().await.unwrap().models.len(), 1);
+    }
+
+    /// Ollama's list is `models[].name` of `/api/tags`; which of them are in
+    /// memory is `/api/ps`'s (`:latest` and the bare name are one model), and
+    /// said only when `/api/ps` answers.
+    #[tokio::test]
+    async fn an_ollama_list_says_loaded_from_ps() {
+        use axum::routing::get;
+        let tags = json!({"models": [{"name": "gemma4:e4b", "size": 1}, {"name": "qwen3:latest"}, {"model": "phi4"}]});
+        let app = axum::Router::new()
+            .route("/api/tags", get({ let tags = tags.clone(); move || { let tags = tags.clone(); async move { axum::Json(tags) } } }))
+            .route("/api/ps", get(|| async { axum::Json(json!({"models": [{"name": "qwen3:latest"}]})) }));
+        let url = serve(app).await;
+        let list = server(LlmProvider::Ollama, &url, None).list_models().await.unwrap();
+        assert_eq!(
+            list.models,
+            [ListedModel { id: "gemma4:e4b".into(), loaded: Some(false) }, ListedModel { id: "qwen3:latest".into(), loaded: Some(true) }, ListedModel { id: "phi4".into(), loaded: Some(false) }]
+        );
+        assert_eq!(list.router_mode, None);
+        let no_ps = axum::Router::new().route("/api/tags", get(move || { let tags = tags.clone(); async move { axum::Json(tags) } }));
+        let url = serve(no_ps).await;
+        let list = server(LlmProvider::Ollama, &url, None).list_models().await.unwrap();
+        assert!(list.models.iter().all(|model| model.loaded.is_none()), "no `/api/ps`, nothing is said");
+    }
+
+    /// A refusal says the status line and nothing of what the server wrote (a
+    /// wrong key may be echoed there, partly masked); a server that is not up is
+    /// told by the client's words, which hold no header; a list that is not
+    /// one, or is past its limit, is unreadable and is not cut.
+    #[tokio::test]
+    async fn a_list_that_fails_says_why_and_never_the_key() {
+        use crate::http::ListFailure;
+        use axum::routing::get;
+        let key = "sk-LEAK-ME-12345";
+        let echoing = axum::Router::new().route("/v1/models", get(move || async move {
+            (axum::http::StatusCode::UNAUTHORIZED, axum::Json(json!({"error": {"message": format!("Incorrect API key provided: {key}")}})))
+        }));
+        let url = format!("{}/v1", serve(echoing).await);
+        for provider in [LlmProvider::OpenAi, LlmProvider::Anthropic] {
+            let url = if provider == LlmProvider::OpenAi { url.clone() } else { url.trim_end_matches("/v1").to_string() };
+            let failure = server(provider, &url, Some(key)).list_models().await.unwrap_err();
+            assert_eq!(failure, ListFailure::Refused { status: 401, line: "HTTP 401 Unauthorized".to_string() }, "{provider:?}");
+            assert!(!format!("{failure:?}{failure}").contains("LEAK"));
+        }
+
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let failure = server(LlmProvider::OpenAi, &format!("http://{address}/v1"), Some(key)).list_models().await.unwrap_err();
+        assert!(matches!(&failure, ListFailure::Unreachable(error) if !error.contains("LEAK")), "{failure:?}");
+
+        let html = axum::Router::new().route("/v1/models", get(|| async { "<html>not a list</html>" }));
+        let url = format!("{}/v1", serve(html).await);
+        assert!(matches!(server(LlmProvider::OpenAi, &url, None).list_models().await, Err(ListFailure::Unreadable(_))));
+
+        // An endless body is read to the limit and refused, not read for ever.
+        let endless = crate::http::endless_server::serve().await;
+        let url = format!("{}/v1", endless.url);
+        let failure = crate::http::endless_server::within(server(LlmProvider::OpenAi, &url, None).list_models()).await.unwrap_err();
+        assert!(matches!(failure, ListFailure::Unreadable(_)), "{failure:?}");
+        endless.assert_read_at_most(crate::http::AI_MODEL_LIST_MAX_BYTES);
+    }
+
+    /// A llama-server in router mode answers `/props` of no model with its own,
+    /// which says nothing of any model; asked of a model (`?model=`) it answers
+    /// for the model's own process. The round and the menus ask without
+    /// loading (`autoload=false`: a model that is not loaded is a 400), a call
+    /// that is about to use the model asks as the router does by default. Each
+    /// model of a router is heard on its own (the cache is per model), and what
+    /// a plain llama-server says is read as it was.
+    #[tokio::test]
+    async fn a_routers_models_are_heard_one_by_one_and_the_round_loads_none() {
+        use axum::http::{HeaderMap, Uri};
+        use axum::routing::get;
+        let asked = Asked::default();
+        let a = asked.clone();
+        let app = axum::Router::new().route("/props", get(move |uri: Uri, headers: HeaderMap| { let a = a.clone(); async move {
+            noting(&a, &uri, &headers);
+            let query = uri.query().unwrap_or_default().to_string();
+            let (status, body) = if !query.contains("model=") {
+                (200, json!({"role": "router", "default_generation_settings": {"params": {}, "n_ctx": 0}}))
+            } else if query.contains("autoload=false") && !query.contains("model=loaded") {
+                (400, json!({"error": {"message": "model is not loaded"}}))
+            } else if query.contains("model=loaded") {
+                (200, json!({"default_generation_settings": {"n_ctx": 8192}, "modalities": {"vision": true}, "chat_template": "{% if enable_thinking %}", "chat_template_caps": {"supports_tools": true, "supports_tool_calls": true}}))
+            } else {
+                (200, json!({"default_generation_settings": {"n_ctx": 32768}, "modalities": {"vision": false}, "chat_template": "plain"}))
+            };
+            (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body))
+        }}));
+        let url = format!("{}/v1", serve(app).await);
+        let catalog = ModelCatalog::new(NoPull);
+        let client = |model: &str| LlmClient::new(&row(json!({"service": "openai", "url": url, "model": model, "api_key": "rk"})), &http());
+
+        let loaded = client("loaded").facts_without_pull(&catalog).await.unwrap();
+        assert_eq!((loaded.context_length, loaded.images, loaded.tools), (Some(8192), Some(true), Some(true)));
+        assert_eq!(loaded.thinking, ThinkingFacts { support: Some(ThinkingSupport::Toggle), wire: Some(ThinkingWire::ChatTemplateKwargs) });
+
+        let resting = client("resting").facts_without_pull(&catalog).await.unwrap();
+        assert_eq!((resting.context_length, resting.images, resting.thinking.support), (None, None, None), "the router's own answer, with no model's facts");
+        assert_eq!(resting.thinking.wire, Some(ThinkingWire::ChatTemplateKwargs), "and the way it was spoken to before");
+        assert!(asked.lock().unwrap().iter().any(|(uri, _, _)| uri == "/props?model=resting&autoload=false"), "the round does not load");
+
+        let called = client("resting").facts(&catalog).await.unwrap();
+        assert_eq!((called.context_length, called.images, called.thinking.support), (Some(32768), Some(false), Some(ThinkingSupport::Unsupported)), "a call may load the model");
+        assert!(asked.lock().unwrap().iter().any(|(uri, _, _)| uri == "/props?model=resting"));
+        assert!(asked.lock().unwrap().iter().all(|(_, bearer, _)| bearer.as_deref() == Some("Bearer rk")), "the row's key goes with each");
+
+        // The models of one router are not mixed: the loaded one is still what it was.
+        let again = client("loaded").facts_without_pull(&catalog).await.unwrap();
+        assert_eq!(again.context_length, Some(8192));
+        assert_eq!(asked.lock().unwrap().iter().filter(|(uri, _, _)| uri == "/props").count(), 1, "the router's own `/props` is kept a minute for all of them");
     }
 }

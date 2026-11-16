@@ -220,7 +220,8 @@ async fn a_voice_must_be_of_the_form_and_the_request_is_checked_first() {
         let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
         assert!(!is_voice_refusal(&error) && error.starts_with(&format!("HTTP {status}")), "{status}: {error}");
     }
-    assert!(says_no_style("HTTP 404: Style 5 not found") && !says_no_style("HTTP 404: unknown engine") && !says_no_style("HTTP 422: style"));
+    // An older wrapper (no `error`) is known by the word `style` of a `404`.
+    assert!(says_no_voice("HTTP 404: Style 5 not found") && !says_no_voice("HTTP 404: unknown engine") && !says_no_voice("HTTP 422: style"));
 
     assert!(is_voicevox_voice("voicevox.0") && is_voicevox_voice("voicevox.10") && is_voicevox_voice("voicevox.4294967295"));
     for id in ["coeiroink.3", "voicevox.", "voicevox.x", "voicevox.+3", "voicevox.0003", "voicevox.00", "voicevox:3", "voicevox.4294967296", "voicevox.03x"] {
@@ -309,4 +310,47 @@ async fn a_wrapper_without_coeiroink_still_gives_voicevoxs_voices() {
     // It stops: the list that was remembered is.
     wrapper.unload(QUICK).await.unwrap();
     assert_eq!(wrapper.voices(QUICK).await.unwrap(), voices);
+}
+
+/// The wrapper's present refusal has `error.code` and `error.message` beside FastAPI's `detail`: the code says the voice is not
+/// there (the words need not), the message is the line's, and a `404` of another code is not the voice's even when its words say `style`.
+#[tokio::test]
+async fn the_refusals_code_and_message_are_read_before_the_detail() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    mock.set(WrapperBehavior { unknown_style: Some(9), error_bodies: true, ..Default::default() });
+    let error = wrapper.speech(&reading("あ", "voicevox.9"), QUICK).await.unwrap_err();
+    assert!(is_voice_refusal(&error), "{error}");
+    assert!(error.contains("HTTP 404 unknown_voice: voice 9 is not installed"), "the message, not the detail: {error}");
+    assert!(!error.contains("VOICEVOX style id"), "{error}");
+
+    // A 404 that is `not_found` is not the voice's, though its message names a style; a 422 says its code and message.
+    for (status, code) in [(404, "not_found"), (422, "invalid_request"), (400, "invalid_request")] {
+        mock.set(WrapperBehavior { tts_status: Some(status), error_bodies: true, ..Default::default() });
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        assert!(!is_voice_refusal(&error), "{status}: {error}");
+        assert!(error.starts_with(&format!("HTTP {status} {code}: the engine refused the text")), "{status}: {error}");
+    }
+    // The line is the one a refusal is read back from.
+    let refusal = crate::ai_service_client::heavy::Refusal::of("HTTP 422 invalid_request: the engine refused the text").unwrap();
+    assert_eq!((refusal.status, refusal.code.as_str()), (422, "invalid_request"));
+}
+
+/// An engine that is starting (`running: false`, `starting: true`) is at work and not loaded: the state says it, and the list of VOICEVOX's
+/// speakers is not asked of it (that would wait for it, and a round must start nothing).
+#[tokio::test]
+async fn an_engine_that_is_starting_is_busy_and_not_loaded() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    mock.start_voicevox();
+    mock.set(WrapperBehavior { voicevox_starting: true, ..Default::default() });
+    let state = wrapper.state(QUICK).await.unwrap();
+    assert_eq!((state.busy, state.loaded), (Some(true), Some(false)));
+    let voices = wrapper.voices(QUICK).await.unwrap();
+    assert_eq!(ids(&voices), ["coeiroink.140", "coeiroink.141"]);
+    assert!(mock.seen().iter().all(|seen| seen.query.as_deref() != Some("engine=voicevox")), "{:?}", mock.seen());
+    // It answers: loaded, and its list is asked.
+    mock.set(WrapperBehavior::default());
+    let state = wrapper.state(QUICK).await.unwrap();
+    assert_eq!((state.busy, state.loaded), (Some(false), Some(true)));
 }

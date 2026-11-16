@@ -18,7 +18,7 @@ use crate::api::AppState;
 use crate::liveness::{Probes, Reach};
 use crate::policy::{Policy, ServiceKind};
 use ai_router_client::engines::{ClipEngines, Engines, ImageEngines, MeshEngines, MusicEngine, MusicEngines, SeparationEngines, SpeechEngines, UpscaleEngines, UpscaleModel, VideoEngines};
-use ai_router_core::ai_service_client::heavy::{EngineAbout, SeparationModel, Voice, JOB_OUTPUTS_MAX};
+use ai_router_core::ai_service_client::heavy::{EngineAbout, ImageCapabilities, SeparationModel, Voice, JOB_OUTPUTS_MAX};
 use ai_router_core::ai_service_client::music::{MusicCapabilities, MusicEngine as MusicClient};
 use ai_router_core::ai_service_client::speech::SpeechEngine;
 use ai_router_core::ai_service_client::{hyperflow, triposr, tts_wrapper, AiService};
@@ -40,8 +40,9 @@ pub enum Known {
     Separation(Vec<SeparationModel>),
     Speech { about: EngineAbout, voices: Vec<Voice> },
     Music { family: Family, capabilities: MusicCapabilities },
-    /// A picture engine says nothing of itself: the row's bounds are its.
-    Picture,
+    /// A picture engine says nothing of the sizes: the row's bounds are its. What else it takes
+    /// (`GET /api/ai/image`, which it need not answer) is here when it said.
+    Picture(Option<ImageCapabilities>),
     /// A video engine says nothing of itself either: its documented lists, cut
     /// by the row's `max_duration`, are what it can do (`hyperflow`).
     Video,
@@ -155,7 +156,8 @@ async fn ask(probes: &Probes, row: &AiEndpoint) -> Option<Known> {
             let capabilities = engine.capabilities(ASK_TIMEOUT).await.ok()?;
             Some(Known::Music { family: family_of(&row.service)?, capabilities })
         }
-        ServiceKind::ImageGen => Some(Known::Picture),
+        // The row is up whatever this says: an engine with no such route (or one that fails it) is asked again next round.
+        ServiceKind::ImageGen => Some(Known::Picture(AiService::for_row(probes.ai.clone(), row).image_capabilities(ASK_TIMEOUT).await.ok().flatten())),
         // These two engines are not asked: they answer what the round found (up),
         // and what they can do is written in the client of each.
         ServiceKind::VideoGen => Some(Known::Video),
@@ -234,12 +236,26 @@ pub fn build(policy: &Policy, rows: &[AiEndpoint], register: &Register, upscale:
         answer.music = Some(MusicEngines { engines });
     }
     if policy.allows_service(ServiceKind::ImageGen) {
-        let answering: Vec<&AiEndpoint> = known(ServiceKind::ImageGen).map(|(row, _)| row).collect();
+        let answering: Vec<(&AiEndpoint, Option<&ImageCapabilities>)> = known(ServiceKind::ImageGen)
+            .map(|(row, known)| (row, match known { Known::Picture(said) => said.as_ref(), _ => None }))
+            .collect();
         // The bounds are each row's own; the largest of each is what a request is cut to
-        // (a call then goes to a row that takes it whole, `Need::Picture`).
+        // (a call then goes to a row that takes it whole, `Need::Picture`). What the engines say they take is said only
+        // when every answering row's engine says it (one that says nothing may take anything): the steps and the
+        // effect of a negative prompt are what some row takes, the smallest side what some row makes.
+        let said = |field: fn(&ImageCapabilities) -> bool| !answering.is_empty() && answering.iter().all(|(_, caps)| caps.is_some_and(field));
+        let steps = said(|caps| caps.steps.is_some()).then(|| {
+            let mut steps: Vec<u32> = answering.iter().flat_map(|(_, caps)| caps.and_then(|caps| caps.steps.clone()).unwrap_or_default()).collect();
+            steps.sort_unstable();
+            steps.dedup();
+            steps
+        });
         answer.image_gen = Some(ImageEngines {
-            max_side: answering.iter().map(|row| row.image_side_limit()).max().unwrap_or(0),
-            max_count: answering.iter().map(|row| row.image_count_limit()).max().unwrap_or(0),
+            max_side: answering.iter().map(|(row, _)| row.image_side_limit()).max().unwrap_or(0),
+            max_count: answering.iter().map(|(row, _)| row.image_count_limit()).max().unwrap_or(0),
+            steps,
+            negative: said(|caps| caps.negative.is_some()).then(|| answering.iter().any(|(_, caps)| caps.and_then(|caps| caps.negative) == Some(true))),
+            min_side: said(|caps| caps.min_side.is_some()).then(|| answering.iter().filter_map(|(_, caps)| caps.and_then(|caps| caps.min_side)).min()).flatten(),
         });
     }
     if policy.allows_service(ServiceKind::VideoGen) {

@@ -14,7 +14,7 @@
 //!   version does) and given while it does not run. A reading in a voice of the form
 //!   `voicevox.<number>` goes to the wrapper whether the list has it or not
 //!   ([`is_voicevox_voice`]): it starts VOICEVOX, and a 404 that says the style is not there is
-//!   [`is_voice_refusal`] (any other failure is the wrapper's). The ids are written `voicevox.3` and `coeiroink.<style>`
+//!   [`is_voice_refusal`] (any other failure is the wrapper's: `error.code` `unknown_voice`, or for an older wrapper a `detail` that names the style). The ids are written `voicevox.3` and `coeiroink.<style>`
 //!   (`Voice.id` has no `:`).
 //! - [`TtsWrapper::about`]: made here, the wrapper has no `about`. The terms of the
 //!   characters are not the router's to judge: it says that they apply, and whose
@@ -112,25 +112,46 @@ fn clip(text: &str, max: usize) -> String {
     cut.trim_end().to_string()
 }
 
+/// What a failed body says: the protocol's `error` (`{"code", "message"}`) that the wrapper
+/// writes beside FastAPI's `detail` (a string; a list of validation errors for an input that is
+/// not the right shape). An older wrapper has `detail` only.
 #[derive(Deserialize)]
-struct Detail {
-    detail: Value,
+struct Failed {
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(default)]
+    detail: Option<Value>,
 }
 
-/// A failed reply as one line: the status and FastAPI's `detail`.
+/// A failed reply as one line: the status, the `error.code` if the wrapper says one (`HTTP 404
+/// unknown_voice: ...`, the line [`super::heavy::Refusal`] reads back), and the `error.message`
+/// (else FastAPI's `detail`).
 async fn failure(response: reqwest::Response) -> String {
     let status = response.status().as_u16();
     let body = crate::http::read_error_body(response).await;
-    let detail = serde_json::from_str::<Detail>(&body).ok().map(|Detail { detail }| match detail {
-        Value::String(text) => text,
-        Value::Array(errors) => errors.first().and_then(|error| error.get("msg")).and_then(Value::as_str).unwrap_or_default().to_string(),
-        _ => String::new(),
+    let failed = serde_json::from_str::<Failed>(&body).ok();
+    let text = |value: &Value| value.as_str().map(str::to_string).filter(|text| !text.trim().is_empty());
+    let code = failed.as_ref().and_then(|failed| failed.error.as_ref()?.get("code")?.as_str()).filter(|code| is_code(code)).map(str::to_string);
+    let said = failed.as_ref().and_then(|failed| {
+        failed.error.as_ref().and_then(|error| text(error.get("message")?)).or_else(|| match failed.detail.as_ref()? {
+            Value::Array(errors) => errors.first().and_then(|error| error.get("msg")).and_then(text),
+            detail => text(detail),
+        })
     });
-    match detail.filter(|text| !text.trim().is_empty()) {
-        Some(text) => format!("HTTP {status}: {}", clip(&text, MESSAGE_MAX_CHARS)),
-        None if body.trim().is_empty() => format!("HTTP {status}"),
-        None => format!("HTTP {status}: {}", clip(body.trim(), MESSAGE_MAX_CHARS)),
+    let prefix = match &code {
+        Some(code) => format!("HTTP {status} {code}"),
+        None => format!("HTTP {status}"),
+    };
+    match said {
+        Some(text) => format!("{prefix}: {}", clip(&text, MESSAGE_MAX_CHARS)),
+        None if code.is_some() || body.trim().is_empty() => prefix,
+        None => format!("{prefix}: {}", clip(body.trim(), MESSAGE_MAX_CHARS)),
     }
+}
+
+/// An `error.code` of the protocol: a short token.
+fn is_code(code: &str) -> bool {
+    !code.is_empty() && code.len() <= 32 && code.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
 fn send_error(error: reqwest::Error) -> String {
@@ -138,10 +159,15 @@ fn send_error(error: reqwest::Error) -> String {
     format!("the voice wrapper did not answer: {}", error.without_url())
 }
 
-/// Whether a failed reply's line (`HTTP 404: <detail>`) says that the style is not there (the wrapper's
-/// 404 for "a COEIROINK style that is not installed"), and not something else that is missing.
-fn says_no_style(said: &str) -> bool {
-    said.starts_with("HTTP 404") && said.to_ascii_lowercase().contains("style")
+/// Whether a failed reply's line says that the voice is not there (the wrapper's 404 for "a style that is
+/// not installed"), and not something else that is missing (an engine's name, a route). The wrapper's own
+/// word is `error.code == "unknown_voice"` (`HTTP 404 unknown_voice: ...`); a wrapper that says no code (an older one)
+/// is known by its `404` whose `detail` has `style` in it.
+fn says_no_voice(said: &str) -> bool {
+    if said.starts_with("HTTP 404 unknown_voice") {
+        return true;
+    }
+    said.starts_with("HTTP 404:") && said.to_ascii_lowercase().contains("style")
 }
 
 /// A refused key as a line the screens show (the wrapper's own 401).
@@ -163,16 +189,20 @@ async fn json_of<T: serde::de::DeserializeOwned>(response: reqwest::Response, ma
 /// What `GET /engines` says that is read here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Running {
+    /// The engine answers (`running`: not while it is still starting).
     voicevox: bool,
     coeiroink: bool,
+    /// An engine is starting (`starting`): the process is made and does not answer yet.
+    starting: bool,
     inflight: u64,
 }
 
 impl Running {
     fn of(body: &Value) -> Self {
         let running = |engine: &str| body.pointer(&format!("/{engine}/running")).and_then(Value::as_bool) == Some(true);
+        let starting = ["voicevox", "coeiroink"].iter().any(|engine| body.pointer(&format!("/{engine}/starting")).and_then(Value::as_bool) == Some(true));
         let inflight = ["voicevox", "coeiroink"].iter().filter_map(|engine| body.pointer(&format!("/{engine}/inflight")).and_then(Value::as_u64)).fold(0u64, u64::saturating_add);
-        Self { voicevox: running("voicevox"), coeiroink: running("coeiroink"), inflight }
+        Self { voicevox: running("voicevox"), coeiroink: running("coeiroink"), starting, inflight }
     }
 }
 
@@ -291,6 +321,8 @@ impl TtsWrapper {
         let (health, engines) = tokio::join!(self.health(timeout), self.engines(timeout));
         health?;
         match engines {
+            // An engine that is starting is at work (the wrapper counts it in `inflight` too) and is not loaded yet.
+            Ok(running) if running.starting => Ok(EngineState { busy: Some(true), loaded: Some(false), vram_bytes: None }),
             Ok(running) => Ok(EngineState { busy: Some(running.inflight > 0), loaded: Some(running.voicevox || running.coeiroink), vram_bytes: None }),
             // It is up with a key it refuses: found down with the cause, as a call would find it.
             Err(error) if error.contains("refused the API key") => Err(error),
@@ -395,7 +427,7 @@ impl TtsWrapper {
             // thing (an engine's name, a route) and a 422 (the engine refused the text, or the
             // reading as a whole) are the wrapper's failures: the caller is not told its voice is wrong.
             return Err(match status.as_u16() {
-                404 if says_no_style(&said) => format!("{VOICE_REFUSED}: {said}"),
+                404 if says_no_voice(&said) => format!("{VOICE_REFUSED}: {said}"),
                 _ => said,
             });
         }

@@ -250,7 +250,7 @@ mod tests {
         assert!(line("yomitoku").can_unload);
         assert!(traits("nope").is_none());
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
-        assert_eq!(line("anthropic").thinking_wires.len(), 2);
+        assert_eq!(line("anthropic").thinking_wires.len(), 3);
     }
 
     /// An LLM family's fields, in the order the screen draws them, are made

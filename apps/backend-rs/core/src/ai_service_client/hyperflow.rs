@@ -24,15 +24,19 @@
 //!   there is exactly one. When it cannot tell, it stops nothing, says so in
 //!   its error (the logs), and the job fails. It is not exact: a job of another
 //!   caller that began in the same moment makes it unsure.
-//! - **No way to remove a finished job's file.** `out/<id>.webm` stays on the
-//!   engine's machine; that is the operator's to clear.
+//! - **A finished job's file is removed after it is taken**, by `DELETE /api/jobs/<id>`
+//!   ([`Hyperflow::delete_job`]): the engine (backend-contract-followup-2026-11-16.md) has the route, and
+//!   an older one has not (`404`/`405`: ignored, its `out/<id>.webm` stays on the engine's machine for
+//!   the operator to clear). A failed delete never fails the clip.
 //! - **No list of what it takes.** The values below are the documented ones
 //!   (`GET /v1/engines` is made from them, `VideoEngines`).
 //!
-//! The wire is read as the engine's own README has it (not in this repository), which
-//! gives no field names for the job's answer: the state is read from `state`
-//! (or `status`), the progress from `progress` (a fraction, or a percent),
-//! the failure from `error` and the file from `url`. Not seen against the real engine.
+//! The wire is read as the engine's README has it ("AI-Router から呼ぶときの API" of
+//! `sskrc/HyperFlow-H3-Flash-V100`, its pull request 1): the state from `state` (or `status`),
+//! the progress from `progress` (a fraction), the failure from `error` (a line; an object with a
+//! `message` is read too) and its `code` (`out_of_memory`, `timeout`, `invalid_input`, `failed`),
+//! the file from `url`, and a refused request's `{"error": {"code", "message"}}`.
+//! Not seen against the real engine.
 
 use super::own_api::EngineState;
 use crate::http::RowServer;
@@ -161,16 +165,56 @@ pub struct HyperflowJob {
     pub progress: Option<f64>,
     /// Why it failed, cut to a length.
     pub error: Option<String>,
+    /// The engine's word for the kind of failure (`out_of_memory`, `timeout`, `invalid_input`, `failed`),
+    /// when it says one that is a token.
+    pub code: Option<String>,
     /// What the engine says its output is (a path; not taken as it is: [`output_path`]).
     pub url: Option<String>,
 }
 
+/// The `code` of a job that ran out of memory (VRAM or RAM): the engine's word, as `mesh`'s `507` is.
+pub const OUT_OF_MEMORY: &str = "out_of_memory";
+
 impl HyperflowJob {
+    /// Whether the engine failed the job for want of memory.
+    pub fn is_out_of_memory(&self) -> bool {
+        self.code.as_deref() == Some(OUT_OF_MEMORY)
+    }
+
     pub fn failure(&self) -> String {
+        let code = self.code.as_deref().map(|code| format!(" ({code})")).unwrap_or_default();
         match &self.error {
-            Some(error) if !error.is_empty() => format!("the engine failed the job: {error}"),
-            _ => "the engine failed the job".to_string(),
+            Some(error) if !error.is_empty() => format!("the engine failed the job{code}: {error}"),
+            _ => format!("the engine failed the job{code}"),
         }
+    }
+}
+
+/// How [`Hyperflow::await_job`] did not end in a done job: out of memory is its own (the job's
+/// `code`, as `mesh`'s `507`), and the rest is a line for the logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobEnd {
+    OutOfMemory(String),
+    Other(String),
+}
+
+impl JobEnd {
+    pub fn is_out_of_memory(&self) -> bool {
+        matches!(self, Self::OutOfMemory(_))
+    }
+}
+
+impl std::fmt::Display for JobEnd {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutOfMemory(said) | Self::Other(said) => formatter.write_str(said),
+        }
+    }
+}
+
+impl From<String> for JobEnd {
+    fn from(said: String) -> Self {
+        Self::Other(said)
     }
 }
 
@@ -199,6 +243,9 @@ struct JobWire {
     progress: Option<Value>,
     #[serde(default)]
     error: Option<Value>,
+    /// The kind of failure (a job that is `error`).
+    #[serde(default)]
+    code: Option<Value>,
     #[serde(default)]
     url: Option<String>,
     /// What the engine's list says a job was asked (not every engine's does).
@@ -232,11 +279,16 @@ impl JobWire {
             return Err("the engine sent a job id outside what it documents".to_string());
         }
         let state = JobState::parse(&self.state).ok_or_else(|| "the engine sent a job state outside what it documents".to_string())?;
-        let error = self.error.filter(|error| !error.is_null()).map(|error| match error {
-            Value::String(text) => clip(&text, MESSAGE_MAX_CHARS),
-            other => clip(&other.to_string(), MESSAGE_MAX_CHARS),
-        });
-        Ok(HyperflowJob { id: self.id, state, progress: self.progress.as_ref().and_then(fraction), error, url: self.url.map(|url| clip(&url, 2_000)) })
+        let token = |value: Option<&Value>| value.and_then(Value::as_str).filter(|code| is_token(code, 32)).map(str::to_string);
+        // `error` is a line; an engine that sends the protocol's `{code, message}` there is read too.
+        let (error, inner_code) = match self.error.filter(|error| !error.is_null()) {
+            Some(Value::String(text)) => (Some(clip(&text, MESSAGE_MAX_CHARS)), None),
+            Some(Value::Object(fields)) => (fields.get("message").and_then(Value::as_str).map(|text| clip(text, MESSAGE_MAX_CHARS)), token(fields.get("code"))),
+            Some(other) => (Some(clip(&other.to_string(), MESSAGE_MAX_CHARS)), None),
+            None => (None, None),
+        };
+        let code = token(self.code.as_ref()).or(inner_code);
+        Ok(HyperflowJob { id: self.id, state, progress: self.progress.as_ref().and_then(fraction), error, code, url: self.url.map(|url| clip(&url, 2_000)) })
     }
 }
 
@@ -246,13 +298,24 @@ struct StartWire {
     id: String,
 }
 
-/// A failed reply as one line (the status, and what the body says, cut): for the logs.
+/// A failed reply as one line (the status, and what the body says, cut): for the logs. The engine's
+/// `{"error": {"code", "message"}}` is written as `HTTP 429 queue_full: <message>`, the line a
+/// refusal is read back from ([`super::heavy::Refusal`]); any other body is cut as it is.
 async fn failure(response: reqwest::Response) -> String {
     let status = response.status().as_u16();
     let body = crate::http::read_error_body(response).await;
-    match clip(body.trim(), MESSAGE_MAX_CHARS) {
-        said if said.is_empty() => format!("HTTP {status}"),
-        said => format!("HTTP {status}: {said}"),
+    let said = serde_json::from_str::<Value>(&body).ok().and_then(|value| {
+        let error = value.get("error")?;
+        let code = error.get("code")?.as_str().filter(|code| is_token(code, 32))?;
+        let message = error.get("message").and_then(Value::as_str).map(|text| clip(text, MESSAGE_MAX_CHARS)).unwrap_or_default();
+        Some(if message.is_empty() { format!("HTTP {status} {code}") } else { format!("HTTP {status} {code}: {message}") })
+    });
+    match said {
+        Some(said) => said,
+        None => match clip(body.trim(), MESSAGE_MAX_CHARS) {
+            said if said.is_empty() => format!("HTTP {status}"),
+            said => format!("HTTP {status}: {said}"),
+        },
     }
 }
 
@@ -572,8 +635,9 @@ impl Hyperflow {
 
     /// The job `id` to its end: asked about every second, `on_progress` told each answer.
     /// A cancel stops it on the engine and waits for that. A failed or cancelled job is an
-    /// error; the done job is returned, its video still on the engine ([`Self::fetch_output`]).
-    pub async fn await_job(&self, id: &str, cancel: &CancellationToken, max_wait: Duration, mut on_progress: impl FnMut(&HyperflowJob)) -> Result<HyperflowJob, String> {
+    /// error (a job that ran out of memory, by its `code`, is [`JobEnd::OutOfMemory`]); the done job
+    /// is returned, its video still on the engine ([`Self::fetch_output`]).
+    pub async fn await_job(&self, id: &str, cancel: &CancellationToken, max_wait: Duration, mut on_progress: impl FnMut(&HyperflowJob)) -> Result<HyperflowJob, JobEnd> {
         // A few answers lost in a row are waited out; more end the job.
         const MISSES_ALLOWED: u32 = 5;
         let mut misses = 0;
@@ -581,13 +645,13 @@ impl Hyperflow {
         loop {
             if started.elapsed() > max_wait {
                 self.stop(id).await;
-                return Err(format!("the engine did not finish the job within {} minutes", max_wait.as_secs() / 60));
+                return Err(format!("the engine did not finish the job within {} minutes", max_wait.as_secs() / 60).into());
             }
             let asked = tokio::select! {
                 asked = self.job(id, ASK_TIMEOUT) => asked,
                 _ = cancel.cancelled() => {
                     self.stop(id).await;
-                    return Err("cancelled".to_string());
+                    return Err("cancelled".to_string().into());
                 }
             };
             match asked {
@@ -596,8 +660,9 @@ impl Hyperflow {
                     on_progress(&job);
                     match job.state {
                         JobState::Done => return Ok(job),
-                        JobState::Failed => return Err(job.failure()),
-                        JobState::Cancelled => return Err("the engine cancelled the job".to_string()),
+                        JobState::Failed if job.is_out_of_memory() => return Err(JobEnd::OutOfMemory(job.failure())),
+                        JobState::Failed => return Err(job.failure().into()),
+                        JobState::Cancelled => return Err("the engine cancelled the job".to_string().into()),
                         JobState::Queued | JobState::Running => {}
                     }
                 }
@@ -605,7 +670,7 @@ impl Hyperflow {
                     misses += 1;
                     if misses > MISSES_ALLOWED {
                         self.stop(id).await;
-                        return Err(error);
+                        return Err(error.into());
                     }
                 }
             }
@@ -613,9 +678,24 @@ impl Hyperflow {
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                 _ = cancel.cancelled() => {
                     self.stop(id).await;
-                    return Err("cancelled".to_string());
+                    return Err("cancelled".to_string().into());
                 }
             }
+        }
+    }
+
+    /// `DELETE /api/jobs/<id>`: the engine lets the job go, its record and its `out/<id>.webm`. Called
+    /// when the video has been taken (or could not be); **no answer fails anything**: an engine
+    /// that has not the route (`404`, `405`), a job that is not over (`409`) and a failure all leave the
+    /// file on the engine for its operator, and the clip is made all the same. Whether it was
+    /// let go is what is returned, for a test and the logs.
+    pub async fn delete_job(&self, id: &str, timeout: Duration) -> bool {
+        if !is_token(id, 64) {
+            return false;
+        }
+        match self.request(reqwest::Method::DELETE, &format!("api/jobs/{id}")).timeout(timeout).send().await {
+            Ok(response) => response.status().is_success(),
+            Err(_) => false,
         }
     }
 

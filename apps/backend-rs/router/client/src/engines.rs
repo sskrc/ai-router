@@ -104,13 +104,30 @@ impl MusicEngine {
     }
 }
 
-/// What a picture may be: the bounds the admin set on the rows, the largest of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What a picture may be: the bounds the admin set on the rows, the largest of them, and what the
+/// engines say they take besides (an engine says it only if it answers `GET /api/ai/image`).
+///
+/// The fields after `max_count` are **optional and left out when not said** (an app that reads
+/// the first two reads what it always did: the answer of a router that does not know them is the same
+/// as one whose engines say nothing; the type is no longer `Copy`). A field is said only when every answering
+/// row's engine says it: `steps` is the steps some row takes, `negative` whether some row's engine gives
+/// a negative prompt an effect, `min_side` the smallest side some row makes. A request outside them is refused by the
+/// engine (`422 engine_rejected` with its words).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageEngines {
     /// The longest side, a multiple of 16.
     pub max_side: u32,
     /// The most pictures one request makes.
     pub max_count: u32,
+    /// The `steps` the engines take (a distilled model takes a few, as `[2, 3, 4]`); left out: any of 1 to 200, or not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<u32>>,
+    /// Whether a `negative_prompt` has an effect on some engine (the others refuse one that says something); left out: not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negative: Option<bool>,
+    /// The smallest side, a multiple of 16; left out: not said (the protocol's 64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_side: Option<u32>,
 }
 
 /// What a `video` job may ask for, as the engines that answer take it: the
@@ -190,13 +207,17 @@ mod tests {
         let turbo = answer.music.as_ref().unwrap().of(Family::Yue2Turbo).unwrap();
         assert!(turbo.is_turbo() && turbo.limit_seconds == 240);
         assert!(answer.music.as_ref().unwrap().of(Family::MusicGen).is_none());
-        assert_eq!(answer.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4 }));
+        assert_eq!(answer.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: None, negative: None, min_side: None }));
         let video = answer.video_gen.as_ref().unwrap();
         assert_eq!((video.modes.as_slice(), video.frames.as_slice(), video.fps, video.max_seconds), (&["t2v".to_string(), "i2v".to_string()][..], &[56, 73][..], 24, 4));
         assert_eq!(answer.mesh_gen.as_ref().unwrap().max_mc_resolution, 320);
         let written = serde_json::to_value(&answer).unwrap();
         assert!(written.get("tts").is_none() && written["image-gen"]["max_count"] == 4);
         assert_eq!((written["video-gen"]["steps"].clone(), written["mesh-gen"]["formats"].clone()), (serde_json::json!([4, 6]), serde_json::json!(["glb", "obj"])));
+        // What the picture engines add is left out when not said (an app that reads two fields sees the same), and read when it is.
+        assert!(written["image-gen"].get("steps").is_none() && written["image-gen"].get("negative").is_none() && written["image-gen"].get("min_side").is_none());
+        let said: Engines = serde_json::from_str(r#"{"image-gen": {"max_side": 1024, "max_count": 4, "steps": [2, 3, 4], "negative": false, "min_side": 64}}"#).unwrap();
+        assert_eq!(said.image_gen, Some(ImageEngines { max_side: 1024, max_count: 4, steps: Some(vec![2, 3, 4]), negative: Some(false), min_side: Some(64) }));
         let bare: Engines = serde_json::from_str("{}").unwrap();
         assert!(bare.video_gen.is_none() && bare.mesh_gen.is_none(), "an answer from before them reads");
     }

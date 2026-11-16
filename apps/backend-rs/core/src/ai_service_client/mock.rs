@@ -36,6 +36,15 @@ pub struct Behavior {
     pub music: Option<Value>,
     /// A music job says it was cut at its limit.
     pub truncated: bool,
+    /// What `GET /api/ai/image` answers, and what a picture request is then held to (`steps` not in
+    /// its list and a `negative` when it says `negative: false` are `400 invalid_request`, a side
+    /// under `min_side` too); `None`: no such route (an engine that says nothing of what it takes).
+    pub image: Option<Value>,
+    /// The engine has no `POST /api/ai/load` (`404`): the protocol lets it leave `load` out.
+    pub no_load: bool,
+    /// Every output's kind carries a parameter (`audio/wav; foo=bar`), in the job and in the
+    /// body's header alike.
+    pub type_parameters: bool,
 }
 
 impl Default for Behavior {
@@ -48,6 +57,9 @@ impl Default for Behavior {
             bad_job_id: false,
             music: Some(yue2_music()),
             truncated: false,
+            image: None,
+            no_load: false,
+            type_parameters: false,
         }
     }
 }
@@ -111,13 +123,22 @@ impl MockEngine {
         let engine = Arc::new(Engine { key, ..Engine::default() });
         let app = axum::Router::new()
             .route("/api/ai/status", get(status))
-            .route("/api/ai/load", post(|State(engine): State<Arc<Engine>>, headers: HeaderMap| async move { simple(&engine, &headers, "load") }))
+            .route(
+                "/api/ai/load",
+                post(|State(engine): State<Arc<Engine>>, headers: HeaderMap| async move {
+                    match engine.behavior.lock().no_load {
+                        true => refuse(StatusCode::NOT_FOUND, "not_found", "no such route"),
+                        false => simple(&engine, &headers, "load"),
+                    }
+                }),
+            )
             .route("/api/ai/unload", post(unload))
             .route("/api/ai/about", get(about))
             .route("/api/ai/voices", get(voices))
             .route("/api/ai/speech", post(speech))
             .route("/api/ai/models", get(models))
             .route("/api/ai/music", get(music))
+            .route("/api/ai/image", get(image_route))
             .route("/api/ai/separate", post(separate))
             .route("/api/ai/generate", post(generate))
             .route("/api/ai/jobs/:id", get(job).delete(delete_job))
@@ -284,6 +305,35 @@ async fn music(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Respons
     }
 }
 
+async fn image_route(State(engine): State<Arc<Engine>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = admit(&engine, &headers, "image") {
+        return refused;
+    }
+    match engine.behavior.lock().image.clone() {
+        Some(image) => Json(image).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "not_found", "no such route"),
+    }
+}
+
+/// A picture request held to what `GET /api/ai/image` says (an engine that says nothing takes any).
+fn image_refusal(engine: &Engine, body: &Value) -> Option<Response> {
+    let image = engine.behavior.lock().image.clone()?;
+    let bad = |message: String| Some(refuse(StatusCode::BAD_REQUEST, "invalid_request", &message));
+    if let (Some(steps), Some(asked)) = (image["steps"].as_array(), body["steps"].as_u64()) {
+        if !steps.iter().any(|step| step.as_u64() == Some(asked)) {
+            return bad(format!("steps {asked} is not one of the steps this engine takes"));
+        }
+    }
+    if image["negative"] == false && body["negative"].as_str().is_some_and(|text| !text.trim().is_empty()) {
+        return bad("a negative prompt has no effect on this engine".to_string());
+    }
+    let min = image["min_side"].as_u64().unwrap_or(0);
+    if [&body["width"], &body["height"]].iter().any(|side| side.as_u64().is_some_and(|side| side < min)) {
+        return bad(format!("a side is at least {min}"));
+    }
+    None
+}
+
 fn new_job(engine: &Engine, outputs: Vec<(String, &'static str, Vec<u8>)>) -> Response {
     new_job_warning(engine, outputs, Vec::new())
 }
@@ -377,6 +427,9 @@ async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, Json(bo
     }
     engine.bodies.lock().insert("generate", body.clone());
     if body.get("prompt").is_some() {
+        if let Some(refused) = image_refusal(&engine, &body) {
+            return refused;
+        }
         let (width, height) = (body["width"].as_u64().unwrap_or(0) as u32, body["height"].as_u64().unwrap_or(0) as u32);
         let count = body["count"].as_u64().unwrap_or(1);
         let image = || if engine.behavior.lock().wrong_magic { b"GIF89a....".to_vec() } else { png_bytes(width, height) };
@@ -411,7 +464,7 @@ async fn job(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path(id): Pa
     let outputs: Vec<Value> = job
         .outputs
         .iter()
-        .map(|(name, content_type, bytes)| json!({ "name": name, "content_type": content_type, "bytes": bytes.len() }))
+        .map(|(name, content_type, bytes)| json!({ "name": name, "content_type": typed(&behavior, content_type), "bytes": bytes.len() }))
         .collect();
     Json(json!({ "id": shown_id, "state": "done", "progress": 1.0, "outputs": outputs, "warnings": job.warnings })).into_response()
 }
@@ -431,7 +484,8 @@ async fn output(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path((id,
     if let Err(refused) = admit(&engine, &headers, "output") {
         return refused;
     }
-    let longer = engine.behavior.lock().longer_than_said;
+    let behavior = engine.behavior.lock().clone();
+    let longer = behavior.longer_than_said;
     let jobs = engine.jobs.lock();
     let Some((_, content_type, bytes)) = jobs.get(&id).and_then(|job| job.outputs.get(index)) else {
         return refuse(StatusCode::NOT_FOUND, "not_found", "no such output");
@@ -440,5 +494,13 @@ async fn output(State(engine): State<Arc<Engine>>, headers: HeaderMap, Path((id,
     if longer {
         body.extend_from_slice(&[0; 4096]);
     }
-    ([("content-type", *content_type)], body).into_response()
+    ([("content-type", typed(&behavior, content_type))], body).into_response()
+}
+
+/// An output's kind as the engine says it: with a parameter when it is set to.
+fn typed(behavior: &Behavior, content_type: &str) -> String {
+    match behavior.type_parameters {
+        true => format!("{content_type}; foo=bar"),
+        false => content_type.to_string(),
+    }
 }

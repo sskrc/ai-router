@@ -15,10 +15,12 @@
 //! the chat server's (chat-product-split-2026-11-07.md A1).
 
 pub mod admin;
+pub mod admin_docs;
 pub mod admin_ui;
 pub mod anthropic_wire;
 pub mod api;
 pub mod audio_api;
+pub mod benchmark;
 pub mod bundles;
 pub mod calls;
 pub mod capabilities;

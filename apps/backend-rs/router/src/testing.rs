@@ -282,6 +282,8 @@ impl Worker {
         let seen = Arc::new(Seen::default());
         let app = axum::Router::new()
             .route("/api/ai/status", get(|| async { Json(json!({"status": "ok"})) }))
+            .route("/api/ai/load", post(|AxumState(seen): AxumState<Arc<Seen>>| async move { *seen.requests.lock().entry("load").or_default() += 1; Json(json!({"status": "ok"})) }))
+            .route("/api/ai/unload", post(|AxumState(seen): AxumState<Arc<Seen>>| async move { *seen.requests.lock().entry("unload").or_default() += 1; Json(json!({"status": "ok"})) }))
             .route("/api/ai/transcribe", post(transcribe))
             .route("/api/ai/ocr", post(ocr))
             .route("/api/ai/faces", post(faces))

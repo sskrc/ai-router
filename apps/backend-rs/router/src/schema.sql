@@ -139,3 +139,16 @@ CREATE TABLE secrets (
     name  TEXT PRIMARY KEY,
     value BLOB NOT NULL
 ) WITHOUT ROWID;
+
+-- The latest benchmark of each endpoint row (`benchmark`, J6 of
+-- admin-redesign-benchmark-multimodel-2026-11-16.md): one row per endpoint id.
+-- `signature` is what the row was when it was measured (service, URL and
+-- model): a row edited since is not the one that was measured, and its result
+-- is dropped when it is next read. `result` is the `BenchResult` as JSON.
+CREATE TABLE benchmarks (
+    row_id      TEXT PRIMARY KEY,
+    signature   TEXT NOT NULL,
+    result      TEXT NOT NULL,
+    -- Seconds since the epoch.
+    measured_at INTEGER NOT NULL
+) WITHOUT ROWID;

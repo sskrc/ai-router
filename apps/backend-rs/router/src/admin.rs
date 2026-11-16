@@ -11,6 +11,10 @@
 //! | `GET /admin/endpoints` | the table with its keys taken out, and what the liveness round found |
 //! | `PUT /admin/endpoints` | `{rows}` replaces the table |
 //! | `GET`/`PUT /admin/bundles` | the bundles |
+//! | `POST /admin/models/discover` | `{service, url, api_key?, row_id?}`: the models a server lists |
+//! | `POST /admin/endpoints/unload` | `{row_id}`: asks the row's server to let go of its model |
+//! | `POST`/`GET`/`DELETE /admin/benchmarks` | starts a measurement of the rows, reads the latest results, stops the run (`benchmark`) |
+//! | `GET /admin/docs` | the documents, as Markdown, that the screen shows (`admin_docs`) |
 //!
 //! (`GET /admin/arbiter` is the arbiter's, `window_api`.)
 //!
@@ -21,9 +25,12 @@
 //!
 //! A secret leaves the router in one place: the answer that makes a token. A
 //! row's key is never in an answer: a row that has one shows `api_key: ""`, and
-//! sent back the same way it keeps its key (below).
+//! sent back the same way it keeps its key (below). The key of a discovery
+//! (`api_key` of the body, or the saved key of `row_id`) goes to the URL asked and
+//! is in no answer and no log line (admin-models-discover-unload-2026-11-16.md).
 
 use crate::api::{ApiError, AppState, Principal};
+use crate::benchmark::StartError;
 use crate::bundles;
 use crate::db::Db;
 use crate::endpoints;
@@ -36,10 +43,12 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use ai_router_core::config::{redacted, row_reach, AiEndpoint};
 use ai_router_core::llm_bundles::ModelBundle;
+use llm_wire::http::{ListFailure, MODEL_LIST_MAX_MODELS};
+use llm_wire::llm::{LlmProvider, LlmServer, Release};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -52,6 +61,10 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/tokens/:id/policy", put(set_policy))
         .route("/admin/endpoints", get(show_endpoints).put(replace_endpoints))
         .route("/admin/bundles", get(show_bundles).put(replace_bundles))
+        .route("/admin/models/discover", post(discover_models))
+        .route("/admin/endpoints/unload", post(unload_endpoint))
+        .route("/admin/benchmarks", get(show_benchmarks).post(start_benchmark).delete(stop_benchmark))
+        .route("/admin/docs", get(crate::admin_docs::show))
         .layer(middleware::from_fn(admin_only))
 }
 
@@ -267,6 +280,228 @@ async fn replace_bundles(State(state): State<AppState>, body: Bytes) -> Result<J
     Ok(Json(json!({"bundles": saved.iter().map(bundle_json).collect::<Vec<_>>()})))
 }
 
+// ------------------------------------------------------- discover and unload
+
+/// How long a discovery may take in all: one answer is waited for 10 seconds
+/// (`llm_wire::http::MODEL_LIST_TIMEOUT`), and a family asks twice (a list and
+/// what says it is loaded, or a router) or in pages.
+const DISCOVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoverRequest {
+    service: String,
+    url: String,
+    /// The key to ask with. Wins over `row_id`'s.
+    #[serde(default)]
+    api_key: Option<String>,
+    /// A saved row whose key is used when the body gives none (and `url` is the
+    /// row's own: a key goes to the URL it was given for, as in `keep_keys`).
+    #[serde(default)]
+    row_id: Option<String>,
+}
+
+fn invalid_url(detail: &str) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "invalid_url").detail(detail.to_string())
+}
+
+/// What a URL may be for the router to send a `GET` to it on the admin's word,
+/// or why not: `http` or `https`, a host, no user or password (the key has its
+/// own place, and a URL with one is logged and echoed in errors by the
+/// clients), no query or fragment (the families add theirs), and not a literal
+/// link-local address (`169.254.0.0/16`, `fe80::/10`: where a cloud host keeps
+/// its credentials). A name that resolves to such an address is not seen: the
+/// router resolves nothing itself, and the clients follow no redirect and
+/// read no proxy (`Clients`), so what comes back is only what the server at
+/// that address answers to `GET /models`, `/props`, `/v1/models` or
+/// `/api/tags`, and only ids from that (admin-models-discover-unload-2026-11-16.md).
+fn check_discover_url(url: &str) -> Result<(), ApiError> {
+    let url = url.trim();
+    if url.is_empty() || url.len() > 2048 {
+        return Err(invalid_url("URL を入力してください (2048 文字まで)"));
+    }
+    let parsed = url::Url::parse(url).map_err(|_| invalid_url("URL として読めません (http:// か https:// で始めてください)"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(invalid_url("http:// か https:// の URL だけ使えます"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(invalid_url("URL にユーザー名やパスワードは書けません (鍵は API キーの欄に入れてください)"));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(invalid_url("URL に ? や # は付けられません"));
+    }
+    let link_local = match parsed.host() {
+        None => return Err(invalid_url("URL にホスト名がありません")),
+        Some(url::Host::Ipv4(ip)) => ip.is_link_local(),
+        Some(url::Host::Ipv6(ip)) => (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Some(url::Host::Domain(_)) => false,
+    };
+    if link_local {
+        return Err(invalid_url("リンクローカルのアドレス (169.254.x.x など) には問い合わせません"));
+    }
+    Ok(())
+}
+
+fn same_url(a: &str, b: &str) -> bool {
+    a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
+}
+
+/// What a discovery says of a failure to read a list: the code, and the part of
+/// what happened that holds no key (`ListFailure`).
+fn discover_failed(failure: ListFailure) -> ApiError {
+    let (code, detail) = match failure {
+        ListFailure::Unreachable(error) => ("discover_unreachable", error),
+        ListFailure::Refused { line, .. } => ("discover_refused", line),
+        ListFailure::Unreadable(error) => ("discover_unreadable", error),
+    };
+    ApiError::new(StatusCode::BAD_GATEWAY, code).detail(detail)
+}
+
+/// `POST /admin/models/discover`: the models the server at `url` lists, for the
+/// screen to tick through (one row per ticked model). The key is the body's
+/// `api_key`, else the saved key of `row_id` when `service` and `url` are
+/// that row's, else none: a key never goes to a URL it was not given for, and
+/// the environment's fallback key (`OPENAI_API_KEY`) is the saved row's only.
+async fn discover_models(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let request: DiscoverRequest = read_body(&body)?;
+    let provider = LlmProvider::of(&request.service).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_service"))?;
+    check_discover_url(&request.url)?;
+    let written = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()).map(str::to_string);
+    let key = match (written, request.row_id) {
+        (Some(key), _) => Some(key),
+        (None, Some(row_id)) => {
+            let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
+            let row = rows.iter().find(|row| row.id.as_deref() == Some(row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?;
+            if row.service.trim() == provider.as_str() && same_url(&row.url, &request.url) {
+                row.api_key_to_send()
+            } else {
+                None
+            }
+        }
+        (None, None) => None,
+    };
+    let server = LlmServer::new(provider, &request.url, key, &state.serving.http);
+    let list = tokio::time::timeout(DISCOVER_TIMEOUT, server.list_models())
+        .await
+        .map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "discover_timeout"))?
+        .map_err(discover_failed)?;
+    tracing::debug!(service = provider.as_str(), url = request.url.trim(), models = list.models.len(), router_mode = ?list.router_mode, "a server's models were listed for the admin");
+    let note = if list.models.is_empty() {
+        Some("サーバーはモデルを 1 つも返しませんでした。".to_string())
+    } else if list.models.len() >= MODEL_LIST_MAX_MODELS {
+        Some(format!("モデルが多いため、先頭の {MODEL_LIST_MAX_MODELS} 件だけ表示しています。"))
+    } else {
+        None
+    };
+    let models: Vec<Value> = list.models.iter().map(|model| json!({"id": model.id, "loaded": model.loaded})).collect();
+    let mut answer = json!({"models": models, "router_mode": list.router_mode});
+    if let Some(note) = note {
+        answer["note"] = json!(note);
+    }
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnloadRequest {
+    row_id: String,
+}
+
+fn not_released(detail: impl Into<String>) -> Json<Value> {
+    Json(json!({"released": false, "detail": detail.into()}))
+}
+
+/// `POST /admin/endpoints/unload`: asks the server of a saved row to let go of
+/// the row's model, as the arbiter does for the model that makes room for another
+/// (`gpu_group::evict_model`: an Ollama's `keep_alive: 0`, a llama-server in router
+/// mode's `POST /models/unload`, both through `LlmServer::release`, waiting until
+/// the server says it has gone). 200 with `released: true` when it has, and with
+/// `released: false` and the reason (in Japanese, for the screen) when it
+/// has not or could not be asked: the row has no way to let go, the model is in
+/// use, the server refused or still holds it. An id that is no row is a 404.
+///
+/// A model the arbiter says is in use (a call holds it) is not unloaded, as the
+/// arbiter never unloads one; the check and the unload are not one step, so a call
+/// that begins between them finds the model gone and has the server load it
+/// again. The arbiter's table is told once it has gone (`forget_unloaded`).
+async fn unload_endpoint(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let request: UnloadRequest = read_body(&body)?;
+    let rows = state.db.run(endpoints::load).await.map_err(|error| failed(error, "invalid_endpoints"))?;
+    let row = rows.iter().find(|row| row.id.as_deref() == Some(request.row_id.as_str())).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found"))?;
+    let model = row.model.as_deref().map(str::trim).unwrap_or_default();
+    let Some(provider) = LlmProvider::of(&row.service).filter(|_| !model.is_empty()) else {
+        return Ok(not_released("この行はモデルを持つ LLM の行ではないため、アンロードの対象ではありません。"));
+    };
+    match provider {
+        LlmProvider::Anthropic => return Ok(not_released("Anthropic の API には、モデルをアンロードする仕組みがありません。")),
+        LlmProvider::OpenAi if row.router_mode != Some(true) => {
+            return Ok(not_released("この行は llama-server のルーターモードではないため、アンロードできません。ルーターモードの llama-server なら、行の「ルーターモード」をオンにしてください。"));
+        }
+        _ => {}
+    }
+    let key = ai_router_core::gpu_group::endpoint_key(row);
+    let users = state.serving.gpu.snapshot().into_iter().filter(|group| group.group == key.group).flat_map(|group| group.models).find(|held| held.service == key.service && held.model == key.model).map_or(0, |held| held.users);
+    if users > 0 {
+        return Ok(not_released(format!("このモデルは今 {users} 件の処理が使っているため、アンロードしませんでした。終わってからもう一度試してください。")));
+    }
+    let Some(server) = row.llm_server(&state.serving.http) else {
+        return Ok(not_released("この行はモデルを持つ LLM の行ではないため、アンロードの対象ではありません。"));
+    };
+    let read_at = tokio::time::Instant::now();
+    let outcome = server.release(model).await;
+    tracing::info!(row = request.row_id.as_str(), model, ?outcome, "the admin asked a server to let go of a model");
+    Ok(match outcome {
+        Release::Gone => {
+            state.serving.gpu.forget_unloaded(&key, read_at);
+            Json(json!({"released": true}))
+        }
+        Release::NoWay => not_released("このサーバーにはモデルを手放させる方法がありません。"),
+        Release::NotARouter => not_released("行はルーターモードになっていますが、サーバーがモデルの状態 (status) を返しません。単体の llama-server のようです。"),
+        Release::Unlisted => not_released("サーバーのモデル一覧を読めませんでした。サーバーが止まっているか、鍵が違うかもしれません。"),
+        Release::Refused(status) => not_released(format!("サーバーがアンロードを断りました (HTTP {})。", status.as_u16())),
+        Release::StillLoaded => not_released("アンロードを頼みましたが、まだ読み込まれたままです。しばらくしてから確かめてください。"),
+    })
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct BenchmarkRequest {
+    #[serde(default)]
+    row_ids: Option<Vec<String>>,
+}
+
+/// `POST /admin/benchmarks`: starts a run over the named rows, or over the rows that are measured when none
+/// are named (`benchmark::select`), and answers at once with the run's id; the run is in the background
+/// (`GET` says how far it is). An empty body is the same as `{}`. 409 `benchmark_running` while a run runs;
+/// 400 `unknown_row` for a row id the table has not, `no_rows` when there is nothing to measure.
+async fn start_benchmark(State(state): State<AppState>, body: Bytes) -> Result<Response, ApiError> {
+    let request: BenchmarkRequest = if body.iter().all(u8::is_ascii_whitespace) { BenchmarkRequest::default() } else { read_body(&body)? };
+    match crate::benchmark::start(&state, request.row_ids).await {
+        Ok(run_id) => Ok((StatusCode::ACCEPTED, Json(json!({"run_id": run_id}))).into_response()),
+        Err(StartError::Running) => Err(ApiError::new(StatusCode::CONFLICT, "benchmark_running")),
+        Err(StartError::UnknownRows(ids)) => Err(ApiError::new(StatusCode::BAD_REQUEST, "unknown_row").detail(format!("テーブルにない行の id です: {}", ids.join(", ")))),
+        Err(StartError::NothingToMeasure) => Err(ApiError::new(StatusCode::BAD_REQUEST, "no_rows").detail("測る行がありません。行を名指しするか、公開の API でも重い生成系でもない行を足してください。".to_string())),
+        Err(StartError::Store) => Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+/// `GET /admin/benchmarks`: whether a run runs and how far it is, and the latest result of each row of the table
+/// that has one.
+async fn show_benchmarks(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let report = crate::benchmark::report(&state).await.map_err(|error| failed(error, "invalid_endpoints"))?;
+    let mut answer = json!({"running": report.running, "results": report.results});
+    if let Some(progress) = report.progress {
+        answer["progress"] = json!(progress);
+    }
+    Ok(Json(answer))
+}
+
+/// `DELETE /admin/benchmarks`: stops the run that runs; the row it is measuring is dropped (nothing of it is kept)
+/// and the rows it had not reached are left as they were. `cancelled` is whether there was a run.
+async fn stop_benchmark(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({"cancelled": state.benchmarks.cancel()}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,7 +527,7 @@ mod tests {
     async fn only_an_admin_token_gets_in() {
         let env = Env::new(table());
         let app = env.token("app", APP);
-        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles")] {
+        for (method, path) in [("GET", "/admin/tokens"), ("POST", "/admin/tokens"), ("DELETE", "/admin/tokens/x"), ("PUT", "/admin/tokens/x/policy"), ("GET", "/admin/endpoints"), ("PUT", "/admin/endpoints"), ("GET", "/admin/bundles"), ("PUT", "/admin/bundles"), ("POST", "/admin/models/discover"), ("POST", "/admin/endpoints/unload"), ("POST", "/admin/benchmarks"), ("GET", "/admin/benchmarks"), ("DELETE", "/admin/benchmarks"), ("GET", "/admin/docs")] {
             let answer = env.send(&app, method, path, &[], Some("application/json"), b"{}".to_vec()).await;
             assert_eq!((answer.status, answer.code().as_str()), (StatusCode::FORBIDDEN, "admin_required"), "{method} {path}");
         }
@@ -469,5 +704,165 @@ mod tests {
         assert_eq!(env.get(&admin, "/admin/bundles").await.json()["bundles"].as_array().unwrap().len(), 1, "a refused list changes nothing");
         let none = put(&env, &admin, "/admin/bundles", json!({"bundles": []})).await;
         assert_eq!(none.json()["bundles"], json!([]), "a list may be emptied");
+    }
+
+    // ------------------------------------------------- discover and unload
+
+    use ai_router_core::ai_service_client::mock_llama_router::MockLlamaRouter;
+
+    fn row_at(url: &str, key: Option<&str>, router_mode: Option<bool>, model: &str) -> Value {
+        let mut row = json!({"service": "openai", "url": url, "model": model, "id": format!("row-{model}"), "group": "gpu1"});
+        if let Some(key) = key {
+            row["api_key"] = json!(key);
+        }
+        if let Some(router_mode) = router_mode {
+            row["router_mode"] = json!(router_mode);
+        }
+        row
+    }
+
+    async fn discover(env: &Env, token: &str, body: Value) -> Answer {
+        env.post_json(token, "/admin/models/discover", &[], body).await
+    }
+
+    /// The saved key of `row_id` is used for a server at the row's own URL, a
+    /// typed key wins, and neither is in the answer or the log; a key is not
+    /// carried to another URL, and a refusal says the status line only.
+    #[tokio::test]
+    async fn a_discovery_asks_with_the_saved_or_the_typed_key_and_never_says_it() {
+        let logs = crate::testing::Logs::capture();
+        let mock = MockLlamaRouter::start(&[("qwen", "loaded"), ("gemma", "unloaded")], "SAVED-KEY-7f3a").await;
+        let env = Env::new(json!([row_at(&mock.url, Some("SAVED-KEY-7f3a"), Some(true), "qwen")]));
+        let admin = env.token("admin", ADMIN);
+
+        let found = discover(&env, &admin, json!({"service": "openai", "url": mock.url, "row_id": "row-qwen"})).await;
+        assert_eq!(found.status, StatusCode::OK, "{}", found.text());
+        assert_eq!(found.json(), json!({"models": [{"id": "qwen", "loaded": true}, {"id": "gemma", "loaded": false}], "router_mode": true}));
+        assert!(!found.text().contains("SAVED-KEY"));
+        assert_eq!(mock.seen().last().unwrap().authorization.as_deref(), Some("Bearer SAVED-KEY-7f3a"));
+
+        // The URL as the row has it, with a slash more, is the row's.
+        let slash = discover(&env, &admin, json!({"service": "openai", "url": format!("{}/", mock.url), "row_id": "row-qwen"})).await;
+        assert_eq!(slash.status, StatusCode::OK);
+
+        // A typed key wins over the saved one.
+        let typed = MockLlamaRouter::start(&[("m", "loaded")], "TYPED-KEY-7f3a").await;
+        let found = discover(&env, &admin, json!({"service": "openai", "url": typed.url, "api_key": "TYPED-KEY-7f3a", "row_id": "row-qwen"})).await;
+        assert_eq!(found.status, StatusCode::OK, "{}", found.text());
+        assert_eq!(typed.seen().last().unwrap().authorization.as_deref(), Some("Bearer TYPED-KEY-7f3a"));
+
+        // The saved key does not go to another URL, nor to another service's row; a wrong key is a refusal.
+        let other = MockLlamaRouter::start(&[("m", "loaded")], "OTHER-KEY").await;
+        let refused = discover(&env, &admin, json!({"service": "openai", "url": other.url, "row_id": "row-qwen"})).await;
+        assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_GATEWAY, "discover_refused"));
+        assert_eq!(refused.json()["error"]["detail"], "HTTP 401 Unauthorized");
+        assert_eq!(other.seen().last().unwrap().authorization, None, "no key went to a URL it was not given for");
+        let wrong = discover(&env, &admin, json!({"service": "openai", "url": other.url, "api_key": "WRONG-KEY-7f3a"})).await;
+        assert_eq!(wrong.code(), "discover_refused");
+        assert!(!wrong.text().contains("WRONG-KEY"));
+        assert!(!logs.text().contains("-7f3a"), "no key in the log: {}", logs.text());
+    }
+
+    /// What is not asked: a URL that is not http(s), one with a user, a query, a
+    /// link-local address or no host; a service that is not an LLM's; an unknown
+    /// row; a body that is not one.
+    #[tokio::test]
+    async fn a_discovery_refuses_a_url_the_router_should_not_get() {
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        for url in ["file:///etc/passwd", "ftp://127.0.0.1/", "http://user:pass@127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1?x=1", "http://169.254.169.254/latest/meta-data", "http://[fe80::1]/", "http://", "gopher://x", "", "not a url"] {
+            let refused = discover(&env, &admin, json!({"service": "openai", "url": url})).await;
+            assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_url"), "{url}: {}", refused.text());
+        }
+        assert_eq!(discover(&env, &admin, json!({"service": "whisper", "url": "http://127.0.0.1:1"})).await.code(), "invalid_service");
+        assert_eq!(discover(&env, &admin, json!({"service": "openai", "url": "http://127.0.0.1:1", "row_id": "nobody"})).await.status, StatusCode::NOT_FOUND);
+        assert_eq!(discover(&env, &admin, json!({"service": "openai"})).await.code(), "invalid_json");
+        assert_eq!(discover(&env, &admin, json!({"service": "openai", "url": "http://127.0.0.1:1", "extra": 1})).await.code(), "invalid_json");
+        let closed = discover(&env, &admin, json!({"service": "openai", "url": "http://127.0.0.1:1/v1"})).await;
+        assert_eq!((closed.status, closed.code().as_str()), (StatusCode::BAD_GATEWAY, "discover_unreachable"));
+    }
+
+    /// An Ollama and an Anthropic server are listed through the same route.
+    #[tokio::test]
+    async fn a_discovery_lists_the_other_two_families_too() {
+        use axum::routing::get;
+        let app = axum::Router::new()
+            .route("/api/tags", get(|| async { axum::Json(json!({"models": [{"name": "gemma4:e4b"}]})) }))
+            .route("/api/ps", get(|| async { axum::Json(json!({"models": [{"name": "gemma4:e4b"}]})) }))
+            .route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "claude-sonnet-4-6"}], "has_more": false, "last_id": "claude-sonnet-4-6"})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let env = Env::new(table());
+        let admin = env.token("admin", ADMIN);
+        let ollama = discover(&env, &admin, json!({"service": "ollama", "url": url})).await;
+        assert_eq!(ollama.json(), json!({"models": [{"id": "gemma4:e4b", "loaded": true}], "router_mode": null}), "{}", ollama.text());
+        let anthropic = discover(&env, &admin, json!({"service": "anthropic", "url": url, "api_key": "sk-ant-x"})).await;
+        assert_eq!(anthropic.json(), json!({"models": [{"id": "claude-sonnet-4-6", "loaded": null}], "router_mode": null}), "{}", anthropic.text());
+    }
+
+    async fn unload(env: &Env, token: &str, row_id: &str) -> Answer {
+        env.post_json(token, "/admin/endpoints/unload", &[], json!({"row_id": row_id})).await
+    }
+
+    /// A router-mode row is unloaded through its own URL and key, once, and the
+    /// answer says so; one the arbiter says is in use is not touched; a row that
+    /// has no way to let go says why, in a 200; an id that is no row is a 404.
+    #[tokio::test]
+    async fn an_unload_is_asked_of_a_router_row_and_refused_for_a_model_in_use_or_without_a_way() {
+        use ai_router_core::arbiter::gpu::LeaseClass;
+        let mock = MockLlamaRouter::start(&[("qwen", "loaded"), ("gemma", "loaded")], "UP-KEY").await;
+        let env = Env::new(json!([
+            row_at(&mock.url, Some("UP-KEY"), Some(true), "qwen"),
+            row_at(&mock.url, Some("UP-KEY"), Some(true), "gemma"),
+            {"service": "openai", "url": "http://127.0.0.1:1/v1", "model": "plain", "id": "row-plain", "group": "solo"},
+            {"service": "anthropic", "url": "https://api.anthropic.com", "model": "claude", "id": "row-claude", "group": "cloud"},
+            {"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "gpu1"}
+        ]));
+        let admin = env.token("admin", ADMIN);
+
+        // In use: not unloaded.
+        let key = ai_router_core::gpu_group::endpoint_key(&crate::endpoints::load(&env.db).unwrap()[1]);
+        let used = env.state.serving.gpu.use_model(&key, LeaseClass::Batch, std::time::Duration::from_secs(1)).await.unwrap();
+        let busy = unload(&env, &admin, "row-gemma").await;
+        assert_eq!(busy.status, StatusCode::OK);
+        assert_eq!(busy.json()["released"], false);
+        assert!(busy.json()["detail"].as_str().unwrap().contains("1 件"), "{}", busy.text());
+        assert_eq!(mock.unloads(), 0);
+        drop(used);
+
+        let done = unload(&env, &admin, "row-qwen").await;
+        assert_eq!((done.status, done.json()), (StatusCode::OK, json!({"released": true})), "{}", done.text());
+        assert_eq!(mock.status("qwen").as_deref(), Some("unloaded"));
+        assert_eq!(mock.status("gemma").as_deref(), Some("loaded"), "only the row's model");
+        assert!(mock.seen().iter().all(|request| request.authorization.as_deref() == Some("Bearer UP-KEY")));
+        assert!(!done.text().contains("UP-KEY"));
+        let again = unload(&env, &admin, "row-qwen").await;
+        assert_eq!(again.json()["released"], true, "a model already gone is gone");
+        assert_eq!(mock.unloads(), 1);
+
+        for (id, said) in [("row-plain", "ルーターモード"), ("row-claude", "Anthropic"), ("ocr", "LLM")] {
+            let refused = unload(&env, &admin, id).await;
+            assert_eq!(refused.status, StatusCode::OK, "{id}");
+            assert_eq!(refused.json()["released"], false, "{id}");
+            assert!(refused.json()["detail"].as_str().unwrap().contains(said), "{id}: {}", refused.text());
+        }
+        assert_eq!(unload(&env, &admin, "nobody").await.status, StatusCode::NOT_FOUND);
+        assert_eq!(env.post_json(&admin, "/admin/endpoints/unload", &[], json!({})).await.code(), "invalid_json");
+
+        // A server that is not a router, a list that does not answer, a model that stays.
+        let single = MockLlamaRouter::start(&[("m", "loaded")], "").await;
+        single.set(ai_router_core::ai_service_client::mock_llama_router::LlamaBehavior { single_model: true, ..Default::default() });
+        let env = Env::new(json!([row_at(&single.url, None, Some(true), "m")]));
+        let admin = env.token("admin", ADMIN);
+        let not_router = unload(&env, &admin, "row-m").await.json();
+        assert_eq!(not_router["released"], false);
+        assert!(not_router["detail"].as_str().unwrap().contains("status"));
+        single.set(ai_router_core::ai_service_client::mock_llama_router::LlamaBehavior { list_fails: true, ..Default::default() });
+        assert_eq!(unload(&env, &admin, "row-m").await.json()["released"], false);
+        single.set(ai_router_core::ai_service_client::mock_llama_router::LlamaBehavior { refuse_unload: Some(403), ..Default::default() });
+        let refused = unload(&env, &admin, "row-m").await.json();
+        assert_eq!(refused["released"], false);
+        assert!(refused["detail"].as_str().unwrap().contains("HTTP 403"), "{refused}");
     }
 }

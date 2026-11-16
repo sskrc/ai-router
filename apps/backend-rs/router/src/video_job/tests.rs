@@ -219,6 +219,37 @@ async fn a_job_the_engine_fails_is_engine_failed() {
     assert!(!over.to_string().contains("CUDA"), "{over}");
 }
 
+/// The engine's `code: out_of_memory` is the job's `out_of_memory` (as a mesh's 507); another code, or none, is `engine_failed`.
+#[tokio::test]
+async fn a_job_the_engine_ran_out_of_memory_for_says_so() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    for (code, expected) in [(Some("out_of_memory"), "out_of_memory"), (Some("timeout"), "engine_failed"), (Some("invalid_input"), "engine_failed"), (None, "engine_failed")] {
+        r.video.set(HyperflowBehavior { polls_to_finish: 1, fail_with: Some("sd-cli: failed to allocate at 127.0.0.1".to_string()), fail_code: code.map(str::to_string), ..Default::default() });
+        let over = failed_with(&r, &token, expected).await;
+        assert!(!over.to_string().contains("sd-cli") && !over.to_string().contains("127.0.0.1"), "the engine's words are not the caller's: {over}");
+    }
+}
+
+/// A clip that is taken is let go by the engine (`DELETE`); an engine that cannot, or fails it, makes the clip all the same.
+#[tokio::test]
+async fn a_taken_clip_is_let_go_and_an_engine_that_cannot_is_no_failure() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    for (behavior, deleted) in [
+        (HyperflowBehavior { polls_to_finish: 1, ..Default::default() }, 1),
+        (HyperflowBehavior { polls_to_finish: 1, no_delete: true, ..Default::default() }, 0),
+        (HyperflowBehavior { polls_to_finish: 1, delete_fails: true, ..Default::default() }, 0),
+    ] {
+        let before = r.video.deleted_jobs();
+        r.video.set(behavior);
+        let id = start(&r, &token, fox()).await;
+        let done = until(&r, &token, &id, &["done", "failed"]).await;
+        assert_eq!(done["state"], "done", "{done}");
+        assert_eq!(r.video.deleted_jobs() - before, deleted);
+    }
+}
+
 /// An output the engine puts elsewhere is not fetched (SSRF); nor one that is not a WebM, is cut, or is a WebM
 /// in its header only.
 #[tokio::test]
@@ -259,7 +290,8 @@ async fn a_busy_engine_is_tried_again() {
     r.video.set(HyperflowBehavior { polls_to_finish: 1, refuse: 1, refuse_status: 503, retry_after: Some("0".to_string()), ..Default::default() });
     let id = start(&r, &token, fox()).await;
     assert_eq!(until(&r, &token, &id, &["done", "failed"]).await["state"], "done");
-    assert_eq!((r.video.requests("create"), r.video.jobs()), (2, 1));
+    // One job was made, and it was let go of when its clip was taken.
+    assert_eq!((r.video.requests("create"), r.video.jobs() + r.video.deleted_jobs()), (2, 1));
 }
 
 /// A deleted job stops the engine's, and the engine's turn is not given to the next job before it has stopped.

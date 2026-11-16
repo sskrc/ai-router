@@ -186,9 +186,23 @@ pub fn build_chat_body(body: &ChatBody<'_>) -> Value {
 }
 
 /// Say in `body` whether the model thinks (chat-features-2026-10-22.md T,
-/// decision 7), the row's way: `reasoning_effort` (the depth; `none` for
-/// off, nothing for on without a depth) or the template's
-/// `enable_thinking` (llama-server, vLLM; it has no depth).
+/// decision 7), the row's way:
+///
+/// - `reasoning_effort` (the depth; `none` for off, nothing for on without a
+///   depth): OpenAI and the clouds that follow it. llama-server turns `none`
+///   into "no thinking" and passes any other value to the chat template as a
+///   variable, which only a template that reads it takes.
+/// - `chat_template_kwargs.enable_thinking` (llama-server, vLLM; no depth).
+/// - `chat_template_kwargs` with `reasoning_effort` in it as well
+///   (`ThinkingWire::ChatTemplateEffort`).
+/// - llama-server's `thinking_budget_tokens` (`ThinkingWire::ReasoningBudget`),
+///   the field `server-common.cpp` reads on master (as `reasoning_budget_tokens`
+///   too; `thinking_budget_tokens` is the name the Anthropic route of the same
+///   server writes, so it is the one both routes read), the depth as tokens
+///   (`ThinkingLevel::budget_tokens`); off is a budget of 0 with
+///   `enable_thinking: false`. Without a depth the server's own budget (none)
+///   is left (multi-model-rows-and-strata-2026-11-15.md section 4.2,
+///   admin-models-discover-unload-2026-11-16.md).
 pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
     // A body that is not an object is no request of this API, and is left as it is.
     let Some(body) = body.as_object_mut() else { return };
@@ -196,6 +210,25 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
         (_, ThinkingMode::Unsent) => {}
         (Some(ThinkingWire::ChatTemplateKwargs), mode) => {
             body.insert("chat_template_kwargs".to_string(), json!({ "enable_thinking": mode != ThinkingMode::Off }));
+        }
+        (Some(ThinkingWire::ChatTemplateEffort), mode) => {
+            let mut kwargs = json!({ "enable_thinking": mode != ThinkingMode::Off });
+            if let ThinkingMode::On(Some(level)) = mode {
+                kwargs["reasoning_effort"] = json!(level.as_str());
+            }
+            body.insert("chat_template_kwargs".to_string(), kwargs);
+        }
+        (Some(ThinkingWire::ReasoningBudget), mode) => {
+            body.insert("chat_template_kwargs".to_string(), json!({ "enable_thinking": mode != ThinkingMode::Off }));
+            match mode {
+                ThinkingMode::Off => {
+                    body.insert("thinking_budget_tokens".to_string(), json!(0));
+                }
+                ThinkingMode::On(Some(level)) => {
+                    body.insert("thinking_budget_tokens".to_string(), json!(level.budget_tokens()));
+                }
+                ThinkingMode::On(None) | ThinkingMode::Unsent => {}
+            }
         }
         (_, ThinkingMode::Off) => {
             body.insert("reasoning_effort".to_string(), json!("none"));
@@ -884,7 +917,54 @@ pub async fn llama_server_props(
     endpoint: &Endpoint,
     timeout: Duration,
 ) -> Option<Value> {
-    let builder = client.get(format!("{}/props", endpoint.server_root())).timeout(timeout);
+    props_of(client, endpoint, None, timeout).await
+}
+
+/// Whether a `/props` payload is a llama-server in router mode's own
+/// (`role: "router"`), which says nothing of any model.
+pub fn props_is_router(props: &Value) -> bool {
+    props.get("role").and_then(Value::as_str) == Some("router")
+}
+
+/// How a router-mode llama-server is asked of one model's `/props`: it
+/// forwards the request to the model's own process, and loads the model first
+/// unless told not to (`server-models.cpp`: `autoload` of the query, else the
+/// server's `--models-autoload`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouterLoad {
+    /// Load the model if it is not (a call that is about to use it).
+    Autoload,
+    /// Answer only for a model already loaded (`autoload=false`: the answer is
+    /// a 400 for one that is not): a status round must not load a model.
+    Never,
+}
+
+/// llama-server's `GET /props?model=<model>` in router mode: what the model's
+/// own process says (its chat template, its window, its modalities), which
+/// the router's `/props` without a model does not carry.
+pub async fn llama_router_model_props(
+    client: &reqwest::Client,
+    endpoint: &Endpoint,
+    model: &str,
+    load: RouterLoad,
+    timeout: Duration,
+) -> Option<Value> {
+    props_of(client, endpoint, Some((model, load)), timeout).await
+}
+
+async fn props_of(
+    client: &reqwest::Client,
+    endpoint: &Endpoint,
+    model: Option<(&str, RouterLoad)>,
+    timeout: Duration,
+) -> Option<Value> {
+    let mut builder = client.get(format!("{}/props", endpoint.server_root())).timeout(timeout);
+    if let Some((model, load)) = model {
+        builder = builder.query(&[("model", model)]);
+        if load == RouterLoad::Never {
+            builder = builder.query(&[("autoload", "false")]);
+        }
+    }
     let response = crate::http::with_api_key(builder, endpoint.api_key.as_deref()).send().await.ok()?;
     if !response.status().is_success() {
         return None;
@@ -896,6 +976,38 @@ pub async fn llama_server_props(
     // Only llama-server has this shape; a reverse proxy answering 200 with
     // HTML or a different JSON is not it.
     payload.get("default_generation_settings").is_some().then_some(payload)
+}
+
+// ------------------------------------------------------------ model lists
+
+/// The models of a `GET /models` answer (`data[].id`), with what a
+/// llama-server in router mode says of each (`status.value`: `loaded` and
+/// `loading` are held, anything else is not; none for a server that sends no
+/// `status`, which does not say). An entry with no `id` is left out, a repeated
+/// `id` once, at most [`crate::http::MODEL_LIST_MAX_MODELS`].
+pub fn listed_models(payload: &Value) -> Vec<crate::llm::ListedModel> {
+    let mut seen = std::collections::HashSet::new();
+    payload
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty())?;
+            let loaded = entry.get("status").and_then(|status| status.get("value")).and_then(Value::as_str).map(|status| matches!(status, "loaded" | "loading"));
+            seen.insert(id.to_string()).then(|| crate::llm::ListedModel { id: id.to_string(), loaded })
+        })
+        .take(crate::http::MODEL_LIST_MAX_MODELS)
+        .collect()
+}
+
+/// Whether the server at `endpoint` is a llama-server in router mode, from its
+/// root `GET /props`: `Some(true)` for `role: "router"`, `Some(false)` for a
+/// llama-server that answers without it (one model), `None` for a server that
+/// answers no llama-server's `/props` (a cloud API, another server).
+pub async fn router_role(client: &reqwest::Client, endpoint: &Endpoint) -> Option<bool> {
+    let props = llama_server_props(client, endpoint, Duration::from_secs(5)).await?;
+    Some(props_is_router(&props))
 }
 
 /// `modalities.vision` from a `/props` payload.
@@ -1464,5 +1576,57 @@ mod tests {
         assert!(acc.is_done());
         let reply = acc.finish();
         assert_eq!((reply.content.as_str(), reply.error.is_none(), reply.raw_chunk_count), ("a", true, 1));
+    }
+
+    /// The ways of telling a llama-server how deeply to think: `reasoning_effort`
+    /// (a template that reads it takes the depth), `chat_template_kwargs` with and
+    /// without the depth, and the token budget (`thinking_budget_tokens`, which
+    /// llama-server reads whatever the template says). Off is off in each.
+    #[test]
+    fn the_ways_of_saying_how_deeply_a_llama_server_thinks() {
+        use ai_contract::thinking::ThinkingLevel::{High, Low, Max};
+        let body = |mode, wire| {
+            let mut body = json!({"model": "m"});
+            apply_thinking(&mut body, mode, wire);
+            body
+        };
+        let on = ThinkingMode::On(Some(High));
+        assert_eq!(body(on, Some(ThinkingWire::ReasoningEffort)), json!({"model": "m", "reasoning_effort": "high"}));
+        assert_eq!(body(on, Some(ThinkingWire::ChatTemplateKwargs)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": true}}), "no depth");
+        assert_eq!(body(on, Some(ThinkingWire::ChatTemplateEffort)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "high"}}));
+        assert_eq!(body(ThinkingMode::On(None), Some(ThinkingWire::ChatTemplateEffort)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": true}}));
+        assert_eq!(body(ThinkingMode::Off, Some(ThinkingWire::ChatTemplateEffort)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": false}}));
+        assert_eq!(body(on, Some(ThinkingWire::ReasoningBudget)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": true}, "thinking_budget_tokens": 8192}));
+        assert_eq!(body(ThinkingMode::On(Some(Low)), Some(ThinkingWire::ReasoningBudget))["thinking_budget_tokens"], 2048);
+        assert_eq!(body(ThinkingMode::On(Some(Max)), Some(ThinkingWire::ReasoningBudget))["thinking_budget_tokens"], 15360);
+        assert_eq!(body(ThinkingMode::On(None), Some(ThinkingWire::ReasoningBudget)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": true}}), "no depth: the server's own budget");
+        assert_eq!(body(ThinkingMode::Off, Some(ThinkingWire::ReasoningBudget)), json!({"model": "m", "chat_template_kwargs": {"enable_thinking": false}, "thinking_budget_tokens": 0}));
+        for wire in [ThinkingWire::ReasoningEffort, ThinkingWire::ChatTemplateKwargs, ThinkingWire::ChatTemplateEffort, ThinkingWire::ReasoningBudget] {
+            assert_eq!(body(ThinkingMode::Unsent, Some(wire)), json!({"model": "m"}), "{wire:?}");
+        }
+    }
+
+    /// The server a row of a router is asked `?model=` of, and told not to load.
+    #[tokio::test]
+    async fn a_router_is_asked_of_one_model_and_told_not_to_load_it() {
+        use axum::http::Uri;
+        use axum::routing::get;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let kept = seen.clone();
+        let app = axum::Router::new().route("/props", get(move |uri: Uri| { let kept = kept.clone(); async move {
+            kept.lock().unwrap().push(uri.to_string());
+            axum::Json(json!({"default_generation_settings": {"n_ctx": 1}, "role": "router"}))
+        }}));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (client, endpoint) = (reqwest::Client::new(), endpoint(&base));
+        let timeout = Duration::from_secs(5);
+        let props = llama_server_props(&client, &endpoint, timeout).await.unwrap();
+        assert!(props_is_router(&props));
+        llama_router_model_props(&client, &endpoint, "org/m q4:latest", RouterLoad::Never, timeout).await.unwrap();
+        llama_router_model_props(&client, &endpoint, "m", RouterLoad::Autoload, timeout).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["/props", "/props?model=org%2Fm+q4%3Alatest&autoload=false", "/props?model=m"], "the model is encoded, and only a round says `autoload=false`");
+        assert!(!props_is_router(&json!({"default_generation_settings": {}})));
     }
 }

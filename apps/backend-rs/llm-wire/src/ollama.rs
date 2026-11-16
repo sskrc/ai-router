@@ -178,6 +178,15 @@ impl Ollama {
         Ok(loaded_models(&payload))
     }
 
+    /// The models the server has (`GET /api/tags`, `models[].name`), each with
+    /// whether it is in memory now when `GET /api/ps` says (it is asked once;
+    /// an answer that does not come leaves it unsaid).
+    pub async fn list_models(&self) -> Result<Vec<crate::llm::ListedModel>, crate::http::ListFailure> {
+        let payload = crate::http::get_model_list(self.request(reqwest::Method::GET, "api/tags")).await?;
+        let resident = self.ps(Duration::from_secs(5)).await.ok();
+        Ok(listed_models(&payload, resident.as_deref()))
+    }
+
     pub async fn unload(&self, model: &str, timeout: Duration) -> Result<(), String> {
         let body = json!({ "model": model, "messages": [], "keep_alive": 0, "stream": false });
         let response = self.post_chat(&body, timeout).await.map_err(|error| error.to_string())?;
@@ -191,16 +200,19 @@ impl Ollama {
     /// Unload `model` and wait until `/api/ps` no longer lists it, so what
     /// is loaded next does not share the VRAM with it. Bounded, so a wedged
     /// Ollama cannot stall the caller.
-    pub async fn unload_and_wait(&self, model: &str) {
+    ///
+    /// `true` when `/api/ps` no longer lists it (or never did); the caller
+    /// tells it when it is `false` (`LlmServer::release_model`).
+    pub async fn unload_and_wait(&self, model: &str) -> bool {
         for _ in 0..30 {
             let loaded = self.ps(Duration::from_secs(10)).await.unwrap_or_default();
             if !loaded.iter().any(|name| same_model(name, model)) {
-                return;
+                return true;
             }
             let _ = self.unload(model, Duration::from_secs(60)).await;
             tokio::time::sleep(Duration::from_millis(1000)).await;
         }
-        tracing::warn!(base_url = self.base_url(), model, "Ollama still lists the model after the unload requests; continuing");
+        false
     }
 
     /// `POST /api/pull` with `stream: true`, handing each progress line to
@@ -271,6 +283,24 @@ impl Ollama {
             OllamaError::Failed(format!("HTTP {status}: {}", error_text(&body)))
         }
     }
+}
+
+/// The models of an `/api/tags` answer (`models[].name`, else `model`), each
+/// in memory or not by `resident` (the names `/api/ps` lists; `None`: not said).
+pub fn listed_models(payload: &Value, resident: Option<&[String]>) -> Vec<crate::llm::ListedModel> {
+    let mut seen = std::collections::HashSet::new();
+    payload
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = ["name", "model"].iter().find_map(|key| entry.get(*key).and_then(Value::as_str)).map(str::trim).filter(|name| !name.is_empty())?;
+            let loaded = resident.map(|resident| resident.iter().any(|loaded| same_model(loaded, name)));
+            seen.insert(name.to_string()).then(|| crate::llm::ListedModel { id: name.to_string(), loaded })
+        })
+        .take(crate::http::MODEL_LIST_MAX_MODELS)
+        .collect()
 }
 
 /// A model `GET /api/ps` lists.

@@ -54,7 +54,6 @@ impl Format {
     fn channels(&self) -> u16 {
         u16::from_le_bytes([self.bytes[2], self.bytes[3]])
     }
-    #[cfg(test)]
     fn rate(&self) -> u32 {
         u32::from_le_bytes([self.bytes[4], self.bytes[5], self.bytes[6], self.bytes[7]])
     }
@@ -129,8 +128,7 @@ pub fn join(pieces: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Seconds of sound in a PCM WAV.
-#[cfg(test)]
+/// Seconds of sound in a PCM WAV (the tests', and the benchmark's: a reading's length against the time it took).
 pub fn seconds(wav: &[u8]) -> Option<f64> {
     let (format, samples) = parse(wav).ok()?;
     let per_second = f64::from(format.rate()) * f64::from(format.channels()) * f64::from(format.bits().div_ceil(8));

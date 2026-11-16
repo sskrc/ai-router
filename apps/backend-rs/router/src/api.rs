@@ -28,6 +28,8 @@ pub struct AppState {
     pub files: crate::files::FileStore,
     /// The jobs running in this process (`jobs`).
     pub jobs: Arc<crate::jobs::Jobs>,
+    /// The benchmark run that runs (`benchmark`).
+    pub benchmarks: Arc<crate::benchmark::Benchmarks>,
 }
 
 impl AppState {
@@ -37,7 +39,7 @@ impl AppState {
     pub fn testing(db: Db, liveness: Arc<Liveness>, serving: Arc<crate::completion::Serving>) -> Self {
         let root = std::env::temp_dir().join(format!("ai-router-files-{}", uuid::Uuid::new_v4()));
         let files = crate::files::FileStore::new(db.clone(), root, Default::default());
-        Self { db, liveness, public_url: None, serving, files, jobs: Default::default() }
+        Self { db, liveness, public_url: None, serving, files, jobs: Default::default(), benchmarks: Default::default() }
     }
 }
 

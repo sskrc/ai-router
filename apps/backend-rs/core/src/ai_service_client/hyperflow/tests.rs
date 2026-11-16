@@ -171,7 +171,7 @@ async fn a_full_queue_of_the_engine_is_waited_for() {
         }
         ninth.cancel();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert_eq!(mock.jobs(), 8);
 }
 
@@ -265,7 +265,7 @@ async fn a_job_stopped_by_a_start_is_waited_for_until_it_has_stopped() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         mock.release();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert_eq!(mock.running_jobs(), 0, "the engine's process had ended when the start returned");
     // A job the engine does not know (a 404) has nothing running: it is not waited for.
     let began = std::time::Instant::now();
@@ -290,7 +290,7 @@ async fn a_cancel_in_the_download_lets_go_at_once() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         cancel.cancel();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert!(!dir.file().exists());
 }
 
@@ -312,7 +312,7 @@ async fn a_cancel_while_the_answer_is_held_stops_the_job_it_made() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         mock.release();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert_eq!((mock.requests("create"), mock.cancelled_jobs(), mock.running_jobs()), (1, 1, 0));
 }
 
@@ -335,7 +335,7 @@ async fn a_cancel_before_sending_or_in_a_wait_sends_no_more() {
         }
         cancel.cancel();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert_eq!((mock.requests("create"), mock.jobs()), (1, 0));
 }
 
@@ -354,7 +354,7 @@ async fn a_running_job_is_stopped_by_a_cancel_and_waited_for() {
         }
         cancel.cancel();
     });
-    assert_eq!(result.unwrap_err(), "cancelled");
+    assert_eq!(result.unwrap_err().to_string(), "cancelled");
     assert_eq!((mock.running_jobs(), mock.cancelled_jobs()), (0, 1), "the job is stopped when the call has returned");
 }
 
@@ -365,7 +365,7 @@ async fn a_job_that_never_finishes_is_given_up_on_and_stopped() {
     mock.set(HyperflowBehavior { polls_to_finish: 100_000, ..Default::default() });
     let hyperflow = engine(&mock, None);
     let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
-    let said = hyperflow.await_job(&id, &CancellationToken::new(), Duration::from_millis(1), |_| ()).await.unwrap_err();
+    let said = hyperflow.await_job(&id, &CancellationToken::new(), Duration::from_millis(1), |_| ()).await.unwrap_err().to_string();
     assert!(said.contains("did not finish"), "{said}");
     assert_eq!(mock.running_jobs(), 0);
 }
@@ -376,7 +376,7 @@ async fn a_failed_job_says_why_and_the_engines_words_are_cut() {
     mock.set(fast(HyperflowBehavior { fail_with: Some("CUDA out of memory\u{7}".repeat(300)), ..Default::default() }));
     let hyperflow = engine(&mock, None);
     let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
-    let said = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap_err();
+    let said = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap_err().to_string();
     assert!(said.starts_with("the engine failed the job: CUDA out of memory"), "{said}");
     assert!(said.chars().count() < 1_100 && !said.contains('\u{7}'), "{}", said.len());
 }
@@ -454,7 +454,7 @@ fn the_output_path_is_the_jobs_own_file_and_nothing_else() {
 }
 
 fn done_job(id: &str, url: Option<String>) -> HyperflowJob {
-    HyperflowJob { id: id.to_string(), state: JobState::Done, progress: Some(1.0), error: None, url }
+    HyperflowJob { id: id.to_string(), state: JobState::Done, progress: Some(1.0), error: None, code: None, url }
 }
 
 /// An output the engine puts elsewhere (another host, a redirect) is not followed: a server
@@ -602,4 +602,72 @@ fn the_frames_are_cut_by_the_longest_clip() {
     assert!(frames_within(2).is_empty());
     assert!(FRAMES.iter().all(|frames| (frames - 5) % 17 == 0), "17 n + 5");
     assert!(STEPS.contains(&STEPS_DEFAULT) && FRAMES.contains(&FRAMES_DEFAULT) && RESOLUTIONS.contains(&RESOLUTION_DEFAULT));
+}
+
+/// A job's `code` says the kind of failure: `out_of_memory` is its own end (as `mesh`'s 507), the others are failures with
+/// the code in the line; `error` as the protocol's object is read too.
+#[tokio::test]
+async fn a_job_that_ran_out_of_memory_is_told_by_its_code() {
+    let mock = MockHyperflow::start().await;
+    let hyperflow = engine(&mock, None);
+    for (code, memory) in [("out_of_memory", true), ("timeout", false), ("invalid_input", false), ("failed", false)] {
+        mock.set(fast(HyperflowBehavior { fail_with: Some("sd-cli ended".to_string()), fail_code: Some(code.to_string()), ..Default::default() }));
+        let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
+        let end = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap_err();
+        assert_eq!(end.is_out_of_memory(), memory, "{code}: {end}");
+        assert_eq!(end.to_string(), format!("the engine failed the job ({code}): sd-cli ended"));
+    }
+    // An older engine says no code: a failure, whatever its words.
+    mock.set(fast(HyperflowBehavior { fail_with: Some("CUDA out of memory".to_string()), ..Default::default() }));
+    let id = hyperflow.submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap();
+    let end = hyperflow.await_job(&id, &CancellationToken::new(), QUICK, |_| ()).await.unwrap_err();
+    assert!(!end.is_out_of_memory() && end.to_string() == "the engine failed the job: CUDA out of memory", "{end}");
+    // The wire: `code` beside a line, a word that is not a token is not a code, and `error` as an object is read.
+    let wire = |text: &str| serde_json::from_value::<JobWire>(serde_json::from_str(text).unwrap()).unwrap().checked().unwrap();
+    let job = wire(r#"{"id":"a1","state":"error","error":"no memory","code":"out_of_memory"}"#);
+    assert!(job.is_out_of_memory() && job.error.as_deref() == Some("no memory"));
+    assert_eq!(wire(r#"{"id":"a1","state":"error","error":"x","code":"out of memory; rm -rf"}"#).code, None);
+    let nested = wire(r#"{"id":"a1","state":"error","error":{"code":"out_of_memory","message":"no memory"}}"#);
+    assert!(nested.is_out_of_memory() && nested.error.as_deref() == Some("no memory"));
+}
+
+/// A refusal is written with the engine's code, which is the line a refusal is read back from; a full queue still waits.
+#[tokio::test]
+async fn a_refusals_code_and_message_are_in_the_line() {
+    let mock = MockHyperflow::start().await;
+    mock.set(HyperflowBehavior { refuse: 1, refuse_status: 400, ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), deadline()).await.unwrap_err();
+    assert_eq!(said, "HTTP 400 queue_full: the queue is full");
+    let refusal = crate::ai_service_client::heavy::Refusal::of(&said).unwrap();
+    assert_eq!((refusal.status, refusal.code.as_str()), (400, "queue_full"));
+    // Past its deadline a full queue is the engine's `429 queue_full`, and is not a refusal of what was asked.
+    mock.set(HyperflowBehavior { refuse: 1, retry_after: Some("60".to_string()), ..Default::default() });
+    let said = engine(&mock, None).submit(&clip(), &CancellationToken::new(), tokio::time::Instant::now()).await.unwrap_err();
+    assert!(said.starts_with("HTTP 429 queue_full") && crate::ai_service_client::heavy::Refusal::of(&said).is_none(), "{said}");
+}
+
+/// A taken clip's job is let go (`DELETE`); an engine with no such route, a job that is not over and a failure are
+/// all `false` and fail nothing.
+#[tokio::test]
+async fn a_taken_job_is_deleted_and_no_answer_fails_anything() {
+    let mock = MockHyperflow::start().await;
+    mock.set(fast(HyperflowBehavior::default()));
+    let hyperflow = engine(&mock, None);
+    let cancel = CancellationToken::new();
+    let id = hyperflow.submit(&clip(), &cancel, deadline()).await.unwrap();
+    // Not over yet: `409`.
+    assert!(!hyperflow.delete_job(&id, QUICK).await);
+    let done = hyperflow.await_job(&id, &cancel, QUICK, |_| ()).await.unwrap();
+    let dir = Dir::new();
+    hyperflow.fetch_output(&done, &dir.file(), OUTPUT_MAX_BYTES, &cancel).await.unwrap();
+    assert!(hyperflow.delete_job(&done.id, QUICK).await);
+    assert_eq!((mock.deleted_jobs(), mock.jobs()), (1, 0));
+    assert!(!hyperflow.delete_job(&done.id, QUICK).await, "a job the engine has forgotten");
+    assert!(!hyperflow.delete_job("../x", QUICK).await, "not a job id: nothing is sent");
+    for behavior in [HyperflowBehavior { no_delete: true, ..Default::default() }, HyperflowBehavior { delete_fails: true, ..Default::default() }] {
+        mock.set(fast(behavior));
+        let id = hyperflow.submit(&clip(), &cancel, deadline()).await.unwrap();
+        let done = hyperflow.await_job(&id, &cancel, QUICK, |_| ()).await.unwrap();
+        assert!(!hyperflow.delete_job(&done.id, QUICK).await);
+    }
 }

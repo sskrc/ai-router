@@ -112,3 +112,33 @@ async fn an_engine_that_fails_or_lies_is_a_502_with_nothing_kept() {
     let without = r.env.token("without", r#"{"models": ["*"], "services": ["llm"]}"#);
     assert_eq!(r.env.post_json(&without, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x"})).await.code(), "service_not_allowed");
 }
+
+/// What the engine refuses with a `400` that says its code (a `steps` it does not take, a negative prompt that has no effect) is the
+/// caller's to read: `422 engine_rejected` with the engine's words in `error.detail`, not a `502` that says nothing. A request
+/// the engine takes is made as before; the engine's addresses and paths are not repeated; and an engine's failure (`401`, `500`)
+/// is still a `502` with none of its words.
+#[tokio::test]
+async fn an_engines_refusal_of_a_value_is_told_to_the_caller() {
+    let r = rig(json!({})).await;
+    r.engine.set(Behavior { polls_to_finish: 1, image: Some(json!({"steps": [2, 3, 4], "negative": false, "min_side": 128})), ..Behavior::default() });
+    let token = r.env.token("app", WIDE_FILES);
+    let ask = |extra: Value| {
+        let (env, token) = (&r.env, token.clone());
+        async move {
+            let mut body = json!({"model": "pictures", "prompt": "a lighthouse", "size": "256x256"});
+            body.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap());
+            env.post_json(&token, "/v1/images/generations", &[], body).await
+        }
+    };
+    let steps = ask(json!({"steps": 25})).await;
+    assert_eq!((steps.status, steps.code().as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "engine_rejected"), "{}", steps.text());
+    let detail = steps.json()["error"]["detail"].as_str().unwrap().to_string();
+    assert!(detail.starts_with("invalid_request: ") && detail.contains("steps 25"), "{detail}");
+    let negative = ask(json!({"negative_prompt": "blur"})).await;
+    assert_eq!((negative.status, negative.code().as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "engine_rejected"));
+    assert!(negative.json()["error"]["detail"].as_str().unwrap().contains("negative prompt"));
+    let small = ask(json!({"size": "64x64"})).await;
+    assert_eq!(small.code(), "engine_rejected");
+    assert_eq!(ask(json!({"steps": 4})).await.status, StatusCode::OK, "what the engine takes is made");
+    assert_eq!(r.engine.jobs(), 0, "a refused start made no job");
+}

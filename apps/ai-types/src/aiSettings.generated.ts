@@ -7,7 +7,7 @@ export type ThinkingSupport = "toggle" | "always" | "none";
 
 export type ThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export type ThinkingWire = "reasoning_effort" | "chat_template_kwargs" | "disabled" | "between_tools";
+export type ThinkingWire = "reasoning_effort" | "chat_template_kwargs" | "chat_template_effort" | "reasoning_budget" | "disabled" | "between_tools" | "budget_tokens";
 
 export type AiEndpoint = { service: string, url: string, group: string, 
 /**
@@ -241,7 +241,9 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "default_group": "cloud",
     "thinking_wires": [
       "reasoning_effort",
-      "chat_template_kwargs"
+      "chat_template_kwargs",
+      "chat_template_effort",
+      "reasoning_budget"
     ],
     "thinking_levels": [
       "minimal",
@@ -272,7 +274,8 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     "default_group": "cloud",
     "thinking_wires": [
       "disabled",
-      "between_tools"
+      "between_tools",
+      "budget_tokens"
     ],
     "thinking_levels": [
       "low",

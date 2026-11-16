@@ -55,6 +55,14 @@ pub struct WrapperBehavior {
     pub engines_fail: bool,
     /// `/health` says `{"ok": false}`.
     pub unwell: bool,
+    /// VOICEVOX is starting: `GET /engines` says `running: false`, `starting: true` and one request in
+    /// flight, as the wrapper does while the process answers nothing yet (`GET /speakers?engine=voicevox`
+    /// then waits for it, and is not asked).
+    pub voicevox_starting: bool,
+    /// Every refusal's body is the wrapper's present form, `{"detail": ..., "error": {"code", "message"}}`
+    /// (a style that is not there is `404 unknown_voice` with a `message` that has no word `style`); off: FastAPI's
+    /// `{"detail": ...}` alone, as an older wrapper.
+    pub error_bodies: bool,
 }
 
 impl Default for WrapperBehavior {
@@ -74,6 +82,8 @@ impl Default for WrapperBehavior {
             coeiroink_fails: false,
             engines_fail: false,
             unwell: false,
+            voicevox_starting: false,
+            error_bodies: false,
         }
     }
 }
@@ -146,10 +156,11 @@ async fn engines(State(server): State<Arc<Server>>) -> Response {
     if server.behavior.lock().engines_fail {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let (voicevox, coeiroink) = (*server.voicevox_running.lock(), *server.coeiroink_running.lock());
+    let starting = server.behavior.lock().voicevox_starting;
+    let (voicevox, coeiroink) = (*server.voicevox_running.lock() && !starting, *server.coeiroink_running.lock());
     Json(json!({
-        "voicevox": {"running": voicevox, "pid": voicevox.then_some(3363), "memory_mb": 244.2, "inflight": 0, "url": "http://127.0.0.1:50021", "uptime_sec": voicevox.then_some(45)},
-        "coeiroink": {"running": coeiroink, "pid": null, "memory_mb": 0, "inflight": 0, "url": "http://127.0.0.1:50032", "uptime_sec": null}
+        "voicevox": {"running": voicevox, "starting": starting, "pid": (voicevox || starting).then_some(3363), "memory_mb": 244.2, "inflight": u32::from(starting), "url": "http://127.0.0.1:50021", "uptime_sec": voicevox.then_some(45)},
+        "coeiroink": {"running": coeiroink, "starting": false, "pid": null, "memory_mb": 0, "inflight": 0, "url": "http://127.0.0.1:50032", "uptime_sec": null}
     }))
     .into_response()
 }
@@ -235,10 +246,19 @@ async fn tts(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Resp
         _ => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "invalid voice"}))).into_response(),
     }
     if style.is_some() && style == behavior.unknown_style {
-        return (StatusCode::NOT_FOUND, Json(json!({"detail": format!("style {} is not installed", style.unwrap_or_default())}))).into_response();
+        let number = style.unwrap_or_default();
+        return match behavior.error_bodies {
+            // The code says it; the words need not.
+            true => (StatusCode::NOT_FOUND, Json(json!({"detail": format!("VOICEVOX style id {number} is not installed"), "error": {"code": "unknown_voice", "message": format!("voice {number} is not installed")}}))).into_response(),
+            false => (StatusCode::NOT_FOUND, Json(json!({"detail": format!("style {number} is not installed")}))).into_response(),
+        };
     }
     if let Some(status) = behavior.tts_status {
-        return (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), Json(json!({"detail": "the engine refused it"}))).into_response();
+        let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+        return match behavior.error_bodies {
+            true => (status, Json(json!({"detail": [{"msg": "text is too long"}], "error": {"code": if status == StatusCode::NOT_FOUND { "not_found" } else { "invalid_request" }, "message": "the engine refused the text of the style it names"}}))).into_response(),
+            false => (status, Json(json!({"detail": "the engine refused it"}))).into_response(),
+        };
     }
     let wav = |bytes: Vec<u8>, content_type: &'static str| ([("content-type", content_type)], bytes).into_response();
     if behavior.not_a_wav {
