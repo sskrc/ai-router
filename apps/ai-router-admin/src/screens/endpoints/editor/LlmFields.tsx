@@ -26,14 +26,14 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
         <>
             {hasField(kind, 'model') && (
                 <RowField label={t('rowEditor.fields.model')} htmlFor={id('model')} hint={t(kind?.can_pull ? 'rowEditor.model.hintPull' : 'rowEditor.model.hint')}>
-                    <input id={id('model')} type="text" className="glass-input" disabled={disabled}
+                    <input id={id('model')} type="text" className="ui-input" disabled={disabled}
                         value={row.model || ''} placeholder={kind?.model_example}
                         onChange={(e) => onPatch(e.target.value ? { model: e.target.value } : {}, e.target.value ? [] : ['model'])} />
                 </RowField>
             )}
             {hasField(kind, 'label') && (
                 <RowField label={t('rowEditor.fields.label')} htmlFor={id('label')}>
-                    <input id={id('label')} type="text" className="glass-input" disabled={disabled}
+                    <input id={id('label')} type="text" className="ui-input" disabled={disabled}
                         value={row.label || ''}
                         placeholder={row.model ? `${row.model} @ ${row.group || 'gpu1'}` : ''}
                         onChange={(e) => onPatch(e.target.value ? { label: e.target.value } : {}, e.target.value ? [] : ['label'])} />
@@ -47,7 +47,7 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
             )}
             {hasField(kind, 'context_length') && (
                 <RowField label={t('rowEditor.fields.contextLength')} htmlFor={id('ctx')}>
-                    <input id={id('ctx')} type="text" inputMode="numeric" className="glass-input" disabled={disabled}
+                    <input id={id('ctx')} type="text" inputMode="numeric" className="ui-input" disabled={disabled}
                         value={row.context_length ?? ''}
                         placeholder={t('rowEditor.contextLength.unknown')}
                         onChange={(e) => {
@@ -59,7 +59,7 @@ export const ModelFields: React.FC<RowEditorProps> = ({ row, kind, disabled, idP
             )}
             {hasField(kind, 'temperature') && (
                 <RowField label={t('rowEditor.fields.temperature')} htmlFor={id('temp')}>
-                    <input id={id('temp')} type="text" inputMode="decimal" className="glass-input" disabled={disabled}
+                    <input id={id('temp')} type="text" inputMode="decimal" className="ui-input" disabled={disabled}
                         value={row.temperature ?? '0.2'} placeholder="0.2"
                         onChange={(e) => onPatch({ temperature: e.target.value })} />
                 </RowField>
@@ -90,11 +90,12 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
         { value: 'default', label: t('rowEditor.thinkingLevel.default') },
         ...familyLevels.map((level) => ({ value: level, label: level })),
     ];
-    const wireOptions: SelectMenuOption<ThinkingWire>[] = (kind?.thinking_wires ?? []).map((wire) => ({
-        value: wire,
-        label: wire,
-        meta: t(`rowEditor.thinkingWire.${wire}`),
-    }));
+    // `auto` is the field left out: the router picks the way from what the server answers. The others are listed
+    // with what each sends, so a way is chosen by what it does and not by its name.
+    const wireOptions: SelectMenuOption<ThinkingWire | 'auto'>[] = [
+        { value: 'auto', label: t('rowEditor.thinkingWire.auto'), meta: t('rowEditor.thinkingWire.autoMeta') },
+        ...(kind?.thinking_wires ?? []).map((wire) => ({ value: wire, label: wire, meta: t(`rowEditor.thinkingWire.${wire}`) })),
+    ];
     const id = (field: string) => `${idPrefix}-${field}`;
     const offered: readonly Level[] = row.thinking_levels ?? [];
     const thinks = effectiveThinking !== 'none';
@@ -107,10 +108,11 @@ export const ThinkingFields: React.FC<RowEditorProps> = ({ row, kind, disabled, 
                         onChange={(value) => onPatch(value === 'auto' ? {} : { thinking: value }, value === 'auto' ? ['thinking'] : [])} />
                 </RowField>
             )}
-            {hasField(kind, 'thinking_wire') && wireOptions.length > 0 && thinks && (
-                <RowField label={t('rowEditor.fields.thinkingWire')} htmlFor={id('wire')} hint={t(`rowEditor.thinkingWire.hint.${kind?.service}`)}>
-                    <SelectMenu<ThinkingWire> id={id('wire')} value={row.thinking_wire ?? wireOptions[0].value} options={wireOptions} disabled={disabled}
-                        onChange={(value) => onPatch({ thinking_wire: value })} />
+            {hasField(kind, 'thinking_wire') && wireOptions.length > 1 && thinks && (
+                <RowField label={t('rowEditor.fields.thinkingWire')} htmlFor={id('wire')}
+                    hint={row.thinking_wire ? t(`rowEditor.thinkingWire.${row.thinking_wire}`) : t(`rowEditor.thinkingWire.hint.${kind?.service}`)}>
+                    <SelectMenu<ThinkingWire | 'auto'> id={id('wire')} value={row.thinking_wire ?? 'auto'} options={wireOptions} disabled={disabled}
+                        onChange={(value) => onPatch(value === 'auto' ? {} : { thinking_wire: value }, value === 'auto' ? ['thinking_wire'] : [])} />
                 </RowField>
             )}
             {hasField(kind, 'thinking_level') && thinks && familyLevels.length > 0 && (

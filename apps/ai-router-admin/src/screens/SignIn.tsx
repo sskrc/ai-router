@@ -34,7 +34,7 @@ const SignIn: React.FC<{ onSignedIn: (token: string) => void }> = ({ onSignedIn 
 
   return (
     <div className={styles.page}>
-      <form className={`glass ${styles.card}`} onSubmit={submit}>
+      <form className={`panel ${styles.card}`} onSubmit={submit}>
         <h1 className={styles.title}>
           <ShieldCheck size={22} aria-hidden="true" /> AI-Router
         </h1>
@@ -47,7 +47,7 @@ const SignIn: React.FC<{ onSignedIn: (token: string) => void }> = ({ onSignedIn 
           type="password"
           autoComplete="off"
           spellCheck={false}
-          className="glass-input"
+          className="ui-input"
           value={token}
           placeholder="air_…"
           onChange={(event) => setToken(event.target.value)}

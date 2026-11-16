@@ -1,0 +1,132 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--text-6);
+  font-weight: var(--weight-bold);
+}
+
+.lead {
+  margin: var(--space-3) 0 0;
+  max-width: 70ch;
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.failure {
+  display: flex;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--danger-border);
+  border-left-width: 4px;
+  border-radius: var(--radius-3);
+  background: var(--danger-soft);
+  color: var(--text-primary);
+}
+
+.failureIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+.failureText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-3);
+}
+
+.failureText ul {
+  margin: 0;
+  padding-left: var(--space-7);
+  color: var(--text-secondary);
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.resultsHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+}
+
+.heading {
+  margin: 0;
+  margin-right: var(--space-4);
+  font-size: var(--text-5);
+  font-weight: var(--weight-semibold);
+}
+
+.reload {
+  margin-left: auto;
+}
+
+.every {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.controls {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-5);
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 200px;
+  max-width: 100%;
+}
+
+.clear {
+  align-self: flex-end;
+}
+
+.servers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--space-8);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.footnote {
+  margin: 0;
+  max-width: 80ch;
+  font-size: var(--text-2);
+  color: var(--text-muted);
+  line-height: var(--leading-normal);
+}

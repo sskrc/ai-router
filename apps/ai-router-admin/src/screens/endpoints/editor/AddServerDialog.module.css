@@ -1,0 +1,82 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.lead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-2);
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.lead svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-6);
+  row-gap: var(--space-6);
+}
+
+.fetchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.fetchRow button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.fetchHint {
+  font-size: var(--text-2);
+  color: var(--text-secondary);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.spec {
+  margin: calc(var(--space-2) * -1) 0 0;
+  font-size: var(--text-2);
+}
+
+.spec a {
+  color: var(--accent-primary);
+  text-decoration: none;
+}
+
+.spec a:hover {
+  text-decoration: underline;
+}

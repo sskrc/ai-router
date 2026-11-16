@@ -1,0 +1,99 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 2px var(--space-4) 2px var(--space-3);
+  border: 1px solid var(--tone-border);
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--text-2);
+  font-weight: var(--weight-semibold);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.letter {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--tone);
+  color: var(--surface-color);
+  font-size: var(--text-2);
+  font-weight: var(--weight-bold);
+}
+
+.count {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--tone-border);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A to D run from green to red; "failed" is red with a cross and a solid edge, "not measured" is grey and dashed. */
+.toneA {
+  --tone: var(--success);
+  --tone-soft: var(--success-soft);
+  --tone-border: var(--success-border);
+}
+
+.toneB {
+  --tone: var(--info);
+  --tone-soft: var(--info-soft);
+  --tone-border: var(--info-border);
+}
+
+.toneC {
+  --tone: var(--warning);
+  --tone-soft: var(--warning-soft);
+  --tone-border: var(--warning-border);
+}
+
+.toneD {
+  --tone: var(--danger);
+  --tone-soft: var(--danger-soft);
+  --tone-border: var(--danger-border);
+}
+
+.toneFailed {
+  --tone: var(--danger);
+  --tone-soft: var(--danger-soft);
+  --tone-border: var(--danger);
+  border-width: 2px;
+}
+
+.toneQuiet {
+  --tone: var(--text-secondary);
+  --tone-soft: var(--bar-sunken);
+  --tone-border: var(--border-color);
+}
+
+.toneUnmeasured {
+  --tone: var(--text-muted);
+  --tone-soft: transparent;
+  --tone-border: var(--border-strong);
+  border-style: dashed;
+}
+
+.toneMeasuring {
+  --tone: var(--accent-primary);
+  --tone-soft: var(--accent-soft);
+  --tone-border: var(--accent-border);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

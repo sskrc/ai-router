@@ -65,7 +65,7 @@ const TokenDialog: React.FC<{
       {!token && (
         <div>
           <label className="ui-field-label" htmlFor="token-name">{t('admin.tokens.name')}</label>
-          <input id="token-name" type="text" className="glass-input" value={name} maxLength={64} autoComplete="off" placeholder={t('admin.tokens.namePlaceholder')} onChange={(event) => setName(event.target.value)} />
+          <input id="token-name" type="text" className="ui-input" value={name} maxLength={64} autoComplete="off" placeholder={t('admin.tokens.namePlaceholder')} onChange={(event) => setName(event.target.value)} />
           <div className="ui-field-hint">{t('admin.tokens.nameHint')}</div>
         </div>
       )}

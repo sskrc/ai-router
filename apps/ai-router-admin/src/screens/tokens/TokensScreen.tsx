@@ -71,7 +71,7 @@ const TokensScreen: React.FC = () => {
       {!data && !error && <p className="ui-loading-note">{t('admin.common.loading')}</p>}
 
       {data && (
-        <ul className={`glass ${styles.list}`}>
+        <ul className={`panel ${styles.list}`}>
           {tokens.map((token) => {
             const revoked = token.revoked_at !== null
             return (

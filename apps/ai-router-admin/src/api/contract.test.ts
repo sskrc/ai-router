@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { routerSource } from '@sskrc/ai-router-types/testing/routerSource'
 import { itemBody } from './itemBody'
-import { CLASSES, SERVICE_KINDS } from './types'
+import { CLASSES, DOC_GROUPS, SERVICE_KINDS } from './types'
 import { ROUTE_PATTERNS, adminRoutes } from './routes'
 import { emptyPolicy } from '../screens/tokens/policyForm'
 
@@ -24,12 +24,20 @@ describe('the routes', () => {
   })
 
   it('are the ones the client builds', () => {
-    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.endpoints, adminRoutes.bundles, adminRoutes.arbiter].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
+    const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.endpoints, adminRoutes.unloadEndpoint, adminRoutes.discoverModels, adminRoutes.bundles, adminRoutes.arbiter, adminRoutes.benchmarks, adminRoutes.docs].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
     expect(built.sort()).toEqual([...ROUTE_PATTERNS].sort())
   })
 
   it('escape what a token id might hold', () => {
     expect(adminRoutes.token('a/b')).toBe('/admin/tokens/a%2Fb')
+  })
+})
+
+describe('the documents', () => {
+  it('have the groups the router gives, in its order', () => {
+    const source = production(router('admin_docs.rs'))
+    const order = /const GROUP_ORDER: \[&str; 3\] = \[([^\]]*)\]/.exec(source)?.[1] ?? ''
+    expect([...order.matchAll(/"([\w-]+)"/g)].map((match) => match[1])).toEqual([...DOC_GROUPS])
   })
 })
 

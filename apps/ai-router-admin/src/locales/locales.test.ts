@@ -3,6 +3,12 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings'
 import { ERROR_CODES, REASON_CODES } from '../components/errorText'
+import { DISCOVER_ERROR_CODES } from '../screens/endpoints/editor/serverModel'
+import { TABS } from '../hashTab'
+import { DOC_PAGES, GLOSSARY } from '../screens/docs/glossary'
+import { METRIC_KEYS } from '../screens/benchmark/benchmarkFormat'
+import { BENCH_ERROR_CODES, ORDERS } from '../screens/benchmark/benchmarkView'
+import { GRADE_SCALES } from '../screens/benchmark/grades'
 import en from './en.json'
 import ja from './ja.json'
 
@@ -40,22 +46,47 @@ describe('the words of the screen', () => {
   it('have the keys the code builds from a value', () => {
     const have = new Set(leaves(ja))
     const wanted = [
-      ...['tokens', 'endpoints', 'bundles', 'arbiter'].map((tab) => `admin.tabs.${tab}`),
+      ...TABS.map((tab) => `admin.tabs.${tab}`),
       ...['interactive', 'user_job', 'batch'].flatMap((cls) => [`admin.policy.classes.${cls}.label`, `admin.policy.classes.${cls}.meta`]),
       ...['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'video-gen', 'mesh-gen', 'music', 'search'].map((kind) => `admin.policy.services.kinds.${kind}`),
       ...['whole_number', 'class_order'].map((problem) => `admin.policy.problems.${problem}`),
       ...['blank', 'repeated', 'is_a_row', 'no_members'].map((problem) => `admin.bundles.problems.${problem}`),
-      ...['urgent', 'drained', 'other_model'].map((why) => `admin.arbiter.yielding.${why}`),
+      ...['urgent', 'drained', 'other_model'].map((why) => `admin.dashboard.permits.yielding.${why}`),
+      ...['in_use', 'idle', 'yielding'].map((state) => `admin.dashboard.gpu.modelState.${state}`),
+      ...['unknown', 'empty', 'checking', 'ok', 'some_down', 'all_down'].flatMap((health) => [`admin.dashboard.health.${health}.title`, `admin.dashboard.health.${health}.detail`]),
+      ...['endpoints', 'arbiter', 'tokens', 'benchmarks'].map((source) => `admin.dashboard.sources.${source}`),
+      ...BENCH_ERROR_CODES.flatMap((code) => [`admin.benchmark.errors.${code}.what`, `admin.benchmark.errors.${code}.next`]),
+      ...['what', 'next'].map((part) => `admin.benchmark.errors.unknown.${part}`),
+      ...['A', 'B', 'C', 'D', 'none', 'failed', 'skipped', 'unmeasured', 'measuring'].map((badge) => `admin.benchmark.badge.${badge}`),
+      ...METRIC_KEYS.map((key) => `admin.benchmark.metrics.${key}`),
+      ...GRADE_SCALES.flatMap((scale) => [`admin.benchmark.guide.kinds.${scale.kind}.label`, `admin.benchmark.guide.kinds.${scale.kind}.what`]),
+      ...['atLeast', 'atMost', 'under', 'over'].map((relation) => `admin.benchmark.guide.${relation}`),
+      ...ORDERS.flatMap((order) => [`admin.benchmark.order.${order}.label`, `admin.benchmark.order.${order}.meta`]),
+      ...['all', 'failed', 'unmeasured'].map((show) => `admin.benchmark.filter.show.${show}`),
+      ...['imagesPerSecond', 'queriesPerSecond', 'tokens'].map((unit) => `admin.benchmark.units.${unit}`),
+      ...['endpoints', 'benchmarks'].map((source) => `admin.benchmark.sources.${source}`),
+      'admin.dashboard.refreshNow',
+      'admin.dashboard.refreshing',
+      'admin.kinds.picker.addTitle',
+      'admin.kinds.picker.changeTitle',
+      ...DOC_PAGES.flatMap((page) => [`admin.docs.page.${page}.title`, `admin.docs.page.${page}.lead`]),
+      ...GLOSSARY.flatMap((id) => ['screen', 'api', 'meaning'].map((part) => `admin.docs.glossary.rows.${id}.${part}`)),
       ...['ja', 'en'].map((language) => `admin.shell.languages.${language}`),
       'admin.shell.toLight',
       'admin.shell.toDark',
-      ...AI_SERVICE_TRAITS.map((kind) => `rowEditor.services.${kind.service}.label`),
+      ...AI_SERVICE_TRAITS.flatMap((kind) => [`admin.kinds.services.${kind.service}.label`, `admin.kinds.services.${kind.service}.meta`]),
       ...['up', 'down', 'unknown'].map((state) => `rowEditor.status.liveness.${state}`),
       ...[...ERROR_CODES, 'unexpected'].map((code) => `admin.errors.${code}`),
       ...REASON_CODES.map((code) => `admin.reasons.${code}`),
       ...['hintXApiKey', 'hintEmbedding'].map((key) => `rowEditor.apiKey.${key}`),
       'rowEditor.url.hintPrivate',
       'rowEditor.limits.maxDurationVideo',
+      ...DISCOVER_ERROR_CODES.map((code) => `admin.servers.discover.errors.${code}`),
+      ...['router_unreachable', 'not_allowed', 'other'].map((code) => `admin.servers.discover.errors.${code}`),
+      ...['openai', 'anthropic', 'ollama'].map((service) => `admin.servers.add.lead.${service}`),
+      ...['ollama', 'anthropic'].map((service) => `admin.servers.add.urlHint.${service}`),
+      ...AI_SERVICE_TRAITS.flatMap((kind) => kind.thinking_wires).map((wire) => `rowEditor.thinkingWire.${wire}`),
+      ...AI_SERVICE_TRAITS.filter((kind) => kind.thinking_wires.length > 0).map((kind) => `rowEditor.thinkingWire.hint.${kind.service}`),
     ]
     expect(wanted.filter((key) => !have.has(key))).toEqual([])
   })

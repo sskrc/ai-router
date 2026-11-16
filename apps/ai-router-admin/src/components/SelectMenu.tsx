@@ -7,12 +7,11 @@ import { isImeComposing } from './ime'
 /**
  * The screen's dropdown: one value out of a few, or (`multiple`) several.
  *
- * A bare `<select>` opens the platform's list over the glass; this is a trigger and a plate of rows in the
+ * A bare `<select>` opens the platform's list over the page; this is a trigger and a plate of rows in the
  * screen's look, and it keeps what a `<select>` had for free: the arrows, Home and End, Escape, Tab, a click
  * outside. Each option can carry an icon and a second line (`meta`: the services are proper nouns that say
  * nothing about what they do), the current value is checked, and the list flips upward when the field sits near
- * the bottom of the window. Rows reuse `.file-context-menu-item`; the look is the `.ui-select-*` block in
- * styles/base.css.
+ * the bottom of the window. The look is the `.ui-select-*` block in styles/base.css.
  *
  * `multiple` chooses several (the members of a bundle): a pick turns a row on or off and the list stays open,
  * each row shows a box, and the closed field names the chosen ones.
@@ -176,7 +175,7 @@ const SelectMenu = <T extends string = string>(props: SelectMenuProps<T>) => {
                 type="button"
                 role="option"
                 aria-selected={isSelected}
-                className={`file-context-menu-item ui-select-option${isSelected ? ' is-selected' : ''}`}
+                className={`ui-select-option${isSelected ? ' is-selected' : ''}`}
                 onClick={() => pick(option)}
               >
                 {OptionIcon && <OptionIcon size={16} className="ui-select-icon" />}

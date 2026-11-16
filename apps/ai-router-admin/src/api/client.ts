@@ -1,5 +1,5 @@
 import { adminRoutes } from './routes'
-import type { ArbiterAnswer, BundlesAnswer, EndpointsAnswer, MadeToken, Policy, SavedEndpoints, TokenAnswer, TokensAnswer } from './types'
+import type { ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 
 /**
@@ -42,9 +42,19 @@ export interface AdminApi {
   revokeToken: (id: string) => Promise<TokenAnswer>
   endpoints: (signal?: AbortSignal) => Promise<EndpointsAnswer>
   saveEndpoints: (rows: AiEndpoint[]) => Promise<SavedEndpoints>
+  discoverModels: (request: DiscoverRequest) => Promise<DiscoverAnswer>
+  unloadEndpoint: (rowId: string) => Promise<UnloadAnswer>
   bundles: (signal?: AbortSignal) => Promise<BundlesAnswer>
   saveBundles: (bundles: { id: string; label?: string; members: string[] }[]) => Promise<BundlesAnswer>
   arbiter: (signal?: AbortSignal) => Promise<ArbiterAnswer>
+  /** The latest result of each row, and how far the run that runs is. */
+  benchmarks: (signal?: AbortSignal) => Promise<BenchmarksAnswer>
+  /** Start a run over the rows named; none named is every row that is measured by default (not a hosted API, not a heavy generator). */
+  startBenchmark: (rowIds?: string[]) => Promise<StartedBenchmark>
+  /** Stop the run that runs. */
+  cancelBenchmark: () => Promise<CancelledBenchmark>
+  /** The documents (about 600 KB): read once and kept by the caller; the router answers `no-store`. */
+  docs: (signal?: AbortSignal) => Promise<DocsAnswer>
 }
 
 export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fetch(...args)): AdminApi => {
@@ -73,9 +83,15 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     revokeToken: (id) => call('DELETE', adminRoutes.token(id)),
     endpoints: (signal) => call('GET', adminRoutes.endpoints, undefined, signal),
     saveEndpoints: (rows) => call('PUT', adminRoutes.endpoints, { rows }),
+    discoverModels: (request) => call('POST', adminRoutes.discoverModels, request),
+    unloadEndpoint: (rowId) => call('POST', adminRoutes.unloadEndpoint, { row_id: rowId }),
     bundles: (signal) => call('GET', adminRoutes.bundles, undefined, signal),
     saveBundles: (bundles) => call('PUT', adminRoutes.bundles, { bundles }),
     arbiter: (signal) => call('GET', adminRoutes.arbiter, undefined, signal),
+    benchmarks: (signal) => call('GET', adminRoutes.benchmarks, undefined, signal),
+    startBenchmark: (rowIds) => call('POST', adminRoutes.benchmarks, rowIds === undefined ? {} : { row_ids: rowIds }),
+    cancelBenchmark: () => call('DELETE', adminRoutes.benchmarks),
+    docs: (signal) => call('GET', adminRoutes.docs, undefined, signal),
   }
 }
 

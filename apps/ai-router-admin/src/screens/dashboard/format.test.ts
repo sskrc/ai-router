@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { emptyPolicy } from '../tokens/policyForm'
-import { bytesText, spanText, tokenNameOf } from './arbiterView'
+import { bytesText, latencyText, spanText, tokenNameOf } from './format'
 
-describe('the arbiter view', () => {
+describe("the dashboard's figures", () => {
   it('writes a size at the unit that reads best', () => {
     expect(bytesText(12_348_030_976)).toBe('12 GiB')
     expect(bytesText(3_149_597_244)).toBe('2.9 GiB')
@@ -22,5 +22,11 @@ describe('the arbiter view', () => {
     expect(tokenNameOf(tokens, 'abc')).toBe('RAG-System')
     expect(tokenNameOf(tokens, 'zzz')).toBe('zzz')
     expect(tokenNameOf(undefined, 'abc')).toBe('abc')
+  })
+})
+
+describe('the response time', () => {
+  it('is in milliseconds until a second, then in seconds', () => {
+    expect([12, 12.6, 999, 1000, 1234].map(latencyText)).toEqual(['12 ms', '13 ms', '999 ms', '1.0 s', '1.2 s'])
   })
 })

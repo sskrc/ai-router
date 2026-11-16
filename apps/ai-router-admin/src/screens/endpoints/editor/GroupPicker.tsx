@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Layers, Plus } from 'lucide-react';
+import { Cpu, Plus } from 'lucide-react';
 import SelectMenu from '../../../components/SelectMenu';
 import type { SelectMenuOption } from '../../../components/SelectMenu';
 import styles from './GroupPicker.module.css';
@@ -25,7 +25,7 @@ const GroupPicker: React.FC<{
     const [typing, setTyping] = useState(false);
     const [draft, setDraft] = useState('');
     const options: SelectMenuOption[] = [
-        ...groups.map((group) => ({ value: group.name, icon: Layers, label: group.name, meta: describe(group.name) })),
+        ...groups.map((group) => ({ value: group.name, icon: Cpu, label: group.name, meta: describe(group.name) })),
         { value: NEW_GROUP, icon: Plus, label: t('rowEditor.group.new') },
     ];
     if (typing) {
@@ -36,7 +36,7 @@ const GroupPicker: React.FC<{
                 <input
                     id={id}
                     type="text"
-                    className="glass-input"
+                    className="ui-input"
                     value={draft}
                     placeholder={t('rowEditor.group.newPlaceholder')}
                     autoFocus

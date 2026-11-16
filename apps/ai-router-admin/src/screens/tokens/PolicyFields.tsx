@@ -26,11 +26,11 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
   const problemText = (field: PolicyField) => (problems[field] ? <span className={styles.problem} role="alert">{t(`admin.policy.problems.${problems[field]}`)}</span> : undefined)
   const toggleService = (kind: ServiceKind) => set({ services: draft.services.includes(kind) ? draft.services.filter((one) => one !== kind) : [...draft.services, kind] })
   const number = (field: 'ratePerMinute' | 'filesTtlSeconds' | 'filesMb') => (
-    <input id={id(field)} type="text" inputMode="decimal" className="glass-input" value={draft[field]} aria-invalid={problems[field] ? true : undefined} onChange={(event) => set({ [field]: event.target.value })} />
+    <input id={id(field)} type="text" inputMode="decimal" className="ui-input" value={draft[field]} aria-invalid={problems[field] ? true : undefined} onChange={(event) => set({ [field]: event.target.value })} />
   )
   const concurrency = (cls: LeaseClass) => (
     <RowField label={t(`admin.policy.classes.${cls}.label`)} htmlFor={id(`c-${cls}`)} hint={problemText(`concurrency.${cls}`)}>
-      <input id={id(`c-${cls}`)} type="text" inputMode="numeric" className="glass-input" value={draft.concurrency[cls]} aria-invalid={problems[`concurrency.${cls}`] ? true : undefined}
+      <input id={id(`c-${cls}`)} type="text" inputMode="numeric" className="ui-input" value={draft.concurrency[cls]} aria-invalid={problems[`concurrency.${cls}`] ? true : undefined}
         onChange={(event) => set({ concurrency: { ...draft.concurrency, [cls]: event.target.value } })} />
     </RowField>
   )
@@ -41,7 +41,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         <h3 id={id('access')} className={styles.heading}>{t('admin.policy.sections.access')}</h3>
         <div className={styles.grid}>
           <RowField wide label={t('admin.policy.models.label')} htmlFor={id('models')} hint={t('admin.policy.models.hint')}>
-            <textarea id={id('models')} className={`glass-input ${styles.lines}`} rows={3} spellCheck={false} placeholder="*" value={draft.models} onChange={(event) => set({ models: event.target.value })} />
+            <textarea id={id('models')} className={`ui-input ${styles.lines}`} rows={3} spellCheck={false} placeholder="*" value={draft.models} onChange={(event) => set({ models: event.target.value })} />
           </RowField>
           <RowField wide label={t('admin.policy.services.label')} hint={t('admin.policy.services.hint')}>
             <div className={styles.checks} role="group" aria-label={t('admin.policy.services.label')}>

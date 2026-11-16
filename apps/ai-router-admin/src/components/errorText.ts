@@ -11,6 +11,9 @@ export const ERROR_CODES = [
   'invalid_json',
   'own_token',
   'not_found',
+  'benchmark_running',
+  'no_rows',
+  'unknown_row',
   'internal',
   'unreachable',
 ] as const

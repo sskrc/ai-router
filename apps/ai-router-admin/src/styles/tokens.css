@@ -1,10 +1,10 @@
 /* The design tokens this screen reads (spacing, type, radius, the two themes' colours).
    Every colour is defined for both themes and never only inside an attribute block, so a
    token always resolves; the bare :root values are the dark palette, what a first paint
-   without script gets. The theme provider (src/theme.tsx) stamps `data-theme` on <html>. */
+   without script gets. The theme provider (src/theme/ThemeProvider.tsx) stamps `data-theme` on <html>.
+   The look is flat: a page of one colour, panels a step lighter with a hairline border, one accent. */
 
 :root {
-  --glass-blur: blur(16px);
   --transition-smooth: all var(--duration-slow) var(--ease-standard);
   --duration-fast: 120ms;
   --duration-slow: 300ms;
@@ -19,6 +19,7 @@
   --space-7: 20px;
   --space-8: 24px;
   --space-9: 32px;
+  --space-10: 48px;
   --text-1: 10px;
   --text-2: 12px;
   --text-3: 14px;
@@ -39,89 +40,95 @@
   --app-viewport-width: 100vw;
   --app-viewport-top: 0px;
   --app-viewport-left: 0px;
+  /* The colour of a state (dashboard): a block sets these three to say good, warning or bad. Quiet unless set. */
+  --tone: var(--text-secondary);
+  --tone-soft: var(--bar-sunken);
+  --tone-border: var(--border-color);
   --z-overlay-backdrop: 9999;
   --z-overlay: 10000;
 }
 
+/* Dark: blue-black page, panels a step lighter. */
 :root,
 [data-theme='dark'] {
-  --bg-color: #05060a;
-  --surface-color: rgba(255, 255, 255, 0.03);
-  --surface-hover: rgba(255, 255, 255, 0.06);
-  --surface-active: rgba(255, 255, 255, 0.1);
-  --overlay-scrim: rgba(4, 6, 15, 0.72);
-  --panel-bg: rgba(20, 20, 30, 0.85);
-  --panel-strong: rgba(21, 24, 35, 0.96);
-  --segment-active: rgba(255, 255, 255, 0.16);
-  --border-color: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --border-hairline: rgba(255, 255, 255, 0.05);
-  --bar-sunken: rgba(255, 255, 255, 0.04);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #7d8ba3;
+  --bg-color: #0b0f17;
+  --surface-color: #121824;
+  --surface-hover: rgba(148, 163, 184, 0.09);
+  --surface-active: rgba(148, 163, 184, 0.16);
+  --overlay-scrim: rgba(3, 6, 12, 0.7);
+  --panel-bg: #0f1520;
+  --panel-strong: #151c2a;
+  --segment-active: rgba(148, 163, 184, 0.2);
+  --border-color: rgba(148, 163, 184, 0.18);
+  --border-strong: rgba(148, 163, 184, 0.32);
+  --border-hairline: rgba(148, 163, 184, 0.1);
+  --bar-sunken: rgba(148, 163, 184, 0.07);
+  --text-primary: #e8edf5;
+  --text-secondary: #a3afc2;
+  --text-muted: #8190a8;
   --text-on-accent: #ffffff;
-  --accent-primary: #818cf8;
-  --accent-soft: rgba(129, 140, 248, 0.16);
-  --accent-border: rgba(129, 140, 248, 0.4);
-  --danger: #f87171;
-  --danger-soft: rgba(248, 113, 113, 0.14);
-  --danger-border: rgba(248, 113, 113, 0.35);
-  --warning: #fbbf24;
-  --warning-soft: rgba(251, 191, 36, 0.14);
-  --warning-border: rgba(251, 191, 36, 0.35);
-  --success: #34d399;
-  --success-soft: rgba(52, 211, 153, 0.14);
-  --success-border: rgba(52, 211, 153, 0.35);
-  --info: #60a5fa;
-  --info-soft: rgba(96, 165, 250, 0.14);
-  --info-border: rgba(96, 165, 250, 0.35);
-  --accent-solid: #6164ec;
+  --accent-primary: #7aa2ff;
+  --accent-soft: rgba(122, 162, 255, 0.14);
+  --accent-border: rgba(122, 162, 255, 0.42);
+  --danger: #ff8080;
+  --danger-soft: rgba(255, 128, 128, 0.13);
+  --danger-border: rgba(255, 128, 128, 0.4);
+  --warning: #f5b84a;
+  --warning-soft: rgba(245, 184, 74, 0.13);
+  --warning-border: rgba(245, 184, 74, 0.38);
+  --success: #4ade9a;
+  --success-soft: rgba(74, 222, 154, 0.12);
+  --success-border: rgba(74, 222, 154, 0.36);
+  --info: #5cc8f2;
+  --info-soft: rgba(92, 200, 242, 0.12);
+  --info-border: rgba(92, 200, 242, 0.36);
+  --accent-solid: #3f6fe8;
   --danger-solid: #d53d3d;
   --on-solid: #ffffff;
   --danger-solid-hover: #af3232;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
 }
 
+/* Light: a cool grey page, white panels. */
 [data-theme='light'] {
-  --bg-color: #eef1f7;
+  --bg-color: #f3f5f9;
   --surface-color: #ffffff;
-  --surface-hover: rgba(15, 23, 42, 0.06);
-  --surface-active: rgba(15, 23, 42, 0.1);
+  --surface-hover: rgba(15, 23, 42, 0.05);
+  --surface-active: rgba(15, 23, 42, 0.09);
   --overlay-scrim: rgba(15, 23, 42, 0.4);
-  --panel-bg: rgba(255, 255, 255, 0.9);
-  --panel-strong: rgba(255, 255, 255, 0.97);
-  --segment-active: #ffffff;
-  --border-color: rgba(15, 23, 42, 0.12);
-  --border-strong: rgba(15, 23, 42, 0.26);
+  --panel-bg: #ffffff;
+  --panel-strong: #ffffff;
+  --segment-active: rgba(15, 23, 42, 0.08);
+  --border-color: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.28);
   --border-hairline: rgba(15, 23, 42, 0.07);
-  --bar-sunken: rgba(15, 23, 42, 0.04);
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #5b6473;
+  --bar-sunken: rgba(15, 23, 42, 0.05);
+  --text-primary: #111827;
+  --text-secondary: #455066;
+  --text-muted: #596478;
   --text-on-accent: #ffffff;
-  --accent-primary: #4f46e5;
-  --accent-soft: rgba(79, 70, 229, 0.1);
-  --accent-border: rgba(79, 70, 229, 0.32);
-  --danger: #b91c1c;
-  --danger-soft: rgba(220, 38, 38, 0.1);
-  --danger-border: rgba(220, 38, 38, 0.3);
-  --warning: #9a4a06;
-  --warning-soft: rgba(180, 83, 9, 0.1);
-  --warning-border: rgba(180, 83, 9, 0.3);
-  --success: #046b4e;
-  --success-soft: rgba(4, 120, 87, 0.1);
-  --success-border: rgba(4, 120, 87, 0.3);
-  --info: #1d4ed8;
-  --info-soft: rgba(29, 78, 216, 0.1);
-  --info-border: rgba(29, 78, 216, 0.3);
-  --accent-solid: #4f46e5;
-  --danger-solid: #dc2626;
+  --accent-primary: #2f55d4;
+  --accent-soft: rgba(47, 85, 212, 0.09);
+  --accent-border: rgba(47, 85, 212, 0.34);
+  --danger: #b42318;
+  --danger-soft: rgba(217, 45, 32, 0.09);
+  --danger-border: rgba(217, 45, 32, 0.32);
+  --warning: #93500a;
+  --warning-soft: rgba(181, 98, 6, 0.1);
+  --warning-border: rgba(181, 98, 6, 0.32);
+  --success: #067647;
+  --success-soft: rgba(6, 118, 71, 0.09);
+  --success-border: rgba(6, 118, 71, 0.3);
+  --info: #0b6a9a;
+  --info-soft: rgba(11, 106, 154, 0.09);
+  --info-border: rgba(11, 106, 154, 0.3);
+  --accent-solid: #2f55d4;
+  --danger-solid: #d92d20;
   --on-solid: #ffffff;
-  --danger-solid-hover: #b91c1c;
+  --danger-solid-hover: #b42318;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.16);
+  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.18);
 }
 
 @supports (height: 100dvh) {

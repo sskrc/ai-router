@@ -7,7 +7,7 @@
       "refresh": "読み込み直す"
     },
     "shell": {
-      "sections": "管理の項目",
+      "sections": "メニュー",
       "language": "言語",
       "languages": {
         "ja": "日本語",
@@ -15,30 +15,36 @@
       },
       "toLight": "明るい表示にする",
       "toDark": "暗い表示にする",
-      "signOut": "サインアウト"
+      "signOut": "サインアウト",
+      "unsaved": "保存していない変更があります"
     },
     "tabs": {
-      "tokens": "トークン",
-      "endpoints": "エンドポイント",
-      "bundles": "束",
-      "arbiter": "順番待ち"
+      "tokens": "アクセストークン",
+      "endpoints": "バックエンド",
+      "bundles": "モデルのまとめ",
+      "dashboard": "ダッシュボード",
+      "docs": "使い方・API",
+      "benchmark": "ベンチマーク"
     },
     "errors": {
       "invalid_token": "トークンが違うか、取り消されています。",
       "admin_required": "このトークンには管理の権限がありません。",
-      "invalid_policy": "この方針は使えません。理由は下にあります。",
-      "invalid_token_request": "トークンを作れませんでした。名前が使われていないかを確かめてください。",
-      "invalid_endpoints": "このエンドポイントの表は使えません。何も変えていません。",
-      "invalid_bundles": "この束は使えません。何も変えていません。",
+      "invalid_policy": "この利用ルールは使えません。理由は下にあります。",
+      "invalid_token_request": "トークンを作れませんでした。同じ名前のトークンがないか確かめてください。",
+      "invalid_endpoints": "このバックエンドの一覧は保存できません。何も変えていません。",
+      "invalid_bundles": "このモデルのまとめは保存できません。何も変えていません。",
       "invalid_json": "送った内容を AI-Router が読めませんでした。",
       "own_token": "いま使っているトークンは、ここでは取り消せず、管理の権限も外せません。別の管理トークンで行ってください。",
       "not_found": "対象が見つかりません。すでに取り消されたか、消えています。",
       "internal": "AI-Router の中で失敗しました。ログを見てください。",
       "unreachable": "AI-Router につながりません。",
+      "benchmark_running": "すでに測定中です。",
+      "no_rows": "測る対象がありません。測れるバックエンドがあるか、選んだ行が残っているか確かめてください。",
+      "unknown_row": "選んだ行が、いまのバックエンドの一覧にありません。一覧が変わったので、画面を更新して選び直してください。",
       "unexpected": "思いがけない答えが返りました。"
     },
     "reasons": {
-      "needs_private_address": "{{field}}: この種類のエンジンの URL は、ループバックか私的なアドレスだけです。公開のアドレスは使えません (鍵があっても同じです)。TLS のプロキシを置くなら、その私的な名前を書きます。"
+      "needs_private_address": "{{field}}: この種類のバックエンドの URL には、この機械 (127.0.0.1 など) か、自分のネットワーク内のアドレスだけを使えます。インターネット上のアドレスは使えません (API キーがあっても同じです)。HTTPS の中継を置くときは、ネットワーク内のその名前を書いてください。"
     },
     "signIn": {
       "lead": "AI-Router を管理するには、管理の権限があるトークンが要ります。",
@@ -47,23 +53,23 @@
       "submit": "サインイン"
     },
     "tokens": {
-      "title": "トークン",
-      "lead": "AI-Router を呼べる相手ごとに 1 つ作ります。方針で、使えるモデルとサービス・急ぎの度合い・同時の数・ファイルを決めます。",
+      "title": "アクセストークン",
+      "lead": "AI-Router を呼び出せる相手 (アプリやスクリプト) ごとに 1 つ作ります。利用ルールで、使えるモデルと機能・優先度・同時に処理できる数・一時ファイルを決めます。",
       "new": "トークンを作る",
       "newTitle": "トークンを作る",
-      "editTitle": "{{name}} の方針",
+      "editTitle": "{{name}} の利用ルール",
       "name": "名前",
       "namePlaceholder": "例: RAG-System",
-      "nameHint": "一覧と順番待ちの画面でこの名前を使います。取り消されていないトークンの間で重ねられません。",
+      "nameHint": "一覧とダッシュボードで、この名前を使います。取り消されていないトークンの間で重複できません。",
       "create": "作る",
-      "savePolicy": "方針を保存する",
+      "savePolicy": "利用ルールを保存する",
       "created": "{{when}} に作成",
       "live": "有効",
       "revokedAt": "{{when}} に取り消し",
       "adminChip": "管理",
-      "externalChip": "外部の API も使える",
-      "classChip": "最も急ぎ: {{class}}",
-      "edit": "{{name}} の方針を編集する",
+      "externalChip": "外部サービスも使える",
+      "classChip": "最高の優先度: {{class}}",
+      "edit": "{{name}} の利用ルールを編集する",
       "revoke": "{{name}} を取り消す",
       "revokeTitle": "{{name}} を取り消しますか",
       "revokeBody": "取り消したトークンは、次の要求から使えなくなります。元に戻せません。必要なら、新しいトークンを作り直します。",
@@ -80,50 +86,50 @@
     "policy": {
       "sections": {
         "access": "使えるもの",
-        "urgency": "急ぎの度合いと数",
-        "files": "ファイルの仮置き"
+        "urgency": "優先度と同時に処理できる数",
+        "files": "一時ファイル"
       },
       "models": {
-        "label": "モデルと束",
-        "hint": "行の id か束の名前を、1 行に 1 つ。* は全部です。空のときは、どれも使えません。"
+        "label": "使えるモデル",
+        "hint": "バックエンドの id か、モデルのまとめの名前を、1 行に 1 つ書きます。* は全部です。空のときは、どれも使えません。"
       },
       "services": {
-        "label": "サービス",
-        "hint": "呼んでよい仕事の種類です。上のモデルの指定とは別に、ここにあるものだけが使えます。",
+        "label": "使える機能",
+        "hint": "呼び出してよい仕事の種類です。上のモデルの指定とは別に、チェックした機能だけが使えます。",
         "kinds": {
           "llm": "チャット (LLM)",
-          "embedding": "埋め込み",
+          "embedding": "文の埋め込み (検索用)",
           "whisper": "文字起こし",
           "ocr": "文字認識 (OCR)",
-          "faces": "顔",
-          "clip": "画像の検索 (CLIP)",
+          "faces": "顔の検出",
+          "clip": "画像の埋め込み (CLIP)",
           "tts": "読み上げ",
           "separation": "音源の分離",
-          "upscale": "高解像度化",
+          "upscale": "画像の高解像度化",
           "image-gen": "画像の生成",
           "video-gen": "動画の生成",
-          "mesh-gen": "3D メッシュの生成",
-          "music": "音楽",
+          "mesh-gen": "3D モデルの生成",
+          "music": "音楽の生成",
           "search": "Web 検索"
         }
       },
       "external": {
-        "label": "外部の API",
-        "on": "OpenAI・Anthropic などの外部の API の行を使ってよい",
-        "hint": "オンにすると、このトークンで送った内容が運用者のネットワークの外へ出ます。"
+        "label": "外部サービス",
+        "on": "OpenAI・Anthropic など、外部サービスのバックエンドを使ってよい",
+        "hint": "オンにすると、このトークンで送った内容が自分のネットワークの外へ出ます。"
       },
       "admin": {
         "label": "管理の権限",
         "on": "この管理画面と /admin の API を使ってよい",
-        "hint": "アプリには付けません。トークンの作成・取り消しと、表の書き換えができます。"
+        "hint": "アプリには付けません。トークンの作成・取り消しと、バックエンドの設定の書き換えができます。"
       },
       "maxClass": {
-        "label": "最も急ぎにできる度合い",
-        "hint": "これより急ぎの指定は、この度合いで受けます。"
+        "label": "最高の優先度",
+        "hint": "これより高い優先度の指定は、この優先度として扱います。"
       },
       "defaultClass": {
-        "label": "指定がないときの度合い",
-        "hint": "最も急ぎにできる度合いと同じか、それより急がない度合いにします。"
+        "label": "指定がないときの優先度",
+        "hint": "最高の優先度と同じか、それより低くします。"
       },
       "classes": {
         "interactive": {
@@ -131,141 +137,722 @@
           "meta": "チャットなど、人が待っている要求"
         },
         "user_job": {
-          "label": "ユーザーの仕事",
-          "meta": "人が始めて待つ、高解像度化や変換"
+          "label": "ユーザーの作業",
+          "meta": "人が始めて待つ、高解像度化や変換など"
         },
         "batch": {
-          "label": "裏の処理",
-          "meta": "インデックスなど。窓の中だけで動く"
+          "label": "バックグラウンド処理",
+          "meta": "インデックス作成など。AI-Router の許可 (バックグラウンド処理の許可) を得てから動く"
         }
       },
       "concurrency": {
-        "hint": "度合いごとに、同時に走らせてよい数です。"
+        "hint": "優先度ごとに、同時に処理してよい数です。"
       },
       "rate": {
-        "label": "1 分あたりの要求の数",
+        "label": "1 分あたりの要求数",
         "hint": "これを超えた要求は 429 で断ります。"
       },
       "filesMb": {
-        "label": "仮置きの容量 (MiB)",
+        "label": "一時ファイルの容量 (MiB)",
         "hint": "0 なら、ファイルを預かりません。"
       },
       "ttl": {
-        "label": "ファイルを残す秒数",
+        "label": "一時ファイルを残す秒数",
         "hint": "この秒数がたつと、預かったファイルを消します。"
       },
       "problems": {
         "whole_number": "0 以上の整数で書いてください。",
-        "class_order": "最も急ぎにできる度合いより急ぎにはできません。",
+        "class_order": "最高の優先度より高くはできません。",
         "summary": "読めない欄があります。印のついた欄を直してください。"
       }
     },
     "endpoints": {
-      "title": "エンドポイントの表",
-      "lead": "AI サービスがどこで動いているかの表です。行ごとに、つながるか・モデルが載っているかを見られます。鍵は表示しません。保存では、鍵が設定済みの行は、表示のまま送れば鍵が残ります。",
-      "empty": "行がありません。下から足してください。",
-      "saveBar": "エンドポイントの保存",
+      "title": "バックエンド",
+      "lead": "AI を動かしているサーバーの一覧です。チャット用のサーバーは 1 台に複数のモデルを登録できます。モデルはサーバーから取得して、チェックで選びます。つながるか、モデルが GPU に載っているかを見られます。API キーは表示しません。保存では、キーが設定済みのサーバーは、表示のまま送ればキーが残ります。",
+      "empty": "サーバーがありません。下の「サーバーを追加」から足してください。",
+      "saveBar": "バックエンドの保存",
       "changed": "保存していない変更があります。",
       "unchanged": "変更はありません。",
       "revert": "元に戻す",
       "save": "保存する",
-      "saved": "{{count}} 行の表を保存しました。",
-      "bundlesLosing": "表から消えた行が、束に残っています: {{bundles}}。束を直してください。"
+      "saved": "保存しました (サーバー {{servers}} 台・登録 {{count}} 件)。",
+      "bundlesLosing": "一覧から消したモデルやサーバーが、モデルのまとめに残っています: {{bundles}}。モデルのまとめを直してください。"
     },
     "bundles": {
-      "title": "束",
-      "lead": "同じモデルとして扱う LLM の行を 1 つの名前にまとめます。呼ぶ側は束の名前で頼み、AI-Router が動いていて空いている行を選びます。",
-      "noRows": "束に入れられる行がありません。エンドポイントの表に、モデルを決めた LLM の行を足してください。",
-      "empty": "束はまだありません。",
-      "add": "束を足す",
-      "name": "名前",
-      "nameHint": "行の id と同じにはできません。方針は行も束も、この名前で指します。",
+      "title": "モデルのまとめ",
+      "lead": "同じモデルを動かしている複数のバックエンドに、1 つの名前を付けます。呼び出す側はその名前で頼み、AI-Router が、動いていて空いているバックエンドに振り分けます。",
+      "noRows": "まとめられるバックエンドがありません。「バックエンド」で、モデルを決めたチャット (LLM) のバックエンドを足してください。",
+      "empty": "モデルのまとめはまだありません。",
+      "add": "モデルのまとめを足す",
+      "name": "まとめの名前",
+      "nameHint": "呼び出す側が、リクエストの model に書く名前です。バックエンドの id と同じにはできません。",
       "label": "表示名",
-      "labelHint": "モデルのメニューに出す名前です。空なら名前を出します。",
-      "members": "入れる行",
-      "membersHint": "表の順に試します。",
-      "pick": "行を選ぶ",
-      "remove": "束 {{name}} を消す",
-      "unnamed": "名前のない束",
-      "saveBar": "束の保存",
-      "saved": "束を保存しました。",
+      "labelHint": "モデルの選択メニューに出す名前です。空なら、まとめの名前を出します。",
+      "members": "振り分け先のバックエンド",
+      "membersHint": "前に使ったものが空いていればそれを、なければ負荷の小さいものを選びます。",
+      "pick": "バックエンドを選ぶ",
+      "remove": "モデルのまとめ {{name}} を消す",
+      "unnamed": "名前のないまとめ",
+      "saveBar": "モデルのまとめの保存",
+      "saved": "モデルのまとめを保存しました。",
       "problems": {
         "blank": "名前を書いてください。",
-        "repeated": "ほかの束と同じ名前です。",
-        "is_a_row": "行の id と同じ名前です。",
-        "no_members": "行を 1 つ以上選んでください。"
+        "repeated": "他のまとめと同じ名前です。",
+        "is_a_row": "バックエンドの id と同じ名前です。",
+        "no_members": "バックエンドを 1 つ以上選んでください。"
       }
     },
-    "arbiter": {
-      "title": "順番待ち",
-      "lead": "GPU の割り振りの、いまの様子です。グループごとに載っているモデルと使っている相手、裏の処理の窓、窓を待つ要求を見られます。数秒ごとに読み直します。",
-      "noGroups": "グループはまだありません。",
-      "budget": "モデルに使える量",
-      "waiting": "待っている要求",
-      "unknown": "不明",
-      "noModels": "載っているモデルはありません。",
-      "model": "モデル",
-      "users": "使用中",
-      "size": "大きさ",
-      "state": "状態",
-      "yieldRequested": "譲る依頼中",
-      "inUse": "使用中",
-      "idle": "{{span}} 使われていない",
-      "windows": "窓",
-      "noWindows": "開いている窓はありません。",
-      "demands": "窓を待つ要求",
-      "noDemands": "窓を待つ要求はありません。",
-      "token": "トークン",
-      "row": "行",
-      "pending": "待ちの数",
-      "inFlight": "実行中",
-      "age": "開いてから",
-      "oldest": "最も古い待ち",
-      "seen": "最後の連絡",
-      "ago": "{{span}} 前",
-      "renewsIn": "あと {{span}}",
-      "yielding": {
-        "urgent": "急ぎに譲る",
-        "drained": "送るものがない",
-        "other_model": "別のモデルに譲る"
+    "kinds": {
+      "picker": {
+        "addTitle": "サーバーの種類を選ぶ",
+        "changeTitle": "種類を変える",
+        "change": "種類を変える"
+      },
+      "places": {
+        "this_machine": {
+          "label": "この機械",
+          "meta": "AI-Router と同じ機械で動いています"
+        },
+        "other_node": {
+          "label": "別の機械",
+          "meta": "同じネットワークの別の機械で動いています"
+        },
+        "hosted_api": {
+          "label": "外部サービス",
+          "meta": "インターネット上のサービスです (送った内容がネットワークの外へ出ます)"
+        }
+      },
+      "categories": {
+        "text": {
+          "label": "文章・チャット (LLM)",
+          "meta": "質問に答える・文章を書く・要約するなどの AI モデル"
+        },
+        "search": {
+          "label": "検索用ベクトル (埋め込み)",
+          "meta": "文や画像を、意味で探せる数値に変える"
+        },
+        "vision": {
+          "label": "画像を読み取る",
+          "meta": "画像の中から文字や顔を見つける"
+        },
+        "audio": {
+          "label": "音声",
+          "meta": "文字起こし・読み上げ・音源の分離"
+        },
+        "image": {
+          "label": "画像を作る",
+          "meta": "文章から画像を生成する"
+        },
+        "music": {
+          "label": "音楽を作る",
+          "meta": "文章や歌詞から曲を生成する"
+        },
+        "video3d": {
+          "label": "動画と 3D を作る",
+          "meta": "動画や 3D モデルを生成する"
+        },
+        "other": {
+          "label": "その他",
+          "meta": "この画面が知らない種類のバックエンド"
+        }
+      },
+      "services": {
+        "ollama": {
+          "label": "Ollama",
+          "meta": "この機械で動かす文章・チャットのモデル。画像を読めるモデルにも対応"
+        },
+        "openai": {
+          "label": "OpenAI 互換 API",
+          "meta": "llama-server や OpenAI・Gemini など、OpenAI 形式で話せるサーバー"
+        },
+        "anthropic": {
+          "label": "Anthropic (Claude)",
+          "meta": "Claude を外部サービスとして使う"
+        },
+        "embedding": {
+          "label": "文の埋め込み",
+          "meta": "文章を数値のベクトルにして、意味で検索できるようにする"
+        },
+        "clip": {
+          "label": "画像の埋め込み (CLIP)",
+          "meta": "画像と言葉を同じベクトルにして、言葉で画像を探せるようにする"
+        },
+        "yomitoku": {
+          "label": "文字認識 (Yomitoku)",
+          "meta": "画像の中の日本語の文字を読み取る (OCR)"
+        },
+        "face": {
+          "label": "顔の検出",
+          "meta": "画像から顔を見つけ、顔を比べるためのベクトルを作る"
+        },
+        "whisper": {
+          "label": "文字起こし (Whisper)",
+          "meta": "音声や動画の声を文字にする"
+        },
+        "kokoro": {
+          "label": "読み上げ (Kokoro)",
+          "meta": "文章を声にする"
+        },
+        "tts-wrapper": {
+          "label": "読み上げ (VOICEVOX・COEIROINK)",
+          "meta": "日本語のキャラクターの声で読み上げる。別の機械の専用サーバーにつなぐ"
+        },
+        "separator": {
+          "label": "音源の分離",
+          "meta": "曲を声と伴奏などに分ける"
+        },
+        "image-gen": {
+          "label": "画像の生成",
+          "meta": "文章から画像を作る。別の機械の生成サーバーにつなぐ"
+        },
+        "music-gen": {
+          "label": "音楽の生成",
+          "meta": "文章から音楽を作る。別の機械のサーバーにつなぐ"
+        },
+        "yue2-turbo": {
+          "label": "歌入りの曲の生成 (YuE2-Turbo)",
+          "meta": "歌詞つきの曲を速く作る。聞かせた音からのカバーにも対応"
+        },
+        "triposr": {
+          "label": "3D モデルの生成 (TripoSR)",
+          "meta": "写真 1 枚から 3D モデル (メッシュ) を作る"
+        },
+        "hyperflow": {
+          "label": "動画の生成 (HyperFlow)",
+          "meta": "文章から音つきの動画を作る"
+        }
+      }
+    },
+    "dashboard": {
+      "title": "ダッシュボード",
+      "lead": "AI-Router につながっているバックエンドと GPU の、いまの様子です。",
+      "updatedAt": "最終更新 {{time}}",
+      "notUpdated": "まだ取得していません",
+      "every": "{{seconds}} 秒ごとに自動で更新します",
+      "refreshNow": "いま更新する",
+      "refreshing": "更新しています…",
+      "sources": {
+        "endpoints": "バックエンドの状態",
+        "arbiter": "GPU の状況",
+        "tokens": "アクセストークン",
+        "benchmarks": "ベンチマークの結果"
+      },
+      "benchmark": {
+        "title": "ベンチマーク",
+        "lead": "各モデルの応答の速さを測った結果です。",
+        "last": "最後に測った",
+        "measuredOf": "{{total}} 行のうち {{measured}} 行を測定済み",
+        "never": "まだ測っていません。測ると、どのモデルが速く、どれが遅いかがここに出ます。",
+        "noRows": "測る対象のバックエンドがまだありません。",
+        "running": "測定中 {{done}} / {{total}} 行",
+        "runningNoCount": "測定中",
+        "slow": "遅い (D)",
+        "noSlow": "遅いモデルはありません",
+        "failed": "測れなかった",
+        "separator": "、",
+        "more": " ほか {{count}} 件",
+        "open": "ベンチマークを開く",
+        "startLink": "測りに行く"
+      },
+      "failedTitle": "最新の情報を取得できませんでした",
+      "failedShowing": "表示しているのは {{time}} の情報です。",
+      "failedNone": "まだ一度も取得できていません。",
+      "health": {
+        "unknown": {
+          "title": "状態がわかりません",
+          "detail": "バックエンドの状態を取得できていません。AI-Router につながるか確かめてください。"
+        },
+        "empty": {
+          "title": "バックエンドがまだ登録されていません",
+          "detail": "AI を動かしているサーバーを、バックエンドとして登録してください。"
+        },
+        "checking": {
+          "title": "状態を確認しています",
+          "detail": "AI-Router が各バックエンドに問い合わせています。15 秒ほどで結果が出ます。"
+        },
+        "ok": {
+          "title": "すべて正常です",
+          "detail": "{{up}} 件のバックエンドが稼働中です (未確認 {{unknown}} 件)。"
+        },
+        "some_down": {
+          "title": "{{down}} 件のバックエンドが応答していません",
+          "detail": "{{up}} 件は稼働中です。下の一覧では、応答のないものを先頭に示しています。"
+        },
+        "all_down": {
+          "title": "すべてのバックエンドが応答していません",
+          "detail": "バックエンドのサーバーとネットワークを確かめてください。"
+        }
+      },
+      "tiles": {
+        "backends": "稼働中のバックエンド",
+        "backendsHint": "応答なし {{down}} 件・未確認 {{unknown}} 件",
+        "models": "GPU に載っているモデル",
+        "modelsHint": "使用中 {{count}} 件",
+        "waiting": "待っている処理",
+        "waitingHint": "モデルが載るのを待つ要求と、許可待ちの処理",
+        "tokens": "アクセストークン",
+        "tokensHint": "有効なもの (うち管理用 {{count}} 件)"
+      },
+      "backends": {
+        "title": "バックエンド",
+        "checked": "AI-Router が確かめた時刻: {{time}}",
+        "notChecked": "AI-Router はまだ確かめていません",
+        "running": "稼働中 {{up}} / {{total}}",
+        "empty": "バックエンドがありません。",
+        "manage": "バックエンドを追加する",
+        "specs": "仕様を見る:"
+      },
+      "gpu": {
+        "title": "GPU",
+        "lead": "GPU に載っているモデルと、いま使っている相手、待っているものです。",
+        "none": "GPU に載っているモデルも、待っているものもありません。",
+        "memory": "モデルが使用中のメモリ {{taken}} / {{room}}",
+        "memoryUnknown": "モデルが使用中のメモリ {{taken}} (上限は不明)",
+        "memoryLabel": "モデルが使っているメモリの割合",
+        "models": "載っているモデル",
+        "noModels": "載っているモデルはありません。",
+        "modelState": {
+          "in_use": "使用中 ({{count}} 件)",
+          "idle": "待機中 ({{span}} 使われていません)",
+          "yielding": "別のモデルに場所を空ける依頼中"
+        },
+        "activity": "いま使っている相手と、待っているもの",
+        "quiet": "いまは使っている相手も、待っているものもありません。",
+        "waitingForModel": "モデルが載るのを待っている要求: {{count}} 件"
+      },
+      "permits": {
+        "title": "バックグラウンド処理の許可 (いま送ってよい相手)",
+        "who": "{{token}} → {{backend}}",
+        "running": "実行中 {{running}} / {{max}}",
+        "unsent": "送信待ち {{count}} 件",
+        "since": "許可から {{span}}",
+        "expires": "あと {{span}} で期限 (更新があれば延長)",
+        "yielding": {
+          "urgent": "急ぎの要求に場所を空けている",
+          "drained": "送るものが無くなった",
+          "other_model": "ほかのモデルに場所を空けている"
+        },
+        "explain": "バックグラウンド処理の許可は、アプリがインデックス作成などを裏で大量に流すとき、AI-Router が「いまこの分だけ送ってよい」と出す許可です (API では「窓」と呼びます: /v1/windows)。"
+      },
+      "permitWaits": {
+        "title": "許可を待っているバックグラウンド処理",
+        "oldest": "最も古い待ち {{span}}",
+        "seen": "最後の連絡 {{span}} 前"
+      },
+      "tokens": {
+        "title": "アクセストークン",
+        "summary": "有効 {{active}} 件・取り消し済み {{revoked}} 件",
+        "manage": "アクセストークンを管理する"
+      }
+    },
+    "docs": {
+      "title": "使い方・API",
+      "lead": "AI-Router の API と、各種類のバックエンドの使い方を読む場所です。",
+      "pages": "文書の一覧",
+      "reload": "文書を再取得",
+      "retry": "もう一度読み込む",
+      "loading": "文書を読み込んでいます…",
+      "headings": "このページの見出し",
+      "table": "表 (横にスクロールできます)",
+      "anchor": "「{{heading}}」へのリンク",
+      "addKind": "この種類を追加する",
+      "specLink": "この種類のバックエンドに求める API (仕様を見る)",
+      "screenWordsMore": "API の語そのものの意味は、「用語集」のページにあります",
+      "groups": {
+        "guide": "はじめに",
+        "router-api": "AI-Router の API",
+        "backend-spec": "バックエンドの仕様"
+      },
+      "search": {
+        "label": "文書を検索",
+        "placeholder": "タイトルと本文から探す",
+        "clear": "検索を消す",
+        "summary": "{{pages}} ページ・{{matches}} 箇所",
+        "none": "「{{query}}」を含むページはありません",
+        "count": "{{count}} 箇所"
+      },
+      "copy": {
+        "page": "Markdown をコピー",
+        "prompt": "プロンプトをコピー",
+        "promptLabel": "実装依頼のプロンプト (そのまま AI エージェントに渡せます)",
+        "code": "コードをコピー",
+        "url": "このページの URL をコピー",
+        "done": "コピーしました",
+        "failed": "コピーできませんでした",
+        "agentHint": "AI エージェントに渡すときは「Markdown をコピー」を使います。このページだけで足りるように書かれています。"
+      },
+      "notFound": {
+        "title": "このページはありません",
+        "body": "「{{page}}」という文書は、この AI-Router の答えにありません (古い URL か、新しい版にしかない文書かもしれません)。",
+        "back": "最初のページへ"
+      },
+      "page": {
+        "screenWords": {
+          "title": "画面の言葉と API の名前",
+          "lead": "この管理画面は、API や設定ファイルの名前をそのまま出さず、利用者に伝わる言葉で書いています。呼び出す側のプログラムは、真ん中の列の名前をそのまま使います (API の名前は変えていません)。"
+        }
+      },
+      "glossary": {
+        "screen": "画面の言葉",
+        "api": "API・設定での名前",
+        "meaning": "意味",
+        "rows": {
+          "permit": {
+            "screen": "バックグラウンド処理の許可",
+            "api": "window / POST /v1/windows / X-AI-Window",
+            "meaning": "裏で大量に処理するアプリに、「いまこの分だけ送ってよい」と出す許可。許可の間、モデルは GPU に載ったままになる"
+          },
+          "modelSet": {
+            "screen": "モデルのまとめ",
+            "api": "bundle / /admin/bundles",
+            "meaning": "同じモデルを動かす複数のバックエンドに付ける 1 つの名前。リクエストの model にその名前を書く"
+          },
+          "gpu": {
+            "screen": "GPU",
+            "api": "group / 行の group",
+            "meaning": "同じ GPU を使うバックエンドの名札。同じ名前のバックエンドは 1 つの GPU のメモリを分け合う"
+          },
+          "priority": {
+            "screen": "優先度 (対話・ユーザーの作業・バックグラウンド処理)",
+            "api": "class / interactive・user_job・batch",
+            "meaning": "要求の急ぎ具合。GPU や同時実行数が足りないとき、高い優先度が先に処理される"
+          },
+          "rules": {
+            "screen": "利用ルール",
+            "api": "policy / /admin/tokens/:id/policy",
+            "meaning": "アクセストークンごとの許可。使えるモデルと機能・優先度・同時に処理できる数・一時ファイル"
+          },
+          "backend": {
+            "screen": "バックエンド",
+            "api": "row / endpoint / ai_endpoints の 1 行",
+            "meaning": "AI を動かしている 1 件のサーバー (種類・URL・API キー・使うモデル)"
+          },
+          "kind": {
+            "screen": "種類",
+            "api": "service",
+            "meaning": "バックエンドが何をするものか (Ollama・Whisper・画像の生成など)"
+          },
+          "tempFiles": {
+            "screen": "一時ファイル",
+            "api": "/v1/files",
+            "meaning": "呼び出す側が AI に渡すために、AI-Router に一時的に預けるファイル"
+          },
+          "parallel": {
+            "screen": "同時に処理できる数",
+            "api": "max_parallel (内部では slot)",
+            "meaning": "ひとつのバックエンドが同時に受ける要求の上限"
+          },
+          "accessToken": {
+            "screen": "アクセストークン",
+            "api": "token / Authorization: Bearer",
+            "meaning": "AI-Router を呼び出す相手が持つ鍵。作った直後に 1 度だけ表示される"
+          }
+        }
+      }
+    },
+    "benchmark": {
+      "title": "ベンチマーク",
+      "lead": "各モデルに決まった入力を流し、どのモデルが速く、どれが遅く、どれが測れていないかを一覧にします。AI-Router の起動時には測りません (測るあいだ GPU を使うため)。結果は行ごとに最新の 1 回だけ残ります。",
+      "failedTitle": "最新の情報を取得できませんでした",
+      "failedNone": "まだ一度も取得できていません。",
+      "failedShowing": "表示しているのは {{time}} の情報です。",
+      "sources": {
+        "endpoints": "バックエンドの一覧",
+        "benchmarks": "ベンチマークの結果"
+      },
+      "refreshNow": "いま更新する",
+      "refreshing": "更新しています…",
+      "every": "{{seconds}} 秒ごとに自動で更新します",
+      "results": "結果",
+      "noRows": "測るバックエンドがありません。「バックエンド」の画面で追加してください。",
+      "noMatch": "この絞り込みに合う行がありません。",
+      "footnote": "URL やモデルを変えた行は、前の結果が消えて「未測定」に戻ります。「測定にかかった時間」は、順番待ち・読み込み・準備の 1 回を含む全体で、速さそのものではありません。",
+      "orderLabel": "並べ替え",
+      "order": {
+        "table": { "label": "表の順", "meta": "バックエンドの一覧と同じ順" },
+        "problems": { "label": "問題があるものから", "meta": "測れなかったもの、遅い順。未測定は最後" },
+        "fastest": { "label": "速いものから", "meta": "A から D の順。測れなかったもの・未測定は最後" },
+        "recent": { "label": "新しく測った順", "meta": "測った日時が新しい順" }
+      },
+      "filter": {
+        "all": "すべて",
+        "category": "種類",
+        "grade": "段",
+        "showLabel": "表示",
+        "show": {
+          "all": "すべて",
+          "failed": "測れなかったものだけ",
+          "unmeasured": "未測定だけ"
+        },
+        "clear": "絞り込みを解除"
+      },
+      "tally": { "label": "段ごとの数" },
+      "badge": {
+        "A": "とても速い",
+        "B": "速い",
+        "C": "ふつう",
+        "D": "遅い",
+        "none": "段なし",
+        "failed": "測れなかった",
+        "skipped": "測らなかった",
+        "unmeasured": "未測定",
+        "measuring": "測定中"
+      },
+      "badgeTitle": "段の条件: {{rule}}",
+      "columns": {
+        "pick": "選ぶ",
+        "model": "モデル",
+        "grade": "段",
+        "result": "結果",
+        "took": "測定にかかった時間",
+        "when": "測った日時",
+        "action": "操作"
+      },
+      "row": {
+        "select": "{{name}} を測る対象に選ぶ",
+        "measureOne": "{{name}} だけ測る",
+        "measure": "この行だけ測る",
+        "measureBusy": "測定中は新しく始められません",
+        "neverMeasured": "まだ測っていません",
+        "stale": "モデルなどが変わったので、前の結果は使いません。"
+      },
+      "server": {
+        "models": "{{count}} モデル",
+        "slow": "遅い {{count}}",
+        "failed": "測れなかった {{count}}",
+        "unmeasured": "未測定 {{count}}",
+        "select": "{{name}} のモデルをすべて選ぶ"
+      },
+      "metrics": {
+        "tokens_per_second": "生成の速さ",
+        "first_token_ms": "最初の 1 語が出るまで",
+        "output_tokens": "出力の長さ",
+        "latency_ms": "応答時間",
+        "real_time_ratio": "実時間比 (音の長さ ÷ かかった時間)",
+        "images_per_second": "1 秒あたりの画像",
+        "queries_per_second": "1 秒あたりの検索語",
+        "duration_ms": "所要時間"
+      },
+      "units": {
+        "imagesPerSecond": "{{value}} 枚/秒",
+        "queriesPerSecond": "{{value}} 語/秒",
+        "tokens": "{{value}} トークン"
+      },
+      "errors": {
+        "model_down": { "what": "このバックエンドに届きません", "next": "バックエンドが動いているかをダッシュボードで確かめてから、もう一度測ってください。" },
+        "model_busy": { "what": "ほかの処理がモデルを使っていて、順番が来ませんでした", "next": "処理が落ち着いてから、もう一度測ってください。" },
+        "rows_busy": { "what": "同じバックエンドの空きがなく、順番が来ませんでした", "next": "しばらくしてから、もう一度測ってください。" },
+        "timeout": { "what": "時間内に終わりませんでした", "next": "モデルの読み込みや GPU の空きに時間がかかった可能性があります。もう一度測っても終わらないなら、そのモデルは実用には遅すぎます。" },
+        "upstream_error": { "what": "バックエンドがエラーを返しました", "next": "下の内容を見て、バックエンド側のログを確かめてください。" },
+        "load_failed": { "what": "モデルを読み込めませんでした", "next": "GPU のメモリが足りないか、モデルの指定が違う可能性があります。バックエンド側のログを確かめてください。" },
+        "empty_reply": { "what": "モデルが何も答えませんでした", "next": "モデルの指定を確かめてください。考えるだけで終わっていないかも確かめてください。" },
+        "no_voice": { "what": "使える声がありません", "next": "読み上げのエンジンに声が入っているか確かめてください。" },
+        "no_model": { "what": "使えるモデルがありません", "next": "エンジンにモデルが入っているか、この行に許したモデルが合っているかを確かめてください。" },
+        "no_output": { "what": "何も作られませんでした", "next": "エンジンのログを確かめてください。" },
+        "unreadable_audio": { "what": "返ってきた音を読めませんでした", "next": "エンジンが返す音の形式を確かめてください。" },
+        "unsupported": { "what": "この種類はまだ測れません", "next": "AI-Router を更新するか、対応している種類のバックエンドか確かめてください。" },
+        "out_of_memory": { "what": "GPU のメモリが足りませんでした", "next": "ほかのモデルを GPU から降ろしてから、もう一度測ってください。" },
+        "invalid_row": { "what": "この行の設定のままでは測れません", "next": "バックエンドの画面で、URL とモデルの指定を確かめてください。" },
+        "internal": { "what": "AI-Router の中で失敗しました", "next": "AI-Router のログを確かめてください。" },
+        "unknown": { "what": "測れませんでした", "next": "下の内容と、AI-Router とバックエンドのログを確かめてください。" }
+      },
+      "guide": {
+        "open": "目安",
+        "lead": "段は「速さの目安」で、合格・不合格ではありません。AI-Router は段を見てバックエンドを選びません。数字は、その種類で決めた入力 (短い質問・1 枚の画像・30 秒の音など) を流した結果です。",
+        "caption": "段の境目 (境目ちょうどの値は良い方の段です)",
+        "kind": "種類",
+        "atLeast": "{{value}} 以上",
+        "atMost": "{{value}} 以下",
+        "under": "{{value}} 未満",
+        "over": "{{value}} 超",
+        "ungraded": "読み上げ・音源の分離・画像や音楽、動画、3D の生成には段を付けません。頼む内容で時間が大きく変わるので、数字だけを見てください。",
+        "hint": "数字は、測った機械と、そのときの混み具合で変わります。比べるときは、同じ時間帯に続けて測ってください。",
+        "kinds": {
+          "llm": { "label": "文章・チャット (LLM)", "what": "短い質問に最大 128 トークン答えさせ、1 秒あたりに出るトークン数" },
+          "embedding": { "label": "検索用ベクトル (埋め込み)", "what": "1 文をベクトルにする時間" },
+          "ocr": { "label": "文字認識 (OCR)", "what": "1 枚の画像から文字を読む時間" },
+          "faces": { "label": "顔の検出", "what": "1 枚の画像から顔を探す時間" },
+          "clip": { "label": "画像の埋め込み (CLIP)", "what": "8 つの検索語を 1 回で処理する時間" },
+          "whisper": { "label": "文字起こし", "what": "音の長さが、かかった時間の何倍か (実時間比)" }
+        }
+      },
+      "run": {
+        "title": "測る",
+        "leadDefault": "既定では、課金されない行から、重い生成 (画像・音楽・動画・3D) を除いた全部を、表の順に 1 行ずつ測ります。測定が読み込んだモデルは、測り終えたら GPU から降ろします。",
+        "leadAll": "外部サービスと重い生成も含めて、全部の行を測ります。始める前にもう一度確かめます。",
+        "start": "測る ({{count}} 行)",
+        "startAll": "すべて測る ({{count}} 行)",
+        "startSelected": "チェックした {{count}} 行だけ測る",
+        "clearSelection": "選択を解除",
+        "includeCostly": "課金される外部サービスと、重い生成も測る",
+        "costlyWarning": "外部サービスは呼ぶたびに課金され、時間に回線の遅れが入ります。画像・音楽・動画・3D の生成は 1 行で最長 15 分かかり、そのあいだ GPU を使います。",
+        "selectHint": "表のチェックで行を選ぶと、その行だけ測れます。行ごとの「この行だけ測る」でも測れます。測定は GPU の順番待ちを通り、ほかの処理が使っているモデルは奪いません。",
+        "runningTitle": "測定中",
+        "alreadyRunning": "すでに測定中です。進み具合を表示しています。",
+        "progress": "{{done}} / {{total}} 行",
+        "progressLabel": "測定の進み具合",
+        "current": "いま測っている行:",
+        "currentNone": "次の行の準備をしています。",
+        "noProgress": "測定中です。進み具合はまだ取得できていません。",
+        "cancel": "止める",
+        "cancelling": "止めています…",
+        "cancelHint": "止めると、測っている行は何も残さず、測り終えた行の結果は残ります。",
+        "cancellingHint": "止めています。エンジンの答えを待っている行があるときは、数分かかることがあります。"
+      },
+      "cost": {
+        "title": "課金や時間のかかる測定を始めますか?",
+        "lead": "{{count}} 行を測ります。次のものが含まれています。",
+        "hosted": "外部サービス {{count}} 行",
+        "hostedText": "呼ぶたびに課金されます。時間には回線の遅れも含まれます。",
+        "heavy": "重い生成 {{count}} 行",
+        "heavyText": "画像・音楽・動画・3D の生成は 1 行で最長 15 分かかり、そのあいだ GPU を使います。測定は最も低い優先度で順番を待つので、ほかの処理を先に通します。",
+        "back": "やめる",
+        "go": "{{count}} 行を測る"
+      }
+    },
+    "servers": {
+      "mixedGroup": "このサーバーのモデルの間で GPU が違います。ここで選ぶと、全部そろえます。",
+      "keyNeeded": "保存済みのキーは、足したモデルや変えた URL には引き継がれません。キーを入れ直してください。",
+      "keyNeededPlaceholder": "キーを入れ直してください",
+      "keyNeededBar": "保存の前に、キーを入れ直すサーバーがあります。",
+      "remove": "このサーバーと、登録したモデルをすべて削除",
+      "models": {
+        "title": "モデル",
+        "total": "登録しているモデル: {{count}} 件",
+        "count": "{{count}} モデル",
+        "fetchAgain": "モデルを取得し直す",
+        "typeIn": "名前を直接入れる",
+        "needUrl": "URL を入れると、サーバーからモデルを取得できます。",
+        "panel": "モデルの選択",
+        "willRemove": "チェックを外した {{count}} 件は、反映して保存すると削除されます。",
+        "diff": "追加 {{added}} 件・削除 {{removed}} 件",
+        "close": "閉じる",
+        "apply": "選んだ内容を反映する",
+        "none": "モデルがありません。「モデルを取得し直す」で選んでください。"
+      },
+      "model": {
+        "noName": "(モデル名なし)",
+        "inUse": "使用中",
+        "unsaved": "保存すると状態が出ます",
+        "remove": "{{model}} を削除"
+      },
+      "list": {
+        "search": "モデルを絞り込む",
+        "selectAll": "表示中をすべて選ぶ",
+        "clearAll": "表示中をすべて外す",
+        "count": "{{chosen}} 件を選択中 (全 {{total}} 件)",
+        "matching": "・絞り込みで {{count}} 件を表示",
+        "label": "モデルの一覧",
+        "loaded": "GPU に載っている",
+        "registered": "登録済み",
+        "manual": "手で入力",
+        "gone": "サーバーに見当たりません",
+        "noMatch": "条件に合うモデルがありません。",
+        "more": "ほか {{count}} 件は表示していません。絞り込むと出ます。",
+        "typeLabel": "一覧に無いモデルを、名前で足す",
+        "typePlaceholder": "例: gemma4:e4b",
+        "typeAdd": "足す",
+        "typeHint": "取得できないときや、サーバーが一覧を出さないときは、モデル名をカンマか空白で区切って入れます。"
+      },
+      "discover": {
+        "loading": "サーバーに問い合わせています (最大 30 秒)…",
+        "fetch": "モデルを取得",
+        "fetchHint": "入れた URL とキーで、サーバーにモデルの一覧を問い合わせます。",
+        "empty": "このサーバーは、モデルを 1 つも返しませんでした。名前を直接入れてください。",
+        "manualWay": "取得できなくても、下の欄にモデル名を直接入れて追加できます。",
+        "errors": {
+          "invalid_url": "この URL は使えません。http:// か https:// で始まるアドレスを、ユーザー名やパスワードを付けずに入れてください。",
+          "discover_unreachable": "サーバーにつながりませんでした。URL (ポート番号と、OpenAI 互換なら末尾の /v1) と、サーバーが起動しているかを確かめてください。AI-Router を動かしている機械から届くアドレスである必要があります。",
+          "discover_refused": "サーバーに断られました。API キーが違うか、このキーでは一覧を見られない可能性があります。キーを確かめて、もう一度取得してください。",
+          "discover_timeout": "サーバーが 30 秒以内に答えませんでした。起動の途中か、混んでいます。少し待ってから、もう一度取得してください。",
+          "discover_unreadable": "サーバーの答えを、モデルの一覧として読めませんでした。URL が別のサーバーや画面を指していないか、種類 (OpenAI 互換・Anthropic・Ollama) が合っているかを確かめてください。",
+          "router_unreachable": "AI-Router につながりません。",
+          "not_allowed": "このトークンには、モデルを取得する権限がありません。",
+          "other": "モデルを取得できませんでした。もう一度試すか、下のメッセージを見てください。"
+        }
+      },
+      "routerMode": {
+        "found": "このサーバーは llama.cpp のモデル切り替えモードです。アンロードを使えます。",
+        "enable": "「モデルの入れ替えに対応」をオンにする",
+        "startedOn": "「モデルの入れ替えに対応」を、初期値でオンにしました。下で変えられます。",
+        "leftOff": "「モデルの入れ替えに対応」はオフのままです。アンロードを使うなら、オンにしてください。"
+      },
+      "unload": {
+        "button": "アンロード",
+        "of": "{{model}} をアンロード",
+        "needsSave": "保存してから使えます (AI-Router に登録されているモデルだけ下ろせます)",
+        "title": "{{model}} をアンロードしますか",
+        "body": "{{model}} を GPU (メモリ) から下ろします。次にこのモデルが呼ばれると、サーバーがまた読み込みます。",
+        "inUse": "処理が使っているモデルは下ろされません。サーバーが下ろすのを待つので、最大 30 秒ほどかかります。",
+        "confirm": "アンロードする",
+        "running": "サーバーが下ろすのを待っています (最大 30 秒)…",
+        "released": "下ろしました。",
+        "notReleased": "下ろせませんでした。",
+        "titleAfter": "{{model}} のアンロード"
+      },
+      "removal": {
+        "title": "{{count}} 件を消して保存しますか",
+        "lead": "消そうとしているモデルを、次の設定がまだ使っています。",
+        "inBundle": "モデルのまとめ「{{name}}」の振り分け先",
+        "emptied": "(振り分け先が空になります)",
+        "inToken": "アクセストークン「{{name}}」の利用ルール (使えるモデル)",
+        "after": "保存すると、これらは存在しないものを指したままになります。「モデルのまとめ」と「アクセストークン」の画面で直してください。",
+        "lookupFailed": "消すものが、モデルのまとめや利用ルールで使われていないかを確かめられませんでした。このまま保存すると、使われていても消えます。",
+        "saveAnyway": "それでも保存する"
+      },
+      "add": {
+        "title": "{{kind}} を追加",
+        "submit": "{{count}} 件のモデルを追加",
+        "afterwards": "追加したモデルは、ページの「保存する」を押すまで AI-Router には反映されません。",
+        "lead": {
+          "openai": "llama-server・vLLM・OpenAI・Gemini など、OpenAI 形式で話せるサーバーです。URL とキーを入れてモデルを取得し、使うものにチェックを入れます。選んだ数だけ登録され、URL・キー・GPU は共通になります。",
+          "anthropic": "Anthropic の API です。キーを入れて、使えるモデルを取得し、使うものにチェックを入れます。",
+          "ollama": "Ollama のサーバーです。入っているモデルを取得して、使うものにチェックを入れます。"
+        },
+        "urlHintLocal": "この機械か自分のネットワークのサーバーです。OpenAI 互換の URL は /v1 までです (例: http://192.168.1.20:8080/v1)。llama-server をモデルを指定せずに起動していれば、モデルの切り替えとアンロードを使えます。",
+        "urlHintPublic": "インターネット上のサービスです (OpenAI なら https://api.openai.com/v1)。送った内容は外へ出て、使った分の料金がかかります。",
+        "urlHint": {
+          "ollama": "例: http://127.0.0.1:11434",
+          "anthropic": "通常は https://api.anthropic.com です。"
+        }
       }
     }
   },
   "rowEditor": {
     "row": {
-      "add": "サービスを追加",
+      "add": "サーバーを追加",
       "expand": "詳しく見る",
       "collapse": "閉じる",
-      "remove": "このサービスを削除"
+      "remove": "このサーバーを削除"
     },
     "group": {
-      "new": "新しいグループ…",
+      "new": "新しい GPU の名前…",
       "newPlaceholder": "remote1",
-      "hint": "同じ機械の同じ GPU で動く行を、同じグループにします。"
+      "hint": "同じ機械の同じ GPU を使うバックエンドには、同じ名前を付けます。外部サービスは cloud のままにします。"
     },
     "blocks": {
       "connection": "接続",
       "model": "モデル",
-      "thinking": "Thinking",
-      "limits": "上限と出どころ",
-      "operation": "動かし方"
+      "thinking": "考える機能 (Thinking)",
+      "limits": "上限とライセンス",
+      "operation": "処理の設定"
     },
     "fields": {
-      "service": "サービス",
-      "group": "グループ",
+      "service": "種類",
+      "group": "GPU",
       "url": "URL",
       "apiKey": "API キー",
       "model": "モデル",
       "label": "表示名",
-      "thinking": "Thinking",
-      "thinkingLevel": "Effort",
-      "thinkingLevels": "利用者が選べる Effort",
-      "thinkingWire": "Thinking の送り方",
+      "thinking": "考える機能 (Thinking)",
+      "thinkingLevel": "考える深さ (Effort)",
+      "thinkingLevels": "利用者が選べる深さ",
+      "thinkingWire": "Thinking の指定方法 (API)",
       "images": "画像入力",
-      "contextLength": "コンテキスト長",
-      "temperature": "Temperature",
-      "maxParallel": "並列実行数",
-      "routerMode": "llama-server のルーターモード",
+      "contextLength": "一度に扱える長さ (コンテキスト長)",
+      "temperature": "ばらつき (Temperature)",
+      "maxParallel": "同時に処理できる数",
+      "routerMode": "モデルの入れ替えに対応 (llama-server のルーターモード)",
       "maxImages": "1 回の最大枚数",
       "maxImageSide": "最大の辺 (px)",
       "maxDuration": "最大の長さ (秒)",
@@ -274,16 +861,17 @@
     },
     "url": {
       "empty": "URL なし",
-      "hintPrivate": "ループバックか私的なアドレスだけです。公開のアドレスは保存できません。"
+      "hintPrivate": "この機械か、自分のネットワーク内のアドレスだけです。インターネット上のアドレスは保存できません。"
     },
     "apiKey": {
-      "hint": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません (認証なし)。AI ノードのゲートウェイには、そのノードの AI_GATEWAY_API_KEYS の 1 つを書きます。",
-      "hintOpenAi": "この行の URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら鍵を送りません。",
-      "hintAnthropic": "この行の URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら鍵を送りません。",
-      "hintEmbedding": "この行が自分のアドレス (この機械・ネットワーク内) の埋め込みサービスなら、鍵は使われず保存時に捨てられます (ループバックの番人だけで守ります)。鍵が要るのは、公開 API (OpenAI など) の行だけです。Authorization: Bearer で、この URL にだけ送ります。",
-      "hintXApiKey": "この行の URL のエンジンが求める API キーです。X-API-Key で、この URL にだけ送ります。空なら鍵を送りません。一度保存した鍵は表示されず、空欄のまま保存すると変わりません。",
+      "hint": "この URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら送りません (認証なし)。ほかの機械の AI ゲートウェイを使うときは、そのゲートウェイに設定したキーを書きます。",
+      "hintAnthropic": "この URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら送りません。",
+      "hintEmbedding": "この機械や自分のネットワーク内の埋め込みサーバーでは、キーは使われず、保存するときに捨てられます (接続元の制限だけで守ります)。キーが要るのは、OpenAI などインターネット上の API のバックエンドだけです。Authorization: Bearer で、この URL にだけ送ります。",
+      "hintXApiKey": "この URL のサーバーが求める API キーです。X-API-Key で、この URL にだけ送ります。空なら送りません。一度保存したキーは表示されず、空欄のまま保存すると変わりません。",
       "placeholder": "空なら認証なし",
-      "configured": "設定済み (空欄のままなら変更しない)"
+      "configured": "設定済み (空欄のままなら変更しない)",
+      "hintOpenAiPublic": "OpenAI・Gemini などの公開 API の API キーです (OpenAI なら sk- で始まる文字列)。Authorization: Bearer で、この URL にだけ送ります。ほとんどの公開 API で必須で、使った分だけ課金されます。",
+      "hintOpenAiLocal": "自分のネットワークのサーバーでは、キーは要りません。llama-server を --api-key 付きで起動したときだけ、そのキーを入れます。Authorization: Bearer で、この URL にだけ送ります。空なら送りません。"
     },
     "model": {
       "hint": "サーバーが一覧に出すモデルの id です。",
@@ -293,33 +881,38 @@
       "auto": "自動 (サーバーの答えに従う)",
       "toggle": "切り替えられる",
       "toggleMeta": "利用者が入力欄で ON/OFF できる",
-      "always": "常に Thinking",
-      "alwaysMeta": "切れないモデル。Effort だけ送る",
+      "always": "常に考える",
+      "alwaysMeta": "切れないモデル。深さだけ送る",
       "none": "対応しない",
       "noneMeta": "Thinking の指定を何も送らない",
       "hint": {
         "toggle": "入力欄に Thinking の切り替えが出ます。",
-        "always": "Thinking を切れないモデルです。Effort だけ送ります。",
+        "always": "考えるのを止められないモデルです。深さだけ送ります。",
         "none": "Thinking の指定を送りません。",
         "unknown": "サーバーの答えから決めます。まだ答えがありません。"
       }
     },
     "thinkingLevel": {
       "default": "サーバーの既定",
-      "hint": "利用者が選ばなかったときの Effort です。"
+      "hint": "利用者が選ばなかったときの深さです。"
     },
     "thinkingLevels": {
-      "hint": "チャットで利用者が選べる Effort です。選ばなければ上の Effort です。"
+      "hint": "チャットで利用者が選べる深さです。選ばなければ上の深さを使います。"
     },
     "thinkingWire": {
-      "reasoning_effort": "OpenAI などのクラウド",
-      "chat_template_kwargs": "llama-server・vLLM (Effort は送れない)",
+      "reasoning_effort": "思考の深さを reasoning_effort でそのまま送る (OpenAI などのクラウド)",
+      "chat_template_kwargs": "思考の入・切だけをモデルのテンプレートへ送る。深さは送れない (llama-server・vLLM の標準)",
+      "chat_template_effort": "思考の深さを、モデルのテンプレートに伝える。深さを読むテンプレートのモデル向け (llama-server・vLLM)",
+      "reasoning_budget": "思考に使ってよいトークン数の上限で指定する。深さを 1024〜15360 トークンに直して送る (llama-server)",
       "disabled": "切るときに disabled を送る",
       "between_tools": "切るときに between_tools を送る",
+      "budget_tokens": "入れるときは enabled と、思考に使ってよいトークン数の上限を送る。切るときは disabled (llama-server の Anthropic 互換用)",
       "hint": {
-        "openai": "OpenAI 互換のサーバーへの Thinking の指定の形です。",
-        "anthropic": "Thinking を切るときの送り方です。モデルによって受ける形が違います。"
-      }
+        "openai": "OpenAI 互換のサーバーへ、考える機能 (Thinking) をどう伝えるかです。クラウドは reasoning_effort、llama-server は下の 3 つのうち、モデルのテンプレートが読むものを選びます。",
+        "anthropic": "考える機能 (Thinking) を入れる・切るときの送り方です。モデルによって受ける形が違います。budget_tokens だけは、入れるときにも思考の上限のトークン数を送ります。"
+      },
+      "auto": "自動",
+      "autoMeta": "指定しない。サーバーの答えから AI-Router が決める"
     },
     "images": {
       "auto": "自動",
@@ -328,7 +921,7 @@
       "hint": "サーバーが答えないときだけ、ここで決めます。"
     },
     "routerMode": {
-      "hint": "モデルを指定せずに起動した llama-server (ルーターモード) のときだけ、「はい」にします。切り替えるとき、AI-Router がモデルを下ろします。クラウドの API には「いいえ」のままにします。",
+      "hint": "モデルを指定せずに起動した llama-server (ルーターモード) のときだけ「はい」にします。GPU を切り替えるとき、AI-Router がモデルを下ろします。外部サービスには「いいえ」のままにします。",
       "off": "いいえ",
       "on": "はい"
     },
@@ -336,88 +929,22 @@
       "unknown": "自動 (不明)"
     },
     "maxParallel": {
-      "hint": "同時に受けられるバックエンドのときだけ、1 より上げます。"
+      "hint": "同時に受けられるサーバーのときだけ、1 より上げます。"
     },
     "status": {
       "unsaved": "保存すると状態が出ます",
       "liveness": {
-        "up": "オンライン",
-        "down": "オフライン",
+        "up": "稼働中",
+        "down": "応答なし",
         "unknown": "未確認"
       },
-      "loaded": "読み込み済み",
-      "unloaded": "未読み込み"
+      "loaded": "GPU に載っている",
+      "unloaded": "載っていない"
     },
     "notice": {
-      "groupMoved": "グループを {{from}} から {{to}} に変えました (クラウドの API はローカルの GPU を使わないため)。",
-      "fieldsDropped": "このサービスに無い項目を消しました: {{fields}}。",
+      "groupMoved": "GPU の名前を {{from}} から {{to}} に変えました (外部サービスはこの機械の GPU を使わないため)。",
+      "fieldsDropped": "この種類には無い項目を消しました: {{fields}}。",
       "undo": "元に戻す"
-    },
-    "services": {
-      "ollama": {
-        "label": "Ollama",
-        "meta": "ローカルの LLM・画像を読むモデル"
-      },
-      "openai": {
-        "label": "OpenAI 互換",
-        "meta": "llama-server・OpenAI・Gemini"
-      },
-      "anthropic": {
-        "label": "Anthropic",
-        "meta": "Claude (Messages API)"
-      },
-      "whisper": {
-        "label": "Whisper",
-        "meta": "音声・動画の文字起こし"
-      },
-      "yomitoku": {
-        "label": "Yomitoku",
-        "meta": "日本語の OCR"
-      },
-      "face": {
-        "label": "Face",
-        "meta": "顔の検出と顔のベクトル"
-      },
-      "clip": {
-        "label": "CLIP",
-        "meta": "画像のベクトル (意味検索)"
-      },
-      "kokoro": {
-        "label": "読み上げ",
-        "meta": "文を声にする (tts の約束で話すエンジン)"
-      },
-      "image-gen": {
-        "label": "画像生成",
-        "meta": "image-gen の約束で話す別の機械のエンジン"
-      },
-      "music-gen": {
-        "label": "音楽生成",
-        "meta": "music-gen の約束で話す別の機械のエンジン"
-      },
-      "yue2-turbo": {
-        "label": "音楽生成 (YuE2-Turbo)",
-        "meta": "YuE2-Turbo の API で話す別の機械のサーバー (速い・2 本・音からのカバー)"
-      },
-      "tts-wrapper": {
-        "label": "読み上げ (ラッパー)",
-        "meta": "VOICEVOX・COEIROINK のラッパーの API で話す別の機械のエンジン"
-      },
-      "triposr": {
-        "label": "3D メッシュ (TripoSR)",
-        "meta": "TripoSR の API で話す別の機械のエンジン (画像 1 枚から)"
-      },
-      "hyperflow": {
-        "label": "動画生成 (HyperFlow)",
-        "meta": "HyperFlow H3 Flash の API で話す別の機械のエンジン (音つき)"
-      },
-      "embedding": {
-        "label": "埋め込み",
-        "meta": "文のベクトル (意味検索)"
-      },
-      "separator": {
-        "label": "音源分離",
-        "meta": "音を声と伴奏などに分ける"
-      }
     },
     "limits": {
       "maxImages": "1 回の要求で作らせる枚数の上限です。空なら 4。",
@@ -428,18 +955,6 @@
       "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
       "allowedModels": "利用者が選べるモデルの id を、カンマか空白で区切って書きます。空ならエンジンの既定のモデルだけです。",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
-    },
-    "columns": {
-      "group": "グループ",
-      "liveness": "接続",
-      "loaded": "モデル",
-      "name": "サービス"
-    },
-    "sort": {
-      "by": "{{column}}で並べ替え (今: {{order}})",
-      "asc": "昇順",
-      "desc": "降順",
-      "none": "表の順"
     }
   }
 }

@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { KeyRound, LogOut, Moon, Network, Sun, Gauge, Layers } from 'lucide-react'
+import { BookOpen, Gauge, KeyRound, Layers, LayoutDashboard, LogOut, Moon, Network, Sun, Waypoints } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { useTheme } from './theme/ThemeContext'
@@ -12,19 +12,23 @@ import { TABS, hrefOf, useTab } from './hashTab'
 import type { Tab } from './hashTab'
 import { readToken, writeToken } from './session'
 import SignIn from './screens/SignIn'
+import { UnsavedContext } from './UnsavedContext'
+import type { UnsavedKey } from './UnsavedContext'
+import DashboardScreen from './screens/dashboard/DashboardScreen'
 import TokensScreen from './screens/tokens/TokensScreen'
 import EndpointsScreen from './screens/endpoints/EndpointsScreen'
 import BundlesScreen from './screens/bundles/BundlesScreen'
-import ArbiterScreen from './screens/arbiter/ArbiterScreen'
+import DocsScreen from './screens/docs/DocsScreen'
+import BenchmarkScreen from './screens/benchmark/BenchmarkScreen'
 import styles from './App.module.css'
 
-const TAB_ICONS: Record<Tab, LucideIcon> = { tokens: KeyRound, endpoints: Network, bundles: Layers, arbiter: Gauge }
-
-const SCREENS: Record<Tab, React.FC> = {
-  tokens: TokensScreen,
-  endpoints: EndpointsScreen,
-  bundles: BundlesScreen,
-  arbiter: ArbiterScreen,
+const TAB_ICONS: Record<Tab, LucideIcon> = {
+  dashboard: LayoutDashboard,
+  endpoints: Network,
+  bundles: Layers,
+  tokens: KeyRound,
+  docs: BookOpen,
+  benchmark: Gauge,
 }
 
 const ThemeButton: React.FC = () => {
@@ -52,43 +56,87 @@ const LanguageButtons: React.FC = () => {
   )
 }
 
+/** Where the page has been: the screen now shown, the ones shown at least once, and how many times each was entered. */
+interface Visits {
+  tab: Tab
+  seen: ReadonlySet<Tab>
+  entered: Record<Tab, number>
+}
+
 const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
   const { t } = useTranslation()
   const tab = useTab()
-  const Screen = SCREENS[tab]
+  const [visits, setVisits] = useState<Visits>(() => ({ tab, seen: new Set([tab]), entered: { ...Object.fromEntries(TABS.map((name) => [name, 0])), [tab]: 1 } as Record<Tab, number> }))
+  if (visits.tab !== tab) setVisits({ tab, seen: new Set(visits.seen).add(tab), entered: { ...visits.entered, [tab]: visits.entered[tab] + 1 } })
+
+  const [unsaved, setUnsaved] = useState<Record<UnsavedKey, boolean>>({ endpoints: false, bundles: false })
+  const report = useCallback((key: UnsavedKey, dirty: boolean) => setUnsaved((previous) => (previous[key] === dirty ? previous : { ...previous, [key]: dirty })), [])
+  const unsavedContext = useMemo(() => ({ report }), [report])
+  const anyUnsaved = unsaved.endpoints || unsaved.bundles
+  // Closing or reloading the page would lose the edits the kept screens hold: the browser asks first.
+  useEffect(() => {
+    if (!anyUnsaved) return undefined
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [anyUnsaved])
+
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <h1 className={styles.brand}>AI-Router</h1>
-        <nav className={styles.nav} aria-label={t('admin.shell.sections')}>
-          {TABS.map((name) => {
-            const Icon = TAB_ICONS[name]
-            return (
-              <a key={name} href={hrefOf(name)} className={`ui-tab-btn ${styles.tab} ${tab === name ? 'is-active' : ''}`} aria-current={tab === name ? 'page' : undefined}>
-                <Icon size={16} aria-hidden="true" />
-                {t(`admin.tabs.${name}`)}
-              </a>
-            )
-          })}
-        </nav>
-        <div className={styles.controls}>
-          <LanguageButtons />
-          <ThemeButton />
-          <button type="button" className="ui-icon-button" aria-label={t('admin.shell.signOut')} title={t('admin.shell.signOut')} onClick={signOut}>
-            <LogOut size={16} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-      <main className={styles.main}>
-        <Screen />
-      </main>
-    </div>
+    <UnsavedContext.Provider value={unsavedContext}>
+      <div className={styles.shell}>
+        <aside className={styles.sidebar}>
+          <div className={styles.brand}>
+            <span className={styles.logo}><Waypoints size={18} aria-hidden="true" /></span>
+            <h1 className={styles.brandName}>AI-Router</h1>
+          </div>
+          <nav className={styles.nav} aria-label={t('admin.shell.sections')}>
+            {TABS.map((name) => {
+              const Icon = TAB_ICONS[name]
+              const dirty = name === 'endpoints' || name === 'bundles' ? unsaved[name] : false
+              return (
+                <a key={name} href={hrefOf(name)} className={`${styles.tab} ${tab === name ? styles.tabActive : ''}`} aria-current={tab === name ? 'page' : undefined}>
+                  <Icon size={18} aria-hidden="true" />
+                  <span>{t(`admin.tabs.${name}`)}</span>
+                  {dirty && <span className={styles.unsaved} role="img" aria-label={t('admin.shell.unsaved')} title={t('admin.shell.unsaved')} />}
+                </a>
+              )
+            })}
+          </nav>
+          <div className={styles.controls}>
+            <LanguageButtons />
+            <ThemeButton />
+            <button type="button" className="ui-icon-button" aria-label={t('admin.shell.signOut')} title={t('admin.shell.signOut')} onClick={signOut}>
+              <LogOut size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </aside>
+        <main className={styles.main}>
+          {tab === 'dashboard' && <DashboardScreen />}
+          {tab === 'tokens' && <TokensScreen />}
+          {tab === 'docs' && <DocsScreen />}
+          {tab === 'benchmark' && <BenchmarkScreen />}
+          {visits.seen.has('endpoints') && (
+            <div hidden={tab !== 'endpoints'}>
+              <EndpointsScreen active={tab === 'endpoints'} />
+            </div>
+          )}
+          {visits.seen.has('bundles') && (
+            <div hidden={tab !== 'bundles'}>
+              <BundlesScreen visit={visits.entered.bundles} />
+            </div>
+          )}
+        </main>
+      </div>
+    </UnsavedContext.Provider>
   )
 }
 
 /**
  * The admin screen: asks for the admin's token, keeps it for the tab, and
- * shows the four screens (tokens, endpoints, bundles, the arbiter). A call the
+ * shows the screens (the dashboard, the backends, the model sets, the tokens, the docs, the benchmark). A call the
  * router answers 401 signs out: the token was revoked or is not one.
  */
 const SignedIn: React.FC = () => {

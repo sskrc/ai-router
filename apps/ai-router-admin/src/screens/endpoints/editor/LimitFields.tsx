@@ -44,7 +44,7 @@ const AllowedModelsField: React.FC<RowEditorProps> = ({ row, disabled, idPrefix,
     }
     return (
         <RowField wide label={t('rowEditor.fields.allowedModels')} htmlFor={`${idPrefix}-allowed-models`} hint={t('rowEditor.limits.allowedModels')}>
-            <input id={`${idPrefix}-allowed-models`} type="text" className="glass-input" disabled={disabled}
+            <input id={`${idPrefix}-allowed-models`} type="text" className="ui-input" disabled={disabled}
                 value={draft} placeholder={t('rowEditor.limits.allowedModelsPlaceholder')}
                 onChange={(e) => {
                     setDraft(e.target.value);
@@ -65,7 +65,7 @@ const LimitFields: React.FC<RowEditorProps> = (props) => {
                 const video = field === 'max_duration' && kind?.family === 'hyperflow';
                 return (
                     <RowField key={field} label={t(`rowEditor.fields.${key}`)} htmlFor={id(key)} hint={t(`rowEditor.limits.${video ? VIDEO_MAX_DURATION.hint : key}`)}>
-                        <input id={id(key)} type="number" min={min} step={1} className="glass-input" disabled={disabled}
+                        <input id={id(key)} type="number" min={min} step={1} className="ui-input" disabled={disabled}
                             value={row[field] ?? ''} placeholder={String(video ? VIDEO_MAX_DURATION.empty : empty)}
                             onChange={(e) => {
                                 const n = Number.parseInt(e.target.value, 10);
@@ -77,7 +77,7 @@ const LimitFields: React.FC<RowEditorProps> = (props) => {
             })}
             {hasField(kind, 'license_note') && (
                 <RowField wide label={t('rowEditor.fields.licenseNote')} htmlFor={id('license')} hint={t('rowEditor.limits.licenseNote')}>
-                    <input id={id('license')} type="text" className="glass-input" disabled={disabled}
+                    <input id={id('license')} type="text" className="ui-input" disabled={disabled}
                         value={row.license_note ?? ''} placeholder={t('rowEditor.limits.licensePlaceholder')}
                         onChange={(e) => onPatch(e.target.value ? { license_note: e.target.value } : {}, e.target.value ? [] : ['license_note'])} />
                 </RowField>

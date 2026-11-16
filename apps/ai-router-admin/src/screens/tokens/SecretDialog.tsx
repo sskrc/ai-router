@@ -36,7 +36,7 @@ const SecretDialog: React.FC<{ name: string; secret: string; onClose: () => void
         <span>{t('admin.tokens.secretOnce')}</span>
       </p>
       <div className={styles.row}>
-        <input ref={field} className={`glass-input ${styles.secret}`} readOnly value={secret} aria-label={t('admin.tokens.secretField')} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
+        <input ref={field} className={`ui-input ${styles.secret}`} readOnly value={secret} aria-label={t('admin.tokens.secretField')} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
         <button type="button" className="ui-secondary-action" onClick={() => void copy()}>
           {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
           {copied ? t('admin.tokens.copied') : t('admin.tokens.copy')}

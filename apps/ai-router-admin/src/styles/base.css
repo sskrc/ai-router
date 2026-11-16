@@ -1,6 +1,12 @@
 /* The small vocabulary the screen's markup names: the field, the buttons, the tabs, the dialog's
-   frame, the dropdown (`.ui-select-*`, src/components/SelectMenu.tsx) and the menu row it uses.
+   frame, the panel, and the dropdown (`.ui-select-*`, src/components/SelectMenu.tsx) with the row it lists.
    Components keep their own look in a CSS Module next to them; what several of them share is here. */
+
+.panel {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-3);
+  background: var(--surface-color);
+}
 
 .ui-loading-note {
   padding: var(--space-8);
@@ -38,7 +44,7 @@ textarea:focus-visible,
   outline: none;
 }
 
-.file-context-menu-item {
+.ui-select-option {
   width: 100%;
   min-height: 38px;
   display: flex;
@@ -56,8 +62,8 @@ textarea:focus-visible,
   text-align: left;
 }
 
-.file-context-menu-item:hover,
-.file-context-menu-item:focus-visible {
+.ui-select-option:hover,
+.ui-select-option:focus-visible {
   background: var(--surface-active);
   outline: none;
 }
@@ -161,8 +167,6 @@ textarea:focus-visible,
   border: 1px solid var(--border-color);
   border-radius: var(--radius-3);
   background: var(--panel-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-lg);
 }
 
@@ -254,18 +258,24 @@ textarea:focus-visible,
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
   font-size: var(--text-2);
-  border: none;
-  border-radius: var(--radius-1);
+  font-weight: var(--weight-medium);
+  border: 1px solid transparent;
+  border-radius: var(--radius-2);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
 }
 
-.ui-tab-btn.is-active {
-  background: var(--segment-active);
+.ui-tab-btn:hover {
   color: var(--text-primary);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-hover);
+}
+
+.ui-tab-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-primary);
 }
 
 .ui-text-ellipsis {
@@ -291,12 +301,11 @@ textarea:focus-visible,
   border: 1px solid var(--border-color);
   border-radius: var(--radius-4);
   background: var(--panel-strong);
-  backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-lg);
   color: var(--text-primary);
 }
 
-.glass-input {
+.ui-input {
   width: 100%;
   min-width: 0;
   padding: var(--space-5);
@@ -307,7 +316,7 @@ textarea:focus-visible,
   transition: var(--transition-smooth);
 }
 
-.glass-input:focus {
+.ui-input:focus {
   outline: none;
   border-color: var(--accent-primary);
   box-shadow: 0 0 0 4px var(--accent-soft);
@@ -387,7 +396,6 @@ textarea:focus-visible,
   border: 1px solid var(--border-color);
   border-radius: var(--radius-2);
   background: var(--surface-hover);
-  backdrop-filter: var(--glass-blur);
   color: var(--text-primary);
   font-size: var(--text-3);
   font-weight: var(--weight-medium);

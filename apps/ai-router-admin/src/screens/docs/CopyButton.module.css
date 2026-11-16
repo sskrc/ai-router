@@ -1,0 +1,29 @@
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.button {
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--text-2);
+}
+
+.compact {
+  padding: var(--space-2) var(--space-4);
+  background: var(--panel-strong);
+}
+
+.failed {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* Said to a screen reader, not shown: the button's own label already changes. */
+.live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

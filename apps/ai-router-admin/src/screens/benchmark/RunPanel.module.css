@@ -1,0 +1,130 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--text-4);
+  font-weight: var(--weight-semibold);
+}
+
+.heading svg {
+  color: var(--accent-primary);
+}
+
+.lead,
+.hint {
+  margin: 0;
+  max-width: 76ch;
+  font-size: var(--text-3);
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.hint {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-5);
+}
+
+.costly {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-3);
+}
+
+.costly input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-primary);
+}
+
+.warning,
+.info {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-2);
+  font-size: var(--text-3);
+  line-height: var(--leading-normal);
+}
+
+.warning {
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--text-primary);
+}
+
+.warning svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.info {
+  border: 1px solid var(--info-border);
+  background: var(--info-soft);
+  color: var(--text-primary);
+}
+
+.info svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.progressLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.count {
+  font-size: var(--text-5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bar {
+  flex: 1;
+  height: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bar-sunken);
+  border: 1px solid var(--border-color);
+}
+
+.fill {
+  height: 100%;
+  background: var(--accent-primary);
+  transition: width var(--duration-slow) var(--ease-standard);
+}
+
+.current {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-3);
+  color: var(--text-secondary);
+}
+
+.current strong {
+  color: var(--text-primary);
+}

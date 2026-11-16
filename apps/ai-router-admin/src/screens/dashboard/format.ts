@@ -20,3 +20,9 @@ export const spanText = (seconds: number): string => {
 
 /** What a window or a demand names its token by: the token's name, else the id the router gave. */
 export const tokenNameOf = (tokens: readonly TokenRow[] | undefined, id: string): string => tokens?.find((token) => token.id === id)?.name ?? id
+
+/** The time of day as the page's language writes it, to the second (`12:34:56`). */
+export const timeText = (ms: number, language: string): string => new Date(ms).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+/** A response time: `12 ms`, or `1.2 s` from a second up. */
+export const latencyText = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`)
