@@ -306,6 +306,7 @@ POST /v1/embeddings
 - `input` は 4,096 字まで (`invalid_input`・`input_too_long`)。エンジンが 1 回に取る分を超える文は、文の終わりで切って順に読み、1 つの WAV に繋ぎます。
 - `voice` は `GET /v1/engines` の `tts.voices[].id` (無ければ先頭の声。知らなければ `400 unknown_voice`)。`tts-wrapper` の行の声は `voicevox.<数>`・`coeiroink.<数>` (数は 10 桁までの整数)。
 - `speed` は 0.5〜2.0 (`invalid_speed`)。`response_format` は `wav` だけ (ほかは `unsupported_response_format`)。
+- `pitch` (−1〜1、`invalid_pitch`)・`intonation` (0〜4、`invalid_intonation`)・`volume` (0〜4、`invalid_volume`)・`kana` (真偽。`input` が AquesTalk 風かな記法のとき `true`) は、`tts-wrapper` の行だけの設定です。他のエンジンの行で頼むと `400 voice_settings_not_supported`。ラッパーが記法を読めないときは `422 invalid_kana` (問題の位置は返りません。位置はラッパーの `/kana/check` で確かめます)。
 - 応答は `audio/wav` (PCM 16 bit)。声のキャラクターごとの利用規約は AI-Router は判断しません。
 
 ### 3.10 画像の生成 POST /v1/images/generations

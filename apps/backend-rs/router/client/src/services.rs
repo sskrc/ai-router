@@ -306,6 +306,8 @@ pub struct Transcription {
 }
 
 /// A reading aloud. `voice` is the engine's voice id (none: its first); `speed` 0.5 to 2.0.
+/// The rest are a wrapper row's settings (pitch −1 to 1, intonation and volume 0 to 4, and
+/// `kana`: the input is AquesTalk-style kana notation); another engine refuses them.
 #[derive(Debug, Clone, Serialize)]
 pub struct SpeechRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -315,12 +317,25 @@ pub struct SpeechRequest<'a> {
     pub voice: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intonation: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub kana: bool,
     pub response_format: &'a str,
+}
+
+/// For `kana`'s `skip_serializing_if`: an unset flag is not sent.
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl<'a> SpeechRequest<'a> {
     pub fn new(input: &'a str) -> Self {
-        Self { model: None, input, voice: None, speed: None, response_format: "wav" }
+        Self { model: None, input, voice: None, speed: None, pitch: None, intonation: None, volume: None, kana: false, response_format: "wav" }
     }
 }
 

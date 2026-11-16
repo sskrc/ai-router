@@ -127,7 +127,7 @@ async fn the_key_goes_as_x_api_key_to_the_row_only() {
     let right = wrapper(&mock, Some(" secret "));
     right.voices(QUICK).await.unwrap();
     right.state(QUICK).await.unwrap();
-    right.speech(&reading("こんにちは", "coeiroink.140"), QUICK).await.unwrap();
+    right.speech(&reading("こんにちは", "coeiroink.140"), &ReadingSettings::default(), QUICK).await.unwrap();
     right.unload(QUICK).await.unwrap();
     let seen = mock.seen();
     assert!(seen.len() >= 6);
@@ -136,8 +136,8 @@ async fn the_key_goes_as_x_api_key_to_the_row_only() {
     let wrong = wrapper(&mock, Some("guess"));
     assert!(wrong.voices(QUICK).await.unwrap_err().contains("refused the API key"));
     assert!(wrong.state(QUICK).await.unwrap_err().contains("refused the API key"), "the wrapper is up, with a key it refuses");
-    assert!(wrong.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err().contains("refused the API key"));
-    assert!(!is_voice_refusal(&wrong.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err()), "a refused key is not an unknown voice");
+    assert!(wrong.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.unwrap_err().contains("refused the API key"));
+    assert!(!is_voice_refusal(&wrong.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.unwrap_err()), "a refused key is not an unknown voice");
     assert!(wrapper(&mock, None).unload(QUICK).await.unwrap_err().contains("refused the API key"));
 
     // A server that sends the client elsewhere: the client does not follow, and the other server sees nothing.
@@ -152,7 +152,7 @@ async fn the_key_goes_as_x_api_key_to_the_row_only() {
     tokio::spawn(async move { axum::serve(listener, redirecting).await });
     let redirected = TtsWrapper::new(mock.client(), &url, Some("secret"));
     assert!(redirected.voices(QUICK).await.is_err());
-    assert!(redirected.speech(&reading("あ", "voicevox.1"), QUICK).await.is_err());
+    assert!(redirected.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.is_err());
     assert!(redirected.unload(QUICK).await.is_err());
     assert!(other.seen().is_empty(), "the key went to another server: {:?}", other.seen());
 }
@@ -185,12 +185,47 @@ async fn the_state_is_read_without_starting_an_engine() {
 async fn a_reading_is_a_wav_from_tts() {
     let mock = MockTtsWrapper::start().await;
     let wrapper = wrapper(&mock, None);
-    let wav = wrapper.speech(&SpeechRequest { text: "こんにちは。", voice: "voicevox.3", speed: 1.5, lang: "ja" }, QUICK).await.unwrap();
+    let wav = wrapper.speech(&SpeechRequest { text: "こんにちは。", voice: "voicevox.3", speed: 1.5, lang: "ja" }, &ReadingSettings::default(), QUICK).await.unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "こんにちは。", "voice": "voicevox:3", "speed": 1.5}));
     assert_eq!(mock.voicevox_starts(), 1, "a reading starts VOICEVOX, as asked");
-    wrapper.speech(&reading("あ", "coeiroink.141"), QUICK).await.unwrap();
+    wrapper.speech(&reading("あ", "coeiroink.141"), &ReadingSettings::default(), QUICK).await.unwrap();
     assert_eq!(mock.last_tts().unwrap()["voice"], "coeiroink:141");
+}
+
+/// The settings a reading is given go with it (`pitch`・`intonation`・`volume`・`kana`); one
+/// outside its range is refused before the wrapper is asked.
+#[tokio::test]
+async fn a_reading_sends_the_settings_it_is_given() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let settings = ReadingSettings { pitch: Some(0.1), intonation: Some(1.5), volume: Some(2.0), kana: true };
+    wrapper.speech(&reading("タナカ'タロー", "voicevox.3"), &settings, QUICK).await.unwrap();
+    assert_eq!(mock.last_tts().unwrap(), serde_json::json!({"text": "タナカ'タロー", "voice": "voicevox:3", "speed": 1.0, "pitch": 0.1, "intonation": 1.5, "volume": 2.0, "kana": true}));
+    for settings in [
+        ReadingSettings { pitch: Some(1.5), ..ReadingSettings::default() },
+        ReadingSettings { intonation: Some(4.5), ..ReadingSettings::default() },
+        ReadingSettings { volume: Some(-0.5), ..ReadingSettings::default() },
+    ] {
+        let before = mock.requests("/tts");
+        assert!(wrapper.speech(&reading("あ", "voicevox.3"), &settings, QUICK).await.is_err(), "{settings:?}");
+        assert_eq!(mock.requests("/tts"), before, "the wrapper is not asked");
+    }
+}
+
+/// A notation the wrapper refuses (`422 invalid_kana`) is the notation's refusal, told apart
+/// from the wrapper's failures and from a voice that is not there.
+#[tokio::test]
+async fn a_broken_kana_notation_is_the_notations_refusal() {
+    let mock = MockTtsWrapper::start().await;
+    mock.set(WrapperBehavior { refuse_kana: true, ..WrapperBehavior::default() });
+    let wrapper = wrapper(&mock, None);
+    let settings = ReadingSettings { kana: true, ..ReadingSettings::default() };
+    let error = wrapper.speech(&reading("タナカタロー", "voicevox.3"), &settings, QUICK).await.unwrap_err();
+    assert!(is_kana_refusal(&error), "{error}");
+    assert!(!is_voice_refusal(&error), "{error}");
+    // The same text as plain text (no `kana`) is read.
+    wrapper.speech(&reading("タナカタロー", "voicevox.3"), &ReadingSettings::default(), QUICK).await.unwrap();
 }
 
 /// What is not a voice of the router's form never reaches the wrapper, and what the wrapper does not know
@@ -200,24 +235,24 @@ async fn a_voice_must_be_of_the_form_and_the_request_is_checked_first() {
     let mock = MockTtsWrapper::start().await;
     let wrapper = wrapper(&mock, None);
     for voice in ["voicevox:3", "voicevox.", "voicevox.-1", "voicevox.+3", "voicevox.0003", "voicevox.00", "coeiroink.007", "voicevox.3a", "voicevox.99999999999", "voicevox.4294967296", "coeiroink.3.4", "VOICEVOX.3", "../x", "voicevox.３", "voicevox. 3", "other.3", ""] {
-        let error = wrapper.speech(&reading("あ", voice), QUICK).await.unwrap_err();
+        let error = wrapper.speech(&reading("あ", voice), &ReadingSettings::default(), QUICK).await.unwrap_err();
         assert!(is_voice_refusal(&error), "{voice}: {error}");
     }
     let long = "あ".repeat(SPEECH_TEXT_MAX_CHARS + 1);
-    assert!(wrapper.speech(&reading(&long, "voicevox.1"), QUICK).await.is_err());
-    assert!(wrapper.speech(&reading("", "voicevox.1"), QUICK).await.is_err());
+    assert!(wrapper.speech(&reading(&long, "voicevox.1"), &ReadingSettings::default(), QUICK).await.is_err());
+    assert!(wrapper.speech(&reading("", "voicevox.1"), &ReadingSettings::default(), QUICK).await.is_err());
     for speed in [0.4, 2.1, f32::NAN, f32::INFINITY] {
-        assert!(wrapper.speech(&SpeechRequest { text: "あ", voice: "voicevox.1", speed, lang: "ja" }, QUICK).await.is_err(), "{speed}");
+        assert!(wrapper.speech(&SpeechRequest { text: "あ", voice: "voicevox.1", speed, lang: "ja" }, &ReadingSettings::default(), QUICK).await.is_err(), "{speed}");
     }
     assert_eq!(mock.requests("/tts"), 0, "nothing of the above was sent");
 
     // Only a 404 that says the style is not there is the voice's refusal.
     mock.set(WrapperBehavior { unknown_style: Some(9), ..Default::default() });
-    let error = wrapper.speech(&reading("あ", "voicevox.9"), QUICK).await.unwrap_err();
+    let error = wrapper.speech(&reading("あ", "voicevox.9"), &ReadingSettings::default(), QUICK).await.unwrap_err();
     assert!(is_voice_refusal(&error) && error.contains("404") && error.contains("style"), "{error}");
     for status in [422, 404, 400, 500, 503] {
         mock.set(WrapperBehavior { tts_status: Some(status), ..Default::default() });
-        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.unwrap_err();
         assert!(!is_voice_refusal(&error) && error.starts_with(&format!("HTTP {status}")), "{status}: {error}");
     }
     // An older wrapper (no `error`) is known by the word `style` of a `404`.
@@ -244,7 +279,7 @@ async fn a_sound_that_is_not_a_whole_wav_is_not_taken() {
     for behavior in bad {
         let label = format!("{behavior:?}");
         mock.set(behavior);
-        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.unwrap_err();
         assert!(error.contains("not a WAV") || error.contains("larger than its limit"), "{label}: {error}");
         assert!(!is_voice_refusal(&error), "{label}");
     }
@@ -319,7 +354,7 @@ async fn the_refusals_code_and_message_are_read_before_the_detail() {
     let mock = MockTtsWrapper::start().await;
     let wrapper = wrapper(&mock, None);
     mock.set(WrapperBehavior { unknown_style: Some(9), error_bodies: true, ..Default::default() });
-    let error = wrapper.speech(&reading("あ", "voicevox.9"), QUICK).await.unwrap_err();
+    let error = wrapper.speech(&reading("あ", "voicevox.9"), &ReadingSettings::default(), QUICK).await.unwrap_err();
     assert!(is_voice_refusal(&error), "{error}");
     assert!(error.contains("HTTP 404 unknown_voice: voice 9 is not installed"), "the message, not the detail: {error}");
     assert!(!error.contains("VOICEVOX style id"), "{error}");
@@ -327,7 +362,7 @@ async fn the_refusals_code_and_message_are_read_before_the_detail() {
     // A 404 that is `not_found` is not the voice's, though its message names a style; a 422 says its code and message.
     for (status, code) in [(404, "not_found"), (422, "invalid_request"), (400, "invalid_request")] {
         mock.set(WrapperBehavior { tts_status: Some(status), error_bodies: true, ..Default::default() });
-        let error = wrapper.speech(&reading("あ", "voicevox.1"), QUICK).await.unwrap_err();
+        let error = wrapper.speech(&reading("あ", "voicevox.1"), &ReadingSettings::default(), QUICK).await.unwrap_err();
         assert!(!is_voice_refusal(&error), "{status}: {error}");
         assert!(error.starts_with(&format!("HTTP {status} {code}: the engine refused the text")), "{status}: {error}");
     }

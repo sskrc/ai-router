@@ -15,6 +15,30 @@ use super::AiService;
 use crate::ai_services::{family_of, Family};
 use std::time::Duration;
 
+/// The wrapper's settings for a reading: how high, how lively, how loud,
+/// and whether the text is AquesTalk-style kana notation rather than plain
+/// text. Only the wrapper takes them (its engines have the notions); a
+/// protocol engine is refused them here, as the router refuses them for a
+/// row of its family.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ReadingSettings {
+    /// The pitch, −1 to 1.
+    pub pitch: Option<f64>,
+    /// The intonation, 0 to 4.
+    pub intonation: Option<f64>,
+    /// The volume, 0 to 4.
+    pub volume: Option<f64>,
+    /// The text is kana notation (`kana: true` at the wrapper).
+    pub kana: bool,
+}
+
+impl ReadingSettings {
+    /// Whether any of them is asked.
+    pub fn any(&self) -> bool {
+        self.pitch.is_some() || self.intonation.is_some() || self.volume.is_some() || self.kana
+    }
+}
+
 /// The speech engine of a row.
 #[derive(Debug, Clone)]
 pub enum SpeechEngine {
@@ -49,10 +73,14 @@ impl SpeechEngine {
     }
 
     /// The WAV of one piece of text (at most `SPEECH_TEXT_MAX_CHARS` characters).
-    pub async fn speech(&self, request: &SpeechRequest<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
+    /// `settings` are the wrapper's; a protocol engine takes none of them.
+    pub async fn speech(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
         match self {
-            Self::Protocol(service) => service.speech(request, timeout).await,
-            Self::Wrapper(wrapper) => wrapper.speech(request, timeout).await,
+            Self::Protocol(service) => match settings.any() {
+                true => Err("this engine takes no reading settings".to_string()),
+                false => service.speech(request, timeout).await,
+            },
+            Self::Wrapper(wrapper) => wrapper.speech(request, settings, timeout).await,
         }
     }
 }
@@ -72,5 +100,15 @@ mod tests {
         for service in ["whisper", "image-gen", "triposr", "hyperflow", "nope"] {
             assert!(engine(service).is_none(), "{service}");
         }
+    }
+
+    /// The wrapper's settings are refused for a protocol engine, before it is asked anything.
+    #[tokio::test]
+    async fn a_protocol_engine_takes_no_reading_settings() {
+        let engine = SpeechEngine::for_row(reqwest::Client::new(), &AiEndpoint::new("kokoro", "http://127.0.0.1:9", "g")).unwrap();
+        let request = SpeechRequest { text: "hi", voice: "af_heart", speed: 1.0, lang: "en" };
+        let settings = ReadingSettings { pitch: Some(0.1), ..ReadingSettings::default() };
+        let error = engine.speech(&request, &settings, Duration::from_secs(1)).await.unwrap_err();
+        assert!(error.contains("no reading settings"), "{error}");
     }
 }

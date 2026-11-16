@@ -16,6 +16,8 @@
 //! takes, read piece by piece, and joined into one WAV. `voice` is one of the
 //! engine's, and with none named a row whose engine has the voice is the one
 //! that reads (`engine_info`); the answer is PCM WAV (`response_format` may be `wav` only).
+//! A wrapper row also takes its settings (`pitch`, `intonation`, `volume`, `kana`);
+//! another engine refuses a reading that asks them (`voice_settings_not_supported`).
 
 use crate::api::{ApiError, AppState, Principal};
 use crate::calls::{upstream_failed, Call, Wanted};
@@ -31,7 +33,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
-use ai_router_core::ai_service_client::speech::SpeechEngine;
+use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine};
 use ai_router_core::ai_service_client::{tts_wrapper, AiService, SpeechRequest, Voice};
 use ai_router_core::transcription::TranscriptionResult;
 use serde_json::{json, Value};
@@ -147,6 +149,8 @@ struct Reading {
     input: String,
     voice: Option<String>,
     speed: f32,
+    /// The wrapper's settings; a row of another engine refuses a reading that asks them.
+    settings: ReadingSettings,
 }
 
 fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
@@ -160,13 +164,23 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
         None => 1.0,
         Some(speed) => speed.as_f64().filter(|speed| (0.5..=2.0).contains(speed)).ok_or_else(|| invalid("invalid_speed"))? as f32,
     };
+    // The wrapper's settings, each in the range the wrapper takes; not the wrapper's row, not asked.
+    let setting = |field: &str, range: std::ops::RangeInclusive<f64>, code: &'static str| match value.get(field).filter(|setting| !setting.is_null()) {
+        None => Ok(None),
+        Some(setting) => setting.as_f64().filter(|number| range.contains(number)).map(Some).ok_or_else(|| invalid(code)),
+    };
+    let kana = match value.get("kana").filter(|kana| !kana.is_null()) {
+        None => false,
+        Some(kana) => kana.as_bool().ok_or_else(|| invalid("invalid_request"))?,
+    };
+    let settings = ReadingSettings { pitch: setting("pitch", -1.0..=1.0, "invalid_pitch")?, intonation: setting("intonation", 0.0..=4.0, "invalid_intonation")?, volume: setting("volume", 0.0..=4.0, "invalid_volume")?, kana };
     // The engine's own sound is WAV; the other formats OpenAI offers are not made.
     if let Some(format) = text("response_format")?.filter(|format| !format.is_empty()) {
         if format != "wav" {
             return Err(invalid("unsupported_response_format"));
         }
     }
-    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed })
+    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed, settings })
 }
 
 pub async fn speech(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
@@ -177,6 +191,11 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
     let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    // The reading's settings are the wrapper's: another engine has no pitch, intonation or
+    // volume to set, and reads no kana notation — the reading is refused, not read plainly.
+    if reading.settings.any() && !matches!(service, SpeechEngine::Wrapper(_)) {
+        return Err(invalid("voice_settings_not_supported"));
+    }
     // The wrapper's VOICEVOX list is known only while VOICEVOX runs, and asking for it starts it: a voice of the
     // form `voicevox.<number>` is taken as it is (the wrapper says if it does not know it), and no list is asked.
     // Any other voice must be of the list. With none named, the first of the list is the voice.
@@ -195,10 +214,12 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let wrapper = matches!(service, SpeechEngine::Wrapper(_));
     for (index, piece) in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS).into_iter().enumerate() {
         let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
-        // A style the wrapper says is not there is the caller's mistake (`unknown_voice`), not the engine's failure.
-        let sound = service.speech(&request, piece_timeout(wrapper, index)).await.map_err(|error| match tts_wrapper::is_voice_refusal(&error) {
-            true => invalid("unknown_voice"),
-            false => upstream_failed(&call.row, &error),
+        // A style the wrapper says is not there is the caller's mistake (`unknown_voice`), and a
+        // kana notation it refuses is the caller's too (`422 invalid_kana`); neither is the engine's failure.
+        let sound = service.speech(&request, &reading.settings, piece_timeout(wrapper, index)).await.map_err(|error| match (tts_wrapper::is_voice_refusal(&error), tts_wrapper::is_kana_refusal(&error)) {
+            (true, _) => invalid("unknown_voice"),
+            (_, true) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"),
+            _ => upstream_failed(&call.row, &error),
         })?;
         sounds.push(sound);
     }

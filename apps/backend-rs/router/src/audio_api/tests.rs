@@ -211,6 +211,13 @@ async fn a_reading_that_cannot_be_made_is_refused_with_a_code() {
         (json!({"model": "voice", "input": "a", "voice": "nobody"}), "unknown_voice"),
         (json!({"model": "voice", "input": "a", "voice": "../escape"}), "unknown_voice"),
         (json!({"model": "voice", "input": "a", "speed": 4.0}), "invalid_speed"),
+        (json!({"model": "voice", "input": "a", "pitch": 1.5}), "invalid_pitch"),
+        (json!({"model": "voice", "input": "a", "pitch": "high"}), "invalid_pitch"),
+        (json!({"model": "voice", "input": "a", "intonation": 4.5}), "invalid_intonation"),
+        (json!({"model": "voice", "input": "a", "volume": -1}), "invalid_volume"),
+        (json!({"model": "voice", "input": "a", "kana": "yes"}), "invalid_request"),
+        (json!({"model": "voice", "input": "a", "pitch": 0.2}), "voice_settings_not_supported"),
+        (json!({"model": "voice", "input": "a", "kana": true}), "voice_settings_not_supported"),
         (json!({"model": "voice", "input": "a", "response_format": "mp3"}), "unsupported_response_format"),
         (json!({"model": "other", "input": "a"}), "model_not_found"),
     ] {

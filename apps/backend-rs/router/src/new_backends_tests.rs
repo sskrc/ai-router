@@ -247,6 +247,29 @@ async fn a_reading_by_the_wrapper_is_spoken_in_the_wrappers_words() {
     assert_eq!(r.tts.requests("/api/ai/voices") + r.tts.requests("/api/ai/speech") + r.tts.requests("/api/ai/status"), 0, "the protocols' words were not used");
 }
 
+/// A reading by the wrapper takes its settings (`pitch`・`intonation`・`volume`・`kana`) and sends
+/// them on; a setting outside its range is refused first, and a notation the wrapper refuses
+/// (`422 invalid_kana`) is the caller's mistake, not the engine's failure.
+#[tokio::test]
+async fn a_reading_by_the_wrapper_takes_its_settings() {
+    let r = rig().await;
+    let token = r.env.token("app", &wide());
+    let say = |body: Value| r.env.post_json(&token, "/v1/audio/speech", &[], body);
+    let answer = say(json!({"input": "タナカ'タロー", "voice": "voicevox.3", "kana": true, "pitch": 0.1, "intonation": 1.5, "volume": 2.0})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
+    let sent = r.tts.last_tts().unwrap();
+    assert_eq!((sent["kana"].clone(), sent["pitch"].clone(), sent["intonation"].clone(), sent["volume"].clone()), (json!(true), json!(0.1), json!(1.5), json!(2.0)));
+    let before = r.tts.requests("/tts");
+    let bad = say(json!({"input": "あ", "voice": "voicevox.3", "pitch": 2.0})).await;
+    assert_eq!((bad.status, bad.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_pitch"));
+    assert_eq!(r.tts.requests("/tts"), before, "the wrapper is not asked");
+    r.tts.set(WrapperBehavior { refuse_kana: true, ..Default::default() });
+    let refused = say(json!({"input": "タナカタロー", "voice": "voicevox.3", "kana": true})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"));
+    let plain = say(json!({"input": "タナカタロー", "voice": "voicevox.3"})).await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.text());
+}
+
 /// A long text is read piece by piece and joined into one WAV.
 #[tokio::test]
 async fn a_long_reading_by_the_wrapper_is_joined() {

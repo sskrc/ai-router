@@ -34,7 +34,7 @@ use ai_router_core::ai_services::{family_of, Family};
 use ai_router_core::ai_service_client::heavy::{ImageRequest, SeparationOptions, SpeechRequest};
 use ai_router_core::ai_service_client::hyperflow::{self, Hyperflow, VideoRequest};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
-use ai_router_core::ai_service_client::speech::SpeechEngine;
+use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine};
 use ai_router_core::ai_service_client::triposr::{GenerateError, MeshFormat, MeshRequest, Triposr, FOREGROUND_RATIO_DEFAULT, GENERATE_TIMEOUT, MC_RESOLUTION_DEFAULT, MESH_MAX_BYTES, SETTLE_TIMEOUT};
 use ai_router_core::ai_service_client::{own_api, AiService, ImageInput};
 use ai_router_core::config::{llm_models, AiEndpoint};
@@ -524,11 +524,11 @@ async fn speech(state: &AppState, row: &AiEndpoint, cancel: &CancellationToken) 
         SpeechEngine::Protocol(service) => load(service, row, cancel).await?,
         // The wrapper has no load: its first reading may start the engines, and is not the one measured.
         SpeechEngine::Wrapper(_) => {
-            within(cancel, LONG_TIMEOUT, engine.speech(&request, LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
+            within(cancel, LONG_TIMEOUT, engine.speech(&request, &ReadingSettings::default(), LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
         }
     }
     let started = Instant::now();
-    let sound = within(cancel, LONG_TIMEOUT, engine.speech(&request, LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
+    let sound = within(cancel, LONG_TIMEOUT, engine.speech(&request, &ReadingSettings::default(), LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
     let elapsed = started.elapsed();
     let length = crate::speech_text::seconds(&sound).filter(|seconds| *seconds > 0.0).ok_or_else(|| Fail::new("unreadable_audio", "エンジンの音声の長さを読めませんでした。"))?;
     let ratio = round2(length / elapsed.as_secs_f64().max(0.001));

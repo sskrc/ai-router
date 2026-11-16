@@ -49,6 +49,9 @@ pub struct WrapperBehavior {
     pub unknown_style: Option<u32>,
     /// `/tts` answers this status for a text it will not take, with a detail that is not about a style.
     pub tts_status: Option<u16>,
+    /// `/tts` refuses a text sent as kana notation (`kana: true`) with a `422` coded
+    /// `invalid_kana` and the problems in its `detail`, as the wrapper does.
+    pub refuse_kana: bool,
     /// `GET /speakers?engine=coeiroink` is `500` (a wrapper with no COEIROINK).
     pub coeiroink_fails: bool,
     /// `/engines` is `500`.
@@ -79,6 +82,7 @@ impl Default for WrapperBehavior {
             wide_samples: false,
             unknown_style: None,
             tts_status: None,
+            refuse_kana: false,
             coeiroink_fails: false,
             engines_fail: false,
             unwell: false,
@@ -252,6 +256,9 @@ async fn tts(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Resp
             true => (StatusCode::NOT_FOUND, Json(json!({"detail": format!("VOICEVOX style id {number} is not installed"), "error": {"code": "unknown_voice", "message": format!("voice {number} is not installed")}}))).into_response(),
             false => (StatusCode::NOT_FOUND, Json(json!({"detail": format!("style {number} is not installed")}))).into_response(),
         };
+    }
+    if behavior.refuse_kana && request.get("kana").and_then(Value::as_bool) == Some(true) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": {"problems": [{"position": 0, "character": "タ", "reason": "accent_notfound"}]}, "error": {"code": "invalid_kana", "message": "the kana notation does not read"}}))).into_response();
     }
     if let Some(status) = behavior.tts_status {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);

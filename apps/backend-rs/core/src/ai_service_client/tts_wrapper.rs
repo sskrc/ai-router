@@ -31,6 +31,7 @@
 
 use super::heavy::{Credit, EngineAbout, SpeechRequest, Voice, SPEECH_MAX_BYTES, SPEECH_TEXT_MAX_CHARS};
 use super::own_api::EngineState;
+use super::speech::ReadingSettings;
 use crate::http::RowServer;
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -41,6 +42,9 @@ use std::time::Duration;
 
 /// What a refusal of a voice starts with (see [`is_voice_refusal`]).
 pub const VOICE_REFUSED: &str = "the wrapper does not know the voice";
+
+/// What a refusal of the kana notation starts with (see [`is_kana_refusal`]).
+pub const KANA_REFUSED: &str = "the wrapper refused the kana notation";
 
 /// The most a list of speakers may be read as (a wrapper with all its characters says some
 /// 100 KB; this is room, not a promise).
@@ -79,6 +83,15 @@ pub fn is_voicevox_voice(id: &str) -> bool {
 /// Whether `error` (of [`TtsWrapper::speech`]) is the wrapper saying it does not know the voice.
 pub fn is_voice_refusal(error: &str) -> bool {
     error.starts_with(VOICE_REFUSED)
+}
+
+/// Whether `error` (of [`TtsWrapper::speech`]) is the wrapper refusing the text as kana
+/// notation (`kana: true` and the notation does not read: its `422` with `error.code`
+/// `invalid_kana`). The caller's mistake, like a voice that is not there; the positions
+/// of the problems are the wrapper's `detail`, which this line does not carry — a screen
+/// that shows them asks the wrapper's `/kana/check` itself.
+pub fn is_kana_refusal(error: &str) -> bool {
+    error.starts_with(KANA_REFUSED)
 }
 
 /// The wrapper's own name of one of the router's voice ids: `voicevox.3` is `voicevox:3`,
@@ -168,6 +181,12 @@ fn says_no_voice(said: &str) -> bool {
         return true;
     }
     said.starts_with("HTTP 404:") && said.to_ascii_lowercase().contains("style")
+}
+
+/// Whether a failed reply's line is the kana notation's refusal: a `422` whose `error.code`
+/// is `invalid_kana` (the wrapper checks the notation before any engine starts).
+fn says_kana_refusal(said: &str) -> bool {
+    said.starts_with("HTTP 422 invalid_kana")
 }
 
 /// A refused key as a line the screens show (the wrapper's own 401).
@@ -401,10 +420,11 @@ impl TtsWrapper {
         }
     }
 
-    /// The WAV of one piece of text: `POST /tts` with the text, the voice and the speed (the rest
-    /// as the wrapper has it), the sound read up to [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]).
-    /// The request is checked first (the text's length, the speed, the voice's form).
-    pub async fn speech(&self, request: &SpeechRequest<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
+    /// The WAV of one piece of text: `POST /tts` with the text, the voice and the speed, and
+    /// the `settings` the caller asked (the rest as the wrapper has it), the sound read up to
+    /// [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]). The request is checked first (the
+    /// text's length, the speed and the settings' ranges, the voice's form).
+    pub async fn speech(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
         let chars = request.text.chars().count();
         if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
             return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
@@ -412,10 +432,31 @@ impl TtsWrapper {
         if !(0.5..=2.0).contains(&request.speed) {
             return Err("the speech speed is 0.5 to 2.0".to_string());
         }
+        if settings.pitch.is_some_and(|pitch| !(-1.0..=1.0).contains(&pitch)) {
+            return Err("the pitch is -1 to 1".to_string());
+        }
+        if settings.intonation.is_some_and(|intonation| !(0.0..=4.0).contains(&intonation)) {
+            return Err("the intonation is 0 to 4".to_string());
+        }
+        if settings.volume.is_some_and(|volume| !(0.0..=4.0).contains(&volume)) {
+            return Err("the volume is 0 to 4".to_string());
+        }
         let Some(voice) = wrapper_voice(request.voice) else {
             return Err(format!("{VOICE_REFUSED} (it is not a voicevox.<number> or coeiroink.<number>)"));
         };
-        let body = json!({"text": request.text, "voice": voice, "speed": request.speed});
+        let mut body = json!({"text": request.text, "voice": voice, "speed": request.speed});
+        if let Some(pitch) = settings.pitch {
+            body["pitch"] = json!(pitch);
+        }
+        if let Some(intonation) = settings.intonation {
+            body["intonation"] = json!(intonation);
+        }
+        if let Some(volume) = settings.volume {
+            body["volume"] = json!(volume);
+        }
+        if settings.kana {
+            body["kana"] = json!(true);
+        }
         let response = self.server.request(reqwest::Method::POST, "tts").json(&body).timeout(timeout).send().await.map_err(send_error)?;
         let status = response.status();
         if !status.is_success() {
@@ -423,11 +464,13 @@ impl TtsWrapper {
                 return Err(refused);
             }
             let said = failure(response).await;
-            // Only a 404 that says the style is not there is the voice's refusal. A 404 of another
-            // thing (an engine's name, a route) and a 422 (the engine refused the text, or the
-            // reading as a whole) are the wrapper's failures: the caller is not told its voice is wrong.
+            // Only a 404 that says the style is not there is the voice's refusal, and only a 422
+            // coded `invalid_kana` is the notation's. A 404 of another thing (an engine's name,
+            // a route) and a 422 of another kind (the engine refused the text, or the reading
+            // as a whole) are the wrapper's failures: the caller is not told its voice is wrong.
             return Err(match status.as_u16() {
                 404 if says_no_voice(&said) => format!("{VOICE_REFUSED}: {said}"),
+                422 if says_kana_refusal(&said) => format!("{KANA_REFUSED}: {said}"),
                 _ => said,
             });
         }
