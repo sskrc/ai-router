@@ -27,9 +27,10 @@ pub fn settle_generated(dir: &Path, file: &str, text: &str) {
 }
 
 /// What a YuE2 engine says it does (`GET /api/ai/music`): the length from
-/// the lyrics, scores in its ABC dialect, no instrumental of its own.
+/// the lyrics, scores in its ABC dialect, no instrumental of its own, no
+/// recording taken.
 pub fn yue2_music() -> Value {
-    json!({ "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false })
+    json!({ "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": false })
 }
 
 /// A short score in YuE2's dialect, with chords: what the mocks write when

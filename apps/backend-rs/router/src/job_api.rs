@@ -115,7 +115,10 @@ struct MusicParams {
 #[serde(deny_unknown_fields)]
 struct CoverParams {
     tags: String,
-    lyrics: String,
+    /// The words the cover is sung to; none makes an instrumental, for an
+    /// engine that makes one.
+    #[serde(default)]
+    lyrics: Option<String>,
     #[serde(default)]
     seed: Option<u32>,
 }
@@ -259,7 +262,34 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
     if only_score && !abilities.scores() {
         return Err(invalid("only_score_not_supported"));
     }
-    Ok(MusicAskWire { tags: params.tags, lyrics: params.lyrics, duration: params.duration, seed: seed_of(params.seed), plan, score: params.score, only_score, candidates })
+    // An instrumental from a score the caller wrote: the score's sung
+    // melody is moved to its instrument voice first, as the protocol has
+    // it (the engine is given no lyrics to sing it by).
+    let score = match (&params.lyrics, params.score) {
+        (None, Some(score)) => Some(ai_router_core::music_score::instrumental(&score)),
+        (_, score) => score,
+    };
+    Ok(MusicAskWire { tags: params.tags, lyrics: params.lyrics, duration: params.duration, seed: seed_of(params.seed), plan, score, only_score, candidates })
+}
+
+/// A cover as the engine of `call`'s row can make it: the engine must take
+/// a recording, and the words are the caller's — or none, for an engine
+/// that makes an instrumental (YuE2-Turbo never does, so a cover of its
+/// rows still takes words, as it always has).
+async fn cover_ask(state: &AppState, call: &Call, params: CoverParams) -> Result<MusicAskWire, ApiError> {
+    check_text(&params.tags, params.lyrics.as_deref())?;
+    let engine = MusicEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
+    let abilities = engine.capabilities(ASK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
+    if !abilities.audio_input {
+        return Err(invalid("audio_input_not_supported"));
+    }
+    let lyrics = match params.lyrics {
+        Some(text) if !text.trim().is_empty() => Some(text),
+        Some(_) => return Err(invalid("lyrics_required")),
+        None if abilities.instrumental => None,
+        None => return Err(invalid("lyrics_required")),
+    };
+    Ok(MusicAskWire { tags: params.tags, lyrics, duration: None, seed: seed_of(params.seed), plan: None, score: None, only_score: false, candidates: 1 })
 }
 
 pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
@@ -267,10 +297,11 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let request: Request = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
     drop(body);
     let kind = Kind::parse(request.kind.trim()).ok_or_else(|| invalid("invalid_kind"))?;
-    // A cover is made by YuE2-Turbo alone; a song by the family the caller names, or any.
+    // A cover is YuE2-Turbo's, or a music-gen engine's when the caller names that family; a song by the family the caller names, or any.
     let engine = request.engine.as_deref().map(|name| serde_json::from_value::<Family>(Value::String(name.trim().to_string())).map_err(|_| invalid("invalid_engine"))).transpose()?;
     let family = match (kind, engine) {
         (Kind::Cover, None | Some(Family::Yue2Turbo)) => Some(Family::Yue2Turbo),
+        (Kind::Cover, Some(Family::MusicGen)) => Some(Family::MusicGen),
         (Kind::Music, Some(family @ (Family::MusicGen | Family::Yue2Turbo))) => Some(family),
         (_, None) => None,
         _ => return Err(invalid("invalid_engine")),
@@ -312,15 +343,7 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let work = match kind {
         Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },
         Kind::Music => Work::Music { ask: music_ask(&state, &call, params(request.params)?).await? },
-        Kind::Cover => {
-            let cover: CoverParams = params(request.params)?;
-            check_text(&cover.tags, Some(&cover.lyrics))?;
-            if cover.lyrics.trim().is_empty() {
-                return Err(invalid("lyrics_required"));
-            }
-            let ask = MusicAskWire { tags: cover.tags, lyrics: Some(cover.lyrics), duration: None, seed: seed_of(cover.seed), plan: None, score: None, only_score: false, candidates: 1 };
-            Work::Cover { input: input.expect("a cover has its input"), ask }
-        }
+        Kind::Cover => Work::Cover { input: input.expect("a cover has its input"), ask: cover_ask(&state, &call, params(request.params)?).await? },
         Kind::Upscale => {
             let input = input.expect("an upscale has its input");
             let spec = upscale_model(params(request.params)?)?;

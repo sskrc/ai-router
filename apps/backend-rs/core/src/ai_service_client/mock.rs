@@ -8,7 +8,7 @@
 //! tells an image job from a music job by its fields), and a test turns its
 //! misbehaviours on with [`MockEngine::set`].
 
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{FromRequest, Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -96,7 +96,7 @@ struct Engine {
     requests: Mutex<HashMap<&'static str, usize>>,
     /// The last JSON body of each route.
     bodies: Mutex<HashMap<&'static str, Value>>,
-    /// The last audio a route was sent (a separation's WAV).
+    /// The last audio a route was sent (a separation's WAV, a cover's recording).
     audios: Mutex<HashMap<&'static str, Vec<u8>>>,
 }
 
@@ -421,11 +421,38 @@ async fn separate(State(engine): State<Arc<Engine>>, headers: HeaderMap, mut for
     new_job(&engine, outputs)
 }
 
-async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, request: axum::extract::Request) -> Response {
     if let Err(refused) = admit(&engine, &headers, "generate") {
         return refused;
     }
+    let form = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("multipart/form-data"));
+    let (body, recording) = if form {
+        let mut form = match Multipart::from_request(request, &engine).await {
+            Ok(form) => form,
+            Err(_) => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "a form that does not read"),
+        };
+        let (mut options, mut recording) = (Value::Null, Vec::new());
+        while let Ok(Some(field)) = form.next_field().await {
+            match field.name() {
+                Some("options") => options = serde_json::from_str(&field.text().await.unwrap_or_default()).unwrap_or(Value::Null),
+                Some("audio") => recording = field.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default(),
+                _ => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "unexpected part"),
+            }
+        }
+        (options, Some(recording))
+    } else {
+        match Json::<Value>::from_request(request, &engine).await {
+            Ok(Json(body)) => (body, None),
+            Err(_) => return refuse(StatusCode::BAD_REQUEST, "invalid_request", "a body that is not JSON"),
+        }
+    };
     engine.bodies.lock().insert("generate", body.clone());
+    if let Some(recording) = &recording {
+        engine.audios.lock().insert("generate", recording.clone());
+    }
     if body.get("prompt").is_some() {
         if let Some(refused) = image_refusal(&engine, &body) {
             return refused;
@@ -437,6 +464,17 @@ async fn generate(State(engine): State<Arc<Engine>>, headers: HeaderMap, Json(bo
         return new_job(&engine, outputs);
     }
     if body.get("tags").is_some() {
+        if recording.is_some() {
+            // A music job with a recording, as the protocol has it: only an
+            // engine that takes one, and never with a score of the caller's.
+            if !body["score"].is_null() {
+                return refuse(StatusCode::BAD_REQUEST, "invalid_request", "a request with a recording takes no score");
+            }
+            let behavior = engine.behavior.lock().clone();
+            if behavior.music.as_ref().is_some_and(|music| music["audio_input"] != true) {
+                return refuse(StatusCode::UNPROCESSABLE_ENTITY, "unsupported", "this engine takes no recording");
+            }
+        }
         return music_job(&engine, &body);
     }
     refuse(StatusCode::BAD_REQUEST, "invalid_request", "neither an image nor a music request")

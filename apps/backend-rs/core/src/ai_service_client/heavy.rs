@@ -428,6 +428,38 @@ impl AiService {
     /// `POST /api/ai/generate` (`music-gen`): a job making one piece of
     /// music or its score, checked against the protocol's ranges first.
     pub async fn generate_music(&self, request: &MusicRequest, timeout: Duration) -> Result<RemoteJob, String> {
+        Self::check_music(request)?;
+        let response =
+            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
+        Self::started(response).await
+    }
+
+    /// `POST /api/ai/generate` (`music-gen`) with a recording, for an engine
+    /// that takes one (`audio_input`): the request of [`Self::generate_music`]
+    /// as the form's `options` and the recording at `audio` as its `audio`
+    /// part. The engine transcribes the recording and the piece follows the
+    /// score it hears in it, so a request with a score of its own is refused
+    /// here, as the engine refuses it.
+    pub async fn generate_music_with_audio(&self, request: &MusicRequest, audio: &Path, timeout: Duration) -> Result<RemoteJob, String> {
+        Self::check_music(request)?;
+        if request.score.is_some() {
+            return Err("a request with a recording takes no score".to_string());
+        }
+        let file = tokio::fs::File::open(audio).await.map_err(|error| format!("failed to open the audio: {error}"))?;
+        let (name, mime) = audio_part(audio);
+        let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
+            .file_name(name)
+            .mime_str(mime)
+            .map_err(|error| error.to_string())?;
+        let options = serde_json::to_string(request).map_err(|error| error.to_string())?;
+        let form = reqwest::multipart::Form::new().text("options", options).part("audio", part);
+        let response =
+            self.request(reqwest::Method::POST, "api/ai/generate").multipart(form).timeout(timeout).send().await.map_err(send_error)?;
+        Self::started(response).await
+    }
+
+    /// The ranges of a music request, checked before either form is sent.
+    fn check_music(request: &MusicRequest) -> Result<(), String> {
         if request.tags.trim().is_empty() || request.tags.chars().count() > MUSIC_TAGS_MAX_CHARS {
             return Err(format!("the tags are 1 to {MUSIC_TAGS_MAX_CHARS} characters"));
         }
@@ -440,9 +472,7 @@ impl AiService {
         if request.score.as_ref().is_some_and(|score| score.trim().is_empty() || score.chars().count() > SCORE_MAX_CHARS) {
             return Err(format!("a score is 1 to {SCORE_MAX_CHARS} characters"));
         }
-        let response =
-            self.request(reqwest::Method::POST, "api/ai/generate").json(request).timeout(timeout).send().await.map_err(send_error)?;
-        Self::started(response).await
+        Ok(())
     }
 
     async fn started(response: reqwest::Response) -> Result<RemoteJob, String> {
@@ -636,6 +666,24 @@ impl AiService {
             return Err(format!("the output {} is not what it says it is", expected.name));
         }
         Ok(written)
+    }
+}
+
+/// The name and kind a recording is sent under: the file's own, when its
+/// extension is one the engines read; a file without one — the backend's
+/// cover recording, a FLAC in a temporary file — goes as `audio.flac`.
+fn audio_part(audio: &Path) -> (String, &'static str) {
+    let mime = match audio.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("wav") => Some("audio/wav"),
+        Some("flac") => Some("audio/flac"),
+        Some("mp3") => Some("audio/mpeg"),
+        Some("ogg" | "opus") => Some("audio/ogg"),
+        Some("m4a") => Some("audio/mp4"),
+        _ => None,
+    };
+    match mime {
+        Some(mime) => (audio.file_name().and_then(|name| name.to_str()).unwrap_or("audio").to_string(), mime),
+        None => ("audio.flac".to_string(), "audio/flac"),
     }
 }
 

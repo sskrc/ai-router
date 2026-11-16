@@ -38,12 +38,13 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 モデルを別プロセス (ComfyUI など) が持ち、その前に立つ層が API を話すときは、`vram_bytes` にその推論サーバーが申告する量 (推定でよい) を使ってよく、`loaded` は層の判断 (記録や目安) でよい。`busy` は、同じ GPU を使う他の呼び手の仕事を含めてよい (AI-Router からは見えない)。背後 (ComfyUI など) が落ちているときは、status・generate・unload を 500 failed で返す (AI-Router は HTTP の状態だけで「落ちている」と見る。`503` と `Retry-After` でもよい)。GET /api/ai/music は背後に触れず固定で答えてよい。
 
 ## GET /api/ai/music
-  {"length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false}
+  {"length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": false}
 - length: "duration" = 要求の duration (秒) に従って長さを決める。"lyrics" = 歌詞と楽譜で長さが決まり、duration を受けない。
 - max_seconds: 作る最も長い曲の秒数 (5 から 3600)。
 - score: 楽譜の形。null = 楽譜を扱わない。"abc-yue2" = YuE2 の ABC の方言。
 - plans: 受ける plan ("full", "melody", "off")。score が null なら空配列。
 - instrumental: lyrics が null の要求を受けて歌の無い曲を作れるか。false のエンジンには lyrics: null は送られない。
+- audio_input: 録音を受けて、その音から作り直せるか (カバー)。true のエンジンには、カバーの依頼が multipart で届く (下の POST /api/ai/generate)。
 
 ## POST /api/ai/generate
 リクエスト (JSON。AI-Router は下の欄を全部送る。無い値は null):
@@ -55,6 +56,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - plan: plans のどれか、または null (エンジンの既定)。楽譜を扱わないエンジンには null。
 - score: 楽譜の文字列 (64000 字まで) か null。渡されたらエンジンは楽譜を自分で書かずにこれに従う。plan が "full" か "melody" のときだけ。
 - only_score: true なら楽譜だけを作り、音を作らない。score ありや plan "off" とは組めない。
+録音つきの依頼 (カバー。audio_input が true のエンジンにだけ届く) は multipart で送る: 欄 `options` に上の JSON を文字列で、欄 `audio` に録音のファイル (AI-Router は 24kHz モノラル FLAC にして送る)。録音はエンジンが採譜し、曲はその楽譜に従う。録音つきの依頼に score は入らない (入っていたら 400 invalid_request で断る)。応答とジョブの形は同じで、outputs の score は採譜した楽譜。
 受けない組み合わせは 400 invalid_request で断る (`lyrics` の空文字・空白だけ・知らない欄もこれ)。楽譜が方言に合わない・その楽譜からは作れないときは 400 invalid_score (エンジンは入口の検査 (`K:` の行・`V: Vocal` が無い・NUL) だけでよい。ノードの中で落ちたものは failed のジョブにしてよい)。黙って別の値に変えてはいけない。
 応答: 202 {"job": {"id": "...", "state": "queued", "progress": null, "outputs": []}}
 
@@ -97,7 +99,7 @@ YuE2-Turbo の API そのもので話すエンジンは、別の種類 [yue2-tur
 - 呼び手が `POST /v1/jobs` の `kind: "music"` で頼むと、AI-Router は行を選び、GPU の順番を取ってから (最大 30 分待つ)、まず `GET /api/ai/music` で何を受けるかを読み、その範囲の要求だけをエンジンに送ります (範囲外の組み合わせは呼び手に 400 を返し、エンジンには届きません)。
 - 曲の音と楽譜は、AI-Router がファイルとして預かります。
 - 呼び手が `engine` を言わなければ、`music-gen` と `yue2-turbo` のどちらの行でも使われます。`engine: "music-gen"` と言えばこの種類の行だけです。
-- 1 回の依頼で作る曲は 1 つです (`candidates` が 2 以上の依頼は、`music-gen` では呼び手に 400 `candidates_not_supported`)。カバー (音から作り直す) は YuE2-Turbo だけです。
+- 1 回の依頼で作る曲は 1 つです (`candidates` が 2 以上の依頼は、`music-gen` では呼び手に 400 `candidates_not_supported`)。カバー (録音から作り直す) は YuE2-Turbo と、`audio_input: true` を名乗る music-gen の行が作ります (エンジンを名指さないカバーは、従来どおり YuE2-Turbo の行です)。歌詞なしのカバーは、instrumental な music-gen の行だけです。
 
 ## エンドポイント
 
@@ -154,7 +156,7 @@ AI-Router が送る前に確かめること (呼び手には 400 で返り、エ
 
 そのうえで、エンジンは次の組み合わせを `400 invalid_request` で断ります (`mock.rs` の見本の振る舞い。`length` と `duration` の不一致、`instrumental: false` の `lyrics: null`、楽譜を扱わないエンジンへの `plan`/`score`/`only_score`、`score` または `only_score` と `plan: "off"`、`only_score` と `score` の同時)。楽譜が方言に合わないときは `400 invalid_score` (AI-Router は楽譜が方言として読めるかを確かめません。長さだけ確かめます)。
 
-楽譜の方言 `abc-yue2` は YuE2 が書き、読む ABC の方言です (声は `Vocal` と `Ins` の 2 つで、どちらも単旋律。`% verse` などの注釈が区切り。歌詞は楽譜に入れず `lyrics` で渡す)。AI-Router は楽譜を直さず、そのままエンジンへ送り、エンジンの楽譜もそのまま呼び手へ返します。正本は YuE2 のスキルの `abc-editing.md` と `abc_tools.py` です ([../ai-service-protocols.md](../ai-service-protocols.md))。
+楽譜の方言 `abc-yue2` は YuE2 が書き、読む ABC の方言です (声は `Vocal` と `Ins` の 2 つで、どちらも単旋律。`% verse` などの注釈が区切り。歌詞は楽譜に入れず `lyrics` で渡す)。AI-Router は楽譜を直さず、そのままエンジンへ送り、エンジンの楽譜もそのまま呼び手へ返します。例外は 1 つだけです: 歌詞なし (instrumental) の依頼で呼び手が楽譜を渡したときは、約束のとおり、楽譜の `Vocal` の旋律を `Ins` へ移してから送ります (`Vocal` には休符とコード記号が残ります。移せない形の楽譜はそのまま送ります)。正本は YuE2 のスキルの `abc-editing.md` と `abc_tools.py` です ([../ai-service-protocols.md](../ai-service-protocols.md))。
 
 ## ジョブの流れ
 

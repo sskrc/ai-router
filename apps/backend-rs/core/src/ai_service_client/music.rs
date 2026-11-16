@@ -18,6 +18,9 @@ use tokio_util::sync::CancellationToken;
 // What a music engine makes lives in the contract.
 pub use ai_contract::music::{MusicCapabilities, MusicLength, MusicPlan, ScoreDialect};
 
+/// How long an engine may take to take a job.
+const START_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// What one request asks the engine for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MusicAskWire {
@@ -116,7 +119,6 @@ impl MusicEngine {
     /// Start the job `ask`. `key` names it for an engine that takes a
     /// request sent twice as one (YuE2-Turbo's `Idempotency-Key`).
     pub async fn start(&self, ask: &MusicAskWire, key: &str, cancel: &CancellationToken) -> Result<String, String> {
-        const START_TIMEOUT: Duration = Duration::from_secs(120);
         match self {
             Self::Protocol(service) => {
                 if ask.candidates != 1 {
@@ -154,13 +156,41 @@ impl MusicEngine {
         }
     }
 
-    /// Start a cover of the recording at `audio` (YuE2-Turbo's: its
-    /// SheetSage2 transcribes the melody).
+    /// Start a cover of the recording at `audio`: YuE2-Turbo's own covers
+    /// (its SheetSage2 transcribes the melody), or a `music-gen` engine
+    /// that takes a recording (`audio_input`): the recording goes with the
+    /// request and the piece follows the score the engine hears in it. A
+    /// cover takes no score of the caller's and makes one piece; a cover
+    /// without lyrics is an instrumental, for an engine that makes one.
     pub async fn start_cover(&self, audio: &Path, ask: &MusicAskWire, key: &str, cancel: &CancellationToken) -> Result<String, String> {
-        let Self::Turbo(turbo) = self else { return Err("only YuE2-Turbo makes covers of a recording".to_string()) };
-        let lyrics = ask.lyrics.clone().ok_or("a cover takes lyrics")?;
-        let cover = TurboCover { style: ask.tags.clone(), lyrics, seed: u64::from(ask.seed) };
-        Ok(turbo.cover(audio, &cover, key, cancel).await?.id)
+        match self {
+            Self::Protocol(service) => {
+                if ask.candidates != 1 {
+                    return Err("this engine makes one piece a request".to_string());
+                }
+                if ask.score.is_some() {
+                    return Err("a cover is made from the recording, not a score".to_string());
+                }
+                let request = MusicRequest {
+                    tags: ask.tags.clone(),
+                    lyrics: ask.lyrics.clone(),
+                    duration: ask.duration,
+                    seed: ask.seed,
+                    plan: ask.plan,
+                    score: None,
+                    only_score: ask.only_score,
+                };
+                tokio::select! {
+                    job = service.generate_music_with_audio(&request, audio, START_TIMEOUT) => Ok(job?.id),
+                    _ = cancel.cancelled() => Err("cancelled".to_string()),
+                }
+            }
+            Self::Turbo(turbo) => {
+                let lyrics = ask.lyrics.clone().ok_or("a cover takes lyrics")?;
+                let cover = TurboCover { style: ask.tags.clone(), lyrics, seed: u64::from(ask.seed) };
+                Ok(turbo.cover(audio, &cover, key, cancel).await?.id)
+            }
+        }
     }
 
     /// The job `id` to its end, `on_progress` told how far it is. A cancel
@@ -319,6 +349,40 @@ mod tests {
         let done = protocol.await_done(&id, &cancel, |_| {}).await.unwrap();
         assert!(done.songs[0].audio.is_none() && done.songs[0].score.is_some());
         assert!(fast.start(&only, "key", &cancel).await.is_err(), "Turbo makes no score alone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `music-gen` engine that takes a recording makes a cover of it:
+    /// the recording goes with the request, and the song and the score
+    /// the engine heard in it come back. One that takes no recording
+    /// refuses, and a cover takes no score of the caller's.
+    #[tokio::test]
+    async fn a_music_gen_engine_makes_a_cover_of_a_recording() {
+        let engine = MockEngine::start().await;
+        let mut caps = yue2_music();
+        caps["audio_input"] = serde_json::json!(true);
+        caps["instrumental"] = serde_json::json!(true);
+        engine.set(Behavior { music: Some(caps), ..Behavior::default() });
+        let protocol = MusicEngine::Protocol(AiService::new(engine.client(), &engine.url, None));
+        let cancel = CancellationToken::new();
+        let dir = std::env::temp_dir().join(format!("ai-router-cover-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let recording = dir.join("recording.flac");
+        std::fs::write(&recording, b"fLaC-fake").unwrap();
+
+        let cover = MusicAskWire { lyrics: None, ..ask(Some(MusicPlan::Melody)) };
+        let id = protocol.start_cover(&recording, &cover, "key", &cancel).await.unwrap();
+        let done = protocol.await_done(&id, &cancel, |_| {}).await.unwrap();
+        let song = &done.songs[0];
+        assert!(song.audio.is_some() && song.score.is_some(), "the cover and the score heard in it");
+        assert_eq!(engine.last_audio("generate").unwrap(), b"fLaC-fake".to_vec());
+        assert!(engine.last_body("generate").unwrap()["lyrics"].is_null(), "an instrumental cover");
+        protocol.finish(&id).await;
+
+        let scored = MusicAskWire { score: Some("X:1\nK:C\nV: Vocal\nE2|".to_string()), ..cover.clone() };
+        assert!(protocol.start_cover(&recording, &scored, "key", &cancel).await.is_err(), "a cover takes no score");
+        engine.set(Behavior::default());
+        assert!(protocol.start_cover(&recording, &cover, "key", &cancel).await.is_err(), "no recording taken");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

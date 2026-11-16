@@ -428,7 +428,7 @@ curl -sS $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" -H "
 | --- | --- | --- | --- | --- |
 | `separation` | `separation` | `input.file_id` (音声か動画。先頭の 20 分を使う。超えると `warnings` に `truncated`) | `separation_model` (書かなければ先頭)・`stems` | stem ごとに `<stem>.wav` (か `.flac`) |
 | `music` | `music` | なし | `tags` (必須・2,000 字まで)・`lyrics` (16,000 字まで)・`duration` (秒。5〜行の上限)・`seed`・`plan` (`full`・`melody`・`off`)・`score` (64,000 字まで)・`only_score`・`candidates` (YuE2-Turbo だけ 2 まで) | `music-<n>.<ext>` と、楽譜があれば `score-<n>.abc` |
-| `cover` | `music` | `input.file_id` (音声か動画。先頭の 10 分) | `tags`・`lyrics` (どちらも必須)・`seed` | `music-1.flac` と楽譜 (YuE2-Turbo の行だけ) |
+| `cover` | `music` | `input.file_id` (音声か動画。先頭の 10 分) | `tags` (必須)・`lyrics` (YuE2-Turbo では必須。歌の無い曲を作れる music-gen の行は無しでもよい)・`seed` | `music-1.<ext>` と楽譜 |
 | `upscale` | `upscale` | `input.file_id` (画像) | `upscale_model` (`GET /v1/engines` の `upscale.models[].id`。書かなければ先頭) | `<元の名前>-x<倍率>.png` |
 | `video` | `video-gen` | `input.file_id` (画像。**任意**。あれば i2v、なければ t2v) | `prompt` (必須・2,000 字まで)・`steps` (4・6)・`frames` (56・73・90・107・124)・`res` (`640x352`・`704x384`・`864x480`・`1056x576`・`1344x768`)・`seed` | `video.webm` |
 | `mesh` | `mesh-gen` | `input.file_id` (画像。必須) | `format` (`glb`・`obj`)・`mc_resolution` (32〜320)・`remove_background`・`foreground_ratio` (0.5〜1.0) | `mesh.glb` か `mesh.obj` |
@@ -480,7 +480,7 @@ curl -sS $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" -H "
 | `unsupported_image` | `video` の先頭の画像が PNG・JPEG でない (画像を読む子が入っていない機械だけ) |
 | `unknown_upscale_model`・`unreadable_image`・`image_too_large`・`batch_not_supported`・`window_not_supported` | 高解像度化の要求が合わない |
 | `invalid_query`・`query_too_long`・`invalid_count`・`invalid_language`・`invalid_categories`・`invalid_time_range`・`invalid_domains`・`conflicting_domains`・`window_not_supported` | Web 検索の要求が使えない |
-| `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration` | 音楽・カバーの欄が、行のエンジンの取れないもの |
+| `invalid_tags`・`invalid_lyrics`・`lyrics_required`・`invalid_plan`・`plan_not_supported`・`invalid_score`・`score_not_supported`・`only_score_not_supported`・`invalid_candidates`・`candidates_not_supported`・`duration_required`・`duration_not_accepted`・`invalid_duration`・`audio_input_not_supported` | 音楽・カバーの欄が、行のエンジンの取れないもの |
 | `window_is_batch`・`window_model_mismatch`・`invalid_work` | 窓: `batch` でないクラスを言った・窓の行と違うモデルを呼んだ・`work` に `model` と `row` の両方か、どちらも無い |
 | `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` | 管理の API。理由は `error.detail` |
 

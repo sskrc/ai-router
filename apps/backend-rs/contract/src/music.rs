@@ -67,11 +67,16 @@ pub struct MusicCapabilities {
     /// It makes an instrumental when given no lyrics.
     #[serde(default)]
     pub instrumental: bool,
+    /// It takes a recording to make a song of (a cover): the recording is
+    /// transcribed and the piece follows its score.
+    #[serde(default)]
+    pub audio_input: bool,
 }
 
 impl MusicCapabilities {
     /// What YuE2-Turbo makes: YuE2's songs and scores, about six minutes at
-    /// the most (9,000 semantic tokens), lyrics required.
+    /// the most (9,000 semantic tokens), lyrics required. It makes covers of
+    /// a recording (its own `/v1/covers`), so it takes audio.
     pub fn yue2_turbo() -> Self {
         Self {
             length: MusicLength::Lyrics,
@@ -79,6 +84,7 @@ impl MusicCapabilities {
             score: Some(ScoreDialect::AbcYue2),
             plans: vec![MusicPlan::Full, MusicPlan::Melody, MusicPlan::Off],
             instrumental: false,
+            audio_input: true,
         }
     }
 
