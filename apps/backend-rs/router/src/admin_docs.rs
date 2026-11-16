@@ -78,6 +78,7 @@ const SOURCES: &[Source] = &[
     source!("backend-spec", "backends/openai.md"),
     source!("backend-spec", "backends/search.md"),
     source!("backend-spec", "backends/separator.md"),
+    source!("backend-spec", "backends/strata.md"),
     source!("backend-spec", "backends/triposr.md"),
     source!("backend-spec", "backends/tts-wrapper.md"),
     source!("backend-spec", "backends/whisper.md"),

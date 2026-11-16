@@ -22,7 +22,7 @@ pub enum Reach {
     Down,
 }
 
-/// What a kind of service, or a bundle, is doing as a whole.
+/// What a kind of service is doing as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
@@ -91,8 +91,6 @@ pub struct Capabilities {
     pub services: Vec<ServiceInfo>,
     #[serde(default)]
     pub rows: Vec<RowInfo>,
-    #[serde(default)]
-    pub bundles: Vec<BundleInfo>,
 }
 
 impl Capabilities {
@@ -210,36 +208,6 @@ pub struct RowInfo {
     pub max_parallel: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BundleInfo {
-    pub name: String,
-    /// What a menu shows: the bundle's label, else its name.
-    pub label: String,
-    pub state: Availability,
-    /// The rows of the bundle the token may use, and how many answer.
-    pub rows: usize,
-    pub up: usize,
-    /// One of those rows is on a hosted API: what is sent to the bundle may
-    /// leave the operator's network (a caller that hands a task on chooses by
-    /// it, as by a row's `external`).
-    pub external: bool,
-    /// What the bundle offers: the least of its usable rows' (`models::bundle_abilities`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_length: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub images: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<ThinkingSupport>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking_levels: Option<Vec<ThinkingLevel>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tools: Option<bool>,
-    /// Whether the compatible API runs the server tool `web_search` for the
-    /// bundle, as for a row ([`RowInfo::web_search`]), by what the bundle offers.
-    #[serde(default)]
-    pub web_search: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,8 +223,7 @@ mod tests {
             "services": [{"kind": "ocr", "state": "up", "rows": 1, "up": 1}, {"kind": "image-gen", "state": "unavailable", "rows": 0, "up": 0},
                          {"kind": "music", "state": "down", "rows": 1, "up": 0}],
             "rows": [{"id": "ocr", "service": "yomitoku", "kind": "ocr", "state": "up", "external": false},
-                     {"id": "yue", "service": "music-gen", "kind": "music", "state": "down", "external": false}],
-            "bundles": []
+                     {"id": "yue", "service": "music-gen", "kind": "music", "state": "down", "external": false}]
         }"#;
         let answer: Capabilities = serde_json::from_str(text).unwrap();
         assert!(answer.offers(ServiceKind::Ocr) && answer.answers(ServiceKind::Ocr));

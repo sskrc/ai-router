@@ -64,10 +64,10 @@ AI-Router の行の表 (AI-Router の管理画面で編集します) は `{servi
 
 同じモデルを複数の機械 (またはアカウント) で動かしているとき、その行の組は **AI-Router の束**にして、名前 1 つで出します。束は AI-Router の管理画面 (`/ui/` の「束」) で編集します (形と選び方は [ai-router.md](ai-router.md))。束を持つのは AI-Router だけで、呼び手は束の中の行を知りません (束の表が二重にならないように)。
 
-- 束の名前は、行の `id` と同じように、要求の `model` に書けます (`GET /v1/models` に、行の後ろに束も並びます)。呼び手の用途の割り当て (`ai_assignments`) のどの用途にも書けます。呼び手が束の中の行を知る必要はありません。
+- 束の名前は、行の `id` と同じように、要求の `model` に書けます (`GET /v1/models` に、行の後ろに束も並びます。束の中の行は並びません)。呼び手の用途の割り当て (`ai_assignments`) のどの用途にも書けます。呼び手が束の中の行を知る必要はありません。
 - **どの行が答えるか**: AI-Router が、要求の初め (窓・ジョブでは頼みごとの初め) に、落ちていない行から選びます。前に同じトークンが同じ束で使った行の枠が空いていればその行、空いていなければ枠が空いている行 ([ai-router.md](ai-router.md#束と行の選び方))。
-- **答えた行の記録**: 答えた行の `id` は、互換 API の応答の見出し `X-AI-Row` で呼び手に返ります ([ai-router.md の「拡張の見出し」](ai-router.md#拡張の見出し))。呼び手は、それを会話の記録に残して、次の要求の見出し `X-AI-Prefer-Row` に書けます。
-- **思考の署名**: Anthropic の行の思考は、それを作った行にだけ結び付きます。要求が束の別の行に移ると、AI-Router が前の思考を外して送ります。
+- **答えた行**: 答えた行は呼び手に返りません。会話は AI-Router が覚えて、同じ行に続けます ([ai-router.md](ai-router.md#束と行の選び方)。[bundle-is-one-model-2026-11-16.md](AI/prs/bundle-is-one-model-2026-11-16.md))。
+- **思考の署名**: Anthropic の行の思考は、それを作った行にだけ結び付きます。要求が束の別の行に移ると、AI-Router が前の思考を外して送ります (呼び手は何もしません)。
 
 読み上げ (`kokoro`)・音の分離 (`separator`)・画像生成 (`image-gen`)・音楽生成 (`music-gen`・`yue2-turbo`) は割り当てません。表にある行を全部使い、1 つも無いか、どの行も死活の巡回で落ちているときは、呼び手はその機能を出しません (まだ聞いていない行は届く側に数えます)。それより先に、AI-Router がそのエンジンを使えると答えていることが要ります (トークンの方針がその系統を挙げ、AI-Router の巡回が落ちていないと見ていること)。AI-Router に届かない間は、AI の機能はどれも出ません。ファイルの機能は止まりません ([ai-router.md](ai-router.md#アプリからつなぐ-ai-router-client))。行が複数あるときは、仕事ごとに次の順で 1 行を選びます (`ai_router_core::row_choice`。字幕の翻訳、音声・動画の文字起こし (whisper)、写真検索の検索語のベクトル (clip) も同じ): 接続が落ちていない行、同じグループで動いている仕事が少ない行、表の順。空いていれば表の先の行に行くので、モデルの読み込み直しは起きません。混んだときだけ次の行にあふれます。
 
@@ -230,7 +230,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 
 チャットは AI-Router のものではなく、別のプロダクト `sskrc/ai-chat` (チャットサーバー) のものです。ここにあったチャットの記述 (モデルの選び方・思考の深さ・確認のカード・ファイルのツール・生成の道具・声とカメラ・MCP・`http_request`・`create_simulation` ほか) は、チャットのリポジトリと、チャットを組み込むアプリ (RAG-System) の文書へ移しました (記録 [docs-cleanup-v2-2026-11-15.md](AI/prs/docs-cleanup-v2-2026-11-15.md))。AI-Router の側から見えるのは次だけです。
 
-- 互換 API: チャットサーバーは `POST /v1/messages` (Anthropic の形) で LLM の行を呼びます。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events`、応答の `X-AI-Row`) と、クラスの見出し `X-AI-Priority` が使えます ([ai-router.md の「POST /v1/chat/completions・POST /v1/messages」](ai-router.md#post-v1chatcompletionspost-v1messages))。
+- 互換 API: チャットサーバーは `POST /v1/messages` (Anthropic の形) で LLM の行を呼びます。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`) と、クラスの見出し `X-AI-Priority` が使えます ([ai-router.md の「POST /v1/chat/completions・POST /v1/messages」](ai-router.md#post-v1chatcompletionspost-v1messages))。
 - 道具が頼む API: 文字起こし・読み上げ・画像と音楽と動画とメッシュの生成・高解像度化・音の分離・Web 検索は、AI-Router のジョブと API です (`POST /v1/jobs`・`/v1/audio/*`・`/v1/images/generations`・`/v1/search`、仮置きのファイル `/v1/files`)。
 - 使えるもの: `GET /v1/capabilities` が答えます (モデル・サービスの死活・上限)。チャットのツールの一覧はチャットサーバーの `/v1/capabilities` が出します。
 - 行の欄: 思考の深さ (`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`)・画像 (`images`)・窓 (`context_length`) は、LLM の行の欄です (上の「エンドポイントとグループ」)。

@@ -83,7 +83,7 @@ export interface SavedEndpoints extends EndpointsAnswer {
 
 /** What `POST /admin/models/discover` asks: `row_id` borrows a saved row's key (for the row's own URL), `api_key` is a typed one. */
 export interface DiscoverRequest {
-  service: 'openai' | 'anthropic' | 'ollama'
+  service: 'openai' | 'anthropic' | 'strata' | 'ollama'
   url: string
   api_key?: string
   row_id?: string

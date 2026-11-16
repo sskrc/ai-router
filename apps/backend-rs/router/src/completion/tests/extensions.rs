@@ -1,8 +1,9 @@
-//! The three headers that extend the compatible API
+//! The headers that extend the compatible API
 //! (chat-product-split-2026-11-07.md R1 to R3): the end user's turn within the
-//! token's, the row a bundle keeps a conversation on, and the wait told in the
-//! stream. A request without them is served as before, and what they add to a
-//! stream is passed over by the families' own SDKs.
+//! token's and the wait told in the stream; and what a bundle keeps from the
+//! caller (bundle-is-one-model-2026-11-16.md): the row of a turn is neither told
+//! nor asked for. A request without them is served as before, and what they add
+//! to a stream is passed over by the families' own SDKs.
 
 use super::*;
 use crate::tokens::MAX_END_USER_CHARS;
@@ -205,88 +206,97 @@ fn thinking_request(model: &str, signature: &str) -> Value {
     body
 }
 
-fn row_of(headers: &HeaderMap) -> String {
-    headers.get("x-ai-row").unwrap().to_str().unwrap().to_string()
-}
-
 /// Whether the last request the row's server had carried a thought back.
 fn got_a_thought(fake: &Fake) -> bool {
     fake.requests().last().unwrap()["messages"][1]["content"].as_array().unwrap().iter().any(|block| block["type"] == "thinking")
 }
 
-/// A bundle's request goes to the row the caller names while it is up and
-/// free, else to another row, and a thought goes back only to the row that
-/// made it.
+/// Which of the two servers took what was sent since `before` (their counts of
+/// requests then). The caller is not told; the servers are.
+fn took(first: &Fake, second: &Fake, before: (usize, usize)) -> &'static str {
+    match (first.requests().len() - before.0, second.requests().len() - before.1) {
+        (1, 0) => "an1",
+        (0, 1) => "an2",
+        other => panic!("not one request to one row: {other:?}"),
+    }
+}
+
+fn counts(first: &Fake, second: &Fake) -> (usize, usize) {
+    (first.requests().len(), second.requests().len())
+}
+
+/// A bundle is one model to its caller: a reply says nothing of the row that
+/// made it, and the row cannot be asked for (the header is no extension: it is
+/// passed over). The bundle keeps its conversation on its own, and a thought
+/// goes back only to the row that made it.
 #[tokio::test]
-async fn a_bundle_takes_the_row_a_caller_names_while_it_can() {
+async fn a_bundle_does_not_tell_its_row_nor_take_one_asked_for() {
     let (env, first, second, second_url) = claude_bundle().await;
-    let prefer = |row: &'static str| [("x-ai-prefer-row", row)];
+    let before = counts(&first, &second);
+    let (status, headers, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an2")], thinking_request("claude", "SIG-2")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(took(&first, &second, before), "an1", "the bundle chooses; a name asked for is not one it knows");
+    assert!(headers.get("x-ai-row").is_none() && headers.get("x-ai-prefer-row").is_none(), "{headers:?}");
+    for hidden in ["an1", "an2", "hosted"] {
+        assert!(!format!("{headers:?} {body}").contains(hidden), "{hidden} is said: {headers:?} {body}");
+    }
+    assert!(second.requests().is_empty());
 
-    let (status, headers, body) = call(&env.app, &env.token, "/v1/messages", &prefer("an2"), thinking_request("claude", "SIG-2")).await;
-    assert_eq!((status, row_of(&headers).as_str()), (StatusCode::OK, "an2"), "named, though the bundle starts with an1: {body}");
-    assert_eq!(second.requests().last().unwrap()["messages"][1]["content"][0]["signature"], "SIG-2", "its thought goes back to it");
-
-    let held = env.state.serving.slots.acquire(&model_of(&env, "an2"), "someone", Duration::from_secs(1)).await.unwrap();
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/messages", &prefer("an2"), thinking_request("claude", "SIG-2")).await;
-    assert_eq!(row_of(&headers), "an1", "its slot is held");
-    assert!(!got_a_thought(&first), "the thought of another row is left out");
+    // The row of the bundle that made a thought answers it: the conversation stays on its row.
+    let held = env.state.serving.slots.acquire(&model_of(&env, "an1"), "someone", Duration::from_secs(1)).await.unwrap();
+    let before = counts(&first, &second);
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], thinking_request("claude", "SIG-2")).await;
+    assert_eq!(took(&first, &second, before), "an2", "its slot is held: {body}");
+    assert!(!got_a_thought(&second), "the row that answered before was an1: the thought is left out");
     drop(held);
+    let before = counts(&first, &second);
+    let (_, _, _) = call(&env.app, &env.token, "/v1/messages", &[], thinking_request("claude", "SIG-2")).await;
+    assert_eq!(took(&first, &second, before), "an2", "the row that answered last, while it is free");
+    assert!(got_a_thought(&second), "the row that made the thought gets it back");
 
     env.state.liveness.found("anthropic", &second_url, Reach::Down);
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/messages", &prefer("an2"), thinking_request("claude", "SIG-2")).await;
-    assert_eq!(row_of(&headers), "an1", "it is down");
+    let before = counts(&first, &second);
+    let (_, _, _) = call(&env.app, &env.token, "/v1/messages", &[], thinking_request("claude", "SIG-2")).await;
+    assert_eq!(took(&first, &second, before), "an1", "it is down");
     assert!(!got_a_thought(&first));
-    env.state.liveness.found("anthropic", &second_url, Reach::Up);
-
-    // A row named directly, with another as the one before: the thought stays behind.
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/messages", &prefer("an2"), thinking_request("an1", "SIG-2")).await;
-    assert_eq!(row_of(&headers), "an1");
-    assert!(!got_a_thought(&first));
-    let (_, _, _) = call(&env.app, &env.token, "/v1/messages", &prefer("an1"), thinking_request("an1", "SIG-1")).await;
-    assert!(got_a_thought(&first), "the row named is the row that made it");
-
-    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", " ")], thinking_request("claude", "SIG-1")).await;
-    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_prefer_row")));
 }
 
-/// A row the token may not use is as if none were named: the same row
-/// answers as for a name that is no row at all, and nothing says the row is
-/// there.
+/// A row a bundle holds is the bundle's: asked for by name it is as no row at
+/// all, so nothing says the bundle has more than one.
 #[tokio::test]
-async fn a_row_the_token_may_not_use_is_not_named_back() {
+async fn a_row_a_bundle_holds_is_not_a_name() {
     let (env, first, second, _) = claude_bundle().await;
-    let mut answers = Vec::new();
-    for named in ["hosted", "nobody"] {
-        let (status, headers, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", named)], thinking_request("claude", "SIG-X")).await;
-        assert_eq!(status, StatusCode::OK, "{named}: {body}");
-        let said = format!("{headers:?} {body}");
-        assert!(!said.contains(named), "{named} is said back: {said}");
-        answers.push(row_of(&headers));
-        assert!(!got_a_thought(if row_of(&headers) == "an1" { &first } else { &second }), "a thought goes to no row but its own");
+    for named in ["an1", "an2", "hosted", "nobody"] {
+        let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], request_in(Dialect::Anthropic, named, false)).await;
+        assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "{named}: {body}");
     }
-    assert_eq!(answers[0], answers[1], "the hosted row and a name that is no row are told apart by nothing");
-    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], request_in(Dialect::Anthropic, "hosted", false)).await;
-    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "as it is by name");
+    assert!(first.requests().is_empty() && second.requests().is_empty());
 }
 
-/// Each end user's conversation keeps to its own row when nothing names one.
+/// Each end user's conversation keeps to its own row.
 #[tokio::test]
 async fn each_end_users_row_is_remembered_apart() {
-    let (env, ..) = claude_bundle().await;
-    let ask = |user: &'static str, named: Option<&'static str>| {
+    let (env, first, second, _) = claude_bundle().await;
+    let ask = |user: &'static str| {
         let (app, token) = (env.app.clone(), env.token.clone());
-        async move {
-            let mut headers = vec![("x-ai-end-user", user)];
-            if let Some(row) = named {
-                headers.push(("x-ai-prefer-row", row));
-            }
-            row_of(&call(&app, &token, "/v1/messages", &headers, request_in(Dialect::Anthropic, "claude", false)).await.1)
-        }
+        async move { call(&app, &token, "/v1/messages", &[("x-ai-end-user", user)], request_in(Dialect::Anthropic, "claude", false)).await }
     };
-    assert_eq!(ask("alice", Some("an2")).await, "an2");
-    assert_eq!(ask("bob", None).await, "an1", "the bundle's first");
-    assert_eq!(ask("alice", None).await, "an2", "alice's row, not the last the token used");
-    assert_eq!(ask("bob", None).await, "an1");
+    let served = |before: (usize, usize)| took(&first, &second, before);
+    // Alice's first turn lands on an2 because an1 is busy; the bundle keeps her there.
+    let held = env.state.serving.slots.acquire(&model_of(&env, "an1"), "someone", Duration::from_secs(1)).await.unwrap();
+    let before = counts(&first, &second);
+    ask("alice").await;
+    assert_eq!(served(before), "an2");
+    drop(held);
+    let before = counts(&first, &second);
+    ask("bob").await;
+    assert_eq!(served(before), "an1", "the bundle's first");
+    let before = counts(&first, &second);
+    ask("alice").await;
+    assert_eq!(served(before), "an2", "alice's row, not the last the token used");
+    let before = counts(&first, &second);
+    ask("bob").await;
+    assert_eq!(served(before), "an1");
 }
 
 /// The row is remembered once it has answered: a request refused before the
@@ -294,25 +304,27 @@ async fn each_end_users_row_is_remembered_apart() {
 /// was.
 #[tokio::test]
 async fn a_request_refused_before_the_call_is_not_remembered() {
-    let (env, ..) = claude_bundle().await;
-    let ask = |named: Option<&'static str>, body: Value, path: &'static str| {
+    let (env, first, second, _) = claude_bundle().await;
+    let ask = |body: Value, path: &'static str| {
         let (app, token) = (env.app.clone(), env.token.clone());
-        async move {
-            let mut headers = vec![("x-ai-end-user", "alice")];
-            if let Some(row) = named {
-                headers.push(("x-ai-prefer-row", row));
-            }
-            call(&app, &token, path, &headers, body).await
-        }
+        async move { call(&app, &token, path, &[("x-ai-end-user", "alice")], body).await }
     };
-    let (status, headers, _) = ask(Some("an2"), request_in(Dialect::Anthropic, "claude", false), "/v1/messages").await;
-    assert_eq!((status, row_of(&headers).as_str()), (StatusCode::OK, "an2"));
+    let held = env.state.serving.slots.acquire(&model_of(&env, "an1"), "someone", Duration::from_secs(1)).await.unwrap();
+    let before = counts(&first, &second);
+    let (status, ..) = ask(request_in(Dialect::Anthropic, "claude", false), "/v1/messages").await;
+    assert_eq!((status, took(&first, &second, before)), (StatusCode::OK, "an2"));
+    drop(held);
+
+    // an2 is busy, so the request is given to an1 and refused there.
+    let busy = env.state.serving.slots.acquire(&model_of(&env, "an2"), "someone", Duration::from_secs(1)).await.unwrap();
     let mut cannot = request_in(Dialect::OpenAi, "claude", false);
     cannot["response_format"] = json!({"type": "json_object"});
-    let (status, _, body) = ask(Some("an1"), cannot, "/v1/chat/completions").await;
+    let (status, _, body) = ask(cannot, "/v1/chat/completions").await;
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("response_format_not_supported")));
-    let (_, headers, _) = ask(None, request_in(Dialect::Anthropic, "claude", false), "/v1/messages").await;
-    assert_eq!(row_of(&headers), "an2", "the refused request to an1 was not remembered");
+    drop(busy);
+    let before = counts(&first, &second);
+    ask(request_in(Dialect::Anthropic, "claude", false), "/v1/messages").await;
+    assert_eq!(took(&first, &second, before), "an2", "the refused request to an1 was not remembered");
 }
 
 /// What one token names for its end users fills its own memory of rows, never
@@ -458,7 +470,7 @@ async fn a_wait_is_told_in_the_stream_only_to_a_caller_that_asks() {
             tokio::time::sleep(Duration::from_millis(300)).await;
             drop(held);
             let (status, headers, body) = running.await.unwrap();
-            assert_eq!((status, row_of(&headers).as_str()), (StatusCode::OK, "oa"), "{dialect:?}: the row is said before the first byte");
+            assert_eq!((status, headers.get("x-ai-class").is_some()), (StatusCode::OK, true), "{dialect:?}: the class is said before the first byte");
             let notices = wait_notices(dialect, &body);
             if asks {
                 assert_eq!(notices.first(), Some(&json!({"type": "ai_router_wait", "ahead": 0, "done": false})), "{dialect:?}: {body}");
@@ -572,7 +584,7 @@ async fn a_request_without_the_headers_is_served_as_before() {
     for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
         for stream in [false, true] {
             let (status, headers, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, "oa", stream)).await;
-            assert_eq!((status, row_of(&headers).as_str()), (StatusCode::OK, "oa"), "{dialect:?} {stream}: {body}");
+            assert_eq!((status, headers.get("x-ai-class").is_some()), (StatusCode::OK, true), "{dialect:?} {stream}: {body}");
             assert_eq!(answer_of(dialect, stream, &body).0, "hello");
             assert!(!body.contains("ai_router_wait") && !body.lines().any(|line| line.starts_with(':')), "{body}");
             if stream {

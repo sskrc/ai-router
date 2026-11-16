@@ -29,6 +29,15 @@
 //!   the embedding model is a model like the others, loaded when used and
 //!   unloaded for another (embedding-not-resident-2026-11-15.md).
 //!
+//! - What an LLM server says it holds, besides an Ollama's `/api/ps`: Strata's
+//!   `GET /health` (`loaded`, and the one model it serves) and a llama-server in
+//!   router mode's `GET /models` (each model's `status`) say which of their rows'
+//!   models are loaded ([`follow_resident`]). A model said loaded is added to the
+//!   table, so that another model of the group unloads it; one said not loaded
+//!   leaves it; a server that does not say or does not answer changes nothing. They
+//!   say no size, so their group loads one model at a time unless a size is known
+//!   (strata-and-router-resident-2026-11-16.md).
+//!
 //! - A service that says it is not loaded (its own idle time unloaded the
 //!   model, which the arbiter's table does not otherwise hear of) has its model
 //!   taken out of the table, unless someone uses it or used it since the status
@@ -44,7 +53,7 @@ use ai_router_core::arbiter::gpu::GpuGroups;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu};
 use ai_router_core::gpu_memory::{self, GpuMemory};
-use llm_wire::llm::LlmHttp;
+use llm_wire::llm::{LlmHttp, Resident};
 use llm_wire::ollama::{same_model, Ollama};
 use ai_router_core::ai_service_client::AiService;
 use ai_router_core::arbiter::models::ModelKey;
@@ -115,6 +124,57 @@ struct Said {
     read_at: Instant,
 }
 
+/// What the server of an LLM row (not an Ollama, whose `/api/ps` is read apart) says it
+/// holds, as the table's word on the row's model ([`LlmServer::resident`]): loaded, not
+/// loaded, or nothing (a server that does not say, or did not answer in a way that
+/// says; the table then keeps what it had). One server is asked once a round, for all
+/// its rows. A server that serves one model under a name of its own (Strata) is the
+/// row's when the names are the same, or when the row is the only one at its URL (the
+/// row's name is the admin's); if several rows share it and none has its name, none is
+/// taken to be unloaded.
+async fn follow_resident(row: &AiEndpoint, rows: &[AiEndpoint], http: &LlmHttp, residents: &mut HashMap<(String, String), (Resident, Instant)>, said: &mut HashMap<ModelKey, Said>) {
+    let model = row.model.as_deref().map(str::trim).unwrap_or_default();
+    if model.is_empty() {
+        return;
+    }
+    let Some(server) = row.llm_server(http) else { return };
+    let id = (row.service.clone(), row.url.clone());
+    if !residents.contains_key(&id) {
+        // Before the question: what was used after this moment is not in the answer.
+        let read_at = Instant::now();
+        let resident = server.resident(ASK_TIMEOUT).await;
+        residents.insert(id.clone(), (resident, read_at));
+    }
+    let (resident, read_at) = &residents[&id];
+    let key = endpoint_key(row);
+    let (loaded, unsure) = match resident {
+        Resident::NoSay => return,
+        Resident::Unreachable => (false, true),
+        Resident::Models { loaded, single: false } => (loaded.iter().any(|name| name == model), false),
+        Resident::Models { loaded, single: true } if loaded.is_empty() => (false, false),
+        Resident::Models { loaded, single: true } => {
+            let siblings = || rows.iter().filter(|other| other.service == row.service && other.url == row.url && other.is_llm() && other.model.as_deref().is_some_and(|name| !name.trim().is_empty()));
+            let named = siblings().any(|other| loaded.iter().any(|name| Some(name.as_str()) == other.model.as_deref().map(str::trim)));
+            if loaded.iter().any(|name| name == model) {
+                (true, false)
+            } else if named {
+                // Another row's model is the one loaded.
+                (false, false)
+            } else if siblings().count() == 1 {
+                // The only row at its URL: the loaded model is its, under the server's name.
+                (true, false)
+            } else {
+                // The name is no row's and several rows could be it: none is said to be unloaded.
+                (false, true)
+            }
+        }
+    };
+    let entry = said.entry(key).or_insert(Said { loaded: false, unsure: false, read_at: *read_at });
+    entry.read_at = entry.read_at.min(*read_at);
+    entry.loaded |= loaded;
+    entry.unsure |= unsure;
+}
+
 /// Ask the servers of `rows` what their loaded models take, and tell the
 /// arbiter. A server that does not answer, or does not say, tells nothing.
 ///
@@ -133,11 +193,19 @@ pub async fn measure(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp) -> Ve
 pub async fn measure_seen(gpu: &GpuGroups, rows: &[AiEndpoint], http: &LlmHttp, seen: &mut Seen) -> Vec<ModelKey> {
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut said: HashMap<ModelKey, Said> = HashMap::new();
+    let mut residents: HashMap<(String, String), (Resident, Instant)> = HashMap::new();
     let mut sizeless: Vec<ModelKey> = Vec::new();
     for row in rows.iter().filter(|row| row_takes_gpu(row)) {
         if row.is_llm() {
+            // A server that says what it holds (Strata's `/health`, a llama-server in router
+            // mode's `/models`) tells the table which of its rows' models are loaded; it is
+            // asked once for all its rows. No size: no such server says it.
+            if row.service != "ollama" {
+                follow_resident(row, rows, http, &mut residents, &mut said).await;
+                continue;
+            }
             // One Ollama is asked once, for all its rows.
-            if row.service != "ollama" || !asked.insert(row.url.clone()) {
+            if !asked.insert(row.url.clone()) {
                 continue;
             }
             let ollama = Ollama::new(http.ai.clone(), &row.url, row.api_key_to_send().as_deref());
@@ -469,6 +537,121 @@ mod tests {
         assert!(loaded_then_measured(table(&up)).await, "one row says it is loaded: the model is");
         assert!(!loaded_then_measured(table(&down_too)).await, "every row says it is not: it is forgotten");
         assert!(loaded_then_measured(table("http://127.0.0.1:9")).await, "one row did not answer: not forgotten");
+    }
+
+    async fn health_says(loaded: bool, model: &'static str) -> String {
+        serve(Router::new().route("/health", get(move || async move { Json(json!({"status": "ok", "service": "strata", "model": model, "loaded": loaded})) }))).await
+    }
+
+    /// A Strata and a llama-server in router mode say what they hold (`GET /health`,
+    /// each model's `status` of `GET /models`), and the table follows: a model said
+    /// loaded is added (the router restarted, or nobody here asked for the load), so
+    /// that another model of the group unloads it; one said not loaded leaves; a
+    /// server that does not say, or does not answer, changes nothing.
+    #[tokio::test]
+    async fn strata_and_a_router_say_what_they_hold_and_the_table_follows() {
+        let new_gpu = gpu;
+        use ai_router_core::ai_service_client::mock_llama_router::MockLlamaRouter;
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
+        // Strata serves one model under its own name; the row is the admin's name for it.
+        let strata = health_says(true, "qwen-x").await;
+        let table = rows(&json!([{"service": "strata", "url": strata, "id": "s", "group": "V100", "model": "Qwen (mine)"}]).to_string());
+        let gpu = new_gpu();
+        measure(gpu, &table, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])), "Strata says it holds a model, and it is the row's alone");
+        assert_eq!(gpu.snapshot()[0].models[0].users, 0, "idle");
+        // Not loaded: it leaves.
+        let table = rows(&json!([{"service": "strata", "url": health_says(false, "qwen-x").await, "id": "s", "group": "V100", "model": "Qwen (mine)"}]).to_string());
+        measure(gpu, &table, &http).await;
+        assert!(!gpu.is_loaded(&endpoint_key(&table[0])), "it said it holds none");
+
+        // Two rows at one Strata: the one named as the server names it is loaded, the other is not;
+        // a name that is neither's says nothing of either.
+        let url = health_says(true, "b").await;
+        let two = rows(&json!([
+            {"service": "strata", "url": url, "id": "a", "group": "V100", "model": "a"},
+            {"service": "strata", "url": url, "id": "b", "group": "V100", "model": "b"}
+        ]).to_string());
+        let gpu = new_gpu();
+        measure(gpu, &two, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&two[1])) && !gpu.is_loaded(&endpoint_key(&two[0])));
+        let url = health_says(true, "c").await;
+        let strangers = rows(&json!([
+            {"service": "strata", "url": url, "id": "a", "group": "V100", "model": "a"},
+            {"service": "strata", "url": url, "id": "b", "group": "V100", "model": "b"}
+        ]).to_string());
+        let gpu = new_gpu();
+        drop(gpu.use_model(&endpoint_key(&strangers[0]), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &strangers, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&strangers[0])) && !gpu.is_loaded(&endpoint_key(&strangers[1])), "the one that was used stays: the server's name is no row's");
+
+        // A llama-server in router mode: each model's own `status`.
+        let router = MockLlamaRouter::start(&[("m1", "loaded"), ("m2", "unloaded"), ("m3", "loading")], "").await;
+        let rows3 = rows(&json!([
+            {"service": "openai", "url": format!("{}/v1", router.url), "id": "r1", "group": "V100", "model": "m1", "router_mode": true},
+            {"service": "openai", "url": format!("{}/v1", router.url), "id": "r2", "group": "V100", "model": "m2", "router_mode": true},
+            {"service": "openai", "url": format!("{}/v1", router.url), "id": "r3", "group": "V100", "model": "m3", "router_mode": true}
+        ]).to_string());
+        let gpu = new_gpu();
+        drop(gpu.use_model(&endpoint_key(&rows3[1]), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &rows3, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&rows3[0])) && gpu.is_loaded(&endpoint_key(&rows3[2])), "loaded and loading are held");
+        assert!(!gpu.is_loaded(&endpoint_key(&rows3[1])), "unloaded: it leaves");
+
+        // Not a router (no `status`), not told it is one, or not answering: nothing is learned.
+        let single = MockLlamaRouter::start(&[("m", "loaded")], "").await;
+        single.set(ai_router_core::ai_service_client::mock_llama_router::LlamaBehavior { single_model: true, ..Default::default() });
+        for row in [
+            json!({"service": "openai", "url": format!("{}/v1", single.url), "id": "x", "group": "V100", "model": "m", "router_mode": true}),
+            json!({"service": "openai", "url": format!("{}/v1", router.url), "id": "y", "group": "V100", "model": "m1"}),
+            json!({"service": "strata", "url": "http://127.0.0.1:9", "id": "z", "group": "V100", "model": "m"}),
+        ] {
+            let table = rows(&json!([row]).to_string());
+            let gpu = new_gpu();
+            measure(gpu, &table, &http).await;
+            assert!(!gpu.is_loaded(&endpoint_key(&table[0])), "{}", table[0].id.as_deref().unwrap());
+        }
+        // One that did not answer does not forget a model the table holds.
+        let table = rows(&json!([{"service": "strata", "url": "http://127.0.0.1:9", "id": "z", "group": "V100", "model": "m"}]).to_string());
+        let gpu = new_gpu();
+        drop(gpu.use_model(&endpoint_key(&table[0]), LeaseClass::Interactive, Duration::ZERO).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        measure(gpu, &table, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])), "a server that is down is not taken for one that let go");
+    }
+
+    /// The case that was missed: a Strata that holds a model the router did not load (it
+    /// restarted since), in the group of another model. The round puts it in the table;
+    /// the call of the other model then has the arbiter unload it, through Strata's own
+    /// `POST /v1/unload`.
+    #[tokio::test]
+    async fn another_model_of_the_group_unloads_the_strata_the_round_found() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::Arc;
+        let (loaded, unloads) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(0)));
+        let (l1, l2, u) = (loaded.clone(), loaded.clone(), unloads.clone());
+        let strata = serve(
+            Router::new()
+                .route("/health", get(move || { let loaded = l1.clone(); async move { Json(json!({"service": "strata", "model": "qwen-x", "loaded": loaded.load(Ordering::SeqCst)})) } }))
+                .route("/v1/unload", axum::routing::post(move || { let (loaded, unloads) = (l2.clone(), u.clone()); async move { unloads.fetch_add(1, Ordering::SeqCst); loaded.store(false, Ordering::SeqCst); Json(json!({"unloaded": true})) } })),
+        )
+        .await;
+        let table = rows(&json!([
+            {"service": "strata", "url": strata, "id": "s", "group": "V100", "model": "qwen-x"},
+            {"service": "openai", "url": "http://127.0.0.1:9/v1", "id": "g", "group": "V100", "model": "gemma", "router_mode": true}
+        ]).to_string());
+        let http = ai_router_core::http::Clients::new().unwrap().llm();
+        let gpu = gpu();
+        let shared = table.clone();
+        gpu.set_evictor(ai_router_core::gpu_group::EndpointEvictor::new(http.clone(), move || shared.clone()));
+        measure(gpu, &table, &http).await;
+        assert!(gpu.is_loaded(&endpoint_key(&table[0])));
+        let used = gpu.use_model(&endpoint_key(&table[1]), LeaseClass::Interactive, Duration::from_secs(5)).await.expect("the room is made");
+        assert_eq!(unloads.load(Ordering::SeqCst), 1, "Strata was asked to let go");
+        assert!(!loaded.load(Ordering::SeqCst) && !gpu.is_loaded(&endpoint_key(&table[0])) && gpu.is_loaded(&endpoint_key(&table[1])));
+        drop(used);
     }
 
     /// A model its service says is loaded, with no row in the table (the router

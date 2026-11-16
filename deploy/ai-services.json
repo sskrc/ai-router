@@ -4,6 +4,7 @@
     { "name": "ollama", "family": "llm", "runtime": "ollama", "unit": "ollama", "install": "INSTALL_OLLAMA", "port": 11434, "model": "gemma4:e4b" },
     { "name": "openai", "family": "llm" },
     { "name": "anthropic", "family": "llm" },
+    { "name": "strata", "family": "llm" },
     { "name": "whisper", "family": "whisper", "runtime": "whisper", "unit": "ai-whisper", "install": "INSTALL_AI_WHISPER", "port": 8604 },
     { "name": "yomitoku", "family": "ai-worker", "runtime": "ai-worker", "unit": "ai-yomitoku", "install": "INSTALL_AI_YOMITOKU", "port": 8601 },
     { "name": "face", "family": "ai-worker", "runtime": "ai-worker", "unit": "ai-face", "install": "INSTALL_AI_FACE", "port": 8602 },

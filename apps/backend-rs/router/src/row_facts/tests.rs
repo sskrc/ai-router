@@ -109,6 +109,11 @@ impl Servers {
             row("ollama", self.down.url.clone(), "down", json!({"context_length": 1024})),
             // Up, but its model missing: the row's alone.
             row("ollama", self.lacking.url.clone(), "missing", json!({"context_length": 3000})),
+            // The rows the bundles hold: the same servers, and rows of their own, for the rows
+            // a bundle holds are not models a caller can ask about.
+            row("ollama", self.ollama.url.clone(), "auto-in", json!({})),
+            row("openai", format!("{}/v1", self.llama.url), "llama-in", json!({"images": true, "context_length": 1000})),
+            row("openai", format!("{}/v1", self.plain.url), "plain-in", json!({"images": true, "context_length": 2048})),
         ])
     }
 }
@@ -118,7 +123,7 @@ const POLICY: &str = r#"{"models": ["*"], "services": ["llm"], "external_provide
 async fn env(servers: &Servers) -> (Env, String) {
     let env = Env::new(servers.table());
     let table = crate::endpoints::load(&env.db).unwrap();
-    let bundles = json!([{"id": "pair", "members": ["auto", "llama"]}, {"id": "mixed", "members": ["auto", "plain"]}]);
+    let bundles = json!([{"id": "pair", "members": ["auto-in", "llama-in"]}, {"id": "mixed", "members": ["auto-in", "plain-in"]}]);
     crate::bundles::replace(&env.db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
     let token = env.token("app", POLICY);
     (env, token)
@@ -155,9 +160,9 @@ async fn the_rows_offer_what_their_servers_said_in_both_answers() {
         .map(|(server, name)| (name, server.asked()))
         .collect();
     let asked = |name: &str| heard.iter().find(|(of, _)| *of == name).unwrap().1.clone();
-    assert_eq!(asked("ollama"), ["POST /api/show", "POST /api/show"], "a show per model, and no pull, no chat, no load");
-    assert_eq!(asked("llama"), ["GET /props"]);
-    assert_eq!(asked("plain"), ["GET /props"]);
+    assert_eq!(asked("ollama"), ["POST /api/show", "POST /api/show", "POST /api/show"], "a show per row, the bundle's too, and no pull, no chat, no load");
+    assert_eq!(asked("llama"), ["GET /props", "GET /props"], "the row's, and the bundle's");
+    assert_eq!(asked("plain"), ["GET /props", "GET /props"]);
     assert_eq!(asked("anthropic"), ["GET /v1/models/claude-x"]);
     assert!(asked("down").is_empty(), "a server found down is not asked");
     assert_eq!(asked("lacking"), ["POST /api/show"], "a missing model is not pulled");
@@ -179,12 +184,16 @@ async fn the_rows_offer_what_their_servers_said_in_both_answers() {
     for (id, offers) in &expected {
         assert_eq!(&row(id), offers, "{id} in /v1/models");
         let in_capabilities = match *id {
-            "pair" | "mixed" => offered(by_id(&capabilities["bundles"], "name", id)),
             _ => offered(by_id(&capabilities["rows"], "id", id)),
         };
         assert_eq!(&in_capabilities, offers, "{id} in /v1/capabilities");
     }
     assert_eq!(by_id(&models["data"], "id", "down")["state"], "down");
+    // A bundle is one model: its rows are in neither answer.
+    for held in ["auto-in", "llama-in", "plain-in"] {
+        assert!(models["data"].as_array().unwrap().iter().all(|entry| entry["id"] != held), "{held} in /v1/models");
+        assert!(capabilities["rows"].as_array().unwrap().iter().all(|entry| entry["id"] != held), "{held} in /v1/capabilities");
+    }
 
     // The answers asked no server.
     for _ in 0..3 {
@@ -297,9 +306,12 @@ async fn an_image_goes_where_the_models_say_images_go() {
         row(&blind.url, "blind", json!(true)),
         row(&silent.url, "silent", json!(false)),
         row(&silent.url, "unsaid", Value::Null),
+        // What the bundles hold: rows no caller names.
+        row(&seeing.url, "seeing-in", json!(false)),
+        row(&blind.url, "blind-in", json!(true)),
     ]));
     let table = crate::endpoints::load(&env.db).unwrap();
-    let bundles = json!([{"id": "seers", "members": ["seeing"]}, {"id": "blinds", "members": ["blind"]}]);
+    let bundles = json!([{"id": "seers", "members": ["seeing-in"]}, {"id": "blinds", "members": ["blind-in"]}]);
     crate::bundles::replace(&env.db, &crate::bundles::parse(&bundles.to_string(), &table).unwrap()).unwrap();
     let token = env.token("app", POLICY);
     let refused = (400, "images_not_supported".to_string());

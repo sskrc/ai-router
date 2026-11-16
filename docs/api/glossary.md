@@ -23,8 +23,8 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | 系統 (`services` / `kind`) | 仕事の種類。`llm`・`embedding`・`whisper` (文字起こし)・`ocr`・`faces`・`clip`・`tts` (読み上げ)・`separation` (音源の分離)・`upscale` (高解像度化)・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` の 14。トークンの方針が挙げた系統だけ呼べる | 使える機能 (「チャット (LLM)」「文字起こし」「画像の生成」など) | 方針の `services`・`/v1/capabilities` の `services[].kind` |
 | 行 (row) | エンドポイントの表の 1 行。「ある種類のバックエンドの、ある URL の、(LLM なら) ある 1 モデル」。`id` を持つ。LLM は **1 行 = 1 モデル** | バックエンド (チャット用は 1 台のサーバーのカードに、モデルごとの行が並ぶ) | `/admin/endpoints`・`/v1/capabilities` の `rows[]` |
 | 行の id | 行の識別子。チャットの `model`・窓の `work.row`・埋め込みの `model` に書く。無ければ種類・URL・モデルから決まる | バックエンドの id | 同上 |
-| 束 (bundle) | 同じモデルを動かす複数の LLM の行を、1 つの名前にまとめたもの。呼び手は束の名前を `model` に書き、AI-Router が空いている行を選ぶ | モデルのまとめ | `/admin/bundles`・`GET /v1/models` の `kind: "bundle"` |
-| モデル (`/v1/models` の項目) | 呼び手が `model` に書ける名前。LLM の行 (`kind: "row"`) と束 (`kind: "bundle"`) | 使えるモデル | `GET /v1/models` |
+| 束 (bundle) | 同じモデルを動かす複数の LLM の行を、1 つの名前にまとめたもの。呼び手は束の名前を `model` に書き、AI-Router が空いている行を選ぶ | モデルのまとめ | `/admin/bundles` (呼び手には 1 つのモデルに見える。`GET /v1/models`・`/v1/capabilities` の `rows[]` では行と同じ形) |
+| モデル (`/v1/models` の項目) | 呼び手が `model` に書ける名前。どの束にも持たれていない LLM の行と、束 (見分ける欄は無い)。束が持つ行の名前は書けない | 使えるモデル | `GET /v1/models` |
 | `external` | 公開 API (OpenAI・Anthropic・公開ホスト) の行か (束ならどれかが)。真なら、送った内容が運用者のネットワークの外へ出る。トークンの `external_providers` が必要 | 外部サービス (「外部サービスも使える」) | `/v1/models`・`/v1/capabilities` |
 | 死活 (`state`) | `up` (答える)・`down` (落ちている)・`unknown` (まだ見ていない)・`unavailable` (使える行が無い)。15 秒ごとの巡回の結果。**モデルが載っているかとは別** | 状態: 稼働中・応答なし・未確認。モデルが載っているかは別に「GPU に載っている / 載っていない」 | 同上 |
 | クラス (`interactive`・`user_job`・`batch`) | 要求の急ぎの度合い。順に高い。`interactive` は人が画面で待つ、`user_job` は人が頼んで待つジョブ、`batch` は裏の処理 (窓の下だけ) | 優先度: 対話・ユーザーの作業・バックグラウンド処理 (最高の優先度・指定がないときの優先度) | `X-AI-Priority`・`priority`・方針の `default_class`・`max_class` |
@@ -38,7 +38,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | `file_id` | 預けたファイルの id (`file_…`)。ジョブの `input`・文字起こしや OCR の欄に書く | 画面には出ない | `/v1/files` ほか |
 | 思考 (`thinking`)・深さ (`thinking_levels`) | モデルが答える前に考えるか (`toggle` 切れる・`always` 切れない・`none` 考えない)と、選べる深さ (`minimal`〜`max`) | 考える機能 (Thinking)・考える深さ (Effort) | `/v1/models` |
 | 能力 (`images`・`tools`・`context_length`) | モデルが画像を読めるか・ツールを呼べるか・入力の長さの上限。無い欄は「分からない」 | 画像入力・一度に扱える長さ (コンテキスト長) | `/v1/models` |
-| 拡張の見出し | AI-Router が足した `X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events` (要求) と `X-AI-Row`・`X-AI-Class`・`X-AI-Ignored` (応答) | 画面には出ない | [reference.md](reference.md#15-ヘッダ一覧) |
+| 拡張の見出し | AI-Router が足した `X-AI-End-User`・`X-AI-Wait-Events` (要求) と `X-AI-Class`・`X-AI-Ignored` (応答。`X-AI-Row` は埋め込みと AI サービスだけ) | 画面には出ない | [reference.md](reference.md#15-ヘッダ一覧) |
 | `X-AI-End-User` | 1 つのトークンで多くの利用者を中継する呼び手が、利用者の名を言う。行の枠の順番を利用者ごとに回す | 画面には出ない | チャット |
 | `error.code` | エラーの判断に使う値。文ではなく、`message` も同じ文字列 | 画面では、code ごとの説明の文に置き換える (知らない code は「予期しないエラー」。router の詳しい理由は文の下に添える) | [reference.md](reference.md#4-エラー-code-一覧) |
 | capabilities | そのトークンで使えるものの答え (系統・行・束・上限) | 画面には出ない | `GET /v1/capabilities` |
@@ -49,7 +49,7 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | API の語 | 意味 | 画面では | 出てくる場所 |
 | --- | --- | --- | --- |
 | エンドポイントの表 | 行の一覧全体。`router.db` に置く。管理画面と CLI が編集する | バックエンドの一覧 | `/admin/endpoints` |
-| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 16。**系統 (14) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 (「使える機能」とは別の軸) | 行の `service` |
+| 種類 (`service`) | 行の種類。`ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 17。**系統 (14) とは別の軸**: 種類がエンジンの名前で、系統が仕事の種類 | 種類 (「使える機能」とは別の軸) | 行の `service` |
 | ファミリー (`family`) | 種類が話す約束 (プロトコル) の名前。画面には出ない | 画面には出ない | `deploy/ai-services.json` |
 | グループ (`group`) | 同じ GPU (物理リソース) を共有する行の名札。グループの量と、載せるモデルの大きさが分かれば、予算に入るだけ同じグループに一緒に載る。分からなければ 1 つずつ載る | GPU | 行の `group`・`GET /admin/arbiter` |
 | 順番待ち (アービター) | GPU の割り振りの係。どのグループにどのモデルを載せるか・下ろすか・窓を出すかを決める | ダッシュボードの「GPU」 | `GET /admin/arbiter` |

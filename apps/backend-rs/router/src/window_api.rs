@@ -93,11 +93,13 @@ fn resolve_model(state: &AppState, token: &str, target: Target) -> Result<Resolv
     Ok(Resolved { work: Work { key: llm_key(&row), row: row.id.clone(), takes_gpu: takes_gpu(&row.url) }, max_parallel: row.max_parallel })
 }
 
-fn resolve_row(state: &AppState, policy: &crate::policy::Policy, rows: &[AiEndpoint], id: &str) -> Result<Resolved, ApiError> {
+fn resolve_row(state: &AppState, policy: &crate::policy::Policy, rows: &[AiEndpoint], bundles: &[ai_router_core::llm_bundles::ModelBundle], id: &str) -> Result<Resolved, ApiError> {
+    // A row a bundle holds is the bundle's: it is no name of a window either.
+    let held = models::held_by_a_bundle(bundles);
     let row = rows
         .iter()
         .find(|row| row.id.as_deref() == Some(id))
-        .filter(|row| policy.allows_row(row))
+        .filter(|row| policy.allows_row(row) && !held.contains(id))
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     if state.liveness.reach_of(&row.service, &row.url) == Reach::Down {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_down").retry_after(5));
@@ -124,27 +126,30 @@ pub async fn open(State(state): State<AppState>, Extension(principal): Extension
         return Err(ApiError::new(StatusCode::FORBIDDEN, "class_not_allowed"));
     }
     let (rows, bundles) = load_tables(&state).await?;
-    let resolved = match (request.work.model.as_deref(), request.work.row.as_deref()) {
+    let (resolved, shown) = match (request.work.model.as_deref(), request.work.row.as_deref()) {
         (Some(name), None) => {
             let target = models::resolve(policy, &rows, &bundles, name).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
-            resolve_model(&state, &token.id, target)?
+            let shown = target.name().to_string();
+            (resolve_model(&state, &token.id, target)?, shown)
         }
-        (None, Some(id)) => resolve_row(&state, policy, &rows, id)?,
+        (None, Some(id)) => (resolve_row(&state, policy, &rows, &bundles, id)?, id.to_string()),
         _ => return Err(invalid("invalid_work")),
     };
     let max_in_flight = resolved.max_parallel.min(policy.concurrency.batch as usize).max(1);
     let ask = Ask { pending: request.pending, oldest_age_seconds: request.oldest_age_seconds };
     let wait = Duration::from_secs(request.wait_seconds.unwrap_or(MAX_WAIT.as_secs())).min(MAX_WAIT);
     match state.serving.windows.open(&token.id, &resolved.work, ask, max_in_flight, wait).await {
-        Some(granted) => Ok(Json(window_json(&granted)).into_response()),
+        Some(granted) => Ok(Json(window_json(&granted, &shown)).into_response()),
         None => Ok(StatusCode::NO_CONTENT.into_response()),
     }
 }
 
-fn window_json(granted: &Granted) -> Value {
+/// `shown`: what the window is for as the caller named it. A bundle's window
+/// says the bundle, not the row it was given.
+fn window_json(granted: &Granted, shown: &str) -> Value {
     json!({
         "window_id": granted.id,
-        "row": granted.row,
+        "row": shown,
         "class": "batch",
         "max_in_flight": granted.max_in_flight,
         "lease_seconds": granted.lease_seconds,

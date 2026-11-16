@@ -108,6 +108,7 @@ AI-Router の `openai` の行 1 つは、サーバー 1 つの**モデル 1 つ*
 
   本体に `default_generation_settings` が無ければ、llama-server の `/props` とは見ません (200 でも)。`/props` に答えるサーバーは、思考の送り方が `chat_template_kwargs` と見なされます (行の `thinking_wire` が先)。
 - **下ろす**: 普通の OpenAI 互換のサーバーには何も送りません (モデルは常駐のまま)。行が `router_mode` のときだけ、llama-server の router mode の `POST {root}/models/unload` を送ります。
+- **載っているモデル (GPU のグループの調停)**: 行が `router_mode` のとき、AI-Router は 10 秒ごとに `GET {root}/models` の各モデルの `status` (`loaded`・`loading` は載っている) を読み、調停の表に反映します。載っているモデルは表に入り (再起動のあとや、AI-Router を通さずに読み込んだ場合も)、同じグループの別のモデルを呼ぶと下ろされます。`status` が無い (単体のサーバー)・答えない・`router_mode` でない行は、何も反映しません。大きさは言わないので、グループは 1 つずつ載せます。
 
   ```bash
   # 一覧: data[].status.value が loaded か loading ならメモリにある

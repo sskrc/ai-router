@@ -22,7 +22,7 @@ export interface Server {
 }
 
 /** The kinds a model list can be fetched for (`POST /admin/models/discover`'s `service`). */
-export const DISCOVERABLE: readonly DiscoverRequest['service'][] = ['openai', 'anthropic', 'ollama'];
+export const DISCOVERABLE: readonly DiscoverRequest['service'][] = ['openai', 'anthropic', 'strata', 'ollama'];
 
 export const isDiscoverable = (service: string): service is DiscoverRequest['service'] => (DISCOVERABLE as readonly string[]).includes(service);
 
@@ -245,7 +245,7 @@ export function serversNeedingKey(rows: readonly BackendRow[], servers: readonly
 export function canUnloadRow(row: BackendRow, saved: readonly BackendRow[]): boolean {
     const before = saved.find((one) => one.id !== undefined && one.id === row.id);
     if (!before || !row.model) return false;
-    const unloads = (one: BackendRow) => one.service === 'ollama' || (one.service === 'openai' && one.router_mode === true);
+    const unloads = (one: BackendRow) => one.service === 'ollama' || one.service === 'strata' || (one.service === 'openai' && one.router_mode === true);
     return unloads(row) && unloads(before) && before.url === row.url && before.model === row.model && before.service === row.service;
 }
 
@@ -337,6 +337,7 @@ export function suggestedGroup(kind: AiServiceKind | undefined, url: string, gro
 export const keyHintKey = (service: string, url: string): string => {
     if (service === 'openai') return isLocalAddress(url) ? 'rowEditor.apiKey.hintOpenAiLocal' : 'rowEditor.apiKey.hintOpenAiPublic';
     if (service === 'anthropic') return 'rowEditor.apiKey.hintAnthropic';
+    if (service === 'strata') return 'rowEditor.apiKey.hintStrata';
     return 'rowEditor.apiKey.hint';
 };
 

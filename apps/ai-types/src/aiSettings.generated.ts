@@ -189,7 +189,7 @@ thinking_levels: Array<ThinkingLevel>,
 url_example: string, model_example?: string, };
 
 /** The services an endpoint row may name (`deploy/ai-services.json`). */
-export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'embedding'] as const;
+export const AI_ENDPOINT_SERVICES = ['ollama', 'openai', 'anthropic', 'strata', 'whisper', 'yomitoku', 'face', 'clip', 'kokoro', 'separator', 'image-gen', 'music-gen', 'yue2-turbo', 'tts-wrapper', 'triposr', 'hyperflow', 'embedding'] as const;
 
 export type AiServiceName = (typeof AI_ENDPOINT_SERVICES)[number];
 
@@ -286,6 +286,35 @@ export const AI_SERVICE_TRAITS: ServiceTraits[] = [
     ],
     "url_example": "https://api.anthropic.com",
     "model_example": "claude-sonnet-4-6"
+  },
+  {
+    "service": "strata",
+    "family": "llm",
+    "fields": [
+      "model",
+      "label",
+      "context_length",
+      "images",
+      "thinking",
+      "thinking_level",
+      "thinking_levels",
+      "thinking_wire",
+      "max_parallel"
+    ],
+    "can_pull": false,
+    "can_unload": true,
+    "default_group": "cloud",
+    "thinking_wires": [
+      "disabled",
+      "budget_tokens"
+    ],
+    "thinking_levels": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "url_example": "http://127.0.0.1:8080",
+    "model_example": "qwen3.8-flash-next-gsq-rco-iq3_xxs"
   },
   {
     "service": "whisper",

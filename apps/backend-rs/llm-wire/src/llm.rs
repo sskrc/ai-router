@@ -45,6 +45,11 @@ pub enum LlmProvider {
     OpenAi,
     /// Anthropic's Messages API (`POST /v1/messages`).
     Anthropic,
+    /// Strata, a model server of another machine that speaks Anthropic's
+    /// Messages API as `Anthropic` does (the same wire, the same fields) and has
+    /// a command of its own that lets go of its model (`POST /v1/unload`,
+    /// [`crate::strata`]).
+    Strata,
 }
 
 impl LlmProvider {
@@ -55,6 +60,7 @@ impl LlmProvider {
             "ollama" => Some(Self::Ollama),
             "openai" => Some(Self::OpenAi),
             "anthropic" => Some(Self::Anthropic),
+            "strata" => Some(Self::Strata),
             _ => None,
         }
     }
@@ -65,15 +71,23 @@ impl LlmProvider {
             Self::Ollama => "ollama",
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
+            Self::Strata => "strata",
         }
+    }
+
+    /// Whether the family's server is spoken to in Anthropic's Messages API
+    /// (`anthropic_compat`): Anthropic's, and Strata's, which copies it.
+    pub fn speaks_anthropic(self) -> bool {
+        matches!(self, Self::Anthropic | Self::Strata)
     }
 
     /// Whether a row of the family is, unless its operator says otherwise, a
     /// hosted API, which holds no device of the caller's: an OpenAI-compatible
-    /// or an Anthropic server may be a cloud's, an Ollama is the caller's own.
-    /// A local llama-server that does sit on a GPU is the operator's to say.
+    /// or an Anthropic server may be a cloud's, Strata is on a machine of its
+    /// own, an Ollama is the caller's own. A local llama-server that does sit on
+    /// a GPU is the operator's to say.
     pub fn hosted_by_default(self) -> bool {
-        matches!(self, Self::OpenAi | Self::Anthropic)
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Strata)
     }
 
     /// Whether a row of the family may be a `llama-server` in router mode, which
@@ -91,13 +105,16 @@ impl LlmProvider {
             Self::Ollama => &[],
             Self::OpenAi => &[ThinkingWire::ReasoningEffort, ThinkingWire::ChatTemplateKwargs, ThinkingWire::ChatTemplateEffort, ThinkingWire::ReasoningBudget],
             Self::Anthropic => &[ThinkingWire::Disabled, ThinkingWire::BetweenTools, ThinkingWire::BudgetTokens],
+            // Off is always `disabled`; on is the depth alone, or a budget in the depth's band.
+            Self::Strata => &[ThinkingWire::Disabled, ThinkingWire::BudgetTokens],
         }
     }
 
     /// The depths the family's API takes, shallow to deep
     /// (thinking-levels-all-2026-10-24.md): Ollama's `think` low to high;
     /// OpenAI's `reasoning_effort` minimal to xhigh (its off, `none`, is not
-    /// a depth); Anthropic's `output_config.effort` low to max. Which of
+    /// a depth); Anthropic's `output_config.effort` low to max; Strata's low to
+    /// high. Which of
     /// them a model takes is the admin's choice on its row.
     pub fn thinking_levels(self) -> &'static [ThinkingLevel] {
         use ThinkingLevel::*;
@@ -105,6 +122,8 @@ impl LlmProvider {
             Self::Ollama => &[Low, Medium, High],
             Self::OpenAi => &[Minimal, Low, Medium, High, Xhigh],
             Self::Anthropic => &[Low, Medium, High, Xhigh, Max],
+            // Strata's levels are none, low, medium and high (none is off, not a depth).
+            Self::Strata => &[Low, Medium, High],
         }
     }
 
@@ -129,7 +148,7 @@ impl LlmProvider {
     /// (chat-features-2026-10-22.md T, decision 9), so a row of it has no
     /// temperature and a call's are left out ([`Self::check_call`]).
     pub fn takes_sampling(self) -> bool {
-        !matches!(self, Self::Anthropic)
+        !self.speaks_anthropic()
     }
 
     /// What a call's options (`CallOptions`) mean to the family: the fields
@@ -144,7 +163,7 @@ impl LlmProvider {
                 // Ollama has no way to force a tool.
                 (Self::Ollama, CallField::ToolChoice) => check.unsupported.push(field),
                 // Anthropic takes a schema, not "any JSON object".
-                (Self::Anthropic, CallField::ResponseFormat) if !matches!(options.response_format, Some(llm_call::ResponseFormat::JsonSchema { .. })) => {
+                (Self::Anthropic | Self::Strata, CallField::ResponseFormat) if !matches!(options.response_format, Some(llm_call::ResponseFormat::JsonSchema { .. })) => {
                     check.unsupported.push(field)
                 }
                 _ => {}
@@ -160,6 +179,7 @@ impl LlmProvider {
             Self::Ollama => format!("http://127.0.0.1:{}", port.unwrap_or(11434)),
             Self::OpenAi => "http://127.0.0.1:8080/v1".to_string(),
             Self::Anthropic => "https://api.anthropic.com".to_string(),
+            Self::Strata => "http://127.0.0.1:8080".to_string(),
         }
     }
 
@@ -169,6 +189,7 @@ impl LlmProvider {
             Self::Ollama => "gemma4:e4b",
             Self::OpenAi => "gpt-5-mini / qwen3-vl-2b",
             Self::Anthropic => "claude-sonnet-4-6",
+            Self::Strata => "qwen3.8-flash-next-gsq-rco-iq3_xxs",
         }
     }
 
@@ -177,18 +198,20 @@ impl LlmProvider {
         matches!(self, Self::Ollama)
     }
 
-    /// Whether the server lets go of a model when told ([`LlmClient::unload`]).
+    /// Whether the server lets go of a model when told ([`LlmServer::release`]):
+    /// Ollama's `keep_alive: 0`, Strata's `POST /v1/unload`.
     pub fn unloads(self) -> bool {
-        matches!(self, Self::Ollama)
+        matches!(self, Self::Ollama | Self::Strata)
     }
 
     /// The environment variable the family's own SDKs take a key from, which
     /// a caller may take a row's key from when the row has none; `None` for a
-    /// family whose rows have no fallback (an Ollama's key is its row's only).
+    /// family whose rows have no fallback (an Ollama's and a Strata's key is its
+    /// row's only).
     /// The wire itself reads no environment.
     pub fn api_key_env(self) -> Option<&'static str> {
         match self {
-            Self::Ollama => None,
+            Self::Ollama | Self::Strata => None,
             Self::OpenAi => Some("OPENAI_API_KEY"),
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
         }
@@ -215,6 +238,9 @@ pub struct LlmServer {
     /// The server is a llama-server in router mode, which is asked to unload
     /// a model ([`Self::with_router_mode`]); an OpenAI-compatible row's word.
     router_mode: bool,
+    /// The server is Strata: Anthropic's wire, and a way to let go of its model
+    /// ([`crate::strata`]).
+    strata: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -252,12 +278,12 @@ impl LlmServer {
                 http: http.external.clone(),
                 endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
             },
-            LlmProvider::Anthropic => Wire::Anthropic {
+            LlmProvider::Anthropic | LlmProvider::Strata => Wire::Anthropic {
                 http: http.external.clone(),
                 endpoint: oai::Endpoint { base_url: url.trim().trim_end_matches('/').to_string(), api_key },
             },
         };
-        Self { wire, router_mode: false }
+        Self { wire, router_mode: false, strata: provider == LlmProvider::Strata }
     }
 
     /// Say the server is a llama-server in router mode (the row's
@@ -375,6 +401,45 @@ impl LlmServer {
         }
     }
 
+    /// The models the server holds in memory, for the arbiter's table to follow
+    /// (`GET /health` of Strata; `GET /models` of a llama-server in router mode, the
+    /// `status` of each model). The servers that do not say, say [`Resident::NoSay`].
+    pub async fn resident(&self, timeout: Duration) -> Resident {
+        match &self.wire {
+            Wire::Anthropic { http, endpoint } if self.strata => match crate::strata::health(http, endpoint, timeout).await {
+                Err(()) => Resident::Unreachable,
+                Ok(health) => match health.loaded {
+                    None => Resident::NoSay,
+                    Some(loaded) => Resident::Models { loaded: if loaded { health.model.into_iter().collect() } else { Vec::new() }, single: true },
+                },
+            },
+            Wire::OpenAi { http, endpoint } if self.router_mode => {
+                let root = oai::Endpoint { base_url: endpoint.server_root(), api_key: endpoint.api_key.clone() };
+                let listed = match oai::request(http, reqwest::Method::GET, &root, "models").timeout(timeout).send().await {
+                    Ok(response) if response.status().is_success() => crate::http::read_json_capped(response, crate::http::AI_STATUS_MAX_BYTES).await.ok(),
+                    _ => None,
+                };
+                let Some(listed) = listed else { return Resident::Unreachable };
+                let ids: Vec<&str> = listed.get("data").and_then(Value::as_array).into_iter().flatten().filter_map(|entry| entry.get("id").and_then(Value::as_str)).collect();
+                let mut loaded = Vec::new();
+                for id in &ids {
+                    match oai::router_model_held(&listed, id) {
+                        // No `status`: a single-model server, which has no word on it.
+                        None => return Resident::NoSay,
+                        Some(true) => loaded.push(id.to_string()),
+                        Some(false) => {}
+                    }
+                }
+                if ids.is_empty() {
+                    Resident::NoSay
+                } else {
+                    Resident::Models { loaded, single: false }
+                }
+            }
+            _ => Resident::NoSay,
+        }
+    }
+
     /// Unload one model of the server and wait until it has gone (Ollama,
     /// `keep_alive: 0`; a llama-server in router mode, `POST /models/unload`
     /// and `GET /models`); any other OpenAI-compatible server keeps its model,
@@ -414,9 +479,24 @@ impl LlmServer {
                     RouterUnload::StillLoaded => Release::StillLoaded,
                 }
             }
+            Wire::Anthropic { http, endpoint } if self.strata => crate::strata::unload(http, endpoint, crate::strata::UNLOAD_CHECKS, crate::strata::UNLOAD_PAUSE).await,
             Wire::OpenAi { .. } | Wire::Anthropic { .. } => Release::NoWay,
         }
     }
+}
+
+/// What a server says is in its memory ([`LlmServer::resident`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resident {
+    /// The server does not say (an Anthropic or OpenAI-compatible server that is not a
+    /// router, Ollama, whose `/api/ps` is read elsewhere): nothing is learned of it.
+    NoSay,
+    /// It did not answer, or answered in a way that is no word on it.
+    Unreachable,
+    /// The models in memory, by the server's names. `single`: the server serves
+    /// one model and names it as it knows it (Strata), which a row may have named
+    /// otherwise; a router names every model it lists.
+    Models { loaded: Vec<String>, single: bool },
 }
 
 /// One model a server lists ([`LlmServer::list_models`]).
@@ -451,7 +531,8 @@ pub enum Release {
     NotARouter,
     /// The server's list of models did not answer.
     Unlisted,
-    /// The router refused the unload with this status.
+    /// The server refused the unload with this status (a router's, or Strata's
+    /// `409` while it is busy).
     Refused(StatusCode),
     /// The model was still held after every check.
     StillLoaded,
@@ -1040,7 +1121,8 @@ impl LlmClient {
                     // The row's window is what the operator chose to spend; the model's is its limit.
                     context_length: self.row.context_length.or_else(|| info.as_ref().and_then(ant::info_context_length)),
                     // Today's models think by default; one that can stop is the admin's `toggle`.
-                    thinking: ThinkingFacts { support: Some(ThinkingSupport::Always), wire: None },
+                    // Strata's can all stop (`thinking: disabled`), and think at its `high` unasked.
+                    thinking: ThinkingFacts { support: Some(if self.server.strata { ThinkingSupport::Toggle } else { ThinkingSupport::Always }), wire: None },
                     tools: None,
                 })
             }
@@ -1269,7 +1351,11 @@ impl LlmClient {
             }
             Wire::Anthropic { http, endpoint } => {
                 let mut body = ant::build_chat_body_as(&ant::ChatBody { model, row: &self.row.id, messages, tools, max_tokens: None, stream }, &self.drafted, self.system_messages);
-                ant::apply_thinking(&mut body, thinking, wire);
+                if self.server.strata {
+                    ant::apply_thinking_strata(&mut body, thinking, wire);
+                } else {
+                    ant::apply_thinking(&mut body, thinking, wire);
+                }
                 llm_call::apply_anthropic(&self.options, &mut body, tools.is_some_and(|tools| !tools.is_empty()));
                 let mut call = ant::MessageCall {
                     timeout: Some(crate::http::INFERENCE_REQUEST_TIMEOUT),
@@ -2272,8 +2358,9 @@ mod tests {
         assert_eq!(LlmProvider::of("ollama"), Some(LlmProvider::Ollama));
         assert_eq!(LlmProvider::of("openai"), Some(LlmProvider::OpenAi));
         assert_eq!(LlmProvider::of("anthropic"), Some(LlmProvider::Anthropic));
+        assert_eq!(LlmProvider::of("strata"), Some(LlmProvider::Strata));
         assert_eq!(LlmProvider::of("whisper"), None);
-        for provider in [LlmProvider::Ollama, LlmProvider::OpenAi, LlmProvider::Anthropic] {
+        for provider in [LlmProvider::Ollama, LlmProvider::OpenAi, LlmProvider::Anthropic, LlmProvider::Strata] {
             assert_eq!(LlmProvider::of(provider.as_str()), Some(provider));
         }
     }
@@ -2282,7 +2369,7 @@ mod tests {
     /// endpoint), whichever family; that there is one is.
     #[test]
     fn a_rows_key_is_not_in_its_debug() {
-        for service in ["ollama", "openai", "anthropic"] {
+        for service in ["ollama", "openai", "anthropic", "strata"] {
             let row = row(json!({"service": service, "url": "http://127.0.0.1:9", "model": "m", "api_key": "sk-secret-1"}));
             for shown in [format!("{row:?}"), format!("{:?}", LlmClient::new(&row, &http()))] {
                 assert!(!shown.contains("sk-secret-1") && shown.contains("[redacted]"), "{service}: {shown}");
@@ -2932,6 +3019,84 @@ mod tests {
         let no_place = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "x"}], "has_more": true})) }));
         let url = serve(no_place).await;
         assert_eq!(server(LlmProvider::Anthropic, &url, None).list_models().await.unwrap().models.len(), 1);
+    }
+
+    /// A Strata server: Anthropic's wire, and its own `GET /health` (`loaded`) and
+    /// `POST /v1/unload` (`{}` as `application/json`, with the row's key as a
+    /// bearer, `409` while busy). A model that is not loaded is sent no unload; one
+    /// that is, is sent one, and is read again until `/health` says it has gone.
+    #[tokio::test]
+    async fn a_strata_row_unloads_through_its_own_command() {
+        use axum::routing::{get, post};
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::Arc;
+        #[derive(Clone)]
+        struct Strata {
+            loaded: Arc<AtomicBool>,
+            busy: Arc<AtomicBool>,
+            never_goes: Arc<AtomicBool>,
+            unloads: Arc<AtomicU32>,
+            seen: Arc<std::sync::Mutex<Vec<(Option<String>, Option<String>, Value)>>>,
+        }
+        let state = Strata { loaded: Arc::new(AtomicBool::new(true)), busy: Arc::new(AtomicBool::new(false)), never_goes: Arc::new(AtomicBool::new(false)), unloads: Arc::new(AtomicU32::new(0)), seen: Arc::default() };
+        let app = axum::Router::new()
+            .route("/health", get(|axum::extract::State(strata): axum::extract::State<Strata>| async move { axum::Json(json!({"status": "ok", "service": "strata", "loaded": strata.loaded.load(Ordering::SeqCst)})) }))
+            .route(
+                "/v1/unload",
+                post(|axum::extract::State(strata): axum::extract::State<Strata>, headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+                    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                    strata.seen.lock().unwrap().push((header("authorization"), header("content-type"), serde_json::from_slice(&body).unwrap_or(Value::Null)));
+                    strata.unloads.fetch_add(1, Ordering::SeqCst);
+                    if strata.busy.load(Ordering::SeqCst) {
+                        return (axum::http::StatusCode::CONFLICT, axum::Json(json!({"error": {"message": "busy"}})));
+                    }
+                    if !strata.never_goes.load(Ordering::SeqCst) {
+                        strata.loaded.store(false, Ordering::SeqCst);
+                    }
+                    (axum::http::StatusCode::OK, axum::Json(json!({"unloaded": true})))
+                }),
+            )
+            .with_state(state.clone());
+        let url = serve(app).await;
+        let strata = |url: &str| LlmServer::new(LlmProvider::Strata, url, Some("sk-strata-1".to_string()), &http());
+        let wire_of = |server: &LlmServer| match &server.wire {
+            Wire::Anthropic { http, endpoint } => (http.clone(), endpoint.clone()),
+            _ => unreachable!("Strata is spoken to as Anthropic is"),
+        };
+        assert!(LlmProvider::Strata.unloads() && LlmProvider::Strata.speaks_anthropic() && LlmProvider::of("strata") == Some(LlmProvider::Strata));
+        assert!(!LlmProvider::Anthropic.unloads() && server(LlmProvider::Anthropic, &url, None).release("m").await == Release::NoWay, "an Anthropic row has no way to let go");
+
+        // Busy: refused with the status, and the model stays.
+        state.busy.store(true, Ordering::SeqCst);
+        assert_eq!(strata(&url).release("m").await, Release::Refused(StatusCode::CONFLICT));
+        assert!(state.loaded.load(Ordering::SeqCst));
+
+        // Accepted but never gone: the checks end in `StillLoaded`.
+        state.busy.store(false, Ordering::SeqCst);
+        state.never_goes.store(true, Ordering::SeqCst);
+        let (client, endpoint) = wire_of(&strata(&url));
+        assert_eq!(crate::strata::unload(&client, &endpoint, 3, Duration::from_millis(1)).await, Release::StillLoaded);
+
+        // The ordinary case: one unload, `{}` as JSON with the bearer, then gone.
+        state.never_goes.store(false, Ordering::SeqCst);
+        state.unloads.store(0, Ordering::SeqCst);
+        state.seen.lock().unwrap().clear();
+        assert_eq!(strata(&url).release("m").await, Release::Gone);
+        assert_eq!(state.unloads.load(Ordering::SeqCst), 1);
+        let seen = state.seen.lock().unwrap().clone();
+        assert_eq!(seen[0].0.as_deref(), Some("Bearer sk-strata-1"));
+        assert_eq!(seen[0].1.as_deref(), Some("application/json"));
+        assert_eq!(seen[0].2, json!({}));
+
+        // Already gone: nothing is sent. A `/v1` on the row's URL is the same server.
+        assert_eq!(strata(&format!("{url}/v1")).release("m").await, Release::Gone);
+        assert_eq!(state.unloads.load(Ordering::SeqCst), 1, "a model that is not loaded is sent no unload");
+
+        // A server that does not answer is not "gone".
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        assert_eq!(strata(&format!("http://{address}")).release("m").await, Release::Unlisted);
     }
 
     /// Ollama's list is `models[].name` of `/api/tags`; which of them are in

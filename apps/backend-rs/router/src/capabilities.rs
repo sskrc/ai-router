@@ -7,13 +7,13 @@
 //! a URL, a group or a key.
 
 // The answer's types are the client's: the router writes them, the app reads them.
-pub use ai_router_client::capabilities::{Availability, BundleInfo, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo};
+pub use ai_router_client::capabilities::{Availability, Capabilities, RouterInfo, RowInfo, ServiceInfo, TokenInfo};
 use ai_router_client::Reach;
 use crate::liveness::Snapshot;
 use crate::policy::ServiceKind;
 use crate::row_facts::Heard;
 use crate::tokens::TokenRecord;
-use ai_router_core::config::{llm_models, row_reach, AiEndpoint, RowReach};
+use ai_router_core::config::{llm_models, row_reach, AiEndpoint, LlmModel, RowReach};
 use ai_router_core::llm_bundles::ModelBundle;
 
 fn availability(rows: usize, up: usize, unknown: usize) -> Availability {
@@ -43,8 +43,11 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         )
     };
 
+    // A bundle is one model to the caller: the rows it holds are not listed, and
+    // it is listed as a row (its entry of `/v1/models`, as a row's).
+    let held = crate::models::held_by_a_bundle(bundles);
     let mut listed = Vec::new();
-    for row in rows.iter().filter(|row| policy.allows_row(row)) {
+    for row in rows.iter().filter(|row| policy.allows_row(row) && !row.id.as_deref().is_some_and(|id| held.contains(id))) {
         let kind = ServiceKind::of_service(&row.service).expect("a row the policy allows has a kind");
         let (state, latency_ms) = reach(row);
         let llm = row.is_llm();
@@ -73,6 +76,48 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         ));
     }
 
+    // A bundle is named in the policy; the rows in it are checked for the
+    // hosted-API rule only, not by their own ids.
+    if policy.allows_service(ServiceKind::Llm) {
+        let models = llm_models(rows);
+        for bundle in bundles.iter().filter(|bundle| policy.lists(&bundle.id)) {
+            let usable: Vec<_> = bundle.rows(&models).into_iter().filter(|row| policy.allows_url(&row.url)).collect();
+            let Some(first) = usable.first() else { continue };
+            let heard_of = |row: &LlmModel| health_of(row.provider.as_str(), &row.url);
+            let states: Vec<Reach> = usable.iter().map(|row| heard_of(row).map_or(Reach::Unknown, |health| health.state)).collect();
+            let state = if states.contains(&Reach::Up) {
+                Reach::Up
+            } else if states.contains(&Reach::Unknown) {
+                Reach::Unknown
+            } else {
+                Reach::Down
+            };
+            let latency_ms = usable.iter().filter_map(|row| heard_of(row).filter(|health| health.state == Reach::Up).and_then(|health| health.latency_ms)).min();
+            let least = crate::models::bundle_abilities(&usable, heard);
+            listed.push((
+                ServiceKind::Llm,
+                state,
+                RowInfo {
+                    id: bundle.id.clone(),
+                    service: first.provider.as_str().to_string(),
+                    kind: ServiceKind::Llm,
+                    state,
+                    external: crate::models::reaches_out(&usable),
+                    latency_ms,
+                    model: Some(first.model.clone()),
+                    label: Some(bundle.display_label().to_string()),
+                    context_length: least.as_ref().and_then(|least| least.window),
+                    images: least.as_ref().and_then(|least| least.images),
+                    thinking: least.as_ref().and_then(|least| least.thinking),
+                    tools: least.as_ref().and_then(|least| least.tools),
+                    web_search: Some(crate::models::runs_web_search(policy, search.is_some(), least.as_ref())),
+                    thinking_levels: least.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
+                    max_parallel: Some(usable.iter().map(|row| row.max_parallel as u32).sum()),
+                },
+            ));
+        }
+    }
+
     let services = ServiceKind::ALL
         .into_iter()
         .filter(|kind| policy.allows_service(*kind))
@@ -88,39 +133,6 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
             ServiceInfo { kind, state: availability(rows, up, unknown), rows, up }
         })
         .collect();
-
-    // A bundle is named in the policy; the rows in it are checked for the
-    // hosted-API rule only, not by their own ids.
-    let bundles = if policy.allows_service(ServiceKind::Llm) {
-        let models = llm_models(rows);
-        bundles
-            .iter()
-            .filter(|bundle| policy.lists(&bundle.id))
-            .map(|bundle| {
-                let usable: Vec<_> = bundle.rows(&models).into_iter().filter(|row| policy.allows_url(&row.url)).collect();
-                let states: Vec<Reach> = usable.iter().map(|row| health_of(row.provider.as_str(), &row.url).map_or(Reach::Unknown, |health| health.state)).collect();
-                let (count, up, unknown) = count(&states);
-                let least = crate::models::bundle_abilities(&usable, heard);
-                BundleInfo {
-                    name: bundle.id.clone(),
-                    label: bundle.display_label().to_string(),
-                    state: availability(count, up, unknown),
-                    rows: count,
-                    up,
-                    external: crate::models::reaches_out(&usable),
-                    context_length: least.as_ref().and_then(|least| least.window),
-                    images: least.as_ref().and_then(|least| least.images),
-                    thinking: least.as_ref().and_then(|least| least.thinking),
-                    tools: least.as_ref().and_then(|least| least.tools),
-                    web_search: crate::models::runs_web_search(policy, search.is_some(), least.as_ref()),
-                    thinking_levels: least.map(|least| least.thinking_levels).filter(|levels| !levels.is_empty()),
-                }
-            })
-            .filter(|bundle| bundle.rows > 0)
-            .collect()
-    } else {
-        Vec::new()
-    };
 
     Capabilities {
         router: RouterInfo { version: env!("CARGO_PKG_VERSION").to_string(), public_url: public_url.map(str::to_string), checked_at: liveness.checked_at },
@@ -138,7 +150,6 @@ pub fn build(token: &TokenRecord, rows: &[AiEndpoint], bundles: &[ModelBundle], 
         },
         services,
         rows: listed.into_iter().map(|(_, _, row)| row).collect(),
-        bundles,
     }
 }
 
@@ -151,6 +162,7 @@ mod tests {
     const TABLE: &str = r#"[
         {"service": "ollama", "url": "http://127.0.0.1:11434", "model": "gemma4", "id": "local", "context_length": 32768, "images": true, "api_key": "KEY-1", "group": "gpu1"},
         {"service": "openai", "url": "https://api.openai.com/v1", "model": "gpt-x", "id": "cloud", "api_key": "KEY-2", "group": "cloud"},
+        {"service": "ollama", "url": "http://127.0.0.1:11435", "model": "solo-model", "id": "solo", "label": "Solo", "group": "gpu2"},
         {"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "gpu1"},
         {"service": "face", "url": "http://127.0.0.1:8602", "id": "faces", "group": "gpu1"}
     ]"#;
@@ -178,28 +190,30 @@ mod tests {
     #[test]
     fn the_answer_is_cut_to_the_policy() {
         let everything = built(r#"{"models": ["*"], "services": ["llm", "ocr", "faces"], "external_providers": true}"#);
-        assert_eq!(ids(&everything), ["local", "cloud", "ocr", "faces"]);
-        assert_eq!(everything["bundles"][0]["name"], "gemma");
-        assert_eq!(everything["bundles"][0]["rows"], 2);
-        assert_eq!(everything["bundles"][0]["up"], 1);
-        assert_eq!(everything["bundles"][0]["state"], "up");
-        assert_eq!(everything["bundles"][0]["external"], true, "one of its rows is a hosted API");
+        // The bundle is one row to the caller; the rows it holds are not listed.
+        assert_eq!(ids(&everything), ["solo", "ocr", "faces", "gemma"]);
+        let gemma = &everything["rows"][3];
+        assert_eq!((gemma["kind"].as_str(), gemma["state"].as_str(), gemma["external"].as_bool()), (Some("llm"), Some("up"), Some(true)), "one of its rows is a hosted API");
+        assert_eq!(gemma["label"], "gemma");
+        assert_eq!(gemma["max_parallel"], 2, "what its rows take at once, together");
+        assert!(everything.get("bundles").is_none());
+        let keys = |row: &serde_json::Value| row.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys(gemma), keys(&everything["rows"][0]), "shaped as a row of the same kind is");
+        let llm = everything["services"].as_array().unwrap().iter().find(|service| service["kind"] == "llm").unwrap();
+        assert_eq!((llm["rows"].as_u64(), llm["up"].as_u64()), (Some(2), Some(1)), "a bundle counts as one: the solo row is not asked yet, the bundle answers");
 
         let local = built(r#"{"models": ["*"], "services": ["llm"]}"#);
-        assert_eq!(ids(&local), ["local"], "no hosted API without external_providers, no OCR without the kind");
-        assert_eq!(local["bundles"][0]["rows"], 1, "the bundle's hosted row is left out of it too");
-        assert_eq!(local["bundles"][0]["external"], false, "and with it what could leave the network");
+        assert_eq!(ids(&local), ["solo", "gemma"], "no OCR without the kind");
+        assert_eq!(local["rows"][1]["external"], false, "the bundle's hosted row is left out of it, and with it what could leave the network");
 
         let by_id = built(r#"{"models": ["ocr"], "services": ["llm", "ocr"]}"#);
-        assert_eq!(ids(&by_id), ["ocr"]);
-        assert!(by_id["bundles"].as_array().unwrap().is_empty(), "a bundle is not listed in the policy's models");
+        assert_eq!(ids(&by_id), ["ocr"], "a bundle is not listed in the policy's models");
 
         let by_bundle = built(r#"{"models": ["gemma"], "services": ["llm"]}"#);
-        assert!(ids(&by_bundle).is_empty(), "the bundle's rows are used through it, not by their own ids");
-        assert_eq!(by_bundle["bundles"][0]["rows"], 1);
+        assert_eq!(ids(&by_bundle), ["gemma"], "the bundle's rows are used through it, not by their own ids");
 
         let none = built("{}");
-        assert!(none["rows"].as_array().unwrap().is_empty() && none["services"].as_array().unwrap().is_empty() && none["bundles"].as_array().unwrap().is_empty());
+        assert!(none["rows"].as_array().unwrap().is_empty() && none["services"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -211,12 +225,13 @@ mod tests {
         assert_eq!(state("faces"), "unknown", "not asked yet");
         assert_eq!(state("tts"), "unavailable", "no row of it");
         let rows = answer["rows"].as_array().unwrap();
-        assert_eq!(rows[0]["state"], "up");
-        assert_eq!(rows[0]["model"], "gemma4");
-        assert_eq!(rows[0]["context_length"], 32768);
+        assert_eq!(rows[0]["state"], "unknown");
+        assert_eq!(rows[0]["model"], "solo-model");
         assert_eq!(rows[0]["max_parallel"], 1);
         assert_eq!(rows[0]["external"], false);
-        assert!(rows[2].get("model").is_none(), "an OCR row has no model fields");
+        assert!(rows[1].get("model").is_none(), "an OCR row has no model fields");
+        let gemma = rows.last().unwrap();
+        assert_eq!((gemma["id"].as_str(), gemma["state"].as_str(), gemma["model"].as_str(), gemma["context_length"].as_u64()), (Some("gemma"), Some("up"), Some("gemma4"), Some(32768)));
     }
 
     /// The search is the machine's SearXNG: one place, there as the round found it when the
@@ -249,6 +264,6 @@ mod tests {
         assert_eq!(answer["router"]["public_url"], "https://ai.example.com");
         assert_eq!(answer["token"]["classes"], serde_json::json!(["user_job", "batch"]));
         assert_eq!(answer["token"]["concurrency"]["interactive"], 4);
-        assert_eq!(answer["rows"][1]["external"], true);
+        assert_eq!(answer["rows"][2]["external"], true, "the bundle, for one of its rows is a hosted API");
     }
 }

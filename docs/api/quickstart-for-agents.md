@@ -36,17 +36,17 @@ curl -fsS -H "$AUTH" $AI_ROUTER_URL/v1/capabilities | jq .          # このト�
 
 - `services[]`: `{"kind": "llm", "state": "up", "rows": 2, "up": 2}`。**`kind` が無い系統は、そのトークンでは使えません。** `state` が `unavailable` は使える行が無い、`down` は落ちている、`up`・`unknown` は呼べます。
 - `token`: 自分のクラス・同時実行数・1 分の回数・ファイルの容量。
-- `rows[]` と `bundles[]`: 使える行と束。
+- `rows[]`: 使える行 (束も 1 行として入っています)。
 
 `401 invalid_token` ならトークンが違う・取り消されています。運用者に頼んでください (推測や再試行では直りません)。
 
 ## 2. モデルの一覧
 
 ```bash
-curl -fsS -H "$AUTH" $AI_ROUTER_URL/v1/models | jq -r '.data[] | [.id, .kind, .state, .images, .tools, .context_length] | @tsv'
+curl -fsS -H "$AUTH" $AI_ROUTER_URL/v1/models | jq -r '.data[] | [.id, .state, .images, .tools, .context_length] | @tsv'
 ```
 
-- `id` を `model` に書きます。`kind` は `row` (1 つのサーバーの 1 モデル) か `bundle` (同じモデルをまとめた名前。AI-Router が空いている行を選びます)。
+- `id` を `model` に書きます。名前は、1 つのサーバーの 1 モデルのこともあれば、複数の機械の同じモデルをまとめたもののこともあります。呼び手には 1 つのモデルに見え、見分けられませんし、見分ける必要もありません。
 - `state` が `up` か `unknown` のものを選びます。`down` は `503 model_down` になります。
 - 画像を送るなら `images` が `true` (`false` は `400 images_not_supported`)。ツールを渡すなら `tools` が `false` でないもの。
 - `external: true` のものは、送った内容がネットワークの外 (公開 API) へ出ます。機密を送る前に確かめてください。
@@ -97,7 +97,7 @@ reply = client.messages.create(model="<id>", max_tokens=256, messages=[{"role": 
 
 ### 覚えておくこと
 
-- 応答のヘッダ `X-AI-Row` が答えた行です。束を呼んだときの会話は、これを次の要求の `X-AI-Prefer-Row` に書くと同じ行に続きます (思考の署名のため)。
+- 会話が同じ行に続くようには、AI-Router が自分で覚えます。呼び手は行を指定できず、指定しなくてかまいません (思考の署名のため)。
 - `n` は 1 だけ。画像は `data:` の URL (OpenAI) か base64 (Anthropic) だけで、別の URL は取りに行きません。
 - 行の枠が埋まっていると、要求は待ちます (最長 600 秒)。**HTTP の時間切れは 600 秒より長く**取ってください。`stream: true` の要求に `X-AI-Wait-Events: 1` を付けると、待つ間「前に何件」が流れます (標準の SDK は読み飛ばします)。
 

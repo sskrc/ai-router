@@ -182,6 +182,48 @@ pub fn apply_thinking(body: &mut Value, mode: ThinkingMode, wire: Option<Thinkin
     }
 }
 
+/// What Strata is told of thinking (its `docs/DETAILS.md`, "思考レベル"): the levels are
+/// `none`, `low`, `medium`, `high`, and a request says one as `output_config.effort`
+/// (`low`/`medium`/`high`; none sent, the model's own `high`), `thinking: disabled` for none, or
+/// `thinking: {enabled, budget_tokens}`, which Strata reads as low under 2K, medium
+/// under 8K and high beyond. So on is the depth alone, with no `adaptive` (Strata's
+/// list has no such type), and a row of [`ThinkingWire::BudgetTokens`] says it as the
+/// budget of the depth's own band ([`strata_budget_tokens`]); off is `disabled`.
+/// A body that is not an object is left as it is.
+pub fn apply_thinking_strata(body: &mut Value, mode: ThinkingMode, wire: Option<ThinkingWire>) {
+    let max_tokens = body.get("max_tokens").and_then(Value::as_u64).unwrap_or(DEFAULT_MAX_TOKENS);
+    let Some(body) = body.as_object_mut() else { return };
+    match mode {
+        ThinkingMode::Unsent => {}
+        ThinkingMode::On(level) if wire == Some(ThinkingWire::BudgetTokens) => {
+            let budget = level.map_or(DEFAULT_BUDGET_TOKENS, strata_budget_tokens).min(max_tokens.saturating_sub(1));
+            if budget >= MIN_BUDGET_TOKENS {
+                body.insert("thinking".to_string(), json!({ "type": "enabled", "budget_tokens": budget }));
+            }
+        }
+        ThinkingMode::On(level) => {
+            if let Some(level) = level {
+                body.insert("output_config".to_string(), json!({ "effort": level.as_str() }));
+            }
+        }
+        ThinkingMode::Off => {
+            body.insert("thinking".to_string(), json!({ "type": "disabled" }));
+        }
+    }
+}
+
+/// A budget inside the band Strata reads as `level` (low under 2048, medium under
+/// 8192, high from 8192): `ThinkingLevel::budget_tokens` puts low on 2048, which
+/// Strata reads as medium.
+pub fn strata_budget_tokens(level: ai_contract::thinking::ThinkingLevel) -> u64 {
+    use ai_contract::thinking::ThinkingLevel::*;
+    match level {
+        Minimal | Low => 1024,
+        Medium => 4096,
+        High | Xhigh | Max => 8192,
+    }
+}
+
 /// Say in `body` who the request is for: Anthropic's `metadata.user_id`, an id
 /// of the caller's own for one of its users, by which a server can tell them
 /// apart. The caller keeps to the server's rules for it (Anthropic's: at most
@@ -2084,6 +2126,33 @@ mod tests {
         assert!(stopped.reply.content.is_empty() && stopped.headers.is_empty(), "a stop before the head");
         assert_eq!(MessageError::Silent(idle).text("m"), "anthropic chat failed for m: nothing came for 300 ms");
         assert_eq!(MessageError::Silent(Duration::from_secs(900)).text("m"), "anthropic chat failed for m: nothing came for 900 s");
+    }
+
+    /// What Strata is sent of thinking: the depth as `output_config.effort` alone
+    /// (no `adaptive`), none as `disabled`, and a budget in the depth's own band
+    /// (Strata reads under 2K as low, under 8K as medium, beyond as high).
+    #[test]
+    fn strata_is_told_the_depth_alone_or_a_budget_in_its_band() {
+        use ai_contract::thinking::ThinkingLevel::*;
+        let said = |mode, wire| {
+            let mut body = json!({"model": "m", "max_tokens": 16384});
+            apply_thinking_strata(&mut body, mode, wire);
+            body.as_object().unwrap().iter().filter(|(key, _)| *key != "model" && *key != "max_tokens").map(|(key, value)| (key.clone(), value.clone())).collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(said(ThinkingMode::On(Some(Low)), None), [("output_config".to_string(), json!({"effort": "low"}))].into());
+        assert_eq!(said(ThinkingMode::On(Some(High)), Some(ThinkingWire::Disabled)), [("output_config".to_string(), json!({"effort": "high"}))].into());
+        assert!(said(ThinkingMode::On(None), None).is_empty(), "no depth: the model's own");
+        assert!(said(ThinkingMode::Unsent, None).is_empty());
+        for wire in [None, Some(ThinkingWire::Disabled), Some(ThinkingWire::BudgetTokens)] {
+            assert_eq!(said(ThinkingMode::Off, wire), [("thinking".to_string(), json!({"type": "disabled"}))].into());
+        }
+        let budget = |level| said(ThinkingMode::On(Some(level)), Some(ThinkingWire::BudgetTokens))["thinking"]["budget_tokens"].as_u64().unwrap();
+        // The band Strata reads: under 2048 is low, under 8192 is medium, from 8192 high.
+        assert!(budget(Low) < 2048 && (2048..8192).contains(&budget(Medium)) && budget(High) >= 8192);
+        assert_eq!(said(ThinkingMode::On(Some(High)), Some(ThinkingWire::BudgetTokens))["thinking"]["type"], "enabled");
+        let mut not_a_request = json!("x");
+        apply_thinking_strata(&mut not_a_request, ThinkingMode::Off, None);
+        assert_eq!(not_a_request, json!("x"));
     }
 
     /// The body of a refusal, and of an answer that is not streamed, is read

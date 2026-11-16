@@ -235,17 +235,17 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 ### GET /v1/models
 
-トークンが使える LLM の行 (方針の `models` が id を挙げ、公開 API の行なら `external_providers` が `true`) と束 (名前を挙げたもの) を、行・束の順に返します。OpenAI の一覧と Anthropic の一覧の欄を 1 つにしてあるので、どちらの SDK でも読めます。
+トークンが使える LLM の行 (方針の `models` が id を挙げ、公開 API の行なら `external_providers` が `true`) と束 (名前を挙げたもの) を、どの束にも持たれていない行、束の順に返します。**束は呼び手には 1 つのモデル**で、項目は行と同じ形です (見分ける欄はありません)。束が持つ行は並びません ([bundle-is-one-model-2026-11-16.md](AI/prs/bundle-is-one-model-2026-11-16.md))。OpenAI の一覧と Anthropic の一覧の欄を 1 つにしてあるので、どちらの SDK でも読めます。
 
 ```json
 {"object": "list", "has_more": false, "first_id": "local", "last_id": "gemma",
  "data": [{"id": "gemma", "object": "model", "type": "model", "created": 0, "created_at": "1970-01-01T00:00:00Z",
-           "owned_by": "ai-router", "display_name": "Gemma 4", "kind": "bundle", "state": "up", "external": false,
+           "owned_by": "ai-router", "display_name": "Gemma 4", "state": "up", "external": false,
            "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"], "tools": true,
            "capabilities": {"server_tools": {"supported": true, "web_search": {"supported": true}, "code_execution": {"supported": false}}}}]}
 ```
 
-`kind` は `row` か `bundle`。`state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。
+`state` は `up`・`down`・`unknown`・`unavailable`。`external` は、公開 API の行か (束なら、使える行のどれかが公開 API か。送ったものが運用者のネットワークの外に出うる)。URL・グループ・鍵は出しません。
 
 行の能力 (`context_length`・`images`・`thinking`・`thinking_levels`・`tools`) は、**その行の呼び出しが従うものと同じ**です。死活の巡回が、上と答えた LLM の行のサーバーに、モデルについて尋ねたもの (Ollama の `/api/show`・llama-server の `/props`・Anthropic の `GET /v1/models/{model}`。モデルを引き込まず、読み込みもさせない) を、表の行と、欄ごとの決まりで合わせます。決まりは `llm-wire` の `LlmClient::abilities_of` の 1 か所で、互換 API の呼び出し (送る思考と深さ・使用量の窓) も同じ決まりで読みます。画像の付いた要求をその行 (束なら、受けた行) が断るか (`400 images_not_supported`) も、ここの `images` で決めます: `false` なら断り、無ければ試します。
 
@@ -266,7 +266,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 `capabilities` は、AI-Router が動かすサーバー側の道具を、Anthropic の Models API の形 (`capabilities.server_tools.web_search.supported`) で言います。`web_search` は、トークンの方針の `services` に `search` があり、この機械に SearXNG があり (`[search] searxng_url`)、行 (束なら中の行の最小) の `tools` が `false` でないとき `true` です (`tools` が分からない行は試すので `true`)。SearXNG の死活は見ません (落ちていれば、検索の結果が `unavailable` の失敗のブロックになります)。`server_tools.supported` は `web_search` と同じで、`code_execution` はいつも `false` です (AI-Router はコードを動かさない)。ほかの Anthropic の能力の欄 (`image_input` など) は出しません (上の `images` などが同じことを言います)。
 
-`capabilities` の `rows` (LLM の行) と `bundles` にも、同じ欄が同じ値で出ます (同じ関数から取ります。サーバー側の道具は `web_search` の真偽)。
+`capabilities` の `rows` (LLM の行。束も 1 行) にも、同じ欄が同じ値で出ます (同じ関数から取ります。サーバー側の道具は `web_search` の真偽)。
 
 サブエージェントを走らせる呼び手 (チャットサーバー) は、子に渡す行と束を、ここと `capabilities` から選びます: 死活 (`state`)・画像・思考と深さ・窓・ツール・公開 API か (`external`)。ルーターはどの行にも要求の `tools` を渡します。`tools` が `false` の行に渡すと、Ollama は断り (`502 upstream_error`)、llama-server は受けますが、雛形がツールを扱わないので呼び出しは期待できません。
 
@@ -279,7 +279,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 - **ストリーム**: OpenAI は `chat.completion.chunk` と `data: [DONE]` (`stream_options.include_usage` を付けると、最後に使用量)。Anthropic は `message_start` から `message_stop`。道具の呼び出しは、引数が全部そろってから、本文のあとに 1 つずつ出ます (引数の途中は流れません。Ollama の行は呼び出しを丸ごと 1 回で渡すので流しようがなく、OpenAI 互換・Anthropic の行の引数の断片は `LlmClient` が溜めて 1 つにしてから渡します。見送った理由は [llm-call-options-2026-11-01.md](AI/prs/llm-call-options-2026-11-01.md))。呼び手が切れると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - **思考**: OpenAI で受けたときは `reasoning_content` に出します。`reasoning_effort` は `none` で切り、ほかは深さにします。Anthropic では `thinking` が `enabled`・`adaptive` のときだけ思考を頼み (`disabled` と無指定は切る。ただし切れない行は考える)、`output_config.effort` を深さにします。
   - Anthropic の行の思考は、署名ごと、来たとおりに返します。呼び手がそれを次の要求に付けて返すと、同じ行に署名のまま届きます。ストリームでは、署名が全体のあとに分かるので、思考のあとの本文は署名まで待たせて出します (思考の本文は流れます)。
-  - 思考を作った行と別の行が要求を受けるときは、前の思考を外して送ります (行ごとに結び付く署名なので)。作った行は、呼び手が `X-AI-Prefer-Row` で言った行です。言わないときは、束の前の行で、ルーターがトークンの利用者 (`X-AI-End-User`。無ければトークン) と束ごとに、行が答えたあとで覚えています (再起動で忘れます。件数でも忘れます: トークンごとに 1024 件までで、超えるとそのトークンの中で一番長く使われていないものから。ほかのトークンの分は消えません。忘れたときは思考を送ります)。行を名前で呼んで `X-AI-Prefer-Row` に別の行を書くと、思考は外れます。
+  - 思考を作った行と別の行が要求を受けるときは、前の思考を外して送ります (行ごとに結び付く署名なので)。作った行は、束の前の行で、ルーターがトークンの利用者 (`X-AI-End-User`。無ければトークン) と束ごとに、行が答えたあとで覚えています (再起動で忘れます。件数でも忘れます: トークンごとに 1024 件までで、超えるとそのトークンの中で一番長く使われていないものから。ほかのトークンの分は消えません。忘れたときは思考を送ります)。思考は、覚えている行が要求を受けるとき (何も覚えていないときも) だけ送り、ほかの行が受けるときは前の思考を外します。呼び手はこれを知らされず、行を指定もできません。
   - 署名のない思考 (Ollama などの行のもの) は、`thinking` を頼んだ呼び手にだけ、署名が空の `thinking` ブロックとして出します。呼び手が返してきても、署名のない思考は送りません。
 - **途中の `system`** (段 W7): Anthropic の形の `messages` は、`role: "system"` のメッセージを持てます (Anthropic の [Mid-conversation system messages](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages))。中身は文字列か `text` のブロックの並びで、ブロックの `cache_control` は読みません。そこから先に言われたこととして、行に送ります。OpenAI の形 (`/v1/chat/completions`) は、前から `system`・`developer` をどこでも受けます。
   - OpenAI 互換・Ollama の行には、同じ位置の `system` のメッセージとして送ります。
@@ -318,26 +318,26 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
   - OpenAI の本物のサーバーの一部 (推論モデル) は `max_tokens` を断り `max_completion_tokens` を求めます。ルーターは `max_tokens` で送ります (llama-server・Ollama の互換口・古い形はこれで通る)。
   - Anthropic の新しいモデルの一部は、強いる `tool_choice` (`any`・`tool`) を 400 で断ります。ルーターは断らずに送り、行のサーバーの 400 は `502 upstream_error` になります。
-- **答えた行**: 応答のヘッダ `X-AI-Row` (行の id) と `X-AI-Class` (どのクラスで受けたか)。ストリームでも、最初のバイトの前のヘッダに付きます。応答の `model` は、呼び手が書いた名前 (束なら束の名前)。`X-AI-Row` は、束しか許されていないトークンにも、答えた中の行の id を見せます (次の要求で `X-AI-Prefer-Row` に書くため)。行の id に、見せたくない名前を付けないでください。
+- **応答のヘッダ**: `X-AI-Class` (どのクラスで受けたか)。ストリームでも、最初のバイトの前のヘッダに付きます。チャットの応答には `X-AI-Row` は付きません (束も行も、答えた行は言いません)。応答の `model` は、呼び手が書いた名前 (束なら束の名前)。
 - **利用者の名**: `metadata.user_id` (Anthropic)・`user` (OpenAI) は、`X-AI-End-User` と同じ名として読みます ([拡張の見出し](#拡張の見出し))。名として使えない値は、断らずに読み飛ばします。行のサーバーには送りません。`metadata` のほかの欄は読みません。
 - **終わり方** (`finish_reason`・`stop_reason`) は、行が言ったとおりです。長さで切れたら `length`・`max_tokens`、止め文字に当たったら `stop`・`stop_sequence`、断ったら `content_filter`・`refusal`。そうでなく道具の呼び出しがあれば `tool_calls`・`tool_use`、なければ `stop`・`end_turn`。行が何も言わなかった (呼び手が止めた) ときも、この最後の 2 通りです。
 
 #### 束と行の選び方
 
-- 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**`X-AI-Prefer-Row` の行 (無ければ、前にそのトークンの同じ利用者が同じ束で使った行) の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
+- **束は呼び手には 1 つのモデルです。中の行は見えず、名指しもできません。** 束が持つ行の id を `model` に書くと、知らない名前と同じ `404 model_not_found` です ([bundle-is-one-model-2026-11-16.md](AI/prs/bundle-is-one-model-2026-11-16.md))。
+- 行を名前で呼ぶと、その行。束を呼ぶと、落ちていない行のうち、**前にそのトークンの同じ利用者 (`X-AI-End-User`。無ければ本文の `user`) が同じ束で使った行の枠が空いていればそれ**、空いていなければ、枠が空いていて、グループの仕事が少ない行 (同じなら束の中の順)。要求の間は替えません。
 - **行の枠** (`max_parallel`) は、`ai_router_core::llm_slots` が配ります。2 段で順に回します。**トークンの間**では、待っているトークンのうち、その行の枠を最後にもらったのが一番前のトークンへ。**トークンの中では利用者** (`X-AI-End-User`) の間で同じように回し、同じ利用者の中は届いた順です。トークン A が 3 件待っているところへ B の 1 件が来ると、B は A の 2 件目より先に走ります。A の利用者 alice が 2 件待っているところへ bob の 1 件が来ると、bob は alice の 2 件目より先に走ります。利用者を何人名乗っても、トークンの取り分を分けるだけで、ほかのトークンの順番は変わりません。
 - 1 つの行で待てるのは 32 件までで、超えると `429 queue_full`。待つのは最長 600 秒で、過ぎると `503 rows_busy`。
 
 #### 拡張の見出し
 
-多くの利用者の会話を 1 つのトークンで中継する呼び手 (チャットサーバー) のための、3 つの見出しです ([chat-product-split-r-2026-11-07.md](AI/prs/chat-product-split-r-2026-11-07.md))。どれも任意で、無い要求は今までどおりに扱います。標準の SDK は、見出しを足すだけで使えます (OpenAI は `extra_headers`、Anthropic も `extra_headers`)。Rust の呼び手は、見出しの綴りと組み立てを `ai_router_client::extensions` (綴りの定数・`Extensions { class, prefer_row, wait_events }.headers()`・応答の `answered_row`・待ちの知らせを読む `Wait::of`・クラスの綴り `class_name`/`class_of`) から読み、Anthropic の形の互換 API を呼ぶときは `llm_wire::anthropic_compat::send_message` に `MessageCall` の見出しとして渡します (`llm-wire` は AI-Router の見出しの綴りを持ちません)。AI-Router 自身も、綴りをこの `extensions` から読みます (番人 `the_router_spells_no_extension_of_its_own`)。
+多くの利用者の会話を 1 つのトークンで中継する呼び手 (チャットサーバー) のための、要求の 2 つの見出しと応答の見出しです ([chat-product-split-r-2026-11-07.md](AI/prs/chat-product-split-r-2026-11-07.md))。どれも任意で、無い要求は今までどおりに扱います。標準の SDK は、見出しを足すだけで使えます (OpenAI は `extra_headers`、Anthropic も `extra_headers`)。Rust の呼び手は、見出しの綴りと組み立てを `ai_router_client::extensions` (綴りの定数・`Extensions { class, wait_events }.headers()`・応答の `answered_row`・待ちの知らせを読む `Wait::of`・クラスの綴り `class_name`/`class_of`) から読み、Anthropic の形の互換 API を呼ぶときは `llm_wire::anthropic_compat::send_message` に `MessageCall` の見出しとして渡します (`llm-wire` は AI-Router の見出しの綴りを持ちません)。AI-Router 自身も、綴りをこの `extensions` から読みます (番人 `the_router_spells_no_extension_of_its_own`)。
 
 | 見出し | 値 | 既定 | 中身 |
 | --- | --- | --- | --- |
 | `X-AI-End-User` (要求) | 利用者の名。前後の空白を除いて 1〜256 文字、制御文字なし (`/` は使える)。見出しは ASCII だけ (ほかの文字は本文の欄で) | 無し (トークンそのもの) | 行の枠の順番を、トークンの中で利用者ごとに回す。束の前の行も利用者ごとに覚える。OpenAI の `user`・Anthropic の `metadata.user_id` も同じに読み、見出しが先。見出しの名が使えなければ 400 だが、**本文の欄の使えない値 (空・257 文字以上・文字列でない・制御文字) は、名乗り無しとして読み飛ばす** (標準のクライアントが自分の決まりで埋める欄なので)。名は権限を変えず、ログにも応答にも出さず、行のサーバーにも送りません |
-| `X-AI-Prefer-Row` (要求) | 行の id (前の応答の `X-AI-Row`) | 無し (前の行を覚えたもの) | 束の要求を、その行が落ちておらず枠が空いていればその行へ、そうでなければ束のほかの行へ。思考は、その行が作ったものとして扱い、別の行が受けたら外す。束にない行・トークンが使えない行 (公開 API で `external_providers` が無いなど)・表に無い名前を書くと、覚えた前の行も見ずに束が選び (最初の要求と同じ)、**思考は必ず外れます**。断らず、応答にも名前を出しません。行がある場合と使えない場合が同じ道を通るので、どちらかは分かりません。行を名前で呼んだ要求では、行は替わらず、別の行を書くと思考が外れるだけ |
 | `X-AI-Wait-Events` (要求) | `1` か `0` | `0` | `1` のストリームの要求は、行の枠を 2 秒待つと、いま前に何件あるかを知らされ、件数が変わるたびにまた知らされます。待ちを知らせたときは、枠を得たときに終わりも知らされます。どれも返事の最初の中身より前です。ストリームでない要求では何もしません |
-| `X-AI-Row` (応答) | 答えた行の id | 受けた要求に付く (誤りの応答には付かない) | ストリームでも最初のバイトの前 |
+| `X-AI-Row` (応答) | 答えた行の id | 埋め込みと AI サービス (ocr・tts など) の応答だけに付く。チャットの応答には付かない | 誤りの応答には付かない |
 
 待ちの知らせの中身は、両方の形で同じ JSON です。`ahead` は先に枠を得る呼び出しの数 (`0` は次)、`done` は枠を得たか。
 
@@ -353,7 +353,7 @@ TOKEN=$(ai_router token create --name my-app --policy policy.json)
 
 公式の Python の SDK (`openai` 2.48・`anthropic` 0.125) が、どちらの知らせも読み飛ばし、返事を同じに読むことを手で確かめました (2026-11-07。OpenAI の形に名前の付いた出来事を置くと、SDK が壊れた chunk を渡すことも)。試験 (`apps/backend-rs/router/src/completion/tests/extensions.rs`) は、SDK の読み方をまねて同じことを見ます。
 
-**失敗の形**: 知らせを 1 つでも出したあとは、状態 200 とヘッダ (`X-AI-Row` を含む) はもう送ってあります。そのあと枠を待ちきれなかった (`rows_busy`)・モデルを載せられなかった (`model_busy`)・行が失敗した (`upstream_error`) ときは、その形のストリームの誤りの出来事で言います (OpenAI は `data: {"error": {…}}` と `data: [DONE]`、Anthropic は `event: error`)。知らせを出していなければ、今までどおり HTTP の 503・502 です。見出しの値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events`) で断ります。どの誤りも名や行の名前を言いません。
+**失敗の形**: 知らせを 1 つでも出したあとは、状態 200 とヘッダはもう送ってあります。そのあと枠を待ちきれなかった (`rows_busy`)・モデルを載せられなかった (`model_busy`)・行が失敗した (`upstream_error`) ときは、その形のストリームの誤りの出来事で言います (OpenAI は `data: {"error": {…}}` と `data: [DONE]`、Anthropic は `event: error`)。知らせを出していなければ、今までどおり HTTP の 503・502 です。見出しの値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_wait_events`) で断ります。どの誤りも名や行の名前を言いません。
 
 #### クラスと上限
 
@@ -478,7 +478,7 @@ POST /v1/embeddings
 - **`dimensions`** は断ります (`dimensions_not_supported`)。モデルの次元は 1 つで、短くした写しは別のモデルのベクトルとして扱えないためです。
 - **応答の `model`** は、行の `model`。行に無ければ、サーバーが言ったモデル、それも無ければ行の id です。呼び手 (インデックスを作るアプリ) はこれをベクトルと一緒に記録し、AI-Router が答えるモデルが記録と違ったら、検索のベクトルを止めて再インデックスを求めます ([インデックスと検索](#インデックスと検索-段-c2))。**行には `model` を書いてください** (サーバーが言う名前は、読み込んだファイルの名前になることがある)。
 - ベクトルは、サーバーに L2 正規化 (`embd_normalize: 2`) を頼みます。検索のアプリが cosine のしきい値を決めるときは、この正規化を前提にできます。公開 API の行 (OpenAI の本物) には、その欄を含まない素の呼び出しをします。
-- 応答のヘッダ `X-AI-Row`・`X-AI-Class` は、チャットと同じです。
+- 応答のヘッダ `X-AI-Row` (答えた行の id)・`X-AI-Class` が付きます。
 
 **順番**: llama-server は `--parallel 1` で、届いた順にしか処理しません。1 回に何千件も送ると、検索の 1 件の問い合わせが全部の後ろに並びます。AI-Router は手前に、サーバーごとの待ち列を置きます (行の URL ごと。同じサーバーを指す行は 1 つの列を分けます)。
 
@@ -536,11 +536,11 @@ LLM の呼び出しは、行の枠を取ったあと、**その行のモデル�
 ```
 POST /v1/windows
 {"work": {"model": "gemma4"}, "pending": 12034, "oldest_age_seconds": 10800, "wait_seconds": 20}
-→ 200 {"window_id": "win_…", "row": "local-gemma", "class": "batch", "max_in_flight": 3, "lease_seconds": 60}
+→ 200 {"window_id": "win_…", "row": "gemma4", "class": "batch", "max_in_flight": 3, "lease_seconds": 60}
 → 204 (wait_seconds のうちに順番が来なかった。すぐもう一度頼む)
 ```
 
-- `work` は `{"model": 行の id か束の名前}` (LLM。束なら、前に使った行が空いていればそれ) か `{"row": 行の id}` (どのサービスの行でも)。方針の `models`・`services`・`external_providers` で見えるものだけです。`class` は書いても `batch` だけ。`wait_seconds` は最長 20 秒。
+- `work` は `{"model": 行の id か束の名前}` (LLM。束なら、束の名前) か `{"row": 行の id}` (どのサービスの行でも)。方針の `models`・`services`・`external_providers` で見えるものだけです。`class` は書いても `batch` だけ。`wait_seconds` は最長 20 秒。応答の `row` は、呼び手が頼んだ名前 (`work.model` に書いた名前、または `work.row`) で、束の中のどの行に割り当てたかは言いません。窓の下で束の名前を呼ぶ要求は、AI-Router が窓の行へ回します。束が持つ行の id は、`work.model`・`work.row` のどちらに書いても `404 model_not_found` です。
 - `pending` (まだ送っていない件数) と `oldest_age_seconds` (一番古い 1 件の待った秒) が**需要**です。呼び手はやることの一覧の中身を送りません。
 - `max_in_flight` は、トークンの `concurrency.batch` と行の `max_parallel` の小さい方です。
 
@@ -830,9 +830,9 @@ node_modules/.bin/vite build --configLoader runner    # dist/ ができる
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 方針の `services` の系統ごとに `state` (`up`・`down`・`unknown`・`unavailable`)・`rows`・`up`。`unavailable` は、使える行が無い。`upscale` だけは行ではなく、プログラムと画像を読む子が入っているとき `up` (`rows` と `up` は 1)、入っていなければ `unavailable`。`search` も行ではなく、`[search] searxng_url` があれば `rows` は 1 で、`state` は死活の巡回が SearXNG に見たもの。無ければ `unavailable` |
 | `rows` | 使える行: `id`・`service`・`kind`・`state` (`up`・`down`・`unknown`)・`external` (公開 API か)・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` (能力は `GET /v1/models` と同じ値。巡回が聞いたサーバーの答えと表を合わせたもの、無い欄は分からない。`web_search` は互換 API がサーバー側の `web_search` を動かすか)。埋め込みの行は `model` |
-| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up` (使える行の数と、答えている数)・`external` (使える行のどれかが公開 API か)・`context_length`・`images`・`thinking`・`thinking_levels`・`tools` (中の使える行の最小)・`web_search` (行と同じ決まり) |
+| (束) | **束は `rows` に 1 行として出ます** (`bundles` の配列はありません)。`id` は束の名前、`kind` は `llm`、`label` は束の `label`、`service`・`model` は使える最初の中の行のもの、`state` は中のどれかが `up` なら `up`・無ければ `unknown` のものがあれば `unknown`・それ以外は `down`、`external` は使える中の行のどれかが公開 API か、`latency_ms` は答えている行の一番良いもの、能力は使える中の行の最小、`web_search` は行と同じ決まり、`max_parallel` は使える中の行の合計。束が持つ行は `rows` に出ません。`services` の `llm` は、束を 1 行と数えます (`rows`・`up`) |
 
-行が見えるのは、系統が `services` にあり、id (または `*`) が `models` にあり、公開 API の行なら `external_providers` が `true` のときです。束は名前が `models` にあり、中に使える行が 1 つ以上あるときに見えます (束の中の行は、公開 API かどうかだけを調べ、行の id では数えません)。
+行が見えるのは、系統が `services` にあり、id (または `*`) が `models` にあり、公開 API の行なら `external_providers` が `true` のときです。束は名前が `models` にあり、中に使える行が 1 つ以上あるときに見えます (束の中の行は、公開 API かどうかだけを調べ、行の id では数えません)。束が持つ行は、それ自身は見えません。
 
 ### GET /v1/engines
 
@@ -961,7 +961,7 @@ AI-Router のセットアップは、`AI_ROUTER_APP_TOKENS` に書いた名前�
 
 AI-Router がチャットに出すのは、次の互換 API だけです。アプリは、チャットのことを AI-Router に頼まず、チャットサーバーの URL とトークンを持ちます。チャットサーバーが、結び付けた AI-Router のトークンで次を呼びます。
 
-- LLM: `POST /v1/messages` (Anthropic の形) と `POST /v1/chat/completions` (OpenAI の形)。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events`、応答の `X-AI-Row`、クラスの `X-AI-Priority`)。[POST /v1/chat/completions・POST /v1/messages](#post-v1chatcompletionspost-v1messages)
+- LLM: `POST /v1/messages` (Anthropic の形) と `POST /v1/chat/completions` (OpenAI の形)。拡張の見出し (要求の `X-AI-End-User`・`X-AI-Wait-Events`、クラスの `X-AI-Priority`。`X-AI-Row` は埋め込みと AI サービスの応答だけ)。[POST /v1/chat/completions・POST /v1/messages](#post-v1chatcompletionspost-v1messages)
 - 裏の処理の許可: 窓 (`POST /v1/windows`・`/renew`・`DELETE`)。[窓](#窓)
 - 使えるもの: `GET /v1/capabilities`・`GET /v1/engines`・`GET /v1/models`。
 - 道具が頼む API: ジョブ (`POST /v1/jobs`)・ファイルの仮置き (`/v1/files`)・文字起こし・読み上げ・画像の生成・Web 検索 (`POST /v1/search`)。

@@ -76,14 +76,13 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `X-AI-Priority` | 要求 | クラス (§1.4) |
 | `X-AI-Window` | 要求 | 窓の id。`batch` の要求に付ける ([§3.14](#314-窓-v1windows)) |
 | `X-AI-End-User` | 要求 (チャット) | 多くの利用者を 1 つのトークンで中継する呼び手が、利用者の名を言う。行の枠の順番を利用者ごとに回す。1〜256 文字・制御文字なし・ASCII。権限は変えない。ログにも応答にも出ない |
-| `X-AI-Prefer-Row` | 要求 (チャット) | 束を呼ぶとき、先に使いたい行の id (前の応答の `X-AI-Row`) |
 | `X-AI-Wait-Events` | 要求 (チャット・ストリーム) | `1` なら、行の枠を 2 秒より長く待つとき「前に何件」を知らせる |
-| `X-AI-Row` | 応答 (チャット・埋め込み・AI サービス) | 答えた行の id。誤りの応答には付かない。ストリームでも最初のバイトの前 |
+| `X-AI-Row` | 応答 (埋め込み・AI サービス) | 答えた行の id。チャットの応答には付かない (束は呼び手には 1 つのモデルで、行は言わない)。誤りの応答には付かない |
 | `X-AI-Class` | 応答 | 受けたクラス |
 | `X-AI-Ignored` | 応答 | 読んだが使わなかった欄の名前 (カンマ区切り。例 `language,prompt`、Anthropic の行へ送らなかった `temperature,top_p`) |
 | `Retry-After` | 応答 (429・一部の 503) | 待つ秒数 |
 
-`X-AI-End-User`・`X-AI-Prefer-Row`・`X-AI-Wait-Events` の値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events`)。詳細は [ai-router.md の「拡張の見出し」](../ai-router.md#拡張の見出し)。
+`X-AI-End-User`・`X-AI-Wait-Events` の値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_wait_events`)。詳細は [ai-router.md の「拡張の見出し」](../ai-router.md#拡張の見出し)。
 
 ### 1.6 エラーの形
 
@@ -108,9 +107,9 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | メソッドと道 | 認証 | 要る系統 | 中身 | 節 |
 | --- | --- | --- | --- | --- |
 | `GET /healthz` | 不要 | — | 生きているか・版 | [3.1](#31-get-healthz) |
-| `GET /v1/capabilities` | トークン | — | このトークンで使える系統・行・束・上限 | [3.2](#32-get-v1capabilities) |
+| `GET /v1/capabilities` | トークン | — | このトークンで使える系統・行 (束も 1 行)・上限 | [3.2](#32-get-v1capabilities) |
 | `GET /v1/engines` | トークン | — (系統が方針に無ければ項目なし) | エンジンができること (声・モデル・上限) | [3.3](#33-get-v1engines) |
-| `GET /v1/models` | トークン | `llm` | 使える LLM の行と束の一覧 | [3.4](#34-モデルの一覧-v1models) |
+| `GET /v1/models` | トークン | `llm` | 使える LLM のモデル (行と束) の一覧 | [3.4](#34-モデルの一覧-v1models) |
 | `GET /v1/models/{id}` | トークン | `llm` | 1 件 (無ければ `404 model_not_found`) | [3.4](#34-モデルの一覧-v1models) |
 | `POST /v1/chat/completions` | トークン | `llm` | OpenAI 互換のチャット | [3.5](#35-ストリーム)・[3.6](#36-チャット-post-v1chatcompletions) |
 | `POST /v1/messages` | トークン | `llm` (+ `search`: サーバー側の `web_search` を宣言するとき) | Anthropic 互換のチャット | [3.7](#37-チャット-post-v1messages) |
@@ -160,7 +159,8 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | `token` | `id`・`name`・`default_class`・`max_class`・`classes` (指定できるクラス、急な順)・`concurrency`・`rate_per_minute`・`external_providers`・`files_bytes`・`files_ttl_seconds` |
 | `services` | 配列。系統ごとに `kind`・`state` (`up`・`down`・`unknown`・`unavailable`)・`rows` (使える行の数)・`up` (答えている数)。`upscale` は行でなく、プログラムと画像を読む子が入っていれば `up`。`search` は SearXNG があれば `rows: 1` |
 | `rows` | 使える行: `id`・`service` (エンジンの名前)・`kind` (系統)・`state` (`up`・`down`・`unknown`)・`external`・`latency_ms`。LLM の行は `model`・`label`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search`・`max_parallel` も。埋め込みの行は `model` |
-| `bundles` | 使える束: `name`・`label`・`state`・`rows`・`up`・`external`・`context_length`・`images`・`thinking`・`thinking_levels`・`tools`・`web_search` (中の使える行の最小) |
+
+**束は `rows` に 1 行として出ます** (`bundles` の配列はありません)。`id` は束の名前、`kind` は `llm`、`label` は束の `label`、`service`・`model` は使える最初の中の行のもの、`state` は中のどれかが `up` なら `up`・無ければ `unknown` のものがあれば `unknown`・それ以外は `down`、`external` は使える中の行のどれかが公開 API か、`latency_ms` は答えている行の一番良いもの、能力は使える中の行の最小、`max_parallel` は使える中の行の合計です。束が持つ行は `rows` に出ません。`services` の `llm` は、束を 1 行と数えます。
 
 **無い欄は「分からない」です** (偽ではありません)。例外は `thinking_levels` で、無ければ「選べる深さが無い」です。
 
@@ -184,12 +184,12 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 
 ### 3.4 モデルの一覧 (/v1/models)
 
-**このトークンが `model` に書ける名前**の一覧です。LLM の行 (1 行 = 1 モデル) と束 (同じモデルをまとめた名前) が、行・束の順に並びます。OpenAI の一覧と Anthropic の一覧の欄を 1 つにしてあるので、どちらの SDK でも読めます。
+**このトークンが `model` に書ける名前**の一覧です。LLM のモデルが、どの束にも持たれていない行、束の順に並びます。**束は呼び手には 1 つのモデル**で、一覧の項目は行と同じ形です (見分ける欄はありません)。束が持つ行は並びません ([bundle-is-one-model-2026-11-16.md](../AI/prs/bundle-is-one-model-2026-11-16.md))。OpenAI の一覧と Anthropic の一覧の欄を 1 つにしてあるので、どちらの SDK でも読めます。
 
 ```json
 {"object": "list", "has_more": false, "first_id": "local", "last_id": "gemma",
  "data": [{"id": "gemma", "object": "model", "type": "model", "created": 0, "created_at": "1970-01-01T00:00:00Z",
-           "owned_by": "ai-router", "display_name": "Gemma 4", "kind": "bundle", "state": "up", "external": false,
+           "owned_by": "ai-router", "display_name": "Gemma 4", "state": "up", "external": false,
            "context_length": 8192, "images": false, "thinking": "toggle", "thinking_levels": ["low", "high"], "tools": true,
            "capabilities": {"server_tools": {"supported": true, "web_search": {"supported": true}, "code_execution": {"supported": false}}}}]}
 ```
@@ -197,7 +197,6 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 | 欄 | 中身 |
 | --- | --- |
 | `id` | `model` に書く名前 (行の id か束の名前) |
-| `kind` | `row` か `bundle` |
 | `state` | `up`・`down`・`unknown`・`unavailable` |
 | `external` | 公開 API の行か (束なら、使える行のどれかが公開 API か)。`true` なら送った内容が運用者のネットワークの外へ出うる |
 | `context_length` | 入力の長さの上限 (トークン) |
@@ -217,7 +216,7 @@ curl -fsS -H "Authorization: Bearer $AI_ROUTER_TOKEN" $AI_ROUTER_URL/v1/capabili
 `stream: true` のチャットは、OpenAI の形は `chat.completion.chunk` の SSE と最後の `data: [DONE]` (`stream_options.include_usage: true` で最後に使用量)、Anthropic の形は `message_start` から `message_stop` の出来事です。
 
 - 道具の呼び出しは、引数が全部そろってから、本文のあとに 1 つずつ出ます (引数の途中は流れません)。
-- ヘッダ `X-AI-Row`・`X-AI-Class` は最初のバイトの前に付きます。
+- ヘッダ `X-AI-Class` は最初のバイトの前に付きます。
 - 呼び手が接続を切ると、行への呼び出しも止まり、枠と同時実行の数は返ります。
 - `X-AI-Wait-Events: 1` を付けると、行の枠を待つ間の知らせが流れます。OpenAI の形は SSE のコメント行 `: ai_router_wait {"type":"ai_router_wait","ahead":2,"done":false}`、Anthropic の形は `event: ai_router_wait`。標準の SDK は読み飛ばします。
 - 200 のあとの失敗 (`rows_busy`・`model_busy`・`upstream_error`) は、OpenAI の形は `data: {"error": {…}}` と `data: [DONE]`、Anthropic の形は `event: error` で言います。知らせを出していなければ、HTTP の 503・502 のままです。
@@ -236,7 +235,7 @@ curl -sS $AI_ROUTER_URL/v1/chat/completions \
 
 | 欄 | 中身 |
 | --- | --- |
-| `model` (必須) | 行の id か束の名前。無ければ `400 model_missing`。表に無い・方針が挙げていない・公開 API の行でトークンが許されていない、のどれも `404 model_not_found` (どれかは言わない) |
+| `model` (必須) | 行の id か束の名前。無ければ `400 model_missing`。表に無い・束が持っている行の名前・方針が挙げていない・公開 API の行でトークンが許されていない、のどれも `404 model_not_found` (どれかは言わない) |
 | `messages` (必須) | `system`・`developer`・`user`・`assistant`・`tool` のメッセージ。`system`・`developer` はどこにあってもよい。画像は `data:` の URL (`image_url`) だけ |
 | `stream`・`stream_options.include_usage` | ストリーム ([§3.5](#35-ストリーム)) |
 | `max_tokens`・`max_completion_tokens` | 1 以上の整数 (`invalid_max_tokens`) |
@@ -388,11 +387,12 @@ POST /v1/search {"query": "rust async runtime", "count": 5, "language": "ja", "c
 ```
 POST /v1/windows
 {"work": {"model": "gemma"}, "pending": 12034, "oldest_age_seconds": 10800, "wait_seconds": 20}
-→ 200 {"window_id": "win_…", "row": "local-gemma", "class": "batch", "max_in_flight": 3, "lease_seconds": 60}
+→ 200 {"window_id": "win_…", "row": "gemma", "class": "batch", "max_in_flight": 3, "lease_seconds": 60}
 → 204 (wait_seconds のうちに順番が来なかった。すぐもう一度頼む)
 ```
 
 - `work` は `{"model": "<行の id か束の名前>"}` (LLM) か `{"row": "<行の id>"}` (どのサービスの行でも) のどちらか 1 つだけ (両方・どちらも無しは `400 invalid_work`)。`class` は書くなら `batch` だけ (`400 window_is_batch`)。`wait_seconds` は最長 20 秒。`pending` と `oldest_age_seconds` が需要です (中身は送りません)。
+- 応答の `row` は、呼び手が頼んだ名前 (`work.model` に書いた名前、または `work.row`) です。束を頼んだときも、中のどの行に割り当てたかは言いません。窓の下で束の名前を呼ぶ要求は、AI-Router が窓の行へ回します。
 - `max_in_flight` は、トークンの `concurrency.batch` と行の `max_parallel` の小さい方です。`concurrency.batch` が 0 なら `403 class_not_allowed`。行が落ちていれば `503 model_down` (`Retry-After: 5`)。窓を開く要求は `rate_per_minute` に数えます。
 
 ```
@@ -462,7 +462,7 @@ curl -sS $AI_ROUTER_URL/v1/jobs -H "Authorization: Bearer $AI_ROUTER_TOKEN" -H "
 | --- | --- |
 | `invalid_json` | 本文が JSON でない・知らない欄 |
 | `model_missing`・`messages_missing`・`invalid_message`・`invalid_tool`・`invalid_tool_call`・`invalid_priority` | チャットの要求の形が違う (`messages_missing` は `system` のメッセージしか無いときも) |
-| `invalid_end_user`・`invalid_prefer_row`・`invalid_wait_events` | 拡張の見出しの値が使えない (本文の `user`・`metadata.user_id` は断らず読み飛ばす) |
+| `invalid_end_user`・`invalid_wait_events` | 拡張の見出しの値が使えない (本文の `user`・`metadata.user_id` は断らず読み飛ばす) |
 | `unsupported_content`・`unsupported_image_url`・`unsupported_tool`・`unsupported_n` | 音声・文書のブロック、`data:` でない画像の URL、`web_search` 以外の Anthropic が動かすツール、`n` が 2 以上 |
 | `images_not_supported` | 画像を、画像を読めない行 (`/v1/models` の `images` が `false`) に送った |
 | `invalid_max_tokens`・`invalid_temperature`・`invalid_top_p`・`invalid_stop` | 呼び出しの欄の値が読めない |

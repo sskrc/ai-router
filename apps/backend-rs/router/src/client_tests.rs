@@ -387,17 +387,18 @@ async fn a_search_is_asked_and_its_results_read() {
 /// (`ai_router_client::extensions`, which the router reads too: the guard
 /// `the_router_spells_no_extension_of_its_own`): what a caller asks in the
 /// client's spellings is what the router does, and what the router says back is
-/// read in them. What this shows is the behavior (the row named, the class
-/// said, the wait told in the stream), not the spelling
+/// read in them. What this shows is the behavior (the class
+/// said, the row a bundle keeps to itself, the wait told in the stream), not the spelling
 /// (chat-product-split-l2a-2026-11-08.md, chat-product-split-l2c-2026-11-08.md).
 #[tokio::test]
 async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
     use ai_router_client::extensions::{self, Extensions, Wait};
-    let (first, second) = (chat_server().await, chat_server().await);
+    let (first, second, third) = (chat_server().await, chat_server().await, chat_server().await);
     let env = Env::configured(
         json!([
             {"service": "openai", "url": first, "id": "a", "model": "m", "group": "g1"},
-            {"service": "openai", "url": second, "id": "b", "model": "m", "group": "g2"}
+            {"service": "openai", "url": second, "id": "b", "model": "m", "group": "g2"},
+            {"service": "openai", "url": third, "id": "c", "model": "m", "group": "g3"}
         ]),
         |serving| serving.slot_notice = Duration::from_millis(50),
     );
@@ -413,17 +414,17 @@ async fn the_extensions_are_asked_and_read_in_the_clients_spellings() {
         http.post(&url).bearer_auth(&token).headers(asked.headers()).json(&json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "stream": true}))
     };
 
-    // The row a caller would like and its class, and the head that says them.
-    let answer = ask("pair", Extensions { class: Some(LeaseClass::UserJob), prefer_row: Some("b".to_string()), wait_events: false }).send().await.unwrap();
+    // The class a caller asks for, and the head that says it: not the row, which a bundle keeps to itself.
+    let answer = ask("pair", Extensions { class: Some(LeaseClass::UserJob), wait_events: false }).send().await.unwrap();
     assert_eq!(answer.status(), 200);
-    assert_eq!(extensions::answered_row(answer.headers()).as_deref(), Some("b"), "named, though the bundle starts with a");
+    assert_eq!(extensions::answered_row(answer.headers()), None, "a bundle is one model: its row is not told");
     assert_eq!(answer.headers()[extensions::CLASS], extensions::class_name(LeaseClass::UserJob));
     answer.text().await.unwrap();
 
     // The wait for a slot, told in the stream when asked.
-    let row = ai_router_core::config::llm_models(&table).into_iter().find(|row| row.id == "a").unwrap();
+    let row = ai_router_core::config::llm_models(&table).into_iter().find(|row| row.id == "c").unwrap();
     let held = env.state.serving.slots.acquire(&row, "someone", Duration::from_secs(5)).await.unwrap();
-    let waiting = tokio::spawn(ask("a", Extensions { wait_events: true, ..Default::default() }).send());
+    let waiting = tokio::spawn(ask("c", Extensions { wait_events: true, ..Default::default() }).send());
     let started = std::time::Instant::now();
     while env.state.serving.slots.waiting(&row) == 0 {
         assert!(started.elapsed() < Duration::from_secs(10), "the request did not wait");

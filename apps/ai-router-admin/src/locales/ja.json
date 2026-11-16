@@ -180,7 +180,7 @@
     },
     "bundles": {
       "title": "モデルのまとめ",
-      "lead": "同じモデルを動かしている複数のバックエンドに、1 つの名前を付けます。呼び出す側はその名前で頼み、AI-Router が、動いていて空いているバックエンドに振り分けます。",
+      "lead": "同じモデルを動かしている複数のバックエンドに、1 つの名前を付けます。呼び出す側はその名前で頼み、AI-Router が、動いていて空いているバックエンドに振り分けます。呼び出す側には 1 つのモデルに見えます。まとめに入れたバックエンドは、単独の名前では呼べなくなり、モデルの一覧にも出ません。",
       "noRows": "まとめられるバックエンドがありません。「バックエンド」で、モデルを決めたチャット (LLM) のバックエンドを足してください。",
       "empty": "モデルのまとめはまだありません。",
       "add": "モデルのまとめを足す",
@@ -268,6 +268,10 @@
         "anthropic": {
           "label": "Anthropic (Claude)",
           "meta": "Claude を外部サービスとして使う"
+        },
+        "strata": {
+          "label": "Strata",
+          "meta": "別の機械の Strata。Anthropic 互換の API で話し、モデルをアンロードできる"
         },
         "embedding": {
           "label": "文の埋め込み",
@@ -807,13 +811,15 @@
         "lead": {
           "openai": "llama-server・vLLM・OpenAI・Gemini など、OpenAI 形式で話せるサーバーです。URL とキーを入れてモデルを取得し、使うものにチェックを入れます。選んだ数だけ登録され、URL・キー・GPU は共通になります。",
           "anthropic": "Anthropic の API です。キーを入れて、使えるモデルを取得し、使うものにチェックを入れます。",
+          "strata": "別の機械の Strata です。Anthropic 互換の API で話し、行のアンロードで Strata のモデルを手放させられます。URL とキーを入れてモデルを取得し、使うものにチェックを入れます。",
           "ollama": "Ollama のサーバーです。入っているモデルを取得して、使うものにチェックを入れます。"
         },
         "urlHintLocal": "この機械か自分のネットワークのサーバーです。OpenAI 互換の URL は /v1 までです (例: http://192.168.1.20:8080/v1)。llama-server をモデルを指定せずに起動していれば、モデルの切り替えとアンロードを使えます。",
         "urlHintPublic": "インターネット上のサービスです (OpenAI なら https://api.openai.com/v1)。送った内容は外へ出て、使った分の料金がかかります。",
         "urlHint": {
           "ollama": "例: http://127.0.0.1:11434",
-          "anthropic": "通常は https://api.anthropic.com です。"
+          "anthropic": "通常は https://api.anthropic.com です。",
+          "strata": "Strata の根の URL です (例: http://192.168.1.20:8080)。末尾の /v1 は付けても付けなくてもかまいません。"
         }
       }
     }
@@ -866,6 +872,7 @@
     "apiKey": {
       "hint": "この URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら送りません (認証なし)。ほかの機械の AI ゲートウェイを使うときは、そのゲートウェイに設定したキーを書きます。",
       "hintAnthropic": "この URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら送りません。",
+      "hintStrata": "Strata に API キーを設定しているときのキーです。チャットは x-api-key、アンロードは Authorization: Bearer で、この URL にだけ送ります。空なら送りません。",
       "hintEmbedding": "この機械や自分のネットワーク内の埋め込みサーバーでは、キーは使われず、保存するときに捨てられます (接続元の制限だけで守ります)。キーが要るのは、OpenAI などインターネット上の API のバックエンドだけです。Authorization: Bearer で、この URL にだけ送ります。",
       "hintXApiKey": "この URL のサーバーが求める API キーです。X-API-Key で、この URL にだけ送ります。空なら送りません。一度保存したキーは表示されず、空欄のまま保存すると変わりません。",
       "placeholder": "空なら認証なし",
@@ -909,7 +916,8 @@
       "budget_tokens": "入れるときは enabled と、思考に使ってよいトークン数の上限を送る。切るときは disabled (llama-server の Anthropic 互換用)",
       "hint": {
         "openai": "OpenAI 互換のサーバーへ、考える機能 (Thinking) をどう伝えるかです。クラウドは reasoning_effort、llama-server は下の 3 つのうち、モデルのテンプレートが読むものを選びます。",
-        "anthropic": "考える機能 (Thinking) を入れる・切るときの送り方です。モデルによって受ける形が違います。budget_tokens だけは、入れるときにも思考の上限のトークン数を送ります。"
+        "anthropic": "考える機能 (Thinking) を入れる・切るときの送り方です。モデルによって受ける形が違います。budget_tokens だけは、入れるときにも思考の上限のトークン数を送ります。",
+        "strata": "考える機能 (Thinking) の送り方です。深さ (low・medium・high) は output_config.effort で送り、切るときは thinking: disabled を送ります (disabled)。budget_tokens は、深さの代わりに思考のトークン数を、Strata が深さと読む範囲 (2K 未満が low・8K 未満が medium・それ以上が high) で送ります。"
       },
       "auto": "自動",
       "autoMeta": "指定しない。サーバーの答えから AI-Router が決める"

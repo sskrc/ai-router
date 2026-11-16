@@ -251,6 +251,13 @@ mod tests {
         assert!(traits("nope").is_none());
         assert!(line("openai").takes(RowField::ThinkingWire) && !line("ollama").takes(RowField::ThinkingWire));
         assert_eq!(line("anthropic").thinking_wires.len(), 3);
+        // Strata is Anthropic's wire with a way to let go of the model: the same fields, and it unloads;
+        // its depths are low, medium and high, and it is turned off by `disabled` alone.
+        assert_eq!(line("strata").fields, line("anthropic").fields);
+        assert_eq!(line("strata").thinking_wires, [crate::thinking::ThinkingWire::Disabled, crate::thinking::ThinkingWire::BudgetTokens]);
+        assert_eq!(line("strata").thinking_levels, [crate::thinking::ThinkingLevel::Low, crate::thinking::ThinkingLevel::Medium, crate::thinking::ThinkingLevel::High]);
+        assert!(line("strata").can_unload && !line("anthropic").can_unload && !line("strata").can_pull);
+        assert!(!line("strata").needs_group_alone(&AiEndpoint::new("strata", "http://10.0.0.5:8080", "remote1")));
     }
 
     /// An LLM family's fields, in the order the screen draws them, are made

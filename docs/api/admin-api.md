@@ -51,8 +51,8 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 | `PUT /admin/endpoints` | `{"rows": […]}` で表を**丸ごと**取り替える (`ai_router endpoints import` と同じ検査)。答えは `{"rows", "status", "imported": {"rows", "per_service"}, "bundles_losing_rows": [{"bundle", "missing"}]}` (`checked_at` は付かない)。`bundles_losing_rows` は、表から消えた行をまだ名指ししている束 |
 
 - 行の欄: `service` (種類)・`url`・`group`・`id`・`api_key`・`model`・`label`・`temperature`・`context_length`・`images`・`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`・`max_parallel`・`router_mode`・`allowed_models`・`max_images`・`max_image_side`・`max_duration`・`license_note`。どの欄をどの種類が持てるかは [ai-features.md の「エンドポイントとグループ」](../ai-features.md#エンドポイントとグループ)。持てない欄は読むときに捨てます。
-- `service` は `ollama`・`openai`・`anthropic`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 16 種です (`deploy/ai-services.json`)。
-- **LLM の行 (`ollama`・`openai`・`anthropic`) は 1 行 = 1 モデル**です。同じ URL にモデルごとの行を並べます。
+- `service` は `ollama`・`openai`・`anthropic`・`strata`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 17 種です (`deploy/ai-services.json`)。
+- **LLM の行 (`ollama`・`openai`・`anthropic`・`strata`) は 1 行 = 1 モデル**です。同じ URL にモデルごとの行を並べます。
 - 取り込みは厳密です: 形の違う行・知らない種類・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り (`400 invalid_endpoints`)、表は変わりません。空の表も断ります。id の無い行には、`service`・`url`・`model` から決まる id を付けます。
 - **鍵の扱い**: `PUT` で行の `api_key` が `""` なら、同じ id・同じ URL の今の行の鍵を残します。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。URL を変えた行は、`""` でも鍵を引き継ぎません (鍵はもらった URL にだけ送るため)。`GET` の表示のまま送れば、鍵は変わりません。
 - `reach` は URL から決まります: `this_machine` (ループバック)・`other_node` (私的なアドレス・ローカルの名前)・`hosted_api` (公開アドレス)。`liveness` は `up`・`down`・`unknown`。`error` は、鍵のある行では `": "` より前だけ (`HTTP 401 Unauthorized`)。
@@ -105,25 +105,25 @@ curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTE
 
 ```
 POST /admin/models/discover
-{"service": "openai" | "anthropic" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
+{"service": "openai" | "anthropic" | "strata" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
 → 200 {"models": [{"id": "<モデルの名前>", "loaded"?: true | false | null}], "router_mode"?: true | false | null, "note"?: "<補足>"}
 ```
 
 - `row_id` があれば、その行の保存済みの鍵を使います (鍵を画面に戻さないため)。
-- 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
+- 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic と Strata の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
 - `router_mode` は、llama-server の router mode かの判定 (`/props` の `role: "router"`)。分からなければ `null`。
-- 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
+- 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`strata`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
 
 ### 6.2 `POST /admin/endpoints/unload` (R1)
 
-行のモデルを GPU から下ろします (`router_mode` が真の `openai` 行・Ollama・AI サービスなど、下ろし方を持つ行)。
+行のモデルを GPU から下ろします (`router_mode` が真の `openai` 行・Ollama・`strata` 行・AI サービスなど、下ろし方を持つ行)。
 
 ```
 POST /admin/endpoints/unload   {"row_id": "<行の id>"}
 → 200 {"released": true | false, "detail"?: "<補足>"}
 ```
 
-- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います (R1 の作業中の実装): 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload` で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
+- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います (R1 の作業中の実装): 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload`、`strata` 行は `POST /v1/unload` (処理中は `409` で、`released: false` と理由) で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
 
 ### 6.3 `POST /admin/benchmarks`・`GET /admin/benchmarks`・`DELETE /admin/benchmarks` (R2。実装済み)
 

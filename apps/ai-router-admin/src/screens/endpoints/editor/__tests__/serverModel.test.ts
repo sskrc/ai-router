@@ -186,6 +186,8 @@ describe('the unload button', () => {
         expect(canUnloadRow(saved[0], saved)).toBe(true);
         expect(canUnloadRow(saved[1], saved)).toBe(true);
         expect(canUnloadRow(strata('n', { id: 'new' }), saved)).toBe(false);
+        const real = [strata('s', { service: 'strata', router_mode: undefined, url: 'http://192.168.1.20:8080' })];
+        expect(canUnloadRow(real[0], real), 'a Strata row has its own way').toBe(true);
         expect(canUnloadRow({ ...saved[0], router_mode: undefined }, saved)).toBe(false);
         expect(canUnloadRow({ ...saved[0], model: 'other' }, saved)).toBe(false);
         const cloud = [strata('c', { router_mode: undefined })];

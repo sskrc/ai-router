@@ -357,7 +357,7 @@ async fn a_declared_search_runs_and_the_model_goes_on() {
         assert_eq!((turn[2]["role"].as_str(), turn[2]["tool_call_id"].as_str()), (Some("tool"), Some(row_id)));
         let read = turn[2]["content"].as_str().unwrap();
         assert!(read.starts_with("[1] Page a\nURL: https://docs.example.org/a\nPublished: 2026-11-01T00:00:00\nlines of a"), "{read}");
-        assert_eq!(answer.header("x-ai-row").as_deref(), Some("row"));
+        assert_eq!(answer.header("x-ai-row"), None, "the row is not told");
 
         let log = logs.text();
         for secret in ["rust 2026", "docs.example.org", "lines of a", "Page a"] {

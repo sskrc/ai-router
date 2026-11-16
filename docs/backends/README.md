@@ -20,6 +20,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | --- | --- | --- | --- | --- |
 | `openai` | 文章 | 標準 (OpenAI 互換。llama.cpp の router mode の下ろす道も) | チャット (ストリーム・ツール・画像の入力・思考) | [openai.md](openai.md) |
 | `anthropic` | 文章 | 標準 (Anthropic の Messages API) | チャット | [anthropic.md](anthropic.md) |
+| `strata` | 文章 | `anthropic` と同じ + Strata 独自の下ろす道 (`POST /v1/unload`) | チャット・下ろす | [strata.md](strata.md) |
 | `ollama` | 文章 | 標準 (Ollama のネイティブ API) | チャット・モデルの取得・下ろす | [ollama.md](ollama.md) |
 | `embedding` | 文章 | 標準 (`POST /v1/embeddings`) と共通の約束 | 文の埋め込みベクトル | [embedding.md](embedding.md) |
 | `yomitoku` | 画像 | 共通の約束 | 画像の OCR | [yomitoku.md](yomitoku.md) |
@@ -71,7 +72,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | 種類 | 死活の道 |
 | --- | --- |
 | `ollama` | `GET /api/version` (答えれば `up`。続けて `GET /api/ps` で載っているモデルを読む) |
-| `openai`・`anthropic` | `GET /models` (Anthropic は `GET /v1/models`)。`401` などは `down` に理由を添える |
+| `openai`・`anthropic`・`strata` | `GET /models` (Anthropic と Strata は `GET /v1/models`)。`401` などは `down` に理由を添える |
 | `embedding` | この機械のサービスなら `GET /api/ai/status`。公開 API の行 (公開アドレスで鍵あり) なら `GET <URL>/v1/models` (URL が `/v1` で終わるなら `<URL>/models`) |
 | `whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen` | `GET /api/ai/status` (`music-gen` は続けて `GET /api/ai/music`) |
 | `yue2-turbo` | `GET /internal/load` (`ready` が `true` なら `up`) |
@@ -89,7 +90,7 @@ AI-Router は、自分では推論をしません。呼び手 (アプリ・チ�
 | `openai`・`ollama`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo` | `Authorization: Bearer <キー>` |
 | `whisper`・`yomitoku`・`face`・`clip` | `Authorization: Bearer <キー>` (行にキーがあれば。このリポジトリのサービスは確かめない) |
 | `embedding` | 公開 API の行 (公開アドレスで鍵あり) にだけ `Authorization: Bearer <キー>`。この機械のサービスの行には、行にキーがあっても送らない |
-| `anthropic` | `x-api-key: <キー>` と `anthropic-version: 2023-06-01` |
+| `anthropic`・`strata` | `x-api-key: <キー>` と `anthropic-version: 2023-06-01` (`strata` の下ろす道と `/health` は `Authorization: Bearer <キー>`) |
 | `tts-wrapper`・`triposr`・`hyperflow` | `X-API-Key: <キー>` |
 | `search` | 付けません (SearXNG は鍵を取らない。守りは接続元の制限) |
 

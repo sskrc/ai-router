@@ -18,12 +18,13 @@
 //! 2): the request is then a loop of steps on its row, the router searching
 //! between them.
 //!
-//! Three headers extend the API for a caller that runs conversations for many
+//! Two headers extend the API for a caller that runs conversations for many
 //! users, and change nothing for one that sends none
 //! (chat-product-split-2026-11-07.md section 2): `X-AI-End-User` (the user's
-//! turn within the token's), `X-AI-Prefer-Row` (the row of a bundle to keep a
-//! conversation on, answered with `X-AI-Row`) and `X-AI-Wait-Events` (the
-//! wait for a slot told in the stream).
+//! turn within the token's) and `X-AI-Wait-Events` (the wait for a slot told
+//! in the stream). A bundle is one model to the caller
+//! (bundle-is-one-model-2026-11-16.md): the row that takes a turn is not told,
+//! nor can it be asked for; the router keeps a conversation on its row itself.
 
 use crate::anthropic_wire;
 use crate::api::{ApiError, AppState, Principal};
@@ -75,8 +76,10 @@ pub const MAX_BODY_BYTES: usize = 64 << 20;
 /// How many conversations of one token (its end users on the bundles they
 /// use) the row that answered is remembered for. Past it, the token's own
 /// least recently used one is forgotten, never another token's. 1024 holds an
-/// app whose users chat at once in the hundreds on a few bundles; a caller that
-/// runs more names the row itself (`X-AI-Prefer-Row`) and needs no memory. A
+/// app whose users chat at once in the hundreds on a few bundles. A conversation
+/// forgotten is served as a first request is, and its thoughts go to whichever
+/// row takes it, which an Anthropic server may refuse if another row signed
+/// them (bundle-is-one-model-2026-11-16.md). A
 /// token that names a new user at every request holds no more than this (a
 /// name is up to 256 characters: a MiB or so for a token at the most).
 const REMEMBERED_PER_TOKEN: usize = 1024;
@@ -165,8 +168,8 @@ pub struct Serving {
     /// By token, the row that answered the last request of each of its end
     /// users (none: the token's own) to a bundle: the bundle's next request
     /// keeps to it while it is free (a request is the router's turn; a
-    /// conversation stays on its row), unless the caller names the row
-    /// (`X-AI-Prefer-Row`). The tokens are the admin's, so their number is
+    /// conversation stays on its row). The caller does not name the row and is
+    /// not told it. The tokens are the admin's, so their number is
     /// the table's; each token's memory is bounded on its own ([`Recent`]).
     previous: Mutex<HashMap<String, Recent>>,
 }
@@ -236,15 +239,6 @@ fn end_user_of(headers: &HeaderMap, request: &ChatRequest) -> Result<Option<Stri
     }
 }
 
-/// `X-AI-Prefer-Row`: the row a caller would have its bundle's request go to,
-/// the row that answered it before (`X-AI-Row`) and made the thoughts it sends
-/// back. Whether the token may use such a row is the choice's to find; the
-/// header is only read here.
-fn preferred_row(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
-    let Some(value) = headers.get(extensions::PREFER_ROW) else { return Ok(None) };
-    value.to_str().ok().map(str::trim).filter(|id| !id.is_empty()).map(|id| Some(id.to_string())).ok_or_else(|| invalid("invalid_prefer_row"))
-}
-
 /// `X-AI-Wait-Events`: `1` to be told in the stream of the wait for a slot
 /// (`StreamWriter::wait`), `0` not to, as without the header.
 fn wants_wait_events(headers: &HeaderMap) -> Result<bool, ApiError> {
@@ -267,22 +261,20 @@ pub(crate) fn requested_class(headers: &HeaderMap) -> Result<Option<LeaseClass>,
     value.to_str().ok().and_then(class_of).map(Some).ok_or_else(|| invalid("invalid_priority"))
 }
 
-/// What the router tells of how it served a request, in headers: the row that
-/// answered (the admin's own id for it) and the class it was served in (a
-/// token's request for a more urgent one is lowered).
+/// What the router tells of how it served a request, in headers: the class it
+/// was served in (a token's request for a more urgent one is lowered). Not the
+/// row: a bundle's is not the caller's to know, and a row's is the model it
+/// named.
 ///
 /// `X-AI-Ignored` names the fields of the request that the row's family leaves
 /// out because its models refuse them (`LlmProvider::check_call`).
-fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass, ignored: &[CallField]) -> Response {
+fn served_by(mut response: Response, class: LeaseClass, ignored: &[CallField]) -> Response {
     let headers = response.headers_mut();
     if !ignored.is_empty() {
         let names: Vec<&str> = ignored.iter().map(|field| field.as_str()).collect();
         if let Ok(value) = HeaderValue::from_str(&names.join(",")) {
             headers.insert(extensions::IGNORED, value);
         }
-    }
-    if let Ok(value) = HeaderValue::from_str(&row.id) {
-        headers.insert(extensions::ROW, value);
     }
     headers.insert(extensions::CLASS, HeaderValue::from_static(class_name(class)));
     response
@@ -294,7 +286,7 @@ fn served_by(mut response: Response, row: &LlmModel, class: LeaseClass, ignored:
 /// request that a different row takes than the one that made them, and the
 /// thoughts are then left out (what `llm_bundles` says of thinking across rows).
 fn attach_thinking(request: &mut ChatRequest, row: &LlmModel, keep: bool) {
-    if !keep || row.provider != LlmProvider::Anthropic {
+    if !keep || !row.provider.speaks_anthropic() {
         request.thinking_blocks.clear();
         return;
     }
@@ -318,29 +310,18 @@ struct Picked {
 }
 
 /// The row that takes a request, and whether the thoughts it sends back go
-/// with it. `preferred` (`X-AI-Prefer-Row`) is the row the caller says
-/// answered it before and made its thoughts; without it, a bundle's request
-/// keeps to the row that answered the token's end user last
-/// (`Serving::remember`, said once the row has answered). A bundle gives the
-/// request to that row while it is up and a slot is free, else to another of
-/// its rows. The thoughts go only when the row that takes the request is the
-/// one named (or remembered), or nothing is.
-///
-/// A name that is none of the bundle's rows for the token (not in it, not the
-/// token's to use, not in the table at all) is still the name: the remembered
-/// row is not looked at, the bundle chooses as for a first request, and the
-/// thoughts never go. A row that exists and one that does not take the same
-/// way, so the answer tells nothing of which it was.
-fn pick(state: &AppState, token_id: &str, end_user: Option<&str>, target: &Target, preferred: Option<&str>) -> Result<Picked, ApiError> {
+/// with it. A bundle's request keeps to the row that answered the token's end
+/// user last (`Serving::remember`, said once the row has answered), while it is
+/// up and a slot is free, else it goes to another of its rows. The thoughts go
+/// only when the row that takes the request is the one remembered, or nothing
+/// is. The caller is told none of it.
+fn pick(state: &AppState, token_id: &str, end_user: Option<&str>, target: &Target) -> Result<Picked, ApiError> {
     let serving = &state.serving;
     let (row, used, made_by) = match target {
-        Target::Row(row) => (row.clone(), serving.choice.use_row(row), preferred.map(str::to_string)),
+        Target::Row(row) => (row.clone(), serving.choice.use_row(row), None),
         Target::Bundle { bundle, members } => {
             let members: Vec<&LlmModel> = members.iter().collect();
-            let made_by = match preferred {
-                Some(row) => Some(row.to_string()),
-                None => serving.previous_row(token_id, end_user, &bundle.id),
-            };
+            let made_by = serving.previous_row(token_id, end_user, &bundle.id);
             let (row, used) = choose_member(&serving.choice, &serving.slots, &state.liveness, &members, made_by.as_deref())
                 .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
             (row.clone(), used, made_by)
@@ -400,7 +381,6 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         web_search::open(&mut request.messages, &request.searches, sealer, &token.id)?;
     }
     let end_user = end_user_of(&headers, &request)?;
-    let preferred = preferred_row(&headers)?;
     // A reply given whole has no stream to tell the wait in.
     let wait_events = wants_wait_events(&headers)? && request.stream;
     let asked = requested_class(&headers)?.or(request.tier);
@@ -428,7 +408,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         under_window = Some(serving.windows.enter(&token.id, id, &[&row.id]).map_err(window_refused)?);
         target = Target::Row(row);
     }
-    let picked = pick(&state, &token.id, end_user.as_deref(), &target, preferred.as_deref())?;
+    let picked = pick(&state, &token.id, end_user.as_deref(), &target)?;
     let row = picked.row.clone();
     // Whether the row takes images is what `/v1/models` says of it: what its
     // server said in the last round, else its row (`row_facts`). Not known is
@@ -532,12 +512,12 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
             Dialect::OpenAi => openai_wire::render(&shown_model, &reply),
             Dialect::Anthropic => anthropic_wire::render_turn(&shown_model, before, &reply, request.wants_thinking, searching),
         };
-        return Ok(served_by(Json(value).into_response(), &row, class, &check.ignored));
+        return Ok(served_by(Json(value).into_response(), class, &check.ignored));
     }
 
     let writer: Box<dyn StreamWriter> = match dialect {
         Dialect::OpenAi => Box::new(openai_wire::Stream::new(&shown_model, request.include_usage)),
-        Dialect::Anthropic => Box::new(anthropic_wire::Stream::new(&shown_model, row.provider == LlmProvider::Anthropic, request.wants_thinking).searching(searching)),
+        Dialect::Anthropic => Box::new(anthropic_wire::Stream::new(&shown_model, row.provider.speaks_anthropic(), request.wants_thinking).searching(searching)),
     };
     let (sender, mut receiver) = mpsc::channel::<Piece>(64);
     let (mut messages, mut tools, mut client, mut turn) = (std::mem::take(&mut request.messages), tools, client, turn);
@@ -701,7 +681,7 @@ async fn serve(state: AppState, principal: Principal, headers: HeaderMap, dialec
         .header("x-accel-buffering", "no")
         .body(Body::from_stream(events))
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-    Ok(served_by(response, &row, class, &check.ignored))
+    Ok(served_by(response, class, &check.ignored))
 }
 
 /// What a request holds from the moment it is taken: its place among the

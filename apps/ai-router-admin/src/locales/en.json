@@ -180,7 +180,7 @@
     },
     "bundles": {
       "title": "Model sets",
-      "lead": "Give one name to several backends that run the same model. A caller asks for that name, and AI-Router sends the request to a backend that is up and has room.",
+      "lead": "Give one name to several backends that run the same model. A caller asks for that name, and AI-Router sends the request to a backend that is up and has room. To the caller it is one model: a backend in a set can no longer be called by its own name, and is not in the model list.",
       "noRows": "No backend can go in a model set. Add a chat (LLM) backend with a model on the Backends screen.",
       "empty": "There are no model sets yet.",
       "add": "Add a model set",
@@ -264,6 +264,10 @@
         "openai": {
           "label": "OpenAI-compatible API",
           "meta": "llama-server, OpenAI, Gemini and other servers that speak the OpenAI format"
+        },
+        "strata": {
+          "label": "Strata",
+          "meta": "Strata on another machine. Speaks an Anthropic-compatible API and can unload its model"
         },
         "anthropic": {
           "label": "Anthropic (Claude)",
@@ -807,13 +811,15 @@
         "lead": {
           "openai": "A server that speaks the OpenAI format: llama-server, vLLM, OpenAI, Gemini and others. Enter the URL and key, fetch the models, and check the ones to use. Each one checked is registered, sharing the URL, key and GPU.",
           "anthropic": "The Anthropic API. Enter the key, fetch the models you can use, and check the ones to use.",
+        "strata": "Strata on another machine. It speaks an Anthropic-compatible API, and a row's Unload makes Strata let go of its model. Enter the URL and key, fetch the models, and check the ones to use.",
           "ollama": "An Ollama server. Fetch the models it has and check the ones to use."
         },
         "urlHintLocal": "A server on this machine or your own network. An OpenAI-compatible URL ends at /v1 (e.g. http://192.168.1.20:8080/v1). A llama-server started without a model can switch models and be unloaded.",
         "urlHintPublic": "A service on the internet (https://api.openai.com/v1 for OpenAI). What you send leaves your network, and usage is billed.",
         "urlHint": {
           "ollama": "e.g. http://127.0.0.1:11434",
-          "anthropic": "Usually https://api.anthropic.com."
+          "anthropic": "Usually https://api.anthropic.com.",
+        "strata": "Strata's root URL (for example http://192.168.1.20:8080). A trailing /v1 is optional."
         }
       }
     }
@@ -866,6 +872,7 @@
     "apiKey": {
       "hint": "The API key the server at this URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For another machine's AI gateway, write a key set on that gateway.",
       "hintAnthropic": "The API key the server at this URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key.",
+      "hintStrata": "The key, if Strata has an API key set. Chat is sent as x-api-key and Unload as Authorization: Bearer, to this URL only. Empty sends no key.",
       "hintEmbedding": "For an embedding server on this machine or your own network, the key is not used and is dropped when saved (only the limit on who may connect protects it). Only a backend on an internet API (OpenAI and the like) needs one: it is sent as Authorization: Bearer, to this URL only.",
       "hintXApiKey": "The API key the server at this URL asks for. It is sent as X-API-Key, to this URL only. Empty sends no key. A saved key is never shown; saving with the field left empty keeps it.",
       "placeholder": "empty: no authentication",
@@ -909,7 +916,8 @@
       "budget_tokens": "To turn it on, sends enabled with a cap on the tokens thinking may use; to turn it off, disabled (for llama-server's Anthropic route)",
       "hint": {
         "openai": "How thinking is passed to an OpenAI-compatible server. Clouds take reasoning_effort; for llama-server, pick the one of the three below that the model's template reads.",
-        "anthropic": "How thinking is turned on and off. Models differ in what they accept. Only budget_tokens also sends a token cap when thinking is turned on."
+        "anthropic": "How thinking is turned on and off. Models differ in what they accept. Only budget_tokens also sends a token cap when thinking is turned on.",
+        "strata": "How thinking is sent. The depth (low, medium, high) goes as output_config.effort and off as thinking: disabled (disabled). budget_tokens sends a token budget instead, inside the range Strata reads as a depth (under 2K low, under 8K medium, above that high)."
       },
       "auto": "Automatic",
       "autoMeta": "Not set. AI-Router decides from what the server answers"

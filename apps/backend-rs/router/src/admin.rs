@@ -458,6 +458,7 @@ async fn unload_endpoint(State(state): State<AppState>, body: Bytes) -> Result<J
         Release::NoWay => not_released("このサーバーにはモデルを手放させる方法がありません。"),
         Release::NotARouter => not_released("行はルーターモードになっていますが、サーバーがモデルの状態 (status) を返しません。単体の llama-server のようです。"),
         Release::Unlisted => not_released("サーバーのモデル一覧を読めませんでした。サーバーが止まっているか、鍵が違うかもしれません。"),
+        Release::Refused(status) if status == StatusCode::CONFLICT => not_released("サーバーが処理中のため、アンロードを断りました (HTTP 409)。終わってからもう一度試してください。"),
         Release::Refused(status) => not_released(format!("サーバーがアンロードを断りました (HTTP {})。", status.as_u16())),
         Release::StillLoaded => not_released("アンロードを頼みましたが、まだ読み込まれたままです。しばらくしてから確かめてください。"),
     })
@@ -864,5 +865,42 @@ mod tests {
         let refused = unload(&env, &admin, "row-m").await.json();
         assert_eq!(refused["released"], false);
         assert!(refused["detail"].as_str().unwrap().contains("HTTP 403"), "{refused}");
+    }
+    /// A `strata` row is unloaded through Strata's own `POST /v1/unload` (with its
+    /// key as a bearer) and the screen is told when the model is gone, when Strata is
+    /// busy (`409`), and when it is already unloaded (nothing is sent).
+    #[tokio::test]
+    async fn a_strata_row_is_unloaded_through_its_own_command() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::Arc;
+        let (loaded, busy, unloads) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(0)));
+        let (l1, l2, b, u) = (loaded.clone(), loaded.clone(), busy.clone(), unloads.clone());
+        let app = axum::Router::new()
+            .route("/health", axum::routing::get(move || { let loaded = l1.clone(); async move { axum::Json(json!({"service": "strata", "loaded": loaded.load(Ordering::SeqCst)})) } }))
+            .route("/v1/unload", axum::routing::post(move |headers: axum::http::HeaderMap| {
+                let (loaded, busy, unloads) = (l2.clone(), b.clone(), u.clone());
+                async move {
+                    assert_eq!(headers.get("authorization").and_then(|value| value.to_str().ok()), Some("Bearer STRATA-KEY"));
+                    unloads.fetch_add(1, Ordering::SeqCst);
+                    if busy.load(Ordering::SeqCst) {
+                        return (StatusCode::CONFLICT, axum::Json(json!({"error": {"message": "busy"}})));
+                    }
+                    loaded.store(false, Ordering::SeqCst);
+                    (StatusCode::OK, axum::Json(json!({"unloaded": true})))
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let env = Env::new(json!([{"service": "strata", "url": url, "model": "qwen", "id": "row-strata", "group": "remote1", "api_key": "STRATA-KEY"}]));
+        let admin = env.token("admin", ADMIN);
+
+        let refused = unload(&env, &admin, "row-strata").await.json();
+        assert_eq!(refused["released"], false);
+        assert!(refused["detail"].as_str().unwrap().contains("409"), "{refused}");
+        busy.store(false, Ordering::SeqCst);
+        assert_eq!(unload(&env, &admin, "row-strata").await.json(), json!({"released": true}));
+        assert_eq!(unload(&env, &admin, "row-strata").await.json(), json!({"released": true}), "already gone");
+        assert_eq!(unloads.load(Ordering::SeqCst), 2, "the second ask sent nothing");
     }
 }

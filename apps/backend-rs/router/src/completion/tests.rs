@@ -388,7 +388,7 @@ async fn every_family_in_reaches_every_family_out() {
                 let (status, headers, body) = call(&env.app, &env.token, path_of(dialect), &[], request_in(dialect, row_id, stream)).await;
                 let said = format!("{dialect:?} -> {row_id} stream={stream}: {body}");
                 assert_eq!(status, StatusCode::OK, "{said}");
-                assert_eq!(headers.get("x-ai-row").unwrap(), row_id);
+                assert!(headers.get("x-ai-row").is_none(), "the row is not told: it is the name the caller used");
                 assert_eq!(headers.get("x-ai-class").unwrap(), "interactive");
                 let (text, calls) = answer_of(dialect, stream, &body);
                 assert_eq!(text, "hello", "{said}");
@@ -566,13 +566,13 @@ async fn a_system_message_said_after_a_thought_leaves_it_out() {
     let first_block = |fake: &Fake| fake.requests().last().unwrap()["messages"][1]["content"][0].clone();
 
     // Said before the thought: it goes back, the system as it was.
-    let (status, headers, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user.clone(), note("now"), thought.clone(), results.clone()]))).await;
-    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "an1"), "{body}");
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(json!([user.clone(), note("now"), thought.clone(), results.clone()]))).await;
+    assert_eq!((status, first.requests().len()), (StatusCode::OK, 1), "the bundle's first row: {body}");
     assert_eq!(first_block(&first), json!({"type": "thinking", "thinking": "hm", "signature": "SIG-1"}));
     assert_eq!(first.requests().last().unwrap()["system"], "now");
 
     // Said after it: the system the thought was made under is gone, and the thought with it.
-    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user.clone(), note("now"), thought.clone(), results.clone(), note("then")]))).await;
+    let (status, _, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(json!([user.clone(), note("now"), thought.clone(), results.clone(), note("then")]))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(first_block(&first), json!({"type": "tool_use", "id": "toolu_1", "name": "look", "input": {"x": 1}}));
     assert_eq!(first.requests().last().unwrap()["system"], "now\n\nthen");
@@ -580,8 +580,8 @@ async fn a_system_message_said_after_a_thought_leaves_it_out() {
     // The row that made it is busy and the bundle gives the request to the other: left out whatever the system messages.
     let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap()).remove(0);
     let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
-    let (status, headers, _) = call(&env.app, &env.token, "/v1/messages", &[("x-ai-prefer-row", "an1")], ask(json!([user, note("now"), thought, results]))).await;
-    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "an2"));
+    let (status, ..) = call(&env.app, &env.token, "/v1/messages", &[], ask(json!([user, note("now"), thought, results]))).await;
+    assert_eq!((status, second.requests().len()), (StatusCode::OK, 1), "the other row took it");
     assert_eq!(first_block(&second)["type"], "tool_use");
     assert_eq!(second.requests().last().unwrap()["system"], "now");
     drop(busy);
@@ -810,7 +810,8 @@ async fn a_bundles_thoughts_do_not_move_to_another_row() {
         body
     };
     let (_, headers, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(json!([{"role": "user", "content": "hi"}]))).await;
-    assert_eq!(headers.get("x-ai-row").unwrap(), "an1", "the bundle's first row");
+    assert!(headers.get("x-ai-row").is_none(), "the caller is not told the row");
+    assert_eq!((first.requests().len(), second.requests().len()), (1, 0), "the bundle's first row");
     let thought = json_of(&body)["content"][0].clone();
     assert_eq!(thought["signature"], "SIG-1");
     let history = json!([
@@ -820,15 +821,15 @@ async fn a_bundles_thoughts_do_not_move_to_another_row() {
     ]);
 
     // The row is free: the conversation stays on it, and its thought goes back.
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/messages", &[], ask(history.clone())).await;
-    assert_eq!(headers.get("x-ai-row").unwrap(), "an1");
+    let (..) = call(&env.app, &env.token, "/v1/messages", &[], ask(history.clone())).await;
+    assert_eq!((first.requests().len(), second.requests().len()), (2, 0));
     assert_eq!(first.requests().last().unwrap()["messages"][1]["content"][0]["signature"], "SIG-1");
 
     // The row's slot is taken: the bundle gives the request to the other row, which never saw the thought.
     let row_one = ai_router_core::config::llm_models(&crate::endpoints::load(&env.state.db).unwrap()).remove(0);
     let busy = env.state.serving.slots.acquire(&row_one, "someone", Duration::from_secs(1)).await.unwrap();
-    let (_, headers, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(history)).await;
-    assert_eq!(headers.get("x-ai-row").unwrap(), "an2", "{body}");
+    let (_, _, body) = call(&env.app, &env.token, "/v1/messages", &[], ask(history)).await;
+    assert_eq!((first.requests().len(), second.requests().len()), (2, 1), "the other row took it: {body}");
     let received = second.requests();
     let sent = &received.last().unwrap()["messages"][1]["content"];
     assert!(sent.as_array().unwrap().iter().all(|block| block["type"] != "thinking"), "{sent}");
@@ -845,8 +846,8 @@ async fn a_bundle_goes_round_a_row_that_is_down() {
     let ask = || request_in(Dialect::OpenAi, "gemma", false);
 
     env.state.liveness.found("openai", &first_url, Reach::Down);
-    let (status, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
-    assert_eq!((status, headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "two"));
+    let (status, ..) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!((status, second.requests().len()), (StatusCode::OK, 1));
     assert!(first.requests().is_empty());
 
     env.state.liveness.found("openai", &second_url, Reach::Down);
@@ -854,7 +855,7 @@ async fn a_bundle_goes_round_a_row_that_is_down() {
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_down")));
     assert!(headers.get("retry-after").is_some());
     let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], request_in(Dialect::OpenAi, "one", false)).await;
-    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("model_down")), "a row asked for by name, too");
+    assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "a row the bundle holds is not a name");
 }
 
 /// A request that fills a row's slots goes to the other row of a bundle, and a
@@ -868,18 +869,28 @@ async fn a_bundle_keeps_its_row_and_goes_round_a_full_one() {
     ]);
     let env = env(rows, json!([{"id": "gemma", "label": "Gemma", "members": ["one", "two"]}]), WIDE);
     let ask = || request_in(Dialect::OpenAi, "gemma", false);
-    let row_of = |headers: &HeaderMap| headers.get("x-ai-row").unwrap().to_str().unwrap().to_string();
+    // Which server took the request: the caller is not told.
+    let row_of = |before: (usize, usize)| match (first.requests().len() - before.0, second.requests().len() - before.1) {
+        (1, 0) => "one",
+        (0, 1) => "two",
+        other => panic!("{other:?}"),
+    };
+    let counts = || (first.requests().len(), second.requests().len());
 
+    let before = counts();
     let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
-    assert_eq!(row_of(&headers), "one");
+    assert_eq!(row_of(before), "one");
+    assert!(headers.get("x-ai-row").is_none());
     let table = crate::endpoints::load(&env.state.db).unwrap();
     let models = ai_router_core::config::llm_models(&table);
     let held = env.state.serving.slots.acquire(&models[0], "someone", Duration::from_secs(1)).await.unwrap();
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
-    assert_eq!(row_of(&headers), "two", "the first row has no free slot");
+    let before = counts();
+    call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(row_of(before), "two", "the first row has no free slot");
     drop(held);
-    let (_, headers, _) = call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
-    assert_eq!(row_of(&headers), "two", "the conversation stays on the row that answered last, while it is free");
+    let before = counts();
+    call(&env.app, &env.token, "/v1/chat/completions", &[], ask()).await;
+    assert_eq!(row_of(before), "two", "the conversation stays on the row that answered last, while it is free");
     // The upstream is spoken to by its own model name, not the bundle's.
     assert_eq!(second.requests()[0]["model"], "gemma4");
 }
@@ -1106,10 +1117,11 @@ async fn the_models_are_what_the_policy_gives() {
     let rows = json!([
         row("openai", "http://127.0.0.1:1/v1", "local", "g1", json!({"context_length": 4096})),
         row("openai", "https://api.openai.com/v1", "cloud", "g2", json!({"context_length": 1024})),
+        row("openai", "http://127.0.0.1:2/v1", "solo", "g4", json!({"context_length": 2048})),
         json!({"service": "yomitoku", "url": "http://127.0.0.1:8601", "id": "ocr", "group": "g3"}),
     ]);
     let bundles = json!([{"id": "gemma", "label": "Gemma", "members": ["local", "cloud"]}]);
-    let env = env(rows, bundles, r#"{"models": ["local", "gemma"], "services": ["llm", "ocr"], "external_providers": true}"#);
+    let env = env(rows, bundles, r#"{"models": ["gemma", "solo"], "services": ["llm", "ocr"], "external_providers": true}"#);
     let get = |path: &str| {
         let request = Request::builder().uri(path.to_string()).header("authorization", format!("Bearer {}", env.token)).body(Body::empty()).unwrap();
         let app = env.app.clone();
@@ -1122,19 +1134,22 @@ async fn the_models_are_what_the_policy_gives() {
     let (status, list) = get("/v1/models").await;
     assert_eq!(status, StatusCode::OK);
     let ids: Vec<&str> = list["data"].as_array().unwrap().iter().map(|model| model["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["local", "gemma"], "the OCR row is no model, and 'cloud' is not listed by name");
-    assert_eq!((list["object"].as_str(), list["has_more"].as_bool(), list["first_id"].as_str(), list["last_id"].as_str()), (Some("list"), Some(false), Some("local"), Some("gemma")));
+    assert_eq!(ids, ["solo", "gemma"], "the OCR row is no model, and the bundle's rows are not listed: it is one model");
+    assert_eq!((list["object"].as_str(), list["has_more"].as_bool(), list["first_id"].as_str(), list["last_id"].as_str()), (Some("list"), Some(false), Some("solo"), Some("gemma")));
     let gemma = &list["data"][1];
-    assert_eq!((gemma["kind"].as_str(), gemma["display_name"].as_str(), gemma["type"].as_str(), gemma["object"].as_str()), (Some("bundle"), Some("Gemma"), Some("model"), Some("model")));
+    assert_eq!((gemma["display_name"].as_str(), gemma["type"].as_str(), gemma["object"].as_str()), (Some("Gemma"), Some("model"), Some("model")));
+    assert!(gemma.get("kind").is_none() && gemma.get("members").is_none() && list["data"][0].get("kind").is_none(), "nothing tells a bundle from a row");
     assert_eq!(gemma["context_length"], 1024, "the shortest window of its rows");
     assert!(!list.to_string().contains("api.openai.com"), "no address");
 
     let (status, one) = get("/v1/models/gemma").await;
     assert_eq!((status, one["id"].as_str()), (StatusCode::OK, Some("gemma")));
-    let (status, missing) = get("/v1/models/cloud").await;
-    assert_eq!((status, missing["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")));
+    for held in ["cloud", "local"] {
+        let (status, missing) = get(&format!("/v1/models/{held}")).await;
+        assert_eq!((status, missing["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "{held}");
+    }
 
-    for model in ["cloud", "ocr", "nobody"] {
+    for model in ["cloud", "local", "ocr", "nobody"] {
         let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[], json!({"model": model, "messages": [{"role": "user", "content": "x"}]})).await;
         assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("model_not_found")), "{model}");
     }
@@ -1439,10 +1454,11 @@ async fn a_token_without_batch_work_or_the_model_has_no_window() {
 /// is the window's, and nobody else can use it.
 #[tokio::test]
 async fn a_batch_request_is_taken_under_a_window_and_no_other_way() {
-    let (first, second) = (Fake::slow(300), Fake::new());
+    let (first, second, third) = (Fake::slow(300), Fake::new(), Fake::new());
     let rows = json!([
         row("openai", &openai_upstream(first.clone()).await, "one", "g1", json!({"max_parallel": 2})),
         row("openai", &openai_upstream(second.clone()).await, "two", "g1", json!({"model": "qwen", "max_parallel": 4})),
+        row("openai", &openai_upstream(third.clone()).await, "solo", "g1", json!({"model": "other"})),
     ]);
     let env = env(rows, json!([{"id": "pair", "label": "pair", "members": ["one", "two"]}]), BATCH);
     let (_, other) = {
@@ -1450,24 +1466,25 @@ async fn a_batch_request_is_taken_under_a_window_and_no_other_way() {
         (created.0, created.1.expose().to_string())
     };
     let open = |model: &str| raw(&env.app, "POST", &env.token, "/v1/windows", &[], Some(json!({"work": {"model": model}, "pending": 9, "wait_seconds": 1})));
-    let (status, _, body) = open("one").await;
+    let (status, _, body) = open("pair").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["row"], "pair", "the window says the model it was asked for, not the row of the bundle it was given");
     let id = json_of(&body)["window_id"].as_str().unwrap().to_string();
     let under = [("x-ai-window", id.as_str())];
 
     // No window, a window that is not there, another token's: all told to ask.
     for (token, headers) in [(&env.token, vec![("x-ai-priority", "batch")]), (&env.token, vec![("x-ai-window", "win_nope")]), (&other, vec![("x-ai-window", id.as_str())])] {
-        let (status, headers, body) = call(&env.app, token, "/v1/chat/completions", &headers, request_in(Dialect::OpenAi, "one", false)).await;
+        let (status, headers, body) = call(&env.app, token, "/v1/chat/completions", &headers, request_in(Dialect::OpenAi, "pair", false)).await;
         let code = json_of(&body)["error"]["code"].as_str().map(str::to_string);
         assert_eq!((status, code.as_deref(), headers.get("retry-after").map(|value| value.to_str().unwrap())), (StatusCode::TOO_MANY_REQUESTS, Some("window_required"), Some("5")));
     }
     // A request under a window is batch work, whatever else it asks, and for
     // the window's model.
-    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-window", id.as_str()), ("x-ai-priority", "interactive")], request_in(Dialect::OpenAi, "one", false)).await;
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &[("x-ai-window", id.as_str()), ("x-ai-priority", "interactive")], request_in(Dialect::OpenAi, "pair", false)).await;
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("window_is_batch")));
-    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "two", false)).await;
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "solo", false)).await;
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("window_model_mismatch")));
-    assert!(second.requests().is_empty());
+    assert!(second.requests().is_empty() && third.requests().is_empty());
 
     // Under the window: served, as batch, by its row; the model is the window's
     // one use, not another beside it; and no more than the window allows at once (what the row takes: the token may run three).
@@ -1490,7 +1507,7 @@ async fn a_batch_request_is_taken_under_a_window_and_no_other_way() {
     assert_eq!(refused.len(), 1, "the third is over what the window takes (the row takes two at once): {answers:?}");
     assert_eq!(json_of(&refused[0].2)["error"]["code"], "window_full");
     for (status, headers, _) in answers.iter().filter(|(status, ..)| *status == StatusCode::OK) {
-        assert_eq!((*status, headers.get("x-ai-class").unwrap().to_str().unwrap(), headers.get("x-ai-row").unwrap().to_str().unwrap()), (StatusCode::OK, "batch", "one"), "the bundle's name went to the window's row");
+        assert_eq!((*status, headers.get("x-ai-class").unwrap().to_str().unwrap(), headers.get("x-ai-row").is_none()), (StatusCode::OK, "batch", true), "the bundle's name went to the window's row, unsaid");
     }
     assert!(second.requests().is_empty(), "the other row of the bundle was not asked");
     assert_eq!(env.state.serving.windows.snapshot().windows[0].in_flight, 0);
@@ -1498,7 +1515,7 @@ async fn a_batch_request_is_taken_under_a_window_and_no_other_way() {
     // Told to yield, the window takes no new request.
     let (status, ..) = raw(&env.app, "DELETE", &env.token, &format!("/v1/windows/{id}"), &[], None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "one", false)).await;
+    let (status, _, body) = call(&env.app, &env.token, "/v1/chat/completions", &under, request_in(Dialect::OpenAi, "pair", false)).await;
     assert_eq!((status, json_of(&body)["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("window_required")), "a window given back");
 }
 

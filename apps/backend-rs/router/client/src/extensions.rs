@@ -19,11 +19,10 @@ pub const WINDOW: &str = "x-ai-window";
 /// in any script goes in the body (Anthropic's `metadata.user_id`, OpenAI's
 /// `user`), which AI-Router reads as the same name.
 pub const END_USER: &str = "x-ai-end-user";
-/// The row a request would like: the one that answered before ([`ROW`]).
-pub const PREFER_ROW: &str = "x-ai-prefer-row";
 /// `1`: a streamed request is told of its wait for a slot ([`WAIT_EVENT`]).
 pub const WAIT_EVENTS: &str = "x-ai-wait-events";
-/// The answer's: the row that answered.
+/// The answer's: the row that answered. Said of a row of a service other than
+/// an LLM (a bundle of LLM rows is one model, and does not tell its row).
 pub const ROW: &str = "x-ai-row";
 /// The answer's: the class it was served in.
 pub const CLASS: &str = "x-ai-class";
@@ -59,29 +58,18 @@ pub fn class_of(text: &str) -> Option<LeaseClass> {
 pub struct Extensions {
     /// [`PRIORITY`].
     pub class: Option<LeaseClass>,
-    /// [`PREFER_ROW`]: a row's id, as an answer's [`ROW`] said it.
-    pub prefer_row: Option<String>,
     /// [`WAIT_EVENTS`]: a streamed request is told of its wait.
     pub wait_events: bool,
 }
 
 impl Extensions {
-    /// The headers that ask it. A row AI-Router could not read from a header
-    /// (blank, or not visible ASCII, which it refuses with
-    /// `400 invalid_prefer_row`) is not named. A request to a bundle that names
-    /// no row goes to the row AI-Router remembers for the token's user in that
-    /// bundle when it is free, and the thoughts sent back stay when that row
-    /// takes it; one that names a row AI-Router does not know (not in the
-    /// bundle, not the token's) goes where the bundle chooses, and the thoughts
-    /// sent back are always left out (`docs/ai-router.md`, "拡張の見出し").
+    /// The headers that ask it. Which row of a bundle takes a call is not asked
+    /// for: a bundle is one model, and AI-Router keeps a conversation on its row
+    /// itself (`docs/ai-router.md`, "拡張の見出し").
     pub fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(class) = self.class {
             headers.insert(HeaderName::from_static(PRIORITY), HeaderValue::from_static(class_name(class)));
-        }
-        let row = self.prefer_row.as_deref().map(str::trim).filter(|row| !row.is_empty());
-        if let Some(row) = row.and_then(|row| HeaderValue::from_str(row).ok()).filter(|row| row.to_str().is_ok()) {
-            headers.insert(HeaderName::from_static(PREFER_ROW), row);
         }
         if self.wait_events {
             headers.insert(HeaderName::from_static(WAIT_EVENTS), HeaderValue::from_static("1"));
@@ -122,16 +110,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_call_asks_for_its_class_its_row_and_its_waits() {
-        let asked = Extensions { class: Some(LeaseClass::UserJob), prefer_row: Some(" gemma-b ".to_string()), wait_events: true }.headers();
-        assert_eq!((&asked[PRIORITY], &asked[PREFER_ROW], &asked[WAIT_EVENTS]), (&HeaderValue::from_static("user_job"), &HeaderValue::from_static("gemma-b"), &HeaderValue::from_static("1")));
+    fn a_call_asks_for_its_class_and_its_waits() {
+        let asked = Extensions { class: Some(LeaseClass::UserJob), wait_events: true }.headers();
+        assert_eq!((&asked[PRIORITY], &asked[WAIT_EVENTS]), (&HeaderValue::from_static("user_job"), &HeaderValue::from_static("1")));
         assert!(Extensions::default().headers().is_empty(), "nothing asked, nothing sent");
-        // A row AI-Router could not read is not named, and the rest still go.
-        for row in ["", "  ", "行", "a\nb"] {
-            let asked = Extensions { class: Some(LeaseClass::Interactive), prefer_row: Some(row.to_string()), wait_events: false }.headers();
-            assert!(asked.get(PREFER_ROW).is_none(), "{row:?}");
-            assert_eq!(asked[PRIORITY], "interactive");
-        }
+        assert!(asked.get("x-ai-prefer-row").is_none(), "no row is asked for: a bundle is one model");
         assert_eq!([LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch].map(class_name), ["interactive", "user_job", "batch"]);
         for class in [LeaseClass::Interactive, LeaseClass::UserJob, LeaseClass::Batch] {
             assert_eq!(class_of(class_name(class)), Some(class));

@@ -6,10 +6,10 @@
 //! callers use where a row's id goes. It is not a way to get "the best
 //! answer" or to mix models: the admin says the members are one model on
 //! several machines (or accounts), and the choice below only decides which
-//! machine takes a turn. That is why this does not bring back what
-//! ai-chat-default-single-2026-10-26.md took away: there the screen showed
-//! one model and a different one answered; here the screen shows the bundle
-//! and the row that answered is recorded on the message.
+//! machine takes a turn. To a caller of the compatible API it is one model,
+//! whole: its entry is a row's in shape, the rows it holds are not listed nor
+//! named, and the row that answered is not told
+//! (bundle-is-one-model-2026-11-16.md). Only the admin sees the members.
 //!
 //! - **Which row.** At the start of a turn, from the members whose server was
 //!   not found down: the row of the turn before, if its slots are free;

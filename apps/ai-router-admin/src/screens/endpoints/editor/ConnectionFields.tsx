@@ -12,6 +12,7 @@ import styles from './ConnectionFields.module.css';
 /** How a row's key travels, where it is not `Authorization: Bearer` with nothing in its place when empty. */
 const KEY_HINTS: Record<string, string> = {
     anthropic: 'rowEditor.apiKey.hintAnthropic',
+    strata: 'rowEditor.apiKey.hintStrata',
 };
 
 /** What an OpenAI-compatible server's key is, said by where the server is: a public service asks for one, a server of ours seldom does. */
