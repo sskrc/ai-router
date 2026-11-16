@@ -198,7 +198,7 @@
 - `GET /api/ai/music` → `200` 下の形。エンジンが何をできるか。死活の巡回が `status` に続けて聞きます。**この要求でモデルを載せてはいけません。** 答えないエンジンは、この約束で話していないものとして使いません。
 
   ```json
-  { "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false }
+  { "length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": false }
   ```
 
   | 項目 | 意味 |
@@ -208,6 +208,7 @@
   | `score` | 楽譜の形。`null` = 楽譜を扱わない。`abc-yue2` = YuE2 の ABC の方言 (下) |
   | `plans` | 受ける `plan`。`score` が `null` なら空 |
   | `instrumental` | `lyrics: null` を受けて歌の無い曲を作るか。`false` のエンジンには `null` を送りません。楽譜を扱うエンジンなら、バックエンドが楽譜の歌の旋律を楽器へ移してから作らせます |
+  | `audio_input` | 参照音声付きの要求 (下) を受けるか。`false` のエンジンには音声を付けません |
 
 - `POST /api/ai/generate` (JSON)
 
@@ -227,6 +228,7 @@
   | `only_score` | `true` なら楽譜だけを作り、音を作らない。`score` と `plan: "off"` とは組めない |
 
   受けない組み合わせ (`lyrics` の空文字・空白だけ・知らない欄も) は `400 invalid_request` で断ります。楽譜が方言に合わない・その楽譜からは作れないときは `400 invalid_score` で断ります。エンジンの検査は入口 (`K:` の行・`V: Vocal` が無い・NUL) だけでよく、ノードの中で落ちたものは `failed` のジョブにしてかまいません。黙って変えないでください。
+- 参照音声付きの要求 (`audio_input: true` のエンジンだけ): `POST /api/ai/generate` を `multipart/form-data` でも送ります。欄は `options` (上の JSON を文字列で) と `audio` (参照音声ファイル 1 つ)。エンジンは音声を楽譜に起こして (YuE2 では SheetSage2) その楽譜で作り、出力の `score` は起こした楽譜です。`plan` が起こし方を兼ねます (`melody` = 旋律だけ、`full` = 和声も)。`score` とは組めませんし、`plan: "off"` とも組めません (どちらも `400 invalid_request`)。`only_score: true` なら起こした楽譜だけを返します。`lyrics: null` (instrumental のエンジン) と組めば、参照曲の旋律で歌の無い曲になります。音声の形は「形の確かめ」の音声の範囲 (WAV・FLAC・MP3・Ogg) で、大きさの上限はエンジンが決めます (超えたら `413 too_large`)。
 - 出力:
   - `music`: 音。形は WAV・FLAC・MP3・Ogg のどれか。`only_score` のときは無い。
   - `score`: 楽譜。`text/vnd.abc; charset=utf-8`。楽譜を扱うエンジンで `plan` が `off` でないときは、必ず付ける。
