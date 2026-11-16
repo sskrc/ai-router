@@ -1,0 +1,243 @@
+# AI-Router 管理 API (`/admin/*`)
+
+運用者と管理画面が使う API です。トークンの作成と取り消し、エンドポイントの表 (行)、モデルのまとめ名 (束)、GPU の使われ方の読み取りを扱います。呼び手のアプリ・エージェントは使いません。
+
+読む人: 運用者・管理画面を作る人・管理を自動化するエージェント。呼び手向けの API は [reference.md](reference.md)、語は [glossary.md](glossary.md)。
+
+## 0. 状態の見方
+
+この文書の表は、次の 2 つに分けています。
+
+| 印 | 意味 |
+| --- | --- |
+| **実装済み** | `apps/backend-rs/router/src/admin.rs`・`window_api.rs` にある。今のサーバーが答える |
+| **計画 (R1 で入る。R2 の `/admin/benchmarks`・R3 の `/admin/docs` は実装済み)** | `docs/AI/plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md` の「取り決め」の形。**実装は段 R1 で入る (R2・R3 は済み)。段が済むまでは、動いているサーバーに無いことがある (無ければ `404 not_found`)** |
+
+計画の側は、形を先に固定したもので、各段の実装と検証が済んだときにこの文書の印を外します (形が変わるなら、方針の文書と一緒に直します)。R1 の実装は作業の途中で、確定する誤りの code と文言は R1 の記録 (`admin-models-discover-unload-2026-11-16.md`) に出ます。
+
+## 1. 共通
+
+- 認証: 管理トークンだけ。トークンの方針に `"admin": true` があるもの。ほかのトークンは `403 admin_required`、トークンなしは `401 invalid_token`。管理トークンは `ai_router token create --policy <方針に "admin": true>` で作り、アプリには付けません。
+- 本文は JSON。エラーは [reference.md の「エラーの形」](reference.md#16-エラーの形) と同じ形で、方針・表・束が使えないとき、理由を英語の文で `error.detail` に足します。`code` は `invalid_policy`・`invalid_token_request`・`invalid_endpoints`・`invalid_bundles` (400)。
+- 管理の API と管理の CLI (`ai_router token …`・`endpoints import`・`bundles set`) は同じ関数で動き、どちらで変えても、もう一方の次の要求から見えます。
+- 検査に落ちたときは何も変えません。
+- セットアップの既定では、`/ui/` と `/admin/` は外に出しません (`AI_ROUTER_ADMIN_PUBLIC = false`。コンテナの中の 127.0.0.1 からだけ)。外から使うなら `true` ([setup.md](../setup.md))。
+- 管理画面 (`/ui/`) は、このトークンを聞いて、そのタブの `sessionStorage` にだけ置き、`/admin/...` を呼びます。
+
+## 2. トークン (実装済み)
+
+| 道 | 中身 |
+| --- | --- |
+| `GET /admin/tokens` | 取り消したものも含む全部: `{"tokens": [{"id", "name", "created_at", "revoked_at", "policy"}]}`。時刻はミリ秒。秘密もハッシュも出さない |
+| `POST /admin/tokens` | `{"name": "<名前>", "policy": {…}}` で作る。`201 {"token": {…}, "secret": "air_…"}`。**`secret` が出るのはこの答えだけ**で、ルーターはハッシュしか持たない |
+| `PUT /admin/tokens/{id}/policy` | `{"policy": {…}}` で、取り消していないトークンの方針を取り替える。トークンと秘密はそのまま。次の要求から新しい方針。`200 {"token": {…}}` |
+| `DELETE /admin/tokens/{id}` | 取り消す。次の要求から断る。`200 {"token": {…}}` (`revoked_at` が入る) |
+
+- 名前は 1〜64 字・制御文字なしで、取り消していないトークンの中で 1 つだけ。
+- `policy` の読み方は CLI の `--policy` のファイルと同じです。欄は [reference.md の「トークンの方針」](reference.md#13-トークンの方針-policy)。`max_class` だけを書けば `default_class` も同じになります。知らない欄・使えない値は `400 invalid_policy`。
+- 呼んでいるトークン自身は、この API では取り消せず、`admin` も外せません (`409 own_token`)。閉め出されたときの道は CLI だけです。
+- 名指したトークンが無ければ `404 not_found`。
+
+```bash
+curl -sS -X POST $AI_ROUTER_URL/admin/tokens -H "Authorization: Bearer $AI_ROUTER_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "my-app", "policy": {"models": ["*"], "services": ["llm", "embedding"], "max_class": "user_job"}}'
+```
+
+## 3. エンドポイントの表 (行) (実装済み)
+
+| 道 | 中身 |
+| --- | --- |
+| `GET /admin/endpoints` | `{"rows": […], "status": […], "checked_at": <ミリ秒>}`。`rows` は表そのままで、**鍵は出さない** (鍵のある行は `api_key: ""`)。`status` は行ごとに `id`・`service`・`reach`・`liveness`・`latency_ms`・`error`・`busy`・`loaded` |
+| `PUT /admin/endpoints` | `{"rows": […]}` で表を**丸ごと**取り替える (`ai_router endpoints import` と同じ検査)。答えは `{"rows", "status", "imported": {"rows", "per_service"}, "bundles_losing_rows": [{"bundle", "missing"}]}` (`checked_at` は付かない)。`bundles_losing_rows` は、表から消えた行をまだ名指ししている束 |
+
+- 行の欄: `service` (種類)・`url`・`group`・`id`・`api_key`・`model`・`label`・`temperature`・`context_length`・`images`・`thinking`・`thinking_level`・`thinking_levels`・`thinking_wire`・`max_parallel`・`router_mode`・`allowed_models`・`max_images`・`max_image_side`・`max_duration`・`license_note`。どの欄をどの種類が持てるかは [ai-features.md の「エンドポイントとグループ」](../ai-features.md#エンドポイントとグループ)。持てない欄は読むときに捨てます。
+- `service` は `ollama`・`openai`・`anthropic`・`whisper`・`yomitoku`・`face`・`clip`・`kokoro`・`separator`・`image-gen`・`music-gen`・`yue2-turbo`・`tts-wrapper`・`triposr`・`hyperflow`・`embedding` の 16 種です (`deploy/ai-services.json`)。
+- **LLM の行 (`ollama`・`openai`・`anthropic`) は 1 行 = 1 モデル**です。同じ URL にモデルごとの行を並べます。
+- 取り込みは厳密です: 形の違う行・知らない種類・URL のない行・同じ id の行が 1 つでもあれば、行の番号を挙げて断り (`400 invalid_endpoints`)、表は変わりません。空の表も断ります。id の無い行には、`service`・`url`・`model` から決まる id を付けます。
+- **鍵の扱い**: `PUT` で行の `api_key` が `""` なら、同じ id・同じ URL の今の行の鍵を残します。欄が無ければ鍵を消します。文字があれば、それが新しい鍵です。URL を変えた行は、`""` でも鍵を引き継ぎません (鍵はもらった URL にだけ送るため)。`GET` の表示のまま送れば、鍵は変わりません。
+- `reach` は URL から決まります: `this_machine` (ループバック)・`other_node` (私的なアドレス・ローカルの名前)・`hosted_api` (公開アドレス)。`liveness` は `up`・`down`・`unknown`。`error` は、鍵のある行では `": "` より前だけ (`HTTP 401 Unauthorized`)。
+- `tts-wrapper`・`triposr`・`hyperflow` の行は、URL が私的なアドレスでなければ設定の検査が `needs_private_address` で断ります。鍵は `X-API-Key` で、その行の URL にだけ送ります ([ai-router.md の「別の機械のエンジン」](../ai-router.md#別の機械のエンジン-tts-wrappertriposrhyperflow))。
+
+## 4. 束 (モデルのまとめ名) (実装済み)
+
+| 道 | 中身 |
+| --- | --- |
+| `GET /admin/bundles` | `{"bundles": [{"id", "label", "members"}]}` |
+| `PUT /admin/bundles` | `{"bundles": […]}` で取り替える (`ai_router bundles set` と同じ検査)。答えは同じ形 |
+
+```json
+{"bundles": [{"id": "gemma4", "label": "Gemma 4", "members": ["local-gemma", "cloud-gemma"]}]}
+```
+
+- `members` は表にある、`model` を持つ LLM の行の id。`id` は行の id や別の束の id と重ならないこと (方針の `models` は行と束を同じ名前の空間で数える)。`label` は省ける (省くと `id`)。同じ行を 2 回書くと 1 回にします。`[]` で束をなくします。使えない束は `400 invalid_bundles`。
+- 束を持つのは AI-Router だけです。呼び手は編集せず、`model` に名前で書くだけです。
+
+## 5. GPU の使われ方 (実装済み)
+
+`GET /admin/arbiter` (管理トークン)。
+
+```json
+{"gpu": [{"group": "gpu1", "models": [{"service": "ollama", "model": "gemma4", "users": 1, "size": 5000000000, "idle_seconds": null, "yield_requested": false}],
+          "model_waiting": 0, "budget": 11000000000}],
+ "windows": [{"id": "win_…", "token": "…", "row": "…", "model": {"group": "…", "service": "…", "model": "…"}, "age_seconds": 12, "pending": 100,
+              "in_flight": 1, "max_in_flight": 3, "yielding": null, "expires_in_seconds": 48}],
+ "demands": [{"token": "…", "row": "…", "model": {…}, "pending": 100, "oldest_age_seconds": 600, "score": 9.3, "seen_seconds_ago": 4}]}
+```
+
+- `gpu`: グループごとの、載っているモデルとその使用の数 (`users`)・大きさ (バイト。不明は `null`)・予算 (量 − 余白。不明は `null`)・待っている数。
+- `windows`: 開いている窓。`yielding` は `yield` を言われた理由 (`urgent`・`drained`・`other_model`)。
+- `demands`: 窓を待っている需要とその得点。
+- 管理画面は 3 秒ごとにこれを読みます。呼び手のアプリは使いません。
+
+## 6. 計画: これから足す管理 API (R1・R2・R3。R2・R3 は実装済み)
+
+**この節は計画です (§6.3 の R2 と §6.4 の R3 は実装済み)。実装は段 R1 で入ります。** すべて管理トークン (`/admin/*`)。エラーは §1 と同じ形です。方針の文書は `docs/AI/plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md` (判断 J1〜J9・取り決め・段)。
+
+| 段 | 入るもの |
+| --- | --- |
+| R1 | `POST /admin/models/discover`・`POST /admin/endpoints/unload`、`openai` 行の思考の欄・router mode のモデルごとの `/props` |
+| R2 | `POST`・`GET`・`DELETE /admin/benchmarks` (ベンチマークの実行・結果・取り消し)。**実装済み** (§6.3) |
+| R3 | `GET /admin/docs` (この文書たちを画面へ渡す)。**実装済み** (§6.4) |
+
+### 6.1 `POST /admin/models/discover` (R1)
+
+サーバー (種類 + URL + 鍵) に、持っているモデルの一覧を尋ねます。管理画面が「サーバーを 1 つ登録し、モデルにチェックを入れて行を作る」ために使います (「1 行 = 1 モデル」の内部表現は変えません)。
+
+```
+POST /admin/models/discover
+{"service": "openai" | "anthropic" | "ollama", "url": "<サーバーの URL>", "api_key"?: "<鍵>", "row_id"?: "<保存済みの行の id>"}
+→ 200 {"models": [{"id": "<モデルの名前>", "loaded"?: true | false | null}], "router_mode"?: true | false | null, "note"?: "<補足>"}
+```
+
+- `row_id` があれば、その行の保存済みの鍵を使います (鍵を画面に戻さないため)。
+- 尋ねる先は、OpenAI 互換の `GET /models`・Anthropic の `GET /v1/models` (ページ送り)・Ollama の `GET /api/tags`。
+- `router_mode` は、llama-server の router mode かの判定 (`/props` の `role: "router"`)。分からなければ `null`。
+- 誤り (R1 の作業中の実装が返すもの。確定は R1 の記録): `400 invalid_service` (種類が `openai`・`anthropic`・`ollama` でない)・`400 invalid_url` (`error.detail` に理由。`http`・`https` 以外・ユーザー名とパスワード・`?` と `#`・リンクローカルのアドレスは断る)・`404 not_found` (`row_id` の行が無い)・`502 discover_unreachable`・`discover_refused`・`discover_unreadable` (サーバーに届かない・断られた・答えが読めない。`detail` つき)・`504 discover_timeout` (全体で 30 秒)。鍵は答えにもログにも出ません。`api_key` が無く `row_id` があるとき、保存済みの鍵を使うのは、種類と URL がその行と同じときだけです。
+
+### 6.2 `POST /admin/endpoints/unload` (R1)
+
+行のモデルを GPU から下ろします (`router_mode` が真の `openai` 行・Ollama・AI サービスなど、下ろし方を持つ行)。
+
+```
+POST /admin/endpoints/unload   {"row_id": "<行の id>"}
+→ 200 {"released": true | false, "detail"?: "<補足>"}
+```
+
+- `released: false` は失敗の HTTP 状態ではなく、理由を `detail` に日本語で言います (R1 の作業中の実装): 行がモデルを持つ LLM の行でない・Anthropic の行 (下ろす仕組みが無い)・`router_mode` が真でない `openai` 行・モデルを今使っている処理がある・サーバーが断った・まだ載っている、など。行の id が無ければ `404 not_found`。下ろし方は、Ollama は `keep_alive: 0`、`router_mode` が真の llama-server は `POST /models/unload` で、GPU の順番待ちが別のモデルのために下ろすときと同じです。
+
+### 6.3 `POST /admin/benchmarks`・`GET /admin/benchmarks`・`DELETE /admin/benchmarks` (R2。実装済み)
+
+行 (= モデル) ごとに、どれだけ速いかを測ります。実装は `apps/backend-rs/router/src/benchmark.rs` と `benchmark/`、記録は [benchmarks-2026-11-16.md](../AI/prs/benchmarks-2026-11-16.md)。
+
+```
+POST /admin/benchmarks   {"row_ids"?: ["<行の id>", …]}     (本文なし・{} は「既定の行」)
+→ 202 {"run_id": "bench_…"}
+
+GET /admin/benchmarks
+→ 200 {"running": true | false,
+       "progress"?: {"run_id", "total", "done", "current_row_id"?},     (走行中だけ)
+       "results": [BenchResult, …]}                                       (行の表の順。結果のある行だけ)
+
+DELETE /admin/benchmarks
+→ 200 {"cancelled": true | false}     (走行中の測定があったか)
+```
+
+**走り方。**
+
+- 測定は**自動では始まりません** (起動時にも、行を足したときにも)。POST した 1 本の走りが、行を**表の順に 1 行ずつ**測ります (同時に 2 つ走らせると互いを測ってしまうため)。走りは 1 つだけで、走行中の POST は `409 benchmark_running` です。
+- 各行は、外向けの入口と同じ順番待ちを通ります。行のスロットと、行のモデルのアービターでの使用 (`use_model`) を、優先度 `batch` (最も低い) で待ちます。ほかの呼び出しが待っている・使っているモデルは奪いません。待ちは `Serving::model_wait` (既定 10 分) までで、過ぎた行は `failed` (`model_busy`) で、走りは次へ進みます。窓 (`X-AI-Window`) は要りません。
+- 1 行の失敗で走りは止まりません。失敗した行は `status: "failed"` と `error` を残して次へ進みます。
+- 測った後、そのモデルを**ベンチマークが読み込んだ**とき (測る前にアービターの表に無かった) で、ほかに使っている呼び出しが無ければ、モデルを降ろします (Ollama の `keep_alive: 0`・ルーターモードの llama-server・AI サービスの unload)。測る前から載っていたモデルは、そのままにします。降ろせない行 (単体の llama-server・公開の API・YuE2-Turbo) は何もしません。
+- `DELETE` は走りを止めます。測っていた行は途中で止め、**何も残しません** (前の結果があれば、それが残ります)。まだ着いていない行は未実行で、前の結果のままです。それまでに測り終えた行の結果は残ります。HTTP の接続を開いたままにするエンジンの測定 (`triposr`) だけは、エンジンの答え (最長 330 秒) が返ってから止まります。止まるまでの間に `POST` すると `409` です。
+
+**測る行。**
+
+| `row_ids` | 対象 |
+| --- | --- |
+| 省略 (または本文なし) | **公開の API でない行**のうち、**重い生成系を除く全部**。公開の API とは、URL が公開のアドレスの行 (`row_reach` が `hosted_api`。OpenAI・Anthropic の本家など。呼ぶたびに課金され、時間が回線の遅れを含む)。重い生成系は `image-gen`・`music-gen`・`yue2-turbo`・`hyperflow`・`triposr` |
+| 名指し | 名指した行**だけ**。公開の API の行も、重い生成系の行も、名指したときだけ測ります (課金は呼び手の判断)。同じ id は 1 回、順番は書いた順 |
+
+誤り: `400 invalid_json` (本文が JSON でない・知らない欄)・`400 unknown_row` (表に無い id。`error.detail` に id を並べる。何も始めません)・`400 no_rows` (測る行が 0 件: `row_ids: []`、または既定の対象が無い)・`403 admin_required`・`409 benchmark_running`。
+
+**`BenchResult`。**
+
+```
+{"row_id": "…", "service": "…", "model"?: "…", "kind": "…",
+ "status": "ok" | "failed" | "skipped",
+ "summary": "<要約。日本語>", "metrics": [{"key": "…", "value": <数>, "unit": "…"}],
+ "grade"?: "A" | "B" | "C" | "D", "took_ms": <数>, "measured_at": <unix 秒>,
+ "error"?: {"code": "…", "message": "…"}}
+```
+
+- `kind` は呼び出しの種類の名前 (トークンの方針の `services` と同じ): `llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip`・`tts`・`separation`・`image-gen`・`music`・`video-gen`・`mesh-gen`。
+- `took_ms` は、その行にかかった全体 (順番待ち・モデルの読み込み・先打ち・測定) で、測った値そのものではありません。測った値は `metrics` です。`measured_at` は測り終えた時刻 (unix 秒)。
+- `status: "ok"` は測れた。`"failed"` は測れず、`error` に理由 (`code` と、エンジンの言葉・こちらの説明の `message`。200 字まで、行の鍵は書かない)。`"skipped"` は測らなかった (`summary` に理由。モデルが空の LLM の行など)。
+- `metrics` の**最初**が段を付けた数です。キーと単位は種類ごとに決まっています:
+
+| 種類 | `metrics` (キー: 単位) | 測り方 |
+| --- | --- | --- |
+| LLM | `tokens_per_second`: tokens/s、`first_token_ms`: ms、`output_tokens`: tokens | まず 1 トークンだけ頼んで捨て (モデルを時計の外で読み込む)、次に短い質問 1 つ (`Explain in detail why the sky is blue.`) を最大 128 トークン、ストリーミングで、思考は切って。初回トークン = 最初の断片が来るまで。速さ = 最初の断片より後のトークン数 ÷ 最初の断片から終わりまで。トークン数はサーバーが数えたもの (usage)、無ければ受けた断片の数 (見積り。`summary` に書く)。出力が 2 トークン未満・時間が 1 ms 未満なら速さは出さず (`ok` で `tokens_per_second` なし・段なし)。打ち切り 120 秒 |
+| embedding | `latency_ms`: ms | 1 文を 2 回、1 回目は捨てる |
+| whisper | `real_time_ratio`: x real time | モデルを読み込み、30 秒の音 (16 kHz モノラルの WAV) を 1 回。音の秒 ÷ かかった秒 |
+| OCR (`yomitoku`)・顔 (`face`) | `latency_ms`: ms、`images_per_second`: images/s | モデルを読み込み、1 枚を 2 回、1 回目は捨てる |
+| CLIP (`clip`) | `latency_ms`: ms、`queries_per_second`: queries/s | モデルを読み込み、8 つの検索語を 1 つの要求で 2 回、1 回目は捨てる (旧と同じく、テキスト側だけ) |
+| 読み上げ (`kokoro`・`tts-wrapper`) | `real_time_ratio`: x real time | 日本語の声があればそれ (無ければ先頭) で 1 文。合成した音の秒 ÷ かかった秒。kokoro はモデルを先に読み込み、tts-wrapper は 1 回目 (エンジンの起動を含む) を捨てる |
+| 音源の分離 (`separator`) | `real_time_ratio`: x real time、`duration_ms`: ms | モデルを読み込み、30 秒のステレオ 44.1 kHz の音。モデルは行に許されたうちエンジンが先に挙げるもの |
+| image-gen | `duration_ms`: ms | 512x512 (行の `max_image_side` がそれ未満ならそれ) を 1 枚 |
+| music-gen・yue2-turbo | `duration_ms`: ms | `piano, calm`、10 秒 (行の `max_duration` か、エンジンの上限がそれ未満ならそれ。歌詞で長さが決まるエンジンは長さを指定しない)。歌詞は、無くて済むエンジンなら無し。譜面は付けない |
+| hyperflow (video-gen) | `duration_ms`: ms | 行の `max_duration` 以下で最も短い (56 フレーム) 動画を、最小の大きさ (640x352) で 1 本。モデルが載っていなければ読み込みを含み、`summary` に書く |
+| triposr (mesh-gen) | `duration_ms`: ms | 512x512 の絵 1 枚から GLB を 1 つ。同上 |
+
+  生成系は動画・メッシュ・曲・画像のファイルを**取りに行きません** (測るのはエンジンの仕事で、回線ではない)。重い生成系の打ち切りは全体で 15 分 (超えたら `timeout`)。測る入力 (画像・音) はルーターが測るたびに同じものを自分で作ります (サンプルのファイルは持ちません)。実物の写真・顔・声ではないので、顔のない絵・声でない音による差が出ることがあります (記録の「見られなかったこと」)。
+
+- **`error.code`**: `model_down` (巡回が行のサーバーに届かないと見ている。呼ばない)・`model_busy` / `rows_busy` (順番が来なかった)・`timeout` (打ち切り)・`upstream_error` (エンジン・サーバーの失敗。`message` にその言葉)・`load_failed` (モデルの読み込みに失敗)・`empty_reply` (LLM が何も答えなかった)・`no_voice` / `no_model` / `no_output` (エンジンが声・モデルを挙げない、ジョブが何も作らない)・`unreadable_audio`・`unsupported`・`out_of_memory` (triposr の 507)・`invalid_row`・`internal`。
+- 結果は `router.db` の `benchmarks` に**行ごとの最新**だけを残します (署名 = 種類・URL・`model`)。行を編集して署名が変わった・行を消した結果は、次の `GET` で消えます (戻りません)。測り直した行は結果が入れ替わります (失敗も入れ替わるので、画面は「今は失敗する」を出せます)。
+
+**段 (`grade`)。** 画面の目安で、合否のしきい値ではありません (ルーターは段を行の選び方に使いません)。しきい値は旧の画面の 4 段をそのまま持ち (`apps/backend-rs/router/src/benchmark/grades.rs` の 1 か所)、限界の値ちょうどは良い方の段です。
+
+| 種類 | 何で段を付けるか | A | B | C | D |
+| --- | --- | --- | --- | --- | --- |
+| LLM | `tokens_per_second` (高いほど良い) | 100 以上 | 50 以上 | 30 以上 | 30 未満 |
+| embedding | `latency_ms` (1 文) | 30 以下 | 70 以下 | 160 以下 | 160 超 |
+| OCR | `latency_ms` (1 枚) | 4000 以下 | 7000 以下 | 10000 以下 | 10000 超 |
+| 顔 | `latency_ms` (1 枚) | 300 以下 | 600 以下 | 900 以下 | 900 超 |
+| CLIP | `latency_ms` (8 つの検索語) | 150 以下 | 400 以下 | 1000 以下 | 1000 超 |
+| whisper | `real_time_ratio` (高いほど良い) | 2.19 以上 | 1.10 以上 | 0.365 以上 | 0.365 未満 |
+
+whisper の値は、旧の画面の 15・30・90 秒 (サンプルは 32.879 秒) を比に直したもの (32.879 ÷ 15・30・90) です。読み上げ・音源の分離・生成系 (画像・音楽・動画・3D) は、段を付けません (`grade` なし)。
+
+### 6.4 `GET /admin/docs` (R3、実装済み)
+
+管理画面の「文書」の画面に、AI-Router の API 文書と、各バックエンド種類が背後の API に求める仕様の文書を渡します (各節にコピーボタン)。文書は AI-Router のバイナリに埋め込んであるので (`include_str!`)、動いている版の文書がそのまま返り、配備先に `docs/` は要りません。管理トークンだけ (ほかは `403 admin_required`、トークンなしは `401`)。`Cache-Control: no-store` なので、画面は開いている間、答えを自分で持ちます。
+
+```
+GET /admin/docs
+→ 200 {"pages": [{"id": "…", "title": "…", "group": "guide" | "router-api" | "backend-spec", "service"?: "<種類>", "markdown": "<Markdown 全文>", "links": {"<相対リンクの書かれた形>": "<page の id>"}}]}
+```
+
+| group | 中身 | 並び |
+| --- | --- | --- |
+| `guide` | [../connect-apps.md](../connect-apps.md)・[../setup.md](../setup.md)・[../backends/README.md](../backends/README.md) | この順。group の並びも guide が最初 |
+| `router-api` | この `docs/api/` の 5 つ | README・quickstart-for-agents・reference・admin-api・glossary |
+| `backend-spec` | `docs/backends/<種類>.md` (README 以外)。`service` にその種類 | [deploy/ai-services.json](../../deploy/ai-services.json) の `services` の順、そのあとに表の行でない `search` |
+
+- `id` はファイル名の stem。同じ stem が 2 つある `README` だけは group を前置します (`router-api-README`・`guide-README`)。
+- `title` は本文の最初の `# ` 見出し (コードのブロックの中の `# ` は読まない。見出しのバッククォートは外す)。
+- `markdown` はファイルのままで、書き換えません。
+- `links` は、画面が相対リンク (`../backends/openai.md#...`) を辿るための表です。ページ内の相対リンクのうち、**答えの中の別のページ**に着くものだけが、**そのページに書かれたとおりの形** (`#断片` なし) をキー、その `id` を値として入ります。画面は、リンクの先を `#` で切り、表を引き、あればそのページを開いて `#断片` の節 (GitHub の見出しの綴り) へ行きます。表に無い相対リンク (`../ai-router.md`・`../../deploy/ai-services.json`・`docs/AI/` の文書) は答えに無いファイルなので、文字として見せます。キーはそのページの中だけで意味を持ちます (相対リンクはそのページの場所から読むため)。`#` だけで始まるリンクはそのページの中です。
+- 大きさ: 25 ページ・Markdown 合計 587,653 バイト・答えの JSON 610,131 バイト (約 596 KiB)。文書が増えれば増えます。
+
+## 7. 管理の CLI
+
+同じことをコンテナの中の CLI でもできます (サーバーを動かしたまま)。
+
+```
+ai_router [--config <file>] token create --name <名前> --policy <JSON のファイル>
+ai_router [--config <file>] token set-policy <id|名前> --policy <JSON のファイル>
+ai_router [--config <file>] token list
+ai_router [--config <file>] token revoke <id|名前>
+ai_router [--config <file>] endpoints import [--if-empty] <JSON のファイル>
+ai_router [--config <file>] bundles set <JSON のファイル>
+```
+
+`token create` は、トークンを標準出力にだけ 1 回出します。詳細は [ai-router.md の「管理の CLI」](../ai-router.md#管理の-cli)。

@@ -222,7 +222,7 @@ OCR・顔検出・類似判定・意味検索の有効/無効はバックエン�
 
 ## 画像の高解像度化・要約・Web 検索
 
-- 画像の高解像度化 (アップスケール) — Real-ESRGAN のネイティブ実装 (`realesrgan-ncnn-vulkan`) を **AI-Router** が動かします (`POST /v1/jobs` の `upscale`)。呼び手は画像を PNG に直して送り、できた PNG をフォルダに保存します。AI-Router がこのトークンに高解像度化を使わせ、落ちていないときだけ出ます。モデルは `realesrgan-x4plus` / `realesrgan-x4plus-anime` / `realesr-animevideov3`
+- 画像の高解像度化 (アップスケール) — Real-ESRGAN のネイティブ実装 (`realesrgan-ncnn-vulkan`) を **AI-Router** が動かします (`POST /v1/jobs` の `upscale`)。呼び手は画像を PNG に直して送り、できた PNG をフォルダに保存します。AI-Router がこのトークンに高解像度化を使わせ、落ちていないときだけ出ます。呼び手が指すモデルの id は `GET /v1/engines` の `upscale.models` (`caidas/swin2SR-…` の 5 つと `xinntao/RealESRGAN_x4plus_anime_6B`。[ai-router.md](ai-router.md#高解像度化-upscale))。AI-Router が動かすプログラムの側のモデルの名前 (`realesrgan-x4plus`・`realesrgan-x4plus-anime`・`realesr-animevideov3`) は、呼び手には見えません
 - AI 要約 — ファイルごとの要約を生成し、サイドバーに表示
 - Web 検索 — AI-Router の `POST /v1/search` が、この機械の SearXNG に語を渡します ([ai-router.md の「Web 検索」](ai-router.md#web-検索-post-v1search))。チャットの `web_search` は、チャットサーバーがそれを呼びます
 

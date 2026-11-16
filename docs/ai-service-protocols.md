@@ -22,7 +22,7 @@
 
 音楽には系統が 2 つあります。
 
-- `music-gen`: この文書の約束 (下の「`music-gen`」)。YuE2 単体の層や、秒で作るエンジン。
+- `music-gen`: この文書の約束 (下の「`music-gen`」)。YuE2 単体の層 (公式の `yue2-infer` の `pipe.plan()` を直に使うもの、`:18500`) や、ComfyUI 上の YuE2 (`sskrc/YuE2-V100`。ComfyUI の前に立つ別プロセスの API が `:18500`)、秒で作るエンジン。
 - `yue2-turbo`: YuE2-Turbo の API そのもの (下の「`yue2-turbo`」)。話し方が違うので別の系統で、この文書の他の節 (状態・ジョブ・誤り) は使いません。
 
 チャットは 2 つを別の道具として出し、どちらを使うかはモデルが選びます。
@@ -59,8 +59,8 @@
 
 | 要求 | 応答 | 意味 |
 | --- | --- | --- |
-| `GET /api/ai/status` | `200 {"status": "ok", "loaded": bool, "busy": bool, "vram_bytes": int \| null, ...}` | モデルを載せているか、仕事中か、載せているモデルが GPU のメモリをどれだけ使っているか。**この要求でモデルを載せてはいけません** (15 秒ごとの死活の巡回が呼びます)。`busy` は、要求かジョブを処理している間 `true`。`vram_bytes` は、載っていて、機械が答えられるときだけ数 (ドライバが見せる、モデルを動かすプロセスの量。PID 名前空間の中のサービスは、モデルを載せる要求の前後でドライバの一覧を比べ、増えた 1 つのプロセスを自分として知る)、そうでなければ `null`。AI-Router の順番待ちが、予算に入るだけ同じグループに一緒に載せるために読む (なくても動く: そのときは 1 つずつ) |
-| `POST /api/ai/load` | `200 {"status": "ok"}` | モデルを載せる (前もって温める)。載っていれば何もしない |
+| `GET /api/ai/status` | `200 {"status": "ok", "loaded": bool, "busy": bool, "vram_bytes": int \| null, ...}` | モデルを載せているか、仕事中か、載せているモデルが GPU のメモリをどれだけ使っているか。**この要求でモデルを載せてはいけません** (15 秒ごとの死活の巡回が呼びます)。`busy` は、要求かジョブを処理している間 `true`。`vram_bytes` は、載っていて、機械が答えられるときだけ数 (ドライバが見せる、モデルを動かすプロセスの量。PID 名前空間の中のサービスは、モデルを載せる要求の前後でドライバの一覧を比べ、増えた 1 つのプロセスを自分として知る。モデルを別プロセスの推論サーバー (ComfyUI など) が持ち、その前に立つ層が API を話すときは、その推論サーバーが申告する量 (推定でよい。PyTorch の確保量など、やや少なくてよい) を使ってよい)、そうでなければ `null`。`busy` は、同じ GPU を使う他の呼び手の仕事を含めてよい (AI-Router からは見えない)。AI-Router の順番待ちが、予算に入るだけ同じグループに一緒に載せるために読む (なくても動く: そのときは 1 つずつ) |
+| `POST /api/ai/load` | `200 {"status": "ok"}` | モデルを載せる (前もって温める)。載っていれば何もしない。**省いてよい**: AI-Router は、画像・音楽の生成の前に呼ばない (最初の `generate` が載せてよい)。呼ぶのはベンチマークだけで、`404`・`405` は気にしない |
 | `POST /api/ai/unload` | `200 {"status": "ok"}` | モデルを下ろし、GPU のメモリを空ける。GPU のグループを別のサービスに渡すときに呼ばれる。ジョブの最中なら `409 busy` で断ってよい |
 | `GET /api/ai/about` | `200` 下の形 | エンジンの名前・版・ライセンス・クレジット |
 
@@ -91,14 +91,16 @@
 | --- | --- | --- |
 | 400 | `invalid_request` | 項目の形・範囲が違う |
 | 401 | `unauthorized` | 鍵が無い・違う (鍵を確かめるエンジンだけ) |
-| 404 | `not_found` | ジョブが無い (消した・期限が切れた) |
+| 404 | `not_found` | ジョブが無い (消した・期限が切れた)・`done` でないジョブの出力を取る・範囲外の `index` |
 | 409 | `busy` | 別のジョブの最中で受けられない、ジョブの最中に `unload` が来た |
+| 400 | `invalid_score` | 楽譜が方言に合わない・その楽譜からは作れない (`music-gen`。エンジンは入口の検査だけでよい) |
 | 413 | `too_large` | 文・音声が上限より大きい |
 | 415 | `unsupported_media` | 送られた音声が約束の形でない |
 | 422 | `unsupported` | 知らない声・モデル・stem |
-| 500 | `failed` | エンジンの中の失敗 |
+| 500 | `failed` | エンジンの中の失敗。エンジンの背後 (ComfyUI など、前に立つ層の後ろ) が落ちているときの `status`・`generate`・`unload` もこれ (`503` と `Retry-After` でもよい。バックエンドは HTTP の状態だけで「落ちている」と見る) |
 
 - `message` は 1,000 字までの、人が読む説明です。バックエンドは記録に残し、利用者には要約を出します。サービスの場所 (URL・パス) を入れないでください。
+- **エンジンの `400`・`422` で `code` があるもの** (範囲外の値・効かない `negative`・受けない `steps` など) は、同期の呼び出し (画像の生成・読み上げ) で、呼び手に `422 engine_rejected` と理由 (`error.detail`: `<code>: <message>`、300 字まで、URL・パスは `<removed>`) で届きます。それ以外の失敗は `502 upstream_error` で、エンジンの言葉は出ません。だから `message` には、何がなぜ受けられないかを書いてください。
 - 本体が読めない誤りも、バックエンドは HTTP の状態だけで扱います。
 
 ### バックエンドが守る上限
@@ -154,7 +156,7 @@
 | `warnings` | 省いてよい。`done` のジョブの、利用者に伝えること `[{code, message}]` (8 つまで)。音楽の `truncated` (上限で切れた) など |
 
 - `outputs` の `name` は `[a-z0-9_-]` の 1〜32 字です (分離なら stem の名前、画像なら `image-1` など)。バックエンドはファイル名の手がかりにだけ使います。
-- 出力を取る要求の応答は、`Content-Type` と `Content-Length` を付け、本体にそのバイト列を入れます。`bytes` と食い違えば、バックエンドは誤りとして捨てます。
+- 出力を取る要求の応答は、`Content-Type` と `Content-Length` を付け、本体にそのバイト列を入れます。`bytes` と食い違えば、バックエンドは誤りとして捨てます。`done` でないジョブの出力を取る・範囲外の `index` は `404 not_found` です。`outputs[].content_type` と応答の `Content-Type` は、パラメータ (`;` 以降) を落として比べます (どちらに付けてもよい。楽譜の `text/vnd.abc; charset=utf-8` はそのままの文字列で出してよい)。
 - エンジンは同時に 1 つのジョブを走らせれば足ります。走っている間に来た次のジョブは、順に待たせるか `409 busy` で断ります。バックエンドは、同じ GPU のグループの中で 1 つずつ送ります。
 - 終わったジョブ (`done`・`failed`・`cancelled`) は、少なくとも 15 分は残し、そのあとは消してかまいません。バックエンドが落ちて `DELETE` が来ないジョブも、こうして片づきます。
 
@@ -185,12 +187,13 @@
   | `seed` | 0〜2^32-1、または `null` (エンジンが決める) |
   | `steps` | 1〜200、または `null` (エンジンの既定) |
 
-  エンジンが受けない値 (使えない寸法など) は `400` で断ります。黙って変えないでください。
+  エンジンが受けない値 (使えない寸法・効かない `negative`・受けない `steps` など) は `400 invalid_request` で断ります。黙って変えないでください。`message` に理由を書くと、呼び手に `422 engine_rejected` で届きます (誤りの節)。行の `max_image_side`・`max_images` は、エンジン自身の上限以下にします。
+- 任意の `GET /api/ai/image` → `200 {"steps": [2, 3, 4], "negative": false, "min_side": 64}`: エンジンが受けるもの (どの欄も省いてよい。省けば「言わない」)。`steps` は受ける値の一覧 (蒸留したモデルは少数)、`negative` は効くか、`min_side` は最小の辺 (64〜4,096 の 16 の倍数)。無ければ `404` でよい。AI-Router は巡回で聞き、`GET /v1/engines` の `image-gen` (`steps`・`negative`・`min_side`) に出します。
 - 出力: 画像ごとに 1 つ。`name` は `image-1` から順に、形は PNG。
 
 ### `music-gen`: 音楽の生成
 
-サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。
+サービス `music-gen` の行のエンジンです (YuE2 単体の層など)。手元の実装の例は `sskrc/YuE2-V100` (ComfyUI 上の YuE2。ComfyUI の前に立つ別プロセスの API が `:18500` で、鍵は行の API キー) です。公式の `yue2-infer` の `pipe.plan()` を直に使う単体の層 (`yue2` 0.1.5) とは別の実装で、同じ約束で話します。
 
 - `GET /api/ai/music` → `200` 下の形。エンジンが何をできるか。死活の巡回が `status` に続けて聞きます。**この要求でモデルを載せてはいけません。** 答えないエンジンは、この約束で話していないものとして使いません。
 
@@ -223,7 +226,7 @@
   | `score` | 楽譜の文字列 (64,000 字まで) か `null`。渡すと、エンジンは楽譜を自分で書かずにこれに従う。`plan` が `full` か `melody` のときだけ |
   | `only_score` | `true` なら楽譜だけを作り、音を作らない。`score` と `plan: "off"` とは組めない |
 
-  受けない組み合わせは `400 invalid_request` で断ります。楽譜が方言に合わない・その楽譜からは作れないときは `400 invalid_score` で断ります。黙って変えないでください。
+  受けない組み合わせ (`lyrics` の空文字・空白だけ・知らない欄も) は `400 invalid_request` で断ります。楽譜が方言に合わない・その楽譜からは作れないときは `400 invalid_score` で断ります。エンジンの検査は入口 (`K:` の行・`V: Vocal` が無い・NUL) だけでよく、ノードの中で落ちたものは `failed` のジョブにしてかまいません。黙って変えないでください。
 - 出力:
   - `music`: 音。形は WAV・FLAC・MP3・Ogg のどれか。`only_score` のときは無い。
   - `score`: 楽譜。`text/vnd.abc; charset=utf-8`。楽譜を扱うエンジンで `plan` が `off` でないときは、必ず付ける。
@@ -284,7 +287,7 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
   | 道 | 使い方 |
   | --- | --- |
   | `GET /health` | 死活。認証不要・エンジンを起動しない。`{"ok": true}` なら上がっている |
-  | `GET /engines` | どのエンジンが動いているか・処理中の数 (`busy`・`loaded` に写す)。RSS だけで VRAM は言わないので、大きさは arbiter に渡さない。鍵を断られたら「API キーを断られた」と言って下がる |
+  | `GET /engines` | どのエンジンが動いているか・処理中の数 (`busy`・`loaded` に写す)。**`running` は、そのエンジンが要求に答えられるときだけ `true`** (プロセスを作っただけ・起動の待ち中は `false`。`true` と言うと、巡回が答えない VOICEVOX の声を聞きに行って `502` になる)。任意の `starting` が `true` なら `busy`・`loaded: false` と読む (起動の待ち中も `inflight` に数える)。RSS だけで VRAM は言わないので、大きさは arbiter に渡さない。鍵を断られたら「API キーを断られた」と言って下がる |
   | `GET /speakers?engine=coeiroink` | COEIROINK の声。ディスクから読むので何も起動しない。巡回のたびに聞く |
   | `GET /speakers?engine=voicevox` | VOICEVOX の声。**起動してしまう**ので、`GET /engines` が `running` のときだけ聞く |
   | `POST /tts` | 読み上げ。`text`・`voice`・`speed` だけ送る (ほかは既定)。WAV を 1 つ返す |
@@ -294,9 +297,11 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 
 - **声の `id`**: ラッパーの `voicevox:3` を **`voicevox.3`**、`coeiroink:<uuid>:<スタイル>` と `coeiroink:<スタイル>` を **`coeiroink.<スタイル>`** と書きます (`Voice.id` に `:` が無いため。COEIROINK のスタイル番号はキャラの間で一意)。`name` は `<話者名> (<スタイル名>)` を 64 字まで、`lang` は `ja`。VOICEVOX の歌のスタイル (`type` が `talk` でないもの) は出しません。声は最大 2,000 件で、100 件を超えても (VOICEVOX と COEIROINK の全部) 同じ道で出ます。並びは COEIROINK が先です (VOICEVOX が動いているかで先頭の声が変わらないため)。
 - **VOICEVOX の声の写し**: ラッパーは `GET /speakers` で VOICEVOX を起動します。巡回 (15 秒ごと) がこれを聞くと、arbiter の外で GPU を使い続けるので、**VOICEVOX が動いている間だけ**聞き、**最後の答えをメモリに覚えます** (行の URL ごと)。動いていない間は覚えた分を出します。再起動のあと一度も聞けていない間は COEIROINK の声だけが出ます。
-- **`voicevox.<数>` の形の声**: 読み上げの要求の `voice` が `voicevox.<数>` (数は 10 桁までの `u32`。符号と先頭の 0 は断ります。`voicevox.3` の 1 通りの綴りだけ) なら、一覧に無くても**形の検査だけで通し**、一覧を聞かずにラッパーへ送ります (VOICEVOX が起動します)。ラッパーの `404` のうち、`detail` が「そのスタイルが無い」と言うものだけ `400 unknown_voice` です (それ以外の `404` と `422` は、声の誤りと決められないので `502 upstream_error`)。この形でも `coeiroink.<数>` でもない声が一覧に無いときも `400 unknown_voice`。行を選ぶときも、この形の声は `tts-wrapper` の行が引き受けます。
+- **`voicevox.<数>` の形の声**: 読み上げの要求の `voice` が `voicevox.<数>` (数は 10 桁までの `u32`。符号と先頭の 0 は断ります。`voicevox.3` の 1 通りの綴りだけ) なら、一覧に無くても**形の検査だけで通し**、一覧を聞かずにラッパーへ送ります (VOICEVOX が起動します)。ラッパーの `404` のうち、**`error.code` が `unknown_voice`** のもの (`error` の無い古いラッパーは `detail` に `style` を含むもの) だけ `400 unknown_voice` です (`error.code` が別の `404` は、`style` と言っていても声の誤りではない。ほかの `404` と `422` のうち code が無いものは `502 upstream_error`。`400`・`422` で code があるもの、例えば範囲外の `text`・`speed` は `422 engine_rejected` と理由)。この形でも `coeiroink.<数>` でもない声が一覧に無いときも `400 unknown_voice`。行を選ぶときも、この形の声は `tts-wrapper` の行が引き受けます。
 - **`about`**: ラッパーは答えないので、バックエンドが作ります。`engine: "tts-wrapper"`、`credits` は VOICEVOX と COEIROINK の公式 URL の 2 行と、「キャラクターごとの利用規約がある。選んだ人と生成物を使う人の責任」の 1 行です。
 - **利用規約は呼び手の責任**: VOICEVOX・COEIROINK のキャラクターごとの利用規約 (クレジットの表記・商用の可否・用途の制限) は、キャラによって違い、AI-Router は一律には扱えず、**判断しません**。クレジットを要求の側で足すことも、声を断ることもしません。声を選び、できた音を使う側 (呼び手と運用者) が、キャラごとの規約を読んで従います。行の `license_note` (管理者の言葉) に、使ってよい声の範囲や表記の約束を書いておけます。
+- **誤りの本体**: ラッパーは `{"detail": ..., "error": {"code", "message"}}` の両方を返します。`detail` は FastAPI の形 (文字列、または入力の検査では `[{"msg": ...}]`)、`error` は共通の誤りの形です。バックエンドは `error.message` を先に読み (無ければ `detail`)、`error.code` があれば `HTTP <状態> <code>: <message>` の 1 行にします。`detail` だけの古いラッパーも読めます。
+- **応答の WAV**: 16 bit・1〜2 チャンネル・8〜192 kHz の PCM で、`fmt ` が RIFF の直後、RIFF の長さが実長以下 (ストリーム用の `0xFFFFFFFF` は不可)、32 MiB まで。1 回の読み上げの全ての片は同じ形 (ラッパーの既定は 24 kHz・モノラル)。
 - **エンジンの起動の時間**: 読み上げの最初の 1 片は、エンジンの起動 (最大 120 秒) の分だけ長く待ちます (240 秒)。2 片目からは 120 秒です。
 - **COEIROINK が無い構成**: COEIROINK の一覧が取れなくても、VOICEVOX の声が出せるとき (動いているか、写しがあるとき) はそれが答えです。どちらの声も出ず、一方が失敗したときだけ、その失敗が答えです。
 - **GPU**: ラッパーは VRAM を言いません。GPU 版 (`*_DEVICE=gpu`) の行は GPU のグループに、CPU 版の行は**専用のグループ** (例 `voice-cpu`) に入れると、順番待ちの相手になりません (グループは管理者が決めます)。下ろすのは `POST /unload` で、**`409` (他の呼び手が使っている) は 5 秒おきに最大 3 回やり直し**、それでもだめなら諦めます。
@@ -334,6 +339,8 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 
 種類は `video-gen`、呼び出しは `POST /v1/jobs` の `kind: "video"` です。HyperFlow H3 Flash (MiniMax-H3 の小型版、映像と音声を同時に作る) の WebUI サーバー (`:7861`) の API をそのまま話します。**行の URL は `http://<機械>:7861`**、行に「API キー」(`H3UI_API_KEY`) を書き、向こうの機械では AI-Router の機械のアドレスからの接続だけを通してください。コードは `core/src/ai_service_client/hyperflow.rs`、ジョブは `router/src/video_job.rs` です。
 
+**メモリ不足**: ジョブの `code` が `out_of_memory` なら、呼び手のジョブは `out_of_memory` で終わります (`triposr` の `507` と同じ。短く・小さくして頼み直す)。ほかの `code` と `code` の無い失敗は `engine_failed` です。
+
 **ジョブ**: `input.file_id` は先頭の画像で、**あっても無くてもかまいません** (あれば `i2v`、なければ `t2v`。`flf2v` と `ref` は頼めません)。`engine` を名指すと `invalid_engine` です。`params` は次のとおりで、エンジンは値の一覧を答えないので、この文書の値を AI-Router が持ち、頼む前に検べます (`GET /v1/engines` の `video-gen` が同じ値を答えます)。
 
 | `params` | 値 | 誤りの code |
@@ -344,9 +351,15 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 | `res` | `640x352`・`704x384`・`864x480`・`1056x576`・`1344x768` (既定 `864x480`) | `invalid_res` |
 | `seed` | 0〜2147483647 (省略で乱数) | `invalid_seed` |
 
-ほかの欄・型の違いは `invalid_params` です。出力は 1 つ、`video.webm` (`video/webm`、`kind: "video"`) です。進み具合は 1 秒ごとに聞いたエンジンの値で、段は `preparing` (画像あり)・`generating`・`receiving` です。先頭の画像は、画像の子 (`ai_router_image`) が向き・大きさ (長辺は `res` の長辺まで)・形式を整えた JPEG にして base64 で送ります (8 MiB まで)。**子が無い機械**では PNG・JPEG だけがそのまま通り、画素数は子の `check` と同じ上限 (`[upscale] max_megapixels`、既定 24) をヘッダから読んで検べます。ジョブを頼むときに、読めない画像は `unreadable_image`、大きすぎる (画素数・8 MiB) 画像は `image_too_large`、PNG・JPEG 以外は `unsupported_image` の 400 で断ります (待ってから `conversion_failed` で失敗にはしません)。エンジンの画像の扱い (出力の解像度に合わせるか) は、本物では見ていません。
+ほかの欄・型の違いは `invalid_params` です。出力は 1 つ、`video.webm` (`video/webm`、`kind: "video"`) です。進み具合は 1 秒ごとに聞いたエンジンの値で、段は `preparing` (画像あり)・`generating`・`receiving` です。先頭の画像は、画像の子 (`ai_router_image`) が向き・大きさ (長辺は `res` の長辺まで)・形式を整えた JPEG にして base64 で送ります (8 MiB まで)。**子が無い機械**では PNG・JPEG だけがそのまま通り、画素数は子の `check` と同じ上限 (`[upscale] max_megapixels`、既定 24) をヘッダから読んで検べます。ジョブを頼むときに、読めない画像は `unreadable_image`、大きすぎる (画素数・8 MiB) 画像は `image_too_large`、PNG・JPEG 以外は `unsupported_image` の 400 で断ります (待ってから `conversion_failed` で失敗にはしません)。エンジンは、受けた先頭の画像を出力の解像度に**中央を切り出して**合わせます (縦横比が `res` と違うと端が切れます)。AI-Router は切りません。
 
-**道** (エンジンのもの): `POST /api/jobs` → `202 {"id"}`、`GET /api/jobs/<id>` (`state` が `queued`・`running`・`done`・`error`・`cancelled`、`progress`、`error`、完了で `url`)、`GET /api/jobs` (直近 20 件)、`POST /api/jobs/<id>/cancel`、`GET /api/status` (死活)、`POST /api/offload`、`GET /out/<id>.webm`。**応答の欄の名前は文書に書かれていないので、上の名前で読んでいて、本物では見ていません** (`state` は `status` でも読む。`progress` は 0〜1 の小数だけを割合と読み、整数は割合と読まない)。
+**道** (エンジンのもの): `POST /api/jobs` → `202 {"id"}`、`GET /api/jobs/<id>` (`state` が `queued`・`running`・`done`・`error`・`cancelled`、`progress`、`error`、完了で `url`)、`GET /api/jobs` (直近 20 件)、`POST /api/jobs/<id>/cancel`、`GET /api/status` (死活)、`POST /api/offload`、`GET /out/<id>.webm`。**応答の欄の名前は、エンジンの README (`sskrc/HyperFlow-H3-Flash-V100` の「AI-Router から呼ぶときの API」) のとおりです** (本物の sd-cli・GPU では見ていません)。
+- `GET /api/status`: `running` (真偽値。ジョブが動いている) と `queue` (待っている数)。軽くすること (毎回の巡回が呼ぶ)。
+- ジョブ: `state` (`status` でも読む)・`progress` (0〜1 の小数だけを割合と読み、整数は読まない)・`error` (失敗の理由の 1 行)・`code` (失敗の種類: `out_of_memory`・`timeout`・`invalid_input`・`failed`)・`url`。
+- **`cancelled` は、処理 (`sd-cli`) のプロセスと VRAM が無くなってから**にします。止まるまでは `running` のままです (待ちのジョブはすぐ `cancelled`)。
+- キューが満杯のときは `429` と `Retry-After` です (`400` ではない。`400` だと AI-Router のジョブは待たずに失敗します)。
+- 誤りの本体は共通の `{"error": {"code", "message"}}` です (`HTTP <状態> <code>: <message>` として記録します)。
+- `DELETE /api/jobs/<id>` (任意): 終わったジョブの記録と出力を消します。AI-Router は動画を取ったあとに呼び、答えは無視します。
 
 **守ること**:
 
@@ -357,7 +370,7 @@ YuE2 が書き、読む ABC 記譜法の方言です。正本は YuE2 のスキ�
 - **長さ**。開始の `429`/`503` の待ちも、エンジンのキュー (最大 8) の待ちも、生成も**合わせて 30 分の 1 つの期限**で、過ぎたら諦めてそのジョブを取り消します。生成そのものは 45 秒から数分です (長いもので 12 分近く)。
 - **死活と下ろす**。`GET /api/status` が答えれば上がっています (鍵が違えば `401` で下がり、理由に出ます)。モデルは常駐せず (ジョブごとに `sd-cli` が起きる)、読み込んでいるのはジョブの動いている間だけなので、大きさ (VRAM) は言わず、アービターは**ジョブの間だけ使う 1 つのモデル**として 1 つずつ載せます。下ろすのは `POST /api/offload {"target": "gpu", "force": false}` で、動いていれば `409` (失敗ではない)。RAM のページキャッシュを捨てる `ram` は送りません。VRAM 約 16 GB・RAM 約 35 GB を使い切るので、**この行のグループは HyperFlow だけにする**ことを勧めます (強制はしません)。
 
-**向こうに残るもの**: エンジンには出力を消す道が無く、`out/<id>.webm` は向こうの機械に増え続けます。片づけは向こうの運用者の仕事です (AI-Router は何もできません)。
+**向こうに残るもの**: 動画を取ったあと、AI-Router は `DELETE /api/jobs/<id>` を送ります (最善。道が無い古い版 (`404`・`405`) では `out/<id>.webm` が向こうの機械に増え続け、片づけは向こうの運用者の仕事です)。
 
 **ライセンス**: 重みは **MiniMax H3 Community License** です。EU・英国・韓国・米国での利用には事前の許諾が要る、公開した生成物は AI 生成と明示する、年商 2,000 万ドルを超えると許諾が要る、**この重みで作った製品の UI に "MiniMax H3" を目立つように表示する**、ホストして出す場合は安全策・利用者を縛る規約・出力で他の AI を訓練しない、などの条件があります。**AI-Router はこれを判断せず、出力に AI 生成の印も付けません**。地域の制限・AI 生成の明示・表示の義務・ホストの条件は**運用者と呼び手の責任**です。管理者は行の `license_note` に自分の言葉で書けます (`GET /v1/engines` には出ません)。重みのライセンスの全文は、ここでは読んでいません。
 
