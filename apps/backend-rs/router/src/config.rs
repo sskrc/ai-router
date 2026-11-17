@@ -82,6 +82,10 @@ pub struct Config {
     /// under `/ui/` (`admin_ui`); an absolute path. None: no screen.
     #[serde(default)]
     pub admin_ui_dir: Option<PathBuf>,
+    /// The built beta admin screen (`apps/ai-router-admin-beta`), served under
+    /// `/beta/`; an absolute path. None: no beta screen.
+    #[serde(default)]
+    pub admin_ui_beta_dir: Option<PathBuf>,
     /// Directories (absolute) the converters do not see, besides `data_dir`: the
     /// data, the mount and the pools of the app that lives on the same machine,
     /// which this router knows nothing of. The setup writes them. A place those
@@ -387,6 +391,9 @@ impl Config {
         }
         if config.admin_ui_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
             return Err("admin_ui_dir must be an absolute path".to_string());
+        }
+        if config.admin_ui_beta_dir.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+            return Err("admin_ui_beta_dir must be an absolute path".to_string());
         }
         for place in &config.hide_paths {
             let text = place.to_string_lossy();

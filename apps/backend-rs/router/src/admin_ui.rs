@@ -32,18 +32,33 @@ pub fn routes(dir: Option<PathBuf>) -> Router {
     let Some(dir) = dir else {
         return Router::new();
     };
+    Router::new()
+        .route("/", get(|| async { Redirect::temporary("/ui/") }))
+        .merge(spa_routes("/ui", "admin_ui_dir", dir))
+}
+
+/// The routes of the beta screen (`/beta/`), with nothing to serve without a directory.
+pub fn beta_routes(dir: Option<PathBuf>) -> Router {
+    let Some(dir) = dir else {
+        return Router::new();
+    };
+    spa_routes("/beta", "admin_ui_beta_dir", dir)
+}
+
+fn spa_routes(prefix: &str, setting: &str, dir: PathBuf) -> Router {
     // The directory as the file names it: the setup publishes a new build by
     // pointing a link (`current`) at a new directory, so each request looks at
     // where it leads now (`serve`), and the router need not be restarted.
+    let trailing = format!("{prefix}/");
     if !dir.join("index.html").is_file() {
-        tracing::warn!(dir = %dir.display(), "admin_ui_dir has no index.html: /ui/ will answer not found until the screen is built there");
+        tracing::warn!(dir = %dir.display(), "{setting} has no index.html: {trailing} will answer not found until the screen is built there");
     }
     let root = Arc::new(dir);
+    let redirect = trailing.clone();
     Router::new()
-        .route("/", get(|| async { Redirect::temporary("/ui/") }))
-        .route("/ui", get(|| async { Redirect::temporary("/ui/") }))
-        .route("/ui/", get(index))
-        .route("/ui/*path", get(file))
+        .route(prefix, get(move || async move { Redirect::temporary(&redirect) }))
+        .route(&trailing, get(index))
+        .route(&format!("{prefix}/*path"), get(file))
         .with_state(root)
 }
 
@@ -265,5 +280,31 @@ mod tests {
         for (name, kind) in [("a.js", "text/javascript; charset=utf-8"), ("a.css", "text/css; charset=utf-8"), ("a.svg", "image/svg+xml"), ("A.PNG", "image/png"), ("a.woff2", "font/woff2"), ("a.bin", "application/octet-stream"), ("noext", "application/octet-stream")] {
             assert_eq!(content_type(name), kind, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn beta_screen_is_served_under_beta_independently_of_ui() {
+        let dir = std::env::temp_dir().join(format!("ai-router-beta-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<!doctype html><title>Beta</title>").unwrap();
+        std::fs::write(dir.join("assets/beta-1.js"), "console.log('beta');").unwrap();
+        let app = beta_routes(Some(dir.clone()));
+
+        let res = app.clone().oneshot(Request::builder().uri("/beta").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!((res.status(), res.headers()[header::LOCATION].to_str().unwrap()), (StatusCode::TEMPORARY_REDIRECT, "/beta/"));
+
+        let res = app.clone().oneshot(Request::builder().uri("/beta/").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], CONTENT_SECURITY_POLICY);
+
+        let res = app.clone().oneshot(Request::builder().uri("/beta/engines").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app.clone().oneshot(Request::builder().uri("/beta/assets/beta-1.js").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app.oneshot(Request::builder().uri("/beta/assets/missing.js").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
