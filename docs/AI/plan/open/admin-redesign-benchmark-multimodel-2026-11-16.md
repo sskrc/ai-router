@@ -2,9 +2,9 @@
 
 2026-11-16。調査は次の 3 つ (事実)。
 
-- [admin-ui-audit-2026-11-15.md](../../research/open/admin-ui-audit-2026-11-15.md)
-- [benchmark-criteria-2026-11-15.md](../../research/open/benchmark-criteria-2026-11-15.md)
-- [multi-model-rows-and-strata-2026-11-15.md](../../research/open/multi-model-rows-and-strata-2026-11-15.md)
+- [admin-ui-audit-2026-11-15.md](../../research/done/admin-ui-audit-2026-11-15.md)
+- [benchmark-criteria-2026-11-15.md](../../research/done/benchmark-criteria-2026-11-15.md)
+- [multi-model-rows-and-strata-2026-11-15.md](../../research/done/multi-model-rows-and-strata-2026-11-15.md)
 
 自作バックエンド 4 つ (tts-wrapper・HyperFlow・QwenImage2.1・YuE2) を AI-Router の約束に合わせる PR は別の記録 (`*-contract-gap-2026-11-15.md`) に書く。
 

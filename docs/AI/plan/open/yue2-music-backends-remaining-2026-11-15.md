@@ -1,6 +1,6 @@
 # 音楽生成 YuE2 単体と YuE2-Turbo: 残り (2026-11-15)
 
-元の方針 (済んだ段 B1〜B10・設計): [yue2-music-backends-2026-10-29.md](../done/yue2-music-backends-2026-10-29.md)。2026-11-15 に、AI-Router の側の写しを、B1〜B10 が ✅ のものとして元の名前のまま `done/` へ移し、残りの B0・B11 だけをここに分けた。調査: [yue2-capabilities-2026-10-29.md](../../research/open/yue2-capabilities-2026-10-29.md) (この残りが済むまで open)。
+元の方針 (済んだ段 B1〜B10・設計): [yue2-music-backends-2026-10-29.md](../done/yue2-music-backends-2026-10-29.md)。2026-11-15 に、AI-Router の側の写しを、B1〜B10 が ✅ のものとして元の名前のまま `done/` へ移し、残りの B0・B11 だけをここに分けた。調査: [yue2-capabilities-2026-10-29.md](../../research/done/yue2-capabilities-2026-10-29.md) (この残りが済むまで open)。
 RAG-System の同じ名前の文書 (生きている正) とは別に変わる。そちらも B0・B11 が未 (2026-11-15 に `docs/AI/plan/open/` に残っているのを確かめた)。
 ✅ は、検証が通ってから付ける。
 

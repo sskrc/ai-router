@@ -2,7 +2,7 @@
 
 利用者の問い: YuE2 には楽譜・既存の曲のカバー・自然言語での曲の手直し、ほかにも機能があるらしい。何ができるのか。
 
-この文書は事実だけを書く。前の調査は [ai-media-services-and-settings-2026-10-23.md](../done/ai-media-services-and-settings-2026-10-23.md) の「音楽生成」、方針は [chat-features-2026-10-22.md](../../plan/done/chat-features-2026-10-22.md) の R。
+この文書は事実だけを書く。前の調査は `ai-media-services-and-settings-2026-10-23.md` (RAG-System 側の記録) の「音楽生成」、方針は [chat-features-2026-10-22.md](../../plan/done/chat-features-2026-10-22.md) の R。
 
 見たもの (10-29 の時点):
 

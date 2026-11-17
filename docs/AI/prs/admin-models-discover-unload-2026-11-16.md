@@ -1,6 +1,6 @@
 # モデル一覧の取得・アンロードの管理 API・思考の深さの送り方 (段 R1)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J2・J3 と「取り決め」、事実は [multi-model-rows-and-strata-2026-11-15.md](../research/open/multi-model-rows-and-strata-2026-11-15.md) の §2〜§4。2026-11-16。進捗表の ✅ は検証が通ったあとに付けた (末尾の「検証」)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J2・J3 と「取り決め」、事実は [multi-model-rows-and-strata-2026-11-15.md](../research/done/multi-model-rows-and-strata-2026-11-15.md) の §2〜§4。2026-11-16。進捗表の ✅ は検証が通ったあとに付けた (末尾の「検証」)。
 
 ## 変えたこと
 

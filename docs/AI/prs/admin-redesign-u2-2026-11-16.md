@@ -1,6 +1,6 @@
 # 管理画面の作り直し U2: サーバー + モデルの選択 (チェックマーク)・アンロード・思考の欄 (2026-11-16)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J1・J3 と「取り決め」、API の実際の形は [admin-models-discover-unload-2026-11-16.md](admin-models-discover-unload-2026-11-16.md)、骨格と用語は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)、事実は [multi-model-rows-and-strata-2026-11-15.md](../research/open/multi-model-rows-and-strata-2026-11-15.md) の §1・§2・§7。対象は `apps/ai-router-admin/` だけ (Rust には触れていない)。内部は 1 行 = 1 モデルのまま (J1)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J1・J3 と「取り決め」、API の実際の形は [admin-models-discover-unload-2026-11-16.md](admin-models-discover-unload-2026-11-16.md)、骨格と用語は [admin-redesign-u1-2026-11-16.md](admin-redesign-u1-2026-11-16.md)、事実は [multi-model-rows-and-strata-2026-11-15.md](../research/done/multi-model-rows-and-strata-2026-11-15.md) の §1・§2・§7。対象は `apps/ai-router-admin/` だけ (Rust には触れていない)。内部は 1 行 = 1 モデルのまま (J1)。
 
 要望: 「OpenAI 互換・Anthropic・Ollama 互換の API を指定したとき、モデルをサーバーから自動的に取得し、チェックマークを入れて追加できる。1 つのバックエンドで複数モデル。Strata (別の機械の llama.cpp) のアンロードも使えるように」。
 

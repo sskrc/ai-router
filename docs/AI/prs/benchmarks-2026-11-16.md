@@ -1,6 +1,6 @@
 # ベンチマーク (段 R2): 行ごとの測定・段・順番待ち・保存・管理 API
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J4〜J6 と「取り決め」、事実 (旧実装の判断基準) は [benchmark-criteria-2026-11-15.md](../research/open/benchmark-criteria-2026-11-15.md)。2026-11-16。進捗表の ✅ は検証が通ったあとに付けた (末尾の「検証」)。API の形は [api/admin-api.md](../../api/admin-api.md) の 6.3 (エラー code・`metrics` のキー・段のしきい値の表を含む)。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の J4〜J6 と「取り決め」、事実 (旧実装の判断基準) は [benchmark-criteria-2026-11-15.md](../research/done/benchmark-criteria-2026-11-15.md)。2026-11-16。進捗表の ✅ は検証が通ったあとに付けた (末尾の「検証」)。API の形は [api/admin-api.md](../../api/admin-api.md) の 6.3 (エラー code・`metrics` のキー・段のしきい値の表を含む)。
 
 ## 変えたこと
 

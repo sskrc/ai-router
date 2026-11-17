@@ -1,6 +1,6 @@
 # 管理画面の作り直し U1: 骨格・ダッシュボード・用語・アイコン・種類の分類 (2026-11-16)
 
-方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J7・J9 と「取り決め」。調査は [admin-ui-audit-2026-11-15.md](../research/open/admin-ui-audit-2026-11-15.md)。対象は `apps/ai-router-admin/` だけ (Rust・`api/routes.ts`・`client.ts`・`contract.test.ts` には触れていない。この 3 つの変更は別の担当のもの)。API は足していない。
+方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の判断 J7・J9 と「取り決め」。調査は [admin-ui-audit-2026-11-15.md](../research/done/admin-ui-audit-2026-11-15.md)。対象は `apps/ai-router-admin/` だけ (Rust・`api/routes.ts`・`client.ts`・`contract.test.ts` には触れていない。この 3 つの変更は別の担当のもの)。API は足していない。
 
 利用者の言葉 (2026-11-15): 「UI がわかりにくい。種類が全部一覧になっていてアイコンも適当。ダッシュボードも作り直す。窓・束など抽象的な表現が多すぎる。デザインは今のものを真似なくてよい」。
 

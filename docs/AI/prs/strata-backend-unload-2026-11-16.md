@@ -2,7 +2,7 @@
 
 利用者の頼み: Strata で動いているモデルをアンロードできるようにする。Anthropic と同じバックエンドの方式をコピーし、それに Strata 独自のアンロード API を足したものを、Strata として足す。動いているコンテナ (`ai-router-dev`) も更新する。
 
-背景の調査は [multi-model-rows-and-strata-2026-11-15.md](../research/open/multi-model-rows-and-strata-2026-11-15.md) (そこでは「Strata 専用の type は要らない」と書いたが、利用者が専用の type を選んだ。Strata は llama.cpp の router mode ではなく**独自のサーバー**で、`GET /health` が `"service": "strata"` を返す)。Strata の API は利用者が文面で渡したもの (`LOCAL-SERVE.md`・`docs/DETAILS.md`)。**実サーバーで動作は確かめていない**。
+背景の調査は [multi-model-rows-and-strata-2026-11-15.md](../research/done/multi-model-rows-and-strata-2026-11-15.md) (そこでは「Strata 専用の type は要らない」と書いたが、利用者が専用の type を選んだ。Strata は llama.cpp の router mode ではなく**独自のサーバー**で、`GET /health` が `"service": "strata"` を返す)。Strata の API は利用者が文面で渡したもの (`LOCAL-SERVE.md`・`docs/DETAILS.md`)。**実サーバーで動作は確かめていない**。
 
 ## 変えたこと
 

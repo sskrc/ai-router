@@ -1,6 +1,6 @@
 # 自作バックエンドの PR に合わせた AI-Router 側の追従 (段 R4)
 
-2026-11-16。方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の「R4」。根拠は調査メモ 4 本 ([tts-wrapper](../research/open/tts-wrapper-contract-gap-2026-11-15.md)・[hyperflow](../research/open/hyperflow-contract-gap-2026-11-15.md)・[qwenimage21-v100](../research/open/qwenimage21-v100-contract-gap-2026-11-15.md)・[yue2-v100](../research/open/yue2-v100-contract-gap-2026-11-15.md))。バックエンドの PR は未マージで、**AI-Router の docs と client を PR の実際の仕様に合わせた** (約束の側を PR に寄せた)。
+2026-11-16。方針は [admin-redesign-benchmark-multimodel-2026-11-16.md](../plan/open/admin-redesign-benchmark-multimodel-2026-11-16.md) の「R4」。根拠は調査メモ 4 本 ([tts-wrapper](../research/done/tts-wrapper-contract-gap-2026-11-15.md)・[hyperflow](../research/done/hyperflow-contract-gap-2026-11-15.md)・[qwenimage21-v100](../research/done/qwenimage21-v100-contract-gap-2026-11-15.md)・[yue2-v100](../research/done/yue2-v100-contract-gap-2026-11-15.md))。バックエンドの PR は未マージで、**AI-Router の docs と client を PR の実際の仕様に合わせた** (約束の側を PR に寄せた)。
 
 ## 共有の型を変えた (ai-chat・RAG-System が読む)
 
