@@ -37,6 +37,7 @@ use ai_router_core::arbiter::gpu::LeaseClass;
 use ai_router_core::config::AiEndpoint;
 use ai_router_core::gpu_group::{endpoint_key, row_takes_gpu, use_key_in, ModelHeld};
 use ai_router_core::llm_slots::{LlmSlot, Patience};
+use ai_router_core::row_choice::RowUse;
 use std::time::Duration;
 
 /// What a call asks for.
@@ -79,6 +80,7 @@ pub struct Call {
 pub struct Engaged {
     _slot: LlmSlot,
     _held: Option<ModelHeld>,
+    _used: Option<RowUse>,
 }
 
 /// The row a call names among `rows`, of the kind the token may use. By its id,
@@ -92,12 +94,18 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
         .filter(|row| token.policy.allows_row(row))
         .collect();
     let not_found = || ApiError::new(StatusCode::NOT_FOUND, "model_not_found");
+    let rank = |row: &&AiEndpoint| {
+        let reach = match state.liveness.reach_of(&row.service, &row.url) {
+            Reach::Up => 0,
+            Reach::Unknown => 1,
+            Reach::Down => 2,
+        };
+        let busy = row_takes_gpu(row) && state.serving.gpu.would_wait(&endpoint_key(row));
+        (reach == 2, busy, reach)
+    };
     if let Some(name) = wanted.model.map(str::trim).filter(|name| !name.is_empty()) {
         let by_id = usable.iter().copied().find(|row| row.id.as_deref() == Some(name));
-        let by_model = || {
-            let named: Vec<&AiEndpoint> = usable.iter().copied().filter(|row| row.model.as_deref() == Some(name)).collect();
-            named.iter().copied().find(|row| state.liveness.reach_of(&row.service, &row.url) != Reach::Down).or(named.first().copied())
-        };
+        let by_model = || usable.iter().copied().filter(|row| row.model.as_deref() == Some(name)).min_by_key(rank);
         return by_id.or_else(by_model).ok_or_else(not_found);
     }
     // The rows that can do what is needed; if none says so, all of them.
@@ -113,11 +121,6 @@ pub fn pick_row<'a>(state: &AppState, token: &TokenRecord, rows: &'a [AiEndpoint
             }
         }
         None => usable,
-    };
-    let rank = |row: &&AiEndpoint| match state.liveness.reach_of(&row.service, &row.url) {
-        Reach::Up => 0,
-        Reach::Unknown => 1,
-        Reach::Down => 2,
     };
     usable.iter().copied().min_by_key(rank).ok_or_else(not_found)
 }
@@ -252,11 +255,12 @@ pub async fn engage_row(state: &AppState, row: &AiEndpoint, owner: &str, class: 
     let busy = || ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5);
     let slots = row.max_parallel.unwrap_or(1) as usize;
     let slot = serving.engines.acquire_for(&queue_key(row), slots, owner, class, Patience::up_to(wait), |_| {}).await.map_err(|_| busy())?;
+    let used = row_takes_gpu(row).then(|| serving.choice.use_row(row));
     let held = match (windowed, row_takes_gpu(row)) {
         (false, true) => Some(use_key_in(serving.gpu, &endpoint_key(row), class, wait).await.map_err(|_| busy())?),
         _ => None,
     };
-    Ok(Engaged { _slot: slot, _held: held })
+    Ok(Engaged { _slot: slot, _held: held, _used: used })
 }
 
 /// What a service said when it failed a call: in the log with the row (never

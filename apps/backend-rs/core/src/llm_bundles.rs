@@ -25,7 +25,9 @@
 //!   the row that made it; when a conversation goes on under another row,
 //!   it is left out (`anthropic_compat::bind_blocks`).
 
+use crate::arbiter::gpu::GpuGroups;
 use crate::config::{find_llm_model, AiEndpoint, LlmModel};
+use crate::gpu_group::{llm_key, takes_gpu};
 use crate::llm_slots::LlmSlots;
 use crate::row_choice::{RowChoice, RowLiveness, RowUse};
 use crate::settings::{Invalid, SettingError};
@@ -109,23 +111,31 @@ pub fn check_model_bundles(bundles: &[ModelBundle], rows: &[AiEndpoint], errors:
     }
 }
 
+/// Whether `row` can take a call without waiting: its own slots have room, and
+/// if it runs on a local GPU its group is not held by another model.
+fn row_ready(slots: &LlmSlots, gpu: &GpuGroups, row: &LlmModel) -> bool {
+    slots.is_free(row) && (!takes_gpu(&row.url) || !gpu.would_wait(&llm_key(row)))
+}
+
 /// The member of `members` that takes a turn, and the use of its group the
 /// turn holds while it runs (`row_choice`). `previous` is the row that
 /// answered the turn before: it keeps the conversation while its server is
-/// up and a slot is free. `None` only for no members.
+/// up, a slot is free, and its GPU group is not busy with another model.
+/// `None` only for no members.
 pub fn choose_member<'a, L: RowLiveness + ?Sized>(
     choice: &Arc<RowChoice>,
     slots: &LlmSlots,
+    gpu: &GpuGroups,
     liveness: &L,
     members: &[&'a LlmModel],
     previous: Option<&str>,
 ) -> Option<(&'a LlmModel, RowUse)> {
     if let Some(row) = previous.and_then(|id| members.iter().find(|row| row.id == id)) {
-        if liveness.answers(row.provider.as_str(), &row.url) && slots.is_free(row) {
+        if liveness.answers(row.provider.as_str(), &row.url) && row_ready(slots, gpu, row) {
             return Some((row, choice.use_row(row)));
         }
     }
-    let (at, used) = choice.pick_index_unless(liveness, members, |row| !slots.is_free(row))?;
+    let (at, used) = choice.pick_index_unless(liveness, members, |row| !row_ready(slots, gpu, row))?;
     Some((members[at], used))
 }
 
@@ -259,7 +269,7 @@ mod tests {
         assert_eq!(ids(bundle("p", &["b", "gone", "a"]).rows(&models)), ["b", "a"]);
     }
 
-    fn pair() -> (Vec<LlmModel>, Arc<RowChoice>, LlmSlots) {
+    fn pair() -> (Vec<LlmModel>, Arc<RowChoice>, LlmSlots, GpuGroups) {
         let models = llm_models(
             &table(vec![
                 spec("a", "bundle-gpu-a", serde_json::json!({})),
@@ -267,7 +277,7 @@ mod tests {
                 spec("ccc", "bundle-gpu-c", serde_json::json!({})),
             ]),
         );
-        (models, Arc::new(RowChoice::default()), LlmSlots::default())
+        (models, Arc::new(RowChoice::default()), LlmSlots::default(), GpuGroups::default())
     }
 
     fn picked(chosen: Option<(&LlmModel, RowUse)>) -> String {
@@ -279,9 +289,9 @@ mod tests {
     /// that can take the turn.
     #[tokio::test]
     async fn the_row_of_the_turn_before_keeps_the_conversation_while_it_can() {
-        let (models, choice, slots) = pair();
+        let (models, choice, slots, gpu) = pair();
         let members: Vec<&LlmModel> = models.iter().collect();
-        let choose = |down: &Down, previous: Option<&str>| picked(choose_member(&choice, &slots, down, &members, previous));
+        let choose = |down: &Down, previous: Option<&str>| picked(choose_member(&choice, &slots, &gpu, down, &members, previous));
 
         assert_eq!(choose(&up(), None), "a", "nothing before: the first");
         assert_eq!(choose(&up(), Some("bb")), "bb", "the row of the turn before, though it is not the first");
@@ -301,9 +311,9 @@ mod tests {
     /// then says why it failed).
     #[tokio::test]
     async fn a_busy_row_and_a_row_that_is_down_are_avoided() {
-        let (models, choice, slots) = pair();
+        let (models, choice, slots, gpu) = pair();
         let members: Vec<&LlmModel> = models.iter().collect();
-        let choose = |down: &Down| picked(choose_member(&choice, &slots, down, &members, None));
+        let choose = |down: &Down| picked(choose_member(&choice, &slots, &gpu, down, &members, None));
 
         let first = slots.acquire(&models[0], "u", std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(choose(&up()), "bb", "the first is busy");
@@ -315,20 +325,42 @@ mod tests {
 
         assert_eq!(choose(&Down(vec![models[0].url.clone()])), "bb", "the first is down");
         assert_eq!(choose(&Down(models.iter().map(|row| row.url.clone()).collect())), "a", "every row down: one still comes back");
-        assert!(choose_member(&choice, &slots, &up(), &[], None).is_none());
+        assert!(choose_member(&choice, &slots, &gpu, &up(), &[], None).is_none());
     }
 
     /// A turn holds the use of its row's group while it runs, so the next
     /// turn goes to a group with less work.
     #[test]
     fn a_turn_counts_on_the_group_of_its_row() {
-        let (models, choice, slots) = pair();
+        let (models, choice, slots, gpu) = pair();
         let members: Vec<&LlmModel> = models.iter().collect();
-        let first = choose_member(&choice, &slots, &up(), &members, None).unwrap();
+        let first = choose_member(&choice, &slots, &gpu, &up(), &members, None).unwrap();
         assert_eq!(first.0.id, "a");
-        assert_eq!(picked(choose_member(&choice, &slots, &up(), &members, None)), "bb", "the first's group has a turn running");
+        assert_eq!(picked(choose_member(&choice, &slots, &gpu, &up(), &members, None)), "bb", "the first's group has a turn running");
         drop(first);
-        assert_eq!(picked(choose_member(&choice, &slots, &up(), &members, None)), "a");
+        assert_eq!(picked(choose_member(&choice, &slots, &gpu, &up(), &members, None)), "a");
+    }
+
+    /// When another model (such as music generation) holds a member's GPU group
+    /// in the arbiter, both fresh and sticky requests spill to an idle GPU.
+    #[tokio::test]
+    async fn a_member_whose_gpu_is_busy_with_another_model_is_avoided() {
+        use crate::arbiter::gpu::LeaseClass;
+        use crate::arbiter::models::ModelKey;
+        use std::time::Duration;
+
+        let (models, choice, slots, gpu) = pair();
+        let members: Vec<&LlmModel> = models.iter().collect();
+
+        let music = gpu
+            .use_model(&ModelKey::new(&models[0].group, "music-gen", ""), LeaseClass::UserJob, Duration::ZERO)
+            .await
+            .expect("group is free");
+        assert_eq!(picked(choose_member(&choice, &slots, &gpu, &up(), &members, None)), "bb", "fresh request skips busy GPU");
+        assert_eq!(picked(choose_member(&choice, &slots, &gpu, &up(), &members, Some("a"))), "bb", "sticky request also skips busy GPU");
+
+        drop(music);
+        assert_eq!(picked(choose_member(&choice, &slots, &gpu, &up(), &members, Some("a"))), "a", "once free, sticky returns");
     }
 
     fn offers(images: Option<bool>, thinking: Option<ThinkingSupport>, levels: &[ThinkingLevel], context: Option<u64>) -> Abilities {

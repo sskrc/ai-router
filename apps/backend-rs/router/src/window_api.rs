@@ -82,7 +82,7 @@ fn resolve_model(state: &AppState, token: &str, target: Target) -> Result<Resolv
             let members: Vec<&LlmModel> = members.iter().collect();
             // A window is the token's, not one of its end users'.
             let previous = serving.previous_row(token, None, &bundle.id);
-            let (row, used) = choose_member(&serving.choice, &serving.slots, &state.liveness, &members, previous.as_deref())
+            let (row, used) = choose_member(&serving.choice, &serving.slots, serving.gpu, &state.liveness, &members, previous.as_deref())
                 .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
             (row.clone(), used)
         }

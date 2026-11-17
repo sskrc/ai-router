@@ -322,7 +322,7 @@ fn pick(state: &AppState, token_id: &str, end_user: Option<&str>, target: &Targe
         Target::Bundle { bundle, members } => {
             let members: Vec<&LlmModel> = members.iter().collect();
             let made_by = serving.previous_row(token_id, end_user, &bundle.id);
-            let (row, used) = choose_member(&serving.choice, &serving.slots, &state.liveness, &members, made_by.as_deref())
+            let (row, used) = choose_member(&serving.choice, &serving.slots, serving.gpu, &state.liveness, &members, made_by.as_deref())
                 .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
             (row.clone(), used, made_by)
         }

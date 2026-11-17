@@ -99,14 +99,22 @@ fn parse(value: &Value) -> Result<Asked, ApiError> {
 }
 
 /// The row a request names, among the embedding rows the token may use: by the
-/// row's id, else by its model name (the first that is not down).
-fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], liveness: &crate::liveness::Liveness, name: &str) -> Option<&'a AiEndpoint> {
+/// row's id, else by its model name (preferring one that is up and whose GPU
+/// is not busy with another model).
+fn pick<'a>(policy: &Policy, rows: &'a [AiEndpoint], liveness: &crate::liveness::Liveness, gpu: &ai_router_core::arbiter::gpu::GpuGroups, name: &str) -> Option<&'a AiEndpoint> {
     let usable: Vec<&AiEndpoint> = rows.iter().filter(|row| family_of(&row.service) == Some(Family::Embedding) && policy.allows_row(row)).collect();
     if let Some(row) = usable.iter().find(|row| row.id.as_deref() == Some(name)) {
         return Some(row);
     }
-    let named: Vec<&&AiEndpoint> = usable.iter().filter(|row| row.model.as_deref() == Some(name)).collect();
-    named.iter().find(|row| liveness.reach_of(&row.service, &row.url) != Reach::Down).or(named.first()).map(|row| **row)
+    usable
+        .iter()
+        .copied()
+        .filter(|row| row.model.as_deref() == Some(name))
+        .min_by_key(|row| {
+            let down = liveness.reach_of(&row.service, &row.url) == Reach::Down;
+            let busy = row_takes_gpu(row) && gpu.would_wait(&endpoint_key(row));
+            (down, busy)
+        })
 }
 
 /// The key of the queue of a row's server: rows that name one server share it.
@@ -195,7 +203,7 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
         tracing::error!(%error, "the endpoint table could not be read");
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     })?;
-    let row = pick(policy, &rows, &state.liveness, &asked.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.clone();
+    let row = pick(policy, &rows, &state.liveness, serving.gpu, &asked.model).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?.clone();
     let row_id = row.id.clone().unwrap_or_default();
     let _window = match &window {
         Some(id) => {
@@ -217,6 +225,7 @@ pub async fn embeddings(State(state): State<AppState>, Extension(principal): Ext
     // wait to load it again (up to `model_wait`, then the vectors made so far are lost to
     // a 503). Under a window the window holds it. Taken before the first slot: the call
     // waits for the model without holding the server's turn from others.
+    let _used = row_takes_gpu(&row).then(|| serving.choice.use_row(&row));
     let _use: Option<ModelHeld> = match (&_window, &model) {
         (None, Some(key)) => Some(use_key_in(serving.gpu, key, class, serving.model_wait).await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "model_busy").retry_after(5))?),
         _ => None,

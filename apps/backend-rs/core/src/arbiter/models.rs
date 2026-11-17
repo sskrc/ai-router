@@ -673,6 +673,20 @@ impl ModelTable {
         matches!(group.room_for(key), Room::Free) && group.waiting.iter().all(|waiter| waiter.key == *key)
     }
 
+    /// Whether a use of `key` would have to wait for another model that is
+    /// currently in use (or being unloaded), or for a waiter ahead of it.
+    /// An idle model that would only be unloaded (`Room::Evict`) does not
+    /// count as waiting.
+    fn would_wait(&self, key: &ModelKey) -> bool {
+        let now = Instant::now();
+        let mut groups = self.groups.lock();
+        let Some(group) = groups.get_mut(&key.group) else {
+            return false;
+        };
+        group.prune(now);
+        matches!(group.room_for(key), Room::Busy) || group.waiting.iter().any(|waiter| waiter.key != *key)
+    }
+
     /// The models and the waiters of each group.
     pub(super) fn snapshot(&self) -> HashMap<String, GroupModels> {
         let now = Instant::now();
@@ -819,6 +833,12 @@ impl GpuGroups {
     /// scheduler asks it to see whether a demand displaces anything.
     pub fn fits_now(&self, key: &ModelKey) -> bool {
         self.models.fits_now(key)
+    }
+
+    /// Whether a use of `key` would wait for another model in use on its group
+    /// (or being unloaded, or already waiting in the queue).
+    pub fn would_wait(&self, key: &ModelKey) -> bool {
+        self.models.would_wait(key)
     }
 
     /// The one who unloads: given once; a second is ignored.
