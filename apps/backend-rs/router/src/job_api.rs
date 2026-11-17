@@ -114,13 +114,19 @@ struct MusicParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CoverParams {
-    tags: String,
+    #[serde(default)]
+    tags: Option<String>,
     /// The words the cover is sung to; none makes an instrumental, for an
-    /// engine that makes one.
+    /// engine that makes one, or a score-only transcription when `only_score`
+    /// is true.
     #[serde(default)]
     lyrics: Option<String>,
     #[serde(default)]
     seed: Option<u32>,
+    #[serde(default)]
+    plan: Option<String>,
+    #[serde(default)]
+    only_score: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -277,19 +283,43 @@ async fn music_ask(state: &AppState, call: &Call, params: MusicParams) -> Result
 /// that makes an instrumental (YuE2-Turbo never does, so a cover of its
 /// rows still takes words, as it always has).
 async fn cover_ask(state: &AppState, call: &Call, params: CoverParams) -> Result<MusicAskWire, ApiError> {
-    check_text(&params.tags, params.lyrics.as_deref())?;
+    let only_score = params.only_score.unwrap_or(false);
+    let plan = params
+        .plan
+        .as_deref()
+        .map(str::trim)
+        .filter(|plan| !plan.is_empty())
+        .map(|plan| MusicPlan::parse(plan).ok_or_else(|| invalid("invalid_plan")))
+        .transpose()?;
+    let tags = match params.tags.as_deref().map(str::trim).filter(|tags| !tags.is_empty()) {
+        Some(tags) => tags.to_string(),
+        None if only_score => "transcribe".to_string(),
+        None => return Err(invalid("tags_required")),
+    };
+    check_text(&tags, params.lyrics.as_deref())?;
     let engine = MusicEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     let abilities = engine.capabilities(ASK_TIMEOUT).await.map_err(|error| upstream_failed(&call.row, &error))?;
     if !abilities.audio_input {
         return Err(invalid("audio_input_not_supported"));
     }
+    if only_score && (engine.is_turbo() || !abilities.scores()) {
+        return Err(invalid("only_score_not_supported"));
+    }
+    if only_score && matches!(plan, Some(MusicPlan::Off)) {
+        return Err(invalid("invalid_plan"));
+    }
+    if let Some(plan) = plan {
+        if !abilities.plans.contains(&plan) {
+            return Err(invalid("invalid_plan"));
+        }
+    }
     let lyrics = match params.lyrics {
         Some(text) if !text.trim().is_empty() => Some(text),
         Some(_) => return Err(invalid("lyrics_required")),
-        None if abilities.instrumental => None,
+        None if only_score || abilities.instrumental => None,
         None => return Err(invalid("lyrics_required")),
     };
-    Ok(MusicAskWire { tags: params.tags, lyrics, duration: None, seed: seed_of(params.seed), plan: None, score: None, only_score: false, candidates: 1 })
+    Ok(MusicAskWire { tags, lyrics, duration: None, seed: seed_of(params.seed), plan, score: None, only_score, candidates: 1 })
 }
 
 pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {

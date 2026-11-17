@@ -416,10 +416,33 @@ async fn a_cover_is_made_by_turbo_from_a_flac_of_the_recording() {
     let wrong = start(&r, &token, json!({"kind": "cover", "input": {"file_id": file}, "model": "music", "params": {"tags": "rock", "lyrics": "la"}})).await;
     assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::NOT_FOUND, "model_not_found"));
     assert_eq!(start(&r, &token, json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock", "lyrics": " "}})).await.code(), "lyrics_required");
-    assert_eq!(start(&r, &token, json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock"}})).await.code(), "invalid_params");
+    assert_eq!(start(&r, &token, json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock"}})).await.code(), "lyrics_required");
     // Turbo's failure is a failed job.
     r.turbo.set(TurboBehavior { polls_to_finish: 1, fail_with: Some("oom".to_string()), ..TurboBehavior::default() });
     let bad = start(&r, &token, json!({"kind": "cover", "input": {"file_id": file}, "params": {"tags": "rock", "lyrics": "la"}})).await;
     let bad = until(&r, &token, bad.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
     assert_eq!((bad["state"].as_str(), bad["error"]["code"].as_str()), (Some("failed"), Some("engine_failed")));
+}
+
+#[tokio::test]
+async fn a_cover_with_only_score_transcribes_without_tags_or_lyrics() {
+    let r = rig().await;
+    r.engine.set(Behavior {
+        music: Some(json!({"length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": false, "audio_input": true})),
+        polls_to_finish: 1,
+        ..Behavior::default()
+    });
+    let token = r.env.token("app", WIDE_FILES);
+    let file = r.env.upload(&token, "song.wav", &song()).await;
+    let started = start(&r, &token, json!({"kind": "cover", "engine": "music-gen", "model": "music", "input": {"file_id": file}, "params": {"plan": "melody", "only_score": true}})).await;
+    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+    let done = until(&r, &token, started.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["outputs"].as_array().unwrap().len(), 1);
+    assert_eq!(done["outputs"][0]["name"], "score-1.abc");
+    assert_eq!(done["outputs"][0]["mime_type"], "text/vnd.abc");
+    let body = r.engine.last_body("generate").unwrap();
+    assert_eq!(body["only_score"], true);
+    assert_eq!(body["plan"], "melody");
+    assert!(body["lyrics"].is_null());
 }

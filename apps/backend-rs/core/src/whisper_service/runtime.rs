@@ -127,6 +127,91 @@ pub(crate) struct WhisperRuntime {
 
 pub(crate) use crate::transcription::{TranscriptionChunk, TranscriptionResult};
 
+/// Per-request transcription options forwarded to `whisper-server` / `whisper-cli`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WhisperTranscribeOptions<'a> {
+    pub language: Option<&'a str>,
+    pub prompt: Option<&'a str>,
+}
+
+/// Byte range of PCM samples inside a 16 kHz, mono, 16-bit (`pcm_s16le`) RIFF/WAVE file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WavInfo {
+    pub data_offset: u64,
+    pub data_len: u64,
+}
+
+/// Returns `Some(WavInfo)` when `path` is already a 16 kHz, mono, 16-bit PCM WAV
+/// so `whisper-server` / `whisper-cli` can read it directly without running `ffmpeg`.
+pub(crate) fn inspect_pcm_wav(path: &Path) -> Option<WavInfo> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return None;
+    }
+
+    let mut found_fmt = false;
+    let mut pos: u64 = 12;
+    for _ in 0..64 {
+        if pos.checked_add(8)? > file_len {
+            break;
+        }
+        file.seek(SeekFrom::Start(pos)).ok()?;
+        let mut chunk_hdr = [0u8; 8];
+        file.read_exact(&mut chunk_hdr).ok()?;
+        let chunk_id = &chunk_hdr[0..4];
+        let chunk_size = u32::from_le_bytes([chunk_hdr[4], chunk_hdr[5], chunk_hdr[6], chunk_hdr[7]]) as u64;
+        let data_pos = pos.checked_add(8)?;
+        if data_pos.checked_add(chunk_size)? > file_len {
+            return None;
+        }
+        if chunk_id == b"fmt " {
+            if chunk_size < 16 {
+                return None;
+            }
+            let mut fmt = [0u8; 16];
+            file.read_exact(&mut fmt).ok()?;
+            let audio_format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+            let sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+            let bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+            if audio_format != 1 || channels != 1 || sample_rate != TRANSCRIPTION_SAMPLE_RATE || bits_per_sample != 16 {
+                return None;
+            }
+            found_fmt = true;
+        } else if chunk_id == b"data" && found_fmt {
+            return Some(WavInfo { data_offset: data_pos, data_len: chunk_size });
+        }
+        // RIFF chunks are word-aligned (padded to an even byte boundary).
+        let padded = chunk_size.checked_add(chunk_size & 1)?;
+        pos = data_pos.checked_add(padded)?;
+    }
+    None
+}
+
+/// Builds a canonical 44-byte 16 kHz mono 16-bit PCM RIFF/WAVE header for `data_len` bytes of samples.
+pub(crate) fn build_pcm_wav_header(data_len: u32) -> [u8; 44] {
+    let mut hdr = [0u8; 44];
+    hdr[0..4].copy_from_slice(b"RIFF");
+    hdr[4..8].copy_from_slice(&(36u32.saturating_add(data_len)).to_le_bytes());
+    hdr[8..12].copy_from_slice(b"WAVE");
+    hdr[12..16].copy_from_slice(b"fmt ");
+    hdr[16..20].copy_from_slice(&16u32.to_le_bytes());
+    hdr[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
+    hdr[22..24].copy_from_slice(&1u16.to_le_bytes()); // mono
+    hdr[24..28].copy_from_slice(&TRANSCRIPTION_SAMPLE_RATE.to_le_bytes());
+    hdr[28..32].copy_from_slice(&(TRANSCRIPTION_SAMPLE_RATE * 2).to_le_bytes()); // byte rate
+    hdr[32..34].copy_from_slice(&2u16.to_le_bytes()); // block align
+    hdr[34..36].copy_from_slice(&16u16.to_le_bytes()); // bits per sample
+    hdr[36..40].copy_from_slice(b"data");
+    hdr[40..44].copy_from_slice(&data_len.to_le_bytes());
+    hdr
+}
+
 /// Normalize any input media into the mono 16 kHz wav whisper.cpp expects.
 /// The most whisper.cpp's CLI may write to stdout: the transcript, a few
 /// hundred KiB for a long talk. Past it the run is killed (SD-63).
@@ -338,18 +423,72 @@ impl WhisperRuntime {
         None
     }
 
+    fn build_inference_form(
+        &self,
+        part: reqwest::multipart::Part,
+        options: &WhisperTranscribeOptions<'_>,
+    ) -> reqwest::multipart::Form {
+        let mut form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("response_format", "verbose_json")
+            .text("temperature", "0.0")
+            .text("beam_size", self.beam_size.to_string())
+            .text("best_of", self.beam_size.to_string());
+        if let Some(language) = options.language.map(str::trim).filter(|s| !s.is_empty()) {
+            form = form.text("language", language.to_string());
+        }
+        if let Some(prompt) = options.prompt.map(str::trim).filter(|s| !s.is_empty()) {
+            form = form.text("prompt", prompt.to_string());
+        }
+        form
+    }
+
+    fn parse_server_payload(
+        &self,
+        session: &WhisperServerSession,
+        payload: Value,
+        model: String,
+    ) -> TranscriptionResult {
+        let chunks = extract_transcription_chunks(&payload);
+        let language = payload
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let text = extract_transcription_text(&payload, &chunks, &language);
+        TranscriptionResult {
+            text,
+            language,
+            provider: "whisper.cpp".to_string(),
+            model,
+            device: session.device_label.clone(),
+            chunks,
+            warnings: Vec::new(),
+        }
+    }
+
     pub(crate) async fn transcribe_via_server(
         &self,
         session: &WhisperServerSession,
         source_path: &Path,
+        options: &WhisperTranscribeOptions<'_>,
     ) -> Result<TranscriptionResult, String> {
         let model = self
             .model
             .clone()
             .ok_or_else(|| "whisper.cpp model is not configured".to_string())?;
-        let workspace = self.workspace("ai-router-whisper-srv");
-        let wav_path = workspace.path().join("input.wav");
-        resample_to_transcription_wav(source_path, &wav_path).await?;
+        // Skip ffmpeg when the caller already sent 16 kHz mono 16-bit PCM WAV.
+        let mut _workspace: Option<crate::scratch::ScratchPath> = None;
+        let wav_path = if inspect_pcm_wav(source_path).is_some() {
+            source_path.to_path_buf()
+        } else {
+            let workspace = self.workspace("ai-router-whisper-srv");
+            let resampled = workspace.path().join("input.wav");
+            resample_to_transcription_wav(source_path, &resampled).await?;
+            _workspace = Some(workspace);
+            resampled
+        };
         // Stream the WAV from disk instead of holding it in memory: a two-hour
         // recording is ~230 MB at 16 kHz mono. The workspace stays alive until
         // the response has been read (efficiency-fixes-2026-09-19.md 段 5).
@@ -370,12 +509,7 @@ impl WhisperRuntime {
         .file_name("input.wav")
         .mime_str("audio/wav")
         .map_err(|error| error.to_string())?;
-        let form = reqwest::multipart::Form::new()
-            .part("file", part)
-            .text("response_format", "verbose_json")
-            .text("temperature", "0.0")
-            .text("beam_size", self.beam_size.to_string())
-            .text("best_of", self.beam_size.to_string());
+        let form = self.build_inference_form(part, options);
         let response = session
             .client
             .post(format!("{}/inference", session.base_url))
@@ -385,24 +519,34 @@ impl WhisperRuntime {
             .await
             .map_err(|error| format!("whisper-server request failed: {error}"))?;
         let payload = read_inference_reply(response).await?;
+        Ok(self.parse_server_payload(session, payload, model))
+    }
 
-        let chunks = extract_transcription_chunks(&payload);
-        let language = payload
-            .get("language")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let text = extract_transcription_text(&payload, &chunks, &language);
-        Ok(TranscriptionResult {
-            text,
-            language,
-            provider: "whisper.cpp".to_string(),
-            model,
-            device: session.device_label.clone(),
-            chunks,
-            warnings: Vec::new(),
-        })
+    pub(crate) async fn transcribe_wav_bytes_via_server(
+        &self,
+        session: &WhisperServerSession,
+        wav_bytes: Vec<u8>,
+        options: &WhisperTranscribeOptions<'_>,
+    ) -> Result<TranscriptionResult, String> {
+        let model = self
+            .model
+            .clone()
+            .ok_or_else(|| "whisper.cpp model is not configured".to_string())?;
+        let part = reqwest::multipart::Part::bytes(wav_bytes)
+            .file_name("input.wav")
+            .mime_str("audio/wav")
+            .map_err(|error| error.to_string())?;
+        let form = self.build_inference_form(part, options);
+        let response = session
+            .client
+            .post(format!("{}/inference", session.base_url))
+            .multipart(form)
+            .timeout(Duration::from_secs(1800))
+            .send()
+            .await
+            .map_err(|error| format!("whisper-server request failed: {error}"))?;
+        let payload = read_inference_reply(response).await?;
+        Ok(self.parse_server_payload(session, payload, model))
     }
 
     /// Device the given run actually used. The process output is the most
@@ -433,6 +577,7 @@ impl WhisperRuntime {
         source_path: &Path,
         _filename: &str,
         _media_kind: &str,
+        options: &WhisperTranscribeOptions<'_>,
     ) -> Result<TranscriptionResult, String> {
         if !self.enabled {
             return Err("whisper.cpp model is not configured".to_string());
@@ -447,18 +592,27 @@ impl WhisperRuntime {
         }
 
         let workspace = self.workspace("ai-router-whisper");
-        let wav_path = workspace.path().join("input.wav");
         let json_prefix = workspace.path().join("transcript");
+        let wav_path = if inspect_pcm_wav(source_path).is_some() {
+            source_path.to_path_buf()
+        } else {
+            let resampled = workspace.path().join("input.wav");
+            resample_to_transcription_wav(source_path, &resampled).await?;
+            resampled
+        };
 
-        resample_to_transcription_wav(source_path, &wav_path).await?;
-
-        let whisper_args = vec![
+        let lang = options
+            .language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("auto");
+        let mut whisper_args = vec![
             "-m".to_string(),
             model.clone(),
             "-f".to_string(),
             wav_path.to_string_lossy().to_string(),
             "-l".to_string(),
-            "auto".to_string(),
+            lang.to_string(),
             "-ojf".to_string(),
             "-of".to_string(),
             json_prefix.to_string_lossy().to_string(),
@@ -469,6 +623,10 @@ impl WhisperRuntime {
             "-t".to_string(),
             self.threads.to_string(),
         ];
+        if let Some(prompt) = options.prompt.map(str::trim).filter(|s| !s.is_empty()) {
+            whisper_args.push("--prompt".to_string());
+            whisper_args.push(prompt.to_string());
+        }
 
         // Try each candidate binary in fallback order
         // (CUDA/HIP -> Vulkan -> CPU); a broken GPU stack must not make
@@ -728,7 +886,15 @@ pub(super) fn extract_transcription_chunks(payload: &Value) -> Vec<Transcription
         if end < start {
             std::mem::swap(&mut start, &mut end);
         }
-        chunks.push(TranscriptionChunk { text, start, end });
+        let avg_logprob = entry_obj.get("avg_logprob").and_then(Value::as_f64);
+        let no_speech_prob = entry_obj.get("no_speech_prob").and_then(Value::as_f64);
+        chunks.push(TranscriptionChunk {
+            text,
+            start,
+            end,
+            avg_logprob,
+            no_speech_prob,
+        });
     }
     chunks
 }
@@ -953,5 +1119,50 @@ mod tests {
         let service = WhisperRuntime::from_env(crate::http::Clients::new().unwrap().ai).workspace("ai-router-whisper-srv");
         assert!(service.path().starts_with(crate::scratch::work_dir("whisper")));
         assert!(service.path().is_dir());
+    }
+
+    #[test]
+    fn inspect_pcm_wav_accepts_16khz_mono_16bit_and_rejects_others() {
+        let dir = crate::scratch::ScratchPath::directory_in(&std::env::temp_dir(), "ai-router-wav").unwrap();
+        let good = dir.path().join("good.wav");
+        let mut bytes = build_pcm_wav_header(320).to_vec();
+        bytes.extend_from_slice(&vec![0u8; 320]);
+        std::fs::write(&good, &bytes).unwrap();
+        assert_eq!(inspect_pcm_wav(&good), Some(WavInfo { data_offset: 44, data_len: 320 }));
+
+        // 48 kHz sample rate should be rejected (needs ffmpeg resampling).
+        let bad_rate = dir.path().join("48k.wav");
+        let mut bad = bytes.clone();
+        bad[24..28].copy_from_slice(&48_000u32.to_le_bytes());
+        std::fs::write(&bad_rate, &bad).unwrap();
+        assert_eq!(inspect_pcm_wav(&bad_rate), None);
+
+        // Stereo should be rejected.
+        let bad_ch = dir.path().join("stereo.wav");
+        let mut stereo = bytes;
+        stereo[22..24].copy_from_slice(&2u16.to_le_bytes());
+        std::fs::write(&bad_ch, &stereo).unwrap();
+        assert_eq!(inspect_pcm_wav(&bad_ch), None);
+    }
+
+    #[test]
+    fn extract_transcription_chunks_reads_logprob_and_no_speech_prob() {
+        let payload = serde_json::json!({
+            "segments": [
+                {
+                    "id": 0,
+                    "start": 0.0,
+                    "end": 1.25,
+                    "text": " クラックス ",
+                    "avg_logprob": -0.31,
+                    "no_speech_prob": 0.04
+                }
+            ]
+        });
+        let chunks = extract_transcription_chunks(&payload);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].text, "クラックス");
+        assert_eq!(chunks[0].avg_logprob, Some(-0.31));
+        assert_eq!(chunks[0].no_speech_prob, Some(0.04));
     }
 }

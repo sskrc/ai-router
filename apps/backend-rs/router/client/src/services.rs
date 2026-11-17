@@ -289,6 +289,10 @@ pub struct Segment {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    #[serde(default)]
+    pub avg_logprob: Option<f64>,
+    #[serde(default)]
+    pub no_speech_prob: Option<f64>,
 }
 
 /// What `POST /v1/audio/transcriptions` answered (`verbose_json`).

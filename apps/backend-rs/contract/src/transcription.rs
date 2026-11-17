@@ -12,6 +12,10 @@ pub struct TranscriptionChunk {
     pub text: String,
     pub start: f64,
     pub end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_logprob: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_speech_prob: Option<f64>,
 }
 
 /// A whole transcript as the whisper service returns it and the RDB stores

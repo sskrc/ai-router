@@ -104,10 +104,142 @@ async fn what_whisper_is_not_asked_is_said() {
     let token = r.env.token("app", WIDE_FILES);
     let answer = r
         .env
-        .post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("language", "en"), Part::Text("prompt", "names"), Part::Text("timestamp_granularities[]", "word"), Part::File("file", "a.wav", &recording())])
+        .post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("temperature", "0.2"), Part::Text("timestamp_granularities[]", "word"), Part::File("file", "a.wav", &recording())])
         .await;
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("language,prompt,timestamp_granularities"));
+    assert_eq!(answer.header("x-ai-ignored").as_deref(), Some("temperature,timestamp_granularities"));
+}
+
+#[tokio::test]
+async fn language_and_prompt_are_forwarded_and_memoized_separately() {
+    let r = rig().await;
+    let token = r.env.token("app", WIDE_FILES);
+    let sound = recording();
+    let first = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[Part::Text("language", "ja"), Part::Text("prompt", "クラックス"), Part::File("file", "a.wav", &sound)],
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.header("x-ai-ignored"), None);
+    let fields = r.worker.seen.transcribe_fields.lock().clone();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].get("language").map(String::as_str), Some("ja"));
+    assert_eq!(fields[0].get("prompt").map(String::as_str), Some("クラックス"));
+
+    // Same options: served from memo.
+    let cached = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[Part::Text("language", "ja"), Part::Text("prompt", "クラックス"), Part::File("file", "a.wav", &sound)],
+        )
+        .await;
+    assert_eq!(cached.status, StatusCode::OK);
+    assert_eq!(r.worker.count("transcribe"), 1);
+
+    // Different language: bypasses memo and reaches the service.
+    let second = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[Part::Text("language", "en"), Part::File("file", "a.wav", &sound)],
+        )
+        .await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert_eq!(r.worker.count("transcribe"), 2);
+}
+
+#[tokio::test]
+async fn verbose_json_includes_avg_logprob_and_no_speech_prob() {
+    let r = rig().await;
+    *r.worker.seen.transcribe_probs.lock() = Some((-0.25, 0.03));
+    let token = r.env.token("app", WIDE_FILES);
+    let answer = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[Part::Text("response_format", "verbose_json"), Part::File("file", "a.wav", &recording())],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let json = answer.json();
+    assert_eq!(json["segments"][0]["avg_logprob"].as_f64(), Some(-0.25));
+    assert_eq!(json["segments"][0]["no_speech_prob"].as_f64(), Some(0.03));
+}
+
+#[tokio::test]
+async fn streaming_transcriptions_emit_sse_deltas_and_done() {
+    let r = rig().await;
+    *r.worker.seen.transcribe_probs.lock() = Some((-0.18, 0.02));
+    let token = r.env.token("app", WIDE_FILES);
+    let sound = recording();
+
+    let bad = r
+        .env
+        .post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("stream", "maybe"), Part::File("file", "a.wav", &sound)])
+        .await;
+    assert_eq!(bad.code(), "invalid_stream");
+
+    let bad_fmt = r
+        .env
+        .post_form(&token, "/v1/audio/transcriptions", &[], &[Part::Text("stream", "true"), Part::Text("response_format", "srt"), Part::File("file", "a.wav", &sound)])
+        .await;
+    assert_eq!(bad_fmt.code(), "unsupported_response_format");
+
+    let sse = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[
+                Part::Text("stream", "true"),
+                Part::Text("response_format", "verbose_json"),
+                Part::Text("language", "ja"),
+                Part::File("file", "a.wav", &sound),
+            ],
+        )
+        .await;
+    assert_eq!(sse.status, StatusCode::OK);
+    assert_eq!(sse.header("content-type").as_deref(), Some("text/event-stream"));
+    let body = sse.text();
+    assert!(body.contains("event: transcript.text.delta"), "{body}");
+    assert!(body.contains("\"delta\":\"こんにちは\""), "{body}");
+    assert!(body.contains("\"delta\":\"世界\""), "{body}");
+    assert!(body.contains("event: transcript.text.done"), "{body}");
+    assert!(body.contains("\"text\":\"こんにちは 世界\""), "{body}");
+    assert!(body.contains("\"avg_logprob\":-0.18"), "{body}");
+    assert_eq!(r.worker.count("transcribe"), 1);
+
+    // Second streaming call with the same file & options hits the memo and still streams SSE.
+    let cached_sse = r
+        .env
+        .post_form(
+            &token,
+            "/v1/audio/transcriptions",
+            &[],
+            &[
+                Part::Text("stream", "true"),
+                Part::Text("language", "ja"),
+                Part::File("file", "a.wav", &sound),
+            ],
+        )
+        .await;
+    assert_eq!(cached_sse.status, StatusCode::OK);
+    assert_eq!(cached_sse.header("content-type").as_deref(), Some("text/event-stream"));
+    assert!(cached_sse.text().contains("transcript.text.done"));
+    assert_eq!(r.worker.count("transcribe"), 1);
 }
 
 async fn transcribe(r: &Rig, token: &str, model: &str, headers: &[(&str, &str)], sound: &[u8]) -> crate::testing::Answer {

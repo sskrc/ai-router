@@ -220,7 +220,7 @@
   | 項目 | 範囲 |
   | --- | --- |
   | `tags` | 1〜2,000 字。ジャンル・楽器・声・言語・テンポ |
-  | `lyrics` | 16,000 字まで。`null` は `instrumental` のエンジンにだけ送る |
+  | `lyrics` | 16,000 字まで。`null` は `instrumental` のエンジン、または `only_score: true` のときに送る |
   | `duration` | `length: "duration"` のエンジンには秒 (5〜`max_seconds`)。`length: "lyrics"` のエンジンには `null` |
   | `seed` | 0〜2^32-1。バックエンドがいつも決めて送る |
   | `plan` | `plans` のどれか、または `null` (エンジンの既定)。楽譜を扱わないエンジンには `null` |

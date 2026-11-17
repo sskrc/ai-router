@@ -252,6 +252,10 @@ pub struct Seen {
     pub batches: Mutex<Vec<Vec<usize>>>,
     /// The options of each batch call.
     pub options: Mutex<Vec<Value>>,
+    /// Non-file fields sent to `/api/ai/transcribe` (`language`, `prompt`, `stream`).
+    pub transcribe_fields: Mutex<Vec<HashMap<String, String>>>,
+    /// Optional `(avg_logprob, no_speech_prob)` attached to mock transcribe chunks.
+    pub transcribe_probs: Mutex<Option<(f64, f64)>>,
     pub texts: Mutex<Vec<Vec<String>>>,
     /// While it has no permit, a transcription is held after it is noted.
     pub gate: Mutex<Option<Arc<Semaphore>>>,
@@ -307,23 +311,53 @@ async fn transcribe(AxumState(seen): AxumState<Arc<Seen>>, mut form: Multipart) 
     if let Some(refused) = note(&seen, "transcribe") {
         return refused;
     }
+    let mut fields = HashMap::new();
     while let Ok(Some(field)) = form.next_field().await {
-        if field.name() == Some("file") {
-            let name = field.file_name().unwrap_or_default().to_string();
-            let bytes = field.bytes().await.unwrap();
-            seen.files.lock().push((name, bytes.len()));
+        match field.name() {
+            Some("file") => {
+                let name = field.file_name().unwrap_or_default().to_string();
+                let bytes = field.bytes().await.unwrap();
+                seen.files.lock().push((name, bytes.len()));
+            }
+            Some(other) => {
+                let key = other.to_string();
+                let val = field.text().await.unwrap_or_default();
+                fields.insert(key, val);
+            }
+            None => {}
         }
     }
+    let is_stream = fields.get("stream").map(String::as_str) == Some("true");
+    seen.transcribe_fields.lock().push(fields);
     let gate = seen.gate.lock().clone();
     if let Some(gate) = gate {
         gate.acquire().await.unwrap().forget();
     }
-    Json(json!({
+    let probs = *seen.transcribe_probs.lock();
+    let make_chunk = |text: &str, start: f64, end: f64| {
+        let mut c = json!({"text": text, "start": start, "end": end});
+        if let Some((avg_logprob, no_speech_prob)) = probs {
+            c["avg_logprob"] = json!(avg_logprob);
+            c["no_speech_prob"] = json!(no_speech_prob);
+        }
+        c
+    };
+    let result = json!({
         "text": "こんにちは 世界", "language": "ja", "provider": "fake", "model": "fake-model", "device": "cpu",
-        "chunks": [{"text": "こんにちは", "start": 0.0, "end": 1.5}, {"text": "世界", "start": 1.5, "end": 3725.25}],
+        "chunks": [make_chunk("こんにちは", 0.0, 1.5), make_chunk("世界", 1.5, 3725.25)],
         "warnings": []
-    }))
-    .into_response()
+    });
+    if is_stream {
+        let mut body = String::new();
+        for chunk in result["chunks"].as_array().unwrap() {
+            let delta = json!({"type": "delta", "delta": chunk["text"], "chunk": chunk});
+            body.push_str(&format!("event: delta\ndata: {delta}\n\n"));
+        }
+        let done = json!({"type": "done", "result": result});
+        body.push_str(&format!("event: done\ndata: {done}\n\n"));
+        return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], body).into_response();
+    }
+    Json(result).into_response()
 }
 
 async fn ocr(AxumState(seen): AxumState<Arc<Seen>>, Query(query): Query<HashMap<String, String>>, mut form: Multipart) -> axum::response::Response {

@@ -52,6 +52,100 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::Duration;
 
+/// Options passed to `POST /api/ai/transcribe`.
+#[derive(Debug, Clone, Default)]
+pub struct TranscribeOptions<'a> {
+    pub language: Option<&'a str>,
+    pub prompt: Option<&'a str>,
+}
+
+/// One event from `POST /api/ai/transcribe` when `stream=true`.
+#[derive(Debug, Clone)]
+pub enum TranscribeStreamEvent {
+    Delta {
+        delta: String,
+        chunk: Option<ai_contract::transcription::TranscriptionChunk>,
+    },
+    Done(ai_contract::transcription::TranscriptionResult),
+}
+
+async fn build_transcribe_form(
+    media: &std::path::Path,
+    filename: &str,
+    options: &TranscribeOptions<'_>,
+    stream: bool,
+) -> Result<reqwest::multipart::Form, String> {
+    let file = tokio::fs::File::open(media).await.map_err(|error| format!("failed to open media file: {error}"))?;
+    let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
+        .file_name(filename.to_string());
+    let mut form = reqwest::multipart::Form::new().part("file", part);
+    if let Some(language) = options.language.map(str::trim).filter(|s| !s.is_empty()) {
+        form = form.text("language", language.to_string());
+    }
+    if let Some(prompt) = options.prompt.map(str::trim).filter(|s| !s.is_empty()) {
+        form = form.text("prompt", prompt.to_string());
+    }
+    if stream {
+        form = form.text("stream", "true");
+    }
+    Ok(form)
+}
+
+fn parse_sse_frame(frame: &str) -> Option<Result<TranscribeStreamEvent, String>> {
+    let mut event_name: Option<&str> = None;
+    let mut data_lines: Vec<&str> = Vec::new();
+    for line in frame.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(ev) = line.strip_prefix("event:") {
+            event_name = Some(ev.trim());
+        } else if let Some(data) = line.strip_prefix("data:") {
+            data_lines.push(data.trim_start());
+        }
+    }
+    if data_lines.is_empty() {
+        return None;
+    }
+    let raw = data_lines.join("\n");
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => return Some(Err(format!("invalid SSE JSON: {error}"))),
+    };
+    let kind = event_name.or_else(|| value.get("type").and_then(Value::as_str)).unwrap_or("");
+    match kind {
+        "delta" => {
+            let delta = value.get("delta").and_then(Value::as_str).unwrap_or("").to_string();
+            let chunk = value.get("chunk").and_then(|c| serde_json::from_value(c.clone()).ok());
+            Some(Ok(TranscribeStreamEvent::Delta { delta, chunk }))
+        }
+        "done" => {
+            let result_val = value.get("result").cloned().unwrap_or(value);
+            match serde_json::from_value(result_val) {
+                Ok(result) => Some(Ok(TranscribeStreamEvent::Done(result))),
+                Err(error) => Some(Err(format!("unexpected done payload: {error}"))),
+            }
+        }
+        "error" => {
+            let msg = value.get("message").and_then(Value::as_str).unwrap_or("transcription failed");
+            Some(Err(msg.to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn next_sse_frame(buffer: &mut String) -> Option<String> {
+    if let Some(pos) = buffer.find("\n\n") {
+        let frame = buffer[..pos].to_string();
+        buffer.drain(..pos + 2);
+        return Some(frame);
+    }
+    if let Some(pos) = buffer.find("\r\n\r\n") {
+        let frame = buffer[..pos].to_string();
+        buffer.drain(..pos + 4);
+        return Some(frame);
+    }
+    None
+}
+
 /// The most images one request to a service carries.
 const BATCH_MAX_IMAGES: usize = 32;
 /// The most image bytes one request carries (the first image always goes,
@@ -254,15 +348,133 @@ impl AiService {
         Ok(reply.results)
     }
 
-    /// `POST /api/ai/transcribe` (the whisper service): the media file at
-    /// `media`, streamed as the `file` part. The wait is long (an hour of
-    /// speech); the reply is read up to a limit (SE-60).
-    pub async fn transcribe<T: DeserializeOwned>(&self, media: &std::path::Path, filename: &str, timeout: Duration) -> Result<T, String> {
-        let file = tokio::fs::File::open(media).await.map_err(|error| format!("failed to open media file: {error}"))?;
-        let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)))
-            .file_name(filename.to_string());
-        let value = self.post_form("api/ai/transcribe", reqwest::multipart::Form::new().part("file", part), timeout).await?;
+    /// Options passed to `POST /api/ai/transcribe`.
+    pub async fn transcribe<T: DeserializeOwned>(
+        &self,
+        media: &std::path::Path,
+        filename: &str,
+        options: &TranscribeOptions<'_>,
+        timeout: Duration,
+    ) -> Result<T, String> {
+        let form = build_transcribe_form(media, filename, options, false).await?;
+        let value = self.post_form("api/ai/transcribe", form, timeout).await?;
         serde_json::from_value(value).map_err(|error| format!("unexpected reply: {error}"))
+    }
+
+    /// `POST /api/ai/transcribe` with `stream=true`: yields `Delta` events as
+    /// segments/windows finish and a final `Done(TranscriptionResult)` event.
+    /// If the upstream server returns JSON instead of SSE, converts it into
+    /// `Delta` + `Done` events transparently.
+    pub async fn transcribe_stream(
+        &self,
+        media: &std::path::Path,
+        filename: &str,
+        options: &TranscribeOptions<'_>,
+        timeout: Duration,
+    ) -> Result<tokio::sync::mpsc::Receiver<Result<TranscribeStreamEvent, String>>, String> {
+        use futures::StreamExt;
+
+        let form = build_transcribe_form(media, filename, options, true).await?;
+        let response = self
+            .request(reqwest::Method::POST, "api/ai/transcribe")
+            .multipart(form)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            let detail = crate::http::read_error_body(response).await;
+            return Err(if detail.trim().is_empty() {
+                format!("HTTP {}", status.as_u16())
+            } else {
+                format!("HTTP {}: {}", status.as_u16(), detail.trim())
+            });
+        }
+        let is_sse = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/event-stream"));
+
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        if !is_sse {
+            let value = crate::http::read_json_capped(response, crate::http::AI_RESPONSE_MAX_BYTES).await?;
+            let result: ai_contract::transcription::TranscriptionResult =
+                serde_json::from_value(value).map_err(|error| format!("unexpected reply: {error}"))?;
+            tokio::spawn(async move {
+                if result.chunks.is_empty() {
+                    if !result.text.is_empty()
+                        && tx
+                            .send(Ok(TranscribeStreamEvent::Delta {
+                                delta: result.text.clone(),
+                                chunk: None,
+                            }))
+                            .await
+                            .is_err()
+                    {
+                        return;
+                    }
+                } else {
+                    for chunk in &result.chunks {
+                        if tx
+                            .send(Ok(TranscribeStreamEvent::Delta {
+                                delta: chunk.text.clone(),
+                                chunk: Some(chunk.clone()),
+                            }))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+                let _ = tx.send(Ok(TranscribeStreamEvent::Done(result))).await;
+            });
+            return Ok(rx);
+        }
+
+        tokio::spawn(async move {
+            let mut stream = response.bytes_stream();
+            let mut buffer = String::new();
+            let mut saw_done = false;
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(bytes) => {
+                        buffer.push_str(&String::from_utf8_lossy(&bytes));
+                        while let Some(frame) = next_sse_frame(&mut buffer) {
+                            if let Some(parsed) = parse_sse_frame(&frame) {
+                                let is_done = matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
+                                let is_err = parsed.is_err();
+                                if tx.send(parsed).await.is_err() {
+                                    return;
+                                }
+                                if is_done || is_err {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(error.to_string())).await;
+                        return;
+                    }
+                }
+            }
+            if !buffer.trim().is_empty() {
+                if let Some(parsed) = parse_sse_frame(&buffer) {
+                    let is_done = matches!(parsed, Ok(TranscribeStreamEvent::Done(_)));
+                    let _ = tx.send(parsed).await;
+                    if is_done {
+                        saw_done = true;
+                    }
+                }
+            }
+            if !saw_done {
+                let _ = tx.send(Err("whisper stream ended without done event".to_string())).await;
+            }
+        });
+        Ok(rx)
     }
 
     /// `POST /api/ai/encode-text`: search queries in the image embedding

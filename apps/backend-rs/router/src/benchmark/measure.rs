@@ -451,7 +451,7 @@ async fn transcription(state: &AppState, row: &AiEndpoint, cancel: &Cancellation
     let sound = Sample::make(state, &super::samples::transcription_wav()).await?;
     load(&service, row, cancel).await?;
     let started = Instant::now();
-    within(cancel, LONG_TIMEOUT, service.transcribe::<Value>(&sound.0, "benchmark.wav", LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
+    within(cancel, LONG_TIMEOUT, service.transcribe::<Value>(&sound.0, "benchmark.wav", &ai_router_core::ai_service_client::TranscribeOptions::default(), LONG_TIMEOUT)).await?.map_err(|error| upstream(row, &error))?;
     let elapsed = started.elapsed();
     let ratio = round2(f64::from(super::samples::TRANSCRIPTION_SECONDS) / elapsed.as_secs_f64().max(0.001));
     Ok(graded(grades::WHISPER, ratio, format!("{} 秒の音を実時間の {ratio} 倍の速さで文字起こし ({} 秒)", super::samples::TRANSCRIPTION_SECONDS, round1(elapsed.as_secs_f64())), vec![metric("real_time_ratio", ratio, "x real time")]))

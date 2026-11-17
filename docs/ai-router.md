@@ -609,8 +609,10 @@ OpenAI の文字起こし。multipart で、録音は `file` か、預けたフ�
 | 欄 | 中身 |
 | --- | --- |
 | `model` | 行 (上) |
-| `response_format` | `json` (既定・`{"text"}`)・`text`・`verbose_json` (`task`・`language`・`duration`・`text`・`segments[]` = `id`・`start`・`end`・`text`、秒)・`srt`・`vtt`。ほかは `unsupported_response_format` |
-| `language`・`prompt`・`temperature`・`timestamp_granularities[]=word` | 読んで使いません (whisper のサービスに渡す口が無い)。`X-AI-Ignored` で知らせます |
+| `response_format` | `json` (既定・`{"text"}`)・`text`・`verbose_json` (`task`・`language`・`duration`・`text`・`segments[]` = `id`・`start`・`end`・`text`・`avg_logprob?`・`no_speech_prob?`、秒)・`srt`・`vtt`。ほかは `unsupported_response_format` |
+| `language`・`prompt` | 言語コード・初期プロンプト。whisper のサービスへ渡します |
+| `stream` | `"true"` で SSE (`transcript.text.delta` / `transcript.text.done`) で返します (`response_format` は `json` または `verbose_json` のみ) |
+| `temperature`・`timestamp_granularities[]=word` | 読んで使いません (`X-AI-Ignored` で知らせます) |
 | `priority` | クラス |
 
 - 同じ録音 (中身のハッシュ) を、同じトークンが、同じ行で頼むと、サービスを呼ばずに前の結果で答えます。トークンごとに別で、`files_bytes` が 0 のトークンは覚えません (仮置きの[覚え書き](#仮置きのファイル))。

@@ -27,17 +27,21 @@ use crate::inputs::{read_form, FormLimits, Input};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind;
 use crate::speech_text;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::SPEECH_TEXT_MAX_CHARS;
 use ai_router_core::ai_service_client::speech::{ReadingSettings, SpeechEngine};
-use ai_router_core::ai_service_client::{tts_wrapper, AiService, SpeechRequest, Voice};
-use ai_router_core::transcription::TranscriptionResult;
+use ai_router_core::ai_service_client::{
+    tts_wrapper, AiService, SpeechRequest, TranscribeOptions, TranscribeStreamEvent, Voice,
+};
+use ai_router_core::transcription::{TranscriptionChunk, TranscriptionResult};
 use serde_json::{json, Value};
+use std::convert::Infallible;
 use std::time::Duration;
+use tokio::sync::mpsc;
 
 /// How long a call waits for its engine's turn: a recording and a reading are
 /// something a person waits for, but not for ever.
@@ -80,8 +84,18 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
     if !FORMATS.contains(&format.as_str()) {
         return Err(invalid("unsupported_response_format"));
     }
+    let stream = match form.text("stream").map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => return Err(invalid("invalid_stream")),
+    };
+    if stream && !matches!(format.as_str(), "json" | "verbose_json") {
+        return Err(invalid("unsupported_response_format"));
+    }
+    let language = form.text("language").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let prompt = form.text("prompt").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     // What whisper is not asked: said, not done.
-    let mut ignored: Vec<&str> = ["language", "prompt", "temperature"].into_iter().filter(|field| form.text(field).is_some()).collect();
+    let mut ignored: Vec<&str> = ["temperature"].into_iter().filter(|field| form.text(field).is_some()).collect();
     if form.texts_of("timestamp_granularities[]").contains(&"word") || form.texts_of("timestamp_granularities").contains(&"word") {
         ignored.push("timestamp_granularities");
     }
@@ -90,16 +104,71 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
     let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
     let call = Call::begin(&state, &token, &headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(ServiceKind::Whisper) }).await?;
 
-    // The same recording from the same token, by the same row: what was made.
-    let key = format!("{}:{}", input.sha256, call.row_id);
+    // The same recording from the same token, by the same row and options: what was made.
+    let key = match (&language, &prompt) {
+        (None, None) => format!("{}:{}", input.sha256, call.row_id),
+        _ => format!("{}:{}:{:?}:{:?}", input.sha256, call.row_id, language, prompt),
+    };
     let remembered = state.files.memo_get(&call.owner, "transcription", &key).await.and_then(|note| serde_json::from_value::<TranscriptionResult>(note).ok());
+
+    if stream {
+        let verbose = format == "verbose_json";
+        if let Some(transcript) = remembered {
+            let (tx, rx) = mpsc::channel(32);
+            tokio::spawn(async move {
+                emit_transcript_sse(&tx, &transcript, verbose).await;
+            });
+            return Ok(call.answer(sse_response(rx)?, &ignored));
+        }
+        let turn = call.engage(&state, ENGINE_WAIT).await?;
+        let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+        let opts = TranscribeOptions { language: language.as_deref(), prompt: prompt.as_deref() };
+        let mut upstream_rx = service
+            .transcribe_stream(&input.path, &input.sent_as("audio"), &opts, TRANSCRIBE_TIMEOUT)
+            .await
+            .map_err(|error| upstream_failed(&call.row, &error))?;
+        let (tx, rx) = mpsc::channel(32);
+        let state_bg = state.clone();
+        let owner = call.owner.clone();
+        let policy = token.policy.clone();
+        let row = call.row.clone();
+        let sse = sse_response(rx)?;
+        let response = call.answer(sse, &ignored);
+        tokio::spawn(async move {
+            let _turn = turn;
+            let _input = input;
+            while let Some(event) = upstream_rx.recv().await {
+                match event {
+                    Ok(TranscribeStreamEvent::Delta { delta, chunk }) => {
+                        let frame = delta_sse_frame(&delta, chunk.as_ref(), verbose);
+                        if tx.send(frame).await.is_err() {
+                            return;
+                        }
+                    }
+                    Ok(TranscribeStreamEvent::Done(made)) => {
+                        state_bg.files.memo_put(&owner, &policy, "transcription", &key, &serde_json::to_value(&made).unwrap_or(Value::Null)).await;
+                        let _ = tx.send(done_sse_frame(&made, verbose)).await;
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = upstream_failed(&row, &error);
+                        let _ = tx.send(sse_frame("error", &json!({"error": {"code": "upstream_error", "message": "upstream_error"}}))).await;
+                        return;
+                    }
+                }
+            }
+        });
+        return Ok(response);
+    }
+
     let transcript = match remembered {
         Some(transcript) => transcript,
         None => {
             let _turn = call.engage(&state, ENGINE_WAIT).await?;
             let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+            let opts = TranscribeOptions { language: language.as_deref(), prompt: prompt.as_deref() };
             let made: TranscriptionResult = service
-                .transcribe(&input.path, &input.sent_as("audio"), TRANSCRIBE_TIMEOUT)
+                .transcribe(&input.path, &input.sent_as("audio"), &opts, TRANSCRIBE_TIMEOUT)
                 .await
                 .map_err(|error| upstream_failed(&call.row, &error))?;
             state.files.memo_put(&call.owner, &token.policy, "transcription", &key, &serde_json::to_value(&made).unwrap_or(Value::Null)).await;
@@ -107,6 +176,84 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
         }
     };
     Ok(call.answer(transcript_response(&format, &transcript), &ignored))
+}
+
+fn sse_frame(event: &str, data: &Value) -> Bytes {
+    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+}
+
+fn delta_sse_frame(delta: &str, chunk: Option<&TranscriptionChunk>, verbose: bool) -> Bytes {
+    let mut body = json!({"type": "transcript.text.delta", "delta": delta});
+    if verbose {
+        if let Some(chunk) = chunk {
+            body["start"] = json!(chunk.start);
+            body["end"] = json!(chunk.end);
+            if let Some(avg_logprob) = chunk.avg_logprob {
+                body["avg_logprob"] = json!(avg_logprob);
+            }
+            if let Some(no_speech_prob) = chunk.no_speech_prob {
+                body["no_speech_prob"] = json!(no_speech_prob);
+            }
+        }
+    }
+    sse_frame("transcript.text.delta", &body)
+}
+
+fn done_sse_frame(transcript: &TranscriptionResult, verbose: bool) -> Bytes {
+    let mut body = json!({"type": "transcript.text.done", "text": transcript.text});
+    if verbose {
+        let duration = transcript.chunks.iter().map(|chunk| chunk.end).fold(0.0, f64::max);
+        body["language"] = json!(transcript.language);
+        body["duration"] = json!(duration);
+        body["segments"] = json!(verbose_segments(transcript));
+    }
+    sse_frame("transcript.text.done", &body)
+}
+
+async fn emit_transcript_sse(tx: &mpsc::Sender<Bytes>, transcript: &TranscriptionResult, verbose: bool) {
+    if transcript.chunks.is_empty() {
+        if !transcript.text.is_empty() && tx.send(delta_sse_frame(&transcript.text, None, verbose)).await.is_err() {
+            return;
+        }
+    } else {
+        for chunk in &transcript.chunks {
+            if tx.send(delta_sse_frame(&chunk.text, Some(chunk), verbose)).await.is_err() {
+                return;
+            }
+        }
+    }
+    let _ = tx.send(done_sse_frame(transcript, verbose)).await;
+}
+
+fn sse_response(rx: mpsc::Receiver<Bytes>) -> Result<Response, ApiError> {
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|frame| (Ok::<Bytes, Infallible>(frame), rx))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(stream))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))
+}
+
+fn verbose_segments(transcript: &TranscriptionResult) -> Vec<Value> {
+    transcript
+        .chunks
+        .iter()
+        .enumerate()
+        .map(|(id, chunk)| {
+            let mut seg = json!({"id": id, "start": chunk.start, "end": chunk.end, "text": chunk.text});
+            if let Some(avg_logprob) = chunk.avg_logprob {
+                seg["avg_logprob"] = json!(avg_logprob);
+            }
+            if let Some(no_speech_prob) = chunk.no_speech_prob {
+                seg["no_speech_prob"] = json!(no_speech_prob);
+            }
+            seg
+        })
+        .collect()
 }
 
 /// A time as `HH:MM:SS` with a separator before the milliseconds.
@@ -133,7 +280,7 @@ fn transcript_response(format: &str, transcript: &TranscriptionResult) -> Respon
             plain(format!("WEBVTT\n\n{body}"), "text/vtt; charset=utf-8")
         }
         "verbose_json" => {
-            let segments: Vec<Value> = transcript.chunks.iter().enumerate().map(|(id, chunk)| json!({"id": id, "start": chunk.start, "end": chunk.end, "text": chunk.text})).collect();
+            let segments = verbose_segments(transcript);
             let duration = transcript.chunks.iter().map(|chunk| chunk.end).fold(0.0, f64::max);
             Json(json!({"task": "transcribe", "language": transcript.language, "duration": duration, "text": transcript.text, "segments": segments, "warnings": transcript.warnings})).into_response()
         }

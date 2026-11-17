@@ -14,22 +14,27 @@
 //! holds the lock for its whole run, so a status poll waiting on it would
 //! hang for up to an hour and make the service look dead while it is working.
 
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Multipart, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
+use std::convert::Infallible;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::{mpsc, Mutex};
 use uuid::Uuid;
 
 mod runtime;
 
 use crate::child_service::Resident;
 
-pub(crate) use runtime::{transcription_looks_degenerate, WhisperRuntime, WhisperServerSession};
+pub(crate) use runtime::{
+    transcription_looks_degenerate, WhisperRuntime, WhisperServerSession, WhisperTranscribeOptions,
+};
+use runtime::{build_pcm_wav_header, inspect_pcm_wav, resample_to_transcription_wav};
 
 struct ServiceState {
     runtime: WhisperRuntime,
@@ -110,87 +115,28 @@ async fn unload(State(state): State<Arc<ServiceState>>) -> Result<impl IntoRespo
     Ok(Json(json!({"status": "ok"})))
 }
 
-async fn transcribe(
-    State(state): State<Arc<ServiceState>>,
-    mut multipart: Multipart,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    if !state.runtime.is_enabled() {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "whisper model is not configured".to_string(),
-        ));
-    }
+/// Streaming window size: 15 seconds of 16 kHz mono 16-bit PCM (480 KB).
+const STREAM_WINDOW_BYTES: u64 = 15 * (crate::transcription::TRANSCRIPTION_SAMPLE_RATE as u64) * 2;
 
-    // Persist the uploaded media to a temp file (any container format; the
-    // runtime normalizes it with ffmpeg).
-    let mut media_path: Option<crate::scratch::ScratchPath> = None;
-    let mut suffix = ".bin".to_string();
-    while let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
-    {
-        if field.name() != Some("file") {
-            continue;
-        }
-        if let Some(file_name) = field.file_name() {
-            if let Some(extension) = std::path::Path::new(file_name)
-                .extension()
-                .and_then(|value| value.to_str())
-            {
-                suffix = format!(".{extension}");
-            }
-        }
-        // Removed however this request ends — a client that disconnects
-        // mid-upload or mid-transcription drops this future, and the file
-        // used to stay (PA-104). On the data disk, not the tmpfs (PA-103).
-        let path = crate::scratch::ScratchPath::new(
-            crate::scratch::work_dir(WORK_KIND).join(format!("whisper-svc-{}{suffix}", Uuid::new_v4())),
-        );
-        let mut file = tokio::fs::File::create(path.path())
-            .await
-            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        // Chunk-by-chunk: a multi-GB video must not be buffered in memory
-        // (the body limit allows 8GB), or the RSS spike takes the host down
-        // with it.
-        loop {
-            let chunk = match field.chunk().await {
-                Ok(Some(chunk)) => chunk,
-                Ok(None) => break,
-                Err(error) => {
-                    return Err((StatusCode::BAD_REQUEST, error.to_string()));
-                }
-            };
-            if let Err(error) = file.write_all(&chunk).await {
-                return Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()));
-            }
-        }
-        file.flush()
-            .await
-            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        media_path = Some(path);
-        break;
-    }
-    let Some(media_scratch) = media_path else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "multipart field 'file' is required".to_string(),
-        ));
-    };
-    let media_path = media_scratch.path().to_path_buf();
+fn sse_frame(event: &str, data: &serde_json::Value) -> Bytes {
+    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+}
 
-    // One transcription at a time; the child server is started lazily and
-    // stays resident until an explicit unload.
-    let mut session = state.session.lock().await;
+async fn run_once(
+    state: &ServiceState,
+    session: &mut Option<WhisperServerSession>,
+    media_path: &std::path::Path,
+    options: &WhisperTranscribeOptions<'_>,
+) -> Result<crate::transcription::TranscriptionResult, String> {
     if session.is_none() {
         *session = state.start_session().await;
-        state.mark_session(&session);
+        state.mark_session(session);
     }
     let outcome = match session.as_ref() {
         Some(active) => {
             let result = state
                 .runtime
-                .transcribe_via_server(active, &media_path)
+                .transcribe_via_server(active, media_path, options)
                 .await;
             if result.is_err() {
                 // The child may be wedged; kill it so the next request
@@ -204,7 +150,7 @@ async fn transcribe(
         }
         None => Err("whisper-server failed to start".to_string()),
     };
-    let outcome = match outcome {
+    match outcome {
         // whisper-server's decoder state degrades across requests: the same
         // audio that decodes fine on a fresh server collapses into one
         // hallucinated phrase per window after a few files. Treat a
@@ -220,7 +166,7 @@ async fn transcribe(
             }
             match state
                 .runtime
-                .transcribe_media_file(&media_path, "upload", "media")
+                .transcribe_media_file(media_path, "upload", "media", options)
                 .await
             {
                 Ok(cli_result) => Ok(cli_result),
@@ -238,15 +184,408 @@ async fn transcribe(
             tracing::warn!(error = %server_error, "whisper service: server path failed; using the CLI fallback");
             state
                 .runtime
-                .transcribe_media_file(&media_path, "upload", "media")
+                .transcribe_media_file(media_path, "upload", "media", options)
                 .await
         }
+    }
+}
+
+async fn emit_result_deltas(
+    tx: &mpsc::Sender<Bytes>,
+    result: &crate::transcription::TranscriptionResult,
+) -> bool {
+    if result.chunks.is_empty() {
+        if !result.text.is_empty() {
+            let frame = sse_frame("delta", &json!({"type": "delta", "delta": result.text}));
+            if tx.send(frame).await.is_err() {
+                return false;
+            }
+        }
+        return true;
+    }
+    for chunk in &result.chunks {
+        let frame = sse_frame(
+            "delta",
+            &json!({"type": "delta", "delta": chunk.text, "chunk": chunk}),
+        );
+        if tx.send(frame).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+async fn run_streaming(
+    state: Arc<ServiceState>,
+    media_scratch: crate::scratch::ScratchPath,
+    language: Option<String>,
+    prompt: Option<String>,
+    tx: mpsc::Sender<Bytes>,
+) {
+    let media_path = media_scratch.path().to_path_buf();
+    let options = WhisperTranscribeOptions {
+        language: language.as_deref(),
+        prompt: prompt.as_deref(),
     };
+
+    // Normalize to 16 kHz mono PCM WAV once if needed so we can slice windows
+    // in pure Rust without spawning ffmpeg per window.
+    let mut _resampled_scratch: Option<crate::scratch::ScratchPath> = None;
+    let (wav_path, wav_info) = if let Some(info) = inspect_pcm_wav(&media_path) {
+        (media_path.clone(), Some(info))
+    } else {
+        let resampled = crate::scratch::ScratchPath::new(
+            crate::scratch::work_dir(WORK_KIND)
+                .join(format!("whisper-stream-{}.wav", Uuid::new_v4())),
+        );
+        match resample_to_transcription_wav(&media_path, resampled.path()).await {
+            Ok(()) => {
+                let info = inspect_pcm_wav(resampled.path());
+                let path = resampled.path().to_path_buf();
+                _resampled_scratch = Some(resampled);
+                (path, info)
+            }
+            Err(error) => {
+                let _ = tx
+                    .send(sse_frame("error", &json!({"type": "error", "message": error})))
+                    .await;
+                return;
+            }
+        }
+    };
+
+    let mut session = state.session.lock().await;
+    if tx.is_closed() {
+        return;
+    }
+
+    let Some(info) = wav_info.filter(|info| info.data_len > STREAM_WINDOW_BYTES) else {
+        // Short audio (<= 15s): single inference, emit each segment/chunk as delta then done.
+        match run_once(&state, &mut session, &wav_path, &options).await {
+            Ok(result) => {
+                if emit_result_deltas(&tx, &result).await {
+                    let _ = tx
+                        .send(sse_frame("done", &json!({"type": "done", "result": result})))
+                        .await;
+                }
+            }
+            Err(error) => {
+                let _ = tx
+                    .send(sse_frame("error", &json!({"type": "error", "message": error})))
+                    .await;
+            }
+        }
+        return;
+    };
+
+    // Long audio (> 15s): slice into 15-second PCM windows and stream each window as it completes.
+    if session.is_none() {
+        *session = state.start_session().await;
+        state.mark_session(&session);
+    }
+    let mut file = match tokio::fs::File::open(&wav_path).await {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = tx
+                .send(sse_frame(
+                    "error",
+                    &json!({"type": "error", "message": format!("failed to open wav: {error}")}),
+                ))
+                .await;
+            return;
+        }
+    };
+
+    let mut all_chunks = Vec::new();
+    let mut all_texts: Vec<String> = Vec::new();
+    let mut detected_language = language.clone().unwrap_or_default();
+    let mut model = state.runtime.model_path().unwrap_or_default();
+    let mut device = String::new();
+    let mut offset: u64 = 0;
+
+    while offset < info.data_len {
+        if tx.is_closed() {
+            return;
+        }
+        let chunk_len = (info.data_len - offset).min(STREAM_WINDOW_BYTES) as usize;
+        if let Err(error) = file
+            .seek(std::io::SeekFrom::Start(info.data_offset + offset))
+            .await
+        {
+            let _ = tx
+                .send(sse_frame(
+                    "error",
+                    &json!({"type": "error", "message": format!("wav seek failed: {error}")}),
+                ))
+                .await;
+            return;
+        }
+        let mut buf = Vec::with_capacity(44 + chunk_len);
+        buf.extend_from_slice(&build_pcm_wav_header(chunk_len as u32));
+        buf.resize(44 + chunk_len, 0);
+        if let Err(error) = file.read_exact(&mut buf[44..]).await {
+            let _ = tx
+                .send(sse_frame(
+                    "error",
+                    &json!({"type": "error", "message": format!("wav read failed: {error}")}),
+                ))
+                .await;
+            return;
+        }
+
+        let window_offset_secs =
+            offset as f64 / (crate::transcription::TRANSCRIPTION_SAMPLE_RATE as f64 * 2.0);
+        let window_prompt = match (&prompt, all_texts.last()) {
+            (Some(base), _) => Some(base.as_str()),
+            (None, Some(prev)) => Some(prev.as_str()),
+            (None, None) => None,
+        };
+        let window_options = WhisperTranscribeOptions {
+            language: options.language,
+            prompt: window_prompt,
+        };
+
+        let window_res = match session.as_ref() {
+            Some(active) => {
+                let res = state
+                    .runtime
+                    .transcribe_wav_bytes_via_server(active, buf, &window_options)
+                    .await;
+                if res.is_err() {
+                    if let Some(active) = session.take() {
+                        active.shutdown().await;
+                        state.mark_loaded(false);
+                    }
+                }
+                res
+            }
+            None => Err("whisper-server failed to start".to_string()),
+        };
+
+        let mut window_result = match window_res {
+            Ok(res) => res,
+            Err(error) => {
+                // Fall back to whole-file CLI for remaining audio if server failed.
+                if offset == 0 {
+                    match state
+                        .runtime
+                        .transcribe_media_file(&wav_path, "upload", "media", &options)
+                        .await
+                    {
+                        Ok(cli_res) => {
+                            if emit_result_deltas(&tx, &cli_res).await {
+                                let _ = tx
+                                    .send(sse_frame(
+                                        "done",
+                                        &json!({"type": "done", "result": cli_res}),
+                                    ))
+                                    .await;
+                            }
+                            return;
+                        }
+                        Err(cli_err) => {
+                            let _ = tx
+                                .send(sse_frame(
+                                    "error",
+                                    &json!({"type": "error", "message": cli_err}),
+                                ))
+                                .await;
+                            return;
+                        }
+                    }
+                }
+                let _ = tx
+                    .send(sse_frame("error", &json!({"type": "error", "message": error})))
+                    .await;
+                return;
+            }
+        };
+
+        if detected_language.is_empty() && !window_result.language.is_empty() {
+            detected_language = window_result.language.clone();
+        }
+        if !window_result.model.is_empty() {
+            model = window_result.model.clone();
+        }
+        if !window_result.device.is_empty() {
+            device = window_result.device.clone();
+        }
+
+        window_result = window_result.shifted(window_offset_secs);
+        if !window_result.text.is_empty() {
+            all_texts.push(window_result.text.clone());
+        }
+        if !emit_result_deltas(&tx, &window_result).await {
+            return;
+        }
+        all_chunks.extend(window_result.chunks);
+        offset += chunk_len as u64;
+    }
+
+    let full_text = if all_texts.is_empty() {
+        String::new()
+    } else if runtime::is_cjk_language(&detected_language) {
+        all_texts.join("")
+    } else {
+        all_texts.join(" ")
+    };
+    let final_result = crate::transcription::TranscriptionResult {
+        text: full_text,
+        language: detected_language,
+        provider: "whisper.cpp".to_string(),
+        model,
+        device,
+        chunks: all_chunks,
+        warnings: Vec::new(),
+    };
+    let _ = tx
+        .send(sse_frame(
+            "done",
+            &json!({"type": "done", "result": final_result}),
+        ))
+        .await;
+}
+
+async fn transcribe(
+    State(state): State<Arc<ServiceState>>,
+    mut multipart: Multipart,
+) -> Result<Response, (StatusCode, String)> {
+    if !state.runtime.is_enabled() {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "whisper model is not configured".to_string(),
+        ));
+    }
+
+    // Persist the uploaded media to a temp file (any container format; the
+    // runtime normalizes it with ffmpeg when not already 16 kHz mono PCM WAV).
+    let mut media_path: Option<crate::scratch::ScratchPath> = None;
+    let mut suffix = ".bin".to_string();
+    let mut language: Option<String> = None;
+    let mut prompt: Option<String> = None;
+    let mut stream = false;
+
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?
+    {
+        match field.name() {
+            Some("file") if media_path.is_none() => {
+                if let Some(file_name) = field.file_name() {
+                    if let Some(extension) = std::path::Path::new(file_name)
+                        .extension()
+                        .and_then(|value| value.to_str())
+                    {
+                        suffix = format!(".{extension}");
+                    }
+                }
+                // Removed however this request ends — a client that disconnects
+                // mid-upload or mid-transcription drops this future, and the file
+                // used to stay (PA-104). On the data disk, not the tmpfs (PA-103).
+                let path = crate::scratch::ScratchPath::new(
+                    crate::scratch::work_dir(WORK_KIND)
+                        .join(format!("whisper-svc-{}{suffix}", Uuid::new_v4())),
+                );
+                let mut file = tokio::fs::File::create(path.path())
+                    .await
+                    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+                // Chunk-by-chunk: a multi-GB video must not be buffered in memory
+                // (the body limit allows 8GB), or the RSS spike takes the host down
+                // with it.
+                loop {
+                    let chunk = match field.chunk().await {
+                        Ok(Some(chunk)) => chunk,
+                        Ok(None) => break,
+                        Err(error) => {
+                            return Err((StatusCode::BAD_REQUEST, error.to_string()));
+                        }
+                    };
+                    if let Err(error) = file.write_all(&chunk).await {
+                        return Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()));
+                    }
+                }
+                file.flush()
+                    .await
+                    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+                media_path = Some(path);
+            }
+            Some("language") => {
+                let val = field
+                    .text()
+                    .await
+                    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    language = Some(trimmed.to_string());
+                }
+            }
+            Some("prompt") => {
+                let val = field
+                    .text()
+                    .await
+                    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    prompt = Some(trimmed.to_string());
+                }
+            }
+            Some("stream") => {
+                let val = field
+                    .text()
+                    .await
+                    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+                match val.trim() {
+                    "true" => stream = true,
+                    "false" | "" => stream = false,
+                    _ => {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "multipart field 'stream' must be 'true' or 'false'".to_string(),
+                        ));
+                    }
+                }
+            }
+            _ => continue,
+        }
+    }
+    let Some(media_scratch) = media_path else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "multipart field 'file' is required".to_string(),
+        ));
+    };
+
+    if stream {
+        let (tx, rx) = mpsc::channel::<Bytes>(32);
+        tokio::spawn(run_streaming(state, media_scratch, language, prompt, tx));
+        let body_stream = futures::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|frame| (Ok::<Bytes, Infallible>(frame), rx))
+        });
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("x-accel-buffering", "no")
+            .body(Body::from_stream(body_stream))
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()));
+    }
+
+    let media_path = media_scratch.path().to_path_buf();
+    let options = WhisperTranscribeOptions {
+        language: language.as_deref(),
+        prompt: prompt.as_deref(),
+    };
+
+    // One transcription at a time; the child server is started lazily and
+    // stays resident until an explicit unload.
+    let mut session = state.session.lock().await;
+    let outcome = run_once(&state, &mut session, &media_path, &options).await;
     drop(session);
     drop(media_scratch);
 
     match outcome {
-        Ok(result) => Ok(Json(serde_json::to_value(result).unwrap_or_default())),
+        Ok(result) => Ok(Json(serde_json::to_value(result).unwrap_or_default()).into_response()),
         Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error)),
     }
 }

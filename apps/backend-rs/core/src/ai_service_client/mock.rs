@@ -359,12 +359,12 @@ fn music_job(engine: &Engine, body: &Value) -> Response {
     if by_lyrics != body["duration"].is_null() {
         return bad("duration does not match the engine's length");
     }
-    if body["lyrics"].is_null() && music["instrumental"] != true {
+    let only_score = body["only_score"].as_bool().unwrap_or(false);
+    if !only_score && body["lyrics"].is_null() && music["instrumental"] != true {
         return bad("lyrics are required");
     }
     let scores = !music["score"].is_null();
     let plan = body["plan"].as_str();
-    let only_score = body["only_score"].as_bool().unwrap_or(false);
     if !scores && (plan.is_some() || !body["score"].is_null() || only_score) {
         return bad("this engine makes no scores");
     }

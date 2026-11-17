@@ -79,7 +79,7 @@ GPU と行の枠は、要求のクラスの順に割り当てます。
 | `X-AI-Wait-Events` | 要求 (チャット・ストリーム) | `1` なら、行の枠を 2 秒より長く待つとき「前に何件」を知らせる |
 | `X-AI-Row` | 応答 (埋め込み・AI サービス) | 答えた行の id。チャットの応答には付かない (束は呼び手には 1 つのモデルで、行は言わない)。誤りの応答には付かない |
 | `X-AI-Class` | 応答 | 受けたクラス |
-| `X-AI-Ignored` | 応答 | 読んだが使わなかった欄の名前 (カンマ区切り。例 `language,prompt`、Anthropic の行へ送らなかった `temperature,top_p`) |
+| `X-AI-Ignored` | 応答 | 読んだが使わなかった欄の名前 (カンマ区切り。例 `temperature,timestamp_granularities`、Anthropic の行へ送らなかった `temperature,top_p`) |
 | `Retry-After` | 応答 (429・一部の 503) | 待つ秒数 |
 
 `X-AI-End-User`・`X-AI-Wait-Events` の値が使えないときは、待つ前に 400 (`invalid_end_user`・`invalid_wait_events`)。詳細は [ai-router.md の「拡張の見出し」](../ai-router.md#拡張の見出し)。
@@ -290,8 +290,10 @@ POST /v1/embeddings
 | --- | --- |
 | `file` または `file_id` | 録音。音声か動画 (中身で確かめます)。両方は `input_twice`。1 回は `max_file_mb` (既定 1024 MiB) まで |
 | `model`・`priority` | 行・クラス |
-| `response_format` | `json` (既定。`{"text"}`)・`text`・`verbose_json` (`task`・`language`・`duration`・`text`・`segments[]`・`warnings`)・`srt`・`vtt`。ほかは `unsupported_response_format` |
-| `language`・`prompt`・`temperature`・`timestamp_granularities[]` | 読んで使わない (`X-AI-Ignored`) |
+| `response_format` | `json` (既定。`{"text"}`)・`text`・`verbose_json` (`task`・`language`・`duration`・`text`・`segments[]` (`id`・`start`・`end`・`text`・`avg_logprob?`・`no_speech_prob?`)・`warnings`)・`srt`・`vtt`。ほかは `unsupported_response_format` |
+| `language`・`prompt` | 言語コード・初期プロンプト。whisper サービスへ渡す |
+| `stream` | `"true"` で SSE (`transcript.text.delta` / `transcript.text.done`)。`response_format` は `json` または `verbose_json` のみ |
+| `temperature`・`timestamp_granularities[]` | 読んで使わない (`X-AI-Ignored`) |
 
 同じ録音を同じトークンが同じ行で頼むと、サービスを呼ばず前の結果で答えます (`files_bytes` が 0 のトークンは覚えません)。
 

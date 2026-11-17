@@ -23,16 +23,17 @@
    - 本文は 1 MiB まで。
 2. POST /api/ai/unload -> 200 {"status": "ok"}。モデルを下ろして GPU のメモリを空ける。載っていなくても成功する。AI-Router は別のモデルに GPU を譲るとき、120 秒の時間切れで送る。AI-Router は失敗しても先へ進む。文字起こしの最中なら、終わるのを待ってから下ろすか、409 {"error": {"code": "busy", ...}} で断ってよい。返ったとき、メモリは戻っていること。
 3. POST /api/ai/load -> 200 {"status": "ok", "loaded": true, "busy": false}。モデルを前もって載せる。載っていれば何もしない。(今の AI-Router は送らない。実装は任意。最初の /api/ai/transcribe で載せればよい。)
-4. POST /api/ai/transcribe  (multipart/form-data) -> 200 JSON
-   - 欄 `file` (ファイル) だけを読む。ほかの欄は読み捨てる。ファイル名は `audio.wav`・`audio.mp3`・`audio.mp4`・`audio.webm` のように `audio.<拡張子>` で、拡張子は容れ物の手がかり。
+4. POST /api/ai/transcribe  (multipart/form-data) -> 200 JSON (stream=true のときは text/event-stream)
+   - 欄 `file` (ファイル) のほか、任意で `language` (言語コード)・`prompt` (初期プロンプト)・`stream` ("true" で SSE ストリーミング) を送ることがある。ほかの欄は読み捨てる。ファイル名は `audio.wav`・`audio.mp3`・`audio.mp4`・`audio.webm` のように `audio.<拡張子>` で、拡張子は容れ物の手がかり。
    - 本文は Content-Length が無く Transfer-Encoding: chunked のことがある (AI-Router は録音をストリームで送る)。両方読めること。大きい動画もありうるので、本文全体をメモリに積まず、一時ファイルに書く。
-   - 録音は音声または動画の任意の容れ物 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM・QuickTime ほか)。AI-Router は変換して送らない。サーバーの中で ffmpeg などで音声を取り出し、モデルの形 (whisper.cpp なら 16 kHz・モノラル) に直す。呼び元に長さの上限は無い (1 時間の録音も来る)。
+   - 録音は音声または動画の任意の容れ物 (WAV・FLAC・MP3・Ogg・AAC・AIFF・MP4/M4A・WebM・QuickTime ほか)。AI-Router は変換して送らない。サーバーの中で ffmpeg などで音声を取り出し、モデルの形 (whisper.cpp なら 16 kHz・モノラル) に直す (すでに 16 kHz・モノラル・16-bit PCM WAV なら変換を省いてよい)。呼び元に長さの上限は無い (1 時間の録音も来る)。
    - 応答 (200):
      {"text": "こんにちは 世界", "language": "ja", "provider": "whisper.cpp", "model": "large-v3-turbo", "device": "cuda",
-      "chunks": [{"text": "こんにちは", "start": 0.0, "end": 1.5}, {"text": "世界", "start": 1.5, "end": 3.0}], "warnings": []}
-     - 必須は "text" (文字列) だけ。"language"・"provider"・"model"・"device" は文字列、"chunks" は {text, start, end} の配列 (start・end は秒の小数)、"warnings" は文字列の配列。どれも省くと空の値になる。
+      "chunks": [{"text": "こんにちは", "start": 0.0, "end": 1.5, "avg_logprob": -0.2, "no_speech_prob": 0.01}, {"text": "世界", "start": 1.5, "end": 3.0}], "warnings": []}
+     - 必須は "text" (文字列) だけ。"language"・"provider"・"model"・"device" は文字列、"chunks" は {text, start, end, avg_logprob?, no_speech_prob?} の配列 (start・end は秒の小数)、"warnings" は文字列の配列。どれも省くと空の値になる。
      - AI-Router はこれを SRT・VTT・verbose_json の segments に直すので、時刻つきの区切り (chunks) を返すと字幕になる。区切りが無ければ空の配列。
-   - 言語の指定 (language)・prompt・temperature・単語ごとの時刻は、AI-Router が送らない (呼び手が書いても、AI-Router は読み捨てて、サーバーへは渡さない)。サーバーは言語を自分で判定する。
+   - `stream=true` のときは SSE (`event: delta` で `{"type":"delta","delta":"...","chunk":...}`、最後に `event: done` で `{"type":"done","result":<上の JSON>}`) を返す。SSE に未対応のサーバーが JSON を返した場合も、AI-Router 側で SSE に変換して呼び手へ返す。
+   - `temperature`・単語ごとの時刻は、AI-Router が送らない (呼び手が書いても、AI-Router は読み捨てて、サーバーへは渡さない)。`language` が無いとき、サーバーは言語を自分で判定する。
 
 [エラー]
 - 2xx でない応答は AI-Router にとって失敗で、呼び手には 502 upstream_error になる (サーバーの言葉は呼び手に出ない)。本体は {"error": {"code": "...", "message": "..."}} (message は 1,000 字まで、URL やパスを入れない) が望ましい。コード: 400 invalid_request (欄 file が無い)・401 unauthorized・409 busy・500 failed・503 (モデルが設定されていない)。
@@ -113,8 +114,8 @@ Content-Disposition: form-data; name="file"; filename="audio.mp4"
 }
 ```
 
-- 読まれる欄は `text` (必須)・`language`・`provider`・`model`・`device`・`chunks[].text|start|end`・`warnings`。これ以外の欄は読み捨てる。`chunks` の `start`・`end` は秒。
-- AI-Router は応答を `response_format` に応じて作り直す: `json` は `{"text"}`、`text` は本文だけ、`srt`・`vtt` は `chunks` から字幕、`verbose_json` は `task`・`language`・`duration`・`text`・`segments[]` (`id`・`start`・`end`・`text`)。呼び手の API は [../ai-router.md](../ai-router.md#ai-サービスの-api) にある。
+- 読まれる欄は `text` (必須)・`language`・`provider`・`model`・`device`・`chunks[].text|start|end|avg_logprob|no_speech_prob`・`warnings`。これ以外の欄は読み捨てる。`chunks` の `start`・`end` は秒。
+- AI-Router は応答を `response_format` に応じて作り直す: `json` は `{"text"}`、`text` は本文だけ、`srt`・`vtt` は `chunks` から字幕、`verbose_json` は `task`・`language`・`duration`・`text`・`segments[]` (`id`・`start`・`end`・`text`・`avg_logprob?`・`no_speech_prob?`)。`stream=true` のときは SSE (`transcript.text.delta` / `transcript.text.done`) で返す。呼び手の API は [../ai-router.md](../ai-router.md#ai-サービスの-api) にある。
 - 参考: `whisper_service` は、whisper-server の応答が同じ句の繰り返しに崩れたとき (長い曲など) は子を殺して CLI で作り直す。別のエンジンでも、こうした崩れた出力をそのまま返さないほうがよい。
 
 ## ジョブの流れ
