@@ -27,6 +27,8 @@ pub enum Kind {
     Upscale,
     Music,
     Cover,
+    /// A picture from a prompt (`image-gen`).
+    Image,
     /// A video with its sound (`hyperflow`).
     Video,
     /// A 3D mesh from a picture (`triposr`).
@@ -40,6 +42,7 @@ impl Kind {
             Kind::Upscale => "upscale",
             Kind::Music => "music",
             Kind::Cover => "cover",
+            Kind::Image => "image",
             Kind::Video => "video",
             Kind::Mesh => "mesh",
         }
@@ -51,6 +54,7 @@ impl Kind {
             "upscale" => Kind::Upscale,
             "music" => Kind::Music,
             "cover" => Kind::Cover,
+            "image" => Kind::Image,
             "video" => Kind::Video,
             "mesh" => Kind::Mesh,
             _ => return None,
@@ -288,12 +292,12 @@ mod tests {
     /// A kind has one spelling, the client's `JobKind` and the table's.
     #[test]
     fn every_kind_has_one_spelling() {
-        for kind in [Kind::Separation, Kind::Upscale, Kind::Music, Kind::Cover, Kind::Video, Kind::Mesh] {
+        for kind in [Kind::Separation, Kind::Upscale, Kind::Music, Kind::Cover, Kind::Image, Kind::Video, Kind::Mesh] {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(Kind::parse("model"), None);
         let db = Db::open_in_memory();
-        for kind in [Kind::Video, Kind::Mesh] {
+        for kind in [Kind::Image, Kind::Video, Kind::Mesh] {
             let job = create(&db, "t1", kind, 60_000).unwrap();
             assert_eq!(get(&db, "t1", &job.id).unwrap().unwrap().kind, kind, "read back as written");
             assert_eq!(job.json()["kind"], kind.as_str());

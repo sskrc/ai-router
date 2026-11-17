@@ -33,7 +33,7 @@ use crate::files::{owner_of, FileError};
 use crate::inputs::Input;
 use crate::job_runner::{self, Work};
 use crate::jobs::{self, Kind};
-use crate::{mesh_job, video_job};
+use crate::{image_api, mesh_job, video_job};
 use crate::policy::ServiceKind;
 use crate::sniff::Kind as FileKind;
 use crate::upscale::ImageError;
@@ -44,7 +44,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ai_router_core::ai_service_client::heavy::{JOB_OUTPUTS_MAX, MUSIC_LYRICS_MAX_CHARS, MUSIC_TAGS_MAX_CHARS, SCORE_MAX_CHARS};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine, MusicLength, MusicPlan};
-use ai_router_core::ai_service_client::{AiService, SeparationOptions};
+use ai_router_core::ai_service_client::{AiService, ImageRequest, SeparationOptions};
 use ai_router_core::ai_services::Family;
 use crate::upscale_models::{ImageUpscaleModelSpec, IMAGE_UPSCALE_MODELS};
 use serde::Deserialize;
@@ -136,6 +136,22 @@ struct UpscaleParams {
     upscale_model: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageParams {
+    prompt: String,
+    #[serde(default, alias = "negative")]
+    negative_prompt: Option<String>,
+    #[serde(default)]
+    size: Option<String>,
+    #[serde(default, alias = "count")]
+    n: Option<u32>,
+    #[serde(default)]
+    seed: Option<u32>,
+    #[serde(default)]
+    steps: Option<u32>,
+}
+
 /// The model of an upscale: the one named, else the first (which a calling app's own
 /// upscale takes by default too).
 fn upscale_model(params: UpscaleParams) -> Result<&'static ImageUpscaleModelSpec, ApiError> {
@@ -153,6 +169,11 @@ fn need_of(kind: Kind, params: Option<&Value>) -> Option<Need<'_>> {
     match kind {
         Kind::Separation => params.get("separation_model")?.as_str().map(str::trim).filter(|model| !model.is_empty()).map(Need::SeparationModel),
         Kind::Music => params.get("duration")?.as_u64().and_then(|seconds| u32::try_from(seconds).ok()).map(|seconds| Need::Song { seconds }),
+        Kind::Image => {
+            let side = params.get("size").and_then(Value::as_str).and_then(|size| image_api::parse_size(Some(size)).ok().flatten()).map_or(0, |(width, height)| width.max(height));
+            let count = params.get("n").or_else(|| params.get("count")).and_then(Value::as_u64).and_then(|count| u32::try_from(count).ok()).filter(|count| (1..=8).contains(count)).unwrap_or(1);
+            Some(Need::Picture { side, count })
+        }
         Kind::Cover | Kind::Upscale | Kind::Video | Kind::Mesh => None,
     }
 }
@@ -170,6 +191,7 @@ fn service_of(kind: Kind) -> ServiceKind {
         Kind::Separation => ServiceKind::Separation,
         Kind::Upscale => ServiceKind::Upscale,
         Kind::Music | Kind::Cover => ServiceKind::Music,
+        Kind::Image => ServiceKind::ImageGen,
         Kind::Video => ServiceKind::VideoGen,
         Kind::Mesh => ServiceKind::MeshGen,
     }
@@ -190,7 +212,7 @@ fn input_rule(kind: Kind) -> InputRule {
         Kind::Separation | Kind::Cover => InputRule::Needs(&[FileKind::Audio, FileKind::Video]),
         Kind::Upscale | Kind::Mesh => InputRule::Needs(&[FileKind::Image]),
         Kind::Video => InputRule::May(&[FileKind::Image]),
-        Kind::Music => InputRule::No,
+        Kind::Music | Kind::Image => InputRule::No,
     }
 }
 
@@ -322,6 +344,18 @@ async fn cover_ask(state: &AppState, call: &Call, params: CoverParams) -> Result
     Ok(MusicAskWire { tags, lyrics, duration: None, seed: seed_of(params.seed), plan, score: None, only_score, candidates: 1 })
 }
 
+fn image_request(call: &Call, params: ImageParams) -> Result<ImageRequest, ApiError> {
+    let ask = image_api::ImageAsk {
+        prompt: image_api::check_prompt(&params.prompt)?,
+        negative: image_api::check_negative(params.negative_prompt.as_deref())?,
+        count: image_api::check_count(params.n)?,
+        size: image_api::parse_size(params.size.as_deref())?,
+        seed: params.seed,
+        steps: image_api::check_steps(params.steps)?,
+    };
+    image_api::request_for_limits(call.row.image_count_limit(), call.row.image_side_limit(), &ask)
+}
+
 pub async fn create(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
     let token = principal.0;
     let request: Request = serde_json::from_slice(&body).map_err(|_| invalid("invalid_json"))?;
@@ -374,6 +408,7 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
         Kind::Separation => Work::Separation { input: input.expect("a separation has its input"), options: separation_options(&state, &call, params(request.params)?).await? },
         Kind::Music => Work::Music { ask: music_ask(&state, &call, params(request.params)?).await? },
         Kind::Cover => Work::Cover { input: input.expect("a cover has its input"), ask: cover_ask(&state, &call, params(request.params)?).await? },
+        Kind::Image => Work::Image { request: image_request(&call, params(request.params)?)? },
         Kind::Upscale => {
             let input = input.expect("an upscale has its input");
             let spec = upscale_model(params(request.params)?)?;

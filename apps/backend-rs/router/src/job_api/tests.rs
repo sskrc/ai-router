@@ -446,3 +446,109 @@ async fn a_cover_with_only_score_transcribes_without_tags_or_lyrics() {
     assert_eq!(body["plan"], "melody");
     assert!(body["lyrics"].is_null());
 }
+
+// ------------------------------------------------------------- image
+
+async fn image_rig(extra: Value) -> (Env, MockEngine) {
+    let engine = MockEngine::start().await;
+    let mut row = json!({"service": "image-gen", "url": engine.url, "id": "pictures", "group": "g1"});
+    row.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    let env = Env::new(json!([row]));
+    (env, engine)
+}
+
+#[tokio::test]
+async fn an_image_job_reports_progress_and_keeps_png_outputs() {
+    let (env, engine) = image_rig(json!({})).await;
+    engine.set(Behavior { polls_to_finish: 3, ..Behavior::default() });
+    let token = env.token("app", WIDE_FILES);
+    let started = env
+        .post_json(&token, "/v1/jobs", &[], json!({"kind": "image", "params": {"prompt": "a lighthouse", "negative_prompt": "blur", "size": "256x128", "n": 2, "seed": 7, "steps": 20}}))
+        .await;
+    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+    let job = started.json();
+    let id = job["id"].as_str().unwrap().to_string();
+    assert_eq!((job["kind"].as_str(), job["state"].as_str()), (Some("image"), Some("queued")));
+
+    let mut saw_progress = false;
+    let mut done = Value::Null;
+    for _ in 0..600 {
+        let current = env.get(&token, &format!("/v1/jobs/{id}")).await.json();
+        if current["state"] == "running" {
+            if let Some(progress) = current["progress"].as_f64() {
+                if (0.0..1.0).contains(&progress) && progress > 0.0 {
+                    assert_eq!(current["stage"].as_str(), Some("working"));
+                    saw_progress = true;
+                }
+            }
+        }
+        if matches!(current["state"].as_str(), Some("done" | "failed")) {
+            done = current;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(saw_progress, "running job reported fractional progress");
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["progress"], 1.0);
+    assert!(done["stage"].is_null());
+    let outputs = done["outputs"].as_array().unwrap();
+    assert_eq!(outputs.iter().map(|o| o["name"].as_str().unwrap()).collect::<Vec<_>>(), ["image-1.png", "image-2.png"]);
+    for output in outputs {
+        let content = env.get(&token, &format!("/v1/files/{}/content", output["file_id"].as_str().unwrap())).await;
+        assert_eq!((content.status, content.header("content-type").as_deref()), (StatusCode::OK, Some("image/png")));
+        assert_eq!(content.body, png_bytes(256, 128));
+    }
+    let sent = engine.last_body("generate").unwrap();
+    assert_eq!((sent["prompt"].as_str(), sent["width"].as_u64(), sent["height"].as_u64(), sent["count"].as_u64()), (Some("a lighthouse"), Some(256), Some(128), Some(2)));
+    assert_eq!((sent["seed"].as_u64(), sent["steps"].as_u64(), sent["negative"].as_str()), (Some(7), Some(20), Some("blur")));
+    assert_eq!(engine.jobs(), 0);
+}
+
+#[tokio::test]
+async fn an_image_job_rejects_invalid_params_and_row_limits() {
+    let (env, engine) = image_rig(json!({"max_images": 2, "max_image_side": 512})).await;
+    let token = env.token("app", WIDE_FILES);
+    let file = env.upload(&token, "in.png", &png_bytes(64, 64)).await;
+    for (body, code) in [
+        (json!({"kind": "image", "input": {"file_id": file}, "params": {"prompt": "x"}}), "input_not_expected"),
+        (json!({"kind": "image", "params": {"prompt": "  "}}), "invalid_prompt"),
+        (json!({"kind": "image", "params": {"prompt": "x", "n": 0}}), "invalid_n"),
+        (json!({"kind": "image", "params": {"prompt": "x", "n": 9}}), "invalid_n"),
+        (json!({"kind": "image", "params": {"prompt": "x", "n": 3}}), "n_over_limit"),
+        (json!({"kind": "image", "params": {"prompt": "x", "size": "513x512"}}), "invalid_size"),
+        (json!({"kind": "image", "params": {"prompt": "x", "size": "1024x512"}}), "size_over_limit"),
+        (json!({"kind": "image", "params": {"prompt": "x", "steps": 0}}), "invalid_steps"),
+    ] {
+        assert_eq!(env.post_json(&token, "/v1/jobs", &[], body.clone()).await.code(), code, "{body}");
+    }
+    assert_eq!(engine.requests("generate"), 0);
+}
+
+#[tokio::test]
+async fn a_cancelled_image_job_stops_the_engine_and_keeps_nothing() {
+    let (env, engine) = image_rig(json!({})).await;
+    engine.set(Behavior { polls_to_finish: 20, ..Behavior::default() });
+    let token = env.token("app", WIDE_FILES);
+    let started = env.post_json(&token, "/v1/jobs", &[], json!({"kind": "image", "params": {"prompt": "a lighthouse"}})).await;
+    assert_eq!(started.status, StatusCode::ACCEPTED);
+    let id = started.json()["id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        if engine.jobs() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(engine.jobs(), 1);
+    let deleted = env.delete(&token, &format!("/v1/jobs/{id}")).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.json()["deleted"], true);
+    for _ in 0..200 {
+        if engine.jobs() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(engine.jobs(), 0);
+    assert_eq!(env.get(&token, "/v1/files").await.json()["data"], json!([]));
+}

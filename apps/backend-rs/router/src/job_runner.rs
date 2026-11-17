@@ -28,10 +28,10 @@ use crate::files::FileError;
 use crate::inputs::Input;
 use crate::jobs::{self, Output};
 use crate::sniff::Kind;
-use ai_router_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
+use ai_router_core::ai_service_client::heavy::{audio_extension, separation_stem_max_bytes, IMAGE_OUTPUT_MAX_BYTES, MUSIC_OUTPUT_MAX_BYTES, SCORE_OUTPUT_MAX_BYTES};
 use ai_router_core::ai_service_client::music::{MusicAskWire, MusicEngine};
 use ai_router_core::ai_service_client::yue2_turbo::COVER_MAX_BYTES;
-use ai_router_core::ai_service_client::{AiService, OutputShape, RemoteJob, SeparationOptions};
+use ai_router_core::ai_service_client::{AiService, ImageRequest, OutputShape, RemoteJob, SeparationOptions};
 use ai_router_core::arbiter::media::MediaJobClass;
 use crate::upscale_models::ImageUpscaleModelSpec;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,8 @@ pub enum Work {
     Music { ask: MusicAskWire },
     Cover { input: Input, ask: MusicAskWire },
     Upscale { input: Input, spec: &'static ImageUpscaleModelSpec },
+    /// Pictures from a prompt (`image-gen`).
+    Image { request: ImageRequest },
     /// A 3D mesh from the picture (`mesh_job`).
     Mesh { input: Input, ask: crate::mesh_job::MeshAsk },
     /// A video, from the first picture if there is one (`video_job`).
@@ -137,6 +139,7 @@ async fn execute(state: &AppState, call: &Call, id: &str, work: Work, cancel: &C
         Work::Music { ask } => compose(state, call, id, &ask, None, cancel).await,
         Work::Cover { input, ask } => compose(state, call, id, &ask, Some(&input), cancel).await,
         Work::Upscale { input, spec } => upscale(state, call, id, &input, spec, cancel).await,
+        Work::Image { request } => generate_image(state, call, id, &request, cancel).await,
         Work::Mesh { input, ask } => crate::mesh_job::run(state, call, id, &input, &ask, cancel).await,
         Work::Video { input, ask } => crate::video_job::run(state, call, id, input.as_ref(), &ask, cancel).await,
     }
@@ -179,6 +182,26 @@ async fn upscale(state: &AppState, call: &Call, id: &str, input: &Input, spec: &
     // `keep` moved the file when it took it; what it did not take goes.
     drop(dest);
     Ok(Done { outputs: vec![output?], warnings: Vec::new() })
+}
+
+// ------------------------------------------------------------------- image
+
+async fn generate_image(state: &AppState, call: &Call, id: &str, request: &ImageRequest, cancel: &CancellationToken) -> Result<Done, Failure> {
+    let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
+    stage(state, id, None, "generating");
+    let started = service.generate_image(request, START_TIMEOUT).await.map_err(|error| engine_failed(call, &error))?;
+    let progress = |job: &RemoteJob| jobs::progress(&state.db, id, job.progress.map(f64::from), job.stage.as_deref().or(Some("generating")));
+    let shape = |output: &ai_router_core::ai_service_client::RemoteOutput| output.name.starts_with("image-").then_some((OutputShape::Png, IMAGE_OUTPUT_MAX_BYTES));
+    let mut finished = crate::engine_jobs::finish(&service, &started, cancel, &state.files, shape, progress).await.map_err(|error| engine_failed(call, &error))?;
+    if finished.made.len() != request.count as usize {
+        return Err(engine_failed(call, "the engine made another number of pictures than asked"));
+    }
+    stage(state, id, Some(1.0), "receiving");
+    let mut outputs = Vec::new();
+    for made in &mut finished.made {
+        outputs.push(keep(state, call, id, made.take(), &format!("{}.png", made.name), Kind::Image, "image/png", cancel).await?);
+    }
+    Ok(Done { outputs, warnings: finished.warnings })
 }
 
 // -------------------------------------------------------------- separation

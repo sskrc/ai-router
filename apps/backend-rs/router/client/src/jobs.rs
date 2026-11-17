@@ -18,6 +18,8 @@ pub enum JobKind {
     Music,
     Cover,
     Upscale,
+    /// A picture from a prompt: an `image-gen` engine.
+    Image,
     /// A video with its sound, from a prompt and, optionally, a first picture
     /// (`input.file_id`): a `hyperflow` engine.
     Video,
@@ -155,6 +157,7 @@ mod tests {
             (JobKind::Music, "music"),
             (JobKind::Cover, "cover"),
             (JobKind::Upscale, "upscale"),
+            (JobKind::Image, "image"),
             (JobKind::Video, "video"),
             (JobKind::Mesh, "mesh"),
         ] {
