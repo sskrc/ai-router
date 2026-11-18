@@ -234,6 +234,14 @@ async fn speakers(State(server): State<Arc<Server>>, Query(query): Query<HashMap
 }
 
 async fn tts(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Response {
+    tts_inner(server, body, false).await
+}
+
+async fn tts_stream(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Response {
+    tts_inner(server, body, true).await
+}
+
+async fn tts_inner(server: Arc<Server>, body: axum::body::Bytes, as_stream: bool) -> Response {
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": "invalid json"}))).into_response();
     };
@@ -277,14 +285,23 @@ async fn tts(State(server): State<Arc<Server>>, body: axum::body::Bytes) -> Resp
         return ([("content-type", "audio/wav")], Body::from_stream(stream)).into_response();
     }
     let mut sound = wav_bytes(2_400);
-    if behavior.streaming_wav {
+    if behavior.streaming_wav || as_stream {
         sound[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         sound[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
     }
     if behavior.wide_samples {
         sound[34..36].copy_from_slice(&32u16.to_le_bytes());
     }
-    wav(sound, if behavior.wrong_content_type { "audio/mpeg" } else { "audio/wav" })
+    let ct = if behavior.wrong_content_type { "audio/mpeg" } else { "audio/wav" };
+    if as_stream {
+        let mid = sound.len() / 2;
+        let chunks = vec![
+            Ok::<_, std::io::Error>(bytes::Bytes::copy_from_slice(&sound[..mid])),
+            Ok::<_, std::io::Error>(bytes::Bytes::copy_from_slice(&sound[mid..])),
+        ];
+        return ([("content-type", ct), ("x-stream-mode", "native")], Body::from_stream(futures::stream::iter(chunks))).into_response();
+    }
+    wav(sound, ct)
 }
 
 async fn unload(State(server): State<Arc<Server>>) -> Response {
@@ -317,6 +334,7 @@ impl MockTtsWrapper {
             .route("/engines", get(engines))
             .route("/speakers", get(speakers))
             .route("/tts", post(tts))
+            .route("/tts/stream", post(tts_stream))
             .route("/unload", post(unload))
             .layer(axum::middleware::from_fn_with_state(server.clone(), guard))
             .with_state(server.clone());

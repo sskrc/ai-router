@@ -371,3 +371,34 @@ fn only_the_first_piece_of_the_wrappers_reading_is_given_the_time_of_a_start() {
     assert_eq!(super::piece_timeout(true, 1), super::PIECE_TIMEOUT);
     assert_eq!((super::piece_timeout(false, 0), super::piece_timeout(false, 3)), (super::PIECE_TIMEOUT, super::PIECE_TIMEOUT));
 }
+
+/// `POST /v1/audio/speech` with `stream: true` relays `POST /tts/stream` from `tts-wrapper`,
+/// and strips intermediate WAV headers when a long input is split into multiple pieces.
+#[tokio::test]
+async fn speech_streams_from_tts_wrapper_for_single_and_multi_piece() {
+    use ai_router_core::ai_service_client::mock_tts_wrapper::MockTtsWrapper;
+
+    let tts = MockTtsWrapper::start().await;
+    let env = Env::new(json!([{"service": "tts-wrapper", "url": tts.url, "id": "voices", "group": "g1"}]));
+    let token = env.token("app", r#"{"models": ["*"], "services": ["tts"]}"#);
+
+    let bad = env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voices", "input": "こんにちは", "voice": "voicevox.3", "stream": "yes"})).await;
+    assert_eq!((bad.status, bad.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_stream"));
+
+    let single = env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voices", "input": "こんにちは", "voice": "voicevox.3", "stream": true})).await;
+    assert_eq!(single.status, StatusCode::OK);
+    assert_eq!(single.headers.get("content-type").and_then(|v| v.to_str().ok()), Some("audio/wav"));
+    assert!(single.body.starts_with(b"RIFF"));
+    assert_eq!(u32::from_le_bytes(single.body[4..8].try_into().unwrap()), u32::MAX);
+    assert!(tts.seen().iter().any(|s| s.path == "/tts/stream"));
+    let single_samples_len = single.body.len() - 44;
+
+    // Multi-piece (> 1000 chars): 3 pieces -> 1 WAV header (0xFFFFFFFF) + 3x samples, no extra "RIFF" headers in the middle.
+    let long = "こんにちは。".repeat(400);
+    let multi = env.post_json(&token, "/v1/audio/speech", &[], json!({"model": "voices", "input": long, "voice": "voicevox.3", "stream": true})).await;
+    assert_eq!(multi.status, StatusCode::OK);
+    assert!(multi.body.starts_with(b"RIFF"));
+    assert_eq!(u32::from_le_bytes(multi.body[4..8].try_into().unwrap()), u32::MAX);
+    assert_eq!(multi.body.windows(4).filter(|w| *w == b"RIFF").count(), 1);
+    assert_eq!(multi.body.len(), 44 + single_samples_len * 3);
+}

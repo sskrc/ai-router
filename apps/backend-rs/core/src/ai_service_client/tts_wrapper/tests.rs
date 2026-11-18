@@ -389,3 +389,21 @@ async fn an_engine_that_is_starting_is_busy_and_not_loaded() {
     let state = wrapper.state(QUICK).await.unwrap();
     assert_eq!((state.busy, state.loaded), (Some(false), Some(true)));
 }
+
+#[tokio::test]
+async fn a_streamed_reading_accepts_streaming_wav_and_refuses_bad_ones() {
+    let mock = MockTtsWrapper::start().await;
+    let wrapper = wrapper(&mock, None);
+    let mut rx = wrapper.speech_stream(&reading("こんにちは", "voicevox.3"), &ReadingSettings::default(), QUICK).await.unwrap();
+    let mut received = Vec::new();
+    while let Some(chunk) = rx.recv().await {
+        received.extend_from_slice(&chunk.unwrap());
+    }
+    assert!(received.starts_with(b"RIFF"));
+    assert_eq!(u32::from_le_bytes(received[4..8].try_into().unwrap()), u32::MAX);
+    assert!(mock.seen().iter().any(|seen| seen.path == "/tts/stream"));
+
+    mock.set(WrapperBehavior { not_a_wav: true, ..Default::default() });
+    let error = wrapper.speech_stream(&reading("こんにちは", "voicevox.3"), &ReadingSettings::default(), QUICK).await.unwrap_err();
+    assert!(error.contains("not a WAV"), "{error}");
+}

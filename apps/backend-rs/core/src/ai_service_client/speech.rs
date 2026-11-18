@@ -13,7 +13,9 @@ use super::heavy::{EngineAbout, SpeechRequest, Voice};
 use super::tts_wrapper::TtsWrapper;
 use super::AiService;
 use crate::ai_services::{family_of, Family};
+use bytes::Bytes;
 use std::time::Duration;
+use tokio::sync::mpsc;
 
 /// The wrapper's settings for a reading: how high, how lively, how loud,
 /// and whether the text is AquesTalk-style kana notation rather than plain
@@ -81,6 +83,23 @@ impl SpeechEngine {
                 false => service.speech(request, timeout).await,
             },
             Self::Wrapper(wrapper) => wrapper.speech(request, settings, timeout).await,
+        }
+    }
+
+    /// Streamed WAV of one piece of text. For `Wrapper`, calls `POST /tts/stream`; for a
+    /// protocol engine without a streaming route, synthesizes the piece and emits it once.
+    pub async fn speech_stream(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<mpsc::Receiver<Result<Bytes, String>>, String> {
+        match self {
+            Self::Protocol(service) => match settings.any() {
+                true => Err("this engine takes no reading settings".to_string()),
+                false => {
+                    let wav = service.speech(request, timeout).await?;
+                    let (tx, rx) = mpsc::channel(1);
+                    let _ = tx.send(Ok(Bytes::from(wav))).await;
+                    Ok(rx)
+                }
+            },
+            Self::Wrapper(wrapper) => wrapper.speech_stream(request, settings, timeout).await,
         }
     }
 }

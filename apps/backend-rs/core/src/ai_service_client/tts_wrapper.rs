@@ -33,12 +33,15 @@ use super::heavy::{Credit, EngineAbout, SpeechRequest, Voice, SPEECH_MAX_BYTES, 
 use super::own_api::EngineState;
 use super::speech::ReadingSettings;
 use crate::http::RowServer;
+use bytes::Bytes;
+use futures::StreamExt;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
+use tokio::sync::mpsc;
 
 /// What a refusal of a voice starts with (see [`is_voice_refusal`]).
 pub const VOICE_REFUSED: &str = "the wrapper does not know the voice";
@@ -267,10 +270,9 @@ fn voices_of(engine: &str, speakers: &Value) -> Vec<Voice> {
     voices
 }
 
-/// The WAV of a reading, checked: a 16-bit PCM `fmt ` chunk of one or two channels right after
-/// the RIFF header, and a RIFF length that the body has (a stream's `0xFFFFFFFF` is not a whole
-/// sound). The wrapper's `/tts` says this much; anything else is not its sound.
-fn check_wav(bytes: &[u8]) -> Result<(), String> {
+/// The WAV header of a reading, checked: a 16-bit PCM `fmt ` chunk of one or two channels right
+/// after the RIFF header. Returns the RIFF size field (`0xFFFFFFFF` for a stream).
+fn check_wav_header(bytes: &[u8]) -> Result<u32, String> {
     let not = || "the voice wrapper's speech is not a WAV".to_string();
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" || &bytes[12..16] != b"fmt " {
         return Err(not());
@@ -278,8 +280,19 @@ fn check_wav(bytes: &[u8]) -> Result<(), String> {
     let word = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
     let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     let (riff, fmt_size, tag, channels, rate, bits) = (word(4), word(16), half(20), half(22), word(24), half(34));
-    if riff < 36 || u64::from(riff) + 8 > bytes.len() as u64 || fmt_size < 16 || tag != 1 || !(1..=2).contains(&channels) || bits != 16 || !(8_000..=192_000).contains(&rate) {
+    if riff < 36 || fmt_size < 16 || tag != 1 || !(1..=2).contains(&channels) || bits != 16 || !(8_000..=192_000).contains(&rate) {
         return Err(not());
+    }
+    Ok(riff)
+}
+
+/// The WAV of a reading, checked: a 16-bit PCM `fmt ` chunk of one or two channels right after
+/// the RIFF header, and a RIFF length that the body has (a stream's `0xFFFFFFFF` is not a whole
+/// sound). The wrapper's `/tts` says this much; anything else is not its sound.
+fn check_wav(bytes: &[u8]) -> Result<(), String> {
+    let riff = check_wav_header(bytes)?;
+    if u64::from(riff) + 8 > bytes.len() as u64 {
+        return Err("the voice wrapper's speech is not a WAV".to_string());
     }
     Ok(())
 }
@@ -420,11 +433,7 @@ impl TtsWrapper {
         }
     }
 
-    /// The WAV of one piece of text: `POST /tts` with the text, the voice and the speed, and
-    /// the `settings` the caller asked (the rest as the wrapper has it), the sound read up to
-    /// [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]). The request is checked first (the
-    /// text's length, the speed and the settings' ranges, the voice's form).
-    pub async fn speech(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
+    fn build_speech_body(request: &SpeechRequest<'_>, settings: &ReadingSettings) -> Result<Value, String> {
         let chars = request.text.chars().count();
         if chars == 0 || chars > SPEECH_TEXT_MAX_CHARS {
             return Err(format!("a speech request takes 1 to {SPEECH_TEXT_MAX_CHARS} characters, not {chars}"));
@@ -457,7 +466,11 @@ impl TtsWrapper {
         if settings.kana {
             body["kana"] = json!(true);
         }
-        let response = self.server.request(reqwest::Method::POST, "tts").json(&body).timeout(timeout).send().await.map_err(send_error)?;
+        Ok(body)
+    }
+
+    async fn send_speech(&self, path: &str, body: &Value, timeout: Duration) -> Result<(reqwest::Response, String), String> {
+        let response = self.server.request(reqwest::Method::POST, path).json(body).timeout(timeout).send().await.map_err(send_error)?;
         let status = response.status();
         if !status.is_success() {
             if let Some(refused) = refused_key(status) {
@@ -478,6 +491,16 @@ impl TtsWrapper {
             return Err("the speech is larger than its limit".to_string());
         }
         let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+        Ok((response, content_type))
+    }
+
+    /// The WAV of one piece of text: `POST /tts` with the text, the voice and the speed, and
+    /// the `settings` the caller asked (the rest as the wrapper has it), the sound read up to
+    /// [`SPEECH_MAX_BYTES`] and checked ([`check_wav`]). The request is checked first (the
+    /// text's length, the speed and the settings' ranges, the voice's form).
+    pub async fn speech(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<Vec<u8>, String> {
+        let body = Self::build_speech_body(request, settings)?;
+        let (response, content_type) = self.send_speech("tts", &body, timeout).await?;
         let sound = crate::http::read_capped(response, SPEECH_MAX_BYTES as usize).await?;
         if sound.truncated {
             return Err("the speech is larger than its limit".to_string());
@@ -487,6 +510,60 @@ impl TtsWrapper {
         }
         check_wav(&sound.bytes)?;
         Ok(sound.bytes)
+    }
+
+    /// Streamed WAV of one piece of text via `POST /tts/stream`. Reads and validates the WAV
+    /// header before returning the receiver so startup/format errors fail before headers are sent.
+    pub async fn speech_stream(&self, request: &SpeechRequest<'_>, settings: &ReadingSettings, timeout: Duration) -> Result<mpsc::Receiver<Result<Bytes, String>>, String> {
+        let body = Self::build_speech_body(request, settings)?;
+        let (response, content_type) = self.send_speech("tts/stream", &body, timeout).await?;
+        let mut stream = response.bytes_stream();
+        let mut head = Vec::new();
+        while head.len() < 44 {
+            match stream.next().await {
+                Some(Ok(chunk)) => {
+                    if head.len() + chunk.len() > SPEECH_MAX_BYTES as usize {
+                        return Err("the speech is larger than its limit".to_string());
+                    }
+                    head.extend_from_slice(&chunk);
+                }
+                Some(Err(error)) => return Err(format!("failed to read the speech stream: {error}")),
+                None => break,
+            }
+        }
+        if !super::heavy::OutputShape::Wav.accepts(&content_type, &head) {
+            return Err("the voice wrapper's speech is not a WAV".to_string());
+        }
+        check_wav_header(&head)?;
+        let (tx, rx) = mpsc::channel(16);
+        let mut total = head.len();
+        if tx.send(Ok(Bytes::from(head))).await.is_err() {
+            return Ok(rx);
+        }
+        tokio::spawn(async move {
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(bytes) => {
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        total = total.saturating_add(bytes.len());
+                        if total > SPEECH_MAX_BYTES as usize {
+                            let _ = tx.send(Err("the speech is larger than its limit".to_string())).await;
+                            return;
+                        }
+                        if tx.send(Ok(bytes)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(format!("failed to read the speech stream: {error}"))).await;
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(rx)
     }
 
     /// Stop the engines that run (`POST /unload`, without `force`). A 409 says an engine is at

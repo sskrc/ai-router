@@ -296,6 +296,7 @@ struct Reading {
     input: String,
     voice: Option<String>,
     speed: f32,
+    stream: bool,
     /// The wrapper's settings; a row of another engine refuses a reading that asks them.
     settings: ReadingSettings,
 }
@@ -320,6 +321,10 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
         None => false,
         Some(kana) => kana.as_bool().ok_or_else(|| invalid("invalid_request"))?,
     };
+    let stream = match value.get("stream").filter(|stream| !stream.is_null()) {
+        None => false,
+        Some(stream) => stream.as_bool().ok_or_else(|| invalid("invalid_stream"))?,
+    };
     let settings = ReadingSettings { pitch: setting("pitch", -1.0..=1.0, "invalid_pitch")?, intonation: setting("intonation", 0.0..=4.0, "invalid_intonation")?, volume: setting("volume", 0.0..=4.0, "invalid_volume")?, kana };
     // The engine's own sound is WAV; the other formats OpenAI offers are not made.
     if let Some(format) = text("response_format")?.filter(|format| !format.is_empty()) {
@@ -327,7 +332,48 @@ fn parse_reading(body: &Bytes) -> Result<Reading, ApiError> {
             return Err(invalid("unsupported_response_format"));
         }
     }
-    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed, settings })
+    Ok(Reading { model: text("model")?, priority: text("priority")?, input, voice: text("voice")?.filter(|voice| !voice.is_empty()), speed, stream, settings })
+}
+
+fn map_speech_error(row: &ai_router_core::config::AiEndpoint, error: &str) -> ApiError {
+    match (tts_wrapper::is_voice_refusal(error), tts_wrapper::is_kana_refusal(error)) {
+        (true, _) => invalid("unknown_voice"),
+        (_, true) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"),
+        _ => upstream_failed(row, error),
+    }
+}
+
+/// Forward a single piece's WAV stream into `tx`, stripping its WAV header when `strip_header` is true.
+async fn forward_wav_piece(mut piece_rx: mpsc::Receiver<Result<Bytes, String>>, tx: &mpsc::Sender<Result<Bytes, Infallible>>, row: &ai_router_core::config::AiEndpoint, strip_header: bool) -> bool {
+    let mut header_buf = if strip_header { Some(Vec::new()) } else { None };
+    while let Some(item) = piece_rx.recv().await {
+        match item {
+            Ok(bytes) => {
+                if bytes.is_empty() {
+                    continue;
+                }
+                if let Some(buf) = header_buf.as_mut() {
+                    buf.extend_from_slice(&bytes);
+                    if let Some(offset) = speech_text::wav_data_offset(buf) {
+                        let tail = Bytes::copy_from_slice(&buf[offset..]);
+                        header_buf = None;
+                        if !tail.is_empty() && tx.send(Ok(tail)).await.is_err() {
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+                if tx.send(Ok(bytes)).await.is_err() {
+                    return false;
+                }
+            }
+            Err(error) => {
+                let _ = upstream_failed(row, &error);
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub async fn speech(State(state): State<AppState>, Extension(principal): Extension<Principal>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
@@ -335,7 +381,7 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
     let reading = parse_reading(&body)?;
     drop(body);
     let call = Call::begin(&state, &token, &headers, Wanted { model: reading.model.as_deref(), priority: reading.priority.as_deref(), need: reading.voice.as_deref().map(Need::Voice), ..Wanted::of(ServiceKind::Tts) }).await?;
-    let _turn = call.engage(&state, ENGINE_WAIT).await?;
+    let turn = call.engage(&state, ENGINE_WAIT).await?;
     // By the row's family: the protocols' engine or the VOICEVOX/COEIROINK wrapper.
     let service = SpeechEngine::for_row(state.serving.http.ai.clone(), &call.row).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "model_not_found"))?;
     // The reading's settings are the wrapper's: another engine has no pitch, intonation or
@@ -357,17 +403,67 @@ pub async fn speech(State(state): State<AppState>, Extension(principal): Extensi
             }
         }
     };
-    let mut sounds = Vec::new();
     let wrapper = matches!(service, SpeechEngine::Wrapper(_));
-    for (index, piece) in speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS).into_iter().enumerate() {
+    let pieces = speech_text::pieces(&reading.input, SPEECH_TEXT_MAX_CHARS);
+    if reading.stream {
+        let mut iter = pieces.into_iter();
+        let first_piece = iter.next().ok_or_else(|| invalid("invalid_input"))?;
+        let first_request = SpeechRequest { text: &first_piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
+        let mut first_rx = service
+            .speech_stream(&first_request, &reading.settings, piece_timeout(wrapper, 0))
+            .await
+            .map_err(|error| map_speech_error(&call.row, &error))?;
+        let rest: Vec<String> = iter.collect();
+        let first_chunk = match first_rx.recv().await {
+            Some(Ok(bytes)) => {
+                if !rest.is_empty() {
+                    let mut patched = bytes.to_vec();
+                    speech_text::patch_streaming_wav_header(&mut patched);
+                    Bytes::from(patched)
+                } else {
+                    bytes
+                }
+            }
+            Some(Err(error)) => return Err(map_speech_error(&call.row, &error)),
+            None => return Err(ApiError::new(StatusCode::BAD_GATEWAY, "upstream_error")),
+        };
+        let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(16);
+        let row = call.row.clone();
+        let response = ([(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))], Body::from_stream(futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) }))).into_response();
+        let answer = call.answer(response, &[]);
+        tokio::spawn(async move {
+            let _turn = turn;
+            if tx.send(Ok(first_chunk)).await.is_err() {
+                return;
+            }
+            if !forward_wav_piece(first_rx, &tx, &row, false).await {
+                return;
+            }
+            for (offset, piece) in rest.into_iter().enumerate() {
+                let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
+                match service.speech_stream(&request, &reading.settings, piece_timeout(wrapper, offset + 1)).await {
+                    Ok(piece_rx) => {
+                        if !forward_wav_piece(piece_rx, &tx, &row, true).await {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = upstream_failed(&row, &error);
+                        return;
+                    }
+                }
+            }
+        });
+        return Ok(answer);
+    }
+
+    let _turn = turn;
+    let mut sounds = Vec::new();
+    for (index, piece) in pieces.into_iter().enumerate() {
         let request = SpeechRequest { text: &piece, voice: &voice.id, speed: reading.speed, lang: &voice.lang };
         // A style the wrapper says is not there is the caller's mistake (`unknown_voice`), and a
         // kana notation it refuses is the caller's too (`422 invalid_kana`); neither is the engine's failure.
-        let sound = service.speech(&request, &reading.settings, piece_timeout(wrapper, index)).await.map_err(|error| match (tts_wrapper::is_voice_refusal(&error), tts_wrapper::is_kana_refusal(&error)) {
-            (true, _) => invalid("unknown_voice"),
-            (_, true) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_kana"),
-            _ => upstream_failed(&call.row, &error),
-        })?;
+        let sound = service.speech(&request, &reading.settings, piece_timeout(wrapper, index)).await.map_err(|error| map_speech_error(&call.row, &error))?;
         sounds.push(sound);
     }
     let sound = speech_text::join(&sounds).map_err(|error| upstream_failed(&call.row, &error))?;

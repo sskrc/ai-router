@@ -128,6 +128,35 @@ pub fn join(pieces: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Byte offset where the `data` chunk's PCM payload begins in a WAV header, if found.
+pub fn wav_data_offset(wav: &[u8]) -> Option<usize> {
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut at = 12;
+    while at + 8 <= wav.len() {
+        let id = &wav[at..at + 4];
+        let size = u32::from_le_bytes([wav[at + 4], wav[at + 5], wav[at + 6], wav[at + 7]]) as usize;
+        let body = at + 8;
+        if id == b"data" {
+            return Some(body);
+        }
+        let next = body.checked_add(size)?.checked_add(size & 1)?;
+        at = next;
+    }
+    None
+}
+
+/// Set the RIFF and `data` chunk sizes to `0xFFFFFFFF` so a multi-piece streamed WAV is not
+/// truncated by players after the first piece's declared length.
+pub fn patch_streaming_wav_header(wav: &mut [u8]) {
+    if let Some(offset) = wav_data_offset(wav) {
+        let unknown = u32::MAX.to_le_bytes();
+        wav[4..8].copy_from_slice(&unknown);
+        wav[offset - 4..offset].copy_from_slice(&unknown);
+    }
+}
+
 /// Seconds of sound in a PCM WAV (the tests', and the benchmark's: a reading's length against the time it took).
 pub fn seconds(wav: &[u8]) -> Option<f64> {
     let (format, samples) = parse(wav).ok()?;
