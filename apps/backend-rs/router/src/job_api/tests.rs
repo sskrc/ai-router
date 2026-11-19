@@ -447,6 +447,34 @@ async fn a_cover_with_only_score_transcribes_without_tags_or_lyrics() {
     assert!(body["lyrics"].is_null());
 }
 
+#[tokio::test]
+async fn a_cover_allows_empty_lyrics_when_lyrics_are_not_required() {
+    let r = rig().await;
+    r.engine.set(Behavior {
+        music: Some(json!({"length": "lyrics", "max_seconds": 360, "score": "abc-yue2", "plans": ["full", "melody", "off"], "instrumental": true, "audio_input": true})),
+        polls_to_finish: 1,
+        ..Behavior::default()
+    });
+    let token = r.env.token("app", WIDE_FILES);
+    let file = r.env.upload(&token, "song.wav", &song()).await;
+    for params in [
+        json!({"tags": "jazz", "lyrics": ""}),
+        json!({"tags": "jazz", "lyrics": "   "}),
+        json!({"tags": "jazz"}),
+    ] {
+        let started = start(&r, &token, json!({"kind": "cover", "engine": "music-gen", "model": "music", "input": {"file_id": file}, "params": params})).await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+        let done = until(&r, &token, started.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
+        assert_eq!(done["state"], "done", "{done}");
+        assert!(r.engine.last_body("generate").unwrap()["lyrics"].is_null());
+    }
+    let transcribe = start(&r, &token, json!({"kind": "cover", "engine": "music-gen", "model": "music", "input": {"file_id": file}, "params": {"plan": "melody", "only_score": true, "lyrics": "  "}})).await;
+    assert_eq!(transcribe.status, StatusCode::ACCEPTED, "{}", transcribe.text());
+    let done = until(&r, &token, transcribe.json()["id"].as_str().unwrap(), &["done", "failed"]).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(r.engine.last_body("generate").unwrap()["lyrics"].is_null());
+}
+
 // ------------------------------------------------------------- image
 
 async fn image_rig(extra: Value) -> (Env, MockEngine) {

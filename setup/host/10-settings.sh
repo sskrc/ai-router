@@ -47,7 +47,7 @@ INSTALL_AI_YOMITOKU|c|$INSTALL_AI_WORKER|OCR サービス ai-yomitoku を有効�
 INSTALL_AI_FACE|c|$INSTALL_AI_WORKER|顔認識サービス ai-face を有効化 (ポートは deploy/ai-services.json)
 INSTALL_AI_CLIP|c|$INSTALL_AI_WORKER|CLIP 埋め込みサービス ai-clip を有効化 (ポートは deploy/ai-services.json)
 INSTALL_AI_KOKORO|c|$INSTALL_AI_WORKER|読み上げサービス ai-kokoro (Kokoro TTS。ポートは deploy/ai-services.json。重み・声・UniDic の約 1.1GB を sha256 を確かめて取る)
-INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
+INSTALL_AI_SEPARATOR|c|$INSTALL_AI_WORKER|音源の分離サービス ai-separator (UVR-MDX-NET / Demucs v4。ポートは deploy/ai-services.json。重みは上流から取って sha256 を確かめる)
 INSTALL_AI_WHISPER|c|$INSTALL_AI_WORKER|文字起こしサービス ai-whisper (ポートは deploy/ai-services.json。whisper_service と変換の仲介 ai_convert_run を単体ビルドする)
 INSTALL_OLLAMA|c|true|Ollama (チャット/キャプション LLM) をインストールするか
 INSTALL_SEARXNG|c|!code|Web 検索の SearXNG を、この機械に Docker (公式の apt のリポジトリ) の compose で入れ、AI-Router の Web 検索 (search) に使うか (既定は、AI_ROUTER_SEARXNG_URL が空なら true)。false なら Web 検索なし (capabilities の search は unavailable)。POST /v1/search とサーバー側の web_search を使えるのは、方針の services に search があるトークン (型 app のトークンにはある)。ターン API の web_search (A1 まで) は、トークンの tools の builtin:web で決まる。docs/setup.md の「Web 検索 (SearXNG)」

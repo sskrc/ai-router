@@ -173,6 +173,43 @@ class SeparatorApiTests(unittest.TestCase):
         source = Path(separator_engine.__file__).read_text(encoding="utf-8")
         self.assertIn("requests.get = refuse", source)
 
+    def test_multi_stem_models_require_all_files_and_separate_instruments(self):
+        models_dir = self.root / "models"
+        (models_dir / "htdemucs.yaml").write_bytes(b"yaml")
+        self.assertEqual(
+            [m["id"] for m in self.client.get("/api/ai/models").json()["models"]],
+            [MODEL],
+            "a Demucs model without its weights file is not listed",
+        )
+        (models_dir / "955717e8-8726e21a.th").write_bytes(b"weights")
+        (models_dir / "htdemucs_6s.yaml").write_bytes(b"yaml")
+        (models_dir / "5c90dfd2-34c22ccb.th").write_bytes(b"weights")
+
+        listed = self.client.get("/api/ai/models").json()["models"]
+        self.assertEqual(
+            [(m["id"], m["stems"]) for m in listed],
+            [
+                (MODEL, ["vocals", "instrumental"]),
+                ("htdemucs", ["vocals", "drums", "bass", "other"]),
+                ("htdemucs_6s", ["vocals", "drums", "bass", "guitar", "piano", "other"]),
+            ],
+        )
+
+        four = self.until(self.separate(wav(b"song"), model="htdemucs").json()["job"]["id"], {"done", "failed"})
+        self.assertEqual(four["state"], "done", four)
+        self.assertEqual([o["name"] for o in four["outputs"]], ["vocals", "drums", "bass", "other"])
+
+        six = self.until(
+            self.separate(wav(b"song"), model="htdemucs_6s", stems=["guitar", "piano"]).json()["job"]["id"],
+            {"done", "failed"},
+        )
+        self.assertEqual(six["state"], "done", six)
+        self.assertEqual([o["name"] for o in six["outputs"]], ["guitar", "piano"])
+        self.assertEqual(sorted(p.name for p in (self.root / "jobs" / six["id"]).iterdir()), ["guitar.wav", "piano.wav"])
+
+        bad_stem = self.separate(wav(), model="htdemucs", stems=["guitar"])
+        self.assertEqual((bad_stem.status_code, bad_stem.json()["error"]["code"]), (422, "unsupported"))
+
 
 if __name__ == "__main__":
     unittest.main()

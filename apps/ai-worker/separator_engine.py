@@ -18,9 +18,11 @@ import sys
 import traceback
 from multiprocessing.connection import Connection
 
-# What MDX models are run with: UVR's own defaults. Segments are read one at a
-# time, so the memory stays that of one segment however long the recording.
+# What MDX and Demucs models are run with: UVR's own defaults. Segments are
+# read one at a time, so the memory stays that of one segment however long the
+# recording.
 MDX_PARAMS = {"batch_size": 1, "segment_size": 256, "overlap": 0.25, "hop_length": 1024, "enable_denoise": False}
+DEMUCS_PARAMS = {"segment_size": "Default", "shifts": 2, "overlap": 0.25, "segments_enabled": True}
 
 
 def serve(connection: Connection, model_dir: str, work_dir: str) -> None:
@@ -60,6 +62,7 @@ def serve(connection: Connection, model_dir: str, work_dir: str) -> None:
                     output_format="WAV",
                     log_level=30,
                     mdx_params=MDX_PARAMS,
+                    demucs_params=DEMUCS_PARAMS,
                 )
             if loaded != request["model_file"]:
                 separator.load_model(model_filename=request["model_file"])

@@ -161,7 +161,7 @@ fetch_ai_models() {
   [[ "$INSTALL_AI_KOKORO" == "true" ]] && sets+=(--set kokoro)
   [[ "$INSTALL_AI_SEPARATOR" == "true" ]] && sets+=(--set separator)
   (( ${#sets[@]} )) || return 0
-  log "Fetching the AI worker's model files (Kokoro about 1.1GB, the separator about 70MB, the first time)"
+  log "Fetching the AI worker's model files (Kokoro about 1.1GB, the separator about 210MB, the first time)"
   install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0755 "$AI_MODEL_DIR"
   as_build_user "$AI_WORKER_VENV/bin/python" /opt/ai-router/apps/ai-worker/fetch_models.py \
     "${sets[@]}" --dest "$AI_MODEL_DIR"

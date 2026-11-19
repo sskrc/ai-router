@@ -335,9 +335,8 @@ async fn cover_ask(state: &AppState, call: &Call, params: CoverParams) -> Result
             return Err(invalid("invalid_plan"));
         }
     }
-    let lyrics = match params.lyrics {
-        Some(text) if !text.trim().is_empty() => Some(text),
-        Some(_) => return Err(invalid("lyrics_required")),
+    let lyrics = match params.lyrics.filter(|text| !text.trim().is_empty()) {
+        Some(text) => Some(text),
         None if only_score || abilities.instrumental => None,
         None => return Err(invalid("lyrics_required")),
     };

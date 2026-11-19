@@ -50,26 +50,56 @@ MODELS = [
         "id": "UVR-MDX-NET-Inst_HQ_3",
         "label": "UVR-MDX-NET Inst HQ 3 (vocals / instrumental)",
         "file": "UVR-MDX-NET-Inst_HQ_3.onnx",
+        "files": ["UVR-MDX-NET-Inst_HQ_3.onnx"],
         "stems": {"vocals": "Vocals", "instrumental": "Instrumental"},
+    },
+    {
+        "id": "htdemucs",
+        "label": "HTDemucs (vocals / drums / bass / other)",
+        "file": "htdemucs.yaml",
+        "files": ["htdemucs.yaml", "955717e8-8726e21a.th"],
+        "stems": {"vocals": "Vocals", "drums": "Drums", "bass": "Bass", "other": "Other"},
+    },
+    {
+        "id": "htdemucs_6s",
+        "label": "HTDemucs 6s (vocals / drums / bass / guitar / piano / other)",
+        "file": "htdemucs_6s.yaml",
+        "files": ["htdemucs_6s.yaml", "5c90dfd2-34c22ccb.th"],
+        "stems": {
+            "vocals": "Vocals",
+            "drums": "Drums",
+            "bass": "Bass",
+            "guitar": "Guitar",
+            "piano": "Piano",
+            "other": "Other",
+        },
     },
 ]
 
 ABOUT = {
     "engine": "separator",
     "version": "python-audio-separator 0.47.1",
-    "model": "UVR-MDX-NET",
+    "model": "UVR-MDX-NET / Demucs v4",
     "license": "MIT",
     "credits": [
         {
-            "text": "python-audio-separator by Andrew Beveridge and contributors (MIT), running Ultimate Vocal Remover's MDX-Net models.",
+            "text": "python-audio-separator by Andrew Beveridge and contributors (MIT), running Ultimate Vocal Remover's MDX-Net and Demucs models.",
             "url": "https://github.com/nomadkaraoke/python-audio-separator",
         },
         {
             "text": "UVR-MDX-NET models by Anjok07 and aufr33, Ultimate Vocal Remover (MIT).",
             "url": "https://github.com/Anjok07/ultimatevocalremovergui",
         },
+        {
+            "text": "Hybrid Transformer Demucs (htdemucs, htdemucs_6s) by Meta Research (MIT).",
+            "url": "https://github.com/facebookresearch/demucs",
+        },
     ],
 }
+
+
+def _model_ready(model: dict) -> bool:
+    return all((MODEL_DIR / name).is_file() for name in model["files"])
 
 
 def models() -> list[dict]:
@@ -77,13 +107,13 @@ def models() -> list[dict]:
     return [
         {"id": model["id"], "label": model["label"], "stems": list(model["stems"])}
         for model in MODELS
-        if (MODEL_DIR / model["file"]).is_file()
+        if _model_ready(model)
     ]
 
 
 def _model(model_id: object) -> dict:
     for model in MODELS:
-        if model["id"] == model_id and (MODEL_DIR / model["file"]).is_file():
+        if model["id"] == model_id and _model_ready(model):
             return model
     raise ProtocolError("unsupported", f"unknown model: {str(model_id)[:64]}")
 
@@ -233,8 +263,8 @@ class SeparatorRuntime:
         try:
             job.state, job.stage = "running", "separating"
             connection = self._engine()
-            # Both stems are made whichever are asked for (the model makes
-            # both); only the asked ones are kept.
+            # Every stem of the model is made whichever are asked for; only the
+            # asked ones are kept.
             request_names = {name: f"{job.id}-{stem}" for stem, name in job.model["stems"].items()}
             connection.send({"model_file": job.model["file"], "input": str(audio_path), "names": request_names})
             answer = None
