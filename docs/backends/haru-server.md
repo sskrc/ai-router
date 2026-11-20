@@ -1,7 +1,7 @@
 # haru-server: 全二重の音声対話 (Haru-4B)
 
 - 種類 (kind): `dialogue` (音声対話)。分類: 音。**独自 API** (HTTP の `GET /health`・`POST /unload` と、**WebSocket の `GET /v1/dialogue`**。AI-Router の `/api/ai/*` の共通の約束は使わない)。
-- サービス名・系統 (family): `haru-server`。行の URL の例: `http://<機械>:8200`。GPU: モデル (Haru-4B) は約 12 GB。`GET /health` の `vram_bytes` を AI-Router が大きさとして順番待ちに渡す。
+- サービス名・系統 (family): `haru-server`。行の URL の例: `http://<機械>:8999`。GPU: モデル (Haru-4B) は約 12 GB。`GET /health` の `vram_bytes` を AI-Router が大きさとして順番待ちに渡す。
 - 動かす場所: **AI-Router とは別の機械** (GPU のある機械)。このリポジトリは入れも起こしもしない。バックエンドの実装は別の非公開リポジトリ `sskrc/haru-server` (上流 `higurashi-ai/Haru` の固定したコミット `7fe6b7665f8bf035998f401f8cb779fbe53f2751` の `Conversation`/`LocalBackend` の継ぎ目の上に建てる)。行の URL はループバックか私的アドレスだけで、`http://` だけ (WebSocket は `ws://` で張る。TLS は話さない)。
 - 呼び手が使う道は AI-Router の **`GET /v1/dialogue`** (WebSocket)。RAG-System の側の文書は `voice-call-dialogue-2026-11-21.md` (向こうのリポジトリ)。
 
@@ -22,7 +22,7 @@ Haru-4B は**全二重**の speech-to-speech の基盤モデルです。利用�
 AI-Router が呼ぶのは次の道だけ。
 
 ## 認証
-- 環境変数 HARU_API_KEY に鍵を設定できる。設定したときは、GET /health を含む全ての道で、リクエストヘッダ X-API-Key: <鍵> を定数時間で比較する。無い・違うは 401 {"error": {"code": "unauthorized", "message": "..."}} (WebSocket は upgrade の前に 401)。
+- 鍵は `--api-key-file` (1 行) か環境変数 HARU_SERVER_API_KEY で設定できる。設定したときは、POST /load・POST /unload・WebSocket で、リクエストヘッダ X-API-Key: <鍵> を定数時間で比較する。無い・違うは 401 {"error": {"code": "unauthorized", "message": "..."}}。WebSocket は upgrade の後に `{"type":"error","code":"unauthorized"}` を送って閉じる (AI-Router はそのまま呼び手へ中継する)。GET /health は認証しない (状態だけで、モデルを読まない)。
 - 鍵が未設定なら認証なし。AI-Router は鍵があるときだけ X-API-Key を付ける。Authorization: Bearer は送ってこない。
 - AI-Router はリダイレクト (3xx) を辿らない。既定の待ち受けは 127.0.0.1 (別の機械から使うときだけ、運用者が私的なアドレスを指定し、ファイアウォールで AI-Router の機械だけを通す)。
 
@@ -170,16 +170,16 @@ async def dialogue(request):
 
 app = web.Application()
 app.add_routes([web.get("/health", health), web.post("/unload", unload), web.get("/v1/dialogue", dialogue)])
-web.run_app(app, host="127.0.0.1", port=8200)
+web.run_app(app, host="127.0.0.1", port=8999)
 ```
 
 確かめ (AI-Router を向ける前に。`websocat` があれば WebSocket も):
 
 ```bash
-B=http://127.0.0.1:8200
+B=http://127.0.0.1:8999
 curl -s $B/health                          # {"ready": true, ... "voices": ["haru"]}
 curl -s -X POST $B/unload                  # 200
-# websocat ws://127.0.0.1:8200/v1/dialogue  → {"type":"start"} を送ると ready と枠 0 (バイナリ) が返る
+# websocat ws://127.0.0.1:8999/v1/dialogue  → {"type":"start"} を送ると ready と枠 0 (バイナリ) が返る
 ```
 
 本物を作るときは、`start` の `card` から上流の `render_card` でシステムプロンプトを作り、`voice` の参照音声で `DuplexSession` を作って、受けた枠ごとに `step` を呼びます。
@@ -191,8 +191,8 @@ curl -s -X POST $B/unload                  # 200
 | 欄 | 値 |
 | --- | --- |
 | service | `haru-server` |
-| URL | `http://<機械>:8200` (私的アドレス・ループバックだけ。`http://` のみ) |
-| API キー | バックエンドの `HARU_API_KEY` と同じ値 (無ければ空) |
+| URL | `http://<機械>:8999` (私的アドレス・ループバックだけ。`http://` のみ) |
+| API キー | バックエンドの `--api-key-file` (または `HARU_SERVER_API_KEY`) と同じ値 (無ければ空) |
 | GPU グループ | 既定は `gpu1`。約 12 GB なので、**この行のグループは haru-server だけ**にすることを勧めます |
 | `max_parallel` | 同時の会話の数 (既定 1。バックエンドの `--max-sessions` と合わせる) |
 | `max_session_seconds` | 1 会話の最長 (秒)。1〜14,400、既定 1,800 |
