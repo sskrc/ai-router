@@ -184,8 +184,20 @@ def fetch_bundle(data, bundle, cache):
     return target
 
 
+def file_in_cache(cache, entry):
+    """Where the cache holds a file: by its sha256, or as the bundle of the same
+    sha256 (a file that is the very archive of a bundle, such as the FM
+    viewer's source bundle served for download beside the tree it is unpacked
+    into, is one download and one cached copy)."""
+    for suffix in (".tar.gz", ""):
+        path = cached(cache, entry, suffix)
+        if path.exists():
+            return path
+    return cached(cache, entry, "")
+
+
 def fetch_file(data, entry, cache):
-    target = cached(cache, entry, "")
+    target = file_in_cache(cache, entry)
     if target.exists():
         return target
     partial = target.with_name(target.name + ".partial")
@@ -278,7 +290,7 @@ def cmd_unpack(args):
         unpack_bundle(bundle, archive, root)
     # After the bundles: a source bundle replaced as a whole takes the models in it.
     for entry in selected(data.get("files", []), selection):
-        source = cached(args.cache, entry, "")
+        source = file_in_cache(args.cache, entry)
         if not source.exists():
             die(f"キャッシュにありません: {entry['path']} ({source})")
         place_file(entry, source, root)
@@ -362,7 +374,16 @@ def cmd_pack(args):
                     bundle["parts"].append({"name": part.name, "size": len(chunk), "sha256": sha256_of(part)})
                     index += 1
             archive.unlink()
+    packed = {bundle["name"]: bundle for bundle in data["bundles"] if "repo" not in bundle}
     for entry in data.get("files", []):
+        if "repo" not in entry and entry.get("asset") in packed:
+            # a file that is the archive of a bundle of this manifest (the FM
+            # viewer's source bundle, served for download): the bundle's bytes
+            if packed[entry["asset"]]["parts"]:
+                die(f"{entry['asset']} は分割された束で、そのままの 1 ファイルとしては置けません")
+            entry["size"] = packed[entry["asset"]]["size"]
+            entry["sha256"] = packed[entry["asset"]]["sha256"]
+            continue
         if "asset" in entry:
             # released by its own project: pin moves it
             continue
