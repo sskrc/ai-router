@@ -1,6 +1,6 @@
 # 管理画面の作り直し U1: ベータを消す・ナビ・言葉 (2026-11-20)
 
-方針: [admin-ui-usability-2026-11-20.md](../plan/open/admin-ui-usability-2026-11-20.md) の段 U1 (J1・J2・J8)。
+方針: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の段 U1 (J1・J2・J8)。
 
 ## 変えたこと
 

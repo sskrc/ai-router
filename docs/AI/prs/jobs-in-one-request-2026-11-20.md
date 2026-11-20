@@ -1,6 +1,6 @@
 # F1: ジョブを 1 本の要求に (2026-11-20)
 
-方針: [router-holds-no-files-2026-11-20.md](../plan/open/router-holds-no-files-2026-11-20.md) 段 F1 (判断 J3・J4、取り決め「ジョブ `POST /v1/jobs`」)。
+方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 F1 (判断 J3・J4、取り決め「ジョブ `POST /v1/jobs`」)。
 事実: [ai-router-file-holding-2026-11-20.md](../research/open/ai-router-file-holding-2026-11-20.md)。
 
 ## 変えたこと

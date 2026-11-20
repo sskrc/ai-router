@@ -1,6 +1,6 @@
 # S1: 音声のストリーミングの client の関数 (2026-11-20)
 
-方針: [router-holds-no-files-2026-11-20.md](../plan/open/router-holds-no-files-2026-11-20.md) 段 S1 (判断 J8)。事実: [streaming-audio-and-wait-status-2026-11-20.md](../research/open/streaming-audio-and-wait-status-2026-11-20.md) A1〜A3。AI-Router の口 (`/v1/audio/speech` の `stream:true`・`/v1/audio/transcriptions` の `stream=true`) は出来ていたので、足りなかった client の関数を足した。呼び手 (再生・部分結果の表示) は RAG-System の方針の段で行う。
+方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 S1 (判断 J8)。事実: [streaming-audio-and-wait-status-2026-11-20.md](../research/open/streaming-audio-and-wait-status-2026-11-20.md) A1〜A3。AI-Router の口 (`/v1/audio/speech` の `stream:true`・`/v1/audio/transcriptions` の `stream=true`) は出来ていたので、足りなかった client の関数を足した。呼び手 (再生・部分結果の表示) は RAG-System の方針の段で行う。
 
 ## 変えたこと (`ai-router-client`)
 

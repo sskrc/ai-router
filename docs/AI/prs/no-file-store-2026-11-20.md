@@ -1,6 +1,6 @@
 # F2: 預かる仕組みを消す (2026-11-20)
 
-方針: [router-holds-no-files-2026-11-20.md](../plan/open/router-holds-no-files-2026-11-20.md) 段 F2 (判断 J1・J2・J5・J6)。前の段: [jobs-in-one-request-2026-11-20.md](jobs-in-one-request-2026-11-20.md)。
+方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 F2 (判断 J1・J2・J5・J6)。前の段: [jobs-in-one-request-2026-11-20.md](jobs-in-one-request-2026-11-20.md)。
 
 ## 変えたこと
 

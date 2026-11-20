@@ -1,6 +1,6 @@
 # 管理画面の作り直し U4: トークンのプリセットと記録の画面 (2026-11-20)
 
-方針: [admin-ui-usability-2026-11-20.md](../plan/open/admin-ui-usability-2026-11-20.md) の段 U4 (J6・J7)。
+方針: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の段 U4 (J6・J7)。
 
 ## 変えたこと
 

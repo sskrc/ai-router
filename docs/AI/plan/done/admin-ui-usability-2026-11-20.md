@@ -2,7 +2,7 @@
 
 利用者 (2026-11-20): 「AI-Router の管理 UI がとても使いづらいので、何がどうあれば使いやすいのかを考えて実装する」。
 
-事実: [admin-ui-usability-2026-11-20.md](../../research/open/admin-ui-usability-2026-11-20.md) (現行 `/ui/` とベータ `/beta/` の棚卸し・5 つの作業の手数・スクリーンショット)。前の作り直し: [admin-redesign-benchmark-multimodel-2026-11-16.md](admin-redesign-benchmark-multimodel-2026-11-16.md) (U1〜U4。画面を作り直したが、主語と作業の流れは変わらなかった)。
+事実: [admin-ui-usability-2026-11-20.md](../../research/open/admin-ui-usability-2026-11-20.md) (現行 `/ui/` とベータ `/beta/` の棚卸し・5 つの作業の手数・スクリーンショット)。前の作り直し: [admin-redesign-benchmark-multimodel-2026-11-16.md](../open/admin-redesign-benchmark-multimodel-2026-11-16.md) (U1〜U4。画面を作り直したが、主語と作業の流れは変わらなかった)。
 
 ## 何が使いづらさの元か (事実からの判断)
 
@@ -47,4 +47,4 @@
 | U3 | モデルの画面とウィザード・その場で保存 (J4) | UI | ✅ |
 | U4 | トークンのプリセット (J7)・記録の画面 (J6) | UI | ✅ |
 | V | lint・typecheck・vitest・build。狭い幅 (390px) で横にあふれない | UI | ✅ |
-| D | ai-router-dev に載せる (`router-holds-no-files` の R2 と一緒に) | 親 | |
+| D | ai-router-dev に載せる (`router-holds-no-files` の R2 と一緒に) | 親 | ✅ ([ai-router-dev-v0-6-0-2026-11-21.md](../../prs/ai-router-dev-v0-6-0-2026-11-21.md)) |

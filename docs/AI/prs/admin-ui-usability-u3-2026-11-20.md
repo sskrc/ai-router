@@ -1,6 +1,6 @@
 # 管理画面の作り直し U3: モデルの画面・ウィザード・その場で保存 (2026-11-20)
 
-方針: [admin-ui-usability-2026-11-20.md](../plan/open/admin-ui-usability-2026-11-20.md) の段 U3 (J4・J2 の「まとめ」)。
+方針: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の段 U3 (J4・J2 の「まとめ」)。
 
 ## 変えたこと
 

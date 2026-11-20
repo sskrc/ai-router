@@ -1,6 +1,6 @@
 # 管理画面の作り直し U2: いまの様子と失敗の文 (2026-11-20)
 
-方針: [admin-ui-usability-2026-11-20.md](../plan/open/admin-ui-usability-2026-11-20.md) の段 U2 (J3・J5)。
+方針: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の段 U2 (J3・J5)。
 
 ## 変えたこと
 

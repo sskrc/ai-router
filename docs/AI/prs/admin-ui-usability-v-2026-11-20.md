@@ -1,6 +1,6 @@
 # 管理画面の作り直し V: 検証 (2026-11-20)
 
-方針: [admin-ui-usability-2026-11-20.md](../plan/open/admin-ui-usability-2026-11-20.md) の段 V。U1〜U4 は同日の `admin-ui-usability-u1-2026-11-20.md` から `-u4-` まで。
+方針: [admin-ui-usability-2026-11-20.md](../plan/done/admin-ui-usability-2026-11-20.md) の段 V。U1〜U4 は同日の `admin-ui-usability-u1-2026-11-20.md` から `-u4-` まで。
 
 ## 確かめたこと
 

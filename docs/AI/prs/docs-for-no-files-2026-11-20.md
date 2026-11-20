@@ -1,6 +1,6 @@
 # D1: 文書を今の API に (2026-11-20)
 
-方針: [router-holds-no-files-2026-11-20.md](../plan/open/router-holds-no-files-2026-11-20.md) 段 D1。管理画面の `/admin/docs` は `docs/` のこれらの文書をそのまま配るので (`admin_docs.rs`)、別に直すものは無い。
+方針: [router-holds-no-files-2026-11-20.md](../plan/done/router-holds-no-files-2026-11-20.md) 段 D1。管理画面の `/admin/docs` は `docs/` のこれらの文書をそのまま配るので (`admin_docs.rs`)、別に直すものは無い。
 
 ## 直した文書
 
