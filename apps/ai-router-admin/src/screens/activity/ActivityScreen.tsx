@@ -106,8 +106,8 @@ const ActivityScreen: React.FC = () => {
                       <span className={`${styles.chip} ${ok ? styles.good : styles.bad}`}>{ok ? t('admin.activity.ok') : t('admin.activity.failed', { status: entry.status })}</span>
                       {entry.error && <span className={`${styles.reason}`} title={entry.error.message}>{entry.error.code}</span>}
                     </span>
-                    <span className={styles.num}>{latencyText(entry.took_ms)}</span>
-                    <span className={styles.num}>{entry.waited_ms === null ? '—' : latencyText(entry.waited_ms)}</span>
+                    <span className={styles.num} data-label={t('admin.activity.columns.took')}>{latencyText(entry.took_ms)}</span>
+                    <span className={styles.num} data-label={t('admin.activity.columns.waited')}>{entry.waited_ms === null ? '—' : latencyText(entry.waited_ms)}</span>
                   </li>
                 )
               })}

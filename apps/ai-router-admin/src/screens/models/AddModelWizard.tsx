@@ -162,7 +162,7 @@ const AddModelWizard: React.FC<{
                 onChange={(event) => setUrl(event.target.value)}
                 onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); ask() } }} />
             </RowField>
-            <RowField wide label={t('rowEditor.fields.apiKey')} htmlFor="wizard-key" hint={t(keyHintKey(choice === AUTO ? 'openai' : choice, url))}>
+            <RowField wide label={t('rowEditor.fields.apiKey')} htmlFor="wizard-key" hint={t(choice === AUTO ? 'rowEditor.apiKey.hint' : keyHintKey(choice, url))}>
               <input id="wizard-key" type="password" autoComplete="off" className="ui-input" value={key} placeholder={t('rowEditor.apiKey.placeholder')}
                 onChange={(event) => setKey(event.target.value)}
                 onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); ask() } }} />

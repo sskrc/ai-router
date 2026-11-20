@@ -53,10 +53,10 @@ export const blocksOf = (rows: readonly AiEndpoint[], statuses: readonly RowStat
     .filter((block) => block.lines.length > 0)
 }
 
-/** The latest failed call of each row, by the row's id (the entries come newest first). */
+/** The latest failed call of each row, by the row's id (the entries come newest first; a call that went well is not one even if asked for). */
 export const lastFailures = (entries: readonly ActivityEntry[]): Map<string, ActivityEntry> => {
   const found = new Map<string, ActivityEntry>()
-  for (const entry of entries) if (entry.row_id && !found.has(entry.row_id)) found.set(entry.row_id, entry)
+  for (const entry of entries) if (entry.row_id && !found.has(entry.row_id) && (entry.error !== null || entry.status >= 400)) found.set(entry.row_id, entry)
   return found
 }
 

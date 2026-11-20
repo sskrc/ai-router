@@ -187,6 +187,11 @@
     align-items: center;
   }
 
+  .num::before {
+    content: attr(data-label) ' ';
+    color: var(--text-muted);
+  }
+
   .num {
     grid-column: auto;
     text-align: left;

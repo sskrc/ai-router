@@ -16,23 +16,23 @@ AI-Router の API・設定・ログに出てくる語と、その意味の対応
 | API の語 | 意味 | 画面では | 出てくる場所 |
 | --- | --- | --- | --- |
 | トークン (`air_…`) | 呼び手ごとの鍵。`Authorization: Bearer` か `x-api-key` で送る。保存されるのはハッシュだけで、作った直後の 1 度しか見えない | アクセストークン | 全部の道・`/admin/tokens` |
-| 方針 (policy) | トークンごとの許可: 使えるモデルと系統・クラス・同時数・1 分の回数・ファイルの容量・公開 API の可否・管理の可否 | 利用ルール (トークンの編集画面) | `/admin/tokens`・`GET /v1/capabilities` の `token` |
+| 方針 (policy) | トークンごとの許可: 使えるモデルと系統・クラス・同時数・1 分の回数・ファイルの容量・公開 API の可否・管理の可否 | 権限 (トークンの編集画面) | `/admin/tokens`・`GET /v1/capabilities` の `token` |
 | `app` | セットアップが作るトークンの型。アプリのサーバーが自分の仕事で呼ぶ。全 14 系統を許し、ファイルの容量がある | 画面には出ない (セットアップが作る、ふつうのアクセストークンとして並ぶ) | セットアップの `AI_ROUTER_APP_TOKENS` |
 | `index` | 同じく型。インデックスの裏方のワーカー用。`llm`・`embedding`・`whisper`・`ocr`・`faces`・`clip` だけで、ファイルの容量なし | 画面には出ない (同上) | 同上 |
-| 管理トークン (`admin`) | 方針に `admin: true` があるトークン。`/admin/*` を呼べる。アプリには付けない | 管理の権限 (利用ルールのチェック。一覧では「管理」の札) | [admin-api.md](admin-api.md) |
+| 管理トークン (`admin`) | 方針に `admin: true` があるトークン。`/admin/*` を呼べる。アプリには付けない | 管理の権限 (権限のチェック。一覧では「管理」の札) | [admin-api.md](admin-api.md) |
 | 系統 (`services` / `kind`) | 仕事の種類。`llm`・`embedding`・`whisper` (文字起こし)・`ocr`・`faces`・`clip`・`tts` (読み上げ)・`separation` (音源の分離)・`upscale` (高解像度化)・`image-gen`・`video-gen`・`mesh-gen`・`music`・`search` の 14。トークンの方針が挙げた系統だけ呼べる | 使える機能 (「チャット (LLM)」「文字起こし」「画像の生成」など) | 方針の `services`・`/v1/capabilities` の `services[].kind` |
-| 行 (row) | エンドポイントの表の 1 行。「ある種類のバックエンドの、ある URL の、(LLM なら) ある 1 モデル」。`id` を持つ。LLM は **1 行 = 1 モデル** | バックエンド (チャット用は 1 台のサーバーのカードに、モデルごとの行が並ぶ) | `/admin/endpoints`・`/v1/capabilities` の `rows[]` |
-| 行の id | 行の識別子。チャットの `model`・窓の `work.row`・埋め込みの `model` に書く。無ければ種類・URL・モデルから決まる | バックエンドの id | 同上 |
+| 行 (row) | エンドポイントの表の 1 行。「ある種類のバックエンドの、ある URL の、(LLM なら) ある 1 モデル」。`id` を持つ。LLM は **1 行 = 1 モデル** | モデル (1 行 = 1 つのモデル。モデルの詳細で、その行のサーバーと、サーバーのほかのモデルを直す) | `/admin/endpoints`・`/v1/capabilities` の `rows[]` |
+| 行の id | 行の識別子。チャットの `model`・窓の `work.row`・埋め込みの `model` に書く。無ければ種類・URL・モデルから決まる | モデルの id | 同上 |
 | 束 (bundle) | 同じモデルを動かす複数の LLM の行を、1 つの名前にまとめたもの。呼び手は束の名前を `model` に書き、AI-Router が空いている行を選ぶ | モデルのまとめ | `/admin/bundles` (呼び手には 1 つのモデルに見える。`GET /v1/models`・`/v1/capabilities` の `rows[]` では行と同じ形) |
 | モデル (`/v1/models` の項目) | 呼び手が `model` に書ける名前。どの束にも持たれていない LLM の行と、束 (見分ける欄は無い)。束が持つ行の名前は書けない | 使えるモデル | `GET /v1/models` |
 | `external` | 公開 API (OpenAI・Anthropic・公開ホスト) の行か (束ならどれかが)。真なら、送った内容が運用者のネットワークの外へ出る。トークンの `external_providers` が必要 | 外部サービス (「外部サービスも使える」) | `/v1/models`・`/v1/capabilities` |
 | 死活 (`state`) | `up` (答える)・`down` (落ちている)・`unknown` (まだ見ていない)・`unavailable` (使える行が無い)。15 秒ごとの巡回の結果。**モデルが載っているかとは別** | 状態: 稼働中・応答なし・未確認。モデルが載っているかは別に「GPU に載っている / 載っていない」 | 同上 |
 | クラス (`interactive`・`user_job`・`batch`) | 要求の急ぎの度合い。順に高い。`interactive` は人が画面で待つ、`user_job` は人が頼んで待つジョブ、`batch` は裏の処理 (窓の下だけ) | 優先度: 対話・ユーザーの作業・バックグラウンド処理 (最高の優先度・指定がないときの優先度) | `X-AI-Priority`・`priority`・方針の `default_class`・`max_class` |
 | `X-AI-Priority` | クラスを言う要求のヘッダ。OpenAI の形は `service_tier` (`flex`・`priority`) でも言える | 画面には出ない (優先度の指定の API の側) | [reference.md](reference.md#14-クラスと優先度) |
-| 窓 (window) | 裏の処理 (`batch`) の呼び手が AI-Router に求める「今この分だけ送ってよい」という許可。窓の下でだけ `batch` の要求が通る。更新が止まる (60 秒) と消える | バックグラウンド処理の許可 | `POST /v1/windows`・`X-AI-Window`・エラー `window_required` ほか |
-| `pending`・`oldest_age_seconds` | 窓を求める呼び手が言う需要: まだ送っていない件数と、一番古い 1 件が待った秒。やることの中身は送らない | 許可を待っているバックグラウンド処理・送信待ち n 件 | `/v1/windows` |
+| 窓 (window) | 裏の処理 (`batch`) の呼び手が AI-Router に求める「今この分だけ送ってよい」という許可。窓の下でだけ `batch` の要求が通る。更新が止まる (60 秒) と消える | バックグラウンド処理の利用の上限 | `POST /v1/windows`・`X-AI-Window`・エラー `window_required` ほか |
+| `pending`・`oldest_age_seconds` | 窓を求める呼び手が言う需要: まだ送っていない件数と、一番古い 1 件が待った秒。やることの中身は送らない | 順番を待っているバックグラウンド処理・送信待ち n 件 | `/v1/windows` |
 | `yield` | 窓の更新の答え。「急ぎの仕事が同じ GPU を待っている (`urgent`)・送るものが無くなった (`drained`)・別のモデルに替わる時間になった (`other_model`) ので、返してほしい」 | 別のモデルに場所を空ける依頼中・急ぎの要求に場所を空けている・送るものが無くなった | `/v1/windows/{id}/renew` |
-| `max_in_flight` | 窓の下で同時に送ってよい数。トークンの `concurrency.batch` と行の `max_parallel` の小さい方 | 実行中 n / 上限 (ダッシュボードの許可の欄) | `/v1/windows` |
+| `max_in_flight` | 窓の下で同時に送ってよい数。トークンの `concurrency.batch` と行の `max_parallel` の小さい方 | 実行中 n / 上限 (利用の上限) | `/v1/windows` |
 | ジョブ (job) | 数分かかる仕事を頼む仕組み。入力は仮置きのファイル、出力も仮置きのファイル。種類 (`kind`) は `separation`・`music`・`cover`・`upscale`・`video`・`mesh` | 画面には出ない (「ユーザーの作業」の優先度の例として出る) | `/v1/jobs` |
 | 仮置きのファイル (files) | ジョブや AI サービスに頼むために一時的に預けるファイル。作ったトークンだけが読める。期限 (`files_ttl_seconds`) で消える | 一時ファイル | `/v1/files` |
 | `file_id` | 預けたファイルの id (`file_…`)。ジョブの `input`・文字起こしや OCR の欄に書く | 画面には出ない | `/v1/files` ほか |

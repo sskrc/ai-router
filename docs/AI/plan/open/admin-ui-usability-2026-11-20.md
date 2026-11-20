@@ -46,5 +46,5 @@
 | U2 | いまの様子 (J3)・失敗の文 (J5) | UI (A1 の取り決めに沿う。API が未だなら null として描く) | ✅ |
 | U3 | モデルの画面とウィザード・その場で保存 (J4) | UI | ✅ |
 | U4 | トークンのプリセット (J7)・記録の画面 (J6) | UI | ✅ |
-| V | lint・typecheck・vitest・build。狭い幅 (390px) で横にあふれない | UI | |
+| V | lint・typecheck・vitest・build。狭い幅 (390px) で横にあふれない | UI | ✅ |
 | D | ai-router-dev に載せる (`router-holds-no-files` の R2 と一緒に) | 親 | |

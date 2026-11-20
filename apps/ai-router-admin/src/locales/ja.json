@@ -308,7 +308,7 @@
         },
         "strata": {
           "label": "Strata",
-          "meta": "別の機械の Strata。Anthropic 互換の API で話し、モデルをアンロードできる"
+          "meta": "別の機械の Strata。Anthropic 互換の API で話し、モデルを下ろせる"
         },
         "embedding": {
           "label": "文の埋め込み",
@@ -771,23 +771,23 @@
         }
       },
       "routerMode": {
-        "found": "このサーバーは llama.cpp のモデル切り替えモードです。アンロードを使えます。",
+        "found": "このサーバーは llama.cpp のモデル切り替えモードです。「下ろす」を使えます。",
         "enable": "「モデルの入れ替えに対応」をオンにする",
         "startedOn": "「モデルの入れ替えに対応」を、初期値でオンにしました。下で変えられます。",
-        "leftOff": "「モデルの入れ替えに対応」はオフのままです。アンロードを使うなら、オンにしてください。"
+        "leftOff": "「モデルの入れ替えに対応」はオフのままです。「下ろす」を使うなら、オンにしてください。"
       },
       "unload": {
-        "button": "アンロード",
-        "of": "{{model}} をアンロード",
+        "button": "下ろす",
+        "of": "{{model}} を下ろす",
         "needsSave": "保存してから使えます (AI-Router に登録されているモデルだけ下ろせます)",
-        "title": "{{model}} をアンロードしますか",
+        "title": "{{model}} を下ろしますか",
         "body": "{{model}} を GPU (メモリ) から下ろします。次にこのモデルが呼ばれると、サーバーがまた読み込みます。",
         "inUse": "処理が使っているモデルは下ろされません。サーバーが下ろすのを待つので、最大 30 秒ほどかかります。",
-        "confirm": "アンロードする",
+        "confirm": "下ろす",
         "running": "サーバーが下ろすのを待っています (最大 30 秒)…",
         "released": "下ろしました。",
         "notReleased": "下ろせませんでした。",
-        "titleAfter": "{{model}} のアンロード"
+        "titleAfter": "{{model}} を下ろしています"
       },
       "removal": {
         "title": "{{count}} 件のモデルを消しますか",
@@ -1009,7 +1009,7 @@
     "apiKey": {
       "hint": "この URL のサーバーが求める API キーです。Authorization: Bearer で、この URL にだけ送ります。空なら送りません (認証なし)。ほかの機械の AI ゲートウェイを使うときは、そのゲートウェイに設定したキーを書きます。",
       "hintAnthropic": "この URL のサーバーが求める API キーです。x-api-key で、この URL にだけ送ります。空なら送りません。",
-      "hintStrata": "Strata に API キーを設定しているときのキーです。チャットは x-api-key、アンロードは Authorization: Bearer で、この URL にだけ送ります。空なら送りません。",
+      "hintStrata": "Strata に API キーを設定しているときのキーです。チャットは x-api-key、下ろす操作は Authorization: Bearer で、この URL にだけ送ります。空なら送りません。",
       "hintEmbedding": "この機械や自分のネットワーク内の埋め込みサーバーでは、キーは使われず、保存するときに捨てられます (接続元の制限だけで守ります)。キーが要るのは、OpenAI などインターネット上の API のサーバーだけです。Authorization: Bearer で、この URL にだけ送ります。",
       "hintXApiKey": "この URL のサーバーが求める API キーです。X-API-Key で、この URL にだけ送ります。空なら送りません。一度保存したキーは表示されず、空欄のまま保存すると変わりません。",
       "placeholder": "空なら認証なし",
