@@ -26,7 +26,7 @@ ai_router_caddy_block() {
   fi
   if [[ "${AI_ROUTER_ADMIN_PUBLIC:-false}" != "true" ]]; then
     admin='
-    @admin path /ui /ui/* /beta /beta/* /admin /admin/*
+    @admin path /ui /ui/* /admin /admin/*
     respond @admin "not served on this port" 404
 '
   fi

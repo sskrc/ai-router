@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { TABS, addKindHref, addKindOf, hrefOf, tabOf } from './hashTab'
 
 describe('the place in the address', () => {
-  it('opens the dashboard, and an address nobody knows (an old #/arbiter too) is the dashboard', () => {
-    expect(TABS[0]).toBe('dashboard')
-    for (const hash of ['', '#', '#/', '#/arbiter', '#/nothing', '#/endpoints/extra']) expect(tabOf(hash)).toBe('dashboard')
+  it('opens the status screen, and an address nobody knows (an old #/arbiter or #/dashboard too) is the status screen', () => {
+    expect(TABS[0]).toBe('status')
+    for (const hash of ['', '#', '#/', '#/arbiter', '#/dashboard', '#/endpoints', '#/bundles', '#/nothing', '#/models/extra']) expect(tabOf(hash)).toBe('status')
   })
 
   it('finds each screen by the address it writes for itself', () => {
     for (const tab of TABS) expect(tabOf(hrefOf(tab))).toBe(tab)
-    expect(hrefOf('bundles')).toBe('#/bundles')
+    expect(hrefOf('models')).toBe('#/models')
   })
 
   it('lets the docs screen name its page and heading after its own tab, and no other screen', () => {
@@ -17,10 +17,10 @@ describe('the place in the address', () => {
     for (const hash of ['#/docsx', '#/tokens/openai', '#/docs.']) expect(tabOf(hash)).not.toBe('docs')
   })
 
-  it('opens the backends screen with the add step for a kind, and for no other address', () => {
-    expect(tabOf(addKindHref('openai'))).toBe('endpoints')
+  it('opens the models screen with the add step for a kind, and for no other address', () => {
+    expect(tabOf(addKindHref('openai'))).toBe('models')
     expect(addKindOf(addKindHref('image-gen'))).toBe('image-gen')
-    for (const hash of ['#/endpoints', '#/endpoints/add/', '#/endpoints/add/%E0%A4%A', '#/docs/openai']) expect(addKindOf(hash)).toBeUndefined()
-    expect(tabOf('#/endpoints/add/')).toBe('dashboard')
+    for (const hash of ['#/models', '#/models/add/', '#/models/add/%E0%A4%A', '#/docs/openai']) expect(addKindOf(hash)).toBeUndefined()
+    expect(tabOf('#/models/add/')).toBe('status')
   })
 })

@@ -163,7 +163,7 @@ const EndpointsScreen: React.FC<{ active: boolean }> = ({ active }) => {
     const take = () => {
       const wanted = addKindOf(window.location.hash)
       if (wanted === undefined) return
-      window.history.replaceState(null, '', hrefOf('endpoints'))
+      window.history.replaceState(null, '', hrefOf('models'))
       setWantedKind(wanted)
     }
     take()

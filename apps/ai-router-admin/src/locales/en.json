@@ -19,19 +19,18 @@
       "unsaved": "There are changes that are not saved"
     },
     "tabs": {
+      "status": "Status",
+      "models": "Models",
       "tokens": "Access tokens",
-      "endpoints": "Backends",
-      "bundles": "Model sets",
-      "dashboard": "Dashboard",
-      "docs": "Guides and API",
-      "benchmark": "Benchmark"
+      "benchmark": "Benchmark",
+      "docs": "API guide"
     },
     "errors": {
       "invalid_token": "The token is wrong or has been revoked.",
       "admin_required": "This token has no admin rights.",
-      "invalid_policy": "These usage rules cannot be used. The reasons are below.",
+      "invalid_policy": "These permissions cannot be used. The reasons are below.",
       "invalid_token_request": "The token could not be made. Check that no token has the same name.",
-      "invalid_endpoints": "This list of backends cannot be saved. Nothing was changed.",
+      "invalid_endpoints": "This list of servers cannot be saved. Nothing was changed.",
       "invalid_bundles": "These model sets cannot be saved. Nothing was changed.",
       "invalid_json": "The AI-Router could not read what was sent.",
       "own_token": "The token in use here cannot be revoked or lose its admin rights from this screen. Use another admin token.",
@@ -39,12 +38,12 @@
       "internal": "The AI-Router failed inside. Check its log.",
       "unreachable": "Cannot reach the AI-Router.",
       "benchmark_running": "A measurement is already running.",
-      "no_rows": "There is nothing to measure. Check that there are backends that can be measured, or that the rows you picked are still there.",
-      "unknown_row": "A row you picked is not in the current list of backends. The list has changed: refresh the screen and pick again.",
+      "no_rows": "There is nothing to measure. Check that there are servers that can be measured, or that the rows you picked are still there.",
+      "unknown_row": "A row you picked is not in the current list of servers. The list has changed: refresh the screen and pick again.",
       "unexpected": "An unexpected answer came back."
     },
     "reasons": {
-      "needs_private_address": "{{field}}: a backend of this kind can only be reached at an address on this machine (such as 127.0.0.1) or on your own network. An address on the internet is not accepted, whether or not there is an API key. If an HTTPS relay sits in front, write its name on your network."
+      "needs_private_address": "{{field}}: a server of this kind can only be reached at an address on this machine (such as 127.0.0.1) or on your own network. An address on the internet is not accepted, whether or not there is an API key. If an HTTPS relay sits in front, write its name on your network."
     },
     "signIn": {
       "lead": "Managing the AI-Router needs a token with admin rights.",
@@ -54,22 +53,22 @@
     },
     "tokens": {
       "title": "Access tokens",
-      "lead": "Make one for each app or script that calls AI-Router. Its usage rules set the models and features it may use, its priority, how many requests it may run at once, and its temporary files.",
+      "lead": "Make one for each app or script that calls AI-Router. Its permissions set the models and features it may use, its priority, how many requests it may run at once, and its temporary files.",
       "new": "New token",
       "newTitle": "New token",
-      "editTitle": "Usage rules of {{name}}",
+      "editTitle": "Permissions of {{name}}",
       "name": "Name",
       "namePlaceholder": "e.g. RAG-System",
-      "nameHint": "The list and the dashboard show this name. Two tokens that are not revoked cannot share one.",
+      "nameHint": "The list and the status screen show this name. Two tokens that are not revoked cannot share one.",
       "create": "Create",
-      "savePolicy": "Save the usage rules",
+      "savePolicy": "Save the permissions",
       "created": "Made {{when}}",
       "live": "Live",
       "revokedAt": "Revoked {{when}}",
       "adminChip": "Admin",
       "externalChip": "May use outside services",
       "classChip": "Highest priority: {{class}}",
-      "edit": "Edit the usage rules of {{name}}",
+      "edit": "Edit the permissions of {{name}}",
       "revoke": "Revoke {{name}}",
       "revokeTitle": "Revoke {{name}}?",
       "revokeBody": "A revoked token stops working from its next request. This cannot be undone; make a new token if it is needed again.",
@@ -91,7 +90,7 @@
       },
       "models": {
         "label": "Models it may use",
-        "hint": "Backend ids or model-set names, one per line. * means all of them. Empty means none."
+        "hint": "Server ids or model-set names, one per line. * means all of them. Empty means none."
       },
       "services": {
         "label": "Features it may use",
@@ -115,13 +114,13 @@
       },
       "external": {
         "label": "Outside services",
-        "on": "May use backends on outside services such as OpenAI and Anthropic",
+        "on": "May use servers on outside services such as OpenAI and Anthropic",
         "hint": "When on, what this token sends leaves your network."
       },
       "admin": {
         "label": "Admin rights",
         "on": "May use this screen and the /admin API",
-        "hint": "Not for an app. It can make and revoke tokens and rewrite the backends."
+        "hint": "Not for an app. It can make and revoke tokens and rewrite the servers."
       },
       "maxClass": {
         "label": "Highest priority it may ask for",
@@ -142,7 +141,7 @@
         },
         "batch": {
           "label": "Background work",
-          "meta": "Indexing and the like. Runs only once AI-Router has given it a permit"
+          "meta": "Indexing and the like. Runs only once AI-Router has given it a usage limit"
         }
       },
       "concurrency": {
@@ -167,10 +166,10 @@
       }
     },
     "endpoints": {
-      "title": "Backends",
+      "title": "Servers",
       "lead": "The servers that run your AI. A chat server can hold several models: fetch them from the server and check the ones you want. Each shows whether it answers and whether its model is on the GPU. API keys are never shown: a server whose key is set keeps it when saved as shown.",
       "empty": "There are no servers. Add one with \"Add a server\" below.",
-      "saveBar": "Saving the backends",
+      "saveBar": "Saving the servers",
       "changed": "There are changes that are not saved.",
       "unchanged": "No changes.",
       "revert": "Revert",
@@ -180,17 +179,17 @@
     },
     "bundles": {
       "title": "Model sets",
-      "lead": "Give one name to several backends that run the same model. A caller asks for that name, and AI-Router sends the request to a backend that is up and has room. To the caller it is one model: a backend in a set can no longer be called by its own name, and is not in the model list.",
-      "noRows": "No backend can go in a model set. Add a chat (LLM) backend with a model on the Backends screen.",
+      "lead": "Give one name to several servers that run the same model. A caller asks for that name, and AI-Router sends the request to a server that is up and has room. To the caller it is one model: a server in a set can no longer be called by its own name, and is not in the model list.",
+      "noRows": "No server can go in a model set. Add a chat (LLM) server with a model on the Servers screen.",
       "empty": "There are no model sets yet.",
       "add": "Add a model set",
       "name": "Name",
-      "nameHint": "What a caller writes as the request's model. It cannot be a backend's id.",
+      "nameHint": "What a caller writes as the request's model. It cannot be a server's id.",
       "label": "Display name",
       "labelHint": "What a model menu shows. Empty shows the set's name.",
-      "members": "Backends in this set",
+      "members": "Servers in this set",
       "membersHint": "AI-Router keeps using the one it used last while it has room, and otherwise takes the least busy.",
-      "pick": "Pick backends",
+      "pick": "Pick servers",
       "remove": "Remove model set {{name}}",
       "unnamed": "unnamed set",
       "saveBar": "Saving the model sets",
@@ -198,8 +197,8 @@
       "problems": {
         "blank": "Write a name.",
         "repeated": "Another set has this name.",
-        "is_a_row": "A backend has this id.",
-        "no_members": "Pick at least one backend."
+        "is_a_row": "A server has this id.",
+        "no_members": "Pick at least one server."
       }
     },
     "kinds": {
@@ -253,7 +252,7 @@
         },
         "other": {
           "label": "Other",
-          "meta": "Backends of a kind this screen does not know"
+          "meta": "Servers of a kind this screen does not know"
         }
       },
       "services": {
@@ -328,15 +327,15 @@
       }
     },
     "dashboard": {
-      "title": "Dashboard",
-      "lead": "How the backends and GPUs connected to AI-Router are doing now.",
+      "title": "Status",
+      "lead": "How the servers and GPUs connected to AI-Router are doing now.",
       "updatedAt": "Updated {{time}}",
       "notUpdated": "Not fetched yet",
       "every": "Updates by itself every {{seconds}} seconds",
       "refreshNow": "Update now",
       "refreshing": "Updating…",
       "sources": {
-        "endpoints": "State of the backends",
+        "endpoints": "State of the servers",
         "arbiter": "State of the GPUs",
         "tokens": "Access tokens",
         "benchmarks": "Benchmark results"
@@ -347,7 +346,7 @@
         "last": "Last measured",
         "measuredOf": "{{measured}} of {{total}} rows measured",
         "never": "Nothing has been measured yet. Once it is, which models are fast and which are slow shows here.",
-        "noRows": "There are no backends to measure yet.",
+        "noRows": "There are no servers to measure yet.",
         "running": "Measuring: {{done}} / {{total}} rows",
         "runningNoCount": "Measuring",
         "slow": "Slow (D)",
@@ -364,46 +363,46 @@
       "health": {
         "unknown": {
           "title": "The state is not known",
-          "detail": "The state of the backends could not be fetched. Check that AI-Router can be reached."
+          "detail": "The state of the servers could not be fetched. Check that AI-Router can be reached."
         },
         "empty": {
-          "title": "No backends are registered yet",
-          "detail": "Register the servers that run your AI as backends."
+          "title": "No servers are registered yet",
+          "detail": "Register the servers that run your AI as servers."
         },
         "checking": {
           "title": "Checking the state",
-          "detail": "AI-Router is asking each backend. The result comes in about 15 seconds."
+          "detail": "AI-Router is asking each server. The result comes in about 15 seconds."
         },
         "ok": {
           "title": "Everything is fine",
-          "detail": "{{up}} backends are running ({{unknown}} not checked yet)."
+          "detail": "{{up}} servers are running ({{unknown}} not checked yet)."
         },
         "some_down": {
-          "title": "{{down}} backends are not answering",
+          "title": "{{down}} servers are not answering",
           "detail": "{{up}} are running. The list below shows the ones that do not answer first."
         },
         "all_down": {
-          "title": "No backend is answering",
-          "detail": "Check the backend servers and the network."
+          "title": "No server is answering",
+          "detail": "Check the servers and the network."
         }
       },
       "tiles": {
-        "backends": "Backends running",
+        "backends": "Servers running",
         "backendsHint": "No answer {{down}} · not checked {{unknown}}",
         "models": "Models on the GPUs",
         "modelsHint": "{{count}} in use",
         "waiting": "Waiting",
-        "waitingHint": "Requests waiting for a model, and background work waiting for a permit",
+        "waitingHint": "Requests waiting for a model, and background work waiting its turn",
         "tokens": "Access tokens",
         "tokensHint": "Working ({{count}} with admin rights)"
       },
       "backends": {
-        "title": "Backends",
+        "title": "Servers",
         "checked": "Checked by AI-Router at {{time}}",
         "notChecked": "AI-Router has not checked yet",
         "running": "Running {{up}} / {{total}}",
-        "empty": "There are no backends.",
-        "manage": "Add a backend",
+        "empty": "There are no servers.",
+        "manage": "Add a server",
         "specs": "Specifications:"
       },
       "gpu": {
@@ -425,21 +424,21 @@
         "waitingForModel": "Requests waiting for a model to be loaded: {{count}}"
       },
       "permits": {
-        "title": "Background-work permits (who may send now)",
-        "who": "{{token}} → {{backend}}",
+        "title": "Background-work usage limits (who may send now)",
+        "who": "{{token}} → {{server}}",
         "running": "Running {{running}} / {{max}}",
         "unsent": "{{count}} waiting to send",
-        "since": "Permitted {{span}} ago",
+        "since": "Running for {{span}}",
         "expires": "Expires in {{span}} (extended when renewed)",
         "yielding": {
           "urgent": "Making room for an urgent request",
           "drained": "Nothing left to send",
           "other_model": "Making room for another model"
         },
-        "explain": "A background-work permit is what AI-Router gives an app that runs indexing or other bulk work behind the scenes: \"you may send this much now\" (the API calls it a \"window\": /v1/windows)."
+        "explain": "A usage limit is what AI-Router gives an app that runs indexing or other bulk work behind the scenes: \"you may send this much now\" (the API name is window: /v1/windows)."
       },
       "permitWaits": {
-        "title": "Background work waiting for a permit",
+        "title": "Background work waiting its turn",
         "oldest": "Oldest wait {{span}}",
         "seen": "Last heard {{span}} ago"
       },
@@ -451,7 +450,7 @@
     },
     "docs": {
       "title": "Guides and API",
-      "lead": "Where the guides to AI-Router's API and to each kind of backend are read.",
+      "lead": "Where the guides to AI-Router's API and to each kind of server are read.",
       "pages": "Pages",
       "reload": "Reload the documents",
       "retry": "Try again",
@@ -460,12 +459,12 @@
       "table": "Table (scrolls sideways)",
       "anchor": "Link to \"{{heading}}\"",
       "addKind": "Add this kind",
-      "specLink": "The API this kind of backend must offer (see the specification)",
+      "specLink": "The API this kind of server must offer (see the specification)",
       "screenWordsMore": "What the API's own terms mean is on the \"glossary\" page",
       "groups": {
         "guide": "Getting started",
         "router-api": "AI-Router's API",
-        "backend-spec": "What backends must provide"
+        "backend-spec": "What servers must provide"
       },
       "search": {
         "label": "Search the documents",
@@ -502,19 +501,19 @@
         "meaning": "Meaning",
         "rows": {
           "permit": {
-            "screen": "Background-work permit",
+            "screen": "Background-work usage limit",
             "api": "window / POST /v1/windows / X-AI-Window",
             "meaning": "What AI-Router gives an app that does bulk work behind the scenes: \"you may send this much now\". The model stays on the GPU while it lasts"
           },
           "modelSet": {
             "screen": "Model set",
             "api": "bundle / /admin/bundles",
-            "meaning": "One name for several backends that run the same model. A caller writes it as the request's model"
+            "meaning": "One name for several servers that run the same model. A caller writes it as the request's model"
           },
           "gpu": {
             "screen": "GPU",
             "api": "group / the group field of a row",
-            "meaning": "The label of the backends that use one GPU. Backends with the same name share that GPU's memory"
+            "meaning": "The label of the servers that use one GPU. Servers with the same name share that GPU's memory"
           },
           "priority": {
             "screen": "Priority (interactive, user task, background work)",
@@ -522,19 +521,19 @@
             "meaning": "How urgent a request is. When GPU or concurrency runs short, a higher priority is served first"
           },
           "rules": {
-            "screen": "Usage rules",
+            "screen": "Permissions",
             "api": "policy / /admin/tokens/:id/policy",
             "meaning": "What each access token may do: models and features, priority, concurrency, temporary files"
           },
           "backend": {
-            "screen": "Backend",
+            "screen": "Server",
             "api": "row / endpoint / one row of ai_endpoints",
             "meaning": "One server that runs AI (kind, URL, API key, model)"
           },
           "kind": {
             "screen": "Kind",
             "api": "service",
-            "meaning": "What a backend is for (Ollama, Whisper, image generation, …)"
+            "meaning": "What a server is for (Ollama, Whisper, image generation, …)"
           },
           "tempFiles": {
             "screen": "Temporary files",
@@ -544,7 +543,7 @@
           "parallel": {
             "screen": "Requests at once",
             "api": "max_parallel (slot inside)",
-            "meaning": "The most requests one backend takes at once"
+            "meaning": "The most requests one server takes at once"
           },
           "accessToken": {
             "screen": "Access token",
@@ -561,19 +560,19 @@
       "failedNone": "It has not been fetched even once.",
       "failedShowing": "What is shown is from {{time}}.",
       "sources": {
-        "endpoints": "The list of backends",
+        "endpoints": "The list of servers",
         "benchmarks": "Benchmark results"
       },
       "refreshNow": "Refresh now",
       "refreshing": "Refreshing…",
       "every": "Refreshes by itself every {{seconds}} seconds",
       "results": "Results",
-      "noRows": "There are no backends to measure. Add one on the Backends screen.",
+      "noRows": "There are no servers to measure. Add one on the Servers screen.",
       "noMatch": "No row matches this filter.",
       "footnote": "A row whose URL or model changed loses its old result and goes back to \"Not measured\". \"Time the measuring took\" is the whole of it, waiting for a turn, loading and one warm-up included, and not the speed itself.",
       "orderLabel": "Sort",
       "order": {
-        "table": { "label": "Table order", "meta": "The same order as the list of backends" },
+        "table": { "label": "Table order", "meta": "The same order as the list of servers" },
         "problems": { "label": "Problems first", "meta": "Could not measure, then slowest first. Not measured last" },
         "fastest": { "label": "Fastest first", "meta": "A down to D. Could not measure and not measured last" },
         "recent": { "label": "Most recently measured", "meta": "Newest measurement first" }
@@ -643,26 +642,26 @@
         "tokens": "{{value}} tokens"
       },
       "errors": {
-        "model_down": { "what": "This backend cannot be reached", "next": "Check on the dashboard that the backend is running, then measure again." },
+        "model_down": { "what": "This server cannot be reached", "next": "Check on the status screen that the server is running, then measure again." },
         "model_busy": { "what": "Another task was using the model and no turn came", "next": "Measure again when things are quieter." },
-        "rows_busy": { "what": "The same backend had no room and no turn came", "next": "Measure again after a while." },
+        "rows_busy": { "what": "The same server had no room and no turn came", "next": "Measure again after a while." },
         "timeout": { "what": "It did not finish in time", "next": "Loading the model or waiting for the GPU may have taken long. If it still does not finish when measured again, the model is too slow to use." },
-        "upstream_error": { "what": "The backend answered with an error", "next": "Read what is below and check the backend's log." },
-        "load_failed": { "what": "The model could not be loaded", "next": "The GPU may be short of memory, or the model may be named wrongly. Check the backend's log." },
+        "upstream_error": { "what": "The server answered with an error", "next": "Read what is below and check the server's log." },
+        "load_failed": { "what": "The model could not be loaded", "next": "The GPU may be short of memory, or the model may be named wrongly. Check the server's log." },
         "empty_reply": { "what": "The model answered nothing", "next": "Check the model it is asked for, and whether it ended after only thinking." },
-        "no_voice": { "what": "There is no voice to use", "next": "Check that the speech engine has voices." },
-        "no_model": { "what": "There is no model to use", "next": "Check that the engine has models and that the models this row allows are right." },
-        "no_output": { "what": "Nothing was made", "next": "Check the engine's log." },
-        "unreadable_audio": { "what": "The sound that came back could not be read", "next": "Check the format of the sound the engine returns." },
-        "unsupported": { "what": "This kind cannot be measured yet", "next": "Update AI-Router, or check that the kind of backend is supported." },
+        "no_voice": { "what": "There is no voice to use", "next": "Check that the speech server has voices." },
+        "no_model": { "what": "There is no model to use", "next": "Check that the server has models and that the models this row allows are right." },
+        "no_output": { "what": "Nothing was made", "next": "Check the server's log." },
+        "unreadable_audio": { "what": "The sound that came back could not be read", "next": "Check the format of the sound the server returns." },
+        "unsupported": { "what": "This kind cannot be measured yet", "next": "Update AI-Router, or check that the kind of server is supported." },
         "out_of_memory": { "what": "The GPU ran out of memory", "next": "Unload other models from the GPU, then measure again." },
-        "invalid_row": { "what": "This row cannot be measured as it is set", "next": "Check the URL and the model on the Backends screen." },
+        "invalid_row": { "what": "This row cannot be measured as it is set", "next": "Check the URL and the model on the Servers screen." },
         "internal": { "what": "AI-Router failed inside", "next": "Check AI-Router's log." },
-        "unknown": { "what": "It could not be measured", "next": "Read what is below, and check the logs of AI-Router and the backend." }
+        "unknown": { "what": "It could not be measured", "next": "Read what is below, and check the logs of AI-Router and the server." }
       },
       "guide": {
         "open": "Guide",
-        "lead": "A step is a guide to speed, not a pass or a fail. AI-Router does not choose a backend by its step. The number is what came of a fixed input for the kind (a short question, one image, 30 seconds of sound...).",
+        "lead": "A step is a guide to speed, not a pass or a fail. AI-Router does not choose a server by its step. The number is what came of a fixed input for the kind (a short question, one image, 30 seconds of sound...).",
         "caption": "Where the steps change (a value exactly on a limit is in the better step)",
         "kind": "Kind",
         "atLeast": "{{value}} or more",
@@ -701,7 +700,7 @@
         "cancel": "Stop",
         "cancelling": "Stopping…",
         "cancelHint": "On stopping, the row being measured leaves nothing, and the results of the rows already measured stay.",
-        "cancellingHint": "Stopping. When a row is waiting for an engine's answer this can take a few minutes."
+        "cancellingHint": "Stopping. When a row is waiting for an server's answer this can take a few minutes."
       },
       "cost": {
         "title": "Start a measurement that costs money or time?",
@@ -799,9 +798,9 @@
         "lead": "These settings still name the models you are removing.",
         "inBundle": "Target of the model set \"{{name}}\"",
         "emptied": "(the set is left with no target)",
-        "inToken": "Usage rules of the access token \"{{name}}\" (models it may use)",
+        "inToken": "Permissions of the access token \"{{name}}\" (models it may use)",
         "after": "After saving, they keep pointing at something that no longer exists. Fix them on the Model sets and Access tokens screens.",
-        "lookupFailed": "Could not check whether the models you are removing are used by a model set or by usage rules. Saving now removes them even if they are.",
+        "lookupFailed": "Could not check whether the models you are removing are used by a model set or by permissions. Saving now removes them even if they are.",
         "saveAnyway": "Save anyway"
       },
       "add": {
@@ -834,7 +833,7 @@
     "group": {
       "new": "New GPU name…",
       "newPlaceholder": "remote1",
-      "hint": "Backends that use the same GPU of the same machine share a name. Leave outside services on cloud."
+      "hint": "Servers that use the same GPU of the same machine share a name. Leave outside services on cloud."
     },
     "blocks": {
       "connection": "Connection",
@@ -862,7 +861,7 @@
       "maxImages": "Images per request",
       "maxImageSide": "Longest side (px)",
       "maxDuration": "Longest piece (s)",
-      "licenseNote": "Engine, version and licence",
+      "licenseNote": "Server, version and licence",
       "allowedModels": "Allowed models"
     },
     "url": {
@@ -873,7 +872,7 @@
       "hint": "The API key the server at this URL asks for. It is sent as Authorization: Bearer, to this URL only. Empty sends no key (no authentication). For another machine's AI gateway, write a key set on that gateway.",
       "hintAnthropic": "The API key the server at this URL asks for. It is sent as x-api-key, to this URL only. Empty sends no key.",
       "hintStrata": "The key, if Strata has an API key set. Chat is sent as x-api-key and Unload as Authorization: Bearer, to this URL only. Empty sends no key.",
-      "hintEmbedding": "For an embedding server on this machine or your own network, the key is not used and is dropped when saved (only the limit on who may connect protects it). Only a backend on an internet API (OpenAI and the like) needs one: it is sent as Authorization: Bearer, to this URL only.",
+      "hintEmbedding": "For an embedding server on this machine or your own network, the key is not used and is dropped when saved (only the limit on who may connect protects it). Only a server on an internet API (OpenAI and the like) needs one: it is sent as Authorization: Bearer, to this URL only.",
       "hintXApiKey": "The API key the server at this URL asks for. It is sent as X-API-Key, to this URL only. Empty sends no key. A saved key is never shown; saving with the field left empty keeps it.",
       "placeholder": "empty: no authentication",
       "configured": "Configured — leave blank to keep",
@@ -959,9 +958,9 @@
       "maxImageSide": "The longest side of an image. Empty: 1024.",
       "maxDuration": "The longest piece, in seconds. Empty: 120.",
       "maxDurationVideo": "The longest video, in seconds. Empty: 6.",
-      "licenseNote": "The engine, version and licence. What may be done with the output differs between engines.",
+      "licenseNote": "The server, version and licence. What may be done with the output differs between servers.",
       "licensePlaceholder": "FLUX.2 [klein] 4B, Apache-2.0",
-      "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the engine's default model.",
+      "allowedModels": "The ids of the models users may choose, separated by commas or spaces. Empty: only the server's default model.",
       "allowedModelsPlaceholder": "UVR-MDX-NET-Inst_HQ_3"
     }
   }

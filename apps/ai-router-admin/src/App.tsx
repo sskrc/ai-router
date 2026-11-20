@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Gauge, KeyRound, Layers, LayoutDashboard, LogOut, Moon, Network, Sun, Waypoints } from 'lucide-react'
+import { BookOpen, Box, Gauge, KeyRound, LayoutDashboard, LogOut, Moon, Sun, Waypoints } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { useTheme } from './theme/ThemeContext'
@@ -8,7 +8,7 @@ import { adminApi } from './api/client'
 import { SessionContext } from './SessionContext'
 import { LANGUAGES, setOwnLanguage } from './i18n'
 import type { Language } from './i18n'
-import { TABS, hrefOf, useTab } from './hashTab'
+import { MAIN_TABS, TABS, hrefOf, useTab } from './hashTab'
 import type { Tab } from './hashTab'
 import { readToken, writeToken } from './session'
 import SignIn from './screens/SignIn'
@@ -23,12 +23,11 @@ import BenchmarkScreen from './screens/benchmark/BenchmarkScreen'
 import styles from './App.module.css'
 
 const TAB_ICONS: Record<Tab, LucideIcon> = {
-  dashboard: LayoutDashboard,
-  endpoints: Network,
-  bundles: Layers,
+  status: LayoutDashboard,
+  models: Box,
   tokens: KeyRound,
-  docs: BookOpen,
   benchmark: Gauge,
+  docs: BookOpen,
 }
 
 const ThemeButton: React.FC = () => {
@@ -95,9 +94,10 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
           <nav className={styles.nav} aria-label={t('admin.shell.sections')}>
             {TABS.map((name) => {
               const Icon = TAB_ICONS[name]
-              const dirty = name === 'endpoints' || name === 'bundles' ? unsaved[name] : false
+              const dirty = name === 'models' ? unsaved.endpoints || unsaved.bundles : false
+              const firstTool = name === TABS.find((one) => !MAIN_TABS.includes(one))
               return (
-                <a key={name} href={hrefOf(name)} className={`${styles.tab} ${tab === name ? styles.tabActive : ''}`} aria-current={tab === name ? 'page' : undefined}>
+                <a key={name} href={hrefOf(name)} className={`${styles.tab} ${MAIN_TABS.includes(name) ? '' : styles.tool} ${firstTool ? styles.firstTool : ''} ${tab === name ? styles.tabActive : ''}`} aria-current={tab === name ? 'page' : undefined}>
                   <Icon size={18} aria-hidden="true" />
                   <span>{t(`admin.tabs.${name}`)}</span>
                   {dirty && <span className={styles.unsaved} role="img" aria-label={t('admin.shell.unsaved')} title={t('admin.shell.unsaved')} />}
@@ -114,18 +114,14 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
           </div>
         </aside>
         <main className={styles.main}>
-          {tab === 'dashboard' && <DashboardScreen />}
+          {tab === 'status' && <DashboardScreen />}
           {tab === 'tokens' && <TokensScreen />}
           {tab === 'docs' && <DocsScreen />}
           {tab === 'benchmark' && <BenchmarkScreen />}
-          {visits.seen.has('endpoints') && (
-            <div hidden={tab !== 'endpoints'}>
-              <EndpointsScreen active={tab === 'endpoints'} />
-            </div>
-          )}
-          {visits.seen.has('bundles') && (
-            <div hidden={tab !== 'bundles'}>
-              <BundlesScreen visit={visits.entered.bundles} />
+          {visits.seen.has('models') && (
+            <div hidden={tab !== 'models'}>
+              <EndpointsScreen active={tab === 'models'} />
+              <BundlesScreen visit={visits.entered.models} />
             </div>
           )}
         </main>
@@ -136,7 +132,7 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
 
 /**
  * The admin screen: asks for the admin's token, keeps it for the tab, and
- * shows the screens (the dashboard, the backends, the model sets, the tokens, the docs, the benchmark). A call the
+ * shows the screens (the status, the models, the tokens, the benchmark, the docs). A call the
  * router answers 401 signs out: the token was revoked or is not one.
  */
 const SignedIn: React.FC = () => {

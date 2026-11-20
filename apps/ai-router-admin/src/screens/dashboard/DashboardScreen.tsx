@@ -234,11 +234,11 @@ const DashboardScreen: React.FC = () => {
               <p className={styles.healthTitle}>{t(`admin.dashboard.health.${health}.title`, { down: counts.down })}</p>
               <p className={styles.healthDetail}>{t(`admin.dashboard.health.${health}.detail`, { up: counts.up, down: counts.down, unknown: counts.unknown })}</p>
             </div>
-            {health === 'empty' && <a className="ui-primary-action" href={hrefOf('endpoints')}>{t('admin.dashboard.backends.manage')}</a>}
+            {health === 'empty' && <a className="ui-primary-action" href={hrefOf('models')}>{t('admin.dashboard.backends.manage')}</a>}
           </div>
 
           <div className={styles.tiles}>
-            <Tile label={t('admin.dashboard.tiles.backends')} value={endpoints.data ? `${counts.up} / ${counts.total}` : '—'} hint={endpoints.data ? t('admin.dashboard.tiles.backendsHint', { down: counts.down, unknown: counts.unknown }) : undefined} href={hrefOf('endpoints')} />
+            <Tile label={t('admin.dashboard.tiles.backends')} value={endpoints.data ? `${counts.up} / ${counts.total}` : '—'} hint={endpoints.data ? t('admin.dashboard.tiles.backendsHint', { down: counts.down, unknown: counts.unknown }) : undefined} href={hrefOf('models')} />
             <Tile label={t('admin.dashboard.tiles.models')} value={arbiter.data ? totals.loaded : '—'} hint={arbiter.data ? t('admin.dashboard.tiles.modelsHint', { count: totals.inUse }) : undefined} />
             <Tile label={t('admin.dashboard.tiles.waiting')} value={arbiter.data ? totals.waiting : '—'} hint={t('admin.dashboard.tiles.waitingHint')} />
             <Tile label={t('admin.dashboard.tiles.tokens')} value={tokens.data ? tokenCounts.active : '—'} hint={tokens.data ? t('admin.dashboard.tiles.tokensHint', { count: tokenCounts.admin }) : undefined} href={hrefOf('tokens')} />
