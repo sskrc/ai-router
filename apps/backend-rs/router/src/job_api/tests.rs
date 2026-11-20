@@ -115,6 +115,33 @@ async fn a_job_is_not_kept_after_its_request() {
     assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_multipart"));
 }
 
+/// J1 of router-holds-no-files-2026-11-20.md: when the requests are over nothing of the caller's is under the data
+/// directory's `files/` or in a table of `router.db` (the tokens, the rows, the bundles, the benchmarks and the
+/// router's own secret are the router's, not the caller's).
+#[tokio::test]
+async fn nothing_of_the_caller_is_left_when_the_requests_are_over() {
+    fn files_under(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).map(|entries| entries.flatten().map(|entry| if entry.path().is_dir() { files_under(&entry.path()) } else { 1 }).sum()).unwrap_or(0)
+    }
+    let r = rig().await;
+    let token = r.env.token("app", &WIDE_FILES.replace("\"memo\": true", "\"memo\": false"));
+    let sound = song();
+    assert!(run(&r, &token, separation(), Some(("song.wav", &sound))).await.is_done());
+    assert!(run(&r, &token, json!({"kind": "cover", "params": {"tags": "rock", "lyrics": "la"}}), Some(("song.wav", &sound))).await.is_done());
+    assert!(run(&r, &token, music(json!({"tags": "pop", "lyrics": "la"})), None).await.is_done());
+    // A job whose caller left, and one that failed, leave nothing either.
+    r.engine.set(Behavior { fail_jobs: true, polls_to_finish: 1, ..Behavior::default() });
+    assert!(run(&r, &token, separation(), Some(("song.wav", &sound))).await.failure().is_some());
+    settled(&r).await;
+    assert_eq!(files_under(r.env.state.files.root()), 0, "no file under files/");
+    let tables: Vec<String> = r.env.db.with(|conn| Ok(conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?)).unwrap();
+    for table in tables.iter().filter(|name| !["tokens", "endpoints", "bundles", "benchmarks", "secrets"].contains(&name.as_str())) {
+        let rows: i64 = r.env.db.with(|conn| Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?)).unwrap();
+        assert_eq!(rows, 0, "the table {table} holds a row of a request");
+    }
+    assert!(!tables.iter().any(|name| name == "files" || name == "blobs" || name == "jobs"), "{tables:?}");
+}
+
 /// The engine serves one job at a time: a second separation waits for the
 /// first and goes through, and the engine is never refused with a 409.
 #[tokio::test]
@@ -150,7 +177,7 @@ async fn a_second_separation_waits_for_the_first_and_goes_through() {
 async fn a_caller_that_goes_away_stops_the_engine_and_frees_its_place() {
     let r = rig().await;
     r.engine.set(Behavior { polls_to_finish: 100_000, ..Behavior::default() });
-    let token = r.env.token("app", r#"{"models": ["*"], "services": ["separation"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#);
+    let token = r.env.token("app", r#"{"models": ["*"], "services": ["separation"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000, "jobs": true, "memo": true}"#);
     let sound = song();
     let stream = r.env.job_stream(&token, separation(), Some(("song.wav", &sound))).await;
     assert_eq!(stream.status(), StatusCode::OK);
@@ -268,17 +295,17 @@ async fn a_job_that_cannot_be_made_is_refused_with_a_code() {
 async fn the_policy_and_the_class_are_kept() {
     let r = rig().await;
     let sound = song();
-    let without = r.env.token("without", r#"{"models": ["*"], "services": ["llm"], "files_bytes": 1000000}"#);
+    let without = r.env.token("without", r#"{"models": ["*"], "services": ["llm"], "jobs": true}"#);
     assert_eq!(r.env.job(&without, separation(), Some(("song.wav", &sound))).await.code(), "service_not_allowed");
     let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["separation"]}"#);
     let refused = r.env.job(&bare, separation(), Some(("song.wav", &sound))).await;
-    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::FORBIDDEN, "files_not_allowed"), "a token with no room for files has no jobs");
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::FORBIDDEN, "jobs_not_allowed"), "a token whose policy gives no jobs has none");
     let token = r.env.token("app", WIDE_FILES);
     let batch = r.env.job_with(&token, &[("x-ai-priority", "batch")], separation(), Some(("song.wav", &sound))).await;
     assert_eq!((batch.status, batch.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "window_required"));
     // A job is a user's job unless it says otherwise, and is brought down to
     // the token's most urgent class.
-    let capped = r.env.token("capped", r#"{"models": ["*"], "services": ["separation"], "max_class": "batch", "files_bytes": 10000000, "files_ttl_seconds": 60}"#);
+    let capped = r.env.token("capped", r#"{"models": ["*"], "services": ["separation"], "max_class": "batch", "jobs": true, "memo": true}"#);
     let held = r.env.job(&capped, separation(), Some(("song.wav", &sound))).await;
     assert_eq!((held.status, held.code().as_str()), (StatusCode::TOO_MANY_REQUESTS, "window_required"), "a token that may not ask for more than batch has jobs under a window");
 }

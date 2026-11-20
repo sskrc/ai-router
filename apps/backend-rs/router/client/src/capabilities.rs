@@ -154,8 +154,10 @@ pub struct TokenInfo {
     pub concurrency: Concurrency,
     pub rate_per_minute: u32,
     pub external_providers: bool,
-    pub files_bytes: u64,
-    pub files_ttl_seconds: u64,
+    /// Whether the token may ask for jobs (`POST /v1/jobs`).
+    pub jobs: bool,
+    /// Whether the router remembers what it made of the token's recordings and pictures.
+    pub memo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -219,7 +221,7 @@ mod tests {
             "router": {"version": "0.1.0"},
             "token": {"id": "t", "name": "app", "default_class": "interactive", "max_class": "batch",
                       "classes": ["interactive", "user_job", "batch"], "concurrency": {"interactive": 4, "user_job": 2, "batch": 2},
-                      "rate_per_minute": 600, "external_providers": false, "files_bytes": 1, "files_ttl_seconds": 3600},
+                      "rate_per_minute": 600, "external_providers": false, "jobs": true, "memo": false},
             "services": [{"kind": "ocr", "state": "up", "rows": 1, "up": 1}, {"kind": "image-gen", "state": "unavailable", "rows": 0, "up": 0},
                          {"kind": "music", "state": "down", "rows": 1, "up": 0}],
             "rows": [{"id": "ocr", "service": "yomitoku", "kind": "ocr", "state": "up", "external": false},

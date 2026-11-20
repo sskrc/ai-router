@@ -73,22 +73,21 @@ ai_service_units() {
 
 # The policy of an app token of type `app`, the token an app that calls this AI-Router for its own work uses: every model and
 # service (the Web search too: a chat server's web_search asks it, ai-router-web-search-2026-11-07.md), the classes from the most urgent down (it asks for
-# windows for its background work), a place for the files it hands over. Its room
-# for files is half of the router's whole store (the default `[files] total_mb`,
-# 20 GiB), so that it cannot fill the store alone (RS-7). Not the admin's. The
+# windows for its background work), jobs (`POST /v1/jobs`) and a memo of what it had made of its recordings and
+# pictures (router-holds-no-files-2026-11-20.md J6). Not the admin's. The
 # chat's own fields of a token (the tools, the MCP servers, skipping confirmation)
 # are the chat server's token's, not this one's (chat-product-split-2026-11-07.md A1).
 ai_router_app_policy() {
-  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "music", "search"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "files_bytes": 10737418240, "files_ttl_seconds": 3600, "rate_per_minute": 6000}'
+  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "music", "search"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "jobs": true, "memo": true, "rate_per_minute": 6000}'
 }
 
 # The policy of an app token of type `index`, the token an app's background workers use: only
 # what the indexing calls, the models (the captions), the embeddings, the OCR, the
-# faces, CLIP and Whisper (not the Web search), and no room for files. A worker is a process of the least trusted uid that reads the
+# faces, CLIP and Whisper (not the Web search), and no jobs and no memo. A worker is a process of the least trusted uid that reads the
 # files, so it does not hold the chat's token (ai-router-security-review-2026-11-01.md
 # RS-12).
 ai_router_index_policy() {
-  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "files_bytes": 0, "rate_per_minute": 6000}'
+  printf '%s' '{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip"], "max_class": "interactive", "concurrency": {"interactive": 8, "user_job": 4, "batch": 4}, "jobs": false, "memo": false, "rate_per_minute": 6000}'
 }
 
 # The app's own units on this node (the AI services' are ai_service_units):

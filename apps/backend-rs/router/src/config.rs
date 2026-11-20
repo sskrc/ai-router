@@ -16,14 +16,14 @@
 //! max_hold_seconds = 1200   # ... and at most this long while another model waits
 //! lease_seconds    = 60     # a window not renewed for this long is gone
 //!
-//! # The file store (all optional; the numbers below are the defaults).
+//! # The work directory and the memo (all optional; the numbers below are the defaults). The router
+//! # keeps no file of a caller's: these bound what is at work, and what is remembered of the results.
 //! [files]
-//! total_mb    = 20480   # everything the store holds; past it the oldest files go
-//! max_file_mb = 1024    # one upload, and one file a job makes
+//! max_file_mb = 1024    # one file a request brings, and one file a job makes
 //! memo_mb     = 64      # what is remembered of what was made from a file's content
-//! files_per_owner = 10000 # the files one holder keeps (507 `files_full` past it)
-//! uploads_per_token = 4 # files one token may be receiving at once (429 `uploads_busy` past it)
-//! spool_mb    = 4096    # the room, in all, for what is being received and not yet kept (default: 4 x max_file_mb)
+//! memo_ttl_seconds = 3600 # how long a remembered result is kept
+//! uploads_per_token = 4 # requests one token may have receiving files at once (429 `uploads_busy` past it)
+//! spool_mb    = 4096    # the room, in all, for what is being received (default: 4 x max_file_mb)
 //! spool_mb_per_token = 1024 # what one token's requests may hold of it together (default: spool_mb / 4, at least max_file_mb)
 //! upload_idle_seconds = 60 # a request sending a file that sends nothing this long is ended (408 `upload_idle`)
 //!
@@ -165,15 +165,11 @@ impl Default for ArbiterConfig {
     }
 }
 
-/// The file store's numbers (ai-router-2026-11-01.md section 8). A token's own
-/// room and time are its policy's (`files_bytes`, `files_ttl_seconds`); these
-/// are the machine's.
+/// The work directory's and the memo's numbers (router-holds-no-files-2026-11-20.md). Whether a
+/// token may have jobs or a memo is its policy's (`jobs`, `memo`); these are the machine's.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilesConfig {
-    /// What the whole store may hold, in MiB: past it the oldest files go.
-    #[serde(default = "FilesConfig::default_total_mb")]
-    pub total_mb: u64,
     /// The largest file one request may bring, or a job may make, in MiB.
     #[serde(default = "FilesConfig::default_max_file_mb")]
     pub max_file_mb: u64,
@@ -181,32 +177,25 @@ pub struct FilesConfig {
     /// in MiB; past it the oldest go.
     #[serde(default = "FilesConfig::default_memo_mb")]
     pub memo_mb: u64,
-    /// How many files one holder (a token) keeps, its uploads and
-    /// what its jobs made together: past it a new one is `files_full`. The room (`files_bytes`) does
-    /// not hold the count of small files, and what the holder keeps is counted from its rows when a
-    /// file comes in (chat-product-split-v1b-2026-11-08.md). As the chat's `files_per_token`.
-    #[serde(default = "FilesConfig::default_files_per_owner")]
-    pub files_per_owner: u64,
-    /// How many files one token may be receiving (or holding, received and not yet kept) at once.
+    /// How long a remembered result is kept, in seconds.
+    #[serde(default = "FilesConfig::default_memo_ttl_seconds")]
+    pub memo_ttl_seconds: u64,
+    /// How many requests one token may have receiving files at once.
     #[serde(default = "FilesConfig::default_uploads_per_token")]
     pub uploads_per_token: usize,
-    /// The room, in all, for the files being received and not yet kept: the temporary directory is
-    /// no larger than this for what comes in, however many callers there are. Default: four files
-    /// of the largest size (`max_file_mb`), so the temporary directory is a few times one file.
-    /// One token's uploads to keep (`POST /v1/files`) hold no more of it than the token's room
-    /// (`files_bytes`) together.
+    /// The room, in all, for the files being received: the work directory is no larger than this for
+    /// what comes in, however many callers there are. Default: four files of the largest size
+    /// (`max_file_mb`), so the directory is a few times one file.
     #[serde(default)]
     pub spool_mb: Option<u64>,
-    /// What one token's requests may hold of that room together, in MiB: its uploads to keep and
-    /// the files its calls bring to work on (`inputs::read_form`, a token with no room for files
-    /// too), so one token cannot take the whole of it. Default: a quarter of `spool_mb` (four
+    /// What one token's requests may hold of that room together, in MiB: the files its calls bring to
+    /// work on (`inputs::read_form`), so one token cannot take the whole of it. Default: a quarter of `spool_mb` (four
     /// tokens fill it), and no less than one file of the largest size (`max_file_mb`), which a
     /// recording to transcribe may be.
     #[serde(default)]
     pub spool_mb_per_token: Option<u64>,
-    /// How long a request that sends a file (an upload to keep, or a call's file to work on) may
-    /// send nothing before it is ended (`408 upload_idle`): one that stops short gives back its
-    /// place and its room.
+    /// How long a request that sends a file may send nothing before it is ended (`408 upload_idle`):
+    /// one that stops short gives back its place and its room.
     #[serde(default = "FilesConfig::default_upload_idle_seconds")]
     pub upload_idle_seconds: u64,
 }
@@ -216,8 +205,8 @@ impl FilesConfig {
         4
     }
 
-    fn default_files_per_owner() -> u64 {
-        10_000
+    fn default_memo_ttl_seconds() -> u64 {
+        3600
     }
 
     fn default_upload_idle_seconds() -> u64 {
@@ -242,18 +231,11 @@ impl FilesConfig {
         }
     }
 
-    fn default_total_mb() -> u64 {
-        20 * 1024
-    }
     fn default_max_file_mb() -> u64 {
         1024
     }
     fn default_memo_mb() -> u64 {
         64
-    }
-
-    pub fn total_bytes(&self) -> u64 {
-        self.total_mb.saturating_mul(1 << 20)
     }
 
     pub fn max_file_bytes(&self) -> u64 {
@@ -268,10 +250,9 @@ impl FilesConfig {
 impl Default for FilesConfig {
     fn default() -> Self {
         Self {
-            total_mb: Self::default_total_mb(),
             max_file_mb: Self::default_max_file_mb(),
             memo_mb: Self::default_memo_mb(),
-            files_per_owner: Self::default_files_per_owner(),
+            memo_ttl_seconds: Self::default_memo_ttl_seconds(),
             uploads_per_token: Self::default_uploads_per_token(),
             spool_mb: None,
             spool_mb_per_token: None,
@@ -411,14 +392,11 @@ impl Config {
             return Err("arbiter: lease_seconds is 5 to 3600 and max_hold_seconds at most a day".to_string());
         }
         let files = &config.files;
-        if files.total_mb == 0 || files.max_file_mb == 0 || files.memo_mb == 0 || files.max_file_mb > files.total_mb {
-            return Err("files: total_mb, max_file_mb and memo_mb are more than 0, and max_file_mb is not more than total_mb".to_string());
+        if files.max_file_mb == 0 || files.memo_mb == 0 || files.memo_ttl_seconds == 0 {
+            return Err("files: max_file_mb, memo_mb and memo_ttl_seconds are more than 0".to_string());
         }
         if files.uploads_per_token == 0 || files.spool_bytes() < files.max_file_bytes() || files.spool_bytes_per_token() < files.max_file_bytes() {
             return Err("files: uploads_per_token is more than 0, and spool_mb and spool_mb_per_token are at least max_file_mb (one file must fit)".to_string());
-        }
-        if files.files_per_owner == 0 {
-            return Err("files: files_per_owner is more than 0".to_string());
         }
         if files.upload_idle_seconds == 0 {
             return Err("files: upload_idle_seconds is more than 0".to_string());
@@ -506,22 +484,22 @@ mod tests {
     }
 
     #[test]
-    fn the_file_stores_numbers_are_read() {
+    fn the_work_directorys_numbers_are_read() {
         let bare = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"").unwrap();
         assert_eq!(bare.files, FilesConfig::default());
-        assert_eq!((bare.files.total_bytes(), bare.files.max_file_bytes(), bare.files.memo_bytes()), (20 << 30, 1 << 30, 64 << 20));
+        assert_eq!((bare.files.max_file_bytes(), bare.files.memo_bytes(), bare.files.memo_ttl_seconds), (1 << 30, 64 << 20, 3600));
         assert_eq!(bare.files.upload_idle(), Duration::from_secs(60));
-        let set = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\ntotal_mb = 100\nmax_file_mb = 10\nupload_idle_seconds = 5\n").unwrap();
-        assert_eq!((set.files.total_mb, set.files.max_file_mb, set.files.memo_mb, set.files.upload_idle()), (100, 10, 64, Duration::from_secs(5)));
+        let set = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 10\nmemo_ttl_seconds = 60\nupload_idle_seconds = 5\n").unwrap();
+        assert_eq!((set.files.max_file_mb, set.files.memo_mb, set.files.memo_ttl_seconds, set.files.upload_idle()), (10, 64, 60, Duration::from_secs(5)));
         // One token's share of what is being received: a quarter of it all, and at least one file of the largest size.
-        assert_eq!((bare.files.spool_bytes(), bare.files.spool_bytes_per_token(), bare.files.files_per_owner), (4 << 30, 1 << 30, 10_000));
+        assert_eq!((bare.files.spool_bytes(), bare.files.spool_bytes_per_token()), (4 << 30, 1 << 30));
         assert_eq!(set.files.spool_bytes_per_token(), 10 << 20);
         let wide = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 10\nspool_mb = 400\n").unwrap();
         assert_eq!(wide.files.spool_bytes_per_token(), 100 << 20);
         let narrow = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 10\nspool_mb = 20\n").unwrap();
         assert_eq!(narrow.files.spool_bytes_per_token(), 10 << 20, "one file of the largest size fits");
-        let given = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nspool_mb_per_token = 2048\nfiles_per_owner = 50\n").unwrap();
-        assert_eq!((given.files.spool_bytes_per_token(), given.files.files_per_owner), (2 << 30, 50));
+        let given = Config::parse("listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nspool_mb_per_token = 2048\n").unwrap();
+        assert_eq!(given.files.spool_bytes_per_token(), 2 << 30);
     }
 
     #[test]
@@ -570,10 +548,11 @@ mod tests {
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[arbiter]\nwindows = 3",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[groups.gpu1]\nvram_mb = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmax_file_mb = 100\ntotal_mb = 10",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmemo_ttl_seconds = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nmemo_mb = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nupload_idle_seconds = 0",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nspool_mb_per_token = 100",
-            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nfiles_per_owner = 0",
+            "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[files]\nfiles_per_owner = 5",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\nbinary = \"relative/realesrgan\"",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = []",
             "listen = \"127.0.0.1:8700\"\ndata_dir = \"/d\"\n[upscale]\ntile_sizes = [0]",

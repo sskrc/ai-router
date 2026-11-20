@@ -6,7 +6,6 @@
 
 use crate::liveness::Reach;
 use crate::testing::{Env, Worker, WIDE_FILES};
-use ai_router_client::files::StoredFile;
 use ai_router_client::jobs::{JobEvent, JobInput, JobKind, JobRequest, JobState};
 use ai_router_client::search::{SearchAnswer, SearchInfobox, SearchInstantAnswer, SearchRequest, SearchResult};
 use ai_router_client::services::{GeneratedImage, ImageRequest, SpeechRequest, Upload};
@@ -101,7 +100,7 @@ async fn rig() -> Rig {
     Rig { env, worker, engine, embedded }
 }
 
-const POLICY: &str = r#"{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
+const POLICY: &str = r#"{"models": ["*"], "services": ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "image-gen"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "jobs": true, "memo": true}"#;
 
 /// What the token can use is read as the router writes it, and follows the
 /// round of the liveness; a token the router does not know is told apart from a router that is away.
@@ -202,30 +201,6 @@ async fn a_window_is_opened_renewed_and_given_back() {
     assert_eq!(missing.code(), Some("model_not_found"));
 }
 
-/// A file is kept, listed, read back and removed, and the bytes are the ones sent.
-#[tokio::test]
-async fn a_file_is_kept_listed_read_and_removed() {
-    let r = rig().await;
-    let token = r.env.token("app", WIDE_FILES);
-    let client = serve(&r.env, &token).await;
-    let sound = wav_bytes(16_000);
-    let kept: StoredFile = client.upload_file("talk.wav", sound.clone()).await.unwrap();
-    assert!(kept.id.starts_with("file_") && kept.bytes == sound.len() as u64);
-    assert_eq!((kept.kind.as_str(), kept.purpose.as_str(), kept.filename.as_str()), ("audio", "input", "talk.wav"));
-    assert_eq!(client.upload_file("again.wav", sound.clone()).await.unwrap().id, kept.id, "the same bytes are the same file");
-    assert_eq!(client.file(&kept.id).await.unwrap(), kept);
-    assert_eq!(client.files().await.unwrap().len(), 1);
-    assert_eq!(client.file_content(&kept.id, 1 << 20).await.unwrap(), sound);
-    let too_long = client.file_content(&kept.id, 100).await.unwrap_err();
-    assert!(matches!(too_long, ai_router_client::Error::Unreadable(_)), "{too_long}");
-
-    let not_media = client.upload_file("x.txt", b"words".to_vec()).await.unwrap_err();
-    assert_eq!((not_media.status(), not_media.code()), (Some(415), Some("unsupported_media")));
-    client.delete_file(&kept.id).await.unwrap();
-    assert_eq!(client.file(&kept.id).await.unwrap_err().code(), Some("file_not_found"));
-    assert!(client.files().await.unwrap().is_empty());
-}
-
 /// The vectors come back in order as the numbers the server made, with the model
 /// the row names; a batch call is refused without a window and goes through with one.
 #[tokio::test]
@@ -260,38 +235,31 @@ async fn the_ai_services_answer_in_the_clients_types() {
     let client = serve(&r.env, &token).await;
     let options = CallOptions::default();
 
-    // A recording by its bytes, and the same one by its id.
+    // A recording by its bytes.
     let sound = wav_bytes(16_000);
     let said = client.transcribe(Upload::bytes("talk.wav", sound.clone()), Some("whisper"), &options).await.unwrap();
     assert_eq!((said.text.as_str(), said.language.as_deref()), ("こんにちは 世界", Some("ja")));
     assert_eq!(said.segments.len(), 2);
     assert_eq!((said.segments[1].id, said.segments[1].start, said.segments[1].end, said.segments[1].text.as_str()), (1, 1.5, 3725.25, "世界"));
-    let id = client.upload_file("talk.wav", sound).await.unwrap().id;
-    assert_eq!(client.transcribe(Upload::stored(&id), None, &options).await.unwrap().segments.len(), 2);
 
     // A reading aloud.
     let spoken = client.speech(&SpeechRequest { voice: Some("af_heart"), speed: Some(1.25), ..SpeechRequest::new("hello") }, &options).await.unwrap();
     assert_eq!(&spoken[..4], b"RIFF");
     assert_eq!(r.engine.last_body("speech").unwrap()["speed"].as_f64(), Some(1.25));
 
-    // Pictures: made, kept in the store, and read.
+    // Pictures: made, and read.
     let painted = client.generate_images(&ImageRequest { size: Some((64, 64)), ..ImageRequest::new("a cat") }, &options).await.unwrap();
     assert!(matches!(&painted[..], [GeneratedImage::Png(bytes)] if bytes.starts_with(&[0x89, b'P', b'N', b'G'])), "{painted:?}");
-    let kept = client.generate_images(&ImageRequest { keep: true, ..ImageRequest::new("a dog") }, &options).await.unwrap();
-    let GeneratedImage::Stored(file) = &kept[0] else { panic!("{kept:?}") };
-    assert_eq!(client.file(file).await.unwrap().kind, "image");
 
     let picture = png_bytes(8, 8);
     let read = client.ocr(Upload::bytes("a.png", picture.clone()), "cpu", None, &options).await.unwrap();
     assert_eq!(read["coordinate_space"], "normalized");
     assert_eq!(r.worker.seen.devices.lock().last().map(String::as_str), Some("cpu"));
-    let stored = client.upload_file("b.png", picture.clone()).await.unwrap().id;
-    // Pictures brought come first and stored ones after, as the router answers.
-    let faces: Vec<Value> = client.faces(vec![Upload::stored(&stored), Upload::bytes("a.png", picture.clone()), Upload::bytes("c.png", picture.clone())], &[Some(5_000), None, Some(0)], &options).await.unwrap();
+    let faces: Vec<Value> = client.faces(vec![Upload::bytes("b.png", picture.clone()), Upload::bytes("a.png", picture.clone()), Upload::bytes("c.png", picture.clone())], &[Some(5_000), None, Some(0)], &options).await.unwrap();
     assert_eq!(faces.len(), 3);
     assert_eq!(faces[2]["faces"][0]["index"], 2);
-    // The moments follow the pictures to the worker in the router's order: brought, then stored.
-    assert_eq!(r.worker.seen.options.lock().last().unwrap()["frame_ms"], json!([null, 0, 5000]));
+    // The moments follow the pictures to the worker in the order they were given.
+    assert_eq!(r.worker.seen.options.lock().last().unwrap()["frame_ms"], json!([5000, null, 0]));
     let vectors: Vec<Value> = client.clip_images(vec![Upload::bytes("a.png", picture)], &[], true, &options).await.unwrap();
     assert_eq!(vectors[0]["embedding"], json!([0.0, 0.5]));
     assert_eq!(r.worker.seen.options.lock().last().unwrap()["include_perceptual_hash"], true);

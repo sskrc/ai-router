@@ -124,7 +124,7 @@ async fn a_call_that_sends_nothing_is_ended() {
 #[tokio::test]
 async fn one_tokens_calls_hold_no_more_than_its_share() {
     // A share of 1 MiB of 4: two recordings of 600 kB are more than it.
-    let (env, worker) = rig(FilesConfig { max_file_mb: 1, total_mb: 10, uploads_per_token: 4, spool_mb: Some(4), ..Default::default() }).await;
+    let (env, worker) = rig(FilesConfig { max_file_mb: 1, uploads_per_token: 4, spool_mb: Some(4), ..Default::default() }).await;
     let (index, app) = (env.token("index", NO_FILES), env.token("app", NO_FILES));
     let gate = worker.gate();
     let held = wav_bytes(300_000);

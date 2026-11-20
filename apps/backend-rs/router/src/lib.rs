@@ -35,7 +35,6 @@ pub mod endpoints;
 pub mod engine_info;
 pub mod engine_jobs;
 pub mod error;
-pub mod file_api;
 pub mod files;
 pub mod image_api;
 pub mod inputs;

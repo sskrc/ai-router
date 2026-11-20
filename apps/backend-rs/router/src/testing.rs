@@ -161,7 +161,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
-pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#;
+pub const WIDE_FILES: &str = r#"{"models": ["*"], "services": ["llm", "whisper", "tts", "image-gen", "video-gen", "mesh-gen", "ocr", "faces", "clip", "separation", "music", "upscale"], "max_class": "interactive", "concurrency": {"interactive": 50, "user_job": 50, "batch": 50}, "rate_per_minute": 100000, "jobs": true, "memo": true}"#;
 
 impl Env {
     /// A router over the endpoint table `rows` (a JSON array).
@@ -271,13 +271,6 @@ impl Env {
         }
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
         self.send(token, "POST", path, headers, Some(&format!("multipart/form-data; boundary={boundary}")), body).await
-    }
-
-    /// Keep `bytes` for the token as an upload; the file's id.
-    pub async fn upload(&self, token: &str, name: &str, bytes: &[u8]) -> String {
-        let answer = self.post_form(token, "/v1/files", &[], &[Part::File("file", name, bytes)]).await;
-        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
-        answer.json()["id"].as_str().unwrap().to_string()
     }
 
     /// `POST /v1/jobs`: the `spec` and the one input file, if there is one. The answer is read to its end.

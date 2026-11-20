@@ -3,8 +3,8 @@
 //! token's policy, class and window; a background call is made under
 //! [`CallOptions::in_window`].
 //!
-//! A picture or a recording is sent with the call (`Upload::Bytes`) or by the id
-//! of a file already in the store (`Upload::Stored`).
+//! A picture or a recording is sent with the call (`Upload::Bytes`): the router keeps no file
+//! of a caller's, so there is no id to name one by.
 
 use crate::client::{CallOptions, RouterClient, JSON_MAX_BYTES, WORK_TIMEOUT};
 use crate::error::{Error, Result};
@@ -20,20 +20,15 @@ pub use ai_contract::engine::EncodedTexts;
 /// How long a transcription is waited for: what the router waits for the speech service.
 const TRANSCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// What a call reads: the bytes it brings, or a file of the store.
+/// What a call reads: the bytes it brings.
 #[derive(Debug, Clone)]
 pub enum Upload {
     Bytes { name: String, bytes: Bytes },
-    Stored(String),
 }
 
 impl Upload {
     pub fn bytes(name: &str, bytes: impl Into<Bytes>) -> Self {
         Upload::Bytes { name: name.to_string(), bytes: bytes.into() }
-    }
-
-    pub fn stored(file_id: &str) -> Self {
-        Upload::Stored(file_id.to_string())
     }
 }
 
@@ -42,11 +37,10 @@ fn part_of(name: &str, bytes: Bytes) -> Part {
     Part::stream(bytes).file_name(name.to_string())
 }
 
-/// `field` of the form, as the bytes or as the file's id (`id_field`).
-fn with_upload(form: Form, field: &'static str, id_field: &'static str, upload: Upload) -> Form {
+/// `field` of the form, as the bytes.
+fn with_upload(form: Form, field: &'static str, upload: Upload) -> Form {
     match upload {
         Upload::Bytes { name, bytes } => form.part(field, part_of(&name, bytes)),
-        Upload::Stored(id) => form.text(id_field, id),
     }
 }
 
@@ -110,7 +104,7 @@ impl RouterClient {
     /// (ai-router-services-api-2026-11-01.md), so it is sent whole; the wait is the router's own for
     /// it, an hour.
     pub async fn transcribe(&self, recording: Upload, model: Option<&str>, options: &CallOptions) -> Result<Transcription> {
-        let mut form = with_upload(Form::new(), "file", "file_id", recording).text("response_format", "verbose_json");
+        let mut form = with_upload(Form::new(), "file", recording).text("response_format", "verbose_json");
         if let Some(model) = model {
             form = form.text("model", model.to_string());
         }
@@ -173,9 +167,6 @@ impl RouterClient {
                 body[field] = value;
             }
         }
-        if request.keep {
-            body["response_format"] = json!("url");
-        }
         #[derive(Deserialize)]
         struct Answer {
             data: Vec<Item>,
@@ -184,20 +175,14 @@ impl RouterClient {
         struct Item {
             #[serde(default)]
             b64_json: Option<String>,
-            #[serde(default)]
-            file_id: Option<String>,
         }
         let answer: Answer = self.call(options.apply(self.request(Method::POST, "/v1/images/generations").json(&body)), WORK_TIMEOUT).await?;
         answer
             .data
             .into_iter()
-            .map(|item| match (item.b64_json, item.file_id) {
-                (Some(text), _) => base64::engine::general_purpose::STANDARD
-                    .decode(text)
-                    .map(GeneratedImage::Png)
-                    .map_err(|error| Error::Unreadable(error.to_string())),
-                (None, Some(id)) => Ok(GeneratedImage::Stored(id)),
-                (None, None) => Err(Error::Unreadable("a picture without bytes or a file".to_string())),
+            .map(|item| match item.b64_json {
+                Some(text) => base64::engine::general_purpose::STANDARD.decode(text).map(GeneratedImage::Png).map_err(|error| Error::Unreadable(error.to_string())),
+                None => Err(Error::Unreadable("a picture without bytes".to_string())),
             })
             .collect()
     }
@@ -208,7 +193,7 @@ impl RouterClient {
     /// own answer (`text`, `layout`, `coordinate_space`, `image_size`, ...), whose
     /// coordinates are ratios of the picture sent.
     pub async fn ocr(&self, image: Upload, device: &str, model: Option<&str>, options: &CallOptions) -> Result<Value> {
-        let mut form = with_upload(Form::new(), "image", "file_id", image).text("device", device.to_string());
+        let mut form = with_upload(Form::new(), "image", image).text("device", device.to_string());
         if let Some(model) = model {
             form = form.text("model", model.to_string());
         }
@@ -232,36 +217,15 @@ impl RouterClient {
         if !frame_ms.is_empty() && frame_ms.len() != images.len() {
             return Err(Error::Unreadable(format!("{} frame times for {} pictures", frame_ms.len(), images.len())));
         }
-        // The router takes the pictures brought first and the stored ones after, so the times
-        // follow in that order.
-        let (mut brought, mut stored) = (Vec::new(), Vec::new());
-        let (mut brought_ms, mut stored_ms) = (Vec::new(), Vec::new());
-        for (index, image) in images.into_iter().enumerate() {
-            let ms = frame_ms.get(index).copied().flatten();
-            match image {
-                Upload::Bytes { name, bytes } => {
-                    brought.push((name, bytes));
-                    brought_ms.push(ms);
-                }
-                Upload::Stored(id) => {
-                    stored.push(id);
-                    stored_ms.push(ms);
-                }
-            }
-        }
         let mut form = Form::new();
-        for (name, bytes) in brought {
-            form = form.part("images", part_of(&name, bytes));
-        }
-        for id in stored {
-            form = form.text("file_id", id);
+        for image in images {
+            form = with_upload(form, "images", image);
         }
         if let Some(with) = perceptual_hash {
             form = form.text("include_perceptual_hash", with.to_string());
         }
         if frame_ms.iter().any(Option::is_some) {
-            brought_ms.extend(stored_ms);
-            form = form.text("frame_ms", serde_json::to_string(&brought_ms).map_err(|error| Error::Unreadable(error.to_string()))?);
+            form = form.text("frame_ms", serde_json::to_string(frame_ms).map_err(|error| Error::Unreadable(error.to_string()))?);
         }
         #[derive(Deserialize)]
         struct Answer<T> {
@@ -354,14 +318,11 @@ pub struct ImageRequest<'a> {
     pub negative_prompt: Option<&'a str>,
     pub seed: Option<u32>,
     pub steps: Option<u32>,
-    /// Keep them in the token's store and answer with their ids (needs room in it)
-    /// instead of sending them back.
-    pub keep: bool,
 }
 
 impl<'a> ImageRequest<'a> {
     pub fn new(prompt: &'a str) -> Self {
-        Self { model: None, prompt, count: 1, size: None, negative_prompt: None, seed: None, steps: None, keep: false }
+        Self { model: None, prompt, count: 1, size: None, negative_prompt: None, seed: None, steps: None }
     }
 }
 
@@ -369,6 +330,4 @@ impl<'a> ImageRequest<'a> {
 pub enum GeneratedImage {
     /// The PNG's bytes.
     Png(Vec<u8>),
-    /// A file of the store.
-    Stored(String),
 }

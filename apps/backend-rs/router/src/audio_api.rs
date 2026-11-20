@@ -99,7 +99,7 @@ pub async fn transcriptions(State(state): State<AppState>, Extension(principal):
     if form.texts_of("timestamp_granularities[]").contains(&"word") || form.texts_of("timestamp_granularities").contains(&"word") {
         ignored.push("timestamp_granularities");
     }
-    let input = Input::of_form(&state, &token, &mut form, "file").await?;
+    let input = Input::of_form(&mut form, "file")?;
     input.must_be(&[Kind::Audio, Kind::Video])?;
     let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
     let call = Call::begin(&state, &token, &headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(ServiceKind::Whisper) }).await?;

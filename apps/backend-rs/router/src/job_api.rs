@@ -32,7 +32,6 @@ use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::completion::requested_class;
 use crate::engine_info::Need;
-use crate::files::FileError;
 use crate::inputs::{read_form, FormLimits, Input};
 use crate::job_runner::Work;
 use crate::jobs::Kind;
@@ -353,8 +352,8 @@ pub async fn create(State(state): State<AppState>, Extension(principal): Extensi
     let token = principal.0;
     let headers = request.headers().clone();
     // A token that may not ask for jobs is refused before anything of its body is read.
-    if token.policy.files_bytes == 0 {
-        return Err(FileError::NotAllowed.api());
+    if !token.policy.jobs {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "jobs_not_allowed"));
     }
     let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["input"], max_files: 1, max_total: state.files.config().max_file_bytes(), long_texts: &[("spec", SPEC_MAX_BYTES)] }).await?;
     let request: Spec = serde_json::from_str(form.text("spec").ok_or_else(|| invalid("spec_missing"))?).map_err(|_| invalid("invalid_spec"))?;

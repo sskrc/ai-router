@@ -111,7 +111,7 @@ fn the_policy_refuses_the_chats_fields() {
     let typo = Policy::parse(r#"{"modles": []}"#).expect_err("a typo").to_string();
     assert!(typo.contains("unknown field") && !typo.contains("sskrc/ai-chat"), "a misspelt field is not said to have moved: {typo}");
     // What stays is what a token of the router is: the models, the services, the classes, the numbers.
-    assert!(Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true, "max_class": "batch", "files_bytes": 10, "rate_per_minute": 5, "admin": false}"#).is_ok());
+    assert!(Policy::parse(r#"{"models": ["*"], "services": ["llm"], "external_providers": true, "max_class": "batch", "jobs": true, "rate_per_minute": 5, "admin": false}"#).is_ok());
 }
 
 /// The answer of `GET /v1/capabilities` says what the token may use of the router,
@@ -213,5 +213,5 @@ fn the_database_has_no_cards() {
     let db = crate::db::Db::open_in_memory();
     let tables: Vec<String> = db.with(|conn| Ok(conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?)).unwrap();
     assert!(!tables.iter().any(|name| name == "cards"), "{tables:?}");
-    assert!(tables.iter().any(|name| name == "tokens") && tables.iter().any(|name| name == "files"), "{tables:?}");
+    assert!(tables.iter().any(|name| name == "tokens") && tables.iter().any(|name| name == "memos") && !tables.iter().any(|name| name == "files" || name == "blobs" || name == "jobs"), "{tables:?}");
 }

@@ -581,10 +581,10 @@ mod tests {
     async fn what_is_not_usable_is_refused_with_its_reasons_and_changes_nothing() {
         let env = Env::new(table());
         let admin = env.token("admin", ADMIN);
-        let refused = env.post_json(&admin, "/admin/tokens", &[], json!({"name": "x", "policy": {"rate_per_minute": 0, "files_bytes": 10, "files_ttl_seconds": 0}})).await;
+        let refused = env.post_json(&admin, "/admin/tokens", &[], json!({"name": "x", "policy": {"rate_per_minute": 0, "models": [""]}})).await;
         assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "invalid_policy"));
         let detail = refused.json()["error"]["detail"].as_str().unwrap().to_string();
-        assert!(detail.contains("rate_per_minute") && detail.contains("files_ttl_seconds"), "{detail}");
+        assert!(detail.contains("rate_per_minute") && detail.contains("models"), "{detail}");
         assert_eq!(env.post_json(&admin, "/admin/tokens", &[], json!({"name": "x", "policy": {"typo": 1}})).await.code(), "invalid_policy");
         assert_eq!(env.post_json(&admin, "/admin/tokens", &[], json!({"policy": {}})).await.code(), "invalid_json", "a body that is not one");
         assert_eq!(env.post_json(&admin, "/admin/tokens", &[], json!({"name": "  "})).await.code(), "invalid_token_request");

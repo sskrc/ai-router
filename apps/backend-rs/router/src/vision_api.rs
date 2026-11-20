@@ -75,7 +75,7 @@ pub async fn ocr(State(state): State<AppState>, Extension(principal): Extension<
     kind_check(&token, ServiceKind::Ocr)?;
     let mut form = read_form(&state, &token.id, request, FormLimits { file_fields: &["image"], max_files: 1, max_total: IMAGE_MAX_BYTES, long_texts: &[] }).await?;
     let device = ocr_device(&form)?;
-    let input = Input::of_form(&state, &token, &mut form, "image").await?;
+    let input = Input::of_form(&mut form, "image")?;
     input.must_be(&[Kind::Image])?;
     let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
     let call = Call::begin(&state, &token, &headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(ServiceKind::Ocr) }).await?;
@@ -91,15 +91,11 @@ pub async fn ocr(State(state): State<AppState>, Extension(principal): Extension<
     Ok(call.answer(Json(read).into_response(), &[]))
 }
 
-/// The pictures of a batch call: the parts `images` and the stored files
-/// `file_id` (each given again for another), in that order, all pictures.
-async fn images_of(state: &AppState, token: &TokenRecord, form: &mut Form) -> Result<Vec<Input>, ApiError> {
+/// The pictures of a batch call: the parts `images`, all pictures.
+fn images_of(form: &mut Form) -> Result<Vec<Input>, ApiError> {
     let mut inputs = Vec::new();
     for upload in form.take_files("images") {
         inputs.push(Input::from_upload(upload)?);
-    }
-    for id in form.texts_of("file_id") {
-        inputs.push(Input::stored(state, &crate::files::owner_of(token), id).await?);
     }
     if inputs.is_empty() {
         return Err(invalid("file_missing"));
@@ -144,7 +140,7 @@ fn frame_times(form: &Form, pictures: usize) -> Result<Vec<Option<i64>>, ApiErro
 async fn batch(state: &AppState, token: &TokenRecord, headers: &HeaderMap, request: Request, kind: ServiceKind) -> Result<Batch, ApiError> {
     kind_check(token, kind)?;
     let mut form = read_form(state, &token.id, request, FormLimits { file_fields: &["images"], max_files: BATCH_MAX_IMAGES, max_total: BATCH_MAX_BYTES, long_texts: &[] }).await?;
-    let inputs = images_of(state, token, &mut form).await?;
+    let inputs = images_of(&mut form)?;
     let (model, priority) = (form.text("model").map(str::to_string), form.text("priority").map(str::to_string));
     let call = Call::begin(state, token, headers, Wanted { model: model.as_deref(), priority: priority.as_deref(), ..Wanted::of(kind) }).await?;
     let mut images = Vec::with_capacity(inputs.len());

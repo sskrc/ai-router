@@ -10,7 +10,7 @@
 
 use crate::api::{ApiError, AppState};
 use crate::chat_request::invalid;
-use crate::files::{owner_of, FileError, Spooled};
+use crate::files::{FileError, Spooled};
 use crate::sniff::Kind;
 use crate::upload_guard::{Parts, MAX_PARTS};
 use axum::extract::Request;
@@ -85,11 +85,10 @@ pub async fn read_form(state: &AppState, token: &str, request: Request, limits: 
             return Err(invalid("too_many_files"));
         }
         let file_name = part.file_name().unwrap_or("file").to_string();
-        // Past the room the request has left is a file too large, not a store
-        // that is full (nothing is being stored).
+        // Past the room the request has left is a file too large.
         let mut spool = state.files.spool_under(&place, left).await.map_err(|error| error.api())?;
         while let Some(chunk) = part.chunk().await? {
-            spool.write(&chunk).await.map_err(|error| if matches!(error, FileError::Full) { FileError::TooLarge.api() } else { error.api() })?;
+            spool.write(&chunk).await.map_err(|error| error.api())?;
         }
         let spooled = spool.finish().await.map_err(|error| error.api())?;
         left = left.saturating_sub(spooled.bytes);
@@ -126,23 +125,13 @@ impl Input {
         })
     }
 
-    /// A file the token kept: its own, or "not found".
-    pub async fn stored(state: &AppState, owner: &str, id: &str) -> Result<Input, ApiError> {
-        let record = state.files.get(owner, id).await.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "file_not_found"))?;
-        Ok(Input { path: state.files.path_of(&record), sha256: record.sha256, bytes: record.bytes, name: record.name, mime: record.mime, kind: record.kind, _received: None })
-    }
-
-    /// The file a call is about, named in `form`: the part `field`, or the
-    /// stored file `file_id`; not both, and one of them.
-    pub async fn of_form(state: &AppState, token: &crate::tokens::TokenRecord, form: &mut Form, field: &str) -> Result<Input, ApiError> {
+    /// The file a call is about, the part `field` of `form`: one, and no more.
+    pub fn of_form(form: &mut Form, field: &str) -> Result<Input, ApiError> {
         let mut uploads = form.take_files(field);
-        let stored = form.text("file_id").map(str::to_string);
-        match (uploads.pop(), stored) {
-            (Some(_), Some(_)) => Err(invalid("input_twice")),
-            (Some(upload), None) if uploads.is_empty() => Self::from_upload(upload),
-            (Some(_), None) => Err(invalid("file_twice")),
-            (None, Some(id)) => Self::stored(state, &owner_of(token), &id).await,
-            (None, None) => Err(invalid("file_missing")),
+        match uploads.pop() {
+            Some(upload) if uploads.is_empty() => Self::from_upload(upload),
+            Some(_) => Err(invalid("file_twice")),
+            None => Err(invalid("file_missing")),
         }
     }
 

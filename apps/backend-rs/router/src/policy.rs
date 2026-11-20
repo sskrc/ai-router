@@ -1,9 +1,9 @@
 //! What a token may do (ai-router-2026-11-01.md section 5).
 //!
 //! Every field of the table is here, the ones nothing reads yet included: the
-//! router's later steps (the compatible API, the windows, the file store) read the policy, they do not add to it. A policy file may leave
+//! router's later steps (the compatible API, the windows, the jobs) read the policy, they do not add to it. A policy file may leave
 //! fields out; what is left out is what the token is not given (nothing
-//! listed, no files, no hosted APIs), except the numbers, which have a plain
+//! listed, no jobs, no memo, no hosted APIs), except the numbers, which have a plain
 //! default.
 
 use crate::error::{Error, Result};
@@ -46,12 +46,15 @@ pub struct Policy {
     pub max_class: LeaseClass,
     #[serde(default)]
     pub concurrency: Concurrency,
-    /// How much the token may keep in the file store, in bytes; 0 is none.
+    /// Whether the token may ask for jobs (`POST /v1/jobs`: a separation, a song, a picture enlarged...).
+    /// A job lives in one request and the router keeps nothing of it, but it is long and takes a GPU.
     #[serde(default)]
-    pub files_bytes: u64,
-    /// How long a file is kept.
-    #[serde(default = "Policy::default_files_ttl")]
-    pub files_ttl_seconds: u64,
+    pub jobs: bool,
+    /// Whether the router remembers what it made of this token's recordings and pictures (a transcript, an
+    /// OCR), by the content's hash, so the same one is not worked on twice. It is the result's text, not
+    /// the file.
+    #[serde(default)]
+    pub memo: bool,
     #[serde(default = "Policy::default_rate")]
     pub rate_per_minute: u32,
     /// Whether the token may read the router's own state (`/admin/...`): what
@@ -74,9 +77,6 @@ const MAX_LIST: usize = 256;
 impl Policy {
     fn default_class() -> LeaseClass {
         LeaseClass::Interactive
-    }
-    fn default_files_ttl() -> u64 {
-        3600
     }
     fn default_rate() -> u32 {
         600
@@ -108,9 +108,6 @@ impl Policy {
                 class_name(self.default_class),
                 class_name(self.max_class)
             ));
-        }
-        if self.files_bytes > 0 && self.files_ttl_seconds == 0 {
-            problems.push("files_ttl_seconds: a file store without a time to keep files".to_string());
         }
         if self.rate_per_minute == 0 {
             problems.push("rate_per_minute: 0 would refuse every request".to_string());
@@ -202,7 +199,7 @@ mod tests {
         let policy = Policy::parse("{}").unwrap();
         assert!(policy.models.is_empty() && policy.services.is_empty());
         assert!(!policy.external_providers);
-        assert_eq!(policy.files_bytes, 0);
+        assert!(!policy.jobs && !policy.memo, "no jobs and no memo unless it is said");
         assert!(!policy.allows_row(&row("ollama", "http://127.0.0.1:11434", "a")));
         assert_eq!(policy, Policy::default());
     }
@@ -236,11 +233,11 @@ mod tests {
     fn a_bad_policy_is_refused_with_every_problem() {
         let error = Policy::parse(
             r#"{"default_class": "interactive", "max_class": "batch", "rate_per_minute": 0,
-                "files_bytes": 10, "files_ttl_seconds": 0, "models": [""]}"#,
+                "models": [""]}"#,
         )
         .unwrap_err()
         .to_string();
-        for part in ["default_class", "rate_per_minute", "files_ttl_seconds", "models"] {
+        for part in ["default_class", "rate_per_minute", "models"] {
             assert!(error.contains(part), "{part} missing from: {error}");
         }
         assert!(Policy::parse(r#"{"modles": []}"#).is_err(), "a field it does not know is refused");

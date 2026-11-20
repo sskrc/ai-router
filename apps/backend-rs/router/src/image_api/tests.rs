@@ -44,26 +44,14 @@ async fn pictures_are_made_and_answered_as_base64() {
     assert_eq!(std::fs::read_dir(r.env.state.files.root().join("tmp")).map(|entries| entries.count()).unwrap_or(0), 0, "nothing of the pictures stays on the disk");
 }
 
-/// A picture asked as a `url` is kept for the token as an output, and read
-/// back by it alone.
+/// The router keeps no picture for a caller to fetch later: a `url` is not offered.
 #[tokio::test]
-async fn a_picture_as_a_url_is_kept_for_the_token_alone() {
+async fn a_picture_as_a_url_is_refused_because_nothing_is_kept() {
     let r = rig(json!({})).await;
-    let (mine, theirs) = (r.env.token("mine", WIDE_FILES), r.env.token("theirs", WIDE_FILES));
-    let answer = r.env.post_json(&mine, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "a lighthouse", "response_format": "url"})).await;
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text());
-    let entry = &answer.json()["data"][0];
-    let path = entry["url"].as_str().unwrap().to_string();
-    assert!(path.starts_with("/v1/files/file_") && path.ends_with("/content"), "{path}");
-    assert_eq!(r.env.get(&mine, &path).await.body, png_bytes(1024, 1024));
-    assert_eq!(r.env.get(&theirs, &path).await.status, StatusCode::NOT_FOUND);
-    let listed = r.env.get(&mine, "/v1/files").await.json();
-    assert_eq!((listed["data"][0]["purpose"].as_str(), listed["data"][0]["filename"].as_str()), (Some("output"), Some("image-1.png")));
-    // A token that keeps no files is not given one.
-    let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["image-gen"]}"#);
-    let refused = r.env.post_json(&bare, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x", "response_format": "url"})).await;
-    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::FORBIDDEN, "files_not_allowed"));
-    assert_eq!(r.env.post_json(&bare, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x"})).await.status, StatusCode::OK, "base64 needs no room");
+    let token = r.env.token("app", WIDE_FILES);
+    let refused = r.env.post_json(&token, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "a lighthouse", "response_format": "url"})).await;
+    assert_eq!((refused.status, refused.code().as_str()), (StatusCode::BAD_REQUEST, "unsupported_response_format"));
+    assert_eq!(r.engine.requests("generate"), 0);
 }
 
 #[tokio::test]
@@ -103,11 +91,10 @@ async fn an_engine_that_fails_or_lies_is_a_502_with_nothing_kept() {
     let token = r.env.token("app", WIDE_FILES);
     for behavior in [Behavior { fail_jobs: true, polls_to_finish: 1, ..Behavior::default() }, Behavior { wrong_magic: true, polls_to_finish: 1, ..Behavior::default() }, Behavior { longer_than_said: true, polls_to_finish: 1, ..Behavior::default() }] {
         r.engine.set(behavior);
-        let answer = r.env.post_json(&token, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x", "response_format": "url"})).await;
+        let answer = r.env.post_json(&token, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x"})).await;
         assert_eq!((answer.status, answer.code().as_str()), (StatusCode::BAD_GATEWAY, "upstream_error"));
         assert!(!answer.text().contains("out of memory"), "the engine's words stay in the log");
     }
-    assert_eq!(r.env.get(&token, "/v1/files").await.json()["data"], json!([]));
     assert_eq!(std::fs::read_dir(r.env.state.files.root().join("tmp")).map(|entries| entries.count()).unwrap_or(0), 0);
     let without = r.env.token("without", r#"{"models": ["*"], "services": ["llm"]}"#);
     assert_eq!(r.env.post_json(&without, "/v1/images/generations", &[], json!({"model": "pictures", "prompt": "x"})).await.code(), "service_not_allowed");

@@ -3,9 +3,9 @@
 //!
 //! The engine makes pictures as a job; the call waits for it (a caller that goes
 //! away ends the engine's job), takes each picture as a PNG the bytes of which
-//! are looked at, and answers them as OpenAI does: `data[].b64_json`, or
-//! `data[].url` for the caller who keeps files at the router (the path of the
-//! picture's `GET /v1/files/{id}/content`, which wants the same token).
+//! are looked at, and answers them as OpenAI does: `data[].b64_json`,
+//! nothing else: the router keeps no picture for a caller to fetch later, so `response_format: "url"` is
+//! refused (router-holds-no-files-2026-11-20.md J2).
 //!
 //! The sizes are the row's: its `max_images` and `max_image_side`, which the
 //! admin sets, bound `n` and `size`; with no row named, the call goes to one that
@@ -20,9 +20,7 @@ use crate::calls::{upstream_failed, Call, Wanted};
 use crate::chat_request::invalid;
 use crate::engine_info::Need;
 use crate::engine_jobs;
-use crate::files::FileError;
 use crate::policy::ServiceKind;
-use crate::sniff::Kind;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -55,7 +53,6 @@ pub(crate) struct ImageAsk {
 struct Asked {
     model: Option<String>,
     priority: Option<String>,
-    url: bool,
     ask: ImageAsk,
 }
 
@@ -136,15 +133,13 @@ fn parse(body: &Bytes) -> Result<Asked, ApiError> {
     let prompt = check_prompt(text_field(&value, "prompt")?.as_deref().unwrap_or_default())?;
     let negative = check_negative(text_field(&value, "negative_prompt")?.as_deref())?;
     let size = parse_size(text_field(&value, "size")?.as_deref())?;
-    let url = match text_field(&value, "response_format")?.as_deref() {
-        None | Some("b64_json") => false,
-        Some("url") => true,
+    match text_field(&value, "response_format")?.as_deref() {
+        None | Some("b64_json") => {}
         Some(_) => return Err(invalid("unsupported_response_format")),
-    };
+    }
     Ok(Asked {
         model: text_field(&value, "model")?,
         priority: text_field(&value, "priority")?,
-        url,
         ask: ImageAsk {
             prompt,
             negative,
@@ -164,9 +159,6 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
     let call = Call::begin(&state, &token, &headers, Wanted { model: asked.model.as_deref(), priority: asked.priority.as_deref(), need: Some(Need::Picture { side: asked.ask.size.map_or(0, |(width, height)| width.max(height)), count: asked.ask.count.unwrap_or(1) }), ..Wanted::of(ServiceKind::ImageGen) }).await?;
     let request = request_for_limits(call.row.image_count_limit(), call.row.image_side_limit(), &asked.ask)?;
     let count = request.count;
-    if asked.url && token.policy.files_bytes == 0 {
-        return Err(FileError::NotAllowed.api());
-    }
     let _turn = call.engage(&state, ENGINE_WAIT).await?;
     let service = AiService::for_row(state.serving.http.ai.clone(), &call.row);
     // The engine's job ends when the caller goes away.
@@ -180,14 +172,8 @@ pub async fn generations(State(state): State<AppState>, Extension(principal): Ex
     }
     let mut data = Vec::new();
     for made in &mut finished.made {
-        if asked.url {
-            // Kept for the token as an output, for its own time.
-            let record = state.files.adopt_output(&call.owner, &token.policy, made.take(), &format!("{}.png", made.name), Kind::Image, "image/png", None).await.map_err(|error| error.api())?;
-            data.push(json!({"url": format!("{}/v1/files/{}/content", state.public_url.as_deref().unwrap_or_default(), record.id), "file_id": record.id}));
-        } else {
-            let bytes = tokio::fs::read(made.path()).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-            data.push(json!({"b64_json": base64::engine::general_purpose::STANDARD.encode(bytes)}));
-        }
+        let bytes = tokio::fs::read(made.path()).await.map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
+        data.push(json!({"b64_json": base64::engine::general_purpose::STANDARD.encode(bytes)}));
     }
     let created = crate::util::now_ms() / 1000;
     Ok(call.answer(Json(json!({"created": created, "data": data})).into_response(), &ignored))

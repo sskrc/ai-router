@@ -149,10 +149,10 @@ async fn an_upscale_that_cannot_be_made_is_refused_with_a_code_before_it_waits()
     }
     assert!(r.fakes.log("model.log").is_empty() && r.fakes.log("helper.log").is_empty(), "nothing was run for any of them");
     // The token's policy has to name the service.
-    let without = r.env.token("without", r#"{"models": ["*"], "services": ["separation"], "files_bytes": 1000000}"#);
+    let without = r.env.token("without", r#"{"models": ["*"], "services": ["separation"], "jobs": true}"#);
     assert_eq!(r.env.job(&without, upscale(X2), Some(("photo.png", &picture_in))).await.code(), "service_not_allowed");
     let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["upscale"]}"#);
-    assert_eq!(r.env.job(&bare, upscale(X2), Some(("photo.png", &picture_in))).await.code(), "files_not_allowed");
+    assert_eq!(r.env.job(&bare, upscale(X2), Some(("photo.png", &picture_in))).await.code(), "jobs_not_allowed");
 }
 
 #[tokio::test]
@@ -225,7 +225,7 @@ async fn a_second_upscale_waits_for_the_first_and_both_end_with_their_callers() 
 #[tokio::test]
 async fn an_upscale_counts_against_the_tokens_running_jobs() {
     let r = rig(Child::Picture { width: 8, height: 6, alpha: false }, Model::Hangs).await;
-    let token = r.env.token("app", r#"{"models": ["*"], "services": ["upscale"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000, "files_bytes": 104857600, "files_ttl_seconds": 3600}"#);
+    let token = r.env.token("app", r#"{"models": ["*"], "services": ["upscale"], "concurrency": {"interactive": 1, "user_job": 1, "batch": 1}, "rate_per_minute": 1000, "jobs": true, "memo": true}"#);
     let input = picture(8, 6);
     let first = r.env.job_stream(&token, upscale(X2), Some(("photo.png", &input))).await;
     let refused = r.env.job(&token, upscale(X2), Some(("photo.png", &input))).await;

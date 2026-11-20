@@ -167,9 +167,8 @@ fn the_policy_of_the_app_token_is_one_the_router_takes() {
     assert!(output.status.success());
     let policy = Policy::parse(&String::from_utf8(output.stdout).unwrap()).expect("the policy is one the router takes");
     assert!(!policy.admin, "the app's token is not the admin's");
-    // Its room for files is no more than half of the router's whole store, so that it cannot fill it alone (RS-7).
-    let total = crate::config::FilesConfig::default().total_bytes();
-    assert!(policy.files_bytes > 0 && policy.files_bytes * 2 <= total, "{} of {total}", policy.files_bytes);
+    // It asks for jobs and has results remembered (the index token has neither).
+    assert!(policy.jobs && policy.memo);
     let kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
     for kind in ["llm", "embedding", "whisper", "ocr", "faces", "clip", "tts", "separation", "upscale", "image-gen", "video-gen", "mesh-gen", "music", "search"] {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
@@ -283,7 +282,7 @@ fn the_policy_of_the_index_token_is_only_what_the_indexing_calls() {
     let mut kinds: Vec<&str> = policy.services.iter().map(|kind| kind.as_str()).collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["clip", "embedding", "faces", "llm", "ocr", "whisper"], "no tts, separation, upscale, image generation or music");
-    assert_eq!(policy.files_bytes, 0, "no room for files");
+    assert!(!policy.jobs && !policy.memo, "no jobs, and no memo of the indexing's results");
     assert!(!policy.admin && !policy.external_providers);
     // The type `index` of an app's token (AI_ROUTER_APP_TOKENS) takes this policy.
     assert!(script.contains("index) ai_router_index_policy ;;"));

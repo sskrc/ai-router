@@ -2,8 +2,7 @@
 //!
 //! One [`RouterClient`] is a router (its URL) and a token. It speaks the routes an
 //! app that embeds the AI features needs: what the token can use
-//! (`capabilities`), the windows a background caller works under, the
-//! temporary files, the calls of the AI services (embeddings, transcription,
+//! (`capabilities`), the windows a background caller works under, the calls of the AI services (embeddings, transcription,
 //! speech, pictures, OCR, faces, CLIP), the web search and the long jobs. What
 //! a call answers is read into a type here, so an app does not write the
 //! wire's spellings (`X-AI-Window`, `window_required`) itself. The spellings of
@@ -27,7 +26,6 @@ pub mod engines;
 mod error;
 mod mixed;
 pub mod extensions;
-pub mod files;
 pub mod jobs;
 pub mod search;
 pub mod services;

@@ -69,7 +69,7 @@ async fn a_recording_is_transcribed_once_for_its_token() {
     assert_eq!(r.worker.count("transcribe"), 1);
     assert_eq!(ask(second).await.status, StatusCode::OK);
     assert_eq!(r.worker.count("transcribe"), 2, "another token's call is its own");
-    // A token that keeps no files remembers nothing.
+    // A token whose policy has no memo remembers nothing.
     let bare = r.env.token("bare", r#"{"models": ["*"], "services": ["whisper"]}"#);
     assert_eq!(ask(bare.clone()).await.status, StatusCode::OK);
     assert_eq!(ask(bare).await.status, StatusCode::OK);
@@ -77,19 +77,17 @@ async fn a_recording_is_transcribed_once_for_its_token() {
 }
 
 #[tokio::test]
-async fn a_kept_file_is_transcribed_by_its_id_and_only_by_its_token() {
+async fn a_recording_comes_with_the_call_and_nothing_else_names_one() {
     let r = rig().await;
-    let (mine, theirs) = (r.env.token("mine", WIDE_FILES), r.env.token("theirs", WIDE_FILES));
-    let id = r.env.upload(&mine, "talk.wav", &recording()).await;
-    let ok = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id), Part::Text("response_format", "text")]).await;
+    let mine = r.env.token("mine", WIDE_FILES);
+    let ok = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::File("file", "talk.wav", &recording()), Part::Text("response_format", "text")]).await;
     assert_eq!((ok.status, ok.text().as_str()), (StatusCode::OK, "こんにちは 世界"));
-    let other = r.env.post_form(&theirs, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id)]).await;
-    assert_eq!((other.status, other.code().as_str()), (StatusCode::NOT_FOUND, "file_not_found"));
-    let picture = r.env.upload(&mine, "a.png", &ai_router_core::ai_service_client::mock::png_bytes(8, 8)).await;
-    let wrong = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &picture)]).await;
+    let picture = ai_router_core::ai_service_client::mock::png_bytes(8, 8);
+    let wrong = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::File("file", "a.png", &picture)]).await;
     assert_eq!((wrong.status, wrong.code().as_str()), (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media"), "a picture is not a recording");
-    let both = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", &id), Part::File("file", "a.wav", &recording())]).await;
-    assert_eq!(both.code(), "input_twice");
+    // The router keeps no file to name: an id is not an input.
+    let by_id = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("file_id", "file_0")]).await;
+    assert_eq!(by_id.code(), "file_missing");
     let none = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::Text("model", "whisper")]).await;
     assert_eq!(none.code(), "file_missing");
     let script = r.env.post_form(&mine, "/v1/audio/transcriptions", &[], &[Part::File("file", "talk.wav", b"#!/bin/sh\n")]).await;

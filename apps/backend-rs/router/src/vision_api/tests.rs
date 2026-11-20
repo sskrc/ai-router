@@ -35,10 +35,8 @@ async fn a_picture_is_read_and_remembered_for_its_token() {
     assert_eq!(worker.count("ocr"), 2, "another device is another reading");
     read(theirs.clone(), "cuda:1").await;
     assert_eq!(worker.count("ocr"), 3, "another token's picture is its own");
-    // A picture kept by its token is read by id; another token's is not there.
-    let id = env.upload(&mine, "page.png", &png).await;
-    assert_eq!(env.post_form(&mine, "/v1/ocr", &[], &[Part::Text("file_id", &id)]).await.status, StatusCode::OK);
-    assert_eq!(env.post_form(&theirs, "/v1/ocr", &[], &[Part::Text("file_id", &id)]).await.code(), "file_not_found");
+    // A `file_id` names nothing: the router keeps no file, so the picture has to come with the call.
+    assert_eq!(env.post_form(&mine, "/v1/ocr", &[], &[Part::Text("file_id", "file_0")]).await.code(), "file_missing");
 }
 
 #[tokio::test]
@@ -61,15 +59,13 @@ async fn what_is_not_a_picture_or_a_device_is_refused() {
     assert_eq!(worker.count("ocr"), 0, "nothing reached the worker");
 }
 
-/// Faces and CLIP take the pictures in a batch: the parts, then the kept
-/// files, in the order given; and answer one result each.
+/// Faces and CLIP take the pictures in a batch: the parts, in the order given; and answer one result each.
 #[tokio::test]
 async fn pictures_are_sent_in_a_batch_in_order() {
     let (env, worker) = rig().await;
     let token = env.token("app", WIDE_FILES);
     let (a, b, c) = (png_bytes(8, 8), png_bytes(9, 9), png_bytes(10, 10));
-    let kept = env.upload(&token, "kept.png", &c).await;
-    let faces = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a), Part::File("images", "b.png", &b), Part::Text("file_id", &kept)]).await;
+    let faces = env.post_form(&token, "/v1/faces", &[], &[Part::File("images", "a.png", &a), Part::File("images", "b.png", &b), Part::File("images", "c.png", &c)]).await;
     assert_eq!(faces.status, StatusCode::OK, "{}", faces.text());
     assert_eq!(faces.json()["results"].as_array().unwrap().len(), 3);
     assert_eq!(worker.seen.batches.lock().last().unwrap().clone(), [a.len(), b.len(), c.len()]);
