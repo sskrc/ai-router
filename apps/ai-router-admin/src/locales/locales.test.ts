@@ -95,8 +95,6 @@ describe('the words of the screen', () => {
       'rowEditor.limits.maxDurationVideo',
       ...DISCOVER_ERROR_CODES.map((code) => `admin.servers.discover.errors.${code}`),
       ...['router_unreachable', 'not_allowed', 'other'].map((code) => `admin.servers.discover.errors.${code}`),
-      ...['openai', 'anthropic', 'strata', 'ollama'].map((service) => `admin.servers.add.lead.${service}`),
-      ...['ollama', 'anthropic', 'strata'].map((service) => `admin.servers.add.urlHint.${service}`),
       ...AI_SERVICE_TRAITS.flatMap((kind) => kind.thinking_wires).map((wire) => `rowEditor.thinkingWire.${wire}`),
       ...AI_SERVICE_TRAITS.filter((kind) => kind.thinking_wires.length > 0).map((kind) => `rowEditor.thinkingWire.hint.${kind.service}`),
     ]

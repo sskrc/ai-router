@@ -15,8 +15,7 @@
       },
       "toLight": "Switch to the light theme",
       "toDark": "Switch to the dark theme",
-      "signOut": "Sign out",
-      "unsaved": "There are changes that are not saved"
+      "signOut": "Sign out"
     },
     "tabs": {
       "status": "Status",
@@ -192,16 +191,19 @@
       "members": "Servers in this set",
       "membersHint": "AI-Router keeps using the one it used last while it has room, and otherwise takes the least busy.",
       "pick": "Pick servers",
-      "remove": "Remove model set {{name}}",
-      "unnamed": "unnamed set",
-      "saveBar": "Saving the model sets",
-      "saved": "Saved the model sets.",
+      "remove": "Remove the set \"{{name}}\"",
+      "saved": "Saved the set \"{{name}}\".",
       "problems": {
         "blank": "Write a name.",
         "repeated": "Another set has this name.",
         "is_a_row": "A server has this id.",
         "no_members": "Pick at least one server."
-      }
+      },
+      "newTitle": "Add a model set",
+      "editTitle": "Change the set \"{{name}}\"",
+      "save": "Save",
+      "edit": "Change the set \"{{name}}\"",
+      "removed": "Removed the set \"{{name}}\"."
     },
     "kinds": {
       "picker": {
@@ -754,32 +756,15 @@
         "titleAfter": "Unloading {{model}}"
       },
       "removal": {
-        "title": "Remove {{count}} and save?",
+        "title": "Remove {{count}} models?",
         "lead": "These settings still name the models you are removing.",
         "inBundle": "Target of the model set \"{{name}}\"",
         "emptied": "(the set is left with no target)",
         "inToken": "Permissions of the access token \"{{name}}\" (models it may use)",
-        "after": "After saving, they keep pointing at something that no longer exists. Fix them on the Model sets and Access tokens screens.",
-        "lookupFailed": "Could not check whether the models you are removing are used by a model set or by permissions. Saving now removes them even if they are.",
-        "saveAnyway": "Save anyway"
-      },
-      "add": {
-        "title": "Add {{kind}}",
-        "submit": "Add {{count}} models",
-        "afterwards": "The models you add reach AI-Router only when you press \"Save\" on the page.",
-        "lead": {
-          "openai": "A server that speaks the OpenAI format: llama-server, vLLM, OpenAI, Gemini and others. Enter the URL and key, fetch the models, and check the ones to use. Each one checked is registered, sharing the URL, key and GPU.",
-          "anthropic": "The Anthropic API. Enter the key, fetch the models you can use, and check the ones to use.",
-          "strata": "Strata on another machine. It speaks an Anthropic-compatible API, and a row's Unload makes Strata let go of its model. Enter the URL and key, fetch the models, and check the ones to use.",
-          "ollama": "An Ollama server. Fetch the models it has and check the ones to use."
-        },
-        "urlHintLocal": "A server on this machine or your own network. An OpenAI-compatible URL ends at /v1 (e.g. http://192.168.1.20:8080/v1). A llama-server started without a model can switch models and be unloaded.",
-        "urlHintPublic": "A service on the internet (https://api.openai.com/v1 for OpenAI). What you send leaves your network, and usage is billed.",
-        "urlHint": {
-          "ollama": "e.g. http://127.0.0.1:11434",
-          "anthropic": "Usually https://api.anthropic.com.",
-          "strata": "Strata's root URL (for example http://192.168.1.20:8080). A trailing /v1 is optional."
-        }
+        "after": "Once removed they still name something that is not there. Fix the model sets and the access tokens afterwards.",
+        "lookupFailed": "Could not check whether the models you are removing are used by a model set or by permissions. Removing now removes them even if they are.",
+        "saveAnyway": "Remove anyway",
+        "keyLost": "The saved API key goes with them, and an undo does not bring it back."
       }
     },
     "status": {
@@ -865,6 +850,57 @@
       "unknown": {
         "what": "{{host}} cannot be reached.",
         "next": "Check the server and the network. The details are below."
+      }
+    },
+    "models": {
+      "title": "Models",
+      "lead": "What a caller can ask for by name. Adding, changing and removing are saved at once.",
+      "add": "Add a model",
+      "empty": "There is no model yet. Enter the address of a server and add the models it runs.",
+      "open": "Open the details of {{name}}",
+      "where": "{{server}} · GPU {{gpu}}",
+      "state": {
+        "loaded": "Loaded",
+        "standby": "Standby",
+        "down": "Not answering",
+        "unknown": "Not checked"
+      },
+      "failureUnknown": "Not known",
+      "failureNone": "None",
+      "failureAt": "{{span}} ago ({{code}})",
+      "remove": "Remove {{name}}",
+      "removed": "Removed \"{{name}}\".",
+      "manyModels": "{{count}} models",
+      "added": "Added {{count}} models. Their state shows in about 15 seconds.",
+      "saved": "Saved.",
+      "undo": "Undo",
+      "undone": "Undone.",
+      "bundlesLosing": "Some model sets are left short of members: {{bundles}}",
+      "detail": {
+        "title": "Details of {{name}}",
+        "save": "Save"
+      },
+      "wizard": {
+        "title": "Add a model",
+        "steps": "Steps",
+        "steps_address": "Server address",
+        "steps_models": "Pick the models",
+        "steps_gpu": "Pick the GPU",
+        "addressLead": "Enter the URL of the server that runs the model (and its API key, if it has one). AI-Router asks it and finds out its kind and its list of models.",
+        "urlHint": "The URL AI-Router reaches the server at. For an API on the internet, start with https://.",
+        "urlHintLocal": "An address on this machine or on your own network. No API key is needed.",
+        "kind": "Kind",
+        "kindHint": "\"Detect\" is usually right. Pick one here when it guesses wrong, or for a kind that has no list of models (transcription, OCR and the like).",
+        "auto": "Detect",
+        "autoMeta": "Ask the server which kind it is",
+        "next": "Next",
+        "back": "Back",
+        "asking": "Asking the server. It can take up to 30 seconds.",
+        "typeIn": "Skip the list and type the model names myself",
+        "pickKind": "The kind could not be detected. Check the address, or pick the kind by hand.",
+        "found": "Found a {{kind}} server. Check the models to use.",
+        "gpuLead": "Pick the GPU this model is loaded on. Models on the same GPU share its memory. You can also name a new GPU.",
+        "add": "Add {{count}} models"
       }
     }
   },

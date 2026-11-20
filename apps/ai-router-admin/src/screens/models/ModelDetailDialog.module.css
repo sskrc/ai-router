@@ -1,0 +1,11 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.hint {
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--text-2);
+}

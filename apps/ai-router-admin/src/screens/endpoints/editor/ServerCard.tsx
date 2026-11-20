@@ -41,7 +41,8 @@ const ServerCard: React.FC<{
     statuses: ReadonlyMap<string, RowStatus>;
     disabled: boolean;
     open: boolean;
-    onToggle: () => void;
+    /** Left out where the card is always open (in a dialog): there is nothing to fold. */
+    onToggle?: () => void;
     openModels: ReadonlySet<string>;
     onToggleModel: (key: string) => void;
     onRows: (rows: BackendRow[]) => void;
@@ -103,12 +104,14 @@ const ServerCard: React.FC<{
                     )}
                 </div>
                 <div className={styles.actions}>
-                    <button type="button" className="ui-icon-button" aria-expanded={open} aria-controls={bodyId}
-                        aria-label={t(open ? 'rowEditor.row.collapse' : 'rowEditor.row.expand')}
-                        title={t(open ? 'rowEditor.row.collapse' : 'rowEditor.row.expand')}
-                        onClick={onToggle}>
-                        <ChevronDown size={16} className={open ? styles.chevronOpen : styles.chevronClosed} />
-                    </button>
+                    {onToggle && (
+                        <button type="button" className="ui-icon-button" aria-expanded={open} aria-controls={bodyId}
+                            aria-label={t(open ? 'rowEditor.row.collapse' : 'rowEditor.row.expand')}
+                            title={t(open ? 'rowEditor.row.collapse' : 'rowEditor.row.expand')}
+                            onClick={onToggle}>
+                            <ChevronDown size={16} className={open ? styles.chevronOpen : styles.chevronClosed} />
+                        </button>
+                    )}
                     <button type="button" className="ui-icon-button ui-icon-button--danger" disabled={disabled}
                         aria-label={t(server.llm ? 'admin.servers.remove' : 'rowEditor.row.remove')} title={t(server.llm ? 'admin.servers.remove' : 'rowEditor.row.remove')} onClick={onRemove}>
                         <Trash2 size={16} />
