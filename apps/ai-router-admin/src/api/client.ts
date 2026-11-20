@@ -1,5 +1,5 @@
 import { adminRoutes } from './routes'
-import type { ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
+import type { ActivityAnswer, ActivityQuery, ArbiterAnswer, BenchmarksAnswer, BundlesAnswer, CancelledBenchmark, DiscoverAnswer, DiscoverRequest, DocsAnswer, EndpointsAnswer, GpusAnswer, MadeToken, Policy, SavedEndpoints, StartedBenchmark, TokenAnswer, TokensAnswer, UnloadAnswer } from './types'
 import type { AiEndpoint } from '@sskrc/ai-router-types/aiSettings'
 
 /**
@@ -34,6 +34,9 @@ const errorOf = async (response: Response): Promise<AdminApiError> => {
   }
 }
 
+/** The order the kinds are tried in when the router does not tell them apart: the ones that list models the most commonly first. */
+const DISCOVER_ORDER = ['openai', 'ollama', 'anthropic', 'strata'] as const
+
 /** The calls the screen makes, as the token in `token` makes them. */
 export interface AdminApi {
   tokens: (signal?: AbortSignal) => Promise<TokensAnswer>
@@ -53,6 +56,10 @@ export interface AdminApi {
   startBenchmark: (rowIds?: string[]) => Promise<StartedBenchmark>
   /** Stop the run that runs. */
   cancelBenchmark: () => Promise<CancelledBenchmark>
+  /** The latest calls (newest first); null where the router has no such call yet. */
+  activity: (query?: ActivityQuery, signal?: AbortSignal) => Promise<ActivityAnswer | null>
+  /** The GPUs with the models on them; null where the router has no such call yet (the screen then works from `arbiter`). */
+  gpus: (signal?: AbortSignal) => Promise<GpusAnswer | null>
   /** The documents (about 600 KB): read once and kept by the caller; the router answers `no-store`. */
   docs: (signal?: AbortSignal) => Promise<DocsAnswer>
 }
@@ -76,6 +83,15 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     if (!response.ok) throw await errorOf(response)
     return (await response.json()) as T
   }
+  /** A call a router may not have yet: not found is "not known" (null), anything else is an error. */
+  const optional = async <T>(path: string, signal?: AbortSignal): Promise<T | null> => {
+    try {
+      return await call<T>('GET', path, undefined, signal)
+    } catch (error) {
+      if (error instanceof AdminApiError && error.status === 404) return null
+      throw error
+    }
+  }
   return {
     tokens: (signal) => call('GET', adminRoutes.tokens, undefined, signal),
     createToken: (name, policy) => call('POST', adminRoutes.tokens, { name, policy }),
@@ -83,7 +99,24 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     revokeToken: (id) => call('DELETE', adminRoutes.token(id)),
     endpoints: (signal) => call('GET', adminRoutes.endpoints, undefined, signal),
     saveEndpoints: (rows) => call('PUT', adminRoutes.endpoints, { rows }),
-    discoverModels: (request) => call('POST', adminRoutes.discoverModels, request),
+    discoverModels: async (request) => {
+      if (request.service !== undefined) return call('POST', adminRoutes.discoverModels, request)
+      try {
+        return await call<DiscoverAnswer>('POST', adminRoutes.discoverModels, request)
+      } catch (error) {
+        // A router that cannot tell the kind itself (it wants `service`): try the kinds in turn here, the same way.
+        if (!(error instanceof AdminApiError) || (error.status !== 400 && error.status !== 422)) throw error
+        let last: unknown = error
+        for (const service of DISCOVER_ORDER) {
+          try {
+            return { ...(await call<DiscoverAnswer>('POST', adminRoutes.discoverModels, { ...request, service })), service }
+          } catch (again) {
+            last = again
+          }
+        }
+        throw last
+      }
+    },
     unloadEndpoint: (rowId) => call('POST', adminRoutes.unloadEndpoint, { row_id: rowId }),
     bundles: (signal) => call('GET', adminRoutes.bundles, undefined, signal),
     saveBundles: (bundles) => call('PUT', adminRoutes.bundles, { bundles }),
@@ -91,6 +124,16 @@ export const adminApi = (token: string, fetcher: typeof fetch = (...args) => fet
     benchmarks: (signal) => call('GET', adminRoutes.benchmarks, undefined, signal),
     startBenchmark: (rowIds) => call('POST', adminRoutes.benchmarks, rowIds === undefined ? {} : { row_ids: rowIds }),
     cancelBenchmark: () => call('DELETE', adminRoutes.benchmarks),
+    activity: (query, signal) => {
+      const params = new URLSearchParams()
+      if (query?.limit !== undefined) params.set('limit', String(query.limit))
+      if (query?.failed) params.set('failed', 'true')
+      if (query?.row_id) params.set('row_id', query.row_id)
+      if (query?.token) params.set('token', query.token)
+      const text = params.toString()
+      return optional<ActivityAnswer>(text ? `${adminRoutes.activity}?${text}` : adminRoutes.activity, signal)
+    },
+    gpus: (signal) => optional<GpusAnswer>(adminRoutes.gpus, signal),
     docs: (signal) => call('GET', adminRoutes.docs, undefined, signal),
   }
 }

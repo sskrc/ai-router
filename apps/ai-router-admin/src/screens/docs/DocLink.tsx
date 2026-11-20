@@ -1,7 +1,7 @@
 import { docHref } from './docIndex'
 
 /**
- * A link to the specification of a kind of backend, for the other screens (the dashboard, the backends) to put beside a
+ * A link to the specification of a kind of server, for the other screens (the status, the models) to put beside a
  * kind: `<DocLink service="openai" />` opens the docs tab on that kind's page. Children are the link's text.
  * A kind with no page of its own shows the docs tab's "no such page" note.
  */

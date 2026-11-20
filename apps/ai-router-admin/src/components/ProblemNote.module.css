@@ -1,0 +1,42 @@
+.note {
+  display: flex;
+  gap: var(--space-4);
+  min-width: 0;
+  font-size: var(--text-3);
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  line-height: var(--leading-normal);
+}
+
+.text > span {
+  color: var(--text-secondary);
+}
+
+.details {
+  font-size: var(--text-2);
+  color: var(--text-muted);
+}
+
+.details summary {
+  cursor: pointer;
+}
+
+.details code {
+  display: block;
+  margin-top: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-1);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}

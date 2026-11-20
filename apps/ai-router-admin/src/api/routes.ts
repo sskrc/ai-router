@@ -14,7 +14,12 @@ export const adminRoutes = {
   arbiter: '/admin/arbiter',
   benchmarks: '/admin/benchmarks',
   docs: '/admin/docs',
+  activity: '/admin/activity',
+  gpus: '/admin/gpus',
 } as const
+
+/** The routes the screen was written for before the router had them (admin-ui-usability-2026-11-20.md, "管理 API の取り決め"): the screen asks, and a router that answers not found is shown as "not known". */
+export const AGREED_ROUTES: readonly string[] = ['/admin/activity', '/admin/gpus']
 
 /** The routes as the router writes them (`:id` for a path's variable), for the test. */
 export const ROUTE_PATTERNS: readonly string[] = [

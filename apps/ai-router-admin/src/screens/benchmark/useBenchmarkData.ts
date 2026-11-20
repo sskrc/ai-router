@@ -3,8 +3,8 @@ import { isAbort } from '../../api/client'
 import type { AdminApi } from '../../api/client'
 import type { BenchmarksAnswer, EndpointsAnswer } from '../../api/types'
 import { REFRESH_EVERY_MS } from '../../refresh'
-import { nextSource } from '../dashboard/useDashboardData'
-import type { Source } from '../dashboard/useDashboardData'
+import { nextSource } from '../status/useStatusData'
+import type { Source } from '../status/useStatusData'
 
 /** How much slower the screen asks while no run is running: only to notice a run someone else started. */
 const IDLE_SLOWDOWN = 6

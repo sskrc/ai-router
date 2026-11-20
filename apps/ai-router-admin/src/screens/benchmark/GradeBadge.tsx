@@ -20,7 +20,7 @@ const TONES: Record<BadgeKind, string> = {
 /**
  * The step of a row, never by colour alone: a step is its letter and its word ("A  Very fast"), a failure has its
  * cross and "Could not measure", a row not measured yet has a dashed outline and "Not measured". `count` puts a
- * number after it (the dashboard's tally).
+ * number after it (the tally).
  */
 const GradeBadge: React.FC<{ kind: BadgeKind; title?: string; count?: number }> = ({ kind, title, count }) => {
   const { t } = useTranslation()

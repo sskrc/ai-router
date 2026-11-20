@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { routerSource } from '@sskrc/ai-router-types/testing/routerSource'
 import { itemBody } from './itemBody'
 import { CLASSES, DOC_GROUPS, SERVICE_KINDS } from './types'
-import { ROUTE_PATTERNS, adminRoutes } from './routes'
+import { AGREED_ROUTES, ROUTE_PATTERNS, adminRoutes } from './routes'
 import { emptyPolicy } from '../screens/tokens/policyForm'
 
 /**
@@ -20,12 +20,17 @@ const production = (source: string) => source.split(/#\[cfg\(test\)\]\s*mod test
 describe('the routes', () => {
   it('are the router admin routes, all of them', () => {
     const found = [...production(router('admin.rs')).matchAll(/\.route\("(\/admin\/[^"]+)"/g), ...production(router('api.rs')).matchAll(/\.route\("(\/admin\/[^"]+)"/g)].map((match) => match[1])
-    expect([...ROUTE_PATTERNS].sort()).toEqual([...new Set(found)].sort())
+    // The routes agreed for the screen (activity, gpus) may or may not be built yet: the screen asks and takes "not found" as "not known".
+    expect([...ROUTE_PATTERNS].sort()).toEqual([...new Set(found)].filter((path) => !AGREED_ROUTES.includes(path)).sort())
   })
 
   it('are the ones the client builds', () => {
     const built = [adminRoutes.tokens, adminRoutes.token('x'), adminRoutes.tokenPolicy('x'), adminRoutes.endpoints, adminRoutes.unloadEndpoint, adminRoutes.discoverModels, adminRoutes.bundles, adminRoutes.arbiter, adminRoutes.benchmarks, adminRoutes.docs].map((path) => path.replace(/\/x(\/|$)/, '/:id$1'))
     expect(built.sort()).toEqual([...ROUTE_PATTERNS].sort())
+  })
+
+  it('name the agreed ones too, which the client builds', () => {
+    expect([...AGREED_ROUTES].sort()).toEqual([adminRoutes.activity, adminRoutes.gpus].sort())
   })
 
   it('escape what a token id might hold', () => {
@@ -89,7 +94,7 @@ describe('what went to the chat server', () => {
       const text = JSON.parse(readFileSync(`${here}locales/${language}.json`, 'utf8')) as { admin: { policy: Record<string, unknown>; tokens: Record<string, unknown> } }
       const policy = Object.keys(text.admin.policy)
       for (const key of ['skip', 'sessionTokens', 'providers', 'toolsOff', 'mcp', 'cors']) expect(policy, `${language}: admin.policy.${key}`).not.toContain(key)
-      expect(Object.keys((text.admin.policy.sections ?? {}) as object)).toEqual(['access', 'urgency', 'files'])
+      expect(Object.keys((text.admin.policy.sections ?? {}) as object)).toEqual(['access', 'urgency', 'work'])
       expect(Object.keys(text.admin.tokens), `${language}: admin.tokens.skipChip`).not.toContain('skipChip')
     }
   })

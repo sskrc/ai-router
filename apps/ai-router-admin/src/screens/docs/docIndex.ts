@@ -37,7 +37,7 @@ const CATEGORY_ORDER: readonly CategoryKey[] = [...CATEGORY_IDS, OTHER_CATEGORY]
 
 /**
  * The three groups, in the order the router lists them. The guides start with this screen's own page. The pages of the
- * backends' specifications are filed under the purpose of their kind (text, search vectors, ... as the dashboard does)
+ * backends' specifications are filed under the purpose of their kind (text, search vectors, ... as the models screen does)
  * and, inside a purpose, in the order of the kinds table; a page whose kind the table does not know goes under "other".
  */
 export const buildToc = (pages: readonly DocPage[], screenWordsTitle: string): TocGroup[] =>

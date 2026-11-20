@@ -31,7 +31,7 @@ import type { AiServiceName } from '@sskrc/ai-router-types/aiSettings'
 
 /**
  * What each kind of backend is for, in one place: the purpose it is filed under, its icon, and where it
- * usually runs. The dashboard and the backend screens both read this table, so a kind has one icon and one
+ * usually runs. The status and the models screens both read this table, so a kind has one icon and one
  * place in the list everywhere. The words (name, one-line explanation) are in the locale files under
  * `admin.kinds.*`, found by the ids below.
  *
@@ -47,7 +47,7 @@ export const REACHES: readonly Reach[] = ['this_machine', 'other_node', 'hosted_
 /** An icon component: a lucide one, or an inline SVG of our own with the same props. */
 export type KindIcon = ComponentType<{ size?: number | string; className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
 
-/** What a kind is used for. Each is a heading of the picker and a block of the dashboard. */
+/** What a kind is used for. Each is a heading of the picker and a block of the models list. */
 export const CATEGORY_IDS = ['text', 'search', 'vision', 'audio', 'image', 'music', 'video3d'] as const
 export type CategoryId = (typeof CATEGORY_IDS)[number]
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { emptyPolicy } from '../tokens/policyForm'
+import { emptyPolicy } from '../screens/tokens/policyForm'
 import { bytesText, latencyText, spanText, tokenNameOf } from './format'
 
-describe("the dashboard's figures", () => {
+describe("the screens' figures", () => {
   it('writes a size at the unit that reads best', () => {
     expect(bytesText(12_348_030_976)).toBe('12 GiB')
     expect(bytesText(3_149_597_244)).toBe('2.9 GiB')

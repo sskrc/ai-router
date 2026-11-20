@@ -12,8 +12,7 @@ type Problems = Partial<Record<PolicyField, FieldProblem>>
 
 /**
  * A token's policy (ai-router-2026-11-01.md section 5) as a form: what it may
- * use, how urgent its calls may be and how many at once, and how much it may
- * keep. The router checks it again; the
+ * use, how urgent its calls may be and how many at once, and whether it may ask for jobs and have results remembered. The router checks it again; the
  * fields that cannot be read at all are marked here, each with its own
  * sentence.
  */
@@ -25,7 +24,7 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
   const classOptions: SelectMenuOption<LeaseClass>[] = CLASSES.map((value) => ({ value, label: t(`admin.policy.classes.${value}.label`), meta: t(`admin.policy.classes.${value}.meta`) }))
   const problemText = (field: PolicyField) => (problems[field] ? <span className={styles.problem} role="alert">{t(`admin.policy.problems.${problems[field]}`)}</span> : undefined)
   const toggleService = (kind: ServiceKind) => set({ services: draft.services.includes(kind) ? draft.services.filter((one) => one !== kind) : [...draft.services, kind] })
-  const number = (field: 'ratePerMinute' | 'filesTtlSeconds' | 'filesMb') => (
+  const number = (field: 'ratePerMinute') => (
     <input id={id(field)} type="text" inputMode="decimal" className="ui-input" value={draft[field]} aria-invalid={problems[field] ? true : undefined} onChange={(event) => set({ [field]: event.target.value })} />
   )
   const concurrency = (cls: LeaseClass) => (
@@ -87,11 +86,21 @@ const PolicyFields: React.FC<{ draft: PolicyDraft; onChange: (draft: PolicyDraft
         </div>
       </section>
 
-      <section className={styles.section} aria-labelledby={id('files')}>
-        <h3 id={id('files')} className={styles.heading}>{t('admin.policy.sections.files')}</h3>
+      <section className={styles.section} aria-labelledby={id('work')}>
+        <h3 id={id('work')} className={styles.heading}>{t('admin.policy.sections.work')}</h3>
         <div className={styles.grid}>
-          <RowField label={t('admin.policy.filesMb.label')} htmlFor={id('filesMb')} hint={problemText('filesMb') ?? t('admin.policy.filesMb.hint')}>{number('filesMb')}</RowField>
-          <RowField label={t('admin.policy.ttl.label')} htmlFor={id('filesTtlSeconds')} hint={problemText('filesTtlSeconds') ?? t('admin.policy.ttl.hint')}>{number('filesTtlSeconds')}</RowField>
+          <RowField wide label={t('admin.policy.jobs.label')} hint={t('admin.policy.jobs.hint')}>
+            <label className={styles.check}>
+              <input type="checkbox" checked={draft.jobs} onChange={(event) => set({ jobs: event.target.checked })} />
+              {t('admin.policy.jobs.on')}
+            </label>
+          </RowField>
+          <RowField wide label={t('admin.policy.memo.label')} hint={t('admin.policy.memo.hint')}>
+            <label className={styles.check}>
+              <input type="checkbox" checked={draft.memo} onChange={(event) => set({ memo: event.target.checked })} />
+              {t('admin.policy.memo.on')}
+            </label>
+          </RowField>
         </div>
       </section>
     </div>

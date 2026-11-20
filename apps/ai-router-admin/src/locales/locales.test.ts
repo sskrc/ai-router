@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { AI_SERVICE_TRAITS } from '@sskrc/ai-router-types/aiSettings'
 import { ERROR_CODES, REASON_CODES } from '../components/errorText'
 import { DISCOVER_ERROR_CODES } from '../screens/endpoints/editor/serverModel'
+import { PROBLEM_CODES } from '../api/types'
 import { TABS } from '../hashTab'
 import { DOC_PAGES, GLOSSARY } from '../screens/docs/glossary'
 import { METRIC_KEYS } from '../screens/benchmark/benchmarkFormat'
@@ -64,10 +65,8 @@ describe('the words of the screen', () => {
       ...['llm', 'embedding', 'whisper', 'ocr', 'faces', 'clip', 'tts', 'separation', 'upscale', 'image-gen', 'video-gen', 'mesh-gen', 'music', 'search'].map((kind) => `admin.policy.services.kinds.${kind}`),
       ...['whole_number', 'class_order'].map((problem) => `admin.policy.problems.${problem}`),
       ...['blank', 'repeated', 'is_a_row', 'no_members'].map((problem) => `admin.bundles.problems.${problem}`),
-      ...['urgent', 'drained', 'other_model'].map((why) => `admin.dashboard.permits.yielding.${why}`),
-      ...['in_use', 'idle', 'yielding'].map((state) => `admin.dashboard.gpu.modelState.${state}`),
-      ...['unknown', 'empty', 'checking', 'ok', 'some_down', 'all_down'].flatMap((health) => [`admin.dashboard.health.${health}.title`, `admin.dashboard.health.${health}.detail`]),
-      ...['endpoints', 'arbiter', 'tokens', 'benchmarks'].map((source) => `admin.dashboard.sources.${source}`),
+      ...[...PROBLEM_CODES, 'unknown'].flatMap((code) => [`admin.problem.${code}.what`, `admin.problem.${code}.next`]),
+      ...['endpoints', 'arbiter'].map((source) => `admin.status.sources.${source}`),
       ...BENCH_ERROR_CODES.flatMap((code) => [`admin.benchmark.errors.${code}.what`, `admin.benchmark.errors.${code}.next`]),
       ...['what', 'next'].map((part) => `admin.benchmark.errors.unknown.${part}`),
       ...['A', 'B', 'C', 'D', 'none', 'failed', 'skipped', 'unmeasured', 'measuring'].map((badge) => `admin.benchmark.badge.${badge}`),
@@ -78,8 +77,8 @@ describe('the words of the screen', () => {
       ...['all', 'failed', 'unmeasured'].map((show) => `admin.benchmark.filter.show.${show}`),
       ...['imagesPerSecond', 'queriesPerSecond', 'tokens'].map((unit) => `admin.benchmark.units.${unit}`),
       ...['endpoints', 'benchmarks'].map((source) => `admin.benchmark.sources.${source}`),
-      'admin.dashboard.refreshNow',
-      'admin.dashboard.refreshing',
+      'admin.status.refreshNow',
+      'admin.status.refreshing',
       'admin.kinds.picker.addTitle',
       'admin.kinds.picker.changeTitle',
       ...DOC_PAGES.flatMap((page) => [`admin.docs.page.${page}.title`, `admin.docs.page.${page}.lead`]),

@@ -86,7 +86,7 @@
       "sections": {
         "access": "What it may use",
         "urgency": "Priority and concurrency",
-        "files": "Temporary files"
+        "work": "Jobs and memory"
       },
       "models": {
         "label": "Models it may use",
@@ -151,18 +151,20 @@
         "label": "Requests per minute",
         "hint": "A request past this is refused with 429."
       },
-      "filesMb": {
-        "label": "Temporary file space (MiB)",
-        "hint": "0 keeps no files."
-      },
-      "ttl": {
-        "label": "Seconds a temporary file is kept",
-        "hint": "A file is removed once this long has passed."
-      },
       "problems": {
         "whole_number": "Write a whole number, 0 or more.",
         "class_order": "It cannot be higher than the highest priority it may ask for.",
         "summary": "Some fields cannot be read. Fix the marked ones."
+      },
+      "jobs": {
+        "label": "Jobs",
+        "on": "May use jobs (a long task asked for in one request)",
+        "hint": "POST /v1/jobs. The input is the request's body and the result comes back on the same connection. AI-Router keeps nothing."
+      },
+      "memo": {
+        "label": "Remembered results",
+        "on": "May have the results of a transcription or an OCR remembered",
+        "hint": "So that the same input asked again is answered without doing it over. It is the text of the result, not a file."
       }
     },
     "endpoints": {
@@ -326,128 +328,6 @@
         }
       }
     },
-    "dashboard": {
-      "title": "Status",
-      "lead": "How the servers and GPUs connected to AI-Router are doing now.",
-      "updatedAt": "Updated {{time}}",
-      "notUpdated": "Not fetched yet",
-      "every": "Updates by itself every {{seconds}} seconds",
-      "refreshNow": "Update now",
-      "refreshing": "Updating…",
-      "sources": {
-        "endpoints": "State of the servers",
-        "arbiter": "State of the GPUs",
-        "tokens": "Access tokens",
-        "benchmarks": "Benchmark results"
-      },
-      "benchmark": {
-        "title": "Benchmark",
-        "lead": "How fast each model answered when it was last measured.",
-        "last": "Last measured",
-        "measuredOf": "{{measured}} of {{total}} rows measured",
-        "never": "Nothing has been measured yet. Once it is, which models are fast and which are slow shows here.",
-        "noRows": "There are no servers to measure yet.",
-        "running": "Measuring: {{done}} / {{total}} rows",
-        "runningNoCount": "Measuring",
-        "slow": "Slow (D)",
-        "noSlow": "No slow models",
-        "failed": "Could not measure",
-        "separator": ", ",
-        "more": " and {{count}} more",
-        "open": "Open the benchmark",
-        "startLink": "Go measure"
-      },
-      "failedTitle": "The latest information could not be fetched",
-      "failedShowing": "What is shown is from {{time}}.",
-      "failedNone": "It has not been fetched even once.",
-      "health": {
-        "unknown": {
-          "title": "The state is not known",
-          "detail": "The state of the servers could not be fetched. Check that AI-Router can be reached."
-        },
-        "empty": {
-          "title": "No servers are registered yet",
-          "detail": "Register the servers that run your AI as servers."
-        },
-        "checking": {
-          "title": "Checking the state",
-          "detail": "AI-Router is asking each server. The result comes in about 15 seconds."
-        },
-        "ok": {
-          "title": "Everything is fine",
-          "detail": "{{up}} servers are running ({{unknown}} not checked yet)."
-        },
-        "some_down": {
-          "title": "{{down}} servers are not answering",
-          "detail": "{{up}} are running. The list below shows the ones that do not answer first."
-        },
-        "all_down": {
-          "title": "No server is answering",
-          "detail": "Check the servers and the network."
-        }
-      },
-      "tiles": {
-        "backends": "Servers running",
-        "backendsHint": "No answer {{down}} · not checked {{unknown}}",
-        "models": "Models on the GPUs",
-        "modelsHint": "{{count}} in use",
-        "waiting": "Waiting",
-        "waitingHint": "Requests waiting for a model, and background work waiting its turn",
-        "tokens": "Access tokens",
-        "tokensHint": "Working ({{count}} with admin rights)"
-      },
-      "backends": {
-        "title": "Servers",
-        "checked": "Checked by AI-Router at {{time}}",
-        "notChecked": "AI-Router has not checked yet",
-        "running": "Running {{up}} / {{total}}",
-        "empty": "There are no servers.",
-        "manage": "Add a server",
-        "specs": "Specifications:"
-      },
-      "gpu": {
-        "title": "GPUs",
-        "lead": "The models on each GPU, who is using them now, and what is waiting.",
-        "none": "No model is on a GPU and nothing is waiting.",
-        "memory": "Memory taken by models {{taken}} / {{room}}",
-        "memoryUnknown": "Memory taken by models {{taken}} (limit not known)",
-        "memoryLabel": "Share of memory the models take",
-        "models": "Models on it",
-        "noModels": "No model is on it.",
-        "modelState": {
-          "in_use": "In use ({{count}})",
-          "idle": "Idle (unused for {{span}})",
-          "yielding": "Asked to make room for another model"
-        },
-        "activity": "Who is using it, and what is waiting",
-        "quiet": "Nobody is using it and nothing is waiting.",
-        "waitingForModel": "Requests waiting for a model to be loaded: {{count}}"
-      },
-      "permits": {
-        "title": "Background-work usage limits (who may send now)",
-        "who": "{{token}} → {{server}}",
-        "running": "Running {{running}} / {{max}}",
-        "unsent": "{{count}} waiting to send",
-        "since": "Running for {{span}}",
-        "expires": "Expires in {{span}} (extended when renewed)",
-        "yielding": {
-          "urgent": "Making room for an urgent request",
-          "drained": "Nothing left to send",
-          "other_model": "Making room for another model"
-        },
-        "explain": "A usage limit is what AI-Router gives an app that runs indexing or other bulk work behind the scenes: \"you may send this much now\" (the API name is window: /v1/windows)."
-      },
-      "permitWaits": {
-        "title": "Background work waiting its turn",
-        "oldest": "Oldest wait {{span}}",
-        "seen": "Last heard {{span}} ago"
-      },
-      "tokens": {
-        "title": "Access tokens",
-        "summary": "{{active}} working · {{revoked}} revoked",
-        "manage": "Manage access tokens"
-      }
-    },
     "docs": {
       "title": "Guides and API",
       "lead": "Where the guides to AI-Router's API and to each kind of server are read.",
@@ -572,10 +452,22 @@
       "footnote": "A row whose URL or model changed loses its old result and goes back to \"Not measured\". \"Time the measuring took\" is the whole of it, waiting for a turn, loading and one warm-up included, and not the speed itself.",
       "orderLabel": "Sort",
       "order": {
-        "table": { "label": "Table order", "meta": "The same order as the list of servers" },
-        "problems": { "label": "Problems first", "meta": "Could not measure, then slowest first. Not measured last" },
-        "fastest": { "label": "Fastest first", "meta": "A down to D. Could not measure and not measured last" },
-        "recent": { "label": "Most recently measured", "meta": "Newest measurement first" }
+        "table": {
+          "label": "Table order",
+          "meta": "The same order as the list of servers"
+        },
+        "problems": {
+          "label": "Problems first",
+          "meta": "Could not measure, then slowest first. Not measured last"
+        },
+        "fastest": {
+          "label": "Fastest first",
+          "meta": "A down to D. Could not measure and not measured last"
+        },
+        "recent": {
+          "label": "Most recently measured",
+          "meta": "Newest measurement first"
+        }
       },
       "filter": {
         "all": "All",
@@ -589,7 +481,9 @@
         },
         "clear": "Clear the filter"
       },
-      "tally": { "label": "Count by step" },
+      "tally": {
+        "label": "Count by step"
+      },
       "badge": {
         "A": "Very fast",
         "B": "Fast",
@@ -642,22 +536,70 @@
         "tokens": "{{value}} tokens"
       },
       "errors": {
-        "model_down": { "what": "This server cannot be reached", "next": "Check on the status screen that the server is running, then measure again." },
-        "model_busy": { "what": "Another task was using the model and no turn came", "next": "Measure again when things are quieter." },
-        "rows_busy": { "what": "The same server had no room and no turn came", "next": "Measure again after a while." },
-        "timeout": { "what": "It did not finish in time", "next": "Loading the model or waiting for the GPU may have taken long. If it still does not finish when measured again, the model is too slow to use." },
-        "upstream_error": { "what": "The server answered with an error", "next": "Read what is below and check the server's log." },
-        "load_failed": { "what": "The model could not be loaded", "next": "The GPU may be short of memory, or the model may be named wrongly. Check the server's log." },
-        "empty_reply": { "what": "The model answered nothing", "next": "Check the model it is asked for, and whether it ended after only thinking." },
-        "no_voice": { "what": "There is no voice to use", "next": "Check that the speech server has voices." },
-        "no_model": { "what": "There is no model to use", "next": "Check that the server has models and that the models this row allows are right." },
-        "no_output": { "what": "Nothing was made", "next": "Check the server's log." },
-        "unreadable_audio": { "what": "The sound that came back could not be read", "next": "Check the format of the sound the server returns." },
-        "unsupported": { "what": "This kind cannot be measured yet", "next": "Update AI-Router, or check that the kind of server is supported." },
-        "out_of_memory": { "what": "The GPU ran out of memory", "next": "Unload other models from the GPU, then measure again." },
-        "invalid_row": { "what": "This row cannot be measured as it is set", "next": "Check the URL and the model on the Servers screen." },
-        "internal": { "what": "AI-Router failed inside", "next": "Check AI-Router's log." },
-        "unknown": { "what": "It could not be measured", "next": "Read what is below, and check the logs of AI-Router and the server." }
+        "model_down": {
+          "what": "This server cannot be reached",
+          "next": "Check on the status screen that the server is running, then measure again."
+        },
+        "model_busy": {
+          "what": "Another task was using the model and no turn came",
+          "next": "Measure again when things are quieter."
+        },
+        "rows_busy": {
+          "what": "The same server had no room and no turn came",
+          "next": "Measure again after a while."
+        },
+        "timeout": {
+          "what": "It did not finish in time",
+          "next": "Loading the model or waiting for the GPU may have taken long. If it still does not finish when measured again, the model is too slow to use."
+        },
+        "upstream_error": {
+          "what": "The server answered with an error",
+          "next": "Read what is below and check the server's log."
+        },
+        "load_failed": {
+          "what": "The model could not be loaded",
+          "next": "The GPU may be short of memory, or the model may be named wrongly. Check the server's log."
+        },
+        "empty_reply": {
+          "what": "The model answered nothing",
+          "next": "Check the model it is asked for, and whether it ended after only thinking."
+        },
+        "no_voice": {
+          "what": "There is no voice to use",
+          "next": "Check that the speech server has voices."
+        },
+        "no_model": {
+          "what": "There is no model to use",
+          "next": "Check that the server has models and that the models this row allows are right."
+        },
+        "no_output": {
+          "what": "Nothing was made",
+          "next": "Check the server's log."
+        },
+        "unreadable_audio": {
+          "what": "The sound that came back could not be read",
+          "next": "Check the format of the sound the server returns."
+        },
+        "unsupported": {
+          "what": "This kind cannot be measured yet",
+          "next": "Update AI-Router, or check that the kind of server is supported."
+        },
+        "out_of_memory": {
+          "what": "The GPU ran out of memory",
+          "next": "Unload other models from the GPU, then measure again."
+        },
+        "invalid_row": {
+          "what": "This row cannot be measured as it is set",
+          "next": "Check the URL and the model on the Servers screen."
+        },
+        "internal": {
+          "what": "AI-Router failed inside",
+          "next": "Check AI-Router's log."
+        },
+        "unknown": {
+          "what": "It could not be measured",
+          "next": "Read what is below, and check the logs of AI-Router and the server."
+        }
       },
       "guide": {
         "open": "Guide",
@@ -671,12 +613,30 @@
         "ungraded": "Speech, separating sound and making images, music, video or 3D get no step. How long they take depends a great deal on what is asked, so read only the numbers.",
         "hint": "The numbers change with the machine and how busy it was. To compare, measure one after another at the same time of day.",
         "kinds": {
-          "llm": { "label": "Text and chat (LLM)", "what": "A short question answered in at most 128 tokens: tokens per second" },
-          "embedding": { "label": "Search vectors (embedding)", "what": "Time to turn one sentence into a vector" },
-          "ocr": { "label": "Text recognition (OCR)", "what": "Time to read the text of one image" },
-          "faces": { "label": "Face detection", "what": "Time to find faces in one image" },
-          "clip": { "label": "Image embedding (CLIP)", "what": "Time to handle eight search words in one request" },
-          "whisper": { "label": "Transcription", "what": "How many times longer the sound is than the time taken (real-time ratio)" }
+          "llm": {
+            "label": "Text and chat (LLM)",
+            "what": "A short question answered in at most 128 tokens: tokens per second"
+          },
+          "embedding": {
+            "label": "Search vectors (embedding)",
+            "what": "Time to turn one sentence into a vector"
+          },
+          "ocr": {
+            "label": "Text recognition (OCR)",
+            "what": "Time to read the text of one image"
+          },
+          "faces": {
+            "label": "Face detection",
+            "what": "Time to find faces in one image"
+          },
+          "clip": {
+            "label": "Image embedding (CLIP)",
+            "what": "Time to handle eight search words in one request"
+          },
+          "whisper": {
+            "label": "Transcription",
+            "what": "How many times longer the sound is than the time taken (real-time ratio)"
+          }
         }
       },
       "run": {
@@ -810,7 +770,7 @@
         "lead": {
           "openai": "A server that speaks the OpenAI format: llama-server, vLLM, OpenAI, Gemini and others. Enter the URL and key, fetch the models, and check the ones to use. Each one checked is registered, sharing the URL, key and GPU.",
           "anthropic": "The Anthropic API. Enter the key, fetch the models you can use, and check the ones to use.",
-        "strata": "Strata on another machine. It speaks an Anthropic-compatible API, and a row's Unload makes Strata let go of its model. Enter the URL and key, fetch the models, and check the ones to use.",
+          "strata": "Strata on another machine. It speaks an Anthropic-compatible API, and a row's Unload makes Strata let go of its model. Enter the URL and key, fetch the models, and check the ones to use.",
           "ollama": "An Ollama server. Fetch the models it has and check the ones to use."
         },
         "urlHintLocal": "A server on this machine or your own network. An OpenAI-compatible URL ends at /v1 (e.g. http://192.168.1.20:8080/v1). A llama-server started without a model can switch models and be unloaded.",
@@ -818,8 +778,93 @@
         "urlHint": {
           "ollama": "e.g. http://127.0.0.1:11434",
           "anthropic": "Usually https://api.anthropic.com.",
-        "strata": "Strata's root URL (for example http://192.168.1.20:8080). A trailing /v1 is optional."
+          "strata": "Strata's root URL (for example http://192.168.1.20:8080). A trailing /v1 is optional."
         }
+      }
+    },
+    "status": {
+      "title": "Status",
+      "lead": "What is wrong now, and which models are on each GPU.",
+      "updatedAt": "Updated {{time}}",
+      "notUpdated": "Not fetched yet",
+      "every": "Updates by itself every {{seconds}} s",
+      "refreshNow": "Update now",
+      "refreshing": "Updating…",
+      "failedTitle": "The latest information could not be fetched",
+      "failedShowing": "Showing what came at {{time}}.",
+      "failedNone": "There is nothing to show.",
+      "sources": {
+        "endpoints": "State of the servers",
+        "arbiter": "State of the GPUs"
+      },
+      "troubles": {
+        "title": "What is wrong",
+        "none": "Everything is running",
+        "checking": "AI-Router is checking each server. The result comes in about 15 seconds.",
+        "empty": "No model is registered yet.",
+        "add": "Add a model",
+        "open": "Open the models screen"
+      },
+      "gpus": {
+        "title": "GPUs",
+        "none": "There is no GPU yet. Add a model and it shows here."
+      },
+      "gpu": {
+        "vram": "VRAM in use",
+        "vramOf": "VRAM {{used}} / {{total}} used",
+        "vramUsedUnknown": "VRAM {{total}} in all · use not known",
+        "vramTotalUnknown": "VRAM {{used}} used · total not known",
+        "vramUnknown": "VRAM size and use not known",
+        "loaded": "Models loaded now",
+        "noModels": "No model is loaded",
+        "since": "Loaded {{span}} ago",
+        "sinceUnknown": "Load time not known",
+        "sizeUnknown": "size not known",
+        "inUse": "In use",
+        "idle": "Idle",
+        "yielding": "Giving way",
+        "unload": "Unload",
+        "waiting": "{{count}} requests waiting",
+        "noWaiting": "No request is waiting"
+      }
+    },
+    "problem": {
+      "details": "Details",
+      "refused": {
+        "what": "Nothing is listening at {{host}}.",
+        "next": "Check that the {{kind}} server is running, and that the URL and port are right."
+      },
+      "timeout": {
+        "what": "{{host}} did not answer in time.",
+        "next": "Check that the server is not overloaded and that the network is not cut."
+      },
+      "dns": {
+        "what": "The name {{host}} could not be resolved.",
+        "next": "Check that the name in the URL is right, and the DNS and network settings."
+      },
+      "tls": {
+        "what": "The encrypted (TLS) connection to {{host}} failed.",
+        "next": "Check the certificate's expiry, and whether the URL is http or https."
+      },
+      "unauthorized": {
+        "what": "{{host}} did not accept the API key.",
+        "next": "Enter the API key again in the model's details."
+      },
+      "http_status": {
+        "what": "{{host}} answered with an error ({{status}}).",
+        "next": "Check the server's log."
+      },
+      "bad_response": {
+        "what": "The answer of {{host}} could not be read.",
+        "next": "Check that this URL is of a server of the kind you picked ({{kind}})."
+      },
+      "model_missing": {
+        "what": "{{host}} does not have this model ({{model}}).",
+        "next": "Check that the server has the model and that its name is right."
+      },
+      "unknown": {
+        "what": "{{host}} cannot be reached.",
+        "next": "Check the server and the network. The details are below."
       }
     }
   },

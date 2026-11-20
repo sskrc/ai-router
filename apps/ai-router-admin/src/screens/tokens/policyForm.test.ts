@@ -10,8 +10,8 @@ const wide = (): Policy => ({
   default_class: 'user_job',
   max_class: 'user_job',
   concurrency: { interactive: 8, user_job: 3, batch: 1 },
-  files_bytes: 100 * 1024 * 1024,
-  files_ttl_seconds: 7200,
+  jobs: true,
+  memo: true,
   rate_per_minute: 120,
   admin: true,
 })
@@ -22,13 +22,6 @@ describe('the policy form', () => {
       const result = policyOf(draftOf(policy))
       expect(result.ok && result.policy).toEqual(policy)
     }
-  })
-
-  it('keeps a size that is not a whole number of MiB exactly', () => {
-    const policy = { ...emptyPolicy(), files_bytes: 1536 * 1024 }
-    expect(draftOf(policy).filesMb).toBe('1.5')
-    const result = policyOf(draftOf(policy))
-    expect(result.ok && result.policy.files_bytes).toBe(1536 * 1024)
   })
 
   it('reads a list typed in a box: lines and commas, no blank, no repeat', () => {
@@ -56,10 +49,10 @@ describe('the policy form', () => {
 
   it('names each field that is not a whole number', () => {
     const draft = draftOf(emptyPolicy())
-    const result = policyOf({ ...draft, concurrency: { ...draft.concurrency, batch: '1.5' }, ratePerMinute: '', filesTtlSeconds: '-3', filesMb: 'x' })
+    const result = policyOf({ ...draft, concurrency: { ...draft.concurrency, batch: '1.5' }, ratePerMinute: '' })
     expect(result).toEqual({
       ok: false,
-      problems: { 'concurrency.batch': 'whole_number', ratePerMinute: 'whole_number', filesTtlSeconds: 'whole_number', filesMb: 'whole_number' },
+      problems: { 'concurrency.batch': 'whole_number', ratePerMinute: 'whole_number' },
     })
   })
 

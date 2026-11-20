@@ -200,7 +200,7 @@ describe('rows taken out that something still names', () => {
     const bundle = (id: string, members: string[]): Bundle => ({ id, label: null, members });
     const token = (name: string, models: string[], revoked: number | null = null): TokenRow => ({
         id: `t-${name}`, name, created_at: 0, revoked_at: revoked,
-        policy: { models, services: ['llm'], external_providers: false, default_class: 'interactive', max_class: 'interactive', concurrency: { interactive: 1, user_job: 1, batch: 1 }, files_bytes: 0, files_ttl_seconds: 0, rate_per_minute: 0, admin: false },
+        policy: { models, services: ['llm'], external_providers: false, default_class: 'interactive', max_class: 'interactive', concurrency: { interactive: 1, user_job: 1, batch: 1 }, rate_per_minute: 0, jobs: false, memo: false, admin: false },
     });
 
     it('finds the saved rows a table no longer has', () => {

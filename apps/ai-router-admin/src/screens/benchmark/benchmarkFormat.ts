@@ -1,5 +1,5 @@
 import type { BenchMetric } from '../../api/types'
-import { spanText } from '../dashboard/format'
+import { spanText } from '../../utils/format'
 
 /**
  * How the benchmark writes a number: with its unit, and in the words of a person (`tok/s`, `12 ms`, `2.4×`).

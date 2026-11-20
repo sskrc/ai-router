@@ -19,7 +19,7 @@ import type { AiServiceKind, BackendRow } from './kinds';
 import { isMixed, modelsOf, patchServer, rowsOf, statusOfServer } from './serverModel';
 import type { Server } from './serverModel';
 import DocLink from '../../docs/DocLink';
-import { latencyText } from '../../dashboard/format';
+import { latencyText } from '../../../utils/format';
 import styles from './ServerCard.module.css';
 
 const LIVENESS_TONE = { up: 'good', down: 'bad', unknown: 'quiet' } as const;

@@ -29,9 +29,11 @@ export interface Policy {
   default_class: LeaseClass
   max_class: LeaseClass
   concurrency: Concurrency
-  files_bytes: number
-  files_ttl_seconds: number
   rate_per_minute: number
+  /** May ask for a job (`POST /v1/jobs`). */
+  jobs: boolean
+  /** May have the results of a transcription or an OCR remembered. */
+  memo: boolean
   admin: boolean
 }
 
@@ -40,6 +42,8 @@ export interface TokenRow {
   name: string
   created_at: number
   revoked_at: number | null
+  /** When a call of the token was last answered (ms); null: never. A router that does not say leaves it out. */
+  last_used_at?: number | null
   policy: Policy
 }
 
@@ -57,6 +61,16 @@ export interface TokenAnswer {
   token: TokenRow
 }
 
+/** Why a row does not answer, as the router classified it (`problem.code`); a code the screen does not know is said by its detail. */
+export const PROBLEM_CODES = ['refused', 'timeout', 'dns', 'tls', 'unauthorized', 'http_status', 'bad_response', 'model_missing'] as const
+export type ProblemCode = (typeof PROBLEM_CODES)[number]
+
+export interface Problem {
+  code: string
+  /** The router's own sentence (English), for the "details" under the screen's. */
+  detail: string
+}
+
 /** What the last liveness round found of a row (`status_json`). */
 export interface RowStatus {
   id: string
@@ -67,6 +81,8 @@ export interface RowStatus {
   error: string | null
   busy: boolean | null
   loaded: boolean | null
+  /** Why a row that is down is down; a router that does not classify leaves it out (then `error` is all there is). */
+  problem?: Problem | null
 }
 
 export interface EndpointsAnswer {
@@ -83,7 +99,8 @@ export interface SavedEndpoints extends EndpointsAnswer {
 
 /** What `POST /admin/models/discover` asks: `row_id` borrows a saved row's key (for the row's own URL), `api_key` is a typed one. */
 export interface DiscoverRequest {
-  service: 'openai' | 'anthropic' | 'strata' | 'ollama'
+  /** Left out, the router tries the kinds in turn and says which one answered (`DiscoverAnswer.service`). */
+  service?: 'openai' | 'anthropic' | 'strata' | 'ollama'
   url: string
   api_key?: string
   row_id?: string
@@ -91,6 +108,8 @@ export interface DiscoverRequest {
 
 /** The models a server lists; `loaded` and `router_mode` are null where the server does not say. */
 export interface DiscoverAnswer {
+  /** The kind that answered; only where the request left it out. */
+  service?: 'openai' | 'anthropic' | 'strata' | 'ollama'
   models: { id: string; loaded?: boolean | null }[]
   router_mode?: boolean | null
   note?: string
@@ -201,6 +220,55 @@ export interface StartedBenchmark {
 /** `DELETE /admin/benchmarks`: whether a run was running. */
 export interface CancelledBenchmark {
   cancelled: boolean
+}
+
+/** One answered call (`GET /admin/activity`): what was asked, by whom, how it ended. Never the body of the call. */
+export interface ActivityEntry {
+  /** ms since the epoch. */
+  at: number
+  token_name: string | null
+  route: string
+  row_id: string | null
+  model: string | null
+  status: number
+  took_ms: number
+  waited_ms: number | null
+  error: { code: string; message: string } | null
+}
+
+/** `GET /admin/activity`: the latest calls, newest first, from the router's memory (a restart empties it). */
+export interface ActivityAnswer {
+  entries: ActivityEntry[]
+}
+
+export interface ActivityQuery {
+  limit?: number
+  failed?: boolean
+  row_id?: string
+  token?: string
+}
+
+/** A model on a GPU, as `GET /admin/gpus` says it. A value the router does not know is null, never 0. */
+export interface GpuLoadedModel {
+  row_id: string
+  model: string
+  /** When it was loaded (ms since the epoch). */
+  since: number | null
+  in_use: boolean
+  vram: number | null
+}
+
+export interface GpuInfo {
+  id: string
+  name: string
+  vram_total: number | null
+  vram_used: number | null
+  loaded: GpuLoadedModel[]
+}
+
+/** `GET /admin/gpus`. */
+export interface GpusAnswer {
+  gpus: GpuInfo[]
 }
 
 /** The groups of the documents, in the order the router gives them (`GROUP_ORDER` of router/src/admin_docs.rs). */

@@ -14,7 +14,7 @@ import { readToken, writeToken } from './session'
 import SignIn from './screens/SignIn'
 import { UnsavedContext } from './UnsavedContext'
 import type { UnsavedKey } from './UnsavedContext'
-import DashboardScreen from './screens/dashboard/DashboardScreen'
+import StatusScreen from './screens/status/StatusScreen'
 import TokensScreen from './screens/tokens/TokensScreen'
 import EndpointsScreen from './screens/endpoints/EndpointsScreen'
 import BundlesScreen from './screens/bundles/BundlesScreen'
@@ -114,7 +114,7 @@ const Shell: React.FC<{ signOut: () => void }> = ({ signOut }) => {
           </div>
         </aside>
         <main className={styles.main}>
-          {tab === 'status' && <DashboardScreen />}
+          {tab === 'status' && <StatusScreen />}
           {tab === 'tokens' && <TokensScreen />}
           {tab === 'docs' && <DocsScreen />}
           {tab === 'benchmark' && <BenchmarkScreen />}

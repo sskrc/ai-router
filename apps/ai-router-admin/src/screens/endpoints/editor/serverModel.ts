@@ -22,9 +22,9 @@ export interface Server {
 }
 
 /** The kinds a model list can be fetched for (`POST /admin/models/discover`'s `service`). */
-export const DISCOVERABLE: readonly DiscoverRequest['service'][] = ['openai', 'anthropic', 'strata', 'ollama'];
+export const DISCOVERABLE: readonly NonNullable<DiscoverRequest['service']>[] = ['openai', 'anthropic', 'strata', 'ollama'];
 
-export const isDiscoverable = (service: string): service is DiscoverRequest['service'] => (DISCOVERABLE as readonly string[]).includes(service);
+export const isDiscoverable = (service: string): service is NonNullable<DiscoverRequest['service']> => (DISCOVERABLE as readonly string[]).includes(service);
 
 /** Whether the kind serves models, so that a row of it is one model of a server. */
 export const isLlm = (service: string, kinds: readonly AiServiceKind[] = SERVICE_KINDS): boolean => kindOf(kinds, service)?.family === 'llm';

@@ -16,21 +16,20 @@ export interface PolicyDraft {
   defaultClass: LeaseClass
   maxClass: LeaseClass
   concurrency: { interactive: string; user_job: string; batch: string }
-  /** In MiB; 0 keeps no file. */
-  filesMb: string
-  filesTtlSeconds: string
   ratePerMinute: string
+  /** May ask for a job (`POST /v1/jobs`). */
+  jobs: boolean
+  /** May have the results of a transcription or an OCR remembered. */
+  memo: boolean
   admin: boolean
 }
 
-export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'filesMb' | 'filesTtlSeconds' | 'ratePerMinute' | 'defaultClass'
+export type PolicyField = 'concurrency.interactive' | 'concurrency.user_job' | 'concurrency.batch' | 'ratePerMinute' | 'defaultClass'
 
 /** Why a field cannot be read, as a key of the screen's words. */
 export type FieldProblem = 'whole_number' | 'class_order'
 
 export type PolicyResult = { ok: true; policy: Policy } | { ok: false; problems: Partial<Record<PolicyField, FieldProblem>> }
-
-const MIB = 1024 * 1024
 
 /** What a token made with no choices gets: nothing listed, nothing allowed, the router's plain numbers. */
 export const emptyPolicy = (): Policy => ({
@@ -40,9 +39,9 @@ export const emptyPolicy = (): Policy => ({
   default_class: 'interactive',
   max_class: 'interactive',
   concurrency: { interactive: 4, user_job: 2, batch: 2 },
-  files_bytes: 0,
-  files_ttl_seconds: 3600,
   rate_per_minute: 600,
+  jobs: false,
+  memo: false,
   admin: false,
 })
 
@@ -68,9 +67,9 @@ export const draftOf = (policy: Policy): PolicyDraft => ({
     user_job: String(policy.concurrency.user_job),
     batch: String(policy.concurrency.batch),
   },
-  filesMb: String(policy.files_bytes / MIB),
-  filesTtlSeconds: String(policy.files_ttl_seconds),
   ratePerMinute: String(policy.rate_per_minute),
+  jobs: policy.jobs,
+  memo: policy.memo,
   admin: policy.admin,
 })
 
@@ -89,10 +88,7 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
   const interactive = count('concurrency.interactive', draft.concurrency.interactive)
   const userJob = count('concurrency.user_job', draft.concurrency.user_job)
   const batch = count('concurrency.batch', draft.concurrency.batch)
-  const ttl = count('filesTtlSeconds', draft.filesTtlSeconds)
   const rate = count('ratePerMinute', draft.ratePerMinute)
-  const megabytes = Number(draft.filesMb)
-  if (draft.filesMb.trim() === '' || !Number.isFinite(megabytes) || megabytes < 0) problems.filesMb = 'whole_number'
   // The default may not be more urgent than the most the token may ask for.
   if (classIndex(draft.defaultClass) < classIndex(draft.maxClass)) problems.defaultClass = 'class_order'
   if (Object.keys(problems).length) return { ok: false, problems }
@@ -105,9 +101,9 @@ export const policyOf = (draft: PolicyDraft): PolicyResult => {
       default_class: draft.defaultClass,
       max_class: draft.maxClass,
       concurrency: { interactive, user_job: userJob, batch },
-      files_bytes: Math.round(megabytes * MIB),
-      files_ttl_seconds: ttl,
       rate_per_minute: rate,
+      jobs: draft.jobs,
+      memo: draft.memo,
       admin: draft.admin,
     },
   }

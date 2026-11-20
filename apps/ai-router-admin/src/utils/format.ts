@@ -1,4 +1,4 @@
-import type { TokenRow } from '../../api/types'
+import type { TokenRow } from '../api/types'
 
 /** A size in bytes as the screen writes it: GiB or MiB with one decimal where it helps, KiB under that. */
 export const bytesText = (bytes: number): string => {
